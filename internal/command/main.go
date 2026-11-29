@@ -516,6 +516,7 @@ type options struct {
 	columns                []string        // --columns
 	noHeader               bool            // --no-header
 	text                   *textout.Config // resolved: a text run's destination
+	held                   bool            // a held directory is listed: a local -o is made absolute once
 	filter                 filter.Spec
 	partMaxRows            int64
 	seedFrom               string
@@ -918,18 +919,20 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 	if f.Changed("sort-buffer") && o.rowBudget < inventory.MinRowBudget {
 		return o, "", usageError{fmt.Errorf("--sort-buffer %q: want at least %s", sizeText(int64(o.rowBudget)), sizeText(inventory.MinRowBudget))}
 	}
+	o.held = cmd.held() != nil
 	text, err := resolveOutput(&o, stdoutTerminal())
 	if err != nil {
 		return o, "", usageError{err}
 	}
 	o.text = text
-	if cmd.held() != nil && o.remote == nil && cfgOut(o) != "" {
+	if o.held && o.remote == nil && cfgOut(o) != "" {
 		// The dataset is written at its absolute path (filepath.Abs, from
 		// $PWD as the shell keeps it, cleaned): resolved here once, the
 		// held directory is refused as the output (inventory.Run), staged
 		// in, left out of the listing and published at that same path, so
 		// held/missing/.. and, from a $PWD that is a symbolic link,
-		// ../held are refused as the held directory they write into.
+		// ../held are refused as the held directory they write into. A
+		// text file's path is resolved so in resolveText.
 		if o.out, err = filepath.Abs(o.out); err != nil {
 			return o, "", err
 		}

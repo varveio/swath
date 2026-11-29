@@ -525,6 +525,53 @@ func TestListHeldRootSymlinkedWorkingDir(t *testing.T) {
 	}
 }
 
+// TestListHeldRootSymlinkedWorkingDirText: the held text output
+// ../held/rows.jsonl, from the same symbolically linked working directory,
+// is the file logical/held/rows.jsonl, made absolute once from $PWD: it is
+// written there, inside the held directory, which leaves it out of its own
+// rows, and nothing is written into physical/held, the parent the kernel
+// resolves.
+func TestListHeldRootSymlinkedWorkingDirText(t *testing.T) {
+	base := t.TempDir()
+	populate(t, base, "physical/sub/", "physical/held/", "logical/held/a")
+	held := filepath.Join(base, "logical", "held")
+	link := filepath.Join(base, "logical", "link")
+	must(t, os.Symlink(filepath.Join(base, "physical", "sub"), link))
+	t.Chdir(link) // and $PWD
+	if wd, err := os.Getwd(); err != nil || wd != link {
+		t.Fatalf("the working directory is %q, not %q: %v", wd, link, err)
+	}
+
+	r, err := List(context.Background(), ListOptions{Root: &HeldRoot{Dir: hold(t, held), URI: "u"}, Output: "../held/rows.jsonl", Format: "jsonl"})
+	if err != nil || r.Status != ListCompleted {
+		t.Fatalf("../held/rows.jsonl from %s: %+v %v", link, r, err)
+	}
+	rows, err := os.ReadFile(filepath.Join(held, "rows.jsonl"))
+	if err != nil {
+		t.Fatalf("no rows at the documented destination: %v", err)
+	}
+	var keys []string
+	for l := range strings.Lines(string(rows)) {
+		var row struct{ Key string }
+		must(t, json.Unmarshal([]byte(l), &row))
+		keys = append(keys, row.Key)
+	}
+	if !slices.Equal(keys, []string{"a"}) {
+		t.Errorf("rows.jsonl lists %q, want [a]", keys)
+	}
+	for d, want := range map[string][]string{held: {"a", "rows.jsonl"}, filepath.Join(base, "physical", "held"): nil} {
+		ents, err := os.ReadDir(d)
+		must(t, err)
+		var names []string
+		for _, e := range ents {
+			names = append(names, e.Name())
+		}
+		if !slices.Equal(names, want) {
+			t.Errorf("%s holds %q, want %q", d, names, want)
+		}
+	}
+}
+
 // TestListHeldRootRefusedWritesNothing: a held directory without the
 // identity the dataset records is refused before anything is written, the
 // requested report included, and the refusal never quotes the URI, which
