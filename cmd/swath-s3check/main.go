@@ -74,8 +74,28 @@ type options struct {
 const defaultSeed = 20261127
 
 func main() {
-	flag.Usage = func() {
-		fmt.Fprint(flag.CommandLine.Output(), `swath-s3check: check an S3 endpoint's listing behavior against AWS's
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// run is the command on args: the report, the summary and the commands
+// it suggests go to stdout, usage and failures to stderr. It returns the
+// exit status.
+func run(args []string, stdout, stderr io.Writer) int {
+	o, err := parse(args, stderr)
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		return 0
+	case err != nil:
+		return 2 // the flag set has printed it, with the usage
+	}
+	return o.main(stdout, stderr)
+}
+
+func parse(args []string, stderr io.Writer) (*options, error) {
+	fs := flag.NewFlagSet("swath-s3check", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprint(stderr, `swath-s3check: check an S3 endpoint's listing behavior against AWS's
 documentation and recorded AWS results. It writes small fixtures under a fresh
 prefix of a scratch bucket and deletes exactly what it wrote; keep the journal
 it names until its cleanup succeeds. -list shows the checks.
@@ -84,162 +104,93 @@ usage: swath-s3check -endpoint URL -region REGION -bucket SCRATCH [-versions-buc
        swath-s3check -report RECEIPT.json > report.md
 
 `)
-		flag.PrintDefaults()
+		fs.PrintDefaults()
 	}
-	var o options
-	flag.StringVar(&o.endpoint, "endpoint", "", "the store's S3 endpoint URL")
-	flag.StringVar(&o.region, "region", "us-east-1", "the region requests are signed for")
-	flag.StringVar(&o.bucket, "bucket", "", "a scratch bucket the checks write to")
-	flag.StringVar(&o.versions, "versions-bucket", "", "a scratch bucket with versioning on, for the versions checks")
-	flag.StringVar(&o.prefix, "prefix", "swath-s3check/", "the folder each run's prefix is made under")
-	flag.StringVar(&o.only, "run", "", "run only these checks (comma-separated ids)")
-	flag.StringVar(&o.skip, "skip", "", "skip these checks (comma-separated ids)")
-	flag.BoolVar(&o.costly, "costly", false, "also run the checks that write hundreds of objects")
-	flag.Uint64Var(&o.seed, "seed", defaultSeed, "the seed of order-random's corpus")
-	flag.StringVar(&o.receipt, "receipt", "", "write the receipt (every exchange of the checks, as JSON) to this file")
-	flag.StringVar(&o.journal, "journal", "", "the journal of the run's writes (default swath-s3check-RUN.journal); with -read-only, the -plant-only run's, read")
-	flag.StringVar(&o.cleanup, "cleanup", "", "delete what an earlier run's journal records, and exit")
-	flag.BoolVar(&o.keep, "keep", false, "leave the run's objects in place")
-	flag.StringVar(&o.fixture, "fixture", "", "write the keys the checks that only list would plant under -root, as a swath-replay .tsv fixture, and exit")
-	flag.BoolVar(&o.plantOnly, "plant-only", false, "plant the listing checks' fixtures and keep them, judging nothing: judge later with -read-only -journal, clean up with -cleanup")
-	flag.BoolVar(&o.readOnly, "read-only", false, "the store already holds the fixtures (of -journal's -plant-only run, or -fixture's under -root): write nothing, skip the checks that write")
-	flag.StringVar(&o.root, "root", "", "the run's prefix, with -fixture and -read-only (default: a fresh one under -prefix)")
-	flag.BoolVar(&o.list, "list", false, "print the checks and exit")
-	flag.StringVar(&o.report, "report", "", "print a -receipt file as a Markdown report for the store's provider, and exit (reads nothing else)")
-	flag.BoolVar(&o.verbose, "v", false, "after each check that does not conform, print its rule, every finding and where it was seen before")
-	flag.BoolVar(&o.virtualHost, "virtual-host", false, "address the bucket in the host name, not the path")
-	flag.BoolVar(&o.anonymous, "anonymous", false, "send requests unsigned (a public bucket, or a local swath-replay)")
-	flag.BoolVar(&o.recordEndpoint, "record-endpoint", false, "record the endpoint host as given (default: account-like labels masked)")
-	flag.DurationVar(&o.timeout, "timeout", 30*time.Second, "how long a request may take")
-	flag.Parse()
-	os.Exit(o.main(os.Stdout))
+	o := &options{}
+	fs.StringVar(&o.endpoint, "endpoint", "", "the store's S3 endpoint URL")
+	fs.StringVar(&o.region, "region", "us-east-1", "the region requests are signed for")
+	fs.StringVar(&o.bucket, "bucket", "", "a scratch bucket the checks write to")
+	fs.StringVar(&o.versions, "versions-bucket", "", "a scratch bucket with versioning on, for the versions checks")
+	fs.StringVar(&o.prefix, "prefix", "swath-s3check/", "the folder each run's prefix is made under")
+	fs.StringVar(&o.only, "run", "", "run only these checks (comma-separated ids)")
+	fs.StringVar(&o.skip, "skip", "", "skip these checks (comma-separated ids)")
+	fs.BoolVar(&o.costly, "costly", false, "also run the checks that write hundreds of objects")
+	fs.Uint64Var(&o.seed, "seed", defaultSeed, "the seed of order-random's corpus")
+	fs.StringVar(&o.receipt, "receipt", "", "write the receipt (every exchange of the checks, as JSON) to this file")
+	fs.StringVar(&o.journal, "journal", "", "the journal of the run's writes (default swath-s3check-RUN.journal); with -read-only, the -plant-only run's, read")
+	fs.StringVar(&o.cleanup, "cleanup", "", "delete what an earlier run's journal records, and exit")
+	fs.BoolVar(&o.keep, "keep", false, "leave the run's objects in place")
+	fs.StringVar(&o.fixture, "fixture", "", "write the keys the checks that only list would plant under -root, as a swath-replay .tsv fixture, and exit")
+	fs.BoolVar(&o.plantOnly, "plant-only", false, "plant the listing checks' fixtures and keep them, judging nothing: judge later with -read-only -journal, clean up with -cleanup")
+	fs.BoolVar(&o.readOnly, "read-only", false, "the store already holds the fixtures (of -journal's -plant-only run, or -fixture's under -root): write nothing, skip the checks that write")
+	fs.StringVar(&o.root, "root", "", "the run's prefix, with -fixture and -read-only (default: a fresh one under -prefix)")
+	fs.BoolVar(&o.list, "list", false, "print the checks and exit")
+	fs.StringVar(&o.report, "report", "", "print a -receipt file as a Markdown report for the store's provider, and exit (reads nothing else)")
+	fs.BoolVar(&o.verbose, "v", false, "after each check that does not conform, print its rule, every finding and where it was seen before")
+	fs.BoolVar(&o.virtualHost, "virtual-host", false, "address the bucket in the host name, not the path")
+	fs.BoolVar(&o.anonymous, "anonymous", false, "send requests unsigned (a public bucket, or a local swath-replay)")
+	fs.BoolVar(&o.recordEndpoint, "record-endpoint", false, "record the endpoint host as given (default: account-like labels masked)")
+	fs.DurationVar(&o.timeout, "timeout", 30*time.Second, "how long a request may take")
+	return o, fs.Parse(args)
 }
 
-func (o *options) main(w io.Writer) int {
+// fail reports err on w: exit status 2.
+func fail(w io.Writer, err error) int {
+	fmt.Fprintln(w, "swath-s3check:", err)
+	return 2
+}
+
+// main runs what the options ask. The run owns, in order: the signal
+// context, the stores, the journal (created by setup, closed by finish),
+// and the objects the journal records (deleted by finish); a second
+// Ctrl-C after the checks ends the process, and the journal names what to
+// finish.
+func (o *options) main(stdout, stderr io.Writer) int {
 	if o.report != "" {
-		if err := report(w, o.report); err != nil {
-			return fail(err)
+		if err := report(stdout, o.report); err != nil {
+			return fail(stderr, err)
 		}
 		return 0
 	}
 	checks, err := o.selected()
 	if err != nil {
-		return fail(err)
+		return fail(stderr, err)
 	}
 	if o.list {
-		printCatalog(w, catalog(o.seed))
+		printCatalog(stdout, catalog(o.seed))
 		return 0
 	}
-	var stored map[string]bool // -read-only -journal: what the plant-only run stored
-	if o.readOnly && o.journal != "" {
-		es, err := readJournal(o.journal)
-		if err != nil {
-			return fail(err)
-		}
-		var root string
-		if stored, root = storedKeys(es); o.root == "" {
-			o.root = root
-		}
-	}
-	switch {
-	case o.plantOnly && (o.readOnly || o.fixture != "" || o.cleanup != ""):
-		return fail(errors.New("-plant-only is a run of its own: not with -read-only, -fixture or -cleanup"))
-	case o.fixture != "" && o.root == "":
-		return fail(errors.New("-fixture needs -root"))
-	case o.readOnly && o.root == "":
-		return fail(errors.New("-read-only needs -root, or -journal of the -plant-only run"))
-	case o.root != "" && o.fixture == "" && !o.readOnly:
-		return fail(errors.New("-root is for -fixture and -read-only; a run that writes makes a fresh prefix under -prefix"))
-	case o.root != "":
-		if err := checkRoot(o.root); err != nil {
-			return fail(err)
-		}
+	planted, err := o.validate()
+	if err != nil {
+		return fail(stderr, err)
 	}
 	if o.fixture != "" {
 		n, err := writeFixture(o.fixture, o.root, checks)
 		if err != nil {
-			return fail(err)
+			return fail(stderr, err)
 		}
-		fmt.Fprintf(w, "%d keys under %s in %s\n", n, o.root, o.fixture)
-		return 0
-	}
-	if o.endpoint == "" || o.bucket == "" {
-		return fail(errors.New("-endpoint and -bucket are required (see -h)"))
-	}
-	for _, j := range []string{o.journal, o.cleanup} {
-		if o.receipt != "" && j != "" && sameFile(o.receipt, j) {
-			return fail(fmt.Errorf("-receipt %s is the journal: it would be written over what the cleanup needs", o.receipt))
-		}
-	}
-	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stopSignals()
-	stores, keys, err := o.stores(ctx)
-	if err != nil {
-		return fail(err)
-	}
-	u, _ := url.Parse(o.endpoint)
-	scrub := scrubber(keys, account.FindAllString(u.Host, -1))
-	if o.cleanup != "" {
-		es, err := readJournal(o.cleanup)
-		if err != nil {
-			return fail(err)
-		}
-		left := cleanup(ctx, stores, es) // Ctrl-C stops it; the journal stays for another try
-		for _, l := range left {
-			fmt.Fprintln(w, "left:", scrub.text(l))
-		}
-		fmt.Fprintf(w, "cleaned up %s: %d entries, %d left\n", o.cleanup, len(es), len(left))
-		if len(left) > 0 || ctx.Err() != nil {
-			return 2
-		}
+		fmt.Fprintf(stdout, "%d keys under %s in %s\n", n, o.root, o.fixture)
 		return 0
 	}
 
-	if o.readOnly && o.journal != "" {
-		es, err := readJournal(o.journal)
-		if err == nil {
-			err = bound(stores, es)
-		}
-		if err != nil {
-			return fail(fmt.Errorf("-journal %s: %w", o.journal, err))
-		}
+	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	stores, secrets, err := o.stores(ctx)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	u, _ := url.Parse(o.endpoint)
+	scrub := scrubber(secrets, account.FindAllString(u.Host, -1))
+	if o.cleanup != "" {
+		return o.cleanupJournal(ctx, stdout, stderr, stores, scrub)
 	}
 	started := time.Now()
-	root := o.root // -read-only: the plant-only run's prefix
-	if !o.readOnly {
-		var rnd [2]byte
-		rand.Read(rnd[:])
-		if root, err = runRoot(o.prefix, started, binary.BigEndian.Uint16(rnd[:])); err != nil {
-			return fail(err)
-		}
+	r, jpath, err := o.setup(stores, scrub, planted, started)
+	if err != nil {
+		return fail(stderr, err)
 	}
-	jpath := o.journal
-	if jpath == "" || o.readOnly {
-		jpath = "swath-s3check-" + strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(root, o.prefix), "/"), "/", "-") + ".journal"
-	}
-	r := &runner{bucket: stores["bucket"], vers: stores["versions"], root: root, scrub: scrub, timeout: o.timeout}
-	switch {
-	case o.readOnly:
-		r.phase, r.stored = readOnly, stored
-		jpath = "none (-read-only)"
-	case o.plantOnly:
-		r.phase = plantOnly
-		o.keep = true // the point: the next phases need the objects and the journal
-		fallthrough
-	default:
-		if o.receipt != "" && sameFile(o.receipt, jpath) {
-			return fail(fmt.Errorf("-receipt %s is the journal: it would be written over what the cleanup needs", o.receipt))
-		}
-		if r.j, err = createJournal(jpath, r.bucket, r.vers); err != nil {
-			return fail(err)
-		}
-		// Again, now that the journal exists: a path through a link or
-		// alias compares unequal until both name a file.
-		if o.receipt != "" && sameFile(o.receipt, jpath) {
-			return fail(fmt.Errorf("-receipt %s is the journal: it would be written over what the cleanup needs", o.receipt))
-		}
-	}
-	fmt.Fprintf(w, "swath-s3check %s: %s bucket %s, prefix %s, journal %s\n", buildVersion(), redactHost(u.Scheme, u.Host, o.recordEndpoint), o.bucket, root, jpath)
+	endpoint := redactHost(u.Scheme, u.Host, o.recordEndpoint)
+	fmt.Fprintf(stdout, "swath-s3check %s: %s bucket %s, prefix %s, journal %s\n", buildVersion(), endpoint, o.bucket, r.root, jpath)
 	var results []*result
 	perr := r.preflight(ctx)
 	if perr == nil {
@@ -249,64 +200,191 @@ func (o *options) main(w io.Writer) int {
 	// From here a second Ctrl-C ends the process: the cleanup that follows
 	// may be stopped that way, and its journal names what to finish.
 	stopSignals()
-
-	var left []string
-	if r.j != nil {
-		if err := r.j.close(); err != nil {
-			return fail(err)
-		}
-		if !o.keep {
-			es, err := readJournal(jpath)
-			if err != nil {
-				return fail(err)
-			}
-			cctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-			left = cleanup(cctx, stores, es)
-			cancel()
-			for i, l := range left {
-				left[i] = scrub.text(l) // they quote answers, which may echo what identifies the caller
-			}
-		}
+	left, err := o.finish(r, jpath, stores)
+	if err != nil {
+		return fail(stderr, err)
 	}
 	if perr != nil {
-		for _, l := range left {
-			fmt.Fprintln(w, "left:", scrub.text(l))
-		}
-		switch {
-		case len(left) > 0:
-			fmt.Fprintf(w, "finish the cleanup with: %s\n", o.cleanupCommand(jpath))
-		case !o.keep && r.j != nil:
-			os.Remove(jpath)
-		}
-		return fail(errors.New(scrub.text(perr.Error()))) // it may quote the store's answer
+		o.settle(stdout, r, jpath, left)
+		return fail(stderr, errors.New(scrub.text(perr.Error()))) // it may quote the store's answer
 	}
-	rc := &receipt{Tool: "swath-s3check", Version: buildVersion(), Started: started, Endpoint: redactHost(u.Scheme, u.Host, o.recordEndpoint),
-		Region: o.region, Bucket: o.bucket, Versions: o.versions, Prefix: root, Results: results, Leftovers: left}
-	for _, res := range results {
-		rc.Puts += res.Puts
-		rc.Requests += res.Requests
-	}
-	rc.summary(w, o.verbose)
+
+	rc := &receipt{Tool: "swath-s3check", Version: buildVersion(), Started: started, Endpoint: endpoint,
+		Region: o.region, Bucket: o.bucket, Versions: o.versions, Prefix: r.root, Results: results, Leftovers: left}
+	rc.tally()
+	rc.summary(stdout, o.verbose)
 	if interrupted {
-		fmt.Fprintln(w, "interrupted: the remaining checks were not run")
+		fmt.Fprintln(stdout, "interrupted: the remaining checks were not run")
 	}
+	if o.plantOnly {
+		fmt.Fprintf(stdout, "judge it with: %s\nclean up with: %s\n", o.readOnlyCommand(jpath), o.cleanupCommand(jpath))
+	} else {
+		o.settle(stdout, r, jpath, left)
+	}
+	if o.receipt != "" {
+		if err := rc.write(o.receipt); err != nil {
+			return fail(stderr, err)
+		}
+	}
+	return exit(results, left, interrupted)
+}
+
+// validate refuses flags that do not go together. For -read-only
+// -journal it reads the -plant-only run's journal and returns its
+// entries; its prefix is the run's unless -root names one.
+func (o *options) validate() ([]entry, error) {
+	var planted []entry
+	if o.readOnly && o.journal != "" {
+		es, err := readJournal(o.journal)
+		if err != nil {
+			return nil, err
+		}
+		if _, root := storedKeys(es); o.root == "" {
+			o.root = root
+		}
+		planted = es
+	}
+	switch {
+	case o.plantOnly && (o.readOnly || o.fixture != "" || o.cleanup != ""):
+		return nil, errors.New("-plant-only is a run of its own: not with -read-only, -fixture or -cleanup")
+	case o.fixture != "" && o.root == "":
+		return nil, errors.New("-fixture needs -root")
+	case o.readOnly && o.root == "":
+		return nil, errors.New("-read-only needs -root, or -journal of the -plant-only run")
+	case o.root != "" && o.fixture == "" && !o.readOnly:
+		return nil, errors.New("-root is for -fixture and -read-only; a run that writes makes a fresh prefix under -prefix")
+	case o.root != "":
+		if err := checkRoot(o.root); err != nil {
+			return nil, err
+		}
+	}
+	if o.fixture != "" {
+		return planted, nil // it writes a file: no store
+	}
+	if o.endpoint == "" || o.bucket == "" {
+		return nil, errors.New("-endpoint and -bucket are required (see -h)")
+	}
+	for _, j := range []string{o.journal, o.cleanup} {
+		if err := o.receiptIsNot(j); err != nil {
+			return nil, err
+		}
+	}
+	return planted, nil
+}
+
+// receiptIsNot refuses a -receipt that names the journal at path: it
+// would be written over what the cleanup needs.
+func (o *options) receiptIsNot(path string) error {
+	if o.receipt != "" && path != "" && sameFile(o.receipt, path) {
+		return fmt.Errorf("-receipt %s is the journal: it would be written over what the cleanup needs", o.receipt)
+	}
+	return nil
+}
+
+// cleanupJournal is -cleanup: it deletes what an earlier run's journal
+// records. Ctrl-C stops it; the journal stays for another try.
+func (o *options) cleanupJournal(ctx context.Context, stdout, stderr io.Writer, stores map[string]*store, scrub redactor) int {
+	es, err := readJournal(o.cleanup)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	left := cleanup(ctx, stores, es)
+	for _, l := range left {
+		fmt.Fprintln(stdout, "left:", scrub.text(l))
+	}
+	fmt.Fprintf(stdout, "cleaned up %s: %d entries, %d left\n", o.cleanup, len(es), len(left))
+	if len(left) > 0 || ctx.Err() != nil {
+		return 2
+	}
+	return 0
+}
+
+// setup makes the run's runner: its prefix (a fresh one, or -read-only's)
+// and phase, and, for a run that writes, its journal, which finish closes.
+// It returns the journal's path as the run prints it.
+func (o *options) setup(stores map[string]*store, scrub redactor, planted []entry, started time.Time) (*runner, string, error) {
+	r := &runner{bucket: stores["bucket"], vers: stores["versions"], root: o.root, scrub: scrub, timeout: o.timeout}
+	if o.readOnly {
+		r.phase = readOnly
+		if o.journal != "" {
+			if err := bound(stores, planted); err != nil {
+				return nil, "", fmt.Errorf("-journal %s: %w", o.journal, err)
+			}
+			r.stored, _ = storedKeys(planted)
+		}
+		return r, "none (-read-only)", nil
+	}
+	if o.plantOnly {
+		r.phase = plantOnly
+	}
+	var rnd [2]byte
+	rand.Read(rnd[:])
+	root, err := runRoot(o.prefix, started, binary.BigEndian.Uint16(rnd[:]))
+	if err != nil {
+		return nil, "", err
+	}
+	r.root = root
+	jpath := o.journal
+	if jpath == "" {
+		jpath = "swath-s3check-" + strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(root, o.prefix), "/"), "/", "-") + ".journal"
+	}
+	if err := o.receiptIsNot(jpath); err != nil {
+		return nil, "", err
+	}
+	if r.j, err = createJournal(jpath, r.bucket, r.vers); err != nil {
+		return nil, "", err
+	}
+	// Again, now that the journal exists: a path through a link or alias
+	// compares unequal until both name a file.
+	if err := o.receiptIsNot(jpath); err != nil {
+		return nil, "", err
+	}
+	return r, jpath, nil
+}
+
+// keeps reports whether the run leaves its objects, and its journal, in
+// place: -keep, or -plant-only, whose next phases need them.
+func (o *options) keeps() bool { return o.keep || o.plantOnly }
+
+// finish closes the run's journal and, unless the run keeps its objects,
+// deletes what the journal records. It returns what the cleanup could not
+// show deleted, scrubbed: it quotes answers, which may echo what
+// identifies the caller.
+func (o *options) finish(r *runner, jpath string, stores map[string]*store) ([]string, error) {
+	if r.j == nil {
+		return nil, nil
+	}
+	if err := r.j.close(); err != nil {
+		return nil, err
+	}
+	if o.keeps() {
+		return nil, nil
+	}
+	es, err := readJournal(jpath)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	left := cleanup(ctx, stores, es)
+	for i, l := range left {
+		left[i] = r.scrub.text(l)
+	}
+	return left, nil
+}
+
+// settle prints what the cleanup left and the command that finishes it;
+// a journal whose cleanup left nothing is removed.
+func (o *options) settle(w io.Writer, r *runner, jpath string, left []string) {
 	for _, l := range left {
 		fmt.Fprintln(w, "left:", l)
 	}
 	switch {
-	case o.plantOnly:
-		fmt.Fprintf(w, "judge it with: %s\nclean up with: %s\n", o.readOnlyCommand(jpath), o.cleanupCommand(jpath))
 	case len(left) > 0:
 		fmt.Fprintf(w, "finish the cleanup with: %s\n", o.cleanupCommand(jpath))
-	case !o.keep && r.j != nil:
+	case r.j != nil && !o.keeps():
 		os.Remove(jpath)
 	}
-	if o.receipt != "" {
-		if err := rc.write(o.receipt); err != nil {
-			return fail(err)
-		}
-	}
-	return exit(results, left, interrupted)
 }
 
 // cleanupCommand is the command that finishes this run's cleanup: every
@@ -465,9 +543,4 @@ func printCatalog(w io.Writer, checks []check) {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", c.id, basis, c.rule, c.seen)
 	}
 	tw.Flush()
-}
-
-func fail(err error) int {
-	fmt.Fprintln(os.Stderr, "swath-s3check:", err)
-	return 2
 }

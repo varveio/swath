@@ -78,6 +78,15 @@ type receipt struct {
 	Leftovers []string  `json:"leftovers,omitempty"` // objects the cleanup could not delete
 }
 
+// tally sets the receipt's totals from its results.
+func (r *receipt) tally() {
+	r.Puts, r.Requests = 0, 0
+	for _, res := range r.Results {
+		r.Puts += res.Puts
+		r.Requests += res.Requests
+	}
+}
+
 func buildVersion() string {
 	bi, ok := debug.ReadBuildInfo()
 	if !ok {

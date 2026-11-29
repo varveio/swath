@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -30,9 +31,8 @@ func TestReportGolden(t *testing.T) {
 	rc := &receipt{Tool: "swath-s3check", Version: "v0.5.0 0123456789abcdef", Started: nowForTest,
 		Endpoint: "https://s3.ACCOUNT.example.com", Region: "us-east-1", Bucket: "bkt", Versions: "vbkt",
 		Prefix: run.root, Results: run.order}
+	rc.tally()
 	for _, res := range rc.Results {
-		rc.Puts += res.Puts
-		rc.Requests += res.Requests
 		for i, e := range res.Exchanges {
 			res.Exchanges[i].Body = lastModified.ReplaceAllString(e.Body, "<LastModified>2026-11-29T12:00:00.000Z</LastModified>")
 		}
@@ -42,7 +42,7 @@ func TestReportGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if code := (&options{report: path}).main(&out); code != 0 {
+	if code := (&options{report: path}).main(&out, io.Discard); code != 0 {
 		t.Fatalf("-report exits %d", code)
 	}
 	got := out.String()
@@ -102,7 +102,7 @@ func TestReportRefusesWhatIsNotAReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if code := (&options{report: path}).main(&out); code != 2 || out.Len() > 0 {
+	if code := (&options{report: path}).main(&out, io.Discard); code != 2 || out.Len() > 0 {
 		t.Errorf("exit %d, output %q", code, out.String())
 	}
 }

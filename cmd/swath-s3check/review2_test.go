@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -130,7 +131,7 @@ func TestReceiptIsJournal(t *testing.T) {
 	o := &options{endpoint: "http://127.0.0.1:1", region: "us-east-1", bucket: "b", prefix: "swath-s3check/", anonymous: true,
 		receipt: p, journal: filepath.Join(filepath.Dir(p), ".", "run.journal"), timeout: time.Second}
 	var out bytes.Buffer
-	if code := o.main(&out); code != 2 {
+	if code := o.main(&out, io.Discard); code != 2 {
 		t.Errorf("exit %d, want 2", code)
 	}
 	if strings.Contains(out.String(), "journal "+o.journal) {

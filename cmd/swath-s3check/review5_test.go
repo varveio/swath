@@ -210,7 +210,7 @@ func TestReceiptJournalAlias(t *testing.T) {
 	o := &options{endpoint: e.stores["bucket"].endpoint.String(), region: "us-east-1", bucket: "bkt", prefix: "swath-s3check/",
 		plantOnly: true, only: "order-prefix-key", journal: jpath, receipt: filepath.Join(dir, "alias", "run.journal"), timeout: 5 * time.Second, seed: defaultSeed}
 	var out bytes.Buffer
-	if code := o.main(io.MultiWriter(&out, io.Discard)); code == 0 {
+	if code := o.main(&out, io.Discard); code == 0 {
 		t.Errorf("the run went ahead: %s", out.String())
 	}
 	if _, err := readJournal(jpath); err != nil {
