@@ -24,7 +24,7 @@ func init() {
 	registry.Register(registry.Factory{EncoderBytes: parquetout.EncoderBytes(&gcs.Schema), Schemas: []schema.Info{gcs.Schema.Info, gcs.GenerationSchema.Info}, Classify: objhttp.Label, Scheme: "gs", KeyPrefix: gcs.KeyPrefix, WithPrefix: gcs.WithPrefix, Suggest: gcsSuggest,
 		Flags: gcsFlags, Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Defaults: gcsDefaults, Open: openGCS,
 		Operational: []string{"gcs-credentials-file"},
-		Title:       "GCS", Example: "gs://bucket", Usage: "gs://bucket[/prefix]"})
+		Title:       "GCS", Example: "gs://bucket", ExampleRank: 2, Usage: "gs://bucket[/prefix]"})
 }
 
 // gcsSuggest is the gs:// root of a source given as gcs:// or as a GCS

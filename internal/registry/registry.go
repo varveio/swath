@@ -58,6 +58,11 @@ type Factory struct {
 	// Example is a root of the provider's for the help's examples
 	// ("s3://bucket/logs/", "/data").
 	Example string
+	// ExampleRank orders the object stores' examples in the commands'
+	// help: 1 leads, then 2, and so on; 0 (unranked) follows them in the
+	// help's order. The help shows the first two, so the ranked ones are
+	// the stores most readers have.
+	ExampleRank int
 	// Title names the provider for people: the help group of its own flags
 	// ("S3", "Local") and the messages that name it.
 	Title string
