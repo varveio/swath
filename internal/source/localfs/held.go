@@ -40,3 +40,11 @@ func keyNames(key string, prefix bool) ([]string, error) {
 	}
 	return names, nil
 }
+
+// CheckBase refuses base, a held root's key base (OpenHeld), unless it is
+// "" or a directory key ("a/b/") whose names are not empty, "." or ".."
+// and hold no NUL.
+func CheckBase(base string) error {
+	_, err := keyNames(base, true)
+	return err
+}

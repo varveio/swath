@@ -166,8 +166,12 @@ func (o *Opened) Begin(f *filter.Spec, unreadable func(prefix string), count boo
 	return func() { runtime.GOMAXPROCS(prev) }, nil
 }
 
-// Locator records the root, the local path it is.
+// Locator records the root, the local path it is; a held root (OpenHeld)
+// has no path, and its root is its label.
 func (o *Opened) Locator() source.Locator {
+	if o.p.held != nil {
+		return source.Locator{Kind: "local", Root: o.p.uri}
+	}
 	return source.Locator{Kind: "local", Root: o.p.root, Path: o.p.root}
 }
 
@@ -187,12 +191,10 @@ func (o *Opened) Listed() int64 {
 // a text file's scratch) is located by identity, where the run writes into
 // it, and left out with its subtree; any other path (a text file, its
 // temporary) is left out by its name in its directory, which a commit
-// renames over, existing yet or not. A held root (OpenDir), which has no
-// path, refuses it.
+// renames over, existing yet or not. A held root (OpenDir, OpenHeld) is
+// known by its identity alone, never by a path: an output that is the held
+// directory itself is refused, as a path root refuses it (dataset.Usable).
 func (o *Opened) Exclude(path string) error {
-	if o.p.held != nil {
-		return errors.New("localfs: a held root has no path to locate an output in")
-	}
 	key, err := o.locate(path)
 	if err != nil {
 		return fmt.Errorf("locate output: %w", err)
@@ -201,10 +203,13 @@ func (o *Opened) Exclude(path string) error {
 		if o.p.opt.Skip == nil {
 			o.p.opt.Skip = map[string]bool{}
 		}
-		o.p.opt.Skip[key] = true
+		o.p.opt.Skip[o.p.base+key] = true
 	}
 	return nil
 }
+
+// errOutputIsRoot refuses an output that is the held directory itself.
+var errOutputIsRoot = errors.New("the output is the listed directory")
 
 // locate is path's key below the root ("a/b/" for a directory, "a/b"
 // otherwise), "" when it is not below it.
@@ -217,8 +222,15 @@ func (o *Opened) locate(path string) (string, error) {
 			path = abs
 		}
 	}
+	rfi, err := o.rootInfo()
+	if err != nil {
+		return "", err
+	}
 	if fi, err := os.Stat(path); err == nil && fi.IsDir() {
-		rel, inside, err := dataset.LocateInside(o.p.root, path)
+		if o.p.held != nil && os.SameFile(fi, rfi) {
+			return "", errOutputIsRoot
+		}
+		rel, inside, err := dataset.LocateBelow(rfi, path)
 		if !inside {
 			return "", err
 		}
@@ -226,18 +238,23 @@ func (o *Opened) locate(path string) (string, error) {
 	}
 	dir, name := splitParent(path)
 	name = storedName(dir, name)
-	rfi, err := longpath.Stat(o.p.root)
-	if err != nil {
-		return "", err
-	}
 	if dfi, err := os.Stat(dir); err == nil && os.SameFile(dfi, rfi) {
 		return name, nil // directly in the root
 	}
-	rel, inside, err := dataset.LocateInside(o.p.root, dir)
+	rel, inside, err := dataset.LocateBelow(rfi, dir)
 	if !inside {
 		return "", err
 	}
 	return rel + "/" + name, err
+}
+
+// rootInfo is the root directory's identity: a held root's from its
+// descriptor, otherwise its path's.
+func (o *Opened) rootInfo() (fs.FileInfo, error) {
+	if o.p.held != nil {
+		return o.p.heldFile.Stat()
+	}
+	return longpath.Stat(o.p.root)
 }
 
 // splitParent splits path after its last separator into the directory as
@@ -298,7 +315,7 @@ func storedName(dir, name string) string {
 func (o *Opened) Report() source.Report {
 	st := o.p.Stats()
 	unreadable := st.Errors() - st.ReadlinkErrors - st.Vanished
-	cov := source.Coverage{Target: o.p.root, Complete: unreadable == 0, StopReason: source.StopEndOfScope, Unreadable: unreadable}
+	cov := source.Coverage{Target: o.Locator().Root, Prefix: o.p.base, Complete: unreadable == 0, StopReason: source.StopEndOfScope, Unreadable: unreadable}
 	cov.Exclusions = slices.Sorted(maps.Keys(o.p.opt.Skip))
 	if o.p.opt.OneFilesystem {
 		// The tree is listed only as far as its filesystem reaches; the

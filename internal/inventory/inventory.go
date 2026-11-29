@@ -131,6 +131,9 @@ type SourceConfig struct {
 	// Narrowing is how the includes narrowed URI (filter.Narrowed, or why
 	// not; "" without includes): the report's invocation.narrowing.
 	Narrowing string
+	// Held, if set, is a local directory the caller holds open, listed
+	// instead of URI, which is then "" (registry.Request.Held).
+	Held *source.Held
 }
 
 // OutputConfig is where the dataset goes.
@@ -421,8 +424,10 @@ func (c *Config) resolve() error {
 	bad := func(f string, a ...any) error { return &ConfigError{fmt.Sprintf(f, a...)} }
 	l, o := &c.Limits, &c.Output
 	switch {
-	case c.Source.URI == "":
+	case c.Source.URI == "" && c.Source.Held == nil:
 		return bad("no source")
+	case c.Source.URI != "" && c.Source.Held != nil:
+		return bad("a held directory is listed instead of a source URI: not both")
 	case l.Workers < 0 || l.Encoders < 0 || l.RowBudget < 0 || l.PartSize < 0:
 		return bad("negative limit: %+v", *l)
 	case o.Resume && o.Dir == "":
@@ -760,6 +765,9 @@ func run(ctx context.Context, cfg Config) (Report, error) {
 	sum.Invocation = Invocation{Argv: argv, Source: registry.Redact(cfg.Source.URI), Narrowing: cfg.Source.Narrowing, Out: cfg.Output.final(), Resume: cfg.Output.Resume, Workers: cfg.Limits.Workers,
 		Encoders: cfg.Limits.Encoders, RowBudgetBytes: cfg.Limits.RowBudget, PartSizeBytes: cfg.Limits.PartSize}
 	sum.SortBuffer = cfg.Limits.rowBudgetWhy
+	if h := cfg.Source.Held; h != nil {
+		sum.Invocation.Source = registry.Redact(h.URI)
+	}
 	f, err := registry.Lookup(cfg.Source.URI)
 	if err != nil {
 		return sum.failed(err)
@@ -778,7 +786,7 @@ func run(ctx context.Context, cfg Config) (Report, error) {
 	if cfg.Output.Dir != "" && (cfg.Output.Resume || cfg.Output.Replace) {
 		seen = journal.Witness(cfg.Output.Dir)
 	}
-	src, err := f.Open(ctx, registry.Request{Root: cfg.Source.URI, Options: opts, Workers: cfg.Limits.Workers, Warn: warn})
+	src, err := f.Open(ctx, registry.Request{Root: cfg.Source.URI, Options: opts, Workers: cfg.Limits.Workers, Warn: warn, Held: cfg.Source.Held})
 	if err != nil {
 		// Before ownership (credentials, say): the outcome of the run this
 		// invocation would have continued or replaced is recorded too, so

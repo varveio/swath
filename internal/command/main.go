@@ -58,6 +58,7 @@ import (
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/runtrace"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/localfs"
 	"github.com/varveio/swath/internal/textout"
 	"github.com/varveio/swath/internal/totals"
 	"github.com/varveio/swath/objfile"
@@ -768,6 +769,30 @@ type command struct {
 	embed           *embedding
 }
 
+// held is the directory a program that embeds swath holds open and lists
+// instead of SOURCE (List), nil for none.
+func (c command) held() *source.Held {
+	if c.embed == nil {
+		return nil
+	}
+	return c.embed.held
+}
+
+// checkHeld refuses a held directory without its descriptor or its label,
+// or whose prefix is no directory key (localfs.CheckBase).
+func checkHeld(h *source.Held) error {
+	switch {
+	case h.Dir == nil:
+		return errors.New("the held directory: no descriptor")
+	case h.URI == "":
+		return errors.New("the held directory: no URI to record")
+	}
+	if err := localfs.CheckBase(h.Prefix); err != nil {
+		return fmt.Errorf("the held directory's prefix: %w", err)
+	}
+	return nil
+}
+
 // name is the command as typed.
 func (c command) name() string {
 	n := "list"
@@ -817,13 +842,23 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 		return o, "", err
 	case o.fromDataset != "" && cmd.du:
 		return o, "", datasetOptions(f, &o, p.operands)
+	case cmd.held() != nil && len(p.operands) > 0:
+		return o, "", usageError{errors.New("a held directory is listed instead of SOURCE: give no SOURCE")}
+	case cmd.held() != nil:
+		// The local provider lists the held directory: no root is named,
+		// resolved or recorded.
+		if err := checkHeld(cmd.held()); err != nil {
+			return o, "", usageError{err}
+		}
 	case len(p.operands) == 0:
 		return o, "", seeHelp{usageError{errors.New("missing SOURCE")}, cmd.name()}
 	case len(p.operands) > 1:
 		return o, "", seeHelp{usageError{fmt.Errorf("unexpected argument %q", registry.Redact(p.operands[1]))}, cmd.name()}
 	}
-	root = registry.Canonical(p.operands[0])
-	o.argv = commandLine(cmd.name(), p, root)
+	if cmd.held() == nil {
+		root = registry.Canonical(p.operands[0])
+		o.argv = commandLine(cmd.name(), p, root)
+	}
 	if err := placement(f, cmd); err != nil {
 		return o, "", usageError{err}
 	}
@@ -860,6 +895,9 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 	}
 	if o.filter.Base, err = keyOrigin(root); err != nil {
 		return o, "", usageError{err} // a malformed URL: s3://, az://ACCOUNT
+	}
+	if h := cmd.held(); h != nil {
+		o.filter.Base = h.Prefix // the held directory's keys start with its prefix
 	}
 	if f.Changed("sort-buffer") && o.rowBudget < inventory.MinRowBudget {
 		return o, "", usageError{fmt.Errorf("--sort-buffer %q: want at least %s", sizeText(int64(o.rowBudget)), sizeText(inventory.MinRowBudget))}
@@ -943,6 +981,9 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 		return stopEarly(stdout, o.report, argv, cfgOut(o), att, usageError{err})
 	}
 	given := root // as typed, before an --include narrows it: the hint's SOURCE
+	if h := cmd.held(); h != nil {
+		given = h.URI // its label: never resolved
+	}
 	if l := elog(); o.du && pf.Scheme == "" && l.quiet == 0 && !l.json && dataset.Committed(root) {
 		// swath du DIR totals DIR's own files, as asked; a person who
 		// meant the listing a dataset holds learns the command for it.
@@ -950,7 +991,7 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 	}
 	root, narrowing := narrowRoot(root, &o.filter)
 	cfg := inventory.Config{
-		Source: inventory.SourceConfig{URI: root, Options: o.sources[pf.Scheme], SeedFrom: o.seedFrom, Narrowing: narrowing},
+		Source: inventory.SourceConfig{URI: root, Options: o.sources[pf.Scheme], SeedFrom: o.seedFrom, Narrowing: narrowing, Held: cmd.held()},
 		// A text file is always replaced (written beside its name and
 		// renamed into place): --overwrite asks for what happens anyway.
 		Output: inventory.OutputConfig{Replace: o.overwrite && o.text == nil, Resume: resumed, NoJournal: o.noJournal, Text: o.text},
@@ -1059,7 +1100,11 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 	// the same screen while swath list's text goes there; swath du's table
 	// comes after its listing, when the live line is gone.
 	n := rowNouns(pf.Scheme == "", o.versions())
-	tt := startTerminal(o.term, att, startOf(registry.Redact(root), pf.Scheme == "", o, cfg.Output.Dir), cfg.Output.Dir != "", n, toStdout && stdoutTerminal(), fw.retrying)
+	shown, path := registry.Redact(root), pf.Scheme == ""
+	if cmd.held() != nil {
+		shown, path = registry.Redact(given), false
+	}
+	tt := startTerminal(o.term, att, startOf(shown, path, o, cfg.Output.Dir), cfg.Output.Dir != "", n, toStdout && stdoutTerminal(), fw.retrying)
 	defer tt.close()
 	if t := o.totals; t != nil {
 		if tt.disp != nil && stdoutTerminal() {

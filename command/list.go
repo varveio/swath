@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -20,7 +21,9 @@ import (
 
 // ListOptions is one run of swath list. Source is the SOURCE the command
 // takes: a local directory or file, or an s3://, gs:// or az:// address.
-// Every other field but Stdout, Stderr and Progress is the swath list flag
+// Root is a local directory the caller holds open, listed instead: exactly
+// one of Source and Root is given, or the run is refused (ErrUsage).
+// Every other field but Root, Stdout, Stderr and Progress is the swath list flag
 // its flag tag names, with the meaning and the accepted values swath list
 // --help gives it. A zero field leaves its flag out, so the flag's default
 // applies; a pointer field, for a flag whose zero is not the same as its
@@ -28,6 +31,7 @@ import (
 // the first when true and the second when false.
 type ListOptions struct {
 	Source string
+	Root   *HeldRoot
 
 	// Stdout takes what swath list writes to stdout: the rows without
 	// Output, and the report when Report is "-". Stderr takes its log, its
@@ -133,6 +137,36 @@ type ListOptions struct {
 	S3FIPS                       *bool         `flag:"s3-fips"`
 	S3DualStack                  *bool         `flag:"s3-dualstack"`
 	S3FetchOwner                 bool          `flag:"s3-fetch-owner"`
+}
+
+// HeldRoot is a local directory the caller has already opened, listed in
+// place of a Source path, and the identity the dataset records for it.
+// The run reads nothing outside the tree below Dir: it opens every
+// directory relative to Dir's descriptor, one name at a time, never
+// following a symbolic link and never entering another device or macOS
+// volume (--one-file-system is implied and recorded); it never opens Dir,
+// URI or Prefix by a path, and never closes Dir. A symbolic link is listed
+// as itself; a directory that cannot be read is not covered, as for a
+// Source path. The output may lie inside the tree, which then leaves it
+// out, but may not be Dir itself. Linux and macOS only.
+//
+// A local listing keeps no journal (docs/resume-and-refresh.md): a run
+// from a held root that did not complete is not resumable and is run
+// again, with Overwrite.
+type HeldRoot struct {
+	// Dir is opened by the caller with O_DIRECTORY|O_NOFOLLOW. The caller
+	// owns it and closes it after List returns.
+	Dir *os.File
+	// URI is recorded as the manifest's source.uri (source.kind "local")
+	// and the run report's invocation.source. It is a label only: swath
+	// never opens, stats or resolves it. It may not be empty.
+	URI string
+	// Prefix, when not empty, is a storage-relative folder key ending in
+	// "/" (no empty, "." or ".." name, no NUL). The manifest records
+	// scope.kind "prefix" and scope.prefix Prefix, every row key is Prefix
+	// followed by the entry's path below Dir, and the filters' patterns
+	// match the key below Prefix. Empty means scope.kind "whole".
+	Prefix string
 }
 
 // ListProgress is a run's progress, as its progress file
@@ -264,7 +298,11 @@ func List(ctx context.Context, opts ListOptions) (ListResult, error) {
 	if opts.Progress != nil {
 		progress = func(s inventory.ProgressSnapshot) { opts.Progress(progressOf(s)) }
 	}
-	end := command.List(ctx, listArgs(&opts), stdout, stderr, progress)
+	var held *source.Held
+	if r := opts.Root; r != nil {
+		held = &source.Held{Dir: r.Dir, URI: r.URI, Prefix: r.Prefix}
+	}
+	end := command.List(ctx, listArgs(&opts), held, stdout, stderr, progress)
 	r := ListResult{Status: ListCompleted, Class: end.Class, Cause: end.Cause, ExitCode: end.ExitCode, Resumable: end.Resumable, Complete: end.Complete}
 	if end.Err == nil {
 		return r, nil

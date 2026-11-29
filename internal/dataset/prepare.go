@@ -349,6 +349,12 @@ func LocateInside(root, out string) (rel string, inside bool, err error) {
 	if err != nil {
 		return "", false, err
 	}
+	return LocateBelow(rootFi, out)
+}
+
+// LocateBelow is LocateInside for a root known by its identity alone
+// (rootFi, a directory held open, whose path is never resolved).
+func LocateBelow(rootFi os.FileInfo, out string) (rel string, inside bool, err error) {
 	cur, err := filepath.EvalSymlinks(out)
 	if err != nil {
 		return "", false, err

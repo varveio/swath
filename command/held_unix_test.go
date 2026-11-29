@@ -1,0 +1,371 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build linux || darwin
+
+package command
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	pq "github.com/parquet-go/parquet-go"
+	"golang.org/x/sys/unix"
+
+	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/faults"
+	"github.com/varveio/swath/reader"
+)
+
+// sentinel names the entries that lie outside the held tree: no row, file
+// name or file of a run from the held tree may hold it.
+const sentinel = "OUTSIDE-SENTINEL"
+
+// hold opens dir as a caller of HeldRoot does: O_DIRECTORY|O_NOFOLLOW.
+func hold(t *testing.T, dir string) *os.File {
+	t.Helper()
+	f, err := os.OpenFile(dir, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+
+// populate creates the files names (a name ending in / a directory) below
+// dir.
+func populate(t *testing.T, dir string, names ...string) {
+	t.Helper()
+	for _, n := range names {
+		p := filepath.Join(dir, filepath.FromSlash(n))
+		if strings.HasSuffix(n, "/") {
+			if err := os.MkdirAll(p, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(n), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// heldKeys is a committed dataset's keys, part by part in manifest order.
+func heldKeys(t *testing.T, dir string) []string {
+	t.Helper()
+	var ks []string
+	for _, p := range heldManifest(t, dir).Parts {
+		f, err := os.Open(filepath.Join(dir, p.Path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pf, err := pq.OpenFile(f, p.Bytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := make([]pq.Row, pf.NumRows())
+		r := pq.NewReader(pf)
+		n, _ := r.ReadRows(rows)
+		r.Close()
+		f.Close()
+		for _, row := range rows[:n] {
+			ks = append(ks, string(row[0].ByteArray()))
+		}
+	}
+	return ks
+}
+
+// heldManifest decodes the manifest of the dataset at dir.
+func heldManifest(t *testing.T, dir string) dataset.Manifest {
+	t.Helper()
+	var m dataset.Manifest
+	b, err := os.ReadFile(filepath.Join(dir, dataset.ManifestName))
+	if err != nil || json.Unmarshal(b, &m) != nil {
+		t.Fatalf("manifest of %s: %v", dir, err)
+	}
+	return m
+}
+
+// noSentinel fails if a key, or a name or the bytes of a file below dirs,
+// holds the sentinel.
+func noSentinel(t *testing.T, keys []string, dirs ...string) {
+	t.Helper()
+	for _, k := range keys {
+		if strings.Contains(k, sentinel) {
+			t.Errorf("row %q is outside the held tree", k)
+		}
+	}
+	for _, d := range dirs {
+		err := filepath.WalkDir(d, func(p string, e fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if strings.Contains(e.Name(), sentinel) {
+				t.Errorf("%s is named for the outside tree", p)
+			}
+			if e.Type().IsRegular() {
+				b, err := os.ReadFile(p)
+				if err != nil {
+					return err
+				}
+				if bytes.Contains(b, []byte(sentinel)) {
+					t.Errorf("%s holds the outside tree's name", p)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestListHeldRootSwapped: a directory held open is listed as it is held,
+// whatever its path names by the time the run starts: its parent renamed
+// away and another tree put in its place, the directory itself renamed
+// away and replaced, or replaced by a symbolic link to another tree. Each
+// swap is made after the open and before List, and undone after it, as
+// an attacker would before a check of the path; no row, file name or file
+// of the run holds the other tree's sentinel.
+func TestListHeldRootSwapped(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		swap func(t *testing.T, base string) (undo func())
+	}{
+		{"parent renamed", func(t *testing.T, base string) func() {
+			rename(t, filepath.Join(base, "parent"), filepath.Join(base, "parent.away"))
+			populate(t, base, "parent/held/"+sentinel, "parent/held/sub/"+sentinel+".2")
+			return func() {
+				must(t, os.RemoveAll(filepath.Join(base, "parent")))
+				rename(t, filepath.Join(base, "parent.away"), filepath.Join(base, "parent"))
+			}
+		}},
+		{"directory renamed", func(t *testing.T, base string) func() {
+			rename(t, filepath.Join(base, "parent", "held"), filepath.Join(base, "parent", "held.away"))
+			populate(t, base, "parent/held/"+sentinel, "parent/held/sub/"+sentinel+".2")
+			return func() {
+				must(t, os.RemoveAll(filepath.Join(base, "parent", "held")))
+				rename(t, filepath.Join(base, "parent", "held.away"), filepath.Join(base, "parent", "held"))
+			}
+		}},
+		{"directory replaced by a link", func(t *testing.T, base string) func() {
+			rename(t, filepath.Join(base, "parent", "held"), filepath.Join(base, "parent", "held.away"))
+			populate(t, base, "outside/"+sentinel, "outside/sub/"+sentinel+".2")
+			must(t, os.Symlink(filepath.Join(base, "outside"), filepath.Join(base, "parent", "held")))
+			return func() {
+				must(t, os.Remove(filepath.Join(base, "parent", "held")))
+				rename(t, filepath.Join(base, "parent", "held.away"), filepath.Join(base, "parent", "held"))
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			base := t.TempDir()
+			held := filepath.Join(base, "parent", "held")
+			populate(t, base, "parent/held/a", "parent/held/sub/b", "parent/held/sub/deeper/c")
+			dir := hold(t, held)
+			undo := c.swap(t, base)
+			out := filepath.Join(t.TempDir(), "ds")
+			r, err := List(context.Background(), ListOptions{Root: &HeldRoot{Dir: dir, URI: "file://" + held, Prefix: "vol/held/"}, Output: out, Report: filepath.Join(out, "..", "report.json")})
+			undo()
+			if err != nil || !r.Complete {
+				t.Fatalf("%+v %v", r, err)
+			}
+			keys := heldKeys(t, out)
+			want := []string{"vol/held/a", "vol/held/sub/", "vol/held/sub/b", "vol/held/sub/deeper/", "vol/held/sub/deeper/c"}
+			if !slices.Equal(keys, want) {
+				t.Errorf("keys %q, want %q", keys, want)
+			}
+			noSentinel(t, keys, filepath.Dir(out))
+			// The held directory is the caller's: List leaves it open.
+			if _, err := dir.Stat(); err != nil {
+				t.Errorf("the held directory was closed: %v", err)
+			}
+		})
+	}
+}
+
+func rename(t *testing.T, from, to string) {
+	t.Helper()
+	must(t, os.Rename(from, to))
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestListHeldRootManifest: the manifest records the held root's URI as
+// source.uri, kind local, and its prefix as the scope (prefix, or whole
+// for none), every key is the prefix and the path below the held
+// directory, and the run report names the URI. An output inside the held
+// tree is left out of it; the held directory itself is refused as the
+// output.
+func TestListHeldRootManifest(t *testing.T) {
+	for _, c := range []struct {
+		prefix, kind string
+	}{{"tenant/a b/", "prefix"}, {"", "whole"}} {
+		t.Run(c.kind, func(t *testing.T) {
+			held := t.TempDir()
+			populate(t, held, "x", "d/y", "empty/")
+			out := filepath.Join(held, "d", "out") // inside the held tree: left out
+			report := filepath.Join(t.TempDir(), "report.json")
+			const uri = "storage://vol-1/root"
+			r, err := List(context.Background(), ListOptions{Root: &HeldRoot{Dir: hold(t, held), URI: uri, Prefix: c.prefix}, Output: out, Report: report})
+			if err != nil || !r.Complete || r.Status != ListCompleted {
+				t.Fatalf("%+v %v", r, err)
+			}
+			m := heldManifest(t, out)
+			if m.Source.Kind != "local" || m.Source.URI != uri || m.Scope.Kind != c.kind || m.Scope.Prefix != c.prefix {
+				t.Errorf("source %+v scope %+v", m.Source, m.Scope)
+			}
+			if !m.Coverage.Complete || !slices.ContainsFunc(m.Coverage.Filters, func(f reader.Filter) bool { return f.Filter == "one_file_system" }) {
+				t.Errorf("coverage %+v", m.Coverage)
+			}
+			if !slices.Equal(m.Coverage.Exclusions, []string{c.prefix + "d/out/"}) {
+				t.Errorf("exclusions %q", m.Coverage.Exclusions)
+			}
+			var want []string
+			for _, k := range []string{"d/", "d/y", "empty/", "x"} {
+				want = append(want, c.prefix+k)
+			}
+			if keys := heldKeys(t, out); !slices.Equal(keys, want) {
+				t.Errorf("keys %q, want %q", keys, want)
+			}
+			var rep struct {
+				Invocation struct {
+					Source string `json:"source"`
+				} `json:"invocation"`
+			}
+			b, err := os.ReadFile(report)
+			if err != nil || json.Unmarshal(b, &rep) != nil || rep.Invocation.Source != uri {
+				t.Errorf("report: %s %v", b, err)
+			}
+		})
+	}
+
+	// An empty directory is an output a run may take: the held one is not.
+	held := t.TempDir()
+	r, err := List(context.Background(), ListOptions{Root: &HeldRoot{Dir: hold(t, held), URI: "u"}, Output: held})
+	if err == nil || r.Status != ListFailed || !strings.Contains(err.Error(), "the output is the listed directory") {
+		t.Errorf("the held directory as the output: %+v %v", r, err)
+	}
+	if _, err := os.Stat(filepath.Join(held, dataset.ManifestName)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a dataset of the held directory was written into it: %v", err)
+	}
+}
+
+// TestListHeldRootRefused: a held root is refused as usage without its
+// descriptor or URI, with a prefix that is no directory key, and with a
+// Source besides.
+func TestListHeldRootRefused(t *testing.T) {
+	dir := hold(t, t.TempDir())
+	for name, opts := range map[string]ListOptions{
+		"no descriptor":      {Root: &HeldRoot{URI: "u"}},
+		"no URI":             {Root: &HeldRoot{Dir: dir}},
+		"a Source besides":   {Root: &HeldRoot{Dir: dir, URI: "u"}, Source: t.TempDir()},
+		"prefix without /":   {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "a"}},
+		"prefix from the /":  {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "/a/"}},
+		"prefix with ..":     {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "a/../"}},
+		"prefix with a NUL":  {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "a\x00/"}},
+		"prefix with a //":   {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "a//"}},
+		"prefix of one name": {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "/"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			opts.Output = filepath.Join(t.TempDir(), "ds")
+			r, err := List(context.Background(), opts)
+			if !errors.Is(err, ErrUsage) || r.ExitCode != 2 {
+				t.Errorf("%+v %v", r, err)
+			}
+			if _, err := os.Stat(opts.Output); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("a refused run wrote its output: %v", err)
+			}
+		})
+	}
+}
+
+// TestListHeldRootNotResumed: a local listing keeps no journal, so a run
+// from a held root that failed is not resumable, and swath resume of its
+// output refuses it without listing anything: not the path its URI names,
+// which here holds a tree with the sentinel.
+func TestListHeldRootNotResumed(t *testing.T) {
+	held, named := t.TempDir(), t.TempDir()
+	populate(t, held, "a", "b/c")
+	populate(t, named, sentinel)
+	defer faults.Set(func(p string) error {
+		if p == "part-create" {
+			return errors.New("injected: the part cannot be created")
+		}
+		return nil
+	})()
+	out := filepath.Join(t.TempDir(), "ds")
+	r, err := List(context.Background(), ListOptions{Root: &HeldRoot{Dir: hold(t, held), URI: named, Prefix: "p/"}, Output: out})
+	if err == nil || r.Resumable || r.Complete {
+		t.Fatalf("the failed run: %+v %v", r, err)
+	}
+	faults.Set(nil)
+	var stdout, stderr bytes.Buffer
+	if code := Main(context.Background(), "", []string{"resume", out}, &stdout, &stderr); code == 0 || !strings.Contains(stderr.String(), "nothing to resume") {
+		t.Errorf("swath resume of a held run: exit %d: %s", code, stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(out, dataset.ManifestName)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the resume published a dataset: %v", err)
+	}
+	noSentinel(t, nil, filepath.Dir(out))
+}
+
+// TestListHeldRootAsPath: a symbolic link and an unreadable directory
+// below a held root are listed as for the same tree given as Source: the
+// link as itself, never followed, the unreadable directory's row without
+// its subtree and counted unreadable, the coverage incomplete and the
+// outcome the same; the keys differ by the prefix only.
+func TestListHeldRootAsPath(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a directory without permission")
+	}
+	base := t.TempDir()
+	tree := filepath.Join(base, "tree")
+	populate(t, base, "tree/a", "tree/locked/hidden", "tree/z/y", "outside/"+sentinel)
+	must(t, os.Symlink(filepath.Join(base, "outside"), filepath.Join(tree, "link")))
+	must(t, os.Chmod(filepath.Join(tree, "locked"), 0))
+	t.Cleanup(func() { os.Chmod(filepath.Join(tree, "locked"), 0o755) })
+
+	asPath := filepath.Join(t.TempDir(), "path")
+	rp, errp := List(context.Background(), ListOptions{Source: tree, Output: asPath})
+	asHeld := filepath.Join(t.TempDir(), "held")
+	rh, errh := List(context.Background(), ListOptions{Root: &HeldRoot{Dir: hold(t, tree), URI: "u", Prefix: "p/"}, Output: asHeld})
+	if rp != rh || (errp == nil) != (errh == nil) {
+		t.Errorf("as a path: %+v %v; held: %+v %v", rp, errp, rh, errh)
+	}
+	if rh.Complete || rh.ExitCode != 3 {
+		t.Errorf("held: %+v %v", rh, errh)
+	}
+	pk, hk := heldKeys(t, asPath), heldKeys(t, asHeld)
+	want := []string{"a", "link", "locked/", "z/", "z/y"}
+	if !slices.Equal(pk, want) {
+		t.Errorf("as a path: keys %q, want %q", pk, want)
+	}
+	for i := range want {
+		want[i] = "p/" + want[i]
+	}
+	if !slices.Equal(hk, want) {
+		t.Errorf("held: keys %q, want %q", hk, want)
+	}
+	noSentinel(t, hk, asHeld)
+	pm, hm := heldManifest(t, asPath), heldManifest(t, asHeld)
+	if hm.Coverage.Complete || hm.Coverage.Unreadable != 1 || pm.Coverage.Unreadable != hm.Coverage.Unreadable {
+		t.Errorf("coverage as a path %+v, held %+v", pm.Coverage, hm.Coverage)
+	}
+}

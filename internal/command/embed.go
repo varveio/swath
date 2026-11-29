@@ -56,7 +56,8 @@ type embedding struct {
 	progress func(inventory.ProgressSnapshot)
 	feed     chan inventory.ProgressSnapshot
 	fed      chan struct{}
-	run      *embedRun // nil: the run stopped before it listed (inventory.Run)
+	held     *source.Held // listed instead of SOURCE, nil for none
+	run      *embedRun    // nil: the run stopped before it listed (inventory.Run)
 	final    *inventory.ProgressSnapshot
 	canceled error // canceledBy(ctx, the run's error), once it is settled
 }
@@ -152,6 +153,8 @@ var listing = make(chan struct{}, 1)
 // List runs swath list args (its flags, then -- and SOURCE) in this
 // process for a program that embeds swath, through the code Main runs, and
 // returns how it ended; the lines Main prints at the end go to stderr too.
+// With held, the run lists that directory, held open by the caller, in
+// place of SOURCE, which args then leave out.
 // Unlike Main it sets no signal handling and no forced exit: cancelling ctx
 // stops the run. It turns the Azure SDK's own log off, as Main does. Calls
 // run one at a time; a call whose ctx ends while it waits for its turn, or
@@ -160,7 +163,7 @@ var listing = make(chan struct{}, 1)
 // handed a snapshot at the progress file's cadence, the latest one when it
 // is slow, and the final one once the command has ended, before List
 // returns; List waits for it to return.
-func List(ctx context.Context, args []string, stdout, stderr io.Writer, progress func(inventory.ProgressSnapshot)) ListEnd {
+func List(ctx context.Context, args []string, held *source.Held, stdout, stderr io.Writer, progress func(inventory.ProgressSnapshot)) ListEnd {
 	notRun := func(err error) ListEnd {
 		o := classify(err, nil, "")
 		return ListEnd{Err: err, Class: o.Class, ExitCode: o.ExitCode, Canceled: ctx.Err()}
@@ -174,7 +177,7 @@ func List(ctx context.Context, args []string, stdout, stderr io.Writer, progress
 		<-listing
 		return notRun(fmt.Errorf("before the run: %w", ctx.Err()))
 	}
-	e := &embedding{ctx: ctx, progress: progress}
+	e := &embedding{ctx: ctx, progress: progress, held: held}
 	end := func() ListEnd {
 		defer func() { <-listing }() // a panic out of the command too
 		return list(ctx, e, args, stdout, stderr)

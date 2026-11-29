@@ -180,6 +180,10 @@ type Request struct {
 	Options any                    // the provider's options value (Flags or Defaults)
 	Workers int                    // the order stage's worker count
 	Warn    func(code, msg string) // one-time warnings for the user (code: a source.Warn*); never nil
+	// Held, if set, is a local directory the caller holds open, listed
+	// instead of Root (then ""). Only the local provider (scheme "") takes
+	// one.
+	Held *source.Held
 }
 
 // Source is an opened provider bound to the pipeline (see Bind). It may

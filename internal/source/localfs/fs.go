@@ -373,6 +373,11 @@ type Provider struct {
 	prefix   string
 	prune    func(string) bool // immutable directory predicate, set before workers start
 	keyOut   func(string) bool // the filters' key-only exclusion (filter.Spec.KeyExcluded), set before workers start
+	// base is a held root's key base (OpenHeld): a storage-relative
+	// directory key every key starts with, which names nothing below the
+	// held directory and is never opened; "" otherwise. uri is OpenHeld's
+	// label for the held directory, the locator's root.
+	base, uri string
 	// unreadable is told the key prefix of a directory that could not be
 	// opened (Opened.Begin's unreadable; nil: nobody asks), set before
 	// workers start.
@@ -459,14 +464,18 @@ func New(root string, opt Options) (*Provider, error) {
 
 // Root is the root directory range: for a held root (OpenDir), the
 // directory at prefix, opened from it by its names, "." for itself
-// (descend: path.Base of "" is ".").
+// (descend: path.Base of "" is "."), its key base before them (OpenHeld).
 func (p *Provider) Root() Range {
 	if p.held == nil {
 		return Range{path: p.root}
 	}
 	names, _ := keyNames(p.prefix, true) // checked by OpenDir
-	return Range{path: p.rootPath(), prefix: p.prefix, at: p.held, below: max(1, len(names))}
+	return Range{path: p.rootPath(), prefix: p.base + p.prefix, at: p.held, below: max(1, len(names))}
 }
+
+// isRoot says r is the root directory's range (Root), whose key prefix
+// is the key base.
+func (p *Provider) isRoot(r Range) bool { return r.prefix == p.base }
 
 // rootPath names a held root's listed directory in messages: its key
 // below the held directory, "." for that directory itself.
@@ -826,7 +835,7 @@ func (p *Provider) leftOut(key string, dir, known bool) bool {
 // unreadableDir tells the run (Opened.Begin's unreadable) of a directory
 // below the root that could not be opened.
 func (p *Provider) unreadableDir(r Range) {
-	if p.unreadable != nil && r.prefix != "" {
+	if p.unreadable != nil && !p.isRoot(r) {
 		p.unreadable(r.prefix)
 	}
 }
