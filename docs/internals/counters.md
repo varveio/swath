@@ -438,6 +438,9 @@ Discarded speculative work is `overfetch_keys` and `child_empty.*` below.
 | `rate.wait_ns` | count | ns | request_rate | time those attempts waited, summed |
 | `credentials.refreshes` | count | refreshes |  | signing credentials fetched after the first: ahead of their expiry (by the smaller of 5 minutes and a quarter of their lifetime), or renewed; 0 for credentials that do not expire, --anonymous, a bearer token or a supplied client |
 | `credentials.expired_refreshes` | count | refreshes |  | renewals fetched after an expired-token answer (ExpiredToken, ExpiredTokenException, TokenRefreshRequired) to credentials that can expire, its request retried once: one per generation of credentials, however many requests it refused |
+| `token_check.pages` | count | pages |  | range-engine pages that ended on an entry XML cannot carry (a C0 control other than tab and newline, U+FFFE, U+FFFF, invalid UTF-8) with a continuation token, whose next page was checked against a start-after listing (a store that writes the key into the token as text changes it there) |
+| `token_check.requests` | count | requests |  | start-after list requests sent to check those tokens |
+| `token_check.unverified` | count | pages |  | of token_check.pages, those not checked: the entry after the page's last was more than 4 pages past the bound, or behind another such entry |
 <!-- s3:end -->
 
 ### The S3 folder walk (`--s3-listing tree`)
@@ -486,6 +489,9 @@ the run (`protocol`), so a report shows at most one of them; `tree.limit.*` are 
 | `rate.wait_ns` | count | ns | request_rate | time those attempts waited, summed |
 | `credentials.refreshes` | count | refreshes |  | signing credentials fetched after the first: ahead of their expiry (by the smaller of 5 minutes and a quarter of their lifetime), or renewed; 0 for credentials that do not expire, --anonymous, a bearer token or a supplied client |
 | `credentials.expired_refreshes` | count | refreshes |  | renewals fetched after an expired-token answer (ExpiredToken, ExpiredTokenException, TokenRefreshRequired) to credentials that can expire, its request retried once: one per generation of credentials, however many requests it refused |
+| `token_check.pages` | count | pages |  | range-engine pages that ended on an entry XML cannot carry (a C0 control other than tab and newline, U+FFFE, U+FFFF, invalid UTF-8) with a continuation token, whose next page was checked against a start-after listing (a store that writes the key into the token as text changes it there) |
+| `token_check.requests` | count | requests |  | start-after list requests sent to check those tokens |
+| `token_check.unverified` | count | pages |  | of token_check.pages, those not checked: the entry after the page's last was more than 4 pages past the bound, or behind another such entry |
 | `tree.folders_started` | count | folders |  | folders whose listing began (the walk's root and every child folder) |
 | `tree.folders_completed` | count | folders |  | folders read whole, checked, sorted and handed on |
 | `tree.pages` | count | pages |  | delimited listing pages answered (a page the client retried is one) |

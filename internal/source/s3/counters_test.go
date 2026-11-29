@@ -53,8 +53,8 @@ func TestDocsCounters(t *testing.T) {
 // TestCountersMatchIDs: one client counter definition per ID; keys unique
 // across the engine's and the client's.
 func TestCountersMatchIDs(t *testing.T) {
-	if len(clientCounters) != cCredentialExpired+1 {
-		t.Fatalf("%d client definitions for %d IDs", len(clientCounters), cCredentialExpired+1)
+	if len(clientCounters) != cTokenCheckUnverified+1 {
+		t.Fatalf("%d client definitions for %d IDs", len(clientCounters), cTokenCheckUnverified+1)
 	}
 	for _, defs := range [][]counters.Def{Counters, treeCounters} {
 		seen := map[string]bool{}
