@@ -34,6 +34,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -532,7 +533,7 @@ func (o *options) stores(ctx context.Context) (map[string]*store, *signingSecret
 
 func printCatalog(w io.Writer, checks []check) {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tBASIS\tRULE\tSEEN")
+	fmt.Fprintln(tw, "ID\tBASIS\tDOC\tRULE\tSEEN")
 	for _, c := range checks {
 		basis := string(c.basis)
 		if c.versions {
@@ -541,7 +542,7 @@ func printCatalog(w io.Writer, checks []check) {
 		if c.costly {
 			basis += ", -costly"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", c.id, basis, c.rule, c.seen)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", c.id, basis, cmp.Or(c.doc, "-"), c.rule, c.seen)
 	}
 	tw.Flush()
 }

@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -164,6 +165,26 @@ func TestErrorBodyIsNotAPage(t *testing.T) {
 		}
 		if res.Verdict != want {
 			t.Errorf("%s on listings answered 200 <Error>: %s %v, want %s", res.ID, outcome(res), res.Findings, want)
+		}
+	}
+}
+
+// TestCatalogDocs: each check whose basis is documented names the AWS
+// page that states its rule, and no other check names one; -list shows
+// it on the check's line.
+func TestCatalogDocs(t *testing.T) {
+	var out strings.Builder
+	printCatalog(&out, catalog(1))
+	lines := strings.Split(out.String(), "\n")[1:]
+	for i, c := range catalog(1) {
+		switch {
+		case c.basis == documented && !strings.HasPrefix(c.doc, "https://docs.aws.amazon.com/"):
+			t.Errorf("%s: documented, and its doc is %q", c.id, c.doc)
+		case c.basis != documented && c.doc != "":
+			t.Errorf("%s: %s, with a doc %q", c.id, c.basis, c.doc)
+		}
+		if f := strings.Fields(lines[i]); f[0] != c.id || !slices.Contains(f, cmp.Or(c.doc, "-")) {
+			t.Errorf("-list: %q lacks %s's doc", lines[i], c.id)
 		}
 	}
 }

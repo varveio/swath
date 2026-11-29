@@ -57,7 +57,8 @@ The groups: **keys and order** is `key-charset`, `order-prefix-key`, `order-unno
 `start-after-*` and `bounds-special` checks and `long-key-bounds`; **pages** is `token-resume`, `page-shape`
 and `max-keys-cap`; **folders** is `delimiter-spellings`, `prefixes-encoded-order`, `delimiter-paginated` and
 `delimiter-start-after`; **versions** is the three `versions-*` checks; **writes** is `conditional-put`,
-`overwrite-order` and `metadata`. `swath-s3check -list` gives each check's rule.
+`overwrite-order` and `metadata`. `swath-s3check -list` gives each check's rule and, for a documented one, the
+AWS page that states it.
 
 The runs used the checker at `fca0386f`. Since then it reports an entry at or before `start-after` as a stop,
 not silent, a 200 whose body holds what XML 1.0 cannot carry as a stop, not an error, and the three rules AWS documents (1,000 keys a page;
@@ -164,8 +165,8 @@ and `-read-only -root ROOT` judges them. How the checks and the cleanup work is 
 [S3 internals](../internals/providers/s3.md#store-conformance).
 
 `-report run.json > report.md` turns a receipt into a Markdown report for the store's provider: what Swath and
-the checker are, the run, each check that did not conform with its rule and the requests and answers behind it,
-and the command that repeats it. It reads only the receipt, so it needs no credentials.
+the checker are, the run, each check that did not conform (its rule, the AWS page that states a documented one,
+and the requests and answers behind it), and the command that repeats it. It reads only the receipt, so it needs no credentials.
 
 For the breadth of the S3 API beyond listing, see Ceph's
 [`s3-tests`](https://github.com/ceph/s3-tests) and Tigris's

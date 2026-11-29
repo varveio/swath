@@ -56,7 +56,7 @@ func (r *runner) run(ctx context.Context, checks []check) []*result {
 		if ctx.Err() != nil {
 			break
 		}
-		res := &result{ID: c.id, Rule: c.rule, Basis: c.basis, Seen: c.seen, Verdict: conforms}
+		res := &result{ID: c.id, Rule: c.rule, Basis: c.basis, Doc: c.doc, Seen: c.seen, Verdict: conforms}
 		out = append(out, res)
 		switch {
 		case c.writes && r.phase != full:

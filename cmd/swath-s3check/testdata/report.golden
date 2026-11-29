@@ -25,7 +25,7 @@
 
 Rule: start-after a folder name lists the folder's keys, whatever sorts between them.
 
-Basis: documented: AWS's S3 documentation states this rule.
+Basis: documented: AWS's S3 documentation states this rule (<https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html>).
 
 Verdict: deviates silent.
 
@@ -45,7 +45,7 @@ GET /?list-type=2&encoding-type=url&prefix=swath-s3check%2F20261129T120000Z-beef
 
 Rule: PUT honors If-None-Match: \* and If-Match.
 
-Basis: documented: AWS's S3 documentation states this rule.
+Basis: documented: AWS's S3 documentation states this rule (<https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html>).
 
 Verdict: deviates stop.
 

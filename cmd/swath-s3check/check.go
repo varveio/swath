@@ -51,6 +51,7 @@ type check struct {
 	id       string
 	rule     string // what S3 does, in a sentence
 	basis    basis
+	doc      string // documented: the AWS page that states the rule
 	seen     string // where it has been seen to deviate or differ
 	versions bool   // needs the versioned bucket
 	writes   bool   // writes beyond planting its fixture, or needs bodies: not in a read-only run
@@ -63,6 +64,7 @@ type result struct {
 	ID        string     `json:"id"`
 	Rule      string     `json:"rule"`
 	Basis     basis      `json:"basis"`
+	Doc       string     `json:"doc,omitempty"`  // the AWS page that states a documented rule
 	Seen      string     `json:"seen,omitempty"` // where it has deviated or differed before
 	Verdict   verdict    `json:"verdict"`
 	Severity  severity   `json:"severity,omitempty"`
