@@ -177,6 +177,17 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- A continuation token that is the page's last key written as XML text is set back to the key, by key ranges,
+  in the folder walk and in a library page. versitygw 1.11, as Tigris, writes its token so and resumes from the
+  changed bytes: a folder of 3,000 keys holding a control character beside 3,000 others listed 1,000 of 6,000
+  keys and exited 0, where the token check could not verify the page, and Tigris's folder walk listed 1,200 of
+  2,000. From the key itself both resume exactly (`token_check.repaired`).
+- A page holding a key outside the requested prefix stops the run with exit 1, cause `protocol`, current
+  objects and versions alike. SeaweedFS matches a prefix holding `//` as if folded to `/`, and
+  `s3://bucket/d/a//` listed `d/a/b` and exited 0.
+- The folder walk asks for at least two entries a page. With `--page-size 1` Tigris answered a folder with its
+  marker alone, marked final, and MinIO a top level with one folder and then an empty page: the walk listed 32
+  and 1 of 1,235 keys and exited 0.
 - A listing of an S3-compatible store that ends a listing early, run within a minute of writing the keys, no
   longer exits 0 with keys missing. The end check counted only keys modified before the run started (less a
   minute for the clocks), so on MinIO such a run listed 13,600 of 16,000 keys. A key written since still
