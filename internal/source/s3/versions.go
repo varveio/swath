@@ -314,7 +314,8 @@ func textMarker(out *client.VersionPage) (repaired bool) {
 			last, lastID = cp, ""
 		}
 	}
-	if !tokenRisk(last) || out.NextKeyMarker == last || out.NextKeyMarker != xmlTextForm(last) || out.NextVersionIDMarker != lastID {
+	text := xmlTextForm(last) // sent unencoded, so compared as sent too: decoding a key's % or + changes it
+	if !tokenRisk(last) || out.NextKeyMarker == last || out.NextKeyMarker != text && out.SentNextKeyMarker != text || out.NextVersionIDMarker != lastID {
 		return false
 	}
 	out.NextKeyMarker = last

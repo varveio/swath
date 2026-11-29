@@ -524,6 +524,7 @@ func (p *parser) finishVersions() (*VersionPage, error) {
 // ("p/a+b" to "p/a b") or fail on ("p/100%"). So when it names the
 // page's entry only as sent, it is kept as sent; else it is decoded.
 func readMarker(pg *VersionPage) error {
+	pg.SentNextKeyMarker = pg.NextKeyMarker
 	dec, err := unescapeString(pg.NextKeyMarker)
 	if pg.names(pg.NextKeyMarker) && (err != nil || !pg.names(dec)) {
 		pg.MarkerAsSent = true

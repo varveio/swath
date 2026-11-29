@@ -102,6 +102,9 @@ type VersionPage struct {
 	// MarkerAsSent: under encoding-type=url, NextKeyMarker was kept as
 	// sent (readMarker).
 	MarkerAsSent bool
+	// SentNextKeyMarker is NextKeyMarker as the page sent it, before any
+	// decoding: a store that writes it as text (Tigris) does not encode it.
+	SentNextKeyMarker string
 }
 
 // Error is an S3 error response (or an HTTP failure without one).

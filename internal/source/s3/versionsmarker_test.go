@@ -8,6 +8,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -244,5 +247,31 @@ func TestVersionsInclusiveKeyMarker(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestVersionsTextMarkerEncodedKey: Tigris sends NextKeyMarker as raw
+// text under encoding-type=url. For a key holding % (or +) as well as a
+// control character, the decoded marker ("p/aA�" for "p/a%41\x01")
+// is not the key's text form, while the marker as sent is: the repair
+// must recognize it as sent, or the next page resumes past every key in
+// between.
+func TestVersionsTextMarkerEncodedKey(t *testing.T) {
+	body := `<ListVersionsResult><EncodingType>url</EncodingType><IsTruncated>true</IsTruncated>` +
+		"<NextKeyMarker>p/a%41�</NextKeyMarker><NextVersionIdMarker>v1</NextVersionIdMarker>" +
+		`<Version><Key>p%2Fa%2541%01</Key><VersionId>v1</VersionId><IsLatest>true</IsLatest>` +
+		`<LastModified>2026-11-29T00:00:00.000Z</LastModified><ETag>"e"</ETag><Size>1</Size></Version></ListVersionsResult>`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, body) }))
+	t.Cleanup(srv.Close)
+	c, err := client.New(context.Background(), client.Config{Endpoint: srv.URL, PathStyle: true, Anonymous: true, Region: "us-east-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.ListObjectVersions(context.Background(), &client.VersionsInput{Bucket: "b", MaxKeys: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !textMarker(out) || out.NextKeyMarker != "p/a%41\x01" {
+		t.Fatalf("marker %q, want the key %q", out.NextKeyMarker, "p/a%41\x01")
 	}
 }

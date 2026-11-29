@@ -142,6 +142,7 @@ func referenceVersions(body []byte) (*VersionPage, error) {
 			}
 			return slices.ContainsFunc(pg.Versions, func(v Version) bool { return v.Key == k && v.VersionID == pg.NextVersionIDMarker })
 		}
+		pg.SentNextKeyMarker = pg.NextKeyMarker
 		m, err := url.QueryUnescape(pg.NextKeyMarker)
 		switch {
 		case named(pg.NextKeyMarker) && (err != nil || !named(m)):

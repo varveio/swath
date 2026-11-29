@@ -184,7 +184,17 @@ Notable changes per release. The human summary of the current release is in the
   the versions listing's `NextKeyMarker` the same way, and the next page from it came back empty and final: three
   versions under a prefix listed as one, exit 0. When a page ends on such a key and its marker is that key as XML
   text with the page's last version id, swath now continues from the key itself, which Tigris resumes from
-  exactly (`versions.markers_repaired`). Other stores' markers are followed as sent.
+  exactly (`versions.markers_repaired`), whether or not the key also holds `%` or `+`. Other stores' markers
+  are followed as sent.
+- `--all-versions` on Ceph RGW no longer stalls on a prefix or key holding `%`, and no longer stops with "raw
+  listing out of order" when a range splits. RGW echoes `Prefix` and `KeyMarker` unencoded under
+  `encoding-type=url`, which swath decoded, failed on, and asked again without end (0 rows after 30 s); swath
+  no longer reads them. RGW also lists the key marker's own versions, which swath now drops (`bound_drops`).
+  Exact at page sizes 1, 2 and 1000 on RGW 19.2.0.
+- `--all-versions` on LocalStack follows its `NextKeyMarker`, which LocalStack sends as the raw key under
+  `encoding-type=url`, as sent (`versions.markers_as_sent`): decoded, `p/a+b` became `p/a b` and listed one key
+  of three, exit 0, and `p/100%` stalled. A marker that neither decodes nor names the page's last entry now stops
+  the run with exit 1, cause `protocol`.
 - An S3-compatible store that ends a listing early no longer yields a complete-looking dataset with keys
   missing. MinIO answers a start key inside a folder with an empty or short final page while keys follow (when
   more than about `max-keys` keys start with the folder's name followed by a character below `/`); Swath took
