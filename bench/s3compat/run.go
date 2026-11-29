@@ -82,13 +82,21 @@ func (r *runner) run(ctx context.Context, checks []check) []*result {
 		case err != nil:
 			res.Verdict, res.Error = failed, err.Error()
 		}
-		// Findings and errors quote keys and URLs: they are scrubbed too.
-		res.Error = r.scrub.text(res.Error)
-		for i, f := range res.Findings {
-			res.Findings[i] = r.scrub.text(f)
-		}
+		r.finish(res)
 	}
 	return out
+}
+
+// finish scrubs what res quotes of the store's answers.
+func (r *runner) finish(res *result) {
+	// Findings and errors quote keys and URLs: they are scrubbed too.
+	res.Error = r.scrub.text(res.Error)
+	for i, f := range res.Findings {
+		res.Findings[i] = r.scrub.text(f)
+	}
+	for i, k := range res.Refused {
+		res.Refused[i] = r.scrub.text(k) // with the store's answer
+	}
 }
 
 // preflight checks that the bucket answers a listing of the run's prefix,

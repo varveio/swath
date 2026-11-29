@@ -6,11 +6,16 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
 )
 
 // TestRecoveryMangledVersionKey: a store that lists a key holding a C0
@@ -144,4 +149,68 @@ func TestPreflightHiddenEntries(t *testing.T) {
 			t.Error("the preflight passed a run prefix holding an open upload")
 		}
 	})
+}
+
+// TestRecordScrubsRequest: what the store sent comes back in later
+// requests (a continuation token, a marker) and in its request id; the
+// receipt's query, key and request id are scrubbed as its body is.
+func TestRecordScrubsRequest(t *testing.T) {
+	scrub := scrubber(idsOf(canary), nil)
+	r := &request{Method: http.MethodGet, Key: "k" + canary, Query: [][2]string{{"continuation-token", "t" + canary + "+/="}}}
+	resp := &response{Status: 200, Header: http.Header{"X-Amz-Request-Id": {"id-" + canary}}}
+	e := record(r, resp, nil, scrub)
+	if b := fmt.Sprintf("%+v", e); strings.Contains(b, canary) {
+		t.Errorf("the key id reached the receipt: %s", b)
+	}
+}
+
+// TestFinishScrubsRefused: the refused keys quote the store's answer,
+// which may echo the caller; they are scrubbed with the findings.
+func TestFinishScrubsRefused(t *testing.T) {
+	r := &runner{scrub: scrubber(idsOf(canary), nil)}
+	res := &result{Refused: []string{"k: 400 " + canary}, Findings: []string{canary}, Error: canary}
+	r.finish(res)
+	if b := fmt.Sprintf("%+v", res); strings.Contains(b, canary) {
+		t.Errorf("the key id reached the result: %s", b)
+	}
+}
+
+// TestSessionTokenRedacted: temporary credentials sign with a session
+// token, which the store may echo; it is scrubbed like the key id.
+func TestSessionTokenRedacted(t *testing.T) {
+	const token = "IQoJb3JpZ2luX2VjEXAMPLESESSIONTOKEN0123456789"
+	e := newEnv(t, quirks{})
+	s := e.mk("bucket", "bkt")
+	s.creds = aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+		return aws.Credentials{AccessKeyID: canary, SecretAccessKey: "secret", SessionToken: token}, nil
+	})
+	keys := idsOf()
+	s.keys = keys
+	if _, err := s.send(context.Background(), &request{Method: http.MethodGet, Query: [][2]string{{"list-type", "2"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := scrubber(keys, nil).text("echo " + token); strings.Contains(got, token) {
+		t.Errorf("the session token survives the scrubber: %s", got)
+	}
+}
+
+// TestEndpointUserinfoRefused: credentials in the endpoint URL would be
+// printed in the commands the tool suggests; such an endpoint is refused.
+func TestEndpointUserinfoRefused(t *testing.T) {
+	o := &options{endpoint: "https://user:pass@example.com", region: "us-east-1", bucket: "b", anonymous: true}
+	if _, _, err := o.stores(context.Background()); err == nil {
+		t.Error("an endpoint with userinfo was accepted")
+	}
+}
+
+// TestReceiptPrivate: a receipt is the store's answers, which may hold
+// what the scrubber misses: it is readable by its owner only.
+func TestReceiptPrivate(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "r.json")
+	if err := (&receipt{}).write(p); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("receipt mode %v (%v), want 0600", fi.Mode().Perm(), err)
+	}
 }

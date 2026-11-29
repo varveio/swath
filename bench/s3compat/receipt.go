@@ -39,14 +39,16 @@ type exchange struct {
 func record(r *request, resp *response, err error, redact redactor) exchange {
 	q := make([]string, len(r.Query))
 	for i, p := range r.Query {
-		q[i] = escape(p[0], false) + "=" + escape(p[1], false)
+		q[i] = escape(redact.text(p[0]), false) + "=" + escape(redact.text(p[1]), false)
 	}
-	e := exchange{Method: r.Method, Key: escape(r.Key, true), Query: strings.Join(q, "&")}
+	// A query and a key can carry what the store sent (a token, a marker):
+	// they are scrubbed before they are escaped, as the body is.
+	e := exchange{Method: r.Method, Key: escape(redact.text(r.Key), true), Query: strings.Join(q, "&")}
 	if err != nil {
 		e.Error = redact.text(err.Error())
 		return e
 	}
-	e.Status, e.RequestID = resp.Status, resp.Header.Get("X-Amz-Request-Id")
+	e.Status, e.RequestID = resp.Status, redact.text(resp.Header.Get("X-Amz-Request-Id"))
 	b := redact(resp.Body)
 	if len(b) > bodyLimit {
 		b, e.Truncated = b[:bodyLimit], true
@@ -94,7 +96,7 @@ func (r *receipt) write(path string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o644)
+	return os.WriteFile(path, append(b, '\n'), 0o600) // the scrubber is targeted, not a guarantee
 }
 
 // summary prints the table: one line a check, then the totals and, when

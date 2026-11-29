@@ -62,7 +62,7 @@ func idsOf(ids ...string) *keyIDs { return &keyIDs{ids: ids} }
 func (k *keyIDs) add(id string) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if !slices.Contains(k.ids, id) {
+	if id != "" && !slices.Contains(k.ids, id) {
 		k.ids = append(k.ids, id)
 	}
 }
@@ -157,6 +157,7 @@ func (s *store) send(ctx context.Context, r *request) (*response, error) {
 		}
 		if s.keys != nil {
 			s.keys.add(creds.AccessKeyID) // before the answer is recorded: it may echo the id
+			s.keys.add(creds.SessionToken)
 		}
 		if err := s.signer.SignHTTP(ctx, creds, req, hash, "s3", s.region, time.Now()); err != nil {
 			return nil, err

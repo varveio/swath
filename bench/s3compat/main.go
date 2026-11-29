@@ -236,7 +236,7 @@ func (o *options) main(w io.Writer) int {
 	}
 	if perr != nil {
 		for _, l := range left {
-			fmt.Fprintln(w, "left:", l)
+			fmt.Fprintln(w, "left:", scrub.text(l))
 		}
 		switch {
 		case len(left) > 0:
@@ -244,7 +244,7 @@ func (o *options) main(w io.Writer) int {
 		case !o.keep && r.j != nil:
 			os.Remove(jpath)
 		}
-		return fail(perr)
+		return fail(errors.New(scrub.text(perr.Error()))) // it may quote the store's answer
 	}
 	rc := &receipt{Tool: "s3compat", Version: buildVersion(), Started: started, Endpoint: redactHost(u.Scheme, u.Host, o.recordEndpoint),
 		Region: o.region, Bucket: o.bucket, Versions: o.versions, Prefix: root, Results: results, Leftovers: left}
@@ -373,6 +373,9 @@ func (o *options) stores(ctx context.Context) (map[string]*store, *keyIDs, error
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return nil, nil, fmt.Errorf("-endpoint %q: not a URL", o.endpoint)
 	}
+	if u.User != nil { // it would be printed in the commands this tool suggests
+		return nil, nil, errors.New("-endpoint: credentials in the URL are not accepted; use the AWS credential chain")
+	}
 	var provider aws.CredentialsProvider
 	keys := idsOf()
 	if !o.anonymous {
@@ -385,6 +388,7 @@ func (o *options) stores(ctx context.Context) (map[string]*store, *keyIDs, error
 			return nil, nil, fmt.Errorf("credentials: %w (or -anonymous)", err)
 		}
 		keys.add(creds.AccessKeyID)
+		keys.add(creds.SessionToken)
 		provider = cfg.Credentials
 	}
 	signer := v4.NewSigner(func(s *v4.SignerOptions) { s.DisableURIPathEscaping = true })
