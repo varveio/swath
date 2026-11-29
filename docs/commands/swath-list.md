@@ -259,7 +259,7 @@ so in its manifest.
 - <a id="option-azure-refuse-hns"></a>[`--azure-refuse-hns`](#option-azure-refuse-hns)\
   refuse an account with a hierarchical namespace instead of listing it
 
-  The run fails as unsupported before any entry is listed, as swath did before 0.5.0. An account whose namespace cannot be established is refused as without it; --azure-assume-flat still asserts a flat one.
+  The run fails as unsupported before any entry is listed, as swath did before 0.5.0. So does an account whose namespace the account calls cannot establish, without the listing that could show it; --azure-assume-flat still asserts a flat one.
 
 ### Local
 

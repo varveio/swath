@@ -19,6 +19,7 @@ import (
 	"github.com/varveio/swath/internal/source/azblob/azblobtest"
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/reader/listing"
+	"github.com/varveio/swath/source"
 )
 
 // queries records the List Blobs queries a fake store is sent.
@@ -130,5 +131,37 @@ func TestWalkHierarchicalRefused(t *testing.T) {
 	}
 	if len(rec.all) != 0 {
 		t.Errorf("%d List Blobs requests, want none", len(rec.all))
+	}
+}
+
+// TestWalkRefuseHNS: a walk of a source opened by source.Open with
+// AzureRefuseHNS refuses, before any List Blobs request, an account whose
+// Get Account Information says its namespace is hierarchical, and one
+// whose namespace no call establishes (no header, and no Data Lake host
+// behind a custom endpoint), in v0.5.0-rc.1's words: listing.ErrUnsupported,
+// "only flat accounts are listed". Without it both are refused, worded
+// otherwise.
+func TestWalkRefuseHNS(t *testing.T) {
+	noCredentials(t)
+	for _, c := range []struct{ hns, want, without string }{
+		{"true", "has a hierarchical namespace (account information); only flat accounts are listed", "the flat provider lists only flat accounts"},
+		{"", "cannot establish that its namespace is flat (", "cannot establish its namespace ("},
+	} {
+		for _, refuse := range []bool{true, false} {
+			rec := &queries{}
+			endpoint := serve(t, rec.record(namespace(c.hns, new(atomic.Int32), azblobtest.Handler(azblobtest.NewStore([]string{"a/b"}), account, container))))
+			src, err := source.Open(context.Background(), "az://"+account+"/"+container, source.Options{Endpoint: endpoint, Anonymous: true, AzureRefuseHNS: refuse})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = src.Walk(context.Background(), listing.WalkRequest{}, func(listing.WalkBatch) error { return nil })
+			src.Close()
+
+			want := map[bool]string{true: c.want, false: c.without}[refuse]
+			if !errors.Is(err, listing.ErrUnsupported) || !strings.Contains(err.Error(), want) ||
+				strings.Contains(err.Error(), "only flat accounts are listed") != refuse || len(rec.all) != 0 {
+				t.Errorf("hns %q, AzureRefuseHNS %v: %v after %d List Blobs requests, want ErrUnsupported %q before any", c.hns, refuse, err, len(rec.all), want)
+			}
+		}
 	}
 }

@@ -7,8 +7,9 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
-- `--azure-refuse-hns` (`command.ListOptions.AzureRefuseHNS`, `azblob.Options.RefuseHNS`) refuses an Azure account
-  with a hierarchical namespace as unsupported before any entry is listed, as 0.5.0-rc.1 did, instead of listing it
+- `--azure-refuse-hns` (`command.ListOptions.AzureRefuseHNS`, and `source.Options.AzureRefuseHNS` for a live walk)
+  refuses an Azure account with a hierarchical namespace, or one whose namespace cannot be established, as unsupported
+  before any listing request, in 0.5.0-rc.1's words ("only flat accounts are listed"), instead of listing it
   directory by directory. `listing.WalkRequest.RequeueExhausted` asks a live walk's page whose client retries are
   spent again until the walk's context ends, as 0.5.0-rc.1 did, instead of ending the walk with `ErrUnavailable`
   (#716), for a caller whose context has a deadline. Neither default changes.

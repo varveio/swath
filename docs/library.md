@@ -316,7 +316,8 @@ What differs from S3:
   refuses it as unsupported with `ListOptions.AzureRefuseHNS`, `--azure-refuse-hns`; the
   library's walk does not yet): each walk first asks the
   account's namespace with the same calls, and a hierarchical namespace, or one they cannot read, is
-  `listing.ErrUnsupported` before any listing. Its ranges are listed in byte order whatever order Azure lists in.
+  `listing.ErrUnsupported` before any listing. With `source.Options.AzureRefuseHNS` its message is 0.5.0-rc.1's,
+  which says "only flat accounts are listed". Its ranges are listed in byte order whatever order Azure lists in.
 
 ## Google Cloud Storage
 

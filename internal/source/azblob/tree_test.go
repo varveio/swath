@@ -285,17 +285,54 @@ func TestTreeNotNewFlat(t *testing.T) {
 	}
 }
 
-// TestTreeRefuseHNS: with RefuseHNS, Open refuses an account whose Get
-// Account Information reports a hierarchical namespace
-// (source.Unsupported), as v0.5.0-rc.1 did, before any listing request;
-// without it the account opens for a tree listing.
+// TestTreeRefuseHNS: with RefuseHNS, admission refuses, as v0.5.0-rc.1
+// did (source.Unsupported, "only flat accounts are listed"), an account
+// whose Get Account Information reports a hierarchical namespace and one
+// whose account calls cannot tell (a missing header), sending none of the
+// listing probe that would show it, for Open and OpenVersions alike and
+// before any listing request. Flat still lists such an account as flat, and
+// a credential refused (a container SAS's 403) or that cannot be had is
+// still its own failure, also with no probe. Without RefuseHNS the account
+// opens for a tree listing.
 func TestTreeRefuseHNS(t *testing.T) {
-	store := azblobtest.NewTreeStore(hnsCorpus(10))
-	_, err := Open(context.Background(), "az://acct/c", Options{Client: store, Workers: 1, RefuseHNS: true})
-	if !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), "has a hierarchical namespace (account information); only flat accounts are listed") || len(store.Log()) != 0 {
-		t.Fatalf("RefuseHNS: %v after %d listing requests, want source.Unsupported before any", err, len(store.Log()))
+	ctx := context.Background()
+	opens := []struct {
+		name string
+		open func(Options) error
+	}{
+		{"Open", func(o Options) error { _, err := Open(ctx, "az://acct/c", o); return err }},
+		{"OpenVersions", func(o Options) error { _, err := OpenVersions(ctx, "az://acct/c", o); return err }},
 	}
-	src, err := Open(context.Background(), "az://acct/c", Options{Client: store, Workers: 1})
+	for _, o := range opens {
+		for _, c := range []struct {
+			api         func(API) API
+			want        string
+			unsupported bool
+		}{
+			{func(a API) API { return a }, "account acct has a hierarchical namespace (account information); only flat accounts are listed", true},
+			{func(a API) API { return silentInfo{a} }, "account acct: cannot establish that its namespace is flat (", true},
+			{func(a API) API { return refusedInfo{a} }, "account acct: Azure Blob 403 AuthorizationFailure", false},
+		} {
+			store := azblobtest.NewTreeStore(hnsCorpus(10))
+			api := c.api(store)
+			err := o.open(Options{Client: api, Workers: 1, RefuseHNS: true})
+			if err == nil || errors.Is(err, source.ErrUnsupported) != c.unsupported || !strings.Contains(err.Error(), c.want) ||
+				strings.Contains(err.Error(), "only flat accounts are listed") != c.unsupported || len(store.Log()) != 0 {
+				t.Fatalf("%s, %T: %v after %d listing requests, want %q before any", o.name, api, err, len(store.Log()), c.want)
+			}
+		}
+
+		store := azblobtest.NewTreeStore(hnsCorpus(10))
+		if err := o.open(Options{Client: silentInfo{store}, Workers: 1, RefuseHNS: true, Flat: true}); err != nil || len(store.Log()) != 0 {
+			t.Fatalf("%s, asserted flat: %v after %d listing requests, want opened flat before any", o.name, err, len(store.Log()))
+		}
+		c := &pages{err: &objhttp.CredentialError{Source: "Entra ID (DefaultAzureCredential)", Err: errors.New("no credential in the chain")}}
+		if err := o.open(Options{Client: c, Workers: 1, RefuseHNS: true}); errors.Is(err, source.ErrUnsupported) || objhttp.Label(err) != "auth" || c.lists.Load() != 0 {
+			t.Fatalf("%s, no credential: %v (class %q) after %d listing requests, want auth before any", o.name, err, objhttp.Label(err), c.lists.Load())
+		}
+	}
+
+	src, err := Open(ctx, "az://acct/c", Options{Client: azblobtest.NewTreeStore(hnsCorpus(10)), Workers: 1})
 	if _, ok := src.(*OpenedTree); err != nil || !ok {
 		t.Fatalf("default: %T %v, want a tree listing", src, err)
 	}

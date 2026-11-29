@@ -33,7 +33,8 @@ Rules shared by every object store are in [Choose a source](README.md#credential
 
 **Namespace detection.** Before listing, swath checks the account's namespace. A flat namespace uses
 key ranges; a hierarchical namespace is listed directory by directory, or refused as unsupported (exit 2) with
-`--azure-refuse-hns`. When the account checks cannot tell,
+`--azure-refuse-hns`, which also refuses a namespace the account checks cannot tell without trying a directory
+listing. When the account checks cannot tell,
 a directory listing can establish a hierarchical namespace. Otherwise the run is refused unless
 `--azure-assume-flat` asserts a flat namespace. That assertion never overrides an affirmative hierarchical
 result. A credential refused during the check ends the run as an authentication failure (exit 1, cause
