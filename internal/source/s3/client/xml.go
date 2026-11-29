@@ -8,6 +8,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -58,7 +59,7 @@ type parser struct {
 	encoding  span
 
 	// ListObjectVersions only.
-	nextKey, nextVID, prefix, keyMarker span
+	nextKey, nextVID span
 }
 
 const (
@@ -221,11 +222,7 @@ func (p *parser) versionsBody(self []byte) error {
 			s = &p.nextKey
 		case "NextVersionIdMarker":
 			s = &p.nextVID
-		case "Prefix":
-			s = &p.prefix
-		case "KeyMarker":
-			s = &p.keyMarker
-		default:
+		default: // the echoes (Prefix, KeyMarker) too: nothing reads them
 			if err := p.skip(name, empty); err != nil {
 				return err
 			}
@@ -433,9 +430,9 @@ func (p *parser) shared(t []byte, i int, field func(*objSpan) span) span {
 	return p.store(t)
 }
 
-// decode URL-decodes keys, prefixes and the spans given when the response
-// says encoding-type=url, once and in place (decoding only shrinks).
-func (p *parser) decode(more ...*span) error {
+// decode URL-decodes keys and prefixes when the response says
+// encoding-type=url, once and in place (decoding only shrinks).
+func (p *parser) decode() error {
 	if p.text(p.encoding) != "url" {
 		return nil
 	}
@@ -446,11 +443,6 @@ func (p *parser) decode(more ...*span) error {
 	}
 	for i := range p.prefixes {
 		if err := p.unescape(&p.prefixes[i]); err != nil {
-			return err
-		}
-	}
-	for _, s := range more {
-		if err := p.unescape(s); err != nil {
 			return err
 		}
 	}
@@ -503,11 +495,10 @@ func (p *parser) finish() (*Page, error) {
 }
 
 // finishVersions turns a ListVersionsResult's spans into its page. The
-// NextKeyMarker is decoded like keys, and the echoed Prefix and KeyMarker
-// are decoded only to refuse a malformed escape; version IDs and the
+// NextKeyMarker is read by readMarker; version IDs and the
 // NextVersionIdMarker are not encoded by S3 and are kept verbatim.
 func (p *parser) finishVersions() (*VersionPage, error) {
-	if err := p.decode(&p.nextKey, &p.prefix, &p.keyMarker); err != nil {
+	if err := p.decode(); err != nil {
 		return nil, err
 	}
 	defer p.own()()
@@ -519,7 +510,79 @@ func (p *parser) finishVersions() (*VersionPage, error) {
 			DeleteMarker: s.deleteMarker}
 	}
 	pg.CommonPrefixes = p.prefixStrings()
+	if p.text(p.encoding) == "url" {
+		readMarker(pg)
+	}
 	return pg, nil
+}
+
+// readMarker reads the NextKeyMarker of a page sent with
+// encoding-type=url. AWS, Ceph RGW, MinIO and s3proxy encode it as they
+// encode keys (measured 2026-11-29), and it is decoded. LocalStack (3.8
+// and 4.14) encodes <Key> but sends the marker as the key itself, so
+// decoding it names another key: "p/a+b" becomes "p/a b", "p/a%41"
+// becomes "p/aA", and "p/100%" does not decode at all.
+//
+// So the marker is taken as sent when it cannot have been encoded: it
+// does not decode; or, as sent, it is the key of the entry the page's
+// markers name and decoded it is not; or it holds a byte no URL encoding
+// leaves raw (a control character, space, DEL or a byte above 0x7F).
+// Otherwise it is decoded. A marker taken as sent that decoding would
+// change sets MarkerAsSent.
+func readMarker(pg *VersionPage) {
+	sent := pg.NextKeyMarker
+	dec, err := unescapeString(sent)
+	switch {
+	case err != nil:
+	case dec == sent:
+		return
+	case pg.names(dec):
+		pg.NextKeyMarker = dec
+		return
+	case !pg.names(sent) && !rawByte(sent):
+		pg.NextKeyMarker = dec
+		return
+	}
+	pg.MarkerAsSent = true
+}
+
+// names reports whether key is the entry the page's markers name: a
+// version or delete marker of key with the NextVersionIdMarker, or, when
+// there is none (the page ends at a common prefix), a common prefix.
+func (pg *VersionPage) names(key string) bool {
+	if pg.NextVersionIDMarker == "" {
+		return slices.Contains(pg.CommonPrefixes, key)
+	}
+	for i := range pg.Versions {
+		if v := &pg.Versions[i]; v.Key == key && v.VersionID == pg.NextVersionIDMarker {
+			return true
+		}
+	}
+	return false
+}
+
+// rawByte reports whether s holds a byte that URL encoding never leaves
+// raw: a control character, space, DEL or a byte above 0x7F.
+func rawByte(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c <= ' ' || c >= 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+// unescapeString is unescape on a copy of s.
+func unescapeString(s string) (string, error) {
+	if !strings.ContainsAny(s, "%+") {
+		return s, nil
+	}
+	p := parser{arena: []byte(s)}
+	sp := span{0, uint32(len(s))}
+	if err := p.unescape(&sp); err != nil {
+		return "", err
+	}
+	return string(p.arena[:sp.n]), nil
 }
 
 // text views an arena span as a string. In finish the arena is the page's
@@ -544,7 +607,7 @@ func (p *parser) unescape(s *span) error {
 		w := pct
 		for r := pct; ; {
 			if r+2 >= len(b) || !ishex(b[r+1]) || !ishex(b[r+2]) {
-				return syntax("invalid URL escape in %q", b)
+				return badEscape(b)
 			}
 			b[w] = unhex(b[r+1])<<4 | unhex(b[r+2])
 			w, r = w+1, r+3
@@ -566,7 +629,7 @@ func (p *parser) unescape(s *span) error {
 			b[w] = ' '
 		case '%':
 			if r+2 >= len(b) || !ishex(b[r+1]) || !ishex(b[r+2]) {
-				return syntax("invalid URL escape in %q", b)
+				return badEscape(b)
 			}
 			b[w] = unhex(b[r+1])<<4 | unhex(b[r+2])
 			r += 2
@@ -577,6 +640,14 @@ func (p *parser) unescape(s *span) error {
 	}
 	s.n = uint32(w)
 	return nil
+}
+
+// badEscape refuses a value that does not decode. The document parsed
+// whole, so the store sent it so: an invalid page, which asking again
+// would not change (a syntax error is retried, and the page asked again
+// without end).
+func badEscape(b []byte) error {
+	return fmt.Errorf("%w: invalid URL escape in %q", objhttp.ErrInvalidPage, b)
 }
 
 func ishex(c byte) bool {

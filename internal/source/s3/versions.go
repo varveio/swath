@@ -277,6 +277,9 @@ func (p *provider[P]) fetchVersions(ctx context.Context, api VersionsAPI, q *key
 		}
 		p.Set().Add(p.ID(cB2LatestCleared), int64(cleared))
 	}
+	if out.IsTruncated && out.MarkerAsSent {
+		p.Set().Inc(p.ID(cMarkersAsSent))
+	}
 	if textMarker(out) {
 		p.Set().Inc(p.ID(cMarkersRepaired))
 	}

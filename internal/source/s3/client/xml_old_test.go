@@ -7,7 +7,8 @@ package client
 // changes, kept verbatim but for its identifiers (prefixed "old") as the
 // oracle of the differential tests in xml_diff_test.go: the scanner must
 // accept and refuse the same documents and return the same pages and
-// errors.
+// errors. Changes since to what is decoded are made here too, each marked
+// "Since:".
 
 import (
 	"bytes"
@@ -35,7 +36,7 @@ type oldParser struct {
 	encoding  span
 
 	// ListObjectVersions only.
-	nextKey, nextVID, prefix, keyMarker span
+	nextKey, nextVID span
 }
 
 const (
@@ -196,11 +197,7 @@ func (p *oldParser) versionsBody(self []byte) error {
 			s = &p.nextKey
 		case "NextVersionIdMarker":
 			s = &p.nextVID
-		case "Prefix":
-			s = &p.prefix
-		case "KeyMarker":
-			s = &p.keyMarker
-		default:
+		default: // Since: the echoes (Prefix, KeyMarker) too, read by nothing
 			if err := p.skip(name, empty); err != nil {
 				return err
 			}
@@ -482,7 +479,9 @@ func (p *oldParser) finish() (*Page, error) {
 // are decoded only to refuse a malformed escape; version IDs and the
 // NextVersionIdMarker are not encoded by S3 and are kept verbatim.
 func (p *oldParser) finishVersions() (*VersionPage, error) {
-	if err := p.decode(&p.nextKey, &p.prefix, &p.keyMarker); err != nil {
+	// Since: the echoes are not decoded, and readMarker reads the
+	// NextKeyMarker.
+	if err := p.decode(); err != nil {
 		return nil, err
 	}
 	defer p.own()()
@@ -494,6 +493,9 @@ func (p *oldParser) finishVersions() (*VersionPage, error) {
 			DeleteMarker: s.deleteMarker}
 	}
 	pg.CommonPrefixes = p.prefixStrings()
+	if p.text(p.encoding) == "url" {
+		readMarker(pg)
+	}
 	return pg, nil
 }
 
@@ -520,7 +522,7 @@ func (p *oldParser) unescape(s *span) error {
 			b[w] = ' '
 		case '%':
 			if r+2 >= len(b) || !oldIshex(b[r+1]) || !oldIshex(b[r+2]) {
-				return syntax("invalid URL escape in %q", b)
+				return badEscape(b) // Since: an invalid page, not a syntax error
 			}
 			b[w] = oldUnhex(b[r+1])<<4 | oldUnhex(b[r+2])
 			r += 2

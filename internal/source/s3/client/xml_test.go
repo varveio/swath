@@ -170,7 +170,6 @@ func TestParseShapes(t *testing.T) {
 func TestParseRejects(t *testing.T) {
 	for _, s := range []string{
 		``, `<Error><Code>x</Code></Error>`, `<ListBucketResult><Key>x</ListBucketResult>`,
-		`<ListBucketResult><EncodingType>url</EncodingType><Contents><Key>%4</Key></Contents></ListBucketResult>`,
 		`<ListBucketResult><Contents><Key>&bogus;</Key></Contents></ListBucketResult>`,
 		`<ListBucketResult><Contents><Size>x</Size></Contents></ListBucketResult>`,
 		`<ListBucketResult><Contents>`,

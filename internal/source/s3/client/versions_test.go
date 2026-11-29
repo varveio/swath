@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -36,11 +37,10 @@ type refEntry struct {
 // refVersions is the oracle for parseVersions: encoding/xml, walking the
 // root's children in document order so that the interleaving of
 // <Version> and <DeleteMarker> is the document's. The echoed Prefix and
-// KeyMarker are not on the page but are decoded, as the scanner does, so
-// a malformed escape in them is refused by both.
+// KeyMarker are skipped, as the scanner skips them.
 type refVersions struct {
-	pg                          VersionPage
-	prefix, keyMarker, encoding string
+	pg       VersionPage
+	encoding string
 }
 
 func (r *refVersions) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
@@ -93,10 +93,6 @@ func (r *refVersions) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error
 			s = &pg.NextKeyMarker
 		case "NextVersionIdMarker":
 			s = &pg.NextVersionIDMarker
-		case "Prefix":
-			s = &r.prefix
-		case "KeyMarker":
-			s = &r.keyMarker
 		case "EncodingType":
 			s = &r.encoding
 		default:
@@ -112,7 +108,10 @@ func (r *refVersions) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error
 }
 
 // referenceVersions parses with encoding/xml and decodes as S3's
-// encoding-type=url asks (url.QueryUnescape: form semantics, once).
+// encoding-type=url asks (url.QueryUnescape: form semantics, once). The
+// NextKeyMarker is decoded unless it does not decode, or names the
+// entry the markers point at only as sent, or holds a byte no URL
+// encoding leaves raw (readMarker's rules).
 func referenceVersions(body []byte) (*VersionPage, error) {
 	var r refVersions
 	if err := xml.Unmarshal(body, &r); err != nil {
@@ -135,11 +134,21 @@ func referenceVersions(body []byte) (*VersionPage, error) {
 		for i := range pg.CommonPrefixes {
 			dec(&pg.CommonPrefixes[i])
 		}
-		dec(&pg.NextKeyMarker)
-		dec(&r.prefix)
-		dec(&r.keyMarker)
 		if err != nil {
 			return nil, err
+		}
+		named := func(k string) bool {
+			if pg.NextVersionIDMarker == "" {
+				return slices.Contains(pg.CommonPrefixes, k)
+			}
+			return slices.ContainsFunc(pg.Versions, func(v Version) bool { return v.Key == k && v.VersionID == pg.NextVersionIDMarker })
+		}
+		raw := strings.ContainsFunc(pg.NextKeyMarker, func(r rune) bool { return r <= ' ' || r >= 0x7f })
+		switch m, err := url.QueryUnescape(pg.NextKeyMarker); {
+		case err == nil && (named(m) || !named(pg.NextKeyMarker) && !raw):
+			pg.NextKeyMarker = m
+		case err != nil || m != pg.NextKeyMarker:
+			pg.MarkerAsSent = true
 		}
 	}
 	if pg.IsTruncated && pg.NextKeyMarker == "" {
@@ -367,8 +376,6 @@ func TestParseVersionsInvalidPage(t *testing.T) {
 
 func TestParseVersionsRejects(t *testing.T) {
 	for _, s := range []string{
-		`<ListVersionsResult><EncodingType>url</EncodingType><NextKeyMarker>%4</NextKeyMarker></ListVersionsResult>`,
-		`<ListVersionsResult><EncodingType>url</EncodingType><KeyMarker>%zz</KeyMarker></ListVersionsResult>`,
 		`<ListVersionsResult><Version><IsLatest>maybe</IsLatest></Version></ListVersionsResult>`,
 		`<ListVersionsResult><DeleteMarker><Key>k</Key></Version></ListVersionsResult>`,
 		`<ListVersionsResult><Version>`,

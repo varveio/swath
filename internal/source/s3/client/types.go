@@ -92,12 +92,16 @@ type VersionPage struct {
 	Versions       []Version
 	CommonPrefixes []string
 	IsTruncated    bool
-	// NextKeyMarker is URL-decoded like keys; a truncated page always has
-	// one (the parser refuses a page without). NextVersionIDMarker is
-	// verbatim, and empty when absent (a truncated page that ends at a
-	// common prefix omits it).
+	// NextKeyMarker is URL-decoded like keys, unless it was evidently sent
+	// unencoded (readMarker); a truncated page always has one (the parser
+	// refuses a page without). NextVersionIDMarker is verbatim, and empty
+	// when absent (a truncated page that ends at a common prefix omits
+	// it).
 	NextKeyMarker       string
 	NextVersionIDMarker string
+	// MarkerAsSent: under encoding-type=url, NextKeyMarker was taken as
+	// sent where decoding would have changed it (readMarker).
+	MarkerAsSent bool
 }
 
 // Error is an S3 error response (or an HTTP failure without one).

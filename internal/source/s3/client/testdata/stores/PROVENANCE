@@ -1,0 +1,44 @@
+# Responses other S3-compatible stores sent, byte for byte, on 2026-11-29.
+# Live captures were made with curl (SigV4, throwaway keys) against local
+# containers: ceph = quay.io/ceph/demo:latest-squid (RGW 19.2.0 on RADOS,
+# sha256:522483cf07cfce6386b8e18a3edfa88a1b32c688dee231d0a6962b1513557723),
+# localstack = localstack/localstack:4.14.0 with SERVICES=s3
+# (sha256:3ebc37595918b8accb852f8048fef2aff047d465167edd655528065b07bc364a),
+# moto = motoserver/moto 5.2.6.dev0
+# (sha256:344e076f31ad1f5ff1ec4492f741e7d42911d1c7a1ef9b1590f56c340b968513).
+# Each marker was sent back exactly as the previous body gave it (XML
+# unescaped, not URL-decoded). Files named *-receipt-* are bodies from the
+# compatibility checker's runs on the same images that day (Ceph RGW 19.2.0,
+# LocalStack 4.14.0, moto), owner IDs and names replaced by REDACTED.
+# One line per file: file, HTTP status, store, request.
+ceph-list-00.xml HTTP 200 ceph GET /cephl?list-type=2&encoding-type=url&prefix=P%2F&max-keys=1
+ceph-list-01.xml HTTP 200 ceph GET /cephl?list-type=2&encoding-type=url&prefix=P%2F&max-keys=1&continuation-token=P%2Fa0
+ceph-list-02.xml HTTP 200 ceph GET /cephl?list-type=2&encoding-type=url&prefix=P%2F&max-keys=1&continuation-token=P%2Fa1
+ceph-list-03.xml HTTP 200 ceph GET /cephl?list-type=2&encoding-type=url&prefix=P%2F&max-keys=1&continuation-token=P%2Fc%01%2Fx
+ceph-list-04.xml HTTP 200 ceph GET /cephl?list-type=2&encoding-type=url&prefix=P%2F&max-keys=1&continuation-token=P%2Fc%01%2Fy
+ceph-list-sa-c.xml HTTP 200 ceph GET /cephl?encoding-type=url&list-type=2&max-keys=1&prefix=P%2F&start-after=P%2Fc
+ceph-versions-00.xml HTTP 200 ceph GET /cephv?versions=&encoding-type=url&prefix=50%25%2F&max-keys=1
+ceph-versions-01.xml HTTP 200 ceph GET /cephv?versions=&encoding-type=url&prefix=50%25%2F&max-keys=1&key-marker=50%25%2F100%25done&version-id-marker=xL-8ov-SKTWucRPyZm2vh1PSAUueXy3
+ceph-versions-02.xml HTTP 200 ceph GET /cephv?versions=&encoding-type=url&prefix=50%25%2F&max-keys=1&key-marker=50%25%2F100%25done&version-id-marker=BpcYEOW3rBVmZCWpf.PxXAb5A1MQ-lU
+ceph-versions-03.xml HTTP 200 ceph GET /cephv?versions=&encoding-type=url&prefix=50%25%2F&max-keys=1&key-marker=50%25%2Fa&version-id-marker=siI2evhiTteVw5xe.NDp7sdUKzImzvw
+ceph-versions-04.xml HTTP 200 ceph GET /cephv?versions=&encoding-type=url&prefix=50%25%2F&max-keys=1&key-marker=50%25%2Fa&version-id-marker=e-7S-Yf0UvUHGg-BNATZJV5CSnTbVxi
+ceph-versions-05.xml HTTP 200 ceph GET /cephv?versions=&encoding-type=url&prefix=50%25%2F&max-keys=1&key-marker=50%25%2Fc%01&version-id-marker=n.Rsmhw6MlH4K5pXobn7n-zbg-IphuA
+ceph-versions-06.xml HTTP 200 ceph GET /cephv?versions=&encoding-type=url&prefix=50%25%2F&max-keys=1&key-marker=50%25%2Fc%01&version-id-marker=PasRfy7VN1OmW7QfUPlFzyzutAnO.-h
+ceph-versions-07.xml HTTP 200 ceph GET /cephv?versions=&encoding-type=url&prefix=50%25%2F&max-keys=1&key-marker=50%25%2Fz&version-id-marker=vd5KsoVRDu4yLbavhDYpCc4jfOJ02RW
+moto-versions-00.xml HTTP 200 moto GET /motoc?versions=&encoding-type=url&prefix=p%2F&max-keys=1
+moto-versions-01.xml HTTP 200 moto GET /motoc?versions=&encoding-type=url&prefix=p%2F&max-keys=1&key-marker=p%2Fa&version-id-marker=8b825823-e1eb-4ae6-9329-ee37dbd2d3af
+moto-versions-02.xml HTTP 200 moto GET /motoc?versions=&encoding-type=url&prefix=p%2F&max-keys=1&key-marker=p%2Fa&version-id-marker=f24c060a-fdbb-4298-91ee-a6208f51f9d7
+moto-versions-03.xml HTTP 200 moto GET /motoc?versions=&encoding-type=url&prefix=p%2F&max-keys=1&key-marker=p%2Fx%01&version-id-marker=086c960a-a703-4806-868a-ec6750e03eb2
+moto-versions-04.xml HTTP 200 moto GET /motoc?versions=&encoding-type=url&prefix=p%2F&max-keys=1&key-marker=p%2Fx%01&version-id-marker=6af152d5-b4b3-43ed-acdc-ef1b13dccc3a
+moto-versions-05.xml HTTP 200 moto GET /motoc?versions=&encoding-type=url&prefix=p%2F&max-keys=1&key-marker=p%2Fx%01a&version-id-marker=4a82e794-9b9f-4a60-81d7-9371ab0780d2
+moto-versions-06.xml HTTP 200 moto GET /motoc?versions=&encoding-type=url&prefix=p%2F&max-keys=1&key-marker=p%2Fx%01a&version-id-marker=41fcc962-949c-4363-938a-2ea6118904e0
+moto-versions-07.xml HTTP 200 moto GET /motoc?versions=&encoding-type=url&prefix=p%2F&max-keys=1&key-marker=p%2Fz&version-id-marker=0d945a94-b6c6-4167-909e-f9ebab7f3bc6
+localstack-pct-00.xml HTTP 200 localstack GET /lspct?versions=&encoding-type=url&prefix=p%2F&max-keys=1
+localstack-pct-01.xml HTTP 200 localstack GET /lspct?versions=&encoding-type=url&prefix=p%2F&max-keys=1&key-marker=p%2F0&version-id-marker=AaIodovWTJy5CZQqooxpx1ZQG1hmxVtA
+localstack-pct-02.xml HTTP 200 localstack GET /lspct?versions=&encoding-type=url&prefix=p%2F&max-keys=1&key-marker=p%2F0&version-id-marker=AaIodovVHvr2DlkSMFD6DCIcP3j9X.17
+localstack-pct-03.xml HTTP 200 localstack GET /lspct?versions=&encoding-type=url&prefix=p%2F&max-keys=1&key-marker=p%2F100%25&version-id-marker=AaIodovYzbsZj4mF5BaPg_xXnATdee11
+localstack-plus-00.xml HTTP 200 localstack GET /lsplus?versions=&encoding-type=url&prefix=p%2F&max-keys=1
+localstack-plusb.xml HTTP 200 localstack GET /lsplus?versions=&encoding-type=url&prefix=p%2F&max-keys=1&key-marker=p%2Fa%252541
+ceph-receipt-token.xml HTTP 200 ceph GET ?list-type=2&encoding-type=url&prefix=s3compat%2F20261129T160750Z-67a8%2Ftoken-resume%2F&continuation-token=s3compat%2F20261129T160750Z-67a8%2Ftoken-resume%2Fa1&max-keys=1
+localstack-receipt-versions.xml HTTP 200 localstack GET ?versions=&encoding-type=url&prefix=s3compat%2F20261129T153609Z-688e%2Fversions-order%2F&key-marker=s3compat%2F20261129T153609Z-688e%2Fversions-order%2Fm&version-id-marker=AaIn8w2rQLlq7gfNdAoIfPGB.wFRFugD&max-keys=3
+moto-receipt-versions.xml HTTP 200 moto GET ?versions=&encoding-type=url&prefix=s3compat%2F20261129T153609Z-64a5%2Fversions-order%2F&max-keys=1000
