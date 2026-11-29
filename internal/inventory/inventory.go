@@ -780,7 +780,7 @@ func run(ctx context.Context, cfg Config) (Report, error) {
 	if cfg.Output.Dir != "" && (cfg.Output.Resume || cfg.Output.Replace) {
 		seen = journal.Witness(cfg.Output.Dir)
 	}
-	src, err := f.Open(ctx, registry.Request{Root: cfg.Source.URI, OriginalRoot: cfg.Source.OriginalURI, Options: opts, Workers: cfg.Limits.Workers, Warn: warn})
+	src, err := f.Open(ctx, registry.Request{Root: cfg.Source.URI, OriginalRoot: cfg.Source.OriginalURI, Options: opts, Workers: cfg.Limits.Workers, Warn: warn, Resume: cfg.Output.Resume})
 	if err != nil {
 		// Before ownership (credentials, say): the outcome of the run this
 		// invocation would have continued or replaced is recorded too, so

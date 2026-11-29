@@ -6,6 +6,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/s3"
 	"github.com/varveio/swath/internal/source/s3/s3test"
+	"github.com/varveio/swath/internal/source/tree"
 	"github.com/varveio/swath/internal/totals"
 	"github.com/varveio/swath/reader"
 )
@@ -76,6 +78,59 @@ func TestListingFlag(t *testing.T) {
 	}
 }
 
+// TestResumeListsByRanges: a resumed run whose recorded command names no
+// listing lists by key ranges on Cloudflare R2 too, with the warning, as
+// the run that wrote its journal did (the folder walk keeps none); a
+// recorded --s3-listing is kept, and a new run there walks folders.
+func TestResumeListsByRanges(t *testing.T) {
+	s3test.NoCredentials(t)
+	t.Setenv("AWS_ENDPOINT_URL", "")
+	t.Setenv("AWS_ENDPOINT_URL_S3", "")
+	const r2 = "https://0123abcd.r2.cloudflarestorage.com"
+	for _, tc := range []struct {
+		name   string
+		resume bool
+		args   []string
+		tree   bool
+		warn   string
+	}{
+		{"new run", false, nil, true, source.WarnTreeListing},
+		{"resume", true, nil, false, source.WarnUnorderedRange},
+		{"resume, range recorded", true, []string{"--s3-listing", "range"}, false, source.WarnUnorderedRange},
+		{"resume, tree recorded", true, []string{"--s3-listing", "tree"}, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := factory(t, "s3://bkt")
+			fs := pflag.NewFlagSet("t", pflag.ContinueOnError)
+			o := f.RegisterFlags(fs, false)
+			if err := fs.Parse(append([]string{"--anonymous", "--s3-region", "auto", "--endpoint-url", r2}, tc.args...)); err != nil {
+				t.Fatal(err)
+			}
+			var warned []string
+			src, err := f.Open(context.Background(), registry.Request{Root: "s3://bkt", Options: o, Workers: 1, Resume: tc.resume,
+				Warn: func(code, _ string) { warned = append(warned, code) }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, isTree := src.(*s3TreeSource); isTree != tc.tree {
+				t.Fatalf("opened %T", src)
+			}
+			if (tc.warn == "") != (len(warned) == 0) || tc.warn != "" && (len(warned) != 1 || warned[0] != tc.warn) {
+				t.Fatalf("warned %q, want %q", warned, tc.warn)
+			}
+		})
+	}
+}
+
+// TestTreeNoPrior: the folder walk says why it takes no --seed-from prior,
+// and names the listing that does.
+func TestTreeNoPrior(t *testing.T) {
+	why := (&s3TreeSource{}).NoPrior()
+	if !strings.Contains(why, "--s3-listing range") {
+		t.Fatalf("NoPrior: %q", why)
+	}
+}
+
 // TestListingParse: an unknown listing does not parse.
 func TestListingParse(t *testing.T) {
 	f := factory(t, "s3://bkt")
@@ -114,6 +169,28 @@ func TestTreeCountMatchesList(t *testing.T) {
 	res := tally.Result()
 	if r.Output.RowsEmitted != int64(len(treeKeys)) || len(res) == 0 || res[0].Objects != int64(len(treeKeys)) || res[0].Size != size || src.Listed() != int64(len(treeKeys)) {
 		t.Fatalf("listed %d rows, counted %+v, want %d objects, %d bytes", r.Output.RowsEmitted, res, len(treeKeys), size)
+	}
+}
+
+// TestTreeFolderLimitNamesRange: a folder past the walk's memory bound
+// stops the run as folder_limit, and the message names the listing that
+// holds no folder.
+func TestTreeFolderLimitNamesRange(t *testing.T) {
+	s3test.NoCredentials(t)
+	keys := make([]string, 400)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("big/%04d", i)
+	}
+	u := s3test.Serve(t, s3test.NewR2(keys))
+	opt := &s3.Options{Endpoint: u, PathStyle: true, Anonymous: true, Region: "us-east-1", Listing: s3.ListingTree, TreeFolderBytes: 8 << 10}
+	src, err := openS3(context.Background(), registry.Request{Root: "s3://bkt", Options: opt, Workers: 1, Warn: func(string, string) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = src.Run(context.Background(), registry.Env{Count: true, Filter: &filter.Spec{}, Order: order.Options{Workers: 1}})
+	var le *tree.FolderLimitError
+	if !errors.As(err, &le) || le.Class() != "folder_limit" || !strings.Contains(err.Error(), "--s3-listing range") {
+		t.Fatalf("run: %v, want a folder_limit that names --s3-listing range", err)
 	}
 }
 

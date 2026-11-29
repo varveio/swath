@@ -25,16 +25,15 @@ runs:
         go-version-file: go.mod
         cache: false
 
-    # deps fingerprints the dependency set of all three modules (the root, objfile, reader): the
-    # module cache holds all of them, and a changed manifest can select other versions without
-    # changing a sum file.
+    # deps fingerprints the module's dependency set: a changed manifest can select other versions
+    # without changing the sum file.
     - name: Locate the Go caches
       id: paths
       shell: bash
       run: |
         echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
         echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
-        echo "deps=${{ hashFiles('go.mod', 'go.sum', 'objfile/go.mod', 'objfile/go.sum', 'reader/go.mod', 'reader/go.sum') }}" >> "$GITHUB_OUTPUT"
+        echo "deps=${{ hashFiles('go.mod', 'go.sum') }}" >> "$GITHUB_OUTPUT"
         echo "build=go-build-${{ runner.os }}-${{ runner.arch }}-${{ inputs.key }}" >> "$GITHUB_OUTPUT"
 
     # The module cache's key names no job and no commit, and a key once saved is never
@@ -60,30 +59,27 @@ runs:
         restore-keys: |
           go-mod-${{ runner.os }}-${{ runner.arch }}-
 
-    # Jobs build different module graphs (reader has no cloud SDK), so the job that saves a new
-    # module key first would otherwise freeze only what it happened to need, and an exact hit
-    # never adds what is missing. Every module's `all` is downloaded before any job may save: the
-    # build list alone leaves out modules that only dependencies' tests import, which
-    # `go mod tidy -diff` (go-lint) loads (github.com/google/go-cmp, for protobuf's tests).
-    # `go mod download all` adds the hashes of what it fetched to go.sum, which would then fail
-    # `go mod tidy -diff`, so it runs on a copy of the three modules' go.mod and go.sum: the module
-    # cache is global, the checkout stays as committed. The copy has no go.work, so each module
-    # downloads its own graph, the root's with the published reader and objfile it requires, which
-    # its `go mod tidy -diff` loads too. The directories are absolute because the callers' working
-    # directories differ. A failed download (the module proxy resets a stream now and then) is
+    # Jobs build different packages, so the job that saves a new module key first would otherwise
+    # freeze only what it happened to need, and an exact hit never adds what is missing. The
+    # module's `all` is downloaded before any job may save: the build list alone leaves out
+    # modules that only dependencies' tests import, which `go mod tidy -diff` (go-lint) loads
+    # (github.com/google/go-cmp, for protobuf's tests). `go mod download all` adds the hashes of
+    # what it fetched to go.sum, which would then fail `go mod tidy -diff`, so it runs on a copy
+    # of go.mod and go.sum: the module cache is global, the checkout stays as committed. The
+    # directory is absolute because the callers' working directories differ. A failed download (the module proxy resets a stream now and then) is
     # tried again, three times in all, 20 s apart; a retry fetches only what the module cache
     # still lacks.
-    - name: Download every Go module's dependencies (new module-cache key on main)
+    - name: Download the Go module's dependencies (new module-cache key on main)
       if: steps.modcache-main.outcome == 'success' && steps.modcache-main.outputs.cache-hit != 'true'
       shell: bash
       run: |
         set -euo pipefail
         copy=$(mktemp -d)
-        for dir in . objfile reader; do
+        for dir in .; do
           mkdir -p "$copy/$dir"
           cp "$GITHUB_WORKSPACE/$dir/go.mod" "$GITHUB_WORKSPACE/$dir/go.sum" "$copy/$dir/"
         done
-        for dir in . objfile reader; do
+        for dir in .; do
           for attempt in 1 2 3; do
             if (cd "$copy/$dir" && go mod download all); then break; fi
             if [ "$attempt" = 3 ]; then

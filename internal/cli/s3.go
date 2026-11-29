@@ -23,6 +23,7 @@ import (
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3"
 	"github.com/varveio/swath/internal/source/tokensource"
+	"github.com/varveio/swath/internal/source/tree"
 )
 
 func init() {
@@ -157,6 +158,13 @@ func openS3(ctx context.Context, req registry.Request) (registry.Source, error) 
 		return nil, fmt.Errorf("S3: options are %T, not *s3.Options", req.Options)
 	}
 	opt.Workers, opt.Warn = req.Workers, req.Warn
+	if req.Resume && (opt.Listing == s3.ListingAuto || opt.Listing == "") {
+		// A journal is a range listing's: the folder walk keeps none. So a
+		// run whose recorded command names no listing was listed by key
+		// ranges, also on an endpoint where auto now walks folders (a run
+		// started before --s3-listing existed), and continues that way.
+		opt.Listing = s3.ListingRange
+	}
 
 	if opt.AllVersions {
 		o, err := s3.OpenVersions(ctx, req.Root, opt)
@@ -194,7 +202,16 @@ func (o *s3TreeSource) Run(ctx context.Context, env registry.Env) (order.Stats, 
 	if env.Router != nil && o.warn != nil {
 		o.warn(source.WarnTreeListing, treeDatasetNotice)
 	}
-	return o.Bound.Run(ctx, env)
+	st, enc, err := o.Bound.Run(ctx, env)
+	if le := (*tree.FolderLimitError)(nil); errors.As(err, &le) {
+		err = fmt.Errorf("%w; --s3-listing range lists by key ranges and holds no folder (on Cloudflare R2 it can miss keys without an error)", err)
+	}
+	return st, enc, err
+}
+
+// NoPrior is why the folder walk takes no --seed-from prior.
+func (o *s3TreeSource) NoPrior() string {
+	return "a folder-by-folder listing (--s3-listing tree, the default on Cloudflare R2) takes no prior: --s3-listing range lists by key ranges, which a prior seeds"
 }
 
 var (

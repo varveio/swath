@@ -72,8 +72,7 @@ table=(
 # along the shards above: a leg names shards, comma-separated, and runs one `go test` per shard in
 # order. Every shard is in exactly one leg. Each `internal/inventory` and `command` shard is a leg
 # (each takes 5 to 9 min there, `remote-crash` 5 of them, 2026-11-17), and the `rest*` shards
-# share one. The leg holding `rest` is the full one: it also vets the module and tests the nested
-# modules.
+# share one. The leg holding `rest` is the full one: it also vets the module.
 windows=(
   "crash           crash"
   "durable         durable"
@@ -158,8 +157,7 @@ leg_cache() {
 # have no cgo, which -race needs).
 load_packages() {
   local module
-  # The root module alone: in the workspace (go.work) `go list -m` lists every module of it.
-  module=$(GOWORK=off go list -m)
+  module=$(go list -m)
   ALL=$(go list ${1:+"$1"} ./... | sed "s#^$module\$#.#; s#^$module/#./#" | sort -u)
   if [ -z "$ALL" ]; then echo "go list $1 ./... lists no package" >&2; return 1; fi
 }

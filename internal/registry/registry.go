@@ -182,6 +182,9 @@ type Request struct {
 	Options      any                    // the provider's options value (Flags or Defaults)
 	Workers      int                    // the order stage's worker count
 	Warn         func(code, msg string) // one-time warnings for the user (code: a source.Warn*); never nil
+	// Resume: the run continues an interrupted one from its journal (swath
+	// resume), so the source must list as the run that wrote it did.
+	Resume bool
 }
 
 // Source is an opened provider bound to the pipeline (see Bind). It may
