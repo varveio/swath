@@ -34,7 +34,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -50,7 +49,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"text/tabwriter"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -82,17 +80,20 @@ func main() {
 // it suggests go to stdout, usage and failures to stderr. It returns the
 // exit status.
 func run(args []string, stdout, stderr io.Writer) int {
-	o, err := parse(args, stderr)
-	switch {
+	fs, o := flags(stderr)
+	switch err := fs.Parse(args); {
 	case errors.Is(err, flag.ErrHelp):
 		return 0
 	case err != nil:
 		return 2 // the flag set has printed it, with the usage
+	case fs.NArg() > 0:
+		return fail(stderr, fmt.Errorf("unexpected arguments %q: the command takes flags only (see -h)", fs.Args()))
 	}
 	return o.main(stdout, stderr)
 }
 
-func parse(args []string, stderr io.Writer) (*options, error) {
+// flags is the command's flag set, which parses into the options.
+func flags(stderr io.Writer) (*flag.FlagSet, *options) {
 	fs := flag.NewFlagSet("swath-s3check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
@@ -132,7 +133,7 @@ usage: swath-s3check -endpoint URL -region REGION -bucket SCRATCH [-versions-buc
 	fs.BoolVar(&o.anonymous, "anonymous", false, "send requests unsigned (a public bucket, or a local swath-replay)")
 	fs.BoolVar(&o.recordEndpoint, "record-endpoint", false, "record the endpoint host as given (default: account-like labels masked)")
 	fs.DurationVar(&o.timeout, "timeout", 30*time.Second, "how long a request may take")
-	return o, fs.Parse(args)
+	return fs, o
 }
 
 // fail reports err on w: exit status 2.
@@ -143,9 +144,7 @@ func fail(w io.Writer, err error) int {
 
 // main runs what the options ask. The run owns, in order: the signal
 // context, the stores, the journal (created by setup, closed by finish),
-// and the objects the journal records (deleted by finish); a second
-// Ctrl-C after the checks ends the process, and the journal names what to
-// finish.
+// and the objects the journal records (deleted by finish).
 func (o *options) main(stdout, stderr io.Writer) int {
 	if o.report != "" {
 		if err := report(stdout, o.report); err != nil {
@@ -232,8 +231,10 @@ func (o *options) main(stdout, stderr io.Writer) int {
 
 // validate refuses flags that do not go together. For -read-only
 // -journal it reads the -plant-only run's journal and returns its
-// entries; its prefix is the run's unless -root names one.
+// entries; its prefix is the run's unless -root names one. -plant-only
+// keeps what it plants: its next phases need it.
 func (o *options) validate() ([]entry, error) {
+	o.keep = o.keep || o.plantOnly
 	var planted []entry
 	if o.readOnly && o.journal != "" {
 		es, err := readJournal(o.journal)
@@ -338,10 +339,6 @@ func (o *options) setup(stores map[string]*store, scrub redactor, planted []entr
 	return r, jpath, nil
 }
 
-// keeps reports whether the run leaves its objects, and its journal, in
-// place: -keep, or -plant-only, whose next phases need them.
-func (o *options) keeps() bool { return o.keep || o.plantOnly }
-
 // finish closes the run's journal and, unless the run keeps its objects,
 // deletes what the journal records. It returns what the cleanup could not
 // show deleted, scrubbed: it quotes answers, which may echo what
@@ -353,7 +350,7 @@ func (o *options) finish(r *runner, jpath string, stores map[string]*store) ([]s
 	if err := r.j.close(); err != nil {
 		return nil, err
 	}
-	if o.keeps() {
+	if o.keep {
 		return nil, nil
 	}
 	es, err := readJournal(jpath)
@@ -378,7 +375,7 @@ func (o *options) settle(w io.Writer, r *runner, jpath string, left []string) {
 	switch {
 	case len(left) > 0:
 		fmt.Fprintf(w, "finish the cleanup with: %s\n", o.cleanupCommand(jpath))
-	case r.j != nil && !o.keeps():
+	case r.j != nil && !o.keep:
 		os.Remove(jpath)
 	}
 }
@@ -524,20 +521,4 @@ func (o *options) stores(ctx context.Context) (map[string]*store, *signingSecret
 		stores["versions"] = mk("versions", o.versions)
 	}
 	return stores, secrets, nil
-}
-
-func printCatalog(w io.Writer, checks []check) {
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tBASIS\tDOC\tRULE\tSEEN")
-	for _, c := range checks {
-		basis := string(c.basis)
-		if c.versions {
-			basis += ", versions"
-		}
-		if c.costly {
-			basis += ", -costly"
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", c.id, basis, cmp.Or(c.doc, "-"), c.rule, c.seen)
-	}
-	tw.Flush()
 }

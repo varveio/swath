@@ -3,6 +3,13 @@
 
 package main
 
+import (
+	"cmp"
+	"fmt"
+	"io"
+	"text/tabwriter"
+)
+
 // The AWS pages that state the documented checks' rules.
 const (
 	docListV2        = "https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html"
@@ -97,4 +104,21 @@ func catalog(seed uint64) []check {
 			rule: "a random corpus of order-sensitive keys lists in byte order",
 			seen: "R2 (found its order rule)"},
 	}
+}
+
+// printCatalog is -list: a line a check, its doc last.
+func printCatalog(w io.Writer, checks []check) {
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tBASIS\tRULE\tSEEN\tDOC")
+	for _, c := range checks {
+		basis := string(c.basis)
+		if c.versions {
+			basis += ", versions"
+		}
+		if c.costly {
+			basis += ", -costly"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", c.id, basis, c.rule, c.seen, cmp.Or(c.doc, "-"))
+	}
+	tw.Flush()
 }

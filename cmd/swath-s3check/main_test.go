@@ -14,8 +14,9 @@ import (
 )
 
 // TestRunArgs: the command line goes through run, as main gives it: -h is
-// usage and 0, a flag that does not exist is usage and 2, and what a run
-// prints goes to stdout, a failure to stderr.
+// usage and 0, a flag that does not exist is usage and 2, an argument that
+// is not a flag is refused by name, and what a run prints goes to stdout,
+// a failure to stderr.
 func TestRunArgs(t *testing.T) {
 	for _, c := range []struct {
 		args         []string
@@ -26,6 +27,7 @@ func TestRunArgs(t *testing.T) {
 		{[]string{"-no-such-flag"}, 2, "", "usage: swath-s3check"},
 		{[]string{"-list"}, 0, "key-charset", ""},
 		{[]string{"-run", "no-such-check"}, 2, "", `swath-s3check: no check "no-such-check"`},
+		{[]string{"-list", "extra", "args"}, 2, "", `unexpected arguments ["extra" "args"]`},
 	} {
 		var stdout, stderr bytes.Buffer
 		code := run(c.args, &stdout, &stderr)
