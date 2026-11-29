@@ -97,23 +97,56 @@ func (r *receipt) write(path string) error {
 	return os.WriteFile(path, append(b, '\n'), 0o644)
 }
 
-// summary prints the table: one line a check, then the totals.
-func (r *receipt) summary(w io.Writer) {
+// summary prints the table: one line a check, then the totals and, when
+// a check does not conform, what its verdicts mean. With verbose, each
+// check that does not conform is followed by its rule, every finding and
+// refusal, and where it has been seen before.
+func (r *receipt) summary(w io.Writer, verbose bool) {
+	odd := false
 	for _, res := range r.Results {
 		line := fmt.Sprintf("%-24s %-9s", res.ID, res.Verdict)
 		switch {
 		case len(res.Findings) > 0:
 			line += fmt.Sprintf(" %-6s %s", res.Severity, res.Findings[0])
-			if n := len(res.Findings); n > 1 {
+			if n := len(res.Findings); n > 1 && !verbose {
 				line += fmt.Sprintf(" (+%d more)", n-1)
 			}
 		case res.Error != "":
 			line += "        " + res.Error
 		}
-		if len(res.Refused) > 0 {
+		if len(res.Refused) > 0 && !verbose {
 			line += fmt.Sprintf(" [%d fixture keys refused]", len(res.Refused))
 		}
 		fmt.Fprintln(w, line)
+		if res.Verdict == conforms {
+			continue
+		}
+		odd = odd || res.Verdict != skipped // a skip explains itself
+		if verbose {
+			fmt.Fprintf(w, "    rule (%s): %s\n", res.Basis, res.Rule)
+			for _, f := range res.Findings[min(1, len(res.Findings)):] {
+				fmt.Fprintf(w, "    also: %s\n", f)
+			}
+			for _, k := range res.Refused {
+				fmt.Fprintf(w, "    refused: %s\n", k)
+			}
+			if res.Seen != "" && res.Seen != "-" {
+				fmt.Fprintf(w, "    seen before: %s\n", res.Seen)
+			}
+		}
 	}
 	fmt.Fprintf(w, "%d checks; %d PUTs, %d requests\n", len(r.Results), r.Puts, r.Requests)
+	if odd {
+		fmt.Fprint(w, legend)
+		if !verbose {
+			fmt.Fprintln(w, "-v shows each check's rule and every finding; -receipt keeps every request and answer.")
+		}
+	}
 }
+
+// legend is what the verdicts and severities mean.
+const legend = `deviates: breaks a rule AWS documents. silent: a client that follows S3's rules gets wrong output
+  and cannot tell; stop: it gets an answer it can detect and stop on; minor: harmless to a listing.
+differs: unlike AWS, where AWS promises nothing. skipped: not run (the store refuses keys it needs,
+  or the run lacks what it needs). error: could not be judged.
+`

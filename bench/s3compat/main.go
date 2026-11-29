@@ -57,7 +57,7 @@ type options struct {
 	seed                                       uint64
 	receipt, journal, cleanup, fixture, root   string
 	keep, list, virtualHost, recordEndpoint    bool
-	anonymous                                  bool
+	anonymous, verbose                         bool
 	readOnly                                   bool
 	timeout                                    time.Duration
 }
@@ -81,6 +81,7 @@ func main() {
 	flag.BoolVar(&o.readOnly, "read-only", false, "the store already holds -fixture's keys under -root: write nothing, skip the checks that write")
 	flag.StringVar(&o.root, "root", "", "the run's prefix, with -fixture and -read-only (default: a fresh one under -prefix)")
 	flag.BoolVar(&o.list, "list", false, "print the checks and exit")
+	flag.BoolVar(&o.verbose, "v", false, "after each check that does not conform, print its rule, every finding and where it was seen before")
 	flag.BoolVar(&o.virtualHost, "virtual-host", false, "address the bucket in the host name, not the path")
 	flag.BoolVar(&o.anonymous, "anonymous", false, "send requests unsigned (a public bucket, or a local swath-replay)")
 	flag.BoolVar(&o.recordEndpoint, "record-endpoint", false, "record the endpoint host as given (default: account-like labels masked)")
@@ -205,7 +206,7 @@ func (o *options) main(w io.Writer) int {
 		rc.Puts += res.Puts
 		rc.Requests += res.Requests
 	}
-	rc.summary(w)
+	rc.summary(w, o.verbose)
 	if interrupted {
 		fmt.Fprintln(w, "interrupted: the remaining checks were not run")
 	}

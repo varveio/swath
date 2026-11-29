@@ -45,7 +45,7 @@ func (t *T) writeHistory() ([]version, error) {
 		}
 		id := resp.Header.Get("X-Amz-Version-Id")
 		if resp.Status/100 == 4 && !h.del && !denied(resp) {
-			why := fmt.Sprintf("%q: %d %s", h.name, resp.Status, errorCode(resp.Body))
+			why := fmt.Sprintf("%s: %d %s", quoteKey(h.name), resp.Status, errorCode(resp.Body))
 			t.res.Refused = append(t.res.Refused, why)
 			if !strings.ContainsRune(h.name, 1) { // only the control-character keys are optional
 				return nil, &fixtureRefused{[]string{why}}

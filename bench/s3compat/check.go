@@ -62,6 +62,7 @@ type result struct {
 	ID        string     `json:"id"`
 	Rule      string     `json:"rule"`
 	Basis     basis      `json:"basis"`
+	Seen      string     `json:"seen,omitempty"` // where it has deviated or differed before
 	Verdict   verdict    `json:"verdict"`
 	Severity  severity   `json:"severity,omitempty"`
 	Findings  []string   `json:"findings,omitempty"`
@@ -361,7 +362,21 @@ func (t *T) listVersions(q versionsQuery) (*versionsPage, error) {
 func quote(keys ...string) string {
 	q := make([]string, len(keys))
 	for i, k := range keys {
-		q[i] = strconv.Quote(k)
+		q[i] = quoteKey(k)
 	}
 	return strings.Join(q, ", ")
+}
+
+// quoteKey is k as %q, a long key cut to its first bytes and its length:
+// a finding about a 1,024-byte key should still fit on a line.
+func quoteKey(k string) string {
+	const keep = 40
+	if len(k) <= 2*keep {
+		return strconv.Quote(k)
+	}
+	cut := keep
+	for cut > 0 && !utf8.RuneStart(k[cut]) {
+		cut--
+	}
+	return fmt.Sprintf("%s… (%d bytes)", strconv.Quote(k[:cut]), len(k))
 }

@@ -57,6 +57,13 @@ HTTPS proxy, with `-costly`. A store's verdicts, as the tool prints them; "–" 
 | `max-keys-cap` | conforms | differs: `max-keys 1500` returns 1,001 | conforms |
 | `order-random` | conforms | conforms | deviates, silent (NFC look-alikes are one object) |
 
+**MinIO** (the image `bench/minio.sh` pins, in Docker, a scratch bucket and a versioned one): its known defect,
+`start-after-in-folder` (silent: `start-after=a/&max-keys=5` lists none of `a/1 a/2 a/3`), and Tigris's folder-marker
+defect, `delimiter-paginated` (silent: `prefix=FOLDER/&delimiter=/&max-keys=1` answers the marker alone, final). It
+refuses `.` and `..` segments and 1,024-byte keys (400 `XMinioInvalidResourceName`), so `long-key-bounds` is
+skipped; `order-random` leaves out two keys it stored, `a/x` and `\ufb01\u00c50/x` (silent); the later
+completion wins (`overwrite-order` differs). Every other check conforms.
+
 **What the AWS control corrected.** A check that fails on AWS is a bug in the check. The first control run had
 three:
 
@@ -2033,8 +2040,9 @@ an error, identically on every run. A three-key bucket of the same shape did not
 
 The key-file oracle is what caught the loss. A review of swath's requests found no construction fault: a
 `start-after` is sent only without a continuation token, data queries carry no delimiter, and values are
-percent-encoded once, slashes included. `bench/minio_start_after.sh` reproduces the empty page with
-curl-signed requests alone, no swath and no SDK (re-run 2026-11-08 against the pinned image). A prefix
+percent-encoded once, slashes included. A raw-HTTP reproducer (`bench/minio_start_after.sh`, since replaced by
+`bench/s3compat`'s `start-after-in-folder`, which reproduces it on the same pinned image on 2026-11-29) showed the
+empty page with curl-signed requests alone, no swath and no SDK (re-run 2026-11-08 against the pinned image). A prefix
 query lists `1950census/43290879-Alabama/…-0001.jpg` first, yet `start-after=1950census/` and
 `start-after=` that stored key both return `KeyCount=0 IsTruncated=false`.
 

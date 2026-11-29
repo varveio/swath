@@ -142,7 +142,7 @@ func (t *T) plant(objs map[string]string, optional func(name string) bool) ([]st
 		case resp.Status/100 == 2:
 			stored = append(stored, k)
 		case resp.Status/100 == 4 && !denied(resp):
-			why := fmt.Sprintf("%q: %d %s", n, resp.Status, errorCode(resp.Body))
+			why := fmt.Sprintf("%s: %d %s", quoteKey(n), resp.Status, errorCode(resp.Body))
 			t.res.Refused = append(t.res.Refused, why)
 			if optional == nil || !optional(n) {
 				missing = append(missing, why)
