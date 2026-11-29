@@ -37,9 +37,10 @@ same way; its `error.json` is missing then, or an earlier attempt's.
 
 Only a dataset run of an object store (S3, GCS or flat-namespace Azure Blob with `-o DIR`) can be resumed: it keeps a journal
 of what it saved in `DIR/.swath/`. Leave that directory in place and do not edit its files: without it there
-is nothing to resume. A run of a local or mounted filesystem, an Azure hierarchical namespace or an S3 bucket listed folder by folder
-(`--s3-listing tree`, the default on [Cloudflare R2](sources/s3.md#cloudflare-r2)), a text output (`-o rows.tsv`) and `swath du` keep no
-journal and are run again: a filesystem dataset with `--overwrite`, or into a new directory.
+is nothing to resume. A run of a local or mounted filesystem, an Azure hierarchical namespace, an S3 bucket listed folder by folder
+(`--s3-listing tree`, the default on [Cloudflare R2](sources/s3.md#cloudflare-r2)) or a [Vercel Blob](sources/vercel.md) store, a text
+output (`-o rows.tsv`) and `swath du` keep no journal and are run again: a dataset with `--overwrite`, or into a new
+directory. A run listed by key ranges on R2 (`--s3-listing range`) keeps a journal and resumes, with its warning.
 
 ### Resume it
 
@@ -113,7 +114,7 @@ and the run can still be resumed with the original settings; a refused environme
 |---|---|---|
 | exit 2, `--NAME is fixed for the run and cannot change on resume` | the option is not one a resume may change | give only the options `swath resume --help` lists, or start over with `--overwrite` |
 | exit 2, `cannot resume: region was us-east-1, now eu-west-1 (start over with swath list --overwrite, or resume with the original settings)` | the environment or `--s3-profile` resolves another region or endpoint than the run's | restore the original environment, or start over with `--overwrite` |
-| exit 2, `nothing to resume: no interrupted run in the output directory`, or `text output ... is not resumable` | no journal: a filesystem run, a text output, or another directory | run `swath list` again with `--overwrite`, or into a new directory |
+| exit 2, `nothing to resume: no interrupted run in the output directory`, or `text output ... is not resumable` | no journal: a filesystem run, a folder walk (Cloudflare R2, `--s3-listing tree`, Vercel Blob), an Azure hierarchical namespace, a text output, or another directory | run `swath list` again with `--overwrite`, or into a new directory |
 | exit 1, `journal version N is not supported`; exit 2, `an interrupted run written by swath 0.3`; exit 2, `this swath narrows the listing to the --include's literal prefix` (Azure Blob) | another swath version started the run | finish it with that version, or start over with `--overwrite` |
 | exit 1, `another swath process owns this output directory` | the stopped run has not exited yet, or a wrapper was killed and swath under it lives on | wait for that process to exit (stop a wrapper's whole process group), then resume |
 | `"resumable": false` in `error.json` | the run cannot be continued as recorded: the bucket does not exist, it is in another region, or the service returned an invalid page (`cause` `protocol`) | fix the command, and start over with `--overwrite` |
@@ -228,6 +229,8 @@ spill disk sized for the bucket's growth ([disk sizing](size-a-run.md#disk-sizin
 
 - Local and mounted filesystems take no `--seed-from`: `unusable prior: ... the local source does not list in
   key ranges` (exit 2).
+- A folder walk (S3 `--s3-listing tree`, the default on Cloudflare R2), Vercel Blob and an Azure hierarchical
+  namespace take none either (exit 2): only a listing by key ranges is seeded.
 - A previous dataset far out of date (a part of the keyspace grown many times since) can make a run with a very
   high worker count and a small spill cap crawl or time out, when the grown region needs more spill than the
   cap holds. Give a larger `--spill-budget` or more spill disk, fewer workers, or list without `--seed-from`.

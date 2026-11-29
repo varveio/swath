@@ -7,7 +7,8 @@ Read this before changing swath. General contribution rules are in
 
 swath is a command-line tool for parallel listing and inventory of large object stores
 and filesystems. The Go implementation on `main` supports local and mounted
-filesystems, S3, GCS and Azure Blob flat and hierarchical namespaces, with size summaries and sorted
+filesystems, S3 and S3-compatible stores (Cloudflare R2, Backblaze B2, MinIO), GCS, Azure Blob flat and
+hierarchical namespaces and Vercel Blob, with size summaries and sorted
 Parquet output. 0.4.0 is the latest release and the first from the Go implementation; the Java
 implementation is preserved at the tag `java-final`.
 
@@ -134,12 +135,12 @@ that run the built binaries as a user does, on every platform, against v0.4.0 an
   [restart](docs/internals/range-engine.md#resume),
   [schemas](docs/internals/parquet-output.md#schemas) and
   [spill codecs](docs/internals/ordering.md#payload-delta-codec).
-- The gate is `go vet ./... && go test -race ./...` at the root and again in `objfile/` and
-  `reader/`; CI runs it sharded. Locally run the tests you change, not the whole suite;
+- The gate is `go vet ./... && go test -race ./...` at the root (one module: `./...` covers `objfile/` and
+  `reader/`); CI runs it sharded. Locally run the tests you change, not the whole suite;
   repeats go through `go-stress.yml`. Static builds use `CGO_ENABLED=0` (`./build.sh`).
 - A commit that touches Go code needs its selected Go jobs of `ci.yml` green (`go-lint`, `go-docs`, the `go-race`
   shards, `go-nonrace`, `go-build`, `go-xos`, `go-fixtures`; `ci-gate` requires them). Selection
-  follows complete modules and their dependants; main validates all modules and publishes `go-full-gate`, which release requires at its exact SHA.
+  follows the paths a change touches; main validates the whole module and publishes `go-full-gate`, which release requires at its exact SHA.
   [`docs/internals/testing.md`](docs/internals/testing.md) says what each job and tier runs and when.
 
 ## Repository discipline

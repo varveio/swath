@@ -127,7 +127,7 @@ A directory that holds an interrupted run is continued with `swath resume DIR`, 
 swath: inventory: output directory is not empty: it holds an interrupted run (swath resume DIR continues it; --overwrite starts over)
 ```
 
-A dataset run of an S3, GCS or flat-namespace Azure Blob source keeps a journal, and it and `swath resume` need an output
+A dataset run of an S3, GCS or flat-namespace Azure Blob source listed by key ranges keeps a journal, and it and `swath resume` need an output
 directory (for a bucket destination, the `--work-dir`) on a filesystem that syncs directories. On Windows
 swath checks this when the run starts, and where the filesystem refuses, the run is refused before it writes
 anything, the filesystem's error in parentheses:
@@ -161,7 +161,7 @@ Write `.tsv` and convert it, or read the TSV directly ([Output](output.md#readin
 
 A dataset run of an object store stopped by a signal (129, 130, 143), `--max-duration` (124), `--stall-timeout`
 (75), a full disk or `--spill-wait-timeout` (74) keeps its published parts and journal. `swath show DIR` prints where it stopped,
-`swath resume DIR` continues it. A local tree, text output and `swath du` keep no journal: run them again.
+`swath resume DIR` continues it. A local tree, a folder walk (S3 `--s3-listing tree`, the default on Cloudflare R2; Vercel Blob), an Azure hierarchical namespace, text output and `swath du` keep no journal: run them again.
 A text file (`-o FILE.tsv`) is written only when the listing finishes; a stopped run discards it, and its
 closing lines say `no file written`. After `--max-duration` the last line says which applies:
 
@@ -177,7 +177,7 @@ swath: deadline: --max-duration reached (it cannot be resumed: run it again with
 | exit 2, `--NAME is fixed for the run` | the option cannot change on resume | give only the options `swath resume --help` lists |
 | exit 2, identity mismatch | the environment or `--s3-profile` resolves another region or endpoint than the run's | restore the original environment, or start over with `swath list --overwrite` |
 | exit 2, `this swath narrows the listing to the --include's literal prefix` | an Azure Blob run with a narrowing `--include` was started by 0.4.0, which listed the whole source | finish it with 0.4.0, or start over with `swath list --overwrite` |
-| exit 2, `nothing to resume` | no interrupted run in the directory | start a fresh `swath list` |
+| exit 2, `nothing to resume` | no interrupted run in the directory, or the run was a folder walk, Vercel Blob or an Azure hierarchical namespace, which keep no journal | start a fresh `swath list` |
 | exit 2, `an interrupted run written by swath 0.3` | the directory holds a 0.3.2 run's state (`.swath-state.json` or `.swath/checkpoint.sqlite`) | `swath list ... --overwrite` replaces it |
 | exit 1, another swath process owns this output directory | a process still holds the output lock: the stopped run has not exited yet, or a wrapper was killed and swath under it lives on | wait for that process to exit (stop a wrapper's whole process group), then resume |
 | exit 1, `cause` `protocol` | the service returned an invalid page; the run cannot be resumed | `swath list --overwrite` |
@@ -187,6 +187,22 @@ swath: deadline: --max-duration reached (it cannot be resumed: run it again with
 
 A run started with `--azure-sas-token` or `--s3-bearer-token-command` must be given it again: secrets are
 never recorded.
+
+## The listing stopped with `protocol`, `omitted_keys` or `folder_limit`
+
+Each is exit 1, with the cause in the last line on stderr and in `error.json`. The store answered in a way
+swath will not write a dataset from, or a folder was too large for the listing in use.
+
+| Cause | What happened | What to do |
+|---|---|---|
+| `protocol`, an S3-compatible store | a page out of byte order, or otherwise not as S3 answers | say which store it is (`--s3-compat r2` or `b2` behind another host name), or list folder by folder (`--s3-listing tree`): [S3-compatible stores](sources/s3.md#s3-compatible-stores) |
+| `protocol`, naming a folder that "could hold keys of the scope under another spelling" (Cloudflare R2) | the source prefix does not end in `/`, and R2 merges two spellings of a folder name | list a prefix that ends in `/`: the folder above it, or each folder you want ([Cloudflare R2](sources/s3.md#cloudflare-r2)) |
+| `protocol`, a key with a second `is_latest` entry (`--all-versions`) | the store marked two versions of one key latest | not resumable: list again with `--overwrite`; on Backblaze B2 behind another host name give `--s3-compat b2` ([every version](all-versions.md)) |
+| `omitted_keys` | the store ended a listing early while keys followed, and asking again did not bring them back | `swath resume`; if it repeats, the store needs fixing ([S3-compatible stores](sources/s3.md#s3-compatible-stores)) |
+| `folder_limit` | a folder walk met a folder, or folders at once, larger than it holds in memory | fewer `--workers`, the folder's subfolders as separate sources, or `--s3-listing range` on a store other than R2 ([Cloudflare R2](sources/s3.md#cloudflare-r2), [Vercel Blob](sources/vercel.md#limits-and-known-differences)) |
+
+A Vercel Blob token that is missing, malformed or another store's stops the run with exit 1, cause `auth`,
+before any request ([Vercel Blob](sources/vercel.md)).
 
 ## A dataset in a bucket fails
 
@@ -363,6 +379,16 @@ The limits of this build, and what has not been measured:
   and an upload to an S3 bucket destination that is answered as expired (clock skew, an early revocation)
   fails instead of retrying with fresh credentials. Tracked in
   [#577](https://github.com/varveio/swath/issues/577).
+- **Folder walks** (S3 `--s3-listing tree`, the default on Cloudflare R2; Vercel Blob): a folder is held whole
+  in memory, at most 64 MiB of entries for one folder and 256 MiB for all being read at once, and is not
+  spilled to disk; a dataset run cannot be resumed; no `--seed-from` and no `--all-versions`
+  ([Cloudflare R2](sources/s3.md#cloudflare-r2)).
+- **Azure hierarchical namespaces:** no resume, `--seed-from`, `--all-versions`, `--sequential`, `--max-keys` or
+  `--trace` ([Azure Blob](sources/azure.md)).
+- **Backblaze B2:** a dataset cannot be written to it, and a versions listing or a folder walk past a
+  1,024-byte key stops with B2's error ([S3-compatible stores](sources/s3.md#s3-compatible-stores)).
+- **Vercel Blob:** run against one private store; public stores and long-lived cursors are not verified, and
+  OIDC is not supported ([Vercel Blob](sources/vercel.md)).
 - **Memory:** `--sort-buffer` bounds rows in flight, not resident memory ([Size a run](size-a-run.md#memory)).
 - **Scale:** key lists of up to 593M keys were measured through a key-list fake at 50 ms, and one live bucket
   of 1.09 billion objects at 256 and 1,024 workers on a build before the release and at 1,024 and 2,048 on

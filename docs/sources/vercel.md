@@ -1,8 +1,9 @@
 # Vercel Blob
 
 swath lists the current blobs of one Vercel Blob store. Use
-`vercel://store_ID[/prefix]`, with the case-sensitive store ID from Vercel. The
-part after the first slash is a literal pathname prefix: `%`, `+`, `?` and `#`
+`vercel://store_ID[/prefix]`: the store ID as Vercel shows it in the store's
+settings, `store_` followed by letters and digits (`vercel://store_AbC123xyz`),
+case-sensitive. The part after the first slash is a literal pathname prefix: `%`, `+`, `?` and `#`
 are not decoded or treated as URL parameters.
 
 ## Start here
@@ -16,8 +17,10 @@ swath du vercel://store_ID/uploads/
 swath list vercel://store_ID -o ./inventory
 ```
 
-The token must belong to the store named in the source. A missing, malformed or
-mismatched token fails before a listing request. A public delivery URL does not
+The token is the store's `BLOB_READ_WRITE_TOKEN`, of the form
+`vercel_blob_rw_ID_SECRET`, and its `ID` must be the store ID of the source
+without `store_`. A missing, malformed or mismatched token stops the run before
+any request (exit 1, cause `auth`). A public delivery URL does not
 grant listing access: `--anonymous` is unsupported. swath only lists; it does not
 upload, modify or delete blobs. Vercel's token nevertheless grants read-write
 access, so keep it in the environment, outside command arguments and source URLs.
@@ -32,7 +35,7 @@ Virtual folders create no inventory rows. A real blob named `a/` remains a real
 row, emitted when listing that folder.
 
 Vercel always uses the folder walk. It supplies no arbitrary pathname seek, so
-range-engine diagnostic controls are refused. Independent folders can run
+the key-range options are refused ([below](#limits-and-known-differences)). Independent folders can run
 concurrently. The default is four workers; `--workers` can raise or lower it,
 and the adaptive limiter may reduce request concurrency when the service throttles.
 A large flat folder remains one cursor chain. Many tiny folders can require far
@@ -68,8 +71,12 @@ Storage class remains unavailable in the saved inventory view.
 
 ## Limits and known differences
 
-- Dataset runs cannot be resumed. An interrupted run must be started again.
-- Current blobs only: `--all-versions` is unsupported.
+- Dataset runs cannot be resumed. An interrupted run must be started again
+  (`swath resume` answers `nothing to resume`, exit 2).
+- Current blobs only: `--all-versions` is refused (exit 2), and so are
+  `--anonymous`, `--endpoint-url`, `--storage-class` and the key-range options
+  (`--sequential`, `--max-keys`, `--slow-split`, `--structure=on`, `--seed-from`,
+  `--trace`).
 - A folder is buffered whole. The defaults allow 64 MiB of staged entries per
   folder and 256 MiB across active folders. Crossing a limit fails with
   `folder_limit`; it never reports a truncated inventory as complete. The limit
@@ -86,5 +93,5 @@ Storage class remains unavailable in the saved inventory view.
   not a point-in-time snapshot of a store that changes during the run.
 
 The API supports public and private stores, but the [initial service evidence](../internals/measurements.md#vercel-blob-conformance-2026-11-27) is a private store; public-store behavior and cursor
-lifetime across long interruptions have not been established. The folder walker
+lifetime across long interruptions have not been established. The folder walk
 does not rely on Vercel's native ordering or persist cursors between runs.

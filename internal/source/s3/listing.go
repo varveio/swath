@@ -64,7 +64,7 @@ const (
 // Notices of the listing's choice (Options.Warn).
 const (
 	r2Notice       = "Cloudflare R2 does not list keys in byte order: listing folder by folder (--s3-listing tree), each folder read whole and sorted; --s3-listing range lists by key ranges, which can miss keys there without an error"
-	r2RangeWarning = "--s3-listing range on Cloudflare R2, which does not list keys in byte order: the range engine can miss keys there without an error (--s3-listing tree lists folder by folder)"
+	r2RangeWarning = "--s3-listing range on Cloudflare R2, which does not list keys in byte order: listing by key ranges can miss keys there without an error (--s3-listing tree lists folder by folder)"
 )
 
 // listing is how opt lists: the folder walk (tree) or the range engine,
@@ -138,7 +138,7 @@ func treeRefusal(opt *Options, reason string) error {
 	control := ""
 	switch p := opt.Policy; {
 	case opt.AllVersions:
-		return source.Unsupported(fmt.Errorf("--all-versions lists with ListObjectVersions on the range engine, and %s, which lists current objects only (--s3-listing range lists versions, at the risk of missing keys where the store does not list in byte order)", why))
+		return source.Unsupported(fmt.Errorf("--all-versions lists with ListObjectVersions, by key ranges, and %s, which lists current objects only (--s3-listing range lists versions, at the risk of missing keys where the store does not list in byte order)", why))
 	case p.Sequential:
 		control = "--sequential"
 	case p.MaxKeys != 0:
@@ -154,5 +154,5 @@ func treeRefusal(opt *Options, reason string) error {
 	default:
 		return nil
 	}
-	return source.Unsupported(fmt.Errorf("%s is a control of the range engine, and %s: give --s3-listing range to list by key ranges", control, why))
+	return source.Unsupported(fmt.Errorf("%s is an option of the listing by key ranges, and %s: give --s3-listing range to list by key ranges", control, why))
 }

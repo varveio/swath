@@ -35,7 +35,8 @@ inventory/run.json
 - **`run.json`** is the [run report](reference/run-report.md): how the run went. It is written after the commit
   and is not part of the dataset.
 - **`cuts.txt`** is the [cut file](#the-cut-file), which the next listing of the same bucket can start from. It
-  is written last, after `run.json`; a dataset of a local tree or Azure hierarchical namespace has none.
+  is written last, after `run.json`; a dataset of a local tree, an Azure hierarchical namespace, a folder walk
+  (S3 `--s3-listing tree`, the default on Cloudflare R2) or Vercel Blob has none.
 - **`error.json`** is what a run that did not commit leaves instead of a manifest: that run's outcome
   ([exit codes](reference/exit-codes.md#the-outcome-of-record)). A committed dataset has none, a partial one
   included, except beside a dataset that an `--overwrite` run failed to replace, where it is that run's outcome.
@@ -273,7 +274,7 @@ Under `--metadata names` (no stat) the stat columns are null.
 **Azure hierarchical directories.** A directory row uses its name with a trailing `/`; the source root
 itself is omitted. It uses `swath/azure-objects/v1`, with no extra kind column. Dataset totals and `du`
 count these rows as objects and sum their reported size (normally zero); a trailing slash cannot
-distinguish a directory from a flat namespace's real marker blob. The tree source's diagnostic counters
+distinguish a directory from a flat namespace's real marker blob. The directory walk's diagnostic counters
 separate files and directories. Optional metadata, tags and immutability fields stay null on directories.
 
 **Totals from a local dataset.** A directory's `size` and `last_modified` are its own, never its subtree's, and

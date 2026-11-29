@@ -29,7 +29,7 @@ TSV and JSONL rows carry the source's columns under the dataset's names, by defa
 `last_modified` and the rest of the source's schema; `--columns` chooses them and their order, and the table
 puts `key` last ([Output](../output.md#text-rows)). Every format and every source lists in ascending byte
 order of the key. A local tree lists its directories too (kind `dir`, the key ending
-in `/`) unless `--no-dirs`. A local SOURCE that is a file lists as its one row, read as the same entry would be
+in `/`) unless `--no-dirs`, and so does an Azure hierarchical namespace (a key ending in `/`). A local SOURCE that is a file lists as its one row, read as the same entry would be
 in a listing of its parent: at the `--metadata` tier, and a symbolic link as the link, not its target.
 
 A dataset directory must be new or empty; `--overwrite` replaces a previous swath dataset there, and
@@ -37,8 +37,9 @@ nothing else, keeping it readable until the new one commits ([Overwrite and
 refresh](../resume-and-refresh.md#overwrite-and-refresh)). A text file is written beside its name and renamed into place when complete, so a failed run
 leaves the previous file as it was; it always replaces the file, with or without `--overwrite`. A reader that closes stdout early (`| head`) ends the run with exit 0.
 
-Only a dataset run of an object store keeps a journal: if it is interrupted, [`swath resume`](swath-resume.md)
-continues it. Text output and local trees are run again.
+Only a dataset run listed by key ranges keeps a journal (S3 and S3-compatible stores, GCS, flat-namespace Azure
+Blob): if it is interrupted, [`swath resume`](swath-resume.md) continues it. Text output, local trees, folder walks
+(S3 `--s3-listing tree`, the default on Cloudflare R2; Vercel Blob) and Azure hierarchical namespaces are run again.
 
 The [filters](../filters.md) keep or drop rows by key, size, time and storage class. A filtered dataset says
 so in its manifest.
@@ -252,7 +253,7 @@ so in its manifest.
 - <a id="option-azure-assume-flat"></a>[`--azure-assume-flat`](#option-azure-assume-flat)\
   assume a flat namespace where the account will not tell
 
-  For when Get Account Information and the Data Lake host's Filesystem Get Properties are both refused or silent (a Data Lake host that refuses the account for soft delete or blob events already establishes a flat one); a hierarchical namespace they report uses tree listing for current blobs. Frozen for resume and shown in the report.
+  For when Get Account Information and the Data Lake host's Filesystem Get Properties are both refused or silent (a Data Lake host that refuses the account for soft delete or blob events already establishes a flat one); a hierarchical namespace that they or a probe listing show is listed directory by directory. Frozen for resume and shown in the report.
 
 ### Local
 

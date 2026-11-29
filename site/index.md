@@ -91,8 +91,8 @@ Listing a bucket makes billable API requests and reads metadata, not object cont
 the provider's usual chain ([sources](../docs/sources/README.md)). An interrupted bucket inventory continues where it
 stopped with [`swath resume DIR`](../docs/commands/swath-resume.md).
 
-Sources: Amazon S3 and S3-compatible stores, Google Cloud Storage, Azure Blob Storage, and local or mounted
-filesystems. [What each supports](../docs/sources/README.md)
+Sources: Amazon S3 and S3-compatible stores, Google Cloud Storage, Azure Blob Storage, Vercel Blob, and local
+or mounted filesystems. [What each supports](../docs/sources/README.md)
 
 ## Documentation
 
