@@ -209,7 +209,7 @@ var errTimeout = errors.New("no answer in time")
 func timeout(err error) error {
 	var ne net.Error
 	if errors.As(err, &ne) && ne.Timeout() {
-		return fmt.Errorf("%w: %v", errTimeout, err)
+		return fmt.Errorf("%w: %w", errTimeout, err)
 	}
 	return err
 }

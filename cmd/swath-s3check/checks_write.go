@@ -54,6 +54,9 @@ func checkConditionalPut(t *T) error {
 		if err != nil {
 			return err
 		}
+		if operational(resp.Status, errorCode(resp.Body)) {
+			return fmt.Errorf("%s: %d %s", p.what, resp.Status, errorCode(resp.Body))
+		}
 		got, err := t.get(t.bucket, p.key)
 		if err == nil && got.Status != http.StatusOK && got.Status != http.StatusNotFound {
 			err = fmt.Errorf("reading back after %s: %d %s", p.what, got.Status, errorCode(got.Body))
@@ -71,10 +74,12 @@ func checkConditionalPut(t *T) error {
 		}
 		stored := got.Status == http.StatusOK && string(got.Body) == p.what
 		changed := p.key == k && (got.Status != http.StatusOK || string(got.Body) != body) || p.key == absent && got.Status != http.StatusNotFound
-		if p.key == absent && got.Status != http.StatusNotFound {
-			// Made while refused: the journal records the write as refused,
-			// so an intent with no outcome sends the cleanup to recover it.
-			if err := t.j.add(entry{Store: t.bucket.name, Op: "put", Key: absent}); err != nil {
+		if changed && !acked(resp) {
+			// Written while refused: the journal records the write as
+			// refused, and on a versioned bucket it made a version the
+			// journal has no id for. An intent with no outcome sends the
+			// cleanup to recover the key.
+			if err := t.j.add(entry{Store: t.bucket.name, Op: "put", Key: p.key}); err != nil {
 				return err
 			}
 		}

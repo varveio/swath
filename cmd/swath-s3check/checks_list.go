@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -197,8 +196,8 @@ func checkPrefixInvalidUTF8(t *T) error {
 	got, _, err := t.walk(listQuery{Prefix: t.key("\xc3")})
 	var se *statusError
 	switch {
-	case errors.As(err, &se) && (se.Status == http.StatusTooManyRequests || se.Code == "SlowDown"):
-		return fmt.Errorf("the prefix could not be judged: the store throttled the listing (%d %s)", se.Status, se.Code)
+	case errors.As(err, &se) && operational(se.Status, se.Code) && !deniedCode(se.Status, se.Code):
+		return fmt.Errorf("the prefix could not be judged: %w", err)
 	case errors.As(err, &se) && se.Status/100 == 4 && !deniedCode(se.Status, se.Code):
 		return nil // as AWS: it signs the U+FFFD form, so a signed request carrying the byte is refused (403)
 	case errors.As(err, &se) && deniedCode(se.Status, se.Code):
@@ -436,6 +435,8 @@ func checkLongKeyBounds(t *T) error {
 		var se *statusError
 		got, _, err := t.walk(w.q)
 		switch {
+		case errors.As(err, &se) && operational(se.Status, se.Code):
+			return fmt.Errorf("%s: %w", w.what, err)
 		case errors.As(err, &se) && se.Status/100 == 4:
 			t.deviate(stop, "%s: %s", w.what, se)
 		case errors.Is(err, errStopped): // its finding is recorded; the next listing is still checked

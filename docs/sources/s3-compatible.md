@@ -60,7 +60,7 @@ and `max-keys-cap`; **folders** is `delimiter-spellings`, `prefixes-encoded-orde
 `overwrite-order` and `metadata`. `swath-s3check -list` gives each check's rule.
 
 The runs used the checker at `fca0386f`. Since then it reports an entry at or before `start-after` as a stop,
-not silent, a 200 that is not XML as a stop, not an error, and the three rules AWS documents (1,000 keys a page;
+not silent, a 200 whose body holds what XML 1.0 cannot carry as a stop, not an error, and the three rules AWS documents (1,000 keys a page;
 no common prefix at or before `start-after`; common prefixes in byte order) as deviations, not differences: the
 table uses those readings.
 
@@ -153,8 +153,10 @@ go build -o swath-s3check ./cmd/swath-s3check
 ```
 
 It writes small fixtures under a fresh prefix of the scratch buckets and deletes exactly what it wrote; it
-prints a verdict a check, and `-v` the rule behind each and every finding. `-receipt` keeps every request and
-answer, scrubbed of credentials and account ids. Exit status 0 means no check that ran deviated or erred:
+prints a verdict for each check, and `-v` the rule behind it and every finding. `-receipt` keeps each check's
+requests and the store's answers (bodies cut at 64 KiB; request headers and bodies, and the preflight's and the
+cleanup's exchanges, are not kept), with signing echoes, owner ids, the run's key ids and session tokens, and
+account-like host labels scrubbed. Exit status 0 means no check that ran deviated or erred:
 each conforms, differs or was skipped, and a skipped check (the versions checks without `-versions-bucket`)
 covers nothing. 1 means one deviates, and 2 an error, or objects it could not show deleted (it prints the
 command that finishes the cleanup). `go run` reports any failure as 1, so build the binary to tell them apart. A store that can only be listed is checked on a fixture: `-fixture FILE -root ROOT` writes the keys,

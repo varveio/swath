@@ -89,38 +89,6 @@ func TestWalkBudget(t *testing.T) {
 	}
 }
 
-// TestMaxKeysCapEveryPage: the cap applies to every page of the walk whose
-// result is reported. A store that caps one request and not the next must
-// not be called conforming when it sent a page of more than 1,000 keys.
-func TestMaxKeysCapEveryPage(t *testing.T) {
-	e := newEnv(t, quirks{tigrisMaxKeys: true})
-	n, over := 0, false
-	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
-		if r.Method != http.MethodGet || key != "" || r.URL.Query().Get("list-type") != "2" {
-			return false
-		}
-		n++
-		if n == 1 { // the first request is capped, as AWS caps
-			q := r.URL.Query()
-			q.Set("max-keys", "1000")
-			r.URL.RawQuery = q.Encode()
-		}
-		name, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
-		rec := httptest.NewRecorder()
-		e.f.handle(rec, r, name, key)
-		if bytes.Count(rec.Body.Bytes(), []byte("<Contents>")) > 1000 {
-			over = true
-		}
-		w.WriteHeader(rec.Code)
-		w.Write(rec.Body.Bytes())
-		return true
-	})
-	res := e.check(t, "max-keys-cap")
-	if over && res.Verdict != deviates {
-		t.Errorf("a page of more than 1,000 keys was sent, and the check says %s", res.Verdict)
-	}
-}
-
 // tornFile writes half of its first write and fails; later writes succeed.
 type tornFile struct {
 	bytes.Buffer

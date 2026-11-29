@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -249,13 +250,33 @@ func scrubber(keys *keyIDs, ids []string) redactor {
 			known = keys.list()
 		}
 		for _, s := range append(known, ids...) {
-			if len(s) >= 16 { // a real key id or account id; a shorter string would scrub ordinary text
-				b = bytes.ReplaceAll(b, []byte(s), []byte("REDACTED"))
+			if len(s) < 16 { // a real key id or account id; a shorter string would scrub ordinary text
+				continue
+			}
+			for _, spelled := range spellings(s) {
+				b = bytes.ReplaceAll(b, []byte(spelled), []byte("REDACTED"))
 			}
 		}
 		return b
 	}
 }
+
+// spellings are the ways a store can send s back: as it is, and
+// percent-encoded as a query or a path encodes it, its escapes in either
+// case (a session token holds +, / and =; encoding-type=url encodes them).
+func spellings(s string) []string {
+	out := []string{s}
+	for _, e := range []string{url.QueryEscape(s), url.PathEscape(s)} {
+		for _, f := range []string{e, hexEscape.ReplaceAllStringFunc(e, strings.ToLower)} {
+			if !slices.Contains(out, f) {
+				out = append(out, f)
+			}
+		}
+	}
+	return out
+}
+
+var hexEscape = regexp.MustCompile(`%[0-9A-F]{2}`)
 
 // keep is the redactor that keeps everything (a fixture is not sent).
 func keep(b []byte) []byte { return b }

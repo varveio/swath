@@ -162,6 +162,13 @@ func readJournal(path string) ([]entry, error) {
 // <Error> body (S3 may answer 200 and an error).
 func acked(r *response) bool { return r.Status/100 == 2 && errorCode(r.Body) == "" }
 
+// operational reports whether a status and error code are about the
+// request rather than what it asked: the store throttling, or refusing the
+// caller. Such an answer is an error of the run, never a check's verdict.
+func operational(status int, code string) bool {
+	return status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests || code == "SlowDown" || deniedCode(status, code)
+}
+
 // throttled reports whether an answer asks the client to slow down.
 func throttled(r *response) bool {
 	return r.Status == http.StatusServiceUnavailable || r.Status == http.StatusTooManyRequests || errorCode(r.Body) == "SlowDown"
@@ -520,6 +527,8 @@ func (c cleaner) clean(s *store, key string, p *plan) error {
 		_, err := c.del(s, key, [][2]string{{"versionId", v}})
 		var se *statusError
 		switch {
+		case err == nil && !p.plain && !c.gone(s, key, v):
+			return fmt.Errorf("version %s: the DELETE was answered as done, and a HEAD still finds it", v)
 		case err == nil:
 		case errors.As(err, &se) && se.Status == http.StatusNotImplemented:
 			p.plain = true // the store sent version ids it does not delete by (R2)
@@ -721,8 +730,26 @@ func (c cleaner) versionsOf(s *store, key string) ([]string, error) {
 	return nil, fmt.Errorf("the versions of %q did not end within %d pages", key, pageLimit)
 }
 
-// abortUploads aborts every upload the store lists for exactly key.
+// abortUploads aborts every open upload of key, then lists them again: a
+// store may answer an abort and keep the upload.
 func (c cleaner) abortUploads(s *store, key string) error {
+	err := c.eachUpload(s, key, func(id string) error {
+		if _, err := c.del(s, key, [][2]string{{"uploadId", id}}); err != nil {
+			return fmt.Errorf("upload %s: %w", id, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return c.eachUpload(s, key, func(id string) error {
+		return fmt.Errorf("upload %s: the abort was answered as done, and the upload is still listed", id)
+	})
+}
+
+// eachUpload calls fn with the id of each open upload of key, through
+// every page of the key's uploads listing.
+func (c cleaner) eachUpload(s *store, key string, fn func(id string) error) error {
 	base := [][2]string{{"uploads", ""}, {"encoding-type", "url"}, {"prefix", key}}
 	q := base
 	for range pageLimit {
@@ -741,8 +768,8 @@ func (c cleaner) abortUploads(s *store, key string) error {
 			if u.Key != key {
 				continue
 			}
-			if _, err := c.del(s, key, [][2]string{{"uploadId", u.ID}}); err != nil {
-				return fmt.Errorf("upload %s: %w", u.ID, err)
+			if err := fn(u.ID); err != nil {
+				return err
 			}
 		}
 		switch {
