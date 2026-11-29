@@ -2,7 +2,7 @@
 
 A committed inventory is a directory of Parquet parts that DuckDB, pandas, Spark or any Parquet reader can
 query. Below are queries to start from, how to tell whether an inventory is complete, and how to verify one;
-[the swath dataset format](dataset.md) defines every file, column and field.
+[the Swath dataset format](dataset.md) defines every file, column and field.
 
 ## Query an inventory with DuckDB
 
@@ -124,7 +124,7 @@ duckdb -c "SELECT c.complete, c.stop_reason, c.unreadable,
 `end_of_scope`) and read every entry (`unreadable` 0). Filters do not make it partial: an inventory is complete for
 the filters it records, so check that `filters` and `exclusions` are empty, or that you accept them. Check too that the manifest's
 `source` and `scope` are the ones you expect (`scope.kind` `whole` for the whole source), and treat a missing
-field as unknown, not as 0 ([the swath extension](dataset.md#the-swath-extension)). Listed ETags are not portable content hashes; check the
+field as unknown, not as 0 ([the `swath` extension](dataset.md#the-swath-extension)). Listed ETags are not portable content hashes; check the
 provider's caveats in the [schema registry](dataset.md#schema-registry) before comparing inventories.
 
 ## Verify a dataset

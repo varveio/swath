@@ -31,7 +31,7 @@ terminal or SSH session closed, unless the run is under `nohup`) can be resumed,
 (disk full) and 1 (once its cause is fixed) when `error.json` says so
 ([Exit codes](reference/exit-codes.md#what-a-supervisor-does-with-each-code)).
 
-Press Ctrl-C once: only the first signal counts, and swath exits on its own at most 20 s after it. A kill
+Press Ctrl-C once: only the first signal counts, and Swath exits on its own at most 20 s after it. A kill
 (SIGKILL, an out-of-memory kill) or a crash loses nothing the run saved, and `swath resume DIR` continues it the
 same way; its `error.json` is missing then, or an earlier attempt's.
 
@@ -61,7 +61,7 @@ $ swath resume noaa --max-duration 0
 The resume runs the command the journal recorded, the one `swath show` prints, with every option as recorded.
 The options `swath resume --help` lists (workers, credentials, time limits, the spill cap, reporting) may be
 given again, and the last value wins: here `--max-duration 0` lifts the recorded 11-second deadline
-([swath resume](commands/swath-resume.md)). Every other option is fixed for the run, and changing it is
+([`swath resume`](commands/swath-resume.md)). Every other option is fixed for the run, and changing it is
 refused:
 
 ```text
@@ -111,13 +111,13 @@ A resume refused for a changed option or setting (the first two rows) keeps the 
 and the run can still be resumed with the original settings; a refused environment is recorded in `error.json`
 (`"class": "refused"`).
 
-| What swath says | Why | What to do |
+| What Swath says | Why | What to do |
 |---|---|---|
 | exit 2, `--NAME is fixed for the run and cannot change on resume` | the option is not one a resume may change | give only the options `swath resume --help` lists, or start over with `--overwrite` |
 | exit 2, `cannot resume: region was us-east-1, now eu-west-1 (start over with swath list --overwrite, or resume with the original settings)` | the environment or `--s3-profile` resolves another region or endpoint than the run's | restore the original environment, or start over with `--overwrite` |
 | exit 2, `nothing to resume: no interrupted run in the output directory`, or `text output ... is not resumable` | no journal: a filesystem run, a folder walk (Cloudflare R2, `--s3-listing tree`, Vercel Blob), an Azure hierarchical namespace, a text output, or another directory | run `swath list` again with `--overwrite`, or into a new directory |
-| exit 1, `journal version N is not supported`; exit 2, `an interrupted run written by swath 0.3`; exit 2, `this swath narrows the listing to the --include's literal prefix` (Azure Blob) | another swath version started the run | finish it with that version, or start over with `--overwrite` |
-| exit 1, `another swath process owns this output directory` | the stopped run has not exited yet, or a wrapper was killed and swath under it lives on | wait for that process to exit (stop a wrapper's whole process group), then resume |
+| exit 1, `journal version N is not supported`; exit 2, `an interrupted run written by swath 0.3`; exit 2, `this swath narrows the listing to the --include's literal prefix` (Azure Blob) | another Swath version started the run | finish it with that version, or start over with `--overwrite` |
+| exit 1, `another swath process owns this output directory` | the stopped run has not exited yet, or a wrapper was killed and `swath` under it lives on | wait for that process to exit (stop a wrapper's whole process group), then resume |
 | `"resumable": false` in `error.json` | the run cannot be continued as recorded: the bucket does not exist, it is in another region, or the service returned an invalid page (`cause` `protocol`) | fix the command, and start over with `--overwrite` |
 | exit 3, `DIR is partial: ... it cannot be resumed` | a committed dataset that left out entries it could not read is final | fix the permissions and list again with `--overwrite`, or into a new directory |
 
@@ -184,7 +184,7 @@ The previous dataset says where the bucket's keys fall, so the run divides the w
 numbers of keys from the start instead of discovering the key space as it goes. This run sent 7 requests
 (the report's `requests.http_attempts`) where the same listing without `--seed-from` sent 32. With a dataset (or
 a cut file with counts, below) a run's requests approach one per 1,000 keys on S3 and GCS and one per 5,000 on
-flat-namespace Azure Blob. The report's `invocation.prior` names what was used (swath calls the previous dataset the prior):
+flat-namespace Azure Blob. The report's `invocation.prior` names what was used (Swath calls the previous dataset the prior):
 
 ```json
 {

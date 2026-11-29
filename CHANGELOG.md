@@ -22,7 +22,7 @@ Notable changes per release. The human summary of the current release is in the
   listing's figures and null `nlink` and `dev`. Owner (`uid`) stays null. At that tier the run report's
   `entry_handles` counts the handles opened, by kind and failure (#364).
 - Package `github.com/varveio/swath/reader/du/tree` (experimental) draws the view `swath du` shows on a terminal,
-  for a program that embeds swath: `Select` chooses the rows from the totals the program holds (a `Tree` of
+  for a program that embeds Swath: `Select` chooses the rows from the totals the program holds (a `Tree` of
   prefixes and objects, live or from an inventory) by the command's own rules, and `Render` writes them for a
   width, with color or without, and with columns of the program's own (a heading, an alignment and one formatted
   cell per row, a `(N more)` row's included or blank), dropping columns in a stated order on a narrow terminal.
@@ -51,7 +51,7 @@ Notable changes per release. The human summary of the current release is in the
   `FoldRows`, which checks each summed column's presence, physical type and row values. A dataset
   `Dataset.CheckSchema` would refuse can now be refused with another error class, or summed where a logical
   annotation alone was wrong, for a caller that skips that check.
-- Azure Blob accounts with a hierarchical namespace (Data Lake Storage Gen2) are listed. swath reads the
+- Azure Blob accounts with a hierarchical namespace (Data Lake Storage Gen2) are listed. Swath reads the
   account's namespace at the start, as before, and where it is hierarchical walks directories instead of
   key ranges: `swath list`, `swath du` and a dataset work, the rows are in byte order as on a flat account,
   and each directory is a row too (a key ending in `/`). A large directory is split and read in
@@ -74,18 +74,18 @@ Notable changes per release. The human summary of the current release is in the
   ([Cloudflare R2](docs/sources/s3.md#cloudflare-r2)) (#707).
 - Vercel Blob is a source: `vercel://store_ID[/prefix]` lists the current blobs of one store for `swath list`,
   `swath du` and a dataset (schema `swath/vercel-objects/v1`: `key`, `size`, `last_modified` from Vercel's
-  upload time, and `etag`). It reads `BLOB_READ_WRITE_TOKEN`, which must be the named store's; swath only
+  upload time, and `etag`). It reads `BLOB_READ_WRITE_TOKEN`, which must be the named store's; Swath only
   lists. The store is walked folder by folder, as `--s3-listing tree` walks a bucket, with four workers by
   default and the same memory bounds. A missing, malformed or mismatched token stops the run before any request
   (exit 1, cause `auth`). Not supported: `--anonymous`, `--endpoint-url`, `--storage-class`, versions, `swath
   resume`, `--seed-from`, the key-range options, and Vercel Blob as a dataset destination. The reader gains the schema (`reader.VercelObjectsV1`, `VercelObject`,
   `DecodeVercelObject`), and `verify.py` checks such a dataset ([Vercel Blob](docs/sources/vercel.md)) (#715).
 - `--s3-compat auto|s3|r2|b2` (S3) says which S3-compatible store a bucket is on, for the differences from S3
-  that swath allows for. `auto`, the default, reads the endpoint's host name (Cloudflare R2, Backblaze B2, else
+  that Swath allows for. `auto`, the default, reads the endpoint's host name (Cloudflare R2, Backblaze B2, else
   S3); `r2` and `b2` name the store behind another host name, and `s3` allows for no difference. In the library,
   `ListOptions.S3Compat` (#722).
 - Backblaze B2 is listed through its S3 API (`--endpoint-url https://s3.REGION.backblazeb2.com`). Its current
-  objects list as S3's do. swath allows for three differences of B2's: a listing continues past a page that
+  objects list as S3's do. Swath allows for three differences of B2's: a listing continues past a page that
   ends on a 1,024-byte key, where B2 refuses its own continuation token and every other client stops (a listing
   of current objects by key ranges; a versions listing or `--s3-listing tree` past such a key still stops with
   B2's error);
@@ -99,7 +99,7 @@ Notable changes per release. The human summary of the current release is in the
 ### Changed
 
 - On Windows a stat tier fills `allocated_bytes` (the space on disk) and `inode` (the file ID, where the filesystem
-  has one) from the directory listing swath already reads, with no call per file (a directory's own space on disk
+  has one) from the directory listing Swath already reads, with no call per file (a directory's own space on disk
   through a handle, one per directory, as the listing gives directories none), so `swath du` leads with the
   space on disk there as on Linux and macOS and takes `--allocated`. The figure can lag under a hard link's other
   names and for a file still being written ([How sizes are counted](docs/totals.md#how-sizes-are-counted)).
@@ -114,7 +114,7 @@ Notable changes per release. The human summary of the current release is in the
   opened directory. A scan rooted at `/` stops at APFS Data even when its stat device matches System's;
   Linux retains device-based boundaries. Ordinary `dev` and `inode` columns are unchanged (#502).
 
-- Package `github.com/varveio/swath/command` (experimental) is public again: a Go program can build the swath
+- Package `github.com/varveio/swath/command` (experimental) is public again: a Go program can build the `swath`
   command line into its own binary and run it in a child process dedicated to the call with
   `command.Exit(command.Main(...))` ([library guide](docs/library.md#run-the-command-line)).
 
@@ -142,34 +142,34 @@ Notable changes per release. The human summary of the current release is in the
   GCS. A prefix the source URL cannot carry beside its SAS is not narrowed, and the report says so
   (`invocation.narrowing` `provider_declined_prefix`). An Azure run with such an include that was
   interrupted under 0.4.0 must be finished with 0.4.0: `swath resume` refuses it (exit 2) (#621).
-- swath, its `reader` packages included, uses SeekParquet `go/v0.3.0` (`github.com/varveio/seekparquet/go`). A
+- Swath, its `reader` packages included, uses SeekParquet `go/v0.3.0` (`github.com/varveio/seekparquet/go`). A
   program that reads through `Dataset.SeekParquet()` follows its
   breaking changes: `Dataset.Page` and the named reductions (`Dataset.Aggregate`, `Dataset.AggregateRows`) are
   removed (a page is a `List` of one entry more, a count `PlanRows` and `Plan.Count`, a reduction `FoldRows`), a
   zero `FoldOptions.ValueBudgetBytes` is unlimited and a negative one refused, `Dataset.Columns` takes read
-  statistics, and the repetition and time-unit constants name their type. What swath's commands and its reader
+  statistics, and the repetition and time-unit constants name their type. What Swath's commands and its reader
   packages answer is unchanged, with one exception: `Dataset.CheckSchema`, and `view.OpenDir`, which runs it,
-  refuse a column whose annotation SeekParquet does not recognize, which they took for an unannotated one. No swath
+  refuse a column whose annotation SeekParquet does not recognize, which they took for an unannotated one. No Swath
   writer writes such a column.
 - Azure Blob, at the start of a run: a signed credential that the Blob endpoint rejects (401, or 403
   `AuthenticationFailed`) ends the run as an authorization failure at once. `--azure-assume-flat` no longer
   lists past it, and the Data Lake endpoint is not asked. A credential that is accepted but may not read
   account information (403 `AuthorizationFailure` or `AuthorizationPermissionMismatch`) falls back as before.
 - `--azure-assume-flat` no longer lists an account as flat when a listing shows it is hierarchical: where the
-  namespace reads are refused, swath asks one small listing, and if it returns a directory the account is
+  namespace reads are refused, Swath asks one small listing, and if it returns a directory the account is
   walked as hierarchical (above), with what that listing does not support refused. A run of such an account
   that was interrupted under an earlier version cannot be resumed; start it again (#702).
 - `--all-versions` on S3 and S3-compatible stores: a key with a second entry marked latest now stops the run
   (exit 1, cause `protocol`) instead of writing two `is_latest` rows for it. S3 marks exactly one. The run cannot
   be resumed: list again with `--overwrite`. On Backblaze B2, which marks a second one on continuation pages,
-  swath repairs the pages instead (above) (#722).
+  Swath repairs the pages instead (above) (#722).
 
 ### Fixed
 
 - An S3-compatible store that ends a listing early no longer yields a complete-looking dataset with keys
   missing. MinIO answers a start key inside a folder with an empty or short final page while keys follow (when
-  more than about `max-keys` keys start with the folder's name followed by a character below `/`); swath took
-  it as the end of the range and exited 0 (107,651 of 250,000 keys in testing). swath now checks each such page
+  more than about `max-keys` keys start with the folder's name followed by a character below `/`); Swath took
+  it as the end of the range and exited 0 (107,651 of 250,000 keys in testing). Swath now checks each such page
   against the keys and folders the run has listed and asks again; a store that keeps omitting keys stops the
   run with exit 1, cause `omitted_keys`, resumable. A page with nothing listed past it is confirmed by one
   round trip of small requests that these stores answer correctly; the check covers every range, a resumed
@@ -203,7 +203,7 @@ Notable changes per release. The human summary of the current release is in the
   both required, Go reports an ambiguous import (#725).
 - `Page` (package `source`, live) accepts common prefixes that a store sent out of byte order, and sorts them,
   where it refused the page; Backblaze B2 sends them sorted by their URL-encoded text (#722).
-- `reader/listing` (experimental: it may change in any release) is the contract of the questions swath
+- `reader/listing` (experimental: it may change in any release) is the contract of the questions Swath
   answers about a listed location: `Page`, `Lookup` and `Walk`, and an inventory's `Summarize`, their requests and results, the
   common `Entry`, the `Evidence` every answer carries, the `Unread` places a walk could not read, and the error
   classes. It holds types only and imports nothing beyond the standard library.
@@ -255,7 +255,7 @@ Notable changes per release. The human summary of the current release is in the
 - `objfile`: an `Observer` on the context also receives a live source's requests, every attempt with its retries:
   a page as the new `ListRequest`, a lookup's HeadObject and HeadBucket as `MetadataRequest`.
 - GCS: a redirect's error message leaves out the target's query. Azure Blob: the Azure SDK's log never sees an
-  error answer's body, so a SAS echoed in it is not logged; swath still reports the service's error code.
+  error answer's body, so a SAS echoed in it is not logged; Swath still reports the service's error code.
 - `reader/du` (experimental) sums a walk's entries, live or from an inventory, per requested key prefix by du's
   rules: space on disk with directories' own blocks, and a file with several hard links once within each prefix.
   A local entry without its allocation or identity counts in `AllocatedMissing` or `Unidentified` and in no total,
@@ -276,7 +276,7 @@ Notable changes per release. The human summary of the current release is in the
 
 ## 0.4.0
 
-swath lists S3 and S3-compatible stores, Google Cloud Storage, Azure Blob Storage and local or mounted
+Swath lists S3 and S3-compatible stores, Google Cloud Storage, Azure Blob Storage and local or mounted
 filesystems in parallel, totals their sizes (`swath du`), and writes rows as text or a key-sorted Parquet
 dataset (`swath list`) that `swath show` summarizes, `swath du --from-dataset` totals and `swath resume`
 continues, from one static binary per platform. 0.4.0 replaces the 0.3 tool under the same name: the command
@@ -297,7 +297,7 @@ describe 0.4.0 as released.
   every object store has are bare (`--endpoint-url`, `--anonymous`, `--request-timeout` (default 30 s),
   `--ca-bundle`, `--no-verify-ssl`), and help lists them by registration, shared groups first (#338). An
   option given for another provider's source is refused.
-- An unknown option is refused with a suggestion where swath recognizes the spelling, 0.3's and GNU `du`'s
+- An unknown option is refused with a suggestion where Swath recognizes the spelling, 0.3's and GNU `du`'s
   included: `--region` suggests
   `--s3-region`, `--force-path-style` `--s3-path-style`, `--idle-timeout` `--stall-timeout`, `--compression`
   the `-o` name, `--format json` `jsonl`, `--format parquet` a dataset (`-o DIR`), and `swath du -s` the
@@ -376,7 +376,7 @@ describe 0.4.0 as released.
   the report's `diagnostics.source.stats.long_paths` counts the directories opened so. A `--metadata statx`
   listing records a field the filesystem does not return (blocks on some network filesystems) as null, not 0.
 - **Every object store.** Credentials that will not load or are refused are reported on one line, the source
-  and the first line of its cause, `--anonymous` suggested only when swath was discovering credentials (#447);
+  and the first line of its cause, `--anonymous` suggested only when Swath was discovering credentials (#447);
   `-v` and the report keep the whole cause. An `--endpoint-url` with user information, a query or a fragment,
   and a SAS naming a request parameter (`comp`, `restype`, `prefix`, `marker`, ...), are refused before any
   request; endpoints and credentials are redacted in errors, the report and journal displays. A run in which
@@ -418,11 +418,11 @@ describe 0.4.0 as released.
   separators and invalid UTF-8 as visible escapes, JSON log lines as `\u` escapes (#521).
 - `swath show` prints the verdict first, then labelled lines in reading order: source, when it was listed (local
   time), contents with the object bytes and grouped counts, coverage with the filters' rules, storage last;
-  each layer is named (the SeekParquet format and draft, the schema id, the swath metadata version).
+  each layer is named (the SeekParquet format and draft, the schema id, the Swath metadata version).
   `swath show MISSING` says `no such file or directory`. `swath show --journal` prints the journal's private
   format, a diagnostic that may change in any release.
 
-### swath du
+### `swath du`
 
 - `swath du SOURCE` on a terminal, without `-d`, `--sort` or `--format`, draws the largest prefixes and objects
   at whatever depth they are, filling the terminal: a tree, largest first, each line with its size, its count
@@ -460,14 +460,14 @@ describe 0.4.0 as released.
   included; any other SOURCE is refused naming the dataset's source, and a symbolic link there is refused.
   Stderr names the dataset's source, when it was listed (local time) and its coverage, and JSONL rows carry
   it as a `dataset` member with the filters; a dataset that is not complete prints its totals and exits 3. A
-  dataset listed with `--metadata names` totals as the live run does. Any manifest swath may write is read,
+  dataset listed with `--metadata names` totals as the live run does. Any manifest Swath may write is read,
   as `swath show` reads it. A dataset does not record which directories could not be read, so their rows
   show 0 there. Options that shape a listing, a dataset in a bucket and an interrupted run are refused.
 
 ### The dataset
 
 - A dataset is a SeekParquet dataset, format 1 draft revision 1 (`format_version` 0, `draft_revision` 1),
-  with the swath dataset profile ([docs/dataset.md](docs/dataset.md)): `manifest.json`, installed last, commits
+  with the Swath dataset profile ([docs/dataset.md](docs/dataset.md)): `manifest.json`, installed last, commits
   the parts, and `extensions.swath` carries `"version": 1` first. `reader` and `swath show` open a
   SeekParquet manifest without `extensions.swath` (a generic dataset) and refuse one whose `extensions.swath`
   lacks `version` 1. SeekParquet is pinned at its release `go/v0.2.0`, which fixes the format. A
@@ -594,7 +594,7 @@ describe 0.4.0 as released.
 ### Libraries
 
 - The nested modules `github.com/varveio/swath/reader` and `github.com/varveio/swath/objfile` are tagged with
-  swath's version (`reader/v0.4.0`, `objfile/v0.4.0`) at the release commit, so
+  Swath's version (`reader/v0.4.0`, `objfile/v0.4.0`) at the release commit, so
   `go get github.com/varveio/swath/reader@v0.4.0` works; both are at version 0, with no API promise.
 - `reader` opens and reads; it does not judge a dataset. `Open` and `OpenDir` take
   `seekparquet.OpenOptions` and expose the manifest's source, scope, coverage and `collected` through

@@ -26,7 +26,7 @@ and resume identity.
 
 Compare buckets, prefixes or inventory datasets and emit missing or changed entries.
 The user-facing contract and restart behavior still need design. Today comparisons
-are downstream work, not a built-in swath command.
+are downstream work, not a built-in Swath command.
 
 ### Additional source semantics
 
@@ -49,7 +49,7 @@ API. The [Go dataset reader](reader/README.md) and the
 [object-store I/O library](objfile/README.md) document their own interfaces, and the root
 module is importable by released version.
 
-What exists: the `reader` packages hold an experimental contract of the questions swath
+What exists: the `reader` packages hold an experimental contract of the questions Swath
 answers about a listed location (`reader/listing`: Page, Lookup and Walk, an inventory's
 Summarize, their evidence and error classes) and an inventory view that answers them from a dataset
 (`reader/view`). Package `source` answers the same contract live, from an S3 or GCS

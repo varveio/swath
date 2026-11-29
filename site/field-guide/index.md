@@ -1,6 +1,6 @@
 ---
 title: Field guide
-description: How swath lists a large bucket in parallel and still writes one sorted inventory, shown on a real listing of 37 million objects.
+description: How Swath lists a large bucket in parallel and still writes one sorted inventory, shown on a real listing of 37 million objects.
 outline: [2, 2]
 ---
 
@@ -10,9 +10,9 @@ import RunSeeds from './RunSeeds.vue'
 import RunInFlight from './RunInFlight.vue'
 </script>
 
-# How swath lists a bucket in parallel
+# How Swath lists a bucket in parallel
 
-A bucket's listing API hands out keys one page at a time, in order. swath lists a large bucket quickly by
+A bucket's listing API hands out keys one page at a time, in order. Swath lists a large bucket quickly by
 dividing its keys into ranges that many workers list at once, and it still writes one sorted inventory. This
 guide shows how, on one real run: the whole public bucket `s3://noaa-gestofs-pds`, listed into a sorted Parquet
 inventory by 64 workers on a 4-vCPU cloud VM.
@@ -43,7 +43,7 @@ before it joins the dataset. The sections below take these steps one at a time.
 A listing request returns one page of keys and a token for the next page. The keys come in order: on S3 and
 GCS in byte order, comparing keys byte by byte as unsigned numbers. A request can also start after a key you
 name, whether or not that key exists: `start-after` on S3, `startOffset` on GCS and `startFrom` on Azure Blob.
-The providers differ in the details, and swath adapts their page sizes (up to 1,000 keys on S3 and GCS, up to
+The providers differ in the details, and Swath adapts their page sizes (up to 1,000 keys on S3 and GCS, up to
 5,000 on Azure Blob), their ordering and whether a start bound is inclusive or exclusive. Ranges can start at
 admissible synthetic bounds, without finding an existing object: any string the store accepts as a start bound
 will do. So the keys can be cut into pieces, and each piece listed on its own.
@@ -101,7 +101,7 @@ duplicates.
 <figure class="swath-figure">
 <svg viewBox="0 0 480 222" role="img" aria-labelledby="fg-bound-title fg-bound-desc">
   <title id="fg-bound-title">Three ways to own a boundary key</title>
-  <desc id="fg-bound-desc">Five keys split at the key b. If both ranges exclude b, nobody lists it. If both include it, it is listed twice. swath's left range (a, b] includes it and the right range (b, c] starts after it, so b is listed once.</desc>
+  <desc id="fg-bound-desc">Five keys split at the key b. If both ranges exclude b, nobody lists it. If both include it, it is listed twice. Swath's left range (a, b] includes it and the right range (b, c] starts after it, so b is listed once.</desc>
   <line class="outline dashed" x1="290" y1="22" x2="290" y2="198" />
   <text class="mono" x="290" y="16" text-anchor="middle">b</text>
   <text class="t-alert" x="0" y="44">gap</text>
@@ -131,7 +131,7 @@ removing duplicates afterwards.</figcaption>
 </figure>
 
 Keys are compared as bytes, unsigned, the order S3 and GCS list them in. Azure Blob lists in UTF-16 order,
-and swath's Azure source serves its ranges in byte order over it. Every stage that handles a key checks the
+and Swath's Azure source serves its ranges in byte order over it. Every stage that handles a key checks the
 order again: the range, the ordering stage, the part writer and the journal. A test splits ranges at random
 points and checks that every key is listed exactly once
 ([the invariants](../../docs/internals/contracts.md#the-invariants-i1i12)).
@@ -142,9 +142,9 @@ A delimiter listing asks for the folder names under a level, the common prefixes
 of every key below them. A folder name is cheap and says where the structure is, though not how many objects
 are behind it. The seed concurrently requests delimiter listings and the first data page, descends at most four
 levels below the top, and emits that data page if complete: a bucket that fits on one page is listed in one
-round trip. Otherwise the page is discarded and swath cuts the bucket at its folders. A level with fewer
+round trip. Otherwise the page is discarded and Swath cuts the bucket at its folders. A level with fewer
 folders than workers is listed one level deeper, every folder at once, within fixed budgets: at most four levels
-below the top, 64 requests and 6 round trips. swath keeps at most `min(1000, 4 × workers)` cuts, evenly
+below the top, 64 requests and 6 round trips. Swath keeps at most `min(1000, 4 × workers)` cuts, evenly
 spaced.
 
 <figure class="swath-figure">
@@ -179,7 +179,7 @@ budgets.</figcaption>
 </figure>
 
 In the NOAA run the seed listed 2,169 top-level folders with 3 requests, in under half a second. At 64 workers
-swath kept 256 of them as cuts, which makes 257 ranges.
+Swath kept 256 of them as cuts, which makes 257 ranges.
 
 ## Splits: the owner hands off
 
@@ -215,11 +215,11 @@ the rest on as two ranges that idle workers take. The three pieces cover the ran
 Only the owner splits its range, at a page boundary, against the cursor it has. No other worker cuts into a
 range while it is being listed, so a split cannot race the owner's next page, and no request is repeated.
 
-A split is made only where it is worth its requests: each child pays at least one request of its own. swath
+A split is made only where it is worth its requests: each child pays at least one request of its own. Swath
 normally does not split a remainder under two pages, or where either child would be under one page, as
 estimated from the range's last page.
 
-The cut point `m` need not be a key that exists. swath places it from what the listing has already shown:
+The cut point `m` need not be a key that exists. Swath places it from what the listing has already shown:
 
 - by reflecting the cursor from the chain's anchor, where the chain of splits began: `m` lies about as far past
   the cursor as the cursor lies past the anchor, so each further split hands out more;
@@ -272,7 +272,7 @@ and all 64 workers listed pieces of it.
   costs one page's round trip per link. A balanced tree of splits keeps those chains short.
 - **A range that cannot be split.** When no usable key lies between a range's cursor and its end, its owner
   lists the rest alone, one page per round trip.
-- **The store.** swath shares one adaptive request limit across its workers. It reduces concurrency under
+- **The store.** Swath shares one adaptive request limit across its workers. It reduces concurrency under
   sustained throttling and recovers as the answers improve
   ([throttling](../../docs/watch-a-run.md#throttling)). In the NOAA run requests in flight averaged 52.3 of 64.
 - **The output.** Rows leave through one sorted stream and the part writers, so a run that writes an
@@ -302,7 +302,7 @@ The request count has a floor: one request per page of keys. The NOAA run made 3
 objects, about 1.05 per 1,000. On S3, a billion objects require at least a million listing requests
 ([cost](../../docs/size-a-run.md#cost)). A scheduled inventory (S3 Inventory, GCS Storage Insights, Azure Blob
 inventory) can cost less, when a daily or weekly report is fresh enough
-([when swath fits](../../docs/start-here.md#when-swath-fits)).
+([when Swath fits](../../docs/start-here.md#when-swath-fits)).
 
 ## One sorted stream
 
@@ -402,7 +402,7 @@ listing them again. The tests stop a run at every crash point, including with a 
 Crash tests compare rows, and compare part bytes when build, encoder path and time-cut conditions permit
 ([stopping and resuming](../../docs/resume-and-refresh.md#stopping-and-resuming)).
 
-A listing is not a point-in-time snapshot. swath publishes the complete result of the live listing it
+A listing is not a point-in-time snapshot. Swath publishes the complete result of the live listing it
 performed: an object written or deleted while it runs may or may not be in it.
 
 ## Listing a bucket again: the seeded window
@@ -413,7 +413,7 @@ A refresh can start from the previous inventory instead of folder names:
 swath list s3://bucket/logs/ -o /data/logs-2026-11-08 --seed-from /data/logs-2026-11-07
 ```
 
-The previous dataset knows how many keys lie where, so swath targets tiles of about 32 listing pages, by
+The previous dataset knows how many keys lie where, so Swath targets tiles of about 32 listing pages, by
 expected keys, and skips the delimiter seed and most early splits. Its requests approach one per page.
 
 With those counts the run lists the bucket front to back. Tiles are taken in key order, and the window guides

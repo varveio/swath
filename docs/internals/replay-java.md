@@ -229,7 +229,7 @@ go build -o /tmp/replaydiff ./bench/replaydiff
 ## Measurements, both servers
 
 The configuration of [the user page](swath-replay.md#measurements) (a 4 vCPU shared host, quiet during the runs, the
-client on the same vCPUs over loopback), with the Java server: swath `main` at `a2efe16` (0.3.3-SNAPSHOT) on
+client on the same vCPUs over loopback), with the Java server: Swath `main` at `a2efe16` (0.3.3-SNAPSHOT) on
 Temurin 25.0.5+8 with the launcher's heap defaults and `JAVA_TOOL_OPTIONS` as the host sets it (trust store and
 proxy properties only), as `bench/fault_replay.sh` leaves it, its window cache at its defaults; the Go server at
 `56abc8d`. One server at a time, nothing else running, the two measured back to back for each configuration, three
