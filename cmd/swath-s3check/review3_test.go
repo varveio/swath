@@ -16,6 +16,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 )
@@ -377,5 +378,31 @@ func TestVersionsMembershipFirst(t *testing.T) {
 			e.f.setAnswer(nil)
 			e.cleanup(t)
 		})
+	}
+}
+
+// TestInvalidPrefixRefusedAsDenied: Garage refuses a signed invalid-UTF-8
+// prefix with 403 AccessDenied ("Invalid signature"), where AWS answers
+// 403 SignatureDoesNotMatch. When the same credentials list a valid prefix,
+// the 403 is the prefix's: a refusal, as on AWS. When they cannot, it is
+// not judged.
+func TestInvalidPrefixRefusedAsDenied(t *testing.T) {
+	for _, control := range []bool{true, false} {
+		e := newEnv(t, quirks{})
+		e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+			p := r.URL.Query().Get("prefix")
+			if key == "" && r.URL.Query().Get("list-type") == "2" && (!utf8.ValidString(p) || !control && strings.HasSuffix(p, "/f")) {
+				xmlError(w, 403, "AccessDenied")
+				return true
+			}
+			return false
+		})
+		res := e.check(t, "prefix-invalid-utf8")
+		want := map[bool]verdict{true: conforms, false: failed}[control]
+		if res.Verdict != want {
+			t.Errorf("control listing allowed=%v: got %s %q, want %s", control, res.Verdict, res.Error, want)
+		}
+		e.f.setAnswer(nil)
+		e.cleanup(t)
 	}
 }

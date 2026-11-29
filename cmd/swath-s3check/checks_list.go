@@ -192,9 +192,19 @@ func checkPrefixInvalidUTF8(t *T) error {
 		return err
 	}
 	got, _, err := t.walk(listQuery{Prefix: t.key("\xc3")})
-	if se := (*statusError)(nil); errors.As(err, &se) && se.Status/100 == 4 && !deniedCode(se.Status, se.Code) {
+	var se *statusError
+	switch {
+	case errors.As(err, &se) && se.Status/100 == 4 && !deniedCode(se.Status, se.Code):
 		return nil // as AWS: it signs the U+FFFD form, so a signed request carrying the byte is refused (403)
-	} else if err != nil {
+	case errors.As(err, &se) && deniedCode(se.Status, se.Code):
+		// A refusal that names the caller (Garage: 403 AccessDenied, "Invalid
+		// signature") is the prefix's only if the same credentials list a
+		// valid prefix: then it is a refusal, as on AWS.
+		if _, cerr := t.list(listQuery{Prefix: t.key("f")}); cerr != nil {
+			return err
+		}
+		return nil
+	case err != nil:
 		return err
 	}
 	// Unsigned, AWS reads the byte as U+FFFD (it echoes the prefix so) and lists the keys beginning with that.

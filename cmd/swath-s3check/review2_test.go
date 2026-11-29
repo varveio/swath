@@ -276,12 +276,13 @@ func TestVersionsAfterStop(t *testing.T) {
 	}
 }
 
-// TestInvalidPrefixDenied: refused credentials are not the refusal AWS
-// gives a signed invalid-UTF-8 prefix; the check cannot be judged.
+// TestInvalidPrefixDenied: refused credentials (every listing answers 403
+// AccessDenied) are not the refusal AWS gives a signed invalid-UTF-8
+// prefix; the check cannot be judged.
 func TestInvalidPrefixDenied(t *testing.T) {
 	e := newEnv(t, quirks{})
 	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
-		if key == "" && strings.HasSuffix(r.URL.Query().Get("prefix"), "\xc3") {
+		if key == "" && r.URL.Query().Get("list-type") == "2" {
 			xmlError(w, 403, "AccessDenied")
 			return true
 		}
