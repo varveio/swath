@@ -376,12 +376,14 @@ func (p *provider[P]) Expand(ctx context.Context, r Range, e source.Emitter[Rang
 // admit establishes the namespace. namespaceOf reads the account or Data
 // Lake headers, or recognizes a Data Lake response specific to flat
 // accounts. Admission requeues transient failures for as long as the run
-// lives. Inventory can probe a listing when namespace reads were refused.
-// Flat asserts a namespace only when the reads offered no answer.
+// lives; with Policy.FailExhausted (a live walk, which no watchdog stops)
+// such a call's failure is admission's instead. Inventory can probe a
+// listing when namespace reads were refused. Flat asserts a namespace only
+// when the reads offered no answer.
 func (p *provider[P]) admit(ctx context.Context, probeTree bool) (bool, error) {
 	var wait time.Duration
 	hns, how, busy, rejected, err := p.namespaceOf(ctx)
-	for busy && ctx.Err() == nil {
+	for busy && ctx.Err() == nil && !p.opt.FailExhausted {
 		if werr := keyrange.RequeueBackoff(ctx, &wait); werr != nil {
 			return false, werr
 		}
@@ -393,7 +395,7 @@ func (p *provider[P]) admit(ctx context.Context, probeTree bool) (bool, error) {
 	if ctx.Err() == nil && rejected {
 		return false, fmt.Errorf("Azure Blob: account %s: %w", p.opt.Account, err)
 	}
-	if probeTree && ctx.Err() == nil && fallback(err) {
+	if probeTree && !busy && ctx.Err() == nil && fallback(err) {
 		proved, probeErr := p.probeNamespace(ctx)
 		switch {
 		case ctx.Err() != nil:
@@ -411,6 +413,9 @@ func (p *provider[P]) admit(ctx context.Context, probeTree bool) (bool, error) {
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return false, context.Cause(ctx)
+	case busy:
+		// FailExhausted: no answer, and not to be asked again.
+		return false, fmt.Errorf("Azure Blob: account %s: %w", p.opt.Account, err)
 	case err == nil:
 		p.namespace = how
 		return hns, nil
@@ -494,8 +499,12 @@ func (p *provider[P]) namespaceOf(ctx context.Context) (hns bool, how string, bu
 				return h, "filesystem properties", false, false, nil
 			} else if flatFeatures(nerr) {
 				return false, "filesystem endpoint blocked", false, false, nil
+			} else if objhttp.Requeue(nerr) {
+				// The busy call decides: its failure alone is wrapped, so
+				// the refusal it fell back from does not class it (auth).
+				return hns, how, true, false, fmt.Errorf("%v; filesystem properties: %w", err, nerr)
 			} else if !errors.Is(nerr, client.ErrNoDFSEndpoint) {
-				return hns, how, objhttp.Requeue(nerr), false, fmt.Errorf("%w; filesystem properties: %w", err, nerr)
+				return hns, how, false, false, fmt.Errorf("%w; filesystem properties: %w", err, nerr)
 			}
 		}
 	}
