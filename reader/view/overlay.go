@@ -23,9 +23,10 @@ import (
 // It must resolve a source ID to the same immutable dataset on every call.
 // This prototype scans visible values for summaries; it is not a summary index.
 type Overlay struct {
-	version overlay.View
-	base    *Inventory
-	resolve func(context.Context, string) (*Inventory, func(), error)
+	aliasMeasurements bool
+	version           overlay.View
+	base              *Inventory
+	resolve           func(context.Context, string) (*Inventory, func(), error)
 }
 
 // OpenOverlay constructs an experimental range view without opening its

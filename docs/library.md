@@ -454,6 +454,14 @@ computing an acquisition window for the whole prefix. Use `Page` when the caller
 newest file in a prefix. It reports whether the visible ranges have complete listing evidence. A file with
 two visible names contributes two physical rows to this count.
 
+For a measurement that spans multiple acquisitions, `WithAliasMeasurements` enables scoped regular-file
+hard-link reconciliation. Names with the same recorded device and inode share one contribution when a visible
+name in that scope reports more than one link. The latest acquisition finish supplies the file's size, allocation
+and modification time. Equal finishes use the smallest key. Two names reporting one link each remain independent.
+Individual names keep their original observations. A narrower directory can therefore have an older measure
+than the common ancestor. Device and inode numbers can be reused between acquisitions, so this policy describes
+the retained observations rather than a live filesystem snapshot.
+
 ## Run the command line
 
 A program that needs a whole run, with its flags, output, progress files and exit codes, rather than one page or
