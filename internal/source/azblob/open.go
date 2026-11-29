@@ -52,7 +52,9 @@ type Inventory interface {
 // (ParseURL), and the root's SAS where opt has none. A root whose SAS was
 // redacted (RedactedSAS: a resumed run's) needs a SAS again, from opt or
 // EnvSAS, or anonymity. opt.AllVersions is refused (New): OpenVersions
-// lists every entry on flat accounts.
+// lists every entry on flat accounts. opt.RefuseHNS refuses a
+// hierarchical account, or one whose namespace admission cannot establish
+// (source.Unsupported), before any listing request.
 func Open(ctx context.Context, root string, opt Options) (Inventory, error) {
 	return OpenNarrowed(ctx, root, "", opt)
 }

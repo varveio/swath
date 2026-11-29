@@ -65,6 +65,7 @@ _swath_list() {
         '--azure-fetch-tags[fill the tags column with each blob'\''s index tags]' \
         '--azure-fetch-immutability[fill the immutability policy and legal hold columns]' \
         '--azure-assume-flat[assume a flat namespace where the account will not tell]' \
+        '--azure-refuse-hns[refuse an account with a hierarchical namespace instead of listing it]' \
         '--gcs-credentials-file=[a service-account or authorized-user JSON file (default: ADC)]:FILE:_files' \
         '--gcs-billing-project=[bill a requester-pays bucket'\''s requests to this project]:NAME: ' \
         '--s3-region=[the bucket'\''s region]:NAME: ' \
@@ -135,6 +136,7 @@ _swath_du() {
         '--azure-fetch-tags[fill the tags column with each blob'\''s index tags]' \
         '--azure-fetch-immutability[fill the immutability policy and legal hold columns]' \
         '--azure-assume-flat[assume a flat namespace where the account will not tell]' \
+        '--azure-refuse-hns[refuse an account with a hierarchical namespace instead of listing it]' \
         '--gcs-credentials-file=[a service-account or authorized-user JSON file (default: ADC)]:FILE:_files' \
         '--gcs-billing-project=[bill a requester-pays bucket'\''s requests to this project]:NAME: ' \
         '--s3-region=[the bucket'\''s region]:NAME: ' \
@@ -228,6 +230,7 @@ _swath_diag_list() {
         '--azure-fetch-tags[fill the tags column with each blob'\''s index tags]' \
         '--azure-fetch-immutability[fill the immutability policy and legal hold columns]' \
         '--azure-assume-flat[assume a flat namespace where the account will not tell]' \
+        '--azure-refuse-hns[refuse an account with a hierarchical namespace instead of listing it]' \
         '--gcs-credentials-file=[a service-account or authorized-user JSON file (default: ADC)]:FILE:_files' \
         '--gcs-billing-project=[bill a requester-pays bucket'\''s requests to this project]:NAME: ' \
         '--s3-region=[the bucket'\''s region]:NAME: ' \
@@ -316,6 +319,7 @@ _swath_diag_count() {
         '--azure-fetch-tags[fill the tags column with each blob'\''s index tags]' \
         '--azure-fetch-immutability[fill the immutability policy and legal hold columns]' \
         '--azure-assume-flat[assume a flat namespace where the account will not tell]' \
+        '--azure-refuse-hns[refuse an account with a hierarchical namespace instead of listing it]' \
         '--gcs-credentials-file=[a service-account or authorized-user JSON file (default: ADC)]:FILE:_files' \
         '--gcs-billing-project=[bill a requester-pays bucket'\''s requests to this project]:NAME: ' \
         '--s3-region=[the bucket'\''s region]:NAME: ' \

@@ -26,6 +26,10 @@ type Walk struct {
 	// default, one for its sequential mode (one request chain, never
 	// split).
 	Workers int
+	// RequeueExhausted asks a page whose client retries are spent again
+	// for as long as ctx lives, instead of failing the walk
+	// (listing.WalkRequest.RequeueExhausted).
+	RequeueExhausted bool
 }
 
 // Sink takes a walk's entries and the places it could not read. Its
