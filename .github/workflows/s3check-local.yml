@@ -1,0 +1,79 @@
+name: S3 checks on local stores
+
+# swath-s3check, the S3 listing contract checker, against local S3-compatible servers in Docker,
+# one job a store: MinIO, SeaweedFS and versitygw, each image pinned by digest in
+# scripts/ci/s3check-local.sh, which starts the store, makes its buckets and runs the checker
+# exactly as it does on a laptop. Every run is the same: a fresh container, the same keys and
+# buckets, -costly and -versions-bucket.
+#
+# A tool, not a gate: dispatch only, and no other workflow waits for it. These stores deviate, so
+# a job passes on exit 1 (and 0) and fails on 2, a check that could not be judged or a cleanup
+# that did not finish, apart from the store's known gaps that the script lists; and on 3, a store
+# that could not be set up. Compare a run's receipts with the earlier ones to see what changed.
+#
+#   gh workflow run s3check-local.yml --ref <branch> [-f stores=seaweedfs]
+
+on:
+  workflow_dispatch:
+    inputs:
+      stores:
+        description: Stores to check
+        type: choice
+        default: all
+        options: [all, minio, seaweedfs, versitygw]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s3check-local-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  s3check:
+    name: s3check (${{ matrix.store }})
+    strategy:
+      fail-fast: false
+      matrix:
+        store: ${{ fromJSON(inputs.stores == 'all' && '["minio", "seaweedfs", "versitygw"]' || format('["{0}"]', inputs.stores)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No cache: the one command builds cold in 17 s on 4 vCPUs, less than restoring the shared
+      # module and build caches would take.
+      - name: Set up Go (version from go.mod)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: swath-s3check against ${{ matrix.store }}
+        env:
+          STORE: ${{ matrix.store }}
+        run: |
+          set -uo pipefail
+          status=0
+          ./scripts/ci/s3check-local.sh "$STORE" "$RUNNER_TEMP/s3check" || status=$?
+          case $status in
+            0) echo "::notice::$STORE: every check that ran conforms or differs" ;;
+            1) echo "::notice::$STORE: deviates, as expected (exit 1); the verdicts are in the log and the receipt" ;;
+            *) echo "::error::$STORE: exit $status (2: a check not judged or a cleanup not finished; 3: the store could not be set up)"
+               exit "$status" ;;
+          esac
+
+      - name: Upload the receipt and the output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: s3check-${{ matrix.store }}
+          path: |
+            ${{ runner.temp }}/s3check/${{ matrix.store }}.json
+            ${{ runner.temp }}/s3check/${{ matrix.store }}.out
+            ${{ runner.temp }}/s3check/${{ matrix.store }}.journal
+            ${{ runner.temp }}/s3check/${{ matrix.store }}-server.log
+          if-no-files-found: ignore
+          retention-days: 30

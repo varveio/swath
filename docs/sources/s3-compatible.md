@@ -158,7 +158,9 @@ each conforms, differs or was skipped, and a skipped check (the versions checks 
 covers nothing. 1 means one deviates, and 2 an error, or objects it could not show deleted (it prints the
 command that finishes the cleanup). `go run` reports any failure as 1, so build the binary to tell them apart. A store that can only be listed is checked on a fixture: `-fixture FILE -root ROOT` writes the keys,
 and `-read-only -root ROOT` judges them. How the checks and the cleanup work is in the
-[S3 internals](../internals/providers/s3.md#store-conformance).
+[S3 internals](../internals/providers/s3.md#store-conformance). From a checkout,
+`scripts/ci/s3check-local.sh` runs it against MinIO, SeaweedFS or versitygw in Docker, as the manual
+`s3check-local.yml` workflow does.
 
 `-report run.json > report.md` turns a receipt into a Markdown report for the store's provider: what Swath and
 the checker are, the run, each check that did not conform (its rule, the AWS page that states a documented one,
