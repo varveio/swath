@@ -1,6 +1,6 @@
 # Vercel Blob
 
-swath lists the current blobs of one Vercel Blob store. Use
+Swath lists the current blobs of one Vercel Blob store. Use
 `vercel://store_ID[/prefix]`: the store ID as Vercel shows it in the store's
 settings, `store_` followed by letters and digits (`vercel://store_AbC123xyz`),
 case-sensitive. The part after the first slash is a literal pathname prefix: `%`, `+`, `?` and `#`
@@ -21,7 +21,7 @@ The token is the store's `BLOB_READ_WRITE_TOKEN`, of the form
 `vercel_blob_rw_ID_SECRET`, and its `ID` must be the store ID of the source
 without `store_`. A missing, malformed or mismatched token stops the run before
 any request (exit 1, cause `auth`). A public delivery URL does not
-grant listing access: `--anonymous` is unsupported. swath only lists; it does not
+grant listing access: `--anonymous` is unsupported. Swath only lists; it does not
 upload, modify or delete blobs. Vercel's token nevertheless grants read-write
 access, so keep it in the environment, outside command arguments and source URLs.
 OIDC authentication is not supported in this version.
@@ -29,7 +29,7 @@ OIDC authentication is not supported in this version.
 ## How it lists
 
 Vercel's folded API returns direct blobs, virtual folder prefixes and an opaque
-continuation cursor. swath reads each folder to its end, validates its entries,
+continuation cursor. Swath reads each folder to its end, validates its entries,
 sorts by the raw UTF-8 bytes of their pathnames and schedules child folders.
 Virtual folders create no inventory rows. A real blob named `a/` remains a real
 row, emitted when listing that folder.
@@ -40,12 +40,12 @@ concurrently. The default is four workers; `--workers` can raise or lower it,
 and the adaptive limiter may reduce request concurrency when the service throttles.
 A large flat folder remains one cursor chain. Many tiny folders can require far
 more listing requests than an expanded sequential listing. Requests may incur
-service charges; swath does not estimate Vercel charges.
+service charges; Swath does not estimate Vercel charges.
 
 The shared request timeout, rate cap and adaptive concurrency controls apply.
 For a store that throttles, set `--request-rate` to a suitable rate for its quota.
 The service endpoint is fixed; `--endpoint-url` is refused. The native Go client
-follows the official Blob SDK's version-13 listing wire format, with swath's
+follows the official Blob SDK's version-13 listing wire format, with Swath's
 bounded responses, retries, cancellation and credential redaction.
 
 ## Dataset and metadata
@@ -54,7 +54,7 @@ The schema is [`swath/vercel-objects/v1`](../dataset.md#schema-registry): `key`,
 `size`, `last_modified` and `etag`. `last_modified` preserves the list API's
 `uploadedAt` value, normalized to UTC microseconds. This mapping follows Vercel's
 [SDK `get()` implementation](https://github.com/vercel/storage/blob/bf0c1c5446618fe86d67a9297cd21a58eb9a7274/packages/blob/src/get.ts#L242-L264),
-which exposes the HTTP `Last-Modified` header as `uploadedAt`. swath keeps the list
+which exposes the HTTP `Last-Modified` header as `uploadedAt`. Swath keeps the list
 value's finer precision rather than substituting the HTTP header's whole seconds.
 This does not establish
 a separate creation time, nor a guarantee that metadata-only operations advance
@@ -89,7 +89,7 @@ Storage class remains unavailable in the saved inventory view.
   the containing folder and selects entries by raw prefix; it may read siblings
   outside that prefix, but Vercel's literal prefix matching keeps byte-distinct
   Unicode spellings separate.
-- swath publishes the complete result of the live listing it performed. It is
+- Swath publishes the complete result of the live listing it performed. It is
   not a point-in-time snapshot of a store that changes during the run.
 
 The API supports public and private stores, but the [initial service evidence](../internals/measurements.md#vercel-blob-conformance-2026-11-27) is a private store; public-store behavior and cursor

@@ -1,6 +1,6 @@
 # CI architecture
 
-This page explains how swath's GitHub Actions CI is shaped and why, for a maintainer or
+This page explains how Swath's GitHub Actions CI is shaped and why, for a maintainer or
 contributor who needs to change it. It owns the reasoning. The exact jobs, commands, triggers and
 runners are owned elsewhere and are only summarized here:
 
@@ -56,7 +56,7 @@ does not check it: its checklist requires a successful `go-race-nightly` job on 
 released or on one with the same Go sources, a step for a person that no workflow enforces
 ([RELEASING.md](../../../RELEASING.md#cutting-a-release)).
 
-[`dependabot.yml`](../../../.github/dependabot.yml) keeps the pinned actions (in the workflows and the composite actions under `.github/actions/`), Docker base images (`Dockerfile`) and the Go module current, with one weekly pull request per configured group. The acceptance suite's module is an entry of its own, so its update arrives alone and the label it needs ([the acceptance suite](#the-acceptance-suite)) never holds up the root module's. The Actions and Docker groups take every update, majors included; the Go module groups take only minor and patch updates, so a Go module's major update arrives in a pull request of its own. The Azure SDK modules (`github.com/Azure/azure-sdk-for-go/*`) form a group of their own, out of the catch-all one: their minor releases change the requests swath sends, so each is reviewed alone. Each provider client in the root module (S3, GCS and Azure) holds the requests it sends to a wire snapshot (`TestWireSnapshot`, [clients](../../internals/clients.md#wire-snapshots)), so an AWS SDK or Google API update in the catch-all group that changes a request fails that test and is reviewed against the snapshot as well. It does not raise the `toolchain` line of `go.mod`, so the golang image digest in the `Dockerfile` and that line move together by hand. Tools downloaded by version are hand-bumped as well, each with the release asset's SHA-256 where the download is direct: the DuckDB CLI in the `ci.yml` jobs that read Parquet back, in `acceptance.yml` (one asset per target) and in `release.yml` `publish`, OSV-Scanner in `scripts/ci/osv-scan.sh`, Syft as the `syft-version` input of `anchore/sbom-action` in `release.yml`, go-licenses in `notices.sh`, and Buildx and the BuildKit image (`version` and `driver-opts` of `docker/setup-buildx-action` in `release.yml`, the image by digest).
+[`dependabot.yml`](../../../.github/dependabot.yml) keeps the pinned actions (in the workflows and the composite actions under `.github/actions/`), Docker base images (`Dockerfile`) and the Go module current, with one weekly pull request per configured group. The acceptance suite's module is an entry of its own, so its update arrives alone and the label it needs ([the acceptance suite](#the-acceptance-suite)) never holds up the root module's. The Actions and Docker groups take every update, majors included; the Go module groups take only minor and patch updates, so a Go module's major update arrives in a pull request of its own. The Azure SDK modules (`github.com/Azure/azure-sdk-for-go/*`) form a group of their own, out of the catch-all one: their minor releases change the requests Swath sends, so each is reviewed alone. Each provider client in the root module (S3, GCS and Azure) holds the requests it sends to a wire snapshot (`TestWireSnapshot`, [clients](../../internals/clients.md#wire-snapshots)), so an AWS SDK or Google API update in the catch-all group that changes a request fails that test and is reviewed against the snapshot as well. It does not raise the `toolchain` line of `go.mod`, so the golang image digest in the `Dockerfile` and that line move together by hand. Tools downloaded by version are hand-bumped as well, each with the release asset's SHA-256 where the download is direct: the DuckDB CLI in the `ci.yml` jobs that read Parquet back, in `acceptance.yml` (one asset per target) and in `release.yml` `publish`, OSV-Scanner in `scripts/ci/osv-scan.sh`, Syft as the `syft-version` input of `anchore/sbom-action` in `release.yml`, go-licenses in `notices.sh`, and Buildx and the BuildKit image (`version` and `driver-opts` of `docker/setup-buildx-action` in `release.yml`, the image by digest).
 
 ## Registry and artifacts
 
@@ -248,7 +248,7 @@ A row may also name another row's build cache. The shards of `internal/inventory
 test binary with the same flags on the same runner, and their tests build nothing else, so they
 share one cache (`go-race-inventory-rest`) instead of growing four copies; `--check` refuses a shared
 cache between rows of different packages or runners. The two `command` shards share one too
-(`go-race-cmd`): both build the race test binary and the swath binary with the `swathtest` tag,
+(`go-race-cmd`): both build the race test binary and the `swath` binary with the `swathtest` tag,
 and `cmd` also builds it without the tag, a few entries it rebuilds when `cmd-kill` saved first.
 
 Each leg runs with `-count=1`, because a restored build cache would otherwise replay earlier
@@ -303,10 +303,10 @@ unselected code cannot have platform-specific behavior.
 ## The acceptance suite
 
 The Go jobs run tests that import the code and change with it, written by whoever changed the code,
-so a green run cannot show that a change left swath's external behavior alone. The
+so a green run cannot show that a change left Swath's external behavior alone. The
 [acceptance suite](../../../acceptance/README.md) is a module of its own that runs
 built binaries as a user does and reads their datasets with a pinned DuckDB CLI, an implementation
-of Parquet swath does not share. [`acceptance.yml`](../../../.github/workflows/acceptance.yml) runs
+of Parquet Swath does not share. [`acceptance.yml`](../../../.github/workflows/acceptance.yml) runs
 it, one leg per target, and `ci.yml` calls it twice:
 
 - `acceptance-candidate` runs the binaries `go-build` built from the commit, the same bytes, handed
@@ -414,7 +414,7 @@ Jobs that build the same packages with the same flags on one runner share a buil
 rather than each saving a copy: the `internal/inventory` race shards and the `command` race shards
 on arm64, and likewise their Windows legs, as the shard table names them. They race to save one key
 per commit; the first save wins and the others log a warning. That works because each of them
-would save the same trimmed entries, or nearly (`cmd` also builds the swath binary without the
+would save the same trimmed entries, or nearly (`cmd` also builds the `swath` binary without the
 `swathtest` tag): a shared cache holds only the first saver's entries, so jobs whose tests build
 different things keep their own key.
 

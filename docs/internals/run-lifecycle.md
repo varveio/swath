@@ -26,7 +26,7 @@ on `class`, `exit_code`, `resumable` and `cause`, also when a stop cause (the de
 the run settled (a dataset committed with partial coverage is `incomplete`, exit 3, in all of them but
 `error.json`, which it does not write). A
 protocol violation (`cause` `protocol`, which the journal records, so `swath resume` refuses the run), the part
-limit (`part_limit`) and an output layout swath did not make (a linked `data/`, workspace, journal or part,
+limit (`part_limit`) and an output layout Swath did not make (a linked `data/`, workspace, journal or part,
 `unsafe_layout`) outrank a stop cause; the refused paths are left as they were.
 
 The report's `output` counts the parts that stay in the output on failure too: after a failure of a journaled

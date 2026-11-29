@@ -1,6 +1,6 @@
 # swath completion
 
-swath completion prints a shell completion script for bash, zsh or fish.
+`swath completion` prints a shell completion script for bash, zsh or fish.
 
 ## Synopsis
 

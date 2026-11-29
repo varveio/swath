@@ -472,7 +472,7 @@ for a hard link) the view keeps fewer levels rather than fail (`View.MaxDepth`) 
 The tree with shares is the idea of [dust](https://github.com/bootandy/dust) and
 [pdu](https://github.com/KSXGitHub/parallel-disk-usage) (both Apache-2.0), implemented from their documented
 behavior. It differs in what it leaves out: dust shows the largest entries of the whole tree whatever their
-parents, and pdu hides entries below 1 % of the total; swath folds each parent's smaller children into a
+parents, and pdu hides entries below 1 % of the total; Swath folds each parent's smaller children into a
 counted line.
 
 ## Cancellation

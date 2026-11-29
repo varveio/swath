@@ -6,7 +6,7 @@ the library's lookups, [library.md](../library.md)),
 `internal/source/gcs/client` over Google's generated `google.golang.org/api/storage/v1` (`objects.list`), and
 `internal/source/azblob/client` over `sdk/storage/azblob` v1.8.3 (List Blobs and Get Account Information; Get Blob
 Properties for the library's lookups). The SDK
-sends the request; swath keeps what a listing tool must guarantee and the SDKs do not. The providers above the
+sends the request; Swath keeps what a listing tool must guarantee and the SDKs do not. The providers above the
 clients are described in [providers.md](providers.md) and the page of each provider.
 
 ## What the SDK owns
@@ -19,11 +19,11 @@ clients are described in [providers.md](providers.md) and the page of each provi
   Application Default Credentials, the metadata server) and token refresh (`golang.org/x/oauth2`). Azure: Entra ID
   through `DefaultAzureCredential` (environment, workload identity, managed identity, the Azure CLI and Developer CLI
   logins) and Shared Key signing; a SAS is part of the account URL the SDK client is built on.
-- **Decoding**, except where a paragraph below says swath decodes (S3's listing pages) or checks what was decoded.
-- **Service-call transport integration.** The SDK sends through the Go HTTP clients swath supplies;
+- **Decoding**, except where a paragraph below says Swath decodes (S3's listing pages) or checks what was decoded.
+- **Service-call transport integration.** The SDK sends through the Go HTTP clients Swath supplies;
   [pool construction](#pool-construction) and the Guard below govern those clients.
 
-## What swath keeps
+## What Swath keeps
 
 - **One retry owner.** Every SDK client is built with its retries off (`aws.NopRetryer`; the generated GCS `Do`
   makes one request; azcore `MaxRetries: -1`), so one SDK call is one attempt. `objhttp.Do` retries with
@@ -58,7 +58,7 @@ clients are described in [providers.md](providers.md) and the page of each provi
   sent. Azure's Entra token goes in as a request header, never through azcore's bearer policy and its 401
   challenge re-send (`TestBearer`).
 - **Explicit anonymity.** Requests go unsigned only with `--anonymous`. Without it, credentials the SDK's chain does
-  not find or cannot load stop the run before listing; swath never falls back to anonymous
+  not find or cannot load stop the run before listing; Swath never falls back to anonymous
   requests. Credential failures have class `auth`, during Azure namespace admission too: admission
   returns the `CredentialError` as it is, before any fallback that could read as a namespace it cannot
   establish (`TestAdmissionKeepsCredentialFailure`). Provider-specific diagnostics describe the credential source. The command shows a
@@ -128,7 +128,7 @@ only: S3 `NoSuchBucket`, GCS's 404 `notFound` to objects.list, Azure `ContainerN
 without a label. Each provider's `Failure` method in its `classify.go` produces the signals from status and code,
 held by the shared contract `objhttptest.Contract` that every client passes (`TestRetryContract`).
 
-**The User-Agent.** swath's product token (`buildinfo.UserAgent`, `swath/<version>`) comes first and the SDK's own
+**The User-Agent.** Swath's product token (`buildinfo.UserAgent`, `swath/<version>`) comes first and the SDK's own
 string follows, as the Java tool's `USER_AGENT_PREFIX` does: S3 through a build middleware inserted after the
 SDK's, GCS by setting the header before the generated client's, Azure through azcore's telemetry policy
 (`TelemetryOptions.ApplicationID`, which azcore cuts to 24 bytes; a development token is 23). `TestUserAgent`,
@@ -271,7 +271,7 @@ controller.
 
 ## S3 decoding
 
-swath's scanner (`xml.go`) is the only decoder of listing pages. The Guard captures the bounded body
+Swath's scanner (`xml.go`) is the only decoder of listing pages. The Guard captures the bounded body
 (`objhttp.Capture`) and the SDK decodes a minimal replacement envelope in its place. The scanner is kept for two
 measured reasons: through the same SDK stack, over a 1,000-object page with URL-encoded keys, the SDK's decoder
 cost about 14 µs per object and about 102,000 allocations per page, the scanner about 1.8 µs and about 400
@@ -291,7 +291,7 @@ the SDK resolves it, to the region's FIPS host; the identity records the region 
 
 ## GCS decoding
 
-The generated client decodes the page, and swath checks what it decodes. The Guard's validation rejects a 200 that
+The generated client decodes the page, and Swath checks what it decodes. The Guard's validation rejects a 200 that
 carries a top-level `error` member (`"error": null` included), which the generated decoder would drop; a body is
 parsed for that only when it can hold one (a backslash, or `"error"` in any letter case). The decoded page must
 have `kind == "storage#objects"` (the fields selector, sent on Google's endpoint only, starts with `kind`, so an
@@ -307,7 +307,7 @@ Both listing pagers name `ResponseFormat` Arrow. The SDK then sends
 `Accept: application/vnd.apache.arrow.stream,application/xml` and decodes a 200 as Arrow when its `Content-Type`
 starts with `application/vnd.apache.arrow.stream`, as XML otherwise. Azure answers Arrow where the account has Arrow
 listings and XML where it does not (a hierarchical namespace, Azurite, the replay server); its documentation
-says eligibility can change between requests. swath has no option for it: the format is the service's choice,
+says eligibility can change between requests. Swath has no option for it: the format is the service's choice,
 and each valid page counts as `list_format.arrow_pages` or `list_format.xml_pages`, with its items.
 
 The SDK's decoder reads the page, and the Guard's validation checks the envelope first, in the format the
@@ -321,7 +321,7 @@ of any other physical type (a dictionary-encoded `AccessTier` or `ResourceType`,
 properties, and with `ResourceType` prefixes listed as blobs. An Arrow listing must therefore read without error
 (the batches are read once, not converted), its schema metadata must hold `NextMarker` and `NumberOfRecords`,
 Azure's documented listing metadata, its batches must hold `NumberOfRecords` rows (`TestArrowEnvelope`), and each
-column behind what swath writes must have a type the SDK's resolver for it reads (`client.arrowColumns`: utf8
+column behind what Swath writes must have a type the SDK's resolver for it reads (`client.arrowColumns`: utf8
 `Name`, `ResourceType`, `Etag`, `Content-MD5`, `Content-Type`, `BlobType` and `AccessTier`; uint64 or int64
 `Content-Length`; timestamp `Last-Modified` and `Creation-Time`). These are the fields the
 conversion reads, and `ResourceType`, which sorts prefixes from blobs. `TestArrowColumnTypes` reads a page holding
@@ -329,7 +329,7 @@ every one of them through `listOnce` and the SDK's decoder and compares the valu
 int64 length, with both times in each timestamp unit (truncated to microseconds), with optional values null, and
 with only `Name` and `ResourceType` present. It also refuses each of them in an incompatible type (a large-utf8 or
 dictionary string, an int32 or utf8 length, an int64 or utf8 time). Every other column may have any type, mapped
-by the SDK or not: swath never reads it, so a type change there (to `LeaseState` or `Metadata`, say) does not fail a
+by the SDK or not: Swath never reads it, so a type change there (to `LeaseState` or `Metadata`, say) does not fail a
 listing (also `TestArrowColumnTypes`). Azure sends these types today (a live 4,983-row page: utf8 strings, timestamp[s] times, uint64 `Content-Length`, bool
 flags, one batch, all-null columns left out). A refused envelope is a parse failure, retried. Names are checked for UTF-8. A hierarchy page comes back from the SDK as two arrays, blobs and
 prefixes; both are in wire (UTF-16 code-unit) order and no name is in both, so merging them with
@@ -340,7 +340,7 @@ still is (`ListOutput.Validate`). An Arrow hierarchy page is one sequence whose 
 recorded Arrow page and the XML page of the same listing, flat and hierarchy, convert to the same `ListOutput`
 (`TestArrowEquivalence`). One per-call policy, `pin`, runs before azcore's signing policy and sets what
 azblob cannot: `x-ms-version` to the pinned `client.Version` (the SDK sends its own default and refuses
-`ClientOptions.APIVersion`, `TestServiceVersionPinned`). Get Account Information sends no `Accept`, and swath reads
+`ClientOptions.APIVersion`, `TestServiceVersionPinned`). Get Account Information sends no `Accept`, and Swath reads
 its header only. `startFrom`, `marker` and `prefix` are the SDK's
 own options (`TestStartFromSent`). Its [wire snapshot](#wire-snapshots) covers anonymous, SAS, Shared Key and
 Entra ID requests. No `x-ms-client-request-id` is sent, and an attempt's in-flight time includes the SDK's decoding.
@@ -353,12 +353,12 @@ fails the page, as does a malformed `Date` header on a listing.
 
 `AccountInfo` goes through the SDK and reads `x-ms-is-hns-enabled` from the header as sent: exactly `true` or
 `false`, anything else unknown (the SDK's own reading would take `0` for flat; `TestAccountInfoExact`).
-`NamespaceInfo`, for anonymous admission, is swath's own HEAD (Filesystem Get Properties) on the account's Data Lake
+`NamespaceInfo`, for anonymous admission, is Swath's own HEAD (Filesystem Get Properties) on the account's Data Lake
 host, which azblob does not have, reading `x-ms-namespace-enabled`; an endpoint other than
 `https://ACCOUNT.blob.core.windows.net` has no such host, and with Shared Key it is not asked (`ErrNoDFSEndpoint`).
 In both a refusal or a missing header is an error, never "flat". If both checks fail, admission wraps both
 causes, preserving credential refusal and the command's `--anonymous` hint (`TestPublicBucketHint`). The error
-code of a non-2xx answer is `x-ms-error-code` when present; otherwise swath decodes the bounded XML body's
+code of a non-2xx answer is `x-ms-error-code` when present; otherwise Swath decodes the bounded XML body's
 `Code`, including CDATA and XML character/entity references, falling back to azcore's `ResponseError.ErrorCode`
 (which also accepts JSON). The header always takes precedence (`TestScriptedAnswers`). Both the code and the
 XML message are scrubbed of the SAS by parameter name before storage; the stored code is then capped at 64 KiB
@@ -368,7 +368,7 @@ the code decides before the status, and a 500 is retried only when it is `Operat
 
 ## Wire snapshots
 
-The SDKs own serialization, so an SDK update can change a request without changing swath's code. Each client's
+The SDKs own serialization, so an SDK update can change a request without changing Swath's code. Each client's
 `TestWireSnapshot` renders every request shape it sends to its `testdata/wire.txt` (`objhttptest.Request`): the
 method, the origin it was addressed to and the escaped path, every query parameter as sent, in order and with
 duplicates, every header value and the body's length. The client's semantic request tests stay beside it and say

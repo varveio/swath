@@ -1,16 +1,21 @@
 # Documentation style and terminology
 
-This guide keeps swath's public writing consistent without flattening the technical
+This guide keeps Swath's public writing consistent without flattening the technical
 detail that makes the project useful.
 
 ## Names and voice
 
-- Write the project name as **swath** in lowercase everywhere, including in headings and
-  at the beginning of a sentence.
+- Write **Swath**, capitalized, when the text means the tool or the project: "Swath lists a
+  bucket in parallel", "Swath's measurements", "Swath 0.5.0", a heading that names the tool.
+  Write `swath`, lowercase and in code font, when the prose names the command, the binary,
+  the Go module or a key such as the manifest's `swath` extension: "run `swath du`", "the
+  `swath` binary". This is how Git and `git` are written.
+- Leave the name as it stands wherever it is not prose: inside code spans and code fences,
+  link targets, paths, URLs and attributes a program reads. Program output, quoted error
+  messages and log lines keep exactly what the program prints.
 - Use code formatting only for literal executables, commands, flags, paths, package names,
   and artifact identifiers: `swath`, `swath list`, `--sort`, and
   `ghcr.io/varveio/swath`.
-- Use plain swath when referring to the project or tool in ordinary prose.
 - Use US English in first-party documentation: `behavior`, `color`, `analyze`.
 - Prefer direct verbs—list, write, resume, query, sort, inspect—over abstract nouns such
   as surface, disposition, or seam in user-facing pages.
@@ -50,37 +55,37 @@ for every source so one script reads them all: there `objects` counts a local tr
 never a directory, and a field that means rows, directories included, says `rows` (`rows_emitted`;
 `progress.json`'s `rows_fetched`). A directory's own size is not an object's: it is in no object byte count.
 On the terminal a rate takes the rows' noun (`entries/s` for a local tree, `keys/s` for a store,
-`rows/s` with `--all-versions`), what swath writes is a **part** (Parquet) or a **file** (a `.tsv` or
+`rows/s` with `--all-versions`), what Swath writes is a **part** (Parquet) or a **file** (a `.tsv` or
 `.jsonl` output), and sizes are binary (`KiB`, `MiB`), as in the tables.
 
 ### Live listing, result, and snapshot
 
-swath performs a **live listing** and publishes a **listing result** or **inventory**.
+Swath performs a **live listing** and publishes a **listing result** or **inventory**.
 
 Do not call the result a point-in-time snapshot. Use this standard qualification when
 consistency matters:
 
-> swath publishes the complete result of the live listing it performed. It is not a
+> Swath publishes the complete result of the live listing it performed. It is not a
 > point-in-time snapshot of a bucket that changes during the run.
 
 `_SUCCESS` means the result was completely published; it does not add transactional
 snapshot semantics.
 
-### swath dataset and SeekParquet dataset
+### Swath dataset and SeekParquet dataset
 
-- **swath dataset** is the product term: a committed SeekParquet dataset that carries one of
-  swath's registered schema ids and a valid `extensions.swath`. Use it in product
+- **Swath dataset** is the product term: a committed SeekParquet dataset that carries one of
+  Swath's registered schema ids and a valid `extensions.swath`. Use it in product
   documentation, CLI output and downstream integrations. On first use in a beginner or
   workflow page, define it:
 
-  > A swath dataset is a directory of sorted Parquet parts and a `manifest.json` that
-  > commits them, in the SeekParquet format, with one of swath's registered schema ids
-  > and valid swath metadata ([the swath dataset profile](dataset.md)).
+  > A Swath dataset is a directory of sorted Parquet parts and a `manifest.json` that
+  > commits them, in the SeekParquet format, with one of Swath's registered schema ids
+  > and valid Swath metadata ([the Swath dataset profile](dataset.md)).
 
 - **SeekParquet dataset** is the format term: any dataset that satisfies the SeekParquet
   sorted-key format, whoever wrote it. Use it when the format itself matters:
   interoperability, generic readers, conformance and diagnostics.
-- **swath dataset profile** is swath's contract on top of the format: its schema ids, the
+- **Swath dataset profile** is Swath's contract on top of the format: its schema ids, the
   `extensions.swath` metadata and what it records.
   [`docs/dataset.md`](dataset.md) owns it.
 - **Parquet part** is one Parquet file the manifest lists.
@@ -105,7 +110,7 @@ limits to its page under `docs/sources/`.
 
 Every prominent measured run should identify as much of the following as is available:
 
-- swath version and commit;
+- Swath version and commit;
 - date;
 - target bucket or fixture;
 - client machine and region;
@@ -121,7 +126,7 @@ Label an observed number as an observation, not a portable limit or promise. Pre
 
 over:
 
-> swath lists at 655,346 keys/s.
+> Swath lists at 655,346 keys/s.
 
 When provenance is incomplete, say so rather than inferring it.
 
