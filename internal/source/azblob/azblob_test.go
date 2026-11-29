@@ -485,10 +485,12 @@ func TestAdmissionFailsExhaustedWhenAsked(t *testing.T) {
 }
 
 // TestWalkFailsBusyFallbackUnavailable (#716): a signed caller's Get
-// Account Information refused (403), then the Data Lake host busy (503)
-// until the client's retries are spent. The busy call decides, so the walk
-// fails unavailable after one round, not auth by the refusal it fell back
-// from.
+// Account Information denied (403 AuthorizationFailure: the credential is
+// accepted but may not read account information), then the Data Lake host
+// busy (503) until the client's retries are spent. The busy call decides,
+// so the walk fails unavailable after one round, not auth by the refusal
+// it fell back from. A rejected credential (AuthenticationFailed) does not
+// fall back: it is that failure at once (TestAdmission).
 func TestWalkFailsBusyFallbackUnavailable(t *testing.T) {
 	var blob, dfs atomic.Int64
 	answer := func(n *atomic.Int64, status int, code string) http.HandlerFunc {
@@ -498,7 +500,7 @@ func TestWalkFailsBusyFallbackUnavailable(t *testing.T) {
 			w.WriteHeader(status)
 		}
 	}
-	hc := &http.Client{Transport: hostFake{"acct.blob.core.windows.net": answer(&blob, 403, "AuthenticationFailed"),
+	hc := &http.Client{Transport: hostFake{"acct.blob.core.windows.net": answer(&blob, 403, "AuthorizationFailure"),
 		"acct.dfs.core.windows.net": answer(&dfs, 503, "ServerBusy")}}
 	cl, err := client.New(context.Background(), client.Config{Account: "acct", SAS: "sv=1&sig=secret", HTTPClient: hc,
 		Retry: objhttp.Retry{MaxAttempts: 2, BaseBackoff: time.Millisecond, MaxBackoff: time.Millisecond}})
@@ -583,13 +585,13 @@ func TestAdmissionFallback(t *testing.T) {
 		{"401, dfs false", blob(401, ""), 200, "false", false, "filesystem properties", false, false, ""},
 		{"403, dfs false", blob(403, ""), 200, "false", false, "filesystem properties", false, false, ""},
 		{"silent, dfs false", blob(200, ""), 200, "false", false, "filesystem properties", false, false, ""},
-		{"401, dfs true", blob(401, ""), 200, "true", false, "", true, false, ""},
-		{"401, dfs true, asserted", blob(401, ""), 200, "true", true, "", true, false, ""},
+		{"401, dfs true", blob(401, ""), 200, "true", false, "filesystem properties", true, false, ""},
+		{"401, dfs true, asserted", blob(401, ""), 200, "true", true, "filesystem properties", true, false, ""},
 		{"401, dfs absent", blob(401, ""), 200, "", false, "", false, false, ""},
 		{"401, dfs absent, asserted", blob(401, ""), 200, "", true, "asserted", false, false, ""},
 		{"401, dfs 401, asserted", blob(401, ""), 401, "", true, "asserted", false, false, ""},
 		{"blob false", blob(200, "false"), 200, "true", false, "account information", false, true, ""},
-		{"blob true, asserted", blob(200, "true"), 200, "false", true, "", true, true, ""},
+		{"blob true, asserted", blob(200, "true"), 200, "false", true, "account information", true, true, ""},
 		{"blob 500, asserted", blob(500, ""), 200, "false", true, "asserted", false, true, ""},
 		{"401, dfs 409 soft delete or events", blob(401, ""), 409, "", false, "filesystem endpoint blocked", false, false, "EndpointUnsupportedAccountFeatures"},
 		{"403, dfs 409 soft delete or events", blob(403, ""), 409, "", false, "filesystem endpoint blocked", false, false, "EndpointUnsupportedAccountFeatures"},
@@ -615,8 +617,12 @@ func TestAdmissionFallback(t *testing.T) {
 		case err != nil:
 			t.Fatalf("%s: %v", c.name, err)
 		default:
-			o := src.(*Opened[Object])
-			if n := o.p.Stats().Namespace; n != c.admitted {
+			o := src.(Inventory)
+			stats := o.Report().Stats.(*Stats)
+			if stats.Listing != "" && stats.Listing != "tree" || (stats.Listing == "tree") != c.hierarchical {
+				t.Fatalf("%s: unexpected mode %q", c.name, stats.Listing)
+			}
+			if n := stats.Namespace; n != c.admitted {
 				t.Fatalf("%s: admitted by %q, want %q", c.name, n, c.admitted)
 			}
 			var asserted string

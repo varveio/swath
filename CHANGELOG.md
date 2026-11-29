@@ -39,6 +39,15 @@ Notable changes per release. The human summary of the current release is in the
   `FoldRows`, which checks each summed column's presence, physical type and row values. A dataset
   `Dataset.CheckSchema` would refuse can now be refused with another error class, or summed where a logical
   annotation alone was wrong, for a caller that skips that check.
+- Azure Blob accounts with a hierarchical namespace (Data Lake Storage Gen2) are listed. swath reads the
+  account's namespace at the start, as before, and where it is hierarchical walks directories instead of
+  key ranges: `swath list`, `swath du` and a dataset work, the rows are in byte order as on a flat account,
+  and each directory is a row too (a key ending in `/`). A large directory is split and read in
+  parallel. The source URL must name a directory (a prefix ending in `/`, or the container), `--include`
+  narrows to matching directories, and a recursive `--exclude` skips a covered subtree without listing it.
+  Not yet on such an account: `swath resume`, `--seed-from`, `--all-versions` (and snapshots or deleted
+  blobs), `--sequential`, `--max-keys` and `--trace`, each refused. A flat account lists as before
+  ([Azure Blob](docs/sources/azure.md)).
 
 ### Changed
 
@@ -95,6 +104,14 @@ Notable changes per release. The human summary of the current release is in the
   packages answer is unchanged, with one exception: `Dataset.CheckSchema`, and `view.OpenDir`, which runs it,
   refuse a column whose annotation SeekParquet does not recognize, which they took for an unannotated one. No swath
   writer writes such a column.
+- Azure Blob, at the start of a run: a signed credential that the Blob endpoint rejects (401, or 403
+  `AuthenticationFailed`) ends the run as an authorization failure at once. `--azure-assume-flat` no longer
+  lists past it, and the Data Lake endpoint is not asked. A credential that is accepted but may not read
+  account information (403 `AuthorizationFailure` or `AuthorizationPermissionMismatch`) falls back as before.
+- `--azure-assume-flat` no longer lists an account as flat when a listing shows it is hierarchical: where the
+  namespace reads are refused, swath asks one small listing, and if it returns a directory the account is
+  walked as hierarchical (above), with what that listing does not support refused. A run of such an account
+  that was interrupted under an earlier version cannot be resumed; start it again.
 
 ### Fixed
 
