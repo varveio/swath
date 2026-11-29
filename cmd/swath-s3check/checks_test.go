@@ -185,7 +185,7 @@ func quirkCases() []quirkCase {
 		{"tigrisVersionsFirst", quirks{tigrisVersionsFirst: true}, map[string]string{"versions-interleave": "differs"}},
 		{"tigrisMaxKeys", quirks{tigrisMaxKeys: true}, map[string]string{"max-keys-cap": "deviates minor"}},
 		{"tigrisFolderMarkerEnd", quirks{tigrisFolderMarkerEnd: true}, map[string]string{"delimiter-paginated": "deviates silent"}},
-		{"tigrisTextMarkers", quirks{tigrisTextMarkers: true}, map[string]string{"versions-order": "deviates silent", "versions-interleave": "differs", "versions-latest": "deviates silent"}},
+		{"tigrisTextMarkers", quirks{tigrisTextMarkers: true}, map[string]string{"versions-order": "deviates silent", "versions-interleave": "deviates silent", "versions-latest": "deviates silent"}},
 		{"r2VersionIDs", quirks{r2VersionIDs: true}, map[string]string{}},
 		{"gone400", quirks{gone400: true}, map[string]string{}},
 		{"markerNotRolledUp", quirks{markerNotRolledUp: true}, map[string]string{"delimiter-paginated": "deviates stop"}},

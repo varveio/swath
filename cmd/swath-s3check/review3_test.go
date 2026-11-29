@@ -338,3 +338,44 @@ func TestKeyCharsetCarriesOn(t *testing.T) {
 	e.f.setAnswer(nil)
 	e.assertNothingLeft(t, e.cleanup(t))
 }
+
+// renameVersionKeys answers versions listings with each C0 control 0x01
+// in a key as U+FFFD (versitygw, 2026-11-29).
+func renameVersionKeys(e *env) func(w http.ResponseWriter, r *http.Request, key string) bool {
+	return func(w http.ResponseWriter, r *http.Request, key string) bool {
+		if key != "" || !r.URL.Query().Has("versions") {
+			return false
+		}
+		name, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		rec := httptest.NewRecorder()
+		e.f.handle(rec, r, name, key)
+		w.WriteHeader(rec.Code)
+		w.Write(bytes.ReplaceAll(rec.Body.Bytes(), []byte("%01"), []byte("%EF%BF%BD")))
+		return true
+	}
+}
+
+// TestVersionsMembershipFirst: when a versions listing leaves entries out
+// or renames them, versions-interleave and versions-latest say so, and do
+// not judge the order or the latest flags of entries that are not there.
+func TestVersionsMembershipFirst(t *testing.T) {
+	for _, c := range []struct{ id, not string }{
+		{"versions-interleave", "not one sequence"},
+		{"versions-latest", "no entry marked latest"},
+	} {
+		t.Run(c.id, func(t *testing.T) {
+			e := newEnv(t, quirks{})
+			e.f.setAnswer(renameVersionKeys(e))
+			res := e.check(t, c.id)
+			f := strings.Join(res.Findings, " | ")
+			if res.Verdict != deviates || res.Severity != silent || !strings.Contains(f, "missing") {
+				t.Errorf("got %s %s %q, want the missing entries, deviates silent", res.Verdict, res.Severity, f)
+			}
+			if strings.Contains(f, c.not) {
+				t.Errorf("judged entries that were not there: %q", f)
+			}
+			e.f.setAnswer(nil)
+			e.cleanup(t)
+		})
+	}
+}

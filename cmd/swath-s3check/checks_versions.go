@@ -123,36 +123,46 @@ func checkVersionsOrder(t *T) error {
 		if err != nil {
 			return err
 		}
-		g, w := t.ids(got), t.ids(want)
-		gs, ws := set(g), set(w)
-		var missing, extra []string
-		for _, s := range w {
-			if !gs[s] {
-				missing = append(missing, s)
-			}
-		}
-		for _, s := range g {
-			if !ws[s] {
-				extra = append(extra, s)
-			}
-		}
-		if len(missing) > 0 {
-			t.deviate(silent, "max-keys %d: %d entries missing (%s)", max, len(missing), clip(missing))
-		}
-		if len(extra) > 0 {
-			t.deviate(silent, "max-keys %d: %d entries extra (%s)", max, len(extra), clip(extra))
-		}
-		if d := dups(g); len(d) > 0 {
-			t.deviate(stop, "max-keys %d: %d entries sent twice (%s)", max, len(d), clip(d))
-		}
+		whole := t.sameEntries(max, got, want)
 		for _, marker := range []bool{false, true} {
 			name := map[bool]string{false: "versions", true: "delete markers"}[marker]
-			if gk, wk := t.ids(kind(got, marker)), t.ids(kind(want, marker)); len(missing)+len(extra) == 0 && !slices.Equal(gk, wk) {
+			if gk, wk := t.ids(kind(got, marker)), t.ids(kind(want, marker)); whole && !slices.Equal(gk, wk) {
 				t.deviate(stop, "max-keys %d: the %s are not in key order, newest first: %s", max, name, clip(gk))
 			}
 		}
 	}
 	return nil
+}
+
+// sameEntries reports the entries of want that got lacks (silent), those
+// it has beyond want (silent) and those it sends twice (stop), and whether
+// got holds exactly want's entries: only then are their order and latest
+// flags judged.
+func (t *T) sameEntries(max int, got, want []version) bool {
+	g, w := t.ids(got), t.ids(want)
+	gs, ws := set(g), set(w)
+	var missing, extra []string
+	for _, s := range w {
+		if !gs[s] {
+			missing = append(missing, s)
+		}
+	}
+	for _, s := range g {
+		if !ws[s] {
+			extra = append(extra, s)
+		}
+	}
+	if len(missing) > 0 {
+		t.deviate(silent, "max-keys %d: %d entries missing (%s)", max, len(missing), clip(missing))
+	}
+	if len(extra) > 0 {
+		t.deviate(silent, "max-keys %d: %d entries extra (%s)", max, len(extra), clip(extra))
+	}
+	d := dups(g)
+	if len(d) > 0 {
+		t.deviate(stop, "max-keys %d: %d entries sent twice (%s)", max, len(d), clip(d))
+	}
+	return len(missing)+len(extra)+len(d) == 0
 }
 
 func checkVersionsInterleave(t *T) error {
@@ -167,6 +177,9 @@ func checkVersionsInterleave(t *T) error {
 		}
 		if err != nil {
 			return err
+		}
+		if !t.sameEntries(max, got, want) {
+			continue // the order of entries that are not there is not judged
 		}
 		if g, w := t.ids(got), t.ids(want); !slices.Equal(g, w) {
 			first := 0
@@ -198,6 +211,15 @@ func checkVersionsLatest(t *T) error {
 		if err != nil {
 			return err
 		}
+		// Latest flags are judged only for keys whose entries all came back.
+		t.sameEntries(max, got, want)
+		listed, wanted := map[string]int{}, map[string]int{}
+		for _, v := range got {
+			listed[v.Key]++
+		}
+		for _, v := range want {
+			wanted[v.Key]++
+		}
 		latest := map[string][]string{}
 		for _, v := range got {
 			if v.Latest {
@@ -206,6 +228,8 @@ func checkVersionsLatest(t *T) error {
 		}
 		for _, k := range slices.Sorted(maps.Keys(newest)) {
 			switch l := latest[k]; {
+			case listed[k] != wanted[k]:
+				// reported by sameEntries
 			case len(l) == 0:
 				t.deviate(silent, "max-keys %d: %s has no entry marked latest", max, quote(t.rel(k)))
 			case len(l) > 1:
