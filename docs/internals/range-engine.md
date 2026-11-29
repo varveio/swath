@@ -67,7 +67,7 @@ follow: MinIO, when more than about `max-keys` keys start with the folder's name
 `/` ([s3.md](../sources/s3.md#s3-compatible-stores), [measurements.md](measurements.md#durable-spill),
 `bench/minio_start_after.sh`).
 
-The end check (`keyrange/endcheck.go`, `Description.Unbounded`, S3's current-object listing) uses that. It
+The end check (`keyrange/endcheck.go`, `Description.Unbounded`, S3's current-object and versions listings) uses that. It
 checks every chain that started after a key and ends on a page that is not truncated (a claim,
 `end_check.claims`): a range's, before the range declares its end (its last fence); a resumed sequential
 chain's; and a resumed seed's single first page. A chain from the scope's start follows the service's own
@@ -127,7 +127,14 @@ No request the check sends starts after a bound the provider refuses: the re-ask
 step whose start is refused go after the bound's longest accepted prefix, the keys up to it dropped, under the
 same ascending and token-progress guards, however many pages that takes.
 
-Not covered: versions listings (`--all-versions`, whose `key-marker` shapes are not measured). A journal
+In group mode (a versions listing, `--all-versions`) a page the service called final may have cut its last
+key's versions, so when keys follow it after all the chain does not go on after that key: its rows, on the page
+and held, are dropped and the chain goes on after the last complete key before it, listing that key again whole
+(`regroup`, `end_check.relisted_rows`); when that would list again the chain's open group, emitted in part, the
+run fails with `omitted_keys`. A resumed sequential versions chain, which emits each page whole, is not checked.
+On MinIO (2026-11-29) `--all-versions` of 16,000 keys and 16,480 entries listed 13,600 entries at 8 and 64
+workers and 10,201 at page size 2, exit 0, before the check, and stops with `omitted_keys` with it; at one
+worker and page size 1,000 it stays exact (`TestVersionsEarlyFinalPage`, `TestGroupsRegroup`). A journal
 written before the check reuses its certificates on resume: ranges a build without it fenced after an
 omitting page stay trusted (list such a dataset again rather than resume it).
 

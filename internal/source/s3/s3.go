@@ -247,6 +247,8 @@ func NewVersions(ctx context.Context, opt Options) (*VersionsProvider, error) {
 		GroupHead: func(v *Version) bool { return v.IsLatest },
 		Size:      func(v *Version) int64 { return v.Size },
 		Counters:  versionsCounters,
+		Unbounded: true,
+		Modified:  func(v *Version) int64 { return v.Mtime },
 	}, func(ctx context.Context, q *keyrange.Query) (*keyrange.Page[Version], error) {
 		return p.fetchVersions(ctx, api, q)
 	})

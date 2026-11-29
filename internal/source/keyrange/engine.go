@@ -585,7 +585,7 @@ func (p *Engine[P]) expandSequential(ctx context.Context, e source.Emitter[Range
 		restart := "" // keys follow this final page after all: the chain goes on after it
 		// A page that reaches --max-keys ends the listing whatever follows.
 		capped := p.opt.MaxKeys > 0 && p.objects.Load()+int64(len(out.Rows)) >= p.opt.MaxKeys
-		if !out.Truncated && afterKey && !capped && p.endChecks() {
+		if !out.Truncated && afterKey && !capped && p.endChecks() && !p.d.Groups {
 			more, l, err := p.checkEnd(ctx, in, out, max(listed, last, in.After))
 			if err != nil {
 				return err

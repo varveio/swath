@@ -177,6 +177,11 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- `--all-versions` on an S3-compatible store that ends a listing early no longer yields a complete-looking
+  listing with entries missing. On MinIO a versions listing of 16,000 keys listed 13,600 of 16,480 entries and
+  exited 0 at 8 and 64 workers; the end check that stops a current-object listing there now checks versions
+  listings too, and the run stops with exit 1, cause `omitted_keys`. A key whose versions such a page may have
+  cut is listed again whole (`end_check.relisted_rows`).
 - A store whose continuation token changes the key no longer yields a complete-looking listing with keys
   missing. Tigris writes the page's last key into the token as text and replaces a character XML cannot carry
   (a control character other than tab and newline, U+FFFF) with U+FFFD, so the next page started in the wrong

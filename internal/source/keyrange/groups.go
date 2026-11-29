@@ -69,6 +69,43 @@ func (p *Engine[P]) groupOrder(rows []schema.Row[P], prev string, same bool, lo,
 	return len(rows), false, nil
 }
 
+// regroup readies a chain in group mode to go on after a page the service
+// called final while keys follow it (the end check): the page's last key
+// may have more rows than the page shows, so its rows, on the page and
+// held, are dropped to be listed again whole, and the chain goes on after
+// the last key before it, which is complete (c when none is). ok is false
+// when that would list again the chain's open group, emitted in part.
+func (p *Engine[P]) regroup(g *groups[P], out *Page[P], c string) (after string, ok bool) {
+	last := ""
+	if n := len(out.Rows); n > 0 {
+		last = out.Rows[n-1].Key
+	} else if len(g.held) > 0 {
+		last = g.held[0].Key
+	}
+	if g.open && last <= c {
+		return c, false
+	}
+	i := len(out.Rows)
+	for i > 0 && out.Rows[i-1].Key == last {
+		i--
+	}
+	if i < len(out.Rows) {
+		p.c.Add(cEndRelistedRows, int64(len(out.Rows)-i))
+		out.Rows = p.d.Detach(out.Rows[:i])
+	}
+	if len(g.held) > 0 && g.held[0].Key == last {
+		p.c.Add(cEndRelistedRows, int64(len(g.held)))
+		g.held, g.owned = nil, false
+	}
+	switch {
+	case len(out.Rows) > 0:
+		return out.Rows[len(out.Rows)-1].Key, true
+	case len(g.held) > 0:
+		return g.held[0].Key, true
+	}
+	return c, true
+}
+
 // prev is the key a chain's next row is checked against (c, the last
 // emitted key, or the held group's) and whether it may repeat.
 func (g *groups[P]) prev(c string) (string, bool) {

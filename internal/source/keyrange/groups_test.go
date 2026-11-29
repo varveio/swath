@@ -396,6 +396,48 @@ func TestGroupsTake(t *testing.T) {
 	}
 }
 
+// TestGroupsRegroup: after a page the service called final while keys
+// follow, the page's last key, on the page or held, is dropped to be
+// listed again whole, and the chain goes on after the last complete key
+// before it; never when that key is the open group, emitted in part.
+func TestGroupsRegroup(t *testing.T) {
+	p := newGroupEngine(t, &versioned{}, Options{})
+	rows := func(keys string) []Row {
+		var out []Row
+		for _, k := range strings.Split(keys, ",") {
+			if k != "" {
+				out = append(out, Row{Key: k})
+			}
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name, held, page, c string
+		open                bool
+		after, kept, keep   string // after; the page's rows kept; the held rows kept
+		ok                  bool
+	}{
+		{"cut inside the last key", "", "A,B,B", "", false, "A", "A", "", true},
+		{"one key on the page", "", "B,B", "A", false, "A", "", "", true},
+		{"held group, empty page", "H,H", "", "G", false, "G", "", "", true},
+		{"held group completed", "H", "H,K", "G", false, "H", "H", "H", true},
+		{"held group continued", "H", "H,H", "G", false, "G", "", "", true},
+		{"nothing listed after c", "", "", "G", false, "G", "", "", true},
+		{"open group completed", "", "C,K", "C", true, "C", "C", "", true},
+		{"open group cut", "", "C,C", "C", true, "C", "", "", false},
+		{"open group, empty page", "", "", "C", true, "C", "", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := groups[Object]{held: rows(tc.held), open: tc.open}
+			out := &Page[Object]{Rows: rows(tc.page)}
+			after, ok := p.regroup(&g, out, tc.c)
+			if ok != tc.ok || ok && (after != tc.after || strings.Join(keysOf(out.Rows), ",") != tc.kept || strings.Join(keysOf(g.held), ",") != tc.keep) {
+				t.Fatalf("after %q ok %v, page %q, held %q; want %q %v, %q, %q", after, ok, keysOf(out.Rows), keysOf(g.held), tc.after, tc.ok, tc.kept, tc.keep)
+			}
+		})
+	}
+}
+
 // cycling answers one key's rows forever with tokens that cycle.
 type cycling struct{ period int }
 

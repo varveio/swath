@@ -33,8 +33,8 @@ an off policy are left out (`TestSummaryDistinguishesOffFromZero`):
   and `--structure` are `swath diag list` flags; a library caller's zero `Options` has the seed and
   the probes off), `resume` on a fresh run, `max_keys`
   without `--max-keys`, `trace` without `--trace` ([trace.md](trace.md)), `limiter` with `--no-adaptive-limit`, a library caller's zero `Admission` or a supplied client, `slow_start` without
-  `--adaptive-limit-slow-start` or without the limiter, `request_rate` without `--request-rate`, `end_check` for a
-  versions listing, and always for GCS and Azure, whose requests carry an end bound);
+  `--adaptive-limit-slow-start` or without the limiter, `request_rate` without `--request-rate`, `end_check` always
+  for GCS and Azure, whose requests carry an end bound);
 - present and zero: the policy was on and never fired.
 
 The report's `diagnostics.resources` follow the same rule: `features.spill` is false and the `spill` object absent with
@@ -404,6 +404,7 @@ Discarded speculative work is `overfetch_keys` and `child_empty.*` below.
 | `end_check.floor` | count | claims | end_check | claims at or above one a ladder already confirmed: nothing follows them, at no request |
 | `end_check.ladder_waits` | count | claims | end_check | claims that waited for a ladder in flight from at or below them instead of asking their own (then counted in floor, or contradicted by the key it found) |
 | `end_check.new_writes` | count | pages | end_check | pages asked again that listed after the claim only keys modified since the run started, not the witness: no answer, asked again |
+| `end_check.relisted_rows` | count | rows | end_check | group mode: rows of the last key of a page the service called final while keys followed, dropped and listed again whole (the service may have cut its versions) |
 | `attempts` | count | requests |  | HTTP requests sent: every attempt, client retries and engine requeues included (the request economics) |
 | `retries` | count | requests |  | attempts repeated after a retryable failure |
 | `throttles` | count | requests |  | attempts answered 429/503/SlowDown, retried or not (the last of an exhausted call included) |

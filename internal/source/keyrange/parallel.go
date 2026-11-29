@@ -615,10 +615,22 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 		atHi := !r.open && len(out.Rows) > 0 && out.Rows[len(out.Rows)-1].Key >= r.hi
 		if !out.Truncated && afterKey && !atHi && !r.scoped && p.endChecks() {
 			// The chain started after a key and the service says the scope
-			// ends here: checked before the range declares its end.
-			more, l, err := p.checkEnd(ctx, in, out, c)
+			// ends here: checked before the range declares its end. In group
+			// mode the claim is after the held group too, which the chain
+			// listed.
+			cur := c
+			if len(grp.held) > 0 {
+				cur = max(c, grp.held[0].Key)
+			}
+			more, l, err := p.checkEnd(ctx, in, out, cur)
 			if err != nil {
 				return err
+			}
+			if more && p.d.Groups {
+				var ok bool
+				if l, ok = p.regroup(&grp, out, c); !ok {
+					return p.cut(in, l)
+				}
 			}
 			if more {
 				if len(out.Rows) == 0 {

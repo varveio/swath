@@ -62,7 +62,10 @@ import (
 //
 // The check covers range ends, the sequential chain's resume and the
 // seed's single first page from a resume key; a chain from the scope's
-// start is the service's own. Not covered: versions listings. No request
+// start is the service's own. In group mode (versions) it covers range ends
+// and the seed's page: a page called final may have cut its last key's
+// versions, so that key is listed again whole (regroup), and a resumed
+// sequential chain, which emits pages whole, is not checked. No request
 // the check sends starts after a bound the provider refuses (listAfter).
 
 // endTries is how many times checkEnd asks again before it calls a
@@ -98,9 +101,9 @@ func raise(w *atomic.Pointer[string], s string) {
 }
 
 // endChecks: this engine checks the ends of chains that start after a key
-// (Description.Unbounded, not a versions listing).
+// (Description.Unbounded).
 func (p *Engine[P]) endChecks() bool {
-	return p.d.Unbounded && !p.d.Groups
+	return p.d.Unbounded
 }
 
 // old: the row was modified before the run started (or the provider does
@@ -221,6 +224,16 @@ func (p *Engine[P]) stalled(in *Query, l string) error {
 	return source.Omitted(fmt.Errorf("list %s: the service ended the listing after %q (prefix %q, max-keys %d) %d times while asking again "+
 		"listed keys after it: the service omitted keys (a known S3-compatible-store fault; swath diag list --sequential lists with "+
 		"the service's own continuation tokens)", p.d.Target, l, in.Prefix, in.Max, endTries+1))
+}
+
+// cut is the omission of a service that called a page final inside the
+// versions of l, a key the chain has emitted in part (group mode), while
+// keys follow: l cannot be listed again whole, nor continued after.
+func (p *Engine[P]) cut(in *Query, l string) error {
+	p.c.Inc(cEndOmitted)
+	return source.Omitted(fmt.Errorf("list %s: the service ended the listing inside the entries of %q (prefix %q, max-keys %d), which "+
+		"were listed in part, while keys follow it: the service omitted keys (a known S3-compatible-store fault; swath diag list "+
+		"--sequential lists with the service's own continuation tokens)", p.d.Target, l, in.Prefix, in.Max))
 }
 
 // follows asks the claim again: whether the chain after l, with the
