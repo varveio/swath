@@ -16,6 +16,12 @@ type WalkRequest struct {
 	// checked against. More workers spread a walk only when its scope is
 	// larger than a page.
 	Workers int
+	// RequeueExhausted asks an object store's page whose client retries
+	// are spent again, after a backoff, for as long as the walk's context
+	// lives, instead of ending the walk with ErrUnavailable: for a caller
+	// whose context carries its own deadline. A local walk has no retries
+	// and ignores it.
+	RequeueExhausted bool
 }
 
 // WalkBatch is one delivery of a walk to its emit callback. A backend

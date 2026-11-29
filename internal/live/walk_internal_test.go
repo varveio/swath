@@ -161,3 +161,32 @@ func TestWalkDeadlineAfterInvalidPage(t *testing.T) {
 		})
 	}
 }
+
+// recording is a store whose walk reads nothing and keeps the Walk it was
+// given.
+type recording struct {
+	failing
+	got *Walk
+}
+
+func (r recording) Walk(_ context.Context, w Walk, _ Sink) error {
+	*r.got = w
+	return nil
+}
+
+// TestWalkPassesRequest: the store's walk is given the request's prefix,
+// workers and RequeueExhausted, which each object store's walk turns into
+// its engine's policy (TestWalkRequeuesExhaustedWhenAsked in s3, gcs and
+// azblob).
+func TestWalkPassesRequest(t *testing.T) {
+	for _, req := range []listing.WalkRequest{{Prefix: []byte("a/"), Workers: 3}, {Prefix: []byte("b/"), Workers: 1, RequeueExhausted: true}} {
+		var got Walk
+		src := &Source{store: recording{got: &got}}
+		if _, err := src.Walk(context.Background(), req, func(listing.WalkBatch) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if string(got.Prefix) != string(req.Prefix) || got.Workers != req.Workers || got.RequeueExhausted != req.RequeueExhausted {
+			t.Fatalf("the store's walk was given %+v for %+v", got, req)
+		}
+	}
+}
