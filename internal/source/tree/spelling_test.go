@@ -18,26 +18,27 @@ import (
 // mark's, a Hangul consonant and vowel compose to a syllable.
 func TestSpelledOnce(t *testing.T) {
 	for name, want := range map[string]bool{
-		"":             true,
-		"apple/":       true,
-		"logs-2026.1/": true,
-		"a b~!@#/":     true,
-		"日本/":          true,  // 日本
-		"K/":           false, // U+212A decomposes to K
-		"K/":           false,
-		"kitchen/":     true,
-		"Kitchen/":     false,
-		"a;b/":         false, // U+037E decomposes to ;
-		"a`/":          false, // U+1FEF decomposes to `
-		"é/":           false, // é, composed
-		"é/":          false, // é, decomposed
-		"́/":           false, // a mark alone
-		"가/":          false, // Hangul L V, composes to U+AC00
-		"가/":           false,
-		"ᄀ/":           false, // conservative: an L aliases only before a V
-		"Ω/":           false, // Ω, the ohm sign's decomposition
-		"\xff/":        false, // not UTF-8
-		"\xc3/":        false,
+		"":               true,
+		"apple/":         true,
+		"logs-2026.1/":   true,
+		"a b~!@#/":       true,
+		"日本/":            true,  // 日本
+		"K/":             false, // U+212A decomposes to K
+		"K/":             false,
+		"kitchen/":       true,
+		"Kitchen/":       false,
+		"a;b/":           false, // U+037E decomposes to ;
+		"a`/":            false, // U+1FEF decomposes to `
+		"é/":             false, // é, composed
+		"é/":            false, // é, decomposed
+		"́/":             false, // a mark alone
+		"가/":            false, // Hangul L V, composes to U+AC00
+		"가/":             false,
+		"ᄀ/":             false, // conservative: an L aliases only before a V
+		"Ω/":             false, // Ω, the ohm sign's decomposition
+		"x\u031b\u0323/": false, // NFC and NFD, and equivalent to x\u0323\u031b
+		"\xff/":          false, // not UTF-8
+		"\xc3/":          false,
 	} {
 		if got := SpelledOnce(name); got != want {
 			t.Errorf("SpelledOnce(%+q) = %v, want %v", name, got, want)

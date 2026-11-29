@@ -182,6 +182,9 @@ func TestTreeRestartRespelledFolder(t *testing.T) {
 		{"Kelvin sign", "m", "\u212a/x", "K/!"},
 		{"a level down", "m", "\u00e9/sub/x", "e\u0301/sub/!"},
 		{"Kelvin sign in K's folder", "plain/m", "plain/\u212a/x", "plain/K/!"},
+		// Two marks with no precomposed form, in either order: both NFC and
+		// NFD, and canonically equivalent.
+		{"marks reordered", "x\u031b\u0324", "x\u0323\u031b/b", "x\u031b\u0323/0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			first := []string{"a/1", tc.after, tc.hidden}
