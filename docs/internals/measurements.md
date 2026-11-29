@@ -52,6 +52,12 @@ has no versioning). 1,733 and 1,688 PUTs, 1,918 and 1,848 requests.
 | `max-keys-cap` | differs: `max-keys 1500` returns 1,001 | conforms |
 | `order-random` | conforms | deviates, silent (NFC look-alikes are one object) |
 
+**swath-replay** (`cmd/swath-replay`, this commit) is read-only, so it was judged with `-read-only` on the fixture
+`-fixture` writes (1,637 keys, served from a `.tsv`): every check that only lists conforms, `-costly` ones included,
+but `prefix-invalid-utf8`, which differs: replay reads a prefix that is not valid UTF-8 as Java text (U+FFFD), and
+AWS's answer is not measured. The 8 checks that write (`key-charset`, `nfd-nfc-distinct`, `metadata`,
+`versions-*`, `conditional-put`, `overwrite-order`) cannot run there. `TestSwathReplay` pins this.
+
 Tigris's three silent deviations, each confirmed in the raw answers:
 
 - **Continuation token** (`token-resume`): the token is the page's last key as XML text, a C0 control or U+FFFF

@@ -78,8 +78,11 @@ func (t *T) rels(keys []string) []string {
 	return out
 }
 
-// clip quotes up to four keys.
+// clip quotes up to four keys, or says there are none.
 func clip(keys []string) string {
+	if len(keys) == 0 {
+		return "nothing"
+	}
 	if len(keys) > 4 {
 		return quote(keys[:4]...) + ", …"
 	}
@@ -187,7 +190,10 @@ func checkPrefixInvalidUTF8(t *T) error {
 			want = append(want, k)
 		}
 	}
-	t.expect(`prefix "\xc3"`, got, want)
+	if !slices.Equal(got, want) {
+		// AWS's answer is not measured: a store that reads the bytes otherwise (as text, U+FFFD) differs.
+		t.differ(`prefix "\xc3" lists %s, not the keys beginning with those bytes (%s)`, clip(t.rels(got)), clip(t.rels(want)))
+	}
 	return nil
 }
 
@@ -298,12 +304,16 @@ func checkBoundsSpecial(t *T) error {
 	if err != nil {
 		return err
 	}
-	for _, n := range names {
-		got, _, err := t.walk(listQuery{Prefix: t.prefix, StartAfter: t.key(n)})
+	for _, n := range append([]string{""}, names...) {
+		q := listQuery{Prefix: t.prefix}
+		if n != "" {
+			q.StartAfter = t.key(n)
+		}
+		got, _, err := t.walk(q)
 		if err != nil {
 			return err
 		}
-		t.expect("start-after "+quote(n), got, after(keys, t.key(n)))
+		t.expect("start-after "+quote(n), got, after(keys, q.StartAfter))
 	}
 	return nil
 }

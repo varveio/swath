@@ -93,6 +93,14 @@ func (t *T) plant(objs map[string]string) ([]string, error) {
 		names = append(names, n)
 	}
 	slices.Sort(names)
+	if t.planted != nil {
+		keys := make([]string, len(names))
+		for i, n := range names {
+			keys[i] = t.key(n)
+		}
+		slices.Sort(keys)
+		return keys, t.planted(keys)
+	}
 	var stored []string
 	for _, n := range names {
 		k := t.key(n)

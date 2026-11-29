@@ -15,6 +15,10 @@
 //	go run ./bench/s3compat -endpoint https://t3.storage.dev -region auto \
 //	  -bucket scratch [-versions-bucket scratch-versioned] -receipt run.json
 //
+// A store that cannot be written to (swath-replay) is judged on a fixture:
+// -fixture FILE -root ROOT writes the keys the listing checks plant, and
+// -read-only -root ROOT runs those checks against a store that holds them.
+//
 // A verdict is conforms, deviates (a documented rule is broken; severity
 // silent, stop or minor), differs (AWS does otherwise but promises
 // nothing), skipped or error. Exit status: 0, 1 if a check deviates, 2 if
@@ -48,8 +52,9 @@ type options struct {
 	only, skip                                 string
 	costly                                     bool
 	seed                                       uint64
-	receipt, journal, cleanup                  string
+	receipt, journal, cleanup, fixture, root   string
 	keep, list, virtualHost, recordEndpoint    bool
+	readOnly                                   bool
 	timeout                                    time.Duration
 }
 
@@ -68,6 +73,9 @@ func main() {
 	flag.StringVar(&o.journal, "journal", "", "the journal of the run's writes (default s3compat-RUN.journal)")
 	flag.StringVar(&o.cleanup, "cleanup", "", "delete what an earlier run's journal records, and exit")
 	flag.BoolVar(&o.keep, "keep", false, "leave the run's objects in place")
+	flag.StringVar(&o.fixture, "fixture", "", "write the keys the checks that only list would plant under -root, as a swath-replay .tsv fixture, and exit")
+	flag.BoolVar(&o.readOnly, "read-only", false, "the store already holds -fixture's keys under -root: write nothing, skip the checks that write")
+	flag.StringVar(&o.root, "root", "", "the run's prefix, with -fixture and -read-only (default: a fresh one under -prefix)")
 	flag.BoolVar(&o.list, "list", false, "print the checks and exit")
 	flag.BoolVar(&o.virtualHost, "virtual-host", false, "address the bucket in the host name, not the path")
 	flag.BoolVar(&o.recordEndpoint, "record-endpoint", false, "record the endpoint host as given (default: account-like labels masked)")
@@ -83,6 +91,17 @@ func (o *options) main(w io.Writer) int {
 	}
 	if o.list {
 		printCatalogue(w, catalogue(o.seed))
+		return 0
+	}
+	if (o.fixture != "" || o.readOnly) && (o.root == "" || !strings.HasSuffix(o.root, "/")) {
+		return fail(fmt.Errorf("-fixture and -read-only need -root, a folder ending in /"))
+	}
+	if o.fixture != "" {
+		n, err := writeFixture(o.fixture, o.root, checks)
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Fprintf(w, "%d keys under %s in %s\n", n, o.root, o.fixture)
 		return 0
 	}
 	if o.endpoint == "" || o.bucket == "" {
@@ -114,19 +133,28 @@ func (o *options) main(w io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
+	if o.readOnly {
+		root = o.root
+	}
 	jpath := o.journal
 	if jpath == "" {
 		jpath = "s3compat-" + strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(root, o.prefix), "/"), "/", "-") + ".journal"
 	}
-	j, err := createJournal(jpath)
-	if err != nil {
-		return fail(err)
+	var j *journal
+	if !o.readOnly {
+		if j, err = createJournal(jpath); err != nil {
+			return fail(err)
+		}
+		defer j.close()
 	}
-	defer j.close()
 
 	u, _ := url.Parse(o.endpoint)
 	r := &runner{bucket: stores["bucket"], vers: stores["versions"], root: root, j: j,
 		scrub: scrubber(creds.AccessKeyID, account.FindAllString(u.Host, -1)), timeout: o.timeout}
+	if o.readOnly {
+		r.planted = func([]string) error { return nil }
+		jpath = "none (-read-only)"
+	}
 	fmt.Fprintf(w, "s3compat %s: %s bucket %s, prefix %s, journal %s\n", buildVersion(), redactHost(u.Scheme, u.Host, o.recordEndpoint), o.bucket, root, jpath)
 	if err := r.preflight(ctx); err != nil {
 		return fail(err)
@@ -135,7 +163,7 @@ func (o *options) main(w io.Writer) int {
 	interrupted := ctx.Err() != nil
 
 	var left []string
-	if !o.keep {
+	if !o.keep && !o.readOnly {
 		es, err := readJournal(jpath)
 		if err != nil {
 			return fail(err)
@@ -159,7 +187,7 @@ func (o *options) main(w io.Writer) int {
 	}
 	if len(left) > 0 {
 		fmt.Fprintf(w, "finish the cleanup with: s3compat -endpoint %s -bucket %s -cleanup %s\n", o.endpoint, o.bucket, jpath)
-	} else if !o.keep {
+	} else if !o.keep && !o.readOnly {
 		os.Remove(jpath)
 	}
 	if o.receipt != "" {

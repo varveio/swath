@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -21,19 +22,23 @@ const bodyLimit = 64 << 10
 // request headers (they carry the signature), the body up to bodyLimit,
 // base64 when it is not UTF-8.
 type exchange struct {
-	Method    string      `json:"method"`
-	Key       string      `json:"key,omitempty"`
-	Query     [][2]string `json:"query,omitempty"`
-	Status    int         `json:"status,omitempty"`
-	RequestID string      `json:"request_id,omitempty"`
-	Body      string      `json:"body,omitempty"`
-	Base64    bool        `json:"base64,omitempty"`
-	Truncated bool        `json:"truncated,omitempty"`
-	Error     string      `json:"error,omitempty"`
+	Method    string `json:"method"`
+	Key       string `json:"key,omitempty"`   // percent-escaped as sent: a key is bytes, JSON is text
+	Query     string `json:"query,omitempty"` // as sent, before signing
+	Status    int    `json:"status,omitempty"`
+	RequestID string `json:"request_id,omitempty"`
+	Body      string `json:"body,omitempty"`
+	Base64    bool   `json:"base64,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 func record(r *request, resp *response, err error) exchange {
-	e := exchange{Method: r.Method, Key: r.Key, Query: r.Query}
+	q := make([]string, len(r.Query))
+	for i, p := range r.Query {
+		q[i] = escape(p[0], false) + "=" + escape(p[1], false)
+	}
+	e := exchange{Method: r.Method, Key: escape(r.Key, true), Query: strings.Join(q, "&")}
 	if err != nil {
 		e.Error = err.Error()
 		return e

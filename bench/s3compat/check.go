@@ -51,7 +51,8 @@ type check struct {
 	basis    basis
 	seen     string // where it has been seen to deviate or differ
 	versions bool   // needs the versioned bucket
-	costly   bool   // over a thousand PUTs: only with -costly
+	writes   bool   // writes beyond planting its fixture, or needs bodies: not in a read-only run
+	costly   bool   // hundreds of PUTs: only with -costly
 	run      func(t *T) error
 }
 
@@ -79,7 +80,14 @@ type T struct {
 	res    *result
 	j      *journal
 	scrub  func(exchange) exchange
+	// planted, if set, means the store already holds every fixture
+	// (-read-only): plant writes nothing and calls planted with the keys,
+	// which may end the check with errPlanted (-fixture).
+	planted func(keys []string) error
 }
+
+// errPlanted ends a check once its fixture is known (-fixture).
+var errPlanted = errors.New("fixture recorded")
 
 // deviate records a finding against a documented rule. The worst severity
 // is the check's.
