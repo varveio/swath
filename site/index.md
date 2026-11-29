@@ -88,8 +88,9 @@ swath list gs://bucket/prefix/ -o inventory      # a sorted Parquet inventory
 ```
 
 Listing a bucket makes billable API requests and reads metadata, not object contents; credentials come from
-the provider's usual chain ([sources](../docs/sources/README.md)). An interrupted bucket inventory continues where it
-stopped with [`swath resume DIR`](../docs/commands/swath-resume.md).
+the provider's usual chain ([sources](../docs/sources/README.md)). An interrupted bucket inventory listed by key
+ranges continues where it stopped with [`swath resume DIR`](../docs/commands/swath-resume.md); one listed folder by folder (Cloudflare
+R2, Vercel Blob) or directory by directory (an Azure hierarchical namespace) is run again.
 
 Sources: Amazon S3 and S3-compatible stores, Google Cloud Storage, Azure Blob Storage, Vercel Blob, and local
 or mounted filesystems. [What each supports](../docs/sources/README.md)

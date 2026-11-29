@@ -35,7 +35,8 @@ Press Ctrl-C once: only the first signal counts, and swath exits on its own at m
 (SIGKILL, an out-of-memory kill) or a crash loses nothing the run saved, and `swath resume DIR` continues it the
 same way; its `error.json` is missing then, or an earlier attempt's.
 
-Only a dataset run of an object store (S3, GCS or flat-namespace Azure Blob with `-o DIR`) can be resumed: it keeps a journal
+Only a dataset run of an object store listed by key ranges (S3, GCS or flat-namespace Azure Blob with `-o DIR`,
+or with `-o` a bucket prefix and `--work-dir DIR`) can be resumed: it keeps a journal
 of what it saved in `DIR/.swath/`. Leave that directory in place and do not edit its files: without it there
 is nothing to resume. A run of a local or mounted filesystem, an Azure hierarchical namespace, an S3 bucket listed folder by folder
 (`--s3-listing tree`, the default on [Cloudflare R2](sources/s3.md#cloudflare-r2)) or a [Vercel Blob](sources/vercel.md) store, a text

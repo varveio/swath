@@ -20,7 +20,8 @@ receives a [swath dataset](../dataset.md): sorted Parquet parts and a `manifest.
 `-o gs://BUCKET[/PREFIX]`, `-o s3://BUCKET[/PREFIX]` or `-o az://ACCOUNT/CONTAINER[/PREFIX]`, with `--work-dir DIR`,
 writes the dataset straight to Google Cloud Storage, S3 or Azure Blob Storage ([A dataset in a bucket](../dataset.md#a-dataset-in-a-bucket)): its
 parts are uploaded as they close, its manifest is created only if the prefix holds none, and `DIR` is a local
-work directory for the lock, the journal and spill, which [`swath resume DIR`](swath-resume.md) continues. The
+work directory for the lock, the journal and spill, which [`swath resume DIR`](swath-resume.md) continues
+(a run listed by key ranges; a folder walk or an Azure hierarchical namespace keeps no journal and is run again). The
 destination has its own credentials, region and endpoint ([Writing to a bucket](../production.md#writing-to-a-bucket)). A name ending in
 an extension swath does not write (`.csv`, `.json`, `.txt`, a bare `.gz`, ...), `--overwrite` of a bucket
 prefix and a destination that overlaps a `gs://`, `s3://` or `az://` SOURCE are refused.

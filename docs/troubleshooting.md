@@ -190,7 +190,8 @@ never recorded.
 
 ## The listing stopped with `protocol`, `omitted_keys` or `folder_limit`
 
-Each is exit 1, with the cause in the last line on stderr and in `error.json`. The store answered in a way
+Each is exit 1, with the cause in the last line on stderr, in the run report (`--report`) and, for a dataset
+run, in `error.json`. The store answered in a way
 swath will not write a dataset from, or a folder was too large for the listing in use.
 
 | Cause | What happened | What to do |

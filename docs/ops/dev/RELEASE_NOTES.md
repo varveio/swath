@@ -208,7 +208,8 @@ results are in the `ci.yml` run of the push to `main` at the tagged commit and i
   acceptance suite on the five targets
   ([testing](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/internals/testing.md#go-jobs-per-push)).
 - `release.yml` on the tag, from a cold cache: first, that the tag names a commit on `main` whose `go.mod`
-  carries no `replace`, and that the repository holds no nested module, which the tag would not version. Then
+  carries no `replace`, and that the repository holds no nested module under the root module's path, which the
+  tag would not version. Then
   the race tests of the module, one leg per shard, every leg on linux/amd64, and one leg that builds the
   module as an outside project does (`go build ./...`, `go mod tidy -diff`), runs `go vet` and checks that
   every test runs in exactly one shard. The five targets are built once, each linux/amd64 binary's `--version` checked. Before any image
