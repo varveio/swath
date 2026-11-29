@@ -76,6 +76,18 @@ func tokenRisk(s string) bool {
 // resumed exactly (measured 2026-11-29). The check still runs on the page
 // after it. A token that is not that text form is the store's own and is
 // sent as it came: AWS's is opaque, and Ceph RGW's reads back as the key.
+//
+// The rule is an inference, and its scope is why it is safe. The text form
+// differs from the key (a token that is the key is kept), so it holds
+// U+FFFD where the key holds a character XML cannot carry: an opaque token
+// of printable ASCII, as AWS's are, never matches. A store whose own token
+// were that string by chance, and needed it back, is sent the key: it
+// refuses it and the run stops (TestTextTokenOpaqueCoincidence), or it
+// resumes from the key. A next page that begins at or before the key is
+// refused on every path: the range engine's order check, the folder
+// walk's entry listed twice, the live page's order check. A store that
+// resumed past keys from the key itself could not be seen on the folder
+// and live paths; none measured does.
 func textToken(out *client.Page) bool {
 	if !out.IsTruncated || out.NextContinuationToken == "" {
 		return false

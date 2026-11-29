@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -355,4 +356,80 @@ func TestLiveTextTokenRepaired(t *testing.T) {
 			t.Errorf("token %q: next %q, want %q", token, lvl.Next, want)
 		}
 	}
+}
+
+// cursorTokens is a store whose tokens are cursors of its own: it keeps
+// each token it issued and refuses any other, 400 InvalidArgument, as AWS
+// refuses a token it did not issue. Its token for a page that ends on a key
+// XML cannot carry is, by chance, that key's XML text form; any other is
+// "c" and a number. It lists as textTokens with exact tokens.
+type cursorTokens struct {
+	keys   textTokens
+	mu     sync.Mutex
+	issued map[string]string // token: the hex token of textTokens it stands for
+	sent   []string          // tokens sent that it did not issue
+}
+
+func (f *cursorTokens) ListObjectsV2(ctx context.Context, in *client.ListInput) (*client.Page, error) {
+	q := *in
+	f.mu.Lock()
+	if in.ContinuationToken != "" {
+		tok, ok := f.issued[in.ContinuationToken]
+		if !ok {
+			f.sent = append(f.sent, in.ContinuationToken)
+			f.mu.Unlock()
+			return nil, &client.Error{Status: 400, Code: "InvalidArgument", Message: "The continuation token provided is incorrect"}
+		}
+		q.ContinuationToken = tok
+	}
+	f.mu.Unlock()
+	out, err := f.keys.ListObjectsV2(ctx, &q)
+	if err != nil || !out.IsTruncated {
+		return out, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.issued == nil {
+		f.issued = map[string]string{}
+	}
+	tok := fmt.Sprintf("c%d", len(f.issued))
+	if last := lastEntry(out); tokenRisk(last) {
+		tok = xmlText(last)
+	}
+	f.issued[tok] = out.NextContinuationToken
+	out.NextContinuationToken = tok
+	return out, nil
+}
+
+// TestTextTokenOpaqueCoincidence: a store whose own token happens to be the
+// page's last key as XML text, and that needs it back unchanged, is
+// misread: Swath sends the key, which such a store does not know. It
+// refuses it, and the run stops with that refusal, by key ranges and
+// folder by folder; no key is left out without a sign. A store that took
+// the key as where to resume would list exactly (TestTextTokenRepaired).
+// AWS's tokens cannot be misread so: the text form differs from the key,
+// so it holds U+FFFD, and AWS's tokens are ASCII.
+func TestTextTokenOpaqueCoincidence(t *testing.T) {
+	keys := tokenSiblings()
+	check := func(t *testing.T, f *cursorTokens, err error) {
+		t.Helper()
+		var e *client.Error
+		if !errors.As(err, &e) || e.Code != "InvalidArgument" || !slices.Equal(f.sent, []string{"p/file\x1b[0m"}) {
+			t.Fatalf("%v; tokens refused %q", err, f.sent)
+		}
+	}
+	t.Run("ranges", func(t *testing.T) {
+		f := &cursorTokens{keys: textTokens{keys: keys, opaque: true}}
+		p, err := New(context.Background(), Options{Bucket: "b", Client: f, Workers: 1, Policy: keyrange.Policy{Sequential: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = order.Run[Range, Object](context.Background(), p, &collect{}, &Schema, order.Options{Workers: 1, Budget: 100 * 256})
+		check(t, f, err)
+	})
+	t.Run("tree", func(t *testing.T) {
+		f := &cursorTokens{keys: textTokens{keys: keys, opaque: true}}
+		_, _, err := treeList(t, "s3://b", Options{Bucket: "b", Client: f, Listing: ListingTree}, 1)
+		check(t, f, err)
+	})
 }
