@@ -312,7 +312,7 @@ On one tester's machine that build took under 4 minutes and the cache grew to ab
 ## Platforms
 
 Release binaries run on Linux (x86-64 and ARM64), macOS (Intel and Apple silicon) and Windows (x86-64),
-with the same commands everywhere: dataset runs of S3, GCS and Azure Blob sources listed by key ranges keep their journal and
+with the same commands everywhere: dataset runs of S3, GCS and flat-namespace Azure Blob sources keep their journal and
 `swath resume` continues them on all three. A journaled run needs an output on a filesystem that syncs
 directories; on Windows Swath checks this when the run starts and refuses one that cannot
 ([known limits](troubleshooting.md#known-limits)).
