@@ -51,7 +51,7 @@ local directory left out), `lock_unenforced`, `durable_spill_off`, `unresumable_
 `replaced_not_removed` (`--overwrite`: the replaced dataset's files were not removed after the new one was
 installed); `tree_listing` (the folder walk chosen on Cloudflare R2, by its endpoint or `--s3-compat r2`, or a Vercel Blob
 dataset run, which cannot be resumed) and
-`range_listing_unordered` (`--s3-listing range` on Cloudflare R2:
+`range_listing_unordered` (`swath diag list --s3-listing range` on Cloudflare R2, or a resume of a run listed so:
 [S3](../sources/s3.md#cloudflare-r2)).
 
 The verbosity options gate the events as they gate the text lines: `start` needs `-v`, `request` events `-vv`

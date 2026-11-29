@@ -143,7 +143,7 @@ type ListOptions struct {
 	S3Compat string `flag:"s3-compat"`
 	// S3Listing is auto, range or tree ("" for auto): tree lists a
 	// bucket folder by folder, which auto does on Cloudflare R2
-	// (S3Compat).
+	// (S3Compat), where range is refused.
 	S3Listing string `flag:"s3-listing"`
 }
 

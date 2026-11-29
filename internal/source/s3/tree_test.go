@@ -567,29 +567,38 @@ func TestTreeRefusals(t *testing.T) {
 }
 
 // TestListingSelection: which listing each choice opens, why, and what it
-// tells the user; R2 is recognised by its parsed host name alone.
+// tells the user; R2 is recognised by its parsed host name alone. R2 by
+// key ranges is refused unless RangeOnR2 asks for it (swath diag).
 func TestListingSelection(t *testing.T) {
 	s3test.NoCredentials(t)
 	const r2 = "https://0123abcd.r2.cloudflarestorage.com"
 	for _, tc := range []struct {
-		endpoint string
-		listing  Listing
-		tree     bool
-		reason   string
-		warn     string
+		endpoint  string
+		listing   Listing
+		rangeOnR2 bool
+		tree      bool
+		reason    string
+		warn      string
 	}{
-		{"", "", false, reasonDefault, ""},
-		{"http://127.0.0.1:1", ListingAuto, false, reasonDefault, ""},
-		{r2, "", true, reasonR2Endpoint, source.WarnTreeListing},
-		{r2, ListingRange, false, reasonExplicitRange, source.WarnUnorderedRange},
-		{"http://127.0.0.1:1", ListingRange, false, reasonExplicitRange, ""},
-		{"http://127.0.0.1:1", ListingTree, true, reasonExplicitTree, ""},
-		{r2, ListingTree, true, reasonExplicitTree, ""},
+		{"", "", false, false, reasonDefault, ""},
+		{"http://127.0.0.1:1", ListingAuto, false, false, reasonDefault, ""},
+		{r2, "", false, true, reasonR2Endpoint, source.WarnTreeListing},
+		{r2, ListingRange, false, false, "", ""},
+		{r2, ListingRange, true, false, reasonExplicitRange, source.WarnUnorderedRange},
+		{"http://127.0.0.1:1", ListingRange, false, false, reasonExplicitRange, ""},
+		{"http://127.0.0.1:1", ListingTree, false, true, reasonExplicitTree, ""},
+		{r2, ListingTree, false, true, reasonExplicitTree, ""},
 	} {
 		var warned []string
-		opt := Options{Endpoint: tc.endpoint, Listing: tc.listing, Anonymous: true, Region: "us-east-1", PathStyle: true,
+		opt := Options{Endpoint: tc.endpoint, Listing: tc.listing, RangeOnR2: tc.rangeOnR2, Anonymous: true, Region: "us-east-1", PathStyle: true,
 			Warn: func(code, _ string) { warned = append(warned, code) }}
 		inv, err := Open(context.Background(), "s3://bkt", opt)
+		if tc.reason == "" {
+			if !errors.Is(err, source.ErrUnsupported) || err.Error() != r2RangeRefusal || len(warned) != 0 {
+				t.Fatalf("%+v: opened %T, err %v, warned %q: want the refusal", tc, inv, err, warned)
+			}
+			continue
+		}
 		if err != nil {
 			t.Fatalf("%+v: %v", tc, err)
 		}

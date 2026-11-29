@@ -80,6 +80,11 @@ type Options struct {
 	// or a folder walk (Tree), which the default chooses for a
 	// Cloudflare R2 endpoint (r2Endpoint).
 	Listing Listing // "" is ListingAuto
+	// RangeOnR2 lists a Cloudflare R2 bucket by key ranges when Listing
+	// asks for ListingRange, with a warning, for an experiment (swath
+	// diag); otherwise that is refused, since it can miss keys there
+	// without an error.
+	RangeOnR2 bool
 	// TreeFolderBytes and TreeStagingBytes bound what the folder walk
 	// holds while it reads folders whole: one folder, and every folder
 	// being read at once (0: tree.DefaultFolderBytes,

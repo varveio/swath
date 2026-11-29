@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/varveio/swath/internal/order"
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/keyrange/keyrangetest"
 	"github.com/varveio/swath/internal/source/objhttp"
@@ -323,7 +324,7 @@ func TestStore(t *testing.T) {
 		{"b2 by name", Options{Endpoint: other, Compat: CompatB2}, CompatB2, false, reasonDefault},
 		{"s3 on an r2 host", Options{Endpoint: r2, Compat: CompatS3}, CompatS3, false, reasonDefault},
 		{"b2 on an r2 host", Options{Endpoint: r2, Compat: CompatB2}, CompatB2, false, reasonDefault},
-		{"r2, range asked", Options{Endpoint: r2, Listing: ListingRange}, CompatR2, false, reasonExplicitRange},
+		{"r2, range asked (swath diag)", Options{Endpoint: r2, Listing: ListingRange, RangeOnR2: true}, CompatR2, false, reasonExplicitRange},
 		{"b2, tree asked", Options{Endpoint: b2, Listing: ListingTree}, CompatB2, true, reasonExplicitTree},
 	} {
 		store, err := c.opt.store()
@@ -335,9 +336,13 @@ func TestStore(t *testing.T) {
 			t.Errorf("%s: listing tree %v, reason %q, %v, want %v, %q", c.name, tree, reason, err, c.tree, c.reason)
 		}
 	}
-	// An R2 host stays R2 for the range warning whatever Compat says.
+	// An R2 host stays R2 for the range warning and refusal whatever
+	// Compat says.
 	if o := (&Options{Endpoint: r2, Compat: CompatS3}); !o.r2() {
 		t.Error("an R2 host with --s3-compat s3 is not warned as R2")
+	}
+	if _, _, err := (&Options{Endpoint: r2, Listing: ListingRange}).listing(); !errors.Is(err, source.ErrUnsupported) {
+		t.Errorf("R2 by key ranges outside swath diag: %v", err)
 	}
 	if _, _, err := (&Options{Compat: "minio"}).listing(); err == nil {
 		t.Error("an unknown store listed")

@@ -105,6 +105,10 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Changed
 
+- `--s3-listing range` on Cloudflare R2 is refused (exit 2) by every command but `swath diag list` and `swath
+  diag count`, which list so with the warning `range_listing_unordered`. R2 does not list keys in byte order, and
+  by key ranges a model of a 40-folder bucket listed 1,200 of 1,240 keys and exited 0 at the default 64 workers,
+  as a live R2 listing did. `swath resume` still continues a run listed so. `s3.Options.RangeOnR2` asks for it.
 - On Windows a stat tier fills `allocated_bytes` (the space on disk) and `inode` (the file ID, where the filesystem
   has one) from the directory listing Swath already reads, with no call per file (a directory's own space on disk
   through a handle, one per directory, as the listing gives directories none), so `swath du` leads with the

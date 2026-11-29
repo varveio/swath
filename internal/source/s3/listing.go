@@ -63,8 +63,9 @@ const (
 
 // Notices of the listing's choice (Options.Warn).
 const (
-	r2Notice       = "Cloudflare R2 does not list keys in byte order: listing folder by folder (--s3-listing tree), each folder read whole and sorted; --s3-listing range lists by key ranges, which can miss keys there without an error"
+	r2Notice       = "Cloudflare R2 does not list keys in byte order: listing folder by folder (--s3-listing tree), each folder read whole and sorted"
 	r2RangeWarning = "--s3-listing range on Cloudflare R2, which does not list keys in byte order: listing by key ranges can miss keys there without an error (--s3-listing tree lists folder by folder)"
+	r2RangeRefusal = "--s3-listing range is refused on Cloudflare R2, which does not list keys in byte order: listing by key ranges can miss keys there without an error. --s3-listing tree, the default there, lists folder by folder; swath diag list --s3-listing range lists by key ranges, for an experiment"
 )
 
 // listing is how opt lists: the folder walk (tree) or the range engine,
@@ -87,6 +88,9 @@ func (o *Options) listing() (tree bool, reason string, err error) {
 		}
 		return false, reasonDefault, nil
 	case ListingRange:
+		if o.r2() && !o.RangeOnR2 {
+			return false, "", source.Unsupported(errors.New(r2RangeRefusal))
+		}
 		return false, reasonExplicitRange, nil
 	case ListingTree:
 		return true, reasonExplicitTree, nil
@@ -131,14 +135,15 @@ var errTreeOpen = errors.New("s3: this listing is a folder walk (Options.Listing
 // treeRefusal is why the folder walk cannot serve opt: a range-engine
 // control or a versions listing given with it, or nil.
 func treeRefusal(opt *Options, reason string) error {
-	why := "--s3-listing tree walks folders"
+	why, ranges := "--s3-listing tree walks folders", "--s3-listing range"
 	if r2Reason(reason) {
 		why = "on Cloudflare R2 the listing walks folders (--s3-listing tree), since R2 does not list keys in byte order"
+		ranges = "swath diag list --s3-listing range"
 	}
 	control := ""
 	switch p := opt.Policy; {
 	case opt.AllVersions:
-		return source.Unsupported(fmt.Errorf("--all-versions lists with ListObjectVersions, by key ranges, and %s, which lists current objects only (--s3-listing range lists versions, at the risk of missing keys where the store does not list in byte order)", why))
+		return source.Unsupported(fmt.Errorf("--all-versions lists with ListObjectVersions, by key ranges, and %s, which lists current objects only (%s lists versions, at the risk of missing keys where the store does not list in byte order)", why, ranges))
 	case p.Sequential:
 		control = "--sequential"
 	case p.MaxKeys != 0:

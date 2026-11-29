@@ -103,6 +103,7 @@ func s3Defaults() any { return &s3Flagged{} }
 // the returned value is filled when the flag set is parsed.
 func s3Flags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
 	o := &s3Flagged{store: registry.Shared[source.Store](shared, StoreGroup), common: registry.Shared[keyrange.Common](shared, EngineGroup)}
+	o.RangeOnR2 = diag // R2 by key ranges is an experiment
 	Define(f, Flag{Name: "s3-region", Familiar: []string{"region"}, Value: Text(&o.Region), Metavar: "NAME", Usage: "the bucket's region",
 		Long: "Default: AWS_REGION, AWS_DEFAULT_REGION, the profile's, else us-east-1."})
 	Define(f, Flag{Name: "s3-profile", Familiar: []string{"profile"}, Value: Text(&o.Profile), Metavar: "NAME", Usage: "the shared config profile to take credentials and region from",
@@ -139,7 +140,7 @@ func s3Flags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
 		})})
 	Define(f, Flag{Name: "s3-listing", Metavar: "auto|range|tree", Default: string(s3.ListingAuto),
 		Usage: "list by key ranges (range) or folder by folder (tree)",
-		Long:  "auto: key ranges, except on Cloudflare R2 (--s3-compat), which does not list keys in byte order: folder by folder there. tree lists each folder by continuation tokens, read whole and sorted in memory; no --all-versions. Part of the resume identity.",
+		Long:  "auto: key ranges, except on Cloudflare R2 (--s3-compat), which does not list keys in byte order: folder by folder there, and range only with swath diag. tree lists each folder by continuation tokens, read whole and sorted in memory; no --all-versions. Part of the resume identity.",
 		Value: Func(func(v string) error {
 			l, err := s3.ParseListing(v)
 			o.Listing = l
@@ -216,7 +217,7 @@ func (o *s3TreeSource) Run(ctx context.Context, env registry.Env) (order.Stats, 
 	}
 	st, enc, err := o.Bound.Run(ctx, env)
 	if le := (*tree.FolderLimitError)(nil); errors.As(err, &le) {
-		err = fmt.Errorf("%w; --s3-listing range lists by key ranges and holds no folder (on Cloudflare R2 it can miss keys without an error)", err)
+		err = fmt.Errorf("%w; --s3-listing range lists by key ranges and holds no folder (on Cloudflare R2 only swath diag list does, and it can miss keys there without an error)", err)
 	}
 	return st, enc, err
 }

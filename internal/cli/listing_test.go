@@ -26,26 +26,31 @@ import (
 
 // TestListingFlag: --s3-listing chooses S3's listing; the default on an R2
 // endpoint, given by flag or by AWS_ENDPOINT_URL or AWS_ENDPOINT_URL_S3,
-// is the folder walk, told once; --s3-listing range there warns; another
-// endpoint lists by key ranges unless asked.
+// is the folder walk, told once; --s3-listing range there is refused,
+// saying why, and swath diag lists so with a warning; another endpoint
+// lists by key ranges unless asked.
 func TestListingFlag(t *testing.T) {
 	s3test.NoCredentials(t)
 	const r2 = "https://0123abcd.r2.cloudflarestorage.com"
 	for _, tc := range []struct {
-		name string
-		env  map[string]string
-		args []string
-		tree bool
-		warn string
+		name    string
+		env     map[string]string
+		args    []string
+		diag    bool
+		tree    bool
+		warn    string
+		refused bool
 	}{
-		{"default", nil, []string{"--endpoint-url", "http://127.0.0.1:1"}, false, ""},
-		{"range", nil, []string{"--endpoint-url", "http://127.0.0.1:1", "--s3-listing", "range"}, false, ""},
-		{"tree", nil, []string{"--endpoint-url", "http://127.0.0.1:1", "--s3-listing=tree"}, true, ""},
-		{"r2 flag", nil, []string{"--endpoint-url", r2}, true, source.WarnTreeListing},
-		{"r2 env", map[string]string{"AWS_ENDPOINT_URL": r2}, nil, true, source.WarnTreeListing},
-		{"r2 env s3", map[string]string{"AWS_ENDPOINT_URL_S3": r2, "AWS_ENDPOINT_URL": "http://127.0.0.1:1"}, nil, true, source.WarnTreeListing},
-		{"r2 range", map[string]string{"AWS_ENDPOINT_URL": r2}, []string{"--s3-listing", "range"}, false, source.WarnUnorderedRange},
-		{"other env", map[string]string{"AWS_ENDPOINT_URL": "https://storage.example.com"}, nil, false, ""},
+		{"default", nil, []string{"--endpoint-url", "http://127.0.0.1:1"}, false, false, "", false},
+		{"range", nil, []string{"--endpoint-url", "http://127.0.0.1:1", "--s3-listing", "range"}, false, false, "", false},
+		{"tree", nil, []string{"--endpoint-url", "http://127.0.0.1:1", "--s3-listing=tree"}, false, true, "", false},
+		{"r2 flag", nil, []string{"--endpoint-url", r2}, false, true, source.WarnTreeListing, false},
+		{"r2 env", map[string]string{"AWS_ENDPOINT_URL": r2}, nil, false, true, source.WarnTreeListing, false},
+		{"r2 env s3", map[string]string{"AWS_ENDPOINT_URL_S3": r2, "AWS_ENDPOINT_URL": "http://127.0.0.1:1"}, nil, false, true, source.WarnTreeListing, false},
+		{"r2 range", map[string]string{"AWS_ENDPOINT_URL": r2}, []string{"--s3-listing", "range"}, false, false, "", true},
+		{"r2 range, compat s3", nil, []string{"--endpoint-url", r2, "--s3-compat", "s3", "--s3-listing", "range"}, false, false, "", true},
+		{"r2 range, diag", map[string]string{"AWS_ENDPOINT_URL": r2}, []string{"--s3-listing", "range"}, true, false, source.WarnUnorderedRange, false},
+		{"other env", map[string]string{"AWS_ENDPOINT_URL": "https://storage.example.com"}, nil, false, false, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AWS_ENDPOINT_URL", "")
@@ -54,8 +59,14 @@ func TestListingFlag(t *testing.T) {
 				t.Setenv(k, v)
 			}
 			var warned []string
-			src, err := openArgs(t, "s3://bkt", false, func(code, _ string) { warned = append(warned, code) },
+			src, err := openArgs(t, "s3://bkt", tc.diag, func(code, _ string) { warned = append(warned, code) },
 				append([]string{"--anonymous", "--s3-region", "auto"}, tc.args...)...)
+			if tc.refused {
+				if !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), "swath diag list --s3-listing range") {
+					t.Fatalf("opened %T, err %v: want the refusal pointing to swath diag", src, err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -99,7 +110,7 @@ func TestResumeListsByRanges(t *testing.T) {
 		warn     string
 	}{
 		{"new run", false, nil, nil, true, source.WarnTreeListing},
-		{"new run ignores a record", false, []string{"--s3-listing", "range"}, walked, false, source.WarnUnorderedRange},
+		{"new run ignores a record", false, []string{"--s3-listing", "tree"}, ranged, true, ""},
 		{"resume, journal unread", true, nil, nil, true, source.WarnTreeListing},
 		{"resume, a range journal", true, nil, ranged, false, source.WarnUnorderedRange},
 		{"resume, a tree journal", true, nil, walked, true, ""},
@@ -109,7 +120,7 @@ func TestResumeListsByRanges(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := factory(t, "s3://bkt")
 			fs := pflag.NewFlagSet("t", pflag.ContinueOnError)
-			o := f.RegisterFlags(fs, false)
+			o := f.RegisterFlags(fs, tc.resume) // swath resume takes the diagnostic flags a run recorded
 			if err := fs.Parse(append([]string{"--anonymous", "--s3-region", "auto", "--endpoint-url", r2}, tc.args...)); err != nil {
 				t.Fatal(err)
 			}
