@@ -219,6 +219,9 @@ Notable changes per release. The human summary of the current release is in the
   `encoding-type=url`, as sent (`versions.markers_as_sent`): decoded, `p/a+b` became `p/a b` and listed one key
   of three, exit 0, and `p/100%` stalled. A marker that neither decodes nor names the page's last entry now stops
   the run with exit 1, cause `protocol`.
+- Resuming a run on Tigris or versitygw, or an `--all-versions` run on Ceph RGW or LocalStack, that an earlier
+  build started keeps what that build saved, incomplete ranges included, since a resume checks the run's
+  settings and not the build: list such a run afresh with `swath list --overwrite` instead.
 - An S3-compatible store that ends a listing early is caught within the bounds below, where it yielded a
   complete-looking dataset with keys missing. MinIO answers a start key inside a folder with an empty or short
   final page while keys follow (when more than about `max-keys` keys start with the folder's name followed by a
