@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 
 	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/counters"
@@ -115,6 +116,7 @@ type OpenedTree struct {
 	bound bind.Bound[Object]
 	t     *Tree
 	root  string
+	ended atomic.Bool // Ended: the walk reached its end in an earlier attempt
 }
 
 var (
@@ -188,16 +190,22 @@ func (o *OpenedTree) Capabilities() source.Capabilities {
 // sent: the store's order is relied on no more than on a first run.
 func (o *OpenedTree) Restart(after string) error { return o.t.d.Restart(after) }
 
+// Ended tells the walk that an earlier attempt of the run reached the end
+// of the scope and saved its last part (registry.Env.Empty): this attempt
+// lists nothing, and its coverage is that attempt's, complete.
+func (o *OpenedTree) Ended() { o.ended.Store(true) }
+
 // Report is the walk's statistics: its objects, bytes, folders and
 // pages, the client's requests and retries. Its coverage is complete only
 // when every folder the walk handed out was read whole: the start folder
 // and each child spliced in (tree.Stats.Folders). A run that stopped
-// (an error, a cancellation) leaves some unread, and says so.
+// (an error, a cancellation) leaves some unread, and says so. A resume
+// with nothing left to list (Ended) reads no folder and is complete.
 func (o *OpenedTree) Report() source.Report {
 	st := o.t.Stats()
 	w := o.t.Walker.Stats()
 	v := st.Counters.Value
-	complete := v("tree.folders_completed") == 1+w.Folders
+	complete := o.ended.Load() || v("tree.folders_completed") == 1+w.Folders
 	stop := source.StopEndOfScope
 	if !complete {
 		stop = ""

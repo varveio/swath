@@ -115,6 +115,7 @@ var DelimitedCounters = []counters.Def{
 	{Key: "tree.scope_exact_aliases", Kind: counters.Count, Unit: "folders", Help: "out-of-scope folders skipped on a byte-exact service whose normalized names could overlap the partial prefix"},
 	{Key: "tree.resume_folders_reread", Kind: counters.Count, Unit: "folders", Help: "folders on the path to a resumed run's last published key, read whole again to drop what sorts at or before it"},
 	{Key: "tree.resume_skipped_folders", Kind: counters.Count, Unit: "folders", Help: "child folders wholly before a resumed run's last published key: left out without a request"},
+	{Key: "tree.resume_checked_folders", Kind: counters.Count, Unit: "folders", Help: "child folders wholly before a resumed run's last published key whose name has another Unicode spelling: read again for the checks alone, nothing of them emitted"},
 	{Key: "tree.resume_skipped_objects", Kind: counters.Count, Unit: "objects", Help: "objects listed again by a resumed run at or before its last published key: left out"},
 }
 
@@ -148,6 +149,7 @@ const (
 	cScopeExactAliases
 	cResumeReread
 	cResumeSkippedFolders
+	cResumeCheckedFolders
 	cResumeSkippedObjects
 	numDelimitedCounters
 )
@@ -512,7 +514,13 @@ func (d *Delimited[P]) scope(prefix string, entries []entry[P]) ([]entry[P], err
 //   - any other child folder F at or before K is wholly before K: F is not
 //     a prefix of K, so F and K differ at a byte within F, where F's is the
 //     smaller, and every key below F shares that byte. It is dropped
-//     without a request;
+//     without a request, unless its name has another Unicode spelling
+//     (respellable) on a store that may merge spellings (not
+//     ExactPrefixes): there the store can answer for a folder of another
+//     spelling, after K, under F's name, once a key of F's spelling is
+//     added before the resume. Such a folder is kept, to be read: list
+//     then stops on a key that does not start with F, as a first walk
+//     does, and of a folder that passes nothing is emitted (below);
 //   - a child folder after K is wholly after it, by the same argument, and
 //     is kept.
 //
@@ -528,7 +536,12 @@ func (d *Delimited[P]) scope(prefix string, entries []entry[P]) ([]entry[P], err
 func (d *Delimited[P]) resume(prefix string, entries []entry[P]) []entry[P] {
 	k := d.after
 	if !strings.HasPrefix(k, prefix) {
-		return entries
+		if prefix > k {
+			return entries
+		}
+		// A folder wholly before K, read for its checks alone.
+		clear(entries)
+		return entries[:0]
 	}
 	d.inc(cResumeReread)
 	kept := entries[:0]
@@ -538,6 +551,9 @@ func (d *Delimited[P]) resume(prefix string, entries []entry[P]) []entry[P] {
 			kept = append(kept, e)
 		case e.row.Key > k:
 			kept = append(kept, e)
+		case e.folder && !d.opt.ExactPrefixes && respellable(e.row.Key[len(prefix):]):
+			d.inc(cResumeCheckedFolders)
+			kept = append(kept, e)
 		case e.folder:
 			d.inc(cResumeSkippedFolders)
 		default:
@@ -546,6 +562,12 @@ func (d *Delimited[P]) resume(prefix string, entries []entry[P]) []entry[P] {
 	}
 	clear(entries[len(kept):]) // dropped rows release their strings
 	return kept
+}
+
+// respellable reports that name has a canonically equivalent spelling of
+// other bytes: it is not both NFC and NFD (pure ASCII is both).
+func respellable(name string) bool {
+	return !norm.NFC.IsNormalString(name) || !norm.NFD.IsNormalString(name)
 }
 
 // stem is NFD(r) up to and including its last starter (canonical

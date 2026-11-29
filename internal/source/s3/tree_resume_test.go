@@ -5,15 +5,19 @@ package s3_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/shapes"
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/s3"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 )
@@ -114,8 +118,12 @@ func TestTreeRestartOnR2(t *testing.T) {
 				}
 				for _, q := range f.Log()[before:] {
 					p := q.Get("prefix")
-					if q.Has("start-after") || q.Get("delimiter") != "/" || !strings.HasPrefix(k, p) && p < k {
-						t.Fatalf("%s: request %v: a restarted walk sends no start-after, always the delimiter, and lists no folder wholly before the key", what, q)
+					// A folder before the key is read only when its name has
+					// another Unicode spelling, for the checks alone.
+					name := p[strings.LastIndexByte(strings.TrimSuffix(p, "/"), '/')+1:]
+					respelled := !norm.NFC.IsNormalString(name) || !norm.NFD.IsNormalString(name)
+					if q.Has("start-after") || q.Get("delimiter") != "/" || !strings.HasPrefix(k, p) && p < k && !respelled {
+						t.Fatalf("%s: request %v: a restarted walk sends no start-after, always the delimiter, and lists no folder wholly before the key but one whose name has another spelling", what, q)
 					}
 				}
 				rep := o.Report()
@@ -134,4 +142,49 @@ func head(rs []schema.Row[s3.Object]) []string {
 		keys = append(keys, r.Key)
 	}
 	return keys
+}
+
+// TestTreeRestartRespelledFolder: on a store that merges the Unicode
+// spellings of a folder name (R2), a key added between a run and its
+// resume can make the store answer for a folder after the last published
+// key under a spelling that sorts before it. The restarted walk reads a
+// folder before the key whose name has another spelling, and stops on the
+// key that does not start with it (protocol), as a first walk does; it
+// dropped the folder unread, and the untouched key after K with it, and
+// the resume committed without that key.
+func TestTreeRestartRespelledFolder(t *testing.T) {
+	s3test.NoCredentials(t)
+	first := []string{"a/1", "f/1", "\u00e9/b"}
+	u := s3test.Serve(t, s3test.NewR2(first))
+	full, _ := walkR2(t, u, "s3://"+s3test.Name+"/", 1000, 2, false, "")
+	if len(full) != 3 || full[1].Key != "f/1" || full[2].Key != "\u00e9/b" {
+		t.Fatalf("the first walk lists %d rows", len(full))
+	}
+	// Unchanged, the bucket's resume after f/1 is the composed folder's key.
+	if got, _ := walkR2(t, u, "s3://"+s3test.Name+"/", 1000, 2, true, "f/1"); len(got) != 1 || got[0].Key != "\u00e9/b" {
+		t.Fatalf("the resume on the unchanged bucket lists %d rows", len(got))
+	}
+	// A decomposed spelling of the folder is added: R2 now names the merged
+	// folder by it, and its bytes sort before f/1.
+	u = s3test.Serve(t, s3test.NewR2(append(slices.Clone(first), "e\u0301/0")))
+	opt := s3.Options{Endpoint: u, PathStyle: true, Anonymous: true, Region: "us-east-1", Listing: s3.ListingTree, Workers: 2}
+	inv, err := s3.Open(context.Background(), "s3://"+s3test.Name+"/", opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := inv.(*s3.OpenedTree)
+	if err := o.Restart("f/1"); err != nil {
+		t.Fatal(err)
+	}
+	l, err := inv.Bound().Prepare(bind.Env{Order: order.Options{Workers: 2, Budget: 64 << 20}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &rows{}
+	if _, err := l.Run(context.Background(), c); !errors.Is(err, source.ErrProtocol) {
+		t.Fatalf("the resume listed %d rows and ended %v: want a protocol stop, not a listing without the key after f/1", len(c.rows), err)
+	}
+	if v := o.Report().Stats.(*s3.Stats).Counters.Value("tree.resume_checked_folders"); v != 1 {
+		t.Fatalf("%d folders read for their checks, want 1", v)
+	}
 }

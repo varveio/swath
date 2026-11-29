@@ -6,7 +6,7 @@ working command, authentication and permissions, its own options, writing a data
 | Source | URL | Lists | Every version (`--all-versions`) | Resume of a dataset run | A dataset written to it (`-o`) |
 |---|---|---|---|---|---|
 | [Local and mounted filesystems](local.md) | a path | files and directories | – | no: an interrupted run is run again | a local directory |
-| [Amazon S3 and S3-compatible stores](s3.md) | `s3://BUCKET[/PREFIX]` | current objects of a general-purpose bucket | versions and delete markers (not on Cloudflare R2 or in a folder walk) | yes, except a folder walk (`--s3-listing tree`, the default on Cloudflare R2) | `-o s3://BUCKET/PREFIX` (not to Backblaze B2, which has no conditional writes) |
+| [Amazon S3 and S3-compatible stores](s3.md) | `s3://BUCKET[/PREFIX]` | current objects of a general-purpose bucket | versions and delete markers (not on Cloudflare R2 or in a folder walk) | yes | `-o s3://BUCKET/PREFIX` (not to Backblaze B2, which has no conditional writes) |
 | [Google Cloud Storage](gcs.md) | `gs://BUCKET[/PREFIX]` | current objects | live and noncurrent generations | yes | `-o gs://BUCKET/PREFIX` |
 | [Azure Blob Storage](azure.md) | `az://ACCOUNT/CONTAINER[/PREFIX]` | current blobs; directories on hierarchical namespaces | versions, snapshots and soft-deleted blobs on flat namespaces | flat namespaces | `-o az://ACCOUNT/CONTAINER/PREFIX` |
 | [Vercel Blob](vercel.md) | `vercel://store_ID[/prefix]` | current blobs | no | no | not supported |

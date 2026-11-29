@@ -211,6 +211,9 @@ type s3TreeSource struct {
 }
 
 func (o *s3TreeSource) Run(ctx context.Context, env registry.Env) (order.Stats, parquetout.Encoder, error) {
+	if env.Empty {
+		o.Ended()
+	}
 	st, enc, err := o.Bound.Run(ctx, env)
 	if le := (*tree.FolderLimitError)(nil); errors.As(err, &le) {
 		err = fmt.Errorf("%w; --s3-listing range lists by key ranges and holds no folder (on Cloudflare R2 it can miss keys without an error)", err)

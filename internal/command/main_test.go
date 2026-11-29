@@ -554,8 +554,8 @@ func TestFatalResumableAsTheJournalSays(t *testing.T) {
 	}
 }
 
-// TestTerminalCausesOutrankStops: an unsafe output layout and the part
-// limit classify fatal, exit 1, not resumable, whatever stop cause was
+// TestTerminalCausesOutrankStops: an unsafe output layout, the part limit
+// and a folder past a folder walk's limit classify fatal, exit 1, not resumable, whatever stop cause was
 // selected meanwhile (tenth durability review: a stall, the deadline or a
 // signal made an unsafe-layout failure resumable).
 func TestTerminalCausesOutrankStops(t *testing.T) {
@@ -571,6 +571,7 @@ func TestTerminalCausesOutrankStops(t *testing.T) {
 	}{
 		{fmt.Errorf("resume: %w", &dataset.LayoutError{Path: "data", Want: "a directory", Got: "a symbolic link"}), "unsafe_layout"},
 		{fmt.Errorf("router: %w", dataset.ErrPartLimit), "part_limit"},
+		{fmt.Errorf("list: %w", &tree.FolderLimitError{Folder: "big/", Limit: 64 << 20}), "folder_limit"},
 	} {
 		for _, stop := range []error{nil, &stuckError{stuckNoRows}, errDeadline, &signalError{syscall.SIGTERM}, &signalError{os.Interrupt}} {
 			o := classify(c.err, stop, dir)

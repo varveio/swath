@@ -176,7 +176,12 @@ read whole, checked, scoped and sorted:
   drops its entries up to `K`;
 - any other child folder `F` at or before `K` is wholly before `K`, and is dropped without a request: `F` is
   not a prefix of `K`, so the two differ at a byte within `F` where `F`'s is the smaller, and every key below
-  `F` shares that byte (list checks at every level that a folder's keys start with its raw bytes);
+  `F` shares that byte (list checks at every level that a folder's keys start with its raw bytes). The
+  exception is a folder whose name has another Unicode spelling (it is not both NFC and NFD) on a store that
+  may merge spellings: a key added under such a spelling between the run and its resume can make the store name
+  a folder after `K` by a spelling before it. That folder is read, for the checks alone
+  (`tree.resume_checked_folders`): a key that does not start with its bytes stops the run (`protocol`) as on a
+  first walk, and nothing of a folder that passes is emitted;
 - a child folder after `K` is wholly after it by the same argument, and is walked as on a first run.
 
 Only a folder whose prefix `K` starts with can hold an entry at or before `K`, so the folders read again are

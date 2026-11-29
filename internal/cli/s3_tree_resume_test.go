@@ -181,6 +181,9 @@ func TestTreeDatasetResumes(t *testing.T) {
 					t.Fatalf("%d keys after the resume, want %d:\n got %q\nwant %q", len(got), len(keys), got, keys)
 				}
 				sameParts(t, ref, out)
+				if err == nil && !sum.Outcome.Complete {
+					t.Fatalf("the resumed run's coverage is not complete: %+v", sum.Outcome)
+				}
 				if kept := sum.Output.RowsRetained; kept > 0 {
 					resumed++
 					if sum.Output.RowsFetched != int64(len(keys))-kept {
@@ -192,6 +195,50 @@ func TestTreeDatasetResumes(t *testing.T) {
 	}
 	if resumed < 8 {
 		t.Fatalf("%d resumes kept published parts: the matrix no longer stops runs after a part is published", resumed)
+	}
+
+	// A run stopped once its last part is recorded, before its manifest: the
+	// resume lists nothing again, and commits the dataset complete, as the
+	// walk that reached the end of the scope left it.
+	for _, point := range []string{"recorded", "published"} {
+		t.Run("last "+point, func(t *testing.T) {
+			var total atomic.Int64
+			restore := faults.Set(func(p string) error {
+				if p == point {
+					total.Add(1)
+				}
+				return nil
+			})
+			_, err := inventory.Run(context.Background(), treeResumeConfig(u, filepath.Join(t.TempDir(), "count"), false))
+			restore()
+			if err != nil || total.Load() == 0 {
+				t.Fatalf("%d %s in an uninterrupted run: %v", total.Load(), point, err)
+			}
+			out := filepath.Join(t.TempDir(), "ds")
+			var seen atomic.Int64
+			restore = faults.Set(func(p string) error {
+				if p == point && seen.Add(1) == total.Load() {
+					return faults.ErrCrash
+				}
+				return nil
+			})
+			_, err = inventory.Run(context.Background(), treeResumeConfig(u, out, false))
+			restore()
+			if !errors.Is(err, faults.ErrCrash) {
+				t.Fatalf("crash not injected: %v", err)
+			}
+			sum, err := inventory.Run(context.Background(), treeResumeConfig(u, out, true))
+			if err != nil {
+				t.Fatalf("resume: %v", err)
+			}
+			if !sum.Outcome.Complete || sum.Output.RowsFetched != 0 {
+				t.Fatalf("the resume after the last part: complete %v, %d rows fetched, want complete and none", sum.Outcome.Complete, sum.Output.RowsFetched)
+			}
+			if got := datasetKeys(t, out); !slices.Equal(got, keys) {
+				t.Fatalf("%d keys after the resume, want %d", len(got), len(keys))
+			}
+			sameParts(t, ref, out)
+		})
 	}
 
 	t.Run("cancelled", func(t *testing.T) {

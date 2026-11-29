@@ -66,7 +66,7 @@ func TestDelimitedRestart(t *testing.T) {
 						if i == 0 || asked[i-1] != p {
 							reread++
 						}
-					case p < k:
+					case p < k && !respelled(p):
 						t.Fatalf("%s: listed folder %+q, wholly before the key (requests %q)", what, p, asked)
 					}
 				}
@@ -144,4 +144,11 @@ func TestDelimitedRestartValidates(t *testing.T) {
 	if err == nil || len(items) != 0 || !strings.Contains(err.Error(), "listed twice") || d.opt.Counters.Snapshot().Value("tree.violations.duplicate") != 1 {
 		t.Fatalf("walk: %v", err)
 	}
+}
+
+// respelled reports that the name of folder p has another Unicode
+// spelling: a restarted walk reads such a folder before its key for the
+// checks alone (Delimited.resume).
+func respelled(p string) bool {
+	return respellable(p[strings.LastIndexByte(strings.TrimSuffix(p, "/"), '/')+1:])
 }
