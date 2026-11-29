@@ -12,14 +12,13 @@
 # (the store's log). The container is removed on exit, and its data with it; KEEP=1 leaves it
 # running.
 #
-# Exit status: 0 no check deviates, 1 a check deviates, as swath-s3check's; 2 a check could not
-# be judged, the cleanup did not show everything deleted, or the run was interrupted; 3 the store
-# could not be set up. A store's known gaps are listed below: the checks swath-s3check cannot
-# finish there (`unjudged`), which make it exit 2 and the script 1 or 0 by the other verdicts, and
-# those it skips (`skip`; SKIP overrides the list, and SKIP= runs every check).
+# Exit status: swath-s3check's (0 no check deviates, 1 a check deviates; 2 a check could not be
+# judged, the cleanup did not show everything deleted, or the run was interrupted); 3 the store
+# could not be set up.
 #
 # Environment: PORT (default the store's own port), CONTAINER (default swath-s3check-STORE),
-# SWATH_S3CHECK (a built swath-s3check to run instead of building one), SKIP, KEEP.
+# SWATH_S3CHECK (a built swath-s3check to run instead of building one), SKIP (checks to skip,
+# comma-separated; none by default), KEEP.
 set -Eeuo pipefail
 
 usage() {
@@ -36,24 +35,22 @@ REGION=us-east-1 BUCKET=scratch VBUCKET=scratch-versioned
 case $store in
   minio)
     image=cgr.dev/chainguard/minio@sha256:869ca3178831d9f521ea02258a0f0d4fbc1e9f84302e707514e1f861b860865d
-    port=9000 unjudged='' skip='' ;;
+    port=9000 ;;
   # 4.55 (a98c9e271), the default filer store. A 1,024-byte key answers 503 however long the
-  # checker backs off (key-charset, long-key-bounds), an invalid-UTF-8 prefix 500
-  # (prefix-invalid-utf8). order-random is skipped: its keys ending in // fold into a folder
-  # that, emptied, still answers HEAD with 200, so the cleanup cannot show them deleted
-  # (key-charset's d//x shows the folding).
+  # checker backs off (refused: long-key-bounds is skipped; key-charset names it not judged), and
+  # an invalid-UTF-8 prefix 500 (prefix-invalid-utf8 skipped, not judged).
   seaweedfs)
     image=chrislusf/seaweedfs@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
-    port=8333 unjudged=key-charset,prefix-invalid-utf8,long-key-bounds skip=order-random ;;
-  # 1.11.0 (e42ae7ab), the POSIX backend. A key holding NUL (key-charset) and planting a
-  # 1,024-byte key (long-key-bounds) answer 500.
+    port=8333 ;;
+  # 1.11.0 (e42ae7ab), the POSIX backend. A 1,024-byte key answers 400 KeyTooLongError (refused:
+  # long-key-bounds is skipped), and a key holding NUL 500 (key-charset names it not judged).
   versitygw)
     image=versity/versitygw@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
-    port=7070 unjudged=key-charset,long-key-bounds skip='' ;;
+    port=7070 ;;
   *) usage ;;
 esac
 PORT=${PORT:-$port}
-SKIP=${SKIP-$skip}
+SKIP=${SKIP:-}
 CONTAINER=${CONTAINER:-swath-s3check-$store}
 endpoint=http://127.0.0.1:$PORT
 
@@ -127,8 +124,9 @@ rm -f -- "$out/$store".{json,out,journal} "$out/$store-server.log"
 trap - ERR
 
 # Only the throwaway keys: no session token, profile or endpoint of the caller's reaches the checker.
-status=0 interrupted=
-trap 'interrupted=1' INT TERM
+# Ctrl-C reaches the checker, which cleans up; the script goes on to keep the store's log.
+status=0
+trap ':' INT TERM
 env -u AWS_SESSION_TOKEN -u AWS_PROFILE -u AWS_ENDPOINT_URL -u AWS_ENDPOINT_URL_S3 \
   AWS_ACCESS_KEY_ID="$AK" AWS_SECRET_ACCESS_KEY="$SK" \
   AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null \
@@ -137,29 +135,4 @@ env -u AWS_SESSION_TOKEN -u AWS_PROFILE -u AWS_ENDPOINT_URL -u AWS_ENDPOINT_URL_
   tee "$out/$store.out" || status=$?
 docker logs "$CONTAINER" > "$out/$store-server.log" 2>&1 || true
 echo "s3check-local: $store: swath-s3check exited $status"
-
-# An exit 2 that the receipt puts down to the store's known unjudged checks alone, with every
-# object deleted, is the store's known result: 1 or 0 by the other verdicts.
-if [[ $status == 2 && -z $interrupted && -s $out/$store.json ]]; then
-  status=$(python3 -I - "$out/$store.json" "$unjudged" <<'EOF'
-import json
-import sys
-
-receipt = json.load(open(sys.argv[1]))
-known = set(filter(None, sys.argv[2].split(',')))
-unjudged = {r['id'] for r in receipt['results'] if r['verdict'] == 'error' or r.get('error')}
-for check in sorted(known & {r['id'] for r in receipt['results']} - unjudged):
-    print(f's3check-local: {check} is now judged: take it off the known list', file=sys.stderr)
-if receipt.get('leftovers') or unjudged - known:
-    if unjudged - known:
-        print('s3check-local: not known to err here: ' + ', '.join(sorted(unjudged - known)),
-              file=sys.stderr)
-    print(2)
-else:
-    print('s3check-local: only the known unjudged checks erred: ' + ', '.join(sorted(unjudged)),
-          file=sys.stderr)
-    print(1 if any(r['verdict'] == 'deviates' for r in receipt['results']) else 0)
-EOF
-  ) || status=2
-fi
 exit "$status"

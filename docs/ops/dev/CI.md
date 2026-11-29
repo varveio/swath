@@ -31,8 +31,8 @@ tag must not be published. `site.yml` keeps its checks and its deploy in one fil
 gate is the file itself, not a branch rule someone has to remember. `go-stress.yml` is a tool, not a
 gate: it exists so a suspected flake is measured by repetition instead of being retried until green.
 `s3check-local.yml` is a tool too: the stores it checks deviate, so a job passes when the checker
-reports deviations and fails when a check could not be judged or the cleanup did not finish,
-beyond each store's known gaps, which the script lists.
+reports deviations (exit 1) and fails when a check could not be judged or the cleanup did not
+finish (exit 2).
 
 `release.yml` ships the Go implementation. It does not trust the `ci.yml`
 run of the tagged commit to have produced the bytes it ships, but it does rely on that commit having

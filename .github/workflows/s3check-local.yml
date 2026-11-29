@@ -7,9 +7,9 @@ name: S3 checks on local stores
 # buckets, -costly and -versions-bucket.
 #
 # A tool, not a gate: dispatch only, and no other workflow waits for it. These stores deviate, so
-# a job passes on exit 1 (and 0) and fails on 2, a check that could not be judged or a cleanup
-# that did not finish, apart from the store's known gaps that the script lists; and on 3, a store
-# that could not be set up. Compare a run's receipts with the earlier ones to see what changed.
+# a job passes on exit 0 or 1 and fails on 2, a check that could not be judged or a cleanup that
+# did not finish, and on 3, a store that could not be set up. Compare a run's receipts with the
+# earlier ones to see what changed.
 #
 #   gh workflow run s3check-local.yml --ref <branch> [-f stores=seaweedfs]
 
