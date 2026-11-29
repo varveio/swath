@@ -121,9 +121,11 @@ func rollup(keys []string, prefix, delim, bound string) []string {
 	return out
 }
 
-// expectDelimited compares one delimited page with the entries S3 would
+// expectDelimited compares a delimited listing with the entries S3 would
 // send (rollup's): its keys in full, order included; its common prefixes
-// as a set, their order only a difference (S3 does not promise it).
+// as a set, then their order, which AWS documents as byte order ("Amazon S3
+// sorts object keys, including prefixes, lexicographically by their UTF-8
+// encoded byte values").
 func (t *T) expectDelimited(what, delim string, p *listPage, want []string) {
 	var keys, prefixes []string
 	for _, w := range want {
@@ -136,7 +138,7 @@ func (t *T) expectDelimited(what, delim string, p *listPage, want []string) {
 	t.expect(what+", keys", p.Keys, keys)
 	t.expect(what+", common prefixes", slices.Sorted(slices.Values(p.Prefixes)), prefixes)
 	if !slices.IsSorted(p.Prefixes) {
-		t.differ("%s: common prefixes in the order %s, not byte order of the decoded names (AWS sends byte order)", what, clip(t.rels(p.Prefixes)))
+		t.deviate(stop, "%s: common prefixes in the order %s, not byte order of the decoded names", what, clip(t.rels(p.Prefixes)))
 	}
 }
 

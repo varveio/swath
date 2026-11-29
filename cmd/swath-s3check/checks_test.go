@@ -178,7 +178,7 @@ func quirkCases() []quirkCase {
 		{"b2Control", quirks{b2Control: true}, map[string]string{"key-charset": "differs"}}, // token-resume: on the keys it stores, U+FFFF among them
 		{"b2MarkersFirst", quirks{b2MarkersFirst: true}, map[string]string{"versions-interleave": "differs"}},
 		{"b2LatestEachPage", quirks{b2LatestEachPage: true}, map[string]string{"versions-latest": "deviates silent"}},
-		{"b2EncodedCPOrder", quirks{b2EncodedCPOrder: true}, map[string]string{"delimiter-spellings": "differs", "prefixes-encoded-order": "differs"}},
+		{"b2EncodedCPOrder", quirks{b2EncodedCPOrder: true}, map[string]string{"delimiter-spellings": "deviates stop", "prefixes-encoded-order": "deviates stop"}},
 		{"b2NoConditional", quirks{b2NoConditional: true}, map[string]string{"conditional-put": "deviates stop"}},
 		{"completionOrder", quirks{completionOrder: true}, map[string]string{"overwrite-order": "differs"}},
 		{"tigrisTextTokens", quirks{tigrisTextTokens: true}, map[string]string{"token-resume": "deviates silent"}},

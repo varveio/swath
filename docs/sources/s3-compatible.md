@@ -36,8 +36,8 @@ runs were on 2026-11-29 from one 4-vCPU Linux host; the hosted services do not d
 | [Tigris](#tigris) | stores a 1,025-byte key (differs) | ✓ | text tokens skip keys (silent); `max-keys` above 1,000 honored (minor) | a folder marker ends a page as final (silent) | text markers skip entries (silent); versions before markers (differs) | ✓ |
 | [MinIO](#minio) | 2 random-corpus keys missing (silent); refuses `.`, `..` and 1,024-byte keys (differs) | inside a folder (silent); 1,024-byte bounds not checked (refused) | ✓ | a folder marker ends a page as final (silent) | ✓ | ✓ |
 | [Ceph RGW](#ceph-rgw), RADOS | an invalid-UTF-8 prefix echoed raw, not XML (stop), and matched as raw bytes (differs) | ✓ | tokens holding control characters, not XML (stop) | ✓ | markers unencoded, not XML (stop) | `If-Match` with the quoted ETag is 412 (stop) |
-| [LocalStack](#localstack) 4.14.0 | stores NUL; an invalid-UTF-8 prefix lists nothing (differs) | byte order (silent) | keys missing, then 500; 1,001 keys (minor) | prefix order (differs); the bound's folder returned (stop) | raw markers, not XML (stop) | ✓ |
-| [LocalStack](#localstack) 3.8 | stores NUL; an invalid-UTF-8 prefix lists nothing (differs) | byte order; `start-after` decoded twice (silent) | repeated tokens (silent); 1,001 keys (minor) | prefix order (differs); the bound's folder returned (stop) | raw markers, not XML (stop) | `If-Match` with a wrong ETag writes (silent) |
+| [LocalStack](#localstack) 4.14.0 | stores NUL; an invalid-UTF-8 prefix lists nothing (differs) | byte order (silent) | keys missing, then 500; 1,001 keys (minor) | common prefixes out of byte order; the bound's folder returned (stop) | raw markers, not XML (stop) | ✓ |
+| [LocalStack](#localstack) 3.8 | stores NUL; an invalid-UTF-8 prefix lists nothing (differs) | byte order; `start-after` decoded twice (silent) | repeated tokens (silent); 1,001 keys (minor) | common prefixes out of byte order; the bound's folder returned (stop) | raw markers, not XML (stop) | `If-Match` with a wrong ETag writes (silent) |
 | [SeaweedFS](#seaweedfs) 4.55 | `//` folded (silent); a 1,024-byte key answers 503, an invalid-UTF-8 prefix 500 (not judged) | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [versitygw](#versitygw) 1.11.0 | `//` folded (silent); NUL and 1,024-byte keys answer 500 (not judged); an invalid-UTF-8 prefix matched as raw bytes (differs) | ✓ | repeated tokens (silent) | ✓ | control characters renamed (silent) | ✓ |
 | [Garage](#garage) 2.1.0 | stores a 1,025-byte key (differs); an invalid-UTF-8 prefix refused 403 (not judged) | ✓ | ✓ | the bound's folder returned (stop) | no versioning | `If-None-Match: *` overwrites (silent); a plain PUT ends an open upload (differs) |
@@ -60,8 +60,9 @@ and `max-keys-cap`; **folders** is `delimiter-spellings`, `prefixes-encoded-orde
 `overwrite-order` and `metadata`. `swath-s3check -list` gives each check's rule.
 
 The runs used the checker at `fca0386f`. Since then it reports an entry at or before `start-after` as a stop,
-not silent, a 200 that is not XML as a stop, not an error, and the two limits AWS documents (1,000 keys a page;
-no common prefix at or before `start-after`) as deviations, not differences: the table uses those readings.
+not silent, a 200 that is not XML as a stop, not an error, and the three rules AWS documents (1,000 keys a page;
+no common prefix at or before `start-after`; common prefixes in byte order) as deviations, not differences: the
+table uses those readings.
 
 ## The stores
 
