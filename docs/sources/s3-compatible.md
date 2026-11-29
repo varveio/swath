@@ -29,43 +29,47 @@ that was skipped or not judged (a key the store refused, an answer it could not 
 cell names it rather than count it as a pass; `read-only` marks the groups a store that cannot be written
 does not run. A deviation is **silent** when a
 client that follows S3's rules gets wrong output and cannot tell, **stop** when it gets an answer it can see is
-wrong, and **minor** when a listing is not harmed. **Differs** is unlike AWS where AWS promises nothing. All
-runs were on 2026-11-29 from one 4-vCPU Linux host; the hosted services do not disclose their versions.
+wrong, and **minor** when a listing is not harmed. **Differs** is unlike AWS where AWS promises nothing. Every
+row but AWS S3's comes from a run of the checker at `b9219428` on 2026-11-29, 20:20 to 21:00 UTC, from one
+4-vCPU Linux host, with `-costly` and a versioned bucket where the store versions; the local stores ran the
+images pinned in `scripts/ci/s3check-local.sh` or listed under [The stores](#the-stores), and the hosted
+services do not disclose their versions.
 
 | Store | Keys and order | Start keys | Pages | Folders | Versions | Writes |
 |---|---|---|---|---|---|---|
 | [AWS S3](#aws-s3), `us-east-1` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [Cloudflare R2](#cloudflare-r2) | not byte order (stop); NFC look-alikes are one object (silent); refuses `.` and `..` segments (differs) | keys at or before the bound returned (stop) | ✓ | NFD and NFC folders merged (silent); a marker after its folder's keys (stop); one listing answers 500 | no versioning | `If-Match` on a missing key is 412 (stop) |
-| [Tigris](#tigris) | stores a 1,025-byte key (differs) | ✓ | text tokens skip keys (silent); `max-keys` above 1,000 honored (minor) | a folder marker ends a page as final (silent) | text markers skip entries (silent); versions before markers (differs) | ✓ |
-| [MinIO](#minio) | 2 random-corpus keys missing (silent); refuses `.`, `..` and 1,024-byte keys (differs) | inside a folder (silent); 1,024-byte bounds not checked (refused) | ✓ | a folder marker ends a page as final (silent) | ✓ | ✓ |
-| [Ceph RGW](#ceph-rgw), RADOS | an invalid-UTF-8 prefix echoed raw, not XML (stop), and matched as raw bytes (differs) | ✓ | tokens holding control characters, not XML (stop) | ✓ | markers unencoded, not XML (stop) | `If-Match` with the quoted ETag is 412 (stop) |
-| [LocalStack](#localstack) 4.14.0 | stores NUL; an invalid-UTF-8 prefix lists nothing (differs) | byte order (silent) | keys missing, then 500; 1,001 keys (minor) | common prefixes out of byte order; the bound's folder returned (stop) | raw markers, not XML (stop) | ✓ |
-| [LocalStack](#localstack) 3.8 | stores NUL; an invalid-UTF-8 prefix lists nothing (differs) | byte order; `start-after` decoded twice (silent) | repeated tokens (silent); 1,001 keys (minor) | common prefixes out of byte order; the bound's folder returned (stop) | raw markers, not XML (stop) | `If-Match` with a wrong ETag writes (silent) |
-| [SeaweedFS](#seaweedfs) 4.55 | `//` folded (silent); a 1,024-byte key answers 503, an invalid-UTF-8 prefix 500 (not judged) | ✓ | ✓ | ✓ | ✓ | ✓ |
-| [versitygw](#versitygw) 1.11.0 | `//` folded (silent); NUL and 1,024-byte keys answer 500 (not judged); an invalid-UTF-8 prefix matched as raw bytes (differs) | ✓ | repeated tokens (silent) | ✓ | control characters renamed (silent) | ✓ |
-| [Garage](#garage) 2.1.0 | stores a 1,025-byte key (differs) | ✓ | ✓ | the bound's folder returned (stop) | no versioning | `If-None-Match: *` overwrites (silent) |
+| [Tigris](#tigris) | stores a 1,025-byte key (differs) | ✓ | text tokens skip or repeat keys (silent); `max-keys` above 1,000 honored (minor) | a folder marker ends a page as final (silent) | text markers skip entries; versions and markers not one sequence (silent) | ✓ |
+| [MinIO](#minio) | 2 random-corpus keys missing (silent); refuses empty, `.` and `..` segments and 1,024-byte keys (differs) | inside a folder (silent); 1,024-byte bounds skipped (keys refused) | ✓ | a folder marker ends a page as final (silent) | ✓ | ✓ |
+| [Ceph RGW](#ceph-rgw), RADOS | an invalid-UTF-8 prefix echoed raw, not XML (stop) | ✓ | tokens holding control characters, not XML (stop) | ✓ | the echoed `KeyMarker` unencoded, not XML (stop) | `If-Match` with the quoted ETag, and on a missing key, is 412 (stop) |
+| [LocalStack](#localstack) 4.14.0 | stores NUL; an invalid-UTF-8 prefix lists nothing (differs) | byte order (silent) | keys missing (silent), then 500; 1,001 keys (minor) | common prefixes out of byte order; the bound's folder returned (stop) | raw markers, not XML (stop); delete markers before versions (differs) | ✓ |
+| [LocalStack](#localstack) 3.8 | stores NUL; an invalid-UTF-8 prefix lists nothing (differs) | byte order; `start-after` decoded twice (silent) | repeated tokens, keys missing, a key sent twice (silent); 1,001 keys (minor) | common prefixes out of byte order; the bound's folder returned (stop) | raw markers, not XML (stop); delete markers before versions (differs) | `If-Match` with a wrong ETag, or on a missing key, writes (silent) |
+| [SeaweedFS](#seaweedfs) 4.55 | `//` folded (silent); refuses `.` and `..` segments (differs); a 1,024-byte key answers 503, an invalid-UTF-8 prefix 500 (not judged) | 1,024-byte bounds skipped (keys answer 503) | ✓ | ✓ | ✓ | ✓ |
+| [versitygw](#versitygw) 1.11.0 | `//` folded (silent); refuses `.` and `..` segments and 1,024-byte keys (differs); NUL answers 500 (not judged); an invalid-UTF-8 prefix matched as raw bytes (differs) | 1,024-byte bounds skipped (keys refused) | repeated tokens (silent) | ✓ | control characters renamed (silent) | ✓ |
+| [Garage](#garage) 2.1.0 | stores NUL and 1,025-byte keys (differs) | ✓ | ✓ | the bound's folder returned (stop) | no versioning | `If-None-Match: *` overwrites; `If-Match` with a wrong ETag, or on a missing key, writes (silent) |
 | [moto](#moto) 5.2.6.dev0 | stores NUL and 1,025-byte keys; refuses a key ending in a newline; an invalid-UTF-8 prefix lists nothing (differs) | ✓ | 1,001 keys (minor) | ✓ | `encoding-type` ignored, not XML (stop) | ✓ |
-| [s3proxy](#s3proxy) | UTF-16 order (stop); refuses `.` and `..` (differs) | ✓ | UTF-16 order (stop) | ✓ | ✓ | ✓ |
+| [s3proxy](#s3proxy) | UTF-16 order (stop); refuses empty, `.` and `..` segments (differs) | ✓ | UTF-16 order (stop) | ✓ | ✓ | ✓ |
 | `swath-replay` | ✓ | ✓ | ✓ | ✓ | read-only | read-only |
 
 Not yet run with `swath-s3check`: Backblaze B2 (what earlier checks found is under
 [S3-compatible stores](s3.md#s3-compatible-stores) on the S3 page) and Wasabi.
 
 The groups: **keys and order** is `key-charset`, `order-prefix-key`, `order-unnormalized`, `prefix-raw-bytes`,
-`nfd-nfc-distinct`, `prefix-invalid-utf8`, `encoding-roundtrip` and `order-random`; **start keys** is the five
+`nfd-nfc-distinct`, `prefix-invalid-utf8`, `encoding-roundtrip` and `order-random`; **start keys** is the four
 `start-after-*` and `bounds-special` checks and `long-key-bounds`; **pages** is `token-resume`, `page-shape`
 and `max-keys-cap`; **folders** is `delimiter-spellings`, `prefixes-encoded-order`, `delimiter-paginated` and
 `delimiter-start-after`; **versions** is the three `versions-*` checks; **writes** is `conditional-put` and
 `metadata`. `swath-s3check -list` gives each check's rule and, for a documented one, the AWS page that states it.
 
-The runs used the checker at `fca0386f`. Since then it reports an entry at or before `start-after` as a stop,
+AWS S3's row comes from a run of the checker at `fca0386f`, earlier that day; a run at `b9219428` is pending.
+Since `fca0386f` the checker reports an entry at or before `start-after` as a stop,
 not silent, a 200 whose body holds what XML 1.0 cannot carry as a stop, not an error (the checks ask for
 `encoding-type=url`, under which AWS encodes what it returns; without it AWS
 [warns](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectVersions.html) that such keys can make a
 response XML 1.0 parsers refuse), the three rules AWS documents (1,000 keys a page; no common prefix at or
 before `start-after`; common prefixes in byte order) as deviations, not differences, and Garage's 403 to a
 signed invalid-UTF-8 prefix, when the same credentials list a valid one, as the refusal AWS gives, so it
-conforms: the table uses those readings.
+conforms. Those readings apply to the AWS row as well.
 
 ## The stores
 
