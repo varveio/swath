@@ -262,20 +262,31 @@ func (h commandHelp) write(b *strings.Builder, s helpStyle) {
 }
 
 // examples are the providers' example roots (registry.Factory.Example):
-// the object stores' in the help's order (groupOrder), and the local
-// tree's.
+// the object stores', S3's and GCS's first, whatever sources are
+// registered, so that the commands' examples lead with the stores most
+// readers have, then the rest in the help's order (groupOrder); and the
+// local tree's.
 func examples() (stores []string, local string) {
 	fs := registry.Factories()
+	var rest []string
+	lead := map[string]string{}
 	for i := len(fs) - 1; i >= 0; i-- {
 		switch {
 		case fs[i].Example == "":
 		case fs[i].Scheme == "":
 			local = fs[i].Example
+		case fs[i].Scheme == "s3" || fs[i].Scheme == "gs":
+			lead[fs[i].Scheme] = fs[i].Example
 		default:
-			stores = append(stores, fs[i].Example)
+			rest = append(rest, fs[i].Example)
 		}
 	}
-	return stores, local
+	for _, scheme := range []string{"s3", "gs"} {
+		if e, ok := lead[scheme]; ok {
+			stores = append(stores, e)
+		}
+	}
+	return append(stores, rest...), local
 }
 
 // helpOf is the help text of a list command.
