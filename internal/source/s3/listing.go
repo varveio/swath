@@ -108,16 +108,18 @@ func (o *Options) warnListing(tree bool, reason string) {
 	}
 }
 
-// endpoint is where requests go, for choosing the listing: the endpoint
-// given, else a supplied Routed client's route for the bucket.
+// endpoint is where requests go, for choosing the listing: a supplied
+// Routed client's route for the bucket, since requests go through that
+// client whatever Endpoint says (connect); else the endpoint given, which
+// is the built-in client's, and all there is to read for a supplied
+// client that names no route.
 func (o *Options) endpoint() string {
-	if o.Endpoint != "" {
-		return o.Endpoint
-	}
 	if r, ok := o.Client.(Routed); ok {
-		return r.Route(o.Bucket)
+		if route := r.Route(o.Bucket); route != "" {
+			return route
+		}
 	}
-	return ""
+	return o.Endpoint
 }
 
 // errTreeOpen: a folder-walk listing asked of the range engine's

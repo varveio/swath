@@ -5,7 +5,9 @@ package s3
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/counters"
@@ -48,12 +50,19 @@ func newTree(p *Provider, own bool, reason string) (*Tree, error) {
 		return nil, err
 	}
 	t := &Tree{p: p, Activity: p.Activity, own: own, reason: reason, set: counters.New(treeCounters)}
+	// With Policy.FailExhausted a page whose client retries are exhausted
+	// fails the walk, as it fails the range engine, instead of being asked
+	// again for as long as the run lives.
+	requeue := objhttp.Requeue
+	if p.opt.Policy.FailExhausted {
+		requeue = nil
+	}
 	t.d = tree.NewDelimited[Object](folderLister{p}, tree.DelimitedOptions[Object]{
 		Select:       p.opt.Prefix,
 		FolderBytes:  p.opt.TreeFolderBytes,
 		StagingBytes: p.opt.TreeStagingBytes,
 		Bytes:        objectBytes,
-		Requeue:      objhttp.Requeue,
+		Requeue:      requeue,
 		Counters:     t.set,
 		Base:         counters.ID(len(clientCounters)),
 	})
@@ -77,6 +86,9 @@ func (l folderLister) ListFolder(ctx context.Context, prefix, token string) (*tr
 		ContinuationToken: token, MaxKeys: opt.Policy.PageSize, FetchOwner: opt.FetchOwner})
 	if err != nil {
 		return nil, err
+	}
+	if opt.NeedSize && slices.ContainsFunc(out.Contents, func(o client.Object) bool { return o.NoSize }) {
+		return nil, source.Violation(errors.New("s3: a listed object has no size"))
 	}
 	return &tree.FolderPage[Object]{Objects: l.p.rows(out), Folders: out.CommonPrefixes, Truncated: out.IsTruncated,
 		Token: out.NextContinuationToken, Retained: int64(out.Retained)}, nil
