@@ -61,6 +61,9 @@ func seedFrom(cfg Config, src registry.Source) (*Prior, error) {
 		return fmt.Errorf("%w: --seed-from %s: %s", ErrPrior, path, fmt.Sprintf(f, a...))
 	}
 	seeded, ok := src.(source.Seeded)
+	if why, no := src.(interface{ NoPrior() string }); !ok && no {
+		return nil, bad("%s", why.NoPrior())
+	}
 	if !ok {
 		return nil, bad("the %s source does not list in key ranges", src.Locator().Kind)
 	}

@@ -48,6 +48,16 @@ Notable changes per release. The human summary of the current release is in the
   Not yet on such an account: `swath resume`, `--seed-from`, `--all-versions` (and snapshots or deleted
   blobs), `--sequential`, `--max-keys` and `--trace`, each refused. A flat account lists as before
   ([Azure Blob](docs/sources/azure.md)).
+- `--s3-listing auto|range|tree` (S3). `tree` lists a bucket folder by folder: each folder is read whole by
+  continuation tokens, checked and sorted, relying on no listing order and no start key, and the output is in
+  byte order as before. `auto`, the default, lists by key ranges as before, except on a Cloudflare R2 endpoint
+  (a host under `r2.cloudflarestorage.com`), where it walks folders and says so: R2 does not list keys in byte
+  order, and by key ranges a listing there could miss keys and exit 0 (40 folder markers in one measured run).
+  `--s3-listing range` keeps the range engine on R2, with a warning. The folder walk holds a folder in memory
+  (at most 64 MiB for one, 256 MiB at once; past that the run stops with `folder_limit`), takes no
+  `--all-versions`, `--seed-from` or range-engine control, and its dataset runs cannot be resumed; `swath
+  resume` continues a run by key ranges, as the run that wrote its journal listed. A library walk of an R2
+  bucket is refused ([Cloudflare R2](docs/sources/s3.md#cloudflare-r2)).
 
 ### Changed
 
