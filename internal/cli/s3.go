@@ -33,7 +33,7 @@ func init() {
 		Flags: s3Flags, Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Defaults: s3Defaults, Open: openS3,
 		Secrets:     []registry.Secret{{Flag: "s3-bearer-token-command"}},
 		Operational: []string{"s3-profile", "s3-bearer-token-refresh-interval"},
-		Title:       "S3", Example: "s3://bucket/logs/", Usage: "s3://bucket[/prefix]"})
+		Title:       "S3", Example: "s3://bucket/logs/", ExampleRank: 1, Usage: "s3://bucket[/prefix]"})
 }
 
 // s3Suggest is the s3:// root of a source given as another tool's S3
