@@ -54,7 +54,7 @@ HTTPS proxy, with `-costly`. A store's verdicts, as the tool prints them; "–" 
 | `versions-interleave` | conforms | differs: versions before delete markers | – |
 | `conditional-put` | conforms | conforms | deviates, stop: `If-Match` on a missing key is 412, not 404 |
 | `overwrite-order` | conforms | differs: the later completion wins | differs: the later completion wins |
-| `max-keys-cap` | conforms | differs: `max-keys 1500` returns 1,001 | conforms |
+| `max-keys-cap` | conforms | deviates, minor: `max-keys 1500` returns 1,001 (reported as differs before AWS's documented cap was cited) | conforms |
 | `order-random` | conforms | conforms | deviates, silent (NFC look-alikes are one object) |
 
 **MinIO** (the image `bench/minio.sh` pins, in Docker, a scratch bucket and a versioned one): its known defect,

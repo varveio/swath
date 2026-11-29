@@ -169,7 +169,7 @@ type quirkCase struct {
 
 func quirkCases() []quirkCase {
 	return []quirkCase{
-		{"r2Order", quirks{r2Order: true}, map[string]string{"key-charset": "deviates stop", "order-prefix-key": "deviates stop", "order-unnormalized": "deviates stop", "start-after-byte-order": "deviates silent", "start-after-tokens": "deviates silent", "bounds-special": "deviates silent", "delimiter-spellings": "deviates stop", "delimiter-paginated": "deviates stop", "encoding-roundtrip": "deviates stop", "order-random": "deviates stop"}},
+		{"r2Order", quirks{r2Order: true}, map[string]string{"key-charset": "deviates stop", "order-prefix-key": "deviates stop", "order-unnormalized": "deviates stop", "start-after-byte-order": "deviates stop", "start-after-tokens": "deviates stop", "bounds-special": "deviates stop", "delimiter-spellings": "deviates stop", "delimiter-paginated": "deviates stop", "encoding-roundtrip": "deviates stop", "order-random": "deviates stop"}},
 		{"r2NFCPrefix", quirks{r2NFCPrefix: true}, map[string]string{"prefix-raw-bytes": "deviates silent", "delimiter-spellings": "deviates silent"}},
 		{"r2FoldNFC", quirks{r2FoldNFC: true}, map[string]string{"order-unnormalized": "deviates silent", "nfd-nfc-distinct": "deviates silent", "prefixes-encoded-order": "deviates silent", "order-random": "deviates silent"}},
 		{"r2Dots", quirks{r2Dots: true}, map[string]string{"key-charset": "differs"}},
@@ -183,14 +183,17 @@ func quirkCases() []quirkCase {
 		{"completionOrder", quirks{completionOrder: true}, map[string]string{"overwrite-order": "differs"}},
 		{"tigrisTextTokens", quirks{tigrisTextTokens: true}, map[string]string{"token-resume": "deviates silent"}},
 		{"tigrisVersionsFirst", quirks{tigrisVersionsFirst: true}, map[string]string{"versions-interleave": "differs"}},
-		{"tigrisMaxKeys", quirks{tigrisMaxKeys: true}, map[string]string{"max-keys-cap": "differs"}},
+		{"tigrisMaxKeys", quirks{tigrisMaxKeys: true}, map[string]string{"max-keys-cap": "deviates minor"}},
 		{"tigrisFolderMarkerEnd", quirks{tigrisFolderMarkerEnd: true}, map[string]string{"delimiter-paginated": "deviates silent"}},
 		{"tigrisTextMarkers", quirks{tigrisTextMarkers: true}, map[string]string{"versions-order": "deviates silent", "versions-interleave": "differs", "versions-latest": "deviates silent"}},
 		{"r2VersionIDs", quirks{r2VersionIDs: true}, map[string]string{}},
 		{"gone400", quirks{gone400: true}, map[string]string{}},
 		{"markerNotRolledUp", quirks{markerNotRolledUp: true}, map[string]string{"delimiter-paginated": "deviates stop"}},
 		{"selfPrefix", quirks{selfPrefix: true}, map[string]string{"delimiter-spellings": "deviates silent", "prefixes-encoded-order": "deviates silent", "delimiter-paginated": "deviates silent", "token-resume": "deviates silent", "page-shape": "deviates silent"}},
-		{"inclusiveStartAfter", quirks{inclusiveStartAfter: true}, map[string]string{"start-after-exclusive": "deviates silent", "start-after-byte-order": "deviates silent", "start-after-in-folder": "deviates silent", "start-after-tokens": "deviates silent", "bounds-special": "deviates silent", "delimiter-start-after": "differs", "long-key-bounds": "deviates silent"}},
+		// An entry at or below the bound is detectable: stop, not silent.
+		{"inclusiveStartAfter", quirks{inclusiveStartAfter: true}, map[string]string{"start-after-exclusive": "deviates stop", "start-after-byte-order": "deviates stop", "start-after-in-folder": "deviates stop", "start-after-tokens": "deviates stop", "bounds-special": "deviates stop", "delimiter-start-after": "deviates stop", "long-key-bounds": "deviates stop"}},
+		// Legal: pages shorter than max-keys, with a token. Nothing deviates.
+		{"shortPages", quirks{shortPages: 2}, map[string]string{}},
 		{"truncatedNoToken", quirks{truncatedNoToken: true}, map[string]string{"start-after-tokens": "deviates stop", "delimiter-paginated": "deviates stop", "long-key-bounds": "deviates stop", "token-resume": "deviates stop", "page-shape": "deviates stop", "max-keys-cap": "deviates stop"}},
 		{"literalPlus", quirks{literalPlus: true}, map[string]string{"bounds-special": "deviates silent", "prefixes-encoded-order": "deviates silent", "encoding-roundtrip": "deviates silent"}},
 		{"ignoreIfNoneMatch", quirks{ignoreIfNoneMatch: true}, map[string]string{"conditional-put": "deviates silent"}},

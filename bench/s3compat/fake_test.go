@@ -78,6 +78,9 @@ type quirks struct {
 	markerNotRolledUp, selfPrefix bool
 	// Never seen: a listing answered 200 with an S3 <Error> body.
 	error200 bool
+	// Legal: a page holds at most this many entries, truncated with a
+	// token, whatever max-keys asks (0: max-keys).
+	shortPages int
 }
 
 // asText is s as S3 reads a request parameter: each byte that is not part
@@ -478,6 +481,9 @@ func (f *fake) maxKeys(q url.Values) int {
 	}
 	if n > 1000 && !f.q.tigrisMaxKeys {
 		n = 1000
+	}
+	if f.q.shortPages > 0 && n > f.q.shortPages {
+		n = f.q.shortPages
 	}
 	return n
 }

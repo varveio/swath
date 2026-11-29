@@ -108,8 +108,11 @@ func checkMetadata(t *T) error {
 		return err
 	}
 	after := time.Now()
-	p, err := t.list(listQuery{Prefix: t.prefix})
-	if err != nil {
+	p, err := t.listAll(listQuery{Prefix: t.prefix})
+	switch {
+	case errors.Is(err, errStopped):
+		return nil // recorded
+	case err != nil:
 		return err
 	}
 	t.expect("listing", p.Keys, keys)
@@ -153,7 +156,7 @@ func checkMaxKeysCap(t *T) error {
 		return err
 	}
 	if n := len(p.Keys); n > 1000 {
-		t.differ("max-keys 1500 returns %d keys (AWS returns at most 1,000)", n)
+		t.deviate(minor, "max-keys 1500 returns %d keys (AWS documents at most 1,000)", n)
 	}
 	if err := t.walkExpect("max-keys 1500 by tokens", listQuery{Prefix: t.prefix, MaxKeys: 1500}, keys); err != nil {
 		return err

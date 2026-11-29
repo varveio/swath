@@ -264,13 +264,14 @@ func (t *T) walk(q listQuery) ([]string, []*listPage, error) {
 	var got []string
 	var pages []*listPage
 	seen := map[string]bool{}
+	bound := q.StartAfter
 	for len(pages) < pageLimit {
 		p, err := t.list(q)
 		if err != nil {
 			return got, pages, err
 		}
 		pages = append(pages, p)
-		got = append(got, merge(p.Keys, p.Prefixes)...)
+		got = append(got, t.after(bound, merge(p.Keys, p.Prefixes))...)
 		if !p.Truncated {
 			return got, pages, nil
 		}
@@ -287,6 +288,50 @@ func (t *T) walk(q listQuery) ([]string, []*listPage, error) {
 	}
 	t.deviate(stop, "the listing did not end within %d pages", pageLimit)
 	return got, pages, errStopped
+}
+
+// after is entries without those at or before bound, each a finding: S3
+// lists only what follows start-after (AWS documents it for common
+// prefixes too). A client can see such an entry against its own bound, so
+// it is a stop, and it is not then counted as an extra.
+func (t *T) after(bound string, entries []string) []string {
+	if bound == "" {
+		return entries
+	}
+	var out, before []string
+	for _, e := range entries {
+		if e <= bound {
+			before = append(before, t.rel(e))
+		} else {
+			out = append(out, e)
+		}
+	}
+	if len(before) > 0 {
+		t.deviate(stop, "start-after %s returns %s, not after it", quote(t.rel(bound)), clip(before))
+	}
+	return out
+}
+
+// listAll walks q to its end and returns its pages as one: a store may
+// end a page before max-keys with a token, so a check that judges a whole
+// listing must read every page. A walk that stopped early is errStopped,
+// its finding recorded.
+func (t *T) listAll(q listQuery) (*listPage, error) {
+	_, pages, err := t.walk(q)
+	if err != nil {
+		return nil, err
+	}
+	all := &listPage{EncodingType: "url"}
+	for _, p := range pages {
+		// walk has reported what is not after the bound; it is left out here too
+		all.Keys = append(all.Keys, slices.DeleteFunc(slices.Clone(p.Keys), func(k string) bool { return q.StartAfter != "" && k <= q.StartAfter })...)
+		all.Prefixes = append(all.Prefixes, slices.DeleteFunc(slices.Clone(p.Prefixes), func(k string) bool { return q.StartAfter != "" && k <= q.StartAfter })...)
+		all.Objects = append(all.Objects, p.Objects...)
+		if p.EncodingType != "url" {
+			all.EncodingType = p.EncodingType
+		}
+	}
+	return all, nil
 }
 
 // errStopped is a walk that could not reach the end of its listing: the

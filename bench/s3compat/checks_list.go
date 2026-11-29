@@ -322,8 +322,11 @@ func checkDelimiterSpellings(t *T) error {
 	if err != nil {
 		return err
 	}
-	p, err := t.list(listQuery{Prefix: t.prefix, Delimiter: "/"})
-	if err != nil {
+	p, err := t.listAll(listQuery{Prefix: t.prefix, Delimiter: "/"})
+	switch {
+	case errors.Is(err, errStopped):
+		return nil // recorded
+	case err != nil:
 		return err
 	}
 	t.expectDelimited("delimiter /", "/", p, rollup(keys, t.prefix, "/", ""))
@@ -340,8 +343,11 @@ func checkPrefixesEncodedOrder(t *T) error {
 	if err != nil {
 		return err
 	}
-	p, err := t.list(listQuery{Prefix: t.prefix, Delimiter: "/"})
-	if err != nil {
+	p, err := t.listAll(listQuery{Prefix: t.prefix, Delimiter: "/"})
+	switch {
+	case errors.Is(err, errStopped):
+		return nil // recorded
+	case err != nil:
 		return err
 	}
 	t.expectDelimited("delimiter /", "/", p, rollup(keys, t.prefix, "/", ""))
@@ -381,14 +387,12 @@ func checkDelimiterStartAfter(t *T) error {
 	if err != nil {
 		return err
 	}
+	// AWS documents it: a common prefix not after start-after is left out
+	// (walk reports one returned). What remains must be what follows.
 	for _, b := range []string{"g/1", "g/", "g", "h"} {
-		p, err := t.list(listQuery{Prefix: t.prefix, Delimiter: "/", StartAfter: t.key(b)})
+		err := t.walkExpect("delimiter / start-after "+quote(b), listQuery{Prefix: t.prefix, Delimiter: "/", StartAfter: t.key(b)}, rollup(keys, t.prefix, "/", t.key(b)))
 		if err != nil {
 			return err
-		}
-		want, got := rollup(keys, t.prefix, "/", t.key(b)), merge(p.Keys, slices.Sorted(slices.Values(p.Prefixes)))
-		if !slices.Equal(got, want) {
-			t.differ("delimiter / start-after %s: %s, AWS sends %s", quote(b), clip(t.rels(got)), clip(t.rels(want)))
 		}
 	}
 	return nil
@@ -481,8 +485,11 @@ func checkEncodingRoundtrip(t *T) error {
 	if err != nil {
 		return err
 	}
-	p, err := t.list(listQuery{Prefix: t.prefix})
-	if err != nil {
+	p, err := t.listAll(listQuery{Prefix: t.prefix})
+	switch {
+	case errors.Is(err, errStopped):
+		return nil // recorded
+	case err != nil:
 		return err
 	}
 	if p.EncodingType != "url" {
