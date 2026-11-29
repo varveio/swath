@@ -185,9 +185,11 @@ func (o *OpenedTree) Capabilities() source.Capabilities {
 
 // Restart continues after the last published key (source.Resumable): the
 // walk starts at its root again and reads whole the folders on the path
-// to after, dropping what sorts at or before it and never listing a
-// folder wholly before it (tree.Delimited.Restart). No start-after is
-// sent: the store's order is relied on no more than on a first run.
+// to after, dropping what sorts at or before it. Of the folders wholly
+// before it, it lists only those whose name may have another Unicode
+// spelling, with their subtrees, to check them and emit nothing
+// (tree.Delimited.Restart). No start-after is sent: the store's order is
+// relied on no more than on a first run.
 func (o *OpenedTree) Restart(after string) error { return o.t.d.Restart(after) }
 
 // Ended tells the walk that an earlier attempt of the run reached the end

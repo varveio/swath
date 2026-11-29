@@ -68,8 +68,10 @@ Notable changes per release. The human summary of the current release is in the
   `--s3-listing range` keeps the range engine on R2, with a warning. The folder walk holds a folder in memory
   (at most 64 MiB for one, 256 MiB at once; past that the run stops with `folder_limit`), takes no
   `--all-versions`, `--seed-from` or key-range option. `swath resume` continues an interrupted dataset run as
-  the run that wrote its journal listed: a folder walk after its last saved key, reading again only the folders
-  on the path to that key and listing none wholly before it; a run listed by key ranges (`--s3-listing range`,
+  the run that wrote its journal listed: a folder walk after its last saved key, reading again the folders
+  on the path to that key, and of the folders wholly before it only those whose name may have another Unicode
+  spelling (an accent, Hangul, a capital `K`, `;` or `` ` ``), whole, to check that the store has not merged a
+  folder after the key into one of them (the run stops with `protocol` if it has); a run listed by key ranges (`--s3-listing range`,
   or one started before this release) by key ranges, with R2's warning. The run report's
   `diagnostics.source.stats.listing` (`range` or `tree`) and
   `listing_reason` say which listing a run used, and why. A library walk of an R2 bucket is refused
