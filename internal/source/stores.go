@@ -27,6 +27,16 @@ func CloudflareR2(endpoint string) bool {
 	return strings.HasSuffix(endpointHost(endpoint), ".r2.cloudflarestorage.com")
 }
 
+// AWS reports whether endpoint is an Amazon S3 endpoint
+// (*.amazonaws.com, or *.amazonaws.com.cn in the China regions). Amazon
+// S3 orders, matches and groups keys and prefixes by their UTF-8 bytes,
+// as its object-key documentation states, so two spellings of a name are
+// two names there.
+func AWS(endpoint string) bool {
+	h := endpointHost(endpoint)
+	return strings.HasSuffix(h, ".amazonaws.com") || strings.HasSuffix(h, ".amazonaws.com.cn")
+}
+
 // endpointHost is endpoint's host name in lower case, without a trailing
 // dot: a URL's, or endpoint itself when it is a bare host. No request is
 // made.

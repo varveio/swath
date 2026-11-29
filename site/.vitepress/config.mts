@@ -212,15 +212,15 @@ export default defineConfig({
   cacheDir: '.vitepress/cache',
 
   lang: 'en-US',
-  title: 'swath',
-  titleTemplate: ':title · swath',
+  title: 'Swath',
+  titleTemplate: ':title · Swath',
   description:
     'Parallel listing and inventory for object stores and filesystems: totals by directory or prefix, and sorted Parquet inventories you can query.',
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
     ['meta', { name: 'theme-color', content: '#2B7A88' }],
     ['meta', { property: 'og:type', content: 'website' }],
-    ['meta', { property: 'og:site_name', content: 'swath' }],
+    ['meta', { property: 'og:site_name', content: 'Swath' }],
     ['meta', { property: 'og:image', content: `${ORIGIN}/card.png` }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
     ['meta', { name: 'twitter:image', content: `${ORIGIN}/card.png` }],
@@ -271,9 +271,9 @@ export default defineConfig({
   },
 
   themeConfig: {
-    siteTitle: 'swath',
+    siteTitle: 'Swath',
     // Varve's chevron mark, in its light and dark strokes; the name beside it is the text.
-    logo: { light: '/logo-light.svg', dark: '/logo-dark.svg', alt: 'swath logo' },
+    logo: { light: '/logo-light.svg', dark: '/logo-dark.svg', alt: 'Swath logo' },
     devDocsNotice: DEV_DOCS_NOTICE,
     nav: [
       { text: 'Docs', link: '/docs/start-here', activeMatch: '^/docs/(?!commands/)' },

@@ -16,4 +16,4 @@ head:
 - [Exit codes](../../docs/reference/exit-codes.md)
 - [Run report and progress file](../../docs/reference/run-report.md)
 - [Log events](../../docs/reference/log-events.md)
-- Commands and their options: [the swath command](../../docs/commands/swath.md)
+- Commands and their options: [the `swath` command](../../docs/commands/swath.md)

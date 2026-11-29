@@ -1,6 +1,6 @@
 # Dataset format
 
-`swath list SOURCE -o DIR` saves an inventory in `DIR` as a swath dataset: sorted Parquet parts and a
+`swath list SOURCE -o DIR` saves an inventory in `DIR` as a Swath dataset: sorted Parquet parts and a
 `manifest.json` that commits them. This page shows what is in the directory, how to read what the listing
 covered, and what each column means. Queries to start from, and how to verify a copy, are in
 <a id="query-an-inventory-with-duckdb"></a><a id="check-that-an-inventory-is-complete"></a>[Query an inventory](query.md).
@@ -25,7 +25,7 @@ inventory/manifest.json
 inventory/run.json
 ```
 
-- **`manifest.json` is the commit.** swath writes it last, after every part is in place. It names each part with
+- **`manifest.json` is the commit.** Swath writes it last, after every part is in place. It names each part with
   its row count, size, first and last key and SHA-256 digest. A directory without `manifest.json` holds no
   dataset, and one with it holds exactly the parts it lists, in key order. A part on its own is a readable
   Parquet file, but it does not show that a dataset exists, is complete or was published.
@@ -49,7 +49,7 @@ From Go, the [`reader`](../reader/README.md) module opens a dataset and decodes 
 [inventory view](../reader/README.md#the-inventory-view) pages, looks up, walks and sums it. The order in which a
 run writes these files is in [Parquet output (internals)](internals/parquet-output.md#publication-gate-and-order).
 
-## The swath extension
+## The `swath` extension
 
 `swath show DIR` reads the manifest and says what the listing covered:
 
@@ -66,7 +66,7 @@ inventory: complete
   storage   1 part, 121 KiB of Parquet (schema swath/s3-objects/v1)
 ```
 
-A program reads the same facts from `manifest.json`. Everything swath records about the listing is under
+A program reads the same facts from `manifest.json`. Everything Swath records about the listing is under
 `extensions.swath`; the other members are SeekParquet's (the format, the schema id, the key column and the
 parts):
 
@@ -147,7 +147,7 @@ A local listing also records its metadata tier and its filesystem's space (the p
 | `version` | The version of this extension: `1`. A reader that does not know the version refuses the dataset, as `swath show` and `--seed-from` do |
 | `published_at` | When the manifest was written (RFC 3339, UTC). It does not date the source's state |
 | `source.kind` | `s3`, `gcs`, `azure` or `local` |
-| `source.uri` | What was listed: `s3://bucket/prefix`, `gs://…`, `az://account/container/…`, or the absolute root path; for a directory a program held open ([library](library.md#a-directory-the-program-holds-open)), the URI the program gave, which swath never resolved. An Azure container's name is unique only within its account, which only `source.uri` records |
+| `source.uri` | What was listed: `s3://bucket/prefix`, `gs://…`, `az://account/container/…`, or the absolute root path; for a directory a program held open ([library](library.md#a-directory-the-program-holds-open)), the URI the program gave, which Swath never resolved. An Azure container's name is unique only within its account, which only `source.uri` records |
 | `source.container` | The bucket, or the Azure container's name; absent for a filesystem |
 | `scope.kind` | `whole` (the bucket, container or tree) or `prefix` (an object store's prefix, or a held directory's prefix, which starts every key) |
 | `scope.prefix` | The prefix, with `prefix`; omitted when empty. `--seed-from` checks it against the new run's prefix |
@@ -166,7 +166,7 @@ A local listing also records its metadata tier and its filesystem's space (the p
 `exclusions`, which are left out by design. Whether a partial, filtered or prefix-scoped dataset will do is
 yours to decide from these members, as is whether it is of the source you expect. Every member but `version`
 can be absent: treat an absent or `null` member as unknown (a missing `coverage.complete` is not `false`, and a
-missing `filters` is not empty). Do not depend on the order of the manifest's members. swath publishes the
+missing `filters` is not empty). Do not depend on the order of the manifest's members. Swath publishes the
 complete result of the live listing it performed; it is not a point-in-time snapshot of a source that changes
 during the run.
 
@@ -289,7 +289,7 @@ null, so a sum is no total.
 
 ## Keys and order
 
-This section is for reading the parts without swath: DuckDB, Python, Spark.
+This section is for reading the parts without Swath: DuckDB, Python, Spark.
 
 - **The dataset is the parts `manifest.json` lists**, in the listed order. In a committed local directory those
   are exactly the files under `data/`, so a glob reads them; elsewhere, read the manifest's list
@@ -301,7 +301,7 @@ This section is for reading the parts without swath: DuckDB, Python, Spark.
   UTF-8. Manifest bounds are standard base64 of the key bytes: decode them and compare bytes, never the base64
   text.
 - **Azure order is byte order after adaptation.** List Blobs returns names in UTF-16 code-unit order, which
-  puts names with characters at U+10000 and above before those at U+E000 to U+FFFF. swath's adapter reorders
+  puts names with characters at U+10000 and above before those at U+E000 to U+FFFF. Swath's adapter reorders
   them, so an Azure dataset is in byte order like every other one, not in the service's listing order.
 - **Versions rows are consecutive per key.** In `swath/s3-versions/v1`, `swath/gcs-generations/v1` and
   `swath/azure-versions/v1` a key repeats once per version, on consecutive rows, and a key's group never spans
@@ -361,7 +361,7 @@ differs in three ways:
   uploaded as they close, before the commit, and `data/` can also hold parts no manifest names (those of a run
   abandoned before its commit, or an upload whose outcome the run could not learn).
 - **The manifest is created, never replaced:** until `PREFIX/manifest.json` exists the prefix holds no
-  dataset, whatever `data/` holds, and once it exists swath never replaces it.
+  dataset, whatever `data/` holds, and once it exists Swath never replaces it.
 - **`cuts.txt` and `run.json` are written only if absent**, after the commit, by the run that committed. An
   object already at either name, which no run of this dataset wrote, is left as it is, and for the cut file the
   run warns that it did not write its own: do not seed from that object.
@@ -414,34 +414,34 @@ A dataset carries three version identifiers. Each one moves only for the changes
 
 Look columns up by name: physical column order is not part of the contract, and readers ignore columns they do
 not know wherever they are placed, as they ignore extension members they do not define. Each part's
-`created_by` names the build that wrote it, so a resumed run can hold parts from two builds. swath's release
+`created_by` names the build that wrote it, so a resumed run can hold parts from two builds. Swath's release
 version moves independently of these identifiers. Who decides each change, and the identifiers private to a
 run, are in [Contracts (internals)](internals/contracts.md#version-identifiers).
 
-## Reference: the swath dataset profile
+## Reference: the Swath dataset profile
 
 The sections above are written for someone reading a dataset. This one states the profile an independent reader
-implements: what makes a SeekParquet dataset a swath dataset, and what a reader checks. The SeekParquet
+implements: what makes a SeekParquet dataset a Swath dataset, and what a reader checks. The SeekParquet
 specification ([`spec/format-1.md`](https://github.com/varveio/seekparquet/blob/go/v0.2.0/spec/format-1.md), at
-`go/v0.2.0`, the release that fixed draft revision 1, the revision swath writes) owns the format itself: the
-manifest's own members, part bounds, footer stamps, key order and commit. The SeekParquet Go module swath builds
+`go/v0.2.0`, the release that fixed draft revision 1, the revision Swath writes) owns the format itself: the
+manifest's own members, part bounds, footer stamps, key order and commit. The SeekParquet Go module Swath builds
 with is a separate pin, which follows its API rather than the format ([Dependencies](internals/dependencies.md)).
-The Go API over this profile is [`reader`](../reader/README.md); the guarantees swath's writer keeps, with their
+The Go API over this profile is [`reader`](../reader/README.md); the guarantees Swath's writer keeps, with their
 tests, are in [Contracts (internals)](internals/contracts.md#dataset-guarantees-readers-rely-on-these).
 
-A directory (or object-store prefix) is a swath dataset when all of the following are true:
+A directory (or object-store prefix) is a Swath dataset when all of the following are true:
 
 | Layer | Identified by | Defined by |
 |---|---|---|
 | SeekParquet dataset | `manifest.json` with `format` `seekparquet`, `format_version` 0, `draft_revision` 1, and the `seekparquet.*` stamps in every part's footer | the SeekParquet specification |
-| swath schema | `schema_id`: exactly one of the [registered ids](#schema-registry), compared byte for byte, never by prefix or after normalization | [Schema registry](#schema-registry) |
-| swath metadata | `extensions.swath` with `version` 1 and well-formed members | [The swath extension](#the-swath-extension) |
+| Swath schema | `schema_id`: exactly one of the [registered ids](#schema-registry), compared byte for byte, never by prefix or after normalization | [Schema registry](#schema-registry) |
+| Swath metadata | `extensions.swath` with `version` 1 and well-formed members | [The `swath` extension](#the-swath-extension) |
 
 SeekParquet allows only its own members at the top level, in `key` and in each part; a producer's metadata goes
-under `extensions`, by namespace, and swath writes `extensions.swath` only. A SeekParquet dataset without a
-registered schema id or without a valid `extensions.swath` is not a swath dataset; any SeekParquet reader can
+under `extensions`, by namespace, and Swath writes `extensions.swath` only. A SeekParquet dataset without a
+registered schema id or without a valid `extensions.swath` is not a Swath dataset; any SeekParquet reader can
 still open it, and generic SeekParquet reads ignore `extensions.swath` entirely. A partial dataset (`coverage.complete`
-false: it left out entries it could not read, or stopped before the end of its scope) is still a swath dataset, and
+false: it left out entries it could not read, or stopped before the end of its scope) is still a Swath dataset, and
 opens and reads like any other. Filters alone do not make a dataset partial: a listing that finishes with no
 unreadable entries is complete for the filters `coverage.filters` records.
 
@@ -449,7 +449,7 @@ A reader makes two checks, and judges nothing beyond them:
 
 | Check | What it establishes | Reads |
 |---|---|---|
-| Identification | The manifest is SeekParquet format version 0, draft revision 1, and the schema id is registered. When `extensions.swath` is present, its `version` is the integer 1 (absent, `null`, non-integer or any other value is refused as an unsupported version) and its members have the right JSON types (a wrong type is malformed metadata). A manifest with no `extensions.swath` opens, so identification alone does not prove that swath wrote a dataset | the manifest only |
+| Identification | The manifest is SeekParquet format version 0, draft revision 1, and the schema id is registered. When `extensions.swath` is present, its `version` is the integer 1 (absent, `null`, non-integer or any other value is refused as an unsupported version) and its members have the right JSON types (a wrong type is malformed metadata). A manifest with no `extensions.swath` opens, so identification alone does not prove that Swath wrote a dataset | the manifest only |
 | Validation | The manifest's key declaration and every part's footer, stamps and columns match the schema id's row contract | every footer and each row group's first key page |
 
 Neither check reads every row's value or the part digests. Part digests are for checking a dataset after it is
@@ -458,5 +458,5 @@ copied or moved: [Verify a dataset](query.md#verify-a-dataset).
 **Footer stamps.** Every part's footer carries SeekParquet's five stamps, equal to the manifest's:
 `seekparquet.format_version`, `seekparquet.draft_revision`, `seekparquet.schema_id`, `seekparquet.key_column`
 (`key`) and `seekparquet.key_unique`. Within-part order is the standard `sorting_columns` (`key`, ascending).
-swath adds no stamp of its own. A footer identifies the row contract its part claims; it cannot show that the
+Swath adds no stamp of its own. A footer identifies the row contract its part claims; it cannot show that the
 part belongs to a dataset, whether parts are missing, or what the listing covered. Those are the manifest's.

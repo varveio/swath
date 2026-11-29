@@ -27,7 +27,7 @@ Root parse errors keep clean roots and hide credential-bearing authorities.
 template (an empty expression panics, a named one is dropped). `client.Endpoint` normalizes it once, for the
 client and the resume identity alike: a literal `/` is added when the escaped path does not end in one, and
 escapes are kept, so `…/tenant%2F` is the base `…/tenant%2F/`. The generated client then resolves `b/BUCKET/o`
-against that base and re-escapes the decoded path, and swath accepts its reading: dot segments are removed
+against that base and re-escapes the decoded path, and Swath accepts its reading: dot segments are removed
 (`/a/../storage/v1/` lists `/storage/v1/b/BUCKET/o`, `/a/./storage/v1/` lists `/a/storage/v1/b/BUCKET/o`) and
 an escaped separator is sent as a separator (`/proxy%2Ftenant/storage/v1/` lists
 `/proxy/tenant/storage/v1/b/BUCKET/o`, `/tenant%2F` lists `/tenant//b/BUCKET/o`); other escapes are sent as given
@@ -47,7 +47,7 @@ letter case). The decoded page must name `kind: storage#objects` (so `{}`, `null
 value is a `parse` failure, retried, never an empty final page), every item must be present, a size must fit
 `int64` and a time must be RFC 3339. Any 2xx other than 200 is an answer, not a page (class `other`, or
 `throttle` by its reason). An answer is a `client.Error` by the HTTP status sent (never the body's `code`), with
-the first reason and the message; a 400 names its query. The User-Agent is swath's product token
+the first reason and the message; a 400 names its query. The User-Agent is Swath's product token
 (`swath/<version>`) followed by the generated client's. `TestAnswers` drives each scripted answer through
 the client: class, retry decision, attempts and counters, the answer, every body closed once, no redirect
 followed. Credentials: `--anonymous` (shared with S3 and Azure Blob) sends none, and is the only way a request goes
@@ -63,7 +63,7 @@ or timeout is retried; a refused grant stops the request (`TestAuthorizedUserADC
 `TestRefusedGrant`, `TestADCConfiguredButBroken`). `TestConcurrentBearerRequests` checks concurrent client
 wiring; coalescing mechanics are tested in `source/tokensource`. The token is fetched before the attempt is
 counted and set as `Authorization`. The supplied HTTP client bypasses the generated client's authentication
-construction, so swath owns bearer injection; a credential failure is an `objhttp.CredentialError` and not
+construction, so Swath owns bearer injection; a credential failure is an `objhttp.CredentialError` and not
 an attempt. The scope is `devstorage.read_only`. The client is Google's
 generated `google.golang.org/api/storage/v1` client, with `golang.org/x/oauth2` credentials ([clients.md](../clients.md));
 `gcs` `TestClientPagesMatchGoogleClient` compares the client's pages, through

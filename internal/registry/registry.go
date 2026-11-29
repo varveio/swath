@@ -190,6 +190,13 @@ type Request struct {
 	// Resume: the run continues an interrupted one from its journal (swath
 	// resume), so the source must list as the run that wrote it did.
 	Resume bool
+	// Recorded is, on a resume, the provider's frozen settings as the
+	// run's journal recorded them (source.Identity.Fields; nil when the
+	// journal could not be read): a hint for a provider whose recorded
+	// command does not say how the run listed. The pipeline still checks
+	// the opened source's identity against the journal's, under the
+	// output's lock.
+	Recorded []source.IdentityField
 	// Held, if set, is a local directory the caller holds open, listed
 	// instead of Root (then ""). Only the local provider (scheme "") takes
 	// one.

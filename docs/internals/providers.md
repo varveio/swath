@@ -26,7 +26,7 @@ every provider shares (the contract, the registry and the capabilities).
 | [providers/s3.md](providers/s3.md) | S3 (`internal/source/s3`): credentials, overload signals, versions, the schema, the range engine's page fetch |
 | [providers/gcs.md](providers/gcs.md) | GCS (`internal/source/gcs`): credentials, generations, the schema, route parity |
 | [providers/azblob.md](providers/azblob.md) | Azure Blob (`internal/source/azblob`): credentials, admission, the byte-order adapter, the schema |
-| [clients.md](clients.md) | the list clients of the object-store providers: one per provider on the vendor's SDK service client, and what swath keeps around it |
+| [clients.md](clients.md) | the list clients of the object-store providers: one per provider on the vendor's SDK service client, and what Swath keeps around it |
 | [range-engine.md](range-engine.md) | the range engine (`internal/source/keyrange`): splitting, seeds and priors, admission, resume, group mode |
 
 ## The contract (`internal/source`)
@@ -156,9 +156,10 @@ both had would be dropped. `internal/cli` `TestRegisteredSources` opens each pro
 and checks the interfaces and capabilities.
 
 A source that is not resumable (or declines `Resume`) runs without a journal; it still takes the output lock
-like every run with an output. `swath resume` on it is an error. S3's folder walk (`--s3-listing tree`) is such a
-source: `s3.OpenedTree` is a view of its own, with the live interfaces (`Live`, `Advancing`, `Requested`,
-`Faulted`), `Identified`, `Capable`, `Reporter` and `Priced`, and none of the range engine's.
+like every run with an output. `swath resume` on it is an error. S3's folder walk (`--s3-listing tree`) is
+resumable off the range engine: `s3.OpenedTree` is a view of its own, with the live interfaces (`Live`,
+`Advancing`, `Requested`, `Faulted`), `Identified`, `Capable`, `Reporter`, `Priced` and `Resumable`
+([its restart](tree-sources.md#resume-of-a-delimited-walk)), and none of the range engine's others.
 
 Vercel Blob uses the shared token-only folder reader through its own native HTTP client and schema.
 Its provider declares exact prefix matching; it has no range-engine path.

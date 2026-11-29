@@ -1,6 +1,6 @@
 # Internals
 
-How swath works, what it promises and how that is tested and measured. The user's pages are
+How Swath works, what it promises and how that is tested and measured. The user's pages are
 [../README.md](../README.md). In reading order:
 
 1. [architecture.md](architecture.md): the pipeline, packages, goroutines and ownership.
@@ -18,7 +18,7 @@ How swath works, what it promises and how that is tested and measured. The user'
 8. [counters.md](counters.md): every counter in the run report.
 9. [diagnostics.md](diagnostics.md): `swath diag` and its options, tracing and profiling;
    [trace.md](trace.md) for the run trace's schema.
-10. [dependencies.md](dependencies.md): the modules swath depends on and why.
+10. [dependencies.md](dependencies.md): the modules Swath depends on and why.
 11. [testing.md](testing.md): test tiers, CI jobs, stress repeats, fixtures.
 12. [measurements.md](measurements.md): the evidence, by run and date.
 
@@ -35,7 +35,7 @@ manifest's `extensions.swath`, typed rows and current-object streaming);
 
 | Path | What it is |
 |---|---|
-| `cmd/swath` | the swath binary, which runs the command line in `internal/command` |
+| `cmd/swath` | the `swath` binary, which runs the command line in `internal/command` |
 | `source/` | the experimental Go library: a live `Source` ([library](../library.md)) |
 | `source/s3`, `source/gcs`, `source/azblob`, `source/local` | the library's providers, each opening a `Source`: an S3 bucket, a Google Cloud Storage bucket, an Azure Blob Storage container, a directory the caller opened ([library](../library.md)) |
 | `cmd/swath-replay` | the replay server ([swath-replay.md](swath-replay.md)) |

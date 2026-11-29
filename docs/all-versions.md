@@ -22,9 +22,9 @@ versions and delete markers interleaved; GCS by generation, ascending; Azure Blo
 entries, keyed by their time within the name: snapshots and versions oldest first, the current blob last. S3 can list two entries of a key with the
 same `last_modified` (to the second), so that time does not rebuild S3's order: the file order does.
 In an unfiltered, complete listing, the first row of an S3 key's group is the one with `is_latest`, and a
-delete marker there means the object is deleted. swath checks this: a store that marks a later entry of a key latest
+delete marker there means the object is deleted. Swath checks this: a store that marks a later entry of a key latest
 stops the run (exit 1, `cause` `protocol`; not resumable: list again), rather than writing a second `is_latest` row or a key's entries out of order.
-Backblaze B2 does both, and swath repairs its pages on B2 (a `backblazeb2.com` endpoint, or `--s3-compat b2`:
+Backblaze B2 does both, and Swath repairs its pages on B2 (a `backblazeb2.com` endpoint, or `--s3-compat b2`:
 [S3-compatible stores](sources/s3.md#s3-compatible-stores)). On GCS, the last row of a name's group is the newest
 generation; it is live (`is_latest`) only if `deleted_at` is null, and a GCS name may have no live generation. On Azure Blob
 a name's `is_latest` row, when it has one, is its last; a versioned blob that was deleted has only previous
@@ -43,7 +43,7 @@ lists generations at the cost of live objects. Azure Blob lists every entry with
 format (Arrow where the account has it): each request costs a listing operation, as always, and the entries
 multiply the pages; Microsoft recommends fewer than 1,000 versions per blob for listing performance.
 
-**Permissions and refusals.** S3 needs `s3:ListBucketVersions` (`s3:ListBucket` alone answers 403, and swath
+**Permissions and refusals.** S3 needs `s3:ListBucketVersions` (`s3:ListBucket` alone answers 403, and Swath
 never falls back to a current-object listing); GCS needs the same `storage.objects.list`; Azure Blob the same
 permission to list (a SAS with `l`, anonymous access to a public container). Text rows carry the
 versions schema's columns: S3's `version_id`, `is_latest` and `is_delete_marker` (a delete marker's `size` and

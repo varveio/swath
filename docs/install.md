@@ -1,10 +1,10 @@
 # Install
 
-swath is one static binary with nothing else to install. On macOS and Linux, [Homebrew](#homebrew) can install
+Swath ships as one static binary, `swath`, with nothing else to install. On macOS and Linux, [Homebrew](#homebrew) can install
 it; otherwise download a release and put `swath` on your `PATH`.
 [Verifying the download](#verify-the-download) first is optional.
 
-The newest published build is swath 0.4.0, on the [releases page](https://github.com/varveio/swath/releases).
+The newest published build is Swath 0.4.0, on the [releases page](https://github.com/varveio/swath/releases).
 Coming from 0.3.2: the command line and the dataset format are new
 ([moving from 0.3.2](https://github.com/varveio/swath/releases/tag/v0.4.0)).
 
@@ -110,6 +110,9 @@ if ($LASTEXITCODE -ne 0) { Write-Error "download failed: $Archive" } else { & {
 } }
 ```
 
+Releases from 0.5.0 also have a `windows-arm64` archive for Windows on ARM: write `arm64` for `amd64` in the
+two names above. 0.4.0 has only `windows-amd64`, which Windows on ARM runs emulated.
+
 `curl.exe` comes with Windows 10 (version 1803 and later) and Windows 11; write it with `.exe`, because in
 Windows PowerShell `curl` is another name for `Invoke-WebRequest`. Then add `%LOCALAPPDATA%\Programs\swath`
 to your user `PATH` (Settings, "Edit environment variables for your account") and open a new terminal.
@@ -119,7 +122,7 @@ investigate. With `swath` on your `PATH`, continue with [Your first inventory](f
 
 ## Verify the download
 
-Verifying is optional. Do it when you need proof that the archive is the one swath's release workflow built
+Verifying is optional. Do it when you need proof that the archive is the one Swath's release workflow built
 and published, for example before installing it on shared or production machines. Verify after downloading
 and before installing: download the archive and the checksum files below, run the checks in the same shell
 and directory, then install the archive you checked. If a check fails, do not install it.
@@ -186,7 +189,7 @@ if ($Ok) { "OK" } else { Write-Error "checksum mismatch: do not use $Archive" }
 
 ### Signature
 
-Needs [cosign](https://docs.sigstore.dev/). It proves that `SHA256SUMS` was signed by swath's release
+Needs [cosign](https://docs.sigstore.dev/). It proves that `SHA256SUMS` was signed by Swath's release
 workflow for this release's tag, so with the checksum it ties the archive to that workflow. It prints
 `Verified OK`:
 
@@ -207,7 +210,7 @@ cosign verify-blob --bundle SHA256SUMS.sigstore.json `
 ### Build attestation
 
 Needs the [GitHub CLI](https://cli.github.com/) (`gh`), logged in (`gh auth login`); without a login it fails
-with exit 4. It proves that the archive itself was built by swath's release workflow for this release's tag,
+with exit 4. It proves that the archive itself was built by Swath's release workflow for this release's tag,
 from the build attestation that workflow recorded:
 
 ```bash
@@ -311,10 +314,11 @@ On one tester's machine that build took under 4 minutes and the cache grew to ab
 
 ## Platforms
 
-Release binaries run on Linux (x86-64 and ARM64), macOS (Intel and Apple silicon) and Windows (x86-64),
-with the same commands everywhere: dataset runs of S3, GCS and Azure Blob sources listed by key ranges keep their journal and
+Release binaries run on Linux (x86-64 and ARM64), macOS (Intel and Apple silicon) and Windows (x86-64, and
+ARM64 from 0.5.0),
+with the same commands everywhere: dataset runs of S3, GCS and flat-namespace Azure Blob sources keep their journal and
 `swath resume` continues them on all three. A journaled run needs an output on a filesystem that syncs
-directories; on Windows swath checks this when the run starts and refuses one that cannot
+directories; on Windows Swath checks this when the run starts and refuses one that cannot
 ([known limits](troubleshooting.md#known-limits)).
 
 ## Shell completion

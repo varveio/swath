@@ -439,6 +439,9 @@ Discarded speculative work is `overfetch_keys` and `child_empty.*` below.
 | `credentials.refreshes` | count | refreshes |  | signing credentials fetched after the first: ahead of their expiry (by the smaller of 5 minutes and a quarter of their lifetime), or renewed; 0 for credentials that do not expire, --anonymous, a bearer token or a supplied client |
 | `credentials.expired_refreshes` | count | refreshes |  | renewals fetched after an expired-token answer (ExpiredToken, ExpiredTokenException, TokenRefreshRequired) to credentials that can expire, its request retried once: one per generation of credentials, however many requests it refused |
 | `b2.long_key_restarts` | count | pages |  | Backblaze B2 pages that ended on a key over 1,023 bytes, continued by start-after its longest prefix that B2 takes (B2 refuses its own continuation token there), the keys at or below the page's last dropped |
+| `token_check.pages` | count | pages |  | range-engine pages that ended on an entry XML cannot carry (a C0 control other than tab and newline, U+FFFE, U+FFFF, invalid UTF-8) with a continuation token, whose next page was checked against a start-after listing (a store that writes the key into the token as text changes it there) |
+| `token_check.requests` | count | requests |  | start-after list requests sent to check those tokens |
+| `token_check.unverified` | count | pages |  | of token_check.pages, those not checked: the entry after the page's last was more than 4 pages past the bound, or behind another such entry |
 | `b2.versions_reordered` | count | pages |  | Backblaze B2 ListObjectVersions pages whose delete markers came before their versions, put in S3's order (key, then newest first) |
 | `b2.latest_cleared` | count | entries |  | Backblaze B2 entries marked IsLatest on a version-id-marker continuation, of the marker's key, where none can be the latest; cleared |
 <!-- s3:end -->
@@ -490,6 +493,9 @@ the run (`protocol`), so a report shows at most one of them; `tree.limit.*` are 
 | `credentials.refreshes` | count | refreshes |  | signing credentials fetched after the first: ahead of their expiry (by the smaller of 5 minutes and a quarter of their lifetime), or renewed; 0 for credentials that do not expire, --anonymous, a bearer token or a supplied client |
 | `credentials.expired_refreshes` | count | refreshes |  | renewals fetched after an expired-token answer (ExpiredToken, ExpiredTokenException, TokenRefreshRequired) to credentials that can expire, its request retried once: one per generation of credentials, however many requests it refused |
 | `b2.long_key_restarts` | count | pages |  | Backblaze B2 pages that ended on a key over 1,023 bytes, continued by start-after its longest prefix that B2 takes (B2 refuses its own continuation token there), the keys at or below the page's last dropped |
+| `token_check.pages` | count | pages |  | range-engine pages that ended on an entry XML cannot carry (a C0 control other than tab and newline, U+FFFE, U+FFFF, invalid UTF-8) with a continuation token, whose next page was checked against a start-after listing (a store that writes the key into the token as text changes it there) |
+| `token_check.requests` | count | requests |  | start-after list requests sent to check those tokens |
+| `token_check.unverified` | count | pages |  | of token_check.pages, those not checked: the entry after the page's last was more than 4 pages past the bound, or behind another such entry |
 | `tree.folders_started` | count | folders |  | folders whose listing began (the walk's root and every child folder) |
 | `tree.folders_completed` | count | folders |  | folders read whole, checked, sorted and handed on |
 | `tree.pages` | count | pages |  | delimited listing pages answered (a page the client retried is one) |
@@ -517,6 +523,10 @@ the run (`protocol`), so a report shows at most one of them; `tree.limit.*` are 
 | `tree.violations.token` | count | pages |  | a truncated page without a continuation token, or with one the folder already returned: the run stops, protocol |
 | `tree.scope_exact_prefixes` | count | scopes |  | partial scopes filtered by raw bytes on a service that matches and folds prefixes without normalizing names |
 | `tree.scope_exact_aliases` | count | folders |  | out-of-scope folders skipped on a byte-exact service whose normalized names could overlap the partial prefix |
+| `tree.resume_folders_reread` | count | folders |  | folders on the path to a resumed run's last published key, read whole again to drop what sorts at or before it |
+| `tree.resume_skipped_folders` | count | folders |  | child folders wholly before a resumed run's last published key: left out without a request |
+| `tree.resume_checked_folders` | count | folders |  | folders wholly before a resumed run's last published key that are read again to be checked, nothing of them emitted: those whose name may have another Unicode spelling, and every folder below one |
+| `tree.resume_skipped_objects` | count | objects |  | objects listed again by a resumed run at or before its last published key: left out |
 <!-- s3-tree:end -->
 
 Every object-store attempt is normalized once into an error carrying transient, throttle and timeout

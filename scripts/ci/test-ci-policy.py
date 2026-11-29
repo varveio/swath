@@ -203,7 +203,10 @@ class PolicyTests(unittest.TestCase):
         # The plan step of acceptance.yml: the legs each `platforms` value expands to.
         runners = {'linux-amd64': 'ubuntu-latest', 'linux-arm64': 'ubuntu-24.04-arm',
                    'darwin-arm64': 'macos-latest', 'darwin-amd64': 'macos-15-intel',
-                   'windows-amd64': 'windows-latest'}
+                   'windows-amd64': 'windows-latest', 'windows-arm64': 'windows-11-arm'}
+        # v0.4.0 has no windows-arm64 archive: the candidate's leg there runs against the
+        # windows-amd64 one's swath-replay, and the baseline has no leg.
+        released = [target for target in runners if target != 'windows-arm64']
         # A call passes both inputs; a dispatch passes none and runs the baseline on every target.
         dispatch = ACCEPTANCE_WORKFLOW.split('\n  workflow_dispatch:', 1)[1].split('\n')
         self.assertEqual(dispatch[0], '')
@@ -211,11 +214,11 @@ class PolicyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / 'output'
             for feeder, platforms, targets in [('candidate', 'all', list(runners)),
-                                               ('baseline', 'all', list(runners)),
+                                               ('baseline', 'all', released),
                                                ('candidate', 'linux', ['linux-amd64']),
                                                ('candidate', 'off', ['off']),
                                                ('baseline', 'off', ['off']),
-                                               ('', '', list(runners))]:
+                                               ('', '', released)]:
                 output.write_text('')
                 subprocess.run(['bash', '-c', run_step('Acceptance legs', ACCEPTANCE_WORKFLOW)],
                                env=dict(os.environ, FEEDER=feeder, PLATFORMS=platforms,
@@ -230,6 +233,8 @@ class PolicyTests(unittest.TestCase):
                     self.assertEqual(row['runner'], runners[row['target']])
                     self.assertRegex(row['duckdb_sha256'], r'^[0-9a-f]{64}$')
                     self.assertTrue(row['duckdb'].startswith('duckdb-cli-'))
+                    self.assertEqual(row.get('released'),
+                                     'windows-amd64' if row['target'] == 'windows-arm64' else None)
             for platforms in ['', 'windows', 'true']:
                 output.write_text('')
                 run = subprocess.run(['bash', '-c', run_step('Acceptance legs', ACCEPTANCE_WORKFLOW)],

@@ -1,6 +1,6 @@
 # swath du
 
-swath du totals SOURCE's objects (a local tree's files), the space they take on disk and their lengths, and their newest time, per prefix down to a depth.
+`swath du` totals SOURCE's objects (a local tree's files), the space they take on disk and their lengths, and their newest time, per prefix down to a depth.
 
 ## Synopsis
 
@@ -206,7 +206,7 @@ sizes) with exit 2.
 - <a id="option-s3-listing"></a>[`--s3-listing auto|range|tree`](#option-s3-listing)\
   list by key ranges (range) or folder by folder (tree) (default `auto`)
 
-  auto: key ranges, except on Cloudflare R2 (--s3-compat), which does not list keys in byte order: folder by folder there. tree lists each folder by continuation tokens, read whole and sorted in memory; no --all-versions, and a dataset run cannot be resumed. Part of the resume identity.
+  auto: key ranges, except on Cloudflare R2 (--s3-compat), which does not list keys in byte order: folder by folder there. tree lists each folder by continuation tokens, read whole and sorted in memory; no --all-versions. Part of the resume identity.
 
 - <a id="option-s3-fetch-owner"></a>[`--s3-fetch-owner`](#option-s3-fetch-owner)\
   fill owner_id and owner_display_name
@@ -412,5 +412,5 @@ See [swath(1)](swath.md#environment) and [Sources](../sources/README.md).
 
 ## See also
 
-[swath list](swath-list.md), [swath show](swath-show.md), [Output](../output.md#du-rows),
+[`swath list`](swath-list.md), [`swath show`](swath-show.md), [Output](../output.md#du-rows),
 [Filters](../filters.md), [Sources](../sources/README.md)

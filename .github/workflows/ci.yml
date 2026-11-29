@@ -344,7 +344,7 @@ jobs:
         if: needs.changes.outputs.go == 'true' || needs.changes.outputs.acceptance != 'off'
         run: |
           set -euo pipefail
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
             staged="$RUNNER_TEMP/acceptance-candidate/${target%/*}-${target#*/}"
             mkdir -p "$staged"
             ext=
@@ -623,8 +623,8 @@ jobs:
   # The black-box acceptance suite (acceptance/, its own module) on built binaries, through the
   # reusable acceptance.yml. The policy picks the legs: `acceptance` the candidate's (go-build's
   # binaries of this commit against the v0.4.0 swath-replay; linux on a PR that selects the main
-  # module, all five targets on main, dispatch, full-scope and cross-OS PRs and suite changes), and
-  # `acceptance_baseline` the published v0.4.0 archives' (all five when the suite or its workflow
+  # module, all six targets on main, dispatch, full-scope and cross-OS PRs and suite changes), and
+  # `acceptance_baseline` the published v0.4.0 archives' (all five it has when the suite or its workflow
   # changes, and on dispatch). Neither job has a job-level `if:`: with no leg selected, the called
   # workflow runs one `off` leg whose steps skip, so the job succeeds and ci-gate stays strict.
   acceptance-baseline:

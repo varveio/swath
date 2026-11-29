@@ -90,7 +90,7 @@ def select(paths, event, *, force_full=False, unknown=False, build_tags=False, t
 
 def acceptance(paths, out, event, *, unknown=False):
     """The acceptance suite's legs (.github/workflows/acceptance.yml): `acceptance` the candidate's,
-    go-build's binaries of this commit (off, linux for linux-amd64, or all five targets), and
+    go-build's binaries of this commit (off, linux for linux-amd64, or all six targets), and
     `acceptance_baseline` the published v0.4.0 archives' (off or all). A change to the suite or its
     workflow runs both on every target; a full run (main, dispatch, ci:full, CI changes) and a pull
     request that selects the cross-OS legs (`platforms`) the candidate on every target; any other

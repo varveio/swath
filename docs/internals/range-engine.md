@@ -57,7 +57,7 @@ ends it. A truncated page without a token or a descending/repeated key is an err
 keys are described below). Empty continuing pages follow their tokens under the bounded cycle and
 progress checks in [contracts.md](contracts.md#execution-and-recovery).
 
-**What is trusted, and the end check.** swath takes a page that is not truncated as the end of its range.
+**What is trusted, and the end check.** Swath takes a page that is not truncated as the end of its range.
 On a provider whose requests carry an end bound (GCS's `endOffset`, Azure through its adapter) that is all
 such a page says. S3 sends no end bound, so there a page that is not truncated says more: the scope holds no
 key after the page's last key `L` (after the request's start, for an empty page). In a healthy run only ranges
@@ -291,7 +291,7 @@ The default is measured against `swath diag list --no-seed` on production key li
 ([measurements](measurements.md#engine-campaign-2026-11-07-prod-key-lists-through-a-fake-at-50-ms)), and on
 100 to 10,000 keys ([measurements](measurements.md#red-team-fixes-2026-11-07)).
 
-The seed only paginates and descends narrow levels, in parallel waves, under fixed budgets. Java swath's hybrid
+The seed only paginates and descends narrow levels, in parallel waves, under fixed budgets. Java Swath's hybrid
 seed descent (`HybridSeedPlanner`: a walk of the folder hierarchy that classifies truncated levels, samples
 ambiguous folders and cuts dense flat folders into radix bands) has no counterpart: measured on the replayed
 recordings it gave no gain on any of them and 30-60 % more requests on the shallow ones

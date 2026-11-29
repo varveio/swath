@@ -2,7 +2,7 @@
 
 A path lists a directory and everything below it, or a single file as its one row. Its rows are entries:
 files (every kind that is not a directory: regular files, symbolic links, devices) and directories, each
-directory's key ending in `/`. swath walks the directory through the operating system, so a mounted share
+directory's key ending in `/`. Swath walks the directory through the operating system, so a mounted share
 (NFS, SMB, a FUSE mount) lists as any directory does.
 
 ## The smallest command
@@ -17,11 +17,11 @@ inventory.
 
 ## Permissions
 
-swath needs to read the directories it walks and to stat their entries; it never opens a file's contents.
+Swath needs to read the directories it walks and to stat their entries; it never opens a file's contents.
 A root directory that does not exist or cannot be opened (permissions) stops the run before anything is
 written, with exit 1 and one line on stderr (`swath: DIR: permission denied`).
 
-Entries below the root that cannot be read (permissions) are left out: swath names up to five of them with
+Entries below the root that cannot be read (permissions) are left out: Swath names up to five of them with
 their cause on stderr and exits 3, its last line counting them; the report's `outcome.unreadable` and the
 dataset's `coverage.unreadable` hold the count ([Troubleshooting](../troubleshooting.md#entries-could-not-be-read)).
 
@@ -92,6 +92,6 @@ repeat.
   filesystem allows (255 bytes on most) stays an error. Windows takes long paths as they are. An output
   inside such a root, named through a symbolic link to the root rather than below its own path, stops the
   run with an error instead of being left out of the listing.
-- A walk is not a snapshot: entries created, changed or removed while swath walks may or may not appear. A
+- A walk is not a snapshot: entries created, changed or removed while Swath walks may or may not appear. A
   file removed during the walk is not counted as unreadable; a directory removed after the walk found it and
   before it read it is, so the run reports incomplete and exits 3.

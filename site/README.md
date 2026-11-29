@@ -12,7 +12,7 @@ every push to `main`. Nothing about the published site is stored in a branch.
 | Path | What it is |
 | --- | --- |
 | `index.md` | The home page, served at `/`. |
-| `field-guide/` | The field guide, served at `/field-guide/`: how swath divides a listing, orders it and resumes it, on the home page's run. `index.md` holds the text and its diagrams (inline SVG in the theme's colors) and imports three Vue components: `MiniModel.vue`, the animated miniature model (`mini-model.ts` runs it, `ModelFrame.vue` draws a frame; still frames with `prefers-reduced-motion`), and `RunSeeds.vue` and `RunInFlight.vue`, the run's figures, drawn from `run-figures.json` (below). |
+| `field-guide/` | The field guide, served at `/field-guide/`: how Swath divides a listing, orders it and resumes it, on the home page's run. `index.md` holds the text and its diagrams (inline SVG in the theme's colors) and imports three Vue components: `MiniModel.vue`, the animated miniature model (`mini-model.ts` runs it, `ModelFrame.vue` draws a frame; still frames with `prefers-reduced-motion`), and `RunSeeds.vue` and `RunInFlight.vue`, the run's figures, drawn from `run-figures.json` (below). |
 | `moved/` | Short pages for addresses that were published once or that readers type (`/docs/sources`, `/docs/commands/`, `/docs/reference/`): each says where the content is now, and forwards where one page replaces it. `MOVED` in `.vitepress/config.mts` maps them; they are not in search or the sitemap. |
 | `.vitepress/config.mts` | Navigation, sidebar, search, the pages that are published and the link rewriting. |
 | `.vitepress/theme/` | The default theme with Varve's colors and fonts (Inter, Geist Mono, self-hosted from npm), the development-docs notice and the home page's terminal example (`index.ts`); no custom components. |
@@ -136,7 +136,7 @@ the file lands in the site and what the page references) and run
 
 `static/data/channel.json` names the version the site offers: `{"channel": "release", "version": "X.Y.Z"}`
 while the documentation describes a release, `{"channel": "main", "version": "X.Y.Z-rc.N"}` while it describes
-`main` ahead of one. Update it together with the "The newest published build is swath X, ..." sentence on the
+`main` ahead of one. Update it together with the "The newest published build is Swath X, ..." sentence on the
 home page and in `docs/install.md`, the image tags in `docs/install.md` and the release's heading in
 [`CHANGELOG.md`](../CHANGELOG.md). The channel check requires that sentence on both pages and fails while any
 of them disagree, and on the release channel it also fails unless the version is the newest released version

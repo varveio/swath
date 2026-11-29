@@ -76,7 +76,7 @@ three:
   completes: on AWS the later *start* decides (an upload dates from its initiation). The check expected the later
   completion; Tigris and R2 do that, Backblaze B2 does what AWS does.
 
-**swath-replay** (`cmd/swath-replay`) is read-only, so it was judged with `-read-only` on the fixture `-fixture`
+**`swath-replay`** (`cmd/swath-replay`) is read-only, so it was judged with `-read-only` on the fixture `-fixture`
 writes (1,637 keys, served from a `.tsv`): every check that only lists conforms, `-costly` ones included. The 8
 checks that write (`key-charset`, `nfd-nfc-distinct`, `metadata`, `versions-*`, `conditional-put`,
 `overwrite-order`) cannot run there. `TestSwathReplay` pins this.
@@ -85,8 +85,8 @@ checks that write (`key-charset`, `nfd-nfc-distinct`, `metadata`, `versions-*`, 
 
 - A prefix or start-after that is not valid UTF-8 is read as text, each invalid byte as U+FFFD: `prefix=%C3` is
   echoed `%EF%BF%BD`, `prefix=phase3%2F%C3` `phase3/%EF%BF%BD`, the same as `prefix=%EF%BF%BD`; `start-after=%C3`
-  likewise. swath-replay does the same (it decodes as Java does).
-- A start-after holding a C0 control is accepted: `start-after=phase3%2F%01` is echoed `phase3/%01` and lists. swath's
+  likewise. `swath-replay` does the same (it decodes as Java does).
+- A start-after holding a C0 control is accepted: `start-after=phase3%2F%01` is echoed `phase3/%01` and lists. Swath's
   bound policy (`AcceptBound`) never sends one, so this costs nothing, but its stated reason (S3 refuses them) does
   not hold for this request.
 - `max-keys=1500` returns 1,000 keys and echoes 1500.
@@ -97,10 +97,10 @@ Tigris's three silent deviations, each confirmed in the raw answers:
 
 - **Continuation token** (`token-resume`): the token is the page's last key as XML text, a C0 control or U+FFFF
   written as U+FFFD, so the next page resumes from those bytes: keys after the real key are skipped, or the key
-  is sent again. swath's range engine checks such tokens in [#730](https://github.com/varveio/swath/pull/730) (open).
+  is sent again. Swath's range engine checks such tokens since [#730](https://github.com/varveio/swath/pull/730).
 - **ListObjectVersions markers** (`versions-order`, `versions-latest`): `NextKeyMarker` is written the same way
   (`x\x01` as `x\xef\xbf\xbd`), and the page after it is empty and final: three keys' versions were never listed.
-  swath's versions listing does not check this.
+  Swath's versions listing does not check this.
 - **A folder's marker at a page end** (`delimiter-paginated`): `prefix=FOLDER/&delimiter=/&max-keys=1` answers the
   marker `FOLDER/` alone with `IsTruncated` false and no token, while `FOLDER/0` and `FOLDER/1` follow; without the
   delimiter, or at `max-keys` 2, the answer is right.
@@ -195,7 +195,7 @@ The binary was built with `./build.sh` immediately before committing the review 
 identifies `0f8f371f-dirty`; its production source is identical to `67cc5a2c`.
 These are correctness checks, not performance comparisons.
 
-The independent oracle used the Data Lake endpoint, not swath's Blob listing path:
+The independent oracle used the Data Lake endpoint, not Swath's Blob listing path:
 `GET https://overturemapswestus2.dfs.core.windows.net/release` with `resource=filesystem`,
 `directory=2026-10-21.0`, `recursive=true`, `maxResults=5000` and `x-ms-version: 2023-11-03`.
 It followed `x-ms-continuation`, appended `/` to directory names, and sorted the resulting keys by
@@ -282,7 +282,7 @@ or native macOS/Windows performance. Reproduction commands are in [testing.md](t
 
 ## Cloudflare R2, first run (2026-11-27)
 
-swath at commit `f579bd64` (bench tools from this change), Go 1.27.4, `CGO_ENABLED=0`, on the host above, through an
+Swath at commit `f579bd64` (bench tools from this change), Go 1.27.4, `CGO_ENABLED=0`, on the host above, through an
 HTTPS proxy. One R2 bucket, `swath-test`, through the S3-compatible endpoint
 `https://ACCOUNT.r2.cloudflarestorage.com` with `--s3-region auto`, signed with the keys of an R2 API token
 with Object Read & Write on that bucket only. Every object is empty, so sizes were not checked; counts and keys were.
@@ -341,7 +341,7 @@ with `protocol`. No run had a contradicted, raced or omitted `end_check` claim, 
 never ended a listing early, and no run stopped with `omitted_keys`.
 
 **A silent miss.** `r2test/markers/` holds 40 folders, each a marker (`f000/`) and 30 keys (`f000/0000`…). With
-`-j 32` swath exited 0 and wrote 1,200 of the 1,240 keys, in order, without any of the 40 markers; `end_check` made
+`-j 32` Swath exited 0 and wrote 1,200 of the 1,240 keys, in order, without any of the 40 markers; `end_check` made
 2 claims and found nothing. With `-j 8` and `-j 1` it stopped with `protocol`. Ranges are cut at folder names: the
 range that ends at `f000/` stops at `f000/0000`, which R2 sends before the marker, and the one that starts after
 `f000/` does not get it. With 1,020 keys per folder (`folder_objects`) the marker falls on a second page, where R2
@@ -402,7 +402,7 @@ OS `macos-latest`.
 
 ## Space on disk in a Windows directory listing, 2026-11-25
 
-What the directory listing swath reads on Windows (`readDir`: `GetFileInformationByHandleEx`) says of each
+What the directory listing Swath reads on Windows (`readDir`: `GetFileInformationByHandleEx`) says of each
 file's space on disk, against what a call per file says, on a GitHub `windows-latest` runner: NTFS on `C:\`,
 4,096-byte clusters (#568). "Listing" is `AllocationSize` of `FileIdBothDirectoryInfo`; `FileFullDirectoryInfo`
 gave the same in every row. "Handle" is `FILE_STANDARD_INFO` through a handle to the file, which is current;
@@ -428,7 +428,7 @@ listing's file ID equalled the handle's file index in every row.
 | being written: 2 MiB, open, flushed | 2,097,152 | 2,228,224 | 2,097,152 | 2,228,224 |
 | being written: 2 MiB, closed | 2,097,152 | 2,097,152 | 2,097,152 | 2,097,152 |
 
-The listing agrees with every other way to ask for compressed and sparse files, flushed or not, so swath takes
+The listing agrees with every other way to ask for compressed and sparse files, flushed or not, so Swath takes
 it with no call per file. GCFS gives an uncompressed, unsparse file's length, not its clusters, so it is not
 the space on disk there. Under a hard link's other names, and for a file being written, the listing lags until
 that name is opened or the file is flushed or closed: NTFS refreshes the copy in the entry a file was opened
@@ -908,7 +908,7 @@ took longer at 2,048 workers than at 1,024 is not established by this run.
 ### The same bucket on 64 vCPUs at 2,048 workers (sentinel-cogs, 2026-11-17)
 
 Later the same day, one GCP Batch job on one standard n4-highcpu-64 (64 vCPU, 125 GiB) in us-east1-b with a
-1,500 GB hyperdisk-balanced disk, the release archive of swath 0.4.0 (checked against `SHA256SUMS`; it prints
+1,500 GB hyperdisk-balanced disk, the release archive of Swath 0.4.0 (checked against `SHA256SUMS`; it prints
 `swath 0.4.0 (7e75c77f59c9cc31248e6d1326d9140cb8be5567)`), listing `s3://sentinel-cogs` (AWS us-west-2)
 anonymously. Arms one after another on that VM, each capped at 40 minutes, output on the VM's disk and deleted
 after each arm, everything but the worker count at its default:
@@ -1239,7 +1239,7 @@ duckdb -column -c "SELECT
 - **The terminal view** is a later bare `swath du` of the whole bucket, run once on 2026-11-16 at 07:27:33
   UTC with main at `1085eb58`, on the same VM, as
   `script -qfec 'stty cols 100 rows 40; TZ=UTC ./swath du s3://noaa-gestofs-pds --anonymous --s3-region us-east-1' /dev/null`,
-  so swath drew its terminal view at that size, with dates in UTC. The view ended after 8 lines: no other prefix
+  so Swath drew its terminal view at that size, with dates in UTC. The view ended after 8 lines: no other prefix
   holds 0.5% of the bucket. Other work shared the VM (load average 2.34 after it). Wall and peak memory are from
   `/usr/bin/time -v` around it. The view prints no request count, and the run was not repeated to get one; the
   runs above made 39,016 to 39,191. The bucket had grown by 16,381 objects since the runs above.
@@ -1275,7 +1275,7 @@ script -qfec 'stty cols 100 rows 30; TZ=UTC ./swath du s3://1000genomes --anonym
 |---|---:|---:|---:|---:|---|
 | **bare `du`, 100x30 terminal (2026-11-16 11:21:13)** | 477,714 | 697 TiB | 3.5 s | 108 MiB | 25 lines, four levels deep |
 
-`script` gives swath a terminal of that size, so it draws its view, with dates in UTC. Wall time is swath's own
+`script` gives `swath` a terminal of that size, so it draws its view, with dates in UTC. Wall time is Swath's own
 closing line (3.5 s; `/usr/bin/time -v` around `script` measured 3.54 s) and peak memory is from `/usr/bin/time -v`.
 The view prints no request count. The page strips the escape codes and changes nothing else. One run, on one VM,
 on one day: an observation, not a rate.
@@ -1596,7 +1596,7 @@ v1.8.3 change (azcore v1.24.0, explicit XML response format), both with Go 1.27.
 | hierarchy | 12.54 ± 0 % | 12.57 ± 3 % | ~ (p=0.10) | 485.3k, unchanged | 22.14 MiB, unchanged |
 
 The XML path costs the same. v1.8's `container` package imports `apache/arrow-go` for its Arrow listing format with no
-build tag to leave it out, so `cmd/swath` linked it before swath used Arrow (next section): stripped static binaries
+build tag to leave it out, so `cmd/swath` linked it before Swath used Arrow (next section): stripped static binaries
 40,194,208 to 45,015,200 bytes (+4.8 MB), 727 to 767 packages, 34 of the 40 from Arrow and its dependencies. Arrow's
 `arrow_json_stdlib` tag would save 1.4 MB of that; it is not used. Package initialisation grows by about 0.3 ms.
 
@@ -1642,7 +1642,7 @@ rows read past a span's end and discarded (rows handed to a sibling are not coun
 The seed cuts these listings for parallelism, not to page boundaries (on `Crime/`, 256 cuts gave 258 ranges; the seed does not count their populations), and a span reads until its first non-member, so
 most of each span's last page was discarded. At 1,000 the whole container listed in about half the wall time with a quarter
 less CPU and half the memory, for three times the requests (List Blobs is billed per request). 500 decoded about 5% fewer rows and used less memory
-(127 MB against 177) but nearly doubled the requests and took longer. The default became 1,000, which matches S3's page cap and the GCS page size swath uses. `EndBefore` (#226) would end each span at the
+(127 MB against 177) but nearly doubled the requests and took longer. The default became 1,000, which matches S3's page cap and the GCS page size Swath uses. `EndBefore` (#226) would end each span at the
 service and make large pages cheap again; revisit the default if it lands.
 
 ## Local filesystem walker
@@ -1769,7 +1769,7 @@ space: kernel CPU and syscall counts are the same (`strace -c`), and after this 
 **NFS: READDIRPLUS hints** (2026-11-09; same box, Linux 7.0 client, loopback NFS 4.2 over an ext4 image in a
 tmpfs). A cold count of
 a 200,000-file directory made 199,722 LOOKUP RPCs (`nfsstat -c`): the Linux client fetches attributes with the
-names only on a directory's first read unless more than 8 of its entries were looked up between reads, and swath
+names only on a directory's first read unless more than 8 of its entries were looked up between reads, and Swath
 read the whole directory before any stat. Statting 9 entries after each full read keeps READDIRPLUS on: no
 LOOKUPs, 95 READDIRs. Paired, 6 cold rounds: 5.85 s to 2.42 s, −57.9 % [−64.3, −49.3] (fdu 2.73 s, which stats
 each batch as it reads). Local ext4, the same directory warm, 20 rounds: −6.3 % [−19.0, +1.7], no cost. The box
@@ -2034,19 +2034,19 @@ requests after the 40 % kill (p90 0.99) and 0.22x after the 70 % kill (p90 0.43)
 **A MinIO listing anomaly.** A first MinIO fixture held the first 250,000 keys of `nara-1950-census`. On it,
 this MinIO answered every `start-after` inside `1950census/` with an empty page marked not truncated, even
 when the `start-after` was a stored key. `1950census/` sorts after its siblings `1950census-descriptions/`
-and `1950census-maps/`. A sequential continuation-token listing returned all 250,000 keys in order. swath
+and `1950census-maps/`. A sequential continuation-token listing returned all 250,000 keys in order. Swath
 splits ranges by `start-after`, so it listed 107,651 keys and lost the 142,349 under `1950census/` without
 an error, identically on every run. A three-key bucket of the same shape did not reproduce it.
 
-The key-file oracle is what caught the loss. A review of swath's requests found no construction fault: a
+The key-file oracle is what caught the loss. A review of Swath's requests found no construction fault: a
 `start-after` is sent only without a continuation token, data queries carry no delimiter, and values are
 percent-encoded once, slashes included. A raw-HTTP reproducer (`bench/minio_start_after.sh`, since replaced by
 `bench/s3compat`'s `start-after-in-folder`, which reproduces it on the same pinned image on 2026-11-29) showed the
-empty page with curl-signed requests alone, no swath and no SDK (re-run 2026-11-08 against the pinned image). A prefix
+empty page with curl-signed requests alone, no Swath and no SDK (re-run 2026-11-08 against the pinned image). A prefix
 query lists `1950census/43290879-Alabama/…-0001.jpg` first, yet `start-after=1950census/` and
 `start-after=` that stored key both return `KeyCount=0 IsTruncated=false`.
 
-swath trusts a page that is not truncated as the end of its range
+Swath trusts a page that is not truncated as the end of its range
 ([range-engine.md](range-engine.md)), so the campaign's MinIO fixture
 is a list without that shape.
 
@@ -2414,7 +2414,7 @@ change is included.
 
 ### Reader review fixes and decoder padding, 2026-11-10
 
-R1's review fixes on swath main `b546596a`, with both modules pinned to SeekParquet `e7aa75951776`
+R1's review fixes on Swath main `b546596a`, with both modules pinned to SeekParquet `e7aa75951776`
 (#48, decoder padding). The same benchmark cases, command, toolchain, GOMAXPROCS, host and 4M-row fixture
 as above; the manifest SHA-256 is unchanged. Three timed scans per case, after warm-up, with planning
 and splitting included. The shared-host load average fell from 11.31 to 7.12 during the run; timing is
@@ -2448,7 +2448,7 @@ proposed <0.01 target; this is cumulative allocated space, not a peak/live-memor
 
 `Stream` reading in one `seekparquet.Dataset.RangeBatches` pass (varve #124, R1b) against the paged `Stream`
 it replaced (`Range-pages`: `Range` requests of 1,024 rows, each re-seeking after the last; kept in
-`stream_test.go` as the oracle), in the same binary: swath main `4121c6fd` plus this change, both modules
+`stream_test.go` as the oracle), in the same binary: Swath main `4121c6fd` plus this change, both modules
 pinned to SeekParquet `b1c848a4d2d6` (#50 OffsetIndex cache, #54 RangeBatches). `BenchmarkReaderStream`,
 `-run '^$' -benchmem -benchtime 3x -count 3 -p 1`, under `flock /tmp/swath-gates.lock`, Go 1.27.4,
 linux/amd64, GOMAXPROCS 4, the shared 4-vCPU Xeon Platinum 8581C; load average 1.1 at the start, 1.9 at the
@@ -2476,7 +2476,7 @@ this host's noise of the plan-free pass. `TestStreamAllocations` measured 9.04 a
 `Scan` and `ScanBatches` split the plan into up to `shardsPerWorker` shards a worker and `Workers` goroutines
 take them in order, in place of exactly `Workers` shards with one goroutine each (varve#124: on an 18-core
 arm64 host and 57.9M commoncrawl objects, varve's overview took 3.9 s at one shard a core and 2.4 s asking for
-eight a core). swath main `1357c628` with the change, against the same tree with `scan.go` and `batch.go` as
+eight a core). Swath main `1357c628` with the change, against the same tree with `scan.go` and `batch.go` as
 on main, both with the same benchmark files; Go 1.27.4 (the module's toolchain), GOMAXPROCS 4, the shared
 4-vCPU host above, the 4M-row seed-1 fixture (20 row groups, so a scan has at most 20 shards), under `flock
 /tmp/swath-gates.lock`, other agents' test runs on the host throughout. `BenchmarkReaderScanSkewed` does 32
@@ -2534,7 +2534,7 @@ measured here.
 
 `Totals` scanning in parallel shards over borrowed batches (varve #124, plain refresh) against the serial
 `Totals` it replaced (`serial`: one `RangePlan.Scan` of owning rows plus a count plan per path; kept in
-`totals_test.go` as `serialTotals`, the oracle), in the same binary: swath main `c97fda1b` (the shard queue,
+`totals_test.go` as `serialTotals`, the oracle), in the same binary: Swath main `c97fda1b` (the shard queue,
 eight shards a worker) plus this change, SeekParquet `586dcb7` (#55, key page buffers reused) in both modules.
 `BenchmarkReaderTotals`, `-run '^$' -benchtime 3x -count 3 -p 1`, under `flock /tmp/swath-gates.lock`, Go 1.27.4,
 linux/amd64, GOMAXPROCS 4, the shared 4-vCPU Xeon Platinum 8581C; load average 2.6 at the start, 3.4 at the
@@ -2566,7 +2566,7 @@ interleaved three times on the same fixture (load average 0.6 to 4.4 during the 
 
 `go/reader` and the replay store moved to SeekParquet's redesigned read API (`Plan`/`Scan`/`Rows`,
 `ColumnView` accessors in place of `[]parquet.Value`; candidate `22318bd745a0`, merged as `b26862f2b4c8` with
-identical content) against swath main `3021bfd6` (SeekParquet `586dcb7fa54c`), each built from its own tree
+identical content) against Swath main `3021bfd6` (SeekParquet `586dcb7fa54c`), each built from its own tree
 with the same uncommitted peak-memory harness added. Go 1.27.4, linux/amd64, GOMAXPROCS 4, a shared 4-vCPU
 Xeon @ 2.30 GHz loaded by other agents' runs throughout (load average 2 to 8): six interleaved rounds, each
 round main's binary then this branch's. Reader: `SWATH_READER_BENCH_ROWS=1000000` (the seed-1 generated
@@ -2590,10 +2590,10 @@ dataset). `benchstat`, n=6; "~" is no significant difference (p ≥ 0.05). Indic
 `Scan`'s gain is its decoding: each object is decoded from the borrowed batch (the row decoder over a borrowed
 row, the key cloned) instead of from an owning copy of every row, which the module's former row-callback
 `RangePlan.Scan` made. The batch paths (`ScanBatches`, `Totals`, the window fill) read the same decoded
-values through `ColumnView`'s typed accessors, which inline at swath's call sites (`-gcflags=-m=2`) with no
+values through `ColumnView`'s typed accessors, which inline at Swath's call sites (`-gcflags=-m=2`) with no
 bounds check left in the per-value loops (`-d=ssa/check_bce`).
 
-Keeping a callback's error apart from the module's (a callback's `seekparquet.Stop` is swath's error, not a
+Keeping a callback's error apart from the module's (a callback's `seekparquet.Stop` is Swath's error, not a
 stop) in `Scan`'s and `ScanBatches`' own callbacks, against `ec1e5756`'s wrapper that added an indirect call
 per batch: the same six interleaved rounds of `BenchmarkReaderScan` and `BenchmarkScan`, every sec/op, B/op and
 allocs/op ~ (geomean +0.05% time).
@@ -2617,17 +2617,17 @@ later; the absent-column fill packs a 200,000-row part lacking `etag`, `owner_id
 
 ## The seekparquet module's part writer, 2026-11-08
 
-The part encoder moved from swath's writer to the seekparquet module's (`write.NewPart`, pages through
+The part encoder moved from Swath's writer to the seekparquet module's (`write.NewPart`, pages through
 `PartWriter.WritePage`); the bytes are unchanged (`TestFooterOnlyChange`). Writer alone, 300,000 rows of
 `parquetout`'s test schema, one part, best of four alternating runs on one shared Xeon Platinum 8581C host:
 
-| | swath writer (main 5de12601) | module, `WriteRows` (6dba953c) | module, `WritePage` (6401109d) |
+| | Swath writer (main 5de12601) | module, `WriteRows` (6dba953c) | module, `WritePage` (6401109d) |
 |---|---|---|---|
 | one column goroutine | 1,303 k rows/s | 803 (−37 %) | 1,235 (−5 %) |
 | four column goroutines | 2,166 k rows/s | 914 (−58 %) | 1,907 (−12 %) |
 
-`WriteRows` checks and copies every row; `WritePage` borrows the values from swath's page of rows, and what
-remains is its serial key-order check. Admission is back at swath's price (31.5 MiB an S3 encoder; the heap
+`WriteRows` checks and copies every row; `WritePage` borrows the values from Swath's page of rows, and what
+remains is its serial key-order check. Admission is back at Swath's price (31.5 MiB an S3 encoder; the heap
 gate held four local writers, inputs retained, at 219.5 of 244 MiB).
 
 Shape suite, `nightly.yml` `go-shapes` dispatched on `main` and on the `WritePage` commit together (4-CPU
@@ -2726,7 +2726,7 @@ directory per step). It is functional evidence and descriptive startup and resou
 comparison: capacity is the s3-listing-study replay qualification's (varveio/s3-listing-study#37), not measured
 here.
 
-**Configuration.** swath `ff20e3df` (both servers, the lister, `replaydiff`, `diffds`); the converter
+**Configuration.** Swath `ff20e3df` (both servers, the lister, `replaydiff`, `diffds`); the converter
 `bench/replay/adoptfixture` at `cd453c59` (`archive/replay-adopt-fixture`, built in a separate checkout, not
 merged). One n4-standard-16 (16 vCPU, Xeon Platinum 8581C, 64 GB), Spot, nothing else running; container
 `eclipse-temurin:25-jdk-noble` (Temurin 25.0.4+7, the base `Dockerfile.replay` pins), Go 1.27.4, Python 3.12.3,
@@ -2797,10 +2797,10 @@ The Go server builds the list index before it serves: 3.38 s of blockchain's sta
 comparison; their wall times are recorded, not compared.
 
 **Runs before this one** (receipts beside it, under `swath-352/`): `20261110-2248-probe` (synthetic-10k only,
-swath `2f9805bd`, before the review fixes to the script) passed. `20261110-2303` (swath `32050133`) failed on
+Swath `2f9805bd`, before the review fixes to the script) passed. `20261110-2303` (Swath `32050133`) failed on
 blockchain only: every replaydiff run passed and six of seven fixture pairs were diffds-identical, both
 blockchain listings had 143,008,674 rows, but `diffds.py`'s SQL `EXCEPT ALL` ran out of memory (50.2 GiB of
-50.2 GiB pinned); diffds gained its bounded streaming method for that. `20261110-2354` (swath `3e46d3d2`, the
+50.2 GiB pinned); diffds gained its bounded streaming method for that. `20261110-2354` (Swath `3e46d3d2`, the
 first streaming method, since revised after review) was cancelled and superseded by this run. After this run
 `969dfd9a` changed only how diffds's streaming method compares float columns, which the listing schema does not
 have.
@@ -2833,7 +2833,7 @@ The same listings end to end (three runs a build, alternating, the replay server
 from `/usr/bin/time`, medians): sonarx 30,404,915 to 30,736,985 bytes of output (+1.09 %), CPU 4.42 to 4.29 s
 (-2.9 %); stellar FE 101,705,572 to 101,868,044 bytes (+0.16 %), CPU 15.16 to 14.89 s (-1.8 %). Those runs
 are listing-bound, so wall time and peak RSS show no difference beyond their noise. The outputs read back the
-same: the swath reader's row digests and DuckDB's `EXCEPT ALL` both ways match, and `seekparquet validate
+same: the Swath reader's row digests and DuckDB's `EXCEPT ALL` both ways match, and `seekparquet validate
 --level digest` completes on both builds' datasets.
 
 **A diagnostic replay A/B on Batch**, not a calibrated benchmark: the whole aws-public-blockchain fixture
@@ -2895,7 +2895,7 @@ revision `0.1.0-draft.4`; the same numbers on the development host and in the pu
 | `local-long-keys`: 3 parts, 3,000 keys of 1,109 bytes, half led by 1,100 `0xFF` bytes (a third with link targets as long, added after the review below) | `full` and `digest` complete; 204 requests alike |
 | The same check with the versions dataset's manifest edited to `unique: true` | refused, `stamp_mismatch`, at open and at the `structural` level (the check fails as it should) |
 
-`digest` checks nothing (swath writes no `sha256`). What this does not show: the suite's indexed-access
+`digest` checks nothing (Swath writes no `sha256`). What this does not show: the suite's indexed-access
 suite does not exist yet, so no reader claims it; the replay server's own routes over these datasets are
 held by its store and route tests, not by the suite.
 

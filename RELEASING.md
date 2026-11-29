@@ -1,6 +1,6 @@
-# Releasing swath
+# Releasing Swath
 
-This is the maintainer playbook for cutting a swath release. It covers the versioning
+This is the maintainer playbook for cutting a Swath release. It covers the versioning
 scheme and the per-release steps. The heavy lifting is automated by
 [`.github/workflows/release.yml`](.github/workflows/release.yml); this document is the
 human side of it.
@@ -48,8 +48,8 @@ For each `vX.Y.Z` tag, once the environment is approved:
 - one archive per target, each holding `swath`, `swath-replay`, `LICENSE`, `NOTICE` and
   `THIRD_PARTY_NOTICES` under a `swath-X.Y.Z-OS-ARCH/` directory: `swath-X.Y.Z-linux-amd64.tar.gz`,
   `swath-X.Y.Z-linux-arm64.tar.gz`, `swath-X.Y.Z-darwin-amd64.tar.gz`,
-  `swath-X.Y.Z-darwin-arm64.tar.gz` and
-  `swath-X.Y.Z-windows-amd64.zip` (`.exe` binaries). The binaries are static
+  `swath-X.Y.Z-darwin-arm64.tar.gz`, `swath-X.Y.Z-windows-amd64.zip` and
+  `swath-X.Y.Z-windows-arm64.zip` (`.exe` binaries). The binaries are static
   (`CGO_ENABLED=0`, `-trimpath`), built once by `scripts/ci/release-assets.sh build`, which
   also generates `THIRD_PARTY_NOTICES` with `notices.sh`: the license of every module
   linked into the binaries, and the Go distribution's;
@@ -110,7 +110,7 @@ what guards the bytes it ships, on the tag SHA, from a cold cache:
   `go mod tidy -diff`), `go vet`, and the shard table's check that every test of the module runs
   in exactly one shard. A failed or
   cancelled leg stops the release before `publish`;
-- `build`: the static builds for all five targets and their `--version` stamp, and the
+- `build`: the static builds for all six targets and their `--version` stamp, and the
   license gate: `notices.sh` fails on a linked module whose license go-licenses does not
   recognize or that is not on its allow-list (SPDX identifiers), or when
   the targets link different modules

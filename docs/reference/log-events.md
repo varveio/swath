@@ -1,6 +1,6 @@
 # Log events
 
-With `--log-format json`, swath writes stderr as one JSON object per line and nothing else: no redrawn
+With `--log-format json`, Swath writes stderr as one JSON object per line and nothing else: no redrawn
 progress line, no color and no closing lines (the `outcome` event and `--report` stand for it).
 
 ```bash
@@ -11,7 +11,7 @@ swath list s3://bucket/logs/ -o logs-inventory --log-format json -v 2> swath.log
 command line refused before the run starts (an unknown option, a bad value, a refused destination) still
 reports in the format it names; for a line that does not parse, that is best effort.
 
-Each object has `ts` (RFC 3339, UTC, six fraction digits, as every time swath writes in JSON), `level` (`debug`,
+Each object has `ts` (RFC 3339, UTC, six fraction digits, as every time Swath writes in JSON), `level` (`debug`,
 `info`, `warn`, `error`), `event`, `attempt_id` (the report's `attempt.id`, once a run has one), `run_id` (the
 report's `run.id`, once the run has opened its output: the same for a run and its resumes), `msg` (the text line's
 words), then the event's fields. Wherever an event has a `cause`, it is a label from a fixed vocabulary; the
@@ -49,8 +49,9 @@ local directory left out), `lock_unenforced`, `durable_spill_off`, `unresumable_
 `spill_not_removed`, `spill_in_memory` (spill on `tmpfs`), and for a committed dataset whose aftermath failed:
 `run_report_unwritten`, `cuts_unwritten`, `commit_marker_unwritten`, `aftermath_unfinished`; and
 `replaced_not_removed` (`--overwrite`: the replaced dataset's files were not removed after the new one was
-installed); `tree_listing` (the folder walk: chosen on Cloudflare R2, by its endpoint or `--s3-compat r2`, or a folder-walk
-dataset run that cannot be resumed) and `range_listing_unordered` (`--s3-listing range` on Cloudflare R2:
+installed); `tree_listing` (the folder walk chosen on Cloudflare R2, by its endpoint or `--s3-compat r2`, or a Vercel Blob
+dataset run, which cannot be resumed) and
+`range_listing_unordered` (`--s3-listing range` on Cloudflare R2:
 [S3](../sources/s3.md#cloudflare-r2)).
 
 The verbosity options gate the events as they gate the text lines: `start` needs `-v`, `request` events `-vv`
