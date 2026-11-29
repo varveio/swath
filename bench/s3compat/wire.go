@@ -26,7 +26,10 @@ const maxBody = 16 << 20
 // httpClient sends each request once, follows no redirect (an answer
 // elsewhere is not the store's), and gives up after timeout.
 func httpClient(timeout time.Duration) *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConnsPerHost = 2 * cleanupWorkers // the cleanup's workers keep their connections
 	return &http.Client{
+		Transport:     tr,
 		Timeout:       timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
@@ -38,7 +41,7 @@ type store struct {
 	name        string // "bucket" or "versions", as the journal names it
 	http        *http.Client
 	signer      *v4.Signer
-	creds       aws.CredentialsProvider
+	creds       aws.CredentialsProvider // nil: unsigned
 	endpoint    *url.URL
 	region      string
 	bucket      string
@@ -113,12 +116,14 @@ func (s *store) send(ctx context.Context, r *request) (*response, error) {
 	hash := hex.EncodeToString(sum[:])
 	req.Header.Set("X-Amz-Content-Sha256", hash)
 	req.ContentLength = int64(len(r.Body))
-	creds, err := s.creds.Retrieve(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("credentials: %w", err)
-	}
-	if err := s.signer.SignHTTP(ctx, creds, req, hash, "s3", s.region, time.Now()); err != nil {
-		return nil, err
+	if s.creds != nil { // nil: -anonymous, sent unsigned
+		creds, err := s.creds.Retrieve(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("credentials: %w", err)
+		}
+		if err := s.signer.SignHTTP(ctx, creds, req, hash, "s3", s.region, time.Now()); err != nil {
+			return nil, err
+		}
 	}
 	resp, err := s.http.Do(req)
 	if err != nil {

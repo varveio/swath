@@ -33,18 +33,21 @@ type exchange struct {
 	Error     string `json:"error,omitempty"`
 }
 
-func record(r *request, resp *response, err error) exchange {
+// record is r and its answer as a receipt keeps them, everything the store
+// sent passed through redact first: the body's bytes before they are cut
+// or encoded, and a transport error (it names the request's URL).
+func record(r *request, resp *response, err error, redact redactor) exchange {
 	q := make([]string, len(r.Query))
 	for i, p := range r.Query {
 		q[i] = escape(p[0], false) + "=" + escape(p[1], false)
 	}
 	e := exchange{Method: r.Method, Key: escape(r.Key, true), Query: strings.Join(q, "&")}
 	if err != nil {
-		e.Error = err.Error()
+		e.Error = redact.text(err.Error())
 		return e
 	}
 	e.Status, e.RequestID = resp.Status, resp.Header.Get("X-Amz-Request-Id")
-	b := resp.Body
+	b := redact(resp.Body)
 	if len(b) > bodyLimit {
 		b, e.Truncated = b[:bodyLimit], true
 	}
@@ -99,7 +102,7 @@ func (r *receipt) summary(w io.Writer) {
 	for _, res := range r.Results {
 		line := fmt.Sprintf("%-24s %-9s", res.ID, res.Verdict)
 		switch {
-		case res.Verdict == deviates:
+		case len(res.Findings) > 0:
 			line += fmt.Sprintf(" %-6s %s", res.Severity, res.Findings[0])
 			if n := len(res.Findings); n > 1 {
 				line += fmt.Sprintf(" (+%d more)", n-1)

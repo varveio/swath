@@ -1,7 +1,7 @@
 // Copyright 2026 Varve Systems Ltd
 // SPDX-License-Identifier: Apache-2.0
 
-// Command s3compat checks an S3-compatible store against the S3 behaviour
+// Command s3compat checks an S3-compatible store against the S3 behavior
 // swath depends on. It plants small fixtures under a fresh prefix of a
 // scratch bucket, sends listing (and a few write) requests, compares each
 // answer with what S3 does, prints a verdict a check, and deletes what it
@@ -9,27 +9,30 @@
 // SDK's SigV4 signer and sent and parsed here, so answers are judged as
 // the store sent them.
 //
-// Run it on AWS S3 first, as the control: a check that fails there is a
-// bug in the check.
+// AWS S3 is the control: every check conforms there (2026-11-29), and a
+// check that fails on AWS is a bug in the check.
 //
 //	go run ./bench/s3compat -endpoint https://t3.storage.dev -region auto \
 //	  -bucket scratch [-versions-bucket scratch-versioned] -receipt run.json
 //
 // A store that cannot be written to (swath-replay) is judged on a fixture:
 // -fixture FILE -root ROOT writes the keys the listing checks plant, and
-// -read-only -root ROOT runs those checks against a store that holds them.
+// -read-only -root ROOT runs those checks against a store that holds them
+// (with -anonymous, requests go unsigned).
 //
 // A verdict is conforms, deviates (a documented rule is broken; severity
 // silent, stop or minor), differs (AWS does otherwise but promises
-// nothing), skipped or error. Exit status: 0, 1 if a check deviates, 2 if
-// a check could not be judged, the setup failed, or the cleanup left
-// objects (it names the journal to finish it with -cleanup).
+// nothing), skipped (the run lacks what it needs, or the store refuses
+// fixture keys it needs) or error. Exit status: 0, 1 if a check deviates,
+// 2 if a check could not be judged, the setup failed, or the cleanup could
+// not show everything deleted (it prints the command that finishes it).
 package main
 
 import (
 	"context"
 	"crypto/rand"
 	"encoding/binary"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -54,6 +57,7 @@ type options struct {
 	seed                                       uint64
 	receipt, journal, cleanup, fixture, root   string
 	keep, list, virtualHost, recordEndpoint    bool
+	anonymous                                  bool
 	readOnly                                   bool
 	timeout                                    time.Duration
 }
@@ -78,6 +82,7 @@ func main() {
 	flag.StringVar(&o.root, "root", "", "the run's prefix, with -fixture and -read-only (default: a fresh one under -prefix)")
 	flag.BoolVar(&o.list, "list", false, "print the checks and exit")
 	flag.BoolVar(&o.virtualHost, "virtual-host", false, "address the bucket in the host name, not the path")
+	flag.BoolVar(&o.anonymous, "anonymous", false, "send requests unsigned (a public bucket, or a local swath-replay)")
 	flag.BoolVar(&o.recordEndpoint, "record-endpoint", false, "record the endpoint host as given (default: account-like labels masked)")
 	flag.DurationVar(&o.timeout, "timeout", 30*time.Second, "how long a request may take")
 	flag.Parse()
@@ -90,11 +95,18 @@ func (o *options) main(w io.Writer) int {
 		return fail(err)
 	}
 	if o.list {
-		printCatalogue(w, catalogue(o.seed))
+		printCatalog(w, catalog(o.seed))
 		return 0
 	}
-	if (o.fixture != "" || o.readOnly) && (o.root == "" || !strings.HasSuffix(o.root, "/")) {
-		return fail(fmt.Errorf("-fixture and -read-only need -root, a folder ending in /"))
+	switch {
+	case (o.fixture != "" || o.readOnly) && o.root == "":
+		return fail(errors.New("-fixture and -read-only need -root"))
+	case o.root != "" && o.fixture == "" && !o.readOnly:
+		return fail(errors.New("-root is for -fixture and -read-only; a run that writes makes a fresh prefix under -prefix"))
+	case o.root != "":
+		if err := checkRoot(o.root); err != nil {
+			return fail(err)
+		}
 	}
 	if o.fixture != "" {
 		n, err := writeFixture(o.fixture, o.root, checks)
@@ -105,7 +117,7 @@ func (o *options) main(w io.Writer) int {
 		return 0
 	}
 	if o.endpoint == "" || o.bucket == "" {
-		return fail(fmt.Errorf("-endpoint and -bucket are required (see -h)"))
+		return fail(errors.New("-endpoint and -bucket are required (see -h)"))
 	}
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
@@ -118,12 +130,15 @@ func (o *options) main(w io.Writer) int {
 		if err != nil {
 			return fail(err)
 		}
-		left := cleanup(context.Background(), stores, es)
+		left := cleanup(ctx, stores, es) // Ctrl-C stops it; the journal stays for another try
 		for _, l := range left {
 			fmt.Fprintln(w, "left:", l)
 		}
 		fmt.Fprintf(w, "cleaned up %s: %d entries, %d left\n", o.cleanup, len(es), len(left))
-		return map[bool]int{true: 0, false: 2}[len(left) == 0]
+		if len(left) > 0 || ctx.Err() != nil {
+			return 2
+		}
+		return 0
 	}
 
 	var rnd [2]byte
@@ -140,37 +155,49 @@ func (o *options) main(w io.Writer) int {
 	if jpath == "" {
 		jpath = "s3compat-" + strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(root, o.prefix), "/"), "/", "-") + ".journal"
 	}
-	var j *journal
-	if !o.readOnly {
-		if j, err = createJournal(jpath); err != nil {
-			return fail(err)
-		}
-		defer j.close()
-	}
-
 	u, _ := url.Parse(o.endpoint)
-	r := &runner{bucket: stores["bucket"], vers: stores["versions"], root: root, j: j,
+	r := &runner{bucket: stores["bucket"], vers: stores["versions"], root: root,
 		scrub: scrubber(creds.AccessKeyID, account.FindAllString(u.Host, -1)), timeout: o.timeout}
 	if o.readOnly {
 		r.planted = func([]string) error { return nil }
 		jpath = "none (-read-only)"
-	}
-	fmt.Fprintf(w, "s3compat %s: %s bucket %s, prefix %s, journal %s\n", buildVersion(), redactHost(u.Scheme, u.Host, o.recordEndpoint), o.bucket, root, jpath)
-	if err := r.preflight(ctx); err != nil {
+	} else if r.j, err = createJournal(jpath); err != nil {
 		return fail(err)
 	}
-	results := r.run(ctx, checks)
+	fmt.Fprintf(w, "s3compat %s: %s bucket %s, prefix %s, journal %s\n", buildVersion(), redactHost(u.Scheme, u.Host, o.recordEndpoint), o.bucket, root, jpath)
+	var results []*result
+	perr := r.preflight(ctx)
+	if perr == nil {
+		results = r.run(ctx, checks)
+	}
 	interrupted := ctx.Err() != nil
+	// From here a second Ctrl-C ends the process: the cleanup that follows
+	// may be stopped that way, and its journal names what to finish.
+	stopSignals()
 
 	var left []string
-	if !o.keep && !o.readOnly {
-		es, err := readJournal(jpath)
-		if err != nil {
+	if r.j != nil {
+		if err := r.j.close(); err != nil {
 			return fail(err)
 		}
-		cctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute) // also after an interrupt
-		left = cleanup(cctx, stores, es)
-		cancel()
+		if !o.keep {
+			es, err := readJournal(jpath)
+			if err != nil {
+				return fail(err)
+			}
+			cctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+			left = cleanup(cctx, stores, es)
+			cancel()
+		}
+	}
+	if perr != nil {
+		for _, l := range left {
+			fmt.Fprintln(w, "left:", l)
+		}
+		if len(left) == 0 && !o.keep && r.j != nil {
+			os.Remove(jpath)
+		}
+		return fail(perr)
 	}
 	rc := &receipt{Tool: "s3compat", Version: buildVersion(), Started: started, Endpoint: redactHost(u.Scheme, u.Host, o.recordEndpoint),
 		Region: o.region, Bucket: o.bucket, Versions: o.versions, Prefix: root, Results: results, Leftovers: left}
@@ -185,9 +212,10 @@ func (o *options) main(w io.Writer) int {
 	for _, l := range left {
 		fmt.Fprintln(w, "left:", l)
 	}
-	if len(left) > 0 {
-		fmt.Fprintf(w, "finish the cleanup with: s3compat -endpoint %s -bucket %s -cleanup %s\n", o.endpoint, o.bucket, jpath)
-	} else if !o.keep && !o.readOnly {
+	switch {
+	case len(left) > 0:
+		fmt.Fprintf(w, "finish the cleanup with: %s\n", o.cleanupCommand(jpath))
+	case !o.keep && r.j != nil:
 		os.Remove(jpath)
 	}
 	if o.receipt != "" {
@@ -198,9 +226,22 @@ func (o *options) main(w io.Writer) int {
 	return exit(results, left, interrupted)
 }
 
-// selected is the catalogue narrowed by -run, -skip and -costly.
+// cleanupCommand is the command that finishes this run's cleanup: every
+// flag that says where its objects are and how to reach them.
+func (o *options) cleanupCommand(journal string) string {
+	args := []string{"go run ./bench/s3compat", "-endpoint", o.endpoint, "-region", o.region, "-bucket", o.bucket}
+	if o.versions != "" {
+		args = append(args, "-versions-bucket", o.versions)
+	}
+	if o.virtualHost {
+		args = append(args, "-virtual-host")
+	}
+	return strings.Join(append(args, "-cleanup", journal), " ")
+}
+
+// selected is the catalog narrowed by -run, -skip and -costly.
 func (o *options) selected() ([]check, error) {
-	all := catalogue(o.seed)
+	all := catalog(o.seed)
 	ids := func(s string) ([]string, error) {
 		if s == "" {
 			return nil, nil
@@ -244,17 +285,21 @@ func (o *options) stores(ctx context.Context) (map[string]*store, aws.Credential
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return nil, aws.Credentials{}, fmt.Errorf("-endpoint %q: not a URL", o.endpoint)
 	}
-	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(o.region))
-	if err != nil {
-		return nil, aws.Credentials{}, err
-	}
-	creds, err := cfg.Credentials.Retrieve(ctx)
-	if err != nil {
-		return nil, aws.Credentials{}, fmt.Errorf("credentials: %w", err)
+	var provider aws.CredentialsProvider
+	var creds aws.Credentials
+	if !o.anonymous {
+		cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(o.region))
+		if err != nil {
+			return nil, aws.Credentials{}, err
+		}
+		if creds, err = cfg.Credentials.Retrieve(ctx); err != nil {
+			return nil, aws.Credentials{}, fmt.Errorf("credentials: %w (or -anonymous)", err)
+		}
+		provider = cfg.Credentials
 	}
 	signer := v4.NewSigner(func(s *v4.SignerOptions) { s.DisableURIPathEscaping = true })
 	mk := func(name, bucket string) *store {
-		return &store{name: name, http: httpClient(o.timeout), signer: signer, creds: cfg.Credentials, endpoint: u,
+		return &store{name: name, http: httpClient(o.timeout), signer: signer, creds: provider, endpoint: u,
 			region: o.region, bucket: bucket, virtualHost: o.virtualHost}
 	}
 	stores := map[string]*store{"bucket": mk("bucket", o.bucket)}
@@ -264,7 +309,7 @@ func (o *options) stores(ctx context.Context) (map[string]*store, aws.Credential
 	return stores, creds, nil
 }
 
-func printCatalogue(w io.Writer, checks []check) {
+func printCatalog(w io.Writer, checks []check) {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tBASIS\tRULE\tSEEN")
 	for _, c := range checks {

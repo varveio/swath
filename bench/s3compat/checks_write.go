@@ -51,6 +51,8 @@ func checkConditionalPut(t *T) error {
 		case resp.Status == p.want:
 		case resp.Status/100 == 2:
 			t.deviate(silent, "%s: written (%d), S3 answers %d", p.what, resp.Status, p.want)
+		case resp.Status/100 == 5 && resp.Status != http.StatusNotImplemented:
+			return fmt.Errorf("%s: %d %s", p.what, resp.Status, errorCode(resp.Body))
 		default:
 			t.deviate(stop, "%s: %d %s, S3 answers %d", p.what, resp.Status, errorCode(resp.Body), p.want)
 		}
@@ -60,7 +62,9 @@ func checkConditionalPut(t *T) error {
 
 func checkOverwriteOrder(t *T) error {
 	k := t.key("o")
-	if err := t.j.add(entry{Store: t.bucket.name, Op: "put", Key: k}); err != nil {
+	// The initiation is journaled before it is sent: if its answer is lost,
+	// the cleanup finds the upload by listing this key's uploads.
+	if err := t.j.add(entry{Store: t.bucket.name, Op: "initiate", Key: k}); err != nil {
 		return err
 	}
 	resp, err := t.send(t.bucket, &request{Method: http.MethodPost, Key: k, Query: [][2]string{{"uploads", ""}}})
@@ -69,13 +73,20 @@ func checkOverwriteOrder(t *T) error {
 	}
 	id := uploadID(resp.Body)
 	if resp.Status != http.StatusOK || id == "" {
+		if err := t.j.add(entry{Store: t.bucket.name, Op: "no-upload", Key: k}); err != nil {
+			return err
+		}
 		return fmt.Errorf("starting a multipart upload: %d %s", resp.Status, errorCode(resp.Body))
 	}
 	if err := t.j.add(entry{Store: t.bucket.name, Op: "upload", Key: k, UploadID: id}); err != nil {
 		return err
 	}
-	if _, err := t.put(t.bucket, k, []byte("plain"), nil); err != nil {
+	plain, err := t.put(t.bucket, k, []byte("plain"), nil)
+	if err != nil {
 		return err
+	}
+	if plain.Status != http.StatusOK {
+		return fmt.Errorf("the plain PUT: %d %s", plain.Status, errorCode(plain.Body))
 	}
 	part, err := t.send(t.bucket, &request{Method: http.MethodPut, Key: k, Query: [][2]string{{"partNumber", "1"}, {"uploadId", id}}, Body: []byte("multipart")})
 	if err != nil {
@@ -89,8 +100,10 @@ func checkOverwriteOrder(t *T) error {
 	if err != nil {
 		return err
 	}
-	if done.Status != http.StatusOK {
-		return fmt.Errorf("completing the upload: %d %s", done.Status, errorCode(done.Body))
+	// S3 may answer a failed completion with 200 and an <Error> body: the
+	// upload is then not complete, and stays for the cleanup to abort.
+	if code := errorCode(done.Body); done.Status != http.StatusOK || code != "" {
+		return fmt.Errorf("completing the upload: %d %s", done.Status, code)
 	}
 	if err := t.j.add(entry{Store: t.bucket.name, Op: "done-upload", Key: k, UploadID: id}); err != nil {
 		return err
@@ -98,6 +111,9 @@ func checkOverwriteOrder(t *T) error {
 	got, err := t.get(t.bucket, k)
 	if err != nil {
 		return err
+	}
+	if got.Status != http.StatusOK {
+		return fmt.Errorf("reading it back: %d %s", got.Status, errorCode(got.Body))
 	}
 	if string(got.Body) != "plain" {
 		t.differ("a plain PUT made while a multipart upload of its key was open is not current once the upload completes: GET returns %q (AWS: the PUT, the later start)", got.Body)

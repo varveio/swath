@@ -24,7 +24,7 @@ var nowForTest = time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 // receipt.
 const canary = "AKIACANARY0000000000"
 
-// fakeRun is the whole catalogue (the costly checks too) run against a
+// fakeRun is the whole catalog (the costly checks too) run against a
 // fake with quirks q, and the fake after the cleanup.
 type fakeRun struct {
 	results map[string]*result
@@ -34,7 +34,7 @@ type fakeRun struct {
 	root    string
 }
 
-// runOnFake runs the catalogue against a fake with quirks q; each hook
+// runOnFake runs the catalog against a fake with quirks q; each hook
 // runs on the fake after the preflight.
 func runOnFake(t *testing.T, q quirks, versions bool, hooks ...func(*fake)) fakeRun {
 	t.Helper()
@@ -69,7 +69,7 @@ func runOnFake(t *testing.T, q quirks, versions bool, hooks ...func(*fake)) fake
 		h(f)
 		f.mu.Unlock()
 	}
-	results := r.run(ctx, catalogue(1))
+	results := r.run(ctx, catalog(1))
 	j.close()
 	es, err := readJournal(jpath)
 	if err != nil {
@@ -100,8 +100,8 @@ func TestConformsOnS3(t *testing.T) {
 			t.Errorf("%s: %s %v %s refused %v", res.ID, outcome(res), res.Findings, res.Error, res.Refused)
 		}
 	}
-	if len(run.results) != len(catalogue(1)) {
-		t.Errorf("%d results for %d checks", len(run.results), len(catalogue(1)))
+	if len(run.results) != len(catalog(1)) {
+		t.Errorf("%d results for %d checks", len(run.results), len(catalog(1)))
 	}
 	assertClean(t, run)
 }
@@ -169,13 +169,13 @@ type quirkCase struct {
 
 func quirkCases() []quirkCase {
 	return []quirkCase{
-		{"r2Order", quirks{r2Order: true}, map[string]string{"key-charset": "deviates stop", "order-prefix-key": "deviates stop", "order-unnormalized": "deviates stop", "start-after-byte-order": "deviates silent", "start-after-tokens": "deviates silent", "bounds-special": "deviates silent", "delimiter-spellings": "differs", "delimiter-paginated": "deviates stop", "encoding-roundtrip": "deviates stop", "order-random": "deviates stop"}},
+		{"r2Order", quirks{r2Order: true}, map[string]string{"key-charset": "deviates stop", "order-prefix-key": "deviates stop", "order-unnormalized": "deviates stop", "start-after-byte-order": "deviates silent", "start-after-tokens": "deviates silent", "bounds-special": "deviates silent", "delimiter-spellings": "deviates stop", "delimiter-paginated": "deviates stop", "encoding-roundtrip": "deviates stop", "order-random": "deviates stop"}},
 		{"r2NFCPrefix", quirks{r2NFCPrefix: true}, map[string]string{"prefix-raw-bytes": "deviates silent", "delimiter-spellings": "deviates silent"}},
 		{"r2FoldNFC", quirks{r2FoldNFC: true}, map[string]string{"order-unnormalized": "deviates silent", "nfd-nfc-distinct": "deviates silent", "prefixes-encoded-order": "deviates silent", "order-random": "deviates silent"}},
 		{"r2Dots", quirks{r2Dots: true}, map[string]string{"key-charset": "differs"}},
 		{"minioFolder", quirks{minioFolder: true}, map[string]string{"start-after-in-folder": "deviates silent"}},
 		{"b2Bound", quirks{b2Bound: true}, map[string]string{"long-key-bounds": "deviates stop"}},
-		{"b2Control", quirks{b2Control: true}, map[string]string{"key-charset": "differs"}},
+		{"b2Control", quirks{b2Control: true}, map[string]string{"key-charset": "differs", "token-resume": "skipped"}},
 		{"b2MarkersFirst", quirks{b2MarkersFirst: true}, map[string]string{"versions-interleave": "differs"}},
 		{"b2LatestEachPage", quirks{b2LatestEachPage: true}, map[string]string{"versions-latest": "deviates silent"}},
 		{"b2EncodedCPOrder", quirks{b2EncodedCPOrder: true}, map[string]string{"delimiter-spellings": "differs", "prefixes-encoded-order": "differs"}},
@@ -184,13 +184,19 @@ func quirkCases() []quirkCase {
 		{"tigrisTextTokens", quirks{tigrisTextTokens: true}, map[string]string{"token-resume": "deviates silent"}},
 		{"tigrisVersionsFirst", quirks{tigrisVersionsFirst: true}, map[string]string{"versions-interleave": "differs"}},
 		{"tigrisMaxKeys", quirks{tigrisMaxKeys: true}, map[string]string{"max-keys-cap": "differs"}},
+		{"tigrisFolderMarkerEnd", quirks{tigrisFolderMarkerEnd: true}, map[string]string{"delimiter-paginated": "deviates silent"}},
+		{"tigrisTextMarkers", quirks{tigrisTextMarkers: true}, map[string]string{"versions-order": "deviates silent", "versions-interleave": "differs", "versions-latest": "deviates silent"}},
+		{"r2VersionIDs", quirks{r2VersionIDs: true}, map[string]string{}},
+		{"gone400", quirks{gone400: true}, map[string]string{}},
+		{"markerNotRolledUp", quirks{markerNotRolledUp: true}, map[string]string{"delimiter-paginated": "deviates stop"}},
+		{"selfPrefix", quirks{selfPrefix: true}, map[string]string{"delimiter-spellings": "deviates silent", "prefixes-encoded-order": "deviates silent", "delimiter-paginated": "deviates silent", "token-resume": "deviates silent", "page-shape": "deviates silent"}},
 		{"inclusiveStartAfter", quirks{inclusiveStartAfter: true}, map[string]string{"start-after-exclusive": "deviates silent", "start-after-byte-order": "deviates silent", "start-after-in-folder": "deviates silent", "start-after-tokens": "deviates silent", "bounds-special": "deviates silent", "delimiter-start-after": "differs", "long-key-bounds": "deviates silent"}},
-		{"truncatedNoToken", quirks{truncatedNoToken: true}, map[string]string{"start-after-tokens": "deviates silent", "delimiter-paginated": "deviates silent", "long-key-bounds": "deviates silent", "token-resume": "deviates silent", "page-shape": "deviates silent", "max-keys-cap": "deviates silent"}},
+		{"truncatedNoToken", quirks{truncatedNoToken: true}, map[string]string{"start-after-tokens": "deviates stop", "delimiter-paginated": "deviates stop", "long-key-bounds": "deviates stop", "token-resume": "deviates stop", "page-shape": "deviates stop", "max-keys-cap": "deviates stop"}},
 		{"literalPlus", quirks{literalPlus: true}, map[string]string{"bounds-special": "deviates silent", "prefixes-encoded-order": "deviates silent", "encoding-roundtrip": "deviates silent"}},
 		{"ignoreIfNoneMatch", quirks{ignoreIfNoneMatch: true}, map[string]string{"conditional-put": "deviates silent"}},
 		{"refuseInvalidPrefix", quirks{refuseInvalidPrefix: true}, map[string]string{}}, // as AWS, signed
 		{"bytePrefix", quirks{bytePrefix: true}, map[string]string{"prefix-invalid-utf8": "differs"}},
-		{"noEncodingEcho", quirks{noEncodingEcho: true}, map[string]string{"key-charset": "deviates silent", "order-prefix-key": "deviates silent", "order-unnormalized": "deviates silent", "prefix-raw-bytes": "deviates silent", "prefix-invalid-utf8": "differs", "nfd-nfc-distinct": "deviates silent", "start-after-exclusive": "deviates silent", "start-after-byte-order": "deviates silent", "start-after-in-folder": "deviates silent", "start-after-tokens": "deviates silent", "bounds-special": "deviates silent", "delimiter-spellings": "deviates silent", "prefixes-encoded-order": "deviates silent", "delimiter-paginated": "deviates silent", "delimiter-start-after": "differs", "long-key-bounds": "deviates silent", "encoding-roundtrip": "deviates silent", "token-resume": "deviates silent", "page-shape": "deviates silent", "metadata": "deviates silent", "max-keys-cap": "deviates silent", "order-random": "deviates silent"}},
+		{"noEncodingEcho", quirks{noEncodingEcho: true}, map[string]string{"key-charset": "deviates silent", "order-prefix-key": "deviates silent", "order-unnormalized": "deviates silent", "prefix-raw-bytes": "deviates silent", "prefix-invalid-utf8": "differs", "nfd-nfc-distinct": "deviates silent", "start-after-exclusive": "deviates silent", "start-after-byte-order": "deviates silent", "start-after-in-folder": "deviates silent", "start-after-tokens": "deviates silent", "bounds-special": "deviates silent", "delimiter-spellings": "deviates silent", "prefixes-encoded-order": "deviates silent", "delimiter-paginated": "deviates silent", "delimiter-start-after": "deviates silent", "long-key-bounds": "deviates silent", "encoding-roundtrip": "deviates silent", "token-resume": "deviates silent", "page-shape": "deviates silent", "metadata": "deviates silent", "max-keys-cap": "deviates silent", "order-random": "deviates silent"}},
 	}
 }
 
@@ -218,9 +224,31 @@ func TestErrorsAreNotConforms(t *testing.T) {
 	}
 	run = runOnFake(t, quirks{}, true, func(f *fake) { f.q.fail500 = true })
 	for _, res := range run.order {
-		if res.Verdict == conforms && !slices.Contains([]string{"conditional-put", "overwrite-order"}, res.ID) {
-			t.Errorf("%s conforms on a store that answers every listing with 500", res.ID)
+		want := failed // every check that lists can only fail
+		if slices.Contains([]string{"conditional-put", "overwrite-order"}, res.ID) {
+			want = conforms // they do not list
+		}
+		if res.Verdict != want {
+			t.Errorf("%s on a store that answers every listing with 500: %s %v, want %s", res.ID, outcome(res), res.Findings, want)
 		}
 	}
 	assertClean(t, run)
+}
+
+// TestErrorBodyIsNotAPage: a listing answered 200 with an <Error> body is
+// an error, not an empty, final page.
+func TestErrorBodyIsNotAPage(t *testing.T) {
+	run := runOnFake(t, quirks{}, false, func(f *fake) { f.q.error200 = true })
+	for _, res := range run.order {
+		want := failed
+		switch {
+		case slices.Contains([]string{"conditional-put", "overwrite-order"}, res.ID):
+			continue // they do not list
+		case strings.HasPrefix(res.ID, "versions-"):
+			want = skipped // no versions bucket in this run
+		}
+		if res.Verdict != want {
+			t.Errorf("%s on listings answered 200 <Error>: %s %v, want %s", res.ID, outcome(res), res.Findings, want)
+		}
+	}
 }

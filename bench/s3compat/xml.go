@@ -22,6 +22,7 @@ type listPage struct {
 }
 
 type listXML struct {
+	XMLName               xml.Name
 	IsTruncated           bool
 	NextContinuationToken string
 	KeyCount              *int
@@ -48,6 +49,9 @@ func parseList(body []byte) (*listPage, error) {
 	var x listXML
 	if err := xml.Unmarshal(body, &x); err != nil {
 		return nil, fmt.Errorf("ListObjectsV2 XML: %w", err)
+	}
+	if x.XMLName.Local != "ListBucketResult" {
+		return nil, fmt.Errorf("ListObjectsV2 answered 200 with <%s> (%s)", x.XMLName.Local, errorCode(body))
 	}
 	p := &listPage{Truncated: x.IsTruncated, Token: x.NextContinuationToken, KeyCount: x.KeyCount, EncodingType: x.EncodingType}
 	for _, c := range x.Contents {
@@ -94,6 +98,7 @@ type versionsPage struct {
 }
 
 type versionsXML struct {
+	XMLName             xml.Name
 	IsTruncated         bool
 	NextKeyMarker       string
 	NextVersionIdMarker string
@@ -114,6 +119,9 @@ func parseVersions(body []byte) (*versionsPage, error) {
 	var x versionsXML
 	if err := xml.Unmarshal(body, &x); err != nil {
 		return nil, fmt.Errorf("ListObjectVersions XML: %w", err)
+	}
+	if x.XMLName.Local != "ListVersionsResult" {
+		return nil, fmt.Errorf("ListObjectVersions answered 200 with <%s> (%s)", x.XMLName.Local, errorCode(body))
 	}
 	p := &versionsPage{Truncated: x.IsTruncated, NextVersionID: x.NextVersionIdMarker}
 	var err error
@@ -162,4 +170,31 @@ func uploadID(body []byte) string {
 		return ""
 	}
 	return r.UploadId
+}
+
+// upload is one entry of a ListMultipartUploads answer.
+type upload struct{ Key, ID string }
+
+// parseUploads parses a ListMultipartUploads body.
+func parseUploads(body []byte) ([]upload, error) {
+	var x struct {
+		XMLName      xml.Name
+		EncodingType string
+		Uploads      []struct{ Key, UploadId string } `xml:"Upload"`
+	}
+	if err := xml.Unmarshal(body, &x); err != nil {
+		return nil, fmt.Errorf("ListMultipartUploads XML: %w", err)
+	}
+	if x.XMLName.Local != "ListMultipartUploadsResult" {
+		return nil, fmt.Errorf("ListMultipartUploads answered <%s>", x.XMLName.Local)
+	}
+	var out []upload
+	for _, u := range x.Uploads {
+		k, err := decode(u.Key, x.EncodingType)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, upload{k, u.UploadId})
+	}
+	return out, nil
 }

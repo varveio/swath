@@ -3,9 +3,9 @@
 
 package main
 
-// catalogue is every check, in the order they run. key-charset runs first:
+// catalog is every check, in the order they run. key-charset runs first:
 // what the store refuses there explains the Refused of later fixtures.
-func catalogue(seed uint64) []check {
+func catalog(seed uint64) []check {
 	return []check{
 		{id: "key-charset", writes: true, basis: capability, run: checkKeyCharset,
 			rule: "S3 stores keys of up to 1,024 bytes holding any character but NUL, C0 controls, DEL and . segments included, and lists them",
@@ -17,7 +17,7 @@ func catalogue(seed uint64) []check {
 			rule: "keys sort by their bytes as stored, not by a Unicode normal form",
 			seen: "R2 (sorts the NFC form)"},
 		{id: "prefix-raw-bytes", basis: documented, run: checkPrefixRawBytes,
-			rule: "prefix matches the stored bytes: e matches a decomposed é, é does not",
+			rule: "prefix matches the stored bytes: e matches a decomposed \u00e9, \u00e9 does not",
 			seen: "R2 (matches the NFC form)"},
 		{id: "prefix-invalid-utf8", basis: established, run: checkPrefixInvalidUTF8,
 			rule: "a prefix that is not valid UTF-8 is refused when signed (AWS signs its U+FFFD form), or read as U+FFFD",

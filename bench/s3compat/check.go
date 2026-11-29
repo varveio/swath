@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // basis is why S3 is held to a check's rule.
@@ -79,7 +80,7 @@ type T struct {
 	prefix string // the check's prefix, under the run's
 	res    *result
 	j      *journal
-	scrub  func(exchange) exchange
+	scrub  redactor
 	// planted, if set, means the store already holds every fixture
 	// (-read-only): plant writes nothing and calls planted with the keys,
 	// which may end the check with errPlanted (-fixture).
@@ -120,12 +121,16 @@ func (t *T) rel(key string) string { return strings.TrimPrefix(key, t.prefix) }
 func (t *T) send(s *store, r *request) (*response, error) {
 	t.res.Requests++
 	resp, err := s.send(t.ctx, r)
-	t.res.Exchanges = append(t.res.Exchanges, t.scrub(record(r, resp, err)))
+	t.res.Exchanges = append(t.res.Exchanges, record(r, resp, err, t.scrub))
 	return resp, err
 }
 
-// write sends a request that writes: journaled before it is sent, and
-// the version it creates journaled after.
+// write sends a request that writes: its intent journaled before it is
+// sent, and its outcome after (acked, with the version it made; refused,
+// when the store answered that nothing was made). A write whose answer is
+// lost, or a server error, leaves the intent alone: the cleanup recovers
+// it. A 200 whose body is an S3 error (CompleteMultipartUpload may answer
+// so) made nothing.
 func (t *T) write(s *store, op string, r *request) (*response, error) {
 	if err := t.j.add(entry{Store: s.name, Op: op, Key: r.Key}); err != nil {
 		return nil, err
@@ -137,18 +142,16 @@ func (t *T) write(s *store, op string, r *request) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	if op == "put" && resp.Status/100 == 4 {
-		// Refused: nothing was stored, nothing to delete.
-		if err := t.j.add(entry{Store: s.name, Op: "refused", Key: r.Key}); err != nil {
-			return nil, err
-		}
+	outcome := entry{Store: s.name, Key: r.Key}
+	switch {
+	case resp.Status/100 == 2 && errorCode(resp.Body) == "":
+		outcome.Op, outcome.VersionID = "acked", resp.Header.Get("X-Amz-Version-Id")
+	case resp.Status/100 == 2, resp.Status/100 == 4:
+		outcome.Op = "refused"
+	default:
+		return resp, nil
 	}
-	if v := resp.Header.Get("X-Amz-Version-Id"); v != "" && v != "null" && resp.Status/100 == 2 {
-		if err := t.j.add(entry{Store: s.name, Op: "version", Key: r.Key, VersionID: v}); err != nil {
-			return nil, err
-		}
-	}
-	return resp, nil
+	return resp, t.j.add(outcome)
 }
 
 // put writes an object at key (absolute) on s.
@@ -219,7 +222,36 @@ func (t *T) list(q listQuery) (*listPage, error) {
 	if resp.Status != http.StatusOK {
 		return nil, &statusError{resp.Status, errorCode(resp.Body)}
 	}
-	return parseList(resp.Body)
+	p, err := parseList(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	t.shape(q, p)
+	return p, nil
+}
+
+// shape checks what a page holds against what was asked: no key outside
+// the prefix; with a delimiter, no key holding it past the prefix (it
+// belongs in a common prefix), and each common prefix the prefix, more
+// bytes, then the delimiter.
+func (t *T) shape(q listQuery, p *listPage) {
+	if !utf8.ValidString(q.Prefix) {
+		return // how such a prefix is read is not promised (prefix-invalid-utf8 asks)
+	}
+	for _, k := range p.Keys {
+		switch {
+		case !strings.HasPrefix(k, q.Prefix):
+			t.deviate(silent, "prefix %s returns %s, outside it", quote(t.rel(q.Prefix)), quote(t.rel(k)))
+		case q.Delimiter != "" && strings.Contains(k[len(q.Prefix):], q.Delimiter):
+			t.deviate(stop, "delimiter %s: key %s is returned whole, not rolled up into a common prefix", quote(q.Delimiter), quote(t.rel(k)))
+		}
+	}
+	for _, cp := range p.Prefixes {
+		rest, ok := strings.CutPrefix(cp, q.Prefix)
+		if q.Delimiter == "" || !ok || rest == "" || !strings.HasSuffix(rest, q.Delimiter) || strings.Index(rest, q.Delimiter) != len(rest)-len(q.Delimiter) {
+			t.deviate(stop, "prefix %s, delimiter %s: common prefix %s is not the prefix, more bytes and the delimiter", quote(t.rel(q.Prefix)), quote(q.Delimiter), quote(t.rel(cp)))
+		}
+	}
 }
 
 // pageLimit bounds every walk: a store that never ends a listing is a
@@ -229,7 +261,7 @@ const pageLimit = 5000
 // walk lists q to its end by continuation tokens and returns every entry
 // (keys and common prefixes, in the order sent, page by page) and the
 // pages. A truncated page without a token, or a token the walk already
-// followed, ends it with a finding.
+// followed, ends it with a finding and errStopped.
 func (t *T) walk(q listQuery) ([]string, []*listPage, error) {
 	var got []string
 	var pages []*listPage
@@ -247,16 +279,37 @@ func (t *T) walk(q listQuery) ([]string, []*listPage, error) {
 		switch {
 		case p.Token == "":
 			t.deviate(stop, "page %d is truncated with no continuation token", len(pages))
-			return got, pages, nil
+			return got, pages, errStopped
 		case seen[p.Token]:
 			t.deviate(stop, "page %d returns a continuation token already followed", len(pages))
-			return got, pages, nil
+			return got, pages, errStopped
 		}
 		seen[p.Token] = true
 		q.Token, q.StartAfter = p.Token, ""
 	}
 	t.deviate(stop, "the listing did not end within %d pages", pageLimit)
-	return got, pages, nil
+	return got, pages, errStopped
+}
+
+// errStopped is a walk that could not reach the end of its listing: the
+// deviation is recorded (stop: a client sees it), and the check ends
+// there rather than call the keys it never reached missing.
+var errStopped = errors.New("the listing stopped early")
+
+// walkExpect walks q and compares what it lists with want. A walk that
+// stopped early has its finding recorded and is not compared (the keys it
+// never reached are not missing); the check goes on with its other
+// listings.
+func (t *T) walkExpect(what string, q listQuery, want []string) error {
+	got, _, err := t.walk(q)
+	switch {
+	case errors.Is(err, errStopped):
+		return nil
+	case err != nil:
+		return err
+	}
+	t.expect(what, got, want)
+	return nil
 }
 
 // merge is a page's keys and common prefixes as one sequence: S3 sends

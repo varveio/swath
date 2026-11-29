@@ -26,11 +26,11 @@ requests counted by the server (replay, fake or fault proxy). Java is the Java C
 
 ## S3-compatible store conformance (`bench/s3compat`, 2026-11-29)
 
-`bench/s3compat` (`go run ./bench/s3compat -list` for its catalogue) run per store from the host above, through an
+`bench/s3compat` (`go run ./bench/s3compat -list` for its catalog) run per store from the host above, through an
 HTTPS proxy, with `-costly`. A store's verdicts, as the tool prints them; "–" is not run.
 
 - **AWS S3**, the control: `us-east-1`, two scratch buckets made for the run (one with versioning on), signed with
-  temporary credentials. 1,734 PUTs, 1,954 requests. **All 27 checks conform**: every rule the catalogue holds a
+  temporary credentials. 1,734 PUTs, 1,954 requests. **All 27 checks conform**: every rule the catalog holds a
   store to is what AWS does. The first control run corrected three of them, below.
 - **Tigris**: `t3.storage.dev`, region `auto`, a scratch bucket and a second one created with snapshots (so
   versioning) on. The versions checks are from the first run (they leave versions Tigris cannot delete, below).

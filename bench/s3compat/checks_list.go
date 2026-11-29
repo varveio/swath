@@ -84,7 +84,7 @@ func clip(keys []string) string {
 		return "nothing"
 	}
 	if len(keys) > 4 {
-		return quote(keys[:4]...) + ", …"
+		return quote(keys[:4]...) + ", \u2026"
 	}
 	return quote(keys...)
 }
@@ -120,9 +120,23 @@ func rollup(keys []string, prefix, delim, bound string) []string {
 	return out
 }
 
-// entries is a page's keys and common prefixes in byte order.
-func entries(p *listPage) []string {
-	return slices.Sorted(slices.Values(append(slices.Clone(p.Keys), p.Prefixes...)))
+// expectDelimited compares one delimited page with the entries S3 would
+// send (rollup's): its keys in full, order included; its common prefixes
+// as a set, their order only a difference (S3 does not promise it).
+func (t *T) expectDelimited(what, delim string, p *listPage, want []string) {
+	var keys, prefixes []string
+	for _, w := range want {
+		if strings.HasSuffix(w, delim) {
+			prefixes = append(prefixes, w)
+		} else {
+			keys = append(keys, w)
+		}
+	}
+	t.expect(what+", keys", p.Keys, keys)
+	t.expect(what+", common prefixes", slices.Sorted(slices.Values(p.Prefixes)), prefixes)
+	if !slices.IsSorted(p.Prefixes) {
+		t.differ("%s: common prefixes in the order %s, not byte order of the decoded names (AWS sends byte order)", what, clip(t.rels(p.Prefixes)))
+	}
 }
 
 func checkOrderPrefixKey(t *T) error {
@@ -130,11 +144,9 @@ func checkOrderPrefixKey(t *T) error {
 	if err != nil {
 		return err
 	}
-	got, _, err := t.walk(listQuery{Prefix: t.prefix})
-	if err != nil {
+	if err := t.walkExpect("listing", listQuery{Prefix: t.prefix}, keys); err != nil {
 		return err
 	}
-	t.expect("listing", got, keys)
 	return nil
 }
 
@@ -143,11 +155,9 @@ func checkOrderUnnormalized(t *T) error {
 	if err != nil {
 		return err
 	}
-	got, _, err := t.walk(listQuery{Prefix: t.prefix})
-	if err != nil {
+	if err := t.walkExpect("listing", listQuery{Prefix: t.prefix}, keys); err != nil {
 		return err
 	}
-	t.expect("listing", got, keys)
 	return nil
 }
 
@@ -158,6 +168,9 @@ func checkPrefixRawBytes(t *T) error {
 	}
 	for _, p := range []string{"e", "\u00e9", "e\u0301"} {
 		got, _, err := t.walk(listQuery{Prefix: t.key(p)})
+		if errors.Is(err, errStopped) {
+			continue // recorded; the other listings still count
+		}
 		if err != nil {
 			return err
 		}
@@ -193,15 +206,13 @@ func checkPrefixInvalidUTF8(t *T) error {
 
 func checkNFDNFCDistinct(t *T) error {
 	nfd, nfc := "pair-cafe\u0301", "pair-caf\u00e9"
-	keys, err := t.plant(map[string]string{nfd: "nfd", nfc: "nfc"}) // NFD sorts first, so NFC is written last
+	keys, err := t.plant(map[string]string{nfd: "nfd", nfc: "nfc"}, nil) // NFD sorts first, so NFC is written last
 	if err != nil {
 		return err
 	}
-	got, _, err := t.walk(listQuery{Prefix: t.prefix})
-	if err != nil {
+	if err := t.walkExpect("listing", listQuery{Prefix: t.prefix}, keys); err != nil {
 		return err
 	}
-	t.expect("listing", got, keys)
 	for name, body := range map[string]string{nfd: "nfd", nfc: "nfc"} {
 		resp, err := t.get(t.bucket, t.key(name))
 		if err != nil {
@@ -220,11 +231,9 @@ func checkStartAfterExclusive(t *T) error {
 		return err
 	}
 	for _, b := range []string{t.key("b"), t.key("c"), t.prefix, strings.TrimSuffix(t.prefix, "/"), t.key("z"), t.key("e")} {
-		got, _, err := t.walk(listQuery{Prefix: t.prefix, StartAfter: b})
-		if err != nil {
+		if err := t.walkExpect("start-after "+quote(t.rel(b)), listQuery{Prefix: t.prefix, StartAfter: b}, after(keys, b)); err != nil {
 			return err
 		}
-		t.expect("start-after "+quote(t.rel(b)), got, after(keys, b))
 	}
 	return nil
 }
@@ -235,11 +244,9 @@ func checkStartAfterByteOrder(t *T) error {
 		return err
 	}
 	for _, b := range []string{"q:7", "q", "q9"} {
-		got, _, err := t.walk(listQuery{Prefix: t.prefix, StartAfter: t.key(b)})
-		if err != nil {
+		if err := t.walkExpect("start-after "+quote(b), listQuery{Prefix: t.prefix, StartAfter: t.key(b)}, after(keys, t.key(b))); err != nil {
 			return err
 		}
-		t.expect("start-after "+quote(b), got, after(keys, t.key(b)))
 	}
 	return nil
 }
@@ -257,15 +264,9 @@ func checkStartAfterInFolder(t *T) error {
 		bound string
 		max   int
 	}{{"a/", 5}, {"a/", 10}, {"a/1", 5}} {
-		p, err := t.list(listQuery{Prefix: t.prefix, StartAfter: t.key(c.bound), MaxKeys: c.max})
-		if err != nil {
+		if err := t.walkExpect(fmt.Sprintf("start-after %s at max-keys %d", quote(c.bound), c.max), listQuery{Prefix: t.prefix, StartAfter: t.key(c.bound), MaxKeys: c.max}, after(keys, t.key(c.bound))); err != nil {
 			return err
 		}
-		want := after(keys, t.key(c.bound))
-		if len(want) > c.max {
-			want = want[:c.max]
-		}
-		t.expect(fmt.Sprintf("start-after %s max-keys %d, one page", quote(c.bound), c.max), p.Keys, want)
 	}
 	return nil
 }
@@ -283,11 +284,9 @@ func checkStartAfterTokens(t *T) error {
 		bound string
 		max   int
 	}{{"d/", 3}, {"d/4", 2}, {"d/", 1}} {
-		got, _, err := t.walk(listQuery{Prefix: t.prefix, StartAfter: t.key(c.bound), MaxKeys: c.max})
-		if err != nil {
+		if err := t.walkExpect(fmt.Sprintf("start-after %s by tokens at max-keys %d", quote(c.bound), c.max), listQuery{Prefix: t.prefix, StartAfter: t.key(c.bound), MaxKeys: c.max}, after(keys, t.key(c.bound))); err != nil {
 			return err
 		}
-		t.expect(fmt.Sprintf("start-after %s by tokens at max-keys %d", quote(c.bound), c.max), got, after(keys, t.key(c.bound)))
 	}
 	return nil
 }
@@ -304,6 +303,9 @@ func checkBoundsSpecial(t *T) error {
 			q.StartAfter = t.key(n)
 		}
 		got, _, err := t.walk(q)
+		if errors.Is(err, errStopped) {
+			continue // recorded; the other listings still count
+		}
 		if err != nil {
 			return err
 		}
@@ -321,17 +323,11 @@ func checkDelimiterSpellings(t *T) error {
 	if err != nil {
 		return err
 	}
-	want := rollup(keys, t.prefix, "/", "")
-	t.expect("delimiter /", entries(p), want)
-	if !slices.IsSorted(p.Prefixes) {
-		t.differ("common prefixes not in byte order: %s (AWS sends byte order)", clip(t.rels(p.Prefixes)))
-	}
+	t.expectDelimited("delimiter /", "/", p, rollup(keys, t.prefix, "/", ""))
 	for _, f := range []string{"e\u0301/", "\u00e9/"} {
-		got, _, err := t.walk(listQuery{Prefix: t.key(f), Delimiter: "/"})
-		if err != nil {
+		if err := t.walkExpect("folder "+quote(f), listQuery{Prefix: t.key(f), Delimiter: "/"}, rollup(keys, t.key(f), "/", "")); err != nil {
 			return err
 		}
-		t.expect("folder "+quote(f), got, rollup(keys, t.key(f), "/", ""))
 	}
 	return nil
 }
@@ -345,10 +341,7 @@ func checkPrefixesEncodedOrder(t *T) error {
 	if err != nil {
 		return err
 	}
-	t.expect("delimiter /", entries(p), rollup(keys, t.prefix, "/", ""))
-	if !slices.IsSorted(p.Prefixes) {
-		t.differ("common prefixes in the order %s, not byte order of the decoded names (AWS sends byte order)", clip(t.rels(p.Prefixes)))
-	}
+	t.expectDelimited("delimiter /", "/", p, rollup(keys, t.prefix, "/", ""))
 	return nil
 }
 
@@ -359,6 +352,9 @@ func checkDelimiterPaginated(t *T) error {
 	}
 	for _, max := range []int{1, 2, 3} {
 		got, pages, err := t.walk(listQuery{Prefix: t.prefix, Delimiter: "/", MaxKeys: max})
+		if errors.Is(err, errStopped) {
+			continue // recorded; the other listings still count
+		}
 		if err != nil {
 			return err
 		}
@@ -370,11 +366,9 @@ func checkDelimiterPaginated(t *T) error {
 		}
 	}
 	for _, f := range []string{"d/", "i/"} {
-		got, _, err := t.walk(listQuery{Prefix: t.key(f), Delimiter: "/", MaxKeys: 1})
-		if err != nil {
+		if err := t.walkExpect("folder "+quote(f)+" with its marker", listQuery{Prefix: t.key(f), Delimiter: "/", MaxKeys: 1}, rollup(keys, t.key(f), "/", "")); err != nil {
 			return err
 		}
-		t.expect("folder "+quote(f)+" with its marker", got, rollup(keys, t.key(f), "/", ""))
 	}
 	return nil
 }
@@ -389,7 +383,7 @@ func checkDelimiterStartAfter(t *T) error {
 		if err != nil {
 			return err
 		}
-		want, got := rollup(keys, t.prefix, "/", t.key(b)), entries(p)
+		want, got := rollup(keys, t.prefix, "/", t.key(b)), merge(p.Keys, slices.Sorted(slices.Values(p.Prefixes)))
 		if !slices.Equal(got, want) {
 			t.differ("delimiter / start-after %s: %s, AWS sends %s", quote(b), clip(t.rels(got)), clip(t.rels(want)))
 		}
@@ -414,7 +408,7 @@ func checkLongKeyBounds(t *T) error {
 	}
 	var se *statusError
 	got, _, err := t.walk(listQuery{Prefix: t.prefix, StartAfter: keys[0]})
-	if errors.As(err, &se) {
+	if errors.As(err, &se) && se.Status/100 == 4 {
 		t.deviate(stop, "start-after a stored 1,024-byte key: %s", se)
 	} else if err != nil {
 		return err
@@ -422,7 +416,7 @@ func checkLongKeyBounds(t *T) error {
 		t.expect("start-after a 1,024-byte key", got, keys[1:])
 	}
 	got, _, err = t.walk(listQuery{Prefix: t.prefix, MaxKeys: 1})
-	if errors.As(err, &se) {
+	if errors.As(err, &se) && se.Status/100 == 4 {
 		t.deviate(stop, "the continuation token after a 1,024-byte key: %s", se)
 	} else if err != nil {
 		return err
@@ -444,7 +438,7 @@ func checkKeyCharset(t *T) error {
 	for n := range names {
 		all = append(all, n)
 	}
-	keys, err := t.plantKeys(all...)
+	keys, err := t.plantSome(func(string) bool { return true }, all...) // refusals are what it measures
 	if err != nil {
 		return err
 	}
@@ -470,16 +464,15 @@ func checkKeyCharset(t *T) error {
 	if len(refused) > 0 {
 		t.differ("refuses keys AWS stores: %s", strings.Join(refused, ", "))
 	}
-	got, _, err := t.walk(listQuery{Prefix: t.prefix})
-	if err != nil {
+	if err := t.walkExpect("the stored keys listed", listQuery{Prefix: t.prefix}, keys); err != nil {
 		return err
 	}
-	t.expect("the stored keys listed", got, keys)
 	return nil
 }
 
 func checkEncodingRoundtrip(t *T) error {
-	keys, err := t.plantKeys("a b", "a+b", "a%41", "a%", "a&<>\"'", "a\x01", "a\u00e9", "a\t")
+	keys, err := t.plantSome(func(n string) bool { return strings.ContainsAny(n, "\x01\t") }, // B2 refuses controls
+		"a b", "a+b", "a%41", "a%", "a&<>\"'", "a\x01", "a\u00e9", "a\t")
 	if err != nil {
 		return err
 	}

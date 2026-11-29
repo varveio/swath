@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 )
 
 // history is the version history the versions checks write: a step puts
@@ -43,8 +44,12 @@ func (t *T) writeHistory() ([]version, error) {
 			return nil, err
 		}
 		id := resp.Header.Get("X-Amz-Version-Id")
-		if resp.Status/100 == 4 && !h.del {
-			t.res.Refused = append(t.res.Refused, fmt.Sprintf("%q: %d %s", h.name, resp.Status, errorCode(resp.Body)))
+		if resp.Status/100 == 4 && !h.del && !denied(resp) {
+			why := fmt.Sprintf("%q: %d %s", h.name, resp.Status, errorCode(resp.Body))
+			t.res.Refused = append(t.res.Refused, why)
+			if !strings.ContainsRune(h.name, 1) { // only the control-character keys are optional
+				return nil, &fixtureRefused{[]string{why}}
+			}
 			continue
 		}
 		if resp.Status/100 != 2 {
@@ -81,13 +86,13 @@ func (t *T) walkVersions(max int) ([]version, error) {
 		next := [2]string{p.NextKeyMarker, p.NextVersionID}
 		if next[0] == "" || seen[next] {
 			t.deviate(stop, "max-keys %d: a truncated page with markers %q (empty or repeated)", max, next)
-			return got, nil
+			return got, errStopped
 		}
 		seen[next] = true
 		q.KeyMarker, q.VersionIDMarker = next[0], next[1]
 	}
 	t.deviate(stop, "max-keys %d: the listing did not end within %d pages", max, pageLimit)
-	return got, nil
+	return got, errStopped
 }
 
 // ids is each entry as "key version-id", for comparing walks.

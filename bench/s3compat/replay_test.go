@@ -24,7 +24,7 @@ import (
 // are skipped.
 func TestSwathReplay(t *testing.T) {
 	const root = "s3compat/replay/"
-	checks := catalogue(1)
+	checks := catalog(1)
 	path := filepath.Join(t.TempDir(), "fixture.tsv")
 	if _, err := writeFixture(path, root, checks); err != nil {
 		t.Fatal(err)

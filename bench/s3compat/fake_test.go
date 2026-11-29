@@ -13,6 +13,7 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strconv"
@@ -62,6 +63,21 @@ type quirks struct {
 	// UTF-8 is refused. Off, the fake reads it as U+FFFD, as AWS does unsigned.
 	refuseInvalidPrefix bool
 	bytePrefix          bool // never seen: an invalid-UTF-8 prefix is matched as raw bytes
+	// Tigris (2026-11-29): a delimited page of a folder ending on the
+	// folder's marker is final, while keys follow; NextKeyMarker is the key
+	// as XML text (U+FFFD for what XML cannot carry).
+	tigrisFolderMarkerEnd, tigrisTextMarkers bool
+	// R2: an unversioned bucket's writes answer X-Amz-Version-Id, and a
+	// delete by version id is 501.
+	r2VersionIDs bool
+	// A delete of a version the bucket no longer has is 400, not 204.
+	gone400 bool
+	// Never seen; what swath's folder walk guards against: a folder's
+	// marker returned as a key of the level above, not rolled up; the
+	// requested prefix returned as its own common prefix.
+	markerNotRolledUp, selfPrefix bool
+	// Never seen: a listing answered 200 with an S3 <Error> body.
+	error200 bool
 }
 
 // asText is s as S3 reads a request parameter: each byte that is not part
@@ -105,6 +121,27 @@ type fake struct {
 	seq     int
 	puts    int
 	paths   []string // every request's key path, for the safety test
+
+	// answer, if set, may answer a request instead of the fake (a fault):
+	// it returns false to let the fake handle it.
+	answer func(w http.ResponseWriter, r *http.Request, key string) bool
+	// drop, if set, picks requests the fake handles and then cuts the
+	// connection: the write is done and its answer lost.
+	drop func(r *http.Request, key string) bool
+}
+
+// setAnswer and setDrop change the fault hooks under the fake's lock: a
+// handler of an earlier request may still be reading them.
+func (f *fake) setAnswer(fn func(w http.ResponseWriter, r *http.Request, key string) bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.answer = fn
+}
+
+func (f *fake) setDrop(fn func(r *http.Request, key string) bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.drop = fn
 }
 
 func newFake(q quirks, buckets map[string]bool) *fake {
@@ -152,6 +189,17 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/")
 	name, key, _ := strings.Cut(path, "/")
 	f.paths = append(f.paths, key)
+	if f.answer != nil && f.answer(w, r, key) {
+		return
+	}
+	if f.drop != nil && f.drop(r, key) {
+		f.handle(httptest.NewRecorder(), r, name, key)
+		panic(http.ErrAbortHandler) // the connection is cut: the answer never arrives
+	}
+	f.handle(w, r, name, key)
+}
+
+func (f *fake) handle(w http.ResponseWriter, r *http.Request, name, key string) {
 	b := f.buckets[name]
 	if b == nil {
 		xmlError(w, 404, "NoSuchBucket")
@@ -171,8 +219,25 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		fmt.Fprintf(w, "<VersioningConfiguration>%s</VersioningConfiguration>", status)
 	case key == "" && r.Method == http.MethodHead:
+	case key == "" && r.Method == http.MethodGet && q.Has("uploads"):
+		var out bytes.Buffer
+		out.WriteString("<ListMultipartUploadsResult><EncodingType>url</EncodingType>")
+		for id, u := range f.uploads {
+			if u.bucket == name && strings.HasPrefix(u.key, q.Get("prefix")) {
+				fmt.Fprintf(&out, "<Upload><Key>%s</Key><UploadId>%s</UploadId></Upload>", url.QueryEscape(u.key), id)
+			}
+		}
+		out.WriteString("</ListMultipartUploadsResult>")
+		w.Write(out.Bytes())
 	case key == "":
 		xmlError(w, 501, "NotImplemented")
+	case r.Method == http.MethodDelete && q.Has("uploadId"):
+		if f.uploads[q.Get("uploadId")] == nil {
+			xmlError(w, 404, "NoSuchUpload")
+			return
+		}
+		delete(f.uploads, q.Get("uploadId"))
+		w.WriteHeader(204)
 	case r.Method == http.MethodPost && q.Has("uploads"):
 		f.seq++
 		id := strconv.Itoa(len(f.uploads) + 1)
@@ -208,6 +273,9 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.putObject(w, r, b, key, body)
 	case r.Method == http.MethodGet || r.Method == http.MethodHead:
 		vs := b.objs[f.id(key)]
+		if v := q.Get("versionId"); v != "" {
+			vs = slices.DeleteFunc(slices.Clone(vs), func(x fakeVersion) bool { return x.id != v })
+		}
 		if len(vs) == 0 || vs[0].marker {
 			xmlError(w, 404, "NoSuchKey")
 			return
@@ -220,6 +288,14 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodDelete:
 		id := f.id(key)
 		if v := q.Get("versionId"); v != "" {
+			switch {
+			case !b.versioned && f.q.r2VersionIDs:
+				xmlError(w, 501, "NotImplemented")
+				return
+			case f.q.gone400 && !slices.ContainsFunc(b.objs[id], func(x fakeVersion) bool { return x.id == v }):
+				xmlError(w, 400, "InvalidArgument")
+				return
+			}
 			b.objs[id] = slices.DeleteFunc(b.objs[id], func(x fakeVersion) bool { return x.id == v })
 		} else if b.versioned {
 			f.seq++
@@ -281,7 +357,11 @@ func (f *fake) putObject(w http.ResponseWriter, r *http.Request, b *fakeBucket, 
 		xmlError(w, 412, "PreconditionFailed")
 		return
 	}
-	w.Header().Set("X-Amz-Version-Id", f.put(b, key, body, 0))
+	id := f.put(b, key, body, 0)
+	if !b.versioned && f.q.r2VersionIDs {
+		id = fmt.Sprintf("r2%08x", f.seq)
+	}
+	w.Header().Set("X-Amz-Version-Id", id)
 	w.Header().Set("ETag", etag(body))
 }
 
@@ -360,6 +440,10 @@ func (f *fake) list(w http.ResponseWriter, b *fakeBucket, q url.Values) {
 		xmlError(w, 500, "InternalError")
 		return
 	}
+	if f.q.error200 {
+		fmt.Fprint(w, "<Error><Code>InternalError</Code></Error>")
+		return
+	}
 	if !utf8.ValidString(q.Get("prefix")) && f.q.refuseInvalidPrefix {
 		xmlError(w, 403, "SignatureDoesNotMatch") // AWS signs the U+FFFD form
 		return
@@ -421,7 +505,7 @@ func (f *fake) list(w http.ResponseWriter, b *fakeBucket, q url.Values) {
 			if f.q.r2NFCPrefix {
 				rest = norm.NFC.String(k)[len(norm.NFC.String(prefix)):]
 			}
-			if i := strings.Index(rest, delim); i >= 0 {
+			if i := strings.Index(rest, delim); i >= 0 && !(f.q.markerNotRolledUp && i == len(rest)-len(delim)) {
 				entry, cp = k[:len(k)-len(rest)+i+len(delim)], true
 			}
 		}
@@ -439,6 +523,12 @@ func (f *fake) list(w http.ResponseWriter, b *fakeBucket, q url.Values) {
 			break
 		}
 		entries, isPrefix = append(entries, entry), append(isPrefix, cp)
+	}
+	if truncated && f.q.tigrisFolderMarkerEnd && delim != "" && strings.HasSuffix(prefix, delim) && entries[len(entries)-1] == prefix {
+		truncated = false
+	}
+	if f.q.selfPrefix && delim != "" && strings.HasSuffix(prefix, delim) && bound == "" {
+		entries, isPrefix = append([]string{prefix}, entries...), append([]bool{true}, isPrefix...)
 	}
 	encURL := q.Get("encoding-type") == "url"
 	var out bytes.Buffer
@@ -562,7 +652,13 @@ func (f *fake) listVersions(w http.ResponseWriter, b *fakeBucket, q url.Values) 
 		if f.q.b2MarkersFirst || f.q.tigrisVersionsFirst {
 			lastE = all[start+max-1]
 		}
-		fmt.Fprintf(&out, "<NextKeyMarker>%s</NextKeyMarker><NextVersionIdMarker>%s</NextVersionIdMarker>", f.enc(lastE.key, encURL), lastE.v.id)
+		marker := f.enc(lastE.key, encURL)
+		if f.q.tigrisTextMarkers {
+			marker = xmlText(lastE.key)
+		}
+		out.WriteString("<NextKeyMarker>")
+		xml.EscapeText(&out, []byte(marker))
+		fmt.Fprintf(&out, "</NextKeyMarker><NextVersionIdMarker>%s</NextVersionIdMarker>", lastE.v.id)
 	}
 	out.WriteString("</ListVersionsResult>")
 	w.Write(out.Bytes())

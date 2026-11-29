@@ -4,7 +4,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"net/http"
@@ -21,7 +23,7 @@ type runner struct {
 	bucket, vers *store // vers may be nil
 	root         string // the run's prefix
 	j            *journal
-	scrub        func(exchange) exchange
+	scrub        redactor
 	timeout      time.Duration
 	// planted, if set, runs the checks on fixtures the store already holds
 	// (T.planted); the checks that write are skipped.
@@ -48,14 +50,23 @@ func (r *runner) run(ctx context.Context, checks []check) []*result {
 			continue
 		}
 		t := &T{ctx: ctx, bucket: r.bucket, vers: r.vers, prefix: r.root + c.id + "/", res: res, j: r.j, scrub: r.scrub, planted: r.planted}
-		err := c.run(t)
-		switch {
+		var refused *fixtureRefused
+		switch err := c.run(t); {
 		case errors.Is(err, errPlanted):
 			out = out[:len(out)-1]
+		case errors.Is(err, errStopped):
+			// a listing ended early; its finding is recorded
 		case errors.Is(err, errTimeout):
 			t.deviate(stop, "a request got no answer within %s: %v", r.timeout, err)
+		case errors.As(err, &refused):
+			res.Verdict, res.Error = skipped, err.Error()
 		case err != nil:
 			res.Verdict, res.Error = failed, err.Error()
+		}
+		// Findings and errors quote keys and URLs: they are scrubbed too.
+		res.Error = r.scrub.text(res.Error)
+		for i, f := range res.Findings {
+			res.Findings[i] = r.scrub.text(f)
 		}
 	}
 	return out
@@ -75,6 +86,23 @@ func (r *runner) preflight(ctx context.Context) error {
 	case r.planted != nil && len(p.Keys) == 0:
 		return fmt.Errorf("bucket %s: -read-only, but %q holds no fixture (write one with -fixture)", r.bucket.bucket, r.root)
 	}
+	if r.planted == nil {
+		// May we write? One empty object, journaled and deleted at the end
+		// with the rest; credentials that may list but not write fail here,
+		// not as a fixture every check finds empty.
+		for _, s := range []*store{r.bucket, r.vers} {
+			if s == nil {
+				continue
+			}
+			resp, err := t.put(s, r.root+"preflight", nil, nil)
+			if err != nil {
+				return fmt.Errorf("bucket %s: %w", s.bucket, err)
+			}
+			if resp.Status/100 != 2 {
+				return fmt.Errorf("bucket %s: a PUT under the run's prefix answers %d %s", s.bucket, resp.Status, errorCode(resp.Body))
+			}
+		}
+	}
 	if r.vers == nil {
 		return nil
 	}
@@ -82,8 +110,9 @@ func (r *runner) preflight(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("versions bucket %s: %w", r.vers.bucket, err)
 	}
-	if resp.Status != http.StatusOK || !strings.Contains(string(resp.Body), "<Status>Enabled</Status>") {
-		return fmt.Errorf("versions bucket %s: versioning is not on (%d)", r.vers.bucket, resp.Status)
+	var v struct{ Status string }
+	if resp.Status != http.StatusOK || xml.Unmarshal(resp.Body, &v) != nil || v.Status != "Enabled" {
+		return fmt.Errorf("versions bucket %s: versioning is not on (%d %q)", r.vers.bucket, resp.Status, v.Status)
 	}
 	return nil
 }
@@ -116,31 +145,43 @@ func redactHost(scheme, host string, keep bool) string {
 	return scheme + "://" + host
 }
 
-// scrubber removes from a recorded exchange what identifies the caller:
-// signing echoes, owner ids, the access key id and the endpoint host's
-// account-like labels (ids), wherever they appear.
-func scrubber(accessKey string, ids []string) func(exchange) exchange {
-	return func(e exchange) exchange {
-		if e.Base64 {
-			return e
+// redactor removes from what a store sent what identifies the caller.
+type redactor func([]byte) []byte
+
+func (r redactor) text(s string) string { return string(r([]byte(s))) }
+
+// secretElementsBytes is secretElements over raw bytes, which need not be
+// UTF-8.
+var secretElementsBytes = regexp.MustCompile(secretElements.String())
+
+// scrubber is the redactor of a run: signing echoes and owner ids, the
+// access key id, and the endpoint host's account-like labels (ids),
+// wherever they appear, in bytes that need not be UTF-8.
+func scrubber(accessKey string, ids []string) redactor {
+	var secrets [][]byte
+	for _, s := range append([]string{accessKey}, ids...) {
+		if len(s) >= 16 { // a real key id or account id; a shorter string would scrub ordinary text
+			secrets = append(secrets, []byte(s))
 		}
-		b := secretElements.ReplaceAllString(e.Body, "<$1>REDACTED</$1>")
-		for _, s := range append([]string{accessKey}, ids...) {
-			if len(s) >= 16 { // a real key id or account id; a shorter string would scrub ordinary text
-				b = strings.ReplaceAll(b, s, "REDACTED")
-			}
+	}
+	return func(b []byte) []byte {
+		b = secretElementsBytes.ReplaceAll(b, []byte("<$1>REDACTED</$1>"))
+		for _, s := range secrets {
+			b = bytes.ReplaceAll(b, s, []byte("REDACTED"))
 		}
-		e.Body = b
-		return e
+		return b
 	}
 }
+
+// keep is the redactor that keeps everything (a fixture is not sent).
+func keep(b []byte) []byte { return b }
 
 // writeFixture writes the keys the checks would plant under root as a
 // fixture for a store that cannot be written to (swath-replay's .tsv: one
 // object a line, empty, percent-escaped), and returns how many.
 func writeFixture(path, root string, checks []check) (int, error) {
 	var keys []string
-	r := &runner{root: root, scrub: func(e exchange) exchange { return e },
+	r := &runner{root: root, scrub: keep,
 		planted: func(ks []string) error { keys = append(keys, ks...); return errPlanted }}
 	for _, res := range r.run(context.Background(), checks) {
 		if res.Verdict == failed {

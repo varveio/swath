@@ -4,6 +4,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"strings"
@@ -18,7 +19,7 @@ var tokenNames = []string{
 	"a0", "a1",
 	"file\x1b[0m", "file\x1b[1m", "file-", "file.", "files/x", "fz",
 	"k\x01", "k\x01a", "k-", "k.",
-	"q￿", "q\U0001F600", "q~",
+	"q\uffff", "q\U0001F600", "q~",
 	"c\x01/x", "c\x01/y", "c-/x", "c./x",
 	"z",
 }
@@ -33,6 +34,9 @@ func checkTokenResume(t *T) error {
 		max   int
 	}{{"", 1}, {"", 2}, {"/", 1}, {"/", 2}} {
 		got, _, err := t.walk(listQuery{Prefix: t.prefix, Delimiter: c.delim, MaxKeys: c.max})
+		if errors.Is(err, errStopped) {
+			continue // recorded; the other listings still count
+		}
 		if err != nil {
 			return err
 		}
@@ -61,6 +65,9 @@ func checkPageShape(t *T) error {
 		max   int
 	}{{"", 3}, {"/", 2}, {"", 1500}} {
 		got, pages, err := t.walk(listQuery{Prefix: t.prefix, Delimiter: c.delim, MaxKeys: c.max})
+		if errors.Is(err, errStopped) {
+			continue // recorded; the other listings still count
+		}
 		if err != nil {
 			return err
 		}
@@ -91,7 +98,7 @@ const skew = 60 * time.Second
 func checkMetadata(t *T) error {
 	bodies := map[string]string{"s0": "", "s1": "x", "s5": "hello", "s4k": strings.Repeat("z", 4096)}
 	before := time.Now()
-	keys, err := t.plant(bodies)
+	keys, err := t.plant(bodies, nil)
 	if err != nil {
 		return err
 	}
@@ -120,7 +127,7 @@ func checkMetadata(t *T) error {
 		case err != nil:
 			t.deviate(stop, "%s: LastModified %q: %v", quote(name), o.LastModified, err)
 		case m.Before(before.Add(-skew)) || m.After(after.Add(skew)):
-			t.differ("%s: LastModified %s, this machine's clock said %s–%s (the store's clock, or this one, is off)",
+			t.differ("%s: LastModified %s, this machine's clock said %s\u2013%s (the store's clock, or this one, is off)",
 				quote(name), o.LastModified, before.UTC().Format(time.RFC3339), after.UTC().Format(time.RFC3339))
 		}
 	}
@@ -143,11 +150,9 @@ func checkMaxKeysCap(t *T) error {
 	if n := len(p.Keys); n > 1000 {
 		t.differ("max-keys 1500 returns %d keys (AWS returns at most 1,000)", n)
 	}
-	got, _, err := t.walk(listQuery{Prefix: t.prefix, MaxKeys: 1500})
-	if err != nil {
+	if err := t.walkExpect("max-keys 1500 by tokens", listQuery{Prefix: t.prefix, MaxKeys: 1500}, keys); err != nil {
 		return err
 	}
-	t.expect("max-keys 1500 by tokens", got, keys)
 	return nil
 }
 
@@ -156,10 +161,10 @@ func checkMaxKeysCap(t *T) error {
 // suffixes, so keys that are prefixes of others and NFC look-alikes abound.
 func randomNames(seed uint64, n int) []string {
 	alpha := []string{"a", "b", "k", "z", "0", "1", "9", ":", ";", "A", "Z", "_", "-", ".", "/", " ", "~", "!",
-		"\x01", "\x7f", "é", "é", "Å", "Å", "Å", "K", "K", "ﬁ", "fi", "가",
-		"가", "\U0001f600", "￿", "\u0080"}
+		"\x01", "\x7f", "\u00e9", "e\u0301", "\u00c5", "\u212b", "A\u030a", "K", "\u212a", "\ufb01", "fi", "\uac00",
+		"\u1100\u1161", "\U0001f600", "\uffff", "\u0080"}
 	suffixes := []string{"", "0", "9", ":", ";", "/", ".", "-", " ", "~", "!", "\x01", "\x7f", "00", "9z", ":a", "/x",
-		"é", "é", "\U0001f600", "￿", "K"}
+		"\u00e9", "e\u0301", "\U0001f600", "\uffff", "\u212a"}
 	r := rand.New(rand.NewPCG(seed, seed))
 	seen := map[string]bool{}
 	var out []string
@@ -181,15 +186,17 @@ func randomNames(seed uint64, n int) []string {
 
 func checkOrderRandom(seed uint64) func(t *T) error {
 	return func(t *T) error {
-		keys, err := t.plantKeys(randomNames(seed, 500)...)
+		names := randomNames(seed, 500)
+		keys, err := t.plantSome(func(string) bool { return true }, names...) // a store may refuse some (key-charset)
 		if err != nil {
 			return err
 		}
-		got, _, err := t.walk(listQuery{Prefix: t.prefix})
-		if err != nil {
+		if len(keys) < len(names)/2 {
+			return &fixtureRefused{[]string{fmt.Sprintf("%d of the corpus's %d keys", len(names)-len(keys), len(names))}}
+		}
+		if err := t.walkExpect(fmt.Sprintf("a random corpus (seed %d)", seed), listQuery{Prefix: t.prefix}, keys); err != nil {
 			return err
 		}
-		t.expect(fmt.Sprintf("a random corpus (seed %d)", seed), got, keys)
 		return nil
 	}
 }
