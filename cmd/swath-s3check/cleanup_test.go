@@ -171,3 +171,26 @@ func TestPlainDeleteImplicitFolder(t *testing.T) {
 	}
 	e.assertNothingLeft(t, e.cleanup(t))
 }
+
+// TestPlainDeleteHeadContradicts: after a plain delete, HEAD answers 200
+// for what looks like an object (not SeaweedFS's folder), while no listing
+// names the key. The two answers disagree, so the key stays reported.
+func TestPlainDeleteHeadContradicts(t *testing.T) {
+	e := newEnv(t, quirks{})
+	tt := e.writer("dir")
+	if _, err := tt.plantKeys("k/"); err != nil {
+		t.Fatal(err)
+	}
+	k := tt.key("k/")
+	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+		if r.Method != http.MethodHead || key != k {
+			return false
+		}
+		w.Header().Set("Content-Type", "binary/octet-stream")
+		w.Header().Set("Content-Length", "0")
+		return true
+	})
+	if left := e.cleanup(t); len(left) == 0 {
+		t.Error("HEAD 200 for an object, against a listing without it: the cleanup called the key deleted")
+	}
+}

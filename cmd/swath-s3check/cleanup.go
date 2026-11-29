@@ -225,9 +225,10 @@ func (c cleaner) clean(s *store, key string, p *plan) error {
 }
 
 // headAfterDelete is HEAD of key after a plain delete, and whether the key
-// is still there. A HEAD 200 is checked against a one-entry listing of the
-// key as a prefix: SeaweedFS answers HEAD 200 for the implicit folder a
-// key ending in // leaves, and lists nothing named the key, which is gone.
+// is still there. One HEAD 200 is checked against a listing: SeaweedFS
+// answers HEAD 200 for the folder an emptied key ending in / leaves behind
+// (Content-Type application/x-directory, no body), while no listing names
+// the key, which is gone. Any other HEAD 200 is the key.
 func (c cleaner) headAfterDelete(s *store, key string) (*response, bool, error) {
 	resp, err := c.send(s, &request{Method: http.MethodHead, Key: key})
 	switch {
@@ -235,7 +236,8 @@ func (c cleaner) headAfterDelete(s *store, key string) (*response, bool, error) 
 		return nil, false, err
 	case resp.Status == http.StatusNotFound:
 		return resp, false, nil
-	case resp.Status != http.StatusOK:
+	case resp.Status != http.StatusOK || !strings.HasSuffix(key, "/") ||
+		resp.Header.Get("Content-Type") != "application/x-directory" || cmp.Or(resp.Header.Get("Content-Length"), "0") != "0":
 		return resp, true, nil
 	}
 	l, err := c.send(s, &request{Method: http.MethodGet, Query: listQuery{Prefix: key, MaxKeys: 1}.params()})

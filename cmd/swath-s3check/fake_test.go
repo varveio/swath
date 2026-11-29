@@ -82,8 +82,10 @@ type quirks struct {
 	// SeaweedFS, versitygw (2026-11-29): an empty path segment is folded,
 	// so a//b is stored and listed as a/b.
 	foldSlashes bool
-	// SeaweedFS 4.55: HEAD of a key ending in / that holds no object
-	// answers 200, an implicit folder, though nothing lists as the key.
+	// SeaweedFS 4.55 (2026-11-29): HEAD of a key ending in / that holds no
+	// object answers 200 for the folder left behind, though nothing lists
+	// as the key: Content-Type application/x-directory, no body, and the
+	// empty MD5 with "-0" as its ETag.
 	folderHead bool
 	// Legal: a page holds at most this many entries, truncated with a
 	// token, whatever max-keys asks (0: max-keys).
@@ -247,6 +249,9 @@ func (f *fake) handle(w http.ResponseWriter, r *http.Request, name, key string) 
 	case r.Method == http.MethodPut:
 		f.putObject(w, r, b, key, body)
 	case r.Method == http.MethodHead && f.q.folderHead && strings.HasSuffix(key, "/") && len(b.objs[f.id(key)]) == 0 && !q.Has("versionId"):
+		w.Header().Set("Content-Type", "application/x-directory")
+		w.Header().Set("Content-Length", "0")
+		w.Header().Set("ETag", `"d41d8cd98f00b204e9800998ecf8427e-0"`)
 	case r.Method == http.MethodGet || r.Method == http.MethodHead:
 		vs := b.objs[f.id(key)]
 		v := q.Get("versionId")
