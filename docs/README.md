@@ -1,12 +1,12 @@
-# swath documentation
+# Swath documentation
 
-swath lists object stores and filesystems in parallel, prints size totals and text rows, and writes sorted
+Swath lists object stores and filesystems in parallel, prints size totals and text rows, and writes sorted
 Parquet inventories. Releases are published on the [releases page](https://github.com/varveio/swath/releases)
 ([Install](install.md)).
 
 **Start**
 
-- [Start here](start-here.md): pick a job, and when swath fits.
+- [Start here](start-here.md): pick a job, and when Swath fits.
 - [Install](install.md): release binaries and their verification, the container image, a source build.
 - [Your first inventory](first-inventory.md): total a local directory, list it, save and inspect an inventory.
 - [Understand your results](results.md): scope, sizes, coverage, observation time, live and saved results.
@@ -38,9 +38,9 @@ Parquet inventories. Releases are published on the [releases page](https://githu
 
 **Reference**
 
-- Commands: [swath](commands/swath.md), [swath list](commands/swath-list.md), [swath du](commands/swath-du.md),
-  [swath resume](commands/swath-resume.md), [swath show](commands/swath-show.md),
-  [swath completion](commands/swath-completion.md).
+- Commands: [`swath`](commands/swath.md), [`swath list`](commands/swath-list.md), [`swath du`](commands/swath-du.md),
+  [`swath resume`](commands/swath-resume.md), [`swath show`](commands/swath-show.md),
+  [`swath completion`](commands/swath-completion.md).
 - [Exit codes](reference/exit-codes.md), [Run report and progress file](reference/run-report.md),
   [Log events](reference/log-events.md).
 - [The Go library](library.md) (experimental): page, look up and walk a bucket, container or directory from a Go

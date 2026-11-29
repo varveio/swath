@@ -172,7 +172,7 @@ says which it was. When none is found, 128 MiB. Less than 128 KiB is refused (ex
 | Default `--sort-buffer` | 128 MiB | 256 MiB | 512 MiB | 1 GiB | 128 MiB |
 
 The sort buffer holds the rows a sorted run has listed ahead of its output; past it they spill to disk. It is
-not a limit on the process, and swath sets none: the requests in flight, the Parquet writers (admitted against
+not a limit on the process, and Swath sets none: the requests in flight, the Parquet writers (admitted against
 an allowance of their own, also 1/16 of memory: [Encoders](#encoders)), compression and the Go runtime come on
 top, and after listing ends the run can hold about one more sort buffer while it writes the last parts.
 `GOMEMLIMIT` is a soft target for Go-managed memory, not a limit on the resident set; an operating system or
@@ -193,7 +193,7 @@ Outside the sort buffer, besides the above:
 - **A `.zst` text file:** as many compression jobs as `--encoders`, a few MiB each
   ([how much](internals/run-lifecycle.md#encoder-sizing)); lower `--encoders` to lower it. Gzip is one stream.
 - **`swath du` by prefix:** one entry per prefix, capped by `--max-prefixes` ([totals](totals.md)).
-- **Spill on tmpfs** (a common `/tmp`) is memory, outside the process's peak; swath warns when it spills there
+- **Spill on tmpfs** (a common `/tmp`) is memory, outside the process's peak; Swath warns when it spills there
   ([memory](watch-a-run.md#memory)). Put the output on a disk.
 
 ## Disk
@@ -218,7 +218,7 @@ disk for a listing that waits on the output: measure a representative run's
 `diagnostics.resources.spill.peak_bytes` before shrinking the disk.
 
 **If it is wrong.** Past the cap, or at the reserve, listing waits instead of failing and slows to the output's
-pace; after 2 minutes swath says so, and `--spill-wait-timeout` stops it (exit 74; a dataset run of an object
+pace; after 2 minutes Swath says so, and `--spill-wait-timeout` stops it (exit 74; a dataset run of an object
 store resumes). That holds for rows spill cannot take; another spill write that fails, such as a full disk
 that cannot be undone or the end of a range's spill file, stops the run (a dataset run of an object store
 resumes; other runs start again). A dataset that outgrows the disk stops the run with exit 74, resumable once there is space.

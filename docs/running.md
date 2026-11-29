@@ -13,9 +13,9 @@ swath list s3://bucket/prefix/ -o inventory --max-duration 6h
 
 - `s3://bucket/prefix/` is what to list: a bucket, or a prefix in it. `gs://bucket/prefix/` and
   `az://account/container/prefix/` work the same way.
-- `-o inventory` writes a swath dataset, sorted Parquet parts and a `manifest.json` that commits them, to the
+- `-o inventory` writes a Swath dataset, sorted Parquet parts and a `manifest.json` that commits them, to the
   directory `inventory`. It must be new or empty: a non-empty one is refused (exit 2) unless you give
-  `--overwrite`, which replaces only a previous swath dataset. Put it on a disk with room for the dataset and for
+  `--overwrite`, which replaces only a previous Swath dataset. Put it on a disk with room for the dataset and for
   its spill, the temporary sorting data a sorted run writes there on its way
   ([disk sizing](size-a-run.md#disk-sizing)). When you list a mounted filesystem, keep the directory outside the
   tree you list.
@@ -29,16 +29,16 @@ millions of objects, read [Size a run](size-a-run.md) first.
 
 ## While it runs
 
-On a terminal, swath draws one progress line on stderr, redrawn every second:
+On a terminal, Swath draws one progress line on stderr, redrawn every second:
 
 ```text
   listing · 1,441,002 objects · 51.6 TiB · 2.0s elapsed · 969,817 keys/s (avg 720,501) · 0 parts · 63 in flight · 1,510 API calls
 ```
 
 It shows the objects listed and their bytes, the time and the rate, the Parquet parts written, then the
-requests in flight and the requests sent, and last an estimate of their cost when swath knows the store's price
+requests in flight and the requests sent, and last an estimate of their cost when Swath knows the store's price
 (left out here). There is no percentage: a listing does not know its total in advance. On a large bucket
-`parts` can stay at 0 for a long time: swath lists the whole key space at once, holds the rows that are not yet
+`parts` can stay at 0 for a long time: Swath lists the whole key space at once, holds the rows that are not yet
 next in key order (on disk once its memory budget is full), and writes them out in order, much of it near the end of
 the run.
 
@@ -115,7 +115,7 @@ swath list s3://bucket/prefix/ -o inventory-2 --seed-from inventory --max-durati
 ```
 
 The previous dataset must be of the same bucket and prefix (S3, GCS and flat-namespace Azure Blob; a mounted filesystem,
-an Azure hierarchical namespace, a folder walk or Vercel Blob takes none). It tells swath how the keys are spread, so the run divides the work up front instead
+an Azure hierarchical namespace, a folder walk or Vercel Blob takes none). It tells Swath how the keys are spread, so the run divides the work up front instead
 of finding it as it goes; the rows are the same
 ([warm start](resume-and-refresh.md#warm-start-for-repeat-listings)). Keep the old directory until readers
 have moved to the new one. `--overwrite` replaces a dataset in place instead

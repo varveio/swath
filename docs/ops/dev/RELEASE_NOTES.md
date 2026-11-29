@@ -4,9 +4,9 @@
 
 ## User-facing changes
 
-swath lists object stores and filesystems in parallel: it shows where the space went, and saves a sorted
+Swath lists object stores and filesystems in parallel: it shows where the space went, and saves a sorted
 Parquet inventory you can query without listing again. 0.5.0-rc.2 continues 0.4.0: the same commands and the
-same dataset format, a 0.4.0 dataset reads as before, and the changes below. It also makes swath a Go library.
+same dataset format, a 0.4.0 dataset reads as before, and the changes below. It also makes Swath a Go library.
 [Start here](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/start-here.md); the documentation is also
 at [swath.varve.io](https://swath.varve.io/).
 
@@ -27,7 +27,7 @@ image's new base
   ([How sizes are counted](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/totals.md#how-sizes-are-counted)).
 - **A listing no longer misses keys silently on an S3-compatible store that ends it early.** MinIO answers a
   start key inside a folder with an empty or short final page while keys follow; 0.4.0 took that page as the
-  end of the range and exited 0 (107,651 of 250,000 keys in testing). swath now checks each such page against
+  end of the range and exited 0 (107,651 of 250,000 keys in testing). Swath now checks each such page against
   the keys and folders the run has listed past it, or, where there are none, by one round trip of small
   requests these stores answer correctly, and asks again for a page proved wrong. A store that keeps omitting
   keys stops the run with exit 1, cause `omitted_keys`, and the run can be resumed. On the AWS listings
@@ -64,7 +64,7 @@ image's new base
   entry marked latest, instead of writing two `is_latest` rows
   ([Every version](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/all-versions.md)).
 - **Windows local trees.** The default stat tier fills `allocated_bytes` (the space on disk) and `inode` (the
-  file ID) from the directory listing swath already reads, with no call per file, so `swath du` leads with the
+  file ID) from the directory listing Swath already reads, with no call per file, so `swath du` leads with the
   space on disk there too and takes `--allocated`. `--metadata links` opens each entry through a handle for its
   link count and gives `dev` the volume's serial number, so `swath du` counts a hard-linked file once and says
   so (`links_once`); it costs an open per entry, which the run report counts in `entry_handles`.
@@ -89,12 +89,12 @@ image's new base
   storage by its Parquet parts and schema, and `-v` adds the SeekParquet format id. On an interrupted run it
   prints when the run started, its command and the parts saved, and `-v` adds the journal version and the
   identity a resume must match
-  ([swath show](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/commands/swath-show.md),
-  [The swath extension](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/dataset.md#the-swath-extension)).
+  ([`swath show`](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/commands/swath-show.md),
+  [The `swath` extension](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/dataset.md#the-swath-extension)).
 - **Live listing from Go.** Package `github.com/varveio/swath/source` opens an S3 bucket or an S3-compatible
   store, a GCS bucket, an Azure Blob container or a local directory (Linux and macOS) as a
   `Source`, and asks it during the program's own run for a page of a prefix's children, a lookup of one key, or
-  a walk of everything under a prefix, with no swath process and no output files. `source.Open` takes an
+  a walk of everything under a prefix, with no `swath` process and no output files. `source.Open` takes an
   address (`s3://BUCKET`, `gs://BUCKET`, `az://ACCOUNT/CONTAINER`) through the providers the program imports;
   each provider also has its own typed `Open`. Every answer carries its `Evidence`, and an error matches one of
   `reader/listing`'s classes with `errors.Is`, but for the context's own error and, from a walk, an error the
@@ -160,7 +160,7 @@ image's new base
   and an interrupted run's output no longer gives the journal version or the identity a resume must match. `-v`
   prints them, and the build that wrote the dataset, from the manifest's new optional
   `extensions.swath.written_by`
-  ([swath show](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/commands/swath-show.md)).
+  ([`swath show`](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/commands/swath-show.md)).
 - **The run report's diagnostics** gain `dir_opens` on Linux and macOS local walks, `entry_handles` on Windows
   with `--metadata links`, and the `end_check` counters on S3; like every diagnostic, they may change in any
   release ([Diagnostics](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/reference/run-report.md#diagnostics)).
@@ -185,16 +185,16 @@ image's new base
   interrupted 0.4.0 run must be finished with 0.4.0: `swath resume` refuses it (exit 2)
   ([What narrows the listing](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/filters.md#what-narrows-the-listing)).
 - **Programs that read datasets.** `reader.Dataset.CheckSchema`, and `view.OpenDir`, which runs it, refuse a
-  column whose annotation SeekParquet does not recognize, which 0.4.0 took for an unannotated one. No swath
+  column whose annotation SeekParquet does not recognize, which 0.4.0 took for an unannotated one. No Swath
   writer writes such a column. Package `reader/du/tree` requires `golang.org/x/text`.
-- **Programs that use SeekParquet through `reader.Dataset.SeekParquet()`.** swath uses SeekParquet
+- **Programs that use SeekParquet through `reader.Dataset.SeekParquet()`.** Swath uses SeekParquet
   `go/v0.3.0`, so such a program follows its breaking changes: `Dataset.Page` and the
   named reductions (`Dataset.Aggregate`, `Dataset.AggregateRows`) are removed (a page is a `List` of one entry
   more, a count `PlanRows` and `Plan.Count`, a reduction `FoldRows`), a zero `FoldOptions.ValueBudgetBytes` is
   unlimited and a negative one refused, `Dataset.Columns` takes read statistics, and the repetition and
   time-unit constants name their type
   ([SeekParquet's changelog](https://github.com/varveio/seekparquet/blob/go/v0.3.0/go/CHANGELOG.md)). What
-  swath's commands and its reader packages answer is otherwise unchanged.
+  Swath's commands and its reader packages answer is otherwise unchanged.
 
 ## Evidence
 
@@ -227,7 +227,7 @@ results are in the `ci.yml` run of the push to `main` at the tagged commit and i
 - New in this release, the black-box acceptance suite
   ([`acceptance/`](https://github.com/varveio/swath/blob/v0.5.0-rc.2/acceptance/README.md)): a Go module of its
   own that runs the built `swath` and `swath-replay` as a user does, with no network and
-  no credentials, and checks the datasets with a pinned DuckDB CLI, not with swath. Its scenarios cover the
+  no credentials, and checks the datasets with a pinned DuckDB CLI, not with Swath. Its scenarios cover the
   command line and its errors, local trees with hostile names, listings served over the S3, GCS and Azure Blob
   APIs in exact byte order, filters, formats, totals and datasets, runs stopped by a deadline, killed or
   signaled and then resumed to the same parts as a run never stopped, a resume that reads back
@@ -343,7 +343,7 @@ results are in the `ci.yml` run of the push to `main` at the tagged commit and i
 - **The rehearsal.** A candidate publishes no rolling image tags, so the step that moves `0.5` and `latest` to
   the verified digests, new since 0.4.0, first runs at 0.5.0.
 - Archives are built for the five targets above only; images are linux only.
-- swath publishes the complete result of the live listing it performed. It is not a point-in-time snapshot
+- Swath publishes the complete result of the live listing it performed. It is not a point-in-time snapshot
   of a bucket that changes during the run.
 - The rest, and what has not been measured, is in
   [Known limits](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/troubleshooting.md#known-limits).

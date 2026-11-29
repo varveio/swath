@@ -1,6 +1,6 @@
 # Run report and progress file
 
-swath accounts for every run in one JSON document, the run report: `DIR/run.json` beside a committed dataset,
+Swath accounts for every run in one JSON document, the run report: `DIR/run.json` beside a committed dataset,
 the file named by `--report FILE` (written when the attempt ends, on failure too), or stdout with
 `--report -` where stdout carries no rows. While a dataset run goes, `DIR/.swath/progress.json` holds its live
 counts.
@@ -26,7 +26,7 @@ The fields most runs need:
 
 `--report FILE` may not name a directory, a file in a directory that does not exist, the text output file,
 one of the dataset directory's own entries (`manifest.json`, `data/`, `run.json`, `error.json`, `.swath/`)
-or a path inside another swath dataset: those are refused before listing, with exit 2. A name of its own in
+or a path inside another Swath dataset: those are refused before listing, with exit 2. A name of its own in
 the output directory, such as `DIR/attempt-1.json`, is accepted. A file is replaced whole (a temporary file
 renamed over it); a device, a descriptor or a named pipe (`/dev/stderr`, `/dev/fd/3`, a FIFO) is written as it
 is, so `--report /dev/stderr` streams the report where stdout carries rows. A report that cannot be written at the end

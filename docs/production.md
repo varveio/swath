@@ -1,6 +1,6 @@
 # Run on a schedule
 
-A short guide for whoever schedules and supervises swath: the nightly command, what to do with each exit code,
+A short guide for whoever schedules and supervises Swath: the nightly command, what to do with each exit code,
 and writing the dataset to a bucket from a machine that may not last. Listing a bucket once, start to finish, is
 in [Run large listings](running.md); every option is in the [command reference](commands/swath.md).
 
@@ -88,7 +88,7 @@ and `swath show DIR`, given the work directory, prints the dataset's summary.
   The exact permission and role names, and each store's region and endpoint rules, are on the store's page.
   `--output-s3-region` and `--output-endpoint-url` (an emulator, or an S3-compatible store) are fixed for the
   run; the credentials are resolved again on every resume.
-- **Logging:** swath turns the storage SDKs' own logging off, so no SDK setting logs a token, a signed
+- **Logging:** Swath turns the storage SDKs' own logging off, so no SDK setting logs a token, a signed
   assertion or a session URL; with `GOOGLE_SDK_GO_LOGGING_LEVEL=debug`, a GCS destination may still log
   request lines: the method, the object name and a URL without credentials.
 
@@ -158,7 +158,7 @@ machine:
   does not clean them: it is not refused (only a `manifest.json` is), and its manifest names only its own
   parts, so start it at a new prefix.
 - **Lifecycle rules:** never let a lifecycle rule or a cleanup job delete or replace objects under a committed
-  dataset's prefix: the manifest would name parts that are gone, and swath does not notice. Expire objects
+  dataset's prefix: the manifest would name parts that are gone, and Swath does not notice. Expire objects
   only under the prefixes of runs you have abandoned. A rule that aborts incomplete uploads is safe, and on S3
   required ([the rule](sources/s3.md#writing-a-dataset-to-s3)).
 

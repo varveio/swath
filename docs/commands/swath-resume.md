@@ -1,6 +1,6 @@
 # swath resume
 
-swath resume continues an interrupted dataset run with the command its journal recorded.
+`swath resume` continues an interrupted dataset run with the command its journal recorded.
 
 ## Synopsis
 
@@ -279,5 +279,5 @@ The provider's credential variables ([Sources](../sources/README.md)); a resume 
 
 ## See also
 
-[swath list](swath-list.md), [swath show](swath-show.md), [Stop, resume and refresh](../resume-and-refresh.md#stopping-and-resuming),
+[`swath list`](swath-list.md), [`swath show`](swath-show.md), [Stop, resume and refresh](../resume-and-refresh.md#stopping-and-resuming),
 [Exit codes](../reference/exit-codes.md)

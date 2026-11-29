@@ -430,7 +430,7 @@ boundary key) in place of its bytes, its presence and every other byte still com
 (page 2, other scope, page size, the edits) resume each server from its own token. Three foreign-token cases
 send each server the other's page-2 token, which both must refuse as `invalid_page_token`; with one fixture
 identity on both sides they are skipped, not passed (`TestGCSTokenEffect`, `TestGCSDifferentFixtures`).
-With one fixture on both sides, measured with zero differences, no skipped token case and no token byte difference (the Java oracle at swath
+With one fixture on both sides, measured with zero differences, no skipped token case and no token byte difference (the Java oracle at Swath
 `main` 01dd55b, `--parquet-connections 2`, default `-walks 1,7,1000` with `-walk-limit 300` on the large fixtures,
 plus a separate full `-walks 1000 -random 0` run): the GCS evidence corpus (1,065 compared), synthetic 10k
 (2,079), synthetic 1M rolled into 6 parts and 110 row groups (2,079 plus 1,565 with the full 1,000-page walks),

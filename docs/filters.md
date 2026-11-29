@@ -92,12 +92,12 @@ swath: --storage-class: a local tree has no storage classes
 
 ## What narrows the listing
 
-On S3, GCS and Azure Blob, when every include has a literal prefix (an anchored glob's text up to its first wildcard, a regex's `^literal`), swath lists only
+On S3, GCS and Azure Blob, when every include has a literal prefix (an anchored glob's text up to its first wildcard, a regex's `^literal`), Swath lists only
 the longest prefix common to them. `--include 'logs/2026/0*/**'` on `s3://bucket` lists `logs/2026/0` and
 nothing else: the same rows, fewer requests. A glob without a `/`, or a regex without `^literal`, turns it
 off; excludes never change it. On Azure Blob the narrowed prefix goes into the source URL beside its SAS,
 and a prefix the URL cannot carry is not narrowed: a `?` in the prefix when the URL holds a SAS, or text
-after a `?` that would read as a SAS (`--include 'a\?sig=1/**'`). swath then lists the source as given and
+after a `?` that would read as a SAS (`--include 'a\?sig=1/**'`). Swath then lists the source as given and
 filters the rows, and the report says why. Object-store exclusions do not change listing requests.
 
 Narrowing changes the listed scope, which a dataset given to `--seed-from` must match: a dataset of
@@ -106,7 +106,7 @@ include, and the reverse is refused too ([the cut file](dataset.md#the-cut-file)
 
 Local and mounted trees and Azure hierarchical namespaces also avoid traversing subtrees covered by recursive exclude globs, as described
 above. Their run report records the rule classification in `diagnostics.source.stats.pruning` and the directories
-not entered in `diagnostics.source.stats.pruned_dirs`. swath may still read the excluded directory's own
+not entered in `diagnostics.source.stats.pruned_dirs`. Swath may still read the excluded directory's own
 metadata, but it does not enter the directory, so errors below it are not reported. No count or byte total is inferred for unvisited
 descendants.
 
@@ -122,7 +122,7 @@ A dataset written with filters says so: its manifest's `coverage.filters` lists 
 its option (`{"filter": "modified_since", "value": "2026-11-08T12:46:10.000000Z"}`: `include`, `include_regex`,
 `exclude`, `exclude_regex`, `min_size`, `max_size`, `modified_since`, `modified_until`, `storage_class`), and
 `swath show` counts them. A relative time such as `--modified-since 7d` is recorded as the time it named. An application that
-needs the whole source reads a non-empty `coverage.filters` as a partial listing ([The swath dataset format](dataset.md#the-swath-extension)).
+needs the whole source reads a non-empty `coverage.filters` as a partial listing ([The Swath dataset format](dataset.md#the-swath-extension)).
 `--no-dirs` and `--one-file-system` mark a local dataset the same way (`no_dirs`, `one_file_system`, each with a `null` value).
 
 The filters are part of the run's identity: `swath resume` keeps them and refuses others.

@@ -1,11 +1,11 @@
 [![CI](https://github.com/varveio/swath/actions/workflows/ci.yml/badge.svg)](https://github.com/varveio/swath/actions/workflows/ci.yml)
 
-# swath
+# Swath
 
 **Parallel listing and inventory for object stores and filesystems.**
 
 See what's taking up space in a bucket or a directory, and save a sorted Parquet inventory you can query
-without listing again. swath reads listing metadata only; it never reads, changes or deletes what it lists.
+without listing again. Swath reads listing metadata only; it never reads, changes or deletes what it lists.
 
 ![swath du s3://1000genomes: the largest prefixes of the bucket at any depth, each under its parent with its size, object count, share of the total as a bar, and newest object](site/readme/hero.png)
 
@@ -20,14 +20,14 @@ With Docker, this lists the public bucket above from your terminal, with no acco
 docker run --rm -t ghcr.io/varveio/swath:0.4.0 du s3://1000genomes --anonymous --s3-region us-east-1
 ```
 
-`--anonymous` sends no credentials, and `-t` gives swath a terminal to draw the view on.
+`--anonymous` sends no credentials, and `-t` gives `swath` a terminal to draw the view on.
 
-To install swath 0.4.0, run `brew install varveio/tap/swath` on macOS or Linux
+To install Swath 0.4.0, run `brew install varveio/tap/swath` on macOS or Linux
 ([Homebrew](https://swath.varve.io/docs/install.html#homebrew)), or follow the steps for
 [Linux](https://swath.varve.io/docs/install.html#linux),
 [macOS](https://swath.varve.io/docs/install.html#macos) or
 [Windows](https://swath.varve.io/docs/install.html#windows), or
-[build it from source](https://swath.varve.io/docs/install.html#build-from-source). swath is pre-1.0, so flags
+[build it from source](https://swath.varve.io/docs/install.html#build-from-source). Swath is pre-1.0, so flags
 and schemas can still change between releases.
 
 Then try it on a directory of yours, or a bucket:
@@ -58,25 +58,25 @@ duckdb -c "SELECT regexp_extract(key, '\.(\w+)$', 1) AS ext, count(*) AS objects
 An inventory is the result of one live listing, not a point-in-time snapshot of a source that changes during
 the run. [Query an inventory](https://swath.varve.io/docs/query.html) has more queries, pandas and Spark.
 
-In one live run with `--workers 2048`, swath 0.4.0 wrote a sorted Parquet inventory of 1.09 billion S3 objects
+In one live run with `--workers 2048`, Swath 0.4.0 wrote a sorted Parquet inventory of 1.09 billion S3 objects
 in 238 seconds on one 64-vCPU VM
 ([how this was measured](docs/internals/measurements.md#the-same-bucket-on-64-vcpus-at-2048-workers-sentinel-cogs-2026-11-17)).
 
 ## Go further
 
-swath lists ranges of a bucket's keys in parallel, splitting ranges further when workers become idle.
+Swath lists ranges of a bucket's keys in parallel, splitting ranges further when workers become idle.
 The [field guide](https://swath.varve.io/field-guide/) shows how on a recorded run.
 
 The documentation is at [swath.varve.io](https://swath.varve.io/):
 
-- [Start here](https://swath.varve.io/docs/start-here.html): pick a job, and when swath fits.
+- [Start here](https://swath.varve.io/docs/start-here.html): pick a job, and when Swath fits.
 - [Run large listings](https://swath.varve.io/docs/running.html): a bucket of your own, start to finish,
   with stopping and resuming.
 - [Sources](https://swath.varve.io/docs/sources/): Amazon S3 and S3-compatible stores, Google Cloud Storage,
   Azure Blob Storage, Vercel Blob, and local or mounted filesystems, with what each supports.
-- [Use swath from Go](https://swath.varve.io/docs/library.html) (experimental): package
+- [Use Swath from Go](https://swath.varve.io/docs/library.html) (experimental): package
   `github.com/varveio/swath/source` opens a bucket or container from its address (`source.Open`, with the
-  providers the program imports) or a directory, and pages, looks up and walks it live, with no swath process.
+  providers the program imports) or a directory, and pages, looks up and walks it live, with no `swath` process.
 
-To work on swath, read the [contributor documentation](docs/internals/README.md) and
-[CONTRIBUTING.md](CONTRIBUTING.md). [Apache-2.0](LICENSE); swath is by [Varve](https://varve.io).
+To work on Swath, read the [contributor documentation](docs/internals/README.md) and
+[CONTRIBUTING.md](CONTRIBUTING.md). [Apache-2.0](LICENSE); Swath is by [Varve](https://varve.io).
