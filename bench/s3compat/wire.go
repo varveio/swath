@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -46,6 +47,35 @@ type store struct {
 	region      string
 	bucket      string
 	virtualHost bool
+	keys        *keyIDs // the access key ids signed with, for the scrubber; nil: not tracked
+}
+
+// keyIDs is the access key ids a run has signed with: a provider of
+// temporary credentials may renew them, and the new id mid-run.
+type keyIDs struct {
+	mu  sync.Mutex
+	ids []string
+}
+
+func idsOf(ids ...string) *keyIDs { return &keyIDs{ids: ids} }
+
+func (k *keyIDs) add(id string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if !slices.Contains(k.ids, id) {
+		k.ids = append(k.ids, id)
+	}
+}
+
+func (k *keyIDs) list() []string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return slices.Clone(k.ids)
+}
+
+// identity is where the store is: endpoint and bucket, as a journal binds it.
+func (s *store) identity() string {
+	return fmt.Sprintf("%s://%s%s bucket %s", s.endpoint.Scheme, s.endpoint.Host, strings.TrimSuffix(s.endpoint.Path, "/"), s.bucket)
 }
 
 // request is one S3 call on the store's bucket: Key "" is the bucket itself.
@@ -112,14 +142,17 @@ func (s *store) send(ctx context.Context, r *request) (*response, error) {
 	for k, v := range r.Header {
 		req.Header[k] = slices.Clone(v)
 	}
-	sum := sha256.Sum256(r.Body)
-	hash := hex.EncodeToString(sum[:])
-	req.Header.Set("X-Amz-Content-Sha256", hash)
 	req.ContentLength = int64(len(r.Body))
 	if s.creds != nil { // nil: -anonymous, sent unsigned
+		sum := sha256.Sum256(r.Body)
+		hash := hex.EncodeToString(sum[:])
+		req.Header.Set("X-Amz-Content-Sha256", hash)
 		creds, err := s.creds.Retrieve(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("credentials: %w", err)
+		}
+		if s.keys != nil {
+			s.keys.add(creds.AccessKeyID) // before the answer is recorded: it may echo the id
 		}
 		if err := s.signer.SignHTTP(ctx, creds, req, hash, "s3", s.region, time.Now()); err != nil {
 			return nil, err

@@ -142,7 +142,7 @@ func (t *T) write(s *store, op string, r *request) (*response, error) {
 	}
 	outcome := entry{Store: s.name, Key: r.Key}
 	switch {
-	case resp.Status/100 == 2 && errorCode(resp.Body) == "":
+	case acked(resp):
 		outcome.Op, outcome.VersionID = "acked", resp.Header.Get("X-Amz-Version-Id")
 	case resp.Status/100 == 2, resp.Status/100 == 4:
 		outcome.Op = "refused"

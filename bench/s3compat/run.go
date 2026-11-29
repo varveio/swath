@@ -92,7 +92,10 @@ func (r *runner) run(ctx context.Context, checks []check) []*result {
 }
 
 // preflight checks that the bucket answers a listing of the run's prefix,
-// and that the versioned bucket, if given, has versioning on.
+// and that the versioned bucket, if given, has versioning on and nothing
+// under the run's prefix, before anything is written to either: a write
+// whose answer is lost is recovered by listing its key's versions, and
+// those must all be the run's.
 func (r *runner) preflight(ctx context.Context) error {
 	t := &T{ctx: ctx, bucket: r.bucket, prefix: r.root, res: &result{}, j: r.j, scrub: r.scrub}
 	p, err := t.list(listQuery{Prefix: r.root, MaxKeys: 1})
@@ -104,6 +107,32 @@ func (r *runner) preflight(ctx context.Context) error {
 		return fmt.Errorf("bucket %s: the run's prefix %q already holds objects", r.bucket.bucket, r.root)
 	case r.phase == readOnly && len(p.Keys) == 0:
 		return fmt.Errorf("bucket %s: -read-only, but %q holds no fixture (plant one with -plant-only, or serve -fixture's)", r.bucket.bucket, r.root)
+	}
+	if r.vers != nil {
+		resp, err := r.vers.send(ctx, &request{Method: http.MethodGet, Query: [][2]string{{"versioning", ""}}})
+		if err != nil {
+			return fmt.Errorf("versions bucket %s: %w", r.vers.bucket, err)
+		}
+		var v struct{ Status string }
+		if resp.Status != http.StatusOK || xml.Unmarshal(resp.Body, &v) != nil || v.Status != "Enabled" {
+			return fmt.Errorf("versions bucket %s: versioning is not on (%d %q)", r.vers.bucket, resp.Status, v.Status)
+		}
+		if r.phase != readOnly {
+			resp, err := r.vers.send(ctx, &request{Method: http.MethodGet, Query: [][2]string{{"versions", ""}, {"encoding-type", "url"}, {"prefix", r.root}, {"max-keys", "1"}}})
+			if err != nil {
+				return fmt.Errorf("versions bucket %s: %w", r.vers.bucket, err)
+			}
+			if code := errorCode(resp.Body); resp.Status != http.StatusOK || code != "" {
+				return fmt.Errorf("versions bucket %s: listing the run's prefix's versions: %d %s", r.vers.bucket, resp.Status, code)
+			}
+			vp, err := parseVersions(resp.Body)
+			if err != nil {
+				return fmt.Errorf("versions bucket %s: %w", r.vers.bucket, err)
+			}
+			if len(vp.Entries) > 0 || vp.Truncated {
+				return fmt.Errorf("versions bucket %s: the run's prefix %q already holds versions", r.vers.bucket, r.root)
+			}
+		}
 	}
 	if r.phase == full || r.phase == plantOnly {
 		// May we write? One empty object, journaled and deleted at the end
@@ -117,21 +146,10 @@ func (r *runner) preflight(ctx context.Context) error {
 			if err != nil {
 				return fmt.Errorf("bucket %s: %w", s.bucket, err)
 			}
-			if resp.Status/100 != 2 {
+			if !acked(resp) {
 				return fmt.Errorf("bucket %s: a PUT under the run's prefix answers %d %s", s.bucket, resp.Status, errorCode(resp.Body))
 			}
 		}
-	}
-	if r.vers == nil {
-		return nil
-	}
-	resp, err := r.vers.send(ctx, &request{Method: http.MethodGet, Query: [][2]string{{"versioning", ""}}})
-	if err != nil {
-		return fmt.Errorf("versions bucket %s: %w", r.vers.bucket, err)
-	}
-	var v struct{ Status string }
-	if resp.Status != http.StatusOK || xml.Unmarshal(resp.Body, &v) != nil || v.Status != "Enabled" {
-		return fmt.Errorf("versions bucket %s: versioning is not on (%d %q)", r.vers.bucket, resp.Status, v.Status)
 	}
 	return nil
 }
@@ -152,7 +170,8 @@ func exit(results []*result, leftovers []string, interrupted bool) int {
 var account = regexp.MustCompile(`\b[0-9a-f]{32}\b`)
 
 // secretElements are the fields of S3 answers that echo the request's
-// signing material or the caller's identity.
+// signing material or the caller's identity, matched in bytes that need
+// not be UTF-8.
 var secretElements = regexp.MustCompile(`(?s)<(AWSAccessKeyId|StringToSign|StringToSignBytes|CanonicalRequest|CanonicalRequestBytes|SignatureProvided|HostId|ID|DisplayName)>.*?</(AWSAccessKeyId|StringToSign|StringToSignBytes|CanonicalRequest|CanonicalRequestBytes|SignatureProvided|HostId|ID|DisplayName)>`)
 
 // redactHost is the endpoint as a receipt records it: scheme and host,
@@ -169,24 +188,20 @@ type redactor func([]byte) []byte
 
 func (r redactor) text(s string) string { return string(r([]byte(s))) }
 
-// secretElementsBytes is secretElements over raw bytes, which need not be
-// UTF-8.
-var secretElementsBytes = regexp.MustCompile(secretElements.String())
-
-// scrubber is the redactor of a run: signing echoes and owner ids, the
-// access key id, and the endpoint host's account-like labels (ids),
+// scrubber is the redactor of a run: signing echoes and owner ids, every
+// access key id the run has signed with (keys), and the endpoint host's account-like labels (ids),
 // wherever they appear, in bytes that need not be UTF-8.
-func scrubber(accessKey string, ids []string) redactor {
-	var secrets [][]byte
-	for _, s := range append([]string{accessKey}, ids...) {
-		if len(s) >= 16 { // a real key id or account id; a shorter string would scrub ordinary text
-			secrets = append(secrets, []byte(s))
-		}
-	}
+func scrubber(keys *keyIDs, ids []string) redactor {
 	return func(b []byte) []byte {
-		b = secretElementsBytes.ReplaceAll(b, []byte("<$1>REDACTED</$1>"))
-		for _, s := range secrets {
-			b = bytes.ReplaceAll(b, s, []byte("REDACTED"))
+		b = secretElements.ReplaceAll(b, []byte("<$1>REDACTED</$1>"))
+		var known []string
+		if keys != nil {
+			known = keys.list()
+		}
+		for _, s := range append(known, ids...) {
+			if len(s) >= 16 { // a real key id or account id; a shorter string would scrub ordinary text
+				b = bytes.ReplaceAll(b, []byte(s), []byte("REDACTED"))
+			}
 		}
 		return b
 	}

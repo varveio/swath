@@ -156,8 +156,11 @@ func decode(s, encoding string) (string, error) {
 
 // errorCode is the Code of an S3 error body, "" if none.
 func errorCode(body []byte) string {
-	var e struct{ Code string }
-	if xml.Unmarshal(body, &e) != nil {
+	var e struct {
+		XMLName xml.Name
+		Code    string
+	}
+	if xml.Unmarshal(body, &e) != nil || e.XMLName.Local != "Error" {
 		return ""
 	}
 	return e.Code
@@ -175,12 +178,22 @@ func uploadID(body []byte) string {
 // upload is one entry of a ListMultipartUploads answer.
 type upload struct{ Key, ID string }
 
+// uploadsPage is one ListMultipartUploads page.
+type uploadsPage struct {
+	Uploads                           []upload
+	Truncated                         bool
+	NextKeyMarker, NextUploadIDMarker string
+}
+
 // parseUploads parses a ListMultipartUploads body.
-func parseUploads(body []byte) ([]upload, error) {
+func parseUploads(body []byte) (*uploadsPage, error) {
 	var x struct {
-		XMLName      xml.Name
-		EncodingType string
-		Uploads      []struct{ Key, UploadId string } `xml:"Upload"`
+		XMLName            xml.Name
+		EncodingType       string
+		IsTruncated        bool
+		NextKeyMarker      string
+		NextUploadIdMarker string
+		Uploads            []struct{ Key, UploadId string } `xml:"Upload"`
 	}
 	if err := xml.Unmarshal(body, &x); err != nil {
 		return nil, fmt.Errorf("ListMultipartUploads XML: %w", err)
@@ -188,13 +201,17 @@ func parseUploads(body []byte) ([]upload, error) {
 	if x.XMLName.Local != "ListMultipartUploadsResult" {
 		return nil, fmt.Errorf("ListMultipartUploads answered <%s>", x.XMLName.Local)
 	}
-	var out []upload
+	p := &uploadsPage{Truncated: x.IsTruncated, NextUploadIDMarker: x.NextUploadIdMarker}
+	var err error
+	if p.NextKeyMarker, err = decode(x.NextKeyMarker, x.EncodingType); err != nil {
+		return nil, err
+	}
 	for _, u := range x.Uploads {
 		k, err := decode(u.Key, x.EncodingType)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, upload{k, u.UploadId})
+		p.Uploads = append(p.Uploads, upload{k, u.UploadId})
 	}
-	return out, nil
+	return p, nil
 }

@@ -111,6 +111,9 @@ func (r *receipt) summary(w io.Writer, verbose bool) {
 			if n := len(res.Findings); n > 1 && !verbose {
 				line += fmt.Sprintf(" (+%d more)", n-1)
 			}
+			if res.Error != "" { // it could not finish: say why
+				line += "; then: " + res.Error
+			}
 		case res.Error != "":
 			line += "        " + res.Error
 		}

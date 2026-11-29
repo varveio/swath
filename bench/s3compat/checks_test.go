@@ -54,12 +54,12 @@ func runOnFake(t *testing.T, q quirks, versions bool, hooks ...func(*fake)) fake
 		stores["versions"] = mk("versions", "vbkt")
 	}
 	jpath := filepath.Join(t.TempDir(), "run.journal")
-	j, err := createJournal(jpath)
+	j, err := createJournal(jpath, stores["bucket"], stores["versions"])
 	if err != nil {
 		t.Fatal(err)
 	}
 	root, _ := runRoot("s3compat/", nowForTest, 0xbeef)
-	r := &runner{bucket: stores["bucket"], vers: stores["versions"], root: root, j: j, scrub: scrubber(canary, nil), timeout: 5 * time.Second}
+	r := &runner{bucket: stores["bucket"], vers: stores["versions"], root: root, j: j, scrub: scrubber(idsOf(canary), nil), timeout: 5 * time.Second}
 	ctx := context.Background()
 	if err := r.preflight(ctx); err != nil {
 		t.Fatal(err)
@@ -175,7 +175,7 @@ func quirkCases() []quirkCase {
 		{"r2Dots", quirks{r2Dots: true}, map[string]string{"key-charset": "differs"}},
 		{"minioFolder", quirks{minioFolder: true}, map[string]string{"start-after-in-folder": "deviates silent"}},
 		{"b2Bound", quirks{b2Bound: true}, map[string]string{"long-key-bounds": "deviates stop"}},
-		{"b2Control", quirks{b2Control: true}, map[string]string{"key-charset": "differs", "token-resume": "skipped"}},
+		{"b2Control", quirks{b2Control: true}, map[string]string{"key-charset": "differs"}}, // token-resume: on the keys it stores, U+FFFF among them
 		{"b2MarkersFirst", quirks{b2MarkersFirst: true}, map[string]string{"versions-interleave": "differs"}},
 		{"b2LatestEachPage", quirks{b2LatestEachPage: true}, map[string]string{"versions-latest": "deviates silent"}},
 		{"b2EncodedCPOrder", quirks{b2EncodedCPOrder: true}, map[string]string{"delimiter-spellings": "differs", "prefixes-encoded-order": "differs"}},

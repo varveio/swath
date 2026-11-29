@@ -36,15 +36,15 @@ func (t *T) writeHistory() ([]version, error) {
 		var resp *response
 		var err error
 		if h.del {
-			resp, err = t.del(t.vers, k)
+			resp, err = t.patiently(func() (*response, error) { return t.del(t.vers, k) })
 		} else {
-			resp, err = t.put(t.vers, k, []byte(h.name), nil)
+			resp, err = t.putPatiently(t.vers, k, []byte(h.name))
 		}
 		if err != nil {
 			return nil, err
 		}
 		id := resp.Header.Get("X-Amz-Version-Id")
-		if resp.Status/100 == 4 && !h.del && !denied(resp) {
+		if resp.Status/100 == 4 && !h.del && !denied(resp) && !throttled(resp) {
 			why := fmt.Sprintf("%s: %d %s", quoteKey(h.name), resp.Status, errorCode(resp.Body))
 			t.res.Refused = append(t.res.Refused, why)
 			if !strings.ContainsRune(h.name, 1) { // only the control-character keys are optional
@@ -52,7 +52,7 @@ func (t *T) writeHistory() ([]version, error) {
 			}
 			continue
 		}
-		if resp.Status/100 != 2 {
+		if !acked(resp) {
 			return nil, fmt.Errorf("writing %q: %d %s", h.name, resp.Status, errorCode(resp.Body))
 		}
 		if id == "" || id == "null" {
@@ -117,6 +117,9 @@ func checkVersionsOrder(t *T) error {
 	}
 	for _, max := range versionPageSizes {
 		got, err := t.walkVersions(max)
+		if errors.Is(err, errStopped) {
+			continue // recorded; the other page sizes still count
+		}
 		if err != nil {
 			return err
 		}
@@ -159,6 +162,9 @@ func checkVersionsInterleave(t *T) error {
 	}
 	for _, max := range versionPageSizes[:2] {
 		got, err := t.walkVersions(max)
+		if errors.Is(err, errStopped) {
+			continue // recorded; the other page sizes still count
+		}
 		if err != nil {
 			return err
 		}
@@ -186,6 +192,9 @@ func checkVersionsLatest(t *T) error {
 	}
 	for _, max := range versionPageSizes {
 		got, err := t.walkVersions(max)
+		if errors.Is(err, errStopped) {
+			continue // recorded; the other page sizes still count
+		}
 		if err != nil {
 			return err
 		}

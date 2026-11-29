@@ -73,8 +73,13 @@ func checkOverwriteOrder(t *T) error {
 	}
 	id := uploadID(resp.Body)
 	if resp.Status != http.StatusOK || id == "" {
-		if err := t.j.add(entry{Store: t.bucket.name, Op: "no-upload", Key: k}); err != nil {
-			return err
+		// Only a 4xx shows no upload was made. A 5xx, or a 200 with no
+		// usable UploadId, may have made one: the initiation stays
+		// unresolved, and the cleanup lists the key's uploads.
+		if resp.Status/100 == 4 {
+			if err := t.j.add(entry{Store: t.bucket.name, Op: "no-upload", Key: k}); err != nil {
+				return err
+			}
 		}
 		return fmt.Errorf("starting a multipart upload: %d %s", resp.Status, errorCode(resp.Body))
 	}

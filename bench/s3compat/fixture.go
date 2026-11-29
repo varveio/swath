@@ -4,7 +4,7 @@
 package main
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,12 +41,51 @@ type journal struct {
 	path string
 }
 
-func createJournal(path string) (*journal, error) {
+// createJournal starts a journal for writes to stores. Its first lines
+// bind it to them (Op store: the store's name and where it is), so that a
+// cleanup given other stores deletes nothing.
+func createJournal(path string, stores ...*store) (*journal, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	return &journal{f: f, path: path}, nil
+	j := &journal{f: f, path: path}
+	for _, s := range stores {
+		if s == nil {
+			continue
+		}
+		if err := j.add(entry{Store: s.name, Op: "store", Key: s.identity()}); err != nil {
+			f.Close()
+			return nil, err
+		}
+	}
+	return j, nil
+}
+
+// bound checks that stores are where the journal's writes went: every
+// store a write names must be bound by the journal, to where it is now.
+func bound(stores map[string]*store, es []entry) error {
+	where := map[string]string{}
+	for _, e := range es {
+		if e.Op == "store" {
+			where[e.Store] = e.Key
+		}
+	}
+	for _, e := range es {
+		if e.Op == "store" {
+			continue
+		}
+		w, ok := where[e.Store]
+		switch s := stores[e.Store]; {
+		case !ok:
+			return fmt.Errorf("the journal does not say where store %q is (a journal from before s3compat bound journals to stores); nothing deleted", e.Store)
+		case s == nil:
+			continue // reported per key: no such store in this run
+		case s.identity() != w:
+			return fmt.Errorf("the journal's %s writes went to %s, not %s; nothing deleted", e.Store, w, s.identity())
+		}
+	}
+	return nil
 }
 
 func (j *journal) add(e entry) error {
@@ -64,27 +103,40 @@ func (j *journal) add(e entry) error {
 
 func (j *journal) close() error { return j.f.Close() }
 
+// readJournal reads a journal. A run killed while writing a line leaves
+// that last line cut short: its write was never sent (an intent is synced
+// before its request goes), or its outcome is lost (and the intent stands),
+// so the lines before it are the journal. A bad line before the last is
+// corruption, and an error.
 func readJournal(path string) ([]entry, error) {
-	f, err := os.Open(path)
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	lines := bytes.Split(b, []byte("\n"))
 	var es []entry
-	sc := bufio.NewScanner(f)
-	sc.Buffer(nil, 1<<20)
-	for sc.Scan() {
+	for i, line := range lines {
+		if len(line) == 0 {
+			continue
+		}
 		var e entry
-		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
-			return es, fmt.Errorf("%s: %w", path, err)
+		if err := json.Unmarshal(line, &e); err != nil {
+			if i == len(lines)-1 { // no newline after it: torn
+				break
+			}
+			return es, fmt.Errorf("%s, line %d: %w", path, i+1, err)
 		}
 		if e.Op == "version" { // an outcome, as journals before "acked" wrote it
 			e.Op = "acked"
 		}
 		es = append(es, e)
 	}
-	return es, sc.Err()
+	return es, nil
 }
+
+// acked reports whether a write's answer says it was done: a 2xx with no
+// <Error> body (S3 may answer 200 and an error).
+func acked(r *response) bool { return r.Status/100 == 2 && errorCode(r.Body) == "" }
 
 // throttled reports whether an answer asks the client to slow down.
 func throttled(r *response) bool {
@@ -93,12 +145,14 @@ func throttled(r *response) bool {
 
 // denied reports whether an answer refuses the caller rather than the
 // request: credentials that may not write, or are not valid.
-func denied(r *response) bool {
-	switch errorCode(r.Body) {
+func denied(r *response) bool { return deniedCode(r.Status, errorCode(r.Body)) }
+
+func deniedCode(status int, code string) bool {
+	switch code {
 	case "AccessDenied", "InvalidAccessKeyId", "ExpiredToken", "InvalidToken", "AllAccessDisabled", "AccountProblem":
 		return true
 	}
-	return r.Status == http.StatusUnauthorized
+	return status == http.StatusUnauthorized
 }
 
 // fixtureRefused is a check that cannot be judged because the store
@@ -142,8 +196,10 @@ func (t *T) plant(objs map[string]string, optional func(name string) bool) ([]st
 		switch {
 		case err != nil:
 			return nil, err
-		case resp.Status/100 == 2:
+		case acked(resp):
 			stored = append(stored, k)
+		case throttled(resp):
+			return nil, fmt.Errorf("planting %q: still throttled (%d %s) after backing off %s", n, resp.Status, errorCode(resp.Body), patience)
 		case resp.Status/100 == 4 && !denied(resp):
 			why := fmt.Sprintf("%s: %d %s", quoteKey(n), resp.Status, errorCode(resp.Body))
 			t.res.Refused = append(t.res.Refused, why)
@@ -186,11 +242,20 @@ func (t *T) held(names []string, optional func(name string) bool) ([]string, err
 	return keys, nil
 }
 
+// patience is how long a write backs off while the store throttles.
+var patience = 30 * time.Second
+
 // putPatiently puts an object, waiting out throttling.
 func (t *T) putPatiently(s *store, key string, body []byte) (*response, error) {
+	return t.patiently(func() (*response, error) { return t.put(s, key, body, nil) })
+}
+
+// patiently sends a write again while the store throttles it, up to
+// patience; the last answer is returned as it is.
+func (t *T) patiently(write func() (*response, error)) (*response, error) {
 	for wait := 100 * time.Millisecond; ; wait *= 2 {
-		resp, err := t.put(s, key, body, nil)
-		if err != nil || !throttled(resp) || wait >= 30*time.Second {
+		resp, err := write()
+		if err != nil || !throttled(resp) || wait >= patience {
 			return resp, err
 		}
 		if err := sleep(t.ctx, wait); err != nil {
@@ -252,6 +317,9 @@ type plan struct {
 // by listing the uploads of that one key. Deletes are retried while the
 // store throttles or fails; the checks' requests never are.
 func cleanup(ctx context.Context, stores map[string]*store, es []entry) []string {
+	if err := bound(stores, es); err != nil {
+		return []string{err.Error()}
+	}
 	plans := map[target]*plan{}
 	var order []target
 	uploads := map[string]target{}
@@ -263,6 +331,9 @@ func cleanup(ctx context.Context, stores map[string]*store, es []entry) []string
 		return plans[tg]
 	}
 	for _, e := range es {
+		if e.Op == "store" {
+			continue
+		}
 		tg := target{e.Store, e.Key}
 		p := get(tg)
 		switch e.Op {
@@ -395,43 +466,49 @@ func (c cleaner) clean(s *store, key string, p *plan) error {
 	case !p.plain:
 		return nil
 	}
-	resp, err := c.del(s, key, nil) // written with no version id: a store that does not version
-	if err != nil {
+	// Written with no version id, or "null": a store that does not version,
+	// or one whose versioning is suspended.
+	marker, err := c.plainDelete(s, key)
+	if err != nil || marker == "" || marker == "null" {
 		return err
 	}
-	if v := resp.Header.Get("X-Amz-Version-Id"); v != "" && v != "null" && len(p.versions) == 0 {
-		return c.recover(s, key) // it versions after all: the marker hides what the writes made
-	}
-	return nil
+	return c.recover(s, key) // it versions after all: the writes' versions are not known
 }
 
-// recover deletes every version of key the store lists, or, if it cannot
-// list versions, the key itself, and then requires the key gone.
+// errNoVersions is a store that answers a versions listing 501.
+var errNoVersions = errors.New("the store does not list versions")
+
+// recover deletes every version of key the store lists and requires the
+// listing then empty. Only a store that does not list versions (501) gets
+// a plain delete instead, and only if nothing shows that it versions.
 func (c cleaner) recover(s *store, key string) error {
 	ids, err := c.versionsOf(s, key)
+	if errors.Is(err, errNoVersions) {
+		return c.recoverUnlisted(s, key)
+	}
 	if err != nil {
 		return err
 	}
-	if ids == nil { // no versions listing: a plain delete, and the key must be gone
-		resp, err := c.del(s, key, nil)
-		if err != nil {
-			return err
-		}
-		if v := resp.Header.Get("X-Amz-Version-Id"); v != "" && v != "null" {
-			_, err := c.del(s, key, [][2]string{{"versionId", v}})
-			var se *statusError
-			if err != nil && !(errors.As(err, &se) && se.Status == http.StatusNotImplemented) {
-				return fmt.Errorf("delete marker %s: %w", v, err)
-			}
-		}
-		if !c.gone(s, key, "") {
-			return errors.New("still there after a plain delete")
-		}
-		return nil
-	}
+	plain := false
 	for _, v := range ids {
-		if _, err := c.del(s, key, [][2]string{{"versionId", v}}); err != nil && !c.gone(s, key, v) {
+		if v == "" {
+			plain = true
+			continue
+		}
+		_, err := c.del(s, key, [][2]string{{"versionId", v}})
+		var se *statusError
+		switch {
+		case err == nil:
+		case errors.As(err, &se) && se.Status == http.StatusNotImplemented:
+			plain = true // ids it lists but does not delete by
+		case errors.As(err, &se) && se.Status/100 == 4 && c.gone(s, key, v):
+		default:
 			return fmt.Errorf("version %s: %w", v, err)
+		}
+	}
+	if plain {
+		if _, err := c.del(s, key, nil); err != nil {
+			return err
 		}
 	}
 	after, err := c.versionsOf(s, key)
@@ -444,21 +521,79 @@ func (c cleaner) recover(s *store, key string) error {
 	return nil
 }
 
+// recoverUnlisted recovers key on a store that does not list versions: a
+// plain delete, after which the key must be gone, and the store must show
+// no sign of keeping versions the delete would only have hidden.
+func (c cleaner) recoverUnlisted(s *store, key string) error {
+	marker, err := c.plainDelete(s, key)
+	switch {
+	case err != nil:
+		return err
+	case marker != "" && marker != "null":
+		return fmt.Errorf("the store versions (its delete made marker %s) but does not list versions: versions of the key may remain", marker)
+	}
+	resp, err := c.send(s, &request{Method: http.MethodHead, Key: key})
+	switch {
+	case err != nil:
+		return err
+	case resp.Status != http.StatusNotFound:
+		return fmt.Errorf("still there after a plain delete (HEAD %d)", resp.Status)
+	case resp.Header.Get("X-Amz-Delete-Marker") == "true":
+		return errors.New("the store versions (HEAD names a delete marker) but does not list versions: versions of the key may remain")
+	}
+	return nil
+}
+
+// plainDelete deletes key with no version id. A store that versions,
+// versioning enabled or suspended, then makes a delete marker and names
+// it: plainDelete deletes that marker by id and returns its id ("null"
+// when suspended), or "" when no marker was made or the store cannot
+// delete by the id it sent (R2 sends ids on an unversioned bucket, and
+// answers 501 to deletes by them).
+func (c cleaner) plainDelete(s *store, key string) (string, error) {
+	resp, err := c.del(s, key, nil)
+	if err != nil {
+		return "", err
+	}
+	v := resp.Header.Get("X-Amz-Version-Id")
+	isMarker := resp.Header.Get("X-Amz-Delete-Marker") == "true"
+	switch {
+	case isMarker && v == "":
+		v = "null"
+	case v == "null" && !isMarker, v == "":
+		return "", nil
+	}
+	_, err = c.del(s, key, [][2]string{{"versionId", v}})
+	var se *statusError
+	switch {
+	case err == nil:
+		return v, nil
+	case errors.As(err, &se) && se.Status == http.StatusNotImplemented && !isMarker:
+		return "", nil
+	default:
+		return "", fmt.Errorf("delete marker %s: %w", v, err)
+	}
+}
+
 // versionsOf is the version ids the store lists for exactly key, [] for
-// none, or nil when it does not list versions (4xx, 501).
+// none. A store that does not list versions (501) is errNoVersions; any
+// other refusal, credentials refused included, is an error: the versions
+// it hides may be there.
 func (c cleaner) versionsOf(s *store, key string) ([]string, error) {
 	ids := []string{}
-	q := [][2]string{{"versions", ""}, {"encoding-type", "url"}, {"prefix", key}}
+	base := [][2]string{{"versions", ""}, {"encoding-type", "url"}, {"prefix", key}}
+	q := base
 	for range pageLimit {
 		resp, err := c.send(s, &request{Method: http.MethodGet, Query: q})
 		if err != nil {
 			return nil, err
 		}
-		if resp.Status/100 == 4 || resp.Status == http.StatusNotImplemented {
-			return nil, nil
+		code := errorCode(resp.Body)
+		if resp.Status == http.StatusNotImplemented || code == "NotImplemented" {
+			return nil, errNoVersions
 		}
-		if resp.Status != http.StatusOK {
-			return nil, &statusError{resp.Status, errorCode(resp.Body)}
+		if resp.Status != http.StatusOK || code != "" {
+			return nil, fmt.Errorf("listing its versions: %w", &statusError{resp.Status, code})
 		}
 		p, err := parseVersions(resp.Body)
 		if err != nil {
@@ -469,39 +604,58 @@ func (c cleaner) versionsOf(s *store, key string) ([]string, error) {
 				ids = append(ids, v.ID)
 			}
 		}
-		if !p.Truncated || p.NextKeyMarker > key {
+		switch {
+		case !p.Truncated || p.NextKeyMarker > key:
 			return ids, nil
+		case p.NextKeyMarker == "":
+			return nil, errors.New("listing its versions: a truncated page with no NextKeyMarker")
 		}
-		q = [][2]string{{"versions", ""}, {"encoding-type", "url"}, {"prefix", key}, {"key-marker", p.NextKeyMarker}, {"version-id-marker", p.NextVersionID}}
+		q = append(slices.Clone(base), [2]string{"key-marker", p.NextKeyMarker})
+		if p.NextVersionID != "" {
+			q = append(q, [2]string{"version-id-marker", p.NextVersionID})
+		}
 	}
 	return nil, fmt.Errorf("the versions of %q did not end within %d pages", key, pageLimit)
 }
 
 // abortUploads aborts every upload the store lists for exactly key.
 func (c cleaner) abortUploads(s *store, key string) error {
-	resp, err := c.send(s, &request{Method: http.MethodGet, Query: [][2]string{{"uploads", ""}, {"encoding-type", "url"}, {"prefix", key}}})
-	if err != nil {
-		return err
-	}
-	if resp.Status != http.StatusOK {
-		return fmt.Errorf("listing its uploads: %w", &statusError{resp.Status, errorCode(resp.Body)})
-	}
-	ups, err := parseUploads(resp.Body)
-	if err != nil {
-		return err
-	}
-	for _, u := range ups {
-		if u.Key != key {
-			continue
+	base := [][2]string{{"uploads", ""}, {"encoding-type", "url"}, {"prefix", key}}
+	q := base
+	for range pageLimit {
+		resp, err := c.send(s, &request{Method: http.MethodGet, Query: q})
+		if err != nil {
+			return err
 		}
-		if _, err := c.del(s, key, [][2]string{{"uploadId", u.ID}}); err != nil {
-			return fmt.Errorf("upload %s: %w", u.ID, err)
+		if code := errorCode(resp.Body); resp.Status != http.StatusOK || code != "" {
+			return fmt.Errorf("listing its uploads: %w", &statusError{resp.Status, code})
 		}
+		p, err := parseUploads(resp.Body)
+		if err != nil {
+			return err
+		}
+		for _, u := range p.Uploads {
+			if u.Key != key {
+				continue
+			}
+			if _, err := c.del(s, key, [][2]string{{"uploadId", u.ID}}); err != nil {
+				return fmt.Errorf("upload %s: %w", u.ID, err)
+			}
+		}
+		switch {
+		case !p.Truncated || p.NextKeyMarker > key:
+			return nil
+		case p.NextKeyMarker == "" || p.NextUploadIDMarker == "":
+			return errors.New("listing its uploads: a truncated page with no NextKeyMarker or NextUploadIdMarker")
+		}
+		q = append(slices.Clone(base), [2]string{"key-marker", p.NextKeyMarker}, [2]string{"upload-id-marker", p.NextUploadIDMarker})
 	}
-	return nil
+	return fmt.Errorf("the uploads of %q did not end within %d pages", key, pageLimit)
 }
 
 // gone reports whether s says key (at version v, if given) does not exist.
+// A versioned key whose current version is a delete marker also answers
+// 404: to show it has no versions takes a versions listing.
 func (c cleaner) gone(s *store, key, v string) bool {
 	var q [][2]string
 	if v != "" {

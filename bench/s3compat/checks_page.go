@@ -25,7 +25,12 @@ var tokenNames = []string{
 }
 
 func checkTokenResume(t *T) error {
-	keys, err := t.plantKeys(tokenNames...)
+	// A store may refuse control characters in keys (B2); then U+FFFF and
+	// the ASCII siblings are still checked.
+	c0 := func(name string) bool {
+		return strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f })
+	}
+	keys, err := t.plantSome(c0, tokenNames...)
 	if err != nil {
 		return err
 	}

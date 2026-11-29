@@ -191,7 +191,7 @@ func checkPrefixInvalidUTF8(t *T) error {
 		return err
 	}
 	got, _, err := t.walk(listQuery{Prefix: t.key("\xc3")})
-	if se := (*statusError)(nil); errors.As(err, &se) && se.Status/100 == 4 {
+	if se := (*statusError)(nil); errors.As(err, &se) && se.Status/100 == 4 && !deniedCode(se.Status, se.Code) {
 		return nil // as AWS: it signs the U+FFFD form, so a signed request carrying the byte is refused (403)
 	} else if err != nil {
 		return err
@@ -215,8 +215,11 @@ func checkNFDNFCDistinct(t *T) error {
 	}
 	for name, body := range map[string]string{nfd: "nfd", nfc: "nfc"} {
 		resp, err := t.get(t.bucket, t.key(name))
-		if err != nil {
+		switch {
+		case err != nil:
 			return err
+		case resp.Status >= 500 || throttled(resp) || denied(resp):
+			return fmt.Errorf("GET %s: %d %s", quote(name), resp.Status, errorCode(resp.Body))
 		}
 		if resp.Status != 200 || string(resp.Body) != body {
 			t.deviate(silent, "GET %s: %d %q, want 200 %q (one object for both spellings)", quote(name), resp.Status, resp.Body, body)
@@ -402,26 +405,25 @@ func checkLongKeyBounds(t *T) error {
 	if err != nil {
 		return err
 	}
-	if len(keys) < 3 {
-		t.differ("1,024-byte keys refused: %s", strings.Join(t.res.Refused, "; "))
-		return nil
-	}
-	var se *statusError
-	got, _, err := t.walk(listQuery{Prefix: t.prefix, StartAfter: keys[0]})
-	if errors.As(err, &se) && se.Status/100 == 4 {
-		t.deviate(stop, "start-after a stored 1,024-byte key: %s", se)
-	} else if err != nil {
-		return err
-	} else {
-		t.expect("start-after a 1,024-byte key", got, keys[1:])
-	}
-	got, _, err = t.walk(listQuery{Prefix: t.prefix, MaxKeys: 1})
-	if errors.As(err, &se) && se.Status/100 == 4 {
-		t.deviate(stop, "the continuation token after a 1,024-byte key: %s", se)
-	} else if err != nil {
-		return err
-	} else {
-		t.expect("tokens at max-keys 1", got, keys)
+	for _, w := range []struct {
+		what string
+		q    listQuery
+		want []string
+	}{
+		{"start-after a stored 1,024-byte key", listQuery{Prefix: t.prefix, StartAfter: keys[0]}, keys[1:]},
+		{"the continuation token after a 1,024-byte key", listQuery{Prefix: t.prefix, MaxKeys: 1}, keys},
+	} {
+		var se *statusError
+		got, _, err := t.walk(w.q)
+		switch {
+		case errors.As(err, &se) && se.Status/100 == 4:
+			t.deviate(stop, "%s: %s", w.what, se)
+		case errors.Is(err, errStopped): // its finding is recorded; the next listing is still checked
+		case err != nil:
+			return err
+		default:
+			t.expect(w.what, got, w.want)
+		}
 	}
 	return nil
 }
@@ -451,14 +453,17 @@ func checkKeyCharset(t *T) error {
 	}
 	// What AWS refuses (measured 2026-11-29): a key over 1,024 bytes, and NUL.
 	for _, c := range []struct{ key, what string }{{t.key(t.padded("m", 1025)), "a 1,025-byte key"}, {t.key("c00\x00"), "a key holding NUL"}} {
-		resp, err := t.put(t.bucket, c.key, nil, nil)
-		if err != nil {
+		resp, err := t.putPatiently(t.bucket, c.key, nil)
+		switch {
+		case err != nil:
 			return err
-		}
-		if resp.Status/100 == 2 {
+		case acked(resp):
 			t.differ("%s is stored (AWS refuses it)", c.what)
 			keys = append(keys, c.key)
 			slices.Sort(keys)
+		case resp.Status/100 == 4 && !denied(resp) && !throttled(resp): // refused, as on AWS
+		default:
+			return fmt.Errorf("writing %s: %d %s", c.what, resp.Status, errorCode(resp.Body))
 		}
 	}
 	if len(refused) > 0 {

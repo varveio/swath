@@ -55,7 +55,7 @@ func TestScrubber(t *testing.T) {
 		`<StringToSign>AWS4-HMAC-SHA256 x</StringToSign><CanonicalRequest>GET /b</CanonicalRequest>` +
 		`<Owner><ID>0123abcd</ID><DisplayName>me</DisplayName></Owner>` +
 		`<Message>bucket at 0123456789abcdef0123456789abcdef.r2 for ` + canary + `</Message></Error>`
-	e := exchange{Body: scrubber(canary, []string{"0123456789abcdef0123456789abcdef"}).text(body)}
+	e := exchange{Body: scrubber(idsOf(canary), []string{"0123456789abcdef0123456789abcdef"}).text(body)}
 	for _, leak := range []string{canary, "AWS4-HMAC", "GET /b", "0123abcd", ">me<", "0123456789abcdef0123456789abcdef"} {
 		if strings.Contains(e.Body, leak) {
 			t.Errorf("%q survives: %s", leak, e.Body)

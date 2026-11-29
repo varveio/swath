@@ -48,7 +48,7 @@ type quirks struct {
 	// Tigris (2026-11-29).
 	tigrisTextTokens    bool // the token is the last key as XML text (U+FFFD for what XML cannot carry)
 	tigrisVersionsFirst bool // a versions page sends its versions before its delete markers
-	tigrisMaxKeys       bool // max-keys over 1,000 is honoured
+	tigrisMaxKeys       bool // max-keys over 1,000 is honored
 	// Tigris and R2: a multipart upload dates from its completion, not its
 	// start (AWS), so it replaces a plain PUT made while it was open.
 	completionOrder bool
@@ -102,6 +102,7 @@ type fakeVersion struct {
 
 type fakeBucket struct {
 	versioned bool
+	suspended bool                     // versioning suspended: new versions are "null"
 	objs      map[string][]fakeVersion // by identity (fake.id), newest first
 	spelling  map[string]string        // identity -> the key as put last
 }
@@ -128,6 +129,8 @@ type fake struct {
 	// drop, if set, picks requests the fake handles and then cuts the
 	// connection: the write is done and its answer lost.
 	drop func(r *http.Request, key string) bool
+	// uploadPage, if set, is how many uploads a ListMultipartUploads page holds.
+	uploadPage int
 }
 
 // setAnswer and setDrop change the fault hooks under the fake's lock: a
@@ -214,25 +217,20 @@ func (f *fake) handle(w http.ResponseWriter, r *http.Request, name, key string) 
 		f.list(w, b, q)
 	case key == "" && r.Method == http.MethodGet && q.Has("versioning"):
 		status := ""
-		if b.versioned {
+		switch {
+		case b.versioned:
 			status = "<Status>Enabled</Status>"
+		case b.suspended:
+			status = "<Status>Suspended</Status>"
 		}
 		fmt.Fprintf(w, "<VersioningConfiguration>%s</VersioningConfiguration>", status)
 	case key == "" && r.Method == http.MethodHead:
 	case key == "" && r.Method == http.MethodGet && q.Has("uploads"):
-		var out bytes.Buffer
-		out.WriteString("<ListMultipartUploadsResult><EncodingType>url</EncodingType>")
-		for id, u := range f.uploads {
-			if u.bucket == name && strings.HasPrefix(u.key, q.Get("prefix")) {
-				fmt.Fprintf(&out, "<Upload><Key>%s</Key><UploadId>%s</UploadId></Upload>", url.QueryEscape(u.key), id)
-			}
-		}
-		out.WriteString("</ListMultipartUploadsResult>")
-		w.Write(out.Bytes())
+		f.listUploads(w, name, q)
 	case key == "":
 		xmlError(w, 501, "NotImplemented")
 	case r.Method == http.MethodDelete && q.Has("uploadId"):
-		if f.uploads[q.Get("uploadId")] == nil {
+		if u := f.uploads[q.Get("uploadId")]; u == nil || u.bucket != name || u.key != key {
 			xmlError(w, 404, "NoSuchUpload")
 			return
 		}
@@ -240,7 +238,7 @@ func (f *fake) handle(w http.ResponseWriter, r *http.Request, name, key string) 
 		w.WriteHeader(204)
 	case r.Method == http.MethodPost && q.Has("uploads"):
 		f.seq++
-		id := strconv.Itoa(len(f.uploads) + 1)
+		id := strconv.Itoa(f.seq)
 		f.uploads[id] = &fakeUpload{bucket: name, key: key, seq: f.seq, parts: map[int][]byte{}}
 		fmt.Fprintf(w, "<InitiateMultipartUploadResult><UploadId>%s</UploadId></InitiateMultipartUploadResult>", id)
 	case r.Method == http.MethodPut && q.Has("uploadId"):
@@ -273,10 +271,20 @@ func (f *fake) handle(w http.ResponseWriter, r *http.Request, name, key string) 
 		f.putObject(w, r, b, key, body)
 	case r.Method == http.MethodGet || r.Method == http.MethodHead:
 		vs := b.objs[f.id(key)]
-		if v := q.Get("versionId"); v != "" {
+		v := q.Get("versionId")
+		if v != "" {
 			vs = slices.DeleteFunc(slices.Clone(vs), func(x fakeVersion) bool { return x.id != v })
 		}
-		if len(vs) == 0 || vs[0].marker {
+		switch {
+		case len(vs) == 0:
+			xmlError(w, 404, "NoSuchKey")
+			return
+		case vs[0].marker && v != "": // as AWS: a marker named by id is not an object
+			w.Header().Set("X-Amz-Delete-Marker", "true")
+			xmlError(w, 405, "MethodNotAllowed")
+			return
+		case vs[0].marker:
+			w.Header().Set("X-Amz-Delete-Marker", "true")
 			xmlError(w, 404, "NoSuchKey")
 			return
 		}
@@ -297,9 +305,13 @@ func (f *fake) handle(w http.ResponseWriter, r *http.Request, name, key string) 
 				return
 			}
 			b.objs[id] = slices.DeleteFunc(b.objs[id], func(x fakeVersion) bool { return x.id == v })
-		} else if b.versioned {
+		} else if b.versioned || b.suspended {
 			f.seq++
 			m := fakeVersion{id: f.newID(), marker: true, seq: f.seq, mod: time.Now()}
+			if b.suspended { // the marker replaces the null version
+				m.id = "null"
+				b.objs[id] = slices.DeleteFunc(b.objs[id], func(x fakeVersion) bool { return x.id == "null" })
+			}
 			b.objs[id] = append([]fakeVersion{m}, b.objs[id]...)
 			b.spelling[id] = key
 			w.Header().Set("X-Amz-Version-Id", m.id)
@@ -315,6 +327,36 @@ func (f *fake) handle(w http.ResponseWriter, r *http.Request, name, key string) 
 	default:
 		xmlError(w, 501, "NotImplemented")
 	}
+}
+
+// listUploads answers ListMultipartUploads, f.uploadPage uploads a page
+// (all, if 0), in key and then upload id order.
+func (f *fake) listUploads(w http.ResponseWriter, name string, q url.Values) {
+	type up struct{ key, id string }
+	var all []up
+	for id, u := range f.uploads {
+		if u.bucket == name && strings.HasPrefix(u.key, q.Get("prefix")) {
+			all = append(all, up{u.key, id})
+		}
+	}
+	slices.SortFunc(all, func(x, y up) int { return cmp.Or(strings.Compare(x.key, y.key), strings.Compare(x.id, y.id)) })
+	km, um := q.Get("key-marker"), q.Get("upload-id-marker")
+	all = slices.DeleteFunc(all, func(u up) bool { return u.key < km || u.key == km && u.id <= um })
+	truncated := f.uploadPage > 0 && len(all) > f.uploadPage
+	if truncated {
+		all = all[:f.uploadPage]
+	}
+	var out bytes.Buffer
+	fmt.Fprintf(&out, "<ListMultipartUploadsResult><EncodingType>url</EncodingType><IsTruncated>%v</IsTruncated>", truncated)
+	if truncated {
+		last := all[len(all)-1]
+		fmt.Fprintf(&out, "<NextKeyMarker>%s</NextKeyMarker><NextUploadIdMarker>%s</NextUploadIdMarker>", url.QueryEscape(last.key), last.id)
+	}
+	for _, u := range all {
+		fmt.Fprintf(&out, "<Upload><Key>%s</Key><UploadId>%s</UploadId></Upload>", url.QueryEscape(u.key), u.id)
+	}
+	out.WriteString("</ListMultipartUploadsResult>")
+	w.Write(out.Bytes())
 }
 
 func etag(b []byte) string {
@@ -374,7 +416,12 @@ func (f *fake) put(b *fakeBucket, key string, body []byte, seq int) string {
 	}
 	id := f.id(key)
 	v := fakeVersion{id: f.newID(), body: body, seq: seq, mod: time.Now()}
-	if !b.versioned {
+	if b.suspended { // the new version is "null", replacing the null one
+		v.id = "null"
+		vs := append(slices.DeleteFunc(b.objs[id], func(x fakeVersion) bool { return x.id == "null" }), v)
+		slices.SortStableFunc(vs, func(x, y fakeVersion) int { return y.seq - x.seq })
+		b.objs[id] = vs
+	} else if !b.versioned {
 		v.id = "null"
 		if cur := b.objs[id]; len(cur) > 0 && cur[0].seq > seq {
 			return v.id // a write that dates from earlier does not replace a later one

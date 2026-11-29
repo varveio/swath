@@ -30,6 +30,7 @@ type env struct {
 	j      *journal
 	jpath  string
 	r      *runner
+	mk     func(name, bucket string) *store
 }
 
 func newEnv(t *testing.T, q quirks) *env {
@@ -46,13 +47,14 @@ func newEnv(t *testing.T, q quirks) *env {
 		return &store{name: name, http: httpClient(5 * time.Second), signer: signer, creds: creds, endpoint: u, region: "us-east-1", bucket: bucket}
 	}
 	e := &env{f: f, stores: map[string]*store{"bucket": mk("bucket", "bkt"), "versions": mk("versions", "vbkt")},
-		jpath: filepath.Join(t.TempDir(), "run.journal")}
+		jpath: filepath.Join(t.TempDir(), "run.journal"), mk: mk}
 	var err error
-	if e.j, err = createJournal(e.jpath); err != nil {
+	if e.j, err = createJournal(e.jpath, e.stores["bucket"], e.stores["versions"]); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = e.j.close() }) // an open file keeps Windows from removing the temp dir
 	root, _ := runRoot("s3compat/", nowForTest, 0xbeef)
-	e.r = &runner{bucket: e.stores["bucket"], vers: e.stores["versions"], root: root, j: e.j, scrub: scrubber(canary, nil), timeout: 5 * time.Second}
+	e.r = &runner{bucket: e.stores["bucket"], vers: e.stores["versions"], root: root, j: e.j, scrub: scrubber(idsOf(canary), nil), timeout: 5 * time.Second}
 	return e
 }
 
@@ -206,7 +208,7 @@ func TestLostInitiation(t *testing.T) {
 // access key id or an account id into a receipt.
 func TestScrubErrorsAndRawBodies(t *testing.T) {
 	const acct = "0123456789abcdef0123456789abcdef"
-	scrub := scrubber(canary, []string{acct})
+	scrub := scrubber(idsOf(canary), []string{acct})
 	r := &request{Method: http.MethodGet, Query: [][2]string{{"prefix", "\xc3"}}}
 	e := record(r, nil, errors.New(`Get "https://`+acct+`.r2.cloudflarestorage.com/b?list-type=2": i/o timeout`), scrub)
 	if strings.Contains(e.Error, acct) {

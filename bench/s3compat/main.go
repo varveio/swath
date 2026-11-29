@@ -39,6 +39,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -73,7 +74,7 @@ func main() {
 	flag.StringVar(&o.skip, "skip", "", "skip these checks (comma-separated ids)")
 	flag.BoolVar(&o.costly, "costly", false, "also run the checks that write hundreds of objects")
 	flag.Uint64Var(&o.seed, "seed", 20261127, "the seed of order-random's corpus")
-	flag.StringVar(&o.receipt, "receipt", "", "write the receipt (every exchange, as JSON) to this file")
+	flag.StringVar(&o.receipt, "receipt", "", "write the receipt (every exchange of the checks, as JSON) to this file")
 	flag.StringVar(&o.journal, "journal", "", "the journal of the run's writes (default s3compat-RUN.journal); with -read-only, the -plant-only run's, read")
 	flag.StringVar(&o.cleanup, "cleanup", "", "delete what an earlier run's journal records, and exit")
 	flag.BoolVar(&o.keep, "keep", false, "leave the run's objects in place")
@@ -136,12 +137,19 @@ func (o *options) main(w io.Writer) int {
 	if o.endpoint == "" || o.bucket == "" {
 		return fail(errors.New("-endpoint and -bucket are required (see -h)"))
 	}
+	for _, j := range []string{o.journal, o.cleanup} {
+		if o.receipt != "" && j != "" && sameFile(o.receipt, j) {
+			return fail(fmt.Errorf("-receipt %s is the journal: it would be written over what the cleanup needs", o.receipt))
+		}
+	}
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
-	stores, creds, err := o.stores(ctx)
+	stores, keys, err := o.stores(ctx)
 	if err != nil {
 		return fail(err)
 	}
+	u, _ := url.Parse(o.endpoint)
+	scrub := scrubber(keys, account.FindAllString(u.Host, -1))
 	if o.cleanup != "" {
 		es, err := readJournal(o.cleanup)
 		if err != nil {
@@ -149,7 +157,7 @@ func (o *options) main(w io.Writer) int {
 		}
 		left := cleanup(ctx, stores, es) // Ctrl-C stops it; the journal stays for another try
 		for _, l := range left {
-			fmt.Fprintln(w, "left:", l)
+			fmt.Fprintln(w, "left:", scrub.text(l))
 		}
 		fmt.Fprintf(w, "cleaned up %s: %d entries, %d left\n", o.cleanup, len(es), len(left))
 		if len(left) > 0 || ctx.Err() != nil {
@@ -158,23 +166,29 @@ func (o *options) main(w io.Writer) int {
 		return 0
 	}
 
-	var rnd [2]byte
-	rand.Read(rnd[:])
-	started := time.Now()
-	root, err := runRoot(o.prefix, started, binary.BigEndian.Uint16(rnd[:]))
-	if err != nil {
-		return fail(err)
+	if o.readOnly && o.journal != "" {
+		es, err := readJournal(o.journal)
+		if err == nil {
+			err = bound(stores, es)
+		}
+		if err != nil {
+			return fail(fmt.Errorf("-journal %s: %w", o.journal, err))
+		}
 	}
-	if o.readOnly {
-		root = o.root
+	started := time.Now()
+	root := o.root // -read-only: the plant-only run's prefix
+	if !o.readOnly {
+		var rnd [2]byte
+		rand.Read(rnd[:])
+		if root, err = runRoot(o.prefix, started, binary.BigEndian.Uint16(rnd[:])); err != nil {
+			return fail(err)
+		}
 	}
 	jpath := o.journal
 	if jpath == "" || o.readOnly {
 		jpath = "s3compat-" + strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(root, o.prefix), "/"), "/", "-") + ".journal"
 	}
-	u, _ := url.Parse(o.endpoint)
-	r := &runner{bucket: stores["bucket"], vers: stores["versions"], root: root,
-		scrub: scrubber(creds.AccessKeyID, account.FindAllString(u.Host, -1)), timeout: o.timeout}
+	r := &runner{bucket: stores["bucket"], vers: stores["versions"], root: root, scrub: scrub, timeout: o.timeout}
 	switch {
 	case o.readOnly:
 		r.phase, r.stored = readOnly, stored
@@ -184,7 +198,10 @@ func (o *options) main(w io.Writer) int {
 		o.keep = true // the point: the next phases need the objects and the journal
 		fallthrough
 	default:
-		if r.j, err = createJournal(jpath); err != nil {
+		if o.receipt != "" && sameFile(o.receipt, jpath) {
+			return fail(fmt.Errorf("-receipt %s is the journal: it would be written over what the cleanup needs", o.receipt))
+		}
+		if r.j, err = createJournal(jpath, r.bucket, r.vers); err != nil {
 			return fail(err)
 		}
 	}
@@ -212,13 +229,19 @@ func (o *options) main(w io.Writer) int {
 			cctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 			left = cleanup(cctx, stores, es)
 			cancel()
+			for i, l := range left {
+				left[i] = scrub.text(l) // they quote answers, which may echo what identifies the caller
+			}
 		}
 	}
 	if perr != nil {
 		for _, l := range left {
 			fmt.Fprintln(w, "left:", l)
 		}
-		if len(left) == 0 && !o.keep && r.j != nil {
+		switch {
+		case len(left) > 0:
+			fmt.Fprintf(w, "finish the cleanup with: %s\n", o.cleanupCommand(jpath))
+		case !o.keep && r.j != nil:
 			os.Remove(jpath)
 		}
 		return fail(perr)
@@ -255,23 +278,52 @@ func (o *options) main(w io.Writer) int {
 // cleanupCommand is the command that finishes this run's cleanup: every
 // flag that says where its objects are and how to reach them.
 func (o *options) cleanupCommand(journal string) string {
-	return strings.Join(append(o.storeArgs(), "-cleanup", journal), " ")
+	return command(append(o.storeArgs(), "-cleanup", journal))
 }
 
 // readOnlyCommand judges what a -plant-only run planted.
 func (o *options) readOnlyCommand(journal string) string {
-	return strings.Join(append(o.storeArgs(), "-read-only", "-journal", journal), " ")
+	return command(append(o.storeArgs(), "-read-only", "-journal", journal))
 }
 
 func (o *options) storeArgs() []string {
-	args := []string{"go run ./bench/s3compat", "-endpoint", o.endpoint, "-region", o.region, "-bucket", o.bucket}
+	args := []string{"-endpoint", o.endpoint, "-region", o.region, "-bucket", o.bucket}
 	if o.versions != "" {
 		args = append(args, "-versions-bucket", o.versions)
 	}
 	if o.virtualHost {
 		args = append(args, "-virtual-host")
 	}
+	if o.anonymous {
+		args = append(args, "-anonymous")
+	}
 	return args
+}
+
+// command is the shell command running s3compat with args, each quoted
+// where the shell would split or expand it.
+func command(args []string) string {
+	q := make([]string, len(args))
+	for i, a := range args {
+		if a != "" && strings.Trim(a, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./:=@,+%") == "" {
+			q[i] = a
+		} else {
+			q[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+		}
+	}
+	return "go run ./bench/s3compat " + strings.Join(q, " ")
+}
+
+// sameFile reports whether paths a and b name one file (or would).
+func sameFile(a, b string) bool {
+	fa, errA := os.Stat(a)
+	fb, errB := os.Stat(b)
+	if errA == nil && errB == nil {
+		return os.SameFile(fa, fb)
+	}
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	return errA == nil && errB == nil && absA == absB
 }
 
 // selected is the catalog narrowed by -run, -skip and -costly.
@@ -313,35 +365,38 @@ func (o *options) selected() ([]check, error) {
 	return out, nil
 }
 
-// stores builds the stores the run uses and the credentials they sign
-// with (the AWS SDK's default chain: environment, shared files).
-func (o *options) stores(ctx context.Context) (map[string]*store, aws.Credentials, error) {
+// stores builds the stores the run uses (signed with the AWS SDK's
+// default credential chain: environment, shared files), and the access
+// key ids they sign with, renewals included, for the scrubber.
+func (o *options) stores(ctx context.Context) (map[string]*store, *keyIDs, error) {
 	u, err := url.Parse(o.endpoint)
 	if err != nil || u.Scheme == "" || u.Host == "" {
-		return nil, aws.Credentials{}, fmt.Errorf("-endpoint %q: not a URL", o.endpoint)
+		return nil, nil, fmt.Errorf("-endpoint %q: not a URL", o.endpoint)
 	}
 	var provider aws.CredentialsProvider
-	var creds aws.Credentials
+	keys := idsOf()
 	if !o.anonymous {
 		cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(o.region))
 		if err != nil {
-			return nil, aws.Credentials{}, err
+			return nil, nil, err
 		}
-		if creds, err = cfg.Credentials.Retrieve(ctx); err != nil {
-			return nil, aws.Credentials{}, fmt.Errorf("credentials: %w (or -anonymous)", err)
+		creds, err := cfg.Credentials.Retrieve(ctx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("credentials: %w (or -anonymous)", err)
 		}
+		keys.add(creds.AccessKeyID)
 		provider = cfg.Credentials
 	}
 	signer := v4.NewSigner(func(s *v4.SignerOptions) { s.DisableURIPathEscaping = true })
 	mk := func(name, bucket string) *store {
 		return &store{name: name, http: httpClient(o.timeout), signer: signer, creds: provider, endpoint: u,
-			region: o.region, bucket: bucket, virtualHost: o.virtualHost}
+			region: o.region, bucket: bucket, virtualHost: o.virtualHost, keys: keys}
 	}
 	stores := map[string]*store{"bucket": mk("bucket", o.bucket)}
 	if o.versions != "" {
 		stores["versions"] = mk("versions", o.versions)
 	}
-	return stores, creds, nil
+	return stores, keys, nil
 }
 
 func printCatalog(w io.Writer, checks []check) {
