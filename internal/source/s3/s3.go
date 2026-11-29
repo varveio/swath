@@ -358,7 +358,7 @@ func (p *provider[P]) fetch(ctx context.Context, q *keyrange.Query) (*keyrange.P
 	if err != nil {
 		return nil, err
 	}
-	if err := inPrefix(in.Prefix, out); err != nil {
+	if err := inPrefix(in.Prefix, out.Contents, func(o *client.Object) string { return o.Key }, out.CommonPrefixes); err != nil {
 		return nil, err
 	}
 	if !p.b2 { // B2's token is the key in base64, not XML text; its bounds stop at 1,023 bytes
@@ -386,18 +386,19 @@ func (p *provider[P]) fetch(ctx context.Context, q *keyrange.Query) (*keyrange.P
 		Token: token}, nil
 }
 
-// inPrefix refuses a page holding a key or a folder that does not start
+// inPrefix refuses a page holding an entry or a folder that does not start
 // with the request's prefix: listed, it would land outside the scope.
 // SeaweedFS 4.55 matches a prefix holding "//" as if folded to "/", so a
 // listing of d/a// answered d/a/b (measured 2026-11-29); Cloudflare R2
-// matches by the NFC form.
-func inPrefix(prefix string, out *client.Page) error {
-	for _, o := range out.Contents {
-		if !strings.HasPrefix(o.Key, prefix) {
-			return source.Violation(fmt.Errorf("s3: the listing of prefix %q returned %q, which does not start with it", prefix, o.Key))
+// matches by the NFC form. The live paging checks its levels itself
+// (live.Source.level).
+func inPrefix[E any](prefix string, entries []E, key func(*E) string, folders []string) error {
+	for i := range entries {
+		if k := key(&entries[i]); !strings.HasPrefix(k, prefix) {
+			return source.Violation(fmt.Errorf("s3: the listing of prefix %q returned %q, which does not start with it", prefix, k))
 		}
 	}
-	for _, cp := range out.CommonPrefixes {
+	for _, cp := range folders {
 		if !strings.HasPrefix(cp, prefix) {
 			return source.Violation(fmt.Errorf("s3: the listing of prefix %q returned the folder %q, which does not start with it", prefix, cp))
 		}

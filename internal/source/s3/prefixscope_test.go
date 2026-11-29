@@ -49,3 +49,31 @@ func TestKeysOutsidePrefixStop(t *testing.T) {
 		})
 	}
 }
+
+// foldedVersions is SeaweedFS's prefix folding on ListObjectVersions.
+type foldedVersions struct{ textMarkers }
+
+func (f *foldedVersions) ListObjectVersions(ctx context.Context, in *client.VersionsInput) (*client.VersionPage, error) {
+	q := *in
+	for strings.Contains(q.Prefix, "//") {
+		q.Prefix = strings.ReplaceAll(q.Prefix, "//", "/")
+	}
+	return f.textMarkers.ListObjectVersions(ctx, &q)
+}
+
+// TestVersionsOutsidePrefixStop: the same check on a versions listing.
+func TestVersionsOutsidePrefixStop(t *testing.T) {
+	entries := []client.Version{ver("d/a/b", "v1", true, false), ver("d/a/c", "v1", true, false), ver("e", "v1", true, false)}
+	for _, workers := range []int{1, 8} {
+		f := &foldedVersions{textMarkers{entries: entries, exact: true}}
+		p, err := NewVersions(context.Background(), Options{Bucket: "b", Prefix: "d/a//", Client: f, Workers: workers})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sink := &versionCollector{}
+		_, err = order.Run(context.Background(), p, &lockedVersions{c: sink}, &VersionsSchema, order.Options{Workers: workers, Budget: 1 << 20, Groups: true})
+		if !errors.Is(err, source.ErrProtocol) || !strings.Contains(err.Error(), `"d/a/b"`) {
+			t.Fatalf("workers %d: listed %q, err %v: want a protocol violation naming d/a/b", workers, entryIDs(sink.rows), err)
+		}
+	}
+}

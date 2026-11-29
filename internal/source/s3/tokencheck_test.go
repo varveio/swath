@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"sort"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/s3/client"
+	"github.com/varveio/swath/internal/source/s3/s3test"
 )
 
 // textTokens is a store whose continuation token is the page's last key as
@@ -328,6 +330,29 @@ func TestTokenRisk(t *testing.T) {
 	for s, want := range map[string]string{"p/file\x1b[0m": "p/file", "p/é￿": "p/é", "a%b\x01c": "a%b", "abc": "abc", "\x01": "", "a\xffb": "a"} {
 		if got := safeBound(s); got != want || !AcceptBound(got) && got != "" {
 			t.Errorf("safeBound(%q) = %q, want %q", s, got, want)
+		}
+	}
+}
+
+// TestLiveTextTokenRepaired: a library page (Live.List) continues from the
+// key a text token stands for too, and keeps any other token.
+func TestLiveTextTokenRepaired(t *testing.T) {
+	s3test.NoCredentials(t)
+	for token, want := range map[string]string{"p/x�": "p/x\x01", "opaque": "opaque"} {
+		ep := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `<ListBucketResult><EncodingType>url</EncodingType><Contents><Key>p/x%%01</Key><Size>1</Size></Contents>`+
+				`<IsTruncated>true</IsTruncated><NextContinuationToken>%s</NextContinuationToken></ListBucketResult>`, token)
+		}))
+		c, err := client.New(context.Background(), client.Config{Endpoint: ep, PathStyle: true, Anonymous: true, Region: "us-east-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lvl, err := (&Live{bucket: "bkt", client: c, location: "test"}).List(context.Background(), []byte("p/"), "", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lvl.Next != want {
+			t.Errorf("token %q: next %q, want %q", token, lvl.Next, want)
 		}
 	}
 }

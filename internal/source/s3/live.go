@@ -68,6 +68,7 @@ func (l *Live) List(ctx context.Context, prefix []byte, token string, max int) (
 	if err != nil {
 		return nil, failure(ctx, err)
 	}
+	textToken(out) // the key a text token stands for (tokencheck.go)
 
 	lvl := &live.Level{
 		Objects:   make([]listing.Entry, len(out.Contents)),

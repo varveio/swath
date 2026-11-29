@@ -264,6 +264,9 @@ func (p *provider[P]) fetchVersions(ctx context.Context, api VersionsAPI, q *key
 		}
 		return nil, err
 	}
+	if err := inPrefix(in.Prefix, out.Versions, func(v *client.Version) string { return v.Key }, out.CommonPrefixes); err != nil {
+		return nil, err
+	}
 	if out.IsTruncated && out.NextKeyMarker == in.KeyMarker && out.NextVersionIDMarker == in.VersionIDMarker {
 		return nil, fmt.Errorf("%w: truncated versions page did not advance continuation markers", objhttp.ErrInvalidPage)
 	}
