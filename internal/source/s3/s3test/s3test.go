@@ -75,12 +75,14 @@ func Bucket(t testing.TB, keys []string) string {
 	return Serve(t, Handler(Backend(t, keys)))
 }
 
-// NoCredentials hides the host's AWS credentials, profiles and instance
-// metadata from the test: a run then lists only with Anonymous (or the
-// credentials it sets itself), and fails with auth otherwise.
+// NoCredentials hides the host's AWS credentials, profiles, endpoints and
+// instance metadata from the test: a run then lists only with Anonymous
+// (or the credentials it sets itself), and fails with auth otherwise, and
+// goes to AWS unless the test names an endpoint.
 func NoCredentials(t testing.TB) {
 	for _, k := range []string{"AWS_ACCESS_KEY_ID", "AWS_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY", "AWS_SECRET_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE", "AWS_DEFAULT_PROFILE",
-		"AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI"} {
+		"AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+		"AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_S3", "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "AWS_USE_FIPS_ENDPOINT", "AWS_USE_DUALSTACK_ENDPOINT"} {
 		t.Setenv(k, "")
 	}
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
