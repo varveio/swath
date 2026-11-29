@@ -111,7 +111,7 @@ func acceptBound(b2 bool) func(string) bool {
 
 // The versions provider's counters, after the client's and the provider's.
 const (
-	cB2Reordered = cB2LongKeyRestarts + 1 + iota
+	cB2Reordered = cTokenCheckUnverified + 1 + iota
 	cB2LatestCleared
 )
 

@@ -146,6 +146,7 @@ type provider[P any] struct {
 	route            string // a supplied Routed client's Route ("" otherwise)
 	reason           string // why the listing is the range engine (reason*)
 	b2               bool   // the endpoint is Backblaze B2's (b2.go)
+	tokens           tokenCheck
 }
 
 // Range is the engine's unit of listing work.
@@ -314,6 +315,9 @@ func (p *provider[P]) Stats() Stats {
 		p.Set().Set(p.ID(cCredentialRefreshes), n)
 		p.Set().Set(p.ID(cCredentialExpired), forced)
 	}
+	p.Set().Set(p.ID(cTokenCheckPages), p.tokens.pages.Load())
+	p.Set().Set(p.ID(cTokenCheckRequests), p.tokens.requests.Load())
+	p.Set().Set(p.ID(cTokenCheckUnverified), p.tokens.unverified.Load())
 	e := p.Engine.Stats()
 	return Stats{Anonymous: p.anonymous, Credentials: p.creds, Region: p.region, NoVerifySSL: p.opt.Client == nil && p.opt.Trust.NoVerify,
 		Listing: "range", ListingReason: p.reason, R2Endpoint: r2Endpoint(p.opt.endpoint()), MeanActive: e.MeanActive, Counters: e.Counters}
@@ -337,6 +341,11 @@ func (p *provider[P]) fetch(ctx context.Context, q *keyrange.Query) (*keyrange.P
 	out, err := p.client.ListObjectsV2(ctx, in)
 	if err != nil {
 		return nil, err
+	}
+	if !p.b2 { // B2's token is the key in base64, not XML text; its bounds stop at 1,023 bytes
+		if err := p.tokens.check(ctx, p.client, in, out); err != nil {
+			return nil, err
+		}
 	}
 	token := out.NextContinuationToken
 	if p.b2 {
