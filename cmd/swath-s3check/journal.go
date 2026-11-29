@@ -1,0 +1,173 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"sync"
+)
+
+// entry is one line of the journal. A write is journaled twice: its intent
+// before it is sent (Op put, delete, complete; initiate for a multipart
+// upload), and its outcome once answered (acked, with the version id it
+// made, if any; refused, when the store answered that nothing was made;
+// upload, with the id of an initiated upload, or no-upload; done-upload,
+// when one is completed). An intent with no outcome is a write whose answer was lost:
+// it may or may not have happened.
+type entry struct {
+	Store     string `json:"store"`
+	Op        string `json:"op"`
+	Key       string `json:"key"`
+	VersionID string `json:"version_id,omitempty"`
+	UploadID  string `json:"upload_id,omitempty"`
+}
+
+// journal records every write of a run on disk before it is sent, so the
+// cleanup, in this run or a later one (-cleanup), deletes what the run
+// wrote and nothing else.
+type journal struct {
+	mu   sync.Mutex
+	f    journalFile
+	path string
+	err  error // the first failed append: the journal takes no more
+}
+
+// journalFile is where a journal's lines go: an *os.File, in tests a
+// file that fails.
+type journalFile interface {
+	io.Writer
+	Sync() error
+	Close() error
+}
+
+// createJournal starts a journal for writes to stores. Its first lines
+// bind it to them (Op store: the store's name and where it is), so that a
+// cleanup given other stores deletes nothing.
+func createJournal(path string, stores ...*store) (*journal, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	j := &journal{f: f, path: path}
+	for _, s := range stores {
+		if s == nil {
+			continue
+		}
+		if err := j.add(entry{Store: s.name, Op: "store", Key: s.identity()}); err != nil {
+			f.Close()
+			return nil, err
+		}
+	}
+	return j, nil
+}
+
+// bound checks that stores are where the journal's writes went: every
+// store a write names must be bound by the journal, to where it is now.
+func bound(stores map[string]*store, es []entry) error {
+	where := map[string]string{}
+	for _, e := range es {
+		if e.Op == "store" {
+			where[e.Store] = e.Key
+		}
+	}
+	for _, e := range es {
+		if e.Op == "store" {
+			continue
+		}
+		w, ok := where[e.Store]
+		switch s := stores[e.Store]; {
+		case !ok:
+			return fmt.Errorf("the journal does not say where store %q is (a journal written before journals named their stores); nothing deleted", e.Store)
+		case s == nil:
+			continue // reported per key: no such store in this run
+		case s.identity() != w:
+			return fmt.Errorf("the journal's %s writes went to %s, not %s; nothing deleted", e.Store, w, s.identity())
+		}
+	}
+	return nil
+}
+
+func (j *journal) add(e entry) error {
+	b, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.err != nil {
+		// A failed append may have left part of a line: another line
+		// after it would make the torn one an interior line, which
+		// readJournal calls corruption. So no more lines, and no more writes.
+		return fmt.Errorf("the journal took no line since an earlier append failed: %w", j.err)
+	}
+	if _, err := j.f.Write(append(b, '\n')); err != nil {
+		j.err = err
+		return err
+	}
+	if err := j.f.Sync(); err != nil {
+		j.err = err
+		return err
+	}
+	return nil
+}
+
+func (j *journal) close() error { return j.f.Close() }
+
+// readJournal reads a journal. A run killed while writing a line leaves
+// that last line cut short: its write was never sent (an intent is synced
+// before its request goes), or its outcome is lost (and the intent stands),
+// so the lines before it are the journal. A bad line before the last is
+// corruption, and an error.
+func readJournal(path string) ([]entry, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	lines := bytes.Split(b, []byte("\n"))
+	var es []entry
+	for i, line := range lines {
+		if len(line) == 0 {
+			continue
+		}
+		var e entry
+		if err := json.Unmarshal(line, &e); err != nil {
+			if i == len(lines)-1 { // no newline after it: torn
+				break
+			}
+			return es, fmt.Errorf("%s, line %d: %w", path, i+1, err)
+		}
+		if e.Op == "version" { // an outcome, as journals before "acked" wrote it
+			e.Op = "acked"
+		}
+		es = append(es, e)
+	}
+	return es, nil
+}
+
+// storedKeys is what a -plant-only run's journal says the store holds: the
+// keys of the listing bucket whose PUT was acknowledged, and the run's
+// prefix (that of its preflight object).
+func storedKeys(es []entry) (map[string]bool, string) {
+	stored, root := map[string]bool{}, ""
+	for _, e := range es {
+		if e.Store != "bucket" {
+			continue
+		}
+		switch e.Op {
+		case "acked":
+			stored[e.Key] = true
+			if k, ok := strings.CutSuffix(e.Key, "preflight"); ok && root == "" {
+				root = k
+			}
+		case "delete":
+			delete(stored, e.Key)
+		}
+	}
+	return stored, root
+}

@@ -184,3 +184,31 @@ func (s *store) send(ctx context.Context, r *request) (*response, error) {
 	}
 	return &response{Status: resp.StatusCode, Header: resp.Header, Body: body}, nil
 }
+
+// acked reports whether a write's answer says it was done: a 2xx with no
+// <Error> body (S3 may answer 200 and an error).
+func acked(r *response) bool { return r.Status/100 == 2 && errorCode(r.Body) == "" }
+
+// operational reports whether a status and error code are about the
+// request rather than what it asked: the store throttling, or refusing the
+// caller. Such an answer is an error of the run, never a check's verdict.
+func operational(status int, code string) bool {
+	return status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests || code == "SlowDown" || deniedCode(status, code)
+}
+
+// throttled reports whether an answer asks the client to slow down.
+func throttled(r *response) bool {
+	return r.Status == http.StatusServiceUnavailable || r.Status == http.StatusTooManyRequests || errorCode(r.Body) == "SlowDown"
+}
+
+// denied reports whether an answer refuses the caller rather than the
+// request: credentials that may not write, or are not valid.
+func denied(r *response) bool { return deniedCode(r.Status, errorCode(r.Body)) }
+
+func deniedCode(status int, code string) bool {
+	switch code {
+	case "AccessDenied", "InvalidAccessKeyId", "ExpiredToken", "InvalidToken", "AllAccessDisabled", "AccountProblem":
+		return true
+	}
+	return status == http.StatusUnauthorized
+}

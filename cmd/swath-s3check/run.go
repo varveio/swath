@@ -303,24 +303,27 @@ func writeFixture(path, root string, checks []check) (int, error) {
 	return len(keys), os.WriteFile(path, []byte(b.String()), 0o644)
 }
 
-// storedKeys is what a -plant-only run's journal says the store holds: the
-// keys of the listing bucket whose PUT was acknowledged, and the run's
-// prefix (that of its preflight object).
-func storedKeys(es []entry) (map[string]bool, string) {
-	stored, root := map[string]bool{}, ""
-	for _, e := range es {
-		if e.Store != "bucket" {
-			continue
-		}
-		switch e.Op {
-		case "acked":
-			stored[e.Key] = true
-			if k, ok := strings.CutSuffix(e.Key, "preflight"); ok && root == "" {
-				root = k
-			}
-		case "delete":
-			delete(stored, e.Key)
-		}
+// maxRoot bounds a run's prefix: the checks need room under it for keys of
+// up to 1,025 bytes.
+const maxRoot = 512
+
+// runRoot is a run's prefix: the -prefix, a UTC stamp and four random hex
+// digits, so a run's objects are easy to find and never another run's.
+func runRoot(prefix string, now time.Time, rand uint16) (string, error) {
+	if prefix == "" || !strings.HasSuffix(prefix, "/") {
+		return "", fmt.Errorf("-prefix %q: give a folder, ending in /", prefix)
 	}
-	return stored, root
+	root := fmt.Sprintf("%s%s-%04x/", prefix, now.UTC().Format("20060102T150405Z"), rand)
+	return root, checkRoot(root)
+}
+
+// checkRoot refuses a run's prefix that leaves the checks no room.
+func checkRoot(root string) error {
+	if !strings.HasSuffix(root, "/") {
+		return fmt.Errorf("the run's prefix %q: give a folder, ending in /", root)
+	}
+	if len(root) > maxRoot {
+		return fmt.Errorf("the run's prefix is %d bytes; at most %d leave the checks room for 1,024-byte keys", len(root), maxRoot)
+	}
+	return nil
 }

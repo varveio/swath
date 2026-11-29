@@ -4,9 +4,12 @@
 package main
 
 import (
+	"bytes"
 	"encoding/xml"
 	"fmt"
 	"net/url"
+	"regexp"
+	"unicode/utf8"
 )
 
 // listPage is a ListObjectsV2 answer, keys decoded when the store says it
@@ -214,4 +217,51 @@ func parseUploads(body []byte) (*uploadsPage, error) {
 		p.Uploads = append(p.Uploads, upload{k, u.UploadId})
 	}
 	return p, nil
+}
+
+// xmlCarries reports whether XML 1.0 text can hold s: valid UTF-8 of
+// characters XML allows (no C0 control but tab, newline and carriage
+// return; not U+FFFE or U+FFFF).
+func xmlCarries(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if r < 0x20 && r != '\t' && r != '\n' && r != '\r' || r == 0xFFFE || r == 0xFFFF {
+			return false
+		}
+	}
+	return true
+}
+
+// cref is a character reference to a character XML 1.0 does not allow.
+var cref = regexp.MustCompile(`&#(x0*[0-8bBcCeEfF]|x0*1[0-9a-fA-F]|0*[0-8]|0*1[124-9]|0*2[0-9]|0*3[01]);`)
+
+// unXML finds the first thing in body XML 1.0 cannot carry and the
+// element holding it.
+func unXML(body []byte) (string, bool) {
+	at := -1
+	if m := cref.FindIndex(body); m != nil {
+		at = m[0]
+	}
+	for i := 0; i < len(body) && (at < 0 || i < at); {
+		r, n := utf8.DecodeRune(body[i:])
+		if r == utf8.RuneError && n == 1 || r < 0x20 && r != '\t' && r != '\n' && r != '\r' || r == 0xFFFE || r == 0xFFFF {
+			at = i
+			break
+		}
+		i += n
+	}
+	if at < 0 {
+		return "", false
+	}
+	open := bytes.LastIndexByte(body[:at], '<')
+	if open < 0 {
+		return "?", true
+	}
+	name := body[open+1 : at]
+	if end := bytes.IndexAny(name, " />"); end >= 0 {
+		name = name[:end]
+	}
+	return string(name), true
 }
