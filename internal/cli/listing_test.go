@@ -7,12 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/spf13/pflag"
-	seekparquet "github.com/varveio/seekparquet/go"
 
 	"github.com/varveio/swath/internal/filter"
 	"github.com/varveio/swath/internal/inventory"
@@ -23,7 +22,6 @@ import (
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/internal/source/tree"
 	"github.com/varveio/swath/internal/totals"
-	"github.com/varveio/swath/reader"
 )
 
 // TestListingFlag: --s3-listing chooses S3's listing; the default on an R2
@@ -79,25 +77,36 @@ func TestListingFlag(t *testing.T) {
 }
 
 // TestResumeListsByRanges: a resumed run whose recorded command names no
-// listing lists by key ranges on Cloudflare R2 too, with the warning, as
-// the run that wrote its journal did (the folder walk keeps none); a
-// recorded --s3-listing is kept, and a new run there walks folders.
+// listing lists as its journal's identity says the run did: by key ranges
+// on Cloudflare R2 too, with the warning, when the journal is a range
+// listing's (no listing field: also a run from before --s3-listing
+// existed) or could not be read; folder by folder when it records the
+// folder walk. A recorded --s3-listing is kept, and a new run there walks
+// folders.
 func TestResumeListsByRanges(t *testing.T) {
 	s3test.NoCredentials(t)
 	t.Setenv("AWS_ENDPOINT_URL", "")
 	t.Setenv("AWS_ENDPOINT_URL_S3", "")
 	const r2 = "https://0123abcd.r2.cloudflarestorage.com"
+	// A journal's record of the source: a range listing's fields, and the
+	// folder walk's, which adds its listing.
+	ranged := []source.IdentityField{{Name: "source", Value: "s3://bkt/"}, {Name: "endpoint", Value: r2}}
+	walked := append(slices.Clone(ranged), source.IdentityField{Name: "listing", Value: "tree"})
 	for _, tc := range []struct {
-		name   string
-		resume bool
-		args   []string
-		tree   bool
-		warn   string
+		name     string
+		resume   bool
+		args     []string
+		recorded []source.IdentityField
+		tree     bool
+		warn     string
 	}{
-		{"new run", false, nil, true, source.WarnTreeListing},
-		{"resume", true, nil, false, source.WarnUnorderedRange},
-		{"resume, range recorded", true, []string{"--s3-listing", "range"}, false, source.WarnUnorderedRange},
-		{"resume, tree recorded", true, []string{"--s3-listing", "tree"}, true, ""},
+		{"new run", false, nil, nil, true, source.WarnTreeListing},
+		{"new run ignores a record", false, []string{"--s3-listing", "range"}, walked, false, source.WarnUnorderedRange},
+		{"resume, journal unread", true, nil, nil, false, source.WarnUnorderedRange},
+		{"resume, a range journal", true, nil, ranged, false, source.WarnUnorderedRange},
+		{"resume, a tree journal", true, nil, walked, true, ""},
+		{"resume, range recorded", true, []string{"--s3-listing", "range"}, ranged, false, source.WarnUnorderedRange},
+		{"resume, tree recorded", true, []string{"--s3-listing", "tree"}, walked, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := factory(t, "s3://bkt")
@@ -107,7 +116,7 @@ func TestResumeListsByRanges(t *testing.T) {
 				t.Fatal(err)
 			}
 			var warned []string
-			src, err := f.Open(context.Background(), registry.Request{Root: "s3://bkt", Options: o, Workers: 1, Resume: tc.resume,
+			src, err := f.Open(context.Background(), registry.Request{Root: "s3://bkt", Options: o, Workers: 1, Resume: tc.resume, Recorded: tc.recorded,
 				Warn: func(code, _ string) { warned = append(warned, code) }})
 			if err != nil {
 				t.Fatal(err)
@@ -194,41 +203,9 @@ func TestTreeFolderLimitNamesRange(t *testing.T) {
 	}
 }
 
-// TestTreeDatasetNotResumable: a dataset written by the folder walk is
-// committed whole, in byte order; the run is told it keeps no journal, and
-// swath resume of its directory is refused.
-func TestTreeDatasetNotResumable(t *testing.T) {
-	s3test.NoCredentials(t)
-	u := s3test.Serve(t, s3test.NewR2(treeKeys))
-	opt := &s3.Options{Endpoint: u, PathStyle: true, Anonymous: true, Region: "us-east-1", Listing: s3.ListingTree}
-	dir := filepath.Join(t.TempDir(), "ds")
-	var warned []string
-	warn := func(code, msg string) { warned = append(warned, code+": "+msg) }
-	if _, err := inventory.Run(context.Background(), inventory.Config{Source: inventory.SourceConfig{URI: "s3://bkt", Options: opt},
-		Output: inventory.OutputConfig{Dir: dir}, Warn: warn}); err != nil {
-		t.Fatal(err)
-	}
-	if len(warned) != 1 || !strings.Contains(warned[0], "swath resume cannot continue it") {
-		t.Fatalf("warned %q", warned)
-	}
-	d, err := reader.OpenDir(context.Background(), dir, seekparquet.OpenOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.Close()
-	if id := string(d.Metadata().SchemaID); id != s3.Schema.Info.ID {
-		t.Fatalf("schema %s", id)
-	}
-	_, err = inventory.Run(context.Background(), inventory.Config{Source: inventory.SourceConfig{URI: "s3://bkt", Options: opt},
-		Output: inventory.OutputConfig{Dir: dir, Resume: true}, Warn: warn})
-	if err == nil || !strings.Contains(err.Error(), "cannot resume") {
-		t.Fatalf("resume: %v", err)
-	}
-}
-
 // TestTreeSourceInterfaces: the folder walk's registered source has the
-// live run's interfaces and its own capabilities, and none of the range
-// engine's (no resume, seed, reuse, fences or trace).
+// live run's interfaces and its own capabilities, resume among them, and
+// none of the range engine's others (no seed, reuse, fences or trace).
 func TestTreeSourceInterfaces(t *testing.T) {
 	s3test.NoCredentials(t)
 	src, err := openS3(context.Background(), registry.Request{Root: "s3://bkt", Workers: 2, Warn: func(string, string) {},
@@ -239,15 +216,15 @@ func TestTreeSourceInterfaces(t *testing.T) {
 	for name, ok := range map[string]bool{
 		"Identified": is[source.Identified](src), "Reporter": is[source.Reporter](src), "Live": is[source.Live](src),
 		"Advancing": is[source.Advancing](src), "Requested": is[source.Requested](src), "Faulted": is[source.Faulted](src),
-		"Priced":        is[source.Priced](src),
-		"not Resumable": !is[source.Resumable](src), "not Seeded": !is[source.Seeded](src), "not Traced": !is[source.Traced](src),
+		"Priced":    is[source.Priced](src),
+		"Resumable": is[source.Resumable](src), "not Seeded": !is[source.Seeded](src), "not Traced": !is[source.Traced](src),
 		"not Fencing": !is[source.Fencing](src), "not Reusing": !is[source.Reusing](src),
 	} {
 		if !ok {
 			t.Errorf("the tree source: %s does not hold", name)
 		}
 	}
-	if c := src.(source.Capable).Capabilities(); c != (source.Capabilities{Seek: source.SeekTokenOnly, Order: source.OrderNone}) {
+	if c := src.(source.Capable).Capabilities(); c != (source.Capabilities{Resume: true, Seek: source.SeekTokenOnly, Order: source.OrderNone}) {
 		t.Fatalf("capabilities %+v", c)
 	}
 	if v := identityField(src.(source.Identified).Identity(), "listing"); v != "tree" {
