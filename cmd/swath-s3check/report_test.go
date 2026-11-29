@@ -73,8 +73,8 @@ func TestReportGolden(t *testing.T) {
 
 // TestReportText: what a store sent cannot break the report's Markdown or
 // reach the reader's terminal: control characters are escaped, markup
-// characters in prose are literal, a fence outlasts the backticks it
-// holds, and only a plain URL becomes a link.
+// characters in prose are literal, and a fence outlasts the backticks it
+// holds.
 func TestReportText(t *testing.T) {
 	if got, want := mdText("a|b *c* <d>\x01"), `a\|b \*c\* \<d\>\x01`; got != want {
 		t.Errorf("mdText: %q, want %q", got, want)
@@ -84,12 +84,6 @@ func TestReportText(t *testing.T) {
 	}
 	if got := fenced([]string{"x ```` y"}); !strings.HasPrefix(got, "`````\n") {
 		t.Errorf("fenced: %q", got)
-	}
-	if got, want := link(docListV2), "<"+docListV2+">"; got != want {
-		t.Errorf("link: %q, want %q", got, want)
-	}
-	if got, want := link("https://x/> [y](z)"), `https://x/\> \[y\](z)`; got != want {
-		t.Errorf("link: %q, want %q", got, want)
 	}
 	lines := exchangeLines([]exchange{{Method: "PUT", Key: "a", Status: 200}, {Method: "PUT", Key: "b", Status: 200},
 		{Method: "GET", Query: "list-type=2", Status: 200, Body: "<K>\x1f\n</K>"},

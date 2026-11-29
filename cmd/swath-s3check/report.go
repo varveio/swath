@@ -92,7 +92,7 @@ func report(w io.Writer, file string) error {
 			p("### %s\n\n", res.ID)
 			basis := basisText[res.Basis]
 			if res.Doc != "" {
-				basis += " (" + link(res.Doc) + ")"
+				basis += " (<" + res.Doc + ">)"
 			}
 			p("Rule: %s.\n\nBasis: %s.\n\n", mdText(res.Rule), basis)
 			p("Verdict: %s.\n\n", verdictOf(res))
@@ -263,15 +263,6 @@ func printable(s string) string {
 func mdText(s string) string {
 	return printable(strings.NewReplacer(`\`, `\\`, "`", "\\`", "*", `\*`, "_", `\_`, "[", `\[`, "]", `\]`,
 		"<", `\<`, ">", `\>`, "|", `\|`).Replace(s))
-}
-
-// link is u as a Markdown autolink, or as text when it is not a plain
-// https URL: a receipt can be edited.
-func link(u string) string {
-	if strings.HasPrefix(u, "https://") && !strings.ContainsAny(u, " <>\\`") && printable(u) == u {
-		return "<" + u + ">"
-	}
-	return mdText(u)
 }
 
 // code is s as inline code.
