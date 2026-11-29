@@ -789,7 +789,7 @@ func checkHeld(h *source.Held, opts any) error {
 	case h.URI == "":
 		return errors.New("the held directory: no URI to record")
 	case o != nil && o.Fields == localfs.Names:
-		return errors.New("--metadata names: a held directory is read at a stat tier, which gives each directory's device")
+		return errors.New("a held directory is read at a stat tier, which gives each directory's device: not with the names tier")
 	}
 	if err := localfs.CheckBase(h.Prefix); err != nil {
 		return fmt.Errorf("the held directory's prefix: %w", err)
