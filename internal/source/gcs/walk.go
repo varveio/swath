@@ -27,7 +27,7 @@ const walkWorkers = 64
 // other range's (live.Count). Its errors are classed as the source's
 // other calls' are. A page whose client retries are exhausted fails the
 // walk (FailExhausted): ErrUnavailable, not asked again for as long as
-// ctx lives.
+// ctx lives, unless w.RequeueExhausted asks it again until ctx ends.
 func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 	workers := w.Workers
 	if workers == 0 {
@@ -35,7 +35,7 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 	}
 
 	p, err := New(ctx, Options{Bucket: l.bucket, Prefix: string(w.Prefix), Workers: workers, Client: l.client,
-		Policy: keyrange.Policy{Sequential: workers == 1, FailExhausted: true}})
+		Policy: keyrange.Policy{Sequential: workers == 1, FailExhausted: !w.RequeueExhausted}})
 	if err != nil {
 		return failure(ctx, err)
 	}

@@ -66,6 +66,12 @@ type Options struct {
 	// RequestRate caps the requests the source sends per second, retries
 	// included. Zero sets no cap.
 	RequestRate float64
+	// RefuseHNS makes Walk refuse an account whose namespace is
+	// hierarchical, or cannot be established, with v0.5.0-rc.1's
+	// listing.ErrUnsupported, whose message says "only flat accounts are
+	// listed", before any listing request. Without it a walk refuses
+	// both too, as listing.ErrUnsupported worded otherwise.
+	RefuseHNS bool
 }
 
 // accountName is a storage account's name: 3 to 24 lower-case letters and
@@ -95,6 +101,7 @@ func Open(ctx context.Context, account, container string, opts Options) (*source
 		Container: container,
 		Endpoint:  opts.Endpoint,
 		Anonymous: opts.Anonymous,
+		RefuseHNS: opts.RefuseHNS,
 		Workers:   opts.MaxRequests,
 		Admission: objhttp.Admission{Limiter: opts.MaxRequests > 0, RequestRate: opts.RequestRate},
 	})
@@ -116,6 +123,7 @@ func init() {
 			Anonymous:   o.Anonymous,
 			MaxRequests: o.MaxRequests,
 			RequestRate: o.RequestRate,
+			RefuseHNS:   o.AzureRefuseHNS,
 		})
 		return (*live.Source)(s), err
 	})

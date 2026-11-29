@@ -48,6 +48,11 @@ type Options struct {
 	// RequestRate caps the requests sent per second, retries included.
 	// Zero sets no cap. Read by s3, gcs and azblob.
 	RequestRate float64
+	// AzureRefuseHNS makes a walk refuse an account whose namespace is
+	// hierarchical, or cannot be established, with v0.5.0-rc.1's
+	// listing.ErrUnsupported ("only flat accounts are listed"). Read by
+	// azblob, as its RefuseHNS.
+	AzureRefuseHNS bool
 }
 
 // addressable are the address schemes swath knows: the package under

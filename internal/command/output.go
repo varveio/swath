@@ -218,10 +218,20 @@ func resolveText(o *options, stdoutTTY bool) (*textout.Config, error) {
 		case format == "":
 			return nil, usableDir(o.out)
 		}
-		if parent := filepath.Dir(o.out); !isDir(parent) {
+		path := o.out
+		if o.held {
+			// Made absolute once, as a held run's dataset is (parseList):
+			// the directory checked here is the one the file is left out
+			// of the listing in, staged in and published in.
+			var err error
+			if path, err = filepath.Abs(path); err != nil {
+				return nil, err
+			}
+		}
+		if parent := filepath.Dir(path); !isDir(parent) {
 			return nil, fmt.Errorf("-o %s: its directory %s does not exist", o.out, parent)
 		}
-		return &textout.Config{Format: format, Path: o.out, Compression: comp}, nil
+		return &textout.Config{Format: format, Path: path, Compression: comp}, nil
 	}
 	switch o.format {
 	case "", "auto":

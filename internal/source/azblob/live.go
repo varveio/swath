@@ -56,6 +56,8 @@ type Live struct {
 	// and unsigned says requests go anonymous.
 	namespace func(context.Context) (hns bool, how string, busy, rejected bool, err error)
 	unsigned  bool
+	// refuseHNS is Options.RefuseHNS, for each walk's admission.
+	refuseHNS bool
 	// ns is the namespace once answered: nsUnknown, nsFlat or
 	// nsHierarchical.
 	ns atomic.Int32
@@ -72,7 +74,8 @@ var _ live.Store = (*Live)(nil)
 
 // OpenLive builds the client of opt.Account as New does, which may load
 // credentials, and sends nothing: no namespace admission. It does not use
-// opt.Prefix, the range engine's policy or a supplied Client. Its errors
+// opt.Prefix, the range engine's policy or a supplied Client; each Walk's
+// admission reads opt.RefuseHNS. Its errors
 // match a class of package listing (objhttp.ListingClass), or are ctx's
 // own.
 func OpenLive(ctx context.Context, opt Options) (*Live, error) {
@@ -84,7 +87,7 @@ func OpenLive(ctx context.Context, opt Options) (*Live, error) {
 
 	location := strings.Join([]string{"azure", opt.Account, opt.Container, objhttp.CanonicalRoute(p.route)}, "\x00")
 	return &Live{account: opt.Account, container: opt.Container, client: p.client.(*client.Client), location: location,
-		namespace: p.namespaceOf, unsigned: p.unsigned()}, nil
+		namespace: p.namespaceOf, unsigned: p.unsigned(), refuseHNS: opt.RefuseHNS}, nil
 }
 
 // hierarchical reports whether the account's namespace is hierarchical,

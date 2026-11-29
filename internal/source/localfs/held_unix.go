@@ -69,6 +69,28 @@ func OpenDir(root *os.File, prefix string, opt Options) (*Opened, error) {
 	return &Opened{bound: b, p: p}, nil
 }
 
+// OpenHeld opens root, a directory the caller opened (O_DIRECTORY, not
+// following a symbolic link) and keeps open until the listing has
+// returned, to list the whole tree below it into a dataset: its
+// directories are opened as OpenDir opens them, relative to root's
+// descriptor, one name at a time with O_NOFOLLOW, each checked against
+// root's device. Each key is base, "" or a storage-relative directory key
+// ("a/b/"), followed by the entry's path below root; base scopes the
+// listing (the report's coverage prefix) and is never opened. uri is the
+// locator's root, a label for root that is never opened, statted or
+// resolved. warn (nil: no one) is told of a directory left out.
+func OpenHeld(root *os.File, uri, base string, opt Options, warn func(code, msg string)) (*Opened, error) {
+	if err := CheckBase(base); err != nil {
+		return nil, err
+	}
+	o, err := OpenDir(root, "", opt)
+	if err != nil {
+		return nil, err
+	}
+	o.p.base, o.p.uri, o.p.warn = base, uri, warn
+	return o, nil
+}
+
 // Lookup's and a live level's system calls (resolve, openLevel): the
 // opens on the way, the device check of each, and the stat of the key.
 // Tests replace them to fail as a disk does.

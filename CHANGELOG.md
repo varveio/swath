@@ -7,6 +7,12 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- `--azure-refuse-hns` (`command.ListOptions.AzureRefuseHNS`, and `source.Options.AzureRefuseHNS` for a live walk)
+  refuses an Azure account with a hierarchical namespace, or one whose namespace cannot be established, as unsupported
+  before any listing request, in 0.5.0-rc.1's words ("only flat accounts are listed"), instead of listing it
+  directory by directory. `listing.WalkRequest.RequeueExhausted` asks a live walk's page whose client retries are
+  spent again until the walk's context ends, as 0.5.0-rc.1 did, instead of ending the walk with `ErrUnavailable`
+  (#716), for a caller whose context has a deadline. Neither default changes.
 - On Windows, `--metadata links` reads each entry's link count (`nlink`) and gives `dev` the volume's serial
   number, so `swath du` counts a hard-linked file once, as on Linux and macOS, and says so (`links_once`), and a
   dataset records the tier (`collected.metadata`: `links`). It opens each entry through a handle for its
@@ -23,6 +29,12 @@ Notable changes per release. The human summary of the current release is in the
   `Cells`, `Clip`, `Size`, `Count` and `Grouped` are the view's measures and number forms. `swath du` now draws its
   view with the package; what it prints is unchanged. Package `reader/du/tree` requires `golang.org/x/text` for the
   package's width tables (#693).
+- `command.ListOptions.Root`, a `command.HeldRoot`, lists a local directory the calling program has already opened
+  (`O_DIRECTORY|O_NOFOLLOW`) instead of a `Source` path, on Linux and macOS: every directory is opened relative to
+  that descriptor, one name at a time, never following a symbolic link or leaving its device, so a directory or a
+  parent replaced after the program's open is not what is listed. `HeldRoot.URI` is recorded as the manifest's
+  `source.uri` and never resolved; a nonempty `HeldRoot.Prefix` starts every row key and is recorded as `scope.prefix`
+  (#699).
 - `command.List` (package `github.com/varveio/swath/command`, experimental) runs one `swath list` in the calling
   process from a typed `ListOptions` instead of arguments, through the code `Main` runs, and returns a `ListResult`
   (completed, canceled or failed). The error of a run that did not complete matches `ErrOutputInUse`,

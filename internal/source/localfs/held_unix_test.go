@@ -475,3 +475,38 @@ func mustOpenDirAt(t *testing.T, f *os.File, prefix string, opt Options) *Opened
 	}
 	return o
 }
+
+// TestSpellingByRoot: an output file that a Unicode-normalization alias
+// reaches (é stored, its other normalization requested, as on APFS) keeps
+// the requested spelling for a path root, which takes another only when
+// it is equal without case, and is recovered by identity for a held root.
+// The alias is told of here, so the case runs where no volume aliases.
+func TestSpellingByRoot(t *testing.T) {
+	root := t.TempDir()
+	mk(t, root, "\u00e9", false)
+	ents, err := os.ReadDir(root)
+	if err != nil || len(ents) != 1 {
+		t.Fatalf("%v %v", ents, err)
+	}
+	stored, alias := ents[0].Name(), "\u00e9"
+	if stored == alias {
+		alias = "e\u0301"
+	}
+	fi, err := os.Lstat(filepath.Join(root, stored))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := root + string(filepath.Separator)
+
+	path := pruneOpen(t, root, Options{})
+	if got := path.spelling(dir, alias, fi); got != alias {
+		t.Errorf("path root: spelling(%+q) = %+q, want %+q", alias, got, alias)
+	}
+	held, err := OpenDir(holdDir(t, root), "", Options{Fields: Stat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := held.spelling(dir, alias, fi); got != stored {
+		t.Errorf("held root: spelling(%+q) = %+q, want %+q", alias, got, stored)
+	}
+}
