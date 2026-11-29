@@ -87,3 +87,15 @@ func TestEndpointUserinfoRefused(t *testing.T) {
 		t.Error("an endpoint with userinfo was accepted")
 	}
 }
+
+// TestReceiptRecordsOptions: the receipt keeps what repeating the run
+// needs: the seed, the addressing, unsigned requests, the mode, the
+// endpoint's path; and whether the cleanup ran and the run finished.
+func TestReceiptRecordsOptions(t *testing.T) {
+	o := &options{endpoint: "https://s3.example.com/store/", region: "r", bucket: "b", seed: 7, virtualHost: true, anonymous: true, plantOnly: true, keep: true}
+	rc := o.newReceipt(nowForTest, "swath-s3check/x/", nil, nil, true)
+	want := runConfig{Seed: 7, VirtualHost: true, Anonymous: true, Mode: "plant-only"}
+	if rc.Config == nil || *rc.Config != want || rc.Endpoint != "https://s3.example.com/store" || !rc.Kept || !rc.Interrupted {
+		t.Errorf("got %+v %+v, want %+v, the path, kept and interrupted", rc, rc.Config, want)
+	}
+}

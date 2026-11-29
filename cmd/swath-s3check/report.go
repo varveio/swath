@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -47,12 +48,15 @@ func report(w io.Writer, file string) error {
 	if len(r.Results) == 0 {
 		return fmt.Errorf("%s: not a receipt: it holds no results", file)
 	}
-	var odd, ok []*result
+	var odd, ok, partly []*result // partly: conformed on what could be judged, the rest named
 	for _, res := range r.Results {
-		if res.Verdict == conforms {
-			ok = append(ok, res)
-		} else {
+		switch {
+		case res.Verdict != conforms:
 			odd = append(odd, res)
+		case len(res.Findings) > 0:
+			partly = append(partly, res)
+		default:
+			ok = append(ok, res)
 		}
 	}
 	p := func(format string, args ...any) { fmt.Fprintf(w, format, args...) }
@@ -76,7 +80,11 @@ func report(w io.Writer, file string) error {
 		p("; versioned bucket: %s", code(r.Versions))
 	}
 	p("\n- Prefix: %s\n", code(r.Prefix))
-	p("- %d checks: %d conform, %d do not; %d PUTs, %d requests\n\n", len(r.Results), len(ok), len(odd), r.Puts, r.Requests)
+	p("- %d checks: %d conform, %d do not; %d PUTs, %d requests\n", len(r.Results), len(ok)+len(partly), len(odd), r.Puts, r.Requests)
+	if r.Interrupted {
+		p("- Interrupted: the checks after the last one listed were not run\n")
+	}
+	p("\n")
 
 	if len(odd) > 0 {
 		p("## Summary\n\n")
@@ -113,20 +121,54 @@ func report(w io.Writer, file string) error {
 			}
 		}
 	}
-	if len(ok) > 0 {
+	if len(ok)+len(partly) > 0 {
 		p("## Checks that conformed\n\n")
-		ids := make([]string, len(ok))
-		for i, res := range ok {
-			ids[i] = "`" + res.ID + "`"
+		if len(ok) > 0 {
+			ids := make([]string, len(ok))
+			for i, res := range ok {
+				ids[i] = "`" + res.ID + "`"
+			}
+			p("%s.\n\n", strings.Join(ids, ", "))
 		}
-		p("%s.\n\n", strings.Join(ids, ", "))
+		if len(partly) > 0 {
+			p("These conformed on what they could judge; what they could not is named:\n\n")
+			for _, res := range partly {
+				p("- `%s`: %s\n", res.ID, mdText(strings.Join(res.Findings, "; ")))
+			}
+			p("\n")
+		}
+	}
+
+	p("## Cleanup\n\n")
+	switch {
+	case len(r.Leftovers) > 0:
+		left := make([]string, len(r.Leftovers))
+		for i, l := range r.Leftovers {
+			left[i] = printable(l)
+		}
+		p("The cleanup could not show these deleted; the store may still hold them:\n\n%s", fenced(left))
+	case r.Config != nil && r.Config.Mode == "read-only":
+		p("The run wrote nothing (`-read-only`).\n\n")
+	case r.Kept:
+		p("The run kept what it wrote (`-keep` or `-plant-only`): no cleanup ran.\n\n")
+	case r.Config == nil:
+		p("The receipt lists nothing the cleanup could not delete; it predates recording whether a cleanup ran.\n\n")
+	default:
+		p("The cleanup deleted everything the run wrote.\n\n")
 	}
 
 	p("## Reproduce\n\n")
-	p("From a clone of %s, with the AWS credential chain (environment or shared files) holding keys for the buckets:\n\n", repoURL)
+	if r.Config != nil && r.Config.Anonymous {
+		p("From a clone of %s (the run sent its requests unsigned):\n\n", repoURL)
+	} else {
+		p("From a clone of %s, with the AWS credential chain (environment or shared files) holding keys for the buckets:\n\n", repoURL)
+	}
 	p("%s", fenced([]string{reproduce(&r)}))
 	if strings.Contains(r.Endpoint, "ACCOUNT") || r.Endpoint == "redacted" {
 		p("The receipt masks the endpoint's account labels: put them back.\n\n")
+	}
+	if r.Config == nil {
+		p("The receipt predates recording the run's seed, addressing, signing and mode: the command may be incomplete.\n\n")
 	}
 
 	p("## What a pass means\n\n")
@@ -159,8 +201,27 @@ func reproduce(r *receipt) string {
 	if r.Versions != "" {
 		args = append(args, "-versions-bucket", r.Versions)
 	}
-	if dir := path.Dir(strings.TrimSuffix(r.Prefix, "/")) + "/"; dir != "swath-s3check/" && dir != "./" {
+	c := r.Config
+	if c == nil {
+		c = &runConfig{Seed: defaultSeed} // an older receipt: what it does not record is taken as the default
+	}
+	if c.VirtualHost {
+		args = append(args, "-virtual-host")
+	}
+	if c.Anonymous {
+		args = append(args, "-anonymous")
+	}
+	switch dir := path.Dir(strings.TrimSuffix(r.Prefix, "/")) + "/"; {
+	case c.Mode == "read-only":
+		args = append(args, "-read-only", "-root", r.Prefix) // the planted fixture is judged where it is
+	case dir != "swath-s3check/" && dir != "./":
 		args = append(args, "-prefix", dir)
+	}
+	if c.Mode == "plant-only" {
+		args = append(args, "-plant-only")
+	}
+	if c.Seed != defaultSeed {
+		args = append(args, "-seed", strconv.FormatUint(c.Seed, 10))
 	}
 	var ran, def, costly []string
 	for _, res := range r.Results {

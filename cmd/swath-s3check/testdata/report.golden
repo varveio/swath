@@ -78,12 +78,16 @@ PUT /swath-s3check/20261129T120000Z-beef/conditional-put/c -> 501: <Error><Code>
 
 `key-charset`, `order-prefix-key`, `order-unnormalized`, `prefix-raw-bytes`, `nfd-nfc-distinct`, `start-after-exclusive`, `start-after-byte-order`, `start-after-tokens`, `bounds-special`, `delimiter-spellings`, `prefixes-encoded-order`, `delimiter-paginated`, `delimiter-start-after`, `long-key-bounds`, `encoding-roundtrip`, `token-resume`, `page-shape`, `metadata`, `versions-order`, `versions-interleave`, `versions-latest`, `max-keys-cap`, `order-random`.
 
+## Cleanup
+
+The cleanup deleted everything the run wrote.
+
 ## Reproduce
 
 From a clone of https://github.com/varveio/swath, with the AWS credential chain (environment or shared files) holding keys for the buckets:
 
 ```
-go run ./cmd/swath-s3check -endpoint https://s3.ACCOUNT.example.com -region us-east-1 -bucket bkt -versions-bucket vbkt -costly -receipt run.json
+go run ./cmd/swath-s3check -endpoint https://s3.ACCOUNT.example.com -region us-east-1 -bucket bkt -versions-bucket vbkt -seed 1 -costly -receipt run.json
 ```
 
 The receipt masks the endpoint's account labels: put them back.

@@ -64,18 +64,30 @@ func record(r *request, resp *response, err error, redact redactor) exchange {
 
 // receipt is one run: what was checked, where, and every exchange.
 type receipt struct {
-	Tool      string    `json:"tool"`
-	Version   string    `json:"version"`
-	Started   time.Time `json:"started"`
-	Endpoint  string    `json:"endpoint"` // scheme and host, or "redacted"
-	Region    string    `json:"region"`
-	Bucket    string    `json:"bucket"`
-	Versions  string    `json:"versions_bucket,omitempty"`
-	Prefix    string    `json:"prefix"`
-	Results   []*result `json:"results"`
-	Puts      int       `json:"puts"`
-	Requests  int       `json:"requests"`
-	Leftovers []string  `json:"leftovers,omitempty"` // objects the cleanup could not delete
+	Tool        string     `json:"tool"`
+	Version     string     `json:"version"`
+	Started     time.Time  `json:"started"`
+	Endpoint    string     `json:"endpoint"` // scheme, host and path, or "redacted"
+	Region      string     `json:"region"`
+	Bucket      string     `json:"bucket"`
+	Versions    string     `json:"versions_bucket,omitempty"`
+	Prefix      string     `json:"prefix"`
+	Config      *runConfig `json:"config,omitempty"` // nil in a receipt written before it was recorded
+	Results     []*result  `json:"results"`
+	Puts        int        `json:"puts"`
+	Requests    int        `json:"requests"`
+	Interrupted bool       `json:"interrupted,omitempty"` // the checks after the last result were not run
+	Kept        bool       `json:"kept,omitempty"`        // -keep or -plant-only: no cleanup ran
+	Leftovers   []string   `json:"leftovers,omitempty"`   // objects the cleanup could not delete
+}
+
+// runConfig is what repeating a run needs beyond its endpoint, buckets
+// and checks.
+type runConfig struct {
+	Seed        uint64 `json:"seed"`
+	VirtualHost bool   `json:"virtual_host,omitempty"`
+	Anonymous   bool   `json:"anonymous,omitempty"`
+	Mode        string `json:"mode,omitempty"` // "plant-only" or "read-only"; "" a full run
 }
 
 // tally sets the receipt's totals from its results.

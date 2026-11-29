@@ -30,7 +30,7 @@ func TestReportGolden(t *testing.T) {
 	run := runOnFake(t, quirks{minioFolder: true, b2NoConditional: true, bytePrefix: true}, true)
 	rc := &receipt{Tool: "swath-s3check", Version: "v0.5.0 0123456789abcdef", Started: nowForTest,
 		Endpoint: "https://s3.ACCOUNT.example.com", Region: "us-east-1", Bucket: "bkt", Versions: "vbkt",
-		Prefix: run.root, Results: run.order}
+		Prefix: run.root, Config: &runConfig{Seed: 1}, Results: run.order} // runOnFake runs catalog(1)
 	rc.tally()
 	for _, res := range rc.Results {
 		for i, e := range res.Exchanges {
@@ -104,5 +104,49 @@ func TestReportRefusesWhatIsNotAReceipt(t *testing.T) {
 	var out bytes.Buffer
 	if code := (&options{report: path}).main(&out, io.Discard); code != 2 || out.Len() > 0 {
 		t.Errorf("exit %d, output %q", code, out.String())
+	}
+}
+
+// renderReceipt is -report on rc, written to a file as a run writes it.
+func renderReceipt(t *testing.T, rc *receipt) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "run.json")
+	if err := rc.write(path); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := report(&out, path); err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
+}
+
+// TestReportCompleteness: the report says what the receipt says about the
+// run beyond its verdicts: a run interrupted, what the cleanup could not
+// delete, a check that conformed on what it could judge, and the options
+// that repeating it needs (seed, addressing, signing, mode, the endpoint's
+// path).
+func TestReportCompleteness(t *testing.T) {
+	rc := &receipt{Tool: "swath-s3check", Started: nowForTest, Endpoint: "https://s3.example.com/store", Region: "r", Bucket: "b",
+		Prefix: "swath-s3check/20261129T120000Z-beef/", Interrupted: true, Leftovers: []string{`bucket "k": versions [v1] still listed`},
+		Config:  &runConfig{Seed: 7, VirtualHost: true, Anonymous: true, Mode: "read-only"},
+		Results: []*result{{ID: "key-charset", Verdict: conforms, Findings: []string{"not judged, the store answers the write with a server error: NUL (500 InternalError)"}}}}
+	got := renderReceipt(t, rc)
+	for _, want := range []string{
+		"Interrupted: the checks after the last one listed were not run",
+		`bucket "k": versions [v1] still listed`,
+		"`key-charset`: not judged, the store answers the write with a server error",
+		"-endpoint https://s3.example.com/store", "-seed 7", "-virtual-host", "-anonymous", "-read-only -root swath-s3check/20261129T120000Z-beef/",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the report lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "may be incomplete") {
+		t.Error("a receipt that records its options is called incomplete")
+	}
+	rc.Config, rc.Interrupted, rc.Leftovers = nil, false, nil
+	if got := renderReceipt(t, rc); !strings.Contains(got, "may be incomplete") {
+		t.Errorf("a receipt from before the options were recorded: no warning:\n%s", got)
 	}
 }

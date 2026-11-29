@@ -189,8 +189,7 @@ func (o *options) main(stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, err)
 	}
-	endpoint := redactHost(u.Scheme, u.Host, o.recordEndpoint)
-	fmt.Fprintf(stdout, "swath-s3check %s: %s bucket %s, prefix %s, journal %s\n", buildVersion(), endpoint, o.bucket, r.root, jpath)
+	fmt.Fprintf(stdout, "swath-s3check %s: %s bucket %s, prefix %s, journal %s\n", buildVersion(), o.recordedEndpoint(), o.bucket, r.root, jpath)
 	var results []*result
 	perr := r.preflight(ctx)
 	if perr == nil {
@@ -209,9 +208,7 @@ func (o *options) main(stdout, stderr io.Writer) int {
 		return fail(stderr, errors.New(scrub.text(perr.Error()))) // it may quote the store's answer
 	}
 
-	rc := &receipt{Tool: "swath-s3check", Version: buildVersion(), Started: started, Endpoint: endpoint,
-		Region: o.region, Bucket: o.bucket, Versions: o.versions, Prefix: r.root, Results: results, Leftovers: left}
-	rc.tally()
+	rc := o.newReceipt(started, r.root, results, left, interrupted)
 	rc.summary(stdout, o.verbose)
 	if interrupted {
 		fmt.Fprintln(stdout, "interrupted: the remaining checks were not run")
@@ -227,6 +224,35 @@ func (o *options) main(stdout, stderr io.Writer) int {
 		}
 	}
 	return exit(results, left, interrupted)
+}
+
+// recordedEndpoint is the endpoint as the run prints and records it:
+// scheme, host (account-like labels masked unless -record-endpoint) and
+// path.
+func (o *options) recordedEndpoint() string {
+	u, _ := url.Parse(o.endpoint)
+	path := strings.TrimSuffix(u.Path, "/")
+	if !o.recordEndpoint {
+		path = account.ReplaceAllString(path, "ACCOUNT")
+	}
+	return redactHost(u.Scheme, u.Host, o.recordEndpoint) + path
+}
+
+// newReceipt is the receipt of a run under root: its results, what the
+// cleanup left, and what repeating it needs.
+func (o *options) newReceipt(started time.Time, root string, results []*result, left []string, interrupted bool) *receipt {
+	c := &runConfig{Seed: o.seed, VirtualHost: o.virtualHost, Anonymous: o.anonymous}
+	switch {
+	case o.plantOnly:
+		c.Mode = "plant-only"
+	case o.readOnly:
+		c.Mode = "read-only"
+	}
+	rc := &receipt{Tool: "swath-s3check", Version: buildVersion(), Started: started, Endpoint: o.recordedEndpoint(),
+		Region: o.region, Bucket: o.bucket, Versions: o.versions, Prefix: root, Config: c, Results: results,
+		Interrupted: interrupted, Kept: o.keep, Leftovers: left}
+	rc.tally()
+	return rc
 }
 
 // validate refuses flags that do not go together. For -read-only
