@@ -127,7 +127,8 @@ A directory that holds an interrupted run is continued with `swath resume DIR`, 
 swath: inventory: output directory is not empty: it holds an interrupted run (swath resume DIR continues it; --overwrite starts over)
 ```
 
-A dataset run of an S3, GCS or flat-namespace Azure Blob source listed by key ranges keeps a journal, and it and `swath resume` need an output
+A dataset run of an S3, GCS or flat-namespace Azure Blob source keeps a journal (an S3 folder walk, the
+default on Cloudflare R2, too), and it and `swath resume` need an output
 directory (for a bucket destination, the `--work-dir`) on a filesystem that syncs directories. On Windows
 swath checks this when the run starts, and where the filesystem refuses, the run is refused before it writes
 anything, the filesystem's error in parentheses:
@@ -200,7 +201,7 @@ swath will not write a dataset from, or a folder was too large for the listing i
 | `protocol`, naming a folder that "could hold keys of the scope under another spelling" (Cloudflare R2) | the source prefix does not end in `/`, and R2 merges two spellings of a folder name | list a prefix that ends in `/`: the folder above it, or each folder you want ([Cloudflare R2](sources/s3.md#cloudflare-r2)) |
 | `protocol`, a key with a second `is_latest` entry (`--all-versions`) | the store marked two versions of one key latest | not resumable: list again with `--overwrite`; on Backblaze B2 behind another host name give `--s3-compat b2` ([every version](all-versions.md)) |
 | `omitted_keys` | the store ended a listing early while keys followed, and asking again did not bring them back | `swath resume`; if it repeats, the store needs fixing ([S3-compatible stores](sources/s3.md#s3-compatible-stores)) |
-| `folder_limit` | a folder walk met a folder, or folders at once, larger than it holds in memory | fewer `--workers`, the folder's subfolders as separate sources, or `--s3-listing range` on a store other than R2 ([Cloudflare R2](sources/s3.md#cloudflare-r2), [Vercel Blob](sources/vercel.md#limits-and-known-differences)) |
+| `folder_limit` | a folder walk met a folder, or folders at once, larger than it holds in memory | fewer `--workers` when the message names the folders read at once (`swath resume` then continues an S3 run); for one folder too large, which a resume would meet again, the folder's subfolders as separate sources, or `--s3-listing range` on a store other than R2 ([Cloudflare R2](sources/s3.md#cloudflare-r2), [Vercel Blob](sources/vercel.md#limits-and-known-differences)) |
 
 A Vercel Blob token that is missing, malformed or another store's stops the run with exit 1, cause `auth`,
 before any request ([Vercel Blob](sources/vercel.md)).
@@ -382,7 +383,8 @@ The limits of this build, and what has not been measured:
   [#577](https://github.com/varveio/swath/issues/577).
 - **Folder walks** (S3 `--s3-listing tree`, the default on Cloudflare R2; Vercel Blob): a folder is held whole
   in memory, at most 64 MiB of entries for one folder and 256 MiB for all being read at once, and is not
-  spilled to disk; a dataset run cannot be resumed; no `--seed-from` and no `--all-versions`
+  spilled to disk; a dataset run of S3 resumes, one of Vercel Blob does not; no `--seed-from` and no
+  `--all-versions`
   ([Cloudflare R2](sources/s3.md#cloudflare-r2)).
 - **Azure hierarchical namespaces:** no resume, `--seed-from`, `--all-versions`, `--sequential`, `--max-keys` or
   `--trace` ([Azure Blob](sources/azure.md)).

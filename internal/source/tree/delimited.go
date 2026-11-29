@@ -173,6 +173,11 @@ func (e *FolderLimitError) Error() string {
 // Class names the failure for the run's outcome (its cause).
 func (e *FolderLimitError) Class() string { return "folder_limit" }
 
+// Unresumable reports that a resume would stop the same way: one folder's
+// bound is fixed and the folder is listed whole again. The bound on the
+// folders read at once is not, since fewer workers read fewer.
+func (e *FolderLimitError) Unresumable() bool { return !e.Staging }
+
 // Delimited is the tree reader of a store listed one folder at a time by
 // continuation tokens only, whose pages need not be in byte order (an
 // object store's delimited listing): a range is a folder, read whole,

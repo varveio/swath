@@ -77,9 +77,10 @@ func TestListingFlag(t *testing.T) {
 // listing lists as its journal's identity says the run did: by key ranges
 // on Cloudflare R2 too, with the warning, when the journal is a range
 // listing's (no listing field: also a run from before --s3-listing
-// existed) or could not be read; folder by folder when it records the
-// folder walk. A recorded --s3-listing is kept, and a new run there walks
-// folders.
+// existed); folder by folder when it records the folder walk. A resume
+// with no journal to read (a header that never became durable) continues
+// nothing and lists as a new run does, never by key ranges on R2 unasked.
+// A recorded --s3-listing is kept, and a new run there walks folders.
 func TestResumeListsByRanges(t *testing.T) {
 	s3test.NoCredentials(t)
 	t.Setenv("AWS_ENDPOINT_URL", "")
@@ -99,7 +100,7 @@ func TestResumeListsByRanges(t *testing.T) {
 	}{
 		{"new run", false, nil, nil, true, source.WarnTreeListing},
 		{"new run ignores a record", false, []string{"--s3-listing", "range"}, walked, false, source.WarnUnorderedRange},
-		{"resume, journal unread", true, nil, nil, false, source.WarnUnorderedRange},
+		{"resume, journal unread", true, nil, nil, true, source.WarnTreeListing},
 		{"resume, a range journal", true, nil, ranged, false, source.WarnUnorderedRange},
 		{"resume, a tree journal", true, nil, walked, true, ""},
 		{"resume, range recorded", true, []string{"--s3-listing", "range"}, ranged, false, source.WarnUnorderedRange},

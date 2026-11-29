@@ -277,6 +277,12 @@ func classify(err, cause error, dir string) outcome {
 		if o.Cause == source.CauseNotFound || o.Cause == source.CauseRegionRedirect {
 			o.Resumable = false
 		}
+		// A failure the source says a resume would meet again (a folder
+		// past what a folder walk holds), as part_limit.
+		var un interface{ Unresumable() bool }
+		if errors.As(err, &un) && un.Unresumable() {
+			o.Resumable = false
+		}
 	}
 	return o
 }

@@ -168,13 +168,15 @@ func openS3(ctx context.Context, req registry.Request) (registry.Source, error) 
 		return nil, fmt.Errorf("S3: options are %T, not *s3.Options", req.Options)
 	}
 	opt.Workers, opt.Warn = req.Workers, req.Warn
-	if req.Resume && (opt.Listing == s3.ListingAuto || opt.Listing == "") {
+	if req.Resume && req.Recorded != nil && (opt.Listing == s3.ListingAuto || opt.Listing == "") {
 		// A run whose recorded command names no listing continues as its
 		// journal says it listed: folder by folder when its identity
 		// records the folder walk (s3.OpenedTree.Identity), else by key
 		// ranges, also on an endpoint where auto now walks folders (a
 		// run started before --s3-listing existed, whose journal is a
-		// range listing's).
+		// range listing's). A resume with no journal to read (its header
+		// never became durable) continues nothing: it lists as a fresh
+		// run would, by the endpoint's default.
 		opt.Listing = s3.ListingRange
 		if s3.RecordedTree(req.Recorded) {
 			opt.Listing = s3.ListingTree

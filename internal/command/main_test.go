@@ -29,6 +29,7 @@ import (
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/tree"
 )
 
 func TestRun(t *testing.T) {
@@ -537,6 +538,11 @@ func TestFatalResumableAsTheJournalSays(t *testing.T) {
 		{&classified{errors.New("list: 404"), "not_found"}, "not_found", false},
 		{&classified{errors.New("list: 301"), "region_redirect"}, "region_redirect", false},
 		{fmt.Errorf("%w (%s)", journal.ErrLocked, dir), "", false},
+		// A folder past what a folder walk holds is listed whole again by
+		// a resume, which stops the same way; the bound on the folders
+		// read at once is met with fewer workers, so that one resumes.
+		{fmt.Errorf("list: %w; another listing", &tree.FolderLimitError{Folder: "big/", Limit: 64 << 20}), "folder_limit", false},
+		{fmt.Errorf("list: %w", &tree.FolderLimitError{Folder: "big/", Limit: 256 << 20, Staging: true}), "folder_limit", true},
 	} {
 		o := classify(c.err, nil, dir)
 		if o.Class != "fatal" || o.ExitCode != exitFatal || o.Resumable != c.resumable || o.Cause != c.cause {
