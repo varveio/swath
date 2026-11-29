@@ -6,12 +6,14 @@ package s3
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/varveio/swath/internal/live"
+	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/internal/source/s3/s3test"
@@ -64,3 +66,58 @@ func TestWalkFailsWhenRetriesAreExhausted(t *testing.T) {
 		}
 	}
 }
+
+// TestWalkRequeuesExhaustedWhenAsked: with RequeueExhausted a page whose
+// client retries are spent is asked again, after the requeue backoff,
+// until ctx ends, as before #716: the endpoint answers the first round of
+// attempts busy (503 SlowDown) and then serves the bucket, and the walk
+// lists every key. Without it the same endpoint ends the walk unavailable
+// after one round (the default, unchanged).
+func TestWalkRequeuesExhaustedWhenAsked(t *testing.T) {
+	s3test.NoCredentials(t)
+	defer keyrange.SetRequeueBackoff(time.Millisecond, time.Millisecond)()
+	const attempts = 2
+	keys := s3test.Keys(5, 2)
+	for _, requeue := range []bool{false, true} {
+		for _, workers := range []int{1, 0} {
+			var calls atomic.Int64
+			bucket := s3test.Handler(s3test.Backend(t, keys))
+			ep := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) <= attempts {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					fmt.Fprint(w, `<Error><Code>SlowDown</Code><Message>busy</Message></Error>`)
+					return
+				}
+				bucket.ServeHTTP(w, r)
+			}))
+			cl, err := client.New(context.Background(), client.Config{Endpoint: ep, PathStyle: true, Anonymous: true, Region: "us-east-1",
+				Retry: objhttp.Retry{MaxAttempts: attempts, BaseBackoff: time.Millisecond, MaxBackoff: time.Millisecond}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			l := &Live{bucket: s3test.Name, client: cl, location: "test"}
+
+			var listed counting
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second) // bounds a walk that does not end
+			err = l.Walk(ctx, live.Walk{Workers: workers, RequeueExhausted: requeue}, &listed)
+			cancel()
+			switch {
+			case !requeue && (!errors.Is(err, listing.ErrUnavailable) || calls.Load() != attempts):
+				t.Fatalf("workers %d, default: %v after %d requests, want ErrUnavailable after %d", workers, err, calls.Load(), attempts)
+			case requeue && (err != nil || listed.n.Load() != int64(len(keys)) || calls.Load() <= attempts):
+				t.Fatalf("workers %d, RequeueExhausted: %v, %d of %d keys after %d requests, want every key after the exhausted page was asked again",
+					workers, err, listed.n.Load(), len(keys), calls.Load())
+			}
+		}
+	}
+}
+
+// counting is a live.Sink that counts the entries it takes.
+type counting struct{ n atomic.Int64 }
+
+func (c *counting) Entries(_ context.Context, e []listing.Entry) error {
+	c.n.Add(int64(len(e)))
+	return nil
+}
+
+func (*counting) Unread(listing.Unread) {}

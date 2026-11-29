@@ -4,6 +4,7 @@
 package source
 
 import (
+	"os"
 	"time"
 
 	"github.com/varveio/swath/internal/runtrace"
@@ -15,9 +16,23 @@ type Locator struct {
 	Kind      string // the dataset's source kind ("s3", "gcs", "azure", "local")
 	Root      string // the root as recorded (an absolute path, or the URL)
 	Container string // the bucket or account container; "" if none
-	// Path is the root's local filesystem path, "" for a remote source:
-	// the output must not be the root or inside it, unless excluded.
+	// Path is the root's local filesystem path, "" for a remote source
+	// and a held directory (Held): the output must not be the root or
+	// inside it, unless excluded.
 	Path string
+}
+
+// Held is a local directory the caller already holds open, listed in
+// place of a root path. The caller opens Dir with O_DIRECTORY and
+// O_NOFOLLOW, owns it and closes it once the run has returned. URI is the
+// source's root as recorded, a label that is never opened, statted or
+// resolved. Prefix is "" or a storage-relative directory key ("a/b/"):
+// every key is Prefix followed by the entry's path below Dir, and the
+// listing's scope is that prefix.
+type Held struct {
+	Dir    *os.File
+	URI    string
+	Prefix string
 }
 
 // Identified sources name what must not change between a run and its

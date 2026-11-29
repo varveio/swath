@@ -133,6 +133,9 @@ type SourceConfig struct {
 	// Narrowing is how the includes narrowed URI (filter.Narrowed, or why
 	// not; "" without includes): the report's invocation.narrowing.
 	Narrowing string
+	// Held, if set, is a local directory the caller holds open, listed
+	// instead of URI, which is then "" (registry.Request.Held).
+	Held *source.Held
 }
 
 // OutputConfig is where the dataset goes.
@@ -423,8 +426,10 @@ func (c *Config) resolve() error {
 	bad := func(f string, a ...any) error { return &ConfigError{fmt.Sprintf(f, a...)} }
 	l, o := &c.Limits, &c.Output
 	switch {
-	case c.Source.URI == "":
+	case c.Source.URI == "" && c.Source.Held == nil:
 		return bad("no source")
+	case c.Source.URI != "" && c.Source.Held != nil:
+		return bad("a held directory is listed instead of a source URI: not both")
 	case l.Workers < 0 || l.Encoders < 0 || l.RowBudget < 0 || l.PartSize < 0:
 		return bad("negative limit: %+v", *l)
 	case o.Resume && o.Dir == "":
@@ -645,15 +650,40 @@ const fdReserve = 32
 func Run(ctx context.Context, cfg Config) (Report, error) {
 	cfg.Argv = registry.RedactArgv(cfg.Argv)
 	var rep Report
-	var err error
-	if replacing(cfg.Output) {
+	err := checkHeldOutput(cfg.Source.Held, cfg.Output.Dir)
+	switch {
+	case err != nil:
+		rep = Unstarted(cfg.Argv, cfg.Output.Dir, cfg.Attempt, err)
+	case replacing(cfg.Output):
 		rep, err = replace(ctx, cfg)
-	} else {
+	default:
 		rep, err = run(ctx, cfg)
 	}
 	cfg.finalize(&rep, err)
 	cfg.Progress.End(err)
 	return rep, err
+}
+
+// checkHeldOutput refuses the held directory before acquiring or staging
+// output there. A replacement's staging directory has a different identity.
+func checkHeldOutput(held *source.Held, out string) error {
+	if held == nil || out == "" {
+		return nil
+	}
+	root, err := held.Dir.Stat()
+	if err != nil {
+		return err
+	}
+	dest, err := os.Stat(out)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case os.SameFile(root, dest):
+		return fmt.Errorf("the output is the listed directory: %w", dataset.ErrOutIsRoot)
+	}
+	return nil
 }
 
 // replacing says the run replaces the committed local dataset in its
@@ -762,6 +792,9 @@ func run(ctx context.Context, cfg Config) (Report, error) {
 	sum.Invocation = Invocation{Argv: argv, Source: registry.Redact(cfg.Source.URI), Narrowing: cfg.Source.Narrowing, Out: cfg.Output.final(), Resume: cfg.Output.Resume, Workers: cfg.Limits.Workers,
 		Encoders: cfg.Limits.Encoders, RowBudgetBytes: cfg.Limits.RowBudget, PartSizeBytes: cfg.Limits.PartSize}
 	sum.SortBuffer = cfg.Limits.rowBudgetWhy
+	if h := cfg.Source.Held; h != nil {
+		sum.Invocation.Source = registry.Redact(h.URI)
+	}
 	f, err := registry.Lookup(cfg.Source.URI)
 	if err != nil {
 		return sum.failed(err)
@@ -780,7 +813,7 @@ func run(ctx context.Context, cfg Config) (Report, error) {
 	if cfg.Output.Dir != "" && (cfg.Output.Resume || cfg.Output.Replace) {
 		seen = journal.Witness(cfg.Output.Dir)
 	}
-	src, err := f.Open(ctx, registry.Request{Root: cfg.Source.URI, OriginalRoot: cfg.Source.OriginalURI, Options: opts, Workers: cfg.Limits.Workers, Warn: warn, Resume: cfg.Output.Resume})
+	src, err := f.Open(ctx, registry.Request{Root: cfg.Source.URI, OriginalRoot: cfg.Source.OriginalURI, Options: opts, Workers: cfg.Limits.Workers, Warn: warn, Resume: cfg.Output.Resume, Held: cfg.Source.Held})
 	if err != nil {
 		// Before ownership (credentials, say): the outcome of the run this
 		// invocation would have continued or replaced is recorded too, so
@@ -880,7 +913,11 @@ func run(ctx context.Context, cfg Config) (Report, error) {
 // owned is the run while it owns its output (jr is nil without one).
 func owned(ctx context.Context, cfg Config, sum Report, src registry.Source, s schema.Info, jr *runJournal) (Report, error) {
 	if ex, ok := src.(source.Excluder); ok && cfg.Output.Dir != "" {
-		if err := ex.Exclude(cfg.Output.Dir); err != nil {
+		out := cfg.Output.Dir
+		if cfg.Source.Held != nil {
+			out = cfg.Output.final() // a replacement's Dir lies in it, beside the parts it replaces
+		}
+		if err := ex.Exclude(out); err != nil {
 			return sum.failed(err)
 		}
 	}

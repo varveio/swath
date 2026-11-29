@@ -65,6 +65,7 @@ _swath_list() {
         '--azure-fetch-tags[fill the tags column with each blob'\''s index tags]' \
         '--azure-fetch-immutability[fill the immutability policy and legal hold columns]' \
         '--azure-assume-flat[assume a flat namespace where the account will not tell]' \
+        '--azure-refuse-hns[refuse an account with a hierarchical namespace instead of listing it]' \
         '--gcs-credentials-file=[a service-account or authorized-user JSON file (default: ADC)]:FILE:_files' \
         '--gcs-billing-project=[bill a requester-pays bucket'\''s requests to this project]:NAME: ' \
         '--s3-region=[the bucket'\''s region]:NAME: ' \
@@ -76,6 +77,7 @@ _swath_list() {
         '--s3-bearer-token-refresh-interval=[run --s3-bearer-token-command again after this long]:DURATION: ' \
         '--s3-fips[use the FIPS endpoint (s3-fips.REGION.amazonaws.com)]' \
         '--s3-dualstack[use the dual-stack (IPv6) endpoint]' \
+        '--s3-compat=[the S3-compatible store the bucket is on]:value:(auto s3 r2 b2)' \
         '--s3-listing=[list by key ranges (range) or folder by folder (tree)]:value:(auto range tree)' \
         '--s3-fetch-owner[fill owner_id and owner_display_name]' \
         '(-h --help)'{-h,--help}'[print help]' \
@@ -134,6 +136,7 @@ _swath_du() {
         '--azure-fetch-tags[fill the tags column with each blob'\''s index tags]' \
         '--azure-fetch-immutability[fill the immutability policy and legal hold columns]' \
         '--azure-assume-flat[assume a flat namespace where the account will not tell]' \
+        '--azure-refuse-hns[refuse an account with a hierarchical namespace instead of listing it]' \
         '--gcs-credentials-file=[a service-account or authorized-user JSON file (default: ADC)]:FILE:_files' \
         '--gcs-billing-project=[bill a requester-pays bucket'\''s requests to this project]:NAME: ' \
         '--s3-region=[the bucket'\''s region]:NAME: ' \
@@ -145,6 +148,7 @@ _swath_du() {
         '--s3-bearer-token-refresh-interval=[run --s3-bearer-token-command again after this long]:DURATION: ' \
         '--s3-fips[use the FIPS endpoint (s3-fips.REGION.amazonaws.com)]' \
         '--s3-dualstack[use the dual-stack (IPv6) endpoint]' \
+        '--s3-compat=[the S3-compatible store the bucket is on]:value:(auto s3 r2 b2)' \
         '--s3-listing=[list by key ranges (range) or folder by folder (tree)]:value:(auto range tree)' \
         '--s3-fetch-owner[fill owner_id and owner_display_name]' \
         '(-h --help)'{-h,--help}'[print help]' \
@@ -226,6 +230,7 @@ _swath_diag_list() {
         '--azure-fetch-tags[fill the tags column with each blob'\''s index tags]' \
         '--azure-fetch-immutability[fill the immutability policy and legal hold columns]' \
         '--azure-assume-flat[assume a flat namespace where the account will not tell]' \
+        '--azure-refuse-hns[refuse an account with a hierarchical namespace instead of listing it]' \
         '--gcs-credentials-file=[a service-account or authorized-user JSON file (default: ADC)]:FILE:_files' \
         '--gcs-billing-project=[bill a requester-pays bucket'\''s requests to this project]:NAME: ' \
         '--s3-region=[the bucket'\''s region]:NAME: ' \
@@ -237,6 +242,7 @@ _swath_diag_list() {
         '--s3-bearer-token-refresh-interval=[run --s3-bearer-token-command again after this long]:DURATION: ' \
         '--s3-fips[use the FIPS endpoint (s3-fips.REGION.amazonaws.com)]' \
         '--s3-dualstack[use the dual-stack (IPv6) endpoint]' \
+        '--s3-compat=[the S3-compatible store the bucket is on]:value:(auto s3 r2 b2)' \
         '--s3-listing=[list by key ranges (range) or folder by folder (tree)]:value:(auto range tree)' \
         '--s3-fetch-owner[fill owner_id and owner_display_name]' \
         '(-h --help)'{-h,--help}'[print help]' \
@@ -313,6 +319,7 @@ _swath_diag_count() {
         '--azure-fetch-tags[fill the tags column with each blob'\''s index tags]' \
         '--azure-fetch-immutability[fill the immutability policy and legal hold columns]' \
         '--azure-assume-flat[assume a flat namespace where the account will not tell]' \
+        '--azure-refuse-hns[refuse an account with a hierarchical namespace instead of listing it]' \
         '--gcs-credentials-file=[a service-account or authorized-user JSON file (default: ADC)]:FILE:_files' \
         '--gcs-billing-project=[bill a requester-pays bucket'\''s requests to this project]:NAME: ' \
         '--s3-region=[the bucket'\''s region]:NAME: ' \
@@ -324,6 +331,7 @@ _swath_diag_count() {
         '--s3-bearer-token-refresh-interval=[run --s3-bearer-token-command again after this long]:DURATION: ' \
         '--s3-fips[use the FIPS endpoint (s3-fips.REGION.amazonaws.com)]' \
         '--s3-dualstack[use the dual-stack (IPv6) endpoint]' \
+        '--s3-compat=[the S3-compatible store the bucket is on]:value:(auto s3 r2 b2)' \
         '--s3-listing=[list by key ranges (range) or folder by folder (tree)]:value:(auto range tree)' \
         '--s3-fetch-owner[fill owner_id and owner_display_name]' \
         '(-h --help)'{-h,--help}'[print help]' \

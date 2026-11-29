@@ -35,7 +35,8 @@ inventory/run.json
 - **`run.json`** is the [run report](reference/run-report.md): how the run went. It is written after the commit
   and is not part of the dataset.
 - **`cuts.txt`** is the [cut file](#the-cut-file), which the next listing of the same bucket can start from. It
-  is written last, after `run.json`; a dataset of a local tree or Azure hierarchical namespace has none.
+  is written last, after `run.json`; a dataset of a local tree, an Azure hierarchical namespace, a folder walk
+  (S3 `--s3-listing tree`, the default on Cloudflare R2) or Vercel Blob has none.
 - **`error.json`** is what a run that did not commit leaves instead of a manifest: that run's outcome
   ([exit codes](reference/exit-codes.md#the-outcome-of-record)). A committed dataset has none, a partial one
   included, except beside a dataset that an `--overwrite` run failed to replace, where it is that run's outcome.
@@ -146,9 +147,9 @@ A local listing also records its metadata tier and its filesystem's space (the p
 | `version` | The version of this extension: `1`. A reader that does not know the version refuses the dataset, as `swath show` and `--seed-from` do |
 | `published_at` | When the manifest was written (RFC 3339, UTC). It does not date the source's state |
 | `source.kind` | `s3`, `gcs`, `azure` or `local` |
-| `source.uri` | What was listed: `s3://bucket/prefix`, `gs://…`, `az://account/container/…`, or the absolute root path. An Azure container's name is unique only within its account, which only `source.uri` records |
+| `source.uri` | What was listed: `s3://bucket/prefix`, `gs://…`, `az://account/container/…`, or the absolute root path; for a directory a program held open ([library](library.md#a-directory-the-program-holds-open)), the URI the program gave, which swath never resolved. An Azure container's name is unique only within its account, which only `source.uri` records |
 | `source.container` | The bucket, or the Azure container's name; absent for a filesystem |
-| `scope.kind` | `whole` (the bucket, container or tree) or `prefix` |
+| `scope.kind` | `whole` (the bucket, container or tree) or `prefix` (an object store's prefix, or a held directory's prefix, which starts every key) |
 | `scope.prefix` | The prefix, with `prefix`; omitted when empty. `--seed-from` checks it against the new run's prefix |
 | `coverage.complete` | Nothing is missing: the listing reached the end of its scope and `unreadable` is 0. Filters and exclusions are recorded beside it; they do not make it false |
 | `coverage.stop_reason` | `end_of_scope` (the listing reached the end of its scope, whatever it could not read), or why it stopped early (`max_keys` only in a diagnostic sample, `unreported`, ...) |
@@ -273,11 +274,12 @@ Under `--metadata names` (no stat) the stat columns are null.
 **Azure hierarchical directories.** A directory row uses its name with a trailing `/`; the source root
 itself is omitted. It uses `swath/azure-objects/v1`, with no extra kind column. Dataset totals and `du`
 count these rows as objects and sum their reported size (normally zero); a trailing slash cannot
-distinguish a directory from a flat namespace's real marker blob. The tree source's diagnostic counters
+distinguish a directory from a flat namespace's real marker blob. The directory walk's diagnostic counters
 separate files and directories. Optional metadata, tags and immutability fields stay null on directories.
 
 **Totals from a local dataset.** A directory's `size` and `last_modified` are its own, never its subtree's, and
-the root has no row. Summing `size` over every row gives entry bytes, directories' own `st_size` included: not
+the root has no row. For a held directory, there is no row with a key equal to `HeldRoot.Prefix`.
+Summing `size` over every row gives entry bytes, directories' own `st_size` included: not
 the files' content bytes, and not disk usage (`allocated_bytes`). For files only, leave out `kind = 'dir'`.
 Summing `allocated_bytes` over every row, directories included, gives `swath du`'s on-disk total. Either
 SQL sum counts a hard-linked file once per name; `swath du --from-dataset DIR` counts it once where the dataset

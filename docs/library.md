@@ -16,7 +16,7 @@ The library is **experimental**: it is implemented and tested, but its API may c
 | `github.com/varveio/swath/source/gcs` | `Open`, which opens a Google Cloud Storage bucket as a `Source` ([Google Cloud Storage](#google-cloud-storage)) |
 | `github.com/varveio/swath/source/azblob` | `Open`, which opens an Azure Blob Storage container as a `Source` ([Azure Blob Storage](#azure-blob-storage)) |
 | `github.com/varveio/swath/source/local` | `Open`, which opens a directory the program opened as a `Source` ([A local directory](#a-local-directory)) |
-| `github.com/varveio/swath/command` | `Main`, the whole swath command line as a function ([Run the command line](#run-the-command-line)); `List`, one `swath list` run from typed options ([Run a listing from Go](#run-a-listing-from-go)) |
+| `github.com/varveio/swath/command` | `Main`, the whole swath command line as a function ([Run the command line](#run-the-command-line)); `List`, one `swath list` run from typed options ([Run a listing from Go](#run-a-listing-from-go)), of a directory the program holds open too ([A directory the program holds open](#a-directory-the-program-holds-open)) |
 | `github.com/varveio/swath/reader/listing` | the requests, results, entries, evidence and error classes ([the listing contract](../reader/README.md#the-listing-contract)) |
 | `github.com/varveio/swath/reader/du` | `New`, a `Tally` that sums a walk's entries per key prefix by du's rules ([Sum a walk as du does](#sum-a-walk-as-du-does)) |
 | `github.com/varveio/swath/reader/du/tree` | `Select` and `Render`, which choose and draw the view `swath du` shows on a terminal, with columns of the program's own ([Draw the view as swath du does](#draw-the-view-as-swath-du-does)) |
@@ -24,6 +24,21 @@ The library is **experimental**: it is implemented and tested, but its API may c
 Pages, lookups and walks answer from the location as it is during the call. To ask the same questions of a saved inventory
 instead, or for the totals under several prefixes (a summary), open it with the `reader/view` package
 ([the inventory view](../reader/README.md#the-inventory-view)).
+
+## Require the library
+
+```bash
+go get github.com/varveio/swath@vX.Y.Z
+```
+
+The repository is one Go module: `reader`, `objfile`, `source` and `command` are packages of
+`github.com/varveio/swath`, and a program builds only the ones it imports. In 0.4.0 and 0.5.0-rc.1 `reader` and
+`objfile` were modules with versions of their own. A program that required them moves by requiring the module
+and dropping the old requirements, or Go reports an ambiguous import:
+
+```bash
+go get github.com/varveio/swath@vX.Y.Z github.com/varveio/swath/reader@none github.com/varveio/swath/objfile@none
+```
 
 ## Open by address
 
@@ -155,7 +170,8 @@ batch of its own: the place's key and a `Reason` that `errors.Is` matches to one
 walk has them (a directory it cannot open or read, an entry it cannot stat, a directory on another device): on an
 object store a listing error ends the walk, a page whose client retries are spent included (`ErrUnavailable`):
 where swath's command asks such a page again, a walk does not, so a store that stops answering ends the walk
-without a deadline of yours. The walk keeps none of them once the function has taken it, however
+without a deadline of yours. `WalkRequest.RequeueExhausted` asks such a page again, after a backoff, until your
+context ends: set it only when that context has a deadline. The walk keeps none of them once the function has taken it, however
 many there are; `WalkSummary.Unread` counts them. `WalkSummary.Complete` says the walk read everything under its
 prefix: it finished and handed on no `Unread`, and, over an inventory, the inventory's coverage is complete.
 
@@ -283,7 +299,7 @@ What differs from S3:
   byte order, and while a level is sorted each of its pages reads it whole again. A longer level is paged in Azure's
   order and checked, and is `listing.ErrUnsupported` from the page where it shows a key out of byte order: sorting each
   page cannot make byte order across pages.
-- **Hierarchical namespaces.** Unlike the command, the library lists them. Azure lists each directory as a prefix and
+- **Hierarchical namespaces.** The library pages and looks up a hierarchical namespace's levels; its walk does not (below). Azure lists each directory as a prefix and
   as a blob marked `hdi_isfolder=true`; a page has it once, as the prefix, and a lookup of the directory's name answers
   present with the prefix's entry. A level longer than one answer that holds a directory is `listing.ErrUnsupported`.
   User metadata can mark a flat namespace's blob the same way, so the first marked blob makes the source ask the
@@ -296,9 +312,12 @@ What differs from S3:
   permission to list the container's blobs; a lookup needs permission to read the blob's properties, and to list to show
   a key absent. A request is reported to an `objfile.Observer` as a list request (List Blobs, the probe included) or a
   metadata request (Get Blob Properties, and the namespace's calls, unnamed).
-- **Walks.** A walk lists a flat namespace only, as the command does: each walk first asks the
+- **Walks.** A walk lists a flat namespace only (the command lists a hierarchical one directory by directory, or
+  refuses it as unsupported with `ListOptions.AzureRefuseHNS`, `--azure-refuse-hns`; the
+  library's walk does not yet): each walk first asks the
   account's namespace with the same calls, and a hierarchical namespace, or one they cannot read, is
-  `listing.ErrUnsupported` before any listing. Its ranges are listed in byte order whatever order Azure lists in.
+  `listing.ErrUnsupported` before any listing. With `source.Options.AzureRefuseHNS` its message is 0.5.0-rc.1's,
+  which says "only flat accounts are listed". Its ranges are listed in byte order whatever order Azure lists in.
 
 ## Google Cloud Storage
 
@@ -495,9 +514,57 @@ run one at a time: a call waits for the run before it, or for its own `ctx` to e
 nothing, as a call whose `ctx` had ended does. A panic out of `List` (from a `Stdout` or `Stderr`) leaves the next call
 its turn. A process should not call `Main` and `List` at once. `Stdout` and `Stderr` take what the
 command writes there (nil discards it), and a writer that is not an `*os.File` is not a terminal. For a run isolated
-from the program, call `List` in a child process the program starts. A local source is given by its path:
-`ListOptions` takes no opened directory yet.
+from the program, call `List` in a child process the program starts.
+
+### A directory the program holds open
+
+`ListOptions.Root`, a `command.HeldRoot`, lists a local directory the program has already opened instead of a
+`Source` path, on Linux and macOS; exactly one of `Source` and `Root` is given, or the run is refused
+(`ErrUsage`). The program opens `Dir` with `O_DIRECTORY|O_NOFOLLOW`, owns it and closes it after `List` returns.
+swath reads it as [`source/local`](#a-local-directory) does: every directory relative to the one above it, from
+`Dir`'s descriptor, one name at a time, never following a symbolic link and never entering another device or macOS
+volume (the manifest records `one_file_system`). It never opens `Dir`, `URI` or `Prefix` by a path, so a
+directory, or a parent of it, replaced after the program's open is not what is listed, and nothing outside the tree
+below `Dir` reaches the rows or the output's files.
+
+```go
+dir, err := os.OpenFile("/srv/volumes/v1/tenant/a", os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+if err != nil {
+	log.Fatal(err)
+}
+defer dir.Close() // after List returns
+r, err := command.List(ctx, command.ListOptions{
+	Root:   &command.HeldRoot{Dir: dir, URI: "storage://v1", Prefix: "tenant/a/"},
+	Output: "/data/inventory",
+})
+```
+
+- **`URI`** is recorded as the manifest's `source.uri` (`source.kind` `local`) and the run report's
+  `invocation.source`: a label only, never opened, statted or resolved. It may not be empty.
+- **`URI` and `Prefix` must be valid UTF-8**, because the manifest's JSON records them as text. A `Root` without
+  `Dir` or `URI`, or with a `URI` or `Prefix` refused here, is refused (`ErrUsage`) before anything is written, the
+  requested `Report` included; the refusal never quotes `URI`, which may hold a secret no redaction knows of.
+- **`Prefix`** is `""` or a directory key ending in `/` (no empty, `.` or `..` name, no NUL). Every row key is
+  `Prefix` followed by the entry's path below `Dir`, the manifest records `scope.kind` `prefix` and `scope.prefix`
+  `Prefix`, and `--include` and `--exclude` patterns match the key below it. An empty prefix is `scope.kind`
+  `whole`, with keys relative to `Dir`. As with any local root, the dataset has no row for `Dir` itself at key `Prefix`.
+- **What it could not read** is accounted for as for a `Source` path: a symbolic link is listed as itself, a
+  directory that cannot be opened is listed without its subtree and counted in `coverage.unreadable`, and the
+  dataset is then not complete (exit 3).
+- **The output** may lie inside the tree, which then leaves it out (`coverage.exclusions`); `Dir` itself is refused
+  as the output. A relative `Output` is made absolute once, from the working directory as `$PWD` names it, and that
+  one path is checked, written and published. The caller must choose a destination other than an ancestor of
+  `Dir` because swath does not walk above the held directory to check its ancestors.
+- **No resume.** A held-root run always returns `ListResult.Resumable == false`, so to retry, reopen the directory
+  and call `List` with the new descriptor and `Overwrite: true`. Local listings keep no journal, so `swath resume`
+  finds nothing to resume and opens no source ([stopping and resuming](resume-and-refresh.md#stopping-and-resuming)).
+
+The command line has no form of it.
 
 ## Not in the library yet
+
+A walk of a Cloudflare R2 bucket is `listing.ErrUnsupported`: R2 does not list keys in byte order, and the folder
+walk the command uses there is not offered to a walk yet; pages and lookups work. There is no Vercel Blob
+source in the library: `source.Open` takes no `vercel://` address.
 
 A walk on a local directory reports no observer requests. A source's request limits hold within one process only.

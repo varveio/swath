@@ -137,7 +137,7 @@ func (p *Provider) openRange(ctx context.Context, r Range, st *Stats) (d *dirFD,
 		return nil, false, err
 	}
 
-	if r.prefix == "" {
+	if p.isRoot(r) {
 		return nil, false, fmt.Errorf("the root directory cannot be opened or checked: %w", err)
 	}
 
@@ -171,12 +171,14 @@ func (p *Provider) openRange(ctx context.Context, r Range, st *Stats) (d *dirFD,
 // descend opens r's directory from r.at (openRange): one name down, or,
 // from an ancestor, one name at a time, each intermediate closed as the
 // next opens and a stop checked for before each; an error then names the
-// level that failed.
+// level that failed. The names are those of r's key below the key base
+// (OpenHeld), which is never opened.
 func (p *Provider) descend(ctx context.Context, r Range) (int, error) {
+	rel := r.prefix[len(p.base):]
 	if r.below == 1 {
-		return p.openAt(r.at.fd, path.Base(r.prefix), true)
+		return p.openAt(r.at.fd, path.Base(rel), true)
 	}
-	names := longpath.Components(r.prefix)
+	names := longpath.Components(rel)
 	at := r.at.fd
 	dir := at
 	for i := len(names) - r.below; i < len(names); i++ {

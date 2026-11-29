@@ -50,7 +50,9 @@ func azblobFlags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any 
 		Long: "A JSON object, keys sorted; {} for a blob without any. Needs the right to read tags (a SAS with the t permission, or an Entra ID role such as Storage Blob Data Owner); without it every request fails, anonymous ones included."})
 	Define(f, Flag{Name: "azure-fetch-immutability", Value: Switch(&o.FetchImmutability), Usage: "fill the immutability policy and legal hold columns"})
 	Define(f, Flag{Name: "azure-assume-flat", Value: Switch(&o.Flat), Usage: "assume a flat namespace where the account will not tell",
-		Long: "For when Get Account Information and the Data Lake host's Filesystem Get Properties are both refused or silent (a Data Lake host that refuses the account for soft delete or blob events already establishes a flat one); a hierarchical namespace they report uses tree listing for current blobs. Frozen for resume and shown in the report."})
+		Long: "For when Get Account Information and the Data Lake host's Filesystem Get Properties are both refused or silent (a Data Lake host that refuses the account for soft delete or blob events already establishes a flat one); a hierarchical namespace that they or a probe listing show is listed directory by directory. Frozen for resume and shown in the report."})
+	Define(f, Flag{Name: "azure-refuse-hns", Value: Switch(&o.RefuseHNS), Usage: "refuse an account with a hierarchical namespace instead of listing it",
+		Long: "The run fails as unsupported before any entry is listed, as swath did before 0.5.0. So does an account whose namespace the account calls cannot establish, without the listing that could show it; --azure-assume-flat still asserts a flat one."})
 	return o
 }
 

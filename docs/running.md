@@ -20,7 +20,8 @@ swath list s3://bucket/prefix/ -o inventory --max-duration 6h
   ([disk sizing](size-a-run.md#disk-sizing)). When you list a mounted filesystem, keep the directory outside the
   tree you list.
 - `--max-duration 6h` stops the run if it is still going after six hours (exit 124); `swath resume` can
-  continue it. There is no limit by default. Give one to every run you will not watch: it is the one stop for a
+  continue a run listed by key ranges (a folder walk, the default on Cloudflare R2, or an Azure hierarchical
+  namespace is run again). There is no limit by default. Give one to every run you will not watch: it is the one stop for a
   service that keeps returning rows without the listing ever finishing.
 
 The workers (64 by default), memory and disk need no flag for a first run. For a bucket of hundreds of
@@ -102,8 +103,9 @@ swath resume inventory
 
 The resume replays the recorded command, keeps the saved parts and continues after them. `swath show inventory`
 says where a stopped run is. To start over instead, run the command again with `--overwrite`, or into a new
-directory. A run of a mounted filesystem keeps no journal and cannot be resumed: run it again with
-`--overwrite`. What a resume keeps and when it is refused: [Stop, resume and refresh](resume-and-refresh.md).
+directory. A run of a mounted filesystem, a folder walk (S3 `--s3-listing tree`, the default on
+Cloudflare R2; Vercel Blob) or an Azure hierarchical namespace keeps no journal and cannot be resumed: run it
+again with `--overwrite`. What a resume keeps and when it is refused: [Stop, resume and refresh](resume-and-refresh.md).
 
 ## List it again
 
@@ -113,8 +115,8 @@ To refresh the inventory later, list into a new directory and pass the previous 
 swath list s3://bucket/prefix/ -o inventory-2 --seed-from inventory --max-duration 6h
 ```
 
-The previous dataset must be of the same bucket and prefix (S3, GCS and flat-namespace Azure Blob; a mounted filesystem
-or Azure hierarchical namespace takes none). It tells swath how the keys are spread, so the run divides the work up front instead
+The previous dataset must be of the same bucket and prefix (S3, GCS and flat-namespace Azure Blob; a mounted filesystem,
+an Azure hierarchical namespace, a folder walk or Vercel Blob takes none). It tells swath how the keys are spread, so the run divides the work up front instead
 of finding it as it goes; the rows are the same
 ([warm start](resume-and-refresh.md#warm-start-for-repeat-listings)). Keep the old directory until readers
 have moved to the new one. `--overwrite` replaces a dataset in place instead

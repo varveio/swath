@@ -190,6 +190,10 @@ type Request struct {
 	// Resume: the run continues an interrupted one from its journal (swath
 	// resume), so the source must list as the run that wrote it did.
 	Resume bool
+	// Held, if set, is a local directory the caller holds open, listed
+	// instead of Root (then ""). Only the local provider (scheme "") takes
+	// one.
+	Held *source.Held
 }
 
 // Source is an opened provider bound to the pipeline (see Bind). It may

@@ -78,19 +78,6 @@ func safeBound(s string) string {
 	return s
 }
 
-// lastEntry is a page's greatest entry: its last key or its greatest common
-// prefix, in byte order.
-func lastEntry(out *client.Page) string {
-	var last string
-	if n := len(out.Contents); n > 0 {
-		last = out.Contents[n-1].Key
-	}
-	for _, p := range out.CommonPrefixes {
-		last = max(last, p)
-	}
-	return last
-}
-
 // firstAfter is a page's least entry greater than after, if any.
 func firstAfter(out *client.Page, after string) (string, bool) {
 	var first string

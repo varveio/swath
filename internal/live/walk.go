@@ -30,7 +30,7 @@ func (s *Source) Walk(ctx context.Context, req listing.WalkRequest, emit func(li
 	defer stop(nil)
 	w := &walk{op: op, stop: stop, prefix: req.Prefix, emit: emit, queue: make(chan handoff)}
 	started := time.Now()
-	err := w.run(s.store, Walk{Prefix: req.Prefix, Workers: req.Workers})
+	err := w.run(s.store, Walk{Prefix: req.Prefix, Workers: req.Workers, RequeueExhausted: req.RequeueExhausted})
 	finished := time.Now()
 
 	res := listing.WalkSummary{Entries: w.entries, Unread: w.unread, Evidence: evidence(started, finished, false)}

@@ -353,26 +353,98 @@ func LocateInside(root, out string) (rel string, inside bool, err error) {
 	if err != nil {
 		return "", false, err
 	}
-	var parts []string
+	return locateUp(rootFi, cur, func(_, name string, _ os.FileInfo) string { return name })
+}
+
+// LocateBelow is LocateInside for a root known by its identity alone
+// (rootFi, a directory held open, whose path is never resolved). A
+// relative out is walked up past the working directory, which may lie
+// below the root; each name of rel is the one its directory stores
+// (StoredAs), however out spells it.
+func LocateBelow(rootFi os.FileInfo, out string) (rel string, inside bool, err error) {
+	cur, err := filepath.EvalSymlinks(out)
+	if err == nil && !filepath.IsAbs(cur) {
+		var wd string
+		if wd, err = os.Getwd(); err == nil {
+			// Resolved first, so the join's lexical ".." climbs as an open does.
+			if wd, err = filepath.EvalSymlinks(wd); err == nil {
+				cur = filepath.Join(wd, cur)
+			}
+		}
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return locateUp(rootFi, cur, StoredAs)
+}
+
+// locateUp walks cur, a physical path, up to the directory rootFi; rel
+// joins, from the root down, spelled(dir, name, fi) of each entry on the
+// way, fi being the entry name reaches in dir (which ends in a separator).
+func locateUp(rootFi os.FileInfo, cur string, spelled func(dir, name string, fi os.FileInfo) string) (rel string, inside bool, err error) {
+	type step struct {
+		dir, name string
+		fi        os.FileInfo
+	}
+	var steps []step // out's names, from the last
 	for {
 		fi, err := os.Stat(cur)
 		if err != nil {
 			return "", false, err
 		}
 		if os.SameFile(fi, rootFi) {
-			if len(parts) == 0 {
+			if len(steps) == 0 {
 				return "", false, nil
 			}
-			slices.Reverse(parts)
+			parts := make([]string, 0, len(steps))
+			for _, s := range slices.Backward(steps) {
+				parts = append(parts, spelled(s.dir, s.name, s.fi))
+			}
 			return strings.Join(parts, "/"), true, nil
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
 			return "", false, nil
 		}
-		parts = append(parts, filepath.Base(cur))
+		dir := parent
+		if !os.IsPathSeparator(dir[len(dir)-1]) {
+			dir += string(filepath.Separator)
+		}
+		steps = append(steps, step{dir, filepath.Base(cur), fi})
 		cur = parent
 	}
+}
+
+// StoredAs is the spelling under which dir (as spelled, ending in a
+// separator) holds the existing entry fi, which name reaches there: the
+// name a listing emits for it. That is name itself, unless the directory
+// reaches the entry through another spelling (it ignores case or Unicode
+// normalization, as macOS's default APFS does) and holds no entry spelled
+// name. The entry is then recovered by identity: the one entry of dir
+// that is it, or of several (hard links), the one equal to name without
+// case; with none or more than one, name is kept. An entry that is only
+// equal without case is never taken.
+func StoredAs(dir, name string, fi os.FileInfo) string {
+	ents, err := os.ReadDir(dir)
+	if err != nil || slices.ContainsFunc(ents, func(e os.DirEntry) bool { return e.Name() == name }) {
+		return name
+	}
+	var same []string // dir's names for fi
+	for _, e := range ents {
+		if e.Type() != fi.Mode().Type() {
+			continue
+		}
+		if efi, err := os.Lstat(dir + e.Name()); err == nil && os.SameFile(fi, efi) {
+			same = append(same, e.Name())
+		}
+	}
+	if len(same) > 1 {
+		same = slices.DeleteFunc(same, func(n string) bool { return !strings.EqualFold(n, name) })
+	}
+	if len(same) != 1 {
+		return name // no candidate, or two: neither is taken
+	}
+	return same[0]
 }
 
 // Cleanup removes a failed run's unpublished parts. Without a manifest

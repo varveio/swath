@@ -1,9 +1,9 @@
 # Azure Blob Storage
 
 `az://ACCOUNT/CONTAINER[/PREFIX]`, or the same as `https://ACCOUNT.blob.core.windows.net/CONTAINER[/PREFIX]`,
-lists a container's current blobs, or those whose names start with the prefix, in an account with a flat
-namespace. Hierarchical namespaces (Data Lake Storage Gen2) use directory traversal for current blobs.
-`--all-versions` lists every entry: blob versions, snapshots and soft-deleted blobs beside the
+lists a container's current blobs, or those whose names start with the prefix. An account with a hierarchical
+namespace (Data Lake Storage Gen2) is listed directory by directory, and each directory is a row too.
+`--all-versions` (flat namespaces only) lists every entry: blob versions, snapshots and soft-deleted blobs beside the
 current blobs.
 
 ## The smallest command
@@ -32,16 +32,22 @@ source is shown as `?sig=[redacted]`, and a resume needs the SAS again, by `--az
 Rules shared by every object store are in [Choose a source](README.md#credentials-on-every-object-store).
 
 **Namespace detection.** Before listing, swath checks the account's namespace. A flat namespace uses
-key ranges; a hierarchical namespace uses directory traversal. When the account checks cannot tell,
+key ranges; a hierarchical namespace is listed directory by directory, or refused as unsupported (exit 2) with
+`--azure-refuse-hns`, which also refuses a namespace the account checks cannot tell without trying a directory
+listing. When the account checks cannot tell,
 a directory listing can establish a hierarchical namespace. Otherwise the run is refused unless
 `--azure-assume-flat` asserts a flat namespace. That assertion never overrides an affirmative hierarchical
 result. A credential refused during the check ends the run as an authentication failure (exit 1, cause
 `auth`). A busy or failing service is asked again until it answers or the run stops as stuck (exit 75).
 
-**Hierarchical namespaces.** List a container or a directory prefix ending in `/`. Directory rows have a
+**Hierarchical namespaces.** List a container or a directory prefix ending in `/`; a prefix that does not name
+a directory is refused before listing (exit 2). Directory rows have a
 trailing `/`; their subtrees follow them in byte order. The directory at the source root is not a row.
-These listings do not yet support resume, `--seed-from`, `--sequential`, `--max-keys`, `--all-versions` or range traces.
-A large directory can be divided among workers; small directories each cost a listing request.
+These listings do not yet support resume, `--seed-from`, `--sequential`, `--max-keys`, `--all-versions` or `--trace`: each is refused before listing (exit 2).
+A large directory can be divided among workers; small directories each cost a listing request. A recursive
+`--exclude` (`dir/**`) skips the covered subtree without listing it. The run report says which listing a run
+used: `diagnostics.source.stats.namespace` is how the namespace was established, and `listing` is `tree` for a
+hierarchical one.
 
 ## Options for this source
 
@@ -93,7 +99,7 @@ Azure's own:
 
 ## Limits and known differences
 
-- Hierarchical namespaces use the directory traversal described above; optional metadata, tags and
+- Hierarchical namespaces are listed directory by directory, as described above; optional metadata, tags and
   immutability columns remain null on directory rows.
 - A hierarchical directory whose key plus its trailing `/` exceeds the Azure dataset schema
   limit of 3,072 UTF-8 bytes is refused; its name is never truncated.
