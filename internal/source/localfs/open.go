@@ -229,7 +229,7 @@ func (o *Opened) locate(path string) (string, error) {
 		if o.p.held != nil && os.SameFile(fi, rfi) {
 			return "", errOutputIsRoot
 		}
-		rel, inside, err := dataset.LocateBelow(rfi, path)
+		rel, inside, err := o.below(rfi, path)
 		if !inside {
 			return "", err
 		}
@@ -240,7 +240,7 @@ func (o *Opened) locate(path string) (string, error) {
 	if dfi, err := os.Stat(dir); err == nil && os.SameFile(dfi, rfi) {
 		return name, nil // directly in the root
 	}
-	rel, inside, err := dataset.LocateBelow(rfi, dir)
+	rel, inside, err := o.below(rfi, dir)
 	if !inside {
 		return "", err
 	}
@@ -254,6 +254,16 @@ func (o *Opened) rootInfo() (fs.FileInfo, error) {
 		return o.p.heldFile.Stat()
 	}
 	return longpath.Stat(o.p.root)
+}
+
+// below is dataset.LocateInside of path: for a held root, known by its
+// identity rfi alone, dataset.LocateBelow, which also walks a relative
+// path up past the working directory and spells each name as stored.
+func (o *Opened) below(rfi fs.FileInfo, path string) (rel string, inside bool, err error) {
+	if o.p.held != nil {
+		return dataset.LocateBelow(rfi, path)
+	}
+	return dataset.LocateInside(o.p.root, path)
 }
 
 // splitParent splits path after its last separator into the directory as

@@ -349,14 +349,18 @@ func LocateInside(root, out string) (rel string, inside bool, err error) {
 	if err != nil {
 		return "", false, err
 	}
-	return LocateBelow(rootFi, out)
+	cur, err := filepath.EvalSymlinks(out)
+	if err != nil {
+		return "", false, err
+	}
+	return locateUp(rootFi, cur, func(_, name string, _ os.FileInfo) string { return name })
 }
 
 // LocateBelow is LocateInside for a root known by its identity alone
 // (rootFi, a directory held open, whose path is never resolved). A
 // relative out is walked up past the working directory, which may lie
 // below the root; each name of rel is the one its directory stores
-// (StoredName), whatever case out spells it in.
+// (StoredName), however out spells it.
 func LocateBelow(rootFi os.FileInfo, out string) (rel string, inside bool, err error) {
 	cur, err := filepath.EvalSymlinks(out)
 	if err == nil && !filepath.IsAbs(cur) {
@@ -371,6 +375,13 @@ func LocateBelow(rootFi os.FileInfo, out string) (rel string, inside bool, err e
 	if err != nil {
 		return "", false, err
 	}
+	return locateUp(rootFi, cur, storedAs)
+}
+
+// locateUp walks cur, a physical path, up to the directory rootFi; rel
+// joins, from the root down, spelled(dir, name, fi) of each entry on the
+// way, fi being the entry name reaches in dir (which ends in a separator).
+func locateUp(rootFi os.FileInfo, cur string, spelled func(dir, name string, fi os.FileInfo) string) (rel string, inside bool, err error) {
 	type step struct {
 		dir, name string
 		fi        os.FileInfo
@@ -387,7 +398,7 @@ func LocateBelow(rootFi os.FileInfo, out string) (rel string, inside bool, err e
 			}
 			parts := make([]string, 0, len(steps))
 			for _, s := range slices.Backward(steps) {
-				parts = append(parts, storedAs(s.dir, s.name, s.fi))
+				parts = append(parts, spelled(s.dir, s.name, s.fi))
 			}
 			return strings.Join(parts, "/"), true, nil
 		}
@@ -406,11 +417,12 @@ func LocateBelow(rootFi os.FileInfo, out string) (rel string, inside bool, err e
 
 // StoredName is the spelling under which dir (as spelled, ending in a
 // separator) holds an existing entry named name, which a listing emits:
-// name itself, unless the directory ignores case (macOS's default APFS,
-// NTFS) and holds no entry spelled name but exactly one spelled otherwise
-// that equals it without case and is the same entry by identity. A hard
-// link to the file under another name, or a name only equal without case,
-// is never taken for it.
+// name itself, unless the directory reaches the entry through another
+// spelling (it ignores case or Unicode normalization, as macOS's default
+// APFS does) and holds no entry spelled name. The entry is then recovered
+// by identity: the one entry of dir that is it, or of several (hard
+// links), the one equal to name without case; with none or more than one,
+// name is kept. An entry that is only equal without case is never taken.
 func StoredName(dir, name string) string {
 	fi, err := os.Lstat(dir + name)
 	if err != nil {
@@ -422,27 +434,25 @@ func StoredName(dir, name string) string {
 // storedAs is StoredName of the entry fi, which name reaches in dir.
 func storedAs(dir, name string, fi os.FileInfo) string {
 	ents, err := os.ReadDir(dir)
-	if err != nil {
+	if err != nil || slices.ContainsFunc(ents, func(e os.DirEntry) bool { return e.Name() == name }) {
 		return name
 	}
-	stored := ""
+	var same []string // dir's names for fi
 	for _, e := range ents {
-		switch {
-		case e.Name() == name:
-			return name
-		case strings.EqualFold(e.Name(), name):
-			if efi, err := os.Lstat(dir + e.Name()); err == nil && os.SameFile(fi, efi) {
-				if stored != "" {
-					return name // two candidates: neither is taken
-				}
-				stored = e.Name()
-			}
+		if e.Type() != fi.Mode().Type() {
+			continue
+		}
+		if efi, err := os.Lstat(dir + e.Name()); err == nil && os.SameFile(fi, efi) {
+			same = append(same, e.Name())
 		}
 	}
-	if stored == "" {
-		return name
+	if len(same) > 1 {
+		same = slices.DeleteFunc(same, func(n string) bool { return !strings.EqualFold(n, name) })
 	}
-	return stored
+	if len(same) != 1 {
+		return name // no candidate, or two: neither is taken
+	}
+	return same[0]
 }
 
 // Cleanup removes a failed run's unpublished parts. Without a manifest

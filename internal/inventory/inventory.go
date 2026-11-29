@@ -904,7 +904,11 @@ func run(ctx context.Context, cfg Config) (Report, error) {
 // owned is the run while it owns its output (jr is nil without one).
 func owned(ctx context.Context, cfg Config, sum Report, src registry.Source, s schema.Info, jr *runJournal) (Report, error) {
 	if ex, ok := src.(source.Excluder); ok && cfg.Output.Dir != "" {
-		if err := ex.Exclude(cfg.Output.final()); err != nil {
+		out := cfg.Output.Dir
+		if cfg.Source.Held != nil {
+			out = cfg.Output.final() // a replacement's Dir lies in it, beside the parts it replaces
+		}
+		if err := ex.Exclude(out); err != nil {
 			return sum.failed(err)
 		}
 	}
