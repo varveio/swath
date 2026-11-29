@@ -1,11 +1,11 @@
 ---
 layout: home
-title: swath
+title: Swath
 titleTemplate: Parallel listing and inventory for object stores and filesystems
-description: swath lists object stores and filesystems in parallel, totals their sizes by directory or prefix, and saves sorted Parquet inventories you can query.
+description: Swath lists object stores and filesystems in parallel, totals their sizes by directory or prefix, and saves sorted Parquet inventories you can query.
 
 hero:
-  name: swath
+  name: Swath
   text: Parallel listing and inventory for object stores and filesystems
   tagline: See what's taking up space in a bucket or a directory, and save a Parquet inventory you can query without listing again.
   actions:
@@ -23,7 +23,7 @@ features:
   - title: Save an inventory you can query
     details: <code>swath list -o DIR</code> writes a sorted Parquet dataset with a manifest that records how complete it is. Query it with DuckDB, Python or any Parquet reader, or total it without listing again with <code>swath du --from-dataset DIR</code>.
     link: /docs/dataset
-    linkText: The swath dataset
+    linkText: The Swath dataset
   - title: List and export rows
     details: <code>swath list</code> prints every key with its size, time and storage metadata, in byte order, as a table, TSV or JSONL.
     link: /docs/output
@@ -34,19 +34,19 @@ features:
     linkText: Your first inventory
 ---
 
-## What swath is
+## What Swath is
 
-swath is an open-source command-line tool that lists object stores and filesystems in parallel. It reads
+Swath is an open-source command-line tool that lists object stores and filesystems in parallel. It reads
 listing metadata only and never changes what it lists.
 
-In one live run with `--workers 2048`, swath 0.4.0 wrote a sorted Parquet inventory of 1.09 billion S3
+In one live run with `--workers 2048`, Swath 0.4.0 wrote a sorted Parquet inventory of 1.09 billion S3
 objects in 238 seconds (under 4 minutes) on one 64-vCPU VM; a separate count-only run of the same bucket on
 the same VM, which wrote nothing, took 169 seconds ([how many workers to use](../docs/size-a-run.md#workers)).
 [How this was measured](../docs/internals/measurements.md#the-same-bucket-on-64-vcpus-at-2048-workers-sentinel-cogs-2026-11-17)
 
 ## Download
 
-The newest published build is swath 0.4.0, on the [releases page](https://github.com/varveio/swath/releases).
+The newest published build is Swath 0.4.0, on the [releases page](https://github.com/varveio/swath/releases).
 Download the archive for your platform and put `swath` on your `PATH`, or run the container image
 `ghcr.io/varveio/swath:0.4.0`. [Install](../docs/install.md) has the steps.
 
@@ -88,16 +88,16 @@ swath list gs://bucket/prefix/ -o inventory      # a sorted Parquet inventory
 ```
 
 Listing a bucket makes billable API requests and reads metadata, not object contents; credentials come from
-the provider's usual chain ([sources](../docs/sources/README.md)). An interrupted bucket inventory listed by key
-ranges continues where it stopped with [`swath resume DIR`](../docs/commands/swath-resume.md); one listed folder by folder (Cloudflare
-R2, Vercel Blob) or directory by directory (an Azure hierarchical namespace) is run again.
+the provider's usual chain ([sources](../docs/sources/README.md)). An interrupted inventory of an S3, GCS
+or flat-namespace Azure Blob bucket continues where it stopped with [`swath resume DIR`](../docs/commands/swath-resume.md); one of a
+Vercel Blob store or an Azure hierarchical namespace is run again.
 
 Sources: Amazon S3 and S3-compatible stores, Google Cloud Storage, Azure Blob Storage, Vercel Blob, and local
 or mounted filesystems. [What each supports](../docs/sources/README.md)
 
 ## Documentation
 
-- [Start here](../docs/start-here.md): pick a job, and when swath fits.
+- [Start here](../docs/start-here.md): pick a job, and when Swath fits.
 - [Sources](../docs/sources/README.md): URLs, credentials and what each source supports.
 - [Run large listings](../docs/running.md): list a bucket of your own start to finish.
 - [Commands](../docs/commands/swath.md): every command and option.

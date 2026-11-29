@@ -1,6 +1,6 @@
 # Output
 
-swath writes what it lists as text rows (a table, TSV or JSONL) on stdout or in a file, as a sorted Parquet
+Swath writes what it lists as text rows (a table, TSV or JSONL) on stdout or in a file, as a sorted Parquet
 dataset on disk or in a bucket, or as `swath du` totals. This page shows each and when to choose it.
 
 ```bash
@@ -21,7 +21,7 @@ swath du s3://bucket -d 1                    # totals per prefix
 | a dataset in a bucket (`-o gs://BUCKET/PREFIX`, `-o s3://BUCKET/PREFIX` or `-o az://ACCOUNT/CONTAINER/PREFIX`, with `--work-dir DIR`) | the same, written straight to GCS, S3 or Azure Blob Storage: the runner keeps only spill and the run's metadata ([A dataset in a bucket](dataset.md#a-dataset-in-a-bucket), [writing to a bucket](production.md#writing-to-a-bucket)) |
 | `swath du` | you want sizes and counts, not rows |
 
-A [swath dataset](dataset.md) is a directory of sorted Parquet parts and a `manifest.json` that commits them.
+A [Swath dataset](dataset.md) is a directory of sorted Parquet parts and a `manifest.json` that commits them.
 A bare local destination or bucket prefix whose final path element ends in `.parquet` (case-insensitive) is
 refused. Use a name without that suffix, or add a trailing separator to explicitly select a directory,
 such as `-o inventory.parquet/` or `-o s3://out/inventory.parquet/` (a Spark-style directory).
@@ -30,7 +30,7 @@ refused as a dataset directory (exit 2): rows to stdout need no `-o`, and `swath
 writing.
 Querying one is shown in [Query an inventory](query.md).
 
-A listing feeds analysis, migration planning or a comparison with an earlier one; swath itself does not copy,
+A listing feeds analysis, migration planning or a comparison with an earlier one; Swath itself does not copy,
 compare or schedule. A dataset is not a direct `rclone --files-from` input: a handoff must generate and test a
 compatible path list. Names, sizes and times alone do not validate a backup.
 
@@ -50,7 +50,7 @@ with everything the run writes beside it: the file itself (a previous run's, on 
 
 TSV and JSONL rows have the dataset's columns under the dataset's names, by default `key`, then `size`,
 `last_modified` and the rest of the source's schema, in the schema's order
-([The swath dataset format](dataset.md#schema-registry)). Columns after `last_modified` differ between sources: read them by
+([The Swath dataset format](dataset.md#schema-registry)). Columns after `last_modified` differ between sources: read them by
 name, not by position. `--columns size,key` prints only those columns, in that order. The table shows a few
 columns for people, with `key` last.
 

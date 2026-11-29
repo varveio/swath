@@ -1,6 +1,6 @@
 # swath show
 
-swath show prints a committed dataset's summary, or an interrupted run's recorded command and progress.
+`swath show` prints a committed dataset's summary, or an interrupted run's recorded command and progress.
 
 ## Synopsis
 
@@ -16,7 +16,7 @@ For a committed dataset, `swath show` prints the manifest's summary for people, 
 first, then labelled lines for the source, when it was listed (local time, the zone named), what the dataset
 holds (its rows, the bytes of the objects they list when every size is known, and the key range, clipped to
 a terminal's width and left out where it cannot fit), the
-coverage, and last how it is stored (the Parquet parts, their bytes and the swath schema; `-v` adds the
+coverage, and last how it is stored (the Parquet parts, their bytes and the Swath schema; `-v` adds the
 SeekParquet format id before the schema and the build that wrote the dataset after it):
 
 ```text
@@ -36,7 +36,7 @@ run applied by their rules (`filtered: include=*.jpg, min_size=200k`), and what 
 (`excluded: ...`, an output directory inside the tree). A complete dataset without filters covers the source
 on the line below the verdict, minus its exclusions
 ([Understand your results](../results.md#coverage-and-unreadable-entries),
-[The swath dataset format](../dataset.md#the-swath-extension)). There is no machine form of this summary: a program
+[The Swath dataset format](../dataset.md#the-swath-extension)). There is no machine form of this summary: a program
 reads `manifest.json`.
 
 For the work directory of a dataset written to a bucket (`-o s3://...`, `gs://...` or `az://...` with
@@ -107,7 +107,7 @@ Dump an interrupted run's journal:
 swath show logs-inventory --journal
 ```
 
-`--journal` is a diagnostic: it prints the journal, swath's private resume record, as it is stored. Its
+`--journal` is a diagnostic: it prints the journal, Swath's private resume record, as it is stored. Its
 members, their spelling and their types are not an interface and may change in any release; a program reads
 the run report, `progress.json`, `error.json` and the manifest instead.
 
@@ -124,4 +124,4 @@ manifest it committed, under `DIR/.swath/`.
 
 ## See also
 
-[swath list](swath-list.md), [swath resume](swath-resume.md), [Query an inventory](../query.md), [The swath dataset format](../dataset.md)
+[`swath list`](swath-list.md), [`swath resume`](swath-resume.md), [Query an inventory](../query.md), [The Swath dataset format](../dataset.md)

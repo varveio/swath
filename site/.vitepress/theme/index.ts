@@ -100,9 +100,9 @@ png    22913029  1.3 TiB`],
   ] as Session,
   video: '/media/noaa-gestofs-pds-replay.mp4',
   poster: '/media/noaa-gestofs-pds-replay-poster.jpg',
-  label: 'A 36-second replay of the swath listing of s3://noaa-gestofs-pds in this section, rendered from its run trace',
+  label: 'A 36-second replay of the Swath listing of s3://noaa-gestofs-pds in this section, rendered from its run trace',
   text: [
-    'The video replays that listing from its trace. swath hands the busiest part of the bucket to workers as ' +
+    'The video replays that listing from its trace. Swath hands the busiest part of the bucket to workers as ' +
       'they become free, so the listing keeps moving without being told how the keys are laid out: one of its ' +
       '257 starting ranges held 64.5% of the objects and was split 1,834 times.',
   ],

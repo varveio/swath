@@ -81,13 +81,15 @@ TERMINOLOGY_RULES: list[tuple[str, re.Pattern[str], str]] = [
         "first-party documentation uses US English (color, behavior, modeled, utilization)",
     ),
     (
-        # Any casing of the word except the exact lowercase one: `Swath`, `SWATH`, and
-        # `SwatH` are the same mistake. Identifiers that merely contain the word
-        # (`SWATH_REPLAY_OPTS`, `SwathException`) are not word-bounded matches. Written
-        # case-sensitively so the lookahead can name the one spelling that is allowed.
+        # Two spellings are right: `Swath` for the tool or the project in running text, and
+        # `swath` for the command, the binary and anything typed or read by a program
+        # (docs/style.md, Names and voice). Any other casing, `SWATH` or `SwatH`, is a
+        # mistake. Identifiers that merely contain the word (`SWATH_REPLAY_OPTS`,
+        # `SwathException`) are not word-bounded matches. Which of the two a sentence
+        # needs is a judgment this check does not make.
         "project-casing",
-        re.compile(r"\b(?!swath\b)[Ss][Ww][Aa][Tt][Hh]\b"),
-        "the project name is lowercase `swath` everywhere, including at the start of a sentence",
+        re.compile(r"\b(?!swath\b|Swath\b)[Ss][Ww][Aa][Tt][Hh]\b"),
+        "the project name is `Swath` in running text and `swath` for the command; no other casing",
     ),
     (
         "single-file-parquet",
@@ -143,12 +145,7 @@ TERMINOLOGY_EXCLUDE = [
 # Specific, justified exemptions: (path suffix, rule id, matched text, why).
 # Keep this list short. An entry here is a claim that the match is correct writing, not
 # a way to silence a finding.
-TERMINOLOGY_ALLOW: list[tuple[str, str, str, str]] = [
-    ("docs/dataset.md", "project-casing", "Swath",
-     "the reader module's Go field `reader.Metadata.Swath`, an identifier, not the project name"),
-    ("docs/dataset.html", "project-casing", "Swath",
-     "the same identifier on the published page built from docs/dataset.md"),
-]
+TERMINOLOGY_ALLOW: list[tuple[str, str, str, str]] = []
 
 # --------------------------------------------------------------------------------------
 # Accessibility rules
@@ -166,12 +163,12 @@ A11Y_CLIENT_RENDERED = {"404.html"}
 # --------------------------------------------------------------------------------------
 # Release-channel rules
 # --------------------------------------------------------------------------------------
-# Sentences in which a page declares which swath it offers: "The newest published build is
-# swath X, ...", beside the note that the pages describe the upcoming release. Every one of them,
+# Sentences in which a page declares which Swath it offers: "The newest published build is
+# Swath X, ...", beside the note that the pages describe the upcoming release. Every one of them,
 # on every page, must name the version in data/channel.json (source: site/static/data/channel.json),
 # as must every container image tag, so the home page and the install page cannot drift apart.
 VERSION_DECLARATIONS = [
-    re.compile(r"The newest published build is swath ([\w.+-]+?),(?=\s)"),
+    re.compile(r"The newest published build is Swath ([\w.+-]+?),(?=\s)"),
 ]
 
 # The pages that must always carry one, so the declaration cannot simply be deleted.

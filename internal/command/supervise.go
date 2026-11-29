@@ -203,6 +203,15 @@ func classify(err, cause error, dir string) outcome {
 		// The part size and row cap are frozen in the identity, so a
 		// resume would reach the limit again; it outranks a stop cause.
 		o.Class, o.ExitCode, o.Resumable, o.Cause = inventory.ClassFatal, exitFatal, false, "part_limit"
+	case unresumable(err):
+		// The source says a resume would meet the failure again (a folder
+		// past what a folder walk holds): as part_limit, it outranks a
+		// stop cause, and its class is its cause.
+		o.Class, o.ExitCode, o.Resumable = inventory.ClassFatal, exitFatal, false
+		var ce interface{ Class() string }
+		if errors.As(err, &ce) {
+			o.Cause = ce.Class()
+		}
 	case errors.Is(err, dataset.ErrCandidateMismatch):
 		// An earlier attempt's manifest may still appear: a person settles
 		// it, never a resume.
@@ -279,6 +288,13 @@ func classify(err, cause error, dir string) outcome {
 		}
 	}
 	return o
+}
+
+// unresumable reports a failure whose source says a resume would stop the
+// same way.
+func unresumable(err error) bool {
+	var un interface{ Unresumable() bool }
+	return errors.As(err, &un) && un.Unresumable()
 }
 
 // stopSource names what cancelled a run (Java's stop_source tags): a

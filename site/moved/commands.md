@@ -16,4 +16,4 @@ head:
 
 # Commands
 
-Every command and its options start from [the swath command](../../docs/commands/swath.md).
+Every command and its options start from [the `swath` command](../../docs/commands/swath.md).

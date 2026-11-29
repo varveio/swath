@@ -11,7 +11,7 @@ On a terminal it draws [the view](#the-view), the largest prefixes and objects a
 prints the totals of every prefix down to N levels, as a table or as rows for scripts
 ([Totals per prefix](#totals-per-prefix)). To total the same source several ways without listing it each
 time, save it once and total the saved dataset ([Totals from a saved dataset](#totals-from-a-saved-dataset)).
-Every option is in [swath du](commands/swath-du.md).
+Every option is in [`swath du`](commands/swath-du.md).
 
 ## The view
 
@@ -72,7 +72,7 @@ The line under the view gives the total once, exactly, with the other figure whe
 (`36.5 MiB on disk in 6 files · 100 MiB of data`); `-q` leaves it out. Color follows `--color` and `NO_COLOR`.
 
 A Go program can draw the same view from its own totals, with columns of its own
-([Draw the view as swath du does](library.md#draw-the-view-as-swath-du-does)).
+([Draw the view as `swath du` does](library.md#draw-the-view-as-swath-du-does)).
 
 The view is for reading. In a pipe, bare `swath du` prints the total row only, as TSV, and `-d N` (`-d 0`
 included), `--sort` or `--format` prints the table or the rows of [Totals per prefix](#totals-per-prefix)
@@ -171,7 +171,7 @@ The space on disk is what the filesystem says, what `du` prints, but not the spa
   The source directory's own blocks are in no total, so a tree's figure is below `du -sB1`'s by that one
   directory; with `--one-file-system` a mount point's own blocks count, where `du -x` leaves the mount point
   out. Directories are counted in `dirs`, never as files.
-- A symbolic link counts as a file of its own length; swath does not follow it.
+- A symbolic link counts as a file of its own length; Swath does not follow it.
 - Sparse files, compression, data stored inline in the metadata and cloud placeholder files can report less
   allocation than their length, down to zero; block rounding and preallocation can report more.
 - Shared extents (deduplicated files, APFS clones, Btrfs and XFS reflinks) are counted for each file that
@@ -218,7 +218,7 @@ open is still listed, with the listing's figures, but nothing identifies its lin
 `links_once` is false. So is a file on a volume without file IDs (FAT, exFAT), whose `inode` is null. Each row's
 `links_once` says which way it counted.
 
-To count a file once, swath remembers each file with more than one link, about 100 bytes each, up to
+To count a file once, Swath remembers each file with more than one link, about 100 bytes each, up to
 `--max-inodes` (1,000,000 by default). Past it the run fails rather than count some names twice: exit 1, no
 totals, and its last line says what to do:
 
@@ -228,14 +228,14 @@ swath: the tree has more than 1,000,000 files with several hard links, which swa
 
 ### Entries that could not be read
 
-What swath cannot read, such as the contents of a directory without read permission, adds nothing to the
+What Swath cannot read, such as the contents of a directory without read permission, adds nothing to the
 totals: no files, no bytes, no subdirectories. The directory itself was seen in its parent, so it still counts
-in its parent's and the total's `dirs`. swath prints the totals of the rest, names the directory on stderr
+in its parent's and the total's `dirs`. Swath prints the totals of the rest, names the directory on stderr
 (relative to SOURCE) and exits 3 ([exit codes](reference/exit-codes.md)). In the table, a directory it could not
 read shows `-` for its size and counts, where an empty directory shows 0; in TSV and JSONL its counts and both
 figures are null.
 
-Here `media` has gained a directory `private/` that the user running swath cannot read (`chmod 000`); the total
+Here `media` has gained a directory `private/` that the user running `swath` cannot read (`chmod 000`); the total
 counts it among 6 directories, and its files are missing:
 
 ```text

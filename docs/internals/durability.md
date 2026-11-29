@@ -143,15 +143,15 @@ that is the commit. The run reports follow it.
 
 The part file itself is written by the seekparquet module's part writer (`write.NewPart`; `Seal` writes the
 footer, syncs and closes the file, and returns the part's rows, size, exact bounds and the SHA-256 of every
-byte written, footer included, computed as the bytes went out). Its writes and sync go through swath's
+byte written, footer included, computed as the bytes went out). Its writes and sync go through Swath's
 `faults` (the disk-fault matrix). The claim, the record, the rename into `data/` and the manifest's
-installation stay swath's (`inventory.runJournal.publish`, `dataset.PublishPartWith`/`PublishPartIn`,
+installation stay Swath's (`inventory.runJournal.publish`, `dataset.PublishPartWith`/`PublishPartIn`,
 `dataset.Publish` through `dataset.Replace`), not the module's `local.PublishPart` and `local.Commit`: those
 take no fault hooks, so the crash matrix's `renamed-unsynced` point and the disk-fault matrix's manifest write
 and sync could not be reached through them; and at the pinned version `PublishPart` renames over an existing
 final name rather than refusing it. The manifest's bytes are the module's (`seekparquet.MarshalManifest`).
 
-Every JSON file swath replaces goes through one primitive, `dataset.Replace`, with a temporary file of its
+Every JSON file Swath replaces goes through one primitive, `dataset.Replace`, with a temporary file of its
 own beside the target (`.NAME.*.tmp`, so concurrent writers never share one; an overwrite removes leftovers)
 and a stated durability: `Durable` (file synced before the rename, directory after) for `manifest.json` and
 `run.json`, and for the outcome files a supervisor acts on, `error.json` and the `--report` file; `Atomic`
@@ -259,7 +259,7 @@ only if its bytes are the receipt's (else `ErrAmbiguousTail`). Parts are never c
 session (a GCS session URI, an S3 multipart upload id): an incomplete part is written again from the recovered
 rows, to a new attempt's name. An S3 completion refused with 409 is not retried in place either (its upload is
 aborted and the part fails with `objfile.ErrConflict`); the run's resume writes the part again. A killed run's
-unfinished S3 multipart uploads are not aborted by anything in swath (their ids die with the process), nor is
+unfinished S3 multipart uploads are not aborted by anything in Swath (their ids die with the process), nor is
 a part still in flight when an abort was sent: the bucket's lifecycle rule for incomplete multipart uploads
 removes them ([production.md](../production.md#writing-to-a-bucket)). Azure needs no rule: a killed run's
 staged blocks are uncommitted, never a blob, and discarded by the service a week after the last was staged.
@@ -299,16 +299,16 @@ SDK's process-wide log is turned off by the command before any SDK use. Its `Opt
 endpoint and response-header timeout policy; each provider's `WriteOptions` owns upload buffering and retries.
 A response-header timeout does not bound the upload's body transfer or all retries. Requests use the
 operation's context, except S3 multipart initiation and abort cleanup, which use independent contexts
-bounded by `AbortTimeout`. Cancellation can therefore wait for those steps. swath additionally bounds
+bounded by `AbortTimeout`. Cancellation can therefore wait for those steps. Swath additionally bounds
 commit and aftermath separately.
 
 **Limits.** The bucket is outside the run's control once a dataset is committed: a lifecycle rule, a retention
 change or a person that deletes or replaces a committed part makes the manifest name an object that is gone or
-different, and swath does not notice (a reader that checks the manifest's SHA-256 does). Configure lifecycle
+different, and Swath does not notice (a reader that checks the manifest's SHA-256 does). Configure lifecycle
 rules on the dataset's prefix only for runs you have abandoned. An incomplete-upload rule is safe, and S3 needs
 one (`AbortIncompleteMultipartUpload`): S3 never expires an incomplete multipart upload a killed run left, or
 one whose abort was not confirmed. Azure's uncommitted blocks expire on their own; in an Azure account with
-blob versioning, the orphans swath deletes remain as previous versions, billed, until a lifecycle rule or a
+blob versioning, the orphans Swath deletes remain as previous versions, billed, until a lifecycle rule or a
 person deletes them ([production.md](../production.md#writing-to-a-bucket)).
 
 **Crash points.** `TestRemoteCrashMatrix` kills a run (spill off and on) at each of `allocated`,
@@ -589,7 +589,7 @@ tail as JSON lines.
   directory: a handle from `os.Open` or the output's `os.Root` has no write access, which the flush needs, so
   the directory is opened again from that handle (an `NtCreateFile` relative to it with an empty name, as
   `ReOpenFile` does) with `FILE_APPEND_DATA`, the least access the flush accepts (on a directory,
-  `FILE_ADD_SUBDIRECTORY`, which whoever could create the output has). swath relies on that flush for a
+  `FILE_ADD_SUBDIRECTORY`, which whoever could create the output has). Swath relies on that flush for a
   directory's creations and renames as it relies on a directory's fsync on Unix. Only NTFS persists a
   directory on that flush (MS-FSA); other filesystems (ReFS, an SMB share) may return success without
   persisting, so there a crash or kill is still recovered but a power loss may lose the latest part names,
@@ -603,7 +603,7 @@ tail as JSON lines.
   `inventory.ErrUnenforced` and its error (`TestUnenforcedPlatformRefusesJournal`), never run without the
   syncs. The output lock is enforced (`LockFileEx`, exclusive and failing at once, with the same identity
   checks as on Unix). The seekparquet module's own publication still refuses on Windows
-  (`local.ErrDirSyncUnsupported` unless `Ops.AllowUnsynced`); swath does not publish through it (above).
+  (`local.ErrDirSyncUnsupported` unless `Ops.AllowUnsynced`); Swath does not publish through it (above).
   CI's `go-xos` job runs the whole suite on Windows: the crash matrices
   (`TestCrashMatrix`, `TestDurableKillMatrix`, `TestDurableRepeatedRecovery`), resume and recovery, and the
   process-kill matrices (`TestSIGKILLAtEveryPoint`, `TestSIGKILLDurableSpill`, `TestSIGKILLInSegments`),

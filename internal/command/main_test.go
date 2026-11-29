@@ -29,6 +29,7 @@ import (
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/tree"
 )
 
 func TestRun(t *testing.T) {
@@ -537,6 +538,11 @@ func TestFatalResumableAsTheJournalSays(t *testing.T) {
 		{&classified{errors.New("list: 404"), "not_found"}, "not_found", false},
 		{&classified{errors.New("list: 301"), "region_redirect"}, "region_redirect", false},
 		{fmt.Errorf("%w (%s)", journal.ErrLocked, dir), "", false},
+		// A folder past what a folder walk holds is listed whole again by
+		// a resume, which stops the same way; the bound on the folders
+		// read at once is met with fewer workers, so that one resumes.
+		{fmt.Errorf("list: %w; another listing", &tree.FolderLimitError{Folder: "big/", Limit: 64 << 20}), "folder_limit", false},
+		{fmt.Errorf("list: %w", &tree.FolderLimitError{Folder: "big/", Limit: 256 << 20, Staging: true}), "folder_limit", true},
 	} {
 		o := classify(c.err, nil, dir)
 		if o.Class != "fatal" || o.ExitCode != exitFatal || o.Resumable != c.resumable || o.Cause != c.cause {
@@ -548,8 +554,8 @@ func TestFatalResumableAsTheJournalSays(t *testing.T) {
 	}
 }
 
-// TestTerminalCausesOutrankStops: an unsafe output layout and the part
-// limit classify fatal, exit 1, not resumable, whatever stop cause was
+// TestTerminalCausesOutrankStops: an unsafe output layout, the part limit
+// and a folder past a folder walk's limit classify fatal, exit 1, not resumable, whatever stop cause was
 // selected meanwhile (tenth durability review: a stall, the deadline or a
 // signal made an unsafe-layout failure resumable).
 func TestTerminalCausesOutrankStops(t *testing.T) {
@@ -565,6 +571,7 @@ func TestTerminalCausesOutrankStops(t *testing.T) {
 	}{
 		{fmt.Errorf("resume: %w", &dataset.LayoutError{Path: "data", Want: "a directory", Got: "a symbolic link"}), "unsafe_layout"},
 		{fmt.Errorf("router: %w", dataset.ErrPartLimit), "part_limit"},
+		{fmt.Errorf("list: %w", &tree.FolderLimitError{Folder: "big/", Limit: 64 << 20}), "folder_limit"},
 	} {
 		for _, stop := range []error{nil, &stuckError{stuckNoRows}, errDeadline, &signalError{syscall.SIGTERM}, &signalError{os.Interrupt}} {
 			o := classify(c.err, stop, dir)

@@ -1,6 +1,6 @@
 # swath
 
-swath lists object stores and file trees in parallel, into a sorted Parquet dataset, as text rows, or as
+Swath lists object stores and file trees in parallel, into a sorted Parquet dataset, as text rows, or as
 size totals.
 
 ## Synopsis
@@ -13,7 +13,7 @@ swath --version | -V
 
 ## Description
 
-swath reads listing metadata (names, sizes, times, storage classes) through each object store's listing API
+Swath reads listing metadata (names, sizes, times, storage classes) through each object store's listing API
 or by walking a directory tree. It never reads or changes object contents.
 
 | Command | What it does |
@@ -73,7 +73,7 @@ An option that belongs to one provider carries its prefix (`--s3-region`, `--gcs
 `--azure-sas-token`) and is refused, with exit 2, for another provider's source. Options every object store
 shares (`--endpoint-url`, `--anonymous`) and the local tree's own (`--one-file-system`, `-x`) are bare. A familiar
 spelling (`--endpoint`, `--profile`, `--region`, `--force-path-style`, `--idle-timeout`) gets the same
-suggestion of the current name, and an option swath does not have (`--compression`, `--output-type`) says
+suggestion of the current name, and an option Swath does not have (`--compression`, `--output-type`) says
 what does its work. A value error names the option and the value as typed, then what is wanted:
 `swath: --min-size "1e3": want a size such as 1K, ...`. Every usage error ends with the help to read.
 
@@ -89,7 +89,7 @@ given with anything else (exit 2): `du -h` users mean human-readable sizes, whic
 
 A SIZE is a decimal number and an optional unit, in any case: bytes without one (or `B`); `K`, `M`, `G`,
 `T` and `KiB`, `MiB`, `GiB`, `TiB` are binary; `KB`, `MB`, `GB`, `TB` are decimal. `64M` is 64 MiB, `64MB`
-64,000,000 bytes. `1.5G` is accepted; a size that does not come to whole bytes (`1.3B`) is refused. What swath
+64,000,000 bytes. `1.5G` is accepted; a size that does not come to whole bytes (`1.3B`) is refused. What Swath
 prints for people uses binary units only (`KiB`, `MiB`, `GiB`); TSV, JSONL and the reports carry exact bytes.
 
 A DURATION is a number with a unit: `90s`, `1h30m`, and `d` (24 hours) and `w` (7 days) besides (`2d`,
@@ -143,7 +143,7 @@ shows progress as appended records; `-vv` adds every failed request and retry wi
 request, its credentials and tokens redacted. `-q` drops the warnings and the automatic progress and
 statistics; `-qq` also drops the final error line, leaving the exit code and the reports.
 
-When requests keep failing with one cause for 10 seconds without an answer, swath says so without `-v`, and
+When requests keep failing with one cause for 10 seconds without an answer, Swath says so without `-v`, and
 again at most once a minute while it lasts:
 
 ```text
@@ -242,6 +242,6 @@ The development variables (profiles, engine switches) are in [Diagnostics](../in
 
 ## See also
 
-[swath list](swath-list.md), [swath du](swath-du.md), [swath resume](swath-resume.md),
-[swath show](swath-show.md), [swath completion](swath-completion.md),
+[`swath list`](swath-list.md), [`swath du`](swath-du.md), [`swath resume`](swath-resume.md),
+[`swath show`](swath-show.md), [`swath completion`](swath-completion.md),
 [Your first inventory](../first-inventory.md), [Output](../output.md), [Sources](../sources/README.md)

@@ -1,13 +1,13 @@
 # Watch and tune a run
 
-While a listing runs, swath shows its progress on the terminal and in a file beside the output, and when it
+While a listing runs, Swath shows its progress on the terminal and in a file beside the output, and when it
 ends it says what it did. This page says which values to look at, and what to do when a run is throttled,
 short of memory or disk, or stuck. How much disk and memory to give a run before it starts is in
 [Size a run](size-a-run.md).
 
 ## Is the run making progress
 
-On a terminal swath draws one progress line on stderr and redraws it every second. This listing of a large
+On a terminal Swath draws one progress line on stderr and redraws it every second. This listing of a large
 public bucket stops itself after five seconds:
 
 ```bash
@@ -25,7 +25,7 @@ objects listed so far (a local directory's are `entries`; a resume adds `(+N rec
 the time elapsed, keys a second now and on average, the parts published, requests in flight, API calls made,
 and an estimate of their cost where the provider's list price is known (not for Azure Blob or a custom
 endpoint), which this terminal was too narrow to show: a narrow terminal drops whole fields from the right.
-There is no percentage: swath cannot know how many objects are left.
+There is no percentage: Swath cannot know how many objects are left.
 
 A run is making progress while the objects and API calls rise. The parts can stay at 0 for a long time, as
 here: `swath list` writes its rows in key order, so the output waits until the start of the key space has been
@@ -83,7 +83,7 @@ holds a resumable run; delete it when you are done (`rm -r noaa-all`).
 
 ## When the run ends
 
-swath prints its closing lines on stderr:
+Swath prints its closing lines on stderr:
 
 ```bash
 swath list s3://noaa-gestofs-pds/stofs_2d_glo.20230113/ --anonymous --s3-region us-east-1 -o stofs
@@ -184,12 +184,12 @@ Throttled requests are retried: they cost time, not rows.
 **What to do.**
 
 - A few throttles, with `limit` near `--workers`: nothing.
-- The store's request quota is shared with other clients (other jobs, several swath runs): set
+- The store's request quota is shared with other clients (other jobs, several Swath runs): set
   `--request-rate N`, requests a second for this run, below your share of it.
 - The service throttles at the default 64 workers: lower `--workers`, which is also the limit's ceiling.
 - The run crawls with `limit` at 1 or 2 for minutes: turn the adaptive limit off and set a fixed rate,
   `--no-adaptive-limit --request-rate N`. Without the limit each worker waits on one page at a time, and
-  swath's own probes of the key space run beside them, so more than `--workers` requests can be in flight.
+  Swath's own probes of the key space run beside them, so more than `--workers` requests can be in flight.
 
 Requests that keep failing with the same cause (not only throttles) print a warning once they have done so
 for 10 seconds without any request answered successfully:
@@ -201,7 +201,7 @@ for 10 seconds without any request answered successfully:
 
 ### Memory
 
-**What you see.** `peak RSS` in the `--stats` lines and `process.peak_rss_bytes` in the report. swath sets no
+**What you see.** `peak RSS` in the `--stats` lines and `process.peak_rss_bytes` in the report. Swath sets no
 memory limit of its own: a run that outgrows the machine or the container is killed by the system.
 
 **What it means.** `--sort-buffer` (by default 1/16 of memory, at most 1 GiB; 128 MiB when no memory limit is
@@ -239,7 +239,7 @@ How much memory to plan for: [Memory](size-a-run.md#memory).
 filesystem (`DIR/.swath/spill/` for a dataset; beside a text file; in `TMPDIR` for rows on stdout); a large
 bucket spills almost every row once. By default spill may use half the filesystem's free space (all of it for
 a dataset in a bucket), after a reserve of at least 1 GiB. When it is full, listing slows to the pace of the output, `progress.json` shows
-`order.spill_pressure_since`, and after 2 minutes swath says so, again every 30 minutes while it lasts. This
+`order.spill_pressure_since`, and after 2 minutes Swath says so, again every 30 minutes while it lasts. This
 run went through a local test server with a deliberately small `--sort-buffer 8MiB` and a fixed
 `--spill-budget 2MiB`, which its remedy names:
 
@@ -279,7 +279,7 @@ How much disk to plan for: [Disk sizing](size-a-run.md#disk-sizing).
 ## Is the run stuck
 
 **What you see.** The objects stop rising and the rate reads 0. While every request fails, the rate gives way
-to `retrying:` and the cause. At half of `--stall-timeout` swath warns. This run went through a local test
+to `retrying:` and the cause. At half of `--stall-timeout` Swath warns. This run went through a local test
 server that stopped answering after a second and a half, with `--stall-timeout 1m` and
 `--progress --progress-interval 15s`:
 
@@ -299,9 +299,9 @@ swath: warning: goroutine dump written to stall/.swath/stacks-stuck.txt
 swath: stuck: no progress within the stall timeout (stuck_timeouts); every request was failing: S3 127.0.0.1:19424: context deadline exceeded (192 attempts)
 ```
 
-**What swath does.** Rows listed or written, parts published and pages of entries answered count as
+**What Swath does.** Rows listed or written, parts published and pages of entries answered count as
 progress; failed, throttled and hung requests do not, nor a service that answers only empty pages. After
-`--stall-timeout` (10 minutes by default) without progress, swath stops the run with exit 75 and writes every
+`--stall-timeout` (10 minutes by default) without progress, Swath stops the run with exit 75 and writes every
 goroutine's stack to `DIR/.swath/stacks-stuck.txt`. The cause in the last line, in `DIR/error.json` and in the
 report's `outcome.cause` says what kept rising: `stuck_throttle`,
 `stuck_timeouts`, `stuck_empty_chain` (the service answered only empty pages) or `stuck_no_rows`
