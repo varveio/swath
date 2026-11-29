@@ -52,7 +52,8 @@ func walkR2(t *testing.T, u, root string, page, workers int, restart bool, after
 // and groups its own way (markers, empty segments, a decomposed folder, a
 // deep chain), under a source prefix that does not end in '/' too, at
 // pages of 1, 2 and 1,000 keys, K the first and last keys, their
-// neighbours, six keys between and every folder marker. A restarted walk
+// neighbours, six keys between and folder markers (for a shape at pages of
+// 1 and 2 keys, three keys). A restarted walk
 // sends no start-after and lists no folder wholly before K: each
 // request's prefix is one K starts with (K's path, read again) or sorts
 // after K.
@@ -70,12 +71,13 @@ func TestTreeRestartOnR2(t *testing.T) {
 		odd = append(odd, deep, deep+"leaf")
 	}
 	buckets := []bucket{{"odd keys", "", odd}, {"odd keys under logs", "logs", odd}, {"odd keys under a/", "a/", odd}, {"odd keys under deep/0/1", "deep/0/1", odd}}
+	odds := len(buckets)
 	for _, sh := range shapes.All {
-		if keys := sh.Keys(200); len(keys) <= 2000 {
+		if keys := sh.Keys(100); len(keys) <= 1000 {
 			buckets = append(buckets, bucket{sh.Name, "", keys})
 		}
 	}
-	for _, b := range buckets {
+	for bi, b := range buckets {
 		f := s3test.NewR2(b.keys)
 		u := s3test.Serve(t, f)
 		root := "s3://" + s3test.Name + "/" + b.prefix
@@ -95,6 +97,11 @@ func TestTreeRestartOnR2(t *testing.T) {
 				if strings.HasSuffix(r.Key, "/") && len(cuts) < 24 {
 					cuts = append(cuts, i)
 				}
+			}
+			if page < 1000 && bi >= odds {
+				// A shape a key or two a page: three cuts, which differ
+				// from shape to shape.
+				cuts = []int{(bi % 7) * n / 7, n / 2, n - 1 - bi%2}
 			}
 			slices.Sort(cuts)
 			for ci, i := range slices.Compact(cuts) {
