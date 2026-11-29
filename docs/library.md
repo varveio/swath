@@ -522,8 +522,9 @@ r, err := command.List(ctx, command.ListOptions{
 
 - **`URI`** is recorded as the manifest's `source.uri` (`source.kind` `local`) and the run report's
   `invocation.source`: a label only, never opened, statted or resolved. It may not be empty.
-- **`URI` and `Prefix` must be valid UTF-8**, because the manifest's JSON records them as text; otherwise the run
-  is refused (`ErrUsage`) before anything is written.
+- **`URI` and `Prefix` must be valid UTF-8**, because the manifest's JSON records them as text. A `Root` without
+  `Dir` or `URI`, or with a `URI` or `Prefix` refused here, is refused (`ErrUsage`) before anything is written, the
+  requested `Report` included; the refusal never quotes `URI`, which may hold a secret no redaction knows of.
 - **`Prefix`** is `""` or a directory key ending in `/` (no empty, `.` or `..` name, no NUL). Every row key is
   `Prefix` followed by the entry's path below `Dir`, the manifest records `scope.kind` `prefix` and `scope.prefix`
   `Prefix`, and `--include` and `--exclude` patterns match the key below it. An empty prefix is `scope.kind`
@@ -532,8 +533,9 @@ r, err := command.List(ctx, command.ListOptions{
   directory that cannot be opened is listed without its subtree and counted in `coverage.unreadable`, and the
   dataset is then not complete (exit 3).
 - **The output** may lie inside the tree, which then leaves it out (`coverage.exclusions`); `Dir` itself is refused
-  as the output. The caller must choose a destination other than an ancestor of `Dir` because swath does not walk
-  above the held directory to check its ancestors.
+  as the output. A relative `Output` is made absolute once, from the working directory as `$PWD` names it, and that
+  one path is checked, written and published. The caller must choose a destination other than an ancestor of
+  `Dir` because swath does not walk above the held directory to check its ancestors.
 - **No resume.** A held-root run always returns `ListResult.Resumable == false`, so to retry, reopen the directory
   and call `List` with the new descriptor and `Overwrite: true`. Local listings keep no journal, so `swath resume`
   finds nothing to resume and opens no source ([stopping and resuming](resume-and-refresh.md#stopping-and-resuming)).

@@ -492,3 +492,67 @@ func TestListHeldRootOverwriteCase(t *testing.T) {
 		t.Errorf("replacement through %s listed its own destination: %q", opts.Output, got)
 	}
 }
+
+// TestListHeldRootSymlinkedWorkingDir: from a working directory reached
+// through a symbolic link ($PWD logical/link, the link to physical/sub),
+// the output ../held names logical/held as the writer resolves it, not
+// physical/held as the kernel does: the run refuses it as the held
+// directory and writes nothing into it.
+func TestListHeldRootSymlinkedWorkingDir(t *testing.T) {
+	base := t.TempDir()
+	populate(t, base, "physical/sub/", "logical/held/")
+	held := filepath.Join(base, "logical", "held")
+	link := filepath.Join(base, "logical", "link")
+	must(t, os.Symlink(filepath.Join(base, "physical", "sub"), link))
+	t.Chdir(link) // and $PWD
+	if wd, err := os.Getwd(); err != nil || wd != link {
+		t.Fatalf("the working directory is %q, not %q: %v", wd, link, err)
+	}
+	r, err := List(context.Background(), ListOptions{Root: &HeldRoot{Dir: hold(t, held), URI: "u"}, Output: "../held"})
+	if err == nil || r.Status != ListFailed || !strings.Contains(err.Error(), "the output is the listed directory") {
+		t.Errorf("../held from %s: %+v %v", link, r, err)
+	}
+	for _, d := range []string{held, filepath.Join(base, "physical")} {
+		ents, err := os.ReadDir(d)
+		must(t, err)
+		var names []string
+		for _, e := range ents {
+			names = append(names, e.Name())
+		}
+		if d == held && len(names) != 0 || d != held && !slices.Equal(names, []string{"sub"}) {
+			t.Errorf("the refused run wrote into %s: %q", d, names)
+		}
+	}
+}
+
+// TestListHeldRootRefusedWritesNothing: a held directory without the
+// identity the dataset records is refused before anything is written, the
+// requested report included, and the refusal never quotes the URI, which
+// is the caller's opaque label and may hold a secret.
+func TestListHeldRootRefusedWritesNothing(t *testing.T) {
+	const secret = "SECRET"
+	dir := hold(t, t.TempDir())
+	for name, root := range map[string]HeldRoot{
+		"no descriptor":    {URI: "s3://bucket/path?token=" + secret},
+		"no URI":           {Dir: dir},
+		"URI not UTF-8":    {Dir: dir, URI: "s3://bucket/path?token=" + secret + "\xff"},
+		"prefix not UTF-8": {Dir: dir, URI: "s3://bucket/path?token=" + secret, Prefix: "a\xff/"},
+		"prefix with ..":   {Dir: dir, URI: "s3://bucket/path?token=" + secret, Prefix: "a/../"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			side := t.TempDir()
+			var stdout, stderr bytes.Buffer
+			opts := ListOptions{Root: &root, Output: filepath.Join(side, "ds"), Report: filepath.Join(side, "report.json"), Stdout: &stdout, Stderr: &stderr}
+			r, err := List(context.Background(), opts)
+			if !errors.Is(err, ErrUsage) || r.ExitCode != 2 {
+				t.Errorf("%+v %v", r, err)
+			}
+			if err != nil && strings.Contains(err.Error(), secret) || strings.Contains(stdout.String()+stderr.String(), secret) {
+				t.Errorf("the refusal quotes the URI: %v; stdout %q; stderr %q", err, stdout.String(), stderr.String())
+			}
+			if ents, err := os.ReadDir(side); err != nil || len(ents) != 0 {
+				t.Errorf("the refused run wrote %v: %v", ents, err)
+			}
+		})
+	}
+}
