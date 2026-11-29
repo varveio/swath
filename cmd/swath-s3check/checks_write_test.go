@@ -171,24 +171,3 @@ func TestConditionalPutReadbackUnavailable(t *testing.T) {
 		t.Errorf("an unavailable read back was judged a deviation: %v", res.Findings)
 	}
 }
-
-// TestOverwriteEndsUpload: Garage drops an open multipart upload when a
-// plain PUT replaces its key, so the next part answers 404 NoSuchUpload.
-// That is unlike AWS, which keeps the upload: differs, not an error.
-func TestOverwriteEndsUpload(t *testing.T) {
-	e := newEnv(t, quirks{})
-	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
-		if r.Method == http.MethodPut && r.URL.Query().Has("uploadId") {
-			delete(e.f.uploads, r.URL.Query().Get("uploadId"))
-			xmlError(w, 404, "NoSuchUpload")
-			return true
-		}
-		return false
-	})
-	res := e.check(t, "overwrite-order")
-	if res.Verdict != differs || !strings.Contains(strings.Join(res.Findings, " "), "NoSuchUpload") {
-		t.Errorf("got %s %v %q, want differs naming NoSuchUpload", res.Verdict, res.Findings, res.Error)
-	}
-	e.f.setAnswer(nil)
-	e.assertNothingLeft(t, e.cleanup(t))
-}

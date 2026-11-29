@@ -19,7 +19,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"testing"
 	"time"
 	"unicode/utf8"
 
@@ -50,9 +49,6 @@ type quirks struct {
 	tigrisTextTokens    bool // the token is the last key as XML text (U+FFFD for what XML cannot carry)
 	tigrisVersionsFirst bool // a versions page sends its versions before its delete markers
 	tigrisMaxKeys       bool // max-keys over 1,000 is honored
-	// Tigris and R2: a multipart upload dates from its completion, not its
-	// start (AWS), so it replaces a plain PUT made while it was open.
-	completionOrder bool
 	// Never seen; plausible ways to get S3 wrong.
 	inclusiveStartAfter bool // start-after lists the bound itself
 	truncatedNoToken    bool // a truncated page carries no token
@@ -106,7 +102,7 @@ type fakeVersion struct {
 	id     string
 	marker bool
 	body   []byte
-	seq    int // when it became a version (an upload's start, as on AWS)
+	seq    int // when it became a version
 	mod    time.Time
 }
 
@@ -117,18 +113,11 @@ type fakeBucket struct {
 	spelling  map[string]string        // identity -> the key as put last
 }
 
-type fakeUpload struct {
-	bucket, key string
-	seq         int
-	parts       map[int][]byte
-}
-
 // fake is an in-process S3 serving path-style requests for its buckets.
 type fake struct {
 	q       quirks
 	mu      sync.Mutex
 	buckets map[string]*fakeBucket
-	uploads map[string]*fakeUpload
 	seq     int
 	puts    int
 	paths   []string // every request's key path, for the safety test
@@ -139,8 +128,6 @@ type fake struct {
 	// drop, if set, picks requests the fake handles and then cuts the
 	// connection: the write is done and its answer lost.
 	drop func(r *http.Request, key string) bool
-	// uploadPage, if set, is how many uploads a ListMultipartUploads page holds.
-	uploadPage int
 }
 
 // setAnswer and setDrop change the fault hooks under the fake's lock: a
@@ -158,7 +145,7 @@ func (f *fake) setDrop(fn func(r *http.Request, key string) bool) {
 }
 
 func newFake(q quirks, buckets map[string]bool) *fake {
-	f := &fake{q: q, buckets: map[string]*fakeBucket{}, uploads: map[string]*fakeUpload{}}
+	f := &fake{q: q, buckets: map[string]*fakeBucket{}}
 	for name, versioned := range buckets {
 		f.buckets[name] = &fakeBucket{versioned: versioned, objs: map[string][]fakeVersion{}, spelling: map[string]string{}}
 	}
@@ -247,48 +234,8 @@ func (f *fake) handle(w http.ResponseWriter, r *http.Request, name, key string) 
 		}
 		fmt.Fprintf(w, "<VersioningConfiguration>%s</VersioningConfiguration>", status)
 	case key == "" && r.Method == http.MethodHead:
-	case key == "" && r.Method == http.MethodGet && q.Has("uploads"):
-		f.listUploads(w, name, q)
 	case key == "":
 		xmlError(w, 501, "NotImplemented")
-	case r.Method == http.MethodDelete && q.Has("uploadId"):
-		if u := f.uploads[q.Get("uploadId")]; u == nil || u.bucket != name || u.key != key {
-			xmlError(w, 404, "NoSuchUpload")
-			return
-		}
-		delete(f.uploads, q.Get("uploadId"))
-		w.WriteHeader(204)
-	case r.Method == http.MethodPost && q.Has("uploads"):
-		f.seq++
-		id := strconv.Itoa(f.seq)
-		f.uploads[id] = &fakeUpload{bucket: name, key: key, seq: f.seq, parts: map[int][]byte{}}
-		fmt.Fprintf(w, "<InitiateMultipartUploadResult><UploadId>%s</UploadId></InitiateMultipartUploadResult>", id)
-	case r.Method == http.MethodPut && q.Has("uploadId"):
-		u := f.uploads[q.Get("uploadId")]
-		if u == nil {
-			xmlError(w, 404, "NoSuchUpload")
-			return
-		}
-		n, _ := strconv.Atoi(q.Get("partNumber"))
-		u.parts[n] = body
-		w.Header().Set("ETag", etag(body))
-	case r.Method == http.MethodPost && q.Has("uploadId"):
-		u := f.uploads[q.Get("uploadId")]
-		if u == nil {
-			xmlError(w, 404, "NoSuchUpload")
-			return
-		}
-		delete(f.uploads, q.Get("uploadId"))
-		var all []byte
-		for n := 1; n <= len(u.parts); n++ {
-			all = append(all, u.parts[n]...)
-		}
-		seq := u.seq
-		if f.q.completionOrder {
-			seq = 0
-		}
-		w.Header().Set("X-Amz-Version-Id", f.put(b, key, all, seq))
-		fmt.Fprint(w, "<CompleteMultipartUploadResult/>")
 	case r.Method == http.MethodPut:
 		f.putObject(w, r, b, key, body)
 	case r.Method == http.MethodGet || r.Method == http.MethodHead:
@@ -351,36 +298,6 @@ func (f *fake) handle(w http.ResponseWriter, r *http.Request, name, key string) 
 	}
 }
 
-// listUploads answers ListMultipartUploads, f.uploadPage uploads a page
-// (all, if 0), in key and then upload id order.
-func (f *fake) listUploads(w http.ResponseWriter, name string, q url.Values) {
-	type up struct{ key, id string }
-	var all []up
-	for id, u := range f.uploads {
-		if u.bucket == name && strings.HasPrefix(u.key, q.Get("prefix")) {
-			all = append(all, up{u.key, id})
-		}
-	}
-	slices.SortFunc(all, func(x, y up) int { return cmp.Or(strings.Compare(x.key, y.key), strings.Compare(x.id, y.id)) })
-	km, um := q.Get("key-marker"), q.Get("upload-id-marker")
-	all = slices.DeleteFunc(all, func(u up) bool { return u.key < km || u.key == km && u.id <= um })
-	truncated := f.uploadPage > 0 && len(all) > f.uploadPage
-	if truncated {
-		all = all[:f.uploadPage]
-	}
-	var out bytes.Buffer
-	fmt.Fprintf(&out, "<ListMultipartUploadsResult><EncodingType>url</EncodingType><IsTruncated>%v</IsTruncated>", truncated)
-	if truncated {
-		last := all[len(all)-1]
-		fmt.Fprintf(&out, "<NextKeyMarker>%s</NextKeyMarker><NextUploadIdMarker>%s</NextUploadIdMarker>", url.QueryEscape(last.key), last.id)
-	}
-	for _, u := range all {
-		fmt.Fprintf(&out, "<Upload><Key>%s</Key><UploadId>%s</UploadId></Upload>", url.QueryEscape(u.key), u.id)
-	}
-	out.WriteString("</ListMultipartUploadsResult>")
-	w.Write(out.Bytes())
-}
-
 func etag(b []byte) string {
 	s := md5.Sum(b)
 	return `"` + hex.EncodeToString(s[:]) + `"`
@@ -421,7 +338,7 @@ func (f *fake) putObject(w http.ResponseWriter, r *http.Request, b *fakeBucket, 
 		xmlError(w, 412, "PreconditionFailed")
 		return
 	}
-	id := f.put(b, key, body, 0)
+	id := f.put(b, key, body)
 	if !b.versioned && f.q.r2VersionIDs {
 		id = fmt.Sprintf("r2%08x", f.seq)
 	}
@@ -429,30 +346,21 @@ func (f *fake) putObject(w http.ResponseWriter, r *http.Request, b *fakeBucket, 
 	w.Header().Set("ETag", etag(body))
 }
 
-// put adds a version of key; seq 0 is now. It returns the version id.
-func (f *fake) put(b *fakeBucket, key string, body []byte, seq int) string {
+// put adds a version of key, the newest, and returns its id.
+func (f *fake) put(b *fakeBucket, key string, body []byte) string {
 	f.seq++
 	f.puts++
-	if seq == 0 {
-		seq = f.seq
-	}
 	id := f.id(key)
-	v := fakeVersion{id: f.newID(), body: body, seq: seq, mod: time.Now()}
-	if b.suspended { // the new version is "null", replacing the null one
+	v := fakeVersion{id: f.newID(), body: body, seq: f.seq, mod: time.Now()}
+	switch {
+	case b.suspended: // the new version is "null", replacing the null one
 		v.id = "null"
-		vs := append(slices.DeleteFunc(b.objs[id], func(x fakeVersion) bool { return x.id == "null" }), v)
-		slices.SortStableFunc(vs, func(x, y fakeVersion) int { return y.seq - x.seq })
-		b.objs[id] = vs
-	} else if !b.versioned {
+		b.objs[id] = append([]fakeVersion{v}, slices.DeleteFunc(b.objs[id], func(x fakeVersion) bool { return x.id == "null" })...)
+	case !b.versioned:
 		v.id = "null"
-		if cur := b.objs[id]; len(cur) > 0 && cur[0].seq > seq {
-			return v.id // a write that dates from earlier does not replace a later one
-		}
 		b.objs[id] = []fakeVersion{v}
-	} else {
-		vs := append(b.objs[id], v)
-		slices.SortStableFunc(vs, func(x, y fakeVersion) int { return y.seq - x.seq })
-		b.objs[id] = vs
+	default:
+		b.objs[id] = append([]fakeVersion{v}, b.objs[id]...)
 	}
 	b.spelling[id] = key // R2 keeps the spelling put last
 	return v.id
@@ -738,30 +646,4 @@ func (f *fake) listVersions(w http.ResponseWriter, b *fakeBucket, q url.Values) 
 	}
 	out.WriteString("</ListVersionsResult>")
 	w.Write(out.Bytes())
-}
-
-// TestFakeAbortChecksKey: the fake aborts an upload only at its own bucket
-// and key, so a cleanup test cannot pass on a wrong target.
-func TestFakeAbortChecksKey(t *testing.T) {
-	e := newEnv(t, quirks{})
-	tt := e.writer("abort")
-	k := tt.key("k")
-	resp, err := tt.send(tt.bucket, &request{Method: http.MethodPost, Key: k, Query: [][2]string{{"uploads", ""}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := uploadID(resp.Body)
-	for _, s := range []*store{tt.bucket, tt.vers} {
-		key := k + "-other"
-		if s == tt.vers {
-			key = k
-		}
-		resp, err := tt.send(s, &request{Method: http.MethodDelete, Key: key, Query: [][2]string{{"uploadId", id}}})
-		if err != nil || resp.Status != 404 {
-			t.Errorf("abort at %s %q: %v %v, want 404", s.bucket, key, resp, err)
-		}
-	}
-	if len(e.left()) != 1 {
-		t.Errorf("the upload was aborted from the wrong target: %v", e.left())
-	}
 }

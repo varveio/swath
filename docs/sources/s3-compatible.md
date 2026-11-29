@@ -40,14 +40,10 @@ runs were on 2026-11-29 from one 4-vCPU Linux host; the hosted services do not d
 | [LocalStack](#localstack) 3.8 | stores NUL; an invalid-UTF-8 prefix lists nothing (differs) | byte order; `start-after` decoded twice (silent) | repeated tokens (silent); 1,001 keys (minor) | common prefixes out of byte order; the bound's folder returned (stop) | raw markers, not XML (stop) | `If-Match` with a wrong ETag writes (silent) |
 | [SeaweedFS](#seaweedfs) 4.55 | `//` folded (silent); a 1,024-byte key answers 503, an invalid-UTF-8 prefix 500 (not judged) | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [versitygw](#versitygw) 1.11.0 | `//` folded (silent); NUL and 1,024-byte keys answer 500 (not judged); an invalid-UTF-8 prefix matched as raw bytes (differs) | ✓ | repeated tokens (silent) | ✓ | control characters renamed (silent) | ✓ |
-| [Garage](#garage) 2.1.0 | stores a 1,025-byte key (differs); an invalid-UTF-8 prefix refused 403 (not judged) | ✓ | ✓ | the bound's folder returned (stop) | no versioning | `If-None-Match: *` overwrites (silent); a plain PUT ends an open upload (differs) |
+| [Garage](#garage) 2.1.0 | stores a 1,025-byte key (differs); an invalid-UTF-8 prefix refused 403 (not judged) | ✓ | ✓ | the bound's folder returned (stop) | no versioning | `If-None-Match: *` overwrites (silent) |
 | [moto](#moto) 5.2.6 | stores NUL and 1,025-byte keys; refuses a key ending in a newline; an invalid-UTF-8 prefix lists nothing (differs) | ✓ | 1,001 keys (minor) | ✓ | `encoding-type` ignored, not XML (stop) | ✓ |
 | [s3proxy](#s3proxy) | UTF-16 order (stop); refuses `.` and `..` (differs) | ✓ | UTF-16 order (stop) | ✓ | ✓ | ✓ |
 | `swath-replay` | ✓ | ✓ | ✓ | ✓ | read-only | read-only |
-
-On every store checked but AWS and Garage, a multipart upload that completes later wins over a plain PUT made
-while it was open; AWS keeps the later start (and so does Backblaze B2, checked earlier). That differs, and is
-not shown above. Garage dropped the open upload when the plain PUT replaced the key.
 
 Not yet run with `swath-s3check`: Backblaze B2 (what earlier checks found is under
 [S3-compatible stores](s3.md#s3-compatible-stores) on the S3 page) and Wasabi.
@@ -56,9 +52,8 @@ The groups: **keys and order** is `key-charset`, `order-prefix-key`, `order-unno
 `nfd-nfc-distinct`, `prefix-invalid-utf8`, `encoding-roundtrip` and `order-random`; **start keys** is the five
 `start-after-*` and `bounds-special` checks and `long-key-bounds`; **pages** is `token-resume`, `page-shape`
 and `max-keys-cap`; **folders** is `delimiter-spellings`, `prefixes-encoded-order`, `delimiter-paginated` and
-`delimiter-start-after`; **versions** is the three `versions-*` checks; **writes** is `conditional-put`,
-`overwrite-order` and `metadata`. `swath-s3check -list` gives each check's rule and, for a documented one, the
-AWS page that states it.
+`delimiter-start-after`; **versions** is the three `versions-*` checks; **writes** is `conditional-put` and
+`metadata`. `swath-s3check -list` gives each check's rule and, for a documented one, the AWS page that states it.
 
 The runs used the checker at `fca0386f`. Since then it reports an entry at or before `start-after` as a stop,
 not silent, a 200 whose body holds what XML 1.0 cannot carry as a stop, not an error, and the three rules AWS documents (1,000 keys a page;
@@ -70,10 +65,10 @@ table uses those readings.
 ### AWS S3
 
 The reference. Two scratch buckets in `us-east-1`, one with versioning on, signed with temporary credentials:
-all 27 checks conform (1,734 PUTs, 1,954 requests). A check that fails on AWS needs investigating: the check,
-or AWS, has changed. The first run on AWS corrected three checks: AWS refuses a key holding NUL; a signed
-request whose prefix is not valid UTF-8 is refused (403), while unsigned it is read as U+FFFD; and a plain PUT
-made while a multipart upload of its key is open stays current after the upload completes.
+all 27 checks of that run conform (1,734 PUTs, 1,954 requests; one of them, a race of a plain PUT with a
+multipart upload, has since been removed). A check that fails on AWS needs investigating: the check, or AWS, has
+changed. The first run on AWS corrected two checks: AWS refuses a key holding NUL, and a signed request whose
+prefix is not valid UTF-8 is refused (403), while unsigned it is read as U+FFFD.
 
 ### Cloudflare R2
 

@@ -87,7 +87,7 @@ func (e *env) cleanup(t *testing.T) []string {
 	return cleanup(context.Background(), e.stores, es)
 }
 
-// left is what the fake still holds: every version, marker and upload.
+// left is what the fake still holds: every version and marker.
 func (e *env) left() []string {
 	e.f.mu.Lock()
 	defer e.f.mu.Unlock()
@@ -98,9 +98,6 @@ func (e *env) left() []string {
 				out = append(out, fmt.Sprintf("%s %q %s marker=%v", name, b.spelling[id], v.id, v.marker))
 			}
 		}
-	}
-	for id, u := range e.f.uploads {
-		out = append(out, fmt.Sprintf("upload %s %q", id, u.key))
 	}
 	slices.Sort(out)
 	return out

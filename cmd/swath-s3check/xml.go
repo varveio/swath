@@ -159,61 +159,6 @@ func errorCode(body []byte) string {
 	return e.Code
 }
 
-// uploadID is the UploadId of a CreateMultipartUpload answer.
-func uploadID(body []byte) string {
-	var r struct {
-		UploadID string `xml:"UploadId"`
-	}
-	if xml.Unmarshal(body, &r) != nil {
-		return ""
-	}
-	return r.UploadID
-}
-
-// upload is one entry of a ListMultipartUploads answer.
-type upload struct{ Key, ID string }
-
-// uploadsPage is one ListMultipartUploads page.
-type uploadsPage struct {
-	Uploads                           []upload
-	Truncated                         bool
-	NextKeyMarker, NextUploadIDMarker string
-}
-
-// parseUploads parses a ListMultipartUploads body.
-func parseUploads(body []byte) (*uploadsPage, error) {
-	var x struct {
-		XMLName            xml.Name
-		EncodingType       string
-		IsTruncated        bool
-		NextKeyMarker      string
-		NextUploadIDMarker string `xml:"NextUploadIdMarker"`
-		Uploads            []struct {
-			Key      string
-			UploadID string `xml:"UploadId"`
-		} `xml:"Upload"`
-	}
-	if err := xml.Unmarshal(body, &x); err != nil {
-		return nil, fmt.Errorf("ListMultipartUploads XML: %w", err)
-	}
-	if x.XMLName.Local != "ListMultipartUploadsResult" {
-		return nil, fmt.Errorf("ListMultipartUploads answered <%s>", x.XMLName.Local)
-	}
-	p := &uploadsPage{Truncated: x.IsTruncated, NextUploadIDMarker: x.NextUploadIDMarker}
-	var err error
-	if p.NextKeyMarker, err = decode(x.NextKeyMarker, x.EncodingType); err != nil {
-		return nil, err
-	}
-	for _, u := range x.Uploads {
-		k, err := decode(u.Key, x.EncodingType)
-		if err != nil {
-			return nil, err
-		}
-		p.Uploads = append(p.Uploads, upload{k, u.UploadID})
-	}
-	return p, nil
-}
-
 // xmlCarries reports whether XML 1.0 text can hold s: valid UTF-8 of
 // characters XML allows.
 func xmlCarries(s string) bool {

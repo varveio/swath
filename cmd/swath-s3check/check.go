@@ -135,8 +135,7 @@ func (t *checkRun) send(s *store, r *request) (*response, error) {
 // sent, and its outcome after (acked, with the version it made; refused,
 // when the store answered that nothing was made). A write whose answer is
 // lost, or a server error, leaves the intent alone: the cleanup recovers
-// it. A 200 whose body is an S3 error (CompleteMultipartUpload may answer
-// so) made nothing.
+// it. A 200 whose body is an S3 error made nothing.
 func (t *checkRun) write(s *store, op string, r *request) (*response, error) {
 	if err := t.j.add(entry{Store: s.name, Op: op, Key: r.Key}); err != nil {
 		return nil, err

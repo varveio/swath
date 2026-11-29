@@ -7,6 +7,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -28,27 +29,6 @@ func TestVersionDeleteVerified(t *testing.T) {
 	})
 	left := e.cleanup(t)
 	e.assertHonest(t, left)
-}
-
-// TestAbortVerified: a store that answers an abort 204 and keeps the
-// upload. The cleanup lists the key's uploads again and must find it.
-func TestAbortVerified(t *testing.T) {
-	e := newEnv(t, quirks{})
-	k := e.writer("ups").key("k")
-	if err := e.j.add(entry{Store: "bucket", Op: "initiate", Key: k}); err != nil {
-		t.Fatal(err)
-	}
-	e.f.mu.Lock()
-	e.f.handle(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/bkt/"+k+"?uploads", nil), "bkt", k)
-	e.f.mu.Unlock()
-	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
-		if r.Method != http.MethodDelete || !r.URL.Query().Has("uploadId") {
-			return false
-		}
-		w.WriteHeader(204)
-		return true
-	})
-	e.assertHonest(t, e.cleanup(t))
 }
 
 // TestCleanupDeleteError200: a DELETE answered 200 with an <Error> body has
@@ -99,7 +79,7 @@ func TestPlainDeleteLeavesMarker(t *testing.T) {
 	e.f.mu.Lock()
 	b := e.f.buckets["bkt"]
 	b.versioned = true
-	e.f.put(b, key, []byte("k"), 0)
+	e.f.put(b, key, []byte("k"))
 	e.f.mu.Unlock()
 	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, k string) bool {
 		if r.Method != http.MethodDelete || k != key {
@@ -156,4 +136,26 @@ func TestCleanupFolderKey(t *testing.T) {
 		return false
 	})
 	e.assertNothingLeft(t, e.cleanup(t))
+}
+
+// TestCleanupOlderJournalOps: a journal of an earlier version records
+// multipart uploads (initiate, upload, complete, done-upload), which this
+// one does not clean up. The cleanup deletes nothing and names the op, so
+// the earlier version's -cleanup can finish it.
+func TestCleanupOlderJournalOps(t *testing.T) {
+	e := newEnv(t, quirks{})
+	tt := e.writer("old")
+	if _, err := tt.plantKeys("k"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.j.add(entry{Store: "bucket", Op: "initiate", Key: tt.key("o")}); err != nil {
+		t.Fatal(err)
+	}
+	left := e.cleanup(t)
+	if len(left) != 1 || !strings.Contains(left[0], `initiate "`) || !strings.Contains(left[0], "nothing deleted") {
+		t.Errorf("left %v, want the op named and nothing deleted", left)
+	}
+	if len(e.left()) == 0 {
+		t.Error("the cleanup deleted from a journal it does not know")
+	}
 }

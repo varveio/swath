@@ -31,7 +31,7 @@ func TestPreflightVersionsBucket(t *testing.T) {
 		e := newEnv(t, quirks{})
 		e.f.mu.Lock()
 		b := e.f.buckets["vbkt"]
-		e.f.put(b, e.r.root+"preflight", []byte("old"), 0)
+		e.f.put(b, e.r.root+"preflight", []byte("old"))
 		e.f.mu.Unlock()
 		n := e.putsTo("vbkt")
 		if err := e.r.preflight(context.Background()); err == nil {
@@ -44,34 +44,20 @@ func TestPreflightVersionsBucket(t *testing.T) {
 }
 
 // TestPreflightHiddenEntries: the ordinary bucket's run prefix holds no
-// live object but a version behind a delete marker, or an open upload. A
-// lost write's recovery deletes every version of its key and aborts its
-// key's uploads, so the preflight must refuse a prefix that holds any.
+// live object but a version behind a delete marker. A lost write's
+// recovery deletes every version of its key, so the preflight must refuse
+// a prefix that holds one.
 func TestPreflightHiddenEntries(t *testing.T) {
-	t.Run("version behind a marker", func(t *testing.T) {
-		e := newEnv(t, quirks{})
-		e.f.mu.Lock()
-		b := e.f.buckets["bkt"]
-		b.versioned = true
-		e.f.put(b, e.r.root+"old", []byte("old"), 0)
-		e.f.mu.Unlock()
-		req := httptest.NewRequest(http.MethodDelete, "/bkt/"+e.r.root+"old", nil)
-		e.f.mu.Lock()
-		e.f.handle(httptest.NewRecorder(), req, "bkt", e.r.root+"old")
-		e.f.mu.Unlock()
-		if err := e.r.preflight(context.Background()); err == nil {
-			t.Error("the preflight passed a run prefix holding a hidden version")
-		}
-	})
-	t.Run("open upload", func(t *testing.T) {
-		e := newEnv(t, quirks{})
-		e.f.mu.Lock()
-		e.f.uploads["99"] = &fakeUpload{bucket: "bkt", key: e.r.root + "up", parts: map[int][]byte{}}
-		e.f.mu.Unlock()
-		if err := e.r.preflight(context.Background()); err == nil {
-			t.Error("the preflight passed a run prefix holding an open upload")
-		}
-	})
+	e := newEnv(t, quirks{})
+	e.f.mu.Lock()
+	b := e.f.buckets["bkt"]
+	b.versioned = true
+	e.f.put(b, e.r.root+"old", []byte("old"))
+	e.f.handle(httptest.NewRecorder(), httptest.NewRequest(http.MethodDelete, "/bkt/"+e.r.root+"old", nil), "bkt", e.r.root+"old")
+	e.f.mu.Unlock()
+	if err := e.r.preflight(context.Background()); err == nil {
+		t.Error("the preflight passed a run prefix holding a hidden version")
+	}
 }
 
 // TestPreflightVersionsFailure: the ordinary bucket's versions listing

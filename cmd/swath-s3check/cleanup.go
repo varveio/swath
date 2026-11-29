@@ -27,19 +27,20 @@ type plan struct {
 	versions   []string // version ids its writes made
 	unresolved int      // writes whose answer was lost
 	plain      bool     // a write made no version id: the store may not version
-	initiated  int      // upload initiations whose answer was lost
 }
 
 // work is what a journal leaves to clean up.
 type work struct {
-	order   []target // the keys written, in the order first journaled
-	plans   map[target]*plan
-	uploads map[string]target // uploads initiated and not completed, by id
+	order []target // the keys written, in the order first journaled
+	plans map[target]*plan
 }
 
-// planCleanup reads a journal's entries into the work of its cleanup.
-func planCleanup(es []entry) work {
-	w := work{plans: map[target]*plan{}, uploads: map[string]target{}}
+// planCleanup reads a journal's entries into the work of its cleanup. An
+// op it does not know is an error, before anything is deleted: a journal
+// of an earlier version that wrote multipart uploads is cleaned up by
+// that version's -cleanup.
+func planCleanup(es []entry) (work, error) {
+	w := work{plans: map[target]*plan{}}
 	for _, e := range es {
 		if e.Op == "store" {
 			continue
@@ -52,7 +53,7 @@ func planCleanup(es []entry) work {
 			w.order = append(w.order, tg)
 		}
 		switch e.Op {
-		case "put", "delete", "complete":
+		case "put", "delete":
 			p.unresolved++
 		case "acked":
 			p.unresolved--
@@ -63,18 +64,11 @@ func planCleanup(es []entry) work {
 			}
 		case "refused":
 			p.unresolved--
-		case "initiate":
-			p.initiated++
-		case "upload":
-			p.initiated--
-			w.uploads[e.UploadID] = tg
-		case "no-upload":
-			p.initiated--
-		case "done-upload":
-			delete(w.uploads, e.UploadID)
+		default:
+			return work{}, fmt.Errorf("the journal records %s %q, which this version does not clean up (run the -cleanup of the version that wrote it); nothing deleted", e.Op, e.Key)
 		}
 	}
-	return w
+	return w, nil
 }
 
 // written is the keys the journal names, by store.
@@ -95,29 +89,21 @@ func (w work) written() map[string]map[string]bool {
 // version id, is recovered by listing the versions of that one key
 // (ListObjectVersions with the key as the prefix, only entries naming the
 // key exactly) and deleting each; a store that cannot list versions gets a
-// plain delete, and the key must then be gone (HEAD 404). An upload not
-// completed is aborted, and an initiation whose answer was lost is found
-// by listing the uploads of that one key. Deletes are retried while the
-// store throttles or fails; the checks' requests never are.
+// plain delete, and the key must then be gone (HEAD 404). Deletes are
+// retried while the store throttles or fails; the checks' requests never
+// are.
 func cleanup(ctx context.Context, stores map[string]*store, es []entry) []string {
 	if err := bound(stores, es); err != nil {
 		return []string{err.Error()}
 	}
-	w := planCleanup(es)
-	var mu sync.Mutex
+	w, err := planCleanup(es)
+	if err != nil {
+		return []string{err.Error()}
+	}
 	var left []string
-	failed := map[target]bool{} // keys whose clean failed, for a second pass
-	report := func(tg target, what string, err error) string {
-		if what == "" {
-			return fmt.Sprintf("%s %q: %v", tg.store, tg.key, err)
-		}
-		return fmt.Sprintf("%s %q %s: %v", tg.store, tg.key, what, err)
-	}
-	fail := func(tg target, what string, err error) {
-		mu.Lock()
-		defer mu.Unlock()
-		left = append(left, report(tg, what, err))
-	}
+	var mu sync.Mutex
+	failed := map[target]bool{} // keys whose clean failed, for a second pass (under mu)
+	report := func(tg target, err error) string { return fmt.Sprintf("%s %q: %v", tg.store, tg.key, err) }
 	c := cleaner{ctx: ctx, written: w.written()}
 	jobs := make(chan func())
 	var wg sync.WaitGroup
@@ -130,31 +116,13 @@ func cleanup(ctx context.Context, stores map[string]*store, es []entry) []string
 			}
 		}()
 	}
-	for id, tg := range w.uploads {
-		jobs <- func() {
-			s := stores[tg.store]
-			if s == nil {
-				fail(tg, "upload "+id, errNoStore)
-				return
-			}
-			if _, err := c.del(s, tg.key, [][2]string{{"uploadId", id}}); err != nil {
-				fail(tg, "upload "+id, err)
-			}
-		}
-	}
 	for _, tg := range w.order {
-		p := w.plans[tg]
+		s, p := stores[tg.store], w.plans[tg]
+		if s == nil {
+			left = append(left, report(tg, errNoStore))
+			continue
+		}
 		jobs <- func() {
-			s := stores[tg.store]
-			if s == nil {
-				fail(tg, "", errNoStore)
-				return
-			}
-			if p.initiated > 0 {
-				if err := c.abortUploads(s, tg.key); err != nil {
-					fail(tg, "an upload whose initiation was not answered", err)
-				}
-			}
 			if err := c.clean(s, tg.key, p); err != nil {
 				mu.Lock()
 				failed[tg] = true
@@ -172,7 +140,7 @@ func cleanup(ctx context.Context, stores map[string]*store, es []entry) []string
 	})
 	for _, tg := range again {
 		if err := c.clean(stores[tg.store], tg.key, w.plans[tg]); err != nil {
-			left = append(left, report(tg, "", err))
+			left = append(left, report(tg, err))
 		}
 	}
 	slices.Sort(left)
@@ -201,7 +169,7 @@ func (c cleaner) send(s *store, r *request) (*response, error) {
 	}
 }
 
-// del deletes key (with q's version or upload id); a key or version
+// del deletes key (with q's version id, if any); a key or version
 // already gone (404) is no error.
 func (c cleaner) del(s *store, key string, q [][2]string) (*response, error) {
 	resp, err := c.send(s, &request{Method: http.MethodDelete, Key: key, Query: q})
@@ -404,59 +372,6 @@ func (c cleaner) versionsOf(s *store, key string) ([]string, error) {
 		}
 	}
 	return nil, fmt.Errorf("the versions of %q did not end within %d pages", key, pageLimit)
-}
-
-// abortUploads aborts every open upload of key, then lists them again: a
-// store may answer an abort and keep the upload.
-func (c cleaner) abortUploads(s *store, key string) error {
-	err := c.eachUpload(s, key, func(id string) error {
-		if _, err := c.del(s, key, [][2]string{{"uploadId", id}}); err != nil {
-			return fmt.Errorf("upload %s: %w", id, err)
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	return c.eachUpload(s, key, func(id string) error {
-		return fmt.Errorf("upload %s: the abort was answered as done, and the upload is still listed", id)
-	})
-}
-
-// eachUpload calls fn with the id of each open upload of key, through
-// every page of the key's uploads listing.
-func (c cleaner) eachUpload(s *store, key string, fn func(id string) error) error {
-	base := [][2]string{{"uploads", ""}, {"encoding-type", "url"}, {"prefix", key}}
-	q := base
-	for range pageLimit {
-		resp, err := c.send(s, &request{Method: http.MethodGet, Query: q})
-		if err != nil {
-			return err
-		}
-		if code := errorCode(resp.Body); resp.Status != http.StatusOK || code != "" {
-			return fmt.Errorf("listing its uploads: %w", &statusError{resp.Status, code})
-		}
-		p, err := parseUploads(resp.Body)
-		if err != nil {
-			return err
-		}
-		for _, u := range p.Uploads {
-			if u.Key != key {
-				continue
-			}
-			if err := fn(u.ID); err != nil {
-				return err
-			}
-		}
-		switch {
-		case !p.Truncated || p.NextKeyMarker > key:
-			return nil
-		case p.NextKeyMarker == "" || p.NextUploadIDMarker == "":
-			return errors.New("listing its uploads: a truncated page with no NextKeyMarker or NextUploadIdMarker")
-		}
-		q = append(slices.Clone(base), [2]string{"key-marker", p.NextKeyMarker}, [2]string{"upload-id-marker", p.NextUploadIDMarker})
-	}
-	return fmt.Errorf("the uploads of %q did not end within %d pages", key, pageLimit)
 }
 
 // gone reports whether s says key (at version v, if given) does not exist.

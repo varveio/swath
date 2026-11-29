@@ -38,9 +38,6 @@ func assertClean(t *testing.T, run fakeRun) {
 			t.Errorf("bucket %s holds %d keys after the cleanup", name, len(b.objs))
 		}
 	}
-	if len(run.f.uploads) > 0 {
-		t.Errorf("%d uploads left", len(run.f.uploads))
-	}
 	for _, p := range run.f.paths {
 		if p != "" && !strings.HasPrefix(p, run.root) {
 			t.Errorf("a request outside the run's prefix: %q", p)
@@ -102,7 +99,6 @@ func quirkCases() []quirkCase {
 		{"b2LatestEachPage", quirks{b2LatestEachPage: true}, map[string]string{"versions-latest": "deviates silent"}},
 		{"b2EncodedCPOrder", quirks{b2EncodedCPOrder: true}, map[string]string{"delimiter-spellings": "deviates stop", "prefixes-encoded-order": "deviates stop"}},
 		{"b2NoConditional", quirks{b2NoConditional: true}, map[string]string{"conditional-put": "deviates stop"}},
-		{"completionOrder", quirks{completionOrder: true}, map[string]string{"overwrite-order": "differs"}},
 		{"tigrisTextTokens", quirks{tigrisTextTokens: true}, map[string]string{"token-resume": "deviates silent"}},
 		{"tigrisVersionsFirst", quirks{tigrisVersionsFirst: true}, map[string]string{"versions-interleave": "differs"}},
 		{"tigrisMaxKeys", quirks{tigrisMaxKeys: true}, map[string]string{"max-keys-cap": "deviates minor"}},
@@ -141,8 +137,8 @@ func TestErrorsAreNotConforms(t *testing.T) {
 	run = runOnFake(t, quirks{}, true, func(f *fake) { f.q.fail500 = true })
 	for _, res := range run.order {
 		want := failed // every check that lists can only fail
-		if slices.Contains([]string{"conditional-put", "overwrite-order"}, res.ID) {
-			want = conforms // they do not list
+		if res.ID == "conditional-put" {
+			want = conforms // it does not list
 		}
 		if res.Verdict != want {
 			t.Errorf("%s on a store that answers every listing with 500: %s %v, want %s", res.ID, outcome(res), res.Findings, want)
@@ -158,8 +154,8 @@ func TestErrorBodyIsNotAPage(t *testing.T) {
 	for _, res := range run.order {
 		want := failed
 		switch {
-		case slices.Contains([]string{"conditional-put", "overwrite-order"}, res.ID):
-			continue // they do not list
+		case res.ID == "conditional-put":
+			continue // it does not list
 		case strings.HasPrefix(res.ID, "versions-"):
 			want = skipped // no versions bucket in this run
 		}

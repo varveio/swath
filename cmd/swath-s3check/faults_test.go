@@ -68,40 +68,6 @@ func TestNoWriteAccessFailsSetup(t *testing.T) {
 	}
 }
 
-// TestCompleteWithEmbeddedError: CompleteMultipartUpload may answer 200
-// with an <Error> body. That is a failed completion: the check is an error
-// and the cleanup still aborts the upload.
-func TestCompleteWithEmbeddedError(t *testing.T) {
-	e := newEnv(t, quirks{})
-	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
-		if r.Method == http.MethodPost && r.URL.Query().Has("uploadId") {
-			fmt.Fprint(w, "<Error><Code>InternalError</Code><Message>We encountered an internal error.</Message></Error>")
-			return true
-		}
-		return false
-	})
-	if res := e.check(t, "overwrite-order"); res.Verdict != failed {
-		t.Errorf("overwrite-order after a failed completion: %s %v %s", res.Verdict, res.Findings, res.Error)
-	}
-	e.f.setAnswer(nil)
-	e.assertNothingLeft(t, e.cleanup(t))
-}
-
-// TestLostInitiation: a CreateMultipartUpload that succeeds with its
-// answer lost leaves an upload the journal has no id for; the cleanup must
-// still abort it (or name it).
-func TestLostInitiation(t *testing.T) {
-	e := newEnv(t, quirks{})
-	e.f.setDrop(func(r *http.Request, key string) bool {
-		return r.Method == http.MethodPost && r.URL.Query().Has("uploads")
-	})
-	if res := e.check(t, "overwrite-order"); res.Verdict != failed {
-		t.Errorf("overwrite-order after a lost initiation: %s %v %s", res.Verdict, res.Findings, res.Error)
-	}
-	e.f.setDrop(nil)
-	e.assertNothingLeft(t, e.cleanup(t))
-}
-
 // TestScrubErrorsAndRawBodies: a transport error names the request URL,
 // and a body that is not UTF-8 is kept as base64; neither may carry the
 // access key id or an account id into a receipt.

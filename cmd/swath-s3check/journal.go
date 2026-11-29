@@ -14,18 +14,15 @@ import (
 )
 
 // entry is one line of the journal. A write is journaled twice: its intent
-// before it is sent (Op put, delete, complete; initiate for a multipart
-// upload), and its outcome once answered (acked, with the version id it
-// made, if any; refused, when the store answered that nothing was made;
-// upload, with the id of an initiated upload, or no-upload; done-upload,
-// when one is completed). An intent with no outcome is a write whose answer was lost:
-// it may or may not have happened.
+// before it is sent (Op put or delete), and its outcome once answered
+// (acked, with the version id it made, if any; refused, when the store
+// answered that nothing was made). An intent with no outcome is a write
+// whose answer was lost: it may or may not have happened.
 type entry struct {
 	Store     string `json:"store"`
 	Op        string `json:"op"`
 	Key       string `json:"key"`
 	VersionID string `json:"version_id,omitempty"`
-	UploadID  string `json:"upload_id,omitempty"`
 }
 
 // journal records every write of a run on disk before it is sent, so the

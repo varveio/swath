@@ -130,11 +130,10 @@ func (r *runner) preflight(ctx context.Context) error {
 		}
 	}
 	if r.phase != readOnly {
-		// Hidden entries: a version behind a delete marker, an open upload.
-		// A lost write's recovery deletes every version of its key and aborts
-		// its key's uploads, so they must all be the run's. The versions
-		// bucket must list both; on the other, a store that cannot (501, or a
-		// refusal) is left to recovery to report.
+		// Hidden entries: a version behind a delete marker. A lost write's
+		// recovery deletes every version of its key, so they must all be the
+		// run's. The versions bucket must list them; on the other, a store
+		// that does not (501) is left to recovery to report.
 		for _, s := range []*store{r.bucket, r.vers} {
 			if s == nil {
 				continue
@@ -164,40 +163,28 @@ func (r *runner) preflight(ctx context.Context) error {
 	return nil
 }
 
-// unused checks that s holds no version and no upload under the run's
-// prefix. A store that does not list them at all (501) passes, unless
-// strict: its recovery never deletes by version. Any other failure is an
-// error: it says nothing about what the prefix holds, and a lost write's
-// recovery deletes every version and aborts every upload of its key.
+// unused checks that s holds no version under the run's prefix. A store
+// that does not list versions at all (501) passes, unless strict: its
+// recovery never deletes by version. Any other failure is an error: it
+// says nothing about what the prefix holds, and a lost write's recovery
+// deletes every version of its key.
 func (r *runner) unused(ctx context.Context, s *store, strict bool) error {
-	for _, l := range []struct{ what, param string }{{"versions", "versions"}, {"uploads", "uploads"}} {
-		resp, err := s.send(ctx, &request{Method: http.MethodGet, Query: [][2]string{{l.param, ""}, {"encoding-type", "url"}, {"prefix", r.root}, {"max-keys", "1"}, {"max-uploads", "1"}}})
-		if err != nil {
-			return err
+	resp, err := s.send(ctx, &request{Method: http.MethodGet, Query: [][2]string{{"versions", ""}, {"encoding-type", "url"}, {"prefix", r.root}, {"max-keys", "1"}}})
+	if err != nil {
+		return err
+	}
+	if code := errorCode(resp.Body); resp.Status != http.StatusOK || code != "" {
+		if resp.Status == http.StatusNotImplemented && !strict {
+			return nil
 		}
-		if code := errorCode(resp.Body); resp.Status != http.StatusOK || code != "" {
-			if resp.Status == http.StatusNotImplemented && !(strict && l.what == "versions") {
-				continue
-			}
-			return fmt.Errorf("listing the run's prefix's %s, to see it holds none: %d %s", l.what, resp.Status, code)
-		}
-		var held bool
-		if l.what == "versions" {
-			vp, err := parseVersions(resp.Body)
-			if err != nil {
-				return err
-			}
-			held = len(vp.Entries) > 0 || vp.Truncated
-		} else {
-			up, err := parseUploads(resp.Body)
-			if err != nil {
-				return err
-			}
-			held = len(up.Uploads) > 0 || up.Truncated
-		}
-		if held {
-			return fmt.Errorf("the run's prefix %q already holds %s", r.root, l.what)
-		}
+		return fmt.Errorf("listing the run's prefix's versions, to see it holds none: %d %s", resp.Status, code)
+	}
+	vp, err := parseVersions(resp.Body)
+	if err != nil {
+		return err
+	}
+	if len(vp.Entries) > 0 || vp.Truncated {
+		return fmt.Errorf("the run's prefix %q already holds versions", r.root)
 	}
 	return nil
 }

@@ -22,7 +22,7 @@ func TestJournalBound(t *testing.T) {
 	}
 	e.f.mu.Lock()
 	e.f.buckets["other"] = &fakeBucket{objs: map[string][]fakeVersion{}, spelling: map[string]string{}}
-	e.f.put(e.f.buckets["other"], k, []byte("not the run's"), 0)
+	e.f.put(e.f.buckets["other"], k, []byte("not the run's"))
 	e.f.mu.Unlock()
 	es, err := readJournal(e.jpath)
 	if err != nil {

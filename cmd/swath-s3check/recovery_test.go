@@ -6,7 +6,6 @@ package main
 import (
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -14,7 +13,7 @@ import (
 // bareDelete answers a plain DELETE of a versioned key as some stores do:
 // the marker is made, but the answer names neither it nor its id.
 func bareDelete(e *env, w http.ResponseWriter, r *http.Request, key string) bool {
-	if r.Method != http.MethodDelete || r.URL.Query().Has("versionId") || r.URL.Query().Has("uploadId") {
+	if r.Method != http.MethodDelete || r.URL.Query().Has("versionId") {
 		return false
 	}
 	e.f.serve(r, key)
@@ -137,7 +136,7 @@ func TestCleanupSuspendedVersioning(t *testing.T) {
 			tt := e.writer("susp")
 			k := tt.key("k")
 			e.f.mu.Lock()
-			e.f.put(e.f.buckets["sbkt"], k+"-other", []byte("x"), 0) // not the run's: must stay
+			e.f.put(e.f.buckets["sbkt"], k+"-other", []byte("x")) // not the run's: must stay
 			e.f.mu.Unlock()
 			if lost {
 				e.lostPut(t, tt, s, k)
@@ -154,50 +153,6 @@ func TestCleanupSuspendedVersioning(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestInitiationUnresolved: an initiation answered 500, or 200 with no
-// UploadId, may still have made an upload. The cleanup must find it.
-func TestInitiationUnresolved(t *testing.T) {
-	for _, answer := range []string{"500", "no id"} {
-		t.Run(answer, func(t *testing.T) {
-			e := newEnv(t, quirks{})
-			e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
-				if r.Method != http.MethodPost || !r.URL.Query().Has("uploads") {
-					return false
-				}
-				e.f.handle(httptest.NewRecorder(), r, "bkt", key) // the upload is made
-				if answer == "500" {
-					xmlError(w, 500, "InternalError")
-				} else {
-					fmt.Fprint(w, "<InitiateMultipartUploadResult></InitiateMultipartUploadResult>")
-				}
-				return true
-			})
-			if res := e.check(t, "overwrite-order"); res.Verdict != failed {
-				t.Errorf("overwrite-order: %s %v %s", res.Verdict, res.Findings, res.Error)
-			}
-			e.f.setAnswer(nil)
-			e.assertNothingLeft(t, e.cleanup(t))
-		})
-	}
-}
-
-// TestAbortUploadsPaginated: the uploads of a key may span pages.
-func TestAbortUploadsPaginated(t *testing.T) {
-	e := newEnv(t, quirks{})
-	tt := e.writer("ups")
-	k := tt.key("k")
-	if err := e.j.add(entry{Store: "bucket", Op: "initiate", Key: k}); err != nil {
-		t.Fatal(err)
-	}
-	e.f.mu.Lock()
-	for range 3 {
-		e.f.handle(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/bkt/"+k+"?uploads", nil), "bkt", k)
-	}
-	e.f.mu.Unlock()
-	e.f.uploadPage = 1
-	e.assertNothingLeft(t, e.cleanup(t))
 }
 
 // TestRecoveryMangledVersionKey: a store that lists a key holding a C0

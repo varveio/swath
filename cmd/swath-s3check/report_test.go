@@ -20,14 +20,14 @@ var lastModified = regexp.MustCompile(`<LastModified>[^<]*</LastModified>`)
 
 // TestReportGolden: -report renders a receipt, here of a run against a
 // fake with a measured deviation (MinIO's start-after inside a folder), a
-// missing feature (B2's 501 to conditional writes) and a difference
-// (R2's and Tigris's completion order), as testdata's golden Markdown.
-// It reads nothing but the receipt: no endpoint, no credentials, and
-// leaves out where each check was seen before. Run with UPDATE=1 to
-// rewrite it.
+// missing feature (B2's 501 to conditional writes) and a difference (a
+// prefix that is not UTF-8 matched as bytes), as testdata's golden
+// Markdown. It reads nothing but the receipt: no endpoint, no
+// credentials, and leaves out where each check was seen before. Run with
+// UPDATE=1 to rewrite it.
 func TestReportGolden(t *testing.T) {
 	const golden = "testdata/report.golden"
-	run := runOnFake(t, quirks{minioFolder: true, b2NoConditional: true, completionOrder: true}, true)
+	run := runOnFake(t, quirks{minioFolder: true, b2NoConditional: true, bytePrefix: true}, true)
 	rc := &receipt{Tool: "swath-s3check", Version: "v0.5.0 0123456789abcdef", Started: nowForTest,
 		Endpoint: "https://s3.ACCOUNT.example.com", Region: "us-east-1", Bucket: "bkt", Versions: "vbkt",
 		Prefix: run.root, Results: run.order}

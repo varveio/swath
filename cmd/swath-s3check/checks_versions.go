@@ -28,7 +28,7 @@ var history = []struct {
 // writeHistory writes history on the versioned bucket and returns the
 // entries ListObjectVersions must send, in S3's order: keys in byte order,
 // each key's newest first, as the version ids of the writes' own answers
-// say (LastModified can tie, and dates a multipart upload from its start).
+// say (LastModified can tie).
 func (t *checkRun) writeHistory() ([]version, error) {
 	byKey := map[string][]version{}
 	for _, h := range history {
