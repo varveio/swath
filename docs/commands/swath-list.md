@@ -20,7 +20,8 @@ receives a [swath dataset](../dataset.md): sorted Parquet parts and a `manifest.
 `-o gs://BUCKET[/PREFIX]`, `-o s3://BUCKET[/PREFIX]` or `-o az://ACCOUNT/CONTAINER[/PREFIX]`, with `--work-dir DIR`,
 writes the dataset straight to Google Cloud Storage, S3 or Azure Blob Storage ([A dataset in a bucket](../dataset.md#a-dataset-in-a-bucket)): its
 parts are uploaded as they close, its manifest is created only if the prefix holds none, and `DIR` is a local
-work directory for the lock, the journal and spill, which [`swath resume DIR`](swath-resume.md) continues. The
+work directory for the lock, the journal and spill, which [`swath resume DIR`](swath-resume.md) continues
+(a run listed by key ranges; a folder walk or an Azure hierarchical namespace keeps no journal and is run again). The
 destination has its own credentials, region and endpoint ([Writing to a bucket](../production.md#writing-to-a-bucket)). A name ending in
 an extension swath does not write (`.csv`, `.json`, `.txt`, a bare `.gz`, ...), `--overwrite` of a bucket
 prefix and a destination that overlaps a `gs://`, `s3://` or `az://` SOURCE are refused.
@@ -29,7 +30,7 @@ TSV and JSONL rows carry the source's columns under the dataset's names, by defa
 `last_modified` and the rest of the source's schema; `--columns` chooses them and their order, and the table
 puts `key` last ([Output](../output.md#text-rows)). Every format and every source lists in ascending byte
 order of the key. A local tree lists its directories too (kind `dir`, the key ending
-in `/`) unless `--no-dirs`. A local SOURCE that is a file lists as its one row, read as the same entry would be
+in `/`) unless `--no-dirs`, and so does an Azure hierarchical namespace (a key ending in `/`). A local SOURCE that is a file lists as its one row, read as the same entry would be
 in a listing of its parent: at the `--metadata` tier, and a symbolic link as the link, not its target.
 
 A dataset directory must be new or empty; `--overwrite` replaces a previous swath dataset there, and
@@ -37,8 +38,9 @@ nothing else, keeping it readable until the new one commits ([Overwrite and
 refresh](../resume-and-refresh.md#overwrite-and-refresh)). A text file is written beside its name and renamed into place when complete, so a failed run
 leaves the previous file as it was; it always replaces the file, with or without `--overwrite`. A reader that closes stdout early (`| head`) ends the run with exit 0.
 
-Only a dataset run of an object store keeps a journal: if it is interrupted, [`swath resume`](swath-resume.md)
-continues it. Text output and local trees are run again.
+Only a dataset run listed by key ranges keeps a journal (S3 and S3-compatible stores, GCS, flat-namespace Azure
+Blob): if it is interrupted, [`swath resume`](swath-resume.md) continues it. Text output, local trees, folder walks
+(S3 `--s3-listing tree`, the default on Cloudflare R2; Vercel Blob) and Azure hierarchical namespaces are run again.
 
 The [filters](../filters.md) keep or drop rows by key, size, time and storage class. A filtered dataset says
 so in its manifest.
@@ -206,6 +208,16 @@ so in its manifest.
 
   Default: AWS_USE_DUALSTACK_ENDPOINT. Refused with --endpoint-url, where it would select nothing.
 
+- <a id="option-s3-compat"></a>[`--s3-compat auto|s3|r2|b2`](#option-s3-compat)\
+  the S3-compatible store the bucket is on (default `auto`)
+
+  auto: by the endpoint's host name: Cloudflare R2 (\*.r2.cloudflarestorage.com) is r2, Backblaze B2 (\*.backblazeb2.com) is b2, any other s3. r2 does not list keys in byte order, so --s3-listing auto lists it folder by folder; b2 has its versions pages repaired and its 1,024-byte keys listed past. Give r2 or b2 for that store behind another host name, s3 to allow for no difference.
+
+- <a id="option-s3-listing"></a>[`--s3-listing auto|range|tree`](#option-s3-listing)\
+  list by key ranges (range) or folder by folder (tree) (default `auto`)
+
+  auto: key ranges, except on Cloudflare R2 (--s3-compat), which does not list keys in byte order: folder by folder there. tree lists each folder by continuation tokens, read whole and sorted in memory; no --all-versions, and a dataset run cannot be resumed. Part of the resume identity.
+
 - <a id="option-s3-fetch-owner"></a>[`--s3-fetch-owner`](#option-s3-fetch-owner)\
   fill owner_id and owner_display_name
 
@@ -242,7 +254,7 @@ so in its manifest.
 - <a id="option-azure-assume-flat"></a>[`--azure-assume-flat`](#option-azure-assume-flat)\
   assume a flat namespace where the account will not tell
 
-  For when Get Account Information and the Data Lake host's Filesystem Get Properties are both refused or silent (a Data Lake host that refuses the account for soft delete or blob events already establishes a flat one); a hierarchical namespace they report still refuses. Frozen for resume and shown in the report.
+  For when Get Account Information and the Data Lake host's Filesystem Get Properties are both refused or silent (a Data Lake host that refuses the account for soft delete or blob events already establishes a flat one); a hierarchical namespace that they or a probe listing show is listed directory by directory. Frozen for resume and shown in the report.
 
 ### Local
 
@@ -263,7 +275,7 @@ so in its manifest.
 ### Performance
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
-  listing workers (default 64; a local tree: 4 per CPU, at most 64)
+  listing workers (normally 64; source-specific defaults may differ)
 
   Raise it (128, 256) for a large listing the service does not throttle: listing waits on round trips, not the CPU; lower it when it throttles at the default.
 

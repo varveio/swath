@@ -29,7 +29,12 @@ a synonym in technical claims. A broad introduction may say “objects—the fil
 the bucket” once.
 
 Use **prefix** for a key prefix. Directory or folder language is acceptable only when
-describing a user interface or a dataset's physical output directory.
+describing a user interface or a dataset's physical output directory, with two exceptions.
+**Folder** names a key prefix ending in `/` where a listing groups keys by `/`: the **folder
+walk** (S3 `--s3-listing tree`, Vercel Blob), which "lists folder by folder". An Azure
+hierarchical namespace has real **directories**, and is listed "directory by directory". The
+other listing is "by key ranges"; "range engine" and "tree" are names for the internals pages
+and the flag's value, not for user pages.
 
 ### Local trees: entry, file, and directory
 

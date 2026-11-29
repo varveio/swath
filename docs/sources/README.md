@@ -6,14 +6,16 @@ working command, authentication and permissions, its own options, writing a data
 | Source | URL | Lists | Every version (`--all-versions`) | Resume of a dataset run | A dataset written to it (`-o`) |
 |---|---|---|---|---|---|
 | [Local and mounted filesystems](local.md) | a path | files and directories | – | no: an interrupted run is run again | a local directory |
-| [Amazon S3 and S3-compatible stores](s3.md) | `s3://BUCKET[/PREFIX]` | current objects of a general-purpose bucket | versions and delete markers | yes | `-o s3://BUCKET/PREFIX` |
+| [Amazon S3 and S3-compatible stores](s3.md) | `s3://BUCKET[/PREFIX]` | current objects of a general-purpose bucket | versions and delete markers (not on Cloudflare R2 or in a folder walk) | yes, except a folder walk (`--s3-listing tree`, the default on Cloudflare R2) | `-o s3://BUCKET/PREFIX` (not to Backblaze B2, which has no conditional writes) |
 | [Google Cloud Storage](gcs.md) | `gs://BUCKET[/PREFIX]` | current objects | live and noncurrent generations | yes | `-o gs://BUCKET/PREFIX` |
-| [Azure Blob Storage](azure.md) | `az://ACCOUNT/CONTAINER[/PREFIX]` | current blobs of a flat namespace | versions, snapshots and soft-deleted blobs | yes | `-o az://ACCOUNT/CONTAINER/PREFIX` |
+| [Azure Blob Storage](azure.md) | `az://ACCOUNT/CONTAINER[/PREFIX]` | current blobs; directories on hierarchical namespaces | versions, snapshots and soft-deleted blobs on flat namespaces | flat namespaces | `-o az://ACCOUNT/CONTAINER/PREFIX` |
+| [Vercel Blob](vercel.md) | `vercel://store_ID[/prefix]` | current blobs | no | no | not supported |
 
-A dataset of any source can be written to a local directory (`-o DIR`) or to any of the three object stores
-(`-o` a bucket prefix with `--work-dir DIR`).
+A dataset of any source can be written to a local directory (`-o DIR`) or to S3 (not Backblaze B2), GCS or Azure
+Blob (`-o` a bucket prefix with `--work-dir DIR`). Vercel Blob is not a destination.
 
-swath reads listings only: it needs permission to list, never to read or write objects. Each object-store
+swath reads listings only: it never reads or writes object contents. Vercel Blob requires a read-write token
+even for listing; other providers can use listing permissions alone. Each object-store
 listing sends requests the provider may charge for; the run report estimates their cost on AWS S3 and GCS
 ([Cost](../size-a-run.md#cost)).
 
@@ -26,9 +28,10 @@ What has also run against the service itself, as recorded in [measurements](../i
 |---|---|---|---|---|
 | Local and mounted filesystems | real filesystems; benchmarks on synthetic trees | – | yes | – |
 | Amazon S3 | one bucket of 1.09 billion objects; 35 public buckets of 50.6 billion in all | seven small public buckets | fakes only | anonymous only |
-| S3-compatible stores | MinIO, which omits keys from some listings: swath stops such a listing with `omitted_keys`, but can miss them in a versions listing ([S3-compatible stores](s3.md#s3-compatible-stores)). Cloudflare R2, one bucket of 186,916 empty objects: exact where no key is a prefix of another and every key is in NFC; otherwise R2 lists out of byte order and swath stopped with `protocol`, or, in one run, missed 40 folder markers without an error ([Cloudflare R2](s3.md#cloudflare-r2)). Ceph and others not run | not run (R2 has no versioning) | R2: one dataset of 83,435 rows | MinIO access keys; R2 API token keys |
+| S3-compatible stores | MinIO, which omits keys from some listings: swath stops such a listing with `omitted_keys`, but can miss them in a versions listing ([S3-compatible stores](s3.md#s3-compatible-stores)). Cloudflare R2, listed folder by folder by default (by key ranges one listing missed keys and exited 0): exact on 21 test shapes and on 83,435 keys at 256 workers, a bucket holding both spellings of a folder name stopping with `protocol` ([Cloudflare R2](s3.md#cloudflare-r2)). Backblaze B2: 107,516 keys exact by key ranges, 1,024-byte keys included. Ceph and others not run | Backblaze B2: 1,115 entries over 8 keys, matching B2's native listing | one dataset of 83,435 rows written to Cloudflare R2; not to Backblaze B2 (refused) | access keys (MinIO, Cloudflare R2, Backblaze B2) |
 | Google Cloud Storage | a bucket of 5.1 million objects; public buckets | one small public bucket | yes: the datasets of the 35 S3 buckets | default credentials, anonymous |
-| Azure Blob Storage | a public container of 1.84 million blobs | fakes only | fakes only | anonymous only; SAS, Shared Key and Entra ID not run |
+| Azure Blob Storage | a public container of 1.84 million blobs; a public hierarchical-namespace container of 1,041 entries, exact | fakes only | fakes only | anonymous only; SAS, Shared Key and Entra ID not run |
+| Vercel Blob | private store: 1,041 objects, compared with two independent listings; CLI and Parquet at one/eight workers on 29 edge-case objects | not supported | not supported | store read-write token |
 
 Runs killed and resumed against a real store are the small versioned runs above and MinIO; every other kill and
 resume is tested against fakes and replays. Credential renewal during a run has not been seen against a real
@@ -39,8 +42,9 @@ store other than AWS, compare one prefix's object count with an independent list
 ## Credentials on every object store
 
 Without `--anonymous`, swath uses the provider's credentials and stops before listing (exit 1, cause `auth`)
-when there are none or they do not load. It never falls back to unsigned requests: a public bucket or
-container needs `--anonymous`, which sends no credentials whatever the environment holds. The error is one
+when there are none or they do not load. It never falls back to unsigned requests. Where a provider supports
+anonymous listing, a public bucket or container needs `--anonymous`, which sends no credentials whatever
+the environment holds. The error is one
 line naming the credential source and the cause's first line; `-v` shows the whole cause
 ([troubleshooting](../troubleshooting.md#credentials-could-not-be-loaded)).
 
@@ -61,7 +65,7 @@ The report's `diagnostics.source.stats` says where the credentials came from (`c
 
 ## Endpoints and TLS
 
-`--endpoint-url URL` sends requests to another service than the provider's own: an S3-compatible store, an
+For S3, GCS and Azure Blob, `--endpoint-url URL` sends requests to another service than the provider's own: an S3-compatible store, an
 emulator (MinIO, fake-gcs-server, Azurite). It must be `http` or `https` with a host; user information
 (`user:password@`), a query and a fragment are refused. The endpoint is part of the run's identity: a resume
 uses the same one. There is no cost estimate for a custom endpoint. An endpoint that has never answered and
@@ -75,7 +79,7 @@ may give either again; `--verify-ssl` undoes a recorded `--no-verify-ssl`.
 
 ## Object-store requests
 
-S3, GCS and Azure Blob share the request options:
+S3, GCS, Azure Blob and Vercel Blob share the request options:
 
 | Option | Default | Effect |
 |---|---|---|
@@ -90,4 +94,5 @@ to the queue and is tried again later. `--stall-timeout` and
 Throttling and how to tune for it: [Watch and tune a run](../watch-a-run.md#throttling).
 
 More on each provider, for contributors: [S3](../internals/providers/s3.md), [GCS](../internals/providers/gcs.md),
-[Azure Blob](../internals/providers/azblob.md), [local filesystems](../internals/providers/local.md).
+[Azure Blob](../internals/providers/azblob.md), [local filesystems](../internals/providers/local.md), and the folder
+and directory walks ([tree sources](../internals/tree-sources.md)), Vercel Blob among them.

@@ -21,7 +21,7 @@ Notable changes per release. The human summary of the current release is in the
   width, with color or without, and with columns of the program's own (a heading, an alignment and one formatted
   cell per row, a `(N more)` row's included or blank), dropping columns in a stated order on a narrow terminal.
   `Cells`, `Clip`, `Size`, `Count` and `Grouped` are the view's measures and number forms. `swath du` now draws its
-  view with the package; what it prints is unchanged. The reader module now requires `golang.org/x/text` for the
+  view with the package; what it prints is unchanged. Package `reader/du/tree` requires `golang.org/x/text` for the
   package's width tables (#693).
 - `command.ListOptions.Root`, a `command.HeldRoot`, lists a local directory the calling program has already opened
   (`O_DIRECTORY|O_NOFOLLOW`) instead of a `Source` path, on Linux and macOS: every directory is opened relative to
@@ -45,6 +45,50 @@ Notable changes per release. The human summary of the current release is in the
   `FoldRows`, which checks each summed column's presence, physical type and row values. A dataset
   `Dataset.CheckSchema` would refuse can now be refused with another error class, or summed where a logical
   annotation alone was wrong, for a caller that skips that check.
+- Azure Blob accounts with a hierarchical namespace (Data Lake Storage Gen2) are listed. swath reads the
+  account's namespace at the start, as before, and where it is hierarchical walks directories instead of
+  key ranges: `swath list`, `swath du` and a dataset work, the rows are in byte order as on a flat account,
+  and each directory is a row too (a key ending in `/`). A large directory is split and read in
+  parallel. The source URL must name a directory (a prefix ending in `/`, or the container), `--include`
+  narrows to matching directories, and a recursive `--exclude` skips a covered subtree without listing it.
+  Not yet on such an account: `swath resume`, `--seed-from`, `--all-versions` (and snapshots or deleted
+  blobs), `--sequential`, `--max-keys` and `--trace`, each refused. A flat account lists as before
+  ([Azure Blob](docs/sources/azure.md)) (#702).
+- `--s3-listing auto|range|tree` (S3). `tree` lists a bucket folder by folder: each folder is read whole by
+  continuation tokens, checked and sorted, relying on no listing order and no start key, and the output is in
+  byte order as before. `auto`, the default, lists by key ranges as before, except on Cloudflare R2 (a host
+  under `r2.cloudflarestorage.com`, or `--s3-compat r2`), where it walks folders and says so: R2 does not list keys in byte
+  order, and by key ranges a listing there could miss keys and exit 0 (40 folder markers in one measured run).
+  `--s3-listing range` keeps the range engine on R2, with a warning. The folder walk holds a folder in memory
+  (at most 64 MiB for one, 256 MiB at once; past that the run stops with `folder_limit`), takes no
+  `--all-versions`, `--seed-from` or key-range option, and its dataset runs cannot be resumed. `swath resume`
+  of a run listed by key ranges (`--s3-listing range`, or one started before this release) continues by key
+  ranges, with R2's warning. The run report's `diagnostics.source.stats.listing` (`range` or `tree`) and
+  `listing_reason` say which listing a run used, and why. A library walk of an R2 bucket is refused
+  ([Cloudflare R2](docs/sources/s3.md#cloudflare-r2)) (#707).
+- Vercel Blob is a source: `vercel://store_ID[/prefix]` lists the current blobs of one store for `swath list`,
+  `swath du` and a dataset (schema `swath/vercel-objects/v1`: `key`, `size`, `last_modified` from Vercel's
+  upload time, and `etag`). It reads `BLOB_READ_WRITE_TOKEN`, which must be the named store's; swath only
+  lists. The store is walked folder by folder, as `--s3-listing tree` walks a bucket, with four workers by
+  default and the same memory bounds. A missing, malformed or mismatched token stops the run before any request
+  (exit 1, cause `auth`). Not supported: `--anonymous`, `--endpoint-url`, `--storage-class`, versions, `swath
+  resume`, `--seed-from`, the key-range options, and Vercel Blob as a dataset destination. The reader gains the schema (`reader.VercelObjectsV1`, `VercelObject`,
+  `DecodeVercelObject`), and `verify.py` checks such a dataset ([Vercel Blob](docs/sources/vercel.md)) (#715).
+- `--s3-compat auto|s3|r2|b2` (S3) says which S3-compatible store a bucket is on, for the differences from S3
+  that swath allows for. `auto`, the default, reads the endpoint's host name (Cloudflare R2, Backblaze B2, else
+  S3); `r2` and `b2` name the store behind another host name, and `s3` allows for no difference. In the library,
+  `ListOptions.S3Compat` (#722).
+- Backblaze B2 is listed through its S3 API (`--endpoint-url https://s3.REGION.backblazeb2.com`). Its current
+  objects list as S3's do. swath allows for three differences of B2's: a listing continues past a page that
+  ends on a 1,024-byte key, where B2 refuses its own continuation token and every other client stops (a listing
+  of current objects by key ranges; a versions listing or `--s3-listing tree` past such a key still stops with
+  B2's error);
+  `--all-versions` pages, which B2 sends with delete markers before versions and with `is_latest` repeated on
+  continuation pages, are put in S3's order.
+  A dataset cannot be written to B2, which has no conditional writes: an `--output-endpoint-url` under
+  `backblazeb2.com` is refused before listing. `--s3-compat` does not apply to the destination, so B2 behind
+  another host name is not recognized there: do not write a dataset to it
+  ([S3-compatible stores](docs/sources/s3.md#s3-compatible-stores)) (#722).
 
 ### Changed
 
@@ -92,7 +136,7 @@ Notable changes per release. The human summary of the current release is in the
   GCS. A prefix the source URL cannot carry beside its SAS is not narrowed, and the report says so
   (`invocation.narrowing` `provider_declined_prefix`). An Azure run with such an include that was
   interrupted under 0.4.0 must be finished with 0.4.0: `swath resume` refuses it (exit 2) (#621).
-- The reader module, and the root module, use SeekParquet `go/v0.3.0` (`github.com/varveio/seekparquet/go`). A
+- swath, its `reader` packages included, uses SeekParquet `go/v0.3.0` (`github.com/varveio/seekparquet/go`). A
   program that reads through `Dataset.SeekParquet()` follows its
   breaking changes: `Dataset.Page` and the named reductions (`Dataset.Aggregate`, `Dataset.AggregateRows`) are
   removed (a page is a `List` of one entry more, a count `PlanRows` and `Plan.Count`, a reduction `FoldRows`), a
@@ -101,6 +145,18 @@ Notable changes per release. The human summary of the current release is in the
   packages answer is unchanged, with one exception: `Dataset.CheckSchema`, and `view.OpenDir`, which runs it,
   refuse a column whose annotation SeekParquet does not recognize, which they took for an unannotated one. No swath
   writer writes such a column.
+- Azure Blob, at the start of a run: a signed credential that the Blob endpoint rejects (401, or 403
+  `AuthenticationFailed`) ends the run as an authorization failure at once. `--azure-assume-flat` no longer
+  lists past it, and the Data Lake endpoint is not asked. A credential that is accepted but may not read
+  account information (403 `AuthorizationFailure` or `AuthorizationPermissionMismatch`) falls back as before.
+- `--azure-assume-flat` no longer lists an account as flat when a listing shows it is hierarchical: where the
+  namespace reads are refused, swath asks one small listing, and if it returns a directory the account is
+  walked as hierarchical (above), with what that listing does not support refused. A run of such an account
+  that was interrupted under an earlier version cannot be resumed; start it again (#702).
+- `--all-versions` on S3 and S3-compatible stores: a key with a second entry marked latest now stops the run
+  (exit 1, cause `protocol`) instead of writing two `is_latest` rows for it. S3 marks exactly one. The run cannot
+  be resumed: list again with `--overwrite`. On Backblaze B2, which marks a second one on continuation pages,
+  swath repairs the pages instead (above) (#722).
 
 ### Fixed
 
@@ -138,7 +194,9 @@ Notable changes per release. The human summary of the current release is in the
   builds no cloud SDK and nothing of the lister. One that requires the nested `reader` or `objfile` module
   moves to this release by requiring the root module instead:
   `go get github.com/varveio/swath@VERSION github.com/varveio/swath/reader@none` (and `objfile@none`); with
-  both required, Go reports an ambiguous import.
+  both required, Go reports an ambiguous import (#725).
+- `Page` (package `source`, live) accepts common prefixes that a store sent out of byte order, and sorts them,
+  where it refused the page; Backblaze B2 sends them sorted by their URL-encoded text (#722).
 - `reader/listing` (experimental: it may change in any release) is the contract of the questions swath
   answers about a listed location: `Page`, `Lookup` and `Walk`, and an inventory's `Summarize`, their requests and results, the
   common `Entry`, the `Evidence` every answer carries, the `Unread` places a walk could not read, and the error
@@ -203,11 +261,12 @@ Notable changes per release. The human summary of the current release is in the
 - A release is one tag, `just release X.Y.Z`: it versions every package of the module, `reader/` and `objfile/`
   included. The release workflow builds as an outside project does and refuses a tagged `go.mod` that carries a
   `replace`, and a nested module under the root's path, which the tag would not version
-  ([RELEASING.md](RELEASING.md#versioning)).
+  ([RELEASING.md](RELEASING.md#versioning)). 0.5.0-rc.1 was the last release with `reader/` and `objfile/` tags
+  of their own (#725).
 - The image `ghcr.io/varveio/swath` is built on distroless static for Debian 13
   (`gcr.io/distroless/static-debian13:nonroot`, pinned by digest) instead of Debian 12, whose image no longer
   receives the CA certificate and zone data updates Debian publishes for it. The user (65532), the home
-  directory, `/etc/passwd` and the absence of a shell are as before.
+  directory, `/etc/passwd` and the absence of a shell are as before (#701).
 
 ## 0.4.0
 

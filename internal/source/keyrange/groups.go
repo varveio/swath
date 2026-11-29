@@ -200,7 +200,7 @@ type chainState struct {
 	seen    bool
 	ordinal int64
 	idle    int
-	win     *tokenWindow
+	win     *TokenWindow
 }
 
 func (p *Engine[P]) observe(in *Query, out *Page[P]) error {
@@ -218,6 +218,9 @@ func (p *Engine[P]) observe(in *Query, out *Page[P]) error {
 			}
 			g.ordinal = ordinal
 		}
+		if p.d.GroupHead != nil && g.seen && r.Key == g.last && p.d.GroupHead(&r.Data) {
+			return fmt.Errorf("%w: an entry of %q after its first is marked latest", p.d.invalid(), r.Key)
+		}
 		g.last, g.seen = r.Key, true
 	}
 	fresh := len(out.Rows) > 0 && g.last > top
@@ -230,9 +233,9 @@ func (p *Engine[P]) observe(in *Query, out *Page[P]) error {
 			g.win, g.idle = nil, 0
 		} else {
 			if g.win == nil {
-				g.win = newTokenWindow(strings.Clone(in.Token))
+				g.win = NewTokenWindow(strings.Clone(in.Token))
 			}
-			if !g.win.add(strings.Clone(out.Token)) {
+			if !g.win.Add(strings.Clone(out.Token)) {
 				return fmt.Errorf("%w: a continuing page makes no progress (its token repeats)", p.d.invalid())
 			}
 			g.idle++

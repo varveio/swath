@@ -12,7 +12,8 @@ swath resume DIR [OPTIONS]
 
 ## Description
 
-A dataset run of an object store (`swath list s3://..., gs://... or az://... -o DIR`) records its command in a
+A dataset run of an object store listed by key ranges (`swath list s3://..., gs://... or az://... -o DIR`; not a
+folder walk, an Azure hierarchical namespace or Vercel Blob, which keep no journal) records its command in a
 journal under `DIR/.swath/` and publishes parts as it goes. When it stops before committing (a signal,
 `--max-duration`, `--stall-timeout`, a full disk, a crash), `swath resume DIR` keeps every published part,
 checks each against the journal (size and SHA-256), and lists from after the last published key:
@@ -123,7 +124,7 @@ refused resumes are in [Stop, resume and refresh](../resume-and-refresh.md#stopp
 ### Performance
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
-  listing workers (default 64; a local tree: 4 per CPU, at most 64)
+  listing workers (normally 64; source-specific defaults may differ)
 
   Raise it (128, 256) for a large listing the service does not throttle: listing waits on round trips, not the CPU; lower it when it throttles at the default.
 

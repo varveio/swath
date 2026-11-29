@@ -202,6 +202,11 @@ percentiles and in-flight time are the provider's counters (`diagnostics.source.
 names follow the algorithm ([internals/counters.md](../internals/counters.md)) and may change in any release
 without a new `report_version`; a program that reads them is pinned to a build.
 
+`source.stats` says how the source was listed. On S3, `listing` is `range` (by key ranges) or `tree`
+(folder by folder), and `listing_reason` why: `default_range`, `explicit_range`, `explicit_tree`, `r2_endpoint` or
+`r2_compat` ([S3](../sources/s3.md#options-for-this-source)). Vercel Blob is always `tree` (`folded_cursor`). On Azure Blob, `namespace` is how the account's
+namespace was established, and `listing` is `tree` for a hierarchical one ([Azure Blob](../sources/azure.md)).
+
 `sort_buffer` is how `invocation.sort_buffer_bytes` was chosen: `reason` `explicit`, `capacity_fraction` (1/16 of
 memory), `cap` (1 GiB), `minimum` or `unknown_fallback` (128 MiB, no memory limit found); `memory_bytes` and
 `bound_by` (`physical`, `cgroup` or `go_memory_limit`), the least of the limits found: `physical_bytes`,

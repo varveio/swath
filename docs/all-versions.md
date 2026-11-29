@@ -1,7 +1,9 @@
 # List every version
 
 `--all-versions` lists every S3 version and delete marker, every GCS generation, or every Azure Blob version,
-snapshot and soft-deleted blob, instead of the current objects only.
+snapshot and soft-deleted blob, instead of the current objects only. It is refused (exit 2) where there are no
+versions to list this way: an Azure hierarchical namespace, a folder walk (S3 `--s3-listing tree`, the default on
+Cloudflare R2) and Vercel Blob.
 
 ```bash
 swath list --all-versions s3://BUCKET[/PREFIX] -o DIR   # every version and delete marker (ListObjectVersions)
@@ -20,7 +22,10 @@ versions and delete markers interleaved; GCS by generation, ascending; Azure Blo
 entries, keyed by their time within the name: snapshots and versions oldest first, the current blob last. S3 can list two entries of a key with the
 same `last_modified` (to the second), so that time does not rebuild S3's order: the file order does.
 In an unfiltered, complete listing, the first row of an S3 key's group is the one with `is_latest`, and a
-delete marker there means the object is deleted. On GCS, the last row of a name's group is the newest
+delete marker there means the object is deleted. swath checks this: a store that marks a later entry of a key latest
+stops the run (exit 1, `cause` `protocol`; not resumable: list again), rather than writing a second `is_latest` row or a key's entries out of order.
+Backblaze B2 does both, and swath repairs its pages on B2 (a `backblazeb2.com` endpoint, or `--s3-compat b2`:
+[S3-compatible stores](sources/s3.md#s3-compatible-stores)). On GCS, the last row of a name's group is the newest
 generation; it is live (`is_latest`) only if `deleted_at` is null, and a GCS name may have no live generation. On Azure Blob
 a name's `is_latest` row, when it has one, is its last; a versioned blob that was deleted has only previous
 versions, and a soft-deleted one only `is_deleted` rows. A filter can

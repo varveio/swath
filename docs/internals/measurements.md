@@ -24,6 +24,175 @@ replay answers instantly otherwise, so it measures coordination and concurrency,
 requests counted by the server (replay, fake or fault proxy). Java is the Java CLI at its defaults
 (concurrency 64, seed `shallow`), version 0.3.3, JDK 25.
 
+## Vercel Blob conformance (2026-11-27)
+
+Private store in iad1, Blob HTTP API version 13, Go 1.27.4 on Linux arm64.
+The implementation build on [PR #715](https://github.com/varveio/swath/pull/715)
+was stacked on the shared tree reader in #707. These are correctness checks,
+not production throughput measurements. Raw requests were paced at 10/s and CLI
+requests at 12/s. Every run used a new prefix; uploads refused overwrite and
+cleanup used the uploaded objects' ETags as deletion preconditions.
+
+| Check | Corpus | Result |
+|---|---|---|
+| Independent expanded versus recursive folded HTTP walks | 1,041 objects, 20,634 bytes | all 20 cases exact by key, size, upload time and ETag; both modes filled 1,000-entry pages |
+| Compiled CLI, one and eight workers | 29 edge-case objects, 411 bytes | all 20 cases passed: text, partial prefixes, markers, small pages, absent prefixes, live and saved `du`, Parquet, deadline and resume refusal |
+| Independent wide HTTP fake | 3,457 rows, 1,123 child folders, depth 32 | exact at one and eight workers under the race detector; dropping a terminal-page row failed both |
+
+The wide live whole-prefix listing took two expanded requests versus 22 folded
+requests over 21 prefixes. The edge cases included NFC/NFD pairs, supplementary
+Unicode characters, literal URL characters, repeated interior slashes, real
+zero-byte markers, virtual-only folders, and object/folder name collisions.
+The service rejected the setup attempts to upload nonempty trailing-slash blobs
+and a zero-byte name ending in two slashes; these are not claimed as live-listed
+shapes. The fake also exercises such names without depending on upload policy.
+
+The two live 29-row Parquet files used the draft `uploaded_at` column; they were
+byte-identical and passed all 28 checks of `verify.py` each. After normalization
+to `last_modified`, new datasets were generated offline from the recorded service
+rows: both again passed all 28 checks and were byte-identical. The historical
+live files were preserved unchanged. Live and saved `du` reported 29 objects and 411 bytes.
+The final 24-case offline replay also verified newest-time reporting and exact inclusive
+modification-time filters against the captured timestamps; the newest value was
+`2026-11-27T19:49:32Z`. This did not establish overwrite behavior on the service.
+A rate-limited deadline stopped after one HTTP request with exit 124 and no
+manifest; resume returned exit 2. Dataset reports recorded:
+
+| Workers | HTTP requests | Peak active HTTP | Headroom waits | Peak staged bytes |
+|---|---|---|---|---|
+| 1 | 20 | 1 | 0 | 2,655 |
+| 8 | 20 | 4 | 13 | 2,655 |
+
+Those initial reports used a four-page response reservation. The updated shared
+walker removed that reservation. Vercel now defaults to four workers and accepts
+higher explicit worker counts. A deterministic eight-way HTTP barrier and a
+21-case captured-service-row CLI replay both reached eight simultaneous requests
+at `-j 8`, with exact output and matching totals. An attempted live recheck could
+list the dedicated store but its first fixture upload returned HTTP 403; no
+objects were created, and the final listing verified the prefix empty. Higher
+post-update concurrency against the live service therefore remains unmeasured.
+These small inventories do not establish memory usage or speed on large flat stores.
+
+Public stores, concurrent service-side writes, long-lived cursors, live folders
+with over 1,000 child prefixes, and process-kill recovery remain unqualified.
+Tree datasets do not support resume. All test prefixes were verified empty after
+cleanup. The maintainers retain the live comparison receipts and final datasets;
+[PR #715](https://github.com/varveio/swath/pull/715) records the validation.
+The [wide fake](https://github.com/varveio/swath/blob/main/internal/source/vercel/wide_test.go) runs in the provider's test suite.
+
+### Folded page decoding cost
+
+The standard-library `json.Decoder` implementation was measured on Linux arm64
+with Go 1.27.4, `GOMAXPROCS=2`, three `-benchtime=250ms` trials. Fixture
+construction and network input were excluded. Medians on this shared host:
+
+| Synthetic page | ms/op | B/op |
+|---|---|---|
+| 1,000 representative blobs | 1.539 | 499,032 |
+| 1,000 blobs with escaped Unicode and extension fields | 1.584 | 513,712 |
+| One ignored extension near the 16 MiB response cap | 25.333 | 33,557,976 |
+
+A cap-sized escaped unknown member name incurred about 64 MiB of decoder
+allocations. B/op is cumulative allocation, not peak heap or RSS, and excludes
+the retained encoded input. There is no separate response-memory reservation.
+These synthetic extremes are not representative service responses or
+throughput measurements. The maintainers retain the benchmark fixtures and full
+measurements; [PR #715](https://github.com/varveio/swath/pull/715) records the
+comparison that informed the choice of decoder.
+
+## Azure HNS live verification (2026-11-27)
+
+PR [#702](https://github.com/varveio/swath/pull/702), production source `67cc5a2c`, was checked against
+`az://overturemapswestus2/release/2026-10-21.0/` anonymously from Linux arm64 with Go 1.27.4.
+The binary was built with `./build.sh` immediately before committing the review fixes, so its report
+identifies `0f8f371f-dirty`; its production source is identical to `67cc5a2c`.
+These are correctness checks, not performance comparisons.
+
+The independent oracle used the Data Lake endpoint, not swath's Blob listing path:
+`GET https://overturemapswestus2.dfs.core.windows.net/release` with `resource=filesystem`,
+`directory=2026-10-21.0`, `recursive=true`, `maxResults=5000` and `x-ms-version: 2023-11-03`.
+It followed `x-ms-continuation`, appended `/` to directory names, and sorted the resulting keys by
+UTF-8 bytes. One request returned 1,041 keys. Every comparison below checked the complete ordered
+key sequence, including directory rows, rather than just counts.
+
+| Run | Keys | Result | Listing requests | Accepted splits |
+|---|---:|---|---:|---:|
+| Normal listing | 1,041 | Exact oracle match | 24 | 0 |
+| Diagnostic listing, page size 20 | 1,041 | Exact oracle match | 113 | 18 |
+| Include `^theme=addresses/` | 66 | Exact filtered-oracle match | 3 | 0 |
+
+The small-page run split eight directories. All runs selected tree mode from filesystem properties
+and completed successfully. Listing requests exclude namespace admission; total HTTP attempts were
+26, 115 and 5, respectively.
+
+Commands used the same root and common flags `--anonymous --workers 8 --format jsonl --columns key
+--no-stats --max-duration 90s --report REPORT.json`:
+
+```sh
+swath list az://overturemapswestus2/release/2026-10-21.0/ [common flags]
+swath diag list az://overturemapswestus2/release/2026-10-21.0/ [common flags] --page-size 20
+swath list az://overturemapswestus2/release/2026-10-21.0/ [common flags] --include-regex '^theme=addresses/'
+```
+
+The include run retained the matching directory row as well as its descendants. This check validates
+live anonymous traversal, paging, splitting and include pruning for this scope. It does not validate
+SAS admission, metadata columns, Parquet publication, or empty admission pages against the live service;
+the latter has deterministic regression coverage. The November 11 predecessor's Overture and Bing
+checks were different binaries and are not counted as validation of this rebuild.
+
+## Localfs tree extraction (2026-11-27)
+
+Base `f579bd64` versus PR [#702](https://github.com/varveio/swath/pull/702) production code
+`29e218b4`, built with `CGO_ENABLED=0 GOMAXPROCS=4 go build -trimpath ./cmd/swath`.
+This host differed from the default above: Linux arm64, Go 1.27.4, 18 logical CPUs, 31.4 GiB RAM,
+overlay filesystem, shared host. Runs used four workers, `GOMAXPROCS=4`, `GOMEMLIMIT=2GiB`,
+default GC settings and the shared benchmark lock.
+
+Synthetic fixtures reused `localtree_gen.py` with seed `20261127`: 120,000 files in each shape,
+24 directories in `bigdirs` (5,000 files each, crossing the chunk boundary) and 20,073 descendant
+directories in `smalldirs`. Files had deterministic nonzero sparse lengths, and all timestamps were
+fixed. [`localfs_ab.py`](../../bench/localfs_ab.py) compared native and portable `--metadata stat`
+listings (JSONL key, kind, size, mode and modification time) and `du --apparent-size -d 0`.
+All 64 invocations, including warmups, matched the independent listing or apparent-total oracle;
+complete output was byte-identical across arms within each shape/engine/command.
+
+Wall time below is milliseconds, median (min–max) of three measured runs per arm after one validated
+warmup per arm. Measured order was candidate/base, base/candidate, candidate/base; the harness now
+defaults to four repetitions to balance this order. Wall time includes startup, Python pipe
+draining and report writes. RSS is median process peak MiB, base / candidate.
+
+| Shape, reader, command | Base ms | Candidate ms | RSS MiB |
+|---|---:|---:|---:|
+| bigdirs, native, list | 68.4 (59.0–73.3) | 60.1 (58.9–64.0) | 61.3 / 61.2 |
+| bigdirs, native, du | 46.5 (44.4–52.0) | 47.9 (47.6–58.3) | 49.2 / 50.5 |
+| bigdirs, portable, list | 62.8 (62.6–80.7) | 66.0 (56.3–75.9) | 65.9 / 64.2 |
+| bigdirs, portable, du | 50.0 (44.6–50.4) | 52.3 (48.2–53.8) | 53.3 / 58.2 |
+| smalldirs, native, list | 182.2 (180.8–184.5) | 198.8 (192.2–199.2) | 68.3 / 69.6 |
+| smalldirs, native, du | 102.4 (92.0–114.3) | 101.8 (89.5–106.0) | 47.9 / 46.6 |
+| smalldirs, portable, list | 181.9 (173.7–185.7) | 175.5 (171.9–180.8) | 79.0 / 72.8 |
+| smalldirs, portable, du | 125.1 (121.8–126.4) | 111.7 (109.3–115.9) | 48.5 / 48.2 |
+
+The initial native `smalldirs` listing was 9.1% slower. A focused repeat on the same fixture,
+three pairs in the opposite starting order, gave base 179.9 (176.8–182.6) ms and candidate
+172.1 (170.0–181.7) ms, with identical output again. This did not reproduce the slowdown;
+neither sample establishes a speedup or a tight regression bound on this shared host.
+
+The identical `BenchmarkProviderEmit` source in both revisions measured already sorted batches
+of 2,048 rows, excluding traversal, sorting and output encoding. Three interleaved 300 ms runs
+per arm (base/candidate, candidate/base, base/candidate), `GOMAXPROCS=4`, gave these medians:
+
+| Batch | Base ns/row | Candidate ns/row | Bytes / allocations per batch, both arms |
+|---|---:|---:|---:|
+| files | 1.157 | 4.888 | 0 / 0 |
+| one directory per 16 rows | 6.278 | 8.280 | 10,240 / 256 |
+| same mixed batch, no directory rows | 6.036 | 8.149 | 10,240 / 256 |
+
+The extraction adds a measured 2–4 ns per row in this isolated path. ARM64 disassembly shows
+the per-row classifier remains an indirect call and copies its returned range even for a leaf;
+the former loop classified inline. Allocation counts are unchanged. This comparison covers
+warm-cache Linux metadata workloads, not cold disks, mounted/network filesystems, Parquet output
+or native macOS/Windows performance. Reproduction commands are in [testing.md](testing.md#running-tests-locally).
+
 ## Cloudflare R2, first run (2026-11-27)
 
 swath at commit `f579bd64` (bench tools from this change), Go 1.27.4, `CGO_ENABLED=0`, on the host above, through an

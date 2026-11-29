@@ -13,8 +13,10 @@ core package uses only the standard library. Provider packages use their officia
 SDKs; all three SDKs appear in the module graph, but a program links only the
 providers it imports. Importing `objfile/remote` links all three.
 
-From swath 0.4.0 the module is tagged `objfile/vX.Y.Z`, with a version of its own:
-`go get github.com/varveio/swath/objfile@v0.4.0`. It is at version 0, with no
+Require `github.com/varveio/swath` at a release (`go get github.com/varveio/swath@vX.Y.Z`) and import
+`github.com/varveio/swath/objfile`. In 0.4.0 and 0.5.0-rc.1 it was a module with tags of its own
+(`objfile/v0.4.0`); a program that required it drops that requirement
+(`go get github.com/varveio/swath/objfile@none`), or Go reports an ambiguous import. It is at version 0, with no
 API compatibility promise: a minor release may change its API.
 
 objfile handles individual objects. It does not list, rename, or overwrite them, or
@@ -351,5 +353,5 @@ The source comments own the API contract and provider settings:
 
 For dataset reading, see the [swath reader](../reader/README.md). For swath's
 publication and recovery protocol, see [durability](../docs/internals/durability.md)
-and [Parquet output](../docs/internals/parquet-output.md). Run this module's tests
+and [Parquet output](../docs/internals/parquet-output.md). Run this package's tests
 with `go test -race ./...` from `objfile`.
