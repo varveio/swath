@@ -117,20 +117,19 @@ func (r *runner) preflight(ctx context.Context) error {
 		if resp.Status != http.StatusOK || xml.Unmarshal(resp.Body, &v) != nil || v.Status != "Enabled" {
 			return fmt.Errorf("versions bucket %s: versioning is not on (%d %q)", r.vers.bucket, resp.Status, v.Status)
 		}
-		if r.phase != readOnly {
-			resp, err := r.vers.send(ctx, &request{Method: http.MethodGet, Query: [][2]string{{"versions", ""}, {"encoding-type", "url"}, {"prefix", r.root}, {"max-keys", "1"}}})
-			if err != nil {
-				return fmt.Errorf("versions bucket %s: %w", r.vers.bucket, err)
+	}
+	if r.phase != readOnly {
+		// Hidden entries: a version behind a delete marker, an open upload.
+		// A lost write's recovery deletes every version of its key and aborts
+		// its key's uploads, so they must all be the run's. The versions
+		// bucket must list both; on the other, a store that cannot (501, or a
+		// refusal) is left to recovery to report.
+		for _, s := range []*store{r.bucket, r.vers} {
+			if s == nil {
+				continue
 			}
-			if code := errorCode(resp.Body); resp.Status != http.StatusOK || code != "" {
-				return fmt.Errorf("versions bucket %s: listing the run's prefix's versions: %d %s", r.vers.bucket, resp.Status, code)
-			}
-			vp, err := parseVersions(resp.Body)
-			if err != nil {
-				return fmt.Errorf("versions bucket %s: %w", r.vers.bucket, err)
-			}
-			if len(vp.Entries) > 0 || vp.Truncated {
-				return fmt.Errorf("versions bucket %s: the run's prefix %q already holds versions", r.vers.bucket, r.root)
+			if err := r.unused(ctx, s, s == r.vers); err != nil {
+				return fmt.Errorf("bucket %s: %w", s.bucket, err)
 			}
 		}
 	}
@@ -149,6 +148,42 @@ func (r *runner) preflight(ctx context.Context) error {
 			if !acked(resp) {
 				return fmt.Errorf("bucket %s: a PUT under the run's prefix answers %d %s", s.bucket, resp.Status, errorCode(resp.Body))
 			}
+		}
+	}
+	return nil
+}
+
+// unused checks that s holds no version and no upload under the run's
+// prefix. With strict, a listing it cannot make is an error; without, it
+// passes.
+func (r *runner) unused(ctx context.Context, s *store, strict bool) error {
+	for _, l := range []struct{ what, param string }{{"versions", "versions"}, {"uploads", "uploads"}} {
+		resp, err := s.send(ctx, &request{Method: http.MethodGet, Query: [][2]string{{l.param, ""}, {"encoding-type", "url"}, {"prefix", r.root}, {"max-keys", "1"}, {"max-uploads", "1"}}})
+		if err != nil {
+			return err
+		}
+		if code := errorCode(resp.Body); resp.Status != http.StatusOK || code != "" {
+			if strict && l.what == "versions" {
+				return fmt.Errorf("listing the run's prefix's versions: %d %s", resp.Status, code)
+			}
+			continue
+		}
+		var held bool
+		if l.what == "versions" {
+			vp, err := parseVersions(resp.Body)
+			if err != nil {
+				return err
+			}
+			held = len(vp.Entries) > 0 || vp.Truncated
+		} else {
+			up, err := parseUploads(resp.Body)
+			if err != nil {
+				return err
+			}
+			held = len(up.Uploads) > 0 || up.Truncated
+		}
+		if held {
+			return fmt.Errorf("the run's prefix %q already holds %s", r.root, l.what)
 		}
 	}
 	return nil

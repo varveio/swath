@@ -75,7 +75,11 @@ func (k *keyIDs) list() []string {
 
 // identity is where the store is: endpoint and bucket, as a journal binds it.
 func (s *store) identity() string {
-	return fmt.Sprintf("%s://%s%s bucket %s", s.endpoint.Scheme, s.endpoint.Host, strings.TrimSuffix(s.endpoint.Path, "/"), s.bucket)
+	addressing := "path-style"
+	if s.virtualHost {
+		addressing = "virtual-host"
+	}
+	return fmt.Sprintf("%s://%s%s bucket %s %s", s.endpoint.Scheme, s.endpoint.Host, strings.TrimSuffix(s.endpoint.Path, "/"), s.bucket, addressing)
 }
 
 // request is one S3 call on the store's bucket: Key "" is the bucket itself.

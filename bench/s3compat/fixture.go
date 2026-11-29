@@ -5,16 +5,19 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // entry is one line of the journal. A write is journaled twice: its intent
@@ -362,12 +365,25 @@ func cleanup(ctx context.Context, stores map[string]*store, es []entry) []string
 
 	var mu sync.Mutex
 	var left []string
+	failed := map[target]error{} // keys whose clean failed, for a second pass
+	report := func(tg target, what string, err error) string {
+		if what == "" {
+			return fmt.Sprintf("%s %q: %v", tg.store, tg.key, err)
+		}
+		return fmt.Sprintf("%s %q %s: %v", tg.store, tg.key, what, err)
+	}
 	fail := func(tg target, what string, err error) {
 		mu.Lock()
 		defer mu.Unlock()
-		left = append(left, fmt.Sprintf("%s %q %s: %v", tg.store, tg.key, what, err))
+		left = append(left, report(tg, what, err))
 	}
-	c := cleaner{ctx: ctx}
+	c := cleaner{ctx: ctx, written: map[string]map[string]bool{}}
+	for _, tg := range order {
+		if c.written[tg.store] == nil {
+			c.written[tg.store] = map[string]bool{}
+		}
+		c.written[tg.store][tg.key] = true
+	}
 	jobs := make(chan func())
 	var wg sync.WaitGroup
 	for range cleanupWorkers {
@@ -405,12 +421,25 @@ func cleanup(ctx context.Context, stores map[string]*store, es []entry) []string
 				}
 			}
 			if err := c.clean(s, tg.key, p); err != nil {
-				fail(tg, "", err)
+				mu.Lock()
+				failed[tg] = err
+				mu.Unlock()
 			}
 		}
 	}
 	close(jobs)
 	wg.Wait()
+	// A filesystem-backed store refuses to delete a key while keys under it
+	// as a folder remain (versitygw: 400 ErrDirectoryNotEmpty): what failed
+	// is tried once more, one at a time, longest key first.
+	again := slices.SortedFunc(maps.Keys(failed), func(a, b target) int {
+		return cmp.Or(len(b.key)-len(a.key), strings.Compare(a.key, b.key), strings.Compare(a.store, b.store))
+	})
+	for _, tg := range again {
+		if err := c.clean(stores[tg.store], tg.key, plans[tg]); err != nil {
+			left = append(left, report(tg, "", err))
+		}
+	}
 	slices.Sort(left)
 	return left
 }
@@ -418,7 +447,10 @@ func cleanup(ctx context.Context, stores map[string]*store, es []entry) []string
 var errNoStore = errors.New("no such store in this run (give its bucket flag)")
 
 // cleaner sends the cleanup's requests.
-type cleaner struct{ ctx context.Context }
+type cleaner struct {
+	ctx     context.Context
+	written map[string]map[string]bool // the keys the journal names, by store
+}
 
 // send sends r, retried while the store throttles or fails.
 func (c cleaner) send(s *store, r *request) (*response, error) {
@@ -438,8 +470,8 @@ func (c cleaner) send(s *store, r *request) (*response, error) {
 // already gone (404) is no error.
 func (c cleaner) del(s *store, key string, q [][2]string) (*response, error) {
 	resp, err := c.send(s, &request{Method: http.MethodDelete, Key: key, Query: q})
-	if err == nil && resp.Status/100 != 2 && resp.Status != http.StatusNotFound {
-		err = &statusError{resp.Status, errorCode(resp.Body)}
+	if err == nil && !acked(resp) && resp.Status != http.StatusNotFound {
+		err = &statusError{resp.Status, errorCode(resp.Body)} // a 200 with an <Error> body deleted nothing
 	}
 	return resp, err
 }
@@ -473,6 +505,21 @@ func (c cleaner) clean(s *store, key string, p *plan) error {
 		return err
 	}
 	return c.recover(s, key) // it versions after all: the writes' versions are not known
+}
+
+// xmlCarries reports whether XML 1.0 text can hold s: valid UTF-8 of
+// characters XML allows (no C0 control but tab, newline and carriage
+// return; not U+FFFE or U+FFFF).
+func xmlCarries(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if r < 0x20 && r != '\t' && r != '\n' && r != '\r' || r == 0xFFFE || r == 0xFFFF {
+			return false
+		}
+	}
+	return true
 }
 
 // errNoVersions is a store that answers a versions listing 501.
@@ -600,8 +647,15 @@ func (c cleaner) versionsOf(s *store, key string) ([]string, error) {
 			return nil, err
 		}
 		for _, v := range p.Entries {
-			if v.Key == key {
+			switch {
+			case v.Key == key:
 				ids = append(ids, v.ID)
+			case !xmlCarries(key) && !c.written[s.name][v.Key]:
+				// The key holds what XML cannot carry, and under it is a key
+				// the run did not write: the store may have changed the key to
+				// list it (versitygw lists a C0 control as U+FFFD), so its
+				// versions may be listed under another name.
+				return nil, fmt.Errorf("listing its versions: the listing names %q, which this run did not write: versions of the key may be listed under a changed name", v.Key)
 			}
 		}
 		switch {
