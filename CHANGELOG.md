@@ -7,6 +7,8 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- Release archives for Windows on ARM (`swath-X.Y.Z-windows-arm64.zip`), built as the other targets are and run
+  through the acceptance suite on a Windows ARM runner.
 - On Windows, `--metadata links` reads each entry's link count (`nlink`) and gives `dev` the volume's serial
   number, so `swath du` counts a hard-linked file once, as on Linux and macOS, and says so (`links_once`), and a
   dataset records the tier (`collected.metadata`: `links`). It opens each entry through a handle for its

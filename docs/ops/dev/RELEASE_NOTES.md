@@ -121,7 +121,7 @@ image's new base
   ([#689](https://github.com/varveio/swath/pull/689)). A GCS redirect's error message leaves out the target's
   query, and the Azure SDK's log never sees an error answer's body, so a SAS echoed in one is not logged.
 - **Install.** One archive per target (`linux-amd64`, `linux-arm64`, `darwin-amd64`, `darwin-arm64`,
-  `windows-amd64`) holding static `swath` and `swath-replay` binaries, with `SHA256SUMS`, keyless cosign
+  `windows-amd64`, and `windows-arm64`, new in this release) holding static `swath` and `swath-replay` binaries, with `SHA256SUMS`, keyless cosign
   signatures, an SPDX SBOM and build provenance; images `ghcr.io/varveio/swath:0.5.0-rc.2` and
   `ghcr.io/varveio/swath-replay:0.5.0-rc.2` for linux/amd64 and linux/arm64. The Homebrew tap
   (`brew install varveio/tap/swath`) is updated for final releases only and stays on 0.4.0 for this candidate.
@@ -205,14 +205,14 @@ results are in the `ci.yml` run of the push to `main` at the tagged commit and i
   in shards; the tests that must not run under the race detector, and SeekParquet
   conformance; the default tier on Linux ARM64 and in the macOS and Windows legs; cross-builds of the five
   targets; the replay fixture tier; both images built for two architectures and smoked offline; and the
-  acceptance suite on the five targets
+  acceptance suite on the six targets
   ([testing](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/internals/testing.md#go-jobs-per-push)).
 - `release.yml` on the tag, from a cold cache: first, that the tag names a commit on `main` whose `go.mod`
   carries no `replace`, and that the repository holds no nested module under the root module's path, which the
   tag would not version. Then
   the race tests of the module, one leg per shard, every leg on linux/amd64, and one leg that builds the
   module as an outside project does (`go build ./...`, `go mod tidy -diff`), runs `go vet` and checks that
-  every test runs in exactly one shard. The five targets are built once, each linux/amd64 binary's `--version` checked. Before any image
+  every test runs in exactly one shard. The six targets are built once, each linux/amd64 binary's `--version` checked. Before any image
   tag exists, the `--version` of both pushed image digests is checked, the lister image is smoked (an anonymous
   listing of a small public S3 prefix over HTTPS into a dataset, read back with DuckDB from the manifest's part
   list, then resumed as a no-op), and the replay image serves that dataset. The release stays a draft until its
@@ -232,8 +232,8 @@ results are in the `ci.yml` run of the push to `main` at the tagged commit and i
   signaled and then resumed to the same parts as a run never stopped, a resume that reads back
   durable spill, a reader that closes the pipe early, and a 0.4.0 dataset read by `swath show`,
   `swath du --from-dataset` and `--seed-from` and replaced by `--overwrite`. `go-full-gate` requires it on
-  linux-amd64, linux-arm64, darwin-arm64, darwin-amd64 and windows-amd64, once against the 0.4.0
-  `swath-replay` and once against the commit's own; where behavior changed on purpose, each scenario keeps
+  linux-amd64, linux-arm64, darwin-arm64, darwin-amd64, windows-amd64 and windows-arm64, once against the 0.4.0
+  `swath-replay` (on windows-arm64 the windows-amd64 one, emulated) and once against the commit's own; where behavior changed on purpose, each scenario keeps
   0.4.0's expectation beside the current one, and the published 0.4.0 archives are run against it whenever the
   suite changes
   ([acceptance suite](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/internals/testing.md#acceptance-suite)).
@@ -341,7 +341,7 @@ results are in the `ci.yml` run of the push to `main` at the tagged commit and i
 
 - **The rehearsal.** A candidate publishes no rolling image tags, so the step that moves `0.5` and `latest` to
   the verified digests, new since 0.4.0, first runs at 0.5.0.
-- Archives are built for the five targets above only; images are linux only.
+- Archives are built for the six targets above only; images are linux only.
 - swath publishes the complete result of the live listing it performed. It is not a point-in-time snapshot
   of a bucket that changes during the run.
 - The rest, and what has not been measured, is in

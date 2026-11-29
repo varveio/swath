@@ -2,7 +2,8 @@ name: Acceptance
 
 # The black-box acceptance suite (acceptance/README.md): its own Go module, that runs
 # built binaries as a user does, with a pinned DuckDB CLI as the independent Parquet reader. Two
-# feeders, one leg per target:
+# feeders, one leg per target (windows-arm64, which v0.4.0 has no archive for, has the candidate's
+# leg only, against the windows-amd64 archive's swath-replay, which Windows on ARM runs emulated):
 #
 # - baseline: the published v0.4.0 archive for the runner's OS and architecture, checked against the
 #   release's SHA256SUMS (itself pinned below), both binaries from it, SWATH_EXPECT=v0.4.0;
@@ -11,7 +12,7 @@ name: Acceptance
 #   together, SWATH_EXPECT=current; then every scenario again with the candidate swath-replay.
 #
 # ci.yml calls it with both inputs (scripts/ci/go-ci-policy.py picks them). A dispatch, which has
-# no inputs, runs the baseline on the five targets. With `platforms` off it runs one leg whose steps
+# no inputs, runs the baseline on its five targets. With `platforms` off it runs one leg whose steps
 # skip, so a caller's job succeeds without a job-level `if:` (ci-gate counts a skipped job as a
 # failure).
 on:
@@ -22,7 +23,7 @@ on:
         type: string
         required: true
       platforms:
-        description: "off, linux (linux-amd64 only) or all (the five targets)"
+        description: "off, linux (linux-amd64 only) or all (the candidate's six targets, the baseline's five)"
         type: string
         required: true
   workflow_dispatch:
@@ -72,10 +73,16 @@ jobs:
              "duckdb_sha256": "fbc7013ba09d117396dabf16783281c2add47fc01cdac4855464a03526dc96ee"},
             {"target": "windows-amd64", "runner": "windows-latest",
              "duckdb": "duckdb-cli-windows-amd64.tar.gz",
-             "duckdb_sha256": "91663c2f36c2a334b0e5e639006d8c29c29e013af0c477d80bb931df68870312"}
+             "duckdb_sha256": "91663c2f36c2a334b0e5e639006d8c29c29e013af0c477d80bb931df68870312"},
+            {"target": "windows-arm64", "runner": "windows-11-arm", "released": "windows-amd64",
+             "duckdb": "duckdb-cli-windows-arm64.tar.gz",
+             "duckdb_sha256": "4b5d1e4611debf676a693a8a6896dc29b352a9c3b11b706e7421d1d6082e05fd"}
           ]
           EOF
           )
+          # A target v0.4.0 was not released for names the archive it runs instead (`released`): the
+          # candidate's leg takes that archive's swath-replay, and the baseline has no leg there.
+          if [ "$FEEDER" != candidate ]; then all=$(jq -c '[.[] | select(has("released") | not)]' <<<"$all"); fi
           case "$PLATFORMS" in
             all) matrix=$all ;;
             linux) matrix=$(jq -c '[.[] | select(.target == "linux-amd64")]' <<<"$all") ;;
@@ -140,7 +147,7 @@ jobs:
         if: matrix.target != 'off'
         env:
           GH_TOKEN: ${{ github.token }}
-          TARGET: ${{ matrix.target }}
+          TARGET: ${{ matrix.released || matrix.target }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/baseline"
@@ -183,12 +190,13 @@ jobs:
         env:
           FEEDER: ${{ inputs.feeder || 'baseline' }}
           TARGET: ${{ matrix.target }}
+          RELEASED: ${{ matrix.released || matrix.target }}
         run: |
           set -euo pipefail
           temp=$RUNNER_TEMP ext=
           if [ "$RUNNER_OS" = Windows ]; then temp=$(cygpath -u "$RUNNER_TEMP") ext=.exe; fi
           native() { if [ "$RUNNER_OS" = Windows ]; then cygpath -w "$1"; else printf '%s\n' "$1"; fi; }
-          released="$temp/baseline/swath-$BASELINE_VERSION-$TARGET"
+          released="$temp/baseline/swath-$BASELINE_VERSION-$RELEASED"
           for cmd in swath swath-replay; do
             version=$("$released/$cmd$ext" --version)
             echo "$version"

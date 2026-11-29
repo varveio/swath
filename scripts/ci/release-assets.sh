@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 # The release targets, GOOS/GOARCH. Windows archives are zip, the others tar.gz.
-TARGETS=(linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64)
+TARGETS=(linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64)
 COMMANDS=(swath swath-replay)
 LEGAL=(LICENSE NOTICE)
 # Generated beside the binaries by notices.sh, which fails on a disallowed license.
@@ -218,16 +218,18 @@ self_test() {
       echo "self-test failed: the darwin archive lacks $NOTICES" >&2
       exit 1
     }
-  python3 -m zipfile -l "$assets/swath-${version}-windows-amd64.zip" |
-    grep -q "^swath-${version}-windows-amd64/swath.exe " || {
-      echo "self-test failed: the windows archive lacks swath.exe" >&2
-      exit 1
-    }
-  python3 -m zipfile -l "$assets/swath-${version}-windows-amd64.zip" |
-    grep -q "^swath-${version}-windows-amd64/$NOTICES " || {
-      echo "self-test failed: the windows archive lacks $NOTICES" >&2
-      exit 1
-    }
+  for arch in amd64 arm64; do
+    python3 -m zipfile -l "$assets/swath-${version}-windows-$arch.zip" |
+      grep -q "^swath-${version}-windows-$arch/swath.exe " || {
+        echo "self-test failed: the windows-$arch archive lacks swath.exe" >&2
+        exit 1
+      }
+    python3 -m zipfile -l "$assets/swath-${version}-windows-$arch.zip" |
+      grep -q "^swath-${version}-windows-$arch/$NOTICES " || {
+        echo "self-test failed: the windows-$arch archive lacks $NOTICES" >&2
+        exit 1
+      }
+  done
 
   # The image context carries the archived bytes.
   "$0" image-context "$version" "$assets" "$scratch/context"
