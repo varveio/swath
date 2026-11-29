@@ -16,7 +16,7 @@ import (
 // spelling of known signing material is scrubbed.
 func TestEncodedTokenScrubbed(t *testing.T) {
 	const token = "IQoJb3JpZ2luX2Vj+EXAMPLE/SESSION=TOKEN+0123456789=="
-	scrub := scrubber(idsOf(token), nil)
+	scrub := scrubber(secretsOf(token), nil)
 	lowerHex := regexp.MustCompile(`%[0-9A-F]{2}`).ReplaceAllStringFunc(url.QueryEscape(token), strings.ToLower)
 	for _, spelled := range []string{token, url.QueryEscape(token), url.PathEscape(token), lowerHex} {
 		body := "<Key>prefix/" + spelled + "</Key>"

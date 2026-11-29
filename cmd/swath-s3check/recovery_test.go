@@ -13,15 +13,15 @@ import (
 	"testing"
 )
 
-// writer is a T writing under the run's prefix of e, as a check does.
-func (e *env) writer(dir string) *T {
-	return &T{ctx: context.Background(), bucket: e.stores["bucket"], vers: e.stores["versions"], prefix: e.r.root + dir + "/",
+// writer is a checkRun writing under the run's prefix of e, as a check does.
+func (e *env) writer(dir string) *checkRun {
+	return &checkRun{ctx: context.Background(), bucket: e.stores["bucket"], vers: e.stores["versions"], prefix: e.r.root + dir + "/",
 		res: &result{}, j: e.j, scrub: e.r.scrub}
 }
 
 // lostPut writes key to s with the answer lost: the journal holds the
 // intent alone.
-func (e *env) lostPut(t *testing.T, tt *T, s *store, key string) {
+func (e *env) lostPut(t *testing.T, tt *checkRun, s *store, key string) {
 	t.Helper()
 	e.f.setDrop(func(r *http.Request, _ string) bool { return r.Method == http.MethodPut })
 	defer e.f.setDrop(nil)

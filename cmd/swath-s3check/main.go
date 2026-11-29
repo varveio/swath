@@ -492,9 +492,10 @@ func (o *options) selected() ([]check, error) {
 }
 
 // stores builds the stores the run uses (signed with the AWS SDK's
-// default credential chain: environment, shared files), and the access
-// key ids they sign with, renewals included, for the scrubber.
-func (o *options) stores(ctx context.Context) (map[string]*store, *keyIDs, error) {
+// default credential chain: environment, shared files), and what they
+// sign with (access key ids and session tokens, renewals included), for
+// the scrubber.
+func (o *options) stores(ctx context.Context) (map[string]*store, *signingSecrets, error) {
 	u, err := url.Parse(o.endpoint)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return nil, nil, fmt.Errorf("-endpoint %q: not a URL", o.endpoint)
@@ -503,7 +504,7 @@ func (o *options) stores(ctx context.Context) (map[string]*store, *keyIDs, error
 		return nil, nil, errors.New("-endpoint: credentials in the URL are not accepted; use the AWS credential chain")
 	}
 	var provider aws.CredentialsProvider
-	keys := idsOf()
+	secrets := secretsOf()
 	if !o.anonymous {
 		cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(o.region))
 		if err != nil {
@@ -513,20 +514,20 @@ func (o *options) stores(ctx context.Context) (map[string]*store, *keyIDs, error
 		if err != nil {
 			return nil, nil, fmt.Errorf("credentials: %w (or -anonymous)", err)
 		}
-		keys.add(creds.AccessKeyID)
-		keys.add(creds.SessionToken)
+		secrets.add(creds.AccessKeyID)
+		secrets.add(creds.SessionToken)
 		provider = cfg.Credentials
 	}
 	signer := v4.NewSigner(func(s *v4.SignerOptions) { s.DisableURIPathEscaping = true })
 	mk := func(name, bucket string) *store {
 		return &store{name: name, http: httpClient(o.timeout), signer: signer, creds: provider, endpoint: u,
-			region: o.region, bucket: bucket, virtualHost: o.virtualHost, keys: keys}
+			region: o.region, bucket: bucket, virtualHost: o.virtualHost, secrets: secrets}
 	}
 	stores := map[string]*store{"bucket": mk("bucket", o.bucket)}
 	if o.versions != "" {
 		stores["versions"] = mk("versions", o.versions)
 	}
-	return stores, keys, nil
+	return stores, secrets, nil
 }
 
 func printCatalog(w io.Writer, checks []check) {

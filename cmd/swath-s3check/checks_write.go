@@ -8,15 +8,7 @@ import (
 	"net/http"
 )
 
-// precondition is one conditional PUT and the status S3 answers it with.
-type precondition struct {
-	what   string
-	key    string
-	header http.Header
-	want   int
-}
-
-func checkConditionalPut(t *T) error {
+func checkConditionalPut(t *checkRun) error {
 	k, absent := t.key("c"), t.key("absent")
 	first, err := t.put(t.bucket, k, []byte("1"), http.Header{"If-None-Match": {"*"}})
 	if err != nil {
@@ -40,7 +32,13 @@ func checkConditionalPut(t *T) error {
 		return fmt.Errorf("reading back the first write: %d %q", cur.Status, cur.Body)
 	}
 	body, etag := "1", cur.Header.Get("ETag") // the current object's
-	for _, p := range []precondition{
+	// Each conditional PUT, and the status S3 answers it with.
+	for _, p := range []struct {
+		what   string
+		key    string
+		header http.Header
+		want   int
+	}{
 		{"If-None-Match: * on an existing key", k, http.Header{"If-None-Match": {"*"}}, http.StatusPreconditionFailed},
 		{"If-Match with a wrong ETag", k, http.Header{"If-Match": {`"00000000000000000000000000000000"`}}, http.StatusPreconditionFailed},
 		{"If-Match with the ETag", k, nil, http.StatusOK},
@@ -115,7 +113,7 @@ func clipBody(b []byte) string {
 	return string(b)
 }
 
-func checkOverwriteOrder(t *T) error {
+func checkOverwriteOrder(t *checkRun) error {
 	k := t.key("o")
 	// The initiation is journaled before it is sent: if its answer is lost,
 	// the cleanup finds the upload by listing this key's uploads.

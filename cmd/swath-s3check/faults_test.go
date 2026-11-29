@@ -54,7 +54,7 @@ func newEnv(t *testing.T, q quirks) *env {
 	}
 	t.Cleanup(func() { _ = e.j.close() }) // an open file keeps Windows from removing the temp dir
 	root, _ := runRoot("swath-s3check/", nowForTest, 0xbeef)
-	e.r = &runner{bucket: e.stores["bucket"], vers: e.stores["versions"], root: root, j: e.j, scrub: scrubber(idsOf(canary), nil), timeout: 5 * time.Second}
+	e.r = &runner{bucket: e.stores["bucket"], vers: e.stores["versions"], root: root, j: e.j, scrub: scrubber(secretsOf(canary), nil), timeout: 5 * time.Second}
 	return e
 }
 
@@ -119,7 +119,7 @@ func TestCleanupLostVersionedPut(t *testing.T) {
 	for _, acked := range []int{0, 1} {
 		t.Run(fmt.Sprintf("%d acknowledged before", acked), func(t *testing.T) {
 			e := newEnv(t, quirks{})
-			tt := &T{ctx: context.Background(), bucket: e.stores["bucket"], vers: e.stores["versions"], prefix: e.r.root + "lost/",
+			tt := &checkRun{ctx: context.Background(), bucket: e.stores["bucket"], vers: e.stores["versions"], prefix: e.r.root + "lost/",
 				res: &result{}, j: e.j, scrub: e.r.scrub}
 			k := tt.key("k")
 			for range acked {
@@ -208,7 +208,7 @@ func TestLostInitiation(t *testing.T) {
 // access key id or an account id into a receipt.
 func TestScrubErrorsAndRawBodies(t *testing.T) {
 	const acct = "0123456789abcdef0123456789abcdef"
-	scrub := scrubber(idsOf(canary), []string{acct})
+	scrub := scrubber(secretsOf(canary), []string{acct})
 	r := &request{Method: http.MethodGet, Query: [][2]string{{"prefix", "\xc3"}}}
 	e := record(r, nil, errors.New(`Get "https://`+acct+`.r2.cloudflarestorage.com/b?list-type=2": i/o timeout`), scrub)
 	if strings.Contains(e.Error, acct) {

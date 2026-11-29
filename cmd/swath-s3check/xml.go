@@ -77,19 +77,10 @@ func parseList(body []byte) (*listPage, error) {
 
 // version is one entry of a ListObjectVersions answer.
 type version struct {
-	Marker   bool // a DeleteMarker, not a Version
-	Key      string
-	ID       string
-	Latest   bool
-	Modified string
-}
-
-func (v version) String() string {
-	kind := "version"
-	if v.Marker {
-		kind = "marker"
-	}
-	return fmt.Sprintf("%s %q %s latest=%v", kind, v.Key, v.ID, v.Latest)
+	Marker bool // a DeleteMarker, not a Version
+	Key    string
+	ID     string
+	Latest bool
 }
 
 // versionsPage is a ListObjectVersions answer, its Version and DeleteMarker
@@ -104,16 +95,15 @@ type versionsXML struct {
 	XMLName             xml.Name
 	IsTruncated         bool
 	NextKeyMarker       string
-	NextVersionIdMarker string
+	NextVersionIDMarker string `xml:"NextVersionIdMarker"`
 	EncodingType        string
 	// Entries gathers every other child in document order: the Version and
 	// DeleteMarker entries, whose interleaving is the point.
 	Entries []struct {
-		XMLName      xml.Name
-		Key          string
-		VersionId    string
-		IsLatest     bool
-		LastModified string
+		XMLName   xml.Name
+		Key       string
+		VersionID string `xml:"VersionId"`
+		IsLatest  bool
 	} `xml:",any"`
 }
 
@@ -126,7 +116,7 @@ func parseVersions(body []byte) (*versionsPage, error) {
 	if x.XMLName.Local != "ListVersionsResult" {
 		return nil, fmt.Errorf("ListObjectVersions answered 200 with <%s> (%s)", x.XMLName.Local, errorCode(body))
 	}
-	p := &versionsPage{Truncated: x.IsTruncated, NextVersionID: x.NextVersionIdMarker}
+	p := &versionsPage{Truncated: x.IsTruncated, NextVersionID: x.NextVersionIDMarker}
 	var err error
 	if p.NextKeyMarker, err = decode(x.NextKeyMarker, x.EncodingType); err != nil {
 		return nil, err
@@ -139,7 +129,7 @@ func parseVersions(body []byte) (*versionsPage, error) {
 		if err != nil {
 			return nil, err
 		}
-		p.Entries = append(p.Entries, version{Marker: e.XMLName.Local == "DeleteMarker", Key: k, ID: e.VersionId, Latest: e.IsLatest, Modified: e.LastModified})
+		p.Entries = append(p.Entries, version{Marker: e.XMLName.Local == "DeleteMarker", Key: k, ID: e.VersionID, Latest: e.IsLatest})
 	}
 	return p, nil
 }
@@ -171,11 +161,13 @@ func errorCode(body []byte) string {
 
 // uploadID is the UploadId of a CreateMultipartUpload answer.
 func uploadID(body []byte) string {
-	var r struct{ UploadId string }
+	var r struct {
+		UploadID string `xml:"UploadId"`
+	}
 	if xml.Unmarshal(body, &r) != nil {
 		return ""
 	}
-	return r.UploadId
+	return r.UploadID
 }
 
 // upload is one entry of a ListMultipartUploads answer.
@@ -195,8 +187,11 @@ func parseUploads(body []byte) (*uploadsPage, error) {
 		EncodingType       string
 		IsTruncated        bool
 		NextKeyMarker      string
-		NextUploadIdMarker string
-		Uploads            []struct{ Key, UploadId string } `xml:"Upload"`
+		NextUploadIDMarker string `xml:"NextUploadIdMarker"`
+		Uploads            []struct {
+			Key      string
+			UploadID string `xml:"UploadId"`
+		} `xml:"Upload"`
 	}
 	if err := xml.Unmarshal(body, &x); err != nil {
 		return nil, fmt.Errorf("ListMultipartUploads XML: %w", err)
@@ -204,7 +199,7 @@ func parseUploads(body []byte) (*uploadsPage, error) {
 	if x.XMLName.Local != "ListMultipartUploadsResult" {
 		return nil, fmt.Errorf("ListMultipartUploads answered <%s>", x.XMLName.Local)
 	}
-	p := &uploadsPage{Truncated: x.IsTruncated, NextUploadIDMarker: x.NextUploadIdMarker}
+	p := &uploadsPage{Truncated: x.IsTruncated, NextUploadIDMarker: x.NextUploadIDMarker}
 	var err error
 	if p.NextKeyMarker, err = decode(x.NextKeyMarker, x.EncodingType); err != nil {
 		return nil, err
@@ -214,7 +209,7 @@ func parseUploads(body []byte) (*uploadsPage, error) {
 		if err != nil {
 			return nil, err
 		}
-		p.Uploads = append(p.Uploads, upload{k, u.UploadId})
+		p.Uploads = append(p.Uploads, upload{k, u.UploadID})
 	}
 	return p, nil
 }

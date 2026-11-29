@@ -176,9 +176,9 @@ func TestRenewedKeyRedacted(t *testing.T) {
 		}
 		return aws.Credentials{AccessKeyID: renewed, SecretAccessKey: "secret"}, nil
 	})
-	keys := idsOf(canary)
-	s.keys = keys
-	e.r.bucket, e.r.scrub = s, scrubber(keys, nil)
+	secrets := secretsOf(canary)
+	s.secrets = secrets
+	e.r.bucket, e.r.scrub = s, scrubber(secrets, nil)
 	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
 		if r.Method != http.MethodGet { // the fixture is planted; the listing echoes the key id
 			return false

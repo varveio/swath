@@ -106,7 +106,7 @@ func cleanup(ctx context.Context, stores map[string]*store, es []entry) []string
 	w := planCleanup(es)
 	var mu sync.Mutex
 	var left []string
-	failed := map[target]error{} // keys whose clean failed, for a second pass
+	failed := map[target]bool{} // keys whose clean failed, for a second pass
 	report := func(tg target, what string, err error) string {
 		if what == "" {
 			return fmt.Sprintf("%s %q: %v", tg.store, tg.key, err)
@@ -157,7 +157,7 @@ func cleanup(ctx context.Context, stores map[string]*store, es []entry) []string
 			}
 			if err := c.clean(s, tg.key, p); err != nil {
 				mu.Lock()
-				failed[tg] = err
+				failed[tg] = true
 				mu.Unlock()
 			}
 		}

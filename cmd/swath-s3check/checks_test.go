@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
@@ -59,7 +60,7 @@ func runOnFake(t *testing.T, q quirks, versions bool, hooks ...func(*fake)) fake
 		t.Fatal(err)
 	}
 	root, _ := runRoot("swath-s3check/", nowForTest, 0xbeef)
-	r := &runner{bucket: stores["bucket"], vers: stores["versions"], root: root, j: j, scrub: scrubber(idsOf(canary), nil), timeout: 5 * time.Second}
+	r := &runner{bucket: stores["bucket"], vers: stores["versions"], root: root, j: j, scrub: scrubber(secretsOf(canary), nil), timeout: 5 * time.Second}
 	ctx := context.Background()
 	if err := r.preflight(ctx); err != nil {
 		t.Fatal(err)
@@ -147,7 +148,7 @@ func TestQuirks(t *testing.T) {
 					got[res.ID] = outcome(res)
 				}
 			}
-			if !mapsEqual(got, c.want) {
+			if !maps.Equal(got, c.want) {
 				var lines []string
 				for _, res := range run.order {
 					if res.Verdict != conforms {
@@ -204,18 +205,6 @@ func quirkCases() []quirkCase {
 		{"bytePrefix", quirks{bytePrefix: true}, map[string]string{"prefix-invalid-utf8": "differs"}},
 		{"noEncodingEcho", quirks{noEncodingEcho: true}, map[string]string{"key-charset": "deviates silent", "order-prefix-key": "deviates silent", "order-unnormalized": "deviates silent", "prefix-raw-bytes": "deviates silent", "prefix-invalid-utf8": "differs", "nfd-nfc-distinct": "deviates silent", "start-after-exclusive": "deviates silent", "start-after-byte-order": "deviates silent", "start-after-in-folder": "deviates silent", "start-after-tokens": "deviates silent", "bounds-special": "deviates silent", "delimiter-spellings": "deviates silent", "prefixes-encoded-order": "deviates silent", "delimiter-paginated": "deviates silent", "delimiter-start-after": "deviates silent", "long-key-bounds": "deviates silent", "encoding-roundtrip": "deviates silent", "token-resume": "deviates silent", "page-shape": "deviates silent", "metadata": "deviates silent", "max-keys-cap": "deviates silent", "order-random": "deviates silent"}},
 	}
-}
-
-func mapsEqual(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		if b[k] != v {
-			return false
-		}
-	}
-	return true
 }
 
 // TestErrorsAreNotConforms: a store that answers every listing with 500

@@ -32,10 +32,9 @@ type entry struct {
 // cleanup, in this run or a later one (-cleanup), deletes what the run
 // wrote and nothing else.
 type journal struct {
-	mu   sync.Mutex
-	f    journalFile
-	path string
-	err  error // the first failed append: the journal takes no more
+	mu  sync.Mutex
+	f   journalFile
+	err error // the first failed append: the journal takes no more
 }
 
 // journalFile is where a journal's lines go: an *os.File, in tests a
@@ -54,7 +53,7 @@ func createJournal(path string, stores ...*store) (*journal, error) {
 	if err != nil {
 		return nil, err
 	}
-	j := &journal{f: f, path: path}
+	j := &journal{f: f}
 	for _, s := range stores {
 		if s == nil {
 			continue

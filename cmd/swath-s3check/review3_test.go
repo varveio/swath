@@ -159,7 +159,7 @@ func TestPreflightHiddenEntries(t *testing.T) {
 // requests (a continuation token, a marker) and in its request id; the
 // receipt's query, key and request id are scrubbed as its body is.
 func TestRecordScrubsRequest(t *testing.T) {
-	scrub := scrubber(idsOf(canary), nil)
+	scrub := scrubber(secretsOf(canary), nil)
 	r := &request{Method: http.MethodGet, Key: "k" + canary, Query: [][2]string{{"continuation-token", "t" + canary + "+/="}}}
 	resp := &response{Status: 200, Header: http.Header{"X-Amz-Request-Id": {"id-" + canary}}}
 	e := record(r, resp, nil, scrub)
@@ -171,7 +171,7 @@ func TestRecordScrubsRequest(t *testing.T) {
 // TestFinishScrubsRefused: the refused keys quote the store's answer,
 // which may echo the caller; they are scrubbed with the findings.
 func TestFinishScrubsRefused(t *testing.T) {
-	r := &runner{scrub: scrubber(idsOf(canary), nil)}
+	r := &runner{scrub: scrubber(secretsOf(canary), nil)}
 	res := &result{Refused: []string{"k: 400 " + canary}, Findings: []string{canary}, Error: canary}
 	r.finish(res)
 	if b := fmt.Sprintf("%+v", res); strings.Contains(b, canary) {
@@ -188,12 +188,12 @@ func TestSessionTokenRedacted(t *testing.T) {
 	s.creds = aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
 		return aws.Credentials{AccessKeyID: canary, SecretAccessKey: "secret", SessionToken: token}, nil
 	})
-	keys := idsOf()
-	s.keys = keys
+	secrets := secretsOf()
+	s.secrets = secrets
 	if _, err := s.send(context.Background(), &request{Method: http.MethodGet, Query: [][2]string{{"list-type", "2"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := scrubber(keys, nil).text("echo " + token); strings.Contains(got, token) {
+	if got := scrubber(secrets, nil).text("echo " + token); strings.Contains(got, token) {
 		t.Errorf("the session token survives the scrubber: %s", got)
 	}
 }
@@ -228,7 +228,7 @@ func TestReceiptPrivate(t *testing.T) {
 // exits 2 (LocalStack 4.14's token-resume: keys missing, then a 500).
 func TestDeviationKeptAfterError(t *testing.T) {
 	e := newEnv(t, quirks{})
-	lossy := check{id: "lossy", run: func(t *T) error {
+	lossy := check{id: "lossy", run: func(t *checkRun) error {
 		t.deviate(silent, "2 missing")
 		return errors.New("500 InternalError")
 	}}

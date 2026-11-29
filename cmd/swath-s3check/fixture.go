@@ -27,7 +27,7 @@ func (e *fixtureRefused) Error() string {
 // unless optional says the check can do without it, the check is then
 // skipped (fixtureRefused). Any other failure (a server error, an answer
 // lost, credentials refused) is an error: an empty fixture proves nothing.
-func (t *T) plant(objs map[string]string, optional func(name string) bool) ([]string, error) {
+func (t *checkRun) plant(objs map[string]string, optional func(name string) bool) ([]string, error) {
 	names := make([]string, 0, len(objs))
 	for n := range objs {
 		names = append(names, n)
@@ -80,7 +80,7 @@ func (t *T) plant(objs map[string]string, optional func(name string) bool) ([]st
 }
 
 // unjudge records that a probe's write of k got no usable answer.
-func (t *T) unjudge(k string, err error, resp *response) {
+func (t *checkRun) unjudge(k string, err error, resp *response) {
 	if t.unjudged == nil {
 		t.unjudged = map[string]string{}
 	}
@@ -94,7 +94,7 @@ func (t *T) unjudge(k string, err error, resp *response) {
 // held is plant for a store that already holds the fixture (-read-only):
 // the keys the plant-only run's journal says were stored, or, with no
 // journal, every name; a name not stored counts as refused.
-func (t *T) held(names []string, optional func(name string) bool) ([]string, error) {
+func (t *checkRun) held(names []string, optional func(name string) bool) ([]string, error) {
 	var keys, missing []string
 	for _, n := range names {
 		k := t.key(n)
@@ -118,13 +118,13 @@ func (t *T) held(names []string, optional func(name string) bool) ([]string, err
 var patience = 30 * time.Second
 
 // putPatiently puts an object, waiting out throttling.
-func (t *T) putPatiently(s *store, key string, body []byte) (*response, error) {
+func (t *checkRun) putPatiently(s *store, key string, body []byte) (*response, error) {
 	return t.patiently(func() (*response, error) { return t.put(s, key, body, nil) })
 }
 
 // patiently sends a write again while the store throttles it, up to
 // patience; the last answer is returned as it is.
-func (t *T) patiently(write func() (*response, error)) (*response, error) {
+func (t *checkRun) patiently(write func() (*response, error)) (*response, error) {
 	for wait := 100 * time.Millisecond; ; wait *= 2 {
 		resp, err := write()
 		if err != nil || !throttled(resp) || wait >= patience {
@@ -137,13 +137,13 @@ func (t *T) patiently(write func() (*response, error)) (*response, error) {
 }
 
 // plantKeys plants empty objects at names, every one needed.
-func (t *T) plantKeys(names ...string) ([]string, error) {
+func (t *checkRun) plantKeys(names ...string) ([]string, error) {
 	return t.plant(empty(names), nil)
 }
 
 // plantSome plants empty objects at names; those optional picks may be
 // refused.
-func (t *T) plantSome(optional func(name string) bool, names ...string) ([]string, error) {
+func (t *checkRun) plantSome(optional func(name string) bool, names ...string) ([]string, error) {
 	return t.plant(empty(names), optional)
 }
 

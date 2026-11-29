@@ -55,7 +55,7 @@ type check struct {
 	versions bool   // needs the versioned bucket
 	writes   bool   // writes beyond planting its fixture, or needs bodies: not in a read-only run
 	costly   bool   // hundreds of PUTs: only with -costly
-	run      func(t *T) error
+	run      func(t *checkRun) error
 }
 
 // result is a check's outcome, as the receipt records it.
@@ -74,8 +74,8 @@ type result struct {
 	Exchanges []exchange `json:"exchanges,omitempty"`
 }
 
-// T is one check's run: its prefix, its stores, what it sent and found.
-type T struct {
+// checkRun is one check's run: its prefix, its stores, what it sent and found.
+type checkRun struct {
 	ctx     context.Context
 	bucket  *store // the listing bucket
 	vers    *store // the versioned bucket, or nil
@@ -96,7 +96,7 @@ type T struct {
 
 // deviate records a finding against a documented rule. The worst severity
 // is the check's.
-func (t *T) deviate(sev severity, format string, args ...any) {
+func (t *checkRun) deviate(sev severity, format string, args ...any) {
 	t.res.Verdict = deviates
 	if rank(sev) > rank(t.res.Severity) {
 		t.res.Severity = sev
@@ -106,7 +106,7 @@ func (t *T) deviate(sev severity, format string, args ...any) {
 
 // differ records a difference from what AWS does where it promises
 // nothing; it never outranks a deviation.
-func (t *T) differ(format string, args ...any) {
+func (t *checkRun) differ(format string, args ...any) {
 	if t.res.Verdict != deviates {
 		t.res.Verdict = differs
 	}
@@ -116,13 +116,13 @@ func (t *T) differ(format string, args ...any) {
 func rank(s severity) int { return slices.Index([]severity{"", minor, stop, silent}, s) }
 
 // key is name under the check's prefix.
-func (t *T) key(name string) string { return t.prefix + name }
+func (t *checkRun) key(name string) string { return t.prefix + name }
 
 // rel is key relative to the check's prefix, for findings.
-func (t *T) rel(key string) string { return strings.TrimPrefix(key, t.prefix) }
+func (t *checkRun) rel(key string) string { return strings.TrimPrefix(key, t.prefix) }
 
 // send sends r to s once, recording the exchange.
-func (t *T) send(s *store, r *request) (*response, error) {
+func (t *checkRun) send(s *store, r *request) (*response, error) {
 	t.res.Requests++
 	resp, err := s.send(t.ctx, r)
 	t.res.Exchanges = append(t.res.Exchanges, record(r, resp, err, t.scrub))
@@ -135,7 +135,7 @@ func (t *T) send(s *store, r *request) (*response, error) {
 // lost, or a server error, leaves the intent alone: the cleanup recovers
 // it. A 200 whose body is an S3 error (CompleteMultipartUpload may answer
 // so) made nothing.
-func (t *T) write(s *store, op string, r *request) (*response, error) {
+func (t *checkRun) write(s *store, op string, r *request) (*response, error) {
 	if err := t.j.add(entry{Store: s.name, Op: op, Key: r.Key}); err != nil {
 		return nil, err
 	}
@@ -159,17 +159,17 @@ func (t *T) write(s *store, op string, r *request) (*response, error) {
 }
 
 // put writes an object at key (absolute) on s.
-func (t *T) put(s *store, key string, body []byte, h http.Header) (*response, error) {
+func (t *checkRun) put(s *store, key string, body []byte, h http.Header) (*response, error) {
 	return t.write(s, "put", &request{Method: http.MethodPut, Key: key, Body: body, Header: h})
 }
 
 // del deletes key on s (a delete marker on a versioned bucket).
-func (t *T) del(s *store, key string) (*response, error) {
+func (t *checkRun) del(s *store, key string) (*response, error) {
 	return t.write(s, "delete", &request{Method: http.MethodDelete, Key: key})
 }
 
 // get reads key on s.
-func (t *T) get(s *store, key string) (*response, error) {
+func (t *checkRun) get(s *store, key string) (*response, error) {
 	return t.send(s, &request{Method: http.MethodGet, Key: key})
 }
 
@@ -215,7 +215,7 @@ func timeout(err error) error {
 // list sends one ListObjectsV2 request to the listing bucket. A
 // start-after outside the bound rule is a bug in the check: AWS refuses
 // it, so its answer would prove nothing.
-func (t *T) list(q listQuery) (*listPage, error) {
+func (t *checkRun) list(q listQuery) (*listPage, error) {
 	if !safeBound(q.StartAfter) {
 		return nil, fmt.Errorf("the check sends start-after %q, which S3 refuses as a bound", q.StartAfter)
 	}
@@ -238,7 +238,7 @@ func (t *T) list(q listQuery) (*listPage, error) {
 // the prefix; with a delimiter, no key holding it past the prefix (it
 // belongs in a common prefix), and each common prefix the prefix, more
 // bytes, then the delimiter.
-func (t *T) shape(q listQuery, p *listPage) {
+func (t *checkRun) shape(q listQuery, p *listPage) {
 	if !utf8.ValidString(q.Prefix) {
 		return // how such a prefix is read is not promised (prefix-invalid-utf8 asks)
 	}
@@ -272,7 +272,7 @@ const maxWalkBytes = 32 << 20
 // pages. A truncated page without a token, a final page with one, a
 // token the walk already followed, or more than maxWalkBytes of entries
 // ends it with a finding and errStopped.
-func (t *T) walk(q listQuery) ([]string, []*listPage, error) {
+func (t *checkRun) walk(q listQuery) ([]string, []*listPage, error) {
 	var got []string
 	var pages []*listPage
 	seen := map[string]bool{}
@@ -322,7 +322,7 @@ func (t *T) walk(q listQuery) ([]string, []*listPage, error) {
 // lists only what follows start-after (AWS documents it for common
 // prefixes too). A client can see such an entry against its own bound, so
 // it is a stop, and it is not then counted as an extra.
-func (t *T) after(bound string, entries []string) []string {
+func (t *checkRun) after(bound string, entries []string) []string {
 	if bound == "" {
 		return entries
 	}
@@ -344,7 +344,7 @@ func (t *T) after(bound string, entries []string) []string {
 // end a page before max-keys with a token, so a check that judges a whole
 // listing must read every page. A walk that stopped early is errStopped,
 // its finding recorded.
-func (t *T) listAll(q listQuery) (*listPage, error) {
+func (t *checkRun) listAll(q listQuery) (*listPage, error) {
 	_, pages, err := t.walk(q)
 	if err != nil {
 		return nil, err
@@ -372,7 +372,7 @@ var errStopped = errors.New("the listing stopped early")
 // stopped early has its finding recorded and is not compared (the keys it
 // never reached are not missing); the check goes on with its other
 // listings.
-func (t *T) walkExpect(what string, q listQuery, want []string) error {
+func (t *checkRun) walkExpect(what string, q listQuery, want []string) error {
 	got, _, err := t.walk(q)
 	switch {
 	case errors.Is(err, errStopped):
@@ -408,7 +408,7 @@ type versionsQuery struct {
 
 // listVersions sends one ListObjectVersions request to the versioned
 // bucket.
-func (t *T) listVersions(q versionsQuery) (*versionsPage, error) {
+func (t *checkRun) listVersions(q versionsQuery) (*versionsPage, error) {
 	p := [][2]string{{"versions", ""}, {"encoding-type", "url"}, {"prefix", q.Prefix}}
 	if q.KeyMarker != "" {
 		p = append(p, [2]string{"key-marker", q.KeyMarker})
@@ -437,7 +437,7 @@ func (t *T) listVersions(q versionsQuery) (*versionsPage, error) {
 // 1.0 cannot carry (a C0 control, raw or as a character reference; bytes
 // that are not UTF-8) is the store's: a stop, naming the element, and the
 // listing ends there (errStopped). Anything else is an error of the check.
-func (t *T) notXML(what string, body []byte, err error) error {
+func (t *checkRun) notXML(what string, body []byte, err error) error {
 	elem, ok := unXML(body)
 	if !ok {
 		return err

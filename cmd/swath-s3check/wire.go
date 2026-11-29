@@ -48,30 +48,31 @@ type store struct {
 	region      string
 	bucket      string
 	virtualHost bool
-	keys        *keyIDs // the access key ids signed with, for the scrubber; nil: not tracked
+	secrets     *signingSecrets // what it signs with, for the scrubber; nil: not tracked
 }
 
-// keyIDs is the access key ids a run has signed with: a provider of
-// temporary credentials may renew them, and the new id mid-run.
-type keyIDs struct {
-	mu  sync.Mutex
-	ids []string
+// signingSecrets is what a run has signed with and must scrub from what
+// it records: every access key id and session token. A provider of
+// temporary credentials may renew them, and the new ones mid-run.
+type signingSecrets struct {
+	mu     sync.Mutex
+	values []string
 }
 
-func idsOf(ids ...string) *keyIDs { return &keyIDs{ids: ids} }
+func secretsOf(values ...string) *signingSecrets { return &signingSecrets{values: values} }
 
-func (k *keyIDs) add(id string) {
+func (k *signingSecrets) add(v string) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if id != "" && !slices.Contains(k.ids, id) {
-		k.ids = append(k.ids, id)
+	if v != "" && !slices.Contains(k.values, v) {
+		k.values = append(k.values, v)
 	}
 }
 
-func (k *keyIDs) list() []string {
+func (k *signingSecrets) list() []string {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return slices.Clone(k.ids)
+	return slices.Clone(k.values)
 }
 
 // identity is where the store is: endpoint and bucket, as a journal binds it.
@@ -156,9 +157,9 @@ func (s *store) send(ctx context.Context, r *request) (*response, error) {
 		if err != nil {
 			return nil, fmt.Errorf("credentials: %w", err)
 		}
-		if s.keys != nil {
-			s.keys.add(creds.AccessKeyID) // before the answer is recorded: it may echo the id
-			s.keys.add(creds.SessionToken)
+		if s.secrets != nil {
+			s.secrets.add(creds.AccessKeyID) // before the answer is recorded: it may echo them
+			s.secrets.add(creds.SessionToken)
 		}
 		if err := s.signer.SignHTTP(ctx, creds, req, hash, "s3", s.region, time.Now()); err != nil {
 			return nil, err

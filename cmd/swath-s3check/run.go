@@ -66,7 +66,7 @@ func (r *runner) run(ctx context.Context, checks []check) []*result {
 			res.Verdict, res.Error = skipped, "needs -versions-bucket"
 			continue
 		}
-		t := &T{ctx: ctx, bucket: r.bucket, vers: r.vers, prefix: r.root + c.id + "/", res: res, j: r.j, scrub: r.scrub,
+		t := &checkRun{ctx: ctx, bucket: r.bucket, vers: r.vers, prefix: r.root + c.id + "/", res: res, j: r.j, scrub: r.scrub,
 			phase: r.phase, stored: r.stored, collect: r.collect}
 		var refused *fixtureRefused
 		switch err := c.run(t); {
@@ -108,7 +108,7 @@ func (r *runner) finish(res *result) {
 // whose answer is lost is recovered by listing its key's versions, and
 // those must all be the run's.
 func (r *runner) preflight(ctx context.Context) error {
-	t := &T{ctx: ctx, bucket: r.bucket, prefix: r.root, res: &result{}, j: r.j, scrub: r.scrub}
+	t := &checkRun{ctx: ctx, bucket: r.bucket, prefix: r.root, res: &result{}, j: r.j, scrub: r.scrub}
 	p, err := t.list(listQuery{Prefix: r.root, MaxKeys: 1})
 	if err != nil {
 		return fmt.Errorf("bucket %s: %w", r.bucket.bucket, err)
@@ -240,17 +240,18 @@ type redactor func([]byte) []byte
 func (r redactor) text(s string) string { return string(r([]byte(s))) }
 
 // scrubber is the redactor of a run: signing echoes and owner ids, every
-// access key id the run has signed with (keys), and the endpoint host's account-like labels (ids),
-// wherever they appear, in bytes that need not be UTF-8.
-func scrubber(keys *keyIDs, ids []string) redactor {
+// access key id and session token the run has signed with (secrets), and
+// the endpoint host's account-like labels, wherever they appear, in bytes
+// that need not be UTF-8.
+func scrubber(secrets *signingSecrets, labels []string) redactor {
 	return func(b []byte) []byte {
 		b = secretElements.ReplaceAll(b, []byte("<$1>REDACTED</$1>"))
 		var known []string
-		if keys != nil {
-			known = keys.list()
+		if secrets != nil {
+			known = secrets.list()
 		}
-		for _, s := range append(known, ids...) {
-			if len(s) < 16 { // a real key id or account id; a shorter string would scrub ordinary text
+		for _, s := range append(known, labels...) {
+			if len(s) < 16 { // a real key id, token or account id; a shorter string would scrub ordinary text
 				continue
 			}
 			for _, spelled := range spellings(s) {

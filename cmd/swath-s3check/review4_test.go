@@ -18,7 +18,7 @@ import (
 )
 
 // walkCheck lists the check's prefix to its end, and nothing else.
-var walkCheck = check{id: "walk", run: func(t *T) error {
+var walkCheck = check{id: "walk", run: func(t *checkRun) error {
 	_, _, err := t.walk(listQuery{Prefix: t.prefix})
 	if errors.Is(err, errStopped) {
 		return nil // recorded

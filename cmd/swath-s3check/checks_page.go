@@ -24,7 +24,7 @@ var tokenNames = []string{
 	"z",
 }
 
-func checkTokenResume(t *T) error {
+func checkTokenResume(t *checkRun) error {
 	// A store may refuse control characters in keys (B2); then U+FFFF and
 	// the ASCII siblings are still checked.
 	c0 := func(name string) bool {
@@ -56,7 +56,7 @@ func checkTokenResume(t *T) error {
 	return nil
 }
 
-func checkPageShape(t *T) error {
+func checkPageShape(t *checkRun) error {
 	var names []string
 	for i := range 10 {
 		names = append(names, fmt.Sprintf("k%02d", i))
@@ -100,7 +100,7 @@ func checkPageShape(t *T) error {
 // before it is reported: swath's end check trusts timestamps to a minute.
 const skew = 60 * time.Second
 
-func checkMetadata(t *T) error {
+func checkMetadata(t *checkRun) error {
 	bodies := map[string]string{"s0": "", "s1": "x", "s5": "hello", "s4k": strings.Repeat("z", 4096)}
 	before := time.Now()
 	keys, err := t.plant(bodies, nil)
@@ -142,7 +142,7 @@ func checkMetadata(t *T) error {
 	return nil
 }
 
-func checkMaxKeysCap(t *T) error {
+func checkMaxKeysCap(t *checkRun) error {
 	var names []string
 	for i := range 1001 {
 		names = append(names, fmt.Sprintf("k%04d", i))
@@ -197,8 +197,8 @@ func randomNames(seed uint64, n int) []string {
 	return out
 }
 
-func checkOrderRandom(seed uint64) func(t *T) error {
-	return func(t *T) error {
+func checkOrderRandom(seed uint64) func(t *checkRun) error {
+	return func(t *checkRun) error {
 		names := randomNames(seed, 500)
 		keys, err := t.plantSome(func(string) bool { return true }, names...) // a store may refuse some (key-charset)
 		if err != nil {

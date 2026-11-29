@@ -29,7 +29,7 @@ var history = []struct {
 // entries ListObjectVersions must send, in S3's order: keys in byte order,
 // each key's newest first, as the version ids of the writes' own answers
 // say (LastModified can tie, and dates a multipart upload from its start).
-func (t *T) writeHistory() ([]version, error) {
+func (t *checkRun) writeHistory() ([]version, error) {
 	byKey := map[string][]version{}
 	for _, h := range history {
 		k := t.key(h.name)
@@ -70,7 +70,7 @@ func (t *T) writeHistory() ([]version, error) {
 }
 
 // walkVersions lists the check's prefix to its end at max-keys max.
-func (t *T) walkVersions(max int) ([]version, error) {
+func (t *checkRun) walkVersions(max int) ([]version, error) {
 	q := versionsQuery{Prefix: t.prefix, MaxKeys: max}
 	var got []version
 	seen := map[[2]string]bool{}
@@ -110,7 +110,7 @@ func (t *T) walkVersions(max int) ([]version, error) {
 // ids is each entry as "key version-id", and "(marker)" for a delete
 // marker, for comparing walks: an entry listed as the other kind is not
 // the same entry.
-func (t *T) ids(vs []version) []string {
+func (t *checkRun) ids(vs []version) []string {
 	out := make([]string, len(vs))
 	for i, v := range vs {
 		out[i] = fmt.Sprintf("%q %s", t.rel(v.Key), v.ID)
@@ -127,7 +127,7 @@ func kind(vs []version, marker bool) []version {
 
 var versionPageSizes = []int{1000, 3, 1}
 
-func checkVersionsOrder(t *T) error {
+func checkVersionsOrder(t *checkRun) error {
 	want, err := t.writeHistory()
 	if err != nil {
 		return err
@@ -155,7 +155,7 @@ func checkVersionsOrder(t *T) error {
 // it has beyond want (silent) and those it sends twice (stop), and whether
 // got holds exactly want's entries: only then are their order and latest
 // flags judged.
-func (t *T) sameEntries(max int, got, want []version) bool {
+func (t *checkRun) sameEntries(max int, got, want []version) bool {
 	missing, extra, twice := compare(t.ids(got), t.ids(want))
 	if len(missing) > 0 {
 		t.deviate(silent, "max-keys %d: %d entries missing (%s)", max, len(missing), clip(missing))
@@ -169,7 +169,7 @@ func (t *T) sameEntries(max int, got, want []version) bool {
 	return len(missing)+len(extra)+len(twice) == 0
 }
 
-func checkVersionsInterleave(t *T) error {
+func checkVersionsInterleave(t *checkRun) error {
 	want, err := t.writeHistory()
 	if err != nil {
 		return err
@@ -196,7 +196,7 @@ func checkVersionsInterleave(t *T) error {
 	return nil
 }
 
-func checkVersionsLatest(t *T) error {
+func checkVersionsLatest(t *checkRun) error {
 	want, err := t.writeHistory()
 	if err != nil {
 		return err

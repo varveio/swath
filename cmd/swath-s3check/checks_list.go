@@ -15,7 +15,7 @@ import (
 // expect compares the entries a listing returned with the ones S3 would:
 // one missing or extra is silent; one twice, or out of order, a client can
 // see and stop on.
-func (t *T) expect(what string, got, want []string) {
+func (t *checkRun) expect(what string, got, want []string) {
 	missing, extra, twice := compare(got, want)
 	if len(missing) > 0 {
 		t.deviate(silent, "%s: %d missing (%s)", what, len(missing), clip(t.rels(missing)))
@@ -71,7 +71,7 @@ func unordered(ss []string) int {
 	return -1
 }
 
-func (t *T) rels(keys []string) []string {
+func (t *checkRun) rels(keys []string) []string {
 	out := make([]string, len(keys))
 	for i, k := range keys {
 		out[i] = t.rel(k)
@@ -126,7 +126,7 @@ func rollup(keys []string, prefix, delim, bound string) []string {
 // as a set, then their order, which AWS documents as byte order ("Amazon S3
 // sorts object keys, including prefixes, lexicographically by their UTF-8
 // encoded byte values").
-func (t *T) expectDelimited(what, delim string, p *listPage, want []string) {
+func (t *checkRun) expectDelimited(what, delim string, p *listPage, want []string) {
 	var keys, prefixes []string
 	for _, w := range want {
 		if strings.HasSuffix(w, delim) {
@@ -142,7 +142,7 @@ func (t *T) expectDelimited(what, delim string, p *listPage, want []string) {
 	}
 }
 
-func checkOrderPrefixKey(t *T) error {
+func checkOrderPrefixKey(t *checkRun) error {
 	keys, err := t.plantKeys("a.jpg", "a.jpg (1)", "a.jpg.orig", "a.jpg_", "d/", "d/0", "k", "k0", "k9", "k:")
 	if err != nil {
 		return err
@@ -153,7 +153,7 @@ func checkOrderPrefixKey(t *T) error {
 	return nil
 }
 
-func checkOrderUnnormalized(t *T) error {
+func checkOrderUnnormalized(t *checkRun) error {
 	keys, err := t.plantKeys("e\u0301x", "\u00e9y", "f", "~", "\u212b", "A\u030a", "\u00c5")
 	if err != nil {
 		return err
@@ -164,7 +164,7 @@ func checkOrderUnnormalized(t *T) error {
 	return nil
 }
 
-func checkPrefixRawBytes(t *T) error {
+func checkPrefixRawBytes(t *checkRun) error {
 	keys, err := t.plantKeys("e\u0301x", "\u00e9y", "f")
 	if err != nil {
 		return err
@@ -188,7 +188,7 @@ func checkPrefixRawBytes(t *T) error {
 	return nil
 }
 
-func checkPrefixInvalidUTF8(t *T) error {
+func checkPrefixInvalidUTF8(t *checkRun) error {
 	keys, err := t.plantKeys("\ufffdy", "\u00e9y", "f")
 	if err != nil {
 		return err
@@ -219,7 +219,7 @@ func checkPrefixInvalidUTF8(t *T) error {
 	return nil
 }
 
-func checkNFDNFCDistinct(t *T) error {
+func checkNFDNFCDistinct(t *checkRun) error {
 	nfd, nfc := "pair-cafe\u0301", "pair-caf\u00e9"
 	keys, err := t.plant(map[string]string{nfd: "nfd", nfc: "nfc"}, nil) // NFD sorts first, so NFC is written last
 	if err != nil {
@@ -243,7 +243,7 @@ func checkNFDNFCDistinct(t *T) error {
 	return nil
 }
 
-func checkStartAfterExclusive(t *T) error {
+func checkStartAfterExclusive(t *checkRun) error {
 	keys, err := t.plantKeys("a", "b", "d", "e")
 	if err != nil {
 		return err
@@ -256,7 +256,7 @@ func checkStartAfterExclusive(t *T) error {
 	return nil
 }
 
-func checkStartAfterByteOrder(t *T) error {
+func checkStartAfterByteOrder(t *checkRun) error {
 	keys, err := t.plantKeys("q", "q0", "q:7", "q:8", "q~", "r")
 	if err != nil {
 		return err
@@ -269,7 +269,7 @@ func checkStartAfterByteOrder(t *T) error {
 	return nil
 }
 
-func checkStartAfterInFolder(t *T) error {
+func checkStartAfterInFolder(t *checkRun) error {
 	var names []string
 	for i := 1; i <= 10; i++ {
 		names = append(names, fmt.Sprintf("a-x/%02d", i))
@@ -289,7 +289,7 @@ func checkStartAfterInFolder(t *T) error {
 	return nil
 }
 
-func checkStartAfterTokens(t *T) error {
+func checkStartAfterTokens(t *checkRun) error {
 	names := []string{"d/", "e"}
 	for i := range 10 {
 		names = append(names, fmt.Sprintf("d/%d", i))
@@ -309,7 +309,7 @@ func checkStartAfterTokens(t *T) error {
 	return nil
 }
 
-func checkBoundsSpecial(t *T) error {
+func checkBoundsSpecial(t *checkRun) error {
 	names := []string{"a b", "a+b", "a%20b", "a%2Bb", "a%", "a%%", "a", "b"}
 	keys, err := t.plantKeys(names...)
 	if err != nil {
@@ -327,7 +327,7 @@ func checkBoundsSpecial(t *T) error {
 	return nil
 }
 
-func checkDelimiterSpellings(t *T) error {
+func checkDelimiterSpellings(t *checkRun) error {
 	keys, err := t.plantKeys("\u00e9/x", "e\u0301/y", "e", "e.txt", "f/x")
 	if err != nil {
 		return err
@@ -348,7 +348,7 @@ func checkDelimiterSpellings(t *T) error {
 	return nil
 }
 
-func checkPrefixesEncodedOrder(t *T) error {
+func checkPrefixesEncodedOrder(t *checkRun) error {
 	keys, err := t.plantKeys("-/x", ":/x", ";/x", "a/x", "+/x", " /x", "e\u0301/x", "\u00e9/x")
 	if err != nil {
 		return err
@@ -364,7 +364,7 @@ func checkPrefixesEncodedOrder(t *T) error {
 	return nil
 }
 
-func checkDelimiterPaginated(t *T) error {
+func checkDelimiterPaginated(t *checkRun) error {
 	keys, err := t.plantKeys("d/", "d/0", "d/1", "e/x", "e/y", "f", "g/a/b", "h", "i/", "j")
 	if err != nil {
 		return err
@@ -392,7 +392,7 @@ func checkDelimiterPaginated(t *T) error {
 	return nil
 }
 
-func checkDelimiterStartAfter(t *T) error {
+func checkDelimiterStartAfter(t *checkRun) error {
 	keys, err := t.plantKeys("g/1", "g/2", "g/3", "h", "i/1")
 	if err != nil {
 		return err
@@ -409,11 +409,11 @@ func checkDelimiterStartAfter(t *T) error {
 }
 
 // padded is name grown to a key of n bytes under the check's prefix.
-func (t *T) padded(name string, n int) string {
+func (t *checkRun) padded(name string, n int) string {
 	return name + strings.Repeat("x", n-len(t.prefix)-len(name))
 }
 
-func checkLongKeyBounds(t *T) error {
+func checkLongKeyBounds(t *checkRun) error {
 	names := []string{t.padded("a", 1024), t.padded("b", 1024), t.padded("c", 1024)}
 	keys, err := t.plantKeys(names...)
 	if err != nil {
@@ -444,7 +444,7 @@ func checkLongKeyBounds(t *T) error {
 	return nil
 }
 
-func checkKeyCharset(t *T) error {
+func checkKeyCharset(t *checkRun) error {
 	names := map[string]string{} // name -> label
 	for c := 1; c < 0x20; c++ {
 		names[fmt.Sprintf("c%02x%c", c, c)] = fmt.Sprintf("0x%02x", c)
@@ -514,7 +514,7 @@ func checkKeyCharset(t *T) error {
 	return nil
 }
 
-func checkEncodingRoundtrip(t *T) error {
+func checkEncodingRoundtrip(t *checkRun) error {
 	keys, err := t.plantSome(func(n string) bool { return strings.ContainsAny(n, "\x01\t") }, // B2 refuses controls
 		"a b", "a+b", "a%41", "a%", "a&<>\"'", "a\x01", "a\u00e9", "a\t")
 	if err != nil {

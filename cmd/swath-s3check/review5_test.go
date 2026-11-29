@@ -70,7 +70,7 @@ func TestVersionsMarkerBudget(t *testing.T) {
 // TestVersionsKindInIdentity: an endpoint that lists a delete marker as a
 // version, same key, id and place, has not listed the same entries.
 func TestVersionsKindInIdentity(t *testing.T) {
-	tt := &T{res: &result{}}
+	tt := &checkRun{res: &result{}}
 	got := []version{{Key: "k", ID: "2"}, {Key: "k", ID: "1"}}
 	want := []version{{Key: "k", ID: "2", Marker: true}, {Key: "k", ID: "1"}}
 	if tt.sameEntries(1, got, want) {
