@@ -343,14 +343,20 @@ func (s *shortFinal) List(ctx context.Context, in *keyrangetest.ListInput) (*key
 type batches struct {
 	sizes  []int
 	keys   []string
+	rows   []Row
 	fences int
 }
 
 func (b *batches) Rows(rows []Row) error {
 	b.sizes = append(b.sizes, len(rows))
 	b.keys = append(b.keys, keysOf(rows)...)
+	b.rows = append(b.rows, rows...)
 	return nil
 }
+
+// rowsOf is every row emitted, in order.
+func (b *batches) rowsOf() []Row { return b.rows }
+
 func (b *batches) Child(Range) error         { return errors.New("no split expected") }
 func (b *batches) Span(string, string, bool) {}
 func (b *batches) Fence(string, bool)        { b.fences++ }

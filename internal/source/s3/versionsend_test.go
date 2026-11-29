@@ -115,3 +115,33 @@ func TestVersionsEarlyFinalPage(t *testing.T) {
 		t.Fatal("no exact listing listed a key again: the short pages did not engage")
 	}
 }
+
+// TestVersionsUnsafeTerminalKey: on a store that lists versions as S3 does,
+// a listing whose last key holds a control character, with versions across
+// pages, lists exactly: the end check's ladder starts below that key (S3
+// refuses the character in a bound) and drops its versions, which repeat
+// the key.
+func TestVersionsUnsafeTerminalKey(t *testing.T) {
+	var entries []client.Version
+	for i := range 300 {
+		entries = append(entries, ver(fmt.Sprintf("p/a%04d", i), "v1", true, false))
+	}
+	for _, id := range []string{"v4", "v3", "v2", "v1"} {
+		entries = append(entries, ver("p/x\x01", id, id == "v4", false))
+	}
+	for _, page := range []int{1, 2, 1000} {
+		for _, workers := range []int{1, 8} {
+			opt := Options{Bucket: "b", Workers: workers, Client: &textMarkers{entries: entries, exact: true}}
+			opt.Policy.Seed, opt.Policy.PageSize = true, page
+			p, err := NewVersions(context.Background(), opt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sink := &versionCollector{}
+			_, err = order.Run(context.Background(), p, &lockedVersions{c: sink}, &VersionsSchema, order.Options{Workers: workers, Budget: 1 << 20, Groups: true})
+			if err != nil || !slices.Equal(entryIDs(sink.rows), wantIDs(entries)) {
+				t.Fatalf("page %d, workers %d: %d of %d entries, err %v", page, workers, len(sink.rows), len(entries), err)
+			}
+		}
+	}
+}
