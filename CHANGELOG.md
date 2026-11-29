@@ -198,6 +198,10 @@ Notable changes per release. The human summary of the current release is in the
   included. The release workflow builds as an outside project does and refuses a tagged `go.mod` that carries a
   `replace`, and a nested module under the root's path, which the tag would not version
   ([RELEASING.md](RELEASING.md#versioning)).
+- The image `ghcr.io/varveio/swath` is built on distroless static for Debian 13
+  (`gcr.io/distroless/static-debian13:nonroot`, pinned by digest) instead of Debian 12, whose image no longer
+  receives the CA certificate and zone data updates Debian publishes for it. The user (65532), the home
+  directory, `/etc/passwd` and the absence of a shell are as before.
 
 ## 0.4.0
 
