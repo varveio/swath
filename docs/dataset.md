@@ -147,9 +147,9 @@ A local listing also records its metadata tier and its filesystem's space (the p
 | `version` | The version of this extension: `1`. A reader that does not know the version refuses the dataset, as `swath show` and `--seed-from` do |
 | `published_at` | When the manifest was written (RFC 3339, UTC). It does not date the source's state |
 | `source.kind` | `s3`, `gcs`, `azure` or `local` |
-| `source.uri` | What was listed: `s3://bucket/prefix`, `gs://…`, `az://account/container/…`, or the absolute root path. An Azure container's name is unique only within its account, which only `source.uri` records |
+| `source.uri` | What was listed: `s3://bucket/prefix`, `gs://…`, `az://account/container/…`, or the absolute root path; for a directory a program held open ([library](library.md#a-directory-the-program-holds-open)), the URI the program gave, which swath never resolved. An Azure container's name is unique only within its account, which only `source.uri` records |
 | `source.container` | The bucket, or the Azure container's name; absent for a filesystem |
-| `scope.kind` | `whole` (the bucket, container or tree) or `prefix` |
+| `scope.kind` | `whole` (the bucket, container or tree) or `prefix` (an object store's prefix, or a held directory's prefix, which starts every key) |
 | `scope.prefix` | The prefix, with `prefix`; omitted when empty. `--seed-from` checks it against the new run's prefix |
 | `coverage.complete` | Nothing is missing: the listing reached the end of its scope and `unreadable` is 0. Filters and exclusions are recorded beside it; they do not make it false |
 | `coverage.stop_reason` | `end_of_scope` (the listing reached the end of its scope, whatever it could not read), or why it stopped early (`max_keys` only in a diagnostic sample, `unreported`, ...) |
@@ -278,7 +278,8 @@ distinguish a directory from a flat namespace's real marker blob. The directory 
 separate files and directories. Optional metadata, tags and immutability fields stay null on directories.
 
 **Totals from a local dataset.** A directory's `size` and `last_modified` are its own, never its subtree's, and
-the root has no row. Summing `size` over every row gives entry bytes, directories' own `st_size` included: not
+the root has no row. For a held directory, there is no row with a key equal to `HeldRoot.Prefix`.
+Summing `size` over every row gives entry bytes, directories' own `st_size` included: not
 the files' content bytes, and not disk usage (`allocated_bytes`). For files only, leave out `kind = 'dir'`.
 Summing `allocated_bytes` over every row, directories included, gives `swath du`'s on-disk total. Either
 SQL sum counts a hard-linked file once per name; `swath du --from-dataset DIR` counts it once where the dataset

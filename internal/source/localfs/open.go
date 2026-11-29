@@ -166,8 +166,12 @@ func (o *Opened) Begin(f *filter.Spec, unreadable func(prefix string), count boo
 	return func() { runtime.GOMAXPROCS(prev) }, nil
 }
 
-// Locator records the root, the local path it is.
+// Locator records the root, the local path it is; a held root (OpenHeld)
+// has no path, and its root is its label.
 func (o *Opened) Locator() source.Locator {
+	if o.p.held != nil {
+		return source.Locator{Kind: "local", Root: o.p.uri}
+	}
 	return source.Locator{Kind: "local", Root: o.p.root, Path: o.p.root}
 }
 
@@ -187,12 +191,10 @@ func (o *Opened) Listed() int64 {
 // a text file's scratch) is located by identity, where the run writes into
 // it, and left out with its subtree; any other path (a text file, its
 // temporary) is left out by its name in its directory, which a commit
-// renames over, existing yet or not. A held root (OpenDir), which has no
-// path, refuses it.
+// renames over, existing yet or not. A held root (OpenDir, OpenHeld) is
+// known by its identity alone, never by a path: an output that is the held
+// directory itself is refused, as a path root refuses it (dataset.Usable).
 func (o *Opened) Exclude(path string) error {
-	if o.p.held != nil {
-		return errors.New("localfs: a held root has no path to locate an output in")
-	}
 	key, err := o.locate(path)
 	if err != nil {
 		return fmt.Errorf("locate output: %w", err)
@@ -201,10 +203,13 @@ func (o *Opened) Exclude(path string) error {
 		if o.p.opt.Skip == nil {
 			o.p.opt.Skip = map[string]bool{}
 		}
-		o.p.opt.Skip[key] = true
+		o.p.opt.Skip[o.p.base+key] = true
 	}
 	return nil
 }
+
+// errOutputIsRoot refuses an output that is the held directory itself.
+var errOutputIsRoot = errors.New("the output is the listed directory")
 
 // locate is path's key below the root ("a/b/" for a directory, "a/b"
 // otherwise), "" when it is not below it.
@@ -217,57 +222,74 @@ func (o *Opened) locate(path string) (string, error) {
 			path = abs
 		}
 	}
+	rfi, err := o.rootInfo()
+	if err != nil {
+		return "", err
+	}
 	if fi, err := os.Stat(path); err == nil && fi.IsDir() {
-		rel, inside, err := dataset.LocateInside(o.p.root, path)
+		if o.p.held != nil && os.SameFile(fi, rfi) {
+			return "", errOutputIsRoot
+		}
+		rel, inside, err := o.below(rfi, path)
 		if !inside {
 			return "", err
 		}
 		return rel + "/", err
 	}
 	dir, name := splitParent(path)
-	name = storedName(dir, name)
-	rfi, err := longpath.Stat(o.p.root)
-	if err != nil {
-		return "", err
+	// An existing entry is left out as the listing spells it; a name not
+	// there yet is the one the commit creates.
+	if fi, err := os.Lstat(dir + name); err == nil {
+		name = o.spelling(dir, name, fi)
 	}
 	if dfi, err := os.Stat(dir); err == nil && os.SameFile(dfi, rfi) {
 		return name, nil // directly in the root
 	}
-	rel, inside, err := dataset.LocateInside(o.p.root, dir)
+	rel, inside, err := o.below(rfi, dir)
 	if !inside {
 		return "", err
 	}
 	return rel + "/" + name, err
 }
 
-// splitParent splits path after its last separator into the directory as
-// spelled, which the system resolves (not lexically cleaned: on POSIX
-// link/.. is the parent of link's target, not the directory holding
-// link; locate has spelled a Windows path as Windows resolves it), and
-// the name in it: dir+name is path, and dir+n names n there.
-func splitParent(path string) (dir, name string) {
-	i := len(path) - 1
-	for i >= len(filepath.VolumeName(path)) && !os.IsPathSeparator(path[i]) {
-		i--
+// rootInfo is the root directory's identity: a held root's from its
+// descriptor, otherwise its path's.
+func (o *Opened) rootInfo() (fs.FileInfo, error) {
+	if o.p.held != nil {
+		return o.p.heldFile.Stat()
 	}
-	dir, name = path[:i+1], path[i+1:]
-	if dir == "" {
-		dir = "." + string(os.PathSeparator)
-	}
-	return dir, name
+	return longpath.Stat(o.p.root)
 }
 
-// storedName is the spelling under which dir holds an existing entry
-// named name, which the listing emits: name itself, unless the directory
-// ignores case (macOS's default APFS, NTFS) and holds no entry spelled
-// name but exactly one spelled otherwise that equals it without case and
-// is the same entry by identity. A hard link to the file under another
-// name, or a name only equal without case, is never taken for it.
-func storedName(dir, name string) string {
-	fi, err := os.Lstat(dir + name)
-	if err != nil {
-		return name // nothing there yet: the commit creates name
+// below is dataset.LocateInside of path: for a held root, known by its
+// identity rfi alone, dataset.LocateBelow, which also walks a relative
+// path up past the working directory and spells each name as stored.
+func (o *Opened) below(rfi fs.FileInfo, path string) (rel string, inside bool, err error) {
+	if o.p.held != nil {
+		return dataset.LocateBelow(rfi, path)
 	}
+	return dataset.LocateInside(o.p.root, path)
+}
+
+// spelling is the name under which dir (ending in a separator) holds the
+// existing entry fi, which name reaches there: the name the listing emits
+// for it. A held root recovers it by identity (dataset.StoredAs), through
+// a case or Unicode-normalization alias too; a path root takes another
+// spelling only when it is equal without case (storedName).
+func (o *Opened) spelling(dir, name string, fi fs.FileInfo) string {
+	if o.p.held != nil {
+		return dataset.StoredAs(dir, name, fi)
+	}
+	return storedName(dir, name, fi)
+}
+
+// storedName is the spelling under which dir holds the existing entry fi,
+// which name reaches there: name itself, unless the directory ignores
+// case (macOS's default APFS, NTFS) and holds no entry spelled name but
+// exactly one spelled otherwise that equals it without case and is the
+// same entry by identity. A hard link to the file under another name, or
+// a name only equal without case, is never taken for it.
+func storedName(dir, name string, fi fs.FileInfo) string {
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return name
@@ -292,13 +314,30 @@ func storedName(dir, name string) string {
 	return stored
 }
 
+// splitParent splits path after its last separator into the directory as
+// spelled, which the system resolves (not lexically cleaned: on POSIX
+// link/.. is the parent of link's target, not the directory holding
+// link; locate has spelled a Windows path as Windows resolves it), and
+// the name in it: dir+name is path, and dir+n names n there.
+func splitParent(path string) (dir, name string) {
+	i := len(path) - 1
+	for i >= len(filepath.VolumeName(path)) && !os.IsPathSeparator(path[i]) {
+		i--
+	}
+	dir, name = path[:i+1], path[i+1:]
+	if dir == "" {
+		dir = "." + string(os.PathSeparator)
+	}
+	return dir, name
+}
+
 // Report: an entry counts as unreadable when an error kept it (or its
 // subtree) out; a link whose target could not be read is still listed, and
 // an entry that vanished is no longer part of the tree.
 func (o *Opened) Report() source.Report {
 	st := o.p.Stats()
 	unreadable := st.Errors() - st.ReadlinkErrors - st.Vanished
-	cov := source.Coverage{Target: o.p.root, Complete: unreadable == 0, StopReason: source.StopEndOfScope, Unreadable: unreadable}
+	cov := source.Coverage{Target: o.Locator().Root, Prefix: o.p.base, Complete: unreadable == 0, StopReason: source.StopEndOfScope, Unreadable: unreadable}
 	cov.Exclusions = slices.Sorted(maps.Keys(o.p.opt.Skip))
 	if o.p.opt.OneFilesystem {
 		// The tree is listed only as far as its filesystem reaches; the
