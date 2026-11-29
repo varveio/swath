@@ -353,32 +353,96 @@ func LocateInside(root, out string) (rel string, inside bool, err error) {
 }
 
 // LocateBelow is LocateInside for a root known by its identity alone
-// (rootFi, a directory held open, whose path is never resolved).
+// (rootFi, a directory held open, whose path is never resolved). A
+// relative out is walked up past the working directory, which may lie
+// below the root; each name of rel is the one its directory stores
+// (StoredName), whatever case out spells it in.
 func LocateBelow(rootFi os.FileInfo, out string) (rel string, inside bool, err error) {
 	cur, err := filepath.EvalSymlinks(out)
+	if err == nil && !filepath.IsAbs(cur) {
+		var wd string
+		if wd, err = os.Getwd(); err == nil {
+			// Resolved first, so the join's lexical ".." climbs as an open does.
+			if wd, err = filepath.EvalSymlinks(wd); err == nil {
+				cur = filepath.Join(wd, cur)
+			}
+		}
+	}
 	if err != nil {
 		return "", false, err
 	}
-	var parts []string
+	type step struct {
+		dir, name string
+		fi        os.FileInfo
+	}
+	var steps []step // out's names, from the last
 	for {
 		fi, err := os.Stat(cur)
 		if err != nil {
 			return "", false, err
 		}
 		if os.SameFile(fi, rootFi) {
-			if len(parts) == 0 {
+			if len(steps) == 0 {
 				return "", false, nil
 			}
-			slices.Reverse(parts)
+			parts := make([]string, 0, len(steps))
+			for _, s := range slices.Backward(steps) {
+				parts = append(parts, storedAs(s.dir, s.name, s.fi))
+			}
 			return strings.Join(parts, "/"), true, nil
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
 			return "", false, nil
 		}
-		parts = append(parts, filepath.Base(cur))
+		dir := parent
+		if !os.IsPathSeparator(dir[len(dir)-1]) {
+			dir += string(filepath.Separator)
+		}
+		steps = append(steps, step{dir, filepath.Base(cur), fi})
 		cur = parent
 	}
+}
+
+// StoredName is the spelling under which dir (as spelled, ending in a
+// separator) holds an existing entry named name, which a listing emits:
+// name itself, unless the directory ignores case (macOS's default APFS,
+// NTFS) and holds no entry spelled name but exactly one spelled otherwise
+// that equals it without case and is the same entry by identity. A hard
+// link to the file under another name, or a name only equal without case,
+// is never taken for it.
+func StoredName(dir, name string) string {
+	fi, err := os.Lstat(dir + name)
+	if err != nil {
+		return name // nothing there yet: the commit creates name
+	}
+	return storedAs(dir, name, fi)
+}
+
+// storedAs is StoredName of the entry fi, which name reaches in dir.
+func storedAs(dir, name string, fi os.FileInfo) string {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return name
+	}
+	stored := ""
+	for _, e := range ents {
+		switch {
+		case e.Name() == name:
+			return name
+		case strings.EqualFold(e.Name(), name):
+			if efi, err := os.Lstat(dir + e.Name()); err == nil && os.SameFile(fi, efi) {
+				if stored != "" {
+					return name // two candidates: neither is taken
+				}
+				stored = e.Name()
+			}
+		}
+	}
+	if stored == "" {
+		return name
+	}
+	return stored
 }
 
 // Cleanup removes a failed run's unpublished parts. Without a manifest

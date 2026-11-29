@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 
 	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/dataset"
@@ -237,7 +236,7 @@ func (o *Opened) locate(path string) (string, error) {
 		return rel + "/", err
 	}
 	dir, name := splitParent(path)
-	name = storedName(dir, name)
+	name = dataset.StoredName(dir, name)
 	if dfi, err := os.Stat(dir); err == nil && os.SameFile(dfi, rfi) {
 		return name, nil // directly in the root
 	}
@@ -272,41 +271,6 @@ func splitParent(path string) (dir, name string) {
 		dir = "." + string(os.PathSeparator)
 	}
 	return dir, name
-}
-
-// storedName is the spelling under which dir holds an existing entry
-// named name, which the listing emits: name itself, unless the directory
-// ignores case (macOS's default APFS, NTFS) and holds no entry spelled
-// name but exactly one spelled otherwise that equals it without case and
-// is the same entry by identity. A hard link to the file under another
-// name, or a name only equal without case, is never taken for it.
-func storedName(dir, name string) string {
-	fi, err := os.Lstat(dir + name)
-	if err != nil {
-		return name // nothing there yet: the commit creates name
-	}
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		return name
-	}
-	stored := ""
-	for _, e := range ents {
-		switch {
-		case e.Name() == name:
-			return name
-		case strings.EqualFold(e.Name(), name):
-			if efi, err := os.Lstat(dir + e.Name()); err == nil && os.SameFile(fi, efi) {
-				if stored != "" {
-					return name // two candidates: neither is taken
-				}
-				stored = e.Name()
-			}
-		}
-	}
-	if stored == "" {
-		return name
-	}
-	return stored
 }
 
 // Report: an entry counts as unreadable when an error kept it (or its

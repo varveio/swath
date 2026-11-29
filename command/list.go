@@ -159,10 +159,11 @@ type HeldRoot struct {
 	Dir *os.File
 	// URI is recorded as the manifest's source.uri (source.kind "local")
 	// and the run report's invocation.source. It is a label only: swath
-	// never opens, stats or resolves it. It may not be empty.
+	// never opens, stats or resolves it. It may not be empty and must be
+	// UTF-8.
 	URI string
 	// Prefix, when not empty, is a storage-relative folder key ending in
-	// "/" (no empty, "." or ".." name, no NUL). The manifest records
+	// "/" (UTF-8, no empty, "." or ".." name, no NUL). The manifest records
 	// scope.kind "prefix" and scope.prefix Prefix, every row key is Prefix
 	// followed by the entry's path below Dir, and the filters' patterns
 	// match the key below Prefix. Empty means scope.kind "whole".

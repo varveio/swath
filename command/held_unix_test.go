@@ -10,11 +10,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	pq "github.com/parquet-go/parquet-go"
@@ -77,10 +79,13 @@ func heldKeys(t *testing.T, dir string) []string {
 		}
 		rows := make([]pq.Row, pf.NumRows())
 		r := pq.NewReader(pf)
-		n, _ := r.ReadRows(rows)
+		n, err := r.ReadRows(rows)
 		r.Close()
 		f.Close()
-		for _, row := range rows[:n] {
+		if err != nil && !errors.Is(err, io.EOF) || int64(n) != pf.NumRows() {
+			t.Fatalf("%s: read %d of %d rows: %v", p.Path, n, pf.NumRows(), err)
+		}
+		for _, row := range rows {
 			ks = append(ks, string(row[0].ByteArray()))
 		}
 	}
@@ -303,8 +308,8 @@ func TestListHeldRootOverwrite(t *testing.T) {
 }
 
 // TestListHeldRootRefused: a held root is refused as usage without its
-// descriptor or URI, with a prefix that is no directory key, and with a
-// Source besides.
+// descriptor or URI, with a prefix that is no directory key, with a prefix
+// or URI that is not UTF-8, and with a Source besides.
 func TestListHeldRootRefused(t *testing.T) {
 	dir := hold(t, t.TempDir())
 	for name, opts := range map[string]ListOptions{
@@ -317,6 +322,8 @@ func TestListHeldRootRefused(t *testing.T) {
 		"prefix with a NUL": {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "a\x00/"}},
 		"prefix with a //":  {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "a//"}},
 		"prefix /":          {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "/"}},
+		"prefix not UTF-8":  {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "a\xff/"}},
+		"URI not UTF-8":     {Root: &HeldRoot{Dir: dir, URI: "u\xff"}},
 		"metadata names":    {Root: &HeldRoot{Dir: dir, URI: "u"}, Metadata: "names"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -340,16 +347,19 @@ func TestListHeldRootNotResumed(t *testing.T) {
 	held, named := t.TempDir(), t.TempDir()
 	populate(t, held, "a", "b/c")
 	populate(t, named, sentinel)
+	injected := errors.New("injected: the part cannot be created")
+	var fired atomic.Bool
 	defer faults.Set(func(p string) error {
 		if p == "part-create" {
-			return errors.New("injected: the part cannot be created")
+			fired.Store(true)
+			return injected
 		}
 		return nil
 	})()
 	out := filepath.Join(t.TempDir(), "ds")
 	r, err := List(context.Background(), ListOptions{Root: &HeldRoot{Dir: hold(t, held), URI: named, Prefix: "p/"}, Output: out})
-	if err == nil || r.Resumable || r.Complete {
-		t.Fatalf("the failed run: %+v %v", r, err)
+	if !fired.Load() || err == nil || !strings.Contains(err.Error(), injected.Error()) || r.Resumable || r.Complete {
+		t.Fatalf("the failed run (part-create fault fired: %v): %+v %v", fired.Load(), r, err)
 	}
 	faults.Set(nil)
 	var stdout, stderr bytes.Buffer
@@ -415,5 +425,70 @@ func TestListHeldRootAsPath(t *testing.T) {
 	pm, hm := heldManifest(t, asPath), heldManifest(t, asHeld)
 	if hm.Coverage.Complete || hm.Coverage.Unreadable != 1 || pm.Coverage.Unreadable != hm.Coverage.Unreadable {
 		t.Errorf("coverage as a path %+v, held %+v", pm.Coverage, hm.Coverage)
+	}
+}
+
+// TestListHeldRootOutputSpelling: the held directory is refused as the
+// output however it is spelled, here through a name that does not exist
+// followed by "..", and the refusal writes nothing into it.
+func TestListHeldRootOutputSpelling(t *testing.T) {
+	held := t.TempDir()
+	out := filepath.Join(held, "missing") + string(filepath.Separator) + ".."
+	r, err := List(context.Background(), ListOptions{Root: &HeldRoot{Dir: hold(t, held), URI: "u"}, Output: out})
+	if err == nil || r.Status != ListFailed || !strings.Contains(err.Error(), "the output is the listed directory") {
+		t.Errorf("the held directory as the output %q: %+v %v", out, r, err)
+	}
+	ents, err := os.ReadDir(held)
+	must(t, err)
+	if len(ents) != 0 {
+		var names []string
+		for _, e := range ents {
+			names = append(names, e.Name())
+		}
+		t.Errorf("a refused run wrote into the held directory: %q", names)
+	}
+}
+
+// TestListHeldRootRelativeOutput: an output named relative to a working
+// directory below the held directory is left out of the listing, its
+// replacement's old parts included.
+func TestListHeldRootRelativeOutput(t *testing.T) {
+	held := t.TempDir()
+	populate(t, held, "x", "sub/y")
+	t.Chdir(filepath.Join(held, "sub"))
+	opts := ListOptions{Root: &HeldRoot{Dir: hold(t, held), URI: "u", Prefix: "p/"}, Output: "out"}
+	want := []string{"p/sub/", "p/sub/y", "p/x"}
+	for _, overwrite := range []bool{false, true} {
+		opts.Overwrite = overwrite
+		_, err := List(context.Background(), opts)
+		must(t, err)
+		if got := heldKeys(t, "out"); !slices.Equal(got, want) {
+			t.Errorf("overwrite %v: keys %q, want %q", overwrite, got, want)
+		}
+		if ex := heldManifest(t, "out").Coverage.Exclusions; !slices.Equal(ex, []string{"p/sub/out/"}) {
+			t.Errorf("overwrite %v: exclusions %q", overwrite, ex)
+		}
+	}
+}
+
+// TestListHeldRootOverwriteCase: on a case-insensitive filesystem, a
+// replacement whose output is spelled in another case than the directory
+// stores is still left out of the listing.
+func TestListHeldRootOverwriteCase(t *testing.T) {
+	held := t.TempDir()
+	populate(t, held, "entry")
+	opts := ListOptions{Root: &HeldRoot{Dir: hold(t, held), URI: "u"}, Output: filepath.Join(held, "out")}
+	_, err := List(context.Background(), opts)
+	must(t, err)
+	lower, err := os.Stat(opts.Output)
+	must(t, err)
+	opts.Output, opts.Overwrite = filepath.Join(held, "OUT"), true
+	if upper, err := os.Stat(opts.Output); err != nil || !os.SameFile(lower, upper) {
+		t.Skipf("the filesystem of %s is case-sensitive: OUT does not name out (dataset.TestStoredName covers the name's recovery)", held)
+	}
+	_, err = List(context.Background(), opts)
+	must(t, err)
+	if got := heldKeys(t, opts.Output); !slices.Equal(got, []string{"entry"}) {
+		t.Errorf("replacement through %s listed its own destination: %q", opts.Output, got)
 	}
 }

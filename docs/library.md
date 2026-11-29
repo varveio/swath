@@ -522,6 +522,8 @@ r, err := command.List(ctx, command.ListOptions{
 
 - **`URI`** is recorded as the manifest's `source.uri` (`source.kind` `local`) and the run report's
   `invocation.source`: a label only, never opened, statted or resolved. It may not be empty.
+- **`URI` and `Prefix` must be valid UTF-8**, because the manifest's JSON records them as text; otherwise the run
+  is refused (`ErrUsage`) before anything is written.
 - **`Prefix`** is `""` or a directory key ending in `/` (no empty, `.` or `..` name, no NUL). Every row key is
   `Prefix` followed by the entry's path below `Dir`, the manifest records `scope.kind` `prefix` and `scope.prefix`
   `Prefix`, and `--include` and `--exclude` patterns match the key below it. An empty prefix is `scope.kind`

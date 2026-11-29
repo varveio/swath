@@ -244,8 +244,9 @@ chunk ranges of 2048 sorted names that share one reference-counted directory fd,
   traversal. A directory is located by identity, a file by its name in its directory as the system resolves
   the path, never cleaned first on POSIX (`link/..` is the parent of `link`'s target; Windows removes `..` by
   its spelling, `GetFullPathName`, and the path is taken so there), located by identity (the file
-  may not exist yet, and a commit renames over the name). An existing file is left out under the spelling the
-  directory stores (`storedName`): where it ignores case, the one entry equal without case that is the same
+  may not exist yet, and a commit renames over the name). An existing file, and each directory on the way to it or to a
+  dataset directory, is left out under the spelling its directory stores (`dataset.StoredName`; a relative path is
+  located from the working directory's absolute path): where it ignores case, the one entry equal without case that is the same
   file by identity, never another hard link or a name merely equal without case. `skipped_outputs` counts the entries dropped and
   `coverage.exclusions` lists their keys, sorted.
   The report's `pruning` classifies configured rules: `reason` is `no_excludes`, `row_filters_only`, or

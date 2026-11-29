@@ -779,15 +779,21 @@ func (c command) held() *source.Held {
 }
 
 // checkHeld refuses a held directory without its descriptor or its label,
-// or whose prefix is no directory key (localfs.CheckBase), and the names
-// tier, which reads no directory's device (localfs.OpenDir); opts is the
-// local provider's options.
+// with a label or prefix that is not UTF-8 (the manifest's JSON would
+// record another string than the rows' keys), or whose prefix is no
+// directory key (localfs.CheckBase), and the names tier, which reads no
+// directory's device (localfs.OpenDir); opts is the local provider's
+// options.
 func checkHeld(h *source.Held, opts any) error {
 	switch o, _ := opts.(*localfs.Options); {
 	case h.Dir == nil:
 		return errors.New("the held directory: no descriptor")
 	case h.URI == "":
 		return errors.New("the held directory: no URI to record")
+	case !utf8.ValidString(h.URI):
+		return fmt.Errorf("the held directory's URI %q is not UTF-8", registry.Redact(h.URI))
+	case !utf8.ValidString(h.Prefix):
+		return fmt.Errorf("the held directory's prefix %q is not UTF-8", h.Prefix)
 	case o != nil && o.Fields == localfs.Names:
 		return errors.New("a held directory is read at a stat tier, which gives each directory's device: not with the names tier")
 	}
@@ -911,6 +917,12 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 		return o, "", usageError{err}
 	}
 	o.text = text
+	if cmd.held() != nil && o.remote == nil && cfgOut(o) != "" {
+		// The dataset is written at the cleaned path (filepath.Abs): the
+		// held directory is refused as the output (inventory.Run) by that
+		// path, so held/missing/.., which is held, is refused too.
+		o.out = filepath.Clean(o.out)
+	}
 	if text != nil {
 		for _, n := range partFlags {
 			if f.Changed(n) {
