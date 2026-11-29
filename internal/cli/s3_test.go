@@ -307,7 +307,7 @@ func TestS3EngineFlagsShared(t *testing.T) {
 	}
 }
 
-// TestS3CompatFlag: --s3-compat takes auto, s3 or b2, and refuses others.
+// TestS3CompatFlag: --s3-compat takes auto, s3, r2 or b2, and refuses others.
 func TestS3CompatFlag(t *testing.T) {
 	s3test.NoCredentials(t)
 	t.Setenv("AWS_REGION", "us-east-1")
@@ -327,7 +327,7 @@ func TestS3CompatFlag(t *testing.T) {
 		}
 		return o.options()
 	}
-	for v, want := range map[string]s3.Compat{"auto": s3.CompatAuto, "s3": s3.CompatS3, "b2": s3.CompatB2} {
+	for v, want := range map[string]s3.Compat{"auto": s3.CompatAuto, "s3": s3.CompatS3, "r2": s3.CompatR2, "b2": s3.CompatB2} {
 		if opt, err := parsed("--s3-compat", v); err != nil || opt.Compat != want {
 			t.Errorf("--s3-compat %s: %q, %v", v, opt.Compat, err)
 		}
@@ -335,7 +335,7 @@ func TestS3CompatFlag(t *testing.T) {
 	if opt, err := parsed(); err != nil || (opt.Compat != "" && opt.Compat != s3.CompatAuto) {
 		t.Errorf("no --s3-compat: %q, %v", opt.Compat, err)
 	}
-	if _, err := parsed("--s3-compat", "minio"); err == nil || !strings.Contains(err.Error(), "want auto, s3 or b2") {
+	if _, err := parsed("--s3-compat", "minio"); err == nil || !strings.Contains(err.Error(), "want auto, s3, r2 or b2") {
 		t.Errorf("--s3-compat minio: %v", err)
 	}
 }

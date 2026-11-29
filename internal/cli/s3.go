@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/parquetout"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
@@ -22,6 +23,7 @@ import (
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3"
 	"github.com/varveio/swath/internal/source/tokensource"
+	"github.com/varveio/swath/internal/source/tree"
 )
 
 func init() {
@@ -31,7 +33,7 @@ func init() {
 		Flags: s3Flags, Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Defaults: s3Defaults, Open: openS3,
 		Secrets:     []registry.Secret{{Flag: "s3-bearer-token-command"}},
 		Operational: []string{"s3-profile", "s3-bearer-token-refresh-interval"},
-		Title:       "S3", Example: "s3://bucket/logs/", Usage: "s3://bucket[/prefix]"})
+		Title:       "S3", Example: "s3://bucket/logs/", ExampleRank: 1, Usage: "s3://bucket[/prefix]"})
 }
 
 // s3Suggest is the s3:// root of a source given as another tool's S3
@@ -125,9 +127,8 @@ func s3Flags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
 		Long: "Default: AWS_USE_FIPS_ENDPOINT. Refused with --endpoint-url, where it would select nothing."})
 	Define(f, Flag{Name: "s3-dualstack", Familiar: []string{"dualstack"}, Value: tracked(&o.DualStack, true, &o.dualStackSet), Usage: "use the dual-stack (IPv6) endpoint",
 		Long: "Default: AWS_USE_DUALSTACK_ENDPOINT. Refused with --endpoint-url, where it would select nothing."})
-	Define(f, Flag{Name: "s3-fetch-owner", Familiar: []string{"fetch-owner"}, Value: Switch(&o.FetchOwner), Usage: "fill owner_id and owner_display_name"})
-	Define(f, Flag{Name: "s3-compat", Metavar: "auto|s3|b2", Default: string(s3.CompatAuto), Usage: "allow for a store's differences from S3",
-		Long: "auto: by the endpoint's host name; Backblaze B2's (*.backblazeb2.com) is b2. b2 for B2 behind another host name, s3 to allow for none.",
+	Define(f, Flag{Name: "s3-compat", Metavar: "auto|s3|r2|b2", Default: string(s3.CompatAuto), Usage: "the S3-compatible store the bucket is on",
+		Long: "auto: by the endpoint's host name: Cloudflare R2 (*.r2.cloudflarestorage.com) is r2, Backblaze B2 (*.backblazeb2.com) is b2, any other s3. r2 does not list keys in byte order, so --s3-listing auto lists it folder by folder; b2 has its versions pages repaired and its 1,024-byte keys listed past. Give r2 or b2 for that store behind another host name, s3 to allow for no difference.",
 		Value: Func(func(v string) error {
 			c, err := s3.ParseCompat(v)
 			if err != nil {
@@ -136,6 +137,15 @@ func s3Flags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
 			o.Compat = c
 			return nil
 		})})
+	Define(f, Flag{Name: "s3-listing", Metavar: "auto|range|tree", Default: string(s3.ListingAuto),
+		Usage: "list by key ranges (range) or folder by folder (tree)",
+		Long:  "auto: key ranges, except on Cloudflare R2 (--s3-compat), which does not list keys in byte order: folder by folder there. tree lists each folder by continuation tokens, read whole and sorted in memory; no --all-versions, and a dataset run cannot be resumed. Part of the resume identity.",
+		Value: Func(func(v string) error {
+			l, err := s3.ParseListing(v)
+			o.Listing = l
+			return err
+		})})
+	Define(f, Flag{Name: "s3-fetch-owner", Familiar: []string{"fetch-owner"}, Value: Switch(&o.FetchOwner), Usage: "fill owner_id and owner_display_name"})
 	return o
 }
 
@@ -158,6 +168,13 @@ func openS3(ctx context.Context, req registry.Request) (registry.Source, error) 
 		return nil, fmt.Errorf("S3: options are %T, not *s3.Options", req.Options)
 	}
 	opt.Workers, opt.Warn = req.Workers, req.Warn
+	if req.Resume && (opt.Listing == s3.ListingAuto || opt.Listing == "") {
+		// A journal is a range listing's: the folder walk keeps none. So a
+		// run whose recorded command names no listing was listed by key
+		// ranges, also on an endpoint where auto now walks folders (a run
+		// started before --s3-listing existed), and continues that way.
+		opt.Listing = s3.ListingRange
+	}
 
 	if opt.AllVersions {
 		o, err := s3.OpenVersions(ctx, req.Root, opt)
@@ -170,8 +187,54 @@ func openS3(ctx context.Context, req registry.Request) (registry.Source, error) 
 	if err != nil {
 		return nil, err
 	}
-	return &s3Source[s3.Object]{registry.From(o.Bound()), o}, nil
+	switch o := o.(type) {
+	case *s3.Opened[s3.Object]:
+		return &s3Source[s3.Object]{registry.From(o.Bound()), o}, nil
+	case *s3.OpenedTree:
+		return &s3TreeSource{registry.From(o.Bound()), o, req.Warn}, nil
+	default:
+		return nil, fmt.Errorf("S3: unexpected inventory type %T", o)
+	}
 }
+
+// treeDatasetNotice: a dataset run of the folder walk keeps no journal.
+const treeDatasetNotice = "a folder-by-folder listing (--s3-listing tree) keeps no journal: if this dataset run is interrupted, swath resume cannot continue it; run the command again"
+
+// s3TreeSource is the folder walk as a run takes it; a dataset run is told
+// that it cannot be resumed.
+type s3TreeSource struct {
+	registry.Bound[s3.Object]
+	*s3.OpenedTree
+	warn func(code, msg string)
+}
+
+func (o *s3TreeSource) Run(ctx context.Context, env registry.Env) (order.Stats, parquetout.Encoder, error) {
+	if env.Router != nil && o.warn != nil {
+		o.warn(source.WarnTreeListing, treeDatasetNotice)
+	}
+	st, enc, err := o.Bound.Run(ctx, env)
+	if le := (*tree.FolderLimitError)(nil); errors.As(err, &le) {
+		err = fmt.Errorf("%w; --s3-listing range lists by key ranges and holds no folder (on Cloudflare R2 it can miss keys without an error)", err)
+	}
+	return st, enc, err
+}
+
+// NoPrior is why the folder walk takes no --seed-from prior.
+func (o *s3TreeSource) NoPrior() string {
+	return "a folder-by-folder listing (--s3-listing tree, the default on Cloudflare R2) takes no prior: --s3-listing range lists by key ranges, which a prior seeds"
+}
+
+var (
+	_ registry.Source   = (*s3TreeSource)(nil)
+	_ source.Identified = (*s3TreeSource)(nil)
+	_ source.Capable    = (*s3TreeSource)(nil)
+	_ source.Reporter   = (*s3TreeSource)(nil)
+	_ source.Priced     = (*s3TreeSource)(nil)
+	_ source.Live       = (*s3TreeSource)(nil)
+	_ source.Faulted    = (*s3TreeSource)(nil)
+	_ source.Advancing  = (*s3TreeSource)(nil)
+	_ source.Requested  = (*s3TreeSource)(nil)
+)
 
 // options are the S3 options the command line gives: the S3 flags, the
 // shared groups' values, the AWS CLI's endpoint variables where no flag

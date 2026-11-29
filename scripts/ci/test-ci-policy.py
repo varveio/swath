@@ -93,10 +93,10 @@ class PolicyTests(unittest.TestCase):
             # The conformance matrix moved under docs/internals/: a page the scripts job reads.
             (['docs/internals/replay-provider-conformance.md'], {'docs'}),
             (['docs/troubleshooting.md', 'site/index.html', 'README.md', 'docs/ops/dev/CI.md'], {'docs'}),
-            (['docs/start-here.md', 'objfile/object.go'], {'docs', 'objfile'}),
+            (['docs/start-here.md', 'objfile/object.go'], {'go', 'fixtures'}),
             (['docs/start-here.md', 'cmd/swath/main.go'], {'go', 'fixtures'}),
             (['docs/commands/swath-list.md', 'internal/command/main_test.go'], {'go', 'fixtures'}),
-            (['docs/start-here.md', 'reader/read.go'], {'go', 'reader', 'fixtures'}),
+            (['docs/start-here.md', 'reader/read.go'], {'go', 'fixtures'}),
             (['docs/start-here.md', 'Dockerfile'], {'go', 'fixtures', 'images', 'platforms'}),
             (['docs/start-here.md', 'docs/replay-provider-evidence.tar.gz'], {'go', 'fixtures'}),
             # Other files under docs/ stay the main module's: the docs package, the provider
@@ -107,21 +107,18 @@ class PolicyTests(unittest.TestCase):
             (['docs/replay-provider-ledger.json'], {'go', 'fixtures'}),
             (['docs/internals/diagram.svg'], {'go', 'fixtures'}),
             (['docs/reference/schema.json'], {'go', 'fixtures'}),
-            (['reader/read_test.go'], {'go', 'reader', 'fixtures'}),
-            (['reader/README.md'], {'go', 'reader', 'fixtures'}),
-            (['objfile/object.go'], {'objfile'}),
-            (['objfile/testdata/fixture'], {'objfile'}),
-            (['objfile/go.sum'], {'objfile', 'platforms'}),
+            (['reader/read_test.go'], {'go', 'fixtures'}),
+            (['reader/README.md'], {'go', 'fixtures'}),
+            (['objfile/object.go'], {'go', 'fixtures'}),
+            (['objfile/testdata/fixture'], {'go', 'fixtures'}),
             (['go.mod'], {'go', 'fixtures', 'images', 'platforms'}),
             (['go.sum'], {'go', 'fixtures', 'images', 'platforms'}),
-            (['reader/go.sum'], {'go', 'reader', 'fixtures', 'images', 'platforms'}),
-            (['go.work'], {'go', 'reader', 'objfile', 'fixtures', 'images', 'platforms'}),
             (['cmd/swath/foo_windows.go'], {'go', 'fixtures', 'platforms'}),
             (['internal/journal/lock.go'], {'go', 'fixtures', 'platforms'}),
             (['internal/source/localfs/scan.go'], {'go', 'fixtures', 'platforms'}),
             (['internal/parquetout/sink.go'], {'go', 'fixtures', 'platforms'}),
             (['internal/order/spill.go'], {'go', 'fixtures', 'platforms'}),
-            (['objfile/foo_arm64.s'], {'objfile', 'platforms'}),
+            (['objfile/foo_arm64.s'], {'go', 'fixtures', 'platforms'}),
             (['Dockerfile'], {'go', 'fixtures', 'images', 'platforms'}),
             (['.dockerignore'], {'go', 'fixtures', 'images', 'platforms'}),
             (['build.sh'], {'go', 'fixtures', 'images', 'platforms'}),
@@ -157,7 +154,8 @@ class PolicyTests(unittest.TestCase):
         for paths in [['.github/workflows/ci.yml'], ['.github/actions/setup-go/action.yml'],
                       ['scripts/ci/go-race-shards.sh'], ['unknown-build-input'], [],
                       ['docs/start-here.md', 'scripts/ci/go-docs-tests.sh'],
-                      ['pkg/new.go'], ['tools/x/go.mod'], ['internal/new/go.mod']]:
+                      ['pkg/new.go'], ['tools/x/go.mod'], ['internal/new/go.mod'],
+                      ['reader/go.mod'], ['go.work']]:
             got = policy.select(paths, 'pull_request')
             self.assertTrue(all(got.values()), paths)
         for kwargs in [dict(force_full=True), dict(unknown=True), dict(toolchain=True)]:
@@ -172,16 +170,14 @@ class PolicyTests(unittest.TestCase):
                                       build_tags=True)['platforms'])
 
     def test_acceptance_legs(self):
-        # The path detect() takes, selection() with the repository's own go.mod files, so a change
-        # to a module main requires selects main, and the candidate, through the closure.
-        manifests = {key: (ROOT / path).read_text() for key, path in policy.MODULES.items()}
+        # The path detect() takes: selection().
         # (paths, event, selection() keywords) -> (candidate legs, baseline legs)
         cases = [
             (['internal/x.go'], 'pull_request', {}, 'linux', 'off'),
             (['reader/read.go'], 'pull_request', {}, 'linux', 'off'),
             (['internal/journal/lock.go'], 'pull_request', {}, 'all', 'off'),
             (['go.sum'], 'pull_request', {}, 'all', 'off'),
-            # The root go.mod requires objfile: main and the candidate follow.
+            # objfile is a package of the module: the candidate follows.
             (['objfile/object.go'], 'pull_request', {}, 'linux', 'off'),
             (['docs/start-here.md'], 'pull_request', {}, 'off', 'off'),
             (['README.md'], 'pull_request', {}, 'off', 'off'),
@@ -200,7 +196,7 @@ class PolicyTests(unittest.TestCase):
         for paths, event, kwargs, candidate, baseline in cases:
             with self.subTest(paths=paths, event=event, kwargs=kwargs):
                 kwargs = dict(kwargs)
-                got = policy.selection(paths, event, kwargs.pop('labels', []), manifests, **kwargs)
+                got = policy.selection(paths, event, kwargs.pop('labels', []), **kwargs)
                 self.assertEqual((got['acceptance'], got['acceptance_baseline']), (candidate, baseline))
 
     def test_acceptance_workflow_legs(self):
@@ -320,25 +316,14 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual({'docs/' + name for name in re.findall(r'"([^"]+)"', unread)},
                          set(policy.LIGHT_DOCS))
 
-    def test_dependency_closure_uses_modules_not_cache_keys(self):
-        manifests = {'go': 'module example/main\nrequire example/reader v1.0.0',
-                     'reader': 'module example/reader', 'objfile': 'module example/objfile'}
-        out = policy.select(['objfile/object.go'], 'pull_request')
-        self.assertFalse(policy.dependants(out, manifests)['go'])
-        manifests['reader'] += '\nrequire example/objfile v1.0.0'
-        out = policy.dependants(out, manifests)
-        self.assertTrue(out['reader'] and out['go'] and out['fixtures'])
-
     def test_real_git_diff_renames_tags_toolchain_and_missing_history(self):
         with tempfile.TemporaryDirectory() as temp:
             cwd = Path(temp)
             subprocess.run(['git', 'init', '-q', temp], check=True)
             for args in [('user.email', 'ci@example.invalid'), ('user.name', 'CI')]:
                 subprocess.run(['git', 'config', *args], cwd=temp, check=True)
-            for flag, path in policy.MODULES.items():
-                f = cwd / path
-                f.parent.mkdir(parents=True, exist_ok=True)
-                f.write_text('module example/' + flag + '\ngo 1.26.0\n')
+            (cwd / policy.MODULE).write_text('module example/go\ngo 1.26.0\n')
+            (cwd / 'objfile').mkdir()
             source = cwd / 'objfile/source.go'
             source.write_text('package objfile\n')
             subprocess.run(['git', 'add', '.'], cwd=temp, check=True)
@@ -357,10 +342,11 @@ class PolicyTests(unittest.TestCase):
 
             (cwd / 'internal').mkdir()
             subprocess.run(['git', 'mv', 'objfile/source.go', 'internal/source.go'], cwd=temp, check=True)
-            subprocess.run(['git', 'commit', '-qm', 'move across modules'], cwd=temp, check=True)
+            subprocess.run(['git', 'commit', '-qm', 'move across directories'], cwd=temp, check=True)
             result, rows = run()
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((rows['go'], rows['objfile'], rows['reader']), ('true', 'true', 'false'))
+            self.assertEqual(rows['go'], 'true')
+            self.assertNotIn('reader', rows)
             result, rows = run(PR_LABELS='[{"name":"ci:full"}]')
             self.assertEqual(rows['full'], 'true')
             # Adding, editing a constrained body, or deleting a build constraint
@@ -407,7 +393,7 @@ class PolicyTests(unittest.TestCase):
             subprocess.run(['git', 'commit', '-qm', 'fixtures'], cwd=temp, check=True)
             result, rows = run()
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(rows['objfile'], 'true')
+            self.assertEqual(rows['go'], 'true')
             # The acceptance suite's module is known: it selects its legs, not a Go tier.
             suite_base = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=temp, text=True).strip()
             (cwd / 'acceptance').mkdir()
@@ -418,7 +404,7 @@ class PolicyTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual({k for k, v in rows.items() if v == 'true'}, set())
             self.assertEqual((rows['acceptance'], rows['acceptance_baseline']), ('all', 'all'))
-            # A new nested module cannot silently miss every existing job.
+            # A nested module cannot silently miss every existing job.
             (cwd / 'internal/new').mkdir()
             (cwd / 'internal/new/go.mod').write_text('module example/new\n')
             subprocess.run(['git', 'add', 'internal/new/go.mod'], cwd=temp, check=True)
@@ -475,7 +461,7 @@ exit 2
             [str(ROOT / 'scripts/ci/go-race-shards.sh'), '--windows-matrix'], text=True))
         macos = json.loads(subprocess.check_output(
             [str(ROOT / 'scripts/ci/go-race-shards.sh'), '--macos-matrix'], text=True))
-        # One leg per platform is the full one (vet, nested modules); the others run shards only.
+        # One leg per platform is the full one (vet); the others run shards only.
         for legs in [windows, macos]:
             self.assertEqual(sorted(row['scope'] for row in legs),
                              ['full'] + ['leg'] * (len(legs) - 1))
@@ -504,7 +490,7 @@ exit 2
                                  macos if platforms == 'true' else [])
 
     def test_full_gate_refuses_partial_or_failed_validation(self):
-        flags = ('full', 'go', 'reader', 'objfile', 'fixtures', 'images', 'platforms', 'docs')
+        flags = ('full', 'go', 'fixtures', 'images', 'platforms', 'docs')
         selection = dict.fromkeys(flags, 'true')
         selection['acceptance'] = 'all'
         selection['acceptance_baseline'] = 'off'

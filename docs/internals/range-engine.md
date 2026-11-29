@@ -30,7 +30,8 @@ key (`Capabilities.RangeEngine()`). `Engine[P]` implements `source.Provider[Rang
     introduces a `%` its inputs do not hold at that position (`FuzzPropose` checks it). The
     predicate guards every bound the engine sends: pivots (guard clause `unsafe_pivot`), cursors
     (`unsafe_cursor`), seed and structure boundaries and a resume's start (K's longest accepted prefix);
-  - `Requeue` (which failures are asked again after a backoff instead of failing the run), `InvalidPage`
+  - `Requeue` (which failures are asked again after a backoff instead of failing the run, for as long as
+    the run lives; a library walk, which has no watchdog, sets `Policy.FailExhausted` and fails instead), `InvalidPage`
     (the error contract breaks wrap), `Size` (a row's bytes) and the provider's own `Counters`, reported
     after the engine's.
 
@@ -539,3 +540,10 @@ strictly ascending generation ordinals across page seams, including empty and su
 with state owned by each chain. `groups.max_rows` scans every group, including interior groups,
 sequential listings and seed EOF. `groups.overfetch_rows` counts only rows above a range's upper bound
 read to close its last group; resume suppression and split relisting have separate accounting.
+
+## Directory-local intervals
+
+`Engine.Within` creates an interval in a caller-owned scope, used by [tree sources](tree-sources.md)
+to split one directory. Its scope and ceiling travel with child ranges. It does not inherit the flat
+namespace prefix or publish flat coverage fences and end checks. The caller establishes the directory
+listing order before handing pages to the engine.

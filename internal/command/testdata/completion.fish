@@ -74,7 +74,7 @@ complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l max-s
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l modified-since -x -d 'keep objects or entries modified at or after TIME (2026-01-01, 7d)'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l modified-until -x -d 'keep objects or entries modified at or before this time'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l storage-class -x -d 'keep objects in these storage classes (STANDARD,GLACIER; repeatable)'
-complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count" "resume"' -l workers -s j -x -d 'listing workers (default 64; a local tree: 4 per CPU, at most 64)'
+complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count" "resume"' -l workers -s j -x -d 'listing workers (normally 64; source-specific defaults may differ)'
 complete -c swath -n '__swath_cmd "list" "diag list" "diag count" "resume"' -l encoders -x -d 'Parquet encoders, or a .zst file\'s compression jobs (default: CPUs)'
 complete -c swath -n '__swath_cmd "list" "diag list" "diag count" "resume"' -l sort-buffer -x -d 'bytes buffered for sorted output; not a total-memory limit'
 complete -c swath -n '__swath_cmd "list" "diag list" "diag count" "resume"' -l spill-budget -x -d 'fixed cap on spill (default: follows the spill disk\'s free space)'
@@ -119,8 +119,9 @@ complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count" "resume"'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count" "resume"' -l s3-bearer-token-refresh-interval -x -d 'run --s3-bearer-token-command again after this long'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l s3-fips -d 'use the FIPS endpoint (s3-fips.REGION.amazonaws.com)'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l s3-dualstack -d 'use the dual-stack (IPv6) endpoint'
+complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l s3-compat -x -a 'auto s3 r2 b2' -d 'the S3-compatible store the bucket is on'
+complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l s3-listing -x -a 'auto range tree' -d 'list by key ranges (range) or folder by folder (tree)'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l s3-fetch-owner -d 'fill owner_id and owner_display_name'
-complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l s3-compat -x -a 'auto s3 b2' -d 'allow for a store\'s differences from S3'
 complete -c swath -n '__swath_cmd "du"' -l depth -s d -x -d 'also total each prefix down to N levels below SOURCE (0: the total)'
 complete -c swath -n '__swath_cmd "du"' -l allocated -d 'local: show and --sort size by the space on disk, and require it'
 complete -c swath -n '__swath_cmd "du"' -l apparent-size -s A -d 'show and --sort size by the files\' lengths, as du -A'
@@ -152,13 +153,13 @@ complete -c swath -n '__swath_cmd "resume"' -l adaptive-limit -d 'undo a recorde
 complete -c swath -n '__swath_cmd "resume"' -l no-adaptive-limit-slow-start -d 'undo a recorded --adaptive-limit-slow-start'
 complete -c swath -n '__swath_cmd "show"' -l journal -d 'dump the journal\'s header and records as JSON lines'
 
-complete -c swath -n '__swath_cmd "list"' -a 'az:// gs:// s3://'
+complete -c swath -n '__swath_cmd "list"' -a 'az:// gs:// s3:// vercel://'
 complete -c swath -n '__swath_cmd "list"' -F
-complete -c swath -n '__swath_cmd "du"' -a 'az:// gs:// s3://'
+complete -c swath -n '__swath_cmd "du"' -a 'az:// gs:// s3:// vercel://'
 complete -c swath -n '__swath_cmd "du"' -F
-complete -c swath -n '__swath_cmd "diag list"' -a 'az:// gs:// s3://'
+complete -c swath -n '__swath_cmd "diag list"' -a 'az:// gs:// s3:// vercel://'
 complete -c swath -n '__swath_cmd "diag list"' -F
-complete -c swath -n '__swath_cmd "diag count"' -a 'az:// gs:// s3://'
+complete -c swath -n '__swath_cmd "diag count"' -a 'az:// gs:// s3:// vercel://'
 complete -c swath -n '__swath_cmd "diag count"' -F
 complete -c swath -n '__swath_cmd "resume"' -a '(__fish_complete_directories)'
 complete -c swath -n '__swath_cmd "show"' -a '(__fish_complete_directories)'

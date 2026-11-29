@@ -206,13 +206,18 @@ so in its manifest.
 
   Default: AWS_USE_DUALSTACK_ENDPOINT. Refused with --endpoint-url, where it would select nothing.
 
+- <a id="option-s3-compat"></a>[`--s3-compat auto|s3|r2|b2`](#option-s3-compat)\
+  the S3-compatible store the bucket is on (default `auto`)
+
+  auto: by the endpoint's host name: Cloudflare R2 (\*.r2.cloudflarestorage.com) is r2, Backblaze B2 (\*.backblazeb2.com) is b2, any other s3. r2 does not list keys in byte order, so --s3-listing auto lists it folder by folder; b2 has its versions pages repaired and its 1,024-byte keys listed past. Give r2 or b2 for that store behind another host name, s3 to allow for no difference.
+
+- <a id="option-s3-listing"></a>[`--s3-listing auto|range|tree`](#option-s3-listing)\
+  list by key ranges (range) or folder by folder (tree) (default `auto`)
+
+  auto: key ranges, except on Cloudflare R2 (--s3-compat), which does not list keys in byte order: folder by folder there. tree lists each folder by continuation tokens, read whole and sorted in memory; no --all-versions, and a dataset run cannot be resumed. Part of the resume identity.
+
 - <a id="option-s3-fetch-owner"></a>[`--s3-fetch-owner`](#option-s3-fetch-owner)\
   fill owner_id and owner_display_name
-
-- <a id="option-s3-compat"></a>[`--s3-compat auto|s3|b2`](#option-s3-compat)\
-  allow for a store's differences from S3 (default `auto`)
-
-  auto: by the endpoint's host name; Backblaze B2's (\*.backblazeb2.com) is b2. b2 for B2 behind another host name, s3 to allow for none.
 
 ### GCS
 
@@ -247,7 +252,7 @@ so in its manifest.
 - <a id="option-azure-assume-flat"></a>[`--azure-assume-flat`](#option-azure-assume-flat)\
   assume a flat namespace where the account will not tell
 
-  For when Get Account Information and the Data Lake host's Filesystem Get Properties are both refused or silent (a Data Lake host that refuses the account for soft delete or blob events already establishes a flat one); a hierarchical namespace they report still refuses. Frozen for resume and shown in the report.
+  For when Get Account Information and the Data Lake host's Filesystem Get Properties are both refused or silent (a Data Lake host that refuses the account for soft delete or blob events already establishes a flat one); a hierarchical namespace they report uses tree listing for current blobs. Frozen for resume and shown in the report.
 
 ### Local
 
@@ -268,7 +273,7 @@ so in its manifest.
 ### Performance
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
-  listing workers (default 64; a local tree: 4 per CPU, at most 64)
+  listing workers (normally 64; source-specific defaults may differ)
 
   Raise it (128, 256) for a large listing the service does not throttle: listing waits on round trips, not the CPU; lower it when it throttles at the default.
 

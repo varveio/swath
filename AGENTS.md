@@ -7,7 +7,7 @@ Read this before changing swath. General contribution rules are in
 
 swath is a command-line tool for parallel listing and inventory of large object stores
 and filesystems. The Go implementation on `main` supports local and mounted
-filesystems, S3, GCS and Azure Blob flat namespaces, with size summaries and sorted
+filesystems, S3, GCS and Azure Blob flat and hierarchical namespaces, with size summaries and sorted
 Parquet output. 0.4.0 is the latest release and the first from the Go implementation; the Java
 implementation is preserved at the tag `java-final`.
 
@@ -116,10 +116,9 @@ that run the built binaries as a user does, on every platform, against v0.4.0 an
   the replay server in `cmd/swath-replay`, the experimental live library in `source/`, the command line as
   a function for a host program in `command/` (a thin public package over `internal/command`), packages
   under `internal/`. `objfile/` and `reader/`
-  are nested modules with their own `go.mod`; the root `go.mod` requires their released versions and
-  carries no `replace`, and `go.work` at the root joins the three modules so that local builds and CI
-  use the local directories. They keep their own versions: a release tags one only when its code changed,
-  then points the root at that tag through a pull request ([`RELEASING.md`](RELEASING.md#cutting-a-release)). Its launcher and dataset differ
+  are packages of the same module that a program can import on their own: the repository is one Go module,
+  one `go.mod` and one release tag ([`RELEASING.md`](RELEASING.md#versioning)), and `reader/` must link no cloud SDK
+  and no other package of the module (`TestNoCloudSDK`). Its launcher and dataset differ
   from the Java v0.3.2 release.
 - [`docs/`](docs/README.md) is the source of truth for the code (architecture, the invariants,
   ordering, Parquet output, providers, testing, CLI); a code change is not done until its

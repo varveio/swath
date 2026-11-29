@@ -45,16 +45,13 @@ updates:
     commit-message:
       prefix: "deps"
 
-  # The Go modules are one dependency graph: go.work joins the root, `objfile` and `reader`, so every
-  # build in the repository resolves their requirements together. All three directories are one
-  # `directories` entry, so a group is one pull request across them and the modules move to a new
-  # dependency version together, and `allow: all` lets the root and `reader` follow a dependency
-  # that is direct in one module and indirect in another.
+  # The Go module at the root (`reader` and `objfile` are packages of it). `allow: all` lets it
+  # follow its indirect dependencies too.
   #
   # The Azure SDK changes swath's wire requests in minor releases, so its modules are reviewed
   # in a pull request of their own, against the client's wire snapshot.
   - package-ecosystem: gomod
-    directories: ["/", "/objfile", "/reader"]
+    directory: /
     schedule:
       interval: weekly
       day: monday
@@ -72,8 +69,8 @@ updates:
     commit-message:
       prefix: "deps"
 
-  # The acceptance suite's module (acceptance/, outside go.work): an entry of its own, so its update
-  # is one pull request apart from the three modules'. A change to its go.mod or go.sum needs the
+  # The acceptance suite's module (acceptance/): an entry of its own, so its update
+  # is one pull request apart from the root module's. A change to its go.mod or go.sum needs the
   # owner's label acceptance-change (AGENTS.md), which must not hold up the others.
   - package-ecosystem: gomod
     directory: /acceptance

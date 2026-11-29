@@ -133,7 +133,13 @@ type ListOptions struct {
 	S3FIPS                       *bool         `flag:"s3-fips"`
 	S3DualStack                  *bool         `flag:"s3-dualstack"`
 	S3FetchOwner                 bool          `flag:"s3-fetch-owner"`
-	S3Compat                     string        `flag:"s3-compat"` // auto (""), s3 or b2: which store's differences to allow for
+	// S3Compat is the S3-compatible store the bucket is on: auto (""),
+	// s3, r2 or b2. auto reads the endpoint's host name.
+	S3Compat string `flag:"s3-compat"`
+	// S3Listing is auto, range or tree ("" for auto): tree lists a
+	// bucket folder by folder, which auto does on Cloudflare R2
+	// (S3Compat).
+	S3Listing string `flag:"s3-listing"`
 }
 
 // ListProgress is a run's progress, as its progress file

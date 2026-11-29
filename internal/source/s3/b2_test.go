@@ -269,6 +269,11 @@ func TestCompat(t *testing.T) {
 	if _, err := ParseCompat("minio"); err == nil {
 		t.Error("ParseCompat accepted minio")
 	}
+	for _, name := range []string{"auto", "s3", "r2", "b2"} {
+		if c, err := ParseCompat(name); err != nil || string(c) != name {
+			t.Errorf("ParseCompat(%q) = %q, %v", name, c, err)
+		}
+	}
 }
 
 // TestCompatOverridesEndpoint: --s3-compat b2 repairs B2's pages behind
@@ -292,5 +297,49 @@ func TestCompatOverridesEndpoint(t *testing.T) {
 	}
 	if _, err := New(t.Context(), Options{Bucket: "b", Client: f, Compat: "minio"}); err == nil {
 		t.Fatal("an unknown store opened")
+	}
+}
+
+// TestStore: Options.Compat is the one statement of the store. auto reads
+// the endpoint's host; a store given overrides it; and the listing
+// follows the store: the folder walk on R2, by its host or by name, key
+// ranges on any other, unless Options.Listing says otherwise.
+func TestStore(t *testing.T) {
+	const r2, b2, other = "https://acct.r2.cloudflarestorage.com", "https://s3.us-east-005.backblazeb2.com", "https://store.example.com"
+	for _, c := range []struct {
+		name   string
+		opt    Options
+		store  Compat
+		tree   bool
+		reason string
+	}{
+		{"aws", Options{}, CompatS3, false, reasonDefault},
+		{"another host", Options{Endpoint: other}, CompatS3, false, reasonDefault},
+		{"r2 host", Options{Endpoint: r2}, CompatR2, true, reasonR2Endpoint},
+		{"r2 jurisdiction host", Options{Endpoint: "https://acct.eu.r2.cloudflarestorage.com"}, CompatR2, true, reasonR2Endpoint},
+		{"b2 host", Options{Endpoint: b2}, CompatB2, false, reasonDefault},
+		{"r2 by name", Options{Endpoint: other, Compat: CompatR2}, CompatR2, true, reasonR2Compat},
+		{"r2 by name, no endpoint", Options{Compat: CompatR2}, CompatR2, true, reasonR2Compat},
+		{"b2 by name", Options{Endpoint: other, Compat: CompatB2}, CompatB2, false, reasonDefault},
+		{"s3 on an r2 host", Options{Endpoint: r2, Compat: CompatS3}, CompatS3, false, reasonDefault},
+		{"b2 on an r2 host", Options{Endpoint: r2, Compat: CompatB2}, CompatB2, false, reasonDefault},
+		{"r2, range asked", Options{Endpoint: r2, Listing: ListingRange}, CompatR2, false, reasonExplicitRange},
+		{"b2, tree asked", Options{Endpoint: b2, Listing: ListingTree}, CompatB2, true, reasonExplicitTree},
+	} {
+		store, err := c.opt.store()
+		if err != nil || store != c.store {
+			t.Errorf("%s: store %q, %v, want %q", c.name, store, err, c.store)
+		}
+		tree, reason, err := c.opt.listing()
+		if err != nil || tree != c.tree || reason != c.reason {
+			t.Errorf("%s: listing tree %v, reason %q, %v, want %v, %q", c.name, tree, reason, err, c.tree, c.reason)
+		}
+	}
+	// An R2 host stays R2 for the range warning whatever Compat says.
+	if o := (&Options{Endpoint: r2, Compat: CompatS3}); !o.r2() {
+		t.Error("an R2 host with --s3-compat s3 is not warned as R2")
+	}
+	if _, _, err := (&Options{Compat: "minio"}).listing(); err == nil {
+		t.Error("an unknown store listed")
 	}
 }

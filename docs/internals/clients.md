@@ -1,6 +1,6 @@
 # The list clients
 
-Each object-store provider lists through one client, built on the vendor's SDK service client:
+S3, GCS and Azure Blob each list through a client built on the vendor's SDK service client:
 `internal/source/s3/client` over `service/s3` (ListObjectsV2 and ListObjectVersions; HeadObject and HeadBucket for
 the library's lookups, [library.md](../library.md)),
 `internal/source/gcs/client` over Google's generated `google.golang.org/api/storage/v1` (`objects.list`), and
@@ -30,7 +30,7 @@ clients are described in [providers.md](providers.md) and the page of each provi
   full-jitter backoff, honors a provider-supplied `Retry-After`, admits each attempt through the limiter and
   the request rate, counts attempts, retries, throttles, timeouts and parse failures, and hands an exhausted
   engine listing failure to the engine, whose `Description.Requeue` is `objhttp.Requeue`: only an exhausted
-  call with a stored transient signal is requeued. Provider admission runs before the engine exists and
+  call with a stored transient signal is requeued, and a library walk (`Policy.FailExhausted`) fails with it instead. Provider admission runs before the engine exists and
   can refuse instead; see [Azure admission](providers/azblob.md#provider-implementation). A nil
   requeue predicate does not authorize requeue. The counted unit is an application attempt: `net/http` may replay an idempotent GET on a reused connection below it.
 - **A run in which nothing answers stops early.** The command arms one fail-fast for the run
@@ -398,3 +398,16 @@ the file is replaced with the new rendering by hand.
 CPU per object, allocations, binary sizes and whole-process comparisons are recorded in
 [measurements.md](measurements.md#client-cpu-per-object-and-binary-size) and its
 [2026-11-09 section](measurements.md#sdk-backed-clients-2026-11-09).
+
+## Vercel Blob requests
+
+`internal/source/vercel/client` is a native Go listing client: the official Blob SDKs
+are TypeScript and Python. It sends folded list GETs to the fixed Vercel endpoint,
+with API version 13 and store-token authentication, through the shared HTTP guard,
+retry and activity plumbing. The provider checks the token's store identity against
+the requested root before listing. No endpoint override, anonymous listing or OIDC
+is exposed. The [source page](../sources/vercel.md) owns the user contract.
+
+The client validates the JSON envelope and each pathname, size, timestamp and cursor;
+malformed successful responses cannot become empty inventories. The generic delimited
+reader validates folder structure and cursor progress and sorts complete folders.
