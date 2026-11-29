@@ -46,7 +46,8 @@ image's new base
   default, walks folders on R2 and lists by key ranges on any other store. The folder walk reads each folder
   whole and sorts it, so its output is in byte order as before; it holds at most 64 MiB of entries for one
   folder and 256 MiB at once (past that the run stops, exit 1, cause `folder_limit`), takes no `--all-versions`
-  or `--seed-from`, and its dataset runs cannot be resumed. The run report's
+  or `--seed-from`. Its dataset runs keep a journal and `swath resume` continues them: the resume reads again
+  the folders on the path to the last saved key and lists on from there. The run report's
   `diagnostics.source.stats.listing` says which listing a run used
   ([Cloudflare R2](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/sources/s3.md#cloudflare-r2)).
 - **`--s3-compat auto|s3|r2|b2` and Backblaze B2.** `--s3-compat` says which S3-compatible store a bucket is
@@ -302,8 +303,8 @@ results are in the `ci.yml` run of the push to `main` at the tagged commit and i
   by this version, have not been tried yet ([#567](https://github.com/varveio/swath/issues/567)); the release
   builds the command as an outside project does, from its own checkout.
 - **Not listed:** S3 directory buckets, access points and Outposts, and GCS soft-deleted objects.
-- **Resume:** only dataset runs listed by key ranges resume. A filesystem listing, a folder walk (Cloudflare
-  R2's default, `--s3-listing tree`, Vercel Blob), an Azure hierarchical namespace, text output and `swath du`
+- **Resume:** only dataset runs of S3, GCS and flat-namespace Azure Blob resume. A filesystem listing, a
+  Vercel Blob store, an Azure hierarchical namespace, text output and `swath du`
   are run again.
 - **Folder walks** hold a folder whole in memory (64 MiB for one, 256 MiB at once) and do not spill it to
   disk; the bounds cannot be set from the command line. They take no `--seed-from` and no `--all-versions`.

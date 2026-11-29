@@ -12,8 +12,8 @@ swath resume DIR [OPTIONS]
 
 ## Description
 
-A dataset run of an object store listed by key ranges (`swath list s3://..., gs://... or az://... -o DIR`; not a
-folder walk, an Azure hierarchical namespace or Vercel Blob, which keep no journal) records its command in a
+A dataset run of an object store (`swath list s3://..., gs://... or az://... -o DIR`; not an
+Azure hierarchical namespace or Vercel Blob, which keep no journal) records its command in a
 journal under `DIR/.swath/` and publishes parts as it goes. When it stops before committing (a signal,
 `--max-duration`, `--stall-timeout`, a full disk, a crash), `swath resume DIR` keeps every published part,
 checks each against the journal (size and SHA-256), and lists from after the last published key:

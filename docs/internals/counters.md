@@ -517,6 +517,10 @@ the run (`protocol`), so a report shows at most one of them; `tree.limit.*` are 
 | `tree.violations.token` | count | pages |  | a truncated page without a continuation token, or with one the folder already returned: the run stops, protocol |
 | `tree.scope_exact_prefixes` | count | scopes |  | partial scopes filtered by raw bytes on a service that matches and folds prefixes without normalizing names |
 | `tree.scope_exact_aliases` | count | folders |  | out-of-scope folders skipped on a byte-exact service whose normalized names could overlap the partial prefix |
+| `tree.resume_folders_reread` | count | folders |  | folders on the path to a resumed run's last published key, read whole again to drop what sorts at or before it |
+| `tree.resume_skipped_folders` | count | folders |  | child folders wholly before a resumed run's last published key: left out without a request |
+| `tree.resume_checked_folders` | count | folders |  | folders wholly before a resumed run's last published key that are read again to be checked, nothing of them emitted: those whose name may have another Unicode spelling, and every folder below one |
+| `tree.resume_skipped_objects` | count | objects |  | objects listed again by a resumed run at or before its last published key: left out |
 <!-- s3-tree:end -->
 
 Every object-store attempt is normalized once into an error carrying transient, throttle and timeout

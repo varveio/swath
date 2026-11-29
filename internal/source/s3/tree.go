@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 
 	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/counters"
@@ -25,7 +26,7 @@ import (
 // relies on no page or seek order, so it serves a store whose listing is
 // not in byte order (Cloudflare R2). Rows are the range engine's: schema
 // swath/s3-objects/v1, the same mapping (provider.rows) and spill codec.
-// No resume: a dataset run keeps no journal.
+// A dataset run resumes after its last published key (OpenedTree.Restart).
 type Tree struct {
 	*tree.Walker[struct{}, struct{}, Object]
 	objhttp.Activity
@@ -58,16 +59,41 @@ func newTree(p *Provider, own bool, reason string) (*Tree, error) {
 		requeue = nil
 	}
 	t.d = tree.NewDelimited[Object](folderLister{p}, tree.DelimitedOptions[Object]{
-		Select:       p.opt.Prefix,
-		FolderBytes:  p.opt.TreeFolderBytes,
-		StagingBytes: p.opt.TreeStagingBytes,
-		Bytes:        objectBytes,
-		Requeue:      requeue,
-		Counters:     t.set,
-		Base:         counters.ID(len(clientCounters)),
+		Select:        p.opt.Prefix,
+		FolderBytes:   p.opt.TreeFolderBytes,
+		StagingBytes:  p.opt.TreeStagingBytes,
+		Bytes:         objectBytes,
+		Requeue:       requeue,
+		ExactPrefixes: byteExact(p),
+		Counters:      t.set,
+		Base:          counters.ID(len(clientCounters)),
 	})
 	t.Walker = tree.NewWalker[struct{}, struct{}, Object](t.d.Root(), t.d, tree.Options[Object]{Size: func(o *Object) int64 { return o.Size }})
 	return t, nil
+}
+
+// byteExact reports whether the bucket is on Amazon S3, which matches and
+// groups prefixes by their bytes (tree.DelimitedOptions.ExactPrefixes):
+// no endpoint (a client swath builds lists AWS), or an AWS one, and the
+// store taken as S3. Anything else stays conservative: an S3-compatible
+// endpoint, which may normalize names as R2 does; a supplied client that
+// names no route; and an R2 endpoint given --s3-compat s3, which keeps the
+// protection the endpoint calls for.
+func byteExact(p *Provider) bool {
+	if s, err := p.opt.store(); err != nil || s != CompatS3 {
+		return false
+	}
+	e := p.opt.Endpoint
+	if p.opt.Client != nil {
+		if p.route == "" {
+			return false
+		}
+		e = p.route
+	}
+	if source.CloudflareR2(e) || source.Backblaze(e) {
+		return false
+	}
+	return e == "" || source.AWS(e)
 }
 
 // objectBytes is what a row's payload holds beyond the row: its strings.
@@ -115,6 +141,7 @@ type OpenedTree struct {
 	bound bind.Bound[Object]
 	t     *Tree
 	root  string
+	ended atomic.Bool // Ended: the walk reached its end in an earlier attempt
 }
 
 var (
@@ -124,6 +151,7 @@ var (
 	_ source.Advancing = (*OpenedTree)(nil)
 	_ source.Requested = (*OpenedTree)(nil)
 	_ source.Priced    = (*OpenedTree)(nil)
+	_ source.Resumable = (*OpenedTree)(nil)
 )
 
 // Bound is the provider bound to its row schema.
@@ -151,29 +179,60 @@ func (o *OpenedTree) Tariff() (float64, string) { return o.opened().Tariff() }
 func (o *OpenedTree) opened() *Opened[Object] { return &Opened[Object]{p: o.t.p, root: o.root} }
 
 // Identity is the range listing's fields and listing tree: a journal of one
-// listing never resumes as the other (a tree run keeps none yet).
+// listing never resumes as the other.
 func (o *OpenedTree) Identity() source.Identity {
 	id := o.opened().Identity()
-	id.Fields = append(id.Fields, source.IdentityField{Name: "listing", Value: "tree"})
+	id.Fields = append(id.Fields, source.IdentityField{Name: identityListing, Value: string(ListingTree)})
 	return id
 }
 
-// Capabilities: a folder is read whole by continuation tokens and sorted
-// here; no resume yet (docs/internals/tree-sources.md).
-func (o *OpenedTree) Capabilities() source.Capabilities {
-	return source.Capabilities{Seek: source.SeekTokenOnly, Order: source.OrderNone}
+// identityListing names the identity field only the folder walk records.
+const identityListing = "listing"
+
+// RecordedTree reports whether fields, a journal's record of an S3 run's
+// identity, are the folder walk's: a resume whose recorded command names
+// no listing then walks folders, as the run did.
+func RecordedTree(fields []source.IdentityField) bool {
+	return slices.ContainsFunc(fields, func(f source.IdentityField) bool {
+		return f.Name == identityListing && f.Value == string(ListingTree)
+	})
 }
+
+// Capabilities: a folder is read whole by continuation tokens and sorted
+// here. A dataset run resumes (Restart), except through a supplied client
+// that does not name its route (Routed), as the range listing declines
+// (Opened.Capabilities); --max-keys, its other exception, the folder walk
+// refuses (treeRefusal).
+func (o *OpenedTree) Capabilities() source.Capabilities {
+	p := o.t.p
+	return source.Capabilities{Resume: p.opt.Client == nil || p.route != "", Seek: source.SeekTokenOnly, Order: source.OrderNone}
+}
+
+// Restart continues after the last published key (source.Resumable): the
+// walk starts at its root again and reads whole the folders on the path
+// to after, dropping what sorts at or before it. Of the folders wholly
+// before it, it lists only those whose name may have another Unicode
+// spelling, with their subtrees, to check them and emit nothing
+// (tree.Delimited.Restart). No start-after is sent: the store's order is
+// relied on no more than on a first run.
+func (o *OpenedTree) Restart(after string) error { return o.t.d.Restart(after) }
+
+// Ended tells the walk that an earlier attempt of the run reached the end
+// of the scope and saved its last part (registry.Env.Empty): this attempt
+// lists nothing, and its coverage is that attempt's, complete.
+func (o *OpenedTree) Ended() { o.ended.Store(true) }
 
 // Report is the walk's statistics: its objects, bytes, folders and
 // pages, the client's requests and retries. Its coverage is complete only
 // when every folder the walk handed out was read whole: the start folder
 // and each child spliced in (tree.Stats.Folders). A run that stopped
-// (an error, a cancellation) leaves some unread, and says so.
+// (an error, a cancellation) leaves some unread, and says so. A resume
+// with nothing left to list (Ended) reads no folder and is complete.
 func (o *OpenedTree) Report() source.Report {
 	st := o.t.Stats()
 	w := o.t.Walker.Stats()
 	v := st.Counters.Value
-	complete := v("tree.folders_completed") == 1+w.Folders
+	complete := o.ended.Load() || v("tree.folders_completed") == 1+w.Folders
 	stop := source.StopEndOfScope
 	if !complete {
 		stop = ""

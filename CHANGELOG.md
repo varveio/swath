@@ -69,9 +69,14 @@ Notable changes per release. The human summary of the current release is in the
   order, and by key ranges a listing there could miss keys and exit 0 (40 folder markers in one measured run).
   `--s3-listing range` keeps the range engine on R2, with a warning. The folder walk holds a folder in memory
   (at most 64 MiB for one, 256 MiB at once; past that the run stops with `folder_limit`), takes no
-  `--all-versions`, `--seed-from` or key-range option, and its dataset runs cannot be resumed. `swath resume`
-  of a run listed by key ranges (`--s3-listing range`, or one started before this release) continues by key
-  ranges, with R2's warning. The run report's `diagnostics.source.stats.listing` (`range` or `tree`) and
+  `--all-versions`, `--seed-from` or key-range option. `swath resume` continues an interrupted dataset run as
+  the run that wrote its journal listed: a folder walk after its last saved key, reading again the folders
+  on the path to that key, and of the folders wholly before it only those whose name may have another Unicode
+  spelling (an accent, Hangul, a capital `K`, `;` or `` ` ``), whole, to check that the store has not merged a
+  folder after the key into one of them (the run stops with `protocol` if it has; Amazon S3, which compares names by their
+  bytes, skips the check, and a bucket named that way can cost a resume about a fresh run's listing); a run listed by key ranges (`--s3-listing range`,
+  or one started before this release) by key ranges, with R2's warning. The run report's
+  `diagnostics.source.stats.listing` (`range` or `tree`) and
   `listing_reason` say which listing a run used, and why. A library walk of an R2 bucket is refused
   ([Cloudflare R2](docs/sources/s3.md#cloudflare-r2)) (#707).
 - Vercel Blob is a source: `vercel://store_ID[/prefix]` lists the current blobs of one store for `swath list`,

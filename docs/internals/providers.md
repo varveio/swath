@@ -156,9 +156,10 @@ both had would be dropped. `internal/cli` `TestRegisteredSources` opens each pro
 and checks the interfaces and capabilities.
 
 A source that is not resumable (or declines `Resume`) runs without a journal; it still takes the output lock
-like every run with an output. `swath resume` on it is an error. S3's folder walk (`--s3-listing tree`) is such a
-source: `s3.OpenedTree` is a view of its own, with the live interfaces (`Live`, `Advancing`, `Requested`,
-`Faulted`), `Identified`, `Capable`, `Reporter` and `Priced`, and none of the range engine's.
+like every run with an output. `swath resume` on it is an error. S3's folder walk (`--s3-listing tree`) is
+resumable off the range engine: `s3.OpenedTree` is a view of its own, with the live interfaces (`Live`,
+`Advancing`, `Requested`, `Faulted`), `Identified`, `Capable`, `Reporter`, `Priced` and `Resumable`
+([its restart](tree-sources.md#resume-of-a-delimited-walk)), and none of the range engine's others.
 
 Vercel Blob uses the shared token-only folder reader through its own native HTTP client and schema.
 Its provider declares exact prefix matching; it has no range-engine path.

@@ -21,7 +21,7 @@ receives a [Swath dataset](../dataset.md): sorted Parquet parts and a `manifest.
 writes the dataset straight to Google Cloud Storage, S3 or Azure Blob Storage ([A dataset in a bucket](../dataset.md#a-dataset-in-a-bucket)): its
 parts are uploaded as they close, its manifest is created only if the prefix holds none, and `DIR` is a local
 work directory for the lock, the journal and spill, which [`swath resume DIR`](swath-resume.md) continues
-(a run listed by key ranges; a folder walk or an Azure hierarchical namespace keeps no journal and is run again). The
+(a run of S3, GCS or flat-namespace Azure Blob; an Azure hierarchical namespace or a Vercel Blob store keeps no journal and is run again). The
 destination has its own credentials, region and endpoint ([Writing to a bucket](../production.md#writing-to-a-bucket)). A name ending in
 an extension Swath does not write (`.csv`, `.json`, `.txt`, a bare `.gz`, ...), `--overwrite` of a bucket
 prefix and a destination that overlaps a `gs://`, `s3://` or `az://` SOURCE are refused.
@@ -38,9 +38,9 @@ nothing else, keeping it readable until the new one commits ([Overwrite and
 refresh](../resume-and-refresh.md#overwrite-and-refresh)). A text file is written beside its name and renamed into place when complete, so a failed run
 leaves the previous file as it was; it always replaces the file, with or without `--overwrite`. A reader that closes stdout early (`| head`) ends the run with exit 0.
 
-Only a dataset run listed by key ranges keeps a journal (S3 and S3-compatible stores, GCS, flat-namespace Azure
-Blob): if it is interrupted, [`swath resume`](swath-resume.md) continues it. Text output, local trees, folder walks
-(S3 `--s3-listing tree`, the default on Cloudflare R2; Vercel Blob) and Azure hierarchical namespaces are run again.
+Only a dataset run of S3 and S3-compatible stores (by key ranges or folder by folder), GCS or flat-namespace Azure
+Blob keeps a journal: if it is interrupted, [`swath resume`](swath-resume.md) continues it. Text output, local trees,
+Vercel Blob and Azure hierarchical namespaces are run again.
 
 The [filters](../filters.md) keep or drop rows by key, size, time and storage class. A filtered dataset says
 so in its manifest.
@@ -216,7 +216,7 @@ so in its manifest.
 - <a id="option-s3-listing"></a>[`--s3-listing auto|range|tree`](#option-s3-listing)\
   list by key ranges (range) or folder by folder (tree) (default `auto`)
 
-  auto: key ranges, except on Cloudflare R2 (--s3-compat), which does not list keys in byte order: folder by folder there. tree lists each folder by continuation tokens, read whole and sorted in memory; no --all-versions, and a dataset run cannot be resumed. Part of the resume identity.
+  auto: key ranges, except on Cloudflare R2 (--s3-compat), which does not list keys in byte order: folder by folder there. tree lists each folder by continuation tokens, read whole and sorted in memory; no --all-versions. Part of the resume identity.
 
 - <a id="option-s3-fetch-owner"></a>[`--s3-fetch-owner`](#option-s3-fetch-owner)\
   fill owner_id and owner_display_name

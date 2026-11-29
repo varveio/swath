@@ -813,7 +813,8 @@ func run(ctx context.Context, cfg Config) (Report, error) {
 	if cfg.Output.Dir != "" && (cfg.Output.Resume || cfg.Output.Replace) {
 		seen = journal.Witness(cfg.Output.Dir)
 	}
-	src, err := f.Open(ctx, registry.Request{Root: cfg.Source.URI, OriginalRoot: cfg.Source.OriginalURI, Options: opts, Workers: cfg.Limits.Workers, Warn: warn, Resume: cfg.Output.Resume, Held: cfg.Source.Held})
+	src, err := f.Open(ctx, registry.Request{Root: cfg.Source.URI, OriginalRoot: cfg.Source.OriginalURI, Options: opts, Workers: cfg.Limits.Workers, Warn: warn,
+		Resume: cfg.Output.Resume, Recorded: recordedSource(cfg), Held: cfg.Source.Held})
 	if err != nil {
 		// Before ownership (credentials, say): the outcome of the run this
 		// invocation would have continued or replaced is recorded too, so
@@ -908,6 +909,26 @@ func run(ctx context.Context, cfg Config) (Report, error) {
 	cfg.finalize(&rep, err)
 	jr.close(cfg, rep, err)
 	return rep, err
+}
+
+// recordedSource is, on a resume, the source's frozen settings as the
+// journal in the output recorded them (registry.Request.Recorded): read
+// before the lock, as a hint only, since openJournal checks the opened
+// source's identity against the journal it then owns. nil on a fresh run
+// or where no journal reads.
+func recordedSource(cfg Config) []source.IdentityField {
+	if !cfg.Output.Resume || cfg.Output.Dir == "" {
+		return nil
+	}
+	st, err := journal.Read(cfg.Output.Dir)
+	if err != nil {
+		return nil
+	}
+	fields := make([]source.IdentityField, len(st.Header.Identity.Source))
+	for i, f := range st.Header.Identity.Source {
+		fields[i] = source.IdentityField{Name: f.Name, Value: f.Value, Canonical: f.Canonical}
+	}
+	return fields
 }
 
 // owned is the run while it owns its output (jr is nil without one).
