@@ -21,6 +21,7 @@ import (
 	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/keyrange"
+	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/internal/source/tree"
@@ -434,12 +435,6 @@ func TestTreeSourcePrefix(t *testing.T) {
 		if err != nil {
 			t.Fatalf("prefix %q: %v", prefix, err)
 		}
-		var in []string
-		for _, k := range keys {
-			if strings.HasPrefix(k, prefix) {
-				in = append(in, k)
-			}
-		}
 		var want []Row
 		for _, r := range r2Rows(keys) {
 			if strings.HasPrefix(r.Key, prefix) {
@@ -505,12 +500,19 @@ func TestTreeCancel(t *testing.T) {
 	}
 	o := inv.(*OpenedTree)
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel() // a fatal exit below releases the held request
 	done := make(chan error, 1)
 	go func() {
 		_, err := order.Run[tree.FolderRange, Object](ctx, o.t, &collect{}, &Schema, order.Options{Workers: 2, Budget: 1 << 20})
 		done <- err
 	}()
-	<-held
+	select {
+	case <-held:
+	case err := <-done:
+		t.Fatalf("the listing ended (%v) before it reached the held page: the barrier tests nothing", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the listing did not reach the held page in 30 s")
+	}
 	if o.t.d.Staged() == 0 {
 		t.Fatal("the held folder stages nothing: the barrier tests no release")
 	}
@@ -664,5 +666,79 @@ func TestTreeScopeNoProbe(t *testing.T) {
 		if p := q.Get("prefix"); p != "" && !strings.HasPrefix(p, "a") {
 			t.Fatalf("listed %+q, outside the scope a in every spelling", p)
 		}
+	}
+}
+
+// TestListingRouteOverEndpoint: a supplied client's route decides the
+// listing, not an Endpoint beside it, which connect does not use: requests
+// go through the client.
+func TestListingRouteOverEndpoint(t *testing.T) {
+	c := routedClient{nil, "https://acct.r2.cloudflarestorage.com/"}
+	opt := Options{Bucket: "bkt", Endpoint: "https://s3.example.com", Client: c}
+	if tree, reason, err := opt.listing(); err != nil || !tree || reason != reasonR2Endpoint {
+		t.Fatalf("listing: tree %v, reason %q, err %v, want the folder walk for the client's R2 route", tree, reason, err)
+	}
+	opt = Options{Bucket: "bkt", Endpoint: "https://acct.r2.cloudflarestorage.com", Client: routedClient{nil, "https://s3.example.com/"}}
+	if tree, _, err := opt.listing(); err != nil || tree {
+		t.Fatalf("listing: tree %v, err %v, want key ranges for the client's route, whatever Endpoint names", tree, err)
+	}
+}
+
+// treeServer answers every request with status and body.
+func treeServer(t *testing.T, status int, body string) (*client.Client, *int) {
+	t.Helper()
+	s3test.NoCredentials(t)
+	n := new(int)
+	var mu sync.Mutex
+	u := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		*n++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/xml")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	c, err := client.New(context.Background(), client.Config{Endpoint: u, PathStyle: true, Anonymous: true, Region: "us-east-1",
+		Retry: objhttp.Retry{MaxAttempts: 2, BaseBackoff: time.Millisecond, MaxBackoff: time.Millisecond}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, n
+}
+
+// TestTreeNeedSize: with NeedSize the folder walk refuses an object listed
+// without a size, as the range engine does, rather than list it as empty.
+func TestTreeNeedSize(t *testing.T) {
+	const page = `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><Name>bkt</Name><Prefix></Prefix><KeyCount>1</KeyCount>` +
+		`<MaxKeys>1000</MaxKeys><Delimiter>/</Delimiter><IsTruncated>false</IsTruncated><Contents><Key>a</Key>` +
+		`<LastModified>2026-11-27T00:00:00.000Z</LastModified><ETag>&quot;e&quot;</ETag><StorageClass>STANDARD</StorageClass></Contents></ListBucketResult>`
+	c, _ := treeServer(t, 200, page)
+	if _, _, err := treeList(t, "s3://bkt", Options{Client: c, Listing: ListingTree, NeedSize: true}, 1); !errors.Is(err, source.ErrProtocol) {
+		t.Fatalf("NeedSize: %v, want a protocol violation for the object without a size", err)
+	}
+	rows, _, err := treeList(t, "s3://bkt", Options{Client: c, Listing: ListingTree}, 1)
+	if err != nil || len(rows) != 1 || rows[0].Key != "a" {
+		t.Fatalf("without NeedSize: %d rows, %v, want the object listed", len(rows), err)
+	}
+}
+
+// TestTreeFailExhausted: with Policy.FailExhausted a page whose client
+// retries are exhausted fails the folder walk after that one round, as it
+// fails the range engine; without it the page is asked again.
+func TestTreeFailExhausted(t *testing.T) {
+	c, n := treeServer(t, 503, `<?xml version="1.0" encoding="UTF-8"?><Error><Code>ServiceUnavailable</Code></Error>`)
+	opt := Options{Client: c, Listing: ListingTree, Policy: keyrange.Policy{FailExhausted: true}}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := treeList(t, "s3://bkt", opt, 1)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || *n != 2 {
+			t.Fatalf("err %v after %d requests, want the exhausted page's failure after one round of 2", err, *n)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the walk asked the exhausted page again instead of failing")
 	}
 }
