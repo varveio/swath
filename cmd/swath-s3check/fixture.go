@@ -196,6 +196,10 @@ func (t *T) plant(objs map[string]string, optional func(name string) bool) ([]st
 	for _, n := range names {
 		k := t.key(n)
 		resp, err := t.putPatiently(t.bucket, k, []byte(objs[n]))
+		if t.probing && optional != nil && optional(n) && t.ctx.Err() == nil && (err != nil || !acked(resp) && (resp.Status/100 != 4 || throttled(resp) || denied(resp))) {
+			t.unjudge(k, err, resp)
+			continue
+		}
 		switch {
 		case err != nil:
 			return nil, err
@@ -220,6 +224,18 @@ func (t *T) plant(objs map[string]string, optional func(name string) bool) ([]st
 		return stored, errPlanted
 	}
 	return stored, nil
+}
+
+// unjudge records that a probe's write of k got no usable answer.
+func (t *T) unjudge(k string, err error, resp *response) {
+	if t.unjudged == nil {
+		t.unjudged = map[string]string{}
+	}
+	if err != nil {
+		t.unjudged[k] = err.Error()
+	} else {
+		t.unjudged[k] = fmt.Sprintf("%d %s", resp.Status, errorCode(resp.Body))
+	}
 }
 
 // held is plant for a store that already holds the fixture (-read-only):

@@ -6,6 +6,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -439,42 +440,65 @@ func checkKeyCharset(t *T) error {
 	}
 	names["c7f\x7f"] = "0x7f"
 	names["d/e/./x"], names["d/e/x/."], names["d/e/../x"], names["d/e/x/.."] = "a . segment", "a trailing .", "a .. segment", "a trailing .."
+	names["d//x"] = "an empty segment"
 	names[t.padded("l", 1024)] = "1,024 bytes"
 	var all []string
 	for n := range names {
 		all = append(all, n)
 	}
-	keys, err := t.plantSome(func(string) bool { return true }, all...) // refusals are what it measures
+	t.probing = true // refusals are what it measures; a probe that fails is named, not the end of the check
+	keys, err := t.plantSome(func(string) bool { return true }, all...)
 	if err != nil {
 		return err
+	}
+	label := map[string]string{}
+	for n, l := range names {
+		label[t.key(n)] = l
 	}
 	stored := set(keys)
 	var refused []string
 	for _, n := range slices.Sorted(slices.Values(all)) {
-		if !stored[t.key(n)] {
+		if k := t.key(n); !stored[k] && t.unjudged[k] == "" {
 			refused = append(refused, names[n])
 		}
 	}
 	// What AWS refuses (measured 2026-11-29): a key over 1,024 bytes, and NUL.
 	for _, c := range []struct{ key, what string }{{t.key(t.padded("m", 1025)), "a 1,025-byte key"}, {t.key("c00\x00"), "a key holding NUL"}} {
+		label[c.key] = c.what
 		resp, err := t.putPatiently(t.bucket, c.key, nil)
 		switch {
-		case err != nil:
+		case err != nil && t.ctx.Err() != nil:
 			return err
+		case err != nil:
+			t.unjudge(c.key, err, nil)
 		case acked(resp):
 			t.differ("%s is stored (AWS refuses it)", c.what)
 			keys = append(keys, c.key)
 			slices.Sort(keys)
 		case resp.Status/100 == 4 && !denied(resp) && !throttled(resp): // refused, as on AWS
 		default:
-			return fmt.Errorf("writing %s: %d %s", c.what, resp.Status, errorCode(resp.Body))
+			t.unjudge(c.key, nil, resp)
 		}
 	}
 	if len(refused) > 0 {
 		t.differ("refuses keys AWS stores: %s", strings.Join(refused, ", "))
 	}
-	if err := t.walkExpect("the stored keys listed", listQuery{Prefix: t.prefix}, keys); err != nil {
+	got, _, err := t.walk(listQuery{Prefix: t.prefix})
+	switch {
+	case errors.Is(err, errStopped):
+	case err != nil:
 		return err
+	default:
+		// A probe whose write got no usable answer may or may not be stored.
+		got = slices.DeleteFunc(got, func(k string) bool { return t.unjudged[k] != "" })
+		t.expect("the stored keys listed", got, keys)
+	}
+	if len(t.unjudged) > 0 {
+		var why []string
+		for _, k := range slices.Sorted(maps.Keys(t.unjudged)) {
+			why = append(why, fmt.Sprintf("%s (%s)", label[k], t.unjudged[k]))
+		}
+		return fmt.Errorf("not judged, the write got no usable answer: %s", strings.Join(why, ", "))
 	}
 	return nil
 }

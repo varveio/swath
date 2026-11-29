@@ -88,6 +88,12 @@ type T struct {
 	phase   phase
 	stored  map[string]bool // readOnly: what the store holds (nil: every fixture key)
 	collect func(keys ...string)
+	// probing: a check that measures which keys a store takes (key-charset).
+	// An optional key whose write fails for another reason (a server error,
+	// throttling that does not end, a lost answer) is put in unjudged and the
+	// check goes on, instead of ending.
+	probing  bool
+	unjudged map[string]string // key -> why
 }
 
 // deviate records a finding against a documented rule. The worst severity

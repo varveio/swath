@@ -81,6 +81,9 @@ type quirks struct {
 	// LocalStack (2026-11-29): NextKeyMarker is the key's raw bytes, neither
 	// url-encoded nor XML-escaped, so a page ending on a C0 key is not XML.
 	rawMarkers bool
+	// SeaweedFS, versitygw (2026-11-29): an empty path segment is folded,
+	// so a//b is stored and listed as a/b.
+	foldSlashes bool
 	// Legal: a page holds at most this many entries, truncated with a
 	// token, whatever max-keys asks (0: max-keys).
 	shortPages int
@@ -216,6 +219,9 @@ func (f *fake) handle(w http.ResponseWriter, r *http.Request, name, key string) 
 	}
 	q := r.URL.Query()
 	body, _ := io.ReadAll(r.Body)
+	for f.q.foldSlashes && strings.Contains(key, "//") {
+		key = strings.ReplaceAll(key, "//", "/")
+	}
 	switch {
 	case key == "" && r.Method == http.MethodGet && q.Has("versions"):
 		f.listVersions(w, b, q)

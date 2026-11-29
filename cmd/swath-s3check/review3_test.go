@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 )
@@ -306,4 +307,34 @@ func TestConditionalPutReadBack(t *testing.T) {
 			e.assertNothingLeft(t, e.cleanup(t))
 		})
 	}
+}
+
+// TestKeyCharsetCarriesOn: a store that fails one probe key with a 5xx
+// (SeaweedFS: 503 for a 1,024-byte key; versitygw: 500 for NUL) does not
+// end key-charset: the other probes are judged, and the failed ones are
+// named as not judged.
+func TestKeyCharsetCarriesOn(t *testing.T) {
+	defer func(p time.Duration) { patience = p }(patience)
+	patience = 10 * time.Millisecond
+	e := newEnv(t, quirks{r2Dots: true})
+	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+		switch {
+		case r.Method == http.MethodPut && len(key) >= 1024:
+			xmlError(w, 503, "ServiceUnavailable")
+			return true
+		case r.Method == http.MethodPut && strings.ContainsRune(key, 0):
+			xmlError(w, 500, "InternalError")
+			return true
+		}
+		return false
+	})
+	res := e.check(t, "key-charset")
+	if res.Verdict != differs || !strings.Contains(strings.Join(res.Findings, " "), "a . segment") {
+		t.Errorf("got %s %v: the other probes were not judged", res.Verdict, res.Findings)
+	}
+	if !strings.Contains(res.Error, "1,024 bytes") || !strings.Contains(res.Error, "NUL") {
+		t.Errorf("error %q does not name the probes it could not judge", res.Error)
+	}
+	e.f.setAnswer(nil)
+	e.assertNothingLeft(t, e.cleanup(t))
 }
