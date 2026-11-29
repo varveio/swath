@@ -5,19 +5,21 @@ package s3
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/varveio/swath/internal/order"
+	"github.com/varveio/swath/internal/source/keyrange"
+	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3/client"
+	"github.com/varveio/swath/internal/source/s3/s3test"
 )
 
 // textMarkers is a store whose ListObjectVersions NextKeyMarker is the
@@ -180,21 +182,51 @@ func TestVersionsTextMarkerRepaired(t *testing.T) {
 	}
 }
 
-// TestVersionsOtherMarkerKept: markers that are neither the key nor its
-// text form are the store's own, and stores resume from them: SeaweedFS
-// sends the key in base64 (here, a page ending on "x\x01"), LocalStack
-// the next key. They are followed as sent, never rewritten.
-func TestVersionsOtherMarkerKept(t *testing.T) {
-	last := ver("p/x\x01", "v1", true, false)
-	for _, marker := range []string{base64.StdEncoding.EncodeToString([]byte(last.Key)), "p/x\x01a", "p/x\x01[cache]"} {
-		out := &client.VersionPage{Versions: []client.Version{last}, IsTruncated: true, NextKeyMarker: marker, NextVersionIDMarker: "v1"}
-		if textMarker(out) || out.NextKeyMarker != marker {
-			t.Errorf("marker %q rewritten to %q", marker, out.NextKeyMarker)
-		}
+// TestKeyMarker: a NextKeyMarker is read against the page's last entry,
+// in keyMarker's order: decoded (S3), as sent (LocalStack), as XML text
+// (Tigris, set back to the key), then decoded as the store's own marker
+// (SeaweedFS's base64, MinIO's suffix, a next key), which is followed as
+// sent. A marker that names no entry and does not decode is an invalid
+// page.
+func TestKeyMarker(t *testing.T) {
+	page := func(key, vid, sent, decoded string, encoded bool) *client.VersionPage {
+		return &client.VersionPage{Versions: []client.Version{ver("p/0", "v9", true, false), ver(key, "v1", true, false)}, IsTruncated: true,
+			NextKeyMarker: sent, NextVersionIDMarker: vid, Encoded: encoded, DecodedKeyMarker: decoded}
 	}
-	out := &client.VersionPage{Versions: []client.Version{last}, IsTruncated: true, NextKeyMarker: "p/x\uFFFD", NextVersionIDMarker: "v0"}
-	if textMarker(out) {
-		t.Error("a text-form marker with another entry's version id was rewritten")
+	prefix := page("a", "", "dir+one%2F", "dir one/", true)
+	prefix.CommonPrefixes = []string{"b/", "dir one/"}
+	for _, c := range []struct {
+		name string
+		out  *client.VersionPage
+		want string
+		form markerForm
+	}{
+		{"aws", page("p/a b", "v1", "p/a+b", "p/a b", true), "p/a b", markerDecoded},
+		{"unencoded", page("p/x\x01", "v1", "p/x\x01", "", false), "p/x\x01", markerDecoded},
+		{"common prefix", prefix, "dir one/", markerDecoded},
+		{"localstack plus", page("p/a+b", "v1", "p/a+b", "p/a b", true), "p/a+b", markerAsSent},
+		{"localstack percent", page("p/100%", "v1", "p/100%", "", true), "p/100%", markerAsSent},
+		{"tigris", page("p/x\x01", "v1", "p/x\uFFFD", "", false), "p/x\x01", markerText},
+		{"tigris encoded", page("p/x\x01", "v1", "p/x\uFFFD", "p/x\uFFFD", true), "p/x\x01", markerText},
+		{"tigris %41", page("p/a%41\x01", "v1", "p/a%41\uFFFD", "p/aA\uFFFD", true), "p/a%41\x01", markerText},
+		{"tigris bare %", page("p/a%\x01", "v1", "p/a%\uFFFD", "", true), "p/a%\x01", markerText},
+		{"text encoded", page("p/x\x01", "v1", "p%2Fx%EF%BF%BD", "p/x\uFFFD", true), "p/x\x01", markerText},
+		{"seaweedfs", page("p/x\x01", "v1", "cC94AQ==", "cC94AQ==", true), "cC94AQ==", markerDecoded},
+		{"minio", page("p/a+b", "v1", "p/a%2Bb%5Bminio_cache%3Av2%5D", "p/a+b[minio_cache:v2]", true), "p/a+b[minio_cache:v2]", markerDecoded},
+		{"next key", page("p/x\x01", "v1", "p/x\x01a", "", false), "p/x\x01a", markerDecoded},
+		{"text, another version", page("p/x\x01", "v0", "p/x\uFFFD", "", false), "p/x\uFFFD", markerDecoded},
+		{"as sent, another version", page("p/100%", "v0", "p/100%", "", true), "", 0},
+	} {
+		got, form, err := keyMarker(c.out)
+		if c.want == "" {
+			if !errors.Is(err, objhttp.ErrInvalidPage) || !strings.Contains(err.Error(), "invalid URL escape") {
+				t.Errorf("%s: %q %v, want an invalid page", c.name, got, err)
+			}
+			continue
+		}
+		if err != nil || got != c.want || form != c.form {
+			t.Errorf("%s: %q form %d (%v), want %q form %d", c.name, got, form, err, c.want, c.form)
+		}
 	}
 }
 
@@ -250,28 +282,53 @@ func TestVersionsInclusiveKeyMarker(t *testing.T) {
 	}
 }
 
-// TestVersionsTextMarkerEncodedKey: Tigris sends NextKeyMarker as raw
-// text under encoding-type=url. For a key holding % (or +) as well as a
-// control character, the decoded marker ("p/aA�" for "p/a%41\x01")
-// is not the key's text form, while the marker as sent is: the repair
-// must recognize it as sent, or the next page resumes past every key in
-// between.
-func TestVersionsTextMarkerEncodedKey(t *testing.T) {
-	body := `<ListVersionsResult><EncodingType>url</EncodingType><IsTruncated>true</IsTruncated>` +
-		"<NextKeyMarker>p/a%41�</NextKeyMarker><NextVersionIdMarker>v1</NextVersionIdMarker>" +
-		`<Version><Key>p%2Fa%2541%01</Key><VersionId>v1</VersionId><IsLatest>true</IsLatest>` +
-		`<LastModified>2026-11-29T00:00:00.000Z</LastModified><ETag>"e"</ETag><Size>1</Size></Version></ListVersionsResult>`
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, body) }))
-	t.Cleanup(srv.Close)
-	c, err := client.New(context.Background(), client.Config{Endpoint: srv.URL, PathStyle: true, Anonymous: true, Region: "us-east-1"})
-	if err != nil {
-		t.Fatal(err)
+// tigrisText serves one key's two versions and the key after it as Tigris
+// does: the first page ends on the newest version, its NextKeyMarker the
+// key as XML text (U+FFFD for U+0001), unencoded under encoding-type=url,
+// while keys are encoded. The key itself with the version marker resumes
+// exactly; any other marker answers an empty, final page.
+func tigrisText(key string) http.Handler {
+	entry := func(k, vid string, latest bool) string {
+		return fmt.Sprintf(`<Version><Key>%s</Key><VersionId>%s</VersionId><IsLatest>%t</IsLatest>`+
+			`<LastModified>2026-11-29T00:00:00.000Z</LastModified><ETag>"e"</ETag><Size>1</Size></Version>`, url.QueryEscape(k), vid, latest)
 	}
-	out, err := c.ListObjectVersions(context.Background(), &client.VersionsInput{Bucket: "b", MaxKeys: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !textMarker(out) || out.NextKeyMarker != "p/a%41\x01" {
-		t.Fatalf("marker %q, want the key %q", out.NextKeyMarker, "p/a%41\x01")
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		q := req.URL.Query()
+		body := `<ListVersionsResult><EncodingType>url</EncodingType><IsTruncated>false</IsTruncated></ListVersionsResult>`
+		switch {
+		case !q.Has("key-marker"):
+			body = `<ListVersionsResult><EncodingType>url</EncodingType><IsTruncated>true</IsTruncated>` +
+				"<NextKeyMarker>" + xmlText(key) + "</NextKeyMarker><NextVersionIdMarker>v2</NextVersionIdMarker>" +
+				entry(key, "v2", true) + `</ListVersionsResult>`
+		case q.Get("key-marker") == key && q.Get("version-id-marker") == "v2":
+			body = `<ListVersionsResult><EncodingType>url</EncodingType><IsTruncated>false</IsTruncated>` +
+				entry(key, "v1", false) + entry("p/z", "v1", true) + `</ListVersionsResult>`
+		}
+		io.WriteString(w, body)
+	})
+}
+
+// TestVersionsTextMarkerAnyKey: Tigris's text-form marker is set back to
+// the key whatever else the key holds. A key with a bare "%" ("p/a%\x01",
+// marker "p/a%�") has a marker that does not decode: the page was refused
+// as invalid before the repair could read it. With "%41" or "+" decoding
+// changes the marker, which is recognized as sent.
+func TestVersionsTextMarkerAnyKey(t *testing.T) {
+	s3test.NoCredentials(t)
+	for _, key := range []string{"p/x\x01", "p/a%\x01", "p/a%41\x01", "p/a+b\x01", "p/100%\x01%"} {
+		opt := Options{Bucket: "b", Endpoint: s3test.Serve(t, tigrisText(key)), PathStyle: true, Anonymous: true, Workers: 1,
+			Policy: keyrange.Policy{Sequential: true}}
+		p, err := NewVersions(context.Background(), opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := runVersions(t, p)
+		if got, want := entryIDs(rows), []string{key + " v2", key + " v1", "p/z v1"}; err != nil || !slices.Equal(got, want) {
+			t.Errorf("%q: %v: %q, want %q", key, err, got, want)
+			continue
+		}
+		if n := p.Stats().Counters.Value("versions.markers_repaired"); n != 1 {
+			t.Errorf("%q: versions.markers_repaired %d, want 1", key, n)
+		}
 	}
 }

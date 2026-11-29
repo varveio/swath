@@ -36,14 +36,15 @@ func versionKeys(pg *VersionPage) []string {
 // TestParseVersionsCephEchoes: Ceph RGW echoes Prefix and KeyMarker
 // unencoded under encoding-type=url while it encodes keys and the
 // NextKeyMarker. Nothing reads the echoes, so a "%" in them (prefix
-// "50%/", key marker "50%/100%done") does not fail the page.
+// "50%/", key marker "50%/100%done") does not fail the page; the marker is
+// kept as sent and decoded beside it.
 func TestParseVersionsCephEchoes(t *testing.T) {
 	pg, err := parseVersions(storeBody(t, "ceph-versions-01"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(versionKeys(pg), []string{"50%/100%done"}) || pg.NextKeyMarker != "50%/100%done" ||
-		pg.NextVersionIDMarker != "BpcYEOW3rBVmZCWpf.PxXAb5A1MQ-lU" || pg.MarkerAsSent {
+	if !reflect.DeepEqual(versionKeys(pg), []string{"50%/100%done"}) || pg.NextKeyMarker != "50%25%2F100%25done" ||
+		!pg.Encoded || pg.DecodedKeyMarker != "50%/100%done" || pg.NextVersionIDMarker != "BpcYEOW3rBVmZCWpf.PxXAb5A1MQ-lU" {
 		t.Fatalf("%+v", pg)
 	}
 	agreeVersions(t, storeBody(t, "ceph-versions-01"))
@@ -95,43 +96,41 @@ func TestParseVersionsMotoRaw(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pg.NextKeyMarker != "p/x\x01" || pg.Versions[0].Key != "p/x\x01" || pg.MarkerAsSent {
+	if pg.NextKeyMarker != "p/x\x01" || pg.Versions[0].Key != "p/x\x01" || pg.Encoded || pg.DecodedKeyMarker != "" {
 		t.Fatalf("%+v", pg)
 	}
 }
 
 // TestParseVersionsLocalStackMarker: LocalStack encodes <Key> under
-// encoding-type=url but sends NextKeyMarker as the key itself, which
-// names the page's last entry. It is read as sent: decoded, "p/a+b"
-// would be "p/a b", "p/a%41" "p/aA", and "p/100%" does not decode.
+// encoding-type=url but sends NextKeyMarker as the key itself. The marker
+// is kept as sent, and decoded beside it where it decodes: "p/a+b" decodes
+// to "p/a b", "p/a%41" to "p/aA", and "p/100%" does not decode. Which of
+// them is the key is the listing's to settle.
 func TestParseVersionsLocalStackMarker(t *testing.T) {
-	for _, c := range []struct {
-		body, key string
-		asSent    bool
-	}{
-		{"localstack-receipt-versions", "s3compat/20261129T153609Z-688e/versions-order/x\x01", false},
-		{"localstack-plusb", "p/a+b", true},
-		{"localstack-plus-00", "p/a%41", true},
-		{"localstack-pct-02", "p/100%", true},
-		{"localstack-pct-00", "p/0", false},
+	for _, c := range []struct{ body, key, decoded string }{
+		{"localstack-receipt-versions", "s3compat/20261129T153609Z-688e/versions-order/x\x01", "s3compat/20261129T153609Z-688e/versions-order/x\x01"},
+		{"localstack-plusb", "p/a+b", "p/a b"},
+		{"localstack-plus-00", "p/a%41", "p/aA"},
+		{"localstack-pct-02", "p/100%", ""},
+		{"localstack-pct-00", "p/0", "p/0"},
 	} {
 		pg, err := parseVersions(storeBody(t, c.body))
 		if err != nil {
 			t.Fatalf("%s: %v", c.body, err)
 		}
 		last := pg.Versions[len(pg.Versions)-1]
-		if pg.NextKeyMarker != c.key || last.Key != c.key || last.VersionID != pg.NextVersionIDMarker || pg.MarkerAsSent != c.asSent {
-			t.Errorf("%s: marker %q (as sent %v), last entry %q %q; want %q", c.body, pg.NextKeyMarker, pg.MarkerAsSent, last.Key, last.VersionID, c.key)
+		if pg.NextKeyMarker != c.key || !pg.Encoded || pg.DecodedKeyMarker != c.decoded || last.Key != c.key || last.VersionID != pg.NextVersionIDMarker {
+			t.Errorf("%s: marker %q, decoded %q; last entry %q %q; want %q, %q", c.body, pg.NextKeyMarker, pg.DecodedKeyMarker, last.Key, last.VersionID, c.key, c.decoded)
 		}
 		agreeVersions(t, storeBody(t, c.body))
 	}
 }
 
-// TestParseVersionsEncodedMarkers: a marker that was encoded is decoded,
-// as AWS, Ceph RGW, MinIO, SeaweedFS and s3proxy send it: the entry's
-// key (AWS's "+" a space), the common prefix a page ends at, or a marker
-// of the store's own that names no entry (MinIO's suffix, SeaweedFS's
-// base64).
+// TestParseVersionsEncodedMarkers: an encoded marker is decoded beside the
+// marker as sent, as AWS, Ceph RGW, MinIO, SeaweedFS and s3proxy send it:
+// the entry's key (AWS's "+" a space), the common prefix a page ends at,
+// or a marker of the store's own that names no entry (MinIO's suffix,
+// SeaweedFS's base64). One that does not decode is not an error here.
 func TestParseVersionsEncodedMarkers(t *testing.T) {
 	page := func(marker, vid, entries string) string {
 		return `<ListVersionsResult><EncodingType>url</EncodingType><IsTruncated>true</IsTruncated>` +
@@ -140,32 +139,21 @@ func TestParseVersionsEncodedMarkers(t *testing.T) {
 	entry := func(key, vid string) string {
 		return `<Version><Key>` + key + `</Key><VersionId>` + vid + `</VersionId></Version>`
 	}
-	for _, c := range []struct{ name, doc, want string }{
-		{"aws space", page("p/a+b", "v", entry("p/a+b", "v")), "p/a b"},
-		{"aws plus", page("p/a%2Bb", "v", entry("p/a+b", "w")+entry("p/a%2Bb", "v")), "p/a+b"},
-		{"ceph", page("p%2Fa%2541", "v", entry("p%2Fa%2541", "v")), "p/a%41"},
-		{"prefix", page("dir+one%2F", "", entry("a", "v")+`<CommonPrefixes><Prefix>dir+one%2F</Prefix></CommonPrefixes>`), "dir one/"},
-		{"minio", page("p/a%2Bb%5Bminio_cache%3Av2%2Creturn%3A%5D", "v", entry("p/a%2Bb", "v")), "p/a+b[minio_cache:v2,return:]"},
-		{"seaweedfs", page("base64:cC9hK2I", "v", entry("p/a%2Bb%01", "v")), "base64:cC9hK2I"},
+	for _, c := range []struct{ name, doc, sent, want string }{
+		{"aws space", page("p/a+b", "v", entry("p/a+b", "v")), "p/a+b", "p/a b"},
+		{"aws plus", page("p/a%2Bb", "v", entry("p/a+b", "w")+entry("p/a%2Bb", "v")), "p/a%2Bb", "p/a+b"},
+		{"ceph", page("p%2Fa%2541", "v", entry("p%2Fa%2541", "v")), "p%2Fa%2541", "p/a%41"},
+		{"prefix", page("dir+one%2F", "", entry("a", "v")+`<CommonPrefixes><Prefix>dir+one%2F</Prefix></CommonPrefixes>`), "dir+one%2F", "dir one/"},
+		{"minio", page("p/a%2Bb%5Bminio_cache%3Av2%2Creturn%3A%5D", "v", entry("p/a%2Bb", "v")), "p/a%2Bb%5Bminio_cache%3Av2%2Creturn%3A%5D", "p/a+b[minio_cache:v2,return:]"},
+		{"seaweedfs", page("base64:cC9hK2I", "v", entry("p/a%2Bb%01", "v")), "base64:cC9hK2I", "base64:cC9hK2I"},
+		{"bad escape", page("p/100%", "v", entry("p%2F100%25", "w")), "p/100%", ""},
 	} {
 		pg, err := parseVersions([]byte(c.doc))
-		if err != nil || pg.NextKeyMarker != c.want || pg.MarkerAsSent {
-			t.Errorf("%s: %v %q (as sent %v), want %q", c.name, err, pg.NextKeyMarker, pg.MarkerAsSent, c.want)
+		if err != nil || pg.NextKeyMarker != c.sent || !pg.Encoded || pg.DecodedKeyMarker != c.want {
+			t.Errorf("%s: %v %q decoded %q, want %q decoded %q", c.name, err, pg.NextKeyMarker, pg.DecodedKeyMarker, c.sent, c.want)
 		}
 		agreeVersions(t, []byte(c.doc))
 	}
-}
-
-// TestParseVersionsBadMarker: a marker that does not decode and names no
-// entry as sent is the store's error: an invalid page.
-func TestParseVersionsBadMarker(t *testing.T) {
-	doc := `<ListVersionsResult><EncodingType>url</EncodingType><IsTruncated>true</IsTruncated>` +
-		`<NextKeyMarker>p/100%</NextKeyMarker><NextVersionIdMarker>v</NextVersionIdMarker>` +
-		`<Version><Key>p%2F100%25</Key><VersionId>w</VersionId></Version></ListVersionsResult>`
-	if _, err := parseVersions([]byte(doc)); !errors.Is(err, objhttp.ErrInvalidPage) || !strings.Contains(err.Error(), "invalid URL escape") {
-		t.Fatal(err)
-	}
-	agreeVersions(t, []byte(doc))
 }
 
 // TestParseBadKeyEscape: a key that does not decode, in a whole document,

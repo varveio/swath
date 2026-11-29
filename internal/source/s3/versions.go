@@ -267,8 +267,14 @@ func (p *provider[P]) fetchVersions(ctx context.Context, api VersionsAPI, q *key
 	if err := inPrefix(in.Prefix, out.Versions, func(v *client.Version) string { return v.Key }, out.CommonPrefixes); err != nil {
 		return nil, err
 	}
-	if out.IsTruncated && out.NextKeyMarker == in.KeyMarker && out.NextVersionIDMarker == in.VersionIDMarker {
-		return nil, fmt.Errorf("%w: truncated versions page did not advance continuation markers", objhttp.ErrInvalidPage)
+	var form markerForm
+	if out.IsTruncated {
+		if out.NextKeyMarker, form, err = keyMarker(out); err != nil {
+			return nil, err
+		}
+		if out.NextKeyMarker == in.KeyMarker && out.NextVersionIDMarker == in.VersionIDMarker {
+			return nil, fmt.Errorf("%w: truncated versions page did not advance continuation markers", objhttp.ErrInvalidPage)
+		}
 	}
 	if p.b2 {
 		reordered, cleared, err := b2Versions(in, out)
@@ -280,49 +286,84 @@ func (p *provider[P]) fetchVersions(ctx context.Context, api VersionsAPI, q *key
 		}
 		p.Set().Add(p.ID(cB2LatestCleared), int64(cleared))
 	}
-	if out.IsTruncated && out.MarkerAsSent {
+	switch form {
+	case markerAsSent:
 		p.Set().Inc(p.ID(cMarkersAsSent))
-	}
-	if textMarker(out) {
+	case markerText:
 		p.Set().Inc(p.ID(cMarkersRepaired))
 	}
 	return versionsPage(out, p.opt.FetchOwner && !q.Probe)
 }
 
-// textMarker checks the NextKeyMarker of a truncated page that ends on an
-// entry XML cannot carry (tokenRisk). A store that writes the marker as
-// XML text changes such a key: Tigris puts U+FFFD for each such character,
-// unencoded under encoding-type=url, and a request from that marker answers
-// an empty, final page, losing the key's older versions and every key
-// after it without a sign. The real key with the same version marker
-// resumes exactly (measured 2026-11-29).
+// markerForm is the form a truncated page's NextKeyMarker was read in
+// (keyMarker).
+type markerForm int
+
+const (
+	markerDecoded markerForm = iota // decoded as keys are: S3's form
+	markerAsSent                    // the entry's key as sent, not decoded
+	markerText                      // the entry's key as XML text
+)
+
+// keyMarker is the key a truncated page's NextKeyMarker stands for: the
+// next request's key-marker. Stores send it in different forms, and some
+// in forms that decoding or resuming changes, so it is read against the
+// page's last entry (lastVersionEntry), in this order:
 //
-// So when the marker is exactly the entry's key in that text form, and
-// the version marker is the entry's own (none when the page ends on a
-// common prefix), the marker is the entry's key: it is set back. Any other
-// marker is the store's own and is followed as sent: stores differ there
-// and resume from what they send (SeaweedFS sends the key in base64,
-// LocalStack the next key, MinIO the key with a suffix; measured
-// 2026-11-29), and only the text form is known to resume wrongly.
-func textMarker(out *client.VersionPage) (repaired bool) {
-	if !out.IsTruncated {
-		return false
+//  1. decoded, it is the entry's key: S3's marker, encoded as keys are
+//     under encoding-type=url (or sent as the key without it);
+//  2. as sent, it is the entry's key: LocalStack (3.8, 4.14) sends the key
+//     unencoded, which decoding would change ("p/a+b" to "p/a b") or fail
+//     on ("p/100%");
+//  3. as sent or decoded, it is the entry's key as XML text (xmlTextForm):
+//     Tigris writes U+FFFD for each character XML 1.0 cannot carry,
+//     unencoded, and from that marker answers an empty, final page,
+//     losing the key's older versions and every key after it without a
+//     sign; from the key itself it resumes exactly (measured 2026-11-29);
+//  4. decoded, when it decodes: a marker of the store's own, followed as
+//     sent (SeaweedFS sends the key in base64, MinIO the key with a
+//     suffix; measured 2026-11-29);
+//  5. otherwise the page is invalid.
+//
+// The first three name the entry, its key and NextVersionIdMarker its
+// version (none for a common prefix), and resume after it, which is
+// right whichever of them matched: their order decides only what is
+// counted. Only the text form is known to resume wrongly.
+func keyMarker(out *client.VersionPage) (string, markerForm, error) {
+	sent, decoded := out.NextKeyMarker, out.NextKeyMarker
+	if out.Encoded {
+		decoded = out.DecodedKeyMarker // empty when it does not decode
 	}
-	var last, lastID string
-	if n := len(out.Versions); n > 0 {
-		last, lastID = out.Versions[n-1].Key, out.Versions[n-1].VersionID
-	}
-	if len(out.CommonPrefixes) > 0 {
-		if cp := slices.Max(out.CommonPrefixes); cp > last {
-			last, lastID = cp, ""
+	if last, id := lastVersionEntry(out); last != "" && out.NextVersionIDMarker == id {
+		text := xmlTextForm(last)
+		switch {
+		case decoded == last:
+			return last, markerDecoded, nil
+		case sent == last:
+			return last, markerAsSent, nil
+		case sent == text || decoded == text:
+			return last, markerText, nil
 		}
 	}
-	text := xmlTextForm(last) // sent unencoded, so compared as sent too: decoding a key's % or + changes it
-	if !tokenRisk(last) || out.NextKeyMarker == last || out.NextKeyMarker != text && out.SentNextKeyMarker != text || out.NextVersionIDMarker != lastID {
-		return false
+	if decoded == "" {
+		return "", 0, fmt.Errorf("%w: invalid URL escape in NextKeyMarker %q, which is not the page's last entry", objhttp.ErrInvalidPage, sent)
 	}
-	out.NextKeyMarker = last
-	return true
+	return decoded, markerDecoded, nil
+}
+
+// lastVersionEntry is a versions page's last entry in key order: its last
+// version's key and version id, or its greatest common prefix and no
+// version id when that sorts after it.
+func lastVersionEntry(out *client.VersionPage) (key, versionID string) {
+	if n := len(out.Versions); n > 0 {
+		key, versionID = out.Versions[n-1].Key, out.Versions[n-1].VersionID
+	}
+	if len(out.CommonPrefixes) > 0 {
+		if cp := slices.Max(out.CommonPrefixes); cp > key {
+			key, versionID = cp, ""
+		}
+	}
+	return key, versionID
 }
 
 // xmlTextForm is s as a store that writes it as XML text with Go's

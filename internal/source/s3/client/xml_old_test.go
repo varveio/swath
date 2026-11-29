@@ -479,8 +479,8 @@ func (p *oldParser) finish() (*Page, error) {
 // are decoded only to refuse a malformed escape; version IDs and the
 // NextVersionIdMarker are not encoded by S3 and are kept verbatim.
 func (p *oldParser) finishVersions() (*VersionPage, error) {
-	// Since: the echoes are not decoded, and readMarker reads the
-	// NextKeyMarker.
+	// Since: the echoes are not decoded, and the NextKeyMarker is kept as
+	// sent, decoded beside it (decodeMarker).
 	if err := p.decode(); err != nil {
 		return nil, err
 	}
@@ -493,11 +493,7 @@ func (p *oldParser) finishVersions() (*VersionPage, error) {
 			DeleteMarker: s.deleteMarker}
 	}
 	pg.CommonPrefixes = p.prefixStrings()
-	if p.text(p.encoding) == "url" {
-		if err := readMarker(pg); err != nil {
-			return nil, err
-		}
-	}
+	pg.decodeMarker(p.text(p.encoding) == "url")
 	return pg, nil
 }
 

@@ -8,7 +8,6 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -495,8 +494,9 @@ func (p *parser) finish() (*Page, error) {
 }
 
 // finishVersions turns a ListVersionsResult's spans into its page. The
-// NextKeyMarker is read by readMarker; version IDs and the
-// NextVersionIdMarker are not encoded by S3 and are kept verbatim.
+// NextKeyMarker is kept as sent, and decoded beside it (decodeMarker);
+// version IDs and the NextVersionIdMarker are not encoded by S3 and are
+// kept verbatim.
 func (p *parser) finishVersions() (*VersionPage, error) {
 	if err := p.decode(); err != nil {
 		return nil, err
@@ -510,43 +510,18 @@ func (p *parser) finishVersions() (*VersionPage, error) {
 			DeleteMarker: s.deleteMarker}
 	}
 	pg.CommonPrefixes = p.prefixStrings()
-	if p.text(p.encoding) == "url" {
-		if err := readMarker(pg); err != nil {
-			return nil, err
-		}
-	}
+	pg.decodeMarker(p.text(p.encoding) == "url")
 	return pg, nil
 }
 
-// readMarker reads the NextKeyMarker of a page sent with
-// encoding-type=url. Stores encode it as they encode keys, but LocalStack
-// (3.8, 4.14) sends it as the key itself, which decoding would change
-// ("p/a+b" to "p/a b") or fail on ("p/100%"). So when it names the
-// page's entry only as sent, it is kept as sent; else it is decoded.
-func readMarker(pg *VersionPage) error {
-	pg.SentNextKeyMarker = pg.NextKeyMarker
-	dec, err := unescapeString(pg.NextKeyMarker)
-	if pg.names(pg.NextKeyMarker) && (err != nil || !pg.names(dec)) {
-		pg.MarkerAsSent = true
-		return nil
+// decodeMarker sets the page's DecodedKeyMarker under encoding-type=url.
+// Which form the marker is in is not decided here: stores encode it as
+// they encode keys, but LocalStack sends the key itself and Tigris its
+// XML text, which decoding changes or fails on.
+func (pg *VersionPage) decodeMarker(encoded bool) {
+	if pg.Encoded = encoded; encoded {
+		pg.DecodedKeyMarker, _ = unescapeString(pg.NextKeyMarker)
 	}
-	pg.NextKeyMarker = dec
-	return err
-}
-
-// names reports whether key is the entry the page's markers name: a
-// version or delete marker of key with the NextVersionIdMarker, or, when
-// there is none (the page ends at a common prefix), a common prefix.
-func (pg *VersionPage) names(key string) bool {
-	if pg.NextVersionIDMarker == "" {
-		return slices.Contains(pg.CommonPrefixes, key)
-	}
-	for i := range pg.Versions {
-		if v := &pg.Versions[i]; v.Key == key && v.VersionID == pg.NextVersionIDMarker {
-			return true
-		}
-	}
-	return false
 }
 
 // unescapeString is unescape on a copy of s.
