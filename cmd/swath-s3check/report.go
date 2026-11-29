@@ -170,6 +170,10 @@ func report(w io.Writer, file string) error {
 	if r.Config == nil {
 		p("The receipt predates recording the run's seed, addressing, signing and mode: the command may be incomplete.\n\n")
 	}
+	if c := r.Config; c != nil && c.Mode == "read-only" && c.Journal != "" {
+		p("The run judged the fixture that a `-plant-only` run's journal, %s, records as stored, and needs that journal: "+
+			"without it every fixture key counts as stored, and the verdicts can differ.\n\n", code(c.Journal))
+	}
 
 	p("## What a pass means\n\n")
 	p("A check that conforms answered as AWS S3 does, on this endpoint, in this configuration, on this date. " +
@@ -212,6 +216,8 @@ func reproduce(r *receipt) string {
 		args = append(args, "-anonymous")
 	}
 	switch dir := path.Dir(strings.TrimSuffix(r.Prefix, "/")) + "/"; {
+	case c.Mode == "read-only" && c.Journal != "":
+		args = append(args, "-read-only", "-journal", c.Journal) // it names the prefix and what was stored
 	case c.Mode == "read-only":
 		args = append(args, "-read-only", "-root", r.Prefix) // the planted fixture is judged where it is
 	case dir != "swath-s3check/" && dir != "./":

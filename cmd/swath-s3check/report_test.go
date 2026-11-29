@@ -150,3 +150,22 @@ func TestReportCompleteness(t *testing.T) {
 		t.Errorf("a receipt from before the options were recorded: no warning:\n%s", got)
 	}
 }
+
+// TestReportReadOnlyNeedsJournal: a -read-only run judged from a
+// -plant-only run's journal took from it which fixture keys the store
+// holds. Its command names the journal, and the report says the run needs
+// it: without it every fixture key would count as stored.
+func TestReportReadOnlyNeedsJournal(t *testing.T) {
+	rc := &receipt{Tool: "swath-s3check", Started: nowForTest, Endpoint: "https://s3.example.com", Region: "r", Bucket: "b",
+		Prefix: "swath-s3check/20261129T120000Z-beef/", Config: &runConfig{Seed: defaultSeed, Mode: "read-only", Journal: "plant.journal"},
+		Results: []*result{{ID: "order-prefix-key", Verdict: conforms}}}
+	got := renderReceipt(t, rc)
+	for _, want := range []string{"-read-only -journal plant.journal", "needs that journal"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the report lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "-root") {
+		t.Errorf("the command judges the prefix without the journal:\n%s", got)
+	}
+}

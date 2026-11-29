@@ -252,6 +252,9 @@ func (o *options) newReceipt(started time.Time, root string, results []*result, 
 		c.Mode = "plant-only"
 	case o.readOnly:
 		c.Mode = "read-only"
+		if o.journal != "" {
+			c.Journal = filepath.Base(o.journal) // the directory is the operator's
+		}
 	}
 	rc := &receipt{Tool: "swath-s3check", Version: buildVersion(), Started: started, Endpoint: o.recordedEndpoint(),
 		Region: o.region, Bucket: o.bucket, Versions: o.versions, Prefix: root, Config: c, Results: results,

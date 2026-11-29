@@ -99,3 +99,14 @@ func TestReceiptRecordsOptions(t *testing.T) {
 		t.Errorf("got %+v %+v, want %+v, the path, kept and interrupted", rc, rc.Config, want)
 	}
 }
+
+// TestReceiptRecordsPlantJournal: a -read-only -journal run records the
+// journal it took the stored keys from, by its file name alone (the
+// receipt may be sent on; the directory is the operator's).
+func TestReceiptRecordsPlantJournal(t *testing.T) {
+	o := &options{endpoint: "https://s3.example.com", region: "r", bucket: "b", seed: defaultSeed, readOnly: true, journal: filepath.Join("runs", "plant.journal")}
+	rc := o.newReceipt(nowForTest, "swath-s3check/x/", nil, nil, false)
+	if want := (runConfig{Seed: defaultSeed, Mode: "read-only", Journal: "plant.journal"}); rc.Config == nil || *rc.Config != want {
+		t.Errorf("got %+v, want %+v", rc.Config, want)
+	}
+}

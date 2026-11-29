@@ -89,6 +89,10 @@ type runConfig struct {
 	VirtualHost bool   `json:"virtual_host,omitempty"`
 	Anonymous   bool   `json:"anonymous,omitempty"`
 	Mode        string `json:"mode,omitempty"` // "plant-only" or "read-only"; "" a full run
+	// Journal is the -plant-only run's journal a -read-only run took the
+	// stored fixture keys from, by file name: without it every fixture key
+	// counts as stored.
+	Journal string `json:"journal,omitempty"`
 }
 
 // tally sets the receipt's totals from its results.
