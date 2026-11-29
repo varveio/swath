@@ -171,3 +171,20 @@ func TestRecoveryMangledVersionKey(t *testing.T) {
 		t.Error("a versions listing that renames the key: the cleanup reported it clean")
 	}
 }
+
+// TestRecoveryOpaqueMarkers: a store whose versions pages end on an opaque
+// NextKeyMarker (SeaweedFS, MinIO), one that sorts after the key while the
+// key still has versions on the next page. Recovery follows the markers
+// until a page no longer holds the key, and finds every version.
+func TestRecoveryOpaqueMarkers(t *testing.T) {
+	e := newEnv(t, quirks{opaqueMarkers: true, shortPages: 1})
+	tt := e.writer("lost")
+	k := tt.key("k")
+	if _, err := tt.put(tt.vers, k+"x", []byte("after"), nil); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 { // more than the cleanup's two passes take one page each
+		e.lostPut(t, tt, tt.vers, k)
+	}
+	e.assertNothingLeft(t, e.cleanup(t))
+}

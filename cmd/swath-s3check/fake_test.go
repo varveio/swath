@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"crypto/md5"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/xml"
 	"fmt"
@@ -87,6 +88,10 @@ type quirks struct {
 	// Legal: a page holds at most this many entries, truncated with a
 	// token, whatever max-keys asks (0: max-keys).
 	shortPages int
+	// SeaweedFS, MinIO (2026-11-29): a versions page's NextKeyMarker is
+	// opaque (base64, or the key with a suffix), not the key; here "~" and
+	// the key in base64, which sorts after it.
+	opaqueMarkers bool
 }
 
 // asText is s as S3 reads a request parameter: each byte that is not part
@@ -562,6 +567,10 @@ func (f *fake) listVersions(w http.ResponseWriter, b *fakeBucket, q url.Values) 
 	}
 	prefix, max := q.Get("prefix"), f.maxKeys(q)
 	km, vm := q.Get("key-marker"), q.Get("version-id-marker")
+	if m, ok := strings.CutPrefix(km, "~"); ok && f.q.opaqueMarkers {
+		b, _ := base64.RawURLEncoding.DecodeString(m)
+		km = string(b)
+	}
 	if f.q.b2Bound && len(km) > 1023 {
 		xmlError(w, 400, "InvalidRequest")
 		return
@@ -637,8 +646,11 @@ func (f *fake) listVersions(w http.ResponseWriter, b *fakeBucket, q url.Values) 
 			lastE = all[start+max-1]
 		}
 		marker := f.enc(lastE.key, encURL)
-		if f.q.tigrisTextMarkers {
+		switch {
+		case f.q.tigrisTextMarkers:
 			marker = xmlText(lastE.key)
+		case f.q.opaqueMarkers:
+			marker = "~" + base64.RawURLEncoding.EncodeToString([]byte(lastE.key))
 		}
 		out.WriteString("<NextKeyMarker>")
 		if f.q.rawMarkers {

@@ -377,10 +377,11 @@ func (c cleaner) versionsOf(s *store, key string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
+		held := false
 		for _, v := range p.Entries {
 			switch {
 			case v.Key == key:
-				ids = append(ids, v.ID)
+				ids, held = append(ids, v.ID), true
 			case !xmlCarries(key) && !c.written[s.name][v.Key]:
 				// The key holds what XML cannot carry, and under it is a key
 				// the run did not write: the store may have changed the key to
@@ -389,16 +390,24 @@ func (c cleaner) versionsOf(s *store, key string) ([]string, error) {
 				return nil, fmt.Errorf("listing its versions: the listing names %q, which this run did not write: versions of the key may be listed under a changed name", v.Key)
 			}
 		}
+		// A marker may be opaque (SeaweedFS, MinIO: base64, or the key with
+		// a suffix), so it is followed, never compared with the key. The
+		// key sorts before every other key it is a prefix of: a page that
+		// holds entries and none of the key's is past them.
 		switch {
-		case !p.Truncated || p.NextKeyMarker > key:
+		case !p.Truncated, len(p.Entries) > 0 && !held:
 			return ids, nil
 		case p.NextKeyMarker == "":
 			return nil, errors.New("listing its versions: a truncated page with no NextKeyMarker")
 		}
-		q = append(slices.Clone(base), [2]string{"key-marker", p.NextKeyMarker})
+		next := append(slices.Clone(base), [2]string{"key-marker", p.NextKeyMarker})
 		if p.NextVersionID != "" {
-			q = append(q, [2]string{"version-id-marker", p.NextVersionID})
+			next = append(next, [2]string{"version-id-marker", p.NextVersionID})
 		}
+		if slices.Equal(next, q) {
+			return nil, errors.New("listing its versions: a truncated page repeats the markers it was asked from")
+		}
+		q = next
 	}
 	return nil, fmt.Errorf("the versions of %q did not end within %d pages", key, pageLimit)
 }
