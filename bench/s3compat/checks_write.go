@@ -26,10 +26,20 @@ func checkConditionalPut(t *T) error {
 		t.deviate(stop, "conditional writes are not supported: If-None-Match answers %d %s", first.Status, errorCode(first.Body))
 		return nil
 	}
-	if first.Status != http.StatusOK {
+	if !acked(first) {
 		return fmt.Errorf("If-None-Match: * on a new key: %d %s", first.Status, errorCode(first.Body))
 	}
-	etag := first.Header.Get("ETag") // the current object's, after each write that took
+	// Each write is judged by what the store did, read back, as well as by
+	// the status it answered: a store may answer 412 and write, or 200 and
+	// not store.
+	cur, err := t.get(t.bucket, k)
+	if err != nil {
+		return err
+	}
+	if cur.Status != http.StatusOK || string(cur.Body) != "1" {
+		return fmt.Errorf("reading back the first write: %d %q", cur.Status, cur.Body)
+	}
+	body, etag := "1", cur.Header.Get("ETag") // the current object's
 	for _, p := range []precondition{
 		{"If-None-Match: * on an existing key", k, http.Header{"If-None-Match": {"*"}}, http.StatusPreconditionFailed},
 		{"If-Match with a wrong ETag", k, http.Header{"If-Match": {`"00000000000000000000000000000000"`}}, http.StatusPreconditionFailed},
@@ -44,20 +54,49 @@ func checkConditionalPut(t *T) error {
 		if err != nil {
 			return err
 		}
-		if resp.Status/100 == 2 && p.key == k {
-			etag = resp.Header.Get("ETag")
+		got, err := t.get(t.bucket, p.key)
+		if err != nil {
+			return err
+		}
+		stored := got.Status == http.StatusOK && string(got.Body) == p.what
+		changed := p.key == k && (got.Status != http.StatusOK || string(got.Body) != body) || p.key == absent && got.Status != http.StatusNotFound
+		if p.key == absent && got.Status != http.StatusNotFound {
+			// Made while refused: the journal records the write as refused,
+			// so an intent with no outcome sends the cleanup to recover it.
+			if err := t.j.add(entry{Store: t.bucket.name, Op: "put", Key: absent}); err != nil {
+				return err
+			}
 		}
 		switch {
+		case resp.Status == p.want && p.want/100 == 2 && !stored:
+			t.deviate(silent, "%s: answered %d, but GET returns %d %q, not the write", p.what, resp.Status, got.Status, clipBody(got.Body))
+		case resp.Status == p.want && p.want/100 != 2 && changed:
+			t.deviate(silent, "%s: answered %d, S3's answer, but the object changed: GET returns %d %q", p.what, resp.Status, got.Status, clipBody(got.Body))
 		case resp.Status == p.want:
-		case resp.Status/100 == 2:
-			t.deviate(silent, "%s: written (%d), S3 answers %d", p.what, resp.Status, p.want)
+		case acked(resp) && stored:
+			t.deviate(silent, "%s: written (%d, read back), S3 answers %d", p.what, resp.Status, p.want)
+		case acked(resp):
+			t.deviate(silent, "%s: answered %d but not stored (GET %d %q), S3 answers %d", p.what, resp.Status, got.Status, clipBody(got.Body), p.want)
 		case resp.Status/100 == 5 && resp.Status != http.StatusNotImplemented:
 			return fmt.Errorf("%s: %d %s", p.what, resp.Status, errorCode(resp.Body))
+		case changed:
+			t.deviate(silent, "%s: %d %s, S3 answers %d, and the object changed: GET returns %d %q", p.what, resp.Status, errorCode(resp.Body), p.want, got.Status, clipBody(got.Body))
 		default:
 			t.deviate(stop, "%s: %d %s, S3 answers %d", p.what, resp.Status, errorCode(resp.Body), p.want)
 		}
+		if p.key == k && got.Status == http.StatusOK {
+			body, etag = string(got.Body), got.Header.Get("ETag")
+		}
 	}
 	return nil
+}
+
+// clipBody is a body as a finding quotes it: its first bytes.
+func clipBody(b []byte) string {
+	if len(b) > 40 {
+		return string(b[:40]) + "…"
+	}
+	return string(b)
 }
 
 func checkOverwriteOrder(t *T) error {

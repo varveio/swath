@@ -256,3 +256,54 @@ func TestUnXML(t *testing.T) {
 		}
 	}
 }
+
+// conditionalFault is a store that answers a conditional PUT with one
+// status and does another thing: it writes and answers 412, answers 200
+// and does not store, or answers 404 for a missing key and creates it.
+func conditionalFault(e *env, kind string) func(w http.ResponseWriter, r *http.Request, key string) bool {
+	return func(w http.ResponseWriter, r *http.Request, key string) bool {
+		if r.Method != http.MethodPut {
+			return false
+		}
+		inm, im := r.Header.Get("If-None-Match"), r.Header.Get("If-Match")
+		name, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		b := e.f.buckets[name]
+		exists := len(b.objs[e.f.id(key)]) > 0
+		plain := r.Clone(r.Context())
+		plain.Header.Del("If-None-Match")
+		plain.Header.Del("If-Match")
+		switch {
+		case kind == "412-but-writes" && inm == "*" && exists:
+			e.f.handle(httptest.NewRecorder(), plain, name, key)
+			xmlError(w, 412, "PreconditionFailed")
+			return true
+		case kind == "200-not-stored" && im != "" && exists && !strings.HasPrefix(im, `"0000`):
+			w.Header().Set("ETag", `"ffffffffffffffffffffffffffffffff"`)
+			w.WriteHeader(200)
+			return true
+		case kind == "404-but-creates" && im != "" && !exists:
+			e.f.handle(httptest.NewRecorder(), plain, name, key)
+			xmlError(w, 404, "NoSuchKey")
+			return true
+		}
+		return false
+	}
+}
+
+// TestConditionalPutReadBack: conditional-put judges what the store did,
+// read back, not only the status it answered; a key it created while
+// answering 404 is cleaned up.
+func TestConditionalPutReadBack(t *testing.T) {
+	for _, kind := range []string{"412-but-writes", "200-not-stored", "404-but-creates"} {
+		t.Run(kind, func(t *testing.T) {
+			e := newEnv(t, quirks{})
+			e.f.setAnswer(conditionalFault(e, kind))
+			res := e.check(t, "conditional-put")
+			if res.Verdict != deviates || res.Severity != silent {
+				t.Errorf("got %s %s %v, want deviates silent", res.Verdict, res.Severity, res.Findings)
+			}
+			e.f.setAnswer(nil)
+			e.assertNothingLeft(t, e.cleanup(t))
+		})
+	}
+}
