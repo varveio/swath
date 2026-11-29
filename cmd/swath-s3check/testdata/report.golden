@@ -1,0 +1,96 @@
+# S3 listing conformance of `https://s3.ACCOUNT.example.com`
+
+[Swath](https://github.com/varveio/swath) is an open-source command-line tool that lists and inventories large object stores. It lists a bucket in parallel: it splits the key space into ranges and reads each from its own `start-after`, so it relies on the order and bounds S3 documents for `ListObjectsV2`: keys in byte order, `start-after` exclusive, a continuation token that resumes where its page ended. A store that answers otherwise can make such a lister skip or repeat keys without an error. `swath-s3check`, Swath's S3 listing contract checker, writes small fixtures under a fresh prefix of a scratch bucket, lists them (and makes a few writes), judges each answer against AWS's documentation and recorded AWS behavior, and deletes what it wrote. It shares no code with Swath's lister. What it found on other stores is published at https://swath.varve.io/docs/sources/s3-compatible.
+
+## The run
+
+- Date: 2026-11-29 12:00 UTC
+- Tool: swath-s3check `v0.5.0 0123456789abcdef`
+- Endpoint: `https://s3.ACCOUNT.example.com`, region `us-east-1`
+- Bucket: `bkt`; versioned bucket: `vbkt`
+- Prefix: `swath-s3check/20261129T120000Z-beef/`
+- 27 checks: 24 conform, 3 do not; 1731 PUTs, 1950 requests
+
+## Summary
+
+**deviates** breaks a rule AWS documents: **silent** when a client that follows S3's rules gets wrong output and cannot tell, **stop** when it gets an answer it can detect and stop on, **minor** when a listing is not harmed. **differs** is unlike AWS where AWS promises nothing. **skipped** was not run, **error** could not be judged.
+
+| Check | Verdict | First finding |
+|---|---|---|
+| `start-after-in-folder` | deviates silent | start-after "a/" at max-keys 5: 3 missing ("a/1", "a/2", "a/3") |
+| `conditional-put` | deviates stop | conditional writes are not supported: If-None-Match answers 501 NotImplemented |
+| `overwrite-order` | differs | a plain PUT made while a multipart upload of its key was open is not current once the upload completes: GET returns "multipart" (AWS: the PUT, the later start) |
+
+### start-after-in-folder
+
+Rule: start-after a folder name lists the folder's keys, whatever sorts between them.
+
+Basis: documented: AWS's S3 documentation states this rule.
+
+Verdict: deviates silent.
+
+- start-after "a/" at max-keys 5: 3 missing ("a/1", "a/2", "a/3")
+- start-after "a/" at max-keys 10: 3 missing ("a/1", "a/2", "a/3")
+
+Requests and answers, in order (method, key and query as sent, status, body):
+
+```
+13 x PUT /swath-s3check/20261129T120000Z-beef/start-after-in-folder/a-x/01 ... /swath-s3check/20261129T120000Z-beef/start-after-in-folder/a/3 -> 200
+GET /?list-type=2&encoding-type=url&prefix=swath-s3check%2F20261129T120000Z-beef%2Fstart-after-in-folder%2F&start-after=swath-s3check%2F20261129T120000Z-beef%2Fstart-after-in-folder%2Fa%2F&max-keys=5 -> 200: <ListBucketResult><IsTruncated>false</IsTruncated><KeyCount>0</KeyCount></ListBucketResult>
+GET /?list-type=2&encoding-type=url&prefix=swath-s3check%2F20261129T120000Z-beef%2Fstart-after-in-folder%2F&start-after=swath-s3check%2F20261129T120000Z-beef%2Fstart-after-in-folder%2Fa%2F&max-keys=10 -> 200: <ListBucketResult><IsTruncated>false</IsTruncated><KeyCount>0</KeyCount></ListBucketResult>
+GET /?list-type=2&encoding-type=url&prefix=swath-s3check%2F20261129T120000Z-beef%2Fstart-after-in-folder%2F&start-after=swath-s3check%2F20261129T120000Z-beef%2Fstart-after-in-folder%2Fa%2F1&max-keys=5 -> 200: <ListBucketResult><EncodingType>url</EncodingType><IsTruncated>false</IsTruncated><KeyCount>2</KeyCount><Contents><Key>swath-s3check%2F20261129T120000Z-beef%2Fstart-after-in-folder%2Fa%2F2</Key><LastModified>2026-11-29T12:00:00.000Z</LastModified><ETag>&#34;d41d8cd98f00b204e9800998ecf8427e&#34;</ETag><Size>0</Size></Contents><Contents><Key>swath-s3check%2F20261129T120000Z-beef%2Fstart-after-in-folder%2Fa%2F3</Key><LastModified>2026-11-29T12:00:00.000Z</LastModified><ETag>&#34;d41d8cd98f00b204e9800998ecf8427e&#34;</ETag><Size>0</Size></Contents></ListBucketResult>
+```
+
+### conditional-put
+
+Rule: PUT honors If-None-Match: \* and If-Match.
+
+Basis: documented: AWS's S3 documentation states this rule.
+
+Verdict: deviates stop.
+
+- conditional writes are not supported: If-None-Match answers 501 NotImplemented
+
+Requests and answers, in order (method, key and query as sent, status, body):
+
+```
+PUT /swath-s3check/20261129T120000Z-beef/conditional-put/c -> 501: <Error><Code>NotImplemented</Code></Error>
+```
+
+### overwrite-order
+
+Rule: a plain PUT made while a multipart upload of its key is open stays current after the upload completes (as AWS answers this one sequence).
+
+Basis: established: AWS S3 does this but does not promise it, so a store that does otherwise differs rather than deviates.
+
+Verdict: differs.
+
+- a plain PUT made while a multipart upload of its key was open is not current once the upload completes: GET returns "multipart" (AWS: the PUT, the later start)
+
+Requests and answers, in order (method, key and query as sent, status, body):
+
+```
+POST /swath-s3check/20261129T120000Z-beef/overwrite-order/o?uploads= -> 200: <InitiateMultipartUploadResult><UploadId>235</UploadId></InitiateMultipartUploadResult>
+PUT /swath-s3check/20261129T120000Z-beef/overwrite-order/o -> 200
+PUT /swath-s3check/20261129T120000Z-beef/overwrite-order/o?partNumber=1&uploadId=235 -> 200
+POST /swath-s3check/20261129T120000Z-beef/overwrite-order/o?uploadId=235 -> 200: <CompleteMultipartUploadResult/>
+GET /swath-s3check/20261129T120000Z-beef/overwrite-order/o -> 200: multipart
+```
+
+## Checks that conformed
+
+`key-charset`, `order-prefix-key`, `order-unnormalized`, `prefix-raw-bytes`, `prefix-invalid-utf8`, `nfd-nfc-distinct`, `start-after-exclusive`, `start-after-byte-order`, `start-after-tokens`, `bounds-special`, `delimiter-spellings`, `prefixes-encoded-order`, `delimiter-paginated`, `delimiter-start-after`, `long-key-bounds`, `encoding-roundtrip`, `token-resume`, `page-shape`, `metadata`, `versions-order`, `versions-interleave`, `versions-latest`, `max-keys-cap`, `order-random`.
+
+## Reproduce
+
+From a clone of https://github.com/varveio/swath, with the AWS credential chain (environment or shared files) holding keys for the buckets:
+
+```
+go run ./cmd/swath-s3check -endpoint https://s3.ACCOUNT.example.com -region us-east-1 -bucket bkt -versions-bucket vbkt -costly -receipt run.json
+```
+
+The receipt masks the endpoint's account labels: put them back.
+
+## What a pass means
+
+A check that conforms answered as AWS S3 does, on this endpoint, in this configuration, on this date. The report covers the checks listed here and nothing else: not other endpoints, regions or bucket settings, not the S3 API beyond listing and the few writes the checks make. A skipped check covers nothing.

@@ -565,7 +565,7 @@ only the two named.
 | `SWATH_VERIFY_DIR=DIR` | `TestVerifyThroughput` | `internal/inventory` | never |
 | `SWATH_WINDOWS_MEASURE=1` | `TestMeasureAllocationSize`, which logs what a Windows directory listing says of each file's space on disk against a call per file ([measurements](measurements.md#space-on-disk-in-a-windows-directory-listing-2026-11-25)); Windows | `internal/source/localfs` | never |
 | `SWATH_VERIFIER_FIXTURES=DIR` | `TestVerifierFixtures`, run by `test_dataset_readers.py` | `internal/inventory` | never |
-| `UPDATE=1` | rewrites the goldens: the option blocks of `docs/commands/` and `docs/internals/diagnostics.md`, the log events of `docs/reference/log-events.md`, the completion scripts in `internal/command/testdata`, `docs/internals/counters.md`, the report schema | `internal/command`, `internal/source/s3`, `internal/inventory` | never; the comparisons run in the default suite |
+| `UPDATE=1` | rewrites the goldens: the option blocks of `docs/commands/` and `docs/internals/diagnostics.md`, the log events of `docs/reference/log-events.md`, the completion scripts in `internal/command/testdata`, `docs/internals/counters.md`, the report schema, the `swath-s3check` report | `internal/command`, `internal/source/s3`, `internal/inventory`, `cmd/swath-s3check` | never; the comparisons run in the default suite |
 | `-fuzz`, `-bench` | the fuzz targets and benchmarks | [fuzzing](#fuzzing) | never; seed corpora and `testdata/fuzz` run as tests in the default suite |
 
 The heap tier exists because the full arms allocate hundreds of MiB and measure the live heap, which `-race`

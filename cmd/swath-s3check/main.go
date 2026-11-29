@@ -22,6 +22,9 @@
 // -read-only -root ROOT runs those checks against a store that holds them
 // (with -anonymous, requests go unsigned).
 //
+// -report RECEIPT prints a receipt as a Markdown report for the store's
+// provider, from the receipt alone.
+//
 // A verdict is conforms, deviates (a documented rule is broken; severity
 // silent, stop or minor), differs (AWS does otherwise but promises
 // nothing), skipped (the run lacks what it needs, or the store refuses
@@ -60,6 +63,7 @@ type options struct {
 	costly                                     bool
 	seed                                       uint64
 	receipt, journal, cleanup, fixture, root   string
+	report                                     string
 	keep, list, virtualHost, recordEndpoint    bool
 	anonymous, verbose                         bool
 	readOnly, plantOnly                        bool
@@ -77,6 +81,7 @@ prefix of a scratch bucket and deletes exactly what it wrote; keep the journal
 it names until its cleanup succeeds. -list shows the checks.
 
 usage: swath-s3check -endpoint URL -region REGION -bucket SCRATCH [-versions-bucket SCRATCH-VERSIONED] [flags]
+       swath-s3check -report RECEIPT.json > report.md
 
 `)
 		flag.PrintDefaults()
@@ -100,6 +105,7 @@ usage: swath-s3check -endpoint URL -region REGION -bucket SCRATCH [-versions-buc
 	flag.BoolVar(&o.readOnly, "read-only", false, "the store already holds the fixtures (of -journal's -plant-only run, or -fixture's under -root): write nothing, skip the checks that write")
 	flag.StringVar(&o.root, "root", "", "the run's prefix, with -fixture and -read-only (default: a fresh one under -prefix)")
 	flag.BoolVar(&o.list, "list", false, "print the checks and exit")
+	flag.StringVar(&o.report, "report", "", "print a -receipt file as a Markdown report for the store's provider, and exit (reads nothing else)")
 	flag.BoolVar(&o.verbose, "v", false, "after each check that does not conform, print its rule, every finding and where it was seen before")
 	flag.BoolVar(&o.virtualHost, "virtual-host", false, "address the bucket in the host name, not the path")
 	flag.BoolVar(&o.anonymous, "anonymous", false, "send requests unsigned (a public bucket, or a local swath-replay)")
@@ -110,6 +116,12 @@ usage: swath-s3check -endpoint URL -region REGION -bucket SCRATCH [-versions-buc
 }
 
 func (o *options) main(w io.Writer) int {
+	if o.report != "" {
+		if err := report(w, o.report); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
 	checks, err := o.selected()
 	if err != nil {
 		return fail(err)

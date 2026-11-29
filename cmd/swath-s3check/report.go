@@ -1,0 +1,288 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+// The report is for a store's engineers, who may never have heard of
+// Swath: it says why listing behavior matters, what ran, and, for each
+// check that did not conform, its rule and the exchanges behind it. It is
+// made from the receipt alone, which the run has already scrubbed.
+const (
+	pageURL = "https://swath.varve.io/docs/sources/s3-compatible"
+	repoURL = "https://github.com/varveio/swath"
+
+	shownExchanges = 20  // lines of exchanges a check shows; the receipt has the rest
+	shownBody      = 600 // bytes of a body an exchange shows
+	shownFinding   = 160 // bytes of the first finding in the summary table
+)
+
+var basisText = map[basis]string{
+	documented:  "documented: AWS's S3 documentation states this rule",
+	established: "established: AWS S3 does this but does not promise it, so a store that does otherwise differs rather than deviates",
+	capability:  "capability: what a store accepts; AWS S3 accepts it",
+}
+
+// report renders the receipt at file as Markdown on w.
+func report(w io.Writer, file string) error {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	var r receipt
+	if err := json.Unmarshal(b, &r); err != nil {
+		return fmt.Errorf("%s: %w", file, err)
+	}
+	if len(r.Results) == 0 {
+		return fmt.Errorf("%s: not a receipt: it holds no results", file)
+	}
+	var odd, ok []*result
+	for _, res := range r.Results {
+		if res.Verdict == conforms {
+			ok = append(ok, res)
+		} else {
+			odd = append(odd, res)
+		}
+	}
+	p := func(format string, args ...any) { fmt.Fprintf(w, format, args...) }
+
+	p("# S3 listing conformance of %s\n\n", code(r.Endpoint))
+	p("[Swath](%s) is an open-source command-line tool that lists and inventories large object stores. "+
+		"It lists a bucket in parallel: it splits the key space into ranges and reads each from its own `start-after`, "+
+		"so it relies on the order and bounds S3 documents for `ListObjectsV2`: keys in byte order, `start-after` exclusive, "+
+		"a continuation token that resumes where its page ended. A store that answers otherwise can make such a lister "+
+		"skip or repeat keys without an error. `swath-s3check`, Swath's S3 listing contract checker, writes small fixtures "+
+		"under a fresh prefix of a scratch bucket, lists them (and makes a few writes), judges each answer against AWS's "+
+		"documentation and recorded AWS behavior, and deletes what it wrote. It shares no code with Swath's lister. "+
+		"What it found on other stores is published at %s.\n\n", repoURL, pageURL)
+
+	p("## The run\n\n")
+	p("- Date: %s\n", r.Started.UTC().Format("2006-01-02 15:04 UTC"))
+	p("- Tool: %s %s\n", r.Tool, code(r.Version))
+	p("- Endpoint: %s, region %s\n", code(r.Endpoint), code(r.Region))
+	p("- Bucket: %s", code(r.Bucket))
+	if r.Versions != "" {
+		p("; versioned bucket: %s", code(r.Versions))
+	}
+	p("\n- Prefix: %s\n", code(r.Prefix))
+	p("- %d checks: %d conform, %d do not; %d PUTs, %d requests\n\n", len(r.Results), len(ok), len(odd), r.Puts, r.Requests)
+
+	if len(odd) > 0 {
+		p("## Summary\n\n")
+		p("**deviates** breaks a rule AWS documents: **silent** when a client that follows S3's rules gets wrong output " +
+			"and cannot tell, **stop** when it gets an answer it can detect and stop on, **minor** when a listing is not harmed. " +
+			"**differs** is unlike AWS where AWS promises nothing. **skipped** was not run, **error** could not be judged.\n\n")
+		p("| Check | Verdict | First finding |\n|---|---|---|\n")
+		for _, res := range odd {
+			p("| `%s` | %s | %s |\n", res.ID, verdictOf(res), mdText(excerpt(firstFinding(res), shownFinding)))
+		}
+		p("\n")
+		for _, res := range odd {
+			p("### %s\n\n", res.ID)
+			p("Rule: %s.\n\nBasis: %s.\n\n", mdText(res.Rule), basisText[res.Basis])
+			p("Verdict: %s.\n\n", verdictOf(res))
+			for _, f := range res.Findings {
+				p("- %s\n", mdText(f))
+			}
+			for _, k := range res.Refused {
+				p("- refused fixture key: %s\n", mdText(k))
+			}
+			if res.Error != "" {
+				p("- could not be judged: %s\n", mdText(res.Error))
+			}
+			if firstFinding(res) != "" {
+				p("\n")
+			}
+			if lines := exchangeLines(res.Exchanges); len(lines) > 0 {
+				p("Requests and answers, in order (method, key and query as sent, status, body):\n\n%s", fenced(lines))
+			}
+		}
+	}
+	if len(ok) > 0 {
+		p("## Checks that conformed\n\n")
+		ids := make([]string, len(ok))
+		for i, res := range ok {
+			ids[i] = "`" + res.ID + "`"
+		}
+		p("%s.\n\n", strings.Join(ids, ", "))
+	}
+
+	p("## Reproduce\n\n")
+	p("From a clone of %s, with the AWS credential chain (environment or shared files) holding keys for the buckets:\n\n", repoURL)
+	p("%s", fenced([]string{reproduce(&r)}))
+	if strings.Contains(r.Endpoint, "ACCOUNT") || r.Endpoint == "redacted" {
+		p("The receipt masks the endpoint's account labels: put them back.\n\n")
+	}
+
+	p("## What a pass means\n\n")
+	p("A check that conforms answered as AWS S3 does, on this endpoint, in this configuration, on this date. " +
+		"The report covers the checks listed here and nothing else: not other endpoints, regions or bucket settings, " +
+		"not the S3 API beyond listing and the few writes the checks make. A skipped check covers nothing.\n")
+	return nil
+}
+
+func verdictOf(res *result) string {
+	return strings.TrimSpace(string(res.Verdict) + " " + string(res.Severity))
+}
+
+func firstFinding(res *result) string {
+	switch {
+	case len(res.Findings) > 0:
+		return res.Findings[0]
+	case res.Error != "":
+		return res.Error
+	case len(res.Refused) > 0:
+		return fmt.Sprintf("%d fixture keys refused", len(res.Refused))
+	}
+	return ""
+}
+
+// reproduce is the command that runs the receipt's checks again on its
+// endpoint and buckets, under a fresh prefix of the same folder.
+func reproduce(r *receipt) string {
+	args := []string{"-endpoint", r.Endpoint, "-region", r.Region, "-bucket", r.Bucket}
+	if r.Versions != "" {
+		args = append(args, "-versions-bucket", r.Versions)
+	}
+	if dir := path.Dir(strings.TrimSuffix(r.Prefix, "/")) + "/"; dir != "swath-s3check/" && dir != "./" {
+		args = append(args, "-prefix", dir)
+	}
+	var ran, def, costly []string
+	for _, res := range r.Results {
+		ran = append(ran, res.ID)
+	}
+	for _, c := range catalog(defaultSeed) {
+		if !c.costly {
+			def = append(def, c.id)
+		}
+		costly = append(costly, c.id)
+	}
+	switch {
+	case slices.Equal(ran, costly):
+		args = append(args, "-costly")
+	case !slices.Equal(ran, def):
+		args = append(args, "-run", strings.Join(ran, ","))
+	}
+	return command(append(args, "-receipt", "run.json"))
+}
+
+// exchangeLines is one line an exchange, a run of plain writes that
+// answered alike (a fixture being planted) folded into one.
+func exchangeLines(es []exchange) []string {
+	var out []string
+	for i := 0; i < len(es); {
+		e, n := es[i], 1
+		plain := func(x exchange) bool {
+			return x.Method == "PUT" && x.Query == "" && x.Body == "" && x.Error == "" && x.Status == e.Status
+		}
+		for plain(e) && i+n < len(es) && plain(es[i+n]) {
+			n++
+		}
+		if len(out) == shownExchanges {
+			out = append(out, fmt.Sprintf("... %d more in the receipt", len(es)-i))
+			break
+		}
+		if n > 1 {
+			out = append(out, printable(fmt.Sprintf("%d x %s /%s ... /%s -> %d", n, e.Method, e.Key, es[i+n-1].Key, e.Status)))
+			i += n
+			continue
+		}
+		line := e.Method + " /" + e.Key
+		if e.Query != "" {
+			line += "?" + e.Query
+		}
+		body, sep := e.Body, ": "
+		if b, err := base64.StdEncoding.DecodeString(body); e.Base64 && err == nil {
+			body, sep = string(b), ", not UTF-8: " // printable escapes its invalid bytes
+		}
+		switch {
+		case e.Error != "":
+			line += " -> error: " + e.Error
+		case body == "":
+			line += fmt.Sprintf(" -> %d", e.Status)
+		default:
+			line += fmt.Sprintf(" -> %d%s%s", e.Status, sep, excerpt(body, shownBody))
+		}
+		if e.Truncated {
+			line += " (the receipt kept the first 64 KiB)"
+		}
+		out = append(out, printable(line))
+		i++
+	}
+	return out
+}
+
+// excerpt is at most n bytes of s, cut on a character boundary.
+func excerpt(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + fmt.Sprintf(" ... (%d bytes)", len(s))
+}
+
+// printable is s with control characters and invalid UTF-8 bytes written
+// as escapes, so a line stays one line and no byte the store sent acts on
+// the reader's terminal.
+func printable(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r < 0x20 || r == 0x7f || r == utf8.RuneError && size == 1:
+			fmt.Fprintf(&b, `\x%02x`, s[i])
+		case r >= 0x80 && r < 0xa0:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			b.WriteString(s[i : i+size])
+		}
+		i += size
+	}
+	return b.String()
+}
+
+// mdText is prose for Markdown: its control characters shown, and the
+// characters Markdown would read as markup taken literally.
+func mdText(s string) string {
+	return printable(strings.NewReplacer(`\`, `\\`, "`", "\\`", "*", `\*`, "_", `\_`, "[", `\[`, "]", `\]`,
+		"<", `\<`, ">", `\>`, "|", `\|`).Replace(s))
+}
+
+// code is s as inline code.
+func code(s string) string {
+	s = printable(s)
+	if !strings.Contains(s, "`") {
+		return "`" + s + "`"
+	}
+	f := fence(s, "`")
+	return f + " " + s + " " + f
+}
+
+// fenced is lines as a code block.
+func fenced(lines []string) string {
+	s := strings.Join(lines, "\n")
+	f := fence(s, "```")
+	return f + "\n" + s + "\n" + f + "\n\n"
+}
+
+// fence is the shortest run of backticks, from f, that s does not hold:
+// longer than any run in s, so s cannot end the span or block.
+func fence(s, f string) string {
+	for strings.Contains(s, f) {
+		f += "`"
+	}
+	return f
+}

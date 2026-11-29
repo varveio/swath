@@ -163,6 +163,10 @@ command that finishes the cleanup). `go run` reports any failure as 1, so build 
 and `-read-only -root ROOT` judges them. How the checks and the cleanup work is in the
 [S3 internals](../internals/providers/s3.md#store-conformance).
 
+`-report run.json > report.md` turns a receipt into a Markdown report for the store's provider: what Swath and
+the checker are, the run, each check that did not conform with its rule and the requests and answers behind it,
+and the command that repeats it. It reads only the receipt, so it needs no credentials.
+
 For the breadth of the S3 API beyond listing, see Ceph's
 [`s3-tests`](https://github.com/ceph/s3-tests) and Tigris's
 [`s3-api-compat-tests`](https://github.com/tigrisdata-community/s3-api-compat-tests).
