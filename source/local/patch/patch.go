@@ -37,6 +37,7 @@ type Capture struct {
 	uri, prefix string
 	remaining   int64
 	rows        []localfs.Row
+	ancestors   map[string]localfs.Entry
 	err         error
 }
 
@@ -81,7 +82,7 @@ func (c *Capture) Add(batch listing.WalkBatch) error {
 }
 
 func (c *Capture) add(e *listing.Entry) error {
-	charge := 128 + int64(len(e.Key)) + int64(len(e.LinkTarget))
+	charge := rowCharge(e)
 	if charge > c.remaining {
 		return ErrBudget
 	}
@@ -103,6 +104,40 @@ func (c *Capture) add(e *listing.Entry) error {
 	c.rows = append(c.rows, localfs.Row{Key: key, Data: data})
 	c.remaining -= charge
 	return nil
+}
+
+// AddAncestor retains one observed directory above the captured folder under
+// the same row budget. A refusal leaves the folder capture usable.
+func (c *Capture) AddAncestor(entry listing.Entry) error {
+	if c.err != nil {
+		return c.err
+	}
+	key := string(entry.Key)
+	if key == "" || !strings.HasSuffix(key, "/") || key == c.prefix || !strings.HasPrefix(c.prefix, key) || entry.Kind != listing.KindDir {
+		return fmt.Errorf("%w: expected an ancestor directory", listing.ErrInvalidRequest)
+	}
+	charge := rowCharge(&entry)
+	if charge > c.remaining {
+		return ErrBudget
+	}
+	data, err := rowEntry(&entry)
+	if err != nil {
+		return err
+	}
+
+	if c.ancestors == nil {
+		c.ancestors = make(map[string]localfs.Entry)
+	}
+	if _, exists := c.ancestors[key]; exists {
+		return fmt.Errorf("%w: the ancestor was already captured", ErrIncomplete)
+	}
+	c.ancestors[key] = data
+	c.remaining -= charge
+	return nil
+}
+
+func rowCharge(entry *listing.Entry) int64 {
+	return 128 + int64(len(entry.Key)) + int64(len(entry.LinkTarget))
 }
 
 func rowEntry(e *listing.Entry) (localfs.Entry, error) {
@@ -175,10 +210,53 @@ func (c *Capture) Write(ctx context.Context, dir string, summary listing.WalkSum
 		},
 		Collected: dataset.Collected{Metadata: localfs.Stat.String()},
 	}
-	return c.write(ctx, dir, meta)
+	return writeRows(ctx, dir, meta, c.rows)
 }
 
-func (c *Capture) write(ctx context.Context, dir string, meta dataset.Meta) error {
+// WriteAncestors writes the selected captured directory keys to a partial
+// listing. Each key includes its trailing slash and binds only that row.
+func (c *Capture) WriteAncestors(ctx context.Context, dir string, keys []string, evidence listing.Evidence) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if c.err != nil {
+		return c.err
+	}
+	if len(keys) == 0 || len(evidence.Scope) != 0 || evidence.Unlocated == nil || *evidence.Unlocated != 0 ||
+		evidence.Started == nil || evidence.Finished == nil || evidence.Finished.Before(*evidence.Started) {
+		return ErrIncomplete
+	}
+
+	rows := make([]localfs.Row, 0, len(keys))
+	for _, key := range keys {
+		data, ok := c.ancestors[key]
+		if !ok {
+			return fmt.Errorf("%w: directory %q was not captured", ErrIncomplete, key)
+		}
+		rows = append(rows, localfs.Row{Key: key, Data: data})
+	}
+	slices.SortFunc(rows, func(a, b localfs.Row) int { return strings.Compare(a.Key, b.Key) })
+	for i := 1; i < len(rows); i++ {
+		if rows[i-1].Key == rows[i].Key {
+			return fmt.Errorf("%w: the ancestor set repeated a key", ErrIncomplete)
+		}
+	}
+
+	meta := dataset.Meta{
+		SchemaID: localfs.Schema.ID,
+		Source:   dataset.Source{Kind: "local", URI: c.uri},
+		Scope:    dataset.Scope{Kind: "whole"},
+		Coverage: dataset.Coverage{
+			StopReason: "selected_exact_rows", Exclusions: []string{},
+			Filters:          []reader.Filter{{Filter: "one_file_system"}},
+			ListingStartedAt: jsontime.Of(*evidence.Started), ListingFinishedAt: jsontime.Of(*evidence.Finished),
+		},
+		Collected: dataset.Collected{Metadata: localfs.Stat.String()},
+	}
+	return writeRows(ctx, dir, meta, rows)
+}
+
+func writeRows(ctx context.Context, dir string, meta dataset.Meta, rows []localfs.Row) error {
 	out, err := filepath.Abs(dir)
 	if err != nil {
 		return err
@@ -196,12 +274,12 @@ func (c *Capture) write(ctx context.Context, dir string, meta dataset.Meta) erro
 	}
 	defer writer.Abort()
 
-	for start := 0; start < len(c.rows); start += 1024 {
+	for start := 0; start < len(rows); start += 1024 {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		end := min(start+1024, len(c.rows))
-		if err := writer.Write(ctx, [][]localfs.Row{c.rows[start:end]}); err != nil {
+		end := min(start+1024, len(rows))
+		if err := writer.Write(ctx, [][]localfs.Row{rows[start:end]}); err != nil {
 			return err
 		}
 	}

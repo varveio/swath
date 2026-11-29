@@ -200,3 +200,41 @@ func folderEntry(key string) listing.Entry {
 		Device: new(uint64), Inode: new(uint64), Links: new(uint32), LastModified: new(time.Now()),
 	}
 }
+
+func TestCapturedAncestorIsAnExactPartialListing(t *testing.T) {
+	ctx := context.Background()
+	capture := newCapture(t, "a/b/c/", 134)
+	directory := folderEntry("a/b/")
+	if err := capture.AddAncestor(directory); err != nil {
+		t.Fatal(err)
+	}
+	*directory.Device = 12
+	if err := capture.AddAncestor(folderEntry("a/")); !errors.Is(err, patch.ErrBudget) {
+		t.Fatalf("second ancestor = %v, want shared capture budget exhausted", err)
+	}
+
+	now := time.Now()
+	evidence := listing.Evidence{Started: &now, Finished: &now, Unlocated: new(int64)}
+	out := filepath.Join(t.TempDir(), "ancestors")
+	if err := capture.WriteAncestors(ctx, out, []string{"a/b/"}, evidence); err != nil {
+		t.Fatal(err)
+	}
+	dataset, err := reader.OpenDir(ctx, out, seekparquet.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dataset.Close()
+	meta := dataset.Metadata()
+	if meta.Coverage == nil || meta.Coverage.Complete == nil || *meta.Coverage.Complete {
+		t.Fatalf("sparse directory listing claims the whole source: %+v", meta.Coverage)
+	}
+	inventory, err := view.Open(dataset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inventory.Close()
+	got, err := inventory.Lookup(ctx, []byte("a/b/"))
+	if err != nil || got.Entry == nil || got.Entry.Device == nil || *got.Entry.Device != 0 {
+		t.Fatalf("directory row = %+v, %v, want its original device", got.Entry, err)
+	}
+}
