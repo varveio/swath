@@ -16,8 +16,8 @@ directory whose run did not commit, `error.json` carry the same code with its cl
 | 130 | `interrupted` | SIGINT | yes |
 | 143 | `terminated` | SIGTERM | yes |
 
-"Resumable" means a dataset run listed by key ranges (S3 and S3-compatible stores, GCS, flat-namespace Azure
-Blob), whose journal is intact: `swath resume DIR` continues it. A local tree, a folder walk (S3 `--s3-listing tree`, the default on Cloudflare R2; Vercel Blob), an Azure hierarchical namespace,
+"Resumable" means a dataset run of S3 or an S3-compatible store (listed by key ranges or folder by folder), GCS
+or flat-namespace Azure Blob, whose journal is intact: `swath resume DIR` continues it. A local tree, Vercel Blob, an Azure hierarchical namespace,
 text output and `swath du` keep no journal and are run again.
 
 After SIGINT, SIGTERM or SIGHUP swath stops and records its outcome, then on Linux and macOS dies by that

@@ -27,7 +27,11 @@ import (
 // its outcome says so, and swath resume of the directory continues it
 // after its last published key to exactly the dataset of an uninterrupted
 // run: every key once, in byte order, each part byte for byte. The resume
-// keeps the published parts and fetches only the rows after them.
+// keeps the published parts and fetches only the rows after them. The
+// command names no listing (the store is R2, --s3-compat r2, where the
+// folder walk is the default), so the recorded command names none either:
+// the resume walks folders because the journal's identity says the run
+// did.
 func TestTreeRunInterruptedResumes(t *testing.T) {
 	s3test.NoCredentials(t)
 	var keys []string
@@ -57,7 +61,7 @@ func TestTreeRunInterruptedResumes(t *testing.T) {
 	}
 	u := s3test.Serve(t, f)
 	args := func(dir string, extra ...string) []string {
-		return append([]string{"s3://" + s3test.Name, "--endpoint-url", u, "--anonymous", "--s3-region", "us-east-1", "--s3-listing", "tree",
+		return append([]string{"s3://" + s3test.Name, "--endpoint-url", u, "--anonymous", "--s3-region", "us-east-1", "--s3-compat", "r2",
 			"--part-max-rows", "50", "--part-interval", "0", "--encoders", "1", "--workers", "4", "-o", dir}, extra...)
 	}
 	stderr := captureStderr(t)
@@ -113,6 +117,9 @@ func TestTreeRunInterruptedResumes(t *testing.T) {
 	// the rest only.
 	var rep inventory.Report
 	readJSON(t, report, &rep)
+	if st, _ := rep.Source.Stats.(map[string]any); st["listing"] != "tree" {
+		t.Fatalf("the resume listed by %v, want the folder walk", st["listing"])
+	}
 	before, _ := slices.BinarySearch(keys, late)
 	if kept := rep.Output.RowsRetained; rep.Output.PartsRetained < 1 || kept > int64(before) || kept < int64(before)-50 || rep.Output.RowsFetched != int64(len(keys))-kept {
 		t.Fatalf("the resume kept %d parts (%d rows; %d keys precede %s) and fetched %d of %d rows", rep.Output.PartsRetained, kept, before, late, rep.Output.RowsFetched, len(keys))

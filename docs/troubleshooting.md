@@ -161,7 +161,7 @@ Write `.tsv` and convert it, or read the TSV directly ([Output](output.md#readin
 
 A dataset run of an object store stopped by a signal (129, 130, 143), `--max-duration` (124), `--stall-timeout`
 (75), a full disk or `--spill-wait-timeout` (74) keeps its published parts and journal. `swath show DIR` prints where it stopped,
-`swath resume DIR` continues it. A local tree, a folder walk (S3 `--s3-listing tree`, the default on Cloudflare R2; Vercel Blob), an Azure hierarchical namespace, text output and `swath du` keep no journal: run them again.
+`swath resume DIR` continues it. A local tree, Vercel Blob, an Azure hierarchical namespace, text output and `swath du` keep no journal: run them again.
 A text file (`-o FILE.tsv`) is written only when the listing finishes; a stopped run discards it, and its
 closing lines say `no file written`. After `--max-duration` the last line says which applies:
 
@@ -177,7 +177,7 @@ swath: deadline: --max-duration reached (it cannot be resumed: run it again with
 | exit 2, `--NAME is fixed for the run` | the option cannot change on resume | give only the options `swath resume --help` lists |
 | exit 2, identity mismatch | the environment or `--s3-profile` resolves another region or endpoint than the run's | restore the original environment, or start over with `swath list --overwrite` |
 | exit 2, `this swath narrows the listing to the --include's literal prefix` | an Azure Blob run with a narrowing `--include` was started by 0.4.0, which listed the whole source | finish it with 0.4.0, or start over with `swath list --overwrite` |
-| exit 2, `nothing to resume` | no interrupted run in the directory, or the run was a folder walk, Vercel Blob or an Azure hierarchical namespace, which keep no journal | start a fresh `swath list` |
+| exit 2, `nothing to resume` | no interrupted run in the directory, or the run was of Vercel Blob or an Azure hierarchical namespace, which keep no journal | start a fresh `swath list` |
 | exit 2, `an interrupted run written by swath 0.3` | the directory holds a 0.3.2 run's state (`.swath-state.json` or `.swath/checkpoint.sqlite`) | `swath list ... --overwrite` replaces it |
 | exit 1, another swath process owns this output directory | a process still holds the output lock: the stopped run has not exited yet, or a wrapper was killed and swath under it lives on | wait for that process to exit (stop a wrapper's whole process group), then resume |
 | exit 1, `cause` `protocol` | the service returned an invalid page; the run cannot be resumed | `swath list --overwrite` |
