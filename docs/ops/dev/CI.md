@@ -87,7 +87,7 @@ rule that names `go-race` matches nothing; a rule that names the legs goes stale
 or platform is added. `needs` collapses all of a matrix's legs into one result, so a new leg extends
 the gate without touching the branch rule. `ci-gate` checks each job's result, not what the job
 ran: a job whose scope shrank and still succeeded is green to it. On full runs `go-full-gate` also
-checks the selection (every Go tier, the acceptance candidate on the five targets, the expanded
+checks the selection (every Go tier, the acceptance candidate on the six targets, the expanded
 matrices), still not what a passing leg ran.
 
 Two details carry the weight:
@@ -200,13 +200,13 @@ tests' wall time is their slowest shard, not their sum (one serial job once took
 | `go-docs` | the docs tier: the `TestDocs*` tests that read pages under `docs/`, when a pull request changes pages and no main-module input, and on full validation |
 | `go-race (SHARD)` | `go test -race` on one shard of the main module |
 | `go-nonrace` | tests that measure the process (heap gates, the shape suite) and SeekParquet conformance, which `-race` would distort |
-| `go-build` | static cross-builds of both commands, and of the `reader/` and `objfile/` packages, for five targets, the version stamp, the Go lister and replay images (`Dockerfile`) for two architectures and their smokes; the image build runs the Go license gate (`notices.sh`); the binaries go to the acceptance suite's candidate as an artifact |
+| `go-build` | static cross-builds of both commands, and of the `reader/` and `objfile/` packages, for six targets, the version stamp, the Go lister and replay images (`Dockerfile`) for two architectures and their smokes; the image build runs the Go license gate (`notices.sh`); the binaries go to the acceptance suite's candidate as an artifact |
 | `go-xos (OS)`, `go-xos (OS, LEG)` | arm64 complement on ordinary PRs; the full platform suites on escalation, main and dispatch, macOS and Windows split into legs |
 | `go-fixtures` | the replay fixture tier on the fixtures `bench/replay/fixtures` writes |
 
 The repository is one module, so `./...` at the root reaches every package, `reader/` and `objfile/`
 included: the race shards run their tests (the `rest` shard), `go vet ./...` and `go mod tidy -diff`
-cover them, and `go-build` compiles them for the five targets. The reader's `TestNoCloudSDK` reads the
+cover them, and `go-build` compiles them for the six targets. The reader's `TestNoCloudSDK` reads the
 packages under `reader/` with `go list -deps` and fails if they link a cloud SDK or another package of
 the module, which is what keeps a program that imports the reader from building the lister. A `go.mod`
 added below the root would hide its packages from all of this; the selection refuses one
@@ -313,18 +313,19 @@ it, one leg per target, and `ci.yml` calls it twice:
   over as an artifact, against the v0.4.0 `swath-replay`, so the client and the server it is tested
   against cannot change together; a second run repeats every scenario with the candidate
   `swath-replay`. It runs on Linux x64 on a pull request that selects the main module, and on
-  all five targets on `main`, dispatch, full-scope pull requests, pull requests that select the
-  cross-OS legs, and changes to the suite.
+  all six targets on `main`, dispatch, full-scope pull requests, pull requests that select the
+  cross-OS legs, and changes to the suite. On windows-arm64, which v0.4.0 was not released for, the
+  v0.4.0 `swath-replay` is the windows-amd64 one, emulated.
 - `acceptance-baseline` runs the published v0.4.0 archives, checked against the release's
   `SHA256SUMS`, whose own SHA-256 the workflow pins. A released binary does not change, so it runs
-  only when the suite or its workflow changes, and on dispatch: it proves that a scenario still holds
+  only when the suite or its workflow changes, and on dispatch, on the five targets v0.4.0 has: it proves that a scenario still holds
   for the release whose behavior it records.
 
 The suite's inputs select the expectations (`SWATH_EXPECT`): the baseline's are frozen at v0.4.0,
 the candidate's add each intended difference with its reason. Neither caller has a job-level `if:`:
 with nothing selected, the called workflow runs one `off` leg whose steps skip, so the job succeeds
 and `ci-gate` keeps counting a skipped job as a failure; `go-full-gate` also requires the candidate on
-all five targets. The legs set up Go with `actions/setup-go` and no cache, as the release does: the
+all six targets. The legs set up Go with `actions/setup-go` and no cache, as the release does: the
 module's one dependency is small, and a cache would add a family per runner to the
 [budget](#caching) for seconds of compiling.
 
@@ -473,7 +474,7 @@ running deploy.
 ## Runners and cost
 
 Everything runs on GitHub-hosted runners. Linux jobs use `ubuntu-latest` (amd64) or
-`ubuntu-24.04-arm`; Windows and macOS appear only in `go-xos`, `nightly.yml` `go-xos-macos` / `go-xos-windows` (legs, as in `go-xos`),
+`ubuntu-24.04-arm`; Windows (`windows-11-arm` in the acceptance candidate's windows-arm64 leg only) and macOS appear only in `go-xos`, `nightly.yml` `go-xos-macos` / `go-xos-windows` (legs, as in `go-xos`),
 the acceptance suite's legs (with `macos-15-intel` for darwin-amd64, the one Intel runner) and
 `go-stress.yml`. The choices above are driven mostly by wall time and queueing rather than by
 minutes:

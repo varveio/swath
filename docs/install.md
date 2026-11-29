@@ -110,6 +110,9 @@ if ($LASTEXITCODE -ne 0) { Write-Error "download failed: $Archive" } else { & {
 } }
 ```
 
+Releases from 0.5.0 also have a `windows-arm64` archive for Windows on ARM: write `arm64` for `amd64` in the
+two names above. 0.4.0 has only `windows-amd64`, which Windows on ARM runs emulated.
+
 `curl.exe` comes with Windows 10 (version 1803 and later) and Windows 11; write it with `.exe`, because in
 Windows PowerShell `curl` is another name for `Invoke-WebRequest`. Then add `%LOCALAPPDATA%\Programs\swath`
 to your user `PATH` (Settings, "Edit environment variables for your account") and open a new terminal.
@@ -311,7 +314,8 @@ On one tester's machine that build took under 4 minutes and the cache grew to ab
 
 ## Platforms
 
-Release binaries run on Linux (x86-64 and ARM64), macOS (Intel and Apple silicon) and Windows (x86-64),
+Release binaries run on Linux (x86-64 and ARM64), macOS (Intel and Apple silicon) and Windows (x86-64, and
+ARM64 from 0.5.0),
 with the same commands everywhere: dataset runs of S3, GCS and flat-namespace Azure Blob sources keep their journal and
 `swath resume` continues them on all three. A journaled run needs an output on a filesystem that syncs
 directories; on Windows Swath checks this when the run starts and refuses one that cannot

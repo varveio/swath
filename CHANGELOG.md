@@ -7,6 +7,8 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- Release archives for Windows on ARM (`swath-X.Y.Z-windows-arm64.zip`), built as the other targets are and run
+  through the acceptance suite on a Windows ARM runner.
 - `--azure-refuse-hns` (`command.ListOptions.AzureRefuseHNS`, and `source.Options.AzureRefuseHNS` for a live walk)
   refuses an Azure account with a hierarchical namespace, or one whose namespace cannot be established, as unsupported
   before any listing request, in 0.5.0-rc.1's words ("only flat accounts are listed"), instead of listing it

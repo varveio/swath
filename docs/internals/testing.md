@@ -18,7 +18,7 @@ workflows are in `.github/workflows/`. The one required check is `ci.yml` `ci-ga
 | Race tests: `internal/inventory`, `command` | unit and law tests, oracles, the crash, kill and durable-spill matrices, under `-race` | PR: main module selected; main, dispatch: always | ubuntu-24.04-arm | `ci.yml` `go-race (crash)`, `(durable)`, `(remote-crash)`, `(inventory-rest)`, `(cmd-kill)`, `(cmd)` |
 | Race tests: every other package | the same for the rest of the module | PR: main module selected; main, dispatch: always | ubuntu-latest | `ci.yml` `go-race (rest-replay)`, `(rest-source)`, `(rest)` |
 | Race tests, unsharded | `go test -race ./...` on amd64: the amd64 race coverage of `internal/inventory` and `command` | nightly; dispatch `jobs=all` or `go-race-nightly` | ubuntu-latest | `nightly.yml` `go-race-nightly` |
-| Release gate | on the tag SHA: the race shards of the module, every one on amd64, and the module's build and strict `go mod tidy -diff` as an outside project, `go vet` and the shard check; the five targets' builds and their exact `--version` ([RELEASING.md](../../RELEASING.md#what-gates-a-release)) | a pushed `v*` tag | ubuntu-latest | `release.yml` `go-tests (SHARD)`, `go-tests (vet)`, `build` |
+| Release gate | on the tag SHA: the race shards of the module, every one on amd64, and the module's build and strict `go mod tidy -diff` as an outside project, `go vet` and the shard check; the six targets' builds and their exact `--version` ([RELEASING.md](../../RELEASING.md#what-gates-a-release)) | a pushed `v*` tag | ubuntu-latest | `release.yml` `go-tests (SHARD)`, `go-tests (vet)`, `build` |
 | Release image smoke | the pushed lister digest lists a public S3 prefix over HTTPS, reads the dataset back with DuckDB and resumes it as a no-op; the replay digest serves it | a pushed `v*` tag, when the repository is public and `PUBLIC_RELEASE_ENABLED` is `true` | ubuntu-latest | `release.yml` `publish` |
 | Heap gates (`SWATH_HEAP_GATES=1`) | the writer admission covers the measured live heap | PR: main module selected; main, dispatch: always | ubuntu-latest | `ci.yml` `go-nonrace` |
 | Shape suite, per push (`TestShapes`) | 21 shapes at 200,000 keys: exact keys, byte-identical Parquet at 16 and 5 workers, tenfold bounds | PR: main module selected; main, dispatch: always | ubuntu-latest | `ci.yml` `go-nonrace` |
@@ -28,7 +28,7 @@ workflows are in `.github/workflows/`. The one required check is `ci.yml` `ci-ga
 | Cross-OS default tier, Windows | every selected module without `-race` ([cross-OS](#cross-os)) | Escalated PRs; main, dispatch: always. Nightly main-module suite | windows-latest (amd64) | `ci.yml` `go-xos (windows-latest, LEG)` ([Windows legs](#windows-legs)); `nightly.yml` `go-xos-windows (LEG)` |
 | Builds and the Go images | static builds for 5 targets, the version stamp, the journal's Windows test compile, the license gate; selected image builds/smokes | PR: main selected; the static builds also whenever the acceptance candidate runs (it runs these binaries), a change to the suite alone included; images on packaging/dependency/full escalation. Main, dispatch: all | ubuntu-latest | `ci.yml` `go-build` |
 | Replay fixture tier (`SWATH_REPLAY_FIXTURES`) | the Go replay store and evidence replays on the fixtures `bench/replay/fixtures` writes | PR: main/reader or provider evidence; main, dispatch: always | ubuntu-latest | `ci.yml` `go-fixtures` |
-| Acceptance suite, candidate | the commit's `swath`, as `go-build` built it, in the black-box scenarios of [`acceptance/`](../../acceptance/README.md) against the v0.4.0 `swath-replay`, datasets read by DuckDB; then every scenario again with the commit's `swath-replay` ([acceptance suite](#acceptance-suite)) | PR: main selected (linux-amd64); suite changes, full-scope PRs, PRs that select the cross-OS legs, main, dispatch: the five targets | ubuntu-latest; ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest | `ci.yml` `acceptance-candidate` (`acceptance.yml`) |
+| Acceptance suite, candidate | the commit's `swath`, as `go-build` built it, in the black-box scenarios of [`acceptance/`](../../acceptance/README.md) against the v0.4.0 `swath-replay`, datasets read by DuckDB; then every scenario again with the commit's `swath-replay` ([acceptance suite](#acceptance-suite)) | PR: main selected (linux-amd64); suite changes, full-scope PRs, PRs that select the cross-OS legs, main, dispatch: the six targets | ubuntu-latest; ubuntu-24.04-arm, windows-11-arm, macos-latest, macos-15-intel, windows-latest | `ci.yml` `acceptance-candidate` (`acceptance.yml`) |
 | Acceptance suite, baseline | the same scenarios on the published v0.4.0 archives, with v0.4.0's expectations | PR, main: a change under `acceptance/` or to `acceptance.yml`; dispatch of `ci.yml` or `acceptance.yml` | the five above | `ci.yml` `acceptance-baseline`; `acceptance.yml` dispatched |
 | Acceptance tripwire | no file under `acceptance/` added, modified, renamed or deleted without the owner's label `acceptance-change` | PR | ubuntu-latest | `ci.yml` `acceptance-tripwire` |
 | Stress repeats | one test or pattern repeated N times on a chosen OS, race setting and `GOMAXPROCS` | dispatch only | input: ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest | `go-stress.yml` `stress` |
@@ -119,10 +119,10 @@ suites of the module a change touches, not a guessed subset of individual tests:
 | Root prose (`README.md`, `AGENTS.md`, ...), `site/**`, `docs/assets/**`, `docs/style.md`, `docs/ops/**` | none; `go-lint` checks every Markdown file's links on every event |
 | Main selected | main lint/race/non-race/build and replay fixture tiers |
 | Provider evidence (`docs/replay-provider-*`) | main and the fixture tier (the fixtures are written from it, and client tests read it directly) |
-| `acceptance/**`, `.github/workflows/acceptance.yml` | no Go tier; the [acceptance suite](#acceptance-suite)'s baseline and candidate on the five targets (the workflow, as a shared workflow, also every tier) |
-| Shared workflows, actions, CI scripts, toolchain changes, unknown ownership or `ci:full` label | every tier, and the acceptance candidate on the five targets |
+| `acceptance/**`, `.github/workflows/acceptance.yml` | no Go tier; the [acceptance suite](#acceptance-suite)'s baseline on its five targets and candidate on the six (the workflow, as a shared workflow, also every tier) |
+| Shared workflows, actions, CI scripts, toolchain changes, unknown ownership or `ci:full` label | every tier, and the acceptance candidate on the six targets |
 
-The acceptance candidate runs on linux-amd64 whenever main is selected, on the five targets when the cross-OS legs are, and needs `go-build`'s binaries, so
+The acceptance candidate runs on linux-amd64 whenever main is selected, on the six targets when the cross-OS legs are, and needs `go-build`'s binaries, so
 `go-build` builds them whenever the candidate runs, a change to the suite alone included.
 
 The repository is one Go module, `reader/` and `objfile/` included, so "main" below is all of it.
@@ -138,7 +138,7 @@ all label events reevaluate selection, so an unrelated label change also replace
 Full main validation covers the configurations an ordinary PR defers.
 
 Every push to **main** and every manual **dispatch** selects the Go module, platforms, fixtures,
-images, the docs tier and the acceptance candidate on the five targets, even for a documentation-only change; a
+images, the docs tier and the acceptance candidate on the six targets, even for a documentation-only change; a
 dispatch also runs the acceptance baseline. PRs use `git diff --no-renames` against the base:
 renames select both old and new owners, and deletions select the former owner. Missing/zero base or
 an empty diff runs full validation; an unreadable git diff fails instead of silently skipping work.
@@ -146,7 +146,7 @@ an empty diff runs full validation; an unreadable git diff fails instead of sile
 Each job still runs, but an unaffected job skips its work and succeeds. `ci-gate` rejects failed,
 cancelled **and skipped jobs on every event**. Matrix jobs emit a single cheap `off` leg when no
 work is selected. Full-scope PRs and main/dispatch additionally emit **`go-full-gate`** only after every Go job and both
-acceptance jobs pass, all Go selections are true, the acceptance candidate runs on all five targets, and both expanded
+acceptance jobs pass, all Go selections are true, the acceptance candidate runs on all six targets, and both expanded
 matrices match full validation. Release requires that qualification from the main push run of its
 exact commit; a green PR or mere ancestry in main is insufficient.
 
@@ -183,7 +183,7 @@ runs the tier and prints its command; `UPDATE=1` with that command rewrites the 
 | `go-docs` | `scripts/ci/go-docs-tests.sh`: `go test -count=1 -v -run '^TestDocs'` on the packages whose tests import `./docs` ([docs tier](#docs-tier)); its steps skip unless the docs tier is selected | ubuntu-latest |
 | `go-race (SHARD)` | `go test -race -count=1 -timeout 20m -json` on one shard, one leg per shard below; the JSON stream is the `go-race-SHARD` artifact. Without a selected main module, a single `go-race (off)` leg whose steps skip | per shard |
 | `go-nonrace` | the tests that measure the process and must not run under `-race`: `SWATH_HEAP_GATES=1 go test -count=1 -timeout 15m -run '^TestWriterAdmissionCoversHeap$' ./internal/inventory` and `go test -count=1 -timeout 15m -run '^TestShapes$' ./internal/shapes`; then `scripts/ci/seekparquet-conformance.sh` ([SeekParquet conformance](#seekparquet-conformance)) | ubuntu-latest |
-| `go-build` | `CGO_ENABLED=0` builds (`./build.sh`) of `swath` and `swath-replay` for linux/amd64, linux/arm64, darwin/amd64, darwin/arm64 and windows/amd64, and of every package under `reader/` and `objfile/` for the same targets, each linux/amd64 `--version` naming the commit, and the same files under their installed names (`.exe` on Windows), one directory per target, as the `acceptance-candidate` artifact (one day) for the [acceptance suite](#acceptance-suite); `GOOS=windows CGO_ENABLED=0 go test -c ./internal/journal` (`go-xos (windows)` runs those tests); selected Go lister/replay image builds and smokes ([swath-replay.md](swath-replay.md#continuous-integration)); the [license gate](#license-gate) runs directly when image builds are deferred | ubuntu-latest |
+| `go-build` | `CGO_ENABLED=0` builds (`./build.sh`) of `swath` and `swath-replay` for linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64 and windows/arm64, and of every package under `reader/` and `objfile/` for the same targets, each linux/amd64 `--version` naming the commit, and the same files under their installed names (`.exe` on Windows), one directory per target, as the `acceptance-candidate` artifact (one day) for the [acceptance suite](#acceptance-suite); `GOOS=windows CGO_ENABLED=0 go test -c ./internal/journal` (`go-xos (windows)` runs those tests); selected Go lister/replay image builds and smokes ([swath-replay.md](swath-replay.md#continuous-integration)); the [license gate](#license-gate) runs directly when image builds are deferred | ubuntu-latest |
 | `go-xos (OS)` | `go vet` and `go test -count=1 -timeout 25m` on the shard table's `--arm64-extra` package list for ordinary PRs, or `./...` for full platform runs | ubuntu-24.04-arm; macos-latest for escalated PRs, main and dispatch |
 | `go-xos (windows-latest, LEG)` | full platform runs on Windows, one leg per row of the [Windows legs](#windows-legs): `go test -count=1 -timeout 25m` once per race shard of the leg; the leg holding `rest` also runs `go vet ./...` | windows-latest for escalated PRs, main and dispatch |
 | `go-fixtures` | `go run ./bench/replay/fixtures`, then the gated tests named in the step's `FIXTURE_TESTS` with `SWATH_REPLAY_FIXTURES` set; a named test that skips or does not run fails the job | ubuntu-latest |
@@ -388,6 +388,12 @@ runs it in each leg, in `acceptance/` with `GOWORK=off`:
 | darwin-arm64 | macos-latest | `duckdb-cli-osx-arm64.tar.gz` |
 | darwin-amd64 | macos-15-intel | `duckdb-cli-osx-amd64.tar.gz` |
 | windows-amd64 | windows-latest | `duckdb-cli-windows-amd64.tar.gz` |
+| windows-arm64 (candidate only) | windows-11-arm | `duckdb-cli-windows-arm64.tar.gz` |
+
+v0.4.0 has no windows-arm64 archive, so that target has no baseline leg, and its candidate leg takes the
+windows-amd64 archive's `swath-replay`, which Windows on ARM runs emulated; the second run uses the commit's own
+arm64 `swath-replay`. It is the only test of the windows/arm64 build: no Go test leg runs there, since the
+Windows code is tested on windows/amd64 and the arm64 code on Linux and macOS.
 
 Each leg checks the DuckDB asset against the SHA-256 in the workflow's leg table, downloads the v0.4.0 archive of
 its target (`swath-0.4.0-OS-ARCH.tar.gz`, `.zip` on Windows) with the release's `SHA256SUMS`, whose own SHA-256 the
@@ -396,8 +402,8 @@ for the archive's, the commit for `go-build`'s. Go is the toolchain `go.mod` nam
 the tests run, the leg keeps their output as the `acceptance-FEEDER-TARGET` artifact (`scenarios.log`, and
 the candidate's `replay-candidate.log`) for 14 days, whether they pass or fail; a leg that fails before them
 (installing DuckDB, downloading or checking the archive, a `--version`) uploads nothing, and its step log
-says why. `gh workflow run acceptance.yml --ref BRANCH` runs the baseline on the five targets (the
-dispatch takes no inputs); `gh workflow run ci.yml --ref BRANCH` runs both feeders on the five targets.
+says why. `gh workflow run acceptance.yml --ref BRANCH` runs the baseline on its five targets (the
+dispatch takes no inputs); `gh workflow run ci.yml --ref BRANCH` runs both feeders on theirs.
 Locally, with the binaries built into an absolute directory DIR (`./build.sh -o DIR/swath ./cmd/swath`,
 likewise `swath-replay`) and DuckDB on `PATH`:
 
@@ -492,7 +498,7 @@ before and after the change when it fixes a flake, as #300 does.
 (`go build ./...`, `go mod tidy -diff`; the workflow sets `GOWORK=off`), `go vet` and
 `go-race-shards.sh --check`; its legs' times are in
 [measurements](measurements.md#macos-legs-and-the-releases-race-shards-2026-11-17)) and `build` (`scripts/ci/release-assets.sh
-build`: `build.sh` for the five targets with `SWATH_VERSION` and `SWATH_REVISION` set, each linux/amd64
+build`: `build.sh` for the six targets with `SWATH_VERSION` and `SWATH_REVISION` set, each linux/amd64
 `--version` exactly the tag's version and commit, and the [license gate](#license-gate); the archives, an SBOM,
 `SHA256SUMS`), then `publish` (both
 `Dockerfile` images from the archived binaries, smoked by digest, assets and images signed, attested and
