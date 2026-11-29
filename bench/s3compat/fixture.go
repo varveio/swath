@@ -123,13 +123,16 @@ func (t *T) plant(objs map[string]string, optional func(name string) bool) ([]st
 		names = append(names, n)
 	}
 	slices.Sort(names)
-	if t.planted != nil {
+	switch t.phase {
+	case fixtureOnly:
 		keys := make([]string, len(names))
 		for i, n := range names {
 			keys[i] = t.key(n)
 		}
-		slices.Sort(keys)
-		return keys, t.planted(keys)
+		t.collect(keys...)
+		return nil, errPlanted
+	case readOnly:
+		return t.held(names, optional)
 	}
 	var stored []string
 	var missing []string
@@ -154,7 +157,33 @@ func (t *T) plant(objs map[string]string, optional func(name string) bool) ([]st
 	if len(missing) > 0 {
 		return nil, &fixtureRefused{missing}
 	}
+	if t.phase == plantOnly {
+		return stored, errPlanted
+	}
 	return stored, nil
+}
+
+// held is plant for a store that already holds the fixture (-read-only):
+// the keys the plant-only run's journal says were stored, or, with no
+// journal, every name; a name not stored counts as refused.
+func (t *T) held(names []string, optional func(name string) bool) ([]string, error) {
+	var keys, missing []string
+	for _, n := range names {
+		k := t.key(n)
+		if t.stored == nil || t.stored[k] {
+			keys = append(keys, k)
+			continue
+		}
+		why := fmt.Sprintf("%s: not stored by the plant-only run", quoteKey(n))
+		t.res.Refused = append(t.res.Refused, why)
+		if optional == nil || !optional(n) {
+			missing = append(missing, why)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, &fixtureRefused{missing}
+	}
+	return keys, nil
 }
 
 // putPatiently puts an object, waiting out throttling.

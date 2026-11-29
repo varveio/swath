@@ -58,7 +58,7 @@ type options struct {
 	receipt, journal, cleanup, fixture, root   string
 	keep, list, virtualHost, recordEndpoint    bool
 	anonymous, verbose                         bool
-	readOnly                                   bool
+	readOnly, plantOnly                        bool
 	timeout                                    time.Duration
 }
 
@@ -74,11 +74,12 @@ func main() {
 	flag.BoolVar(&o.costly, "costly", false, "also run the checks that write hundreds of objects")
 	flag.Uint64Var(&o.seed, "seed", 20261127, "the seed of order-random's corpus")
 	flag.StringVar(&o.receipt, "receipt", "", "write the receipt (every exchange, as JSON) to this file")
-	flag.StringVar(&o.journal, "journal", "", "the journal of the run's writes (default s3compat-RUN.journal)")
+	flag.StringVar(&o.journal, "journal", "", "the journal of the run's writes (default s3compat-RUN.journal); with -read-only, the -plant-only run's, read")
 	flag.StringVar(&o.cleanup, "cleanup", "", "delete what an earlier run's journal records, and exit")
 	flag.BoolVar(&o.keep, "keep", false, "leave the run's objects in place")
 	flag.StringVar(&o.fixture, "fixture", "", "write the keys the checks that only list would plant under -root, as a swath-replay .tsv fixture, and exit")
-	flag.BoolVar(&o.readOnly, "read-only", false, "the store already holds -fixture's keys under -root: write nothing, skip the checks that write")
+	flag.BoolVar(&o.plantOnly, "plant-only", false, "plant the listing checks' fixtures and keep them, judging nothing: judge later with -read-only -journal, clean up with -cleanup")
+	flag.BoolVar(&o.readOnly, "read-only", false, "the store already holds the fixtures (of -journal's -plant-only run, or -fixture's under -root): write nothing, skip the checks that write")
 	flag.StringVar(&o.root, "root", "", "the run's prefix, with -fixture and -read-only (default: a fresh one under -prefix)")
 	flag.BoolVar(&o.list, "list", false, "print the checks and exit")
 	flag.BoolVar(&o.verbose, "v", false, "after each check that does not conform, print its rule, every finding and where it was seen before")
@@ -99,9 +100,24 @@ func (o *options) main(w io.Writer) int {
 		printCatalog(w, catalog(o.seed))
 		return 0
 	}
+	var stored map[string]bool // -read-only -journal: what the plant-only run stored
+	if o.readOnly && o.journal != "" {
+		es, err := readJournal(o.journal)
+		if err != nil {
+			return fail(err)
+		}
+		var root string
+		if stored, root = storedKeys(es); o.root == "" {
+			o.root = root
+		}
+	}
 	switch {
-	case (o.fixture != "" || o.readOnly) && o.root == "":
-		return fail(errors.New("-fixture and -read-only need -root"))
+	case o.plantOnly && (o.readOnly || o.fixture != "" || o.cleanup != ""):
+		return fail(errors.New("-plant-only is a run of its own: not with -read-only, -fixture or -cleanup"))
+	case o.fixture != "" && o.root == "":
+		return fail(errors.New("-fixture needs -root"))
+	case o.readOnly && o.root == "":
+		return fail(errors.New("-read-only needs -root, or -journal of the -plant-only run"))
 	case o.root != "" && o.fixture == "" && !o.readOnly:
 		return fail(errors.New("-root is for -fixture and -read-only; a run that writes makes a fresh prefix under -prefix"))
 	case o.root != "":
@@ -153,17 +169,24 @@ func (o *options) main(w io.Writer) int {
 		root = o.root
 	}
 	jpath := o.journal
-	if jpath == "" {
+	if jpath == "" || o.readOnly {
 		jpath = "s3compat-" + strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(root, o.prefix), "/"), "/", "-") + ".journal"
 	}
 	u, _ := url.Parse(o.endpoint)
 	r := &runner{bucket: stores["bucket"], vers: stores["versions"], root: root,
 		scrub: scrubber(creds.AccessKeyID, account.FindAllString(u.Host, -1)), timeout: o.timeout}
-	if o.readOnly {
-		r.planted = func([]string) error { return nil }
+	switch {
+	case o.readOnly:
+		r.phase, r.stored = readOnly, stored
 		jpath = "none (-read-only)"
-	} else if r.j, err = createJournal(jpath); err != nil {
-		return fail(err)
+	case o.plantOnly:
+		r.phase = plantOnly
+		o.keep = true // the point: the next phases need the objects and the journal
+		fallthrough
+	default:
+		if r.j, err = createJournal(jpath); err != nil {
+			return fail(err)
+		}
 	}
 	fmt.Fprintf(w, "s3compat %s: %s bucket %s, prefix %s, journal %s\n", buildVersion(), redactHost(u.Scheme, u.Host, o.recordEndpoint), o.bucket, root, jpath)
 	var results []*result
@@ -214,6 +237,8 @@ func (o *options) main(w io.Writer) int {
 		fmt.Fprintln(w, "left:", l)
 	}
 	switch {
+	case o.plantOnly:
+		fmt.Fprintf(w, "judge it with: %s\nclean up with: %s\n", o.readOnlyCommand(jpath), o.cleanupCommand(jpath))
 	case len(left) > 0:
 		fmt.Fprintf(w, "finish the cleanup with: %s\n", o.cleanupCommand(jpath))
 	case !o.keep && r.j != nil:
@@ -230,6 +255,15 @@ func (o *options) main(w io.Writer) int {
 // cleanupCommand is the command that finishes this run's cleanup: every
 // flag that says where its objects are and how to reach them.
 func (o *options) cleanupCommand(journal string) string {
+	return strings.Join(append(o.storeArgs(), "-cleanup", journal), " ")
+}
+
+// readOnlyCommand judges what a -plant-only run planted.
+func (o *options) readOnlyCommand(journal string) string {
+	return strings.Join(append(o.storeArgs(), "-read-only", "-journal", journal), " ")
+}
+
+func (o *options) storeArgs() []string {
 	args := []string{"go run ./bench/s3compat", "-endpoint", o.endpoint, "-region", o.region, "-bucket", o.bucket}
 	if o.versions != "" {
 		args = append(args, "-versions-bucket", o.versions)
@@ -237,7 +271,7 @@ func (o *options) cleanupCommand(journal string) string {
 	if o.virtualHost {
 		args = append(args, "-virtual-host")
 	}
-	return strings.Join(append(args, "-cleanup", journal), " ")
+	return args
 }
 
 // selected is the catalog narrowed by -run, -skip and -costly.

@@ -32,6 +32,7 @@ const (
 	deviates verdict = "deviates" // it broke a documented rule (see the findings)
 	differs  verdict = "differs"  // it differs from what AWS does, where AWS promises nothing
 	skipped  verdict = "skipped"  // the check needs what the run was not given
+	planted  verdict = "planted"  // -plant-only: its fixture is in the store, not yet judged
 	failed   verdict = "error"    // the check could not be judged
 )
 
@@ -75,21 +76,17 @@ type result struct {
 
 // T is one check's run: its prefix, its stores, what it sent and found.
 type T struct {
-	ctx    context.Context
-	bucket *store // the listing bucket
-	vers   *store // the versioned bucket, or nil
-	prefix string // the check's prefix, under the run's
-	res    *result
-	j      *journal
-	scrub  redactor
-	// planted, if set, means the store already holds every fixture
-	// (-read-only): plant writes nothing and calls planted with the keys,
-	// which may end the check with errPlanted (-fixture).
-	planted func(keys []string) error
+	ctx     context.Context
+	bucket  *store // the listing bucket
+	vers    *store // the versioned bucket, or nil
+	prefix  string // the check's prefix, under the run's
+	res     *result
+	j       *journal
+	scrub   redactor
+	phase   phase
+	stored  map[string]bool // readOnly: what the store holds (nil: every fixture key)
+	collect func(keys ...string)
 }
-
-// errPlanted ends a check once its fixture is known (-fixture).
-var errPlanted = errors.New("fixture recorded")
 
 // deviate records a finding against a documented rule. The worst severity
 // is the check's.

@@ -25,10 +25,26 @@ type runner struct {
 	j            *journal
 	scrub        redactor
 	timeout      time.Duration
-	// planted, if set, runs the checks on fixtures the store already holds
-	// (T.planted); the checks that write are skipped.
-	planted func(keys []string) error
+	phase        phase
+	stored       map[string]bool      // readOnly: the keys a -plant-only run stored (its journal); nil: all
+	collect      func(keys ...string) // fixtureOnly: receives each check's fixture keys
 }
+
+// phase is which part of a check a run does. A full run plants each
+// fixture, judges it and cleans up; the other phases split that across
+// runs: plant once (plantOnly, journal kept), judge as often as wanted
+// (readOnly, on a store that holds the fixtures), clean up with -cleanup.
+type phase int
+
+const (
+	full        phase = iota
+	plantOnly         // plant the listing checks' fixtures, judge nothing
+	readOnly          // judge fixtures the store already holds; write nothing
+	fixtureOnly       // only name the fixtures (-fixture, for swath-replay)
+)
+
+// errPlanted ends a check once its fixture is planted or named.
+var errPlanted = errors.New("fixture planted")
 
 // run runs the checks in order and returns their results. A check that
 // needs the versioned bucket when there is none is skipped; one the
@@ -42,18 +58,21 @@ func (r *runner) run(ctx context.Context, checks []check) []*result {
 		res := &result{ID: c.id, Rule: c.rule, Basis: c.basis, Seen: c.seen, Verdict: conforms}
 		out = append(out, res)
 		switch {
-		case c.writes && r.planted != nil:
-			res.Verdict, res.Error = skipped, "writes objects: not in a read-only run"
+		case c.writes && r.phase != full:
+			res.Verdict, res.Error = skipped, "writes objects: only in a full run"
 			continue
 		case c.versions && r.vers == nil:
 			res.Verdict, res.Error = skipped, "needs -versions-bucket"
 			continue
 		}
-		t := &T{ctx: ctx, bucket: r.bucket, vers: r.vers, prefix: r.root + c.id + "/", res: res, j: r.j, scrub: r.scrub, planted: r.planted}
+		t := &T{ctx: ctx, bucket: r.bucket, vers: r.vers, prefix: r.root + c.id + "/", res: res, j: r.j, scrub: r.scrub,
+			phase: r.phase, stored: r.stored, collect: r.collect}
 		var refused *fixtureRefused
 		switch err := c.run(t); {
-		case errors.Is(err, errPlanted):
+		case errors.Is(err, errPlanted) && r.phase == fixtureOnly:
 			out = out[:len(out)-1]
+		case errors.Is(err, errPlanted):
+			res.Verdict = planted
 		case errors.Is(err, errStopped):
 			// a listing ended early; its finding is recorded
 		case errors.Is(err, errTimeout):
@@ -81,12 +100,12 @@ func (r *runner) preflight(ctx context.Context) error {
 		return fmt.Errorf("bucket %s: %w", r.bucket.bucket, err)
 	}
 	switch {
-	case r.planted == nil && len(p.Keys) > 0:
+	case r.phase != readOnly && len(p.Keys) > 0:
 		return fmt.Errorf("bucket %s: the run's prefix %q already holds objects", r.bucket.bucket, r.root)
-	case r.planted != nil && len(p.Keys) == 0:
-		return fmt.Errorf("bucket %s: -read-only, but %q holds no fixture (write one with -fixture)", r.bucket.bucket, r.root)
+	case r.phase == readOnly && len(p.Keys) == 0:
+		return fmt.Errorf("bucket %s: -read-only, but %q holds no fixture (plant one with -plant-only, or serve -fixture's)", r.bucket.bucket, r.root)
 	}
-	if r.planted == nil {
+	if r.phase == full || r.phase == plantOnly {
 		// May we write? One empty object, journaled and deleted at the end
 		// with the rest; credentials that may list but not write fail here,
 		// not as a fixture every check finds empty.
@@ -181,8 +200,7 @@ func keep(b []byte) []byte { return b }
 // object a line, empty, percent-escaped), and returns how many.
 func writeFixture(path, root string, checks []check) (int, error) {
 	var keys []string
-	r := &runner{root: root, scrub: keep,
-		planted: func(ks []string) error { keys = append(keys, ks...); return errPlanted }}
+	r := &runner{root: root, scrub: keep, phase: fixtureOnly, collect: func(ks ...string) { keys = append(keys, ks...) }}
 	for _, res := range r.run(context.Background(), checks) {
 		if res.Verdict == failed {
 			return 0, fmt.Errorf("%s: %s", res.ID, res.Error)
@@ -197,4 +215,26 @@ func writeFixture(path, root string, checks []check) (int, error) {
 		fmt.Fprintf(&b, "%s\t0\t%d\t%%22d41d8cd98f00b204e9800998ecf8427e%%22\n", escape(k, true), now)
 	}
 	return len(keys), os.WriteFile(path, []byte(b.String()), 0o644)
+}
+
+// storedKeys is what a -plant-only run's journal says the store holds: the
+// keys of the listing bucket whose PUT was acknowledged, and the run's
+// prefix (that of its preflight object).
+func storedKeys(es []entry) (map[string]bool, string) {
+	stored, root := map[string]bool{}, ""
+	for _, e := range es {
+		if e.Store != "bucket" {
+			continue
+		}
+		switch e.Op {
+		case "acked":
+			stored[e.Key] = true
+			if k, ok := strings.CutSuffix(e.Key, "preflight"); ok && root == "" {
+				root = k
+			}
+		case "delete":
+			delete(stored, e.Key)
+		}
+	}
+	return stored, root
 }

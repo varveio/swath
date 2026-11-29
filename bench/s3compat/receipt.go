@@ -121,7 +121,7 @@ func (r *receipt) summary(w io.Writer, verbose bool) {
 		if res.Verdict == conforms {
 			continue
 		}
-		odd = odd || res.Verdict != skipped // a skip explains itself
+		odd = odd || res.Verdict != skipped && res.Verdict != planted // these explain themselves
 		if verbose {
 			fmt.Fprintf(w, "    rule (%s): %s\n", res.Basis, res.Rule)
 			for _, f := range res.Findings[min(1, len(res.Findings)):] {

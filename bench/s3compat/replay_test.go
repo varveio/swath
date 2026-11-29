@@ -63,7 +63,7 @@ func TestSwathReplay(t *testing.T) {
 	})
 	s := &store{name: "bucket", http: httpClient(10 * time.Second), signer: v4.NewSigner(func(o *v4.SignerOptions) { o.DisableURIPathEscaping = true }),
 		creds: creds, endpoint: u, region: "us-east-1", bucket: "bucket"}
-	r := &runner{bucket: s, root: root, scrub: scrubber(canary, nil), timeout: 10 * time.Second, planted: func([]string) error { return nil }}
+	r := &runner{bucket: s, root: root, scrub: scrubber(canary, nil), timeout: 10 * time.Second, phase: readOnly}
 	ctx := context.Background()
 	if err := r.preflight(ctx); err != nil {
 		t.Fatal(err)

@@ -266,3 +266,53 @@ func TestTimeoutIsAFinding(t *testing.T) {
 		t.Errorf("a listing that is never answered: %s %v %s", outcome(res), res.Findings, res.Error)
 	}
 }
+
+// TestPhases: planting once (-plant-only), judging later from its journal
+// (-read-only -journal) and cleaning up (-cleanup) gives the verdicts a
+// full run gives, also on stores that refuse some fixture keys, and
+// leaves nothing behind.
+func TestPhases(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		q    quirks
+	}{{"s3", quirks{}}, {"b2Control", quirks{b2Control: true}}, {"r2Dots", quirks{r2Dots: true}}, {"tigrisTextTokens", quirks{tigrisTextTokens: true}}} {
+		t.Run(c.name, func(t *testing.T) {
+			want := map[string]string{} // a full run's verdicts on the checks that only list
+			for _, res := range runOnFake(t, c.q, false).order {
+				if !slices.ContainsFunc(catalog(1), func(k check) bool { return k.id == res.ID && (k.writes || k.versions) }) {
+					want[res.ID] = outcome(res)
+				}
+			}
+			e := newEnv(t, c.q)
+			e.r.vers = nil
+			e.r.phase = plantOnly
+			ctx := context.Background()
+			if err := e.r.preflight(ctx); err != nil {
+				t.Fatal(err)
+			}
+			for _, res := range e.r.run(ctx, catalog(1)) {
+				if _, judged := want[res.ID]; judged && res.Verdict != planted && res.Verdict != skipped {
+					t.Errorf("plant-only %s: %s %s", res.ID, res.Verdict, res.Error)
+				}
+			}
+			es, err := readJournal(e.jpath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stored, root := storedKeys(es)
+			if root != e.r.root {
+				t.Fatalf("the journal names the prefix %q, the run's is %q", root, e.r.root)
+			}
+			judge := &runner{bucket: e.r.bucket, root: root, j: nil, scrub: e.r.scrub, timeout: e.r.timeout, phase: readOnly, stored: stored}
+			if err := judge.preflight(ctx); err != nil {
+				t.Fatal(err)
+			}
+			for _, res := range judge.run(ctx, catalog(1)) {
+				if w, judged := want[res.ID]; judged && outcome(res) != w {
+					t.Errorf("read-only %s: %s %v %s; the full run: %s", res.ID, outcome(res), res.Findings, res.Error, w)
+				}
+			}
+			e.assertNothingLeft(t, e.cleanup(t))
+		})
+	}
+}
