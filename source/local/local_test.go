@@ -711,6 +711,64 @@ func TestWalk(t *testing.T) {
 	}
 }
 
+func TestWalkKeepsSelectedDirectory(t *testing.T) {
+	for _, replace := range []string{"directory", "symlink"} {
+		t.Run(replace, func(t *testing.T) {
+			base := t.TempDir()
+			root := filepath.Join(base, "root")
+			outside := filepath.Join(base, "outside")
+			const prefix = "parent/selected/"
+			write(t, root, prefix+"kept/child")
+			write(t, outside, "replacement")
+			src := open(t, hold(t, root))
+			ctx := context.Background()
+			before, err := src.Lookup(ctx, []byte(prefix))
+			if err != nil || before.Entry == nil || before.Entry.Device == nil || before.Entry.Inode == nil {
+				t.Fatalf("the selected directory's identity: %+v, %v", before, err)
+			}
+
+			var keys []string
+			swapped := false
+			summary, err := src.Walk(ctx, listing.WalkRequest{Prefix: []byte(prefix), Workers: 2}, func(batch listing.WalkBatch) error {
+				if !swapped {
+					// The self callback runs before the descendant walk starts.
+					if len(batch.Entries) != 1 || string(batch.Entries[0].Key) != prefix {
+						return fmt.Errorf("the first batch lacks the selected directory: %+v", batch)
+					}
+					self := batch.Entries[0]
+					if self.Kind != listing.KindDir || self.Device == nil || self.Inode == nil ||
+						*self.Device != *before.Entry.Device || *self.Inode != *before.Entry.Inode {
+						return errors.New("the self row does not identify the selected directory")
+					}
+					selected := filepath.Join(root, prefix)
+					if err := os.Rename(selected, filepath.Join(root, "parent", "original")); err != nil {
+						return err
+					}
+					var replaceErr error
+					if replace == "directory" {
+						replaceErr = os.Rename(outside, selected)
+					} else {
+						replaceErr = os.Symlink(outside, selected)
+					}
+					if replaceErr != nil {
+						return replaceErr
+					}
+					swapped = true
+				}
+				for _, entry := range batch.Entries {
+					keys = append(keys, string(entry.Key))
+				}
+				return nil
+			})
+			want := []string{prefix, prefix + "kept/", prefix + "kept/child"}
+			slices.Sort(keys)
+			if err != nil || !swapped || !summary.Complete || summary.Entries != int64(len(want)) || summary.Unread != 0 || !slices.Equal(keys, want) {
+				t.Fatalf("Walk = %q, %+v, %v, swapped=%t; want %q from the selected directory", keys, summary, err, swapped, want)
+			}
+		})
+	}
+}
+
 // TestWalkCancelled: a walk whose context ends returns the context's
 // error, and its summary says it did not finish.
 func TestWalkCancelled(t *testing.T) {

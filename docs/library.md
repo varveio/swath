@@ -432,6 +432,16 @@ library guarantees:
 To count or trace a call's work, an `objfile.Observer` on its context is told of each page as one list request
 and each lookup as one metadata request, named by the program's key.
 
+### Capture an experimental folder patch
+
+`github.com/varveio/swath/source/local/patch` captures the batches of a live walk for a single folder below
+the held root. Create a capture with `patch.New`, pass each batch to `Capture.Add`, and call `Capture.Write`
+with the successful walk's summary and a fresh output path. The saved dataset contains the folder's own row
+and its descendants in key order. An empty folder still has its own row. The capture refuses incomplete walks,
+unknown and special-file kinds, and rows that exceed its storage budget. It preserves the sizes, modification
+time, device, inode and link count the walk reports. Other optional columns stay null when the walk does not
+supply them. The caller chooses how to use or discard the completed dataset.
+
 ## Run the command line
 
 A program that needs a whole run, with its flags, output, progress files and exit codes, rather than one page or
