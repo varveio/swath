@@ -360,7 +360,7 @@ func LocateInside(root, out string) (rel string, inside bool, err error) {
 // (rootFi, a directory held open, whose path is never resolved). A
 // relative out is walked up past the working directory, which may lie
 // below the root; each name of rel is the one its directory stores
-// (StoredName), however out spells it.
+// (StoredAs), however out spells it.
 func LocateBelow(rootFi os.FileInfo, out string) (rel string, inside bool, err error) {
 	cur, err := filepath.EvalSymlinks(out)
 	if err == nil && !filepath.IsAbs(cur) {
@@ -375,7 +375,7 @@ func LocateBelow(rootFi os.FileInfo, out string) (rel string, inside bool, err e
 	if err != nil {
 		return "", false, err
 	}
-	return locateUp(rootFi, cur, storedAs)
+	return locateUp(rootFi, cur, StoredAs)
 }
 
 // locateUp walks cur, a physical path, up to the directory rootFi; rel
@@ -415,24 +415,16 @@ func locateUp(rootFi os.FileInfo, cur string, spelled func(dir, name string, fi 
 	}
 }
 
-// StoredName is the spelling under which dir (as spelled, ending in a
-// separator) holds an existing entry named name, which a listing emits:
-// name itself, unless the directory reaches the entry through another
-// spelling (it ignores case or Unicode normalization, as macOS's default
-// APFS does) and holds no entry spelled name. The entry is then recovered
-// by identity: the one entry of dir that is it, or of several (hard
-// links), the one equal to name without case; with none or more than one,
-// name is kept. An entry that is only equal without case is never taken.
-func StoredName(dir, name string) string {
-	fi, err := os.Lstat(dir + name)
-	if err != nil {
-		return name // nothing there yet: the commit creates name
-	}
-	return storedAs(dir, name, fi)
-}
-
-// storedAs is StoredName of the entry fi, which name reaches in dir.
-func storedAs(dir, name string, fi os.FileInfo) string {
+// StoredAs is the spelling under which dir (as spelled, ending in a
+// separator) holds the existing entry fi, which name reaches there: the
+// name a listing emits for it. That is name itself, unless the directory
+// reaches the entry through another spelling (it ignores case or Unicode
+// normalization, as macOS's default APFS does) and holds no entry spelled
+// name. The entry is then recovered by identity: the one entry of dir
+// that is it, or of several (hard links), the one equal to name without
+// case; with none or more than one, name is kept. An entry that is only
+// equal without case is never taken.
+func StoredAs(dir, name string, fi os.FileInfo) string {
 	ents, err := os.ReadDir(dir)
 	if err != nil || slices.ContainsFunc(ents, func(e os.DirEntry) bool { return e.Name() == name }) {
 		return name

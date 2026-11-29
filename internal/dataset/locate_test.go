@@ -12,7 +12,7 @@ import (
 // TestStoredName: a name is given the spelling its directory stores for
 // the entry it reaches, recovered by identity: a filesystem that ignores
 // case or Unicode normalization reaches out through OUT and the composed
-// é through its decomposed spelling, which storedAs is told of here, so
+// é through its decomposed spelling, which StoredAs is told of here, so
 // the recovery runs where neither alias exists too. An entry equal
 // without case but of another identity is never taken; of two hard links
 // to the entry, the one equal without case is, and neither when none or
@@ -65,11 +65,8 @@ func TestStoredName(t *testing.T) {
 		{dir, "QQ", stat(dir + "Ab"), "QQ"},                    // two links, neither equal without case
 		{dir + "ö/", "missing", stat(dir + "out"), "missing"},  // no entry is it
 	} {
-		if got := storedAs(c.dir, c.name, c.fi); got != c.want {
-			t.Errorf("storedAs(%+q) = %+q, want %+q", c.name, got, c.want)
+		if got := StoredAs(c.dir, c.name, c.fi); got != c.want {
+			t.Errorf("StoredAs(%+q) = %+q, want %+q", c.name, got, c.want)
 		}
-	}
-	if got := StoredName(dir, "missing"); got != "missing" {
-		t.Errorf("StoredName(missing) = %q", got)
 	}
 }

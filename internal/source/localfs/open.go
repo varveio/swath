@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 
 	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/dataset"
@@ -236,7 +237,11 @@ func (o *Opened) locate(path string) (string, error) {
 		return rel + "/", err
 	}
 	dir, name := splitParent(path)
-	name = dataset.StoredName(dir, name)
+	// An existing entry is left out as the listing spells it; a name not
+	// there yet is the one the commit creates.
+	if fi, err := os.Lstat(dir + name); err == nil {
+		name = o.spelling(dir, name, fi)
+	}
 	if dfi, err := os.Stat(dir); err == nil && os.SameFile(dfi, rfi) {
 		return name, nil // directly in the root
 	}
@@ -264,6 +269,49 @@ func (o *Opened) below(rfi fs.FileInfo, path string) (rel string, inside bool, e
 		return dataset.LocateBelow(rfi, path)
 	}
 	return dataset.LocateInside(o.p.root, path)
+}
+
+// spelling is the name under which dir (ending in a separator) holds the
+// existing entry fi, which name reaches there: the name the listing emits
+// for it. A held root recovers it by identity (dataset.StoredAs), through
+// a case or Unicode-normalization alias too; a path root takes another
+// spelling only when it is equal without case (storedName).
+func (o *Opened) spelling(dir, name string, fi fs.FileInfo) string {
+	if o.p.held != nil {
+		return dataset.StoredAs(dir, name, fi)
+	}
+	return storedName(dir, name, fi)
+}
+
+// storedName is the spelling under which dir holds the existing entry fi,
+// which name reaches there: name itself, unless the directory ignores
+// case (macOS's default APFS, NTFS) and holds no entry spelled name but
+// exactly one spelled otherwise that equals it without case and is the
+// same entry by identity. A hard link to the file under another name, or
+// a name only equal without case, is never taken for it.
+func storedName(dir, name string, fi fs.FileInfo) string {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return name
+	}
+	stored := ""
+	for _, e := range ents {
+		switch {
+		case e.Name() == name:
+			return name
+		case strings.EqualFold(e.Name(), name):
+			if efi, err := os.Lstat(dir + e.Name()); err == nil && os.SameFile(fi, efi) {
+				if stored != "" {
+					return name // two candidates: neither is taken
+				}
+				stored = e.Name()
+			}
+		}
+	}
+	if stored == "" {
+		return name
+	}
+	return stored
 }
 
 // splitParent splits path after its last separator into the directory as
