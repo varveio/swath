@@ -1024,6 +1024,9 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 	if cmd.held() == nil && root != given {
 		original = given
 	}
+	if d, ok := o.sources[pf.Scheme].(cli.Diagnosed); ok {
+		d.Diagnose(cmd.diag)
+	}
 	cfg := inventory.Config{
 		Source: inventory.SourceConfig{URI: root, OriginalURI: original, Options: o.sources[pf.Scheme], SeedFrom: o.seedFrom, Narrowing: narrowing, Held: cmd.held()},
 		// A text file is always replaced (written beside its name and

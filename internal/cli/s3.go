@@ -99,11 +99,20 @@ func tracked(p *bool, on bool, set *bool) pflag.Value {
 
 func s3Defaults() any { return &s3Flagged{} }
 
+// Diagnosed is a provider's command-line options told which command they
+// serve, once the flags are parsed: swath diag, or swath resume, which
+// takes a run's diagnostic flags (diag), or another. The flag set holds
+// every flag in either, so the registration cannot tell.
+type Diagnosed interface{ Diagnose(diag bool) }
+
+// Diagnose lets swath diag list Cloudflare R2 by key ranges, an experiment
+// any other command refuses (s3.Options.RangeOnR2).
+func (o *s3Flagged) Diagnose(diag bool) { o.RangeOnR2 = diag }
+
 // s3Flags registers the S3 flag group beside the shared groups' values;
 // the returned value is filled when the flag set is parsed.
 func s3Flags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
 	o := &s3Flagged{store: registry.Shared[source.Store](shared, StoreGroup), common: registry.Shared[keyrange.Common](shared, EngineGroup)}
-	o.RangeOnR2 = diag // R2 by key ranges is an experiment
 	Define(f, Flag{Name: "s3-region", Familiar: []string{"region"}, Value: Text(&o.Region), Metavar: "NAME", Usage: "the bucket's region",
 		Long: "Default: AWS_REGION, AWS_DEFAULT_REGION, the profile's, else us-east-1."})
 	Define(f, Flag{Name: "s3-profile", Familiar: []string{"profile"}, Value: Text(&o.Profile), Metavar: "NAME", Usage: "the shared config profile to take credentials and region from",

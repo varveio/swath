@@ -120,10 +120,11 @@ func TestResumeListsByRanges(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := factory(t, "s3://bkt")
 			fs := pflag.NewFlagSet("t", pflag.ContinueOnError)
-			o := f.RegisterFlags(fs, tc.resume) // swath resume takes the diagnostic flags a run recorded
+			o := f.RegisterFlags(fs, false)
 			if err := fs.Parse(append([]string{"--anonymous", "--s3-region", "auto", "--endpoint-url", r2}, tc.args...)); err != nil {
 				t.Fatal(err)
 			}
+			o.(Diagnosed).Diagnose(tc.resume) // swath resume runs as swath diag, taking a run's diagnostic flags
 			var warned []string
 			src, err := f.Open(context.Background(), registry.Request{Root: "s3://bkt", Options: o, Workers: 1, Resume: tc.resume, Recorded: tc.recorded,
 				Warn: func(code, _ string) { warned = append(warned, code) }})

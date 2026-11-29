@@ -35,6 +35,9 @@ func openArgs(t *testing.T, root string, diag bool, warn func(code, msg string),
 	if err := fs.Parse(args); err != nil {
 		t.Fatal(err)
 	}
+	if d, ok := o.(Diagnosed); ok {
+		d.Diagnose(diag) // as the command does once its flags are parsed
+	}
 	if warn == nil {
 		warn = func(string, string) {}
 	}
