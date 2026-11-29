@@ -92,6 +92,12 @@ func TestOverlayMatchesFreshInventory(t *testing.T) {
 			for i := 0; ; i++ {
 				a, aErr := got.Page(ctx, aReq)
 				b, bErr := oracle.Page(ctx, bReq)
+				rows, rowsErr := got.PageEntries(ctx, aReq)
+				rowsExpected := a
+				rowsExpected.Evidence = listing.Evidence{}
+				if !errors.Is(rowsErr, aErr) || !reflect.DeepEqual(rows, rowsExpected) {
+					t.Fatalf("PageEntries(%q) page %d = (%+v, %v), want (%+v, %v)", prefix, i, rows, rowsErr, rowsExpected, aErr)
+				}
 				if !errors.Is(aErr, bErr) || !reflect.DeepEqual(a.Self, b.Self) || !reflect.DeepEqual(a.Entries, b.Entries) || (a.Next == "") != (b.Next == "") {
 					t.Errorf("Page(%q) page %d = (%+v, %v), want (%+v, %v)", prefix, i, a, aErr, b, bErr)
 					break

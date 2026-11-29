@@ -174,6 +174,13 @@ func rowEntry(e *listing.Entry) (localfs.Entry, error) {
 // Write fails. A complete capture includes its folder's own row even when
 // the folder is empty. A missing folder cannot be written as a patch.
 func (c *Capture) Write(ctx context.Context, dir string, summary listing.WalkSummary) error {
+	return c.WriteWithAncestors(ctx, dir, summary, nil)
+}
+
+// WriteWithAncestors includes the selected captured ancestor directory keys
+// alongside the complete folder walk. With ancestor rows, the dataset covers
+// only those exact keys and the folder, so its whole-source manifest is partial.
+func (c *Capture) WriteWithAncestors(ctx context.Context, dir string, summary listing.WalkSummary, keys []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -210,7 +217,17 @@ func (c *Capture) Write(ctx context.Context, dir string, summary listing.WalkSum
 		},
 		Collected: dataset.Collected{Metadata: localfs.Stat.String()},
 	}
-	return writeRows(ctx, dir, meta, c.rows)
+	if len(keys) == 0 {
+		return writeRows(ctx, dir, meta, c.rows)
+	}
+	ancestors, err := c.ancestorRows(keys)
+	if err != nil {
+		return err
+	}
+	meta.Scope = dataset.Scope{Kind: "whole"}
+	meta.Coverage.Complete = false
+	meta.Coverage.StopReason = "selected_exact_rows"
+	return writeRows(ctx, dir, meta, append(ancestors, c.rows...))
 }
 
 // WriteAncestors writes the selected captured directory keys to a partial
@@ -227,21 +244,10 @@ func (c *Capture) WriteAncestors(ctx context.Context, dir string, keys []string,
 		return ErrIncomplete
 	}
 
-	rows := make([]localfs.Row, 0, len(keys))
-	for _, key := range keys {
-		data, ok := c.ancestors[key]
-		if !ok {
-			return fmt.Errorf("%w: directory %q was not captured", ErrIncomplete, key)
-		}
-		rows = append(rows, localfs.Row{Key: key, Data: data})
+	rows, err := c.ancestorRows(keys)
+	if err != nil {
+		return err
 	}
-	slices.SortFunc(rows, func(a, b localfs.Row) int { return strings.Compare(a.Key, b.Key) })
-	for i := 1; i < len(rows); i++ {
-		if rows[i-1].Key == rows[i].Key {
-			return fmt.Errorf("%w: the ancestor set repeated a key", ErrIncomplete)
-		}
-	}
-
 	meta := dataset.Meta{
 		SchemaID: localfs.Schema.ID,
 		Source:   dataset.Source{Kind: "local", URI: c.uri},
@@ -254,6 +260,25 @@ func (c *Capture) WriteAncestors(ctx context.Context, dir string, keys []string,
 		Collected: dataset.Collected{Metadata: localfs.Stat.String()},
 	}
 	return writeRows(ctx, dir, meta, rows)
+}
+
+func (c *Capture) ancestorRows(keys []string) ([]localfs.Row, error) {
+	rows := make([]localfs.Row, 0, len(keys))
+	for _, key := range keys {
+		data, ok := c.ancestors[key]
+		if !ok {
+			return nil, fmt.Errorf("%w: directory %q was not captured", ErrIncomplete, key)
+		}
+		rows = append(rows, localfs.Row{Key: key, Data: data})
+	}
+	slices.SortFunc(rows, func(a, b localfs.Row) int { return strings.Compare(a.Key, b.Key) })
+	for i := 1; i < len(rows); i++ {
+		if rows[i-1].Key == rows[i].Key {
+			return nil, fmt.Errorf("%w: the ancestor set repeated a key", ErrIncomplete)
+		}
+	}
+
+	return rows, nil
 }
 
 func writeRows(ctx context.Context, dir string, meta dataset.Meta, rows []localfs.Row) error {

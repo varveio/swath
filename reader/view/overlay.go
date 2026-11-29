@@ -260,6 +260,17 @@ func prefixEnd(prefix []byte) []byte {
 // Page seeks to each visible immediate child, skipping its descendants.
 // Tokens bind to the immutable range root, so another version refuses them.
 func (o *Overlay) Page(ctx context.Context, request listing.PageRequest) (listing.Page, error) {
+	return o.page(ctx, request, true)
+}
+
+// PageEntries reads the same immediate children and next token as Page.
+// It leaves Evidence empty. Callers needing the coverage or acquisition
+// window of the whole prefix must use Page.
+func (o *Overlay) PageEntries(ctx context.Context, request listing.PageRequest) (listing.Page, error) {
+	return o.page(ctx, request, false)
+}
+
+func (o *Overlay) page(ctx context.Context, request listing.PageRequest, includeEvidence bool) (listing.Page, error) {
 	if err := o.base.checkPage(request); err != nil {
 		return listing.Page{}, err
 	}
@@ -273,11 +284,13 @@ func (o *Overlay) Page(ctx context.Context, request listing.PageRequest) (listin
 	if err != nil {
 		return listing.Page{}, err
 	}
-	e, err := o.Evidence(ctx, seekparquet.PrefixSpan(request.Prefix))
-	if err != nil {
-		return listing.Page{}, err
+	page := listing.Page{Entries: []listing.Entry{}}
+	if includeEvidence {
+		page.Evidence, err = o.Evidence(ctx, seekparquet.PrefixSpan(request.Prefix))
+		if err != nil {
+			return listing.Page{}, err
+		}
 	}
-	page := listing.Page{Evidence: e, Entries: []listing.Entry{}}
 	selection := seekparquet.Selection{Span: seekparquet.PrefixSpan(request.Prefix)}
 	if cursor != nil {
 		if cursor.Prefix != nil {

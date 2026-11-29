@@ -238,3 +238,45 @@ func TestCapturedAncestorIsAnExactPartialListing(t *testing.T) {
 		t.Fatalf("directory row = %+v, %v, want its original device", got.Entry, err)
 	}
 }
+
+func TestOnePatchIncludesCompleteFolderAndSelectedAncestors(t *testing.T) {
+	ctx := context.Background()
+	capture := newCapture(t, "a/b/", 4096)
+	if err := capture.AddAncestor(folderEntry("a/")); err != nil {
+		t.Fatal(err)
+	}
+	batch := listing.WalkBatch{Entries: []listing.Entry{folderEntry("a/b/"), folderEntry("a/b/empty/")}}
+	if err := capture.Add(batch); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	summary := listing.WalkSummary{Complete: true, Entries: 2, Evidence: listing.Evidence{Started: &now, Finished: &now, Unlocated: new(int64)}}
+	dir := filepath.Join(t.TempDir(), "patch")
+	if err := capture.WriteWithAncestors(ctx, dir, summary, []string{"a/"}); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := reader.OpenDir(ctx, dir, seekparquet.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	coverage := d.Metadata().Coverage
+	if coverage == nil || coverage.Complete == nil || *coverage.Complete {
+		t.Fatal("combined patch must describe a partial source listing")
+	}
+	inventory, err := view.Open(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	_, err = inventory.Walk(ctx, listing.WalkRequest{Workers: 1}, func(batch listing.WalkBatch) error {
+		for _, entry := range batch.Entries {
+			keys = append(keys, string(entry.Key))
+		}
+		return nil
+	})
+	if err != nil || !slices.Equal(keys, []string{"a/", "a/b/", "a/b/empty/"}) {
+		t.Fatalf("combined rows = %q, %v", keys, err)
+	}
+}

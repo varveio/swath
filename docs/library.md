@@ -442,6 +442,18 @@ unknown and special-file kinds, and rows that exceed its storage budget. It pres
 time, device, inode and link count the walk reports. Other optional columns stay null when the walk does not
 supply them. The caller chooses how to use or discard the completed dataset.
 
+A caller that observed directories above the folder can retain their exact rows with `AddAncestor`. These
+rows share the capture's byte budget. Pass the selected directory keys to `WriteWithAncestors` to save them
+with the folder in one dataset. The manifest marks that dataset partial because siblings were outside the
+walk. A range view can bind the captured folder and the selected directory rows separately. `WriteAncestors`
+writes just the selected directory rows, for example when a lookup proved the folder absent.
+
+On an experimental `view.Overlay`, `PageEntries` returns the immediate rows and continuation token without
+computing an acquisition window for the whole prefix. Use `Page` when the caller needs that evidence.
+`FileTimes` reads the kind and modification-time columns to count visible regular-file names and find the
+newest file in a prefix. It reports whether the visible ranges have complete listing evidence. A file with
+two visible names contributes two physical rows to this count.
+
 ## Run the command line
 
 A program that needs a whole run, with its flags, output, progress files and exit codes, rather than one page or
