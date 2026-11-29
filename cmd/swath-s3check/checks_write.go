@@ -136,6 +136,11 @@ func checkOverwriteOrder(t *T) error {
 	if err != nil {
 		return err
 	}
+	if part.Status == http.StatusNotFound && errorCode(part.Body) == "NoSuchUpload" {
+		// The plain PUT ended the open upload (Garage); AWS keeps it.
+		t.differ("a plain PUT of a key ends the multipart upload open for it: the next part answers 404 NoSuchUpload (AWS keeps the upload)")
+		return nil
+	}
 	if part.Status != http.StatusOK {
 		return fmt.Errorf("uploading a part: %d %s", part.Status, errorCode(part.Body))
 	}

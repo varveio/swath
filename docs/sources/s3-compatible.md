@@ -40,7 +40,7 @@ runs were on 2026-11-29 from one 4-vCPU Linux host; the hosted services do not d
 | [LocalStack](#localstack) 3.8 | stores NUL; an invalid-UTF-8 prefix lists nothing (differs) | byte order; `start-after` decoded twice (silent) | repeated tokens (silent); 1,001 keys (minor) | prefix order (differs); the bound's folder returned (stop) | raw markers, not XML (stop) | `If-Match` with a wrong ETag writes (silent) |
 | [SeaweedFS](#seaweedfs) 4.55 | `//` folded (silent); a 1,024-byte key answers 503, an invalid-UTF-8 prefix 500 (not judged) | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [versitygw](#versitygw) 1.11.0 | `//` folded (silent); NUL and 1,024-byte keys answer 500 (not judged); an invalid-UTF-8 prefix matched as raw bytes (differs) | ✓ | repeated tokens (silent) | ✓ | control characters renamed (silent) | ✓ |
-| [Garage](#garage) 2.1.0 | stores a 1,025-byte key (differs); an invalid-UTF-8 prefix refused 403 (not judged) | ✓ | ✓ | the bound's folder returned (stop) | no versioning | `If-None-Match: *` overwrites (silent) |
+| [Garage](#garage) 2.1.0 | stores a 1,025-byte key (differs); an invalid-UTF-8 prefix refused 403 (not judged) | ✓ | ✓ | the bound's folder returned (stop) | no versioning | `If-None-Match: *` overwrites (silent); a plain PUT ends an open upload (differs) |
 | [moto](#moto) 5.2.6 | stores NUL and 1,025-byte keys; refuses a key ending in a newline; an invalid-UTF-8 prefix lists nothing (differs) | ✓ | 1,001 keys (minor) | ✓ | `encoding-type` ignored, not XML (stop) | ✓ |
 | [s3proxy](#s3proxy) | UTF-16 order (stop); refuses `.` and `..` (differs) | ✓ | UTF-16 order (stop) | ✓ | ✓ | ✓ |
 | `swath-replay` | ✓ | ✓ | ✓ | ✓ | read-only | read-only |
