@@ -27,7 +27,7 @@ Notable changes per release. The human summary of the current release is in the
   (`O_DIRECTORY|O_NOFOLLOW`) instead of a `Source` path, on Linux and macOS: every directory is opened relative to
   that descriptor, one name at a time, never following a symbolic link or leaving its device, so a directory or a
   parent replaced after the program's open is not what is listed. `HeldRoot.URI` is recorded as the manifest's
-  `source.uri` and never resolved; `HeldRoot.Prefix` starts every row key and is recorded as `scope.kind` `prefix`
+  `source.uri` and never resolved; a nonempty `HeldRoot.Prefix` starts every row key and is recorded as `scope.prefix`
   (#699).
 - `command.List` (package `github.com/varveio/swath/command`, experimental) runs one `swath list` in the calling
   process from a typed `ListOptions` instead of arguments, through the code `Main` runs, and returns a `ListResult`

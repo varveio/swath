@@ -22,6 +22,7 @@ import (
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/faults"
+	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/reader"
 )
 
@@ -241,7 +242,11 @@ func TestListHeldRootManifest(t *testing.T) {
 			for _, k := range []string{"d/", "d/y", "empty/", "x"} {
 				want = append(want, c.prefix+k)
 			}
-			if keys := heldKeys(t, out); !slices.Equal(keys, want) {
+			keys := heldKeys(t, out)
+			if slices.Contains(keys, c.prefix) {
+				t.Errorf("dataset contains a row for the held directory itself at key %q", c.prefix)
+			}
+			if !slices.Equal(keys, want) {
 				t.Errorf("keys %q, want %q", keys, want)
 			}
 			var rep struct {
@@ -264,6 +269,36 @@ func TestListHeldRootManifest(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(held, dataset.ManifestName)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a dataset of the held directory was written into it: %v", err)
+	}
+}
+
+// A replacement stages a new dataset under the old one. The output
+// boundary applies to the destination, including when reached by an alias.
+func TestListHeldRootOverwrite(t *testing.T) {
+	held := t.TempDir()
+	populate(t, held, "entry")
+	out := filepath.Join(held, "out")
+	opts := ListOptions{Root: &HeldRoot{Dir: hold(t, held), URI: "u"}, Output: out}
+	_, err := List(context.Background(), opts)
+	must(t, err)
+	opts.Overwrite = true
+	_, err = List(context.Background(), opts)
+	must(t, err)
+	if got := heldKeys(t, out); !slices.Equal(got, []string{"entry"}) {
+		t.Errorf("replacement listed its own destination: %q", got)
+	}
+	before, err := os.ReadFile(filepath.Join(out, dataset.ManifestName))
+	must(t, err)
+	opts.Root.Dir = hold(t, out)
+	opts.Output = filepath.Join(t.TempDir(), "alias")
+	must(t, os.Symlink(out, opts.Output))
+	if _, err := List(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "the output is the listed directory") {
+		t.Errorf("overwrite of the held directory: %v", err)
+	}
+	after, err := os.ReadFile(filepath.Join(out, dataset.ManifestName))
+	must(t, err)
+	if !bytes.Equal(before, after) {
+		t.Error("overwrite changed the held directory's manifest")
 	}
 }
 
@@ -325,6 +360,18 @@ func TestListHeldRootNotResumed(t *testing.T) {
 		t.Errorf("the resume published a dataset: %v", err)
 	}
 	noSentinel(t, nil, filepath.Dir(out))
+}
+
+// A journal in a refused destination belongs to an earlier run.
+func TestListHeldRootForeignJournal(t *testing.T) {
+	out := t.TempDir()
+	j, err := journal.Create(out, journal.Identity{Tool: "swath"}, []string{"list", "s3://bucket"})
+	must(t, err)
+	must(t, j.Close())
+	r, err := List(context.Background(), ListOptions{Root: &HeldRoot{Dir: hold(t, t.TempDir()), URI: "u"}, Output: out})
+	if err == nil || r.Resumable {
+		t.Fatalf("held run against a previous journal: %+v %v", r, err)
+	}
 }
 
 // TestListHeldRootAsPath: a symbolic link and an unreadable directory

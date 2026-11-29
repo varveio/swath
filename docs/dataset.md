@@ -261,8 +261,9 @@ records `no_dirs` in `coverage.filters`):
 
 Under `--metadata names` (no stat) the stat columns are null.
 
-**Totals from a local dataset.** A directory's `size` and `last_modified` are its own, never its subtree's, and
-the root has no row. Summing `size` over every row gives entry bytes, directories' own `st_size` included: not
+**Totals from a local dataset.** A directory's `size` and `last_modified` are its own, never its subtree's.
+A local root has no row, so a listing from a held directory has no row with key equal to `HeldRoot.Prefix`.
+Summing `size` over every row gives entry bytes, directories' own `st_size` included: not
 the files' content bytes, and not disk usage (`allocated_bytes`). For files only, leave out `kind = 'dir'`.
 Summing `allocated_bytes` over every row, directories included, gives `swath du`'s on-disk total. Either
 SQL sum counts a hard-linked file once per name; `swath du --from-dataset DIR` counts it once where the dataset

@@ -218,7 +218,7 @@ func (s ListStatus) String() string {
 }
 
 // ListResult is how a run of List ended. Class, Cause, ExitCode and
-// Resumable are the outcome swath list records for the same end, in the run
+// Resumable (for Source) are the outcome swath list records for the same end, in the run
 // report and in DIR/.swath/error.json (the exit codes and classes of
 // docs/reference/exit-codes.md); ExitCode is what swath list exits with.
 type ListResult struct {
@@ -226,7 +226,7 @@ type ListResult struct {
 	Class     string // ok, usage, refused, fatal, incomplete, ...
 	Cause     string // the provider's class of the error, when one is known
 	ExitCode  int
-	Resumable bool // swath resume DIR can continue the run
+	Resumable bool // swath resume DIR can continue the run (always false for Root)
 	Complete  bool // the output covers its whole scope
 }
 
@@ -303,7 +303,7 @@ func List(ctx context.Context, opts ListOptions) (ListResult, error) {
 		held = &source.Held{Dir: r.Dir, URI: r.URI, Prefix: r.Prefix}
 	}
 	end := command.List(ctx, listArgs(&opts), held, stdout, stderr, progress)
-	r := ListResult{Status: ListCompleted, Class: end.Class, Cause: end.Cause, ExitCode: end.ExitCode, Resumable: end.Resumable, Complete: end.Complete}
+	r := ListResult{Status: ListCompleted, Class: end.Class, Cause: end.Cause, ExitCode: end.ExitCode, Resumable: opts.Root == nil && end.Resumable, Complete: end.Complete}
 	if end.Err == nil {
 		return r, nil
 	}

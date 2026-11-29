@@ -648,15 +648,40 @@ const fdReserve = 32
 func Run(ctx context.Context, cfg Config) (Report, error) {
 	cfg.Argv = registry.RedactArgv(cfg.Argv)
 	var rep Report
-	var err error
-	if replacing(cfg.Output) {
+	err := checkHeldOutput(cfg.Source.Held, cfg.Output.Dir)
+	switch {
+	case err != nil:
+		rep = Unstarted(cfg.Argv, cfg.Output.Dir, cfg.Attempt, err)
+	case replacing(cfg.Output):
 		rep, err = replace(ctx, cfg)
-	} else {
+	default:
 		rep, err = run(ctx, cfg)
 	}
 	cfg.finalize(&rep, err)
 	cfg.Progress.End(err)
 	return rep, err
+}
+
+// checkHeldOutput refuses the held directory before acquiring or staging
+// output there. A replacement's staging directory has a different identity.
+func checkHeldOutput(held *source.Held, out string) error {
+	if held == nil || out == "" {
+		return nil
+	}
+	root, err := held.Dir.Stat()
+	if err != nil {
+		return err
+	}
+	dest, err := os.Stat(out)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case os.SameFile(root, dest):
+		return fmt.Errorf("the output is the listed directory: %w", dataset.ErrOutIsRoot)
+	}
+	return nil
 }
 
 // replacing says the run replaces the committed local dataset in its
@@ -879,7 +904,7 @@ func run(ctx context.Context, cfg Config) (Report, error) {
 // owned is the run while it owns its output (jr is nil without one).
 func owned(ctx context.Context, cfg Config, sum Report, src registry.Source, s schema.Info, jr *runJournal) (Report, error) {
 	if ex, ok := src.(source.Excluder); ok && cfg.Output.Dir != "" {
-		if err := ex.Exclude(cfg.Output.Dir); err != nil {
+		if err := ex.Exclude(cfg.Output.final()); err != nil {
 			return sum.failed(err)
 		}
 	}

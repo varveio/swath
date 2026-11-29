@@ -525,15 +525,16 @@ r, err := command.List(ctx, command.ListOptions{
 - **`Prefix`** is `""` or a directory key ending in `/` (no empty, `.` or `..` name, no NUL). Every row key is
   `Prefix` followed by the entry's path below `Dir`, the manifest records `scope.kind` `prefix` and `scope.prefix`
   `Prefix`, and `--include` and `--exclude` patterns match the key below it. An empty prefix is `scope.kind`
-  `whole`, with keys relative to `Dir`.
+  `whole`, with keys relative to `Dir`. As with any local root, the dataset has no row for `Dir` itself at key `Prefix`.
 - **What it could not read** is accounted for as for a `Source` path: a symbolic link is listed as itself, a
   directory that cannot be opened is listed without its subtree and counted in `coverage.unreadable`, and the
   dataset is then not complete (exit 3).
 - **The output** may lie inside the tree, which then leaves it out (`coverage.exclusions`); `Dir` itself is refused
-  as the output.
-- **No resume.** A local listing keeps no journal ([stopping and resuming](resume-and-refresh.md#stopping-and-resuming)):
-  a run that did not complete is not `Resumable`, and is run again with `Overwrite`. `swath resume` of its output
-  finds nothing to resume and opens nothing.
+  as the output. The caller must choose a destination other than an ancestor of `Dir` because swath does not walk
+  above the held directory to check its ancestors.
+- **No resume.** A held-root run always returns `ListResult.Resumable == false`, so to retry, reopen the directory
+  and call `List` with the new descriptor and `Overwrite: true`. Local listings keep no journal, so `swath resume`
+  finds nothing to resume and opens no source ([stopping and resuming](resume-and-refresh.md#stopping-and-resuming)).
 
 The command line has no form of it.
 
