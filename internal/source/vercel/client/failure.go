@@ -66,8 +66,9 @@ func responseFailure(resp *http.Response, timeout time.Duration) error {
 func retryAfter(value string, now time.Time, cap time.Duration) time.Duration {
 	value = strings.TrimSpace(value)
 	if value != "" && strings.Trim(value, "0123456789") == "" {
-		seconds, err := strconv.ParseUint(value, 10, 64)
-		if err != nil || seconds > uint64(cap/time.Second) {
+		// Digits only, so not negative; a value past int64 is past any cap.
+		seconds, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || seconds > int64(cap/time.Second) {
 			return cap
 		}
 		return time.Duration(seconds) * time.Second
