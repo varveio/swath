@@ -379,11 +379,10 @@ func (c cleaner) versionsOf(s *store, key string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		held := false
 		for _, v := range p.Entries {
 			switch {
 			case v.Key == key:
-				ids, held = append(ids, v.ID), true
+				ids = append(ids, v.ID)
 			case !xmlCarries(key) && !c.written[s.name][v.Key]:
 				// The key holds what XML cannot carry, and under it is a key
 				// the run did not write: the store may have changed the key to
@@ -393,11 +392,11 @@ func (c cleaner) versionsOf(s *store, key string) ([]string, error) {
 			}
 		}
 		// A marker may be opaque (SeaweedFS, MinIO: base64, or the key with
-		// a suffix), so it is followed, never compared with the key. The
-		// key sorts before every other key it is a prefix of: a page that
-		// holds entries and none of the key's is past them.
+		// a suffix), and a store may send the key's entries among those of
+		// longer keys, so the listing, whose prefix is the key itself, is
+		// followed to its final page.
 		switch {
-		case !p.Truncated, len(p.Entries) > 0 && !held:
+		case !p.Truncated:
 			return ids, nil
 		case p.NextKeyMarker == "":
 			return nil, errors.New("listing its versions: a truncated page with no NextKeyMarker")

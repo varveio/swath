@@ -6,6 +6,9 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -187,4 +190,59 @@ func TestRecoveryOpaqueMarkers(t *testing.T) {
 		e.lostPut(t, tt, tt.vers, k)
 	}
 	e.assertNothingLeft(t, e.cleanup(t))
+}
+
+// TestRecoveryMisorderedVersions: a versions listing of the key that sends
+// an entry of a longer key (kx) between two of the key's own, one entry a
+// page. Recovery follows the markers to the final page and finds every
+// version of the key; one that ended at the first page holding none of
+// the key's would leave the rest.
+func TestRecoveryMisorderedVersions(t *testing.T) {
+	e := newEnv(t, quirks{})
+	tt := e.writer("lost")
+	k := tt.key("k")
+	for range 3 { // more than the cleanup's two passes take one page each
+		e.lostPut(t, tt, tt.vers, k)
+	}
+	// kx is not the run's: the cleanup leaves it, so it stays in every listing.
+	e.f.mu.Lock()
+	e.f.put(e.f.buckets["vbkt"], k+"x", []byte("not the run's"))
+	e.f.mu.Unlock()
+	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+		q := r.URL.Query()
+		if key != "" || !q.Has("versions") || q.Get("prefix") != k {
+			return false
+		}
+		whole := r.Clone(r.Context())
+		wq := whole.URL.Query()
+		wq.Del("key-marker")
+		wq.Del("version-id-marker")
+		whole.URL.RawQuery = wq.Encode()
+		vp, err := parseVersions(e.f.serve(whole, key).Body.Bytes())
+		if err != nil {
+			t.Error(err)
+			return false
+		}
+		es := vp.Entries
+		if i := slices.IndexFunc(es, func(v version) bool { return v.Key != k }); i > 1 {
+			es = slices.Insert(slices.Delete(slices.Clone(es), i, i+1), 1, es[i])
+		}
+		at, _ := strconv.Atoi(strings.TrimPrefix(q.Get("key-marker"), "m"))
+		fmt.Fprintf(w, "<ListVersionsResult><EncodingType>url</EncodingType><IsTruncated>%v</IsTruncated>", at+1 < len(es))
+		if at+1 < len(es) {
+			fmt.Fprintf(w, "<NextKeyMarker>m%d</NextKeyMarker><NextVersionIdMarker>x</NextVersionIdMarker>", at+1)
+		}
+		if at < len(es) {
+			v := es[at]
+			fmt.Fprintf(w, "<Version><Key>%s</Key><VersionId>%s</VersionId><IsLatest>false</IsLatest></Version>", url.QueryEscape(v.Key), v.ID)
+		}
+		fmt.Fprint(w, "</ListVersionsResult>")
+		return true
+	})
+	left := e.cleanup(t)
+	e.f.setAnswer(nil)
+	e.f.mu.Lock()
+	delete(e.f.buckets["vbkt"].objs, e.f.id(k+"x"))
+	e.f.mu.Unlock()
+	e.assertNothingLeft(t, left)
 }
