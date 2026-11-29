@@ -43,6 +43,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -65,6 +66,9 @@ type options struct {
 	timeout                                    time.Duration
 }
 
+// defaultSeed is -seed's default: order-random's corpus as published.
+const defaultSeed = 20261127
+
 func main() {
 	flag.Usage = func() {
 		fmt.Fprint(flag.CommandLine.Output(), `swath-s3check: check an S3 endpoint's listing behavior against AWS's
@@ -86,7 +90,7 @@ usage: swath-s3check -endpoint URL -region REGION -bucket SCRATCH [-versions-buc
 	flag.StringVar(&o.only, "run", "", "run only these checks (comma-separated ids)")
 	flag.StringVar(&o.skip, "skip", "", "skip these checks (comma-separated ids)")
 	flag.BoolVar(&o.costly, "costly", false, "also run the checks that write hundreds of objects")
-	flag.Uint64Var(&o.seed, "seed", 20261127, "the seed of order-random's corpus")
+	flag.Uint64Var(&o.seed, "seed", defaultSeed, "the seed of order-random's corpus")
 	flag.StringVar(&o.receipt, "receipt", "", "write the receipt (every exchange of the checks, as JSON) to this file")
 	flag.StringVar(&o.journal, "journal", "", "the journal of the run's writes (default swath-s3check-RUN.journal); with -read-only, the -plant-only run's, read")
 	flag.StringVar(&o.cleanup, "cleanup", "", "delete what an earlier run's journal records, and exit")
@@ -217,6 +221,11 @@ func (o *options) main(w io.Writer) int {
 		if r.j, err = createJournal(jpath, r.bucket, r.vers); err != nil {
 			return fail(err)
 		}
+		// Again, now that the journal exists: a path through a link or
+		// alias compares unequal until both name a file.
+		if o.receipt != "" && sameFile(o.receipt, jpath) {
+			return fail(fmt.Errorf("-receipt %s is the journal: it would be written over what the cleanup needs", o.receipt))
+		}
 	}
 	fmt.Fprintf(w, "swath-s3check %s: %s bucket %s, prefix %s, journal %s\n", buildVersion(), redactHost(u.Scheme, u.Host, o.recordEndpoint), o.bucket, root, jpath)
 	var results []*result
@@ -295,8 +304,22 @@ func (o *options) cleanupCommand(journal string) string {
 }
 
 // readOnlyCommand judges what a -plant-only run planted.
+// It selects the same checks, with the same corpus.
 func (o *options) readOnlyCommand(journal string) string {
-	return command(append(o.storeArgs(), "-read-only", "-journal", journal))
+	args := append(o.storeArgs(), "-read-only", "-journal", journal)
+	if o.only != "" {
+		args = append(args, "-run", o.only)
+	}
+	if o.skip != "" {
+		args = append(args, "-skip", o.skip)
+	}
+	if o.costly {
+		args = append(args, "-costly")
+	}
+	if o.seed != defaultSeed {
+		args = append(args, "-seed", strconv.FormatUint(o.seed, 10))
+	}
+	return command(args)
 }
 
 func (o *options) storeArgs() []string {

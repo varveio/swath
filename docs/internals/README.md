@@ -39,7 +39,7 @@ manifest's `extensions.swath`, typed rows and current-object streaming);
 | `source/` | the experimental Go library: a live `Source` ([library](../library.md)) |
 | `source/s3`, `source/gcs`, `source/azblob`, `source/local` | the library's providers, each opening a `Source`: an S3 bucket, a Google Cloud Storage bucket, an Azure Blob Storage container, a directory the caller opened ([library](../library.md)) |
 | `cmd/swath-replay` | the replay server ([swath-replay.md](swath-replay.md)) |
-| `cmd/swath-s3check` | the S3 listing contract checker ([providers/s3.md](providers/s3.md#s3-compatible-stores)) |
+| `cmd/swath-s3check` | the S3 listing contract checker ([providers/s3.md](providers/s3.md#store-conformance)) |
 | `internal/` | the lister's packages ([architecture](architecture.md#packages)) |
 | `reader/`, `objfile/` | packages of the module, importable on their own ([`reader`](../../reader/README.md), [`objfile`](../../objfile/README.md)) |
 | `docs/` | the documentation; `go test ./docs` checks the relative links of the repository's Markdown |

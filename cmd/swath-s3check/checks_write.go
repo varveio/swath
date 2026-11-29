@@ -55,7 +55,18 @@ func checkConditionalPut(t *T) error {
 			return err
 		}
 		got, err := t.get(t.bucket, p.key)
+		if err == nil && got.Status != http.StatusOK && got.Status != http.StatusNotFound {
+			err = fmt.Errorf("reading back after %s: %d %s", p.what, got.Status, errorCode(got.Body))
+		}
 		if err != nil {
+			if p.key == absent {
+				// What the write did is not known: the journal may record it
+				// refused, so an intent with no outcome sends the cleanup to
+				// recover the key.
+				if jerr := t.j.add(entry{Store: t.bucket.name, Op: "put", Key: absent}); jerr != nil {
+					return jerr
+				}
+			}
 			return err
 		}
 		stored := got.Status == http.StatusOK && string(got.Body) == p.what

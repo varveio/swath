@@ -146,18 +146,20 @@ an emoji.
 ## Check your store
 
 ```bash
-go run ./cmd/swath-s3check -list
-go run ./cmd/swath-s3check -endpoint https://STORE -region REGION -bucket SCRATCH \
+go build -o swath-s3check ./cmd/swath-s3check
+./swath-s3check -list
+./swath-s3check -endpoint https://STORE -region REGION -bucket SCRATCH \
   -versions-bucket SCRATCH-VERSIONED -costly -receipt run.json
 ```
 
 It writes small fixtures under a fresh prefix of the scratch buckets and deletes exactly what it wrote; it
 prints a verdict a check, and `-v` the rule behind each and every finding. `-receipt` keeps every request and
-answer, scrubbed of credentials and account ids. Exit status 0 means every check conforms or differs, 1 that
-one deviates, and 2 an error, or objects it could not show deleted (it prints the command that finishes the
-cleanup). A store that can only be listed is checked on a fixture: `-fixture FILE -root ROOT` writes the keys,
+answer, scrubbed of credentials and account ids. Exit status 0 means no check that ran deviated or erred:
+each conforms, differs or was skipped, and a skipped check (the versions checks without `-versions-bucket`)
+covers nothing. 1 means one deviates, and 2 an error, or objects it could not show deleted (it prints the
+command that finishes the cleanup). `go run` reports any failure as 1, so build the binary to tell them apart. A store that can only be listed is checked on a fixture: `-fixture FILE -root ROOT` writes the keys,
 and `-read-only -root ROOT` judges them. How the checks and the cleanup work is in the
-[S3 internals](../internals/providers/s3.md#s3-compatible-stores).
+[S3 internals](../internals/providers/s3.md#store-conformance).
 
 For the breadth of the S3 API beyond listing, see Ceph's
 [`s3-tests`](https://github.com/ceph/s3-tests) and Tigris's

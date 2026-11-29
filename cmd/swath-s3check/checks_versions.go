@@ -96,6 +96,10 @@ func (t *T) walkVersions(max int) ([]version, error) {
 			t.deviate(stop, "max-keys %d: a truncated page with markers %q (empty or repeated)", max, next)
 			return got, errStopped
 		}
+		if held += len(next[0]) + len(next[1]); held > maxWalkBytes { // seen keeps every marker followed
+			t.deviate(stop, "max-keys %d: the listing sent over %d MiB of names and markers in %d pages and was not done (the checks' fixtures are far smaller)", max, maxWalkBytes>>20, page+1)
+			return got, errStopped
+		}
 		seen[next] = true
 		q.KeyMarker, q.VersionIDMarker = next[0], next[1]
 	}
@@ -103,11 +107,16 @@ func (t *T) walkVersions(max int) ([]version, error) {
 	return got, errStopped
 }
 
-// ids is each entry as "key version-id", for comparing walks.
+// ids is each entry as "key version-id", and "(marker)" for a delete
+// marker, for comparing walks: an entry listed as the other kind is not
+// the same entry.
 func (t *T) ids(vs []version) []string {
 	out := make([]string, len(vs))
 	for i, v := range vs {
 		out[i] = fmt.Sprintf("%q %s", t.rel(v.Key), v.ID)
+		if v.Marker {
+			out[i] += " (marker)"
+		}
 	}
 	return out
 }

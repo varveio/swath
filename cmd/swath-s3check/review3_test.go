@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -213,7 +214,11 @@ func TestReceiptPrivate(t *testing.T) {
 	if err := (&receipt{}).write(p); err != nil {
 		t.Fatal(err)
 	}
-	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 { // Windows reports 0666 or 0444
 		t.Errorf("receipt mode %v (%v), want 0600", fi.Mode().Perm(), err)
 	}
 }

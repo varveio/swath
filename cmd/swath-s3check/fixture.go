@@ -543,8 +543,15 @@ func (c cleaner) clean(s *store, key string, p *plan) error {
 		return err
 	case marker != "" && marker != "null":
 		return c.recover(s, key) // it versions after all: the writes' versions are not known
-	case !c.gone(s, key, ""):
-		return errors.New("a plain DELETE was answered as done, and a HEAD still finds the object")
+	}
+	resp, err := c.send(s, &request{Method: http.MethodHead, Key: key})
+	switch {
+	case err != nil:
+		return err
+	case resp.Status == http.StatusNotFound && resp.Header.Get("X-Amz-Delete-Marker") == "true":
+		return c.recover(s, key) // a marker, so versions: the store versions after all
+	case resp.Status != http.StatusNotFound:
+		return fmt.Errorf("a plain DELETE was answered as done, and a HEAD answers %d", resp.Status)
 	}
 	return nil
 }

@@ -308,6 +308,10 @@ func (t *T) walk(q listQuery) ([]string, []*listPage, error) {
 			t.deviate(stop, "page %d returns a continuation token already followed", len(pages))
 			return got, pages, errStopped
 		}
+		if held += len(p.Token); held > maxWalkBytes { // seen keeps every token followed
+			t.deviate(stop, "the listing sent over %d MiB of names and tokens in %d pages and was not done (the checks' fixtures are far smaller)", maxWalkBytes>>20, len(pages))
+			return got, pages, errStopped
+		}
 		seen[p.Token] = true
 		q.Token, q.StartAfter = p.Token, ""
 	}

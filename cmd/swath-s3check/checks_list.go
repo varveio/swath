@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -196,6 +197,8 @@ func checkPrefixInvalidUTF8(t *T) error {
 	got, _, err := t.walk(listQuery{Prefix: t.key("\xc3")})
 	var se *statusError
 	switch {
+	case errors.As(err, &se) && (se.Status == http.StatusTooManyRequests || se.Code == "SlowDown"):
+		return fmt.Errorf("the prefix could not be judged: the store throttled the listing (%d %s)", se.Status, se.Code)
 	case errors.As(err, &se) && se.Status/100 == 4 && !deniedCode(se.Status, se.Code):
 		return nil // as AWS: it signs the U+FFFD form, so a signed request carrying the byte is refused (403)
 	case errors.As(err, &se) && deniedCode(se.Status, se.Code):
