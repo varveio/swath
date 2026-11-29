@@ -220,18 +220,29 @@ func parseUploads(body []byte) (*uploadsPage, error) {
 }
 
 // xmlCarries reports whether XML 1.0 text can hold s: valid UTF-8 of
-// characters XML allows (no C0 control but tab, newline and carriage
-// return; not U+FFFE or U+FFFF).
+// characters XML allows.
 func xmlCarries(s string) bool {
 	if !utf8.ValidString(s) {
 		return false
 	}
 	for _, r := range s {
-		if r < 0x20 && r != '\t' && r != '\n' && r != '\r' || r == 0xFFFE || r == 0xFFFF {
+		if !xmlChar(r) {
 			return false
 		}
 	}
 	return true
+}
+
+// xmlChar reports whether XML 1.0 allows r: no C0 control but tab,
+// newline and carriage return, not U+FFFE or U+FFFF.
+func xmlChar(r rune) bool {
+	switch r {
+	case '\t', '\n', '\r':
+		return true
+	case 0xFFFE, 0xFFFF:
+		return false
+	}
+	return r >= 0x20
 }
 
 // cref is a character reference to a character XML 1.0 does not allow.
@@ -246,7 +257,7 @@ func unXML(body []byte) (string, bool) {
 	}
 	for i := 0; i < len(body) && (at < 0 || i < at); {
 		r, n := utf8.DecodeRune(body[i:])
-		if r == utf8.RuneError && n == 1 || r < 0x20 && r != '\t' && r != '\n' && r != '\r' || r == 0xFFFE || r == 0xFFFF {
+		if r == utf8.RuneError && n == 1 || !xmlChar(r) {
 			at = i
 			break
 		}

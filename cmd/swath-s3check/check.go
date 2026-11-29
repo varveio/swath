@@ -284,8 +284,9 @@ func (t *T) walk(q listQuery) ([]string, []*listPage, error) {
 			return got, pages, err
 		}
 		pages = append(pages, p)
-		got = append(got, t.after(bound, merge(p.Keys, p.Prefixes))...)
-		for _, e := range merge(p.Keys, p.Prefixes) {
+		entries := merge(p.Keys, p.Prefixes)
+		got = append(got, t.after(bound, entries)...)
+		for _, e := range entries {
 			held += len(e)
 		}
 		switch {
@@ -348,11 +349,12 @@ func (t *T) listAll(q listQuery) (*listPage, error) {
 	if err != nil {
 		return nil, err
 	}
+	// walk has reported what is not after the bound; it is left out here too
+	notAfter := func(k string) bool { return q.StartAfter != "" && k <= q.StartAfter }
 	all := &listPage{EncodingType: "url"}
 	for _, p := range pages {
-		// walk has reported what is not after the bound; it is left out here too
-		all.Keys = append(all.Keys, slices.DeleteFunc(slices.Clone(p.Keys), func(k string) bool { return q.StartAfter != "" && k <= q.StartAfter })...)
-		all.Prefixes = append(all.Prefixes, slices.DeleteFunc(slices.Clone(p.Prefixes), func(k string) bool { return q.StartAfter != "" && k <= q.StartAfter })...)
+		all.Keys = append(all.Keys, slices.DeleteFunc(slices.Clone(p.Keys), notAfter)...)
+		all.Prefixes = append(all.Prefixes, slices.DeleteFunc(slices.Clone(p.Prefixes), notAfter)...)
 		all.Objects = append(all.Objects, p.Objects...)
 		if p.EncodingType != "url" {
 			all.EncodingType = p.EncodingType

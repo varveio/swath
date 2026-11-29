@@ -16,30 +16,41 @@ import (
 // one missing or extra is silent; one twice, or out of order, a client can
 // see and stop on.
 func (t *T) expect(what string, got, want []string) {
-	gs, ws := set(got), set(want)
-	var missing, extra []string
-	for _, w := range want {
-		if !gs[w] {
-			missing = append(missing, t.rel(w))
-		}
-	}
-	for _, g := range got {
-		if !ws[g] {
-			extra = append(extra, t.rel(g))
-		}
-	}
+	missing, extra, twice := compare(got, want)
 	if len(missing) > 0 {
-		t.deviate(silent, "%s: %d missing (%s)", what, len(missing), clip(missing))
+		t.deviate(silent, "%s: %d missing (%s)", what, len(missing), clip(t.rels(missing)))
 	}
 	if len(extra) > 0 {
-		t.deviate(silent, "%s: %d extra (%s)", what, len(extra), clip(extra))
+		t.deviate(silent, "%s: %d extra (%s)", what, len(extra), clip(t.rels(extra)))
 	}
-	if d := dups(got); len(d) > 0 {
-		t.deviate(stop, "%s: %d sent twice (%s)", what, len(d), clip(t.rels(d)))
+	if len(twice) > 0 {
+		t.deviate(stop, "%s: %d sent twice (%s)", what, len(twice), clip(t.rels(twice)))
 	}
 	if i := unordered(got); i >= 0 {
 		t.deviate(stop, "%s: not in byte order: %s after %s", what, quote(t.rel(got[i])), quote(t.rel(got[i-1])))
 	}
+}
+
+// compare is how got differs from want as a set: the entries of want it
+// lacks, those it has beyond want, and those it holds more than once,
+// each in the order of the list it is in.
+func compare(got, want []string) (missing, extra, twice []string) {
+	gs, ws := set(got), set(want)
+	for _, w := range want {
+		if !gs[w] {
+			missing = append(missing, w)
+		}
+	}
+	seen := map[string]int{}
+	for _, g := range got {
+		if !ws[g] {
+			extra = append(extra, g)
+		}
+		if seen[g]++; seen[g] == 2 {
+			twice = append(twice, g)
+		}
+	}
+	return missing, extra, twice
 }
 
 func set(ss []string) map[string]bool {
@@ -48,17 +59,6 @@ func set(ss []string) map[string]bool {
 		m[s] = true
 	}
 	return m
-}
-
-func dups(ss []string) []string {
-	seen := map[string]int{}
-	var out []string
-	for _, s := range ss {
-		if seen[s]++; seen[s] == 2 {
-			out = append(out, s)
-		}
-	}
-	return out
 }
 
 // unordered is the index of the first entry not above the one before, or -1.
@@ -320,14 +320,9 @@ func checkBoundsSpecial(t *T) error {
 		if n != "" {
 			q.StartAfter = t.key(n)
 		}
-		got, _, err := t.walk(q)
-		if errors.Is(err, errStopped) {
-			continue // recorded; the other listings still count
-		}
-		if err != nil {
+		if err := t.walkExpect("start-after "+quote(n), q, after(keys, q.StartAfter)); err != nil {
 			return err
 		}
-		t.expect("start-after "+quote(n), got, after(keys, q.StartAfter))
 	}
 	return nil
 }

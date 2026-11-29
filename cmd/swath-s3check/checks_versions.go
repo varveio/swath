@@ -156,30 +156,17 @@ func checkVersionsOrder(t *T) error {
 // got holds exactly want's entries: only then are their order and latest
 // flags judged.
 func (t *T) sameEntries(max int, got, want []version) bool {
-	g, w := t.ids(got), t.ids(want)
-	gs, ws := set(g), set(w)
-	var missing, extra []string
-	for _, s := range w {
-		if !gs[s] {
-			missing = append(missing, s)
-		}
-	}
-	for _, s := range g {
-		if !ws[s] {
-			extra = append(extra, s)
-		}
-	}
+	missing, extra, twice := compare(t.ids(got), t.ids(want))
 	if len(missing) > 0 {
 		t.deviate(silent, "max-keys %d: %d entries missing (%s)", max, len(missing), clip(missing))
 	}
 	if len(extra) > 0 {
 		t.deviate(silent, "max-keys %d: %d entries extra (%s)", max, len(extra), clip(extra))
 	}
-	d := dups(g)
-	if len(d) > 0 {
-		t.deviate(stop, "max-keys %d: %d entries sent twice (%s)", max, len(d), clip(d))
+	if len(twice) > 0 {
+		t.deviate(stop, "max-keys %d: %d entries sent twice (%s)", max, len(twice), clip(twice))
 	}
-	return len(missing)+len(extra)+len(d) == 0
+	return len(missing)+len(extra)+len(twice) == 0
 }
 
 func checkVersionsInterleave(t *T) error {
