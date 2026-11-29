@@ -144,7 +144,7 @@ chunk ranges of 2048 sorted names that share one reference-counted directory fd,
   report's `dir_opens` counts `opened`, `redescents` (opens from an ancestor), `refused` (directories not
   kept), `failed` by reason (`not_found`, `permission`, `not_directory`, `symlink`, `name_too_long`,
   `other_device`, `other_volume`, `filesystem_identity`, `other`), `peak_kept` and `max_kept`.
-- **A held root** (`OpenDir`, Linux and macOS; no command option uses it). A caller that opened the root
+- **A held root** (`OpenDir`, Linux and macOS; no command-line option uses it). A caller that opened the root
   itself (`O_DIRECTORY`, not following a link) hands the open file to the provider, which never resolves the
   root by a path: it lists the directory at a prefix below it (`""`, or a directory key `a/b/`, keys staying
   relative to the root), opening that directory and every one below it relative to the held descriptor, one
@@ -163,6 +163,15 @@ chunk ranges of 2048 sorted names that share one reference-counted directory fd,
   whose enumeration did not end (a read error), an entry whose stat failed. A walk that stops reports nothing
   more (`TestUnreadReachesTheSink`). The order stage's `order.SubtreeSink` tells when a directory's subtree
   ended; every report under it was made before.
+- **A held root's dataset** (`OpenHeld`, Linux and macOS; `command.ListOptions.Root`, through
+  `registry.Request.Held`). `OpenDir` of the whole held tree, with a key base and a label. The key base (`""`
+  or a directory key, `HeldRoot.Prefix`) starts every key and is the coverage's prefix, so the manifest's scope;
+  it names nothing below the held directory and is never opened (`descend` opens the names of a key below the
+  base only). The label (`HeldRoot.URI`) is the locator's root, so the manifest's `source.uri`; it is never
+  opened, statted or resolved, and the locator has no path. `Exclude` locates an output by the held
+  descriptor's identity (`dataset.LocateBelow`) and refuses the held directory itself. The walk, its
+  accounting and the dataset's machinery are a path root's; a local listing keeps no journal, so neither
+  is resumable.
 - **The library's live source** (`OpenLive`, `live_unix.go`; the public package `local`, Linux and macOS,
   `listing.ErrUnsupported` elsewhere). A `live.Store` over a held root, for `source.Source`'s `Page`,
   `Lookup` and `Walk` ([library](../../library.md#a-local-directory)). Its location, which page tokens are bound to, is

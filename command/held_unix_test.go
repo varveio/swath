@@ -273,15 +273,16 @@ func TestListHeldRootManifest(t *testing.T) {
 func TestListHeldRootRefused(t *testing.T) {
 	dir := hold(t, t.TempDir())
 	for name, opts := range map[string]ListOptions{
-		"no descriptor":      {Root: &HeldRoot{URI: "u"}},
-		"no URI":             {Root: &HeldRoot{Dir: dir}},
-		"a Source besides":   {Root: &HeldRoot{Dir: dir, URI: "u"}, Source: t.TempDir()},
-		"prefix without /":   {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "a"}},
-		"prefix from the /":  {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "/a/"}},
-		"prefix with ..":     {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "a/../"}},
-		"prefix with a NUL":  {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "a\x00/"}},
-		"prefix with a //":   {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "a//"}},
-		"prefix of one name": {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "/"}},
+		"no descriptor":     {Root: &HeldRoot{URI: "u"}},
+		"no URI":            {Root: &HeldRoot{Dir: dir}},
+		"a Source besides":  {Root: &HeldRoot{Dir: dir, URI: "u"}, Source: t.TempDir()},
+		"prefix without /":  {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "a"}},
+		"prefix from the /": {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "/a/"}},
+		"prefix with ..":    {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "a/../"}},
+		"prefix with a NUL": {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "a\x00/"}},
+		"prefix with a //":  {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "a//"}},
+		"prefix /":          {Root: &HeldRoot{Dir: dir, URI: "u", Prefix: "/"}},
+		"metadata names":    {Root: &HeldRoot{Dir: dir, URI: "u"}, Metadata: "names"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			opts.Output = filepath.Join(t.TempDir(), "ds")

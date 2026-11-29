@@ -23,6 +23,12 @@ Notable changes per release. The human summary of the current release is in the
   `Cells`, `Clip`, `Size`, `Count` and `Grouped` are the view's measures and number forms. `swath du` now draws its
   view with the package; what it prints is unchanged. The reader module now requires `golang.org/x/text` for the
   package's width tables (#693).
+- `command.ListOptions.Root`, a `command.HeldRoot`, lists a local directory the calling program has already opened
+  (`O_DIRECTORY|O_NOFOLLOW`) instead of a `Source` path, on Linux and macOS: every directory is opened relative to
+  that descriptor, one name at a time, never following a symbolic link or leaving its device, so a directory or a
+  parent replaced after the program's open is not what is listed. `HeldRoot.URI` is recorded as the manifest's
+  `source.uri` and never resolved; `HeldRoot.Prefix` starts every row key and is recorded as `scope.kind` `prefix`
+  (#699).
 - `command.List` (package `github.com/varveio/swath/command`, experimental) runs one `swath list` in the calling
   process from a typed `ListOptions` instead of arguments, through the code `Main` runs, and returns a `ListResult`
   (completed, canceled or failed). The error of a run that did not complete matches `ErrOutputInUse`,

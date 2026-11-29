@@ -779,13 +779,17 @@ func (c command) held() *source.Held {
 }
 
 // checkHeld refuses a held directory without its descriptor or its label,
-// or whose prefix is no directory key (localfs.CheckBase).
-func checkHeld(h *source.Held) error {
-	switch {
+// or whose prefix is no directory key (localfs.CheckBase), and the names
+// tier, which reads no directory's device (localfs.OpenDir); opts is the
+// local provider's options.
+func checkHeld(h *source.Held, opts any) error {
+	switch o, _ := opts.(*localfs.Options); {
 	case h.Dir == nil:
 		return errors.New("the held directory: no descriptor")
 	case h.URI == "":
 		return errors.New("the held directory: no URI to record")
+	case o != nil && o.Fields == localfs.Names:
+		return errors.New("--metadata names: a held directory is read at a stat tier, which gives each directory's device")
 	}
 	if err := localfs.CheckBase(h.Prefix); err != nil {
 		return fmt.Errorf("the held directory's prefix: %w", err)
@@ -847,7 +851,7 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 	case cmd.held() != nil:
 		// The local provider lists the held directory: no root is named,
 		// resolved or recorded.
-		if err := checkHeld(cmd.held()); err != nil {
+		if err := checkHeld(cmd.held(), o.sources[""]); err != nil {
 			return o, "", usageError{err}
 		}
 	case len(p.operands) == 0:
