@@ -78,6 +78,9 @@ type quirks struct {
 	markerNotRolledUp, selfPrefix bool
 	// Never seen: a listing answered 200 with an S3 <Error> body.
 	error200 bool
+	// LocalStack (2026-11-29): NextKeyMarker is the key's raw bytes, neither
+	// url-encoded nor XML-escaped, so a page ending on a C0 key is not XML.
+	rawMarkers bool
 	// Legal: a page holds at most this many entries, truncated with a
 	// token, whatever max-keys asks (0: max-keys).
 	shortPages int
@@ -710,7 +713,11 @@ func (f *fake) listVersions(w http.ResponseWriter, b *fakeBucket, q url.Values) 
 			marker = xmlText(lastE.key)
 		}
 		out.WriteString("<NextKeyMarker>")
-		xml.EscapeText(&out, []byte(marker))
+		if f.q.rawMarkers {
+			out.WriteString(lastE.key)
+		} else {
+			xml.EscapeText(&out, []byte(marker))
+		}
 		fmt.Fprintf(&out, "</NextKeyMarker><NextVersionIdMarker>%s</NextVersionIdMarker>", lastE.v.id)
 	}
 	out.WriteString("</ListVersionsResult>")

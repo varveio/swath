@@ -79,6 +79,8 @@ func (r *runner) run(ctx context.Context, checks []check) []*result {
 			t.deviate(stop, "a request got no answer within %s: %v", r.timeout, err)
 		case errors.As(err, &refused):
 			res.Verdict, res.Error = skipped, err.Error()
+		case err != nil && res.Verdict == deviates:
+			res.Error = err.Error() // the deviation stands; the check did not finish
 		case err != nil:
 			res.Verdict, res.Error = failed, err.Error()
 		}
@@ -198,10 +200,11 @@ func (r *runner) unused(ctx context.Context, s *store, strict bool) error {
 }
 
 // exit is the process's exit status for results: 2 if a check could not
-// be judged or the cleanup left objects, else 1 if one deviates, else 0.
+// be judged or finish (a deviation then an error) or the cleanup left
+// objects, else 1 if one deviates, else 0.
 func exit(results []*result, leftovers []string, interrupted bool) int {
 	switch {
-	case interrupted, len(leftovers) > 0, slices.ContainsFunc(results, func(r *result) bool { return r.Verdict == failed }):
+	case interrupted, len(leftovers) > 0, slices.ContainsFunc(results, func(r *result) bool { return r.Verdict == failed || r.Error != "" && r.Verdict == deviates }):
 		return 2
 	case slices.ContainsFunc(results, func(r *result) bool { return r.Verdict == deviates }):
 		return 1

@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -212,5 +213,46 @@ func TestReceiptPrivate(t *testing.T) {
 	}
 	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("receipt mode %v (%v), want 0600", fi.Mode().Perm(), err)
+	}
+}
+
+// TestDeviationKeptAfterError: a check that finds a deviation and then
+// cannot finish keeps the deviation, with the error beside it, and the run
+// exits 2 (LocalStack 4.14's token-resume: keys missing, then a 500).
+func TestDeviationKeptAfterError(t *testing.T) {
+	e := newEnv(t, quirks{})
+	lossy := check{id: "lossy", run: func(t *T) error {
+		t.deviate(silent, "2 missing")
+		return errors.New("500 InternalError")
+	}}
+	res := e.r.run(context.Background(), []check{lossy})
+	if res[0].Verdict != deviates || res[0].Severity != silent || res[0].Error == "" {
+		t.Errorf("got %s %s %q, want deviates silent with the error", res[0].Verdict, res[0].Severity, res[0].Error)
+	}
+	if got := exit(res, nil, false); got != 2 {
+		t.Errorf("exit %d, want 2: the check did not finish", got)
+	}
+}
+
+// TestUnXML: what XML 1.0 cannot carry, raw or as a character reference,
+// and the element holding it; what it allows is not flagged.
+func TestUnXML(t *testing.T) {
+	for _, c := range []struct {
+		body string
+		elem string
+		bad  bool
+	}{
+		{"<A><Key>x\x01</Key></A>", "Key", true},
+		{"<A><NextContinuationToken>c&#x01;/x</NextContinuationToken></A>", "NextContinuationToken", true},
+		{"<A><Prefix>\xc3</Prefix></A>", "Prefix", true},
+		{"<A><K>&#16;</K></A>", "K", true},
+		{"<A><K>&#31;</K></A>", "K", true},
+		{"<A><K>&#9;&#10;&#13;&#x9;&#xA;&#xD;&#32;&#x20;</K></A>", "", false},
+		{"<A><K>tab\there</K></A>", "", false},
+	} {
+		elem, bad := unXML([]byte(c.body))
+		if bad != c.bad || elem != c.elem {
+			t.Errorf("%q: got %q %v, want %q %v", c.body, elem, bad, c.elem, c.bad)
+		}
 	}
 }

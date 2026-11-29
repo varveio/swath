@@ -194,6 +194,8 @@ func quirkCases() []quirkCase {
 		{"inclusiveStartAfter", quirks{inclusiveStartAfter: true}, map[string]string{"start-after-exclusive": "deviates stop", "start-after-byte-order": "deviates stop", "start-after-in-folder": "deviates stop", "start-after-tokens": "deviates stop", "bounds-special": "deviates stop", "delimiter-start-after": "deviates stop", "long-key-bounds": "deviates stop"}},
 		// Legal: pages shorter than max-keys, with a token. Nothing deviates.
 		{"shortPages", quirks{shortPages: 2}, map[string]string{}},
+		// A 200 that is not XML is the store's fault, named, not a check error.
+		{"rawMarkers", quirks{rawMarkers: true}, map[string]string{"versions-order": "deviates stop", "versions-interleave": "deviates stop", "versions-latest": "deviates stop"}},
 		{"truncatedNoToken", quirks{truncatedNoToken: true}, map[string]string{"start-after-tokens": "deviates stop", "delimiter-paginated": "deviates stop", "long-key-bounds": "deviates stop", "token-resume": "deviates stop", "page-shape": "deviates stop", "max-keys-cap": "deviates stop"}},
 		{"literalPlus", quirks{literalPlus: true}, map[string]string{"bounds-special": "deviates silent", "prefixes-encoded-order": "deviates silent", "encoding-roundtrip": "deviates silent"}},
 		{"ignoreIfNoneMatch", quirks{ignoreIfNoneMatch: true}, map[string]string{"conditional-put": "deviates silent"}},

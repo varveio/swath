@@ -4,11 +4,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -222,7 +224,7 @@ func (t *T) list(q listQuery) (*listPage, error) {
 	}
 	p, err := parseList(resp.Body)
 	if err != nil {
-		return nil, err
+		return nil, t.notXML("ListObjectsV2", resp.Body, err)
 	}
 	t.shape(q, p)
 	return p, nil
@@ -397,7 +399,56 @@ func (t *T) listVersions(q versionsQuery) (*versionsPage, error) {
 	if resp.Status != http.StatusOK {
 		return nil, &statusError{resp.Status, errorCode(resp.Body)}
 	}
-	return parseVersions(resp.Body)
+	vp, err := parseVersions(resp.Body)
+	if err != nil {
+		return nil, t.notXML("ListObjectVersions", resp.Body, err)
+	}
+	return vp, nil
+}
+
+// notXML judges a 200 answer that does not parse. One that holds what XML
+// 1.0 cannot carry (a C0 control, raw or as a character reference; bytes
+// that are not UTF-8) is the store's: a stop, naming the element, and the
+// listing ends there (errStopped). Anything else is an error of the check.
+func (t *T) notXML(what string, body []byte, err error) error {
+	elem, ok := unXML(body)
+	if !ok {
+		return err
+	}
+	t.deviate(stop, "a 200 answer to %s is not XML: <%s> holds what XML 1.0 cannot carry (%v)", what, elem, err)
+	return errStopped
+}
+
+// cref is a character reference to a character XML 1.0 does not allow.
+var cref = regexp.MustCompile(`&#(x0*[0-8bBcCeEfF]|x0*1[0-9a-fA-F]|0*[0-8]|0*1[124-9]|0*2[0-9]|0*3[01]);`)
+
+// unXML finds the first thing in body XML 1.0 cannot carry and the
+// element holding it.
+func unXML(body []byte) (string, bool) {
+	at := -1
+	if m := cref.FindIndex(body); m != nil {
+		at = m[0]
+	}
+	for i := 0; i < len(body) && (at < 0 || i < at); {
+		r, n := utf8.DecodeRune(body[i:])
+		if r == utf8.RuneError && n == 1 || r < 0x20 && r != '\t' && r != '\n' && r != '\r' || r == 0xFFFE || r == 0xFFFF {
+			at = i
+			break
+		}
+		i += n
+	}
+	if at < 0 {
+		return "", false
+	}
+	open := bytes.LastIndexByte(body[:at], '<')
+	if open < 0 {
+		return "?", true
+	}
+	name := body[open+1 : at]
+	if end := bytes.IndexAny(name, " />"); end >= 0 {
+		name = name[:end]
+	}
+	return string(name), true
 }
 
 // quote is keys as %q, comma-separated, for findings.
