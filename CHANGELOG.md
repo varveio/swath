@@ -58,6 +58,13 @@ Notable changes per release. The human summary of the current release is in the
   `--all-versions`, `--seed-from` or range-engine control, and its dataset runs cannot be resumed; `swath
   resume` continues a run by key ranges, as the run that wrote its journal listed. A library walk of an R2
   bucket is refused ([Cloudflare R2](docs/sources/s3.md#cloudflare-r2)).
+- Vercel Blob is a source: `vercel://store_ID[/prefix]` lists the current blobs of one store for `swath list`,
+  `swath du` and a dataset (schema `swath/vercel-objects/v1`: `key`, `size`, `last_modified` from Vercel's
+  upload time, and `etag`). It reads `BLOB_READ_WRITE_TOKEN`, which must be the named store's; swath only
+  lists. The store is walked folder by folder, as `--s3-listing tree` walks a bucket, with four workers by
+  default and the same memory bounds. Not supported: `--anonymous`, versions, `swath resume`, `--seed-from`
+  and the range-engine controls. The reader gains the schema (`reader.VercelObjectsV1`, `VercelObject`,
+  `DecodeVercelObject`), and `verify.py` checks such a dataset ([Vercel Blob](docs/sources/vercel.md)).
 
 ### Changed
 
