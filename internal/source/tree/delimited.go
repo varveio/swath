@@ -113,6 +113,9 @@ var DelimitedCounters = []counters.Def{
 	{Key: "tree.violations.token", Kind: counters.Count, Unit: "pages", Help: "a truncated page without a continuation token, or with one the folder already returned: the run stops, protocol"},
 	{Key: "tree.scope_exact_prefixes", Kind: counters.Count, Unit: "scopes", Help: "partial scopes filtered by raw bytes on a service that matches and folds prefixes without normalizing names"},
 	{Key: "tree.scope_exact_aliases", Kind: counters.Count, Unit: "folders", Help: "out-of-scope folders skipped on a byte-exact service whose normalized names could overlap the partial prefix"},
+	{Key: "tree.resume_folders_reread", Kind: counters.Count, Unit: "folders", Help: "folders on the path to a resumed run's last published key, read whole again to drop what sorts at or before it"},
+	{Key: "tree.resume_skipped_folders", Kind: counters.Count, Unit: "folders", Help: "child folders wholly before a resumed run's last published key: left out without a request"},
+	{Key: "tree.resume_skipped_objects", Kind: counters.Count, Unit: "objects", Help: "objects listed again by a resumed run at or before its last published key: left out"},
 }
 
 const (
@@ -143,6 +146,9 @@ const (
 	cViolationToken
 	cScopeExactPrefixes
 	cScopeExactAliases
+	cResumeReread
+	cResumeSkippedFolders
+	cResumeSkippedObjects
 	numDelimitedCounters
 )
 
@@ -177,6 +183,11 @@ type Delimited[P any] struct {
 	l   FolderLister[P]
 	opt DelimitedOptions[P]
 
+	// after is the key a restarted walk lists after (Restart), when
+	// restarted: set before the walk starts, read-only during it.
+	after     string
+	restarted bool
+
 	staged                atomic.Int64 // what the folders being read hold now
 	advanced, emptyChains atomic.Int64 // Frontier
 }
@@ -204,6 +215,20 @@ func NewDelimited[P any](l FolderLister[P], opt DelimitedOptions[P]) *Delimited[
 // Root is the walk's first folder: the scope's deepest folder.
 func (d *Delimited[P]) Root() FolderRange {
 	return FolderRange{Prefix: d.opt.Select[:strings.LastIndexByte(d.opt.Select, '/')+1]}
+}
+
+// Restart makes the walk emit only the keys that sort after key after, a
+// key of the scope a previous walk emitted (a journaled run's last
+// published key; source.Resumable's contract). It must be called before
+// the walk starts. The walk still starts at Root and reads whole every
+// folder on the path down to after (resume): no listing is ever started
+// at a key.
+func (d *Delimited[P]) Restart(after string) error {
+	if !strings.HasPrefix(after, d.opt.Select) {
+		return fmt.Errorf("tree listing: cannot restart after %+q: it is not a key of the scope %+q", after, d.opt.Select)
+	}
+	d.after, d.restarted = after, true
+	return nil
 }
 
 // Staged is what the folders being read hold now (0 once every Read has
@@ -252,6 +277,9 @@ func (d *Delimited[P]) Read(ctx context.Context, r FolderRange, out *Out[struct{
 		if entries, err = d.scope(r.Prefix, entries); err != nil {
 			return err
 		}
+	}
+	if d.restarted {
+		entries = d.resume(r.Prefix, entries)
 	}
 	if err := emit(out, entries); err != nil {
 		return err
@@ -467,6 +495,52 @@ func (d *Delimited[P]) scope(prefix string, entries []entry[P]) ([]entry[P], err
 	}
 	clear(entries[len(kept):]) // dropped rows release their strings
 	return kept, nil
+}
+
+// resume keeps the entries of folder prefix, read whole, checked and
+// sorted as on any walk, that a walk restarted after key K (Restart) still
+// has to emit:
+//
+//   - an object is kept when its key sorts after K;
+//   - the child folder whose prefix K starts with holds K (K may be its
+//     marker): it is kept, and its own read drops its entries up to K;
+//   - any other child folder F at or before K is wholly before K: F is not
+//     a prefix of K, so F and K differ at a byte within F, where F's is the
+//     smaller, and every key below F shares that byte. It is dropped
+//     without a request;
+//   - a child folder after K is wholly after it, by the same argument, and
+//     is kept.
+//
+// Only a folder whose prefix K starts with can hold an entry at or before
+// K: any other folder the walk reaches was kept as wholly after K, and is
+// handed on untouched. So the folders read again are K's ancestors (and
+// K's own folder), one per '/' of K below the walk's root, plus one.
+//
+// The keys emitted are those of an unrestarted walk that sort after K, in
+// the same order, provided the store answers each folder as it did: every
+// key of a dropped folder starts with that folder's raw bytes (list
+// checks it at every level), and scope has already applied.
+func (d *Delimited[P]) resume(prefix string, entries []entry[P]) []entry[P] {
+	k := d.after
+	if !strings.HasPrefix(k, prefix) {
+		return entries
+	}
+	d.inc(cResumeReread)
+	kept := entries[:0]
+	for _, e := range entries {
+		switch {
+		case e.folder && strings.HasPrefix(k, e.row.Key):
+			kept = append(kept, e)
+		case e.row.Key > k:
+			kept = append(kept, e)
+		case e.folder:
+			d.inc(cResumeSkippedFolders)
+		default:
+			d.inc(cResumeSkippedObjects)
+		}
+	}
+	clear(entries[len(kept):]) // dropped rows release their strings
+	return kept
 }
 
 // stem is NFD(r) up to and including its last starter (canonical

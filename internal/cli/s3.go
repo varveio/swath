@@ -139,7 +139,7 @@ func s3Flags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
 		})})
 	Define(f, Flag{Name: "s3-listing", Metavar: "auto|range|tree", Default: string(s3.ListingAuto),
 		Usage: "list by key ranges (range) or folder by folder (tree)",
-		Long:  "auto: key ranges, except on Cloudflare R2 (--s3-compat), which does not list keys in byte order: folder by folder there. tree lists each folder by continuation tokens, read whole and sorted in memory; no --all-versions, and a dataset run cannot be resumed. Part of the resume identity.",
+		Long:  "auto: key ranges, except on Cloudflare R2 (--s3-compat), which does not list keys in byte order: folder by folder there. tree lists each folder by continuation tokens, read whole and sorted in memory; no --all-versions. Part of the resume identity.",
 		Value: Func(func(v string) error {
 			l, err := s3.ParseListing(v)
 			o.Listing = l
@@ -169,11 +169,16 @@ func openS3(ctx context.Context, req registry.Request) (registry.Source, error) 
 	}
 	opt.Workers, opt.Warn = req.Workers, req.Warn
 	if req.Resume && (opt.Listing == s3.ListingAuto || opt.Listing == "") {
-		// A journal is a range listing's: the folder walk keeps none. So a
-		// run whose recorded command names no listing was listed by key
-		// ranges, also on an endpoint where auto now walks folders (a run
-		// started before --s3-listing existed), and continues that way.
+		// A run whose recorded command names no listing continues as its
+		// journal says it listed: folder by folder when its identity
+		// records the folder walk (s3.OpenedTree.Identity), else by key
+		// ranges, also on an endpoint where auto now walks folders (a
+		// run started before --s3-listing existed, whose journal is a
+		// range listing's).
 		opt.Listing = s3.ListingRange
+		if s3.RecordedTree(req.Recorded) {
+			opt.Listing = s3.ListingTree
+		}
 	}
 
 	if opt.AllVersions {
@@ -191,27 +196,19 @@ func openS3(ctx context.Context, req registry.Request) (registry.Source, error) 
 	case *s3.Opened[s3.Object]:
 		return &s3Source[s3.Object]{registry.From(o.Bound()), o}, nil
 	case *s3.OpenedTree:
-		return &s3TreeSource{registry.From(o.Bound()), o, req.Warn}, nil
+		return &s3TreeSource{registry.From(o.Bound()), o}, nil
 	default:
 		return nil, fmt.Errorf("S3: unexpected inventory type %T", o)
 	}
 }
 
-// treeDatasetNotice: a dataset run of the folder walk keeps no journal.
-const treeDatasetNotice = "a folder-by-folder listing (--s3-listing tree) keeps no journal: if this dataset run is interrupted, swath resume cannot continue it; run the command again"
-
-// s3TreeSource is the folder walk as a run takes it; a dataset run is told
-// that it cannot be resumed.
+// s3TreeSource is the folder walk as a run takes it.
 type s3TreeSource struct {
 	registry.Bound[s3.Object]
 	*s3.OpenedTree
-	warn func(code, msg string)
 }
 
 func (o *s3TreeSource) Run(ctx context.Context, env registry.Env) (order.Stats, parquetout.Encoder, error) {
-	if env.Router != nil && o.warn != nil {
-		o.warn(source.WarnTreeListing, treeDatasetNotice)
-	}
 	st, enc, err := o.Bound.Run(ctx, env)
 	if le := (*tree.FolderLimitError)(nil); errors.As(err, &le) {
 		err = fmt.Errorf("%w; --s3-listing range lists by key ranges and holds no folder (on Cloudflare R2 it can miss keys without an error)", err)
@@ -234,6 +231,7 @@ var (
 	_ source.Faulted    = (*s3TreeSource)(nil)
 	_ source.Advancing  = (*s3TreeSource)(nil)
 	_ source.Requested  = (*s3TreeSource)(nil)
+	_ source.Resumable  = (*s3TreeSource)(nil)
 )
 
 // options are the S3 options the command line gives: the S3 flags, the

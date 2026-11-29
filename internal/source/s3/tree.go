@@ -25,7 +25,7 @@ import (
 // relies on no page or seek order, so it serves a store whose listing is
 // not in byte order (Cloudflare R2). Rows are the range engine's: schema
 // swath/s3-objects/v1, the same mapping (provider.rows) and spill codec.
-// No resume: a dataset run keeps no journal.
+// A dataset run resumes after its last published key (OpenedTree.Restart).
 type Tree struct {
 	*tree.Walker[struct{}, struct{}, Object]
 	objhttp.Activity
@@ -124,6 +124,7 @@ var (
 	_ source.Advancing = (*OpenedTree)(nil)
 	_ source.Requested = (*OpenedTree)(nil)
 	_ source.Priced    = (*OpenedTree)(nil)
+	_ source.Resumable = (*OpenedTree)(nil)
 )
 
 // Bound is the provider bound to its row schema.
@@ -151,18 +152,41 @@ func (o *OpenedTree) Tariff() (float64, string) { return o.opened().Tariff() }
 func (o *OpenedTree) opened() *Opened[Object] { return &Opened[Object]{p: o.t.p, root: o.root} }
 
 // Identity is the range listing's fields and listing tree: a journal of one
-// listing never resumes as the other (a tree run keeps none yet).
+// listing never resumes as the other.
 func (o *OpenedTree) Identity() source.Identity {
 	id := o.opened().Identity()
-	id.Fields = append(id.Fields, source.IdentityField{Name: "listing", Value: "tree"})
+	id.Fields = append(id.Fields, source.IdentityField{Name: identityListing, Value: string(ListingTree)})
 	return id
 }
 
-// Capabilities: a folder is read whole by continuation tokens and sorted
-// here; no resume yet (docs/internals/tree-sources.md).
-func (o *OpenedTree) Capabilities() source.Capabilities {
-	return source.Capabilities{Seek: source.SeekTokenOnly, Order: source.OrderNone}
+// identityListing names the identity field only the folder walk records.
+const identityListing = "listing"
+
+// RecordedTree reports whether fields, a journal's record of an S3 run's
+// identity, are the folder walk's: a resume whose recorded command names
+// no listing then walks folders, as the run did.
+func RecordedTree(fields []source.IdentityField) bool {
+	return slices.ContainsFunc(fields, func(f source.IdentityField) bool {
+		return f.Name == identityListing && f.Value == string(ListingTree)
+	})
 }
+
+// Capabilities: a folder is read whole by continuation tokens and sorted
+// here. A dataset run resumes (Restart), except through a supplied client
+// that does not name its route (Routed), as the range listing declines
+// (Opened.Capabilities); --max-keys, its other exception, the folder walk
+// refuses (treeRefusal).
+func (o *OpenedTree) Capabilities() source.Capabilities {
+	p := o.t.p
+	return source.Capabilities{Resume: p.opt.Client == nil || p.route != "", Seek: source.SeekTokenOnly, Order: source.OrderNone}
+}
+
+// Restart continues after the last published key (source.Resumable): the
+// walk starts at its root again and reads whole the folders on the path
+// to after, dropping what sorts at or before it and never listing a
+// folder wholly before it (tree.Delimited.Restart). No start-after is
+// sent: the store's order is relied on no more than on a first run.
+func (o *OpenedTree) Restart(after string) error { return o.t.d.Restart(after) }
 
 // Report is the walk's statistics: its objects, bytes, folders and
 // pages, the client's requests and retries. Its coverage is complete only
