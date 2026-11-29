@@ -26,7 +26,9 @@ const walkWorkers = 64
 // one continuation chain (Sequential). An object listed without a size is
 // listing.ErrInvalidPage, and each range's keys are checked strictly
 // ascending and apart from every other range's (live.Count). Its errors
-// are classed as the source's other calls' are.
+// are classed as the source's other calls' are. A page whose client
+// retries are exhausted fails the walk (FailExhausted): ErrUnavailable,
+// not asked again for as long as ctx lives.
 //
 // On a Cloudflare R2 endpoint a walk is refused (listing.ErrUnsupported):
 // R2 does not list keys in byte order, so the range engine could miss
@@ -42,7 +44,7 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 	}
 
 	p, err := New(ctx, Options{Bucket: l.bucket, Prefix: string(w.Prefix), Workers: workers, Client: l.client, NeedSize: true,
-		Policy: keyrange.Policy{Sequential: workers == 1}})
+		Policy: keyrange.Policy{Sequential: workers == 1, FailExhausted: true}})
 	if err != nil {
 		return failure(ctx, err)
 	}

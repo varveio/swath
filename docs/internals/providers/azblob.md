@@ -130,15 +130,18 @@ hierarchical account can answer it that way is unverified. A 403 `AuthorizationP
 nothing: a container SAS met it on a flat account and on a hierarchical one alike. A call whose retries were spent
 on transient failures (5xx, throttling, timeouts: `objhttp.Requeue`) decides nothing: the round is asked again
 after the engine's requeue backoff (`keyrange.RequeueBackoff`), as a listing page is, for as long as the run
-lives, so a service that never answers stops as stuck (exit 75), never refused; an endpoint nothing ever
+lives, so a service that never answers stops as stuck (exit 75), never refused (a library walk, `Policy.FailExhausted`,
+fails with that call's error instead, class unavailable); an endpoint nothing ever
 answered at (objhttp's fail-fast) stops as unreachable (exit 75); with `--azure-assume-flat` the listing reaches
 the same stop. (3) Anything else (a refusal, another code or a missing header
 there too, another failure, no Data Lake host) is unknown. For current blobs, a directory listing can
 establish HNS; otherwise the source refuses unless `--azure-assume-flat` asserts a flat namespace.
 A reported hierarchical namespace always selects tree listing, even beside that assertion. The probe
-requeues transient failures with the admission backoff and preserves cancellation;
-`namespace_probe_requests` counts probe attempts and `namespace_probe_requeues` reports outer retries
-when nonzero. An assertion still permits probing an unknown namespace; an affirmative HNS answer
+follows empty continuing pages until the first entry or the end of the listing, using the bounded token window
+to detect repeated continuation markers. It requeues transient failures at the same marker with the admission
+backoff and preserves cancellation. The report counts probe attempts (`namespace_probe_requests`),
+empty pages whose markers the probe followed (`namespace_probe_empty_pages`), and outer retries
+(`namespace_probe_requeues`) when nonzero. An assertion still permits probing an unknown namespace; an affirmative HNS answer
 always wins. Signed authentication failures on the Blob endpoint retain their class without a Data Lake fallback
 or listing probe. A Data Lake authentication failure after a silent Blob header does not preclude
 probing the Blob endpoint.
