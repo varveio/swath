@@ -115,7 +115,7 @@ var DelimitedCounters = []counters.Def{
 	{Key: "tree.scope_exact_aliases", Kind: counters.Count, Unit: "folders", Help: "out-of-scope folders skipped on a byte-exact service whose normalized names could overlap the partial prefix"},
 	{Key: "tree.resume_folders_reread", Kind: counters.Count, Unit: "folders", Help: "folders on the path to a resumed run's last published key, read whole again to drop what sorts at or before it"},
 	{Key: "tree.resume_skipped_folders", Kind: counters.Count, Unit: "folders", Help: "child folders wholly before a resumed run's last published key: left out without a request"},
-	{Key: "tree.resume_checked_folders", Kind: counters.Count, Unit: "folders", Help: "child folders wholly before a resumed run's last published key whose name has another Unicode spelling: read again for the checks alone, nothing of them emitted"},
+	{Key: "tree.resume_checked_folders", Kind: counters.Count, Unit: "folders", Help: "folders wholly before a resumed run's last published key that are read again to be checked, nothing of them emitted: those whose name may have another Unicode spelling, and every folder below one"},
 	{Key: "tree.resume_skipped_objects", Kind: counters.Count, Unit: "objects", Help: "objects listed again by a resumed run at or before its last published key: left out"},
 }
 
@@ -514,34 +514,49 @@ func (d *Delimited[P]) scope(prefix string, entries []entry[P]) ([]entry[P], err
 //   - any other child folder F at or before K is wholly before K: F is not
 //     a prefix of K, so F and K differ at a byte within F, where F's is the
 //     smaller, and every key below F shares that byte. It is dropped
-//     without a request, unless its name has another Unicode spelling
-//     (respellable) on a store that may merge spellings (not
-//     ExactPrefixes): there the store can answer for a folder of another
-//     spelling, after K, under F's name, once a key of F's spelling is
-//     added before the resume. Such a folder is kept, to be read: list
-//     then stops on a key that does not start with F, as a first walk
-//     does, and of a folder that passes nothing is emitted (below);
+//     without a request when its name is spelled once (SpelledOnce), or
+//     the store matches names by their bytes (ExactPrefixes). Otherwise
+//     the store may answer under F's name for a folder of another
+//     spelling, whose bytes sort after K or begin K, once a key of F's
+//     spelling is added between the run and its resume: the keys of that
+//     folder after K, untouched, would be dropped with F. Such a folder is
+//     kept, to be checked;
 //   - a child folder after K is wholly after it, by the same argument, and
-//     is kept.
+//     is kept: it is read as on a first walk, checks included.
 //
-// Only a folder whose prefix K starts with can hold an entry at or before
-// K: any other folder the walk reaches was kept as wholly after K, and is
-// handed on untouched. So the folders read again are K's ancestors (and
-// K's own folder), one per '/' of K below the walk's root, plus one.
+// A folder kept to be checked is read whole, with every folder below it,
+// whatever their names, and emits nothing: every key below a folder that
+// passes starts with that folder's raw bytes at every level (list), so
+// lies before K, and a key of another spelling stops the run (protocol) as
+// it stops a first walk. Its objects are dropped and its child folders
+// kept for the same check.
+//
+// So the folders read again are K's ancestors and K's own folder, one per
+// '/' of K below the walk's root, plus one, and the subtrees kept to be
+// checked: none in a bucket whose folder names before K are spelled once.
 //
 // The keys emitted are those of an unrestarted walk that sort after K, in
-// the same order, provided the store answers each folder as it did: every
-// key of a dropped folder starts with that folder's raw bytes (list
-// checks it at every level), and scope has already applied.
+// the same order, provided the store answers each folder as it did; where
+// it does not, a key present throughout that sorts after K is emitted or
+// the run stops. A dropped folder's name is spelled once, so the store
+// groups under it only keys that start with its bytes.
 func (d *Delimited[P]) resume(prefix string, entries []entry[P]) []entry[P] {
 	k := d.after
 	if !strings.HasPrefix(k, prefix) {
 		if prefix > k {
 			return entries
 		}
-		// A folder wholly before K, read for its checks alone.
-		clear(entries)
-		return entries[:0]
+		// A folder wholly before K, read to be checked: so is every
+		// folder below it, and nothing of it is emitted.
+		kept := entries[:0]
+		for _, e := range entries {
+			if e.folder {
+				d.inc(cResumeCheckedFolders)
+				kept = append(kept, e)
+			}
+		}
+		clear(entries[len(kept):])
+		return kept
 	}
 	d.inc(cResumeReread)
 	kept := entries[:0]
@@ -551,7 +566,7 @@ func (d *Delimited[P]) resume(prefix string, entries []entry[P]) []entry[P] {
 			kept = append(kept, e)
 		case e.row.Key > k:
 			kept = append(kept, e)
-		case e.folder && !d.opt.ExactPrefixes && respellable(e.row.Key[len(prefix):]):
+		case e.folder && !d.opt.ExactPrefixes && !SpelledOnce(e.row.Key[len(prefix):]):
 			d.inc(cResumeCheckedFolders)
 			kept = append(kept, e)
 		case e.folder:
@@ -562,12 +577,6 @@ func (d *Delimited[P]) resume(prefix string, entries []entry[P]) []entry[P] {
 	}
 	clear(entries[len(kept):]) // dropped rows release their strings
 	return kept
-}
-
-// respellable reports that name has a canonically equivalent spelling of
-// other bytes: it is not both NFC and NFD (pure ASCII is both).
-func respellable(name string) bool {
-	return !norm.NFC.IsNormalString(name) || !norm.NFD.IsNormalString(name)
 }
 
 // stem is NFD(r) up to and including its last starter (canonical

@@ -66,7 +66,7 @@ func TestDelimitedRestart(t *testing.T) {
 						if i == 0 || asked[i-1] != p {
 							reread++
 						}
-					case p < k && !respelled(p):
+					case p < k && !checked(k, p):
 						t.Fatalf("%s: listed folder %+q, wholly before the key (requests %q)", what, p, asked)
 					}
 				}
@@ -146,9 +146,20 @@ func TestDelimitedRestartValidates(t *testing.T) {
 	}
 }
 
-// respelled reports that the name of folder p has another Unicode
-// spelling: a restarted walk reads such a folder before its key for the
-// checks alone (Delimited.resume).
-func respelled(p string) bool {
-	return respellable(p[strings.LastIndexByte(strings.TrimSuffix(p, "/"), '/')+1:])
+// checked reports that a walk restarted after k may read folder p, which
+// is wholly before k: the folder where p's path leaves k's has a name that
+// may have another Unicode spelling, so it and every folder below it are
+// read to be checked (Delimited.resume).
+func checked(k, p string) bool {
+	at := 0
+	for {
+		i := strings.IndexByte(p[at:], '/')
+		if i < 0 {
+			return false
+		}
+		if !strings.HasPrefix(k, p[:at+i+1]) {
+			return !SpelledOnce(p[at : at+i+1])
+		}
+		at += i + 1
+	}
 }

@@ -176,17 +176,26 @@ read whole, checked, scoped and sorted:
   drops its entries up to `K`;
 - any other child folder `F` at or before `K` is wholly before `K`, and is dropped without a request: `F` is
   not a prefix of `K`, so the two differ at a byte within `F` where `F`'s is the smaller, and every key below
-  `F` shares that byte (list checks at every level that a folder's keys start with its raw bytes). The
-  exception is a folder whose name has another Unicode spelling (it is not both NFC and NFD) on a store that
-  may merge spellings: a key added under such a spelling between the run and its resume can make the store name
-  a folder after `K` by a spelling before it. That folder is read, for the checks alone
-  (`tree.resume_checked_folders`): a key that does not start with its bytes stops the run (`protocol`) as on a
-  first walk, and nothing of a folder that passes is emitted;
+  `F` shares that byte (list checks at every level that a folder's keys start with its raw bytes). That
+  holds only when the store groups under `F` no key of other bytes, which a store that matches names by a
+  normalized form (R2) can do: a key added between the run and its resume under another spelling of a folder
+  after `K` can make the store name that folder by a spelling before `K`. So `F` is dropped unread only when its
+  name is spelled once, or the store matches by raw bytes (`ExactPrefixes`). A name is spelled once
+  (`tree.SpelledOnce`) when it is valid UTF-8 and every rune is its own decomposition, a starter, and begins
+  no other rune's all-starter decomposition: no other bytes then have its NFD form. Being both NFC and NFD is
+  not enough: `K` is the Kelvin sign's decomposition, `;` the Greek question mark's, and a Hangul consonant
+  composes with a vowel. The runes that begin such a decomposition are read from the build's Unicode tables
+  (in ASCII, only `K`, `;` and `` ` ``), so the test is as current as those tables; it is conservative (a Hangul
+  consonant alone is spelled once, but is treated as not). A folder not spelled once is read to be checked
+  (`tree.resume_checked_folders`), and so is every folder below it, whatever its name: a key that does not
+  start with its folder's bytes, at any level, stops the run (`protocol`) as on a first walk, and nothing of a
+  subtree that passes is emitted;
 - a child folder after `K` is wholly after it by the same argument, and is walked as on a first run.
 
 Only a folder whose prefix `K` starts with can hold an entry at or before `K`, so the folders read again are
-the ones on `K`'s path: one for each `/` of `K` below the walk's root, and the root. Their cost is the
-resume's overhead (`tree.resume_folders_reread`); `tree.resume_skipped_folders` counts the subtrees left out
+the ones on `K`'s path, one for each `/` of `K` below the walk's root, and the root, and the subtrees before
+`K` read to be checked: none in a bucket whose folder names before `K` are spelled once. Their cost is the
+resume's overhead (`tree.resume_folders_reread`, `tree.resume_checked_folders`); `tree.resume_skipped_folders` counts the subtrees left out
 unlisted and `tree.resume_skipped_objects` the objects listed again and dropped. No listing starts at a key: a
 resumed walk sends continuation tokens only, and relies on the store's order no more than a first run. Every
 validation applies to a folder read again, an entry at or before `K` included, and so do the staging bounds:
@@ -194,7 +203,9 @@ validation applies to a folder read again, an entry at or before `K` included, a
 
 The resumed walk emits what a first walk would emit after `K` provided each folder still answers as it did.
 A bucket that changed is listed as it is now, as on the range engine: a key added before `K` is not in the
-dataset, one added after it is.
+dataset, one added after it is, and a key that was there throughout and sorts after `K` is either listed or
+the run stops (`protocol`). On R2 a key added with the NFC name of an existing key replaces that key, as R2
+does; that is a change to the key, not a loss.
 
 What it does not have: durable spill (no coverage fences, so a resume lists every key after `K` again, also
 those an interrupted run had spilled), and a resume for the other readers. `Ordered` (Azure HNS) cuts
