@@ -142,9 +142,14 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Libraries
 
-- The module `github.com/varveio/swath` is importable: its `go.mod` requires `reader` and `objfile` by
-  released version and carries no `replace`. `go.work` at the repository root joins the three modules, so a
-  build in a checkout compiles the local `reader/` and `objfile/`.
+- The repository is one Go module, `github.com/varveio/swath`, and it is importable: its `go.mod` carries no
+  `replace`. `github.com/varveio/swath/reader` and `github.com/varveio/swath/objfile` are packages of it, with
+  the import paths they had, and no longer modules with versions of their own (`reader/v0.4.0`,
+  `objfile/v0.4.0` and their release candidates stay as tagged). A program that imports only the reader still
+  builds no cloud SDK and nothing of the lister. One that requires the nested `reader` or `objfile` module
+  moves to this release by requiring the root module instead:
+  `go get github.com/varveio/swath@VERSION github.com/varveio/swath/reader@none` (and `objfile@none`); with
+  both required, Go reports an ambiguous import.
 - `reader/listing` (experimental: it may change in any release) is the contract of the questions swath
   answers about a listed location: `Page`, `Lookup` and `Walk`, and an inventory's `Summarize`, their requests and results, the
   common `Entry`, the `Evidence` every answer carries, the `Unread` places a walk could not read, and the error
@@ -206,12 +211,10 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Release
 
-- `reader/` and `objfile/` keep their own versions. A release where neither changed is one tag, `just release
-  X.Y.Z`. One where a nested module changed tags it first (`just release-modules`), points `go.mod` at it through
-  a pull request (`just release-prep`), then tags `vX.Y.Z` on the merge commit. The release workflow builds
-  without the workspace (`GOWORK=off`), as an outside project does, and refuses a tagged `go.mod` that carries a
-  `replace` or requires a nested tag that does not hold that module's code at the release commit
-  ([RELEASING.md](RELEASING.md#cutting-a-release)).
+- A release is one tag, `just release X.Y.Z`: it versions every package of the module, `reader/` and `objfile/`
+  included. The release workflow builds as an outside project does and refuses a tagged `go.mod` that carries a
+  `replace`, and a nested module under the root's path, which the tag would not version
+  ([RELEASING.md](RELEASING.md#versioning)).
 - The image `ghcr.io/varveio/swath` is built on distroless static for Debian 13
   (`gcr.io/distroless/static-debian13:nonroot`, pinned by digest) instead of Debian 12, whose image no longer
   receives the CA certificate and zone data updates Debian publishes for it. The user (65532), the home

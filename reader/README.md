@@ -6,9 +6,11 @@ metadata, checks its schema, and optionally decodes rows into concrete source ty
 Reading, parallel scanning, aggregation and pagination belong to SeekParquet, reached
 through `Dataset.SeekParquet()`.
 
-This is a nested Go module. It depends on SeekParquet and the standard library (and
-package `du/tree` on `golang.org/x/text`'s width tables), with no
-cloud SDK or dependency on the swath lister or objfile. The lister binds its producer
+These packages are part of the module `github.com/varveio/swath` and are versioned by its
+release tag. They depend on SeekParquet and the standard library (and
+package `du/tree` on `golang.org/x/text`'s width tables), and link no
+cloud SDK and no other package of the module, the swath lister and objfile included: a program
+that imports them builds none of those. The lister binds its producer
 schemas to this module's registry (`internal/schema.Bind`), so writers and decoders
 share the column names, types, nullability and version roles. The
 [swath dataset profile](../docs/dataset.md) owns the data contract.
