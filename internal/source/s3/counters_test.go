@@ -55,8 +55,8 @@ func TestDocsCounters(t *testing.T) {
 // TestCountersMatchIDs: one client counter definition per ID; keys unique
 // across the engine's and the client's.
 func TestCountersMatchIDs(t *testing.T) {
-	if len(clientCounters) != cTokenCheckUnverified+1 {
-		t.Fatalf("%d client definitions for %d IDs", len(clientCounters), cTokenCheckUnverified+1)
+	if len(clientCounters) != cTokenCheckRepaired+1 {
+		t.Fatalf("%d client definitions for %d IDs", len(clientCounters), cTokenCheckRepaired+1)
 	}
 	if len(versionsCounters) != cMarkersAsSent+1 || !slices.Equal(versionsCounters[:len(clientCounters)], clientCounters) {
 		t.Fatalf("%d versions definitions for %d IDs, or not the client's first", len(versionsCounters), cMarkersAsSent+1)

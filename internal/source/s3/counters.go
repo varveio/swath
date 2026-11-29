@@ -16,6 +16,7 @@ const (
 	cTokenCheckPages
 	cTokenCheckRequests
 	cTokenCheckUnverified
+	cTokenCheckRepaired
 )
 
 // clientCounters follow the range engine's in the S3 tally (the client's
@@ -27,7 +28,8 @@ var clientCounters = append(objhttp.CounterDefs("429/503/SlowDown"),
 	counters.Def{Key: "b2.long_key_restarts", Kind: counters.Count, Unit: "pages", Help: "Backblaze B2 pages that ended on a key over 1,023 bytes, continued by start-after its longest prefix that B2 takes (B2 refuses its own continuation token there), the keys at or below the page's last dropped"},
 	counters.Def{Key: "token_check.pages", Kind: counters.Count, Unit: "pages", Help: "range-engine pages that ended on an entry XML cannot carry (a C0 control other than tab and newline, U+FFFE, U+FFFF, invalid UTF-8) with a continuation token, whose next page was checked against a start-after listing (a store that writes the key into the token as text changes it there)"},
 	counters.Def{Key: "token_check.requests", Kind: counters.Count, Unit: "requests", Help: "start-after list requests sent to check those tokens"},
-	counters.Def{Key: "token_check.unverified", Kind: counters.Count, Unit: "pages", Help: "of token_check.pages, those not checked: the entry after the page's last was more than 4 pages past the bound, or behind another such entry"})
+	counters.Def{Key: "token_check.unverified", Kind: counters.Count, Unit: "pages", Help: "of token_check.pages, those not checked: the entry after the page's last was more than 4 pages past the bound, or behind another such entry"},
+	counters.Def{Key: "token_check.repaired", Kind: counters.Count, Unit: "pages", Help: "pages that ended on an entry XML cannot carry whose continuation token was that entry as XML text (each such character U+FFFD, as versitygw and Tigris write it); continued from the entry itself"})
 
 // refreshed is implemented by clients that sign with refreshable
 // credentials (client.Client).

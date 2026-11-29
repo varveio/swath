@@ -21,13 +21,17 @@ import (
 )
 
 // textTokens is a store whose continuation token is the page's last key as
-// XML text, as Tigris's is: each scalar XML 1.0 cannot carry becomes U+FFFD
-// (Go's xml.EscapeText), and a token resumes at the keys after its bytes.
-// With opaque set the token is the key hex-encoded, and resumes exactly.
+// XML text, as Tigris's and versitygw's are: each scalar XML 1.0 cannot
+// carry becomes U+FFFD (Go's xml.EscapeText), and a token resumes at the
+// keys after its bytes, so the key itself sent as the token resumes
+// exactly, as on versitygw. With sanitize set the store reads a token as
+// text too, so the key itself resumes as its text form does. With opaque
+// set the token is the key hex-encoded, and resumes exactly.
 type textTokens struct {
-	keys   []string // in byte order
-	opaque bool
-	lists  atomic.Int64
+	keys     []string // in byte order
+	opaque   bool
+	sanitize bool
+	lists    atomic.Int64
 }
 
 func xmlText(s string) string {
@@ -52,6 +56,8 @@ func (f *textTokens) ListObjectsV2(_ context.Context, in *client.ListInput) (*cl
 				return nil, err
 			}
 			after = string(b)
+		} else if f.sanitize {
+			after = xmlText(after)
 		}
 	}
 	max := int(in.MaxKeys)
@@ -61,6 +67,11 @@ func (f *textTokens) ListObjectsV2(_ context.Context, in *client.ListInput) (*cl
 	i := sort.SearchStrings(f.keys, after)
 	if i < len(f.keys) && f.keys[i] == after {
 		i++
+	}
+	if in.Delimiter != "" && len(after) > len(in.Prefix) && strings.HasSuffix(after, in.Delimiter) {
+		for i < len(f.keys) && strings.HasPrefix(f.keys[i], after) {
+			i++ // after a common prefix: past every key it rolls up
+		}
 	}
 	out := &client.Page{}
 	var last string
@@ -141,15 +152,16 @@ var tokenPolicies = []struct {
 }
 
 // TestTokenCheckChangedToken: on a store whose token is the key as text,
-// a page ending on a key XML cannot carry resumes past keys that follow it.
-// The listing must stop with a protocol violation, never finish without
-// them: before the check it exited 0 with 1,200 of 2,000 keys, on Tigris
-// and here.
+// and which reads a token sent back as text too (so setting it back to the
+// key does not help), a page ending on a key XML cannot carry resumes past
+// keys that follow it. The listing must stop with a protocol violation,
+// never finish without them: before the check it exited 0 with 1,200 of
+// 2,000 keys, on Tigris and here.
 func TestTokenCheckChangedToken(t *testing.T) {
 	keys := tokenSiblings()
 	for _, c := range tokenPolicies {
 		t.Run(c.name, func(t *testing.T) {
-			rows, st, err := runList(t, &textTokens{keys: keys}, c.pol, c.workers)
+			rows, st, err := runList(t, &textTokens{keys: keys, sanitize: true}, c.pol, c.workers)
 			if err == nil {
 				t.Fatalf("listing finished with %d of %d keys", len(rows), len(keys))
 			}
@@ -172,7 +184,7 @@ func TestTokenCheckRepeatedKey(t *testing.T) {
 		keys = append(keys, fmt.Sprintf("p/a%04d", i))
 	}
 	keys = append(keys, "p/é￿", "p/é\U0001F600", "p/z")
-	_, _, err := runList(t, &textTokens{keys: keys}, keyrange.Policy{Sequential: true}, 1)
+	_, _, err := runList(t, &textTokens{keys: keys, sanitize: true}, keyrange.Policy{Sequential: true}, 1)
 	if err == nil || !strings.Contains(err.Error(), "resumed at \"p/é\\uffff\"") {
 		t.Fatalf("want the token violation naming the repeated key, got %v", err)
 	}
@@ -228,6 +240,77 @@ func TestTokenCheckUnverified(t *testing.T) {
 	if st.Counters.Value("token_check.unverified") != 1 || st.Counters.Value("token_check.requests") != tokenCheckPages {
 		t.Fatalf("want one unverified page after %d requests: unverified %d, requests %d", tokenCheckPages,
 			st.Counters.Value("token_check.unverified"), st.Counters.Value("token_check.requests"))
+	}
+}
+
+// sharedRisk are keys that share a control character before 1,000 of them,
+// as measured on versitygw 1.11 (POSIX backend, 2026-11-29): the page that
+// ends on f/x\x010999 has the token f/x\ufffd0999, which resumes past
+// every key left, and the check cannot verify it (the start-after listing
+// from "f/x" ends on a risky key itself). Before the token was set back,
+// Swath exited 0 there with 1,000 of 6,000 keys, live and here.
+func sharedRisk() []string {
+	var keys []string
+	for i := range 3000 {
+		keys = append(keys, fmt.Sprintf("f/x\x01%04d", i), fmt.Sprintf("f/x-%04d", i))
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// TestTextTokenRepaired: a token that is the page's last key in its XML
+// text form is set back to the key, which resumes exactly on a store that
+// writes tokens so, whether the check can verify the page (tokenSiblings)
+// or not (sharedRisk), by key ranges and folder by folder.
+func TestTextTokenRepaired(t *testing.T) {
+	for name, keys := range map[string][]string{"siblings": tokenSiblings(), "shared": sharedRisk()} {
+		for _, c := range tokenPolicies {
+			t.Run(name+"/"+c.name, func(t *testing.T) {
+				rows, st, err := runList(t, &textTokens{keys: keys}, c.pol, c.workers)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := keysOf(rows); !slices.Equal(got, keys) {
+					t.Fatalf("got %d keys, want %d", len(got), len(keys))
+				}
+				if c.name == "sequential" && st.Counters.Value("token_check.repaired") == 0 {
+					t.Fatalf("no token set back: %+v", st.Counters)
+				}
+			})
+		}
+		t.Run(name+"/tree", func(t *testing.T) {
+			for _, page := range []int{1, 2, 1000} {
+				opt := Options{Bucket: "b", Client: &textTokens{keys: keys}, Listing: ListingTree}
+				opt.Policy.PageSize = page
+				rows, o, err := treeList(t, "s3://b", opt, 8)
+				if err != nil {
+					t.Fatalf("page %d: %v", page, err)
+				}
+				if got := keysOf(rows); !slices.Equal(got, keys) {
+					t.Fatalf("page %d: got %d keys, want %d", page, len(got), len(keys))
+				}
+				if o.t.Stats().Counters.Value("token_check.repaired") == 0 {
+					t.Fatalf("page %d: no token set back", page)
+				}
+			}
+		})
+	}
+}
+
+// TestTextTokenKeptOtherwise: a token that is not the last key's text form
+// is the store's own and is sent as it came: an opaque one, and one that
+// is the raw key itself (Ceph RGW writes the key with a character
+// reference, which reads back as the key).
+func TestTextTokenKeptOtherwise(t *testing.T) {
+	for _, tok := range []string{"opaque", "f/x\x010999"} {
+		out := &client.Page{Contents: []client.Object{{Key: "f/x\x010999"}}, IsTruncated: true, NextContinuationToken: tok}
+		if textToken(out) || out.NextContinuationToken != tok {
+			t.Errorf("token %q changed to %q", tok, out.NextContinuationToken)
+		}
+	}
+	out := &client.Page{Contents: []client.Object{{Key: "f/x\x010999"}}, IsTruncated: true, NextContinuationToken: "f/x\ufffd0999"}
+	if !textToken(out) || out.NextContinuationToken != "f/x\x010999" {
+		t.Errorf("text token not set back: %q", out.NextContinuationToken)
 	}
 }
 

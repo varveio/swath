@@ -113,6 +113,9 @@ func (l folderLister) ListFolder(ctx context.Context, prefix, token string) (*tr
 	if err != nil {
 		return nil, err
 	}
+	if !l.p.b2 && textToken(out) {
+		l.p.tokens.repaired.Add(1)
+	}
 	if opt.NeedSize && slices.ContainsFunc(out.Contents, func(o client.Object) bool { return o.NoSize }) {
 		return nil, source.Violation(errors.New("s3: a listed object has no size"))
 	}
@@ -128,6 +131,7 @@ func (t *Tree) Stats() Stats {
 		t.set.Set(counters.ID(cCredentialRefreshes), n)
 		t.set.Set(counters.ID(cCredentialExpired), forced)
 	}
+	t.set.Set(counters.ID(cTokenCheckRepaired), t.p.tokens.repaired.Load())
 	p := t.p
 	return Stats{Anonymous: p.anonymous, Credentials: p.creds, Region: p.region, NoVerifySSL: p.opt.Client == nil && p.opt.Trust.NoVerify,
 		Listing: "tree", ListingReason: t.reason, R2Endpoint: r2Endpoint(p.opt.endpoint()),

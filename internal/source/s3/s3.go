@@ -328,6 +328,7 @@ func (p *provider[P]) Stats() Stats {
 	p.Set().Set(p.ID(cTokenCheckPages), p.tokens.pages.Load())
 	p.Set().Set(p.ID(cTokenCheckRequests), p.tokens.requests.Load())
 	p.Set().Set(p.ID(cTokenCheckUnverified), p.tokens.unverified.Load())
+	p.Set().Set(p.ID(cTokenCheckRepaired), p.tokens.repaired.Load())
 	e := p.Engine.Stats()
 	return Stats{Anonymous: p.anonymous, Credentials: p.creds, Region: p.region, NoVerifySSL: p.opt.Client == nil && p.opt.Trust.NoVerify,
 		Listing: "range", ListingReason: p.reason, R2Endpoint: r2Endpoint(p.opt.endpoint()), MeanActive: e.MeanActive, Counters: e.Counters}
@@ -353,6 +354,9 @@ func (p *provider[P]) fetch(ctx context.Context, q *keyrange.Query) (*keyrange.P
 		return nil, err
 	}
 	if !p.b2 { // B2's token is the key in base64, not XML text; its bounds stop at 1,023 bytes
+		if textToken(out) {
+			p.tokens.repaired.Add(1)
+		}
 		if err := p.tokens.check(ctx, p.client, in, out); err != nil {
 			return nil, err
 		}

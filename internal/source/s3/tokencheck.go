@@ -35,7 +35,7 @@ type tokenCheck struct {
 	mu   sync.Mutex
 	want map[string]next // by the token whose page is checked
 
-	pages, requests, unverified atomic.Int64
+	pages, requests, unverified, repaired atomic.Int64
 }
 
 // next is where the page after a token must begin: at key, or nowhere
@@ -63,6 +63,29 @@ func tokenRisk(s string) bool {
 		i += n
 	}
 	return false
+}
+
+// textToken sets a truncated page's continuation token back to the entry
+// it stands for: when the page ends on an entry XML cannot carry
+// (tokenRisk) and the token is exactly that entry in its XML text form
+// (xmlTextForm), the store writes the page's last entry into the token as
+// text, and resumes from the changed bytes. versitygw 1.11 (POSIX backend)
+// does, as Tigris does: from U+FFFD in place of a control character it
+// skipped every key left in a folder, 5,000 of 6,000, which the check could
+// not verify (its own listing ends on such keys); from the key itself it
+// resumed exactly (measured 2026-11-29). The check still runs on the page
+// after it. A token that is not that text form is the store's own and is
+// sent as it came: AWS's is opaque, and Ceph RGW's reads back as the key.
+func textToken(out *client.Page) bool {
+	if !out.IsTruncated || out.NextContinuationToken == "" {
+		return false
+	}
+	last := lastEntry(out)
+	if !tokenRisk(last) || out.NextContinuationToken == last || out.NextContinuationToken != xmlTextForm(last) {
+		return false
+	}
+	out.NextContinuationToken = last
+	return true
 }
 
 // safeBound is the longest prefix of s that AcceptBound takes: s cut before
