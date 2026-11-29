@@ -5,38 +5,9 @@ package main
 
 import (
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
-
-// TestConditionalPutRefusedButWritten: on a versioned bucket, a store that
-// writes If-None-Match: * over an existing key but answers 412 has made a
-// version the journal records as refused. The cleanup must still find it.
-func TestConditionalPutRefusedButWritten(t *testing.T) {
-	e := newEnv(t, quirks{})
-	e.f.mu.Lock()
-	e.f.buckets["bkt"].versioned = true
-	e.f.mu.Unlock()
-	puts := 0
-	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
-		if r.Method != http.MethodPut || !strings.HasSuffix(key, "/c") {
-			return false
-		}
-		if puts++; puts != 2 { // the second PUT is If-None-Match: * on the existing key
-			return false
-		}
-		plain := r.Clone(r.Context())
-		plain.Header.Del("If-None-Match")
-		e.f.handle(httptest.NewRecorder(), plain, "bkt", key)
-		xmlError(w, 412, "PreconditionFailed")
-		return true
-	})
-	if res := e.check(t, "conditional-put"); res.Verdict != deviates {
-		t.Errorf("a refused write that wrote: %s %v", res.Verdict, res.Findings)
-	}
-	e.assertNothingLeft(t, e.cleanup(t))
-}
 
 // TestConditionalPutOperational: a throttled or refused-credentials answer
 // to a conditional PUT says nothing about conditional writes. It is an
@@ -100,12 +71,16 @@ func conditionalFault(e *env, kind string) func(w http.ResponseWriter, r *http.R
 }
 
 // TestConditionalPutReadBack: conditional-put judges what the store did,
-// read back, not only the status it answered; a key it created while
-// answering 404 is cleaned up.
+// read back, not only the status it answered. On a versioned bucket, a
+// write made while answering 412 or 404 is a version the journal records
+// as refused; the cleanup still finds it.
 func TestConditionalPutReadBack(t *testing.T) {
 	for _, kind := range []string{"412-but-writes", "200-not-stored", "404-but-creates"} {
 		t.Run(kind, func(t *testing.T) {
 			e := newEnv(t, quirks{})
+			e.f.mu.Lock()
+			e.f.buckets["bkt"].versioned = true
+			e.f.mu.Unlock()
 			e.f.setAnswer(conditionalFault(e, kind))
 			res := e.check(t, "conditional-put")
 			if res.Verdict != deviates || res.Severity != silent {

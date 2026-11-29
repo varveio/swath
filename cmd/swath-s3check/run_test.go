@@ -13,50 +13,47 @@ import (
 	"testing"
 )
 
-// TestPreflightVersionsBucket: the versions bucket is checked (versioning
-// on, nothing under the run's prefix) before anything is written to it.
-func TestPreflightVersionsBucket(t *testing.T) {
-	t.Run("versioning off", func(t *testing.T) {
-		e := newEnv(t, quirks{})
-		e.f.buckets["vbkt"].versioned = false
-		n := e.putsTo("vbkt")
-		if err := e.r.preflight(context.Background()); err == nil {
-			t.Error("the preflight passed a versions bucket with versioning off")
-		}
-		if n.Load() > 0 {
-			t.Errorf("%d PUTs reached the versions bucket before its versioning was checked", n.Load())
-		}
-	})
-	t.Run("prefix holds versions", func(t *testing.T) {
-		e := newEnv(t, quirks{})
-		e.f.mu.Lock()
-		b := e.f.buckets["vbkt"]
-		e.f.put(b, e.r.root+"preflight", []byte("old"))
-		e.f.mu.Unlock()
-		n := e.putsTo("vbkt")
-		if err := e.r.preflight(context.Background()); err == nil {
-			t.Error("the preflight passed a versions bucket whose run prefix holds versions")
-		}
-		if n.Load() > 0 {
-			t.Errorf("%d PUTs reached a versions bucket whose run prefix holds versions", n.Load())
-		}
-	})
-}
-
-// TestPreflightHiddenEntries: the ordinary bucket's run prefix holds no
-// live object but a version behind a delete marker. A lost write's
-// recovery deletes every version of its key, so the preflight must refuse
-// a prefix that holds one.
-func TestPreflightHiddenEntries(t *testing.T) {
-	e := newEnv(t, quirks{})
-	e.f.mu.Lock()
-	b := e.f.buckets["bkt"]
-	b.versioned = true
-	e.f.put(b, e.r.root+"old", []byte("old"))
-	e.f.handle(httptest.NewRecorder(), httptest.NewRequest(http.MethodDelete, "/bkt/"+e.r.root+"old", nil), "bkt", e.r.root+"old")
-	e.f.mu.Unlock()
-	if err := e.r.preflight(context.Background()); err == nil {
-		t.Error("the preflight passed a run prefix holding a hidden version")
+// TestPreflightRefuses: the preflight stops a run before anything is
+// written where a lost write's recovery could delete what is not the
+// run's: a versions bucket without versioning, or a run prefix that holds
+// a version (on the versions bucket, or behind a delete marker on the
+// other). Credentials that may list but not write fail it too.
+func TestPreflightRefuses(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setup func(e *env)
+	}{
+		{"versioning off", func(e *env) { e.f.buckets["vbkt"].versioned = false }},
+		{"versions bucket holds a version", func(e *env) { e.f.put(e.f.buckets["vbkt"], e.r.root+"preflight", []byte("old")) }},
+		{"a version behind a marker", func(e *env) {
+			b := e.f.buckets["bkt"]
+			b.versioned = true
+			e.f.put(b, e.r.root+"old", []byte("old"))
+			e.f.handle(httptest.NewRecorder(), httptest.NewRequest(http.MethodDelete, "/bkt/"+e.r.root+"old", nil), "bkt", e.r.root+"old")
+		}},
+		{"no write access", func(e *env) {
+			e.f.answer = func(w http.ResponseWriter, r *http.Request, key string) bool {
+				if r.Method == http.MethodPut {
+					xmlError(w, 403, "AccessDenied")
+					return true
+				}
+				return false
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t, quirks{})
+			e.f.mu.Lock()
+			c.setup(e)
+			puts := e.f.puts
+			e.f.mu.Unlock()
+			if err := e.r.preflight(context.Background()); err == nil {
+				t.Error("the preflight passed")
+			}
+			if e.f.puts > puts {
+				t.Errorf("%d PUTs were stored before the preflight refused", e.f.puts-puts)
+			}
+		})
 	}
 }
 

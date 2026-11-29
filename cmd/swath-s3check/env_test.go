@@ -12,8 +12,6 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
-	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -139,18 +137,6 @@ func (e *env) assertHonest(t *testing.T, left []string) {
 	if held := e.left(); len(held) > 0 && len(left) == 0 {
 		t.Errorf("the cleanup reported nothing left while the store holds %v", held)
 	}
-}
-
-// putsTo counts the PUTs the fake gets for bucket.
-func (e *env) putsTo(bucket string) *atomic.Int32 {
-	var n atomic.Int32
-	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
-		if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/"+bucket+"/") {
-			n.Add(1)
-		}
-		return false
-	})
-	return &n
 }
 
 // renameVersionKeys answers versions listings with each C0 control 0x01

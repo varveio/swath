@@ -88,23 +88,6 @@ func TestNFDGetFails(t *testing.T) {
 	}
 }
 
-// TestInvalidPrefixDenied: refused credentials (every listing answers 403
-// AccessDenied) are not the refusal AWS gives a signed invalid-UTF-8
-// prefix; the check cannot be judged.
-func TestInvalidPrefixDenied(t *testing.T) {
-	e := newEnv(t, quirks{})
-	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
-		if key == "" && r.URL.Query().Get("list-type") == "2" {
-			xmlError(w, 403, "AccessDenied")
-			return true
-		}
-		return false
-	})
-	if res := e.check(t, "prefix-invalid-utf8"); res.Verdict != failed {
-		t.Errorf("prefix-invalid-utf8 answered AccessDenied: %s %v %s", res.Verdict, res.Findings, res.Error)
-	}
-}
-
 // TestInvalidPrefixRefusedAsDenied: Garage refuses a signed invalid-UTF-8
 // prefix with 403 AccessDenied ("Invalid signature"), where AWS answers
 // 403 SignatureDoesNotMatch. When the same credentials list a valid prefix,

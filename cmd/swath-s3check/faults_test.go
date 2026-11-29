@@ -36,38 +36,6 @@ func TestCleanupLostVersionedPut(t *testing.T) {
 	}
 }
 
-// TestPlantFailuresAreNotConforms: a fixture the store failed to write (a
-// server error) is no evidence: the check is an error, never conforms.
-func TestPlantFailuresAreNotConforms(t *testing.T) {
-	e := newEnv(t, quirks{})
-	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
-		if r.Method == http.MethodPut && strings.Contains(key, "/order-prefix-key/") {
-			xmlError(w, 500, "InternalError")
-			return true
-		}
-		return false
-	})
-	if res := e.check(t, "order-prefix-key"); res.Verdict != failed {
-		t.Errorf("order-prefix-key on a store that failed every PUT: %s %v %s", res.Verdict, res.Findings, res.Error)
-	}
-}
-
-// TestNoWriteAccessFailsSetup: credentials that may list but not write
-// fail the preflight, before any check claims anything.
-func TestNoWriteAccessFailsSetup(t *testing.T) {
-	e := newEnv(t, quirks{})
-	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
-		if r.Method == http.MethodPut {
-			xmlError(w, 403, "AccessDenied")
-			return true
-		}
-		return false
-	})
-	if err := e.r.preflight(context.Background()); err == nil {
-		t.Error("the preflight passed with credentials that cannot write")
-	}
-}
-
 // TestScrubErrorsAndRawBodies: a transport error names the request URL,
 // and a body that is not UTF-8 is kept as base64; neither may carry the
 // access key id or an account id into a receipt.

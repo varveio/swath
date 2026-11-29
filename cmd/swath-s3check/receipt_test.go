@@ -49,22 +49,6 @@ func TestSummaryShowsError(t *testing.T) {
 	}
 }
 
-// TestReceiptPrivate: a receipt is the store's answers, which may hold
-// what the scrubber misses: it is readable by its owner only.
-func TestReceiptPrivate(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "r.json")
-	if err := (&receipt{}).write(p); err != nil {
-		t.Fatal(err)
-	}
-	fi, err := os.Stat(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 { // Windows reports 0666 or 0444
-		t.Errorf("receipt mode %v (%v), want 0600", fi.Mode().Perm(), err)
-	}
-}
-
 // TestReceiptReplacedPrivate: os.WriteFile keeps an existing file's mode,
 // so a receipt written over a 0644 file would be readable by others.
 func TestReceiptReplacedPrivate(t *testing.T) {

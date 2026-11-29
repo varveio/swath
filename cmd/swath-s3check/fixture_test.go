@@ -11,36 +11,33 @@ import (
 	"time"
 )
 
-// TestPlantEmbeddedError: a PUT answered 200 with an <Error> body stored
-// nothing; a check on that fixture is an error, never conforms.
-func TestPlantEmbeddedError(t *testing.T) {
-	e := newEnv(t, quirks{})
-	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
-		if r.Method == http.MethodPut && strings.Contains(key, "/order-prefix-key/") {
-			fmt.Fprint(w, "<Error><Code>InternalError</Code></Error>")
-			return true
-		}
-		return false
-	})
-	if res := e.check(t, "order-prefix-key"); res.Verdict != failed {
-		t.Errorf("order-prefix-key on PUTs answered 200 <Error>: %s %v %s", res.Verdict, res.Findings, res.Error)
-	}
-}
-
-// TestPlantThrottledForever: throttling that never ends is no refusal of
-// a key: the check is an error, not skipped.
-func TestPlantThrottledForever(t *testing.T) {
+// TestPlantFailures: a fixture write the store did not acknowledge (a 500,
+// a 200 with an <Error> body, throttling that never ends) stored nothing
+// the check can judge, and refused no key: the check is an error, never
+// conforms or skipped.
+func TestPlantFailures(t *testing.T) {
 	defer func(p time.Duration) { patience = p }(patience)
 	patience = 200 * time.Millisecond
-	e := newEnv(t, quirks{})
-	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
-		if r.Method == http.MethodPut {
-			xmlError(w, 429, "SlowDown")
-			return true
-		}
-		return false
-	})
-	if res := e.check(t, "order-prefix-key"); res.Verdict != failed {
-		t.Errorf("order-prefix-key on a store that throttles every PUT: %s %v %s", res.Verdict, res.Findings, res.Error)
+	for _, c := range []struct {
+		name   string
+		answer func(w http.ResponseWriter)
+	}{
+		{"500", func(w http.ResponseWriter) { xmlError(w, 500, "InternalError") }},
+		{"200 <Error>", func(w http.ResponseWriter) { fmt.Fprint(w, "<Error><Code>InternalError</Code></Error>") }},
+		{"throttled", func(w http.ResponseWriter) { xmlError(w, 429, "SlowDown") }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t, quirks{})
+			e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+				if r.Method == http.MethodPut && strings.Contains(key, "/order-prefix-key/") {
+					c.answer(w)
+					return true
+				}
+				return false
+			})
+			if res := e.check(t, "order-prefix-key"); res.Verdict != failed {
+				t.Errorf("%s: %s %v %s", c.name, res.Verdict, res.Findings, res.Error)
+			}
+		})
 	}
 }
