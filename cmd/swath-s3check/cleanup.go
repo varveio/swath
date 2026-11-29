@@ -212,16 +212,45 @@ func (c cleaner) clean(s *store, key string, p *plan) error {
 	case marker != "" && marker != "null":
 		return c.recover(s, key) // it versions after all: the writes' versions are not known
 	}
-	resp, err := c.send(s, &request{Method: http.MethodHead, Key: key})
+	resp, there, err := c.headAfterDelete(s, key)
 	switch {
 	case err != nil:
 		return err
-	case resp.Status == http.StatusNotFound && resp.Header.Get("X-Amz-Delete-Marker") == "true":
-		return c.recover(s, key) // a marker, so versions: the store versions after all
-	case resp.Status != http.StatusNotFound:
+	case there:
 		return fmt.Errorf("a plain DELETE was answered as done, and a HEAD answers %d", resp.Status)
+	case resp.Header.Get("X-Amz-Delete-Marker") == "true":
+		return c.recover(s, key) // a marker, so versions: the store versions after all
 	}
 	return nil
+}
+
+// headAfterDelete is HEAD of key after a plain delete, and whether the key
+// is still there. A HEAD 200 is checked against a one-entry listing of the
+// key as a prefix: SeaweedFS answers HEAD 200 for the implicit folder a
+// key ending in // leaves, and lists nothing named the key, which is gone.
+func (c cleaner) headAfterDelete(s *store, key string) (*response, bool, error) {
+	resp, err := c.send(s, &request{Method: http.MethodHead, Key: key})
+	switch {
+	case err != nil:
+		return nil, false, err
+	case resp.Status == http.StatusNotFound:
+		return resp, false, nil
+	case resp.Status != http.StatusOK:
+		return resp, true, nil
+	}
+	l, err := c.send(s, &request{Method: http.MethodGet, Query: listQuery{Prefix: key, MaxKeys: 1}.params()})
+	if err != nil {
+		return nil, false, err
+	}
+	if code := errorCode(l.Body); l.Status != http.StatusOK || code != "" {
+		return nil, false, fmt.Errorf("HEAD answers 200 after a plain DELETE, and listing the key answers %d %s", l.Status, code)
+	}
+	p, err := parseList(l.Body)
+	if err != nil {
+		return nil, false, err
+	}
+	first := merge(p.Keys, p.Prefixes)
+	return resp, len(first) > 0 && first[0] == key, nil
 }
 
 // errNoVersions is a store that answers a versions listing 501.
@@ -281,11 +310,11 @@ func (c cleaner) recoverUnlisted(s *store, key string) error {
 	case marker != "" && marker != "null":
 		return fmt.Errorf("the store versions (its delete made marker %s) but does not list versions: versions of the key may remain", marker)
 	}
-	resp, err := c.send(s, &request{Method: http.MethodHead, Key: key})
+	resp, there, err := c.headAfterDelete(s, key)
 	switch {
 	case err != nil:
 		return err
-	case resp.Status != http.StatusNotFound:
+	case there:
 		return fmt.Errorf("still there after a plain delete (HEAD %d)", resp.Status)
 	case resp.Header.Get("X-Amz-Delete-Marker") == "true":
 		return errors.New("the store versions (HEAD names a delete marker) but does not list versions: versions of the key may remain")

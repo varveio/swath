@@ -159,3 +159,15 @@ func TestCleanupOlderJournalOps(t *testing.T) {
 		t.Error("the cleanup deleted from a journal it does not know")
 	}
 }
+
+// TestPlainDeleteImplicitFolder: on SeaweedFS a key ending in // is
+// stored as a folder's marker; once deleted, HEAD of the key still answers
+// 200 (the implicit folder), while no listing names the key. The cleanup
+// must call it gone, not left.
+func TestPlainDeleteImplicitFolder(t *testing.T) {
+	e := newEnv(t, quirks{foldSlashes: true, folderHead: true})
+	if _, err := e.writer("dir").plantKeys("k//"); err != nil {
+		t.Fatal(err)
+	}
+	e.assertNothingLeft(t, e.cleanup(t))
+}

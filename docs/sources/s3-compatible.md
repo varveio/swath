@@ -117,7 +117,8 @@ SQLite backend (`dbstore`) fails many more checks; that is not how Ceph is deplo
 ### SeaweedFS
 
 4.55, the default filer store. A key holding `//` is stored as `/`, so 13 keys of the random corpus came back
-as 11 others.
+as 11 others. Once such a key ending in `//` is deleted, HEAD on it still answers 200 (the folder it made),
+though nothing lists under its name; the cleanup counts it deleted.
 
 ### versitygw
 
