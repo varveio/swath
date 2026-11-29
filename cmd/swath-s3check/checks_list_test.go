@@ -131,8 +131,8 @@ func TestInvalidPrefixThrottled(t *testing.T) {
 				xmlError(w, c.status, c.code)
 				return true
 			})
-			if res := e.check(t, "prefix-invalid-utf8"); res.Verdict == conforms {
-				t.Errorf("a throttled probe was judged conforming")
+			if res := e.check(t, "prefix-invalid-utf8"); res.Verdict != failed {
+				t.Errorf("a throttled probe: %s %q, want an error", res.Verdict, res.Error)
 			}
 		})
 	}
@@ -160,5 +160,23 @@ func TestLongKeyBoundsAfterStop(t *testing.T) {
 	res := e.check(t, "long-key-bounds")
 	if res.Verdict != deviates || tokenWalks.Load() == 0 {
 		t.Errorf("long-key-bounds: %s %v %s; %d token listings", res.Verdict, res.Findings, res.Error, tokenWalks.Load())
+	}
+}
+
+// TestInvalidPrefixServerError: SeaweedFS 4.55 answers the invalid-UTF-8
+// prefix 500. That says nothing of how it reads the prefix: the check is
+// skipped as not judged, and is no error of the run.
+func TestInvalidPrefixServerError(t *testing.T) {
+	e := newEnv(t, quirks{})
+	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+		if r.Method != http.MethodGet || key != "" || !strings.Contains(r.URL.RawQuery, "%C3") || strings.Contains(r.URL.RawQuery, "%C3%") {
+			return false
+		}
+		xmlError(w, 500, "InternalError")
+		return true
+	})
+	res := e.check(t, "prefix-invalid-utf8")
+	if res.Verdict != skipped || res.Error != "not judged, the store answers the listing with a server error: 500 InternalError" {
+		t.Errorf("got %s %q, want skipped, not judged", res.Verdict, res.Error)
 	}
 }

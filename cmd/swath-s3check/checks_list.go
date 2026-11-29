@@ -198,6 +198,13 @@ func checkPrefixInvalidUTF8(t *checkRun) error {
 	switch {
 	case errors.As(err, &se) && operational(se.Status, se.Code) && !deniedCode(se.Status, se.Code):
 		return fmt.Errorf("the prefix could not be judged: %w", err)
+	case errors.As(err, &se) && se.Status/100 == 5:
+		// SeaweedFS 4.55 answers this prefix 500 and a valid one 200: the
+		// 500 is the prefix's, and says nothing of how the store reads it.
+		if _, cerr := t.list(listQuery{Prefix: t.key("f")}); cerr != nil {
+			return err
+		}
+		return &notJudged{"the store answers the listing with a server error: " + se.Error()}
 	case errors.As(err, &se) && se.Status/100 == 4 && !deniedCode(se.Status, se.Code):
 		return nil // as AWS: it signs the U+FFFD form, so a signed request carrying the byte is refused (403)
 	case errors.As(err, &se) && deniedCode(se.Status, se.Code):

@@ -44,7 +44,7 @@ func (t *checkRun) writeHistory() ([]version, error) {
 			return nil, err
 		}
 		id := resp.Header.Get("X-Amz-Version-Id")
-		if resp.Status/100 == 4 && !h.del && !denied(resp) && !throttled(resp) {
+		if !h.del && refuses(resp) {
 			why := fmt.Sprintf("%s: %d %s", quoteKey(h.name), resp.Status, errorCode(resp.Body))
 			t.res.Refused = append(t.res.Refused, why)
 			if !strings.ContainsRune(h.name, 1) { // only the control-character keys are optional

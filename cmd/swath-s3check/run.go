@@ -69,6 +69,7 @@ func (r *runner) run(ctx context.Context, checks []check) []*result {
 		t := &checkRun{ctx: ctx, bucket: r.bucket, vers: r.vers, prefix: r.root + c.id + "/", res: res, j: r.j, scrub: r.scrub,
 			phase: r.phase, stored: r.stored, collect: r.collect}
 		var refused *fixtureRefused
+		var unjudged *notJudged
 		switch err := c.run(t); {
 		case errors.Is(err, errPlanted) && r.phase == fixtureOnly:
 			out = out[:len(out)-1]
@@ -78,7 +79,7 @@ func (r *runner) run(ctx context.Context, checks []check) []*result {
 			// a listing ended early; its finding is recorded
 		case errors.Is(err, errTimeout):
 			t.deviate(stop, "a request got no answer within %s: %v", r.timeout, err)
-		case errors.As(err, &refused):
+		case errors.As(err, &refused), errors.As(err, &unjudged):
 			res.Verdict, res.Error = skipped, err.Error()
 		case err != nil && (res.Verdict == deviates || res.Verdict == differs):
 			res.Error = err.Error() // what it found stands; the check did not finish

@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -20,13 +21,22 @@ func (e *fixtureRefused) Error() string {
 	return fmt.Sprintf("the store refuses fixture keys the check needs: %s", strings.Join(e.keys, "; "))
 }
 
+// notJudged is a check whose answers say nothing either way (the store
+// answers its probe with a server error): skipped, with why, and no error
+// of the run.
+type notJudged struct{ why string }
+
+func (e *notJudged) Error() string { return "not judged, " + e.why }
+
 // plant writes objects under the check's prefix (names relative to it),
-// each body as given, backing off while the store throttles, and returns
-// the absolute keys stored, in byte order. The store refusing a key (a
-// 4xx that is not about the caller) is recorded in the result's Refused;
-// unless optional says the check can do without it, the check is then
-// skipped (fixtureRefused). Any other failure (a server error, an answer
-// lost, credentials refused) is an error: an empty fixture proves nothing.
+// each body as given, backing off while the store throttles or fails, and
+// returns the absolute keys stored, in byte order. The store refusing a
+// key (a 4xx that is not about the caller, or a server error backing off
+// did not end) is recorded in the result's Refused; unless optional says
+// the check can do without it, the check is then skipped
+// (fixtureRefused). Any other failure (throttling that does not end, an
+// answer lost, credentials refused) is an error: an empty fixture proves
+// nothing.
 func (t *checkRun) plant(objs map[string]string, optional func(name string) bool) ([]string, error) {
 	names := make([]string, 0, len(objs))
 	for n := range objs {
@@ -58,9 +68,9 @@ func (t *checkRun) plant(objs map[string]string, optional func(name string) bool
 			return nil, err
 		case acked(resp):
 			stored = append(stored, k)
-		case throttled(resp):
+		case slowedDown(resp):
 			return nil, fmt.Errorf("planting %q: still throttled (%d %s) after backing off %s", n, resp.Status, errorCode(resp.Body), patience)
-		case resp.Status/100 == 4 && !denied(resp):
+		case refuses(resp):
 			why := fmt.Sprintf("%s: %d %s", quoteKey(n), resp.Status, errorCode(resp.Body))
 			t.res.Refused = append(t.res.Refused, why)
 			if optional == nil || !optional(n) {
@@ -122,12 +132,14 @@ func (t *checkRun) putPatiently(s *store, key string, body []byte) (*response, e
 	return t.patiently(func() (*response, error) { return t.put(s, key, body, nil) })
 }
 
-// patiently sends a write again while the store throttles it, up to
-// patience; the last answer is returned as it is.
+// patiently sends a write again while the store throttles it or answers
+// with a server error, up to patience; the last answer is returned as it
+// is.
 func (t *checkRun) patiently(write func() (*response, error)) (*response, error) {
 	for wait := 100 * time.Millisecond; ; wait *= 2 {
 		resp, err := write()
-		if err != nil || !throttled(resp) || wait >= patience {
+		again := err == nil && (throttled(resp) || resp.Status/100 == 5 && resp.Status != http.StatusNotImplemented)
+		if !again || wait >= patience {
 			return resp, err
 		}
 		if err := sleep(t.ctx, wait); err != nil {

@@ -202,6 +202,21 @@ func throttled(r *response) bool {
 	return r.Status == http.StatusServiceUnavailable || r.Status == http.StatusTooManyRequests || errorCode(r.Body) == "SlowDown"
 }
 
+// slowedDown reports whether an answer names throttling (429, or the
+// SlowDown code), not a 503 alone: a store may answer 503 to a key it
+// cannot take, however long the client backs off.
+func slowedDown(r *response) bool {
+	return r.Status == http.StatusTooManyRequests || errorCode(r.Body) == "SlowDown"
+}
+
+// refuses reports whether a write's answer, once the writer has backed
+// off, is the store refusing the key itself: a 4xx that is not about the
+// caller, or a server error that backing off did not end. Throttling and
+// refused credentials are the run's, not the key's.
+func refuses(r *response) bool {
+	return !slowedDown(r) && (r.Status/100 == 4 && !denied(r) || r.Status/100 == 5)
+}
+
 // denied reports whether an answer refuses the caller rather than the
 // request: credentials that may not write, or are not valid.
 func denied(r *response) bool { return deniedCode(r.Status, errorCode(r.Body)) }
