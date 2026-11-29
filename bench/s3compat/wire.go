@@ -1,0 +1,136 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+)
+
+// maxBody bounds a response body the store sends.
+const maxBody = 16 << 20
+
+// httpClient sends each request once, follows no redirect (an answer
+// elsewhere is not the store's), and gives up after timeout.
+func httpClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:       timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// store sends signed S3 requests to one bucket and returns the answers as
+// sent: no retries, no decoding beyond what a check asks for.
+type store struct {
+	name        string // "bucket" or "versions", as the journal names it
+	http        *http.Client
+	signer      *v4.Signer
+	creds       aws.CredentialsProvider
+	endpoint    *url.URL
+	region      string
+	bucket      string
+	virtualHost bool
+}
+
+// request is one S3 call on the store's bucket: Key "" is the bucket itself.
+// Query holds the parameters in the order given; a value may hold any bytes.
+type request struct {
+	Method string
+	Key    string
+	Query  [][2]string
+	Header http.Header
+	Body   []byte
+}
+
+// response is the store's answer, its body kept whole.
+type response struct {
+	Status int
+	Header http.Header
+	Body   []byte
+}
+
+// escape percent-encodes every byte of s but the unreserved ones and, in a
+// path, '/': S3's canonical form, sent exactly as signed.
+func escape(s string, path bool) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || strings.IndexByte("-._~", c) >= 0 || path && c == '/' {
+			b.WriteByte(c)
+			continue
+		}
+		fmt.Fprintf(&b, "%%%02X", c)
+	}
+	return b.String()
+}
+
+// url is r's address: path-style /bucket/key, or bucket.host/key.
+func (s *store) url(r *request) *url.URL {
+	u := *s.endpoint
+	path := strings.TrimSuffix(u.Path, "/")
+	if s.virtualHost {
+		u.Host = s.bucket + "." + u.Host
+	} else {
+		path += "/" + s.bucket
+	}
+	if r.Key != "" || !s.virtualHost {
+		path += "/" + r.Key
+	}
+	u.Path, u.RawPath = path, escape(path, true)
+	q := make([]string, len(r.Query))
+	for i, p := range r.Query {
+		q[i] = escape(p[0], false) + "=" + escape(p[1], false)
+	}
+	u.RawQuery = strings.Join(q, "&")
+	return &u
+}
+
+// send signs and sends r once.
+func (s *store) send(ctx context.Context, r *request) (*response, error) {
+	u := s.url(r)
+	req, err := http.NewRequestWithContext(ctx, r.Method, u.String(), bytes.NewReader(r.Body))
+	if err != nil {
+		return nil, err
+	}
+	req.URL = u // keep RawPath and the escaping: parsing the string again could fold them
+	for k, v := range r.Header {
+		req.Header[k] = slices.Clone(v)
+	}
+	sum := sha256.Sum256(r.Body)
+	hash := hex.EncodeToString(sum[:])
+	req.Header.Set("X-Amz-Content-Sha256", hash)
+	req.ContentLength = int64(len(r.Body))
+	creds, err := s.creds.Retrieve(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("credentials: %w", err)
+	}
+	if err := s.signer.SignHTTP(ctx, creds, req, hash, "s3", s.region, time.Now()); err != nil {
+		return nil, err
+	}
+	resp, err := s.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxBody {
+		return nil, fmt.Errorf("a response body over %d bytes", maxBody)
+	}
+	return &response{Status: resp.StatusCode, Header: resp.Header, Body: body}, nil
+}

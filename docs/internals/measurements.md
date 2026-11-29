@@ -24,6 +24,50 @@ replay answers instantly otherwise, so it measures coordination and concurrency,
 requests counted by the server (replay, fake or fault proxy). Java is the Java CLI at its defaults
 (concurrency 64, seed `shallow`), version 0.3.3, JDK 25.
 
+## S3-compatible store conformance (`bench/s3compat`, 2026-11-29)
+
+`bench/s3compat` (`go run ./bench/s3compat -list` for its catalogue) run once per store from the host above,
+through an HTTPS proxy, with `-costly`, at commit `2200cd59` plus the tool. A store's verdicts, as the tool
+prints them; "–" is not run. Tigris: `t3.storage.dev`, region `auto`, a scratch bucket and a second one created
+with snapshots (so versioning) on. Cloudflare R2: an account endpoint, region `auto`, no versions bucket (R2
+has no versioning). 1,733 and 1,688 PUTs, 1,918 and 1,848 requests.
+
+| Check | Tigris | Cloudflare R2 |
+|---|---|---|
+| `key-charset` | differs: refuses NUL; stores a 1,025-byte key | differs: refuses `.` and `..` segments, NUL |
+| `order-prefix-key`, `order-unnormalized` | conforms | deviates (stop; silent for the NFD/NFC pair) |
+| `prefix-raw-bytes`, `nfd-nfc-distinct` | conforms | deviates, silent |
+| `prefix-invalid-utf8` | differs: 400 | differs: 403 |
+| `start-after-exclusive`, `start-after-in-folder` | conforms | conforms |
+| `start-after-byte-order`, `start-after-tokens`, `bounds-special` | conforms | deviates, silent |
+| `delimiter-spellings` | conforms | error: 500 on the delimited listing of the NFC spelling (it hung on 2026-11-27) |
+| `prefixes-encoded-order` | conforms | deviates, silent (the NFD and NFC folders are one) |
+| `delimiter-paginated` | **deviates, silent** (below) | deviates, stop (a marker sorts after its folder's keys) |
+| `delimiter-start-after`, `long-key-bounds`, `page-shape`, `metadata`, `overwrite-order` | conforms | conforms |
+| `encoding-roundtrip` | conforms | deviates, stop (order) |
+| `token-resume` | **deviates, silent** (below) | conforms |
+| `versions-order`, `versions-latest` | **deviates, silent** (below) | – |
+| `versions-interleave` | differs: versions before delete markers | – |
+| `conditional-put` | conforms | deviates, stop: `If-Match` on a missing key is 412, not 404 |
+| `max-keys-cap` | differs: `max-keys 1500` returns 1,001 | conforms |
+| `order-random` | conforms | deviates, silent (NFC look-alikes are one object) |
+
+Tigris's three silent deviations, each confirmed in the raw answers:
+
+- **Continuation token** (`token-resume`): the token is the page's last key as XML text, a C0 control or U+FFFF
+  written as U+FFFD, so the next page resumes from those bytes: keys after the real key are skipped, or the key
+  is sent again. swath's range engine checks such tokens in [#730](https://github.com/varveio/swath/pull/730) (open).
+- **ListObjectVersions markers** (`versions-order`, `versions-latest`): `NextKeyMarker` is written the same way
+  (`x\x01` as `x\xef\xbf\xbd`), and the page after it is empty and final: three keys' versions were never listed.
+  swath's versions listing does not check this.
+- **A folder's marker at a page end** (`delimiter-paginated`): `prefix=FOLDER/&delimiter=/&max-keys=1` answers the
+  marker `FOLDER/` alone with `IsTruncated` false and no token, while `FOLDER/0` and `FOLDER/1` follow; without the
+  delimiter, or at `max-keys` 2, the answer is right.
+
+Tigris answered 500 to every delete of a version of a key holding `\x01`, so the run left 9 versions in the
+versions bucket (the tool lists them and exits 2). R2's raw answers carried `x-amz-version-id` on an unversioned
+bucket and answered 501 to a delete by version id; the cleanup falls back to a plain delete.
+
 ## Vercel Blob conformance (2026-11-27)
 
 Private store in iad1, Blob HTTP API version 13, Go 1.27.4 on Linux arm64.

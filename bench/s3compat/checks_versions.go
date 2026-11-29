@@ -1,0 +1,205 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+)
+
+// history is the version history the versions checks write: a step puts
+// (or, with del, deletes) a name, in this order. A key with a C0 control
+// and its siblings put the Tigris-style marker case at page ends.
+var history = []struct {
+	name string
+	del  bool
+}{
+	{"a", false}, {"a", false},
+	{"b", false}, {"b", true},
+	{"d", false}, {"d", true}, {"d", false},
+	{"m", false}, {"m", false}, {"m", false}, {"m", false}, {"m", false}, {"m", false},
+	{"x\x01", false}, {"x\x01", false}, {"x\x01a", false}, {"x-", false},
+}
+
+// writeHistory writes history on the versioned bucket and returns the
+// entries ListObjectVersions must send, in S3's order: keys in byte order,
+// each key's newest first, as the version ids of the writes' own answers
+// say (LastModified can tie, and dates a multipart upload from its start).
+func (t *T) writeHistory() ([]version, error) {
+	byKey := map[string][]version{}
+	for _, h := range history {
+		k := t.key(h.name)
+		var resp *response
+		var err error
+		if h.del {
+			resp, err = t.del(t.vers, k)
+		} else {
+			resp, err = t.put(t.vers, k, []byte(h.name), nil)
+		}
+		if err != nil {
+			return nil, err
+		}
+		id := resp.Header.Get("X-Amz-Version-Id")
+		if resp.Status/100 == 4 && !h.del {
+			t.res.Refused = append(t.res.Refused, fmt.Sprintf("%q: %d %s", h.name, resp.Status, errorCode(resp.Body)))
+			continue
+		}
+		if resp.Status/100 != 2 {
+			return nil, fmt.Errorf("writing %q: %d %s", h.name, resp.Status, errorCode(resp.Body))
+		}
+		if id == "" || id == "null" {
+			return nil, errors.New("the versions bucket answered a write without a version id: is versioning on?")
+		}
+		byKey[k] = append([]version{{Marker: h.del, Key: k, ID: id}}, byKey[k]...)
+	}
+	var want []version
+	for _, k := range slices.Sorted(maps.Keys(byKey)) {
+		vs := byKey[k]
+		vs[0].Latest = true
+		want = append(want, vs...)
+	}
+	return want, nil
+}
+
+// walkVersions lists the check's prefix to its end at max-keys max.
+func (t *T) walkVersions(max int) ([]version, error) {
+	q := versionsQuery{Prefix: t.prefix, MaxKeys: max}
+	var got []version
+	seen := map[[2]string]bool{}
+	for range pageLimit {
+		p, err := t.listVersions(q)
+		if err != nil {
+			return got, err
+		}
+		got = append(got, p.Entries...)
+		if !p.Truncated {
+			return got, nil
+		}
+		next := [2]string{p.NextKeyMarker, p.NextVersionID}
+		if next[0] == "" || seen[next] {
+			t.deviate(stop, "max-keys %d: a truncated page with markers %q (empty or repeated)", max, next)
+			return got, nil
+		}
+		seen[next] = true
+		q.KeyMarker, q.VersionIDMarker = next[0], next[1]
+	}
+	t.deviate(stop, "max-keys %d: the listing did not end within %d pages", max, pageLimit)
+	return got, nil
+}
+
+// ids is each entry as "key version-id", for comparing walks.
+func (t *T) ids(vs []version) []string {
+	out := make([]string, len(vs))
+	for i, v := range vs {
+		out[i] = fmt.Sprintf("%q %s", t.rel(v.Key), v.ID)
+	}
+	return out
+}
+
+func kind(vs []version, marker bool) []version {
+	return slices.DeleteFunc(slices.Clone(vs), func(v version) bool { return v.Marker != marker })
+}
+
+var versionPageSizes = []int{1000, 3, 1}
+
+func checkVersionsOrder(t *T) error {
+	want, err := t.writeHistory()
+	if err != nil {
+		return err
+	}
+	for _, max := range versionPageSizes {
+		got, err := t.walkVersions(max)
+		if err != nil {
+			return err
+		}
+		g, w := t.ids(got), t.ids(want)
+		gs, ws := set(g), set(w)
+		var missing, extra []string
+		for _, s := range w {
+			if !gs[s] {
+				missing = append(missing, s)
+			}
+		}
+		for _, s := range g {
+			if !ws[s] {
+				extra = append(extra, s)
+			}
+		}
+		if len(missing) > 0 {
+			t.deviate(silent, "max-keys %d: %d entries missing (%s)", max, len(missing), clip(missing))
+		}
+		if len(extra) > 0 {
+			t.deviate(silent, "max-keys %d: %d entries extra (%s)", max, len(extra), clip(extra))
+		}
+		if d := dups(g); len(d) > 0 {
+			t.deviate(stop, "max-keys %d: %d entries sent twice (%s)", max, len(d), clip(d))
+		}
+		for _, marker := range []bool{false, true} {
+			name := map[bool]string{false: "versions", true: "delete markers"}[marker]
+			if gk, wk := t.ids(kind(got, marker)), t.ids(kind(want, marker)); len(missing)+len(extra) == 0 && !slices.Equal(gk, wk) {
+				t.deviate(stop, "max-keys %d: the %s are not in key order, newest first: %s", max, name, clip(gk))
+			}
+		}
+	}
+	return nil
+}
+
+func checkVersionsInterleave(t *T) error {
+	want, err := t.writeHistory()
+	if err != nil {
+		return err
+	}
+	for _, max := range versionPageSizes[:2] {
+		got, err := t.walkVersions(max)
+		if err != nil {
+			return err
+		}
+		if g, w := t.ids(got), t.ids(want); !slices.Equal(g, w) {
+			first := 0
+			for first < min(len(g), len(w)) && g[first] == w[first] {
+				first++
+			}
+			t.differ("max-keys %d: Version and DeleteMarker entries are not one sequence in key order, newest first (as AWS sends them); first difference at entry %d", max, first+1)
+		}
+	}
+	return nil
+}
+
+func checkVersionsLatest(t *T) error {
+	want, err := t.writeHistory()
+	if err != nil {
+		return err
+	}
+	newest := map[string]string{}
+	for _, v := range want {
+		if v.Latest {
+			newest[v.Key] = v.ID
+		}
+	}
+	for _, max := range versionPageSizes {
+		got, err := t.walkVersions(max)
+		if err != nil {
+			return err
+		}
+		latest := map[string][]string{}
+		for _, v := range got {
+			if v.Latest {
+				latest[v.Key] = append(latest[v.Key], v.ID)
+			}
+		}
+		for _, k := range slices.Sorted(maps.Keys(newest)) {
+			switch l := latest[k]; {
+			case len(l) == 0:
+				t.deviate(silent, "max-keys %d: %s has no entry marked latest", max, quote(t.rel(k)))
+			case len(l) > 1:
+				t.deviate(silent, "max-keys %d: %s has %d entries marked latest", max, quote(t.rel(k)), len(l))
+			case l[0] != newest[k]:
+				t.deviate(silent, "max-keys %d: %s marks %s latest, its newest is %s", max, quote(t.rel(k)), l[0], newest[k])
+			}
+		}
+	}
+	return nil
+}

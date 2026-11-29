@@ -1,0 +1,506 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+// expect compares the entries a listing returned with the ones S3 would:
+// one missing or extra is silent; one twice, or out of order, a client can
+// see and stop on.
+func (t *T) expect(what string, got, want []string) {
+	gs, ws := set(got), set(want)
+	var missing, extra []string
+	for _, w := range want {
+		if !gs[w] {
+			missing = append(missing, t.rel(w))
+		}
+	}
+	for _, g := range got {
+		if !ws[g] {
+			extra = append(extra, t.rel(g))
+		}
+	}
+	if len(missing) > 0 {
+		t.deviate(silent, "%s: %d missing (%s)", what, len(missing), clip(missing))
+	}
+	if len(extra) > 0 {
+		t.deviate(silent, "%s: %d extra (%s)", what, len(extra), clip(extra))
+	}
+	if d := dups(got); len(d) > 0 {
+		t.deviate(stop, "%s: %d sent twice (%s)", what, len(d), clip(t.rels(d)))
+	}
+	if i := unordered(got); i >= 0 {
+		t.deviate(stop, "%s: not in byte order: %s after %s", what, quote(t.rel(got[i])), quote(t.rel(got[i-1])))
+	}
+}
+
+func set(ss []string) map[string]bool {
+	m := make(map[string]bool, len(ss))
+	for _, s := range ss {
+		m[s] = true
+	}
+	return m
+}
+
+func dups(ss []string) []string {
+	seen := map[string]int{}
+	var out []string
+	for _, s := range ss {
+		if seen[s]++; seen[s] == 2 {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// unordered is the index of the first entry not above the one before, or -1.
+func unordered(ss []string) int {
+	for i := 1; i < len(ss); i++ {
+		if ss[i] <= ss[i-1] {
+			return i
+		}
+	}
+	return -1
+}
+
+func (t *T) rels(keys []string) []string {
+	out := make([]string, len(keys))
+	for i, k := range keys {
+		out[i] = t.rel(k)
+	}
+	return out
+}
+
+// clip quotes up to four keys.
+func clip(keys []string) string {
+	if len(keys) > 4 {
+		return quote(keys[:4]...) + ", …"
+	}
+	return quote(keys...)
+}
+
+// after is the keys above bound, in byte order: S3's start-after.
+func after(keys []string, bound string) []string {
+	var out []string
+	for _, k := range slices.Sorted(slices.Values(keys)) {
+		if k > bound {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// rollup is what a delimited listing of keys under prefix returns: each
+// key, or its common prefix once, in byte order, keeping only entries above
+// bound (S3 returns no common prefix at or below start-after).
+func rollup(keys []string, prefix, delim, bound string) []string {
+	var out []string
+	for _, k := range slices.Sorted(slices.Values(keys)) {
+		if !strings.HasPrefix(k, prefix) {
+			continue
+		}
+		e := k
+		if i := strings.Index(k[len(prefix):], delim); i >= 0 {
+			e = k[:len(prefix)+i+len(delim)]
+		}
+		if e > bound && (len(out) == 0 || out[len(out)-1] != e) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// entries is a page's keys and common prefixes in byte order.
+func entries(p *listPage) []string {
+	return slices.Sorted(slices.Values(append(slices.Clone(p.Keys), p.Prefixes...)))
+}
+
+func checkOrderPrefixKey(t *T) error {
+	keys, err := t.plantKeys("a.jpg", "a.jpg (1)", "a.jpg.orig", "a.jpg_", "d/", "d/0", "k", "k0", "k9", "k:")
+	if err != nil {
+		return err
+	}
+	got, _, err := t.walk(listQuery{Prefix: t.prefix})
+	if err != nil {
+		return err
+	}
+	t.expect("listing", got, keys)
+	return nil
+}
+
+func checkOrderUnnormalized(t *T) error {
+	keys, err := t.plantKeys("e\u0301x", "\u00e9y", "f", "~", "\u212b", "A\u030a", "\u00c5")
+	if err != nil {
+		return err
+	}
+	got, _, err := t.walk(listQuery{Prefix: t.prefix})
+	if err != nil {
+		return err
+	}
+	t.expect("listing", got, keys)
+	return nil
+}
+
+func checkPrefixRawBytes(t *T) error {
+	keys, err := t.plantKeys("e\u0301x", "\u00e9y", "f")
+	if err != nil {
+		return err
+	}
+	for _, p := range []string{"e", "\u00e9", "e\u0301"} {
+		got, _, err := t.walk(listQuery{Prefix: t.key(p)})
+		if err != nil {
+			return err
+		}
+		var want []string
+		for _, k := range keys {
+			if strings.HasPrefix(k, t.key(p)) {
+				want = append(want, k)
+			}
+		}
+		t.expect(fmt.Sprintf("prefix %s", quote(p)), got, want)
+	}
+	return nil
+}
+
+func checkPrefixInvalidUTF8(t *T) error {
+	keys, err := t.plantKeys("\u00e9y", "f")
+	if err != nil {
+		return err
+	}
+	got, _, err := t.walk(listQuery{Prefix: t.key("\xc3")})
+	if se := (*statusError)(nil); errors.As(err, &se) {
+		t.differ("a prefix that is not valid UTF-8 (%s) is refused: %s", quote("\xc3"), se)
+		return nil
+	} else if err != nil {
+		return err
+	}
+	var want []string
+	for _, k := range keys {
+		if strings.HasPrefix(k, t.key("\xc3")) {
+			want = append(want, k)
+		}
+	}
+	t.expect(`prefix "\xc3"`, got, want)
+	return nil
+}
+
+func checkNFDNFCDistinct(t *T) error {
+	nfd, nfc := "pair-cafe\u0301", "pair-caf\u00e9"
+	keys, err := t.plant(map[string]string{nfd: "nfd", nfc: "nfc"}) // NFD sorts first, so NFC is written last
+	if err != nil {
+		return err
+	}
+	got, _, err := t.walk(listQuery{Prefix: t.prefix})
+	if err != nil {
+		return err
+	}
+	t.expect("listing", got, keys)
+	for name, body := range map[string]string{nfd: "nfd", nfc: "nfc"} {
+		resp, err := t.get(t.bucket, t.key(name))
+		if err != nil {
+			return err
+		}
+		if resp.Status != 200 || string(resp.Body) != body {
+			t.deviate(silent, "GET %s: %d %q, want 200 %q (one object for both spellings)", quote(name), resp.Status, resp.Body, body)
+		}
+	}
+	return nil
+}
+
+func checkStartAfterExclusive(t *T) error {
+	keys, err := t.plantKeys("a", "b", "d", "e")
+	if err != nil {
+		return err
+	}
+	for _, b := range []string{t.key("b"), t.key("c"), t.prefix, strings.TrimSuffix(t.prefix, "/"), t.key("z"), t.key("e")} {
+		got, _, err := t.walk(listQuery{Prefix: t.prefix, StartAfter: b})
+		if err != nil {
+			return err
+		}
+		t.expect("start-after "+quote(t.rel(b)), got, after(keys, b))
+	}
+	return nil
+}
+
+func checkStartAfterByteOrder(t *T) error {
+	keys, err := t.plantKeys("q", "q0", "q:7", "q:8", "q~", "r")
+	if err != nil {
+		return err
+	}
+	for _, b := range []string{"q:7", "q", "q9"} {
+		got, _, err := t.walk(listQuery{Prefix: t.prefix, StartAfter: t.key(b)})
+		if err != nil {
+			return err
+		}
+		t.expect("start-after "+quote(b), got, after(keys, t.key(b)))
+	}
+	return nil
+}
+
+func checkStartAfterInFolder(t *T) error {
+	var names []string
+	for i := 1; i <= 10; i++ {
+		names = append(names, fmt.Sprintf("a-x/%02d", i))
+	}
+	keys, err := t.plantKeys(append(names, "a/1", "a/2", "a/3")...)
+	if err != nil {
+		return err
+	}
+	for _, c := range []struct {
+		bound string
+		max   int
+	}{{"a/", 5}, {"a/", 10}, {"a/1", 5}} {
+		p, err := t.list(listQuery{Prefix: t.prefix, StartAfter: t.key(c.bound), MaxKeys: c.max})
+		if err != nil {
+			return err
+		}
+		want := after(keys, t.key(c.bound))
+		if len(want) > c.max {
+			want = want[:c.max]
+		}
+		t.expect(fmt.Sprintf("start-after %s max-keys %d, one page", quote(c.bound), c.max), p.Keys, want)
+	}
+	return nil
+}
+
+func checkStartAfterTokens(t *T) error {
+	names := []string{"d/", "e"}
+	for i := range 10 {
+		names = append(names, fmt.Sprintf("d/%d", i))
+	}
+	keys, err := t.plantKeys(names...)
+	if err != nil {
+		return err
+	}
+	for _, c := range []struct {
+		bound string
+		max   int
+	}{{"d/", 3}, {"d/4", 2}, {"d/", 1}} {
+		got, _, err := t.walk(listQuery{Prefix: t.prefix, StartAfter: t.key(c.bound), MaxKeys: c.max})
+		if err != nil {
+			return err
+		}
+		t.expect(fmt.Sprintf("start-after %s by tokens at max-keys %d", quote(c.bound), c.max), got, after(keys, t.key(c.bound)))
+	}
+	return nil
+}
+
+func checkBoundsSpecial(t *T) error {
+	names := []string{"a b", "a+b", "a%20b", "a%2Bb", "a%", "a%%", "a", "b"}
+	keys, err := t.plantKeys(names...)
+	if err != nil {
+		return err
+	}
+	for _, n := range names {
+		got, _, err := t.walk(listQuery{Prefix: t.prefix, StartAfter: t.key(n)})
+		if err != nil {
+			return err
+		}
+		t.expect("start-after "+quote(n), got, after(keys, t.key(n)))
+	}
+	return nil
+}
+
+func checkDelimiterSpellings(t *T) error {
+	keys, err := t.plantKeys("\u00e9/x", "e\u0301/y", "e", "e.txt", "f/x")
+	if err != nil {
+		return err
+	}
+	p, err := t.list(listQuery{Prefix: t.prefix, Delimiter: "/"})
+	if err != nil {
+		return err
+	}
+	want := rollup(keys, t.prefix, "/", "")
+	t.expect("delimiter /", entries(p), want)
+	if !slices.IsSorted(p.Prefixes) {
+		t.differ("common prefixes not in byte order: %s (AWS sends byte order)", clip(t.rels(p.Prefixes)))
+	}
+	for _, f := range []string{"e\u0301/", "\u00e9/"} {
+		got, _, err := t.walk(listQuery{Prefix: t.key(f), Delimiter: "/"})
+		if err != nil {
+			return err
+		}
+		t.expect("folder "+quote(f), got, rollup(keys, t.key(f), "/", ""))
+	}
+	return nil
+}
+
+func checkPrefixesEncodedOrder(t *T) error {
+	keys, err := t.plantKeys("-/x", ":/x", ";/x", "a/x", "+/x", " /x", "e\u0301/x", "\u00e9/x")
+	if err != nil {
+		return err
+	}
+	p, err := t.list(listQuery{Prefix: t.prefix, Delimiter: "/"})
+	if err != nil {
+		return err
+	}
+	t.expect("delimiter /", entries(p), rollup(keys, t.prefix, "/", ""))
+	if !slices.IsSorted(p.Prefixes) {
+		t.differ("common prefixes in the order %s, not byte order of the decoded names (AWS sends byte order)", clip(t.rels(p.Prefixes)))
+	}
+	return nil
+}
+
+func checkDelimiterPaginated(t *T) error {
+	keys, err := t.plantKeys("d/", "d/0", "d/1", "e/x", "e/y", "f", "g/a/b", "h", "i/", "j")
+	if err != nil {
+		return err
+	}
+	for _, max := range []int{1, 2, 3} {
+		got, pages, err := t.walk(listQuery{Prefix: t.prefix, Delimiter: "/", MaxKeys: max})
+		if err != nil {
+			return err
+		}
+		t.expect(fmt.Sprintf("delimiter / at max-keys %d", max), got, rollup(keys, t.prefix, "/", ""))
+		for i, p := range pages {
+			if n := len(p.Keys) + len(p.Prefixes); p.KeyCount != nil && *p.KeyCount != n {
+				t.deviate(minor, "max-keys %d page %d: KeyCount %d for %d keys and common prefixes", max, i+1, *p.KeyCount, n)
+			}
+		}
+	}
+	for _, f := range []string{"d/", "i/"} {
+		got, _, err := t.walk(listQuery{Prefix: t.key(f), Delimiter: "/", MaxKeys: 1})
+		if err != nil {
+			return err
+		}
+		t.expect("folder "+quote(f)+" with its marker", got, rollup(keys, t.key(f), "/", ""))
+	}
+	return nil
+}
+
+func checkDelimiterStartAfter(t *T) error {
+	keys, err := t.plantKeys("g/1", "g/2", "g/3", "h", "i/1")
+	if err != nil {
+		return err
+	}
+	for _, b := range []string{"g/1", "g/", "g", "h"} {
+		p, err := t.list(listQuery{Prefix: t.prefix, Delimiter: "/", StartAfter: t.key(b)})
+		if err != nil {
+			return err
+		}
+		want, got := rollup(keys, t.prefix, "/", t.key(b)), entries(p)
+		if !slices.Equal(got, want) {
+			t.differ("delimiter / start-after %s: %s, AWS sends %s", quote(b), clip(t.rels(got)), clip(t.rels(want)))
+		}
+	}
+	return nil
+}
+
+// padded is name grown to a key of n bytes under the check's prefix.
+func (t *T) padded(name string, n int) string {
+	return name + strings.Repeat("x", n-len(t.prefix)-len(name))
+}
+
+func checkLongKeyBounds(t *T) error {
+	names := []string{t.padded("a", 1024), t.padded("b", 1024), t.padded("c", 1024)}
+	keys, err := t.plantKeys(names...)
+	if err != nil {
+		return err
+	}
+	if len(keys) < 3 {
+		t.differ("1,024-byte keys refused: %s", strings.Join(t.res.Refused, "; "))
+		return nil
+	}
+	var se *statusError
+	got, _, err := t.walk(listQuery{Prefix: t.prefix, StartAfter: keys[0]})
+	if errors.As(err, &se) {
+		t.deviate(stop, "start-after a stored 1,024-byte key: %s", se)
+	} else if err != nil {
+		return err
+	} else {
+		t.expect("start-after a 1,024-byte key", got, keys[1:])
+	}
+	got, _, err = t.walk(listQuery{Prefix: t.prefix, MaxKeys: 1})
+	if errors.As(err, &se) {
+		t.deviate(stop, "the continuation token after a 1,024-byte key: %s", se)
+	} else if err != nil {
+		return err
+	} else {
+		t.expect("tokens at max-keys 1", got, keys)
+	}
+	return nil
+}
+
+func checkKeyCharset(t *T) error {
+	names := map[string]string{} // name -> label
+	for c := 1; c < 0x20; c++ {
+		names[fmt.Sprintf("c%02x%c", c, c)] = fmt.Sprintf("0x%02x", c)
+	}
+	names["c7f\x7f"] = "0x7f"
+	names["c00\x00"] = "NUL"
+	names["d/e/./x"], names["d/e/x/."], names["d/e/../x"], names["d/e/x/.."] = "a . segment", "a trailing .", "a .. segment", "a trailing .."
+	names[t.padded("l", 1024)] = "1,024 bytes"
+	var all []string
+	for n := range names {
+		all = append(all, n)
+	}
+	keys, err := t.plantKeys(all...)
+	if err != nil {
+		return err
+	}
+	stored := set(keys)
+	var refused []string
+	for _, n := range slices.Sorted(slices.Values(all)) {
+		if !stored[t.key(n)] {
+			refused = append(refused, names[n])
+		}
+	}
+	long := t.key(t.padded("m", 1025))
+	resp, err := t.put(t.bucket, long, nil, nil)
+	if err != nil {
+		return err
+	}
+	if resp.Status/100 == 2 {
+		t.differ("a 1,025-byte key is stored (AWS refuses keys over 1,024 bytes)")
+		keys = append(keys, long)
+		slices.Sort(keys)
+	}
+	if len(refused) > 0 {
+		t.differ("refuses keys AWS stores: %s", strings.Join(refused, ", "))
+	}
+	got, _, err := t.walk(listQuery{Prefix: t.prefix})
+	if err != nil {
+		return err
+	}
+	t.expect("the stored keys listed", got, keys)
+	return nil
+}
+
+func checkEncodingRoundtrip(t *T) error {
+	keys, err := t.plantKeys("a b", "a+b", "a%41", "a%", "a&<>\"'", "a\x01", "a\u00e9", "a\t")
+	if err != nil {
+		return err
+	}
+	p, err := t.list(listQuery{Prefix: t.prefix})
+	if err != nil {
+		return err
+	}
+	if p.EncodingType != "url" {
+		t.deviate(silent, "encoding-type=url was asked but the answer does not say EncodingType url, so a client cannot tell encoded keys from raw ones")
+	}
+	t.expect("keys decoded", p.Keys, keys)
+	return nil
+}
+
+// safeBound is the bound rule swath sends start-after with
+// (keyrange.SafeKey): valid UTF-8 with no C0, DEL, C1, surrogate or
+// non-character. A store may refuse other bounds; no check sends one.
+func safeBound(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r < 0x20, r == 0x7F, r >= 0x80 && r <= 0x9F, r >= 0xFDD0 && r <= 0xFDEF, r&0xFFFE == 0xFFFE:
+			return false
+		}
+	}
+	return true
+}

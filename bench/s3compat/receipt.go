@@ -1,0 +1,111 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"runtime/debug"
+	"time"
+	"unicode/utf8"
+)
+
+// bodyLimit is how much of a response body a receipt keeps.
+const bodyLimit = 64 << 10
+
+// exchange is one request and its answer, as the receipt keeps them: no
+// request headers (they carry the signature), the body up to bodyLimit,
+// base64 when it is not UTF-8.
+type exchange struct {
+	Method    string      `json:"method"`
+	Key       string      `json:"key,omitempty"`
+	Query     [][2]string `json:"query,omitempty"`
+	Status    int         `json:"status,omitempty"`
+	RequestID string      `json:"request_id,omitempty"`
+	Body      string      `json:"body,omitempty"`
+	Base64    bool        `json:"base64,omitempty"`
+	Truncated bool        `json:"truncated,omitempty"`
+	Error     string      `json:"error,omitempty"`
+}
+
+func record(r *request, resp *response, err error) exchange {
+	e := exchange{Method: r.Method, Key: r.Key, Query: r.Query}
+	if err != nil {
+		e.Error = err.Error()
+		return e
+	}
+	e.Status, e.RequestID = resp.Status, resp.Header.Get("X-Amz-Request-Id")
+	b := resp.Body
+	if len(b) > bodyLimit {
+		b, e.Truncated = b[:bodyLimit], true
+	}
+	if utf8.Valid(b) {
+		e.Body = string(b)
+	} else {
+		e.Body, e.Base64 = base64.StdEncoding.EncodeToString(b), true
+	}
+	return e
+}
+
+// receipt is one run: what was checked, where, and every exchange.
+type receipt struct {
+	Tool      string    `json:"tool"`
+	Version   string    `json:"version"`
+	Started   time.Time `json:"started"`
+	Endpoint  string    `json:"endpoint"` // scheme and host, or "redacted"
+	Region    string    `json:"region"`
+	Bucket    string    `json:"bucket"`
+	Versions  string    `json:"versions_bucket,omitempty"`
+	Prefix    string    `json:"prefix"`
+	Results   []*result `json:"results"`
+	Puts      int       `json:"puts"`
+	Requests  int       `json:"requests"`
+	Leftovers []string  `json:"leftovers,omitempty"` // objects the cleanup could not delete
+}
+
+func buildVersion() string {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "unknown"
+	}
+	v := bi.Main.Version
+	for _, s := range bi.Settings {
+		if s.Key == "vcs.revision" {
+			v += " " + s.Value
+		}
+	}
+	return v
+}
+
+func (r *receipt) write(path string) error {
+	b, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(b, '\n'), 0o644)
+}
+
+// summary prints the table: one line a check, then the totals.
+func (r *receipt) summary(w io.Writer) {
+	for _, res := range r.Results {
+		line := fmt.Sprintf("%-24s %-9s", res.ID, res.Verdict)
+		switch {
+		case res.Verdict == deviates:
+			line += fmt.Sprintf(" %-6s %s", res.Severity, res.Findings[0])
+			if n := len(res.Findings); n > 1 {
+				line += fmt.Sprintf(" (+%d more)", n-1)
+			}
+		case res.Error != "":
+			line += "        " + res.Error
+		}
+		if len(res.Refused) > 0 {
+			line += fmt.Sprintf(" [%d fixture keys refused]", len(res.Refused))
+		}
+		fmt.Fprintln(w, line)
+	}
+	fmt.Fprintf(w, "%d checks; %d PUTs, %d requests\n", len(r.Results), r.Puts, r.Requests)
+}
