@@ -21,15 +21,13 @@ concurrency:
 
 jobs:
   # The policy owns module dependencies, external inputs and escalation. Main and
-  # dispatch always validate the complete Go tree; PRs select complete modules.
+  # dispatch always validate the complete Go tree; PRs select tiers of the one module.
   # Jobs still run when unaffected, with their work skipped, so ci-gate stays strict.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       go: ${{ steps.changes.outputs.go }}
-      reader: ${{ steps.changes.outputs.reader }}
-      objfile: ${{ steps.changes.outputs.objfile }}
       fixtures: ${{ steps.changes.outputs.fixtures }}
       images: ${{ steps.changes.outputs.images }}
       platforms: ${{ steps.changes.outputs.platforms }}
@@ -77,12 +75,12 @@ jobs:
 
       # The ordinary PR arm64 leg covers only packages raced on amd64. Escalated
       # PRs and main/dispatch run the full suite on all platforms. An off leg
-      # succeeds without queueing a platform runner when no selected module needs it.
+      # succeeds without queueing a platform runner when the module is not selected.
       - name: Go cross-OS matrix
         id: xos
         env:
           GO_CHANGED: ${{ steps.changes.outputs.go }}
-          GO_ANY: ${{ steps.changes.outputs.go == 'true' || steps.changes.outputs.reader == 'true' || steps.changes.outputs.objfile == 'true' }}
+          GO_ANY: ${{ steps.changes.outputs.go }}
           PLATFORMS: ${{ steps.changes.outputs.platforms }}
         run: |
           set -euo pipefail
@@ -130,8 +128,8 @@ jobs:
       - name: Run explainer self-test
         run: python3 tools/explainer/explainer.py --self-test
 
-  # Go jobs run concurrently. PRs test complete affected modules; main/dispatch
-  # select all modules, platforms, fixtures and images for release qualification.
+  # Go jobs run concurrently. PRs test the module when a change affects it; main/dispatch
+  # select the module, platforms, fixtures and images for release qualification.
   # The cheap verdicts first: license headers, Markdown links, formatting, vet, and the race
   # shard table's own check (every package and every test of a split package in exactly one
   # shard).
@@ -161,7 +159,7 @@ jobs:
         run: go test -count=1 ./docs
 
       - name: gofmt
-        if: needs.changes.outputs.go == 'true' || needs.changes.outputs.reader == 'true' || needs.changes.outputs.objfile == 'true'
+        if: needs.changes.outputs.go == 'true'
         run: |
           set -euo pipefail
           unformatted=$(gofmt -l .)
@@ -176,13 +174,10 @@ jobs:
         run: go vet ./...
 
       # go.mod and go.sum are what the code imports: a dependency added, dropped or moved
-      # between direct and indirect without `go mod tidy` fails here, with the diff. tidy ignores
-      # go.work and reads the published reader and objfile the root requires, so -e lets through
-      # an import of a nested-module package that is not released yet. `just release-prep` and
-      # the release check it without -e, with the workspace off (RELEASING.md).
-      - name: go mod tidy -e -diff
+      # between direct and indirect without `go mod tidy` fails here, with the diff.
+      - name: go mod tidy -diff
         if: needs.changes.outputs.go == 'true'
-        run: go mod tidy -e -diff
+        run: go mod tidy -diff
 
       - name: Race shard table self-test
         if: needs.changes.outputs.go == 'true'
@@ -360,6 +355,9 @@ jobs:
                 ./build.sh -o "$RUNNER_TEMP/$cmd-${target%/*}-${target#*/}" "./cmd/$cmd"
               ln "$RUNNER_TEMP/$cmd-${target%/*}-${target#*/}" "$staged/$cmd$ext"
             done
+            # The packages a program imports on their own: every one compiles for the target,
+            # those no command links included.
+            GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0 go build ./reader/... ./objfile/...
           done
           # The journal's tests (its Windows lock test included) compile for Windows without
           # cgo, as the static builds do; go-xos (windows) runs them.
@@ -493,79 +491,13 @@ jobs:
       - name: Trim the Go build cache and save it on main
         uses: ./.github/actions/save-go-cache
 
-  # objfile, a nested module (its own go.mod, so the jobs above, which run at the root, never
-  # see it): vet, tidiness, race tests and the static cross-builds. go-lint's gofmt covers it.
-  go-objfile:
-    needs: changes
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: objfile
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-
-      - name: Set up Go (version from go.mod)
-        if: needs.changes.outputs.objfile == 'true'
-        uses: ./.github/actions/setup-go
-        with:
-          key: go-objfile
-
-      - name: vet, tidy, race tests, static cross-builds
-        if: needs.changes.outputs.objfile == 'true'
-        run: |
-          set -euo pipefail
-          go vet ./...
-          go mod tidy -diff
-          go test -race -count=1 -timeout 10m ./...
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
-            GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0 go build ./...
-          done
-
-      - name: Trim the Go build cache and save it on main
-        uses: ./.github/actions/save-go-cache
-
-  # The reader module (reader/), a nested module of its own: vet, tidiness, the race tests
-  # (the dependency-graph check among them) and the static cross-builds. go-lint's gofmt
-  # covers it; the main module's tests decode its own writer's datasets with it. It requires no
-  # other module of the repository; TestNoCloudSDK reads its module graph with the workspace off.
-  go-reader:
-    needs: changes
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: reader
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-
-      - name: Set up Go (version from go.mod)
-        if: needs.changes.outputs.reader == 'true'
-        uses: ./.github/actions/setup-go
-        with:
-          key: go-reader
-
-      - name: vet, tidy, race tests, static cross-builds
-        if: needs.changes.outputs.reader == 'true'
-        run: |
-          set -euo pipefail
-          go vet ./...
-          go mod tidy -diff
-          go test -race -count=1 -timeout 5m ./...
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
-            GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0 go build ./...
-          done
-
-      - name: Trim the Go build cache and save it on main
-        uses: ./.github/actions/save-go-cache
-
   # Ordinary PRs keep arm64 coverage of the packages raced on amd64, without
   # repeating the CLI/engine matrices already raced on arm64. The shard table owns
-  # that complement. Escalated PRs/main/dispatch run every selected module in full.
+  # that complement. Escalated PRs/main/dispatch run the module in full.
   # macOS and Windows run their full suite in legs along the race shards (`leg`, go-race-shards.sh
   # --macos-matrix and --windows-matrix): macOS in two, internal/inventory and the rest, Windows,
   # about three times slower, mostly one shard per leg. The leg of scope `full` also vets the
-  # module and tests the nested modules, and keeps the go-xos build cache. A leg's build cache is
+  # module, and keeps the go-xos build cache. A leg's build cache is
   # the one the table names (`cache`).
   go-xos:
     needs: changes
@@ -622,22 +554,12 @@ jobs:
           go vet "${packages[@]}"
           go test -count=1 -timeout 25m "${packages[@]}"
 
-      - name: Reader module vet and tests (no -race)
-        if: matrix.scope == 'full' && needs.changes.outputs.reader == 'true'
-        working-directory: reader
-        run: go vet ./... && go test -count=1 -timeout 15m ./...
-
-      - name: Object-file module vet and tests (no -race)
-        if: matrix.scope == 'full' && needs.changes.outputs.objfile == 'true'
-        working-directory: objfile
-        run: go vet ./... && go test -count=1 -timeout 15m ./...
-
       - name: Trim the Go build cache and save it on main
         uses: ./.github/actions/save-go-cache
 
   # The replay fixture tier: bench/replay/fixtures writes the synthetic and evidence
-  # fixtures, and the gated replay tests run on them. The shared policy selects it with main
-  # and reader changes and the evidence inputs of these fixtures.
+  # fixtures, and the gated replay tests run on them. The shared policy selects it with module
+  # changes and the evidence inputs of these fixtures.
   go-fixtures:
     needs: changes
     runs-on: ubuntu-latest
@@ -767,7 +689,7 @@ jobs:
   # `if: always()` is not optional. Without it a failed dependency SKIPS this job, and GitHub
   # counts a skipped required check as passed, so the pull request could merge over a red job.
   ci-gate:
-    needs: [changes, scripts, go-lint, go-docs, go-race, go-nonrace, go-build, go-objfile, go-reader, go-xos, go-fixtures, acceptance-baseline, acceptance-candidate, acceptance-tripwire]
+    needs: [changes, scripts, go-lint, go-docs, go-race, go-nonrace, go-build, go-xos, go-fixtures, acceptance-baseline, acceptance-candidate, acceptance-tripwire]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -798,7 +720,7 @@ jobs:
   # Full-scope PRs exercise this gate too; release accepts only its main push
   # result at the exact SHA. Ordinary scoped PRs do not emit this qualification.
   go-full-gate:
-    needs: [changes, go-lint, go-docs, go-race, go-nonrace, go-build, go-objfile, go-reader, go-xos, go-fixtures, acceptance-baseline, acceptance-candidate]
+    needs: [changes, go-lint, go-docs, go-race, go-nonrace, go-build, go-xos, go-fixtures, acceptance-baseline, acceptance-candidate]
     if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.full == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -816,8 +738,7 @@ jobs:
           macos=$(./scripts/ci/go-race-shards.sh --macos-matrix)
           windows=$(./scripts/ci/go-race-shards.sh --windows-matrix)
           jq -e --argjson shards "$shards" --argjson macos "$macos" --argjson windows "$windows" '
-            (.full == "true") and (.go == "true") and (.reader == "true") and
-            (.objfile == "true") and (.fixtures == "true") and (.images == "true") and
+            (.full == "true") and (.go == "true") and (.fixtures == "true") and (.images == "true") and
             (.platforms == "true") and (.docs == "true") and (.acceptance == "all") and
             (.go_shards | fromjson == $shards) and
             (.go_xos | fromjson |

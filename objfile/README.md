@@ -7,7 +7,8 @@ into an `io.ReaderAt` with a known size and a pinned identity, suitable for
 readers. Writes stream through bounded buffers and return the created object's
 identity for read-back or conditional deletion.
 
-This is a nested Go module, independently importable from the swath lister. The
+These packages are part of the module `github.com/varveio/swath`, versioned by its release
+tag, and importable without the swath lister. The
 core package uses only the standard library. Provider packages use their official
 SDKs; all three SDKs appear in the module graph, but a program links only the
 providers it imports. Importing `objfile/remote` links all three.
