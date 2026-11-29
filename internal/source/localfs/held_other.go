@@ -21,6 +21,11 @@ var errHeldUnsupported = fmt.Errorf("localfs: a held root is listed on Linux and
 // OpenDir is not supported here (errors.ErrUnsupported).
 func OpenDir(*os.File, string, Options) (*Opened, error) { return nil, errHeldUnsupported }
 
+// OpenHeld is not supported here (errors.ErrUnsupported).
+func OpenHeld(*os.File, string, string, Options, func(code, msg string)) (*Opened, error) {
+	return nil, errHeldUnsupported
+}
+
 // Lookup is not supported here (errors.ErrUnsupported).
 func (o *Opened) Lookup(context.Context, string) (LookupResult, error) {
 	return LookupResult{}, errHeldUnsupported

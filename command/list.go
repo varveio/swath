@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -20,7 +21,9 @@ import (
 
 // ListOptions is one run of swath list. Source is the SOURCE the command
 // takes: a local directory or file, or an s3://, gs:// or az:// address.
-// Every other field but Stdout, Stderr and Progress is the swath list flag
+// Root is a local directory the caller holds open, listed instead: exactly
+// one of Source and Root is given, or the run is refused (ErrUsage).
+// Every other field but Root, Stdout, Stderr and Progress is the swath list flag
 // its flag tag names, with the meaning and the accepted values swath list
 // --help gives it. A zero field leaves its flag out, so the flag's default
 // applies; a pointer field, for a flag whose zero is not the same as its
@@ -28,6 +31,7 @@ import (
 // the first when true and the second when false.
 type ListOptions struct {
 	Source string
+	Root   *HeldRoot
 
 	// Stdout takes what swath list writes to stdout: the rows without
 	// Output, and the report when Report is "-". Stderr takes its log, its
@@ -118,6 +122,7 @@ type ListOptions struct {
 	AzureFetchTags         bool   `flag:"azure-fetch-tags"`
 	AzureFetchImmutability bool   `flag:"azure-fetch-immutability"`
 	AzureAssumeFlat        bool   `flag:"azure-assume-flat"`
+	AzureRefuseHNS         bool   `flag:"azure-refuse-hns"`
 
 	// Google Cloud Storage.
 	GCSCredentialsFile string `flag:"gcs-credentials-file"`
@@ -140,6 +145,37 @@ type ListOptions struct {
 	// bucket folder by folder, which auto does on Cloudflare R2
 	// (S3Compat).
 	S3Listing string `flag:"s3-listing"`
+}
+
+// HeldRoot is a local directory the caller has already opened, listed in
+// place of a Source path, and the identity the dataset records for it.
+// The run reads nothing outside the tree below Dir: it opens every
+// directory relative to Dir's descriptor, one name at a time, never
+// following a symbolic link and never entering another device or macOS
+// volume (--one-file-system is implied and recorded); it never opens Dir,
+// URI or Prefix by a path, and never closes Dir. A symbolic link is listed
+// as itself; a directory that cannot be read is not covered, as for a
+// Source path. The output may lie inside the tree, which then leaves it
+// out, but may not be Dir itself. Linux and macOS only.
+//
+// A local listing keeps no journal (docs/resume-and-refresh.md): a run
+// from a held root that did not complete is not resumable and is run
+// again, with Overwrite.
+type HeldRoot struct {
+	// Dir is opened by the caller with O_DIRECTORY|O_NOFOLLOW. The caller
+	// owns it and closes it after List returns.
+	Dir *os.File
+	// URI is recorded as the manifest's source.uri (source.kind "local")
+	// and the run report's invocation.source. It is a label only: swath
+	// never opens, stats or resolves it. It may not be empty and must be
+	// UTF-8.
+	URI string
+	// Prefix, when not empty, is a storage-relative folder key ending in
+	// "/" (UTF-8, no empty, "." or ".." name, no NUL). The manifest records
+	// scope.kind "prefix" and scope.prefix Prefix, every row key is Prefix
+	// followed by the entry's path below Dir, and the filters' patterns
+	// match the key below Prefix. Empty means scope.kind "whole".
+	Prefix string
 }
 
 // ListProgress is a run's progress, as its progress file
@@ -191,7 +227,7 @@ func (s ListStatus) String() string {
 }
 
 // ListResult is how a run of List ended. Class, Cause, ExitCode and
-// Resumable are the outcome swath list records for the same end, in the run
+// Resumable (for Source) are the outcome swath list records for the same end, in the run
 // report and in DIR/.swath/error.json (the exit codes and classes of
 // docs/reference/exit-codes.md); ExitCode is what swath list exits with.
 type ListResult struct {
@@ -199,7 +235,7 @@ type ListResult struct {
 	Class     string // ok, usage, refused, fatal, incomplete, ...
 	Cause     string // the provider's class of the error, when one is known
 	ExitCode  int
-	Resumable bool // swath resume DIR can continue the run
+	Resumable bool // swath resume DIR can continue the run (always false for Root)
 	Complete  bool // the output covers its whole scope
 }
 
@@ -271,8 +307,12 @@ func List(ctx context.Context, opts ListOptions) (ListResult, error) {
 	if opts.Progress != nil {
 		progress = func(s inventory.ProgressSnapshot) { opts.Progress(progressOf(s)) }
 	}
-	end := command.List(ctx, listArgs(&opts), stdout, stderr, progress)
-	r := ListResult{Status: ListCompleted, Class: end.Class, Cause: end.Cause, ExitCode: end.ExitCode, Resumable: end.Resumable, Complete: end.Complete}
+	var held *source.Held
+	if r := opts.Root; r != nil {
+		held = &source.Held{Dir: r.Dir, URI: r.URI, Prefix: r.Prefix}
+	}
+	end := command.List(ctx, listArgs(&opts), held, stdout, stderr, progress)
+	r := ListResult{Status: ListCompleted, Class: end.Class, Cause: end.Cause, ExitCode: end.ExitCode, Resumable: opts.Root == nil && end.Resumable, Complete: end.Complete}
 	if end.Err == nil {
 		return r, nil
 	}

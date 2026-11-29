@@ -23,6 +23,7 @@ type Options struct {
 	UserProject     string
 	MaxRequests     int
 	RequestRate     float64
+	AzureRefuseHNS  bool
 }
 
 // Opener opens the location an address names after its scheme's "://":

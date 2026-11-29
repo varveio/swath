@@ -92,6 +92,13 @@ type Options struct {
 	Endpoint  string
 	Anonymous bool   // send no credentials, whatever the environment holds
 	SAS       string // shared access signature; else the root's, else EnvSAS
+	// RefuseHNS refuses, before any listing request, an account whose
+	// namespace admission shows is hierarchical or cannot establish
+	// (source.Unsupported, "only flat accounts are listed"), as
+	// v0.5.0-rc.1 did, instead of listing it directory by directory or
+	// probing a listing for it (--azure-refuse-hns). Flat still asserts a
+	// flat namespace the account will not tell.
+	RefuseHNS bool
 	// Flat asserts a flat namespace where admission cannot establish it
 	// (--azure-assume-flat); a reported hierarchical namespace takes precedence.
 	// It is part of the resume identity and the report.
@@ -379,7 +386,10 @@ func (p *provider[P]) Expand(ctx context.Context, r Range, e source.Emitter[Rang
 // lives; with Policy.FailExhausted (a live walk, which no watchdog stops)
 // such a call's failure is admission's instead. Inventory can probe a
 // listing when namespace reads were refused. Flat asserts a namespace only
-// when the reads offered no answer.
+// when the reads offered no answer. RefuseHNS sends no probe and refuses,
+// with v0.5.0-rc.1's source.Unsupported, a hierarchical namespace or one
+// the reads could not establish, a rejected or missing credential still
+// being its own failure.
 func (p *provider[P]) admit(ctx context.Context, probeTree bool) (bool, error) {
 	var wait time.Duration
 	hns, how, busy, rejected, err := p.namespaceOf(ctx)
@@ -395,7 +405,7 @@ func (p *provider[P]) admit(ctx context.Context, probeTree bool) (bool, error) {
 	if ctx.Err() == nil && rejected {
 		return false, fmt.Errorf("Azure Blob: account %s: %w", p.opt.Account, err)
 	}
-	if probeTree && !busy && ctx.Err() == nil && fallback(err) {
+	if probeTree && !p.opt.RefuseHNS && !busy && ctx.Err() == nil && fallback(err) {
 		proved, probeErr := p.probeNamespace(ctx)
 		switch {
 		case ctx.Err() != nil:
@@ -416,6 +426,8 @@ func (p *provider[P]) admit(ctx context.Context, probeTree bool) (bool, error) {
 	case busy:
 		// FailExhausted: no answer, and not to be asked again.
 		return false, fmt.Errorf("Azure Blob: account %s: %w", p.opt.Account, err)
+	case err == nil && hns && p.opt.RefuseHNS:
+		return false, source.Unsupported(fmt.Errorf("Azure Blob: account %s has a hierarchical namespace (%s); only flat accounts are listed", p.opt.Account, how))
 	case err == nil:
 		p.namespace = how
 		return hns, nil
@@ -431,6 +443,8 @@ func (p *provider[P]) admit(ctx context.Context, probeTree bool) (bool, error) {
 	case !p.unsigned() && refused(err):
 		// Credentials the service rejected: what any request would meet.
 		return false, fmt.Errorf("Azure Blob: account %s: %w", p.opt.Account, err)
+	case p.opt.RefuseHNS:
+		return false, source.Unsupported(fmt.Errorf("Azure Blob: account %s: cannot establish that its namespace is flat (%w); only flat accounts are listed (--azure-assume-flat asserts it)", p.opt.Account, err))
 	default:
 		return false, source.Unsupported(fmt.Errorf("Azure Blob: account %s: cannot establish its namespace (%w); --azure-assume-flat asserts a flat namespace", p.opt.Account, err))
 	}

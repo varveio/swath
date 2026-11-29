@@ -197,6 +197,10 @@ type Request struct {
 	// the opened source's identity against the journal's, under the
 	// output's lock.
 	Recorded []source.IdentityField
+	// Held, if set, is a local directory the caller holds open, listed
+	// instead of Root (then ""). Only the local provider (scheme "") takes
+	// one.
+	Held *source.Held
 }
 
 // Source is an opened provider bound to the pipeline (see Bind). It may
