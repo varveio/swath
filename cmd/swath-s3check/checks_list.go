@@ -469,7 +469,7 @@ func checkKeyCharset(t *checkRun) error {
 	stored := set(keys)
 	var refused []string
 	for _, n := range slices.Sorted(slices.Values(all)) {
-		if k := t.key(n); !stored[k] && t.unjudged[k] == "" {
+		if _, ok := t.unjudged[t.key(n)]; !stored[t.key(n)] && !ok {
 			refused = append(refused, names[n])
 		}
 	}
@@ -501,15 +501,28 @@ func checkKeyCharset(t *checkRun) error {
 		return err
 	default:
 		// A probe whose write got no usable answer may or may not be stored.
-		got = slices.DeleteFunc(got, func(k string) bool { return t.unjudged[k] != "" })
+		got = slices.DeleteFunc(got, func(k string) bool { _, ok := t.unjudged[k]; return ok })
 		t.expect("the stored keys listed", got, keys)
 	}
-	if len(t.unjudged) > 0 {
-		var why []string
-		for _, k := range slices.Sorted(maps.Keys(t.unjudged)) {
-			why = append(why, fmt.Sprintf("%s (%s)", label[k], t.unjudged[k]))
+	// A probe the store answers with a server error says the store cannot
+	// take that key, here, now: it is named, not judged, and the check
+	// stands. Any other failure (a lost answer, throttling or refused
+	// credentials that do not end) is the run's.
+	var server, other []string
+	for _, k := range slices.Sorted(maps.Keys(t.unjudged)) {
+		u := t.unjudged[k]
+		why := fmt.Sprintf("%s (%s)", label[k], u.why)
+		if u.server {
+			server = append(server, why)
+		} else {
+			other = append(other, why)
 		}
-		return fmt.Errorf("not judged, the write got no usable answer: %s", strings.Join(why, ", "))
+	}
+	if len(server) > 0 {
+		t.res.Findings = append(t.res.Findings, "not judged, the store answers the write with a server error: "+strings.Join(server, ", "))
+	}
+	if len(other) > 0 {
+		return fmt.Errorf("not judged, the write got no usable answer: %s", strings.Join(other, ", "))
 	}
 	return nil
 }

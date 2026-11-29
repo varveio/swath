@@ -82,12 +82,12 @@ func (t *checkRun) plant(objs map[string]string, optional func(name string) bool
 // unjudge records that a probe's write of k got no usable answer.
 func (t *checkRun) unjudge(k string, err error, resp *response) {
 	if t.unjudged == nil {
-		t.unjudged = map[string]string{}
+		t.unjudged = map[string]failedProbe{}
 	}
 	if err != nil {
-		t.unjudged[k] = err.Error()
+		t.unjudged[k] = failedProbe{why: err.Error()}
 	} else {
-		t.unjudged[k] = fmt.Sprintf("%d %s", resp.Status, errorCode(resp.Body))
+		t.unjudged[k] = failedProbe{fmt.Sprintf("%d %s", resp.Status, errorCode(resp.Body)), resp.Status/100 == 5}
 	}
 }
 

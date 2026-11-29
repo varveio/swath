@@ -37,30 +37,16 @@ func TestLongKeyBoundsOperational(t *testing.T) {
 	}
 }
 
-// TestCharsetProbesFail: the probes of what AWS refuses (NUL, 1,025
-// bytes) answered 500 are no evidence: an error, not a difference.
-func TestCharsetProbesFail(t *testing.T) {
-	e := newEnv(t, quirks{})
-	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
-		if r.Method == http.MethodPut && strings.Contains(key, "c00\x00") {
-			xmlError(w, 500, "InternalError")
-			return true
-		}
-		return false
-	})
-	if res := e.check(t, "key-charset"); res.Verdict != failed {
-		t.Errorf("key-charset with the NUL probe answered 500: %s %v %s", res.Verdict, res.Findings, res.Error)
-	}
-}
-
-// TestKeyCharsetCarriesOn: a store that fails one probe key with a 5xx
-// (SeaweedFS: 503 for a 1,024-byte key; versitygw: 500 for NUL) does not
-// end key-charset: the other probes are judged, and the failed ones are
-// named as not judged.
+// TestKeyCharsetCarriesOn: a store that answers a probe key with a 5xx
+// (SeaweedFS 4.55: 503 for a 1,024-byte key; versitygw 1.11: 500 for NUL,
+// one of the keys AWS refuses) does not end key-charset, and is not an
+// error of the run: the other probes are judged, the failed ones are named
+// as not judged, and a store that otherwise deviates (here SeaweedFS's
+// folded //) exits 1.
 func TestKeyCharsetCarriesOn(t *testing.T) {
 	defer func(p time.Duration) { patience = p }(patience)
 	patience = 10 * time.Millisecond
-	e := newEnv(t, quirks{r2Dots: true})
+	e := newEnv(t, quirks{foldSlashes: true})
 	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
 		switch {
 		case r.Method == http.MethodPut && len(key) >= 1024:
@@ -73,11 +59,15 @@ func TestKeyCharsetCarriesOn(t *testing.T) {
 		return false
 	})
 	res := e.check(t, "key-charset")
-	if res.Verdict != differs || !strings.Contains(strings.Join(res.Findings, " "), "a . segment") {
-		t.Errorf("got %s %v: the other probes were not judged", res.Verdict, res.Findings)
+	f := strings.Join(res.Findings, " | ")
+	if res.Verdict != deviates || res.Severity != silent || res.Error != "" {
+		t.Errorf("got %s %s %v %q, want deviates silent (the folded //) and no error", res.Verdict, res.Severity, res.Findings, res.Error)
 	}
-	if !strings.Contains(res.Error, "1,024 bytes") || !strings.Contains(res.Error, "NUL") {
-		t.Errorf("error %q does not name the probes it could not judge", res.Error)
+	if !strings.Contains(f, "not judged") || !strings.Contains(f, "1,024 bytes (503") || !strings.Contains(f, "NUL (500") {
+		t.Errorf("findings %q do not name the probes it could not judge", f)
+	}
+	if code := exit([]*result{res}, nil, false); code != 1 {
+		t.Errorf("exit %d, want 1", code)
 	}
 	e.f.setAnswer(nil)
 	e.assertNothingLeft(t, e.cleanup(t))

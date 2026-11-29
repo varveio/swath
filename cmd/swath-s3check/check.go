@@ -93,7 +93,13 @@ type checkRun struct {
 	// throttling that does not end, a lost answer) is put in unjudged and the
 	// check goes on, instead of ending.
 	probing  bool
-	unjudged map[string]string // key -> why
+	unjudged map[string]failedProbe
+}
+
+// failedProbe is why a probe's write got no usable answer.
+type failedProbe struct {
+	why    string
+	server bool // the store answered it with a 5xx: about the key, not the run
 }
 
 // deviate records a finding against a documented rule. The worst severity
