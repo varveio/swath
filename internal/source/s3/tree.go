@@ -59,16 +59,41 @@ func newTree(p *Provider, own bool, reason string) (*Tree, error) {
 		requeue = nil
 	}
 	t.d = tree.NewDelimited[Object](folderLister{p}, tree.DelimitedOptions[Object]{
-		Select:       p.opt.Prefix,
-		FolderBytes:  p.opt.TreeFolderBytes,
-		StagingBytes: p.opt.TreeStagingBytes,
-		Bytes:        objectBytes,
-		Requeue:      requeue,
-		Counters:     t.set,
-		Base:         counters.ID(len(clientCounters)),
+		Select:        p.opt.Prefix,
+		FolderBytes:   p.opt.TreeFolderBytes,
+		StagingBytes:  p.opt.TreeStagingBytes,
+		Bytes:         objectBytes,
+		Requeue:       requeue,
+		ExactPrefixes: byteExact(p),
+		Counters:      t.set,
+		Base:          counters.ID(len(clientCounters)),
 	})
 	t.Walker = tree.NewWalker[struct{}, struct{}, Object](t.d.Root(), t.d, tree.Options[Object]{Size: func(o *Object) int64 { return o.Size }})
 	return t, nil
+}
+
+// byteExact reports whether the bucket is on Amazon S3, which matches and
+// groups prefixes by their bytes (tree.DelimitedOptions.ExactPrefixes):
+// no endpoint (a client swath builds lists AWS), or an AWS one, and the
+// store taken as S3. Anything else stays conservative: an S3-compatible
+// endpoint, which may normalize names as R2 does; a supplied client that
+// names no route; and an R2 endpoint given --s3-compat s3, which keeps the
+// protection the endpoint calls for.
+func byteExact(p *Provider) bool {
+	if s, err := p.opt.store(); err != nil || s != CompatS3 {
+		return false
+	}
+	e := p.opt.Endpoint
+	if p.opt.Client != nil {
+		if p.route == "" {
+			return false
+		}
+		e = p.route
+	}
+	if source.CloudflareR2(e) || source.Backblaze(e) {
+		return false
+	}
+	return e == "" || source.AWS(e)
 }
 
 // objectBytes is what a row's payload holds beyond the row: its strings.

@@ -128,7 +128,10 @@ them a scope that does not end in `/` (`logs`, covering `logs/` and `logs-old/`)
 are exact in raw bytes, or the run stops.
 
 A provider whose service matches and folds prefixes without normalization sets
-`ExactPrefixes`. Vercel uses this contract: partial scopes apply the same raw-byte
+`ExactPrefixes`. Vercel uses this contract, and so does the S3 folder walk on Amazon S3 alone (no endpoint, or
+an `amazonaws.com` one, the store taken as S3; `byteExact`), whose documentation states UTF-8 byte order for keys
+and prefixes. An S3-compatible endpoint that is not known to compare by bytes stays conservative, as does R2
+given `--s3-compat s3` and a supplied client that names no route: being not R2 is not being byte-exact. Partial scopes apply the same raw-byte
 filter without the normalized-sibling refusal, counted by `tree.scope_exact_prefixes`.
 `tree.scope_exact_aliases` counts skipped folders whose normalized spelling could
 overlap the scope, showing when that provider contract decided the result.

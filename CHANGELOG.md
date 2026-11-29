@@ -71,7 +71,8 @@ Notable changes per release. The human summary of the current release is in the
   the run that wrote its journal listed: a folder walk after its last saved key, reading again the folders
   on the path to that key, and of the folders wholly before it only those whose name may have another Unicode
   spelling (an accent, Hangul, a capital `K`, `;` or `` ` ``), whole, to check that the store has not merged a
-  folder after the key into one of them (the run stops with `protocol` if it has); a run listed by key ranges (`--s3-listing range`,
+  folder after the key into one of them (the run stops with `protocol` if it has; Amazon S3, which compares names by their
+  bytes, skips the check, and a bucket named that way can cost a resume about a fresh run's listing); a run listed by key ranges (`--s3-listing range`,
   or one started before this release) by key ranges, with R2's warning. The run report's
   `diagnostics.source.stats.listing` (`range` or `tree`) and
   `listing_reason` say which listing a run used, and why. A library walk of an R2 bucket is refused
