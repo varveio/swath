@@ -353,6 +353,9 @@ func (p *provider[P]) fetch(ctx context.Context, q *keyrange.Query) (*keyrange.P
 	if err != nil {
 		return nil, err
 	}
+	if err := inPrefix(in.Prefix, out); err != nil {
+		return nil, err
+	}
 	if !p.b2 { // B2's token is the key in base64, not XML text; its bounds stop at 1,023 bytes
 		if textToken(out) {
 			p.tokens.repaired.Add(1)
@@ -376,6 +379,25 @@ func (p *provider[P]) fetch(ctx context.Context, q *keyrange.Query) (*keyrange.P
 	}
 	return &keyrange.Page[Object]{Rows: p.rows(out), Prefixes: out.CommonPrefixes, Truncated: out.IsTruncated,
 		Token: token}, nil
+}
+
+// inPrefix refuses a page holding a key or a folder that does not start
+// with the request's prefix: listed, it would land outside the scope.
+// SeaweedFS 4.55 matches a prefix holding "//" as if folded to "/", so a
+// listing of d/a// answered d/a/b (measured 2026-11-29); Cloudflare R2
+// matches by the NFC form.
+func inPrefix(prefix string, out *client.Page) error {
+	for _, o := range out.Contents {
+		if !strings.HasPrefix(o.Key, prefix) {
+			return source.Violation(fmt.Errorf("s3: the listing of prefix %q returned %q, which does not start with it", prefix, o.Key))
+		}
+	}
+	for _, cp := range out.CommonPrefixes {
+		if !strings.HasPrefix(cp, prefix) {
+			return source.Violation(fmt.Errorf("s3: the listing of prefix %q returned the folder %q, which does not start with it", prefix, cp))
+		}
+	}
+	return nil
 }
 
 // rows converts a page's objects to rows (Swath's mapping). Rows share
