@@ -262,20 +262,33 @@ func (h commandHelp) write(b *strings.Builder, s helpStyle) {
 }
 
 // examples are the providers' example roots (registry.Factory.Example):
-// the object stores' in the help's order (groupOrder), and the local
-// tree's.
+// the object stores', the ranked ones first by their rank
+// (Factory.ExampleRank), then the rest in the help's order (groupOrder);
+// and the local tree's.
 func examples() (stores []string, local string) {
 	fs := registry.Factories()
+	type ranked struct {
+		rank    int
+		example string
+	}
+	var lead []ranked
+	var rest []string
 	for i := len(fs) - 1; i >= 0; i-- {
 		switch {
 		case fs[i].Example == "":
 		case fs[i].Scheme == "":
 			local = fs[i].Example
+		case fs[i].ExampleRank > 0:
+			lead = append(lead, ranked{fs[i].ExampleRank, fs[i].Example})
 		default:
-			stores = append(stores, fs[i].Example)
+			rest = append(rest, fs[i].Example)
 		}
 	}
-	return stores, local
+	slices.SortStableFunc(lead, func(a, b ranked) int { return a.rank - b.rank })
+	for _, l := range lead {
+		stores = append(stores, l.example)
+	}
+	return append(stores, rest...), local
 }
 
 // helpOf is the help text of a list command.

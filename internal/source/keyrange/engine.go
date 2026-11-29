@@ -34,6 +34,7 @@ import (
 
 // Query is one listing request in the engine's terms.
 type Query struct {
+	scoped    bool        // a caller-defined scope (Within), outside flat end checks
 	chain     *chainState // raw group ordering/progress, owned by this request chain
 	Prefix    string
 	Delimiter string // "" or "/"
@@ -94,6 +95,13 @@ type Description[P any] struct {
 	// GroupOrdinal, when set, must strictly ascend within an equal-key
 	// group, including native page seams and rows suppressed at a bound.
 	GroupOrdinal func(*P) int64
+	// GroupHead, when set, marks the rows that may only be the first of
+	// their group (S3 versions: IsLatest, the newest entry of a key, which
+	// S3 lists first). A marked row after its group's first row in the raw
+	// chain, native page seams included, is an invalid page: a store that
+	// flags a second latest, or lists the latest after an older entry,
+	// stops the run rather than writing a wrong is_latest or order.
+	GroupHead func(*P) bool
 	// Detach copies rows out of their page so they share no memory with
 	// it (the bound schema's Detach); group mode needs it, to emit or hold
 	// a few rows of a page without pinning the rest (groups.go).
@@ -392,7 +400,7 @@ func (p *Engine[P]) listFollowing(ctx context.Context, in *Query, follow func() 
 	if p.d.Groups && in.chain == nil {
 		in.chain = &chainState{last: strings.Clone(in.After)}
 	}
-	var seen *tokenWindow // the recent tokens of a run of empty continuing pages
+	var seen *TokenWindow // the recent tokens of a run of empty continuing pages
 	empties := 0          // the run's length
 	// chainStart: no page of this chain has held an entry yet, so its first
 	// row may be the key at an inclusive start bound (also after empty
@@ -443,7 +451,7 @@ func (p *Engine[P]) listFollowing(ctx context.Context, in *Query, follow func() 
 				if !p.d.Groups {
 					p.frontier.Add(1)
 				}
-				if p.endChecks() {
+				if !in.scoped && p.endChecks() {
 					p.witness(out)
 				}
 				return out, nil
@@ -452,9 +460,9 @@ func (p *Engine[P]) listFollowing(ctx context.Context, in *Query, follow func() 
 				return nil, fmt.Errorf("%w: truncated page without a continuation token", p.d.invalid())
 			}
 			if seen == nil {
-				seen = newTokenWindow(in.Token)
+				seen = NewTokenWindow(in.Token)
 			}
-			if !seen.add(out.Token) {
+			if !seen.Add(out.Token) {
 				return nil, fmt.Errorf("%w: an empty page's continuation token makes no progress", p.d.invalid())
 			}
 			if ctx.Err() != nil {
@@ -730,21 +738,22 @@ func (p *Engine[P]) Frontier() (advanced, emptyChained int64) {
 	return p.frontier.Load(), p.c.Load(cEmptyChainPages)
 }
 
-// tokenWindow holds the latest emptyTokenWindow tokens of a run.
-type tokenWindow struct {
+// TokenWindow holds the latest emptyTokenWindow tokens of a run.
+type TokenWindow struct {
 	set  map[string]bool
 	ring []string
 	next int
 }
 
-func newTokenWindow(first string) *tokenWindow {
-	w := &tokenWindow{set: map[string]bool{}, ring: make([]string, 0, 16)}
-	w.add(first)
+// NewTokenWindow starts a bounded recent-token history at first.
+func NewTokenWindow(first string) *TokenWindow {
+	w := &TokenWindow{set: map[string]bool{}, ring: make([]string, 0, 16)}
+	w.Add(first)
 	return w
 }
 
-// add records tok and reports whether it is not among the kept tokens.
-func (w *tokenWindow) add(tok string) bool {
+// Add records tok and reports whether it is not among the kept tokens.
+func (w *TokenWindow) Add(tok string) bool {
 	if w.set[tok] {
 		return false
 	}

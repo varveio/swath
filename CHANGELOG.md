@@ -39,6 +39,43 @@ Notable changes per release. The human summary of the current release is in the
   `FoldRows`, which checks each summed column's presence, physical type and row values. A dataset
   `Dataset.CheckSchema` would refuse can now be refused with another error class, or summed where a logical
   annotation alone was wrong, for a caller that skips that check.
+- Azure Blob accounts with a hierarchical namespace (Data Lake Storage Gen2) are listed. swath reads the
+  account's namespace at the start, as before, and where it is hierarchical walks directories instead of
+  key ranges: `swath list`, `swath du` and a dataset work, the rows are in byte order as on a flat account,
+  and each directory is a row too (a key ending in `/`). A large directory is split and read in
+  parallel. The source URL must name a directory (a prefix ending in `/`, or the container), `--include`
+  narrows to matching directories, and a recursive `--exclude` skips a covered subtree without listing it.
+  Not yet on such an account: `swath resume`, `--seed-from`, `--all-versions` (and snapshots or deleted
+  blobs), `--sequential`, `--max-keys` and `--trace`, each refused. A flat account lists as before
+  ([Azure Blob](docs/sources/azure.md)).
+- `--s3-listing auto|range|tree` (S3). `tree` lists a bucket folder by folder: each folder is read whole by
+  continuation tokens, checked and sorted, relying on no listing order and no start key, and the output is in
+  byte order as before. `auto`, the default, lists by key ranges as before, except on Cloudflare R2 (a host
+  under `r2.cloudflarestorage.com`, or `--s3-compat r2`), where it walks folders and says so: R2 does not list keys in byte
+  order, and by key ranges a listing there could miss keys and exit 0 (40 folder markers in one measured run).
+  `--s3-listing range` keeps the range engine on R2, with a warning. The folder walk holds a folder in memory
+  (at most 64 MiB for one, 256 MiB at once; past that the run stops with `folder_limit`), takes no
+  `--all-versions`, `--seed-from` or range-engine control, and its dataset runs cannot be resumed; `swath
+  resume` continues a run by key ranges, as the run that wrote its journal listed. A library walk of an R2
+  bucket is refused ([Cloudflare R2](docs/sources/s3.md#cloudflare-r2)).
+- Vercel Blob is a source: `vercel://store_ID[/prefix]` lists the current blobs of one store for `swath list`,
+  `swath du` and a dataset (schema `swath/vercel-objects/v1`: `key`, `size`, `last_modified` from Vercel's
+  upload time, and `etag`). It reads `BLOB_READ_WRITE_TOKEN`, which must be the named store's; swath only
+  lists. The store is walked folder by folder, as `--s3-listing tree` walks a bucket, with four workers by
+  default and the same memory bounds. Not supported: `--anonymous`, versions, `swath resume`, `--seed-from`
+  and the range-engine controls. The reader gains the schema (`reader.VercelObjectsV1`, `VercelObject`,
+  `DecodeVercelObject`), and `verify.py` checks such a dataset ([Vercel Blob](docs/sources/vercel.md)).
+- `--s3-compat auto|s3|r2|b2` (S3) says which S3-compatible store a bucket is on, for the differences from S3
+  that swath allows for. `auto`, the default, reads the endpoint's host name (Cloudflare R2, Backblaze B2, else
+  S3); `r2` and `b2` name the store behind another host name, and `s3` allows for no difference. In the library,
+  `ListOptions.S3Compat`.
+- Backblaze B2 is listed through its S3 API (`--endpoint-url https://s3.REGION.backblazeb2.com`). Its current
+  objects list as S3's do. swath allows for three differences of B2's: a listing continues past a page that
+  ends on a 1,024-byte key, where B2 refuses its own continuation token and every other client stops;
+  `--all-versions` pages, which B2 sends with delete markers before versions and with `is_latest` repeated on
+  continuation pages, are put in S3's order; and common prefixes sorted by their URL-encoded text are accepted.
+  A dataset cannot be written to B2, which has no conditional writes: such an `-o` is refused before listing
+  ([S3-compatible stores](docs/sources/s3.md#s3-compatible-stores)).
 
 ### Changed
 
@@ -95,6 +132,19 @@ Notable changes per release. The human summary of the current release is in the
   packages answer is unchanged, with one exception: `Dataset.CheckSchema`, and `view.OpenDir`, which runs it,
   refuse a column whose annotation SeekParquet does not recognize, which they took for an unannotated one. No swath
   writer writes such a column.
+- Azure Blob, at the start of a run: a signed credential that the Blob endpoint rejects (401, or 403
+  `AuthenticationFailed`) ends the run as an authorization failure at once. `--azure-assume-flat` no longer
+  lists past it, and the Data Lake endpoint is not asked. A credential that is accepted but may not read
+  account information (403 `AuthorizationFailure` or `AuthorizationPermissionMismatch`) falls back as before.
+- `--azure-assume-flat` no longer lists an account as flat when a listing shows it is hierarchical: where the
+  namespace reads are refused, swath asks one small listing, and if it returns a directory the account is
+  walked as hierarchical (above), with what that listing does not support refused. A run of such an account
+  that was interrupted under an earlier version cannot be resumed; start it again.
+- `--all-versions` on S3 and S3-compatible stores: a key with a second entry marked latest now stops the run
+  (exit 1, cause `protocol`) instead of writing two `is_latest` rows for it. S3 marks exactly one. A run stopped
+  this way can be resumed; a version removed while the listing crosses it can cause it once.
+- The library's one-level page (`Page`) accepts common prefixes that a store sent out of byte order, and sorts
+  them, where it refused the page.
 
 ### Fixed
 

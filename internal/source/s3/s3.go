@@ -9,6 +9,10 @@
 // A range whose owner sees idle workers splits itself at a page boundary into
 // (cursor, pivot] and (pivot, hi] (see keyrange.Engine). With Sequential the
 // whole scope is one continuation-token chain: the reference oracle.
+//
+// A store that does not list in byte order (Cloudflare R2) is listed folder
+// by folder instead (Tree, Options.Listing): each folder read whole by
+// continuation tokens and sorted, on the tree core's delimited reader.
 package s3
 
 import (
@@ -44,6 +48,7 @@ type Options struct {
 	Bucket    string
 	Prefix    string
 	Endpoint  string // custom endpoint URL (S3-compatible stores, tests)
+	Compat    Compat // which store's differences to allow for (b2.go); "" is CompatAuto
 	Region    string // else AWS_REGION, AWS_DEFAULT_REGION, the profile's, us-east-1
 	PathStyle bool
 	FIPS      bool   // FIPS endpoint
@@ -71,7 +76,16 @@ type Options struct {
 	// violation (a library walk's); otherwise its size is taken as 0.
 	NeedSize bool
 	Workers  int // parallel: the order stage's worker count (split demand)
-	Client   API // optional; built from the options above when nil
+	// Listing is how the bucket is listed (--s3-listing): the range engine,
+	// or a folder walk (Tree), which the default chooses for a
+	// Cloudflare R2 endpoint (r2Endpoint).
+	Listing Listing // "" is ListingAuto
+	// TreeFolderBytes and TreeStagingBytes bound what the folder walk
+	// holds while it reads folders whole: one folder, and every folder
+	// being read at once (0: tree.DefaultFolderBytes,
+	// tree.DefaultStagingBytes).
+	TreeFolderBytes, TreeStagingBytes int64
+	Client                            API // optional; built from the options above when nil
 	// Policy is the range engine's (the shared engine flags).
 	keyrange.Policy
 	// Admission is the built-in client's (the shared engine flags); a
@@ -100,6 +114,12 @@ type Stats struct {
 	Credentials string `json:"credentials,omitempty"` // where they came from
 	Region      string `json:"region,omitempty"`
 	NoVerifySSL bool   `json:"no_verify_ssl,omitempty"` // --no-verify-ssl: certificates were not verified
+	// Listing is how the bucket was listed: "range" (the range engine)
+	// or "tree" (the folder walk), and ListingReason why (reason*).
+	Listing       string `json:"listing"`
+	ListingReason string `json:"listing_reason"`
+	// R2Endpoint: the endpoint is Cloudflare R2's (r2Endpoint).
+	R2Endpoint bool `json:"r2_endpoint,omitempty"`
 	// MeanActive is the time-weighted mean of ranges in Expand.
 	MeanActive float64           `json:"mean_active"`
 	Counters   counters.Snapshot `json:"counters"`
@@ -124,6 +144,8 @@ type provider[P any] struct {
 	creds            string
 	region           string // the resolved signing region ("" with a supplied Client)
 	route            string // a supplied Routed client's Route ("" otherwise)
+	reason           string // why the listing is the range engine (reason*)
+	b2               bool   // the endpoint is Backblaze B2's (b2.go)
 }
 
 // Range is the engine's unit of listing work.
@@ -145,6 +167,13 @@ func New(ctx context.Context, opt Options) (*Provider, error) {
 	if opt.AllVersions {
 		return nil, errors.New("s3: Options.AllVersions lists versions: use NewVersions")
 	}
+	tree, reason, err := opt.listing()
+	if err != nil {
+		return nil, err
+	}
+	if tree {
+		return nil, errTreeOpen
+	}
 	p, own, err := connect[Object](ctx, opt)
 	if err != nil {
 		return nil, err
@@ -152,7 +181,7 @@ func New(ctx context.Context, opt Options) (*Provider, error) {
 	e, err := keyrange.New(p.engineOptions(own), keyrange.Description[Object]{
 		Target:      "s3://" + opt.Bucket + "/" + opt.Prefix,
 		Listing:     keyrange.Listing,
-		AcceptBound: AcceptBound,
+		AcceptBound: acceptBound(p.b2),
 		Requeue:     objhttp.Requeue,
 		InvalidPage: objhttp.ErrInvalidPage,
 		Size:        func(o *Object) int64 { return o.Size },
@@ -163,7 +192,7 @@ func New(ctx context.Context, opt Options) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.Engine = e
+	p.Engine, p.reason = e, reason
 	return p, nil
 }
 
@@ -172,6 +201,13 @@ func New(ctx context.Context, opt Options) (*Provider, error) {
 // The client must implement VersionsAPI.
 func NewVersions(ctx context.Context, opt Options) (*VersionsProvider, error) {
 	opt.AllVersions = true
+	tree, reason, err := opt.listing()
+	if err != nil {
+		return nil, err
+	}
+	if tree {
+		return nil, treeRefusal(&opt, reason)
+	}
 	p, own, err := connect[Version](ctx, opt)
 	if err != nil {
 		return nil, err
@@ -183,20 +219,25 @@ func NewVersions(ctx context.Context, opt Options) (*VersionsProvider, error) {
 	e, err := keyrange.New(p.engineOptions(own), keyrange.Description[Version]{
 		Target:      "s3://" + opt.Bucket + "/" + opt.Prefix,
 		Listing:     keyrange.Listing,
-		AcceptBound: AcceptBound,
+		AcceptBound: acceptBound(p.b2),
 		Requeue:     objhttp.Requeue,
 		InvalidPage: objhttp.ErrInvalidPage,
 		Groups:      VersionsSchema.Groups,
 		Detach:      VersionsSchema.Detach,
-		Size:        func(v *Version) int64 { return v.Size },
-		Counters:    clientCounters,
+		// S3 lists a key's entries newest first, so only the first can be
+		// the latest. Not LastModified order: a multipart upload's
+		// LastModified is its initiation, so a newer version may carry an
+		// older time.
+		GroupHead: func(v *Version) bool { return v.IsLatest },
+		Size:      func(v *Version) int64 { return v.Size },
+		Counters:  versionsCounters,
 	}, func(ctx context.Context, q *keyrange.Query) (*keyrange.Page[Version], error) {
 		return p.fetchVersions(ctx, api, q)
 	})
 	if err != nil {
 		return nil, err
 	}
-	p.Engine = e
+	p.Engine, p.reason = e, reason
 	return p, nil
 }
 
@@ -211,7 +252,11 @@ func connect[P any](ctx context.Context, opt Options) (*provider[P], bool, error
 		return nil, false, source.Unsupported(fmt.Errorf("S3 directory bucket %q (Express One Zone) is not supported: swath requires the "+
 			"lexicographic listing order of a general-purpose S3 bucket; use a general-purpose bucket", opt.Bucket))
 	}
-	p := &provider[P]{opt: opt, client: opt.Client}
+	b2, err := opt.b2()
+	if err != nil {
+		return nil, false, err
+	}
+	p := &provider[P]{opt: opt, client: opt.Client, b2: b2}
 	own := p.client == nil
 	if own {
 		lim, rate := opt.Admission.New(opt.Workers)
@@ -271,7 +316,7 @@ func (p *provider[P]) Stats() Stats {
 	}
 	e := p.Engine.Stats()
 	return Stats{Anonymous: p.anonymous, Credentials: p.creds, Region: p.region, NoVerifySSL: p.opt.Client == nil && p.opt.Trust.NoVerify,
-		MeanActive: e.MeanActive, Counters: e.Counters}
+		Listing: "range", ListingReason: p.reason, R2Endpoint: r2Endpoint(p.opt.endpoint()), MeanActive: e.MeanActive, Counters: e.Counters}
 }
 
 // fetch is the engine's page fetch: one ListObjectsV2. Start-after is
@@ -284,15 +329,30 @@ func (p *provider[P]) fetch(ctx context.Context, q *keyrange.Query) (*keyrange.P
 	if q.Token == "" {
 		in.StartAfter = q.After
 	}
+	var restart string // a B2 restart's point (b2.go)
+	if p.b2 && strings.HasPrefix(q.Token, b2Restart) {
+		restart = q.Token[len(b2Restart):]
+		in.ContinuationToken, in.StartAfter = "", b2Start(restart)
+	}
 	out, err := p.client.ListObjectsV2(ctx, in)
 	if err != nil {
 		return nil, err
+	}
+	token := out.NextContinuationToken
+	if p.b2 {
+		var restarted bool
+		if token, restarted, err = b2Continue(restart, out); err != nil {
+			return nil, err
+		}
+		if restarted {
+			p.Set().Inc(p.ID(cB2LongKeyRestarts))
+		}
 	}
 	if p.opt.NeedSize && slices.ContainsFunc(out.Contents, func(o client.Object) bool { return o.NoSize }) {
 		return nil, source.Violation(errors.New("s3: a listed object has no size"))
 	}
 	return &keyrange.Page[Object]{Rows: p.rows(out), Prefixes: out.CommonPrefixes, Truncated: out.IsTruncated,
-		Token: out.NextContinuationToken}, nil
+		Token: token}, nil
 }
 
 // rows converts a page's objects to rows (Swath's mapping). Rows share

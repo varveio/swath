@@ -58,6 +58,11 @@ type Factory struct {
 	// Example is a root of the provider's for the help's examples
 	// ("s3://bucket/logs/", "/data").
 	Example string
+	// ExampleRank orders the object stores' examples in the commands'
+	// help: 1 leads, then 2, and so on; 0 (unranked) follows them in the
+	// help's order. The help shows the first two, so the ranked ones are
+	// the stores most readers have.
+	ExampleRank int
 	// Title names the provider for people: the help group of its own flags
 	// ("S3", "Local") and the messages that name it.
 	Title string
@@ -176,10 +181,15 @@ type Secret struct{ Flag, Env string }
 
 // Request is what the pipeline tells a factory.
 type Request struct {
-	Root    string                 // as given, scheme included
-	Options any                    // the provider's options value (Flags or Defaults)
-	Workers int                    // the order stage's worker count
-	Warn    func(code, msg string) // one-time warnings for the user (code: a source.Warn*); never nil
+	Root string // source to open, possibly narrowed by includes
+	// OriginalRoot is the source before include narrowing, when narrowed.
+	OriginalRoot string
+	Options      any                    // the provider's options value (Flags or Defaults)
+	Workers      int                    // the order stage's worker count
+	Warn         func(code, msg string) // one-time warnings for the user (code: a source.Warn*); never nil
+	// Resume: the run continues an interrupted one from its journal (swath
+	// resume), so the source must list as the run that wrote it did.
+	Resume bool
 }
 
 // Source is an opened provider bound to the pipeline (see Bind). It may
