@@ -4,92 +4,12 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"maps"
-	"net/http/httptest"
-	"net/url"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/aws/aws-sdk-go-v2/aws"
-	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 )
-
-var nowForTest = time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
-
-// canary is the access key id the tests sign with: it must never reach a
-// receipt.
-const canary = "AKIACANARY0000000000"
-
-// fakeRun is the whole catalog (the costly checks too) run against a
-// fake with quirks q, and the fake after the cleanup.
-type fakeRun struct {
-	results map[string]*result
-	order   []*result
-	left    []string
-	f       *fake
-	root    string
-}
-
-// runOnFake runs the catalog against a fake with quirks q; each hook
-// runs on the fake after the preflight.
-func runOnFake(t *testing.T, q quirks, versions bool, hooks ...func(*fake)) fakeRun {
-	t.Helper()
-	f := newFake(q, map[string]bool{"bkt": false, "vbkt": true})
-	srv := httptest.NewServer(f)
-	t.Cleanup(srv.Close)
-	u, _ := url.Parse(srv.URL)
-	creds := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
-		return aws.Credentials{AccessKeyID: canary, SecretAccessKey: "secret"}, nil
-	})
-	signer := v4.NewSigner(func(s *v4.SignerOptions) { s.DisableURIPathEscaping = true })
-	mk := func(name, bucket string) *store {
-		return &store{name: name, http: httpClient(5 * time.Second), signer: signer, creds: creds, endpoint: u, region: "us-east-1", bucket: bucket}
-	}
-	stores := map[string]*store{"bucket": mk("bucket", "bkt")}
-	if versions {
-		stores["versions"] = mk("versions", "vbkt")
-	}
-	jpath := filepath.Join(t.TempDir(), "run.journal")
-	j, err := createJournal(jpath, stores["bucket"], stores["versions"])
-	if err != nil {
-		t.Fatal(err)
-	}
-	root, _ := runRoot("swath-s3check/", nowForTest, 0xbeef)
-	r := &runner{bucket: stores["bucket"], vers: stores["versions"], root: root, j: j, scrub: scrubber(secretsOf(canary), nil), timeout: 5 * time.Second}
-	ctx := context.Background()
-	if err := r.preflight(ctx); err != nil {
-		t.Fatal(err)
-	}
-	for _, h := range hooks {
-		f.mu.Lock()
-		h(f)
-		f.mu.Unlock()
-	}
-	results := r.run(ctx, catalog(1))
-	j.close()
-	es, err := readJournal(jpath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := fakeRun{results: map[string]*result{}, order: results, left: cleanup(ctx, stores, es), f: f, root: root}
-	for _, res := range results {
-		run.results[res.ID] = res
-	}
-	return run
-}
-
-// outcome is a result's verdict and, for a deviation, its severity.
-func outcome(r *result) string {
-	if r.Verdict == deviates {
-		return string(r.Verdict) + " " + string(r.Severity)
-	}
-	return string(r.Verdict)
-}
 
 // TestConformsOnS3: against a store that does what S3 does, every check
 // conforms, nothing is refused, nothing is left, no request leaves the

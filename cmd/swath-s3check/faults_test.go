@@ -9,107 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/aws/aws-sdk-go-v2/aws"
-	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 )
-
-// env is a fake store with an unversioned bucket "bkt" and a versioned
-// one "vbkt", a journal, and a runner over them: the setting of the fault
-// tests.
-type env struct {
-	f      *fake
-	stores map[string]*store
-	j      *journal
-	jpath  string
-	r      *runner
-	mk     func(name, bucket string) *store
-}
-
-func newEnv(t *testing.T, q quirks) *env {
-	t.Helper()
-	f := newFake(q, map[string]bool{"bkt": false, "vbkt": true})
-	srv := httptest.NewServer(f)
-	t.Cleanup(srv.Close)
-	u, _ := url.Parse(srv.URL)
-	creds := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
-		return aws.Credentials{AccessKeyID: canary, SecretAccessKey: "secret"}, nil
-	})
-	signer := v4.NewSigner(func(s *v4.SignerOptions) { s.DisableURIPathEscaping = true })
-	mk := func(name, bucket string) *store {
-		return &store{name: name, http: httpClient(5 * time.Second), signer: signer, creds: creds, endpoint: u, region: "us-east-1", bucket: bucket}
-	}
-	e := &env{f: f, stores: map[string]*store{"bucket": mk("bucket", "bkt"), "versions": mk("versions", "vbkt")},
-		jpath: filepath.Join(t.TempDir(), "run.journal"), mk: mk}
-	var err error
-	if e.j, err = createJournal(e.jpath, e.stores["bucket"], e.stores["versions"]); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = e.j.close() }) // an open file keeps Windows from removing the temp dir
-	root, _ := runRoot("swath-s3check/", nowForTest, 0xbeef)
-	e.r = &runner{bucket: e.stores["bucket"], vers: e.stores["versions"], root: root, j: e.j, scrub: scrubber(secretsOf(canary), nil), timeout: 5 * time.Second}
-	return e
-}
-
-// check runs one check of the catalog.
-func (e *env) check(t *testing.T, id string) *result {
-	t.Helper()
-	for _, c := range catalog(1) {
-		if c.id == id {
-			return e.r.run(context.Background(), []check{c})[0]
-		}
-	}
-	t.Fatalf("no check %s", id)
-	return nil
-}
-
-// cleanup runs the journal's cleanup, as the command does at the end.
-func (e *env) cleanup(t *testing.T) []string {
-	t.Helper()
-	es, err := readJournal(e.jpath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return cleanup(context.Background(), e.stores, es)
-}
-
-// left is what the fake still holds: every version, marker and upload.
-func (e *env) left() []string {
-	e.f.mu.Lock()
-	defer e.f.mu.Unlock()
-	var out []string
-	for name, b := range e.f.buckets {
-		for id, vs := range b.objs {
-			for _, v := range vs {
-				out = append(out, fmt.Sprintf("%s %q %s marker=%v", name, b.spelling[id], v.id, v.marker))
-			}
-		}
-	}
-	for id, u := range e.f.uploads {
-		out = append(out, fmt.Sprintf("upload %s %q", id, u.key))
-	}
-	slices.Sort(out)
-	return out
-}
-
-// assertNothingLeft: the cleanup either deleted everything, or names what
-// it could not (it may not certify success while objects remain).
-func (e *env) assertNothingLeft(t *testing.T, left []string) {
-	t.Helper()
-	if held := e.left(); len(held) > 0 {
-		t.Errorf("the store still holds %v; the cleanup reported %v", held, left)
-	}
-	if len(left) > 0 {
-		t.Errorf("cleanup left %v", left)
-	}
-}
 
 // TestCleanupLostVersionedPut: a PUT to a versioned bucket that succeeds
 // with its answer lost leaves a version the journal has no id for. The
@@ -119,19 +23,14 @@ func TestCleanupLostVersionedPut(t *testing.T) {
 	for _, acked := range []int{0, 1} {
 		t.Run(fmt.Sprintf("%d acknowledged before", acked), func(t *testing.T) {
 			e := newEnv(t, quirks{})
-			tt := &checkRun{ctx: context.Background(), bucket: e.stores["bucket"], vers: e.stores["versions"], prefix: e.r.root + "lost/",
-				res: &result{}, j: e.j, scrub: e.r.scrub}
+			tt := e.writer("lost")
 			k := tt.key("k")
 			for range acked {
 				if _, err := tt.put(tt.vers, k, []byte("acked"), nil); err != nil {
 					t.Fatal(err)
 				}
 			}
-			e.f.setDrop(func(r *http.Request, key string) bool { return r.Method == http.MethodPut })
-			if _, err := tt.put(tt.vers, k, []byte("lost"), nil); err == nil {
-				t.Fatal("the dropped PUT answered")
-			}
-			e.f.setDrop(nil)
+			e.lostPut(t, tt, tt.vers, k)
 			e.assertNothingLeft(t, e.cleanup(t))
 		})
 	}

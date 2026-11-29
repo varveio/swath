@@ -1,0 +1,29 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import "testing"
+
+// TestUnXML: what XML 1.0 cannot carry, raw or as a character reference,
+// and the element holding it; what it allows is not flagged.
+func TestUnXML(t *testing.T) {
+	for _, c := range []struct {
+		body string
+		elem string
+		bad  bool
+	}{
+		{"<A><Key>x\x01</Key></A>", "Key", true},
+		{"<A><NextContinuationToken>c&#x01;/x</NextContinuationToken></A>", "NextContinuationToken", true},
+		{"<A><Prefix>\xc3</Prefix></A>", "Prefix", true},
+		{"<A><K>&#16;</K></A>", "K", true},
+		{"<A><K>&#31;</K></A>", "K", true},
+		{"<A><K>&#9;&#10;&#13;&#x9;&#xA;&#xD;&#32;&#x20;</K></A>", "", false},
+		{"<A><K>tab\there</K></A>", "", false},
+	} {
+		elem, bad := unXML([]byte(c.body))
+		if bad != c.bad || elem != c.elem {
+			t.Errorf("%q: got %q %v, want %q %v", c.body, elem, bad, c.elem, c.bad)
+		}
+	}
+}

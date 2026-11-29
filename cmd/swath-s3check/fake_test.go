@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 	"unicode/utf8"
 
@@ -209,6 +210,15 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		panic(http.ErrAbortHandler) // the connection is cut: the answer never arrives
 	}
 	f.handle(w, r, name, key)
+}
+
+// serve is the fake's answer to r, recorded, for a test that changes what
+// the store sends or does; the caller holds f.mu, as an answer hook does.
+func (f *fake) serve(r *http.Request, key string) *httptest.ResponseRecorder {
+	name, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+	rec := httptest.NewRecorder()
+	f.handle(rec, r, name, key)
+	return rec
 }
 
 func (f *fake) handle(w http.ResponseWriter, r *http.Request, name, key string) {
@@ -728,4 +738,30 @@ func (f *fake) listVersions(w http.ResponseWriter, b *fakeBucket, q url.Values) 
 	}
 	out.WriteString("</ListVersionsResult>")
 	w.Write(out.Bytes())
+}
+
+// TestFakeAbortChecksKey: the fake aborts an upload only at its own bucket
+// and key, so a cleanup test cannot pass on a wrong target.
+func TestFakeAbortChecksKey(t *testing.T) {
+	e := newEnv(t, quirks{})
+	tt := e.writer("abort")
+	k := tt.key("k")
+	resp, err := tt.send(tt.bucket, &request{Method: http.MethodPost, Key: k, Query: [][2]string{{"uploads", ""}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := uploadID(resp.Body)
+	for _, s := range []*store{tt.bucket, tt.vers} {
+		key := k + "-other"
+		if s == tt.vers {
+			key = k
+		}
+		resp, err := tt.send(s, &request{Method: http.MethodDelete, Key: key, Query: [][2]string{{"uploadId", id}}})
+		if err != nil || resp.Status != 404 {
+			t.Errorf("abort at %s %q: %v %v, want 404", s.bucket, key, resp, err)
+		}
+	}
+	if len(e.left()) != 1 {
+		t.Errorf("the upload was aborted from the wrong target: %v", e.left())
+	}
 }

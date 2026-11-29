@@ -4,8 +4,10 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 )
 
@@ -47,4 +49,111 @@ func TestAbortVerified(t *testing.T) {
 		return true
 	})
 	e.assertHonest(t, e.cleanup(t))
+}
+
+// TestCleanupDeleteError200: a DELETE answered 200 with an <Error> body has
+// deleted nothing. The cleanup must name the key, not certify it.
+func TestCleanupDeleteError200(t *testing.T) {
+	e := newEnv(t, quirks{})
+	tt := e.writer("err")
+	if _, err := tt.plantKeys("k"); err != nil {
+		t.Fatal(err)
+	}
+	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+		if r.Method != http.MethodDelete {
+			return false
+		}
+		w.WriteHeader(200)
+		w.Write([]byte("<Error><Code>InternalError</Code></Error>"))
+		return true
+	})
+	left := e.cleanup(t)
+	e.assertHonest(t, left)
+}
+
+// TestPlainDeleteVerified: an unversioned store that answers a plain DELETE
+// 204 and keeps the object. The cleanup must find it still there.
+func TestPlainDeleteVerified(t *testing.T) {
+	e := newEnv(t, quirks{})
+	if _, err := e.writer("keep").plantKeys("k"); err != nil {
+		t.Fatal(err)
+	}
+	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+		if r.Method != http.MethodDelete {
+			return false
+		}
+		w.WriteHeader(204)
+		return true
+	})
+	left := e.cleanup(t)
+	e.assertHonest(t, left)
+}
+
+// TestPlainDeleteLeavesMarker: an endpoint that versions after all but
+// names no version on the DELETE (and answers 204 to versionId=null,
+// deleting nothing) leaves a delete marker; HEAD answers 404 with
+// X-Amz-Delete-Marker: true. That key is not deleted: its versions remain.
+func TestPlainDeleteLeavesMarker(t *testing.T) {
+	e := newEnv(t, quirks{})
+	key := e.r.root + "dm/k"
+	e.f.mu.Lock()
+	b := e.f.buckets["bkt"]
+	b.versioned = true
+	e.f.put(b, key, []byte("k"), 0)
+	e.f.mu.Unlock()
+	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, k string) bool {
+		if r.Method != http.MethodDelete || k != key {
+			return false
+		}
+		if r.URL.Query().Has("versionId") {
+			if r.URL.Query().Get("versionId") == "null" {
+				w.WriteHeader(204) // no such version: nothing deleted
+				return true
+			}
+			return false
+		}
+		rec := httptest.NewRecorder()
+		e.f.handle(rec, r, "bkt", k)
+		w.Header().Set("X-Amz-Delete-Marker", "true") // and no X-Amz-Version-Id
+		w.WriteHeader(rec.Code)
+		return true
+	})
+	c := cleaner{ctx: context.Background(), written: map[string]map[string]bool{}}
+	err := c.clean(e.stores["bucket"], key, &plan{plain: true})
+	if held := e.left(); len(held) > 0 && err == nil {
+		t.Errorf("the key was called clean while the store holds %v", held)
+	}
+}
+
+// TestCleanupFolderKey: a filesystem-backed store (versitygw) refuses to
+// delete a key while keys under it as a folder remain: 400
+// ErrDirectoryNotEmpty. The cleanup deletes the folder key last, or again
+// once the keys under it are gone.
+func TestCleanupFolderKey(t *testing.T) {
+	e := newEnv(t, quirks{})
+	tt := e.writer("dir")
+	if _, err := tt.plantKeys("a", "a/b"); err != nil {
+		t.Fatal(err)
+	}
+	parent, child := tt.key("a"), tt.key("a/b")
+	refused := make(chan struct{})
+	var once sync.Once
+	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+		if r.Method != http.MethodDelete {
+			return false
+		}
+		if key == child { // the child goes only after the parent was refused
+			e.f.mu.Unlock()
+			<-refused
+			e.f.mu.Lock()
+			return false
+		}
+		if key == parent && len(e.f.buckets["bkt"].objs[e.f.id(child)]) > 0 {
+			xmlError(w, 400, "ErrDirectoryNotEmpty")
+			once.Do(func() { close(refused) })
+			return true
+		}
+		return false
+	})
+	e.assertNothingLeft(t, e.cleanup(t))
 }

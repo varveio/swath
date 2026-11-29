@@ -4,10 +4,20 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
 )
 
 // TestEncodedTokenScrubbed: a session token holds +, / and =, so a store
@@ -23,5 +33,131 @@ func TestEncodedTokenScrubbed(t *testing.T) {
 		if got := string(scrub([]byte(body))); strings.Contains(got, "EXAMPLE") {
 			t.Errorf("%q survives as %q", spelled, got)
 		}
+	}
+}
+
+// TestSummaryShowsError: a check with findings that then failed shows why
+// it could not finish, with -v or without.
+func TestSummaryShowsError(t *testing.T) {
+	for _, verbose := range []bool{false, true} {
+		rc := &receipt{Results: []*result{{ID: "x", Verdict: failed, Severity: stop, Findings: []string{"a finding"}, Error: "the cause: 500"}}}
+		var out bytes.Buffer
+		rc.summary(&out, verbose)
+		if !strings.Contains(out.String(), "the cause: 500") || !strings.Contains(out.String(), "a finding") {
+			t.Errorf("verbose=%v:\n%s", verbose, out.String())
+		}
+	}
+}
+
+// TestReceiptPrivate: a receipt is the store's answers, which may hold
+// what the scrubber misses: it is readable by its owner only.
+func TestReceiptPrivate(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "r.json")
+	if err := (&receipt{}).write(p); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 { // Windows reports 0666 or 0444
+		t.Errorf("receipt mode %v (%v), want 0600", fi.Mode().Perm(), err)
+	}
+}
+
+// TestReceiptReplacedPrivate: os.WriteFile keeps an existing file's mode,
+// so a receipt written over a 0644 file would be readable by others.
+func TestReceiptReplacedPrivate(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "r.json")
+	if err := os.WriteFile(p, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&receipt{}).write(p); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 { // Windows reports 0666 or 0444
+		t.Errorf("receipt mode %v (%v), want 0600", fi.Mode().Perm(), err)
+	}
+}
+
+// TestRecordScrubsRequest: what the store sent comes back in later
+// requests (a continuation token, a marker) and in its request id; the
+// receipt's query, key and request id are scrubbed as its body is.
+func TestRecordScrubsRequest(t *testing.T) {
+	scrub := scrubber(secretsOf(canary), nil)
+	r := &request{Method: http.MethodGet, Key: "k" + canary, Query: [][2]string{{"continuation-token", "t" + canary + "+/="}}}
+	resp := &response{Status: 200, Header: http.Header{"X-Amz-Request-Id": {"id-" + canary}}}
+	e := record(r, resp, nil, scrub)
+	if b := fmt.Sprintf("%+v", e); strings.Contains(b, canary) {
+		t.Errorf("the key id reached the receipt: %s", b)
+	}
+}
+
+// TestFinishScrubsRefused: the refused keys quote the store's answer,
+// which may echo the caller; they are scrubbed with the findings.
+func TestFinishScrubsRefused(t *testing.T) {
+	r := &runner{scrub: scrubber(secretsOf(canary), nil)}
+	res := &result{Refused: []string{"k: 400 " + canary}, Findings: []string{canary}, Error: canary}
+	r.finish(res)
+	if b := fmt.Sprintf("%+v", res); strings.Contains(b, canary) {
+		t.Errorf("the key id reached the result: %s", b)
+	}
+}
+
+// TestRenewedKeyRedacted: temporary credentials renewed mid-run sign with
+// a new access key id; an answer echoing it is scrubbed too.
+func TestRenewedKeyRedacted(t *testing.T) {
+	const renewed = "ASIARENEWED000000001"
+	e := newEnv(t, quirks{})
+	var calls atomic.Int32
+	s := e.mk("bucket", "bkt")
+	s.creds = aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+		if calls.Add(1) == 1 {
+			return aws.Credentials{AccessKeyID: canary, SecretAccessKey: "secret"}, nil
+		}
+		return aws.Credentials{AccessKeyID: renewed, SecretAccessKey: "secret"}, nil
+	})
+	secrets := secretsOf(canary)
+	s.secrets = secrets
+	e.r.bucket, e.r.scrub = s, scrubber(secrets, nil)
+	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+		if r.Method != http.MethodGet { // the fixture is planted; the listing echoes the key id
+			return false
+		}
+		_, id, _ := strings.Cut(r.Header.Get("Authorization"), "Credential=")
+		id, _, _ = strings.Cut(id, "/")
+		w.WriteHeader(403)
+		fmt.Fprintf(w, "<Error><Code>InvalidAccessKeyId</Code><Message>The key %s is not valid</Message></Error>", id)
+		return true
+	})
+	res := e.check(t, "order-prefix-key")
+	if b := fmt.Sprint(res); strings.Contains(b, renewed) {
+		t.Errorf("the renewed key id reached the result: %s", b)
+	}
+	if calls.Load() < 2 {
+		t.Fatalf("credentials retrieved %d times", calls.Load())
+	}
+}
+
+// TestSessionTokenRedacted: temporary credentials sign with a session
+// token, which the store may echo; it is scrubbed like the key id.
+func TestSessionTokenRedacted(t *testing.T) {
+	const token = "IQoJb3JpZ2luX2VjEXAMPLESESSIONTOKEN0123456789"
+	e := newEnv(t, quirks{})
+	s := e.mk("bucket", "bkt")
+	s.creds = aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+		return aws.Credentials{AccessKeyID: canary, SecretAccessKey: "secret", SessionToken: token}, nil
+	})
+	secrets := secretsOf()
+	s.secrets = secrets
+	if _, err := s.send(context.Background(), &request{Method: http.MethodGet, Query: [][2]string{{"list-type", "2"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := scrubber(secrets, nil).text("echo " + token); strings.Contains(got, token) {
+		t.Errorf("the session token survives the scrubber: %s", got)
 	}
 }
