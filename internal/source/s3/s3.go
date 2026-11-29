@@ -225,6 +225,16 @@ func NewVersions(ctx context.Context, opt Options) (*VersionsProvider, error) {
 		InvalidPage: objhttp.ErrInvalidPage,
 		Groups:      VersionsSchema.Groups,
 		Detach:      VersionsSchema.Detach,
+		// A chain that starts after a key sends it as key-marker alone. S3
+		// then lists only the keys after it; Ceph RGW (19.2.0, measured
+		// 2026-11-29) also lists the key's own versions. Declared inclusive,
+		// the engine drops them, the key's whole group across pages
+		// (bound_drops). That is always safe: by the engine's contract the
+		// rows of After are never its range's, whether After is a key a page
+		// returned or a bound it chose (a split's or a resume's); they were
+		// listed already or belong to the range below. On S3 nothing is
+		// dropped.
+		StartInclusive: true,
 		// S3 lists a key's entries newest first, so only the first can be
 		// the latest. Not LastModified order: a multipart upload's
 		// LastModified is its initiation, so a newer version may carry an

@@ -25,12 +25,16 @@ import (
 // first key after the key marker. On Tigris the changed marker answers an
 // empty, final page, and the key's older versions and the keys after it
 // are lost; the real key and the same version marker resume exactly.
-// With exact the marker is the key as it is (AWS).
+// With exact the marker is the key as it is (AWS). With inclusive a key
+// marker without a version marker also lists the marker key's own
+// versions, as Ceph RGW 19.2.0 does (measured 2026-11-29); S3 lists only
+// the keys after it.
 type textMarkers struct {
-	entries []client.Version // key order, each key's newest first
-	exact   bool
-	mu      sync.Mutex
-	calls   int
+	entries   []client.Version // key order, each key's newest first
+	exact     bool
+	inclusive bool
+	mu        sync.Mutex
+	calls     int
 }
 
 func (f *textMarkers) ListObjectsV2(context.Context, *client.ListInput) (*client.Page, error) {
@@ -49,7 +53,7 @@ func (f *textMarkers) ListObjectVersions(_ context.Context, in *client.VersionsI
 				i = j + 1
 				break
 			}
-			if e.Key > in.KeyMarker {
+			if e.Key > in.KeyMarker || f.inclusive && in.VersionIDMarker == "" && e.Key == in.KeyMarker {
 				i = j
 				break
 			}
@@ -99,8 +103,14 @@ func markerEntries() []client.Version {
 
 func runMarkers(t *testing.T, f *textMarkers, workers int, sequential bool) ([]VersionRow, Stats, error) {
 	t.Helper()
+	return runPaged(t, f, workers, sequential, 0)
+}
+
+// runPaged is runMarkers with pages of size entries (0: the default).
+func runPaged(t *testing.T, f *textMarkers, workers int, sequential bool, size int) ([]VersionRow, Stats, error) {
+	t.Helper()
 	opt := Options{Bucket: "b", Workers: workers, Client: f}
-	opt.Policy.Sequential = sequential
+	opt.Policy.Sequential, opt.Policy.PageSize = sequential, size
 	p, err := NewVersions(context.Background(), opt)
 	if err != nil {
 		t.Fatal(err)
@@ -202,5 +212,37 @@ func TestVersionsExactMarkers(t *testing.T) {
 				t.Fatalf("%d markers repaired on exact markers", n)
 			}
 		})
+	}
+}
+
+// TestVersionsInclusiveKeyMarker: Ceph RGW answers a key marker without a
+// version marker with the marker key's own versions too. A range that
+// starts after a key (a split's upper child, a resume) then began with
+// rows S3 never sends there, and the run stopped: "raw listing out of
+// order" (live, at page sizes 1 and 2). They are dropped, the key's whole
+// group across pages (bound_drops), and the listing is exact.
+func TestVersionsInclusiveKeyMarker(t *testing.T) {
+	var entries []client.Version
+	for i := range 120 {
+		k := fmt.Sprintf("p/%03d", i)
+		for v := i%4 + 1; v > 0; v-- {
+			entries = append(entries, ver(k, fmt.Sprintf("v%d", v), v == i%4+1, v == 2 && i%3 == 0))
+		}
+	}
+	for _, size := range []int{1, 2, 1000} {
+		for _, workers := range []int{1, 8} {
+			t.Run(fmt.Sprintf("size%d-w%d", size, workers), func(t *testing.T) {
+				rows, st, err := runPaged(t, &textMarkers{entries: entries, exact: true, inclusive: true}, workers, false, size)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, want := entryIDs(rows), wantIDs(entries); !slices.Equal(got, want) {
+					t.Fatalf("got %d entries, want %d", len(got), len(want))
+				}
+				if size < 1000 && workers > 1 && st.Counters.Value("bound_drops") == 0 {
+					t.Fatalf("no rows dropped at a key marker: %+v", st.Counters)
+				}
+			})
+		}
 	}
 }
