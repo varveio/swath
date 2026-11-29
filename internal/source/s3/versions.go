@@ -7,8 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source/keyrange"
@@ -275,7 +277,59 @@ func (p *provider[P]) fetchVersions(ctx context.Context, api VersionsAPI, q *key
 		}
 		p.Set().Add(p.ID(cB2LatestCleared), int64(cleared))
 	}
+	if textMarker(out) {
+		p.Set().Inc(p.ID(cMarkersRepaired))
+	}
 	return versionsPage(out, p.opt.FetchOwner && !q.Probe)
+}
+
+// textMarker checks the NextKeyMarker of a truncated page that ends on an
+// entry XML cannot carry (tokenRisk). A store that writes the marker as
+// XML text changes such a key: Tigris puts U+FFFD for each such character,
+// unencoded under encoding-type=url, and a request from that marker answers
+// an empty, final page, losing the key's older versions and every key
+// after it without a sign. The real key with the same version marker
+// resumes exactly (measured 2026-11-29).
+//
+// So when the marker is exactly the entry's key in that text form, and
+// the version marker is the entry's own (none when the page ends on a
+// common prefix), the marker is the entry's key: it is set back. Any other
+// marker is the store's own and is followed as sent: stores differ there
+// and resume from what they send (SeaweedFS sends the key in base64,
+// LocalStack the next key, MinIO the key with a suffix; measured
+// 2026-11-29), and only the text form is known to resume wrongly.
+func textMarker(out *client.VersionPage) (repaired bool) {
+	if !out.IsTruncated {
+		return false
+	}
+	var last, lastID string
+	if n := len(out.Versions); n > 0 {
+		last, lastID = out.Versions[n-1].Key, out.Versions[n-1].VersionID
+	}
+	if len(out.CommonPrefixes) > 0 {
+		if cp := slices.Max(out.CommonPrefixes); cp > last {
+			last, lastID = cp, ""
+		}
+	}
+	if !tokenRisk(last) || out.NextKeyMarker == last || out.NextKeyMarker != xmlTextForm(last) || out.NextVersionIDMarker != lastID {
+		return false
+	}
+	out.NextKeyMarker = last
+	return true
+}
+
+// xmlTextForm is s as a store that writes it as XML text with Go's
+// xml.EscapeText sends it: each scalar XML 1.0 cannot carry, and each byte
+// that is not UTF-8, becomes U+FFFD; a carriage return survives (escaped).
+func xmlTextForm(s string) string {
+	var b strings.Builder
+	for _, r := range s { // an invalid byte comes as utf8.RuneError, U+FFFD
+		if r != '\r' && tokenRisk(string(r)) {
+			r = utf8.RuneError
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // versionsPermission recognizes only listing permission refusals. Codes

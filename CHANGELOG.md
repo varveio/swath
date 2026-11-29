@@ -179,7 +179,12 @@ Notable changes per release. The human summary of the current release is in the
   place: a 2,000-key prefix listed as 1,200 keys, exit 0, at every worker count. After a page that ends on such
   a key, swath now asks once from a start key before it and requires the next page to start where that answer
   continues, else stops with exit 1, cause `protocol`. One request on such pages; nothing else changes. The
-  folder walk and versions listings are not checked.
+  folder walk is not checked.
+- `--all-versions` on Tigris no longer drops versions after a key holding a control character. Tigris writes
+  the versions listing's `NextKeyMarker` the same way, and the next page from it came back empty and final: three
+  versions under a prefix listed as one, exit 0. When a page ends on such a key and its marker is that key as XML
+  text with the page's last version id, swath now continues from the key itself, which Tigris resumes from
+  exactly (`versions.markers_repaired`). Other stores' markers are followed as sent.
 - An S3-compatible store that ends a listing early no longer yields a complete-looking dataset with keys
   missing. MinIO answers a start key inside a folder with an empty or short final page while keys follow (when
   more than about `max-keys` keys start with the folder's name followed by a character below `/`); Swath took

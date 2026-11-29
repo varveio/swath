@@ -444,6 +444,7 @@ Discarded speculative work is `overfetch_keys` and `child_empty.*` below.
 | `token_check.unverified` | count | pages |  | of token_check.pages, those not checked: the entry after the page's last was more than 4 pages past the bound, or behind another such entry |
 | `b2.versions_reordered` | count | pages |  | Backblaze B2 ListObjectVersions pages whose delete markers came before their versions, put in S3's order (key, then newest first) |
 | `b2.latest_cleared` | count | entries |  | Backblaze B2 entries marked IsLatest on a version-id-marker continuation, of the marker's key, where none can be the latest; cleared |
+| `versions.markers_repaired` | count | pages |  | ListObjectVersions pages that ended on an entry XML cannot carry whose NextKeyMarker was that key as XML text (each such character U+FFFD, as Tigris writes it), with the page's last version id; continued from the key itself |
 <!-- s3:end -->
 
 ### The S3 folder walk (`--s3-listing tree`)

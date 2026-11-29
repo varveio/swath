@@ -58,8 +58,8 @@ func TestCountersMatchIDs(t *testing.T) {
 	if len(clientCounters) != cTokenCheckUnverified+1 {
 		t.Fatalf("%d client definitions for %d IDs", len(clientCounters), cTokenCheckUnverified+1)
 	}
-	if len(versionsCounters) != cB2LatestCleared+1 || !slices.Equal(versionsCounters[:len(clientCounters)], clientCounters) {
-		t.Fatalf("%d versions definitions for %d IDs, or not the client's first", len(versionsCounters), cB2LatestCleared+1)
+	if len(versionsCounters) != cMarkersRepaired+1 || !slices.Equal(versionsCounters[:len(clientCounters)], clientCounters) {
+		t.Fatalf("%d versions definitions for %d IDs, or not the client's first", len(versionsCounters), cMarkersRepaired+1)
 	}
 	for _, defs := range [][]counters.Def{Counters, treeCounters} {
 		seen := map[string]bool{}
