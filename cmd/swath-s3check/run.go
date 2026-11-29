@@ -164,8 +164,10 @@ func (r *runner) preflight(ctx context.Context) error {
 }
 
 // unused checks that s holds no version and no upload under the run's
-// prefix. With strict, a listing it cannot make is an error; without, it
-// passes.
+// prefix. A store that does not list them at all (501) passes, unless
+// strict: its recovery never deletes by version. Any other failure is an
+// error: it says nothing about what the prefix holds, and a lost write's
+// recovery deletes every version and aborts every upload of its key.
 func (r *runner) unused(ctx context.Context, s *store, strict bool) error {
 	for _, l := range []struct{ what, param string }{{"versions", "versions"}, {"uploads", "uploads"}} {
 		resp, err := s.send(ctx, &request{Method: http.MethodGet, Query: [][2]string{{l.param, ""}, {"encoding-type", "url"}, {"prefix", r.root}, {"max-keys", "1"}, {"max-uploads", "1"}}})
@@ -173,10 +175,10 @@ func (r *runner) unused(ctx context.Context, s *store, strict bool) error {
 			return err
 		}
 		if code := errorCode(resp.Body); resp.Status != http.StatusOK || code != "" {
-			if strict && l.what == "versions" {
-				return fmt.Errorf("listing the run's prefix's versions: %d %s", resp.Status, code)
+			if resp.Status == http.StatusNotImplemented && !(strict && l.what == "versions") {
+				continue
 			}
-			continue
+			return fmt.Errorf("listing the run's prefix's %s, to see it holds none: %d %s", l.what, resp.Status, code)
 		}
 		var held bool
 		if l.what == "versions" {

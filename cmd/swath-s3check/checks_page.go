@@ -151,16 +151,21 @@ func checkMaxKeysCap(t *T) error {
 	if err != nil {
 		return err
 	}
-	p, err := t.list(listQuery{Prefix: t.prefix, MaxKeys: 1500})
-	if err != nil {
+	// One walk: the cap is judged on every page of the listing whose
+	// entries are then compared.
+	got, pages, err := t.walk(listQuery{Prefix: t.prefix, MaxKeys: 1500})
+	for i, p := range pages {
+		if n := len(p.Keys) + len(p.Prefixes); n > 1000 {
+			t.deviate(minor, "max-keys 1500: page %d holds %d keys (AWS documents at most 1,000)", i+1, n)
+		}
+	}
+	switch {
+	case errors.Is(err, errStopped):
+		return nil // recorded
+	case err != nil:
 		return err
 	}
-	if n := len(p.Keys); n > 1000 {
-		t.deviate(minor, "max-keys 1500 returns %d keys (AWS documents at most 1,000)", n)
-	}
-	if err := t.walkExpect("max-keys 1500 by tokens", listQuery{Prefix: t.prefix, MaxKeys: 1500}, keys); err != nil {
-		return err
-	}
+	t.expect("max-keys 1500 by tokens", got, keys)
 	return nil
 }
 

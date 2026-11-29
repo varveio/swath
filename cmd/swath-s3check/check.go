@@ -264,15 +264,22 @@ func (t *T) shape(q listQuery, p *listPage) {
 // finding, not a hang of the tool.
 const pageLimit = 5000
 
+// maxWalkBytes bounds the entry bytes a walk holds. The checks' fixtures
+// list in well under a megabyte; a store that ignores the prefix and sends
+// fresh tokens forever would otherwise fill memory before pageLimit.
+const maxWalkBytes = 32 << 20
+
 // walk lists q to its end by continuation tokens and returns every entry
 // (keys and common prefixes, in the order sent, page by page) and the
-// pages. A truncated page without a token, or a token the walk already
-// followed, ends it with a finding and errStopped.
+// pages. A truncated page without a token, a final page with one, a
+// token the walk already followed, or more than maxWalkBytes of entries
+// ends it with a finding and errStopped.
 func (t *T) walk(q listQuery) ([]string, []*listPage, error) {
 	var got []string
 	var pages []*listPage
 	seen := map[string]bool{}
 	bound := q.StartAfter
+	held := 0
 	for len(pages) < pageLimit {
 		p, err := t.list(q)
 		if err != nil {
@@ -280,8 +287,18 @@ func (t *T) walk(q listQuery) ([]string, []*listPage, error) {
 		}
 		pages = append(pages, p)
 		got = append(got, t.after(bound, merge(p.Keys, p.Prefixes))...)
-		if !p.Truncated {
+		for _, e := range merge(p.Keys, p.Prefixes) {
+			held += len(e)
+		}
+		switch {
+		case !p.Truncated && p.Token != "":
+			t.deviate(stop, "page %d is final (IsTruncated false) but holds a continuation token", len(pages))
+			return got, pages, errStopped
+		case !p.Truncated:
 			return got, pages, nil
+		case held > maxWalkBytes:
+			t.deviate(stop, "the listing sent over %d MiB of names in %d pages and was not done (the checks' fixtures are far smaller)", maxWalkBytes>>20, len(pages))
+			return got, pages, errStopped
 		}
 		switch {
 		case p.Token == "":

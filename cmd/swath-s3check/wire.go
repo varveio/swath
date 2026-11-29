@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -165,6 +166,12 @@ func (s *store) send(ctx context.Context, r *request) (*response, error) {
 	}
 	resp, err := s.http.Do(req)
 	if err != nil {
+		// Go's client names the URL, query and all, percent-encoded: a
+		// token or marker there escapes the scrubber's match of raw text.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			ue.URL = "(the URL left out)"
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()

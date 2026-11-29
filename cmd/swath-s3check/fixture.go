@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"os"
@@ -40,8 +41,17 @@ type entry struct {
 // wrote and nothing else.
 type journal struct {
 	mu   sync.Mutex
-	f    *os.File
+	f    journalFile
 	path string
+	err  error // the first failed append: the journal takes no more
+}
+
+// journalFile is where a journal's lines go: an *os.File, in tests a
+// file that fails.
+type journalFile interface {
+	io.Writer
+	Sync() error
+	Close() error
 }
 
 // createJournal starts a journal for writes to stores. Its first lines
@@ -98,10 +108,21 @@ func (j *journal) add(e entry) error {
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if j.err != nil {
+		// A failed append may have left part of a line: another line
+		// after it would make the torn one an interior line, which
+		// readJournal calls corruption. So no more lines, and no more writes.
+		return fmt.Errorf("the journal took no line since an earlier append failed: %w", j.err)
+	}
 	if _, err := j.f.Write(append(b, '\n')); err != nil {
+		j.err = err
 		return err
 	}
-	return j.f.Sync()
+	if err := j.f.Sync(); err != nil {
+		j.err = err
+		return err
+	}
+	return nil
 }
 
 func (j *journal) close() error { return j.f.Close() }
@@ -517,10 +538,15 @@ func (c cleaner) clean(s *store, key string, p *plan) error {
 	// Written with no version id, or "null": a store that does not version,
 	// or one whose versioning is suspended.
 	marker, err := c.plainDelete(s, key)
-	if err != nil || marker == "" || marker == "null" {
+	switch {
+	case err != nil:
 		return err
+	case marker != "" && marker != "null":
+		return c.recover(s, key) // it versions after all: the writes' versions are not known
+	case !c.gone(s, key, ""):
+		return errors.New("a plain DELETE was answered as done, and a HEAD still finds the object")
 	}
-	return c.recover(s, key) // it versions after all: the writes' versions are not known
+	return nil
 }
 
 // xmlCarries reports whether XML 1.0 text can hold s: valid UTF-8 of
