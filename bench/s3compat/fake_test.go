@@ -44,11 +44,13 @@ type quirks struct {
 	b2LatestEachPage bool // a continuation page marks its first entry latest
 	b2EncodedCPOrder bool // common prefixes sorted by their encoded text
 	b2NoConditional  bool // If-None-Match and If-Match answer 501
-	b2UploadStart    bool // a multipart upload's version dates from its start
 	// Tigris (2026-11-29).
 	tigrisTextTokens    bool // the token is the last key as XML text (U+FFFD for what XML cannot carry)
 	tigrisVersionsFirst bool // a versions page sends its versions before its delete markers
 	tigrisMaxKeys       bool // max-keys over 1,000 is honoured
+	// Tigris and R2: a multipart upload dates from its completion, not its
+	// start (AWS), so it replaces a plain PUT made while it was open.
+	completionOrder bool
 	// Never seen; plausible ways to get S3 wrong.
 	inclusiveStartAfter bool // start-after lists the bound itself
 	truncatedNoToken    bool // a truncated page carries no token
@@ -56,8 +58,10 @@ type quirks struct {
 	ignoreIfNoneMatch   bool // If-None-Match: * overwrites
 	noEncodingEcho      bool // keys are url-encoded but the answer does not say so
 	fail500             bool // every listing answers 500
-	// R2 (403) and Tigris (400): a prefix that is not valid UTF-8 is refused.
+	// AWS, R2 and Tigris with a signed request: a prefix that is not valid
+	// UTF-8 is refused. Off, the fake reads it as U+FFFD, as AWS does unsigned.
 	refuseInvalidPrefix bool
+	bytePrefix          bool // never seen: an invalid-UTF-8 prefix is matched as raw bytes
 }
 
 // asText is s as S3 reads a request parameter: each byte that is not part
@@ -76,7 +80,7 @@ type fakeVersion struct {
 	id     string
 	marker bool
 	body   []byte
-	seq    int // when it became a version (its upload's start, under b2UploadStart)
+	seq    int // when it became a version (an upload's start, as on AWS)
 	mod    time.Time
 }
 
@@ -194,9 +198,9 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for n := 1; n <= len(u.parts); n++ {
 			all = append(all, u.parts[n]...)
 		}
-		seq := 0
-		if f.q.b2UploadStart {
-			seq = u.seq
+		seq := u.seq
+		if f.q.completionOrder {
+			seq = 0
 		}
 		w.Header().Set("X-Amz-Version-Id", f.put(b, key, all, seq))
 		fmt.Fprint(w, "<CompleteMultipartUploadResult/>")
@@ -248,6 +252,9 @@ func (f *fake) putObject(w http.ResponseWriter, r *http.Request, b *fakeBucket, 
 	switch {
 	case len(key) > 1024:
 		xmlError(w, 400, "KeyTooLongError")
+		return
+	case strings.ContainsRune(key, 0):
+		xmlError(w, 400, "InvalidArgument")
 		return
 	case f.q.b2Control && strings.ContainsFunc(key, func(r rune) bool { return r < 0x20 || r == 0x7f }):
 		xmlError(w, 400, "InvalidRequest")
@@ -353,11 +360,14 @@ func (f *fake) list(w http.ResponseWriter, b *fakeBucket, q url.Values) {
 		xmlError(w, 500, "InternalError")
 		return
 	}
-	if f.q.refuseInvalidPrefix && !utf8.ValidString(q.Get("prefix")) {
-		xmlError(w, 400, "InvalidArgument")
+	if !utf8.ValidString(q.Get("prefix")) && f.q.refuseInvalidPrefix {
+		xmlError(w, 403, "SignatureDoesNotMatch") // AWS signs the U+FFFD form
 		return
 	}
 	prefix, delim, max := asText(q.Get("prefix")), q.Get("delimiter"), f.maxKeys(q)
+	if f.q.bytePrefix {
+		prefix = q.Get("prefix")
+	}
 	bound, byToken := asText(q.Get("start-after")), false
 	if t := q.Get("continuation-token"); t != "" {
 		bound, byToken = t, true

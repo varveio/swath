@@ -180,7 +180,7 @@ func quirkCases() []quirkCase {
 		{"b2LatestEachPage", quirks{b2LatestEachPage: true}, map[string]string{"versions-latest": "deviates silent"}},
 		{"b2EncodedCPOrder", quirks{b2EncodedCPOrder: true}, map[string]string{"delimiter-spellings": "differs", "prefixes-encoded-order": "differs"}},
 		{"b2NoConditional", quirks{b2NoConditional: true}, map[string]string{"conditional-put": "deviates stop"}},
-		{"b2UploadStart", quirks{b2UploadStart: true}, map[string]string{"overwrite-order": "differs"}},
+		{"completionOrder", quirks{completionOrder: true}, map[string]string{"overwrite-order": "differs"}},
 		{"tigrisTextTokens", quirks{tigrisTextTokens: true}, map[string]string{"token-resume": "deviates silent"}},
 		{"tigrisVersionsFirst", quirks{tigrisVersionsFirst: true}, map[string]string{"versions-interleave": "differs"}},
 		{"tigrisMaxKeys", quirks{tigrisMaxKeys: true}, map[string]string{"max-keys-cap": "differs"}},
@@ -188,7 +188,8 @@ func quirkCases() []quirkCase {
 		{"truncatedNoToken", quirks{truncatedNoToken: true}, map[string]string{"start-after-tokens": "deviates silent", "delimiter-paginated": "deviates silent", "long-key-bounds": "deviates silent", "token-resume": "deviates silent", "page-shape": "deviates silent", "max-keys-cap": "deviates silent"}},
 		{"literalPlus", quirks{literalPlus: true}, map[string]string{"bounds-special": "deviates silent", "prefixes-encoded-order": "deviates silent", "encoding-roundtrip": "deviates silent"}},
 		{"ignoreIfNoneMatch", quirks{ignoreIfNoneMatch: true}, map[string]string{"conditional-put": "deviates silent"}},
-		{"refuseInvalidPrefix", quirks{refuseInvalidPrefix: true}, map[string]string{"prefix-invalid-utf8": "differs"}},
+		{"refuseInvalidPrefix", quirks{refuseInvalidPrefix: true}, map[string]string{}}, // as AWS, signed
+		{"bytePrefix", quirks{bytePrefix: true}, map[string]string{"prefix-invalid-utf8": "differs"}},
 		{"noEncodingEcho", quirks{noEncodingEcho: true}, map[string]string{"key-charset": "deviates silent", "order-prefix-key": "deviates silent", "order-unnormalized": "deviates silent", "prefix-raw-bytes": "deviates silent", "prefix-invalid-utf8": "differs", "nfd-nfc-distinct": "deviates silent", "start-after-exclusive": "deviates silent", "start-after-byte-order": "deviates silent", "start-after-in-folder": "deviates silent", "start-after-tokens": "deviates silent", "bounds-special": "deviates silent", "delimiter-spellings": "deviates silent", "prefixes-encoded-order": "deviates silent", "delimiter-paginated": "deviates silent", "delimiter-start-after": "differs", "long-key-bounds": "deviates silent", "encoding-roundtrip": "deviates silent", "token-resume": "deviates silent", "page-shape": "deviates silent", "metadata": "deviates silent", "max-keys-cap": "deviates silent", "order-random": "deviates silent"}},
 	}
 }

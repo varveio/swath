@@ -99,8 +99,8 @@ func checkOverwriteOrder(t *T) error {
 	if err != nil {
 		return err
 	}
-	if string(got.Body) != "multipart" {
-		t.differ("a multipart upload completed after a plain PUT of its key is not current: GET returns %q (AWS: the later completion)", got.Body)
+	if string(got.Body) != "plain" {
+		t.differ("a plain PUT made while a multipart upload of its key was open is not current once the upload completes: GET returns %q (AWS: the PUT, the later start)", got.Body)
 	}
 	return nil
 }

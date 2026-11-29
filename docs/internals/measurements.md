@@ -26,44 +26,59 @@ requests counted by the server (replay, fake or fault proxy). Java is the Java C
 
 ## S3-compatible store conformance (`bench/s3compat`, 2026-11-29)
 
-`bench/s3compat` (`go run ./bench/s3compat -list` for its catalogue) run once per store from the host above,
-through an HTTPS proxy, with `-costly`, at commit `2200cd59` plus the tool. A store's verdicts, as the tool
-prints them; "–" is not run. Tigris: `t3.storage.dev`, region `auto`, a scratch bucket and a second one created
-with snapshots (so versioning) on. Cloudflare R2: an account endpoint, region `auto`, no versions bucket (R2
-has no versioning). 1,733 and 1,688 PUTs, 1,918 and 1,848 requests.
+`bench/s3compat` (`go run ./bench/s3compat -list` for its catalogue) run per store from the host above, through an
+HTTPS proxy, with `-costly`. A store's verdicts, as the tool prints them; "–" is not run.
 
-| Check | Tigris | Cloudflare R2 |
-|---|---|---|
-| `key-charset` | differs: refuses NUL; stores a 1,025-byte key | differs: refuses `.` and `..` segments, NUL |
-| `order-prefix-key`, `order-unnormalized` | conforms | deviates (stop; silent for the NFD/NFC pair) |
-| `prefix-raw-bytes`, `nfd-nfc-distinct` | conforms | deviates, silent |
-| `prefix-invalid-utf8` | differs: 400 (AWS reads it as U+FFFD) | differs: 403 |
-| `start-after-exclusive`, `start-after-in-folder` | conforms | conforms |
-| `start-after-byte-order`, `start-after-tokens`, `bounds-special` | conforms | deviates, silent |
-| `delimiter-spellings` | conforms | error: 500 on the delimited listing of the NFC spelling (it hung on 2026-11-27) |
-| `prefixes-encoded-order` | conforms | deviates, silent (the NFD and NFC folders are one) |
-| `delimiter-paginated` | **deviates, silent** (below) | deviates, stop (a marker sorts after its folder's keys) |
-| `delimiter-start-after`, `long-key-bounds`, `page-shape`, `metadata`, `overwrite-order` | conforms | conforms |
-| `encoding-roundtrip` | conforms | deviates, stop (order) |
-| `token-resume` | **deviates, silent** (below) | conforms |
-| `versions-order`, `versions-latest` | **deviates, silent** (below) | – |
-| `versions-interleave` | differs: versions before delete markers | – |
-| `conditional-put` | conforms | deviates, stop: `If-Match` on a missing key is 412, not 404 |
-| `max-keys-cap` | differs: `max-keys 1500` returns 1,001 | conforms |
-| `order-random` | conforms | deviates, silent (NFC look-alikes are one object) |
+- **AWS S3**, the control: `us-east-1`, two scratch buckets made for the run (one with versioning on), signed with
+  temporary credentials. 1,734 PUTs, 1,954 requests. **All 27 checks conform**: every rule the catalogue holds a
+  store to is what AWS does. The first control run corrected three of them, below.
+- **Tigris**: `t3.storage.dev`, region `auto`, a scratch bucket and a second one created with snapshots (so
+  versioning) on. The versions checks are from the first run (they leave versions Tigris cannot delete, below).
+- **Cloudflare R2**: an account endpoint, region `auto`, no versions bucket (R2 has no versioning).
 
-**swath-replay** (`cmd/swath-replay`, this commit) is read-only, so it was judged with `-read-only` on the fixture
-`-fixture` writes (1,637 keys, served from a `.tsv`): every check that only lists conforms, `-costly` ones included.
-The 8 checks that write (`key-charset`, `nfd-nfc-distinct`, `metadata`, `versions-*`, `conditional-put`,
+| Check | AWS S3 | Tigris | Cloudflare R2 |
+|---|---|---|---|
+| `key-charset` | conforms | differs: stores a 1,025-byte key | differs: refuses `.` and `..` segments |
+| `order-prefix-key`, `order-unnormalized` | conforms | conforms | deviates (stop; silent for the NFD/NFC pair) |
+| `prefix-raw-bytes`, `nfd-nfc-distinct` | conforms | conforms | deviates, silent |
+| `prefix-invalid-utf8` | conforms | conforms | conforms |
+| `start-after-exclusive`, `start-after-in-folder` | conforms | conforms | conforms |
+| `start-after-byte-order`, `start-after-tokens`, `bounds-special` | conforms | conforms | deviates, silent |
+| `delimiter-spellings` | conforms | conforms | error: 500 on the delimited listing of the NFC spelling (it hung on 2026-11-27) |
+| `prefixes-encoded-order` | conforms | conforms | deviates, silent (the NFD and NFC folders are one) |
+| `delimiter-paginated` | conforms | **deviates, silent** (below) | deviates, stop (a marker sorts after its folder's keys) |
+| `delimiter-start-after`, `long-key-bounds`, `page-shape`, `metadata` | conforms | conforms | conforms |
+| `encoding-roundtrip` | conforms | conforms | deviates, stop (order) |
+| `token-resume` | conforms | **deviates, silent** (below) | conforms |
+| `versions-order`, `versions-latest` | conforms | **deviates, silent** (below) | – |
+| `versions-interleave` | conforms | differs: versions before delete markers | – |
+| `conditional-put` | conforms | conforms | deviates, stop: `If-Match` on a missing key is 412, not 404 |
+| `overwrite-order` | conforms | differs: the later completion wins | differs: the later completion wins |
+| `max-keys-cap` | conforms | differs: `max-keys 1500` returns 1,001 | conforms |
+| `order-random` | conforms | conforms | deviates, silent (NFC look-alikes are one object) |
+
+**What the AWS control corrected.** A check that fails on AWS is a bug in the check. The first control run had
+three:
+
+- `key-charset`: AWS refuses a key holding NUL (400). It is now expected refused, like a key over 1,024 bytes.
+- `prefix-invalid-utf8`: a signed request whose prefix is not valid UTF-8 is refused, 403 `SignatureDoesNotMatch`.
+  Unsigned (below) AWS reads each invalid byte as U+FFFD, so it evidently signs the U+FFFD form: a signed client
+  cannot send the byte. The check now takes a refusal, or a U+FFFD reading, as conforming; Tigris's 400 and R2's 403
+  are refusals.
+- `overwrite-order`: a plain PUT made while a multipart upload of the key was open stays current after the upload
+  completes: on AWS the later *start* decides (an upload dates from its initiation). The check expected the later
+  completion; Tigris and R2 do that, Backblaze B2 does what AWS does.
+
+**swath-replay** (`cmd/swath-replay`) is read-only, so it was judged with `-read-only` on the fixture `-fixture`
+writes (1,637 keys, served from a `.tsv`): every check that only lists conforms, `-costly` ones included. The 8
+checks that write (`key-charset`, `nfd-nfc-distinct`, `metadata`, `versions-*`, `conditional-put`,
 `overwrite-order`) cannot run there. `TestSwathReplay` pins this.
 
-**AWS S3, read-only** (anonymous ListObjectsV2 on the public bucket `1000genomes`, `us-east-1`, 2026-11-29; a public
-bucket takes no fixture, so these are the answers that need none):
+**AWS S3, unsigned** (anonymous ListObjectsV2 on the public bucket `1000genomes`, `us-east-1`):
 
 - A prefix or start-after that is not valid UTF-8 is read as text, each invalid byte as U+FFFD: `prefix=%C3` is
   echoed `%EF%BF%BD`, `prefix=phase3%2F%C3` `phase3/%EF%BF%BD`, the same as `prefix=%EF%BF%BD`; `start-after=%C3`
-  likewise. swath-replay does the same (it decodes as Java does); Tigris (400) and R2 (403) refuse it.
-  `prefix-invalid-utf8` asserts this as `established`.
+  likewise. swath-replay does the same (it decodes as Java does).
 - A start-after holding a C0 control is accepted: `start-after=phase3%2F%01` is echoed `phase3/%01` and lists. swath's
   bound policy (`AcceptBound`) never sends one, so this costs nothing, but its stated reason (S3 refuses them) does
   not hold for this request.
@@ -83,9 +98,11 @@ Tigris's three silent deviations, each confirmed in the raw answers:
   marker `FOLDER/` alone with `IsTruncated` false and no token, while `FOLDER/0` and `FOLDER/1` follow; without the
   delimiter, or at `max-keys` 2, the answer is right.
 
-Tigris answered 500 to every delete of a version of a key holding `\x01`, so the run left 9 versions in the
-versions bucket (the tool lists them and exits 2). R2's raw answers carried `x-amz-version-id` on an unversioned
-bucket and answered 501 to a delete by version id; the cleanup falls back to a plain delete.
+**Tigris cannot delete a version of a key holding a C0 control.** A delete by version id answers 500 for any such
+key, a fresh one included, while HEAD and GET of that version answer 200, and the same delete of a key holding a tab,
+or none, answers 204; a plain delete only adds a marker. So the versions checks left 9 versions in the versions
+bucket (the tool lists them and exits 2). R2 sent `x-amz-version-id` on an unversioned bucket and answered 501 to a
+delete by version id; the cleanup falls back to a plain delete.
 
 ## Vercel Blob conformance (2026-11-27)
 

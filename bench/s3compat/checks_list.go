@@ -178,13 +178,12 @@ func checkPrefixInvalidUTF8(t *T) error {
 		return err
 	}
 	got, _, err := t.walk(listQuery{Prefix: t.key("\xc3")})
-	if se := (*statusError)(nil); errors.As(err, &se) {
-		t.differ("a prefix that is not valid UTF-8 (%s) is refused: %s (AWS reads it as U+FFFD)", quote("\xc3"), se)
-		return nil
+	if se := (*statusError)(nil); errors.As(err, &se) && se.Status/100 == 4 {
+		return nil // as AWS: it signs the U+FFFD form, so a signed request carrying the byte is refused (403)
 	} else if err != nil {
 		return err
 	}
-	// AWS reads the byte as U+FFFD (it echoes the prefix so), and lists the keys beginning with that.
+	// Unsigned, AWS reads the byte as U+FFFD (it echoes the prefix so) and lists the keys beginning with that.
 	want := slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return k != t.key("\ufffdy") })
 	if !slices.Equal(got, want) {
 		t.differ(`prefix "\xc3" lists %s, where AWS, reading it as U+FFFD, lists %s`, clip(t.rels(got)), clip(t.rels(want)))
@@ -439,7 +438,6 @@ func checkKeyCharset(t *T) error {
 		names[fmt.Sprintf("c%02x%c", c, c)] = fmt.Sprintf("0x%02x", c)
 	}
 	names["c7f\x7f"] = "0x7f"
-	names["c00\x00"] = "NUL"
 	names["d/e/./x"], names["d/e/x/."], names["d/e/../x"], names["d/e/x/.."] = "a . segment", "a trailing .", "a .. segment", "a trailing .."
 	names[t.padded("l", 1024)] = "1,024 bytes"
 	var all []string
@@ -457,15 +455,17 @@ func checkKeyCharset(t *T) error {
 			refused = append(refused, names[n])
 		}
 	}
-	long := t.key(t.padded("m", 1025))
-	resp, err := t.put(t.bucket, long, nil, nil)
-	if err != nil {
-		return err
-	}
-	if resp.Status/100 == 2 {
-		t.differ("a 1,025-byte key is stored (AWS refuses keys over 1,024 bytes)")
-		keys = append(keys, long)
-		slices.Sort(keys)
+	// What AWS refuses (measured 2026-11-29): a key over 1,024 bytes, and NUL.
+	for _, c := range []struct{ key, what string }{{t.key(t.padded("m", 1025)), "a 1,025-byte key"}, {t.key("c00\x00"), "a key holding NUL"}} {
+		resp, err := t.put(t.bucket, c.key, nil, nil)
+		if err != nil {
+			return err
+		}
+		if resp.Status/100 == 2 {
+			t.differ("%s is stored (AWS refuses it)", c.what)
+			keys = append(keys, c.key)
+			slices.Sort(keys)
+		}
 	}
 	if len(refused) > 0 {
 		t.differ("refuses keys AWS stores: %s", strings.Join(refused, ", "))
