@@ -235,7 +235,7 @@ in its parent's and the total's `dirs`. Swath prints the totals of the rest, nam
 read shows `-` for its size and counts, where an empty directory shows 0; in TSV and JSONL its counts and both
 figures are null.
 
-Here `media` has gained a directory `private/` that the user running Swath cannot read (`chmod 000`); the total
+Here `media` has gained a directory `private/` that the user running `swath` cannot read (`chmod 000`); the total
 counts it among 6 directories, and its files are missing:
 
 ```text

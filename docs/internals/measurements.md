@@ -1188,7 +1188,7 @@ script -qfec 'stty cols 100 rows 30; TZ=UTC ./swath du s3://1000genomes --anonym
 |---|---:|---:|---:|---:|---|
 | **bare `du`, 100x30 terminal (2026-11-16 11:21:13)** | 477,714 | 697 TiB | 3.5 s | 108 MiB | 25 lines, four levels deep |
 
-`script` gives Swath a terminal of that size, so it draws its view, with dates in UTC. Wall time is Swath's own
+`script` gives `swath` a terminal of that size, so it draws its view, with dates in UTC. Wall time is Swath's own
 closing line (3.5 s; `/usr/bin/time -v` around `script` measured 3.54 s) and peak memory is from `/usr/bin/time -v`.
 The view prints no request count. The page strips the escape codes and changes nothing else. One run, on one VM,
 on one day: an observation, not a rate.

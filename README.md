@@ -20,7 +20,7 @@ With Docker, this lists the public bucket above from your terminal, with no acco
 docker run --rm -t ghcr.io/varveio/swath:0.4.0 du s3://1000genomes --anonymous --s3-region us-east-1
 ```
 
-`--anonymous` sends no credentials, and `-t` gives Swath a terminal to draw the view on.
+`--anonymous` sends no credentials, and `-t` gives `swath` a terminal to draw the view on.
 
 To install Swath 0.4.0, run `brew install varveio/tap/swath` on macOS or Linux
 ([Homebrew](https://swath.varve.io/docs/install.html#homebrew)), or follow the steps for

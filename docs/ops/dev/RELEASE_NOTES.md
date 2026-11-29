@@ -89,7 +89,7 @@ image's new base
   prints when the run started, its command and the parts saved, and `-v` adds the journal version and the
   identity a resume must match
   ([`swath show`](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/commands/swath-show.md),
-  [The Swath extension](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/dataset.md#the-swath-extension)).
+  [The `swath` extension](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/dataset.md#the-swath-extension)).
 - **Live listing from Go.** Package `github.com/varveio/swath/source` opens an S3 bucket or an S3-compatible
   store, a GCS bucket, an Azure Blob container or a local directory (Linux and macOS) as a
   `Source`, and asks it during the program's own run for a page of a prefix's children, a lookup of one key, or

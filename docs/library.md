@@ -453,7 +453,7 @@ signal.
 
 `host` names the program this copy is built into (the binary passes `""`), and `--version` then says so. The version that
 `--version`, the run report, the journal, Parquet `created_by` and the User-Agent give is Swath's own: the version
-of Swath the host requires, or `devel` for a local replacement or a workspace module, with no revision, unless
+of the `swath` module the host requires, or `devel` for a local replacement or a workspace module, with no revision, unless
 the host's build sets Swath's version or revision at link time.
 
 ## Run a listing from Go

@@ -1,6 +1,6 @@
 # Install
 
-Swath is one static binary with nothing else to install. On macOS and Linux, [Homebrew](#homebrew) can install
+Swath ships as one static binary, `swath`, with nothing else to install. On macOS and Linux, [Homebrew](#homebrew) can install
 it; otherwise download a release and put `swath` on your `PATH`.
 [Verifying the download](#verify-the-download) first is optional.
 

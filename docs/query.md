@@ -124,7 +124,7 @@ duckdb -c "SELECT c.complete, c.stop_reason, c.unreadable,
 `end_of_scope`) and read every entry (`unreadable` 0). Filters do not make it partial: an inventory is complete for
 the filters it records, so check that `filters` and `exclusions` are empty, or that you accept them. Check too that the manifest's
 `source` and `scope` are the ones you expect (`scope.kind` `whole` for the whole source), and treat a missing
-field as unknown, not as 0 ([the Swath extension](dataset.md#the-swath-extension)). Listed ETags are not portable content hashes; check the
+field as unknown, not as 0 ([the `swath` extension](dataset.md#the-swath-extension)). Listed ETags are not portable content hashes; check the
 provider's caveats in the [schema registry](dataset.md#schema-registry) before comparing inventories.
 
 ## Verify a dataset

@@ -21,7 +21,7 @@ Blob), whose journal is intact: `swath resume DIR` continues it. A local tree, a
 text output and `swath du` keep no journal and are run again.
 
 After SIGINT, SIGTERM or SIGHUP Swath stops and records its outcome, then on Linux and macOS dies by that
-signal, as any command a signal stops: a shell reports 130, 143 or 129 and a shell loop around Swath stops too,
+signal, as any command a signal stops: a shell reports 130, 143 or 129 and a shell loop around `swath` stops too,
 while a program that waits for it sees the signal (Python's `returncode` is -2, -15 or -1). The report and
 `error.json` say 130, 143 or 129. On Windows the process exits with the code. A forced exit after a signal
 (below) ends the same way.

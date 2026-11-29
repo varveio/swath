@@ -49,7 +49,7 @@ From Go, the [`reader`](../reader/README.md) module opens a dataset and decodes 
 [inventory view](../reader/README.md#the-inventory-view) pages, looks up, walks and sums it. The order in which a
 run writes these files is in [Parquet output (internals)](internals/parquet-output.md#publication-gate-and-order).
 
-## The Swath extension
+## The `swath` extension
 
 `swath show DIR` reads the manifest and says what the listing covered:
 
@@ -434,7 +434,7 @@ A directory (or object-store prefix) is a Swath dataset when all of the followin
 |---|---|---|
 | SeekParquet dataset | `manifest.json` with `format` `seekparquet`, `format_version` 0, `draft_revision` 1, and the `seekparquet.*` stamps in every part's footer | the SeekParquet specification |
 | Swath schema | `schema_id`: exactly one of the [registered ids](#schema-registry), compared byte for byte, never by prefix or after normalization | [Schema registry](#schema-registry) |
-| Swath metadata | `extensions.swath` with `version` 1 and well-formed members | [The Swath extension](#the-swath-extension) |
+| Swath metadata | `extensions.swath` with `version` 1 and well-formed members | [The `swath` extension](#the-swath-extension) |
 
 SeekParquet allows only its own members at the top level, in `key` and in each part; a producer's metadata goes
 under `extensions`, by namespace, and Swath writes `extensions.swath` only. A SeekParquet dataset without a

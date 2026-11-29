@@ -302,7 +302,7 @@ before anything is listed (`TestOverwriteRemovesTheCommitFirst`).
   dataset by its manifest and stamps and seek through the key column's page index; the CI conformance step
   checks this writer's datasets against the format's reference validator ([testing.md](testing.md#seekparquet-conformance)).
 - **The downstream reader** dispatches on the manifest's format, accepts whole-bucket coverage from the
-  manifest's Swath extension, and reads the SeekParquet stamps and each schema id's columns
+  manifest's `swath` extension, and reads the SeekParquet stamps and each schema id's columns
   ([../upgrade.md](https://github.com/varveio/swath/blob/a13a5d21/docs/upgrade.md#what-a-reader-of-the-java-layout-changes)); the recorded probe
   ([measurements](measurements.md#downstream-reader-compatibility)) predates SeekParquet.
 - **Swath's Java reader** does not open these datasets, by design (no sort stamps, no reserved columns).
@@ -327,7 +327,7 @@ go -C go run ./cmd/seekparquet validate --level full /path/to/dataset
 
 `digest` streams each part with a declared SHA-256 and compares its bytes with the manifest's digest;
 Swath declares one for every part. `full` separately checks the format, key order and decoded pages
-(including the structural and profile levels); it does not check digests or Swath's extension and
+(including the structural and profile levels); it does not check digests or the `swath` extension and
 schema semantics. Neither proves that the listing covers the source intended. The validator exits 0 when all
 requested levels complete, 1 when any level fails, and 2 when validation is incomplete, cannot run, or the
 arguments are invalid. With `go run`, a nonzero validator status is printed as `exit status N`; the `go`

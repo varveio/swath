@@ -7,10 +7,12 @@ detail that makes the project useful.
 
 - Write **Swath**, capitalized, when the text means the tool or the project: "Swath lists a
   bucket in parallel", "Swath's measurements", "Swath 0.5.0", a heading that names the tool.
-  Write `swath`, lowercase and in code font, when it means the command, the binary, or
-  anything a person types or a program reads (a path, package, module, identifier, URL, file
-  name or key): "run `swath du`", "the `swath` binary". Program output and quoted messages
-  keep the spelling the program prints, as with Git and `git`.
+  Write `swath`, lowercase and in code font, when the prose names the command, the binary,
+  the Go module or a key such as the manifest's `swath` extension: "run `swath du`", "the
+  `swath` binary". This is how Git and `git` are written.
+- Leave the name as it stands wherever it is not prose: inside code spans and code fences,
+  link targets, paths, URLs and attributes a program reads. Program output, quoted error
+  messages and log lines keep exactly what the program prints.
 - Use code formatting only for literal executables, commands, flags, paths, package names,
   and artifact identifiers: `swath`, `swath list`, `--sort`, and
   `ghcr.io/varveio/swath`.
