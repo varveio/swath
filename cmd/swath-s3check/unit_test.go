@@ -72,12 +72,12 @@ func TestScrubber(t *testing.T) {
 // TestRunRoot: a run's prefix is fresh and under -prefix; an empty or
 // file-like -prefix is refused.
 func TestRunRoot(t *testing.T) {
-	for _, p := range []string{"", "s3compat"} {
+	for _, p := range []string{"", "swath-s3check"} {
 		if _, err := runRoot(p, nowForTest, 1); err == nil {
 			t.Errorf("-prefix %q accepted", p)
 		}
 	}
-	if r, _ := runRoot("s3compat/", nowForTest, 0xbeef); r != "s3compat/20261129T120000Z-beef/" {
+	if r, _ := runRoot("swath-s3check/", nowForTest, 0xbeef); r != "swath-s3check/20261129T120000Z-beef/" {
 		t.Errorf("runRoot: %q", r)
 	}
 }

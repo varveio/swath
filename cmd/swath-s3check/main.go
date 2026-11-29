@@ -1,18 +1,20 @@
 // Copyright 2026 Varve Systems Ltd
 // SPDX-License-Identifier: Apache-2.0
 
-// Command s3compat checks an S3-compatible store against the S3 behavior
-// swath depends on. It plants small fixtures under a fresh prefix of a
-// scratch bucket, sends listing (and a few write) requests, compares each
-// answer with what S3 does, prints a verdict a check, and deletes what it
-// wrote. It uses none of swath's code: requests are signed with the AWS
-// SDK's SigV4 signer and sent and parsed here, so answers are judged as
-// the store sent them.
+// Command swath-s3check, the S3 listing contract checker, checks an
+// S3-compatible endpoint's listing behavior against AWS's documentation and
+// recorded AWS results. It plants small fixtures under a fresh prefix of a
+// scratch bucket, sends listing (and a few write) requests, judges each
+// answer, prints a verdict a check, and deletes exactly what it wrote. It
+// uses none of Swath's listing code: requests are signed with the AWS
+// SDK's SigV4 signer and sent and parsed here, so answers are judged as the
+// store sent them. A pass covers the checks that ran, on that endpoint and
+// configuration; it certifies nothing else.
 //
-// AWS S3 is the control: every check conforms there (2026-11-29), and a
-// check that fails on AWS is a bug in the check.
+// AWS S3 is the control: every check conforms there (2026-11-29). A check
+// that fails on AWS needs investigating: the check, or AWS, has changed.
 //
-//	go run ./bench/s3compat -endpoint https://t3.storage.dev -region auto \
+//	go run ./cmd/swath-s3check -endpoint https://t3.storage.dev -region auto \
 //	  -bucket scratch [-versions-bucket scratch-versioned] -receipt run.json
 //
 // A store that cannot be written to (swath-replay) is judged on a fixture:
@@ -64,18 +66,29 @@ type options struct {
 }
 
 func main() {
+	flag.Usage = func() {
+		fmt.Fprint(flag.CommandLine.Output(), `swath-s3check: check an S3 endpoint's listing behavior against AWS's
+documentation and recorded AWS results. It writes small fixtures under a fresh
+prefix of a scratch bucket and deletes exactly what it wrote; keep the journal
+it names until its cleanup succeeds. -list shows the checks.
+
+usage: swath-s3check -endpoint URL -region REGION -bucket SCRATCH [-versions-bucket SCRATCH-VERSIONED] [flags]
+
+`)
+		flag.PrintDefaults()
+	}
 	var o options
 	flag.StringVar(&o.endpoint, "endpoint", "", "the store's S3 endpoint URL")
 	flag.StringVar(&o.region, "region", "us-east-1", "the region requests are signed for")
 	flag.StringVar(&o.bucket, "bucket", "", "a scratch bucket the checks write to")
 	flag.StringVar(&o.versions, "versions-bucket", "", "a scratch bucket with versioning on, for the versions checks")
-	flag.StringVar(&o.prefix, "prefix", "s3compat/", "the folder each run's prefix is made under")
+	flag.StringVar(&o.prefix, "prefix", "swath-s3check/", "the folder each run's prefix is made under")
 	flag.StringVar(&o.only, "run", "", "run only these checks (comma-separated ids)")
 	flag.StringVar(&o.skip, "skip", "", "skip these checks (comma-separated ids)")
 	flag.BoolVar(&o.costly, "costly", false, "also run the checks that write hundreds of objects")
 	flag.Uint64Var(&o.seed, "seed", 20261127, "the seed of order-random's corpus")
 	flag.StringVar(&o.receipt, "receipt", "", "write the receipt (every exchange of the checks, as JSON) to this file")
-	flag.StringVar(&o.journal, "journal", "", "the journal of the run's writes (default s3compat-RUN.journal); with -read-only, the -plant-only run's, read")
+	flag.StringVar(&o.journal, "journal", "", "the journal of the run's writes (default swath-s3check-RUN.journal); with -read-only, the -plant-only run's, read")
 	flag.StringVar(&o.cleanup, "cleanup", "", "delete what an earlier run's journal records, and exit")
 	flag.BoolVar(&o.keep, "keep", false, "leave the run's objects in place")
 	flag.StringVar(&o.fixture, "fixture", "", "write the keys the checks that only list would plant under -root, as a swath-replay .tsv fixture, and exit")
@@ -186,7 +199,7 @@ func (o *options) main(w io.Writer) int {
 	}
 	jpath := o.journal
 	if jpath == "" || o.readOnly {
-		jpath = "s3compat-" + strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(root, o.prefix), "/"), "/", "-") + ".journal"
+		jpath = "swath-s3check-" + strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(root, o.prefix), "/"), "/", "-") + ".journal"
 	}
 	r := &runner{bucket: stores["bucket"], vers: stores["versions"], root: root, scrub: scrub, timeout: o.timeout}
 	switch {
@@ -205,7 +218,7 @@ func (o *options) main(w io.Writer) int {
 			return fail(err)
 		}
 	}
-	fmt.Fprintf(w, "s3compat %s: %s bucket %s, prefix %s, journal %s\n", buildVersion(), redactHost(u.Scheme, u.Host, o.recordEndpoint), o.bucket, root, jpath)
+	fmt.Fprintf(w, "swath-s3check %s: %s bucket %s, prefix %s, journal %s\n", buildVersion(), redactHost(u.Scheme, u.Host, o.recordEndpoint), o.bucket, root, jpath)
 	var results []*result
 	perr := r.preflight(ctx)
 	if perr == nil {
@@ -246,7 +259,7 @@ func (o *options) main(w io.Writer) int {
 		}
 		return fail(errors.New(scrub.text(perr.Error()))) // it may quote the store's answer
 	}
-	rc := &receipt{Tool: "s3compat", Version: buildVersion(), Started: started, Endpoint: redactHost(u.Scheme, u.Host, o.recordEndpoint),
+	rc := &receipt{Tool: "swath-s3check", Version: buildVersion(), Started: started, Endpoint: redactHost(u.Scheme, u.Host, o.recordEndpoint),
 		Region: o.region, Bucket: o.bucket, Versions: o.versions, Prefix: root, Results: results, Leftovers: left}
 	for _, res := range results {
 		rc.Puts += res.Puts
@@ -300,7 +313,7 @@ func (o *options) storeArgs() []string {
 	return args
 }
 
-// command is the shell command running s3compat with args, each quoted
+// command is the shell command running swath-s3check with args, each quoted
 // where the shell would split or expand it.
 func command(args []string) string {
 	q := make([]string, len(args))
@@ -311,7 +324,7 @@ func command(args []string) string {
 			q[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 		}
 	}
-	return "go run ./bench/s3compat " + strings.Join(q, " ")
+	return "go run ./cmd/swath-s3check " + strings.Join(q, " ")
 }
 
 // sameFile reports whether paths a and b name one file (or would).
@@ -420,6 +433,6 @@ func printCatalog(w io.Writer, checks []check) {
 }
 
 func fail(err error) int {
-	fmt.Fprintln(os.Stderr, "s3compat:", err)
+	fmt.Fprintln(os.Stderr, "swath-s3check:", err)
 	return 2
 }

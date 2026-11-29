@@ -58,7 +58,7 @@ func runOnFake(t *testing.T, q quirks, versions bool, hooks ...func(*fake)) fake
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, _ := runRoot("s3compat/", nowForTest, 0xbeef)
+	root, _ := runRoot("swath-s3check/", nowForTest, 0xbeef)
 	r := &runner{bucket: stores["bucket"], vers: stores["versions"], root: root, j: j, scrub: scrubber(idsOf(canary), nil), timeout: 5 * time.Second}
 	ctx := context.Background()
 	if err := r.preflight(ctx); err != nil {

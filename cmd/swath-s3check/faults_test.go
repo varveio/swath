@@ -53,7 +53,7 @@ func newEnv(t *testing.T, q quirks) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = e.j.close() }) // an open file keeps Windows from removing the temp dir
-	root, _ := runRoot("s3compat/", nowForTest, 0xbeef)
+	root, _ := runRoot("swath-s3check/", nowForTest, 0xbeef)
 	e.r = &runner{bucket: e.stores["bucket"], vers: e.stores["versions"], root: root, j: e.j, scrub: scrubber(idsOf(canary), nil), timeout: 5 * time.Second}
 	return e
 }

@@ -65,7 +65,7 @@ above the scope's last key end that way, so any key or folder the run has listed
 wrong. Some S3-compatible services answer a `start-after` inside a folder with such a page while keys
 follow: MinIO, when more than about `max-keys` keys start with the folder's name followed by a byte below
 `/` ([s3.md](../sources/s3.md#s3-compatible-stores), [measurements.md](measurements.md#durable-spill);
-`bench/s3compat` checks it as `start-after-in-folder`).
+`swath-s3check` checks it as `start-after-in-folder`).
 
 The end check (`keyrange/endcheck.go`, `Description.Unbounded`, S3's current-object listing) uses that. It
 checks every chain that started after a key and ends on a page that is not truncated (a claim,

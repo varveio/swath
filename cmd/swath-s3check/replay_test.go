@@ -23,7 +23,7 @@ import (
 // writes, passes every check a read-only run makes; the checks that write
 // are skipped.
 func TestSwathReplay(t *testing.T) {
-	const root = "s3compat/replay/"
+	const root = "swath-s3check/replay/"
 	checks := catalog(1)
 	path := filepath.Join(t.TempDir(), "fixture.tsv")
 	if _, err := writeFixture(path, root, checks); err != nil {
@@ -46,7 +46,7 @@ func TestSwathReplay(t *testing.T) {
 		Bucket: "bucket", Host: "127.0.0.1", MetricsPort: -1, MaxConcurrentRequests: server.DefaultMaxConcurrentRequests,
 		ResponseBufferBudget: server.DefaultResponseBufferBudget, MaxResponseBytes: server.DefaultMaxResponseBytes,
 		StopTimeout: server.DefaultStopTimeout, IdleTimeout: server.DefaultIdleTimeout, WriteTimeout: server.DefaultWriteTimeout,
-		SlowRequestLog: -1, Store: st, ServingMode: "MEMORY", FixtureIdentity: "s3compat",
+		SlowRequestLog: -1, Store: st, ServingMode: "MEMORY", FixtureIdentity: "swath-s3check",
 	})
 	if err != nil {
 		t.Fatal(err)

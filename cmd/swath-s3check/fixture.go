@@ -81,7 +81,7 @@ func bound(stores map[string]*store, es []entry) error {
 		w, ok := where[e.Store]
 		switch s := stores[e.Store]; {
 		case !ok:
-			return fmt.Errorf("the journal does not say where store %q is (a journal from before s3compat bound journals to stores); nothing deleted", e.Store)
+			return fmt.Errorf("the journal does not say where store %q is (a journal written before journals named their stores); nothing deleted", e.Store)
 		case s == nil:
 			continue // reported per key: no such store in this run
 		case s.identity() != w:

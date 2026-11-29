@@ -127,7 +127,7 @@ func TestJournalBound(t *testing.T) {
 // what the cleanup needs; the run refuses before it writes anything.
 func TestReceiptIsJournal(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "run.journal")
-	o := &options{endpoint: "http://127.0.0.1:1", region: "us-east-1", bucket: "b", prefix: "s3compat/", anonymous: true,
+	o := &options{endpoint: "http://127.0.0.1:1", region: "us-east-1", bucket: "b", prefix: "swath-s3check/", anonymous: true,
 		receipt: p, journal: filepath.Join(filepath.Dir(p), ".", "run.journal"), timeout: time.Second}
 	var out bytes.Buffer
 	if code := o.main(&out); code != 2 {

@@ -24,9 +24,9 @@ replay answers instantly otherwise, so it measures coordination and concurrency,
 requests counted by the server (replay, fake or fault proxy). Java is the Java CLI at its defaults
 (concurrency 64, seed `shallow`), version 0.3.3, JDK 25.
 
-## S3-compatible store conformance (`bench/s3compat`, 2026-11-29)
+## S3-compatible store conformance (`swath-s3check`, 2026-11-29)
 
-`bench/s3compat` (`go run ./bench/s3compat -list` for its catalog) run per store from the host above, through an
+`swath-s3check` (`cmd/swath-s3check`; `go run ./cmd/swath-s3check -list` for its catalog; `bench/s3compat` until it moved, the same day) run per store from the host above, through an
 HTTPS proxy, with `-costly`. A store's verdicts, as the tool prints them; "–" is not run.
 
 - **AWS S3**, the control: `us-east-1`, two scratch buckets made for the run (one with versioning on), signed with
@@ -2041,7 +2041,7 @@ an error, identically on every run. A three-key bucket of the same shape did not
 The key-file oracle is what caught the loss. A review of Swath's requests found no construction fault: a
 `start-after` is sent only without a continuation token, data queries carry no delimiter, and values are
 percent-encoded once, slashes included. A raw-HTTP reproducer (`bench/minio_start_after.sh`, since replaced by
-`bench/s3compat`'s `start-after-in-folder`, which reproduces it on the same pinned image on 2026-11-29) showed the
+`swath-s3check`'s `start-after-in-folder`, which reproduces it on the same pinned image on 2026-11-29) showed the
 empty page with curl-signed requests alone, no Swath and no SDK (re-run 2026-11-08 against the pinned image). A prefix
 query lists `1950census/43290879-Alabama/…-0001.jpg` first, yet `start-after=1950census/` and
 `start-after=` that stored key both return `KeyCount=0 IsTruncated=false`.
