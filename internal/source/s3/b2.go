@@ -121,7 +121,7 @@ var versionsCounters = append(slices.Clone(clientCounters),
 	counters.Def{Key: "b2.versions_reordered", Kind: counters.Count, Unit: "pages", Help: "Backblaze B2 ListObjectVersions pages whose delete markers came before their versions, put in S3's order (key, then newest first)"},
 	counters.Def{Key: "b2.latest_cleared", Kind: counters.Count, Unit: "entries", Help: "Backblaze B2 entries marked IsLatest on a version-id-marker continuation, of the marker's key, where none can be the latest; cleared"},
 	counters.Def{Key: "versions.markers_repaired", Kind: counters.Count, Unit: "pages", Help: "ListObjectVersions pages that ended on an entry XML cannot carry whose NextKeyMarker was that key as XML text (each such character U+FFFD, as Tigris writes it), with the page's last version id; continued from the key itself"},
-	counters.Def{Key: "versions.markers_as_sent", Kind: counters.Count, Unit: "pages", Help: "Truncated ListObjectVersions pages under encoding-type=url whose NextKeyMarker was not encoded (it did not decode, named the page's entry only as sent, or held a byte encoding never leaves raw: LocalStack's), followed as sent where decoding would change it"})
+	counters.Def{Key: "versions.markers_as_sent", Kind: counters.Count, Unit: "pages", Help: "Truncated ListObjectVersions pages under encoding-type=url whose NextKeyMarker named the page's entry only as sent, not decoded (LocalStack sends it unencoded); followed as sent"})
 
 // b2Versions repairs one B2 page in place: it returns whether the entries
 // were reordered and how many IsLatest flags were cleared.

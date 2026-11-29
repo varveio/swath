@@ -494,7 +494,9 @@ func (p *oldParser) finishVersions() (*VersionPage, error) {
 	}
 	pg.CommonPrefixes = p.prefixStrings()
 	if p.text(p.encoding) == "url" {
-		readMarker(pg)
+		if err := readMarker(pg); err != nil {
+			return nil, err
+		}
 	}
 	return pg, nil
 }

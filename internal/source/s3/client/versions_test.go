@@ -108,10 +108,9 @@ func (r *refVersions) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error
 }
 
 // referenceVersions parses with encoding/xml and decodes as S3's
-// encoding-type=url asks (url.QueryUnescape: form semantics, once). The
-// NextKeyMarker is decoded unless it does not decode, or names the
-// entry the markers point at only as sent, or holds a byte no URL
-// encoding leaves raw (readMarker's rules).
+// encoding-type=url asks (url.QueryUnescape: form semantics, once). A
+// NextKeyMarker that names the page's entry only as sent is kept as sent
+// (readMarker's rule).
 func referenceVersions(body []byte) (*VersionPage, error) {
 	var r refVersions
 	if err := xml.Unmarshal(body, &r); err != nil {
@@ -143,12 +142,14 @@ func referenceVersions(body []byte) (*VersionPage, error) {
 			}
 			return slices.ContainsFunc(pg.Versions, func(v Version) bool { return v.Key == k && v.VersionID == pg.NextVersionIDMarker })
 		}
-		raw := strings.ContainsFunc(pg.NextKeyMarker, func(r rune) bool { return r <= ' ' || r >= 0x7f })
-		switch m, err := url.QueryUnescape(pg.NextKeyMarker); {
-		case err == nil && (named(m) || !named(pg.NextKeyMarker) && !raw):
-			pg.NextKeyMarker = m
-		case err != nil || m != pg.NextKeyMarker:
+		m, err := url.QueryUnescape(pg.NextKeyMarker)
+		switch {
+		case named(pg.NextKeyMarker) && (err != nil || !named(m)):
 			pg.MarkerAsSent = true
+		case err != nil:
+			return nil, err
+		default:
+			pg.NextKeyMarker = m
 		}
 	}
 	if pg.IsTruncated && pg.NextKeyMarker == "" {

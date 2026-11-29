@@ -511,39 +511,26 @@ func (p *parser) finishVersions() (*VersionPage, error) {
 	}
 	pg.CommonPrefixes = p.prefixStrings()
 	if p.text(p.encoding) == "url" {
-		readMarker(pg)
+		if err := readMarker(pg); err != nil {
+			return nil, err
+		}
 	}
 	return pg, nil
 }
 
 // readMarker reads the NextKeyMarker of a page sent with
-// encoding-type=url. AWS, Ceph RGW, MinIO and s3proxy encode it as they
-// encode keys (measured 2026-11-29), and it is decoded. LocalStack (3.8
-// and 4.14) encodes <Key> but sends the marker as the key itself, so
-// decoding it names another key: "p/a+b" becomes "p/a b", "p/a%41"
-// becomes "p/aA", and "p/100%" does not decode at all.
-//
-// So the marker is taken as sent when it cannot have been encoded: it
-// does not decode; or, as sent, it is the key of the entry the page's
-// markers name and decoded it is not; or it holds a byte no URL encoding
-// leaves raw (a control character, space, DEL or a byte above 0x7F).
-// Otherwise it is decoded. A marker taken as sent that decoding would
-// change sets MarkerAsSent.
-func readMarker(pg *VersionPage) {
-	sent := pg.NextKeyMarker
-	dec, err := unescapeString(sent)
-	switch {
-	case err != nil:
-	case dec == sent:
-		return
-	case pg.names(dec):
-		pg.NextKeyMarker = dec
-		return
-	case !pg.names(sent) && !rawByte(sent):
-		pg.NextKeyMarker = dec
-		return
+// encoding-type=url. Stores encode it as they encode keys, but LocalStack
+// (3.8, 4.14) sends it as the key itself, which decoding would change
+// ("p/a+b" to "p/a b") or fail on ("p/100%"). So when it names the
+// page's entry only as sent, it is kept as sent; else it is decoded.
+func readMarker(pg *VersionPage) error {
+	dec, err := unescapeString(pg.NextKeyMarker)
+	if pg.names(pg.NextKeyMarker) && (err != nil || !pg.names(dec)) {
+		pg.MarkerAsSent = true
+		return nil
 	}
-	pg.MarkerAsSent = true
+	pg.NextKeyMarker = dec
+	return err
 }
 
 // names reports whether key is the entry the page's markers name: a
@@ -555,17 +542,6 @@ func (pg *VersionPage) names(key string) bool {
 	}
 	for i := range pg.Versions {
 		if v := &pg.Versions[i]; v.Key == key && v.VersionID == pg.NextVersionIDMarker {
-			return true
-		}
-	}
-	return false
-}
-
-// rawByte reports whether s holds a byte that URL encoding never leaves
-// raw: a control character, space, DEL or a byte above 0x7F.
-func rawByte(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if c := s[i]; c <= ' ' || c >= 0x7f {
 			return true
 		}
 	}

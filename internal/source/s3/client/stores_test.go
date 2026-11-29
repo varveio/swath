@@ -156,16 +156,14 @@ func TestParseVersionsEncodedMarkers(t *testing.T) {
 	}
 }
 
-// TestParseVersionsRawByteMarker: a marker holding a byte no URL encoding
-// leaves raw was not encoded, and is taken as sent, whatever entry it
-// names (Tigris writes U+FFFD in place of a control character).
-func TestParseVersionsRawByteMarker(t *testing.T) {
+// TestParseVersionsBadMarker: a marker that does not decode and names no
+// entry as sent is the store's error: an invalid page.
+func TestParseVersionsBadMarker(t *testing.T) {
 	doc := `<ListVersionsResult><EncodingType>url</EncodingType><IsTruncated>true</IsTruncated>` +
-		"<NextKeyMarker>p/a+b%41�</NextKeyMarker><NextVersionIdMarker>v</NextVersionIdMarker>" +
-		`<Version><Key>p%2Fa%2Bb%2541%01</Key><VersionId>v</VersionId></Version></ListVersionsResult>`
-	pg, err := parseVersions([]byte(doc))
-	if err != nil || pg.NextKeyMarker != "p/a+b%41�" || !pg.MarkerAsSent {
-		t.Fatalf("%v %+v", err, pg)
+		`<NextKeyMarker>p/100%</NextKeyMarker><NextVersionIdMarker>v</NextVersionIdMarker>` +
+		`<Version><Key>p%2F100%25</Key><VersionId>w</VersionId></Version></ListVersionsResult>`
+	if _, err := parseVersions([]byte(doc)); !errors.Is(err, objhttp.ErrInvalidPage) || !strings.Contains(err.Error(), "invalid URL escape") {
+		t.Fatal(err)
 	}
 	agreeVersions(t, []byte(doc))
 }
