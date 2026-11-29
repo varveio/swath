@@ -1,6 +1,6 @@
-# Contributing to swath
+# Contributing to Swath
 
-Thanks for your interest in swath. This guide covers the normal build, test, and pull
+Thanks for your interest in Swath. This guide covers the normal build, test, and pull
 request workflow.
 
 ## Ground rules
@@ -16,7 +16,7 @@ request workflow.
 
 ## Build and test
 
-swath is the Go module at the repository root and uses the toolchain declared in `go.mod`. Build it with `./build.sh -o swath`. The Go gate is
+Swath is the Go module at the repository root and uses the toolchain declared in `go.mod`. Build it with `./build.sh -o swath`. The Go gate is
 `go vet ./... && go test -race ./...` at the root (one module, `objfile/` and `reader/` included); run focused tests locally and use the sharded CI
 for the full suite, as described in [testing](docs/internals/testing.md). For a provider, follow the
 [provider checklist](docs/internals/providers.md#adding-a-provider), including reader, verifier

@@ -1,9 +1,9 @@
 # The Go library
 
-swath's listing code is also a Go library: a program can open an S3 or GCS bucket, an Azure container or a local
+Swath's listing code is also a Go library: a program can open an S3 or GCS bucket, an Azure container or a local
 directory and ask it, during its own run, for the next children of a prefix (a **page**), for what is at exactly
-one key (a **lookup**) or for everything under a prefix (a **walk**), with no swath process and no output files. A
-`Source` links neither swath's command, its flags nor its Parquet writer. A program can also run
+one key (a **lookup**) or for everything under a prefix (a **walk**), with no `swath` process and no output files. A
+`Source` links neither Swath's command, its flags nor its Parquet writer. A program can also run
 the whole command line ([Run the command line](#run-the-command-line)).
 
 The library is **experimental**: it is implemented and tested, but its API may change in any release.
@@ -16,10 +16,10 @@ The library is **experimental**: it is implemented and tested, but its API may c
 | `github.com/varveio/swath/source/gcs` | `Open`, which opens a Google Cloud Storage bucket as a `Source` ([Google Cloud Storage](#google-cloud-storage)) |
 | `github.com/varveio/swath/source/azblob` | `Open`, which opens an Azure Blob Storage container as a `Source` ([Azure Blob Storage](#azure-blob-storage)) |
 | `github.com/varveio/swath/source/local` | `Open`, which opens a directory the program opened as a `Source` ([A local directory](#a-local-directory)) |
-| `github.com/varveio/swath/command` | `Main`, the whole swath command line as a function ([Run the command line](#run-the-command-line)); `List`, one `swath list` run from typed options ([Run a listing from Go](#run-a-listing-from-go)) |
+| `github.com/varveio/swath/command` | `Main`, the whole `swath` command line as a function ([Run the command line](#run-the-command-line)); `List`, one `swath list` run from typed options ([Run a listing from Go](#run-a-listing-from-go)) |
 | `github.com/varveio/swath/reader/listing` | the requests, results, entries, evidence and error classes ([the listing contract](../reader/README.md#the-listing-contract)) |
 | `github.com/varveio/swath/reader/du` | `New`, a `Tally` that sums a walk's entries per key prefix by du's rules ([Sum a walk as du does](#sum-a-walk-as-du-does)) |
-| `github.com/varveio/swath/reader/du/tree` | `Select` and `Render`, which choose and draw the view `swath du` shows on a terminal, with columns of the program's own ([Draw the view as swath du does](#draw-the-view-as-swath-du-does)) |
+| `github.com/varveio/swath/reader/du/tree` | `Select` and `Render`, which choose and draw the view `swath du` shows on a terminal, with columns of the program's own ([Draw the view as `swath du` does](#draw-the-view-as-swath-du-does)) |
 
 Pages, lookups and walks answer from the location as it is during the call. To ask the same questions of a saved inventory
 instead, or for the totals under several prefixes (a summary), open it with the `reader/view` package
@@ -169,7 +169,7 @@ A walk that cannot read a place goes on past it and hands the function an `Unrea
 batch of its own: the place's key and a `Reason` that `errors.Is` matches to one of the error classes. Only a local
 walk has them (a directory it cannot open or read, an entry it cannot stat, a directory on another device): on an
 object store a listing error ends the walk, a page whose client retries are spent included (`ErrUnavailable`):
-where swath's command asks such a page again, a walk does not, so a store that stops answering ends the walk
+where Swath's command asks such a page again, a walk does not, so a store that stops answering ends the walk
 without a deadline of yours. The walk keeps none of them once the function has taken it, however
 many there are; `WalkSummary.Unread` counts them. `WalkSummary.Complete` says the walk read everything under its
 prefix: it finished and handed on no `Unread`, and, over an inventory, the inventory's coverage is complete.
@@ -223,10 +223,10 @@ after a walk stopped early. The walk covered a prefix when it returned no error,
 device counts its own blocks and not its contents (GNU `du -s` enters it, `du -sx` leaves out the mount point's
 own blocks); the prefix's own directory counts only when its entry is fed, and a walk of the root hands on none,
 so feed a `KindDir` at `""` with the root's blocks; and a same-device bind mount of an ancestor is a cycle that
-swath's walk enters and counts again, where GNU du skips it. Every bound and equality holds on acyclic traversal
+Swath's walk enters and counts again, where GNU du skips it. Every bound and equality holds on acyclic traversal
 scopes only, and on a tree that does not change during the walk.
 
-## Draw the view as swath du does
+## Draw the view as `swath du` does
 
 The package `github.com/varveio/swath/reader/du/tree` draws [the view](totals.md#the-view) of `swath du` from
 totals the program holds, live or from an inventory, and `swath du` draws its own with it. `Select` chooses the
@@ -257,7 +257,7 @@ as complete. No call has a time limit of its own: bound any call with a context 
 `context.DeadlineExceeded`, but for the one exception of a live walk ([Walks](#walks)).
 
 A call that fails returns an error that `errors.Is` matches to one of the contract's classes, read from the failure
-as swath's command reads it for its outcome: `ErrAuth` for credentials that do not load or a refusal,
+as Swath's command reads it for its outcome: `ErrAuth` for credentials that do not load or a refusal,
 `ErrNotFound` for a bucket that is not there, `ErrInvalidRequest` for a request the contract refuses and for a
 bucket that is there but in another region than the source's (the message names the bucket's region),
 `ErrUnavailable` once the client's retries are spent (throttling included), `ErrInvalidPage`, `ErrInvalidToken` and
@@ -265,7 +265,7 @@ bucket that is there but in another region than the source's (the message names 
 when entries a store handed on had already failed the walk's own check ([Walks](#walks)). A walk has two exceptions, which need not
 match a class: an error your function returns, which `Walk` returns unchanged, and a panic in the walk's own
 goroutines, which `Walk` recovers and returns as an error. A panic in your function is not recovered. Error messages
-pass through swath's redaction and carry no credential.
+pass through Swath's redaction and carry no credential.
 
 To count or trace the requests a call sends, put an `objfile.Observer` on its context (`objfile.WithObserver`), as
 for dataset reads: every attempt, retries included, is reported to it, a page's and each of a walk's as a list
@@ -348,7 +348,7 @@ otherwise come from Application Default Credentials, as for the command
 ## A local directory
 
 `github.com/varveio/swath/source/local` opens a directory as a `Source`, on Linux and macOS. The program opens the
-directory itself, without following a symbolic link, and hands swath the open file: swath never resolves the
+directory itself, without following a symbolic link, and hands Swath the open file: Swath never resolves the
 directory by its path, so what it reads is the directory the program opened, even once that path names
 something else.
 
@@ -432,8 +432,8 @@ and each lookup as one metadata request, named by the program's key.
 ## Run the command line
 
 A program that needs a whole run, with its flags, output, progress files and exit codes, rather than one page or
-lookup, can build the swath command line into its own binary. `command.Main(ctx, host, args, stdout, stderr)` runs one
-command line (`args` without the program name) and returns its exit code; the swath binary is
+lookup, can build the `swath` command line into its own binary. `command.Main(ctx, host, args, stdout, stderr)` runs one
+command line (`args` without the program name) and returns its exit code; the `swath` binary is
 `command.Exit(command.Main(...))` and nothing else. This package links the whole command, its providers and its
 Parquet writer, which `Source` does not. Like the rest of the library it is experimental.
 
@@ -452,9 +452,9 @@ is not a terminal. `command.Exit` ends the process as the binary does: on Unix, 
 signal.
 
 `host` names the program this copy is built into (the binary passes `""`), and `--version` then says so. The version that
-`--version`, the run report, the journal, Parquet `created_by` and the User-Agent give is swath's own: the version
-of swath the host requires, or `devel` for a local replacement or a workspace module, with no revision, unless
-the host's build sets swath's version or revision at link time.
+`--version`, the run report, the journal, Parquet `created_by` and the User-Agent give is Swath's own: the version
+of Swath the host requires, or `devel` for a local replacement or a workspace module, with no revision, unless
+the host's build sets Swath's version or revision at link time.
 
 ## Run a listing from Go
 

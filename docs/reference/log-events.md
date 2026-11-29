@@ -1,6 +1,6 @@
 # Log events
 
-With `--log-format json`, swath writes stderr as one JSON object per line and nothing else: no redrawn
+With `--log-format json`, Swath writes stderr as one JSON object per line and nothing else: no redrawn
 progress line, no color and no closing lines (the `outcome` event and `--report` stand for it).
 
 ```bash
@@ -11,7 +11,7 @@ swath list s3://bucket/logs/ -o logs-inventory --log-format json -v 2> swath.log
 command line refused before the run starts (an unknown option, a bad value, a refused destination) still
 reports in the format it names; for a line that does not parse, that is best effort.
 
-Each object has `ts` (RFC 3339, UTC, six fraction digits, as every time swath writes in JSON), `level` (`debug`,
+Each object has `ts` (RFC 3339, UTC, six fraction digits, as every time Swath writes in JSON), `level` (`debug`,
 `info`, `warn`, `error`), `event`, `attempt_id` (the report's `attempt.id`, once a run has one), `run_id` (the
 report's `run.id`, once the run has opened its output: the same for a run and its resumes), `msg` (the text line's
 words), then the event's fields. Wherever an event has a `cause`, it is a label from a fixed vocabulary; the

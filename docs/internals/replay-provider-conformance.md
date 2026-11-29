@@ -7,7 +7,7 @@ the offline validator requires this matrix to match it.
 `UNMEASURED` means no published native-provider capture backs the row. `OBSERVED`
 requires a sanitized native capture and its SHA-256 checksum. `REPLAY_MATCH`
 additionally requires an independent replay test against that capture. Documentation,
-model reviews, local emulators, and agreement with a future swath fetcher do not advance
+model reviews, local emulators, and agreement with a future Swath fetcher do not advance
 a row.
 
 **Current release gate:** a bounded [live campaign](#live-campaign) captured every case

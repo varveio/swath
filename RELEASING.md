@@ -1,6 +1,6 @@
-# Releasing swath
+# Releasing Swath
 
-This is the maintainer playbook for cutting a swath release. It covers the versioning
+This is the maintainer playbook for cutting a Swath release. It covers the versioning
 scheme and the per-release steps. The heavy lifting is automated by
 [`.github/workflows/release.yml`](.github/workflows/release.yml); this document is the
 human side of it.

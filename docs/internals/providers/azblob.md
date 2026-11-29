@@ -34,15 +34,15 @@ Root parse errors keep clean roots, redact SAS queries and hide credential-beari
 clients ([clients.md](../clients.md)), and Get Blob Properties for the [live source](#the-live-source)'s lookups. Every
 attempt of List Blobs and Get Blob Properties, retries included, is reported to the `objfile.Observer` on its context, as
 a list request of the prefix or a metadata request of the name; the command puts none there. Both are sent through the Azure
-SDK's service and container clients (`sdk/storage/azblob` v1.8.3), with the SDK's retries off: swath's retry loop
+SDK's service and container clients (`sdk/storage/azblob` v1.8.3), with the SDK's retries off: Swath's retry loop
 (`objhttp.Do`) repeats an attempt, `objhttp.Guard` bounds every body and checks a listing's envelope before the SDK
 decodes it, in the format its `Content-Type` names. A per-call policy pins `x-ms-version` to `2026-06-06`, the oldest version with the Arrow format, which the live service, swath-replay and Azurite all answer. Every
 listing outside HNS inventory mode asks for the Arrow response format, then XML (`Accept: application/vnd.apache.arrow.stream,application/xml`),
 and the service picks: an account or endpoint without Arrow listings (a hierarchical namespace, Azurite, the replay
 server) answers XML, and so may an account whose eligibility changes mid-run. There is no option: XML is the
-service's fallback, not swath's. An XML page must have an `EnumerationResults` root, nothing after it and no `Error`
+service's fallback, not Swath's. An XML page must have an `EnumerationResults` root, nothing after it and no `Error`
 element in it, and must hold `Blobs`; an Arrow page must read without error, with `NextMarker` and
-`NumberOfRecords` in its schema metadata, that many rows, and each column behind what swath writes in a type the SDK reads; other columns, which swath
+`NumberOfRecords` in its schema metadata, that many rows, and each column behind what Swath writes in a type the SDK reads; other columns, which Swath
 never reads, may have any type ([clients.md](../clients.md#azure-decoding-and-requests)).
 Both convert to the same page (`TestArrowEquivalence`, recorded live). A missing or zero SDK timestamp
 stays null in the dataset (`TestZeroSDKTimesAbsent`). Besides the first eight columns'
@@ -72,14 +72,14 @@ unauthenticated); a SAS from
 scanning the parameter names, whether or not the query parses; such a query must be a signed query string, or the
 root is refused without quoting it; a `?` with no SAS parameter belongs to the prefix), else
 `AZURE_STORAGE_SAS_TOKEN`; an account key from `AZURE_STORAGE_KEY` (Shared
-Key: signed by the SDK's own policy, after swath's per-call policy, so the pinned version is signed with the rest;
+Key: signed by the SDK's own policy, after Swath's per-call policy, so the pinned version is signed with the rest;
 the client's tests check the signature independently of the SDK); else Entra ID through `DefaultAzureCredential`, scope `https://storage.azure.com/.default`,
 its tokens coalesced by `tokensource.Shared`, each fetched before the attempt and sent as the request's
 `Authorization` header (the SDK's bearer policy and its 401 challenge re-send are never in the pipeline), and its
 failures classified as GCS's (no answer, 5xx, 408, 429 or a
 timeout retried; a refused grant stops the request). The chain is the SDK's, built as it
 builds it (environment, workload identity, managed identity, the Azure CLI and Developer CLI logins), with no
-discovery of swath's own: a chain that will not build is an `objhttp.CredentialError` at construction; one that finds
+discovery of Swath's own: a chain that will not build is an `objhttp.CredentialError` at construction; one that finds
 no credential (azidentity's own error) or whose grant is refused fails before sending the request.
 A credential failure, during namespace admission as during engine listing, has class `auth` (`Azure Blob
 client: credentials (...)`, exit 1), as S3's and GCS's: admission returns it as it is rather than asking the
@@ -92,7 +92,7 @@ as `?sig=[redacted]`, and a resume of either needs a SAS again, from `--azure-sa
 (the command's `secretEnv` lets the variable stand in for the flag). The SAS is appended to every request, and
 since azblob v1.8 the SDK puts the operation selectors (`restype`, `comp`) in the request path rather than
 setting them on the query, so a SAS that held one would send it twice. The client refuses, when it is built and
-before any request, a SAS naming any parameter of swath's requests (`operationParams`: the List Blobs and Get
+before any request, a SAS naming any parameter of Swath's requests (`operationParams`: the List Blobs and Get
 Account Information parameters and the Data Lake host's `resource`), by decoded name in any case and whatever
 its value; the refusal is `source.Unsupported` (exit 2) and names the parameter, never a value. With
 `--anonymous` the SAS is ignored, unchecked (`TestSASReservedParameters`, `TestAzblobSASReservedParameter`).
@@ -101,7 +101,7 @@ quote the query, redirect targets, transport errors and the SDK decoder's errors
 the SAS names, found by name wherever the SDK sorted it into the query and however it is encoded (as sent,
 decoded, escaped again), its value replaced and the rest of the text kept; a 400's parsed query drops the SAS's
 parameters and keeps the request's (`TestSASRedacted`, `TestScrubSASParameters`). The Azure SDK's own
-log, which quotes request URLs, is off in swath: the command clears azcore's log listener at startup, so
+log, which quotes request URLs, is off in Swath: the command clears azcore's log listener at startup, so
 `AZURE_SDK_GO_LOGGING=all` prints nothing. A library host that leaves that log on gets each failed answer without its
 body: the client keeps the body from the SDK and reads the code itself (`TestSDKLogWithheld`). The root is redacted where the command parses
 it (`registry.Factory.Redact`, `registry.Redact`), before the `-v` start line, the recorded command and the

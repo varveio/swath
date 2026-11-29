@@ -268,7 +268,7 @@ rows are checked for packages, not tests: a row whose packages have no tests (`.
 say) passes and runs nothing.
 It also fails a row that shares the build cache of a row that is unknown, shares another's itself, or runs other
 packages or on another runner: shards share a cache only when they build the same test binary (the
-`command` shards' tests also build the swath binary with the `swathtest` tag, and `cmd`'s without it as well).
+`command` shards' tests also build the `swath` binary with the `swathtest` tag, and `cmd`'s without it as well).
 `--self-test`, also in `go-lint`, runs these table checks against synthetic package lists, with no Go. A new
 package needs no edit; a new `-run` row needs its package's remainder to stay nonempty.
 
@@ -618,7 +618,7 @@ against `bench/s3fake`.
 | resume tail (I5) | `order` `TestSegmentsReplayCertificates` (the segments replay every certificate, one straddling K; no certificate retired while they run), `TestSegmentsCertificateScanFails` (no segment opens), `TestSegmentsRangeWithEveryFrameRefused` (a trailer-only spill file); `command` `TestSegmentsReplayDurableFiles`; `inventory` `TestVersionsSegmentsReadDurableFiles` |
 | summary semantics | `inventory` `TestSummaryDistinguishesOffFromZero`: a disabled policy's counters are absent and its feature reads false; an enabled one reports zeros |
 | attempt latency percentiles | `source/objhttp` `TestLatencyBuckets` (the finite buckets tile 0 to 2^40−1 ns, each at most a quarter of its lower edge wide), `TestLatencyQuantiles`, `TestLatencySaturation` (2^40−1 ns reports the last finite edge and no overflow; 2^40 ns and a 20-minute attempt count as `inflight.latency_overflow`, and a percentile among them reads open, 9223372036854775807) |
-| layering | `source` `TestImportBoundary`: the pipeline packages import nothing under `internal/source/` (transitively), `internal/source` imports no provider, nor does `command`; `cli` `TestProviderImportBoundary`: `internal/source`, `keyrange`, `objhttp`, `tokensource` and each provider reach no pflag, `registry`, `parquetout`, `textout` or `cli`, and no package of swath's module in their closure imports parquet-go (`go list -deps`); `command` `TestCommandNamesNoProvider`, a tripwire on spellings in the command's source, not a proof, run in the command's own test binary so the providers it checks are the ones the command imports: it type-checks `command`'s non-test files (imports as empty placeholders, errors ignored) and checks the value of each constant string expression the type checker evaluates (literals, `+` chains, the package's constants with Go's scoping, iota and repeated specs, constant rune or number conversions). It fails on a registered provider's scheme (whole, or before `:`), one of its own flags typed with dashes, a word starting with its flag namespace (`gcs-`, `azblob-`: a prefix two of its flags share and no command, group or other provider flag does) or its flag name exactly; the last two pass for a path element passed directly to `filepath.Join` or `path.Join`. Run-time construction (a variable, `fmt.Sprintf`'s result, a function's return) is out of its reach, and so is a constant expression that uses another package's constant. `TestScanSpellings` pins it on adversarial spellings |
+| layering | `source` `TestImportBoundary`: the pipeline packages import nothing under `internal/source/` (transitively), `internal/source` imports no provider, nor does `command`; `cli` `TestProviderImportBoundary`: `internal/source`, `keyrange`, `objhttp`, `tokensource` and each provider reach no pflag, `registry`, `parquetout`, `textout` or `cli`, and no package of Swath's module in their closure imports parquet-go (`go list -deps`); `command` `TestCommandNamesNoProvider`, a tripwire on spellings in the command's source, not a proof, run in the command's own test binary so the providers it checks are the ones the command imports: it type-checks `command`'s non-test files (imports as empty placeholders, errors ignored) and checks the value of each constant string expression the type checker evaluates (literals, `+` chains, the package's constants with Go's scoping, iota and repeated specs, constant rune or number conversions). It fails on a registered provider's scheme (whole, or before `:`), one of its own flags typed with dashes, a word starting with its flag namespace (`gcs-`, `azblob-`: a prefix two of its flags share and no command, group or other provider flag does) or its flag name exactly; the last two pass for a path element passed directly to `filepath.Join` or `path.Join`. Run-time construction (a variable, `fmt.Sprintf`'s result, a function's return) is out of its reach, and so is a constant expression that uses another package's constant. `TestScanSpellings` pins it on adversarial spellings |
 | registered sources | `cli` `TestRegisteredSources`: S3 current/versions, GCS current/generations and Azure opened with library options through the registry, optional interfaces, capabilities (parallel, sequential, capped, supplied clients), pricing on S3/GCS, and zero activity when a supplied client counts nothing. `TestRegisteredRestart` checks remaining keys and version groups across pages through `source.Resumable`, plus `Listed` and built-client activity. `TestRegisteredLocators` checks literal prefix bytes, prefix replacement and SAS redaction through library and shared flag options. `TestRegisteredEndpointRefusals` checks malformed, non-HTTP and userinfo endpoints on both paths. `TestRegisteredPoolSizeReported` checks GCS/Azure pool and attempts counters through the opened source |
 | shared flags and registration | `registry` `TestGroupIdentity`, `TestSharedAccessorRefuses` (address identity, wrong or unnamed group refused), `TestRegisterDuplicate`, `TestLookupUnknownScheme`, `TestRedactSecretArgv` (both spellings, idempotence and no input mutation); `command` `TestForeignProviderFlagsRefused` and `TestHelpGroupsCoverFlags`; `cli` `TestS3EngineFlagsShared`, `TestGCSEngineFlagsShared` and `TestAzblobEngineFlagsShared` check shared group values reach the opened provider; `cli` `TestS3PathStyleFlag`, `TestS3BearerFlagConflicts` check provider-specific combinations |
 | client accounting and failures | `source/objhttp` `TestMeterDefaults`, `TestMeterActivityIsLive`, `TestMeterLimiterAndRate` (defaults, counters and live account share state), `TestActivity`, `TestActivityStore` (independent optional client observations, stored only when supported), `TestLabel`, `TestTextConnectionReset`, `TestNormalizedFailureShared`, `TestNormalizePrecedence`, `TestCallerCancellationPrecedesCredentialFailure` |
@@ -638,7 +638,7 @@ against `bench/s3fake`.
   continuation-token listing (`inventory` `TestDatasetsMatchSDK`, on gofakes3: 12,000 keys, 4, 8 and 16 workers,
   seeded and unseeded).
 - **S3 client vs the AWS SDK:** the client sends through the SDK's own service client and decodes with
-  swath's scanner. `TestScannerConformsToSDKDecoder` (`internal/source/s3/client`) holds the scanner's page
+  Swath's scanner. `TestScannerConformsToSDKDecoder` (`internal/source/s3/client`) holds the scanner's page
   equal, every field, to the stock SDK decoder's on every page of a fake bucket of hostile keys (whole chains,
   the request shapes the provider sends), on every captured body and on the benchmark body; for versions it
   compares entries with the SDK's `Versions` plus `DeleteMarkers` as multisets, and `TestVersionsKeepWireOrder`
@@ -648,7 +648,7 @@ against `bench/s3fake`.
   `TestDatasetsMatchSDK` requires
   byte-identical datasets (SDK sequential vs client sequential, parallel and seeded, and SDK parallel) on a
   bucket with spaces, `+`, `%`, XML metacharacters, non-ASCII and 900-byte keys. Credentials and signing
-  are the SDK's own modules; `TestCredentialChain` checks swath option precedence, anonymity and one SDK-chain wiring case;
+  are the SDK's own modules; `TestCredentialChain` checks Swath option precedence, anonymity and one SDK-chain wiring case;
   `TestCredentialSources` checks credential-region wiring, and `TestCredentialsRetrievedOncePerAttempt`
   freezes changing credentials per application attempt; `TestCredentialsFailClosed` that requests
   go unsigned only with `--anonymous`: a source that is slow or mounted late signs, one that is refused or
@@ -674,7 +674,7 @@ against `bench/s3fake`.
   refused for a malformed escape, and decoded `&`, `<`, `é` and `~` (from `%7E`) in more than 600 page values each
   per operation.
 - **GCS client vs Google's JSON API client:** the client is Google's generated `storage/v1` client with
-  swath's envelope checks. `TestClientPagesMatchGoogleClient` sends the same requests through the client and
+  Swath's envelope checks. `TestClientPagesMatchGoogleClient` sends the same requests through the client and
   the plain generated client to a fake JSON server and compares every field the schema keeps (names,
   prefixes, tokens, size, generation, metageneration, etag, update time, creation time, storage class, MD5,
   CRC32C, content type) across prefixes, delimiters, both offsets and keys that need escaping or hold control characters. Our
@@ -692,7 +692,7 @@ against `bench/s3fake`.
   page, counters and body-close counts (every original body closed once), including a real truncation of a 403
   and a 503 (status line, headers and part of the body, then the connection closed: the status still decides).
   Each client passes the shared [response guard and retry contract](#invariant-tests) (`TestRetryContract`). See [clients.md](clients.md).
-- **Java swath on replay** (the differential oracle): see "Replay oracle" below.
+- **Java Swath on replay** (the differential oracle): see "Replay oracle" below.
 
 ## Replay oracle
 
@@ -917,8 +917,8 @@ verifier tests skip. The tests stay in `test_dataset_readers.py` beside `verify.
 `dataset_schema.py`, since they cover both the verifier and `bench/diffds.py`.
 
 `python3 /any/path/verify.py OUT [REFERENCE]` works from any working directory; its imports resolve beside
-the script. It checks a swath dataset independently of the Go code: schema dispatch, the manifest's
-SeekParquet members only, its key declaration (`unique` false exactly for the versions schemas), the swath
+the script. It checks a Swath dataset independently of the Go code: schema dispatch, the manifest's
+SeekParquet members only, its key declaration (`unique` false exactly for the versions schemas), the Swath
 extension's fields and coverage, no `_SUCCESS` or `symlink.txt`, `data/` holds exactly the manifest's parts,
 row counts, exact manifest bounds (`min_key_base64`/`max_key_base64`, decoded), each part's SHA-256 against
 its `parts[].sha256`, and the five `seekparquet.*` footer stamps and no other `seekparquet.*` or `swath.*`
@@ -1050,7 +1050,7 @@ forced, and the reproduction is checked byte for byte.
    whose parts are cut alike.
 
 The reference must list exactly the key file the fixture serves (`SWATH_CAMPAIGN_KEYS`, required), which is an
-oracle independent of swath. Both tiers skip without their endpoint, so CI never runs them. The retained
+oracle independent of Swath. Both tiers skip without their endpoint, so CI never runs them. The retained
 results ([measurements.md](measurements.md#durable-spill)) reproduce with:
 
 ```bash

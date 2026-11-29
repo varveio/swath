@@ -6,7 +6,7 @@ Start from the exit code and the last line on stderr. With `--report FILE`, the 
 | Exit | Start with |
 |---|---|
 | 1 | [credentials](#credentials-could-not-be-loaded), [access denied](#access-denied), [the bucket or container does not exist](#the-bucket-or-container-does-not-exist), [the bucket is in another region](#the-bucket-is-in-another-region), [the resume is refused](#the-resume-is-refused), [a dataset in a bucket fails](#a-dataset-in-a-bucket-fails) |
-| 2 | [unknown flag](#unknown-flag), [the output directory is refused](#the-output-directory-is-refused), [`-o` names a format swath does not write](#-o-names-a-format-swath-does-not-write), [the resume is refused](#the-resume-is-refused) |
+| 2 | [unknown flag](#unknown-flag), [the output directory is refused](#the-output-directory-is-refused), [`-o` names a format Swath does not write](#-o-names-a-format-swath-does-not-write), [the resume is refused](#the-resume-is-refused) |
 | 3 | [entries could not be read](#entries-could-not-be-read); the dataset's [coverage](results.md#coverage-and-unreadable-entries) counts them |
 | 74 | [the disk filled](#the-disk-filled-exit-74) |
 | 75 | [the run stops as stuck](#the-run-stops-as-stuck-exit-75), or `unresolved` under [a dataset in a bucket fails](#a-dataset-in-a-bucket-fails) |
@@ -23,9 +23,9 @@ swath: could not obtain credentials (Entra ID, DefaultAzureCredential): DefaultA
 swath: could not obtain credentials (environment): AWS_ACCESS_KEY_ID is set without AWS_SECRET_ACCESS_KEY
 ```
 
-Exit 1, cause `auth`. Without `--anonymous` swath needs working credentials before it sends a request, and
+Exit 1, cause `auth`. Without `--anonymous` Swath needs working credentials before it sends a request, and
 it never falls back to unsigned requests. The line names the credential source and the first line of the
-cause. When swath was searching for credentials on its own (the AWS default chain with no profile, keys or
+cause. When Swath was searching for credentials on its own (the AWS default chain with no profile, keys or
 bearer token command; GCS Application Default Credentials; Azure's `DefaultAzureCredential`) and found none
 that work, a public bucket or container may be the reason: the line says to add `--anonymous`. A credential
 you configured (keys in the environment, a profile by `--s3-profile` or `AWS_PROFILE`, a bearer token command,
@@ -52,7 +52,7 @@ printed whole.
 
 Exit 1, cause `access_denied`. The credentials loaded but may not list: S3 needs `s3:ListBucket` on the bucket
 (`s3:ListBucketVersions` with `--all-versions`), GCS `storage.objects.list`, Azure Blob the permission to list
-the container. swath reads no object, so it needs no read permission on objects.
+the container. Swath reads no object, so it needs no read permission on objects.
 
 ## The bucket or container does not exist
 
@@ -67,7 +67,7 @@ may get a generic `ResourceNotFound` instead, which carries no cause. A missing 
 
 Exit 1, cause `region_redirect`, not resumable. S3 answered that the bucket is in another region and named it
 (`X-Amz-Bucket-Region`); the error says which and the option to give, such as `give --s3-region eu-west-1`.
-swath does not follow S3's redirects or discover a bucket's region; pass `--s3-region` (or set `AWS_REGION`).
+Swath does not follow S3's redirects or discover a bucket's region; pass `--s3-region` (or set `AWS_REGION`).
 
 ## Unknown flag
 
@@ -101,7 +101,7 @@ swath: inventory: output directory is not empty (use --overwrite to replace a pr
 ```
 
 Exit 2, and nothing was changed (the messages here are for `-o inventory`). `-o DIR` takes a new or empty directory. `--overwrite` replaces a previous
-swath dataset there and nothing else; a directory holding other files stays refused:
+Swath dataset there and nothing else; a directory holding other files stays refused:
 
 ```text
 swath: -o: inventory: output directory does not hold a previous swath dataset
@@ -129,7 +129,7 @@ swath: inventory: output directory is not empty: it holds an interrupted run (sw
 
 A dataset run of an S3, GCS or flat-namespace Azure Blob source listed by key ranges keeps a journal, and it and `swath resume` need an output
 directory (for a bucket destination, the `--work-dir`) on a filesystem that syncs directories. On Windows
-swath checks this when the run starts, and where the filesystem refuses, the run is refused before it writes
+Swath checks this when the run starts, and where the filesystem refuses, the run is refused before it writes
 anything, the filesystem's error in parentheses:
 
 ```text
@@ -149,7 +149,7 @@ installs the replacement. If something it moved cannot come back either (another
 it), the error says `the rollback is incomplete`: the directory holds no dataset until `swath resume DIR`,
 run once those programs are closed, finishes the replacement.
 
-## `-o` names a format swath does not write
+## `-o` names a format Swath does not write
 
 ```text
 swath: -o x.csv: swath does not write .csv files; -o takes a dataset directory (any other name, or one ending in /), a GCS, S3 or Azure Blob prefix with --work-dir, NAME.tsv or NAME.jsonl (optionally .gz or .zst), or - for stdout
@@ -179,7 +179,7 @@ swath: deadline: --max-duration reached (it cannot be resumed: run it again with
 | exit 2, `this swath narrows the listing to the --include's literal prefix` | an Azure Blob run with a narrowing `--include` was started by 0.4.0, which listed the whole source | finish it with 0.4.0, or start over with `swath list --overwrite` |
 | exit 2, `nothing to resume` | no interrupted run in the directory, or the run was a folder walk, Vercel Blob or an Azure hierarchical namespace, which keep no journal | start a fresh `swath list` |
 | exit 2, `an interrupted run written by swath 0.3` | the directory holds a 0.3.2 run's state (`.swath-state.json` or `.swath/checkpoint.sqlite`) | `swath list ... --overwrite` replaces it |
-| exit 1, another swath process owns this output directory | a process still holds the output lock: the stopped run has not exited yet, or a wrapper was killed and swath under it lives on | wait for that process to exit (stop a wrapper's whole process group), then resume |
+| exit 1, another swath process owns this output directory | a process still holds the output lock: the stopped run has not exited yet, or a wrapper was killed and `swath` under it lives on | wait for that process to exit (stop a wrapper's whole process group), then resume |
 | exit 1, `cause` `protocol` | the service returned an invalid page; the run cannot be resumed | `swath list --overwrite` |
 | exit 1, journal version | the run was written by another build | finish with that build, or `--overwrite` |
 | exit 1, part altered or journal corrupt | a retained part or the journal changed on disk | `--overwrite` |
@@ -192,7 +192,7 @@ never recorded.
 
 Each is exit 1, with the cause in the last line on stderr, in the run report (`--report`) and, for a dataset
 run, in `error.json`. The store answered in a way
-swath will not write a dataset from, or a folder was too large for the listing in use.
+Swath will not write a dataset from, or a folder was too large for the listing in use.
 
 | Cause | What happened | What to do |
 |---|---|---|
@@ -222,7 +222,7 @@ before any request ([Vercel Blob](sources/vercel.md)).
 | exit 2, `--report` names the work directory's `commit.json` | the commit marker's name is reserved | write the report elsewhere |
 | exit 1, `cause` `remote_altered` | a part the journal records was replaced, deleted or changed in the bucket | start over at a new prefix |
 | exit 1, `cause` `candidate_mismatch` | the work directory's saved manifest names other parts than the resume recovered (its journal lost the final record) and may still be created | read the prefix's manifest once no request can still be pending: if there is none, start over at a new prefix |
-| exit 1, `cause` `unsafe_layout` | something in the work directory's `.swath/remote/` is a link or not what swath made | inspect the work directory; start over with a new one |
+| exit 1, `cause` `unsafe_layout` | something in the work directory's `.swath/remote/` is a link or not what Swath made | inspect the work directory; start over with a new one |
 | a warning that the commit's aftermath is not finished | the dataset is committed, but deleting this run's leftover parts or writing `run.json` failed | `swath resume DIR` finishes it and exits 0 |
 | `output.remote.aborts_unconfirmed` above 0 (S3) | an aborted multipart upload's abort failed or could not be confirmed: its parts stay stored, unlisted and billed | nothing in the run: the bucket's lifecycle rule for incomplete multipart uploads removes them ([writing to a bucket](production.md#writing-to-a-bucket)) |
 
@@ -235,7 +235,7 @@ error body quotes back as `[redacted]`.
 
 Nothing progressed for `--stall-timeout` (10 minutes). The `cause` says what kept rising: `stuck_throttle`
 (the service throttled), `stuck_timeouts` (requests ran past `--request-timeout`), `stuck_empty_chain` (the
-service answered only empty pages), `stuck_no_rows` (requests failed or hung). swath wrote every goroutine's
+service answered only empty pages), `stuck_no_rows` (requests failed or hung). Swath wrote every goroutine's
 stack to `DIR/.swath/stacks-stuck.txt` (without an output directory, to the file in the temporary directory
 that its warning names; `-v` prints the stacks on stderr too). Resume once; if it happens again on the same output, keep that file and
 the report: a person needs to look. A service that is slow for minutes at a time needs a larger
@@ -254,7 +254,7 @@ other clients, set `--request-rate N` below it. If the limit stays near 1 under 
 swath: warning: S3 127.0.0.1:9: 503 Service Unavailable (retrying; 14 attempts; the run stops as stuck after 10m0s without progress)
 ```
 
-Every request has failed with one cause for 10 seconds. swath keeps retrying until `--stall-timeout` or
+Every request has failed with one cause for 10 seconds. Swath keeps retrying until `--stall-timeout` or
 `--max-duration`, as the warning says; check the endpoint, the network and `--endpoint-url`. A connection that
 nothing has ever answered at is the next section's. A run that ends without any request
 answered names the cause in its final error:
@@ -277,7 +277,7 @@ Azurite, the GCS emulator) that is not running yet. Nothing was listed, so a dat
 and work files: run the corrected command again on the same `-o` (the outcome is in `--report`, not in
 `error.json`). A resume whose run had published parts keeps its journal: once the endpoint answers,
 `swath resume DIR` continues it. Once anything has answered,
-connections that fail later are an outage instead: swath retries them until `--stall-timeout`.
+connections that fail later are an outage instead: Swath retries them until `--stall-timeout`.
 
 ## The disk filled (exit 74)
 
@@ -287,7 +287,7 @@ output's filesystem, unless it is seeded from the previous dataset (`--seed-from
 `--spill-budget` (listing then waits instead of spilling).
 
 A run that is far short of spill room keeps going at the output's pace, which on a very large bucket can be a
-few rows a second. After 2 minutes of it swath prints, and repeats every 30 minutes while it lasts:
+few rows a second. After 2 minutes of it Swath prints, and repeats every 30 minutes while it lasts:
 
 ```text
 swath: spill cap too small: listing has waited on the output for 2m0s: the spill cap cannot hold the rows listed ahead of it (spill 91.0 GiB, cap 91.0 GiB, free-space reserve 1.00 GiB); the output writes 9,800 rows/s; the cap follows the spill disk: grow the disk, or free space on it, and listing continues, or let it run: it finishes, slowly
@@ -307,7 +307,7 @@ the wait has lasted that long: exit 74, `cause` `spill_budget`, the error ending
 ## Memory is higher than `--sort-buffer`
 
 `--sort-buffer` bounds the rows held between listing and encoding, not the process's memory: pages in flight,
-directories being read, the encoders, the tail after listing and the garbage collector come on top, and swath
+directories being read, the encoders, the tail after listing and the garbage collector come on top, and Swath
 sets no total-memory limit. Read `process.peak_rss_bytes` in the report of a representative run. To use less,
 lower the budget together with `--workers` and `--encoders`: a lower budget alone can spill more without
 lowering the peak ([Memory](size-a-run.md#memory)).
@@ -345,7 +345,7 @@ cannot be opened stops the run instead (exit 1). `outcome.unreadable` in the rep
 The limits of this build, and what has not been measured:
 
 - **Windows:** journaled runs and resume work as on Linux and macOS, on an output whose filesystem
-  syncs directories (swath checks when the run starts:
+  syncs directories (Swath checks when the run starts:
   [the output directory is refused](#the-output-directory-is-refused)). The test suite, its crash and kill
   matrices included, runs there in CI; performance is not measured there.
 - **Windows power loss:** a power loss keeps the latest part names on local NTFS only; on another filesystem

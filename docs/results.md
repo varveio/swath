@@ -1,6 +1,6 @@
 # Understand your results
 
-What swath's totals and inventories cover, and what they leave out, shown on the example tree from
+What Swath's totals and inventories cover, and what they leave out, shown on the example tree from
 [Your first inventory](first-inventory.md).
 
 ## Scope
@@ -9,7 +9,7 @@ A run covers its source and nothing else: the tree below a local directory, or t
 container that start with the prefix you named. An object-store prefix is a string prefix, not a directory:
 `s3://bucket/logs` covers `logs/` and `logs-old/`, while `s3://bucket/logs/` covers only `logs/`.
 
-In a directory, swath does not follow symbolic links; it lists each link as an entry of kind `symlink` with its
+In a directory, Swath does not follow symbolic links; it lists each link as an entry of kind `symlink` with its
 target. A mounted filesystem below the source is walked like any directory unless you pass
 `--one-file-system`. Filters such as `--include` or `--min-size` narrow the rows further. A dataset records
 both the scope and the filters, so you can tell later what it was meant to hold ([sources](sources/README.md),
@@ -25,8 +25,8 @@ counted](totals.md#how-sizes-are-counted) explains both figures, their limits an
 
 ## Coverage and unreadable entries
 
-An entry swath cannot read, such as a directory without read permission, is missing from the output with
-everything below it. The rest is still listed and written; swath names the entry on stderr (relative to
+An entry Swath cannot read, such as a directory without read permission, is missing from the output with
+everything below it. The rest is still listed and written; Swath names the entry on stderr (relative to
 SOURCE), its closing line's verdict counts the missing entries, and it exits with code 3. Under `-q`, which prints
 no closing line, a last line `swath: N entries could not be read and are missing from the output` says it:
 
@@ -42,7 +42,7 @@ swath: warning: unreadable entries:
 read](totals.md#entries-that-could-not-be-read)).
 
 A symbolic link whose target cannot be read keeps its row and is not counted, and an entry removed while
-swath walks the tree is no longer part of it. A source directory that cannot be opened at all stops the run
+Swath walks the tree is no longer part of it. A source directory that cannot be opened at all stops the run
 with exit code 1 ([troubleshooting](troubleshooting.md#entries-could-not-be-read)).
 
 A dataset keeps the count. `swath show` prints its verdict first, and the count on its coverage line:
@@ -66,11 +66,11 @@ the same ([run report](reference/run-report.md)).
 
 ## Observation time
 
-swath publishes the complete result of the live listing it performed. It is not a point-in-time snapshot of a
-source that changes during the run. Each row records an entry as swath saw it when it read that entry; a file
-created, changed or removed while swath lists may or may not appear. The manifest records when the listing
+Swath publishes the complete result of the live listing it performed. It is not a point-in-time snapshot of a
+source that changes during the run. Each row records an entry as Swath saw it when it read that entry; a file
+created, changed or removed while Swath lists may or may not appear. The manifest records when the listing
 started and finished (`coverage.listing_started_at`, `coverage.listing_finished_at`), and `swath show` prints
-when the dataset was published. `last_modified` is the entry's own modification time, not the time swath saw
+when the dataset was published. `last_modified` is the entry's own modification time, not the time Swath saw
 it; `swath du`'s `max_last_modified` is the newest of them under a prefix.
 
 ## Live and saved results

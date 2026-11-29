@@ -1,6 +1,6 @@
 # swath du
 
-swath du totals SOURCE's objects (a local tree's files), the space they take on disk and their lengths, and their newest time, per prefix down to a depth.
+`swath du` totals SOURCE's objects (a local tree's files), the space they take on disk and their lengths, and their newest time, per prefix down to a depth.
 
 ## Synopsis
 
@@ -407,5 +407,5 @@ See [swath(1)](swath.md#environment) and [Sources](../sources/README.md).
 
 ## See also
 
-[swath list](swath-list.md), [swath show](swath-show.md), [Output](../output.md#du-rows),
+[`swath list`](swath-list.md), [`swath show`](swath-show.md), [Output](../output.md#du-rows),
 [Filters](../filters.md), [Sources](../sources/README.md)

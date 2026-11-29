@@ -12,7 +12,7 @@ const HOLD: Record<string, number> = { seeded: 2, 'first-split': 2.5, published:
 
 const STATUS: Record<string, string> = {
   start: 'Before listing, the whole key space is one range. The seed lists the top level\'s folder names and cuts there.',
-  seeded: 'The seed made 96 starting ranges at folder names. One of them, bracketed, holds 60% of the keys, and nothing tells swath so.',
+  seeded: 'The seed made 96 starting ranges at folder names. One of them, bracketed, holds 60% of the keys, and nothing tells Swath so.',
   list: 'Workers take queued ranges and list them one page per round trip. Every page is in key order.',
   'first-split': 'A worker is idle and nothing is queued: the owner of the largest range splits what it has not listed at a cut point, hands both halves on, and idle workers take them.',
   split: 'Owners keep splitting while workers are idle. Rows listed ahead of the stream wait, in memory and then on disk.',
@@ -188,7 +188,7 @@ onBeforeUnmount(() => {
     </ul>
     <figcaption id="fg-model-caption">A model, not a measurement: 64 workers, 96 made-up starting ranges, one page
       per round trip for every worker, and each split cuts what is left at its middle. It makes the kinds of
-      decisions swath makes, in the same order. <span class="mm-k">K</span> is where a resume would start: the
+      decisions Swath makes, in the same order. <span class="mm-k">K</span> is where a resume would start: the
       last key of the last part whose journal record is on disk.</figcaption>
   </figure>
 </template>

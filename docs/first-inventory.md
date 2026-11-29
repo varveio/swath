@@ -2,7 +2,7 @@
 
 This walk-through uses a local directory, so it needs no cloud account and no credentials, and nothing leaves
 your machine. Replace `media` with a directory of yours. The output below comes from a small example tree of
-five directories and six files, one of them a hard-linked file with two names. [Install](install.md) swath
+five directories and six files, one of them a hard-linked file with two names. [Install](install.md) Swath
 first.
 
 ## 1. Find where the space went
@@ -49,7 +49,7 @@ swath du -d 1 media
 ```
 
 Each row totals everything below it, as `du` does: its files, its directories and their bytes. `-d 1` limits
-the breakdown to one level. It does not limit the walk: swath still reads the whole tree, and every row and
+the breakdown to one level. It does not limit the walk: Swath still reads the whole tree, and every row and
 the total include everything below them. `--sort size` puts the largest first.
 
 The figures are the space on disk, as `du` counts it, and the last line adds the files' lengths: here
@@ -91,19 +91,19 @@ swath list media -o media-inventory
 The closing lines give the verdict (`complete`), what was listed and its bytes (the hard-linked file counts
 under both its names here), the time, and where the dataset went, then what to run next.
 
-`media-inventory` is now a swath dataset. A swath dataset is a directory of sorted Parquet parts and a
-`manifest.json` that commits them, in the SeekParquet format, with one of swath's registered schema ids and
-valid swath metadata ([the swath dataset profile](dataset.md)). Here it holds `data/part-00000.parquet`, the
+`media-inventory` is now a Swath dataset. A Swath dataset is a directory of sorted Parquet parts and a
+`manifest.json` that commits them, in the SeekParquet format, with one of Swath's registered schema ids and
+valid Swath metadata ([the Swath dataset profile](dataset.md)). Here it holds `data/part-00000.parquet`, the
 manifest, `run.json` (the run report) and
 `.swath/` (the run's private workspace, which readers ignore)
 ([layout](dataset.md#what-a-swath-dataset-is)). Its 12 rows are 7 file names and 5 directories;
 two of the names are one hard-linked file.
 
-A complete run exits 0, as this one did. If swath cannot read some entries (a directory without permission),
+A complete run exits 0, as this one did. If Swath cannot read some entries (a directory without permission),
 it still writes the dataset, names them on stderr, ends with the closing line `partial: N unreadable entries; …`
 and exits 3 ([exit codes](reference/exit-codes.md)); step 4 shows how the dataset records it.
 
-The output directory must be new or empty. Keep it outside the tree you list; if it is inside, swath skips it
+The output directory must be new or empty. Keep it outside the tree you list; if it is inside, Swath skips it
 and records it as an exclusion.
 
 ## 4. Look at what you saved
@@ -138,7 +138,7 @@ swath du --from-dataset media-inventory
 ```
 
 It prints the totals of step 1 as they were when the tree was listed, and says on stderr when that was and
-whether the listing was complete ([swath du](totals.md#totals-from-a-saved-dataset)).
+whether the listing was complete ([`swath du`](totals.md#totals-from-a-saved-dataset)).
 
 ## Next
 

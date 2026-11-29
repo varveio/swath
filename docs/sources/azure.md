@@ -14,7 +14,7 @@ A public container of Azure Open Datasets, with no Azure account:
 swath du az://azureopendatastorage/citydatacontainer/Crime/ -d 1 --anonymous
 ```
 
-Without `--anonymous` swath uses your Azure credentials.
+Without `--anonymous` Swath uses your Azure credentials.
 
 ## Authentication and permissions
 
@@ -27,11 +27,11 @@ anyone who may list, anonymous callers of a public container included.
 `AZURE_STORAGE_KEY` (Shared Key); else Entra ID through the Azure SDK's default chain (environment, workload
 identity, managed identity, the Azure CLI and Developer CLI logins). A SAS is never recorded or shown: the
 source is shown as `?sig=[redacted]`, and a resume needs the SAS again, by `--azure-sas-token` or
-`AZURE_STORAGE_SAS_TOKEN`. A SAS that also names a request parameter swath sets (`comp`, `restype`, `prefix`,
+`AZURE_STORAGE_SAS_TOKEN`. A SAS that also names a request parameter Swath sets (`comp`, `restype`, `prefix`,
 `marker` or another List Blobs parameter, in any case) is refused at startup with exit 2, naming the parameter.
 Rules shared by every object store are in [Choose a source](README.md#credentials-on-every-object-store).
 
-**Namespace detection.** Before listing, swath checks the account's namespace. A flat namespace uses
+**Namespace detection.** Before listing, Swath checks the account's namespace. A flat namespace uses
 key ranges; a hierarchical namespace is listed directory by directory. When the account checks cannot tell,
 a directory listing can establish a hierarchical namespace. Otherwise the run is refused unless
 `--azure-assume-flat` asserts a flat namespace. That assertion never overrides an affirmative hierarchical
@@ -60,7 +60,7 @@ are part of the run's identity:
 | `--azure-fetch-tags` | `tags`: the blob index tags as a JSON object | a SAS with the `t` permission, or an Entra ID role that reads tags; never anonymous |
 | `--azure-fetch-immutability` | `immutability_policy_until`, `immutability_policy_mode`, `legal_hold` | listing permission |
 
-Azure refuses a whole listing that asks for tags without the right to read them; swath then stops with that
+Azure refuses a whole listing that asks for tags without the right to read them; Swath then stops with that
 error and names the permission. `--storage-class` filters on the access tier (`Hot`, `Cool`, `Cold`,
 `Archive`), which the dataset holds as `storage_class`. `--endpoint-url URL` replaces `https://ACCOUNT.blob.core.windows.net`, and the account is then its
 first path segment (Azurite: `--endpoint-url http://127.0.0.1:10000 --azure-assume-flat`).
@@ -90,7 +90,7 @@ Azure's own:
   `https://ACCOUNT.blob.core.windows.net` by default, is never taken from the environment, and is fixed for the
   run. Entra ID needs an `https://` endpoint: an emulator is reached with a SAS.
 - **Staged blocks need no rule:** blocks staged by an aborted, failed or killed upload are never a blob, and
-  the service discards them a week after the last was staged. The orphans swath deletes are not always gone:
+  the service discards them a week after the last was staged. The orphans Swath deletes are not always gone:
   with blob soft delete on, each is kept until the account's retention period expires; with blob versioning
   on, each becomes a previous version that stays billed until deleted, so add a lifecycle rule that deletes
   previous versions under the dataset prefixes (`daysAfterCreationGreaterThan` on `version`).
@@ -101,10 +101,10 @@ Azure's own:
   immutability columns remain null on directory rows.
 - A hierarchical directory whose key plus its trailing `/` exceeds the Azure dataset schema
   limit of 3,072 UTF-8 bytes is refused; its name is never truncated.
-- Azure lists names in UTF-16 order; swath reorders them into byte order, as every other source's.
+- Azure lists names in UTF-16 order; Swath reorders them into byte order, as every other source's.
 - An `--include` with a literal prefix narrows the listing to it, as on S3 and GCS ([what narrows the
   listing](../filters.md#what-narrows-the-listing)). When the source URL cannot carry that prefix beside its
-  SAS, swath lists the URL as given and filters the rows, and the report says why (`invocation.narrowing`
+  SAS, Swath lists the URL as given and filters the rows, and the report says why (`invocation.narrowing`
   `provider_declined_prefix`). For a hierarchical namespace, narrowing uses a directory boundary
   that retains any matching directory row and skips unrelated subtrees; the row filter applies the exact include.
 - A run with such an include that was interrupted under 0.4.0 must be finished with 0.4.0: 0.4.0 listed the

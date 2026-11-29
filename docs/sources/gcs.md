@@ -11,7 +11,7 @@ A public Landsat prefix, with no Google account:
 swath du gs://gcp-public-data-landsat/LC08/01/001/ -d 1 --anonymous
 ```
 
-Without `--anonymous` swath uses your Google credentials.
+Without `--anonymous` Swath uses your Google credentials.
 
 ## Authentication and permissions
 

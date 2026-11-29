@@ -1,6 +1,6 @@
 # Architecture
 
-swath lists a source (a local directory tree, an S3 or GCS bucket, or an Azure Blob container) and writes a
+Swath lists a source (a local directory tree, an S3 or GCS bucket, or an Azure Blob container) and writes a
 globally key-sorted Parquet dataset ([../dataset.md](../dataset.md)). It is one pure-Go (`CGO_ENABLED=0`) static binary.
 What it promises, and the invariants I1–I12 that keep it true, are in [contracts.md](contracts.md).
 
@@ -37,8 +37,8 @@ that the remainder and both children are worth their requests. It then emits `(c
 
 | Package | Role | Imports |
 |---|---|---|
-| `cmd/swath` | the swath binary: `command.Exit(command.Main(...))` with the process's arguments and standard streams | command |
-| `internal/command` | the command line as a function, internal to swath: `Main` runs one command line and returns its exit code, `Exit` exits with it as the binary does, and `Main`'s host argument names the program a copy is built into, which `--version` then states. The commands (`list`, `du`, `resume`, `show`, `diag list`, `diag count`; `du --from-dataset` reads a committed dataset through `reader` and `registry.DatasetTotals` instead of running a listing); flags into `inventory.Config`'s three groups (`Source`, `Output`, `Limits`, validated once by `Run`: a `*inventory.ConfigError` for a bad value or combination), with each provider's own flag group; usage generated from the flag set. Terminal detection (`--format auto`, color, the live progress line) follows the stdout and stderr given to `Main`: a writer that is not an `*os.File` is not a terminal. Process-wide policy is set when `Main` is called, never when the package is imported, for a process dedicated to the call (the binary, or a host's child): the Azure SDK's own log turned off, SIGPIPE ignored, `signal.Notify` on a channel, the run canceled through `context.WithCancelCause` with the signal as cause (so SIGINT is class `interrupted`, 130, SIGTERM `terminated`, 143, and SIGHUP `terminated`, 129, unless ignored at start (`nohup`); on Unix `Exit` then kills the process by the signal it got), and a forced exit after the shutdown grace, the one path on which `Main` ends the process instead of returning. `List` (`embed.go`) is `swath list` for the public `command.List`: it hands `runWith` the arguments `command` builds from `ListOptions`, sets none of that policy, offers a progress callback the snapshots `supervise` takes for the progress file, and returns the outcome `conclude` exits with plus a reason (`output_in_use`, `source_not_found`, `source_denied`) read from the run's error and its provider's cause | listing, registry, cli, journal, dataset; no provider (`cli` registers them) |
+| `cmd/swath` | the `swath` binary: `command.Exit(command.Main(...))` with the process's arguments and standard streams | command |
+| `internal/command` | the command line as a function, internal to Swath: `Main` runs one command line and returns its exit code, `Exit` exits with it as the binary does, and `Main`'s host argument names the program a copy is built into, which `--version` then states. The commands (`list`, `du`, `resume`, `show`, `diag list`, `diag count`; `du --from-dataset` reads a committed dataset through `reader` and `registry.DatasetTotals` instead of running a listing); flags into `inventory.Config`'s three groups (`Source`, `Output`, `Limits`, validated once by `Run`: a `*inventory.ConfigError` for a bad value or combination), with each provider's own flag group; usage generated from the flag set. Terminal detection (`--format auto`, color, the live progress line) follows the stdout and stderr given to `Main`: a writer that is not an `*os.File` is not a terminal. Process-wide policy is set when `Main` is called, never when the package is imported, for a process dedicated to the call (the binary, or a host's child): the Azure SDK's own log turned off, SIGPIPE ignored, `signal.Notify` on a channel, the run canceled through `context.WithCancelCause` with the signal as cause (so SIGINT is class `interrupted`, 130, SIGTERM `terminated`, 143, and SIGHUP `terminated`, 129, unless ignored at start (`nohup`); on Unix `Exit` then kills the process by the signal it got), and a forced exit after the shutdown grace, the one path on which `Main` ends the process instead of returning. `List` (`embed.go`) is `swath list` for the public `command.List`: it hands `runWith` the arguments `command` builds from `ListOptions`, sets none of that policy, offers a progress callback the snapshots `supervise` takes for the progress file, and returns the outcome `conclude` exits with plus a reason (`output_in_use`, `source_not_found`, `source_denied`) read from the run's error and its provider's cause | listing, registry, cli, journal, dataset; no provider (`cli` registers them) |
 | `internal/inventory` | `Run(ctx, Config) (Report, error)`: opens the source by its root's scheme, wires it to order, router, dataset; the run report | source and all below, no provider |
 | `internal/cli` | the command line's flag table (`Flag`, `Define`, `Described`, the flag values) and help groups; the flag groups the providers share, `StoreGroup` (filling `source.Store`) and `EngineGroup` (filling `keyrange.Common`); each provider's registration, one file each (`s3.go`, `gcs.go`, `azblob.go`, `localfs.go`): its factory, registered from `init`, its flags and their environment variables and conflicts turned into the provider's options, and the source a run takes (the provider's opened view joined with `registry.From`) | registry, source, keyrange, objhttp, parquetout, pflag, every provider |
 | `internal/source` | the provider contract: `Provider[R, P]`, `Emitter[R, P]`, `Disposer[R]`, `Erase`; what was not read (`Unreader`); the optional interfaces (`Identified`, `Resumable`, `Capable`, `Reporter`, `Traced` among them: see [providers.md](providers.md#registry-and-optional-interfaces)) | schema, runtrace |
@@ -70,9 +70,9 @@ that the remainder and both children are worth their requests. It then emits `(c
 | `internal/runtrace` | the run trace's writer (`swath diag list --trace`): events encoded by their caller, written by one goroutine through a bounded buffer, dropped and counted rather than waited for ([trace.md](trace.md)) | – |
 | `internal/faults` | named crash points for the crash-matrix tests (one atomic load in production) | – |
 | `internal/longpath` | `Stat` and `Open` of a path past PATH_MAX, resolved one name at a time when the kernel refuses it by its length (Linux, macOS): a local root that deep, and the output's checks against it | – |
-| `internal/buildinfo` | the binary's identity (tool, version, VCS revision; the linker's `Version` and `Revision` first; in a host that embeds `command`, swath's dependency version and no revision, since the toolchain's stamps are the host's): the report's `build`, `--version`, the resume identity's tool, the footer's `created_by`, the clients' User-Agent | – |
+| `internal/buildinfo` | the binary's identity (tool, version, VCS revision; the linker's `Version` and `Revision` first; in a host that embeds `command`, Swath's dependency version and no revision, since the toolchain's stamps are the host's): the report's `build`, `--version`, the resume identity's tool, the footer's `created_by`, the clients' User-Agent | – |
 
-The list clients are built on the vendors' SDK service clients; what is the SDK's, what swath keeps and why:
+The list clients are built on the vendors' SDK service clients; what is the SDK's, what Swath keeps and why:
 [clients.md](clients.md).
 
 **The library** (experimental, [library.md](../library.md)). Package `github.com/varveio/swath/source` holds
@@ -114,7 +114,7 @@ failure is classed by its `HTTPStatusCode`, which `objfile`'s GCS and Azure writ
 (`objfile.WithHTTPStatus`) and the AWS SDK's response errors carry, so `dataset.FailureClass` names no SDK error type.
 
 **Importable packages.** Two package trees are importable on their own, and import nothing of the lister, so a
-program that reads swath datasets builds none of the lister's dependencies: `reader` (`github.com/varveio/swath/reader`: the schema ids and their
+program that reads Swath datasets builds none of the lister's dependencies: `reader` (`github.com/varveio/swath/reader`: the schema ids and their
 columns, the manifest's `extensions.swath`, typed rows decoded from SeekParquet rows, and a `Dataset` that opens a
 dataset, hands on its metadata, checks its schema, and exposes the underlying SeekParquet dataset for reads; the SeekParquet module
 and the standard library only; [../../reader/README.md](../../reader/README.md)), with four experimental packages:
@@ -126,10 +126,10 @@ credentials through `objfile/remote`, and its create-only write side; [../../obj
 are packages of the one module, `github.com/varveio/swath`, whose `go.mod` carries no `replace`, so the module
 is importable as a library and one tag versions all of it
 ([RELEASING.md](../../RELEASING.md#versioning)). The lister imports `reader` because its producers' schemas
-are bound to the reader's specs (`schema.Bind`), so what swath writes and what a reader decodes are described
+are bound to the reader's specs (`schema.Bind`), so what Swath writes and what a reader decodes are described
 once. It imports `objfile` for a dataset written to a bucket: the uploads, the manifest's
 conditional creation and the read-back of retained parts go through `objfile/gcs`, `objfile/s3` or `objfile/azblob` and `objfile/remote.OpenDestination`,
-which links `cloud.google.com/go/storage` into the swath binary
+which links `cloud.google.com/go/storage` into the `swath` binary
 ([durability.md](durability.md#a-dataset-in-a-bucket)). Neither imports the lister or the other: a program that imports `reader` links no cloud SDK (`TestNoCloudSDK`).
 The optional objfile byte cache rejects an already cancelled read context before
 lookup, for both scalar and batched reads ([cache contract](../../objfile/cache.go)).

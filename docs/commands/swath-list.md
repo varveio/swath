@@ -1,6 +1,6 @@
 # swath list
 
-swath list lists every object (or entry) below SOURCE, as text rows or into a sorted Parquet dataset.
+`swath list` lists every object (or entry) below SOURCE, as text rows or into a sorted Parquet dataset.
 
 ## Synopsis
 
@@ -16,14 +16,14 @@ swath ls SOURCE [OPTIONS]
 Without `-o`, or with `-o -`, the rows go to stdout: a table on a terminal, TSV in a pipe (`--format` chooses
 `table`, `tsv` or `jsonl`). `-o NAME.tsv` or `-o NAME.jsonl`, optionally ending in `.gz` or `.zst`, writes
 that file, compressed as its name says. Any other `-o` name, and any name ending in `/`, is a directory that
-receives a [swath dataset](../dataset.md): sorted Parquet parts and a `manifest.json` that commits them.
+receives a [Swath dataset](../dataset.md): sorted Parquet parts and a `manifest.json` that commits them.
 `-o gs://BUCKET[/PREFIX]`, `-o s3://BUCKET[/PREFIX]` or `-o az://ACCOUNT/CONTAINER[/PREFIX]`, with `--work-dir DIR`,
 writes the dataset straight to Google Cloud Storage, S3 or Azure Blob Storage ([A dataset in a bucket](../dataset.md#a-dataset-in-a-bucket)): its
 parts are uploaded as they close, its manifest is created only if the prefix holds none, and `DIR` is a local
 work directory for the lock, the journal and spill, which [`swath resume DIR`](swath-resume.md) continues
 (a run listed by key ranges; a folder walk or an Azure hierarchical namespace keeps no journal and is run again). The
 destination has its own credentials, region and endpoint ([Writing to a bucket](../production.md#writing-to-a-bucket)). A name ending in
-an extension swath does not write (`.csv`, `.json`, `.txt`, a bare `.gz`, ...), `--overwrite` of a bucket
+an extension Swath does not write (`.csv`, `.json`, `.txt`, a bare `.gz`, ...), `--overwrite` of a bucket
 prefix and a destination that overlaps a `gs://`, `s3://` or `az://` SOURCE are refused.
 
 TSV and JSONL rows carry the source's columns under the dataset's names, by default `key` first, then `size`,
@@ -33,7 +33,7 @@ order of the key. A local tree lists its directories too (kind `dir`, the key en
 in `/`) unless `--no-dirs`, and so does an Azure hierarchical namespace (a key ending in `/`). A local SOURCE that is a file lists as its one row, read as the same entry would be
 in a listing of its parent: at the `--metadata` tier, and a symbolic link as the link, not its target.
 
-A dataset directory must be new or empty; `--overwrite` replaces a previous swath dataset there, and
+A dataset directory must be new or empty; `--overwrite` replaces a previous Swath dataset there, and
 nothing else, keeping it readable until the new one commits ([Overwrite and
 refresh](../resume-and-refresh.md#overwrite-and-refresh)). A text file is written beside its name and renamed into place when complete, so a failed run
 leaves the previous file as it was; it always replaces the file, with or without `--overwrite`. A reader that closes stdout early (`| head`) ends the run with exit 0.
@@ -465,11 +465,11 @@ A dataset in a bucket (`-o gs://BUCKET/PREFIX`, `-o s3://BUCKET/PREFIX` or `-o a
 lock, the journal, spill, and `remote/`: the allocated names, the claim receipts, the candidate manifest),
 `DIR/error.json` and, once committed, `DIR/commit.json`.
 
-[The swath dataset format](../dataset.md) describes the parts and the manifest; [Stop, resume and
+[The Swath dataset format](../dataset.md) describes the parts and the manifest; [Stop, resume and
 refresh](../resume-and-refresh.md#stopping-and-resuming) the workspace, and [Size a run](../size-a-run.md#disk) its disk.
 
 ## See also
 
-[swath du](swath-du.md), [swath resume](swath-resume.md), [swath show](swath-show.md),
+[`swath du`](swath-du.md), [`swath resume`](swath-resume.md), [`swath show`](swath-show.md),
 [Output](../output.md), [Filters](../filters.md), [Sources](../sources/README.md),
 [Run report and progress file](../reference/run-report.md)

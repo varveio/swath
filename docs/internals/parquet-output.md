@@ -2,7 +2,7 @@
 
 What `internal/parquetout` and `internal/dataset` write, and why. Each choice lists what depends on it. The dataset
 is a [SeekParquet](https://github.com/varveio/seekparquet) dataset, format 1 draft revision 1 (the format's
-`spec/format-1.md`; the swath dataset profile it carries is [../dataset.md](../dataset.md); what changed from the Java tool's format 1 is in [../upgrade.md](https://github.com/varveio/swath/blob/a13a5d21/docs/upgrade.md#seekparquet)); swath's own
+`spec/format-1.md`; the Swath dataset profile it carries is [../dataset.md](../dataset.md); what changed from the Java tool's format 1 is in [../upgrade.md](https://github.com/varveio/swath/blob/a13a5d21/docs/upgrade.md#seekparquet)); Swath's own
 guarantees are in [contracts.md](contracts.md#dataset-guarantees-readers-rely-on-these). This page says how the
 Go writer meets them.
 
@@ -11,7 +11,7 @@ commit `go.mod` pins (a pseudo-version of its `main` until it releases): the par
 pages, row groups, page indexes with exact bounds, the ascending key index, `sorting_columns`, the stamps, the
 key-order and profile checks, the SHA-256 computed as bytes are written), the manifest's JSON
 (`seekparquet.MarshalManifest`, `ParseManifest`) and footer inspection (`InspectFooter`, `InspectKeyPages`).
-swath supplies the schema binding (`nodeOf`: column types, annotations, delta columns), the rows (`fill`), the
+Swath supplies the schema binding (`nodeOf`: column types, annotations, delta columns), the rows (`fill`), the
 codec pool, the column concurrency, the geometry and `created_by`, and keeps the router, the value caps
 (checked before a row reaches the module), the journal and publication.
 
@@ -19,12 +19,12 @@ codec pool, the column concurrency, the geometry and `created_by`, and keeps the
 
 | Choice | Value | Why / who depends on it |
 |---|---|---|
-| Row path | the module's page intake, `write.PartWriter.WritePage`: swath buffers a page of rows (1,024) and the module asks for each column's values (`fillKey`, `fill`, from the schema's accessors), borrowing them until it returns, and writes each column's page through parquet-go's column writers, 64 rows at a time | No per-row reflection and no copy: a schema mismatch with a struct row silently selects parquet-go's reflective conversion. The 64-row write quantum keeps pages identical to parquet-go's row path. `WritePage` checks the key order but not that a `STRING` key is valid UTF-8 (KEY-6): swath declares the key `STRING` only for providers whose keys are UTF-8 by their protocol (S3, GCS) and `BINARY` for filesystem paths, so it adds no check. |
+| Row path | the module's page intake, `write.PartWriter.WritePage`: Swath buffers a page of rows (1,024) and the module asks for each column's values (`fillKey`, `fill`, from the schema's accessors), borrowing them until it returns, and writes each column's page through parquet-go's column writers, 64 rows at a time | No per-row reflection and no copy: a schema mismatch with a struct row silently selects parquet-go's reflective conversion. The 64-row write quantum keeps pages identical to parquet-go's row path. `WritePage` checks the key order but not that a `STRING` key is valid UTF-8 (KEY-6): Swath declares the key `STRING` only for providers whose keys are UTF-8 by their protocol (S3, GCS) and `BINARY` for filesystem paths, so it adds no check. |
 | `size` and other integers | INT64 / INT32 with the standard `INT(64,true)` / `INT(32,true)` annotation | The Java tool's adapter stripped it; the downstream reader checks the physical type only. |
 | Timestamps | INT64 `TIMESTAMP(MICROS, UTC)` | canonical `last_modified`. |
 | Key encoding | `DELTA_BYTE_ARRAY` | sorted keys share long prefixes. It is also what makes the column-index adapter possible: with dictionary keys the type is library-private. |
 | Key column index | one-page indexes stamped `BoundaryOrder = ASCENDING` (the module's `ascendingKey` adapter); multi-page indexes untouched | older Java readers reject a one-page index with `UNORDERED`; the downstream reader and current Java accept both. Built through parquet-go's public indexer factory, not by rewriting footers. |
-| `etag` | `DELTA_BYTE_ARRAY` | ETags are unique hex: a dictionary never pays. parquet-mr (Java swath) tries a dictionary and falls back to `DELTA_BYTE_ARRAY`; writing delta directly matches its result and is 2–3 % smaller per dataset than dictionary-then-PLAIN. |
+| `etag` | `DELTA_BYTE_ARRAY` | ETags are unique hex: a dictionary never pays. parquet-mr (Java Swath) tries a dictionary and falls back to `DELTA_BYTE_ARRAY`; writing delta directly matches its result and is 2–3 % smaller per dataset than dictionary-then-PLAIN. |
 | Other byte arrays | `RLE_DICTIONARY`, 8 KiB dictionary limit per chunk | storage class, owner and checksum columns repeat. |
 | Other integers | `DELTA_BINARY_PACKED` | parquet-mr writes a dictionary and switches to delta mid-chunk when it overflows; parquet-go can only fall back to PLAIN. On buckets with few distinct timestamps (noaa-normals-pds) that leaves Go's `last_modified` about 40 % larger than Java's, the main part of a 3–7 % dataset size gap ([measurements](measurements.md#output-identity-with-the-java-tool)). |
 | Booleans | `PLAIN` | |
@@ -33,7 +33,7 @@ codec pool, the column concurrency, the geometry and `created_by`, and keeps the
 | Row groups | byte target 8 MiB on the writer's `Size()` estimate, checked at page boundaries; ceiling 1,000,000 rows | served geometry; the estimate is the encoded payload, not a heap bound. |
 | Codec | zstd, klauspost `SpeedFastest` (`parquetout.pageLevel`) with entropy coding of all-literal blocks enabled | pure Go (`CGO_ENABLED=0`). The default wrapper skips entropy coding on all-literal blocks, which loses most of the gain on hex ETags. `SpeedFastest` since `swath/parquet-r4` (`SpeedDefault` before): page compression is a large share of a sorted run's tail CPU, and the fastest level spends 15 to 18 % less of it a page for 0.2 to 1.1 % more bytes, the difference in the key and `last_modified` columns (the ETags compress alike); on the whole aws-public-blockchain replay, 3.5 to 5 % less CPU an object and 6 to 8 % less tail for 0.3 % more bytes ([measurements](measurements.md#parquet-pages-at-zstd-speedfastest-2026-11-11)). |
 | Codec states | one pool per router, shared by its writers: single-state zstd encoders made as concurrent page compressions need them, up to the encoders admitted (raised by `Router.Admit`), reused last-in first-out | a state keeps the history of the largest page it compressed (about 10.6 MiB once a page passed one 128 KiB zstd block, measured at `SpeedDefault`'s 8 MiB window; whose match tables are larger than `SpeedFastest`'s, with zstd's lower encoder memory, which changes how the encoder allocates its history and scratch, not its window or matching: `TestLowerEncoderMemIsByteIdentical` compares 33 raw inputs, three patterns at eleven sizes up to 9 MiB, with and without it; it is evidence, not proof for every frame or reuse history, and exercises no schema). The 10.6 MiB and the 12 MiB priced are measured residency and allowance, not a bound the library guarantees. The spill frames' zstd encoders are separate and set apart: `order.spillEncoderOptions`, a 1 MiB window with the same lower-memory mode, about 1.5 MiB each ([ordering](ordering.md)); the Parquet codec keeps `SpeedFastest`'s default 4 MiB window and 64 KiB blocks (the 8 MiB window and 128 KiB block above are `SpeedDefault`'s, measured under r3), which its bytes (`parquetout.Recipe`) depend on, so a pool handed round in turn warms every state; output does not depend on the state (`EncodeAll` resets it). |
-| Writer admission | `parquetout.EncoderBytes(schema)`: the 8 MiB row group, a 1 MiB page buffer per column, 2.5× the key at its cap and 4× each column with `schema.Spec.MaxBytes`, and one codec state (12 MiB once a page passes one zstd block, else 2 MiB); current schema prices are below | the 12 MiB state, the 1 MiB column buffer and the 2.5× and 4× factors are measurements against klauspost/compress v1.19.1 (v1.20.3 passed the heap gate and wrote the same pages, not remeasured; the modules now select v1.20.4) and parquet-go v0.32.0 (live heap after GC across 24 pages a writer, random values at the longest lengths: one S3 writer at 1,024-byte keys 24.5 MiB, four 25.6 each; the filesystem schema with 4,096-byte keys and link targets 48 each, all with zstd's lower encoder memory), not values derived from the libraries: remeasure on an upgrade of either, and keep `TestWriterAdmissionCoversHeap` passing. The module's page intake (`WritePage`) borrows the values from the rows and copies nothing, so the price is the one swath's own writer had; remeasured on it (2026-11-08, `SWATH_HEAP_GATES=1`): one S3 writer 24.2 of 31.5 MiB, four 64.4 of 126, four local writers 137.4 of 244 with rows made a page at a time and 219.5 with all rows kept live (10 %). The price holds a margin over the measurements: four S3 writers 84 MiB of 126 priced (33 %); four local writers with binary 4,096-byte keys and link targets, 24 pages each, about 170 of 244 with rows made a page at a time and 216 with all 800 MB of rows kept live beside them, every admitted codec state warmed (12 %, the worst case measured). The margin is measured, not derived, and `TestWriterAdmissionCoversHeap` exercises it: both local arms run in the gate. A value is held to its column's `MaxBytes` (`schema.ErrValueTooLong`), so the widths priced are the widths written. |
+| Writer admission | `parquetout.EncoderBytes(schema)`: the 8 MiB row group, a 1 MiB page buffer per column, 2.5× the key at its cap and 4× each column with `schema.Spec.MaxBytes`, and one codec state (12 MiB once a page passes one zstd block, else 2 MiB); current schema prices are below | the 12 MiB state, the 1 MiB column buffer and the 2.5× and 4× factors are measurements against klauspost/compress v1.19.1 (v1.20.3 passed the heap gate and wrote the same pages, not remeasured; the modules now select v1.20.4) and parquet-go v0.32.0 (live heap after GC across 24 pages a writer, random values at the longest lengths: one S3 writer at 1,024-byte keys 24.5 MiB, four 25.6 each; the filesystem schema with 4,096-byte keys and link targets 48 each, all with zstd's lower encoder memory), not values derived from the libraries: remeasure on an upgrade of either, and keep `TestWriterAdmissionCoversHeap` passing. The module's page intake (`WritePage`) borrows the values from the rows and copies nothing, so the price is the one Swath's own writer had; remeasured on it (2026-11-08, `SWATH_HEAP_GATES=1`): one S3 writer 24.2 of 31.5 MiB, four 64.4 of 126, four local writers 137.4 of 244 with rows made a page at a time and 219.5 with all rows kept live (10 %). The price holds a margin over the measurements: four S3 writers 84 MiB of 126 priced (33 %); four local writers with binary 4,096-byte keys and link targets, 24 pages each, about 170 of 244 with rows made a page at a time and 216 with all 800 MB of rows kept live beside them, every admitted codec state warmed (12 %, the worst case measured). The margin is measured, not derived, and `TestWriterAdmissionCoversHeap` exercises it: both local arms run in the gate. A value is held to its column's `MaxBytes` (`schema.ErrValueTooLong`), so the widths priced are the widths written. |
 | Column parallelism | a page's columns may be encoded on several goroutines | used when fewer parts than encoders are open, so a one-part run uses every core. Output is byte-identical to serial encoding (tested). |
 | Key length | per schema (`schema.Info.MaxKeyBytes`): 1,024 bytes for S3 (contracts §6; a longer key is the typed `schema.ErrKeyTooLong`), no schema cap for filesystem paths (the local provider leaves out a key past 32 KiB) | the key's column-index bounds are exact at any length (above); `TestKeyLimits` covers both. |
 | `sorting_columns` | every row group records `key` ascending (standard Parquet metadata) | SeekParquet RG-1; generic readers learn the order without the stamps; metadata only, rows already arrive sorted. |
@@ -73,7 +73,7 @@ listing at 64 workers and 9 at 256. Explicit counts are never raised. See
 ## Writer cost
 
 300,000 rows of the test schema, one part, best of four alternating runs, one shared Xeon Platinum 8581C host
-(2026-11-08): through `WritePage` 1,235 thousand rows/s with one column goroutine against 1,303 for swath's own
+(2026-11-08): through `WritePage` 1,235 thousand rows/s with one column goroutine against 1,303 for Swath's own
 writer (−5 %), 1,907 against 2,166 with four (−12 %); through the module's row intake (`WriteRows`, which
 checks and copies every row) it was 803 and 914. What remains is the module's key check (KEY-3, each key
 compared with the one before it, on the page's goroutine before the columns go parallel). The digest is not
@@ -100,7 +100,7 @@ part's encoded size (`router.go`), and a row group closes on parquet-go's encode
 so a size difference near either threshold moves boundaries, and with them counts, statistics and the key index. zstd adds no difference: klauspost/compress's encoder has assembly
 only for match lengths, which return the same values, and the `noasm` tag leaves the bytes unchanged.
 `TestFooterOnlyChange` pins a golden for each path (#305). Pinning the generic path everywhere would take the
-`purego` tag, which slows every parquet-go kernel, so swath does not do it.
+`purego` tag, which slows every parquet-go kernel, so Swath does not do it.
 
 What depends on it: a resume that must reproduce a claimed part byte for byte ([durability.md](durability.md))
 refuses with `ErrAmbiguousTail` if it runs on the other path and the part's pages differ, even though the
@@ -302,10 +302,10 @@ before anything is listed (`TestOverwriteRemovesTheCommitFirst`).
   dataset by its manifest and stamps and seek through the key column's page index; the CI conformance step
   checks this writer's datasets against the format's reference validator ([testing.md](testing.md#seekparquet-conformance)).
 - **The downstream reader** dispatches on the manifest's format, accepts whole-bucket coverage from the
-  manifest's swath extension, and reads the SeekParquet stamps and each schema id's columns
+  manifest's Swath extension, and reads the SeekParquet stamps and each schema id's columns
   ([../upgrade.md](https://github.com/varveio/swath/blob/a13a5d21/docs/upgrade.md#what-a-reader-of-the-java-layout-changes)); the recorded probe
   ([measurements](measurements.md#downstream-reader-compatibility)) predates SeekParquet.
-- **swath's Java reader** does not open these datasets, by design (no sort stamps, no reserved columns).
+- **Swath's Java reader** does not open these datasets, by design (no sort stamps, no reserved columns).
 - **DuckDB** (`verify.py`) reads any part; nothing depends on it beyond standard Parquet.
 
 ## Validating a dataset
@@ -317,7 +317,7 @@ validators, run by hand on a local copy.
 **SeekParquet's validator** ([the "Validating" section of its `go/README.md`](https://github.com/varveio/seekparquet)).
 From the root of a SeekParquet checkout that includes `cmd/seekparquet` and supports this dataset's format
 (format version 0, draft revision 1): use the release that fixed draft revision 1 (tag `go/v0.2.0`) or a later
-one with a matching format. The SeekParquet Go module swath builds with is a separate pin, which follows its
+one with a matching format. The SeekParquet Go module Swath builds with is a separate pin, which follows its
 API rather than the format ([Dependencies](dependencies.md)).
 
 ```bash
@@ -326,15 +326,15 @@ go -C go run ./cmd/seekparquet validate --level full /path/to/dataset
 ```
 
 `digest` streams each part with a declared SHA-256 and compares its bytes with the manifest's digest;
-swath declares one for every part. `full` separately checks the format, key order and decoded pages
-(including the structural and profile levels); it does not check digests or swath's extension and
+Swath declares one for every part. `full` separately checks the format, key order and decoded pages
+(including the structural and profile levels); it does not check digests or Swath's extension and
 schema semantics. Neither proves that the listing covers the source intended. The validator exits 0 when all
 requested levels complete, 1 when any level fails, and 2 when validation is incomplete, cannot run, or the
 arguments are invalid. With `go run`, a nonzero validator status is printed as `exit status N`; the `go`
 command itself exits 1. CI runs the same validator levels ([testing.md](testing.md#seekparquet-conformance)).
 
 **`verify.py`**, from the repository root with DuckDB installed: `python3 verify.py /path/to/dataset`. It checks
-S3, GCS, Azure Blob and local datasets independently of the Go reader: swath metadata, schema-specific rules,
+S3, GCS, Azure Blob and local datasets independently of the Go reader: Swath metadata, schema-specific rules,
 row counts, key order and the manifest's part bounds, footer stamps and part SHA-256 digests; for Azure also
 the `azure` source kind and every part's column types and nullability, including UTC microsecond timestamps.
 It expects the producer's flat `data/part-NNNNN.parquet` layout and `run.json`, so it is not a general
