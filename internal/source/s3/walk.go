@@ -28,7 +28,8 @@ const walkWorkers = 64
 // ascending and apart from every other range's (live.Count). Its errors
 // are classed as the source's other calls' are. A page whose client
 // retries are exhausted fails the walk (FailExhausted): ErrUnavailable,
-// not asked again for as long as ctx lives.
+// not asked again for as long as ctx lives, unless w.RequeueExhausted
+// asks it again until ctx ends.
 //
 // On a Cloudflare R2 endpoint a walk is refused (listing.ErrUnsupported):
 // R2 does not list keys in byte order, so the range engine could miss
@@ -44,7 +45,7 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 	}
 
 	p, err := New(ctx, Options{Bucket: l.bucket, Prefix: string(w.Prefix), Workers: workers, Client: l.client, NeedSize: true,
-		Policy: keyrange.Policy{Sequential: workers == 1, FailExhausted: true}})
+		Policy: keyrange.Policy{Sequential: workers == 1, FailExhausted: !w.RequeueExhausted}})
 	if err != nil {
 		return failure(ctx, err)
 	}

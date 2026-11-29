@@ -108,6 +108,7 @@ complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l azure
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l azure-fetch-tags -d 'fill the tags column with each blob\'s index tags'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l azure-fetch-immutability -d 'fill the immutability policy and legal hold columns'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l azure-assume-flat -d 'assume a flat namespace where the account will not tell'
+complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l azure-refuse-hns -d 'refuse an account with a hierarchical namespace instead of listing it'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count" "resume"' -l gcs-credentials-file -r -F -d 'a service-account or authorized-user JSON file (default: ADC)'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l gcs-billing-project -x -d 'bill a requester-pays bucket\'s requests to this project'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l s3-region -x -d 'the bucket\'s region'

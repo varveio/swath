@@ -256,6 +256,11 @@ so in its manifest.
 
   For when Get Account Information and the Data Lake host's Filesystem Get Properties are both refused or silent (a Data Lake host that refuses the account for soft delete or blob events already establishes a flat one); a hierarchical namespace that they or a probe listing show is listed directory by directory. Frozen for resume and shown in the report.
 
+- <a id="option-azure-refuse-hns"></a>[`--azure-refuse-hns`](#option-azure-refuse-hns)\
+  refuse an account with a hierarchical namespace instead of listing it
+
+  The run fails as unsupported before any entry is listed, as swath did before 0.5.0. So does an account whose namespace the account calls cannot establish, without the listing that could show it; --azure-assume-flat still asserts a flat one.
+
 ### Local
 
 - <a id="option-metadata"></a>[`--metadata names|stat|statx|links`](#option-metadata)\

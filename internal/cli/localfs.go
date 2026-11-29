@@ -124,7 +124,8 @@ func checkLocalFilter(options any, f *filter.Spec) error {
 }
 
 // openLocal opens a local root with its options, the command line's or a
-// library caller's (*localfs.Options). SWATH_LOCALFS_ENGINE=portable
+// library caller's (*localfs.Options): a path, or a directory the caller
+// holds (registry.Request.Held). SWATH_LOCALFS_ENGINE=portable
 // selects the portable engine (comparisons).
 func openLocal(_ context.Context, req registry.Request) (registry.Source, error) {
 	o, ok := req.Options.(*localfs.Options)
@@ -135,7 +136,13 @@ func openLocal(_ context.Context, req registry.Request) (registry.Source, error)
 	if os.Getenv("SWATH_LOCALFS_ENGINE") == "portable" {
 		opt.Portable = true
 	}
-	v, err := localfs.Open(req.Root, opt, req.Warn)
+	var v *localfs.Opened
+	var err error
+	if h := req.Held; h != nil {
+		v, err = localfs.OpenHeld(h.Dir, h.URI, h.Prefix, opt, req.Warn)
+	} else {
+		v, err = localfs.Open(req.Root, opt, req.Warn)
+	}
 	if err != nil {
 		return nil, err
 	}
