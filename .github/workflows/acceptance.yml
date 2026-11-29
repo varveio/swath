@@ -1,6 +1,6 @@
 name: Acceptance
 
-# The black-box acceptance suite (acceptance/README.md): its own Go module, outside go.work, that runs
+# The black-box acceptance suite (acceptance/README.md): its own Go module, that runs
 # built binaries as a user does, with a pinned DuckDB CLI as the independent Parquet reader. Two
 # feeders, one leg per target:
 #

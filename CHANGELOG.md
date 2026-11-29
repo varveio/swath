@@ -39,6 +39,15 @@ Notable changes per release. The human summary of the current release is in the
   `FoldRows`, which checks each summed column's presence, physical type and row values. A dataset
   `Dataset.CheckSchema` would refuse can now be refused with another error class, or summed where a logical
   annotation alone was wrong, for a caller that skips that check.
+- Azure Blob accounts with a hierarchical namespace (Data Lake Storage Gen2) are listed. swath reads the
+  account's namespace at the start, as before, and where it is hierarchical walks directories instead of
+  key ranges: `swath list`, `swath du` and a dataset work, the rows are in byte order as on a flat account,
+  and each directory is a row too (a key ending in `/`). A large directory is split and read in
+  parallel. The source URL must name a directory (a prefix ending in `/`, or the container), `--include`
+  narrows to matching directories, and a recursive `--exclude` skips a covered subtree without listing it.
+  Not yet on such an account: `swath resume`, `--seed-from`, `--all-versions` (and snapshots or deleted
+  blobs), `--sequential`, `--max-keys` and `--trace`, each refused. A flat account lists as before
+  ([Azure Blob](docs/sources/azure.md)).
 - `--s3-listing auto|range|tree` (S3). `tree` lists a bucket folder by folder: each folder is read whole by
   continuation tokens, checked and sorted, relying on no listing order and no start key, and the output is in
   byte order as before. `auto`, the default, lists by key ranges as before, except on a Cloudflare R2 endpoint
@@ -105,6 +114,14 @@ Notable changes per release. The human summary of the current release is in the
   packages answer is unchanged, with one exception: `Dataset.CheckSchema`, and `view.OpenDir`, which runs it,
   refuse a column whose annotation SeekParquet does not recognize, which they took for an unannotated one. No swath
   writer writes such a column.
+- Azure Blob, at the start of a run: a signed credential that the Blob endpoint rejects (401, or 403
+  `AuthenticationFailed`) ends the run as an authorization failure at once. `--azure-assume-flat` no longer
+  lists past it, and the Data Lake endpoint is not asked. A credential that is accepted but may not read
+  account information (403 `AuthorizationFailure` or `AuthorizationPermissionMismatch`) falls back as before.
+- `--azure-assume-flat` no longer lists an account as flat when a listing shows it is hierarchical: where the
+  namespace reads are refused, swath asks one small listing, and if it returns a directory the account is
+  walked as hierarchical (above), with what that listing does not support refused. A run of such an account
+  that was interrupted under an earlier version cannot be resumed; start it again.
 
 ### Fixed
 
@@ -135,9 +152,14 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Libraries
 
-- The module `github.com/varveio/swath` is importable: its `go.mod` requires `reader` and `objfile` by
-  released version and carries no `replace`. `go.work` at the repository root joins the three modules, so a
-  build in a checkout compiles the local `reader/` and `objfile/`.
+- The repository is one Go module, `github.com/varveio/swath`, and it is importable: its `go.mod` carries no
+  `replace`. `github.com/varveio/swath/reader` and `github.com/varveio/swath/objfile` are packages of it, with
+  the import paths they had, and no longer modules with versions of their own (`reader/v0.4.0`,
+  `objfile/v0.4.0` and their release candidates stay as tagged). A program that imports only the reader still
+  builds no cloud SDK and nothing of the lister. One that requires the nested `reader` or `objfile` module
+  moves to this release by requiring the root module instead:
+  `go get github.com/varveio/swath@VERSION github.com/varveio/swath/reader@none` (and `objfile@none`); with
+  both required, Go reports an ambiguous import.
 - `reader/listing` (experimental: it may change in any release) is the contract of the questions swath
   answers about a listed location: `Page`, `Lookup` and `Walk`, and an inventory's `Summarize`, their requests and results, the
   common `Entry`, the `Evidence` every answer carries, the `Unread` places a walk could not read, and the error
@@ -199,12 +221,14 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Release
 
-- `reader/` and `objfile/` keep their own versions. A release where neither changed is one tag, `just release
-  X.Y.Z`. One where a nested module changed tags it first (`just release-modules`), points `go.mod` at it through
-  a pull request (`just release-prep`), then tags `vX.Y.Z` on the merge commit. The release workflow builds
-  without the workspace (`GOWORK=off`), as an outside project does, and refuses a tagged `go.mod` that carries a
-  `replace` or requires a nested tag that does not hold that module's code at the release commit
-  ([RELEASING.md](RELEASING.md#cutting-a-release)).
+- A release is one tag, `just release X.Y.Z`: it versions every package of the module, `reader/` and `objfile/`
+  included. The release workflow builds as an outside project does and refuses a tagged `go.mod` that carries a
+  `replace`, and a nested module under the root's path, which the tag would not version
+  ([RELEASING.md](RELEASING.md#versioning)).
+- The image `ghcr.io/varveio/swath` is built on distroless static for Debian 13
+  (`gcr.io/distroless/static-debian13:nonroot`, pinned by digest) instead of Debian 12, whose image no longer
+  receives the CA certificate and zone data updates Debian publishes for it. The user (65532), the home
+  directory, `/etc/passwd` and the absence of a shell are as before.
 
 ## 0.4.0
 

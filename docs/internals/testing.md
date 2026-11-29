@@ -8,7 +8,7 @@ shape is in [docs/ops/dev/CI.md](../ops/dev/CI.md).
 
 **PR** is every push to a pull request (a newer push cancels the superseded run), **main** every merge to
 `main`, **dispatch** a manual run of the workflow from any branch, **nightly** the 07:00 UTC schedule on `main`.
-The `changes` job selects complete modules and tiers ([change detection](#change-detection)). All
+The `changes` job selects the module and tiers ([change detection](#change-detection)). All
 workflows are in `.github/workflows/`. The one required check is `ci.yml` `ci-gate`.
 
 | Method | Proves | Trigger | Runner | Workflow / job |
@@ -18,7 +18,7 @@ workflows are in `.github/workflows/`. The one required check is `ci.yml` `ci-ga
 | Race tests: `internal/inventory`, `command` | unit and law tests, oracles, the crash, kill and durable-spill matrices, under `-race` | PR: main module selected; main, dispatch: always | ubuntu-24.04-arm | `ci.yml` `go-race (crash)`, `(durable)`, `(remote-crash)`, `(inventory-rest)`, `(cmd-kill)`, `(cmd)` |
 | Race tests: every other package | the same for the rest of the module | PR: main module selected; main, dispatch: always | ubuntu-latest | `ci.yml` `go-race (rest-replay)`, `(rest-source)`, `(rest)` |
 | Race tests, unsharded | `go test -race ./...` on amd64: the amd64 race coverage of `internal/inventory` and `command` | nightly; dispatch `jobs=all` or `go-race-nightly` | ubuntu-latest | `nightly.yml` `go-race-nightly` |
-| Release gate | on the tag SHA, with the workspace off: the race shards of the main module, every one on amd64, and the main module's build and strict `go mod tidy -diff` as an outside project, `go vet`, the shard check and the race tests of `reader`; the five targets' builds and their exact `--version` ([RELEASING.md](../../RELEASING.md#what-gates-a-release)) | a pushed `v*` tag | ubuntu-latest | `release.yml` `go-tests (SHARD)`, `go-tests (vet-reader)`, `build` |
+| Release gate | on the tag SHA: the race shards of the module, every one on amd64, and the module's build and strict `go mod tidy -diff` as an outside project, `go vet` and the shard check; the five targets' builds and their exact `--version` ([RELEASING.md](../../RELEASING.md#what-gates-a-release)) | a pushed `v*` tag | ubuntu-latest | `release.yml` `go-tests (SHARD)`, `go-tests (vet)`, `build` |
 | Release image smoke | the pushed lister digest lists a public S3 prefix over HTTPS, reads the dataset back with DuckDB and resumes it as a no-op; the replay digest serves it | a pushed `v*` tag, when the repository is public and `PUBLIC_RELEASE_ENABLED` is `true` | ubuntu-latest | `release.yml` `publish` |
 | Heap gates (`SWATH_HEAP_GATES=1`) | the writer admission covers the measured live heap | PR: main module selected; main, dispatch: always | ubuntu-latest | `ci.yml` `go-nonrace` |
 | Shape suite, per push (`TestShapes`) | 21 shapes at 200,000 keys: exact keys, byte-identical Parquet at 16 and 5 workers, tenfold bounds | PR: main module selected; main, dispatch: always | ubuntu-latest | `ci.yml` `go-nonrace` |
@@ -110,38 +110,34 @@ of the `keyrange` laws. CI never passes `-short`.
 ### Change detection
 
 [`scripts/ci/go-ci-policy.py`](../../scripts/ci/go-ci-policy.py) owns selection. PRs run complete
-suites for changed modules and their dependants, not a guessed subset of individual tests:
+suites of the module a change touches, not a guessed subset of individual tests:
 
-| Changed input | Selected Go modules / tiers |
+| Changed input | Selected Go tiers |
 |---|---|
-| `reader/**` | reader and main (main builds the local reader through `go.work`) |
-| `objfile/**` | object-file module and main (the root `go.mod` requires `objfile`), so the acceptance candidate too |
-| `cmd/**`, `command/**`, `internal/**`, `source/**`, `bench/**`, `testdata/**`, `go.mod`, `go.sum`, `verify.py` and its Python siblings, including testdata and embeds; every file under `docs/` that is not a page (the `docs` package's Go files, data) | main |
+| `reader/**`, `objfile/**`, `cmd/**`, `command/**`, `internal/**`, `source/**`, `bench/**`, `testdata/**`, `go.mod`, `go.sum`, `verify.py` and its Python siblings, including testdata and embeds; every file under `docs/` that is not a page (the `docs` package's Go files, data) | main |
 | Pages under `docs/` (`docs/**/*.md`) but the light ones below and the provider evidence | the [docs tier](#docs-tier) (`go-docs`) alone; with a main-module input, main instead, whose race shards run the same tests |
 | Root prose (`README.md`, `AGENTS.md`, ...), `site/**`, `docs/assets/**`, `docs/style.md`, `docs/ops/**` | none; `go-lint` checks every Markdown file's links on every event |
-| Main/reader selected | main lint/race/non-race/build and replay fixture tiers; reader job when selected |
+| Main selected | main lint/race/non-race/build and replay fixture tiers |
 | Provider evidence (`docs/replay-provider-*`) | main and the fixture tier (the fixtures are written from it, and client tests read it directly) |
-| `go.work` (the workspace joining the three modules) | main, reader and object-file module, with platforms and images |
-| `acceptance/**`, `.github/workflows/acceptance.yml` | no Go module; the [acceptance suite](#acceptance-suite)'s baseline and candidate on the five targets (the workflow, as a shared workflow, also every module and tier) |
-| Shared workflows, actions, CI scripts, toolchain changes, unknown ownership or `ci:full` label | every module and tier, and the acceptance candidate on the five targets |
+| `acceptance/**`, `.github/workflows/acceptance.yml` | no Go tier; the [acceptance suite](#acceptance-suite)'s baseline and candidate on the five targets (the workflow, as a shared workflow, also every tier) |
+| Shared workflows, actions, CI scripts, toolchain changes, unknown ownership or `ci:full` label | every tier, and the acceptance candidate on the five targets |
 
 The acceptance candidate runs on linux-amd64 whenever main is selected, on the five targets when the cross-OS legs are, and needs `go-build`'s binaries, so
 `go-build` builds them whenever the candidate runs, a change to the suite alone included.
 
-Dependency closure follows local module references (a `require` of a nested module's path), including test dependencies.
-A new or removed nested module fails selection until its jobs and ownership are updated; `acceptance/go.mod`, a
-module outside `go.work` that imports nothing of the repository, is the one the policy expects beside the three. Shared cache
-keys do not create dependency edges. Changing an independent module's dependencies does not select
-unrelated modules. Module dependency changes do request all platform tests for the selected modules;
-main/reader dependency changes also request image builds.
+The repository is one Go module, `reader/` and `objfile/` included, so "main" below is all of it.
+A new `go.mod` under the tree (a nested module, which `./...` at the root would no longer reach) fails selection until
+its jobs and ownership are updated; `acceptance/go.mod`, a module that imports nothing of the repository, is the one the
+policy expects beside the root's. Shared cache keys do not create dependency edges. A change to `go.mod` or `go.sum`
+requests all platform tests and image builds.
 
 Platform filenames/assembly, edits to files with build constraints (at either revision), and the journal, local-filesystem (`internal/source/localfs`, `local`), Parquet
-and ordering packages request the full platform suite for selected modules. Packaging inputs request
+and ordering packages request the full platform suite. Packaging inputs request
 image builds and platform tests. A maintainer can add **`ci:full`** to run every Go tier before merge;
 all label events reevaluate selection, so an unrelated label change also replaces the current PR run. These heuristics cannot prove a change is platform-independent.
 Full main validation covers the configurations an ordinary PR defers.
 
-Every push to **main** and every manual **dispatch** selects all Go modules, platforms, fixtures,
+Every push to **main** and every manual **dispatch** selects the Go module, platforms, fixtures,
 images, the docs tier and the acceptance candidate on the five targets, even for a documentation-only change; a
 dispatch also runs the acceptance baseline. PRs use `git diff --no-renames` against the base:
 renames select both old and new owners, and deletions select the former owner. Missing/zero base or
@@ -183,19 +179,17 @@ runs the tier and prints its command; `UPDATE=1` with that command rewrites the 
 
 | Job | Runs | Runner |
 |---|---|---|
-| `go-lint` | `scripts/ci/check-spdx.sh` (every tracked `.go` file starts with the license header), `go test ./docs` (Markdown links and anchors, and the [docs tier](#docs-tier)'s guard), `gofmt -l .` (must be empty), `go vet ./...`, `go mod tidy -e -diff` (`go.mod` and `go.sum` match the imports; `-e` because tidy reads the published nested modules, not the workspace's, [CI](../ops/dev/CI.md#go-jobs)), `scripts/ci/go-race-shards.sh --self-test` and `--check` | ubuntu-latest |
+| `go-lint` | `scripts/ci/check-spdx.sh` (every tracked `.go` file starts with the license header), `go test ./docs` (Markdown links and anchors, and the [docs tier](#docs-tier)'s guard), `gofmt -l .` (must be empty), `go vet ./...`, `go mod tidy -diff` (`go.mod` and `go.sum` match the imports), `scripts/ci/go-race-shards.sh --self-test` and `--check` | ubuntu-latest |
 | `go-docs` | `scripts/ci/go-docs-tests.sh`: `go test -count=1 -v -run '^TestDocs'` on the packages whose tests import `./docs` ([docs tier](#docs-tier)); its steps skip unless the docs tier is selected | ubuntu-latest |
 | `go-race (SHARD)` | `go test -race -count=1 -timeout 20m -json` on one shard, one leg per shard below; the JSON stream is the `go-race-SHARD` artifact. Without a selected main module, a single `go-race (off)` leg whose steps skip | per shard |
 | `go-nonrace` | the tests that measure the process and must not run under `-race`: `SWATH_HEAP_GATES=1 go test -count=1 -timeout 15m -run '^TestWriterAdmissionCoversHeap$' ./internal/inventory` and `go test -count=1 -timeout 15m -run '^TestShapes$' ./internal/shapes`; then `scripts/ci/seekparquet-conformance.sh` ([SeekParquet conformance](#seekparquet-conformance)) | ubuntu-latest |
-| `go-build` | `CGO_ENABLED=0` builds (`./build.sh`) of `swath` and `swath-replay` for linux/amd64, linux/arm64, darwin/amd64, darwin/arm64 and windows/amd64, each linux/amd64 `--version` naming the commit, and the same files under their installed names (`.exe` on Windows), one directory per target, as the `acceptance-candidate` artifact (one day) for the [acceptance suite](#acceptance-suite); `GOOS=windows CGO_ENABLED=0 go test -c ./internal/journal` (`go-xos (windows)` runs those tests); selected Go lister/replay image builds and smokes ([swath-replay.md](swath-replay.md#continuous-integration)); the [license gate](#license-gate) runs directly when image builds are deferred | ubuntu-latest |
-| `go-objfile`, `go-reader` | in the nested module's directory (`objfile`, `reader`): `go vet ./...`, `go mod tidy -diff`, `go test -race -count=1 ./...` (the reader's includes `TestNoCloudSDK`: no cloud SDK and not the lister's module in its packages or module graph, read with the workspace off whatever workspace the test runs in) and `CGO_ENABLED=0` builds for the five targets | ubuntu-latest |
-| `go-xos (OS)` | main module: `go vet` and `go test -count=1 -timeout 25m` on the shard table's `--arm64-extra` package list for ordinary PRs, or `./...` for full platform runs; selected nested modules: vet and `go test -count=1 -timeout 15m ./...` on full platform runs | ubuntu-24.04-arm; macos-latest for escalated PRs, main and dispatch |
-| `go-xos (windows-latest, LEG)` | full platform runs on Windows, one leg per row of the [Windows legs](#windows-legs): `go test -count=1 -timeout 25m` once per race shard of the leg; the leg holding `rest` also runs `go vet ./...` and the selected nested modules | windows-latest for escalated PRs, main and dispatch |
+| `go-build` | `CGO_ENABLED=0` builds (`./build.sh`) of `swath` and `swath-replay` for linux/amd64, linux/arm64, darwin/amd64, darwin/arm64 and windows/amd64, and of every package under `reader/` and `objfile/` for the same targets, each linux/amd64 `--version` naming the commit, and the same files under their installed names (`.exe` on Windows), one directory per target, as the `acceptance-candidate` artifact (one day) for the [acceptance suite](#acceptance-suite); `GOOS=windows CGO_ENABLED=0 go test -c ./internal/journal` (`go-xos (windows)` runs those tests); selected Go lister/replay image builds and smokes ([swath-replay.md](swath-replay.md#continuous-integration)); the [license gate](#license-gate) runs directly when image builds are deferred | ubuntu-latest |
+| `go-xos (OS)` | `go vet` and `go test -count=1 -timeout 25m` on the shard table's `--arm64-extra` package list for ordinary PRs, or `./...` for full platform runs | ubuntu-24.04-arm; macos-latest for escalated PRs, main and dispatch |
+| `go-xos (windows-latest, LEG)` | full platform runs on Windows, one leg per row of the [Windows legs](#windows-legs): `go test -count=1 -timeout 25m` once per race shard of the leg; the leg holding `rest` also runs `go vet ./...` | windows-latest for escalated PRs, main and dispatch |
 | `go-fixtures` | `go run ./bench/replay/fixtures`, then the gated tests named in the step's `FIXTURE_TESTS` with `SWATH_REPLAY_FIXTURES` set; a named test that skips or does not run fails the job | ubuntu-latest |
 
 Every job above sets up Go through [`.github/actions/setup-go`](../../.github/actions/setup-go/action.yml): the
-version `go.mod` names, and two caches. DEPS below is one hash of the `go.mod` and `go.sum` of all three
-modules (the root, `objfile`, `reader`).
+version `go.mod` names, and two caches. DEPS below is one hash of `go.mod` and `go.sum`.
 
 | Cache | Path | Key | Restores from |
 |---|---|---|---|
@@ -211,12 +205,11 @@ remaining index entry names ([`scripts/ci/go-build-cache.sh`](../../scripts/ci/g
 is in [CI architecture](../ops/dev/CI.md#go-caches)). The trim runs on every event and writes the entries and
 MiB it kept to the step summary; the script's `--self-test` runs in the `changes` job. A saved key is never overwritten, so concurrent saves of a shared key (the
 module key, or a build key the race shards of one package share) keep the first and the rest only log a warning. A job on `main` that finds no exact module key
-runs `go mod download all` in all three modules before it can save one: the jobs build different module
-graphs (the reader has no cloud SDK), and the first job to save would otherwise freeze only what it needed,
+runs `go mod download all` before it can save one: the jobs build different packages,
+and the first job to save would otherwise freeze only what it needed,
 which an exact hit never repairs. `all`, not the build list alone: `go mod tidy -diff` in `go-lint` also loads
 the modules only dependencies' tests import (`github.com/google/go-cmp`, for protobuf's). The download runs
-on a copy of the three modules' `go.mod` and `go.sum` without `go.work` (each module downloads its own graph,
-the root's with the published `reader` and `objfile` it requires), since it adds the hashes it fetches to
+on a copy of `go.mod` and `go.sum`, since it adds the hashes it fetches to
 `go.sum` and the checkout must stay as committed for `go mod tidy -diff`. It is tried three times, 20 s apart. A job that fails
 saves nothing.
 
@@ -297,7 +290,7 @@ without `-race`, which needs cgo the runner may lack):
 | `inventory-rest` | `inventory-rest` | | `go-xos-inventory-rest` |
 | `cmd-kill` | `cmd-kill` | | `go-xos-cmd` |
 | `cmd` | `cmd` | | `go-xos-cmd` |
-| `rest` | `rest-replay`, `rest-source`, `rest` | `go vet ./...`, the selected nested modules | `go-xos` |
+| `rest` | `rest-replay`, `rest-source`, `rest` | `go vet ./...` | `go-xos` |
 
 `--check` and `--self-test` fail unless every shard is in exactly one leg and one leg holds `rest`. That
 leg keeps the `go-xos` build cache, which Windows `go-stress.yml` runs restore; another leg uses
@@ -317,7 +310,7 @@ are all in the leg runs whole, all its tests in one process:
 | leg | race shards | runs | also | build cache |
 |---|---|---|---|---|
 | `inventory` | `crash`, `durable`, `remote-crash`, `inventory-rest` | `go test ./internal/inventory` | | `go-xos-inventory-rest` |
-| `rest` | `cmd-kill`, `cmd`, `rest-replay`, `rest-source`, `rest` | `go test` of every other package | `go vet ./...`, the selected nested modules | `go-xos` |
+| `rest` | `cmd-kill`, `cmd`, `rest-replay`, `rest-source`, `rest` | `go test` of every other package | `go vet ./...` | `go-xos` |
 
 `--check` and `--self-test` hold this table to the same rules as the Windows one. The cache keys name the
 runner's OS, so the macOS and Windows `go-xos-inventory-rest` caches are separate families. `go-stress.yml` on
@@ -338,9 +331,9 @@ packages already raced on arm64 (`internal/inventory` and `command`) are exclude
 packages, including the architecture-sensitive Parquet encoder tests, retain arm64 runtime coverage.
 The list comes from the shard table rather than a second list of package names.
 
-Escalated PRs run selected modules in full on Linux arm64, macOS and Windows, macOS and Windows in
+Escalated PRs run the module in full on Linux arm64, macOS and Windows, macOS and Windows in
 the legs above. Main and dispatch
-run all three modules on all three runners. Nightly also repeats the main module on macOS and
+run the module on all three runners. Nightly also repeats it on macOS and
 Windows. The platform rules and manual `ci:full` override are described under
 [change detection](#change-detection). Cross-compilation remains on every selected module's PR.
 
@@ -376,8 +369,8 @@ still run on Windows. Application publication/durability behavior is unchanged.
 
 ### Acceptance suite
 
-[`acceptance/`](../../acceptance/README.md) is a Go module of its own (`varve.io/swath-acceptance`), outside
-`go.work`, whose scenarios run built binaries as a user does; [CI](../ops/dev/CI.md#the-acceptance-suite) says
+[`acceptance/`](../../acceptance/README.md) is a Go module of its own (`varve.io/swath-acceptance`),
+whose scenarios run built binaries as a user does; [CI](../ops/dev/CI.md#the-acceptance-suite) says
 why it is kept apart from the tests above. It reads `SWATH_BIN`, `SWATH_REPLAY_BIN` (absolute paths to the
 executables), `SWATH_EXPECT` (`v0.4.0` or `current`) and a `duckdb` CLI on `PATH`, needs no network and no
 credentials, and fails when an input is missing. [`acceptance.yml`](../../.github/workflows/acceptance.yml)
@@ -430,8 +423,8 @@ A dispatch (`gh workflow run nightly.yml --ref BRANCH -f jobs=JOB`) takes `jobs`
 | Job | Runs | On dispatch |
 |---|---|---|
 | `go-race-nightly` | `go test -race -count=1 -timeout 40m -json ./...`; the stream is the `go-race-nightly` artifact | `all`, `go-race-nightly` |
-| `go-xos-macos` | on macos-latest, the main module in `ci.yml`'s [macOS legs](#macos-legs) (`go-xos-macos (LEG)`): `go test -count=1 -timeout 25m` with the arguments of each leg, and `go vet ./...` on the leg holding `rest`; `ci.yml` full validation also includes nested modules | `all`, `go-xos-macos` |
-| `go-xos-windows` | on windows-latest, the main module in `ci.yml`'s [Windows legs](#windows-legs) (`go-xos-windows (LEG)`): `go test -count=1 -timeout 25m` once per race shard of the leg, and `go vet ./...` on the leg holding `rest`; `ci.yml` full validation also includes nested modules | `all`, `go-xos-windows` |
+| `go-xos-macos` | on macos-latest, the main module in `ci.yml`'s [macOS legs](#macos-legs) (`go-xos-macos (LEG)`): `go test -count=1 -timeout 25m` with the arguments of each leg, and `go vet ./...` on the leg holding `rest` | `all`, `go-xos-macos` |
+| `go-xos-windows` | on windows-latest, the main module in `ci.yml`'s [Windows legs](#windows-legs) (`go-xos-windows (LEG)`): `go test -count=1 -timeout 25m` once per race shard of the leg, and `go vet ./...` on the leg holding `rest` | `all`, `go-xos-windows` |
 | `go-shapes` | `go run ./bench/shapes -out shapes.json -scratch DIR -baseline bench/baselines/shapes.json`; the summary is the `go-shapes-summary` artifact ([shape suite](#shape-suite)) | `all`, `go-shapes` |
 | `osv-scan` | builds both `Dockerfile` images for the runner's architecture (no push) and runs `scripts/ci/osv-scan.sh` on them; the raw reports are the `osv-image-reports` artifact | `all`, `osv-scan` |
 
@@ -493,11 +486,11 @@ before and after the change when it fixes a flake, as #300 does.
 ### Release
 
 `release.yml` runs on a `v*` tag and ships this implementation: `source` (release guard self-tests, tag SHA and
-`main` ancestry, the tagged `go.mod`'s requirements of the nested modules' tags, full Go qualification at that SHA, the version read from the tag, the release notes), then side by side `go-tests` (one leg per
+`main` ancestry, that the commit is one module with no `replace`, full Go qualification at that SHA, the version read from the tag, the release notes), then side by side `go-tests` (one leg per
 [race shard](#race-shards) at the tag, every one on amd64, each shard's `-json` stream the
-`go-race-release-SHARD` artifact, and a `vet-reader` leg: the main module's outside-project build
-(`go build ./...`, `go mod tidy -diff`; the workflow sets `GOWORK=off`), `go vet` of the main and reader modules,
-`go-race-shards.sh --check` and the race tests of `reader`; its legs' times are in
+`go-race-release-SHARD` artifact, and a `vet` leg: the module's outside-project build
+(`go build ./...`, `go mod tidy -diff`; the workflow sets `GOWORK=off`), `go vet` and
+`go-race-shards.sh --check`; its legs' times are in
 [measurements](measurements.md#macos-legs-and-the-releases-race-shards-2026-11-17)) and `build` (`scripts/ci/release-assets.sh
 build`: `build.sh` for the five targets with `SWATH_VERSION` and `SWATH_REVISION` set, each linux/amd64
 `--version` exactly the tag's version and commit, and the [license gate](#license-gate); the archives, an SBOM,

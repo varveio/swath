@@ -4,33 +4,44 @@
 package reader
 
 import (
-	"os"
 	"os/exec"
 	"strings"
 	"testing"
 )
 
-// TestNoCloudSDK: neither the packages this module builds (its tests
-// included) nor its module graph name a cloud SDK, and none of them is the
-// lister's module. The go commands run with the workspace off, so the
-// graph is this module's, not the workspace's three modules'.
+// TestNoCloudSDK: the packages under reader/ (their tests included) link
+// no cloud SDK and no other package of this module, so a program that
+// imports them builds none of the lister, whose module they share. The
+// module's own graph does name the SDKs, for the lister; what a program
+// that imports the reader builds is this list.
 func TestNoCloudSDK(t *testing.T) {
-	for _, args := range [][]string{
-		{"list", "-deps", "-test", "-f", "{{with .Module}}{{.Path}}{{end}}", "./..."},
-		{"list", "-m", "all"},
-	} {
-		cmd := exec.Command("go", args...)
-		cmd.Env = append(os.Environ(), "GOWORK=off")
-		out, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("go %s: %v", strings.Join(args, " "), err)
+	const module = "github.com/varveio/swath"
+	args := []string{"list", "-deps", "-test", "-f", "{{.ImportPath}} {{with .Module}}{{.Path}}{{end}}", "./..."}
+	out, err := exec.Command("go", args...).Output()
+	if err != nil {
+		t.Fatalf("go %s: %v", strings.Join(args, " "), err)
+	}
+	seen := false
+	for line := range strings.Lines(string(out)) {
+		f := strings.Fields(line) // "path [path.test] module" is path built for a test
+		if len(f) == 0 {
+			continue
 		}
-		for line := range strings.Lines(string(out)) {
-			m := strings.ToLower(strings.TrimSpace(line))
-			if strings.Contains(m, "aws") || strings.Contains(m, "cloud.google.com") || strings.Contains(m, "azure") || m == "github.com/varveio/swath" {
-				t.Errorf("go %s: %s", strings.Join(args, " "), strings.TrimSpace(line))
-			}
+		path, mod := f[0], f[len(f)-1]
+		if len(f) == 1 {
+			mod = "" // the standard library
 		}
+		seen = seen || strings.HasPrefix(path, module+"/reader")
+		m := strings.ToLower(mod)
+		if strings.Contains(m, "aws") || strings.Contains(m, "cloud.google.com") || strings.Contains(m, "azure") {
+			t.Errorf("reader links %s (module %s)", path, mod)
+		}
+		if mod == module && path != module+"/reader" && !strings.HasPrefix(path, module+"/reader/") && !strings.HasPrefix(path, module+"/reader.") && !strings.HasPrefix(path, module+"/reader_") {
+			t.Errorf("reader links %s, a package of the module outside reader/", path)
+		}
+	}
+	if !seen {
+		t.Fatalf("go %s listed no package of %s/reader", strings.Join(args, " "), module)
 	}
 }
 

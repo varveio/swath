@@ -113,8 +113,8 @@ SeekParquet's reader (`schema` → `reader`): `cli` `TestProviderImportBoundary`
 failure is classed by its `HTTPStatusCode`, which `objfile`'s GCS and Azure writers attach to the errors they report
 (`objfile.WithHTTPStatus`) and the AWS SDK's response errors carry, so `dataset.FailureClass` names no SDK error type.
 
-**Nested modules.** Two packages are modules of their own, so a program that reads swath datasets does not
-inherit the lister's dependencies: `reader` (`github.com/varveio/swath/reader`: the schema ids and their
+**Importable packages.** Two package trees are importable on their own, and import nothing of the lister, so a
+program that reads swath datasets builds none of the lister's dependencies: `reader` (`github.com/varveio/swath/reader`: the schema ids and their
 columns, the manifest's `extensions.swath`, typed rows decoded from SeekParquet rows, and a `Dataset` that opens a
 dataset, hands on its metadata, checks its schema, and exposes the underlying SeekParquet dataset for reads; the SeekParquet module
 and the standard library only; [../../reader/README.md](../../reader/README.md)), with four experimental packages:
@@ -122,16 +122,15 @@ and the standard library only; [../../reader/README.md](../../reader/README.md))
 `golang.org/x/text`'s width tables only), `reader/listing`, the contract of the questions (Page, Lookup, Walk, and an
 inventory's Summarize) as types over the standard library only, and `reader/view`, which answers them from an opened dataset through SeekParquet and `objfile` (a dataset in an object
 store opened as files read by byte range, pinned across opens and process restarts, by URI with default
-credentials through `objfile/remote`, and its create-only write side; [../../objfile/README.md](../../objfile/README.md)). The root
-`go.mod` requires both by released version and carries no `replace`, so the root module is importable as a
-library; `go.work` at the repository root joins the three modules, so every build in the repository compiles
-the local `./reader` and `./objfile`, and a release first tags them and then points `go.mod` at those tags
+credentials through `objfile/remote`, and its create-only write side; [../../objfile/README.md](../../objfile/README.md)). Both
+are packages of the one module, `github.com/varveio/swath`, whose `go.mod` carries no `replace`, so the module
+is importable as a library and one tag versions all of it
 ([RELEASING.md](../../RELEASING.md#versioning)). The lister imports `reader` because its producers' schemas
 are bound to the reader's specs (`schema.Bind`), so what swath writes and what a reader decodes are described
 once. It imports `objfile` for a dataset written to a bucket: the uploads, the manifest's
 conditional creation and the read-back of retained parts go through `objfile/gcs`, `objfile/s3` or `objfile/azblob` and `objfile/remote.OpenDestination`,
 which links `cloud.google.com/go/storage` into the swath binary
-([durability.md](durability.md#a-dataset-in-a-bucket)). Neither nested module imports the lister or the other nested module.
+([durability.md](durability.md#a-dataset-in-a-bucket)). Neither imports the lister or the other: a program that imports `reader` links no cloud SDK (`TestNoCloudSDK`).
 The optional objfile byte cache rejects an already cancelled read context before
 lookup, for both scalar and batched reads ([cache contract](../../objfile/cache.go)).
 The reader and SeekParquet adapter preserve the caller's cache policy in the

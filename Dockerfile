@@ -45,12 +45,8 @@ FROM --platform=$BUILDPLATFORM golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7
 ENV GOTOOLCHAIN=local
 WORKDIR /src
 
-# Modules first, so a source change reuses the downloaded module layer. go.work joins the
-# root with the reader and objfile modules in ./reader and ./objfile, so the image builds the
-# local copies, as every build in the repository does.
-COPY go.work go.mod go.sum ./
-COPY reader/go.mod reader/go.sum ./reader/
-COPY objfile/go.mod objfile/go.sum ./objfile/
+# Modules first, so a source change reuses the downloaded module layer.
+COPY go.mod go.sum ./
 ARG GOPROXY=https://proxy.golang.org,direct
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
@@ -77,7 +73,7 @@ USER 65532:65532
 WORKDIR /opt/swath-replay
 ENTRYPOINT ["/opt/swath-replay/swath-replay"]
 
-FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS swath
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS swath
 ARG TARGETOS
 ARG TARGETARCH
 COPY --from=build --chmod=0555 /out/${TARGETOS}-${TARGETARCH}/swath /opt/swath/swath
