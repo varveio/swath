@@ -99,7 +99,7 @@ type checkRun struct {
 // failedProbe is why a probe's write got no usable answer.
 type failedProbe struct {
 	why    string
-	server bool // the store answered it with a 5xx: about the key, not the run
+	server bool // the store answered it with a 5xx that is not throttling: about the key, not the run
 }
 
 // deviate records a finding against a documented rule. The worst severity

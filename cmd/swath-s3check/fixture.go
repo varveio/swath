@@ -97,7 +97,8 @@ func (t *checkRun) unjudge(k string, err error, resp *response) {
 	if err != nil {
 		t.unjudged[k] = failedProbe{why: err.Error()}
 	} else {
-		t.unjudged[k] = failedProbe{fmt.Sprintf("%d %s", resp.Status, errorCode(resp.Body)), resp.Status/100 == 5}
+		// Throttling that did not end is the run's, whatever its status.
+		t.unjudged[k] = failedProbe{fmt.Sprintf("%d %s", resp.Status, errorCode(resp.Body)), resp.Status/100 == 5 && !slowedDown(resp)}
 	}
 }
 

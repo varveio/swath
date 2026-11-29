@@ -180,3 +180,29 @@ func TestInvalidPrefixServerError(t *testing.T) {
 		t.Errorf("got %s %q, want skipped, not judged", res.Verdict, res.Error)
 	}
 }
+
+// TestKeyCharsetProbeThrottled: a probe the store throttles (503 SlowDown)
+// however long the checker backs off says nothing about the key: it is an
+// error of the run, exit 2, never a probe merely not judged on a check
+// that otherwise conforms.
+func TestKeyCharsetProbeThrottled(t *testing.T) {
+	defer func(p time.Duration) { patience = p }(patience)
+	patience = 10 * time.Millisecond
+	e := newEnv(t, quirks{})
+	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+		if r.Method == http.MethodPut && len(key) >= 1024 {
+			xmlError(w, 503, "SlowDown")
+			return true
+		}
+		return false
+	})
+	res := e.check(t, "key-charset")
+	if res.Verdict != failed || !strings.Contains(res.Error, "SlowDown") {
+		t.Errorf("got %s %v %q, want an error naming the throttling", res.Verdict, res.Findings, res.Error)
+	}
+	if code := exit([]*result{res}, nil, false); code != 2 {
+		t.Errorf("exit %d, want 2", code)
+	}
+	e.f.setAnswer(nil)
+	e.assertNothingLeft(t, e.cleanup(t))
+}
