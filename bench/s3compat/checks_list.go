@@ -173,26 +173,21 @@ func checkPrefixRawBytes(t *T) error {
 }
 
 func checkPrefixInvalidUTF8(t *T) error {
-	keys, err := t.plantKeys("\u00e9y", "f")
+	keys, err := t.plantKeys("\ufffdy", "\u00e9y", "f")
 	if err != nil {
 		return err
 	}
 	got, _, err := t.walk(listQuery{Prefix: t.key("\xc3")})
 	if se := (*statusError)(nil); errors.As(err, &se) {
-		t.differ("a prefix that is not valid UTF-8 (%s) is refused: %s", quote("\xc3"), se)
+		t.differ("a prefix that is not valid UTF-8 (%s) is refused: %s (AWS reads it as U+FFFD)", quote("\xc3"), se)
 		return nil
 	} else if err != nil {
 		return err
 	}
-	var want []string
-	for _, k := range keys {
-		if strings.HasPrefix(k, t.key("\xc3")) {
-			want = append(want, k)
-		}
-	}
+	// AWS reads the byte as U+FFFD (it echoes the prefix so), and lists the keys beginning with that.
+	want := slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return k != t.key("\ufffdy") })
 	if !slices.Equal(got, want) {
-		// AWS's answer is not measured: a store that reads the bytes otherwise (as text, U+FFFD) differs.
-		t.differ(`prefix "\xc3" lists %s, not the keys beginning with those bytes (%s)`, clip(t.rels(got)), clip(t.rels(want)))
+		t.differ(`prefix "\xc3" lists %s, where AWS, reading it as U+FFFD, lists %s`, clip(t.rels(got)), clip(t.rels(want)))
 	}
 	return nil
 }

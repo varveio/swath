@@ -37,7 +37,7 @@ has no versioning). 1,733 and 1,688 PUTs, 1,918 and 1,848 requests.
 | `key-charset` | differs: refuses NUL; stores a 1,025-byte key | differs: refuses `.` and `..` segments, NUL |
 | `order-prefix-key`, `order-unnormalized` | conforms | deviates (stop; silent for the NFD/NFC pair) |
 | `prefix-raw-bytes`, `nfd-nfc-distinct` | conforms | deviates, silent |
-| `prefix-invalid-utf8` | differs: 400 | differs: 403 |
+| `prefix-invalid-utf8` | differs: 400 (AWS reads it as U+FFFD) | differs: 403 |
 | `start-after-exclusive`, `start-after-in-folder` | conforms | conforms |
 | `start-after-byte-order`, `start-after-tokens`, `bounds-special` | conforms | deviates, silent |
 | `delimiter-spellings` | conforms | error: 500 on the delimited listing of the NFC spelling (it hung on 2026-11-27) |
@@ -53,10 +53,23 @@ has no versioning). 1,733 and 1,688 PUTs, 1,918 and 1,848 requests.
 | `order-random` | conforms | deviates, silent (NFC look-alikes are one object) |
 
 **swath-replay** (`cmd/swath-replay`, this commit) is read-only, so it was judged with `-read-only` on the fixture
-`-fixture` writes (1,637 keys, served from a `.tsv`): every check that only lists conforms, `-costly` ones included,
-but `prefix-invalid-utf8`, which differs: replay reads a prefix that is not valid UTF-8 as Java text (U+FFFD), and
-AWS's answer is not measured. The 8 checks that write (`key-charset`, `nfd-nfc-distinct`, `metadata`,
-`versions-*`, `conditional-put`, `overwrite-order`) cannot run there. `TestSwathReplay` pins this.
+`-fixture` writes (1,637 keys, served from a `.tsv`): every check that only lists conforms, `-costly` ones included.
+The 8 checks that write (`key-charset`, `nfd-nfc-distinct`, `metadata`, `versions-*`, `conditional-put`,
+`overwrite-order`) cannot run there. `TestSwathReplay` pins this.
+
+**AWS S3, read-only** (anonymous ListObjectsV2 on the public bucket `1000genomes`, `us-east-1`, 2026-11-29; a public
+bucket takes no fixture, so these are the answers that need none):
+
+- A prefix or start-after that is not valid UTF-8 is read as text, each invalid byte as U+FFFD: `prefix=%C3` is
+  echoed `%EF%BF%BD`, `prefix=phase3%2F%C3` `phase3/%EF%BF%BD`, the same as `prefix=%EF%BF%BD`; `start-after=%C3`
+  likewise. swath-replay does the same (it decodes as Java does); Tigris (400) and R2 (403) refuse it.
+  `prefix-invalid-utf8` asserts this as `established`.
+- A start-after holding a C0 control is accepted: `start-after=phase3%2F%01` is echoed `phase3/%01` and lists. swath's
+  bound policy (`AcceptBound`) never sends one, so this costs nothing, but its stated reason (S3 refuses them) does
+  not hold for this request.
+- `max-keys=1500` returns 1,000 keys and echoes 1500.
+- With `delimiter=/`, `start-after=phase3/a` and `start-after=phase3/` return no `phase3/` common prefix;
+  `start-after=phase3` does: no common prefix at or below the bound (`delimiter-start-after`).
 
 Tigris's three silent deviations, each confirmed in the raw answers:
 

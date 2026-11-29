@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -55,6 +56,20 @@ type quirks struct {
 	ignoreIfNoneMatch   bool // If-None-Match: * overwrites
 	noEncodingEcho      bool // keys are url-encoded but the answer does not say so
 	fail500             bool // every listing answers 500
+	// R2 (403) and Tigris (400): a prefix that is not valid UTF-8 is refused.
+	refuseInvalidPrefix bool
+}
+
+// asText is s as S3 reads a request parameter: each byte that is not part
+// of valid UTF-8 becomes U+FFFD (measured on AWS, 2026-11-29).
+func asText(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		b.WriteRune(r) // RuneError for an invalid byte, n == 1
+		i += n
+	}
+	return b.String()
 }
 
 type fakeVersion struct {
@@ -338,8 +353,12 @@ func (f *fake) list(w http.ResponseWriter, b *fakeBucket, q url.Values) {
 		xmlError(w, 500, "InternalError")
 		return
 	}
-	prefix, delim, max := q.Get("prefix"), q.Get("delimiter"), f.maxKeys(q)
-	bound, byToken := q.Get("start-after"), false
+	if f.q.refuseInvalidPrefix && !utf8.ValidString(q.Get("prefix")) {
+		xmlError(w, 400, "InvalidArgument")
+		return
+	}
+	prefix, delim, max := asText(q.Get("prefix")), q.Get("delimiter"), f.maxKeys(q)
+	bound, byToken := asText(q.Get("start-after")), false
 	if t := q.Get("continuation-token"); t != "" {
 		bound, byToken = t, true
 		if !f.q.tigrisTextTokens {

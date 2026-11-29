@@ -20,9 +20,8 @@ import (
 )
 
 // TestSwathReplay: swath's own replay server, serving the fixture -fixture
-// writes, passes every check a read-only run makes, but one: it reads a
-// prefix that is not valid UTF-8 as Java text (U+FFFD), where S3's answer
-// is not measured. The checks that write are skipped.
+// writes, passes every check a read-only run makes; the checks that write
+// are skipped.
 func TestSwathReplay(t *testing.T) {
 	const root = "s3compat/replay/"
 	checks := catalogue(1)
@@ -69,7 +68,7 @@ func TestSwathReplay(t *testing.T) {
 	if err := r.preflight(ctx); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]verdict{"prefix-invalid-utf8": differs}
+	want := map[string]verdict{}
 	for _, c := range checks {
 		if c.writes {
 			want[c.id] = skipped
