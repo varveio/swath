@@ -177,11 +177,6 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
-- A continuation token that is the page's last key written as XML text is set back to the key, by key ranges,
-  in the folder walk and in a library page. versitygw 1.11, as Tigris, writes its token so and resumes from the
-  changed bytes: a folder of 3,000 keys holding a control character beside 3,000 others listed 1,000 of 6,000
-  keys and exited 0, where the token check could not verify the page, and Tigris's folder walk listed 1,200 of
-  2,000. From the key itself both resume exactly (`token_check.repaired`).
 - A page holding a key outside the requested prefix stops the run with exit 1, cause `protocol`, current
   objects and versions alike. SeaweedFS matches a prefix holding `//` as if folded to `/`, and
   `s3://bucket/d/a//` listed `d/a/b` and exited 0.
@@ -198,32 +193,36 @@ Notable changes per release. The human summary of the current release is in the
   exited 0 at 8 and 64 workers; the end check that stops a current-object listing there now checks versions
   listings too, and the run stops with exit 1, cause `omitted_keys`. A key whose versions such a page may have
   cut is listed again whole (`end_check.relisted_rows`).
-- A store whose continuation token changes the key no longer yields a complete-looking listing with keys
-  missing. Tigris writes the page's last key into the token as text and replaces a character XML cannot carry
-  (a control character other than tab and newline, U+FFFF) with U+FFFD, so the next page started in the wrong
-  place: a 2,000-key prefix listed as 1,200 keys, exit 0, at every worker count. After a page that ends on such
-  a key, swath now asks once from a start key before it and requires the next page to start where that answer
-  continues, else stops with exit 1, cause `protocol`. One request on such pages; nothing else changes. The
-  folder walk is not checked.
-- `--all-versions` on Tigris no longer drops versions after a key holding a control character. Tigris writes
-  the versions listing's `NextKeyMarker` the same way, and the next page from it came back empty and final: three
-  versions under a prefix listed as one, exit 0. When a page ends on such a key and its marker is that key as XML
+- Listings of a store whose continuation token changes the key. Tigris and versitygw write the page's last key
+  into the token as text and replace a character XML cannot carry (a control character other than tab and
+  newline, U+FFFF) with U+FFFD, so the next page started in the wrong place: a 2,000-key prefix listed as 1,200
+  keys, exit 0, at every worker count. A token that is exactly the last key in that form is now set back to the
+  key, which both stores resume from exactly (`token_check.repaired`), by key ranges, folder by folder and in a
+  library walk; an opaque token, as AWS's, holds no U+FFFD and is sent as it came. By key ranges, after a page
+  that ends on such a key, swath also lists from a start key before it, usually one request and at most four
+  pages, and requires the next page to start where that listing continues, else stops with exit 1, cause
+  `protocol`; when that listing would take more, the token is followed unverified (`token_check.unverified`).
+  The folder walk and a library walk do not verify the page after a token.
+- `--all-versions` on Tigris continues past a key holding a control character, where it dropped the versions
+  after it. Tigris writes the versions listing's `NextKeyMarker` the same way, and the next page from it came
+  back empty and final: three versions under a prefix listed as one, exit 0. When a page ends on such a key and its marker is that key as XML
   text with the page's last version id, swath now continues from the key itself, which Tigris resumes from
-  exactly (`versions.markers_repaired`), whether or not the key also holds `%` or `+`. Other stores' markers
-  are followed as sent.
+  exactly (`versions.markers_repaired`); tests in Tigris's form cover keys that also hold `%` or `+` (`p/a%41`,
+  `p/a%`, `p/a+b`). Other stores' markers are followed as sent.
 - `--all-versions` on Ceph RGW no longer stalls on a prefix or key holding `%`, and no longer stops with "raw
   listing out of order" when a range splits. RGW echoes `Prefix` and `KeyMarker` unencoded under
   `encoding-type=url`, which swath decoded, failed on, and asked again without end (0 rows after 30 s); swath
   no longer reads them. RGW also lists the key marker's own versions, which swath now drops (`bound_drops`).
-  Exact at page sizes 1, 2 and 1000 on RGW 19.2.0.
+  Listed exactly on one single-node RGW 19.2.0 on RADOS (bluestore), three test buckets, by key ranges at page
+  sizes 1, 2 and 1000; other builds and configurations are not tested.
 - `--all-versions` on LocalStack follows its `NextKeyMarker`, which LocalStack sends as the raw key under
   `encoding-type=url`, as sent (`versions.markers_as_sent`): decoded, `p/a+b` became `p/a b` and listed one key
   of three, exit 0, and `p/100%` stalled. A marker that neither decodes nor names the page's last entry now stops
   the run with exit 1, cause `protocol`.
-- An S3-compatible store that ends a listing early no longer yields a complete-looking dataset with keys
-  missing. MinIO answers a start key inside a folder with an empty or short final page while keys follow (when
-  more than about `max-keys` keys start with the folder's name followed by a character below `/`); Swath took
-  it as the end of the range and exited 0 (107,651 of 250,000 keys in testing). Swath now checks each such page
+- An S3-compatible store that ends a listing early is caught within the bounds below, where it yielded a
+  complete-looking dataset with keys missing. MinIO answers a start key inside a folder with an empty or short
+  final page while keys follow (when more than about `max-keys` keys start with the folder's name followed by a
+  character below `/`); Swath took it as the end of the range and exited 0 (107,651 of 250,000 keys in testing). Swath now checks each such page
   against the keys and folders the run has listed and asks again; a store that keeps omitting keys stops the
   run with exit 1, cause `omitted_keys`, resumable. A page with nothing listed past it is confirmed by one
   round trip of small requests that these stores answer correctly; the check covers every range, a resumed
