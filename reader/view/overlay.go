@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 
 	seekparquet "github.com/varveio/seekparquet/go"
 	"github.com/varveio/seekparquet/go/experimental/overlay"
@@ -89,7 +90,9 @@ func (o *Overlay) Evidence(ctx context.Context, span seekparquet.Span) (listing.
 	return e, failed(ctx, err)
 }
 
-func (o *Overlay) visit(ctx context.Context, selection seekparquet.Selection, emit func(listing.Entry) error) error {
+// visitEntry serves point lookups and next-entry seeks. A positive limit
+// avoids constructing an entire batch of entries to return its first row.
+func (o *Overlay) visitEntry(ctx context.Context, selection seekparquet.Selection, emit func(listing.Entry) error) error {
 	return o.version.Visit(ctx, selection, func(binding overlay.Binding, clipped seekparquet.Selection) error {
 		if binding.Source == "" {
 			return nil
@@ -106,7 +109,7 @@ func (o *Overlay) visit(ctx context.Context, selection seekparquet.Selection, em
 		}
 		d := decoder{rows: inv.rows, slab: &slab{}}
 		var entries []listing.Entry
-		return inv.sp.Scan(ctx, seekparquet.Query{Selection: clipped, Columns: inv.rows.columns}, nil, func(batch *seekparquet.Batch) error {
+		return inv.sp.Scan(ctx, seekparquet.Query{Selection: clipped, Limit: 1, Columns: inv.rows.columns}, nil, func(batch *seekparquet.Batch) error {
 			entries, err = d.batchEntries(batch, entries)
 			if err != nil {
 				return err
@@ -131,7 +134,7 @@ func (o *Overlay) Lookup(ctx context.Context, key []byte) (listing.LookupResult,
 	}
 	found := make(map[string]*listing.Entry)
 	for _, name := range o.base.keys(key) {
-		if err := o.visit(ctx, seekparquet.Selection{Span: seekparquet.KeySpan(name)}, func(entry listing.Entry) error {
+		if err := o.visitEntry(ctx, seekparquet.Selection{Span: seekparquet.KeySpan(name)}, func(entry listing.Entry) error {
 			found[string(entry.Key)] = cloneEntry(&entry)
 			return nil
 		}); err != nil {
@@ -172,8 +175,8 @@ func (o *Overlay) Lookup(ctx context.Context, key []byte) (listing.LookupResult,
 	return listing.LookupResult{State: state, Entry: entry, Reason: reason, Evidence: e}, nil
 }
 
-// Walk emits only visible rows. Workers is validated but this prototype
-// traverses ranges serially in key order.
+// Walk emits only visible rows through each source's existing batched walker.
+// Workers has the same meaning as Inventory.Walk; one preserves key order.
 func (o *Overlay) Walk(ctx context.Context, request listing.WalkRequest, emit func(listing.WalkBatch) error) (listing.WalkSummary, error) {
 	if err := o.base.checkWalk(request, emit); err != nil {
 		return listing.WalkSummary{}, err
@@ -186,12 +189,35 @@ func (o *Overlay) Walk(ctx context.Context, request listing.WalkRequest, emit fu
 		return listing.WalkSummary{}, err
 	}
 	result := listing.WalkSummary{Evidence: e}
-	err = o.visit(ctx, seekparquet.Selection{Span: seekparquet.PrefixSpan(request.Prefix)}, func(entry listing.Entry) error {
-		if err := emit(listing.WalkBatch{Entries: []listing.Entry{entry}}); err != nil {
+	workers := request.Workers
+	if workers == 0 {
+		workers = runtime.GOMAXPROCS(0)
+	}
+	err = o.version.Visit(ctx, seekparquet.Selection{Span: seekparquet.PrefixSpan(request.Prefix)}, func(binding overlay.Binding, clipped seekparquet.Selection) error {
+		if binding.Source == "" {
+			return nil
+		}
+		inv, release, err := o.resolve(ctx, binding.Source)
+		if err != nil {
 			return err
 		}
-		result.Entries++
-		return nil
+		if release != nil {
+			defer release()
+		}
+		if inv == nil || !inv.rows.local {
+			return invalid("an overlay source is not a local inventory")
+		}
+		walk := walker{inv: inv, emit: emit}
+		if workers > 1 {
+			err = walk.parallel(ctx, clipped, workers)
+		} else {
+			err = walk.scan(ctx, clipped)
+		}
+		result.Entries += walk.entries
+		if walk.emitErr != nil {
+			return walk.emitErr
+		}
+		return failed(ctx, err)
 	})
 	if err != nil {
 		return result, err
@@ -210,7 +236,7 @@ var errOverlayFirst = errors.New("overlay: first visible row found")
 
 func (o *Overlay) first(ctx context.Context, selection seekparquet.Selection) (*listing.Entry, error) {
 	var first *listing.Entry
-	err := o.visit(ctx, selection, func(entry listing.Entry) error {
+	err := o.visitEntry(ctx, selection, func(entry listing.Entry) error {
 		first = cloneEntry(&entry)
 		return errOverlayFirst
 	})
@@ -310,7 +336,8 @@ func (o *Overlay) Page(ctx context.Context, request listing.PageRequest) (listin
 }
 
 // Summarize folds visible rows and preserves the existing per-entry count
-// and grouping rules. File-identity deduplication belongs to package du.
+// and grouping rules. Each visible span uses the source inventory's existing
+// projected-column fold. File-identity deduplication belongs to package du.
 func (o *Overlay) Summarize(ctx context.Context, targets []listing.Target, options listing.SummaryOptions) ([]listing.TargetSummary, listing.Evidence, error) {
 	sel, err := o.base.checkSummary(targets, options)
 	if err != nil {
@@ -336,10 +363,30 @@ func (o *Overlay) Summarize(ctx context.Context, targets []listing.Target, optio
 		var sums tallies
 		if target.Subtree {
 			span = seekparquet.PrefixSpan(target.Key)
-			err := o.visit(ctx, seekparquet.Selection{Span: span}, func(entry listing.Entry) error {
-				if sel.counts(entry.Kind) {
-					sums.add(itemOf(&entry, options.Split), options.Split.SizeBounds)
+			err := o.version.Visit(ctx, seekparquet.Selection{Span: span}, func(binding overlay.Binding, clipped seekparquet.Selection) error {
+				if binding.Source == "" {
+					return nil
 				}
+				inv, release, err := o.resolve(ctx, binding.Source)
+				if err != nil {
+					return err
+				}
+				if release != nil {
+					defer release()
+				}
+				if inv == nil || !inv.rows.local {
+					return invalid("an overlay source is not a local inventory")
+				}
+
+				plan, err := inv.sp.Plan(ctx, []seekparquet.Selection{clipped}, nil, nil)
+				if err != nil {
+					return err
+				}
+				folded, err := inv.fold(ctx, plan.InputRowSpans(), sel, options.Split)
+				if err != nil {
+					return err
+				}
+				merge(&sums, &folded[0])
 				return nil
 			})
 			if err != nil {
@@ -365,7 +412,7 @@ func (o *Overlay) missingDirectory(ctx context.Context, prefix []byte) error {
 	names := o.base.ancestors(prefix)
 	found := make(map[string]*listing.Entry)
 	for _, name := range names {
-		if err := o.visit(ctx, seekparquet.Selection{Span: seekparquet.KeySpan(name)}, func(entry listing.Entry) error {
+		if err := o.visitEntry(ctx, seekparquet.Selection{Span: seekparquet.KeySpan(name)}, func(entry listing.Entry) error {
 			found[string(entry.Key)] = cloneEntry(&entry)
 			return nil
 		}); err != nil {

@@ -79,9 +79,9 @@ func (w *walker) run(ctx context.Context, req listing.WalkRequest) error {
 		workers = runtime.GOMAXPROCS(0)
 	}
 	if workers > 1 {
-		return w.parallel(ctx, req.Prefix, workers)
+		return w.parallel(ctx, seekparquet.Selection{Span: seekparquet.PrefixSpan(req.Prefix)}, workers)
 	}
-	return w.scan(ctx, req.Prefix)
+	return w.scan(ctx, seekparquet.Selection{Span: seekparquet.PrefixSpan(req.Prefix)})
 }
 
 // hand gives emit a batch of entries.
@@ -97,11 +97,11 @@ func (w *walker) hand(entries []listing.Entry) error {
 	return nil
 }
 
-// scan hands emit the rows under prefix, in key order.
-func (w *walker) scan(ctx context.Context, prefix []byte) error {
+// scan hands emit the selected rows in key order.
+func (w *walker) scan(ctx context.Context, selection seekparquet.Selection) error {
 	d := decoder{rows: w.inv.rows, slab: &slab{}}
 	var batch []listing.Entry
-	q := seekparquet.Query{Selection: seekparquet.Selection{Span: seekparquet.PrefixSpan(prefix)}, Columns: w.inv.rows.columns}
+	q := seekparquet.Query{Selection: selection, Columns: w.inv.rows.columns}
 	return w.inv.sp.Scan(ctx, q, nil, func(b *seekparquet.Batch) error {
 		var err error
 		if batch, err = d.batchEntries(b, batch); err != nil {
@@ -111,11 +111,11 @@ func (w *walker) scan(ctx context.Context, prefix []byte) error {
 	})
 }
 
-// parallel hands emit the rows under prefix as workers scan them: each
+// parallel hands emit the selected rows as workers scan them: each
 // worker decodes its batch and waits while the walk's goroutine hands it
 // to emit, so that the batch stays valid until emit returns.
-func (w *walker) parallel(ctx context.Context, prefix []byte, workers int) error {
-	plan, err := w.inv.sp.Plan(ctx, []seekparquet.Selection{{Span: seekparquet.PrefixSpan(prefix)}}, w.inv.rows.columns, nil)
+func (w *walker) parallel(ctx context.Context, selection seekparquet.Selection, workers int) error {
+	plan, err := w.inv.sp.Plan(ctx, []seekparquet.Selection{selection}, w.inv.rows.columns, nil)
 	if err != nil {
 		return err
 	}
