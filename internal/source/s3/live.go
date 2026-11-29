@@ -45,7 +45,7 @@ func OpenLive(ctx context.Context, opt Options) (*Live, error) {
 	if err != nil {
 		return nil, failure(ctx, err)
 	}
-	return &Live{bucket: opt.Bucket, client: p.client.(*client.Client), location: location(opt, p.region), r2: r2Endpoint(opt.Endpoint)}, nil
+	return &Live{bucket: opt.Bucket, client: p.client.(*client.Client), location: location(opt, p.region), r2: opt.r2()}, nil
 }
 
 // location names the bucket the client reaches by what decides which

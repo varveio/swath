@@ -50,8 +50,8 @@ Notable changes per release. The human summary of the current release is in the
   ([Azure Blob](docs/sources/azure.md)).
 - `--s3-listing auto|range|tree` (S3). `tree` lists a bucket folder by folder: each folder is read whole by
   continuation tokens, checked and sorted, relying on no listing order and no start key, and the output is in
-  byte order as before. `auto`, the default, lists by key ranges as before, except on a Cloudflare R2 endpoint
-  (a host under `r2.cloudflarestorage.com`), where it walks folders and says so: R2 does not list keys in byte
+  byte order as before. `auto`, the default, lists by key ranges as before, except on Cloudflare R2 (a host
+  under `r2.cloudflarestorage.com`, or `--s3-compat r2`), where it walks folders and says so: R2 does not list keys in byte
   order, and by key ranges a listing there could miss keys and exit 0 (40 folder markers in one measured run).
   `--s3-listing range` keeps the range engine on R2, with a warning. The folder walk holds a folder in memory
   (at most 64 MiB for one, 256 MiB at once; past that the run stops with `folder_limit`), takes no
@@ -65,6 +65,17 @@ Notable changes per release. The human summary of the current release is in the
   default and the same memory bounds. Not supported: `--anonymous`, versions, `swath resume`, `--seed-from`
   and the range-engine controls. The reader gains the schema (`reader.VercelObjectsV1`, `VercelObject`,
   `DecodeVercelObject`), and `verify.py` checks such a dataset ([Vercel Blob](docs/sources/vercel.md)).
+- `--s3-compat auto|s3|r2|b2` (S3) says which S3-compatible store a bucket is on, for the differences from S3
+  that swath allows for. `auto`, the default, reads the endpoint's host name (Cloudflare R2, Backblaze B2, else
+  S3); `r2` and `b2` name the store behind another host name, and `s3` allows for no difference. In the library,
+  `ListOptions.S3Compat`.
+- Backblaze B2 is listed through its S3 API (`--endpoint-url https://s3.REGION.backblazeb2.com`). Its current
+  objects list as S3's do. swath allows for three differences of B2's: a listing continues past a page that
+  ends on a 1,024-byte key, where B2 refuses its own continuation token and every other client stops;
+  `--all-versions` pages, which B2 sends with delete markers before versions and with `is_latest` repeated on
+  continuation pages, are put in S3's order; and common prefixes sorted by their URL-encoded text are accepted.
+  A dataset cannot be written to B2, which has no conditional writes: such an `-o` is refused before listing
+  ([S3-compatible stores](docs/sources/s3.md#s3-compatible-stores)).
 
 ### Changed
 
@@ -129,6 +140,11 @@ Notable changes per release. The human summary of the current release is in the
   namespace reads are refused, swath asks one small listing, and if it returns a directory the account is
   walked as hierarchical (above), with what that listing does not support refused. A run of such an account
   that was interrupted under an earlier version cannot be resumed; start it again.
+- `--all-versions` on S3 and S3-compatible stores: a key with a second entry marked latest now stops the run
+  (exit 1, cause `protocol`) instead of writing two `is_latest` rows for it. S3 marks exactly one. A run stopped
+  this way can be resumed; a version removed while the listing crosses it can cause it once.
+- The library's one-level page (`Page`) accepts common prefixes that a store sent out of byte order, and sorts
+  them, where it refused the page.
 
 ### Fixed
 
