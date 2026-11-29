@@ -24,7 +24,10 @@ certifies nothing else about the store. Stores change without notice; [check you
 
 ## Results
 
-A cell says what deviated, or ✓ when every check of that group conforms. A deviation is **silent** when a
+A cell says what deviated or differed. ✓ means every check of the group that ran there conformed; a check
+that was skipped or not judged (a key the store refused, an answer it could not give) covers nothing, and a
+cell names it rather than count it as a pass; `read-only` marks the groups a store that cannot be written
+does not run. A deviation is **silent** when a
 client that follows S3's rules gets wrong output and cannot tell, **stop** when it gets an answer it can see is
 wrong, and **minor** when a listing is not harmed. **Differs** is unlike AWS where AWS promises nothing. All
 runs were on 2026-11-29 from one 4-vCPU Linux host; the hosted services do not disclose their versions.
@@ -40,8 +43,8 @@ runs were on 2026-11-29 from one 4-vCPU Linux host; the hosted services do not d
 | [LocalStack](#localstack) 3.8 | stores NUL; an invalid-UTF-8 prefix lists nothing (differs) | byte order; `start-after` decoded twice (silent) | repeated tokens (silent); 1,001 keys (minor) | common prefixes out of byte order; the bound's folder returned (stop) | raw markers, not XML (stop) | `If-Match` with a wrong ETag writes (silent) |
 | [SeaweedFS](#seaweedfs) 4.55 | `//` folded (silent); a 1,024-byte key answers 503, an invalid-UTF-8 prefix 500 (not judged) | ✓ | ✓ | ✓ | ✓ | ✓ |
 | [versitygw](#versitygw) 1.11.0 | `//` folded (silent); NUL and 1,024-byte keys answer 500 (not judged); an invalid-UTF-8 prefix matched as raw bytes (differs) | ✓ | repeated tokens (silent) | ✓ | control characters renamed (silent) | ✓ |
-| [Garage](#garage) 2.1.0 | stores a 1,025-byte key (differs); an invalid-UTF-8 prefix refused 403 (not judged) | ✓ | ✓ | the bound's folder returned (stop) | no versioning | `If-None-Match: *` overwrites (silent) |
-| [moto](#moto) 5.2.6 | stores NUL and 1,025-byte keys; refuses a key ending in a newline; an invalid-UTF-8 prefix lists nothing (differs) | ✓ | 1,001 keys (minor) | ✓ | `encoding-type` ignored, not XML (stop) | ✓ |
+| [Garage](#garage) 2.1.0 | stores a 1,025-byte key (differs) | ✓ | ✓ | the bound's folder returned (stop) | no versioning | `If-None-Match: *` overwrites (silent) |
+| [moto](#moto) 5.2.6.dev0 | stores NUL and 1,025-byte keys; refuses a key ending in a newline; an invalid-UTF-8 prefix lists nothing (differs) | ✓ | 1,001 keys (minor) | ✓ | `encoding-type` ignored, not XML (stop) | ✓ |
 | [s3proxy](#s3proxy) | UTF-16 order (stop); refuses `.` and `..` (differs) | ✓ | UTF-16 order (stop) | ✓ | ✓ | ✓ |
 | `swath-replay` | ✓ | ✓ | ✓ | ✓ | read-only | read-only |
 
@@ -56,9 +59,13 @@ and `max-keys-cap`; **folders** is `delimiter-spellings`, `prefixes-encoded-orde
 `metadata`. `swath-s3check -list` gives each check's rule and, for a documented one, the AWS page that states it.
 
 The runs used the checker at `fca0386f`. Since then it reports an entry at or before `start-after` as a stop,
-not silent, a 200 whose body holds what XML 1.0 cannot carry as a stop, not an error, and the three rules AWS documents (1,000 keys a page;
-no common prefix at or before `start-after`; common prefixes in byte order) as deviations, not differences: the
-table uses those readings.
+not silent, a 200 whose body holds what XML 1.0 cannot carry as a stop, not an error (the checks ask for
+`encoding-type=url`, under which AWS encodes what it returns; without it AWS
+[warns](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectVersions.html) that such keys can make a
+response XML 1.0 parsers refuse), the three rules AWS documents (1,000 keys a page; no common prefix at or
+before `start-after`; common prefixes in byte order) as deviations, not differences, and Garage's 403 to a
+signed invalid-UTF-8 prefix, when the same credentials list a valid one, as the refusal AWS gives, so it
+conforms: the table uses those readings.
 
 ## The stores
 
@@ -103,9 +110,11 @@ checked that way.
 
 A single-node cluster in Docker (`quay.io/ceph/demo:latest-squid`: RGW 19.2.0 on BlueStore, and RGW 19.2.3
 against the same cluster), the bucket index in 11, 7 and 1 shards: the same results each time, and 20 checks
-conform. With `encoding-type=url`, RGW does not encode the echoed `Prefix`, `KeyMarker` or the continuation
-tokens, so a key holding a control character or U+FFFF comes back as XML that XML 1.0 forbids, which strict
-parsers refuse; read leniently, those listings are correct. `If-Match` with the ETag exactly as RGW serves it,
+conform. With `encoding-type=url`, RGW does not encode the `Prefix` and `KeyMarker` it echoes from the request,
+nor the continuation tokens, though it encodes the `NextKeyMarker` it sends (the echoed `KeyMarker` of
+`…/x\x01` comes back as `…/x&#x01;`, the `NextKeyMarker` before it as `…%2Fx%01`), so a key holding a control
+character or U+FFFF comes back as XML that XML 1.0 forbids, which strict parsers refuse; read leniently, those
+listings are correct. `If-Match` with the ETag exactly as RGW serves it,
 quoted, answers 412 (unquoted, 200), and `If-Match` on a missing key answers 412, not 404. RGW's experimental
 SQLite backend (`dbstore`) fails many more checks; that is not how Ceph is deployed.
 
@@ -153,7 +162,8 @@ It writes small fixtures under a fresh prefix of the scratch buckets and deletes
 prints a verdict for each check, and `-v` the rule behind it and every finding. `-receipt` keeps each check's
 requests and the store's answers (bodies cut at 64 KiB; request headers and bodies, and the preflight's and the
 cleanup's exchanges, are not kept), with signing echoes, owner ids, the run's key ids and session tokens, and
-account-like host labels scrubbed. Exit status 0 means no check that ran deviated or erred:
+account-like host labels scrubbed (a scrub aimed at those, not a guarantee; the receipt is written readable by
+its owner only). Exit status 0 means no check that ran deviated or erred:
 each conforms, differs or was skipped, and a skipped check (the versions checks without `-versions-bucket`)
 covers nothing. 1 means one deviates, and 2 an error, or objects it could not show deleted (it prints the
 command that finishes the cleanup). `go run` reports any failure as 1, so build the binary to tell them apart. A store that can only be listed is checked on a fixture: `-fixture FILE -root ROOT` writes the keys,

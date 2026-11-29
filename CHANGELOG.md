@@ -173,22 +173,27 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
-- A store whose continuation token changes the key no longer yields a complete-looking listing with keys
-  missing. Tigris writes the page's last key into the token as text and replaces a character XML cannot carry
-  (a control character other than tab and newline, U+FFFF) with U+FFFD, so the next page started in the wrong
-  place: a 2,000-key prefix listed as 1,200 keys, exit 0, at every worker count. After a page that ends on such
-  a key, swath now asks once from a start key before it and requires the next page to start where that answer
-  continues, else stops with exit 1, cause `protocol`. One request on such pages; nothing else changes. The
-  folder walk and versions listings are not checked.
-- An S3-compatible store that ends a listing early no longer yields a complete-looking dataset with keys
-  missing. MinIO answers a start key inside a folder with an empty or short final page while keys follow (when
+- A listing by key ranges on a store whose continuation token changes the key now stops instead of yielding a
+  complete-looking listing with keys missing, where the check below reaches it. Tigris writes the page's last
+  key into the token as text and replaces a character XML cannot carry (a control character other than tab and
+  newline, U+FFFF) with U+FFFD, so the next page started in the wrong place: a 2,000-key prefix listed as 1,200
+  keys, exit 0, at every worker count. After a page that ends on such a key, swath now lists from a start key
+  before it and requires the next page to start where that answer continues, else stops with exit 1, cause
+  `protocol`. It takes up to four requests on such pages; a token whose next entry lies further away is not
+  checked (counted as unverified). The folder walk and versions listings are not checked, and a token that
+  changes a key XML can carry is not caught.
+- A listing by key ranges on an S3-compatible store that ends a listing early now stops in the cases below
+  instead of yielding a complete-looking dataset with keys missing. MinIO answers a start key inside a folder
+  with an empty or short final page while keys follow (when
   more than about `max-keys` keys start with the folder's name followed by a character below `/`); Swath took
   it as the end of the range and exited 0 (107,651 of 250,000 keys in testing). Swath now checks each such page
   against the keys and folders the run has listed and asks again; a store that keeps omitting keys stops the
   run with exit 1, cause `omitted_keys`, resumable. A page with nothing listed past it is confirmed by one
   round trip of small requests that these stores answer correctly; the check covers every range, a resumed
   `--sequential` chain and a resumed first page, and adds a few requests a run on correct stores (1 to 6 on AWS).
-  Only keys modified before the run started count, so writes at the end of a busy bucket do not keep a run going.
+  Only keys modified at least a minute before the run started count as evidence, so writes at the end of a busy
+  bucket do not keep a run going, and an omission is not caught where every key the run has listed past it is
+  newer than that.
   Versions listings are not checked yet (#265).
 
 - `swath du --allocated`: the view's heading says `on disk`, not `size`, and the closing line gives the space on
