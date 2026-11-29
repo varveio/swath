@@ -106,10 +106,21 @@ func objectBytes(o *Object) int64 {
 // from a start-after; objects mapped to rows as the range engine maps them.
 type folderLister struct{ p *Provider }
 
+// treeMinPage is the fewest entries a folder's page asks for. At max-keys 1
+// stores end delimited listings early, marked final: Tigris answers a
+// folder with its marker alone, MinIO a top level with one folder and then
+// an empty page (measured 2026-11-29), so --page-size 1 walked 32 and 1 of
+// 1,235 keys and exited 0. Both answer max-keys 2 whole.
+const treeMinPage = 2
+
 func (l folderLister) ListFolder(ctx context.Context, prefix, token string) (*tree.FolderPage[Object], error) {
 	opt := &l.p.opt
+	size := opt.Policy.PageSize
+	if size != 0 {
+		size = max(size, treeMinPage)
+	}
 	out, err := l.p.client.ListObjectsV2(ctx, &client.ListInput{Bucket: opt.Bucket, Prefix: prefix, Delimiter: "/",
-		ContinuationToken: token, MaxKeys: opt.Policy.PageSize, FetchOwner: opt.FetchOwner})
+		ContinuationToken: token, MaxKeys: size, FetchOwner: opt.FetchOwner})
 	if err != nil {
 		return nil, err
 	}

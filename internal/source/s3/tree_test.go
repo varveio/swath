@@ -382,7 +382,7 @@ func TestListingFromRoute(t *testing.T) {
 // case per class (the delimiter's structure, raw-prefix membership, the
 // token chain); the tree core's TestDelimitedValidation covers every kind.
 func TestTreeMalformed(t *testing.T) {
-	keys := []string{"a/b", "a/c", "a/d/x", "e"}
+	keys := []string{"a/b", "a/c", "a/d/x", "a/f", "a/g", "e"} // a/ is three pages at the walk's least, two entries
 	for _, tc := range []struct {
 		name, counter string
 		edit          func(q url.Values, p *s3test.R2Page)
@@ -407,7 +407,7 @@ func TestTreeMalformed(t *testing.T) {
 			f, u := r2Bucket(t, keys)
 			f.Edit = tc.edit
 			opt := r2Options(u)
-			opt.Listing, opt.Policy.PageSize = ListingTree, 1
+			opt.Listing, opt.Policy.PageSize = ListingTree, treeMinPage
 			rows, o, err := treeList(t, "s3://bkt", opt, 2)
 			if !errors.Is(err, source.ErrProtocol) {
 				t.Fatalf("err %v, rows %q", err, keysOf(rows))
