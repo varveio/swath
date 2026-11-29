@@ -25,6 +25,21 @@ Pages, lookups and walks answer from the location as it is during the call. To a
 instead, or for the totals under several prefixes (a summary), open it with the `reader/view` package
 ([the inventory view](../reader/README.md#the-inventory-view)).
 
+## Require the library
+
+```bash
+go get github.com/varveio/swath@vX.Y.Z
+```
+
+The repository is one Go module: `reader`, `objfile`, `source` and `command` are packages of
+`github.com/varveio/swath`, and a program builds only the ones it imports. In 0.4.0 and 0.5.0-rc.1 `reader` and
+`objfile` were modules with versions of their own. A program that required them moves by requiring the module
+and dropping the old requirements, or Go reports an ambiguous import:
+
+```bash
+go get github.com/varveio/swath@vX.Y.Z github.com/varveio/swath/reader@none github.com/varveio/swath/objfile@none
+```
+
 ## Open by address
 
 ```go
@@ -283,7 +298,7 @@ What differs from S3:
   byte order, and while a level is sorted each of its pages reads it whole again. A longer level is paged in Azure's
   order and checked, and is `listing.ErrUnsupported` from the page where it shows a key out of byte order: sorting each
   page cannot make byte order across pages.
-- **Hierarchical namespaces.** Unlike the command, the library lists them. Azure lists each directory as a prefix and
+- **Hierarchical namespaces.** The library pages and looks up a hierarchical namespace's levels; its walk does not (below). Azure lists each directory as a prefix and
   as a blob marked `hdi_isfolder=true`; a page has it once, as the prefix, and a lookup of the directory's name answers
   present with the prefix's entry. A level longer than one answer that holds a directory is `listing.ErrUnsupported`.
   User metadata can mark a flat namespace's blob the same way, so the first marked blob makes the source ask the
@@ -296,7 +311,8 @@ What differs from S3:
   permission to list the container's blobs; a lookup needs permission to read the blob's properties, and to list to show
   a key absent. A request is reported to an `objfile.Observer` as a list request (List Blobs, the probe included) or a
   metadata request (Get Blob Properties, and the namespace's calls, unnamed).
-- **Walks.** A walk lists a flat namespace only, as the command does: each walk first asks the
+- **Walks.** A walk lists a flat namespace only (the command lists a hierarchical one directory by directory; the
+  library's walk does not yet): each walk first asks the
   account's namespace with the same calls, and a hierarchical namespace, or one they cannot read, is
   `listing.ErrUnsupported` before any listing. Its ranges are listed in byte order whatever order Azure lists in.
 
@@ -499,5 +515,9 @@ from the program, call `List` in a child process the program starts. A local sou
 `ListOptions` takes no opened directory yet.
 
 ## Not in the library yet
+
+A walk of a Cloudflare R2 bucket is `listing.ErrUnsupported`: R2 does not list keys in byte order, and the folder
+walk the command uses there is not offered to a walk yet; pages and lookups work. There is no Vercel Blob
+source in the library: `source.Open` takes no `vercel://` address.
 
 A walk on a local directory reports no observer requests. A source's request limits hold within one process only.

@@ -33,13 +33,15 @@ tool; it is described with the [internals](../internals/diagnostics.md).
 
 | Form | Source |
 |---|---|
-| `s3://BUCKET[/PREFIX]` | an Amazon S3 bucket, or an S3-compatible store with `--endpoint-url` |
+| `s3://BUCKET[/PREFIX]` | an Amazon S3 bucket, or an S3-compatible store with `--endpoint-url` (Cloudflare R2, Backblaze B2, MinIO: `--s3-compat`) |
 | `gs://BUCKET[/PREFIX]` | a Google Cloud Storage bucket |
 | `az://ACCOUNT/CONTAINER[/PREFIX]` | an Azure Blob Storage container; `https://ACCOUNT.blob.core.windows.net/CONTAINER[/PREFIX]` is the same source |
+| `vercel://store_ID[/PREFIX]` | a Vercel Blob store (its token in `BLOB_READ_WRITE_TOKEN`) |
 | a path | a local or mounted directory, or a single file |
 
 The scheme is matched in any case (`S3://bucket`). The prefix is a key prefix, not a directory:
-`s3://bucket/logs` lists `logs/` and `logs-old/`, `s3://bucket/logs/` only `logs/`. Each source's URL form,
+`s3://bucket/logs` lists `logs/` and `logs-old/`, `s3://bucket/logs/` only `logs/` (on an Azure hierarchical
+namespace it must name a directory, ending in `/`). Each source's URL form,
 credentials and limits are in [Sources](../sources/README.md).
 
 ### Command line
