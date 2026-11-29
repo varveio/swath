@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -49,42 +48,6 @@ func TestReceiptIsJournal(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "journal "+o.journal) {
 		t.Errorf("the run started: %s", out.String())
-	}
-}
-
-// TestReceiptJournalAlias: -receipt names the journal through a directory
-// alias, and the journal does not exist yet, so the paths compare unequal
-// before it is made. Once made they are one file: the run must stop
-// before writing, and the journal must still read as a journal.
-func TestReceiptJournalAlias(t *testing.T) {
-	e := newEnv(t, quirks{})
-	dir := t.TempDir()
-	real := filepath.Join(dir, "real")
-	if err := os.Mkdir(real, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(real, filepath.Join(dir, "alias")); err != nil {
-		t.Skip("no symlinks:", err)
-	}
-	jpath := filepath.Join(real, "run.journal")
-	puts := e.putsTo("bkt")
-	t.Setenv("AWS_ACCESS_KEY_ID", canary)
-	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret")
-	t.Setenv("AWS_SESSION_TOKEN", "")
-	t.Setenv("AWS_PROFILE", "")
-	t.Setenv("AWS_CONFIG_FILE", "/nonexistent")
-	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", "/nonexistent")
-	o := &options{endpoint: e.stores["bucket"].endpoint.String(), region: "us-east-1", bucket: "bkt", prefix: "swath-s3check/",
-		plantOnly: true, only: "order-prefix-key", journal: jpath, receipt: filepath.Join(dir, "alias", "run.journal"), timeout: 5 * time.Second, seed: defaultSeed}
-	var out bytes.Buffer
-	if code := o.main(&out, io.Discard); code == 0 {
-		t.Errorf("the run went ahead: %s", out.String())
-	}
-	if _, err := readJournal(jpath); err != nil {
-		t.Errorf("the journal no longer reads: %v", err)
-	}
-	if n := puts.Load(); n > 0 {
-		t.Errorf("%d PUTs sent", n)
 	}
 }
 

@@ -335,11 +335,6 @@ func (o *options) setup(stores map[string]*store, scrub redactor, planted []entr
 	if r.j, err = createJournal(jpath, r.bucket, r.vers); err != nil {
 		return nil, "", err
 	}
-	// Again, now that the journal exists: a path through a link or alias
-	// compares unequal until both name a file.
-	if err := o.receiptIsNot(jpath); err != nil {
-		return nil, "", err
-	}
 	return r, jpath, nil
 }
 

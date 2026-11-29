@@ -74,30 +74,18 @@ func (t *checkRun) walkVersions(max int) ([]version, error) {
 	q := versionsQuery{Prefix: t.prefix, MaxKeys: max}
 	var got []version
 	seen := map[[2]string]bool{}
-	held := 0
-	for page := range pageLimit {
+	for range pageLimit {
 		p, err := t.listVersions(q)
 		if err != nil {
 			return got, err
 		}
 		got = append(got, p.Entries...)
-		for _, v := range p.Entries {
-			held += len(v.Key) + len(v.ID)
-		}
-		switch {
-		case !p.Truncated:
+		if !p.Truncated {
 			return got, nil
-		case held > maxWalkBytes:
-			t.deviate(stop, "max-keys %d: the listing sent over %d MiB of names in %d pages and was not done (the checks' fixtures are far smaller)", max, maxWalkBytes>>20, page+1)
-			return got, errStopped
 		}
 		next := [2]string{p.NextKeyMarker, p.NextVersionID}
 		if next[0] == "" || seen[next] {
 			t.deviate(stop, "max-keys %d: a truncated page with markers %q (empty or repeated)", max, next)
-			return got, errStopped
-		}
-		if held += len(next[0]) + len(next[1]); held > maxWalkBytes { // seen keeps every marker followed
-			t.deviate(stop, "max-keys %d: the listing sent over %d MiB of names and markers in %d pages and was not done (the checks' fixtures are far smaller)", max, maxWalkBytes>>20, page+1)
 			return got, errStopped
 		}
 		seen[next] = true

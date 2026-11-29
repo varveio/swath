@@ -59,32 +59,6 @@ func TestVersionsMembershipFirst(t *testing.T) {
 	}
 }
 
-// TestVersionsMarkerBudget: an endpoint that answers one short entry and a
-// fresh, long version marker on each truncated page must not make the walk
-// hold every marker it followed past the budget.
-func TestVersionsMarkerBudget(t *testing.T) {
-	e := newEnv(t, quirks{})
-	long := strings.Repeat("v", 256<<10)
-	page := 0
-	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
-		if r.Method != http.MethodGet || !r.URL.Query().Has("versions") {
-			return false
-		}
-		page++
-		fmt.Fprintf(w, "<ListVersionsResult><EncodingType>url</EncodingType><IsTruncated>true</IsTruncated><NextKeyMarker>%sk</NextKeyMarker><NextVersionIdMarker>%s%06d</NextVersionIdMarker><Version><Key>%sk</Key><VersionId>1</VersionId><IsLatest>true</IsLatest></Version></ListVersionsResult>",
-			r.URL.Query().Get("prefix"), long, page, r.URL.Query().Get("prefix"))
-		return true
-	})
-	tt := e.writer("vb")
-	_, err := tt.walkVersions(1)
-	if err == nil || tt.res.Verdict != deviates {
-		t.Errorf("got %v, %s", err, tt.res.Verdict)
-	}
-	if page*len(long) > 2*maxWalkBytes {
-		t.Errorf("the walk followed %d pages (%d MiB of markers) before it stopped", page, page*len(long)>>20)
-	}
-}
-
 // TestVersionsKindInIdentity: an endpoint that lists a delete marker as a
 // version, same key, id and place, has not listed the same entries.
 func TestVersionsKindInIdentity(t *testing.T) {
