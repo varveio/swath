@@ -28,9 +28,6 @@ import (
 // after its last published key to exactly the dataset of an uninterrupted
 // run: every key once, in byte order, each part byte for byte. The resume
 // keeps the published parts and fetches only the rows after them.
-//
-// This replaces TestTreeRunInterruptedNotResumable, which asserted the
-// opposite (a notice, resumable false, swath resume refused).
 func TestTreeRunInterruptedResumes(t *testing.T) {
 	s3test.NoCredentials(t)
 	var keys []string

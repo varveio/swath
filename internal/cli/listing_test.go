@@ -40,7 +40,7 @@ func TestListingFlag(t *testing.T) {
 	}{
 		{"default", nil, []string{"--endpoint-url", "http://127.0.0.1:1"}, false, ""},
 		{"range", nil, []string{"--endpoint-url", "http://127.0.0.1:1", "--s3-listing", "range"}, false, ""},
-		{"tree", nil, []string{"--endpoint-url", "http://127.0.0.1:1", "--s3-listing=tree"}, true, source.WarnTreeListing},
+		{"tree", nil, []string{"--endpoint-url", "http://127.0.0.1:1", "--s3-listing=tree"}, true, ""},
 		{"r2 flag", nil, []string{"--endpoint-url", r2}, true, source.WarnTreeListing},
 		{"r2 env", map[string]string{"AWS_ENDPOINT_URL": r2}, nil, true, source.WarnTreeListing},
 		{"r2 env s3", map[string]string{"AWS_ENDPOINT_URL_S3": r2, "AWS_ENDPOINT_URL": "http://127.0.0.1:1"}, nil, true, source.WarnTreeListing},
@@ -63,12 +63,9 @@ func TestListingFlag(t *testing.T) {
 			if isTree != tc.tree {
 				t.Fatalf("opened %T", src)
 			}
-			// A notice for R2's default only; an explicit tree is told at
-			// a dataset run (TestTreeDatasetNotResumable).
+			// A notice for R2's default only: a folder walk asked for by
+			// name is told nothing.
 			want := tc.warn
-			if tc.name == "tree" {
-				want = ""
-			}
 			if (want == "") != (len(warned) == 0) || want != "" && (len(warned) != 1 || warned[0] != want) {
 				t.Fatalf("warned %q, want %q", warned, want)
 			}

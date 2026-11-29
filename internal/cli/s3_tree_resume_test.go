@@ -110,9 +110,6 @@ func sameParts(t *testing.T, ref, got string) {
 // resume lists only what follows the last published key: it fetches the
 // bucket's rows less those it retained, and reads again only the folders
 // on that key's path. A resume of the finished dataset finds it complete.
-//
-// This replaces TestTreeDatasetNotResumable, which asserted the opposite
-// (no journal, a notice, the resume refused).
 func TestTreeDatasetResumes(t *testing.T) {
 	s3test.NoCredentials(t)
 	keys := resumeKeys()
@@ -129,6 +126,15 @@ func TestTreeDatasetResumes(t *testing.T) {
 	}
 	if got := datasetKeys(t, ref); !slices.Equal(got, keys) {
 		t.Fatalf("the uninterrupted run holds %d keys, want %d", len(got), len(keys))
+	}
+	d, err := reader.OpenDir(context.Background(), ref, seekparquet.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := string(d.Metadata().SchemaID)
+	d.Close()
+	if id != s3.Schema.Info.ID {
+		t.Fatalf("schema %s", id)
 	}
 	if _, err := inventory.Run(context.Background(), treeResumeConfig(u, ref, true)); !errors.Is(err, inventory.ErrComplete) {
 		t.Fatalf("resume of the finished dataset: %v", err)
