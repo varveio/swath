@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"time"
 
@@ -33,10 +34,24 @@ type AcquiredRow struct {
 // or kind. A false completion leaves no usable rows. The limits bound rows
 // and retained key and link-target bytes across all selections.
 func (o *Overlay) AcquiredRows(ctx context.Context, selections []seekparquet.Selection, identities map[FileIdentity]struct{}, limit, byteLimit int) ([]AcquiredRow, bool, error) {
+	return o.acquiredRows(ctx, selections, identities, limit, byteLimit, nil)
+}
+
+// AcquiredRowsWithLinkBound also counts rows reporting nlink > 1 throughout
+// these selections, even for identities outside the match set. This is an
+// upper bound on distinct identities a du tally could remember. Counting
+// directory link counts can only overestimate the bound.
+func (o *Overlay) AcquiredRowsWithLinkBound(ctx context.Context, selections []seekparquet.Selection, identities map[FileIdentity]struct{}, limit, byteLimit int) ([]AcquiredRow, int64, bool, error) {
+	var bound int64
+	rows, complete, err := o.acquiredRows(ctx, selections, identities, limit, byteLimit, &bound)
+	return rows, bound, complete, err
+}
+
+func (o *Overlay) acquiredRows(ctx context.Context, selections []seekparquet.Selection, identities map[FileIdentity]struct{}, limit, byteLimit int, linkBound *int64) ([]AcquiredRow, bool, error) {
 	if limit < 0 || byteLimit < 0 {
 		return nil, false, invalid("negative acquired row limit")
 	}
-	if identities != nil && len(identities) == 0 {
+	if identities != nil && len(identities) == 0 && linkBound == nil {
 		return nil, true, nil
 	}
 	var rows []AcquiredRow
@@ -52,7 +67,7 @@ func (o *Overlay) AcquiredRows(ctx context.Context, selections []seekparquet.Sel
 				return errIncomplete
 			}
 
-			spans, exact, err := matchingFileSpans(ctx, inv, clipped, identities)
+			spans, exact, err := matchingFileSpans(ctx, inv, clipped, identities, linkBound)
 			if err != nil {
 				return err
 			}
@@ -120,12 +135,22 @@ func (o *Overlay) AcquiredRows(ctx context.Context, selections []seekparquet.Sel
 
 // matchingFileSpans reads only identity values to choose which shards need
 // keys and stat fields. A second pass rechecks each candidate row individually.
-func matchingFileSpans(ctx context.Context, inv *Inventory, selection seekparquet.Selection, wanted map[FileIdentity]struct{}) ([]seekparquet.RowSpan, bool, error) {
-	plan, err := inv.sp.Plan(ctx, []seekparquet.Selection{selection}, nil, nil)
+func matchingFileSpans(ctx context.Context, inv *Inventory, selection seekparquet.Selection, wanted map[FileIdentity]struct{}, linkBound *int64) ([]seekparquet.RowSpan, bool, error) {
+	columns := []string{"dev", "inode"}
+	if linkBound != nil {
+		columns = append(columns, "nlink")
+	} else if wanted == nil {
+		columns = inv.rows.columns
+	}
+	plan, err := inv.sp.Plan(ctx, []seekparquet.Selection{selection}, columns, nil)
 	if err != nil {
 		return nil, false, err
 	}
-	if wanted == nil {
+	expected, exact := plan.Count()
+	if !exact {
+		return nil, false, nil
+	}
+	if wanted == nil && linkBound == nil {
 		return plan.InputRowSpans(), true, nil
 	}
 	shards, err := plan.Split(ctx, 32, nil)
@@ -136,9 +161,14 @@ func matchingFileSpans(ctx context.Context, inv *Inventory, selection seekparque
 	for _, shard := range shards {
 		spans = append(spans, shard.InputRowSpans()...)
 	}
-	fold := seekparquet.Fold[bool]{
-		Columns: []string{"dev", "inode"},
-		Add: func(hit *bool, b *seekparquet.ValueBatch) error {
+	type shardMatch struct {
+		hit          bool
+		linked, rows int64
+	}
+	fold := seekparquet.Fold[shardMatch]{
+		Columns: columns,
+		Add: func(m *shardMatch, b *seekparquet.ValueBatch) error {
+			m.rows += int64(b.Len())
 			dev, ino := b.Column(0), b.Column(1)
 			if err := present(dev, "dev", seekparquet.KindInt64); err != nil {
 				return err
@@ -146,11 +176,25 @@ func matchingFileSpans(ctx context.Context, inv *Inventory, selection seekparque
 			if err := present(ino, "inode", seekparquet.KindInt64); err != nil {
 				return err
 			}
-			if !*hit {
+			if linkBound != nil {
+				links := b.Column(2)
+				if err := present(links, "nlink", seekparquet.KindInt32); err != nil {
+					return err
+				}
+				for i := range b.Len() {
+					if !links.IsNull(i) && links.Uint32(i) > 1 {
+						m.linked++
+					}
+				}
+			}
+			if wanted == nil {
+				m.hit = true
+			}
+			if !m.hit {
 				for i := range b.Len() {
 					if !dev.IsNull(i) && !ino.IsNull(i) {
 						if _, ok := wanted[FileIdentity{dev.Uint64(i), ino.Uint64(i)}]; ok {
-							*hit = true
+							m.hit = true
 							break
 						}
 					}
@@ -158,20 +202,32 @@ func matchingFileSpans(ctx context.Context, inv *Inventory, selection seekparque
 			}
 			return nil
 		},
-		Merge: func(dst, src *bool) { *dst = *dst || *src },
+		Merge: func(dst, src *shardMatch) {
+			dst.hit = dst.hit || src.hit
+			dst.linked += src.linked
+			dst.rows += src.rows
+		},
 	}
 	values, err := seekparquet.FoldRows(ctx, inv.sp, spans, fold, seekparquet.FoldOptions{Workers: 4}, nil)
 	if err != nil || len(values) != len(spans) {
 		return nil, false, err
 	}
 	var chosen []seekparquet.RowSpan
+	var checked int64
 	for i, result := range values {
 		if result.Status != seekparquet.FoldExact {
 			return nil, false, nil
 		}
-		if result.Value {
+		checked += result.Value.rows
+		if linkBound != nil {
+			*linkBound += min(result.Value.linked, math.MaxInt64-*linkBound)
+		}
+		if result.Value.hit {
 			chosen = append(chosen, spans[i])
 		}
+	}
+	if checked != expected {
+		return nil, false, nil
 	}
 	return chosen, true, nil
 }

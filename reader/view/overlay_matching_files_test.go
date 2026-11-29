@@ -39,4 +39,9 @@ func TestOverlayMatchingFilesChecksActualIDsAndDeclinesPartialAnswers(t *testing
 		*got[1].Entry.Links != 1 || got[1].Source != "base" || !got[1].Finished.Equal(at) {
 		t.Fatalf("bounded matches = %+v, complete %t, error %v", got, ok, err)
 	}
+	_, bound, ok, err := o.AcquiredRowsWithLinkBound(t.Context(), selections, wanted, 2, 2)
+	if err != nil || !ok || bound != 2 {
+		t.Fatalf("link bound = %d, complete %t, error %v; want both linked rows, including the unmatched device", bound, ok, err)
+	}
+
 }
