@@ -5,8 +5,8 @@ scheme and the per-release steps. The heavy lifting is automated by
 [`.github/workflows/release.yml`](.github/workflows/release.yml); this document is the
 human side of it.
 
-A release ships the Go implementation (the module at the repository root): the `swath` lister and the `swath-replay`
-server. The repository is one Go module, `github.com/varveio/swath`: the packages a program imports
+A release ships the Go implementation (the module at the repository root): the `swath` lister, the `swath-replay`
+server and `swath-s3check`, the S3 listing contract checker. The repository is one Go module, `github.com/varveio/swath`: the packages a program imports
 on their own, `github.com/varveio/swath/reader` and `github.com/varveio/swath/objfile`, are part of
 it and carry the release's version. The Java
 implementation's last release was v0.3.2; it is no longer on `main` and is preserved at the tag
@@ -38,14 +38,14 @@ implementation's last release was v0.3.2; it is no longer on `main` and is prese
   outside that path: a test-only module that the product does not import
   (`scripts/ci/verify-release-source.sh`).
 - **The binaries are checked against it.** The build job fails unless each linux/amd64
-  binary prints exactly `swath X.Y.Z (<commit>)` or `swath-replay X.Y.Z (<commit>)`,
-  and the publish job checks the same of each pushed image digest.
+  binary prints exactly `swath X.Y.Z (<commit>)`, `swath-replay X.Y.Z (<commit>)` or
+  `swath-s3check X.Y.Z (<commit>)`, and the publish job checks the same of each pushed image digest.
 
 ## What the pipeline produces
 
 For each `vX.Y.Z` tag, once the environment is approved:
 
-- one archive per target, each holding `swath`, `swath-replay`, `LICENSE`, `NOTICE` and
+- one archive per target, each holding `swath`, `swath-replay`, `swath-s3check`, `LICENSE`, `NOTICE` and
   `THIRD_PARTY_NOTICES` under a `swath-X.Y.Z-OS-ARCH/` directory: `swath-X.Y.Z-linux-amd64.tar.gz`,
   `swath-X.Y.Z-linux-arm64.tar.gz`, `swath-X.Y.Z-darwin-amd64.tar.gz`,
   `swath-X.Y.Z-darwin-arm64.tar.gz`, `swath-X.Y.Z-windows-amd64.zip` and
@@ -60,7 +60,12 @@ For each `vX.Y.Z` tag, once the environment is approved:
   `scratch`), both from the `Dockerfile`, signed and attested. They carry the archived linux
   binaries byte for byte, and the archives' three legal files in `/licenses/`: the publish job
   replaces the Dockerfile's build stage with the binaries and notices unpacked from the
-  verified archives (`release-assets.sh image-context`);
+  verified archives (`release-assets.sh image-context`). `swath-s3check` has no image: it is run by
+  hand against a scratch bucket, and its journal, the record of what it wrote, must outlive the run
+  until its cleanup succeeds, which a container's filesystem does not unless a directory is mounted.
+  The static binary in the archive needs only the host's CA certificates and a writable working
+  directory, and a third image would add a push, a smoke, a signature and attestations to the
+  publish job for a tool run by hand;
 - build provenance for the archives, `SHA256SUMS` and both images, and an SBOM attestation
   for the archives;
 - a GitHub release led by the repository-owned human summary, followed by generated notes

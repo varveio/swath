@@ -10,10 +10,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/varveio/swath/internal/buildinfo"
 )
 
 // bodyLimit is how much of a response body a receipt keeps.
@@ -99,18 +100,15 @@ func (r *receipt) tally() {
 	}
 }
 
+// buildVersion is the build, as -version, the header and the receipt give
+// it: the version and revision build.sh links in (internal/buildinfo),
+// which a release stamps with its tag.
 func buildVersion() string {
-	bi, ok := debug.ReadBuildInfo()
-	if !ok {
-		return "unknown"
+	b := buildinfo.Read()
+	if b.Revision == "" {
+		return b.Version
 	}
-	v := bi.Main.Version
-	for _, s := range bi.Settings {
-		if s.Key == "vcs.revision" {
-			v += " " + s.Value
-		}
-	}
-	return v
+	return b.Version + " (" + b.Revision + ")"
 }
 
 func (r *receipt) write(path string) error {

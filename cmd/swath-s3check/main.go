@@ -64,7 +64,7 @@ type options struct {
 	receipt, journal, cleanup, fixture, root   string
 	report                                     string
 	keep, list, virtualHost, recordEndpoint    bool
-	anonymous, verbose                         bool
+	anonymous, verbose, version                bool
 	readOnly, plantOnly                        bool
 	timeout                                    time.Duration
 }
@@ -127,6 +127,7 @@ usage: swath-s3check -endpoint URL -region REGION -bucket SCRATCH [-versions-buc
 	fs.BoolVar(&o.readOnly, "read-only", false, "the store already holds the fixtures (of -journal's -plant-only run, or -fixture's under -root): write nothing, skip the checks that write")
 	fs.StringVar(&o.root, "root", "", "the run's prefix, with -fixture and -read-only (default: a fresh one under -prefix)")
 	fs.BoolVar(&o.list, "list", false, "print the checks and exit")
+	fs.BoolVar(&o.version, "version", false, "print the build and exit")
 	fs.StringVar(&o.report, "report", "", "print a -receipt file as a Markdown report for the store's provider, and exit (reads nothing else)")
 	fs.BoolVar(&o.verbose, "v", false, "after each check that does not conform, print its rule, every finding and where it was seen before")
 	fs.BoolVar(&o.virtualHost, "virtual-host", false, "address the bucket in the host name, not the path")
@@ -146,6 +147,10 @@ func fail(w io.Writer, err error) int {
 // context, the stores, the journal (created by setup, closed by finish),
 // and the objects the journal records (deleted by finish).
 func (o *options) main(stdout, stderr io.Writer) int {
+	if o.version {
+		fmt.Fprintln(stdout, "swath-s3check "+buildVersion())
+		return 0
+	}
 	if o.report != "" {
 		if err := report(stdout, o.report); err != nil {
 			return fail(stderr, err)
