@@ -6,6 +6,7 @@ package azblob
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -52,7 +53,8 @@ type Inventory interface {
 // (ParseURL), and the root's SAS where opt has none. A root whose SAS was
 // redacted (RedactedSAS: a resumed run's) needs a SAS again, from opt or
 // EnvSAS, or anonymity. opt.AllVersions is refused (New): OpenVersions
-// lists every entry on flat accounts.
+// lists every entry on flat accounts. opt.RefuseHNS refuses a
+// hierarchical account (source.Unsupported) before any entry is listed.
 func Open(ctx context.Context, root string, opt Options) (Inventory, error) {
 	return OpenNarrowed(ctx, root, "", opt)
 }
@@ -86,6 +88,9 @@ func OpenNarrowed(ctx context.Context, root, original string, opt Options) (Inve
 	hns, err := p.admit(ctx, true)
 	if err != nil {
 		return nil, err
+	}
+	if hns && p.opt.RefuseHNS {
+		return nil, source.Unsupported(fmt.Errorf("Azure Blob: account %s has a hierarchical namespace (%s); only flat accounts are listed", p.opt.Account, p.namespace))
 	}
 	if hns {
 		// Preserve the user's original scope. A directory used as the

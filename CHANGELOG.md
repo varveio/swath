@@ -7,6 +7,11 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- `--azure-refuse-hns` (`command.ListOptions.AzureRefuseHNS`, `azblob.Options.RefuseHNS`) refuses an Azure account
+  with a hierarchical namespace as unsupported before any entry is listed, as 0.5.0-rc.1 did, instead of listing it
+  directory by directory. `listing.WalkRequest.RequeueExhausted` asks a live walk's page whose client retries are
+  spent again until the walk's context ends, as 0.5.0-rc.1 did, instead of ending the walk with `ErrUnavailable`
+  (#716), for a caller whose context has a deadline. Neither default changes.
 - On Windows, `--metadata links` reads each entry's link count (`nlink`) and gives `dev` the volume's serial
   number, so `swath du` counts a hard-linked file once, as on Linux and macOS, and says so (`links_once`), and a
   dataset records the tier (`collected.metadata`: `links`). It opens each entry through a handle for its

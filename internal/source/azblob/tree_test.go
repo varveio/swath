@@ -285,6 +285,22 @@ func TestTreeNotNewFlat(t *testing.T) {
 	}
 }
 
+// TestTreeRefuseHNS: with RefuseHNS, Open refuses an account whose Get
+// Account Information reports a hierarchical namespace
+// (source.Unsupported), as v0.5.0-rc.1 did, before any listing request;
+// without it the account opens for a tree listing.
+func TestTreeRefuseHNS(t *testing.T) {
+	store := azblobtest.NewTreeStore(hnsCorpus(10))
+	_, err := Open(context.Background(), "az://acct/c", Options{Client: store, Workers: 1, RefuseHNS: true})
+	if !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), "has a hierarchical namespace (account information); only flat accounts are listed") || len(store.Log()) != 0 {
+		t.Fatalf("RefuseHNS: %v after %d listing requests, want source.Unsupported before any", err, len(store.Log()))
+	}
+	src, err := Open(context.Background(), "az://acct/c", Options{Client: store, Workers: 1})
+	if _, ok := src.(*OpenedTree); err != nil || !ok {
+		t.Fatalf("default: %T %v, want a tree listing", src, err)
+	}
+}
+
 // refusedInfo answers Get Account Information as a container SAS gets it
 // (403 AuthorizationFailure), listing through its store.
 type refusedInfo struct{ API }

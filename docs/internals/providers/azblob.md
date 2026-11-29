@@ -109,7 +109,8 @@ report's `invocation.source` see it, so an admission refusal records no SAS eith
 and the errors carry the root without its query. A scope prefix holding a byte in EE..F4 is accepted and listed
 through the adapter like any other.
 
-**Admission.** Before choosing a listing engine, admission establishes the namespace. (1) Get Account Information on
+**Admission.** Before choosing a listing engine, admission establishes the namespace; with `--azure-refuse-hns` a
+hierarchical one is refused as unsupported instead of listed (`TestTreeRefuseHNS`). (1) Get Account Information on
 the container path: `x-ms-is-hns-enabled` `false` selects flat listing, `true` selects tree listing for current blobs. (2) When that call is refused (401,
 which Azure answers any anonymous caller, or 403) or answers without the header, Filesystem Get Properties on the
 account's Data Lake host (`client.NamespaceInfo`: `HEAD https://ACCOUNT.dfs.core.windows.net/CONTAINER?resource=filesystem`,

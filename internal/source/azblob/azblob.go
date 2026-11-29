@@ -92,6 +92,11 @@ type Options struct {
 	Endpoint  string
 	Anonymous bool   // send no credentials, whatever the environment holds
 	SAS       string // shared access signature; else the root's, else EnvSAS
+	// RefuseHNS refuses an account that admission shows has a
+	// hierarchical namespace (source.Unsupported), before any entry is
+	// listed, as v0.5.0-rc.1 did, instead of listing it directory by
+	// directory (--azure-refuse-hns).
+	RefuseHNS bool
 	// Flat asserts a flat namespace where admission cannot establish it
 	// (--azure-assume-flat); a reported hierarchical namespace takes precedence.
 	// It is part of the resume identity and the report.

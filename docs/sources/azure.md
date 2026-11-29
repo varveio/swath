@@ -32,7 +32,8 @@ source is shown as `?sig=[redacted]`, and a resume needs the SAS again, by `--az
 Rules shared by every object store are in [Choose a source](README.md#credentials-on-every-object-store).
 
 **Namespace detection.** Before listing, swath checks the account's namespace. A flat namespace uses
-key ranges; a hierarchical namespace is listed directory by directory. When the account checks cannot tell,
+key ranges; a hierarchical namespace is listed directory by directory, or refused as unsupported (exit 2) with
+`--azure-refuse-hns`. When the account checks cannot tell,
 a directory listing can establish a hierarchical namespace. Otherwise the run is refused unless
 `--azure-assume-flat` asserts a flat namespace. That assertion never overrides an affirmative hierarchical
 result. A credential refused during the check ends the run as an authentication failure (exit 1, cause

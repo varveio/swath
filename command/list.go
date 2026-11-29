@@ -118,6 +118,7 @@ type ListOptions struct {
 	AzureFetchTags         bool   `flag:"azure-fetch-tags"`
 	AzureFetchImmutability bool   `flag:"azure-fetch-immutability"`
 	AzureAssumeFlat        bool   `flag:"azure-assume-flat"`
+	AzureRefuseHNS         bool   `flag:"azure-refuse-hns"`
 
 	// Google Cloud Storage.
 	GCSCredentialsFile string `flag:"gcs-credentials-file"`

@@ -312,7 +312,8 @@ What differs from S3:
   permission to list the container's blobs; a lookup needs permission to read the blob's properties, and to list to show
   a key absent. A request is reported to an `objfile.Observer` as a list request (List Blobs, the probe included) or a
   metadata request (Get Blob Properties, and the namespace's calls, unnamed).
-- **Walks.** A walk lists a flat namespace only (the command lists a hierarchical one directory by directory; the
+- **Walks.** A walk lists a flat namespace only (the command lists a hierarchical one directory by directory, or
+  refuses it as unsupported with `ListOptions.AzureRefuseHNS`, `--azure-refuse-hns`; the
   library's walk does not yet): each walk first asks the
   account's namespace with the same calls, and a hierarchical namespace, or one they cannot read, is
   `listing.ErrUnsupported` before any listing. Its ranges are listed in byte order whatever order Azure lists in.
