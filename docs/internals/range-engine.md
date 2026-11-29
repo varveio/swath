@@ -76,10 +76,16 @@ follows and is not checked. Every page records its greatest key and common prefi
 overfetched keys, the seed, structure probes; never a synthesized pivot, a prior's cut or a resume key).
 
 The check is against the scope as it stood when the run started: a key the provider says was modified after
-that, less a minute for the clocks (`Description.Modified`, S3's `LastModified`), is no witness, neither as a
-key the run listed nor as one a request below finds. Writes at the scope's end while the run lists therefore
-neither contradict a claim nor keep a chain going, as before the check; keys a service omits are older than
-the run.
+that, less a minute for the clocks (`Description.Modified`, S3's `LastModified`), is young. A young key never
+keeps a chain going, so writes at the scope's end while the run lists do not make a chain chase them
+(`TestEndCheckWritesAtTheEndDoNotChase`). It still counts against a claim when nothing older does: a claim with
+no witness from before the run, confirmed by its ladder, while the run has listed a young key past `L`, is
+asked again as below; an answer that reaches that key, or a page of young keys that more follow, settles the
+claim (it may have been true when it was made), and a service that keeps ending the listing below it omits
+it (`end_check.young_witnesses`). Before, a run within a minute of the writes on MinIO exited 0 with 13,600 of
+16,000 keys, every key too young to count; it now stops with `omitted_keys` (2026-11-29,
+`TestEndCheckYoungKeysOmitted`). The ordering this relies on is the run's own: the witness was listed again
+before the claim was asked again.
 
 - **A witness past `L`** proves the claim wrong, at no request.
 - **No witness past `L`**: the claim is confirmed by a ladder (`end_check.ladders`). It is one round trip of

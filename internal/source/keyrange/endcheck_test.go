@@ -75,6 +75,31 @@ func TestEndCheckCatchesOmission(t *testing.T) {
 	}
 }
 
+// Keys written just before the run (within the clocks' minute) are no
+// witness that keeps a chain going, but a store that still ends the
+// listing below one when asked again omits it: live on MinIO, a run within
+// a minute of the writes exited 0 with 13,600 of 16,000 keys, every key
+// too young to count.
+func TestEndCheckYoungKeysOmitted(t *testing.T) {
+	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	keys := naraShape(1500)
+	young := func(*Object) int64 { return time.Now().UnixMicro() }
+	for _, w := range []int{4, 16, 64} {
+		f := newSorted(keys, false, 1)
+		f.Omits = true
+		p, err := New(Options{Workers: w, Seed: true, SeedFirstPage: true, PageSize: 1000},
+			Description[Object]{Target: "test", Listing: Listing, Unbounded: true, Modified: young}, fetchFrom(f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := &collect{}
+		_, err = order.Run[Range, Object](context.Background(), p, c, &Schema, order.Options{Workers: w, Budget: 500 * 256})
+		if st := p.Stats(); !errors.Is(err, source.ErrOmitted) || st.Get(cEndYoung) == 0 {
+			t.Fatalf("workers %d: %d of %d keys, err %v, young %d: want ErrOmitted", w, len(c.rows), len(keys), err, st.Get(cEndYoung))
+		}
+	}
+}
+
 // On a store that answers correctly the check finds nothing to contradict:
 // the same keys, no contradiction and no request asked again, across the
 // keyspaces, worker counts, short pages, the seed and structure probes. Its

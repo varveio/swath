@@ -405,6 +405,7 @@ Discarded speculative work is `overfetch_keys` and `child_empty.*` below.
 | `end_check.ladder_waits` | count | claims | end_check | claims that waited for a ladder in flight from at or below them instead of asking their own (then counted in floor, or contradicted by the key it found) |
 | `end_check.new_writes` | count | pages | end_check | pages asked again that listed after the claim only keys modified since the run started, not the witness: no answer, asked again |
 | `end_check.relisted_rows` | count | rows | end_check | group mode: rows of the last key of a page the service called final while keys followed, dropped and listed again whole (the service may have cut its versions) |
+| `end_check.young_witnesses` | count | requests | end_check | contradicting keys that stand only by keys modified since the run started (less a minute), asked again: the claim stands once the answer reaches one, an omission when the service keeps ending below it; never a reason to go on |
 | `attempts` | count | requests |  | HTTP requests sent: every attempt, client retries and engine requeues included (the request economics) |
 | `retries` | count | requests |  | attempts repeated after a retryable failure |
 | `throttles` | count | requests |  | attempts answered 429/503/SlowDown, retried or not (the last of an exhausted call included) |

@@ -77,12 +77,13 @@ const endTries = 3
 // time's write, and is no witness.
 const endSkew = time.Minute
 
-// witnesses are the greatest key and common prefix the run has listed,
-// and the least claim a ladder confirmed (the floor).
+// witnesses are the greatest key from before the run and common prefix the
+// run has listed, the greatest key of any age (young: perhaps written since
+// the run started), and the least claim a ladder confirmed (the floor).
 type witnesses struct {
-	key, prefix, floor atomic.Pointer[string]
-	mu                 sync.Mutex
-	flights            []*flight // ladders in flight (confirm)
+	key, prefix, young, floor atomic.Pointer[string]
+	mu                        sync.Mutex
+	flights                   []*flight // ladders in flight (confirm)
 }
 
 // raise sets *w to s when s is greater (a copy: page strings are views of
@@ -116,9 +117,12 @@ func (p *Engine[P]) old(r *schema.Row[P]) bool {
 	return m == 0 || m < p.snapshot
 }
 
-// witness records a page's greatest key from before the run and its
-// greatest common prefix.
+// witness records a page's greatest key from before the run, its greatest
+// key of any age and its greatest common prefix.
 func (p *Engine[P]) witness(out *Page[P]) {
+	if n := len(out.Rows); n > 0 {
+		raise(&p.seen.young, out.Rows[n-1].Key)
+	}
 	for i := len(out.Rows) - 1; i >= 0; i-- {
 		if p.old(&out.Rows[i]) {
 			raise(&p.seen.key, out.Rows[i].Key)
@@ -157,8 +161,17 @@ func (p *Engine[P]) checkEnd(ctx context.Context, in *Query, out *Page[P], c str
 	p.c.Inc(cEndClaims)
 	w, folder := p.past(l)
 	if w == "" {
-		if w, err = p.confirm(ctx, l); err != nil || w == "" {
+		if w, err = p.confirm(ctx, l); err != nil {
 			return false, l, err
+		}
+		if w == "" {
+			// Only a key that may be the run's own time's write follows
+			// l: it cannot keep the chain going, but a service that still
+			// ends the listing below it omits it.
+			if y := p.seen.young.Load(); y != nil && *y > l {
+				more, err = p.askAgain(ctx, in, l, *y, false)
+			}
+			return more, l, err
 		}
 	}
 	p.c.Inc(cEndContradicted)
@@ -178,7 +191,7 @@ func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder
 				return false, err
 			}
 		}
-		there, err := p.exists(ctx, w)
+		there, young, err := p.exists(ctx, w)
 		if err != nil {
 			return false, err
 		}
@@ -205,13 +218,21 @@ func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder
 				p.d.Target, l, in.Prefix, in.After, in.Max, kind, w, endTries))
 		}
 		p.c.Inc(cEndAskedAgain)
-		more, err := p.follows(ctx, in, l)
+		if young {
+			p.c.Inc(cEndYoung)
+		}
+		more, reached, err := p.follows(ctx, in, l, w, young)
 		if err != nil {
 			return false, err
 		}
 		if more {
 			p.c.Inc(cEndRacedNew)
 			return true, nil
+		}
+		if young && reached {
+			// The answer lists the witness now, and nothing from before
+			// the run: the claim may have been true when it was made.
+			return false, nil
 		}
 	}
 }
@@ -238,26 +259,31 @@ func (p *Engine[P]) cut(in *Query, l string) error {
 
 // follows asks the claim again: whether the chain after l, with the
 // claim's page size, lists a key from before the run after l (listAfter),
-// or a page of later keys that more follow (one may be). Keys written since
-// the run started alone, on a final page, are no answer: the witness was
-// not among them, so the service still omits it.
-func (p *Engine[P]) follows(ctx context.Context, in *Query, l string) (bool, error) {
+// or, for a witness from before the run, a page of later keys that more
+// follow (one may be): more. Keys written since the run started alone, on
+// a final page, are no answer: the witness w was not among them, so the
+// service still omits it. reached: the answer lists keys up to w, or a
+// page of them that more follow; for a young witness, which never keeps a
+// chain going, that settles the claim.
+func (p *Engine[P]) follows(ctx context.Context, in *Query, l, w string, young bool) (more, reached bool, err error) {
 	out, err := p.listAfter(ctx, in, l)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	for i := range out.Rows {
 		if p.old(&out.Rows[i]) {
-			return true, nil
+			return true, true, nil
 		}
 	}
-	if len(out.Rows) > 0 {
-		if out.Truncated {
-			return true, nil
-		}
-		p.c.Inc(cEndNewWrites)
+	n := len(out.Rows)
+	if n == 0 {
+		return false, false, nil
 	}
-	return false, nil
+	if out.Truncated {
+		return !young, true, nil
+	}
+	p.c.Inc(cEndNewWrites)
+	return false, out.Rows[n-1].Key >= w, nil
 }
 
 // listAfter lists the first page of the chain after l in in's scope, with
@@ -311,17 +337,18 @@ func (p *Engine[P]) listAfter(ctx context.Context, in *Query, l string) (*Page[P
 	}
 }
 
-// exists: a key from before the run at or under w is listed by a request
-// with prefix w that sends no start-after (the shape the services that
-// omit keys after a start-after answer whole). w lies in the scope: every
-// witness was listed under it.
-func (p *Engine[P]) exists(ctx context.Context, w string) (bool, error) {
+// exists: a key at or under w is listed by a request with prefix w that
+// sends no start-after (the shape the services that omit keys after a
+// start-after answer whole); young when that key was modified since the
+// run started (less a minute). w lies in the scope: every witness was
+// listed under it.
+func (p *Engine[P]) exists(ctx context.Context, w string) (there, young bool, err error) {
 	p.c.Inc(cEndWitnessChecks)
 	out, err := p.list(ctx, &Query{Prefix: w, Max: 1})
-	if err != nil {
-		return false, err
+	if err != nil || len(out.Rows) == 0 {
+		return false, false, err
 	}
-	return len(out.Rows) > 0 && p.old(&out.Rows[0]), nil
+	return true, !p.old(&out.Rows[0]), nil
 }
 
 // confirm asks whether any key from before the run follows l in the scope,

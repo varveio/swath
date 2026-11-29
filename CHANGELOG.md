@@ -177,6 +177,11 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- A listing of an S3-compatible store that ends a listing early, run within a minute of writing the keys, no
+  longer exits 0 with keys missing. The end check counted only keys modified before the run started (less a
+  minute for the clocks), so on MinIO such a run listed 13,600 of 16,000 keys. A key written since still
+  never keeps a chain going, but a store that keeps ending the listing below it now stops the run with
+  `omitted_keys` (`end_check.young_witnesses`).
 - `--all-versions` on an S3-compatible store that ends a listing early no longer yields a complete-looking
   listing with entries missing. On MinIO a versions listing of 16,000 keys listed 13,600 of 16,480 entries and
   exited 0 at 8 and 64 workers; the end check that stops a current-object listing there now checks versions

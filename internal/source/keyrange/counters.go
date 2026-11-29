@@ -188,6 +188,7 @@ const (
 	cEndLadderWaits
 	cEndNewWrites
 	cEndRelistedRows
+	cEndYoung
 	numCounters
 )
 
@@ -375,6 +376,7 @@ var Counters = table([numCounters]counters.Def{
 	cEndLadderWaits:               d("end_check.ladder_waits", counters.Count, "claims", "claims that waited for a ladder in flight from at or below them instead of asking their own (then counted in floor, or contradicted by the key it found)", "end_check"),
 	cEndNewWrites:                 d("end_check.new_writes", counters.Count, "pages", "pages asked again that listed after the claim only keys modified since the run started, not the witness: no answer, asked again", "end_check"),
 	cEndRelistedRows:              d("end_check.relisted_rows", counters.Count, "rows", "group mode: rows of the last key of a page the service called final while keys followed, dropped and listed again whole (the service may have cut its versions)", "end_check"),
+	cEndYoung:                     d("end_check.young_witnesses", counters.Count, "requests", "contradicting keys that stand only by keys modified since the run started (less a minute), asked again: the claim stands once the answer reaches one, an omission when the service keeps ending below it; never a reason to go on", "end_check"),
 })
 
 // pivotBy is the accepted-split counter of each pivot source (density is
