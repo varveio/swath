@@ -34,6 +34,14 @@ image's new base
   measured, of 2,180 to 62,557 keys at 1 and 64 workers, the check added 1 to 6 requests a run
   ([2026-11-25](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/internals/measurements.md#the-end-check-of-s3-listings-2026-11-25)).
   Versions listings (`--all-versions`) are not checked yet
+- **A listing no longer misses keys silently on a store whose continuation token changes the key.** Tigris
+  writes the page's last key into the token as text and replaces a character XML cannot carry (a control
+  character other than tab and newline, U+FFFF) with U+FFFD, so the next page started in the wrong place: a
+  2,000-key prefix listed as 1,200 keys and exited 0, at every worker count. After a page that ends on such a
+  key, Swath asks once from a start key before it and requires the next page to start where that answer
+  continues, else stops with exit 1, cause `protocol`. One request on such pages; on AWS it ran and stopped
+  nothing. The folder walk and versions listings are not checked
+  ([S3-compatible stores](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/sources/s3.md#s3-compatible-stores))
   ([S3-compatible stores](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/sources/s3.md#s3-compatible-stores)).
 - **Azure Blob accounts with a hierarchical namespace are listed** (Data Lake Storage Gen2), directory by
   directory: `swath list`, `swath du` and a dataset work, the rows are in byte order as on a flat account, and
