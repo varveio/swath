@@ -45,12 +45,8 @@ FROM --platform=$BUILDPLATFORM golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7
 ENV GOTOOLCHAIN=local
 WORKDIR /src
 
-# Modules first, so a source change reuses the downloaded module layer. go.work joins the
-# root with the reader and objfile modules in ./reader and ./objfile, so the image builds the
-# local copies, as every build in the repository does.
-COPY go.work go.mod go.sum ./
-COPY reader/go.mod reader/go.sum ./reader/
-COPY objfile/go.mod objfile/go.sum ./objfile/
+# Modules first, so a source change reuses the downloaded module layer.
+COPY go.mod go.sum ./
 ARG GOPROXY=https://proxy.golang.org,direct
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 

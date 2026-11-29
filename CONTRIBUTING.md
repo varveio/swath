@@ -17,7 +17,7 @@ request workflow.
 ## Build and test
 
 swath is the Go module at the repository root and uses the toolchain declared in `go.mod`. Build it with `./build.sh -o swath`. The Go gate is
-`go vet ./... && go test -race ./...`, at the root and in each nested module (`objfile/`, `reader/`); run focused tests locally and use the sharded CI
+`go vet ./... && go test -race ./...` at the root (one module, `objfile/` and `reader/` included); run focused tests locally and use the sharded CI
 for the full suite, as described in [testing](docs/internals/testing.md). For a provider, follow the
 [provider checklist](docs/internals/providers.md#adding-a-provider), including reader, verifier
 and conformance integration outside its directory. Regenerate the generated documentation blocks

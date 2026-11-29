@@ -24,7 +24,7 @@ How swath works, what it promises and how that is tested and measured. The user'
 The replay server (`cmd/swath-replay`: a recorded listing served through the S3, GCS and Azure APIs for tests
 and benchmarks): [swath-replay.md](swath-replay.md) (using it) and [replay.md](replay.md) (how it is built).
 
-The nested Go modules: [`reader`](../../reader/README.md) reads a dataset in Go (schema descriptors, the
+The packages a program imports on their own: [`reader`](../../reader/README.md) reads a dataset in Go (schema descriptors, the
 manifest's `extensions.swath`, typed rows and current-object streaming);
 [`objfile`](../../objfile/README.md) provides pinned ranged reads and conditional uploads in S3, GCS and Azure.
 
@@ -39,7 +39,7 @@ manifest's `extensions.swath`, typed rows and current-object streaming);
 | `source/s3`, `source/gcs`, `source/azblob`, `source/local` | the library's providers, each opening a `Source`: an S3 bucket, a Google Cloud Storage bucket, an Azure Blob Storage container, a directory the caller opened ([library](../library.md)) |
 | `cmd/swath-replay` | the replay server ([swath-replay.md](swath-replay.md)) |
 | `internal/` | the lister's packages ([architecture](architecture.md#packages)) |
-| `reader/`, `objfile/` | nested modules, importable on their own ([`reader`](../../reader/README.md), [`objfile`](../../objfile/README.md)) |
+| `reader/`, `objfile/` | packages of the module, importable on their own ([`reader`](../../reader/README.md), [`objfile`](../../objfile/README.md)) |
 | `docs/` | the documentation; `go test ./docs` checks the relative links of the repository's Markdown |
 | `site/` | the website: a VitePress build of the user pages in `docs/` ([site/README.md](../../site/README.md)) |
 | `bench/`, `verify.py` | benchmarks and the independent DuckDB verifier |

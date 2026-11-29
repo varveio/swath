@@ -33,10 +33,9 @@ gate: it exists so a suspected flake is measured by repetition instead of being 
 `release.yml` ships the Go implementation. It does not trust the `ci.yml`
 run of the tagged commit to have produced the bytes it ships, but it does rely on that commit having
 passed full Go validation. It separately verifies that the tag is an ancestor of `main`, that the
-tagged `go.mod` carries no `replace`, and that the nested-module tags it requires (`reader/vX.Y.Z`,
-`objfile/vX.Y.Z`, each at the version of that module's last change) hold the tagged commit's
-`reader/` and `objfile/` trees, and requires
-`go-full-gate` from the exact commit's main push run. It then builds the root module as an
+tagged `go.mod` carries no `replace`, and that the repository holds no nested module (the one tag
+versions `reader/` and `objfile/` with the rest), and requires
+`go-full-gate` from the exact commit's main push run. It then builds the module as an
 outside project does (`GOWORK=off` for the whole workflow, a strict `go mod tidy -diff`), reruns
 `go vet` and the race tests on the tag's SHA (not `ci.yml`'s whole matrix), builds every target's
 binaries once into the release archives, builds both images from those archived binaries, pushes
@@ -46,8 +45,7 @@ verifies; the rolling tags (`X.Y`, `latest`) move to the verified digests last.
 
 The release's `go-tests` runs the race tests in the shards of `scripts/ci/go-race-shards.sh`,
 read from the table at the tag, one matrix leg per shard and every one on amd64, beside a
-`vet-reader` leg (the outside-project build, `go vet`, the table's `--check`, the reader module's
-race tests); `publish`
+`vet` leg (the outside-project build, `go vet`, the table's `--check`); `publish`
 needs every leg. One unsharded run took 19.5 to 25.5 of the about 28 minutes from a tag push to
 the approval prompt, `internal/inventory` alone 1,044 to 1,369 s; the slowest shard sets that wait
 now, `cmd` at about 10 minutes in a rehearsal of the job ([measurements](../../internals/measurements.md#macos-legs-and-the-releases-race-shards-2026-11-17)).
@@ -58,7 +56,7 @@ does not check it: its checklist requires a successful `go-race-nightly` job on 
 released or on one with the same Go sources, a step for a person that no workflow enforces
 ([RELEASING.md](../../../RELEASING.md#cutting-a-release)).
 
-[`dependabot.yml`](../../../.github/dependabot.yml) keeps the pinned actions (in the workflows and the composite actions under `.github/actions/`), Docker base images (`Dockerfile`) and the three Go modules current, with one weekly pull request per configured group. The acceptance suite's module is an entry of its own, so its update arrives alone and the label it needs ([the acceptance suite](#the-acceptance-suite)) never holds up the three modules'. The Actions and Docker groups take every update, majors included; the Go module groups take only minor and patch updates, so a Go module's major update arrives in a pull request of its own. The three modules are one `directories` entry, so a group is one pull request across them and the workspace (`go.work`) that builds them together moves as one. The Azure SDK modules (`github.com/Azure/azure-sdk-for-go/*`) form a group of their own, out of the catch-all one: their minor releases change the requests swath sends, so each is reviewed alone. Each provider client in the root module (S3, GCS and Azure) holds the requests it sends to a wire snapshot (`TestWireSnapshot`, [clients](../../internals/clients.md#wire-snapshots)), so an AWS SDK or Google API update in the catch-all group that changes a request fails that test and is reviewed against the snapshot as well. It does not raise the `toolchain` line of `go.mod`, so the golang image digest in the `Dockerfile` and that line move together by hand. Tools downloaded by version are hand-bumped as well, each with the release asset's SHA-256 where the download is direct: the DuckDB CLI in the `ci.yml` jobs that read Parquet back, in `acceptance.yml` (one asset per target) and in `release.yml` `publish`, OSV-Scanner in `scripts/ci/osv-scan.sh`, Syft as the `syft-version` input of `anchore/sbom-action` in `release.yml`, go-licenses in `notices.sh`, and Buildx and the BuildKit image (`version` and `driver-opts` of `docker/setup-buildx-action` in `release.yml`, the image by digest).
+[`dependabot.yml`](../../../.github/dependabot.yml) keeps the pinned actions (in the workflows and the composite actions under `.github/actions/`), Docker base images (`Dockerfile`) and the Go module current, with one weekly pull request per configured group. The acceptance suite's module is an entry of its own, so its update arrives alone and the label it needs ([the acceptance suite](#the-acceptance-suite)) never holds up the root module's. The Actions and Docker groups take every update, majors included; the Go module groups take only minor and patch updates, so a Go module's major update arrives in a pull request of its own. The Azure SDK modules (`github.com/Azure/azure-sdk-for-go/*`) form a group of their own, out of the catch-all one: their minor releases change the requests swath sends, so each is reviewed alone. Each provider client in the root module (S3, GCS and Azure) holds the requests it sends to a wire snapshot (`TestWireSnapshot`, [clients](../../internals/clients.md#wire-snapshots)), so an AWS SDK or Google API update in the catch-all group that changes a request fails that test and is reviewed against the snapshot as well. It does not raise the `toolchain` line of `go.mod`, so the golang image digest in the `Dockerfile` and that line move together by hand. Tools downloaded by version are hand-bumped as well, each with the release asset's SHA-256 where the download is direct: the DuckDB CLI in the `ci.yml` jobs that read Parquet back, in `acceptance.yml` (one asset per target) and in `release.yml` `publish`, OSV-Scanner in `scripts/ci/osv-scan.sh`, Syft as the `syft-version` input of `anchore/sbom-action` in `release.yml`, go-licenses in `notices.sh`, and Buildx and the BuildKit image (`version` and `driver-opts` of `docker/setup-buildx-action` in `release.yml`, the image by digest).
 
 ## Registry and artifacts
 
@@ -109,17 +107,16 @@ Cache maintenance is a separate housekeeping workflow and is not gated. Neither 
 
 ## Change detection
 
-[`scripts/ci/go-ci-policy.py`](../../../scripts/ci/go-ci-policy.py) selects complete Go modules and
-tiers. PR selection follows changed paths and local module dependencies: reader and object-file
-changes include main, whose `go.mod` requires both, and main changes do not retest an unchanged
-nested module. Testdata, embedded files, generated-help documents and external replay
-fixtures are inputs too. The exact module/tier mapping and escalation rules live in
+[`scripts/ci/go-ci-policy.py`](../../../scripts/ci/go-ci-policy.py) selects the Go module and its
+tiers. PR selection follows changed paths: the repository is one module, so a change under `reader/` or
+`objfile/` selects it like any other. Testdata, embedded files, generated-help documents and external replay
+fixtures are inputs too. The exact tier mapping and escalation rules live in
 [Go testing](../../internals/testing.md#change-detection); regression cases exercise the actual selector,
 workflow matrix shell, rename/deletion behavior and the gate.
 
 Main and manual dispatch always select full Go validation. PRs can request it with the `ci:full` label;
 shared build/CI/toolchain changes and unknown ownership also select it. Platform and dependency changes
-request broader runtime checks for their affected modules. This is module-level selection, not an
+request broader runtime checks. This is module-level selection, not an
 attempt to infer which individual assertions a source edit affects.
 
 Pages under `docs/` are inputs of the main module's tests, but only of a few: the generated option,
@@ -203,20 +200,18 @@ tests' wall time is their slowest shard, not their sum (one serial job once took
 | `go-docs` | the docs tier: the `TestDocs*` tests that read pages under `docs/`, when a pull request changes pages and no main-module input, and on full validation |
 | `go-race (SHARD)` | `go test -race` on one shard of the main module |
 | `go-nonrace` | tests that measure the process (heap gates, the shape suite) and SeekParquet conformance, which `-race` would distort |
-| `go-build` | static cross-builds of both commands for five targets, the version stamp, the Go lister and replay images (`Dockerfile`) for two architectures and their smokes; the image build runs the Go license gate (`notices.sh`); the binaries go to the acceptance suite's candidate as an artifact |
-| `go-objfile`, `go-reader` | the nested modules `objfile` and `reader`: vet, tidy, race tests, cross-builds |
-| `go-xos (OS)`, `go-xos (OS, LEG)` | arm64 complement on ordinary PRs; full selected-module platform suites on escalation, main and dispatch, macOS and Windows split into legs |
+| `go-build` | static cross-builds of both commands, and of the `reader/` and `objfile/` packages, for five targets, the version stamp, the Go lister and replay images (`Dockerfile`) for two architectures and their smokes; the image build runs the Go license gate (`notices.sh`); the binaries go to the acceptance suite's candidate as an artifact |
+| `go-xos (OS)`, `go-xos (OS, LEG)` | arm64 complement on ordinary PRs; the full platform suites on escalation, main and dispatch, macOS and Windows split into legs |
 | `go-fixtures` | the replay fixture tier on the fixtures `bench/replay/fixtures` writes |
 
-The nested modules have their own `go.mod`, so `./...` at the root never reaches them, even in the
-workspace (`go.work`) that joins them to the root; each needs its own job or it is untested. Every
-job builds through that workspace, so the root compiles the nested modules' local copies; the reader
-module requires no other module of the repository, and its `TestNoCloudSDK` runs its own `go list`
-with the workspace off, so it reads the reader's module graph, not all three modules'. `go mod
-tidy` ignores the workspace: at the root it reads the published `reader` and `objfile` versions
-`go.mod` requires, so `go-lint` runs `go mod tidy -e -diff`, which lets through an import of a
-nested-module package not released yet, and the release checks it strictly
-([RELEASING.md](../../../RELEASING.md#cutting-a-release)).
+The repository is one module, so `./...` at the root reaches every package, `reader/` and `objfile/`
+included: the race shards run their tests (the `rest` shard), `go vet ./...` and `go mod tidy -diff`
+cover them, and `go-build` compiles them for the five targets. The reader's `TestNoCloudSDK` reads the
+packages under `reader/` with `go list -deps` and fails if they link a cloud SDK or another package of
+the module, which is what keeps a program that imports the reader from building the lister. A `go.mod`
+added below the root would hide its packages from all of this; the selection refuses one
+([change detection](#change-detection)), and so does the release
+([RELEASING.md](../../../RELEASING.md#versioning)).
 
 ### Race shards
 
@@ -278,7 +273,7 @@ shards: a second table in `go-race-shards.sh` names the shards of each leg, the 
 legs of several long shards each made the slowest leg the critical path of every `main` push
 (17.6 minutes median, once 26.5 of its 30-minute limit), so each `internal/inventory` and `command`
 shard is now a leg of its own (`remote-crash` takes about five minutes there, too long to ride with
-another), and the three `rest*` shards share one leg. The leg holding `rest` also vets the module, tests the nested modules and keeps the `go-xos` build
+another), and the three `rest*` shards share one leg. The leg holding `rest` also vets the module and keeps the `go-xos` build
 cache, which the stress Windows runs restore; the other legs use the build cache of their shards
 (the four `internal/inventory` legs share one, the two `command` legs another). The nightly `go-xos-windows` runs the main module in
 the same legs, from the same table. Microsoft Defender's real-time scanning is
@@ -288,7 +283,7 @@ already off on `windows-latest`, with `C:\` and `D:\` excluded, so the jobs leav
 macOS then became the critical job of a full run, 14.5 to 15.7 minutes, its single leg running
 `internal/inventory` and `cmd/swath` side by side on three vCPUs. A third table in the same script
 splits it in two legs: `inventory` (`internal/inventory`'s four shards, which run as the whole package)
-and `rest` (everything else, `go vet` and the nested modules, with the `go-xos` cache). A macOS leg
+and `rest` (everything else and `go vet`, with the `go-xos` cache). A macOS leg
 runs its packages in one `go test`, as the single job did, so each package still runs all its
 tests in one process there ([macOS legs](../../internals/testing.md#macos-legs)). A full run now
 holds two macOS runners at once instead of one, of the five concurrent macOS jobs the account's plan
@@ -309,7 +304,7 @@ unselected code cannot have platform-specific behavior.
 
 The Go jobs run tests that import the code and change with it, written by whoever changed the code,
 so a green run cannot show that a change left swath's external behavior alone. The
-[acceptance suite](../../../acceptance/README.md) is a module of its own, outside `go.work`, that runs
+[acceptance suite](../../../acceptance/README.md) is a module of its own that runs
 built binaries as a user does and reads their datasets with a pinned DuckDB CLI, an implementation
 of Parquet swath does not share. [`acceptance.yml`](../../../.github/workflows/acceptance.yml) runs
 it, one leg per target, and `ci.yml` calls it twice:
@@ -372,8 +367,8 @@ the generations and saves each build cache trimmed to what its job used.
 
 The [`setup-go`](../../../.github/actions/setup-go/action.yml) composite action, used by every Go
 job of `ci.yml`, `nightly.yml` and `go-stress.yml`, restores two caches; the acceptance legs and
-`release.yml` use `actions/setup-go` directly, with no cache. DEPS is one hash of the `go.mod` and
-`go.sum` of all three modules.
+`release.yml` use `actions/setup-go` directly, with no cache. DEPS is one hash of `go.mod` and
+`go.sum`.
 
 | Cache | Key | Shared by |
 | --- | --- | --- |
@@ -396,7 +391,7 @@ imports of dependencies that `go mod tidy -diff` loads) before it may save, so t
 finish cannot freeze a partial cache. The download is tried three times, 20 s apart: the module
 proxy resets a stream now and then, and a `main` run once failed on it.
 
-The build cache differs per job (race or not, target OS and architecture, nested module), so it
+The build cache differs per job (race or not, target OS and architecture), so it
 stays per job. It is keyed per commit so that parallel jobs never overwrite one another and each
 `main` commit saves a whole cache; restore falls back to the job's newest entry with the same
 DEPS, then any.

@@ -1,7 +1,7 @@
 # Acceptance suite
 
 A black-box check of built `swath` and `swath-replay` binaries, run the way a user runs them. It does not
-import or build the code: it is a module of its own (`varve.io/swath-acceptance`), outside `go.work`, with no
+import or build the code: it is a module of its own (`varve.io/swath-acceptance`), with no
 requirement on `github.com/varveio/swath`. The listings, totals and dataset rows a scenario expects come from
 how it builds its input (a file tree, a key list served by `swath-replay`, a dataset written by 0.4.0), and
 datasets are read by DuckDB, not by swath. A few checks compare swath with itself on purpose, where agreement
