@@ -167,6 +167,73 @@ func TestVersionsEarlyFinalResume(t *testing.T) {
 	}
 }
 
+// lastKeyVersions is 1,500 keys z-x/NNNN, then z/a with three entries, the
+// last key: a listing resumed after the folder name z/ starts with z/a,
+// which earlyFinalVersions answers early and short, while nothing follows
+// z/a to contradict it.
+func lastKeyVersions() (entries, after []client.Version) {
+	for i := range 1500 {
+		entries = append(entries, ver(fmt.Sprintf("z-x/%04d", i), "v1", true, false))
+	}
+	entries = append(entries, ver("z/a", "v3", true, false), ver("z/a", "v2", false, false), ver("z/a", "v1", false, false))
+	slices.SortStableFunc(entries, func(a, b client.Version) int { return strings.Compare(a.Key, b.Key) })
+	for _, e := range entries {
+		if e.Key > "z/" {
+			after = append(after, e)
+		}
+	}
+	return entries, after
+}
+
+// TestVersionsLastKeyCut: resumed after z/, earlyFinalVersions answers
+// with the first one or two of z/a's three entries, final, every time it
+// is asked after z/. Nothing follows z/a, so no key contradicts the page,
+// and the run exited 0 without z/a's other entries, by key ranges (the
+// seed's first page, then the ranges) and by the resumed sequential chain.
+// Now z/a's entries are confirmed by its own prefix, which the store
+// answers whole: the run stops with omitted_keys, never exits 0 short.
+func TestVersionsLastKeyCut(t *testing.T) {
+	defer keyrange.SetRequeueBackoff(time.Millisecond, time.Millisecond)()
+	entries, want := lastKeyVersions()
+	for _, short := range []int{1, 2} {
+		for _, workers := range []int{0, 1, 8} {
+			rows, p, err := listEarlyFinal(t, entries, short, 1000, max(workers, 1), workers == 0, "z/")
+			cut := p.Stats().Counters.Value("end_check.groups_cut")
+			if err == nil && !slices.Equal(entryIDs(rows), wantIDs(want)) || err != nil && (!errors.Is(err, source.ErrOmitted) ||
+				errors.Is(err, source.ErrProtocol)) || cut == 0 {
+				t.Errorf("short %d, workers %d: err %v, %d of %d entries %q, groups cut %d: want them all or omitted_keys", short, workers,
+					err, len(rows), len(want), entryIDs(rows), cut)
+			}
+		}
+	}
+}
+
+// TestVersionsLastKeyWhole: on a store that lists versions as S3 does, the
+// same listing resumed after z/ is exact, its last key's entries confirmed
+// at one request a claim.
+func TestVersionsLastKeyWhole(t *testing.T) {
+	entries, want := lastKeyVersions()
+	for _, workers := range []int{0, 1, 8} {
+		opt := Options{Bucket: "b", Workers: max(workers, 1), Client: &textMarkers{entries: entries, exact: true}}
+		opt.Policy.Seed, opt.Policy.Sequential = workers > 0, workers == 0
+		p, err := NewVersions(context.Background(), opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Restart("z/"); err != nil {
+			t.Fatal(err)
+		}
+		sink := &versionCollector{}
+		_, err = order.Run(context.Background(), p, &lockedVersions{c: sink}, &VersionsSchema, order.Options{Workers: max(workers, 1), Budget: 1 << 20, Groups: true})
+		c := p.Stats().Counters
+		checks, requests := c.Value("end_check.group_checks"), c.Value("end_check.group_requests")
+		if err != nil || !slices.Equal(entryIDs(sink.rows), wantIDs(want)) || checks == 0 || requests != checks || c.Value("end_check.groups_cut") != 0 {
+			t.Errorf("workers %d: err %v, %d of %d entries, group checks %d, requests %d: want them all, one request a check", workers, err,
+				len(sink.rows), len(want), checks, requests)
+		}
+	}
+}
+
 // TestVersionsUnsafeTerminalKey: on a store that lists versions as S3 does,
 // a listing whose last key holds a control character, with versions across
 // pages, lists exactly: the end check's ladder starts below that key (S3

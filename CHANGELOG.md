@@ -225,7 +225,11 @@ Notable changes per release. The human summary of the current release is in the
   - every range of a listing by key ranges, current objects and versions (`--all-versions`) alike: on MinIO a
     versions listing of 16,000 keys had listed 13,600 of 16,480 entries and exited 0. A versions page that may
     have cut a key's versions has that key listed again whole (`end_check.relisted_rows`), and a range whose
-    page ends on its own upper bound is checked too, since that key's versions may continue;
+    page ends on its own upper bound is checked too, since that key's versions may continue. The versions of
+    the last key of a page called final are confirmed, by one request on that key's own prefix
+    (`end_check.group_checks`): a store that cut the versions of the last key of a listing, with nothing after
+    it to contradict the page, exited 0 without them; that key is now listed again whole, or the run stops with
+    `omitted_keys` where it cannot be (`end_check.groups_cut`);
   - a resumed `--sequential` chain, and a resumed first page. A resumed `--sequential --all-versions` chain
     emits each page whole, so where keys follow its final page it stops with `omitted_keys` rather than going
     on: list such a run again.

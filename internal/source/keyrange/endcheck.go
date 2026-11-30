@@ -64,10 +64,12 @@ import (
 // The check covers range ends, the sequential chain's resume and the
 // seed's single first page from a resume key; a chain from the scope's
 // start is the service's own. In group mode (versions) a page called final
-// may have cut its last key's versions, so a range lists that key again
-// whole (regroup); a resumed sequential chain, which emits pages whole,
-// fails instead (cut). No request
-// the check sends starts after a bound the provider refuses (listAfter).
+// may have cut its last key's versions, whether keys follow it or not: a
+// claim that stands has its last key's versions confirmed (wholeGroup),
+// and where keys follow, or the versions were cut, a range lists that key
+// again whole (regroup); a resumed sequential chain, which emits pages
+// whole, fails instead (cut). No request the check sends starts after a
+// bound the provider refuses (listAfter).
 
 // endTries is how many times checkEnd asks again before it calls a
 // contradicted page an omission.
@@ -289,6 +291,50 @@ func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder
 	}
 }
 
+// wholeGroup confirms, in group mode, a claim after l that stands (ends):
+// a store that ends a listing early may have cut l's versions, the last
+// key of the page, with no key after l to contradict the claim. When the
+// chain holds rows of l (lastRows: g, the page's rows and c, its last
+// emitted key) l's versions are listed by l's own prefix with no
+// start-after (the shape those services answer whole, as exists), as far
+// as they go (a key that extends l ends them): more of them from before the
+// run than the chain holds is a cut (end_check.groups_cut), answered as
+// keys following l: follow, and l is listed again whole (regroup), or the
+// run stops where it cannot be (cut). Versions written since the run
+// started, or deleted, are no cut. On a correct store it costs one request
+// a claim, more where l has more versions than a page
+// (end_check.group_requests).
+func (p *Engine[P]) wholeGroup(ctx context.Context, g *groups[P], rows []schema.Row[P], c, l string) (verdict, error) {
+	have, ok := p.lastRows(g, rows, c, l)
+	if !ok {
+		return ends, nil
+	}
+	p.c.Inc(cEndGroupChecks)
+	q := &Query{Prefix: l, Max: p.opt.PageSize}
+	listed := int64(0)
+	for {
+		p.c.Inc(cEndGroupRequests)
+		out, err := p.list(ctx, q)
+		if err != nil {
+			return ends, err
+		}
+		i := 0
+		for ; i < len(out.Rows) && out.Rows[i].Key == l; i++ {
+			if p.old(&out.Rows[i]) {
+				listed++
+			}
+		}
+		if listed > have {
+			p.c.Inc(cEndGroupsCut)
+			return follow, nil
+		}
+		if i < len(out.Rows) || !out.Truncated {
+			return ends, nil
+		}
+		q.Token = out.Token
+	}
+}
+
 // unconfirmed stops a run whose claim after l more than youngPages pages
 // of young keys stand behind, settling neither it nor an older key, a
 // second time on its range (or on a chain that cannot list on): no
@@ -314,12 +360,14 @@ func (p *Engine[P]) stalled(in *Query, l string) error {
 // cut is the omission of a service that called a page final after l, a
 // key whose versions the chain has emitted (group mode: the open group of
 // a range, or a sequential chain's page) and the service may have cut,
-// while keys follow: l cannot be listed again whole, nor continued after.
+// while keys follow or l's versions were found cut (wholeGroup): l cannot
+// be listed again whole, nor continued after.
 func (p *Engine[P]) cut(in *Query, l string) error {
 	p.c.Inc(cEndCutEmitted)
 	return source.Omitted(fmt.Errorf("list %s: the service ended the listing after %q (prefix %q, max-keys %d), whose entries were "+
-		"listed and may have been cut, while keys follow it: the service omitted keys (a known S3-compatible-store fault; list it "+
-		"again, rather than resume it; swath diag list --sequential lists with the service's own continuation tokens)",
+		"listed and may have been cut, while keys follow it or more of its entries exist: the service omitted keys (a known "+
+		"S3-compatible-store fault; list it again, rather than resume it; swath diag list --sequential lists with the service's own "+
+		"continuation tokens)",
 		p.d.Target, l, in.Prefix, in.Max))
 }
 

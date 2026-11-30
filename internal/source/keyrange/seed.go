@@ -368,7 +368,10 @@ func (p *Engine[P]) seedFirst(ctx context.Context, nodes []seedNode, b *seedBudg
 	if !page.Truncated && start != "" && p.endChecks() {
 		// A resume's first page that says the scope ends there is checked
 		// as a range's end (endcheck.go).
-		v, _, cerr := p.checkEnd(ctx, q, page, start)
+		v, l, cerr := p.checkEnd(ctx, q, page, start)
+		if cerr == nil && v == ends && p.d.Groups && l > after {
+			v, cerr = p.wholeGroup(ctx, &groups[P]{}, page.Rows, start, l)
+		}
 		if cerr != nil {
 			return chains, nil, false, cerr
 		}

@@ -199,6 +199,9 @@ const (
 	cEndRanOutFollows
 	cEndYoungSettled
 	cEndCutEmitted
+	cEndGroupChecks
+	cEndGroupRequests
+	cEndGroupsCut
 	numCounters
 )
 
@@ -394,7 +397,10 @@ var Counters = table([numCounters]counters.Def{
 	cEndRanOutExists:              d("end_check.ran_out_exists", counters.Count, "searches", fmt.Sprintf("witness checks that read %d pages past the witness's young keys or versions without an older one: whether the witness is young is not known, the claim unsettled", youngPages), "end_check"),
 	cEndRanOutFollows:             d("end_check.ran_out_follows", counters.Count, "searches", fmt.Sprintf("claims asked again after a young witness whose answer read %d pages past young keys, reaching neither a key from before the run nor the witness: the claim unsettled", youngPages), "end_check"),
 	cEndYoungSettled:              d("end_check.young_settled", counters.Count, "pages", "claims asked again after a young witness whose answer listed keys up to it, none from before the run: the claim stands (it may have been true when it was made)", "end_check"),
-	cEndCutEmitted:                d("end_check.cut_emitted", counters.Count, "pages", "group mode: pages called final while keys followed whose last key's versions the chain had already emitted in part (a range's open group, or a resumed sequential chain, which emits pages whole): they cannot be listed again whole, and the run failed (cause omitted_keys; list again rather than resume)", "end_check"),
+	cEndCutEmitted:                d("end_check.cut_emitted", counters.Count, "pages", "group mode: pages called final while keys followed, or whose last key's versions were cut (end_check.groups_cut), whose last key's versions the chain had already emitted in part (a range's open group, or a resumed sequential chain, which emits pages whole): they cannot be listed again whole, and the run failed (cause omitted_keys; list again rather than resume)", "end_check"),
+	cEndGroupChecks:               d("end_check.group_checks", counters.Count, "claims", "group mode: claims that stood whose last key's versions the chain held, confirmed by listing that key's own prefix with no start-after (a page called final may cut a key's versions with nothing after it to contradict it)", "end_check"),
+	cEndGroupRequests:             d("end_check.group_requests", counters.Count, "requests", "the requests of end_check.group_checks: one a claim, more where the key has more versions than a page (also counted in requests)", "end_check"),
+	cEndGroupsCut:                 d("end_check.groups_cut", counters.Count, "claims", "group mode: claims whose last key had more versions from before the run than the chain held (end_check.group_checks): the page cut them, and the chain lists the key again whole (end_check.relisted_rows) or the run fails (end_check.cut_emitted)", "end_check"),
 })
 
 // pivotBy is the accepted-split counter of each pivot source (density is

@@ -137,7 +137,8 @@ A witness that stays while `start-after=L` still ends the listing below it is an
 with cause `omitted_keys` (`source.ErrOmitted`, `end_check.omitted`), resumable, since the range never
 declared its end. A resume lists it again and checks it the same way.
 
-**Cost.** On a correct service the check asks nothing again: only ladders, one round trip each. On AWS, at
+**Cost.** On a correct service the check asks nothing again: only ladders, one round trip each, and in group
+mode one request a claim that confirms its last key's versions. On AWS, at
 1 and 64 workers (2026-11-25), it added 1 to 6 requests a run to listings of 2,180 to 62,557 keys
 ([measurements.md](measurements.md#the-end-check-of-s3-listings-2026-11-25);
 `TestEndCheckHealthyStoresCostLittle` bounds it on the fixtures). On MinIO it turns the 107,651 listed keys
@@ -149,13 +150,26 @@ step whose start is refused go after the bound's longest accepted prefix, the ke
 same ascending and token-progress guards, however many pages that takes.
 
 In group mode (a versions listing, `--all-versions`) a page the service called final may have cut its last
-key's versions, so when keys follow it after all the chain does not go on after that key: its rows, on the page
-and held, are dropped and the chain goes on after the last complete key before it, listing that key again whole
-(`regroup`, `end_check.relisted_rows`); when that would list again the chain's open group, emitted in part, the
-run fails with `omitted_keys` (`end_check.cut_emitted`). Only a key past `hi` ends a bounded range's versions without the check: a page that
-ends on `hi` may have cut its versions too (`TestEndCheckGroupCutAtBound`). A resumed sequential versions chain
-emits each page whole, so a contradicted final page there fails the run with `omitted_keys`
-(`end_check.cut_emitted`) rather than going on after a key it may have cut (`TestEndCheckResumedSequentialVersions`): list such a run again rather than resume it.
+key's versions, whether keys follow that key or not. When keys follow it after all the chain does not go on
+after that key: its rows, on the page and held, are dropped and the chain goes on after the last complete key
+before it, listing that key again whole (`regroup`, `end_check.relisted_rows`). When the claim stands, nothing
+after the key contradicts it, so the key's versions are confirmed instead (`wholeGroup`,
+`end_check.group_checks`): they are listed by the key's own prefix with no `start-after`, the shape those
+services answer whole, as far as they go (a key that extends it ends them), and more versions from before the
+run than the chain holds of it (on the page, held, and emitted while its group was open) are a cut
+(`end_check.groups_cut`), answered as keys following it. Versions written since the run started, or deleted,
+are no cut. On a correct service that is one request a claim, more where the key has more versions than a
+page (`end_check.group_requests`; `TestEndCheckLastKeyVersionsWhole`, `TestVersionsLastKeyWhole`). Where
+listing the key again would list again the chain's open group, emitted in part, the run fails with
+`omitted_keys` (`end_check.cut_emitted`), and a range that keeps going on after the same key with nothing
+emitted since stops with `omitted_keys`, as one whose page after that key keeps listing nothing does. Only a key past `hi` ends a bounded range's versions without
+the check: a page that ends on `hi` may have cut its versions too (`TestEndCheckGroupCutAtBound`). A resumed
+sequential versions chain emits each page whole, so a contradicted or cut final page there fails the run with
+`omitted_keys` (`end_check.cut_emitted`) rather than going on after a key it may have cut
+(`TestEndCheckResumedSequentialVersions`, `TestEndCheckLastKeyVersionsCut`, `TestVersionsLastKeyCut`): list
+such a run again rather than resume it. A version whose upload began before the run and completed during it
+carries the earlier time, so it counts as a cut: a range lists the key again; a group emitted in part, or the
+sequential chain, stops.
 On MinIO (2026-11-29) `--all-versions` of 16,000 keys and 16,480 entries listed 13,600 entries at 8 and 64
 workers and 10,201 at page size 2, exit 0, before the check, and stops with `omitted_keys` with it; at one
 worker and page size 1,000 it stays exact (`TestVersionsEarlyFinalPage`, `TestGroupsRegroup`). A journal

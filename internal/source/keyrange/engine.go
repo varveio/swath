@@ -590,6 +590,9 @@ func (p *Engine[P]) expandSequential(ctx context.Context, e source.Emitter[Range
 		capped := p.opt.MaxKeys > 0 && p.objects.Load()+int64(len(out.Rows)) >= p.opt.MaxKeys
 		if !out.Truncated && afterKey && !capped && p.endChecks() {
 			v, l, err := p.checkEnd(ctx, in, out, max(listed, last, in.After))
+			if err == nil && v == ends && p.d.Groups && l > skip {
+				v, err = p.wholeGroup(ctx, &grp, out.Rows, last, l)
+			}
 			if err != nil {
 				return err
 			}
@@ -666,9 +669,14 @@ func (p *Engine[P]) expandSequential(ctx context.Context, e source.Emitter[Range
 					j--
 				}
 				grp.run = int64(n - j)
+				olds := p.olds(rows[j:])
 				if j == 0 {
 					grp.run = first
+					if grp.open && rows[0].Key == top {
+						olds += grp.olds
+					}
 				}
+				grp.olds = olds
 				grp.open = out.Truncated
 				if j == 0 && out.Truncated {
 					p.c.Inc(cGroupsOpenPages)

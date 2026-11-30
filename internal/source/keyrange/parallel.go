@@ -591,9 +591,11 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 	// The end check (endcheck.go): afterKey, the chain started after a key;
 	// from, the chain goes on after that key (a final page that keys
 	// followed after all), listed by listAfter, which never sends a bound
-	// the provider refuses; stalls, restarts after the same key that
-	// listed nothing.
-	afterKey, from, stalls := in.After != "", "", 0
+	// the provider refuses; again, the key the chain last went on after
+	// that way, while it has emitted nothing since; stalls, how many times
+	// it went on after that same key again (in group mode the pages between
+	// may hold a key's rows the next restart drops, regroup).
+	afterKey, from, again, stalls := in.After != "", "", "", 0
 	// listed: group mode, the last key a resume suppressed (the cursor stays
 	// on emitted keys), which the chain listed: its claims are after it.
 	listed := ""
@@ -605,7 +607,6 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 		t0 := time.Now()
 		var out *Page[P]
 		var err error
-		restarted := from
 		if from != "" {
 			out, err = p.listAfter(ctx, in, from)
 			from = ""
@@ -637,6 +638,9 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 				cur = max(cur, grp.held[0].Key)
 			}
 			v, l, err := p.checkEnd(ctx, in, out, cur)
+			if err == nil && v == ends && p.d.Groups && l > r.after {
+				v, err = p.wholeGroup(ctx, &grp, out.Rows, c, l)
+			}
 			if err != nil {
 				return err
 			}
@@ -662,9 +666,9 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 			if v != ends {
 				if len(out.Rows) == 0 {
 					// Nothing to emit: the chain starts after l again. A
-					// service that answers it empty again, while asking
-					// again lists keys after l, makes no progress.
-					if l == restarted {
+					// service that answers it so again, while asking again
+					// lists keys after l, makes no progress.
+					if l == again {
 						if stalls++; stalls > endTries {
 							return p.stalled(in, l)
 						}
@@ -672,7 +676,7 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 					if ctx.Err() != nil {
 						return context.Cause(ctx)
 					}
-					from = l
+					from, again = l, l
 					continue
 				}
 				restart = l
@@ -782,6 +786,9 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 		overfetch := len(out.Rows) - kept
 		if p.d.Groups {
 			p.c.Add(cGroupsOverfetchRows, int64(overfetch))
+		}
+		if len(rows) > 0 {
+			again = "" // progress
 		}
 		if err := p.emit(rows, e); err != nil {
 			return err
@@ -911,7 +918,7 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 			return e.Child(upper)
 		}
 		if restart != "" {
-			from = restart
+			from, again = restart, restart
 		} else {
 			in.Token = out.Token
 		}
