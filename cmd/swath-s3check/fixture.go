@@ -69,7 +69,7 @@ func (t *checkRun) plant(objs map[string]string, optional func(name string) bool
 		case acked(resp):
 			stored = append(stored, k)
 		case slowedDown(resp):
-			return nil, fmt.Errorf("planting %q: still throttled (%d %s) after backing off %s", n, resp.Status, errorCode(resp.Body), patience)
+			return nil, fmt.Errorf("planting %q: still throttled (%d %s) after backing off %s", n, resp.Status, errorCode(resp.Body), t.patience.limit)
 		case refuses(resp):
 			why := fmt.Sprintf("%s: %d %s", quoteKey(n), resp.Status, errorCode(resp.Body))
 			t.res.Refused = append(t.res.Refused, why)
@@ -125,8 +125,32 @@ func (t *checkRun) held(names []string, optional func(name string) bool) ([]stri
 	return keys, nil
 }
 
-// patience is how long a write backs off while the store throttles.
-var patience = 30 * time.Second
+// backoff is how a request is sent again while the store throttles it or
+// fails: after waits doubling from first, until the next wait would reach
+// limit.
+type backoff struct{ first, limit time.Duration }
+
+// patience is a run's backoff: 10 tries, with waits of 0.1 s doubling to
+// 25.6 s between them (51.1 s in all). Tests give their runs a shorter one.
+var patience = backoff{100 * time.Millisecond, 30 * time.Second}
+
+// retry sends with send again while the answer is transient (throttling,
+// or a server error other than 501) and the backoff lasts, and returns the
+// last answer as it is. A transport error is transient only for an
+// idempotent request: a write whose answer was lost may have been done.
+func (b backoff) retry(ctx context.Context, idempotent bool, send func() (*response, error)) (*response, error) {
+	for wait := b.first; ; wait *= 2 {
+		resp, err := send()
+		transient := err == nil && (throttled(resp) || resp.Status/100 == 5 && resp.Status != http.StatusNotImplemented) ||
+			err != nil && idempotent && ctx.Err() == nil
+		if !transient || wait <= 0 || wait >= b.limit {
+			return resp, err
+		}
+		if err := sleep(ctx, wait); err != nil {
+			return nil, err
+		}
+	}
+}
 
 // putPatiently puts an object, waiting out throttling.
 func (t *checkRun) putPatiently(s *store, key string, body []byte) (*response, error) {
@@ -134,19 +158,10 @@ func (t *checkRun) putPatiently(s *store, key string, body []byte) (*response, e
 }
 
 // patiently sends a write again while the store throttles it or answers
-// with a server error, up to patience; the last answer is returned as it
-// is.
+// with a server error, as the run's patience allows; the last answer is
+// returned as it is.
 func (t *checkRun) patiently(write func() (*response, error)) (*response, error) {
-	for wait := 100 * time.Millisecond; ; wait *= 2 {
-		resp, err := write()
-		again := err == nil && (throttled(resp) || resp.Status/100 == 5 && resp.Status != http.StatusNotImplemented)
-		if !again || wait >= patience {
-			return resp, err
-		}
-		if err := sleep(t.ctx, wait); err != nil {
-			return nil, err
-		}
-	}
+	return t.patience.retry(t.ctx, false, write)
 }
 
 // plantKeys plants empty objects at names, every one needed.

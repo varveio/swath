@@ -9,21 +9,43 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 )
 
 // entry is one line of the journal. A write is journaled twice: its intent
-// before it is sent (Op put or delete), and its outcome once answered
-// (acked, with the version id it made, if any; refused, when the store
+// before it is sent (opPut or opDelete), and its outcome once answered
+// (opAcked, with the version id it made, if any; opRefused, when the store
 // answered that nothing was made). An intent with no outcome is a write
 // whose answer was lost: it may or may not have happened.
 type entry struct {
 	Store     string `json:"store"`
-	Op        string `json:"op"`
+	Op        op     `json:"op"`
 	Key       string `json:"key"`
 	VersionID string `json:"version_id,omitempty"`
 }
+
+// op is what a journal line records, as the journal spells it.
+type op string
+
+const (
+	opStore   op = "store"   // binds a store name to where it is (Key: its identity)
+	opRoot    op = "root"    // the run's prefix (Key), under which every write goes
+	opPut     op = "put"     // intent: a PUT of Key is about to be sent
+	opDelete  op = "delete"  // intent: a DELETE of Key (a delete marker) is about to be sent
+	opAcked   op = "acked"   // outcome: done, with the version id it made, if any
+	opRefused op = "refused" // outcome: the store answered that nothing was made
+	// opAckedBefore is opAcked as journals spelled it before "acked".
+	opAckedBefore op = "version"
+)
+
+// The stores a run writes to, by the names the journal binds.
+const (
+	bucketStore   = "bucket"   // -bucket
+	versionsStore = "versions" // -versions-bucket
+)
 
 // journal records every write of a run on disk before it is sent, so the
 // cleanup, in this run or a later one (-cleanup), deletes what the run
@@ -42,12 +64,18 @@ type journalFile interface {
 	Close() error
 }
 
-// createJournal starts a journal for writes to stores. Its first lines
-// bind it to them (Op store: the store's name and where it is), so that a
-// cleanup given other stores deletes nothing.
-func createJournal(path string, stores ...*store) (*journal, error) {
+// createJournal starts a journal for writes under root to stores. Its
+// first lines bind it to them (opStore: the store's name and where it is),
+// so that a cleanup given other stores deletes nothing, and name the root
+// (opRoot), which the cleanup lists at its end.
+func createJournal(path, root string, stores ...*store) (*journal, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
+		return nil, err
+	}
+	if err := syncDir(filepath.Dir(path)); err != nil { // the file's name survives a crash
+		f.Close()
+		os.Remove(path)
 		return nil, err
 	}
 	j := &journal{f: f}
@@ -55,12 +83,56 @@ func createJournal(path string, stores ...*store) (*journal, error) {
 		if s == nil {
 			continue
 		}
-		if err := j.add(entry{Store: s.name, Op: "store", Key: s.identity()}); err != nil {
+		if err := j.add(entry{Store: s.name, Op: opStore, Key: s.identity()}); err != nil {
 			f.Close()
 			return nil, err
 		}
 	}
+	if err := j.add(entry{Op: opRoot, Key: root}); err != nil {
+		f.Close()
+		return nil, err
+	}
 	return j, nil
+}
+
+// syncDir makes dir's entries durable, the new journal's name among them.
+// Windows cannot open a directory to sync it: there the journal's own syncs
+// are all there is.
+func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+// header reports whether e describes the journal (its stores, its root)
+// rather than a write.
+func (e entry) header() bool { return e.Op == opStore || e.Op == opRoot }
+
+// journalRoot is the run's prefix as the journal names it: its root line,
+// or, in a journal written before journals named it, the prefix of the
+// run's first write, its preflight object. "" when it names none.
+func journalRoot(es []entry) string {
+	for _, e := range es {
+		if e.Op == opRoot {
+			return e.Key
+		}
+	}
+	for _, e := range es {
+		if e.Op == opPut {
+			root, _ := strings.CutSuffix(e.Key, preflightName)
+			if root != e.Key {
+				return root
+			}
+			break
+		}
+	}
+	return ""
 }
 
 // bound checks that stores are where the journal's writes went: every
@@ -68,12 +140,12 @@ func createJournal(path string, stores ...*store) (*journal, error) {
 func bound(stores map[string]*store, es []entry) error {
 	where := map[string]string{}
 	for _, e := range es {
-		if e.Op == "store" {
+		if e.Op == opStore {
 			where[e.Store] = e.Key
 		}
 	}
 	for _, e := range es {
-		if e.Op == "store" {
+		if e.header() {
 			continue
 		}
 		w, ok := where[e.Store]
@@ -138,8 +210,8 @@ func readJournal(path string) ([]entry, error) {
 			}
 			return es, fmt.Errorf("%s, line %d: %w", path, i+1, err)
 		}
-		if e.Op == "version" { // an outcome, as journals before "acked" wrote it
-			e.Op = "acked"
+		if e.Op == opAckedBefore {
+			e.Op = opAcked
 		}
 		es = append(es, e)
 	}
@@ -148,22 +220,19 @@ func readJournal(path string) ([]entry, error) {
 
 // storedKeys is what a -plant-only run's journal says the store holds: the
 // keys of the listing bucket whose PUT was acknowledged, and the run's
-// prefix (that of its preflight object).
+// prefix.
 func storedKeys(es []entry) (map[string]bool, string) {
-	stored, root := map[string]bool{}, ""
+	stored := map[string]bool{}
 	for _, e := range es {
-		if e.Store != "bucket" {
+		if e.Store != bucketStore {
 			continue
 		}
 		switch e.Op {
-		case "acked":
+		case opAcked:
 			stored[e.Key] = true
-			if k, ok := strings.CutSuffix(e.Key, "preflight"); ok && root == "" {
-				root = k
-			}
-		case "delete":
+		case opDelete:
 			delete(stored, e.Key)
 		}
 	}
-	return stored, root
+	return stored, journalRoot(es)
 }

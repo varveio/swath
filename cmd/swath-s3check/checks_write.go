@@ -73,7 +73,7 @@ func checkConditionalPut(t *checkRun) error {
 				// refused, while it made a version (on a versioned bucket,
 				// existing key or not), so an intent with no outcome sends
 				// the cleanup to recover the key.
-				if jerr := t.j.add(entry{Store: t.bucket.name, Op: "put", Key: p.key}); jerr != nil {
+				if jerr := t.j.add(entry{Store: t.bucket.name, Op: opPut, Key: p.key}); jerr != nil {
 					return jerr
 				}
 			}
@@ -86,7 +86,7 @@ func checkConditionalPut(t *checkRun) error {
 			// refused, and on a versioned bucket it made a version the
 			// journal has no id for. An intent with no outcome sends the
 			// cleanup to recover the key.
-			if err := t.j.add(entry{Store: t.bucket.name, Op: "put", Key: p.key}); err != nil {
+			if err := t.j.add(entry{Store: t.bucket.name, Op: opPut, Key: p.key}); err != nil {
 				return err
 			}
 		}

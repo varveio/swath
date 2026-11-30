@@ -10,8 +10,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +23,10 @@ import (
 
 // nowForTest is the time of the tests' runs: their prefix and receipts.
 var nowForTest = time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+
+// testPatience is the tests' backoff: a write or a cleanup request is sent
+// again a few times, with waits of milliseconds.
+var testPatience = backoff{time.Millisecond, 10 * time.Millisecond}
 
 // canary is the access key id the tests sign with: it must never reach a
 // receipt.
@@ -51,15 +57,15 @@ func newEnv(t *testing.T, q quirks) *env {
 	mk := func(name, bucket string) *store {
 		return &store{name: name, http: httpClient(5 * time.Second), signer: signer, creds: creds, endpoint: u, region: "us-east-1", bucket: bucket}
 	}
-	e := &env{f: f, stores: map[string]*store{"bucket": mk("bucket", "bkt"), "versions": mk("versions", "vbkt")},
+	e := &env{f: f, stores: map[string]*store{bucketStore: mk(bucketStore, "bkt"), versionsStore: mk(versionsStore, "vbkt")},
 		jpath: filepath.Join(t.TempDir(), "run.journal"), mk: mk}
+	const root = "swath-s3check/20261129T120000Z-beef/" // a run's prefix, as report.golden shows it
 	var err error
-	if e.j, err = createJournal(e.jpath, e.stores["bucket"], e.stores["versions"]); err != nil {
+	if e.j, err = createJournal(e.jpath, root, e.stores[bucketStore], e.stores[versionsStore]); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = e.j.close() }) // an open file keeps Windows from removing the temp dir
-	root, _ := runRoot("swath-s3check/", nowForTest, 0xbeef)
-	e.r = &runner{bucket: e.stores["bucket"], vers: e.stores["versions"], root: root, j: e.j, scrub: scrubber(secretsOf(canary), nil), timeout: 5 * time.Second}
+	e.r = &runner{bucket: e.stores[bucketStore], vers: e.stores[versionsStore], root: root, j: e.j, scrub: scrubber(secretsOf(canary), nil), timeout: 5 * time.Second, patience: testPatience}
 	return e
 }
 
@@ -82,7 +88,7 @@ func (e *env) cleanup(t *testing.T) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return cleanup(context.Background(), e.stores, es)
+	return cleanup(context.Background(), e.stores, es, e.r.patience)
 }
 
 // left is what the fake still holds: every version and marker.
@@ -115,8 +121,8 @@ func (e *env) assertNothingLeft(t *testing.T, left []string) {
 
 // writer is a checkRun writing under the run's prefix of e, as a check does.
 func (e *env) writer(dir string) *checkRun {
-	return &checkRun{ctx: context.Background(), bucket: e.stores["bucket"], vers: e.stores["versions"], prefix: e.r.root + dir + "/",
-		res: &result{}, j: e.j, scrub: e.r.scrub}
+	return &checkRun{ctx: context.Background(), bucket: e.stores[bucketStore], vers: e.stores[versionsStore], prefix: e.r.root + dir + "/",
+		res: &result{}, j: e.j, scrub: e.r.scrub, patience: e.r.patience}
 }
 
 // lostPut writes key to s with the answer lost: the journal holds the
@@ -170,7 +176,7 @@ func runOnFake(t *testing.T, q quirks, versions bool, hooks ...func(*fake)) fake
 	t.Helper()
 	e := newEnv(t, q)
 	if !versions {
-		delete(e.stores, "versions")
+		delete(e.stores, versionsStore)
 		e.r.vers = nil
 	}
 	ctx := context.Background()
@@ -196,4 +202,58 @@ func outcome(r *result) string {
 		return string(r.Verdict) + " " + string(r.Severity)
 	}
 	return string(r.Verdict)
+}
+
+// cli is the command, run as main runs it, against a fake with an
+// unversioned bucket "bkt": the setting of the end-to-end tests. The fake
+// outlives each run, so a test can run the commands a run prints.
+type cli struct {
+	f        *fake
+	endpoint string
+}
+
+func newCLI(t *testing.T) *cli {
+	t.Helper()
+	f := newFake(quirks{}, map[string]bool{"bkt": false})
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	t.Setenv("AWS_ACCESS_KEY_ID", canary)
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret")
+	t.Setenv("AWS_SESSION_TOKEN", "")
+	t.Setenv("AWS_CONFIG_FILE", os.DevNull)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", os.DevNull)
+	return &cli{f: f, endpoint: srv.URL}
+}
+
+// run runs the command with args after -endpoint and -bucket, and returns
+// its exit status and what it printed (stdout, then stderr).
+func (c *cli) run(args ...string) (int, string) {
+	var stdout, stderr bytes.Buffer
+	code := run(append([]string{"-endpoint", c.endpoint, "-bucket", "bkt", "-timeout", "5s"}, args...), &stdout, &stderr)
+	return code, stdout.String() + stderr.String()
+}
+
+// held is how many keys the fake's bucket holds.
+func (c *cli) held() int {
+	c.f.mu.Lock()
+	defer c.f.mu.Unlock()
+	return len(c.f.buckets["bkt"].objs)
+}
+
+// printed is the command a run printed after label ("clean up with: "),
+// as arguments to run: what follows the program, split at spaces (the
+// tests' paths need no quoting).
+func printed(t *testing.T, out, label string) []string {
+	t.Helper()
+	for _, line := range strings.Split(out, "\n") {
+		if cmd, ok := strings.CutPrefix(line, label); ok {
+			args, ok := strings.CutPrefix(cmd, program()+" ")
+			if !ok {
+				t.Fatalf("%q does not run %s", cmd, program())
+			}
+			return strings.Fields(args)
+		}
+	}
+	t.Fatalf("no %q in\n%s", label, out)
+	return nil
 }

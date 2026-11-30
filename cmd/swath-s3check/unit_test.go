@@ -104,8 +104,12 @@ func TestRunRoot(t *testing.T) {
 			t.Errorf("-prefix %q accepted", p)
 		}
 	}
-	if r, _ := runRoot("swath-s3check/", nowForTest, 0xbeef); r != "swath-s3check/20261129T120000Z-beef/" {
-		t.Errorf("runRoot: %q", r)
+	// 64 random bits: runs started in the same second on one bucket (a CI
+	// matrix) do not meet.
+	for rnd, want := range map[uint64]string{0xbeef: "000000000000beef", 0xfedcba9876543210: "fedcba9876543210"} {
+		if r, _ := runRoot("swath-s3check/", nowForTest, rnd); r != "swath-s3check/20261129T120000Z-"+want+"/" {
+			t.Errorf("runRoot: %q", r)
+		}
 	}
 }
 

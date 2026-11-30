@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 )
 
 // cleanupWorkers is how many deletes the cleanup sends at once.
@@ -42,7 +41,7 @@ type work struct {
 func planCleanup(es []entry) (work, error) {
 	w := work{plans: map[target]*plan{}}
 	for _, e := range es {
-		if e.Op == "store" {
+		if e.header() {
 			continue
 		}
 		tg := target{e.Store, e.Key}
@@ -53,16 +52,16 @@ func planCleanup(es []entry) (work, error) {
 			w.order = append(w.order, tg)
 		}
 		switch e.Op {
-		case "put", "delete":
+		case opPut, opDelete:
 			p.unresolved++
-		case "acked":
+		case opAcked:
 			p.unresolved--
 			if e.VersionID == "" || e.VersionID == "null" {
 				p.plain = true
 			} else {
 				p.versions = append(p.versions, e.VersionID)
 			}
-		case "refused":
+		case opRefused:
 			p.unresolved--
 		default:
 			return work{}, fmt.Errorf("the journal records %s %q, which this version does not clean up (run the -cleanup of the version that wrote it); nothing deleted", e.Op, e.Key)
@@ -83,16 +82,18 @@ func (w work) written() map[string]map[string]bool {
 	return out
 }
 
-// cleanup deletes what the journal says a run wrote, and returns what it
-// could not show deleted. For each key it deletes the versions its writes
+// cleanup deletes what the journal says a run wrote, sending each request
+// again as patience allows while the store throttles or fails, and returns
+// what it could not show deleted. For each key it deletes the versions its writes
 // made, by id. A key with a write whose answer was lost, or written with no
 // version id, is recovered by listing the versions of that one key
 // (ListObjectVersions with the key as the prefix, only entries naming the
 // key exactly) and deleting each; a store that cannot list versions gets a
-// plain delete, and the key must then be gone (HEAD 404). Deletes are
-// retried while the store throttles or fails; the checks' requests never
-// are.
-func cleanup(ctx context.Context, stores map[string]*store, es []entry) []string {
+// plain delete, and the key must then be gone (HEAD 404). Then it lists
+// the run's prefix in each store the run wrote to (sweep) and names what
+// is still there. The checks' requests are never sent again; only fixture
+// writes and the cleanup's are.
+func cleanup(ctx context.Context, stores map[string]*store, es []entry, patience backoff) []string {
 	if err := bound(stores, es); err != nil {
 		return []string{err.Error()}
 	}
@@ -102,9 +103,13 @@ func cleanup(ctx context.Context, stores map[string]*store, es []entry) []string
 	}
 	var left []string
 	var mu sync.Mutex
-	failed := map[target]bool{} // keys whose clean failed, for a second pass (under mu)
-	report := func(tg target, err error) string { return fmt.Sprintf("%s %q: %v", tg.store, tg.key, err) }
-	c := cleaner{ctx: ctx, written: w.written()}
+	failed := map[target]bool{}   // keys whose clean failed, for a second pass (under mu)
+	reported := map[target]bool{} // keys named in left
+	report := func(tg target, err error) {
+		left = append(left, fmt.Sprintf("%s %q: %v", tg.store, tg.key, err))
+		reported[tg] = true
+	}
+	c := cleaner{ctx: ctx, written: w.written(), patience: patience}
 	jobs := make(chan func())
 	var wg sync.WaitGroup
 	for range cleanupWorkers {
@@ -119,7 +124,7 @@ func cleanup(ctx context.Context, stores map[string]*store, es []entry) []string
 	for _, tg := range w.order {
 		s, p := stores[tg.store], w.plans[tg]
 		if s == nil {
-			left = append(left, report(tg, errNoStore))
+			report(tg, errNoStore)
 			continue
 		}
 		jobs <- func() {
@@ -140,33 +145,160 @@ func cleanup(ctx context.Context, stores map[string]*store, es []entry) []string
 	})
 	for _, tg := range again {
 		if err := c.clean(stores[tg.store], tg.key, w.plans[tg]); err != nil {
-			left = append(left, report(tg, err))
+			report(tg, err)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.written)) {
+		if s := stores[name]; s != nil { // a missing store's keys are reported each
+			rest := c.remains(s, journalRoot(es), reported, report) // report appends to left
+			left = append(left, rest...)
 		}
 	}
 	slices.Sort(left)
 	return left
 }
 
+// remains is the cleanup's last word on store s: it lists everything s
+// holds under the run's root, every version and delete marker (sweep), and
+// names what is there. This is evidence beside each key's own
+// verification, not instead of it: a store whose answers to the run's
+// writes or deletes misled the cleanup (a refusal that stored, versions
+// without version headers, a key stored under another spelling) still
+// lists what it holds. An entry naming a key the journal records, and not
+// yet reported, is recovered as a lost write is, and the root listed again;
+// any other entry is named and never deleted: nothing shows it is the
+// run's. A root the store cannot list leaves the cleanup unproven.
+func (c cleaner) remains(s *store, root string, reported map[target]bool, report func(target, error)) []string {
+	if root == "" {
+		return []string{fmt.Sprintf("%s: the journal names no run prefix, so what the store holds beyond the keys it names was not listed", s.name)}
+	}
+	found, err := c.sweep(s, root)
+	if err == nil {
+		recovered := map[string]bool{}
+		for _, v := range found {
+			tg := target{s.name, v.Key}
+			if !c.written[s.name][v.Key] || reported[tg] || recovered[v.Key] {
+				continue
+			}
+			recovered[v.Key] = true
+			if err := c.recover(s, v.Key); err != nil {
+				report(tg, err)
+			}
+		}
+		if len(recovered) > 0 {
+			found, err = c.sweep(s, root)
+		}
+	}
+	if err != nil {
+		return []string{fmt.Sprintf("%s: listing the run's prefix %q, to show nothing is left: %v", s.name, root, err)}
+	}
+	var keys []string
+	entries := map[string][]string{}
+	for _, v := range found {
+		if _, seen := entries[v.Key]; !seen {
+			keys = append(keys, v.Key)
+		}
+		switch {
+		case v.Marker:
+			entries[v.Key] = append(entries[v.Key], "delete marker "+v.ID)
+		case v.ID != "":
+			entries[v.Key] = append(entries[v.Key], "version "+v.ID)
+		default:
+			entries[v.Key] = append(entries[v.Key], "the key")
+		}
+	}
+	var left []string
+	for _, k := range keys {
+		if reported[target{s.name, k}] || c.folderOnly(s, k, entries[k]) {
+			continue // named already, or not an object
+		}
+		why := "not a key the journal records, so not deleted"
+		if c.written[s.name][k] {
+			why = "a key the run wrote; its recovery did not remove it"
+		}
+		left = append(left, fmt.Sprintf("%s %q: still listed under the run's prefix (%s): %s", s.name, k, strings.Join(entries[k], ", "), why))
+	}
+	return left
+}
+
+// folderOnly reports whether what the sweep lists of key is SeaweedFS's
+// folder, not an object: a key ending in / listed as one entry that is not
+// a delete marker, which HEAD answers as the folder headAfterDelete lets
+// through, while a listing of the key does not name it.
+func (c cleaner) folderOnly(s *store, key string, entries []string) bool {
+	if !strings.HasSuffix(key, "/") || len(entries) != 1 || strings.HasPrefix(entries[0], "delete marker") {
+		return false
+	}
+	resp, there, err := c.headAfterDelete(s, key)
+	return err == nil && !there && resp.Status == http.StatusOK
+}
+
+// sweep lists every version and delete marker s holds under root, or,
+// from a store that does not list versions (501), every key, each listing
+// followed to its final page.
+func (c cleaner) sweep(s *store, root string) ([]version, error) {
+	var found []version
+	err := c.eachVersion(s, root, func(v version) error {
+		found = append(found, v)
+		return nil
+	})
+	if !errors.Is(err, errNoVersions) {
+		return found, err
+	}
+	found = nil
+	err = c.eachKey(s, root, func(k string) { found = append(found, version{Key: k}) })
+	return found, err
+}
+
+// eachKey sends visit every key ListObjectsV2 lists under prefix, by
+// continuation tokens to the final page. A truncated page without a token,
+// or a token already followed, is an error: the keys after it are not
+// known.
+func (c cleaner) eachKey(s *store, prefix string, visit func(key string)) error {
+	q := listQuery{Prefix: prefix}
+	seen := map[string]bool{}
+	for range pageLimit {
+		resp, err := c.send(s, &request{Method: http.MethodGet, Query: q.params()})
+		if err != nil {
+			return err
+		}
+		if code := errorCode(resp.Body); resp.Status != http.StatusOK || code != "" {
+			return fmt.Errorf("listing its keys: %w", &statusError{resp.Status, code})
+		}
+		p, err := parseList(resp.Body)
+		if err != nil {
+			return err
+		}
+		for _, k := range p.Keys {
+			visit(k)
+		}
+		switch {
+		case !p.Truncated:
+			return nil
+		case p.Token == "":
+			return errors.New("listing its keys: a truncated page with no continuation token")
+		case seen[p.Token]:
+			return errors.New("listing its keys: a continuation token already followed")
+		}
+		seen[p.Token] = true
+		q.Token = p.Token
+	}
+	return fmt.Errorf("the keys under %q did not end within %d pages", prefix, pageLimit)
+}
+
 var errNoStore = errors.New("no such store in this run (give its bucket flag)")
 
 // cleaner sends the cleanup's requests.
 type cleaner struct {
-	ctx     context.Context
-	written map[string]map[string]bool // the keys the journal names, by store
+	ctx      context.Context
+	written  map[string]map[string]bool // the keys the journal names, by store
+	patience backoff
 }
 
-// send sends r, retried while the store throttles or fails.
+// send sends r, again while the store throttles or fails, or the answer is
+// lost: the cleanup's requests are idempotent.
 func (c cleaner) send(s *store, r *request) (*response, error) {
-	for wait := 250 * time.Millisecond; ; wait *= 2 {
-		resp, err := s.send(c.ctx, r)
-		transient := err != nil || throttled(resp) || resp.Status >= 500 && resp.Status != http.StatusNotImplemented
-		if !transient || wait >= 4*time.Second {
-			return resp, err
-		}
-		if sleep(c.ctx, wait) != nil {
-			return nil, c.ctx.Err()
-		}
-	}
+	return c.patience.retry(c.ctx, true, func() (*response, error) { return s.send(c.ctx, r) })
 }
 
 // del deletes key (with q's version id, if any); a key or version
@@ -205,23 +337,36 @@ func (c cleaner) clean(s *store, key string, p *plan) error {
 	}
 	// Written with no version id, or "null": a store that does not version,
 	// or one whose versioning is suspended.
+	versioned, err := c.deletePlain(s, key)
+	if err != nil || versioned == "" {
+		return err
+	}
+	return c.recover(s, key) // it versions after all: the writes' versions are not known
+}
+
+// deletePlain deletes key with no version id and requires it then gone:
+// HEAD 404, or SeaweedFS's folder (headAfterDelete). It returns what shows
+// that the store versions after all (the delete made a marker, or the HEAD
+// names one), "" when nothing does: the key's versions, if any, are then
+// not gone with it.
+func (c cleaner) deletePlain(s *store, key string) (string, error) {
 	marker, err := c.plainDelete(s, key)
 	switch {
 	case err != nil:
-		return err
+		return "", err
 	case marker != "" && marker != "null":
-		return c.recover(s, key) // it versions after all: the writes' versions are not known
+		return "its delete made marker " + marker, nil
 	}
 	resp, there, err := c.headAfterDelete(s, key)
 	switch {
 	case err != nil:
-		return err
+		return "", err
 	case there:
-		return fmt.Errorf("a plain DELETE was answered as done, and a HEAD answers %d", resp.Status)
+		return "", fmt.Errorf("a plain DELETE was answered as done, and a HEAD answers %d", resp.Status)
 	case resp.Header.Get("X-Amz-Delete-Marker") == "true":
-		return c.recover(s, key) // a marker, so versions: the store versions after all
+		return "HEAD names a delete marker", nil
 	}
-	return nil
+	return "", nil
 }
 
 // headAfterDelete is HEAD of key after a plain delete, and whether the key
@@ -305,23 +450,11 @@ func (c cleaner) recover(s *store, key string) error {
 // plain delete, after which the key must be gone, and the store must show
 // no sign of keeping versions the delete would only have hidden.
 func (c cleaner) recoverUnlisted(s *store, key string) error {
-	marker, err := c.plainDelete(s, key)
-	switch {
-	case err != nil:
-		return err
-	case marker != "" && marker != "null":
-		return fmt.Errorf("the store versions (its delete made marker %s) but does not list versions: versions of the key may remain", marker)
+	versioned, err := c.deletePlain(s, key)
+	if err == nil && versioned != "" {
+		err = fmt.Errorf("the store versions (%s) but does not list versions: versions of the key may remain", versioned)
 	}
-	resp, there, err := c.headAfterDelete(s, key)
-	switch {
-	case err != nil:
-		return err
-	case there:
-		return fmt.Errorf("still there after a plain delete (HEAD %d)", resp.Status)
-	case resp.Header.Get("X-Amz-Delete-Marker") == "true":
-		return errors.New("the store versions (HEAD names a delete marker) but does not list versions: versions of the key may remain")
-	}
-	return nil
+	return err
 }
 
 // plainDelete deletes key with no version id. A store that versions,
@@ -361,56 +494,73 @@ func (c cleaner) plainDelete(s *store, key string) (string, error) {
 // it hides may be there.
 func (c cleaner) versionsOf(s *store, key string) ([]string, error) {
 	ids := []string{}
-	base := [][2]string{{"versions", ""}, {"encoding-type", "url"}, {"prefix", key}}
+	err := c.eachVersion(s, key, func(v version) error {
+		switch {
+		case v.Key == key:
+			ids = append(ids, v.ID)
+		case !xmlCarries(key) && !c.written[s.name][v.Key]:
+			// The key holds what XML cannot carry, and under it is a key
+			// the run did not write: the store may have changed the key to
+			// list it (versitygw lists a C0 control as U+FFFD), so its
+			// versions may be listed under another name.
+			return fmt.Errorf("listing its versions: the listing names %q, which this run did not write: versions of the key may be listed under a changed name", v.Key)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+// eachVersion sends visit every version and delete marker
+// ListObjectVersions lists under prefix, and ends at the first error visit
+// returns. A store that does not list versions (501) is errNoVersions; any
+// other refusal, credentials refused included, is an error: the versions
+// it hides may be there.
+func (c cleaner) eachVersion(s *store, prefix string, visit func(version) error) error {
+	base := [][2]string{{"versions", ""}, {"encoding-type", "url"}, {"prefix", prefix}}
 	q := base
 	for range pageLimit {
 		resp, err := c.send(s, &request{Method: http.MethodGet, Query: q})
 		if err != nil {
-			return nil, err
+			return err
 		}
 		code := errorCode(resp.Body)
 		if resp.Status == http.StatusNotImplemented || code == "NotImplemented" {
-			return nil, errNoVersions
+			return errNoVersions
 		}
 		if resp.Status != http.StatusOK || code != "" {
-			return nil, fmt.Errorf("listing its versions: %w", &statusError{resp.Status, code})
+			return fmt.Errorf("listing its versions: %w", &statusError{resp.Status, code})
 		}
 		p, err := parseVersions(resp.Body)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, v := range p.Entries {
-			switch {
-			case v.Key == key:
-				ids = append(ids, v.ID)
-			case !xmlCarries(key) && !c.written[s.name][v.Key]:
-				// The key holds what XML cannot carry, and under it is a key
-				// the run did not write: the store may have changed the key to
-				// list it (versitygw lists a C0 control as U+FFFD), so its
-				// versions may be listed under another name.
-				return nil, fmt.Errorf("listing its versions: the listing names %q, which this run did not write: versions of the key may be listed under a changed name", v.Key)
+			if err := visit(v); err != nil {
+				return err
 			}
 		}
 		// A marker may be opaque (SeaweedFS, MinIO: base64, or the key with
-		// a suffix), and a store may send the key's entries among those of
-		// longer keys, so the listing, whose prefix is the key itself, is
-		// followed to its final page.
+		// a suffix), and a store may send a key's entries among those of
+		// longer keys, so the listing is followed to its final page.
 		switch {
 		case !p.Truncated:
-			return ids, nil
+			return nil
 		case p.NextKeyMarker == "":
-			return nil, errors.New("listing its versions: a truncated page with no NextKeyMarker")
+			return errors.New("listing its versions: a truncated page with no NextKeyMarker")
 		}
 		next := append(slices.Clone(base), [2]string{"key-marker", p.NextKeyMarker})
 		if p.NextVersionID != "" {
 			next = append(next, [2]string{"version-id-marker", p.NextVersionID})
 		}
 		if slices.Equal(next, q) {
-			return nil, errors.New("listing its versions: a truncated page repeats the markers it was asked from")
+			return errors.New("listing its versions: a truncated page repeats the markers it was asked from")
 		}
 		q = next
 	}
-	return nil, fmt.Errorf("the versions of %q did not end within %d pages", key, pageLimit)
+	return fmt.Errorf("the versions under %q did not end within %d pages", prefix, pageLimit)
 }
 
 // gone reports whether s says key (at version v, if given) does not exist.

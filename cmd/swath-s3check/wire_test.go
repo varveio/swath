@@ -24,7 +24,7 @@ func TestTransportErrorURL(t *testing.T) {
 		return true
 	})
 	const token = "SeCrEt+tok/en=="
-	_, err := e.stores["bucket"].send(context.Background(), &request{Method: http.MethodGet, Query: [][2]string{{"list-type", "2"}, {"continuation-token", token}}})
+	_, err := e.stores[bucketStore].send(context.Background(), &request{Method: http.MethodGet, Query: [][2]string{{"list-type", "2"}, {"continuation-token", token}}})
 	if err == nil {
 		t.Fatal("a closed connection answered")
 	}

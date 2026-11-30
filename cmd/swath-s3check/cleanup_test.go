@@ -5,8 +5,12 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -99,7 +103,7 @@ func TestPlainDeleteLeavesMarker(t *testing.T) {
 		return true
 	})
 	c := cleaner{ctx: context.Background(), written: map[string]map[string]bool{}}
-	err := c.clean(e.stores["bucket"], key, &plan{plain: true})
+	err := c.clean(e.stores[bucketStore], key, &plan{plain: true})
 	if held := e.left(); len(held) > 0 && err == nil {
 		t.Errorf("the key was called clean while the store holds %v", held)
 	}
@@ -148,7 +152,7 @@ func TestCleanupOlderJournalOps(t *testing.T) {
 	if _, err := tt.plantKeys("k"); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.j.add(entry{Store: "bucket", Op: "initiate", Key: tt.key("o")}); err != nil {
+	if err := e.j.add(entry{Store: bucketStore, Op: "initiate", Key: tt.key("o")}); err != nil {
 		t.Fatal(err)
 	}
 	left := e.cleanup(t)
@@ -193,4 +197,267 @@ func TestPlainDeleteHeadContradicts(t *testing.T) {
 	if left := e.cleanup(t); len(left) == 0 {
 		t.Error("HEAD 200 for an object, against a listing without it: the cleanup called the key deleted")
 	}
+}
+
+// TestCleanupRefusedButStored: a PUT the store answers 400 while it
+// stores the object is journaled refused, so the key's own cleanup sends
+// nothing. The listing of the run's prefix at the end finds it, a key the
+// journal records, and recovers it; so too on a store that lists no
+// versions, through ListObjectsV2.
+func TestCleanupRefusedButStored(t *testing.T) {
+	for _, listsVersions := range []bool{true, false} {
+		t.Run(fmt.Sprintf("lists versions=%v", listsVersions), func(t *testing.T) {
+			e := newEnv(t, quirks{})
+			tt := e.writer("refused")
+			k := tt.key("k")
+			e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+				switch {
+				case r.Method == http.MethodPut && key == k:
+					e.f.serve(r, key) // stored
+					xmlError(w, 400, "InvalidRequest")
+					return true
+				case !listsVersions && key == "" && r.URL.Query().Has("versions"):
+					xmlError(w, 501, "NotImplemented")
+					return true
+				}
+				return false
+			})
+			if _, err := tt.put(tt.bucket, k, []byte("x"), nil); err != nil {
+				t.Fatal(err)
+			}
+			e.assertNothingLeft(t, e.cleanup(t))
+		})
+	}
+}
+
+// TestCleanupVersionedWithoutHeaders: a versioned bucket whose answers
+// carry no version headers (no X-Amz-Version-Id on the PUT, no
+// delete-marker headers on DELETE or HEAD). The key's plain delete and
+// HEAD 404 look clean while its version sits behind a marker; the listing
+// of the run's prefix shows both, and the key is recovered by version.
+func TestCleanupVersionedWithoutHeaders(t *testing.T) {
+	e := newEnv(t, quirks{})
+	e.f.mu.Lock()
+	e.f.buckets["bkt"].versioned = true
+	e.f.mu.Unlock()
+	tt := e.writer("hdr")
+	k := tt.key("k")
+	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+		if key != k || r.URL.Query().Has("versionId") {
+			return false
+		}
+		rec := e.f.serve(r, key)
+		w.WriteHeader(rec.Code) // no headers: neither version id nor marker
+		w.Write(rec.Body.Bytes())
+		return true
+	})
+	if _, err := tt.put(tt.bucket, k, []byte("x"), nil); err != nil {
+		t.Fatal(err)
+	}
+	e.assertNothingLeft(t, e.cleanup(t))
+}
+
+// TestCleanupForeignSpelling: a write whose answer was lost, to a store
+// that stores the key under another spelling (SeaweedFS and versitygw fold
+// //). Its recovery lists the key's versions, finds none named exactly and
+// deletes nothing. The listing of the run's prefix names the object under
+// its stored spelling, which the journal does not record: it is reported,
+// and left in place.
+func TestCleanupForeignSpelling(t *testing.T) {
+	e := newEnv(t, quirks{foldSlashes: true})
+	tt := e.writer("fold")
+	e.lostPut(t, tt, tt.bucket, tt.key("a//b"))
+	left := e.cleanup(t)
+	stored := tt.key("a/b")
+	if len(left) != 1 || !strings.Contains(left[0], strconv.Quote(stored)) || !strings.Contains(left[0], "not deleted") {
+		t.Errorf("cleanup left %v, want %q named as not the run's", left, stored)
+	}
+	if held := e.left(); len(held) != 1 {
+		t.Errorf("the store holds %v, want the folded key, not deleted", held)
+	}
+}
+
+// TestCleanupNamesEachKeyOnce: a key whose own cleanup failed is named
+// once, by that failure, not again by the listing of the run's prefix.
+func TestCleanupNamesEachKeyOnce(t *testing.T) {
+	e := newEnv(t, quirks{})
+	if _, err := e.writer("denied").plantKeys("a", "b"); err != nil {
+		t.Fatal(err)
+	}
+	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+		if r.Method == http.MethodDelete {
+			xmlError(w, 403, "AccessDenied")
+			return true
+		}
+		return false
+	})
+	if left := e.cleanup(t); len(left) != 2 || !strings.Contains(left[0], "403 AccessDenied") || !strings.Contains(left[1], "403 AccessDenied") {
+		t.Errorf("cleanup left %v, want each key once, with its DELETE's answer", left)
+	}
+}
+
+// TestCleanupUnlistedPrefix: when the run's prefix cannot be listed to the
+// end, the cleanup cannot show nothing is left: a versions listing
+// refused, a truncated versions page without a marker, or, from a store
+// that lists no versions, a truncated page without a token.
+func TestCleanupUnlistedPrefix(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		answer func(w http.ResponseWriter, q url.Values) bool
+	}{
+		{"versions refused", func(w http.ResponseWriter, q url.Values) bool {
+			if q.Has("versions") {
+				xmlError(w, 403, "AccessDenied")
+				return true
+			}
+			return false
+		}},
+		{"versions truncated without a marker", func(w http.ResponseWriter, q url.Values) bool {
+			if q.Has("versions") {
+				fmt.Fprint(w, "<ListVersionsResult><IsTruncated>true</IsTruncated></ListVersionsResult>")
+				return true
+			}
+			return false
+		}},
+		{"keys truncated without a token", func(w http.ResponseWriter, q url.Values) bool {
+			switch {
+			case q.Has("versions"):
+				xmlError(w, 501, "NotImplemented")
+			case q.Get("list-type") == "2" && q.Get("max-keys") == "":
+				fmt.Fprint(w, "<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>")
+			default:
+				return false
+			}
+			return true
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t, quirks{})
+			if _, err := e.writer("unlisted").plantKeys("k"); err != nil {
+				t.Fatal(err)
+			}
+			e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+				q := r.URL.Query()
+				return key == "" && q.Get("prefix") == e.r.root && c.answer(w, q)
+			})
+			left := e.cleanup(t)
+			if len(left) != 1 || !strings.Contains(left[0], "to show nothing is left") {
+				t.Errorf("cleanup left %v, want the unlisted prefix named", left)
+			}
+		})
+	}
+}
+
+// TestCleanupRootOfEarlierJournal: a journal written before journals named
+// the run's prefix still has it, as the prefix of its first write, the
+// preflight object; one with neither cannot be swept, and says so.
+func TestCleanupRootOfEarlierJournal(t *testing.T) {
+	e := newEnv(t, quirks{})
+	tt := e.writer("old")
+	if _, err := tt.put(tt.bucket, e.r.root+preflightName, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tt.plantKeys("k"); err != nil {
+		t.Fatal(err)
+	}
+	es, err := readJournal(e.jpath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	es = slices.DeleteFunc(es, func(x entry) bool { return x.Op == opRoot })
+	if got := journalRoot(es); got != e.r.root {
+		t.Errorf("the root of a journal without its line: %q, want %q", got, e.r.root)
+	}
+	noPreflight := slices.DeleteFunc(slices.Clone(es), func(x entry) bool { return strings.HasSuffix(x.Key, preflightName) })
+	left := cleanup(context.Background(), e.stores, noPreflight, e.r.patience)
+	if len(left) != 1 || !strings.Contains(left[0], "names no run prefix") {
+		t.Errorf("cleanup left %v, want the missing prefix named", left)
+	}
+	e.assertNothingLeft(t, cleanup(context.Background(), e.stores, es, e.r.patience))
+}
+
+// TestPlainDeleteFolderHeadStillListed: after a plain delete, HEAD answers
+// SeaweedFS's folder (200, application/x-directory, no body), while a
+// listing still names the key, which the DELETE did not remove. The folder
+// answer is let through only when no listing names the key: the key stays
+// reported, by the key's own cleanup (the listing of the run's prefix at
+// the end would name it too).
+func TestPlainDeleteFolderHeadStillListed(t *testing.T) {
+	e := newEnv(t, quirks{})
+	tt := e.writer("dir")
+	if _, err := tt.plantKeys("k/"); err != nil {
+		t.Fatal(err)
+	}
+	k := tt.key("k/")
+	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+		switch {
+		case key != k:
+			return false
+		case r.Method == http.MethodDelete:
+			w.WriteHeader(204) // and the object stays
+		case r.Method == http.MethodHead:
+			w.Header().Set("Content-Type", "application/x-directory")
+			w.Header().Set("Content-Length", "0")
+		default:
+			return false
+		}
+		return true
+	})
+	c := cleaner{ctx: context.Background(), written: map[string]map[string]bool{}, patience: e.r.patience}
+	if err := c.clean(e.stores[bucketStore], k, &plan{plain: true}); err == nil {
+		t.Error("HEAD answered the folder while a listing names the key: the key's cleanup called it deleted")
+	}
+}
+
+// TestSweepFolderLeftBehind: a store that lists the folder a deleted key
+// ending in // leaves behind (SeaweedFS answers HEAD 200 for it) among the
+// versions under the run's prefix. HEAD answers the folder and no listing
+// of keys names it: it is not an object left, as for the key's own
+// cleanup. Listed as a delete marker, it would be.
+func TestSweepFolderLeftBehind(t *testing.T) {
+	for _, marker := range []bool{false, true} {
+		t.Run(fmt.Sprintf("marker=%v", marker), func(t *testing.T) {
+			e := newEnv(t, quirks{foldSlashes: true, folderHead: true})
+			tt := e.writer("dir")
+			if _, err := tt.plantKeys("k//"); err != nil {
+				t.Fatal(err)
+			}
+			folder, tag := tt.key("k/"), map[bool]string{false: "Version", true: "DeleteMarker"}[marker]
+			e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+				if q := r.URL.Query(); key != "" || !q.Has("versions") || q.Get("prefix") != e.r.root {
+					return false
+				}
+				fmt.Fprintf(w, "<ListVersionsResult><IsTruncated>false</IsTruncated><%s><Key>%s</Key><VersionId>null</VersionId></%[1]s></ListVersionsResult>", tag, folder)
+				return true
+			})
+			left := e.cleanup(t)
+			if reported := len(left) == 1 && strings.Contains(left[0], strconv.Quote(folder)); reported != marker {
+				t.Errorf("cleanup left %v; want the folder named: %v", left, marker)
+			}
+		})
+	}
+}
+
+// TestCleanupConditionalRefusedButStored: conditional-put's first write,
+// If-None-Match: * on a new key, answered 412 by a store that writes it
+// anyway. The write is journaled refused, so the key's own cleanup sends
+// nothing; the listing of the run's prefix finds the object, a key the
+// journal records, and recovers it.
+func TestCleanupConditionalRefusedButStored(t *testing.T) {
+	e := newEnv(t, quirks{})
+	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+		if r.Method != http.MethodPut || r.Header.Get("If-None-Match") != "*" {
+			return false
+		}
+		r.Header.Del("If-None-Match")
+		e.f.serve(r, key) // written unconditionally
+		xmlError(w, 412, "PreconditionFailed")
+		return true
+	})
+	e.check(t, "conditional-put")
+	e.f.setAnswer(nil)
+	if len(e.left()) == 0 {
+		t.Fatal("the conditional PUT stored nothing")
+	}
+	e.assertNothingLeft(t, e.cleanup(t))
 }

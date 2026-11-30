@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
@@ -49,8 +48,6 @@ func TestLongKeyBoundsOperational(t *testing.T) {
 // as not judged, and a store that otherwise deviates (here SeaweedFS's
 // folded //) exits 1.
 func TestKeyCharsetCarriesOn(t *testing.T) {
-	defer func(p time.Duration) { patience = p }(patience)
-	patience = 10 * time.Millisecond
 	e := newEnv(t, quirks{foldSlashes: true})
 	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
 		switch {
@@ -196,8 +193,6 @@ func TestInvalidPrefixServerError(t *testing.T) {
 // error of the run, exit 2, never a probe merely not judged on a check
 // that otherwise conforms.
 func TestKeyCharsetProbeThrottled(t *testing.T) {
-	defer func(p time.Duration) { patience = p }(patience)
-	patience = 10 * time.Millisecond
 	e := newEnv(t, quirks{})
 	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
 		if r.Method == http.MethodPut && len(key) >= 1024 {

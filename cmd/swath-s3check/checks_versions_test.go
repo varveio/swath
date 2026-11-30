@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 // TestVersionsAfterStop: a versions walk that stops early at one page size
@@ -79,8 +78,6 @@ func TestVersionsKindInIdentity(t *testing.T) {
 // entry. The fixture is then not known: the check is an error, not a
 // deviation, and the cleanup still removes the unrecorded version.
 func TestVersionsWriteOutcomeUnknown(t *testing.T) {
-	defer func(p time.Duration) { patience = p }(patience)
-	patience = 200 * time.Millisecond // the PUT is sent again, and the second succeeds
 	e := newEnv(t, quirks{})
 	answered := false
 	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {

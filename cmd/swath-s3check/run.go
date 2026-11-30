@@ -26,9 +26,14 @@ type runner struct {
 	j            *journal
 	scrub        redactor
 	timeout      time.Duration
-	phase        phase
-	stored       map[string]bool      // readOnly: the keys a -plant-only run stored (its journal); nil: all
-	collect      func(keys ...string) // fixtureOnly: receives each check's fixture keys
+	patience     backoff // how writes and the cleanup wait out throttling
+	// bucketVersioning is the bucket's versioning status ("Enabled" or
+	// "Suspended") as the preflight of a run that writes found it, "" when
+	// off or not known.
+	bucketVersioning string
+	phase            phase
+	stored           map[string]bool      // readOnly: the keys a -plant-only run stored (its journal); nil: all
+	collect          func(keys ...string) // fixtureOnly: receives each check's fixture keys
 }
 
 // phase is which part of a check a run does. A full run plants each
@@ -43,6 +48,10 @@ const (
 	readOnly          // judge fixtures the store already holds; write nothing
 	fixtureOnly       // only name the fixtures (-fixture, for swath-replay)
 )
+
+// preflightName is the object the preflight writes under the run's prefix
+// in each bucket, the run's first write.
+const preflightName = "preflight"
 
 // errPlanted ends a check once its fixture is planted or named.
 var errPlanted = errors.New("fixture planted")
@@ -67,7 +76,7 @@ func (r *runner) run(ctx context.Context, checks []check) []*result {
 			continue
 		}
 		t := &checkRun{ctx: ctx, bucket: r.bucket, vers: r.vers, prefix: r.root + c.id + "/", res: res, j: r.j, scrub: r.scrub,
-			phase: r.phase, stored: r.stored, collect: r.collect}
+			phase: r.phase, stored: r.stored, collect: r.collect, patience: r.patience}
 		var refused *fixtureRefused
 		var unjudged *notJudged
 		switch err := c.run(t); {
@@ -121,25 +130,26 @@ func (r *runner) preflight(ctx context.Context) error {
 		return fmt.Errorf("bucket %s: -read-only, but %q holds no fixture (plant one with -plant-only, or serve -fixture's)", r.bucket.bucket, r.root)
 	}
 	if r.vers != nil {
-		resp, err := r.vers.send(ctx, &request{Method: http.MethodGet, Query: [][2]string{{"versioning", ""}}})
-		if err != nil {
-			return fmt.Errorf("versions bucket %s: %w", r.vers.bucket, err)
-		}
-		var v struct{ Status string }
-		if resp.Status != http.StatusOK || xml.Unmarshal(resp.Body, &v) != nil || v.Status != "Enabled" {
-			return fmt.Errorf("versions bucket %s: versioning is not on (%d %q)", r.vers.bucket, resp.Status, v.Status)
+		switch status, err := versioning(ctx, r.vers); {
+		case err != nil:
+			return fmt.Errorf("versions bucket %s: its versioning status: %w", r.vers.bucket, err)
+		case status != "Enabled":
+			return fmt.Errorf("versions bucket %s: versioning is not on (%q)", r.vers.bucket, status)
 		}
 	}
 	if r.phase != readOnly {
+		// Asked, not required: credentials may not read it, a store may not
+		// answer it. A versioned bucket keeps what a plain delete hides.
+		r.bucketVersioning, _ = versioning(ctx, r.bucket)
 		// Hidden entries: a version behind a delete marker. A lost write's
 		// recovery deletes every version of its key, so they must all be the
-		// run's. The versions bucket must list them; on the other, a store
-		// that does not (501) is left to recovery to report.
+		// run's. A bucket known to version must list them; on the other, a
+		// store that does not (501) is left to recovery to report.
 		for _, s := range []*store{r.bucket, r.vers} {
 			if s == nil {
 				continue
 			}
-			if err := r.unused(ctx, s, s == r.vers); err != nil {
+			if err := r.unused(ctx, s, s == r.vers || r.bucketVersioning != ""); err != nil {
 				return fmt.Errorf("bucket %s: %w", s.bucket, err)
 			}
 		}
@@ -152,7 +162,7 @@ func (r *runner) preflight(ctx context.Context) error {
 			if s == nil {
 				continue
 			}
-			resp, err := t.put(s, r.root+"preflight", nil, nil)
+			resp, err := t.put(s, r.root+preflightName, nil, nil)
 			if err != nil {
 				return fmt.Errorf("bucket %s: %w", s.bucket, err)
 			}
@@ -162,6 +172,21 @@ func (r *runner) preflight(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// versioning is s's versioning status as GetBucketVersioning answers it:
+// "Enabled", "Suspended", or "" (never enabled). Any other answer is an
+// error.
+func versioning(ctx context.Context, s *store) (string, error) {
+	resp, err := s.send(ctx, &request{Method: http.MethodGet, Query: [][2]string{{"versioning", ""}}})
+	if err != nil {
+		return "", err
+	}
+	var v struct{ Status string }
+	if resp.Status != http.StatusOK || xml.Unmarshal(resp.Body, &v) != nil {
+		return "", &statusError{resp.Status, errorCode(resp.Body)}
+	}
+	return v.Status, nil
 }
 
 // unused checks that s holds no version under the run's prefix. A store
@@ -228,9 +253,13 @@ type redactor func([]byte) []byte
 func (r redactor) text(s string) string { return string(r([]byte(s))) }
 
 // scrubber is the redactor of a run: signing echoes and owner ids, every
-// access key id and session token the run has signed with (secrets), and
-// the endpoint host's account-like labels, wherever they appear, in bytes
-// that need not be UTF-8.
+// access key id, secret key and session token the run has signed with
+// (secrets), and the endpoint host's account-like labels, in bytes that
+// need not be UTF-8. Each is scrubbed whatever its length: one of 16
+// bytes or more (alone) wherever it appears, a shorter one (a local
+// store's key id, such as "minioadmin" or "test") where it stands alone,
+// not inside a longer run of letters and digits, which would shred
+// ordinary text ("IsLatest" holds "test").
 func scrubber(secrets *signingSecrets, labels []string) redactor {
 	return func(b []byte) []byte {
 		b = secretElements.ReplaceAll(b, []byte("<$1>REDACTED</$1>"))
@@ -239,15 +268,47 @@ func scrubber(secrets *signingSecrets, labels []string) redactor {
 			known = secrets.list()
 		}
 		for _, s := range append(known, labels...) {
-			if len(s) < 16 { // a real key id, token or account id; a shorter string would scrub ordinary text
+			if s == "" {
 				continue
 			}
 			for _, spelled := range spellings(s) {
-				b = bytes.ReplaceAll(b, []byte(spelled), []byte("REDACTED"))
+				b = redact(b, []byte(spelled), len(s) >= alone)
 			}
 		}
 		return b
 	}
+}
+
+// alone is the length from which a secret is scrubbed wherever it
+// appears: a real key id, token or account id.
+const alone = 16
+
+// redact replaces each s in b with REDACTED: anywhere, or only where s is
+// not part of a longer run of ASCII letters and digits.
+func redact(b, s []byte, anywhere bool) []byte {
+	if anywhere {
+		return bytes.ReplaceAll(b, s, []byte("REDACTED"))
+	}
+	word := func(i int) bool { return i >= 0 && i < len(b) && isAlnum(b[i]) }
+	var out []byte
+	for i := 0; ; {
+		j := bytes.Index(b[i:], s)
+		if j < 0 {
+			return append(out, b[i:]...)
+		}
+		j += i
+		end := j + len(s)
+		if word(j-1) || word(end) {
+			out = append(out, b[i:end]...)
+		} else {
+			out = append(append(out, b[i:j]...), "REDACTED"...)
+		}
+		i = end
+	}
+}
+
+func isAlnum(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9'
 }
 
 // spellings are the ways a store can send s back: as it is, and
@@ -296,13 +357,15 @@ func writeFixture(path, root string, checks []check) (int, error) {
 // up to 1,025 bytes.
 const maxRoot = 512
 
-// runRoot is a run's prefix: the -prefix, a UTC stamp and four random hex
-// digits, so a run's objects are easy to find and never another run's.
-func runRoot(prefix string, now time.Time, rand uint16) (string, error) {
+// runRoot is a run's prefix: the -prefix, a UTC stamp and 64 random bits
+// in hex, so a run's objects are easy to find and never another run's,
+// even of runs started in the same second (each passes the preflight
+// before the other writes, and recovers what is under its own prefix).
+func runRoot(prefix string, now time.Time, rand uint64) (string, error) {
 	if prefix == "" || !strings.HasSuffix(prefix, "/") {
 		return "", fmt.Errorf("-prefix %q: give a folder, ending in /", prefix)
 	}
-	root := fmt.Sprintf("%s%s-%04x/", prefix, now.UTC().Format("20060102T150405Z"), rand)
+	root := fmt.Sprintf("%s%s-%016x/", prefix, now.UTC().Format("20060102T150405Z"), rand)
 	return root, checkRoot(root)
 }
 

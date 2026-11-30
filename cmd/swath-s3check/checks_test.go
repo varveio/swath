@@ -159,6 +159,12 @@ func TestErrorsAreNotConforms(t *testing.T) {
 			t.Errorf("%s on a store that answers every listing with 500: %s %v, want %s", res.ID, outcome(res), res.Findings, want)
 		}
 	}
+	// Every key is deleted; the cleanup cannot then list the run's prefix
+	// to show nothing is left, and says so for each bucket.
+	if len(run.left) != 2 || !strings.Contains(strings.Join(run.left, "\n"), "to show nothing is left: listing its versions: 500") {
+		t.Errorf("cleanup left %v, want the unlisted prefix of each bucket", run.left)
+	}
+	run.left = nil
 	assertClean(t, run)
 }
 

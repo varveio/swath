@@ -178,20 +178,26 @@ go build -o swath-s3check ./cmd/swath-s3check
   -versions-bucket SCRATCH-VERSIONED -costly -receipt run.json
 ```
 
-It writes small fixtures under a fresh prefix of the scratch buckets and deletes exactly what it wrote; it
+It writes small fixtures under a fresh prefix of the scratch buckets, deletes exactly what it wrote, and then
+lists that prefix: whatever is still there is named, and deleted only if it is a key the run wrote; it
 prints a verdict for each check, and with `-v`, for each check that does not conform, its rule and every
 finding. `-receipt` keeps each check's
 requests and the store's answers (bodies cut at 64 KiB; request headers and bodies, and the preflight's and the
-cleanup's exchanges, are not kept), with signing echoes, owner ids, the run's key ids and session tokens, and
+cleanup's exchanges, are not kept), with signing echoes, owner ids, the run's keys and session tokens, and
 account-like host labels scrubbed (a scrub aimed at those, not a guarantee; the receipt is written readable by
 its owner only). Exit status 0 means no check that ran deviated or erred:
 each conforms, differs or was skipped, and a skipped check (the versions checks without `-versions-bucket`)
-covers nothing. 1 means one deviates, and 2 an error, or objects it could not show deleted (it prints the
-command that finishes the cleanup). `go run` reports any failure as 1, so build the binary to tell them apart. A store that can only be listed is checked on a fixture: `-fixture FILE -root ROOT` writes the keys,
+covers nothing. 1 means one deviates; a check's listing that gets no answer within `-timeout` (30 s) counts as
+the store deviating (a stop), not as an error. 2 means an error of the run: a check not judged, any other answer
+lost (a write's or a read's, a cut connection, a request of the preflight or the cleanup), or objects it could not
+show deleted; for those it keeps the journal and prints the command that finishes the cleanup, naming the program
+as it was run (under `go run`, `go run`), as it does after `-keep` for what the run kept. `-cleanup` takes only
+the flags that say where the buckets are, and `-report` none. `go run` reports any failure as 1, so build the binary to tell them apart. A store that can only be listed is checked on a fixture: `-fixture FILE -root ROOT` writes the keys,
 and `-read-only -root ROOT` judges them. How the checks and the cleanup work is in the
 [S3 internals](../internals/providers/s3.md#store-conformance). From a checkout,
 `scripts/ci/s3check-local.sh` runs it against MinIO, SeaweedFS or versitygw in Docker, as the manual
-`s3check-local.yml` workflow does.
+`s3check-local.yml` workflow does, and passes only when the checks that deviate are the ones it expects of
+that store's pinned image.
 
 `-report run.json > report.md` turns a receipt into a Markdown report for the store's provider: what Swath and
 the checker are, the run, each check that did not conform (its rule, the AWS page that states a documented one,

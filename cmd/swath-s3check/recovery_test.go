@@ -121,7 +121,7 @@ func (e *env) suspend() *store {
 	e.f.mu.Unlock()
 	s := e.mk("suspended", "sbkt")
 	e.stores["suspended"] = s
-	if err := e.j.add(entry{Store: s.name, Op: "store", Key: s.identity()}); err != nil {
+	if err := e.j.add(entry{Store: s.name, Op: opStore, Key: s.identity()}); err != nil {
 		panic(err)
 	}
 	return s
@@ -151,8 +151,10 @@ func TestCleanupSuspendedVersioning(t *testing.T) {
 			if len(held) != 1 || !strings.Contains(held[0], "-other") {
 				t.Errorf("the store holds %v, want only the key the run did not write", held)
 			}
-			if len(left) > 0 {
-				t.Errorf("cleanup left %v", left)
+			// The key the run did not write is listed under its prefix, so
+			// the cleanup names it, and does not delete it.
+			if len(left) != 1 || !strings.Contains(left[0], `k-other"`) || !strings.Contains(left[0], "not deleted") {
+				t.Errorf("cleanup left %v, want the key it did not write named alone", left)
 			}
 		})
 	}
@@ -241,8 +243,12 @@ func TestRecoveryMisorderedVersions(t *testing.T) {
 	})
 	left := e.cleanup(t)
 	e.f.setAnswer(nil)
+	// kx, under the run's prefix and not the run's, is named, not deleted.
+	if len(left) != 1 || !strings.Contains(left[0], strconv.Quote(k+"x")) || !strings.Contains(left[0], "not deleted") {
+		t.Errorf("cleanup left %v, want only kx named", left)
+	}
 	e.f.mu.Lock()
 	delete(e.f.buckets["vbkt"].objs, e.f.id(k+"x"))
 	e.f.mu.Unlock()
-	e.assertNothingLeft(t, left)
+	e.assertNothingLeft(t, nil)
 }

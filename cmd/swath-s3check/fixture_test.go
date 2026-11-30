@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 )
 
 // TestPlantFailures: a fixture write the store did not acknowledge (a 200
@@ -16,8 +15,6 @@ import (
 // check can judge, and refused no key: the check is an error, never
 // conforms or skipped.
 func TestPlantFailures(t *testing.T) {
-	defer func(p time.Duration) { patience = p }(patience)
-	patience = 200 * time.Millisecond
 	for _, c := range []struct {
 		name   string
 		answer func(w http.ResponseWriter)
@@ -47,8 +44,6 @@ func TestPlantFailures(t *testing.T) {
 // take that key. The check is skipped, naming the key, as for a 4xx
 // refusal, and is no error of the run.
 func TestPlantServerErrorRefuses(t *testing.T) {
-	defer func(p time.Duration) { patience = p }(patience)
-	patience = 200 * time.Millisecond
 	for _, c := range []struct {
 		status int
 		code   string
