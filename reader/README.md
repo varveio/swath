@@ -23,9 +23,13 @@ API compatibility promise: a minor release may change its API.
 
 ## Opening and metadata
 
-`Open(ctx, src, opt)` takes `seekparquet.Source` and `seekparquet.OpenOptions` (whose `Manifest` opens another
-version of the dataset than `manifest.json`, such as one `source/local/patch.Apply` wrote);
-`OpenDir(ctx, path, opt)` opens a local directory. Both read the manifest alone,
+`Open(ctx, src, opt)` takes `seekparquet.Source` and `seekparquet.OpenOptions`; `OpenDir(ctx, path, opt)` opens a
+local directory. `OpenVersion(ctx, src, sha256, opt)` and `OpenDirVersion(ctx, dir, sha256, opt)` open the version
+whose manifest's bytes have that SHA-256 (64 lowercase hex digits): `manifest.json` when its bytes hash to it,
+otherwise `manifests/<sha256>.json`, such as one `refresh.PrepareDirectory` wrote, whose bytes must hash to its name
+and whose `initial_manifest_sha256` must be `manifest.json`'s digest (`SemanticError` of `KindMetadata` otherwise).
+A version that is not there matches `fs.ErrNotExist`; a malformed digest or a set `OpenOptions.ManifestPath` is
+`seekparquet.ErrInvalidRequest`. Both read the manifest alone,
 resolve its registered schema id and parse `extensions.swath`. A present extension
 must have integer `version: 1`: one without a `version`, or with any other, is a `SemanticError` of
 `KindSchema` ("unsupported swath metadata version"), and a member of the wrong JSON type one of
@@ -170,7 +174,7 @@ dataset. `view.OpenDir(ctx, dir)` opens a local dataset directory, checks its pa
 inventory, which `Close` closes; `view.Open(d)` takes a `Dataset` the caller opened and owns, and reads nothing. Both
 refuse a dataset of versions, whose keys repeat, and one whose manifest records no scope, with
 `listing.ErrUnsupported`. `Page` is SeekParquet's delimited `List`, with opaque tokens bound to the manifest
-digest (that of the dataset's first manifest, `origin_manifest_sha256`, on a refreshed version, so a token continues
+digest (that of the dataset's `manifest.json`, `initial_manifest_sha256`, on a later version, so a token continues
 by key from one version to a later one) and the prefix; `Lookup` reads the key's row; `Walk` is a range scan, in parallel shards unless `Workers` is 1;
 `Summarize` reads the entries at its targets' keys, then counts its subtree targets' rows in one
 `FoldRows` call, checking their key order: to size a page's child folders, summarize its `KindDir` and
@@ -181,7 +185,7 @@ its context. An object store's prefix may be any key prefix; a local one is empt
 directory key, and a local inventory has no row for its root.
 
 Every answer's `Evidence` comes from the manifest and never widens it: the listing's interval, or on a refreshed
-version (a manifest whose `extensions.swath.refreshed` records key ranges a program listed again) the oldest
+version (a manifest whose `extensions.swath.refreshed_ranges` records key ranges a program listed again) the oldest
 interval among the listing's and the refreshed ranges the answer's keys touch, its scope, and its
 count of unreadable entries as `Unlocated` only when
 the listing reached the end of its scope with no filter and no exclusion. A key is absent only inside the scope

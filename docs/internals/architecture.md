@@ -91,6 +91,10 @@ at a time. `internal/live` joins the two: the `Store` a provider implements, and
 (`live.NewSource`), which package `source` defines `source.Source` on, with methods that call it. A provider's failures take the
 contract's classes through `objhttp.ListingClass`, which reads them as the command's `objhttp.Label` does. Neither
 package links the command, pflag, the registry, the run pipeline or a writer (`TestLibraryImports`).
+`github.com/varveio/swath/refresh` (`refresh.PrepareDirectory`) is the library package that writes: it walks a
+directory of a local `Source` through `internal/source/localfs`'s row walk, writes the rows as one part with
+`internal/parquetout`, and writes a later manifest version with SeekParquet's `ReplaceSpans`, so it links the part
+writer, as the command does.
 
 `Source.Walk` lists a prefix flat. A store (`live.Store`) builds a provider of its own for each call,
 over its shared client (S3's, GCS's and Azure's `Live.Walk`: the range engine with no seed and no probes, Azure's

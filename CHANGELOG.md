@@ -7,21 +7,20 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
-- Package `github.com/varveio/swath/source/local/patch` (experimental) walks one local directory once, handing the
-  program that walk's batches, and writes its rows, with those of directories above it, as a single sorted
-  Parquet part in a local listing's schema, for a dataset the program keeps: no manifest. Each row holds every
-  column a listing of the same tree holds for that entry, at the listing's metadata tier and with link targets
-  when it collected them. It writes only a complete walk, within a byte budget, durably and never over an
-  existing file, and returns the part's size, keys and digest and the rows each directory occupies in it.
-  `patch.Apply` writes a new version of a local listing with that directory's rows replaced, as a manifest
-  `manifests/<sha256>.json` beside the first, whose `extensions.swath` records the refreshed key ranges and their
-  windows (`refreshed`) and the first manifest's digest (`origin_manifest_sha256`); it refuses a listing whose
-  filters or exclusions make a key missing from the walk not a deletion, and a part captured for other columns
-  than the listing collected.
-- `reader.Metadata` reads `extensions.swath.refreshed` (`Refreshed`, `RefreshedRange`) and
-  `origin_manifest_sha256`. In `reader/view`, an answer from a refreshed version is dated by the oldest window
-  among the listing's and the refreshed ranges it reads, and page tokens are bound to the dataset's first
-  manifest, so a token continues by key from one version to the next.
+- Package `github.com/varveio/swath/refresh` (experimental): `PrepareDirectory` lists one directory of a saved local
+  listing again, restating the directories above it, and writes a new version of the listing with those rows
+  replaced: a part `patches/<sha256>.parquet` and a manifest `manifests/<sha256>.json`, each named by its bytes,
+  created if absent and never replaced. Each row holds every column the listing holds for that entry. It writes
+  only a walk that proves the directory's content, within a byte budget, hands the program the walk's batches, and
+  refuses a listing whose filters, exclusions or columns make a key missing from the walk not a deletion. The new
+  manifest's `extensions.swath` records the refreshed key ranges, each with the window of the read that restated it
+  (`refreshed_ranges`), and the digest of `manifest.json` (`initial_manifest_sha256`).
+- `reader.OpenVersion` and `reader.OpenDirVersion` open a dataset at the version whose manifest has a given SHA-256:
+  `manifest.json`, or `manifests/<sha256>.json` verified against its name and `manifest.json`. `reader.Metadata`
+  reads `refreshed_ranges` (`RefreshedRanges`, `RefreshedRange`) and `initial_manifest_sha256`
+  (`InitialManifestSHA256`). In `reader/view`, an answer from a later version is dated by the oldest window among
+  the listing's and the refreshed ranges it reads, and page tokens are bound to the dataset's `manifest.json`, so a
+  token continues by key from one version to the next.
 - Release archives for Windows on ARM (`swath-X.Y.Z-windows-arm64.zip`), built as the other targets are and run
   through the acceptance suite on a Windows ARM runner.
 - `--azure-refuse-hns` (`command.ListOptions.AzureRefuseHNS`, and `source.Options.AzureRefuseHNS` for a live walk)

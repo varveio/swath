@@ -16,7 +16,7 @@ The library is **experimental**: it is implemented and tested, but its API may c
 | `github.com/varveio/swath/source/gcs` | `Open`, which opens a Google Cloud Storage bucket as a `Source` ([Google Cloud Storage](#google-cloud-storage)) |
 | `github.com/varveio/swath/source/azblob` | `Open`, which opens an Azure Blob Storage container as a `Source` ([Azure Blob Storage](#azure-blob-storage)) |
 | `github.com/varveio/swath/source/local` | `Open`, which opens a directory the program opened as a `Source` ([A local directory](#a-local-directory)) |
-| `github.com/varveio/swath/source/local/patch` | `New`, a `Capture` that walks one directory once and writes its rows, as a local listing of it would, as a single sorted Parquet part for a dataset the program keeps ([Write a directory's walk as one part](#write-a-directorys-walk-as-one-part)); `Apply`, which writes a new version of a local listing with that directory's rows replaced ([Refresh a directory of a saved listing](#refresh-a-directory-of-a-saved-listing)) |
+| `github.com/varveio/swath/refresh` | `PrepareDirectory`, which lists one directory of a saved local listing again and writes a new version of the listing with that directory's rows replaced ([Refresh a directory of a saved listing](#refresh-a-directory-of-a-saved-listing)) |
 | `github.com/varveio/swath/command` | `Main`, the whole `swath` command line as a function ([Run the command line](#run-the-command-line)); `List`, one `swath list` run from typed options ([Run a listing from Go](#run-a-listing-from-go)), of a directory the program holds open too ([A directory the program holds open](#a-directory-the-program-holds-open)) |
 | `github.com/varveio/swath/reader/listing` | the requests, results, entries, evidence and error classes ([the listing contract](../reader/README.md#the-listing-contract)) |
 | `github.com/varveio/swath/reader/du` | `New`, a `Tally` that sums a walk's entries per key prefix by du's rules ([Sum a walk as du does](#sum-a-walk-as-du-does)) |
@@ -434,99 +434,69 @@ library guarantees:
 To count or trace a call's work, an `objfile.Observer` on its context is told of each page as one list request
 and each lookup as one metadata request, named by the program's key.
 
-### Write a directory's walk as one part
-
-`github.com/varveio/swath/source/local/patch` writes the walk of one directory below the program's directory as a
-single Parquet part, sorted by key, in the schema of a `swath` listing of a local directory and with the footer
-stamps its parts carry. It writes no manifest: a program that keeps a dataset of the directory names the part in
-a SeekParquet manifest of its own, for example to replace that directory's rows with current ones.
-
-```go
-prefix := []byte("logs/2026/")
-// src is the program's directory, opened with local.Open; d the listing the part is for.
-capture, err := patch.New(src, prefix, 64<<20, d.Metadata().Collected)
-if err != nil {
-	log.Fatal(err)
-}
-summary, err := capture.Walk(ctx, listing.WalkRequest{Prefix: prefix}, emit)
-res, err := capture.Write(ctx, "/srv/patches/logs-2026.parquet")
-if err != nil {
-	log.Fatal(err)
-}
-```
-
-- **The listing's rows.** Each row holds what the listing's row of the same entry holds: `New` takes the listing's
-  `extensions.swath.collected` ([`reader.Metadata.Collected`](dataset.md#the-swath-extension)), and the capture
-  reads each entry at its metadata tier, a symbolic link's target as `swath list` reads it when the listing
-  collected `link_target`. At the `names` tier a row holds its kind alone. A listing that records no tier, the
-  `links` tier, the `statx` tier off Linux and any other optional column are `patch.ErrRefused`.
-- **One walk.** `Walk` walks the capture's prefix once, as `src.Walk` does, and hands `emit` (which may be nil)
-  every batch of that walk, so the program counts what it needs from the same walk the part holds.
-- **Only a complete walk is written.** `Write` uses what `Walk` returned. A walk that failed, did not finish or
-  handed on an `Unread` writes nothing and is `patch.ErrIncomplete`, and so is a symbolic link whose target the
-  listing collected and the walk could not read. An entry of kind `other` or `unknown` is
-  `listing.ErrUnsupported`. An empty directory is written as its own row.
-- **A byte budget.** `New` takes the most bytes of rows the capture keeps, each row charged 128 bytes plus its
-  key and link target. Past it the capture keeps nothing, the walk goes on, and `Write` returns
-  `patch.ErrBudget`. The budget does not bound the walk's own memory or the writer's.
-- **Directories above it.** `AddAncestor` looks up a directory above the walked one and adds its row to the same
-  part and budget. These rows come first, one each.
-- **An absent directory.** A walk that fails with `listing.ErrNotFound` found the directory absent:
-  `Result.Directory` is nil, and the part holds the added directories alone, or is not written when there are
-  none (`Result.Rows` is 0). Any other failure, `listing.ErrNotDirectory` included, is `patch.ErrIncomplete`.
-- **What a manifest entry needs.** The `Result` has the part's row count, size, first and last keys and SHA-256,
-  the rows of the walked directory (its own row and every row below it) and of each directory above it, as a
-  range of row numbers, the walk's start and finish, and the `collected` it was captured for.
-- **Durable, never replacing.** The path names nothing yet, or `Write` refuses it. The part is written to a
-  temporary file beside the path, synced, renamed to the path, and the directory synced. When `Write` fails,
-  nothing is left at the path.
-
 ### Refresh a directory of a saved listing
 
-`patch.Apply` makes a new version of a local listing dataset in which one directory's rows are those of a walk
-captured as above: the part is written under the dataset's root, and `Apply` writes a manifest that names it beside
-the parts it keeps, as row ranges of them (SeekParquet's row-range entries). No file of the dataset changes, and
-the version it started from still opens.
+`github.com/varveio/swath/refresh` lists one directory of a saved local listing again, through the program's open
+directory, and writes a new version of the listing in which that directory's rows are current. It writes a part
+holding the walk's rows and a complete manifest naming it beside the parts the version keeps, as row ranges of
+them (SeekParquet's row-range entries). No file of the listing changes, the version it started from still opens,
+and the new version is not current until the program records its digest.
 
 ```go
-d, err := reader.OpenDir(ctx, ds, seekparquet.OpenOptions{Manifest: current}) // "" for manifest.json
+// src is the listing's root, opened with local.Open; base the digest of the version to build on.
+res, err := refresh.PrepareDirectory(ctx, refresh.Request{
+	Source:             src,
+	DatasetDir:         ds,
+	BaseManifestSHA256: base,
+	Prefix:             []byte("logs/2026/"),
+	MaxRowBytes:        64 << 20,
+	Emit:               emit, // may be nil
+})
 if err != nil {
 	log.Fatal(err)
 }
-defer d.Close()
-// res is what capture.Write returned for filepath.Join(ds, "patches", id, "part-00000.parquet").
-part := "patches/" + id + "/part-00000.parquet" // "" when res.Rows is 0
-v, err := patch.Apply(ctx, d, ds, part, res, time.Now())
-if err != nil {
-	log.Fatal(err)
-}
-next, err := reader.OpenDir(ctx, ds, seekparquet.OpenOptions{Manifest: v.Manifest})
+d, err := reader.OpenDirVersion(ctx, ds, res.ManifestSHA256, seekparquet.OpenOptions{})
 ```
 
-- **What is replaced.** For the walked directory `f/`, the key `f` (a file or link that had its name) and every
-  key that begins with `f/`; for each directory `p/` above it whose row the capture restated, the keys `p` and
-  `p/` alone. Names that sort between them, such as `f.txt`, keep their rows. A directory the walk found absent
-  leaves its keys empty.
-- **The new manifest.** `manifests/<sha256>.json` under the dataset's root, named by the SHA-256 of its bytes,
-  written through a temporary file, synced, renamed, and its directory and the root synced; writing the same
-  bytes again is not an error. `Version.Manifest` is its path for `seekparquet.OpenOptions.Manifest`. Its
-  `extensions.swath` is the earlier version's with `published_at` the time the program passes, the replaced key
-  ranges added to `refreshed` with the walk's window (a later range replaces what it covers of an earlier one),
-  `origin_manifest_sha256` naming the first manifest, and no `committed_object_bytes`
-  ([the `swath` extension](dataset.md#the-swath-extension)).
+- **What is replaced.** For the directory `f/`, the key `f` (a file or link that had its name) and every key
+  that begins with `f/`; for each directory `p/` above it and below the root, the keys `p` and `p/` alone, which
+  `PrepareDirectory` looks up and restates itself. Names that sort between them, such as `f.txt`, keep their
+  rows. A directory the walk finds absent leaves its keys empty (`Result.Absent`).
+- **The listing's rows.** Each row holds what the listing's row of the same entry holds: the walk reads at the
+  listing's metadata tier (`extensions.swath.collected`), a symbolic link's target as `swath list` reads it when
+  the listing collected `link_target`. At the `names` tier a row holds its kind alone.
+- **One walk, in order.** The directories above the walked one are looked up first, so a missing one fails the
+  call before the walk's cost is spent; then the directory is walked once, and `Emit` (which may be nil) receives
+  every batch of that walk, serially and borrowed, so the program counts what it needs from the same walk the
+  part holds. An error `Emit` returns stops the call.
+- **Only proven content.** A walk that failed, did not finish or handed on an `Unread`, a symbolic link whose
+  target the listing collected and the walk could not read, and a directory above the walked one that is absent,
+  not a directory or unreachable are `refresh.ErrIncompleteWalk`: refresh a wider directory instead. An entry of
+  kind `other` or `unknown` is `listing.ErrUnsupported`.
+- **A byte budget.** `MaxRowBytes` bounds the rows held until they are written, each charged 128 bytes plus its
+  key and link target; past it the call is `refresh.ErrRowBudgetExceeded`. It does not bound the walk's own memory
+  or the writer's.
 - **Only a listing a complete walk can replace.** A dataset that is not a local listing, whose coverage does not
   state its filters and exclusions, that was filtered by anything but `--one-file-system` (which the live walk
-  keeps to as well: a walk that meets another device is incomplete), or that excluded a key the patch would
-  restate is `patch.ErrRefused`: in those, a key the walk did not find need not be gone. So is a `Result` captured
-  for another `collected` than the listing's, whose rows would lack a column the rest of the listing has, or
-  hold one it does not. A listing that stopped early or could not read some entries is accepted: the walk is its
-  directory's whole content. A `Result` without a window, a part that disagrees with it and a part with a row
-  outside the replaced keys are `listing.ErrInvalidRequest`. `Apply` writes nothing when it refuses. It does not check that the walk was of
-  the listing's root: that is the program's to keep.
-- **Reading a version.** `reader.OpenDir` with `OpenOptions.Manifest` opens it, and `view.Open` answers from
-  it. An answer's evidence is the oldest window among the listing's and the refreshed ranges its keys touch, so
-  a lookup or walk inside a refreshed directory is dated by that walk. Page tokens are bound to the first
-  manifest: a token continues by key at a later version, and one from another dataset is refused.
+  keeps to as well: a walk that meets another device is incomplete), that excluded a key the refresh would
+  restate, or whose metadata tier or columns the live walk does not read here (the `links` tier, the `statx` tier
+  off Linux) is `refresh.ErrIncompatibleDataset`: in those, a key the walk did not find need not be gone. A
+  listing that stopped early or could not read some entries is accepted: the walk is its directory's whole
+  content. `PrepareDirectory` does not check that `Source` is the listing's root: that is the program's to keep.
+- **Files named by their bytes.** The part is `patches/<sha256>.parquet` and the manifest `manifests/<sha256>.json`,
+  each named by the SHA-256 of its bytes, written to a temporary file in its directory, synced, linked to its name
+  without replacing anything, and the directory synced, the part before the manifest. A file already at the name
+  must hold the same bytes, or the call fails (`fs.ErrExist`). Two calls on one listing at once both succeed and
+  may share a part. A failed call removes only its own temporary files: a part it installed stays, unreferenced.
+- **The new manifest.** Its `extensions.swath` is the base version's with `published_at` set to the call's time
+  (`Result.PublishedAt`, exactly as written), `written_by` this build, the replaced key ranges added to
+  `refreshed_ranges` (a later range replaces what it covers of an earlier one), each dated by the read that
+  restated it, `initial_manifest_sha256` naming `manifest.json`, and no `committed_object_bytes`
+  ([the `swath` extension](dataset.md#the-swath-extension)).
+- **Reading a version.** `reader.OpenDirVersion` opens a version by its digest and `view.Open` answers from it. An
+  answer's evidence is the oldest window among the listing's and the refreshed ranges its keys touch, so a lookup
+  or walk inside a refreshed directory is dated by that walk. Page tokens are bound to `manifest.json`: a token
+  continues by key at a later version, and one from another dataset is refused.
 
 ## Run the command line
 
