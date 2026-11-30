@@ -184,16 +184,6 @@ Notable changes per release. The human summary of the current release is in the
 - The folder walk asks for at least two entries a page. With `--page-size 1` Tigris answered a folder with its
   marker alone, marked final, and MinIO a top level with one folder and then an empty page: the walk listed 32
   and 1 of 1,235 keys and exited 0.
-- A listing of an S3-compatible store that ends a listing early, run within a minute of writing the keys, no
-  longer exits 0 with keys missing. The end check counted only keys modified before the run started (less a
-  minute for the clocks), so on MinIO such a run listed 13,600 of 16,000 keys. A key written since still
-  never keeps a chain going, but a store that keeps ending the listing below it now stops the run with
-  `omitted_keys` (`end_check.young_witnesses`).
-- `--all-versions` on an S3-compatible store that ends a listing early no longer yields a complete-looking
-  listing with entries missing. On MinIO a versions listing of 16,000 keys listed 13,600 of 16,480 entries and
-  exited 0 at 8 and 64 workers; the end check that stops a current-object listing there now checks versions
-  listings too, and the run stops with exit 1, cause `omitted_keys`. A key whose versions such a page may have
-  cut is listed again whole (`end_check.relisted_rows`).
 - Listings of a store whose continuation token changes the key. Tigris and versitygw write the page's last key
   into the token as text and replace a character XML cannot carry (a control character other than tab and
   newline, U+FFFF) with U+FFFD, so the next page started in the wrong place: a 2,000-key prefix listed as 1,200
@@ -220,19 +210,32 @@ Notable changes per release. The human summary of the current release is in the
   `encoding-type=url`, as sent (`versions.markers_as_sent`): decoded, `p/a+b` became `p/a b` and listed one key
   of three, exit 0, and `p/100%` stalled. A marker that neither decodes nor names the page's last entry now stops
   the run with exit 1, cause `protocol`.
-- Resuming a run on Tigris or versitygw, or an `--all-versions` run on Ceph RGW or LocalStack, that an earlier
-  build started keeps what that build saved, incomplete ranges included, since a resume checks the run's
-  settings and not the build: list such a run afresh with `swath list --overwrite` instead.
-- An S3-compatible store that ends a listing early is caught within the bounds below, where it yielded a
-  complete-looking dataset with keys missing. MinIO answers a start key inside a folder with an empty or short
-  final page while keys follow (when more than about `max-keys` keys start with the folder's name followed by a
-  character below `/`); Swath took it as the end of the range and exited 0 (107,651 of 250,000 keys in testing). Swath now checks each such page
-  against the keys and folders the run has listed and asks again; a store that keeps omitting keys stops the
-  run with exit 1, cause `omitted_keys`, resumable. A page with nothing listed past it is confirmed by one
-  round trip of small requests that these stores answer correctly; the check covers every range, a resumed
-  `--sequential` chain and a resumed first page, and adds a few requests a run on correct stores (1 to 6 on AWS).
-  Only keys modified before the run started count, so writes at the end of a busy bucket do not keep a run going.
-  Versions listings are not checked yet (#265).
+- Resuming a run on Tigris or versitygw, an `--all-versions` run on Ceph RGW or LocalStack, or a run on MinIO
+  (an `--all-versions` one, or one started within a minute of writes), that an earlier build started keeps what
+  that build saved, incomplete ranges included, since a resume checks the run's settings and not the build: list
+  such a run afresh with `swath list --overwrite` instead.
+- An S3-compatible store that ends a listing early is caught, where it yielded a complete-looking dataset with
+  keys missing. MinIO answers a start key inside a folder with an empty or short final page while keys follow
+  (when more than about `max-keys` keys start with the folder's name followed by a character below `/`); Swath
+  took it as the end of the range and exited 0 (107,651 of 250,000 keys in testing). Swath now checks each such
+  page against the keys and folders the run has listed and asks again; a store that keeps omitting keys stops
+  the run with exit 1, cause `omitted_keys`, resumable. A page with nothing listed past it is confirmed by one
+  round trip of small requests that these stores answer correctly. The check adds a few requests a run on
+  correct stores (1 to 6 on AWS) and covers:
+  - every range of a listing by key ranges, current objects and versions (`--all-versions`) alike: on MinIO a
+    versions listing of 16,000 keys had listed 13,600 of 16,480 entries and exited 0. A versions page that may
+    have cut a key's versions has that key listed again whole (`end_check.relisted_rows`), and a range whose
+    page ends on its own upper bound is checked too, since that key's versions may continue;
+  - a resumed `--sequential` chain, and a resumed first page. A resumed `--sequential --all-versions` chain
+    emits each page whole, so where keys follow its final page it stops with `omitted_keys` rather than going
+    on: list such a run again.
+
+  A chain from the start of the scope follows the store's own continuation tokens and is not checked. Keys
+  modified since the run started (less a minute for the clocks) never keep a chain going, so writes at the end
+  of a busy bucket are not chased; but a store that keeps ending the listing below such a key stops the run
+  (`end_check.young_witnesses`): on MinIO a run within a minute of the writes had listed 13,600 of 16,000 keys
+  and exited 0. Younger keys listed first never hide older ones behind them: the check reads on past them, as
+  far as 16 pages, and past that settles nothing (#265).
 
 - `swath du --allocated`: the view's heading says `on disk`, not `size`, and the closing line gives the space on
   disk, not the lengths.
