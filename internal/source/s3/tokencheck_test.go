@@ -4,8 +4,10 @@
 package s3
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"net/http"
@@ -37,15 +39,36 @@ type textTokens struct {
 	lists    atomic.Int64
 }
 
+// xmlText is s written as XML text by Go's encoding/xml (EscapeText) and
+// read back (Unmarshal): what a store that writes a key into XML that way
+// sends, and its client reads. It is the oracle of xmlTextForm.
 func xmlText(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		if tokenRisk(string(r)) && r != '\r' {
-			r = '�'
-		}
-		b.WriteRune(r)
+	var b bytes.Buffer
+	b.WriteString("<t>")
+	if err := xml.EscapeText(&b, []byte(s)); err != nil {
+		panic(err)
 	}
-	return b.String()
+	b.WriteString("</t>")
+	var v string
+	if err := xml.Unmarshal(b.Bytes(), &v); err != nil {
+		panic(fmt.Sprintf("%q: %v", s, err))
+	}
+	return v
+}
+
+// TestXMLTextForm: xmlTextForm is what encoding/xml makes of a key: each
+// scalar XML 1.0 cannot carry, and each byte that is not UTF-8, U+FFFD; a
+// carriage return kept (escaped as a character reference, which XML
+// parsing does not turn into a newline).
+func TestXMLTextForm(t *testing.T) {
+	for _, s := range []string{
+		"p/x\x01", "p/a\r\x01", "p/a\xff\xfe", "p/a￾", "p/a￿", "p/a\r", "p/\U0001F600\x01",
+		"p/\xed\xa0\x80", "p/file\x1b[0m", "p/a\tb\nc", "p/é", "\x00", "",
+	} {
+		if got, want := xmlTextForm(s), xmlText(s); got != want {
+			t.Errorf("xmlTextForm(%q) = %q, encoding/xml makes %q", s, got, want)
+		}
+	}
 }
 
 func (f *textTokens) ListObjectsV2(_ context.Context, in *client.ListInput) (*client.Page, error) {
