@@ -179,7 +179,8 @@ func TestInvalidPrefixServerError(t *testing.T) {
 		return true
 	})
 	res := e.check(t, "prefix-invalid-utf8")
-	if res.Verdict != skipped || res.Error != "not judged, the store answers the listing with a server error: 500 InternalError" {
+	if res.Verdict != skipped || res.SkippedBy != skippedByStore || !strings.HasPrefix(res.Error, "not judged: the store answers a listing with a server error") ||
+		!slices.ContainsFunc(res.Findings, res.unjudgedListing) {
 		t.Errorf("got %s %q, want skipped, not judged", res.Verdict, res.Error)
 	}
 }

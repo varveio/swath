@@ -240,9 +240,15 @@ A listing that gets no answer within `--timeout` (default 30 seconds) is a devia
 
 - **0**: no check that ran deviated or erred. Each conformed, differed or was skipped.
 - **1**: at least one check deviates.
-- **2**: an error of the run: a check not judged, the setup failed, an answer lost (a write's, a read's, a cut
-  connection, any request of the preflight or the cleanup), the run interrupted, or a cleanup that could not show
-  everything deleted.
+- **2**: an error of the run: a check that could not finish, the setup failed, an answer lost (a write's, a
+  read's, a cut connection, any request of the preflight or the cleanup), the run interrupted, or a cleanup that
+  could not show everything deleted.
+
+A listing the store still answers with a server error (not throttling) after the run's retries, while it answers a
+listing of the check's prefix, is not judged: the check names it, with its exchange, as a finding of the kind
+**not judged**, and goes on with its other listings. Its verdict comes from what else it found, or is `skipped`, the
+store its cause, when it found nothing else; it is no error of the run. When the listing of the check's prefix
+fails too, the store is down, which says nothing of its listings: exit 2.
 
 With `--expect`, 0 and 1 say whether the results matched the expectations ([below](#run-it-in-ci)); 2 keeps its
 meaning and wins.

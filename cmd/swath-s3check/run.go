@@ -98,7 +98,6 @@ func (r *runner) run(ctx context.Context, checks []check) []*result {
 		t := &checkRun{ctx: ctx, chk: &c, bucket: r.bucket, vers: r.vers, prefix: r.root + c.id + "/", res: res, j: r.j, scrub: r.scrub,
 			phase: r.phase, stored: r.stored, collect: r.collect, patience: r.patience}
 		var refused *fixtureRefused
-		var unjudged *notJudged
 		start := time.Now()
 		err := c.run(t)
 		res.Seconds = time.Since(start).Round(time.Microsecond).Seconds()
@@ -111,12 +110,16 @@ func (r *runner) run(ctx context.Context, checks []check) []*result {
 			// a listing ended early; its finding is recorded
 		case errors.Is(err, errTimeout):
 			t.breaks(&ruleAnswered, stop, "a request got no answer within %s: %v", r.timeout, err)
-		case errors.As(err, &refused), errors.As(err, &unjudged):
+		case errors.As(err, &refused):
 			res.Verdict, res.Error, res.SkippedBy = skipped, err.Error(), skippedByStore
 		case err != nil && (res.Verdict == deviates || res.Verdict == differs):
 			res.Error = err.Error() // what it found stands; the check did not finish
 		case err != nil:
 			res.Verdict, res.Error = failed, err.Error()
+		}
+		if res.Verdict == conforms && slices.ContainsFunc(res.Findings, res.unjudgedListing) {
+			// nothing else found: what the check judged says too little
+			res.Verdict, res.Error, res.SkippedBy = skipped, "not judged: the store answers a listing with a server error, while it lists the check's prefix", skippedByStore
 		}
 		r.finish(res)
 	}

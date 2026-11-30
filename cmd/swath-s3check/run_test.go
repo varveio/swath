@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -166,5 +167,55 @@ func TestRunCountsWhatSentIt(t *testing.T) {
 	}
 	if res.Group != orderGroup || res.Seconds <= 0 {
 		t.Errorf("group %q, %v seconds", res.Group, res.Seconds)
+	}
+}
+
+// TestListingNotJudged: a listing the store answers with a server error
+// that outlasts the retries, while a listing of the check's prefix
+// answers, is not judged (a note citing it) and the check goes on: after a
+// deviation the check deviates, and the run exits 1 (LocalStack 4.14's
+// token-resume, a hosted store's delimiter-spellings); alone it leaves the
+// check skipped by the store, exit 0. A store that answers the control
+// listing with a server error too is down: an error of the run, exit 2.
+func TestListingNotJudged(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		q        quirks
+		outage   bool
+		verdict  verdict
+		severity severity
+		exit     int
+	}{
+		{"after a deviation", quirks{minioFolder: true}, false, deviates, silent, 1},
+		{"alone", quirks{}, false, skipped, "", 0},
+		{"the store down", quirks{}, true, failed, "", 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t, c.q)
+			e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+				q := r.URL.Query()
+				if r.Method == http.MethodGet && q.Get("list-type") == "2" && (strings.HasSuffix(q.Get("start-after"), "/a/1") || c.outage && q.Get("max-keys") == "1") {
+					xmlError(w, 500, "InternalError")
+					return true
+				}
+				return false
+			})
+			res := e.check(t, "start-after-in-folder")
+			e.f.setAnswer(nil)
+			e.cleanup(t)
+			if res.Verdict != c.verdict || res.Severity != c.severity || checksExit([]*result{res}) != c.exit {
+				t.Fatalf("got %s %s %v %q, exit %d; want %s %s, exit %d", res.Verdict, res.Severity, texts(res), res.Error, checksExit([]*result{res}), c.verdict, c.severity, c.exit)
+			}
+			if c.outage {
+				return
+			}
+			notes := slices.DeleteFunc(slices.Clone(res.Findings), func(f finding) bool { return f.Severity != remark || len(f.Exchanges) == 0 })
+			if len(notes) != 1 || res.Exchanges[notes[0].Exchanges[0]].Status != 500 || !strings.Contains(notes[0].Text, "500 InternalError") {
+				t.Errorf("the listing not judged: %+v", notes)
+			}
+			if c.verdict == skipped && res.SkippedBy != skippedByStore {
+				t.Errorf("skipped by %q, want the store", res.SkippedBy)
+			}
+		})
 	}
 }

@@ -197,11 +197,13 @@ cannot be written to.`,
 // exitStatuses is what the program's exit status means.
 const exitStatuses = `Exit status: 0 no check deviated or erred (with --expect: every outcome is the
 expected one); 1 a check deviates (with --expect: an outcome is not the
-expected one); 2 a usage error, or an error of the run: a check not judged, a
-failed setup or preflight, a lost answer, an interrupted run, or a cleanup that
-could not show everything deleted (the command that finishes it is printed).
-A check's listing that gets no answer within --timeout is a deviation (stop):
-the store hangs.
+expected one); 2 a usage error, or an error of the run: a check that could not
+finish, a failed setup or preflight, a lost answer, an interrupted run, or a
+cleanup that could not show everything deleted (the command that finishes it
+is printed). A listing the store answers with a server error after the retries,
+while it lists the check's prefix, is not judged and no error of the run. A
+check's listing that gets no answer within --timeout is a deviation (stop): the
+store hangs.
 `
 
 // usage is the program's help: its commands, everyday then advanced, and

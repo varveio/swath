@@ -21,13 +21,6 @@ func (e *fixtureRefused) Error() string {
 	return fmt.Sprintf("the store refuses fixture keys the check needs: %s", strings.Join(e.keys, "; "))
 }
 
-// notJudged is a check whose answers say nothing either way (the store
-// answers its probe with a server error): skipped, with why, and no error
-// of the run.
-type notJudged struct{ why string }
-
-func (e *notJudged) Error() string { return "not judged, " + e.why }
-
 // plant writes objects under the check's prefix (names relative to it),
 // each body as given, backing off while the store throttles or fails, and
 // returns the absolute keys stored, in byte order. The store refusing a

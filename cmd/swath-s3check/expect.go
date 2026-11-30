@@ -223,7 +223,7 @@ func expectCommand(o *options, args []string, stdout, stderr io.Writer) int {
 	case !rc.Completed:
 		return fail(stderr, fmt.Errorf("%s: the run did not complete: %s", args[0], rc.Stopped))
 	case rc.exit() == 2:
-		return fail(stderr, fmt.Errorf("%s: the run erred: a check not judged, or a cleanup that could not show everything deleted", args[0]))
+		return fail(stderr, fmt.Errorf("%s: the run erred: a check that could not finish, or a cleanup that could not show everything deleted", args[0]))
 	case !matched:
 		return 1
 	}

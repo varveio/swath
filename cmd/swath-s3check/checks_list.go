@@ -184,21 +184,15 @@ func checkPrefixInvalidUTF8(t *checkRun) error {
 	if err != nil {
 		return err
 	}
-	// Each page is asked with the patience a write gets: one server error
-	// or throttled answer is asked again before it is judged.
+	// A server error that outlasts the retries, while the check's prefix
+	// lists (SeaweedFS 4.55 answers this prefix 500 and a valid one 200),
+	// says nothing of how the store reads it: list leaves it not judged.
 	mark := t.mark()
-	got, _, err := t.walkWith(listQuery{Prefix: t.key("\xc3")}, t.listPatiently)
+	got, _, err := t.walk(listQuery{Prefix: t.key("\xc3")})
 	var se *statusError
 	switch {
 	case errors.As(err, &se) && operational(se.Status, se.Code) && !deniedCode(se.Status, se.Code):
 		return fmt.Errorf("the prefix could not be judged: %w", err)
-	case errors.As(err, &se) && se.Status/100 == 5:
-		// SeaweedFS 4.55 answers this prefix 500 and a valid one 200: the
-		// 500 is the prefix's, and says nothing of how the store reads it.
-		if _, cerr := t.list(listQuery{Prefix: t.key("f")}); cerr != nil {
-			return err
-		}
-		return &notJudged{"the store answers the listing with a server error: " + se.Error()}
 	case errors.As(err, &se) && se.Status/100 == 4 && !deniedCode(se.Status, se.Code):
 		return nil // as AWS: it signs the U+FFFD form, so a signed request carrying the byte is refused (403)
 	case errors.As(err, &se) && deniedCode(se.Status, se.Code):

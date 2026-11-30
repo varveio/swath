@@ -180,6 +180,13 @@ type result struct {
 	Exchanges []exchange `json:"exchanges,omitempty"`
 }
 
+// unjudgedListing reports whether f is a listing the store answered with
+// a server error while it answered others (unanswered): a note that cites
+// a GET.
+func (r *result) unjudgedListing(f finding) bool {
+	return f.Severity == remark && len(f.Exchanges) > 0 && f.Exchanges[0] < len(r.Exchanges) && r.Exchanges[f.Exchanges[0]].Method == http.MethodGet
+}
+
 // lead is the finding a result's verdict comes from: the first of its
 // worst severity, or of its difference; nil for a check that found nothing.
 func (r *result) lead() *finding {
@@ -400,28 +407,42 @@ func timeout(err error) error {
 	return err
 }
 
-// list sends one ListObjectsV2 request to the listing bucket. A
-// start-after outside the bound rule is a bug in the check: AWS refuses
-// it, so its answer would prove nothing.
+// list sends one ListObjectsV2 request to the listing bucket, again while
+// the store throttles it or answers with a server error, as a write is
+// (patiently): one transient answer decides nothing. A server error that
+// outlasts that is judged by unanswered. A start-after outside the bound
+// rule is a bug in the check: AWS refuses it, so its answer would prove
+// nothing.
 func (t *checkRun) list(q listQuery) (*listPage, error) {
 	if !safeBound(q.StartAfter) {
 		return nil, fmt.Errorf("the check sends start-after %q, which S3 refuses as a bound", q.StartAfter)
 	}
-	resp, err := t.send(t.bucket, q.request())
-	if err != nil {
-		return nil, timeout(err)
-	}
-	return t.page(q, resp)
-}
-
-// listPatiently is list, the request sent again while the store throttles
-// it or answers with a server error, as a write is (patiently).
-func (t *checkRun) listPatiently(q listQuery) (*listPage, error) {
 	resp, err := t.patiently(func() (*response, error) { return t.send(t.bucket, q.request()) })
 	if err != nil {
 		return nil, timeout(err)
 	}
-	return t.page(q, resp)
+	p, err := t.page(q, resp)
+	return p, t.unanswered(err, func() (*response, error) { return t.send(t.bucket, listQuery{Prefix: t.prefix, MaxKeys: 1}.request()) })
+}
+
+// unanswered judges a listing the store still answers with a server error
+// (not throttling, not 501) after the patient retries. If the store
+// answers a control listing of the check's prefix (sent once, only then),
+// the error is the listing's: it is not judged, a note citing its
+// exchange, and errStopped ends that listing alone; the check goes on.
+// If the control fails too, the store is down, which says nothing of it:
+// err stands, an error of the run. Any other err stands as it is.
+func (t *checkRun) unanswered(err error, control func() (*response, error)) error {
+	var se *statusError
+	if t.chk == nil || !errors.As(err, &se) || se.Status/100 != 5 || se.Status == http.StatusNotImplemented || operational(se.Status, se.Code) {
+		return err
+	}
+	at := t.latest()
+	if resp, cerr := control(); cerr != nil || !acked(resp) {
+		return err
+	}
+	t.find(finding{Severity: remark, Text: "this listing answers " + se.Error() + ", while a listing of the check's prefix answers", Exchanges: at}, nil)
+	return errStopped
 }
 
 // request is q as a request to the listing bucket.
@@ -636,12 +657,14 @@ func (t *checkRun) listVersions(q versionsQuery) (*versionsPage, error) {
 	if q.MaxKeys > 0 {
 		p = append(p, [2]string{"max-keys", strconv.Itoa(q.MaxKeys)})
 	}
-	resp, err := t.send(t.vers, &request{Method: http.MethodGet, Query: p})
+	resp, err := t.patiently(func() (*response, error) { return t.send(t.vers, &request{Method: http.MethodGet, Query: p}) })
 	if err != nil {
 		return nil, timeout(err)
 	}
 	if resp.Status != http.StatusOK {
-		return nil, &statusError{resp.Status, errorCode(resp.Body)}
+		return nil, t.unanswered(&statusError{resp.Status, errorCode(resp.Body)}, func() (*response, error) {
+			return t.send(t.vers, &request{Method: http.MethodGet, Query: [][2]string{{"versions", ""}, {"prefix", t.prefix}, {"max-keys", "1"}}})
+		})
 	}
 	vp, err := parseVersions(resp.Body)
 	if err != nil {

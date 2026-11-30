@@ -25,6 +25,13 @@ func TestConformsOnS3(t *testing.T) {
 	if len(run.results) != len(catalog(1)) {
 		t.Errorf("%d results for %d checks", len(run.results), len(catalog(1)))
 	}
+	requests := 0
+	for _, res := range run.order {
+		requests += res.Requests
+	}
+	if requests != 1954 { // a store that conforms costs the checks no request more
+		t.Errorf("the checks sent %d requests, want 1954", requests)
+	}
 	assertClean(t, run)
 }
 

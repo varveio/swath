@@ -18,7 +18,7 @@
 #
 # Exit status: the checker's. With expectations, 0 every outcome is the expected one; 1 one is not
 # (the change is printed). Without, 0 whatever the checks found (the checker exited 0 or 1). 2 an
-# error of the run: a check not judged, the cleanup did not show everything deleted, or the run was
+# error of the run: a check that could not finish, the cleanup did not show everything deleted, or the run was
 # interrupted. 3 the store could not be set up.
 #
 # Environment: PORT (the published port; default the store's own), ADDRESS (published, the

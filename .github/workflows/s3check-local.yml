@@ -72,7 +72,7 @@ jobs:
             0) echo "::notice::$STORE: passed; the verdicts are in the log, the receipt and the JUnit report" ;;
             1) echo "::error::$STORE: an outcome is not the expected one (the change is in the log): a store or a checker regression, or a pin to re-measure"
                exit "$status" ;;
-            *) echo "::error::$STORE: exit $status (2: a check not judged or a cleanup not finished; 3: the store could not be set up)"
+            *) echo "::error::$STORE: exit $status (2: a check that could not finish or a cleanup not finished; 3: the store could not be set up)"
                exit "$status" ;;
           esac
 
