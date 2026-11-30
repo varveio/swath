@@ -36,6 +36,10 @@ const (
 	failed   verdict = "error"    // the check could not be judged
 )
 
+// verdicts is every verdict, conforming first: what enumerates verdicts
+// (the report's count) ranges over it.
+var verdicts = []verdict{conforms, deviates, differs, skipped, planted, failed}
+
 // legend is what the verdicts and severities mean: the one text the
 // console summary and the report print.
 const legend = `deviates: breaks a rule AWS documents. silent: a client that follows S3's rules gets wrong output

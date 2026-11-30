@@ -4,8 +4,14 @@
 package main
 
 import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -172,5 +178,29 @@ func TestShape(t *testing.T) {
 		if tt.res.Severity != c.want {
 			t.Errorf("%s: severity %q %v, want %q", c.name, tt.res.Severity, tt.res.Findings, c.want)
 		}
+	}
+}
+
+// TestVerdictsComplete: verdicts, which the report's count ranges over,
+// holds every verdict constant check.go declares, once: a new verdict
+// cannot go missing from the count.
+func TestVerdictsComplete(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "check.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var declared []verdict
+	for _, d := range f.Decls {
+		if g, ok := d.(*ast.GenDecl); ok && g.Tok == token.CONST {
+			for _, spec := range g.Specs {
+				if v := spec.(*ast.ValueSpec); v.Type != nil && fmt.Sprint(v.Type) == "verdict" {
+					lit, _ := strconv.Unquote(v.Values[0].(*ast.BasicLit).Value)
+					declared = append(declared, verdict(lit))
+				}
+			}
+		}
+	}
+	if !slices.Equal(slices.Sorted(slices.Values(declared)), slices.Sorted(slices.Values(verdicts))) {
+		t.Errorf("verdicts is %v; check.go declares %v", verdicts, declared)
 	}
 }

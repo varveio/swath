@@ -200,7 +200,7 @@ func tallyVerdicts(results []*result) string {
 		n[r.Verdict]++
 	}
 	var parts []string
-	for _, v := range []verdict{conforms, deviates, differs, skipped, planted, failed} {
+	for _, v := range verdicts {
 		if n[v] > 0 {
 			parts = append(parts, fmt.Sprintf("%s %d", v, n[v]))
 		}
