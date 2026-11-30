@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -136,7 +137,9 @@ func TestOpenDirVersionRefusesLineageOnManifestJSON(t *testing.T) {
 // TestOpenDirVersionHoldsItsDirectory: a directory replaced at its path
 // between OpenDirVersion's reads of manifest.json and of the later
 // version's manifest is not read: the version, and its parts, come from
-// the directory OpenDirVersion opened, held until Close.
+// the directory OpenDirVersion opened, held until Close. On Windows the
+// replacement cannot happen: a directory held open cannot be renamed, and
+// the test checks that refusal instead.
 func TestOpenDirVersionHoldsItsDirectory(t *testing.T) {
 	ctx := context.Background()
 	dir := writeDataset(t, s3Spec(), s3Rows(10))
@@ -144,7 +147,14 @@ func TestOpenDirVersionHoldsItsDirectory(t *testing.T) {
 	moved := 0
 	afterInitial = func() {
 		moved++
-		if err := os.Rename(dir, dir+".moved"); err != nil {
+		err := os.Rename(dir, dir+".moved")
+		if runtime.GOOS == "windows" {
+			if err == nil {
+				t.Error("Windows renamed a directory OpenDirVersion holds open")
+			}
+			return
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Mkdir(dir, 0o755); err != nil {
