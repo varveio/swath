@@ -226,9 +226,10 @@ func TestPageLimitOneAsksTwo(t *testing.T) {
 	}
 }
 
-// TestPageRepeatRefused: only an answer a page cut is read again past its
-// keys; a store token that resumes before the page's last key is
-// ErrInvalidPage, as is an answer of more children than asked for.
+// TestPageRepeatRefused: keys repeat only where a token lets them
+// (cursor.repeats, after a page cut its answer); a store token that resumes
+// at or before the page's last key is ErrInvalidPage, as is an answer of
+// more children than asked for.
 func TestPageRepeatRefused(t *testing.T) {
 	for _, limit := range []int{1, 3} {
 		k := &keyStore{keys: []string{"a/1", "a/2", "a/3", "a/4", "a/5", "a/6", "a/7"}, repeat: true}
