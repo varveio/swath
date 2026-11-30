@@ -43,6 +43,24 @@ func (d *Dir) Close() error { return d.root.Close() }
 // Sync makes the directory's entries durable (SyncDirIn).
 func (d *Dir) Sync() error { return SyncDirIn(d.root, ".") }
 
+// Held checks that path, resolved now, names the directory d holds: one
+// renamed away or replaced since d was opened is not it. Code that must
+// reach d by a pathname (a spill directory's) asks before each use.
+func (d *Dir) Held(path string) error {
+	at, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	held, err := rootStat(d.root)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(at, held) {
+		return fmt.Errorf("%s no longer names the dataset directory", path)
+	}
+	return nil
+}
+
 // Sub is a directory of a Dir, opened as a directory of its own: what is
 // created, linked, read and synced in it goes through its handle,
 // whatever its name names meanwhile.
@@ -193,6 +211,23 @@ func (s *Sub) Remove(name string) error {
 		return &fs.PathError{Op: "remove", Path: name, Err: errors.New("is a directory")}
 	}
 	return s.root.Remove(name)
+}
+
+// RemoveAll removes name from s with everything it holds, through s's
+// handle; a name not there is no error.
+func (s *Sub) RemoveAll(name string) error { return s.root.RemoveAll(name) }
+
+// Held checks that s is still the directory at its name in its Dir
+// (atName).
+func (s *Sub) Held() error {
+	same, err := s.atName()
+	if err != nil {
+		return err
+	}
+	if !same {
+		return fmt.Errorf("%s in the dataset directory was replaced", s.name)
+	}
+	return nil
 }
 
 // Names are the names s holds.

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"sync"
 
 	seekparquet "github.com/varveio/seekparquet/go"
@@ -27,12 +28,15 @@ const (
 )
 
 // staging is where one preparation's parts are written before their
-// bytes name them: temporary files of its own in the listing's patches
-// directory, ".part-<call>-<n>.tmp", which no other call names. The
+// bytes name them, and where its rows spill: temporary files of its own
+// in the listing's patches directory, ".part-<call>-<n>.tmp", and one
+// directory, ".part-<call>-spill.tmp", which no other call names. The
 // preparation removes them when it returns (remove), and Prune removes
-// those a crash left. The directory is made when the first part is.
+// those a crash left. The patches directory is made when the first of
+// them is.
 type staging struct {
 	root *dataset.Dir
+	path string // the dataset directory's pathname, for the spill alone
 	call string // random, the preparation's own
 
 	// mu guards the directory and the files made, which a router's
@@ -42,12 +46,57 @@ type staging struct {
 	names []string
 }
 
-// newStaging is a staging in the listing's directory d, with nothing made.
-func newStaging(d *dataset.Dir) *staging {
+// newStaging is a staging in the listing's directory d, opened at path,
+// with nothing made.
+func newStaging(d *dataset.Dir, path string) *staging {
 	var b [8]byte
 	rand.Read(b[:])
-	return &staging{root: d, call: hex.EncodeToString(b[:])}
+	return &staging{root: d, path: path, call: hex.EncodeToString(b[:])}
 }
+
+// open opens the patches directory, made first if it is not there; mu
+// held.
+func (st *staging) open() error {
+	if st.dir != nil {
+		return nil
+	}
+	dir, err := st.root.Sub(partDir, true)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errStaging, err)
+	}
+	st.dir = dir
+	return nil
+}
+
+// spill is the pathname of the preparation's spill directory, which the
+// order stage makes and reaches by that name, and the check it makes
+// before each use (order.Options.SpillVerify): the dataset directory's
+// pathname must still name the directory the preparation holds, and
+// patches the directory opened in it, so nothing spills into what took
+// either name since. The directory is one of the staging's temporary
+// names, which remove removes.
+func (st *staging) spill() (string, func() error, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+
+	if err := st.open(); err != nil {
+		return "", nil, err
+	}
+	verify := func() error {
+		err := st.root.Held(st.path)
+		if err == nil {
+			err = st.dir.Held()
+		}
+		if err != nil {
+			return fmt.Errorf("%w: the spill directory: %w", errStaging, err)
+		}
+		return nil
+	}
+	return filepath.Join(st.path, partDir, st.spillName()), verify, nil
+}
+
+// spillName is the spill directory's name in patches.
+func (st *staging) spillName() string { return ".part-" + st.call + "-spill.tmp" }
 
 // staged is a part's file in a staging, as the part router's writer
 // writes it, under the name the router gives the part (its ordinal's).
@@ -65,12 +114,8 @@ func (st *staging) create(name string) (staged, string, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
-	if st.dir == nil {
-		dir, err := st.root.Sub(partDir, true)
-		if err != nil {
-			return staged{}, "", fmt.Errorf("refresh: %w", err)
-		}
-		st.dir = dir
+	if err := st.open(); err != nil {
+		return staged{}, "", err
 	}
 	tmp := fmt.Sprintf(".part-%s-%d.tmp", st.call, len(st.names))
 	f, err := st.dir.Create(tmp)
@@ -97,14 +142,19 @@ func (st *staging) install(tmp string, p dataset.Part) (seekparquet.Replacement,
 	return seekparquet.Replacement{Path: path.Join(partDir, name), SHA256: p.SHA256}, nil
 }
 
-// remove removes the staging's temporary files and closes its directory.
+// remove removes the staging's temporary files and its spill directory,
+// and closes the patches directory.
 func (st *staging) remove() {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
+	if st.dir == nil {
+		return
+	}
 	for _, name := range st.names {
 		st.dir.Remove(name)
 	}
+	st.dir.RemoveAll(st.spillName())
 	st.dir.Close()
 }
 

@@ -484,8 +484,8 @@ of its kind.
 
 - **A listing, of any size.** The listing runs in parallel (`Workers`, the source's default when 0: 64 for an
   object store) and its rows are put in key order as a listing's are, within `SortBuffer` bytes of memory (128 MiB
-  when 0; `command.ListOptions.SortBuffer` is the same budget); rows past it are spilled to the system's temporary
-  directory (`TMPDIR`) and removed when the call returns. The parts are cut at a listing's default size, so a
+  when 0; `command.ListOptions.SortBuffer` is the same budget); rows past it are spilled into the listing's directory
+  (`patches/.part-*-spill.tmp/`, as a listing spills into its dataset's own) and removed when the call returns. The parts are cut at a listing's default size, so a
   small prefix is one part and a large one several; a local refresh writes the rows of the directory and of those
   above it as a small part of their own. A prefix of one page costs one list request.
 - **The listing's rows.** Each row holds what the listing's row of the same entry holds. A local directory is
@@ -539,7 +539,9 @@ of its kind.
   record its endpoint: that an S3-compatible endpoint, an emulator's or a proxy's is the listing's store is the
   program's to keep.
 - **Files named by their bytes, inside the dataset directory.** `DatasetDir` is opened once, and every read and
-  write of the call goes through that open directory: renaming it during the call does not move the writes (on
+  write of the call goes through that open directory, but for the spill, which is reached by the directory's
+  pathname and checked against the open directory before each use: renaming it during the call does not move the
+  writes, and fails a call that has yet to start its listing or has rows to spill (on
   Windows the directory cannot be renamed while a call holds it), and a `manifests` or `patches` that is not a
   directory of its own (a symbolic link, or on Windows a junction) is refused. Each part is
   `patches/<sha256>.parquet` and the manifest `manifests/<sha256>.json`, each named by the SHA-256 of its bytes,
@@ -548,9 +550,9 @@ of its kind.
   flushed, as `swath list` flushes the directories it writes), the parts before the manifest. A file already at
   the name must be a regular file holding the same bytes, which is then synced, or the call fails
   (`fs.ErrExist`). Two calls on one listing at once both succeed and may share a part. A failed call removes its
-  own temporary files: a part it had installed stays, unreferenced, and if a sync after the manifest's link
-  fails, the complete manifest is visible under its name though the call fails. A crash can leave temporary files
-  (`.part-*.tmp`, `.manifest-*.tmp`) there.
+  own temporary files and its spill: a part it had installed stays, unreferenced, and if a sync after the
+  manifest's link fails, the complete manifest is visible under its name though the call fails. A crash can leave
+  temporary files and a spill directory (`.part-*.tmp`, `.manifest-*.tmp`) there.
 - **The new manifest.** Its `extensions.swath` is the base version's with `published_at` set to the call's time
   (`Result.PublishedAt`, exactly as written), `written_by` this build, the replaced key ranges added to
   `refreshed_ranges` (a later range replaces what it covers of an earlier one), each dated by the read that
@@ -569,7 +571,7 @@ of its kind.
 
 `refresh.Prune(ctx, ds, keep)` removes from the listing in `ds` every later version that `keep` does not name (by
 the SHA-256 that `Prepare` returned), every part under `patches/` that neither `manifest.json` nor a kept
-version names, and every temporary file a preparation left that neither names. `manifest.json` and every file it
+version names, and every temporary file and spill directory a preparation left that neither names. `manifest.json` and every file it
 names, whatever its name, are never removed. `manifests/` and `patches/` go too when `Prune` leaves them empty (one
 that holds a file `Prune` does not own, or one a kept version or `manifest.json` names, stays), so `Prune(ctx, ds,
 nil)` leaves the listing as `swath list` first wrote it; a program that retires a listing calls it before deleting
@@ -586,7 +588,8 @@ if err := refresh.Prune(ctx, ds, []string{current}); err != nil {
   this listing fails the call with nothing removed. A `manifests` or `patches` that is not a directory of its own
   (a symbolic link, or on Windows a junction) is refused, also before anything is removed.
 - **Only its own names.** It removes `<sha256>.json` in `manifests`, `<sha256>.parquet` in `patches`, and their
-  `.manifest-*.tmp` and `.part-*.tmp` files; any other name is left. Manifests go first, then parts, each
+  `.manifest-*.tmp` and `.part-*.tmp` names (a preparation's temporary files, and its spill directory with what
+  it holds); any other name is left. Manifests go first, then parts, each
   directory synced after, so a crash leaves no kept version naming a removed part; then each directory left
   empty is removed and the dataset directory synced. Calling it again removes
   nothing more.

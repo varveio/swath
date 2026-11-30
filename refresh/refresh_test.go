@@ -620,8 +620,10 @@ func TestRefuses(t *testing.T) {
 
 // TestConfinedToDatasetDir: a manifests or patches directory that is a
 // symbolic link out of the dataset directory is refused and nothing is
-// written through it; the dataset directory renamed while the call runs
-// still receives the version, and nothing reaches what took its name.
+// written through it; nothing reaches what takes the name of a dataset
+// directory renamed while the call runs, which fails when its spill
+// directory is not yet made and otherwise writes the version into the
+// directory it holds.
 func TestConfinedToDatasetDir(t *testing.T) {
 	ctx := context.Background()
 	root := filepath.Join(t.TempDir(), "tree")
@@ -643,28 +645,47 @@ func TestConfinedToDatasetDir(t *testing.T) {
 		}
 	}
 
-	ds := listTree(t, root)
-	moved := ds + "-moved"
-	var once bool
-	res, err := refresh.Prepare(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: initialDigest(t, ds), Prefix: []byte("f/"),
-		Emit: func(listing.WalkBatch) error {
-			if !once {
-				once = true
-				if err := os.Rename(ds, moved); err != nil {
-					return err
+	// The directory renamed, and another put at its name, at the first
+	// batch, the directory's own entry, before the listing's spill
+	// directory is made by the pathname: the call fails. At the second,
+	// once the listing runs: every later write goes through the directory
+	// the call holds, and the renamed directory receives the version.
+	for at, moves := range map[int]bool{1: false, 2: true} {
+		ds := listTree(t, root)
+		moved := ds + "-moved"
+		batch := 0
+		res, err := refresh.Prepare(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: initialDigest(t, ds), Prefix: []byte("f/"),
+			Emit: func(listing.WalkBatch) error {
+				if batch++; batch == at {
+					if err := os.Rename(ds, moved); err != nil {
+						return err
+					}
+					return os.Mkdir(ds, 0o755)
 				}
-				return os.Mkdir(ds, 0o755)
+				return nil
+			}})
+		if names := dirNames(t, ds); len(names) != 0 {
+			t.Fatalf("renamed at batch %d: what took the dataset directory's name holds %v", at, names)
+		}
+		if !moves {
+			if err == nil {
+				t.Fatalf("renamed at batch %d, before the listing: the call succeeded", at)
 			}
-			return nil
-		}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if names := dirNames(t, ds); len(names) != 0 {
-		t.Fatalf("what took the dataset directory's name holds %v", names)
-	}
-	if _, err := os.Stat(filepath.Join(moved, "manifests", res.ManifestSHA256+".json")); err != nil {
-		t.Fatalf("the renamed dataset directory lacks the version: %v", err)
+			assertNoVersion(t, moved)
+			assertNothingStaged(t, moved)
+			continue
+		}
+		if err != nil {
+			t.Fatalf("renamed at batch %d, during the listing: %v", at, err)
+		}
+		if _, err := os.Stat(filepath.Join(moved, "manifests", res.ManifestSHA256+".json")); err != nil {
+			t.Fatalf("the renamed dataset directory lacks the version: %v", err)
+		}
+		for _, name := range dirNames(t, filepath.Join(moved, "patches")) {
+			if !strings.HasSuffix(name, ".parquet") {
+				t.Fatalf("the renamed dataset directory's patches holds %s after the call", name)
+			}
+		}
 	}
 }
 
@@ -725,6 +746,11 @@ func TestSpillsPastSortBuffer(t *testing.T) {
 	if left := dirNames(t, os.Getenv("TMPDIR")); len(left) != 0 {
 		t.Fatalf("the refresh left %v in the temporary directory", left)
 	}
+	for _, name := range dirNames(t, filepath.Join(ds, "patches")) {
+		if !strings.HasSuffix(name, ".parquet") {
+			t.Fatalf("the refresh left %s in patches", name)
+		}
+	}
 
 	fresh := listTree(t, root, coarse)
 	got, want := walkRows(t, openVersion(t, ds, res.ManifestSHA256), ""), walkRows(t, openVersion(t, fresh, initialDigest(t, fresh)), "")
@@ -763,4 +789,21 @@ func TestUnreadIsIncomplete(t *testing.T) {
 	}
 	assertNoVersion(t, ds)
 	assertNothingStaged(t, ds)
+}
+
+// TestSpillOutsideTheTree: a refresh of the directory that holds the
+// system's temporary directory lists nothing of its own: its spill is in
+// the listing's directory, not there, so the new version's entries are a
+// fresh listing's.
+func TestSpillOutsideTheTree(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "tree")
+	mk(t, root, baseTree...)
+	mk(t, root, "tmp/", "tmp/kept")
+	t.Setenv("TMPDIR", filepath.Join(root, "tmp"))
+	ds := listTree(t, root)
+	mk(t, root, "tmp/new")
+
+	res := prepare(t, openSource(t, root), ds, initialDigest(t, ds), "tmp/")
+	fresh := listTree(t, root)
+	compareEntries(t, "the refreshed version", walkRows(t, openVersion(t, ds, res.ManifestSHA256), ""), walkRows(t, openVersion(t, fresh, initialDigest(t, fresh)), ""))
 }

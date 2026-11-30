@@ -7,8 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -167,20 +165,22 @@ func (r *reading) lookups(ctx context.Context) (read, []schema.Row[schema.Ref], 
 // list runs the listing through the order stage into a part router and
 // returns the parts and how many rows they hold. The order stage holds
 // rows within the budget, the router's queues included, and spills past
-// it into a directory of the call's own under the system's temporary
-// directory, removed on return. One part is encoded at a time until
-// listing has ended. A listing that fails or does not prove its scope
-// (proven) is ErrIncompleteWalk.
+// it into the staging's spill directory, in the listing's own directory
+// as a listing's spill is in its dataset's, which the staging removes.
+// One part is encoded at a time until listing has ended. A listing that
+// fails or does not prove its scope (proven) is ErrIncompleteWalk.
 func (r *reading) list(ctx context.Context) ([]stagedPart, int64, error) {
-	spill := filepath.Join(os.TempDir(), "swath-refresh-"+r.st.call)
-	defer os.RemoveAll(spill)
+	spill, verify, err := r.st.spill()
+	if err != nil {
+		return nil, 0, err
+	}
 
 	var stats order.Stats
 	shared := &order.Shared{}
 	sink := &checked{prefix: r.prefix, links: r.links}
 	parts, err := r.stage(ctx, shared, func(ctx context.Context, router *parquetout.Router[schema.Ref]) error {
 		sink.next = router
-		env := bind.Env{Order: order.Options{Workers: r.l.Workers(), Budget: r.budget, Shared: shared, SpillDir: spill, SpillCompress: true,
+		env := bind.Env{Order: order.Options{Workers: r.l.Workers(), Budget: r.budget, Shared: shared, SpillDir: spill, SpillVerify: verify, SpillCompress: true,
 			ListingDone: func() { router.Admit() }}}
 
 		var err error

@@ -23,8 +23,8 @@ import (
 
 // pruneFixture is a listing with three later versions: f/ and p/
 // refreshed from the first, then a/b/ from f/'s, which so shares f/'s part,
-// and temporary files a crash left; it returns the tree, the dataset
-// directory and the versions' digests.
+// and the temporary files and the spill directory a crash left; it returns
+// the tree, the dataset directory and the versions' digests.
 func pruneFixture(t *testing.T) (root, ds string, versions []string) {
 	t.Helper()
 	root = filepath.Join(t.TempDir(), "tree")
@@ -36,7 +36,11 @@ func pruneFixture(t *testing.T) (root, ds string, versions []string) {
 	v1 := prepare(t, src, ds, first, "f/").ManifestSHA256
 	v2 := prepare(t, src, ds, first, "p/").ManifestSHA256
 	v3 := prepare(t, src, ds, v1, "a/b/").ManifestSHA256
-	for _, name := range []string{"manifests/.manifest-0123.tmp", "patches/.part-4567.tmp"} {
+	spill := filepath.Join(ds, "patches", ".part-89ab-spill.tmp", "spill-1")
+	if err := os.MkdirAll(spill, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"manifests/.manifest-0123.tmp", "patches/.part-4567.tmp", "patches/.part-89ab-spill.tmp/spill-1/00000001.spill"} {
 		if err := os.WriteFile(filepath.Join(ds, filepath.FromSlash(name)), []byte("left"), 0o644); err != nil {
 			t.Fatal(err)
 		}

@@ -18,7 +18,7 @@
 // its rows are written as the command writes a listing's parts. So it
 // works where a listing of the source does, on Linux, macOS and Windows,
 // and a prefix has no size limit: rows past the memory given are spilled
-// to disk, and the parts are cut by size.
+// into the listing's directory, and the parts are cut by size.
 //
 // A local directory whose entries change during the listing (one removed
 // or replaced between the directory's read and the entry's stat) can make
@@ -89,8 +89,8 @@ type Request struct {
 	Workers int
 	// SortBuffer bounds the bytes of rows held in memory while they are
 	// put in key order and written, as a listing's --sort-buffer does
-	// (command.ListOptions.SortBuffer); rows past it are spilled to the
-	// system's temporary directory. 0 is 128 MiB.
+	// (command.ListOptions.SortBuffer); rows past it are spilled into
+	// DatasetDir, beside the parts being written. 0 is 128 MiB.
 	SortBuffer int64
 	// Emit, which may be nil, receives the entries read, in batches, and
 	// each place the listing could not read in a batch of its own,
@@ -160,8 +160,9 @@ type Result struct {
 // req.DatasetDir opened once, never following a symbolic link or a
 // junction; its filesystem must have hard links (NTFS has). Concurrent
 // calls on one listing may share a part. A failed call removes its own
-// temporary files, and names no part in a manifest; a crash can leave
-// some, which Prune removes.
+// temporary files and its spill, and names no part in a manifest; a crash
+// can leave some, which Prune removes. A dataset directory renamed while
+// a call lists fails the call: nothing is written to what took its name.
 func Prepare(ctx context.Context, req Request) (Result, error) {
 	if err := req.check(); err != nil {
 		return Result{}, err
@@ -186,7 +187,7 @@ func Prepare(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	r.st = newStaging(dir)
+	r.st = newStaging(dir, req.DatasetDir)
 	defer r.st.remove()
 
 	got, err := r.run(ctx)

@@ -18,8 +18,9 @@ import (
 )
 
 // Prune removes from the saved listing in datasetDir every later version
-// that keep does not name, and every part and temporary file a
-// preparation left that neither manifest.json nor a kept version names.
+// that keep does not name, and every part, temporary file and spill
+// directory a preparation left that neither manifest.json nor a kept
+// version names.
 // keep names versions by the SHA-256 of their manifests, as
 // Prepare returns them; manifest.json, the listing as first
 // written, and every file it names, whatever its name, are never removed,
@@ -35,7 +36,7 @@ import (
 // directories of their own, never through a symbolic link or a junction
 // (one is refused, before anything is removed); a file is removed only
 // when its name is one a preparation gives: <sha256>.json in manifests,
-// <sha256>.parquet in patches, and their temporary files. Manifests go
+// <sha256>.parquet in patches, and their temporary names. Manifests go
 // before parts, each directory synced after, so a crash leaves no kept
 // manifest naming a removed part. Removing what is already gone is not an
 // error: Prune is idempotent.
@@ -153,9 +154,10 @@ func existingChild(d *dataset.Dir, name string) (*dataset.Sub, error) {
 }
 
 // removeUnnamed removes from dir, when there is one, each file named
-// <sha256><suffix> and each temporary file named tmp*.tmp that keep, given
-// the file's name and its digest (empty for a temporary file), does not
-// hold, then syncs dir. Other names are left.
+// <sha256><suffix> and each temporary file, or temporary directory with
+// what it holds (a preparation's spill), named tmp*.tmp that keep, given
+// the name and its digest (empty for a temporary one), does not hold,
+// then syncs dir. Other names are left.
 func removeUnnamed(dir *dataset.Sub, tmp, suffix string, keep func(name, digest string) bool) error {
 	if dir == nil {
 		return nil
@@ -174,7 +176,11 @@ func removeUnnamed(dir *dataset.Sub, tmp, suffix string, keep func(name, digest 
 		if (!temporary && !version) || keep(name, digest) {
 			continue
 		}
-		if err := dir.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		remove := dir.Remove
+		if temporary {
+			remove = dir.RemoveAll // a preparation's spill is a directory
+		}
+		if err := remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("refresh: %s/%s: %w", dir.Name(), name, err)
 		}
 	}
