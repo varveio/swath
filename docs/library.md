@@ -492,7 +492,10 @@ of its kind.
   listed at the saved listing's metadata tier (`extensions.swath.collected`), a symbolic link's target as `swath
   list` reads it when the listing collected `link_target`. For an object store the rows are the provider's own,
   with the optional columns the listing collected: S3's `owner_id` and `owner_display_name`
-  (`--s3-fetch-owner`), Azure's `metadata`, `tags` and immutability columns.
+  (`--s3-fetch-owner`), Azure's `metadata`, `tags` and immutability columns. On Windows a listing reads a
+  directory's times from its parent's entry, which NTFS brings up to date when a handle on the directory closes:
+  a refresh taken straight after a change can hold a directory's earlier modification time, as a listing taken
+  then does.
 - **The directories above (local).** The row of the directory and of each directory above it is read by a lookup
   of its key from the source's root, each directory on the way opened by name from the one before it, never
   following a symbolic link and on the root's device. One above that is absent, not a directory or not reached

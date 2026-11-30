@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -395,6 +396,20 @@ func mk(t *testing.T, root string, names ...string) {
 		if err := os.WriteFile(p, []byte(name), 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// settle reads every directory below root once. A listing on Windows
+// reads a directory's times from its parent's entry, which NTFS brings up
+// to date only when a handle on the directory closes: two listings
+// moments apart can disagree on a directory changed between them. Once
+// each directory was opened and closed they agree, as they always do
+// elsewhere.
+func settle(t *testing.T, root string) {
+	t.Helper()
+	err := filepath.WalkDir(root, func(_ string, _ fs.DirEntry, err error) error { return err })
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

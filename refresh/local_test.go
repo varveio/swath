@@ -29,6 +29,7 @@ func TestPrepareLocal(t *testing.T) {
 	mk(t, root, "a/b/new", "a/n/", "a/n/q", "f/sub/z/", "f/sub/z/deep")
 	rm(t, root, "f/x")
 	rm(t, root, "p/h")
+	settle(t, root)
 	src := openSource(t, root)
 	version := first
 	for _, prefix := range []string{"a/b/", "a/n/", "f/", "p/h/"} {
@@ -76,6 +77,7 @@ func TestPrepareLocalSeveralParts(t *testing.T) {
 
 	rm(t, root, "big/d07")
 	mk(t, root, "big/d11/new", "big/d40/", "big/d40/only")
+	settle(t, root)
 	res := prepare(t, openSource(t, root), ds, first, "big/")
 	if parts := refreshPartsOf(t, ds, res.ManifestSHA256); len(parts) < 5 {
 		t.Fatalf("the refresh wrote %d parts, want several", len(parts))
