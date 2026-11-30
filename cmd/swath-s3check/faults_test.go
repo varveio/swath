@@ -72,7 +72,7 @@ func TestScrubErrorsAndRawBodies(t *testing.T) {
 func TestCleanupTwice(t *testing.T) {
 	e := newEnv(t, quirks{gone400: true})
 	if res := e.check(t, "versions-order"); res.Verdict != conforms {
-		t.Fatalf("versions-order: %s %v %s", res.Verdict, res.Findings, res.Error)
+		t.Fatalf("versions-order: %s %v %s", res.Verdict, texts(res), res.Error)
 	}
 	e.assertNothingLeft(t, e.cleanup(t))
 	if left := e.cleanup(t); len(left) > 0 {
@@ -103,8 +103,8 @@ func TestTimeoutIsAFinding(t *testing.T) {
 	e.r.bucket.http = httpClient(200 * time.Millisecond)
 	e.r.timeout = 200 * time.Millisecond
 	res := e.check(t, "order-prefix-key")
-	if res.Verdict != deviates || res.Severity != stop || !strings.Contains(strings.Join(res.Findings, " "), "no answer") {
-		t.Errorf("a listing that is never answered: %s %v %s", outcome(res), res.Findings, res.Error)
+	if res.Verdict != deviates || res.Severity != stop || !strings.Contains(strings.Join(texts(res), " "), "no answer") {
+		t.Errorf("a listing that is never answered: %s %v %s", outcome(res), texts(res), res.Error)
 	}
 }
 
@@ -152,7 +152,7 @@ func TestPhases(t *testing.T) {
 			}
 			for _, res := range judge.run(ctx, catalog(1)) {
 				if w, judged := want[res.ID]; judged && outcome(res) != w {
-					t.Errorf("read-only %s: %s %v %s; the full run: %s", res.ID, outcome(res), res.Findings, res.Error, w)
+					t.Errorf("read-only %s: %s %v %s; the full run: %s", res.ID, outcome(res), texts(res), res.Error, w)
 				}
 			}
 			e.assertNothingLeft(t, e.cleanup(t))

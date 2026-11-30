@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -149,10 +150,10 @@ func TestEndpointUserinfoRefused(t *testing.T) {
 // endpoint's path; and whether the cleanup ran and the run finished.
 func TestReceiptRecordsOptions(t *testing.T) {
 	o := &options{endpoint: "https://s3.example.com/store/", region: "r", bucket: "b", seed: 7, virtualHost: true, anonymous: true, plantOnly: true, keep: true}
-	rc := o.newReceipt(nowForTest, "swath-s3check/x/", nil, nil, true)
-	want := runConfig{Seed: 7, VirtualHost: true, Anonymous: true, Mode: "plant-only"}
-	if rc.Config == nil || *rc.Config != want || rc.Endpoint != "https://s3.example.com/store" || !rc.Kept || !rc.Interrupted {
-		t.Errorf("got %+v %+v, want %+v, the path, kept and interrupted", rc, rc.Config, want)
+	rc := o.newReceipt(nowForTest, &runner{root: "swath-s3check/x/", j: &journal{}}, nil, nil, true)
+	want := runConfig{Seed: 7, VirtualHost: true, Anonymous: true, Mode: "plant-only", Timeout: "0s"}
+	if !reflect.DeepEqual(rc.Config, want) || rc.Endpoint != "https://s3.example.com/store" || rc.Cleanup.State != cleanupKept || rc.Completed {
+		t.Errorf("got %+v %+v, want %+v, the path, kept and not completed", rc, rc.Config, want)
 	}
 }
 
@@ -161,8 +162,8 @@ func TestReceiptRecordsOptions(t *testing.T) {
 // receipt may be sent on; the directory is the operator's).
 func TestReceiptRecordsPlantJournal(t *testing.T) {
 	o := &options{endpoint: "https://s3.example.com", region: "r", bucket: "b", seed: defaultSeed, readOnly: true, journal: filepath.Join("runs", "plant.journal")}
-	rc := o.newReceipt(nowForTest, "swath-s3check/x/", nil, nil, false)
-	if want := (runConfig{Seed: defaultSeed, Mode: "read-only", Journal: "plant.journal"}); rc.Config == nil || *rc.Config != want {
+	rc := o.newReceipt(nowForTest, &runner{root: "swath-s3check/x/"}, nil, nil, false)
+	if want := (runConfig{Seed: defaultSeed, Mode: "read-only", Journal: "plant.journal", Timeout: "0s"}); !reflect.DeepEqual(rc.Config, want) {
 		t.Errorf("got %+v, want %+v", rc.Config, want)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,22 +18,53 @@ import (
 	"github.com/varveio/swath/internal/buildinfo"
 )
 
+// receiptSchema is the version of the receipt's format: a reader refuses
+// a receipt of another.
+const receiptSchema = 1
+
 // bodyLimit is how much of a response body a receipt keeps.
 const bodyLimit = 64 << 10
 
-// exchange is one request and its answer, as the receipt keeps them: no
-// request headers (they carry the signature), the body up to bodyLimit,
-// base64 when it is not UTF-8.
+// The headers an exchange records: the ones that say what a write was
+// conditioned on and what it made. No other is recorded: a request's carry
+// its signature, and an answer's may name the caller.
+var (
+	requestHeaders  = []string{"If-Match", "If-None-Match"}
+	responseHeaders = []string{"ETag", "X-Amz-Version-Id", "X-Amz-Delete-Marker"}
+)
+
+// exchange is one request and its answer, as the receipt keeps them: of
+// the headers, only the allowlisted ones; the body up to bodyLimit, base64
+// when it is not UTF-8.
 type exchange struct {
-	Method    string `json:"method"`
-	Key       string `json:"key,omitempty"`   // percent-escaped as sent: a key is bytes, JSON is text
-	Query     string `json:"query,omitempty"` // each parameter as sent, in the order the check gave them (signed, they are sent sorted by name)
-	Status    int    `json:"status,omitempty"`
-	RequestID string `json:"request_id,omitempty"`
-	Body      string `json:"body,omitempty"`
-	Base64    bool   `json:"base64,omitempty"`
-	Truncated bool   `json:"truncated,omitempty"`
-	Error     string `json:"error,omitempty"`
+	Method        string            `json:"method"`
+	Versioned     bool              `json:"versioned,omitempty"`    // sent to the versioned bucket
+	Key           string            `json:"key,omitempty"`          // percent-escaped as sent: a key is bytes, JSON is text
+	Query         string            `json:"query,omitempty"`        // each parameter as sent, in the order the check gave them (signed, they are sent sorted by name)
+	Headers       map[string]string `json:"headers,omitempty"`      // the request's allowlisted headers (requestHeaders)
+	RequestBody   string            `json:"request_body,omitempty"` // what a write sent: the checks' own bodies, text
+	Status        int               `json:"status,omitempty"`
+	RequestID     string            `json:"request_id,omitempty"`
+	AnswerHeaders map[string]string `json:"answer_headers,omitempty"` // the answer's allowlisted headers (responseHeaders)
+	Body          string            `json:"body,omitempty"`
+	Base64        bool              `json:"base64,omitempty"`
+	Truncated     bool              `json:"truncated,omitempty"`
+	Error         string            `json:"error,omitempty"`
+}
+
+// allowed is h's headers named in names, each scrubbed, its values joined;
+// nil when it has none of them.
+func allowed(h http.Header, names []string, redact redactor) map[string]string {
+	var out map[string]string
+	for _, n := range names {
+		if v := h.Values(n); len(v) > 0 {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[n] = redact.text(strings.Join(v, ", "))
+		}
+	}
+	return out
 }
 
 // record is r and its answer as a receipt keeps them, everything the store
@@ -45,12 +77,14 @@ func record(r *request, resp *response, err error, redact redactor) exchange {
 	}
 	// A query and a key can carry what the store sent (a token, a marker):
 	// they are scrubbed before they are escaped, as the body is.
-	e := exchange{Method: r.Method, Key: escape(redact.text(r.Key), true), Query: strings.Join(q, "&")}
+	e := exchange{Method: r.Method, Key: escape(redact.text(r.Key), true), Query: strings.Join(q, "&"),
+		Headers: allowed(r.Header, requestHeaders, redact), RequestBody: redact.text(string(r.Body))}
 	if err != nil {
 		e.Error = redact.text(err.Error())
 		return e
 	}
 	e.Status, e.RequestID = resp.Status, redact.text(resp.Header.Get("X-Amz-Request-Id"))
+	e.AnswerHeaders = allowed(resp.Header, responseHeaders, redact)
 	b := redact(resp.Body)
 	if len(b) > bodyLimit {
 		b, e.Truncated = b[:bodyLimit], true
@@ -63,27 +97,31 @@ func record(r *request, resp *response, err error, redact redactor) exchange {
 	return e
 }
 
-// receipt is one run: what was checked, where, and every exchange.
+// receipt is one run: what was checked, where, how it ended, and every
+// exchange of its checks.
 type receipt struct {
-	Tool        string     `json:"tool"`
-	Version     string     `json:"version"`
-	Started     time.Time  `json:"started"`
-	Endpoint    string     `json:"endpoint"` // scheme, host and path, or "redacted"
-	Region      string     `json:"region"`
-	Bucket      string     `json:"bucket"`
-	Versions    string     `json:"versions_bucket,omitempty"`
-	Prefix      string     `json:"prefix"`
-	Config      *runConfig `json:"config,omitempty"` // nil in a receipt written before it was recorded
-	Results     []*result  `json:"results"`
-	Puts        int        `json:"puts"`
-	Requests    int        `json:"requests"`
-	Interrupted bool       `json:"interrupted,omitempty"` // the checks after the last result were not run
-	Kept        bool       `json:"kept,omitempty"`        // -keep or -plant-only: no cleanup ran
-	Leftovers   []string   `json:"leftovers,omitempty"`   // objects the cleanup could not delete
+	Schema   int       `json:"schema"` // receiptSchema
+	Tool     string    `json:"tool"`
+	Version  string    `json:"version"`
+	Started  time.Time `json:"started"`
+	Target   string    `json:"target,omitempty"` // what the operator named the store (-target)
+	Endpoint string    `json:"endpoint"`         // scheme, host and path, or "redacted"
+	Region   string    `json:"region"`
+	Bucket   string    `json:"bucket"`
+	Versions string    `json:"versions_bucket,omitempty"`
+	Prefix   string    `json:"prefix"`
+	Config   runConfig `json:"config"`
+	Results  []*result `json:"results"`
+	Requests counts    `json:"requests"`
+	// Completed says every check selected ran; Stopped, when it is false,
+	// why not.
+	Completed bool    `json:"completed"`
+	Stopped   string  `json:"stopped,omitempty"`
+	Cleanup   cleaned `json:"cleanup"`
 }
 
-// runConfig is what repeating a run needs beyond its endpoint, buckets
-// and checks.
+// runConfig is what repeating a run needs beyond its endpoint and
+// buckets.
 type runConfig struct {
 	Seed        uint64 `json:"seed"`
 	VirtualHost bool   `json:"virtual_host,omitempty"`
@@ -93,14 +131,57 @@ type runConfig struct {
 	// stored fixture keys from, by file name: without it every fixture key
 	// counts as stored.
 	Journal string `json:"journal,omitempty"`
+	// Only, Skip and Costly are the run's selection of checks, as given.
+	Only    []string `json:"only,omitempty"`
+	Skip    []string `json:"skip,omitempty"`
+	Costly  bool     `json:"costly,omitempty"`
+	Timeout string   `json:"timeout"` // how long a request could take
 }
 
-// tally sets the receipt's totals from its results.
+// counts are the requests a run sent, by what sent them.
+type counts struct {
+	Checks    int `json:"checks"`    // the checks' exchanges, every one in the results
+	Puts      int `json:"puts"`      // the PUTs among them
+	Preflight int `json:"preflight"` // the preflight's, before any check: not in the results
+	Cleanup   int `json:"cleanup"`   // the cleanup's, after the checks: not in the results
+}
+
+// cleanupState is how a run's cleanup ended.
+type cleanupState string
+
+const (
+	cleanedUp    cleanupState = "clean"   // it deleted everything the run wrote
+	cleanupLeft  cleanupState = "left"    // it could not show these deleted (Left)
+	cleanupKept  cleanupState = "kept"    // -keep or -plant-only: no cleanup ran
+	wroteNothing cleanupState = "nothing" // the run wrote nothing (-read-only)
+)
+
+// cleaned is the cleanup's outcome.
+type cleaned struct {
+	State cleanupState `json:"state"`
+	Left  []string     `json:"left,omitempty"` // what the store may still hold, with why
+}
+
+// cleanupOf is the outcome of a cleanup that left left, of a run that
+// wrote (or not) and kept its objects (or not).
+func cleanupOf(wrote, kept bool, left []string) cleaned {
+	switch {
+	case len(left) > 0:
+		return cleaned{State: cleanupLeft, Left: left}
+	case !wrote:
+		return cleaned{State: wroteNothing}
+	case kept:
+		return cleaned{State: cleanupKept}
+	}
+	return cleaned{State: cleanedUp}
+}
+
+// tally sets the receipt's counts of the checks' requests from its results.
 func (r *receipt) tally() {
-	r.Puts, r.Requests = 0, 0
+	r.Requests.Checks, r.Requests.Puts = 0, 0
 	for _, res := range r.Results {
-		r.Puts += res.Puts
-		r.Requests += res.Requests
+		r.Requests.Puts += res.Puts
+		r.Requests.Checks += res.Requests
 	}
 }
 
@@ -145,9 +226,13 @@ func (r *receipt) summary(w io.Writer, verbose bool) {
 	odd := false
 	for _, res := range r.Results {
 		line := fmt.Sprintf("%-24s %-9s", res.ID, res.Verdict)
+		lead := res.lead()
+		if lead == nil && len(res.Findings) > 0 {
+			lead = &res.Findings[0] // a remark of a check that conformed
+		}
 		switch {
-		case len(res.Findings) > 0:
-			line += fmt.Sprintf(" %-6s %s", res.Severity, res.Findings[0])
+		case lead != nil:
+			line += fmt.Sprintf(" %-6s %s", res.Severity, lead.Text)
 			if n := len(res.Findings); n > 1 && !verbose {
 				line += fmt.Sprintf(" (+%d more)", n-1)
 			}
@@ -167,19 +252,32 @@ func (r *receipt) summary(w io.Writer, verbose bool) {
 		odd = odd || res.Verdict != skipped && res.Verdict != planted // these explain themselves
 		if verbose {
 			fmt.Fprintf(w, "    rule (%s): %s\n", res.Basis, res.Rule)
-			for _, f := range res.Findings[min(1, len(res.Findings)):] {
-				fmt.Fprintf(w, "    also: %s\n", f)
+			for i, f := range res.Findings {
+				if &res.Findings[i] != lead {
+					fmt.Fprintf(w, "    also: %s %s\n", f.Severity, f.Text)
+				}
 			}
 			for _, k := range res.Refused {
 				fmt.Fprintf(w, "    refused: %s\n", k)
 			}
 		}
 	}
-	fmt.Fprintf(w, "%d checks; %d PUTs, %d requests\n", len(r.Results), r.Puts, r.Requests)
+	fmt.Fprintf(w, "%d checks; %s\n", len(r.Results), r.Requests)
 	if odd {
-		fmt.Fprint(w, legend)
+		for _, l := range legend {
+			indent := ""
+			if l.sub {
+				indent = "  "
+			}
+			fmt.Fprintf(w, "%s%s: %s\n", indent, l.term, l.meaning)
+		}
 		if !verbose {
-			fmt.Fprintln(w, "-v shows each check's rule and every finding; -receipt keeps every request and answer.")
+			fmt.Fprintln(w, "-v shows each check's rule and every finding; the receipt keeps every request and answer.")
 		}
 	}
+}
+
+// String is the counts as a run reports them.
+func (c counts) String() string {
+	return fmt.Sprintf("the checks sent %d requests (%d PUTs); the preflight %d, the cleanup %d", c.Checks, c.Puts, c.Preflight, c.Cleanup)
 }

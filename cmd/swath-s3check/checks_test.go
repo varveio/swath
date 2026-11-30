@@ -20,7 +20,7 @@ func TestConformsOnS3(t *testing.T) {
 	run := runOnFake(t, quirks{}, true)
 	for _, res := range run.order {
 		if res.Verdict != conforms || len(res.Refused) > 0 {
-			t.Errorf("%s: %s %v %s refused %v", res.ID, outcome(res), res.Findings, res.Error, res.Refused)
+			t.Errorf("%s: %s %v %s refused %v", res.ID, outcome(res), texts(res), res.Error, res.Refused)
 		}
 	}
 	if len(run.results) != len(catalog(1)) {
@@ -51,6 +51,47 @@ func assertClean(t *testing.T, run fakeRun) {
 	if strings.Contains(string(b), canary) {
 		t.Error("a result holds the access key id")
 	}
+	assertEvidence(t, run)
+}
+
+// assertEvidence: every finding cites at least one of its check's
+// exchanges; every one that is not a remark says what it costs a client;
+// a deviation of a check whose own rule is not documented names the
+// documented rule it breaks, so a report never sets a deviation beside a
+// basis that only allows a difference; and no exchange records a header
+// beyond the allowlist.
+func assertEvidence(t *testing.T, run fakeRun) {
+	t.Helper()
+	for _, res := range run.order {
+		for _, e := range res.Exchanges {
+			for name := range e.Headers {
+				if !slices.Contains(requestHeaders, name) {
+					t.Errorf("%s: the request header %s is recorded", res.ID, name)
+				}
+			}
+			for name := range e.AnswerHeaders {
+				if !slices.Contains(responseHeaders, name) {
+					t.Errorf("%s: the answer header %s is recorded", res.ID, name)
+				}
+			}
+		}
+		for _, f := range res.Findings {
+			if len(f.Exchanges) == 0 {
+				t.Errorf("%s: %q cites no exchange", res.ID, f.Text)
+			}
+			for _, i := range f.Exchanges {
+				if i < 0 || i >= len(res.Exchanges) {
+					t.Errorf("%s: %q cites exchange %d of %d", res.ID, f.Text, i, len(res.Exchanges))
+				}
+			}
+			if f.Severity != remark && f.Impact == "" {
+				t.Errorf("%s: %s %q has no impact", res.ID, f.Severity, f.Text)
+			}
+			if res.Basis != documented && rank(f.Severity) > 0 && f.Rule == "" {
+				t.Errorf("%s (%s): the deviation %q names no documented rule", res.ID, res.Basis, f.Text)
+			}
+		}
+	}
 }
 
 // TestQuirks: each measured (or plausible) deviation turns exactly the
@@ -73,7 +114,7 @@ func TestQuirks(t *testing.T) {
 				var lines []string
 				for _, res := range run.order {
 					if res.Verdict != conforms {
-						lines = append(lines, res.ID+": "+outcome(res)+": "+strings.Join(res.Findings, " | ")+res.Error)
+						lines = append(lines, res.ID+": "+outcome(res)+": "+strings.Join(texts(res), " | ")+res.Error)
 					}
 				}
 				t.Errorf("not conforming:\n  %s", strings.Join(lines, "\n  "))
@@ -160,7 +201,7 @@ func TestErrorsAreNotConforms(t *testing.T) {
 			want = conforms // it does not list
 		}
 		if res.Verdict != want {
-			t.Errorf("%s on a store that answers every listing with 500: %s %v, want %s", res.ID, outcome(res), res.Findings, want)
+			t.Errorf("%s on a store that answers every listing with 500: %s %v, want %s", res.ID, outcome(res), texts(res), want)
 		}
 	}
 	// Every key is deleted; the cleanup cannot then list the run's prefix
@@ -186,7 +227,7 @@ func TestErrorBodyIsNotAPage(t *testing.T) {
 			want = skipped // no versions bucket in this run
 		}
 		if res.Verdict != want {
-			t.Errorf("%s on listings answered 200 <Error>: %s %v, want %s", res.ID, outcome(res), res.Findings, want)
+			t.Errorf("%s on listings answered 200 <Error>: %s %v, want %s", res.ID, outcome(res), texts(res), want)
 		}
 	}
 }

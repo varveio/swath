@@ -73,6 +73,7 @@ func (t *checkRun) plant(objs map[string]string, optional func(name string) bool
 		case refuses(resp):
 			why := fmt.Sprintf("%s: %d %s", quoteKey(n), resp.Status, errorCode(resp.Body))
 			t.res.Refused = append(t.res.Refused, why)
+			t.refusals = append(t.refusals, t.latest()...)
 			if optional == nil || !optional(n) {
 				missing = append(missing, why)
 			}
@@ -95,10 +96,10 @@ func (t *checkRun) unjudge(k string, err error, resp *response) {
 		t.unjudged = map[string]failedProbe{}
 	}
 	if err != nil {
-		t.unjudged[k] = failedProbe{why: err.Error()}
+		t.unjudged[k] = failedProbe{why: err.Error(), exchanges: t.latest()}
 	} else {
 		// Throttling that did not end is the run's, whatever its status.
-		t.unjudged[k] = failedProbe{fmt.Sprintf("%d %s", resp.Status, errorCode(resp.Body)), resp.Status/100 == 5 && !slowedDown(resp)}
+		t.unjudged[k] = failedProbe{fmt.Sprintf("%d %s", resp.Status, errorCode(resp.Body)), resp.Status/100 == 5 && !slowedDown(resp), t.latest()}
 	}
 }
 

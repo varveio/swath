@@ -32,7 +32,7 @@ func TestPlantFailures(t *testing.T) {
 				return false
 			})
 			if res := e.check(t, "order-prefix-key"); res.Verdict != failed {
-				t.Errorf("%s: %s %v %s", c.name, res.Verdict, res.Findings, res.Error)
+				t.Errorf("%s: %s %v %s", c.name, res.Verdict, texts(res), res.Error)
 			}
 		})
 	}

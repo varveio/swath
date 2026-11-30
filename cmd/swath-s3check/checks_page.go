@@ -73,11 +73,11 @@ func checkPageShape(t *checkRun) error {
 			n := len(p.Keys) + len(p.Prefixes)
 			switch {
 			case n > c.max:
-				t.deviate(stop, "max-keys %d: page %d holds %d entries", c.max, i+1, n)
+				t.findOn(p.exchanges, stop, "max-keys %d: page %d holds %d entries", c.max, i+1, n)
 			case p.KeyCount == nil:
-				t.deviate(minor, "max-keys %d: page %d has no KeyCount", c.max, i+1)
+				t.findOn(p.exchanges, minor, "max-keys %d: page %d has no KeyCount", c.max, i+1)
 			case *p.KeyCount != n:
-				t.deviate(minor, "max-keys %d: page %d KeyCount %d for %d entries", c.max, i+1, *p.KeyCount, n)
+				t.findOn(p.exchanges, minor, "max-keys %d: page %d KeyCount %d for %d entries", c.max, i+1, *p.KeyCount, n)
 			}
 		}
 	}
@@ -100,27 +100,27 @@ func checkMetadata(t *checkRun) error {
 	if !ok {
 		return err
 	}
-	t.expect("listing", p.Keys, keys)
+	t.expect("listing", p.Keys, keys, p.exchanges)
 	for _, o := range p.Objects {
 		name := t.rel(o.Key)
 		want := int64(len(bodies[name]))
 		switch {
 		case o.Size == nil:
-			t.deviate(silent, "%s: no Size", quote(name))
+			t.findOn(p.exchanges, silent, "%s: no Size", quote(name))
 		case *o.Size != want:
-			t.deviate(silent, "%s: Size %d for %d bytes", quote(name), *o.Size, want)
+			t.findOn(p.exchanges, silent, "%s: Size %d for %d bytes", quote(name), *o.Size, want)
 		}
 		if o.ETag == "" {
-			t.deviate(minor, "%s: no ETag", quote(name))
+			t.findOn(p.exchanges, minor, "%s: no ETag", quote(name))
 		}
 		m, err := time.Parse(time.RFC3339Nano, o.LastModified)
 		switch {
 		case o.LastModified == "":
-			t.deviate(stop, "%s: no LastModified", quote(name))
+			t.findOn(p.exchanges, stop, "%s: no LastModified", quote(name))
 		case err != nil:
-			t.deviate(stop, "%s: LastModified %q: %v", quote(name), o.LastModified, err)
+			t.findOn(p.exchanges, stop, "%s: LastModified %q: %v", quote(name), o.LastModified, err)
 		case m.Before(before.Add(-skew)) || m.After(after.Add(skew)):
-			t.differ("%s: LastModified %s, this machine's clock said %s\u2013%s (the store's clock, or this one, is off)",
+			t.findOn(p.exchanges, difference, "%s: LastModified %s, this machine's clock said %s\u2013%s (the store's clock, or this one, is off)",
 				quote(name), o.LastModified, before.UTC().Format(time.RFC3339), after.UTC().Format(time.RFC3339))
 		}
 	}
@@ -141,7 +141,7 @@ func checkMaxKeysCap(t *checkRun) error {
 	got, pages, err := t.walk(listQuery{Prefix: t.prefix, MaxKeys: 1500})
 	for i, p := range pages {
 		if n := len(p.Keys) + len(p.Prefixes); n > 1000 {
-			t.deviate(minor, "max-keys 1500: page %d holds %d keys (AWS documents at most 1,000)", i+1, n)
+			t.findOn(p.exchanges, minor, "max-keys 1500: page %d holds %d keys (AWS documents at most 1,000)", i+1, n)
 		}
 	}
 	switch {
@@ -150,7 +150,7 @@ func checkMaxKeysCap(t *checkRun) error {
 	case err != nil:
 		return err
 	}
-	t.expect("max-keys 1500 by tokens", got, keys)
+	t.expect("max-keys 1500 by tokens", got, keys, exchangesOf(pages))
 	return nil
 }
 

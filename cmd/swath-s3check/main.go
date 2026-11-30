@@ -236,7 +236,7 @@ func (o *options) main(stdout, stderr io.Writer) int {
 		return fail(stderr, errors.New(scrub.text(perr.Error()))) // it may quote the store's answer
 	}
 
-	rc := o.newReceipt(started, r.root, results, left, interrupted)
+	rc := o.newReceipt(started, r, results, left, interrupted)
 	rc.summary(stdout, o.verbose)
 	if interrupted {
 		fmt.Fprintln(stdout, "interrupted: the remaining checks were not run")
@@ -271,10 +271,16 @@ func (o *options) recordedEndpoint() string {
 	return redactHost(u.Scheme, u.Host, o.recordEndpoint) + path
 }
 
-// newReceipt is the receipt of a run under root: its results, what the
-// cleanup left, and what repeating it needs.
-func (o *options) newReceipt(started time.Time, root string, results []*result, left []string, interrupted bool) *receipt {
-	c := &runConfig{Seed: o.seed, VirtualHost: o.virtualHost, Anonymous: o.anonymous}
+// newReceipt is the receipt of r's run: its results, what the cleanup
+// left, and what repeating it needs.
+func (o *options) newReceipt(started time.Time, r *runner, results []*result, left []string, interrupted bool) *receipt {
+	c := runConfig{Seed: o.seed, VirtualHost: o.virtualHost, Anonymous: o.anonymous, Costly: o.costly, Timeout: o.timeout.String()}
+	if o.only != "" {
+		c.Only = strings.Split(o.only, ",")
+	}
+	if o.skip != "" {
+		c.Skip = strings.Split(o.skip, ",")
+	}
 	switch {
 	case o.plantOnly:
 		c.Mode = "plant-only"
@@ -284,10 +290,14 @@ func (o *options) newReceipt(started time.Time, root string, results []*result, 
 			c.Journal = filepath.Base(o.journal) // the directory is the operator's
 		}
 	}
-	rc := &receipt{Tool: "swath-s3check", Version: buildVersion(), Started: started, Endpoint: o.recordedEndpoint(),
-		Region: o.region, Bucket: o.bucket, Versions: o.versions, Prefix: root, Config: c, Results: results,
-		Interrupted: interrupted, Kept: o.keep, Leftovers: left}
+	rc := &receipt{Schema: receiptSchema, Tool: "swath-s3check", Version: buildVersion(), Started: started, Endpoint: o.recordedEndpoint(),
+		Region: o.region, Bucket: o.bucket, Versions: o.versions, Prefix: r.root, Config: c, Results: results,
+		Completed: !interrupted, Cleanup: cleanupOf(r.j != nil, o.keep, left)}
+	if interrupted {
+		rc.Stopped = "interrupted: the checks after the last result were not run"
+	}
 	rc.tally()
+	rc.Requests.Preflight, rc.Requests.Cleanup = r.preflightRequests, r.cleanupRequests
 	return rc
 }
 
@@ -457,7 +467,9 @@ func (o *options) finish(r *runner, jpath string, stores map[string]*store) ([]s
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
+	sent := sentBy(r.bucket, r.vers)
 	left := cleanup(ctx, stores, es, r.patience)
+	r.cleanupRequests = sentBy(r.bucket, r.vers) - sent
 	for i, l := range left {
 		left[i] = r.scrub.text(l)
 	}

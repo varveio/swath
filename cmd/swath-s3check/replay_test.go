@@ -80,7 +80,7 @@ func TestSwathReplay(t *testing.T) {
 			w = conforms
 		}
 		if res.Verdict != w {
-			t.Errorf("%s: %s %v %s, want %s", res.ID, outcome(res), res.Findings, res.Error, w)
+			t.Errorf("%s: %s %v %s, want %s", res.ID, outcome(res), texts(res), res.Error, w)
 		}
 	}
 }

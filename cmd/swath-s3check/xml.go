@@ -26,6 +26,7 @@ type listPage struct {
 	Token        string // NextContinuationToken
 	KeyCount     *int
 	EncodingType string
+	exchanges    []int // the check's exchanges it was read from
 }
 
 type listXML struct {

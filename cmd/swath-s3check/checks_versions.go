@@ -100,29 +100,30 @@ func (t *checkRun) walkVersions(max int) ([]version, error) {
 		}
 		next := [2]string{p.NextKeyMarker, p.NextVersionID}
 		if next[0] == "" || seen[next] {
-			t.deviate(stop, "max-keys %d: a truncated page with markers %q (empty or repeated)", max, next)
+			t.breaks(&ruleVersionsPaged, stop, "max-keys %d: a truncated page with markers %q (empty or repeated)", max, next)
 			return got, errStopped
 		}
 		seen[next] = true
 		q.KeyMarker, q.VersionIDMarker = next[0], next[1]
 	}
-	t.deviate(stop, "max-keys %d: the listing did not end within %d pages", max, pageLimit)
+	t.breaks(&ruleVersionsPaged, stop, "max-keys %d: the listing did not end within %d pages", max, pageLimit)
 	return got, errStopped
 }
 
 // versionWalks walks the check's prefix at each page size and hands each
-// walk that reached the end of the listing to judge. A walk that stopped
-// early has its finding recorded and is not judged; the other page sizes
-// still are.
-func (t *checkRun) versionWalks(sizes []int, judge func(max int, got []version)) error {
+// walk that reached the end of the listing to judge, with the exchanges
+// of its pages. A walk that stopped early has its finding recorded and is
+// not judged; the other page sizes still are.
+func (t *checkRun) versionWalks(sizes []int, judge func(max int, got []version, ev []int)) error {
 	for _, max := range sizes {
+		mark := t.mark()
 		got, err := t.walkVersions(max)
 		switch {
 		case errors.Is(err, errStopped):
 		case err != nil:
 			return err
 		default:
-			judge(max, got)
+			judge(max, got, t.since(mark))
 		}
 	}
 	return nil
@@ -153,31 +154,34 @@ func checkVersionsOrder(t *checkRun) error {
 	if err != nil {
 		return err
 	}
-	return t.versionWalks(versionPageSizes, func(max int, got []version) {
-		whole := t.sameEntries(max, got, want)
+	return t.versionWalks(versionPageSizes, func(max int, got []version, ev []int) {
+		whole := t.sameEntries(max, got, want, ev)
 		for _, marker := range []bool{false, true} {
 			name := map[bool]string{false: "versions", true: "delete markers"}[marker]
 			if gk, wk := t.ids(kind(got, marker)), t.ids(kind(want, marker)); whole && !slices.Equal(gk, wk) {
-				t.deviate(stop, "max-keys %d: the %s are not in key order, newest first: %s", max, name, clip(gk))
+				t.find(finding{Severity: stop, Text: fmt.Sprintf("max-keys %d: the %s are not in key order, newest first: %s", max, name, clip(gk)),
+					Exchanges: ev, Expected: wk, Actual: gk}, nil)
 			}
 		}
 	})
 }
 
 // sameEntries reports the entries of want that got lacks (silent), those
-// it has beyond want (silent) and those it sends twice (stop), and whether
-// got holds exactly want's entries: only then are their order and latest
-// flags judged.
-func (t *checkRun) sameEntries(max int, got, want []version) bool {
-	missing, extra, twice := compare(t.ids(got), t.ids(want))
-	if len(missing) > 0 {
-		t.deviate(silent, "max-keys %d: %d entries missing (%s)", max, len(missing), clip(missing))
-	}
-	if len(extra) > 0 {
-		t.deviate(silent, "max-keys %d: %d entries extra (%s)", max, len(extra), clip(extra))
-	}
-	if len(twice) > 0 {
-		t.deviate(stop, "max-keys %d: %d entries sent twice (%s)", max, len(twice), clip(twice))
+// it has beyond want (silent) and those it sends twice (stop), shown by
+// the exchanges ev, and whether got holds exactly want's entries: only
+// then are their order and latest flags judged.
+func (t *checkRun) sameEntries(max int, got, want []version, ev []int) bool {
+	gs, ws := t.ids(got), t.ids(want)
+	missing, extra, twice := compare(gs, ws)
+	for _, c := range []struct {
+		sev     severity
+		entries []string
+		what    string
+	}{{silent, missing, "missing"}, {silent, extra, "extra"}, {stop, twice, "sent twice"}} {
+		if len(c.entries) > 0 {
+			t.find(finding{Severity: c.sev, Text: fmt.Sprintf("max-keys %d: %d entries %s (%s)", max, len(c.entries), c.what, clip(c.entries)),
+				Exchanges: ev, Expected: ws, Actual: gs}, &ruleVersionsListed)
+		}
 	}
 	return len(missing)+len(extra)+len(twice) == 0
 }
@@ -187,8 +191,8 @@ func checkVersionsInterleave(t *checkRun) error {
 	if err != nil {
 		return err
 	}
-	return t.versionWalks(versionPageSizes[:2], func(max int, got []version) {
-		if !t.sameEntries(max, got, want) {
+	return t.versionWalks(versionPageSizes[:2], func(max int, got []version, ev []int) {
+		if !t.sameEntries(max, got, want, ev) {
 			return // the order of entries that are not there is not judged
 		}
 		if g, w := t.ids(got), t.ids(want); !slices.Equal(g, w) {
@@ -196,7 +200,8 @@ func checkVersionsInterleave(t *checkRun) error {
 			for first < min(len(g), len(w)) && g[first] == w[first] {
 				first++
 			}
-			t.differ("max-keys %d: Version and DeleteMarker entries are not one sequence in key order, newest first (as AWS sends them); first difference at entry %d", max, first+1)
+			t.find(finding{Severity: difference, Text: fmt.Sprintf("max-keys %d: Version and DeleteMarker entries are not one sequence in key order, newest first (as AWS sends them); first difference at entry %d", max, first+1),
+				Exchanges: ev, Expected: w, Actual: g}, nil)
 		}
 	})
 }
@@ -212,9 +217,9 @@ func checkVersionsLatest(t *checkRun) error {
 			newest[v.Key] = v.ID
 		}
 	}
-	return t.versionWalks(versionPageSizes, func(max int, got []version) {
+	return t.versionWalks(versionPageSizes, func(max int, got []version, ev []int) {
 		// Latest flags are judged only for keys whose entries all came back.
-		t.sameEntries(max, got, want)
+		t.sameEntries(max, got, want, ev)
 		listed, wanted := map[string]int{}, map[string]int{}
 		for _, v := range got {
 			listed[v.Key]++
@@ -233,11 +238,11 @@ func checkVersionsLatest(t *checkRun) error {
 			case listed[k] != wanted[k]:
 				// reported by sameEntries
 			case len(l) == 0:
-				t.deviate(silent, "max-keys %d: %s has no entry marked latest", max, quote(t.rel(k)))
+				t.findOn(ev, silent, "max-keys %d: %s has no entry marked latest", max, quote(t.rel(k)))
 			case len(l) > 1:
-				t.deviate(silent, "max-keys %d: %s has %d entries marked latest", max, quote(t.rel(k)), len(l))
+				t.findOn(ev, silent, "max-keys %d: %s has %d entries marked latest", max, quote(t.rel(k)), len(l))
 			case l[0] != newest[k]:
-				t.deviate(silent, "max-keys %d: %s marks %s latest, its newest is %s", max, quote(t.rel(k)), l[0], newest[k])
+				t.findOn(ev, silent, "max-keys %d: %s marks %s latest, its newest is %s", max, quote(t.rel(k)), l[0], newest[k])
 			}
 		}
 	})

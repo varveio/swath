@@ -6,8 +6,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -58,7 +60,7 @@ func TestShortSecretsScrubbed(t *testing.T) {
 // it could not finish, with -v or without.
 func TestSummaryShowsError(t *testing.T) {
 	for _, verbose := range []bool{false, true} {
-		rc := &receipt{Results: []*result{{ID: "x", Verdict: failed, Severity: stop, Findings: []string{"a finding"}, Error: "the cause: 500"}}}
+		rc := &receipt{Results: []*result{{ID: "x", Verdict: failed, Severity: stop, Findings: []finding{{Severity: stop, Text: "a finding"}}, Error: "the cause: 500"}}}
 		var out bytes.Buffer
 		rc.summary(&out, verbose)
 		if !strings.Contains(out.String(), "the cause: 500") || !strings.Contains(out.String(), "a finding") {
@@ -103,7 +105,7 @@ func TestRecordScrubsRequest(t *testing.T) {
 // which may echo the caller; they are scrubbed with the findings.
 func TestFinishScrubsRefused(t *testing.T) {
 	r := &runner{scrub: scrubber(secretsOf(canary), nil)}
-	res := &result{Refused: []string{"k: 400 " + canary}, Findings: []string{canary}, Error: canary}
+	res := &result{Refused: []string{"k: 400 " + canary}, Findings: []finding{{Text: canary, Expected: []string{canary}, Actual: []string{canary}}}, Error: canary}
 	r.finish(res)
 	if b := fmt.Sprintf("%+v", res); strings.Contains(b, canary) {
 		t.Errorf("the key id reached the result: %s", b)
@@ -218,5 +220,36 @@ func TestS3checkLocalCompare(t *testing.T) {
 	skipped := slices.DeleteFunc(slices.Clone(all), func(id string) bool { return id == "delimiter-paginated" })
 	if code, out := compare(expected[1:], skipped...); code != 0 { // -skip delimiter-paginated: not expected
 		t.Errorf("a check skipped: exit %d\n%s", code, out)
+	}
+}
+
+// TestRecordKeepsOnlyAllowlistedHeaders: an exchange records the headers
+// that say what a write was conditioned on and what it made, and no
+// other: not the request's signature, token or date, nor what an answer
+// says of the caller or the host.
+func TestRecordKeepsOnlyAllowlistedHeaders(t *testing.T) {
+	r := &request{Method: http.MethodPut, Key: "k", Body: []byte("b"), Header: http.Header{
+		"Authorization": {"AWS4-HMAC-SHA256 Credential=" + canary + "/20261129/us-east-1/s3"}, "X-Amz-Security-Token": {"session-token"},
+		"X-Amz-Date": {"20261129T120000Z"}, "X-Amz-Content-Sha256": {"abc"}, "If-Match": {`"e1"`}, "If-None-Match": {"*"}, "X-Custom": {"c"},
+	}}
+	resp := &response{Status: 200, Header: http.Header{
+		"Etag": {`"e2"`}, "X-Amz-Version-Id": {"v1"}, "X-Amz-Delete-Marker": {"true"}, "X-Amz-Request-Id": {"r1"},
+		"Set-Cookie": {"s=1"}, "X-Amz-Id-2": {"host-id"}, "Server": {"store"},
+	}}
+	e := record(r, resp, nil, scrubber(secretsOf(canary), nil))
+	if want := map[string]string{"If-Match": `"e1"`, "If-None-Match": "*"}; !maps.Equal(e.Headers, want) {
+		t.Errorf("request headers %v, want %v", e.Headers, want)
+	}
+	if want := map[string]string{"ETag": `"e2"`, "X-Amz-Version-Id": "v1", "X-Amz-Delete-Marker": "true"}; !maps.Equal(e.AnswerHeaders, want) {
+		t.Errorf("answer headers %v, want %v", e.AnswerHeaders, want)
+	}
+	b, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leak := range []string{canary, "Authorization", "session-token", "20261129T120000Z", "s=1", "host-id", "X-Custom", "Server"} {
+		if strings.Contains(string(b), leak) {
+			t.Errorf("%q reached the receipt: %s", leak, b)
+		}
 	}
 }
