@@ -437,3 +437,27 @@ func TestSweepFolderLeftBehind(t *testing.T) {
 		})
 	}
 }
+
+// TestCleanupConditionalRefusedButStored: conditional-put's first write,
+// If-None-Match: * on a new key, answered 412 by a store that writes it
+// anyway. The write is journaled refused, so the key's own cleanup sends
+// nothing; the listing of the run's prefix finds the object, a key the
+// journal records, and recovers it.
+func TestCleanupConditionalRefusedButStored(t *testing.T) {
+	e := newEnv(t, quirks{})
+	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+		if r.Method != http.MethodPut || r.Header.Get("If-None-Match") != "*" {
+			return false
+		}
+		r.Header.Del("If-None-Match")
+		e.f.serve(r, key) // written unconditionally
+		xmlError(w, 412, "PreconditionFailed")
+		return true
+	})
+	e.check(t, "conditional-put")
+	e.f.setAnswer(nil)
+	if len(e.left()) == 0 {
+		t.Fatal("the conditional PUT stored nothing")
+	}
+	e.assertNothingLeft(t, e.cleanup(t))
+}

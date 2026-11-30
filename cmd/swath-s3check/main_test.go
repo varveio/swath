@@ -209,8 +209,8 @@ func TestReceiptAliasAtSetup(t *testing.T) {
 	if code != 2 || !strings.Contains(out, "is the journal") {
 		t.Errorf("exit %d, want 2 naming the journal:\n%s", code, out)
 	}
-	if c.f.puts > 0 {
-		t.Errorf("%d objects written before the receipt was refused", c.f.puts)
+	if held := c.held(); held > 0 {
+		t.Errorf("%d objects written before the receipt was refused", held)
 	}
 }
 

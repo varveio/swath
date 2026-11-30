@@ -11,8 +11,11 @@
 // store sent them. A pass covers the checks that ran, on that endpoint and
 // configuration; it certifies nothing else.
 //
-// AWS S3 is the control: every check conforms there (2026-11-29). A check
-// that fails on AWS needs investigating: the check, or AWS, has changed.
+// AWS S3 is the control: every check of an earlier build of the checker (27
+// checks, before key-charset's empty-segment probe and conditional-put's
+// read-backs) conformed there on 2026-11-29; a run of this one is pending. A
+// check that fails on AWS needs investigating: the check, or AWS, has
+// changed.
 //
 //	go run ./cmd/swath-s3check -endpoint https://t3.storage.dev -region auto \
 //	  -bucket scratch [-versions-bucket scratch-versioned] -receipt run.json
