@@ -62,7 +62,12 @@ func report(w io.Writer, file string) error {
 			ok = append(ok, res)
 		}
 	}
-	p := func(format string, args ...any) { fmt.Fprintf(w, format, args...) }
+	var werr error // the first write that failed; the rest are not tried
+	p := func(format string, args ...any) {
+		if werr == nil {
+			_, werr = fmt.Fprintf(w, format, args...)
+		}
+	}
 
 	p("# S3 listing conformance of %s\n\n", code(r.Endpoint))
 	p("[Swath](%s) is an open-source command-line tool that lists and inventories large object stores. "+
@@ -186,7 +191,7 @@ func report(w io.Writer, file string) error {
 	p("A check that conforms answered as AWS S3 does, on this endpoint, in this configuration, on this date. " +
 		"The report covers the checks listed here and nothing else: not other endpoints, regions or bucket settings, " +
 		"not the S3 API beyond listing and the few writes the checks make. A skipped check covers nothing.\n")
-	return nil
+	return werr
 }
 
 func verdictOf(res *result) string {

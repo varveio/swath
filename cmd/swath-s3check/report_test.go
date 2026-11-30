@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -186,5 +187,33 @@ func TestReportRefusedKeysOfAConformingCheck(t *testing.T) {
 	}
 	if strings.Contains(got, "## Checks that conformed\n\n`token-resume`") {
 		t.Errorf("listed as a plain pass:\n%s", got)
+	}
+}
+
+// failingWriter takes n bytes, then fails every write.
+type failingWriter struct{ n int }
+
+func (w *failingWriter) Write(b []byte) (int, error) {
+	if len(b) > w.n {
+		k := w.n
+		w.n = 0
+		return k, errors.New("no space left on device")
+	}
+	w.n -= len(b)
+	return len(b), nil
+}
+
+// TestReportWriteFails: a report whose output cannot be written is an
+// error (exit 2) naming the first failure, not a report half written and
+// exit 0.
+func TestReportWriteFails(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run.json")
+	rc := &receipt{Tool: "swath-s3check", Started: nowForTest, Prefix: "swath-s3check/x/", Results: []*result{{ID: "a", Verdict: conforms}}}
+	if err := rc.write(path); err != nil {
+		t.Fatal(err)
+	}
+	var errs bytes.Buffer
+	if code := (&options{report: path}).main(&failingWriter{n: 100}, &errs); code != 2 || !strings.Contains(errs.String(), "no space left on device") {
+		t.Errorf("exit %d, stderr %q", code, errs.String())
 	}
 }
