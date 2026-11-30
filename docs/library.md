@@ -124,16 +124,16 @@ object whose key is exactly that prefix. Such an object comes back once, as the 
 never as a child. A prefix is taken literally: `a` holds `a.txt`, `a0` and the prefix `a/`, so ask for `a/` to list
 the folder `a`. A prefix exists only through the keys that begin with it: one with none pages empty, never
 `listing.ErrNotFound`. `Limit` bounds the children; `Self` comes beside them, though the page that holds it may hold
-one child fewer, since the store's own page size counts it. A page of `Limit` 1 asks the store for two children, since
-at one some S3-compatible stores end a level early (Tigris answers a folder with its marker alone, marked final); when
-two come, it returns the first, and the next page asks for the same two again and returns the second, each page one
-request.
+one child fewer, since the store's own page size counts it. A page asks the store for at least two children, since at
+one some S3-compatible stores end a level early (Tigris answers a folder with its marker alone, marked final). When the
+store answers more children than `Limit`, which it can only at `Limit` 1, the page returns the first `Limit`, and its
+token reads that answer again, leaving out what the page returned: each page is one request.
 
 A page may be short, or empty, and still carry a token: only an empty `Next` ends the level. The token is opaque and
 bound to the bucket, the endpoint and region it is read through, and the prefix; given with another, it is refused
 before any request. Every page is checked before it is returned: a key outside the prefix, below one of its
-children or out of order, and a continuation token from the store that repeats the one sent, are
-`listing.ErrInvalidPage`. A live page is a traversal, not a snapshot: a key added or removed while a level is paged
+children or out of order, more children than the page asked the store for, and a continuation token from the store
+that repeats the one sent, are `listing.ErrInvalidPage`. A live page is a traversal, not a snapshot: a key added or removed while a level is paged
 may or may not be in it.
 
 ## Lookups
