@@ -76,6 +76,41 @@ func TestOpenDirVersion(t *testing.T) {
 	}
 }
 
+// TestOpenDirVersionRefusesLineageOnManifestJSON: a later version copied
+// over manifest.json is not a first version, so OpenDirVersion refuses it
+// as metadata at its own digest and at any other; Open still opens it, as
+// the manifest it is pointed at.
+func TestOpenDirVersionRefusesLineageOnManifestJSON(t *testing.T) {
+	ctx := context.Background()
+	dir := writeDataset(t, s3Spec(), s3Rows(10))
+	initial := readFile(t, filepath.Join(dir, seekparquet.ManifestName))
+	later := writeVersion(t, dir, digest(initial), "2026-11-30T10:00:00Z")
+	sibling := writeVersion(t, dir, digest(initial), "2026-11-30T11:00:00Z")
+	copied := readFile(t, filepath.Join(dir, "manifests", later+".json"))
+	if err := os.WriteFile(filepath.Join(dir, seekparquet.ManifestName), copied, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, version := range []string{later, sibling} {
+		d, err := OpenDirVersion(ctx, dir, version, seekparquet.OpenOptions{})
+		if !errors.Is(err, ErrMetadata) {
+			t.Errorf("version %s with a later version as manifest.json: %v, want ErrMetadata", version, err)
+		}
+		if d != nil {
+			d.Close()
+		}
+	}
+
+	d, err := OpenDir(ctx, dir, seekparquet.OpenOptions{})
+	if err != nil {
+		t.Fatalf("OpenDir: %v", err)
+	}
+	defer d.Close()
+	if i := d.Metadata().InitialManifestSHA256; i == nil || *i != digest(initial) {
+		t.Errorf("OpenDir read initial_manifest_sha256 %v, want %s", i, digest(initial))
+	}
+}
+
 // writeVersion writes a later version of the dataset in dir: manifest.json
 // with initial as its initial_manifest_sha256 and publishedAt as its
 // published_at, at manifests/<digest>.json, and returns its digest.

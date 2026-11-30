@@ -516,7 +516,8 @@ d, err := reader.OpenDirVersion(ctx, ds, res.ManifestSHA256, seekparquet.OpenOpt
   or walk inside a refreshed directory is dated by that walk. A question whose keys lie wholly in refreshed ranges
   is proven by those complete reads even where the listing had gaps elsewhere: its evidence narrows to its key or
   prefix with `Unlocated` 0. Page tokens are bound to `manifest.json`: a token continues by key at a later version,
-  and one from another dataset is refused.
+  and one from another dataset is refused. `OpenDirVersion` refuses a `manifest.json` that carries
+  `initial_manifest_sha256` or `refreshed_ranges`.
 
 ## Run the command line
 

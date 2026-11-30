@@ -28,6 +28,9 @@ local directory. `OpenVersion(ctx, src, sha256, opt)` and `OpenDirVersion(ctx, d
 whose manifest's bytes have that SHA-256 (64 lowercase hex digits): `manifest.json` when its bytes hash to it,
 otherwise `manifests/<sha256>.json`, such as one `refresh.PrepareDirectory` wrote, whose bytes must hash to its name
 and whose `initial_manifest_sha256` must be `manifest.json`'s digest (`SemanticError` of `KindMetadata` otherwise).
+`manifest.json` is the listing as first written: one with `initial_manifest_sha256` or `refreshed_ranges`, such as a
+later version copied over it, is refused the same way whichever version is asked for. `Open` and `OpenDir` verify no
+lineage and open it as the manifest it is.
 A version that is not there matches `fs.ErrNotExist`; a malformed digest or a set `OpenOptions.ManifestPath` is
 `seekparquet.ErrInvalidRequest`. Both read the manifest alone,
 resolve its registered schema id and parse `extensions.swath`. A present extension

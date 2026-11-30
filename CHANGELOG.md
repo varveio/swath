@@ -25,6 +25,7 @@ Notable changes per release. The human summary of the current release is in the
   the listing's and the refreshed ranges it reads, a question whose keys lie wholly in refreshed ranges is proven by
   them (its evidence narrowed to its key or prefix, `Unlocated` 0) even where the listing had gaps elsewhere, and
   page tokens are bound to the dataset's `manifest.json`, so a token continues by key from one version to the next.
+  `OpenVersion` refuses a `manifest.json` that carries `initial_manifest_sha256` or `refreshed_ranges`.
 - Release archives for Windows on ARM (`swath-X.Y.Z-windows-arm64.zip`), built as the other targets are and run
   through the acceptance suite on a Windows ARM runner.
 - `--azure-refuse-hns` (`command.ListOptions.AzureRefuseHNS`, and `source.Options.AzureRefuseHNS` for a live walk)

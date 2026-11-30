@@ -68,7 +68,8 @@ type Metadata struct {
 	// InitialManifestSHA256 is extensions.swath.initial_manifest_sha256:
 	// the lowercase hex SHA-256 of the bytes of the dataset's manifest.json,
 	// the listing as first written, which every later version carries
-	// forward (OpenVersion). Nil for manifest.json itself.
+	// forward (OpenVersion). Nil for manifest.json itself, which
+	// OpenVersion refuses when it has this or RefreshedRanges.
 	InitialManifestSHA256 *string
 }
 

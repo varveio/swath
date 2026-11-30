@@ -26,13 +26,18 @@ const versionDir = "manifests"
 // manifests/<manifestSHA256>.json, whose bytes must hash to its name and
 // whose extensions.swath.initial_manifest_sha256 must be the digest of
 // manifest.json, so that a version of another listing written to the same
-// directory is not read as one of this listing.
+// directory is not read as one of this listing. manifest.json is the
+// listing as first written, and must have neither
+// initial_manifest_sha256 nor refreshed_ranges, whichever version is
+// asked for: a later version copied over it would otherwise make a
+// lineage of its own.
 //
 // A digest that is not 64 lowercase hex digits, and an opt whose
 // ManifestPath is set, are seekparquet.ErrInvalidRequest. A version whose
 // manifest file does not exist is an error for which errors.Is(err,
 // fs.ErrNotExist) is true. A manifest whose bytes do not hash to its name,
-// and a version of another listing, are a SemanticError of KindMetadata.
+// a version of another listing, and a manifest.json that is not a first
+// version are a SemanticError of KindMetadata.
 func OpenVersion(ctx context.Context, src seekparquet.Source, manifestSHA256 string, opt seekparquet.OpenOptions) (*Dataset, error) {
 	return openVersion(manifestSHA256, opt, func(opt seekparquet.OpenOptions) (*seekparquet.Dataset, error) {
 		return seekparquet.OpenDataset(ctx, src, opt)
@@ -58,20 +63,28 @@ func openVersion(manifestSHA256 string, opt seekparquet.OpenOptions, openAt func
 		return nil, fmt.Errorf("%w: a version is named by its digest, not by OpenOptions.ManifestPath", seekparquet.ErrInvalidRequest)
 	}
 
-	initial, err := openAt(opt)
+	sp, err := openAt(opt)
 	if err != nil {
 		return nil, err
 	}
-	initialSHA256 := digest(initial.Metadata().Manifest)
+	initial, err := open(sp)
+	if err != nil {
+		return nil, err
+	}
+	if err := initial.checkInitial(); err != nil {
+		return nil, errors.Join(err, initial.Close())
+	}
+
+	initialSHA256 := digest(initial.meta.Manifest.Manifest)
 	if initialSHA256 == manifestSHA256 {
-		return open(initial)
+		return initial, nil
 	}
 	if err := initial.Close(); err != nil {
 		return nil, err
 	}
 
 	opt.ManifestPath = path.Join(versionDir, manifestSHA256+".json")
-	sp, err := openAt(opt)
+	sp, err = openAt(opt)
 	if seekparquet.RefusalCodeOf(err) == seekparquet.CodeNoManifest {
 		return nil, fmt.Errorf("swath reader: version %s: %w: %w", manifestSHA256, fs.ErrNotExist, err)
 	}
@@ -86,6 +99,15 @@ func openVersion(manifestSHA256 string, opt seekparquet.OpenOptions, openAt func
 		return nil, errors.Join(err, d.Close())
 	}
 	return d, nil
+}
+
+// checkInitial refuses a manifest.json that carries the lineage of a later
+// version: an initial_manifest_sha256 or refreshed ranges.
+func (d *Dataset) checkInitial() error {
+	if d.meta.InitialManifestSHA256 != nil || d.meta.RefreshedRanges != nil {
+		return semantic(KindMetadata, "", nil, "%s is not a listing's first version: it has initial_manifest_sha256 or refreshed_ranges", seekparquet.ManifestName)
+	}
+	return nil
 }
 
 // checkVersion refuses a version whose manifest's bytes do not hash to
