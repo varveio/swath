@@ -27,6 +27,22 @@ func statAt(dirfd int, name string, _ Fields, r *Entry) error {
 	return nil
 }
 
+// statFD fills r from the directory or file fd itself, as statAt fills it
+// from its name: no name is resolved, so it needs no search permission on
+// fd.
+func statFD(fd int, _ Fields, r *Entry) error {
+	var s unix.Stat_t
+	if err := unix.Fstat(fd, &s); err != nil {
+		return err
+	}
+	fillStat(r, &s)
+	if s.Btim.Sec != 0 || s.Btim.Nsec != 0 {
+		r.Btime = schema.Micros(s.Btim.Unix())
+		r.Present |= HasBtime
+	}
+	return nil
+}
+
 // statLinks: a stat tier reads each entry's link count, device and inode.
 const statLinks = true
 

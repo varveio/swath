@@ -137,7 +137,7 @@ func failed(ctx context.Context, prefix string, err error) error {
 
 // Walk lists every entry at or under w.Prefix for one walk (live.Store):
 // "" for the held directory, or a directory key below it, whose own entry
-// comes first, from a stat of "." in its descriptor. The prefix is opened
+// comes first, from a stat of its descriptor. The prefix is opened
 // first as a level is (openLevel), so one that is not there, is no
 // directory or lies past a symbolic link or on another device fails as a
 // page of it does; anything else is listing.ErrInvalidRequest. The
@@ -157,8 +157,8 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 // WalkRows is a walk of req.Prefix as a source.Source over l answers it,
 // whose rows, every column the store's tier and link targets read
 // (OpenRows), are also handed to rows, each batch's before the walk hands
-// on its entries. The prefix's own row is a stat of "." in its descriptor
-// at that tier: the values its parent's listing reads. rows is called
+// on its entries. The prefix's own row is a stat of its descriptor at that
+// tier: the values its parent's listing reads. rows is called
 // concurrently from the walk's workers, and a batch's rows, their strings
 // included, are the walk's again once it returns.
 func (l *Live) WalkRows(ctx context.Context, req listing.WalkRequest, emit func(listing.WalkBatch) error, rows func([]Row)) (listing.WalkSummary, error) {
@@ -199,7 +199,7 @@ func (l *Live) walk(ctx context.Context, w live.Walk, sink live.Sink, rows func(
 
 	if prefix != "" {
 		self := []Row{{Key: prefix}}
-		if err := statAt(fd, ".", l.o.p.opt.Fields, &self[0].Data); err != nil {
+		if err := statFD(fd, l.o.p.opt.Fields, &self[0].Data); err != nil {
 			return failed(ctx, prefix, unreadReason(levelError(len(names), err)))
 		}
 		if err := sink.Entries(ctx, entries(self)); err != nil {
@@ -212,6 +212,7 @@ func (l *Live) walk(ctx context.Context, w live.Walk, sink live.Sink, rows func(
 		return fmt.Errorf("%w: %w", listing.ErrUnavailable, err)
 	}
 	o.p.unsorted = true // nothing orders a walk's rows
+	o.p.ownsHeld = true // folder is this walk's alone: read it, not "." in it
 	workers := w.Workers
 	if workers == 0 {
 		workers = DefaultWorkers()
