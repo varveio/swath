@@ -300,10 +300,11 @@ request per tile. A cut coarser than a tile (a counted cut file of one cut per p
 which splits on demand as any range. Reused certificates are cut out of each tile as it is made, one position
 among the spans kept from tile to tile, so a certificate across several tiles is replayed once and every gap
 around it listed. A tile is queued work for the split demand only once admitted, and once the order stage's
-window binds (`Planner.Bound`: it refused a tile, a tile the drainer forced past the refusal included; for the
-rest of the run) idle workers are demand only for a range whose
-remainder holds two tiles or more
-(`split.skipped.window` counts the splits refused for want of other demand). A tile's account (its expected
+window binds (`Planner.Bound`, for the rest of the run: at its first refusal, a worker's or the one the drainer
+forces a tile past; with spill off, not at a refusal before the first rows are measured) idle workers are demand
+only for a range whose estimated remainder holds two tiles or more (a coarse cut's tile, the open frontier while
+its estimate does) or that listed past its prior's count (`seed.from.outrun`), its children included
+(`Engine.demand`; `split.skipped.window` counts the splits refused for want of other demand). A tile's account (its expected
 keys and the keys its ranges listed, for `seed.from.error.*`) opens when it is admitted and is retired into the
 error counters when its last range ends, so the engine holds accounts for the tiles still listing only, and
 `Stats` scans those (`TestPlanAccountsStayBounded`: 3,000 tiles at 8 workers, at most 32 held).

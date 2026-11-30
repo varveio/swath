@@ -279,12 +279,15 @@ Notable changes per release. The human summary of the current release is in the
   diagnostics gain `dir_opens` (`opened`, `redescents`, `refused`, `failed` by reason, `peak_kept`, `max_kept`).
   Windows is unchanged.
 
-- A run seeded from a counted prior (`--seed-from`) whose frontier window refused a tile to the drainer before
-  any worker asked (a window smaller than one tile, as under a small spill cap at the start of a run) no longer
-  sends extra requests. The drainer admits a tile past the refusal once every other is drained (`window.forced`),
-  but that refusal did not bind the window as a worker's does, so the idle workers split the tiles admitted until
-  a worker was refused: 256 workers sent up to 14 % more requests than one worker for the same 40,000 keys
-  (`split.accepted_bounded`, empty children). The window now binds on either refusal (#653).
+- A run seeded from a counted prior (`--seed-from`) no longer slices its tiles for idle workers depending on
+  whether the drainer or a worker reached the frontier window first. When the window refuses a tile (a window
+  smaller than one tile, as under a small spill cap at the start of a run), the drainer admits it anyway once
+  every other is drained (`window.forced`), but that refusal did not bind the window as a worker's does: when the
+  drainer asked first, the idle workers split the tiles admitted until a worker was refused, and 256 workers sent
+  up to 14 % more requests than one worker for the same 40,000 keys (`split.accepted_bounded`, empty children).
+  The window now binds on either refusal; with spill off, as before, not on a refusal before the first rows are
+  measured. Once it binds, a coarse cut's tile, the open frontier and a range that listed past its prior's count
+  still split for idle workers (#653).
 
 ### Libraries
 

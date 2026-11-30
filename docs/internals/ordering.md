@@ -245,8 +245,8 @@ rule: the held workers sliced the admitted tiles below a page (48,190 bounded sp
 47 % of the keys overfetched, 1.39 requests per 1,000 keys against 1.08 uncapped) (`TestPlanManyWorkersFewTiles`:
 256 workers, a window of a few tiles, the requests of one worker and no split). While a forced admission did not
 bind, a run whose drainer forced the first tile before a worker asked sliced the tiles until a worker was refused:
-155 of 200 runs of that test on 18 cores split, up to 1,013 requests against 888 (`order`
-`TestForcedAdmissionBinds`). The workers at the window wait on a condition
+155 of 200 runs of that test on 18 cores split, up to 1,013 requests against 888 (`order` `TestRefusalBinds`:
+a worker's refusal and the drainer's forced admission each bind, the other side held until then). The workers at the window wait on a condition
 of their own and are woken as room comes back, one per tile released, one when the tile refused fits its rows
 (with durable spill, also one once the spill gate that refused a tile no longer refuses), the next after each
 admission, one per child queued, one per spill credit, and all at a stop or the plan's end, not at every step of
