@@ -915,13 +915,13 @@ func (o *options) settle(w io.Writer, r *runner, jpath string, left []string) {
 // cleanupCommand is the command that finishes this run's cleanup: every
 // flag that says where its objects are and how to reach them.
 func (o *options) cleanupCommand(journal string) string {
-	return program() + " " + shellJoin(append(append([]string{"cleanup"}, o.connectionArgs()...), argument(journal)...))
+	return commandLine(program(), append(append([]string{"cleanup"}, o.connection().args()...), argument(journal)...)...)
 }
 
 // judgeCommand judges what a fixture plant run planted. It selects the
 // same checks, with the same corpus, under the same name.
 func (o *options) judgeCommand(journal string) string {
-	args := append(append([]string{"fixture", "judge"}, o.connectionArgs()...), "--journal", journal)
+	args := append(append([]string{"fixture", "judge"}, o.connection().args()...), "--journal", journal)
 	for _, f := range [][2]string{{"--only", o.only}, {"--skip", o.skip}, {"--target", o.target}} {
 		if f[1] != "" {
 			args = append(args, f[0], f[1])
@@ -933,29 +933,45 @@ func (o *options) judgeCommand(journal string) string {
 	if o.seed != defaultSeed {
 		args = append(args, "--seed", strconv.FormatUint(o.seed, 10))
 	}
-	return program() + " " + shellJoin(args)
+	return commandLine(program(), args...)
 }
 
-// connectionArgs are the flags that reach this run's stores, as a printed
-// command gives them.
-func (o *options) connectionArgs() []string {
-	args := []string{"--endpoint", o.endpoint, "--region", o.region, "--bucket", o.bucket}
-	if o.versions != "" {
-		args = append(args, "--versions-bucket", o.versions)
+// connection is where a run's stores are and how they are reached: what
+// every command that sends requests takes, and every command printed for
+// a run, by the run or by its report, carries.
+type connection struct {
+	endpoint, region, bucket, versions, caBundle string
+	virtualHost, anonymous, noVerify             bool
+}
+
+// connection is the run's.
+func (o *options) connection() connection {
+	return connection{o.endpoint, o.region, o.bucket, o.versions, o.caBundle, o.virtualHost, o.anonymous, o.noVerify}
+}
+
+// args are c as a command's flags.
+func (c connection) args() []string {
+	args := []string{"--endpoint", c.endpoint, "--region", c.region, "--bucket", c.bucket}
+	if c.versions != "" {
+		args = append(args, "--versions-bucket", c.versions)
 	}
-	if o.caBundle != "" {
-		args = append(args, "--ca-bundle", o.caBundle)
+	if c.caBundle != "" {
+		args = append(args, "--ca-bundle", c.caBundle)
 	}
 	for _, f := range []struct {
 		on   bool
 		flag string
-	}{{o.virtualHost, "--virtual-host"}, {o.anonymous, "--anonymous"}, {o.noVerify, "--" + noVerifyFlag}} {
+	}{{c.virtualHost, "--virtual-host"}, {c.anonymous, "--anonymous"}, {c.noVerify, "--" + noVerifyFlag}} {
 		if f.on {
 			args = append(args, f.flag)
 		}
 	}
 	return args
 }
+
+// commandLine is program run with args, each quoted for the shell: every
+// command the tool prints, and every one its report gives.
+func commandLine(program string, args ...string) string { return program + " " + shellJoin(args) }
 
 // argument is arg as a printed command's last argument: after "--" when it
 // would read as a flag.
@@ -971,7 +987,8 @@ const goRun = "go run ./cmd/swath-s3check"
 
 // program is this program as it was invoked, for the commands a run
 // prints: the binary of a release archive, or a build of a checkout, is the
-// one that wrote the journal and reads it back.
+// one that wrote the journal and reads it back. A report names the program
+// swath-s3check (name): its reader has a release, not the run's binary.
 func program() string { return programAt(os.Args[0]) }
 
 // programAt is the program invoked as arg0, quoted for the shell. A binary
@@ -984,10 +1001,6 @@ func programAt(arg0 string) string {
 	}
 	return shellJoin([]string{arg0})
 }
-
-// command is the shell command running swath-s3check with args from a
-// checkout: a report's reader has a clone, not the run's binary.
-func command(args []string) string { return goRun + " " + shellJoin(args) }
 
 // shellJoin is args as shell words, each quoted where the shell would split
 // or expand it.

@@ -459,3 +459,45 @@ func TestReportOfARunThatEndedEarly(t *testing.T) {
 		}
 	}
 }
+
+// reportCommand matches a command a report gives: a line of a shell block,
+// or inline code.
+var reportCommand = regexp.MustCompile("(?m)^swath-s3check (.*)$|`swath-s3check ([^`]*)`")
+
+// TestReportCommandsParse: every swath-s3check command a report gives, to
+// reproduce a finding, clean up after it or repeat the run in any of its
+// modes, is one the command line accepts: it parses with the commands'
+// own flag sets. Nothing is run.
+func TestReportCommandsParse(t *testing.T) {
+	golden, err := os.ReadFile("testdata/report.golden") // the renderer's output, as TestReportGolden keeps it
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports := []string{string(golden)}
+	for _, c := range []runConfig{
+		{Seed: 7, Mode: "plant-only", Only: []string{"order-prefix-key"}, Timeout: "5s"},
+		{Seed: defaultSeed, Mode: "read-only", Journal: "plant.journal", Costly: true},
+		{Seed: defaultSeed, Mode: "read-only", VirtualHost: true, Anonymous: true, Skip: []string{"versions"}},
+	} {
+		reports = append(reports, renderReceipt(t, &receipt{Tool: "swath-s3check", Started: nowForTest, Endpoint: "https://s3.example.com", Region: "r",
+			Bucket: "b", Versions: "v", Prefix: "swath-s3check/20261129T120000Z-beef/", Target: "My Store", Config: c, Completed: true,
+			Results: []*result{{ID: "order-prefix-key", Verdict: conforms}}}))
+	}
+	seen := map[string]bool{}
+	for _, r := range reports {
+		for _, m := range reportCommand.FindAllStringSubmatch(r, -1) {
+			args := shellWords(t, m[1]+m[2])
+			var errs bytes.Buffer
+			if inv, _ := parseCommand(args, io.Discard, &errs); inv == nil {
+				t.Errorf("the report's %q does not parse: %s", m[0], errs.String())
+				continue
+			}
+			seen[strings.Join(args[:1], "")] = true
+		}
+	}
+	for _, cmd := range []string{"run", "cleanup", "fixture"} {
+		if !seen[cmd] {
+			t.Errorf("no %s command in the reports: the test reads none", cmd)
+		}
+	}
+}

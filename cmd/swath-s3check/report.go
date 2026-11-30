@@ -571,18 +571,19 @@ func (m *markdown) reproduce(rc *receipt, res *result, f *finding) {
 	m.p("### How to reproduce\n\n")
 	i := slices.IndexFunc(f.Exchanges, func(i int) bool { return i >= 0 && i < len(res.Exchanges) })
 	if i < 0 {
-		m.p("Run the check alone: %s\n\n", code(cmdline(append(append([]string{"run"}, storeArgs(rc, res.Group == versionsGroup)...), "--only", res.ID)...)))
+		m.p("Run the check alone: %s\n\n", code(commandLine(name, append(append([]string{"run"}, rc.connection(res.Group == versionsGroup).args()...), "--only", res.ID)...)))
 		return
 	}
 	e := res.Exchanges[f.Exchanges[i]]
 	journal := res.ID + ".journal"
-	run := append([]string{"run"}, storeArgs(rc, res.Group == versionsGroup)...)
+	stores := rc.connection(res.Group == versionsGroup).args()
+	run := append([]string{"run"}, stores...)
 	if res.ID == "order-random" && rc.Config.Seed != defaultSeed {
 		run = append(run, "--seed", strconv.FormatUint(rc.Config.Seed, 10))
 	}
 	run = append(run, "--only", res.ID, "--keep", "--journal", journal)
-	clean := append(append([]string{"cleanup"}, storeArgs(rc, res.Group == versionsGroup)...), journal)
-	lines := []string{cmdline(run...), "ROOT='the prefix the run prints'"}
+	clean := append(append([]string{"cleanup"}, stores...), argument(journal)...)
+	lines := []string{commandLine(name, run...), "ROOT='the prefix the run prints'"}
 	var vars []string
 	for _, p := range fromAnswers {
 		if strings.Contains("&"+e.Query, "&"+p[0]+"=") {
@@ -590,7 +591,7 @@ func (m *markdown) reproduce(rc *receipt, res *result, f *finding) {
 			vars = append(vars, p[1])
 		}
 	}
-	lines = append(lines, curl(rc, e), cmdline(clean...))
+	lines = append(lines, curl(rc, e), commandLine(name, clean...))
 	m.p("Plant the check's fixture and keep it, send the request of exchange %d under the new run's prefix, then delete the fixture", f.Exchanges[i]+1)
 	if len(vars) > 0 {
 		m.p(" (%s: a value the store answered earlier in the check, which the new run's own listing gives)", strings.Join(vars, ", "))
@@ -649,24 +650,16 @@ func curl(rc *receipt, e exchange) string {
 	return words + ` "` + u + `"`
 }
 
-// storeArgs are the options that say where the receipt's stores are and
-// how to reach them, the versioned bucket with versions.
-func storeArgs(rc *receipt, versions bool) []string {
-	args := []string{"--endpoint", rc.Endpoint, "--region", rc.Region, "--bucket", rc.Bucket}
-	if versions && rc.Versions != "" {
-		args = append(args, "--versions-bucket", rc.Versions)
+// connection is where the receipt's stores are and how they were
+// reached, the versioned bucket with versions. A CA bundle or unverified
+// TLS is the reader's to add: the receipt does not record them.
+func (rc *receipt) connection(versions bool) connection {
+	c := connection{endpoint: rc.Endpoint, region: rc.Region, bucket: rc.Bucket, virtualHost: rc.Config.VirtualHost, anonymous: rc.Config.Anonymous}
+	if versions {
+		c.versions = rc.Versions
 	}
-	if rc.Config.VirtualHost {
-		args = append(args, "--virtual-host")
-	}
-	if rc.Config.Anonymous {
-		args = append(args, "--anonymous")
-	}
-	return args
+	return c
 }
-
-// cmdline is swath-s3check run with args, quoted for the shell.
-func cmdline(args ...string) string { return "swath-s3check " + shellJoin(args) }
 
 // exchanges is every exchange of the check, one line each, folded where
 // plain writes answered alike (a fixture being planted), inside a
@@ -842,7 +835,7 @@ func repeat(rc *receipt) string {
 	if dir := path.Dir(strings.TrimSuffix(rc.Prefix, "/")) + "/"; c.Mode != "read-only" && dir != "swath-s3check/" && dir != "./" {
 		args = append(args, "--prefix", dir)
 	}
-	args = append(args, storeArgs(rc, true)...)
+	args = append(args, rc.connection(true).args()...)
 	if rc.Target != "" {
 		args = append(args, "--target", rc.Target)
 	}
@@ -861,7 +854,7 @@ func repeat(rc *receipt) string {
 	if c.Timeout != "" {
 		args = append(args, "--timeout", c.Timeout)
 	}
-	return cmdline(args...)
+	return commandLine(name, args...)
 }
 
 // about is what Swath and the checker are, and how to dispute a finding
