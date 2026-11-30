@@ -59,6 +59,8 @@ type Result struct {
 	Rows, Bytes    int64
 	MinKey, MaxKey []byte
 	SHA256         string
+	// Prefix is the walked directory's key, whether or not it was found.
+	Prefix []byte
 	// Directory is the walked directory's own row and every row below it;
 	// nil when the walk found the directory absent.
 	Directory *Range
@@ -270,7 +272,7 @@ func (c *Capture) check(summary listing.WalkSummary, walkErr error, absent bool)
 	if e.Started == nil || e.Finished == nil || e.Finished.Before(*e.Started) || len(e.Scope) != 0 {
 		return Result{}, ErrIncomplete
 	}
-	res := Result{Started: *e.Started, Finished: *e.Finished}
+	res := Result{Prefix: []byte(c.prefix), Started: *e.Started, Finished: *e.Finished}
 	if absent {
 		return res, nil
 	}

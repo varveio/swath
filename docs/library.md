@@ -16,7 +16,7 @@ The library is **experimental**: it is implemented and tested, but its API may c
 | `github.com/varveio/swath/source/gcs` | `Open`, which opens a Google Cloud Storage bucket as a `Source` ([Google Cloud Storage](#google-cloud-storage)) |
 | `github.com/varveio/swath/source/azblob` | `Open`, which opens an Azure Blob Storage container as a `Source` ([Azure Blob Storage](#azure-blob-storage)) |
 | `github.com/varveio/swath/source/local` | `Open`, which opens a directory the program opened as a `Source` ([A local directory](#a-local-directory)) |
-| `github.com/varveio/swath/source/local/patch` | `New`, a `Capture` that writes one directory's walk as a single sorted Parquet part for a dataset the program keeps ([Write a directory's walk as one part](#write-a-directorys-walk-as-one-part)) |
+| `github.com/varveio/swath/source/local/patch` | `New`, a `Capture` that writes one directory's walk as a single sorted Parquet part for a dataset the program keeps ([Write a directory's walk as one part](#write-a-directorys-walk-as-one-part)); `Apply`, which writes a new version of a local listing with that directory's rows replaced ([Refresh a directory of a saved listing](#refresh-a-directory-of-a-saved-listing)) |
 | `github.com/varveio/swath/command` | `Main`, the whole `swath` command line as a function ([Run the command line](#run-the-command-line)); `List`, one `swath list` run from typed options ([Run a listing from Go](#run-a-listing-from-go)), of a directory the program holds open too ([A directory the program holds open](#a-directory-the-program-holds-open)) |
 | `github.com/varveio/swath/reader/listing` | the requests, results, entries, evidence and error classes ([the listing contract](../reader/README.md#the-listing-contract)) |
 | `github.com/varveio/swath/reader/du` | `New`, a `Tally` that sums a walk's entries per key prefix by du's rules ([Sum a walk as du does](#sum-a-walk-as-du-does)) |
@@ -474,6 +474,54 @@ if err != nil {
 - **Durable, never replacing.** The path names nothing yet, or `Write` refuses it. The part is written to a
   temporary file beside the path, synced, renamed to the path, and the directory synced. When `Write` fails,
   nothing is left at the path.
+
+### Refresh a directory of a saved listing
+
+`patch.Apply` makes a new version of a local listing dataset in which one directory's rows are those of a walk
+captured as above: the part is written under the dataset's root, and `Apply` writes a manifest that names it beside
+the parts it keeps, as row ranges of them (SeekParquet's row-range entries). No file of the dataset changes, and
+the version it started from still opens.
+
+```go
+d, err := reader.OpenDir(ctx, ds, seekparquet.OpenOptions{Manifest: current}) // "" for manifest.json
+if err != nil {
+	log.Fatal(err)
+}
+defer d.Close()
+// res is what capture.Write returned for filepath.Join(ds, "patches", id, "part-00000.parquet").
+part := "patches/" + id + "/part-00000.parquet" // "" when res.Rows is 0
+v, err := patch.Apply(ctx, d, ds, part, res, time.Now())
+if err != nil {
+	log.Fatal(err)
+}
+next, err := reader.OpenDir(ctx, ds, seekparquet.OpenOptions{Manifest: v.Manifest})
+```
+
+- **What is replaced.** For the walked directory `f/`, the key `f` (a file or link that had its name) and every
+  key that begins with `f/`; for each directory `p/` above it whose row the capture restated, the keys `p` and
+  `p/` alone. Names that sort between them, such as `f.txt`, keep their rows. A directory the walk found absent
+  leaves its keys empty.
+- **The new manifest.** `manifests/<sha256>.json` under the dataset's root, named by the SHA-256 of its bytes,
+  written through a temporary file, synced, renamed, and its directory and the root synced; writing the same
+  bytes again is not an error. `Version.Manifest` is its path for `seekparquet.OpenOptions.Manifest`. Its
+  `extensions.swath` is the earlier version's with `published_at` the time the program passes, the replaced key
+  ranges added to `refreshed` with the walk's window (a later range replaces what it covers of an earlier one),
+  `origin_manifest_sha256` naming the first manifest, and no `committed_object_bytes`
+  ([the `swath` extension](dataset.md#the-swath-extension)).
+- **Only a listing a complete walk can replace.** A dataset that is not a local listing, whose coverage does not
+  state its filters and exclusions, that was filtered by anything but `--one-file-system` (which the live walk
+  keeps to as well: a walk that meets another device is incomplete), or that excluded a key the patch would
+  restate is `patch.ErrRefused`: in those, a key the walk did not find need not be gone. A listing that stopped
+  early or could not read some entries is accepted: the walk is its directory's whole content. A `Result`
+  without a window, a part that disagrees with it and a part with a row outside the replaced keys are
+  `listing.ErrInvalidRequest`. `Apply` writes nothing when it refuses. It does not check that the walk was of
+  the listing's root: that is the program's to keep.
+- **Reading a version.** `reader.OpenDir` with `OpenOptions.Manifest` opens it, and `view.Open` answers from
+  it. An answer's evidence is the oldest window among the listing's and the refreshed ranges its keys touch, so
+  a lookup or walk inside a refreshed directory is dated by that walk. Page tokens are bound to the first
+  manifest: a token continues by key at a later version, and one from another dataset is refused.
+- **What a refreshed row lacks.** A live walk reports no mode, owner, group, change, access or creation time and
+  no symbolic link's target, so a refreshed row has them null where the listing's rows may have them.
 
 ## Run the command line
 
