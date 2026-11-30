@@ -163,7 +163,10 @@ identity (`Description.GroupID`, S3's version id), and a version after it is a c
 answered as keys following the key. A version written since the chain listed the key comes before that one,
 whatever time it carries, and a deleted version is not looked for, so neither is a cut; that version itself
 deleted cannot be told from a cut and is answered as one (`end_check.group_anchor_gone`,
-`TestEndCheckLastKeyVersionsDeleted`). On a correct service that is one request a claim, more where the key has more versions than a
+`TestEndCheckLastKeyVersionsDeleted`). The confirmation trusts the key's own listing: a service whose listing of
+the key's prefix is itself short is not detected, and a key with more versions than a page is confirmed across
+pages by the service's own markers (`key-marker` and `version-id-marker`), a request shape not measured on the
+services that end listings early. On a correct service that is one request a claim, more where the key has more versions than a
 page (`end_check.group_requests`; `TestEndCheckLastKeyVersionsWhole`, `TestVersionsLastKeyWhole`). Where
 listing the key again would list again the chain's open group, emitted in part, the run fails with
 `omitted_keys` (`end_check.cut_emitted`), and a range the service keeps answering inside the same key's
