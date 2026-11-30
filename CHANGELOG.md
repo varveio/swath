@@ -179,11 +179,11 @@ Notable changes per release. The human summary of the current release is in the
 ### Fixed
 
 - A page holding a key outside the requested prefix stops the run with exit 1, cause `protocol`, current
-  objects and versions alike. SeaweedFS matches a prefix holding `//` as if folded to `/`, and
-  `s3://bucket/d/a//` listed `d/a/b` and exited 0.
-- The folder walk asks for at least two entries a page. With `--page-size 1` Tigris answered a folder with its
-  marker alone, marked final, and MinIO a top level with one folder and then an empty page: the walk listed 32
-  and 1 of 1,235 keys and exited 0.
+  objects and versions alike (`violations.raw_prefix`). SeaweedFS matches a prefix holding `//` as if folded to
+  `/`, and `s3://bucket/d/a//` listed `d/a/b` and exited 0.
+- The folder walk asks for at least two entries a page (`tree.page_size_floor`). With `--page-size 1` Tigris
+  answered a folder with its marker alone, marked final, and MinIO a top level with one folder and then an empty
+  page: the walk listed 32 and 1 of 1,235 keys and exited 0.
 - A library's live page of `Limit` 1 (`source.Source.Page`) asks the store for two children, returns the first,
   and reads the same answer again for the next page. At one, a folder on Tigris paged as its marker alone, its
   `Next` empty, and the children were missing without an error.
@@ -192,21 +192,21 @@ Notable changes per release. The human summary of the current release is in the
   newline, U+FFFF) with U+FFFD, so the next page started in the wrong place: a 2,000-key prefix listed as 1,200
   keys, exit 0, at every worker count. A token that is exactly the last key in that form is now set back to the
   key, which both stores resume from exactly (`token_check.repaired`), by key ranges, folder by folder and in a
-  library walk; an opaque token, as AWS's, holds no U+FFFD and is sent as it came. By key ranges, after a page
-  that ends on such a key, swath also lists from a start key before it, usually one request and at most four
+  library's pages and walk; an opaque token, as AWS's, holds no U+FFFD and is sent as it came. By key ranges, after a page
+  that ends on such a key, Swath also lists from a start key before it, usually one request and at most four
   pages, and requires the next page to start where that listing continues, else stops with exit 1, cause
   `protocol`; when that listing would take more, the token is followed unverified (`token_check.unverified`).
-  The folder walk and a library walk do not verify the page after a token.
+  The folder walk and a library's pages do not verify the page after a token; a library walk lists by key ranges.
 - `--all-versions` on Tigris continues past a key holding a control character, where it dropped the versions
   after it. Tigris writes the versions listing's `NextKeyMarker` the same way, and the next page from it came
   back empty and final: three versions under a prefix listed as one, exit 0. When a page ends on such a key and its marker is that key as XML
-  text with the page's last version id, swath now continues from the key itself, which Tigris resumes from
+  text with the page's last version id, Swath now continues from the key itself, which Tigris resumes from
   exactly (`versions.markers_repaired`); tests in Tigris's form cover keys that also hold `%` or `+` (`p/a%41`,
   `p/a%`, `p/a+b`). Other stores' markers are followed as sent.
 - `--all-versions` on Ceph RGW no longer stalls on a prefix or key holding `%`, and no longer stops with "raw
   listing out of order" when a range splits. RGW echoes `Prefix` and `KeyMarker` unencoded under
-  `encoding-type=url`, which swath decoded, failed on, and asked again without end (0 rows after 30 s); swath
-  no longer reads them. RGW also lists the key marker's own versions, which swath now drops (`bound_drops`).
+  `encoding-type=url`, which Swath decoded, failed on, and asked again without end (0 rows after 30 s); Swath
+  no longer reads them. RGW also lists the key marker's own versions, which Swath now drops (`bound_drops`).
   Listed exactly on one single-node RGW 19.2.0 on RADOS (bluestore), three test buckets, by key ranges at page
   sizes 1, 2 and 1000; other builds and configurations are not tested.
 - `--all-versions` on LocalStack follows its `NextKeyMarker`, which LocalStack sends as the raw key under
