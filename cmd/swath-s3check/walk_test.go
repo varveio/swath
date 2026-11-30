@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -98,5 +99,50 @@ func TestUndecodableEscape(t *testing.T) {
 			e.f.setAnswer(nil)
 			e.cleanup(t)
 		})
+	}
+}
+
+// endless answers every listing with an empty, truncated page whose token
+// is token(n) for the n-th listing.
+func endless(token func(n int) string) func(w http.ResponseWriter, r *http.Request, key string) bool {
+	n := 0
+	return func(w http.ResponseWriter, r *http.Request, key string) bool {
+		if r.Method != http.MethodGet || key != "" || r.URL.Query().Get("list-type") != "2" {
+			return false
+		}
+		n++
+		fmt.Fprintf(w, "<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>%s</NextContinuationToken></ListBucketResult>", token(n))
+		return true
+	}
+}
+
+// TestRepeatedToken: a page whose token the walk has already followed
+// (Tigris, versitygw and LocalStack 3.8 send one) would make a client that
+// follows tokens list the same pages forever. A client can see it: the walk
+// stops on the second page with a stop naming it, not at the page limit.
+func TestRepeatedToken(t *testing.T) {
+	e := newEnv(t, quirks{})
+	e.f.setAnswer(endless(func(int) string { return "same" }))
+	res := e.r.run(context.Background(), []check{walkCheck})[0]
+	if res.Verdict != deviates || res.Severity != stop || len(res.Findings) != 1 || res.Findings[0] != "page 2 returns a continuation token already followed" {
+		t.Errorf("got %s %s %q, want deviates stop: page 2 returns a continuation token already followed", res.Verdict, res.Severity, res.Findings)
+	}
+	if res.Requests != 2 {
+		t.Errorf("%d listings, want 2", res.Requests)
+	}
+}
+
+// TestPageLimit: a store that never ends a listing, each page with a new
+// token, is a finding at pageLimit pages, not a hang of the tool.
+func TestPageLimit(t *testing.T) {
+	e := newEnv(t, quirks{})
+	e.f.setAnswer(endless(func(n int) string { return fmt.Sprintf("t%d", n) }))
+	res := e.r.run(context.Background(), []check{walkCheck})[0]
+	want := fmt.Sprintf("the listing did not end within %d pages", pageLimit)
+	if res.Verdict != deviates || res.Severity != stop || len(res.Findings) != 1 || res.Findings[0] != want {
+		t.Errorf("got %s %s %q, want deviates stop: %s", res.Verdict, res.Severity, res.Findings, want)
+	}
+	if res.Requests != pageLimit {
+		t.Errorf("%d listings, want %d", res.Requests, pageLimit)
 	}
 }
