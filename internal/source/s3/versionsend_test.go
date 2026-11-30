@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -75,44 +76,94 @@ func minioGroups() []client.Version {
 	return e
 }
 
+// earlyFinalOmission is the stop the end check makes of earlyFinalVersions'
+// empty final pages: the claim after a folder name, a witness past it, and
+// the service still omitting it when asked again.
+var earlyFinalOmission = regexp.MustCompile(`the service ended the listing after "g\d/" \(prefix "", start-after "g\d/", max-keys \d+\), ` +
+	`but the (key|folder) "[^"]+" after it exists, and 3 requests asked again ended the listing before it too: the service omitted keys`)
+
+// listEarlyFinal lists the model with short entries on its early final
+// pages, from after the key after ("" for the whole bucket).
+func listEarlyFinal(t *testing.T, entries []client.Version, short, page, workers int, sequential bool, after string) ([]VersionRow, *VersionsProvider, error) {
+	t.Helper()
+	f := &earlyFinalVersions{textMarkers{entries: entries, exact: true}, short}
+	opt := Options{Bucket: "b", Workers: workers, Client: f}
+	opt.Policy.Seed, opt.Policy.PageSize, opt.Policy.Sequential = !sequential, page, sequential
+	p, err := NewVersions(context.Background(), opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after != "" {
+		if err := p.Restart(after); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sink := &versionCollector{}
+	_, err = order.Run(context.Background(), p, &lockedVersions{c: sink}, &VersionsSchema, order.Options{Workers: workers, Budget: 1 << 20, Groups: true})
+	return sink.rows, p, err
+}
+
 // TestVersionsEarlyFinalPage: a versions listing on a store that ends a
 // listing early after a key-marker inside a folder lists every entry once
 // or stops with omitted_keys, never finishes without some. Live on MinIO,
 // --all-versions at 64 workers listed 13,600 of 16,000 entries and exited
 // 0; the current-object listing of the same keys stops (the end check).
-// A short final page can end inside a key's versions: the chain lists that
-// key again whole (end_check.relisted_rows) rather than continue after it,
-// and some of those listings must come out exact.
+// Empty early pages stop the run where a range starts after a folder name
+// (or list exactly where none does); short ones, which end inside a key's
+// versions, list exactly, the cut key listed again whole
+// (end_check.relisted_rows).
 func TestVersionsEarlyFinalPage(t *testing.T) {
 	defer keyrange.SetRequeueBackoff(time.Millisecond, time.Millisecond)()
 	entries := minioGroups()
-	exactRelisted := false
+	stopped, relisted := false, false
 	for _, short := range []int{0, 6} {
 		for _, page := range []int{1000, 7} {
 			for _, workers := range []int{1, 8, 64} {
-				f := &earlyFinalVersions{textMarkers{entries: entries, exact: true}, short}
-				opt := Options{Bucket: "b", Workers: workers, Client: f}
-				opt.Policy.Seed, opt.Policy.PageSize = true, page
-				p, err := NewVersions(context.Background(), opt)
-				if err != nil {
-					t.Fatal(err)
-				}
-				sink := &versionCollector{}
-				_, err = order.Run(context.Background(), p, &lockedVersions{c: sink}, &VersionsSchema, order.Options{Workers: workers, Budget: 1 << 20, Groups: true})
+				what := fmt.Sprintf("short %d, page %d, workers %d", short, page, workers)
+				rows, p, err := listEarlyFinal(t, entries, short, page, workers, false, "")
 				switch {
-				case err != nil && errors.Is(err, source.ErrOmitted):
+				case err != nil && short == 0 && errors.Is(err, source.ErrOmitted) && !errors.Is(err, source.ErrProtocol) && earlyFinalOmission.MatchString(err.Error()):
+					stopped = true
 				case err != nil:
-					t.Fatalf("short %d, page %d, workers %d: %v", short, page, workers, err)
-				case !slices.Equal(entryIDs(sink.rows), wantIDs(entries)):
-					t.Fatalf("short %d, page %d, workers %d: exit 0 with %d of %d entries", short, page, workers, len(sink.rows), len(entries))
-				case p.Stats().Counters.Value("end_check.relisted_rows") > 0:
-					exactRelisted = true
+					t.Fatalf("%s: %v", what, err)
+				case !slices.Equal(entryIDs(rows), wantIDs(entries)):
+					t.Fatalf("%s: exit 0 with %d of %d entries", what, len(rows), len(entries))
+				default:
+					relisted = relisted || short > 0 && p.Stats().Counters.Value("end_check.relisted_rows") > 0
 				}
 			}
 		}
 	}
-	if !exactRelisted {
-		t.Fatal("no exact listing listed a key again: the short pages did not engage")
+	if !stopped || !relisted {
+		t.Fatalf("stopped %v, relisted %v: the early final pages did not engage", stopped, relisted)
+	}
+}
+
+// TestVersionsEarlyFinalResume: a resumed versions listing whose first
+// key-marker is answered early is never taken as complete: by key ranges
+// it lists the rest exactly or stops, and the sequential chain, which
+// emits its pages whole, stops with omitted_keys.
+func TestVersionsEarlyFinalResume(t *testing.T) {
+	defer keyrange.SetRequeueBackoff(time.Millisecond, time.Millisecond)()
+	entries := minioGroups()
+	const after = "g3/"
+	var want []client.Version
+	for _, e := range entries {
+		if e.Key > after {
+			want = append(want, e)
+		}
+	}
+	for _, short := range []int{0, 6} {
+		rows, _, err := listEarlyFinal(t, entries, short, 1000, 1, true, after)
+		if !errors.Is(err, source.ErrOmitted) {
+			t.Fatalf("sequential, short %d: %d of %d entries, err %v: want omitted_keys", short, len(rows), len(want), err)
+		}
+		for _, workers := range []int{1, 8} {
+			rows, _, err := listEarlyFinal(t, entries, short, 7, workers, false, after)
+			if err != nil && !errors.Is(err, source.ErrOmitted) || err == nil && !slices.Equal(entryIDs(rows), wantIDs(want)) {
+				t.Fatalf("ranges, short %d, workers %d: %d of %d entries, err %v", short, workers, len(rows), len(want), err)
+			}
+		}
 	}
 }
 
