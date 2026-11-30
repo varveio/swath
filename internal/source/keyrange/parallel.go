@@ -591,10 +591,11 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 	// The end check (endcheck.go): afterKey, the chain started after a key;
 	// from, the chain goes on after that key (a final page that keys
 	// followed after all), listed by listAfter, which never sends a bound
-	// the provider refuses; again, the key the chain last went on after
-	// that way, while it has emitted nothing since; stalls, how many times
-	// it went on after that same key again (in group mode the pages between
-	// may hold a key's rows the next restart drops, regroup).
+	// the provider refuses; again, the key the chain last went on after from
+	// a page that left it nothing to emit, and stalls, how many times it
+	// went on after that same key again (a chain that emits goes on after a
+	// later key; in group mode the pages between may hold rows of a key the
+	// next restart drops again, regroup).
 	afterKey, from, again, stalls := in.After != "", "", "", 0
 	// listed: group mode, the last key a resume suppressed (the cursor stays
 	// on emitted keys), which the chain listed: its claims are after it.
@@ -644,9 +645,10 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 			if v == unsettled && r.ranOut {
 				return p.unconfirmed(in, l)
 			}
+			relisted := "" // group mode: the key whose rows regroup dropped
 			if v != ends && p.d.Groups {
 				var ok bool
-				if l, ok = p.regroup(&grp, out, max(c, listed)); !ok {
+				if l, relisted, ok = p.regroup(&grp, out, max(c, listed)); !ok {
 					if v == unsettled {
 						// Only young keys follow, unsettled: no omission is
 						// known, but l's group cannot be listed on.
@@ -667,6 +669,9 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 					// lists keys after l, makes no progress.
 					if l == again {
 						if stalls++; stalls > endTries {
+							if relisted != "" {
+								return p.cutAgain(in, relisted, l)
+							}
 							return p.stalled(in, l)
 						}
 					}
@@ -783,9 +788,6 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 		overfetch := len(out.Rows) - kept
 		if p.d.Groups {
 			p.c.Add(cGroupsOverfetchRows, int64(overfetch))
-		}
-		if len(rows) > 0 {
-			again = "" // progress
 		}
 		if err := p.emit(rows, e); err != nil {
 			return err
@@ -915,7 +917,7 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 			return e.Child(upper)
 		}
 		if restart != "" {
-			from, again = restart, restart
+			from = restart
 		} else {
 			in.Token = out.Token
 		}

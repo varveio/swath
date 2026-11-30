@@ -416,23 +416,26 @@ func TestGroupsRegroup(t *testing.T) {
 		open                bool
 		after, kept, keep   string // after; the page's rows kept; the held rows kept
 		ok                  bool
+		relisted            string // the key whose rows are dropped
 	}{
-		{"cut inside the last key", "", "A,B,B", "", false, "A", "A", "", true},
-		{"one key on the page", "", "B,B", "A", false, "A", "", "", true},
-		{"held group, empty page", "H,H", "", "G", false, "G", "", "", true},
-		{"held group completed", "H", "H,K", "G", false, "H", "H", "H", true},
-		{"held group continued", "H", "H,H", "G", false, "G", "", "", true},
-		{"nothing listed after c", "", "", "G", false, "G", "", "", true},
-		{"open group completed", "", "C,K", "C", true, "C", "C", "", true},
-		{"open group cut", "", "C,C", "C", true, "C", "", "", false},
-		{"open group, empty page", "", "", "C", true, "C", "", "", false},
+		{"cut inside the last key", "", "A,B,B", "", false, "A", "A", "", true, "B"},
+		{"one key on the page", "", "B,B", "A", false, "A", "", "", true, "B"},
+		{"held group, empty page", "H,H", "", "G", false, "G", "", "", true, "H"},
+		{"held group completed", "H", "H,K", "G", false, "H", "H", "H", true, "K"},
+		{"held group continued", "H", "H,H", "G", false, "G", "", "", true, "H"},
+		{"nothing listed after c", "", "", "G", false, "G", "", "", true, ""},
+		{"open group completed", "", "C,K", "C", true, "C", "C", "", true, "K"},
+		{"open group cut", "", "C,C", "C", true, "C", "", "", false, "C"},
+		{"open group, empty page", "", "", "C", true, "C", "", "", false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := groups[Object]{held: rows(tc.held), open: tc.open}
 			out := &Page[Object]{Rows: rows(tc.page)}
-			after, ok := p.regroup(&g, out, tc.c)
-			if ok != tc.ok || ok && (after != tc.after || strings.Join(keysOf(out.Rows), ",") != tc.kept || strings.Join(keysOf(g.held), ",") != tc.keep) {
-				t.Fatalf("after %q ok %v, page %q, held %q; want %q %v, %q, %q", after, ok, keysOf(out.Rows), keysOf(g.held), tc.after, tc.ok, tc.kept, tc.keep)
+			after, relisted, ok := p.regroup(&g, out, tc.c)
+			if ok != tc.ok || ok && (after != tc.after || relisted != tc.relisted || strings.Join(keysOf(out.Rows), ",") != tc.kept ||
+				strings.Join(keysOf(g.held), ",") != tc.keep) {
+				t.Fatalf("after %q relisted %q ok %v, page %q, held %q; want %q %q %v, %q, %q", after, relisted, ok, keysOf(out.Rows),
+					keysOf(g.held), tc.after, tc.relisted, tc.ok, tc.kept, tc.keep)
 			}
 		})
 	}

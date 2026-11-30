@@ -173,8 +173,9 @@ func listLastKey(t *testing.T, chain string, fetch Fetch[Object], modified func(
 // the seed tiles again, and a resumed sequential chain, which emits its
 // pages whole, stops (end_check.cut_emitted), as a range does whose group
 // of b is emitted in part. A store that answers so every time stops every
-// chain with omitted_keys, in a bounded number of requests. Never exit 0
-// short.
+// chain with omitted_keys, in a bounded number of requests: a range that
+// lists b again each time stops naming b (end_check.cut_again). Never exit
+// 0 short.
 func TestEndCheckLastKeyVersionsCut(t *testing.T) {
 	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
 	chain := func(q *Query) bool { return q.Prefix == "" && q.Delimiter == "" }
@@ -200,11 +201,14 @@ func TestEndCheckLastKeyVersionsCut(t *testing.T) {
 				exact := err == nil && slices.Equal(sizes(rows), want)
 				stopped := errors.Is(err, source.ErrOmitted)
 				emitted := name == "sequential" || tc.emitted
+				again := always && !emitted
 				if !f.told() || !exact && !stopped || st.Get(cEndGroupsCut) == 0 || always && !stopped ||
-					emitted && (!stopped || st.Get(cEndCutEmitted) != 1) || !always && !emitted && !exact {
-					t.Errorf("page %d, cut %v, %s, every time %v: err %v, rows %v, %d requests, cut %d, cut emitted %d: want b's versions %v, "+
-						"or omitted_keys where the store keeps cutting them or the chain emitted them", tc.page, sizes(tc.cut(v.rows)), name,
-						always, err, sizes(rows), calls.Load(), st.Get(cEndGroupsCut), st.Get(cEndCutEmitted), want)
+					emitted && (!stopped || st.Get(cEndCutEmitted) != 1) || !always && !emitted && !exact ||
+					again && (st.Get(cEndCutAgain) != 1 || st.Get(cEndOmitted) != 0 || !strings.Contains(err.Error(), `inside the entries of "b"`)) {
+					t.Errorf("page %d, cut %v, %s, every time %v: err %v, rows %v, %d requests, cut %d, cut emitted %d, cut again %d, omitted %d: "+
+						"want b's versions %v, or omitted_keys where the store keeps cutting them or the chain emitted them", tc.page,
+						sizes(tc.cut(v.rows)), name, always, err, sizes(rows), calls.Load(), st.Get(cEndGroupsCut), st.Get(cEndCutEmitted),
+						st.Get(cEndCutAgain), st.Get(cEndOmitted), want)
 				}
 			}
 		}

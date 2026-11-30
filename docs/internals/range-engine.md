@@ -166,8 +166,9 @@ deleted cannot be told from a cut and is answered as one (`end_check.group_ancho
 `TestEndCheckLastKeyVersionsDeleted`). On a correct service that is one request a claim, more where the key has more versions than a
 page (`end_check.group_requests`; `TestEndCheckLastKeyVersionsWhole`, `TestVersionsLastKeyWhole`). Where
 listing the key again would list again the chain's open group, emitted in part, the run fails with
-`omitted_keys` (`end_check.cut_emitted`), and a range that keeps going on after the same key with nothing
-emitted since stops with `omitted_keys`, as one whose page after that key keeps listing nothing does. Only a key past `hi` ends a bounded range's versions without
+`omitted_keys` (`end_check.cut_emitted`), and a range the service keeps answering inside the same key's
+versions, listing the key again each time with nothing emitted between, stops with `omitted_keys` naming that key
+(`end_check.cut_again`). Only a key past `hi` ends a bounded range's versions without
 the check: a page that ends on `hi` may have cut its versions too (`TestEndCheckGroupCutAtBound`). A resumed
 sequential versions chain emits each page whole, so a contradicted or cut final page there fails the run with
 `omitted_keys` (`end_check.cut_emitted`) rather than going on after a key it may have cut

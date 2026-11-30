@@ -203,6 +203,7 @@ const (
 	cEndGroupRequests
 	cEndGroupsCut
 	cEndGroupAnchorGone
+	cEndCutAgain
 	numCounters
 )
 
@@ -403,6 +404,7 @@ var Counters = table([numCounters]counters.Def{
 	cEndGroupRequests:             d("end_check.group_requests", counters.Count, "requests", "the requests of end_check.group_checks: one a claim, more where the key has more versions than a page (also counted in requests)", "end_check"),
 	cEndGroupsCut:                 d("end_check.groups_cut", counters.Count, "claims", "group mode: claims whose last key's own listing held a version after the chain's last version of it (end_check.group_checks): the page cut them, and the chain lists the key again whole (end_check.relisted_rows) or the run fails (end_check.cut_emitted)", "end_check"),
 	cEndGroupAnchorGone:           d("end_check.group_anchor_gone", counters.Count, "claims", "group mode: claims whose last key's own listing no longer held the chain's last version of it (deleted since): whether the page cut the key cannot be told, so it is answered as a cut (end_check.groups_cut's outcomes)", "end_check"),
+	cEndCutAgain:                  d("end_check.cut_again", counters.Count, "ranges", fmt.Sprintf("group mode: ranges the service kept answering with a final page that ends inside the entries of a key (contradicted, or found cut by end_check.group_checks), which the range dropped and listed again whole each time, %d times: the run failed (cause omitted_keys)", endTries+1), "end_check"),
 })
 
 // pivotBy is the accepted-split counter of each pivot source (density is

@@ -396,6 +396,17 @@ func (p *Engine[P]) stalled(in *Query, l string) error {
 		"the service's own continuation tokens)", p.d.Target, l, in.Prefix, in.Max, endTries+1))
 }
 
+// cutAgain is the omission of a service that keeps ending the listing
+// inside the versions of key, the last key of a range's final page, which
+// the range lists again whole after after (regroup) each time.
+func (p *Engine[P]) cutAgain(in *Query, key, after string) error {
+	p.c.Inc(cEndCutAgain)
+	return source.Omitted(fmt.Errorf("list %s: the service ended the listing inside the entries of %q (prefix %q, max-keys %d) %d times, "+
+		"listed again after %q each time, while more of its entries, or keys after it, exist: the service omitted keys (a known "+
+		"S3-compatible-store fault; swath diag list --sequential lists with the service's own continuation tokens)",
+		p.d.Target, key, in.Prefix, in.Max, endTries+1, after))
+}
+
 // cut is the omission of a service that called a page final after l, a
 // key whose versions the chain has emitted (group mode: the open group of
 // a range, or a sequential chain's page) and the service may have cut,
