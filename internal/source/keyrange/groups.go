@@ -42,9 +42,9 @@ type groups[P any] struct {
 	// key it listed (before that it is the range's lo, and a split there
 	// would hand on the whole range again without progress).
 	emitted bool
-	open    bool  // the last emitted key's group may continue
-	run     int64 // rows of the open group emitted so far
-	olds    int64 // of them, rows from before the run (wholeGroup)
+	open    bool   // the last emitted key's group may continue
+	run     int64  // rows of the open group emitted so far
+	tail    string // the identity of its last emitted row (rowID, wholeGroup)
 }
 
 // order checks a page's rows in group mode: nondecreasing, the first above
@@ -108,34 +108,30 @@ func (p *Engine[P]) regroup(g *groups[P], out *Page[P], c string) (after string,
 	return c, true
 }
 
-// olds counts rows from before the run (Engine.old).
-func (p *Engine[P]) olds(rows []schema.Row[P]) int64 {
-	n := int64(0)
-	for i := range rows {
-		if p.old(&rows[i]) {
-			n++
-		}
+// rowID is a row's identity within its group (Description.GroupID), a
+// copy (it outlives the row's page); "" where the end check is off.
+func (p *Engine[P]) rowID(r *schema.Row[P]) string {
+	if p.d.GroupID == nil || !p.endChecks() {
+		return ""
 	}
-	return n
+	return strings.Clone(p.d.GroupID(&r.Data))
 }
 
-// lastRows is how many rows from before the run of l, the last key of a
-// chain's final page rows, the chain holds: on the page, held, and emitted
-// while l's group was open (c, the last emitted key); ok is false when it
-// holds none (l is where the chain started).
-func (p *Engine[P]) lastRows(g *groups[P], rows []schema.Row[P], c, l string) (n int64, ok bool) {
-	i := len(rows)
-	for i > 0 && rows[i-1].Key == l {
-		i--
+// anchor is the identity of the chain's last row of l, the last key of its
+// final page rows: the page's last row, else the last row held, else the
+// last row emitted while l's group was open (c, the chain's last emitted
+// key); ok is false when the chain holds no row of l (l is where it
+// started).
+func (p *Engine[P]) anchor(g *groups[P], rows []schema.Row[P], c, l string) (id string, ok bool) {
+	switch n, h := len(rows), len(g.held); {
+	case n > 0 && rows[n-1].Key == l:
+		return p.rowID(&rows[n-1]), true
+	case h > 0 && g.held[0].Key == l:
+		return p.rowID(&g.held[h-1]), true
+	case g.open && c == l:
+		return g.tail, true
 	}
-	n, ok = p.olds(rows[i:]), i < len(rows)
-	if len(g.held) > 0 && g.held[0].Key == l {
-		n, ok = n+p.olds(g.held), true
-	}
-	if g.open && c == l {
-		n, ok = n+g.olds, true
-	}
-	return n, ok
+	return "", false
 }
 
 // prev is the key a chain's next row is checked against (c, the last
@@ -205,11 +201,7 @@ func (p *Engine[P]) take(g *groups[P], rows []schema.Row[P], done bool, c string
 	if j == 0 {
 		// The held or open key again: emitted as it arrives (holding it
 		// would grow past a page), its group left open.
-		olds := p.olds(all)
-		if g.open && k == c {
-			olds += g.olds
-		}
-		g.open, g.run, g.olds = true, first, olds
+		g.open, g.run, g.tail = true, first, p.rowID(&all[len(all)-1])
 		p.c.Inc(cGroupsOpenPages)
 		return all, k, fresh
 	}

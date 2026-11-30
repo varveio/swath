@@ -930,7 +930,7 @@ func TestEndCheckYoungPagesBeyondBound(t *testing.T) {
 		if sequential {
 			opt.Sequential, opt.Resume = true, &Resume{After: "a"}
 		}
-		p, err := New(opt, Description[Object]{Target: "test", Listing: Listing, Groups: true, Unbounded: true, Detach: groupSchema.Detach,
+		p, err := New(opt, Description[Object]{Target: "test", Listing: Listing, Groups: true, Unbounded: true, GroupID: sizeID, Detach: groupSchema.Detach,
 			Modified: func(o *Object) int64 {
 				if o.Size >= 1 && o.Size <= 18 {
 					return time.Now().UnixMicro()

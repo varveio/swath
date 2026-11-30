@@ -155,10 +155,15 @@ after that key: its rows, on the page and held, are dropped and the chain goes o
 before it, listing that key again whole (`regroup`, `end_check.relisted_rows`). When the claim stands, nothing
 after the key contradicts it, so the key's versions are confirmed instead (`wholeGroup`,
 `end_check.group_checks`): they are listed by the key's own prefix with no `start-after`, the shape those
-services answer whole, as far as they go (a key that extends it ends them), and more versions from before the
-run than the chain holds of it (on the page, held, and emitted while its group was open) are a cut
-(`end_check.groups_cut`), answered as keys following it. Versions written since the run started, or deleted,
-are no cut. On a correct service that is one request a claim, more where the key has more versions than a
+services answer whole, as far as they go (a key that extends it ends them). A service lists a key's versions in
+one order (S3 newest first; Backblaze B2's order once its pages are repaired) and an early final page is a
+prefix of that listing, so the chain's versions of the key are a prefix of them and a cut takes a tail: the
+chain's last version of the key (on the page, held, or emitted while its group was open) is looked for by its
+identity (`Description.GroupID`, S3's version id), and a version after it is a cut (`end_check.groups_cut`),
+answered as keys following the key. A version written since the chain listed the key comes before that one,
+whatever time it carries, and a deleted version is not looked for, so neither is a cut; that version itself
+deleted cannot be told from a cut and is answered as one (`end_check.group_anchor_gone`,
+`TestEndCheckLastKeyVersionsDeleted`). On a correct service that is one request a claim, more where the key has more versions than a
 page (`end_check.group_requests`; `TestEndCheckLastKeyVersionsWhole`, `TestVersionsLastKeyWhole`). Where
 listing the key again would list again the chain's open group, emitted in part, the run fails with
 `omitted_keys` (`end_check.cut_emitted`), and a range that keeps going on after the same key with nothing
@@ -167,9 +172,10 @@ the check: a page that ends on `hi` may have cut its versions too (`TestEndCheck
 sequential versions chain emits each page whole, so a contradicted or cut final page there fails the run with
 `omitted_keys` (`end_check.cut_emitted`) rather than going on after a key it may have cut
 (`TestEndCheckResumedSequentialVersions`, `TestEndCheckLastKeyVersionsCut`, `TestVersionsLastKeyCut`): list
-such a run again rather than resume it. A version whose upload began before the run and completed during it
-carries the earlier time, so it counts as a cut: a range lists the key again; a group emitted in part, or the
-sequential chain, stops.
+such a run again rather than resume it. Two changes during the run end that way on a correct service, where a
+range lists the key again and a group emitted in part or the sequential chain stops: the chain's last version
+of the key deleted before the confirmation, and, on B2, which orders a key's versions by `LastModified`, a
+multipart upload begun before that version and completed after the chain listed it.
 On MinIO (2026-11-29) `--all-versions` of 16,000 keys and 16,480 entries listed 13,600 entries at 8 and 64
 workers and 10,201 at page size 2, exit 0, before the check, and stops with `omitted_keys` with it; at one
 worker and page size 1,000 it stays exact (`TestVersionsEarlyFinalPage`, `TestGroupsRegroup`). A journal

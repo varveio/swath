@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,6 +32,13 @@ type lying struct {
 	done   bool
 }
 
+// told: the lie was told.
+func (f *lying) told() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.done
+}
+
 func (f *lying) fetch(ctx context.Context, q *Query) (*Page[Object], error) {
 	f.mu.Lock()
 	hit := (!f.done || f.always) && f.match != nil && f.match(q)
@@ -46,7 +54,7 @@ func (f *lying) fetch(ctx context.Context, q *Query) (*Page[Object], error) {
 // refuse control characters, as S3's do.
 func endGroupEngine(t *testing.T, f Fetch[Object], opt Options) *Engine[Object] {
 	t.Helper()
-	p, err := New(opt, Description[Object]{Target: "test", Listing: Listing, Groups: true, Unbounded: true, Detach: groupSchema.Detach,
+	p, err := New(opt, Description[Object]{Target: "test", Listing: Listing, Groups: true, Unbounded: true, GroupID: sizeID, Detach: groupSchema.Detach,
 		AcceptBound: func(s string) bool {
 			return SafeKey(s) && !strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 })
 		},
@@ -56,6 +64,10 @@ func endGroupEngine(t *testing.T, f Fetch[Object], opt Options) *Engine[Object] 
 	}
 	return p
 }
+
+// sizeID is a row's identity within its key for the versioned fakes: its
+// Size, its index in the fake's rows.
+func sizeID(o *Object) string { return strconv.FormatInt(o.Size, 10) }
 
 // sizes are rows' Size, their index in the fake's rows.
 func sizes(rows []Row) []int64 {
@@ -127,7 +139,7 @@ func listLastKey(t *testing.T, chain string, fetch Fetch[Object], modified func(
 	case "sequential":
 		opt.Sequential, opt.Resume = true, &Resume{After: "a/1"}
 	}
-	p, err := New(opt, Description[Object]{Target: "test", Listing: Listing, Groups: true, Unbounded: true, Detach: groupSchema.Detach,
+	p, err := New(opt, Description[Object]{Target: "test", Listing: Listing, Groups: true, Unbounded: true, GroupID: sizeID, Detach: groupSchema.Detach,
 		Modified: modified, Size: func(o *Object) int64 { return o.Size }}, fetch)
 	if err != nil {
 		t.Fatal(err)
@@ -195,52 +207,126 @@ func TestEndCheckLastKeyVersionsCut(t *testing.T) {
 // TestEndCheckLastKeyVersionsWhole: on a correct store the scope's last
 // key b has four versions, on one page or across pages (at page size 1 a
 // range's group is open over three), and the confirmation of its versions
-// finds them whole: every chain lists exactly, at one request a claim
-// where they fit a page. Writes during the run are no
-// cut: a newer version of b, and a key ba with versions of its own, both
-// written after the chain listed b (the confirmation sees them, the chain
-// did not): the confirmation counts b's versions from before the run, and
-// stops at ba.
+// finds the chain's last one with nothing after it: every chain lists
+// exactly, at one request a claim where they fit a page. Changes during
+// the run, seen by the confirmation and not by the chain, are no cut: a
+// newer version of b and a key ba with versions of its own written after
+// the chain listed b, whether they carry the run's time or an earlier one
+// (a multipart upload begun before the run); a middle version of b
+// deleted.
 func TestEndCheckLastKeyVersionsWhole(t *testing.T) {
 	v := newVersioned([]string{"a/1", "b"}, func(i int) int { return 1 + 3*i }, 1) // b: rows 1-4
 	// during is the Size of a row written during the run.
 	const during = 99
-	modified := func(o *Object) int64 {
-		if o.Size == during {
-			return time.Now().UnixMicro()
-		}
-		return 1
-	}
-	later := &versioned{rows: append([]Row{{Key: "b", Data: Object{Size: during}}}, v.rows[1:]...)}
+	written := append([]Row{{Key: "b", Data: Object{Size: during}}}, v.rows[1:]...)
 	for range 3 {
-		later.rows = append(later.rows, Row{Key: "ba", Data: Object{Size: during}})
+		written = append(written, Row{Key: "ba", Data: Object{Size: during}})
 	}
-	for _, written := range []bool{false, true} {
+	for _, tc := range []struct {
+		change string
+		later  []Row // the store the confirmation lists (nil: unchanged)
+		stamp  int64 // the time of the rows written during the run (0: now)
+	}{
+		{"none", nil, 0},
+		{"written", written, 0},
+		{"written, an earlier time", written, 1},
+		{"middle version deleted", []Row{v.rows[0], v.rows[1], v.rows[3], v.rows[4]}, 0},
+	} {
+		modified := func(o *Object) int64 {
+			if o.Size == during && tc.stamp == 0 {
+				return time.Now().UnixMicro()
+			}
+			return 1
+		}
+		fetch := v.fetch
+		if tc.later != nil {
+			later := &versioned{rows: tc.later}
+			fetch = func(ctx context.Context, q *Query) (*Page[Object], error) {
+				if q.Prefix == "b" {
+					return later.fetch(ctx, q)
+				}
+				return v.fetch(ctx, q)
+			}
+		}
+		// The pages of b's versions the confirmation lists, and at most one
+		// past them, to ba or the end: one request where they fit a page.
+		n := 4
+		if tc.later != nil {
+			n = len(slices.DeleteFunc(slices.Clone(tc.later), func(r Row) bool { return r.Key != "b" }))
+		}
 		for _, page := range []int{1, 2, 10} {
 			for _, chain := range lastKeyChains {
-				fetch := v.fetch
-				if written {
-					fetch = func(ctx context.Context, q *Query) (*Page[Object], error) {
-						if q.Prefix == "b" {
-							return later.fetch(ctx, q)
-						}
-						return v.fetch(ctx, q)
-					}
-				}
 				rows, st, err := listLastKey(t, chain, fetch, modified, page)
 				checks, requests := st.Get(cEndGroupChecks), st.Get(cEndGroupRequests)
-				// The pages of b's versions (and the newer one written),
-				// and at most one past them, to ba or the end: one request
-				// where they fit a page.
-				n := 4
-				if written {
-					n++
-				}
 				want := checks * int64(n/page+1)
-				if err != nil || !slices.Equal(sizes(rows), []int64{1, 2, 3, 4}) || checks == 0 || requests > want || st.Get(cEndGroupsCut) != 0 {
-					t.Errorf("%s, page %d, written %v: err %v, rows %v, checks %d, requests %d (want at most %d), cut %d: want b's four "+
-						"versions, no cut", chain, page, written, err, sizes(rows), checks, requests, want, st.Get(cEndGroupsCut))
+				if err != nil || !slices.Equal(sizes(rows), []int64{1, 2, 3, 4}) || checks == 0 || requests > want ||
+					st.Get(cEndGroupsCut)+st.Get(cEndGroupAnchorGone) != 0 {
+					t.Errorf("%s, page %d, %s: err %v, rows %v, checks %d, requests %d (want at most %d), cut %d, anchor gone %d: want b's "+
+						"four versions, no cut", chain, page, tc.change, err, sizes(rows), checks, requests, want, st.Get(cEndGroupsCut),
+						st.Get(cEndGroupAnchorGone))
 				}
+			}
+		}
+	}
+}
+
+// TestEndCheckGroupsNeedID: a grouped listing with the end check has no
+// way to confirm a final page's last key without a row identity: the
+// engine refuses to build rather than guess.
+func TestEndCheckGroupsNeedID(t *testing.T) {
+	_, err := New(Options{}, Description[Object]{Target: "test", Listing: Listing, Groups: true, Unbounded: true, Detach: groupSchema.Detach}, nil)
+	if err == nil || !strings.Contains(err.Error(), "GroupID") {
+		t.Fatalf("err %v: want a refusal naming Description.GroupID", err)
+	}
+}
+
+// TestEndCheckLastKeyVersionsDeleted: a page the service calls final cuts
+// b's versions, the scope's last key, and then, before the confirmation, a
+// version of b is deleted (a version delete or a lifecycle expiry). One
+// the chain holds before its last (b1): the confirmation still finds the
+// chain's last (b2) and the cut version after it, where a count of them
+// would match. The chain's last version itself (b2, or b3 of an open
+// group): whether the page cut b cannot be told, and it is answered as a
+// cut. A range lists b again and is exact as b stands then; a group
+// emitted in part, or a resumed sequential chain, stops.
+func TestEndCheckLastKeyVersionsDeleted(t *testing.T) {
+	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	first := func(q *Query) bool { return q.Prefix == "" && q.Delimiter == "" && q.After == "a/1" && q.Token == "" }
+	for _, tc := range []struct {
+		name     string
+		page     int
+		versions int
+		match    func(q *Query) bool
+		cut      func(rows []Row) []Row // the final page's rows
+		left     []int                  // the rows of the store after the delete
+		want     []int64                // a range's rows; nil: every chain stops
+		gone     bool                   // the chain's last version is deleted
+	}{
+		{"a version before the chain's last", 10, 3, first, func(r []Row) []Row { return r[1:3] }, []int{0, 2, 3}, []int64{2, 3}, false},
+		{"the chain's last", 10, 3, first, func(r []Row) []Row { return r[1:3] }, []int{0, 1, 3}, []int64{1, 3}, true},
+		{"the open group's last", 1, 4, func(q *Query) bool { return q.Prefix == "" && q.Token == "3" },
+			func(r []Row) []Row { return r[3:4] }, []int{0, 1, 2, 4}, nil, true},
+	} {
+		for _, name := range lastKeyChains {
+			v := newVersioned([]string{"a/1", "b"}, func(i int) int { return 1 + (tc.versions-1)*i }, 1)
+			after := &versioned{}
+			for _, i := range tc.left {
+				after.rows = append(after.rows, v.rows[i])
+			}
+			f := &lying{versioned: v, match: tc.match, page: func(v *versioned) *Page[Object] { return &Page[Object]{Rows: slices.Clone(tc.cut(v.rows))} }}
+			fetch, calls := lieAt(func(ctx context.Context, q *Query) (*Page[Object], error) {
+				if f.told() {
+					return after.fetch(ctx, q)
+				}
+				return f.fetch(ctx, q)
+			}, 200)
+			rows, st, err := listLastKey(t, name, fetch, nil, tc.page)
+			stops := tc.want == nil || name == "sequential"
+			gone := st.Get(cEndGroupAnchorGone)
+			if !f.told() || stops && (!errors.Is(err, source.ErrOmitted) || st.Get(cEndCutEmitted) != 1) ||
+				!stops && (err != nil || !slices.Equal(sizes(rows), tc.want)) || tc.gone != (gone > 0) || !tc.gone && st.Get(cEndGroupsCut) == 0 {
+				t.Errorf("%s, %s: err %v, rows %v, %d requests, cut %d, anchor gone %d, cut emitted %d: want %v (nil: a stop)", tc.name, name,
+					err, sizes(rows), calls.Load(), st.Get(cEndGroupsCut), gone, st.Get(cEndCutEmitted), tc.want)
 			}
 		}
 	}
@@ -360,7 +446,7 @@ func TestEndCheckYoungNewestVersion(t *testing.T) {
 	for _, tc := range []struct{ young, page int }{{1, 10}, {6, 1}} {
 		v := newVersioned([]string{"a", "c"}, func(i int) int { return 1 + tc.young*i }, 1) // c: rows 1..young (newest, young), then one old
 		f := &lying{versioned: v}
-		p, err := New(Options{Workers: 1, PageSize: tc.page}, Description[Object]{Target: "test", Listing: Listing, Groups: true, Unbounded: true,
+		p, err := New(Options{Workers: 1, PageSize: tc.page}, Description[Object]{Target: "test", Listing: Listing, Groups: true, Unbounded: true, GroupID: sizeID,
 			Detach: groupSchema.Detach, Modified: func(o *Object) int64 {
 				if o.Size >= 1 && o.Size <= int64(tc.young) {
 					return time.Now().UnixMicro()
@@ -400,7 +486,7 @@ func TestEndCheckYoungOpenGroupStops(t *testing.T) {
 	f := &lying{versioned: v, match: func(q *Query) bool { return q.Token == "3" },
 		page: func(v *versioned) *Page[Object] { return &Page[Object]{Rows: []Row{v.rows[3]}} }} // b's third version, final
 	p, err := New(Options{Workers: 1, PageSize: 1, SplitCoin: func() bool { return false }}, Description[Object]{Target: "test",
-		Listing: Listing, Groups: true, Unbounded: true, Detach: groupSchema.Detach, Modified: func(o *Object) int64 {
+		Listing: Listing, Groups: true, Unbounded: true, GroupID: sizeID, Detach: groupSchema.Detach, Modified: func(o *Object) int64 {
 			if o.Size >= 5 {
 				return time.Now().UnixMicro()
 			}

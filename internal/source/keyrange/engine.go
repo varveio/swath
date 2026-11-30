@@ -95,6 +95,12 @@ type Description[P any] struct {
 	// GroupOrdinal, when set, must strictly ascend within an equal-key
 	// group, including native page seams and rows suppressed at a bound.
 	GroupOrdinal func(*P) int64
+	// GroupID is a row's identity within its group (S3 versions: the
+	// version id, "null" for one written before versioning), which a
+	// grouped listing with the end check (Unbounded) must set: the check
+	// confirms the last key of a final page by finding the chain's last row
+	// of it in the key's own listing (endcheck.go, wholeGroup).
+	GroupID func(*P) string
 	// GroupHead, when set, marks the rows that may only be the first of
 	// their group (S3 versions: IsLatest, the newest entry of a key, which
 	// S3 lists first). A marked row after its group's first row in the raw
@@ -304,6 +310,9 @@ func New[P any](opt Options, d Description[P], fetch Fetch[P]) (*Engine[P], erro
 	}
 	if d.Groups && d.Detach == nil {
 		return nil, fmt.Errorf("%s: a grouped listing needs Description.Detach", d.Target)
+	}
+	if d.Groups && d.Unbounded && d.GroupID == nil {
+		return nil, fmt.Errorf("%s: a grouped listing with the end check needs Description.GroupID", d.Target)
 	}
 	if opt.Workers < 1 {
 		opt.Workers = 1
@@ -666,15 +675,10 @@ func (p *Engine[P]) expandSequential(ctx context.Context, e source.Emitter[Range
 					j--
 				}
 				grp.run = int64(n - j)
-				olds := p.olds(rows[j:])
 				if j == 0 {
 					grp.run = first
-					if grp.open && rows[0].Key == top {
-						olds += grp.olds
-					}
 				}
-				grp.olds = olds
-				grp.open = out.Truncated
+				grp.open, grp.tail = out.Truncated, p.rowID(&rows[n-1])
 				if j == 0 && out.Truncated {
 					p.c.Inc(cGroupsOpenPages)
 				}

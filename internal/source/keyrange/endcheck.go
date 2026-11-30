@@ -318,32 +318,37 @@ func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder
 
 // wholeGroup confirms, in group mode, a claim after l that stands (ends):
 // a store that ends a listing early may have cut l's versions, the last
-// key of the page, with no key after l to contradict the claim. When the
-// chain holds rows of l (lastRows: g, the page's rows and c, its last
-// emitted key) l's versions are listed by l's own prefix with no
-// start-after (the shape those services answer whole, as exists), as far
-// as they go (a key that extends l ends them): more of them from before the
-// run than the chain holds is a cut (end_check.groups_cut), answered as
-// keys following l: follow, and l is listed again whole (regroup), or the
-// run stops where it cannot be (cut). Versions written since the run
-// started, or deleted, are no cut. On a correct store it costs one request
-// a claim, more where l has more versions than a page
-// (end_check.group_requests). The loop ends on any answer: a page returns
-// when it holds a key other than l, is the last, or brings the old rows of
-// l past what the chain holds; else it is a truncated page of l alone,
-// which list's chain check (observe) refuses when its token is missing or
-// repeats one within the token window, as for the chain's own open group.
-// A service that sends fresh tokens with young versions of l forever is
-// followed as that group would be, until the command's watchdog stops the
-// run as stuck.
+// key of the page, with no key after l to contradict the claim. A store
+// lists a key's versions in one order (S3: newest first) and an early page
+// is a prefix of that listing, so the chain's rows of l are a prefix of
+// l's versions and a cut takes a tail. When the chain holds rows of l
+// (anchor: g, the page's rows and c, its last emitted key), l's versions
+// are listed by l's own prefix with no start-after (the shape those
+// services answer whole, as exists), as far as they go (a key that extends
+// l ends them), and the chain's last row of l is looked for among them: a
+// version after it is a cut (end_check.groups_cut), answered as keys
+// following l: follow, and l is listed again whole (regroup), or the run
+// stops where it cannot be (cut). A version written since the chain listed
+// l comes before that row, and one deleted is not looked for, so neither
+// is a cut, whatever time it carries; that row itself gone cannot be told
+// from a cut, and is answered as one (end_check.group_anchor_gone). On a
+// correct store it costs one request a claim, more where l has more
+// versions than a page (end_check.group_requests). The loop ends on any
+// answer: a page returns when it holds a key other than l, is the last, or
+// holds a version after the chain's last; else it is a truncated page of l
+// alone, which list's chain check (observe) refuses when its token is
+// missing or repeats one within the token window, as for the chain's own
+// open group. A service that sends fresh tokens with versions of l forever
+// is followed as that group would be, until the command's watchdog stops
+// the run as stuck.
 func (p *Engine[P]) wholeGroup(ctx context.Context, g *groups[P], rows []schema.Row[P], c, l string) (verdict, error) {
-	have, ok := p.lastRows(g, rows, c, l)
+	id, ok := p.anchor(g, rows, c, l)
 	if !ok {
 		return ends, nil
 	}
 	p.c.Inc(cEndGroupChecks)
 	q := &Query{Prefix: l, Max: p.opt.PageSize}
-	listed := int64(0)
+	found := false
 	for {
 		p.c.Inc(cEndGroupRequests)
 		out, err := p.list(ctx, q)
@@ -352,15 +357,17 @@ func (p *Engine[P]) wholeGroup(ctx context.Context, g *groups[P], rows []schema.
 		}
 		i := 0
 		for ; i < len(out.Rows) && out.Rows[i].Key == l; i++ {
-			if p.old(&out.Rows[i]) {
-				listed++
+			if found {
+				p.c.Inc(cEndGroupsCut)
+				return follow, nil
 			}
-		}
-		if listed > have {
-			p.c.Inc(cEndGroupsCut)
-			return follow, nil
+			found = p.d.GroupID(&out.Rows[i].Data) == id
 		}
 		if i < len(out.Rows) || !out.Truncated {
+			if !found {
+				p.c.Inc(cEndGroupAnchorGone)
+				return follow, nil
+			}
 			return ends, nil
 		}
 		q.Token = out.Token

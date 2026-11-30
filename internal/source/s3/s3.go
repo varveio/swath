@@ -246,6 +246,10 @@ func NewVersions(ctx context.Context, opt Options) (*VersionsProvider, error) {
 		// LastModified is its initiation, so a newer version may carry an
 		// older time.
 		GroupHead: func(v *Version) bool { return v.IsLatest },
+		// A version id is unique within its key ("null" for the one written
+		// before versioning, delete markers included): the end check finds
+		// the chain's last version of a key by it.
+		GroupID:   func(v *Version) string { return v.VersionID },
 		Size:      func(v *Version) int64 { return v.Size },
 		Counters:  versionsCounters,
 		Unbounded: true,
