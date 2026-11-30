@@ -61,10 +61,15 @@ const (
 	reasonExplicitTree  = "explicit_tree"  // ListingTree
 )
 
+// DiagRangeCommand is the command that lists Cloudflare R2 by key ranges,
+// for an experiment (Options.RangeOnR2): the refusals elsewhere name it.
+const DiagRangeCommand = "swath diag list --s3-listing range"
+
 // Notices of the listing's choice (Options.Warn).
 const (
-	r2Notice       = "Cloudflare R2 does not list keys in byte order: listing folder by folder (--s3-listing tree), each folder read whole and sorted; --s3-listing range lists by key ranges, which can miss keys there without an error"
+	r2Notice       = "Cloudflare R2 does not list keys in byte order: listing folder by folder (--s3-listing tree), each folder read whole and sorted"
 	r2RangeWarning = "--s3-listing range on Cloudflare R2, which does not list keys in byte order: listing by key ranges can miss keys there without an error (--s3-listing tree lists folder by folder)"
+	r2RangeRefusal = "--s3-listing range is refused on Cloudflare R2, which does not list keys in byte order: listing by key ranges can miss keys there without an error. --s3-listing tree, the default there, lists folder by folder; " + DiagRangeCommand + " lists by key ranges, for an experiment"
 )
 
 // listing is how opt lists: the folder walk (tree) or the range engine,
@@ -84,9 +89,18 @@ func (o *Options) listing() (tree bool, reason string, err error) {
 			return true, reasonR2Compat, nil
 		case s == CompatR2:
 			return true, reasonR2Endpoint, nil
+		case o.r2() && !o.RangeOnR2:
+			// An R2 host given another store (--s3-compat s3 or b2), which
+			// auto would list by key ranges: allowing for no difference
+			// does not make R2's order byte order.
+			return false, "", source.Unsupported(fmt.Errorf("--s3-compat %s on Cloudflare R2 lists by key ranges, which R2's "+
+				"order can miss keys in without an error: give --s3-listing tree to list folder by folder (%s lists by key ranges, for an experiment)", s, DiagRangeCommand))
 		}
 		return false, reasonDefault, nil
 	case ListingRange:
+		if o.r2() && !o.RangeOnR2 {
+			return false, "", source.Unsupported(errors.New(r2RangeRefusal))
+		}
 		return false, reasonExplicitRange, nil
 	case ListingTree:
 		return true, reasonExplicitTree, nil
@@ -129,16 +143,21 @@ func (o *Options) endpoint() string {
 var errTreeOpen = errors.New("s3: this listing is a folder walk (Options.Listing, or an R2 endpoint): open it with Open")
 
 // treeRefusal is why the folder walk cannot serve opt: a range-engine
-// control or a versions listing given with it, or nil.
+// control or a versions listing given with it, or nil. On R2, where
+// --s3-listing range is refused, the way to key ranges is swath diag,
+// whether the walk was chosen for R2 or asked for.
 func treeRefusal(opt *Options, reason string) error {
-	why := "--s3-listing tree walks folders"
+	why, ranges := "--s3-listing tree walks folders", "--s3-listing range"
 	if r2Reason(reason) {
 		why = "on Cloudflare R2 the listing walks folders (--s3-listing tree), since R2 does not list keys in byte order"
+	}
+	if r2Reason(reason) || opt.r2() {
+		ranges = DiagRangeCommand
 	}
 	control := ""
 	switch p := opt.Policy; {
 	case opt.AllVersions:
-		return source.Unsupported(fmt.Errorf("--all-versions lists with ListObjectVersions, by key ranges, and %s, which lists current objects only (--s3-listing range lists versions, at the risk of missing keys where the store does not list in byte order)", why))
+		return source.Unsupported(fmt.Errorf("--all-versions lists with ListObjectVersions, by key ranges, and %s, which lists current objects only (%s lists versions, at the risk of missing keys where the store does not list in byte order)", why, ranges))
 	case p.Sequential:
 		control = "--sequential"
 	case p.MaxKeys != 0:
@@ -154,5 +173,5 @@ func treeRefusal(opt *Options, reason string) error {
 	default:
 		return nil
 	}
-	return source.Unsupported(fmt.Errorf("%s is an option of the listing by key ranges, and %s: give --s3-listing range to list by key ranges", control, why))
+	return source.Unsupported(fmt.Errorf("%s is an option of the listing by key ranges, and %s: give %s to list by key ranges", control, why, ranges))
 }

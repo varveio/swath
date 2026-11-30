@@ -765,6 +765,10 @@ func runDu(ctx context.Context, args []string, stdout io.Writer) error {
 // command is one of the list commands: swath list, swath du (a count that
 // totals per prefix), and the swath diag forms of list and count; embed is
 // a swath list a program that embeds swath runs (List), nil for Main's.
+// diag is also set for swath resume, whatever command the run recorded: it
+// takes the diagnostic flags, and its source is told it serves a
+// diagnostic command (registry.Request.Diag), so a run that swath diag
+// list started continues.
 type command struct {
 	diag, count, du bool
 	embed           *embedding
@@ -1025,7 +1029,7 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 		original = given
 	}
 	cfg := inventory.Config{
-		Source: inventory.SourceConfig{URI: root, OriginalURI: original, Options: o.sources[pf.Scheme], SeedFrom: o.seedFrom, Narrowing: narrowing, Held: cmd.held()},
+		Source: inventory.SourceConfig{URI: root, OriginalURI: original, Options: o.sources[pf.Scheme], SeedFrom: o.seedFrom, Narrowing: narrowing, Held: cmd.held(), Diag: cmd.diag},
 		// A text file is always replaced (written beside its name and
 		// renamed into place): --overwrite asks for what happens anyway.
 		Output: inventory.OutputConfig{Replace: o.overwrite && o.text == nil, Resume: resumed, NoJournal: o.noJournal, Text: o.text},

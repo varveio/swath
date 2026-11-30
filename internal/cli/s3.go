@@ -128,7 +128,7 @@ func s3Flags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
 	Define(f, Flag{Name: "s3-dualstack", Familiar: []string{"dualstack"}, Value: tracked(&o.DualStack, true, &o.dualStackSet), Usage: "use the dual-stack (IPv6) endpoint",
 		Long: "Default: AWS_USE_DUALSTACK_ENDPOINT. Refused with --endpoint-url, where it would select nothing."})
 	Define(f, Flag{Name: "s3-compat", Metavar: "auto|s3|r2|b2", Default: string(s3.CompatAuto), Usage: "the S3-compatible store the bucket is on",
-		Long: "auto: by the endpoint's host name: Cloudflare R2 (*.r2.cloudflarestorage.com) is r2, Backblaze B2 (*.backblazeb2.com) is b2, any other s3. r2 does not list keys in byte order, so --s3-listing auto lists it folder by folder; b2 has its versions pages repaired and its 1,024-byte keys listed past. Give r2 or b2 for that store behind another host name, s3 to allow for no difference.",
+		Long: "auto: by the endpoint's host name: Cloudflare R2 (*.r2.cloudflarestorage.com) is r2, Backblaze B2 (*.backblazeb2.com) is b2, any other s3. r2 does not list keys in byte order, so --s3-listing auto lists it folder by folder; b2 has its versions pages repaired and its 1,024-byte keys listed past. Give r2 or b2 for that store behind another host name, s3 to allow for no difference; on an R2 host, s3 or b2 lists by key ranges, which only swath diag does.",
 		Value: Func(func(v string) error {
 			c, err := s3.ParseCompat(v)
 			if err != nil {
@@ -139,7 +139,7 @@ func s3Flags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
 		})})
 	Define(f, Flag{Name: "s3-listing", Metavar: "auto|range|tree", Default: string(s3.ListingAuto),
 		Usage: "list by key ranges (range) or folder by folder (tree)",
-		Long:  "auto: key ranges, except on Cloudflare R2 (--s3-compat), which does not list keys in byte order: folder by folder there. tree lists each folder by continuation tokens, read whole and sorted in memory; no --all-versions. Part of the resume identity.",
+		Long:  "auto: key ranges, except on Cloudflare R2 (--s3-compat), which does not list keys in byte order: folder by folder there, and range only with swath diag. tree lists each folder by continuation tokens, read whole and sorted in memory; no --all-versions. Part of the resume identity.",
 		Value: Func(func(v string) error {
 			l, err := s3.ParseListing(v)
 			o.Listing = l
@@ -168,6 +168,9 @@ func openS3(ctx context.Context, req registry.Request) (registry.Source, error) 
 		return nil, fmt.Errorf("S3: options are %T, not *s3.Options", req.Options)
 	}
 	opt.Workers, opt.Warn = req.Workers, req.Warn
+	if req.Diag {
+		opt.RangeOnR2 = true // swath diag lists Cloudflare R2 by key ranges, for an experiment
+	}
 	if req.Resume && req.Recorded != nil && (opt.Listing == s3.ListingAuto || opt.Listing == "") {
 		// A run whose recorded command names no listing continues as its
 		// journal says it listed: folder by folder when its identity
@@ -216,7 +219,7 @@ func (o *s3TreeSource) Run(ctx context.Context, env registry.Env) (order.Stats, 
 	}
 	st, enc, err := o.Bound.Run(ctx, env)
 	if le := (*tree.FolderLimitError)(nil); errors.As(err, &le) {
-		err = fmt.Errorf("%w; --s3-listing range lists by key ranges and holds no folder (on Cloudflare R2 it can miss keys without an error)", err)
+		err = fmt.Errorf("%w; --s3-listing range lists by key ranges and holds no folder (on Cloudflare R2 only %s does, and it can miss keys there without an error)", err, s3.DiagRangeCommand)
 	}
 	return st, enc, err
 }

@@ -143,7 +143,7 @@ type ListOptions struct {
 	S3Compat string `flag:"s3-compat"`
 	// S3Listing is auto, range or tree ("" for auto): tree lists a
 	// bucket folder by folder, which auto does on Cloudflare R2
-	// (S3Compat).
+	// (S3Compat), where range is refused.
 	S3Listing string `flag:"s3-listing"`
 }
 
@@ -156,7 +156,7 @@ type ListOptions struct {
 // URI or Prefix by a path, and never closes Dir. A symbolic link is listed
 // as itself; a directory that cannot be read is not covered, as for a
 // Source path. The output may lie inside the tree, which then leaves it
-// out, but may not be Dir itself. Linux and macOS only.
+// out, but may not be Dir itself. Linux, macOS and Windows.
 //
 // A local listing keeps no journal (docs/resume-and-refresh.md): a run
 // from a held root that did not complete is not resumable and is run

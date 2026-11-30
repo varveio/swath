@@ -4,6 +4,8 @@
 package keyrange
 
 import (
+	"fmt"
+
 	"github.com/varveio/swath/internal/counters"
 )
 
@@ -187,6 +189,21 @@ const (
 	cEndFloor
 	cEndLadderWaits
 	cEndNewWrites
+	cEndRelistedRows
+	cEndYoung
+	cEndUnconfirmed
+	cEndYoungContinued
+	cEndYoungPages
+	cEndRanOutLadder
+	cEndRanOutExists
+	cEndRanOutFollows
+	cEndYoungSettled
+	cEndCutEmitted
+	cEndGroupChecks
+	cEndGroupRequests
+	cEndGroupsCut
+	cEndGroupAnchorGone
+	cEndCutAgain
 	numCounters
 )
 
@@ -366,13 +383,28 @@ var Counters = table([numCounters]counters.Def{
 	cEndAskedAgain:                d("end_check.asked_again", counters.Count, "requests", "contradicted pages asked again after their last key (also counted in requests)", "end_check"),
 	cEndRacedNew:                  d("end_check.raced_new_keys", counters.Count, "pages", "contradicted pages asked again that listed keys after them: written meanwhile, or a service whose listing lags; the page was not final and the chain went on after it", "end_check"),
 	cEndRacedGone:                 d("end_check.raced_gone", counters.Count, "pages", "contradicting keys or folders that no longer existed when asked (deleted meanwhile, or written since the run started): the claim went to a ladder", "end_check"),
-	cEndOmitted:                   d("end_check.omitted", counters.Count, "pages", "pages still contradicted after being asked again 3 times: the service omitted keys and the run failed (cause omitted_keys)", "end_check"),
+	cEndOmitted:                   d("end_check.omitted", counters.Count, "pages", fmt.Sprintf("pages still contradicted after being asked again %d times: the service omitted keys and the run failed (cause omitted_keys)", endTries), "end_check"),
 	cEndLadders:                   d("end_check.ladders", counters.Count, "claims", "claims nothing the run had seen contradicted, confirmed by asking whether any key follows them (one round trip of max-keys 1 requests, one per folder level and two per level above)", "end_check"),
 	cEndLadderRequests:            d("end_check.ladder_requests", counters.Count, "requests", "the ladders' requests (also counted in requests)", "end_check"),
 	cEndLadderFound:               d("end_check.ladder_found", counters.Count, "claims", "claims a ladder found a key after: contradicted, and asked again (also in end_check.contradicted)", "end_check"),
 	cEndFloor:                     d("end_check.floor", counters.Count, "claims", "claims at or above one a ladder already confirmed: nothing follows them, at no request", "end_check"),
 	cEndLadderWaits:               d("end_check.ladder_waits", counters.Count, "claims", "claims that waited for a ladder in flight from at or below them instead of asking their own (then counted in floor, or contradicted by the key it found)", "end_check"),
-	cEndNewWrites:                 d("end_check.new_writes", counters.Count, "pages", "pages asked again that listed after the claim only keys modified since the run started, not the witness: no answer, asked again", "end_check"),
+	cEndNewWrites:                 d("end_check.new_writes", counters.Count, "pages", "pages asked again that listed after the claim only keys modified since the run started, not reaching the witness: no answer, asked again", "end_check"),
+	cEndRelistedRows:              d("end_check.relisted_rows", counters.Count, "rows", "group mode: rows of the last key of a page the service called final while keys followed, dropped and listed again whole (the service may have cut its versions)", "end_check"),
+	cEndYoung:                     d("end_check.young_witnesses", counters.Count, "requests", "contradicting keys that stand only by keys modified since the run started (less a minute), asked again: the claim stands once the answer reaches one, an omission when the service keeps ending below it; never a reason to go on", "end_check"),
+	cEndUnconfirmed:               d("end_check.unconfirmed", counters.Count, "claims", fmt.Sprintf("claims behind more than %d pages of keys modified since the run started, which reached neither a key from before the run nor the witness (end_check.ran_out_*): the end was not confirmed, no omission known, and the run failed (cause omitted_keys; list again): the second on a range, on a chain that cannot list on, or where listing on would list again a key whose versions the range emitted in part (the first is end_check.young_continued)", youngPages), "end_check"),
+	cEndYoungContinued:            d("end_check.young_continued", counters.Count, "claims", fmt.Sprintf("claims behind more than %d pages of keys modified since the run started, as end_check.unconfirmed, after which the chain listed on, once per range (its children and a seed's tiles included): never certified, never a floor; a second on the same range is end_check.unconfirmed", youngPages), "end_check"),
+	cEndYoungPages:                d("end_check.young_pages", counters.Count, "requests", fmt.Sprintf("pages the end check's searches (ladder steps, witness checks, claims asked again) read past keys modified since the run started, after each search's first page, looking for a key from before the run or the witness: as far as %d a search (also counted in requests)", youngPages), "end_check"),
+	cEndRanOutLadder:              d("end_check.ran_out_ladder", counters.Count, "searches", fmt.Sprintf("ladder steps that read %d pages past young keys without a key from before the run (end_check.young_pages): the claim unsettled, unless another step found a key", youngPages), "end_check"),
+	cEndRanOutExists:              d("end_check.ran_out_exists", counters.Count, "searches", fmt.Sprintf("witness checks that read %d pages past the witness's young keys or versions without an older one: whether the witness is young is not known, the claim unsettled", youngPages), "end_check"),
+	cEndRanOutFollows:             d("end_check.ran_out_follows", counters.Count, "searches", fmt.Sprintf("claims asked again after a young witness whose answer read %d pages past young keys, reaching neither a key from before the run nor the witness: the claim unsettled", youngPages), "end_check"),
+	cEndYoungSettled:              d("end_check.young_settled", counters.Count, "pages", "claims asked again after a young witness whose answer listed keys up to it, none from before the run: the claim stands (it may have been true when it was made)", "end_check"),
+	cEndCutEmitted:                d("end_check.cut_emitted", counters.Count, "pages", "group mode: pages called final while keys followed, or whose last key's versions were cut (end_check.groups_cut, end_check.group_anchor_gone), whose last key's versions the chain had already emitted in part (a range's open group, or a resumed sequential chain, which emits pages whole): they cannot be listed again whole, and the run failed (cause omitted_keys; list again rather than resume)", "end_check"),
+	cEndGroupChecks:               d("end_check.group_checks", counters.Count, "claims", "group mode: claims that stood whose last key's versions the chain held, confirmed by listing that key's own prefix with no start-after and finding the chain's last version of it there (a page called final may cut a key's versions with nothing after it to contradict it)", "end_check"),
+	cEndGroupRequests:             d("end_check.group_requests", counters.Count, "requests", "the requests of end_check.group_checks: one a claim, more where the key has more versions than a page (also counted in requests)", "end_check"),
+	cEndGroupsCut:                 d("end_check.groups_cut", counters.Count, "claims", "group mode: claims whose last key's own listing held a version after the chain's last version of it (end_check.group_checks): the page cut them, and the chain lists the key again whole (end_check.relisted_rows) or the run fails (end_check.cut_emitted)", "end_check"),
+	cEndGroupAnchorGone:           d("end_check.group_anchor_gone", counters.Count, "claims", "group mode: claims whose last key's own listing no longer held the chain's last version of it (deleted since): whether the page cut the key cannot be told, so it is answered as a cut (end_check.groups_cut's outcomes)", "end_check"),
+	cEndCutAgain:                  d("end_check.cut_again", counters.Count, "ranges", fmt.Sprintf("group mode: ranges the service answered %d times in a row with a page ended early, nothing emitted between, the last time inside the entries of a key (contradicted, or found cut by end_check.group_checks) the range would list again whole: the run failed (cause omitted_keys)", endTries+1), "end_check"),
 })
 
 // pivotBy is the accepted-split counter of each pivot source (density is

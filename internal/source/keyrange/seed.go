@@ -88,6 +88,9 @@ type seedBudget struct {
 	requests, trips int
 	cut             bool
 	cutBy           seedStop
+	// ranOut: the first page's end check ran out past young keys and the
+	// seed tiled on (the verdict unsettled); its tiles inherit it.
+	ranOut bool
 }
 
 // follow charges one more request to a chain that has sent k in the wave
@@ -303,6 +306,9 @@ func (p *Engine[P]) expandSeed(ctx context.Context, e source.Emitter[Range, P]) 
 		lo = sentinel
 	}
 	tiles = append(tiles, Range{lo: lo, open: true, id: p.ids.Add(1), born: fromSeed})
+	for i := range tiles {
+		tiles[i].ranOut = b.ranOut
+	}
 	// K is a real key and may not be a bound the provider accepts: the
 	// resume tile starts at its longest accepted prefix and drops keys up to
 	// K there.
@@ -362,11 +368,17 @@ func (p *Engine[P]) seedFirst(ctx context.Context, nodes []seedNode, b *seedBudg
 	if !page.Truncated && start != "" && p.endChecks() {
 		// A resume's first page that says the scope ends there is checked
 		// as a range's end (endcheck.go).
-		more, _, cerr := p.checkEnd(ctx, q, page, start)
+		v, _, cerr := p.checkEnd(ctx, q, page, chainEnd[P]{c: start, g: &groups[P]{}, emitted: start, resume: after})
 		if cerr != nil {
 			return chains, nil, false, cerr
 		}
-		if more {
+		if v == unsettled {
+			// The seed's first page is checked once: it lists on, its
+			// tiles marked.
+			b.ranOut = true
+			p.c.Inc(cEndYoungContinued)
+		}
+		if v != ends {
 			// Keys follow after all: the page is discarded and the seed
 			// tiles from start, its delimiter requests asked again (they
 			// were cancelled).

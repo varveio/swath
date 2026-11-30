@@ -35,7 +35,7 @@ type tokenCheck struct {
 	mu   sync.Mutex
 	want map[string]next // by the token whose page is checked
 
-	pages, requests, unverified atomic.Int64
+	pages, requests, unverified, repaired atomic.Int64
 }
 
 // next is where the page after a token must begin: at key, or nowhere
@@ -63,6 +63,39 @@ func tokenRisk(s string) bool {
 		i += n
 	}
 	return false
+}
+
+// textToken sets a truncated page's continuation token back to the entry
+// it stands for: when the page ends on an entry XML cannot carry
+// (tokenRisk) and the token is exactly that entry in its XML text form
+// (xmlTextForm), the store wrote the page's last entry into the token as
+// text and would resume from the changed bytes, past keys. versitygw 1.11
+// (POSIX backend) and Tigris write tokens so, and resume exactly from the
+// key itself (measured 2026-11-29). The check still runs on the page after
+// it. Any other token is the store's own and is sent as it came: AWS's is
+// opaque, and Ceph RGW's reads back as the key.
+//
+// The rule is an inference, safe by its scope. The text form differs from
+// the key (a token that is the key is kept), so it holds U+FFFD where the
+// key holds a character XML cannot carry, which an opaque ASCII token such
+// as AWS's never does. A store whose own token were that string by chance
+// is sent the key: it refuses it and the run stops
+// (TestTextTokenOpaqueCoincidence), or it resumes from the key. A next
+// page that begins at or before the key is refused on every path (the
+// range engine's order check, the folder walk's entry listed twice, the
+// live page's order check). A store that resumed past keys from the key
+// itself could not be seen on the folder and live paths; none measured
+// does.
+func textToken(out *client.Page) bool {
+	if !out.IsTruncated || out.NextContinuationToken == "" {
+		return false
+	}
+	last := lastEntry(out)
+	if !tokenRisk(last) || out.NextContinuationToken == last || out.NextContinuationToken != xmlTextForm(last) {
+		return false
+	}
+	out.NextContinuationToken = last
+	return true
 }
 
 // safeBound is the longest prefix of s that AcceptBound takes: s cut before

@@ -151,7 +151,7 @@ func TestScannerMatchesOld(t *testing.T) {
 
 // The classes of text genDoc writes into the fields the scanner reads.
 // The URL classes count only in fields that are URL-decoded (keys,
-// prefixes, key markers) of a document that says EncodingType url.
+// prefixes, the NextKeyMarker) of a document that says EncodingType url.
 const (
 	clEntity    = "entity"        // &amp; &quot; &lt; &gt; &apos;
 	clCharRef   = "charref"       // &#65; &#x42; &#xE9;
@@ -452,8 +452,10 @@ func genDoc(r *rand.Rand) ([]byte, docInfo) {
 			g.scalar(c, "int", in && !g.info.versions, false)
 		case "NextContinuationToken":
 			g.scalar(c, "string", in && !g.info.versions, false)
-		case "NextKeyMarker", "Prefix", "KeyMarker":
+		case "NextKeyMarker":
 			g.scalar(c, "key", in && g.info.versions, true)
+		case "Prefix", "KeyMarker": // echoes: skipped, whatever they hold
+			g.scalar(c, "key", false, false)
 		case "NextVersionIdMarker":
 			g.scalar(c, "string", in && g.info.versions, false)
 		default:
