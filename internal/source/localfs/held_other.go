@@ -34,5 +34,24 @@ func (o *Opened) Lookup(context.Context, string) (LookupResult, error) {
 // OpenLive is not supported here: a held root is listed on Linux and
 // macOS only (listing.ErrUnsupported).
 func OpenLive(*os.File) (live.Store, error) {
-	return nil, fmt.Errorf("%w: a local source lists on Linux and macOS only", listing.ErrUnsupported)
+	return nil, errLiveUnsupported
+}
+
+var errLiveUnsupported = fmt.Errorf("%w: a local source lists on Linux and macOS only", listing.ErrUnsupported)
+
+// Live is a held directory's live store, which OpenLive does not open
+// here.
+type Live struct{}
+
+// OpenRows is not supported here (listing.ErrUnsupported).
+func OpenRows(live.Store, Options) (*Live, error) { return nil, errLiveUnsupported }
+
+// WalkRows is not supported here (listing.ErrUnsupported).
+func (*Live) WalkRows(context.Context, listing.WalkRequest, func(listing.WalkBatch) error, func([]Row)) (listing.WalkSummary, error) {
+	return listing.WalkSummary{}, errLiveUnsupported
+}
+
+// LookupRow is not supported here (listing.ErrUnsupported).
+func (*Live) LookupRow(context.Context, string) (LookupResult, error) {
+	return LookupResult{}, errLiveUnsupported
 }
