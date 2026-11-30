@@ -123,7 +123,7 @@ func buildFidelityTree(t *testing.T, root string) {
 		case e.kind == "fifo":
 			err = unix.Mkfifo(p, 0o600)
 		case e.kind == "socket":
-			err = bindSocket(p)
+			err = bindSocket(t, p)
 		case strings.HasSuffix(e.name, "/"):
 			err = os.MkdirAll(p, 0o700)
 		default:
@@ -139,14 +139,18 @@ func buildFidelityTree(t *testing.T, root string) {
 	setTimes(t, root)
 }
 
-// bindSocket leaves a socket's name at p.
-func bindSocket(p string) error {
+// bindSocket leaves a socket's name at p. It binds the name relative to
+// p's directory, which it makes the test's working directory for the rest
+// of the test: a socket's address holds at most 104 bytes on macOS (108 on
+// Linux), which a path under t.TempDir() there can pass.
+func bindSocket(t *testing.T, p string) error {
 	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
 	if err != nil {
 		return err
 	}
 	defer unix.Close(fd)
-	return unix.Bind(fd, &unix.SockaddrUnix{Name: p})
+	t.Chdir(filepath.Dir(p))
+	return unix.Bind(fd, &unix.SockaddrUnix{Name: filepath.Base(p)})
 }
 
 // setTimes gives every entry below root, symbolic links included, its own
