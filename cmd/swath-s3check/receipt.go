@@ -68,7 +68,8 @@ type receipt struct {
 	Tool        string     `json:"tool"`
 	Version     string     `json:"version"`
 	Started     time.Time  `json:"started"`
-	Endpoint    string     `json:"endpoint"` // scheme, host and path, or "redacted"
+	Target      string     `json:"target,omitempty"` // --target: the store's name
+	Endpoint    string     `json:"endpoint"`         // scheme, host and path, or "redacted"
 	Region      string     `json:"region"`
 	Bucket      string     `json:"bucket"`
 	Versions    string     `json:"versions_bucket,omitempty"`
@@ -80,6 +81,7 @@ type receipt struct {
 	Interrupted bool       `json:"interrupted,omitempty"` // the checks after the last result were not run
 	Kept        bool       `json:"kept,omitempty"`        // -keep or -plant-only: no cleanup ran
 	Leftovers   []string   `json:"leftovers,omitempty"`   // objects the cleanup could not delete
+	Error       string     `json:"error,omitempty"`       // what ended the run early: a preflight that failed, a cleanup that could not run
 }
 
 // runConfig is what repeating a run needs beyond its endpoint, buckets

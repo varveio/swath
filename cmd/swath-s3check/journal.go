@@ -43,12 +43,12 @@ const (
 
 // The stores a run writes to, by the names the journal binds.
 const (
-	bucketStore   = "bucket"   // -bucket
-	versionsStore = "versions" // -versions-bucket
+	bucketStore   = "bucket"   // --bucket
+	versionsStore = "versions" // --versions-bucket
 )
 
 // journal records every write of a run on disk before it is sent, so the
-// cleanup, in this run or a later one (-cleanup), deletes what the run
+// cleanup, in this run or a later one (the cleanup command), deletes what the run
 // wrote and nothing else.
 type journal struct {
 	mu  sync.Mutex
@@ -227,7 +227,7 @@ func readJournal(path string) ([]entry, error) {
 	return es, nil
 }
 
-// storedKeys is what a -plant-only run's journal says the store holds: the
+// storedKeys is what a fixture plant run's journal says the store holds: the
 // keys of the listing bucket whose PUT was acknowledged, and the run's
 // prefix.
 func storedKeys(es []entry) (map[string]bool, string) {

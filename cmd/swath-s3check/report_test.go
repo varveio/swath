@@ -43,8 +43,8 @@ func TestReportGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if code := (&options{report: path}).main(&out, io.Discard); code != 0 {
-		t.Fatalf("-report exits %d", code)
+	if err := report(&out, path); err != nil {
+		t.Fatalf("report: %v", err)
 	}
 	got := out.String()
 	if strings.Contains(got, canary) {
@@ -98,7 +98,7 @@ func TestReportRefusesWhatIsNotAReceipt(t *testing.T) {
 			t.Fatal(err)
 		}
 		var out bytes.Buffer
-		if code := (&options{report: path}).main(&out, io.Discard); code != 2 || out.Len() > 0 {
+		if code := run([]string{"report", path}, &out, io.Discard); code != 2 || out.Len() > 0 {
 			t.Errorf("%s: exit %d, output %q", body, code, out.String())
 		}
 	}
@@ -206,7 +206,7 @@ func TestReportWriteFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	var errs bytes.Buffer
-	if code := (&options{report: path}).main(&failingWriter{n: 100}, &errs); code != 2 || !strings.Contains(errs.String(), "no space left on device") {
+	if code := run([]string{"report", path}, &failingWriter{n: 100}, &errs); code != 2 || !strings.Contains(errs.String(), "no space left on device") {
 		t.Errorf("exit %d, stderr %q", code, errs.String())
 	}
 }

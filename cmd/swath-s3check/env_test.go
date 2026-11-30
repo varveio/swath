@@ -234,14 +234,24 @@ func newCLI(t *testing.T) *cli {
 	t.Setenv("AWS_SESSION_TOKEN", "")
 	t.Setenv("AWS_CONFIG_FILE", os.DevNull)
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", os.DevNull)
+	t.Setenv("AWS_REGION", "")
+	t.Setenv("AWS_DEFAULT_REGION", "")
+	t.Setenv("AWS_CA_BUNDLE", "")
 	return &cli{f: f, endpoint: srv.URL}
 }
 
-// run runs the command with args after -endpoint and -bucket, and returns
-// its exit status and what it printed (stdout, then stderr).
+// run runs the command args (its name first) with --endpoint, --bucket
+// and --timeout after them, and returns its exit status and what it
+// printed (stdout, then stderr).
 func (c *cli) run(args ...string) (int, string) {
+	return c.exec(append(args, "--endpoint", c.endpoint, "--bucket", "bkt", "--timeout", "5s")...)
+}
+
+// exec runs the command line args as given: a printed command, word for
+// word.
+func (c *cli) exec(args ...string) (int, string) {
 	var stdout, stderr bytes.Buffer
-	code := run(append([]string{"-endpoint", c.endpoint, "-bucket", "bkt", "-timeout", "5s"}, args...), &stdout, &stderr)
+	code := run(args, &stdout, &stderr)
 	return code, stdout.String() + stderr.String()
 }
 
@@ -253,8 +263,8 @@ func (c *cli) held() int {
 }
 
 // printed is the command a run printed after label ("clean up with: "),
-// as arguments to run: what follows the program, read as the shell reads
-// shellJoin's words (a Windows temporary path is quoted).
+// as arguments to run (exec): what follows the program, read as the shell
+// reads shellJoin's words (a Windows temporary path is quoted).
 func printed(t *testing.T, out, label string) []string {
 	t.Helper()
 	for _, line := range strings.Split(out, "\n") {
@@ -311,7 +321,7 @@ func shellWords(t *testing.T, s string) []string {
 // TestShellWordsReadsShellJoin: the tests read back every word shellJoin
 // writes, Windows paths and quotes included.
 func TestShellWordsReadsShellJoin(t *testing.T) {
-	want := []string{`C:\Users\RUNNER~1\AppData\Local\Temp\T\001\run.journal`, "-cleanup", "it's here", "", "a'b'"}
+	want := []string{"cleanup", `C:\Users\RUNNER~1\AppData\Local\Temp\T\001\run.journal`, "--", "-j", "it's here", "", "a'b'"}
 	if got := shellWords(t, shellJoin(want)); !slices.Equal(got, want) {
 		t.Errorf("shellWords(shellJoin(%q)) = %q", want, got)
 	}

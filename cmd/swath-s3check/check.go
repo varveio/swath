@@ -83,6 +83,7 @@ type result struct {
 	Findings  []string   `json:"findings,omitempty"`
 	Refused   []string   `json:"refused,omitempty"` // fixture keys the store refused, with its answer
 	Error     string     `json:"error,omitempty"`
+	SkippedBy skipCause  `json:"skipped_by,omitempty"` // a skipped check's cause: the run or the store
 	Puts      int        `json:"puts"`
 	Requests  int        `json:"requests"`
 	Exchanges []exchange `json:"exchanges,omitempty"`
@@ -144,6 +145,9 @@ func (t *checkRun) rel(key string) string { return strings.TrimPrefix(key, t.pre
 
 // send sends r to s once, recording the exchange.
 func (t *checkRun) send(s *store, r *request) (*response, error) {
+	if t.phase == fixtureOnly { // a dry run sends nothing
+		return nil, errPlanted
+	}
 	t.res.Requests++
 	resp, err := s.send(t.ctx, r)
 	t.res.Exchanges = append(t.res.Exchanges, record(r, resp, err, t.scrub))
@@ -156,6 +160,10 @@ func (t *checkRun) send(s *store, r *request) (*response, error) {
 // lost, or a server error, leaves the intent alone: the cleanup recovers
 // it. A 200 whose body is an S3 error made nothing.
 func (t *checkRun) write(s *store, intent op, r *request) (*response, error) {
+	if t.phase == fixtureOnly { // a dry run names the write, as done and versioned
+		t.collect(r.Key)
+		return &response{Status: http.StatusOK, Header: http.Header{"X-Amz-Version-Id": {"dry-run"}}}, nil
+	}
 	if err := t.j.add(entry{Store: s.name, Op: intent, Key: r.Key}); err != nil {
 		return nil, err
 	}
