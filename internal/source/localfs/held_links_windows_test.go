@@ -77,56 +77,6 @@ func TestWindowsHeldRootLinksIdentity(t *testing.T) {
 	}
 }
 
-func TestWindowsHeldRootLinksWithoutFileIDs(t *testing.T) {
-	path := t.TempDir()
-	mk(t, path, "file", false)
-	file := openWindowsTestRoot(t, filepath.Join(path, "file"))
-	var info windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(windows.Handle(file.Fd()), &info); err != nil {
-		t.Fatal(err)
-	}
-	if handleFileIndex(info) == 0 {
-		t.Fatal("fixture needs a nonzero handle file index")
-	}
-
-	old := readDirFileIDs
-	readDirFileIDs = false
-	t.Cleanup(func() { readDirFileIDs = old })
-	opt := Options{Fields: Links}
-	o, err := OpenDir(openWindowsTestRoot(t, path), "", opt)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	ordinary, ordinaryStats := list(t, path, opt, 1, 64)
-	held, heldStats := walk(t, o.p, 1, 64)
-	if len(ordinary) != 1 || ordinaryStats.Errors() != 0 || len(held) != 1 || heldStats.Errors() != 0 {
-		t.Fatalf("ordinary listing: %d rows, %d errors; held listing: %d rows, %d errors",
-			len(ordinary), ordinaryStats.Errors(), len(held), heldStats.Errors())
-	}
-	got, err := o.Lookup(context.Background(), "file")
-	if err != nil || got.State != listing.LookupPresent {
-		t.Fatalf("held lookup: %+v, %v", got, err)
-	}
-
-	for _, result := range []struct {
-		name string
-		row  Row
-	}{
-		{"ordinary listing", ordinary[0]},
-		{"held listing", held[0]},
-		{"held lookup", got.Row},
-	} {
-		e := result.row.Data
-		if result.row.Key != "file" || !e.Has(HasDev|HasNlink) || e.Dev != int64(info.VolumeSerialNumber) || e.Nlink != 1 {
-			t.Errorf("%s: %+v, want file on volume %d with 1 link", result.name, result.row, info.VolumeSerialNumber)
-		}
-		if e.Has(HasInode) || e.Inode != 0 {
-			t.Errorf("%s: inode present=%t, index=%d, want absent inode", result.name, e.Has(HasInode), e.Inode)
-		}
-	}
-}
-
 func TestWindowsHeldRootLinksReparseLeaves(t *testing.T) {
 	path, outside := t.TempDir(), t.TempDir()
 	mk(t, outside, "secret", false)

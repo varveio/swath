@@ -177,11 +177,9 @@ is submitted, even if submission returns an error.
   absent. The walker opens independent enumeration handles and records its opens and failures in `dir_opens`.
   At the links tier it opens each entry relative to its enumerating directory, with the same no-follow
   flags. It checks the volume serial, directory and reparse attributes, and any file index from enumeration
-  before using the handle's volume serial and link count. The listing keeps the inode from enumeration,
-  which leaves it null when the directory read omits file IDs. The same handle supplies current
+  before using the handle's volume serial, file index and link count. The same handle supplies current
   allocation and size and any requested reparse target. These entry reads are counted in `entry_handles`.
-  Lookup at the links tier reads identity and link count from the handle it already opened and reports
-  the inode only when the volume supports object IDs and opening by file ID.
+  Lookup at the links tier reports identity and link count from the handle it already opened.
 - **A held root's dataset** (`OpenHeld`, Linux, macOS and Windows; `command.ListOptions.Root`, through
   `registry.Request.Held`). `OpenDir` of the whole held tree, with a key base and a label. The key base (`""`
   or a directory key, `HeldRoot.Prefix`) starts every key and is the coverage's prefix, so the manifest's scope;

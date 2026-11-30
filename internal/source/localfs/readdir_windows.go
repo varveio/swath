@@ -143,10 +143,6 @@ type fullDirInfo struct {
 // filesystem has file IDs; tests clear it to read as on one without.
 var readDirFileIDs = true
 
-func supportsFileIDs(flags uint32) bool {
-	return readDirFileIDs && flags&windows.FILE_SUPPORTS_OBJECT_IDS != 0 && flags&windows.FILE_SUPPORTS_OPEN_BY_FILE_ID != 0
-}
-
 // dirBufs are readDir's buffers: 64 KiB, the most Windows 8.1 takes, and
 // room for the longest name.
 var dirBufs = sync.Pool{New: func() any { b := make([]byte, 64<<10); return &b }}
@@ -176,7 +172,7 @@ func readWindowsDir(f *os.File, visit func(*winEntry) error) error {
 	class := uint32(windows.FileFullDirectoryRestartInfo)
 	var flags, serial uint32
 	volume := windows.GetVolumeInformationByHandle(h, nil, 0, &serial, nil, &flags, nil, 0) == nil
-	if volume && supportsFileIDs(flags) {
+	if readDirFileIDs && volume && flags&windows.FILE_SUPPORTS_OBJECT_IDS != 0 && flags&windows.FILE_SUPPORTS_OPEN_BY_FILE_ID != 0 {
 		class = windows.FileIdBothDirectoryRestartInfo
 	}
 	bp := dirBufs.Get().(*[]byte)
@@ -407,7 +403,7 @@ func readHandle(path string, ask handleAsk) (handleRead, error) {
 	case askVolume:
 		if windows.GetVolumeInformationByHandle(h, nil, 0, &out.volume, nil, &flags, nil, 0) == nil {
 			out.hasVolume = true
-			if supportsFileIDs(flags) &&
+			if readDirFileIDs && flags&windows.FILE_SUPPORTS_OBJECT_IDS != 0 && flags&windows.FILE_SUPPORTS_OPEN_BY_FILE_ID != 0 &&
 				windows.GetFileInformationByHandle(h, &bh) == nil {
 				out.fileID = handleFileIndex(bh)
 			}
