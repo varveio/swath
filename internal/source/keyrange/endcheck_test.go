@@ -130,228 +130,53 @@ func TestEndCheckYoungKeyOnly(t *testing.T) {
 	}
 }
 
-// TestEndCheckYoungKeyAfterGoneWitness: the witness past the claim was
-// listed and has been deleted since; the only key after the claim is c/1,
-// young, which the ladder lists. With the witness gone the claim is as
-// TestEndCheckYoungKeyOnly's: a store that keeps ending the listing after
-// a/1 below c/1 omits it, and the run stops with omitted_keys once it has
-// been asked again three times, nothing emitted. The witness is a key, a
-// folder, or a key above c/1 and so the greatest key the run listed, which
-// cannot stand for the young key: the ladder's own young key does.
-func TestEndCheckYoungKeyAfterGoneWitness(t *testing.T) {
-	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
-	for _, gone := range []string{"b/0", "b/", "z/0"} {
-		api := &aged{newSorted([]string{"a/1", "c/1"}, false, 1), map[string]bool{"c/1": true}}
-		inner := fetchFrom(api)
-		omits := func(ctx context.Context, q *Query) (*Page[Object], error) {
-			if q.Prefix == "" && q.After == "a/1" && q.Token == "" {
-				return &Page[Object]{}, nil
-			}
-			return inner(ctx, q)
-		}
-		p, err := New(Options{Workers: 1}, Description[Object]{Target: "test", Listing: Listing, Unbounded: true,
-			Modified: func(o *Object) int64 { return o.Size }}, omits)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.HasSuffix(gone, "/") {
-			p.witness(&Page[Object]{Prefixes: []string{gone}})
-		} else {
-			p.witness(&Page[Object]{Rows: []Row{{Key: gone, Data: Object{Size: 1}}}})
-		}
-		b := &batches{}
-		err = p.expandRange(t.Context(), Range{lo: "a/1", open: true, id: 1, born: fromSeed}, b)
-		if st := p.Stats(); !errors.Is(err, source.ErrOmitted) || st.Get(cEndRacedGone) != 1 || st.Get(cEndYoung) != endTries ||
-			st.Get(cEndAskedAgain) != endTries || len(b.keys) != 0 {
-			t.Errorf("witness %q gone: err %v, listed %q, gone %d, young witnesses %d, asked again %d: want omitted_keys after "+
-				"%d requests asked again, nothing listed", gone, err, b.keys, st.Get(cEndRacedGone), st.Get(cEndYoung), st.Get(cEndAskedAgain), endTries)
-		}
-	}
-}
-
 // errRequestCap ends a check that keeps asking.
 var errRequestCap = errors.New("more requests than the check needs")
 
 // TestEndCheckWitnessGoneAfterLastAsk: the witness b/0 stands while the
 // claim after a/1 is asked again three times, the store ending the listing
 // below it each time, and is deleted before it is asked about again; the
-// ladder then finds c/0, from before the run, or only c/1, young, and the
-// store keeps ending the listing below it. c/0 existed through the three
-// answers, so they omitted it: the run stops with no request asked again.
-// c/1 may have been written after them: it is asked about three times
-// first. Either way the check ends, within a bound of requests.
+// ladder then finds c/0, from before the run, and the store keeps ending
+// the listing below it. c/0 existed through the three answers, so they
+// omitted it: the run stops, with no request asked again, within a bound of
+// requests (a witness replaced at the last ask once went on asking without
+// end).
 func TestEndCheckWitnessGoneAfterLastAsk(t *testing.T) {
 	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
-	for _, c := range []struct {
-		next  string
-		asked int64
-	}{{"c/0", endTries}, {"c/1", 2 * endTries}} {
-		api := &aged{newSorted([]string{"a/1", "b/0", c.next}, false, 1), map[string]bool{"c/1": true}}
-		inner := fetchFrom(api)
-		var mu sync.Mutex
-		claims, requests := 0, 0
-		fetch := func(ctx context.Context, q *Query) (*Page[Object], error) {
-			claim := q.Prefix == "" && q.After == "a/1" && q.Token == ""
-			mu.Lock()
-			requests++
-			if claim {
-				claims++
-			}
-			over, deleted := requests > 100, claims > endTries // the chain's own page and three asked again
-			mu.Unlock()
-			if over {
-				return nil, errRequestCap
-			}
-			if claim {
-				return &Page[Object]{}, nil
-			}
-			pg, err := inner(ctx, q)
-			if err == nil && deleted {
-				pg.Rows = slices.DeleteFunc(pg.Rows, func(r Row) bool { return r.Key == "b/0" })
-			}
-			return pg, err
-		}
-		p, err := New(Options{Workers: 1}, Description[Object]{Target: "test", Listing: Listing, Unbounded: true,
-			Modified: func(o *Object) int64 { return o.Size }}, fetch)
-		if err != nil {
-			t.Fatal(err)
-		}
-		p.witness(&Page[Object]{Rows: []Row{{Key: "b/0", Data: Object{Size: 1}}}})
-		err = p.expandRange(t.Context(), Range{lo: "a/1", open: true, id: 1, born: fromSeed}, &batches{})
-		if st := p.Stats(); !errors.Is(err, source.ErrOmitted) || !strings.Contains(err.Error(), c.next) ||
-			st.Get(cEndRacedGone) != 1 || st.Get(cEndAskedAgain) != c.asked {
-			t.Errorf("then %s: err %v after %d requests, gone %d, asked again %d: want omitted_keys naming it after %d asked again",
-				c.next, err, requests, st.Get(cEndRacedGone), st.Get(cEndAskedAgain), c.asked)
-		}
-	}
-}
-
-// TestEndCheckYoungWitnessReplacedNotOmitted: every answer is the store's
-// true one. The witness b/0 is gone; the ladder lists c/1, written since the
-// chain's page; c/1 is deleted as the claim is asked again, which rightly
-// lists nothing, and another chain then lists d/1, written after that. c/1
-// gone, d/1 stands against the claim: the claim was never asked again
-// since d/1 was written, so nothing is omitted; asked again, the answer
-// lists d/1 and the claim stands.
-func TestEndCheckYoungWitnessReplacedNotOmitted(t *testing.T) {
-	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
-	young := time.Now().UnixMicro()
-	api := &aged{newSorted([]string{"a/1", "c/1", "d/1"}, false, 1), map[string]bool{"c/1": true, "d/1": true}}
-	inner := fetchFrom(api)
-	var p *Engine[Object]
+	inner := fetchFrom(newSorted([]string{"a/1", "b/0", "c/0"}, false, 1))
 	var mu sync.Mutex
-	present := map[string]bool{"a/1": true}
-	claims := 0
+	claims, requests := 0, 0
 	fetch := func(ctx context.Context, q *Query) (*Page[Object], error) {
+		claim := q.Prefix == "" && q.After == "a/1" && q.Token == ""
 		mu.Lock()
-		n := -1
-		if q.Prefix == "" && q.After == "a/1" && q.Token == "" {
-			n = claims
+		requests++
+		if claim {
 			claims++
 		}
-		if n == 1 {
-			delete(present, "c/1") // deleted before the claim is asked again
-		}
+		over, deleted := requests > 100, claims > endTries // the chain's own page and three asked again
 		mu.Unlock()
+		if over {
+			return nil, errRequestCap
+		}
+		if claim {
+			return &Page[Object]{}, nil
+		}
 		pg, err := inner(ctx, q)
-		if err != nil {
-			return nil, err
+		if err == nil && deleted {
+			pg.Rows = slices.DeleteFunc(pg.Rows, func(r Row) bool { return r.Key == "b/0" })
 		}
-		mu.Lock()
-		pg.Rows = slices.DeleteFunc(pg.Rows, func(r Row) bool { return !present[r.Key] })
-		switch n {
-		case 0:
-			present["c/1"] = true // written after the chain's page
-		case 1:
-			present["d/1"] = true // written after the claim was asked again
-		}
-		mu.Unlock()
-		if n == 1 {
-			p.witness(&Page[Object]{Rows: []Row{{Key: "d/1", Data: Object{Size: young}}}}) // another chain lists it
-		}
-		return pg, nil
+		return pg, err
 	}
-	var err error
-	if p, err = New(Options{Workers: 1}, Description[Object]{Target: "test", Listing: Listing, Unbounded: true,
-		Modified: func(o *Object) int64 { return o.Size }}, fetch); err != nil {
+	p, err := New(Options{Workers: 1}, Description[Object]{Target: "test", Listing: Listing, Unbounded: true}, fetch)
+	if err != nil {
 		t.Fatal(err)
 	}
-	p.witness(&Page[Object]{Rows: []Row{{Key: "b/0", Data: Object{Size: 1}}}})
+	p.witness(&Page[Object]{Rows: []Row{{Key: "b/0"}}})
 	err = p.expandRange(t.Context(), Range{lo: "a/1", open: true, id: 1, born: fromSeed}, &batches{})
-	if st := p.Stats(); err != nil || st.Get(cEndRacedGone) != 2 || st.Get(cEndYoungSettled) != 1 || st.Get(cEndOmitted) != 0 {
-		t.Fatalf("err %v, gone %d, young settled %d, omitted %d: want the claim to stand once asked again against d/1",
-			err, st.Get(cEndRacedGone), st.Get(cEndYoungSettled), st.Get(cEndOmitted))
-	}
-}
-
-// TestEndCheckWitnessesKeepGoing: each witness is deleted as it is asked
-// about, and another stands against the claim: keys from before the run
-// (b/1, b/2, ...), which the ladder finds, or young ones (c/1, c/2, ...),
-// each written as the last is deleted and listed by another chain. The
-// check replaces a witness found gone three times; the fourth time it ends
-// the check: keys from before the run follow the claim, so the chain goes
-// on after it; young keys are not chased, and the claim stands.
-func TestEndCheckWitnessesKeepGoing(t *testing.T) {
-	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
-	young := time.Now().UnixMicro()
-	for _, c := range []struct {
-		folder string
-		young  bool
-		more   bool
-	}{{"b/", false, true}, {"c/", true, false}} {
-		keys := []string{"a/1"}
-		ages := map[string]bool{}
-		present := map[string]bool{"a/1": true}
-		for i := 1; i < 10; i++ {
-			k := fmt.Sprintf("%s%d", c.folder, i)
-			keys = append(keys, k)
-			ages[k] = c.young
-			present[k] = !c.young || i == 1
-		}
-		inner := fetchFrom(&aged{newSorted(keys, false, 1), ages})
-		var p *Engine[Object]
-		var mu sync.Mutex
-		fetch := func(ctx context.Context, q *Query) (*Page[Object], error) {
-			if q.Prefix == "" && q.After == "a/1" && q.Token == "" {
-				return &Page[Object]{}, nil // the store keeps ending the listing after a/1
-			}
-			if q.After == "" && q.Max == 1 && strings.HasPrefix(q.Prefix, c.folder) {
-				// Asked about, the witness is deleted; a young one's
-				// successor is written and another chain lists it.
-				var i int
-				fmt.Sscanf(q.Prefix[len(c.folder):], "%d", &i)
-				next := fmt.Sprintf("%s%d", c.folder, i+1)
-				mu.Lock()
-				delete(present, q.Prefix)
-				if c.young {
-					present[next] = true
-				}
-				mu.Unlock()
-				if c.young {
-					p.witness(&Page[Object]{Rows: []Row{{Key: next, Data: Object{Size: young}}}})
-				}
-			}
-			pg, err := inner(ctx, q)
-			if err != nil {
-				return nil, err
-			}
-			mu.Lock()
-			pg.Rows = slices.DeleteFunc(pg.Rows, func(r Row) bool { return !present[r.Key] })
-			mu.Unlock()
-			return pg, nil
-		}
-		var err error
-		if p, err = New(Options{Workers: 1}, Description[Object]{Target: "test", Listing: Listing, Unbounded: true,
-			Modified: func(o *Object) int64 { return o.Size }}, fetch); err != nil {
-			t.Fatal(err)
-		}
-		p.witness(&Page[Object]{Rows: []Row{{Key: "b/0", Data: Object{Size: 1}}}})
-		more, _, err := checkEndOnce(t.Context(), p, &Query{After: "a/1", Max: 5}, &Page[Object]{}, "a/1")
-		if st := p.Stats(); err != nil || more != c.more || st.Get(cEndRacedGone) != endTries+1 || st.Get(cEndGoneAgain) != 1 ||
-			st.Get(cEndWitnessChecks) != endTries+1 {
-			t.Errorf("%s: err %v, more %v, gone %d, gone again %d, witness checks %d: want more %v after %d witnesses found gone",
-				c.folder, err, more, st.Get(cEndRacedGone), st.Get(cEndGoneAgain), st.Get(cEndWitnessChecks), c.more, endTries+1)
-		}
+	if st := p.Stats(); !errors.Is(err, source.ErrOmitted) || !strings.Contains(err.Error(), `"c/0"`) ||
+		st.Get(cEndRacedGone) != 1 || st.Get(cEndAskedAgain) != endTries {
+		t.Fatalf("err %v after %d requests, gone %d, asked again %d: want omitted_keys naming c/0 after %d asked again",
+			err, requests, st.Get(cEndRacedGone), st.Get(cEndAskedAgain), endTries)
 	}
 }
 
@@ -1066,10 +891,10 @@ func TestLadderAfterRefusedKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w, _, err := p.confirm(t.Context(), "a/\x01k1"); err != nil || w != "a/\x01k2" {
+	if w, err := p.confirm(t.Context(), "a/\x01k1"); err != nil || w != "a/\x01k2" {
 		t.Fatalf("confirm after a refused key: %q, %v", w, err)
 	}
-	if w, _, err := p.confirm(t.Context(), "a/\x01k3"); err != nil || w != "" {
+	if w, err := p.confirm(t.Context(), "a/\x01k3"); err != nil || w != "" {
 		t.Fatalf("confirm after the last key: %q, %v", w, err)
 	}
 }

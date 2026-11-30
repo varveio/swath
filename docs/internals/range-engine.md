@@ -119,22 +119,15 @@ before the claim was asked again.
   (`end_check.ladder_waits`). The ranges above the scope's last key end together, so one ladder usually
   covers them all.
 - **A claim contradicted** (`end_check.contradicted`) may be a write or a delete during the run, or a service
-  whose listing lags, so the engine asks again with the requeue backoff, each time after the witness is found
-  again, and calls it an omission after three answers the witness outlived:
+  whose listing lags, so the engine asks again, up to three times with the requeue backoff:
   - the witness, by a listing of its own prefix with no `start-after` (the shape those services answer whole):
-    gone (deleted, or written since the run started), it is replaced (`end_check.raced_gone`). A ladder asks
-    whether a key from before the run follows `L`: one found stood through the answers already asked for, which
-    still count against it. Else, as for any claim a ladder confirms, a young key past `L` stands against it:
-    the greatest the run has listed, or, where that is the witness found gone, the greatest the ladder listed.
-    It may have been written after those answers, so it is asked about three times afresh. With neither, the
-    claim stands. A witness is replaced at most three times: the fourth found gone ends the check
-    (`end_check.gone_again`), the chain going on after `L` where the ladder found a key from before the run,
-    the claim standing where only young keys follow it, so a writer is not chased
-    (`TestEndCheckYoungKeyAfterGoneWitness`, `TestEndCheckWitnessGoneAfterLastAsk`,
-    `TestEndCheckYoungWitnessReplacedNotOmitted`, `TestEndCheckWitnessesKeepGoing`). The greatest witness is
-    never lowered, so a deleted one never stands for a claim. The young keys asked about are those the run has
-    listed: where the floor or another claim's ladder answered and the greatest is the witness found gone, a
-    lesser young key past `L` is not asked about;
+    gone (deleted: while a key of any age lies under it, it is there), the claim goes to a ladder, which finds another witness
+    or confirms it (`end_check.raced_gone`). A claim it confirms ends: a key modified since the run started that
+    the run listed past `L` is not asked about there, as it is for a claim with no witness from before the run
+    recorded at all. The greatest witness is never lowered, so a deleted one never stands for a claim. A witness
+    found gone spends one of the three tries, and one found gone at the last is replaced and checked once more,
+    so the omission may come after fewer than three requests asked again, never after more
+    (`TestEndCheckWitnessGoneAfterLastAsk`);
   - the claim, by `start-after=L` (after `L`'s longest accepted prefix, keys up to `L` dropped, when the
     provider refuses `L` as a bound; those pages must ascend and their tokens progress): keys after `L` now,
     the page is not final (`end_check.raced_new_keys`). Only keys from before the run, or a page of later keys
@@ -148,7 +141,9 @@ before the claim was asked again.
 
 A witness that stays while `start-after=L` still ends the listing below it is an omission: the run fails
 with cause `omitted_keys` (`source.ErrOmitted`, `end_check.omitted`), resumable, since the range never
-declared its end. A resume lists it again and checks it the same way.
+declared its end. A resume lists it again and checks it the same way. The check knows a witness only by its
+key: one deleted and written again between each check and each request asked again reads as one that outlived
+them, and stops the run with `omitted_keys` though every answer was true.
 
 **Cost.** On a correct service the check asks nothing again: only ladders, one round trip each, and in group
 mode one request a claim that confirms its last key's versions. On AWS, at
