@@ -83,7 +83,11 @@ func newVersion(ctx context.Context, base *reader.Dataset, rep seekparquet.Repla
 	for i, r := range ranges {
 		spans[i] = seekparquet.Span{Start: r.Start, End: r.End}
 	}
-	m, err := base.SeekParquet().ReplaceSpans(ctx, spans, rep, nil)
+	var reps []seekparquet.Replacement
+	if rep.Path != "" {
+		reps = append(reps, rep)
+	}
+	m, err := base.SeekParquet().ReplaceSpans(ctx, spans, reps, nil)
 	if errors.Is(err, seekparquet.ErrInvalidRequest) {
 		return nil, fmt.Errorf("%w: %w", listing.ErrInvalidRequest, err)
 	}
