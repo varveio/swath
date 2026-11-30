@@ -30,6 +30,7 @@ type op string
 
 const (
 	opStore   op = "store"   // binds a store name to where it is (Key: its identity)
+	opRoot    op = "root"    // the run's prefix (Key), under which every write goes
 	opPut     op = "put"     // intent: a PUT of Key is about to be sent
 	opDelete  op = "delete"  // intent: a DELETE of Key (a delete marker) is about to be sent
 	opAcked   op = "acked"   // outcome: done, with the version id it made, if any
@@ -61,10 +62,11 @@ type journalFile interface {
 	Close() error
 }
 
-// createJournal starts a journal for writes to stores. Its first lines
-// bind it to them (Op store: the store's name and where it is), so that a
-// cleanup given other stores deletes nothing.
-func createJournal(path string, stores ...*store) (*journal, error) {
+// createJournal starts a journal for writes under root to stores. Its
+// first lines bind it to them (opStore: the store's name and where it is),
+// so that a cleanup given other stores deletes nothing, and name the root
+// (opRoot), which the cleanup lists at its end.
+func createJournal(path, root string, stores ...*store) (*journal, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, err
@@ -79,7 +81,36 @@ func createJournal(path string, stores ...*store) (*journal, error) {
 			return nil, err
 		}
 	}
+	if err := j.add(entry{Op: opRoot, Key: root}); err != nil {
+		f.Close()
+		return nil, err
+	}
 	return j, nil
+}
+
+// header reports whether e describes the journal (its stores, its root)
+// rather than a write.
+func (e entry) header() bool { return e.Op == opStore || e.Op == opRoot }
+
+// journalRoot is the run's prefix as the journal names it: its root line,
+// or, in a journal written before journals named it, the prefix of the
+// run's first write, its preflight object. "" when it names none.
+func journalRoot(es []entry) string {
+	for _, e := range es {
+		if e.Op == opRoot {
+			return e.Key
+		}
+	}
+	for _, e := range es {
+		if e.Op == opPut {
+			root, _ := strings.CutSuffix(e.Key, preflightName)
+			if root != e.Key {
+				return root
+			}
+			break
+		}
+	}
+	return ""
 }
 
 // bound checks that stores are where the journal's writes went: every
@@ -92,7 +123,7 @@ func bound(stores map[string]*store, es []entry) error {
 		}
 	}
 	for _, e := range es {
-		if e.Op == opStore {
+		if e.header() {
 			continue
 		}
 		w, ok := where[e.Store]
@@ -167,9 +198,9 @@ func readJournal(path string) ([]entry, error) {
 
 // storedKeys is what a -plant-only run's journal says the store holds: the
 // keys of the listing bucket whose PUT was acknowledged, and the run's
-// prefix (that of its preflight object).
+// prefix.
 func storedKeys(es []entry) (map[string]bool, string) {
-	stored, root := map[string]bool{}, ""
+	stored := map[string]bool{}
 	for _, e := range es {
 		if e.Store != bucketStore {
 			continue
@@ -177,12 +208,9 @@ func storedKeys(es []entry) (map[string]bool, string) {
 		switch e.Op {
 		case opAcked:
 			stored[e.Key] = true
-			if k, ok := strings.CutSuffix(e.Key, "preflight"); ok && root == "" {
-				root = k
-			}
 		case opDelete:
 			delete(stored, e.Key)
 		}
 	}
-	return stored, root
+	return stored, journalRoot(es)
 }

@@ -197,6 +197,9 @@ func (o *options) main(stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "swath-s3check %s: %s bucket %s, prefix %s, journal %s\n", buildVersion(), o.recordedEndpoint(), o.bucket, r.root, jpath)
 	var results []*result
 	perr := r.preflight(ctx)
+	if r.bucketVersioning != "" {
+		fmt.Fprintf(stdout, "bucket %s has versioning %s: the cleanup deletes the versions the run makes there by id\n", o.bucket, strings.ToLower(r.bucketVersioning))
+	}
 	if perr == nil {
 		results = r.run(ctx, checks)
 	}
@@ -367,7 +370,7 @@ func (o *options) setup(stores map[string]*store, scrub redactor, planted []entr
 	if err := o.receiptIsNot(jpath); err != nil {
 		return nil, "", err
 	}
-	if r.j, err = createJournal(jpath, r.bucket, r.vers); err != nil {
+	if r.j, err = createJournal(jpath, root, r.bucket, r.vers); err != nil {
 		return nil, "", err
 	}
 	return r, jpath, nil

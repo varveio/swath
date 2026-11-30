@@ -27,9 +27,13 @@ type runner struct {
 	scrub        redactor
 	timeout      time.Duration
 	patience     backoff // how writes and the cleanup wait out throttling
-	phase        phase
-	stored       map[string]bool      // readOnly: the keys a -plant-only run stored (its journal); nil: all
-	collect      func(keys ...string) // fixtureOnly: receives each check's fixture keys
+	// bucketVersioning is the bucket's versioning status ("Enabled" or
+	// "Suspended") as the preflight of a run that writes found it, "" when
+	// off or not known.
+	bucketVersioning string
+	phase            phase
+	stored           map[string]bool      // readOnly: the keys a -plant-only run stored (its journal); nil: all
+	collect          func(keys ...string) // fixtureOnly: receives each check's fixture keys
 }
 
 // phase is which part of a check a run does. A full run plants each
@@ -44,6 +48,10 @@ const (
 	readOnly          // judge fixtures the store already holds; write nothing
 	fixtureOnly       // only name the fixtures (-fixture, for swath-replay)
 )
+
+// preflightName is the object the preflight writes under the run's prefix
+// in each bucket, the run's first write.
+const preflightName = "preflight"
 
 // errPlanted ends a check once its fixture is planted or named.
 var errPlanted = errors.New("fixture planted")
@@ -122,14 +130,17 @@ func (r *runner) preflight(ctx context.Context) error {
 		return fmt.Errorf("bucket %s: -read-only, but %q holds no fixture (plant one with -plant-only, or serve -fixture's)", r.bucket.bucket, r.root)
 	}
 	if r.vers != nil {
-		resp, err := r.vers.send(ctx, &request{Method: http.MethodGet, Query: [][2]string{{"versioning", ""}}})
-		if err != nil {
-			return fmt.Errorf("versions bucket %s: %w", r.vers.bucket, err)
+		switch status, err := versioning(ctx, r.vers); {
+		case err != nil:
+			return fmt.Errorf("versions bucket %s: its versioning status: %w", r.vers.bucket, err)
+		case status != "Enabled":
+			return fmt.Errorf("versions bucket %s: versioning is not on (%q)", r.vers.bucket, status)
 		}
-		var v struct{ Status string }
-		if resp.Status != http.StatusOK || xml.Unmarshal(resp.Body, &v) != nil || v.Status != "Enabled" {
-			return fmt.Errorf("versions bucket %s: versioning is not on (%d %q)", r.vers.bucket, resp.Status, v.Status)
-		}
+	}
+	if r.phase != readOnly {
+		// Asked, not required: credentials may not read it, a store may not
+		// answer it. A versioned bucket keeps what a plain delete hides.
+		r.bucketVersioning, _ = versioning(ctx, r.bucket)
 	}
 	if r.phase != readOnly {
 		// Hidden entries: a version behind a delete marker. A lost write's
@@ -153,7 +164,7 @@ func (r *runner) preflight(ctx context.Context) error {
 			if s == nil {
 				continue
 			}
-			resp, err := t.put(s, r.root+"preflight", nil, nil)
+			resp, err := t.put(s, r.root+preflightName, nil, nil)
 			if err != nil {
 				return fmt.Errorf("bucket %s: %w", s.bucket, err)
 			}
@@ -163,6 +174,21 @@ func (r *runner) preflight(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// versioning is s's versioning status as GetBucketVersioning answers it:
+// "Enabled", "Suspended", or "" (never enabled). Any other answer is an
+// error.
+func versioning(ctx context.Context, s *store) (string, error) {
+	resp, err := s.send(ctx, &request{Method: http.MethodGet, Query: [][2]string{{"versioning", ""}}})
+	if err != nil {
+		return "", err
+	}
+	var v struct{ Status string }
+	if resp.Status != http.StatusOK || xml.Unmarshal(resp.Body, &v) != nil {
+		return "", &statusError{resp.Status, errorCode(resp.Body)}
+	}
+	return v.Status, nil
 }
 
 // unused checks that s holds no version under the run's prefix. A store

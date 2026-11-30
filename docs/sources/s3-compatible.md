@@ -166,7 +166,8 @@ go build -o swath-s3check ./cmd/swath-s3check
   -versions-bucket SCRATCH-VERSIONED -costly -receipt run.json
 ```
 
-It writes small fixtures under a fresh prefix of the scratch buckets and deletes exactly what it wrote; it
+It writes small fixtures under a fresh prefix of the scratch buckets, deletes exactly what it wrote, and then
+lists that prefix: whatever is still there is named, and deleted only if it is a key the run wrote; it
 prints a verdict for each check, and with `-v`, for each check that does not conform, its rule and every
 finding. `-receipt` keeps each check's
 requests and the store's answers (bodies cut at 64 KiB; request headers and bodies, and the preflight's and the

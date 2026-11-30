@@ -57,12 +57,12 @@ func newEnv(t *testing.T, q quirks) *env {
 	}
 	e := &env{f: f, stores: map[string]*store{bucketStore: mk(bucketStore, "bkt"), versionsStore: mk(versionsStore, "vbkt")},
 		jpath: filepath.Join(t.TempDir(), "run.journal"), mk: mk}
+	root, _ := runRoot("swath-s3check/", nowForTest, 0xbeef)
 	var err error
-	if e.j, err = createJournal(e.jpath, e.stores[bucketStore], e.stores[versionsStore]); err != nil {
+	if e.j, err = createJournal(e.jpath, root, e.stores[bucketStore], e.stores[versionsStore]); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = e.j.close() }) // an open file keeps Windows from removing the temp dir
-	root, _ := runRoot("swath-s3check/", nowForTest, 0xbeef)
 	e.r = &runner{bucket: e.stores[bucketStore], vers: e.stores[versionsStore], root: root, j: e.j, scrub: scrubber(secretsOf(canary), nil), timeout: 5 * time.Second, patience: testPatience}
 	return e
 }
