@@ -325,8 +325,9 @@ func TestLeadIsTheWorstFinding(t *testing.T) {
 }
 
 // TestReportEvidenceWhole: the evidence for the first finding shows each
-// exchange it cites whole, its markup indented, however long the body and
-// however late the exchange. The list of every exchange holds every one,
+// exchange it cites, its markup indented, however late the exchange: a
+// long body its first entries, the entries the finding names whole, and
+// what follows them, never cut inside an element. The list of every exchange holds every one,
 // a line each, with its body only where another finding cites it; a
 // section lists at most shownFindings findings, the receipt the rest.
 func TestReportEvidenceWhole(t *testing.T) {
@@ -335,7 +336,8 @@ func TestReportEvidenceWhole(t *testing.T) {
 		es = append(es, exchange{Method: "GET", Query: "list-type=2&max-keys=1&n=" + strings.Repeat("x", i), Status: 200,
 			Body: "<ListBucketResult>" + strings.Repeat("<Contents><Key>k</Key></Contents>", 60) + "</ListBucketResult>"})
 	}
-	es[27].Body = "<ListBucketResult>" + strings.Repeat("<Contents><Key>k</Key></Contents>", 60) + "<CommonPrefixes><Prefix>proof/</Prefix></CommonPrefixes></ListBucketResult>"
+	es[27].Body = "<ListBucketResult>" + strings.Repeat("<Contents><Key>k</Key></Contents>", 60) +
+		"<CommonPrefixes><Prefix>p/delimiter-start-after/g/</Prefix></CommonPrefixes><KeyCount>61</KeyCount></ListBucketResult>"
 	res := &result{ID: "delimiter-start-after", Rule: "r", Basis: documented, Doc: docListV2, Verdict: deviates, Severity: stop, Exchanges: es,
 		Findings: []finding{{Severity: stop, Text: `start-after "g/" returns "g/", not after it`, Impact: "stops", Exchanges: []int{27}}}}
 	for i := range shownFindings + 4 {
@@ -344,12 +346,13 @@ func TestReportEvidenceWhole(t *testing.T) {
 	got := renderReceipt(t, &receipt{Tool: "swath-s3check", Started: nowForTest, Endpoint: "https://s3.example.com", Region: "r", Bucket: "b",
 		Prefix: "p/", Completed: true, Results: []*result{res}})
 	evidence, details, _ := strings.Cut(got, "<details>")
-	for _, want := range []string{"Exchange 28, the request as sent:", "  <CommonPrefixes>\n    <Prefix>proof/</Prefix>\n  </CommonPrefixes>\n</ListBucketResult>"} {
+	for _, want := range []string{"Exchange 28, the request as sent:", "  <Contents>\n    <Key>k</Key>\n  </Contents>\n… 171 lines omitted …\n",
+		"  <CommonPrefixes>\n    <Prefix>p/delimiter-start-after/g/</Prefix>\n  </CommonPrefixes>\n  <KeyCount>61</KeyCount>\n</ListBucketResult>"} {
 		if !strings.Contains(evidence, want) {
 			t.Errorf("the evidence lacks %q:\n%s", want, evidence)
 		}
 	}
-	if !strings.Contains(details, "30: GET") || strings.Contains(details, "<Prefix>proof/</Prefix>") {
+	if !strings.Contains(details, "30: GET") || strings.Contains(details, "<Prefix>p/delimiter-start-after/g/</Prefix>") {
 		t.Errorf("the list of exchanges lacks the last one, or repeats the body the evidence shows:\n%s", details)
 	}
 	if !strings.Contains(details, "\n3: GET /?list-type=2&max-keys=1&n=xx -> 200: <ListBucketResult>") {
@@ -516,5 +519,52 @@ func TestReportCommandsParse(t *testing.T) {
 		if !seen[cmd] {
 			t.Errorf("no %s command in the reports: the test reads none", cmd)
 		}
+	}
+}
+
+// TestReportEvidenceBounded: on a store whose listings are long (UTF-16
+// order, and order-random's 500 keys), each check's evidence fits a
+// screenful or two and the report of its three non-conforming checks stays
+// short, while every entry the first finding names, in each answer the
+// evidence shows, is shown: the proof is never what is left out.
+func TestReportEvidenceBounded(t *testing.T) {
+	t.Parallel()
+	rc := fakeReceipt(runOnFake(t, quirks{utf16Order: true, r2Dots: true}, true))
+	got := renderReceipt(t, rc)
+	if n := strings.Count(got, "\n"); n > 500 {
+		t.Errorf("the report is %d lines", n)
+	}
+	named := 0
+	for _, res := range rc.Results {
+		lead := res.lead()
+		if res.Verdict != deviates && res.Verdict != differs || lead == nil {
+			continue
+		}
+		_, section, _ := strings.Cut(got, "\n## "+res.ID+"\n")
+		_, evidence, _ := strings.Cut(section, "### Evidence for the first finding")
+		evidence, _, _ = strings.Cut(evidence, "### How to reproduce")
+		if n := strings.Count(evidence, "\n"); n > 120 {
+			t.Errorf("%s: the evidence is %d lines", res.ID, n)
+		}
+		fc := focusOf(rc, res, lead)
+		for _, i := range fc.exchanges(res, lead.Exchanges, lead.Expected) {
+			lines := indentXML(bodyText(res.Exchanges[i]))
+			for _, b := range fc.entries(lines) {
+				if !b.named {
+					continue
+				}
+				named++
+				var shown []string
+				for _, l := range lines[b.first : b.last+1] {
+					shown = append(shown, printable(l))
+				}
+				if block := strings.Join(shown, "\n"); !strings.Contains(evidence, block) {
+					t.Errorf("%s: exchange %d's entry the finding names is not shown:\n%s", res.ID, i+1, block)
+				}
+			}
+		}
+	}
+	if named == 0 {
+		t.Error("no answer shown holds an entry a finding names: the test proves nothing")
 	}
 }

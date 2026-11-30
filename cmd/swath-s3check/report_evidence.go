@@ -6,8 +6,10 @@ package main
 import (
 	"encoding/base64"
 	"fmt"
+	"html"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,30 +50,290 @@ func exchangeRefs(ev []int) string {
 	return "exchanges " + strings.Join(parts, ", ")
 }
 
+// The evidence's bounds: what is longer shows only what bears on the
+// finding, and says that the receipt holds the rest.
+const (
+	shownEntries   = 12 // a list of expected or actual entries shown whole
+	entryContext   = 3  // entries kept on each side of where two lists first differ
+	shownLines     = 60 // an answer shown whole, in lines after its markup is indented
+	shownEntryRuns = 2  // a long answer's first entries kept, besides those the finding names
+	shownExchanges = 3  // the exchanges a finding cites shown in its evidence
+)
+
 // evidence is what S3 answers above what the store answered, for the
 // finding f: its entries or statuses where the check computed them, then
-// each exchange that shows it, as sent and as answered, whole.
+// the exchanges that show it, as sent and as answered. A long list or
+// answer shows where it differs and the entries f names, with their
+// neighbors; the receipt holds every entry.
 func (m *markdown) evidence(rc *receipt, res *result, f *finding) {
 	m.p("### Evidence for the first finding\n\n")
 	expected := res.Rule
 	if f.Rule != "" {
 		expected = f.Rule
 	}
+	focus := focusOf(rc, res, f)
 	m.p("Expected (%s): %s.\n\n", expectedLabel(res, f), mdText(expected))
 	if f.Expected != nil || f.Actual != nil {
-		m.p("%s", fenced(orNone(f.Expected)))
-		m.p("Actual: %s\n\n%s", mdText(f.Text), fenced(orNone(f.Actual)))
+		exp, act, cut := focus.lists(f.Expected, f.Actual)
+		if cut {
+			m.p("The lists hold %s expected and %s listed; shown are where they first differ and the entries the finding names, with their neighbors (the receipt holds them all).\n\n",
+				plural(len(f.Expected), "entry", "entries"), plural(len(f.Actual), "entry", "entries"))
+		}
+		m.p("%s", fenced(orNone(exp)))
+		m.p("Actual: %s\n\n%s", mdText(f.Text), fenced(orNone(act)))
 	} else {
 		m.p("Actual: %s\n\n", mdText(f.Text))
 	}
-	for _, i := range f.Exchanges {
-		if i < 0 || i >= len(res.Exchanges) {
-			continue
-		}
+	shown := focus.exchanges(res, f.Exchanges, f.Expected)
+	if len(shown) < len(f.Exchanges) {
+		m.p("The finding cites %s; shown are those whose answers hold the entries it names (every one is listed under the check's exchanges below).\n\n", exchangeRefs(f.Exchanges))
+	}
+	for _, i := range shown {
 		e := res.Exchanges[i]
 		m.p("Exchange %d, the request as sent:\n\n%s", i+1, fenced(requestLines(rc, e)))
-		m.p("The answer:\n\n%s", fenced(answerLines(e)))
+		m.p("The answer:\n\n%s", fenced(answerLines(e, focus)))
 	}
+}
+
+// focus is what a finding names: the entries it quotes, relative to its
+// check's prefix, each a whole entry or, cut short as quoteKey cuts a long
+// key, its first bytes.
+type focus struct {
+	prefix string // the check's prefix, under which a listing's keys are
+	names  []string
+	starts []bool // names[i] is the first bytes of an entry
+}
+
+// quoted is a Go-quoted string in a finding's text.
+var quoted = regexp.MustCompile(`"(?:[^"\\]|\\.)*"(…)?`)
+
+// focusOf is what f names, in res's check.
+func focusOf(rc *receipt, res *result, f *finding) *focus {
+	fc := &focus{prefix: rc.Prefix + res.ID + "/"}
+	for _, m := range quoted.FindAllStringSubmatch(f.Text, -1) {
+		q := strings.TrimSuffix(m[0], m[1])
+		if name, err := strconv.Unquote(q); err == nil && name != "" {
+			fc.names = append(fc.names, name)
+			fc.starts = append(fc.starts, m[1] != "")
+		}
+	}
+	return fc
+}
+
+// neighbors is a focus on the entries of expected next to those fc names
+// that are not named themselves.
+func (fc *focus) neighbors(expected []string) *focus {
+	nb := &focus{prefix: fc.prefix}
+	for i, e := range expected {
+		if !fc.named(e) {
+			continue
+		}
+		for _, j := range []int{i - 1, i + 1} {
+			if j >= 0 && j < len(expected) && !fc.named(expected[j]) {
+				nb.names, nb.starts = append(nb.names, expected[j]), append(nb.starts, false)
+			}
+		}
+	}
+	return nb
+}
+
+// named reports whether entry is one fc names.
+func (fc *focus) named(entry string) bool {
+	for i, n := range fc.names {
+		if entry == n || fc.starts[i] && strings.HasPrefix(entry, n) {
+			return true
+		}
+	}
+	return false
+}
+
+// lists is expected and actual as the evidence shows them: whole when both
+// are short; else, in each, the entries around where they first differ
+// and those fc names with a neighbor on each side, a line "… N entries …"
+// at each cut. cut reports whether anything was left out.
+func (fc *focus) lists(expected, actual []string) (exp, act []string, cut bool) {
+	if len(expected) <= shownEntries && len(actual) <= shownEntries {
+		return expected, actual, false
+	}
+	first := 0
+	for first < min(len(expected), len(actual)) && expected[first] == actual[first] {
+		first++
+	}
+	window := func(list []string) []string {
+		keep := map[int]bool{}
+		for i := max(0, first-entryContext); i < min(len(list), first+entryContext+1); i++ {
+			keep[i] = true
+		}
+		for i, e := range list {
+			if fc.named(e) {
+				keep[i-1], keep[i], keep[i+1] = true, true, true
+			}
+		}
+		return elide(len(list), keep, func(i int) []string { return []string{list[i]} }, "entry", "entries")
+	}
+	return window(expected), window(actual), true
+}
+
+// elide is the n items kept says, each as its lines, a line "… N lines
+// omitted …" (one, many) for each run of items left out.
+func elide(n int, kept map[int]bool, lines func(i int) []string, one, many string) []string {
+	var out []string
+	for i := 0; i < n; {
+		if kept[i] {
+			out = append(out, lines(i)...)
+			i++
+			continue
+		}
+		j := i
+		count := 0
+		for j < n && !kept[j] {
+			count += len(lines(j))
+			j++
+		}
+		out = append(out, "… "+plural(count, one, many)+" omitted …")
+		i = j
+	}
+	return out
+}
+
+// exchanges is which of the exchanges a finding cites its evidence shows:
+// every one, up to shownExchanges; of more, those whose answers hold an
+// entry the finding names (up to shownExchanges), else, for entries
+// missing from every answer, those that hold their expected neighbors,
+// else the first.
+func (fc *focus) exchanges(res *result, cited []int, expected []string) []int {
+	var valid []int
+	for _, i := range cited {
+		if i >= 0 && i < len(res.Exchanges) {
+			valid = append(valid, i)
+		}
+	}
+	if len(valid) <= shownExchanges {
+		return valid
+	}
+	holding := func(fc *focus) []int {
+		var shown []int
+		for _, i := range valid {
+			if len(shown) < shownExchanges && slices.ContainsFunc(fc.entries(indentXML(bodyText(res.Exchanges[i]))), func(b entryBlock) bool { return b.named }) {
+				shown = append(shown, i)
+			}
+		}
+		return shown
+	}
+	shown := holding(fc)
+	if len(shown) == 0 { // entries missing from every answer: the answers that hold their neighbors
+		shown = holding(fc.neighbors(expected))
+	}
+	if len(shown) == 0 {
+		shown = valid[:1]
+	}
+	return shown
+}
+
+// entryBlock is one child of a listing's root, its lines from first to
+// last; an entry (an object, a common prefix, a version or a delete
+// marker) is named when the finding names its key.
+type entryBlock struct {
+	first, last int
+	entry       bool
+	named       bool
+}
+
+// entryTags are the children of a listing that are its entries.
+var entryTags = []string{"<Contents>", "<CommonPrefixes>", "<Version>", "<DeleteMarker>"}
+
+// entries is the children of the root of the indented body lines, in
+// order: never a cut inside one.
+func (fc *focus) entries(lines []string) []entryBlock {
+	var blocks []entryBlock
+	for i := 0; i < len(lines); i++ {
+		l := lines[i]
+		if !strings.HasPrefix(l, "  <") || strings.HasPrefix(l, "   ") || strings.HasPrefix(l, "  </") {
+			continue
+		}
+		b := entryBlock{first: i, last: i, entry: slices.Contains(entryTags, l[2:])}
+		if !strings.Contains(l, "</") && !strings.HasSuffix(l, "/>") {
+			for b.last < len(lines)-1 && !strings.HasPrefix(lines[b.last], "  </") {
+				b.last++
+			}
+		}
+		if b.entry {
+			b.named = slices.ContainsFunc(fc.spellings(l[2:], lines[b.first:b.last+1]), fc.named)
+		}
+		blocks = append(blocks, b)
+		i = b.last
+	}
+	return blocks
+}
+
+// spellings are the ways a finding can name the entry of the given tag
+// whose lines these are: its key or prefix relative to the check's prefix
+// and, for a version or a delete marker, that key quoted with its version
+// id, as the versions checks write them.
+func (fc *focus) spellings(tag string, lines []string) []string {
+	value := func(name string) string {
+		for _, l := range lines {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(l), "<"+name+">"); ok {
+				v, _ = strings.CutSuffix(v, "</"+name+">")
+				return html.UnescapeString(v)
+			}
+		}
+		return ""
+	}
+	rel := fc.relative(value(map[bool]string{true: "Prefix", false: "Key"}[tag == "<CommonPrefixes>"]))
+	out := []string{rel}
+	if id := value("VersionId"); id != "" {
+		v := fmt.Sprintf("%q %s", rel, id)
+		if tag == "<DeleteMarker>" {
+			v += " (marker)"
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// relative is a listed key or prefix relative to the check's prefix,
+// decoded when the store encoded it.
+func (fc *focus) relative(v string) string {
+	if d, err := url.QueryUnescape(v); err == nil && strings.HasPrefix(d, fc.prefix) {
+		v = d
+	}
+	return strings.TrimPrefix(v, fc.prefix)
+}
+
+// body is an answer's indented lines as the evidence shows them: whole
+// when short; else the lines outside its entries (how the store read the
+// request: the prefix, the bound, max-keys, the encoding; and how it ends:
+// truncated or not, the token or markers, the count), its first entries,
+// and the entries the finding names with a neighbor on each side, a line
+// "… N lines omitted …" at each cut. A cut never falls inside an element.
+func (fc *focus) body(lines []string) []string {
+	if fc == nil || len(lines) <= shownLines {
+		return lines
+	}
+	blocks := fc.entries(lines)
+	keep := map[int]bool{}
+	seen := 0
+	for i, b := range blocks {
+		switch {
+		case !b.entry:
+			keep[i] = true
+		case seen < shownEntryRuns:
+			keep[i] = true
+		}
+		if b.entry {
+			seen++
+		}
+		if b.named {
+			keep[i-1], keep[i], keep[i+1] = true, true, true
+		}
+	}
+	if len(blocks) == 0 {
+		return lines
+	}
+	out := slices.Clone(lines[:blocks[0].first])
+	out = append(out, elide(len(blocks), keep, func(i int) []string { return lines[blocks[i].first : blocks[i].last+1] }, "line", "lines")...)
+	return append(out, lines[blocks[len(blocks)-1].last+1:]...)
 }
 
 // orNone is lines, each made printable, or a line saying there are none.
@@ -102,8 +364,8 @@ func requestLines(rc *receipt, e exchange) []string {
 }
 
 // answerLines is an exchange's answer: its status, the recorded headers,
-// and its body whole, markup indented.
-func answerLines(e exchange) []string {
+// and its body, markup indented, as fc shows it (whole when fc is nil).
+func answerLines(e exchange, fc *focus) []string {
 	if e.Error != "" {
 		return []string{printable("no answer: " + e.Error)}
 	}
@@ -119,7 +381,7 @@ func answerLines(e exchange) []string {
 	body, note := bodyOf(e)
 	if body != "" {
 		lines = append(lines, "")
-		for _, l := range indentXML(body) {
+		for _, l := range fc.body(indentXML(body)) {
 			lines = append(lines, printable(l))
 		}
 	}
@@ -130,6 +392,12 @@ func answerLines(e exchange) []string {
 		lines = append(lines, "", note)
 	}
 	return lines
+}
+
+// bodyText is an exchange's body as the store sent it.
+func bodyText(e exchange) string {
+	body, _ := bodyOf(e)
+	return body
 }
 
 // bodyOf is an exchange's body as the store sent it, decoded from the

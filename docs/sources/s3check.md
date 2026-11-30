@@ -272,9 +272,10 @@ It opens with the run and its outcome in at most three sentences, then a table o
 conform with what each means for a client, and a section for each of them: the rule, the basis and its AWS page,
 every finding, the request and answer behind the first finding with what S3 answers (expected from the
 documentation, or what AWS S3 does for a rule it keeps without documenting it) above what the store answered, and
-how to reproduce it, then every exchange of the check, one line each; the receipt holds every body. A listing not
-judged is counted in the opening and named with its exchange. The run's details, the verdict legend and how to
-repeat the run follow.
+how to reproduce it; a long listing shows where the lists first differ and the entries the finding names, with
+their neighbors and how the store read the request. Then every exchange of the check, one line each; the receipt
+holds every entry and every body. A listing not judged is counted in the opening and named with its exchange. The
+run's details, the verdict legend and how to repeat the run follow.
 
 <!-- sample:report-excerpt:begin -->
 ````markdown

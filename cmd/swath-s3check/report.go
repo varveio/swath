@@ -102,7 +102,7 @@ func (m *markdown) headline(rc *receipt) {
 		m.p("`swath-s3check` %s was run against %s (%s) on %s and judged no check: %s.", code(rc.Version), code(rc.Endpoint),
 			buckets, when, mdText(cmp.Or(rc.Stopped, "no reason recorded")))
 	default:
-		m.p("`swath-s3check` %s ran %d checks against %s (%s) on %s. %s.", code(rc.Version), len(rc.Results), code(rc.Endpoint),
+		m.p("`swath-s3check` %s ran %s against %s (%s) on %s. %s.", code(rc.Version), plural(len(rc.Results), "check", "checks"), code(rc.Endpoint),
 			buckets, when, headlineCounts(rc.Results))
 		if !rc.Completed {
 			ended = append(ended, "the run did not complete ("+mdText(cmp.Or(rc.Stopped, "no reason recorded"))+")")
