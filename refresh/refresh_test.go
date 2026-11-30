@@ -480,8 +480,11 @@ func TestNothingVisibleOnFailure(t *testing.T) {
 	if !errors.Is(err, refresh.ErrRowBudgetExceeded) || res.Summary.Evidence.Started == nil {
 		t.Fatalf("past the budget: %+v, %v; want ErrRowBudgetExceeded and the walk's summary", res, err)
 	}
-	if _, err := refresh.PrepareDirectory(ctx, req("a/b/", 128+1, nil)); !errors.Is(err, refresh.ErrRowBudgetExceeded) {
-		t.Fatalf("an ancestor past the budget: %v, want ErrRowBudgetExceeded", err)
+	// "a/gone/" is absent, so its walk takes no row; its ranges take 36
+	// bytes and "a/" alone, 130, exceeds the 129 left.
+	res, err = refresh.PrepareDirectory(ctx, req("a/gone/", 36+129, nil))
+	if !errors.Is(err, refresh.ErrRowBudgetExceeded) || res.Summary.Entries != 0 {
+		t.Fatalf("an ancestor past the budget: %+v, %v; want ErrRowBudgetExceeded with no row walked", res, err)
 	}
 	assertNoVersion(t, ds)
 
@@ -586,6 +589,12 @@ func TestRefuses(t *testing.T) {
 	t.Run("the links tier", func(t *testing.T) {
 		ds := listTree(t, root)
 		editManifest(t, ds, func(ext map[string]any) { ext["collected"].(map[string]any)["metadata"] = "links" })
+		refused(t, ds)
+	})
+	t.Run("a scope that is not the whole root", func(t *testing.T) {
+		// Even an empty scope prefix: the keys need not be the paths.
+		ds := listTree(t, root)
+		editManifest(t, ds, func(ext map[string]any) { ext["scope"] = map[string]any{"kind": "prefix", "prefix": ""} })
 		refused(t, ds)
 	})
 	t.Run("another root", func(t *testing.T) {

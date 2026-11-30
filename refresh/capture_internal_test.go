@@ -80,7 +80,7 @@ func TestReadAs(t *testing.T) {
 	}{
 		{"nothing recorded", nil},
 		{"no tier", &reader.Collected{Columns: []string{"link_target"}}},
-		{"an unknown tier", &reader.Collected{Metadata: new("xattrs")}},
+		{"an unknown tier", &reader.Collected{Metadata: new("xattrs"), Columns: []string{}}},
 		{"another column", &reader.Collected{Metadata: new("stat"), Columns: []string{"link_target", "owner_id"}}},
 		{"link targets at the names tier", &reader.Collected{Metadata: new("names"), Columns: []string{"link_target"}}},
 		{"no list of columns", &reader.Collected{Metadata: new("stat")}},
@@ -177,5 +177,21 @@ func assertEmpty(t *testing.T, dir string) {
 	}
 	if len(names) != 0 {
 		t.Fatalf("%s holds %v", dir, names)
+	}
+}
+
+// TestClockSteppedBack: a read whose window ends before it starts on the
+// wall clock dates nothing: ErrIncompleteWalk. time.Unix carries no
+// monotonic reading, as a clock stepped back during the read shows it.
+func TestClockSteppedBack(t *testing.T) {
+	started, finished := time.Unix(100, 0), time.Unix(99, 0)
+	r := reading{summary: listing.WalkSummary{Evidence: listing.Evidence{Started: &started, Finished: &finished}}}
+	if _, err := r.dated(replacedRanges("f/")); !errors.Is(err, ErrIncompleteWalk) {
+		t.Fatalf("a window that ends before it starts: %v, want ErrIncompleteWalk", err)
+	}
+	r.ancestors = []ancestor{{window: window{started, finished}}}
+	r.summary.Evidence.Started, r.summary.Evidence.Finished = &finished, &started
+	if _, err := r.dated(replacedRanges("a/f/")); !errors.Is(err, ErrIncompleteWalk) {
+		t.Fatalf("an ancestor's window that ends before it starts: %v, want ErrIncompleteWalk", err)
 	}
 }

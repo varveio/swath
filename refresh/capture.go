@@ -312,9 +312,13 @@ func (c *capture) check(summary listing.WalkSummary, walkErr error) (bool, error
 }
 
 // dated is ranges, replacedRanges' of the reading's prefix, each with the
-// window of the read that restated it: two per ancestor, by its lookup,
-// then the directory's two, by the walk.
-func (r *reading) dated(ranges []keyRange) []datedRange {
+// window of the read that restated it: two per ancestor, by its read on
+// the descent, then the directory's two, by the walk. A window whose end
+// precedes its start on the wall clock, which a clock stepped back during
+// the read gives (the monotonic clock hides it from time.Time's
+// comparisons, and a manifest keeps wall times only), dates nothing: it is
+// ErrIncompleteWalk.
+func (r *reading) dated(ranges []keyRange) ([]datedRange, error) {
 	walk := window{*r.summary.Evidence.Started, *r.summary.Evidence.Finished}
 	out := make([]datedRange, len(ranges))
 	for i, kr := range ranges {
@@ -322,7 +326,10 @@ func (r *reading) dated(ranges []keyRange) []datedRange {
 		if a := i / 2; a < len(r.ancestors) {
 			w = r.ancestors[a].window
 		}
+		if w.finished.Round(0).Before(w.started.Round(0)) {
+			return nil, fmt.Errorf("%w: the wall clock went back during the read (%v to %v)", ErrIncompleteWalk, w.started.Round(0), w.finished.Round(0))
+		}
 		out[i] = datedRange{keyRange: kr, window: w}
 	}
-	return out
+	return out, nil
 }

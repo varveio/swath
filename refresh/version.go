@@ -87,7 +87,7 @@ func replacedRanges(prefix string) []keyRange {
 // does not enter another device, and a walk that meets one is
 // incomplete); one with an exclusion whose keys meet ranges, an exclusion
 // whose name was not UTF-8 (written with U+FFFD) meeting them wherever its
-// original bytes could lie; and ranges outside its scope.
+// original bytes could lie; and one whose scope is not the whole root.
 //
 // A listing that stopped early or could not read some entries is
 // admitted: a complete walk's rows are its directory's whole content,
@@ -123,16 +123,11 @@ func admit(m reader.Metadata, ranges []keyRange) error {
 		}
 	}
 
-	scope := m.Scope
-	if scope == nil || scope.Kind == nil || *scope.Kind != "whole" && (*scope.Kind != "prefix" || scope.Prefix == nil) {
-		return fmt.Errorf("%w: the manifest records no scope", ErrIncompatibleDataset)
-	}
-	if *scope.Kind == "prefix" {
-		for _, r := range ranges {
-			if !strings.HasPrefix(string(r.start), *scope.Prefix) {
-				return fmt.Errorf("%w: key %q is outside the listing's scope", ErrIncompatibleDataset, r.start)
-			}
-		}
+	// A listing of part of the held root (scope prefix) keys its rows by
+	// more than the path below the source: a refresh walks keys as paths,
+	// so it takes a listing of the whole root only.
+	if s := m.Scope; s == nil || s.Kind == nil || *s.Kind != "whole" {
+		return fmt.Errorf("%w: the listing's scope is not the whole root", ErrIncompatibleDataset)
 	}
 	return nil
 }
@@ -141,7 +136,8 @@ func admit(m reader.Metadata, ranges []keyRange) error {
 // replace the rows of ranges, as bytes: base's manifest with the ranges'
 // rows replaced and its extensions.swath changed as PrepareDirectory
 // states. A manifest a reader would refuse at its default limits is
-// ErrIncompatibleDataset.
+// ErrIncompatibleDataset; its extensions.swath is read back as a reader
+// reads it (reader.ParseMetadata) before it is returned.
 func newVersion(ctx context.Context, base *reader.Dataset, rep seekparquet.Replacement, ranges []datedRange, publishedAt time.Time) ([]byte, error) {
 	spans := make([]seekparquet.Span, len(ranges))
 	for i, r := range ranges {
@@ -162,8 +158,13 @@ func newVersion(ctx context.Context, base *reader.Dataset, rep seekparquet.Repla
 	if err != nil {
 		return nil, fmt.Errorf("refresh: %w", err)
 	}
-	if _, err := seekparquet.ParseManifest(b, manifestLimits); err != nil {
+	parsed, err := seekparquet.ParseManifest(b, manifestLimits)
+	if err != nil {
 		return nil, fmt.Errorf("%w: the new version's manifest would not open: %w", ErrIncompatibleDataset, err)
+	}
+	if _, err := reader.ParseMetadata(seekparquet.Metadata{Key: parsed.Key, Version: parsed.Version, SchemaID: parsed.SchemaID,
+		Parts: parsed.Parts, Extensions: parsed.Extensions, Manifest: b}); err != nil {
+		return nil, fmt.Errorf("refresh: the new version's extensions.swath would not read: %w", err)
 	}
 	return b, nil
 }

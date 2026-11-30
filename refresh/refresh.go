@@ -118,9 +118,9 @@ type Result struct {
 // no list of collected columns, a listing that is not a local one, one
 // filtered by anything but one_file_system, one with an exclusion that
 // meets a replaced key or could (a name that was not UTF-8, which the
-// manifest spells with U+FFFD), keys outside the listing's scope, and a
-// new manifest a reader would refuse at its default limits are
-// ErrIncompatibleDataset. A walk that does not prove the directory's
+// manifest spells with U+FFFD), a listing whose scope is not the whole
+// root (a held root listed under a key prefix), and a new manifest a
+// reader would refuse at its default limits are ErrIncompatibleDataset. A walk that does not prove the directory's
 // content, or a directory above it that is not there, is
 // ErrIncompleteWalk. Rows, and the replaced key ranges, beyond
 // req.MaxRowBytes are ErrRowBudgetExceeded, the ranges checked before
@@ -197,7 +197,11 @@ func PrepareDirectory(ctx context.Context, req Request) (Result, error) {
 		return res, err
 	}
 	publishedAt := time.Now().UTC().Truncate(time.Microsecond)
-	manifest, err := newVersion(ctx, base, rep, read.dated(ranges), publishedAt)
+	dated, err := read.dated(ranges)
+	if err != nil {
+		return res, err
+	}
+	manifest, err := newVersion(ctx, base, rep, dated, publishedAt)
 	if err != nil {
 		return res, err
 	}
