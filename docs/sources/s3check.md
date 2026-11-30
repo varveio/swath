@@ -152,10 +152,10 @@ its report: ./swath-s3check report swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e
 ```
 <!-- sample:run-progress:end -->
 
-`--costly` adds the two checks that plant 1,001 and 500 objects. With `--costly` and both buckets, the checks send
-about 1,950 requests to a store that conforms to every check, 1,734 of them PUTs; the cleanup then sends a DELETE
-and a HEAD for each object and version written, and lists the run's prefix in each bucket. Without `--costly`, the
-checks send about 1,500 fewer PUTs.
+`--costly` adds the two checks that plant 1,001 and 500 objects. The AWS S3 control run of 2026-11-30, with
+`--costly` and both buckets, sent 1,954 requests for its checks, 1,734 of them PUTs; 7 for the preflight; and 3,474
+for the cleanup, which sends a DELETE and a HEAD for each object and version written and lists the run's prefix in
+each bucket ([the run](s3-compatible.md#aws-s3)). Without `--costly`, the checks send about 1,500 fewer PUTs.
 
 `--only` and `--skip` take check ids or group names, comma-separated; `--only` naming a costly check by its id runs
 it, and a group's costly checks run with `--costly`. `swath-s3check list` names every check and its group,
