@@ -228,13 +228,17 @@ func TestRegisteredRestart(t *testing.T) {
 	}
 }
 
-// Each remaining key has three entries, so pages of two split groups.
+// Each remaining key has three entries, so pages of two split groups. The
+// prefix is honored: the end check lists the last key's versions by it.
 type restartVersions struct{ s3.API }
 
 func (restartVersions) ListObjectVersions(_ context.Context, in *s3client.VersionsInput) (*s3client.VersionPage, error) {
 	var rows []s3client.Version
 	for _, key := range []string{"a", "b", "c", "d", "e", "f"} {
 		for _, id := range []string{"1", "2", "3"} {
+			if !strings.HasPrefix(key, in.Prefix) {
+				continue
+			}
 			if key > in.KeyMarker || key == in.KeyMarker && in.VersionIDMarker != "" && id > in.VersionIDMarker {
 				rows = append(rows, s3client.Version{Object: s3client.Object{Key: key}, VersionID: id, DeleteMarker: id == "2"})
 			}
