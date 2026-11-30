@@ -6,6 +6,7 @@ package keyrange
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -122,9 +123,11 @@ func TestEndCheckResumedSequentialVersions(t *testing.T) {
 		p := endGroupEngine(t, f.fetch, Options{Workers: 1, PageSize: 10, Sequential: true, Resume: &Resume{After: "a"}})
 		b := &batches{}
 		err := p.expandSequential(t.Context(), b)
+		st := p.Stats()
 		switch {
-		case lie && !errors.Is(err, source.ErrOmitted):
-			t.Fatalf("a lying store: err %v, rows %v: want omitted_keys", err, sizes(b.rowsOf()))
+		case lie && (!errors.Is(err, source.ErrOmitted) || st.Get(cEndCutEmitted) != 1 || st.Get(cEndOmitted) != 0):
+			t.Fatalf("a lying store: err %v, rows %v, cut %d, omitted %d: want omitted_keys, counted as a cut",
+				err, sizes(b.rowsOf()), st.Get(cEndCutEmitted), st.Get(cEndOmitted))
 		case !lie && (err != nil || !slices.Equal(sizes(b.rowsOf()), []int64{2, 3, 4, 5})):
 			t.Fatalf("a correct store: err %v, rows %v", err, sizes(b.rowsOf()))
 		}
@@ -192,9 +195,17 @@ func TestEndCheckYoungRowsHideOlder(t *testing.T) {
 				lower(&p.seen.floor, tc.floor)
 			}
 			more, _, err := checkEndOnce(t.Context(), p, &Query{After: "a/1", Max: page}, &Page[Object]{Rows: []Row{{Key: "a/3"}}}, "a/1")
-			if st := p.Stats(); err != nil || more != tc.older || tc.floor != "" && st.Get(cEndLadders) != 0 {
-				t.Errorf("page %d, witness %q, floor %q, older %v: more %v, err %v, ladders %d: want more %v (b/z after the claim found)",
-					page, tc.witness, tc.floor, tc.older, more, err, st.Get(cEndLadders), tc.older)
+			// Without b/z the answer asked again reaches c/9: settled, not
+			// counted as an answer of new writes alone.
+			settled := int64(0)
+			if tc.floor != "" && !tc.older {
+				settled = 1
+			}
+			if st := p.Stats(); err != nil || more != tc.older || tc.floor != "" && st.Get(cEndLadders) != 0 ||
+				st.Get(cEndYoungSettled) != settled || settled == 1 && st.Get(cEndNewWrites) != 0 || page == 1 && st.Get(cEndYoungPages) == 0 {
+				t.Errorf("page %d, witness %q, floor %q, older %v: more %v, err %v, ladders %d, settled %d, new writes %d, young pages %d: "+
+					"want more %v (b/z after the claim found)", page, tc.witness, tc.floor, tc.older, more, err, st.Get(cEndLadders),
+					st.Get(cEndYoungSettled), st.Get(cEndNewWrites), st.Get(cEndYoungPages), tc.older)
 			}
 		}
 	}
@@ -232,6 +243,42 @@ func TestEndCheckYoungNewestVersion(t *testing.T) {
 			t.Errorf("%d young versions, page %d: more %v, err %v, omitted %d, unconfirmed %d: want omitted_keys, c's older version is not listed",
 				tc.young, tc.page, more, err, st.Get(cEndOmitted), st.Get(cEndUnconfirmed))
 		}
+	}
+}
+
+// TestEndCheckYoungOpenGroupStops: a range whose versions of b span pages
+// (an open group, emitted in part) gets a page the service calls final
+// inside them, and only young keys follow b, more pages of them than the
+// check reads (the ladder's step runs out). Listing on would list b again,
+// which the range cannot: the run stops, the end not confirmed and no
+// omission claimed (end_check.unconfirmed, not end_check.cut_emitted), and
+// the range has not listed on (end_check.young_continued 0).
+func TestEndCheckYoungOpenGroupStops(t *testing.T) {
+	keys := []string{"a", "b"}
+	for i := range youngPages + 4 {
+		keys = append(keys, fmt.Sprintf("c/%02d", i))
+	}
+	v := newVersioned(keys, func(i int) int { return []int{1, 4}[min(i, 1)] }, 1) // a: row 0; b: rows 1-4; c/NN: one each, young
+	f := &lying{versioned: v, match: func(q *Query) bool { return q.Token == "3" },
+		page: func(v *versioned) *Page[Object] { return &Page[Object]{Rows: []Row{v.rows[3]}} }} // b's third version, final
+	p, err := New(Options{Workers: 1, PageSize: 1, SplitCoin: func() bool { return false }}, Description[Object]{Target: "test",
+		Listing: Listing, Groups: true, Unbounded: true, Detach: groupSchema.Detach, Modified: func(o *Object) int64 {
+			if o.Size >= 5 {
+				return time.Now().UnixMicro()
+			}
+			return 1
+		}}, f.fetch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &batches{}
+	err = p.expandRange(t.Context(), Range{lo: "a", open: true, id: 1, born: fromSeed}, b)
+	st := p.Stats()
+	if !errors.Is(err, source.ErrOmitted) || !strings.Contains(err.Error(), "could not be confirmed") || !f.done ||
+		st.Get(cEndUnconfirmed) != 1 || st.Get(cEndCutEmitted) != 0 || st.Get(cEndYoungContinued) != 0 || st.Get(cEndRanOutLadder) != 1 {
+		t.Fatalf("err %v, rows %v, lie told %v, unconfirmed %d, cut %d, continued %d, ladder ran out %d: want the run stopped, the end not "+
+			"confirmed, without listing on", err, sizes(b.rowsOf()), f.done, st.Get(cEndUnconfirmed), st.Get(cEndCutEmitted),
+			st.Get(cEndYoungContinued), st.Get(cEndRanOutLadder))
 	}
 }
 

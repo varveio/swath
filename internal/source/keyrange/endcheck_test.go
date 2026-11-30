@@ -1023,11 +1023,18 @@ func TestEndCheckYoungBurstNotOmitted(t *testing.T) {
 				}
 				got = b.keys
 			}
+			// The search that ran out: the ladder's step, unless a floor
+			// stands for it, or the seed listed the folder c/ past the claim.
+			ranOut := cEndRanOutLadder
+			if floor != "" || chain == "seed" {
+				ranOut = cEndRanOutFollows
+			}
 			if st := p.Stats(); err != nil || !slices.Equal(got, want) || st.Get(cEndOmitted) != 0 || st.Get(cEndUnconfirmed) != 0 ||
-				st.Get(cEndYoungContinued) != 1 {
-				t.Errorf("%s, floor %q: err %v, %d requests, listed %q, omitted %d, unconfirmed %d, continued %d: want every key after a/2, "+
-					"no error, one continuation", chain, floor, err, calls.Load(), got, st.Get(cEndOmitted), st.Get(cEndUnconfirmed),
-					st.Get(cEndYoungContinued))
+				st.Get(cEndYoungContinued) != 1 || st.Get(ranOut) != 1 || st.Get(cEndYoungPages) < youngPages {
+				t.Errorf("%s, floor %q: err %v, %d requests, listed %q, omitted %d, unconfirmed %d, continued %d, ran out %d (ladder %d, "+
+					"exists %d, follows %d), young pages %d: want every key after a/2, no error, one continuation", chain, floor, err,
+					calls.Load(), got, st.Get(cEndOmitted), st.Get(cEndUnconfirmed), st.Get(cEndYoungContinued), st.Get(ranOut),
+					st.Get(cEndRanOutLadder), st.Get(cEndRanOutExists), st.Get(cEndRanOutFollows), st.Get(cEndYoungPages))
 			}
 		}
 	}

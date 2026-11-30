@@ -87,13 +87,19 @@ in pages, as far as 16 pages past the first (`youngPages`), for an older key (wh
 witness with an older version or key under it is not young. Past that bound nothing is settled, never
 taking the claim as true nor its key as young: the first time on a range the chain lists on after the claim,
 as when keys follow (`end_check.young_continued`; the young keys are real, and listing them reaches the older
-key or the witness, if any), and a second time on the range, its split children and a seed's tiles included,
-the run stops, the end not confirmed and no omission claimed (`end_check.unconfirmed`, under cause
-`omitted_keys`), so a writer is not chased; a resumed `--sequential --all-versions` chain, which cannot list
-on, stops the first time (`TestEndCheckYoungRowsHideOlder`, `TestEndCheckYoungNewestVersion`,
-`TestEndCheckYoungPagesBeyondBound`, `TestEndCheckYoungBurstNotOmitted`, `TestEndCheckYoungBurstRecurs`). Before, a run within a minute of the writes on MinIO exited 0 with 13,600 of
+key or the witness, if any), and a second time on the range (its split children, a seed's tiles and the
+pieces of a tile cut around reused spans included, `TestEndCheckRanOutInherited`) the run stops, the end not
+confirmed and no omission claimed (`end_check.unconfirmed`, under cause `omitted_keys`), so a writer is not
+chased. A chain that cannot list on stops the first time: a resumed `--sequential --all-versions` chain, and a
+versions range whose final page ends inside the versions of a key it has already emitted in part (a key with
+more versions than a page), which listing on would list again (`TestEndCheckYoungOpenGroupStops`). The pages
+the searches read past young keys are counted in `end_check.young_pages`, and the search that ran out in
+`end_check.ran_out_ladder`, `end_check.ran_out_exists` or `end_check.ran_out_follows`; an answer asked again
+that reaches a young witness settles the claim (`end_check.young_settled`) (`TestEndCheckYoungRowsHideOlder`,
+`TestEndCheckYoungNewestVersion`, `TestEndCheckYoungPagesBeyondBound`, `TestEndCheckYoungBurstNotOmitted`,
+`TestEndCheckYoungBurstRecurs`). Before, a run within a minute of the writes on MinIO exited 0 with 13,600 of
 16,000 keys, every key too young to count; it now stops with `omitted_keys` (2026-11-29,
-`TestEndCheckYoungKeysOmitted`). The ordering this relies on is the run's own: the witness was listed again
+`TestEndCheckYoungKeysOmitted`, `TestEndCheckYoungKeyOnly`). The ordering this relies on is the run's own: the witness was listed again
 before the claim was asked again.
 
 - **A witness past `L`** proves the claim wrong, at no request.
@@ -146,10 +152,10 @@ In group mode (a versions listing, `--all-versions`) a page the service called f
 key's versions, so when keys follow it after all the chain does not go on after that key: its rows, on the page
 and held, are dropped and the chain goes on after the last complete key before it, listing that key again whole
 (`regroup`, `end_check.relisted_rows`); when that would list again the chain's open group, emitted in part, the
-run fails with `omitted_keys`. Only a key past `hi` ends a bounded range's versions without the check: a page that
+run fails with `omitted_keys` (`end_check.cut_emitted`). Only a key past `hi` ends a bounded range's versions without the check: a page that
 ends on `hi` may have cut its versions too (`TestEndCheckGroupCutAtBound`). A resumed sequential versions chain
-emits each page whole, so a contradicted final page there fails the run with `omitted_keys` rather than going on
-after a key it may have cut (`TestEndCheckResumedSequentialVersions`): list such a run again rather than resume it.
+emits each page whole, so a contradicted final page there fails the run with `omitted_keys`
+(`end_check.cut_emitted`) rather than going on after a key it may have cut (`TestEndCheckResumedSequentialVersions`): list such a run again rather than resume it.
 On MinIO (2026-11-29) `--all-versions` of 16,000 keys and 16,480 entries listed 13,600 entries at 8 and 64
 workers and 10,201 at page size 2, exit 0, before the check, and stops with `omitted_keys` with it; at one
 worker and page size 1,000 it stays exact (`TestVersionsEarlyFinalPage`, `TestGroupsRegroup`). A journal

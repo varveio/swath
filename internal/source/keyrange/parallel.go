@@ -640,12 +640,8 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 			if err != nil {
 				return err
 			}
-			if v == unsettled {
-				if r.ranOut {
-					return p.unconfirmed(in, l)
-				}
-				r.ranOut = true
-				p.c.Inc(cEndYoungContinued)
+			if v == unsettled && r.ranOut {
+				return p.unconfirmed(in, l)
 			}
 			if v != ends && p.d.Groups {
 				var ok bool
@@ -657,6 +653,11 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 					}
 					return p.cut(in, l)
 				}
+			}
+			if v == unsettled {
+				// The first time on the range: it lists on.
+				r.ranOut = true
+				p.c.Inc(cEndYoungContinued)
 			}
 			if v != ends {
 				if len(out.Rows) == 0 {

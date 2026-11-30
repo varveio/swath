@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/varveio/swath/internal/counters"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
 )
@@ -84,6 +85,19 @@ const youngPages = 16
 
 // errYoung: a search past young keys reached its bound unsettled.
 var errYoung = errors.New("young keys past the bound")
+
+// search names the end check's searches that read on past young keys
+// (readOn), for the counter of those that run out.
+type search uint8
+
+const (
+	searchLadder  search = iota // a ladder step (climb, older)
+	searchExists                // the witness's own prefix (exists, older)
+	searchFollows               // the claim asked again (follows)
+)
+
+// ranOutBy is the counter of each search that reaches youngPages unsettled.
+var ranOutBy = [...]counters.ID{searchLadder: cEndRanOutLadder, searchExists: cEndRanOutExists, searchFollows: cEndRanOutFollows}
 
 // verdict is what the end check makes of a claim.
 type verdict uint8
@@ -302,7 +316,7 @@ func (p *Engine[P]) stalled(in *Query, l string) error {
 // a range, or a sequential chain's page) and the service may have cut,
 // while keys follow: l cannot be listed again whole, nor continued after.
 func (p *Engine[P]) cut(in *Query, l string) error {
-	p.c.Inc(cEndOmitted)
+	p.c.Inc(cEndCutEmitted)
 	return source.Omitted(fmt.Errorf("list %s: the service ended the listing after %q (prefix %q, max-keys %d), whose entries were "+
 		"listed and may have been cut, while keys follow it: the service omitted keys (a known S3-compatible-store fault; list it "+
 		"again, rather than resume it; swath diag list --sequential lists with the service's own continuation tokens)",
@@ -341,7 +355,7 @@ func (p *Engine[P]) follows(ctx context.Context, in *Query, l, w string, young b
 	// Young keys first may hide older ones behind them: the pages are
 	// followed to an older key or to w (readOn).
 	q := &Query{Prefix: in.Prefix, After: p.safeStart(l), Max: in.Max}
-	k, reached, err := p.readOn(ctx, q, out, func(pg *Page[P]) bool {
+	k, reached, err := p.readOn(ctx, searchFollows, q, out, func(pg *Page[P]) bool {
 		n := len(pg.Rows)
 		return n > 0 && pg.Rows[n-1].Key >= w
 	})
@@ -350,18 +364,22 @@ func (p *Engine[P]) follows(ctx context.Context, in *Query, l, w string, young b
 		return ends, false, err
 	case k != "":
 		return follow, true, nil
+	case reached:
+		p.c.Inc(cEndYoungSettled)
+		return ends, true, nil
 	}
 	p.c.Inc(cEndNewWrites)
-	return ends, reached, nil
+	return ends, false, nil
 }
 
 // readOn reads a chain on past young keys from out, its first page (q is
 // the chain's request, which sends out's token next): the first key from
 // before the run on out or on the pages after it, as far as youngPages
-// pages after out; "" when the chain ends first, or when reach (nil: never)
-// accepts a page first (reached). Past the bound it is errYoung: whether an
-// older key follows is not known.
-func (p *Engine[P]) readOn(ctx context.Context, q *Query, out *Page[P], reach func(*Page[P]) bool) (key string, reached bool, err error) {
+// pages after out (end_check.young_pages); "" when the chain ends first, or
+// when reach (nil: never) accepts a page first (reached). Past the bound it
+// is errYoung (s's end_check.ran_out_* counter): whether an older key
+// follows is not known.
+func (p *Engine[P]) readOn(ctx context.Context, s search, q *Query, out *Page[P], reach func(*Page[P]) bool) (key string, reached bool, err error) {
 	for i := 0; ; i++ {
 		for j := range out.Rows {
 			if p.old(&out.Rows[j]) {
@@ -375,9 +393,11 @@ func (p *Engine[P]) readOn(ctx context.Context, q *Query, out *Page[P], reach fu
 			return "", false, nil
 		}
 		if i == youngPages {
+			p.c.Inc(ranOutBy[s])
 			return "", false, errYoung
 		}
 		q.Token = out.Token
+		p.c.Inc(cEndYoungPages)
 		if out, err = p.list(ctx, q); err != nil {
 			return "", false, err
 		}
@@ -451,7 +471,7 @@ func (p *Engine[P]) exists(ctx context.Context, w string) (there, young bool, er
 	if p.old(&out.Rows[0]) || !out.Truncated {
 		return true, !p.old(&out.Rows[0]), nil
 	}
-	k, err := p.older(ctx, w, "")
+	k, err := p.older(ctx, searchExists, w, "")
 	return true, k == "", err
 }
 
@@ -460,12 +480,12 @@ func (p *Engine[P]) exists(ctx context.Context, w string) (there, young bool, er
 // first (the rows up to a refused after dropped, listAfter; readOn), or ""
 // when the listing ends with none: young keys first must not hide an older
 // one behind them. Past the bound it is errYoung: none older is not known.
-func (p *Engine[P]) older(ctx context.Context, prefix, after string) (string, error) {
+func (p *Engine[P]) older(ctx context.Context, s search, prefix, after string) (string, error) {
 	out, err := p.listAfter(ctx, &Query{Prefix: prefix, Max: p.opt.PageSize}, after)
 	if err != nil {
 		return "", err
 	}
-	k, _, err := p.readOn(ctx, &Query{Prefix: prefix, After: p.safeStart(after), Max: p.opt.PageSize}, out, nil)
+	k, _, err := p.readOn(ctx, s, &Query{Prefix: prefix, After: p.safeStart(after), Max: p.opt.PageSize}, out, nil)
 	return k, err
 }
 
@@ -568,7 +588,7 @@ func (p *Engine[P]) climb(ctx context.Context, l string) (string, error) {
 					// A young key is a witness, which never keeps a chain
 					// going (checkEnd), and may hide an older one.
 					raise(&p.seen.young, out.Rows[0].Key)
-					found[i], err = p.older(ctx, q.Prefix, q.After)
+					found[i], err = p.older(ctx, searchLadder, q.Prefix, q.After)
 				}
 			}
 			errs[i] = err
