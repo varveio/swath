@@ -545,24 +545,36 @@ func TestTreeRefusals(t *testing.T) {
 		opt.Listing = ListingTree
 		tc.edit(&opt)
 		if _, err := Open(context.Background(), "s3://bkt", opt); !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), tc.want) ||
-			!strings.Contains(err.Error(), "--s3-listing range") {
+			!strings.Contains(err.Error(), "give --s3-listing range") {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 	}
-	// On R2, where --s3-listing range is refused, the way out is swath diag.
-	opt := r2Options(u)
-	opt.Compat, opt.Policy.Sequential = CompatR2, true
-	if _, err := Open(context.Background(), "s3://bkt", opt); !errors.Is(err, source.ErrUnsupported) ||
-		!strings.Contains(err.Error(), "give swath diag list --s3-listing range") {
-		t.Fatalf("on R2: %v", err)
-	}
-	for _, endpoint := range []string{u, "https://acct.r2.cloudflarestorage.com"} {
-		opt := r2Options(endpoint)
-		if endpoint == u {
-			opt.Listing = ListingTree
+	// On R2, where --s3-listing range is refused, the way out is swath diag,
+	// whether the folder walk was chosen for R2 or asked for.
+	for _, listing := range []Listing{"", ListingTree} {
+		opt := r2Options(u)
+		opt.Compat, opt.Listing, opt.Policy.MaxKeys = CompatR2, listing, 10
+		if _, err := Open(context.Background(), "s3://bkt", opt); !errors.Is(err, source.ErrUnsupported) ||
+			!strings.Contains(err.Error(), "give swath diag list --s3-listing range") {
+			t.Fatalf("on R2, listing %q: %v", listing, err)
 		}
-		if _, err := OpenVersions(context.Background(), "s3://bkt", opt); !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), "--all-versions") {
-			t.Fatalf("versions at %s: %v", endpoint, err)
+	}
+	for _, tc := range []struct {
+		endpoint string
+		compat   Compat
+		listing  Listing
+		want     string
+	}{
+		{u, "", ListingTree, "(--s3-listing range lists versions"},
+		{u, CompatR2, ListingTree, "(swath diag list --s3-listing range lists versions"},
+		{"https://acct.r2.cloudflarestorage.com", "", "", "(swath diag list --s3-listing range lists versions"},
+		{"https://acct.r2.cloudflarestorage.com", "", ListingTree, "(swath diag list --s3-listing range lists versions"},
+	} {
+		opt := r2Options(tc.endpoint)
+		opt.Compat, opt.Listing = tc.compat, tc.listing
+		if _, err := OpenVersions(context.Background(), "s3://bkt", opt); !errors.Is(err, source.ErrUnsupported) ||
+			!strings.Contains(err.Error(), "--all-versions") || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("versions at %s, compat %q, listing %q: %v", tc.endpoint, tc.compat, tc.listing, err)
 		}
 	}
 	if _, err := New(context.Background(), Options{Bucket: "bkt", Listing: ListingTree}); !errors.Is(err, errTreeOpen) {

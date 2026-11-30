@@ -139,11 +139,15 @@ func (o *Options) endpoint() string {
 var errTreeOpen = errors.New("s3: this listing is a folder walk (Options.Listing, or an R2 endpoint): open it with Open")
 
 // treeRefusal is why the folder walk cannot serve opt: a range-engine
-// control or a versions listing given with it, or nil.
+// control or a versions listing given with it, or nil. On R2, where
+// --s3-listing range is refused, the way to key ranges is swath diag,
+// whether the walk was chosen for R2 or asked for.
 func treeRefusal(opt *Options, reason string) error {
 	why, ranges := "--s3-listing tree walks folders", "--s3-listing range"
 	if r2Reason(reason) {
 		why = "on Cloudflare R2 the listing walks folders (--s3-listing tree), since R2 does not list keys in byte order"
+	}
+	if r2Reason(reason) || opt.r2() {
 		ranges = "swath diag list --s3-listing range"
 	}
 	control := ""
