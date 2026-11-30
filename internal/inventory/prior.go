@@ -166,9 +166,9 @@ func datasetPrior(dir string, loc source.Locator, stream, cuts bool) (*source.Pr
 			return nil, side, fmt.Errorf("manifest part %d: empty, or not after part %d", i, i-1)
 		}
 		total += p.Rows
-		pr.Bytes += p.Bytes
 	}
 	pr.Rows = total
+	pr.Bytes = m.Totals().Bytes
 	if cuts {
 		switch got, err := datasetCuts(dir, &m, total); {
 		case err != nil:

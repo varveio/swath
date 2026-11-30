@@ -182,7 +182,8 @@ type Manifest struct {
 }
 
 // Totals is a committed dataset's account, from its manifest: its rows and
-// part bytes (the parts' sums), and its object bytes (nil: unknown).
+// part bytes (the entries' rows and each file's bytes once, however many
+// entries select rows of it), and its object bytes (nil: unknown).
 type Totals struct {
 	Rows, Bytes          int64
 	CommittedObjectBytes *int64
@@ -191,9 +192,13 @@ type Totals struct {
 // Totals sums m's parts.
 func (m *Manifest) Totals() Totals {
 	t := Totals{CommittedObjectBytes: m.CommittedObjectBytes}
+	files := map[string]bool{}
 	for _, p := range m.Parts {
 		t.Rows += p.Rows
-		t.Bytes += p.Bytes
+		if !files[p.Path] {
+			files[p.Path] = true
+			t.Bytes += p.Bytes
+		}
 	}
 	return t
 }

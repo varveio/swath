@@ -186,6 +186,8 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- A dataset's part bytes (`swath show`'s storage line, the run report's prior dataset, `--seed-from`) count each
+  file once when several manifest entries select row ranges of it, as SeekParquet's row-range entries do.
 - A live walk of a local directory (`source/local`) descends from the directory it opened for the prefix's own
   entry. It opened the prefix again by its path, so a prefix renamed and replaced by another directory or by a
   symbolic link in between gave the first directory's entry and the second's contents, or an incomplete walk.

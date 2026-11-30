@@ -467,6 +467,19 @@ func TestManifestObjectBytes(t *testing.T) {
 	}
 }
 
+// TestManifestTotalsCountsFileOnce: entries that select rows of one file
+// (row-range entries) count its bytes once and their rows each.
+func TestManifestTotalsCountsFileOnce(t *testing.T) {
+	m := Manifest{Parts: []ManifestPart{
+		{Path: "data/part-00000.parquet", PartInfo: PartInfo{Rows: 2, Bytes: 100, MinKey: "a", MaxKey: "b"}},
+		{Path: "patches/p/part-00000.parquet", PartInfo: PartInfo{Rows: 1, Bytes: 40, MinKey: "c", MaxKey: "c"}},
+		{Path: "data/part-00000.parquet", PartInfo: PartInfo{Rows: 3, Bytes: 100, MinKey: "d", MaxKey: "f"}},
+	}}
+	if tot := m.Totals(); tot.Rows != 6 || tot.Bytes != 140 {
+		t.Fatalf("totals %+v, want 6 rows and 140 bytes", tot)
+	}
+}
+
 // TestManifestFilesystem: extensions.swath.filesystem is written when the
 // source measured it, zero free space included, and left out otherwise; it
 // reads back as written, and a manifest read and written again keeps it
