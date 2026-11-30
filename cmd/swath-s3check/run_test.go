@@ -104,3 +104,46 @@ func TestDeviationKeptAfterError(t *testing.T) {
 		t.Errorf("exit %d, want 2: the check did not finish", got)
 	}
 }
+
+// TestPreflightBucketVersioning: the preflight asks -bucket for its
+// versioning status. A versioned -bucket is named (a plain delete there
+// only hides a version), and must then list the versions under the run's
+// prefix: a 501, which passes on a bucket without versioning, fails it. A
+// refused question is no error.
+func TestPreflightBucketVersioning(t *testing.T) {
+	for _, c := range []struct {
+		name                string
+		versioned, refuse   bool
+		versions501, passes bool
+		want                string
+	}{
+		{"versioned", true, false, false, true, "Enabled"},
+		{"versioned, versions 501", true, false, true, false, "Enabled"},
+		{"unversioned, versions 501", false, false, true, true, ""},
+		{"status refused", false, true, false, true, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t, quirks{})
+			e.f.mu.Lock()
+			e.f.buckets["bkt"].versioned = c.versioned
+			e.f.mu.Unlock()
+			e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+				q := r.URL.Query()
+				switch {
+				case !strings.HasPrefix(r.URL.Path, "/bkt") || key != "":
+				case c.refuse && q.Has("versioning"):
+					xmlError(w, 403, "AccessDenied")
+					return true
+				case c.versions501 && q.Has("versions"):
+					xmlError(w, 501, "NotImplemented")
+					return true
+				}
+				return false
+			})
+			err := e.r.preflight(context.Background())
+			if (err == nil) != c.passes || e.r.bucketVersioning != c.want {
+				t.Errorf("preflight %v, versioning %q; want passes=%v, %q", err, e.r.bucketVersioning, c.passes, c.want)
+			}
+		})
+	}
+}

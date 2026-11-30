@@ -385,3 +385,16 @@ func TestRunFinishUnreadableJournal(t *testing.T) {
 		t.Errorf("-cleanup: exit %d, %d objects held; want 0, none\n%s", code, c.held(), out)
 	}
 }
+
+// TestRunSaysBucketVersioned: a run on a -bucket with versioning on says
+// so, and deletes every version it made there.
+func TestRunSaysBucketVersioned(t *testing.T) {
+	c := newCLI(t)
+	c.f.mu.Lock()
+	c.f.buckets["bkt"].versioned = true
+	c.f.mu.Unlock()
+	code, out := c.run("-run", "order-prefix-key", "-journal", filepath.Join(t.TempDir(), "run.journal"))
+	if code != 0 || c.held() > 0 || !strings.Contains(out, "bucket bkt has versioning enabled") {
+		t.Errorf("exit %d, %d keys held; want 0, none, and the versioning named\n%s", code, c.held(), out)
+	}
+}

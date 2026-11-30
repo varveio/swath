@@ -141,17 +141,15 @@ func (r *runner) preflight(ctx context.Context) error {
 		// Asked, not required: credentials may not read it, a store may not
 		// answer it. A versioned bucket keeps what a plain delete hides.
 		r.bucketVersioning, _ = versioning(ctx, r.bucket)
-	}
-	if r.phase != readOnly {
 		// Hidden entries: a version behind a delete marker. A lost write's
 		// recovery deletes every version of its key, so they must all be the
-		// run's. The versions bucket must list them; on the other, a store
-		// that does not (501) is left to recovery to report.
+		// run's. A bucket known to version must list them; on the other, a
+		// store that does not (501) is left to recovery to report.
 		for _, s := range []*store{r.bucket, r.vers} {
 			if s == nil {
 				continue
 			}
-			if err := r.unused(ctx, s, s == r.vers); err != nil {
+			if err := r.unused(ctx, s, s == r.vers || r.bucketVersioning != ""); err != nil {
 				return fmt.Errorf("bucket %s: %w", s.bucket, err)
 			}
 		}
