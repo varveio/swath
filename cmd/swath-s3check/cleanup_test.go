@@ -375,3 +375,65 @@ func TestCleanupRootOfEarlierJournal(t *testing.T) {
 	}
 	e.assertNothingLeft(t, cleanup(context.Background(), e.stores, es, e.r.patience))
 }
+
+// TestPlainDeleteFolderHeadStillListed: after a plain delete, HEAD answers
+// SeaweedFS's folder (200, application/x-directory, no body), while a
+// listing still names the key, which the DELETE did not remove. The folder
+// answer is let through only when no listing names the key: the key stays
+// reported, by the key's own cleanup (the listing of the run's prefix at
+// the end would name it too).
+func TestPlainDeleteFolderHeadStillListed(t *testing.T) {
+	e := newEnv(t, quirks{})
+	tt := e.writer("dir")
+	if _, err := tt.plantKeys("k/"); err != nil {
+		t.Fatal(err)
+	}
+	k := tt.key("k/")
+	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+		switch {
+		case key != k:
+			return false
+		case r.Method == http.MethodDelete:
+			w.WriteHeader(204) // and the object stays
+		case r.Method == http.MethodHead:
+			w.Header().Set("Content-Type", "application/x-directory")
+			w.Header().Set("Content-Length", "0")
+		default:
+			return false
+		}
+		return true
+	})
+	c := cleaner{ctx: context.Background(), written: map[string]map[string]bool{}, patience: e.r.patience}
+	if err := c.clean(e.stores[bucketStore], k, &plan{plain: true}); err == nil {
+		t.Error("HEAD answered the folder while a listing names the key: the key's cleanup called it deleted")
+	}
+}
+
+// TestSweepFolderLeftBehind: a store that lists the folder a deleted key
+// ending in // leaves behind (SeaweedFS answers HEAD 200 for it) among the
+// versions under the run's prefix. HEAD answers the folder and no listing
+// of keys names it: it is not an object left, as for the key's own
+// cleanup. Listed as a delete marker, it would be.
+func TestSweepFolderLeftBehind(t *testing.T) {
+	for _, marker := range []bool{false, true} {
+		t.Run(fmt.Sprintf("marker=%v", marker), func(t *testing.T) {
+			e := newEnv(t, quirks{foldSlashes: true, folderHead: true})
+			tt := e.writer("dir")
+			if _, err := tt.plantKeys("k//"); err != nil {
+				t.Fatal(err)
+			}
+			folder, tag := tt.key("k/"), map[bool]string{false: "Version", true: "DeleteMarker"}[marker]
+			e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+				if q := r.URL.Query(); key != "" || !q.Has("versions") || q.Get("prefix") != e.r.root {
+					return false
+				}
+				fmt.Fprintf(w, "<ListVersionsResult><IsTruncated>false</IsTruncated><%s><Key>%s</Key><VersionId>null</VersionId></%[1]s></ListVersionsResult>", tag, folder)
+				return true
+			})
+			left := e.cleanup(t)
+			if reported := len(left) == 1 && strings.Contains(left[0], strconv.Quote(folder)); reported != marker {
+				t.Errorf("cleanup left %v; want the folder named: %v", left, marker)
+			}
+		})
+	}
+}
