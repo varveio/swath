@@ -57,6 +57,7 @@ endpoint=http://127.0.0.1:$PORT
 trap 'echo "s3check-local: setting up $store failed (line $LINENO)" >&2; exit 3' ERR
 mkdir -p "${2:-build/s3check}"
 out=$(cd "${2:-build/s3check}" && pwd)
+rm -f -- "$out/$store".{json,out,journal} "$out/$store-server.log" # the previous run's, before any of this run's
 work=$(mktemp -d)
 # On every way out, KEEP=1 included: the store's log first, then the container.
 cleanup() {
@@ -124,7 +125,6 @@ if [[ -z $check ]]; then
   check=$work/swath-s3check
   "$REPO_ROOT/build.sh" -o "$check" ./cmd/swath-s3check
 fi
-rm -f -- "$out/$store".{json,out,journal} "$out/$store-server.log"
 trap - ERR
 
 # Only the throwaway keys: no session token, profile or endpoint of the caller's reaches the checker.
