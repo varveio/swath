@@ -352,9 +352,9 @@ func checkDelimiterSpellings(t *checkRun) error {
 	if err != nil {
 		return err
 	}
-	p, err := t.listAll(listQuery{Prefix: t.prefix, Delimiter: "/"})
-	if p == nil {
-		return err // nil: the walk stopped early, its finding recorded
+	p, ok, err := t.listAll(listQuery{Prefix: t.prefix, Delimiter: "/"})
+	if !ok {
+		return err
 	}
 	t.expectDelimited("delimiter /", "/", p, rollup(keys, t.prefix, "/", ""))
 	for _, f := range []string{"e\u0301/", "\u00e9/"} {
@@ -370,9 +370,9 @@ func checkPrefixesEncodedOrder(t *checkRun) error {
 	if err != nil {
 		return err
 	}
-	p, err := t.listAll(listQuery{Prefix: t.prefix, Delimiter: "/"})
-	if p == nil {
-		return err // nil: the walk stopped early, its finding recorded
+	p, ok, err := t.listAll(listQuery{Prefix: t.prefix, Delimiter: "/"})
+	if !ok {
+		return err
 	}
 	t.expectDelimited("delimiter /", "/", p, rollup(keys, t.prefix, "/", ""))
 	return nil
@@ -542,9 +542,9 @@ func checkEncodingRoundtrip(t *checkRun) error {
 	if err != nil {
 		return err
 	}
-	p, err := t.listAll(listQuery{Prefix: t.prefix})
-	if p == nil {
-		return err // nil: the walk stopped early, its finding recorded
+	p, ok, err := t.listAll(listQuery{Prefix: t.prefix})
+	if !ok {
+		return err
 	}
 	if p.EncodingType != "url" {
 		t.deviate(silent, "encoding-type=url was asked but the answer does not say EncodingType url, so a client cannot tell encoded keys from raw ones")

@@ -364,29 +364,29 @@ func (t *checkRun) pastBound(bound string, entries []string) []string {
 
 // listAll walks q to its end and returns its pages as one: a store may
 // end a page before max-keys with a token, so a check that judges a whole
-// listing must read every page. A walk that stopped early returns no page
-// and no error: its finding is recorded, and the keys it never reached are
-// not judged.
-func (t *checkRun) listAll(q listQuery) (*listPage, error) {
+// listing must read every page. ok reports whether the walk reached the
+// end; when it did not, there is nothing to judge, and err is the error of
+// the run, or nil for a walk that stopped early with its finding recorded.
+func (t *checkRun) listAll(q listQuery) (p *listPage, ok bool, err error) {
 	_, pages, err := t.walk(q)
 	switch {
 	case errors.Is(err, errStopped):
-		return nil, nil
+		return nil, false, nil
 	case err != nil:
-		return nil, err
+		return nil, false, err
 	}
 	// walk has reported what is not after the bound; it is left out here too
 	notAfter := func(k string) bool { return q.StartAfter != "" && k <= q.StartAfter }
 	all := &listPage{EncodingType: "url"}
-	for _, p := range pages {
-		all.Keys = append(all.Keys, slices.DeleteFunc(slices.Clone(p.Keys), notAfter)...)
-		all.Prefixes = append(all.Prefixes, slices.DeleteFunc(slices.Clone(p.Prefixes), notAfter)...)
-		all.Objects = append(all.Objects, p.Objects...)
-		if p.EncodingType != "url" {
-			all.EncodingType = p.EncodingType
+	for _, pg := range pages {
+		all.Keys = append(all.Keys, slices.DeleteFunc(slices.Clone(pg.Keys), notAfter)...)
+		all.Prefixes = append(all.Prefixes, slices.DeleteFunc(slices.Clone(pg.Prefixes), notAfter)...)
+		all.Objects = append(all.Objects, pg.Objects...)
+		if pg.EncodingType != "url" {
+			all.EncodingType = pg.EncodingType
 		}
 	}
-	return all, nil
+	return all, true, nil
 }
 
 // errStopped is a walk that could not reach the end of its listing: the

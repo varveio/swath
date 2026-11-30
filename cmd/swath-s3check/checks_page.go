@@ -96,9 +96,9 @@ func checkMetadata(t *checkRun) error {
 		return err
 	}
 	after := time.Now()
-	p, err := t.listAll(listQuery{Prefix: t.prefix})
-	if p == nil {
-		return err // nil: the walk stopped early, its finding recorded
+	p, ok, err := t.listAll(listQuery{Prefix: t.prefix})
+	if !ok {
+		return err
 	}
 	t.expect("listing", p.Keys, keys)
 	for _, o := range p.Objects {
