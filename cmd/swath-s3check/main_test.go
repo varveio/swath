@@ -110,3 +110,13 @@ func TestReceiptRecordsPlantJournal(t *testing.T) {
 		t.Errorf("got %+v, want %+v", rc.Config, want)
 	}
 }
+
+// TestRecordedEndpointKeepsEscapes: an endpoint path holding an escaped
+// delimiter (/a%3Fb) is recorded escaped, so the command a report builds
+// from it sends the same path, not a query.
+func TestRecordedEndpointKeepsEscapes(t *testing.T) {
+	o := &options{endpoint: "https://s3.example.com/a%3Fb%23c/"}
+	if got, want := o.recordedEndpoint(), "https://s3.example.com/a%3Fb%23c"; got != want {
+		t.Errorf("recorded %q, want %q", got, want)
+	}
+}

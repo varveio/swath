@@ -236,7 +236,7 @@ func (o *options) main(stdout, stderr io.Writer) int {
 // path.
 func (o *options) recordedEndpoint() string {
 	u, _ := url.Parse(o.endpoint)
-	path := strings.TrimSuffix(u.Path, "/")
+	path := strings.TrimSuffix(u.EscapedPath(), "/") // escaped as given: /a%3Fb is a path, not a query
 	if !o.recordEndpoint {
 		path = account.ReplaceAllString(path, "ACCOUNT")
 	}
