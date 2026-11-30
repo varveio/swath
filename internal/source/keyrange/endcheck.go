@@ -30,10 +30,13 @@ import (
 // The check runs on a range's final page, before the range declares its
 // end (the fence that a resume trusts), and only for a chain that started
 // after a key: a chain from the scope's start follows the service's own
-// tokens. It costs no request unless it finds a witness past L. A witness
-// is a listed key (any page: ranges, overfetch, the seed, probes) or a
-// common prefix (a folder: some key at or after it exists). Synthesized
-// pivots, prior cuts and resume keys are not witnesses.
+// tokens. On a correct service a claim costs its ladder's requests (one
+// round trip; none at or above a floor), and in group mode one request
+// more for its last key's versions (more where they span pages:
+// wholeGroup); a witness past L costs the requests that ask again. A
+// witness is a listed key (any page: ranges, overfetch, the seed, probes)
+// or a common prefix (a folder: some key at or after it exists).
+// Synthesized pivots, prior cuts and resume keys are not witnesses.
 //
 // The check is against the scope as it stood when the run started: a key
 // the provider says was modified after that (Description.Modified, less
@@ -325,7 +328,14 @@ func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder
 // run stops where it cannot be (cut). Versions written since the run
 // started, or deleted, are no cut. On a correct store it costs one request
 // a claim, more where l has more versions than a page
-// (end_check.group_requests).
+// (end_check.group_requests). The loop ends on any answer: a page returns
+// when it holds a key other than l, is the last, or brings the old rows of
+// l past what the chain holds; else it is a truncated page of l alone,
+// which list's chain check (observe) refuses when its token is missing or
+// repeats one within the token window, as for the chain's own open group.
+// A service that sends fresh tokens with young versions of l forever is
+// followed as that group would be, until the command's watchdog stops the
+// run as stuck.
 func (p *Engine[P]) wholeGroup(ctx context.Context, g *groups[P], rows []schema.Row[P], c, l string) (verdict, error) {
 	have, ok := p.lastRows(g, rows, c, l)
 	if !ok {
