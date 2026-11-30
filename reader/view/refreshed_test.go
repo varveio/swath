@@ -359,3 +359,45 @@ func TestRefreshedProofAllocation(t *testing.T) {
 		t.Errorf("proving a key of %d bytes allocated %d bytes", len(key), n)
 	}
 }
+
+// TestRefreshedContinuation: a token for "f/" issued before a refresh
+// continues at the refreshed version; when nothing is left on the level,
+// the continuation says, as a first page would, that the directory is
+// gone (ErrNotFound) or now a file (ErrNotDirectory), and is an empty
+// page where it still exists.
+func TestRefreshedContinuation(t *testing.T) {
+	ctx := context.Background()
+	before := write(t, fixture{id: reader.LocalV1, rows: gappedTree(fTree),
+		ext: coverage(extension(reader.LocalV1), map[string]any{"complete": false, "unreadable": 1})})
+	page, err := open(t, before).Page(ctx, listing.PageRequest{Prefix: []byte("f/"), Limit: 1})
+	if err != nil || page.Next == "" || len(page.Entries) != 1 || string(page.Entries[0].Key) != "f/sub/" {
+		t.Fatalf("the first page of f/: %+v, %v", page, err)
+	}
+	initial, err := os.ReadFile(filepath.Join(before, seekparquet.ManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		f    []string
+		want error
+	}{
+		{"deleted", nil, listing.ErrNotFound},
+		{"now a file", []string{"f"}, listing.ErrNotDirectory},
+		{"emptied after the token", []string{"f/", "f/sub/", "f/sub/y"}, nil},
+	} {
+		ext := coverage(extension(reader.LocalV1), map[string]any{"complete": false, "unreadable": 1})
+		sum := sha256.Sum256(initial)
+		ext["initial_manifest_sha256"] = hex.EncodeToString(sum[:])
+		ext["refreshed_ranges"] = []map[string]any{
+			{"start_key_base64": []byte("f"), "end_key_base64": []byte("f\x00"), "listing_started_at": refreshedAt[0], "listing_finished_at": refreshedAt[1]},
+			{"start_key_base64": []byte("f/"), "end_key_base64": []byte("f0"), "listing_started_at": refreshedAt[0], "listing_finished_at": refreshedAt[1]},
+		}
+		inv := open(t, write(t, fixture{id: reader.LocalV1, rows: gappedTree(tc.f), ext: ext}))
+		next, err := inv.Page(ctx, listing.PageRequest{Prefix: []byte("f/"), Limit: 5, Token: page.Next})
+		if tc.want == nil && (err != nil || len(next.Entries) != 0) || tc.want != nil && !errors.Is(err, tc.want) {
+			t.Errorf("%s: continued with %d entries, %v; want none, %v", tc.name, len(next.Entries), err, tc.want)
+		}
+	}
+}
