@@ -330,29 +330,44 @@ func (p *Engine[P]) follows(ctx context.Context, in *Query, l, w string, young b
 		return false, out.Rows[len(out.Rows)-1].Key >= w, nil
 	}
 	// Young keys first may hide older ones behind them: the pages are
-	// followed, a bounded number, to an older key or to w; past the bound
-	// nothing is settled (errYoung).
+	// followed to an older key or to w (readOn).
 	q := &Query{Prefix: in.Prefix, After: p.safeStart(l), Max: in.Max}
+	k, reached, err := p.readOn(ctx, q, out, func(pg *Page[P]) bool {
+		n := len(pg.Rows)
+		return n > 0 && pg.Rows[n-1].Key >= w
+	})
+	if err != nil || k != "" {
+		return k != "", k != "", err
+	}
+	p.c.Inc(cEndNewWrites)
+	return false, reached, nil
+}
+
+// readOn reads a chain on past young keys from out, its first page (q is
+// the chain's request, which sends out's token next): the first key from
+// before the run on out or on the pages after it, as far as youngPages
+// pages after out; "" when the chain ends first, or when reach (nil: never)
+// accepts a page first (reached). Past the bound it is errYoung: whether an
+// older key follows is not known.
+func (p *Engine[P]) readOn(ctx context.Context, q *Query, out *Page[P], reach func(*Page[P]) bool) (key string, reached bool, err error) {
 	for i := 0; ; i++ {
-		if n := len(out.Rows); n > 0 && out.Rows[n-1].Key >= w {
-			p.c.Inc(cEndNewWrites)
-			return false, true, nil
+		for j := range out.Rows {
+			if p.old(&out.Rows[j]) {
+				return strings.Clone(out.Rows[j].Key), false, nil
+			}
+		}
+		if reach != nil && reach(out) {
+			return "", true, nil
 		}
 		if !out.Truncated || out.Token == "" {
-			p.c.Inc(cEndNewWrites)
-			return false, false, nil
+			return "", false, nil
 		}
 		if i == youngPages {
-			return false, false, errYoung
+			return "", false, errYoung
 		}
 		q.Token = out.Token
 		if out, err = p.list(ctx, q); err != nil {
-			return false, false, err
-		}
-		for i := range out.Rows {
-			if p.old(&out.Rows[i]) {
-				return true, true, nil
-			}
+			return "", false, err
 		}
 	}
 }
@@ -430,30 +445,16 @@ func (p *Engine[P]) exists(ctx context.Context, w string) (there, young bool, er
 
 // older is the first key from before the run under prefix after after,
 // listed in pages of the page size as far as youngPages pages after the
-// first (the rows up to a refused after dropped, listAfter), or "" when
-// the listing ends with none: young keys first must not hide an older one
-// behind them. Past the bound it is errYoung: none older is not known.
+// first (the rows up to a refused after dropped, listAfter; readOn), or ""
+// when the listing ends with none: young keys first must not hide an older
+// one behind them. Past the bound it is errYoung: none older is not known.
 func (p *Engine[P]) older(ctx context.Context, prefix, after string) (string, error) {
 	out, err := p.listAfter(ctx, &Query{Prefix: prefix, Max: p.opt.PageSize}, after)
-	q := &Query{Prefix: prefix, After: p.safeStart(after), Max: p.opt.PageSize}
-	for i := 0; ; i++ {
-		if err != nil {
-			return "", err
-		}
-		for j := range out.Rows {
-			if p.old(&out.Rows[j]) {
-				return strings.Clone(out.Rows[j].Key), nil
-			}
-		}
-		if !out.Truncated || out.Token == "" {
-			return "", nil
-		}
-		if i == youngPages {
-			return "", errYoung
-		}
-		q.Token = out.Token
-		out, err = p.list(ctx, q)
+	if err != nil {
+		return "", err
 	}
+	k, _, err := p.readOn(ctx, &Query{Prefix: prefix, After: p.safeStart(after), Max: p.opt.PageSize}, out, nil)
+	return k, err
 }
 
 // confirm asks whether any key from before the run follows l in the scope,
