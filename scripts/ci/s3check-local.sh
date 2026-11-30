@@ -58,7 +58,11 @@ trap 'echo "s3check-local: setting up $store failed (line $LINENO)" >&2; exit 3'
 mkdir -p "${2:-build/s3check}"
 out=$(cd "${2:-build/s3check}" && pwd)
 work=$(mktemp -d)
+# On every way out, KEEP=1 included: the store's log first, then the container.
 cleanup() {
+  if docker container inspect "$CONTAINER" > /dev/null 2>&1; then
+    docker logs "$CONTAINER" > "$out/$store-server.log" 2>&1 || true
+  fi
   if [[ ${KEEP:-} == 1 ]]; then
     echo "s3check-local: $CONTAINER left running at $endpoint (docker rm -f $CONTAINER)" >&2
   else
@@ -133,6 +137,5 @@ env -u AWS_SESSION_TOKEN -u AWS_PROFILE -u AWS_ENDPOINT_URL -u AWS_ENDPOINT_URL_
   "$check" -endpoint "$endpoint" -region "$REGION" -bucket "$BUCKET" -versions-bucket "$VBUCKET" \
   -costly -v -skip "$SKIP" -receipt "$out/$store.json" -journal "$out/$store.journal" 2>&1 |
   tee "$out/$store.out" || status=$?
-docker logs "$CONTAINER" > "$out/$store-server.log" 2>&1 || true
 echo "s3check-local: $store: swath-s3check exited $status"
 exit "$status"
