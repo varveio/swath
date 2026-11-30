@@ -68,12 +68,13 @@ func seekIdentity(dir string, meta seekparquet.Metadata) (string, error) {
 	manifest := sha256.Sum256(meta.Manifest)
 	digest := sha256.New()
 	digest.Write([]byte(identityDomain))
-	digest.Write(binary.BigEndian.AppendUint32(nil, uint32(1+len(meta.Parts))))
+	files := meta.Files()
+	digest.Write(binary.BigEndian.AppendUint32(nil, uint32(1+len(files))))
 	if err := identityFile(digest, root, filepath.Join(root, seekparquet.ManifestName), "sha256:"+hex.EncodeToString(manifest[:])); err != nil {
 		return "", err
 	}
 	stamp := fmt.Sprintf("seekparquet/%d/%d/%s", meta.Version.FormatVersion, meta.Version.DraftRevision, meta.SchemaID)
-	for _, part := range meta.Parts {
+	for _, part := range files {
 		if err := identityFile(digest, root, filepath.Join(root, filepath.FromSlash(part.Path)), stamp); err != nil {
 			return "", err
 		}

@@ -329,12 +329,12 @@ func appendPart(t testing.TB, dir, from string) {
 		return m
 	}
 	m, add := read(dir), read(from).Parts[0]
-	raw, err := os.ReadFile(filepath.Join(from, add.Path))
+	raw, err := os.ReadFile(filepath.Join(from, add.File.Path))
 	if err != nil {
 		t.Fatal(err)
 	}
-	add.Path = fmt.Sprintf("data/part-%05d.parquet", len(m.Parts))
-	if err := os.WriteFile(filepath.Join(dir, add.Path), raw, 0o644); err != nil {
+	add.File.Path = fmt.Sprintf("data/part-%05d.parquet", len(m.Parts))
+	if err := os.WriteFile(filepath.Join(dir, add.File.Path), raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	m.Parts = append(m.Parts, add)

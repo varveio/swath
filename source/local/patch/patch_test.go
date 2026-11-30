@@ -420,9 +420,10 @@ func openPart(t *testing.T, dir string, res patch.Result) *reader.Dataset {
 		Version:    seekparquet.SupportedVersions()[0],
 		SchemaID:   string(reader.LocalV1),
 		Extensions: fmt.Appendf(nil, `{"swath":{"version":%d,"scope":{"kind":"whole"}}}`, reader.MetadataVersion),
-		Parts: []seekparquet.PartInfo{{
-			Path: filepath.ToSlash(partName), Rows: res.Rows, Bytes: res.Bytes,
-			MinKey: res.MinKey, MaxKey: res.MaxKey, SHA256: res.SHA256,
+		Parts: []seekparquet.PartEntry{{
+			File:   seekparquet.PartFile{Path: filepath.ToSlash(partName), Rows: res.Rows, Bytes: res.Bytes, SHA256: res.SHA256},
+			Rows:   res.Rows,
+			MinKey: res.MinKey, MaxKey: res.MaxKey,
 		}},
 	})
 	if err != nil {

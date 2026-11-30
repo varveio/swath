@@ -312,7 +312,7 @@ func (w *writer[P]) close() (dataset.Part, error) {
 	// The directory entry is made durable by the committer that claims
 	// the part for its record (listing), not here.
 	err := w.flushPage()
-	var info seekparquet.PartInfo
+	var info seekparquet.PartEntry
 	if err == nil {
 		info, err = w.part.Seal()
 	} else {
@@ -322,7 +322,7 @@ func (w *writer[P]) close() (dataset.Part, error) {
 		return dataset.Part{}, fmt.Errorf("close %s: %w", w.file.Name(), err)
 	}
 	p := dataset.Part{Path: w.file.Name(), Identity: w.file.Identity(), Columns: w.cols, CreatedBy: w.by,
-		PartInfo: dataset.PartInfo{Rows: info.Rows, Bytes: info.Bytes, SHA256: info.SHA256,
+		PartInfo: dataset.PartInfo{Rows: info.Rows, Bytes: info.File.Bytes, SHA256: info.File.SHA256,
 			MinKey: dataset.Key(info.MinKey), MaxKey: dataset.Key(info.MaxKey)}}
 	if w.size != nil && !w.unsized {
 		n := w.objects

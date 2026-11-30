@@ -200,7 +200,7 @@ func applyAt(t *testing.T, ds, part string, res patch.Result) patch.Version {
 
 func openDataset(t *testing.T, ds, manifest string) *reader.Dataset {
 	t.Helper()
-	d, err := reader.OpenDir(context.Background(), ds, seekparquet.OpenOptions{Manifest: manifest})
+	d, err := reader.OpenDir(context.Background(), ds, seekparquet.OpenOptions{ManifestPath: manifest})
 	if err != nil {
 		t.Fatal(err)
 	}

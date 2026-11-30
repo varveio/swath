@@ -81,7 +81,7 @@ func Apply(ctx context.Context, d *reader.Dataset, root, part string, res Result
 		return Version{}, err
 	}
 
-	m, err := d.SeekParquet().ReplaceRanges(ctx, spans, part, nil)
+	m, err := d.SeekParquet().ReplaceSpans(ctx, spans, seekparquet.Replacement{Path: part, SHA256: res.SHA256}, nil)
 	if err != nil {
 		if errors.Is(err, seekparquet.ErrInvalidRequest) {
 			return Version{}, fmt.Errorf("%w: %w", listing.ErrInvalidRequest, err)

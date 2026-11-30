@@ -159,7 +159,8 @@ func openSeek(ctx context.Context, dir string, expect []legacy.Column, files *le
 // a SeekParquet part, whose key bounds are its first and last keys).
 func (r *seekReader) inspect(src *cachedSource, expect []legacy.Column) error {
 	seen := map[string]bool{}
-	for _, part := range r.meta.Parts {
+	for _, entry := range r.meta.Parts {
+		part := entry.File
 		f := src.opened[part.Path]
 		if f == nil {
 			return fmt.Errorf("%s: not opened", part.Path)
@@ -188,7 +189,7 @@ func (r *seekReader) inspect(src *cachedSource, expect []legacy.Column) error {
 			r.groups++
 			first := rg.Columns[key.ColumnIndex].MetaData.Statistics.MinValue
 			if len(first) == 0 || i == 0 {
-				first = part.MinKey
+				first = entry.MinKey
 			}
 			r.first = append(r.first, bytes.Clone(first))
 		}

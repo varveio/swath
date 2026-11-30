@@ -95,7 +95,7 @@ func TestApplyMatchesFreshListing(t *testing.T) {
 			compareReads(t, "the refreshed version", got, fresh)
 			compareReads(t, "the first version", reads(t, openVersion(t, ds, ""), root), before)
 
-			d, err := reader.OpenDir(ctx, ds, seekparquet.OpenOptions{Manifest: manifest})
+			d, err := reader.OpenDir(ctx, ds, seekparquet.OpenOptions{ManifestPath: manifest})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -154,7 +154,7 @@ func TestApplyRefreshedRanges(t *testing.T) {
 
 	// Applying the same patch again to the same version writes the same
 	// bytes, which is not an error.
-	d, err := reader.OpenDir(ctx, ds, seekparquet.OpenOptions{Manifest: v1.Manifest})
+	d, err := reader.OpenDir(ctx, ds, seekparquet.OpenOptions{ManifestPath: v1.Manifest})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +366,7 @@ func capture(t *testing.T, src *source.Source, ds, manifest string, r refresh, i
 		part = ""
 	}
 
-	d, err := reader.OpenDir(ctx, ds, seekparquet.OpenOptions{Manifest: manifest})
+	d, err := reader.OpenDir(ctx, ds, seekparquet.OpenOptions{ManifestPath: manifest})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,7 +427,7 @@ func listInto(t *testing.T, root, ds string, opts ...func(*command.ListOptions))
 func openVersion(t *testing.T, ds, manifest string) *view.Inventory {
 	t.Helper()
 	ctx := context.Background()
-	d, err := reader.OpenDir(ctx, ds, seekparquet.OpenOptions{Manifest: manifest})
+	d, err := reader.OpenDir(ctx, ds, seekparquet.OpenOptions{ManifestPath: manifest})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,7 +444,7 @@ func openVersion(t *testing.T, ds, manifest string) *view.Inventory {
 
 func metadata(t *testing.T, ds, manifest string) reader.Metadata {
 	t.Helper()
-	d, err := reader.OpenDir(context.Background(), ds, seekparquet.OpenOptions{Manifest: manifest})
+	d, err := reader.OpenDir(context.Background(), ds, seekparquet.OpenOptions{ManifestPath: manifest})
 	if err != nil {
 		t.Fatal(err)
 	}
