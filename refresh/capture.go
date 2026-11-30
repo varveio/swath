@@ -11,14 +11,93 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
+
+	seekparquet "github.com/varveio/seekparquet/go"
 
 	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/internal/source/localfs"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
-	"github.com/varveio/swath/source"
 )
+
+// localKind is the refresh of a directory of a local listing: the store
+// of a root source/local.Open opened.
+type localKind struct {
+	store live.Store
+}
+
+// localKindOf is the local kind when s is a local root's store. (Where a
+// local source does not list, localfs.Live is no store, and s never is
+// one: hence the assertion through any.)
+func localKindOf(s live.Store) (kind, bool) {
+	if _, ok := any(s).(*localfs.Live); !ok {
+		return nil, false
+	}
+	return localKind{store: s}, true
+}
+
+// replaced is the key ranges a refresh of the directory prefix replaces
+// (replacedRanges) and their bytes (rangeBytes), which budget must hold.
+// A prefix longer than a listing keeps a key is listing.ErrUnsupported; one
+// that is not a directory's key below the root listing.ErrInvalidRequest.
+func (localKind) replaced(prefix string, budget int64) ([]keyRange, int64, error) {
+	if len(prefix) > localfs.MaxKeyBytes {
+		return nil, 0, fmt.Errorf("%w: the prefix passes the %d bytes a listing keeps of a key", listing.ErrUnsupported, localfs.MaxKeyBytes)
+	}
+	if err := localfs.CheckBase(prefix); err != nil {
+		return nil, 0, fmt.Errorf("%w: %w", listing.ErrInvalidRequest, err)
+	}
+	held := rangeBytes(prefix)
+	if held > budget {
+		return nil, 0, fmt.Errorf("%w: the replaced key ranges alone", ErrRowBudgetExceeded)
+	}
+	return replacedRanges(prefix), held, nil
+}
+
+// rangeBytes is the bytes of the key ranges a refresh of prefix replaces
+// (replacedRanges), counted before they are built: four times each
+// directory's key length, for its own name's range and its key's.
+func rangeBytes(prefix string) int64 {
+	var n int64
+	for i := range len(prefix) {
+		if prefix[i] == '/' {
+			n += 4 * int64(i+1)
+		}
+	}
+	return n
+}
+
+// filtered admits one_file_system alone, which a live walk keeps to as
+// well: it does not enter another device, and a walk that meets one is
+// incomplete.
+func (localKind) filtered(f reader.Filter) bool {
+	return f.Filter == "one_file_system"
+}
+
+// admit refuses a listing that is not a local one, or whose scope is not
+// the whole root, and returns the capture of prefix that reads its tier
+// and columns from the source, which must hold the listing's root
+// (checkRoot).
+func (k localKind) admit(m reader.Metadata, prefix string, budget int64) (walker, error) {
+	if m.SchemaID != reader.LocalV1 || m.Source == nil || m.Source.Kind == nil || *m.Source.Kind != "local" {
+		return nil, fmt.Errorf("%w: not a local listing", ErrIncompatibleDataset)
+	}
+	// A listing of part of the held root (scope prefix) keys its rows by
+	// more than the path below the source: a refresh walks keys as paths,
+	// so it takes a listing of the whole root only.
+	if s := m.Scope; s == nil || s.Kind == nil || *s.Kind != "whole" {
+		return nil, fmt.Errorf("%w: the listing's scope is not the whole root", ErrIncompatibleDataset)
+	}
+
+	c, err := newCapture(k.store, prefix, budget, m.Collected)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.checkRoot(m); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
 
 // capture retains the rows of one live walk of a local directory, and the
 // rows of the directories above it, each with every column a local listing
@@ -40,11 +119,6 @@ type capture struct {
 	err       error
 }
 
-// window is when a read ran.
-type window struct {
-	started, finished time.Time
-}
-
 // ancestor is a directory above the walked one: its row and the window of
 // the lookup that read it.
 type ancestor struct {
@@ -52,26 +126,16 @@ type ancestor struct {
 	window
 }
 
-// reading is what a capture read: the rows to write, in key order (the
-// ancestors', then the directory's unless it is absent), each ancestor
-// with its window, and the walk's summary.
-type reading struct {
-	rows      []localfs.Row
-	ancestors []ancestor
-	summary   listing.WalkSummary
-	absent    bool
-}
-
-// newCapture prepares to capture the walk of prefix in src for a local
-// listing that collected collected, within budget bytes of rows. A source
-// local.Open did not open is listing.ErrUnsupported; a tier or column the
-// walk does not read here is ErrIncompatibleDataset.
-func newCapture(src *source.Source, prefix string, budget int64, collected *reader.Collected) (*capture, error) {
+// newCapture prepares to capture the walk of prefix in src, a local
+// root's store, for a local listing that collected collected, within
+// budget bytes of rows. A tier or column the walk does not read here is
+// ErrIncompatibleDataset.
+func newCapture(src live.Store, prefix string, budget int64, collected *reader.Collected) (*capture, error) {
 	opt, names, err := readAs(collected)
 	if err != nil {
 		return nil, err
 	}
-	store, err := localfs.OpenRows((*live.Source)(src).Store(), opt)
+	store, err := localfs.OpenRows(src, opt)
 	if errors.Is(err, listing.ErrUnsupported) {
 		return nil, err
 	}
@@ -131,8 +195,10 @@ func readAs(c *reader.Collected) (localfs.Options, bool, error) {
 // read walks the capture's prefix once with workers, handing emit every
 // batch, through a descent that proves the path to it and restates every
 // directory above it (localfs.Live.WalkDescended), and returns the rows to
-// write. The summary is the walk's whenever the walk ran, also with an
-// error.
+// write, in key order (the ancestors', then the directory's unless it is
+// absent), and the windows of replacedRanges' ranges: two per ancestor,
+// by its read on the descent, then the directory's two, by the walk. The
+// summary is the walk's whenever the walk ran, also with an error.
 func (c *capture) read(ctx context.Context, workers int, emit func(listing.WalkBatch) error) (reading, error) {
 	var emitErr error
 	hand := func(b listing.WalkBatch) error {
@@ -152,15 +218,24 @@ func (c *capture) read(ctx context.Context, workers int, emit func(listing.WalkB
 	if err != nil {
 		return out, err
 	}
-	if out.ancestors, err = c.restated(above); err != nil {
+	ancestors, err := c.restated(above)
+	if err != nil {
 		return out, err
 	}
-	out.absent = absent
-	for _, a := range out.ancestors {
-		out.rows = append(out.rows, a.row)
+
+	var rows []localfs.Row
+	for _, a := range ancestors {
+		rows = append(rows, a.row)
+		out.windows = append(out.windows, a.window, a.window)
 	}
+	walk := window{*summary.Evidence.Started, *summary.Evidence.Finished}
+	out.windows = append(out.windows, walk, walk)
 	if !absent {
-		out.rows = append(out.rows, c.rows...)
+		rows = append(rows, c.rows...)
+	}
+	out.absent = absent
+	out.write = func(ctx context.Context, d *datasetDir) (seekparquet.Replacement, error) {
+		return writePart(ctx, d, &localfs.Schema, rows)
 	}
 	return out, nil
 }
@@ -309,27 +384,4 @@ func (c *capture) check(summary listing.WalkSummary, walkErr error) (bool, error
 		}
 	}
 	return false, nil
-}
-
-// dated is ranges, replacedRanges' of the reading's prefix, each with the
-// window of the read that restated it: two per ancestor, by its read on
-// the descent, then the directory's two, by the walk. A window whose end
-// precedes its start on the wall clock, which a clock stepped back during
-// the read gives (the monotonic clock hides it from time.Time's
-// comparisons, and a manifest keeps wall times only), dates nothing: it is
-// ErrIncompleteWalk.
-func (r *reading) dated(ranges []keyRange) ([]datedRange, error) {
-	walk := window{*r.summary.Evidence.Started, *r.summary.Evidence.Finished}
-	out := make([]datedRange, len(ranges))
-	for i, kr := range ranges {
-		w := walk
-		if a := i / 2; a < len(r.ancestors) {
-			w = r.ancestors[a].window
-		}
-		if w.finished.Round(0).Before(w.started.Round(0)) {
-			return nil, fmt.Errorf("%w: the wall clock went back during the read (%v to %v)", ErrIncompleteWalk, w.started.Round(0), w.finished.Round(0))
-		}
-		out[i] = datedRange{keyRange: kr, window: w}
-	}
-	return out, nil
 }

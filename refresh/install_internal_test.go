@@ -30,14 +30,14 @@ func TestWritePartLeavesNothingOnFailure(t *testing.T) {
 	link.Data.LinkTarget, link.Data.Present = strings.Repeat("x", 5000), link.Data.Present|localfs.HasLink
 	ds := t.TempDir()
 	d := openDir(t, ds)
-	if _, err := writePart(context.Background(), d, []localfs.Row{row("a/", localfs.KindDir), link}); err == nil {
+	if _, err := writePart(context.Background(), d, &localfs.Schema, []localfs.Row{row("a/", localfs.KindDir), link}); err == nil {
 		t.Fatal("writePart of an over-long link target succeeded")
 	}
 	assertEmpty(t, filepath.Join(ds, partDir))
 
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := writePart(cancelled, d, []localfs.Row{row("a/", localfs.KindDir)}); !errors.Is(err, context.Canceled) {
+	if _, err := writePart(cancelled, d, &localfs.Schema, []localfs.Row{row("a/", localfs.KindDir)}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("writePart = %v, want context cancellation", err)
 	}
 	assertEmpty(t, filepath.Join(ds, partDir))

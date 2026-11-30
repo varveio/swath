@@ -20,7 +20,7 @@ import (
 // that keep does not name, and every part and temporary file a
 // preparation left that neither manifest.json nor a kept version names.
 // keep names versions by the SHA-256 of their manifests, as
-// PrepareDirectory returns them; manifest.json, the listing as first
+// Prepare returns them; manifest.json, the listing as first
 // written, and every file it names, whatever its name, are never removed,
 // so a Prune with no keep leaves the listing as first written.
 //
@@ -38,7 +38,7 @@ import (
 // error: Prune is idempotent.
 //
 // The caller must keep every version it still records or may open, run
-// no PrepareDirectory on the listing while Prune runs (a preparation's
+// no Prepare on the listing while Prune runs (a preparation's
 // part may be removed before its manifest names it), and close readers of
 // removed versions, whose parts may be gone.
 func Prune(ctx context.Context, datasetDir string, keep []string) error {

@@ -80,28 +80,23 @@ func replacedRanges(prefix string) []keyRange {
 	return append(out, exactRange(prefix[:len(prefix)-1]), prefixRange(prefix))
 }
 
-// admit refuses, with ErrIncompatibleDataset, a listing whose rows in
-// ranges a complete walk does not soundly replace: one that is not a local
-// listing; one that does not state its filters and exclusions; one filtered
-// by anything but one_file_system, which a live walk keeps to as well (it
-// does not enter another device, and a walk that meets one is
-// incomplete); one with an exclusion whose keys meet ranges, an exclusion
-// whose name was not UTF-8 (written with U+FFFD) meeting them wherever its
-// original bytes could lie; and one whose scope is not the whole root.
+// admitCoverage refuses, with ErrIncompatibleDataset, a listing whose
+// rows in ranges a complete walk does not soundly replace by what its
+// coverage c records: one that does not state its filters and exclusions;
+// one filtered by a filter the kind does not admit (filtered); and one
+// with an exclusion whose keys meet ranges, an exclusion whose name was
+// not UTF-8 (written with U+FFFD) meeting them wherever its original bytes
+// could lie.
 //
 // A listing that stopped early or could not read some entries is
-// admitted: a complete walk's rows are its directory's whole content,
+// admitted: a complete walk's rows are its prefix's whole content,
 // whatever the listing held there.
-func admit(m reader.Metadata, ranges []keyRange) error {
-	if m.SchemaID != reader.LocalV1 || m.Source == nil || m.Source.Kind == nil || *m.Source.Kind != "local" {
-		return fmt.Errorf("%w: not a local listing", ErrIncompatibleDataset)
-	}
-	c := m.Coverage
+func admitCoverage(c *reader.Coverage, filtered func(reader.Filter) bool, ranges []keyRange) error {
 	if c == nil || c.Filters == nil || c.Exclusions == nil {
 		return fmt.Errorf("%w: the manifest does not state the listing's filters and exclusions", ErrIncompatibleDataset)
 	}
 	for _, f := range c.Filters {
-		if f.Filter != "one_file_system" {
+		if !filtered(f) {
 			return fmt.Errorf("%w: the listing is filtered (%s)", ErrIncompatibleDataset, f)
 		}
 	}
@@ -122,19 +117,12 @@ func admit(m reader.Metadata, ranges []keyRange) error {
 			}
 		}
 	}
-
-	// A listing of part of the held root (scope prefix) keys its rows by
-	// more than the path below the source: a refresh walks keys as paths,
-	// so it takes a listing of the whole root only.
-	if s := m.Scope; s == nil || s.Kind == nil || *s.Kind != "whole" {
-		return fmt.Errorf("%w: the listing's scope is not the whole root", ErrIncompatibleDataset)
-	}
 	return nil
 }
 
 // newVersion is the manifest of the version of base in which rep's rows
 // replace the rows of ranges, as bytes: base's manifest with the ranges'
-// rows replaced and its extensions.swath changed as PrepareDirectory
+// rows replaced and its extensions.swath changed as Prepare
 // states. A manifest a reader would refuse at its default limits is
 // ErrIncompatibleDataset; its extensions.swath is read back as a reader
 // reads it (reader.ParseMetadata) before it is returned.

@@ -18,7 +18,7 @@ import (
 	seekparquet "github.com/varveio/seekparquet/go"
 
 	"github.com/varveio/swath/internal/parquetout"
-	"github.com/varveio/swath/internal/source/localfs"
+	"github.com/varveio/swath/internal/schema"
 )
 
 // The directories under a listing's root that hold what a refresh
@@ -32,11 +32,11 @@ const (
 // synced. Tests replace it to change the dataset directory at that point.
 var afterLink = func(dir, name string) {}
 
-// writePart writes rows, in key order, as one part of a local listing and
-// installs it as patches/<sha256>.parquet in d (install). It returns the
-// part as a replacement for a manifest: the zero Replacement when there
-// are no rows.
-func writePart(ctx context.Context, d *datasetDir, rows []localfs.Row) (seekparquet.Replacement, error) {
+// writePart writes rows, in key order, as one part of a listing of schema
+// s and installs it as patches/<sha256>.parquet in d (install). It returns
+// the part as a replacement for a manifest: the zero Replacement when
+// there are no rows.
+func writePart[P any](ctx context.Context, d *datasetDir, s *schema.Schema[P], rows []schema.Row[P]) (seekparquet.Replacement, error) {
 	if len(rows) == 0 {
 		return seekparquet.Replacement{}, nil
 	}
@@ -51,7 +51,7 @@ func writePart(ctx context.Context, d *datasetDir, rows []localfs.Row) (seekparq
 	}
 	defer dir.remove(tmp)
 
-	part, err := parquetout.WriteFile(ctx, f, &localfs.Schema, rows) // syncs and closes f
+	part, err := parquetout.WriteFile(ctx, f, s, rows) // syncs and closes f
 	if err != nil {
 		return seekparquet.Replacement{}, fmt.Errorf("refresh: %w", err)
 	}

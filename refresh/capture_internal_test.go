@@ -144,12 +144,12 @@ func row(key string, kind localfs.Kind) localfs.Row {
 // monotonic reading, as a clock stepped back during the read shows it.
 func TestClockSteppedBack(t *testing.T) {
 	started, finished := time.Unix(100, 0), time.Unix(99, 0)
-	r := reading{summary: listing.WalkSummary{Evidence: listing.Evidence{Started: &started, Finished: &finished}}}
+	back, forward := window{started, finished}, window{finished, started}
+	r := reading{windows: []window{back, back}}
 	if _, err := r.dated(replacedRanges("f/")); !errors.Is(err, ErrIncompleteWalk) {
 		t.Fatalf("a window that ends before it starts: %v, want ErrIncompleteWalk", err)
 	}
-	r.ancestors = []ancestor{{window: window{started, finished}}}
-	r.summary.Evidence.Started, r.summary.Evidence.Finished = &finished, &started
+	r.windows = []window{back, back, forward, forward}
 	if _, err := r.dated(replacedRanges("a/f/")); !errors.Is(err, ErrIncompleteWalk) {
 		t.Fatalf("an ancestor's window that ends before it starts: %v, want ErrIncompleteWalk", err)
 	}
