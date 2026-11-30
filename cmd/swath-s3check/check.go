@@ -94,6 +94,7 @@ type checkRun struct {
 	// check goes on, instead of ending.
 	probing  bool
 	unjudged map[string]failedProbe
+	patience backoff // how its fixture writes wait out throttling
 }
 
 // failedProbe is why a probe's write got no usable answer.

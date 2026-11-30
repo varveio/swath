@@ -29,14 +29,14 @@ func TestJournalBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	wrong := map[string]*store{bucketStore: e.mk(bucketStore, "other"), versionsStore: e.stores[versionsStore]}
-	left := cleanup(context.Background(), wrong, es)
+	left := cleanup(context.Background(), wrong, es, e.r.patience)
 	if len(e.f.buckets["other"].objs) == 0 {
 		t.Error("the cleanup deleted from a bucket the journal's writes did not go to")
 	}
 	if len(left) == 0 {
 		t.Error("the cleanup reported nothing left on the wrong bucket")
 	}
-	if left := cleanup(context.Background(), e.stores, es); len(left) > 0 {
+	if left := cleanup(context.Background(), e.stores, es, e.r.patience); len(left) > 0 {
 		t.Errorf("on the right stores: left %v", left)
 	}
 }

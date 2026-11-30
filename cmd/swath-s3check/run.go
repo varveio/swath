@@ -26,6 +26,7 @@ type runner struct {
 	j            *journal
 	scrub        redactor
 	timeout      time.Duration
+	patience     backoff // how writes and the cleanup wait out throttling
 	phase        phase
 	stored       map[string]bool      // readOnly: the keys a -plant-only run stored (its journal); nil: all
 	collect      func(keys ...string) // fixtureOnly: receives each check's fixture keys
@@ -67,7 +68,7 @@ func (r *runner) run(ctx context.Context, checks []check) []*result {
 			continue
 		}
 		t := &checkRun{ctx: ctx, bucket: r.bucket, vers: r.vers, prefix: r.root + c.id + "/", res: res, j: r.j, scrub: r.scrub,
-			phase: r.phase, stored: r.stored, collect: r.collect}
+			phase: r.phase, stored: r.stored, collect: r.collect, patience: r.patience}
 		var refused *fixtureRefused
 		var unjudged *notJudged
 		switch err := c.run(t); {

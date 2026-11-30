@@ -324,7 +324,7 @@ func (o *options) cleanupJournal(ctx context.Context, stdout, stderr io.Writer, 
 	if err != nil {
 		return fail(stderr, err)
 	}
-	left := cleanup(ctx, stores, es)
+	left := cleanup(ctx, stores, es, patience)
 	for _, l := range left {
 		fmt.Fprintln(stdout, "left:", scrub.text(l))
 	}
@@ -339,7 +339,7 @@ func (o *options) cleanupJournal(ctx context.Context, stdout, stderr io.Writer, 
 // and phase, and, for a run that writes, its journal, which finish closes.
 // It returns the journal's path as the run prints it.
 func (o *options) setup(stores map[string]*store, scrub redactor, planted []entry, started time.Time) (*runner, string, error) {
-	r := &runner{bucket: stores[bucketStore], vers: stores[versionsStore], root: o.root, scrub: scrub, timeout: o.timeout}
+	r := &runner{bucket: stores[bucketStore], vers: stores[versionsStore], root: o.root, scrub: scrub, timeout: o.timeout, patience: patience}
 	if o.readOnly {
 		r.phase = readOnly
 		if o.journal != "" {
@@ -393,7 +393,7 @@ func (o *options) finish(r *runner, jpath string, stores map[string]*store) ([]s
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	left := cleanup(ctx, stores, es)
+	left := cleanup(ctx, stores, es, r.patience)
 	for i, l := range left {
 		left[i] = r.scrub.text(l)
 	}

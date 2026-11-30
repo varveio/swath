@@ -22,6 +22,10 @@ import (
 // nowForTest is the time of the tests' runs: their prefix and receipts.
 var nowForTest = time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 
+// testPatience is the tests' backoff: a write or a cleanup request is sent
+// again a few times, with waits of milliseconds.
+var testPatience = backoff{time.Millisecond, 10 * time.Millisecond}
+
 // canary is the access key id the tests sign with: it must never reach a
 // receipt.
 const canary = "AKIACANARY0000000000"
@@ -59,7 +63,7 @@ func newEnv(t *testing.T, q quirks) *env {
 	}
 	t.Cleanup(func() { _ = e.j.close() }) // an open file keeps Windows from removing the temp dir
 	root, _ := runRoot("swath-s3check/", nowForTest, 0xbeef)
-	e.r = &runner{bucket: e.stores[bucketStore], vers: e.stores[versionsStore], root: root, j: e.j, scrub: scrubber(secretsOf(canary), nil), timeout: 5 * time.Second}
+	e.r = &runner{bucket: e.stores[bucketStore], vers: e.stores[versionsStore], root: root, j: e.j, scrub: scrubber(secretsOf(canary), nil), timeout: 5 * time.Second, patience: testPatience}
 	return e
 }
 
@@ -82,7 +86,7 @@ func (e *env) cleanup(t *testing.T) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return cleanup(context.Background(), e.stores, es)
+	return cleanup(context.Background(), e.stores, es, e.r.patience)
 }
 
 // left is what the fake still holds: every version and marker.
@@ -116,7 +120,7 @@ func (e *env) assertNothingLeft(t *testing.T, left []string) {
 // writer is a checkRun writing under the run's prefix of e, as a check does.
 func (e *env) writer(dir string) *checkRun {
 	return &checkRun{ctx: context.Background(), bucket: e.stores[bucketStore], vers: e.stores[versionsStore], prefix: e.r.root + dir + "/",
-		res: &result{}, j: e.j, scrub: e.r.scrub}
+		res: &result{}, j: e.j, scrub: e.r.scrub, patience: e.r.patience}
 }
 
 // lostPut writes key to s with the answer lost: the journal holds the

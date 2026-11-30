@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 )
 
 // cleanupWorkers is how many deletes the cleanup sends at once.
@@ -83,16 +82,16 @@ func (w work) written() map[string]map[string]bool {
 	return out
 }
 
-// cleanup deletes what the journal says a run wrote, and returns what it
-// could not show deleted. For each key it deletes the versions its writes
+// cleanup deletes what the journal says a run wrote, sending each request
+// again as patience allows while the store throttles or fails, and returns
+// what it could not show deleted. For each key it deletes the versions its writes
 // made, by id. A key with a write whose answer was lost, or written with no
 // version id, is recovered by listing the versions of that one key
 // (ListObjectVersions with the key as the prefix, only entries naming the
 // key exactly) and deleting each; a store that cannot list versions gets a
-// plain delete, and the key must then be gone (HEAD 404). Deletes are
-// retried while the store throttles or fails; the checks' requests never
-// are.
-func cleanup(ctx context.Context, stores map[string]*store, es []entry) []string {
+// plain delete, and the key must then be gone (HEAD 404). The checks'
+// requests are never sent again; only fixture writes and the cleanup's are.
+func cleanup(ctx context.Context, stores map[string]*store, es []entry, patience backoff) []string {
 	if err := bound(stores, es); err != nil {
 		return []string{err.Error()}
 	}
@@ -104,7 +103,7 @@ func cleanup(ctx context.Context, stores map[string]*store, es []entry) []string
 	var mu sync.Mutex
 	failed := map[target]bool{} // keys whose clean failed, for a second pass (under mu)
 	report := func(tg target, err error) string { return fmt.Sprintf("%s %q: %v", tg.store, tg.key, err) }
-	c := cleaner{ctx: ctx, written: w.written()}
+	c := cleaner{ctx: ctx, written: w.written(), patience: patience}
 	jobs := make(chan func())
 	var wg sync.WaitGroup
 	for range cleanupWorkers {
@@ -151,22 +150,15 @@ var errNoStore = errors.New("no such store in this run (give its bucket flag)")
 
 // cleaner sends the cleanup's requests.
 type cleaner struct {
-	ctx     context.Context
-	written map[string]map[string]bool // the keys the journal names, by store
+	ctx      context.Context
+	written  map[string]map[string]bool // the keys the journal names, by store
+	patience backoff
 }
 
-// send sends r, retried while the store throttles or fails.
+// send sends r, again while the store throttles or fails, or the answer is
+// lost: the cleanup's requests are idempotent.
 func (c cleaner) send(s *store, r *request) (*response, error) {
-	for wait := 250 * time.Millisecond; ; wait *= 2 {
-		resp, err := s.send(c.ctx, r)
-		transient := err != nil || throttled(resp) || resp.Status >= 500 && resp.Status != http.StatusNotImplemented
-		if !transient || wait >= 4*time.Second {
-			return resp, err
-		}
-		if sleep(c.ctx, wait) != nil {
-			return nil, c.ctx.Err()
-		}
-	}
+	return c.patience.retry(c.ctx, true, func() (*response, error) { return s.send(c.ctx, r) })
 }
 
 // del deletes key (with q's version id, if any); a key or version
@@ -205,23 +197,36 @@ func (c cleaner) clean(s *store, key string, p *plan) error {
 	}
 	// Written with no version id, or "null": a store that does not version,
 	// or one whose versioning is suspended.
+	versioned, err := c.deletePlain(s, key)
+	if err != nil || versioned == "" {
+		return err
+	}
+	return c.recover(s, key) // it versions after all: the writes' versions are not known
+}
+
+// deletePlain deletes key with no version id and requires it then gone:
+// HEAD 404, or SeaweedFS's folder (headAfterDelete). It returns what shows
+// that the store versions after all (the delete made a marker, or the HEAD
+// names one), "" when nothing does: the key's versions, if any, are then
+// not gone with it.
+func (c cleaner) deletePlain(s *store, key string) (string, error) {
 	marker, err := c.plainDelete(s, key)
 	switch {
 	case err != nil:
-		return err
+		return "", err
 	case marker != "" && marker != "null":
-		return c.recover(s, key) // it versions after all: the writes' versions are not known
+		return "its delete made marker " + marker, nil
 	}
 	resp, there, err := c.headAfterDelete(s, key)
 	switch {
 	case err != nil:
-		return err
+		return "", err
 	case there:
-		return fmt.Errorf("a plain DELETE was answered as done, and a HEAD answers %d", resp.Status)
+		return "", fmt.Errorf("a plain DELETE was answered as done, and a HEAD answers %d", resp.Status)
 	case resp.Header.Get("X-Amz-Delete-Marker") == "true":
-		return c.recover(s, key) // a marker, so versions: the store versions after all
+		return "HEAD names a delete marker", nil
 	}
-	return nil
+	return "", nil
 }
 
 // headAfterDelete is HEAD of key after a plain delete, and whether the key
@@ -305,23 +310,11 @@ func (c cleaner) recover(s *store, key string) error {
 // plain delete, after which the key must be gone, and the store must show
 // no sign of keeping versions the delete would only have hidden.
 func (c cleaner) recoverUnlisted(s *store, key string) error {
-	marker, err := c.plainDelete(s, key)
-	switch {
-	case err != nil:
-		return err
-	case marker != "" && marker != "null":
-		return fmt.Errorf("the store versions (its delete made marker %s) but does not list versions: versions of the key may remain", marker)
+	versioned, err := c.deletePlain(s, key)
+	if err == nil && versioned != "" {
+		err = fmt.Errorf("the store versions (%s) but does not list versions: versions of the key may remain", versioned)
 	}
-	resp, there, err := c.headAfterDelete(s, key)
-	switch {
-	case err != nil:
-		return err
-	case there:
-		return fmt.Errorf("still there after a plain delete (HEAD %d)", resp.Status)
-	case resp.Header.Get("X-Amz-Delete-Marker") == "true":
-		return errors.New("the store versions (HEAD names a delete marker) but does not list versions: versions of the key may remain")
-	}
-	return nil
+	return err
 }
 
 // plainDelete deletes key with no version id. A store that versions,
