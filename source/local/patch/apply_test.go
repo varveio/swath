@@ -264,8 +264,9 @@ func TestApplyEvidence(t *testing.T) {
 
 // TestApplyRefuses: Apply writes nothing for a dataset that is not a local
 // listing or whose listing left entries out, for a Result without a
-// window, and for a part with rows outside the replaced keys; it admits a
-// listing kept to one filesystem.
+// window, for a part with rows outside the replaced keys, and for a patch
+// whose rows lack a column the listing collected; it admits a listing
+// kept to one filesystem.
 func TestApplyRefuses(t *testing.T) {
 	ctx := context.Background()
 	root := filepath.Join(t.TempDir(), "tree")
@@ -327,6 +328,19 @@ func TestApplyRefuses(t *testing.T) {
 			r.Prefix, r.Directory = []byte("g/"), &patch.Range{Key: []byte("g/"), Start: 0, End: r.Rows}
 		}, listing.ErrInvalidRequest)
 	})
+	t.Run("no columns recorded", func(t *testing.T) {
+		refused(t, listTree(t, root), func(r *patch.Result) { r.Collected = reader.Collected{} }, patch.ErrRefused)
+	})
+	t.Run("a column the listing collected", func(t *testing.T) {
+		ds := listTree(t, root)
+		res := captureFor(t, src, &reader.Collected{Metadata: new("stat")}, refresh{"f/", nil}, filepath.Join(ds, filepath.FromSlash(part)))
+		if _, err := patch.Apply(ctx, openDataset(t, ds, ""), ds, part, res, time.Now()); !errors.Is(err, patch.ErrRefused) {
+			t.Fatalf("Apply of a patch without link targets to a listing of them: %v, want patch.ErrRefused", err)
+		}
+		if _, err := os.Stat(filepath.Join(ds, "manifests")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("a refused Apply wrote manifests: %v", err)
+		}
+	})
 	t.Run("one file system", func(t *testing.T) {
 		if err := apply(t, listTree(t, root, func(o *command.ListOptions) { o.OneFileSystem = true }), nil); err != nil {
 			t.Fatalf("a listing kept to one filesystem: %v", err)
@@ -370,21 +384,19 @@ func capture(t *testing.T, src *source.Source, ds, manifest string, r refresh, i
 func captureOnly(t *testing.T, src *source.Source, dir string, r refresh) (patch.Result, bool) {
 	t.Helper()
 	ctx := context.Background()
-	c := newCapture(t, r.prefix, 1<<20)
+	c := newCapture(t, src, r.prefix, 1<<20)
 	for _, a := range r.ancestors {
-		got, err := src.Lookup(ctx, []byte(a))
-		if err != nil || got.Entry == nil {
-			t.Fatalf("Lookup(%q) = %+v, %v", a, got, err)
-		}
-		if err := c.AddAncestor(*got.Entry); err != nil {
+		if err := c.AddAncestor(ctx, []byte(a)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	summary, err := src.Walk(ctx, listing.WalkRequest{Prefix: []byte(r.prefix)}, c.Add)
+	if _, err := c.Walk(ctx, listing.WalkRequest{Prefix: []byte(r.prefix)}, nil); err != nil && !errors.Is(err, listing.ErrNotFound) {
+		t.Fatalf("Walk %s: %v", r.prefix, err)
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	res, err := c.Write(ctx, filepath.Join(dir, "part-00000.parquet"), summary, err)
+	res, err := c.Write(ctx, filepath.Join(dir, "part-00000.parquet"))
 	if err != nil {
 		t.Fatalf("Write %s: %v", r.prefix, err)
 	}

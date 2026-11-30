@@ -18,7 +18,6 @@ import (
 	"slices"
 	"syscall"
 	"testing"
-	"time"
 
 	seekparquet "github.com/varveio/seekparquet/go"
 
@@ -37,7 +36,8 @@ var partName = filepath.Join("data", "part-00000.parquet")
 // TestCaptureLiveDirectory: a live walk of a directory, an empty one included,
 // is written as one part that opens as the only part of a SeekParquet
 // dataset built from the Result, and holds the walk's rows in key order
-// with every value the walk reported.
+// with every value the walk reported and a symbolic link's target; the
+// caller's emit receives every batch of that walk.
 func TestCaptureLiveDirectory(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
@@ -67,20 +67,27 @@ func TestCaptureLiveDirectory(t *testing.T) {
 		{"empty/", []string{"empty/"}},
 	} {
 		t.Run(tc.prefix, func(t *testing.T) {
-			capture := newCapture(t, tc.prefix, 1<<20)
+			capture := newCapture(t, src, tc.prefix, 1<<20)
 			walked := map[string]string{}
-			summary, err := src.Walk(ctx, listing.WalkRequest{Prefix: []byte(tc.prefix), Workers: 4}, func(batch listing.WalkBatch) error {
+			summary, err := capture.Walk(ctx, listing.WalkRequest{Prefix: []byte(tc.prefix), Workers: 4}, func(batch listing.WalkBatch) error {
 				for _, e := range batch.Entries {
+					if e.Kind == listing.KindSymlink {
+						target, err := os.Readlink(filepath.Join(root, string(e.Key)))
+						if err != nil {
+							return err
+						}
+						e.LinkTarget = []byte(target)
+					}
 					walked[string(e.Key)] = describe(e)
 				}
-				return capture.Add(batch)
+				return nil
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
 
 			dir := datasetDir(t)
-			res, err := capture.Write(ctx, filepath.Join(dir, partName), summary, nil)
+			res, err := capture.Write(ctx, filepath.Join(dir, partName))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -129,15 +136,17 @@ func TestCaptureAncestors(t *testing.T) {
 	}
 
 	t.Run("present", func(t *testing.T) {
-		capture := newCapture(t, "a/b/c/", 1<<20)
+		capture := newCapture(t, src, "a/b/c/", 1<<20)
 		for _, key := range []string{"a/b/", "a/"} {
-			if err := capture.AddAncestor(lookup(key)); err != nil {
+			if err := capture.AddAncestor(ctx, []byte(key)); err != nil {
 				t.Fatal(err)
 			}
 		}
-		summary, err := src.Walk(ctx, listing.WalkRequest{Prefix: []byte("a/b/c/")}, capture.Add)
+		if _, err := capture.Walk(ctx, listing.WalkRequest{Prefix: []byte("a/b/c/")}, nil); err != nil {
+			t.Fatal(err)
+		}
 		dir := datasetDir(t)
-		res, err := capture.Write(ctx, filepath.Join(dir, partName), summary, err)
+		res, err := capture.Write(ctx, filepath.Join(dir, partName))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -156,16 +165,16 @@ func TestCaptureAncestors(t *testing.T) {
 	})
 
 	t.Run("absent", func(t *testing.T) {
-		capture := newCapture(t, "a/b/gone/", 1<<20)
-		if err := capture.AddAncestor(lookup("a/b/")); err != nil {
+		capture := newCapture(t, src, "a/b/gone/", 1<<20)
+		if err := capture.AddAncestor(ctx, []byte("a/b/")); err != nil {
 			t.Fatal(err)
 		}
-		summary, err := src.Walk(ctx, listing.WalkRequest{Prefix: []byte("a/b/gone/")}, capture.Add)
+		summary, err := capture.Walk(ctx, listing.WalkRequest{Prefix: []byte("a/b/gone/")}, nil)
 		if !errors.Is(err, listing.ErrNotFound) {
 			t.Fatalf("Walk of a missing directory = %v, want listing.ErrNotFound", err)
 		}
 		dir := datasetDir(t)
-		res, err := capture.Write(ctx, filepath.Join(dir, partName), summary, err)
+		res, err := capture.Write(ctx, filepath.Join(dir, partName))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -178,10 +187,12 @@ func TestCaptureAncestors(t *testing.T) {
 			t.Fatalf("part rows = %q, want the ancestor's", got)
 		}
 
-		bare := newCapture(t, "a/b/gone/", 1<<20)
-		summary, err = src.Walk(ctx, listing.WalkRequest{Prefix: []byte("a/b/gone/")}, bare.Add)
+		bare := newCapture(t, src, "a/b/gone/", 1<<20)
+		if _, err := bare.Walk(ctx, listing.WalkRequest{Prefix: []byte("a/b/gone/")}, nil); !errors.Is(err, listing.ErrNotFound) {
+			t.Fatalf("Walk of a missing directory = %v, want listing.ErrNotFound", err)
+		}
 		dir = datasetDir(t)
-		res, err = bare.Write(ctx, filepath.Join(dir, partName), summary, err)
+		res, err = bare.Write(ctx, filepath.Join(dir, partName))
 		if err != nil || res.Directory != nil || res.Rows != 0 || res.Started.IsZero() {
 			t.Fatalf("Write = %+v, %v; want no directory, no part and the walk's window", res, err)
 		}
@@ -189,143 +200,105 @@ func TestCaptureAncestors(t *testing.T) {
 	})
 }
 
-// TestAddAncestorRefuses: a row that is not a directory above the walked
-// one, one added twice and one past the budget are refused, and the walk's
-// rows share what the ancestor took of the budget.
+// TestAddAncestorRefuses: a key that is not a directory above the walked
+// one, one added twice, a directory that is not there and one past the
+// budget are refused, and the walk's rows share what the ancestor took of
+// the budget.
 func TestAddAncestorRefuses(t *testing.T) {
-	capture := newCapture(t, "a/b/c/", 128+4+128+1)
-	if err := capture.AddAncestor(entry("a/b/", listing.KindDir)); err != nil {
+	ctx := context.Background()
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "a", "b", "c"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a", "f"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src := openSource(t, root)
+
+	capture := newCapture(t, src, "a/b/c/", 128+4+128+1)
+	if err := capture.AddAncestor(ctx, []byte("a/b/")); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		entry listing.Entry
-		want  error
+		key  string
+		want error
 	}{
-		{entry("a/b/", listing.KindDir), listing.ErrInvalidRequest},
-		{entry("a/b/c/", listing.KindDir), listing.ErrInvalidRequest},
-		{entry("a/x/", listing.KindDir), listing.ErrInvalidRequest},
-		{entry("a/b", listing.KindFile), listing.ErrInvalidRequest},
-		{entry("a/", listing.KindDir), patch.ErrBudget},
+		{"a/b/", listing.ErrInvalidRequest},
+		{"a/b/c/", listing.ErrInvalidRequest},
+		{"a/x/", listing.ErrInvalidRequest},
+		{"a/b", listing.ErrInvalidRequest},
+		{"a/", patch.ErrBudget},
 	} {
-		if err := capture.AddAncestor(tc.entry); !errors.Is(err, tc.want) {
-			t.Errorf("AddAncestor(%q) = %v, want %v", tc.entry.Key, err, tc.want)
+		if err := capture.AddAncestor(ctx, []byte(tc.key)); !errors.Is(err, tc.want) {
+			t.Errorf("AddAncestor(%q) = %v, want %v", tc.key, err, tc.want)
 		}
 	}
+	if _, err := capture.Walk(ctx, listing.WalkRequest{Prefix: []byte("a/b/c/")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := capture.Write(ctx, filepath.Join(t.TempDir(), "part.parquet")); !errors.Is(err, patch.ErrBudget) {
+		t.Fatalf("Write past the budget the ancestor shares = %v, want patch.ErrBudget", err)
+	}
 
-	if err := capture.Add(listing.WalkBatch{Entries: []listing.Entry{entry("a/b/c/", listing.KindDir)}}); !errors.Is(err, patch.ErrBudget) {
-		t.Fatalf("Add past the budget the ancestor shares = %v, want patch.ErrBudget", err)
+	gone := newCapture(t, src, "a/gone/c/", 1<<20)
+	if err := gone.AddAncestor(ctx, []byte("a/gone/")); !errors.Is(err, listing.ErrNotFound) {
+		t.Errorf("AddAncestor of a missing directory = %v, want listing.ErrNotFound", err)
+	}
+	file := newCapture(t, src, "a/f/c/", 1<<20)
+	if err := file.AddAncestor(ctx, []byte("a/f/")); !errors.Is(err, listing.ErrNotFound) {
+		t.Errorf("AddAncestor of a file's name = %v, want listing.ErrNotFound", err)
 	}
 }
 
-// TestCaptureRejectsIncompleteWalk: a walk that is not evidence of the
-// whole directory, or a row the part cannot hold, writes nothing.
-func TestCaptureRejectsIncompleteWalk(t *testing.T) {
-	ctx := context.Background()
-	now := time.Now()
-	complete := listing.WalkSummary{Complete: true, Entries: 1, Evidence: listing.Evidence{Started: &now, Finished: &now, Unlocated: new(int64)}}
-	two := complete
-	two.Entries = 2
-	unlocated := complete
-	unlocated.Evidence.Unlocated = nil
-	self := entry("a/", listing.KindDir)
-	noLinks := self
-	noLinks.Links = nil
+// TestNewRefuses: a listing that records no metadata tier, or whose tier
+// or columns a capture does not read, is refused before any walk.
+func TestNewRefuses(t *testing.T) {
+	src := openSource(t, t.TempDir())
 	for _, tc := range []struct {
-		name    string
-		batch   listing.WalkBatch
-		summary listing.WalkSummary
-		walkErr error
-		budget  int64
-		want    error
+		name      string
+		collected *reader.Collected
 	}{
-		{"unfinished", listing.WalkBatch{Entries: []listing.Entry{self}}, listing.WalkSummary{}, nil, 1024, patch.ErrIncomplete},
-		{"failed", listing.WalkBatch{Entries: []listing.Entry{self}}, complete, listing.ErrUnavailable, 1024, patch.ErrIncomplete},
-		{"not found after rows", listing.WalkBatch{Entries: []listing.Entry{self}}, complete, listing.ErrNotFound, 1024, patch.ErrIncomplete},
-		{"unread", listing.WalkBatch{Entries: []listing.Entry{self}, Unread: []listing.Unread{{Key: []byte("a/restricted/"), Reason: listing.ErrAuth}}}, complete, nil, 1024, patch.ErrIncomplete},
-		{"unlocated", listing.WalkBatch{Entries: []listing.Entry{self}}, unlocated, nil, 1024, patch.ErrIncomplete},
-		{"miscounted", listing.WalkBatch{Entries: []listing.Entry{self}}, two, nil, 1024, patch.ErrIncomplete},
-		{"missing self", listing.WalkBatch{Entries: []listing.Entry{entry("a/sub/", listing.KindDir)}}, complete, nil, 1024, patch.ErrIncomplete},
-		{"no link count", listing.WalkBatch{Entries: []listing.Entry{noLinks}}, complete, nil, 1024, patch.ErrIncomplete},
-		{"special file", listing.WalkBatch{Entries: []listing.Entry{self, entry("a/fifo", listing.KindOther)}}, two, nil, 1024, listing.ErrUnsupported},
-		{"unknown kind", listing.WalkBatch{Entries: []listing.Entry{self, entry("a/what", listing.KindUnknown)}}, two, nil, 1024, listing.ErrUnsupported},
-		{"lexical sibling", listing.WalkBatch{Entries: []listing.Entry{self, entry("a0/", listing.KindDir)}}, two, nil, 1024, listing.ErrInvalidRequest},
-		{"budget", listing.WalkBatch{Entries: []listing.Entry{self}}, complete, nil, 129, patch.ErrBudget},
+		{"nothing recorded", nil},
+		{"no tier", &reader.Collected{Columns: []string{"link_target"}}},
+		{"the links tier", &reader.Collected{Metadata: new("links")}},
+		{"an unknown tier", &reader.Collected{Metadata: new("xattrs")}},
+		{"another column", &reader.Collected{Metadata: new("stat"), Columns: []string{"link_target", "owner_id"}}},
+		{"link targets at the names tier", &reader.Collected{Metadata: new("names"), Columns: []string{"link_target"}}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			capture := newCapture(t, "a/", tc.budget)
-			_ = capture.Add(tc.batch)
-			path := filepath.Join(t.TempDir(), "part.parquet")
-			if _, err := capture.Write(ctx, path, tc.summary, tc.walkErr); !errors.Is(err, tc.want) {
-				t.Fatalf("Write = %v, want %v", err, tc.want)
-			}
-			assertNothingWritten(t, path)
-		})
+		if _, err := patch.New(src, []byte("a/"), 1<<20, tc.collected); !errors.Is(err, patch.ErrRefused) {
+			t.Errorf("%s: New = %v, want patch.ErrRefused", tc.name, err)
+		}
+	}
+	if _, err := patch.New(nil, []byte("a/"), 1<<20, &listed); !errors.Is(err, listing.ErrInvalidRequest) {
+		t.Errorf("New without a source = %v, want listing.ErrInvalidRequest", err)
 	}
 }
 
-// TestCaptureWriteFailureLeavesNothing: a part the writer refuses, here
-// for a link target longer than the schema holds, leaves neither the part
-// nor its temporary file.
-func TestCaptureWriteFailureLeavesNothing(t *testing.T) {
-	capture := newCapture(t, "a/", 1<<20)
-	link := entry("a/link", listing.KindSymlink)
-	link.LinkTarget = bytes.Repeat([]byte("x"), 5000)
-	if err := capture.Add(listing.WalkBatch{Entries: []listing.Entry{entry("a/", listing.KindDir), link}}); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now()
-	summary := listing.WalkSummary{Complete: true, Entries: 2, Evidence: listing.Evidence{Started: &now, Finished: &now, Unlocated: new(int64)}}
-
-	path := filepath.Join(t.TempDir(), "part.parquet")
-	if _, err := capture.Write(context.Background(), path, summary, nil); err == nil {
-		t.Fatal("Write of an over-long link target succeeded")
-	}
-	assertNothingWritten(t, path)
-}
-
-// TestCaptureCancelCopyAndExisting: Write honours a cancelled ctx and
-// leaves nothing, refuses a path that exists, and writes the values Add
-// copied, not the batch's after the walk reused it.
-func TestCaptureCancelCopyAndExisting(t *testing.T) {
-	capture := newCapture(t, "a/", 1024)
-	self := entry("a/", listing.KindDir)
-	if err := capture.Add(listing.WalkBatch{Entries: []listing.Entry{self}}); err != nil {
-		t.Fatal(err)
-	}
-	self.Key[0] = 'x'
-	*self.AllocatedBytes = 9
-	*self.Device = 12
-	now := time.Now()
-	summary := listing.WalkSummary{Complete: true, Entries: 1, Evidence: listing.Evidence{Started: &now, Finished: &now, Unlocated: new(int64)}}
-
-	dir := datasetDir(t)
-	path := filepath.Join(dir, partName)
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := capture.Write(cancelled, path, summary, nil); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Write = %v, want context cancellation", err)
-	}
-	assertNothingWritten(t, path)
-
+// TestCaptureWalkRefuses: a capture walks its own prefix, once, and a
+// capture that did not walk writes nothing.
+func TestCaptureWalkRefuses(t *testing.T) {
 	ctx := context.Background()
-	res, err := capture.Write(ctx, path, summary, nil)
-	if err != nil {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "a", "b"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if got := readPart(t, dir, res); !slices.Equal(got, []string{describe(entry("a/", listing.KindDir))}) {
-		t.Fatalf("part rows = %q, want the values before reuse", got)
-	}
+	src := openSource(t, root)
 
-	before, err := os.ReadFile(path)
-	if err != nil {
+	capture := newCapture(t, src, "a/", 1<<20)
+	path := filepath.Join(t.TempDir(), "part.parquet")
+	if _, err := capture.Write(ctx, path); !errors.Is(err, patch.ErrIncomplete) {
+		t.Fatalf("Write before Walk = %v, want patch.ErrIncomplete", err)
+	}
+	if _, err := capture.Walk(ctx, listing.WalkRequest{Prefix: []byte("a/b/")}, nil); !errors.Is(err, listing.ErrInvalidRequest) {
+		t.Fatalf("Walk of another prefix = %v, want listing.ErrInvalidRequest", err)
+	}
+	if _, err := capture.Walk(ctx, listing.WalkRequest{Prefix: []byte("a/")}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := capture.Write(ctx, path, summary, nil); !errors.Is(err, os.ErrExist) {
-		t.Fatalf("Write over an existing file = %v, want os.ErrExist", err)
+	if _, err := capture.Walk(ctx, listing.WalkRequest{Prefix: []byte("a/")}, nil); !errors.Is(err, listing.ErrInvalidRequest) {
+		t.Fatalf("a second Walk = %v, want listing.ErrInvalidRequest", err)
 	}
-	if after, err := os.ReadFile(path); err != nil || string(after) != string(before) {
-		t.Fatalf("the existing file changed: %v", err)
-	}
+	assertNothingWritten(t, path)
 }
 
 func openSource(t *testing.T, root string) *source.Source {
@@ -353,21 +326,18 @@ func datasetDir(t *testing.T) string {
 	return dir
 }
 
-func newCapture(t *testing.T, prefix string, budget int64) *patch.Capture {
+// listed is what a default local listing collects: the stat tier and
+// symbolic links' targets.
+var listed = reader.Collected{Metadata: new("stat"), Columns: []string{"link_target"}}
+
+// newCapture is a capture of prefix in src for a default local listing.
+func newCapture(t *testing.T, src *source.Source, prefix string, budget int64) *patch.Capture {
 	t.Helper()
-	capture, err := patch.New([]byte(prefix), budget)
+	capture, err := patch.New(src, []byte(prefix), budget, &listed)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return capture
-}
-
-// entry is a row with every stat value a part needs, zero.
-func entry(key string, kind listing.Kind) listing.Entry {
-	return listing.Entry{
-		Key: []byte(key), Kind: kind, Size: new(int64), AllocatedBytes: new(int64),
-		Device: new(uint64), Inode: new(uint64), Links: new(uint32), LastModified: new(time.UnixMicro(1_700_000_000_000_000)),
-	}
 }
 
 // describe is every value of e, comparable as text.
@@ -414,10 +384,35 @@ func checkFile(t *testing.T, path string, res patch.Result) {
 }
 
 // readPart opens the part in dir as the one part of a SeekParquet dataset
-// whose manifest it writes from res, and returns its rows in key order.
-// The manifest's swath extension holds only what an inventory view needs
-// to open it: the version and a scope.
+// (openPart) and returns its rows in key order.
 func readPart(t *testing.T, dir string, res patch.Result) []string {
+	t.Helper()
+	ctx := context.Background()
+	inv, err := view.Open(openPart(t, dir, res))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	var last []byte
+	if _, err := inv.Walk(ctx, listing.WalkRequest{Workers: 1}, func(batch listing.WalkBatch) error {
+		for _, e := range batch.Entries {
+			if rows != nil && bytes.Compare(last, e.Key) >= 0 {
+				return fmt.Errorf("key %q follows %q", e.Key, last)
+			}
+			last = bytes.Clone(e.Key)
+			rows = append(rows, describe(e))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+// openPart opens the part in dir as the one part of a SeekParquet dataset
+// whose manifest it writes from res. The manifest's swath extension holds
+// only what an inventory view needs to open it: the version and a scope.
+func openPart(t *testing.T, dir string, res patch.Result) *reader.Dataset {
 	t.Helper()
 	ctx := context.Background()
 	manifest, err := seekparquet.MarshalManifest(seekparquet.Manifest{
@@ -445,25 +440,7 @@ func readPart(t *testing.T, dir string, res patch.Result) []string {
 	if err := d.CheckSchema(ctx); err != nil {
 		t.Fatal(err)
 	}
-	inv, err := view.Open(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var rows []string
-	var last []byte
-	if _, err := inv.Walk(ctx, listing.WalkRequest{Workers: 1}, func(batch listing.WalkBatch) error {
-		for _, e := range batch.Entries {
-			if rows != nil && bytes.Compare(last, e.Key) >= 0 {
-				return fmt.Errorf("key %q follows %q", e.Key, last)
-			}
-			last = bytes.Clone(e.Key)
-			rows = append(rows, describe(e))
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return rows
+	return d
 }
 
 // assertNothingWritten checks that path does not exist and that its

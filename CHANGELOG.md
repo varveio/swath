@@ -7,15 +7,17 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
-- Package `github.com/varveio/swath/source/local/patch` (experimental) writes a live walk of one local directory,
-  with the rows of directories above it that the program observed, as a single sorted Parquet part in a local
-  listing's schema, for a dataset the program keeps: no manifest. It writes only a complete walk, within a byte
-  budget, durably and never over an existing file, and returns the part's size, keys and digest and the rows each
-  directory occupies in it.
+- Package `github.com/varveio/swath/source/local/patch` (experimental) walks one local directory once, handing the
+  program that walk's batches, and writes its rows, with those of directories above it, as a single sorted
+  Parquet part in a local listing's schema, for a dataset the program keeps: no manifest. Each row holds every
+  column a listing of the same tree holds for that entry, at the listing's metadata tier and with link targets
+  when it collected them. It writes only a complete walk, within a byte budget, durably and never over an
+  existing file, and returns the part's size, keys and digest and the rows each directory occupies in it.
   `patch.Apply` writes a new version of a local listing with that directory's rows replaced, as a manifest
   `manifests/<sha256>.json` beside the first, whose `extensions.swath` records the refreshed key ranges and their
   windows (`refreshed`) and the first manifest's digest (`origin_manifest_sha256`); it refuses a listing whose
-  filters or exclusions make a key missing from the walk not a deletion.
+  filters or exclusions make a key missing from the walk not a deletion, and a part captured for other columns
+  than the listing collected.
 - `reader.Metadata` reads `extensions.swath.refreshed` (`Refreshed`, `RefreshedRange`) and
   `origin_manifest_sha256`. In `reader/view`, an answer from a refreshed version is dated by the oldest window
   among the listing's and the refreshed ranges it reads, and page tokens are bound to the dataset's first

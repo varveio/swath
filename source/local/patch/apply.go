@@ -64,10 +64,12 @@ type Version struct {
 //
 // Apply refuses with ErrRefused a dataset that is not a local listing,
 // one whose coverage does not state its filters and exclusions, one
-// filtered by anything but one_file_system, and one with an exclusion at,
-// under or above a replaced key, and keys outside its scope. A Result
-// without a window, a part that disagrees with it, and a part with a row
-// outside the replaced keys are listing.ErrInvalidRequest. It writes
+// filtered by anything but one_file_system, one with an exclusion at,
+// under or above a replaced key, keys outside its scope, and a Result
+// whose Collected is not the dataset's extensions.swath.collected: a part
+// that lacks a column the listing collected, or holds one it did not. A
+// Result without a window, a part that disagrees with it, and a part with
+// a row outside the replaced keys are listing.ErrInvalidRequest. It writes
 // nothing when it refuses.
 func Apply(ctx context.Context, d *reader.Dataset, root, part string, res Result, publishedAt time.Time) (Version, error) {
 	meta := d.Metadata()
@@ -75,7 +77,7 @@ func Apply(ctx context.Context, d *reader.Dataset, root, part string, res Result
 	if err != nil {
 		return Version{}, err
 	}
-	if err := admit(meta, ranges); err != nil {
+	if err := admit(meta, ranges, res.Collected); err != nil {
 		return Version{}, err
 	}
 
@@ -163,14 +165,18 @@ func replaced(res Result, part string) ([]seekparquet.Span, []keyRange, error) {
 // state its filters and exclusions; one filtered by anything but
 // one_file_system, which a live walk keeps to as well (it does not enter
 // another device, and a walk that meets one is incomplete); one with an
-// exclusion whose keys meet ranges; and ranges outside its scope.
+// exclusion whose keys meet ranges; ranges outside its scope; and a patch
+// whose rows hold other columns than the listing collected.
 //
 // A listing that stopped early or could not read some entries is
 // admitted: a complete walk's rows are its directory's whole content,
 // whatever the listing held there.
-func admit(m reader.Metadata, ranges []keyRange) error {
+func admit(m reader.Metadata, ranges []keyRange, collected reader.Collected) error {
 	if m.SchemaID != reader.LocalV1 || m.Source == nil || m.Source.Kind == nil || *m.Source.Kind != "local" {
 		return fmt.Errorf("%w: not a local listing", ErrRefused)
+	}
+	if !sameCollected(m.Collected, collected) {
+		return fmt.Errorf("%w: the patch's rows do not hold the columns the listing collected", ErrRefused)
 	}
 	c := m.Coverage
 	if c == nil || c.Filters == nil || c.Exclusions == nil {
@@ -205,6 +211,17 @@ func admit(m reader.Metadata, ranges []keyRange) error {
 		}
 	}
 	return nil
+}
+
+// sameCollected reports whether a listing that collected listed, nil when
+// its manifest records nothing, has the columns of a patch that collected
+// captured: the same metadata tier and the same optional columns.
+func sameCollected(listed *reader.Collected, captured reader.Collected) bool {
+	if listed == nil || listed.Metadata == nil || captured.Metadata == nil || *listed.Metadata != *captured.Metadata {
+		return false
+	}
+	a, b := slices.Sorted(slices.Values(listed.Columns)), slices.Sorted(slices.Values(captured.Columns))
+	return slices.Equal(a, b)
 }
 
 // refreshedRange is a member of extensions.swath.refreshed as Apply
