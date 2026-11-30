@@ -4,7 +4,6 @@
 package main
 
 import (
-	"cmp"
 	"fmt"
 	"io"
 	"text/tabwriter"
@@ -292,19 +291,22 @@ func catalog(seed uint64) []check {
 	}
 }
 
-// printCatalog is the list of checks: a line a check, its doc last.
+// printCatalog is the list of checks: a line a check, in the order a run
+// runs them, with its group, its basis, what a run needs to run it, and
+// its rule; then where to read more.
 func printCatalog(w io.Writer, checks []check) {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tGROUP\tBASIS\tRULE\tDOC")
+	fmt.Fprintln(tw, "ID\tGROUP\tBASIS\tNEEDS\tRULE")
 	for _, c := range checks {
-		basis := string(c.basis)
-		if c.versions {
-			basis += ", versions"
+		needs := "-"
+		switch {
+		case c.versions:
+			needs = "--versions-bucket"
+		case c.costly:
+			needs = "--costly"
 		}
-		if c.costly {
-			basis += ", costly"
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", c.id, c.group, basis, c.rule, cmp.Or(c.doc, "-"))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", c.id, c.group, c.basis, needs, c.rule)
 	}
 	tw.Flush()
+	fmt.Fprintf(w, "\nA check's AWS page, fixture and impact: %s explain CHECK. --only and --skip take a check's id or its group.\n", name)
 }

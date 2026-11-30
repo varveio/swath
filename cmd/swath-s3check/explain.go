@@ -28,19 +28,24 @@ func explainCheck(w io.Writer, c check) {
 	}{
 		{c.versions, "It needs --versions-bucket: a second scratch bucket, with versioning on."},
 		{c.costly, "It is costly (hundreds of PUTs): it runs with --costly, or when --only names it."},
-		{c.writes, "It writes beyond planting its fixture, so a run that only judges a planted fixture skips it."},
+		{c.writes, "It writes more than its fixture, so fixture judge, which writes nothing, skips it."},
 	} {
 		if note.on {
 			fmt.Fprintln(w, note.text)
 		}
 	}
-	fmt.Fprintf(w, "\nPlants: %s\nAsks: %s\n\nImpact, by finding:\n", plantsOf(c), c.asks)
+	fmt.Fprintf(w, "\nPlants: %s\nAsks: %s\n\nWhat a client that follows S3's rules experiences where the store does otherwise:\n", plantsOf(c), c.asks)
 	for _, sev := range []severity{silent, stop, minor, difference} {
 		if s, ok := c.impact[sev]; ok {
 			fmt.Fprintf(w, "  %s: %s\n", kindOf(sev), s)
 		}
 	}
-	fmt.Fprintln(w, "A finding outside the check's own rule (a rule every listing keeps, or a request left unanswered) names that rule and its impact.")
+	fmt.Fprintln(w, "A finding can also break a rule every listing keeps (a key missing, a request left unanswered); it then names that rule and its impact.")
+	needs := ""
+	if c.versions {
+		needs = " --versions-bucket V"
+	}
+	fmt.Fprintf(w, "\nRun it alone: %s run --endpoint URL --bucket B%s --only %s\n", name, needs, c.id)
 }
 
 // plantsOf is what c writes before it asks anything: its fixture, named by

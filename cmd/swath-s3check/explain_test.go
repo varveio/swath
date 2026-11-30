@@ -5,6 +5,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -15,7 +16,8 @@ import (
 // TestExplain: explain says, for every check, its rule, its basis and the
 // AWS page of a documented one, what it plants (named from its own
 // fixture, so it cannot drift from what runs) and what it asks, and the
-// impact of each severity it can find.
+// impact of each severity it can find, and a command that runs it alone,
+// which the command line accepts.
 func TestExplain(t *testing.T) {
 	for _, c := range catalog(defaultSeed) {
 		var b strings.Builder
@@ -35,6 +37,13 @@ func TestExplain(t *testing.T) {
 		}
 		if c.asks == "" || len(c.impact) == 0 || strings.Contains(got, "Plants: 0 objects") {
 			t.Errorf("%s: no asks, impact or fixture:\n%s", c.id, got)
+		}
+		_, alone, _ := strings.Cut(got, "Run it alone: "+name+" ")
+		inv, _ := parseCommand(strings.Fields(alone), io.Discard, io.Discard)
+		if inv == nil {
+			t.Errorf("%s: the command that runs it alone, %q, does not parse", c.id, alone)
+		} else if sel, err := inv.o.selected(); err != nil || len(sel) != 1 || sel[0].id != c.id {
+			t.Errorf("%s: the command that runs it alone, %q, runs %v, %v", c.id, alone, sel, err)
 		}
 	}
 	for id, want := range map[string]string{
