@@ -198,6 +198,9 @@ func TestReportRefusedKeysOfAConformingCheck(t *testing.T) {
 	if !strings.Contains(got, "`token-resume`: refused fixture key: \"c.\": 400 InvalidRequest") {
 		t.Errorf("the refused key is not named:\n%s", got)
 	}
+	if strings.Contains(got, "- Conform: `token-resume`") {
+		t.Errorf("listed as a plain pass:\n%s", got)
+	}
 }
 
 // failingWriter takes n bytes, then fails every write.

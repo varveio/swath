@@ -751,9 +751,9 @@ func (m *markdown) run(rc *receipt) {
 	default:
 		m.p("- Cleanup: deleted everything the run wrote\n")
 	}
-	var ok []string
+	var ok []string // a check that conformed on what it could judge is named in the summary instead
 	for _, res := range rc.Results {
-		if res.Verdict == conforms {
+		if res.Verdict == conforms && len(res.Findings)+len(res.Refused) == 0 {
 			ok = append(ok, "`"+res.ID+"`")
 		}
 	}
