@@ -135,6 +135,7 @@ func TestRepeatedToken(t *testing.T) {
 // TestPageLimit: a store that never ends a listing, each page with a new
 // token, is a finding at pageLimit pages, not a hang of the tool.
 func TestPageLimit(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, quirks{})
 	e.f.setAnswer(endless(func(n int) string { return fmt.Sprintf("t%d", n) }))
 	res := e.r.run(context.Background(), []check{walkCheck})[0]

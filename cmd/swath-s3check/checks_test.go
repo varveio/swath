@@ -16,6 +16,7 @@ import (
 // conforms, nothing is refused, nothing is left, no request leaves the
 // run's prefix, and no receipt holds the access key id.
 func TestConformsOnS3(t *testing.T) {
+	t.Parallel()
 	run := runOnFake(t, quirks{}, true)
 	for _, res := range run.order {
 		if res.Verdict != conforms || len(res.Refused) > 0 {
@@ -57,8 +58,10 @@ func assertClean(t *testing.T, run fakeRun) {
 // pinned here; every other check still conforms, and the cleanup still
 // leaves nothing.
 func TestQuirks(t *testing.T) {
+	t.Parallel()
 	for _, c := range quirkCases() {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			run := runOnFake(t, c.q, true)
 			got := map[string]string{}
 			for _, res := range run.order {
@@ -143,6 +146,7 @@ func quirkCases() []quirkCase {
 // fails the preflight; past it, every check that lists is an error, never
 // conforms; without the versioned bucket the versions checks are skipped.
 func TestErrorsAreNotConforms(t *testing.T) {
+	t.Parallel()
 	run := runOnFake(t, quirks{}, false)
 	for _, res := range run.order {
 		if want := map[bool]verdict{true: skipped, false: conforms}[strings.HasPrefix(res.ID, "versions-")]; res.Verdict != want {
@@ -171,6 +175,7 @@ func TestErrorsAreNotConforms(t *testing.T) {
 // TestErrorBodyIsNotAPage: a listing answered 200 with an <Error> body is
 // an error, not an empty, final page.
 func TestErrorBodyIsNotAPage(t *testing.T) {
+	t.Parallel()
 	run := runOnFake(t, quirks{}, false, func(f *fake) { f.q.error200 = true })
 	for _, res := range run.order {
 		want := failed

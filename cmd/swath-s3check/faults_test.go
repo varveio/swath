@@ -113,11 +113,13 @@ func TestTimeoutIsAFinding(t *testing.T) {
 // full run gives, also on stores that refuse some fixture keys, and
 // leaves nothing behind.
 func TestPhases(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		q    quirks
 	}{{"s3", quirks{}}, {"b2Control", quirks{b2Control: true}}, {"r2Dots", quirks{r2Dots: true}}, {"tigrisTextTokens", quirks{tigrisTextTokens: true}}} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			want := map[string]string{} // a full run's verdicts on the checks that only list
 			for _, res := range runOnFake(t, c.q, false).order {
 				if !slices.ContainsFunc(catalog(1), func(k check) bool { return k.id == res.ID && (k.writes || k.versions) }) {

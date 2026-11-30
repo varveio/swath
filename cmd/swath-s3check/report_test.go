@@ -26,6 +26,7 @@ var lastModified = regexp.MustCompile(`<LastModified>[^<]*</LastModified>`)
 // Markdown. It reads nothing but the receipt: no endpoint, no
 // credentials. Run with UPDATE=1 to rewrite it.
 func TestReportGolden(t *testing.T) {
+	t.Parallel()
 	const golden = "testdata/report.golden"
 	run := runOnFake(t, quirks{minioFolder: true, b2NoConditional: true, bytePrefix: true}, true)
 	rc := &receipt{Tool: "swath-s3check", Version: "v0.5.0 0123456789abcdef", Started: nowForTest,
