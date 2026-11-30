@@ -130,6 +130,36 @@ func TestEndCheckYoungKeyOnly(t *testing.T) {
 	}
 }
 
+// TestEndCheckYoungKeyAfterGoneWitness: the witness past the claim, b/0,
+// was listed and has been deleted since; the only key after the claim is
+// c/1, young, which the ladder lists. With the witness gone the claim is as
+// TestEndCheckYoungKeyOnly's: a store that keeps ending the listing after
+// a/1 below c/1 omits it, and the run stops with omitted_keys, nothing
+// emitted.
+func TestEndCheckYoungKeyAfterGoneWitness(t *testing.T) {
+	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	api := &aged{newSorted([]string{"a/1", "c/1"}, false, 1), map[string]bool{"c/1": true}}
+	inner := fetchFrom(api)
+	omits := func(ctx context.Context, q *Query) (*Page[Object], error) {
+		if q.Prefix == "" && q.After == "a/1" && q.Token == "" {
+			return &Page[Object]{}, nil
+		}
+		return inner(ctx, q)
+	}
+	p, err := New(Options{Workers: 1}, Description[Object]{Target: "test", Listing: Listing, Unbounded: true,
+		Modified: func(o *Object) int64 { return o.Size }}, omits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.witness(&Page[Object]{Rows: []Row{{Key: "b/0", Data: Object{Size: 1}}}})
+	b := &batches{}
+	err = p.expandRange(t.Context(), Range{lo: "a/1", open: true, id: 1, born: fromSeed}, b)
+	if st := p.Stats(); !errors.Is(err, source.ErrOmitted) || st.Get(cEndRacedGone) != 1 || st.Get(cEndYoung) == 0 || len(b.keys) != 0 {
+		t.Fatalf("err %v, listed %q, gone %d, young witnesses %d: want omitted_keys after the witness gone, nothing listed",
+			err, b.keys, st.Get(cEndRacedGone), st.Get(cEndYoung))
+	}
+}
+
 // On a store that answers correctly the check finds nothing to contradict:
 // the same keys, no contradiction and no request asked again, across the
 // keyspaces, worker counts, short pages, the seed and structure probes. Its

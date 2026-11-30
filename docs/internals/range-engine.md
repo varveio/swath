@@ -120,7 +120,9 @@ before the claim was asked again.
   whose listing lags, so the engine asks again, up to three times with the requeue backoff:
   - the witness, by a listing of its own prefix with no `start-after` (the shape those services answer whole):
     gone (deleted, or written since the run started), the claim goes to a ladder, which finds another witness
-    or confirms it (`end_check.raced_gone`). The greatest witness is never lowered, so a deleted one never
+    or confirms it (`end_check.raced_gone`); a claim it confirms is then asked again against the greatest young
+    key the run has listed past `L`, as any confirmed claim is, unless that key is the witness found gone
+    (`TestEndCheckYoungKeyAfterGoneWitness`). The greatest witness is never lowered, so a deleted one never
     stands for a claim;
   - the claim, by `start-after=L` (after `L`'s longest accepted prefix, keys up to `L` dropped, when the
     provider refuses `L` as a bound; those pages must ascend and their tokens progress): keys after `L` now,

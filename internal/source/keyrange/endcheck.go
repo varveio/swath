@@ -194,6 +194,15 @@ func (p *Engine[P]) past(l string) (w string, folder bool) {
 	return w, folder
 }
 
+// youngPast is the greatest key of any age the run has listed above l; ""
+// when none is.
+func (p *Engine[P]) youngPast(l string) string {
+	if y := p.seen.young.Load(); y != nil && *y > l {
+		return *y
+	}
+	return ""
+}
+
 // chainEnd is where a chain stands at its final page, as the end check
 // reads it.
 type chainEnd[P any] struct {
@@ -251,8 +260,8 @@ func (p *Engine[P]) settle(ctx context.Context, in *Query, l string) (verdict, e
 			// Only a key that may be the run's own time's write follows
 			// l: it cannot keep the chain going, but a service that still
 			// ends the listing below it omits it.
-			if y := p.seen.young.Load(); y != nil && *y > l {
-				return p.askAgain(ctx, in, l, *y, false)
+			if y := p.youngPast(l); y != "" {
+				return p.askAgain(ctx, in, l, y, false)
 			}
 			return ends, nil
 		}
@@ -263,8 +272,8 @@ func (p *Engine[P]) settle(ctx context.Context, in *Query, l string) (verdict, e
 
 // askAgain settles a page that ended the listing after l while w, a key or
 // folder past l, was seen: follow when keys follow l now, ends when nothing
-// from before the run does (w gone, and no ladder finds another), or the
-// omission.
+// from before the run does (w gone, no ladder finding another, and no key
+// of any age past l but w, as in settle), or the omission.
 func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder bool) (verdict, error) {
 	wait := requeueBase
 	for try := 0; ; try++ {
@@ -280,10 +289,19 @@ func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder
 		if !there {
 			// Deleted meanwhile (or written since the run started): the
 			// greatest witness is never lowered, so the claim is not taken
-			// on its word: the ladder asks whether anything else follows.
+			// on its word: the ladder asks whether anything else follows,
+			// and with nothing from before the run, a young key past l
+			// stands against the claim as in settle, unless it is the
+			// witness just found gone; it is asked within the same tries.
 			p.c.Inc(cEndRacedGone)
-			if w, err = p.confirm(ctx, l); err != nil || w == "" {
+			gone := w
+			if w, err = p.confirm(ctx, l); err != nil {
 				return ends, err
+			}
+			if w == "" {
+				if w = p.youngPast(l); w == "" || w == gone {
+					return ends, nil
+				}
 			}
 			folder = false
 			continue
