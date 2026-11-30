@@ -190,6 +190,7 @@ const (
 	cEndRelistedRows
 	cEndYoung
 	cEndUnconfirmed
+	cEndYoungContinued
 	numCounters
 )
 
@@ -378,7 +379,8 @@ var Counters = table([numCounters]counters.Def{
 	cEndNewWrites:                 d("end_check.new_writes", counters.Count, "pages", "pages asked again that listed after the claim only keys modified since the run started, not the witness: no answer, asked again", "end_check"),
 	cEndRelistedRows:              d("end_check.relisted_rows", counters.Count, "rows", "group mode: rows of the last key of a page the service called final while keys followed, dropped and listed again whole (the service may have cut its versions)", "end_check"),
 	cEndYoung:                     d("end_check.young_witnesses", counters.Count, "requests", "contradicting keys that stand only by keys modified since the run started (less a minute), asked again: the claim stands once the answer reaches one, an omission when the service keeps ending below it; never a reason to go on", "end_check"),
-	cEndUnconfirmed:               d("end_check.unconfirmed", counters.Count, "claims", "claims behind more than 16 pages of keys modified since the run started, which reached neither a key from before the run nor the witness: the end was not confirmed, no omission known, and the run failed (cause omitted_keys; list again)", "end_check"),
+	cEndUnconfirmed:               d("end_check.unconfirmed", counters.Count, "claims", "claims behind more than 16 pages of keys modified since the run started, which reached neither a key from before the run nor the witness: the end was not confirmed, no omission known, and the run failed (cause omitted_keys; list again): the second on a range, or on a chain that cannot list on (the first is end_check.young_continued)", "end_check"),
+	cEndYoungContinued:            d("end_check.young_continued", counters.Count, "claims", "claims behind more than 16 pages of keys modified since the run started, as end_check.unconfirmed, after which the chain listed on, once per range (its children and a seed's tiles included): never certified, never a floor; a second on the same range is end_check.unconfirmed", "end_check"),
 })
 
 // pivotBy is the accepted-split counter of each pivot source (density is

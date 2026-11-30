@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -207,7 +208,7 @@ func checkOne(t *testing.T, api lister, witness, after string, out *Page[Object]
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second) // a looping check fails, not hangs
 	defer cancel()
-	more, l, err = p.checkEnd(ctx, &Query{After: after, Max: 5}, out, c)
+	more, l, err = p.checkEnd(ctx, &Query{After: after, Max: 5}, out, c, nil)
 	return more, l, p.Stats(), err
 }
 
@@ -222,7 +223,7 @@ func TestEndCheckDecisions(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, l := range []string{"b/2", "b/3", "c"} {
-			if more, _, err := p.checkEnd(context.Background(), &Query{After: "a/1", Max: 5}, &Page[Object]{Rows: []Row{{Key: l}}}, "a/1"); err != nil || more {
+			if more, _, err := p.checkEnd(context.Background(), &Query{After: "a/1", Max: 5}, &Page[Object]{Rows: []Row{{Key: l}}}, "a/1", nil); err != nil || more {
 				t.Fatalf("claim after %q: more %v err %v", l, more, err)
 			}
 		}
@@ -838,28 +839,80 @@ func TestEndCheckSkipsPagesThatEndAnyway(t *testing.T) {
 	}
 }
 
+// lieAt answers through f, except the first request each match matches,
+// which gets that match's page, a final one: a service that ends a listing
+// early, once at each place. More than limit requests fail, so a test that
+// would loop fails instead.
+func lieAt(f Fetch[Object], limit int64, lies ...lie) (Fetch[Object], *atomic.Int64) {
+	var mu sync.Mutex
+	done := make([]bool, len(lies))
+	var calls atomic.Int64
+	return func(ctx context.Context, q *Query) (*Page[Object], error) {
+		if calls.Add(1) > limit {
+			return nil, errors.New("request loop")
+		}
+		mu.Lock()
+		for i, l := range lies {
+			if !done[i] && l.match(q) {
+				done[i] = true
+				mu.Unlock()
+				return l.page(), nil
+			}
+		}
+		mu.Unlock()
+		return f(ctx, q)
+	}, &calls
+}
+
+// lie is a request lieAt answers with page instead.
+type lie struct {
+	match func(q *Query) bool
+	page  func() *Page[Object]
+}
+
 // TestEndCheckYoungPagesBeyondBound: a claim after a, the key after it b
 // young by its first eighteen versions (a page each) and old by the last.
 // No search within its bound reaches the old version, so nothing settles
-// that b is young: the check must not certify the claim (b's old version
-// would be lost), and stops the run.
+// that b is young: the check must never certify the claim (b's old
+// version would be lost). A range may go on after a once, listing b's
+// versions, the old one included, and end exactly; or stop the run, the end
+// not confirmed; nothing else. A resumed sequential versions chain, which
+// cannot list on after a final page, stops.
 func TestEndCheckYoungPagesBeyondBound(t *testing.T) {
 	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
 	v := newVersioned([]string{"a", "b"}, func(i int) int { return 1 + 18*i }, 1) // b: rows 1..18 young, 19 old
-	p, err := New(Options{Workers: 1, PageSize: 1}, Description[Object]{Target: "test", Listing: Listing, Groups: true, Unbounded: true,
-		Detach: groupSchema.Detach, Modified: func(o *Object) int64 {
-			if o.Size >= 1 && o.Size <= 18 {
-				return time.Now().UnixMicro()
-			}
-			return 1
-		}}, v.fetch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.witness(&Page[Object]{Rows: v.rows[1:2]}) // b's newest version, young
-	more, _, err := p.checkEnd(t.Context(), &Query{After: "a", Max: 1}, &Page[Object]{}, "a")
-	if err == nil || !errors.Is(err, source.ErrOmitted) || !strings.Contains(err.Error(), "could not be confirmed") {
-		t.Fatalf("more %v, err %v: want the run stopped, the end not confirmed (b's old version is past the bound)", more, err)
+	for _, sequential := range []bool{false, true} {
+		fetch, calls := lieAt(v.fetch, 200, lie{
+			match: func(q *Query) bool { return q.Prefix == "" && q.After == "a" && q.Token == "" },
+			page:  func() *Page[Object] { return &Page[Object]{} }, // the claim: nothing after a
+		})
+		opt := Options{Workers: 1, PageSize: 1, SplitCoin: func() bool { return false }}
+		if sequential {
+			opt.Sequential, opt.Resume = true, &Resume{After: "a"}
+		}
+		p, err := New(opt, Description[Object]{Target: "test", Listing: Listing, Groups: true, Unbounded: true, Detach: groupSchema.Detach,
+			Modified: func(o *Object) int64 {
+				if o.Size >= 1 && o.Size <= 18 {
+					return time.Now().UnixMicro()
+				}
+				return 1
+			}}, fetch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.witness(&Page[Object]{Rows: v.rows[1:2]}) // b's newest version, young
+		b := &batches{}
+		if sequential {
+			err = p.expandSequential(t.Context(), b)
+		} else {
+			err = p.expandRange(t.Context(), Range{lo: "a", open: true, id: 1, born: fromSeed}, b)
+		}
+		exact := err == nil && slices.Equal(sizes(b.rowsOf()), sizes(v.rows[1:]))
+		stopped := errors.Is(err, source.ErrOmitted) && strings.Contains(err.Error(), "could not be confirmed")
+		if !exact && !stopped || sequential && !stopped {
+			t.Fatalf("sequential %v: err %v, rows %v, %d requests: want b's versions listed exactly, or the run stopped, the end not "+
+				"confirmed (a sequential versions chain: stopped)", sequential, err, sizes(b.rowsOf()), calls.Load())
+		}
 	}
 }
 
@@ -867,9 +920,11 @@ func TestEndCheckYoungPagesBeyondBound(t *testing.T) {
 // after a/3 final, then twenty keys were written after it, before the young
 // witness c/9. At page size 1 the answers asked again are truncated, their
 // tokens advancing, and reach neither c/9 nor an older key within the
-// bound: that is no omission, and nothing is certified either; the run
-// stops, the end not confirmed. Without a floor the ladder meets the
-// burst; with one, the claim asked again does.
+// bound: that is no omission, and nothing is certified either. The chain
+// goes on after a/3, once, as when keys follow, and lists every key, the
+// young ones included. Without a floor the ladder meets the burst; with
+// one, the claim asked again does; a range, the resumed sequential chain
+// and the seed's first page from a resume key alike.
 func TestEndCheckYoungBurstNotOmitted(t *testing.T) {
 	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
 	keys := []string{"a/1", "a/2", "a/3", "c/9"}
@@ -878,22 +933,123 @@ func TestEndCheckYoungBurstNotOmitted(t *testing.T) {
 		k := fmt.Sprintf("b/%02d", i)
 		keys, young[k] = append(keys, k), true
 	}
-	for _, floor := range []string{"", "a/1"} {
-		api := &aged{newSorted(keys, false, 1), young}
-		p, err := New(Options{Workers: 1, PageSize: 1}, Description[Object]{Target: "test", Listing: Listing, Unbounded: true,
-			Modified: func(o *Object) int64 { return o.Size }}, fetchFrom(api))
+	want := slices.Sorted(slices.Values(keys))[2:] // after a/2
+	claim := lie{
+		match: func(q *Query) bool { return q.Prefix == "" && q.Delimiter == "" && q.After == "a/2" && q.Token == "" },
+		page:  func() *Page[Object] { return &Page[Object]{Rows: []Row{{Key: "a/3", Data: Object{Size: 1}}}} },
+	}
+	for _, chain := range []string{"range", "sequential", "seed"} {
+		for _, floor := range []string{"", "a/1"} {
+			if chain == "seed" && floor != "" {
+				continue // a whole run: the seed lists before any ladder
+			}
+			fetch, calls := lieAt(fetchFrom(&aged{newSorted(keys, false, 1), young}), 500, claim)
+			opt := Options{Workers: 1, PageSize: 1, SplitCoin: func() bool { return false }}
+			switch chain {
+			case "sequential":
+				opt.Sequential, opt.Resume = true, &Resume{After: "a/2"}
+			case "seed":
+				opt.Seed, opt.SeedFirstPage, opt.Resume, opt.SplitCoin = true, true, &Resume{After: "a/2"}, nil
+			}
+			p, err := New(opt, Description[Object]{Target: "test", Listing: Listing, Unbounded: true,
+				Modified: func(o *Object) int64 { return o.Size }}, fetch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			switch chain {
+			case "seed":
+				c := &collect{}
+				_, err = order.Run[Range, Object](t.Context(), p, c, &Schema, order.Options{Workers: 1, Budget: 500 * 256})
+				got = keysOf(c.rows)
+			default:
+				p.witness(&Page[Object]{Rows: []Row{{Key: "c/9", Data: Object{Size: time.Now().UnixMicro()}}}})
+				if floor != "" {
+					lower(&p.seen.floor, floor)
+				}
+				b := &batches{}
+				if chain == "range" {
+					err = p.expandRange(t.Context(), Range{lo: "a/2", open: true, id: 1, born: fromSeed}, b)
+				} else {
+					err = p.expandSequential(t.Context(), b)
+				}
+				got = b.keys
+			}
+			if st := p.Stats(); err != nil || !slices.Equal(got, want) || st.Get(cEndOmitted) != 0 || st.Get(cEndUnconfirmed) != 0 ||
+				st.Get(cEndYoungContinued) != 1 {
+				t.Errorf("%s, floor %q: err %v, %d requests, listed %q, omitted %d, unconfirmed %d, continued %d: want every key after a/2, "+
+					"no error, one continuation", chain, floor, err, calls.Load(), got, st.Get(cEndOmitted), st.Get(cEndUnconfirmed),
+					st.Get(cEndYoungContinued))
+			}
+		}
+	}
+}
+
+// TestEndCheckYoungBurstRecurs: as TestEndCheckYoungBurstNotOmitted, but
+// the burst is forty young keys and the store ends the listing early again
+// inside it, after b/05, while the chain goes on after a/3: the search past
+// young keys runs out a second time on the same chain, and the run stops,
+// the end not confirmed, after one continuation; the writer is not chased.
+// A range whose parent (or seed) listed on already ("child") stops at its
+// first.
+func TestEndCheckYoungBurstRecurs(t *testing.T) {
+	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	keys := []string{"a/1", "a/2", "a/3", "c/9"}
+	young := map[string]bool{"c/9": true}
+	for i := range 40 {
+		k := fmt.Sprintf("b/%02d", i)
+		keys, young[k] = append(keys, k), true
+	}
+	api := &aged{newSorted(keys, false, 1), young}
+	inner := fetchFrom(api)
+	for _, chain := range []string{"range", "sequential", "child"} {
+		// The chain goes on after a/3 (the only request after it in the
+		// scope: the ladder's are in a/ and after a0) and follows tokens:
+		// its page that holds b/05 is the one called final.
+		var mu sync.Mutex
+		armed, lied := false, false
+		again := func(ctx context.Context, q *Query) (*Page[Object], error) {
+			out, err := inner(ctx, q)
+			mu.Lock()
+			defer mu.Unlock()
+			armed = armed || q.Prefix == "" && q.After == "a/3" && q.Token == ""
+			if err == nil && armed && !lied && q.Token != "" && q.Prefix == "" && len(out.Rows) == 1 && out.Rows[0].Key == "b/05" {
+				lied = true
+				out.Truncated, out.Token = false, ""
+			}
+			return out, err
+		}
+		fetch, calls := lieAt(again, 500, lie{
+			match: func(q *Query) bool { return q.Prefix == "" && q.After == "a/2" && q.Token == "" },
+			page:  func() *Page[Object] { return &Page[Object]{Rows: []Row{{Key: "a/3", Data: Object{Size: 1}}}} },
+		})
+		opt := Options{Workers: 1, PageSize: 1, SplitCoin: func() bool { return false }}
+		if chain == "sequential" {
+			opt.Sequential, opt.Resume = true, &Resume{After: "a/2"}
+		}
+		p, err := New(opt, Description[Object]{Target: "test", Listing: Listing, Unbounded: true,
+			Modified: func(o *Object) int64 { return o.Size }}, fetch)
 		if err != nil {
 			t.Fatal(err)
 		}
 		p.witness(&Page[Object]{Rows: []Row{{Key: "c/9", Data: Object{Size: time.Now().UnixMicro()}}}})
-		if floor != "" {
-			lower(&p.seen.floor, floor)
+		b := &batches{}
+		switch chain {
+		case "sequential":
+			err = p.expandSequential(t.Context(), b)
+		default:
+			err = p.expandRange(t.Context(), Range{lo: "a/2", open: true, id: 1, born: fromUpper, ranOut: chain == "child"}, b)
 		}
-		more, _, err := p.checkEnd(t.Context(), &Query{After: "a/2", Max: 1}, &Page[Object]{Rows: []Row{{Key: "a/3", Data: Object{Size: 1}}}}, "a/2")
-		if st := p.Stats(); err == nil || !errors.Is(err, source.ErrOmitted) || !strings.Contains(err.Error(), "could not be confirmed") ||
-			strings.Contains(err.Error(), "omitted keys") || st.Get(cEndOmitted) != 0 {
-			t.Errorf("floor %q: more %v, err %v, omitted %d: want the run stopped, the end not confirmed, no omission",
-				floor, more, err, st.Get(cEndOmitted))
+		st := p.Stats()
+		continued := int64(1)
+		if chain == "child" {
+			continued = 0
+		}
+		if !errors.Is(err, source.ErrOmitted) || !strings.Contains(err.Error(), "could not be confirmed") || st.Get(cEndUnconfirmed) != 1 ||
+			st.Get(cEndOmitted) != 0 || lied != (continued == 1) || st.Get(cEndYoungContinued) != continued {
+			t.Errorf("%s: err %v, %d requests, listed %q, unconfirmed %d, omitted %d, lied %v, continued %d: want the run stopped, the end "+
+				"not confirmed, after one continuation (none for a child)", chain, err, calls.Load(), b.keys, st.Get(cEndUnconfirmed), st.Get(cEndOmitted), lied,
+				st.Get(cEndYoungContinued))
 		}
 	}
 }

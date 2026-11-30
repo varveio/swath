@@ -84,10 +84,14 @@ asked again as below; an answer that reaches that key settles the claim (it may 
 made), and a service that keeps ending the listing below it omits it (`end_check.young_witnesses`). Young keys
 first never hide older ones: a ladder step, a witness check and the answer asked again each read on past them,
 in pages, as far as 16 pages past the first (`youngPages`), for an older key (which proves the claim wrong) or the witness; a
-witness with an older version or key under it is not young. Past that bound nothing is settled: the run stops,
-the end not confirmed and no omission claimed (`end_check.unconfirmed`, under cause `omitted_keys`), never
-taking the claim as true nor its key as young (`TestEndCheckYoungRowsHideOlder`, `TestEndCheckYoungNewestVersion`,
-`TestEndCheckYoungPagesBeyondBound`, `TestEndCheckYoungBurstNotOmitted`). Before, a run within a minute of the writes on MinIO exited 0 with 13,600 of
+witness with an older version or key under it is not young. Past that bound nothing is settled, never
+taking the claim as true nor its key as young: the first time on a range the chain lists on after the claim,
+as when keys follow (`end_check.young_continued`; the young keys are real, and listing them reaches the older
+key or the witness, if any), and a second time on the range, its split children and a seed's tiles included,
+the run stops, the end not confirmed and no omission claimed (`end_check.unconfirmed`, under cause
+`omitted_keys`), so a writer is not chased; a resumed `--sequential --all-versions` chain, which cannot list
+on, stops the first time (`TestEndCheckYoungRowsHideOlder`, `TestEndCheckYoungNewestVersion`,
+`TestEndCheckYoungPagesBeyondBound`, `TestEndCheckYoungBurstNotOmitted`, `TestEndCheckYoungBurstRecurs`). Before, a run within a minute of the writes on MinIO exited 0 with 13,600 of
 16,000 keys, every key too young to count; it now stops with `omitted_keys` (2026-11-29,
 `TestEndCheckYoungKeysOmitted`). The ordering this relies on is the run's own: the witness was listed again
 before the claim was asked again.

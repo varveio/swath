@@ -129,6 +129,10 @@ type Range struct {
 	// children inherit the scope, including an explicitly empty prefix.
 	scope  string
 	scoped bool
+	// ranOut: an end check on the range's chain, an ancestor's or its
+	// seed's first page ran out past young keys and listed on (checkEnd):
+	// a second stops the run.
+	ranOut bool
 }
 
 // estimate is the range's remainder before its first page: +Inf on the
@@ -592,6 +596,7 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 	// listed: group mode, the last key a resume suppressed (the cursor stays
 	// on emitted keys), which the chain listed: its claims are after it.
 	listed := ""
+	ranOut := r.ranOut
 	for {
 		var before string // the cursor before the page, for the trace
 		if p.tr != nil {
@@ -631,13 +636,19 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 			if len(grp.held) > 0 {
 				cur = max(cur, grp.held[0].Key)
 			}
-			more, l, err := p.checkEnd(ctx, in, out, cur)
+			was := ranOut
+			more, l, err := p.checkEnd(ctx, in, out, cur, &ranOut)
 			if err != nil {
 				return err
 			}
 			if more && p.d.Groups {
 				var ok bool
 				if l, ok = p.regroup(&grp, out, max(c, listed)); !ok {
+					if ranOut != was {
+						// Only young keys follow, unsettled: no omission is
+						// known, but l's group cannot be listed on.
+						return p.unconfirmed(in, l)
+					}
 					return p.cut(in, l)
 				}
 			}
@@ -880,6 +891,7 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 				grp.held = nil
 			}
 			lower, upper := p.commit(st, r, c, pv)
+			lower.ranOut, upper.ranOut = ranOut, ranOut
 			if err := faults.At("split"); err != nil {
 				return err
 			}

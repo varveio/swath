@@ -235,7 +235,8 @@ Notable changes per release. The human summary of the current release is in the
   of a busy bucket are not chased; but a store that keeps ending the listing below such a key stops the run
   (`end_check.young_witnesses`): on MinIO a run within a minute of the writes had listed 13,600 of 16,000 keys
   and exited 0. Younger keys listed first never hide older ones behind them: the check reads on past them, as
-  far as 16 pages; past that the end is not confirmed, and the run stops (`end_check.unconfirmed`, cause
+  far as 16 pages; past that the end is not confirmed, never certified: the range lists on once, as when keys
+  follow (`end_check.young_continued`), and a second time the run stops (`end_check.unconfirmed`, cause
   `omitted_keys`, whose message says to list again) rather than certify it or call keys omitted (#265).
 
 - `swath du --allocated`: the view's heading says `on disk`, not `size`, and the closing line gives the space on

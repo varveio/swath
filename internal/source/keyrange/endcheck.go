@@ -74,8 +74,12 @@ const endTries = 3
 
 // youngPages bounds the pages the check reads past young keys (a ladder
 // step, exists, follows) looking for an older one or the witness, after the
-// first: past it nothing is settled (errYoung), and the run stops with the
-// end not confirmed (unconfirmed), neither certified nor called an omission.
+// first: past it nothing is settled (errYoung), neither certified nor
+// called an omission. The chain lists on after the claim, once, as when
+// keys follow: the young keys are real, and listing them may reach an
+// older key or the witness. A second time on the same range, or on a chain
+// that cannot list on, the run stops with the end not confirmed
+// (unconfirmed): a writer is not chased.
 const youngPages = 16
 
 // errYoung: a search past young keys reached its bound unsettled.
@@ -162,9 +166,21 @@ func (p *Engine[P]) past(l string) (w string, folder bool) {
 // goes on with a chain that starts after l, through its own page path, so
 // every page is emitted, fenced and checked as any other, one at a time.
 // err is the omission, when the service keeps omitting the keys.
-func (p *Engine[P]) checkEnd(ctx context.Context, in *Query, out *Page[P], c string) (more bool, l string, err error) {
+//
+// A search past young keys that runs out (errYoung) settles nothing: when
+// ranOut is false the claim is answered as if keys follow, and *ranOut is
+// set (end_check.young_continued); when it is already set, or nil (a chain
+// that cannot list on), the run stops, the end not confirmed. ranOut is the
+// range's: its split children and a seed's tiles inherit it.
+func (p *Engine[P]) checkEnd(ctx context.Context, in *Query, out *Page[P], c string, ranOut *bool) (more bool, l string, err error) {
 	defer func() {
-		if errors.Is(err, errYoung) {
+		switch {
+		case !errors.Is(err, errYoung):
+		case ranOut != nil && !*ranOut:
+			*ranOut = true
+			p.c.Inc(cEndYoungContinued)
+			more, err = true, nil
+		default:
 			more, err = false, p.unconfirmed(in, l)
 		}
 	}()
@@ -252,7 +268,8 @@ func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder
 }
 
 // unconfirmed stops a run whose claim after l more than youngPages pages
-// of young keys stand behind, settling neither it nor an older key: no
+// of young keys stand behind, settling neither it nor an older key, a
+// second time on its range (or on a chain that cannot list on): no
 // omission is known, and the end is not certified either.
 func (p *Engine[P]) unconfirmed(in *Query, l string) error {
 	p.c.Inc(cEndUnconfirmed)
