@@ -38,8 +38,14 @@ type Tree struct {
 }
 
 // The tree listing's counters: the client's (clientCounters, from ID 0),
-// then the delimited reader's (tree.DelimitedCounters).
-var treeCounters = append(append([]counters.Def(nil), clientCounters...), tree.DelimitedCounters...)
+// then the delimited reader's (tree.DelimitedCounters), then the walk's
+// own (cTreePageFloor).
+var treeCounters = slices.Concat(clientCounters, tree.DelimitedCounters, []counters.Def{
+	{Key: "tree.page_size_floor", Kind: counters.Max, Unit: "entries", Help: "the max-keys each folder's page asked for in place of a smaller --page-size (at max-keys 1 Tigris and MinIO end a delimited listing early, marked final); 0: not engaged"},
+})
+
+// cTreePageFloor is tree.page_size_floor's ID.
+var cTreePageFloor = counters.ID(len(clientCounters) + len(tree.DelimitedCounters))
 
 var _ source.Provider[tree.FolderRange, Object] = (*Tree)(nil)
 
@@ -51,6 +57,9 @@ func newTree(p *Provider, own bool, reason string) (*Tree, error) {
 		return nil, err
 	}
 	t := &Tree{p: p, Activity: p.Activity, own: own, reason: reason, set: counters.New(treeCounters)}
+	if size := p.opt.Policy.PageSize; size != 0 && size < treeMinPage {
+		t.set.Set(cTreePageFloor, treeMinPage)
+	}
 	// With Policy.FailExhausted a page whose client retries are exhausted
 	// fails the walk, as it fails the range engine, instead of being asked
 	// again for as long as the run lives.
@@ -106,11 +115,11 @@ func objectBytes(o *Object) int64 {
 // from a start-after; objects mapped to rows as the range engine maps them.
 type folderLister struct{ p *Provider }
 
-// treeMinPage is the fewest entries a folder's page asks for. At max-keys 1
-// stores end delimited listings early, marked final: Tigris answers a
-// folder with its marker alone, MinIO a top level with one folder and then
-// an empty page (measured 2026-11-29), so --page-size 1 walked 32 and 1 of
-// 1,235 keys and exited 0. Both answer max-keys 2 whole.
+// treeMinPage is the fewest entries a folder's page asks for
+// (tree.page_size_floor). At max-keys 1 Tigris answers a folder with its
+// marker alone, and MinIO a top level with one folder and then an empty
+// page, each marked final, while entries follow (measured 2026-11-29).
+// Both answer max-keys 2 whole.
 const treeMinPage = 2
 
 func (l folderLister) ListFolder(ctx context.Context, prefix, token string) (*tree.FolderPage[Object], error) {

@@ -4,6 +4,8 @@
 package s3
 
 import (
+	"slices"
+
 	"github.com/varveio/swath/internal/counters"
 	"github.com/varveio/swath/internal/source/objhttp"
 )
@@ -30,6 +32,14 @@ var clientCounters = append(objhttp.CounterDefs("429/503/SlowDown"),
 	counters.Def{Key: "token_check.requests", Kind: counters.Count, Unit: "requests", Help: "start-after list requests sent to check those tokens"},
 	counters.Def{Key: "token_check.unverified", Kind: counters.Count, Unit: "pages", Help: "of token_check.pages, those not checked: the entry after the page's last was more than 4 pages past the bound, or behind another such entry"},
 	counters.Def{Key: "token_check.repaired", Kind: counters.Count, Unit: "pages", Help: "pages that ended on an entry XML cannot carry whose continuation token was that entry as XML text (each such character U+FFFD, as versitygw and Tigris write it); continued from the entry itself"})
+
+// The range listing's counters, after the client's: current objects' and
+// versions' (versionsCounters extends them); the folder walk checks its
+// pages itself (tree.violations.raw_prefix).
+const cRawPrefix = cTokenCheckRepaired + 1
+
+var rangeCounters = append(slices.Clone(clientCounters),
+	counters.Def{Key: "violations.raw_prefix", Kind: counters.Count, Unit: "pages", Help: "pages holding an object, version or common prefix whose raw bytes do not start with the request's prefix (a store that matched the prefix another way: SeaweedFS folds \"//\" to \"/\"): the run stops, protocol"})
 
 // refreshed is implemented by clients that sign with refreshable
 // credentials (client.Client).

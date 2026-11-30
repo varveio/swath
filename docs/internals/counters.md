@@ -447,6 +447,7 @@ Discarded speculative work is `overfetch_keys` and `child_empty.*` below.
 | `token_check.requests` | count | requests |  | start-after list requests sent to check those tokens |
 | `token_check.unverified` | count | pages |  | of token_check.pages, those not checked: the entry after the page's last was more than 4 pages past the bound, or behind another such entry |
 | `token_check.repaired` | count | pages |  | pages that ended on an entry XML cannot carry whose continuation token was that entry as XML text (each such character U+FFFD, as versitygw and Tigris write it); continued from the entry itself |
+| `violations.raw_prefix` | count | pages |  | pages holding an object, version or common prefix whose raw bytes do not start with the request's prefix (a store that matched the prefix another way: SeaweedFS folds "//" to "/"): the run stops, protocol |
 | `b2.versions_reordered` | count | pages |  | Backblaze B2 ListObjectVersions pages whose delete markers came before their versions, put in S3's order (key, then newest first) |
 | `b2.latest_cleared` | count | entries |  | Backblaze B2 entries marked IsLatest on a version-id-marker continuation, of the marker's key, where none can be the latest; cleared |
 | `versions.markers_repaired` | count | pages |  | ListObjectVersions pages that ended on an entry XML cannot carry whose NextKeyMarker was that key as XML text (each such character U+FFFD, as Tigris writes it), sent or decoded, with the page's last version id; continued from the key itself |
@@ -535,6 +536,7 @@ the run (`protocol`), so a report shows at most one of them; `tree.limit.*` are 
 | `tree.resume_skipped_folders` | count | folders |  | child folders wholly before a resumed run's last published key: left out without a request |
 | `tree.resume_checked_folders` | count | folders |  | folders wholly before a resumed run's last published key that are read again to be checked, nothing of them emitted: those whose name may have another Unicode spelling, and every folder below one |
 | `tree.resume_skipped_objects` | count | objects |  | objects listed again by a resumed run at or before its last published key: left out |
+| `tree.page_size_floor` | max | entries |  | the max-keys each folder's page asked for in place of a smaller --page-size (at max-keys 1 Tigris and MinIO end a delimited listing early, marked final); 0: not engaged |
 <!-- s3-tree:end -->
 
 Every object-store attempt is normalized once into an error carrying transient, throttle and timeout

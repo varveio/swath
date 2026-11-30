@@ -137,6 +137,14 @@ func TestFinalMarkerShape(t *testing.T) {
 						t.Errorf("tree page %d workers %d: %d of %d keys, err %v (%d final-marker answers): want every key and no error",
 							page, workers, len(c.rows), len(keys), err, f.hit)
 					}
+					// The report shows when the walk asked for more than --page-size.
+					want := int64(0)
+					if page < treeMinPage {
+						want = treeMinPage
+					}
+					if got := o.t.Stats().Counters.Value("tree.page_size_floor"); got != want {
+						t.Errorf("tree page %d workers %d: tree.page_size_floor %d, want %d", page, workers, got, want)
+					}
 				case *Opened[Object]:
 					_, err = order.Run[Range, Object](context.Background(), o.p, c, &Schema, order.Options{Workers: workers, Budget: 64 << 20})
 					if err == nil && !slices.Equal(keysOf(c.rows), keys) {

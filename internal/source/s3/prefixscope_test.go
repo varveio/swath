@@ -79,6 +79,9 @@ func TestFoldersOutsidePrefixStop(t *testing.T) {
 	if pg, err := p.fetch(ctx, q); !errors.Is(err, source.ErrProtocol) || !strings.Contains(err.Error(), want) {
 		t.Errorf("objects: page %+v, err %v: want a protocol violation naming d/a/x/", pg, err)
 	}
+	if n := p.Stats().Counters.Value("violations.raw_prefix"); n != 1 {
+		t.Errorf("objects: violations.raw_prefix %d, want 1", n)
+	}
 
 	f := &pagedVersions{t: t, pages: []client.VersionPage{{CommonPrefixes: []string{"d/a/x/"}}}}
 	v, err := NewVersions(ctx, Options{Bucket: "b", Prefix: q.Prefix, Workers: 1, Client: f})
@@ -87,6 +90,9 @@ func TestFoldersOutsidePrefixStop(t *testing.T) {
 	}
 	if pg, err := v.fetchVersions(ctx, f, q); !errors.Is(err, source.ErrProtocol) || !strings.Contains(err.Error(), want) {
 		t.Errorf("versions: page %+v, err %v: want a protocol violation naming d/a/x/", pg, err)
+	}
+	if n := v.Stats().Counters.Value("violations.raw_prefix"); n != 1 {
+		t.Errorf("versions: violations.raw_prefix %d, want 1", n)
 	}
 }
 
