@@ -495,11 +495,15 @@ func (c *counting) List(ctx context.Context, in *keyrangetest.ListInput) (*keyra
 }
 
 // TestPlanManyWorkersFewTiles: far more workers than the frontier window's
-// tiles can use (256 workers, a window of a few tiles of three pages): the
-// workers held at the window are not demand for slicing the tiles admitted
-// (split.skipped.window), so the run sends about the requests one worker
-// does, with few empty children, and lists every key once, in order. Before,
-// each admitted tile was split into slivers below a page for them.
+// tiles can use (256 workers, a window of a few tiles of three pages, under
+// one tile before rows are measured): the window refuses the first tile,
+// whether a worker or the drainer asks first, and binds; the workers held at
+// it are then not demand for slicing the tiles admitted
+// (split.skipped.window), so the run sends the requests one worker does,
+// splits nothing, and lists every key once, in order. Before, each admitted
+// tile was split into slivers below a page for them; and while a forced
+// admission did not bind, a run whose drainer asked first sliced the tiles
+// until a worker did.
 func TestPlanManyWorkersFewTiles(t *testing.T) {
 	var keys []string
 	for i := range 40000 {
@@ -507,12 +511,13 @@ func TestPlanManyWorkersFewTiles(t *testing.T) {
 	}
 	pr := priorOf(keys, 100)
 	one, _, _ := planRun(t, keys, pr, 1, 4, 16<<10, 0)
-	many, st, _ := planRun(t, keys, pr, 256, 4, 16<<10, 0)
+	many, st, ost := planRun(t, keys, pr, 256, 4, 16<<10, 0)
+	splits := st.Get(cSplitAcceptedBounded) + st.Get(cSplitAcceptedFrontier)
 	empty := st.Get(cChildEmptyLower) + st.Get(cChildEmptyUpper)
-	t.Logf("requests: 1 worker %d, 256 workers %d; splits %d, empty children %d, skipped for the window %d", one.requests, many.requests,
-		st.Get(cSplitAcceptedBounded), empty, st.Get(cSplitSkippedWindow))
-	if float64(many.requests) > 1.05*float64(one.requests) || empty > 10 || st.Get(cSplitSkippedWindow) == 0 {
-		t.Fatalf("256 workers: %d requests against %d, %d empty children, %d splits skipped for the window", many.requests, one.requests, empty, st.Get(cSplitSkippedWindow))
+	t.Logf("requests: 1 worker %d, 256 workers %d; splits %d, empty children %d, skipped for the window %d, forced admissions %d", one.requests, many.requests,
+		splits, empty, st.Get(cSplitSkippedWindow), ost.Window.Forced)
+	if many.requests != one.requests || splits != 0 || empty != 0 || st.Get(cSplitSkippedWindow) == 0 {
+		t.Fatalf("256 workers: %d requests against %d, %d splits, %d empty children, %d splits skipped for the window", many.requests, one.requests, splits, empty, st.Get(cSplitSkippedWindow))
 	}
 }
 

@@ -22,7 +22,9 @@ import (
 // tells the window est[i] (rows[i] when unset). ready tiles are readable
 // (-1: all; a test raises it and calls wake), failAt fails Next at that
 // tile (-1: never); hold[i], when set, holds tile i after its first page
-// until closed.
+// until closed. refused counts the tiles the window refused (admit said
+// no), boundAfter the refusals counted when the window first told the plan
+// it binds (-1: never).
 type planned struct {
 	tiles, page int
 	rows, est   []int
@@ -31,10 +33,12 @@ type planned struct {
 	hold        map[int]chan struct{}
 	sizes       source.PlanSizes
 
-	mu       sync.Mutex
-	next     int
-	ready    int
-	wake     func()
+	mu                  sync.Mutex
+	next                int
+	ready               int
+	wake                func()
+	refused, boundAfter int
+
 	listing  atomic.Int64 // tiles in Expand
 	finished atomic.Int64 // tiles listed through
 	// held is the tiles waiting on their hold now, heldByDrainer of them
@@ -43,7 +47,7 @@ type planned struct {
 }
 
 func newPlanned(tiles, rows, page int) *planned {
-	p := &planned{tiles: tiles, page: page, failAt: -1, ready: -1, hold: map[int]chan struct{}{}}
+	p := &planned{tiles: tiles, page: page, failAt: -1, ready: -1, hold: map[int]chan struct{}{}, boundAfter: -1}
 	for range tiles {
 		p.rows = append(p.rows, rows)
 		p.est = append(p.est, rows)
@@ -54,7 +58,14 @@ func newPlanned(tiles, rows, page int) *planned {
 func (p *planned) Planner() source.Planner[int] { return p }
 func (p *planned) Root() int                    { return -1 }
 func (p *planned) Sizes() source.PlanSizes      { return p.sizes }
-func (p *planned) Bound(bool)                   {}
+
+func (p *planned) Bound(on bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if on && p.boundAfter < 0 {
+		p.boundAfter = p.refused
+	}
+}
 
 func (p *planned) Start(_ context.Context, wake func()) func() {
 	p.mu.Lock()
@@ -74,6 +85,7 @@ func (p *planned) Next(admit func(int64) bool) (int, bool, bool, error) {
 	case p.ready >= 0 && p.next >= p.ready:
 		return 0, false, false, nil
 	case !admit(int64(p.est[p.next])):
+		p.refused++
 		return 0, false, false, nil
 	}
 	p.next++
@@ -208,6 +220,69 @@ func TestWindowSmallerThanATile(t *testing.T) {
 	}
 	if w := st.Window; w == nil || w.Tiles != 12 || w.Forced != 12 || w.PeakTiles != 1 {
 		t.Fatalf("window %+v", w)
+	}
+}
+
+// TestRefusalBinds: the window, smaller than a tile (half a small spill
+// cap), binds at its first refusal whoever asks. A worker first: the drainer
+// is held until a worker waits at the window, and the plan is told the
+// window binds by then, at that one refusal. The drainer first: the workers
+// wait idle on a plan with nothing readable, the tiles become readable
+// without a wake so only the drainer goes on, and it admits the first tile
+// past the refusal, which binds the window before any worker is refused.
+func TestRefusalBinds(t *testing.T) {
+	const workers = 2
+	for _, tc := range []struct {
+		first string
+		ready int    // tiles readable before the drainer starts
+		site  string // the wait that shows the first has asked
+		waits int    // ... once this many have started
+		// The refusals counted when the plan was first told the window
+		// binds (-1: not yet), before the drainer starts and at the end.
+		before, after int
+	}{
+		{"worker", -1, waitWindow, 1, 1, 1},
+		{"drainer", 0, waitIdle, workers, -1, 0},
+	} {
+		t.Run(tc.first, func(t *testing.T) {
+			p := newPlanned(6, 1000, 100)
+			p.ready = tc.ready
+			asked := make(chan struct{})
+			n := 0
+			hookWait = func(site string) {
+				if site == tc.site {
+					if n++; n == tc.waits {
+						close(asked)
+					}
+				}
+			}
+			engaged, before := false, 0
+			hookBeforeDrain = func() {
+				select {
+				case <-asked:
+					engaged = true
+				case <-time.After(prompt):
+				}
+				p.mu.Lock()
+				before, p.ready = p.boundAfter, -1
+				p.mu.Unlock()
+			}
+			defer func() { hookWait, hookBeforeDrain = nil, nil }()
+			st, got, err := runPlanned(t, p, Options{Workers: workers, Budget: 300, SpillDir: t.TempDir(), SpillMax: 64 << 10})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !engaged {
+				t.Fatalf("no %s wait before the drainer started", tc.site)
+			}
+			if !slices.Equal(got, p.keys()) {
+				t.Fatalf("%d keys, want %d", len(got), len(p.keys()))
+			}
+			if w := st.Window; w == nil || w.Forced == 0 || before != tc.before || p.boundAfter != tc.after {
+				t.Fatalf("window %+v: the plan told the window binds after %d refusals before the drainer started, %d at the end (-1: never), want %d and %d",
+					w, before, p.boundAfter, tc.before, tc.after)
+			}
+		})
 	}
 }
 
