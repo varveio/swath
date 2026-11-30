@@ -98,8 +98,9 @@ func OpenLive(ctx context.Context, opt Options) (*Live, error) {
 // directory by directory on a hierarchical one, as its admission finds,
 // over the source's client, with the columns the saved listing collected.
 // A hierarchical account's listing of a directory holds no row for the
-// directory itself (bind.Listing.Below). A page or an admission call
-// whose client retries are exhausted fails the listing.
+// directory itself, which its lookup reads (bind.Keyed,
+// OpenedTree.Lookup). A page or an admission call whose client retries
+// are exhausted fails the listing.
 func (l *Live) OpenListing(ctx context.Context, prefix string, workers int, as reader.Metadata) (bind.Listing, error) {
 	columns, err := live.ObjectsOf(as, Schema.ID, "azure", "az://"+l.account+"/"+l.container, l.container)
 	if err != nil {
@@ -117,8 +118,17 @@ func (l *Live) OpenListing(ctx context.Context, prefix string, workers int, as r
 	if err != nil {
 		return nil, failure(ctx, err)
 	}
-	_, tree := o.(*OpenedTree)
-	return bind.Erase(o.Bound(), bind.Typed[Object]{Entries: entries, Report: o.Report, Workers: workers, Below: tree}), nil
+	t := bind.Typed[Object]{Entries: entries, Report: o.Report, Workers: workers}
+	if tree, ok := o.(*OpenedTree); ok {
+		t.Lookup = func(ctx context.Context, key string) (bind.Looked[Object], error) {
+			r, err := tree.Lookup(ctx, key)
+			if r.Reason != nil {
+				r.Reason = failure(ctx, r.Reason)
+			}
+			return r, err
+		}
+	}
+	return bind.Erase(o.Bound(), t), nil
 }
 
 var _ live.Lister = (*Live)(nil)

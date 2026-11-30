@@ -28,10 +28,6 @@ type Listing interface {
 	// Workers is the concurrency the provider was opened for: the order
 	// stage's workers (order.Options.Workers).
 	Workers() int
-	// Below reports that the listing's scope is the keys below its prefix
-	// alone: a tree listed from one of its directories, which lists no
-	// row for that directory itself.
-	Below() bool
 }
 
 // Output is where a Listing's Run sends what it lists.
@@ -48,12 +44,16 @@ type Output struct {
 	Unread func(listing.Unread)
 }
 
-// Keyed is a Listing whose provider also reads the row at one key, as the
-// listing writes it: a local tree's, whose directories have rows.
+// Keyed is a Listing of a tree whose directories have rows, listed from
+// one of its directories: it lists what lies below the directory at its
+// prefix and no row for that directory itself, which its provider reads
+// by a lookup, as the listing of the directory's parent writes it. A
+// local tree's is one, and a hierarchical namespace's.
 type Keyed interface {
 	Listing
-	// Lookup says what is at exactly key. It returns an error only for a
-	// key of the wrong form, or once ctx has ended.
+	// Lookup says what is at key, a directory's key without its trailing
+	// "/". It returns an error only for a key of the wrong form, or once
+	// ctx has ended.
 	Lookup(ctx context.Context, key string) (Found, error)
 }
 
@@ -79,9 +79,6 @@ type Typed[P any] struct {
 	Report func() source.Report
 	// Workers is the concurrency the provider was opened for.
 	Workers int
-	// Below: the listing lists no row at its prefix itself
-	// (Listing.Below).
-	Below bool
 	// Lookup, if set, reads the row at one key (Keyed).
 	Lookup func(ctx context.Context, key string) (Looked[P], error)
 }
@@ -117,8 +114,6 @@ func (l *erased[P]) Schema() *schema.Schema[schema.Ref] { return l.s }
 func (l *erased[P]) Report() source.Report { return l.t.Report() }
 
 func (l *erased[P]) Workers() int { return l.t.Workers }
-
-func (l *erased[P]) Below() bool { return l.t.Below }
 
 func (l *erased[P]) Run(ctx context.Context, env Env, out Output) (order.Stats, error) {
 	p, err := l.b.Prepare(env)

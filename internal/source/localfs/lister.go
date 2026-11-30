@@ -45,7 +45,7 @@ func (l *Live) OpenListing(_ context.Context, prefix string, workers int, as rea
 		r, err := o.Lookup(ctx, key)
 		return bind.Looked[Entry]{State: r.State, Row: r.Row, Reason: r.Err}, err
 	}
-	return bind.Erase(o.bound, bind.Typed[Entry]{Entries: walkEntries, Report: o.Report, Workers: workers, Below: true, Lookup: lookup}), nil
+	return bind.Erase(o.bound, bind.Typed[Entry]{Entries: walkEntries, Report: o.Report, Workers: workers, Lookup: lookup}), nil
 }
 
 var _ live.Lister = (*Live)(nil)

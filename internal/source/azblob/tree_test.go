@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/tree"
+	"github.com/varveio/swath/reader/listing"
 )
 
 // hnsCorpus is a hierarchical namespace for the tree mode: siblings that
@@ -201,6 +203,53 @@ func TestTreeResolutionRetry(t *testing.T) {
 				t.Fatalf("resolution requeues %d", n)
 			}
 		})
+	}
+}
+
+// TestTreeLookupIsTheListingsRow: a lookup of a directory's name answers
+// the row the listing of its parent writes for it, value for value, for
+// every directory of a hierarchical namespace, an empty one among them,
+// from a listing opened at any directory; a file's name, a name that only
+// begins others and a name nothing has are absent.
+func TestTreeLookupIsTheListingsRow(t *testing.T) {
+	ctx := context.Background()
+	store := azblobtest.NewTreeStore(append(hnsCorpus(40), "empty/", "deep/er/", "deep/er/f", "deep/er.txt"))
+	rows, err := runTree(ctx, mustOpenTree(t, store, "", 4, 7), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]Row{}
+	dirs := 0
+	for _, r := range rows {
+		listed[r.Key] = r
+	}
+
+	o := mustOpenTree(t, store, "deep/", 1, 7)
+	for key, want := range listed {
+		name, dir := strings.CutSuffix(key, "/")
+		got, err := o.Lookup(ctx, name)
+		switch {
+		case err != nil:
+			t.Fatalf("%q: %v", name, err)
+		case dir:
+			dirs++
+			if got.State != listing.LookupPresent || !reflect.DeepEqual(got.Row, want) {
+				t.Errorf("directory %q: %v %+v, want present with the listing's row %+v", name, got.State, got.Row, want)
+			}
+		case got.State != listing.LookupAbsent:
+			t.Errorf("a file's name %q: %v, want absent", name, got.State)
+		}
+	}
+	if dirs < 5 || listed["empty/"].Key == "" {
+		t.Fatalf("the listing holds %d directories, empty/ among them %v: nothing compared", dirs, listed["empty/"].Key != "")
+	}
+	for _, name := range []string{"deep/e", "nothing", "deep/er/nothing"} {
+		if got, err := o.Lookup(ctx, name); err != nil || got.State != listing.LookupAbsent {
+			t.Errorf("%q: %v, %v; want absent", name, got.State, err)
+		}
+	}
+	if _, err := o.Lookup(ctx, "deep/"); err == nil {
+		t.Error("a name ending in /: accepted")
 	}
 }
 

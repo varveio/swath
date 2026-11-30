@@ -21,6 +21,7 @@ import (
 	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/tree"
+	"github.com/varveio/swath/reader/listing"
 )
 
 // Tree lists an account with a hierarchical namespace (HNS) on the tree
@@ -286,6 +287,30 @@ func openTree(p *Provider, own bool, includePrefix string) (*OpenedTree, error) 
 
 // Bound is the provider bound to its row schema.
 func (o *OpenedTree) Bound() bind.Bound[Object] { return o.bound }
+
+// Lookup reads the row of the directory at key, a directory's name with
+// no trailing '/' ("a/b"), as the listing of its parent writes it
+// (dirLister.Lookup): the listing of a directory holds no row for the
+// directory itself. No directory of that name is absent, whatever else
+// the name begins; a request that failed leaves the key unknown, with
+// the failure as the reason. A key that names no entry is an error, as
+// is ctx's end.
+func (o *OpenedTree) Lookup(ctx context.Context, key string) (bind.Looked[Object], error) {
+	i := strings.LastIndexByte(key, '/') + 1
+	if i == len(key) {
+		return bind.Looked[Object]{}, fmt.Errorf("Azure Blob: %q is not a directory's name", key)
+	}
+	e, found, err := dirLister{c: o.t.client, p: o.t.p, t: o.t}.Lookup(ctx, key[:i], key[i:])
+	switch {
+	case ctx.Err() != nil:
+		return bind.Looked[Object]{}, ctx.Err()
+	case err != nil:
+		return bind.Looked[Object]{State: listing.LookupUnknown, Reason: err}, nil
+	case !found:
+		return bind.Looked[Object]{State: listing.LookupAbsent}, nil
+	}
+	return bind.Looked[Object]{State: listing.LookupPresent, Row: Row{Key: key + "/", Data: e.Data}}, nil
+}
 
 // Options returns the options the listing opened with.
 func (o *OpenedTree) Options() Options { return o.t.p.opt }

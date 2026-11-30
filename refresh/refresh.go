@@ -252,7 +252,7 @@ func admit(ctx context.Context, req Request, lister live.Lister, m reader.Metada
 	case err != nil:
 		return nil, nil, objfile.RedactError(err)
 	}
-	ranges := rule.replaced(prefix, l.Below())
+	ranges := rule.replaced(prefix)
 	if err := admitCoverage(m.Coverage, l.Report().Coverage.Filters, ranges); err != nil {
 		return nil, nil, err
 	}

@@ -847,34 +847,51 @@ func TestPrepareBucketFolderWalk(t *testing.T) {
 
 // TestPrepareBucketHierarchical: an Azure account with a hierarchical
 // namespace, which a listing walks directory by directory, takes a
-// refresh of a directory by that walk. The walk lists what lies below
-// the directory and no row for the directory itself, so the refresh
-// replaces the keys after the directory's own; every row of the new
-// version is a fresh listing's. A prefix that names no directory is
-// refused.
+// refresh of a directory by that walk, with the directory's own row,
+// which the walk of the directory does not list, read by the provider's
+// lookup. Every row of the new version is a fresh listing's: of a
+// directory whose content changed, of one new since the listing, its own
+// row included, and of one gone, whose own row goes with it and which
+// alone is Absent. A prefix that names no directory is refused.
 func TestPrepareBucketHierarchical(t *testing.T) {
 	noCredentials(t)
 	ctx := context.Background()
 	p := providers[2]
 	s := state{}
-	s.put("Hot", 0, "d/x", "d/sub/y", "d/sub/z", "d/sub/deep/w", "e/1", "top")
+	s.put("Hot", 0, "d/x", "d/sub/y", "d/sub/z", "d/sub/deep/w", "d/old/a", "e/1", "top")
 	b := serveBucket(t, s, func(c *server.Config) { c.AzureHNS = true })
 	ds := listBucket(t, p, b)
 	first := initialDigest(t, ds)
-	if rows := rawRows(t, openDataset(t, ds, first), "d/sub/"); rows["d/sub/deep/"] == nil {
-		t.Fatalf("the listing holds no directory row under d/sub/ (%d rows): the fixture was not listed as a hierarchical namespace", len(rows))
+	if rows := rawRows(t, openDataset(t, ds, first), "d/sub/"); rows["d/sub/deep/"] == nil || rows["d/sub/"] == nil {
+		t.Fatalf("the listing holds no directory rows at and under d/sub/ (%d rows): the fixture was not listed as a hierarchical namespace", len(rows))
 	}
 
-	s.del(t, "d/sub/y")
-	s.put("Cool", 9, "d/sub/z", "d/sub/new/v")
+	s.del(t, "d/sub/y", "d/old/a")
+	s.put("Cool", 9, "d/sub/z", "d/sub/more/v", "d/new/v")
 	b.set(t, s)
 	src := openBucket(t, p, b)
-	res := prepareBucket(t, src, ds, first, "d/sub/")
-	if got, want := rangeKeys(res.Replaced), []string{`"d/sub/\x00"`, `"d/sub0"`}; !slices.Equal(got, want) {
-		t.Fatalf("replaced %q, want %q: the keys below the directory, not its own", got, want)
+	version := first
+	for _, prefix := range []string{"d/sub/", "d/new/", "d/old/"} {
+		var emitted []string
+		res, err := refresh.Prepare(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: version, Prefix: []byte(prefix), Workers: 8,
+			Emit: func(b listing.WalkBatch) error {
+				emitted = append(emitted, keysOf(b.Entries)...)
+				return nil
+			}})
+		if err != nil {
+			t.Fatalf("Prepare %s: %v", prefix, err)
+		}
+		if got, want := rangeKeys(res.Replaced), []string{fmt.Sprintf("%q", prefix), fmt.Sprintf("%q", prefix[:len(prefix)-1]+"0")}; !slices.Equal(got, want) {
+			t.Fatalf("%s: replaced %q, want %q: the directory's own key and every key under it", prefix, got, want)
+		}
+		gone := prefix == "d/old/"
+		if res.Absent != gone || gone != (len(emitted) == 0) || !gone && emitted[0] != prefix {
+			t.Fatalf("%s: Absent %v, emitted %q; want the directory's own entry first, and nothing of a directory that is gone", prefix, res.Absent, emitted)
+		}
+		version = res.ManifestSHA256
 	}
 	fresh := listBucket(t, p, b)
-	compareRows(t, "the refreshed version", rawRows(t, openDataset(t, ds, res.ManifestSHA256), ""), rawRows(t, openDataset(t, fresh, initialDigest(t, fresh)), ""))
+	compareRows(t, "the refreshed version", rawRows(t, openDataset(t, ds, version), ""), rawRows(t, openDataset(t, fresh, initialDigest(t, fresh)), ""))
 
 	_, err := refresh.Prepare(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: first, Prefix: []byte("d/su")})
 	if !errors.Is(err, listing.ErrUnsupported) {

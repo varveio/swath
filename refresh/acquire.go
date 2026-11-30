@@ -73,23 +73,28 @@ type reading struct {
 
 // run reads the prefix once and stages its rows as parts, in key order.
 //
-// With entry keys the directories above the prefix and the prefix's own
-// are read first, each through the listing's lookup of its key, dated by
-// its own read: one above that is absent, not a directory or not reached
-// is ErrIncompleteWalk, and so is a prefix that names something other
-// than a directory; a prefix nothing is at is absent, and is not listed.
-// Their rows are one small part, before the listing's.
+// A listing of a tree from one of its directories (bind.Keyed) lists no
+// row for that directory, so its row is read first, through the
+// listing's lookup of its key: a prefix nothing is at is absent, and is
+// not listed; one that names something other than a directory, or is not
+// reached, is ErrIncompleteWalk. With entry keys the directories above
+// the prefix are read the same way before it, each dated by its own read:
+// one that is absent, not a directory or not reached is ErrIncompleteWalk.
+// The rows looked up are one small part, before the listing's.
 //
 // The listing then runs through the order stage into a part router of its
-// own schema (list), and must prove its scope (proven). The summary is
-// returned with an error too.
+// own schema (list), and must prove its scope (proven). A listing that
+// lists the key at its prefix with the rest (a flat object store's) is
+// absent when it lists nothing. The summary is returned with an error
+// too.
 func (r *reading) run(ctx context.Context) (read, error) {
 	started := time.Now()
+	_, keyed := r.l.(bind.Keyed)
 	out, rows, err := r.lookups(ctx)
 	if err == nil && !out.absent {
 		var listed int64
 		out.parts, listed, err = r.list(ctx)
-		out.absent = err == nil && r.rule == objectKeys && listed == 0
+		out.absent = err == nil && !keyed && listed == 0
 	}
 	if err == nil && len(rows) > 0 {
 		var top []stagedPart
@@ -112,26 +117,31 @@ func (r *reading) run(ctx context.Context) (read, error) {
 	var unlocated int64
 	out.summary.Complete, out.summary.Evidence.Unlocated = true, &unlocated
 	whole := window{started, finished}
-	out.windows = append(out.windows, slices.Repeat([]window{whole}, len(r.rule.replaced(r.prefix, r.l.Below()))-len(out.windows))...)
+	out.windows = append(out.windows, slices.Repeat([]window{whole}, len(r.rule.replaced(r.prefix))-len(out.windows))...)
 	return out, nil
 }
 
-// lookups reads, with entry keys, the rows of the directories above the
-// prefix and of the prefix's own directory (run), handing Emit the
-// latter's entry, and returns them in key order with the windows of the
-// ranges above. Object keys have none.
+// lookups reads, for a listing that is a bind.Keyed, the row of the
+// prefix's own directory, and with entry keys those of the directories
+// above it first (run), handing Emit the prefix's entry, and returns them
+// in key order with the windows of the ranges above. Any other listing
+// has none.
 func (r *reading) lookups(ctx context.Context) (read, []schema.Row[schema.Ref], error) {
 	var out read
-	if r.rule != entryKeys {
+	keyed, ok := r.l.(bind.Keyed)
+	switch {
+	case !ok && r.rule == entryKeys:
+		return out, nil, fmt.Errorf("%w: the source's listing reads no row of a directory's own", listing.ErrUnsupported)
+	case !ok:
 		return out, nil, nil
 	}
-	keyed, ok := r.l.(bind.Keyed)
-	if !ok {
-		return out, nil, fmt.Errorf("%w: the source's listing reads no row of a directory's own", listing.ErrUnsupported)
+	dirs := []string{r.prefix}
+	if r.rule == entryKeys {
+		dirs = append(above(r.prefix), r.prefix)
 	}
 
 	var rows []schema.Row[schema.Ref]
-	for _, dir := range append(above(r.prefix), r.prefix) {
+	for _, dir := range dirs {
 		own := dir == r.prefix
 		at := time.Now()
 		f, err := keyed.Lookup(ctx, dir[:len(dir)-1])

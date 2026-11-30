@@ -84,22 +84,15 @@ func (r keyRule) admitScope(s *reader.Scope, prefix string) error {
 
 // replaced are the key ranges a listing of prefix restates, in key order.
 //
-// Object keys: every key that begins with the prefix, one range. With
-// below, the listing lists no row at the prefix itself (a hierarchical
-// namespace's directory, listed from inside), and the range starts after
-// that key.
+// Object keys: every key that begins with the prefix, one range.
 //
 // Entry keys, prefix "a/b/": for each directory above it (above), the key
 // of a file of its name and its own ("a", "a/"); then the key of a file
 // of the directory's name ("a/b") and every key that begins with the
 // prefix, the directory's own among them.
-func (r keyRule) replaced(prefix string, below bool) []keyRange {
+func (r keyRule) replaced(prefix string) []keyRange {
 	if r == objectKeys {
-		all := prefixRange(prefix)
-		if below {
-			all.Start = append([]byte(prefix), 0)
-		}
-		return []keyRange{all}
+		return []keyRange{prefixRange(prefix)}
 	}
 	var out []keyRange
 	for _, a := range above(prefix) {

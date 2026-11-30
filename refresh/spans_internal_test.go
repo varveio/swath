@@ -4,20 +4,24 @@
 package refresh
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"testing"
 
+	"github.com/varveio/swath/internal/bind"
+	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/localfs"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 )
 
 // TestReplaced: the key ranges a prefix names under each key rule. An
-// object prefix names every key that begins with it, or, listed from
-// inside a directory, every such key after its own; a local directory
+// object prefix names every key that begins with it; a local directory
 // names its file key and its subtree, and both keys of each directory
 // above it. A prefix of the wrong form for the rule is
 // listing.ErrInvalidRequest, and a schema this build does not know
@@ -33,15 +37,14 @@ func TestReplaced(t *testing.T) {
 	for _, tc := range []struct {
 		id     reader.SchemaID
 		prefix string
-		below  bool
 		want   []string
 	}{
-		{reader.S3ObjectsV1, "logs/2026", false, []string{`"logs/2026"-"logs/2027"`}},
-		{reader.GCSObjectsV1, "a/ÿ", false, []string{`"a/ÿ"-"a/\xc3\xc0"`}},
-		{reader.AzureObjectsV1, "a/b/", true, []string{`"a/b/\x00"-"a/b0"`}},
-		{reader.LocalV1, "f/", false, []string{`"f"-"f\x00"`, `"f/"-"f0"`}},
-		{reader.LocalV1, "a/b/c/", false, []string{`"a"-"a\x00"`, `"a/"-"a/\x00"`, `"a/b"-"a/b\x00"`, `"a/b/"-"a/b/\x00"`, `"a/b/c"-"a/b/c\x00"`, `"a/b/c/"-"a/b/c0"`}},
-		{reader.LocalV1, "\xff/", false, []string{`"\xff"-"\xff\x00"`, `"\xff/"-"\xff0"`}},
+		{reader.S3ObjectsV1, "logs/2026", []string{`"logs/2026"-"logs/2027"`}},
+		{reader.GCSObjectsV1, "a/ÿ", []string{`"a/ÿ"-"a/\xc3\xc0"`}},
+		{reader.AzureObjectsV1, "a/b/", []string{`"a/b/"-"a/b0"`}},
+		{reader.LocalV1, "f/", []string{`"f"-"f\x00"`, `"f/"-"f0"`}},
+		{reader.LocalV1, "a/b/c/", []string{`"a"-"a\x00"`, `"a/"-"a/\x00"`, `"a/b"-"a/b\x00"`, `"a/b/"-"a/b/\x00"`, `"a/b/c"-"a/b/c\x00"`, `"a/b/c/"-"a/b/c0"`}},
+		{reader.LocalV1, "\xff/", []string{`"\xff"-"\xff\x00"`, `"\xff/"-"\xff0"`}},
 	} {
 		rule, err := ruleOf(tc.id)
 		if err == nil {
@@ -51,7 +54,7 @@ func TestReplaced(t *testing.T) {
 			t.Errorf("%s %q: %v", tc.id, tc.prefix, err)
 			continue
 		}
-		if got := keys(rule.replaced(tc.prefix, tc.below)); !slices.Equal(got, tc.want) {
+		if got := keys(rule.replaced(tc.prefix)); !slices.Equal(got, tc.want) {
 			t.Errorf("%s %q: %q, want %q", tc.id, tc.prefix, got, tc.want)
 		}
 	}
@@ -103,5 +106,54 @@ func TestLinkCheck(t *testing.T) {
 	}
 	if linksOf(s, nil) != nil {
 		t.Error("a link check for a listing that collected no column")
+	}
+}
+
+// emptyDirectory is a keyed listing of a directory that is there and
+// holds nothing: its lookup answers the directory's row, and its run
+// lists no row.
+type emptyDirectory struct {
+	s   *schema.Schema[schema.Ref]
+	row schema.Row[schema.Ref]
+}
+
+func (l emptyDirectory) Schema() *schema.Schema[schema.Ref] { return l.s }
+
+func (l emptyDirectory) Run(context.Context, bind.Env, bind.Output) (order.Stats, error) {
+	return order.Stats{}, nil
+}
+
+func (l emptyDirectory) Report() source.Report {
+	return source.Report{Coverage: source.Coverage{Prefix: l.row.Key, Complete: true, StopReason: source.StopEndOfScope}}
+}
+
+func (l emptyDirectory) Workers() int { return 1 }
+
+func (l emptyDirectory) Lookup(context.Context, string) (bind.Found, error) {
+	return bind.Found{State: listing.LookupPresent, Row: l.row, Entry: listing.Entry{Key: []byte(l.row.Key), Kind: listing.KindDir}}, nil
+}
+
+// TestKeyedEmptyDirectoryIsPresent: under object keys, a directory its
+// listing's lookup finds and whose listing holds nothing is not absent:
+// its own row is the one part written, and its entry is handed on.
+func TestKeyedEmptyDirectoryIsPresent(t *testing.T) {
+	s, ref := schema.Erased(&localfs.Schema)
+	row := ref([]localfs.Row{{Key: "d/", Data: localfs.Entry{Kind: localfs.KindDir}}})[0]
+	ds := t.TempDir()
+	dir, err := dataset.OpenDir(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+
+	r := &reading{l: emptyDirectory{s: s, row: row}, rule: objectKeys, prefix: "d/", budget: 1 << 20, st: newStaging(dir, ds)}
+	defer r.st.remove()
+	got, err := r.run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.absent || len(got.parts) != 1 || got.parts[0].Rows != 1 || got.summary.Entries != 1 || len(got.windows) != 1 {
+		t.Fatalf("an empty directory that is there: absent %v, %d parts, %d entries, %d windows; want its own row written and it present",
+			got.absent, len(got.parts), got.summary.Entries, len(got.windows))
 	}
 }

@@ -102,8 +102,10 @@ the store's package, so they spill as a listing's do, and the rows reach the sin
 (`schema.Erased`). `refresh` runs it through `Prepared.Run` into `parquetout.NewRouter` over that erased schema,
 whose parts it stages in the dataset directory, checks the provider's coverage report and the row counts, and
 writes a later manifest version with SeekParquet's `ReplaceSpans`. Which key ranges a prefix replaces is
-`refresh`'s own rule, by the saved listing's schema: a local tree's, in which directories have rows (read through
-the listing's `bind.Keyed` lookup), or an object store's. No source package knows a refresh. So `refresh` links
+`refresh`'s own rule, by the saved listing's schema: a local tree's, in which directories have rows, or an
+object store's. A listing of a tree from one of its directories holds no row for that directory, so it is a
+`bind.Keyed`, whose lookup reads that row as the parent's listing writes it: a local directory's, and an Azure
+hierarchical namespace's. No source package knows a refresh. So `refresh` links
 the part writer, as the
 command does, and only the providers the program links itself: with `source/local` alone, no cloud SDK
 (`TestNoProviderLinked`). It writes the dataset directory through `internal/dataset`, beside the listing
