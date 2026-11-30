@@ -43,9 +43,7 @@ func OpenVersion(ctx context.Context, src seekparquet.Source, manifestSHA256 str
 	if err := checkVersionRequest(manifestSHA256, opt); err != nil {
 		return nil, err
 	}
-	return openVersion(manifestSHA256, opt, func(opt seekparquet.OpenOptions) (*seekparquet.Dataset, error) {
-		return seekparquet.OpenDataset(ctx, src, opt)
-	})
+	return openVersion(ctx, src, manifestSHA256, opt)
 }
 
 // OpenDirVersion opens the dataset in the local directory at dir at the
@@ -64,9 +62,7 @@ func OpenDirVersion(ctx context.Context, dir, manifestSHA256 string, opt seekpar
 		return nil, err
 	}
 
-	d, err := openVersion(manifestSHA256, opt, func(opt seekparquet.OpenOptions) (*seekparquet.Dataset, error) {
-		return seekparquet.OpenDataset(ctx, rootSource{root}, opt)
-	})
+	d, err := openVersion(ctx, rootSource{root}, manifestSHA256, opt)
 	if err != nil {
 		return nil, errors.Join(err, root.Close())
 	}
@@ -90,16 +86,12 @@ func checkVersionRequest(manifestSHA256 string, opt seekparquet.OpenOptions) err
 	return nil
 }
 
-// openVersion resolves the version manifestSHA256 names through openAt,
-// which opens the dataset at opt.ManifestPath.
-func openVersion(manifestSHA256 string, opt seekparquet.OpenOptions, openAt func(seekparquet.OpenOptions) (*seekparquet.Dataset, error)) (*Dataset, error) {
-	sp, err := openAt(opt)
+// openVersion opens the dataset at src at the version manifestSHA256
+// names, as OpenVersion states.
+func openVersion(ctx context.Context, src seekparquet.Source, manifestSHA256 string, opt seekparquet.OpenOptions) (*Dataset, error) {
+	initial, err := Open(ctx, src, opt)
 	if err != nil {
 		return nil, missingManifest(seekparquet.ManifestName, err)
-	}
-	initial, err := open(sp)
-	if err != nil {
-		return nil, err
 	}
 	if err := initial.checkInitial(); err != nil {
 		return nil, errors.Join(err, initial.Close())
@@ -117,13 +109,9 @@ func openVersion(manifestSHA256 string, opt seekparquet.OpenOptions, openAt func
 	}
 
 	opt.ManifestPath = path.Join(versionDir, manifestSHA256+".json")
-	sp, err = openAt(opt)
+	d, err := Open(ctx, src, opt)
 	if err != nil {
 		return nil, missingManifest("version "+manifestSHA256, err)
-	}
-	d, err := open(sp)
-	if err != nil {
-		return nil, err
 	}
 	if err := d.checkVersion(manifestSHA256, initialSHA256); err != nil {
 		return nil, errors.Join(err, d.Close())
