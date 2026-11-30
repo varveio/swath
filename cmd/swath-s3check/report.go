@@ -99,14 +99,24 @@ func (m *markdown) headline(rc *receipt) {
 	if rc.Versions != "" {
 		buckets += ", versioned bucket " + code(rc.Versions)
 	}
-	m.p("`swath-s3check` %s ran %d checks against %s (%s) on %s. %s.", code(rc.Version), len(rc.Results), code(rc.Endpoint),
-		buckets, rc.Started.UTC().Format("2006-01-02 15:04 UTC"), headlineCounts(rc.Results))
+	when := rc.Started.UTC().Format("2006-01-02 15:04 UTC")
 	var ended []string
-	if !rc.Completed {
-		ended = append(ended, "the run did not complete ("+mdText(cmp.Or(rc.Stopped, "no reason recorded"))+")")
+	switch {
+	case len(rc.Results) == 0:
+		m.p("`swath-s3check` %s was run against %s (%s) on %s and judged no check: %s.", code(rc.Version), code(rc.Endpoint),
+			buckets, when, mdText(cmp.Or(rc.Stopped, "no reason recorded")))
+	default:
+		m.p("`swath-s3check` %s ran %d checks against %s (%s) on %s. %s.", code(rc.Version), len(rc.Results), code(rc.Endpoint),
+			buckets, when, headlineCounts(rc.Results))
+		if !rc.Completed {
+			ended = append(ended, "the run did not complete ("+mdText(cmp.Or(rc.Stopped, "no reason recorded"))+")")
+		}
 	}
-	if rc.Cleanup.State == cleanupLeft {
+	switch rc.Cleanup.State {
+	case cleanupLeft:
 		ended = append(ended, fmt.Sprintf("the cleanup could not show %s deleted, which the store may still hold (see [The run](#the-run))", plural(len(rc.Cleanup.Left), "object", "objects")))
+	case cleanupNotRun:
+		ended = append(ended, "the cleanup did not run, so the store may still hold everything the run wrote (see [The run](#the-run))")
 	}
 	if len(ended) > 0 {
 		s := strings.Join(ended, "; ")
@@ -172,6 +182,10 @@ func (m *markdown) summary(rc *receipt) []*result {
 	}
 	slices.SortStableFunc(odd, func(a, b *result) int { return worst(b) - worst(a) })
 	m.p("## Summary\n\n")
+	if len(rc.Results) == 0 {
+		m.p("No check ran.\n\n")
+		return nil
+	}
 	if len(odd) > 0 {
 		m.p("| Check | Verdict | Impact | First finding |\n|---|---|---|---|\n")
 		for _, res := range odd {
@@ -183,10 +197,15 @@ func (m *markdown) summary(rc *receipt) []*result {
 		m.p("Every check that was judged conforms.\n\n")
 	}
 	for _, v := range []struct {
-		verdict verdict
-		label   string
-	}{{skipped, "Skipped"}, {planted, "Planted, not yet judged"}, {failed, "Could not be judged (an error, which says nothing of the store)"}} {
-		if line := byReason(rc.Results, v.verdict); line != "" {
+		label string
+		is    func(r *result) bool
+	}{
+		{"Skipped, as the store refused fixture keys or its answers judged nothing", func(r *result) bool { return r.Verdict == skipped && r.SkippedBy == skippedByStore }},
+		{"Skipped, as the run lacked what the check needs", func(r *result) bool { return r.Verdict == skipped && r.SkippedBy != skippedByStore }},
+		{"Planted, not yet judged", func(r *result) bool { return r.Verdict == planted }},
+		{"Could not be judged (an error, which says nothing of the store)", func(r *result) bool { return r.Verdict == failed }},
+	} {
+		if line := byReason(rc.Results, v.is); line != "" {
 			m.p("%s: %s.\n\n", v.label, line)
 		}
 	}
@@ -218,13 +237,13 @@ func plural(k int, one, many string) string {
 	return strconv.Itoa(k) + " " + many
 }
 
-// byReason is the results of verdict v as one line: their ids, grouped by
+// byReason is the results that is picks, as one line: their ids, grouped by
 // the reason each gives, in the order the reasons first appear.
-func byReason(results []*result, v verdict) string {
+func byReason(results []*result, is func(*result) bool) string {
 	var reasons []string
 	ids := map[string][]string{}
 	for _, r := range results {
-		if r.Verdict != v {
+		if !is(r) {
 			continue
 		}
 		if _, ok := ids[r.Error]; !ok {
@@ -748,6 +767,9 @@ func (m *markdown) run(rc *receipt) {
 		m.p("- Cleanup: none; the run kept what it wrote\n")
 	case wroteNothing:
 		m.p("- Cleanup: none; the run wrote nothing\n")
+	case cleanupNotRun:
+		m.p("- Cleanup: did not run (%s); the store may still hold everything the run wrote, and the cleanup command finishes it\n",
+			mdText(strings.Join(rc.Cleanup.Left, "; ")))
 	default:
 		m.p("- Cleanup: deleted everything the run wrote\n")
 	}

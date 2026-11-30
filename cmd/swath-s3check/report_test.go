@@ -346,18 +346,22 @@ func TestReportEvidenceWhole(t *testing.T) {
 	}
 }
 
-// TestReportSkippedOnOneLine: checks that were skipped get one line,
-// grouped by why, and no section.
+// TestReportSkippedOnOneLine: checks that were skipped get a line for
+// each cause, the store's apart from the run's, grouped by why, and no
+// section.
 func TestReportSkippedOnOneLine(t *testing.T) {
 	var results []*result
 	for _, id := range []string{"versions-order", "versions-interleave", "versions-latest"} {
-		results = append(results, &result{ID: id, Verdict: skipped, Error: "needs -versions-bucket"})
+		results = append(results, &result{ID: id, Verdict: skipped, SkippedBy: skippedByRun, Error: "needs --versions-bucket"})
 	}
-	results = append(results, &result{ID: "long-key-bounds", Verdict: skipped, Error: "the store refuses fixture keys the check needs: x"})
+	results = append(results, &result{ID: "long-key-bounds", Verdict: skipped, SkippedBy: skippedByStore, Error: "the store refuses fixture keys the check needs: x"})
 	got := renderReceipt(t, &receipt{Tool: "swath-s3check", Started: nowForTest, Endpoint: "https://s3.example.com", Region: "r", Bucket: "b",
 		Prefix: "p/", Completed: true, Results: results})
-	if want := "Skipped: `versions-order`, `versions-interleave`, `versions-latest` (needs -versions-bucket); `long-key-bounds` (the store refuses fixture keys the check needs: x).\n"; !strings.Contains(got, want) {
-		t.Errorf("the report lacks %q:\n%s", want, got)
+	for _, want := range []string{"Skipped, as the store refused fixture keys or its answers judged nothing: `long-key-bounds` (the store refuses fixture keys the check needs: x).\n",
+		"Skipped, as the run lacked what the check needs: `versions-order`, `versions-interleave`, `versions-latest` (needs --versions-bucket).\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the report lacks %q:\n%s", want, got)
+		}
 	}
 	if strings.Contains(got, "## versions-order") {
 		t.Errorf("a skipped check has a section:\n%s", got)
@@ -427,5 +431,31 @@ func TestIndentXML(t *testing.T) {
 	}
 	if got := strings.Join(indentXML("<a><b>1</b><c"), ""); got != "<a>  <b>1</b>  <c" {
 		t.Errorf("a body cut inside a tag: %q", got)
+	}
+}
+
+// TestReportOfARunThatEndedEarly: a run whose preflight failed judged no
+// check; its report says so in the headline, with why, instead of being
+// refused. A cleanup that could not run is named in the headline and in
+// the run's particulars.
+func TestReportOfARunThatEndedEarly(t *testing.T) {
+	rc := &receipt{Tool: "swath-s3check", Started: nowForTest, Endpoint: "https://s3.example.com", Region: "r", Bucket: "b",
+		Prefix: "swath-s3check/20261129T120000Z-beef/", Stopped: "the preflight failed: bucket b: a PUT under the run's prefix answers 403 AccessDenied",
+		Cleanup: cleaned{State: cleanedUp}}
+	got := renderReceipt(t, rc)
+	for _, want := range []string{"and judged no check: the preflight failed: bucket b: a PUT", "No check ran."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the report lacks %q:\n%s", want, got)
+		}
+	}
+	rc.Completed, rc.Stopped = true, ""
+	rc.Results = []*result{{ID: "order-prefix-key", Verdict: conforms}}
+	rc.Cleanup = cleaned{State: cleanupNotRun, Left: []string{"the journal could not be read back: permission denied"}}
+	got = renderReceipt(t, rc)
+	for _, want := range []string{"The cleanup did not run, so the store may still hold everything the run wrote",
+		"- Cleanup: did not run (the journal could not be read back: permission denied)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the report lacks %q:\n%s", want, got)
+		}
 	}
 }
