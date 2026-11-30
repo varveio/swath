@@ -3,28 +3,28 @@
 
 package schema
 
-// Ref is a payload by reference: the index of a row in the rows an erased
-// schema reads (Erase).
+// Ref is a row's payload by reference, of a type its holder does not know
+// (Erased).
 type Ref struct {
-	i int
+	p any
 }
 
-// Erase is s, and rows of it, as a schema whose payload is a Ref into rows
-// and the rows of that schema: the same columns, encodings and values, so
-// a writer writes the same part from them, for code that writes rows of a
-// payload type it does not know. The erased schema reads rows, which the
-// caller keeps unchanged while it is used; it has no Codec, so its rows
-// cannot be spilled.
-func Erase[P any](s *Schema[P], rows []Row[P]) (*Schema[Ref], []Row[Ref]) {
-	data := func(r *Ref) *P { return &rows[r.i].Data }
+// Erased is s for code that handles rows of a payload type it does not
+// know: a schema of the same columns, encodings and values whose payload
+// is a Ref, and ref, which makes rows of s rows of it. Each Ref points
+// into the rows given, which stay unchanged for as long as the erased
+// rows are used. The erased schema has no Codec, so its rows cannot be
+// spilled: rows are erased once the order stage has handed them on.
+func Erased[P any](s *Schema[P]) (erased *Schema[Ref], ref func([]Row[P]) []Row[Ref]) {
+	data := func(r *Ref) *P { return r.p.(*P) }
 
-	out := &Schema[Ref]{
+	erased = &Schema[Ref]{
 		Info:  s.Info,
 		Bytes: func(r *Ref) int64 { return s.Bytes(data(r)) },
 		Heap:  func(r *Ref) int64 { return s.Heap(data(r)) },
 	}
 	if s.Container != nil {
-		out.Container = func(r *Ref) bool { return s.Container(data(r)) }
+		erased.Container = func(r *Ref) bool { return s.Container(data(r)) }
 	}
 	for _, c := range s.Columns {
 		e := Column[Ref]{Spec: c.Spec, Delta: c.Delta, Values: c.Values}
@@ -36,12 +36,15 @@ func Erase[P any](s *Schema[P], rows []Row[P]) (*Schema[Ref], []Row[Ref]) {
 		case c.Bool != nil:
 			e.Bool = func(r *Ref) (bool, bool) { return c.Bool(data(r)) }
 		}
-		out.Columns = append(out.Columns, e)
+		erased.Columns = append(erased.Columns, e)
 	}
 
-	refs := make([]Row[Ref], len(rows))
-	for i := range rows {
-		refs[i] = Row[Ref]{Key: rows[i].Key, Data: Ref{i}}
+	ref = func(rows []Row[P]) []Row[Ref] {
+		refs := make([]Row[Ref], len(rows))
+		for i := range rows {
+			refs[i] = Row[Ref]{Key: rows[i].Key, Data: Ref{&rows[i].Data}}
+		}
+		return refs
 	}
-	return out, refs
+	return erased, ref
 }

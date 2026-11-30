@@ -29,37 +29,6 @@ const walkWorkers = 64
 // walk (FailExhausted): ErrUnavailable, not asked again for as long as
 // ctx lives, unless w.RequeueExhausted asks it again until ctx ends.
 func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
-	return l.walk(ctx, w, sink, nil)
-}
-
-// WalkRows is a walk of req.Prefix as a source.Source over l answers it,
-// whose rows, every column a listing of the bucket writes, are also handed
-// to rows, each batch's before the walk hands on its entries. rows is
-// called concurrently from the walk's workers, and a batch's rows, their
-// strings included, are the walk's again once it returns.
-func (l *Live) WalkRows(ctx context.Context, req listing.WalkRequest, emit func(listing.WalkBatch) error, rows func([]Row)) (listing.WalkSummary, error) {
-	return live.NewSource(l, false).WalkBy(ctx, req, emit, func(ctx context.Context, w live.Walk, sink live.Sink) error {
-		return l.walk(ctx, w, sink, rows)
-	})
-}
-
-// RefreshKind is how package refresh refreshes a key prefix of a listing
-// of the bucket's live objects (live.Refreshable): through WalkRows; a
-// GCS listing collects no optional column.
-func (l *Live) RefreshKind() live.RefreshKind {
-	return &live.ObjectRefresh[Object]{Schema: &Schema, SourceKind: "gcs", URIRoot: "gs://" + l.bucket, Container: l.bucket,
-		Walk: func(columns []string) (live.RowWalk[Object], error) {
-			if _, err := live.Collected(columns); err != nil {
-				return nil, err
-			}
-			return l.WalkRows, nil
-		}}
-}
-
-var _ live.Refreshable = (*Live)(nil)
-
-// walk is Walk, which also hands its rows to rows unless it is nil.
-func (l *Live) walk(ctx context.Context, w live.Walk, sink live.Sink, rows func([]Row)) error {
 	workers := w.Workers
 	if workers == 0 {
 		workers = walkWorkers
@@ -75,14 +44,7 @@ func (l *Live) walk(ctx context.Context, w live.Walk, sink live.Sink, rows func(
 		return err
 	}
 
-	toEntries := entries
-	if rows != nil {
-		toEntries = func(rs []Row) []listing.Entry {
-			rows(rs)
-			return entries(rs)
-		}
-	}
-	if err := live.Count(ctx, b, order.Options{Workers: workers}, toEntries, sink); err != nil {
+	if err := live.Count(ctx, b, order.Options{Workers: workers}, entries, sink); err != nil {
 		return failure(ctx, err)
 	}
 	return nil

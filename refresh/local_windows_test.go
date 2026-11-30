@@ -4,40 +4,25 @@
 package refresh_test
 
 import (
-	"context"
-	"errors"
 	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"golang.org/x/sys/windows"
 
-	"github.com/varveio/swath/reader/listing"
-	"github.com/varveio/swath/refresh"
+	"github.com/varveio/swath/source"
 	"github.com/varveio/swath/source/local"
 )
 
-// TestLocalUnsupportedOnWindows: on Windows a local source opens, but
-// takes no refresh yet: Prepare is listing.ErrUnsupported and writes
-// nothing into the listing's directory. Buckets take one
-// (TestPrepareBucketMatchesFreshListing).
-func TestLocalUnsupportedOnWindows(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "tree")
-	mk(t, root, baseTree...)
-	ds := listTree(t, root)
-	dir, err := local.Open(openWindowsRoot(t, root))
+// openSource opens the directory at root as a local source, held as
+// local.Open asks a program to hold it.
+func openSource(t *testing.T, root string) *source.Source {
+	t.Helper()
+	src, err := local.Open(openWindowsRoot(t, root))
 	if err != nil {
-		t.Fatalf("local.Open: %v", err)
+		t.Fatal(err)
 	}
-	defer dir.Close()
-
-	_, err = refresh.Prepare(context.Background(), refresh.Request{Source: dir, DatasetDir: ds,
-		BaseManifestSHA256: strings.Repeat("0", 64), Prefix: []byte("f/"), MaxRowBytes: 1 << 20})
-	if !errors.Is(err, listing.ErrUnsupported) {
-		t.Errorf("Prepare of a local source: %v, want listing.ErrUnsupported", err)
-	}
-	assertNoVersion(t, ds)
+	t.Cleanup(func() { src.Close() })
+	return src
 }
 
 // openWindowsRoot opens the directory at path as local.Open asks a

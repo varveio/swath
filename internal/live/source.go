@@ -58,8 +58,7 @@ func (s *Source) Close() error {
 }
 
 // Store is the store the Source answers from, for a package of this
-// module that reads it beyond the contract, as a directory's capture for a
-// local listing does.
+// module that asks it for more than the contract: its lister (Lister).
 func (s *Source) Store() Store {
 	return s.store
 }

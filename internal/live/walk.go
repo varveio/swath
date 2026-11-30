@@ -22,17 +22,6 @@ var errStopped = errors.New("swath: the walk has stopped")
 
 // Walk answers source.Source.Walk.
 func (s *Source) Walk(ctx context.Context, req listing.WalkRequest, emit func(listing.WalkBatch) error) (listing.WalkSummary, error) {
-	return s.WalkBy(ctx, req, emit, s.store.Walk)
-}
-
-// WalkFunc lists one walk into sink, as Store.Walk does.
-type WalkFunc func(ctx context.Context, w Walk, sink Sink) error
-
-// WalkBy answers Walk as the Source does, its checks, serial emission and
-// summary included, listing through list in place of the store's Walk:
-// the store's own walk bound to more than Store.Walk takes, such as a
-// callback that also receives the provider's rows (a refresh's).
-func (s *Source) WalkBy(ctx context.Context, req listing.WalkRequest, emit func(listing.WalkBatch) error, list WalkFunc) (listing.WalkSummary, error) {
 	if err := s.checkWalk(req, emit); err != nil {
 		return listing.WalkSummary{}, err
 	}
@@ -41,7 +30,7 @@ func (s *Source) WalkBy(ctx context.Context, req listing.WalkRequest, emit func(
 	defer stop(nil)
 	w := &walk{op: op, stop: stop, prefix: req.Prefix, emit: emit, queue: make(chan handoff)}
 	started := time.Now()
-	err := w.run(list, Walk{Prefix: req.Prefix, Workers: req.Workers, RequeueExhausted: req.RequeueExhausted})
+	err := w.run(s.store, Walk{Prefix: req.Prefix, Workers: req.Workers, RequeueExhausted: req.RequeueExhausted})
 	finished := time.Now()
 
 	res := listing.WalkSummary{Entries: w.entries, Unread: w.unread, Evidence: evidence(started, finished, false)}
@@ -104,10 +93,11 @@ type handoff struct {
 	done  chan error
 }
 
-// run lists through list on a goroutine of its own and emits the batches
-// its workers hand over from this one, until list returns: its error. A
-// panic of emit's ends the walk, waits for its workers, and goes on.
-func (w *walk) run(list WalkFunc, lw Walk) error {
+// run lists through walker on a goroutine of its own and emits the
+// batches its workers hand over from this one, until walker returns: its
+// error. A panic of emit's ends the walk, waits for its workers, and goes
+// on.
+func (w *walk) run(store Store, lw Walk) error {
 	listed := make(chan error, 1)
 	go func() {
 		defer func() {
@@ -115,7 +105,7 @@ func (w *walk) run(list WalkFunc, lw Walk) error {
 				listed <- fmt.Errorf("swath: the walk panicked: %v\n%s", v, debug.Stack())
 			}
 		}()
-		listed <- list(w.op, lw, w)
+		listed <- store.Walk(w.op, lw, w)
 	}()
 
 	ended := false

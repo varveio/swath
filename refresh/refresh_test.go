@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -23,10 +22,9 @@ import (
 
 	"github.com/varveio/swath/command"
 	"github.com/varveio/swath/internal/buildinfo"
+	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 	"github.com/varveio/swath/refresh"
-	"github.com/varveio/swath/source"
-	"github.com/varveio/swath/source/local"
 )
 
 // TestPrepareMatchesFreshListing: after each change to the tree and the
@@ -113,7 +111,18 @@ func TestRefreshedRanges(t *testing.T) {
 	if got := rangeKeys(m1.RefreshedRanges); !slices.Equal(got, want1) {
 		t.Fatalf("first refresh's ranges %q, want %q", got, want1)
 	}
+	// A call returns the ranges it replaced as its manifest records them:
+	// the first refresh's are all the manifest holds.
+	if !slices.EqualFunc(r1.Replaced, m1.RefreshedRanges, func(a, b reader.RefreshedRange) bool {
+		return string(a.StartKey) == string(b.StartKey) && string(a.EndKey) == string(b.EndKey) &&
+			a.ListingStartedAt.Equal(b.ListingStartedAt) && a.ListingFinishedAt.Equal(b.ListingFinishedAt)
+	}) {
+		t.Fatalf("the first refresh returned %+v, its manifest records %+v", r1.Replaced, m1.RefreshedRanges)
+	}
 	want2 := []string{`"a"`, `"a\x00"`, `"a/"`, `"a0"`}
+	if got := rangeKeys(r2.Replaced); !slices.Equal(got, want2) {
+		t.Fatalf("the second refresh returned %q, want %q", got, want2)
+	}
 	if got := rangeKeys(m2.RefreshedRanges); !slices.Equal(got, want2) {
 		t.Fatalf("second refresh's ranges %q, want %q", got, want2)
 	}
@@ -290,7 +299,7 @@ func TestEmitAndAbsent(t *testing.T) {
 	for _, prefix := range []string{"a/b/d/", "empty/"} {
 		var emitted []string
 		res, err := refresh.Prepare(ctx, refresh.Request{
-			Source: src, DatasetDir: ds, BaseManifestSHA256: first, Prefix: []byte(prefix), MaxRowBytes: 1 << 20, Workers: 4,
+			Source: src, DatasetDir: ds, BaseManifestSHA256: first, Prefix: []byte(prefix), Workers: 4,
 			Emit: func(b listing.WalkBatch) error {
 				for _, e := range b.Entries {
 					if e.Kind == listing.KindSymlink {
@@ -339,7 +348,7 @@ func TestAncestorMissing(t *testing.T) {
 	first := initialDigest(t, ds)
 
 	for _, prefix := range []string{"gone/x/", "a/gone/x/", "g/x/", "a/b/c/x/"} {
-		_, err := refresh.Prepare(context.Background(), refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: first, Prefix: []byte(prefix), MaxRowBytes: 1 << 20})
+		_, err := refresh.Prepare(context.Background(), refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: first, Prefix: []byte(prefix)})
 		if !errors.Is(err, refresh.ErrIncompleteWalk) {
 			t.Errorf("%s: %v, want ErrIncompleteWalk", prefix, err)
 		}
@@ -348,7 +357,7 @@ func TestAncestorMissing(t *testing.T) {
 }
 
 // TestContentAddressed: the same directory refreshed twice from the same
-// base with nothing changed writes the same part, once, and two versions,
+// base with nothing changed writes the same parts, once, and two versions,
 // each call succeeding; so do two calls that run at once, held with a
 // barrier until both walk; a file at the part's name with other bytes is
 // refused, left as it was, and no version is written.
@@ -362,12 +371,12 @@ func TestContentAddressed(t *testing.T) {
 
 	r1 := prepare(t, src, ds, first, "a/b/")
 	r2 := prepare(t, src, ds, first, "a/b/")
-	part := refreshPartOf(t, ds, r1.ManifestSHA256)
-	if p := refreshPartOf(t, ds, r2.ManifestSHA256); p != part {
-		t.Fatalf("parts %s and %s for the same rows", part, p)
+	parts := refreshPartsOf(t, ds, r1.ManifestSHA256)
+	if p := refreshPartsOf(t, ds, r2.ManifestSHA256); len(parts) != 2 || !slices.Equal(p, parts) {
+		t.Fatalf("parts %s and %s for the same rows, want the same two: the directories' own rows, and what lies below", parts, p)
 	}
-	if names := dirNames(t, filepath.Join(ds, "patches")); len(names) != 1 {
-		t.Fatalf("patches/ holds %v, want the one part", names)
+	if names := dirNames(t, filepath.Join(ds, "patches")); len(names) != len(parts) {
+		t.Fatalf("patches/ holds %v, want the parts %v alone", names, parts)
 	}
 
 	// Two calls at once: each holds its first batch until the other's walk
@@ -392,7 +401,7 @@ func TestContentAddressed(t *testing.T) {
 	for range 2 {
 		go func() {
 			var once bool
-			_, err := refresh.Prepare(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: first, Prefix: []byte("p/"), MaxRowBytes: 1 << 20,
+			_, err := refresh.Prepare(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: first, Prefix: []byte("p/"),
 				Emit: func(b listing.WalkBatch) error {
 					if once {
 						return nil
@@ -411,7 +420,7 @@ func TestContentAddressed(t *testing.T) {
 
 	// A file at the part's name with other bytes.
 	r3 := prepare(t, src, ds, first, "f/")
-	name := filepath.Join(ds, filepath.FromSlash(refreshPartOf(t, ds, r3.ManifestSHA256)))
+	name := filepath.Join(ds, filepath.FromSlash(refreshPartsOf(t, ds, r3.ManifestSHA256)[1]))
 	if err := os.Remove(name); err != nil {
 		t.Fatal(err)
 	}
@@ -419,7 +428,7 @@ func TestContentAddressed(t *testing.T) {
 		t.Fatal(err)
 	}
 	versions := dirNames(t, filepath.Join(ds, "manifests"))
-	_, err := refresh.Prepare(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: first, Prefix: []byte("f/"), MaxRowBytes: 1 << 20})
+	_, err := refresh.Prepare(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: first, Prefix: []byte("f/")})
 	if !errors.Is(err, fs.ErrExist) {
 		t.Fatalf("a part's name holding other bytes: %v, want fs.ErrExist", err)
 	}
@@ -431,8 +440,9 @@ func TestContentAddressed(t *testing.T) {
 	}
 }
 
-// TestNothingVisibleOnFailure: an Emit error and rows past MaxRowBytes stop
-// the call with no version written, the walk's summary returned; a
+// TestNothingVisibleOnFailure: an Emit error and a context cancelled
+// during the listing stop the call with no version written, no part
+// installed and no temporary file left, the read's summary returned; a
 // malformed request is listing.ErrInvalidRequest.
 func TestNothingVisibleOnFailure(t *testing.T) {
 	ctx := context.Background()
@@ -441,29 +451,43 @@ func TestNothingVisibleOnFailure(t *testing.T) {
 	ds := listTree(t, root)
 	src := openSource(t, root)
 	first := initialDigest(t, ds)
-	req := func(prefix string, budget int64, emit func(listing.WalkBatch) error) refresh.Request {
-		return refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: first, Prefix: []byte(prefix), MaxRowBytes: budget, Emit: emit}
+	req := func(prefix string, emit func(listing.WalkBatch) error) refresh.Request {
+		return refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: first, Prefix: []byte(prefix), Emit: emit}
 	}
 
 	stop := errors.New("stop")
-	res, err := refresh.Prepare(ctx, req("a/", 1<<20, func(listing.WalkBatch) error { return stop }))
+	res, err := refresh.Prepare(ctx, req("a/", func(listing.WalkBatch) error { return stop }))
 	if !errors.Is(err, stop) || res.ManifestSHA256 != "" || res.Summary.Evidence.Started == nil {
-		t.Fatalf("Emit's error: %+v, %v; want it, the walk's summary and no version", res, err)
+		t.Fatalf("Emit's error: %+v, %v; want it, the read's summary and no version", res, err)
 	}
 	assertNoVersion(t, ds)
+	assertNothingStaged(t, ds)
 
-	// "a/" fits, "a/b/" exceeds what is left once the walk's rows are taken.
-	res, err = refresh.Prepare(ctx, req("a/b/", 128+2+128+4+128, nil))
-	if !errors.Is(err, refresh.ErrRowBudgetExceeded) || res.Summary.Evidence.Started == nil {
-		t.Fatalf("past the budget: %+v, %v; want ErrRowBudgetExceeded and the walk's summary", res, err)
-	}
-	// "a/gone/" is absent, so its walk takes no row; its ranges take 36
-	// bytes and "a/" alone, 130, exceeds the 129 left.
-	res, err = refresh.Prepare(ctx, req("a/gone/", 36+129, nil))
-	if !errors.Is(err, refresh.ErrRowBudgetExceeded) || res.Summary.Entries != 0 {
-		t.Fatalf("an ancestor past the budget: %+v, %v; want ErrRowBudgetExceeded with no row walked", res, err)
+	// Emit's error once rows have reached the part's encoder: the second
+	// batch is the listing's first.
+	batches := 0
+	res, err = refresh.Prepare(ctx, req("a/", func(listing.WalkBatch) error {
+		if batches++; batches == 2 {
+			return stop
+		}
+		return nil
+	}))
+	if !errors.Is(err, stop) || batches != 2 || res.Summary.Entries != 1 {
+		t.Fatalf("Emit's error on the listing's first batch: %+v, %v after %d batches; want it after the directory's own entry", res, err, batches)
 	}
 	assertNoVersion(t, ds)
+	assertNothingStaged(t, ds)
+
+	cancelled, cancel := context.WithCancel(ctx)
+	res, err = refresh.Prepare(cancelled, req("a/", func(listing.WalkBatch) error {
+		cancel()
+		return nil
+	}))
+	if !errors.Is(err, context.Canceled) || res.ManifestSHA256 != "" {
+		t.Fatalf("a context cancelled during the read: %+v, %v; want context.Canceled and no version", res, err)
+	}
+	assertNoVersion(t, ds)
+	assertNothingStaged(t, ds)
 
 	for _, tc := range []struct {
 		name string
@@ -474,15 +498,18 @@ func TestNothingVisibleOnFailure(t *testing.T) {
 		{"a digest in capitals", func(r *refresh.Request) { r.BaseManifestSHA256 = strings.ToUpper(first) }},
 		{"the root", func(r *refresh.Request) { r.Prefix = nil }},
 		{"a file's key", func(r *refresh.Request) { r.Prefix = []byte("g") }},
-		{"a zero budget", func(r *refresh.Request) { r.MaxRowBytes = 0 }},
+		{"a name that is ..", func(r *refresh.Request) { r.Prefix = []byte("a/../f/") }},
+		{"a NUL byte", func(r *refresh.Request) { r.Prefix = []byte("a\x00/") }},
+		{"negative workers", func(r *refresh.Request) { r.Workers = -1 }},
+		{"a negative sort buffer", func(r *refresh.Request) { r.SortBuffer = -1 }},
 	} {
-		r := req("a/", 1<<20, nil)
+		r := req("a/", nil)
 		tc.edit(&r)
 		if _, err := refresh.Prepare(ctx, r); !errors.Is(err, listing.ErrInvalidRequest) {
 			t.Errorf("%s: %v, want listing.ErrInvalidRequest", tc.name, err)
 		}
 	}
-	missing := req("a/", 1<<20, nil)
+	missing := req("a/", nil)
 	missing.BaseManifestSHA256 = strings.Repeat("0", 64)
 	if _, err := refresh.Prepare(ctx, missing); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a base version that does not exist: %v, want fs.ErrNotExist", err)
@@ -500,7 +527,7 @@ func TestRefuses(t *testing.T) {
 	src := openSource(t, root)
 	run := func(t *testing.T, ds string) error {
 		t.Helper()
-		_, err := refresh.Prepare(context.Background(), refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: initialDigest(t, ds), Prefix: []byte("f/"), MaxRowBytes: 1 << 20})
+		_, err := refresh.Prepare(context.Background(), refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: initialDigest(t, ds), Prefix: []byte("f/")})
 		return err
 	}
 	refused := func(t *testing.T, ds string) {
@@ -551,7 +578,7 @@ func TestRefuses(t *testing.T) {
 		// key of "\xff/" begins with.
 		ds := listTree(t, root)
 		editManifest(t, ds, func(ext map[string]any) { ext["coverage"].(map[string]any)["exclusions"] = []string{"\ufffd/"} })
-		_, err := refresh.Prepare(context.Background(), refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: initialDigest(t, ds), Prefix: []byte("\xff/"), MaxRowBytes: 1 << 20})
+		_, err := refresh.Prepare(context.Background(), refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: initialDigest(t, ds), Prefix: []byte("\xff/")})
 		if !errors.Is(err, refresh.ErrIncompatibleDataset) {
 			t.Fatalf("Prepare: %v, want ErrIncompatibleDataset", err)
 		}
@@ -562,6 +589,10 @@ func TestRefuses(t *testing.T) {
 			ext["collected"].(map[string]any)["columns"] = []string{"link_target", "owner_id"}
 		})
 		refused(t, ds)
+	})
+	t.Run("the names tier", func(t *testing.T) {
+		// A held root is listed at a stat tier: each directory's device.
+		refused(t, listTree(t, root, func(o *command.ListOptions) { o.Metadata = "names" }))
 	})
 	t.Run("the links tier", func(t *testing.T) {
 		ds := listTree(t, root)
@@ -603,7 +634,7 @@ func TestConfinedToDatasetDir(t *testing.T) {
 		if err := os.Symlink(outside, filepath.Join(ds, name)); err != nil {
 			t.Fatal(err)
 		}
-		_, err := refresh.Prepare(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: initialDigest(t, ds), Prefix: []byte("f/"), MaxRowBytes: 1 << 20})
+		_, err := refresh.Prepare(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: initialDigest(t, ds), Prefix: []byte("f/")})
 		if err == nil {
 			t.Errorf("%s a symbolic link out of the dataset: the call succeeded", name)
 		}
@@ -615,7 +646,7 @@ func TestConfinedToDatasetDir(t *testing.T) {
 	ds := listTree(t, root)
 	moved := ds + "-moved"
 	var once bool
-	res, err := refresh.Prepare(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: initialDigest(t, ds), Prefix: []byte("f/"), MaxRowBytes: 1 << 20,
+	res, err := refresh.Prepare(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: initialDigest(t, ds), Prefix: []byte("f/"),
 		Emit: func(listing.WalkBatch) error {
 			if !once {
 				once = true
@@ -637,27 +668,13 @@ func TestConfinedToDatasetDir(t *testing.T) {
 	}
 }
 
-// TestLimitsBeforeWork: a prefix past the key length a listing keeps is
-// refused, and one whose replaced key ranges alone exceed MaxRowBytes is
-// ErrRowBudgetExceeded, both before the dataset directory is opened (here
-// it does not exist); a manifest a reader would refuse at its default
+// TestManifestLimit: a manifest a reader would refuse at its default
 // limits is not installed.
-func TestLimitsBeforeWork(t *testing.T) {
+func TestManifestLimit(t *testing.T) {
 	ctx := context.Background()
 	root := filepath.Join(t.TempDir(), "tree")
 	mk(t, root, baseTree...)
 	src := openSource(t, root)
-	missing := filepath.Join(t.TempDir(), "no-dataset")
-	req := func(prefix string, budget int64) refresh.Request {
-		return refresh.Request{Source: src, DatasetDir: missing, BaseManifestSHA256: strings.Repeat("0", 64), Prefix: []byte(prefix), MaxRowBytes: budget}
-	}
-
-	if _, err := refresh.Prepare(ctx, req(strings.Repeat("a/", 16385), 1<<40)); !errors.Is(err, listing.ErrUnsupported) {
-		t.Errorf("a prefix of %d bytes: %v, want listing.ErrUnsupported", 2*16385, err)
-	}
-	if _, err := refresh.Prepare(ctx, req(strings.Repeat("a/", 16000), 1<<20)); !errors.Is(err, refresh.ErrRowBudgetExceeded) {
-		t.Errorf("16,000 directories deep within 1 MiB: %v, want ErrRowBudgetExceeded", err)
-	}
 
 	ds := listTree(t, root)
 	b, err := os.ReadFile(filepath.Join(ds, seekparquet.ManifestName))
@@ -667,24 +684,85 @@ func TestLimitsBeforeWork(t *testing.T) {
 	saved := *refresh.ManifestLimits
 	refresh.ManifestLimits.ManifestBytes = int64(len(b)) + 16
 	defer func() { *refresh.ManifestLimits = saved }()
-	_, err = refresh.Prepare(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: digest(b), Prefix: []byte("f/"), MaxRowBytes: 1 << 20})
+	_, err = refresh.Prepare(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: digest(b), Prefix: []byte("f/")})
 	if !errors.Is(err, refresh.ErrIncompatibleDataset) {
 		t.Fatalf("a manifest past the reader's limit: %v, want ErrIncompatibleDataset", err)
 	}
 	assertNoVersion(t, ds)
 }
 
-func openSource(t *testing.T, root string) *source.Source {
-	t.Helper()
-	dir, err := os.OpenFile(root, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+// TestSpillsPastSortBuffer: a refresh of a directory whose rows are many
+// times its SortBuffer spills rows to disk while it orders them, leaves
+// no spill file behind, and gives a version whose entries are a fresh
+// listing's.
+func TestSpillsPastSortBuffer(t *testing.T) {
+	var stats refresh.OrderStats
+	*refresh.Ordered = func(s refresh.OrderStats) { stats = s }
+	defer func() { *refresh.Ordered = nil }()
+	t.Setenv("TMPDIR", t.TempDir())
+
+	root := filepath.Join(t.TempDir(), "tree")
+	var names []string
+	for d := range 150 {
+		for f := range 200 {
+			names = append(names, fmt.Sprintf("big/d%03d/f%03d", d, f))
+		}
+	}
+	mk(t, root, names...)
+	coarse := func(o *command.ListOptions) { o.PartMaxRows = 10000 }
+	ds := listTree(t, root, coarse)
+	rm(t, root, "big/d077")
+	mk(t, root, "big/d011/new")
+
+	res, err := refresh.Prepare(context.Background(), refresh.Request{Source: openSource(t, root), DatasetDir: ds, BaseManifestSHA256: initialDigest(t, ds),
+		Prefix: []byte("big/"), Workers: 8, SortBuffer: 128 << 10})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { dir.Close() })
-	src, err := local.Open(dir)
-	if err != nil {
+	if stats.SpillRows == 0 || stats.Rows != 149*201+1 {
+		t.Fatalf("the listing ordered %d rows and spilled %d: want every row under big/, some spilled", stats.Rows, stats.SpillRows)
+	}
+	if left := dirNames(t, os.Getenv("TMPDIR")); len(left) != 0 {
+		t.Fatalf("the refresh left %v in the temporary directory", left)
+	}
+
+	fresh := listTree(t, root, coarse)
+	got, want := walkRows(t, openVersion(t, ds, res.ManifestSHA256), ""), walkRows(t, openVersion(t, fresh, initialDigest(t, fresh)), "")
+	if !slices.Equal(got, want) {
+		t.Fatalf("the refreshed version holds %d entries, a fresh listing %d, or they differ", len(got), len(want))
+	}
+}
+
+// TestUnreadIsIncomplete: a directory under the prefix that cannot be
+// read reaches Emit as an Unread, in a batch of its own, and makes the
+// refresh ErrIncompleteWalk with nothing written.
+func TestUnreadIsIncomplete(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads a directory without permission")
+	}
+	root := filepath.Join(t.TempDir(), "tree")
+	mk(t, root, baseTree...)
+	ds := listTree(t, root)
+	locked := filepath.Join(root, "a", "b", "d")
+	if err := os.Chmod(locked, 0); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { src.Close() })
-	return src
+	defer os.Chmod(locked, 0o755)
+
+	var unread []string
+	res, err := refresh.Prepare(context.Background(), refresh.Request{Source: openSource(t, root), DatasetDir: ds, BaseManifestSHA256: initialDigest(t, ds),
+		Prefix: []byte("a/"), Emit: func(b listing.WalkBatch) error {
+			for _, u := range b.Unread {
+				if len(b.Entries) != 0 || len(b.Unread) != 1 || !errors.Is(u.Reason, listing.ErrAuth) {
+					return fmt.Errorf("an Unread batch of %d entries and %d Unread, reason %v", len(b.Entries), len(b.Unread), u.Reason)
+				}
+				unread = append(unread, string(u.Key))
+			}
+			return nil
+		}})
+	if !errors.Is(err, refresh.ErrIncompleteWalk) || !slices.Equal(unread, []string{"a/b/d/"}) || res.Summary.Unread != 1 || res.Summary.Complete {
+		t.Fatalf("a directory that cannot be read: %v, Unread %q, summary %+v; want ErrIncompleteWalk and the directory unread", err, unread, res.Summary)
+	}
+	assertNoVersion(t, ds)
+	assertNothingStaged(t, ds)
 }

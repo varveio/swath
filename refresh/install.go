@@ -10,15 +10,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path"
+	"sync"
 
 	seekparquet "github.com/varveio/seekparquet/go"
 
 	"github.com/varveio/swath/internal/dataset"
-	"github.com/varveio/swath/internal/parquetout"
-	"github.com/varveio/swath/internal/schema"
 )
 
 // The directories under a listing's root that hold what a refresh
@@ -28,39 +26,91 @@ const (
 	manifestDir = "manifests"
 )
 
-// writePart writes rows, in key order, as one part of a listing of schema
-// s (an erased one: schema.Erase) and installs it as
-// patches/<sha256>.parquet in d (install). It returns the part as a
-// replacement for a manifest: the zero Replacement when there are no rows.
-func writePart(ctx context.Context, d *dataset.Dir, s *schema.Schema[schema.Ref], rows []schema.Row[schema.Ref]) (seekparquet.Replacement, error) {
-	if len(rows) == 0 {
-		return seekparquet.Replacement{}, nil
-	}
-	dir, err := d.Sub(partDir, true)
-	if err != nil {
-		return seekparquet.Replacement{}, fmt.Errorf("refresh: %w", err)
-	}
-	defer dir.Close()
-	tmp, f, err := createTemp(dir, ".part-")
-	if err != nil {
-		return seekparquet.Replacement{}, err
-	}
-	defer dir.Remove(tmp)
+// staging is where one preparation's parts are written before their
+// bytes name them: temporary files of its own in the listing's patches
+// directory, ".part-<call>-<n>.tmp", which no other call names. The
+// preparation removes them when it returns (remove), and Prune removes
+// those a crash left. The directory is made when the first part is.
+type staging struct {
+	root *dataset.Dir
+	call string // random, the preparation's own
 
-	part, err := parquetout.WriteFile(ctx, f, s, rows) // syncs and closes f
-	if err != nil {
-		return seekparquet.Replacement{}, fmt.Errorf("refresh: %w", err)
-	}
-
-	name := part.SHA256 + ".parquet"
-	if err := install(dir, tmp, name, part.SHA256); err != nil {
-		return seekparquet.Replacement{}, err
-	}
-	return seekparquet.Replacement{Path: path.Join(partDir, name), SHA256: part.SHA256}, nil
+	// mu guards the directory and the files made, which a router's
+	// encoders ask for concurrently.
+	mu    sync.Mutex
+	dir   *dataset.Sub
+	names []string
 }
 
-// writeManifest installs b as manifests/<sha256>.json in d (install)
-// through a synced temporary file and returns its SHA-256.
+// newStaging is a staging in the listing's directory d, with nothing made.
+func newStaging(d *dataset.Dir) *staging {
+	var b [8]byte
+	rand.Read(b[:])
+	return &staging{root: d, call: hex.EncodeToString(b[:])}
+}
+
+// staged is a part's file in a staging, as the part router's writer
+// writes it, under the name the router gives the part (its ordinal's).
+type staged struct {
+	*os.File
+	name string
+}
+
+func (s staged) Name() string     { return s.name }
+func (s staged) Identity() string { return "" }
+
+// create makes the staging's next temporary file, for the part a router
+// names name, and returns the file's own name with it.
+func (st *staging) create(name string) (staged, string, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+
+	if st.dir == nil {
+		dir, err := st.root.Sub(partDir, true)
+		if err != nil {
+			return staged{}, "", fmt.Errorf("refresh: %w", err)
+		}
+		st.dir = dir
+	}
+	tmp := fmt.Sprintf(".part-%s-%d.tmp", st.call, len(st.names))
+	f, err := st.dir.Create(tmp)
+	if err != nil {
+		return staged{}, "", fmt.Errorf("refresh: %w", err)
+	}
+	st.names = append(st.names, tmp)
+	return staged{File: f, name: name}, tmp, nil
+}
+
+// install gives the staged part p, written to the temporary file tmp, the
+// name patches/<sha256>.parquet (dataset.Sub.Install: created if absent,
+// never replaced; a file already there must hold the same bytes, else the
+// error matches fs.ErrExist) and returns it as a manifest's replacement
+// file.
+func (st *staging) install(tmp string, p dataset.Part) (seekparquet.Replacement, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+
+	name := p.SHA256 + ".parquet"
+	if err := st.dir.Install(tmp, name, p.SHA256); err != nil {
+		return seekparquet.Replacement{}, fmt.Errorf("refresh: %w", err)
+	}
+	return seekparquet.Replacement{Path: path.Join(partDir, name), SHA256: p.SHA256}, nil
+}
+
+// remove removes the staging's temporary files and closes its directory.
+func (st *staging) remove() {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+
+	for _, name := range st.names {
+		st.dir.Remove(name)
+	}
+	st.dir.Close()
+}
+
+// writeManifest installs b as manifests/<sha256>.json in d
+// (dataset.Sub.Install) through a synced temporary file and returns its
+// SHA-256.
 func writeManifest(ctx context.Context, d *dataset.Dir, b []byte) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -70,9 +120,13 @@ func writeManifest(ctx context.Context, d *dataset.Dir, b []byte) (string, error
 		return "", fmt.Errorf("refresh: %w", err)
 	}
 	defer dir.Close()
-	tmp, f, err := createTemp(dir, ".manifest-")
+
+	var r [8]byte
+	rand.Read(r[:])
+	tmp := ".manifest-" + hex.EncodeToString(r[:]) + ".tmp"
+	f, err := dir.Create(tmp)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("refresh: %w", err)
 	}
 	defer dir.Remove(tmp)
 
@@ -86,39 +140,8 @@ func writeManifest(ctx context.Context, d *dataset.Dir, b []byte) (string, error
 
 	sum := sha256.Sum256(b)
 	digest := hex.EncodeToString(sum[:])
-	if err := install(dir, tmp, digest+".json", digest); err != nil {
-		return "", err
+	if err := dir.Install(tmp, digest+".json", digest); err != nil {
+		return "", fmt.Errorf("refresh: %w", err)
 	}
 	return digest, nil
-}
-
-// createTemp creates a new file in dir named prefix, random hex digits
-// and ".tmp", readable by all, and returns its name and the file open for
-// writing. The caller removes it.
-func createTemp(dir *dataset.Sub, prefix string) (string, *os.File, error) {
-	for range 10 {
-		var b [8]byte
-		rand.Read(b[:])
-		name := prefix + hex.EncodeToString(b[:]) + ".tmp"
-		f, err := dir.Create(name)
-		if errors.Is(err, fs.ErrExist) {
-			continue
-		}
-		if err != nil {
-			return "", nil, fmt.Errorf("refresh: %w", err)
-		}
-		return name, f, nil
-	}
-	return "", nil, errors.New("refresh: no free temporary name")
-}
-
-// install gives tmp, a synced file in dir whose bytes have the SHA-256
-// sum, the name name and makes it durable, never replacing a file there
-// (dataset.Sub.Install): a file already at name must have the same
-// bytes, else the error matches fs.ErrExist. The caller removes tmp.
-func install(dir *dataset.Sub, tmp, name, sum string) error {
-	if err := dir.Install(tmp, name, sum); err != nil {
-		return fmt.Errorf("refresh: %w", err)
-	}
-	return nil
 }

@@ -48,8 +48,9 @@ var fidelityTree = []struct {
 	{name: "top/d/sock", mode: 0o700, kind: "socket"},
 }
 
-// TestRowsMatchListing: at each metadata tier, with and without link
-// targets, every row a refresh of an unchanged directory writes, and the
+// TestRowsMatchListing: at each metadata tier a held root lists at, with
+// and without link targets, every row a refresh of an unchanged directory
+// writes, and the
 // row of the directory it restates above it, is, column for column, the
 // row a full listing of the same tree wrote for the same entry; after the
 // tree changes, the refreshed rows of the new version are a fresh
@@ -61,7 +62,6 @@ func TestRowsMatchListing(t *testing.T) {
 	}{
 		{"stat", func(*command.ListOptions) {}},
 		{"stat without link targets", func(o *command.ListOptions) { o.NoLinkTarget = true }},
-		{"names", func(o *command.ListOptions) { o.Metadata = "names" }},
 	}
 	if runtime.GOOS == "linux" {
 		tiers = append(tiers, struct {
@@ -78,7 +78,7 @@ func TestRowsMatchListing(t *testing.T) {
 			src := openSource(t, root)
 
 			res := prepare(t, src, ds, first, "top/d/")
-			patched := rawRows(t, openPart(t, ds, res.ManifestSHA256), "top/")
+			patched := rawRows(t, openParts(t, ds, res.ManifestSHA256), "top/")
 			listed := rawRows(t, openDataset(t, ds, first), "top/")
 			delete(listed, "top/other") // neither the directory nor restated
 			compareRows(t, "the part", patched, listed)

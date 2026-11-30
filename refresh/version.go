@@ -20,51 +20,45 @@ import (
 
 	"github.com/varveio/swath/internal/buildinfo"
 	"github.com/varveio/swath/internal/jsontime"
-	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 )
 
-// datedRange is a replaced key range and the window of the read that
-// restated it.
-type datedRange struct {
-	live.KeyRange
-	live.Window
-}
-
 // admitCoverage refuses, with ErrIncompatibleDataset, a listing whose
-// rows in ranges a complete walk does not soundly replace by what its
-// coverage c records: one that does not state its filters and exclusions;
-// one filtered by a filter the kind does not admit (filtered); and one
-// with an exclusion whose keys meet ranges, an exclusion whose name was
-// not UTF-8 (written with U+FFFD) meeting them wherever its original bytes
-// could lie.
+// rows in ranges a complete listing of the prefix does not soundly
+// replace by what its coverage c records: one that does not state its
+// filters and exclusions; one filtered by a filter that is not among
+// applied, the filters the opened listing applies itself (a local one
+// keeps to its root's filesystem), so that a key it does not list need
+// not be gone; and one with an exclusion whose keys meet ranges, an
+// exclusion whose name was not UTF-8 (written with U+FFFD) meeting them
+// wherever its original bytes could lie.
 //
 // A listing that stopped early or could not read some entries is
-// admitted: a complete walk's rows are its prefix's whole content,
-// whatever the listing held there.
-func admitCoverage(c *reader.Coverage, filtered func(reader.Filter) bool, ranges []live.KeyRange) error {
+// admitted: a complete listing's rows are its prefix's whole content,
+// whatever the saved listing held there.
+func admitCoverage(c *reader.Coverage, applied []reader.Filter, ranges []keyRange) error {
 	if c == nil || c.Filters == nil || c.Exclusions == nil {
 		return fmt.Errorf("%w: the manifest does not state the listing's filters and exclusions", ErrIncompatibleDataset)
 	}
 	for _, f := range c.Filters {
-		if !filtered(f) {
+		if !slices.ContainsFunc(applied, func(a reader.Filter) bool { return a.String() == f.String() }) {
 			return fmt.Errorf("%w: the listing is filtered (%s)", ErrIncompatibleDataset, f)
 		}
 	}
 	for _, x := range c.Exclusions {
-		excluded := []live.KeyRange{live.ExactRange(x)}
+		excluded := []keyRange{exactRange(x)}
 		if strings.HasSuffix(x, "/") {
-			excluded = append(excluded, live.PrefixRange(x))
+			excluded = append(excluded, prefixRange(x))
 		}
 		if i := strings.IndexRune(x, utf8.RuneError); i >= 0 {
 			// The manifest's JSON spelled bytes that are not UTF-8 as
 			// U+FFFD: the excluded key is one of those that begin with
 			// the bytes before it.
-			excluded = []live.KeyRange{live.PrefixRange(x[:i])}
+			excluded = []keyRange{prefixRange(x[:i])}
 		}
 		for _, e := range excluded {
-			if slices.ContainsFunc(ranges, e.Overlaps) {
+			if slices.ContainsFunc(ranges, e.overlaps) {
 				return fmt.Errorf("%w: the listing excluded %q, which the refresh would restate", ErrIncompatibleDataset, x)
 			}
 		}
@@ -72,20 +66,16 @@ func admitCoverage(c *reader.Coverage, filtered func(reader.Filter) bool, ranges
 	return nil
 }
 
-// newVersion is the manifest of the version of base in which rep's rows
-// replace the rows of ranges, as bytes: base's manifest with the ranges'
-// rows replaced and its extensions.swath changed as Prepare
-// states. A manifest a reader would refuse at its default limits is
-// ErrIncompatibleDataset; its extensions.swath is read back as a reader
-// reads it (reader.ParseMetadata) before it is returned.
-func newVersion(ctx context.Context, base *reader.Dataset, rep seekparquet.Replacement, ranges []datedRange, publishedAt time.Time) ([]byte, error) {
+// newVersion is the manifest of the version of base in which the rows of
+// reps, part files in key order, replace the rows of ranges, as bytes:
+// base's manifest with the ranges' rows replaced and its extensions.swath
+// changed as Prepare states. A manifest a reader would refuse at its
+// default limits is ErrIncompatibleDataset; its extensions.swath is read
+// back as a reader reads it (reader.ParseMetadata) before it is returned.
+func newVersion(ctx context.Context, base *reader.Dataset, reps []seekparquet.Replacement, ranges []datedRange, publishedAt time.Time) ([]byte, error) {
 	spans := make([]seekparquet.Span, len(ranges))
 	for i, r := range ranges {
 		spans[i] = seekparquet.Span{Start: r.Start, End: r.End}
-	}
-	var reps []seekparquet.Replacement
-	if rep.Path != "" {
-		reps = append(reps, rep)
 	}
 	m, err := base.SeekParquet().ReplaceSpans(ctx, spans, reps, nil)
 	if errors.Is(err, seekparquet.ErrInvalidRequest) {
@@ -175,9 +165,9 @@ func refreshedExtensions(m reader.Metadata, ext json.RawMessage, ranges []datedR
 func mergeRefreshed(old []reader.RefreshedRange, ranges []datedRange) []refreshedRange {
 	var out []refreshedRange
 	for _, o := range old {
-		pieces := []live.KeyRange{{Start: o.StartKey, End: o.EndKey}}
+		pieces := []keyRange{{Start: o.StartKey, End: o.EndKey}}
 		for _, r := range ranges {
-			pieces = subtract(pieces, r.KeyRange)
+			pieces = subtract(pieces, r.keyRange)
 		}
 		for _, p := range pieces {
 			out = append(out, refreshedRange{p.Start, p.End, jsontime.Of(o.ListingStartedAt), jsontime.Of(o.ListingFinishedAt)})
@@ -192,18 +182,18 @@ func mergeRefreshed(old []reader.RefreshedRange, ranges []datedRange) []refreshe
 }
 
 // subtract is pieces less the keys of r.
-func subtract(pieces []live.KeyRange, r live.KeyRange) []live.KeyRange {
-	var out []live.KeyRange
+func subtract(pieces []keyRange, r keyRange) []keyRange {
+	var out []keyRange
 	for _, p := range pieces {
-		if !p.Overlaps(r) {
+		if !p.overlaps(r) {
 			out = append(out, p)
 			continue
 		}
 		if bytes.Compare(p.Start, r.Start) < 0 {
-			out = append(out, live.KeyRange{Start: p.Start, End: r.Start})
+			out = append(out, keyRange{Start: p.Start, End: r.Start})
 		}
 		if bytes.Compare(r.End, p.End) < 0 {
-			out = append(out, live.KeyRange{Start: r.End, End: p.End})
+			out = append(out, keyRange{Start: r.End, End: p.End})
 		}
 	}
 	return out

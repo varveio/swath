@@ -44,7 +44,7 @@ var baseTree = []string{
 // on error.
 func prepare(t *testing.T, src *source.Source, ds, base, prefix string) refresh.Result {
 	t.Helper()
-	res, err := refresh.Prepare(context.Background(), refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: base, Prefix: []byte(prefix), MaxRowBytes: 1 << 20})
+	res, err := refresh.Prepare(context.Background(), refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: base, Prefix: []byte(prefix)})
 	if err != nil {
 		t.Fatalf("Prepare %s: %v", prefix, err)
 	}
@@ -111,8 +111,9 @@ func openVersion(t *testing.T, ds, version string) *view.Inventory {
 	return inv
 }
 
-// refreshPartOf is the path of the one part under patches/ that version names.
-func refreshPartOf(t *testing.T, ds, version string) string {
+// refreshPartsOf are the parts under patches/ that version names, in key
+// order.
+func refreshPartsOf(t *testing.T, ds, version string) []string {
 	t.Helper()
 	var out []string
 	for _, f := range openDataset(t, ds, version).Metadata().Manifest.Files() {
@@ -120,10 +121,18 @@ func refreshPartOf(t *testing.T, ds, version string) string {
 			out = append(out, f.Path)
 		}
 	}
-	if len(out) != 1 {
-		t.Fatalf("version %s names parts %q under patches/, want one", version, out)
+	return out
+}
+
+// assertNothingStaged fails the test when ds holds a temporary file of a
+// preparation, or a part: what a failed call must not leave.
+func assertNothingStaged(t *testing.T, ds string) {
+	t.Helper()
+	for _, dir := range []string{"patches", "manifests"} {
+		if names := dirNames(t, filepath.Join(ds, dir)); len(names) != 0 {
+			t.Fatalf("%s holds %v after a failed call", dir, names)
+		}
 	}
-	return out[0]
 }
 
 // dirNames are the names in dir, none when it does not exist.
@@ -473,36 +482,32 @@ func rawRows(t *testing.T, d *reader.Dataset, prefix string) map[string]map[stri
 	return out
 }
 
-// openPart opens the part under patches/ that version of ds names as the
-// one part of a dataset of its own, every row of the file as written: a
-// directory that links the file, with a manifest that names all of it. A
-// version holds every row of the part it writes, so its entries of the
-// file give the file's first and last keys.
-func openPart(t *testing.T, ds, version string) *reader.Dataset {
+// openParts opens the parts under patches/ that version of ds names as a
+// dataset of their own, every row of each file as the version holds it: a
+// directory that links the files, with a manifest of the version's entries
+// of them.
+func openParts(t *testing.T, ds, version string) *reader.Dataset {
 	t.Helper()
 	ctx := context.Background()
-	part := refreshPartOf(t, ds, version)
 	m := openDataset(t, ds, version).Metadata().Manifest
-	entry := seekparquet.PartEntry{}
+	var entries []seekparquet.PartEntry
 	for _, e := range m.Parts {
-		if e.File.Path != part {
-			continue
+		if strings.HasPrefix(e.File.Path, "patches/") {
+			entries = append(entries, e)
 		}
-		if entry.File.Path == "" {
-			entry = seekparquet.PartEntry{File: e.File, Rows: e.File.Rows, MinKey: e.MinKey}
-		}
-		entry.MaxKey = e.MaxKey
 	}
 
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "patches"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Link(filepath.Join(ds, filepath.FromSlash(part)), filepath.Join(dir, filepath.FromSlash(part))); err != nil {
-		t.Fatal(err)
+	for _, part := range refreshPartsOf(t, ds, version) {
+		if err := os.Link(filepath.Join(ds, filepath.FromSlash(part)), filepath.Join(dir, filepath.FromSlash(part))); err != nil {
+			t.Fatal(err)
+		}
 	}
 	b, err := seekparquet.MarshalManifest(seekparquet.Manifest{Key: m.Key, Version: m.Version, SchemaID: m.SchemaID, Extensions: m.Extensions,
-		Parts: []seekparquet.PartEntry{entry}})
+		Parts: entries})
 	if err != nil {
 		t.Fatal(err)
 	}

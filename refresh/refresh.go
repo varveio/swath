@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package refresh lists one part of a saved listing again and writes the
-// result as a new version of that listing: a part that holds the rows
-// read, and a complete manifest that names it beside the parts of the
+// result as a new version of that listing: parts that hold the rows
+// read, and a complete manifest that names them beside the parts of the
 // version it builds on. One call, Prepare, serves every kind of source: a
 // directory of a local listing, or a key prefix of an object store's (S3
 // and S3-compatible stores, Google Cloud Storage, Azure Blob), each by the
@@ -11,19 +11,26 @@
 // a manifest under the listing's directory, which stays a local directory,
 // named by its SHA-256, which reader.OpenDirVersion opens.
 //
-// Prepare and Prune run on Linux, macOS and Windows. On Windows a local
-// source takes no refresh yet (listing.ErrUnsupported); a bucket does. A
-// version they wrote opens with reader.OpenDirVersion on every platform.
+// A refresh is a listing of the prefix: the source is listed as swath's
+// command lists it, in parallel and in key order, by the engine the
+// command would choose for the store (a Cloudflare R2 bucket folder by
+// folder, an Azure hierarchical namespace directory by directory), and
+// its rows are written as the command writes a listing's parts. So it
+// works where a listing of the source does, on Linux, macOS and Windows,
+// and a prefix has no size limit: rows past the memory given are spilled
+// to disk, and the parts are cut by size.
 //
-// A local directory whose entries change during the walk (one renamed or
-// replaced between the directory's read and the entry's stat) can make a
-// refresh incomplete (ErrIncompleteWalk); the caller may simply try again.
+// A local directory whose entries change during the listing (one removed
+// or replaced between the directory's read and the entry's stat) can make
+// a refresh incomplete (ErrIncompleteWalk); the caller may simply try
+// again.
 //
 // The API is experimental: it may change in any release.
 package refresh
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -32,6 +39,8 @@ import (
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/live"
+	"github.com/varveio/swath/internal/order"
+	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 	"github.com/varveio/swath/source"
@@ -39,22 +48,22 @@ import (
 
 var (
 	// ErrIncompleteWalk means the reads do not prove the prefix's whole
-	// content: the walk failed, did not finish, handed on an Unread, left
-	// rows unlocated or, for a local directory, lacks the directory's own
-	// row; a symbolic link's target the listing collected could not be
-	// read; or a directory above a local one is absent, not a directory or
-	// could not be reached. The caller refreshes a wider prefix instead.
-	ErrIncompleteWalk = live.ErrRefreshIncomplete
-	// ErrRowBudgetExceeded means the rows exceeded Request.MaxRowBytes.
-	ErrRowBudgetExceeded = live.ErrRefreshBudget
-	// ErrIncompatibleDataset means the listing cannot take a refresh
+	// content: the listing failed, did not reach the end of its scope,
+	// could not read an entry or went on past a place it could not read,
+	// or its row counts do not reconcile; a symbolic link's target the
+	// saved listing collected could not be read; or, for a local
+	// directory, a directory above it is absent, not a directory or could
+	// not be reached, or the prefix names something that is no directory.
+	// The caller tries again, or refreshes a wider prefix instead.
+	ErrIncompleteWalk = errors.New("refresh: the listing does not prove the prefix's content")
+	// ErrIncompatibleDataset means the saved listing cannot take a refresh
 	// soundly from this source: it is a listing of another kind of source,
 	// of another bucket or root, or of versions; its metadata tier or
-	// columns are not ones a live walk here reads as the listing did; a
-	// filter, an exclusion or its scope means a key the walk does not find
-	// need not be gone; or the source cannot be walked as the listing was
-	// (a Cloudflare R2 bucket, an Azure hierarchical namespace).
-	ErrIncompatibleDataset = live.ErrRefreshIncompatible
+	// columns are not ones a listing of the source reads here (the names
+	// tier of a local listing among them); a filter, an exclusion or its
+	// scope means a key the refresh does not find need not be gone; or its
+	// manifest is one a reader would refuse.
+	ErrIncompatibleDataset = errors.New("refresh: the listing cannot take a refresh")
 )
 
 // Request names a prefix to list again and the saved listing to put it
@@ -72,19 +81,22 @@ type Request struct {
 	// Prefix is what to list again. For a local source it is a
 	// directory's key below the root, ending in "/": "a/b/". For an object
 	// store it is any non-empty key prefix, UTF-8: "logs/2026-11", or
-	// "logs/" for a folder; it need not end at a "/".
+	// "logs/" for a folder; it need not end at a "/". An Azure account
+	// with a hierarchical namespace lists directories: its prefix ends in
+	// "/".
 	Prefix []byte
-	// Workers is the walk's concurrency; 0 is the source's default.
+	// Workers is the listing's concurrency; 0 is the source's default.
 	Workers int
-	// MaxRowBytes bounds the rows held in memory until they are written,
-	// each row charged 128 bytes plus its key and its strings (a local
-	// row's link target, an object's ETag, storage class and the like).
-	// It must be positive. It does not bound the walk's own memory or the
-	// writer's.
-	MaxRowBytes int64
-	// Emit, which may be nil, receives every batch of the walk, serially;
-	// a batch is borrowed and valid only during the call. An error it
-	// returns stops the walk and the preparation, and is returned.
+	// SortBuffer bounds the bytes of rows held in memory while they are
+	// put in key order and written, as a listing's --sort-buffer does
+	// (command.ListOptions.SortBuffer); rows past it are spilled to the
+	// system's temporary directory. 0 is 128 MiB.
+	SortBuffer int64
+	// Emit, which may be nil, receives the entries read, in batches, and
+	// each place the listing could not read in a batch of its own,
+	// serially, from the goroutine that called Prepare; a batch is
+	// borrowed and valid only during the call. An error it returns stops
+	// the preparation, and is returned.
 	Emit func(listing.WalkBatch) error
 }
 
@@ -96,65 +108,67 @@ type Result struct {
 	// PublishedAt is the manifest's extensions.swath.published_at, exactly
 	// as written: UTC, in microseconds.
 	PublishedAt time.Time
-	// Summary is the walk's summary, its acquisition window included. On
-	// failure it is the walk's when the walk ran.
+	// Summary counts what Emit was handed, over the window of the whole
+	// read. On failure it is the read's so far, when the read began.
 	Summary listing.WalkSummary
-	// Absent reports that the walk found nothing at the prefix, which the
-	// new version then holds no key of: a local directory proven absent,
-	// or an object store's prefix that no key begins with. The rows
-	// restated above a local directory are kept.
+	// Absent reports that nothing is at the prefix, which the new version
+	// then holds no key of: a local directory proven absent, or an object
+	// store's prefix that no key begins with. The rows restated above a
+	// local directory are kept.
 	Absent bool
+	// Replaced are the key ranges this call replaced, in key order, each
+	// with the window of the read that restated it, as the manifest
+	// records them. The manifest's extensions.swath.refreshed_ranges holds
+	// these and what earlier refreshes left.
+	Replaced []reader.RefreshedRange
 }
 
-// Prepare lists req.Prefix of req.Source once and writes a part and a
+// Prepare lists req.Prefix of req.Source once and writes parts and a
 // complete manifest into req.DatasetDir: a version of the listing at
 // req.BaseManifestSHA256 in which the rows read replace the listing's in
-// the key ranges the prefix names, by the key rule of the source's kind.
+// the key ranges the prefix names, by the key rule of the listing's kind.
 // For an object store the ranges are every key that begins with the
 // prefix; for a local root, the directory's own key and everything under
 // it, and the keys of each directory above it, which Prepare restates.
 // docs/library.md compares the two rules and lists what each refuses.
 //
+// The source is listed as the command lists it, at the saved listing's
+// metadata tier and with its optional columns, and the rows are written
+// as a listing's parts are, cut by size (package refresh's documentation).
+//
 // The new version is not current until the caller records
 // Result.ManifestSHA256; Prepare changes no file the listing had, and the
 // caller removes nothing in req.DatasetDir (Prune does). Each replaced key
 // range is recorded in extensions.swath.refreshed_ranges with the window
-// of the read that restated it.
+// of the read that restated it, and returned in Result.Replaced.
 //
-// A walk that does not prove the prefix's whole content, or a directory
-// above a local prefix that the walk's descent does not prove, is
-// ErrIncompleteWalk. A listing in which a key the walk did not find need
-// not be gone, or whose rows the walk does not reproduce (another source
-// or bucket, versions, a filter, an exclusion, a scope, a tier or column a
-// walk does not read, a manifest a reader would refuse), is
-// ErrIncompatibleDataset. Rows, and the replaced key ranges, beyond
-// req.MaxRowBytes are ErrRowBudgetExceeded, the ranges checked before
-// anything is read. A malformed request is listing.ErrInvalidRequest; a
-// source no refresh lists (a local one on Windows included) and a local
-// prefix longer than a listing keeps a key are listing.ErrUnsupported. An
-// error Emit returns stops the call and is returned.
+// A listing that does not prove the prefix's whole content, or a
+// directory above a local prefix that cannot be read, is
+// ErrIncompleteWalk. A saved listing in which a key the refresh did not
+// find need not be gone, or whose rows a listing of the source does not
+// reproduce (another source or bucket, versions, a filter, an exclusion,
+// a scope, a tier or column the source does not read, a manifest a reader
+// would refuse), is ErrIncompatibleDataset. A malformed request is
+// listing.ErrInvalidRequest, and a source no listing lists is
+// listing.ErrUnsupported. An error Emit returns stops the call and is
+// returned.
 //
-// The part and the manifest are named by the SHA-256 of their bytes,
+// Each part and the manifest are named by the SHA-256 of their bytes,
 // created if absent and never replaced, and durable on return: each is
 // synced and linked under its name, its directory and the dataset
-// directory synced, the part before the manifest, all through
+// directory synced, the parts before the manifest, all through
 // req.DatasetDir opened once, never following a symbolic link or a
-// junction; its filesystem must have hard links (NTFS has).
-// Concurrent calls on one listing may share a part. A failed call removes
-// only its own temporary files; a crash can leave some, which Prune
-// removes.
+// junction; its filesystem must have hard links (NTFS has). Concurrent
+// calls on one listing may share a part. A failed call removes its own
+// temporary files, and names no part in a manifest; a crash can leave
+// some, which Prune removes.
 func Prepare(ctx context.Context, req Request) (Result, error) {
 	if err := req.check(); err != nil {
 		return Result{}, err
 	}
-	k, err := kindOf(req.Source)
-	if err != nil {
-		return Result{}, err
-	}
-	prefix := string(req.Prefix)
-	ranges, held, err := k.Replaced(prefix, req.MaxRowBytes)
-	if err != nil {
-		return Result{}, err
+	lister, ok := (*live.Source)(req.Source).Store().(live.Lister)
+	if !ok {
+		return Result{}, fmt.Errorf("%w: a refresh of this kind of source", listing.ErrUnsupported)
 	}
 
 	dir, err := dataset.OpenDir(req.DatasetDir)
@@ -168,36 +182,31 @@ func Prepare(ctx context.Context, req Request) (Result, error) {
 	}
 	defer base.Close()
 
-	meta := base.Metadata()
-	if err := admitCoverage(meta.Coverage, k.Filtered, ranges); err != nil {
+	r, ranges, err := admit(ctx, req, lister, base.Metadata())
+	if err != nil {
 		return Result{}, err
 	}
-	var emitErr error
-	emit := func(b listing.WalkBatch) error {
-		if req.Emit != nil {
-			emitErr = req.Emit(b)
-		}
-		return emitErr
-	}
-	read, err := k.Read(ctx, meta, prefix, req.MaxRowBytes-held, req.Workers, emit)
-	res := Result{Summary: read.Summary, Absent: read.Absent}
-	switch {
-	case emitErr != nil:
-		return res, emitErr
-	case err != nil:
+	r.st = newStaging(dir)
+	defer r.st.remove()
+
+	got, err := r.run(ctx)
+	res := Result{Summary: got.summary, Absent: got.absent}
+	if err != nil {
 		return res, err
+	}
+	dated, err := dateRanges(ranges, got.windows)
+	if err != nil {
+		return res, err
+	}
+	reps := make([]seekparquet.Replacement, len(got.parts))
+	for i, p := range got.parts {
+		if reps[i], err = r.st.install(p.tmp, p.Part); err != nil {
+			return res, err
+		}
 	}
 
-	rep, err := writePart(ctx, dir, read.Schema, read.Rows)
-	if err != nil {
-		return res, err
-	}
 	publishedAt := time.Now().UTC().Truncate(time.Microsecond)
-	dated, err := dateRanges(ranges, read.Windows)
-	if err != nil {
-		return res, err
-	}
-	manifest, err := newVersion(ctx, base, rep, dated, publishedAt)
+	manifest, err := newVersion(ctx, base, reps, dated, publishedAt)
 	if err != nil {
 		return res, err
 	}
@@ -205,22 +214,61 @@ func Prepare(ctx context.Context, req Request) (Result, error) {
 		return res, err
 	}
 	res.PublishedAt = publishedAt
+	for _, d := range dated {
+		res.Replaced = append(res.Replaced, reader.RefreshedRange{StartKey: d.Start, EndKey: d.End,
+			ListingStartedAt: d.Started.UTC().Truncate(time.Microsecond), ListingFinishedAt: d.Finished.UTC().Truncate(time.Microsecond)})
+	}
 	return res, nil
 }
 
-// kindOf is how src's store takes a refresh (live.Refreshable): each
-// kind of store says so in its own package, so this package knows no
-// provider. A store without it is listing.ErrUnsupported.
-func kindOf(src *source.Source) (live.RefreshKind, error) {
-	r, ok := (*live.Source)(src).Store().(live.Refreshable)
-	if !ok {
-		return nil, fmt.Errorf("%w: a refresh of this kind of source", listing.ErrUnsupported)
+// admit refuses a request the saved listing (m) cannot take, before
+// anything is listed, and returns the read of its prefix and the key
+// ranges the read replaces. The prefix must have the form of the
+// listing's key rule (listing.ErrInvalidRequest). The listing's scope
+// must hold it, the source's lister must open a listing of it as the
+// saved one was listed (live.ErrNotAsListed), and the listing's filters
+// and exclusions must leave the ranges whole (admitCoverage); otherwise
+// the request is ErrIncompatibleDataset.
+func admit(ctx context.Context, req Request, lister live.Lister, m reader.Metadata) (*reading, []keyRange, error) {
+	prefix := string(req.Prefix)
+	rule, err := ruleOf(m.SchemaID)
+	if err != nil {
+		return nil, nil, err
 	}
-	return r.RefreshKind(), nil
+	if err := rule.checkPrefix(prefix); err != nil {
+		return nil, nil, err
+	}
+	if err := rule.admitScope(m.Scope, prefix); err != nil {
+		return nil, nil, err
+	}
+
+	l, err := lister.OpenListing(ctx, prefix, req.Workers, m)
+	switch {
+	case ctx.Err() != nil:
+		return nil, nil, ctx.Err()
+	case errors.Is(err, live.ErrNotAsListed):
+		return nil, nil, fmt.Errorf("%w: %w", ErrIncompatibleDataset, err)
+	case err != nil:
+		return nil, nil, objfile.RedactError(err)
+	}
+	ranges := rule.replaced(prefix, l.Below())
+	if err := admitCoverage(m.Coverage, l.Report().Coverage.Filters, ranges); err != nil {
+		return nil, nil, err
+	}
+
+	budget := req.SortBuffer
+	if budget == 0 {
+		budget = order.DefaultBudget
+	}
+	var columns []string
+	if m.Collected != nil {
+		columns = m.Collected.Columns
+	}
+	return &reading{l: l, rule: rule, prefix: prefix, budget: budget, emitter: emitter{emit: req.Emit}, links: linksOf(l.Schema(), columns)}, ranges, nil
 }
 
 // check refuses a malformed request with listing.ErrInvalidRequest, before
-// its prefix is read by its kind's rule.
+// its prefix is read by its listing's key rule.
 func (r *Request) check() error {
 	switch {
 	case r.Source == nil:
@@ -231,29 +279,10 @@ func (r *Request) check() error {
 		return fmt.Errorf("%w: the base version is named by 64 lowercase hex digits", listing.ErrInvalidRequest)
 	case len(r.Prefix) == 0:
 		return fmt.Errorf("%w: the prefix is empty", listing.ErrInvalidRequest)
-	case r.MaxRowBytes <= 0:
-		return fmt.Errorf("%w: MaxRowBytes must be positive", listing.ErrInvalidRequest)
+	case strings.IndexByte(string(r.Prefix), 0) >= 0:
+		return fmt.Errorf("%w: the prefix holds a NUL byte", listing.ErrInvalidRequest)
+	case r.Workers < 0 || r.SortBuffer < 0:
+		return fmt.Errorf("%w: a negative Workers or SortBuffer", listing.ErrInvalidRequest)
 	}
 	return nil
-}
-
-// dateRanges is ranges, the kind's replaced ranges, each with windows[i],
-// the window of the read that restated it. A window whose end
-// precedes its start on the wall clock, which a clock stepped back during
-// the read gives (the monotonic clock hides it from time.Time's
-// comparisons, and a manifest keeps wall times only), dates nothing: it is
-// ErrIncompleteWalk.
-func dateRanges(ranges []live.KeyRange, windows []live.Window) ([]datedRange, error) {
-	if len(windows) != len(ranges) {
-		return nil, fmt.Errorf("refresh: %d windows for %d ranges", len(windows), len(ranges))
-	}
-	out := make([]datedRange, len(ranges))
-	for i, kr := range ranges {
-		w := windows[i]
-		if w.Finished.Round(0).Before(w.Started.Round(0)) {
-			return nil, fmt.Errorf("%w: the wall clock went back during the read (%v to %v)", ErrIncompleteWalk, w.Started.Round(0), w.Finished.Round(0))
-		}
-		out[i] = datedRange{KeyRange: kr, Window: w}
-	}
-	return out, nil
 }

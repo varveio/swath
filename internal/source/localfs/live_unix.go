@@ -151,43 +151,24 @@ func failed(ctx context.Context, prefix string, err error) error {
 // entry it cannot stat, and a directory on another device, which it lists
 // and does not enter, reach sink.Unread as the walk meets them (unread).
 func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
-	return l.walk(ctx, w, sink, nil, nil)
-}
-
-// walk is Walk, which also hands its rows to rows unless it is nil, and
-// reaches its prefix by descendProven when above is not nil.
-func (l *Live) walk(ctx context.Context, w live.Walk, sink live.Sink, rows func([]Row), above *[]Restated) error {
 	prefix := string(w.Prefix)
 	names, err := keyNames(prefix, true)
 	if err != nil {
 		return fmt.Errorf("%w: %w", listing.ErrInvalidRequest, err)
 	}
-	var fd int
-	if above != nil {
-		fd, err = l.o.p.descendProven(ctx, prefix, names, above)
-	} else {
-		fd, _, err = l.o.p.openLevel(ctx, names)
-	}
+	fd, _, err := l.o.p.openLevel(ctx, names)
 	if err != nil {
 		return failed(ctx, prefix, err)
 	}
 	folder := os.NewFile(uintptr(fd), prefix)
 	defer folder.Close()
 
-	entries := walkEntries
-	if rows != nil {
-		entries = func(rs []Row) []listing.Entry {
-			rows(rs)
-			return walkEntries(rs)
-		}
-	}
-
 	if prefix != "" {
 		self := []Row{{Key: prefix}}
 		if err := statFD(fd, l.o.p.opt.Fields, &self[0].Data); err != nil {
 			return failed(ctx, prefix, unreadReason(levelError(len(names), err)))
 		}
-		if err := sink.Entries(ctx, entries(self)); err != nil {
+		if err := sink.Entries(ctx, walkEntries(self)); err != nil {
 			return err
 		}
 	}
@@ -196,14 +177,13 @@ func (l *Live) walk(ctx context.Context, w live.Walk, sink live.Sink, rows func(
 	if err != nil {
 		return fmt.Errorf("%w: %w", listing.ErrUnavailable, err)
 	}
-	o.p.unsorted = true                // nothing orders a walk's rows
-	o.p.ownsHeld = true                // folder is this walk's alone: read it, not "." in it
-	o.p.requireIdentity = above != nil // a proven walk enters only directories it can identify
+	o.p.unsorted = true // nothing orders a walk's rows
+	o.p.ownsHeld = true // folder is this walk's alone: read it, not "." in it
 	workers := w.Workers
 	if workers == 0 {
 		workers = DefaultWorkers()
 	}
-	return live.Count(ctx, o.bound, order.Options{Workers: workers, Unordered: true}, entries, sink)
+	return live.Count(ctx, o.bound, order.Options{Workers: workers, Unordered: true}, walkEntries, sink)
 }
 
 // walkEntries are a walk's rows as the contract's entries, which share the
@@ -429,32 +409,6 @@ func (l *Live) lookup(ctx context.Context, key string) (listing.LookupResult, er
 		return listing.LookupResult{State: listing.LookupAbsent}, nil
 	}
 	return listing.LookupResult{State: listing.LookupUnknown, Reason: r.Err}, nil
-}
-
-// SameDirectory reports whether path, resolved now (a symbolic link
-// followed), names the held directory: the same device and inode. An
-// error is the stat's: path not there, or not reachable.
-func (l *Live) SameDirectory(path string) (bool, error) {
-	var at, held unix.Stat_t
-	if err := unix.Stat(path, &at); err != nil {
-		return false, err
-	}
-	if err := unix.Fstat(int(l.o.p.heldFile.Fd()), &held); err != nil {
-		return false, err
-	}
-	return at.Dev == held.Dev && at.Ino == held.Ino, nil
-}
-
-// withRows is l reading each entry as a listing of the held directory
-// with opt's metadata tier (Fields) and LinkTarget reads it. opt's other
-// fields are not used: a walk keeps to the held directory's device either
-// way. A tier the held directory cannot be read at is an error.
-func (l *Live) withRows(opt Options) (*Live, error) {
-	o, err := OpenDir(l.o.p.heldFile, "", Options{Fields: opt.Fields, LinkTarget: opt.LinkTarget})
-	if err != nil {
-		return nil, err
-	}
-	return &Live{o: o, location: l.location}, nil
 }
 
 // entryOf is the contract's entry of a row's data at key: its kind (a

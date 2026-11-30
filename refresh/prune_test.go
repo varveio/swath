@@ -205,15 +205,3 @@ func TestPruneKeepsWhatManifestJSONNames(t *testing.T) {
 	}
 	compareReads(t, "the first version after Prune", reads(t, openVersion(t, ds, first), root), before)
 }
-
-// refreshPartsOf are the parts under patches/ that version names.
-func refreshPartsOf(t *testing.T, ds, version string) []string {
-	t.Helper()
-	var out []string
-	for _, f := range openDataset(t, ds, version).Metadata().Manifest.Files() {
-		if strings.HasPrefix(f.Path, "patches/") {
-			out = append(out, f.Path)
-		}
-	}
-	return out
-}

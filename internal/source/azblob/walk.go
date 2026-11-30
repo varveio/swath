@@ -5,7 +5,6 @@ package azblob
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/live"
@@ -31,60 +30,13 @@ const walkWorkers = 64
 // (FailExhausted): ErrUnavailable, not asked again for as long as ctx
 // lives, unless w.RequeueExhausted asks it again until ctx ends.
 func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
-	return l.walk(ctx, w, sink, Fetch{}, nil)
-}
-
-// Fetch names the optional columns a walk's rows hold, as Options'
-// FetchMetadata, FetchTags and FetchImmutability do.
-type Fetch struct {
-	Metadata, Tags, Immutability bool
-}
-
-// WalkRows is a walk of req.Prefix as a source.Source over l answers it,
-// whose rows, every column a listing of the container writes with fetch's
-// optional columns, are also handed to rows, each batch's before the walk
-// hands on its entries. rows is called concurrently from the walk's
-// workers, and a batch's rows, their strings included, are the walk's
-// again once it returns.
-func (l *Live) WalkRows(ctx context.Context, req listing.WalkRequest, fetch Fetch, emit func(listing.WalkBatch) error, rows func([]Row)) (listing.WalkSummary, error) {
-	return live.NewSource(l, false).WalkBy(ctx, req, emit, func(ctx context.Context, w live.Walk, sink live.Sink) error {
-		return l.walk(ctx, w, sink, fetch, rows)
-	})
-}
-
-// RefreshKind is how package refresh refreshes a key prefix of a listing
-// of the container's current blobs (live.Refreshable): through WalkRows,
-// with the metadata, tags and immutability columns the listing collected.
-func (l *Live) RefreshKind() live.RefreshKind {
-	return &live.ObjectRefresh[Object]{Schema: &Schema, SourceKind: "azure", URIRoot: "az://" + l.account + "/" + l.container, Container: l.container,
-		Walk: func(columns []string) (live.RowWalk[Object], error) {
-			got, err := live.Collected(columns, "metadata", "tags", "immutability_policy_until", "immutability_policy_mode", "legal_hold")
-			if err != nil {
-				return nil, err
-			}
-			f := Fetch{Metadata: got["metadata"], Tags: got["tags"], Immutability: got["legal_hold"]}
-			if got["immutability_policy_until"] != f.Immutability || got["immutability_policy_mode"] != f.Immutability {
-				return nil, fmt.Errorf("%w: the listing collected part of the immutability columns", live.ErrRefreshIncompatible)
-			}
-			return func(ctx context.Context, req listing.WalkRequest, emit func(listing.WalkBatch) error, rows func([]Row)) (listing.WalkSummary, error) {
-				return l.WalkRows(ctx, req, f, emit, rows)
-			}, nil
-		}}
-}
-
-var _ live.Refreshable = (*Live)(nil)
-
-// walk is Walk, with fetch's optional columns, which also hands its rows
-// to rows unless it is nil.
-func (l *Live) walk(ctx context.Context, w live.Walk, sink live.Sink, fetch Fetch, rows func([]Row)) error {
 	workers := w.Workers
 	if workers == 0 {
 		workers = walkWorkers
 	}
 
 	p, err := New(ctx, Options{Account: l.account, Container: l.container, Prefix: string(w.Prefix), Workers: workers, Client: l.client,
-		RefuseHNS: l.refuseHNS, FetchMetadata: fetch.Metadata, FetchTags: fetch.Tags, FetchImmutability: fetch.Immutability,
-		Policy: keyrange.Policy{Sequential: workers == 1, FailExhausted: !w.RequeueExhausted}})
+		RefuseHNS: l.refuseHNS, Policy: keyrange.Policy{Sequential: workers == 1, FailExhausted: !w.RequeueExhausted}})
 	if err != nil {
 		return failure(ctx, err)
 	}
@@ -93,14 +45,7 @@ func (l *Live) walk(ctx context.Context, w live.Walk, sink live.Sink, fetch Fetc
 		return err
 	}
 
-	toEntries := entries
-	if rows != nil {
-		toEntries = func(rs []Row) []listing.Entry {
-			rows(rs)
-			return entries(rs)
-		}
-	}
-	if err := live.Count(ctx, b, order.Options{Workers: workers}, toEntries, sink); err != nil {
+	if err := live.Count(ctx, b, order.Options{Workers: workers}, entries, sink); err != nil {
 		return failure(ctx, err)
 	}
 	return nil

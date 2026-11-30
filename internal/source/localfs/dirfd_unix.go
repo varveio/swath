@@ -101,11 +101,6 @@ func keepLimit() int64 {
 // relative to another, intermediates included, is checked against the
 // root's device.
 //
-// With requireIdentity (a refresh's walk), a directory below the root must
-// be the one its parent's listing statted when opened (sameDir): one
-// replaced or moved since, or one whose identity the stat did not give, is
-// not listed under the row. An ordinary listing makes no such check.
-//
 // A directory it does not open is accounted for, reported unread, and ok
 // is false: a symbolic link in its place as unsafe_dirs, a
 // directory on another device as other_device_dirs (no error, as at a
@@ -133,9 +128,6 @@ func (p *Provider) openRange(ctx context.Context, r Range, st *Stats) (d *dirFD,
 			st.DirOpens.Redescents++
 		}
 		fd, err = p.descend(ctx, r)
-		if err == nil && p.requireIdentity {
-			err = sameDir(fd, r)
-		}
 	}
 	if err == nil {
 		if long {
@@ -176,41 +168,6 @@ func (p *Provider) openRange(ctx context.Context, r Range, st *Stats) (d *dirFD,
 	}
 	p.unreadableDir(r)
 	return nil, false, nil
-}
-
-// sameDir checks that fd, the directory opened for r, is the one r's
-// parent listed (Range.seen), else closes fd and returns errReplaced, or
-// errNoIdentity when the parent's stat gave no device and inode to check.
-func sameDir(fd int, r Range) error {
-	err := errNoIdentity
-	if r.seen {
-		var s unix.Stat_t
-		err = unix.Fstat(fd, &s)
-		if err == nil && (int64(s.Dev) != r.dev || int64(s.Ino) != r.ino) { //nolint:unconvert // the types differ by platform
-			err = errReplaced
-		}
-	}
-	if err != nil {
-		unix.Close(fd)
-	}
-	return err
-}
-
-// listedInodes sets each name of dirs to the inode a read of d's
-// directory, from a descriptor of its own, lists it with; a name it does
-// not list keeps its value.
-func listedInodes(ctx context.Context, d *dirFD, dirs map[string]uint64) error {
-	rd, err := unix.Openat(d.fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(rd)
-
-	return readInodes(ctx, rd, func(name string, ino uint64) {
-		if _, ok := dirs[name]; ok {
-			dirs[name] = ino
-		}
-	})
 }
 
 // readOwn is a descriptor to read the directory fd, which nothing has read
@@ -335,10 +292,6 @@ func openReason(err error) string {
 		return "other_device"
 	case errors.Is(err, errSymlink):
 		return "symlink"
-	case errors.Is(err, errReplaced):
-		return "replaced"
-	case errors.Is(err, errNoIdentity):
-		return "no_identity"
 	case errors.Is(err, unix.ENOENT):
 		return "not_found"
 	case errors.Is(err, unix.EACCES), errors.Is(err, unix.EPERM):

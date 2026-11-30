@@ -27,9 +27,11 @@ import (
 	seekparquet "github.com/varveio/seekparquet/go"
 
 	"github.com/varveio/swath/command"
+	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/internal/replay/server"
 	"github.com/varveio/swath/internal/replay/store"
 	"github.com/varveio/swath/internal/replay/store/memstore"
+	s3source "github.com/varveio/swath/internal/source/s3"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 	"github.com/varveio/swath/reader/view"
@@ -89,12 +91,13 @@ type bucket struct {
 	lists map[string]int
 }
 
-// serveBucket serves s until the test ends.
-func serveBucket(t *testing.T, s state) *bucket {
+// serveBucket serves s until the test ends, the server's configuration
+// changed by each of edit.
+func serveBucket(t *testing.T, s state, edit ...func(*server.Config)) *bucket {
 	t.Helper()
 	b := &bucket{lists: map[string]int{}}
 	b.set(t, s)
-	srv, err := server.New(server.Config{
+	cfg := server.Config{
 		Bucket: bucketName, Host: "127.0.0.1", MetricsPort: -1,
 		MaxConcurrentRequests: server.DefaultMaxConcurrentRequests,
 		ResponseBufferBudget:  server.DefaultResponseBufferBudget, MaxResponseBytes: server.DefaultMaxResponseBytes,
@@ -102,7 +105,11 @@ func serveBucket(t *testing.T, s state) *bucket {
 		SlowRequestLog: -1, Store: (*swapStore)(b), ServingMode: "SORTED", FixtureIdentity: "refresh-test",
 		Protocols:    []string{server.ProtocolS3, server.ProtocolGCS, server.ProtocolAzure},
 		AzureAccount: server.DefaultAzureAccount, Log: io.Discard,
-	})
+	}
+	for _, f := range edit {
+		f(&cfg)
+	}
+	srv, err := server.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -482,7 +489,7 @@ func TestPrepareBucketMatchesFreshListing(t *testing.T) {
 func prepareBucket(t *testing.T, src *source.Source, ds, base, prefix string) refresh.Result {
 	t.Helper()
 	res, err := refresh.Prepare(context.Background(), refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: base, Prefix: []byte(prefix),
-		Workers: 8, MaxRowBytes: 1 << 24})
+		Workers: 8})
 	if err != nil {
 		t.Fatalf("Prepare %s: %v", prefix, err)
 	}
@@ -503,7 +510,7 @@ func TestPrepareBucketRefuses(t *testing.T) {
 			b := serveBucket(t, baseState())
 			src := openBucket(t, p, b)
 			req := func(ds, prefix string) refresh.Request {
-				return refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: initialDigest(t, ds), Prefix: []byte(prefix), Workers: 4, MaxRowBytes: 1 << 24}
+				return refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: initialDigest(t, ds), Prefix: []byte(prefix), Workers: 4}
 			}
 
 			ds := listBucket(t, p, b)
@@ -515,13 +522,30 @@ func TestPrepareBucketRefuses(t *testing.T) {
 			if !errors.Is(err, refresh.ErrIncompleteWalk) {
 				t.Fatalf("a page refused: %v, want ErrIncompleteWalk", err)
 			}
+			assertNothingStaged(t, ds)
 			stop := errors.New("stop")
 			r := req(ds, "big/")
-			r.Emit = func(listing.WalkBatch) error { return stop }
-			if _, err := refresh.Prepare(ctx, r); !errors.Is(err, stop) {
-				t.Fatalf("emit stopped the walk: %v, want its error", err)
+			batches := 0
+			r.Emit = func(listing.WalkBatch) error {
+				if batches++; batches < 3 {
+					return nil
+				}
+				return stop
+			}
+			if _, err := refresh.Prepare(ctx, r); !errors.Is(err, stop) || batches != 3 {
+				t.Fatalf("emit stopped the listing: %v after %d batches, want its error at the third", err, batches)
+			}
+			cancelled, cancel := context.WithCancel(ctx)
+			r = req(ds, "big/")
+			r.Emit = func(listing.WalkBatch) error {
+				cancel()
+				return nil
+			}
+			if _, err := refresh.Prepare(cancelled, r); !errors.Is(err, context.Canceled) {
+				t.Fatalf("a context cancelled during the listing: %v, want context.Canceled", err)
 			}
 			assertNoVersion(t, ds)
+			assertNothingStaged(t, ds)
 			if _, err := refresh.Prepare(ctx, req(ds, "a/\xff")); !errors.Is(err, listing.ErrInvalidRequest) {
 				t.Fatalf("a prefix that is not UTF-8: %v, want ErrInvalidRequest", err)
 			}
@@ -622,12 +646,12 @@ func TestPrepareBucketVersions(t *testing.T) {
 
 			r1 := prepareBucket(t, src, ds, first, "big/")
 			r2 := prepareBucket(t, src, ds, r1.ManifestSHA256, "big/")
-			if a, b := refreshPartOf(t, ds, r1.ManifestSHA256), refreshPartOf(t, ds, r2.ManifestSHA256); a != b {
+			if a, b := refreshPartsOf(t, ds, r1.ManifestSHA256), refreshPartsOf(t, ds, r2.ManifestSHA256); len(a) == 0 || !slices.Equal(a, b) {
 				t.Fatalf("an unchanged prefix wrote %s, then %s", a, b)
 			}
-			compareRows(t, "the unchanged prefix", rawRows(t, openPart(t, ds, r1.ManifestSHA256), "big/"), rawRows(t, openDataset(t, ds, first), "big/"))
+			compareRows(t, "the unchanged prefix", rawRows(t, openParts(t, ds, r1.ManifestSHA256), "big/"), rawRows(t, openDataset(t, ds, first), "big/"))
 			if p.name == "s3" {
-				for key, cols := range rawRows(t, openPart(t, ds, r1.ManifestSHA256), "big/") {
+				for key, cols := range rawRows(t, openParts(t, ds, r1.ManifestSHA256), "big/") {
 					if !strings.HasPrefix(cols["owner_id"], "owner-") {
 						t.Fatalf("%s: owner_id %q, want the listing's owner", key, cols["owner_id"])
 					}
@@ -756,5 +780,104 @@ func TestPrepareBucketProvesRefreshedPrefix(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestPrepareBucketSeveralParts: with parts cut small, a refresh of a
+// prefix of over a thousand keys writes several parts, and every row of
+// the new version is a fresh listing's.
+func TestPrepareBucketSeveralParts(t *testing.T) {
+	defer func(size int64) { *refresh.PartSize = size }(*refresh.PartSize)
+	*refresh.PartSize = 256
+
+	for _, p := range providers {
+		t.Run(p.name, func(t *testing.T) {
+			noCredentials(t)
+			s := baseState()
+			b := serveBucket(t, s)
+			ds := listBucket(t, p, b)
+			s.del(t, "big/0003", "big/1100")
+			s.put("GLACIER", 77, "big/0500", "big/9999")
+			b.set(t, s)
+
+			res := prepareBucket(t, openBucket(t, p, b), ds, initialDigest(t, ds), "big/")
+			if parts := refreshPartsOf(t, ds, res.ManifestSHA256); len(parts) < 5 {
+				t.Fatalf("the refresh wrote %d parts, want several", len(parts))
+			}
+			fresh := listBucket(t, p, b)
+			compareRows(t, "the refreshed version", rawRows(t, openDataset(t, ds, res.ManifestSHA256), ""), rawRows(t, openDataset(t, fresh, initialDigest(t, fresh)), ""))
+		})
+	}
+}
+
+// TestPrepareBucketFolderWalk: a bucket on a store that does not list in
+// byte order (Cloudflare R2), which a listing walks folder by folder and
+// a live walk refuses, takes a refresh by that folder walk: each folder
+// under the prefix is listed by its own requests, and every row of the
+// new version is a fresh listing's.
+func TestPrepareBucketFolderWalk(t *testing.T) {
+	noCredentials(t)
+	ctx := context.Background()
+	p := providers[0]
+	s := baseState()
+	b := serveBucket(t, s)
+	ds := listBucket(t, p, b)
+	st, err := s3source.OpenLive(ctx, s3source.Options{Bucket: bucketName, Endpoint: b.endpoint, PathStyle: true, Anonymous: true, Region: "us-east-1",
+		Compat: s3source.CompatR2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := (*source.Source)(live.NewSource(st, false))
+	defer src.Close()
+	if _, err := src.Walk(ctx, listing.WalkRequest{Prefix: []byte("a/")}, func(listing.WalkBatch) error { return nil }); !errors.Is(err, listing.ErrUnsupported) {
+		t.Fatalf("a live walk of the bucket: %v, want ErrUnsupported (the fixture is not opened as R2)", err)
+	}
+
+	s.put("GLACIER", 5, "a/b/c/3", "a/b/c/d/4", "a/z")
+	s.del(t, "a/b/2")
+	b.set(t, s)
+	sent := b.listed("a/b/c/")
+	res := prepareBucket(t, src, ds, initialDigest(t, ds), "a/")
+	if b.listed("a/b/c/") == sent {
+		t.Fatal("the refresh sent no list request of the folder a/b/c/: it did not walk folders")
+	}
+	fresh := listBucket(t, p, b)
+	compareRows(t, "the refreshed version", rawRows(t, openDataset(t, ds, res.ManifestSHA256), ""), rawRows(t, openDataset(t, fresh, initialDigest(t, fresh)), ""))
+}
+
+// TestPrepareBucketHierarchical: an Azure account with a hierarchical
+// namespace, which a listing walks directory by directory, takes a
+// refresh of a directory by that walk. The walk lists what lies below
+// the directory and no row for the directory itself, so the refresh
+// replaces the keys after the directory's own; every row of the new
+// version is a fresh listing's. A prefix that names no directory is
+// refused.
+func TestPrepareBucketHierarchical(t *testing.T) {
+	noCredentials(t)
+	ctx := context.Background()
+	p := providers[2]
+	s := state{}
+	s.put("Hot", 0, "d/x", "d/sub/y", "d/sub/z", "d/sub/deep/w", "e/1", "top")
+	b := serveBucket(t, s, func(c *server.Config) { c.AzureHNS = true })
+	ds := listBucket(t, p, b)
+	first := initialDigest(t, ds)
+	if rows := rawRows(t, openDataset(t, ds, first), "d/sub/"); rows["d/sub/deep/"] == nil {
+		t.Fatalf("the listing holds no directory row under d/sub/ (%d rows): the fixture was not listed as a hierarchical namespace", len(rows))
+	}
+
+	s.del(t, "d/sub/y")
+	s.put("Cool", 9, "d/sub/z", "d/sub/new/v")
+	b.set(t, s)
+	src := openBucket(t, p, b)
+	res := prepareBucket(t, src, ds, first, "d/sub/")
+	if got, want := rangeKeys(res.Replaced), []string{`"d/sub/\x00"`, `"d/sub0"`}; !slices.Equal(got, want) {
+		t.Fatalf("replaced %q, want %q: the keys below the directory, not its own", got, want)
+	}
+	fresh := listBucket(t, p, b)
+	compareRows(t, "the refreshed version", rawRows(t, openDataset(t, ds, res.ManifestSHA256), ""), rawRows(t, openDataset(t, fresh, initialDigest(t, fresh)), ""))
+
+	_, err := refresh.Prepare(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: first, Prefix: []byte("d/su")})
+	if !errors.Is(err, listing.ErrUnsupported) {
+		t.Fatalf("a prefix that ends inside a name: %v, want listing.ErrUnsupported", err)
 	}
 }

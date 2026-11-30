@@ -36,47 +36,6 @@ const walkWorkers = 64
 // keys without an error, and the folder walk (Tree) is not offered to a
 // live walk yet.
 func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
-	return l.walk(ctx, w, sink, false, nil)
-}
-
-// WalkRows is a walk of req.Prefix as a source.Source over l answers it,
-// whose rows, every column a listing of the bucket writes (the owner's
-// when fetchOwner, as --s3-fetch-owner lists them), are also handed to
-// rows, each batch's before the walk hands on its entries. rows is called
-// concurrently from the walk's workers, and a batch's rows, their strings
-// included, are the walk's again once it returns.
-func (l *Live) WalkRows(ctx context.Context, req listing.WalkRequest, fetchOwner bool, emit func(listing.WalkBatch) error, rows func([]Row)) (listing.WalkSummary, error) {
-	return live.NewSource(l, false).WalkBy(ctx, req, emit, func(ctx context.Context, w live.Walk, sink live.Sink) error {
-		return l.walk(ctx, w, sink, fetchOwner, rows)
-	})
-}
-
-// RefreshKind is how package refresh refreshes a key prefix of a listing
-// of the bucket's current objects (live.Refreshable): through WalkRows,
-// with the owner when the listing collected owner_id and
-// owner_display_name.
-func (l *Live) RefreshKind() live.RefreshKind {
-	return &live.ObjectRefresh[Object]{Schema: &Schema, SourceKind: "s3", URIRoot: "s3://" + l.bucket, Container: l.bucket,
-		Walk: func(columns []string) (live.RowWalk[Object], error) {
-			got, err := live.Collected(columns, "owner_id", "owner_display_name")
-			if err != nil {
-				return nil, err
-			}
-			owner := got["owner_id"]
-			if got["owner_display_name"] != owner {
-				return nil, fmt.Errorf("%w: the listing collected one owner column", live.ErrRefreshIncompatible)
-			}
-			return func(ctx context.Context, req listing.WalkRequest, emit func(listing.WalkBatch) error, rows func([]Row)) (listing.WalkSummary, error) {
-				return l.WalkRows(ctx, req, owner, emit, rows)
-			}, nil
-		}}
-}
-
-var _ live.Refreshable = (*Live)(nil)
-
-// walk is Walk, listing the owner when fetchOwner, which also hands its
-// rows to rows unless it is nil.
-func (l *Live) walk(ctx context.Context, w live.Walk, sink live.Sink, fetchOwner bool, rows func([]Row)) error {
 	if l.r2 {
 		return errR2Walk
 	}
@@ -85,7 +44,7 @@ func (l *Live) walk(ctx context.Context, w live.Walk, sink live.Sink, fetchOwner
 		workers = walkWorkers
 	}
 
-	p, err := New(ctx, Options{Bucket: l.bucket, Prefix: string(w.Prefix), Workers: workers, Client: l.client, NeedSize: true, FetchOwner: fetchOwner,
+	p, err := New(ctx, Options{Bucket: l.bucket, Prefix: string(w.Prefix), Workers: workers, Client: l.client, NeedSize: true,
 		Policy: keyrange.Policy{Sequential: workers == 1, FailExhausted: !w.RequeueExhausted}})
 	if err != nil {
 		return failure(ctx, err)
@@ -95,14 +54,7 @@ func (l *Live) walk(ctx context.Context, w live.Walk, sink live.Sink, fetchOwner
 		return err
 	}
 
-	toEntries := entries
-	if rows != nil {
-		toEntries = func(rs []Row) []listing.Entry {
-			rows(rs)
-			return entries(rs)
-		}
-	}
-	if err := live.Count(ctx, b, order.Options{Workers: workers}, toEntries, sink); err != nil {
+	if err := live.Count(ctx, b, order.Options{Workers: workers}, entries, sink); err != nil {
 		return failure(ctx, err)
 	}
 	return nil

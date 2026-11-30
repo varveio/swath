@@ -11,8 +11,8 @@ import (
 
 // TestNoProviderLinked: a program that refreshes local directories, and
 // so imports this package and source/local alone, links no cloud SDK and
-// no object-store provider: a source carries its refresh
-// (live.Refreshable), so this package names none.
+// no object-store provider: a source's store opens its own listing
+// (live.Lister), so this package names no provider.
 func TestNoProviderLinked(t *testing.T) {
 	const mod = "github.com/varveio/swath"
 	banned := []string{"github.com/aws/", "cloud.google.com/", "github.com/Azure/", "google.golang.org/api/",

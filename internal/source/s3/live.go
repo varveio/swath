@@ -13,9 +13,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/live"
+	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3/client"
+	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 )
 
@@ -31,6 +35,9 @@ type Live struct {
 	client   *client.Client
 	location string
 	r2       bool // a Cloudflare R2 endpoint (r2Endpoint): Walk is refused
+	// opt is what the bucket was opened with: what decides how a listing
+	// of it is opened (OpenListing).
+	opt Options
 }
 
 var _ live.Store = (*Live)(nil)
@@ -45,8 +52,37 @@ func OpenLive(ctx context.Context, opt Options) (*Live, error) {
 	if err != nil {
 		return nil, failure(ctx, err)
 	}
-	return &Live{bucket: opt.Bucket, client: p.client.(*client.Client), location: location(opt, p.region), r2: opt.r2()}, nil
+	return &Live{bucket: opt.Bucket, client: p.client.(*client.Client), location: location(opt, p.region), r2: opt.r2(), opt: opt}, nil
 }
+
+// OpenListing opens the lister's listing of the bucket's current objects
+// under prefix (live.Lister): Open's, by key ranges or folder by folder
+// as the options the bucket was opened with choose (a Cloudflare R2
+// bucket's folder by folder), over the source's client, with the columns
+// the saved listing collected. A page whose client retries are exhausted
+// fails the listing.
+func (l *Live) OpenListing(ctx context.Context, prefix string, workers int, as reader.Metadata) (bind.Listing, error) {
+	columns, err := live.ObjectsOf(as, Schema.ID, "s3", "s3://"+l.bucket, l.bucket)
+	if err != nil {
+		return nil, err
+	}
+	opt := l.opt
+	if err := source.Collect(columns, opt.columns()...); err != nil {
+		return nil, fmt.Errorf("%w: %w", live.ErrNotAsListed, err)
+	}
+	if workers == 0 {
+		workers = walkWorkers
+	}
+	opt.Client, opt.Workers, opt.NeedSize, opt.Policy = l.client, workers, true, keyrange.Policy{FailExhausted: true}
+
+	o, err := Open(ctx, "s3://"+l.bucket+"/"+prefix, opt)
+	if err != nil {
+		return nil, failure(ctx, err)
+	}
+	return bind.Erase(o.Bound(), bind.Typed[Object]{Entries: entries, Report: o.Report, Workers: workers}), nil
+}
+
+var _ live.Lister = (*Live)(nil)
 
 // location names the bucket the client reaches by what decides which
 // bucket of a name that is, as Identity does: the bucket, the endpoint in
