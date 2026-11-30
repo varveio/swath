@@ -654,9 +654,9 @@ func (o *options) newReceipt(started time.Time, r *runner, results []*result, le
 	}
 	switch o.phase {
 	case plantOnly:
-		c.Mode = "plant-only"
+		c.Mode = modePlant
 	case readOnly:
-		c.Mode = "read-only"
+		c.Mode = modeJudge
 		if o.journal != "" {
 			c.Journal = filepath.Base(o.journal) // the directory is the operator's
 		}

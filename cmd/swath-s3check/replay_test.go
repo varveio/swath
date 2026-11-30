@@ -19,8 +19,8 @@ import (
 	"github.com/varveio/swath/internal/replay/store/memstore"
 )
 
-// TestSwathReplay: swath's own replay server, serving the fixture -fixture
-// writes, passes every check a read-only run makes; the checks that write
+// TestSwathReplay: swath's own replay server, serving the fixture that
+// fixture export writes, passes every check a fixture judge run makes; the checks that write
 // are skipped.
 func TestSwathReplay(t *testing.T) {
 	const root = "swath-s3check/replay/"

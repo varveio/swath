@@ -170,7 +170,7 @@ func (s *store) send(ctx context.Context, r *request) (*response, error) {
 		req.Header[k] = slices.Clone(v)
 	}
 	req.ContentLength = int64(len(r.Body))
-	if s.creds != nil { // nil: -anonymous, sent unsigned
+	if s.creds != nil { // nil: --anonymous, sent unsigned
 		sum := sha256.Sum256(r.Body)
 		hash := hex.EncodeToString(sum[:])
 		req.Header.Set("X-Amz-Content-Sha256", hash)

@@ -379,7 +379,7 @@ func TestSelection(t *testing.T) {
 func TestReceiptRecordsOptions(t *testing.T) {
 	o := &options{endpoint: "https://s3.example.com/store/", region: "r", bucket: "b", seed: 7, virtualHost: true, anonymous: true, phase: plantOnly, keep: true, target: "My Store 1.0"}
 	rc := o.newReceipt(nowForTest, &runner{root: "swath-s3check/x/", j: &journal{}}, nil, nil, true)
-	want := runConfig{Seed: 7, VirtualHost: true, Anonymous: true, Mode: "plant-only", Timeout: "0s"}
+	want := runConfig{Seed: 7, VirtualHost: true, Anonymous: true, Mode: modePlant, Timeout: "0s"}
 	if !reflect.DeepEqual(rc.Config, want) || rc.Endpoint != "https://s3.example.com/store" || rc.Cleanup.State != cleanupKept || rc.Completed || rc.Target != "My Store 1.0" {
 		t.Errorf("got %+v %+v, want %+v, the path, the target, kept and not completed", rc, rc.Config, want)
 	}
@@ -391,7 +391,7 @@ func TestReceiptRecordsOptions(t *testing.T) {
 func TestReceiptRecordsPlantJournal(t *testing.T) {
 	o := &options{endpoint: "https://s3.example.com", region: "r", bucket: "b", seed: defaultSeed, phase: readOnly, journal: filepath.Join("runs", "plant.journal")}
 	rc := o.newReceipt(nowForTest, &runner{root: "swath-s3check/x/"}, nil, nil, false)
-	if want := (runConfig{Seed: defaultSeed, Mode: "read-only", Journal: "plant.journal", Timeout: "0s"}); !reflect.DeepEqual(rc.Config, want) {
+	if want := (runConfig{Seed: defaultSeed, Mode: modeJudge, Journal: "plant.journal", Timeout: "0s"}); !reflect.DeepEqual(rc.Config, want) {
 		t.Errorf("got %+v, want %+v", rc.Config, want)
 	}
 }

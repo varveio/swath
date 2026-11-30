@@ -213,7 +213,7 @@ func TestTornJournal(t *testing.T) {
 }
 
 // TestJournalLineFormat: a journal outlives the build that wrote it, and
-// -cleanup of another build reads it: each op is spelled as journals have
+// the cleanup command of another build reads it: each op is spelled as journals have
 // always spelled it, and the legacy outcome op reads as acked.
 func TestJournalLineFormat(t *testing.T) {
 	f := &tornFile{writes: 1} // past its one failing write

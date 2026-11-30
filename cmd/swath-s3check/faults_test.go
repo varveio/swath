@@ -108,8 +108,8 @@ func TestTimeoutIsAFinding(t *testing.T) {
 	}
 }
 
-// TestPhases: planting once (-plant-only), judging later from its journal
-// (-read-only -journal) and cleaning up (-cleanup) gives the verdicts a
+// TestPhases: planting once (fixture plant), judging later from its journal
+// (fixture judge --journal) and cleaning up (cleanup) gives the verdicts a
 // full run gives, also on stores that refuse some fixture keys, and
 // leaves nothing behind.
 func TestPhases(t *testing.T) {
@@ -135,7 +135,7 @@ func TestPhases(t *testing.T) {
 			}
 			for _, res := range e.r.run(ctx, catalog(1)) {
 				if _, judged := want[res.ID]; judged && res.Verdict != planted && res.Verdict != skipped {
-					t.Errorf("plant-only %s: %s %s", res.ID, res.Verdict, res.Error)
+					t.Errorf("fixture plant %s: %s %s", res.ID, res.Verdict, res.Error)
 				}
 			}
 			es, err := readJournal(e.jpath)
@@ -152,7 +152,7 @@ func TestPhases(t *testing.T) {
 			}
 			for _, res := range judge.run(ctx, catalog(1)) {
 				if w, judged := want[res.ID]; judged && outcome(res) != w {
-					t.Errorf("read-only %s: %s %v %s; the full run: %s", res.ID, outcome(res), texts(res), res.Error, w)
+					t.Errorf("fixture judge %s: %s %v %s; the full run: %s", res.ID, outcome(res), texts(res), res.Error, w)
 				}
 			}
 			e.assertNothingLeft(t, e.cleanup(t))

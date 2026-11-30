@@ -103,7 +103,7 @@ type receipt struct {
 	Tool     string    `json:"tool"`
 	Version  string    `json:"version"`
 	Started  time.Time `json:"started"`
-	Target   string    `json:"target,omitempty"` // what the operator named the store (-target)
+	Target   string    `json:"target,omitempty"` // what the operator named the store (--target)
 	Endpoint string    `json:"endpoint"`         // scheme, host and path, or "redacted"
 	Region   string    `json:"region"`
 	Bucket   string    `json:"bucket"`
@@ -125,8 +125,8 @@ type runConfig struct {
 	Seed        uint64 `json:"seed"`
 	VirtualHost bool   `json:"virtual_host,omitempty"`
 	Anonymous   bool   `json:"anonymous,omitempty"`
-	Mode        string `json:"mode,omitempty"` // "plant-only" or "read-only"; "" a full run
-	// Journal is the -plant-only run's journal a -read-only run took the
+	Mode        string `json:"mode,omitempty"` // modePlant or modeJudge; "" a full run
+	// Journal is the fixture plant run's journal a fixture judge run took the
 	// stored fixture keys from, by file name: without it every fixture key
 	// counts as stored.
 	Journal string `json:"journal,omitempty"`
@@ -136,6 +136,12 @@ type runConfig struct {
 	Costly  bool     `json:"costly,omitempty"`
 	Timeout string   `json:"timeout"` // how long a request could take
 }
+
+// The modes of a run that did part of each check, as a receipt names them.
+const (
+	modePlant = "plant" // fixture plant: it planted the fixtures and judged nothing
+	modeJudge = "judge" // fixture judge: it judged fixtures the store held, and wrote nothing
+)
 
 // counts are the requests a run sent, by what sent them.
 type counts struct {

@@ -89,7 +89,7 @@ func kindOf(sev severity) string {
 	return "deviates " + string(sev)
 }
 
-// group is a family of checks, which -only and -skip can name.
+// group is a family of checks, which --only and --skip can name.
 type group string
 
 const (
@@ -121,7 +121,7 @@ type check struct {
 	basis    basis
 	doc      string // documented: the AWS page that states the rule
 	versions bool   // needs the versioned bucket
-	writes   bool   // writes beyond planting its fixture, or needs bodies: not in a read-only run
+	writes   bool   // writes beyond planting its fixture, or needs bodies: not in fixture judge
 	costly   bool   // hundreds of PUTs: only with --costly, or when --only names it
 	// impact is what a client that follows S3's rules experiences, for each
 	// severity (or difference) a finding against the check's rule can have.

@@ -795,7 +795,7 @@ func (m *markdown) run(rc *receipt) {
 	if strings.Contains(rc.Endpoint, "ACCOUNT") || rc.Endpoint == "redacted" {
 		m.p("The receipt masks the endpoint's account labels: put them back.\n\n")
 	}
-	if c := rc.Config; c.Mode == "read-only" && c.Journal != "" {
+	if c := rc.Config; c.Mode == modeJudge && c.Journal != "" {
 		m.p("The run judged the fixture that a `fixture plant` run's journal, %s, records as stored, and needs that journal: "+
 			"without it every fixture key counts as stored, and the verdicts can differ.\n\n", code(c.Journal))
 	}
@@ -825,14 +825,14 @@ func repeat(rc *receipt) string {
 	c := rc.Config
 	args := []string{"run"}
 	switch {
-	case c.Mode == "read-only" && c.Journal != "":
+	case c.Mode == modeJudge && c.Journal != "":
 		args = []string{"fixture", "judge", "--journal", c.Journal} // it names the prefix and what was stored
-	case c.Mode == "read-only":
+	case c.Mode == modeJudge:
 		args = []string{"fixture", "judge", "--root", rc.Prefix} // the planted fixture is judged where it is
-	case c.Mode == "plant-only":
+	case c.Mode == modePlant:
 		args = []string{"fixture", "plant"}
 	}
-	if dir := path.Dir(strings.TrimSuffix(rc.Prefix, "/")) + "/"; c.Mode != "read-only" && dir != "swath-s3check/" && dir != "./" {
+	if dir := path.Dir(strings.TrimSuffix(rc.Prefix, "/")) + "/"; c.Mode != modeJudge && dir != "swath-s3check/" && dir != "./" {
 		args = append(args, "--prefix", dir)
 	}
 	args = append(args, rc.connection(true).args()...)

@@ -104,7 +104,7 @@ func (t *checkRun) unjudge(k string, err error, resp *response) {
 }
 
 // held is plant for a store that already holds the fixture (fixture judge):
-// the keys the plant-only run's journal says were stored, or, with no
+// the keys the fixture plant run's journal says were stored, or, with no
 // journal, every name; a name not stored counts as refused.
 func (t *checkRun) held(names []string, optional func(name string) bool) ([]string, error) {
 	var keys, missing []string
@@ -114,7 +114,7 @@ func (t *checkRun) held(names []string, optional func(name string) bool) ([]stri
 			keys = append(keys, k)
 			continue
 		}
-		why := fmt.Sprintf("%s: not stored by the plant-only run", quoteKey(n))
+		why := fmt.Sprintf("%s: not stored by the fixture plant run", quoteKey(n))
 		t.res.Refused = append(t.res.Refused, why)
 		if optional == nil || !optional(n) {
 			missing = append(missing, why)

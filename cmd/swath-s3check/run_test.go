@@ -105,8 +105,8 @@ func TestDeviationKeptAfterError(t *testing.T) {
 	}
 }
 
-// TestPreflightBucketVersioning: the preflight asks -bucket for its
-// versioning status. A versioned -bucket is named (a plain delete there
+// TestPreflightBucketVersioning: the preflight asks --bucket for its
+// versioning status. A versioned --bucket is named (a plain delete there
 // only hides a version), and must then list the versions under the run's
 // prefix: a 501, which passes on a bucket without versioning, fails it. A
 // refused question is no error.

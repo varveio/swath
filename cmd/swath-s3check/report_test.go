@@ -147,7 +147,7 @@ func TestReportCompleteness(t *testing.T) {
 	rc := &receipt{Tool: "swath-s3check", Started: nowForTest, Endpoint: "https://s3.example.com/store", Region: "r", Bucket: "b",
 		Prefix: "swath-s3check/20261129T120000Z-beef/", Stopped: "interrupted: the checks after the last result were not run",
 		Cleanup: cleaned{State: cleanupLeft, Left: []string{`bucket "k": versions [v1] still listed`}},
-		Config:  runConfig{Seed: 7, VirtualHost: true, Anonymous: true, Mode: "read-only", Timeout: "5s"},
+		Config:  runConfig{Seed: 7, VirtualHost: true, Anonymous: true, Mode: modeJudge, Timeout: "5s"},
 		Results: []*result{{ID: "key-charset", Verdict: conforms, Findings: []finding{{Severity: remark, Text: "not judged, the store answers the write with a server error: NUL (500 InternalError)"}}}}}
 	got := renderReceipt(t, rc)
 	headline := strings.SplitN(got, "\n\n", 3)[1]
@@ -174,7 +174,7 @@ func TestReportCompleteness(t *testing.T) {
 // every fixture key would count as stored.
 func TestReportReadOnlyNeedsJournal(t *testing.T) {
 	rc := &receipt{Tool: "swath-s3check", Started: nowForTest, Endpoint: "https://s3.example.com", Region: "r", Bucket: "b",
-		Prefix: "swath-s3check/20261129T120000Z-beef/", Config: runConfig{Seed: defaultSeed, Mode: "read-only", Journal: "plant.journal"},
+		Prefix: "swath-s3check/20261129T120000Z-beef/", Config: runConfig{Seed: defaultSeed, Mode: modeJudge, Journal: "plant.journal"},
 		Completed: true, Results: []*result{{ID: "order-prefix-key", Verdict: conforms}}}
 	got := renderReceipt(t, rc)
 	for _, want := range []string{"swath-s3check fixture judge --journal plant.journal", "needs that journal"} {
@@ -244,7 +244,7 @@ func TestReportCounts(t *testing.T) {
 			{ID: "c", Verdict: deviates, Severity: stop, Findings: []finding{{Severity: stop, Text: "x"}}},
 			{ID: "h", Verdict: deviates, Severity: silent, Findings: []finding{{Severity: silent, Text: "z"}}},
 			{ID: "d", Verdict: differs, Findings: []finding{{Severity: difference, Text: "y"}}},
-			{ID: "e", Verdict: skipped, Error: "needs -versions-bucket"},
+			{ID: "e", Verdict: skipped, Error: "needs --versions-bucket"},
 			{ID: "f", Verdict: skipped, Error: "not judged, the store answers the listing with a server error: 500 InternalError"},
 			{ID: "g", Verdict: failed, Error: "429 TooManyRequests"},
 		}}
@@ -475,9 +475,9 @@ func TestReportCommandsParse(t *testing.T) {
 	}
 	reports := []string{string(golden)}
 	for _, c := range []runConfig{
-		{Seed: 7, Mode: "plant-only", Only: []string{"order-prefix-key"}, Timeout: "5s"},
-		{Seed: defaultSeed, Mode: "read-only", Journal: "plant.journal", Costly: true},
-		{Seed: defaultSeed, Mode: "read-only", VirtualHost: true, Anonymous: true, Skip: []string{"versions"}},
+		{Seed: 7, Mode: modePlant, Only: []string{"order-prefix-key"}, Timeout: "5s"},
+		{Seed: defaultSeed, Mode: modeJudge, Journal: "plant.journal", Costly: true},
+		{Seed: defaultSeed, Mode: modeJudge, VirtualHost: true, Anonymous: true, Skip: []string{"versions"}},
 	} {
 		reports = append(reports, renderReceipt(t, &receipt{Tool: "swath-s3check", Started: nowForTest, Endpoint: "https://s3.example.com", Region: "r",
 			Bucket: "b", Versions: "v", Prefix: "swath-s3check/20261129T120000Z-beef/", Target: "My Store", Config: c, Completed: true,

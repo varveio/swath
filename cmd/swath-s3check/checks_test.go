@@ -233,7 +233,7 @@ func TestErrorBodyIsNotAPage(t *testing.T) {
 }
 
 // TestCatalogDocs: each check whose basis is documented names the AWS
-// page that states its rule, and no other check names one; -list shows
+// page that states its rule, and no other check names one; list shows
 // it on the check's line.
 func TestCatalogDocs(t *testing.T) {
 	var out strings.Builder
@@ -247,7 +247,7 @@ func TestCatalogDocs(t *testing.T) {
 			t.Errorf("%s: %s, with a doc %q", c.id, c.basis, c.doc)
 		}
 		if f := strings.Fields(lines[i]); f[0] != c.id || !slices.Contains(f, cmp.Or(c.doc, "-")) {
-			t.Errorf("-list: %q lacks %s's doc", lines[i], c.id)
+			t.Errorf("list: %q lacks %s's doc", lines[i], c.id)
 		}
 	}
 }

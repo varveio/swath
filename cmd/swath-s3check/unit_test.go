@@ -99,12 +99,12 @@ func TestVersion(t *testing.T) {
 	}
 }
 
-// TestRunRoot: a run's prefix is fresh and under -prefix; an empty or
-// file-like -prefix is refused.
+// TestRunRoot: a run's prefix is fresh and under --prefix; an empty or
+// file-like --prefix is refused.
 func TestRunRoot(t *testing.T) {
 	for _, p := range []string{"", "swath-s3check"} {
 		if _, err := runRoot(p, nowForTest, 1); err == nil {
-			t.Errorf("-prefix %q accepted", p)
+			t.Errorf("--prefix %q accepted", p)
 		}
 	}
 	// 64 random bits: runs started in the same second on one bucket (a CI

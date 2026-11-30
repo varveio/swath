@@ -147,7 +147,7 @@ func TestCleanupFolderKey(t *testing.T) {
 // TestCleanupOlderJournalOps: a journal of an earlier version records
 // multipart uploads (initiate, upload, complete, done-upload), which this
 // one does not clean up. The cleanup deletes nothing and names the op, so
-// the earlier version's -cleanup can finish it.
+// the earlier version's cleanup command can finish it.
 func TestCleanupOlderJournalOps(t *testing.T) {
 	e := newEnv(t, quirks{})
 	tt := e.writer("old")
