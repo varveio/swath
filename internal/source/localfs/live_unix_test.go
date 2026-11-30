@@ -155,7 +155,7 @@ func TestWalkRefusesReplacedDirectory(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		l, err := OpenRows(st, Options{Fields: Stat})
+		l, err := st.(*Live).withRows(Options{Fields: Stat})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -186,7 +186,7 @@ func TestWalkRefusesReplacedDirectory(t *testing.T) {
 		if proven {
 			_, res, err = l.WalkDescended(context.Background(), req, emit, rows)
 		} else {
-			res, err = l.WalkRows(context.Background(), req, emit, rows)
+			res, err = l.walkRows(context.Background(), req, emit, rows)
 		}
 		if !swapped {
 			t.Fatal("the walk never handed the row of a/b/")
@@ -210,4 +210,12 @@ func TestSameDirNeedsIdentity(t *testing.T) {
 	if err := sameDir(fd, Range{}); !errors.Is(err, errNoIdentity) {
 		t.Fatalf("sameDir without an identity: %v, want errNoIdentity", err)
 	}
+}
+
+// walkRows is an ordinary walk of req.Prefix, not proven, whose rows are
+// also handed to rows, as WalkDescended hands them.
+func (l *Live) walkRows(ctx context.Context, req listing.WalkRequest, emit func(listing.WalkBatch) error, rows func([]Row)) (listing.WalkSummary, error) {
+	return live.NewSource(l, true).WalkBy(ctx, req, emit, func(ctx context.Context, w live.Walk, sink live.Sink) error {
+		return l.walk(ctx, w, sink, rows, nil)
+	})
 }

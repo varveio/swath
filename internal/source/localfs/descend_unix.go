@@ -17,16 +17,17 @@ import (
 	"github.com/varveio/swath/reader/listing"
 )
 
-// The open of each directory on a proven descent (descendProven), and the
-// read of its parent's entries that ties its name to it. Tests replace them
-// to change the tree at a known point, or to resolve names as a
-// case-insensitive filesystem does.
-var (
-	provenOpenat     = unix.Openat
-	provenReadInodes = readInodes
-)
+// provenOpenat is the open of each directory on a proven descent
+// (descendProven). Tests replace it to change the tree at a known point,
+// or to resolve names as a case-insensitive filesystem does.
+var provenOpenat = unix.Openat
 
-// WalkDescended is WalkRows over a descent that proves the path to
+// WalkDescended is a walk of req.Prefix as a source.Source over l answers
+// it, whose rows, every column the store's tier and link targets read
+// (withRows), are also handed to rows, each batch's before the walk hands
+// on its entries (rows is called concurrently from the walk's workers, and
+// a batch's rows are the walk's again once it returns), over a descent
+// that proves the path to
 // req.Prefix: from the held directory, each directory on the way, and
 // then the prefix's own, is opened by name from the one opened before it,
 // never following a symbolic link and on the held directory's device, and
@@ -136,7 +137,7 @@ func listedAs(ctx context.Context, dir int, name string, s *unix.Stat_t) error {
 
 	var ino uint64
 	listed := false
-	err = provenReadInodes(ctx, rd, func(n string, i uint64) {
+	err = readInodes(ctx, rd, func(n string, i uint64) {
 		if n == name {
 			listed, ino = true, i
 		}

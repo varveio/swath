@@ -290,10 +290,6 @@ func (l *LongPaths) add(o *LongPaths) {
 // entry is left out and counted (KeyTooLong), a directory with its subtree.
 const maxKeyBytes = 32 << 10
 
-// MaxKeyBytes is the longest key a listing keeps: an entry whose key is
-// longer is left out, a directory with its subtree, and reported unread.
-const MaxKeyBytes = maxKeyBytes
-
 // Errors is the sum of the error counters.
 func (s *Stats) Errors() int64 {
 	return s.OpenErrors + s.ReadErrors + s.StatErrors + s.Vanished + s.Changed + s.ReadlinkErrors + s.Unsafe + s.KeyTooLong

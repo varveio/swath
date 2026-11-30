@@ -154,19 +154,6 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 	return l.walk(ctx, w, sink, nil, nil)
 }
 
-// WalkRows is a walk of req.Prefix as a source.Source over l answers it,
-// whose rows, every column the store's tier and link targets read
-// (OpenRows), are also handed to rows, each batch's before the walk hands
-// on its entries. The prefix's own row is a stat of its descriptor at that
-// tier: the values its parent's listing reads. rows is called
-// concurrently from the walk's workers, and a batch's rows, their strings
-// included, are the walk's again once it returns.
-func (l *Live) WalkRows(ctx context.Context, req listing.WalkRequest, emit func(listing.WalkBatch) error, rows func([]Row)) (listing.WalkSummary, error) {
-	return live.NewSource(l, true).WalkBy(ctx, req, emit, func(ctx context.Context, w live.Walk, sink live.Sink) error {
-		return l.walk(ctx, w, sink, rows, nil)
-	})
-}
-
 // walk is Walk, which also hands its rows to rows unless it is nil, and
 // reaches its prefix by descendProven when above is not nil.
 func (l *Live) walk(ctx context.Context, w live.Walk, sink live.Sink, rows func([]Row), above *[]Restated) error {
@@ -426,9 +413,12 @@ func (l *Live) Lookup(ctx context.Context, key []byte) (listing.LookupResult, er
 }
 
 func (l *Live) lookup(ctx context.Context, key string) (listing.LookupResult, error) {
-	r, err := l.LookupRow(ctx, key)
+	r, err := l.o.Lookup(ctx, key)
 	if err != nil {
-		return listing.LookupResult{}, err
+		if ctx.Err() != nil {
+			return listing.LookupResult{}, ctx.Err()
+		}
+		return listing.LookupResult{}, fmt.Errorf("%w: %w", listing.ErrInvalidRequest, err)
 	}
 
 	switch r.State {
@@ -439,20 +429,6 @@ func (l *Live) lookup(ctx context.Context, key string) (listing.LookupResult, er
 		return listing.LookupResult{State: listing.LookupAbsent}, nil
 	}
 	return listing.LookupResult{State: listing.LookupUnknown, Reason: r.Err}, nil
-}
-
-// LookupRow says what is at exactly key as Lookup does, a present entry
-// as its row: every column the store's tier and link targets read
-// (OpenRows). It reports nothing to an objfile.Observer.
-func (l *Live) LookupRow(ctx context.Context, key string) (LookupResult, error) {
-	r, err := l.o.Lookup(ctx, key)
-	if err != nil {
-		if ctx.Err() != nil {
-			return LookupResult{}, ctx.Err()
-		}
-		return LookupResult{}, fmt.Errorf("%w: %w", listing.ErrInvalidRequest, err)
-	}
-	return r, nil
 }
 
 // SameDirectory reports whether path, resolved now (a symbolic link
@@ -469,17 +445,11 @@ func (l *Live) SameDirectory(path string) (bool, error) {
 	return at.Dev == held.Dev && at.Ino == held.Ino, nil
 }
 
-// OpenRows is s, a store OpenLive opened, reading each entry as a listing
-// of the held directory with opt's metadata tier (Fields) and LinkTarget
-// reads it. opt's other fields are not used: a walk keeps to the held
-// directory's device either way. A tier the held directory cannot be read
-// at is an error, and a store OpenLive did not open is
-// listing.ErrUnsupported.
-func OpenRows(s live.Store, opt Options) (*Live, error) {
-	l, ok := s.(*Live)
-	if !ok {
-		return nil, fmt.Errorf("%w: not a local source", listing.ErrUnsupported)
-	}
+// withRows is l reading each entry as a listing of the held directory
+// with opt's metadata tier (Fields) and LinkTarget reads it. opt's other
+// fields are not used: a walk keeps to the held directory's device either
+// way. A tier the held directory cannot be read at is an error.
+func (l *Live) withRows(opt Options) (*Live, error) {
 	o, err := OpenDir(l.o.p.heldFile, "", Options{Fields: opt.Fields, LinkTarget: opt.LinkTarget})
 	if err != nil {
 		return nil, err

@@ -37,8 +37,8 @@ type localRefresh struct {
 // A prefix longer than a listing keeps a key is listing.ErrUnsupported; one
 // that is not a directory's key below the root listing.ErrInvalidRequest.
 func (localRefresh) Replaced(prefix string, budget int64) ([]live.KeyRange, int64, error) {
-	if len(prefix) > MaxKeyBytes {
-		return nil, 0, fmt.Errorf("%w: the prefix passes the %d bytes a listing keeps of a key", listing.ErrUnsupported, MaxKeyBytes)
+	if len(prefix) > maxKeyBytes {
+		return nil, 0, fmt.Errorf("%w: the prefix passes the %d bytes a listing keeps of a key", listing.ErrUnsupported, maxKeyBytes)
 	}
 	if err := CheckBase(prefix); err != nil {
 		return nil, 0, fmt.Errorf("%w: %w", listing.ErrInvalidRequest, err)
@@ -131,10 +131,7 @@ func newCapture(src *Live, prefix string, budget int64, collected *reader.Collec
 	if err != nil {
 		return nil, err
 	}
-	store, err := OpenRows(src, opt)
-	if errors.Is(err, listing.ErrUnsupported) {
-		return nil, err
-	}
+	store, err := src.withRows(opt)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", live.ErrRefreshIncompatible, err)
 	}
@@ -282,8 +279,8 @@ func (c *capture) chargeLocked(row *Row) error {
 	return nil
 }
 
-// take retains copies of a batch of the walk's rows (Live's
-// WalkRows), until one of them disqualifies the capture, which then drops
+// take retains copies of a batch of the walk's rows (WalkDescended's
+// rows), until one of them disqualifies the capture, which then drops
 // its rows and keeps the error; the walk goes on. It is called
 // concurrently from the walk's workers.
 func (c *capture) take(rows []Row) {

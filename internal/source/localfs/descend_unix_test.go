@@ -38,7 +38,7 @@ func descended(t *testing.T, root, prefix string, hook func(name string, opened 
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := OpenRows(st, Options{Fields: Stat})
+	l, err := st.(*Live).withRows(Options{Fields: Stat})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestDescendedRefuses(t *testing.T) {
 }
 
 // walkChanging walks prefix below root at opt, by WalkDescended when
-// proven, else by WalkRows (an ordinary walk), with change run once, when
+// proven, else by walkRows (an ordinary walk), with change run once, when
 // prefix's entries have been read and before any is statted. It fails
 // the test if change never ran.
 func walkChanging(t *testing.T, root, prefix string, opt Options, proven bool, change func()) ([]string, listing.WalkSummary) {
@@ -179,7 +179,7 @@ func walkChanging(t *testing.T, root, prefix string, opt Options, proven bool, c
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := OpenRows(st, opt)
+	l, err := st.(*Live).withRows(opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func walkChanging(t *testing.T, root, prefix string, opt Options, proven bool, c
 	if proven {
 		_, sum, err = l.WalkDescended(context.Background(), req, emit, nil)
 	} else {
-		sum, err = l.WalkRows(context.Background(), req, emit, nil)
+		sum, err = l.walkRows(context.Background(), req, emit, nil)
 	}
 	if err != nil {
 		t.Fatal(err)
