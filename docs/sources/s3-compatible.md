@@ -3,8 +3,9 @@
 This page records how S3-compatible stores answer the listing checks of `swath-s3check`, the S3 listing contract
 checker. Each result is for one endpoint and configuration, on the date given. It covers the checks that ran,
 and certifies nothing else about the store. Stores change without notice: to check yours, see
-[Check an S3 implementation's listing](s3check.md). How Swath lists each of these stores, and what it does about
-their differences, is on the [Amazon S3 and S3-compatible stores](s3.md#s3-compatible-stores) page.
+[Check an S3 implementation's listing](s3check.md). How to list one of these stores with Swath is on the
+[Amazon S3 and S3-compatible stores](s3.md#s3-compatible-stores) page; what Swath does about each difference is in
+the contributor notes on [the S3 provider](../internals/providers/s3.md#support-and-differences).
 
 Uses no Swath listing code; maintained by Swath's authors.
 
@@ -81,8 +82,8 @@ it, another listing of the check, whose tokens did not repeat, left them out.
 | [versitygw](#versitygw) 1.11.0 | `d//x` listed as `d/x`, and 13 random-corpus keys as 11 others (silent); a key holding NUL answers 500 (not judged) | `long-key-bounds` skipped: 1,024-byte keys refused | at `max-keys` 2, with and without a delimiter, keys missing (silent); a continuation token already followed, and a key sent twice (stop) | ✓ | a key holding a control character listed with U+FFFD in its place: its entries missing, others listed (silent) | ✓ |
 | [Garage](#garage) 2.1.0 | ✓ | ✓ | ✓ | start-after `g/` and `g/1` return the folder `g/` (stop) | not run: no versioning | `If-None-Match: *` on an existing key, and `If-Match` with a wrong ETag or on a missing key, write (silent) |
 
-Not yet run with `swath-s3check`: Backblaze B2 (what earlier checks found is under
-[S3-compatible stores](s3.md#s3-compatible-stores) on the S3 page) and Wasabi.
+Not yet run with `swath-s3check`: Backblaze B2 (what earlier checks found is in the contributor notes on
+[the S3 provider](../internals/providers/s3.md#s3-compatible-stores)) and Wasabi.
 
 ### Test emulators
 

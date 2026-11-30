@@ -13,7 +13,7 @@ A backup tool, a sync or an inventory trusts what a listing says: that keys come
 continuation token resumes where its page ended, and that a page without one is the last. When a store breaks one
 of these rules, such a client finishes without an error and with the wrong set of objects. On 2026-11-29 a prefix
 of 2,000 keys on one hosted store, whose 1,000th key held an escape character, listed as 1,200 keys by every client
-that follows continuation tokens ([details](s3.md#s3-compatible-stores)).
+that follows continuation tokens ([details](s3-compatible.md#tigris)).
 
 ## Run it in five minutes
 

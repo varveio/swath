@@ -389,7 +389,7 @@ The limits of this build, and what has not been measured:
 - **Azure hierarchical namespaces:** no resume, `--seed-from`, `--all-versions`, `--sequential`, `--max-keys` or
   `--trace` ([Azure Blob](sources/azure.md)).
 - **Backblaze B2:** a dataset cannot be written to it, and a versions listing or a folder walk past a
-  1,024-byte key stops with B2's error ([S3-compatible stores](sources/s3.md#s3-compatible-stores)).
+  1,024-byte key stops with B2's error ([Backblaze B2](sources/s3.md#backblaze-b2)).
 - **Vercel Blob:** run against one private store; public stores and long-lived cursors are not verified, and
   OIDC is not supported ([Vercel Blob](sources/vercel.md)).
 - **Memory:** `--sort-buffer` bounds rows in flight, not resident memory ([Size a run](size-a-run.md#memory)).

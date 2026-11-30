@@ -25,7 +25,7 @@ In an unfiltered, complete listing, the first row of an S3 key's group is the on
 delete marker there means the object is deleted. Swath checks this: a store that marks a later entry of a key latest
 stops the run (exit 1, `cause` `protocol`; not resumable: list again), rather than writing a second `is_latest` row or a key's entries out of order.
 Backblaze B2 does both, and Swath repairs its pages on B2 (a `backblazeb2.com` endpoint, or `--s3-compat b2`:
-[S3-compatible stores](sources/s3.md#s3-compatible-stores)). On GCS, the last row of a name's group is the newest
+[Backblaze B2](sources/s3.md#backblaze-b2)). On GCS, the last row of a name's group is the newest
 generation; it is live (`is_latest`) only if `deleted_at` is null, and a GCS name may have no live generation. On Azure Blob
 a name's `is_latest` row, when it has one, is its last; a versioned blob that was deleted has only previous
 versions, and a soft-deleted one only `is_deleted` rows. A filter can
