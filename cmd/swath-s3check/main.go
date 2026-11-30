@@ -37,7 +37,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -1017,37 +1016,25 @@ func sameFile(a, b string) bool {
 	return errA == nil && errB == nil && absA == absB
 }
 
-// groups name the checks by what they exercise: --only and --skip take a
-// group's name for its checks, and a JUnit report gives it as each
-// check's class. Every check is in one.
-var groups = map[string]string{
-	"key-charset": "keys", "nfd-nfc-distinct": "keys", "encoding-roundtrip": "keys",
-	"order-prefix-key": "order", "order-unnormalized": "order", "order-random": "order",
-	"prefix-raw-bytes": "prefix", "prefix-invalid-utf8": "prefix",
-	"start-after-exclusive": "start-after", "start-after-byte-order": "start-after", "start-after-in-folder": "start-after",
-	"start-after-tokens": "start-after", "bounds-special": "start-after", "long-key-bounds": "start-after",
-	"delimiter-spellings": "folders", "prefixes-encoded-order": "folders", "delimiter-paginated": "folders", "delimiter-start-after": "folders",
-	"token-resume": "pages", "page-shape": "pages", "max-keys-cap": "pages",
-	"metadata": "objects", "conditional-put": "objects",
-	"versions-order": "versions", "versions-interleave": "versions", "versions-latest": "versions",
-}
-
 // selection is what --only or --skip names: check ids and groups.
-type selection struct{ ids, groups map[string]bool }
+type selection struct {
+	ids    map[string]bool
+	groups map[group]bool
+}
 
 func (s selection) empty() bool { return len(s.ids)+len(s.groups) == 0 }
 
-// parseSelection reads a comma-separated list of check ids and group
-// names given to flag.
+// parseSelection reads a comma-separated list of check ids and the
+// catalog's group names given to flag.
 func parseSelection(flag, list string, all []check) (selection, error) {
-	s := selection{map[string]bool{}, map[string]bool{}}
+	s := selection{map[string]bool{}, map[group]bool{}}
 	for _, w := range strings.Split(list, ",") {
 		switch w = strings.TrimSpace(w); {
 		case w == "":
 		case slices.ContainsFunc(all, func(c check) bool { return c.id == w }):
 			s.ids[w] = true
-		case slices.Contains(slices.Collect(maps.Values(groups)), w):
-			s.groups[w] = true
+		case slices.ContainsFunc(all, func(c check) bool { return string(c.group) == w }):
+			s.groups[group(w)] = true
 		default:
 			return s, fmt.Errorf("--%s: no check or group %q ('%s list' shows the checks)", flag, w, name)
 		}
@@ -1069,10 +1056,9 @@ func (o *options) selected() ([]check, error) {
 	}
 	var out []check
 	for _, c := range all {
-		g := groups[c.id]
 		switch {
-		case skip.ids[c.id] || skip.groups[g]:
-		case only.ids[c.id], only.groups[g] && (!c.costly || o.costly), only.empty() && (!c.costly || o.costly):
+		case skip.ids[c.id] || skip.groups[c.group]:
+		case only.ids[c.id], only.groups[c.group] && (!c.costly || o.costly), only.empty() && (!c.costly || o.costly):
 			out = append(out, c)
 		}
 	}

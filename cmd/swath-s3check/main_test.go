@@ -345,23 +345,20 @@ func TestSelection(t *testing.T) {
 		return strings.Join(out, ",")
 	}
 	for _, c := range catalog(1) {
-		if g, ok := groups[c.id]; !ok || slices.ContainsFunc(catalog(1), func(d check) bool { return d.id == g }) {
-			t.Errorf("%s: group %q", c.id, g)
+		if c.group == "" || slices.ContainsFunc(catalog(1), func(d check) bool { return d.id == string(c.group) }) {
+			t.Errorf("%s: group %q", c.id, c.group)
 		}
-	}
-	if len(groups) != len(catalog(1)) {
-		t.Errorf("%d checks grouped, %d in the catalog", len(groups), len(catalog(1)))
 	}
 	for _, c := range []struct {
 		o    options
 		want string
 	}{
-		{options{only: "folders"}, "delimiter-spellings,prefixes-encoded-order,delimiter-paginated,delimiter-start-after"},
+		{options{only: "delimiter"}, "delimiter-spellings,prefixes-encoded-order,delimiter-paginated,delimiter-start-after"},
 		{options{only: "order"}, "order-prefix-key,order-unnormalized"},
 		{options{only: "order", costly: true}, "order-prefix-key,order-unnormalized,order-random"},
 		{options{only: "order-random, versions"}, "versions-order,versions-interleave,versions-latest,order-random"},
 		{options{only: "versions", skip: "versions-latest"}, "versions-order,versions-interleave"},
-		{options{only: "objects,max-keys-cap", skip: "metadata"}, "conditional-put,max-keys-cap"},
+		{options{only: "writes,max-keys-cap", skip: "metadata"}, "conditional-put,max-keys-cap"},
 		{options{only: "nope"}, `--only: no check or group "nope"`},
 		{options{skip: "keys,"}, ""},
 	} {
@@ -370,7 +367,7 @@ func TestSelection(t *testing.T) {
 		}
 	}
 	all, _ := (&options{skip: "keys,"}).selected()
-	if len(all) != len(catalog(1))-3-2 { // the keys group, and the costly checks
+	if len(all) != len(catalog(1))-2-2 { // the keys group, and the costly checks
 		t.Errorf("--skip keys runs %d checks", len(all))
 	}
 }
