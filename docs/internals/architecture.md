@@ -91,14 +91,20 @@ at a time. `internal/live` joins the two: the `Store` a provider implements, and
 (`live.NewSource`), which package `source` defines `source.Source` on, with methods that call it. A provider's failures take the
 contract's classes through `objhttp.ListingClass`, which reads them as the command's `objhttp.Label` does. Neither
 package links the command, pflag, the registry, the run pipeline or a writer (`TestLibraryImports`).
-`github.com/varveio/swath/refresh` (`refresh.Prepare`) is the library package that writes. It names no
-provider: it asks the opened `Source`'s store for `live.Refreshable`, which each store implements in its own
-package, where its rows' type lives. The store's `live.RefreshKind` says which key ranges a prefix replaces,
-which listings it admits, and walks: `internal/source/localfs` a directory by its proven descent (Linux and macOS:
-its Windows store implements no `live.Refreshable`), the S3, GCS and Azure Blob stores a key prefix through
-`live.ObjectRefresh` and their `WalkRows`. The walk hands back its rows erased to one payload type
-(`schema.Erase`), which `refresh` writes as one part with `internal/parquetout` before
-it writes a later manifest version with SeekParquet's `ReplaceSpans`. So `refresh` links the part writer, as the
+`github.com/varveio/swath/refresh` (`refresh.Prepare`) is the library package that writes: it runs the lister on
+a prefix and writes its rows as the listing writer does. It names no provider. It asks the opened `Source`'s store
+for `live.Lister`, which each store implements in its own package in a few lines over its ordinary opener
+(`s3.Open`, `gcs.Open`, `azblob.Open`, `localfs.OpenDir`): the listing the command would open of the same prefix,
+by the same choice of engine, with the options the saved listing's collected columns and metadata tier set
+(`source.Collect`, the reverse of what each opener's report states). The opened listing comes back with its rows'
+type erased (`bind.Listing`, `bind.Erase`): the provider and the order stage run on the provider's own rows, in
+the store's package, so they spill as a listing's do, and the rows reach the sink as references
+(`schema.Erased`). `refresh` runs it through `Prepared.Run` into `parquetout.NewRouter` over that erased schema,
+whose parts it stages in the dataset directory, checks the provider's coverage report and the row counts, and
+writes a later manifest version with SeekParquet's `ReplaceSpans`. Which key ranges a prefix replaces is
+`refresh`'s own rule, by the saved listing's schema: a local tree's, in which directories have rows (read through
+the listing's `bind.Keyed` lookup), or an object store's. No source package knows a refresh. So `refresh` links
+the part writer, as the
 command does, and only the providers the program links itself: with `source/local` alone, no cloud SDK
 (`TestNoProviderLinked`). It writes the dataset directory through `internal/dataset`, beside the listing
 writer's own publication: `dataset.Dir`, the directory opened once as an `os.Root`, and its `Sub`, a directory of it

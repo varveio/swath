@@ -438,12 +438,15 @@ across ranges protects against a provider that breaks its tiling and runs on eve
 keeping each finished range's first and last key until its neighbors finish, the tree `Count` exists to
 avoid.
 
-A sink that is an `order.UnreadSink` is told each place a provider could not read and went on past, as the
-provider reports it through its emitter (`source.Unreader`, [providers](providers.md#provider-capabilities));
-a stop reports nothing (`TestCountTellsUnread`). A library walk is such a sink ([library](../library.md#walks)). For a sink that is an
-`order.Recovering`, a library walk's, a panic in a provider's `Expand` ends the count with an error that names it,
-not the process, its children dropped as at any stop (`TestCountRecoversAPanic`): a library walk runs in its
-host's process. The command's counts let a panic end the process, as they always have.
+A sink that is an `order.UnreadSink`, a count's or an ordered run's, is told each place a provider could not read
+and went on past, as the provider reports it through its emitter (`source.Unreader`,
+[providers](providers.md#provider-capabilities)); a stop reports nothing (`TestCountTellsUnread`,
+`TestRunTellsUnread`). A library walk is such a sink ([library](../library.md#walks)), and so is a library
+listing with its rows' type erased (`bind.Listing`, which a refresh runs). For a sink that is an
+`order.Recovering`, as both of those are, a panic in a provider's `Expand` ends the count or the run with an
+error that names it, not the process, its children dropped as at any stop (`TestCountRecoversAPanic`,
+`TestRunRecoversAPanic`): a library's listing runs in its host's process. The command's listings let a panic end
+the process, as they always have.
 
 ### Drawing the view
 

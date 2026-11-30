@@ -446,13 +446,14 @@ and each lookup as one metadata request, named by the program's key.
 
 `github.com/varveio/swath/refresh` lists one part of a saved listing again, through the program's opened source,
 and writes a new version of the listing in which that part's rows are current: a directory of a local listing, or
-a key prefix of an object store's (S3 and S3-compatible stores, Google Cloud Storage, Azure Blob). It writes a part
-holding the walk's rows and a complete manifest naming it beside the parts the version keeps, as row ranges of
-them (SeekParquet's row-range entries). No file of the listing changes, the version it started from still opens,
-and the new version is not current until the program records its digest. The saved listing is a local
-directory whatever its source. `Prepare` and `Prune` run on Linux, macOS and Windows; on Windows a local source
-takes no refresh yet (`Prepare` is `listing.ErrUnsupported` for it, before anything is read), and a bucket does. A
-version they wrote opens with `reader.OpenDirVersion` on every platform.
+a key prefix of an object store's (S3 and S3-compatible stores, Google Cloud Storage, Azure Blob). A refresh is a
+listing of the prefix: the source is listed as `swath list` lists it, and the rows are written as `swath list`
+writes a listing's parts. `Prepare` writes those parts and a complete manifest naming them beside the parts the
+version keeps, as row ranges of them (SeekParquet's row-range entries). No file of the listing changes, the
+version it started from still opens, and the new version is not current until the program records its digest.
+The saved listing is a local directory whatever its source. `Prepare` and `Prune` run on Linux, macOS and
+Windows, for every source a listing lists there, and a version they wrote opens with `reader.OpenDirVersion` on
+every platform.
 
 ```go
 // src is the listing's source: its root opened with local.Open, or its bucket opened with s3.Open,
@@ -462,7 +463,6 @@ res, err := refresh.Prepare(ctx, refresh.Request{
 	DatasetDir:         ds,
 	BaseManifestSHA256: base,
 	Prefix:             []byte("logs/2026/"),
-	MaxRowBytes:        64 << 20,
 	Emit:               emit, // may be nil
 })
 if err != nil {
@@ -471,61 +471,66 @@ if err != nil {
 d, err := reader.OpenDirVersion(ctx, ds, res.ManifestSHA256, seekparquet.OpenOptions{})
 ```
 
-The program makes one call for every source: `Prepare` reads the kind of `Source` and applies that kind's key
-rule.
+The program makes one call for every source: `Prepare` reads the saved listing's schema and applies the key rule
+of its kind.
 
 | | A local directory | An object store's prefix |
 |---|---|---|
-| `Prefix` | a directory's key below the root, ending in `/`: `f/` | any non-empty UTF-8 key prefix: `logs/2026-11` or `logs/`; it need not end at a `/` |
-| Keys replaced | the key `f` and every key that begins with `f/`; for each directory `p/` above it and below the root, the keys `p` and `p/`, which `Prepare` restates itself. Names that sort between them, such as `f.txt`, keep their rows | every key that begins with the prefix, one key range, and nothing else: no folder above it, no key without its trailing `/` |
-| Nothing there (`Result.Absent`) | the walk proves the directory absent: its keys are left empty, the directories above it still restated | no key begins with the prefix: the range is left empty |
-| The walk | one descent from the root, then the parallel walker from the directory the descent opened | the source's walk on the range engine, `Workers` key ranges at once (64 by default) |
-| Dated by | the walk for the directory; each directory's own open and stat for one above it | the walk |
+| `Prefix` | a directory's key below the root, ending in `/`: `f/` | any non-empty UTF-8 key prefix: `logs/2026-11` or `logs/`; it need not end at a `/` (an Azure hierarchical namespace lists directories: there it ends in `/`) |
+| Keys replaced (`Result.Replaced`) | the key `f` and every key that begins with `f/`; for each directory `p/` above it and below the root, the keys `p` and `p/`, which `Prepare` restates itself. Names that sort between them, such as `f.txt`, keep their rows | every key that begins with the prefix, one key range, and nothing else: no folder above it, no key without its trailing `/`. In an Azure hierarchical namespace, every such key after the directory's own (`logs/`), whose row its parent's listing holds |
+| Nothing there (`Result.Absent`) | nothing is at the directory's name: its keys are left empty, the directories above it still restated | no key begins with the prefix: the range is left empty |
+| The read | a lookup of each directory above, and of the directory; then the listing of what lies below it | the listing of the prefix, by the engine `swath list` uses for the store: key ranges, or folder by folder on Cloudflare R2, or directory by directory in an Azure hierarchical namespace |
+| Dated by | the whole read for the directory; each directory's own lookup for one above it | the listing |
 
-- **The listing's rows.** Each row holds what the listing's row of the same entry holds. For a local directory the
-  walk reads at the listing's metadata tier (`extensions.swath.collected`), a symbolic link's target as `swath
-  list` reads it when the listing collected `link_target`, a FIFO, socket or device as its own kind; at the `names`
-  tier a row holds its kind alone. For an object store the rows are the provider's own, as `swath list` writes
-  them, with the optional columns the listing collected: S3's `owner_id` and `owner_display_name`
+- **A listing, of any size.** The listing runs in parallel (`Workers`, the source's default when 0: 64 for an
+  object store) and its rows are put in key order as a listing's are, within `SortBuffer` bytes of memory (128 MiB
+  when 0; `command.ListOptions.SortBuffer` is the same budget); rows past it are spilled to the system's temporary
+  directory (`TMPDIR`) and removed when the call returns. The parts are cut at a listing's default size, so a
+  small prefix is one part and a large one several; a local refresh writes the rows of the directory and of those
+  above it as a small part of their own. A prefix of one page costs one list request.
+- **The listing's rows.** Each row holds what the listing's row of the same entry holds. A local directory is
+  listed at the saved listing's metadata tier (`extensions.swath.collected`), a symbolic link's target as `swath
+  list` reads it when the listing collected `link_target`. For an object store the rows are the provider's own,
+  with the optional columns the listing collected: S3's `owner_id` and `owner_display_name`
   (`--s3-fetch-owner`), Azure's `metadata`, `tags` and immutability columns.
-- **One descent, one walk (local).** The directory is reached by one descent from the source's root: each directory on the
-  way is opened by name from the one opened before it, never following a symbolic link and on the root's device,
-  its name must be one its parent lists, byte for byte, still naming the directory opened, and its row is a stat
-  of that open directory. On a case-insensitive filesystem (APFS by default) a `notes/` whose directory is `Notes/`
-  is therefore refused, not restated under a second spelling. A directory above the walked one that is absent,
-  not a directory, spelled otherwise or replaced during the descent fails the call before the walk's cost is
-  spent. The walk then reads the directory the descent opened, once.
-- **The walk's batches.** `Emit` (which may be nil) receives every batch of the walk, serially and borrowed, so
-  the program counts what it needs from the same walk the part holds. An error `Emit` returns stops the call.
-- **Only proven content.** A walk that failed, did not finish or handed on an `Unread` is `refresh.ErrIncompleteWalk`:
-  refresh a wider prefix instead. For an object store that means a page that failed, its retries spent, fails the
-  walk rather than leaving its keys out, and every key range is read to its end. For a local directory a symbolic
-  link whose target the listing collected and the walk could not read, and a directory above the walked one that
-  the descent does not prove, are too, and a directory whose entries change during the walk (one renamed or
-  replaced between the directory's read and the entry's stat) can make a refresh incomplete; the caller may simply
-  try again. An entry of unknown kind is `listing.ErrUnsupported`.
-- **A byte budget.** `MaxRowBytes` bounds the rows held until they are written, each charged 128 bytes plus its
-  key and its strings (a link target, an ETag, a storage class), and the replaced key ranges, checked before
-  anything is read; past it the call is `refresh.ErrRowBudgetExceeded`. It does not bound the walk's own memory or
-  the writer's. A local prefix longer than the 32 KiB a listing keeps of a key is `listing.ErrUnsupported`.
-- **Only a listing a complete walk can replace.** `refresh.ErrIncompatibleDataset` refuses a listing in which a
-  key the walk did not find need not be gone, or whose rows the walk does not reproduce:
+- **The directories above (local).** The row of the directory and of each directory above it is read by a lookup
+  of its key from the source's root, each directory on the way opened by name from the one before it, never
+  following a symbolic link and on the root's device. One above that is absent, not a directory or not reached
+  fails the call (`refresh.ErrIncompleteWalk`) before the listing's cost is spent, and so does a prefix that names
+  a file or a symbolic link. The listing then opens the directory from the root again: one renamed or replaced
+  between its lookup and its listing is read as what its name then holds. A name is taken as the request spells
+  it: on a filesystem that matches names without case (APFS by default, NTFS), give the prefix as the directory
+  is spelled, since a `notes/` whose directory is `Notes/` is restated under `notes/`.
+- **What was read.** `Emit` (which may be nil) receives the entries read, in batches, serially and borrowed, the
+  directory's own first for a local one, so the program counts what it needs from the same read the parts hold; a
+  place the listing could not read comes as an `Unread`, in a batch of its own. An error `Emit` returns stops the
+  call.
+- **Only proven content.** A listing that failed, did not reach the end of its scope, could not read an entry or
+  went on past a place it could not read, or whose row counts do not reconcile from the provider to the parts, is
+  `refresh.ErrIncompleteWalk`: try again, or refresh a wider prefix. For an object store a page that failed, its
+  retries spent, fails the listing rather than leaving its keys out. For a local directory a subdirectory that
+  cannot be opened or lies on another device, an entry whose stat failed, and a symbolic link whose target the
+  listing collected and the read could not read, make the refresh incomplete; an entry gone between its
+  directory's read and its stat is left out, as a listing leaves it out.
+- **Only a listing a complete read can replace.** `refresh.ErrIncompatibleDataset` refuses a saved listing in
+  which a key the refresh did not find need not be gone, or whose rows a listing of the source does not
+  reproduce:
   - of either kind: a listing of another kind of source; one whose coverage does not state its filters and
     exclusions; one that excluded a key the refresh would restate (an exclusion whose name was not UTF-8, which
     the manifest spells with U+FFFD, wherever its original bytes could lie); one whose manifest records no list of
     collected columns, or whose new manifest a reader would refuse at its default limits;
-  - a local listing filtered by anything but `--one-file-system` (which the live walk keeps to as well: a walk
-    that meets another device is incomplete), one whose metadata tier or columns the live walk does not read here
-    (the `links` tier, the `statx` tier off Linux), or one whose scope is not the whole root;
+  - a local listing filtered by anything but `--one-file-system` (which a listing from a held directory keeps to
+    as well), one whose metadata tier or columns a listing from a held directory does not read (the `names` tier
+    everywhere, the `links` tier, the `statx` tier off Linux), or one whose scope is not the whole root;
   - an object store's listing filtered by anything; one of versions, generations or soft-deleted blobs
-    (`--all-versions`); one that collected a column the walk does not read; one of another provider, bucket, or
-    Azure account or container than `Source`, as its `source` records them; one whose scope is a prefix that the
-    request's does not begin with (a listing of `logs/` takes a refresh of `logs/2026/`, not of `data/`); and a
-    source the walk does not list by key ranges: a Cloudflare R2 bucket, an Azure hierarchical namespace.
+    (`--all-versions`); one that collected a column the store's listing does not read; one of another provider,
+    bucket, or Azure account or container than `Source`, as its `source` records them; and one whose scope is a
+    prefix that the request's does not begin with (a listing of `logs/` takes a refresh of `logs/2026/`, not of
+    `data/`).
 
-  A listing that stopped early or could not read some entries is accepted: the walk is its prefix's whole content.
+  A listing that stopped early or could not read some entries is accepted: the read is its prefix's whole content.
 - **The listing's source.** A local listing records its root only as `source.uri`. When that is an absolute path
-  that names a directory now, `Source` must hold that same directory (device and inode), or the call is
+  that names a directory now, `Source` must hold that same directory, or the call is
   `refresh.ErrIncompatibleDataset`. A URI that is a label, as a held root's is, or a path no longer there checks
   nothing: that `Source` is the listing's root is then the program's to keep. An object store's listing does not
   record its endpoint: that an S3-compatible endpoint, an emulator's or a proxy's is the listing's store is the
@@ -533,23 +538,25 @@ rule.
 - **Files named by their bytes, inside the dataset directory.** `DatasetDir` is opened once, and every read and
   write of the call goes through that open directory: renaming it during the call does not move the writes (on
   Windows the directory cannot be renamed while a call holds it), and a `manifests` or `patches` that is not a
-  directory of its own (a symbolic link, or on Windows a junction) is refused. The part is
+  directory of its own (a symbolic link, or on Windows a junction) is refused. Each part is
   `patches/<sha256>.parquet` and the manifest `manifests/<sha256>.json`, each named by the SHA-256 of its bytes,
   written to a temporary file in its directory, synced, linked to its name without replacing anything (a hard
   link: the dataset directory's filesystem must have them, as NTFS does), and the directory synced (on Windows
-  flushed, as `swath list` flushes the directories it writes), the part before the manifest. A file already at the name must be a regular file holding the
-  same bytes, which is then synced, or the call fails (`fs.ErrExist`). Two calls on one listing at once both
-  succeed and may share a part. A failed call removes only its own temporary files: a part it installed stays,
-  unreferenced, and if a sync after the manifest's link fails, the complete manifest is visible under its name
-  though the call fails. A crash can leave temporary files (`.part-*.tmp`, `.manifest-*.tmp`) there.
+  flushed, as `swath list` flushes the directories it writes), the parts before the manifest. A file already at
+  the name must be a regular file holding the same bytes, which is then synced, or the call fails
+  (`fs.ErrExist`). Two calls on one listing at once both succeed and may share a part. A failed call removes its
+  own temporary files: a part it had installed stays, unreferenced, and if a sync after the manifest's link
+  fails, the complete manifest is visible under its name though the call fails. A crash can leave temporary files
+  (`.part-*.tmp`, `.manifest-*.tmp`) there.
 - **The new manifest.** Its `extensions.swath` is the base version's with `published_at` set to the call's time
   (`Result.PublishedAt`, exactly as written), `written_by` this build, the replaced key ranges added to
   `refreshed_ranges` (a later range replaces what it covers of an earlier one), each dated by the read that
   restated it, `initial_manifest_sha256` naming `manifest.json`, and no `committed_object_bytes`
-  ([the `swath` extension](dataset.md#the-swath-extension)).
+  ([the `swath` extension](dataset.md#the-swath-extension)). `Result.Replaced` is the call's own ranges, as the
+  manifest records them, for a program that measures what changed.
 - **Reading a version.** `reader.OpenDirVersion` opens a version by its digest and `view.Open` answers from it. An
   answer's evidence is the oldest window among the listing's and the refreshed ranges its keys touch, so a lookup
-  or walk inside a refreshed directory or prefix is dated by that walk. A question whose keys lie wholly in refreshed ranges
+  or walk inside a refreshed directory or prefix is dated by that read. A question whose keys lie wholly in refreshed ranges
   is proven by those complete reads even where the listing had gaps elsewhere; its evidence narrows to its key or
   prefix with `Unlocated` 0 where the ranges hold every key that begins with it. Page tokens are bound to `manifest.json`: a token continues by key at a later version,
   and one from another dataset is refused. `OpenDirVersion` refuses a `manifest.json` that carries

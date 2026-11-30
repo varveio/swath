@@ -9,13 +9,16 @@ Notable changes per release. The human summary of the current release is in the
 
 - Package `github.com/varveio/swath/refresh` (experimental): `Prepare` lists one directory of a saved local
   listing, or one key prefix of a saved S3, GCS or Azure Blob listing, again, through one call for every source,
-  and writes a new version of the listing with those rows replaced, every column as the listing holds it: a part
-  and a manifest under the listing's directory, each named by its bytes. It writes only a walk that proves the
-  prefix's content, and refuses a listing in which a key missing from the walk need not be gone. The new
-  manifest records the refreshed key ranges, each dated by its read (`refreshed_ranges`), and the digest of
-  `manifest.json` (`initial_manifest_sha256`). `refresh.Prune` removes the versions a program no longer keeps
-  and what only they named, leaving the listing as first written. Both run on Linux, macOS and Windows, where a
-  local source takes no refresh yet (`listing.ErrUnsupported`) and a bucket does
+  and writes a new version of the listing with those rows replaced, every column as the listing holds it: parts
+  and a manifest under the listing's directory, each named by its bytes. A refresh is a listing of the prefix: it
+  lists as `swath list` does, in parallel, by the engine the command uses for the store (Cloudflare R2 folder by
+  folder, an Azure hierarchical namespace directory by directory), orders the rows within `Request.SortBuffer`,
+  spilling past it, and cuts parts by size, so a prefix has no size limit. It writes only a listing that proves
+  the prefix's content, and refuses a saved listing in which a key the refresh did not find need not be gone. The
+  new manifest records the refreshed key ranges, each dated by its read (`refreshed_ranges`), which
+  `Result.Replaced` returns, and the digest of `manifest.json` (`initial_manifest_sha256`). `refresh.Prune`
+  removes the versions a program no longer keeps and what only they named, leaving the listing as first written.
+  Both run on Linux, macOS and Windows, for every source a listing lists there
   ([library guide](docs/library.md#refresh-part-of-a-saved-listing)).
 - `reader.OpenVersion` and `reader.OpenDirVersion` open a dataset at the version whose manifest has a given SHA-256:
   `manifest.json`, or `manifests/<sha256>.json` verified against its name and `manifest.json`. `reader.Metadata`
