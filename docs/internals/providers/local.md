@@ -187,7 +187,9 @@ is submitted, even if submission returns an error.
 - **The library's live source** (`OpenLive`; the public package `local`, Linux, macOS and Windows,
   `listing.ErrUnsupported` elsewhere). A `live.Store` over a held root, for `source.Source`'s `Page`,
   `Lookup` and `Walk` ([library](../../library.md#a-local-directory)). Its location, which page tokens are bound to, is
-  the root's device and inode on Unix or volume serial and file ID on Windows. Windows pages use private
+  the root's device and inode on Unix or volume serial and file index on Windows. If Windows reports a zero
+  file index, tokens are bound to that open alone. Windows treats a component that cannot round-trip through
+  UTF-16 as missing and preserves unpaired surrogates encoded as WTF-8. Windows pages use private
   enumeration handles. They keep only candidates for the current page and apply the same byte-order and
   token rules as Unix. On Unix, a page of a prefix opens its directory as `Lookup` reaches a key's
   parent (`resolve`, shared: each ancestor with `longpath.Search` and `O_NOFOLLOW`, device-checked, at most two

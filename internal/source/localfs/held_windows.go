@@ -46,10 +46,9 @@ func OpenDir(root *os.File, prefix string, opt Options) (*Opened, error) {
 	}
 	opt.OneFilesystem = true
 	p := &Provider{
-		root: ".", opt: opt, held: &dirFD{}, heldFile: root,
+		root: ".", opt: opt, native: true, held: &dirFD{}, heldFile: root,
 		prefix: prefix, dev: int64(info.VolumeSerialNumber), volumeDev: true,
 	}
-	p.heldExpand = p.expandWindowsHeld
 	b, err := bind.Provider[Range, Entry](p, &Schema)
 	if err != nil {
 		return nil, err
@@ -112,6 +111,10 @@ func openHeldRelative(parent windows.Handle, name string, access uint32) (window
 	objectName, err := windows.NewNTUnicodeString(name)
 	if err != nil {
 		return 0, err
+	}
+	// Reject lossy conversions while allowing the WTF-8 encoding of UTF-16 surrogates.
+	if objectName.String() != name {
+		return 0, windows.ERROR_FILE_NOT_FOUND
 	}
 	attr := windows.OBJECT_ATTRIBUTES{RootDirectory: parent, ObjectName: objectName, Attributes: windows.OBJ_DONT_REPARSE}
 	attr.Length = uint32(unsafe.Sizeof(attr))
@@ -410,7 +413,8 @@ func (p *Provider) openHeldLevel(ctx context.Context, key string) (*os.File, win
 	return f, reopenedInfo, nil
 }
 
-func (p *Provider) expandWindowsHeld(ctx context.Context, r Range, emit source.Emitter[Range, Entry], st *Stats) error {
+// expandNative is selected only for held Windows directories.
+func (p *Provider) expandNative(ctx context.Context, r Range, emit source.Emitter[Range, Entry], st *Stats) error {
 	prefix := strings.TrimPrefix(r.prefix, p.base)
 	if strings.Count(prefix, "/") > 1 {
 		st.DirOpens.Redescents++

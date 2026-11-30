@@ -6,6 +6,7 @@ package localfs
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -312,5 +313,80 @@ func TestWindowsHeldRootOpenFallback(t *testing.T) {
 	}
 	if first != 4 || retries != first {
 		t.Errorf("opens with OBJ_DONT_REPARSE = %d, retries = %d, want four of each", first, retries)
+	}
+}
+
+func TestWindowsHeldRootPageMaxLimit(t *testing.T) {
+	// Report the panic as a test failure so the other regressions can run.
+	defer func() {
+		if p := recover(); p != nil {
+			t.Fatalf("Page with Limit math.MaxInt panicked: %v", p)
+		}
+	}()
+	store, err := OpenLive(openWindowsTestRoot(t, t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := live.NewSource(store, true).Page(context.Background(), listing.PageRequest{Limit: math.MaxInt})
+	if err != nil || len(page.Entries) != 0 || page.Next != "" {
+		t.Fatalf("Page with Limit math.MaxInt = %+v, %v, want empty page", page, err)
+	}
+}
+
+func TestWindowsHeldRootLookupEncoding(t *testing.T) {
+	path := t.TempDir()
+	const surrogate = "\xed\xa0\x80"
+	mk(t, path, "\ufffd", false)
+	mk(t, path, "dir\ufffd/file", false)
+	mk(t, path, surrogate, false)
+	store, err := OpenLive(openWindowsTestRoot(t, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := live.NewSource(store, true)
+	for _, key := range []string{"\xff", "dir\xff/file"} {
+		r, err := src.Lookup(context.Background(), []byte(key))
+		if err != nil || r.State != listing.LookupAbsent || r.Entry != nil || r.Reason != nil {
+			t.Errorf("Lookup(%q) = %+v, %v, want absent", key, r, err)
+		}
+	}
+	r, err := src.Lookup(context.Background(), []byte(surrogate))
+	if err != nil || r.State != listing.LookupPresent || r.Entry == nil || string(r.Entry.Key) != surrogate {
+		t.Errorf("Lookup(%q) = %+v, %v, want present under the exact key", surrogate, r, err)
+	}
+}
+
+func TestWindowsHeldRootTokenWithoutFileIndex(t *testing.T) {
+	getInfo := liveRootInfo
+	t.Cleanup(func() { liveRootInfo = getInfo })
+	liveRootInfo = func(root *os.File) (windows.ByHandleFileInformation, error) {
+		info, err := getInfo(root)
+		info.FileIndexHigh, info.FileIndexLow = 0, 0
+		return info, err
+	}
+	first, second := t.TempDir(), t.TempDir()
+	mk(t, first, "b", false)
+	mk(t, first, "c", false)
+	mk(t, second, "a", false)
+	a, err := OpenLive(openWindowsTestRoot(t, first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := OpenLive(openWindowsTestRoot(t, second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	src := live.NewSource(a, true)
+	page, err := src.Page(ctx, listing.PageRequest{Limit: 1})
+	if err != nil || page.Next == "" || len(page.Entries) != 1 || string(page.Entries[0].Key) != "b" {
+		t.Fatalf("first page = %+v, %v, want b and a continuation", page, err)
+	}
+	req := listing.PageRequest{Limit: 1, Token: page.Next}
+	if next, err := src.Page(ctx, req); err != nil || len(next.Entries) != 1 || string(next.Entries[0].Key) != "c" || next.Next != "" {
+		t.Fatalf("continuation on first root = %+v, %v, want c and no continuation", next, err)
+	}
+	if other, err := live.NewSource(b, true).Page(ctx, req); !errors.Is(err, listing.ErrInvalidToken) {
+		t.Errorf("continuation on second root = %+v, %v, want ErrInvalidToken", other, err)
 	}
 }

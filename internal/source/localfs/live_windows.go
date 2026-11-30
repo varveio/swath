@@ -5,6 +5,7 @@ package localfs
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"os"
 	"slices"
@@ -26,6 +27,8 @@ type Live struct {
 
 var _ live.Store = (*Live)(nil)
 
+var liveRootInfo = heldRootInfo
+
 // OpenLive uses the caller's open directory for pages, lookups and walks.
 // The caller retains ownership and keeps the handle open until Close.
 func OpenLive(root *os.File) (live.Store, error) {
@@ -33,12 +36,17 @@ func OpenLive(root *os.File) (live.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	info, err := heldRootInfo(root)
+	info, err := liveRootInfo(root)
 	if err != nil {
 		return nil, err
 	}
 	id := uint64(info.FileIndexHigh)<<32 | uint64(info.FileIndexLow)
-	return &Live{o: o, location: fmt.Sprintf("local\x00%d\x00%d", info.VolumeSerialNumber, id)}, nil
+	location := fmt.Sprintf("local\x00%d\x00%d", info.VolumeSerialNumber, id)
+	if id == 0 {
+		// A filesystem without a file index cannot identify this root across opens.
+		location = "local\x00open\x00" + rand.Text()
+	}
+	return &Live{o: o, location: location}, nil
 }
 
 func (l *Live) Location() string { return l.location }
@@ -97,7 +105,7 @@ func (l *Live) List(ctx context.Context, prefix []byte, token string, limit int)
 	trim := func() {
 		slices.SortFunc(kids, func(a, b candidate) int { return strings.Compare(a.key, b.key) })
 		kids = slices.CompactFunc(kids, func(a, b candidate) bool { return a.key == b.key })
-		if len(kids) > limit+1 {
+		if len(kids) > limit {
 			kids = kids[:limit+1]
 		}
 	}

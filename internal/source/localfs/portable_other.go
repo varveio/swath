@@ -6,10 +6,7 @@
 package localfs
 
 import (
-	"context"
 	"os"
-
-	"github.com/varveio/swath/internal/source"
 )
 
 // No native engine yet: getattrlistbulk(2) on macOS and directory
@@ -18,10 +15,6 @@ import (
 const nativeEngine = false
 
 type chunk struct{}
-
-func (p *Provider) expandNative(ctx context.Context, r Range, e source.Emitter[Range, Entry], st *Stats) error {
-	return p.expandPortable(ctx, r, e, st)
-}
 
 func disposeChunk(Range) {}
 
