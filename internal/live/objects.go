@@ -73,11 +73,21 @@ func (k *ObjectRefresh[P]) Replaced(prefix string, budget int64) ([]KeyRange, in
 // leaves out keys that a walk of the prefix lists.
 func (k *ObjectRefresh[P]) Filtered(reader.Filter) bool { return false }
 
-// Admit refuses a listing that is not the provider's listing of current
+// Read refuses a listing that is not the provider's listing of current
 // objects of the store's bucket, whose scope does not hold prefix, or that
-// collected a column or tier a walk here does not read, and returns the
-// read of prefix with the listing's columns.
-func (k *ObjectRefresh[P]) Admit(m reader.Metadata, prefix string, budget int64) (RefreshWalk, error) {
+// collected a column or tier a walk here does not read, and otherwise
+// reads prefix with the listing's columns (objectCapture).
+func (k *ObjectRefresh[P]) Read(ctx context.Context, m reader.Metadata, prefix string, budget int64, workers int, emit func(listing.WalkBatch) error) (RefreshRead, error) {
+	c, err := k.admit(m, prefix, budget)
+	if err != nil {
+		return RefreshRead{}, err
+	}
+	return c.read(ctx, workers, emit)
+}
+
+// admit is Read's refusal, and the capture of prefix that reads the
+// listing's columns.
+func (k *ObjectRefresh[P]) admit(m reader.Metadata, prefix string, budget int64) (*objectCapture[P], error) {
 	if string(m.SchemaID) != k.Schema.ID {
 		return nil, fmt.Errorf("%w: the listing's schema is %s, a refresh of this source writes %s", ErrRefreshIncompatible, m.SchemaID, k.Schema.ID)
 	}
@@ -132,7 +142,7 @@ func scopeHolds(s *reader.Scope, prefix string) error {
 
 // objectCapture retains the rows of one walk of an object store's prefix,
 // each with every column a listing of the same objects writes. It is
-// used once, by Read (RefreshWalk).
+// used once, by read.
 type objectCapture[P any] struct {
 	prefix string
 	schema *schema.Schema[P]
@@ -145,23 +155,12 @@ type objectCapture[P any] struct {
 	err       error
 }
 
-// Read walks the prefix once with workers, handing emit every batch, and
+// read walks the prefix once with workers, handing emit every batch, and
 // returns the rows to write, in key order, with the walk's window for the
 // one replaced range.
-func (c *objectCapture[P]) Read(ctx context.Context, workers int, emit func(listing.WalkBatch) error) (RefreshRead, error) {
-	var emitErr error
-	hand := func(b listing.WalkBatch) error {
-		if emit == nil {
-			return nil
-		}
-		emitErr = emit(b)
-		return emitErr
-	}
-	summary, walkErr := c.walk(ctx, listing.WalkRequest{Prefix: []byte(c.prefix), Workers: workers}, hand, c.take)
+func (c *objectCapture[P]) read(ctx context.Context, workers int, emit func(listing.WalkBatch) error) (RefreshRead, error) {
+	summary, walkErr := c.walk(ctx, listing.WalkRequest{Prefix: []byte(c.prefix), Workers: workers}, emit, c.take)
 	out := RefreshRead{Summary: summary}
-	if emitErr != nil {
-		return out, emitErr
-	}
 	if err := c.check(summary, walkErr); err != nil {
 		return out, err
 	}
@@ -203,9 +202,10 @@ func (c *objectCapture[P]) take(rows []schema.Row[P]) {
 // one that failed (a source that cannot be walked as the listing was, a
 // Cloudflare R2 bucket or an Azure hierarchical namespace,
 // ErrRefreshIncompatible; any other failure ErrRefreshIncomplete), did not
-// finish, handed on an Unread, has rows unlocated or a key twice. A
-// capture the walk disqualified returns that error. It sorts the retained
-// rows.
+// finish, handed on an Unread or has rows unlocated. A capture the walk
+// disqualified returns that error. It sorts the retained rows: the walk
+// hands each range's rows in order, no key twice (Count), and the ranges
+// in no order.
 func (c *objectCapture[P]) check(summary listing.WalkSummary, walkErr error) error {
 	if c.err != nil {
 		return c.err
@@ -223,10 +223,5 @@ func (c *objectCapture[P]) check(summary listing.WalkSummary, walkErr error) err
 	}
 
 	slices.SortFunc(c.rows, func(a, b schema.Row[P]) int { return strings.Compare(a.Key, b.Key) })
-	for i := 1; i < len(c.rows); i++ {
-		if c.rows[i-1].Key == c.rows[i].Key {
-			return fmt.Errorf("%w: the walk repeated a key", ErrRefreshIncomplete)
-		}
-	}
 	return nil
 }

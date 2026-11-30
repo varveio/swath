@@ -221,14 +221,19 @@ func Prepare(ctx context.Context, req Request) (Result, error) {
 	if err := admitCoverage(meta.Coverage, k.Filtered, ranges); err != nil {
 		return Result{}, err
 	}
-	w, err := k.Admit(meta, prefix, req.MaxRowBytes-held)
-	if err != nil {
-		return Result{}, err
+	var emitErr error
+	emit := func(b listing.WalkBatch) error {
+		if req.Emit != nil {
+			emitErr = req.Emit(b)
+		}
+		return emitErr
 	}
-
-	read, err := w.Read(ctx, req.Workers, req.Emit)
+	read, err := k.Read(ctx, meta, prefix, req.MaxRowBytes-held, req.Workers, emit)
 	res := Result{Summary: read.Summary, Absent: read.Absent}
-	if err != nil {
+	switch {
+	case emitErr != nil:
+		return res, emitErr
+	case err != nil:
 		return res, err
 	}
 

@@ -70,11 +70,20 @@ func (localRefresh) Filtered(f reader.Filter) bool {
 	return f.Filter == "one_file_system"
 }
 
-// Admit refuses a listing that is not a local one, or whose scope is not
-// the whole root, and returns the capture of prefix that reads its tier
-// and columns from the source, which must hold the listing's root
-// (checkRoot).
-func (k localRefresh) Admit(m reader.Metadata, prefix string, budget int64) (live.RefreshWalk, error) {
+// Read refuses a listing that is not a local one, or whose scope is not
+// the whole root, or whose root the source does not hold (checkRoot), and
+// otherwise reads prefix at the listing's tier and columns (capture).
+func (k localRefresh) Read(ctx context.Context, m reader.Metadata, prefix string, budget int64, workers int, emit func(listing.WalkBatch) error) (live.RefreshRead, error) {
+	c, err := k.admit(m, prefix, budget)
+	if err != nil {
+		return live.RefreshRead{}, err
+	}
+	return c.read(ctx, workers, emit)
+}
+
+// admit is Read's refusal, and the capture of prefix that reads the
+// listing's tier and columns.
+func (k localRefresh) admit(m reader.Metadata, prefix string, budget int64) (*capture, error) {
 	if m.SchemaID != reader.LocalV1 || m.Source == nil || m.Source.Kind == nil || *m.Source.Kind != "local" {
 		return nil, fmt.Errorf("%w: not a local listing", live.ErrRefreshIncompatible)
 	}
@@ -185,27 +194,16 @@ func readAs(c *reader.Collected) (Options, bool, error) {
 	return opt, false, nil
 }
 
-// Read walks the capture's prefix once with workers, handing emit every
+// read walks the capture's prefix once with workers, handing emit every
 // batch, through a descent that proves the path to it and restates every
 // directory above it (Live.WalkDescended), and returns the rows to
 // write, in key order (the ancestors', then the directory's unless it is
 // absent), and the windows of replacedRanges' ranges: two per ancestor,
 // by its read on the descent, then the directory's two, by the walk. The
 // summary is the walk's whenever the walk ran, also with an error.
-func (c *capture) Read(ctx context.Context, workers int, emit func(listing.WalkBatch) error) (live.RefreshRead, error) {
-	var emitErr error
-	hand := func(b listing.WalkBatch) error {
-		if emit == nil {
-			return nil
-		}
-		emitErr = emit(b)
-		return emitErr
-	}
-	above, summary, walkErr := c.store.WalkDescended(ctx, listing.WalkRequest{Prefix: []byte(c.prefix), Workers: workers}, hand, c.take)
+func (c *capture) read(ctx context.Context, workers int, emit func(listing.WalkBatch) error) (live.RefreshRead, error) {
+	above, summary, walkErr := c.store.WalkDescended(ctx, listing.WalkRequest{Prefix: []byte(c.prefix), Workers: workers}, emit, c.take)
 	out := live.RefreshRead{Summary: summary}
-	if emitErr != nil {
-		return out, emitErr
-	}
 
 	absent, err := c.check(summary, walkErr)
 	if err != nil {

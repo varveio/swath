@@ -43,22 +43,17 @@ type RefreshKind interface {
 	Replaced(prefix string, budget int64) ([]KeyRange, int64, error)
 	// Filtered reports whether a listing filtered by f takes a refresh.
 	Filtered(f reader.Filter) bool
-	// Admit refuses, with ErrRefreshIncompatible, a listing whose rows a
-	// read of prefix does not reproduce, or which the store is not the
-	// source of, and returns the read that does, its rows held within
-	// budget bytes.
-	Admit(m reader.Metadata, prefix string, budget int64) (RefreshWalk, error)
+	// Read refuses, with ErrRefreshIncompatible, a listing (m) whose rows
+	// a read of prefix does not reproduce, or which the store is not the
+	// source of, before anything is read. Otherwise it walks prefix once
+	// with workers, handing emit every batch, its rows held within budget
+	// bytes, and returns what it read; the summary is the walk's whenever
+	// the walk ran, also with an error. An error of emit's stops the walk,
+	// and the error returned then need not be emit's.
+	Read(ctx context.Context, m reader.Metadata, prefix string, budget int64, workers int, emit func(listing.WalkBatch) error) (RefreshRead, error)
 }
 
-// RefreshWalk is one admitted read of a prefix, used once.
-type RefreshWalk interface {
-	// Read walks the prefix once with workers, handing emit, which may be
-	// nil, every batch, and returns what it read. The summary is the
-	// walk's whenever the walk ran, also with an error.
-	Read(ctx context.Context, workers int, emit func(listing.WalkBatch) error) (RefreshRead, error)
-}
-
-// RefreshRead is what a RefreshWalk read.
+// RefreshRead is what a RefreshKind's Read read.
 type RefreshRead struct {
 	// Summary is the walk's.
 	Summary listing.WalkSummary
