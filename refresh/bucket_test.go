@@ -7,24 +7,32 @@ package refresh_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	seekparquet "github.com/varveio/seekparquet/go"
 
 	"github.com/varveio/swath/command"
 	"github.com/varveio/swath/internal/replay/server"
 	"github.com/varveio/swath/internal/replay/store"
 	"github.com/varveio/swath/internal/replay/store/memstore"
+	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 	"github.com/varveio/swath/reader/view"
 	"github.com/varveio/swath/refresh"
@@ -77,12 +85,16 @@ type bucket struct {
 	// without the account; the GCS one is endpoint + "/storage/v1/".
 	endpoint string
 	fail     atomic.Pointer[func(*http.Request) bool]
+	// lists counts the list requests the proxy passed on, by their prefix
+	// parameter.
+	mu    sync.Mutex
+	lists map[string]int
 }
 
 // serveBucket serves s until the test ends.
 func serveBucket(t *testing.T, s state) *bucket {
 	t.Helper()
-	b := &bucket{}
+	b := &bucket{lists: map[string]int{}}
 	b.set(t, s)
 	srv, err := server.New(server.Config{
 		Bucket: bucketName, Host: "127.0.0.1", MetricsPort: -1,
@@ -111,10 +123,17 @@ func serveBucket(t *testing.T, s state) *bucket {
 
 	target, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", srv.Port()))
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.ErrorLog = log.New(io.Discard, "", 0) // a walk cancelled by a failure drops its other requests
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f := b.fail.Load(); f != nil && (*f)(r) {
 			w.WriteHeader(http.StatusForbidden)
 			return
+		}
+		if q := r.URL.Query(); q.Has("prefix") {
+			b.mu.Lock()
+			b.lists[q.Get("prefix")]++
+			b.mu.Unlock()
+			capPage(r, q)
 		}
 		proxy.ServeHTTP(w, r)
 	}))
@@ -153,6 +172,47 @@ func (b *bucket) failWhen(f func(*http.Request) bool) {
 		return
 	}
 	b.fail.Store(&f)
+}
+
+// pageCap is the most keys the proxy lets one list answer hold, so that a
+// prefix of a few hundred keys spans pages in every provider's protocol.
+const pageCap = 100
+
+// capPage lowers the page size r, a list request with query q, asks for to
+// pageCap: S3's max-keys and GCS's maxResults when larger, and Azure's
+// maxresults, which a client may leave to the service's 5,000.
+func capPage(r *http.Request, q url.Values) {
+	for _, name := range []string{"max-keys", "maxResults"} {
+		if v, err := strconv.Atoi(q.Get(name)); err == nil && v > pageCap {
+			q.Set(name, strconv.Itoa(pageCap))
+		}
+	}
+	if q.Get("comp") == "list" {
+		if v, err := strconv.Atoi(q.Get("maxresults")); err != nil || v > pageCap {
+			q.Set("maxresults", strconv.Itoa(pageCap))
+		}
+	}
+	r.URL.RawQuery = q.Encode()
+}
+
+// listed is how many list requests of prefix the proxy has passed on.
+func (b *bucket) listed(prefix string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.lists[prefix]
+}
+
+// continued reports whether r continues a listing: it carries S3's
+// continuation token or start-after, GCS's page token or start offset,
+// or Azure's marker.
+func continued(r *http.Request) bool {
+	q := r.URL.Query()
+	for _, name := range []string{"continuation-token", "start-after", "pageToken", "startOffset", "marker", "startFrom"} {
+		if q.Get(name) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // swapStore is a bucket's current objects as the replay's store.
@@ -414,8 +474,12 @@ func TestPrepareBucketMatchesFreshListing(t *testing.T) {
 					version := first
 					var res refresh.Result
 					for _, prefix := range tc.refreshes {
+						sent := b.listed(prefix)
 						res = prepareBucket(t, src, ds, version, prefix)
 						version = res.ManifestSHA256
+						if prefix == "big/" && b.listed(prefix)-sent < 2 {
+							t.Errorf("the refresh of big/ sent %d list requests, want several", b.listed(prefix)-sent)
+						}
 					}
 					if res.Absent != tc.absent {
 						t.Errorf("Absent %v, want %v", res.Absent, tc.absent)
@@ -454,4 +518,230 @@ func prepareBucket(t *testing.T, src *source.Source, ds, base, prefix string) re
 		t.Fatalf("Prepare %s: %v", prefix, err)
 	}
 	return res
+}
+
+// TestPrepareBucketRefuses: a walk that a failed page or emit stops is
+// ErrIncompleteWalk, or emit's error, and leaves no version; a listing of
+// another bucket or provider, of versions, filtered, without its list of
+// collected columns or with one a walk does not read, or scoped to a
+// prefix the request's does not begin with is ErrIncompatibleDataset; a
+// prefix that is not UTF-8 is listing.ErrInvalidRequest.
+func TestPrepareBucketRefuses(t *testing.T) {
+	for _, p := range providers {
+		t.Run(p.name, func(t *testing.T) {
+			noCredentials(t)
+			ctx := context.Background()
+			b := serveBucket(t, baseState())
+			src := openBucket(t, p, b)
+			req := func(ds, prefix string) refresh.Request {
+				return refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: initialDigest(t, ds), Prefix: []byte(prefix), Workers: 4, MaxRowBytes: 1 << 24}
+			}
+
+			ds := listBucket(t, p, b)
+			b.failWhen(func(r *http.Request) bool {
+				return strings.HasPrefix(r.URL.Query().Get("prefix"), "big/") && continued(r)
+			})
+			_, err := refresh.Prepare(ctx, req(ds, "big/"))
+			b.failWhen(nil)
+			if !errors.Is(err, refresh.ErrIncompleteWalk) {
+				t.Fatalf("a page refused: %v, want ErrIncompleteWalk", err)
+			}
+			stop := errors.New("stop")
+			r := req(ds, "big/")
+			r.Emit = func(listing.WalkBatch) error { return stop }
+			if _, err := refresh.Prepare(ctx, r); !errors.Is(err, stop) {
+				t.Fatalf("emit stopped the walk: %v, want its error", err)
+			}
+			assertNoVersion(t, ds)
+			if _, err := refresh.Prepare(ctx, req(ds, "a/\xff")); !errors.Is(err, listing.ErrInvalidRequest) {
+				t.Fatalf("a prefix that is not UTF-8: %v, want ErrInvalidRequest", err)
+			}
+
+			for _, c := range []struct {
+				name string
+				edit func(ext map[string]any)
+				list func(*command.ListOptions)
+			}{
+				{"another bucket", func(ext map[string]any) {
+					src := ext["source"].(map[string]any)
+					src["container"], src["uri"] = "other", strings.Replace(src["uri"].(string), bucketName, "other", 1)
+				}, nil},
+				{"another account or bucket in the URI alone", func(ext map[string]any) {
+					src := ext["source"].(map[string]any)
+					src["uri"] = strings.Replace(src["uri"].(string), "://", "://x", 1)
+				}, nil},
+				{"another kind of source", func(ext map[string]any) { ext["source"].(map[string]any)["kind"] = "local" }, nil},
+				{"no list of collected columns", func(ext map[string]any) { delete(ext, "collected") }, nil},
+				{"a column a walk does not read", func(ext map[string]any) { ext["collected"] = map[string]any{"columns": []string{"content_language"}} }, nil},
+				{"a metadata tier", func(ext map[string]any) { ext["collected"] = map[string]any{"metadata": "stat", "columns": []string{}} }, nil},
+				{"filtered", nil, func(o *command.ListOptions) { o.MinSize = new(int64(2)) }},
+				{"scoped to another prefix", nil, func(o *command.ListOptions) { o.Source = p.uri + "/keep/" }},
+			} {
+				ds := listBucket(t, p, b, func(o *command.ListOptions) {
+					if c.list != nil {
+						c.list(o)
+					}
+				})
+				if c.edit != nil {
+					editManifest(t, ds, c.edit)
+				}
+				if _, err := refresh.Prepare(ctx, req(ds, "a/b/")); !errors.Is(err, refresh.ErrIncompatibleDataset) {
+					t.Errorf("%s: %v, want ErrIncompatibleDataset", c.name, err)
+				}
+			}
+
+			ds = listBucket(t, p, b)
+			versions := map[string]reader.SchemaID{"s3": reader.S3VersionsV1, "gcs": reader.GCSGenerationsV1, "azure": reader.AzureVersionsV1}
+			editSchemaID(t, ds, string(versions[p.name]))
+			if _, err := refresh.Prepare(ctx, req(ds, "a/b/")); !errors.Is(err, refresh.ErrIncompatibleDataset) {
+				t.Errorf("a listing of versions: %v, want ErrIncompatibleDataset", err)
+			}
+
+			for _, other := range providers {
+				if other.name == p.name {
+					continue
+				}
+				ds := listBucket(t, other, b)
+				if _, err := refresh.Prepare(ctx, req(ds, "a/b/")); !errors.Is(err, refresh.ErrIncompatibleDataset) {
+					t.Errorf("a listing through %s: %v, want ErrIncompatibleDataset", other.name, err)
+				}
+			}
+		})
+	}
+}
+
+// TestPrepareBucketScopedListing: a listing of the prefix "a/" takes a
+// refresh of a prefix inside it, whose rows are a fresh listing's.
+func TestPrepareBucketScopedListing(t *testing.T) {
+	for _, p := range providers {
+		t.Run(p.name, func(t *testing.T) {
+			noCredentials(t)
+			s := baseState()
+			b := serveBucket(t, s)
+			scoped := func(o *command.ListOptions) { o.Source = p.uri + "/a/" }
+			ds := listBucket(t, p, b, scoped)
+			s.put("GLACIER", 4, "a/b/2", "a/b/9")
+			b.set(t, s)
+
+			res := prepareBucket(t, openBucket(t, p, b), ds, initialDigest(t, ds), "a/b/")
+			fresh := listBucket(t, p, b, scoped)
+			compareRows(t, "the refreshed rows", rawRows(t, openDataset(t, ds, res.ManifestSHA256), "a/"), rawRows(t, openDataset(t, fresh, initialDigest(t, fresh)), "a/"))
+		})
+	}
+}
+
+// TestPrepareBucketVersions: a refresh of an unchanged prefix writes the
+// part the version it builds on names, with every row of the listing's
+// (S3's owner columns included when the listing collected them); a page
+// token issued before a refresh continues after it, by key, over the new
+// rows; Prune removes a version no longer kept and keeps the one kept.
+func TestPrepareBucketVersions(t *testing.T) {
+	for _, p := range providers {
+		t.Run(p.name, func(t *testing.T) {
+			noCredentials(t)
+			ctx := context.Background()
+			s := baseState()
+			b := serveBucket(t, s)
+			var opts []func(*command.ListOptions)
+			if p.name == "s3" {
+				opts = append(opts, func(o *command.ListOptions) { o.S3FetchOwner = true })
+			}
+			ds := listBucket(t, p, b, opts...)
+			first := initialDigest(t, ds)
+			initial := rawRows(t, openDataset(t, ds, first), "big/")
+			src := openBucket(t, p, b)
+
+			r1 := prepareBucket(t, src, ds, first, "big/")
+			r2 := prepareBucket(t, src, ds, r1.ManifestSHA256, "big/")
+			if a, b := patchOf(t, ds, r1.ManifestSHA256), patchOf(t, ds, r2.ManifestSHA256); a != b {
+				t.Fatalf("an unchanged prefix wrote %s, then %s", a, b)
+			}
+			compareRows(t, "the unchanged prefix", rawRows(t, openPart(t, ds, r1.ManifestSHA256), "big/"), rawRows(t, openDataset(t, ds, first), "big/"))
+			if p.name == "s3" {
+				for key, cols := range rawRows(t, openPart(t, ds, r1.ManifestSHA256), "big/") {
+					if !strings.HasPrefix(cols["owner_id"], "owner-") {
+						t.Fatalf("%s: owner_id %q, want the listing's owner", key, cols["owner_id"])
+					}
+					break
+				}
+			}
+
+			page, err := openVersion(t, ds, first).Page(ctx, listing.PageRequest{Prefix: []byte("big/"), Limit: 10})
+			if err != nil || page.Next == "" {
+				t.Fatalf("first page: %v, next %q", err, page.Next)
+			}
+			last := string(page.Entries[len(page.Entries)-1].Key)
+			s.del(t, "big/0010", "big/0012")
+			s.put("GLACIER", 8, "big/0011", "big/00105")
+			b.set(t, s)
+			r3 := prepareBucket(t, src, ds, r2.ManifestSHA256, "big/")
+			next, err := openVersion(t, ds, r3.ManifestSHA256).Page(ctx, listing.PageRequest{Prefix: []byte("big/"), Limit: 10, Token: page.Next})
+			if err != nil {
+				t.Fatalf("the token after a refresh: %v", err)
+			}
+			fresh := listBucket(t, p, b, opts...)
+			var want []string
+			for _, e := range walkEntries(t, openVersion(t, fresh, initialDigest(t, fresh)), "big/") {
+				if string(e.Key) > last && len(want) < 10 {
+					want = append(want, describe(e))
+				}
+			}
+			var got []string
+			for _, e := range next.Entries {
+				got = append(got, describe(e))
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("the page after %q:\n got %q\nwant %q", last, got, want)
+			}
+
+			if err := refresh.Prune(ctx, ds, []string{r3.ManifestSHA256}); err != nil {
+				t.Fatal(err)
+			}
+			for _, v := range []string{r1.ManifestSHA256, r2.ManifestSHA256} {
+				if _, err := reader.OpenDirVersion(ctx, ds, v, seekparquet.OpenOptions{}); err == nil {
+					t.Fatalf("version %s still opens after Prune", v)
+				}
+			}
+			compareRows(t, "the kept version", rawRows(t, openDataset(t, ds, r3.ManifestSHA256), "big/"), rawRows(t, openDataset(t, fresh, initialDigest(t, fresh)), "big/"))
+			compareRows(t, "manifest.json after Prune", rawRows(t, openDataset(t, ds, first), "big/"), initial)
+		})
+	}
+}
+
+// walkEntries is every entry at or under prefix in inv, in key order.
+func walkEntries(t *testing.T, inv *view.Inventory, prefix string) []listing.Entry {
+	t.Helper()
+	var out []listing.Entry
+	if _, err := inv.Walk(context.Background(), listing.WalkRequest{Prefix: []byte(prefix), Workers: 1}, func(b listing.WalkBatch) error {
+		for _, e := range b.Entries {
+			e.Key = slices.Clone(e.Key)
+			out = append(out, e)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	slices.SortFunc(out, func(a, b listing.Entry) int { return strings.Compare(string(a.Key), string(b.Key)) })
+	return out
+}
+
+// editSchemaID rewrites manifest.json's schema_id.
+func editSchemaID(t *testing.T, ds, id string) {
+	t.Helper()
+	path := filepath.Join(ds, seekparquet.ManifestName)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := seekparquet.ParseManifest(raw, seekparquet.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.SchemaID = id
+	if raw, err = seekparquet.MarshalManifest(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
