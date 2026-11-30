@@ -11,9 +11,9 @@
 // a manifest under the listing's directory, which stays a local directory,
 // named by its SHA-256, which reader.OpenDirVersion opens.
 //
-// Prepare and Prune run on Linux and macOS. Elsewhere, Windows included,
-// they are listing.ErrUnsupported for every source; a version they wrote
-// opens with reader.OpenDirVersion on every platform.
+// Prepare and Prune run on Linux, macOS and Windows. On Windows a local
+// source takes no refresh yet (listing.ErrUnsupported); a bucket does. A
+// version they wrote opens with reader.OpenDirVersion on every platform.
 //
 // A local directory whose entries change during the walk (one renamed or
 // replaced between the directory's read and the entry's stat) can make a
@@ -30,6 +30,7 @@ import (
 
 	seekparquet "github.com/varveio/seekparquet/go"
 
+	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
@@ -129,16 +130,16 @@ type Result struct {
 // ErrIncompatibleDataset. Rows, and the replaced key ranges, beyond
 // req.MaxRowBytes are ErrRowBudgetExceeded, the ranges checked before
 // anything is read. A malformed request is listing.ErrInvalidRequest; a
-// source no refresh lists, a local prefix longer than a listing keeps a
-// key, and a platform other than Linux and macOS are
-// listing.ErrUnsupported. An error Emit returns stops the call and is
-// returned.
+// source no refresh lists (a local one on Windows included) and a local
+// prefix longer than a listing keeps a key are listing.ErrUnsupported. An
+// error Emit returns stops the call and is returned.
 //
 // The part and the manifest are named by the SHA-256 of their bytes,
 // created if absent and never replaced, and durable on return: each is
 // synced and linked under its name, its directory and the dataset
 // directory synced, the part before the manifest, all through
-// req.DatasetDir opened once, never following a symbolic link.
+// req.DatasetDir opened once, never following a symbolic link or a
+// junction; its filesystem must have hard links (NTFS has).
 // Concurrent calls on one listing may share a part. A failed call removes
 // only its own temporary files; a crash can leave some, which Prune
 // removes.
@@ -156,12 +157,12 @@ func Prepare(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 
-	dir, err := openDatasetDir(req.DatasetDir)
+	dir, err := dataset.OpenDir(req.DatasetDir)
 	if err != nil {
 		return Result{}, fmt.Errorf("refresh: the dataset directory: %w", err)
 	}
 	defer dir.Close()
-	base, err := reader.OpenVersion(ctx, dir.source(), req.BaseManifestSHA256, seekparquet.OpenOptions{})
+	base, err := reader.OpenVersion(ctx, dir.Source(), req.BaseManifestSHA256, seekparquet.OpenOptions{})
 	if err != nil {
 		return Result{}, fmt.Errorf("refresh: the base version: %w", err)
 	}

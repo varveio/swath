@@ -100,8 +100,11 @@ its Windows store implements no `live.Refreshable`), the S3, GCS and Azure Blob 
 (`schema.Erase`), which `refresh` writes as one part with `internal/parquetout` before
 it writes a later manifest version with SeekParquet's `ReplaceSpans`. So `refresh` links the part writer, as the
 command does, and only the providers the program links itself: with `source/local` alone, no cloud SDK
-(`TestNoProviderLinked`). It writes the dataset directory through descriptors it holds open, on Linux and macOS
-only: elsewhere `Prepare` and `Prune` are `listing.ErrUnsupported` for every source.
+(`TestNoProviderLinked`). It writes the dataset directory through `internal/dataset`, beside the listing
+writer's own publication: `dataset.Dir`, the directory opened once as an `os.Root`, and its `Sub`, a directory of it
+opened as one of its own (not through a link), whose `Install` creates a file under a name it keeps (a hard link,
+never a replacement, an existing file verified by its bytes) and syncs the directories with `SyncDirIn`, which
+flushes them on Windows as the listing writer does. It runs on Linux, macOS and Windows.
 
 `Source.Walk` lists a prefix flat. A store (`live.Store`) builds a provider of its own for each call,
 over its shared client (S3's, GCS's and Azure's `Live.Walk`: the range engine with no seed and no probes, Azure's

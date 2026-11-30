@@ -14,8 +14,8 @@ Notable changes per release. The human summary of the current release is in the
   prefix's content, and refuses a listing in which a key missing from the walk need not be gone. The new
   manifest records the refreshed key ranges, each dated by its read (`refreshed_ranges`), and the digest of
   `manifest.json` (`initial_manifest_sha256`). `refresh.Prune` removes the versions a program no longer keeps
-  and what only they named, leaving the listing as first written. Both run on Linux and macOS, and are
-  `listing.ErrUnsupported` elsewhere, Windows included
+  and what only they named, leaving the listing as first written. Both run on Linux, macOS and Windows, where a
+  local source takes no refresh yet (`listing.ErrUnsupported`) and a bucket does
   ([library guide](docs/library.md#refresh-part-of-a-saved-listing)).
 - `reader.OpenVersion` and `reader.OpenDirVersion` open a dataset at the version whose manifest has a given SHA-256:
   `manifest.json`, or `manifests/<sha256>.json` verified against its name and `manifest.json`. `reader.Metadata`

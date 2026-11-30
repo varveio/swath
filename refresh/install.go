@@ -10,13 +10,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
 
 	seekparquet "github.com/varveio/seekparquet/go"
 
+	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/parquetout"
 	"github.com/varveio/swath/internal/schema"
 )
@@ -28,28 +28,24 @@ const (
 	manifestDir = "manifests"
 )
 
-// afterLink runs after install links a file, before its directory is
-// synced. Tests replace it to change the dataset directory at that point.
-var afterLink = func(dir, name string) {}
-
 // writePart writes rows, in key order, as one part of a listing of schema
 // s (an erased one: schema.Erase) and installs it as
 // patches/<sha256>.parquet in d (install). It returns the part as a
 // replacement for a manifest: the zero Replacement when there are no rows.
-func writePart(ctx context.Context, d *datasetDir, s *schema.Schema[schema.Ref], rows []schema.Row[schema.Ref]) (seekparquet.Replacement, error) {
+func writePart(ctx context.Context, d *dataset.Dir, s *schema.Schema[schema.Ref], rows []schema.Row[schema.Ref]) (seekparquet.Replacement, error) {
 	if len(rows) == 0 {
 		return seekparquet.Replacement{}, nil
 	}
-	dir, err := d.child(partDir, true)
+	dir, err := d.Sub(partDir, true)
 	if err != nil {
-		return seekparquet.Replacement{}, err
+		return seekparquet.Replacement{}, fmt.Errorf("refresh: %w", err)
 	}
 	defer dir.Close()
 	tmp, f, err := createTemp(dir, ".part-")
 	if err != nil {
 		return seekparquet.Replacement{}, err
 	}
-	defer dir.remove(tmp)
+	defer dir.Remove(tmp)
 
 	part, err := parquetout.WriteFile(ctx, f, s, rows) // syncs and closes f
 	if err != nil {
@@ -65,20 +61,20 @@ func writePart(ctx context.Context, d *datasetDir, s *schema.Schema[schema.Ref],
 
 // writeManifest installs b as manifests/<sha256>.json in d (install)
 // through a synced temporary file and returns its SHA-256.
-func writeManifest(ctx context.Context, d *datasetDir, b []byte) (string, error) {
+func writeManifest(ctx context.Context, d *dataset.Dir, b []byte) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	dir, err := d.child(manifestDir, true)
+	dir, err := d.Sub(manifestDir, true)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("refresh: %w", err)
 	}
 	defer dir.Close()
 	tmp, f, err := createTemp(dir, ".manifest-")
 	if err != nil {
 		return "", err
 	}
-	defer dir.remove(tmp)
+	defer dir.Remove(tmp)
 
 	_, err = f.Write(b)
 	if err == nil {
@@ -99,12 +95,12 @@ func writeManifest(ctx context.Context, d *datasetDir, b []byte) (string, error)
 // createTemp creates a new file in dir named prefix, random hex digits
 // and ".tmp", readable by all, and returns its name and the file open for
 // writing. The caller removes it.
-func createTemp(dir *childDir, prefix string) (string, *os.File, error) {
+func createTemp(dir *dataset.Sub, prefix string) (string, *os.File, error) {
 	for range 10 {
 		var b [8]byte
 		rand.Read(b[:])
 		name := prefix + hex.EncodeToString(b[:]) + ".tmp"
-		f, err := dir.create(name)
+		f, err := dir.Create(name)
 		if errors.Is(err, fs.ErrExist) {
 			continue
 		}
@@ -117,55 +113,12 @@ func createTemp(dir *childDir, prefix string) (string, *os.File, error) {
 }
 
 // install gives tmp, a synced file in dir whose bytes have the SHA-256
-// sum, the name name, without replacing anything there: a hard link, which
-// fails when the name exists. A file already at name must be a regular
-// file whose bytes have the same SHA-256, checked on one descriptor that
-// is then synced, since the call that linked it may not have finished; else
-// install fails with an error that matches fs.ErrExist. Then dir is synced
-// through its own descriptor, checked to be still the directory at its
-// name in the dataset directory, and the dataset directory synced
-// (childDir.sync). The caller removes tmp.
-func install(dir *childDir, tmp, name, sum string) error {
-	err := dir.link(tmp, name)
-	if errors.Is(err, fs.ErrExist) {
-		err = holds(dir, name, sum)
-	}
-	if err != nil {
+// sum, the name name and makes it durable, never replacing a file there
+// (dataset.Sub.Install): a file already at name must have the same
+// bytes, else the error matches fs.ErrExist. The caller removes tmp.
+func install(dir *dataset.Sub, tmp, name, sum string) error {
+	if err := dir.Install(tmp, name, sum); err != nil {
 		return fmt.Errorf("refresh: %w", err)
-	}
-	afterLink(dir.name, name)
-	if err := dir.sync(); err != nil {
-		return fmt.Errorf("refresh: sync after %s: %w", name, err)
 	}
 	return nil
 }
-
-// holds checks that name in dir is a regular file whose bytes have the
-// SHA-256 sum, reading it through one descriptor (childDir.open), which it
-// then syncs.
-func holds(dir *childDir, name, sum string) error {
-	f, err := dir.open(name)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return err
-	}
-	if got := hex.EncodeToString(h.Sum(nil)); got != sum {
-		return fmt.Errorf("%s: %w with other bytes (sha256 %s)", name, fs.ErrExist, got)
-	}
-	return f.Sync()
-}
-
-// sourceFile is an open file of a dataset directory and its size, as a
-// seekparquet.SourceFile.
-type sourceFile struct {
-	*os.File
-	size int64
-}
-
-// Size is the file's size when it was opened.
-func (f sourceFile) Size() int64 { return f.size }

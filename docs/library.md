@@ -450,9 +450,9 @@ a key prefix of an object store's (S3 and S3-compatible stores, Google Cloud Sto
 holding the walk's rows and a complete manifest naming it beside the parts the version keeps, as row ranges of
 them (SeekParquet's row-range entries). No file of the listing changes, the version it started from still opens,
 and the new version is not current until the program records its digest. The saved listing is a local
-directory whatever its source. `Prepare` and `Prune` run on Linux and macOS; elsewhere, Windows included, they are
-`listing.ErrUnsupported` for every source, a local one or a bucket, before any request. A version they wrote opens
-with `reader.OpenDirVersion` on every platform.
+directory whatever its source. `Prepare` and `Prune` run on Linux, macOS and Windows; on Windows a local source
+takes no refresh yet (`Prepare` is `listing.ErrUnsupported` for it, before anything is read), and a bucket does. A
+version they wrote opens with `reader.OpenDirVersion` on every platform.
 
 ```go
 // src is the listing's source: its root opened with local.Open, or its bucket opened with s3.Open,
@@ -531,11 +531,13 @@ rule.
   record its endpoint: that an S3-compatible endpoint, an emulator's or a proxy's is the listing's store is the
   program's to keep.
 - **Files named by their bytes, inside the dataset directory.** `DatasetDir` is opened once, and every read and
-  write of the call goes through that open directory: renaming it during the call does not move the writes, and a
-  `manifests` or `patches` that is not a directory of its own (a symbolic link) is refused. The part is
+  write of the call goes through that open directory: renaming it during the call does not move the writes (on
+  Windows the directory cannot be renamed while a call holds it), and a `manifests` or `patches` that is not a
+  directory of its own (a symbolic link, or on Windows a junction) is refused. The part is
   `patches/<sha256>.parquet` and the manifest `manifests/<sha256>.json`, each named by the SHA-256 of its bytes,
-  written to a temporary file in its directory, synced, linked to its name without replacing anything, and the
-  directory synced, the part before the manifest. A file already at the name must be a regular file holding the
+  written to a temporary file in its directory, synced, linked to its name without replacing anything (a hard
+  link: the dataset directory's filesystem must have them, as NTFS does), and the directory synced (on Windows
+  flushed, as `swath list` flushes the directories it writes), the part before the manifest. A file already at the name must be a regular file holding the
   same bytes, which is then synced, or the call fails (`fs.ErrExist`). Two calls on one listing at once both
   succeed and may share a part. A failed call removes only its own temporary files: a part it installed stays,
   unreferenced, and if a sync after the manifest's link fails, the complete manifest is visible under its name
@@ -572,7 +574,7 @@ if err := refresh.Prune(ctx, ds, []string{current}); err != nil {
 - **Checked before anything goes.** Each kept version is opened first, as `reader.OpenDirVersion` opens it: a
   digest that is not 64 lowercase hex digits is `listing.ErrInvalidRequest`, and one that names no version of
   this listing fails the call with nothing removed. A `manifests` or `patches` that is not a directory of its own
-  (a symbolic link) is refused, also before anything is removed.
+  (a symbolic link, or on Windows a junction) is refused, also before anything is removed.
 - **Only its own names.** It removes `<sha256>.json` in `manifests`, `<sha256>.parquet` in `patches`, and their
   `.manifest-*.tmp` and `.part-*.tmp` files; any other name is left. Manifests go first, then parts, each
   directory synced after, so a crash leaves no kept version naming a removed part; then each directory left
@@ -580,7 +582,8 @@ if err := refresh.Prune(ctx, ds, []string{current}); err != nil {
   nothing more.
 - **The program's part.** Keep every version the program still records or may open; run no `Prepare`
   on the listing while `Prune` runs (a preparation's part may be removed before its manifest names it); and stop
-  reading versions it removes. Linux and macOS only, as `Prepare`.
+  reading versions it removes (on Windows a file another program holds open without delete sharing cannot be
+  removed, and the call fails). Linux, macOS and Windows, as `Prepare`.
 
 ## Run the command line
 

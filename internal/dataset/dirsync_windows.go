@@ -74,3 +74,11 @@ func flushDir(d *os.File, sync func(faults.File) error) error {
 	w := os.NewFile(uintptr(h), d.Name())
 	return errors.Join(sync(w), w.Close())
 }
+
+// openNonblock: no file opened to be read blocks here (a named pipe has no
+// name in a directory).
+const openNonblock = 0
+
+// verifyFlag is how Sub.Install opens a file it verifies and then syncs:
+// FlushFileBuffers needs write access.
+const verifyFlag = os.O_RDWR

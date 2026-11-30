@@ -12,6 +12,7 @@ import (
 
 	seekparquet "github.com/varveio/seekparquet/go"
 
+	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 )
@@ -31,9 +32,9 @@ import (
 // lowercase hex digits is listing.ErrInvalidRequest, and one that names
 // no version of the listing fails the call before anything is removed.
 // The dataset directory is opened once and manifests and patches as
-// directories of their own, never through a symbolic link (one is
-// refused, before anything is removed); a file is removed only when its
-// name is one a preparation gives: <sha256>.json in manifests,
+// directories of their own, never through a symbolic link or a junction
+// (one is refused, before anything is removed); a file is removed only
+// when its name is one a preparation gives: <sha256>.json in manifests,
 // <sha256>.parquet in patches, and their temporary files. Manifests go
 // before parts, each directory synced after, so a crash leaves no kept
 // manifest naming a removed part. Removing what is already gone is not an
@@ -51,7 +52,7 @@ func Prune(ctx context.Context, datasetDir string, keep []string) error {
 		}
 		kept[k] = true
 	}
-	d, err := openDatasetDir(datasetDir)
+	d, err := dataset.OpenDir(datasetDir)
 	if err != nil {
 		return fmt.Errorf("refresh: the dataset directory: %w", err)
 	}
@@ -85,22 +86,22 @@ func Prune(ctx context.Context, datasetDir string, keep []string) error {
 
 // removeEmpty removes each of dirs that Prune left empty from d, and then
 // syncs d. A directory that holds anything stays.
-func removeEmpty(d *datasetDir, dirs ...*childDir) error {
+func removeEmpty(d *dataset.Dir, dirs ...*dataset.Sub) error {
 	removed := false
 	for _, c := range dirs {
 		if c == nil {
 			continue
 		}
-		r, err := c.removeIfEmpty()
+		r, err := c.RemoveIfEmpty()
 		if err != nil {
-			return fmt.Errorf("refresh: remove %s: %w", c.name, err)
+			return fmt.Errorf("refresh: remove %s: %w", c.Name(), err)
 		}
 		removed = removed || r
 	}
 	if !removed {
 		return nil
 	}
-	if err := d.sync(); err != nil {
+	if err := d.Sync(); err != nil {
 		return fmt.Errorf("refresh: sync the dataset directory: %w", err)
 	}
 	return nil
@@ -109,7 +110,7 @@ func removeEmpty(d *datasetDir, dirs ...*childDir) error {
 // namedPaths opens manifest.json and each kept version, which must all
 // open, and returns the paths, relative to the dataset directory, of the
 // parts they name.
-func namedPaths(ctx context.Context, d *datasetDir, kept map[string]bool) (map[string]bool, error) {
+func namedPaths(ctx context.Context, d *dataset.Dir, kept map[string]bool) (map[string]bool, error) {
 	named := map[string]bool{}
 	add := func(ds *reader.Dataset) {
 		for _, f := range ds.Metadata().Manifest.Files() {
@@ -117,7 +118,7 @@ func namedPaths(ctx context.Context, d *datasetDir, kept map[string]bool) (map[s
 		}
 	}
 
-	initial, err := reader.Open(ctx, d.source(), seekparquet.OpenOptions{})
+	initial, err := reader.Open(ctx, d.Source(), seekparquet.OpenOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("refresh: manifest.json: %w", err)
 	}
@@ -126,7 +127,7 @@ func namedPaths(ctx context.Context, d *datasetDir, kept map[string]bool) (map[s
 		return nil, err
 	}
 	for k := range kept {
-		v, err := reader.OpenVersion(ctx, d.source(), k, seekparquet.OpenOptions{})
+		v, err := reader.OpenVersion(ctx, d.Source(), k, seekparquet.OpenOptions{})
 		if err != nil {
 			return nil, fmt.Errorf("refresh: kept version %s: %w", k, err)
 		}
@@ -138,27 +139,30 @@ func namedPaths(ctx context.Context, d *datasetDir, kept map[string]bool) (map[s
 	return named, nil
 }
 
-// existingChild opens the directory name of d as childDir does, nil when
-// it is not there.
-func existingChild(d *datasetDir, name string) (*childDir, error) {
-	c, err := d.child(name, false)
+// existingChild opens the directory name of d as dataset.Dir.Sub does,
+// nil when it is not there.
+func existingChild(d *dataset.Dir, name string) (*dataset.Sub, error) {
+	c, err := d.Sub(name, false)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
-	return c, err
+	if err != nil {
+		return nil, fmt.Errorf("refresh: %w", err)
+	}
+	return c, nil
 }
 
 // removeUnnamed removes from dir, when there is one, each file named
 // <sha256><suffix> and each temporary file named tmp*.tmp that keep, given
 // the file's name and its digest (empty for a temporary file), does not
 // hold, then syncs dir. Other names are left.
-func removeUnnamed(dir *childDir, tmp, suffix string, keep func(name, digest string) bool) error {
+func removeUnnamed(dir *dataset.Sub, tmp, suffix string, keep func(name, digest string) bool) error {
 	if dir == nil {
 		return nil
 	}
-	names, err := dir.names()
+	names, err := dir.Names()
 	if err != nil {
-		return fmt.Errorf("refresh: %s: %w", dir.name, err)
+		return fmt.Errorf("refresh: %s: %w", dir.Name(), err)
 	}
 	for _, name := range names {
 		digest, ok := strings.CutSuffix(name, suffix)
@@ -170,12 +174,12 @@ func removeUnnamed(dir *childDir, tmp, suffix string, keep func(name, digest str
 		if (!temporary && !version) || keep(name, digest) {
 			continue
 		}
-		if err := dir.remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("refresh: %s/%s: %w", dir.name, name, err)
+		if err := dir.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("refresh: %s/%s: %w", dir.Name(), name, err)
 		}
 	}
-	if err := dir.sync(); err != nil {
-		return fmt.Errorf("refresh: sync %s: %w", dir.name, err)
+	if err := dir.Sync(); err != nil {
+		return fmt.Errorf("refresh: sync %s: %w", dir.Name(), err)
 	}
 	return nil
 }
