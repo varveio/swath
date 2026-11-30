@@ -289,7 +289,9 @@ byte order except in two cases:
 `start-after=S` returned the keys whose sort form is above the raw bytes of S, without a key equal to S on the first
 page only: `start-after=k5` returned `k6`…`k9` and then `k`; `start-after=k9` returned `k`, `k:`, `k;`; with
 `start-after=site/0000/` over 1,020 keys R2 returned `site/0000/` on the second page. The rule is fitted to these
-listings; Cloudflare documents none of it. The prefix-key order has been reported by others
+listings. Cloudflare documents that R2 NFC-normalizes key names before storing, so that equivalent names are one
+object ([Unicode interoperability](https://developers.cloudflare.com/r2/reference/unicode-interoperability/), read 2026-11-30; an earlier text of this entry said it documents none of
+this), but not the listing order, as far as we found. The prefix-key order has been reported by others
 ([Cloudflare Community](https://community.cloudflare.com/t/r2-listobjectsv2-returns-keys-in-non-standard-lexicographical-order/941399),
 [litestream-rs #342](https://github.com/emschwartz/litestream-rs/issues/342)); no answer from Cloudflare was found.
 A delimited listing whose prefix is the NFC form of an NFD-named folder timed out twice (20 and 60 s); the same

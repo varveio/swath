@@ -136,10 +136,18 @@ checks expect both.
 
 Its listing order is not byte order: a key that is a prefix of another sorts among the keys it begins (`a.jpg`
 after `a.jpg.orig`), and keys sort by their Unicode NFC form. `start-after`, prefixes and delimiters follow that
-order and form, so keys are skipped without a sign. R2 keeps one object for the NFD and NFC spellings of a name: a
-GET of the NFD spelling returns the NFC one, and the listing holds one key for both. `nfd-nfc-distinct` reports
-that as a difference (AWS keeps both, without promising to), while `order-unnormalized`, `prefixes-encoded-order`
-and `order-random`, which plant both spellings and expect both listed, report the folded one as missing (silent).
+order and form, so keys are skipped without a sign. Cloudflare does not document this order, as far as we found.
+
+R2 keeps one object for the NFD and NFC spellings of a name. That is its documented design: "Based on feedback
+from our users, we have chosen to NFC-normalize key names before storing by default." ([Unicode
+interoperability](https://developers.cloudflare.com/r2/reference/unicode-interoperability/), read 2026-11-30). A
+GET of the NFD spelling returns what was uploaded under the NFC one, and the listing holds one key for both: the
+NFC spelling, which the check uploads last, as Cloudflare says a listing returns the last one uploaded.
+`nfd-nfc-distinct` reports the folding as a difference (AWS keeps both, without promising to), while
+`order-unnormalized`, `prefixes-encoded-order` and `order-random`, which plant both spellings and expect both
+listed, report the folded one as missing (silent): documented or not, a client that follows S3's rules loses a key
+without a sign.
+
 One delimited listing of `delimiter-spellings` answered 500 `InternalError` while the check's prefix listed; the
 check's other listings were judged.
 
