@@ -233,7 +233,9 @@ the default finished a median 31 s against 41 s for a window that never bound
 recovery bound. The drainer, having drained and handed on every admitted tile, admits the
 next regardless (`forced`), so a window smaller than one tile still lists, a tile at a time, and the run cannot
 stop on the window. A tile not yet admitted is not queued work: the range engine counts a tile queued only once
-admitted. Once the window binds (it refused a tile; for the rest of the run), idle workers are demand only for a range whose remainder holds two
+admitted. Once the window binds (it refused a tile, for the rest of the run: a worker's refusal and the one the
+drainer forced a tile past alike, since which asks first is scheduling; with spill off, not before the first rows
+are measured), idle workers are demand only for a range whose remainder holds two
 tiles or more (a coarse cut's tile, the open frontier) or that listed past its prior's count, and its children
 (a grown region, whose remainder is unknown), which split for them as any range does
 (`keyrange` `TestPlanSplitsBehindTheWindow`); a tile-sized range is not sliced for them (`split.skipped.window`):
@@ -241,7 +243,10 @@ while the window binds, the output, not the listing, sets the pace, and slicing 
 overfetch. Measured on a production list of 85.9M keys at 2,048 workers under a 10 % spill cap before this
 rule: the held workers sliced the admitted tiles below a page (48,190 bounded splits, 27,447 empty upper children,
 47 % of the keys overfetched, 1.39 requests per 1,000 keys against 1.08 uncapped) (`TestPlanManyWorkersFewTiles`:
-256 workers, a window of a few tiles, the requests of one worker). The workers at the window wait on a condition
+256 workers, a window of a few tiles, the requests of one worker and no split). While a forced admission did not
+bind, a run whose drainer forced the first tile before a worker asked sliced the tiles until a worker was refused:
+155 of 200 runs of that test on 18 cores split, up to 1,013 requests against 888 (`order`
+`TestForcedAdmissionBinds`). The workers at the window wait on a condition
 of their own and are woken as room comes back, one per tile released, one when the tile refused fits its rows
 (with durable spill, also one once the spill gate that refused a tile no longer refuses), the next after each
 admission, one per child queued, one per spill credit, and all at a stop or the plan's end, not at every step of

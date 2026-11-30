@@ -26,8 +26,9 @@ import (
 // has grown to growthFactor times its expectation; otherwise it waits at
 // the window, holding no range. The drainer, having drained every admitted
 // tile, admits one regardless (forced), so a window smaller than a tile
-// still lists. The window is an admission heuristic, not a storage bound:
-// a tile already listing keeps listing whatever it holds.
+// still lists; the refusal it overrode binds the window as a worker's does.
+// The window is an admission heuristic, not a storage bound: a tile already
+// listing keeps listing whatever it holds.
 
 // growthFactor is how far past its expected rows a tile's held rows go
 // before it counts as grown: no tile is admitted while a grown one is held.
@@ -146,9 +147,10 @@ type window[R, P any] struct {
 	units, rows atomic.Int64
 }
 
-// bind tells the plan when the window binds: from its first refusal once
-// rows are measured, for the rest of the run (source.Planner's Bound: idle
-// workers are then not demand for slicing the tiles admitted; mu held).
+// bind tells the plan when the window binds: from its first refusal, a
+// forced admission's included, with spill on or once rows are measured, for
+// the rest of the run (source.Planner's Bound: idle workers are then not
+// demand for slicing the tiles admitted; mu held).
 // It does not lapse at each admission, nor when the plan ends: a window
 // that refused admits as tiles are written, the output sets the pace, and
 // a lapse would hand every idle worker to the tiles still listing.
@@ -320,11 +322,16 @@ func (o *run[R, P]) admitTile(force bool) (int, error) {
 		return admitFailed, err
 	case done:
 		return admitDone, nil
+	}
+	if why != "" && (o.sp != nil || w.rows.Load() > 0) {
+		// A refusal binds, the drainer's forced past it too: who asks
+		// first is scheduling. Not the empty window of a run without
+		// spill before its first rows.
+		w.bind(true)
+	}
+	switch {
 	case !ok && why != "":
 		w.why = why
-		if !force && (o.sp != nil || w.rows.Load() > 0) {
-			w.bind(true) // not the empty window of a run without spill before its first rows
-		}
 		return admitRefused, nil
 	case !ok:
 		return admitNone, nil

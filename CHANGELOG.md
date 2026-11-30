@@ -279,6 +279,13 @@ Notable changes per release. The human summary of the current release is in the
   diagnostics gain `dir_opens` (`opened`, `redescents`, `refused`, `failed` by reason, `peak_kept`, `max_kept`).
   Windows is unchanged.
 
+- A run seeded from a counted prior (`--seed-from`) whose frontier window refused a tile to the drainer before
+  any worker asked (a window smaller than one tile, as under a small spill cap at the start of a run) no longer
+  sends extra requests. The drainer admits a tile past the refusal once every other is drained (`window.forced`),
+  but that refusal did not bind the window as a worker's does, so the idle workers split the tiles admitted until
+  a worker was refused: 256 workers sent up to 14 % more requests than one worker for the same 40,000 keys
+  (`split.accepted_bounded`, empty children). The window now binds on either refusal (#653).
+
 ### Libraries
 
 - The repository is one Go module, `github.com/varveio/swath`, and it is importable: its `go.mod` carries no

@@ -22,7 +22,9 @@ import (
 // tells the window est[i] (rows[i] when unset). ready tiles are readable
 // (-1: all; a test raises it and calls wake), failAt fails Next at that
 // tile (-1: never); hold[i], when set, holds tile i after its first page
-// until closed.
+// until closed. refused counts the tiles the window refused (admit said
+// no), boundAfter the refusals counted when the window first told the plan
+// it binds (-1: never).
 type planned struct {
 	tiles, page int
 	rows, est   []int
@@ -31,10 +33,12 @@ type planned struct {
 	hold        map[int]chan struct{}
 	sizes       source.PlanSizes
 
-	mu       sync.Mutex
-	next     int
-	ready    int
-	wake     func()
+	mu                  sync.Mutex
+	next                int
+	ready               int
+	wake                func()
+	refused, boundAfter int
+
 	listing  atomic.Int64 // tiles in Expand
 	finished atomic.Int64 // tiles listed through
 	// held is the tiles waiting on their hold now, heldByDrainer of them
@@ -43,7 +47,7 @@ type planned struct {
 }
 
 func newPlanned(tiles, rows, page int) *planned {
-	p := &planned{tiles: tiles, page: page, failAt: -1, ready: -1, hold: map[int]chan struct{}{}}
+	p := &planned{tiles: tiles, page: page, failAt: -1, ready: -1, hold: map[int]chan struct{}{}, boundAfter: -1}
 	for range tiles {
 		p.rows = append(p.rows, rows)
 		p.est = append(p.est, rows)
@@ -54,7 +58,14 @@ func newPlanned(tiles, rows, page int) *planned {
 func (p *planned) Planner() source.Planner[int] { return p }
 func (p *planned) Root() int                    { return -1 }
 func (p *planned) Sizes() source.PlanSizes      { return p.sizes }
-func (p *planned) Bound(bool)                   {}
+
+func (p *planned) Bound(on bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if on && p.boundAfter < 0 {
+		p.boundAfter = p.refused
+	}
+}
 
 func (p *planned) Start(_ context.Context, wake func()) func() {
 	p.mu.Lock()
@@ -74,6 +85,7 @@ func (p *planned) Next(admit func(int64) bool) (int, bool, bool, error) {
 	case p.ready >= 0 && p.next >= p.ready:
 		return 0, false, false, nil
 	case !admit(int64(p.est[p.next])):
+		p.refused++
 		return 0, false, false, nil
 	}
 	p.next++
@@ -208,6 +220,52 @@ func TestWindowSmallerThanATile(t *testing.T) {
 	}
 	if w := st.Window; w == nil || w.Tiles != 12 || w.Forced != 12 || w.PeakTiles != 1 {
 		t.Fatalf("window %+v", w)
+	}
+}
+
+// TestForcedAdmissionBinds: the drainer reaches the plan before any worker
+// asks the window, which is smaller than a tile (half a small spill cap):
+// it admits the first tile past the refusal, and that refusal binds the
+// window as a worker's would, so the plan is told before any worker is
+// refused. The workers wait idle on a plan with nothing readable; the tiles
+// become readable without a wake, so only the drainer goes on.
+func TestForcedAdmissionBinds(t *testing.T) {
+	const workers = 2
+	p := newPlanned(6, 1000, 100)
+	p.ready = 0
+	parked := make(chan struct{})
+	idle := 0
+	hookWait = func(site string) {
+		if site == waitIdle {
+			if idle++; idle == workers {
+				close(parked)
+			}
+		}
+	}
+	engaged := false
+	hookBeforeDrain = func() {
+		select {
+		case <-parked:
+			engaged = true
+		case <-time.After(prompt):
+		}
+		p.mu.Lock()
+		p.ready = -1
+		p.mu.Unlock()
+	}
+	defer func() { hookWait, hookBeforeDrain = nil, nil }()
+	st, got, err := runPlanned(t, p, Options{Workers: workers, Budget: 300, SpillDir: t.TempDir(), SpillMax: 64 << 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !engaged {
+		t.Fatal("the workers did not wait idle before the drainer reached the plan")
+	}
+	if !slices.Equal(got, p.keys()) {
+		t.Fatalf("%d keys, want %d", len(got), len(p.keys()))
+	}
+	if w := st.Window; w == nil || w.Forced == 0 || p.boundAfter != 0 {
+		t.Fatalf("window %+v: the plan told the window binds after %d refusals (-1: never), want at the first forced admission", w, p.boundAfter)
 	}
 }
 
