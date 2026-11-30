@@ -7,24 +7,14 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
-- Package `github.com/varveio/swath/refresh` (experimental): `Prepare` lists one part of a saved listing again,
-  through one call for every source. For an object store's listing (S3 and S3-compatible stores, Google Cloud
-  Storage, a flat Azure Blob namespace) it lists one key prefix and replaces every key that begins with it, from a
-  complete walk on the range engine whose rows are the provider's own, with the optional columns the listing
-  collected; a listing of another bucket, account or provider, of versions, filtered, scoped elsewhere, or of an
-  R2 bucket or a hierarchical namespace is refused. For a local listing it lists one directory again, restating the directories above it from the one descent that reaches it (each name as its
-  parent lists it, so a case-insensitive filesystem's other spelling is refused), and writes a new version of the
-  listing with those rows replaced: a part `patches/<sha256>.parquet` and a manifest `manifests/<sha256>.json`,
-  each named by its bytes, created if absent and never replaced, all through the dataset directory opened once.
-  Each row holds every column the listing holds for that entry. It writes only a walk that proves the directory's
-  content, within a byte budget, hands the program the walk's batches, and refuses a listing whose filters,
-  exclusions, scope or columns make a key missing from the walk not a deletion, or whose root path names another
-  directory than the source's. Every directory its walk enters must be the one its parent's read statted (a
-  directory moved and replaced meanwhile, or one without an inode to check, makes the walk incomplete). The new
-  manifest's `extensions.swath` records the refreshed key ranges, each with the window of the read that restated it
-  (`refreshed_ranges`), and the digest of `manifest.json` (`initial_manifest_sha256`). `refresh.Prune` removes the
-  later versions a program no longer keeps, the parts only they named and any temporary files, leaving
-  `manifest.json` and what it names, and removes `manifests/` and `patches/` when it leaves them empty.
+- Package `github.com/varveio/swath/refresh` (experimental): `Prepare` lists one directory of a saved local
+  listing, or one key prefix of a saved S3, GCS or Azure Blob listing, again, through one call for every source,
+  and writes a new version of the listing with those rows replaced, every column as the listing holds it: a part
+  and a manifest under the listing's directory, each named by its bytes. It writes only a walk that proves the
+  prefix's content, and refuses a listing in which a key missing from the walk need not be gone. The new
+  manifest records the refreshed key ranges, each dated by its read (`refreshed_ranges`), and the digest of
+  `manifest.json` (`initial_manifest_sha256`). `refresh.Prune` removes the versions a program no longer keeps
+  and what only they named, leaving the listing as first written ([library guide](docs/library.md#refresh-part-of-a-saved-listing)).
 - `reader.OpenVersion` and `reader.OpenDirVersion` open a dataset at the version whose manifest has a given SHA-256:
   `manifest.json`, or `manifests/<sha256>.json` verified against its name and `manifest.json`. `reader.Metadata`
   reads `refreshed_ranges` (`RefreshedRanges`, `RefreshedRange`) and `initial_manifest_sha256`
