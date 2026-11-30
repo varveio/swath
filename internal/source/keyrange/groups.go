@@ -42,8 +42,9 @@ type groups[P any] struct {
 	// key it listed (before that it is the range's lo, and a split there
 	// would hand on the whole range again without progress).
 	emitted bool
-	open    bool  // the last emitted key's group may continue
-	run     int64 // rows of the open group emitted so far
+	open    bool   // the last emitted key's group may continue
+	run     int64  // rows of the open group emitted so far
+	tail    string // the identity of its last emitted row (rowID, wholeGroup)
 }
 
 // order checks a page's rows in group mode: nondecreasing, the first above
@@ -67,6 +68,76 @@ func (p *Engine[P]) groupOrder(rows []schema.Row[P], prev string, same bool, lo,
 		}
 	}
 	return len(rows), false, nil
+}
+
+// regroup readies a chain in group mode to go on after a page the service
+// called final while keys follow it, or whose last key's rows it cut
+// (the end check, wholeGroup): the page's last key may have more rows than
+// the page shows, so its rows, on the page and held, are dropped to be
+// listed again whole, and the chain goes on after the last key before it,
+// which is complete (c when none is); relisted is the key dropped ("" when
+// none is). ok is false when that would list again the chain's open group,
+// emitted in part.
+func (p *Engine[P]) regroup(g *groups[P], out *Page[P], c string) (after, relisted string, ok bool) {
+	last := ""
+	if n := len(out.Rows); n > 0 {
+		last = out.Rows[n-1].Key
+	} else if len(g.held) > 0 {
+		last = g.held[0].Key
+	}
+	if g.open && last <= c {
+		return c, last, false
+	}
+	i := len(out.Rows)
+	for i > 0 && out.Rows[i-1].Key == last {
+		i--
+	}
+	if i < len(out.Rows) {
+		p.c.Add(cEndRelistedRows, int64(len(out.Rows)-i))
+		out.Rows = p.d.Detach(out.Rows[:i])
+	}
+	if len(g.held) > 0 && g.held[0].Key == last {
+		p.c.Add(cEndRelistedRows, int64(len(g.held)))
+		g.held, g.owned = nil, false
+	}
+	switch {
+	case len(out.Rows) > 0:
+		return out.Rows[len(out.Rows)-1].Key, last, true
+	case len(g.held) > 0:
+		return g.held[0].Key, last, true
+	}
+	return c, last, true
+}
+
+// rowID is a row's identity within its group (Description.GroupID), a
+// copy (it outlives the row's page); "" where the end check is off.
+func (p *Engine[P]) rowID(r *schema.Row[P]) string {
+	if p.d.GroupID == nil || !p.endChecks() {
+		return ""
+	}
+	return strings.Clone(p.d.GroupID(&r.Data))
+}
+
+// anchor is the identity of the chain's last row of l, the last key of its
+// final page rows: the page's last row, else the last row held, else the
+// last row emitted while l's group was open (c, the chain's last emitted
+// key); n is how many rows of l the chain holds in all; ok is false when
+// it holds none (l is where it started).
+func (p *Engine[P]) anchor(g *groups[P], rows []schema.Row[P], c, l string) (id string, n int64, ok bool) {
+	if g.open && c == l {
+		id, n, ok = g.tail, g.run, true
+	}
+	if h := len(g.held); h > 0 && g.held[0].Key == l {
+		id, n, ok = p.rowID(&g.held[h-1]), n+int64(h), true
+	}
+	i := len(rows)
+	for i > 0 && rows[i-1].Key == l {
+		i--
+	}
+	if i < len(rows) {
+		id, n, ok = p.rowID(&rows[len(rows)-1]), n+int64(len(rows)-i), true
+	}
+	return id, n, ok
 }
 
 // prev is the key a chain's next row is checked against (c, the last
@@ -136,7 +207,7 @@ func (p *Engine[P]) take(g *groups[P], rows []schema.Row[P], done bool, c string
 	if j == 0 {
 		// The held or open key again: emitted as it arrives (holding it
 		// would grow past a page), its group left open.
-		g.open, g.run = true, first
+		g.open, g.run, g.tail = true, first, p.rowID(&all[len(all)-1])
 		p.c.Inc(cGroupsOpenPages)
 		return all, k, fresh
 	}
@@ -201,6 +272,10 @@ type chainState struct {
 	ordinal int64
 	idle    int
 	win     *TokenWindow
+	// vouched: a confirmation's rows of its key that the chain it confirms
+	// listed already (wholeGroup): its pages within them are progress,
+	// however long the key's group.
+	vouched int64
 }
 
 func (p *Engine[P]) observe(in *Query, out *Page[P]) error {
@@ -241,7 +316,9 @@ func (p *Engine[P]) observe(in *Query, out *Page[P]) error {
 			g.idle++
 		}
 	}
-	if fresh || !out.Truncated || g.idle <= EmptyChainLive {
+	vouched := g.vouched > 0 && len(out.Rows) > 0
+	g.vouched -= int64(len(out.Rows))
+	if fresh || !out.Truncated || g.idle <= EmptyChainLive || vouched {
 		p.frontier.Add(1)
 	} else {
 		p.c.Inc(cEmptyChainPages)

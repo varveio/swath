@@ -382,7 +382,7 @@ func TestListingFromRoute(t *testing.T) {
 // case per class (the delimiter's structure, raw-prefix membership, the
 // token chain); the tree core's TestDelimitedValidation covers every kind.
 func TestTreeMalformed(t *testing.T) {
-	keys := []string{"a/b", "a/c", "a/d/x", "e"}
+	keys := []string{"a/b", "a/c", "a/d/x", "a/f", "a/g", "e"} // a/ is three pages at the walk's least, two entries
 	for _, tc := range []struct {
 		name, counter string
 		edit          func(q url.Values, p *s3test.R2Page)
@@ -407,7 +407,7 @@ func TestTreeMalformed(t *testing.T) {
 			f, u := r2Bucket(t, keys)
 			f.Edit = tc.edit
 			opt := r2Options(u)
-			opt.Listing, opt.Policy.PageSize = ListingTree, 1
+			opt.Listing, opt.Policy.PageSize = ListingTree, treeMinPage
 			rows, o, err := treeList(t, "s3://bkt", opt, 2)
 			if !errors.Is(err, source.ErrProtocol) {
 				t.Fatalf("err %v, rows %q", err, keysOf(rows))
@@ -545,17 +545,36 @@ func TestTreeRefusals(t *testing.T) {
 		opt.Listing = ListingTree
 		tc.edit(&opt)
 		if _, err := Open(context.Background(), "s3://bkt", opt); !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), tc.want) ||
-			!strings.Contains(err.Error(), "--s3-listing range") {
+			!strings.Contains(err.Error(), "give --s3-listing range") {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 	}
-	for _, endpoint := range []string{u, "https://acct.r2.cloudflarestorage.com"} {
-		opt := r2Options(endpoint)
-		if endpoint == u {
-			opt.Listing = ListingTree
+	// On R2, where --s3-listing range is refused, the way out is swath diag,
+	// whether the folder walk was chosen for R2 or asked for.
+	for _, listing := range []Listing{"", ListingTree} {
+		opt := r2Options(u)
+		opt.Compat, opt.Listing, opt.Policy.MaxKeys = CompatR2, listing, 10
+		if _, err := Open(context.Background(), "s3://bkt", opt); !errors.Is(err, source.ErrUnsupported) ||
+			!strings.Contains(err.Error(), "give swath diag list --s3-listing range") {
+			t.Fatalf("on R2, listing %q: %v", listing, err)
 		}
-		if _, err := OpenVersions(context.Background(), "s3://bkt", opt); !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), "--all-versions") {
-			t.Fatalf("versions at %s: %v", endpoint, err)
+	}
+	for _, tc := range []struct {
+		endpoint string
+		compat   Compat
+		listing  Listing
+		want     string
+	}{
+		{u, "", ListingTree, "(--s3-listing range lists versions"},
+		{u, CompatR2, ListingTree, "(swath diag list --s3-listing range lists versions"},
+		{"https://acct.r2.cloudflarestorage.com", "", "", "(swath diag list --s3-listing range lists versions"},
+		{"https://acct.r2.cloudflarestorage.com", "", ListingTree, "(swath diag list --s3-listing range lists versions"},
+	} {
+		opt := r2Options(tc.endpoint)
+		opt.Compat, opt.Listing = tc.compat, tc.listing
+		if _, err := OpenVersions(context.Background(), "s3://bkt", opt); !errors.Is(err, source.ErrUnsupported) ||
+			!strings.Contains(err.Error(), "--all-versions") || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("versions at %s, compat %q, listing %q: %v", tc.endpoint, tc.compat, tc.listing, err)
 		}
 	}
 	if _, err := New(context.Background(), Options{Bucket: "bkt", Listing: ListingTree}); !errors.Is(err, errTreeOpen) {
@@ -567,29 +586,38 @@ func TestTreeRefusals(t *testing.T) {
 }
 
 // TestListingSelection: which listing each choice opens, why, and what it
-// tells the user; R2 is recognised by its parsed host name alone.
+// tells the user; R2 is recognised by its parsed host name alone. R2 by
+// key ranges is refused unless RangeOnR2 asks for it (swath diag).
 func TestListingSelection(t *testing.T) {
 	s3test.NoCredentials(t)
 	const r2 = "https://0123abcd.r2.cloudflarestorage.com"
 	for _, tc := range []struct {
-		endpoint string
-		listing  Listing
-		tree     bool
-		reason   string
-		warn     string
+		endpoint  string
+		listing   Listing
+		rangeOnR2 bool
+		tree      bool
+		reason    string
+		warn      string
 	}{
-		{"", "", false, reasonDefault, ""},
-		{"http://127.0.0.1:1", ListingAuto, false, reasonDefault, ""},
-		{r2, "", true, reasonR2Endpoint, source.WarnTreeListing},
-		{r2, ListingRange, false, reasonExplicitRange, source.WarnUnorderedRange},
-		{"http://127.0.0.1:1", ListingRange, false, reasonExplicitRange, ""},
-		{"http://127.0.0.1:1", ListingTree, true, reasonExplicitTree, ""},
-		{r2, ListingTree, true, reasonExplicitTree, ""},
+		{"", "", false, false, reasonDefault, ""},
+		{"http://127.0.0.1:1", ListingAuto, false, false, reasonDefault, ""},
+		{r2, "", false, true, reasonR2Endpoint, source.WarnTreeListing},
+		{r2, ListingRange, false, false, "", ""},
+		{r2, ListingRange, true, false, reasonExplicitRange, source.WarnUnorderedRange},
+		{"http://127.0.0.1:1", ListingRange, false, false, reasonExplicitRange, ""},
+		{"http://127.0.0.1:1", ListingTree, false, true, reasonExplicitTree, ""},
+		{r2, ListingTree, false, true, reasonExplicitTree, ""},
 	} {
 		var warned []string
-		opt := Options{Endpoint: tc.endpoint, Listing: tc.listing, Anonymous: true, Region: "us-east-1", PathStyle: true,
+		opt := Options{Endpoint: tc.endpoint, Listing: tc.listing, RangeOnR2: tc.rangeOnR2, Anonymous: true, Region: "us-east-1", PathStyle: true,
 			Warn: func(code, _ string) { warned = append(warned, code) }}
 		inv, err := Open(context.Background(), "s3://bkt", opt)
+		if tc.reason == "" {
+			if !errors.Is(err, source.ErrUnsupported) || err.Error() != r2RangeRefusal || len(warned) != 0 {
+				t.Fatalf("%+v: opened %T, err %v, warned %q: want the refusal", tc, inv, err, warned)
+			}
+			continue
+		}
 		if err != nil {
 			t.Fatalf("%+v: %v", tc, err)
 		}

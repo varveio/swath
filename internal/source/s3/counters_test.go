@@ -55,11 +55,17 @@ func TestDocsCounters(t *testing.T) {
 // TestCountersMatchIDs: one client counter definition per ID; keys unique
 // across the engine's and the client's.
 func TestCountersMatchIDs(t *testing.T) {
-	if len(clientCounters) != cTokenCheckUnverified+1 {
-		t.Fatalf("%d client definitions for %d IDs", len(clientCounters), cTokenCheckUnverified+1)
+	if len(clientCounters) != cTokenCheckRepaired+1 {
+		t.Fatalf("%d client definitions for %d IDs", len(clientCounters), cTokenCheckRepaired+1)
 	}
-	if len(versionsCounters) != cB2LatestCleared+1 || !slices.Equal(versionsCounters[:len(clientCounters)], clientCounters) {
-		t.Fatalf("%d versions definitions for %d IDs, or not the client's first", len(versionsCounters), cB2LatestCleared+1)
+	if len(rangeCounters) != cRawPrefix+1 || !slices.Equal(rangeCounters[:len(clientCounters)], clientCounters) {
+		t.Fatalf("%d range definitions for %d IDs, or not the client's first", len(rangeCounters), cRawPrefix+1)
+	}
+	if len(versionsCounters) != cMarkersAsSent+1 || !slices.Equal(versionsCounters[:len(rangeCounters)], rangeCounters) {
+		t.Fatalf("%d versions definitions for %d IDs, or not the range listing's first", len(versionsCounters), cMarkersAsSent+1)
+	}
+	if len(treeCounters) != int(cTreePageFloor)+1 {
+		t.Fatalf("%d folder walk definitions for %d IDs", len(treeCounters), cTreePageFloor+1)
 	}
 	for _, defs := range [][]counters.Def{Counters, treeCounters} {
 		seen := map[string]bool{}

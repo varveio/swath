@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -123,5 +124,27 @@ func TestTreeRunInterruptedResumes(t *testing.T) {
 	before, _ := slices.BinarySearch(keys, late)
 	if kept := rep.Output.RowsRetained; rep.Output.PartsRetained < 1 || kept > int64(before) || kept < int64(before)-50 || rep.Output.RowsFetched != int64(len(keys))-kept {
 		t.Fatalf("the resume kept %d parts (%d rows; %d keys precede %s) and fetched %d of %d rows", rep.Output.PartsRetained, kept, before, late, rep.Output.RowsFetched, len(keys))
+	}
+}
+
+// TestR2RangeOnlyInDiag: --s3-listing range on Cloudflare R2 is refused
+// by swath list (exit 2, before any request, pointing to swath diag) and
+// listed, with its warning, by swath diag list.
+func TestR2RangeOnlyInDiag(t *testing.T) {
+	s3test.NoCredentials(t)
+	keys := []string{"a/1", "a/2", "b"}
+	f := s3test.NewR2(keys)
+	u := s3test.Serve(t, f)
+	args := func() []string {
+		return []string{"s3://" + s3test.Name, "--endpoint-url", u, "--anonymous", "--s3-region", "us-east-1", "--s3-compat", "r2",
+			"--s3-listing", "range", "-o", filepath.Join(t.TempDir(), "rows.tsv")}
+	}
+	captureStderr(t)
+	err := run(context.Background(), args(), io.Discard, false)
+	if exitOf(err) != exitUsage || !strings.Contains(err.Error(), "swath diag list --s3-listing range") || len(f.Log()) != 0 {
+		t.Fatalf("swath list: exit %d: %v, %d requests: want the refusal before any request", exitOf(err), err, len(f.Log()))
+	}
+	if err := run(context.Background(), args(), io.Discard, true); err != nil {
+		t.Fatalf("swath diag list: %v", err)
 	}
 }

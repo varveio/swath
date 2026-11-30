@@ -7,9 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/varveio/swath/internal/counters"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
@@ -262,8 +265,18 @@ func (p *provider[P]) fetchVersions(ctx context.Context, api VersionsAPI, q *key
 		}
 		return nil, err
 	}
-	if out.IsTruncated && out.NextKeyMarker == in.KeyMarker && out.NextVersionIDMarker == in.VersionIDMarker {
-		return nil, fmt.Errorf("%w: truncated versions page did not advance continuation markers", objhttp.ErrInvalidPage)
+	if err := inPrefix(in.Prefix, out.Versions, func(v *client.Version) string { return v.Key }, out.CommonPrefixes); err != nil {
+		p.Set().Inc(p.ID(cRawPrefix))
+		return nil, err
+	}
+	var form markerForm
+	if out.IsTruncated {
+		if out.NextKeyMarker, form, err = keyMarker(out); err != nil {
+			return nil, err
+		}
+		if out.NextKeyMarker == in.KeyMarker && out.NextVersionIDMarker == in.VersionIDMarker {
+			return nil, fmt.Errorf("%w: truncated versions page did not advance continuation markers", objhttp.ErrInvalidPage)
+		}
 	}
 	if p.b2 {
 		reordered, cleared, err := b2Versions(in, out)
@@ -275,7 +288,110 @@ func (p *provider[P]) fetchVersions(ctx context.Context, api VersionsAPI, q *key
 		}
 		p.Set().Add(p.ID(cB2LatestCleared), int64(cleared))
 	}
+	switch form {
+	case markerAsSent:
+		p.Set().Inc(p.ID(cMarkersAsSent))
+	case markerText:
+		p.Set().Inc(p.ID(cMarkersRepaired))
+	}
 	return versionsPage(out, p.opt.FetchOwner && !q.Probe)
+}
+
+// The versions listing's counters: the range listing's, the B2 repairs',
+// then how keyMarker read a page's NextKeyMarker.
+const (
+	cMarkersRepaired = cB2LatestCleared + 1 + iota
+	cMarkersAsSent
+)
+
+var versionsCounters = slices.Concat(rangeCounters, b2VersionsCounters, []counters.Def{
+	{Key: "versions.markers_repaired", Kind: counters.Count, Unit: "pages", Help: "ListObjectVersions pages that ended on an entry XML cannot carry whose NextKeyMarker was that key as XML text (each such character U+FFFD, as Tigris writes it), sent or decoded, with the page's last version id; continued from the key itself"},
+	{Key: "versions.markers_as_sent", Kind: counters.Count, Unit: "pages", Help: "Truncated ListObjectVersions pages under encoding-type=url whose NextKeyMarker was the page's last entry only as sent, not decoded (LocalStack sends it unencoded); followed as sent"},
+})
+
+// markerForm is the form a truncated page's NextKeyMarker was read in
+// (keyMarker).
+type markerForm int
+
+const (
+	markerDecoded markerForm = iota // decoded as keys are: S3's form
+	markerAsSent                    // the entry's key as sent, not decoded
+	markerText                      // the entry's key as XML text
+)
+
+// keyMarker is the key a truncated page's NextKeyMarker stands for: the
+// next request's key-marker. Stores send it in different forms, and some
+// in forms that decoding or resuming changes, so it is read against the
+// page's last entry (lastVersionEntry), in this order:
+//
+//  1. decoded, it is the entry's key: S3's marker, encoded as keys are
+//     under encoding-type=url (or sent as the key without it);
+//  2. as sent, it is the entry's key: LocalStack (4.14.0, recorded in
+//     client/testdata/stores) sends the key unencoded, which decoding
+//     would change ("p/a+b" to "p/a b") or fail on ("p/100%");
+//  3. as sent or decoded, it is the entry's key as XML text (xmlTextForm):
+//     Tigris writes U+FFFD for each character XML 1.0 cannot carry,
+//     unencoded, and from that marker answers an empty, final page,
+//     losing the key's older versions and every key after it without a
+//     sign; from the key itself it resumes exactly (measured 2026-11-29);
+//  4. decoded, when it decodes: a marker of the store's own, followed as
+//     sent (SeaweedFS sends the key in base64, MinIO the key with a
+//     suffix; measured 2026-11-29);
+//  5. otherwise the page is invalid.
+//
+// The first three name the entry, its key and NextVersionIdMarker its
+// version (none for a common prefix), and resume after it, which is
+// right whichever of them matched: their order decides only what is
+// counted. Only the text form is known to resume wrongly.
+func keyMarker(out *client.VersionPage) (string, markerForm, error) {
+	sent, decoded := out.NextKeyMarker, out.NextKeyMarker
+	if out.Encoded {
+		decoded = out.DecodedKeyMarker // empty when it does not decode
+	}
+	if last, id := lastVersionEntry(out); last != "" && out.NextVersionIDMarker == id {
+		text := xmlTextForm(last)
+		switch {
+		case decoded == last:
+			return last, markerDecoded, nil
+		case sent == last:
+			return last, markerAsSent, nil
+		case sent == text || decoded == text:
+			return last, markerText, nil
+		}
+	}
+	if decoded == "" {
+		return "", 0, fmt.Errorf("%w: invalid URL escape in NextKeyMarker %q, which is not the page's last entry", objhttp.ErrInvalidPage, sent)
+	}
+	return decoded, markerDecoded, nil
+}
+
+// lastVersionEntry is a versions page's last entry in key order: its last
+// version's key and version id, or its greatest common prefix and no
+// version id when that sorts after it.
+func lastVersionEntry(out *client.VersionPage) (key, versionID string) {
+	if n := len(out.Versions); n > 0 {
+		key, versionID = out.Versions[n-1].Key, out.Versions[n-1].VersionID
+	}
+	if len(out.CommonPrefixes) > 0 {
+		if cp := slices.Max(out.CommonPrefixes); cp > key {
+			key, versionID = cp, ""
+		}
+	}
+	return key, versionID
+}
+
+// xmlTextForm is s as a store that writes it as XML text with Go's
+// xml.EscapeText sends it: each scalar XML 1.0 cannot carry, and each byte
+// that is not UTF-8, becomes U+FFFD; a carriage return survives (escaped).
+func xmlTextForm(s string) string {
+	var b strings.Builder
+	for _, r := range s { // an invalid byte comes as utf8.RuneError, U+FFFD
+		if r != '\r' && tokenRisk(string(r)) {
+			r = utf8.RuneError
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // versionsPermission recognizes only listing permission refusals. Codes

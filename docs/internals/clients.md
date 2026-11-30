@@ -280,8 +280,12 @@ cost about 14 µs per object and about 102,000 allocations per page, the scanner
 `<DeleteMarker>` entries in wire order, which the SDK's two arrays cannot give back
 (`TestStockSDKLosesVersionsOrder`, `TestVersionsKeepWireOrder`). The scanner reads the operation's own root element
 and refuses anything else, so an empty body or another operation's envelope is a parse failure; it allocates per
-page, not per object; keys, prefixes and markers are requested with `encoding-type=url` and decoded once; version
-IDs are kept verbatim; a truncated versions page without a `NextKeyMarker` is an invalid page.
+page, not per object; keys, prefixes and the versions `NextKeyMarker` are requested with `encoding-type=url` and
+decoded once. The `NextKeyMarker` is kept as sent and decoded beside it, and the listing settles which is the key
+(`keyMarker`, [S3 provider](providers/s3.md#support-and-differences); LocalStack sends the raw key). The echoed
+`Prefix`, `KeyMarker` and `StartAfter` are not read (Ceph RGW sends them unencoded); continuation tokens and version
+IDs are kept verbatim. A key or prefix that does not decode is an invalid page, not a parse failure: asking again returns
+the same page. A truncated versions page without a `NextKeyMarker` is an invalid page.
 `TestScannerConformsToSDKDecoder` holds it to the SDK's own decoder, field by field, on a fake bucket and on every
 captured body. The Guard's validation therefore checks only the status: a 2xx other than 200 is an answer, read
 through its `<Error>` body's code, else the status text, and an error's `Message` carries the status text when the

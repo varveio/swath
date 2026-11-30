@@ -33,8 +33,8 @@ an off policy are left out (`TestSummaryDistinguishesOffFromZero`):
   and `--structure` are `swath diag list` flags; a library caller's zero `Options` has the seed and
   the probes off), `resume` on a fresh run, `max_keys`
   without `--max-keys`, `trace` without `--trace` ([trace.md](trace.md)), `limiter` with `--no-adaptive-limit`, a library caller's zero `Admission` or a supplied client, `slow_start` without
-  `--adaptive-limit-slow-start` or without the limiter, `request_rate` without `--request-rate`, `end_check` for a
-  versions listing, and always for GCS and Azure, whose requests carry an end bound);
+  `--adaptive-limit-slow-start` or without the limiter, `request_rate` without `--request-rate`, `end_check` always
+  for GCS and Azure, whose requests carry an end bound);
 - present and zero: the policy was on and never fired.
 
 The report's `diagnostics.resources` follow the same rule: `features.spill` is false and the `spill` object absent with
@@ -403,7 +403,22 @@ Discarded speculative work is `overfetch_keys` and `child_empty.*` below.
 | `end_check.ladder_found` | count | claims | end_check | claims a ladder found a key after: contradicted, and asked again (also in end_check.contradicted) |
 | `end_check.floor` | count | claims | end_check | claims at or above one a ladder already confirmed: nothing follows them, at no request |
 | `end_check.ladder_waits` | count | claims | end_check | claims that waited for a ladder in flight from at or below them instead of asking their own (then counted in floor, or contradicted by the key it found) |
-| `end_check.new_writes` | count | pages | end_check | pages asked again that listed after the claim only keys modified since the run started, not the witness: no answer, asked again |
+| `end_check.new_writes` | count | pages | end_check | pages asked again that listed after the claim only keys modified since the run started, not reaching the witness: no answer, asked again |
+| `end_check.relisted_rows` | count | rows | end_check | group mode: rows of the last key of a page the service called final while keys followed, dropped and listed again whole (the service may have cut its versions) |
+| `end_check.young_witnesses` | count | requests | end_check | contradicting keys that stand only by keys modified since the run started (less a minute), asked again: the claim stands once the answer reaches one, an omission when the service keeps ending below it; never a reason to go on |
+| `end_check.unconfirmed` | count | claims | end_check | claims behind more than 16 pages of keys modified since the run started, which reached neither a key from before the run nor the witness (end_check.ran_out_*): the end was not confirmed, no omission known, and the run failed (cause omitted_keys; list again): the second on a range, on a chain that cannot list on, or where listing on would list again a key whose versions the range emitted in part (the first is end_check.young_continued) |
+| `end_check.young_continued` | count | claims | end_check | claims behind more than 16 pages of keys modified since the run started, as end_check.unconfirmed, after which the chain listed on, once per range (its children and a seed's tiles included): never certified, never a floor; a second on the same range is end_check.unconfirmed |
+| `end_check.young_pages` | count | requests | end_check | pages the end check's searches (ladder steps, witness checks, claims asked again) read past keys modified since the run started, after each search's first page, looking for a key from before the run or the witness: as far as 16 a search (also counted in requests) |
+| `end_check.ran_out_ladder` | count | searches | end_check | ladder steps that read 16 pages past young keys without a key from before the run (end_check.young_pages): the claim unsettled, unless another step found a key |
+| `end_check.ran_out_exists` | count | searches | end_check | witness checks that read 16 pages past the witness's young keys or versions without an older one: whether the witness is young is not known, the claim unsettled |
+| `end_check.ran_out_follows` | count | searches | end_check | claims asked again after a young witness whose answer read 16 pages past young keys, reaching neither a key from before the run nor the witness: the claim unsettled |
+| `end_check.young_settled` | count | pages | end_check | claims asked again after a young witness whose answer listed keys up to it, none from before the run: the claim stands (it may have been true when it was made) |
+| `end_check.cut_emitted` | count | pages | end_check | group mode: pages called final while keys followed, or whose last key's versions were cut (end_check.groups_cut, end_check.group_anchor_gone), whose last key's versions the chain had already emitted in part (a range's open group, or a resumed sequential chain, which emits pages whole): they cannot be listed again whole, and the run failed (cause omitted_keys; list again rather than resume) |
+| `end_check.group_checks` | count | claims | end_check | group mode: claims that stood whose last key's versions the chain held, confirmed by listing that key's own prefix with no start-after and finding the chain's last version of it there (a page called final may cut a key's versions with nothing after it to contradict it) |
+| `end_check.group_requests` | count | requests | end_check | the requests of end_check.group_checks: one a claim, more where the key has more versions than a page (also counted in requests) |
+| `end_check.groups_cut` | count | claims | end_check | group mode: claims whose last key's own listing held a version after the chain's last version of it (end_check.group_checks): the page cut them, and the chain lists the key again whole (end_check.relisted_rows) or the run fails (end_check.cut_emitted) |
+| `end_check.group_anchor_gone` | count | claims | end_check | group mode: claims whose last key's own listing no longer held the chain's last version of it (deleted since): whether the page cut the key cannot be told, so it is answered as a cut (end_check.groups_cut's outcomes) |
+| `end_check.cut_again` | count | ranges | end_check | group mode: ranges the service answered 4 times in a row with a page ended early, nothing emitted between, the last time inside the entries of a key (contradicted, or found cut by end_check.group_checks) the range would list again whole: the run failed (cause omitted_keys) |
 | `attempts` | count | requests |  | HTTP requests sent: every attempt, client retries and engine requeues included (the request economics) |
 | `retries` | count | requests |  | attempts repeated after a retryable failure |
 | `throttles` | count | requests |  | attempts answered 429/503/SlowDown, retried or not (the last of an exhausted call included) |
@@ -442,8 +457,12 @@ Discarded speculative work is `overfetch_keys` and `child_empty.*` below.
 | `token_check.pages` | count | pages |  | range-engine pages that ended on an entry XML cannot carry (a C0 control other than tab and newline, U+FFFE, U+FFFF, invalid UTF-8) with a continuation token, whose next page was checked against a start-after listing (a store that writes the key into the token as text changes it there) |
 | `token_check.requests` | count | requests |  | start-after list requests sent to check those tokens |
 | `token_check.unverified` | count | pages |  | of token_check.pages, those not checked: the entry after the page's last was more than 4 pages past the bound, or behind another such entry |
+| `token_check.repaired` | count | pages |  | pages that ended on an entry XML cannot carry whose continuation token was that entry as XML text (each such character U+FFFD, as versitygw and Tigris write it); continued from the entry itself |
+| `violations.raw_prefix` | count | pages |  | pages holding an object, version or common prefix whose raw bytes do not start with the request's prefix (a store that matched the prefix another way: SeaweedFS folds "//" to "/"): the run stops, protocol |
 | `b2.versions_reordered` | count | pages |  | Backblaze B2 ListObjectVersions pages whose delete markers came before their versions, put in S3's order (key, then newest first) |
 | `b2.latest_cleared` | count | entries |  | Backblaze B2 entries marked IsLatest on a version-id-marker continuation, of the marker's key, where none can be the latest; cleared |
+| `versions.markers_repaired` | count | pages |  | ListObjectVersions pages that ended on an entry XML cannot carry whose NextKeyMarker was that key as XML text (each such character U+FFFD, as Tigris writes it), sent or decoded, with the page's last version id; continued from the key itself |
+| `versions.markers_as_sent` | count | pages |  | Truncated ListObjectVersions pages under encoding-type=url whose NextKeyMarker was the page's last entry only as sent, not decoded (LocalStack sends it unencoded); followed as sent |
 <!-- s3:end -->
 
 ### The S3 folder walk (`--s3-listing tree`)
@@ -496,6 +515,7 @@ the run (`protocol`), so a report shows at most one of them; `tree.limit.*` are 
 | `token_check.pages` | count | pages |  | range-engine pages that ended on an entry XML cannot carry (a C0 control other than tab and newline, U+FFFE, U+FFFF, invalid UTF-8) with a continuation token, whose next page was checked against a start-after listing (a store that writes the key into the token as text changes it there) |
 | `token_check.requests` | count | requests |  | start-after list requests sent to check those tokens |
 | `token_check.unverified` | count | pages |  | of token_check.pages, those not checked: the entry after the page's last was more than 4 pages past the bound, or behind another such entry |
+| `token_check.repaired` | count | pages |  | pages that ended on an entry XML cannot carry whose continuation token was that entry as XML text (each such character U+FFFD, as versitygw and Tigris write it); continued from the entry itself |
 | `tree.folders_started` | count | folders |  | folders whose listing began (the walk's root and every child folder) |
 | `tree.folders_completed` | count | folders |  | folders read whole, checked, sorted and handed on |
 | `tree.pages` | count | pages |  | delimited listing pages answered (a page the client retried is one) |
@@ -527,6 +547,7 @@ the run (`protocol`), so a report shows at most one of them; `tree.limit.*` are 
 | `tree.resume_skipped_folders` | count | folders |  | child folders wholly before a resumed run's last published key: left out without a request |
 | `tree.resume_checked_folders` | count | folders |  | folders wholly before a resumed run's last published key that are read again to be checked, nothing of them emitted: those whose name may have another Unicode spelling, and every folder below one |
 | `tree.resume_skipped_objects` | count | objects |  | objects listed again by a resumed run at or before its last published key: left out |
+| `tree.page_size_floor` | max | entries |  | the max-keys each folder's page asked for in place of a smaller --page-size (at max-keys 1 Tigris and MinIO end a delimited listing early, marked final); 0: not engaged |
 <!-- s3-tree:end -->
 
 Every object-store attempt is normalized once into an error carrying transient, throttle and timeout

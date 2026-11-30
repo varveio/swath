@@ -36,11 +36,10 @@ type refEntry struct {
 // refVersions is the oracle for parseVersions: encoding/xml, walking the
 // root's children in document order so that the interleaving of
 // <Version> and <DeleteMarker> is the document's. The echoed Prefix and
-// KeyMarker are not on the page but are decoded, as the scanner does, so
-// a malformed escape in them is refused by both.
+// KeyMarker are skipped, as the scanner skips them.
 type refVersions struct {
-	pg                          VersionPage
-	prefix, keyMarker, encoding string
+	pg       VersionPage
+	encoding string
 }
 
 func (r *refVersions) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
@@ -93,10 +92,6 @@ func (r *refVersions) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error
 			s = &pg.NextKeyMarker
 		case "NextVersionIdMarker":
 			s = &pg.NextVersionIDMarker
-		case "Prefix":
-			s = &r.prefix
-		case "KeyMarker":
-			s = &r.keyMarker
 		case "EncodingType":
 			s = &r.encoding
 		default:
@@ -112,7 +107,8 @@ func (r *refVersions) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error
 }
 
 // referenceVersions parses with encoding/xml and decodes as S3's
-// encoding-type=url asks (url.QueryUnescape: form semantics, once).
+// encoding-type=url asks (url.QueryUnescape: form semantics, once). The
+// NextKeyMarker is kept as sent, and decoded beside it when it decodes.
 func referenceVersions(body []byte) (*VersionPage, error) {
 	var r refVersions
 	if err := xml.Unmarshal(body, &r); err != nil {
@@ -135,11 +131,12 @@ func referenceVersions(body []byte) (*VersionPage, error) {
 		for i := range pg.CommonPrefixes {
 			dec(&pg.CommonPrefixes[i])
 		}
-		dec(&pg.NextKeyMarker)
-		dec(&r.prefix)
-		dec(&r.keyMarker)
 		if err != nil {
 			return nil, err
+		}
+		pg.Encoded = true
+		if m, err := url.QueryUnescape(pg.NextKeyMarker); err == nil {
+			pg.DecodedKeyMarker = m
 		}
 	}
 	if pg.IsTruncated && pg.NextKeyMarker == "" {
@@ -174,6 +171,15 @@ func capture(t testing.TB, name string) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// decodedMarker is the page's NextKeyMarker read as keys are: decoded
+// under encoding-type=url.
+func decodedMarker(pg *VersionPage) string {
+	if pg.Encoded {
+		return pg.DecodedKeyMarker
+	}
+	return pg.NextKeyMarker
 }
 
 // kinds spells a page's entries in wire order: V a version, D a delete
@@ -244,7 +250,7 @@ func TestParseVersionsCaptures(t *testing.T) {
 		{name: "encoded-marker", kinds: "D", truncated: true,
 			nextKey: "des/public/hats/des_dr2/des_dr2/dataset/Norder=4/Dir=0/Npix=1086.parquet", nextVID: "5HPknu9BraWqdVrirGAQ6gUIF1WUanMa",
 			check: func(t *testing.T, pg *VersionPage) {
-				if pg.Versions[0].Key != pg.NextKeyMarker {
+				if pg.Versions[0].Key != decodedMarker(pg) {
 					t.Errorf("%+v", pg)
 				}
 			}},
@@ -281,9 +287,9 @@ func TestParseVersionsCaptures(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := kinds(pg); got != c.kinds || pg.IsTruncated != c.truncated || pg.NextKeyMarker != c.nextKey ||
+			if got := kinds(pg); got != c.kinds || pg.IsTruncated != c.truncated || decodedMarker(pg) != c.nextKey ||
 				pg.NextVersionIDMarker != c.nextVID || !reflect.DeepEqual(pg.CommonPrefixes, c.prefixes) {
-				t.Fatalf("kinds %q truncated %v next (%q, %q) prefixes %q", got, pg.IsTruncated, pg.NextKeyMarker, pg.NextVersionIDMarker, pg.CommonPrefixes)
+				t.Fatalf("kinds %q truncated %v next (%q, %q) prefixes %q", got, pg.IsTruncated, decodedMarker(pg), pg.NextVersionIDMarker, pg.CommonPrefixes)
 			}
 			for _, v := range pg.Versions {
 				if v.DeleteMarker && (v.Size != 0 || v.ETag != "" || v.StorageClass != "" || v.ChecksumAlgorithm != "" || v.ChecksumType != "") {
@@ -302,8 +308,9 @@ func TestParseVersionsCaptures(t *testing.T) {
 }
 
 // TestParseVersionsEncoding: keys, common prefixes and NextKeyMarker are
-// decoded once with form semantics (plus is a space); version IDs and the
-// NextVersionIdMarker are not; XML escapes are undone before URL decoding.
+// decoded once with form semantics (plus is a space), the marker beside
+// the marker as sent; version IDs and the NextVersionIdMarker are not; XML
+// escapes are undone before URL decoding.
 func TestParseVersionsEncoding(t *testing.T) {
 	doc := `<ListVersionsResult><EncodingType>url</EncodingType><IsTruncated>true</IsTruncated>` +
 		`<Prefix>p+q%2B</Prefix><KeyMarker>a%2525</KeyMarker>` +
@@ -328,14 +335,14 @@ func TestParseVersionsEncoding(t *testing.T) {
 	if !reflect.DeepEqual(keys, wantKeys) {
 		t.Errorf("keys %q, want %q", keys, wantKeys)
 	}
-	if pg.NextKeyMarker != "é x+%<&>" || pg.NextVersionIDMarker != "v+1%2B" || pg.Versions[0].VersionID != "v+1%2B" ||
+	if pg.NextKeyMarker != "%C3%A9+x%2B%25%3C%26%3E" || pg.DecodedKeyMarker != "é x+%<&>" || pg.NextVersionIDMarker != "v+1%2B" || pg.Versions[0].VersionID != "v+1%2B" ||
 		!reflect.DeepEqual(pg.CommonPrefixes, []string{"dir one/"}) || kinds(pg) != "VDVVDVD" {
 		t.Errorf("%+v", pg)
 	}
 	agreeVersions(t, []byte(doc))
 	// Without encoding-type=url nothing is decoded.
 	plain := strings.Replace(doc, "<EncodingType>url</EncodingType>", "", 1)
-	if pg, err := parseVersions([]byte(plain)); err != nil || pg.Versions[0].Key != "sp+ace" || pg.NextKeyMarker != "%C3%A9+x%2B%25%3C%26%3E" {
+	if pg, err := parseVersions([]byte(plain)); err != nil || pg.Versions[0].Key != "sp+ace" || pg.NextKeyMarker != "%C3%A9+x%2B%25%3C%26%3E" || pg.Encoded {
 		t.Fatalf("%v %+v", err, pg)
 	}
 	agreeVersions(t, []byte(plain))
@@ -367,8 +374,6 @@ func TestParseVersionsInvalidPage(t *testing.T) {
 
 func TestParseVersionsRejects(t *testing.T) {
 	for _, s := range []string{
-		`<ListVersionsResult><EncodingType>url</EncodingType><NextKeyMarker>%4</NextKeyMarker></ListVersionsResult>`,
-		`<ListVersionsResult><EncodingType>url</EncodingType><KeyMarker>%zz</KeyMarker></ListVersionsResult>`,
 		`<ListVersionsResult><Version><IsLatest>maybe</IsLatest></Version></ListVersionsResult>`,
 		`<ListVersionsResult><DeleteMarker><Key>k</Key></Version></ListVersionsResult>`,
 		`<ListVersionsResult><Version>`,

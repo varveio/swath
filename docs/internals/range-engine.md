@@ -67,7 +67,7 @@ follow: MinIO, when more than about `max-keys` keys start with the folder's name
 `/` ([s3.md](../sources/s3.md#s3-compatible-stores), [measurements.md](measurements.md#durable-spill);
 `swath-s3check` checks it as `start-after-in-folder`).
 
-The end check (`keyrange/endcheck.go`, `Description.Unbounded`, S3's current-object listing) uses that. It
+The end check (`keyrange/endcheck.go`, `Description.Unbounded`, S3's current-object and versions listings) uses that. It
 checks every chain that started after a key and ends on a page that is not truncated (a claim,
 `end_check.claims`): a range's, before the range declares its end (its last fence); a resumed sequential
 chain's; and a resumed seed's single first page. A chain from the scope's start follows the service's own
@@ -76,10 +76,31 @@ follows and is not checked. Every page records its greatest key and common prefi
 overfetched keys, the seed, structure probes; never a synthesized pivot, a prior's cut or a resume key).
 
 The check is against the scope as it stood when the run started: a key the provider says was modified after
-that, less a minute for the clocks (`Description.Modified`, S3's `LastModified`), is no witness, neither as a
-key the run listed nor as one a request below finds. Writes at the scope's end while the run lists therefore
-neither contradict a claim nor keep a chain going, as before the check; keys a service omits are older than
-the run.
+that, less a minute for the clocks (`Description.Modified`, S3's `LastModified`), is young. A young key never
+keeps a chain going, so writes at the scope's end while the run lists do not make a chain chase them
+(`TestEndCheckWritesAtTheEndDoNotChase`). It still counts against a claim when nothing older does: a claim with
+no witness from before the run, confirmed by its ladder, while the run has listed a young key past `L`, is
+asked again as below; an answer that reaches that key settles the claim (it may have been true when it was
+made), and a service that keeps ending the listing below it omits it (`end_check.young_witnesses`). Young keys
+first never hide older ones: a ladder step, a witness check and the answer asked again each read on past them,
+in pages, as far as 16 pages past the first (`youngPages`), for an older key (which proves the claim wrong) or the witness; a
+witness with an older version or key under it is not young. Past that bound nothing is settled, never
+taking the claim as true nor its key as young: the first time on a range the chain lists on after the claim,
+as when keys follow (`end_check.young_continued`; the young keys are real, and listing them reaches the older
+key or the witness, if any), and a second time on the range (its split children, a seed's tiles and the
+pieces of a tile cut around reused spans included, `TestEndCheckRanOutInherited`) the run stops, the end not
+confirmed and no omission claimed (`end_check.unconfirmed`, under cause `omitted_keys`), so a writer is not
+chased. A chain that cannot list on stops the first time: a resumed `--sequential --all-versions` chain, and a
+versions range whose final page ends inside the versions of a key it has already emitted in part (a key with
+more versions than a page), which listing on would list again (`TestEndCheckYoungOpenGroupStops`). The pages
+the searches read past young keys are counted in `end_check.young_pages`, and the search that ran out in
+`end_check.ran_out_ladder`, `end_check.ran_out_exists` or `end_check.ran_out_follows`; an answer asked again
+that reaches a young witness settles the claim (`end_check.young_settled`) (`TestEndCheckYoungRowsHideOlder`,
+`TestEndCheckYoungNewestVersion`, `TestEndCheckYoungPagesBeyondBound`, `TestEndCheckYoungBurstNotOmitted`,
+`TestEndCheckYoungBurstRecurs`). Before, a run within a minute of the writes on MinIO exited 0 with 13,600 of
+16,000 keys, every key too young to count; it now stops with `omitted_keys` (2026-11-29,
+`TestEndCheckYoungKeysOmitted`, `TestEndCheckYoungKeyOnly`). The ordering this relies on is the run's own: the witness was listed again
+before the claim was asked again.
 
 - **A witness past `L`** proves the claim wrong, at no request.
 - **No witness past `L`**: the claim is confirmed by a ladder (`end_check.ladders`). It is one round trip of
@@ -116,7 +137,8 @@ A witness that stays while `start-after=L` still ends the listing below it is an
 with cause `omitted_keys` (`source.ErrOmitted`, `end_check.omitted`), resumable, since the range never
 declared its end. A resume lists it again and checks it the same way.
 
-**Cost.** On a correct service the check asks nothing again: only ladders, one round trip each. On AWS, at
+**Cost.** On a correct service the check asks nothing again: only ladders, one round trip each, and in group
+mode one request a claim that confirms its last key's versions. On AWS, at
 1 and 64 workers (2026-11-25), it added 1 to 6 requests a run to listings of 2,180 to 62,557 keys
 ([measurements.md](measurements.md#the-end-check-of-s3-listings-2026-11-25);
 `TestEndCheckHealthyStoresCostLittle` bounds it on the fixtures). On MinIO it turns the 107,651 listed keys
@@ -127,7 +149,49 @@ No request the check sends starts after a bound the provider refuses: the re-ask
 step whose start is refused go after the bound's longest accepted prefix, the keys up to it dropped, under the
 same ascending and token-progress guards, however many pages that takes.
 
-Not covered: versions listings (`--all-versions`, whose `key-marker` shapes are not measured). A journal
+In group mode (a versions listing, `--all-versions`) a page the service called final may have cut its last
+key's versions, whether keys follow that key or not. When keys follow it after all the chain does not go on
+after that key: its rows, on the page and held, are dropped and the chain goes on after the last complete key
+before it, listing that key again whole (`regroup`, `end_check.relisted_rows`). When the claim stands, nothing
+after the key contradicts it, so the key's versions are confirmed instead (`wholeGroup`,
+`end_check.group_checks`): they are listed by the key's own prefix with no `start-after`, the shape those
+services answer whole, as far as they go (a key that extends it ends them). The check rests on one premise: the
+provider hands the engine a key's versions in one order, the same in every listing (S3 newest first), and an
+early final page is a prefix of that listing, so the chain's versions of the key are a prefix of them in the
+order the engine sees them, after any repair the provider makes, and a cut takes a tail. The chain's last version
+of the key (on the page, held, or emitted while its group was open) is looked for by its identity
+(`Description.GroupID`, S3's version id, delete markers' included), and a version after it is a cut
+(`end_check.groups_cut`), answered as keys following the key. The identity must be unique among a key's versions
+and stable across requests: the search takes the first version that carries it, at or before the chain's last,
+so two versions listed together that share one can only make a false stop; an identity that an older version
+took over after the chain's last was deleted could hide a cut. A version written since the chain listed the key
+comes before that one where the service lists versions in the order they were written (S3), whatever time it
+carries, and a deleted version is not looked for, so neither is a cut; that version itself deleted cannot be told
+from a cut and is answered as one (`end_check.group_anchor_gone`, `TestEndCheckLastKeyVersionsDeleted`). On
+Backblaze B2 the premise holds for the order after Swath's repair, which sorts each page (B2's own pages put
+delete markers first): a B2 page cut early in B2's wire order need not be a prefix after the repair, and such a
+cut is not detected; B2 is not known to end listings early. The confirmation trusts the key's own listing: a service whose listing of
+the key's prefix is itself short is not detected, and a key with more versions than a page is confirmed across
+pages by the service's own markers (`key-marker` and `version-id-marker`), a request shape not measured on the
+services that end listings early. On a correct service that is one request a claim where the key's versions fit a
+page; the confirmation reads them from the first, so a key of more costs a request a page of them, each counted as
+progress for the watchdog as far as the versions the chain listed (`end_check.group_requests`;
+`TestEndCheckLastKeyVersionsWhole`, `TestVersionsLastKeyWhole`, `TestEndCheckLastKeyManyVersions`). Where
+listing the key again would list again the chain's open group, emitted in part, the run fails with
+`omitted_keys` (`end_check.cut_emitted`). A range goes on after a key at most four times in a row with nothing
+emitted between, whatever key each time (two keys may take turns): then it stops with `omitted_keys`, naming the key
+it would list again when the last early page cut one (`end_check.cut_again`, `TestEndCheckRestartsAlternate`). Only a key past `hi` ends a bounded range's versions without
+the check: a page that ends on `hi` may have cut its versions too (`TestEndCheckGroupCutAtBound`). A resumed
+sequential versions chain emits each page whole, so a contradicted or cut final page there fails the run with
+`omitted_keys` (`end_check.cut_emitted`) rather than going on after a key it may have cut
+(`TestEndCheckResumedSequentialVersions`, `TestEndCheckLastKeyVersionsCut`, `TestVersionsLastKeyCut`): list
+such a run again rather than resume it. Two changes during the run end that way on a correct service, where a
+range lists the key again and a group emitted in part or the sequential chain stops: the chain's last version
+of the key deleted before the confirmation, and, on B2, which orders a key's versions by `LastModified`, a
+multipart upload begun before that version and completed after the chain listed it.
+On MinIO (2026-11-29) `--all-versions` of 16,000 keys and 16,480 entries listed 13,600 entries at 8 and 64
+workers and 10,201 at page size 2, exit 0, before the check, and stops with `omitted_keys` with it; at one
+worker and page size 1,000 it stays exact (`TestVersionsEarlyFinalPage`, `TestGroupsRegroup`). A journal
 written before the check reuses its certificates on resume: ranges a build without it fenced after an
 omitting page stay trusted (list such a dataset again rather than resume it).
 

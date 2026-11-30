@@ -80,6 +80,12 @@ type Options struct {
 	// or a folder walk (Tree), which the default chooses for a
 	// Cloudflare R2 endpoint (r2Endpoint).
 	Listing Listing // "" is ListingAuto
+	// RangeOnR2 lets a Cloudflare R2 bucket be listed by key ranges, with
+	// a warning, for an experiment (swath diag): when Listing asks for
+	// ListingRange, or is ListingAuto with Compat naming another store
+	// (CompatS3, CompatB2) on an R2 host. Without it both are refused,
+	// since key ranges can miss keys there without an error.
+	RangeOnR2 bool
 	// TreeFolderBytes and TreeStagingBytes bound what the folder walk
 	// holds while it reads folders whole: one folder, and every folder
 	// being read at once (0: tree.DefaultFolderBytes,
@@ -186,7 +192,7 @@ func New(ctx context.Context, opt Options) (*Provider, error) {
 		Requeue:     objhttp.Requeue,
 		InvalidPage: objhttp.ErrInvalidPage,
 		Size:        func(o *Object) int64 { return o.Size },
-		Counters:    clientCounters,
+		Counters:    rangeCounters,
 		Unbounded:   true,
 		Modified:    func(o *Object) int64 { return o.Mtime },
 	}, p.fetch)
@@ -225,13 +231,29 @@ func NewVersions(ctx context.Context, opt Options) (*VersionsProvider, error) {
 		InvalidPage: objhttp.ErrInvalidPage,
 		Groups:      VersionsSchema.Groups,
 		Detach:      VersionsSchema.Detach,
+		// A chain that starts after a key sends it as key-marker alone. S3
+		// then lists only the keys after it; Ceph RGW (19.2.0, measured
+		// 2026-11-29) also lists the key's own versions. Declared inclusive,
+		// the engine drops them, the key's whole group across pages
+		// (bound_drops). That is always safe: by the engine's contract the
+		// rows of After are never its range's, whether After is a key a page
+		// returned or a bound it chose (a split's or a resume's); they were
+		// listed already or belong to the range below. On S3 nothing is
+		// dropped.
+		StartInclusive: true,
 		// S3 lists a key's entries newest first, so only the first can be
 		// the latest. Not LastModified order: a multipart upload's
 		// LastModified is its initiation, so a newer version may carry an
 		// older time.
 		GroupHead: func(v *Version) bool { return v.IsLatest },
+		// A version id is unique within its key ("null" for the one written
+		// before versioning, delete markers included): the end check finds
+		// the chain's last version of a key by it.
+		GroupID:   func(v *Version) string { return v.VersionID },
 		Size:      func(v *Version) int64 { return v.Size },
 		Counters:  versionsCounters,
+		Unbounded: true,
+		Modified:  func(v *Version) int64 { return v.Mtime },
 	}, func(ctx context.Context, q *keyrange.Query) (*keyrange.Page[Version], error) {
 		return p.fetchVersions(ctx, api, q)
 	})
@@ -318,6 +340,7 @@ func (p *provider[P]) Stats() Stats {
 	p.Set().Set(p.ID(cTokenCheckPages), p.tokens.pages.Load())
 	p.Set().Set(p.ID(cTokenCheckRequests), p.tokens.requests.Load())
 	p.Set().Set(p.ID(cTokenCheckUnverified), p.tokens.unverified.Load())
+	p.Set().Set(p.ID(cTokenCheckRepaired), p.tokens.repaired.Load())
 	e := p.Engine.Stats()
 	return Stats{Anonymous: p.anonymous, Credentials: p.creds, Region: p.region, NoVerifySSL: p.opt.Client == nil && p.opt.Trust.NoVerify,
 		Listing: "range", ListingReason: p.reason, R2Endpoint: r2Endpoint(p.opt.endpoint()), MeanActive: e.MeanActive, Counters: e.Counters}
@@ -342,7 +365,14 @@ func (p *provider[P]) fetch(ctx context.Context, q *keyrange.Query) (*keyrange.P
 	if err != nil {
 		return nil, err
 	}
+	if err := inPrefix(in.Prefix, out.Contents, func(o *client.Object) string { return o.Key }, out.CommonPrefixes); err != nil {
+		p.Set().Inc(p.ID(cRawPrefix))
+		return nil, err
+	}
 	if !p.b2 { // B2's token is the key in base64, not XML text; its bounds stop at 1,023 bytes
+		if textToken(out) {
+			p.tokens.repaired.Add(1)
+		}
 		if err := p.tokens.check(ctx, p.client, in, out); err != nil {
 			return nil, err
 		}
@@ -362,6 +392,27 @@ func (p *provider[P]) fetch(ctx context.Context, q *keyrange.Query) (*keyrange.P
 	}
 	return &keyrange.Page[Object]{Rows: p.rows(out), Prefixes: out.CommonPrefixes, Truncated: out.IsTruncated,
 		Token: token}, nil
+}
+
+// inPrefix refuses a page holding an entry or a folder that does not start
+// with the request's prefix: listed, it would land outside the scope. The
+// caller counts it (violations.raw_prefix).
+// SeaweedFS 4.55 matches a prefix holding "//" as if folded to "/", so a
+// listing of d/a// answered d/a/b (measured 2026-11-29); Cloudflare R2
+// matches by the NFC form. The live paging checks its levels itself
+// (live.Source.level).
+func inPrefix[E any](prefix string, entries []E, key func(*E) string, folders []string) error {
+	for i := range entries {
+		if k := key(&entries[i]); !strings.HasPrefix(k, prefix) {
+			return source.Violation(fmt.Errorf("s3: the listing of prefix %q returned %q, which does not start with it", prefix, k))
+		}
+	}
+	for _, cp := range folders {
+		if !strings.HasPrefix(cp, prefix) {
+			return source.Violation(fmt.Errorf("s3: the listing of prefix %q returned the folder %q, which does not start with it", prefix, cp))
+		}
+	}
+	return nil
 }
 
 // rows converts a page's objects to rows (Swath's mapping). Rows share

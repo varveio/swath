@@ -42,7 +42,8 @@ is nothing to resume. An S3 bucket listed folder by folder (`--s3-listing tree`,
 the last saved key and lists on from there. A run of a local or mounted filesystem, an Azure hierarchical
 namespace or a [Vercel Blob](sources/vercel.md) store, a text
 output (`-o rows.tsv`) and `swath du` keep no journal and are run again: a dataset with `--overwrite`, or into a new
-directory. A run listed by key ranges on R2 (`--s3-listing range`) keeps a journal and resumes, with its warning.
+directory. A run listed by key ranges on R2 (`swath diag list --s3-listing range`, or a run of a version before the folder
+walk) keeps a journal and resumes, with its warning.
 
 ### Resume it
 

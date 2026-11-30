@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,14 +54,25 @@ func (p *versionAPI) ListObjectVersions(ctx context.Context, in *client.Versions
 		}
 		return nil, faults.ErrCrash
 	}
-	end := min(len(p.rows), i+2)
-	out := &client.VersionPage{Versions: append([]client.Version(nil), p.rows[i:end]...)}
-	if end < len(p.rows) {
-		out.IsTruncated = true
-		out.NextKeyMarker = p.rows[end-1].Key
-		out.NextVersionIDMarker = p.rows[end-1].VersionID
+	return versionsPage(p.rows, in.Prefix, i, 2), nil
+}
+
+// versionsPage is a page of at most size of rows from index i on, those
+// under prefix (the end check lists a page's last key by its prefix),
+// truncated when more of them follow, its markers the last entry's.
+func versionsPage(rows []client.Version, prefix string, i, size int) *client.VersionPage {
+	under := func(v client.Version) bool { return strings.HasPrefix(v.Key, prefix) }
+	out := &client.VersionPage{}
+	for ; i < len(rows) && len(out.Versions) < size; i++ {
+		if under(rows[i]) {
+			out.Versions = append(out.Versions, rows[i])
+		}
 	}
-	return out, nil
+	if slices.ContainsFunc(rows[i:], under) {
+		last := out.Versions[len(out.Versions)-1]
+		out.IsTruncated, out.NextKeyMarker, out.NextVersionIDMarker = true, last.Key, last.VersionID
+	}
+	return out
 }
 func versionFixture(crashAt int) *versionAPI {
 	p := &versionAPI{crashAt: crashAt}
