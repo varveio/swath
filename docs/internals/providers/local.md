@@ -30,7 +30,9 @@ is submitted, even if submission returns an error.
   FAT, exFAT, some shares), beside the size, times and attributes (no call per file; no `uid`, `gid`, `nlink` or
   `dev` but at the `links` tier, below). The enumeration gives a directory an allocation of 0 whatever its index takes, so a directory's own
   `allocated_bytes` is read through a handle that asks for attributes alone (`fillDirBlocks`, one per directory);
-  a failed read leaves it null, which `swath du` counts as missing (`BlocksMayLack`, as for `statx`). The entries' modes are Go's (`winMode`, checked against
+  a failed read leaves it null, which `swath du` counts as missing (`BlocksMayLack`, as for `statx`). The enumeration gives a
+  directory a length of 0 too, which its row keeps: an entry a held root reads through a handle (a lookup, a
+  level's own directory) takes that 0, not the handle's length, which is its index's (`heldEntryInfo`). The entries' modes are Go's (`winMode`, checked against
   `ReadDir` by `TestReadDirIsReadDir`). NTFS keeps a copy of the length and allocation in each directory entry and
   refreshes only the one a file was opened through, so they can lag under a hard link's other names and for a
   file being written until it is flushed or closed; a compressed or sparse file's is its compressed or

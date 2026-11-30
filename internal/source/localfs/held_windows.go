@@ -288,6 +288,11 @@ func (p *Provider) heldChildEntry(parent windows.Handle, name string) (Entry, er
 	return entry, nil
 }
 
+// heldEntryInfo fills e, the entry the handle h is open on, from info,
+// h's file information, as a listing's row of the entry holds it: a
+// directory's length is the 0 its parent's enumeration gives, its space
+// on disk the handle's (heldAllocation), and a reparse point is the kind
+// its tag makes it (heldReparseKind).
 func heldEntryInfo(h windows.Handle, info windows.ByHandleFileInformation, e *Entry) {
 	entry := winEntry{info: winInfo{Win32FileAttributeData: syscall.Win32FileAttributeData{
 		FileAttributes: info.FileAttributes,
@@ -302,6 +307,11 @@ func heldEntryInfo(h windows.Handle, info windows.ByHandleFileInformation, e *En
 	}
 	entry.mode = winMode(info.FileAttributes, entry.info.ReparseTag)
 	fromFileInfo(e, &entry)
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
+		// A listing takes a directory's length from its parent's
+		// enumeration, which gives 0; the handle gives its index's.
+		e.Size = 0
+	}
 	if blocks, ok := heldAllocation(h); ok {
 		e.Blocks = blocks
 	} else {
