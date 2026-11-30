@@ -310,6 +310,53 @@ func TestEndCheckLastKeyPublished(t *testing.T) {
 	}
 }
 
+// TestEndCheckRestartsAlternate: a grouped store with no head or ordinal
+// guard makes a range restart after b, then after a, then after b, with
+// nothing emitted: b's version is held, c's versions are cut on the final
+// page (dropped, the range goes on after b), the page after b is empty and
+// final while asking again lists c (b dropped, the range goes on after a),
+// and again. The restarts are after different keys, but the range has
+// emitted nothing since the first: after as many as the end check asks
+// again it stops with omitted_keys, in a bounded number of requests.
+func TestEndCheckRestartsAlternate(t *testing.T) {
+	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	b1, c2, c3 := Row{Key: "b", Data: Object{Size: 1}}, Row{Key: "c", Data: Object{Size: 2}}, Row{Key: "c", Data: Object{Size: 3}}
+	var mu sync.Mutex
+	afterB := 0
+	store := func(_ context.Context, q *Query) (*Page[Object], error) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case q.Prefix == "" && q.Token == "" && q.After == "a":
+			return &Page[Object]{Rows: []Row{b1}, Truncated: true, Token: "b1"}, nil
+		case q.Prefix == "" && q.Token == "b1":
+			return &Page[Object]{Rows: []Row{c2}}, nil // c3 cut
+		case q.Prefix == "c" && q.Token == "":
+			return &Page[Object]{Rows: []Row{c2}, Truncated: true, Token: "c2"}, nil
+		case q.Prefix == "c" && q.Token == "c2":
+			return &Page[Object]{Rows: []Row{c3}}, nil
+		case q.Prefix == "" && q.Token == "" && q.After == "b":
+			// The range's restart after b gets an empty final page; the
+			// claim asked again after b lists c.
+			if afterB++; afterB%2 == 0 {
+				return &Page[Object]{Rows: []Row{c2}, Truncated: true, Token: "c2"}, nil
+			}
+			return &Page[Object]{}, nil
+		case q.Prefix == "" && q.Token == "" && q.After == "c":
+			return &Page[Object]{}, nil // the ladder: nothing after c
+		}
+		return nil, fmt.Errorf("unexpected request %+v", *q)
+	}
+	fetch, calls := lieAt(store, 200)
+	p := endGroupEngine(t, fetch, Options{Workers: 1, PageSize: 1, SplitCoin: func() bool { return false }})
+	b := &batches{}
+	err := p.expandRange(t.Context(), Range{lo: "a", open: true, id: 1, born: fromSeed}, b)
+	if !errors.Is(err, source.ErrOmitted) || !strings.Contains(err.Error(), "times in a row") || len(b.rowsOf()) != 0 {
+		t.Fatalf("err %v, rows %v, %d requests: want omitted_keys after a bounded number of restarts, nothing emitted", err, sizes(b.rowsOf()),
+			calls.Load())
+	}
+}
+
 // TestEndCheckGroupsNeedID: a grouped listing with the end check has no
 // way to confirm a final page's last key without a row identity: the
 // engine refuses to build rather than guess.

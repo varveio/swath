@@ -386,25 +386,26 @@ func (p *Engine[P]) unconfirmed(in *Query, l string) error {
 		"the writes settle)", p.d.Target, l, in.Prefix, in.After, in.Max, youngPages))
 }
 
-// stalled is the omission of a service that keeps answering a chain that
-// starts after l with an empty final page while asking again lists keys
-// after l.
+// stalled is the omission of a service that keeps ending a chain's listing
+// early, the chain listing nothing between, the last time with an empty
+// final page after l while asking again lists keys after l.
 func (p *Engine[P]) stalled(in *Query, l string) error {
 	p.c.Inc(cEndOmitted)
-	return source.Omitted(fmt.Errorf("list %s: the service ended the listing after %q (prefix %q, max-keys %d) %d times while asking again "+
-		"listed keys after it: the service omitted keys (a known S3-compatible-store fault; swath diag list --sequential lists with "+
-		"the service's own continuation tokens)", p.d.Target, l, in.Prefix, in.Max, endTries+1))
+	return source.Omitted(fmt.Errorf("list %s: the service ended the listing early %d times in a row, nothing listed between, the last time "+
+		"after %q (prefix %q, max-keys %d), while asking again listed keys after it: the service omitted keys (a known S3-compatible-store "+
+		"fault; swath diag list --sequential lists with the service's own continuation tokens)", p.d.Target, endTries+1, l, in.Prefix, in.Max))
 }
 
-// cutAgain is the omission of a service that keeps ending the listing
-// inside the versions of key, the last key of a range's final page, which
-// the range lists again whole after after (regroup) each time.
+// cutAgain is the omission of a service that keeps ending a range's
+// listing early, the range listing nothing between, the last time inside
+// the versions of key, which the range would list again whole after after
+// (regroup).
 func (p *Engine[P]) cutAgain(in *Query, key, after string) error {
 	p.c.Inc(cEndCutAgain)
-	return source.Omitted(fmt.Errorf("list %s: the service ended the listing inside the entries of %q (prefix %q, max-keys %d) %d times, "+
-		"listed again after %q each time, while more of its entries, or keys after it, exist: the service omitted keys (a known "+
-		"S3-compatible-store fault; swath diag list --sequential lists with the service's own continuation tokens)",
-		p.d.Target, key, in.Prefix, in.Max, endTries+1, after))
+	return source.Omitted(fmt.Errorf("list %s: the service ended the listing early %d times in a row, nothing listed between, the last time "+
+		"inside the entries of %q (prefix %q, max-keys %d), listed again after %q, while more of its entries, or keys after it, exist: the "+
+		"service omitted keys (a known S3-compatible-store fault; swath diag list --sequential lists with the service's own continuation "+
+		"tokens)", p.d.Target, endTries+1, key, in.Prefix, in.Max, after))
 }
 
 // cut is the omission of a service that called a page final after l, a

@@ -170,9 +170,9 @@ pages by the service's own markers (`key-marker` and `version-id-marker`), a req
 services that end listings early. On a correct service that is one request a claim, more where the key has more versions than a
 page (`end_check.group_requests`; `TestEndCheckLastKeyVersionsWhole`, `TestVersionsLastKeyWhole`). Where
 listing the key again would list again the chain's open group, emitted in part, the run fails with
-`omitted_keys` (`end_check.cut_emitted`), and a range the service keeps answering inside the same key's
-versions, listing the key again each time with nothing emitted between, stops with `omitted_keys` naming that key
-(`end_check.cut_again`). Only a key past `hi` ends a bounded range's versions without
+`omitted_keys` (`end_check.cut_emitted`). A range goes on after a key at most four times in a row with nothing
+emitted between, whatever key each time (two keys may take turns): then it stops with `omitted_keys`, naming the key
+it would list again when the last early page cut one (`end_check.cut_again`, `TestEndCheckRestartsAlternate`). Only a key past `hi` ends a bounded range's versions without
 the check: a page that ends on `hi` may have cut its versions too (`TestEndCheckGroupCutAtBound`). A resumed
 sequential versions chain emits each page whole, so a contradicted or cut final page there fails the run with
 `omitted_keys` (`end_check.cut_emitted`) rather than going on after a key it may have cut
