@@ -395,12 +395,18 @@ func heldAllocation(h windows.Handle) (int64, bool) {
 	return standard.allocation, err == nil
 }
 
+// heldReparseKind gives e, filled from info, the kind a listing by path
+// gives the same entry (mountPoint): a junction or a volume mount point
+// is a symbolic link. A directory reparse point of another tag keeps the
+// kind its mode gave it (winMode): unknown for a name surrogate, a
+// directory for any other (a cloud placeholder, a DFS link), whose row a
+// listing by path keys as a directory's and whose content it walks. A
+// held root opens no reparse point as a directory (heldDirectory), so it
+// lists that row and reports the directory unread: never a leaf that
+// would hide the subtree.
 func heldReparseKind(info *winInfo, e *Entry) {
-	switch {
-	case info.ReparseTag == ioReparseTagMountPoint:
+	if info.ReparseTag == ioReparseTagMountPoint {
 		e.Kind = KindSymlink
-	case info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 && e.Kind == KindDir:
-		e.Kind = KindUnknown
 	}
 }
 

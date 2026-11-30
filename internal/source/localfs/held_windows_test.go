@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -444,5 +445,88 @@ func TestWindowsHeldRootSpelling(t *testing.T) {
 	heldFinalPath = func(windows.Handle, *uint16, uint32, uint32) (uint32, error) { return 0, windows.ERROR_ACCESS_DENIED }
 	if r, err := o.Lookup(ctx, "Notes/Sub/x"); err != nil || r.State != listing.LookupUnknown || r.Err == nil {
 		t.Errorf("a stored name that cannot be had: %v, %v, %v; want unknown with the reason", r.State, r.Err, err)
+	}
+}
+
+// TestHeldReparseKind: a held root gives a directory reparse point the
+// kind a listing by path gives it, by its tag: a junction's a symbolic
+// link, another name surrogate's unknown, and any other tag's (a cloud
+// placeholder's, a DFS link's, a deduplicated directory's) a directory,
+// which a listing by path walks.
+func TestHeldReparseKind(t *testing.T) {
+	const (
+		wciLink     = 0xA0000027 // IO_REPARSE_TAG_WCI_LINK
+		cloud       = 0x9000001A // IO_REPARSE_TAG_CLOUD
+		dfs         = 0x8000000A // IO_REPARSE_TAG_DFS
+		placeholder = 0x80000015 // IO_REPARSE_TAG_FILE_PLACEHOLDER
+	)
+	for _, tc := range []struct {
+		name string
+		tag  uint32
+		want Kind
+	}{
+		{"a junction", ioReparseTagMountPoint, KindSymlink},
+		{"a symbolic link", syscall.IO_REPARSE_TAG_SYMLINK, KindSymlink},
+		{"another name surrogate", wciLink, KindUnknown},
+		{"a cloud placeholder", cloud, KindDir},
+		{"a DFS link", dfs, KindDir},
+		{"an obsolete placeholder", placeholder, KindDir},
+		{"a deduplicated directory", ioReparseTagDedup, KindDir},
+	} {
+		e := winEntry{name: "d", info: winInfo{Win32FileAttributeData: syscall.Win32FileAttributeData{FileAttributes: surrogateDirectory}, ReparseTag: tc.tag}}
+		e.mode = winMode(e.info.FileAttributes, tc.tag)
+		var row Entry
+		fromFileInfo(&row, &e)
+		heldReparseKind(&e.info, &row)
+		if row.Kind != tc.want {
+			t.Errorf("%s (tag %#x): kind %v, want %v", tc.name, tc.tag, row.Kind, tc.want)
+		}
+	}
+}
+
+// TestWindowsHeldRootPlaceholderDirectory: a directory that is a reparse
+// point of a tag that is no name surrogate, as a cloud placeholder is,
+// lists from a held root as a listing by path lists it, a directory under
+// its key with a "/", and the held root, which opens no reparse point as a
+// directory, reports it unread: the listing is incomplete, and the
+// directory is no leaf that hides what it holds.
+func TestWindowsHeldRootPlaceholderDirectory(t *testing.T) {
+	const placeholder = 0x80000015 // IO_REPARSE_TAG_FILE_PLACEHOLDER
+	path := t.TempDir()
+	mk(t, path, "a/x", false)
+	mk(t, path, "z", false)
+	if !otherSurrogate(t, filepath.Join(path, "p"), placeholder) {
+		t.Skip("no reparse point of a tag that is no name surrogate can be set here")
+	}
+
+	byPath, err := New(path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, _ := walk(t, byPath, 2, 64)
+	i := slices.IndexFunc(listed, func(r Row) bool { return strings.TrimSuffix(r.Key, "/") == "p" })
+	if i < 0 || listed[i].Key != "p/" || listed[i].Data.Kind != KindDir {
+		t.Fatalf("a listing by path: rows %v; want p/ a directory (the test's premise)", listed)
+	}
+
+	o, err := OpenDir(openWindowsTestRoot(t, path), "", Options{Fields: Stat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := &heldWindowsSink{}
+	o.p.unreadTo = func(key string, reason error) {
+		sink.Unread(listing.Unread{Key: []byte(key), Reason: reason})
+	}
+	rows, st := walk(t, o.p, 2, 64)
+	i = slices.IndexFunc(rows, func(r Row) bool { return strings.TrimSuffix(r.Key, "/") == "p" })
+	if i < 0 || rows[i].Key != "p/" || rows[i].Data.Kind != KindDir {
+		t.Fatalf("the held root: rows %v; want p/ a directory, as the listing by path has it", rows)
+	}
+	if len(sink.unread) != 1 || string(sink.unread[0].Key) != "p/" || st.Errors() == 0 || o.Report().Coverage.Complete {
+		t.Fatalf("the held root: unread %v, %d errors, complete %v; want p/ unread and the listing incomplete",
+			sink.unread, st.Errors(), o.Report().Coverage.Complete)
+	}
+	if r, err := o.Lookup(context.Background(), "p"); err != nil || r.State != listing.LookupPresent || r.Row.Key != "p/" || r.Row.Data.Kind != KindDir {
+		t.Errorf("Lookup(p) = %+v, %v; want the directory's row", r, err)
 	}
 }

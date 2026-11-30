@@ -183,7 +183,11 @@ is submitted, even if submission returns an error.
   `OBJ_DONT_REPARSE`, it retries the relative open with `FILE_OPEN_REPARSE_POINT` and checks the returned handle.
   Swath compares the volume serial
   on each handle, refuses to enter any reparse point, and reports a junction or symbolic link at the key as a
-  leaf. A reparse point on the way yields unknown. A missing name or ordinary non-directory ancestor yields
+  leaf. A directory reparse point of a tag that is no name surrogate (a cloud placeholder, a DFS link), which a
+  listing by path keeps a directory and walks, is a directory row here too (`heldReparseKind`), and since a held
+  root opens no reparse point as a directory, the walk reports it unread and the listing incomplete: a handle on
+  the reparse point itself goes past the filter that owns the tag, so what it enumerates need not be what the
+  path's open does. A reparse point on the way yields unknown. A missing name or ordinary non-directory ancestor yields
   absent. The walker opens independent enumeration handles and records its opens and failures in `dir_opens`.
 - **A held root's dataset** (`OpenHeld`, Linux, macOS and Windows; `command.ListOptions.Root`, through
   `registry.Request.Held`). `OpenDir` of the whole held tree, with a key base and a label. The key base (`""`
