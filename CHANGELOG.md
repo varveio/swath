@@ -173,6 +173,9 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- A live walk of a local directory (`source/local`) descends from the directory it opened for the prefix's own
+  entry. It opened the prefix again by its path, so a prefix renamed and replaced by another directory or by a
+  symbolic link in between gave the first directory's entry and the second's contents, or an incomplete walk.
 - A store whose continuation token changes the key no longer yields a complete-looking listing with keys
   missing. Tigris writes the page's last key into the token as text and replaces a character XML cannot carry
   (a control character other than tab and newline, U+FFFF) with U+FFFD, so the next page started in the wrong

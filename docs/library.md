@@ -423,7 +423,8 @@ library guarantees:
 - **A walk is the command's walker.** A walk takes `""` or a directory key, ending in `/`; any other prefix is
   `listing.ErrInvalidRequest`, never matched literally. It fails where a page of the same prefix fails, then hands
   on the directory's own entry (below the root) and lists what is under it with the parallel walker the command
-  lists a tree with, by descriptor and following no symbolic link. Each directory's entries come unsorted and the batches in no
+  lists a tree with, by descriptor and following no symbolic link. It descends from the directory it opened for
+  that entry, so a prefix renamed or replaced by a symbolic link during the walk does not mix two directories. Each directory's entries come unsorted and the batches in no
   key order. A directory it cannot open or read, an entry it cannot stat and a directory on another device (listed,
   not entered) reach your function as an `Unread` as the walk meets them. It has no depth limit, but no key longer
   than 32 KiB: such an entry, a directory with its subtree, is an `Unread` of class `listing.ErrUnsupported`. A walk

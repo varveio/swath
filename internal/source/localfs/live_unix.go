@@ -140,10 +140,12 @@ func failed(ctx context.Context, prefix string, err error) error {
 // comes first, from the fstat of its descriptor. The prefix is opened
 // first as a level is (openLevel), so one that is not there, is no
 // directory or lies past a symbolic link or on another device fails as a
-// page of it does; anything else is listing.ErrInvalidRequest. Then the
-// parallel local walker lists it from
-// the held directory, as a count does: each directory's entries unsorted,
-// its subdirectories handed to other workers, so batches come in no key
+// page of it does; anything else is listing.ErrInvalidRequest. The
+// parallel local walker then descends from that same descriptor, so the
+// prefix's own row and its descendants come from one opened directory even
+// if its path is renamed or replaced by a symbolic link meanwhile. It
+// lists as a count does: each directory's entries unsorted, its
+// subdirectories handed to other workers, so batches come in no key
 // order; w.Workers, zero for DefaultWorkers. It changes no process-wide
 // setting (it does not Begin). A directory it cannot open or read, an
 // entry it cannot stat, and a directory on another device, which it lists
@@ -158,7 +160,9 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 	if err != nil {
 		return failed(ctx, prefix, err)
 	}
-	unix.Close(fd)
+	folder := os.NewFile(uintptr(fd), prefix)
+	defer folder.Close()
+
 	if prefix != "" {
 		var e Entry
 		fillStat(&e, &st)
@@ -167,7 +171,7 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 		}
 	}
 
-	o, err := OpenDir(l.o.p.heldFile, prefix, l.o.p.opt)
+	o, err := OpenHeld(folder, "", prefix, l.o.p.opt, nil)
 	if err != nil {
 		return fmt.Errorf("%w: %w", listing.ErrUnavailable, err)
 	}
