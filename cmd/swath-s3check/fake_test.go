@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"crypto/md5"
@@ -13,6 +14,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -773,4 +775,60 @@ func (f *fake) listVersions(w http.ResponseWriter, b *fakeBucket, q url.Values) 
 	}
 	out.WriteString("</ListVersionsResult>")
 	w.Write(out.Bytes())
+}
+
+// memTransport carries each request to the fake in memory, as a server
+// reads it off a connection: written as a client writes it and parsed back
+// (the path decoded, the query as sent), the answer likewise (no body to a
+// HEAD). A catalog run sends thousands of requests; a loopback connection
+// costs each about a fifth more CPU under the race detector. An answer the
+// fake drops, or a connection a handler takes (Hijack) and closes, comes
+// back as the transport error of a cut connection.
+type memTransport struct{ f *fake }
+
+func (m memTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	var sent bytes.Buffer
+	if err := req.Write(&sent); err != nil {
+		return nil, err
+	}
+	got, err := http.ReadRequest(bufio.NewReader(&sent))
+	if err != nil {
+		return nil, err
+	}
+	w := &memWriter{ResponseRecorder: httptest.NewRecorder()}
+	if w.serve(m.f, got.WithContext(req.Context())); w.cut {
+		return nil, io.ErrUnexpectedEOF // the answer never arrives
+	}
+	var answer bytes.Buffer
+	if err := w.Result().Write(&answer); err != nil {
+		return nil, err
+	}
+	return http.ReadResponse(bufio.NewReader(&answer), req)
+}
+
+// memWriter is the answer memTransport records; cut when the handler
+// aborted it (drop) or took the connection.
+type memWriter struct {
+	*httptest.ResponseRecorder
+	cut bool
+}
+
+func (w *memWriter) serve(h http.Handler, r *http.Request) {
+	defer func() {
+		if p := recover(); p != nil {
+			if p != http.ErrAbortHandler {
+				panic(p)
+			}
+			w.cut = true
+		}
+	}()
+	h.ServeHTTP(w, r)
+}
+
+// Hijack hands the handler a connection whose other end is gone.
+func (w *memWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	w.cut = true
+	c, peer := net.Pipe()
+	peer.Close()
+	return c, bufio.NewReadWriter(bufio.NewReader(c), bufio.NewWriter(c)), nil
 }

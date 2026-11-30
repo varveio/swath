@@ -47,15 +47,15 @@ type env struct {
 func newEnv(t *testing.T, q quirks) *env {
 	t.Helper()
 	f := newFake(q, map[string]bool{"bkt": false, "vbkt": true})
-	srv := httptest.NewServer(f)
-	t.Cleanup(srv.Close)
-	u, _ := url.Parse(srv.URL)
+	u, _ := url.Parse("http://s3.test") // served in memory (memTransport)
 	creds := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
 		return aws.Credentials{AccessKeyID: canary, SecretAccessKey: "secret"}, nil
 	})
 	signer := v4.NewSigner(func(s *v4.SignerOptions) { s.DisableURIPathEscaping = true })
 	mk := func(name, bucket string) *store {
-		return &store{name: name, http: httpClient(5 * time.Second), signer: signer, creds: creds, endpoint: u, region: "us-east-1", bucket: bucket}
+		c := httpClient(5 * time.Second)
+		c.Transport = memTransport{f}
+		return &store{name: name, http: c, signer: signer, creds: creds, endpoint: u, region: "us-east-1", bucket: bucket}
 	}
 	e := &env{f: f, stores: map[string]*store{bucketStore: mk(bucketStore, "bkt"), versionsStore: mk(versionsStore, "vbkt")},
 		jpath: filepath.Join(t.TempDir(), "run.journal"), mk: mk}

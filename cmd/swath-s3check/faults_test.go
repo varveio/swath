@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -80,9 +82,13 @@ func TestCleanupTwice(t *testing.T) {
 
 // TestTimeoutIsAFinding: a listing the store never answers is a finding
 // (stop), not an error: R2 hung on one. The request is held, and the
-// client's deadline fires.
+// client's deadline fires, on a real connection: the bucket is served
+// over loopback, with the client a run makes.
 func TestTimeoutIsAFinding(t *testing.T) {
 	e := newEnv(t, quirks{})
+	srv := httptest.NewServer(e.f)
+	t.Cleanup(srv.Close)
+	e.r.bucket.endpoint, _ = url.Parse(srv.URL)
 	release := make(chan struct{})
 	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
 		if r.Method == http.MethodGet && r.URL.Query().Get("list-type") == "2" && strings.Contains(r.URL.Query().Get("prefix"), "order-prefix-key") {
