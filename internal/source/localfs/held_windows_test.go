@@ -261,7 +261,8 @@ func TestWindowsHeldRootUnread(t *testing.T) {
 			u := sink.unread[0]
 			if string(u.Key) != tt.prefix || !errors.Is(u.Reason, tt.reason) ||
 				(tt.reason == listing.ErrUnavailable &&
-					(errors.Is(u.Reason, listing.ErrNotFound) || errors.Is(u.Reason, listing.ErrNotDirectory))) {
+					(errors.Is(u.Reason, listing.ErrNotFound) || errors.Is(u.Reason, listing.ErrNotDirectory) ||
+						(tt.prefix != "missing/" && heldMissing(u.Reason)))) {
 				t.Errorf("unread = %q, %v, want %q with class %v", u.Key, u.Reason, tt.prefix, tt.reason)
 			}
 			if tt.prefix == "missing/" && !errors.Is(u.Reason, fs.ErrNotExist) {
