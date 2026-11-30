@@ -149,7 +149,7 @@ is submitted, even if submission returns an error.
   report's `dir_opens` counts `opened`, `redescents` (opens from an ancestor), `refused` (directories not
   kept), `failed` by reason (`not_found`, `permission`, `not_directory`, `symlink`, `name_too_long`,
   `other_device`, `other_volume`, `filesystem_identity`, `other`), `peak_kept` and `max_kept`.
-- **A held root** (`OpenDir`, Linux and macOS; no command-line option uses it). A caller that opened the root
+- **A held root** (`OpenDir`, Linux, macOS and Windows; no command-line option uses it). A caller that opened the root
   itself (`O_DIRECTORY`, not following a link) hands the open file to the provider, which never resolves the
   root by a path: it lists the directory at a prefix below it (`""`, or a directory key `a/b/`, keys staying
   relative to the root), opening that directory and every one below it relative to the held descriptor, one
@@ -168,7 +168,12 @@ is submitted, even if submission returns an error.
   whose enumeration did not end (a read error), an entry whose stat failed. A walk that stops reports nothing
   more (`TestUnreadReachesTheSink`). The order stage's `order.SubtreeSink` tells when a directory's subtree
   ended; every report under it was made before.
-- **A held root's dataset** (`OpenHeld`, Linux and macOS; `command.ListOptions.Root`, through
+  On Windows, the caller supplies a directory handle. `NtCreateFile` opens each component relative to that
+  handle or to a verified child handle, with reparse processing disabled. Swath compares the volume serial
+  on each handle, refuses to enter any reparse point, and reports a junction or symbolic link at the key as a
+  leaf. A reparse point on the way yields unknown. A missing name or ordinary non-directory ancestor yields
+  absent. The walker opens independent enumeration handles and records its opens and failures in `dir_opens`.
+- **A held root's dataset** (`OpenHeld`, Linux, macOS and Windows; `command.ListOptions.Root`, through
   `registry.Request.Held`). `OpenDir` of the whole held tree, with a key base and a label. The key base (`""`
   or a directory key, `HeldRoot.Prefix`) starts every key and is the coverage's prefix, so the manifest's scope;
   it names nothing below the held directory and is never opened (`descend` opens the names of a key below the
@@ -177,10 +182,12 @@ is submitted, even if submission returns an error.
   descriptor's identity (`dataset.LocateBelow`) and refuses the held directory itself. The walk, its
   accounting and the dataset's machinery are a path root's; a local listing keeps no journal, so neither
   is resumable.
-- **The library's live source** (`OpenLive`, `live_unix.go`; the public package `local`, Linux and macOS,
+- **The library's live source** (`OpenLive`; the public package `local`, Linux, macOS and Windows,
   `listing.ErrUnsupported` elsewhere). A `live.Store` over a held root, for `source.Source`'s `Page`,
   `Lookup` and `Walk` ([library](../../library.md#a-local-directory)). Its location, which page tokens are bound to, is
-  the root's device and inode, never a path. A page of a prefix opens its directory as `Lookup` reaches a key's
+  the root's device and inode on Unix or volume serial and file ID on Windows. Windows pages use private
+  enumeration handles. They keep only candidates for the current page and apply the same byte-order and
+  token rules as Unix. On Unix, a page of a prefix opens its directory as `Lookup` reaches a key's
   parent (`resolve`, shared: each ancestor with `longpath.Search` and `O_NOFOLLOW`, device-checked, at most two
   descriptors), then the directory itself `O_RDONLY|O_NOFOLLOW`, the root as `.` so that each page has its own
   read offset and concurrent pages share nothing, and checks its device too: another device is

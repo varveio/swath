@@ -152,6 +152,15 @@ var dirBufs = sync.Pool{New: func() any { b := make([]byte, 64<<10); return &b }
 // number, which every entry carries. A read that fails after some entries
 // returns them with the error, as ReadDir does.
 func readDir(f *os.File) ([]fs.DirEntry, error) {
+	var ents []fs.DirEntry
+	err := readWindowsDir(f, func(e *winEntry) error {
+		ents = append(ents, e)
+		return nil
+	})
+	return ents, err
+}
+
+func readWindowsDir(f *os.File, visit func(*winEntry) error) error {
 	h := windows.Handle(f.Fd())
 	class := uint32(windows.FileFullDirectoryRestartInfo)
 	var flags, serial uint32
@@ -162,7 +171,6 @@ func readDir(f *os.File) ([]fs.DirEntry, error) {
 	bp := dirBufs.Get().(*[]byte)
 	defer dirBufs.Put(bp)
 	buf := *bp
-	var ents []fs.DirEntry
 	for first := true; ; first = false {
 		err := windows.GetFileInformationByHandleEx(h, class, &buf[0], uint32(len(buf)))
 		if err != nil && first && class == windows.FileIdBothDirectoryRestartInfo &&
@@ -172,12 +180,12 @@ func readDir(f *os.File) ([]fs.DirEntry, error) {
 		}
 		switch {
 		case errors.Is(err, windows.ERROR_NO_MORE_FILES):
-			return ents, nil
+			return nil
 		case first && errors.Is(err, windows.ERROR_FILE_NOT_FOUND):
 			// An empty root directory (MS-FSA 2.1.5.6.3; go.dev/issue/61159).
-			return ents, nil
+			return nil
 		case err != nil:
-			return ents, &os.PathError{Op: "GetFileInformationByHandleEx", Path: f.Name(), Err: err}
+			return &os.PathError{Op: "GetFileInformationByHandleEx", Path: f.Name(), Err: err}
 		}
 		switch class {
 		case windows.FileIdBothDirectoryRestartInfo:
@@ -212,7 +220,9 @@ func readDir(f *os.File) ([]fs.DirEntry, error) {
 				e.info.Volume, e.info.HasVolume = serial, volume
 				e.name = syscall.UTF16ToString(name)
 				e.mode = winMode(e.info.FileAttributes, e.info.ReparseTag)
-				ents = append(ents, &e)
+				if err := visit(&e); err != nil {
+					return err
+				}
 			}
 			if next == 0 {
 				break

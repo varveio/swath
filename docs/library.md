@@ -350,7 +350,7 @@ otherwise come from Application Default Credentials, as for the command
 
 ## A local directory
 
-`github.com/varveio/swath/source/local` opens a directory as a `Source`, on Linux and macOS. The program opens the
+`github.com/varveio/swath/source/local` opens a directory as a `Source` on Linux, macOS and Windows. The program opens the
 directory itself, without following a symbolic link, and hands Swath the open file: Swath never resolves the
 directory by its path, so what it reads is the directory the program opened, even once that path names
 something else.
@@ -384,7 +384,11 @@ for {
 }
 ```
 
-The same program is the package's [`Example`](../source/local/example_test.go), which the tests compile.
+The same program is the package's [`Example`](../source/local/example_test.go), which the tests compile on Linux
+and macOS. On Windows, open the directory with `CreateFile`, including `FILE_FLAG_BACKUP_SEMANTICS` and
+`FILE_FLAG_OPEN_REPARSE_POINT`, and wrap the handle with `os.NewFile`. Swath refuses a reparse-point root and
+opens each component below the root by handle. Junctions, volume mount points and other reparse points are
+never followed.
 
 The program owns the directory: it keeps it open until the source's `Close` returns, and `Close` does not close
 it. Keys are relative to it. A page's prefix is `""` for the directory itself or a directory's key, such as
@@ -519,11 +523,11 @@ from the program, call `List` in a child process the program starts.
 ### A directory the program holds open
 
 `ListOptions.Root`, a `command.HeldRoot`, lists a local directory the program has already opened instead of a
-`Source` path, on Linux and macOS; exactly one of `Source` and `Root` is given, or the run is refused
-(`ErrUsage`). The program opens `Dir` with `O_DIRECTORY|O_NOFOLLOW`, owns it and closes it after `List` returns.
+`Source` path, on Linux, macOS and Windows. Exactly one of `Source` and `Root` is given, or the run is refused
+(`ErrUsage`). The program opens `Dir` as described above, owns it and closes it after `List` returns.
 Swath reads it as [`source/local`](#a-local-directory) does: every directory relative to the one above it, from
-`Dir`'s descriptor, one name at a time, never following a symbolic link and never entering another device or macOS
-volume (the manifest records `one_file_system`). It never opens `Dir`, `URI` or `Prefix` by a path, so a
+`Dir`'s descriptor or handle, one name at a time, never following a symbolic link or Windows reparse point
+and never entering another device or volume (the manifest records `one_file_system`). It never opens `Dir`, `URI` or `Prefix` by a path, so a
 directory, or a parent of it, replaced after the program's open is not what is listed, and nothing outside the tree
 below `Dir` reaches the rows or the output's files.
 

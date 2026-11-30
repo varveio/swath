@@ -125,8 +125,8 @@ type Stats struct {
 // down from its parent's descriptor, which the walk keeps for its queued
 // subdirectories; past the limit on kept descriptors, a directory's
 // subdirectories are opened from a kept ancestor's, several names down (a
-// redescent). Elsewhere a directory is opened by its path and nothing is
-// counted.
+// redescent). A Windows held walk resolves each range from its root
+// handle. Path-based walks on Windows and other platforms omit these counts.
 type DirOpens struct {
 	Opened     int64 `json:"opened"`
 	Redescents int64 `json:"redescents"` // opens attempted from an ancestor, more than one name down
@@ -407,6 +407,8 @@ type Provider struct {
 	rootInfo  fs.FileInfo
 	// keep bounds the directory descriptors the walk keeps (dirFD).
 	keep keptFDs
+	// heldExpand supplies the handle-relative walker on Windows.
+	heldExpand func(context.Context, Range, source.Emitter[Range, Entry], *Stats) error
 }
 
 // warnf passes a warning to the user, if the run takes them.
@@ -535,6 +537,8 @@ func (p *Provider) Expand(ctx context.Context, r Range, e source.Emitter[Range, 
 	var err error
 	if p.file {
 		err = p.expandFile(e, &st)
+	} else if p.heldExpand != nil {
+		err = p.heldExpand(ctx, r, e, &st)
 	} else if p.native {
 		err = p.expandNative(ctx, r, e, &st)
 	} else {

@@ -1,0 +1,229 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package localfs
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"golang.org/x/sys/windows"
+
+	"github.com/varveio/swath/internal/live"
+	"github.com/varveio/swath/reader/listing"
+)
+
+func openWindowsTestRoot(t *testing.T, path string) *os.File {
+	t.Helper()
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(name, windows.FILE_GENERIC_READ,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := os.NewFile(uintptr(h), path)
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+
+func TestWindowsHeldRootListing(t *testing.T) {
+	base := t.TempDir()
+	path, outside := filepath.Join(base, "root"), filepath.Join(base, "outside")
+	mk(t, path, "in/a", false)
+	mk(t, path, "in/sub/b", false)
+	mk(t, outside, "secret", false)
+	root := openWindowsTestRoot(t, path)
+	ctx := context.Background()
+	o, err := OpenHeld(root, "label://root", "virtual/base/", Options{Fields: Stat, LinkTarget: true}, nil)
+	if err != nil {
+		t.Fatalf("OpenHeld: %v", err)
+	}
+	moved := path + ".moved"
+	if err := os.Rename(path, moved); err != nil {
+		t.Fatal(err)
+	}
+	junction(t, path, outside)
+	junction(t, filepath.Join(moved, "in", "junction"), outside)
+
+	if loc := o.Locator(); loc.Root != "label://root" || loc.Path != "" {
+		t.Fatalf("locator = %+v", loc)
+	}
+	rows, _ := walk(t, o.p, 4, 1<<20)
+	want := []string{"virtual/base/in/", "virtual/base/in/a", "virtual/base/in/junction", "virtual/base/in/sub/", "virtual/base/in/sub/b"}
+	var got []string
+	for _, row := range rows {
+		got = append(got, row.Key)
+		if strings.HasSuffix(row.Key, "/junction") && (row.Data.Kind != KindSymlink ||
+			!row.Data.Has(HasLink) || row.Data.LinkTarget != filepath.ToSlash(outside)) {
+			t.Fatalf("junction row = %+v", row)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("dataset keys = %q, want %q", got, want)
+	}
+	if st := o.p.Stats(); st.DirOpens.Opened != 3 || st.FilesystemBoundary == "" {
+		t.Fatalf("held directory opens = %+v, boundary %q", st.DirOpens, st.FilesystemBoundary)
+	}
+	o, err = OpenDir(root, "in/sub/", Options{Fields: Stat})
+	if err != nil {
+		t.Fatalf("OpenDir: %v", err)
+	}
+	rows, _ = walk(t, o.p, 4, 1<<20)
+	if len(rows) != 1 || rows[0].Key != "in/sub/b" {
+		t.Fatalf("prefix rows = %+v", rows)
+	}
+	for _, tt := range []struct {
+		key   string
+		state listing.LookupState
+		kind  Kind
+	}{
+		{"in", listing.LookupPresent, KindDir},
+		{"in/sub/b", listing.LookupPresent, KindFile},
+		{"in/junction", listing.LookupPresent, KindSymlink},
+		{"in/junction/secret", listing.LookupUnknown, KindUnknown},
+		{"in/absent/secret", listing.LookupAbsent, KindUnknown},
+		{"in/a/secret", listing.LookupAbsent, KindUnknown},
+		{"in/a/", listing.LookupAbsent, KindUnknown},
+		{"secret", listing.LookupAbsent, KindUnknown},
+	} {
+		r, err := o.Lookup(ctx, tt.key)
+		if err != nil || r.State != tt.state || r.Row.Data.Kind != tt.kind {
+			t.Errorf("Lookup(%q) = %+v, %v", tt.key, r, err)
+		}
+		if tt.key == "in" && r.Row.Key != "in/" {
+			t.Errorf("directory key = %q", r.Row.Key)
+		}
+		if tt.state == listing.LookupUnknown && !errors.Is(r.Err, listing.ErrNotDirectory) {
+			t.Errorf("Lookup(%q) reason = %v", tt.key, r.Err)
+		}
+	}
+	refused, err := OpenDir(root, "in/junction/deeper/", Options{Fields: Stat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, st := walk(t, refused.p, 2, 64)
+	if len(rows) != 0 || st.Unsafe != 1 || st.DirOpens.Failed["symlink"] != 1 {
+		t.Fatalf("reparse prefix rows = %+v, unsafe = %d, failed = %v", rows, st.Unsafe, st.DirOpens.Failed)
+	}
+	for _, bad := range []string{`in\sub/b`, "in/a:stream", "in/../secret", "/in/a", "in/./a", "in//a"} {
+		if _, err := o.Lookup(ctx, bad); err == nil {
+			t.Errorf("Lookup(%q) accepted", bad)
+		}
+	}
+}
+
+type heldWindowsSink struct {
+	mu     sync.Mutex
+	keys   []string
+	unread []listing.Unread
+}
+
+func (s *heldWindowsSink) Entries(_ context.Context, entries []listing.Entry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range entries {
+		s.keys = append(s.keys, string(e.Key))
+	}
+	return nil
+}
+
+func (s *heldWindowsSink) Unread(u listing.Unread) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unread = append(s.unread, u)
+}
+
+func TestWindowsHeldRootLive(t *testing.T) {
+	path := t.TempDir()
+	mk(t, path, "data/a", false)
+	mk(t, path, "data/b", false)
+	junction(t, filepath.Join(path, "junction"), filepath.Join(path, "data"))
+	root := openWindowsTestRoot(t, path)
+	store, err := OpenLive(root)
+	if err != nil {
+		t.Fatalf("OpenLive: %v", err)
+	}
+	ctx := context.Background()
+	lvl, err := store.List(ctx, []byte("data/"), "", 1)
+	if err != nil || len(lvl.Objects) != 2 || string(lvl.Objects[0].Key) != "data/" ||
+		string(lvl.Objects[1].Key) != "data/a" || !lvl.Truncated || lvl.Next != "data/a" {
+		t.Fatalf("first level = %+v, %v", lvl, err)
+	}
+	lvl, err = store.List(ctx, []byte("data/"), lvl.Next, 1)
+	if err != nil || len(lvl.Objects) != 1 || string(lvl.Objects[0].Key) != "data/b" || lvl.Truncated {
+		t.Fatalf("second level = %+v, %v", lvl, err)
+	}
+	for _, tc := range []struct {
+		key    string
+		reason error
+	}{
+		{"junction/", listing.ErrNotDirectory}, {"absent/", listing.ErrNotFound},
+		{"data/a/", listing.ErrNotDirectory}, {"data/a/deeper/", listing.ErrNotFound},
+	} {
+		if _, err := store.List(ctx, []byte(tc.key), "", 1); !errors.Is(err, tc.reason) {
+			t.Errorf("List(%q) = %v, want %v", tc.key, err, tc.reason)
+		}
+	}
+	r, err := store.Lookup(ctx, []byte("junction/a"))
+	if err != nil || r.State != listing.LookupUnknown || !errors.Is(r.Reason, listing.ErrNotDirectory) {
+		t.Errorf("junction lookup = %+v, %v", r, err)
+	}
+	sink := &heldWindowsSink{}
+	if err := store.Walk(ctx, live.Walk{Workers: 2}, sink); err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.unread) != 0 {
+		t.Fatalf("walk unreads: %+v", sink.unread)
+	}
+	slices.Sort(sink.keys)
+	if want := []string{"data/", "data/a", "data/b", "junction"}; !slices.Equal(sink.keys, want) {
+		t.Fatalf("walk keys = %q, want %q", sink.keys, want)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := root.Stat(); err != nil {
+		t.Fatalf("caller handle after Close: %v", err)
+	}
+	link := openWindowsTestRoot(t, filepath.Join(path, "junction"))
+	if _, err := OpenLive(link); !errors.Is(err, listing.ErrNotDirectory) {
+		t.Fatalf("OpenLive on a reparse handle = %v", err)
+	}
+}
+
+func TestWindowsHeldRootSymlink(t *testing.T) {
+	rootPath := t.TempDir()
+	target := t.TempDir()
+	mk(t, target, "outside", false)
+	link := filepath.Join(rootPath, "link")
+	if err := os.Symlink(target, link); err != nil {
+		if errors.Is(err, windows.ERROR_PRIVILEGE_NOT_HELD) {
+			t.Skipf("creating symlinks requires privilege on this host: %v", err)
+		}
+		t.Fatal(err)
+	}
+	root := openWindowsTestRoot(t, rootPath)
+	o, err := OpenDir(root, "", Options{Fields: Stat, LinkTarget: true})
+	if err != nil {
+		t.Fatalf("OpenDir: %v", err)
+	}
+	rows, _ := walk(t, o.p, 2, 64)
+	if len(rows) != 1 || rows[0].Key != "link" || rows[0].Data.Kind != KindSymlink ||
+		rows[0].Data.LinkTarget != filepath.ToSlash(target) {
+		t.Fatalf("symlink listing = %+v", rows)
+	}
+	r, err := o.Lookup(context.Background(), "link/outside")
+	if err != nil || r.State != listing.LookupUnknown || !errors.Is(r.Err, listing.ErrNotDirectory) {
+		t.Fatalf("lookup through symlink = %+v, %v", r, err)
+	}
+}

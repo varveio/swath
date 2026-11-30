@@ -150,20 +150,22 @@ type ListOptions struct {
 // HeldRoot is a local directory the caller has already opened, listed in
 // place of a Source path, and the identity the dataset records for it.
 // The run reads nothing outside the tree below Dir: it opens every
-// directory relative to Dir's descriptor, one name at a time, never
-// following a symbolic link and never entering another device or macOS
-// volume (--one-file-system is implied and recorded); it never opens Dir,
-// URI or Prefix by a path, and never closes Dir. A symbolic link is listed
+// directory relative to Dir's descriptor or handle, one name at a time.
+// It refuses to enter symbolic links, Windows reparse points and other
+// devices or volumes (--one-file-system is implied and recorded). It never
+// opens Dir, URI or Prefix by a path, and never closes Dir. A symbolic link is listed
 // as itself; a directory that cannot be read is not covered, as for a
 // Source path. The output may lie inside the tree, which then leaves it
-// out, but may not be Dir itself. Linux and macOS only.
+// out, but may not be Dir itself. Available on Linux, macOS and Windows.
 //
 // A local listing keeps no journal (docs/resume-and-refresh.md): a run
 // from a held root that did not complete is not resumable and is run
 // again, with Overwrite.
 type HeldRoot struct {
-	// Dir is opened by the caller with O_DIRECTORY|O_NOFOLLOW. The caller
-	// owns it and closes it after List returns.
+	// Dir is opened by the caller without following a link. Use
+	// O_DIRECTORY|O_NOFOLLOW on Unix. On Windows, open with
+	// FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT.
+	// The caller owns Dir and closes it after List returns.
 	Dir *os.File
 	// URI is recorded as the manifest's source.uri (source.kind "local")
 	// and the run report's invocation.source. It is a label only: swath

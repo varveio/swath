@@ -1,7 +1,7 @@
 // Copyright 2026 Varve Systems Ltd
 // SPDX-License-Identifier: Apache-2.0
 
-//go:build !linux && !darwin
+//go:build !linux && !darwin && !windows
 
 package local_test
 
@@ -14,7 +14,7 @@ import (
 	"github.com/varveio/swath/source/local"
 )
 
-// TestUnsupported: a local source lists on Linux and macOS only.
+// TestUnsupported: a local source is unsupported on this platform.
 func TestUnsupported(t *testing.T) {
 	root, err := os.Open(t.TempDir())
 	if err != nil {
