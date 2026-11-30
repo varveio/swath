@@ -174,7 +174,7 @@ func TestEndCheckYoungRowsHideOlder(t *testing.T) {
 		if witness != "" {
 			p.witness(&Page[Object]{Rows: []Row{{Key: witness, Data: Object{Size: time.Now().UnixMicro()}}}})
 		}
-		more, _, err := p.checkEnd(t.Context(), &Query{After: "a/1", Max: 5}, &Page[Object]{Rows: []Row{{Key: "a/3"}}}, "a/1", nil)
+		more, _, err := checkEndOnce(t.Context(), p, &Query{After: "a/1", Max: 5}, &Page[Object]{Rows: []Row{{Key: "a/3"}}}, "a/1")
 		if err != nil || !more {
 			t.Errorf("witness %q: more %v, err %v: the older key b/z after the claim was not found", witness, more, err)
 		}
@@ -205,7 +205,7 @@ func TestEndCheckYoungNewestVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.witness(&Page[Object]{Rows: v.rows[1:]})
-	more, _, err := p.checkEnd(t.Context(), &Query{After: "a", Max: 10}, &Page[Object]{}, "a", nil)
+	more, _, err := checkEndOnce(t.Context(), p, &Query{After: "a", Max: 10}, &Page[Object]{}, "a")
 	if !errors.Is(err, source.ErrOmitted) {
 		t.Fatalf("more %v, err %v: want omitted_keys, c's older version is not listed", more, err)
 	}

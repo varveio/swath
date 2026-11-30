@@ -130,8 +130,9 @@ type Range struct {
 	scope  string
 	scoped bool
 	// ranOut: an end check on the range's chain, an ancestor's or its
-	// seed's first page ran out past young keys and listed on (checkEnd):
-	// a second stops the run.
+	// seed's first page ran out past young keys and listed on (the verdict
+	// unsettled): a second stops the run. Split children and the pieces of
+	// a tile cut around reused spans inherit it.
 	ranOut bool
 }
 
@@ -596,7 +597,6 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 	// listed: group mode, the last key a resume suppressed (the cursor stays
 	// on emitted keys), which the chain listed: its claims are after it.
 	listed := ""
-	ranOut := r.ranOut
 	for {
 		var before string // the cursor before the page, for the trace
 		if p.tr != nil {
@@ -636,15 +636,21 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 			if len(grp.held) > 0 {
 				cur = max(cur, grp.held[0].Key)
 			}
-			was := ranOut
-			more, l, err := p.checkEnd(ctx, in, out, cur, &ranOut)
+			v, l, err := p.checkEnd(ctx, in, out, cur)
 			if err != nil {
 				return err
 			}
-			if more && p.d.Groups {
+			if v == unsettled {
+				if r.ranOut {
+					return p.unconfirmed(in, l)
+				}
+				r.ranOut = true
+				p.c.Inc(cEndYoungContinued)
+			}
+			if v != ends && p.d.Groups {
 				var ok bool
 				if l, ok = p.regroup(&grp, out, max(c, listed)); !ok {
-					if ranOut != was {
+					if v == unsettled {
 						// Only young keys follow, unsettled: no omission is
 						// known, but l's group cannot be listed on.
 						return p.unconfirmed(in, l)
@@ -652,7 +658,7 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 					return p.cut(in, l)
 				}
 			}
-			if more {
+			if v != ends {
 				if len(out.Rows) == 0 {
 					// Nothing to emit: the chain starts after l again. A
 					// service that answers it empty again, while asking
@@ -891,7 +897,6 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 				grp.held = nil
 			}
 			lower, upper := p.commit(st, r, c, pv)
-			lower.ranOut, upper.ranOut = ranOut, ranOut
 			if err := faults.At("split"); err != nil {
 				return err
 			}
@@ -1287,11 +1292,11 @@ func (p *Engine[P]) commit(st *running, r Range, c string, pv pivot) (lower, upp
 		p.tileRanges(r.tile, 0, 2) // the children; the parent ends after
 	}
 	lower = Range{lo: c, hi: m, scope: r.scope, scoped: r.scoped, id: p.ids.Add(1), born: fromLower, depth: depth, pivot: pv.src, hiSrc: pv.src, tile: r.tile,
-		handout: r.open || r.handout, sb: structure{bounds: within(st.sb.bounds, c, m), capped: st.sb.capped}, zeroes: st.zeroes}
+		handout: r.open || r.handout, sb: structure{bounds: within(st.sb.bounds, c, m), capped: st.sb.capped}, zeroes: st.zeroes, ranOut: r.ranOut}
 	upper = Range{lo: m, hi: r.hi, open: r.open, scope: r.scope, scoped: r.scoped, id: p.ids.Add(1), born: fromUpper, depth: depth, pivot: pv.src, hiSrc: r.hiSrc, tile: r.tile,
 		handout: r.handout, sb: structure{bounds: within(st.sb.bounds, m, r.hi), capped: st.sb.capped},
 		gen: min(r.gen+1, gallopMaxGen), anchor: pv.chain, zeroes: st.zeroes,
-		stall: !r.scoped && stalled(c, m, r, len(p.opt.Prefix)), gapEnd: r.gapEnd}
+		stall: !r.scoped && stalled(c, m, r, len(p.opt.Prefix)), gapEnd: r.gapEnd, ranOut: r.ranOut}
 	lower.lat, upper.lat, lower.slow, upper.slow = st.lat, st.lat, pv.slow, pv.slow
 	lower.est, lower.estOK, lower.prior = pv.lower, pv.estOK, pv.prior
 	lower.grown, upper.grown = st.grown, st.grown

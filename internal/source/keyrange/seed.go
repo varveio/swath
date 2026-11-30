@@ -89,7 +89,7 @@ type seedBudget struct {
 	cut             bool
 	cutBy           seedStop
 	// ranOut: the first page's end check ran out past young keys and the
-	// seed tiled on (checkEnd); its tiles inherit it.
+	// seed tiled on (the verdict unsettled); its tiles inherit it.
 	ranOut bool
 }
 
@@ -368,11 +368,17 @@ func (p *Engine[P]) seedFirst(ctx context.Context, nodes []seedNode, b *seedBudg
 	if !page.Truncated && start != "" && p.endChecks() {
 		// A resume's first page that says the scope ends there is checked
 		// as a range's end (endcheck.go).
-		more, _, cerr := p.checkEnd(ctx, q, page, start, &b.ranOut)
+		v, _, cerr := p.checkEnd(ctx, q, page, start)
 		if cerr != nil {
 			return chains, nil, false, cerr
 		}
-		if more {
+		if v == unsettled {
+			// The seed's first page is checked once: it lists on, its
+			// tiles marked.
+			b.ranOut = true
+			p.c.Inc(cEndYoungContinued)
+		}
+		if v != ends {
 			// Keys follow after all: the page is discarded and the seed
 			// tiles from start, its delimiter requests asked again (they
 			// were cancelled).

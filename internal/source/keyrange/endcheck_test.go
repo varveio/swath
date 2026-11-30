@@ -187,6 +187,17 @@ func (s *omitScript) List(ctx context.Context, in *keyrangetest.ListInput) (*key
 	return s.sorted.List(ctx, in)
 }
 
+// checkEndOnce is checkEnd on a chain that cannot list on past young keys:
+// a claim it leaves unsettled stops the run (unconfirmed). more: keys
+// follow l, the claim's last key.
+func checkEndOnce(ctx context.Context, p *Engine[Object], in *Query, out *Page[Object], c string) (more bool, l string, err error) {
+	v, l, err := p.checkEnd(ctx, in, out, c)
+	if v == unsettled {
+		return false, l, p.unconfirmed(in, l)
+	}
+	return v == follow, l, err
+}
+
 // checkOne runs checkEnd on one claim: the page out (final) that a chain
 // started after after returned, with c the cursor before it, the run
 // having seen witness (a key, or a folder when it ends in '/'). more: keys
@@ -208,7 +219,7 @@ func checkOne(t *testing.T, api lister, witness, after string, out *Page[Object]
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second) // a looping check fails, not hangs
 	defer cancel()
-	more, l, err = p.checkEnd(ctx, &Query{After: after, Max: 5}, out, c, nil)
+	more, l, err = checkEndOnce(ctx, p, &Query{After: after, Max: 5}, out, c)
 	return more, l, p.Stats(), err
 }
 
@@ -223,7 +234,7 @@ func TestEndCheckDecisions(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, l := range []string{"b/2", "b/3", "c"} {
-			if more, _, err := p.checkEnd(context.Background(), &Query{After: "a/1", Max: 5}, &Page[Object]{Rows: []Row{{Key: l}}}, "a/1", nil); err != nil || more {
+			if more, _, err := checkEndOnce(context.Background(), p, &Query{After: "a/1", Max: 5}, &Page[Object]{Rows: []Row{{Key: l}}}, "a/1"); err != nil || more {
 				t.Fatalf("claim after %q: more %v err %v", l, more, err)
 			}
 		}

@@ -74,16 +74,32 @@ const endTries = 3
 
 // youngPages bounds the pages the check reads past young keys (a ladder
 // step, exists, follows) looking for an older one or the witness, after the
-// first: past it nothing is settled (errYoung), neither certified nor
-// called an omission. The chain lists on after the claim, once, as when
-// keys follow: the young keys are real, and listing them may reach an
-// older key or the witness. A second time on the same range, or on a chain
-// that cannot list on, the run stops with the end not confirmed
-// (unconfirmed): a writer is not chased.
+// first: past it nothing is settled (errYoung, the verdict unsettled),
+// neither certified nor called an omission. The chain lists on after the
+// claim, once, as when keys follow: the young keys are real, and listing
+// them may reach an older key or the witness. A second time on the same
+// range (Range.ranOut), or on a chain that cannot list on, the run stops
+// with the end not confirmed (unconfirmed): a writer is not chased.
 const youngPages = 16
 
 // errYoung: a search past young keys reached its bound unsettled.
 var errYoung = errors.New("young keys past the bound")
+
+// verdict is what the end check makes of a claim.
+type verdict uint8
+
+const (
+	// ends: nothing from before the run follows the claim's last key: the
+	// page is final.
+	ends verdict = iota
+	// follow: keys follow it after all: the page is not final, and the
+	// chain goes on after it.
+	follow
+	// unsettled: a search past young keys ran out (youngPages) before it
+	// settled the claim either way. The chain lists on, as when keys
+	// follow, once per range; the second time the run stops (unconfirmed).
+	unsettled
+)
 
 // endSkew is how far the provider's clock may run ahead of the engine's: a
 // key modified less than this before the run started may be the run's own
@@ -160,70 +176,65 @@ func (p *Engine[P]) past(l string) (w string, folder bool) {
 }
 
 // checkEnd checks out, the final page of the chain in (not truncated),
-// whose cursor before it was c: more is true when keys follow the page's
-// last key l after all (written meanwhile, or a service whose listing
-// lags). The caller then takes the page as not final: it emits its rows and
-// goes on with a chain that starts after l, through its own page path, so
-// every page is emitted, fenced and checked as any other, one at a time.
-// err is the omission, when the service keeps omitting the keys.
-//
-// A search past young keys that runs out (errYoung) settles nothing: when
-// ranOut is false the claim is answered as if keys follow, and *ranOut is
-// set (end_check.young_continued); when it is already set, or nil (a chain
-// that cannot list on), the run stops, the end not confirmed. ranOut is the
-// range's: its split children and a seed's tiles inherit it.
-func (p *Engine[P]) checkEnd(ctx context.Context, in *Query, out *Page[P], c string, ranOut *bool) (more bool, l string, err error) {
-	defer func() {
-		switch {
-		case !errors.Is(err, errYoung):
-		case ranOut != nil && !*ranOut:
-			*ranOut = true
-			p.c.Inc(cEndYoungContinued)
-			more, err = true, nil
-		default:
-			more, err = false, p.unconfirmed(in, l)
-		}
-	}()
-	l = c
+// whose cursor before it was c, and returns the claim's last key l and its
+// verdict: ends, or follow when keys follow l after all (written
+// meanwhile, or a service whose listing lags). The caller then takes the
+// page as not final: it emits its rows and goes on with a chain that
+// starts after l, through its own page path, so every page is emitted,
+// fenced and checked as any other, one at a time. err is the omission,
+// when the service keeps omitting the keys. A search past young keys that
+// runs out (errYoung) settles nothing: unsettled, which the caller answers
+// (listing on once per range, or stopping the run: unconfirmed).
+func (p *Engine[P]) checkEnd(ctx context.Context, in *Query, out *Page[P], c string) (verdict, string, error) {
+	l := c
 	if n := len(out.Rows); n > 0 {
 		l = out.Rows[n-1].Key
 	}
+	v, err := p.settle(ctx, in, l)
+	if errors.Is(err, errYoung) {
+		return unsettled, l, nil
+	}
+	return v, l, err
+}
+
+// settle is checkEnd's verdict on the claim that nothing follows l.
+func (p *Engine[P]) settle(ctx context.Context, in *Query, l string) (verdict, error) {
 	p.c.Inc(cEndClaims)
 	w, folder := p.past(l)
 	if w == "" {
+		var err error
 		if w, err = p.confirm(ctx, l); err != nil {
-			return false, l, err
+			return ends, err
 		}
 		if w == "" {
 			// Only a key that may be the run's own time's write follows
 			// l: it cannot keep the chain going, but a service that still
 			// ends the listing below it omits it.
 			if y := p.seen.young.Load(); y != nil && *y > l {
-				more, err = p.askAgain(ctx, in, l, *y, false)
+				return p.askAgain(ctx, in, l, *y, false)
 			}
-			return more, l, err
+			return ends, nil
 		}
 	}
 	p.c.Inc(cEndContradicted)
-	more, err = p.askAgain(ctx, in, l, w, folder)
-	return more, l, err
+	return p.askAgain(ctx, in, l, w, folder)
 }
 
 // askAgain settles a page that ended the listing after l while w, a key or
-// folder past l, was seen: true when keys follow l now, false when nothing
+// folder past l, was seen: follow when keys follow l now, ends when nothing
 // from before the run does (w gone, and no ladder finds another), or the
 // omission.
-func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder bool) (bool, error) {
+func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder bool) (verdict, error) {
 	wait := requeueBase
 	for try := 0; ; try++ {
 		if try > 0 {
 			if err := RequeueBackoff(ctx, &wait); err != nil {
-				return false, err
+				return ends, err
 			}
 		}
 		there, young, err := p.exists(ctx, w)
 		if err != nil {
-			return false, err
+			return ends, err
 		}
 		if !there {
 			// Deleted meanwhile (or written since the run started): the
@@ -231,7 +242,7 @@ func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder
 			// on its word: the ladder asks whether anything else follows.
 			p.c.Inc(cEndRacedGone)
 			if w, err = p.confirm(ctx, l); err != nil || w == "" {
-				return false, err
+				return ends, err
 			}
 			folder = false
 			continue
@@ -242,7 +253,7 @@ func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder
 			if folder {
 				kind = "folder"
 			}
-			return false, source.Omitted(fmt.Errorf("list %s: the service ended the listing after %q (prefix %q, start-after %q, max-keys %d), "+
+			return ends, source.Omitted(fmt.Errorf("list %s: the service ended the listing after %q (prefix %q, start-after %q, max-keys %d), "+
 				"but the %s %q after it exists, and %d requests asked again ended the listing before it too: the service omitted keys "+
 				"(a known S3-compatible-store fault; swath diag list --sequential lists with the service's own continuation tokens)",
 				p.d.Target, l, in.Prefix, in.After, in.Max, kind, w, endTries))
@@ -251,18 +262,15 @@ func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder
 		if young {
 			p.c.Inc(cEndYoung)
 		}
-		more, reached, err := p.follows(ctx, in, l, w, young)
+		v, answered, err := p.follows(ctx, in, l, w, young)
 		if err != nil {
-			return false, err
+			return ends, err
 		}
-		if more {
-			p.c.Inc(cEndRacedNew)
-			return true, nil
-		}
-		if young && reached {
-			// The answer lists the witness now, and nothing from before
-			// the run: the claim may have been true when it was made.
-			return false, nil
+		if answered {
+			if v == follow {
+				p.c.Inc(cEndRacedNew)
+			}
+			return v, nil
 		}
 	}
 }
@@ -304,30 +312,31 @@ func (p *Engine[P]) cut(in *Query, l string) error {
 // follows asks the claim again: whether the chain after l, with the
 // claim's page size, lists a key from before the run after l (listAfter),
 // or, for a witness from before the run, a page of later keys that more
-// follow (one may be): more. Keys written since the run started alone, on
-// a final page, are no answer: the witness w was not among them, so the
-// service still omits it. reached: the answer lists keys up to w, or a
-// page of them that more follow; for a young witness, which never keeps a
-// chain going, that settles the claim.
-func (p *Engine[P]) follows(ctx context.Context, in *Query, l, w string, young bool) (more, reached bool, err error) {
+// follow (one may be): follow. Keys written since the run started alone, on
+// a final page, are no answer (answered false): the witness w was not among
+// them, so the service still omits it. For a young witness, which never
+// keeps a chain going, an answer that lists keys up to w, or a page of
+// them that more follow, settles the claim: ends (it may have been true
+// when it was made).
+func (p *Engine[P]) follows(ctx context.Context, in *Query, l, w string, young bool) (v verdict, answered bool, err error) {
 	out, err := p.listAfter(ctx, in, l)
 	if err != nil {
-		return false, false, err
+		return ends, false, err
 	}
 	for i := range out.Rows {
 		if p.old(&out.Rows[i]) {
-			return true, true, nil
+			return follow, true, nil
 		}
 	}
 	if len(out.Rows) == 0 {
-		return false, false, nil
+		return ends, false, nil
 	}
 	if !young {
 		if out.Truncated {
-			return true, true, nil
+			return follow, true, nil
 		}
 		p.c.Inc(cEndNewWrites)
-		return false, out.Rows[len(out.Rows)-1].Key >= w, nil
+		return ends, false, nil
 	}
 	// Young keys first may hide older ones behind them: the pages are
 	// followed to an older key or to w (readOn).
@@ -336,11 +345,14 @@ func (p *Engine[P]) follows(ctx context.Context, in *Query, l, w string, young b
 		n := len(pg.Rows)
 		return n > 0 && pg.Rows[n-1].Key >= w
 	})
-	if err != nil || k != "" {
-		return k != "", k != "", err
+	switch {
+	case err != nil:
+		return ends, false, err
+	case k != "":
+		return follow, true, nil
 	}
 	p.c.Inc(cEndNewWrites)
-	return false, reached, nil
+	return ends, reached, nil
 }
 
 // readOn reads a chain on past young keys from out, its first page (q is

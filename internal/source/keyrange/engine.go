@@ -570,12 +570,8 @@ func (p *Engine[P]) expandSequential(ctx context.Context, e source.Emitter[Range
 	// bound (a refused resume key starts the chain below keys it drops).
 	afterKey, from, stalls, listed := in.After != "", "", 0, ""
 	// ranOut: an end check ran out past young keys and the chain listed
-	// on (checkEnd). In group mode the chain cannot list on after a final
-	// page (cut): its check stops the run instead (nil).
-	ranOut, once := false, (*bool)(nil)
-	if !p.d.Groups {
-		once = &ranOut
-	}
+	// on (the verdict unsettled).
+	ranOut := false
 	for {
 		var out *Page[P]
 		var err error
@@ -593,10 +589,20 @@ func (p *Engine[P]) expandSequential(ctx context.Context, e source.Emitter[Range
 		// A page that reaches --max-keys ends the listing whatever follows.
 		capped := p.opt.MaxKeys > 0 && p.objects.Load()+int64(len(out.Rows)) >= p.opt.MaxKeys
 		if !out.Truncated && afterKey && !capped && p.endChecks() {
-			more, l, err := p.checkEnd(ctx, in, out, max(listed, last, in.After), once)
+			v, l, err := p.checkEnd(ctx, in, out, max(listed, last, in.After))
 			if err != nil {
 				return err
 			}
+			if v == unsettled {
+				// In group mode the chain cannot list on after a final
+				// page (below): it stops, as the second time.
+				if ranOut || p.d.Groups {
+					return p.unconfirmed(in, l)
+				}
+				ranOut = true
+				p.c.Inc(cEndYoungContinued)
+			}
+			more := v != ends
 			if more && p.d.Groups {
 				// The chain emits each page whole, so l's versions are out,
 				// and the service may have cut them: neither listing l again
