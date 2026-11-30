@@ -204,6 +204,77 @@ func TestTreeResolutionRetry(t *testing.T) {
 	}
 }
 
+// TestTreeFailExhausted: with Policy.FailExhausted a child directory's
+// first page, a resolve page and a directory lookup whose client retries
+// are exhausted each fail the listing with that failure, as they fail the
+// range engine's pages, instead of being asked again for as long as the
+// listing lives.
+func TestTreeFailExhausted(t *testing.T) {
+	open := func(t *testing.T, c API, page int) *OpenedTree {
+		t.Helper()
+		opt := Options{Client: c, Workers: 1, Policy: keyrange.Policy{FailExhausted: true, PageSize: page}}
+		src, err := Open(context.Background(), "az://acct/c", opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return src.(*OpenedTree)
+	}
+	exhausted := func(err error) bool {
+		var ex *objhttp.ExhaustedError
+		return errors.As(err, &ex)
+	}
+
+	for _, tc := range []struct {
+		name string
+		keys []string
+		page int
+		fail int // the first request, counted from 0, that fails, as every one after it
+	}{
+		// The container's first page is request 0, the directory d/'s request 1.
+		{"a child directory's first page", []string{"a", "d/x", "d/y", "z"}, 100, 1},
+		// A page that resolves which names are directories (TestTreeResolutionRetry).
+		{"a resolve page", []string{"0", "1", "2", "a/", "a-/", "a--/", "z"}, 1, 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := azblobtest.NewTreeStore(tc.keys)
+			store.Fail = func(n int) error {
+				if n >= tc.fail {
+					return treeExhausted()
+				}
+				return nil
+			}
+			done := make(chan error, 1)
+			o := open(t, store, tc.page)
+			go func() {
+				_, err := runTree(context.Background(), o, 1)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if !exhausted(err) || len(store.Log()) != tc.fail+1 {
+					t.Fatalf("err %v after %d requests, want the exhausted page's failure at request %d", err, len(store.Log()), tc.fail+1)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("the listing asked the exhausted page again instead of failing")
+			}
+		})
+	}
+
+	calls := 0
+	api := lookupPages{TreeStore: azblobtest.NewTreeStore(nil), list: func(*client.ListInput) (*client.ListOutput, error) {
+		calls++
+		if calls > 1 {
+			return nil, errors.New("the lookup asked again")
+		}
+		return nil, treeExhausted()
+	}}
+	o := open(t, api, 1)
+	l := dirLister{c: o.t.client, p: o.t.p, t: o.t}
+	if _, _, err := l.Lookup(context.Background(), "d/", "a"); !exhausted(err) || calls != 1 {
+		t.Fatalf("lookup: %v after %d requests, want the exhausted page's failure after one", err, calls)
+	}
+}
+
 func treeExhausted() error {
 	err := &client.Error{Status: 503, Code: "ServerBusy"}
 	return &objhttp.ExhaustedError{Attempts: 1, Err: objhttp.Normalize(err)}
