@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -207,5 +208,41 @@ func TestEndCheckYoungNewestVersion(t *testing.T) {
 	more, _, err := p.checkEnd(t.Context(), &Query{After: "a", Max: 10}, &Page[Object]{}, "a")
 	if !errors.Is(err, source.ErrOmitted) {
 		t.Fatalf("more %v, err %v: want omitted_keys, c's older version is not listed", more, err)
+	}
+}
+
+// TestEndCheckGroupedResumeSuppressedOnly: a range resumed after a key the
+// provider refuses as a bound (a/\x01, listed from a/) whose first page
+// holds only that key's versions, suppressed as published, and is
+// truncated, then an empty final page: the claim is after the key the chain
+// listed, not after a/, so a/\x01 is no witness past it, and the range ends
+// with nothing emitted, in a few requests (it was asked after a/ again and
+// again, without end). Where b follows and the store keeps ending the
+// listing there, the run stops with omitted_keys, as surely.
+func TestEndCheckGroupedResumeSuppressedOnly(t *testing.T) {
+	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	for _, keys := range [][]string{{"a/\x01"}, {"a/\x01", "b"}} {
+		v := newVersioned(keys, func(i int) int { return 2 - i }, 1) // a/\x01: rows 0 and 1
+		var calls atomic.Int64
+		fetch := func(ctx context.Context, q *Query) (*Page[Object], error) {
+			if calls.Add(1) > 50 {
+				return nil, errors.New("request loop")
+			}
+			switch {
+			case q.Token == "t":
+				return &Page[Object]{}, nil // an empty final page, b omitted
+			case q.Prefix == "" && q.After == "a/" && q.Token == "":
+				return &Page[Object]{Rows: slices.Clone(v.rows[:2]), Truncated: true, Token: "t"}, nil
+			}
+			return v.fetch(ctx, q)
+		}
+		p := endGroupEngine(t, fetch, Options{Workers: 1, PageSize: 2, Resume: &Resume{After: "a/\x01"},
+			SplitCoin: func() bool { return false }})
+		b := &batches{}
+		err := p.expandRange(t.Context(), Range{lo: "a/", after: "a/\x01", open: true, id: 1, born: fromSeed}, b)
+		if omits := len(keys) > 1; omits && !errors.Is(err, source.ErrOmitted) || !omits && err != nil || len(b.rowsOf()) != 0 {
+			t.Errorf("keys %q: err %v, rows %v, %d requests: want the range ended (omitted_keys where b is omitted), nothing emitted",
+				keys, err, sizes(b.rowsOf()), calls.Load())
+		}
 	}
 }

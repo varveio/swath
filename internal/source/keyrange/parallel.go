@@ -589,6 +589,9 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 	// the provider refuses; stalls, restarts after the same key that
 	// listed nothing.
 	afterKey, from, stalls := in.After != "", "", 0
+	// listed: group mode, the last key a resume suppressed (the cursor stays
+	// on emitted keys), which the chain listed: its claims are after it.
+	listed := ""
 	for {
 		var before string // the cursor before the page, for the trace
 		if p.tr != nil {
@@ -622,11 +625,11 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 		if !out.Truncated && afterKey && !atHi && !r.scoped && p.endChecks() {
 			// The chain started after a key and the service says the scope
 			// ends here: checked before the range declares its end. In group
-			// mode the claim is after the held group too, which the chain
-			// listed.
-			cur := c
+			// mode the claim is after the held group too, and the keys a
+			// resume suppressed, which the chain listed.
+			cur := max(c, listed)
 			if len(grp.held) > 0 {
-				cur = max(c, grp.held[0].Key)
+				cur = max(cur, grp.held[0].Key)
 			}
 			more, l, err := p.checkEnd(ctx, in, out, cur)
 			if err != nil {
@@ -634,7 +637,7 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 			}
 			if more && p.d.Groups {
 				var ok bool
-				if l, ok = p.regroup(&grp, out, c); !ok {
+				if l, ok = p.regroup(&grp, out, max(c, listed)); !ok {
 					return p.cut(in, l)
 				}
 			}
@@ -670,6 +673,8 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 				// there too), and the split cursor must be complete.
 				if skipped = n; !p.d.Groups {
 					c = out.Rows[n-1].Key
+				} else {
+					listed = strings.Clone(out.Rows[n-1].Key)
 				}
 				out.Rows = out.Rows[n:]
 				if p.d.Groups {
