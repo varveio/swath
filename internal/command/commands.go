@@ -189,7 +189,11 @@ func resume(ctx context.Context, args []string, stdout io.Writer) error {
 	// Parsed with the diagnostic flag set, a superset of swath list's: the
 	// runtime overrides include diagnostic ones (--spill-reserve,
 	// --no-spill-compress), and a recorded swath list command holds none
-	// that could change meaning.
+	// that could change meaning. Run as a diagnostic command whether the
+	// run was one (diag) or not: the source is told so too
+	// (registry.Request.Diag) and allows what swath diag does, so a run on
+	// Cloudflare R2 by key ranges continues, also one an earlier build
+	// started with swath list, as the changelog says.
 	return runWith(ctx, command{diag: true}, cmd, stdout, argv, true, att)
 }
 
