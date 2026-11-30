@@ -323,13 +323,15 @@ func writeFixture(path, root string, checks []check) (int, error) {
 // up to 1,025 bytes.
 const maxRoot = 512
 
-// runRoot is a run's prefix: the -prefix, a UTC stamp and four random hex
-// digits, so a run's objects are easy to find and never another run's.
-func runRoot(prefix string, now time.Time, rand uint16) (string, error) {
+// runRoot is a run's prefix: the -prefix, a UTC stamp and 64 random bits
+// in hex, so a run's objects are easy to find and never another run's,
+// even of runs started in the same second (each passes the preflight
+// before the other writes, and recovers what is under its own prefix).
+func runRoot(prefix string, now time.Time, rand uint64) (string, error) {
 	if prefix == "" || !strings.HasSuffix(prefix, "/") {
 		return "", fmt.Errorf("-prefix %q: give a folder, ending in /", prefix)
 	}
-	root := fmt.Sprintf("%s%s-%04x/", prefix, now.UTC().Format("20060102T150405Z"), rand)
+	root := fmt.Sprintf("%s%s-%016x/", prefix, now.UTC().Format("20060102T150405Z"), rand)
 	return root, checkRoot(root)
 }
 

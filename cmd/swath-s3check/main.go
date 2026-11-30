@@ -30,7 +30,11 @@
 // nothing), skipped (the run lacks what it needs, or the store refuses
 // fixture keys it needs) or error. Exit status: 0, 1 if a check deviates,
 // 2 if a check could not be judged, the setup failed, or the cleanup could
-// not show everything deleted (it prints the command that finishes it).
+// not show everything deleted (it prints the command that finishes it). A
+// check's listing that gets no answer within -timeout is the store hanging:
+// a deviation (stop), exit 1. Any other answer lost (a write's or a read's,
+// a cut connection, any request of the preflight or the cleanup) is an
+// error of the run, exit 2.
 package main
 
 import (
@@ -67,6 +71,7 @@ type options struct {
 	anonymous, verbose, version                bool
 	readOnly, plantOnly                        bool
 	timeout                                    time.Duration
+	set                                        map[string]bool // the flags given, by name
 }
 
 // defaultSeed is -seed's default: order-random's corpus as published.
@@ -89,6 +94,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case fs.NArg() > 0:
 		return fail(stderr, fmt.Errorf("unexpected arguments %q: the command takes flags only (see -h)", fs.Args()))
 	}
+	fs.Visit(func(f *flag.Flag) { o.set[f.Name] = true })
 	return o.main(stdout, stderr)
 }
 
@@ -105,10 +111,17 @@ it names until its cleanup succeeds. -list shows the checks.
 usage: swath-s3check -endpoint URL -region REGION -bucket SCRATCH [-versions-bucket SCRATCH-VERSIONED] [flags]
        swath-s3check -report RECEIPT.json > report.md
 
+Exit status: 0 no check deviated or erred; 1 a check deviates (a check's
+listing that gets no answer within -timeout counts: the store hangs); 2 an
+error of the run: a check not judged, the setup failed, any other answer
+lost (a write's or a read's, a cut connection, any request of the preflight
+or the cleanup), or a cleanup that could not show everything deleted (the
+command that finishes it is printed).
+
 `)
 		fs.PrintDefaults()
 	}
-	o := &options{}
+	o := &options{set: map[string]bool{}}
 	fs.StringVar(&o.endpoint, "endpoint", "", "the store's S3 endpoint URL")
 	fs.StringVar(&o.region, "region", "us-east-1", "the region requests are signed for")
 	fs.StringVar(&o.bucket, "bucket", "", "a scratch bucket the checks write to")
@@ -150,6 +163,9 @@ func (o *options) main(stdout, stderr io.Writer) int {
 	if o.version {
 		fmt.Fprintln(stdout, "swath-s3check "+buildVersion())
 		return 0
+	}
+	if err := o.alone(); err != nil {
+		return fail(stderr, err)
 	}
 	if o.report != "" {
 		if err := report(stdout, o.report); err != nil {
@@ -209,6 +225,7 @@ func (o *options) main(stdout, stderr io.Writer) int {
 	stopSignals()
 	left, err := o.finish(r, jpath, stores)
 	if err != nil {
+		fmt.Fprintf(stdout, "finish the cleanup with: %s\n", o.cleanupCommand(jpath))
 		return fail(stderr, err)
 	}
 	if perr != nil {
@@ -222,11 +239,16 @@ func (o *options) main(stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "interrupted: the remaining checks were not run")
 	}
 	if o.plantOnly {
-		fmt.Fprintf(stdout, "judge it with: %s\nclean up with: %s\n", o.readOnlyCommand(jpath), o.cleanupCommand(jpath))
-	} else {
-		o.settle(stdout, r, jpath, left)
+		fmt.Fprintf(stdout, "judge it with: %s\n", o.readOnlyCommand(jpath))
 	}
+	o.settle(stdout, r, jpath, left)
 	if o.receipt != "" {
+		// Checked again where the journal is kept: a -receipt that reaches it
+		// by another path (a link made since the setup) would be renamed over
+		// it. The cleanup command is printed above.
+		if err := o.receiptIsNot(jpath); r.j != nil && err != nil {
+			return fail(stderr, err)
+		}
 		if err := rc.write(o.receipt); err != nil {
 			return fail(stderr, err)
 		}
@@ -266,6 +288,35 @@ func (o *options) newReceipt(started time.Time, root string, results []*result, 
 	return rc
 }
 
+// storeFlags say where a run's stores are and how to reach them: all that
+// -cleanup takes besides the journal.
+var storeFlags = []string{"endpoint", "region", "bucket", "versions-bucket", "virtual-host", "anonymous", "record-endpoint", "timeout"}
+
+// alone refuses a flag given beside one that would ignore it: -report
+// reads a receipt alone, and -cleanup takes only where the stores are.
+func (o *options) alone() error {
+	only := func(mode string, allowed ...string) error {
+		var extra []string
+		for name := range o.set {
+			if name != mode && !slices.Contains(allowed, name) {
+				extra = append(extra, "-"+name)
+			}
+		}
+		if len(extra) == 0 {
+			return nil
+		}
+		slices.Sort(extra)
+		return fmt.Errorf("-%s does not take %s (see -h)", mode, strings.Join(extra, " "))
+	}
+	switch {
+	case o.report != "":
+		return only("report")
+	case o.cleanup != "":
+		return only("cleanup", storeFlags...)
+	}
+	return nil
+}
+
 // validate refuses flags that do not go together. For -read-only
 // -journal it reads the -plant-only run's journal and returns its
 // entries; its prefix is the run's unless -root names one. -plant-only
@@ -300,13 +351,14 @@ func (o *options) validate() ([]entry, error) {
 	if o.fixture != "" {
 		return planted, nil // it writes a file: no store
 	}
-	if o.endpoint == "" || o.bucket == "" {
+	switch {
+	case o.endpoint == "" || o.bucket == "":
 		return nil, errors.New("-endpoint and -bucket are required (see -h)")
+	case o.versions == o.bucket:
+		return nil, fmt.Errorf("-versions-bucket %s is -bucket: give a second bucket, with versioning on (the run writes its preflight object to each, and cleans up each bucket's writes on their own: the other's would look like another run's)", o.versions)
 	}
-	for _, j := range []string{o.journal, o.cleanup} {
-		if err := o.receiptIsNot(j); err != nil {
-			return nil, err
-		}
+	if err := o.receiptIsNot(o.journal); err != nil {
+		return nil, err
 	}
 	return planted, nil
 }
@@ -356,9 +408,9 @@ func (o *options) setup(stores map[string]*store, scrub redactor, planted []entr
 	if o.plantOnly {
 		r.phase = plantOnly
 	}
-	var rnd [2]byte
+	var rnd [8]byte
 	rand.Read(rnd[:])
-	root, err := runRoot(o.prefix, started, binary.BigEndian.Uint16(rnd[:]))
+	root, err := runRoot(o.prefix, started, binary.BigEndian.Uint64(rnd[:]))
 	if err != nil {
 		return nil, "", err
 	}
@@ -367,10 +419,16 @@ func (o *options) setup(stores map[string]*store, scrub redactor, planted []entr
 	if jpath == "" {
 		jpath = "swath-s3check-" + strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(root, o.prefix), "/"), "/", "-") + ".journal"
 	}
-	if err := o.receiptIsNot(jpath); err != nil {
+	if r.j, err = createJournal(jpath, root, r.bucket, r.vers); err != nil {
 		return nil, "", err
 	}
-	if r.j, err = createJournal(jpath, root, r.bucket, r.vers); err != nil {
+	// Only now that the journal exists does sameFile see through a -receipt
+	// that names it by another path (a linked directory, another case on a
+	// case-insensitive filesystem). Nothing has been written: the journal
+	// holds its header alone.
+	if err := o.receiptIsNot(jpath); err != nil {
+		r.j.close()
+		os.Remove(jpath)
 		return nil, "", err
 	}
 	return r, jpath, nil
@@ -403,8 +461,9 @@ func (o *options) finish(r *runner, jpath string, stores map[string]*store) ([]s
 	return left, nil
 }
 
-// settle prints what the cleanup left and the command that finishes it;
-// a journal whose cleanup left nothing is removed.
+// settle prints what the cleanup left and the command that finishes it,
+// or, for a run that kept its objects, the command that deletes them; a
+// journal whose cleanup left nothing is removed.
 func (o *options) settle(w io.Writer, r *runner, jpath string, left []string) {
 	for _, l := range left {
 		fmt.Fprintln(w, "left:", l)
@@ -412,7 +471,10 @@ func (o *options) settle(w io.Writer, r *runner, jpath string, left []string) {
 	switch {
 	case len(left) > 0:
 		fmt.Fprintf(w, "finish the cleanup with: %s\n", o.cleanupCommand(jpath))
-	case r.j != nil && !o.keep:
+	case r.j == nil: // it wrote nothing
+	case o.keep:
+		fmt.Fprintf(w, "clean up with: %s\n", o.cleanupCommand(jpath))
+	default:
 		os.Remove(jpath)
 	}
 }
@@ -420,7 +482,7 @@ func (o *options) settle(w io.Writer, r *runner, jpath string, left []string) {
 // cleanupCommand is the command that finishes this run's cleanup: every
 // flag that says where its objects are and how to reach them.
 func (o *options) cleanupCommand(journal string) string {
-	return command(append(o.storeArgs(), "-cleanup", journal))
+	return program() + " " + shellJoin(append(o.storeArgs(), "-cleanup", journal))
 }
 
 // readOnlyCommand judges what a -plant-only run planted.
@@ -439,7 +501,7 @@ func (o *options) readOnlyCommand(journal string) string {
 	if o.seed != defaultSeed {
 		args = append(args, "-seed", strconv.FormatUint(o.seed, 10))
 	}
-	return command(args)
+	return program() + " " + shellJoin(args)
 }
 
 func (o *options) storeArgs() []string {
@@ -456,9 +518,32 @@ func (o *options) storeArgs() []string {
 	return args
 }
 
-// command is the shell command running swath-s3check with args, each quoted
-// where the shell would split or expand it.
-func command(args []string) string {
+// goRun runs swath-s3check from a checkout of the repository.
+const goRun = "go run ./cmd/swath-s3check"
+
+// program is this program as it was invoked, for the commands a run
+// prints: the binary of a release archive, or a build of a checkout, is the
+// one that wrote the journal and reads it back.
+func program() string { return programAt(os.Args[0]) }
+
+// programAt is the program invoked as arg0, quoted for the shell. A binary
+// `go run` built ($WORK/b001/exe/NAME) is deleted when it exits, so its
+// command is goRun.
+func programAt(arg0 string) string {
+	exe := filepath.Dir(arg0)
+	if filepath.Base(exe) == "exe" && strings.HasPrefix(filepath.Base(filepath.Dir(filepath.Dir(exe))), "go-build") {
+		return goRun
+	}
+	return shellJoin([]string{arg0})
+}
+
+// command is the shell command running swath-s3check with args from a
+// checkout: a report's reader has a clone, not the run's binary.
+func command(args []string) string { return goRun + " " + shellJoin(args) }
+
+// shellJoin is args as shell words, each quoted where the shell would split
+// or expand it.
+func shellJoin(args []string) string {
 	q := make([]string, len(args))
 	for i, a := range args {
 		if a != "" && strings.Trim(a, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./:=@,+%") == "" {
@@ -467,10 +552,11 @@ func command(args []string) string {
 			q[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 		}
 	}
-	return "go run ./cmd/swath-s3check " + strings.Join(q, " ")
+	return strings.Join(q, " ")
 }
 
-// sameFile reports whether paths a and b name one file (or would).
+// sameFile reports whether paths a and b name one file: the same file when
+// both exist, else the same absolute path.
 func sameFile(a, b string) bool {
 	fa, errA := os.Stat(a)
 	fb, errB := os.Stat(b)

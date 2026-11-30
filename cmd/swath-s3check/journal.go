@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 )
@@ -71,6 +73,11 @@ func createJournal(path, root string, stores ...*store) (*journal, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := syncDir(filepath.Dir(path)); err != nil { // the file's name survives a crash
+		f.Close()
+		os.Remove(path)
+		return nil, err
+	}
 	j := &journal{f: f}
 	for _, s := range stores {
 		if s == nil {
@@ -86,6 +93,21 @@ func createJournal(path, root string, stores ...*store) (*journal, error) {
 		return nil, err
 	}
 	return j, nil
+}
+
+// syncDir makes dir's entries durable, the new journal's name among them.
+// Windows cannot open a directory to sync it: there the journal's own syncs
+// are all there is.
+func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
 }
 
 // header reports whether e describes the journal (its stores, its root)

@@ -10,8 +10,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,7 +59,7 @@ func newEnv(t *testing.T, q quirks) *env {
 	}
 	e := &env{f: f, stores: map[string]*store{bucketStore: mk(bucketStore, "bkt"), versionsStore: mk(versionsStore, "vbkt")},
 		jpath: filepath.Join(t.TempDir(), "run.journal"), mk: mk}
-	root, _ := runRoot("swath-s3check/", nowForTest, 0xbeef)
+	const root = "swath-s3check/20261129T120000Z-beef/" // a run's prefix, as report.golden shows it
 	var err error
 	if e.j, err = createJournal(e.jpath, root, e.stores[bucketStore], e.stores[versionsStore]); err != nil {
 		t.Fatal(err)
@@ -200,4 +202,58 @@ func outcome(r *result) string {
 		return string(r.Verdict) + " " + string(r.Severity)
 	}
 	return string(r.Verdict)
+}
+
+// cli is the command, run as main runs it, against a fake with an
+// unversioned bucket "bkt": the setting of the end-to-end tests. The fake
+// outlives each run, so a test can run the commands a run prints.
+type cli struct {
+	f        *fake
+	endpoint string
+}
+
+func newCLI(t *testing.T) *cli {
+	t.Helper()
+	f := newFake(quirks{}, map[string]bool{"bkt": false})
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	t.Setenv("AWS_ACCESS_KEY_ID", canary)
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret")
+	t.Setenv("AWS_SESSION_TOKEN", "")
+	t.Setenv("AWS_CONFIG_FILE", os.DevNull)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", os.DevNull)
+	return &cli{f: f, endpoint: srv.URL}
+}
+
+// run runs the command with args after -endpoint and -bucket, and returns
+// its exit status and what it printed (stdout, then stderr).
+func (c *cli) run(args ...string) (int, string) {
+	var stdout, stderr bytes.Buffer
+	code := run(append([]string{"-endpoint", c.endpoint, "-bucket", "bkt", "-timeout", "5s"}, args...), &stdout, &stderr)
+	return code, stdout.String() + stderr.String()
+}
+
+// held is how many keys the fake's bucket holds.
+func (c *cli) held() int {
+	c.f.mu.Lock()
+	defer c.f.mu.Unlock()
+	return len(c.f.buckets["bkt"].objs)
+}
+
+// printed is the command a run printed after label ("clean up with: "),
+// as arguments to run: what follows the program, split at spaces (the
+// tests' paths need no quoting).
+func printed(t *testing.T, out, label string) []string {
+	t.Helper()
+	for _, line := range strings.Split(out, "\n") {
+		if cmd, ok := strings.CutPrefix(line, label); ok {
+			args, ok := strings.CutPrefix(cmd, program()+" ")
+			if !ok {
+				t.Fatalf("%q does not run %s", cmd, program())
+			}
+			return strings.Fields(args)
+		}
+	}
+	t.Fatalf("no %q in\n%s", label, out)
+	return nil
 }
