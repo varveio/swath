@@ -22,6 +22,18 @@ func TestWindowsHeldRootLinksIdentity(t *testing.T) {
 	if err := os.Link(filepath.Join(path, "a", "first"), filepath.Join(path, "b", "second")); err != nil {
 		t.Fatal(err)
 	}
+	first := openWindowsTestRoot(t, filepath.Join(path, "a", "first"))
+	var fileInfo windows.ByHandleFileInformation
+	infoErr := windows.GetFileInformationByHandle(windows.Handle(first.Fd()), &fileInfo)
+	closeErr := first.Close()
+	if err := errors.Join(infoErr, closeErr); err != nil {
+		t.Fatal(err)
+	}
+	wantIndex := handleFileIndex(fileInfo)
+	if wantIndex == 0 {
+		t.Fatal("a/first has a zero file index")
+	}
+
 	moved := path + ".moved"
 	t.Cleanup(func() { os.RemoveAll(moved) })
 	root := openWindowsTestRoot(t, path)
@@ -52,16 +64,65 @@ func TestWindowsHeldRootLinksIdentity(t *testing.T) {
 		}
 	}
 	wantDev := int64(info.VolumeSerialNumber)
-	first := files["a/first"]
 	for _, key := range []string{"a/first", "b/second"} {
 		e := files[key]
-		if !e.Has(HasDev|HasInode|HasNlink) || e.Dev != wantDev || e.Inode == 0 || e.Inode != first.Inode || e.Nlink != 2 {
-			t.Errorf("%s: %+v, want volume %d, shared nonzero index and 2 links", key, e, wantDev)
+		if !e.Has(HasDev|HasInode|HasNlink) || e.Dev != wantDev || e.Inode != wantIndex || e.Nlink != 2 {
+			t.Errorf("%s: %+v, want volume %d, index %d and 2 links", key, e, wantDev, wantIndex)
 		}
 		r, err := o.Lookup(context.Background(), key)
 		if err != nil || r.State != listing.LookupPresent || !r.Row.Data.Has(HasDev|HasInode|HasNlink) ||
-			r.Row.Data.Dev != wantDev || r.Row.Data.Inode != e.Inode || r.Row.Data.Nlink != 2 {
-			t.Errorf("Lookup(%q) = %+v, %v", key, r, err)
+			r.Row.Data.Dev != wantDev || r.Row.Data.Inode != wantIndex || r.Row.Data.Nlink != 2 {
+			t.Errorf("Lookup(%q) = %+v, %v, want volume %d, index %d and 2 links", key, r, err, wantDev, wantIndex)
+		}
+	}
+}
+
+func TestWindowsHeldRootLinksWithoutFileIDs(t *testing.T) {
+	path := t.TempDir()
+	mk(t, path, "file", false)
+	file := openWindowsTestRoot(t, filepath.Join(path, "file"))
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(windows.Handle(file.Fd()), &info); err != nil {
+		t.Fatal(err)
+	}
+	if handleFileIndex(info) == 0 {
+		t.Fatal("fixture needs a nonzero handle file index")
+	}
+
+	old := readDirFileIDs
+	readDirFileIDs = false
+	t.Cleanup(func() { readDirFileIDs = old })
+	opt := Options{Fields: Links}
+	o, err := OpenDir(openWindowsTestRoot(t, path), "", opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ordinary, ordinaryStats := list(t, path, opt, 1, 64)
+	held, heldStats := walk(t, o.p, 1, 64)
+	if len(ordinary) != 1 || ordinaryStats.Errors() != 0 || len(held) != 1 || heldStats.Errors() != 0 {
+		t.Fatalf("ordinary listing: %d rows, %d errors; held listing: %d rows, %d errors",
+			len(ordinary), ordinaryStats.Errors(), len(held), heldStats.Errors())
+	}
+	got, err := o.Lookup(context.Background(), "file")
+	if err != nil || got.State != listing.LookupPresent {
+		t.Fatalf("held lookup: %+v, %v", got, err)
+	}
+
+	for _, result := range []struct {
+		name string
+		row  Row
+	}{
+		{"ordinary listing", ordinary[0]},
+		{"held listing", held[0]},
+		{"held lookup", got.Row},
+	} {
+		e := result.row.Data
+		if result.row.Key != "file" || !e.Has(HasDev|HasNlink) || e.Dev != int64(info.VolumeSerialNumber) || e.Nlink != 1 {
+			t.Errorf("%s: %+v, want file on volume %d with 1 link", result.name, result.row, info.VolumeSerialNumber)
+		}
+		if e.Has(HasInode) || e.Inode != 0 {
+			t.Errorf("%s: inode present=%t, index=%d, want absent inode", result.name, e.Has(HasInode), e.Inode)
 		}
 	}
 }

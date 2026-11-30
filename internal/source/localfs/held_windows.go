@@ -253,6 +253,10 @@ func (o *Opened) Lookup(ctx context.Context, key string) (LookupResult, error) {
 	heldEntryInfo(h, info, &row.Data)
 	if p.opt.Fields == Links {
 		fillHeldIdentity(info, &row.Data)
+		var flags uint32
+		if windows.GetVolumeInformationByHandle(h, nil, 0, nil, nil, &flags, nil, 0) != nil || !supportsFileIDs(flags) {
+			row.Data.Inode, row.Data.Present = 0, row.Data.Present&^HasInode
+		}
 	}
 	if row.Data.Kind != KindDir && strings.HasSuffix(key, "/") {
 		return LookupResult{State: listing.LookupAbsent}, nil
@@ -535,6 +539,7 @@ func (p *Provider) fillHeldLinks(parent windows.Handle, listed *winEntry, row *R
 		return
 	}
 
+	// Keep the enumerated inode, which is absent when the directory read omitted IDs.
 	fillHeldIdentity(info, e)
 	standard, err := readHandleStandard(h)
 	if err != nil {
@@ -556,9 +561,6 @@ func fillHeldIdentity(info windows.ByHandleFileInformation, e *Entry) {
 	e.Dev = int64(info.VolumeSerialNumber)
 	e.Nlink = info.NumberOfLinks
 	e.Present |= HasDev | HasNlink
-	if index := handleFileIndex(info); index != 0 {
-		e.Inode, e.Present = index, e.Present|HasInode
-	}
 }
 
 func fillHeldLinkTarget(h windows.Handle, e *Entry) error {
