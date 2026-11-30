@@ -253,8 +253,8 @@ func (c *cli) held() int {
 }
 
 // printed is the command a run printed after label ("clean up with: "),
-// as arguments to run: what follows the program, split at spaces (the
-// tests' paths need no quoting).
+// as arguments to run: what follows the program, read as the shell reads
+// shellJoin's words (a Windows temporary path is quoted).
 func printed(t *testing.T, out, label string) []string {
 	t.Helper()
 	for _, line := range strings.Split(out, "\n") {
@@ -263,9 +263,56 @@ func printed(t *testing.T, out, label string) []string {
 			if !ok {
 				t.Fatalf("%q does not run %s", cmd, program())
 			}
-			return strings.Fields(args)
+			return shellWords(t, args)
 		}
 	}
 	t.Fatalf("no %q in\n%s", label, out)
 	return nil
+}
+
+// shellWords splits s into words as a POSIX shell does for what shellJoin
+// writes: words apart at spaces, single quotes taken literally, and '\”
+// a quote within a quoted word.
+func shellWords(t *testing.T, s string) []string {
+	t.Helper()
+	var words []string
+	var w strings.Builder
+	in, quoted := false, false
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case in && c == '\'':
+			in = false
+		case in:
+			w.WriteByte(c)
+		case c == '\'':
+			in, quoted = true, true
+		case c == '\\' && i+1 < len(s):
+			i++
+			w.WriteByte(s[i])
+		case c == ' ':
+			if w.Len() > 0 || quoted {
+				words = append(words, w.String())
+			}
+			w.Reset()
+			quoted = false
+		default:
+			w.WriteByte(c)
+		}
+	}
+	if in {
+		t.Fatalf("unterminated quote in %q", s)
+	}
+	if w.Len() > 0 || quoted {
+		words = append(words, w.String())
+	}
+	return words
+}
+
+// TestShellWordsReadsShellJoin: the tests read back every word shellJoin
+// writes, Windows paths and quotes included.
+func TestShellWordsReadsShellJoin(t *testing.T) {
+	want := []string{`C:\Users\RUNNER~1\AppData\Local\Temp\T\001\run.journal`, "-cleanup", "it's here", "", "a'b'"}
+	if got := shellWords(t, shellJoin(want)); !slices.Equal(got, want) {
+		t.Errorf("shellWords(shellJoin(%q)) = %q", want, got)
+	}
 }
