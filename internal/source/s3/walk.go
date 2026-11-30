@@ -49,8 +49,28 @@ func (l *Live) WalkRows(ctx context.Context, req listing.WalkRequest, fetchOwner
 	return live.NewSource(rowWalk{Live: l, fetchOwner: fetchOwner, rows: rows}, false).Walk(ctx, req, emit)
 }
 
-// Bucket is the bucket l lists.
-func (l *Live) Bucket() string { return l.bucket }
+// RefreshKind is how package refresh refreshes a key prefix of a listing
+// of the bucket's current objects (live.Refreshable): through WalkRows,
+// with the owner when the listing collected owner_id and
+// owner_display_name.
+func (l *Live) RefreshKind() live.RefreshKind {
+	return &live.ObjectRefresh[Object]{Schema: &Schema, SourceKind: "s3", URIRoot: "s3://" + l.bucket, Container: l.bucket,
+		Walk: func(columns []string) (live.RowWalk[Object], error) {
+			got, err := live.Collected(columns, "owner_id", "owner_display_name")
+			if err != nil {
+				return nil, err
+			}
+			owner := got["owner_id"]
+			if got["owner_display_name"] != owner {
+				return nil, fmt.Errorf("%w: the listing collected one owner column", live.ErrRefreshIncompatible)
+			}
+			return func(ctx context.Context, req listing.WalkRequest, emit func(listing.WalkBatch) error, rows func([]Row)) (listing.WalkSummary, error) {
+				return l.WalkRows(ctx, req, owner, emit, rows)
+			}, nil
+		}}
+}
+
+var _ live.Refreshable = (*Live)(nil)
 
 // rowWalk is a store whose walk hands its rows to rows (WalkRows).
 type rowWalk struct {

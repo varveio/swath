@@ -20,7 +20,6 @@ package refresh
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -40,9 +39,9 @@ var (
 	// row; a symbolic link's target the listing collected could not be
 	// read; or a directory above a local one is absent, not a directory or
 	// could not be reached. The caller refreshes a wider prefix instead.
-	ErrIncompleteWalk = errors.New("refresh: the walk does not prove the prefix's content")
+	ErrIncompleteWalk = live.ErrRefreshIncomplete
 	// ErrRowBudgetExceeded means the rows exceeded Request.MaxRowBytes.
-	ErrRowBudgetExceeded = errors.New("refresh: the rows exceeded the byte budget")
+	ErrRowBudgetExceeded = live.ErrRefreshBudget
 	// ErrIncompatibleDataset means the listing cannot take a refresh
 	// soundly from this source: it is a listing of another kind of source,
 	// of another bucket or root, or of versions; its metadata tier or
@@ -50,7 +49,7 @@ var (
 	// filter, an exclusion or its scope means a key the walk does not find
 	// need not be gone; or the source cannot be walked as the listing was
 	// (a Cloudflare R2 bucket, an Azure hierarchical namespace).
-	ErrIncompatibleDataset = errors.New("refresh: the listing cannot take a refresh")
+	ErrIncompatibleDataset = live.ErrRefreshIncompatible
 )
 
 // Request names a prefix to list again and the saved listing to put it
@@ -202,7 +201,7 @@ func Prepare(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	prefix := string(req.Prefix)
-	ranges, held, err := k.replaced(prefix, req.MaxRowBytes)
+	ranges, held, err := k.Replaced(prefix, req.MaxRowBytes)
 	if err != nil {
 		return Result{}, err
 	}
@@ -219,26 +218,26 @@ func Prepare(ctx context.Context, req Request) (Result, error) {
 	defer base.Close()
 
 	meta := base.Metadata()
-	if err := admitCoverage(meta.Coverage, k.filtered, ranges); err != nil {
+	if err := admitCoverage(meta.Coverage, k.Filtered, ranges); err != nil {
 		return Result{}, err
 	}
-	w, err := k.admit(meta, prefix, req.MaxRowBytes-held)
+	w, err := k.Admit(meta, prefix, req.MaxRowBytes-held)
 	if err != nil {
 		return Result{}, err
 	}
 
-	read, err := w.read(ctx, req.Workers, req.Emit)
-	res := Result{Summary: read.summary, Absent: read.absent}
+	read, err := w.Read(ctx, req.Workers, req.Emit)
+	res := Result{Summary: read.Summary, Absent: read.Absent}
 	if err != nil {
 		return res, err
 	}
 
-	rep, err := read.write(ctx, dir)
+	rep, err := writePart(ctx, dir, read.Schema, read.Rows)
 	if err != nil {
 		return res, err
 	}
 	publishedAt := time.Now().UTC().Truncate(time.Microsecond)
-	dated, err := read.dated(ranges)
+	dated, err := dateRanges(ranges, read.Windows)
 	if err != nil {
 		return res, err
 	}
@@ -253,59 +252,15 @@ func Prepare(ctx context.Context, req Request) (Result, error) {
 	return res, nil
 }
 
-// kind is what a refresh does that depends on the kind of its source: a
-// local root (localKind) or an object store's bucket (objectKind).
-type kind interface {
-	// replaced is the key ranges a refresh of prefix replaces, in key
-	// order, and their bytes, which budget must hold: checked before they
-	// are built, ErrRowBudgetExceeded. A prefix of the wrong form for the
-	// kind is listing.ErrInvalidRequest.
-	replaced(prefix string, budget int64) ([]keyRange, int64, error)
-	// filtered reports whether a listing filtered by f takes a refresh
-	// (admitCoverage).
-	filtered(f reader.Filter) bool
-	// admit refuses, with ErrIncompatibleDataset, a listing whose rows a
-	// read of prefix here does not reproduce, or which the source is not
-	// the source of, and returns the read that does, its rows held within
-	// budget bytes.
-	admit(m reader.Metadata, prefix string, budget int64) (walker, error)
-}
-
-// walker is one admitted read of a prefix.
-type walker interface {
-	// read walks the prefix once with workers, handing emit every batch,
-	// and returns what it read. The summary is the walk's whenever the
-	// walk ran, also with an error.
-	read(ctx context.Context, workers int, emit func(listing.WalkBatch) error) (reading, error)
-}
-
-// reading is what a walker read: the walk's summary, whether it found
-// nothing at the prefix, the window of the read that restated each of the
-// kind's replaced ranges, in order, and how to write the rows read as a
-// part of the listing.
-type reading struct {
-	summary listing.WalkSummary
-	absent  bool
-	windows []window
-	write   func(context.Context, *datasetDir) (seekparquet.Replacement, error)
-}
-
-// window is when a read ran.
-type window struct {
-	started, finished time.Time
-}
-
-// kindOf is the kind of src's store: listing.ErrUnsupported for one no
-// refresh lists.
-func kindOf(src *source.Source) (kind, error) {
-	store := (*live.Source)(src).Store()
-	if k, ok := localKindOf(store); ok {
-		return k, nil
+// kindOf is how src's store takes a refresh (live.Refreshable): each
+// kind of store says so in its own package, so this package knows no
+// provider. A store without it is listing.ErrUnsupported.
+func kindOf(src *source.Source) (live.RefreshKind, error) {
+	r, ok := (*live.Source)(src).Store().(live.Refreshable)
+	if !ok {
+		return nil, fmt.Errorf("%w: a refresh of this kind of source", listing.ErrUnsupported)
 	}
-	if k, ok := objectKindOf(store); ok {
-		return k, nil
-	}
-	return nil, fmt.Errorf("%w: a refresh of this kind of source", listing.ErrUnsupported)
+	return r.RefreshKind(), nil
 }
 
 // check refuses a malformed request with listing.ErrInvalidRequest, before
@@ -326,23 +281,23 @@ func (r *Request) check() error {
 	return nil
 }
 
-// dated is ranges, the kind's replaced ranges, each with the window of
-// the read that restated it (reading.windows). A window whose end
+// dateRanges is ranges, the kind's replaced ranges, each with windows[i],
+// the window of the read that restated it. A window whose end
 // precedes its start on the wall clock, which a clock stepped back during
 // the read gives (the monotonic clock hides it from time.Time's
 // comparisons, and a manifest keeps wall times only), dates nothing: it is
 // ErrIncompleteWalk.
-func (r *reading) dated(ranges []keyRange) ([]datedRange, error) {
-	if len(r.windows) != len(ranges) {
-		return nil, fmt.Errorf("refresh: %d windows for %d ranges", len(r.windows), len(ranges))
+func dateRanges(ranges []live.KeyRange, windows []live.Window) ([]datedRange, error) {
+	if len(windows) != len(ranges) {
+		return nil, fmt.Errorf("refresh: %d windows for %d ranges", len(windows), len(ranges))
 	}
 	out := make([]datedRange, len(ranges))
 	for i, kr := range ranges {
-		w := r.windows[i]
-		if w.finished.Round(0).Before(w.started.Round(0)) {
-			return nil, fmt.Errorf("%w: the wall clock went back during the read (%v to %v)", ErrIncompleteWalk, w.started.Round(0), w.finished.Round(0))
+		w := windows[i]
+		if w.Finished.Round(0).Before(w.Started.Round(0)) {
+			return nil, fmt.Errorf("%w: the wall clock went back during the read (%v to %v)", ErrIncompleteWalk, w.Started.Round(0), w.Finished.Round(0))
 		}
-		out[i] = datedRange{keyRange: kr, window: w}
+		out[i] = datedRange{KeyRange: kr, Window: w}
 	}
 	return out, nil
 }

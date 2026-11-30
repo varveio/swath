@@ -41,8 +41,20 @@ func (l *Live) WalkRows(ctx context.Context, req listing.WalkRequest, emit func(
 	return live.NewSource(rowWalk{Live: l, rows: rows}, false).Walk(ctx, req, emit)
 }
 
-// Bucket is the bucket l lists.
-func (l *Live) Bucket() string { return l.bucket }
+// RefreshKind is how package refresh refreshes a key prefix of a listing
+// of the bucket's live objects (live.Refreshable): through WalkRows; a
+// GCS listing collects no optional column.
+func (l *Live) RefreshKind() live.RefreshKind {
+	return &live.ObjectRefresh[Object]{Schema: &Schema, SourceKind: "gcs", URIRoot: "gs://" + l.bucket, Container: l.bucket,
+		Walk: func(columns []string) (live.RowWalk[Object], error) {
+			if _, err := live.Collected(columns); err != nil {
+				return nil, err
+			}
+			return l.WalkRows, nil
+		}}
+}
+
+var _ live.Refreshable = (*Live)(nil)
 
 // rowWalk is a store whose walk hands its rows to rows (WalkRows).
 type rowWalk struct {

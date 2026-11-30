@@ -91,12 +91,15 @@ at a time. `internal/live` joins the two: the `Store` a provider implements, and
 (`live.NewSource`), which package `source` defines `source.Source` on, with methods that call it. A provider's failures take the
 contract's classes through `objhttp.ListingClass`, which reads them as the command's `objhttp.Label` does. Neither
 package links the command, pflag, the registry, the run pipeline or a writer (`TestLibraryImports`).
-`github.com/varveio/swath/refresh` (`refresh.Prepare`) is the library package that writes: it walks a
-directory of a local `Source` through `internal/source/localfs`'s row walk, or a key prefix of a bucket through
-the S3, GCS or Azure Blob store's row walk (each provider's `WalkRows`), behind one internal seam per kind of
-source, writes the rows as one part with `internal/parquetout`, and writes a later manifest version with
-SeekParquet's `ReplaceSpans`, so it links the part writer, as the command does, and every provider it refreshes
-from, their SDKs included.
+`github.com/varveio/swath/refresh` (`refresh.Prepare`) is the library package that writes. It names no
+provider: it asks the opened `Source`'s store for `live.Refreshable`, which each store implements in its own
+package, where its rows' type lives. The store's `live.RefreshKind` says which key ranges a prefix replaces,
+which listings it admits, and walks: `internal/source/localfs` a directory by its proven descent, the S3, GCS and
+Azure Blob stores a key prefix through `live.ObjectRefresh` and their `WalkRows`. The walk hands back its rows
+erased to one payload type (`schema.Erase`), which `refresh` writes as one part with `internal/parquetout` before
+it writes a later manifest version with SeekParquet's `ReplaceSpans`. So `refresh` links the part writer, as the
+command does, and only the providers the program links itself: with `source/local` alone, no cloud SDK
+(`TestNoProviderLinked`).
 
 `Source.Walk` lists a prefix flat. A store (`live.Store`) builds a provider of its own for each call,
 over its shared client (S3's, GCS's and Azure's `Live.Walk`: the range engine with no seed and no probes, Azure's

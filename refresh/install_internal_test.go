@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source/localfs"
 )
 
@@ -30,14 +31,16 @@ func TestWritePartLeavesNothingOnFailure(t *testing.T) {
 	link.Data.LinkTarget, link.Data.Present = strings.Repeat("x", 5000), link.Data.Present|localfs.HasLink
 	ds := t.TempDir()
 	d := openDir(t, ds)
-	if _, err := writePart(context.Background(), d, &localfs.Schema, []localfs.Row{row("a/", localfs.KindDir), link}); err == nil {
+	s, rows := erased(row("a/", localfs.KindDir), link)
+	if _, err := writePart(context.Background(), d, s, rows); err == nil {
 		t.Fatal("writePart of an over-long link target succeeded")
 	}
 	assertEmpty(t, filepath.Join(ds, partDir))
 
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := writePart(cancelled, d, &localfs.Schema, []localfs.Row{row("a/", localfs.KindDir)}); !errors.Is(err, context.Canceled) {
+	s, rows = erased(row("a/", localfs.KindDir))
+	if _, err := writePart(cancelled, d, s, rows); !errors.Is(err, context.Canceled) {
 		t.Fatalf("writePart = %v, want context cancellation", err)
 	}
 	assertEmpty(t, filepath.Join(ds, partDir))
@@ -139,4 +142,14 @@ func assertEmpty(t *testing.T, dir string) {
 	if len(names) != 0 {
 		t.Fatalf("%s holds %v", dir, names)
 	}
+}
+
+// row is a local row of kind with every stat value, zero but its time.
+func row(key string, kind localfs.Kind) localfs.Row {
+	return localfs.Row{Key: key, Data: localfs.Entry{Kind: kind, Mtime: 1_700_000_000_000_000, Present: localfs.HasStat}}
+}
+
+// erased is rows as a local listing's part writes them (schema.Erase).
+func erased(rows ...localfs.Row) (*schema.Schema[schema.Ref], []schema.Row[schema.Ref]) {
+	return schema.Erase(&localfs.Schema, rows)
 }

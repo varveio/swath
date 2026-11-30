@@ -20,64 +20,16 @@ import (
 
 	"github.com/varveio/swath/internal/buildinfo"
 	"github.com/varveio/swath/internal/jsontime"
+	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 )
 
-// keyRange is the keys from start, included, to end, excluded.
-type keyRange struct {
-	start, end []byte
-}
-
-// exactRange is the range of key alone, prefixRange that of the keys that
-// begin with a directory's key, which ends in "/".
-func exactRange(key string) keyRange {
-	return keyRange{start: []byte(key), end: append([]byte(key), 0)}
-}
-
-func prefixRange(dir string) keyRange {
-	end := []byte(dir)
-	end[len(end)-1]++
-	return keyRange{start: []byte(dir), end: end}
-}
-
-// keysWithPrefix is the range of every key that begins with p: to the
-// end of the keys when no key above p's lacks it (p empty or all 0xff).
-func keysWithPrefix(p string) keyRange {
-	end := []byte(p)
-	for len(end) > 0 && end[len(end)-1] == 0xff {
-		end = end[:len(end)-1]
-	}
-	if len(end) == 0 {
-		return keyRange{start: []byte(p)}
-	}
-	end[len(end)-1]++
-	return keyRange{start: []byte(p), end: end}
-}
-
-// overlaps reports whether r and o share a key; a nil end is past every
-// key.
-func (r keyRange) overlaps(o keyRange) bool {
-	return (o.end == nil || bytes.Compare(r.start, o.end) < 0) && (r.end == nil || bytes.Compare(o.start, r.end) < 0)
-}
-
 // datedRange is a replaced key range and the window of the read that
 // restated it.
 type datedRange struct {
-	keyRange
-	window
-}
-
-// replacedRanges are the key ranges a refresh of prefix replaces, in key
-// order: for each directory "p/" above it (ancestorsOf), the keys "p" and
-// "p/"; then the key "f" and the keys that begin with "f/", prefix being
-// "f/".
-func replacedRanges(prefix string) []keyRange {
-	var out []keyRange
-	for _, a := range ancestorsOf(prefix) {
-		out = append(out, exactRange(a[:len(a)-1]), exactRange(a))
-	}
-	return append(out, exactRange(prefix[:len(prefix)-1]), prefixRange(prefix))
+	live.KeyRange
+	live.Window
 }
 
 // admitCoverage refuses, with ErrIncompatibleDataset, a listing whose
@@ -91,7 +43,7 @@ func replacedRanges(prefix string) []keyRange {
 // A listing that stopped early or could not read some entries is
 // admitted: a complete walk's rows are its prefix's whole content,
 // whatever the listing held there.
-func admitCoverage(c *reader.Coverage, filtered func(reader.Filter) bool, ranges []keyRange) error {
+func admitCoverage(c *reader.Coverage, filtered func(reader.Filter) bool, ranges []live.KeyRange) error {
 	if c == nil || c.Filters == nil || c.Exclusions == nil {
 		return fmt.Errorf("%w: the manifest does not state the listing's filters and exclusions", ErrIncompatibleDataset)
 	}
@@ -101,18 +53,18 @@ func admitCoverage(c *reader.Coverage, filtered func(reader.Filter) bool, ranges
 		}
 	}
 	for _, x := range c.Exclusions {
-		excluded := []keyRange{exactRange(x)}
+		excluded := []live.KeyRange{live.ExactRange(x)}
 		if strings.HasSuffix(x, "/") {
-			excluded = append(excluded, prefixRange(x))
+			excluded = append(excluded, live.PrefixRange(x))
 		}
 		if i := strings.IndexRune(x, utf8.RuneError); i >= 0 {
 			// The manifest's JSON spelled bytes that are not UTF-8 as
 			// U+FFFD: the excluded key is one of those that begin with
 			// the bytes before it.
-			excluded = []keyRange{keysWithPrefix(x[:i])}
+			excluded = []live.KeyRange{live.PrefixRange(x[:i])}
 		}
 		for _, e := range excluded {
-			if slices.ContainsFunc(ranges, e.overlaps) {
+			if slices.ContainsFunc(ranges, e.Overlaps) {
 				return fmt.Errorf("%w: the listing excluded %q, which the refresh would restate", ErrIncompatibleDataset, x)
 			}
 		}
@@ -129,7 +81,7 @@ func admitCoverage(c *reader.Coverage, filtered func(reader.Filter) bool, ranges
 func newVersion(ctx context.Context, base *reader.Dataset, rep seekparquet.Replacement, ranges []datedRange, publishedAt time.Time) ([]byte, error) {
 	spans := make([]seekparquet.Span, len(ranges))
 	for i, r := range ranges {
-		spans[i] = seekparquet.Span{Start: r.start, End: r.end}
+		spans[i] = seekparquet.Span{Start: r.Start, End: r.End}
 	}
 	m, err := base.SeekParquet().ReplaceSpans(ctx, spans, rep, nil)
 	if errors.Is(err, seekparquet.ErrInvalidRequest) {
@@ -219,16 +171,16 @@ func refreshedExtensions(m reader.Metadata, ext json.RawMessage, ranges []datedR
 func mergeRefreshed(old []reader.RefreshedRange, ranges []datedRange) []refreshedRange {
 	var out []refreshedRange
 	for _, o := range old {
-		pieces := []keyRange{{start: o.StartKey, end: o.EndKey}}
+		pieces := []live.KeyRange{{Start: o.StartKey, End: o.EndKey}}
 		for _, r := range ranges {
-			pieces = subtract(pieces, r.keyRange)
+			pieces = subtract(pieces, r.KeyRange)
 		}
 		for _, p := range pieces {
-			out = append(out, refreshedRange{p.start, p.end, jsontime.Of(o.ListingStartedAt), jsontime.Of(o.ListingFinishedAt)})
+			out = append(out, refreshedRange{p.Start, p.End, jsontime.Of(o.ListingStartedAt), jsontime.Of(o.ListingFinishedAt)})
 		}
 	}
 	for _, r := range ranges {
-		out = append(out, refreshedRange{r.start, r.end, jsontime.Of(r.started), jsontime.Of(r.finished)})
+		out = append(out, refreshedRange{r.Start, r.End, jsontime.Of(r.Started), jsontime.Of(r.Finished)})
 	}
 
 	slices.SortFunc(out, func(a, b refreshedRange) int { return bytes.Compare(a.StartKey, b.StartKey) })
@@ -236,18 +188,18 @@ func mergeRefreshed(old []reader.RefreshedRange, ranges []datedRange) []refreshe
 }
 
 // subtract is pieces less the keys of r.
-func subtract(pieces []keyRange, r keyRange) []keyRange {
-	var out []keyRange
+func subtract(pieces []live.KeyRange, r live.KeyRange) []live.KeyRange {
+	var out []live.KeyRange
 	for _, p := range pieces {
-		if !p.overlaps(r) {
+		if !p.Overlaps(r) {
 			out = append(out, p)
 			continue
 		}
-		if bytes.Compare(p.start, r.start) < 0 {
-			out = append(out, keyRange{p.start, r.start})
+		if bytes.Compare(p.Start, r.Start) < 0 {
+			out = append(out, live.KeyRange{Start: p.Start, End: r.Start})
 		}
-		if bytes.Compare(r.end, p.end) < 0 {
-			out = append(out, keyRange{r.end, p.end})
+		if bytes.Compare(r.End, p.End) < 0 {
+			out = append(out, live.KeyRange{Start: r.End, End: p.End})
 		}
 	}
 	return out

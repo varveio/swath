@@ -5,6 +5,7 @@ package azblob
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/live"
@@ -49,8 +50,27 @@ func (l *Live) WalkRows(ctx context.Context, req listing.WalkRequest, fetch Fetc
 	return live.NewSource(rowWalk{Live: l, fetch: fetch, rows: rows}, false).Walk(ctx, req, emit)
 }
 
-// Container is the account and the container l lists.
-func (l *Live) Container() (account, container string) { return l.account, l.container }
+// RefreshKind is how package refresh refreshes a key prefix of a listing
+// of the container's current blobs (live.Refreshable): through WalkRows,
+// with the metadata, tags and immutability columns the listing collected.
+func (l *Live) RefreshKind() live.RefreshKind {
+	return &live.ObjectRefresh[Object]{Schema: &Schema, SourceKind: "azure", URIRoot: "az://" + l.account + "/" + l.container, Container: l.container,
+		Walk: func(columns []string) (live.RowWalk[Object], error) {
+			got, err := live.Collected(columns, "metadata", "tags", "immutability_policy_until", "immutability_policy_mode", "legal_hold")
+			if err != nil {
+				return nil, err
+			}
+			f := Fetch{Metadata: got["metadata"], Tags: got["tags"], Immutability: got["legal_hold"]}
+			if got["immutability_policy_until"] != f.Immutability || got["immutability_policy_mode"] != f.Immutability {
+				return nil, fmt.Errorf("%w: the listing collected part of the immutability columns", live.ErrRefreshIncompatible)
+			}
+			return func(ctx context.Context, req listing.WalkRequest, emit func(listing.WalkBatch) error, rows func([]Row)) (listing.WalkSummary, error) {
+				return l.WalkRows(ctx, req, f, emit, rows)
+			}, nil
+		}}
+}
+
+var _ live.Refreshable = (*Live)(nil)
 
 // rowWalk is a store whose walk hands its rows to rows (WalkRows).
 type rowWalk struct {
