@@ -381,16 +381,18 @@ func TestVersionsPageInvalid(t *testing.T) {
 
 // missingVersionMarker's first page ends on key's newest version with a
 // NextKeyMarker (sent; decoded beside it when encoded) and no
-// NextVersionIdMarker.
+// NextVersionIdMarker. calls counts its requests.
 type missingVersionMarker struct {
 	key, sent, decoded string
 	encoded            bool
+	calls              int
 }
 
-func (missingVersionMarker) ListObjectsV2(context.Context, *client.ListInput) (*client.Page, error) {
+func (*missingVersionMarker) ListObjectsV2(context.Context, *client.ListInput) (*client.Page, error) {
 	return nil, errors.New("unexpected current-object request")
 }
-func (m missingVersionMarker) ListObjectVersions(_ context.Context, in *client.VersionsInput) (*client.VersionPage, error) {
+func (m *missingVersionMarker) ListObjectVersions(_ context.Context, in *client.VersionsInput) (*client.VersionPage, error) {
+	m.calls++
 	if in.KeyMarker == "" {
 		return &client.VersionPage{Versions: []client.Version{ver(m.key, "new", true, false)}, IsTruncated: true,
 			NextKeyMarker: m.sent, Encoded: m.encoded, DecodedKeyMarker: m.decoded}, nil
@@ -402,9 +404,10 @@ func (m missingVersionMarker) ListObjectVersions(_ context.Context, in *client.V
 // TestVersionsRejectMissingVersionMarker: a truncated page whose
 // NextKeyMarker names its last version, in any form keyMarker reads it in
 // (S3's, LocalStack's as sent, Tigris's XML text), needs a version marker:
-// a key marker alone skips the rest of the key's versions.
+// a key marker alone skips the rest of the key's versions. The page is
+// refused once, not asked again.
 func TestVersionsRejectMissingVersionMarker(t *testing.T) {
-	for _, m := range []missingVersionMarker{
+	for _, m := range []*missingVersionMarker{
 		{key: "k", sent: "k"},
 		{key: "p/a+b", sent: "p/a+b", decoded: "p/a b", encoded: true},
 		{key: "k\x01", sent: "k\uFFFD"},
@@ -414,8 +417,9 @@ func TestVersionsRejectMissingVersionMarker(t *testing.T) {
 			t.Fatal(err)
 		}
 		st, err := order.Count(context.Background(), p, nil, order.Options{Workers: 1, Groups: true})
-		if !errors.Is(err, objhttp.ErrInvalidPage) {
-			t.Errorf("marker %q for %q without a version marker accepted: rows=%d err=%v; the older versions are skipped", m.sent, m.key, st.Rows, err)
+		if !errors.Is(err, objhttp.ErrInvalidPage) || m.calls != 1 {
+			t.Errorf("marker %q for %q without a version marker: rows=%d err=%v after %d requests, want an invalid page after one; the older versions are skipped",
+				m.sent, m.key, st.Rows, err, m.calls)
 		}
 	}
 }

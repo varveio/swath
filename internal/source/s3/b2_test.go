@@ -107,6 +107,27 @@ func TestB2VersionsTieRefused(t *testing.T) {
 	}
 }
 
+// TestB2VersionsMissingVersionMarker: a truncated B2 page, delete markers
+// first, whose NextKeyMarker names its last entry in S3's order (z's
+// delete marker) and that carries no NextVersionIdMarker: the key marker
+// alone would skip z's older versions. The page is refused as S3's order
+// has it, the order the chain continues from, not as B2 sends it (where it
+// ends on a), and not asked again.
+func TestB2VersionsMissingVersionMarker(t *testing.T) {
+	f := &pagedVersions{t: t, pages: []client.VersionPage{
+		{Versions: []client.Version{at(ver("z", "d", true, true), 5), at(ver("a", "v", true, false), 9)}, IsTruncated: true, NextKeyMarker: "z"},
+		{}, // the next page, after z alone: z's older version skipped
+	}}
+	p, err := NewVersions(t.Context(), Options{Bucket: "b", Workers: 1, Client: f, Compat: CompatB2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := runVersions(t, p)
+	if !errors.Is(err, objhttp.ErrInvalidPage) || !strings.Contains(err.Error(), "without a NextVersionIdMarker") || f.calls != 1 {
+		t.Fatalf("err=%v, %d rows after %d requests: want an invalid page after one request", err, len(rows), f.calls)
+	}
+}
+
 // b2Listing is the sorted fake listing with Backblaze B2's bound limit: a
 // start-after over 1,023 bytes is refused, and so is B2's own continuation
 // token after a page whose last key is (B2's token is that key).

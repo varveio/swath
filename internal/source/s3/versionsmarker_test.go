@@ -201,6 +201,8 @@ func TestKeyMarker(t *testing.T) {
 	beforePrefix.CommonPrefixes = []string{"q/"}
 	deleted := page("k", "", "k", "", false)
 	deleted.Versions[1].DeleteMarker = true
+	noID := page("k", "", "k", "", false)
+	noID.Versions[1].VersionID = ""
 	for _, c := range []struct {
 		name string
 		out  *client.VersionPage
@@ -238,6 +240,7 @@ func TestKeyMarker(t *testing.T) {
 		{"text, no version", "without a NextVersionIdMarker", page("p/x\x01", "", "p/x\uFFFD", "", false)},
 		{"text encoded, no version", "without a NextVersionIdMarker", page("p/x\x01", "", "p%2Fx%EF%BF%BD", "p/x\uFFFD", true)},
 		{"delete marker, no version", "without a NextVersionIdMarker", deleted},
+		{"a version without an id, no version", "without a NextVersionIdMarker", noID},
 		{"before a common prefix, no version", "without a NextVersionIdMarker", beforePrefix},
 	} {
 		if got, _, err := keyMarker(c.out); !errors.Is(err, objhttp.ErrInvalidPage) || !strings.Contains(err.Error(), c.refused) {

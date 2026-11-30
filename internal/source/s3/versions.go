@@ -269,15 +269,8 @@ func (p *provider[P]) fetchVersions(ctx context.Context, api VersionsAPI, q *key
 		p.Set().Inc(p.ID(cRawPrefix))
 		return nil, err
 	}
-	var form markerForm
-	if out.IsTruncated {
-		if out.NextKeyMarker, form, err = keyMarker(out); err != nil {
-			return nil, err
-		}
-		if out.NextKeyMarker == in.KeyMarker && out.NextVersionIDMarker == in.VersionIDMarker {
-			return nil, fmt.Errorf("%w: truncated versions page did not advance continuation markers", objhttp.ErrInvalidPage)
-		}
-	}
+	// B2's page is put in S3's order first: its marker names the last entry
+	// in that order, and the chain continues from it.
 	if p.b2 {
 		reordered, cleared, err := b2Versions(in, out)
 		if err != nil {
@@ -287,6 +280,15 @@ func (p *provider[P]) fetchVersions(ctx context.Context, api VersionsAPI, q *key
 			p.Set().Inc(p.ID(cB2Reordered))
 		}
 		p.Set().Add(p.ID(cB2LatestCleared), int64(cleared))
+	}
+	var form markerForm
+	if out.IsTruncated {
+		if out.NextKeyMarker, form, err = keyMarker(out); err != nil {
+			return nil, err
+		}
+		if out.NextKeyMarker == in.KeyMarker && out.NextVersionIDMarker == in.VersionIDMarker {
+			return nil, fmt.Errorf("%w: truncated versions page did not advance continuation markers", objhttp.ErrInvalidPage)
+		}
 	}
 	switch form {
 	case markerAsSent:
@@ -322,7 +324,8 @@ const (
 // keyMarker is the key a truncated page's NextKeyMarker stands for: the
 // next request's key-marker. Stores send it in different forms, and some
 // in forms that decoding or resuming changes, so it is read against the
-// page's last entry (lastVersionEntry), in this order:
+// page's last entry in S3's order (lastVersionEntry; a B2 page is put in
+// that order first, b2Versions), in this order:
 //
 //  1. decoded, it is the entry's key: S3's marker, encoded as keys are
 //     under encoding-type=url (or sent as the key without it);
