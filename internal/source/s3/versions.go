@@ -342,21 +342,35 @@ const (
 // The first three name the entry, its key and NextVersionIdMarker its
 // version (none for a common prefix), and resume after it, which is
 // right whichever of them matched: their order decides only what is
-// counted. Only the text form is known to resume wrongly.
+// counted. Only the text form is known to resume wrongly. A marker that
+// names the page's last version in one of them without a version marker
+// is invalid: the key marker alone would skip the rest of that key's
+// versions.
 func keyMarker(out *client.VersionPage) (string, markerForm, error) {
 	sent, decoded := out.NextKeyMarker, out.NextKeyMarker
 	if out.Encoded {
 		decoded = out.DecodedKeyMarker // empty when it does not decode
 	}
-	if last, id := lastVersionEntry(out); last != "" && out.NextVersionIDMarker == id {
-		text := xmlTextForm(last)
+	names := func(key string) (markerForm, bool) {
+		text := xmlTextForm(key)
 		switch {
-		case decoded == last:
-			return last, markerDecoded, nil
-		case sent == last:
-			return last, markerAsSent, nil
+		case decoded == key:
+			return markerDecoded, true
+		case sent == key:
+			return markerAsSent, true
 		case sent == text || decoded == text:
-			return last, markerText, nil
+			return markerText, true
+		}
+		return 0, false
+	}
+	if n := len(out.Versions); n > 0 && out.NextVersionIDMarker == "" {
+		if _, ok := names(out.Versions[n-1].Key); ok {
+			return "", 0, fmt.Errorf("%w: a truncated ListObjectVersions page whose NextKeyMarker %q names its last version without a NextVersionIdMarker", objhttp.ErrInvalidPage, sent)
+		}
+	}
+	if last, id := lastVersionEntry(out); last != "" && out.NextVersionIDMarker == id {
+		if form, ok := names(last); ok {
+			return last, form, nil
 		}
 	}
 	if decoded == "" {

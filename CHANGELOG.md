@@ -231,7 +231,8 @@ Notable changes per release. The human summary of the current release is in the
 - `--all-versions` on LocalStack follows its `NextKeyMarker`, which LocalStack sends as the raw key under
   `encoding-type=url`, as sent (`versions.markers_as_sent`): decoded, `p/a+b` became `p/a b` and listed one key
   of three, exit 0, and `p/100%` stalled. A marker that neither decodes nor names the page's last entry now stops
-  the run with exit 1, cause `protocol`.
+  the run with exit 1, cause `protocol`, and so does one that names the page's last version, in any form Swath
+  reads, without a version id marker: the next page would skip the rest of that key's versions.
 - Resuming a run on Tigris or versitygw, an `--all-versions` run on Ceph RGW or LocalStack, or a run on MinIO
   (an `--all-versions` one, or one started within a minute of writes), that an earlier build started keeps what
   that build saved, incomplete ranges included, since a resume checks the run's settings and not the build: list
