@@ -745,3 +745,47 @@ func editSchemaID(t *testing.T, ds, id string) {
 		t.Fatal(err)
 	}
 }
+
+// TestPrepareBucketProvesRefreshedPrefix: where the listing proves nothing
+// absent (it could not read some objects), the refreshed prefix is proven
+// by the refresh's complete walk: a key gone from it is absent, its walk
+// and summary are complete; a key outside it stays unknown.
+func TestPrepareBucketProvesRefreshedPrefix(t *testing.T) {
+	for _, p := range providers {
+		t.Run(p.name, func(t *testing.T) {
+			noCredentials(t)
+			ctx := context.Background()
+			s := baseState()
+			b := serveBucket(t, s)
+			ds := listBucket(t, p, b)
+			editManifest(t, ds, func(ext map[string]any) {
+				cov := ext["coverage"].(map[string]any)
+				cov["complete"], cov["unreadable"] = false, 2
+			})
+			first := initialDigest(t, ds)
+			s.del(t, "a/b/2")
+			b.set(t, s)
+
+			before := openVersion(t, ds, first)
+			if r, err := before.Lookup(ctx, []byte("a/b/2")); err != nil || r.State != listing.LookupPresent {
+				t.Fatalf("before: %v %v", r.State, err)
+			}
+			inv := openVersion(t, ds, prepareBucket(t, openBucket(t, p, b), ds, first, "a/b/").ManifestSHA256)
+			for key, want := range map[string]listing.LookupState{"a/b/2": listing.LookupAbsent, "a/b/zz": listing.LookupAbsent, "keep/zz": listing.LookupUnknown, "a/zz": listing.LookupUnknown} {
+				if r, err := inv.Lookup(ctx, []byte(key)); err != nil || r.State != want {
+					t.Errorf("Lookup %q: %v %v, want %v", key, r.State, err, want)
+				}
+			}
+			for prefix, want := range map[string]bool{"a/b/": true, "a/b/c/": true, "a/": false, "keep/": false} {
+				w, err := inv.Walk(ctx, listing.WalkRequest{Prefix: []byte(prefix)}, func(listing.WalkBatch) error { return nil })
+				if err != nil || w.Complete != want {
+					t.Errorf("Walk %q: complete %v %v, want %v", prefix, w.Complete, err, want)
+				}
+				sums, _, err := inv.Summarize(ctx, []listing.Target{{Key: []byte(prefix), Subtree: true}}, listing.SummaryOptions{})
+				if err != nil || sums[0].Complete != want {
+					t.Errorf("Summarize %q: complete %v %v, want %v", prefix, sums[0].Complete, err, want)
+				}
+			}
+		})
+	}
+}
