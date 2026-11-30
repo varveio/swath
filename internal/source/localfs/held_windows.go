@@ -378,6 +378,16 @@ func heldLinkTarget(h windows.Handle) (string, error) {
 // openHeldLevel reopens the verified object with list access and an
 // independent enumeration cursor, even for the root itself.
 func (p *Provider) openHeldLevel(ctx context.Context, key string) (*os.File, windows.ByHandleFileInformation, error) {
+	return p.openHeldLevelWithMissingClass(ctx, key, listing.ErrNotFound)
+}
+
+func (p *Provider) openHeldLevelWithMissingClass(ctx context.Context, key string, missingClass error) (*os.File, windows.ByHandleFileInformation, error) {
+	levelError := func(err error) error {
+		if heldMissing(err) {
+			return fmt.Errorf("%w: %w", missingClass, err)
+		}
+		return heldLevelError(err)
+	}
 	var info windows.ByHandleFileInformation
 	names, err := windowsKeyNames(key, true)
 	if err != nil {
@@ -385,18 +395,18 @@ func (p *Provider) openHeldLevel(ctx context.Context, key string) (*os.File, win
 	}
 	h, info, err := p.resolveHeld(ctx, names, true)
 	if err != nil {
-		return nil, info, heldLevelError(err)
+		return nil, info, levelError(err)
 	}
 	defer p.closeHeld(h)
 	reopened, err := openHeldRelative(h, "", windows.FILE_LIST_DIRECTORY|windows.FILE_READ_ATTRIBUTES)
 	if err != nil {
-		return nil, info, heldLevelError(fmt.Errorf("reopen for enumeration: %w", err))
+		return nil, info, levelError(fmt.Errorf("reopen for enumeration: %w", err))
 	}
 	f := os.NewFile(uintptr(reopened), key)
 	var reopenedInfo windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(reopened, &reopenedInfo); err != nil {
 		f.Close()
-		return nil, info, heldLevelError(err)
+		return nil, info, levelError(err)
 	}
 	if err := heldDirectory(reopenedInfo); err != nil {
 		f.Close()
@@ -419,7 +429,7 @@ func (p *Provider) expandNative(ctx context.Context, r Range, emit source.Emitte
 	if strings.Count(prefix, "/") > 1 {
 		st.DirOpens.Redescents++
 	}
-	f, _, err := p.openHeldLevel(ctx, prefix)
+	f, _, err := p.openHeldLevelWithMissingClass(ctx, prefix, listing.ErrUnavailable)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -434,7 +444,7 @@ func (p *Provider) expandNative(ctx context.Context, r Range, emit source.Emitte
 			reason, counter = "symlink", &st.Unsafe
 		case errors.Is(err, listing.ErrNotDirectory):
 			reason = "not_directory"
-		case errors.Is(err, listing.ErrNotFound):
+		case heldMissing(err), errors.Is(err, listing.ErrNotFound):
 			reason = "not_found"
 		case errors.Is(err, listing.ErrAuth):
 			reason = "permission"
@@ -448,7 +458,7 @@ func (p *Provider) expandNative(ctx context.Context, r Range, emit source.Emitte
 		}
 		st.DirOpens.fail(reason)
 		st.note(counter, r.path, err)
-		if heldAbsent(err) {
+		if heldAbsent(err) && !heldMissing(err) {
 			err = fmt.Errorf("%w: %v", listing.ErrUnavailable, err)
 		}
 		p.unread(st, r.prefix, err)
