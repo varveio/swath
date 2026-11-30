@@ -121,18 +121,23 @@ func (p *Engine[P]) rowID(r *schema.Row[P]) string {
 // anchor is the identity of the chain's last row of l, the last key of its
 // final page rows: the page's last row, else the last row held, else the
 // last row emitted while l's group was open (c, the chain's last emitted
-// key); ok is false when the chain holds no row of l (l is where it
-// started).
-func (p *Engine[P]) anchor(g *groups[P], rows []schema.Row[P], c, l string) (id string, ok bool) {
-	switch n, h := len(rows), len(g.held); {
-	case n > 0 && rows[n-1].Key == l:
-		return p.rowID(&rows[n-1]), true
-	case h > 0 && g.held[0].Key == l:
-		return p.rowID(&g.held[h-1]), true
-	case g.open && c == l:
-		return g.tail, true
+// key); n is how many rows of l the chain holds in all; ok is false when
+// it holds none (l is where it started).
+func (p *Engine[P]) anchor(g *groups[P], rows []schema.Row[P], c, l string) (id string, n int64, ok bool) {
+	if g.open && c == l {
+		id, n, ok = g.tail, g.run, true
 	}
-	return "", false
+	if h := len(g.held); h > 0 && g.held[0].Key == l {
+		id, n, ok = p.rowID(&g.held[h-1]), n+int64(h), true
+	}
+	i := len(rows)
+	for i > 0 && rows[i-1].Key == l {
+		i--
+	}
+	if i < len(rows) {
+		id, n, ok = p.rowID(&rows[len(rows)-1]), n+int64(len(rows)-i), true
+	}
+	return id, n, ok
 }
 
 // prev is the key a chain's next row is checked against (c, the last
@@ -267,6 +272,10 @@ type chainState struct {
 	ordinal int64
 	idle    int
 	win     *TokenWindow
+	// vouched: a confirmation's rows of its key that the chain it confirms
+	// listed already (wholeGroup): its pages within them are progress,
+	// however long the key's group.
+	vouched int64
 }
 
 func (p *Engine[P]) observe(in *Query, out *Page[P]) error {
@@ -307,7 +316,9 @@ func (p *Engine[P]) observe(in *Query, out *Page[P]) error {
 			g.idle++
 		}
 	}
-	if fresh || !out.Truncated || g.idle <= EmptyChainLive {
+	vouched := g.vouched > 0 && len(out.Rows) > 0
+	g.vouched -= int64(len(out.Rows))
+	if fresh || !out.Truncated || g.idle <= EmptyChainLive || vouched {
 		p.frontier.Add(1)
 	} else {
 		p.c.Inc(cEmptyChainPages)

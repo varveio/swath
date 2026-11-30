@@ -338,16 +338,18 @@ func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder
 // holds a version after the chain's last; else it is a truncated page of l
 // alone, which list's chain check (observe) refuses when its token is
 // missing or repeats one within the token window, as for the chain's own
-// open group. A service that sends fresh tokens with versions of l forever
-// is followed as that group would be, until the command's watchdog stops
-// the run as stuck.
+// open group. Its pages count as progress for the watchdog as far as the
+// rows of l the chain itself listed (chainState.vouched), so a correct
+// store's key of any length is confirmed; past them, a service that sends
+// fresh tokens with versions of l forever is followed as the chain's own
+// group would be, until the command's watchdog stops the run as stuck.
 func (p *Engine[P]) wholeGroup(ctx context.Context, g *groups[P], rows []schema.Row[P], c, l string) (verdict, error) {
-	id, ok := p.anchor(g, rows, c, l)
+	id, n, ok := p.anchor(g, rows, c, l)
 	if !ok {
 		return ends, nil
 	}
 	p.c.Inc(cEndGroupChecks)
-	q := &Query{Prefix: l, Max: p.opt.PageSize}
+	q := &Query{Prefix: l, Max: p.opt.PageSize, chain: &chainState{vouched: n}}
 	found := false
 	for {
 		p.c.Inc(cEndGroupRequests)

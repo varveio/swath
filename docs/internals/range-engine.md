@@ -167,8 +167,10 @@ deleted cannot be told from a cut and is answered as one (`end_check.group_ancho
 `TestEndCheckLastKeyVersionsDeleted`). The confirmation trusts the key's own listing: a service whose listing of
 the key's prefix is itself short is not detected, and a key with more versions than a page is confirmed across
 pages by the service's own markers (`key-marker` and `version-id-marker`), a request shape not measured on the
-services that end listings early. On a correct service that is one request a claim, more where the key has more versions than a
-page (`end_check.group_requests`; `TestEndCheckLastKeyVersionsWhole`, `TestVersionsLastKeyWhole`). Where
+services that end listings early. On a correct service that is one request a claim where the key's versions fit a
+page; the confirmation reads them from the first, so a key of more costs a request a page of them, each counted as
+progress for the watchdog as far as the versions the chain listed (`end_check.group_requests`;
+`TestEndCheckLastKeyVersionsWhole`, `TestVersionsLastKeyWhole`, `TestEndCheckLastKeyManyVersions`). Where
 listing the key again would list again the chain's open group, emitted in part, the run fails with
 `omitted_keys` (`end_check.cut_emitted`). A range goes on after a key at most four times in a row with nothing
 emitted between, whatever key each time (two keys may take turns): then it stops with `omitted_keys`, naming the key

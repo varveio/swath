@@ -310,6 +310,34 @@ func TestEndCheckLastKeyPublished(t *testing.T) {
 	}
 }
 
+// TestEndCheckLastKeyManyVersions: on a correct store the scope's last key
+// b has more versions than EmptyChainLive pages of the page size. The
+// range lists them, an open group, and the confirmation lists them again
+// from b's first version to find the chain's last: exact, one request a
+// page and one past the last, and every page of the confirmation is
+// progress for the watchdog (its rows are ones the chain listed), where
+// past EmptyChainLive pages a page of one key alone would not be.
+func TestEndCheckLastKeyManyVersions(t *testing.T) {
+	const versions = EmptyChainLive + 100
+	v := newVersioned([]string{"a/1", "b"}, func(i int) int { return 1 + (versions-1)*i }, 1) // b: rows 1..versions
+	rows, st, err := listLastKey(t, "open", v.fetch, nil, 1)
+	if err != nil || len(rows) != versions || st.Get(cEndGroupChecks) != 1 || st.Get(cEndGroupRequests) != versions {
+		t.Fatalf("err %v, %d of %d rows, checks %d, requests %d: want exact, one check of %d requests", err, len(rows), versions,
+			st.Get(cEndGroupChecks), st.Get(cEndGroupRequests), versions)
+	}
+	// The confirmation alone, as the range made it: b's group open, its last
+	// row on the final page.
+	p := endGroupEngine(t, v.fetch, Options{Workers: 1, PageSize: 1})
+	g := groups[Object]{open: true, run: versions - 1, tail: sizeID(&v.rows[versions-1].Data)}
+	before := p.frontier.Load()
+	got, err := p.wholeGroup(t.Context(), &g, v.rows[versions:], "b", "b")
+	st = p.Stats()
+	if err != nil || got != ends || p.frontier.Load()-before != st.Get(cEndGroupRequests) || st.Get(cEmptyChainPages) != 0 {
+		t.Fatalf("verdict %v, err %v, requests %d, progress %d, uncounted pages %d: want ends, every page progress", got, err,
+			st.Get(cEndGroupRequests), p.frontier.Load()-before, st.Get(cEmptyChainPages))
+	}
+}
+
 // TestEndCheckRestartsAlternate: a grouped store with no head or ordinal
 // guard makes a range restart after b, then after a, then after b, with
 // nothing emitted: b's version is held, c's versions are cut on the final
