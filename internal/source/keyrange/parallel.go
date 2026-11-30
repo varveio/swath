@@ -373,7 +373,7 @@ func (p *Engine[P]) cutReuse(rc *reuseCut, t Range, out []Range) []Range {
 		if !open && hi <= lo {
 			return
 		}
-		g := Range{lo: lo, hi: hi, open: open, id: p.ids.Add(1), born: t.born, gapEnd: gapEnd, tile: t.tile}
+		g := Range{lo: lo, hi: hi, open: open, id: p.ids.Add(1), born: t.born, gapEnd: gapEnd, tile: t.tile, ranOut: t.ranOut}
 		if lo == max(t.lo, t.after) {
 			g.lo, g.after = t.lo, t.after
 		}

@@ -927,6 +927,23 @@ func TestEndCheckYoungPagesBeyondBound(t *testing.T) {
 	}
 }
 
+// youngBurst is a store of a/1, a/2, a/3, n young keys b/NN and the young
+// witness c/9, and the claim a correct store answered after a/2 before the
+// burst was written: a/3, final.
+func youngBurst(n int) (keys []string, young map[string]bool, claim lie) {
+	keys = []string{"a/1", "a/2", "a/3", "c/9"}
+	young = map[string]bool{"c/9": true}
+	for i := range n {
+		k := fmt.Sprintf("b/%02d", i)
+		keys, young[k] = append(keys, k), true
+	}
+	claim = lie{
+		match: func(q *Query) bool { return q.Prefix == "" && q.Delimiter == "" && q.After == "a/2" && q.Token == "" },
+		page:  func() *Page[Object] { return &Page[Object]{Rows: []Row{{Key: "a/3", Data: Object{Size: 1}}}} },
+	}
+	return keys, young, claim
+}
+
 // TestEndCheckYoungBurstNotOmitted: a correct store answered the claim
 // after a/3 final, then twenty keys were written after it, before the young
 // witness c/9. At page size 1 the answers asked again are truncated, their
@@ -938,17 +955,8 @@ func TestEndCheckYoungPagesBeyondBound(t *testing.T) {
 // and the seed's first page from a resume key alike.
 func TestEndCheckYoungBurstNotOmitted(t *testing.T) {
 	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
-	keys := []string{"a/1", "a/2", "a/3", "c/9"}
-	young := map[string]bool{"c/9": true}
-	for i := range 20 {
-		k := fmt.Sprintf("b/%02d", i)
-		keys, young[k] = append(keys, k), true
-	}
+	keys, young, claim := youngBurst(20)
 	want := slices.Sorted(slices.Values(keys))[2:] // after a/2
-	claim := lie{
-		match: func(q *Query) bool { return q.Prefix == "" && q.Delimiter == "" && q.After == "a/2" && q.Token == "" },
-		page:  func() *Page[Object] { return &Page[Object]{Rows: []Row{{Key: "a/3", Data: Object{Size: 1}}}} },
-	}
 	for _, chain := range []string{"range", "sequential", "seed"} {
 		for _, floor := range []string{"", "a/1"} {
 			if chain == "seed" && floor != "" {
@@ -1005,12 +1013,7 @@ func TestEndCheckYoungBurstNotOmitted(t *testing.T) {
 // first.
 func TestEndCheckYoungBurstRecurs(t *testing.T) {
 	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
-	keys := []string{"a/1", "a/2", "a/3", "c/9"}
-	young := map[string]bool{"c/9": true}
-	for i := range 40 {
-		k := fmt.Sprintf("b/%02d", i)
-		keys, young[k] = append(keys, k), true
-	}
+	keys, young, claim := youngBurst(40)
 	api := &aged{newSorted(keys, false, 1), young}
 	inner := fetchFrom(api)
 	for _, chain := range []string{"range", "sequential", "child"} {
@@ -1030,10 +1033,7 @@ func TestEndCheckYoungBurstRecurs(t *testing.T) {
 			}
 			return out, err
 		}
-		fetch, calls := lieAt(again, 500, lie{
-			match: func(q *Query) bool { return q.Prefix == "" && q.After == "a/2" && q.Token == "" },
-			page:  func() *Page[Object] { return &Page[Object]{Rows: []Row{{Key: "a/3", Data: Object{Size: 1}}}} },
-		})
+		fetch, calls := lieAt(again, 500, claim)
 		opt := Options{Workers: 1, PageSize: 1, SplitCoin: func() bool { return false }}
 		if chain == "sequential" {
 			opt.Sequential, opt.Resume = true, &Resume{After: "a/2"}
@@ -1063,4 +1063,81 @@ func TestEndCheckYoungBurstRecurs(t *testing.T) {
 				st.Get(cEndYoungContinued))
 		}
 	}
+}
+
+// splits is an emitter that keeps the ranges a range hands on.
+type splits struct {
+	batches
+	children []Range
+}
+
+func (s *splits) Child(r Range) error {
+	s.children = append(s.children, r)
+	return nil
+}
+
+// TestEndCheckRanOutInherited: once a chain has listed on past young keys
+// it could not settle, so has every range it becomes: both children of a
+// split, every tile of a seed whose first page listed on, and the pieces a
+// tile is cut into around reused spans. A second run-out on any of them
+// stops the run (TestEndCheckYoungBurstRecurs, "child").
+func TestEndCheckRanOutInherited(t *testing.T) {
+	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	keys, young, claim := youngBurst(20)
+	engine := func(t *testing.T, opt Options) *Engine[Object] {
+		fetch, _ := lieAt(fetchFrom(&aged{newSorted(keys, false, 1), young}), 500, claim)
+		p, err := New(opt, Description[Object]{Target: "test", Listing: Listing, Unbounded: true,
+			Modified: func(o *Object) int64 { return o.Size }}, fetch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	handedOn := func(t *testing.T, p *Engine[Object], e *splits, want int) {
+		t.Helper()
+		st := p.Stats()
+		if n := st.Get(cEndYoungContinued); n != 1 || len(e.children) < want {
+			t.Fatalf("continued %d, %d ranges handed on: want one continuation and at least %d ranges", n, len(e.children), want)
+		}
+		for _, r := range e.children {
+			if !r.ranOut {
+				t.Errorf("range (%q, %q] open %v (born %v) does not carry the continuation", r.lo, r.hi, r.open, r.born)
+			}
+		}
+	}
+	t.Run("split", func(t *testing.T) {
+		p := engine(t, Options{Workers: 1, PageSize: 1, SplitCoin: func() bool { return true }})
+		p.witness(&Page[Object]{Rows: []Row{{Key: "c/9", Data: Object{Size: time.Now().UnixMicro()}}}})
+		e := &splits{}
+		if err := p.expandRange(t.Context(), Range{lo: "a/2", open: true, id: 1, born: fromSeed}, e); err != nil {
+			t.Fatal(err)
+		}
+		handedOn(t, p, e, 2)
+	})
+	t.Run("seed", func(t *testing.T) {
+		p := engine(t, Options{Workers: 4, PageSize: 1, Seed: true, SeedFirstPage: true, Resume: &Resume{After: "a/2"}})
+		e := &splits{}
+		if err := p.expandSeed(t.Context(), e); err != nil {
+			t.Fatal(err)
+		}
+		handedOn(t, p, e, 2)
+	})
+	t.Run("reused spans", func(t *testing.T) {
+		p := engine(t, Options{Workers: 1, Resume: &Resume{After: "a"}})
+		p.Reuse([]source.Span{{Lo: "b", Hi: "c"}})
+		pieces := p.aroundReuse([]Range{{lo: "a", open: true, id: 1, born: fromSeed, ranOut: true}})
+		gaps := 0
+		for _, r := range pieces {
+			if r.kind == reused {
+				continue
+			}
+			gaps++
+			if !r.ranOut {
+				t.Errorf("piece (%q, %q] open %v does not carry the continuation", r.lo, r.hi, r.open)
+			}
+		}
+		if gaps != 2 {
+			t.Fatalf("%d pieces around the reused span, want 2", gaps)
+		}
+	})
 }
