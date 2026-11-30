@@ -108,10 +108,12 @@ func markerFolders() []string {
 }
 
 // TestFinalMarkerShape: Tigris answers a folder's delimited listing at
-// max-keys 1 with the folder's marker alone, marked final. The walk sends
-// that shape at --page-size 1 and the range engine's seed does at 8
-// workers; each listing must list every key or stop, never finish without
-// some.
+// max-keys 1 with the folder's marker alone, marked final. The folder walk
+// would send that shape at --page-size 1, and asks for two entries instead
+// (treeMinPage): it lists every key, with no error, at every page size.
+// The range engine's seed sends the shape at 8 workers; a listing by key
+// ranges may stop on what it cannot trust, but never finishes without
+// some key. Each listing lists every key here today.
 func TestFinalMarkerShape(t *testing.T) {
 	keys := markerFolders()
 	for _, listing := range []Listing{ListingRange, ListingTree} {
@@ -131,11 +133,15 @@ func TestFinalMarkerShape(t *testing.T) {
 				switch o := inv.(type) {
 				case *OpenedTree:
 					_, err = order.Run[tree.FolderRange, Object](context.Background(), o.t, c, &Schema, order.Options{Workers: workers, Budget: 64 << 20})
+					if err != nil || !slices.Equal(keysOf(c.rows), keys) {
+						t.Errorf("tree page %d workers %d: %d of %d keys, err %v (%d final-marker answers): want every key and no error",
+							page, workers, len(c.rows), len(keys), err, f.hit)
+					}
 				case *Opened[Object]:
 					_, err = order.Run[Range, Object](context.Background(), o.p, c, &Schema, order.Options{Workers: workers, Budget: 64 << 20})
-				}
-				if err == nil && !slices.Equal(keysOf(c.rows), keys) {
-					t.Errorf("%s page %d workers %d: exit 0 with %d of %d keys (%d final-marker answers)", listing, page, workers, len(c.rows), len(keys), f.hit)
+					if err == nil && !slices.Equal(keysOf(c.rows), keys) {
+						t.Errorf("range page %d workers %d: exit 0 with %d of %d keys (%d final-marker answers)", page, workers, len(c.rows), len(keys), f.hit)
+					}
 				}
 			}
 		}
