@@ -103,7 +103,7 @@ func TestDescendedRestatesTheOpenedChain(t *testing.T) {
 func TestDescendedRefuses(t *testing.T) {
 	root := t.TempDir()
 	mk(t, root, "a/b/x", false)
-	mk(t, root, "Docs/y", false)
+	mk(t, root, "Notes/y", false)
 	mk(t, root, "f", false)
 
 	for _, tc := range []struct {
@@ -121,12 +121,12 @@ func TestDescendedRefuses(t *testing.T) {
 		}
 	}
 
-	// A case-insensitive filesystem opens "docs" as "Docs": the listing
-	// check sees that the parent lists no "docs".
+	// A case-insensitive filesystem opens "notes" as "Notes": the listing
+	// check sees that the parent lists no "notes".
 	openat, fstatat := provenOpenat, provenFstatat
 	fold := func(name string) string {
-		if name == "docs" {
-			return "Docs"
+		if name == "notes" {
+			return "Notes"
 		}
 		return name
 	}
@@ -136,10 +136,10 @@ func TestDescendedRefuses(t *testing.T) {
 	provenFstatat = func(dir int, name string, s *unix.Stat_t, flags int) error {
 		return fstatat(dir, fold(name), s, flags)
 	}
-	_, _, _, err := descended(t, root, "docs/", nil)
+	_, _, _, err := descended(t, root, "notes/", nil)
 	provenOpenat, provenFstatat = openat, fstatat
 	if !errors.Is(err, ErrPathNotProven) {
-		t.Errorf("docs/ opened as Docs/: %v, want ErrPathNotProven", err)
+		t.Errorf("notes/ opened as Notes/: %v, want ErrPathNotProven", err)
 	}
 
 	// a/ replaced right after the descent opened it, before its check.

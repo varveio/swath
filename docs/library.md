@@ -460,34 +460,52 @@ d, err := reader.OpenDirVersion(ctx, ds, res.ManifestSHA256, seekparquet.OpenOpt
 
 - **What is replaced.** For the directory `f/`, the key `f` (a file or link that had its name) and every key
   that begins with `f/`; for each directory `p/` above it and below the root, the keys `p` and `p/` alone, which
-  `PrepareDirectory` looks up and restates itself. Names that sort between them, such as `f.txt`, keep their
+  `PrepareDirectory` restates itself. Names that sort between them, such as `f.txt`, keep their
   rows. A directory the walk finds absent leaves its keys empty (`Result.Absent`).
 - **The listing's rows.** Each row holds what the listing's row of the same entry holds: the walk reads at the
   listing's metadata tier (`extensions.swath.collected`), a symbolic link's target as `swath list` reads it when
-  the listing collected `link_target`. At the `names` tier a row holds its kind alone.
-- **One walk, in order.** The directories above the walked one are looked up first, so a missing one fails the
-  call before the walk's cost is spent; then the directory is walked once, and `Emit` (which may be nil) receives
+  the listing collected `link_target`, a FIFO, socket or device as its own kind. At the `names` tier a row holds
+  its kind alone.
+- **One descent, one walk.** The directory is reached by one descent from the source's root: each directory on the
+  way is opened by name from the one opened before it, never following a symbolic link and on the root's device,
+  its name must be one its parent lists, byte for byte, still naming the directory opened, and its row is a stat
+  of that open directory. On a case-insensitive filesystem (APFS by default) a `notes/` whose directory is `Notes/`
+  is therefore refused, not restated under a second spelling. A directory above the walked one that is absent,
+  not a directory, spelled otherwise or replaced during the descent fails the call before the walk's cost is
+  spent. The walk then reads the directory the descent opened, once, and `Emit` (which may be nil) receives
   every batch of that walk, serially and borrowed, so the program counts what it needs from the same walk the
   part holds. An error `Emit` returns stops the call.
 - **Only proven content.** A walk that failed, did not finish or handed on an `Unread`, a symbolic link whose
-  target the listing collected and the walk could not read, and a directory above the walked one that is absent,
-  not a directory or unreachable are `refresh.ErrIncompleteWalk`: refresh a wider directory instead. An entry of
-  kind `other` or `unknown` is `listing.ErrUnsupported`.
+  target the listing collected and the walk could not read, and a directory above the walked one that the descent
+  does not prove are `refresh.ErrIncompleteWalk`: refresh a wider directory instead. An entry of unknown kind is
+  `listing.ErrUnsupported`.
 - **A byte budget.** `MaxRowBytes` bounds the rows held until they are written, each charged 128 bytes plus its
-  key and link target; past it the call is `refresh.ErrRowBudgetExceeded`. It does not bound the walk's own memory
-  or the writer's.
+  key and link target, and the replaced key ranges, checked before anything is read; past it the call is
+  `refresh.ErrRowBudgetExceeded`. It does not bound the walk's own memory or the writer's. A prefix longer than the
+  32 KiB a listing keeps of a key is `listing.ErrUnsupported`.
 - **Only a listing a complete walk can replace.** A dataset that is not a local listing, whose coverage does not
   state its filters and exclusions, that was filtered by anything but `--one-file-system` (which the live walk
   keeps to as well: a walk that meets another device is incomplete), that excluded a key the refresh would
-  restate, or whose metadata tier or columns the live walk does not read here (the `links` tier, the `statx` tier
-  off Linux) is `refresh.ErrIncompatibleDataset`: in those, a key the walk did not find need not be gone. A
-  listing that stopped early or could not read some entries is accepted: the walk is its directory's whole
-  content. `PrepareDirectory` does not check that `Source` is the listing's root: that is the program's to keep.
-- **Files named by their bytes.** The part is `patches/<sha256>.parquet` and the manifest `manifests/<sha256>.json`,
-  each named by the SHA-256 of its bytes, written to a temporary file in its directory, synced, linked to its name
-  without replacing anything, and the directory synced, the part before the manifest. A file already at the name
-  must hold the same bytes, or the call fails (`fs.ErrExist`). Two calls on one listing at once both succeed and
-  may share a part. A failed call removes only its own temporary files: a part it installed stays, unreferenced.
+  restate (an exclusion whose name was not UTF-8, which the manifest spells with U+FFFD, wherever its original
+  bytes could lie), whose metadata tier or columns the live walk does not read here (the `links` tier, the `statx`
+  tier off Linux), whose manifest records no list of collected columns, or whose new manifest a reader would refuse
+  at its default limits is `refresh.ErrIncompatibleDataset`: in those, a key the walk did not find need not be
+  gone. A listing that stopped early or could not read some entries is accepted: the walk is its directory's whole
+  content.
+- **The listing's root.** A listing records its root only as `source.uri`. When that is an absolute path that names
+  a directory now, `Source` must hold that same directory (device and inode), or the call is
+  `refresh.ErrIncompatibleDataset`. A URI that is a label, as a held root's is, or a path no longer there checks
+  nothing: that `Source` is the listing's root is then the program's to keep.
+- **Files named by their bytes, inside the dataset directory.** `DatasetDir` is opened once, and every read and
+  write of the call goes through that open directory: renaming it during the call does not move the writes, and a
+  `manifests` or `patches` that is not a directory of its own (a symbolic link) is refused. The part is
+  `patches/<sha256>.parquet` and the manifest `manifests/<sha256>.json`, each named by the SHA-256 of its bytes,
+  written to a temporary file in its directory, synced, linked to its name without replacing anything, and the
+  directory synced, the part before the manifest. A file already at the name must be a regular file holding the
+  same bytes, which is then synced, or the call fails (`fs.ErrExist`). Two calls on one listing at once both
+  succeed and may share a part. A failed call removes only its own temporary files: a part it installed stays,
+  unreferenced, and if a sync after the manifest's link fails, the complete manifest is visible under its name
+  though the call fails. A crash can leave temporary files (`.part-*.tmp`, `.manifest-*.tmp`) there.
 - **The new manifest.** Its `extensions.swath` is the base version's with `published_at` set to the call's time
   (`Result.PublishedAt`, exactly as written), `written_by` this build, the replaced key ranges added to
   `refreshed_ranges` (a later range replaces what it covers of an earlier one), each dated by the read that

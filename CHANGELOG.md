@@ -8,11 +8,14 @@ Notable changes per release. The human summary of the current release is in the
 ### Added
 
 - Package `github.com/varveio/swath/refresh` (experimental): `PrepareDirectory` lists one directory of a saved local
-  listing again, restating the directories above it, and writes a new version of the listing with those rows
-  replaced: a part `patches/<sha256>.parquet` and a manifest `manifests/<sha256>.json`, each named by its bytes,
-  created if absent and never replaced. Each row holds every column the listing holds for that entry. It writes
-  only a walk that proves the directory's content, within a byte budget, hands the program the walk's batches, and
-  refuses a listing whose filters, exclusions or columns make a key missing from the walk not a deletion. The new
+  listing again, restating the directories above it from the one descent that reaches it (each name as its
+  parent lists it, so a case-insensitive filesystem's other spelling is refused), and writes a new version of the
+  listing with those rows replaced: a part `patches/<sha256>.parquet` and a manifest `manifests/<sha256>.json`,
+  each named by its bytes, created if absent and never replaced, all through the dataset directory opened once.
+  Each row holds every column the listing holds for that entry. It writes only a walk that proves the directory's
+  content, within a byte budget, hands the program the walk's batches, and refuses a listing whose filters,
+  exclusions or columns make a key missing from the walk not a deletion, or whose root path names another
+  directory than the source's. The new
   manifest's `extensions.swath` records the refreshed key ranges, each with the window of the read that restated it
   (`refreshed_ranges`), and the digest of `manifest.json` (`initial_manifest_sha256`).
 - `reader.OpenVersion` and `reader.OpenDirVersion` open a dataset at the version whose manifest has a given SHA-256:
@@ -187,11 +190,19 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
-- A dataset's part bytes (`swath show`'s storage line, the run report's prior dataset, `--seed-from`) count each
-  file once when several manifest entries select row ranges of it, as SeekParquet's row-range entries do.
+- A dataset's part bytes (`swath show`'s storage line, the run report's prior dataset) count each file once when
+  several manifest entries select row ranges of it, as SeekParquet's row-range entries do. `--seed-from` still
+  refuses a manifest at draft revision 2, the revision such entries need, so it never meets one.
+- The replay server counts a sliced manifest entry's row groups as those holding the rows it selects, not every
+  row group of its file.
 - A live walk of a local directory (`source/local`) descends from the directory it opened for the prefix's own
   entry. It opened the prefix again by its path, so a prefix renamed and replaced by another directory or by a
   symbolic link in between gave the first directory's entry and the second's contents, or an incomplete walk.
+- A local listing, and a live walk, no longer list a directory under the row of another: a directory moved away
+  and replaced at its name between its parent's read and its own open is left unread (`dir_opens.failed`
+  `replaced`) and the listing is incomplete.
+- A live walk of a directory the program may read but not search lists it again: its own entry is a stat of its
+  descriptor and its entries are read through that descriptor, not through `.` in it.
 - A store whose continuation token changes the key no longer yields a complete-looking listing with keys
   missing. Tigris writes the page's last key into the token as text and replaces a character XML cannot carry
   (a control character other than tab and newline, U+FFFF) with U+FFFD, so the next page started in the wrong
