@@ -101,3 +101,28 @@ func TestCountRecoversAPanic(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+// TestRunTellsUnread: an ordered run whose sink is an UnreadSink is told
+// what the provider reports through its emitter, as a count is.
+func TestRunTellsUnread(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sink := &unreadSink{}
+	_, err := Run(ctx, &unreading{n: 3, cancel: cancel}, sink, &testSchema, Options{Workers: 1, Budget: 1 << 20})
+	if err == nil {
+		t.Fatal("a stopped run returned no error")
+	}
+	if got := slices.Sorted(slices.Values(sink.got)); !slices.Equal(got, []string{"met"}) {
+		t.Errorf("told %q, want the one place", got)
+	}
+}
+
+// TestRunRecoversAPanic: for a Recovering sink, a panic in a provider's
+// Expand ends an ordered run with an error naming it, not the process.
+func TestRunRecoversAPanic(t *testing.T) {
+	u := &unreading{n: 2, panics: true, cancel: func() {}}
+	_, err := Run(context.Background(), u, &recoveringSink{}, &testSchema, Options{Workers: 2, Budget: 1 << 20})
+	if err == nil || !strings.Contains(err.Error(), "panicked: a provider's bug") {
+		t.Fatalf("err %v", err)
+	}
+}

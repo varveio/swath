@@ -409,12 +409,12 @@ const (
 	// default 64 workers to queue behind a slow frontier, and the
 	// allowance that admits 4 encoders of the object stores' schemas
 	// (admitEncoders).
-	DefaultRowBudget = 128 << 20
+	DefaultRowBudget = order.DefaultBudget
 	// DefaultWorkers is the default listing concurrency, whatever the CPU
 	// count: Java's proven default (--concurrency 64). Listing waits on
 	// the service, not the CPU.
 	DefaultWorkers  = 64
-	DefaultPartSize = 64 << 20
+	DefaultPartSize = parquetout.DefaultPartSize
 	// DefaultPartInterval is the default part age bound: Java's rotation
 	// interval (30 s), its proven value.
 	DefaultPartInterval = 30 * time.Second
