@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/keyrange/keyrangetest"
 )
 
 // lying answers through v, except the first request lie matches, which
@@ -126,5 +127,85 @@ func TestEndCheckResumedSequentialVersions(t *testing.T) {
 		case !lie && (err != nil || !slices.Equal(sizes(b.rowsOf()), []int64{2, 3, 4, 5})):
 			t.Fatalf("a correct store: err %v, rows %v", err, sizes(b.rowsOf()))
 		}
+	}
+}
+
+// aged sets each listed key's Size, which the test's Modified reads as
+// its time: the young keys now, the others long before the run.
+type aged struct {
+	*sorted
+	young map[string]bool
+}
+
+func (a *aged) List(ctx context.Context, in *keyrangetest.ListInput) (*keyrangetest.Page, error) {
+	out, err := a.sorted.List(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out.Contents {
+		out.Contents[i].Size = 1
+		if a.young[out.Contents[i].Key] {
+			out.Contents[i].Size = time.Now().UnixMicro()
+		}
+	}
+	return out, nil
+}
+
+// TestEndCheckYoungRowsHideOlder: a young key first does not hide older
+// keys behind it, in a ladder's step or in the pages asked again: older
+// keys after the claim prove it wrong, and the chain goes on.
+func TestEndCheckYoungRowsHideOlder(t *testing.T) {
+	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	keys := []string{"a/1", "a/2", "a/3"}
+	young := map[string]bool{"c/9": true}
+	for i := range 12 {
+		k := "b/" + string(rune('a'+i))
+		keys, young[k] = append(keys, k), true
+	}
+	keys = append(keys, "b/z", "c/9") // b/z is older, behind twelve young keys
+	for _, witness := range []string{"", "c/9"} {
+		api := &aged{newSorted(keys, false, 1), young}
+		p, err := New(Options{Workers: 1}, Description[Object]{Target: "test", Listing: Listing, Unbounded: true,
+			Modified: func(o *Object) int64 { return o.Size }}, fetchFrom(api))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if witness != "" {
+			p.witness(&Page[Object]{Rows: []Row{{Key: witness, Data: Object{Size: time.Now().UnixMicro()}}}})
+		}
+		more, _, err := p.checkEnd(t.Context(), &Query{After: "a/1", Max: 5}, &Page[Object]{Rows: []Row{{Key: "a/3"}}}, "a/1")
+		if err != nil || !more {
+			t.Errorf("witness %q: more %v, err %v: the older key b/z after the claim was not found", witness, more, err)
+		}
+	}
+}
+
+// TestEndCheckYoungNewestVersion: a witness whose newest version is young
+// but which has an older one is a witness from before the run: a store
+// that answers the claim again with the young version alone, final, still
+// omits the older one, and the run stops.
+func TestEndCheckYoungNewestVersion(t *testing.T) {
+	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	v := newVersioned([]string{"a", "c"}, func(i int) int { return 1 + i }, 1) // c: rows 1 (newest, young) and 2
+	f := &lying{versioned: v}
+	p, err := New(Options{Workers: 1, PageSize: 10}, Description[Object]{Target: "test", Listing: Listing, Groups: true, Unbounded: true,
+		Detach: groupSchema.Detach, Modified: func(o *Object) int64 {
+			if o.Size == 1 {
+				return time.Now().UnixMicro()
+			}
+			return 1
+		}}, func(ctx context.Context, q *Query) (*Page[Object], error) {
+		if q.After == "a" && q.Token == "" && q.Prefix == "" {
+			return &Page[Object]{Rows: []Row{v.rows[1]}}, nil // c's newest version, final: the older one omitted
+		}
+		return f.fetch(ctx, q)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.witness(&Page[Object]{Rows: v.rows[1:]})
+	more, _, err := p.checkEnd(t.Context(), &Query{After: "a", Max: 10}, &Page[Object]{}, "a")
+	if !errors.Is(err, source.ErrOmitted) {
+		t.Fatalf("more %v, err %v: want omitted_keys, c's older version is not listed", more, err)
 	}
 }

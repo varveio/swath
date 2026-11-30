@@ -72,6 +72,11 @@ import (
 // contradicted page an omission.
 const endTries = 3
 
+// youngPages bounds the pages the check reads past young keys (exists,
+// follows) looking for an older one or the witness: past it they settle
+// nothing, and a claim they alone answer is asked again.
+const youngPages = 16
+
 // endSkew is how far the provider's clock may run ahead of the engine's: a
 // key modified less than this before the run started may be the run's own
 // time's write, and is no witness.
@@ -277,15 +282,39 @@ func (p *Engine[P]) follows(ctx context.Context, in *Query, l, w string, young b
 			return true, true, nil
 		}
 	}
-	n := len(out.Rows)
-	if n == 0 {
+	if len(out.Rows) == 0 {
 		return false, false, nil
 	}
-	if out.Truncated {
-		return !young, true, nil
+	if !young {
+		if out.Truncated {
+			return true, true, nil
+		}
+		p.c.Inc(cEndNewWrites)
+		return false, out.Rows[len(out.Rows)-1].Key >= w, nil
 	}
-	p.c.Inc(cEndNewWrites)
-	return false, out.Rows[n-1].Key >= w, nil
+	// Young keys first may hide older ones behind them: the pages are
+	// followed, a bounded number, to an older key or to w.
+	q := &Query{Prefix: in.Prefix, After: p.safeStart(l), Max: in.Max}
+	for range youngPages {
+		if n := len(out.Rows); n > 0 && out.Rows[n-1].Key >= w {
+			p.c.Inc(cEndNewWrites)
+			return false, true, nil
+		}
+		if !out.Truncated || out.Token == "" {
+			p.c.Inc(cEndNewWrites)
+			return false, false, nil
+		}
+		q.Token = out.Token
+		if out, err = p.list(ctx, q); err != nil {
+			return false, false, err
+		}
+		for i := range out.Rows {
+			if p.old(&out.Rows[i]) {
+				return true, true, nil
+			}
+		}
+	}
+	return false, false, nil
 }
 
 // listAfter lists the first page of the chain after l in in's scope, with
@@ -343,15 +372,45 @@ func (p *Engine[P]) listAfter(ctx context.Context, in *Query, l string) (*Page[P
 // exists: a key at or under w is listed by a request with prefix w that
 // sends no start-after (the shape the services that omit keys after a
 // start-after answer whole); young when that key was modified since the
-// run started (less a minute). w lies in the scope: every witness was
-// listed under it.
+// run started (less a minute) and no older row follows it under w (a
+// key's older version, a folder's older key; older). w lies in the scope:
+// every witness was listed under it.
 func (p *Engine[P]) exists(ctx context.Context, w string) (there, young bool, err error) {
 	p.c.Inc(cEndWitnessChecks)
 	out, err := p.list(ctx, &Query{Prefix: w, Max: 1})
 	if err != nil || len(out.Rows) == 0 {
 		return false, false, err
 	}
-	return true, !p.old(&out.Rows[0]), nil
+	if p.old(&out.Rows[0]) || !out.Truncated {
+		return true, !p.old(&out.Rows[0]), nil
+	}
+	k, err := p.older(ctx, w, "")
+	return true, k == "", err
+}
+
+// older is the first key from before the run under prefix after after,
+// listed in pages of the page size as far as youngPages pages (the rows
+// up to a refused after dropped, listAfter), or "" when none is within
+// them: young keys first must not hide an older one behind them.
+func (p *Engine[P]) older(ctx context.Context, prefix, after string) (string, error) {
+	out, err := p.listAfter(ctx, &Query{Prefix: prefix, Max: p.opt.PageSize}, after)
+	q := &Query{Prefix: prefix, After: p.safeStart(after), Max: p.opt.PageSize}
+	for range youngPages {
+		if err != nil {
+			return "", err
+		}
+		for i := range out.Rows {
+			if p.old(&out.Rows[i]) {
+				return strings.Clone(out.Rows[i].Key), nil
+			}
+		}
+		if !out.Truncated || out.Token == "" {
+			return "", nil
+		}
+		q.Token = out.Token
+		out, err = p.list(ctx, q)
+	}
+	return "", err
 }
 
 // confirm asks whether any key from before the run follows l in the scope,
@@ -446,8 +505,15 @@ func (p *Engine[P]) climb(ctx context.Context, l string) (string, error) {
 			} else {
 				out, err = p.list(ctx, q)
 			}
-			if err == nil && len(out.Rows) > 0 && p.old(&out.Rows[0]) {
-				found[i] = strings.Clone(out.Rows[0].Key)
+			if err == nil && len(out.Rows) > 0 {
+				if p.old(&out.Rows[0]) {
+					found[i] = strings.Clone(out.Rows[0].Key)
+				} else {
+					// A young key is a witness, which never keeps a chain
+					// going (checkEnd), and may hide an older one.
+					raise(&p.seen.young, out.Rows[0].Key)
+					found[i], err = p.older(ctx, q.Prefix, q.After)
+				}
 			}
 			errs[i] = err
 		})
