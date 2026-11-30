@@ -330,6 +330,7 @@ export default defineConfig({
             { text: 'Local and mounted filesystems', link: '/docs/sources/local' },
             { text: 'Amazon S3 and S3-compatible', link: '/docs/sources/s3' },
             { text: 'S3-compatible stores checked', link: '/docs/sources/s3-compatible' },
+            { text: 'Check an S3 implementation', link: '/docs/sources/s3check' },
             { text: 'Google Cloud Storage', link: '/docs/sources/gcs' },
             { text: 'Azure Blob Storage', link: '/docs/sources/azure' },
             { text: 'Vercel Blob', link: '/docs/sources/vercel' },
