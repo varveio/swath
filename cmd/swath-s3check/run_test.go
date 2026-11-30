@@ -100,7 +100,7 @@ func TestDeviationKeptAfterError(t *testing.T) {
 	if res[0].Verdict != deviates || res[0].Severity != silent || res[0].Error == "" {
 		t.Errorf("got %s %s %q, want deviates silent with the error", res[0].Verdict, res[0].Severity, res[0].Error)
 	}
-	if got := exit(res, nil, false); got != 2 {
+	if got := checksExit(res); got != 2 {
 		t.Errorf("exit %d, want 2: the check did not finish", got)
 	}
 }

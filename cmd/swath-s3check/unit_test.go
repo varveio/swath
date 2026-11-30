@@ -77,7 +77,7 @@ func TestScrubber(t *testing.T) {
 	}
 }
 
-// TestVersion: -version prints the build as build.sh stamps it, in the form
+// TestVersion: --version (and version) prints the build as build.sh stamps it, in the form
 // the release checks of every command (NAME X.Y.Z (COMMIT)), and the
 // receipt and the header record the same build.
 func TestVersion(t *testing.T) {
@@ -85,11 +85,14 @@ func TestVersion(t *testing.T) {
 	defer func() { buildinfo.Version, buildinfo.Revision = oldVersion, oldRevision }()
 	buildinfo.Version, buildinfo.Revision = "1.2.3", "0123456789abcdef0123456789abcdef01234567"
 	var out strings.Builder
-	if code := (&options{version: true}).main(&out, io.Discard); code != 0 {
-		t.Fatalf("-version exited %d", code)
-	}
-	if want := "swath-s3check 1.2.3 (0123456789abcdef0123456789abcdef01234567)\n"; out.String() != want {
-		t.Fatalf("-version printed %q, want %q", out.String(), want)
+	for _, args := range [][]string{{"--version"}, {"-version"}, {"version"}} {
+		out.Reset()
+		if code := run(args, &out, io.Discard); code != 0 {
+			t.Fatalf("%s exited %d", args, code)
+		}
+		if want := "swath-s3check 1.2.3 (0123456789abcdef0123456789abcdef01234567)\n"; out.String() != want {
+			t.Fatalf("%s printed %q, want %q", args, out.String(), want)
+		}
 	}
 	if got, want := buildVersion(), "1.2.3 (0123456789abcdef0123456789abcdef01234567)"; got != want {
 		t.Fatalf("the receipt's version is %q, want %q", got, want)

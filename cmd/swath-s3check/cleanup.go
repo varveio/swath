@@ -37,7 +37,7 @@ type work struct {
 // planCleanup reads a journal's entries into the work of its cleanup. An
 // op it does not know is an error, before anything is deleted: a journal
 // of an earlier version that wrote multipart uploads is cleaned up by
-// that version's -cleanup.
+// that version's cleanup command.
 func planCleanup(es []entry) (work, error) {
 	w := work{plans: map[target]*plan{}}
 	for _, e := range es {
@@ -64,7 +64,7 @@ func planCleanup(es []entry) (work, error) {
 		case opRefused:
 			p.unresolved--
 		default:
-			return work{}, fmt.Errorf("the journal records %s %q, which this version does not clean up (run the -cleanup of the version that wrote it); nothing deleted", e.Op, e.Key)
+			return work{}, fmt.Errorf("the journal records %s %q, which this version does not clean up (run the cleanup command of the version that wrote it); nothing deleted", e.Op, e.Key)
 		}
 	}
 	return w, nil

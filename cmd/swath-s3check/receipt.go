@@ -152,8 +152,11 @@ type cleanupState string
 const (
 	cleanedUp    cleanupState = "clean"   // it deleted everything the run wrote
 	cleanupLeft  cleanupState = "left"    // it could not show these deleted (Left)
-	cleanupKept  cleanupState = "kept"    // -keep or -plant-only: no cleanup ran
-	wroteNothing cleanupState = "nothing" // the run wrote nothing (-read-only)
+	cleanupKept  cleanupState = "kept"    // --keep or fixture plant: no cleanup ran
+	wroteNothing cleanupState = "nothing" // the run wrote nothing (fixture judge)
+	// cleanupNotRun is a cleanup that could not start: the journal could
+	// not be read back (Left says why), so nothing was deleted.
+	cleanupNotRun cleanupState = "not run"
 )
 
 // cleaned is the cleanup's outcome.

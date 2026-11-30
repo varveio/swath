@@ -228,7 +228,84 @@ details, the verdict legend and how to repeat the run follow.
 ## The checks
 
 <!-- checks:begin -->
-The catalog of checks (id, rule, basis and impact) is generated here from `swath-s3check list`.
+- **`key-charset`** (group keys; capability: what AWS S3 accepts): S3 stores keys of up to 1,024 bytes holding any character but NUL, C0 controls, DEL and . segments included, and lists them.
+  - differs: Objects cannot be copied between this store and AWS S3 under keys that one of them takes and the other refuses.
+- **`order-prefix-key`** (group order; documented in [Naming Amazon S3 objects](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-keys.html)): ListObjectsV2 returns keys in UTF-8 binary order: a key before the keys it begins.
+  - deviates silent: A listing can finish successfully while omitting keys, or listing keys that are not there.
+  - deviates stop: A client that relies on byte order, as a resumed or merged listing does, finds a key out of order or twice, or a page it cannot continue, and stops.
+- **`order-unnormalized`** (group order; documented in [Naming Amazon S3 objects](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-keys.html)): keys sort by their bytes as stored, not by a Unicode normal form.
+  - deviates silent: A listing can finish successfully while omitting keys, or listing one spelling of a name for another.
+  - deviates stop: A client that relies on byte order finds keys sorted by another form than their bytes, or a page it cannot continue, and stops.
+- **`prefix-raw-bytes`** (group prefix; documented in [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)): prefix matches the stored bytes: e matches a decomposed é, é does not.
+  - deviates silent: A listing of a prefix returns keys that do not begin with its bytes, or leaves out keys that do, and the client cannot tell.
+  - deviates stop: A client listing a prefix finds keys out of order or twice, or a page it cannot continue, and stops.
+- **`prefix-invalid-utf8`** (group prefix; established: AWS S3 does this but does not document it): a prefix that is not valid UTF-8 is refused when signed (AWS signs its U+FFFD form), or read as U+FFFD.
+  - differs: A client that lists with a prefix that is not valid UTF-8 gets other keys than AWS S3 lists for it.
+- **`nfd-nfc-distinct`** (group keys; established: AWS S3 does this but does not document it): the NFD and NFC spellings of a name are two keys, two objects (AWS documents keys as UTF-8 bytes, not normalization; AWS keeps both, and a store that folds them differs).
+  - differs: A client that writes both spellings of a name keeps one object: the second write replaces the first, or one spelling cannot be read back.
+- **`start-after-exclusive`** (group start-after; documented in [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)): start-after lists the keys after it, whether it is a key, a gap, the prefix or before it.
+  - deviates silent: A client that resumes a listing from start-after misses keys after its bound, or gets keys that are not there, and cannot tell.
+  - deviates stop: A client that resumes from start-after gets entries at or before its bound, out of order, or a page it cannot continue, and stops.
+- **`start-after-byte-order`** (group start-after; documented in [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)): start-after compares in byte order: after q:7 comes q:8, never q.
+  - deviates silent: A client that resumes a listing from start-after misses keys that follow its bound in byte order, or gets keys that are not there, and cannot tell.
+  - deviates stop: A client that resumes from start-after gets entries at or before its bound, or a page it cannot continue, and stops.
+- **`start-after-in-folder`** (group start-after; documented in [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)): start-after a folder name lists the folder's keys, whatever sorts between them.
+  - deviates silent: A client that resumes a listing from a folder's name misses the folder's keys and finishes as if it had them all.
+  - deviates stop: A client that resumes from a folder's name gets entries at or before its bound, or a page it cannot continue, and stops.
+- **`start-after-tokens`** (group start-after; documented in [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)): a listing from start-after, continued by tokens, stays above the bound to its end.
+  - deviates silent: A client that resumes from start-after and pages by tokens misses keys, or gets keys that are not there, and cannot tell.
+  - deviates stop: A client that resumes from start-after and pages by tokens gets entries at or before its bound, or a page it cannot continue, and stops.
+- **`bounds-special`** (group start-after; documented in [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)): a start-after holding space, + or % means its own bytes.
+  - deviates silent: A client that resumes from a key holding a space, + or % misses keys, or gets keys that are not there, and cannot tell.
+  - deviates stop: A client that resumes from a key holding a space, + or % gets entries at or before its bound, or a page it cannot continue, and stops.
+- **`delimiter-spellings`** (group delimiter; documented in [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)): a delimiter rolls keys up by their bytes: two spellings of a folder are two common prefixes.
+  - deviates silent: A client walking folders misses a folder, or gets one that is not there, where two folders differ only in their Unicode spelling.
+  - deviates stop: A client walking folders gets common prefixes out of order or twice, a key not rolled up, or a page it cannot continue, and stops.
+- **`prefixes-encoded-order`** (group delimiter; documented in [Naming Amazon S3 objects](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-keys.html)): common prefixes come in byte order of their decoded names.
+  - deviates silent: A client walking folders misses a folder, or gets one that is not there, and cannot tell.
+  - deviates stop: A client that relies on the order of common prefixes, as a resumed folder walk does, finds them out of byte order and stops.
+- **`delimiter-paginated`** (group delimiter; documented in [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)): a delimited listing continued by tokens returns each common prefix once, and a folder's marker under the folder.
+  - deviates silent: A client walking folders page by page misses a folder's keys, or gets entries that are not there, and cannot tell.
+  - deviates stop: A client walking folders page by page gets a common prefix twice or out of order, or a page it cannot continue, and stops.
+  - deviates minor: A client that reads KeyCount, rather than counting a page's entries, misjudges the page; the listing itself is right.
+- **`delimiter-start-after`** (group delimiter; documented in [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)): a delimited listing from start-after returns no common prefix at or below the bound.
+  - deviates silent: A folder walk resumed from start-after misses entries after the bound, or gets entries that are not there, and cannot tell.
+  - deviates stop: A folder walk resumed from start-after gets the bound's own folder again, or a page it cannot continue, and stops.
+- **`long-key-bounds`** (group start-after; documented in [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)): a 1,024-byte key can be a start-after, and the token after it continues.
+  - deviates silent: A client that resumes after a 1,024-byte key misses keys, or gets keys that are not there, and cannot tell.
+  - deviates stop: A client cannot resume after a 1,024-byte key: the store refuses the bound or its token, and the listing stops.
+- **`encoding-roundtrip`** (group pages; documented in [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)): with encoding-type=url the answer says so and every key decodes to its stored bytes.
+  - deviates silent: A client that decodes keys as S3 encodes them reads other keys than the ones stored, and cannot tell.
+  - deviates stop: A client cannot parse or decode the listing, finds its keys out of order, or gets a page it cannot continue, and stops.
+- **`token-resume`** (group pages; documented in [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)): a continuation token resumes right after the page's last entry, whatever that entry holds.
+  - deviates silent: A client paging by continuation tokens skips keys, or gets entries that are not there, and finishes as if its listing were right.
+  - deviates stop: A client paging by continuation tokens gets a token it already followed, or entries twice or out of order, and stops.
+- **`page-shape`** (group pages; documented in [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)): a page holds at most max-keys entries, KeyCount counts them, and a truncated page has a token.
+  - deviates silent: A paged listing misses keys, or holds keys that are not there, and the client cannot tell.
+  - deviates stop: A client gets more entries than max-keys asked for, or a truncated page it cannot continue, and stops.
+  - deviates minor: A client that reads KeyCount, rather than counting a page's entries, misjudges the page; the listing itself is right.
+- **`metadata`** (group pages; documented in [Object](https://docs.aws.amazon.com/AmazonS3/latest/API/API_Object.html)): a listed object has its size, ETag and modification time; a time far from this machine's clock only differs.
+  - deviates silent: An inventory records wrong sizes, and the totals built on them are wrong, without an error.
+  - deviates stop: A client cannot read an object's modification time and stops.
+  - deviates minor: A client that compares objects by ETag has none to compare.
+  - differs: A client that compares modification times with its own clock misjudges which objects are recent.
+- **`versions-order`** (group versions; documented in [AWS SDK for Java: AmazonS3.listVersions](https://docs.aws.amazon.com/AWSJavaSDK/latest/javadoc/com/amazonaws/services/s3/AmazonS3.html); needs `--versions-bucket`): ListObjectVersions returns every version and delete marker once, keys in byte order, each key's newest first.
+  - deviates silent: A versions inventory or a restore can finish successfully while omitting versions or delete markers, or listing ones that are not there.
+  - deviates stop: A client paging through versions gets an entry twice or out of order, or a page it cannot continue, and stops.
+- **`versions-interleave`** (group versions; established: AWS S3 does this but does not document it; needs `--versions-bucket`): Version and DeleteMarker entries are sent as one sequence in that order.
+  - differs: A client that takes the entries in the order sent, as AWS S3 sends them, gets a key's versions and delete markers out of order.
+- **`versions-latest`** (group versions; documented in [ObjectVersion](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ObjectVersion.html); needs `--versions-bucket`): exactly one entry of a key is marked latest, its newest, on every page size.
+  - deviates silent: A client that takes the entry marked latest as an object's current state reads an old version, or a deleted object as present.
+- **`conditional-put`** (group writes; documented in [PutObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html)): PUT honors If-None-Match: \* and If-Match.
+  - deviates silent: An exclusive create or a compare-and-swap write can overwrite an object it was meant to leave alone, or report a write it did not make.
+  - deviates stop: A client cannot make conditional writes as on S3: the store refuses them, or answers with another status, and the client stops.
+- **`max-keys-cap`** (group pages; documented in [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html); runs with `--costly`): max-keys above 1,000 returns at most 1,000 keys.
+  - deviates silent: A listing of over 1,000 keys misses keys, or holds keys that are not there, and the client cannot tell.
+  - deviates stop: A client paging through over 1,000 keys gets entries twice or out of order, or a page it cannot continue, and stops.
+  - deviates minor: A client that sizes its buffers for at most 1,000 entries a page gets more.
+- **`order-random`** (group order; documented in [Naming Amazon S3 objects](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-keys.html); runs with `--costly`): a random corpus of order-sensitive keys lists in byte order.
+  - deviates silent: A listing can finish successfully while omitting keys, or listing keys that are not there.
+  - deviates stop: A client that relies on byte order, as a resumed or merged listing does, finds keys out of order or twice, or a page it cannot continue, and stops.
 <!-- checks:end -->
 
 ## Run it in CI

@@ -68,7 +68,7 @@ func TestKeyCharsetCarriesOn(t *testing.T) {
 	if !strings.Contains(f, "not judged") || !strings.Contains(f, "1,024 bytes (503") || !strings.Contains(f, "NUL (500") {
 		t.Errorf("findings %q do not name the probes it could not judge", f)
 	}
-	if code := exit([]*result{res}, nil, false); code != 1 {
+	if code := checksExit([]*result{res}); code != 1 {
 		t.Errorf("exit %d, want 1", code)
 	}
 	e.f.setAnswer(nil)
@@ -201,7 +201,7 @@ func TestKeyCharsetProbeThrottled(t *testing.T) {
 	if res.Verdict != failed || !strings.Contains(res.Error, "SlowDown") {
 		t.Errorf("got %s %v %q, want an error naming the throttling", res.Verdict, texts(res), res.Error)
 	}
-	if code := exit([]*result{res}, nil, false); code != 2 {
+	if code := checksExit([]*result{res}); code != 2 {
 		t.Errorf("exit %d, want 2", code)
 	}
 	e.f.setAnswer(nil)
@@ -243,7 +243,7 @@ func TestNFDNFCListingHidesOne(t *testing.T) {
 	if f := strings.Join(texts(res), " | "); res.Verdict != deviates || res.Severity != silent || !strings.Contains(f, "1 missing") || !strings.Contains(f, "pair-café") {
 		t.Errorf("the NFD key left out of the listing: %s %s %v, want deviates silent naming it", res.Verdict, res.Severity, texts(res))
 	}
-	if code := exit([]*result{res}, nil, false); code != 1 {
+	if code := checksExit([]*result{res}); code != 1 {
 		t.Errorf("exit %d, want 1", code)
 	}
 }
@@ -269,7 +269,7 @@ func TestNFDNFCFoldedOnWrite(t *testing.T) {
 	if f := strings.Join(texts(res), " | "); res.Verdict != differs || !strings.Contains(f, "one key, \"pair-café\", for both spellings") {
 		t.Errorf("got %s %s %q %q, want differs: one key for both spellings", res.Verdict, res.Severity, texts(res), res.Error)
 	}
-	if code := exit([]*result{res}, nil, false); code != 0 {
+	if code := checksExit([]*result{res}); code != 0 {
 		t.Errorf("exit %d, want 0", code)
 	}
 	e.f.setAnswer(nil)

@@ -61,7 +61,7 @@ func TestPlantServerErrorRefuses(t *testing.T) {
 			if res.Verdict != skipped || !strings.Contains(res.Error, fmt.Sprintf("%d %s", c.status, c.code)) {
 				t.Errorf("got %s %q, want skipped naming the %d", res.Verdict, res.Error, c.status)
 			}
-			if code := exit([]*result{res}, nil, false); code != 0 {
+			if code := checksExit([]*result{res}); code != 0 {
 				t.Errorf("exit %d, want 0", code)
 			}
 			e.f.setAnswer(nil)

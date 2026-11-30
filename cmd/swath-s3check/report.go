@@ -729,7 +729,7 @@ func (m *markdown) run(rc *receipt) {
 		m.p("; versioned bucket: %s", code(rc.Versions))
 	}
 	m.p("\n- Prefix: %s\n", code(rc.Prefix))
-	m.p("- Selection: %s; timeout %s\n", selection(rc.Config), code(rc.Config.Timeout))
+	m.p("- Selection: %s; timeout %s\n", selectionOf(rc.Config), code(rc.Config.Timeout))
 	m.p("- Checks: %s\n", tallyVerdicts(rc.Results))
 	m.p("- Requests: %s\n", rc.Requests)
 	if rc.Completed {
@@ -786,8 +786,8 @@ func (m *markdown) run(rc *receipt) {
 	}
 }
 
-// selection is the run's selection of checks, as given.
-func selection(c runConfig) string {
+// selectionOf is the run's selection of checks, as given.
+func selectionOf(c runConfig) string {
 	var parts []string
 	if len(c.Only) > 0 {
 		parts = append(parts, "only "+code(strings.Join(c.Only, ",")))

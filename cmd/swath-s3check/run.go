@@ -5,16 +5,19 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
+	"text/tabwriter"
 	"time"
 )
 
@@ -32,24 +35,36 @@ type runner struct {
 	// off or not known.
 	bucketVersioning string
 	phase            phase
-	stored           map[string]bool      // readOnly: the keys a -plant-only run stored (its journal); nil: all
-	collect          func(keys ...string) // fixtureOnly: receives each check's fixture keys
+	stored           map[string]bool      // readOnly: the keys a fixture plant run stored (its journal); nil: all
+	collect          func(keys ...string) // fixtureOnly: receives each check's fixture keys and writes
+	done             func(*result)        // if set, called with each result as its check finishes
 	// preflightRequests and cleanupRequests are how many requests the
 	// preflight and the cleanup sent: the checks' are in their results.
 	preflightRequests, cleanupRequests int
 }
 
+// skipCause is what made a check skipped: the run, which lacks what the
+// check needs (an expectation never names it), or the store, which refused
+// fixture keys the check needs or whose answers judge nothing.
+type skipCause string
+
+const (
+	skippedByRun   skipCause = "run"
+	skippedByStore skipCause = "store"
+)
+
 // phase is which part of a check a run does. A full run plants each
 // fixture, judges it and cleans up; the other phases split that across
 // runs: plant once (plantOnly, journal kept), judge as often as wanted
-// (readOnly, on a store that holds the fixtures), clean up with -cleanup.
+// (readOnly, on a store that holds the fixtures), clean up with the
+// cleanup command.
 type phase int
 
 const (
 	full        phase = iota
 	plantOnly         // plant the listing checks' fixtures, judge nothing
 	readOnly          // judge fixtures the store already holds; write nothing
-	fixtureOnly       // only name the fixtures (-fixture, for swath-replay)
+	fixtureOnly       // only name the fixtures and writes, sending nothing (fixture export, the banner's count)
 )
 
 // preflightName is the object the preflight writes under the run's prefix
@@ -72,10 +87,10 @@ func (r *runner) run(ctx context.Context, checks []check) []*result {
 		out = append(out, res)
 		switch {
 		case c.writes && r.phase != full:
-			res.Verdict, res.Error = skipped, "writes objects: only in a full run"
+			r.skip(res, skippedByRun, "writes objects: only in a full run")
 			continue
 		case c.versions && r.vers == nil:
-			res.Verdict, res.Error = skipped, "needs -versions-bucket"
+			r.skip(res, skippedByRun, "needs --versions-bucket")
 			continue
 		}
 		t := &checkRun{ctx: ctx, chk: &c, bucket: r.bucket, vers: r.vers, prefix: r.root + c.id + "/", res: res, j: r.j, scrub: r.scrub,
@@ -95,7 +110,7 @@ func (r *runner) run(ctx context.Context, checks []check) []*result {
 		case errors.Is(err, errTimeout):
 			t.breaks(&ruleAnswered, stop, "a request got no answer within %s: %v", r.timeout, err)
 		case errors.As(err, &refused), errors.As(err, &unjudged):
-			res.Verdict, res.Error = skipped, err.Error()
+			res.Verdict, res.Error, res.SkippedBy = skipped, err.Error(), skippedByStore
 		case err != nil && (res.Verdict == deviates || res.Verdict == differs):
 			res.Error = err.Error() // what it found stands; the check did not finish
 		case err != nil:
@@ -106,7 +121,14 @@ func (r *runner) run(ctx context.Context, checks []check) []*result {
 	return out
 }
 
-// finish scrubs what res quotes of the store's answers.
+// skip ends res skipped by cause, saying why.
+func (r *runner) skip(res *result, cause skipCause, why string) {
+	res.Verdict, res.Error, res.SkippedBy = skipped, why, cause
+	r.finish(res)
+}
+
+// finish scrubs what res quotes of the store's answers, and reports res
+// done.
 func (r *runner) finish(res *result) {
 	// Findings and errors quote keys and URLs: they are scrubbed too.
 	res.Error = r.scrub.text(res.Error)
@@ -122,6 +144,79 @@ func (r *runner) finish(res *result) {
 	for i, k := range res.Refused {
 		res.Refused[i] = r.scrub.text(k) // with the store's answer
 	}
+	if r.done != nil {
+		r.done(res)
+	}
+}
+
+// plannedWrites is about how many objects a run of phase writes for
+// checks, with the versioned bucket or without: a dry run that names each
+// fixture key and each write a check makes before its first request, and
+// sends nothing. A check's writes after its first request (a probe, a
+// conditional write) are not counted.
+func plannedWrites(checks []check, ph phase, versions bool) int {
+	n := 0
+	r := &runner{root: "dry-run/", scrub: keep, phase: fixtureOnly, collect: func(keys ...string) { n += len(keys) }}
+	if versions {
+		r.vers = &store{name: versionsStore} // never sent to
+	}
+	var dry []check
+	for _, c := range checks {
+		if !c.writes || ph == full {
+			c.writes = false // in a dry run, a check that writes names its writes too
+			dry = append(dry, c)
+		}
+	}
+	r.run(context.Background(), dry)
+	return n
+}
+
+// banner says, before the run's first request, what it is about to do and
+// where it keeps its record.
+func (o *options) banner(w io.Writer, r *runner, jpath string, checks []check) {
+	fmt.Fprintf(w, "%s %s: checking %s\n", name, buildVersion(), cmp.Or(o.target, o.recordedEndpoint()))
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	fmt.Fprintf(tw, "  endpoint\t%s, region %s\n", o.recordedEndpoint(), o.region)
+	buckets := o.bucket
+	if o.versions != "" {
+		buckets += ", versioned: " + o.versions
+	}
+	fmt.Fprintf(tw, "  buckets\t%s\n", buckets)
+	fmt.Fprintf(tw, "  prefix\t%s\n", r.root)
+	switch n := plannedWrites(checks, o.phase, r.vers != nil); {
+	case o.phase == readOnly:
+		fmt.Fprintf(tw, "  writes\tnothing: it judges the fixture under the prefix\n")
+	case o.keep:
+		fmt.Fprintf(tw, "  writes\tabout %d objects, kept (about %d requests besides the listings)\n", n, n)
+	default:
+		// A PUT each, and the cleanup's DELETE and its proof.
+		fmt.Fprintf(tw, "  writes\tabout %d objects, then deletes them (about %d requests with the cleanup's, besides the listings)\n", n, 3*n)
+	}
+	if jpath != "" {
+		fmt.Fprintf(tw, "  journal\t%s: keep it until the cleanup succeeds\n", jpath)
+	}
+	for _, f := range [][2]string{{"receipt", o.receipt}, {"junit", o.junit}, {"expect", o.expect}} {
+		if f[1] != "" {
+			fmt.Fprintf(tw, "  %s\t%s\n", f[0], f[1])
+		}
+	}
+	tw.Flush()
+	if o.phase != readOnly {
+		fmt.Fprintln(w, "Use a scratch bucket without Object Lock, replication or event notifications: the run writes objects there and deletes them.")
+	}
+}
+
+// progressLine is a check's line as it finishes: its verdict and, if it
+// has any, its severity and first finding, else why it has none.
+func progressLine(res *result) string {
+	line := fmt.Sprintf("%-24s %-9s", res.ID, res.Verdict)
+	switch lead := res.lead(); {
+	case lead != nil:
+		line += fmt.Sprintf(" %-6s %s", res.Severity, lead.Text)
+	case res.Error != "":
+		line += " " + res.Error
+	}
+	return strings.TrimRight(line, " ")
 }
 
 // preflight checks that the bucket answers a listing of the run's prefix,
@@ -141,7 +236,7 @@ func (r *runner) preflight(ctx context.Context) error {
 	case r.phase != readOnly && len(p.Keys) > 0:
 		return fmt.Errorf("bucket %s: the run's prefix %q already holds objects", r.bucket.bucket, r.root)
 	case r.phase == readOnly && len(p.Keys) == 0:
-		return fmt.Errorf("bucket %s: -read-only, but %q holds no fixture (plant one with -plant-only, or serve -fixture's)", r.bucket.bucket, r.root)
+		return fmt.Errorf("bucket %s: %q holds no fixture to judge (plant one with fixture plant, or serve fixture export's)", r.bucket.bucket, r.root)
 	}
 	if r.vers != nil {
 		switch status, err := versioning(ctx, r.vers); {
@@ -229,12 +324,22 @@ func (r *runner) unused(ctx context.Context, s *store, strict bool) error {
 	return nil
 }
 
-// exit is the process's exit status for results: 2 if a check could not
-// be judged or finish (a deviation then an error) or the cleanup left
-// objects, else 1 if one deviates, else 0.
-func exit(results []*result, leftovers []string, interrupted bool) int {
+// exit is the exit status of the run rc records: 2 if it did not
+// complete (a preflight that failed, an interruption) or its cleanup could
+// not show everything deleted, else its checks'.
+func (rc *receipt) exit() int {
+	if !rc.Completed || rc.Cleanup.State == cleanupLeft || rc.Cleanup.State == cleanupNotRun {
+		return 2
+	}
+	return checksExit(rc.Results)
+}
+
+// checksExit is the exit status the results give: 2 if a check could not
+// be judged or finish (a deviation then an error), else 1 if one deviates,
+// else 0.
+func checksExit(results []*result) int {
 	switch {
-	case interrupted, len(leftovers) > 0, slices.ContainsFunc(results, func(r *result) bool {
+	case slices.ContainsFunc(results, func(r *result) bool {
 		return r.Verdict == failed || r.Error != "" && (r.Verdict == deviates || r.Verdict == differs)
 	}):
 		return 2
@@ -371,13 +476,13 @@ func writeFixture(path, root string, checks []check) (int, error) {
 // up to 1,025 bytes.
 const maxRoot = 512
 
-// runRoot is a run's prefix: the -prefix, a UTC stamp and 64 random bits
+// runRoot is a run's prefix: the --prefix, a UTC stamp and 64 random bits
 // in hex, so a run's objects are easy to find and never another run's,
 // even of runs started in the same second (each passes the preflight
 // before the other writes, and recovers what is under its own prefix).
 func runRoot(prefix string, now time.Time, rand uint64) (string, error) {
 	if prefix == "" || !strings.HasSuffix(prefix, "/") {
-		return "", fmt.Errorf("-prefix %q: give a folder, ending in /", prefix)
+		return "", fmt.Errorf("--prefix %q: give a folder, ending in /", prefix)
 	}
 	root := fmt.Sprintf("%s%s-%016x/", prefix, now.UTC().Format("20060102T150405Z"), rand)
 	return root, checkRoot(root)

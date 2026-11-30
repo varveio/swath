@@ -215,7 +215,7 @@ func TestConditionalPutRefusedOnNewKey(t *testing.T) {
 			if res.Verdict != deviates || res.Severity != stop || res.Error != "" || len(res.Findings) != 1 || !strings.Contains(res.Findings[0].Text, c.want) {
 				t.Errorf("got %s %s %q %q, want deviates stop: %s", res.Verdict, res.Severity, texts(res), res.Error, c.want)
 			}
-			if code := exit([]*result{res}, nil, false); code != 1 {
+			if code := checksExit([]*result{res}); code != 1 {
 				t.Errorf("exit %d, want 1", code)
 			}
 			e.f.setAnswer(nil)

@@ -93,7 +93,7 @@ func TestUndecodableEscape(t *testing.T) {
 			if f := strings.Join(texts(res), " | "); res.Verdict != deviates || res.Severity != stop || res.Error != "" || !strings.Contains(f, "<Key>") || !strings.Contains(f, "does not decode") {
 				t.Errorf("got %s %s %q %q, want deviates stop naming <Key>", res.Verdict, res.Severity, texts(res), res.Error)
 			}
-			if code := exit([]*result{res}, nil, false); code != 1 {
+			if code := checksExit([]*result{res}); code != 1 {
 				t.Errorf("exit %d, want 1", code)
 			}
 			e.f.setAnswer(nil)

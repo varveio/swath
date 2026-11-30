@@ -4,12 +4,12 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/varveio/swath/docs"
 )
 
 // TestExplain: explain says, for every check, its rule, its basis and the
@@ -98,23 +98,20 @@ func checksDocBlock(checks []check) (string, error) {
 	return b.String(), nil
 }
 
-// TestChecksDocBlock: the list of checks in the page for implementers,
+// TestDocsChecksBlock: the list of checks in the page for implementers,
 // between its checks markers, is the catalog's. Run with UPDATE=1 to
-// write it; until the page and its markers exist, the test is skipped.
-func TestChecksDocBlock(t *testing.T) {
+// write it.
+func TestDocsChecksBlock(t *testing.T) {
 	const begin, end = "<!-- checks:begin -->\n", "<!-- checks:end -->"
-	path := filepath.Join("..", "..", "docs", "sources", "s3check.md")
+	path := docs.Path(t, "sources/s3check.md")
 	page, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		t.Skipf("%s does not exist yet: the block of checks is written into it once it does", path)
-	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	head, rest, ok := strings.Cut(string(page), begin)
 	old, tail, ok2 := strings.Cut(rest, end)
 	if !ok || !ok2 {
-		t.Skipf("%s has no %q and %q markers yet", path, strings.TrimSpace(begin), end)
+		t.Fatalf("%s has no %q and %q markers", path, strings.TrimSpace(begin), end)
 	}
 	block, err := checksDocBlock(catalog(defaultSeed))
 	if err != nil {
@@ -127,6 +124,6 @@ func TestChecksDocBlock(t *testing.T) {
 		return
 	}
 	if old != block {
-		t.Errorf("%s: the block of checks is not the catalog's: run UPDATE=1 go test ./cmd/swath-s3check -run TestChecksDocBlock\nwant:\n%s", path, block)
+		t.Errorf("%s: the block of checks is not the catalog's: run UPDATE=1 go test ./cmd/swath-s3check -run TestDocsChecksBlock\nwant:\n%s", path, block)
 	}
 }
