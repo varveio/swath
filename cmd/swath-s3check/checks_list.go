@@ -180,7 +180,9 @@ func checkPrefixInvalidUTF8(t *checkRun) error {
 	if err != nil {
 		return err
 	}
-	got, _, err := t.walk(listQuery{Prefix: t.key("\xc3")})
+	// Each page is asked with the patience a write gets: one server error
+	// or throttled answer is asked again before it is judged.
+	got, _, err := t.walkWith(listQuery{Prefix: t.key("\xc3")}, t.listPatiently)
 	var se *statusError
 	switch {
 	case errors.As(err, &se) && operational(se.Status, se.Code) && !deniedCode(se.Status, se.Code):

@@ -123,6 +123,8 @@ func TestInvalidPrefixRefusedAsDenied(t *testing.T) {
 // prefix is the store asking for less, not a refusal of the prefix. The
 // check must not call that conforming.
 func TestInvalidPrefixThrottled(t *testing.T) {
+	defer func(p time.Duration) { patience = p }(patience)
+	patience = 10 * time.Millisecond
 	for _, c := range []struct {
 		status int
 		code   string
@@ -169,9 +171,12 @@ func TestLongKeyBoundsAfterStop(t *testing.T) {
 }
 
 // TestInvalidPrefixServerError: SeaweedFS 4.55 answers the invalid-UTF-8
-// prefix 500. That says nothing of how it reads the prefix: the check is
-// skipped as not judged, and is no error of the run.
+// prefix 500, however often it is asked. That says nothing of how it reads
+// the prefix: the check is skipped as not judged, and is no error of the
+// run.
 func TestInvalidPrefixServerError(t *testing.T) {
+	defer func(p time.Duration) { patience = p }(patience)
+	patience = 10 * time.Millisecond
 	e := newEnv(t, quirks{})
 	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
 		if r.Method != http.MethodGet || key != "" || !strings.Contains(r.URL.RawQuery, "%C3") || strings.Contains(r.URL.RawQuery, "%C3%") {
@@ -278,4 +283,25 @@ func TestNFDNFCFoldedOnWrite(t *testing.T) {
 	}
 	e.f.setAnswer(nil)
 	e.assertNothingLeft(t, e.cleanup(t))
+}
+
+// TestInvalidPrefixTransient500: one server error to the invalid-UTF-8
+// prefix is asked again, as a write would be, and the answer that follows
+// is judged: one transient 500 does not leave the check not judged.
+func TestInvalidPrefixTransient500(t *testing.T) {
+	defer func(p time.Duration) { patience = p }(patience)
+	patience = 200 * time.Millisecond // the listing is sent again once
+	e := newEnv(t, quirks{})
+	failed := false
+	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+		if failed || r.Method != http.MethodGet || key != "" || !strings.Contains(r.URL.RawQuery, "%C3") || strings.Contains(r.URL.RawQuery, "%C3%") {
+			return false
+		}
+		failed = true
+		xmlError(w, 500, "InternalError")
+		return true
+	})
+	if res := e.check(t, "prefix-invalid-utf8"); res.Verdict != conforms || res.Error != "" {
+		t.Errorf("got %s %q %q, want conforms (the answer after the 500, as AWS reads the prefix)", res.Verdict, res.Findings, res.Error)
+	}
 }

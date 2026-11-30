@@ -226,10 +226,31 @@ func (t *checkRun) list(q listQuery) (*listPage, error) {
 	if !safeBound(q.StartAfter) {
 		return nil, fmt.Errorf("the check sends start-after %q, which S3 refuses as a bound", q.StartAfter)
 	}
-	resp, err := t.send(t.bucket, &request{Method: http.MethodGet, Query: q.params()})
+	resp, err := t.send(t.bucket, q.request())
 	if err != nil {
 		return nil, timeout(err)
 	}
+	return t.page(q, resp)
+}
+
+// listPatiently is list, the request sent again while the store throttles
+// it or answers with a server error, as a write is (patiently).
+func (t *checkRun) listPatiently(q listQuery) (*listPage, error) {
+	resp, err := t.patiently(func() (*response, error) { return t.send(t.bucket, q.request()) })
+	if err != nil {
+		return nil, timeout(err)
+	}
+	return t.page(q, resp)
+}
+
+// request is q as a request to the listing bucket.
+func (q listQuery) request() *request {
+	return &request{Method: http.MethodGet, Query: q.params()}
+}
+
+// page reads the answer to q: a page, judged for what it holds against
+// what q asked (shape), or the store's refusal as a statusError.
+func (t *checkRun) page(q listQuery, resp *response) (*listPage, error) {
 	if resp.Status != http.StatusOK {
 		return nil, &statusError{resp.Status, errorCode(resp.Body)}
 	}
@@ -274,12 +295,17 @@ const pageLimit = 5000
 // pages. A truncated page without a token, a final page with one, or a
 // token the walk already followed ends it with a finding and errStopped.
 func (t *checkRun) walk(q listQuery) ([]string, []*listPage, error) {
+	return t.walkWith(q, t.list)
+}
+
+// walkWith is walk, each page asked with list.
+func (t *checkRun) walkWith(q listQuery, list func(listQuery) (*listPage, error)) ([]string, []*listPage, error) {
 	var got []string
 	var pages []*listPage
 	seen := map[string]bool{}
 	bound := q.StartAfter
 	for len(pages) < pageLimit {
-		p, err := t.list(q)
+		p, err := list(q)
 		if err != nil {
 			return got, pages, err
 		}
