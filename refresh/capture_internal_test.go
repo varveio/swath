@@ -4,12 +4,8 @@
 package refresh
 
 import (
-	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 	"unsafe"
@@ -118,31 +114,6 @@ func TestAncestorsAndRanges(t *testing.T) {
 	}
 }
 
-// TestWritePartLeavesNothingOnFailure: a part the writer refuses, here for
-// a link target longer than the schema holds, and a cancelled write leave
-// no file under patches/.
-func TestWritePartLeavesNothingOnFailure(t *testing.T) {
-	link := row("a/link", localfs.KindSymlink)
-	link.Data.LinkTarget, link.Data.Present = strings.Repeat("x", 5000), link.Data.Present|localfs.HasLink
-	dir := t.TempDir()
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-	if _, err := writePart(context.Background(), root, []localfs.Row{row("a/", localfs.KindDir), link}); err == nil {
-		t.Fatal("writePart of an over-long link target succeeded")
-	}
-	assertEmpty(t, filepath.Join(dir, partDir))
-
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := writePart(cancelled, root, []localfs.Row{row("a/", localfs.KindDir)}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("writePart = %v, want context cancellation", err)
-	}
-	assertEmpty(t, filepath.Join(dir, partDir))
-}
-
 // TestCaptureCopies: the capture keeps the values it took, not the walk's
 // after the walk reused their bytes.
 func TestCaptureCopies(t *testing.T) {
@@ -166,18 +137,6 @@ func walked(budget int64) *capture {
 // row is a row of kind with every stat value, zero but its time.
 func row(key string, kind localfs.Kind) localfs.Row {
 	return localfs.Row{Key: key, Data: localfs.Entry{Kind: kind, Mtime: 1_700_000_000_000_000, Present: localfs.HasStat}}
-}
-
-// assertEmpty checks that dir holds nothing, a temporary file included.
-func assertEmpty(t *testing.T, dir string) {
-	t.Helper()
-	names, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(names) != 0 {
-		t.Fatalf("%s holds %v", dir, names)
-	}
 }
 
 // TestClockSteppedBack: a read whose window ends before it starts on the

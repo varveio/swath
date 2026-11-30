@@ -16,7 +16,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -135,23 +134,27 @@ type Result struct {
 // nothing: that req.Source is the listing's root is then the caller's to
 // keep.
 //
-// req.DatasetDir is opened once, and everything the call reads and writes
-// there goes through that open directory: a rename of it during the call
-// does not move the writes, and a manifests or patches directory that is
-// not a directory of its own (a symbolic link) is refused. The part is
-// written as patches/<sha256 of its bytes>.parquet and the manifest as
-// manifests/<sha256 of its bytes>.json, each created if absent and never
-// replaced: a file already at the name must be a regular file holding the
-// same bytes, which is then synced, or the call fails. Each is written to
-// a temporary file in its directory, synced, linked to its name, and the
-// directory and the dataset directory synced, the part before the
-// manifest, so everything is durable on return. Concurrent calls on one
-// listing may share a part and each write its own manifest. A failed call
-// removes its own temporary files and nothing else: a part it installed
-// stays, unreferenced, and when a sync after the manifest's link fails,
-// the complete manifest is visible under its name though the call
-// reports the failure. A crash can leave temporary files (".part-*.tmp",
-// ".manifest-*.tmp") in those directories.
+// req.DatasetDir is opened once, on Linux and macOS (elsewhere the call is
+// listing.ErrUnsupported), and everything the call reads and writes there
+// is reached from that open directory one name at a time, never following
+// a symbolic link: a rename of it during the call does not move the
+// writes, and a manifests or patches that is not a directory of its own is
+// refused. The part is written as patches/<sha256 of its bytes>.parquet
+// and the manifest as manifests/<sha256 of its bytes>.json, each created
+// if absent and never replaced: a file already at the name must be a
+// regular file holding the same bytes (opened without blocking, so a FIFO
+// there is refused, not waited on), which is then synced, or the call
+// fails. Each is written to a temporary file in its directory, synced and
+// linked to its name; the directory is synced through the descriptor it
+// was written through, must still be the one at its name, and the dataset
+// directory is synced, the part before the manifest, so everything is
+// durable on return. Concurrent calls on one listing may share a part and
+// each write its own manifest. A failed call removes its own temporary
+// files and nothing else: a part it installed stays, unreferenced, and
+// when a sync after the manifest's link fails, the complete manifest is
+// visible under its name though the call reports the failure. A crash can
+// leave temporary files (".part-*.tmp", ".manifest-*.tmp") in those
+// directories.
 func PrepareDirectory(ctx context.Context, req Request) (Result, error) {
 	if err := req.check(); err != nil {
 		return Result{}, err
@@ -162,12 +165,12 @@ func PrepareDirectory(ctx context.Context, req Request) (Result, error) {
 		return Result{}, fmt.Errorf("%w: the replaced key ranges alone", ErrRowBudgetExceeded)
 	}
 
-	root, err := os.OpenRoot(req.DatasetDir)
+	dir, err := openDatasetDir(req.DatasetDir)
 	if err != nil {
 		return Result{}, fmt.Errorf("refresh: the dataset directory: %w", err)
 	}
-	defer root.Close()
-	base, err := reader.OpenVersion(ctx, rootSource{root}, req.BaseManifestSHA256, seekparquet.OpenOptions{})
+	defer dir.Close()
+	base, err := reader.OpenVersion(ctx, dir.source(), req.BaseManifestSHA256, seekparquet.OpenOptions{})
 	if err != nil {
 		return Result{}, fmt.Errorf("refresh: the base version: %w", err)
 	}
@@ -192,7 +195,7 @@ func PrepareDirectory(ctx context.Context, req Request) (Result, error) {
 		return res, err
 	}
 
-	rep, err := writePart(ctx, root, read.rows)
+	rep, err := writePart(ctx, dir, read.rows)
 	if err != nil {
 		return res, err
 	}
@@ -205,7 +208,7 @@ func PrepareDirectory(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	if res.ManifestSHA256, err = writeManifest(ctx, root, manifest); err != nil {
+	if res.ManifestSHA256, err = writeManifest(ctx, dir, manifest); err != nil {
 		return res, err
 	}
 	res.PublishedAt = publishedAt
