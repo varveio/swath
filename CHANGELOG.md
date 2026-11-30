@@ -231,7 +231,8 @@ Notable changes per release. The human summary of the current release is in the
 - `--all-versions` on LocalStack follows its `NextKeyMarker`, which LocalStack sends as the raw key under
   `encoding-type=url`, as sent (`versions.markers_as_sent`): decoded, `p/a+b` became `p/a b` and listed one key
   of three, exit 0, and `p/100%` stalled. A marker that neither decodes nor names the page's last entry now stops
-  the run with exit 1, cause `protocol`.
+  the run with exit 1, cause `protocol`, and so does one that names the page's last version, in any form Swath
+  reads, without a version id marker: the next page would skip the rest of that key's versions.
 - Resuming a run on Tigris or versitygw, an `--all-versions` run on Ceph RGW or LocalStack, or a run on MinIO
   (an `--all-versions` one, or one started within a minute of writes), that an earlier build started keeps what
   that build saved, incomplete ranges included, since a resume checks the run's settings and not the build: list
@@ -263,7 +264,9 @@ Notable changes per release. The human summary of the current release is in the
   and exited 0. Younger keys listed first never hide older ones behind them: the check reads on past them, as
   far as 16 pages; past that the end is not confirmed, never certified: the range lists on once, as when keys
   follow (`end_check.young_continued`), and a second time the run stops (`end_check.unconfirmed`, cause
-  `omitted_keys`, whose message says to list again) rather than certify it or call keys omitted (#265).
+  `omitted_keys`, whose message says to list again) rather than certify it or call keys omitted (#265). A
+  resumed `--sequential --all-versions` chain, and a versions range whose last key it has emitted in part (a key
+  with more versions than a page), cannot list on and stop the first time.
 
 - `swath du --allocated`: the view's heading says `on disk`, not `size`, and the closing line gives the space on
   disk, not the lengths.
