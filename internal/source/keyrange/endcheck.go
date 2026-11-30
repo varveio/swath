@@ -62,10 +62,10 @@ import (
 //
 // The check covers range ends, the sequential chain's resume and the
 // seed's single first page from a resume key; a chain from the scope's
-// start is the service's own. In group mode (versions) it covers range ends
-// and the seed's page: a page called final may have cut its last key's
-// versions, so that key is listed again whole (regroup), and a resumed
-// sequential chain, which emits pages whole, is not checked. No request
+// start is the service's own. In group mode (versions) a page called final
+// may have cut its last key's versions, so a range lists that key again
+// whole (regroup); a resumed sequential chain, which emits pages whole,
+// fails instead (cut). No request
 // the check sends starts after a bound the provider refuses (listAfter).
 
 // endTries is how many times checkEnd asks again before it calls a
@@ -247,14 +247,16 @@ func (p *Engine[P]) stalled(in *Query, l string) error {
 		"the service's own continuation tokens)", p.d.Target, l, in.Prefix, in.Max, endTries+1))
 }
 
-// cut is the omission of a service that called a page final inside the
-// versions of l, a key the chain has emitted in part (group mode), while
-// keys follow: l cannot be listed again whole, nor continued after.
+// cut is the omission of a service that called a page final after l, a
+// key whose versions the chain has emitted (group mode: the open group of
+// a range, or a sequential chain's page) and the service may have cut,
+// while keys follow: l cannot be listed again whole, nor continued after.
 func (p *Engine[P]) cut(in *Query, l string) error {
 	p.c.Inc(cEndOmitted)
-	return source.Omitted(fmt.Errorf("list %s: the service ended the listing inside the entries of %q (prefix %q, max-keys %d), which "+
-		"were listed in part, while keys follow it: the service omitted keys (a known S3-compatible-store fault; swath diag list "+
-		"--sequential lists with the service's own continuation tokens)", p.d.Target, l, in.Prefix, in.Max))
+	return source.Omitted(fmt.Errorf("list %s: the service ended the listing after %q (prefix %q, max-keys %d), whose entries were "+
+		"listed and may have been cut, while keys follow it: the service omitted keys (a known S3-compatible-store fault; list it "+
+		"again, rather than resume it; swath diag list --sequential lists with the service's own continuation tokens)",
+		p.d.Target, l, in.Prefix, in.Max))
 }
 
 // follows asks the claim again: whether the chain after l, with the

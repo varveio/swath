@@ -137,7 +137,10 @@ In group mode (a versions listing, `--all-versions`) a page the service called f
 key's versions, so when keys follow it after all the chain does not go on after that key: its rows, on the page
 and held, are dropped and the chain goes on after the last complete key before it, listing that key again whole
 (`regroup`, `end_check.relisted_rows`); when that would list again the chain's open group, emitted in part, the
-run fails with `omitted_keys`. A resumed sequential versions chain, which emits each page whole, is not checked.
+run fails with `omitted_keys`. Only a key past `hi` ends a bounded range's versions without the check: a page that
+ends on `hi` may have cut its versions too (`TestEndCheckGroupCutAtBound`). A resumed sequential versions chain
+emits each page whole, so a contradicted final page there fails the run with `omitted_keys` rather than going on
+after a key it may have cut (`TestEndCheckResumedSequentialVersions`): list such a run again rather than resume it.
 On MinIO (2026-11-29) `--all-versions` of 16,000 keys and 16,480 entries listed 13,600 entries at 8 and 64
 workers and 10,201 at page size 2, exit 0, before the check, and stops with `omitted_keys` with it; at one
 worker and page size 1,000 it stays exact (`TestVersionsEarlyFinalPage`, `TestGroupsRegroup`). A journal

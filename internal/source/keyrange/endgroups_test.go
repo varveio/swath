@@ -5,11 +5,14 @@ package keyrange
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/varveio/swath/internal/source"
 )
 
 // lying answers through v, except the first request lie matches, which
@@ -46,6 +49,15 @@ func endGroupEngine(t *testing.T, f Fetch[Object], opt Options) *Engine[Object] 
 		t.Fatal(err)
 	}
 	return p
+}
+
+// sizes are rows' Size, their index in the fake's rows.
+func sizes(rows []Row) []int64 {
+	out := make([]int64, len(rows))
+	for i, r := range rows {
+		out[i] = r.Data.Size
+	}
+	return out
 }
 
 // TestEndCheckUnsafeTerminalVersions: on a correct versions listing whose
@@ -90,5 +102,29 @@ func TestEndCheckGroupCutAtBound(t *testing.T) {
 	}
 	if want := []int64{1, 2, 3}; !slices.Equal(got, want) || !f.done {
 		t.Fatalf("emitted rows %v, want b's three versions %v (lie told %v)", got, want, f.done)
+	}
+}
+
+// TestEndCheckResumedSequentialVersions: a resumed sequential versions
+// chain, which emits each page whole, never takes a final page that keys
+// follow as its end: the run stops with omitted_keys. On a correct store
+// it lists exactly.
+func TestEndCheckResumedSequentialVersions(t *testing.T) {
+	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	v := newVersioned([]string{"a", "b", "c"}, func(int) int { return 2 }, 1)
+	for _, lie := range []bool{false, true} {
+		f := &lying{versioned: v, page: func(v *versioned) *Page[Object] { return &Page[Object]{Rows: []Row{v.rows[2]}} }} // b's newest only
+		if lie {
+			f.match = func(q *Query) bool { return q.After == "a" && q.Token == "" }
+		}
+		p := endGroupEngine(t, f.fetch, Options{Workers: 1, PageSize: 10, Sequential: true, Resume: &Resume{After: "a"}})
+		b := &batches{}
+		err := p.expandSequential(t.Context(), b)
+		switch {
+		case lie && !errors.Is(err, source.ErrOmitted):
+			t.Fatalf("a lying store: err %v, rows %v: want omitted_keys", err, sizes(b.rowsOf()))
+		case !lie && (err != nil || !slices.Equal(sizes(b.rowsOf()), []int64{2, 3, 4, 5})):
+			t.Fatalf("a correct store: err %v, rows %v", err, sizes(b.rowsOf()))
+		}
 	}
 }

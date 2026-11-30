@@ -585,10 +585,16 @@ func (p *Engine[P]) expandSequential(ctx context.Context, e source.Emitter[Range
 		restart := "" // keys follow this final page after all: the chain goes on after it
 		// A page that reaches --max-keys ends the listing whatever follows.
 		capped := p.opt.MaxKeys > 0 && p.objects.Load()+int64(len(out.Rows)) >= p.opt.MaxKeys
-		if !out.Truncated && afterKey && !capped && p.endChecks() && !p.d.Groups {
+		if !out.Truncated && afterKey && !capped && p.endChecks() {
 			more, l, err := p.checkEnd(ctx, in, out, max(listed, last, in.After))
 			if err != nil {
 				return err
+			}
+			if more && p.d.Groups {
+				// The chain emits each page whole, so l's versions are out,
+				// and the service may have cut them: neither listing l again
+				// nor going on after it is exact.
+				return p.cut(in, l)
 			}
 			if more && len(out.Rows) == 0 {
 				if l == restarted {
