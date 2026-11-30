@@ -29,27 +29,27 @@ bucket and a versioned one.
 | AWS S3 | 2026-11-30 18:11 | `0.5.0-rc.1.0.20261130181024-236af7b952b8` | the service | `us-east-1`; two scratch buckets, one with versioning on |
 | Cloudflare R2 | 2026-11-30 18:18 | `0.5.0-rc.1.0.20261130181024-236af7b952b8` | not disclosed | an account endpoint, region `auto`; one bucket (no versioning) |
 | Tigris | 2026-11-30 17:59 | `0.5.0-rc.1.0.20261130174332-ea8aac278523` | not disclosed | `t3.storage.dev`, region `auto`; a scratch bucket, and one with versioning on |
-| MinIO | 2026-11-30 18:12 | `devel (09540643d6be)` | `cgr.dev/chainguard/minio@sha256:869ca3178831…` | scratch and versioned buckets |
-| SeaweedFS | 2026-11-30 18:12 | `devel (09540643d6be)` | 4.55, `chrislusf/seaweedfs@sha256:7ca46aeae2f2…` | the default filer store; scratch and versioned buckets |
-| versitygw | 2026-11-30 18:12 | `devel (09540643d6be)` | 1.11.0, `versity/versitygw@sha256:8319a530d08d…` | the POSIX backend; scratch and versioned buckets |
-| Garage | 2026-11-30 18:12 | `devel (09540643d6be)` | 2.1.0, `dxflrs/garage@sha256:4c9b34c113e6…` | SQLite metadata, one node; one bucket (no versioning) |
-| LocalStack 4.14.0 | 2026-11-30 18:12 | `devel (09540643d6be)` | `localstack/localstack@sha256:3ebc37595918…` | the last tag that starts without an auth token; scratch and versioned buckets |
-| LocalStack 3.8 | 2026-11-30 18:12 | `devel (09540643d6be)` | `localstack/localstack@sha256:b279c01f4cfb…` | scratch and versioned buckets |
-| moto | 2026-11-30 18:12 | `devel (09540643d6be)` | 5.2.6.dev0, `motoserver/moto@sha256:344e076f31ad…` | scratch and versioned buckets |
-| s3proxy | 2026-11-30 18:12 | `devel (09540643d6be)` | `andrewgaul/s3proxy@sha256:5158d3f0ffb7…` | the transient (in-memory) backend; scratch and versioned buckets |
-| Ceph RGW | 2026-11-29, between 20:24 and 20:32 | `b9219428` | `quay.io/ceph/demo:latest-squid`: RGW 19.2.0 on BlueStore | a single-node cluster in Docker, the bucket index in 11 shards; scratch and versioned buckets |
+| MinIO | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | `cgr.dev/chainguard/minio@sha256:869ca3178831…` | scratch and versioned buckets |
+| SeaweedFS | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | 4.55, `chrislusf/seaweedfs@sha256:7ca46aeae2f2…` | the default filer store; scratch and versioned buckets |
+| versitygw | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | 1.11.0, `versity/versitygw@sha256:8319a530d08d…` | the POSIX backend; scratch and versioned buckets |
+| Garage | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | 2.1.0, `dxflrs/garage@sha256:4c9b34c113e6…` | SQLite metadata, one node; one bucket (no versioning) |
+| LocalStack 4.14.0 | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | `localstack/localstack@sha256:3ebc37595918…` | the last tag that starts without an auth token; scratch and versioned buckets |
+| LocalStack 3.8 | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | `localstack/localstack@sha256:b279c01f4cfb…` | scratch and versioned buckets |
+| moto | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | 5.2.6.dev0, `motoserver/moto@sha256:344e076f31ad…` | scratch and versioned buckets |
+| s3proxy | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | `andrewgaul/s3proxy@sha256:5158d3f0ffb7…` | the transient (in-memory) backend; scratch and versioned buckets |
+| Ceph RGW | 2026-11-30 20:18 | `0.5.0-rc.1.0.20261130201249-5fa9d1c4bc39` | `quay.io/ceph/demo@sha256:522483cf07cf…` (`latest-squid`): RGW 19.2.0 on BlueStore | a single-node cluster in Docker, the bucket index in 11 shards; scratch and versioned buckets |
 | `swath-replay` | – | no receipt | this repository | what the test `TestSwathReplay` asserts of `swath-replay` serving the keys `swath-s3check fixture export` writes, judged by `fixture judge` |
 
-The 2026-11-30 rows come from three builds of the checker, made from commits of a branch that are not in `main`'s
-history; each is named here by the version string its receipt records. AWS S3 and Cloudflare R2 ran one build
-from one Linux host. Tigris ran, from the same host, a build two commits earlier: those commits change how a
-listing a store answers with a server error is recorded (not judged, where it was an error of the run) and the
-report's layout, not what a check asks or how it judges an answer. The eight stores in Docker ran in one run of the
-`s3check-local.yml` workflow, on GitHub's `ubuntu-latest` runners, with the build that workflow made of the branch
-merged with `main` (`devel` and the full hash `09540643d6be1c5ca787d713d8a5aedcbc128300`); each image is the one
+The three hosted services ran builds of the checker made from commits of a branch that are not in `main`'s history;
+each is named here by the version string its receipt records. AWS S3 and Cloudflare R2 ran one build from one Linux
+host. Tigris ran, from the same host, a build two commits earlier: those commits change how a listing a store
+answers with a server error is recorded (not judged, where it was an error of the run) and the report's layout, not
+what a check asks or how it judges an answer. The eight stores in Docker ran in one run of the `s3check-local.yml`
+workflow on `main`, on GitHub's `ubuntu-latest` runners, with the build that workflow made of the commit
+`5fa9d1c4bc39f1bb0095f0a886b0da62a648924f` (`devel` and that hash); each image is the one
 `scripts/ci/s3check-local.sh` pins, and every outcome matched the store's expectations file in
-`scripts/ci/s3check-expect/`. These eight rows will be regenerated by a run of `s3check-local.yml` on `main`. Ceph
-RGW was not run again: its row is a run of 2026-11-29, from a 4-vCPU Linux host, with the build `b9219428`.
+`scripts/ci/s3check-expect/`. Ceph RGW ran a build of the same commit, from an arm64 Linux host that ran the image
+(amd64) under emulation.
 
 <!-- provenance:end -->
 
@@ -76,7 +76,7 @@ it, another listing of the check, whose tokens did not repeat, left them out.
 | [Cloudflare R2](#cloudflare-r2) | a prefix matches keys by their NFC form (silent); 2 spellings of `Å` and 4 random-corpus keys missing (silent); not byte order: `a.jpg` after `a.jpg.orig`, keys sorted by their NFC form (stop) | keys at or before the bound returned (stop) | ✓ | a prefix matches folders by their NFC form, and a folder of two spellings is listed once (silent); keys, common prefixes and a folder's marker not in byte order (stop); one listing answers 500 (not judged) | not run: no versioning | `If-Match` on a missing key is 412, not 404 (stop) |
 | [Tigris](#tigris) | ✓ | ✓ | at `max-keys` 2, with and without a delimiter, keys missing (silent); a continuation token already followed, and a key sent twice (stop); `max-keys` 1500 answers 1,001 keys (minor) | at `max-keys` 1, a folder's marker answered alone and marked final, its keys missing (silent) | at `max-keys` 3 and 1, entries missing (silent) | ✓ |
 | [MinIO](#minio) | 2 random-corpus keys missing (silent) | start-after a folder's name: an empty page marked final, the folder's keys missing (silent); `long-key-bounds` skipped: 1,024-byte keys refused | ✓ | at `max-keys` 1, the page after a common prefix empty and final, 6 entries missing; a folder with its marker, 2 keys missing (silent) | ✓ | ✓ |
-| [Ceph RGW](#ceph-rgw), RADOS (2026-11-29) | an invalid-UTF-8 prefix echoed raw, not XML (stop) | ✓ | tokens holding control characters, not XML (stop) | ✓ | the echoed `KeyMarker` unencoded, not XML (stop) | `If-Match` with the quoted ETag, and on a missing key, is 412 (stop) |
+| [Ceph RGW](#ceph-rgw), RADOS | an invalid-UTF-8 prefix echoed raw, not XML (stop) | ✓ | tokens holding control characters, not XML (stop) | ✓ | the echoed `KeyMarker` unencoded, not XML (stop) | `If-Match` with the quoted ETag, and on a missing key, is 412 (stop) |
 | [SeaweedFS](#seaweedfs) 4.55 | `d//x` listed as `d/x`, and 13 random-corpus keys as 11 others (silent); a 1,024-byte key answers 503 (not judged); `prefix-invalid-utf8` skipped: an invalid-UTF-8 prefix answers 500 (not judged) | `long-key-bounds` skipped: 1,024-byte keys answer 503 | ✓ | ✓ | ✓ | ✓ |
 | [versitygw](#versitygw) 1.11.0 | `d//x` listed as `d/x`, and 13 random-corpus keys as 11 others (silent); a key holding NUL answers 500 (not judged) | `long-key-bounds` skipped: 1,024-byte keys refused | at `max-keys` 2, with and without a delimiter, keys missing (silent); a continuation token already followed, and a key sent twice (stop) | ✓ | a key holding a control character listed with U+FFFD in its place: its entries missing, others listed (silent) | ✓ |
 | [Garage](#garage) 2.1.0 | ✓ | ✓ | ✓ | start-after `g/` and `g/1` return the folder `g/` (stop) | not run: no versioning | `If-None-Match: *` on an existing key, and `If-Match` with a wrong ETag or on a missing key, write (silent) |
@@ -171,18 +171,18 @@ it refused that way.
 
 ### Ceph RGW
 
-Not run on 2026-11-30: this row is the run of 2026-11-29. With `encoding-type=url`, RGW does not encode the
-`Prefix` and `KeyMarker` it echoes from the request, nor the continuation tokens, though it encodes the
-`NextKeyMarker` it sends (the echoed `KeyMarker` of `…/x\x01` comes back as `…/x&#x01;`, the `NextKeyMarker`
-before it as `…%2Fx%01`), so a key holding a control character or U+FFFF comes back as XML that XML 1.0 forbids,
-which strict parsers refuse; read leniently, those listings are correct. `If-Match` with the ETag exactly as RGW
-serves it, quoted, answers 412 (unquoted, 200), and `If-Match` on a missing key answers 412, not 404.
+With `encoding-type=url`, RGW does not encode the `Prefix` and `KeyMarker` it echoes from the request, nor the
+continuation tokens, though it encodes the `NextKeyMarker` it sends (the echoed `KeyMarker` of `…/x\x01` comes
+back as `…/x&#x01;`, the `NextKeyMarker` before it as `…%2Fx%01`), so a key holding a control character or U+FFFF
+comes back as XML that XML 1.0 forbids, which strict parsers refuse; read leniently, those listings are correct.
+`If-Match` with the ETag exactly as RGW serves it, quoted, answers 412 (unquoted it answered 200 on 2026-11-29, a
+request the checker no longer sends), and `If-Match` on a missing key answers 412, not 404.
 
-Four runs with an earlier build of the checker (`fca0386f`), which ended five checks in an error where `b9219428`
-stops, answered alike: 11, 7 and 1 index shards, and an RGW 19.2.3 against the same cluster, whose OSD (and so the
-bucket-index code that runs in it) stayed 19.2.0. They show that the shard count and that RGW release changed
-nothing that build saw; they were not judged by a later checker. RGW's experimental SQLite backend (`dbstore`)
-fails many more checks; that is not how Ceph is deployed.
+Four runs on 2026-11-29 with an earlier build of the checker (`fca0386f`), which ended five checks in an error
+where later builds stop, answered alike: 11, 7 and 1 index shards, and an RGW 19.2.3 against the same cluster,
+whose OSD (and so the bucket-index code that runs in it) stayed 19.2.0. They show that the shard count and that
+RGW release changed nothing that build saw; they were not judged by a later checker. RGW's experimental SQLite
+backend (`dbstore`) fails many more checks; that is not how Ceph is deployed.
 
 ### SeaweedFS
 
