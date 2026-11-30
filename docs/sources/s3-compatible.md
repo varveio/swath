@@ -174,7 +174,8 @@ it refused that way.
 With `encoding-type=url`, RGW does not encode the `Prefix` and `KeyMarker` it echoes from the request, nor the
 continuation tokens, though it encodes the `NextKeyMarker` it sends (the echoed `KeyMarker` of `…/x\x01` comes
 back as `…/x&#x01;`, the `NextKeyMarker` before it as `…%2Fx%01`), so a key holding a control character or U+FFFF
-comes back as XML that XML 1.0 forbids, which strict parsers refuse; read leniently, those listings are correct.
+comes back as XML that XML 1.0 forbids, which strict parsers refuse. Read leniently on 2026-11-29, those listings were correct; the checker stops at the
+first answer it cannot parse.
 `If-Match` with the ETag exactly as RGW serves it, quoted, answers 412 (unquoted it answered 200 on 2026-11-29, a
 request the checker no longer sends), and `If-Match` on a missing key answers 412, not 404.
 
