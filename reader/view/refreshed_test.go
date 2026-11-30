@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -53,61 +52,27 @@ func gappedTree(f []string, drop ...string) []rec {
 	return rs
 }
 
-// refreshedVersion writes rs as a local listing that could not read one
-// entry, and a later version of it in which "f/" was listed again (the
-// key "f" and the keys under "f/", as package refresh replaces them, at
-// refreshedAt), and returns that version's inventory.
+// refreshedVersion writes rs as a later version of a local listing that
+// could not read one entry, in which "f/" was listed again (the key "f"
+// and the keys under "f/", as package refresh replaces them, at
+// refreshedAt), and returns its inventory.
 func refreshedVersion(t *testing.T, rs []rec) *Inventory {
 	t.Helper()
+	return open(t, write(t, fixture{id: reader.LocalV1, rows: rs, ext: refreshedExt([]byte("the listing as first written"))}))
+}
+
+// refreshedExt is the extension of a later version of a local listing
+// that could not read one entry, whose manifest.json is initial, in which
+// "f/" was listed again at refreshedAt.
+func refreshedExt(initial []byte) map[string]any {
 	ext := coverage(extension(reader.LocalV1), map[string]any{"complete": false, "unreadable": 1})
-	dir := write(t, fixture{id: reader.LocalV1, ext: ext, rows: rs})
-
-	initial, err := os.ReadFile(filepath.Join(dir, seekparquet.ManifestName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, err := seekparquet.ParseManifest(initial, seekparquet.Limits{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var exts map[string]map[string]any
-	if err := json.Unmarshal(m.Extensions, &exts); err != nil {
-		t.Fatal(err)
-	}
 	sum := sha256.Sum256(initial)
-	exts[reader.Extension]["initial_manifest_sha256"] = hex.EncodeToString(sum[:])
-	var ranges []map[string]any
-	for _, r := range [][2]string{{"f", "f\x00"}, {"f/", "f0"}} {
-		ranges = append(ranges, map[string]any{"start_key_base64": []byte(r[0]), "end_key_base64": []byte(r[1]),
-			"listing_started_at": refreshedAt[0], "listing_finished_at": refreshedAt[1]})
+	ext["initial_manifest_sha256"] = hex.EncodeToString(sum[:])
+	ext["refreshed_ranges"] = []map[string]any{
+		{"start_key_base64": []byte("f"), "end_key_base64": []byte("f\x00"), "listing_started_at": refreshedAt[0], "listing_finished_at": refreshedAt[1]},
+		{"start_key_base64": []byte("f/"), "end_key_base64": []byte("f0"), "listing_started_at": refreshedAt[0], "listing_finished_at": refreshedAt[1]},
 	}
-	exts[reader.Extension]["refreshed_ranges"] = ranges
-	if m.Extensions, err = json.Marshal(exts); err != nil {
-		t.Fatal(err)
-	}
-	b, err := seekparquet.MarshalManifest(m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sum = sha256.Sum256(b)
-	version := hex.EncodeToString(sum[:])
-	if err := os.MkdirAll(filepath.Join(dir, "manifests"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "manifests", version+".json"), b, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	d, err := reader.OpenDirVersion(context.Background(), dir, version, seekparquet.OpenOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = d.Close() })
-	inv, err := Open(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return inv
+	return ext
 }
 
 // proven checks that e proves absence over scope alone, as of the
@@ -387,14 +352,7 @@ func TestRefreshedContinuation(t *testing.T) {
 		{"now a file", []string{"f"}, listing.ErrNotDirectory},
 		{"emptied after the token", []string{"f/", "f/sub/", "f/sub/y"}, nil},
 	} {
-		ext := coverage(extension(reader.LocalV1), map[string]any{"complete": false, "unreadable": 1})
-		sum := sha256.Sum256(initial)
-		ext["initial_manifest_sha256"] = hex.EncodeToString(sum[:])
-		ext["refreshed_ranges"] = []map[string]any{
-			{"start_key_base64": []byte("f"), "end_key_base64": []byte("f\x00"), "listing_started_at": refreshedAt[0], "listing_finished_at": refreshedAt[1]},
-			{"start_key_base64": []byte("f/"), "end_key_base64": []byte("f0"), "listing_started_at": refreshedAt[0], "listing_finished_at": refreshedAt[1]},
-		}
-		inv := open(t, write(t, fixture{id: reader.LocalV1, rows: gappedTree(tc.f), ext: ext}))
+		inv := open(t, write(t, fixture{id: reader.LocalV1, rows: gappedTree(tc.f), ext: refreshedExt(initial)}))
 		next, err := inv.Page(ctx, listing.PageRequest{Prefix: []byte("f/"), Limit: 5, Token: page.Next})
 		if tc.want == nil && (err != nil || len(next.Entries) != 0) || tc.want != nil && !errors.Is(err, tc.want) {
 			t.Errorf("%s: continued with %d entries, %v; want none, %v", tc.name, len(next.Entries), err, tc.want)

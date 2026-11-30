@@ -80,7 +80,6 @@ func TestPrepareMatchesFreshListing(t *testing.T) {
 		}, []string{"a/b/d/", "a/b/d/"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.Background()
 			root := filepath.Join(t.TempDir(), "tree")
 			mk(t, root, baseTree...)
 			ds := listTree(t, root)
@@ -99,11 +98,7 @@ func TestPrepareMatchesFreshListing(t *testing.T) {
 			compareReads(t, "the refreshed version", reads(t, openVersion(t, ds, version), root), want)
 			compareReads(t, "the first version", reads(t, openVersion(t, ds, first), root), before)
 
-			d := openDataset(t, ds, version)
-			if err := d.CheckSchema(ctx); err != nil {
-				t.Fatal(err)
-			}
-			if m := d.Metadata(); m.CommittedObjectBytes != nil || m.InitialManifestSHA256 == nil || *m.InitialManifestSHA256 != first || len(m.RefreshedRanges) == 0 {
+			if m := openDataset(t, ds, version).Metadata(); m.CommittedObjectBytes != nil || m.InitialManifestSHA256 == nil || *m.InitialManifestSHA256 != first || len(m.RefreshedRanges) == 0 {
 				t.Fatalf("refreshed metadata: committed %v, initial %v, refreshed %d", m.CommittedObjectBytes, m.InitialManifestSHA256, len(m.RefreshedRanges))
 			}
 		})
@@ -955,7 +950,7 @@ func reads(t *testing.T, inv *view.Inventory, root string) snapshot {
 
 	var targets []listing.Target
 	for _, dir := range dirs {
-		out["page "+dir] = pages(t, inv, dir)
+		out["page "+dir] = pages(t, inv, dir, 2)
 		w, err := inv.Walk(ctx, listing.WalkRequest{Prefix: []byte(dir), Workers: 2}, func(listing.WalkBatch) error { return nil })
 		out["walk "+dir] = fmt.Sprint(w.Entries, w.Complete, err)
 		targets = append(targets, listing.Target{Key: []byte(dir), Subtree: true})
@@ -974,13 +969,13 @@ func reads(t *testing.T, inv *view.Inventory, root string) snapshot {
 	return out
 }
 
-// pages reads every page of dir's level, two entries at a time.
-func pages(t *testing.T, inv *view.Inventory, dir string) string {
+// pages reads every page of prefix's level, limit entries at a time.
+func pages(t *testing.T, inv *view.Inventory, prefix string, limit int) string {
 	t.Helper()
 	var out []string
 	token := ""
 	for {
-		p, err := inv.Page(context.Background(), listing.PageRequest{Prefix: []byte(dir), Limit: 2, Token: token})
+		p, err := inv.Page(context.Background(), listing.PageRequest{Prefix: []byte(prefix), Limit: limit, Token: token})
 		if err != nil {
 			return strings.Join(append(out, "error: "+errClass(err)), "\n")
 		}

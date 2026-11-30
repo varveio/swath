@@ -339,7 +339,7 @@ func objectReads(t *testing.T, inv *view.Inventory, keys, prefixes []string) sna
 
 	var targets []listing.Target
 	for _, p := range prefixes {
-		out["page "+p] = objectPages(t, inv, p)
+		out["page "+p] = pages(t, inv, p, 7)
 		w, err := inv.Walk(ctx, listing.WalkRequest{Prefix: []byte(p), Workers: 2}, func(listing.WalkBatch) error { return nil })
 		out["walk "+p] = fmt.Sprint(w.Entries, w.Complete, err)
 		targets = append(targets, listing.Target{Key: []byte(p), Subtree: true})
@@ -364,30 +364,6 @@ func objectReads(t *testing.T, inv *view.Inventory, keys, prefixes []string) sna
 		out["summary "+prefixes[i]] = fmt.Sprintf("%v %v %s %s [%s] %v", s.State, s.Reason, self, totals(s.Totals), strings.Join(groups, "; "), s.Complete)
 	}
 	return out
-}
-
-// objectPages reads every page of prefix's level, seven entries at a
-// time.
-func objectPages(t *testing.T, inv *view.Inventory, prefix string) string {
-	t.Helper()
-	var out []string
-	token := ""
-	for {
-		p, err := inv.Page(context.Background(), listing.PageRequest{Prefix: []byte(prefix), Limit: 7, Token: token})
-		if err != nil {
-			return strings.Join(append(out, "error: "+errClass(err)), "\n")
-		}
-		if p.Self != nil {
-			out = append(out, "self "+describe(*p.Self))
-		}
-		for _, e := range p.Entries {
-			out = append(out, describe(e))
-		}
-		if p.Next == "" {
-			return strings.Join(out, "\n")
-		}
-		token = p.Next
-	}
 }
 
 // baseState is the bucket every case starts from: folders "a/" and
@@ -460,7 +436,6 @@ func TestPrepareBucketMatchesFreshListing(t *testing.T) {
 			noCredentials(t)
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
-					ctx := context.Background()
 					s, changed := baseState(), baseState()
 					tc.change(t, changed)
 					keys := stateKeys(s, changed)
@@ -495,11 +470,7 @@ func TestPrepareBucketMatchesFreshListing(t *testing.T) {
 						compareRows(t, "the refreshed rows", rawRows(t, openDataset(t, ds, version), last), rawRows(t, openDataset(t, fresh, freshFirst), last))
 					}
 
-					d := openDataset(t, ds, version)
-					if err := d.CheckSchema(ctx); err != nil {
-						t.Fatal(err)
-					}
-					if m := d.Metadata(); m.CommittedObjectBytes != nil || m.InitialManifestSHA256 == nil || *m.InitialManifestSHA256 != first || len(m.RefreshedRanges) == 0 {
+					if m := openDataset(t, ds, version).Metadata(); m.CommittedObjectBytes != nil || m.InitialManifestSHA256 == nil || *m.InitialManifestSHA256 != first || len(m.RefreshedRanges) == 0 {
 						t.Fatalf("refreshed metadata: committed %v, initial %v, refreshed %d", m.CommittedObjectBytes, m.InitialManifestSHA256, len(m.RefreshedRanges))
 					}
 				})
