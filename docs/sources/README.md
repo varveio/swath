@@ -6,7 +6,7 @@ working command, authentication and permissions, its own options, writing a data
 | Source | URL | Lists | Every version (`--all-versions`) | Resume of a dataset run | A dataset written to it (`-o`) |
 |---|---|---|---|---|---|
 | [Local and mounted filesystems](local.md) | a path | files and directories | – | no: an interrupted run is run again | a local directory |
-| [Amazon S3 and S3-compatible stores](s3.md) | `s3://BUCKET[/PREFIX]` | current objects of a general-purpose bucket | versions and delete markers (not on Cloudflare R2 or in a folder walk) | yes | `-o s3://BUCKET/PREFIX` (not to Backblaze B2, which has no conditional writes) |
+| [Amazon S3 and S3-compatible stores](s3.md) (Cloudflare R2, Backblaze B2, MinIO and others) | `s3://BUCKET[/PREFIX]` | current objects of a general-purpose bucket | versions and delete markers (not on Cloudflare R2 or in a folder walk) | yes | `-o s3://BUCKET/PREFIX` (not to Backblaze B2, which has no conditional writes) |
 | [Google Cloud Storage](gcs.md) | `gs://BUCKET[/PREFIX]` | current objects | live and noncurrent generations | yes | `-o gs://BUCKET/PREFIX` |
 | [Azure Blob Storage](azure.md) | `az://ACCOUNT/CONTAINER[/PREFIX]` | current blobs; directories on hierarchical namespaces | versions, snapshots and soft-deleted blobs on flat namespaces | flat namespaces | `-o az://ACCOUNT/CONTAINER/PREFIX` |
 | [Vercel Blob](vercel.md) | `vercel://store_ID[/prefix]` | current blobs | no | no | not supported |
@@ -28,7 +28,11 @@ What has also run against the service itself, as recorded in [measurements](../i
 |---|---|---|---|---|
 | Local and mounted filesystems | real filesystems; benchmarks on synthetic trees | – | yes | – |
 | Amazon S3 | one bucket of 1.09 billion objects; 35 public buckets of 50.6 billion in all | seven small public buckets | fakes only | anonymous only |
-| S3-compatible stores | MinIO, which omits keys from some listings: Swath stops such a listing with `omitted_keys`, of current objects or of versions ([S3-compatible stores](s3.md#s3-compatible-stores)). Cloudflare R2, listed folder by folder by default (by key ranges one listing missed keys and exited 0): exact on 21 test shapes and on 83,435 keys at 256 workers, a bucket holding both spellings of a folder name stopping with `protocol` ([Cloudflare R2](s3.md#cloudflare-r2)). Backblaze B2: 107,516 keys exact by key ranges, 1,024-byte keys included. Tigris: listed live, where continuation tokens and versions markers written as text skipped keys until Swath sent the key itself. Ceph RGW, LocalStack, SeaweedFS, versitygw, Garage, moto and s3proxy: checked with `swath-s3check`, not listed at scale ([what was checked](s3-compatible.md); [check a store](s3check.md)) | Backblaze B2: 1,115 entries over 8 keys, matching B2's native listing | one dataset of 83,435 rows written to Cloudflare R2; not to Backblaze B2 (refused) | access keys (MinIO, Cloudflare R2, Backblaze B2) |
+| [Cloudflare R2](s3.md#cloudflare-r2) | folder by folder: exact on 21 test shapes and on 83,435 keys at 256 workers | not supported: R2 keeps no versions | one dataset of 83,435 rows | access keys |
+| [Backblaze B2](s3.md#backblaze-b2) | 107,516 keys exact, 1,024-byte keys included | 1,115 entries over 8 keys, matching B2's native listing | refused: B2 has no conditional writes | access keys |
+| [MinIO](s3.md#minio) | stops with `omitted_keys` where MinIO leaves keys out of a listing | stops likewise | none recorded | access keys |
+| Tigris | exact, once Swath sent the key itself in place of Tigris's text tokens and markers | the same | none recorded | access keys |
+| [Other S3-compatible stores](s3.md#other-stores) | Ceph RGW, LocalStack, SeaweedFS, versitygw, Garage, moto and s3proxy: checked with `swath-s3check`, not listed at scale ([what was checked](s3-compatible.md)) | – | – | – |
 | Google Cloud Storage | a bucket of 5.1 million objects; public buckets | one small public bucket | yes: the datasets of the 35 S3 buckets | default credentials, anonymous |
 | Azure Blob Storage | a public container of 1.84 million blobs; a public hierarchical-namespace container of 1,041 entries, exact | fakes only | fakes only | anonymous only; SAS, Shared Key and Entra ID not run |
 | Vercel Blob | private store: 1,041 objects, compared with two independent listings; CLI and Parquet at one/eight workers on 29 edge-case objects | not supported | not supported | store read-write token |
@@ -37,7 +41,7 @@ Runs killed and resumed against a real store are the small versioned runs above 
 resume is tested against fakes and replays. Credential renewal during a run has not been seen against a real
 service. Each source's other limits are under "Limits and known differences" on its page. Before relying on a
 store other than AWS, compare one prefix's object count with an independent listing
-([S3-compatible stores](s3.md#s3-compatible-stores)).
+([Check a store before you rely on it](s3.md#check-a-store-before-you-rely-on-it)).
 
 ## Credentials on every object store
 

@@ -300,7 +300,9 @@ byte order except in two cases:
 `start-after=S` returned the keys whose sort form is above the raw bytes of S, without a key equal to S on the first
 page only: `start-after=k5` returned `k6`…`k9` and then `k`; `start-after=k9` returned `k`, `k:`, `k;`; with
 `start-after=site/0000/` over 1,020 keys R2 returned `site/0000/` on the second page. The rule is fitted to these
-listings; Cloudflare documents none of it. The prefix-key order has been reported by others
+listings. Cloudflare documents that R2 NFC-normalizes key names before storing, so that equivalent names are one
+object ([Unicode interoperability](https://developers.cloudflare.com/r2/reference/unicode-interoperability/), read 2026-11-30; an earlier text of this entry said it documents none of
+this), but not the listing order, as far as we found. The prefix-key order has been reported by others
 ([Cloudflare Community](https://community.cloudflare.com/t/r2-listobjectsv2-returns-keys-in-non-standard-lexicographical-order/941399),
 [litestream-rs #342](https://github.com/emschwartz/litestream-rs/issues/342)); no answer from Cloudflare was found.
 A delimited listing whose prefix is the NFC form of an NFD-named folder timed out twice (20 and 60 s); the same
@@ -438,8 +440,7 @@ repetitions and host were not recorded.
   2,180 to 62,557 keys. Before the ladder (a build of the same branch whose check sent no request without a
   key or folder listed past the page), a prefix of `noaa-gestofs-pds` and `nara-1950-census/1950census-maps/`
   listed the same objects with the same requests as `main`: `end_check.claims` 6 and 37, nothing contradicted.
-- **MinIO** (the pinned Chainguard image; [s3.md](../sources/s3.md#s3-compatible-stores) names
-  `RELEASE.2026-11-23T00-10-37Z`), the first 250,000 keys of `nara-1950-census`: where `main` listed 107,651
+- **MinIO** (the pinned Chainguard image, `RELEASE.2026-11-23T00-10-37Z`), the first 250,000 keys of `nara-1950-census`: where `main` listed 107,651
   keys and exited 0, the build exits 1, cause `omitted_keys`, at 1, 8 and 64 workers, with and
   without the seed; `error.json` says `resumable: true`, and `swath resume` fails the same way. The ladder
   answered 30,393 claims under four scopes with no wrong answer.
