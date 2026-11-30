@@ -6,21 +6,17 @@
 package refresh_test
 
 import (
-	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	seekparquet "github.com/varveio/seekparquet/go"
 	"golang.org/x/sys/unix"
 
 	"github.com/varveio/swath/command"
-	"github.com/varveio/swath/reader"
 )
 
 // fidelityTree has regular files of distinct modes, a hard-linked pair,
@@ -176,128 +172,5 @@ func setTimes(t *testing.T, root string) {
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-}
-
-// rawRows is every row of d whose key begins with prefix: each column's
-// value as text, by column name, by key.
-func rawRows(t *testing.T, d *reader.Dataset, prefix string) map[string]map[string]string {
-	t.Helper()
-	ctx := context.Background()
-	cols, err := d.SeekParquet().Columns(ctx, 0, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, c := range cols {
-		if c.Name != "key" {
-			names = append(names, c.Name)
-		}
-	}
-	rows, err := d.SeekParquet().Rows(ctx, seekparquet.Query{
-		Selection: seekparquet.Selection{Span: seekparquet.Span{Prefix: []byte(prefix)}},
-		Limit:     1 << 20,
-		Columns:   names,
-	}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	out := map[string]map[string]string{}
-	for _, row := range rows {
-		values := map[string]string{}
-		for i, name := range row.Columns {
-			values[name] = row.Values[i].String()
-		}
-		out[string(row.Key)] = values
-	}
-	if len(out) == 0 {
-		t.Fatalf("no rows under %q", prefix)
-	}
-	return out
-}
-
-// openPart opens the part under patches/ that version of ds names as the
-// one part of a dataset of its own, every row of the file as written: a
-// directory that links the file, with a manifest that names all of it. A
-// version holds every row of the part it writes, so its entries of the
-// file give the file's first and last keys.
-func openPart(t *testing.T, ds, version string) *reader.Dataset {
-	t.Helper()
-	ctx := context.Background()
-	part := refreshPartOf(t, ds, version)
-	m := openDataset(t, ds, version).Metadata().Manifest
-	entry := seekparquet.PartEntry{}
-	for _, e := range m.Parts {
-		if e.File.Path != part {
-			continue
-		}
-		if entry.File.Path == "" {
-			entry = seekparquet.PartEntry{File: e.File, Rows: e.File.Rows, MinKey: e.MinKey}
-		}
-		entry.MaxKey = e.MaxKey
-	}
-
-	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "patches"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Link(filepath.Join(ds, filepath.FromSlash(part)), filepath.Join(dir, filepath.FromSlash(part))); err != nil {
-		t.Fatal(err)
-	}
-	b, err := seekparquet.MarshalManifest(seekparquet.Manifest{Key: m.Key, Version: m.Version, SchemaID: m.SchemaID, Extensions: m.Extensions,
-		Parts: []seekparquet.PartEntry{entry}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, seekparquet.ManifestName), b, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	d, err := reader.OpenDir(ctx, dir, seekparquet.OpenOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { d.Close() })
-	if err := d.CheckSchema(ctx); err != nil {
-		t.Fatal(err)
-	}
-	return d
-}
-
-// compareRows fails naming each key one side lacks and each column whose
-// value differs.
-func compareRows(t *testing.T, what string, got, want map[string]map[string]string) {
-	t.Helper()
-	keys := slices.Sorted(func(yield func(string) bool) {
-		for k := range got {
-			yield(k)
-		}
-		for k := range want {
-			if _, ok := got[k]; !ok {
-				yield(k)
-			}
-		}
-	})
-	for _, key := range keys {
-		g, inGot := got[key]
-		w, inWant := want[key]
-		if !inGot || !inWant {
-			t.Errorf("%s: key %q: in the part %v, in the listing %v", what, key, inGot, inWant)
-			continue
-		}
-		cols := slices.Sorted(func(yield func(string) bool) {
-			for c := range w {
-				yield(c)
-			}
-		})
-		if len(g) != len(w) {
-			t.Errorf("%s: key %q: %d columns, the listing's has %d", what, key, len(g), len(w))
-		}
-		for _, c := range cols {
-			if g[c] != w[c] {
-				t.Errorf("%s: key %q column %s: %s, the listing's is %s", what, key, c, g[c], w[c])
-			}
-		}
 	}
 }
