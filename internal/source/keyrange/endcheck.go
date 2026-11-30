@@ -51,10 +51,12 @@ import (
 // with start-after L. Keys from before the run after L are a race (or a
 // lagging listing): the page is not final, and the chain goes on after L
 // through the caller's own page path. A witness gone hands the claim to
-// the ladder (below), which finds another or confirms the claim. A witness
-// that stays while start-after L still ends the listing below it is an
-// omission: the run fails, resumable (source.ErrOmitted), with nothing past
-// the range's last fence declared.
+// the ladder (below), which finds another or confirms the claim, which a
+// young key past L may still stand against (askAgain); a witness is
+// replaced so at most endTries times. A witness that stays while
+// start-after L still ends the listing below it is an omission: the run
+// fails, resumable (source.ErrOmitted), with nothing past the range's last
+// fence declared.
 //
 // A claim with no witness past it (the scope's last range; neighbours that
 // all lie with no folder seen between them, as --no-seed or one worker can
@@ -74,8 +76,9 @@ import (
 // whole, fails instead (cut). No request the check sends starts after a
 // bound the provider refuses (listAfter).
 
-// endTries is how many times checkEnd asks again before it calls a
-// contradicted page an omission.
+// endTries is how many times checkEnd asks again against a witness before
+// it calls a contradicted page an omission, and how many times it replaces
+// a witness found gone (askAgain).
 const endTries = 3
 
 // youngPages bounds the pages the check reads past young keys (a ladder
@@ -253,7 +256,7 @@ func (p *Engine[P]) settle(ctx context.Context, in *Query, l string) (verdict, e
 	w, folder := p.past(l)
 	if w == "" {
 		var err error
-		if w, err = p.confirm(ctx, l); err != nil {
+		if w, _, err = p.confirm(ctx, l); err != nil {
 			return ends, err
 		}
 		if w == "" {
@@ -272,12 +275,31 @@ func (p *Engine[P]) settle(ctx context.Context, in *Query, l string) (verdict, e
 
 // askAgain settles a page that ended the listing after l while w, a key or
 // folder past l, was seen: follow when keys follow l now, ends when nothing
-// from before the run does (w gone, no ladder finding another, and no key
-// of any age past l but w, as in settle), or the omission.
+// from before the run does, or the omission. Its invariants:
+//
+//   - a request asked again (follows) counts against the witness only if
+//     the witness existed when it was asked: each is preceded by exists,
+//     and the omission is endTries of them that the witness, asked about
+//     once more, outlived;
+//   - a witness found gone (end_check.raced_gone) is replaced by a key the
+//     ladder finds from before the run, which existed through every
+//     request asked so far and keeps their count, or else by a young key
+//     past l (as in settle: the greatest the run listed; where that is the
+//     witness just found gone, the greatest the ladder listed), which may
+//     have been written after them, so the count starts again; with
+//     neither, the claim ends;
+//   - a witness is replaced at most endTries times: the next found gone
+//     ends the check (end_check.gone_again) as the ladder leaves the claim:
+//     follow when it found a key from before the run, else ends (young
+//     keys are not owed, and a writer is not chased).
+//
+// So the check asks at most endTries requests again for each witness and
+// ends after at most endTries+1 witnesses.
 func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder bool) (verdict, error) {
 	wait := requeueBase
-	for try := 0; ; try++ {
-		if try > 0 {
+	asked, replaced := 0, 0
+	for first := true; ; first = false {
+		if !first {
 			if err := RequeueBackoff(ctx, &wait); err != nil {
 				return ends, err
 			}
@@ -289,24 +311,37 @@ func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder
 		if !there {
 			// Deleted meanwhile (or written since the run started): the
 			// greatest witness is never lowered, so the claim is not taken
-			// on its word: the ladder asks whether anything else follows,
-			// and with nothing from before the run, a young key past l
-			// stands against the claim as in settle, unless it is the
-			// witness just found gone; it is asked within the same tries.
+			// on its word: the ladder asks whether anything else follows.
 			p.c.Inc(cEndRacedGone)
 			gone := w
-			if w, err = p.confirm(ctx, l); err != nil {
+			k, fresh, err := p.confirm(ctx, l)
+			if err != nil {
 				return ends, err
 			}
-			if w == "" {
-				if w = p.youngPast(l); w == "" || w == gone {
+			before := k != "" // from before the run
+			if !before {
+				if k = p.youngPast(l); k == gone {
+					k = fresh
+				}
+				if k == "" || k == gone {
 					return ends, nil
 				}
 			}
-			folder = false
+			if replaced == endTries {
+				p.c.Inc(cEndGoneAgain)
+				if before {
+					return follow, nil
+				}
+				return ends, nil
+			}
+			replaced++
+			if !before {
+				asked = 0
+			}
+			w, folder = k, false
 			continue
 		}
-		if try == endTries {
+		if asked == endTries {
 			p.c.Inc(cEndOmitted)
 			kind := "key"
 			if folder {
@@ -317,6 +352,7 @@ func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder
 				"(a known S3-compatible-store fault; swath diag list --sequential lists with the service's own continuation tokens)",
 				p.d.Target, l, in.Prefix, in.After, in.Max, kind, w, endTries))
 		}
+		asked++
 		p.c.Inc(cEndAskedAgain)
 		if young {
 			p.c.Inc(cEndYoung)
@@ -612,18 +648,19 @@ func (p *Engine[P]) older(ctx context.Context, s search, prefix, after string) (
 
 // confirm asks whether any key from before the run follows l in the scope,
 // for a claim no witness contradicts: the key found, or "" when none
-// follows. The ladder
+// follows, and then young, the greatest key past l the ladder listed (""
+// when the floor or another claim's ladder answered instead). The ladder
 // asks, with max-keys 1 and in one round trip, the folder of l after l,
 // then each folder above it up to the scope after its child folder (the
 // child's name and '0', the byte after '/'), and the keys under that name
 // and '0' itself. No request starts after a key below a folder of its
 // prefix, the shape that omits keys, nor after a bound the provider
 // refuses (listAfter, with a page of keys to drop).
-func (p *Engine[P]) confirm(ctx context.Context, l string) (string, error) {
+func (p *Engine[P]) confirm(ctx context.Context, l string) (key, young string, err error) {
 	for {
 		if f := p.seen.floor.Load(); f != nil && l >= *f {
 			p.c.Inc(cEndFloor)
-			return "", nil
+			return "", "", nil
 		}
 		// A ladder in flight from at or below l answers for l too: the
 		// ranges above the scope's last key end together, and one ladder
@@ -635,7 +672,7 @@ func (p *Engine[P]) confirm(ctx context.Context, l string) (string, error) {
 		if f := p.seen.floor.Load(); f != nil && l >= *f {
 			p.seen.mu.Unlock()
 			p.c.Inc(cEndFloor)
-			return "", nil
+			return "", "", nil
 		}
 		var wait *flight
 		for _, f := range p.seen.flights {
@@ -651,10 +688,10 @@ func (p *Engine[P]) confirm(ctx context.Context, l string) (string, error) {
 		select {
 		case <-wait.done:
 		case <-ctx.Done():
-			return "", context.Cause(ctx)
+			return "", "", context.Cause(ctx)
 		}
 		if wait.err == nil && wait.found > l {
-			return wait.found, nil
+			return wait.found, "", nil
 		}
 		if wait.err != nil || wait.found != "" {
 			p.seen.mu.Lock()
@@ -670,8 +707,8 @@ func (p *Engine[P]) confirm(ctx context.Context, l string) (string, error) {
 		p.seen.mu.Unlock()
 		close(f.done)
 	}()
-	f.found, f.err = p.climb(ctx, l)
-	return f.found, f.err
+	f.found, young, f.err = p.climb(ctx, l)
+	return f.found, young, f.err
 }
 
 // flight is a ladder in flight: its claim, and when done the key it found
@@ -682,12 +719,13 @@ type flight struct {
 	done     chan struct{}
 }
 
-// climb runs the ladder for a claim after l (confirm).
-func (p *Engine[P]) climb(ctx context.Context, l string) (string, error) {
+// climb runs the ladder for a claim after l (confirm): the key from
+// before the run it found, else the greatest young key a step listed first.
+func (p *Engine[P]) climb(ctx context.Context, l string) (key, young string, err error) {
 	steps := ladder(l, p.opt.Prefix)
 	p.c.Inc(cEndLadders)
 	p.c.Add(cEndLadderRequests, int64(len(steps)))
-	found := make([]string, len(steps))
+	found, firsts := make([]string, len(steps)), make([]string, len(steps))
 	errs := make([]error, len(steps))
 	var wg sync.WaitGroup
 	for i := range steps {
@@ -709,6 +747,7 @@ func (p *Engine[P]) climb(ctx context.Context, l string) (string, error) {
 					// A young key is a witness, which never keeps a chain
 					// going (checkEnd), and may hide an older one.
 					raise(&p.seen.young, out.Rows[0].Key)
+					firsts[i] = strings.Clone(out.Rows[0].Key)
 					found[i], err = p.older(ctx, searchLadder, q.Prefix, q.After)
 				}
 			}
@@ -720,19 +759,19 @@ func (p *Engine[P]) climb(ctx context.Context, l string) (string, error) {
 	// unconfirmed unless another step found a key: never a floor.
 	unsettled := slices.Contains(errs, errYoung)
 	if err := errors.Join(slices.DeleteFunc(errs, func(e error) bool { return e == errYoung })...); err != nil {
-		return "", err
+		return "", "", err
 	}
 	for _, k := range found {
 		if k > l {
 			p.c.Inc(cEndLadderFound)
-			return k, nil
+			return k, "", nil
 		}
 	}
 	if unsettled {
-		return "", errYoung
+		return "", "", errYoung
 	}
 	lower(&p.seen.floor, l)
-	return "", nil
+	return "", slices.Max(firsts), nil
 }
 
 // ladder is confirm's requests for a claim after l in the scope prefix.

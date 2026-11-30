@@ -182,6 +182,7 @@ const (
 	cEndAskedAgain
 	cEndRacedNew
 	cEndRacedGone
+	cEndGoneAgain
 	cEndOmitted
 	cEndLadders
 	cEndLadderRequests
@@ -382,7 +383,8 @@ var Counters = table([numCounters]counters.Def{
 	cEndWitnessChecks:             d("end_check.witness_checks", counters.Count, "requests", "requests that asked whether a contradicting key or folder still exists (prefix, no start-after; also counted in requests)", "end_check"),
 	cEndAskedAgain:                d("end_check.asked_again", counters.Count, "requests", "contradicted pages asked again after their last key (also counted in requests)", "end_check"),
 	cEndRacedNew:                  d("end_check.raced_new_keys", counters.Count, "pages", "contradicted pages asked again that listed keys after them: written meanwhile, or a service whose listing lags; the page was not final and the chain went on after it", "end_check"),
-	cEndRacedGone:                 d("end_check.raced_gone", counters.Count, "pages", "contradicting keys or folders that no longer existed when asked (deleted meanwhile, or written since the run started): the claim went to a ladder and, where the ladder found nothing from before the run, to a key modified since the run started that the run listed past the claim (end_check.young_witnesses)", "end_check"),
+	cEndRacedGone:                 d("end_check.raced_gone", counters.Count, "pages", fmt.Sprintf("contradicting keys or folders that no longer existed when asked (deleted meanwhile, or written since the run started): replaced by a key from before the run a ladder found past the claim, else by a key modified since the run started past it (the greatest the run listed, or where that is the one gone, the greatest the ladder listed; end_check.young_witnesses), else the claim stood; at most %d replacements a claim (end_check.gone_again)", endTries), "end_check"),
+	cEndGoneAgain:                 d("end_check.gone_again", counters.Count, "claims", fmt.Sprintf("claims whose witness was found gone again after %d replacements (end_check.raced_gone): not replaced again; the chain went on after the claim where the ladder found a key from before the run past it, else the claim stood (keys modified since the run started are not chased)", endTries), "end_check"),
 	cEndOmitted:                   d("end_check.omitted", counters.Count, "pages", fmt.Sprintf("pages still contradicted after being asked again %d times: the service omitted keys and the run failed (cause omitted_keys)", endTries), "end_check"),
 	cEndLadders:                   d("end_check.ladders", counters.Count, "claims", "claims nothing the run had seen contradicted, confirmed by asking whether any key follows them (one round trip of max-keys 1 requests, one per folder level and two per level above)", "end_check"),
 	cEndLadderRequests:            d("end_check.ladder_requests", counters.Count, "requests", "the ladders' requests (also counted in requests)", "end_check"),
