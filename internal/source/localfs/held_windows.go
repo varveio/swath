@@ -40,7 +40,7 @@ func OpenDir(root *os.File, prefix string, opt Options) (*Opened, error) {
 	case Statx:
 		return nil, errors.New("the statx tier needs the Linux engine")
 	case Links:
-		return nil, errLinksTier
+		return nil, errors.New("localfs: a held root on Windows uses the stat tier")
 	}
 	opt.OneFilesystem = true
 	p := &Provider{
