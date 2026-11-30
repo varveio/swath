@@ -120,8 +120,6 @@ func TestInvalidPrefixRefusedAsDenied(t *testing.T) {
 // prefix is the store asking for less, not a refusal of the prefix. The
 // check must not call that conforming.
 func TestInvalidPrefixThrottled(t *testing.T) {
-	defer func(p time.Duration) { patience = p }(patience)
-	patience = 10 * time.Millisecond
 	for _, c := range []struct {
 		status int
 		code   string
@@ -172,8 +170,6 @@ func TestLongKeyBoundsAfterStop(t *testing.T) {
 // the prefix: the check is skipped as not judged, and is no error of the
 // run.
 func TestInvalidPrefixServerError(t *testing.T) {
-	defer func(p time.Duration) { patience = p }(patience)
-	patience = 10 * time.Millisecond
 	e := newEnv(t, quirks{})
 	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
 		if r.Method != http.MethodGet || key != "" || !strings.Contains(r.URL.RawQuery, "%C3") || strings.Contains(r.URL.RawQuery, "%C3%") {
@@ -284,8 +280,6 @@ func TestNFDNFCFoldedOnWrite(t *testing.T) {
 // prefix is asked again, as a write would be, and the answer that follows
 // is judged: one transient 500 does not leave the check not judged.
 func TestInvalidPrefixTransient500(t *testing.T) {
-	defer func(p time.Duration) { patience = p }(patience)
-	patience = 200 * time.Millisecond // the listing is sent again once
 	e := newEnv(t, quirks{})
 	failed := false
 	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
