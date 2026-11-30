@@ -94,16 +94,19 @@ func TestReportText(t *testing.T) {
 	}
 }
 
-// TestReportRefusesWhatIsNotAReceipt: a file that is not a receipt is an
-// error (exit 2), not an empty report.
+// TestReportRefusesWhatIsNotAReceipt: a file that is not a receipt (no
+// results, or a result that is null) is an error (exit 2), not an empty
+// report or a crash.
 func TestReportRefusesWhatIsNotAReceipt(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "x.json")
-	if err := os.WriteFile(path, []byte(`{"tool":"x"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	if code := (&options{report: path}).main(&out, io.Discard); code != 2 || out.Len() > 0 {
-		t.Errorf("exit %d, output %q", code, out.String())
+	for _, body := range []string{`{"tool":"x"}`, `{"tool":"x","results":[null]}`, `{"results":[{"id":"a","verdict":"conforms"},null]}`} {
+		path := filepath.Join(t.TempDir(), "x.json")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if code := (&options{report: path}).main(&out, io.Discard); code != 2 || out.Len() > 0 {
+			t.Errorf("%s: exit %d, output %q", body, code, out.String())
+		}
 	}
 }
 

@@ -45,8 +45,11 @@ func report(w io.Writer, file string) error {
 	if err := json.Unmarshal(b, &r); err != nil {
 		return fmt.Errorf("%s: %w", file, err)
 	}
-	if len(r.Results) == 0 {
+	switch {
+	case len(r.Results) == 0:
 		return fmt.Errorf("%s: not a receipt: it holds no results", file)
+	case slices.Contains(r.Results, nil):
+		return fmt.Errorf("%s: not a receipt: a result is null", file)
 	}
 	var odd, ok, partly []*result // partly: conformed on what could be judged, the rest named
 	for _, res := range r.Results {
