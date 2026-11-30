@@ -155,16 +155,22 @@ after that key: its rows, on the page and held, are dropped and the chain goes o
 before it, listing that key again whole (`regroup`, `end_check.relisted_rows`). When the claim stands, nothing
 after the key contradicts it, so the key's versions are confirmed instead (`wholeGroup`,
 `end_check.group_checks`): they are listed by the key's own prefix with no `start-after`, the shape those
-services answer whole, as far as they go (a key that extends it ends them). A service lists a key's versions in
-one order (S3 newest first; Backblaze B2's order once its pages are repaired) and an early final page is a
-prefix of that listing, so the chain's versions of the key are a prefix of them and a cut takes a tail: the
-chain's last version of the key (on the page, held, or emitted while its group was open) is looked for by its
-identity (`Description.GroupID`, S3's version id), and a version after it is a cut (`end_check.groups_cut`),
-answered as keys following the key. A version written since the chain listed the key comes before that one where
-the service lists versions in the order they were written (S3), whatever time it carries, and a deleted version
-is not looked for, so neither is a cut; that version itself
-deleted cannot be told from a cut and is answered as one (`end_check.group_anchor_gone`,
-`TestEndCheckLastKeyVersionsDeleted`). The confirmation trusts the key's own listing: a service whose listing of
+services answer whole, as far as they go (a key that extends it ends them). The check rests on one premise: the
+provider hands the engine a key's versions in one order, the same in every listing (S3 newest first), and an
+early final page is a prefix of that listing, so the chain's versions of the key are a prefix of them in the
+order the engine sees them, after any repair the provider makes, and a cut takes a tail. The chain's last version
+of the key (on the page, held, or emitted while its group was open) is looked for by its identity
+(`Description.GroupID`, S3's version id, delete markers' included), and a version after it is a cut
+(`end_check.groups_cut`), answered as keys following the key. The identity must be unique among a key's versions
+and stable across requests: the search takes the first version that carries it, at or before the chain's last,
+so two versions listed together that share one can only make a false stop; an identity that an older version
+took over after the chain's last was deleted could hide a cut. A version written since the chain listed the key
+comes before that one where the service lists versions in the order they were written (S3), whatever time it
+carries, and a deleted version is not looked for, so neither is a cut; that version itself deleted cannot be told
+from a cut and is answered as one (`end_check.group_anchor_gone`, `TestEndCheckLastKeyVersionsDeleted`). On
+Backblaze B2 the premise holds for the order after Swath's repair, which sorts each page (B2's own pages put
+delete markers first): a B2 page cut early in B2's wire order need not be a prefix after the repair, and such a
+cut is not detected; B2 is not known to end listings early. The confirmation trusts the key's own listing: a service whose listing of
 the key's prefix is itself short is not detected, and a key with more versions than a page is confirmed across
 pages by the service's own markers (`key-marker` and `version-id-marker`), a request shape not measured on the
 services that end listings early. On a correct service that is one request a claim where the key's versions fit a
