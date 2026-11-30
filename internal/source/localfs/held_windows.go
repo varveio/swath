@@ -41,8 +41,6 @@ func OpenDir(root *os.File, prefix string, opt Options) (*Opened, error) {
 		return nil, errors.New("localfs: a held root needs a stat tier")
 	case Statx:
 		return nil, errors.New("the statx tier needs the Linux engine")
-	case Links:
-		return nil, errors.New("localfs: a held root on Windows uses the stat tier")
 	}
 	opt.OneFilesystem = true
 	p := &Provider{
@@ -253,6 +251,9 @@ func (o *Opened) Lookup(ctx context.Context, key string) (LookupResult, error) {
 	defer p.closeHeld(h)
 	var row Row
 	heldEntryInfo(h, info, &row.Data)
+	if p.opt.Fields == Links {
+		fillHeldIdentity(info, &row.Data)
+	}
 	if row.Data.Kind != KindDir && strings.HasSuffix(key, "/") {
 		return LookupResult{State: listing.LookupAbsent}, nil
 	}
@@ -261,9 +262,7 @@ func (o *Opened) Lookup(ctx context.Context, key string) (LookupResult, error) {
 		row.Key += "/"
 	}
 	if row.Data.Kind == KindSymlink && p.opt.LinkTarget {
-		if target, err := heldLinkTarget(h); err == nil {
-			row.Data.LinkTarget, row.Data.Present = target, row.Data.Present|HasLink
-		}
+		_ = fillHeldLinkTarget(h, &row.Data)
 	}
 	return LookupResult{State: listing.LookupPresent, Row: row}, nil
 }
@@ -293,7 +292,7 @@ func heldEntryInfo(h windows.Handle, info windows.ByHandleFileInformation, e *En
 		FileAttributes: info.FileAttributes,
 		CreationTime:   syscall.Filetime(info.CreationTime), LastAccessTime: syscall.Filetime(info.LastAccessTime),
 		LastWriteTime: syscall.Filetime(info.LastWriteTime), FileSizeHigh: info.FileSizeHigh, FileSizeLow: info.FileSizeLow,
-	}, FileID: int64(info.FileIndexHigh)<<32 | int64(info.FileIndexLow)}}
+	}, FileID: handleFileIndex(info)}}
 	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 		var tag struct{ attributes, tag uint32 }
 		if windows.GetFileInformationByHandleEx(h, windows.FileAttributeTagInfo, (*byte)(unsafe.Pointer(&tag)), uint32(unsafe.Sizeof(tag))) == nil {
@@ -311,13 +310,8 @@ func heldEntryInfo(h windows.Handle, info windows.ByHandleFileInformation, e *En
 }
 
 func heldAllocation(h windows.Handle) (int64, bool) {
-	var standard struct {
-		allocation, size   int64
-		links              uint32
-		deleted, directory uint8
-	}
-	err := windows.GetFileInformationByHandleEx(h, windows.FileStandardInfo, (*byte)(unsafe.Pointer(&standard)), uint32(unsafe.Sizeof(standard)))
-	return standard.allocation, err == nil
+	standard, err := readHandleStandard(h)
+	return standard.alloc, err == nil
 }
 
 func heldReparseKind(info *winInfo, e *Entry) {
@@ -472,6 +466,7 @@ func (p *Provider) expandNative(ctx context.Context, r Range, emit source.Emitte
 	if err != nil {
 		p.readFailed(r, st, err)
 	}
+	parent := windows.Handle(f.Fd())
 	rows := make([]Row, 0, len(ents))
 	for _, d := range ents {
 		if err := ctx.Err(); err != nil {
@@ -481,22 +476,20 @@ func (p *Provider) expandNative(ctx context.Context, r Range, emit source.Emitte
 		e := d.(*winEntry)
 		fromFileInfo(&row.Data, e)
 		heldReparseKind(&e.info, &row.Data)
-		switch row.Data.Kind {
-		case KindDir:
+		if row.Data.Kind == KindDir {
 			row.Key += "/"
-			fillHeldDirBlocks(p, windows.Handle(f.Fd()), d.Name(), &row.Data)
-		case KindSymlink:
-			if p.opt.LinkTarget {
-				h, err := openHeldName(windows.Handle(f.Fd()), d.Name())
-				if err == nil {
-					target, targetErr := heldLinkTarget(h)
-					windows.CloseHandle(h)
-					if targetErr == nil {
-						row.Data.LinkTarget, row.Data.Present = target, row.Data.Present|HasLink
-						break
-					}
-					err = targetErr
-				}
+		}
+		if p.opt.Fields == Links {
+			p.fillHeldLinks(parent, e, &row, st)
+		} else if row.Data.Kind == KindDir {
+			fillHeldDirBlocks(p, parent, d.Name(), &row.Data)
+		} else if row.Data.Kind == KindSymlink && p.opt.LinkTarget {
+			h, err := openHeldName(parent, d.Name())
+			if err == nil {
+				err = fillHeldLinkTarget(h, &row.Data)
+				windows.CloseHandle(h)
+			}
+			if err != nil {
 				st.note(&st.ReadlinkErrors, row.Key, err)
 			}
 		}
@@ -508,6 +501,72 @@ func (p *Provider) expandNative(ctx context.Context, r Range, emit source.Emitte
 		tree.SortRows(rows)
 	}
 	return p.emit(r, nil, rows, emit, st)
+}
+
+// fillHeldLinks supplements enumeration metadata from the same entry, opened
+// relative to parent with reparse traversal disabled.
+func (p *Provider) fillHeldLinks(parent windows.Handle, listed *winEntry, row *Row, st *Stats) {
+	e := &row.Data
+	if e.Kind == KindDir {
+		st.Handles.Dirs++
+		e.Present &^= HasBlocks
+	} else {
+		st.Handles.Files++
+	}
+
+	h, err := openHeldName(parent, listed.name)
+	if err != nil {
+		st.Handles.fail(err)
+		return
+	}
+	defer windows.CloseHandle(h)
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+		st.Handles.fail(err)
+		return
+	}
+	if int64(info.VolumeSerialNumber) != p.dev {
+		st.Handles.fail(errOtherDevice)
+		return
+	}
+	if (info.FileAttributes^listed.info.FileAttributes)&surrogateDirectory != 0 ||
+		e.Has(HasInode) && handleFileIndex(info) != e.Inode {
+		st.Handles.fail(errHandleChanged)
+		return
+	}
+
+	fillHeldIdentity(info, e)
+	standard, err := readHandleStandard(h)
+	if err != nil {
+		st.Handles.fail(err)
+	} else {
+		e.Blocks, e.Present = standard.alloc, e.Present|HasBlocks
+		if e.Kind != KindDir {
+			e.Size = standard.size
+		}
+	}
+	if e.Kind == KindSymlink && p.opt.LinkTarget {
+		if err := fillHeldLinkTarget(h, e); err != nil {
+			st.note(&st.ReadlinkErrors, row.Key, err)
+		}
+	}
+}
+
+func fillHeldIdentity(info windows.ByHandleFileInformation, e *Entry) {
+	e.Dev = int64(info.VolumeSerialNumber)
+	e.Nlink = info.NumberOfLinks
+	e.Present |= HasDev | HasNlink
+	if index := handleFileIndex(info); index != 0 {
+		e.Inode, e.Present = index, e.Present|HasInode
+	}
+}
+
+func fillHeldLinkTarget(h windows.Handle, e *Entry) error {
+	target, err := heldLinkTarget(h)
+	if err == nil {
+		e.LinkTarget, e.Present = target, e.Present|HasLink
+	}
+	return err
 }
 
 // fillHeldDirBlocks supplements enumeration metadata with allocation from
@@ -524,7 +583,7 @@ func fillHeldDirBlocks(p *Provider, parent windows.Handle, name string, e *Entry
 		int64(info.VolumeSerialNumber) != p.dev {
 		return
 	}
-	id := int64(info.FileIndexHigh)<<32 | int64(info.FileIndexLow)
+	id := handleFileIndex(info)
 	if e.Has(HasInode) && e.Inode != id {
 		return
 	}

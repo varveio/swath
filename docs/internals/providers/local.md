@@ -171,10 +171,15 @@ is submitted, even if submission returns an error.
   On Windows, the caller supplies a directory handle. `NtCreateFile` opens each component relative to that
   handle or to a verified child handle, with reparse processing disabled. On older Windows that rejects
   `OBJ_DONT_REPARSE`, it retries the relative open with `FILE_OPEN_REPARSE_POINT` and checks the returned handle.
-  Swath compares the volume serial
-  on each handle, refuses to enter any reparse point, and reports a junction or symbolic link at the key as a
+  Swath compares the volume serial returned by `GetFileInformationByHandle` against the held root,
+  refuses to enter any reparse point, and reports a junction or symbolic link at the key as a
   leaf. A reparse point on the way yields unknown. A missing name or ordinary non-directory ancestor yields
   absent. The walker opens independent enumeration handles and records its opens and failures in `dir_opens`.
+  At the links tier it opens each entry relative to its enumerating directory, with the same no-follow
+  flags. It checks the volume serial, directory and reparse attributes, and any file index from enumeration
+  before using the handle's volume serial, file index and link count. The same handle supplies current
+  allocation and size and any requested reparse target. These entry reads are counted in `entry_handles`.
+  Lookup at the links tier reports identity and link count from the handle it already opened.
 - **A held root's dataset** (`OpenHeld`, Linux, macOS and Windows; `command.ListOptions.Root`, through
   `registry.Request.Held`). `OpenDir` of the whole held tree, with a key base and a label. The key base (`""`
   or a directory key, `HeldRoot.Prefix`) starts every key and is the coverage's prefix, so the manifest's scope;
