@@ -80,7 +80,8 @@ func TestEndCheckCatchesOmission(t *testing.T) {
 // witness that keeps a chain going, but a store that still ends the
 // listing below one when asked again omits it: live on MinIO, a run within
 // a minute of the writes exited 0 with 13,600 of 16,000 keys, every key
-// too young to count.
+// too young to count. Here the folders the seed lists are the witnesses;
+// TestEndCheckYoungKeyOnly has a young key alone.
 func TestEndCheckYoungKeysOmitted(t *testing.T) {
 	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
 	keys := naraShape(1500)
@@ -98,6 +99,34 @@ func TestEndCheckYoungKeysOmitted(t *testing.T) {
 		if st := p.Stats(); !errors.Is(err, source.ErrOmitted) || st.Get(cEndYoung) == 0 {
 			t.Fatalf("workers %d: %d of %d keys, err %v, young %d: want ErrOmitted", w, len(c.rows), len(keys), err, st.Get(cEndYoung))
 		}
+	}
+}
+
+// TestEndCheckYoungKeyOnly: the only key after the claim, b/1, is young,
+// and no folder was listed: the ladder finds nothing from before the run
+// and confirms the claim, but the run has seen b/1 past it, and a store
+// that keeps ending the listing after a/1 below it omits it: the run stops
+// with omitted_keys, nothing emitted.
+func TestEndCheckYoungKeyOnly(t *testing.T) {
+	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	api := &aged{newSorted([]string{"a/1", "b/1"}, false, 1), map[string]bool{"b/1": true}}
+	inner := fetchFrom(api)
+	omits := func(ctx context.Context, q *Query) (*Page[Object], error) {
+		if q.Prefix == "" && q.After == "a/1" && q.Token == "" {
+			return &Page[Object]{}, nil
+		}
+		return inner(ctx, q)
+	}
+	p, err := New(Options{Workers: 1}, Description[Object]{Target: "test", Listing: Listing, Unbounded: true,
+		Modified: func(o *Object) int64 { return o.Size }}, omits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &batches{}
+	err = p.expandRange(t.Context(), Range{lo: "a/1", open: true, id: 1, born: fromSeed}, b)
+	if st := p.Stats(); !errors.Is(err, source.ErrOmitted) || st.Get(cEndYoung) == 0 || st.Get(cEndLadders) != 1 || len(b.keys) != 0 {
+		t.Fatalf("err %v, listed %q, young witnesses %d, ladders %d: want omitted_keys after the ladder, nothing listed",
+			err, b.keys, st.Get(cEndYoung), st.Get(cEndLadders))
 	}
 }
 

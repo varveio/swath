@@ -152,62 +152,86 @@ func (a *aged) List(ctx context.Context, in *keyrangetest.ListInput) (*keyranget
 	return out, nil
 }
 
-// TestEndCheckYoungRowsHideOlder: a young key first does not hide older
-// keys behind it, in a ladder's step or in the pages asked again: older
-// keys after the claim prove it wrong, and the chain goes on.
+// TestEndCheckYoungRowsHideOlder: young keys first do not hide an older
+// key behind them, on a search's first page or on the pages it reads on
+// (page size 1: the older key b/z on the thirteenth): in a ladder's step
+// (no floor), and in the claim asked again after a young witness (a floor
+// stands for the ladder). The older key proves the claim wrong, and the
+// chain goes on. Without one, the answer asked again that reaches the
+// young witness c/9, pages on, settles the claim: it stands.
 func TestEndCheckYoungRowsHideOlder(t *testing.T) {
 	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
-	keys := []string{"a/1", "a/2", "a/3"}
 	young := map[string]bool{"c/9": true}
+	var burst []string
 	for i := range 12 {
 		k := "b/" + string(rune('a'+i))
-		keys, young[k] = append(keys, k), true
+		burst, young[k] = append(burst, k), true
 	}
-	keys = append(keys, "b/z", "c/9") // b/z is older, behind twelve young keys
-	for _, witness := range []string{"", "c/9"} {
-		api := &aged{newSorted(keys, false, 1), young}
-		p, err := New(Options{Workers: 1}, Description[Object]{Target: "test", Listing: Listing, Unbounded: true,
-			Modified: func(o *Object) int64 { return o.Size }}, fetchFrom(api))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if witness != "" {
-			p.witness(&Page[Object]{Rows: []Row{{Key: witness, Data: Object{Size: time.Now().UnixMicro()}}}})
-		}
-		more, _, err := checkEndOnce(t.Context(), p, &Query{After: "a/1", Max: 5}, &Page[Object]{Rows: []Row{{Key: "a/3"}}}, "a/1")
-		if err != nil || !more {
-			t.Errorf("witness %q: more %v, err %v: the older key b/z after the claim was not found", witness, more, err)
+	for _, page := range []int{1000, 1} {
+		for _, tc := range []struct {
+			witness, floor string
+			older          bool // b/z, from before the run, follows the young keys
+		}{
+			{"", "", true}, {"c/9", "", true}, // the ladder's step reads on
+			{"c/9", "a/1", true}, {"c/9", "a/1", false}, // the claim asked again reads on
+		} {
+			keys := append([]string{"a/1", "a/2", "a/3", "c/9"}, burst...)
+			if tc.older {
+				keys = append(keys, "b/z")
+			}
+			api := &aged{newSorted(keys, false, 1), young}
+			p, err := New(Options{Workers: 1, PageSize: page}, Description[Object]{Target: "test", Listing: Listing, Unbounded: true,
+				Modified: func(o *Object) int64 { return o.Size }}, fetchFrom(api))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.witness != "" {
+				p.witness(&Page[Object]{Rows: []Row{{Key: tc.witness, Data: Object{Size: time.Now().UnixMicro()}}}})
+			}
+			if tc.floor != "" {
+				lower(&p.seen.floor, tc.floor)
+			}
+			more, _, err := checkEndOnce(t.Context(), p, &Query{After: "a/1", Max: page}, &Page[Object]{Rows: []Row{{Key: "a/3"}}}, "a/1")
+			if st := p.Stats(); err != nil || more != tc.older || tc.floor != "" && st.Get(cEndLadders) != 0 {
+				t.Errorf("page %d, witness %q, floor %q, older %v: more %v, err %v, ladders %d: want more %v (b/z after the claim found)",
+					page, tc.witness, tc.floor, tc.older, more, err, st.Get(cEndLadders), tc.older)
+			}
 		}
 	}
 }
 
-// TestEndCheckYoungNewestVersion: a witness whose newest version is young
-// but which has an older one is a witness from before the run: a store
-// that answers the claim again with the young version alone, final, still
-// omits the older one, and the run stops.
+// TestEndCheckYoungNewestVersion: a witness whose newest versions are
+// young but which has an older one is a witness from before the run, also
+// where the older one lies pages past the first (six young versions at
+// page size 1): a store that answers the claim again with the young
+// version alone, final, still omits the older one, and the run stops: an
+// omission, not an end left unconfirmed.
 func TestEndCheckYoungNewestVersion(t *testing.T) {
 	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
-	v := newVersioned([]string{"a", "c"}, func(i int) int { return 1 + i }, 1) // c: rows 1 (newest, young) and 2
-	f := &lying{versioned: v}
-	p, err := New(Options{Workers: 1, PageSize: 10}, Description[Object]{Target: "test", Listing: Listing, Groups: true, Unbounded: true,
-		Detach: groupSchema.Detach, Modified: func(o *Object) int64 {
-			if o.Size == 1 {
-				return time.Now().UnixMicro()
+	for _, tc := range []struct{ young, page int }{{1, 10}, {6, 1}} {
+		v := newVersioned([]string{"a", "c"}, func(i int) int { return 1 + tc.young*i }, 1) // c: rows 1..young (newest, young), then one old
+		f := &lying{versioned: v}
+		p, err := New(Options{Workers: 1, PageSize: tc.page}, Description[Object]{Target: "test", Listing: Listing, Groups: true, Unbounded: true,
+			Detach: groupSchema.Detach, Modified: func(o *Object) int64 {
+				if o.Size >= 1 && o.Size <= int64(tc.young) {
+					return time.Now().UnixMicro()
+				}
+				return 1
+			}}, func(ctx context.Context, q *Query) (*Page[Object], error) {
+			if q.After == "a" && q.Token == "" && q.Prefix == "" {
+				return &Page[Object]{Rows: []Row{v.rows[1]}}, nil // c's newest version, final: the older ones omitted
 			}
-			return 1
-		}}, func(ctx context.Context, q *Query) (*Page[Object], error) {
-		if q.After == "a" && q.Token == "" && q.Prefix == "" {
-			return &Page[Object]{Rows: []Row{v.rows[1]}}, nil // c's newest version, final: the older one omitted
+			return f.fetch(ctx, q)
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		return f.fetch(ctx, q)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.witness(&Page[Object]{Rows: v.rows[1:]})
-	more, _, err := checkEndOnce(t.Context(), p, &Query{After: "a", Max: 10}, &Page[Object]{}, "a")
-	if !errors.Is(err, source.ErrOmitted) {
-		t.Fatalf("more %v, err %v: want omitted_keys, c's older version is not listed", more, err)
+		p.witness(&Page[Object]{Rows: v.rows[1:]})
+		more, _, err := checkEndOnce(t.Context(), p, &Query{After: "a", Max: 10}, &Page[Object]{}, "a")
+		if st := p.Stats(); !errors.Is(err, source.ErrOmitted) || st.Get(cEndOmitted) != 1 || st.Get(cEndUnconfirmed) != 0 {
+			t.Errorf("%d young versions, page %d: more %v, err %v, omitted %d, unconfirmed %d: want omitted_keys, c's older version is not listed",
+				tc.young, tc.page, more, err, st.Get(cEndOmitted), st.Get(cEndUnconfirmed))
+		}
 	}
 }
 
