@@ -172,3 +172,19 @@ func TestReportReadOnlyNeedsJournal(t *testing.T) {
 		t.Errorf("the command judges the prefix without the journal:\n%s", got)
 	}
 }
+
+// TestReportRefusedKeysOfAConformingCheck: a check that conformed on the
+// fixture keys the store took, with others refused, is not a plain pass:
+// it is listed with what it could not judge, its refused keys included.
+func TestReportRefusedKeysOfAConformingCheck(t *testing.T) {
+	rc := &receipt{Tool: "swath-s3check", Started: nowForTest, Endpoint: "https://s3.example.com", Region: "r", Bucket: "b",
+		Prefix: "swath-s3check/20261129T120000Z-beef/", Config: &runConfig{Seed: defaultSeed},
+		Results: []*result{{ID: "token-resume", Verdict: conforms, Refused: []string{`"c.": 400 InvalidRequest`}}}}
+	got := renderReceipt(t, rc)
+	if !strings.Contains(got, "`token-resume`: refused fixture key: \"c.\": 400 InvalidRequest") {
+		t.Errorf("the refused key is not named:\n%s", got)
+	}
+	if strings.Contains(got, "## Checks that conformed\n\n`token-resume`") {
+		t.Errorf("listed as a plain pass:\n%s", got)
+	}
+}

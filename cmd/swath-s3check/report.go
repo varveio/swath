@@ -56,7 +56,7 @@ func report(w io.Writer, file string) error {
 		switch {
 		case res.Verdict != conforms:
 			odd = append(odd, res)
-		case len(res.Findings) > 0:
+		case len(res.Findings) > 0 || len(res.Refused) > 0:
 			partly = append(partly, res)
 		default:
 			ok = append(ok, res)
@@ -136,7 +136,11 @@ func report(w io.Writer, file string) error {
 		if len(partly) > 0 {
 			p("These conformed on what they could judge; what they could not is named:\n\n")
 			for _, res := range partly {
-				p("- `%s`: %s\n", res.ID, mdText(strings.Join(res.Findings, "; ")))
+				notes := slices.Clone(res.Findings)
+				for _, k := range res.Refused {
+					notes = append(notes, "refused fixture key: "+k)
+				}
+				p("- `%s`: %s\n", res.ID, mdText(strings.Join(notes, "; ")))
 			}
 			p("\n")
 		}
