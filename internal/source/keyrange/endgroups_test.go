@@ -4,10 +4,34 @@
 package keyrange
 
 import (
+	"context"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
+
+// lying answers through v, except the first request lie matches, which
+// gets lie's page instead: a service that ends a listing early once.
+type lying struct {
+	*versioned
+	match func(q *Query) bool
+	page  func(v *versioned) *Page[Object]
+	mu    sync.Mutex
+	done  bool
+}
+
+func (f *lying) fetch(ctx context.Context, q *Query) (*Page[Object], error) {
+	f.mu.Lock()
+	hit := !f.done && f.match != nil && f.match(q)
+	f.done = f.done || hit
+	f.mu.Unlock()
+	if hit {
+		return f.page(f.versioned), nil
+	}
+	return f.versioned.fetch(ctx, q)
+}
 
 // endGroupEngine is a versions engine with the end check, whose bounds
 // refuse control characters, as S3's do.
@@ -43,5 +67,28 @@ func TestEndCheckUnsafeTerminalVersions(t *testing.T) {
 		if st := p.Stats(); st.Get(cEndLadders) == 0 {
 			t.Fatalf("page %d: no ladder: the unsafe key's claim was not checked", page)
 		}
+	}
+}
+
+// TestEndCheckGroupCutAtBound: a page the service calls final that ends
+// inside the versions of the range's upper bound does not complete it:
+// only a key past hi does. The bound's versions are listed whole.
+func TestEndCheckGroupCutAtBound(t *testing.T) {
+	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	v := newVersioned([]string{"a/1", "b", "c"}, func(i int) int { return []int{1, 3, 1}[i] }, 1)
+	f := &lying{versioned: v, match: func(q *Query) bool { return q.After == "a/1" && q.Token == "" },
+		page: func(v *versioned) *Page[Object] { return &Page[Object]{Rows: []Row{v.rows[1]}} }} // b's first version, final
+	p := endGroupEngine(t, f.fetch, Options{Workers: 1, PageSize: 10})
+	p.witness(&Page[Object]{Rows: []Row{v.rows[4]}}) // c, listed by the range above
+	b := &batches{}
+	if err := p.expandRange(t.Context(), Range{lo: "a/1", hi: "b", id: 1, born: fromSeed}, b); err != nil {
+		t.Fatal(err)
+	}
+	var got []int64
+	for _, r := range b.rowsOf() {
+		got = append(got, r.Data.Size)
+	}
+	if want := []int64{1, 2, 3}; !slices.Equal(got, want) || !f.done {
+		t.Fatalf("emitted rows %v, want b's three versions %v (lie told %v)", got, want, f.done)
 	}
 }

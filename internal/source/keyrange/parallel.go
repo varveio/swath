@@ -611,8 +611,14 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 		// follow it after all: the page is not final, and the chain goes on
 		// after its last key.
 		restart := ""
-		// A page that reaches hi ends the range whatever follows it.
-		atHi := !r.open && len(out.Rows) > 0 && out.Rows[len(out.Rows)-1].Key >= r.hi
+		// A page that reaches hi ends the range whatever follows it; in
+		// group mode only a key past hi does, since a page that ends on hi
+		// may have cut its versions.
+		atHi := false
+		if n := len(out.Rows); !r.open && n > 0 {
+			last := out.Rows[n-1].Key
+			atHi = last > r.hi || last == r.hi && !p.d.Groups
+		}
 		if !out.Truncated && afterKey && !atHi && !r.scoped && p.endChecks() {
 			// The chain started after a key and the service says the scope
 			// ends here: checked before the range declares its end. In group
