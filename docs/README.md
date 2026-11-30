@@ -15,6 +15,8 @@ Parquet inventories. Releases are published on the [releases page](https://githu
 
 - [Sources](sources/README.md): Amazon S3 and S3-compatible stores, Google Cloud Storage, Azure Blob Storage, Vercel Blob, and local
   and mounted filesystems: URLs, credentials, permissions, endpoints, requests.
+  - [Check an S3 implementation's listing](sources/s3check.md): `swath-s3check`, for those who build or run an
+    S3-compatible store, and [the stores checked so far](sources/s3-compatible.md).
 - [Output](output.md): text rows (table, TSV, JSONL), the fields of `swath du`'s rows, reading them in DuckDB,
   when to write a dataset.
 - [Total a source](totals.md): `swath du`, the view of where the bytes are, totals per prefix, totals from a

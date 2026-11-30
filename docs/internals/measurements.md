@@ -31,12 +31,13 @@ What each store did, run by run, is on the published page
 This section keeps the builds behind that page's table, and AWS's own unsigned answers, which settle what several
 checks expect.
 
-**Builds.** The AWS S3 row: a build of a commit that is not in this repository (the tool was then named
+**Builds.** The AWS S3 row: `BUILD`, on 2026-11-30; all 26 checks conform (1,734 PUTs, 1,954 requests). An
+earlier AWS S3 run, on 2026-11-29: a build of a commit that is not in this repository (the tool was then named
 `s3compat`), with uncommitted changes, started 13:45 UTC; 27 checks, among them a race of a plain PUT with a
 multipart upload since removed; `key-charset` without its `d//x` probe, `conditional-put` without its read-backs.
 The R2, Tigris, Ceph RGW, LocalStack, Garage, moto and s3proxy rows: `b9219428`, started 20:24 to 20:32 UTC; 26
 checks. The MinIO, SeaweedFS and versitygw rows: `5c0ee0b2` with uncommitted changes, started 20:14 to 20:19 UTC;
-26 checks. Between the AWS build and `b9219428` the checker began to report an entry at or before `start-after`
+26 checks. Between that earlier AWS build and `b9219428` the checker began to report an entry at or before `start-after`
 as a stop, not silent; a 200 whose body XML 1.0 cannot carry as a stop, not an error; the three rules AWS
 documents (1,000 keys a page; no common prefix at or before `start-after`; common prefixes in byte order) as
 deviations, not differences; and a 403 to a signed invalid-UTF-8 prefix, when the same credentials list a valid
