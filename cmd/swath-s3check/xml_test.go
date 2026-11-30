@@ -20,6 +20,12 @@ func TestUnXML(t *testing.T) {
 		{"<A><K>&#31;</K></A>", "K", true},
 		{"<A><K>&#9;&#10;&#13;&#x9;&#xA;&#xD;&#32;&#x20;</K></A>", "", false},
 		{"<A><K>tab\there</K></A>", "", false},
+		{"<A><K>&#65535;</K></A>", "K", true},
+		{"<A><K>&#xFFFE;</K></A>", "K", true},
+		{"<A><K>&#xd800;</K></A>", "K", true}, // a surrogate
+		{"<A><K>&#x110000;</K></A>", "K", true},
+		{"<A><K>&#99999999999999999999;</K></A>", "K", true},
+		{"<A><K>&#xD7FF;&#xE000;&#xFFFD;&#x10000;&#1114111;&#x00041;</K></A>", "", false},
 	} {
 		elem, bad := unXML([]byte(c.body))
 		if bad != c.bad || elem != c.elem {

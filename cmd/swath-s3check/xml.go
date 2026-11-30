@@ -9,6 +9,9 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
+	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -173,28 +176,42 @@ func xmlCarries(s string) bool {
 	return true
 }
 
-// xmlChar reports whether XML 1.0 allows r: no C0 control but tab,
-// newline and carriage return, not U+FFFE or U+FFFF.
+// xmlChar reports whether XML 1.0's Char allows r: tab, newline,
+// carriage return, U+0020 to U+D7FF, U+E000 to U+FFFD, and U+10000 to
+// U+10FFFF (so no other C0 control, surrogate, U+FFFE or U+FFFF).
 func xmlChar(r rune) bool {
-	switch r {
-	case '\t', '\n', '\r':
+	switch {
+	case r == '\t', r == '\n', r == '\r':
 		return true
-	case 0xFFFE, 0xFFFF:
+	case r < 0x20, r >= 0xD800 && r <= 0xDFFF, r == 0xFFFE, r == 0xFFFF:
 		return false
 	}
-	return r >= 0x20
+	return r <= unicode.MaxRune
 }
 
-// cref is a character reference to a character XML 1.0 does not allow.
-var cref = regexp.MustCompile(`&#(x0*[0-8bBcCeEfF]|x0*1[0-9a-fA-F]|0*[0-8]|0*1[124-9]|0*2[0-9]|0*3[01]);`)
+// cref is a numeric character reference; badRef judges its value.
+var cref = regexp.MustCompile(`&#(x[0-9a-fA-F]+|[0-9]+);`)
+
+// badRef is the offset of the first character reference in body to a
+// character XML 1.0 does not allow, or -1.
+func badRef(body []byte) int {
+	for _, m := range cref.FindAllSubmatchIndex(body, -1) {
+		num, base := string(body[m[2]:m[3]]), 10
+		if h, ok := strings.CutPrefix(num, "x"); ok {
+			num, base = h, 16
+		}
+		v, err := strconv.ParseUint(num, base, 32)
+		if err != nil || v > unicode.MaxRune || !xmlChar(rune(v)) {
+			return m[0]
+		}
+	}
+	return -1
+}
 
 // unXML finds the first thing in body XML 1.0 cannot carry and the
 // element holding it.
 func unXML(body []byte) (string, bool) {
-	at := -1
-	if m := cref.FindIndex(body); m != nil {
-		at = m[0]
-	}
+	at := badRef(body)
 	for i := 0; i < len(body) && (at < 0 || i < at); {
 		r, n := utf8.DecodeRune(body[i:])
 		if r == utf8.RuneError && n == 1 || !xmlChar(r) {

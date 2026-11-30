@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -47,5 +48,20 @@ func TestFinalPageWithToken(t *testing.T) {
 	res := e.r.run(context.Background(), []check{walkCheck})[0]
 	if res.Verdict != deviates || res.Severity != stop {
 		t.Errorf("got %s %s %v, want deviates stop", res.Verdict, res.Severity, res.Findings)
+	}
+}
+
+// TestNotXMLForbiddenReference: a listing answered 200 whose token is a
+// character reference to a character XML 1.0 forbids beyond the C0
+// controls (U+FFFF) is the store's: a stop, not an error of the check.
+func TestNotXMLForbiddenReference(t *testing.T) {
+	e := newEnv(t, quirks{})
+	e.f.setAnswer(listAnswer(e, func(_ *http.Request, b []byte) []byte {
+		return bytes.Replace(b, []byte("<IsTruncated>false</IsTruncated>"),
+			[]byte("<IsTruncated>true</IsTruncated><NextContinuationToken>q&#65535;</NextContinuationToken>"), 1)
+	}))
+	res := e.r.run(context.Background(), []check{walkCheck})[0]
+	if res.Verdict != deviates || res.Severity != stop || !strings.Contains(strings.Join(res.Findings, " "), "NextContinuationToken") {
+		t.Errorf("got %s %s %v %q, want deviates stop naming NextContinuationToken", res.Verdict, res.Severity, res.Findings, res.Error)
 	}
 }
