@@ -16,6 +16,7 @@ The library is **experimental**: it is implemented and tested, but its API may c
 | `github.com/varveio/swath/source/gcs` | `Open`, which opens a Google Cloud Storage bucket as a `Source` ([Google Cloud Storage](#google-cloud-storage)) |
 | `github.com/varveio/swath/source/azblob` | `Open`, which opens an Azure Blob Storage container as a `Source` ([Azure Blob Storage](#azure-blob-storage)) |
 | `github.com/varveio/swath/source/local` | `Open`, which opens a directory the program opened as a `Source` ([A local directory](#a-local-directory)) |
+| `github.com/varveio/swath/source/local/patch` | `New`, a `Capture` that writes one directory's walk as a single sorted Parquet part for a dataset the program keeps ([Write a directory's walk as one part](#write-a-directorys-walk-as-one-part)) |
 | `github.com/varveio/swath/command` | `Main`, the whole `swath` command line as a function ([Run the command line](#run-the-command-line)); `List`, one `swath list` run from typed options ([Run a listing from Go](#run-a-listing-from-go)), of a directory the program holds open too ([A directory the program holds open](#a-directory-the-program-holds-open)) |
 | `github.com/varveio/swath/reader/listing` | the requests, results, entries, evidence and error classes ([the listing contract](../reader/README.md#the-listing-contract)) |
 | `github.com/varveio/swath/reader/du` | `New`, a `Tally` that sums a walk's entries per key prefix by du's rules ([Sum a walk as du does](#sum-a-walk-as-du-does)) |
@@ -432,6 +433,47 @@ library guarantees:
 
 To count or trace a call's work, an `objfile.Observer` on its context is told of each page as one list request
 and each lookup as one metadata request, named by the program's key.
+
+### Write a directory's walk as one part
+
+`github.com/varveio/swath/source/local/patch` writes the walk of one directory below the program's directory as a
+single Parquet part, sorted by key, in the schema of a `swath` listing of a local directory and with the footer
+stamps its parts carry. It writes no manifest: a program that keeps a dataset of the directory names the part in
+a SeekParquet manifest of its own, for example to replace that directory's rows with current ones.
+
+```go
+prefix := []byte("logs/2026/")
+capture, err := patch.New(prefix, 64<<20)
+if err != nil {
+	log.Fatal(err)
+}
+summary, err := src.Walk(ctx, listing.WalkRequest{Prefix: prefix}, capture.Add)
+res, err := capture.Write(ctx, "/srv/patches/logs-2026.parquet", summary, err)
+if err != nil {
+	log.Fatal(err)
+}
+```
+
+- **Only a complete walk is written.** `Write` takes the walk's summary and its error. A walk that failed, did not
+  finish or handed on an `Unread` writes nothing and is `patch.ErrIncomplete`, and so is a row without its size,
+  space on disk, modification time, device, inode or link count. An entry of kind `other` or `unknown` is
+  `listing.ErrUnsupported`. An empty directory is written as its own row.
+- **A row holds what the walk reports.** Size, space on disk, modification time, device, inode, link count and a
+  symbolic link's target; the schema's other columns, such as mode and owner, are null.
+- **A byte budget.** `New` takes the most bytes of rows the capture keeps, each row charged 128 bytes plus its
+  key and link target. Past it, `Add` returns `patch.ErrBudget` and the capture writes nothing. The budget does
+  not bound the walk's own memory or the writer's.
+- **Directories above it.** `AddAncestor` adds the row of a directory above the walked one, as the program
+  observed it, to the same part and budget. These rows come first, one each.
+- **An absent directory.** A walk that fails with `listing.ErrNotFound` found the directory absent:
+  `Result.Directory` is nil, and the part holds the added directories alone, or is not written when there are
+  none (`Result.Rows` is 0). Any other failure, `listing.ErrNotDirectory` included, is `patch.ErrIncomplete`.
+- **What a manifest entry needs.** The `Result` has the part's row count, size, first and last keys and SHA-256,
+  the rows of the walked directory (its own row and every row below it) and of each directory above it, as a
+  range of row numbers, and the walk's start and finish.
+- **Durable, never replacing.** The path names nothing yet, or `Write` refuses it. The part is written to a
+  temporary file beside the path, synced, renamed to the path, and the directory synced. When `Write` fails,
+  nothing is left at the path.
 
 ## Run the command line
 

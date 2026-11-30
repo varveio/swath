@@ -7,6 +7,11 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- Package `github.com/varveio/swath/source/local/patch` (experimental) writes a live walk of one local directory,
+  with the rows of directories above it that the program observed, as a single sorted Parquet part in a local
+  listing's schema, for a dataset the program keeps: no manifest. It writes only a complete walk, within a byte
+  budget, durably and never over an existing file, and returns the part's size, keys and digest and the rows each
+  directory occupies in it.
 - Release archives for Windows on ARM (`swath-X.Y.Z-windows-arm64.zip`), built as the other targets are and run
   through the acceptance suite on a Windows ARM runner.
 - `--azure-refuse-hns` (`command.ListOptions.AzureRefuseHNS`, and `source.Options.AzureRefuseHNS` for a live walk)
