@@ -90,8 +90,9 @@ func clip(keys []string) string {
 	return quote(keys...)
 }
 
-// after is the keys above bound, in byte order: S3's start-after.
-func after(keys []string, bound string) []string {
+// keysAfter is the keys above bound, in byte order: what S3 lists from
+// start-after bound.
+func keysAfter(keys []string, bound string) []string {
 	var out []string
 	for _, k := range slices.Sorted(slices.Values(keys)) {
 		if k > bound {
@@ -147,10 +148,8 @@ func checkOrderPrefixKey(t *checkRun) error {
 	if err != nil {
 		return err
 	}
-	if err := t.walkExpect("listing", listQuery{Prefix: t.prefix}, keys); err != nil {
-		return err
-	}
-	return nil
+	_, err = t.walkExpect("listing", listQuery{Prefix: t.prefix}, keys)
+	return err
 }
 
 func checkOrderUnnormalized(t *checkRun) error {
@@ -158,10 +157,8 @@ func checkOrderUnnormalized(t *checkRun) error {
 	if err != nil {
 		return err
 	}
-	if err := t.walkExpect("listing", listQuery{Prefix: t.prefix}, keys); err != nil {
-		return err
-	}
-	return nil
+	_, err = t.walkExpect("listing", listQuery{Prefix: t.prefix}, keys)
+	return err
 }
 
 func checkPrefixRawBytes(t *checkRun) error {
@@ -170,20 +167,10 @@ func checkPrefixRawBytes(t *checkRun) error {
 		return err
 	}
 	for _, p := range []string{"e", "\u00e9", "e\u0301"} {
-		got, _, err := t.walk(listQuery{Prefix: t.key(p)})
-		if errors.Is(err, errStopped) {
-			continue // recorded; the other listings still count
-		}
-		if err != nil {
+		want := slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return !strings.HasPrefix(k, t.key(p)) })
+		if _, err := t.walkExpect(fmt.Sprintf("prefix %s", quote(p)), listQuery{Prefix: t.key(p)}, want); err != nil {
 			return err
 		}
-		var want []string
-		for _, k := range keys {
-			if strings.HasPrefix(k, t.key(p)) {
-				want = append(want, k)
-			}
-		}
-		t.expect(fmt.Sprintf("prefix %s", quote(p)), got, want)
 	}
 	return nil
 }
@@ -274,7 +261,7 @@ func checkStartAfterExclusive(t *checkRun) error {
 		return err
 	}
 	for _, b := range []string{t.key("b"), t.key("c"), t.prefix, strings.TrimSuffix(t.prefix, "/"), t.key("z"), t.key("e")} {
-		if err := t.walkExpect("start-after "+quote(t.rel(b)), listQuery{Prefix: t.prefix, StartAfter: b}, after(keys, b)); err != nil {
+		if _, err := t.walkExpect("start-after "+quote(t.rel(b)), listQuery{Prefix: t.prefix, StartAfter: b}, keysAfter(keys, b)); err != nil {
 			return err
 		}
 	}
@@ -287,7 +274,7 @@ func checkStartAfterByteOrder(t *checkRun) error {
 		return err
 	}
 	for _, b := range []string{"q:7", "q", "q9"} {
-		if err := t.walkExpect("start-after "+quote(b), listQuery{Prefix: t.prefix, StartAfter: t.key(b)}, after(keys, t.key(b))); err != nil {
+		if _, err := t.walkExpect("start-after "+quote(b), listQuery{Prefix: t.prefix, StartAfter: t.key(b)}, keysAfter(keys, t.key(b))); err != nil {
 			return err
 		}
 	}
@@ -307,7 +294,7 @@ func checkStartAfterInFolder(t *checkRun) error {
 		bound string
 		max   int
 	}{{"a/", 5}, {"a/", 10}, {"a/1", 5}} {
-		if err := t.walkExpect(fmt.Sprintf("start-after %s at max-keys %d", quote(c.bound), c.max), listQuery{Prefix: t.prefix, StartAfter: t.key(c.bound), MaxKeys: c.max}, after(keys, t.key(c.bound))); err != nil {
+		if _, err := t.walkExpect(fmt.Sprintf("start-after %s at max-keys %d", quote(c.bound), c.max), listQuery{Prefix: t.prefix, StartAfter: t.key(c.bound), MaxKeys: c.max}, keysAfter(keys, t.key(c.bound))); err != nil {
 			return err
 		}
 	}
@@ -327,7 +314,7 @@ func checkStartAfterTokens(t *checkRun) error {
 		bound string
 		max   int
 	}{{"d/", 3}, {"d/4", 2}, {"d/", 1}} {
-		if err := t.walkExpect(fmt.Sprintf("start-after %s by tokens at max-keys %d", quote(c.bound), c.max), listQuery{Prefix: t.prefix, StartAfter: t.key(c.bound), MaxKeys: c.max}, after(keys, t.key(c.bound))); err != nil {
+		if _, err := t.walkExpect(fmt.Sprintf("start-after %s by tokens at max-keys %d", quote(c.bound), c.max), listQuery{Prefix: t.prefix, StartAfter: t.key(c.bound), MaxKeys: c.max}, keysAfter(keys, t.key(c.bound))); err != nil {
 			return err
 		}
 	}
@@ -345,7 +332,7 @@ func checkBoundsSpecial(t *checkRun) error {
 		if n != "" {
 			q.StartAfter = t.key(n)
 		}
-		if err := t.walkExpect("start-after "+quote(n), q, after(keys, q.StartAfter)); err != nil {
+		if _, err := t.walkExpect("start-after "+quote(n), q, keysAfter(keys, q.StartAfter)); err != nil {
 			return err
 		}
 	}
@@ -358,15 +345,12 @@ func checkDelimiterSpellings(t *checkRun) error {
 		return err
 	}
 	p, err := t.listAll(listQuery{Prefix: t.prefix, Delimiter: "/"})
-	switch {
-	case errors.Is(err, errStopped):
-		return nil // recorded
-	case err != nil:
-		return err
+	if p == nil {
+		return err // nil: the walk stopped early, its finding recorded
 	}
 	t.expectDelimited("delimiter /", "/", p, rollup(keys, t.prefix, "/", ""))
 	for _, f := range []string{"e\u0301/", "\u00e9/"} {
-		if err := t.walkExpect("folder "+quote(f), listQuery{Prefix: t.key(f), Delimiter: "/"}, rollup(keys, t.key(f), "/", "")); err != nil {
+		if _, err := t.walkExpect("folder "+quote(f), listQuery{Prefix: t.key(f), Delimiter: "/"}, rollup(keys, t.key(f), "/", "")); err != nil {
 			return err
 		}
 	}
@@ -379,11 +363,8 @@ func checkPrefixesEncodedOrder(t *checkRun) error {
 		return err
 	}
 	p, err := t.listAll(listQuery{Prefix: t.prefix, Delimiter: "/"})
-	switch {
-	case errors.Is(err, errStopped):
-		return nil // recorded
-	case err != nil:
-		return err
+	if p == nil {
+		return err // nil: the walk stopped early, its finding recorded
 	}
 	t.expectDelimited("delimiter /", "/", p, rollup(keys, t.prefix, "/", ""))
 	return nil
@@ -395,14 +376,10 @@ func checkDelimiterPaginated(t *checkRun) error {
 		return err
 	}
 	for _, max := range []int{1, 2, 3} {
-		got, pages, err := t.walk(listQuery{Prefix: t.prefix, Delimiter: "/", MaxKeys: max})
-		if errors.Is(err, errStopped) {
-			continue // recorded; the other listings still count
-		}
+		pages, err := t.walkExpect(fmt.Sprintf("delimiter / at max-keys %d", max), listQuery{Prefix: t.prefix, Delimiter: "/", MaxKeys: max}, rollup(keys, t.prefix, "/", ""))
 		if err != nil {
 			return err
 		}
-		t.expect(fmt.Sprintf("delimiter / at max-keys %d", max), got, rollup(keys, t.prefix, "/", ""))
 		for i, p := range pages {
 			if n := len(p.Keys) + len(p.Prefixes); p.KeyCount != nil && *p.KeyCount != n {
 				t.deviate(minor, "max-keys %d page %d: KeyCount %d for %d keys and common prefixes", max, i+1, *p.KeyCount, n)
@@ -410,7 +387,7 @@ func checkDelimiterPaginated(t *checkRun) error {
 		}
 	}
 	for _, f := range []string{"d/", "i/"} {
-		if err := t.walkExpect("folder "+quote(f)+" with its marker", listQuery{Prefix: t.key(f), Delimiter: "/", MaxKeys: 1}, rollup(keys, t.key(f), "/", "")); err != nil {
+		if _, err := t.walkExpect("folder "+quote(f)+" with its marker", listQuery{Prefix: t.key(f), Delimiter: "/", MaxKeys: 1}, rollup(keys, t.key(f), "/", "")); err != nil {
 			return err
 		}
 	}
@@ -425,8 +402,7 @@ func checkDelimiterStartAfter(t *checkRun) error {
 	// AWS documents it: a common prefix not after start-after is left out
 	// (walk reports one returned). What remains must be what follows.
 	for _, b := range []string{"g/1", "g/", "g", "h"} {
-		err := t.walkExpect("delimiter / start-after "+quote(b), listQuery{Prefix: t.prefix, Delimiter: "/", StartAfter: t.key(b)}, rollup(keys, t.prefix, "/", t.key(b)))
-		if err != nil {
+		if _, err := t.walkExpect("delimiter / start-after "+quote(b), listQuery{Prefix: t.prefix, Delimiter: "/", StartAfter: t.key(b)}, rollup(keys, t.prefix, "/", t.key(b))); err != nil {
 			return err
 		}
 	}
@@ -553,23 +529,27 @@ func checkKeyCharset(t *checkRun) error {
 }
 
 func checkEncodingRoundtrip(t *checkRun) error {
-	keys, err := t.plantSome(func(n string) bool { return strings.ContainsAny(n, "\x01\t") }, // B2 refuses controls
+	keys, err := t.plantSome(holdsControl, // B2 refuses control characters
 		"a b", "a+b", "a%41", "a%", "a&<>\"'", "a\x01", "a\u00e9", "a\t")
 	if err != nil {
 		return err
 	}
 	p, err := t.listAll(listQuery{Prefix: t.prefix})
-	switch {
-	case errors.Is(err, errStopped):
-		return nil // recorded
-	case err != nil:
-		return err
+	if p == nil {
+		return err // nil: the walk stopped early, its finding recorded
 	}
 	if p.EncodingType != "url" {
 		t.deviate(silent, "encoding-type=url was asked but the answer does not say EncodingType url, so a client cannot tell encoded keys from raw ones")
 	}
 	t.expect("keys decoded", p.Keys, keys)
 	return nil
+}
+
+// holdsControl reports whether name holds a C0 control character or DEL,
+// which some stores refuse in a key (B2): a fixture can do without such
+// keys.
+func holdsControl(name string) bool {
+	return strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f })
 }
 
 // safeBound is the bound rule swath sends start-after with

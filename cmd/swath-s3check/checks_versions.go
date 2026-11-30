@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 )
 
 // history is the version history the versions checks write: a step puts
@@ -63,7 +62,7 @@ func (t *checkRun) writeHistory() ([]version, error) {
 		if !h.del && refuses(resp) {
 			why := fmt.Sprintf("%s: %d %s", quoteKey(h.name), resp.Status, errorCode(resp.Body))
 			t.res.Refused = append(t.res.Refused, why)
-			if !strings.ContainsRune(h.name, 1) { // only the control-character keys are optional
+			if !holdsControl(h.name) { // a store may refuse control characters (B2)
 				return nil, &fixtureRefused{[]string{why}}
 			}
 			continue
@@ -111,6 +110,24 @@ func (t *checkRun) walkVersions(max int) ([]version, error) {
 	return got, errStopped
 }
 
+// versionWalks walks the check's prefix at each page size and hands each
+// walk that reached the end of the listing to judge. A walk that stopped
+// early has its finding recorded and is not judged; the other page sizes
+// still are.
+func (t *checkRun) versionWalks(sizes []int, judge func(max int, got []version)) error {
+	for _, max := range sizes {
+		got, err := t.walkVersions(max)
+		switch {
+		case errors.Is(err, errStopped):
+		case err != nil:
+			return err
+		default:
+			judge(max, got)
+		}
+	}
+	return nil
+}
+
 // ids is each entry as "key version-id", and "(marker)" for a delete
 // marker, for comparing walks: an entry listed as the other kind is not
 // the same entry.
@@ -136,14 +153,7 @@ func checkVersionsOrder(t *checkRun) error {
 	if err != nil {
 		return err
 	}
-	for _, max := range versionPageSizes {
-		got, err := t.walkVersions(max)
-		if errors.Is(err, errStopped) {
-			continue // recorded; the other page sizes still count
-		}
-		if err != nil {
-			return err
-		}
+	return t.versionWalks(versionPageSizes, func(max int, got []version) {
 		whole := t.sameEntries(max, got, want)
 		for _, marker := range []bool{false, true} {
 			name := map[bool]string{false: "versions", true: "delete markers"}[marker]
@@ -151,8 +161,7 @@ func checkVersionsOrder(t *checkRun) error {
 				t.deviate(stop, "max-keys %d: the %s are not in key order, newest first: %s", max, name, clip(gk))
 			}
 		}
-	}
-	return nil
+	})
 }
 
 // sameEntries reports the entries of want that got lacks (silent), those
@@ -178,16 +187,9 @@ func checkVersionsInterleave(t *checkRun) error {
 	if err != nil {
 		return err
 	}
-	for _, max := range versionPageSizes[:2] {
-		got, err := t.walkVersions(max)
-		if errors.Is(err, errStopped) {
-			continue // recorded; the other page sizes still count
-		}
-		if err != nil {
-			return err
-		}
+	return t.versionWalks(versionPageSizes[:2], func(max int, got []version) {
 		if !t.sameEntries(max, got, want) {
-			continue // the order of entries that are not there is not judged
+			return // the order of entries that are not there is not judged
 		}
 		if g, w := t.ids(got), t.ids(want); !slices.Equal(g, w) {
 			first := 0
@@ -196,8 +198,7 @@ func checkVersionsInterleave(t *checkRun) error {
 			}
 			t.differ("max-keys %d: Version and DeleteMarker entries are not one sequence in key order, newest first (as AWS sends them); first difference at entry %d", max, first+1)
 		}
-	}
-	return nil
+	})
 }
 
 func checkVersionsLatest(t *checkRun) error {
@@ -211,14 +212,7 @@ func checkVersionsLatest(t *checkRun) error {
 			newest[v.Key] = v.ID
 		}
 	}
-	for _, max := range versionPageSizes {
-		got, err := t.walkVersions(max)
-		if errors.Is(err, errStopped) {
-			continue // recorded; the other page sizes still count
-		}
-		if err != nil {
-			return err
-		}
+	return t.versionWalks(versionPageSizes, func(max int, got []version) {
 		// Latest flags are judged only for keys whose entries all came back.
 		t.sameEntries(max, got, want)
 		listed, wanted := map[string]int{}, map[string]int{}
@@ -246,6 +240,5 @@ func checkVersionsLatest(t *checkRun) error {
 				t.deviate(silent, "max-keys %d: %s marks %s latest, its newest is %s", max, quote(t.rel(k)), l[0], newest[k])
 			}
 		}
-	}
-	return nil
+	})
 }

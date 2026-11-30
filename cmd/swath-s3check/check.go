@@ -284,7 +284,7 @@ func (t *checkRun) walk(q listQuery) ([]string, []*listPage, error) {
 			return got, pages, err
 		}
 		pages = append(pages, p)
-		got = append(got, t.after(bound, merge(p.Keys, p.Prefixes))...)
+		got = append(got, t.pastBound(bound, merge(p.Keys, p.Prefixes))...)
 		switch {
 		case !p.Truncated && p.Token != "":
 			t.deviate(stop, "page %d is final (IsTruncated false) but holds a continuation token", len(pages))
@@ -305,11 +305,12 @@ func (t *checkRun) walk(q listQuery) ([]string, []*listPage, error) {
 	return got, pages, errStopped
 }
 
-// after is entries without those at or before bound, each a finding: S3
-// lists only what follows start-after (AWS documents it for common
-// prefixes too). A client can see such an entry against its own bound, so
-// it is a stop, and it is not then counted as an extra.
-func (t *checkRun) after(bound string, entries []string) []string {
+// pastBound is the entries a page returned past bound; each one at or
+// before it is a finding: S3 lists only what follows start-after (AWS
+// documents it for common prefixes too). A client can see such an entry
+// against its own bound, so it is a stop, and it is not then counted as an
+// extra.
+func (t *checkRun) pastBound(bound string, entries []string) []string {
 	if bound == "" {
 		return entries
 	}
@@ -329,11 +330,15 @@ func (t *checkRun) after(bound string, entries []string) []string {
 
 // listAll walks q to its end and returns its pages as one: a store may
 // end a page before max-keys with a token, so a check that judges a whole
-// listing must read every page. A walk that stopped early is errStopped,
-// its finding recorded.
+// listing must read every page. A walk that stopped early returns no page
+// and no error: its finding is recorded, and the keys it never reached are
+// not judged.
 func (t *checkRun) listAll(q listQuery) (*listPage, error) {
 	_, pages, err := t.walk(q)
-	if err != nil {
+	switch {
+	case errors.Is(err, errStopped):
+		return nil, nil
+	case err != nil:
 		return nil, err
 	}
 	// walk has reported what is not after the bound; it is left out here too
@@ -355,20 +360,21 @@ func (t *checkRun) listAll(q listQuery) (*listPage, error) {
 // there rather than call the keys it never reached missing.
 var errStopped = errors.New("the listing stopped early")
 
-// walkExpect walks q and compares what it lists with want. A walk that
-// stopped early has its finding recorded and is not compared (the keys it
-// never reached are not missing); the check goes on with its other
-// listings.
-func (t *checkRun) walkExpect(what string, q listQuery, want []string) error {
-	got, _, err := t.walk(q)
+// walkExpect walks q, compares what it lists with want, and returns the
+// pages for a check that judges them too. A walk that stopped early has
+// its finding recorded and is not compared (the keys it never reached are
+// not missing): it returns no pages and no error, and the check goes on
+// with its other listings.
+func (t *checkRun) walkExpect(what string, q listQuery, want []string) ([]*listPage, error) {
+	got, pages, err := t.walk(q)
 	switch {
 	case errors.Is(err, errStopped):
-		return nil
+		return nil, nil
 	case err != nil:
-		return err
+		return nil, err
 	}
 	t.expect(what, got, want)
-	return nil
+	return pages, nil
 }
 
 // merge is a page's keys and common prefixes as one sequence: S3 sends

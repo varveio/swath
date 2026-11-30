@@ -27,10 +27,7 @@ var tokenNames = []string{
 func checkTokenResume(t *checkRun) error {
 	// A store may refuse control characters in keys (B2); then U+FFFF and
 	// the ASCII siblings are still checked.
-	c0 := func(name string) bool {
-		return strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f })
-	}
-	keys, err := t.plantSome(c0, tokenNames...)
+	keys, err := t.plantSome(holdsControl, tokenNames...)
 	if err != nil {
 		return err
 	}
@@ -38,20 +35,15 @@ func checkTokenResume(t *checkRun) error {
 		delim string
 		max   int
 	}{{"", 1}, {"", 2}, {"/", 1}, {"/", 2}} {
-		got, _, err := t.walk(listQuery{Prefix: t.prefix, Delimiter: c.delim, MaxKeys: c.max})
-		if errors.Is(err, errStopped) {
-			continue // recorded; the other listings still count
-		}
-		if err != nil {
-			return err
-		}
 		want := keys
 		what := fmt.Sprintf("tokens at max-keys %d", c.max)
 		if c.delim != "" {
 			want = rollup(keys, t.prefix, c.delim, "")
 			what += " with delimiter /"
 		}
-		t.expect(what, got, want)
+		if _, err := t.walkExpect(what, listQuery{Prefix: t.prefix, Delimiter: c.delim, MaxKeys: c.max}, want); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -69,18 +61,14 @@ func checkPageShape(t *checkRun) error {
 		delim string
 		max   int
 	}{{"", 3}, {"/", 2}, {"", 1500}} {
-		got, pages, err := t.walk(listQuery{Prefix: t.prefix, Delimiter: c.delim, MaxKeys: c.max})
-		if errors.Is(err, errStopped) {
-			continue // recorded; the other listings still count
-		}
-		if err != nil {
-			return err
-		}
 		want := keys
 		if c.delim != "" {
 			want = rollup(keys, t.prefix, c.delim, "")
 		}
-		t.expect(fmt.Sprintf("max-keys %d", c.max), got, want)
+		pages, err := t.walkExpect(fmt.Sprintf("max-keys %d", c.max), listQuery{Prefix: t.prefix, Delimiter: c.delim, MaxKeys: c.max}, want)
+		if err != nil {
+			return err
+		}
 		for i, p := range pages {
 			n := len(p.Keys) + len(p.Prefixes)
 			switch {
@@ -109,11 +97,8 @@ func checkMetadata(t *checkRun) error {
 	}
 	after := time.Now()
 	p, err := t.listAll(listQuery{Prefix: t.prefix})
-	switch {
-	case errors.Is(err, errStopped):
-		return nil // recorded
-	case err != nil:
-		return err
+	if p == nil {
+		return err // nil: the walk stopped early, its finding recorded
 	}
 	t.expect("listing", p.Keys, keys)
 	for _, o := range p.Objects {
@@ -207,9 +192,7 @@ func checkOrderRandom(seed uint64) func(t *checkRun) error {
 		if len(keys) < len(names)/2 {
 			return &fixtureRefused{[]string{fmt.Sprintf("%d of the corpus's %d keys", len(names)-len(keys), len(names))}}
 		}
-		if err := t.walkExpect(fmt.Sprintf("a random corpus (seed %d)", seed), listQuery{Prefix: t.prefix}, keys); err != nil {
-			return err
-		}
-		return nil
+		_, err = t.walkExpect(fmt.Sprintf("a random corpus (seed %d)", seed), listQuery{Prefix: t.prefix}, keys)
+		return err
 	}
 }
