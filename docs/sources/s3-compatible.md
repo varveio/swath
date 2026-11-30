@@ -136,7 +136,10 @@ checks expect both.
 
 Its listing order is not byte order: a key that is a prefix of another sorts among the keys it begins (`a.jpg`
 after `a.jpg.orig`), and keys sort by their Unicode NFC form. `start-after`, prefixes and delimiters follow that
-order and form, so keys are skipped without a sign. Cloudflare does not document this order, as far as we found.
+order and form, so keys are skipped without a sign. Cloudflare does not document this order, as far as we found:
+its S3 API page says nothing of order, and its Workers API reference says of that API's own listing "The returned
+list of objects is ordered lexicographically."
+([Workers API reference](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/), read 2026-11-30).
 
 R2 keeps one object for the NFD and NFC spellings of a name. That is its documented design: "Based on feedback
 from our users, we have chosen to NFC-normalize key names before storing by default." ([Unicode
@@ -150,6 +153,11 @@ without a sign.
 
 One delimited listing of `delimiter-spellings` answered 500 `InternalError` while the check's prefix listed; the
 check's other listings were judged.
+
+`If-Match` on a missing key answers 412, where S3 answers 404. Cloudflare documents it: its table of conditions
+gives "Fails" for `If-Match` "If the key does not exist", and "When a condition is not met, R2 returns a `412`
+status code"
+([Conditional operations](https://developers.cloudflare.com/r2/api/s3/conditional-operations/), read 2026-11-30).
 
 Differs from AWS: the NFD and NFC spellings of a name are one object; it refuses keys with a `.` or `..` segment
 or ending in `.` or `..`, answering 403 `SignatureDoesNotMatch`. `order-random` was judged without the 3 corpus
@@ -176,7 +184,11 @@ MinIO's community repository was archived on 2026-04-25; these results are for t
 
 Differs from AWS: it refuses keys with an empty, `.` or `..` segment, ending in `.` or `..`, and of 1,024 bytes
 (400 `XMinioInvalidObjectName` or `XMinioInvalidResourceName`). `order-random` was judged without the 16 corpus keys
-it refused that way.
+it refused that way. MinIO documents two of these limits
+([thresholds](https://github.com/minio/docs/blob/main/source/operations/concepts/thresholds.rst), read 2026-11-30):
+a maximum of 255 for "each ``/`` separated segment of an object name", which the checks' 1,024-byte keys exceed (a
+long last segment), with 1,024 for the name itself; and "On Unix-like operating systems, objects with a path name
+of ``.``, ``..``, or ``/`` return an error of ``file access denied``."
 
 ### Ceph RGW
 
@@ -212,12 +224,16 @@ its place. A continuation token is repeated, and where it is not, keys are missi
 Differs from AWS: it refuses keys with a `.` or `..` segment or ending in `.` or `..` (400), and 1,024-byte keys
 (400 `KeyTooLongError`), so `long-key-bounds` is skipped; a prefix that is not valid UTF-8 (`\xc3`) lists `éy`,
 where AWS reads it as U+FFFD. `order-random` was judged without 9 corpus keys it refused (400, 409
-`ObjectParentIsFile`).
+`ObjectParentIsFile`). versitygw documents the last for its POSIX backend: "A regular file used where a parent
+directory is needed returns `ObjectParentIsFile`."
+([POSIX backend](https://github.com/versity/versitygw/wiki/POSIX-Backend), read 2026-11-30).
 
 ### Garage
 
-It does not support versioning, so the versions checks did not run. `If-None-Match: *` overwrites an existing key,
-so it cannot back an exclusive write.
+It does not support versioning, so the versions checks did not run; Garage documents it: "Garage does not (yet)
+support object versioning."
+([S3 compatibility status](https://garagehq.deuxfleurs.fr/documentation/reference-manual/s3-compatibility/), read
+2026-11-30). `If-None-Match: *` overwrites an existing key, so it cannot back an exclusive write.
 
 Differs from AWS: it stores keys holding NUL, and 1,025-byte keys.
 
@@ -246,6 +262,14 @@ It lists in UTF-16 order, so a key holding U+FFFF sorts after one holding an emo
 
 Differs from AWS: it refuses keys with an empty, `.` or `..` segment, or ending in `.` or `..` (400
 `InvalidArgument`). `order-random` was judged without 19 corpus keys it refused (400 `InvalidArgument`).
+
+## What the stores document
+
+Where a store's own documentation states a behavior reported here, the store's notes above quote it, with the
+date it was read. That does not change a verdict: a check reports what a client that follows S3's rules meets,
+whether or not the store says so. For every other deviation on this page we found no statement in the store's
+documentation (Cloudflare R2, Tigris, MinIO, Ceph RGW, SeaweedFS, versitygw and Garage, read on 2026-11-30); a
+pointer to one is a correction we want.
 
 ## Corrections and retests
 
