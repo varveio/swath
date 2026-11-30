@@ -116,9 +116,10 @@ func TestRunRoot(t *testing.T) {
 	}
 }
 
-// TestSummary: the table shows each check's first finding, for differs as
-// for deviates, and an error's cause, then a legend; -v adds each rule,
-// every finding and refusal; a long key is cut.
+// TestSummary: a check's line shows its first finding, for differs as for
+// deviates, and an error's cause; the summary counts the verdicts, and
+// gives the legend when a check does not conform; -v adds each rule,
+// every finding and refusal, and the legend always; a long key is cut.
 func TestSummary(t *testing.T) {
 	long := "p/" + strings.Repeat("x", 1022)
 	rc := &receipt{Results: []*result{
@@ -129,15 +130,21 @@ func TestSummary(t *testing.T) {
 		{ID: "d", Verdict: conforms},
 	}}
 	var b strings.Builder
+	for _, res := range rc.Results {
+		checkLines(&b, "", res, false)
+	}
 	rc.summary(&b, false)
-	for _, want := range []string{"keys missing (+1 more)", "refuses NUL", "500 InternalError", "4 checks", "silent: a client", "-v shows"} {
+	for _, want := range []string{"keys missing (+1 more) [1 fixture keys refused]", "refuses NUL", "500 InternalError", "4 checks: conforms 1, deviates 1, differs 1, error 1; ", "silent: a client", "-v shows"} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("the summary lacks %q:\n%s", want, b.String())
 		}
 	}
 	b.Reset()
+	for _, res := range rc.Results {
+		checkLines(&b, "", res, true)
+	}
 	rc.summary(&b, true)
-	for _, want := range []string{"rule (documented): keys are listed", "also: silent more missing", `"p/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"… (1024 bytes): 400 KeyTooLong`} {
+	for _, want := range []string{"rule (documented): keys are listed", "also: deviates silent more missing", `"p/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"… (1024 bytes): 400 KeyTooLong`, "silent: a client"} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("the verbose summary lacks %q:\n%s", want, b.String())
 		}
@@ -146,6 +153,11 @@ func TestSummary(t *testing.T) {
 		if len(line) > 200 {
 			t.Errorf("a line of %d bytes: %.80s…", len(line), line)
 		}
+	}
+	b.Reset()
+	(&receipt{Results: rc.Results[3:]}).summary(&b, false)
+	if strings.Contains(b.String(), "silent: a client") {
+		t.Errorf("the legend of a run where every check conforms:\n%s", b.String())
 	}
 }
 

@@ -678,7 +678,8 @@ func (s *syncBuffer) String() string {
 // target, the endpoint, the buckets, the prefix, about how much it writes,
 // its journal and receipt, and warns of the bucket's features it must not
 // have; then it says when planting starts, a line a check as it finishes,
-// and when the cleanup starts and ends.
+// and when the cleanup starts and ends; then, once, the totals and where
+// its receipt is, with the command that reports it.
 func TestRunTellsItsProgress(t *testing.T) {
 	c := newCLI(t)
 	var stdout syncBuffer
@@ -698,11 +699,16 @@ func TestRunTellsItsProgress(t *testing.T) {
 		}
 	}
 	out := stdout.String()
+	receipt := strings.TrimSuffix(jpath, ".journal") + ".json"
 	for _, want := range []string{"planting fixtures and judging 2 checks\n[1/2] order-prefix-key         conforms\n[2/2] versions-order           skipped   needs --versions-bucket\n",
-		"cleaning up: deleting what the journal records\ncleaned up: nothing left\n"} {
+		"cleaning up: deleting what the journal records\ncleaned up: nothing left\n2 checks: conforms 1, skipped 1; the checks sent ",
+		"receipt: " + receipt + "; its report: " + commandLine(program(), "report", receipt) + "\n"} {
 		if code != 0 || !strings.Contains(out, want) {
 			t.Errorf("exit %d, no %q:\n%s", code, want, out)
 		}
+	}
+	if n := strings.Count(out, "order-prefix-key "); n != 1 || strings.Contains(out, "deviates: ") {
+		t.Errorf("a check's line is printed %d times, or the legend of a run where all conform:\n%s", n, out)
 	}
 }
 

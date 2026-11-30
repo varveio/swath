@@ -59,7 +59,7 @@ func TestSummaryShowsError(t *testing.T) {
 	for _, verbose := range []bool{false, true} {
 		rc := &receipt{Results: []*result{{ID: "x", Verdict: failed, Severity: stop, Findings: []finding{{Severity: stop, Text: "a finding"}}, Error: "the cause: 500"}}}
 		var out bytes.Buffer
-		rc.summary(&out, verbose)
+		checkLines(&out, "", rc.Results[0], verbose)
 		if !strings.Contains(out.String(), "the cause: 500") || !strings.Contains(out.String(), "a finding") {
 			t.Errorf("verbose=%v:\n%s", verbose, out.String())
 		}

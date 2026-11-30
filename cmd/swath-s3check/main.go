@@ -584,6 +584,10 @@ func (o *options) check(_ []string, stdout, stderr io.Writer) int {
 	if err := o.writeOutputs(rc, exp, o.readJournal(jpath)); err != nil {
 		return fail(stderr, err)
 	}
+	fmt.Fprintf(stdout, "receipt: %s; its report: %s\n", o.receipt, commandLine(program(), "report", o.receipt))
+	if o.junit != "" {
+		fmt.Fprintf(stdout, "JUnit report: %s\n", o.junit)
+	}
 	switch {
 	case perr != nil:
 		return fail(stderr, errors.New(rc.Stopped))
@@ -604,7 +608,7 @@ func (o *options) judge(ctx context.Context, w io.Writer, r *runner, checks []ch
 	n := 0
 	r.done = func(res *result) {
 		n++
-		fmt.Fprintf(w, "[%*d/%d] %s\n", len(strconv.Itoa(len(checks))), n, len(checks), progressLine(res))
+		checkLines(w, fmt.Sprintf("[%*d/%d] ", len(strconv.Itoa(len(checks))), n, len(checks)), res, o.verbose)
 	}
 	return r.run(ctx, checks)
 }

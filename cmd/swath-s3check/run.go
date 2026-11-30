@@ -208,19 +208,6 @@ func (o *options) banner(w io.Writer, r *runner, jpath string, checks []check) {
 	}
 }
 
-// progressLine is a check's line as it finishes: its verdict and, if it
-// has any, its severity and first finding, else why it has none.
-func progressLine(res *result) string {
-	line := fmt.Sprintf("%-24s %-9s", res.ID, res.Verdict)
-	switch lead := res.lead(); {
-	case lead != nil:
-		line += fmt.Sprintf(" %-6s %s", res.Severity, lead.Text)
-	case res.Error != "":
-		line += " " + res.Error
-	}
-	return strings.TrimRight(line, " ")
-}
-
 // preflight checks that the bucket answers a listing of the run's prefix,
 // and that the versioned bucket, if given, has versioning on and nothing
 // under the run's prefix, before anything is written to either: a write

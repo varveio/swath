@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -221,62 +222,67 @@ func (r *receipt) write(path string) error {
 	return os.Rename(f.Name(), path)
 }
 
-// summary prints the table: one line a check, then the totals and, when
-// a check does not conform, what its verdicts mean. With verbose, each
-// check that does not conform is followed by its rule, every finding and
-// refusal.
-func (r *receipt) summary(w io.Writer, verbose bool) {
-	odd := false
-	for _, res := range r.Results {
-		line := fmt.Sprintf("%-24s %-9s", res.ID, res.Verdict)
-		lead := res.lead()
-		if lead == nil && len(res.Findings) > 0 {
-			lead = &res.Findings[0] // a remark of a check that conformed
+// checkLines prints res as its check finishes, after prefix: its verdict
+// and, if it has one, its severity and first finding, how many more there
+// are and the error it ended on, else why it has none, and how many
+// fixture keys the store refused. With verbose, a check that does not
+// conform is followed by its rule, every other finding and every refusal.
+func checkLines(w io.Writer, prefix string, res *result, verbose bool) {
+	line := fmt.Sprintf("%s%-24s %-9s", prefix, res.ID, res.Verdict)
+	lead := res.lead()
+	if lead == nil && len(res.Findings) > 0 {
+		lead = &res.Findings[0] // a remark of a check that conformed
+	}
+	switch {
+	case lead != nil:
+		line += fmt.Sprintf(" %-6s %s", res.Severity, lead.Text)
+		if n := len(res.Findings); n > 1 && !verbose {
+			line += fmt.Sprintf(" (+%d more)", n-1)
 		}
-		switch {
-		case lead != nil:
-			line += fmt.Sprintf(" %-6s %s", res.Severity, lead.Text)
-			if n := len(res.Findings); n > 1 && !verbose {
-				line += fmt.Sprintf(" (+%d more)", n-1)
-			}
-			if res.Error != "" { // it could not finish: say why
-				line += "; then: " + res.Error
-			}
-		case res.Error != "":
-			line += "        " + res.Error
+		if res.Error != "" { // it could not finish: say why
+			line += "; then: " + res.Error
 		}
-		if len(res.Refused) > 0 && !verbose {
-			line += fmt.Sprintf(" [%d fixture keys refused]", len(res.Refused))
-		}
-		fmt.Fprintln(w, line)
-		if res.Verdict == conforms {
-			continue
-		}
-		odd = odd || res.Verdict != skipped && res.Verdict != planted // these explain themselves
-		if verbose {
-			fmt.Fprintf(w, "    rule (%s): %s\n", res.Basis, res.Rule)
-			for i, f := range res.Findings {
-				if &res.Findings[i] != lead {
-					fmt.Fprintf(w, "    also: %s %s\n", f.Severity, f.Text)
-				}
-			}
-			for _, k := range res.Refused {
-				fmt.Fprintf(w, "    refused: %s\n", k)
-			}
+	case res.Error != "":
+		line += " " + res.Error
+	}
+	if len(res.Refused) > 0 && !verbose {
+		line += fmt.Sprintf(" [%d fixture keys refused]", len(res.Refused))
+	}
+	fmt.Fprintln(w, strings.TrimRight(line, " "))
+	if res.Verdict == conforms || !verbose {
+		return
+	}
+	fmt.Fprintf(w, "    rule (%s): %s\n", res.Basis, res.Rule)
+	for i, f := range res.Findings {
+		if &res.Findings[i] != lead {
+			fmt.Fprintf(w, "    also: %s %s\n", kindOf(f.Severity), f.Text)
 		}
 	}
-	fmt.Fprintf(w, "%d checks; %s\n", len(r.Results), r.Requests)
-	if odd {
-		for _, l := range legend {
-			indent := ""
-			if l.sub {
-				indent = "  "
-			}
-			fmt.Fprintf(w, "%s%s: %s\n", indent, l.term, l.meaning)
+	for _, k := range res.Refused {
+		fmt.Fprintf(w, "    refused: %s\n", k)
+	}
+}
+
+// summary prints how the run's checks ended, by verdict, and the requests
+// it sent; then, when a check does not conform, or with verbose, what the
+// verdicts mean.
+func (r *receipt) summary(w io.Writer, verbose bool) {
+	fmt.Fprintf(w, "%d checks: %s; %s\n", len(r.Results), tallyVerdicts(r.Results), r.Requests)
+	odd := slices.ContainsFunc(r.Results, func(res *result) bool {
+		return res.Verdict != conforms && res.Verdict != skipped && res.Verdict != planted // these explain themselves
+	})
+	if !odd && !verbose {
+		return
+	}
+	for _, l := range legend {
+		indent := ""
+		if l.sub {
+			indent = "  "
 		}
-		if !verbose {
-			fmt.Fprintln(w, "-v shows each check's rule and every finding; the receipt keeps every request and answer.")
-		}
+		fmt.Fprintf(w, "%s%s: %s\n", indent, l.term, l.meaning)
+	}
+	if !verbose {
+		fmt.Fprintln(w, "-v shows each check's rule and every finding; the receipt keeps every request and answer.")
 	}
 }
 
