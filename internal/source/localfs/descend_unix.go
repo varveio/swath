@@ -46,7 +46,9 @@ var (
 // prefix's absence.
 func (l *Live) WalkDescended(ctx context.Context, req listing.WalkRequest, emit func(listing.WalkBatch) error, rows func([]Row)) ([]Restated, listing.WalkSummary, error) {
 	var above []Restated
-	sum, err := live.NewSource(rowWalk{Live: l, rows: rows, above: &above}, true).Walk(ctx, req, emit)
+	sum, err := live.NewSource(l, true).WalkBy(ctx, req, emit, func(ctx context.Context, w live.Walk, sink live.Sink) error {
+		return l.walk(ctx, w, sink, rows, &above)
+	})
 	return above, sum, err
 }
 

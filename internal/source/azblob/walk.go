@@ -47,7 +47,9 @@ type Fetch struct {
 // workers, and a batch's rows, their strings included, are the walk's
 // again once it returns.
 func (l *Live) WalkRows(ctx context.Context, req listing.WalkRequest, fetch Fetch, emit func(listing.WalkBatch) error, rows func([]Row)) (listing.WalkSummary, error) {
-	return live.NewSource(rowWalk{Live: l, fetch: fetch, rows: rows}, false).Walk(ctx, req, emit)
+	return live.NewSource(l, false).WalkBy(ctx, req, emit, func(ctx context.Context, w live.Walk, sink live.Sink) error {
+		return l.walk(ctx, w, sink, fetch, rows)
+	})
 }
 
 // RefreshKind is how package refresh refreshes a key prefix of a listing
@@ -71,17 +73,6 @@ func (l *Live) RefreshKind() live.RefreshKind {
 }
 
 var _ live.Refreshable = (*Live)(nil)
-
-// rowWalk is a store whose walk hands its rows to rows (WalkRows).
-type rowWalk struct {
-	*Live
-	fetch Fetch
-	rows  func([]Row)
-}
-
-func (r rowWalk) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
-	return r.Live.walk(ctx, w, sink, r.fetch, r.rows)
-}
 
 // walk is Walk, with fetch's optional columns, which also hands its rows
 // to rows unless it is nil.

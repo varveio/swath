@@ -46,7 +46,9 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 // concurrently from the walk's workers, and a batch's rows, their strings
 // included, are the walk's again once it returns.
 func (l *Live) WalkRows(ctx context.Context, req listing.WalkRequest, fetchOwner bool, emit func(listing.WalkBatch) error, rows func([]Row)) (listing.WalkSummary, error) {
-	return live.NewSource(rowWalk{Live: l, fetchOwner: fetchOwner, rows: rows}, false).Walk(ctx, req, emit)
+	return live.NewSource(l, false).WalkBy(ctx, req, emit, func(ctx context.Context, w live.Walk, sink live.Sink) error {
+		return l.walk(ctx, w, sink, fetchOwner, rows)
+	})
 }
 
 // RefreshKind is how package refresh refreshes a key prefix of a listing
@@ -71,17 +73,6 @@ func (l *Live) RefreshKind() live.RefreshKind {
 }
 
 var _ live.Refreshable = (*Live)(nil)
-
-// rowWalk is a store whose walk hands its rows to rows (WalkRows).
-type rowWalk struct {
-	*Live
-	fetchOwner bool
-	rows       func([]Row)
-}
-
-func (r rowWalk) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
-	return r.Live.walk(ctx, w, sink, r.fetchOwner, r.rows)
-}
 
 // walk is Walk, listing the owner when fetchOwner, which also hands its
 // rows to rows unless it is nil.

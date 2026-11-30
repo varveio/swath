@@ -162,20 +162,9 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 // concurrently from the walk's workers, and a batch's rows, their strings
 // included, are the walk's again once it returns.
 func (l *Live) WalkRows(ctx context.Context, req listing.WalkRequest, emit func(listing.WalkBatch) error, rows func([]Row)) (listing.WalkSummary, error) {
-	return live.NewSource(rowWalk{Live: l, rows: rows}, true).Walk(ctx, req, emit)
-}
-
-// rowWalk is a store whose walk hands its rows to rows (WalkRows), and,
-// when above is not nil, reaches its prefix by a proven descent that
-// appends the directories above it there (WalkDescended).
-type rowWalk struct {
-	*Live
-	rows  func([]Row)
-	above *[]Restated
-}
-
-func (r rowWalk) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
-	return r.Live.walk(ctx, w, sink, r.rows, r.above)
+	return live.NewSource(l, true).WalkBy(ctx, req, emit, func(ctx context.Context, w live.Walk, sink live.Sink) error {
+		return l.walk(ctx, w, sink, rows, nil)
+	})
 }
 
 // walk is Walk, which also hands its rows to rows unless it is nil, and
