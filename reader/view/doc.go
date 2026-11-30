@@ -20,10 +20,10 @@
 // the listing's scope is unknown (ErrOutOfScope), never absent. Unlocated
 // is the manifest's count of unreadable entries only when the listing
 // reached the end of its scope and records no filter and no exclusion;
-// otherwise it is nil. A key is proven absent only when
-// Unlocated is 0, never at or under a local entry of unknown kind
-// (listing.KindUnknown), which may be a directory the listing did not
-// read, never below a symbolic link, which no listing follows (unknown,
+// otherwise it is nil. A key is proven absent only when Unlocated is 0 or
+// refreshed ranges prove it (below), never at or under a local entry of
+// unknown kind (listing.KindUnknown), which may be a directory the listing
+// did not read, never below a symbolic link, which no listing follows (unknown,
 // with listing.ErrNotDirectory as the Reason), and only as of the reads
 // the Evidence dates.
 //
@@ -49,11 +49,15 @@
 // both of which a refresh of "f/" restates, and not "f.txt". A Page or
 // Walk of a prefix K, a subtree target K, and the Summarize's Evidence,
 // for K the longest common prefix of the targets' keys, ask about every
-// key that begins with K. The answer's Evidence then has Scope K and
-// Unlocated 0, which for a Lookup speaks for K's names, and the absences
-// and completeness above follow from it. A question that reaches a key
-// outside them keeps the listing's Scope and Unlocated. Where the listing
-// does prove absence, every answer keeps its Evidence's Scope and
+// key that begins with K. Such a question is proven: a missing name or
+// directory is absent or ErrNotFound, and a walk or target complete. Its
+// Evidence has Scope K and Unlocated 0 when the refreshed ranges hold
+// every key that begins with K, as for a Page, Walk or subtree; a Lookup
+// of "f" proven by its names alone keeps the listing's Scope and
+// Unlocated, since Scope is a prefix and "f.txt" begins with "f", and is
+// dated by the refresh. A question that reaches a key outside them keeps
+// the listing's Scope and Unlocated, and is proven only where the listing
+// proves absence, when every answer keeps its Evidence's Scope and
 // Unlocated.
 //
 // An inventory's own gaps are never located: a Walk hands on no

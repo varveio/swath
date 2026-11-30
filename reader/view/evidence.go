@@ -83,15 +83,16 @@ func refreshedOf(m reader.Metadata) []refreshed {
 	return out
 }
 
-// evidenceOver is the inventory's evidence for an answer about scope, a
-// subtree's keys or a key's names (refreshedHolds), drawn from the rows
-// of reads. Its window is the oldest among the listing's, when a key of
-// reads lies outside every refreshed range, and those of the refreshed
-// ranges that reads touch, a range with no rows included; with no
-// refreshed range it is the listing's. When the listing proves nothing
-// absent but the refreshed ranges hold the question, its Scope is scope
-// and Unlocated 0.
-func (inv *Inventory) evidenceOver(scope []byte, subtree bool, reads ...keyRange) listing.Evidence {
+// evidenceOver is the inventory's evidence for an answer about keys that
+// begin with scope, drawn from the rows of reads. Its window is the oldest
+// among the listing's, when a key of reads lies outside every refreshed
+// range, and those of the refreshed ranges that reads touch, a range with
+// no rows included; with no refreshed range it is the listing's. When the
+// listing proves nothing absent but the refreshed ranges hold every key
+// that begins with scope (refreshedHolds), its Scope is scope and
+// Unlocated 0: Scope is a prefix, so an answer about a key's names alone
+// (a Lookup) narrows it only when the refresh read the whole prefix.
+func (inv *Inventory) evidenceOver(scope []byte, reads ...keyRange) listing.Evidence {
 	e := inv.evidence()
 	if len(inv.refreshed) == 0 {
 		return e
@@ -112,7 +113,7 @@ func (inv *Inventory) evidenceOver(scope []byte, subtree bool, reads ...keyRange
 		e.Started, e.Finished = clone(oldest.started), clone(oldest.finished)
 	}
 
-	if !inv.provable && inv.refreshedHolds(scope, subtree) {
+	if !inv.provable && inv.refreshedHolds(scope, true) {
 		e.Scope, e.Unlocated = bytes.Clone(scope), new(int64(0))
 	}
 	return e

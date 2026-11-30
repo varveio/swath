@@ -197,9 +197,11 @@ directory the listing did not read), and never below a symbolic link, which no l
 `ErrNotDirectory`); a question outside the scope is unknown (`ErrOutOfScope`). On a refreshed version whose listing
 proves nothing absent, a question whose keys (a lookup's or exact target's key and its directory spelling, `f` and
 `f/`; a page's, walk's or subtree's every key under its prefix), and the names on the way to them, lie wholly in
-refreshed ranges is proven by those complete reads: its evidence narrows its scope to that key or prefix with
-`Unlocated` 0, so a missing name there is absent, a missing directory `ErrNotFound`, and a walk or summary target
-complete; a question reaching any other key keeps the listing's scope and count. The listing's own gaps stay
+refreshed ranges is proven by those complete reads: a missing name there is absent, a missing directory
+`ErrNotFound`, and a walk or summary target complete. Its evidence narrows its scope to that key or prefix with
+`Unlocated` 0 only when the ranges hold every key that begins with it, since a scope is a prefix: a lookup of `f`
+proven by its names keeps the listing's scope and count (`f.txt` begins with `f`). A question reaching any other key
+keeps the listing's scope and count. The listing's own gaps stay
 unlocated: a walk hands on no `Unread`, and a summary target is `Complete` only when its question is proven and its
 key's state is known. The view checks every value it reads (a missing column, a negative size, a local kind swath
 does not write), not every part's schema: an application admitting an inventory runs `Dataset.CheckSchema` first.

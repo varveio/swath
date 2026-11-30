@@ -11,12 +11,18 @@ import "time"
 type Evidence struct {
 	// Started and Finished bound the interval over which the entries were
 	// acquired: the call's own on a live answer, the listing's, across its
-	// resumes, on an inventory's. A listing is not a point-in-time snapshot,
-	// and neither time claims one: an entry that changed within the
-	// interval may be in the answer as it was at any moment of it, or not
-	// at all. Each is nil when the source does not know it, independently
-	// of the other: an inventory's manifest may record when its listing
-	// finished and not when it started, or neither.
+	// resumes, on an inventory's. An inventory version whose key ranges a
+	// program read again (a refreshed version) dates an answer by the
+	// oldest of the windows of the reads it draws on, the listing's among
+	// them when it reads a key no later read restated: the window that
+	// finished first, or with the same finish started first, an unknown
+	// time older than any, so the answer is never dated later than an entry
+	// it holds may be. A listing is not a point-in-time snapshot, and
+	// neither time claims one: an entry that changed within the interval
+	// may be in the answer as it was at any moment of it, or not at all.
+	// Each is nil when the source does not know it, independently of the
+	// other: an inventory's manifest may record when its listing finished
+	// and not when it started, or neither.
 	Started  *time.Time
 	Finished *time.Time
 	// Scope is the key prefix the answering source covers; empty for the
@@ -25,7 +31,11 @@ type Evidence struct {
 	Scope []byte
 	// Unlocated counts the entries in Scope the source may lack and whose
 	// keys it did not record; nil when that count is not known. While it is
-	// not 0, no key is proven absent and no walk is complete. A live answer
+	// not 0, no walk is complete and no key is proven absent, but on a
+	// refreshed version a key whose names a later complete read restated:
+	// a Lookup or Summarize target there is absent while Unlocated keeps
+	// the listing's count for Scope, which reaches keys that read did not
+	// (a read of "f" and "f/" proves "f", not "f.txt"). A live answer
 	// has 0: a walk hands on every place it could not read as an Unread;
 	// a walk that returns an error, and an unknown Lookup, have nil. An
 	// inventory's is a count only when its manifest proves the listing
@@ -35,7 +45,10 @@ type Evidence struct {
 	// filter (an include pattern, a size or time bound, a local option that
 	// leaves entries out), an exclusion, or a coverage member the manifest
 	// does not state. A filtered listing can be complete for its filters,
-	// with nothing unreadable, and still lack entries that exist.
+	// with nothing unreadable, and still lack entries that exist. A
+	// refreshed version narrows Scope to an answer's key or prefix, with
+	// Unlocated 0, where later complete reads hold every key that begins
+	// with it.
 	Unlocated *int64
 }
 

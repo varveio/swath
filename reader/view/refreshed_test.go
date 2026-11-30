@@ -122,6 +122,19 @@ func proven(t *testing.T, what string, e listing.Evidence, scope string) {
 	}
 }
 
+// named checks that e is a lookup's proven by the refresh's reads of its
+// names alone: the listing's Scope and Unlocated, which speak for every key
+// that begins with it, and the refresh's window.
+func named(t *testing.T, what string, e listing.Evidence) {
+	t.Helper()
+	if e.Unlocated == nil || *e.Unlocated != 1 || len(e.Scope) != 0 {
+		t.Errorf("%s: evidence over %q with %s unlocated, want the listing's 1 over the whole scope", what, e.Scope, count(e.Unlocated))
+	}
+	if e.Started == nil || e.Finished == nil || !e.Started.Equal(refreshedAt[0]) || !e.Finished.Equal(refreshedAt[1]) {
+		t.Errorf("%s: evidence %v to %v, want the refresh's window", what, e.Started, e.Finished)
+	}
+}
+
 // gapped checks that e is the listing's own: the whole scope, with its
 // one unlocated entry.
 func gapped(t *testing.T, what string, e listing.Evidence) {
@@ -142,10 +155,11 @@ func count(n *int64) string {
 // entry elsewhere, the keys a complete refresh of "f/" restated are proven
 // by it: a missing name under "f/" is absent, a missing directory there
 // is ErrNotFound, and a walk and summary of "f/" are complete, each with
-// its evidence narrowed to the question, as is a lookup of "f", whose names
-// "f" and "f/" the refresh restated. Under the unrefreshed "e/", and for a
-// question that reaches keys outside the refresh (the root, "e/" and "f/"
-// together), the listing's gap still applies.
+// its evidence narrowed to the question; a lookup of "f", whose names "f"
+// and "f/" the refresh restated, is dated by it with the listing's Scope
+// and Unlocated, since "f.txt" begins with "f". Under the unrefreshed
+// "e/", and for a question that reaches keys outside the refresh (the
+// root, "e/" and "f/" together), the listing's gap still applies.
 func TestRefreshedRangeProves(t *testing.T) {
 	ctx := context.Background()
 	inv := refreshedVersion(t, gappedTree(fTree))
@@ -164,7 +178,7 @@ func TestRefreshedRangeProves(t *testing.T) {
 	if r, err = inv.Lookup(ctx, []byte("f")); err != nil || r.State != listing.LookupPresent {
 		t.Fatalf("Lookup f: %v, %v; want present", r.State, err)
 	}
-	proven(t, "Lookup f", r.Evidence, "f")
+	named(t, "Lookup f", r.Evidence)
 
 	if _, err := inv.Page(ctx, listing.PageRequest{Prefix: []byte("f/nope/"), Limit: 5}); !errors.Is(err, listing.ErrNotFound) {
 		t.Errorf("Page f/nope/: %v, want ErrNotFound", err)
@@ -240,7 +254,11 @@ func TestRefreshedRangeFoundEmpty(t *testing.T) {
 			t.Errorf("Lookup %s: %v, %v; want absent", key, r.State, err)
 			continue
 		}
-		proven(t, "Lookup "+key, r.Evidence, key)
+		if key == "f" {
+			named(t, "Lookup f", r.Evidence)
+		} else {
+			proven(t, "Lookup "+key, r.Evidence, key)
+		}
 	}
 	r, err := inv.Lookup(ctx, []byte("f.txt"))
 	if err != nil || r.State != listing.LookupUnknown {
@@ -290,7 +308,11 @@ func TestRefreshedKindChange(t *testing.T) {
 			t.Errorf("Lookup %s: %v %v, %v; want %v %s", key, r.State, r.Entry, err, want, entry)
 			return
 		}
-		proven(t, "Lookup "+key, r.Evidence, key)
+		if key == "f" {
+			named(t, "Lookup f", r.Evidence)
+		} else {
+			proven(t, "Lookup "+key, r.Evidence, key)
+		}
 	}
 
 	t.Run("directory to file", func(t *testing.T) {
@@ -326,7 +348,7 @@ func TestRefreshedProofAllocation(t *testing.T) {
 	runtime.GC()
 	runtime.ReadMemStats(&before)
 	for _, subtree := range []bool{false, true} {
-		held = held && inv.proves(key, subtree) && inv.evidenceOver(key, subtree, inv.nameRanges(key)...).Unlocated != nil
+		held = held && inv.proves(key, subtree) && inv.evidenceOver(key, prefixRange(key)).Unlocated != nil
 	}
 	runtime.ReadMemStats(&after)
 

@@ -42,7 +42,7 @@ func (inv *Inventory) Summarize(ctx context.Context, targets []listing.Target, o
 		return nil, listing.Evidence{}, failed(ctx, err)
 	}
 	s.complete()
-	return s.out, inv.evidenceOver(commonPrefix(targets), true, targetRanges(inv, targets)...), nil
+	return s.out, inv.evidenceOver(commonPrefix(targets), targetRanges(inv, targets)...), nil
 }
 
 // targetRanges are the ranges whose rows answer targets: each key's
