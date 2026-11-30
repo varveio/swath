@@ -126,10 +126,11 @@ func checkCase(r *result, exp *expectations) junitCase {
 	switch r.Verdict {
 	case deviates:
 		c.Failure = outcome(first, outcomeOf(r).String(), text)
-	case differs:
-		c.SystemOut = text
 	case skipped, planted:
 		c.Skipped = outcome(cmp.Or(r.Error, string(r.Verdict)), string(skipped), "")
+		c.SystemOut = text
+	default: // a difference's findings, or what a check that conformed could not judge
+		c.SystemOut = text
 	}
 	return c
 }

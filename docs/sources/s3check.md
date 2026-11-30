@@ -146,14 +146,9 @@ cleaned up: nothing left
 conforms: the store answered as S3 does
 deviates: breaks a rule AWS documents, at a severity:
   silent: a client that follows S3's rules gets wrong output and cannot tell
-  stop: it gets an answer it can detect and stop on
-  minor: harmless to a listing
-differs: unlike AWS S3, where AWS promises nothing
-skipped: no verdict, and why: the run lacks what the check needs, the store refuses fixture keys it needs, or the store's answers say nothing either way (not judged)
-planted: `fixture plant` wrote its fixture; `fixture judge` judges it
-error: the check could not finish (throttling or refused credentials that did not end, a lost answer), which says nothing of the store
 -v shows each check's rule and every finding; the receipt keeps every request and answer.
-receipt: swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.json; its report: ./swath-s3check report swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.json
+receipt: swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.json
+its report: ./swath-s3check report swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.json
 ```
 <!-- sample:run-progress:end -->
 
@@ -202,7 +197,8 @@ cleaned up, but 1 left
 1 check: conforms 1; the checks sent 10 requests (4 PUTs); the preflight 7, the cleanup 14
 left: bucket "swath-s3check/20261130T094512Z-3f9c0a1b2c3d4e5f/start-after-exclusive/b": 403 AccessDenied
 finish the cleanup with: ./swath-s3check cleanup --endpoint https://s3.example.com --region us-east-1 --bucket bkt --versions-bucket vbkt swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.journal
-receipt: swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.json; its report: ./swath-s3check report swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.json
+receipt: swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.json
+its report: ./swath-s3check report swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.json
 ```
 <!-- sample:cleanup-left:end -->
 
@@ -276,7 +272,9 @@ It opens with the run and its outcome in at most three sentences, then a table o
 conform with what each means for a client, and a section for each of them: the rule, the basis and its AWS page,
 every finding, the request and answer behind the first finding with what S3 answers (expected from the
 documentation, or what AWS S3 does for a rule it keeps without documenting it) above what the store answered, and
-how to reproduce it. The run's details, the verdict legend and how to repeat the run follow.
+how to reproduce it, then every exchange of the check, one line each; the receipt holds every body. A listing not
+judged is counted in the opening and named with its exchange. The run's details, the verdict legend and how to
+repeat the run follow.
 
 <!-- sample:report-excerpt:begin -->
 ````markdown
@@ -475,7 +473,8 @@ conforms where the file expects otherwise is a mismatch too: update the file in 
 ```text
 against expectations (s3check.expect):
   fixed (now conforms): delimiter-paginated
-receipt: swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.json; its report: ./swath-s3check report swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.json
+receipt: swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.json
+its report: ./swath-s3check report swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.json
 ```
 <!-- sample:expect-mismatch:end -->
 

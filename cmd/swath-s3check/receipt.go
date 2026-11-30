@@ -230,6 +230,11 @@ func checkLines(w io.Writer, prefix string, res *result, verbose bool) {
 		lead = &res.Findings[0] // a remark of a check that conformed
 	}
 	switch {
+	case lead != nil && lead.Severity == remark:
+		line += " " + kindOf(remark) + ": " + lead.Text
+		if n := len(res.Findings); n > 1 && !verbose {
+			line += fmt.Sprintf(" (+%d more)", n-1)
+		}
 	case lead != nil:
 		line += fmt.Sprintf(" %-6s %s", res.Severity, lead.Text)
 		if n := len(res.Findings); n > 1 && !verbose {
@@ -261,9 +266,20 @@ func checkLines(w io.Writer, prefix string, res *result, verbose bool) {
 
 // summary prints how the run's checks ended, by verdict, and the requests
 // it sent; then, when a check does not conform, or with verbose, what the
-// verdicts mean.
+// verdicts, severities and kinds of finding the run holds mean.
 func (r *receipt) summary(w io.Writer, verbose bool) {
 	fmt.Fprintf(w, "%s: %s; %s\n", plural(len(r.Results), "check", "checks"), tallyVerdicts(r.Results), r.Requests)
+	occurs := map[string]bool{}
+	for _, res := range r.Results {
+		occurs[string(res.Verdict)] = true
+		if res.Error != "" && res.Verdict != skipped {
+			occurs[string(failed)] = true // it could not finish
+		}
+		for _, f := range res.Findings {
+			occurs[kindOf(f.Severity)] = true
+			occurs[string(f.Severity)] = true
+		}
+	}
 	odd := slices.ContainsFunc(r.Results, func(res *result) bool {
 		return res.Verdict != conforms && res.Verdict != skipped && res.Verdict != planted // these explain themselves
 	})
@@ -271,11 +287,9 @@ func (r *receipt) summary(w io.Writer, verbose bool) {
 		return
 	}
 	for _, l := range legend {
-		indent := ""
-		if l.sub {
-			indent = "  "
+		if occurs[l.term] {
+			fmt.Fprintf(w, "%s%s: %s\n", map[bool]string{true: "  "}[l.sub], l.term, l.meaning)
 		}
-		fmt.Fprintf(w, "%s%s: %s\n", indent, l.term, l.meaning)
 	}
 	if !verbose {
 		fmt.Fprintln(w, "-v shows each check's rule and every finding; the receipt keeps every request and answer.")

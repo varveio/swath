@@ -331,11 +331,12 @@ func curl(rc *receipt, e exchange) string {
 	return words + ` "` + u + `"`
 }
 
-// exchanges is every exchange of the check, one line each, folded where
-// plain writes answered alike (a fixture being planted), inside a
-// details block. An exchange a finding cites is shown whole; another's
-// body is cut at detailBody bytes.
-func (m *markdown) exchanges(res *result) {
+// exchanges is every exchange of the check, one line each (method, key or
+// query, status), folded where plain writes answered alike (a fixture
+// being planted), inside a details block. Only an exchange a finding
+// cites shows its body there, unless the evidence for lead shows it
+// already; the receipt holds every body.
+func (m *markdown) exchanges(res *result, lead *finding) {
 	if len(res.Exchanges) == 0 {
 		return
 	}
@@ -345,11 +346,15 @@ func (m *markdown) exchanges(res *result) {
 			cited[i] = true
 		}
 	}
-	m.p("<details>\n<summary>Every exchange of the check (%d)</summary>\n\n%s</details>\n\n", len(res.Exchanges), fenced(exchangeLines(res.Exchanges, cited)))
+	for _, i := range lead.Exchanges {
+		delete(cited, i) // its body is in the evidence above
+	}
+	m.p("<details>\n<summary>Every exchange of the check (%d); the receipt holds every body</summary>\n\n%s</details>\n\n", len(res.Exchanges), fenced(exchangeLines(res.Exchanges, cited)))
 }
 
 // exchangeLines is one line an exchange, numbered from 1, a run of plain
-// writes that answered alike and that no finding cites folded into one.
+// writes that answered alike and that no finding cites folded into one; a
+// cited exchange's line ends with its body.
 func exchangeLines(es []exchange, cited map[int]bool) []string {
 	var out []string
 	for i := 0; i < len(es); {
@@ -366,32 +371,33 @@ func exchangeLines(es []exchange, cited map[int]bool) []string {
 			i += n
 			continue
 		}
-		line := fmt.Sprintf("%d: %s /%s", i+1, e.Method, e.Key)
-		if e.Query != "" {
-			line += "?" + e.Query
-		}
-		for _, name := range requestHeaders {
-			if v, ok := e.Headers[name]; ok {
-				line += " [" + name + ": " + v + "]"
+		line := fmt.Sprintf("%d: %s", i+1, exchangeLine(e))
+		if body, note := bodyOf(e); cited[i] && e.Error == "" && body != "" {
+			line += ": " + note + body
+			if e.Truncated {
+				line += " (the receipt kept the first 64 KiB)"
 			}
-		}
-		body, note := bodyOf(e)
-		if !cited[i] {
-			body = excerpt(body, detailBody)
-		}
-		switch {
-		case e.Error != "":
-			line += " -> error: " + e.Error
-		case body == "":
-			line += fmt.Sprintf(" -> %d", e.Status)
-		default:
-			line += fmt.Sprintf(" -> %d: %s%s", e.Status, note, body)
-		}
-		if e.Truncated {
-			line += " (the receipt kept the first 64 KiB)"
 		}
 		out = append(out, printable(line))
 		i++
 	}
 	return out
+}
+
+// exchangeLine is e on one line: its method, key and query, the
+// conditional headers it sent, and its status or error.
+func exchangeLine(e exchange) string {
+	line := e.Method + " /" + e.Key
+	if e.Query != "" {
+		line += "?" + e.Query
+	}
+	for _, name := range requestHeaders {
+		if v, ok := e.Headers[name]; ok {
+			line += " [" + name + ": " + v + "]"
+		}
+	}
+	if e.Error != "" {
+		return line + " -> error: " + e.Error
+	}
+	return line + fmt.Sprintf(" -> %d", e.Status)
 }

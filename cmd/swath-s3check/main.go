@@ -586,7 +586,7 @@ func (o *options) check(_ []string, stdout, stderr io.Writer) int {
 	if err := o.writeOutputs(rc, exp, o.readJournal(jpath)); err != nil {
 		return fail(stderr, err)
 	}
-	fmt.Fprintf(stdout, "receipt: %s; its report: %s\n", o.receipt, commandLine(program(), "report", o.receipt))
+	fmt.Fprintf(stdout, "receipt: %s\nits report: %s\n", o.receipt, commandLine(program(), "report", o.receipt))
 	if o.junit != "" {
 		fmt.Fprintf(stdout, "JUnit report: %s\n", o.junit)
 	}

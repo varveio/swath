@@ -532,7 +532,7 @@ func checkKeyCharset(t *checkRun) error {
 		}
 	}
 	if len(server) > 0 {
-		t.findOn(answered, remark, "not judged, the store answers the write with a server error: %s", strings.Join(server, ", "))
+		t.findOn(answered, remark, "the store answers the write with a server error: %s", strings.Join(server, ", "))
 	}
 	if len(other) > 0 {
 		return fmt.Errorf("not judged, the write got no usable answer: %s", strings.Join(other, ", "))

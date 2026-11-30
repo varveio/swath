@@ -61,6 +61,7 @@ var legend = []struct {
 	{term: "differs", meaning: "unlike AWS S3, where AWS promises nothing"},
 	{term: "skipped", meaning: "no verdict, and why: the run lacks what the check needs, the store refuses fixture keys it needs, or the store's answers say nothing either way (not judged)"},
 	{term: "planted", meaning: "`fixture plant` wrote its fixture; `fixture judge` judges it"},
+	{term: "not judged", meaning: "a request the store answered with a server error while it answered the check's others, so nothing is judged from it"},
 	{term: "error", meaning: "the check could not finish (throttling or refused credentials that did not end, a lost answer), which says nothing of the store"},
 }
 

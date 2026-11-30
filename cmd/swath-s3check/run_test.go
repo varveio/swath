@@ -216,6 +216,30 @@ func TestListingNotJudged(t *testing.T) {
 			if c.verdict == skipped && res.SkippedBy != skippedByStore {
 				t.Errorf("skipped by %q, want the store", res.SkippedBy)
 			}
+			// Each output shows it as what it is, with its exchange.
+			var line strings.Builder
+			checkLines(&line, "", res, false)
+			_, cases := parseJUnit(t, &receipt{Started: nowForTest, Completed: true, Results: []*result{res}}, nil)
+			report := renderReceipt(t, &receipt{Tool: "swath-s3check", Started: nowForTest, Endpoint: "https://s3.example.com", Region: "r", Bucket: "b",
+				Prefix: e.r.root, Completed: true, Cleanup: cleaned{State: cleanedUp}, Results: []*result{res}})
+			at := fmt.Sprintf("exchange %d", notes[0].Exchanges[0]+1)
+			for what, want := range map[string]string{
+				"the console": line.String(), "JUnit": cases["start-after/start-after-in-folder"],
+				"the report's headline": strings.SplitN(report, "\n\n", 3)[1], "the report": report,
+			} {
+				sub := map[string]string{"the console": map[bool]string{true: "not judged: this listing answers 500 InternalError", false: "(+2 more)"}[c.verdict == skipped],
+					"JUnit": "not judged: this listing answers 500 InternalError", "the report's headline": "1 listing not judged",
+					"the report": "not judged**: this listing answers 500 InternalError"}[what]
+				if what == "the report" && c.verdict == skipped {
+					sub = "- `start-after-in-folder`: not judged: this listing answers 500 InternalError, while a listing of the check's prefix answers (" + at + ": GET "
+				}
+				if what == "the report" && c.verdict != skipped {
+					sub += ", while a listing of the check's prefix answers (" + at + ")"
+				}
+				if !strings.Contains(want, sub) {
+					t.Errorf("%s lacks %q:\n%s", what, sub, want)
+				}
+			}
 		})
 	}
 }

@@ -702,7 +702,7 @@ func TestRunTellsItsProgress(t *testing.T) {
 	receipt := strings.TrimSuffix(jpath, ".journal") + ".json"
 	for _, want := range []string{"planting fixtures and judging 2 checks\n[1/2] order-prefix-key         conforms\n[2/2] versions-order           skipped   needs --versions-bucket\n",
 		"cleaning up: deleting what the journal records\ncleaned up: nothing left\n2 checks: conforms 1, skipped 1; the checks sent ",
-		"receipt: " + receipt + "; its report: " + commandLine(program(), "report", receipt) + "\n"} {
+		"receipt: " + receipt + "\nits report: " + commandLine(program(), "report", receipt) + "\n"} {
 		if code != 0 || !strings.Contains(out, want) {
 			t.Errorf("exit %d, no %q:\n%s", code, want, out)
 		}

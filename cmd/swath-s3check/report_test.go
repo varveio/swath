@@ -92,13 +92,20 @@ func TestReportText(t *testing.T) {
 	if got := fenced([]string{"x ```` y"}); !strings.HasPrefix(got, "`````\n") {
 		t.Errorf("fenced: %q", got)
 	}
-	lines := exchangeLines([]exchange{{Method: "PUT", Key: "a", Status: 200}, {Method: "PUT", Key: "b", Status: 200},
+	es := []exchange{{Method: "PUT", Key: "a", Status: 200}, {Method: "PUT", Key: "b", Status: 200},
 		{Method: "GET", Query: "list-type=2", Status: 200, Body: "<K>\x1f\n</K>"},
-		{Method: "GET", Status: 200, Body: base64.StdEncoding.EncodeToString([]byte("<P>\xc3</P>")), Base64: true}}, nil)
-	want := []string{"1\u20132: 2 x PUT /a ... /b -> 200", `3: GET /?list-type=2 -> 200: <K>\x1f\x0a</K>`,
-		`4: GET / -> 200: (the body is not UTF-8: its invalid bytes are written \xNN) <P>\xc3</P>`}
-	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
-		t.Errorf("exchangeLines: %q, want %q", lines, want)
+		{Method: "GET", Status: 200, Body: base64.StdEncoding.EncodeToString([]byte("<P>\xc3</P>")), Base64: true}}
+	for _, c := range []struct {
+		cited map[int]bool
+		want  []string
+	}{
+		{map[int]bool{2: true, 3: true}, []string{"1\u20132: 2 x PUT /a ... /b -> 200", `3: GET /?list-type=2 -> 200: <K>\x1f\x0a</K>`,
+			`4: GET / -> 200: (the body is not UTF-8: its invalid bytes are written \xNN) <P>\xc3</P>`}},
+		{nil, []string{"1\u20132: 2 x PUT /a ... /b -> 200", "3: GET /?list-type=2 -> 200", "4: GET / -> 200"}}, // no body unless cited
+	} {
+		if lines := exchangeLines(es, c.cited); strings.Join(lines, "\n") != strings.Join(c.want, "\n") {
+			t.Errorf("exchangeLines: %q, want %q", lines, c.want)
+		}
 	}
 }
 
@@ -148,7 +155,7 @@ func TestReportCompleteness(t *testing.T) {
 		Prefix: "swath-s3check/20261129T120000Z-beef/", Stopped: "interrupted: the checks after the last result were not run",
 		Cleanup: cleaned{State: cleanupLeft, Left: []string{`bucket "k": versions [v1] still listed`}},
 		Config:  runConfig{Seed: 7, VirtualHost: true, Anonymous: true, Mode: modeJudge, Timeout: "5s"},
-		Results: []*result{{ID: "key-charset", Verdict: conforms, Findings: []finding{{Severity: remark, Text: "not judged, the store answers the write with a server error: NUL (500 InternalError)"}}}}}
+		Results: []*result{{ID: "key-charset", Verdict: conforms, Findings: []finding{{Severity: remark, Text: "the store answers the write with a server error: NUL (500 InternalError)"}}}}}
 	got := renderReceipt(t, rc)
 	headline := strings.SplitN(got, "\n\n", 3)[1]
 	for _, want := range []string{"The run did not complete (interrupted", "the cleanup could not show 1 object deleted"} {
@@ -158,7 +165,7 @@ func TestReportCompleteness(t *testing.T) {
 	}
 	for _, want := range []string{
 		`bucket "k": versions [v1] still listed`,
-		"`key-charset`: not judged, the store answers the write with a server error",
+		"`key-charset`: not judged: the store answers the write with a server error",
 		"--endpoint https://s3.example.com/store", "--seed 7", "--virtual-host", "--anonymous", "fixture judge --root swath-s3check/20261129T120000Z-beef/",
 		"--timeout 5s",
 	} {
@@ -319,8 +326,9 @@ func TestLeadIsTheWorstFinding(t *testing.T) {
 
 // TestReportEvidenceWhole: the evidence for the first finding shows each
 // exchange it cites whole, its markup indented, however long the body and
-// however late the exchange; the list of every exchange holds every one
-// and cuts only the bodies no finding cites.
+// however late the exchange. The list of every exchange holds every one,
+// a line each, with its body only where another finding cites it; a
+// section lists at most shownFindings findings, the receipt the rest.
 func TestReportEvidenceWhole(t *testing.T) {
 	var es []exchange
 	for i := range 30 {
@@ -330,6 +338,9 @@ func TestReportEvidenceWhole(t *testing.T) {
 	es[27].Body = "<ListBucketResult>" + strings.Repeat("<Contents><Key>k</Key></Contents>", 60) + "<CommonPrefixes><Prefix>proof/</Prefix></CommonPrefixes></ListBucketResult>"
 	res := &result{ID: "delimiter-start-after", Rule: "r", Basis: documented, Doc: docListV2, Verdict: deviates, Severity: stop, Exchanges: es,
 		Findings: []finding{{Severity: stop, Text: `start-after "g/" returns "g/", not after it`, Impact: "stops", Exchanges: []int{27}}}}
+	for i := range shownFindings + 4 {
+		res.Findings = append(res.Findings, finding{Severity: minor, Text: fmt.Sprintf("minor %d", i), Exchanges: []int{2}})
+	}
 	got := renderReceipt(t, &receipt{Tool: "swath-s3check", Started: nowForTest, Endpoint: "https://s3.example.com", Region: "r", Bucket: "b",
 		Prefix: "p/", Completed: true, Results: []*result{res}})
 	evidence, details, _ := strings.Cut(got, "<details>")
@@ -338,11 +349,17 @@ func TestReportEvidenceWhole(t *testing.T) {
 			t.Errorf("the evidence lacks %q:\n%s", want, evidence)
 		}
 	}
-	if !strings.Contains(details, "30: GET") || !strings.Contains(details, "<Prefix>proof/</Prefix></CommonPrefixes></ListBucketResult>") {
-		t.Errorf("the list of exchanges lacks the last one, or the cited one whole:\n%s", details)
+	if !strings.Contains(details, "30: GET") || strings.Contains(details, "<Prefix>proof/</Prefix>") {
+		t.Errorf("the list of exchanges lacks the last one, or repeats the body the evidence shows:\n%s", details)
 	}
-	if !strings.Contains(details, fmt.Sprintf("... (%d bytes)", len(es[0].Body))) {
-		t.Errorf("an exchange no finding cites is not cut:\n%s", details)
+	if !strings.Contains(details, "\n3: GET /?list-type=2&max-keys=1&n=xx -> 200: <ListBucketResult>") {
+		t.Errorf("an exchange another finding cites lacks its body:\n%s", details)
+	}
+	if !strings.Contains(evidence, fmt.Sprintf("%d. … and 5 more findings; the receipt holds every one.\n", shownFindings+1)) || strings.Contains(evidence, fmt.Sprintf("minor %d (", shownFindings-1)) {
+		t.Errorf("the findings are not cut at %d:\n%s", shownFindings, evidence)
+	}
+	if !strings.Contains(details, "\n1: GET /?list-type=2&max-keys=1&n= -> 200\n") || !strings.Contains(details, "the receipt holds every body") {
+		t.Errorf("an exchange no finding cites shows its body, or the receipt is not named:\n%s", details)
 	}
 }
 

@@ -65,7 +65,7 @@ func TestKeyCharsetCarriesOn(t *testing.T) {
 	if res.Verdict != deviates || res.Severity != silent || res.Error != "" {
 		t.Errorf("got %s %s %v %q, want deviates silent (the folded //) and no error", res.Verdict, res.Severity, texts(res), res.Error)
 	}
-	if !strings.Contains(f, "not judged") || !strings.Contains(f, "1,024 bytes (503") || !strings.Contains(f, "NUL (500") {
+	if !slices.ContainsFunc(res.Findings, func(f finding) bool { return f.Severity == remark }) || !strings.Contains(f, "1,024 bytes (503") || !strings.Contains(f, "NUL (500") {
 		t.Errorf("findings %q do not name the probes it could not judge", f)
 	}
 	if code := checksExit([]*result{res}); code != 1 {

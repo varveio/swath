@@ -25,9 +25,9 @@ const (
 	checksURL = "https://swath.varve.io/docs/sources/s3check"
 	repoURL   = "https://github.com/varveio/swath"
 
-	// detailBody is how much of a body the list of every exchange shows,
-	// for an exchange no finding cites: the receipt has the rest.
-	detailBody = 1024
+	// shownFindings is how many findings a check's section lists, worst
+	// first: a store can break one rule on every key of a listing.
+	shownFindings = 20
 )
 
 // readReceipt reads the receipt at file, refusing a file that is not one
@@ -126,11 +126,16 @@ func (m *markdown) headline(rc *receipt) {
 // many conform.
 func headlineCounts(results []*result) string {
 	n := map[verdict]int{}
-	silents := 0
+	silents, unjudged := 0, 0
 	for _, r := range results {
 		n[r.Verdict]++
 		if r.Verdict == deviates && r.Severity == silent {
 			silents++
+		}
+		for _, f := range r.Findings {
+			if r.unjudgedListing(f) {
+				unjudged++
+			}
 		}
 	}
 	var parts []string
@@ -147,6 +152,9 @@ func headlineCounts(results []*result) string {
 	}
 	if k := n[skipped]; k > 0 {
 		parts = append(parts, fmt.Sprintf("%d skipped", k))
+	}
+	if unjudged > 0 {
+		parts = append(parts, plural(unjudged, "listing", "listings")+" not judged (a server error while the check's prefix listed)")
 	}
 	if k := n[planted]; k > 0 {
 		parts = append(parts, fmt.Sprintf("%d planted, not yet judged", k))
@@ -207,12 +215,12 @@ func (m *markdown) summary(rc *receipt) []*result {
 	}
 	var notes []string
 	for _, res := range rc.Results {
-		if res.Verdict != conforms || len(res.Findings)+len(res.Refused) == 0 {
+		if res.Verdict != conforms && res.Verdict != skipped || len(res.Findings)+len(res.Refused) == 0 {
 			continue
 		}
 		var why []string
 		for _, f := range res.Findings {
-			why = append(why, f.Text)
+			why = append(why, kindOf(f.Severity)+": "+f.Text+citing(res, f))
 		}
 		for _, k := range res.Refused {
 			why = append(why, "refused fixture key: "+k)
@@ -220,9 +228,18 @@ func (m *markdown) summary(rc *receipt) []*result {
 		notes = append(notes, fmt.Sprintf("- `%s`: %s\n", res.ID, mdText(strings.Join(why, "; "))))
 	}
 	if len(notes) > 0 {
-		m.p("These conformed on what they could judge; what they could not is named:\n\n%s\n", strings.Join(notes, ""))
+		m.p("What these checks could not judge, or found beside their verdict:\n\n%s\n", strings.Join(notes, ""))
 	}
 	return odd
+}
+
+// citing is the exchanges f cites, the first on one line, as a note in
+// the summary names them.
+func citing(res *result, f finding) string {
+	if len(f.Exchanges) == 0 || f.Exchanges[0] >= len(res.Exchanges) {
+		return ""
+	}
+	return " (" + exchangeRefs(f.Exchanges) + ": " + exchangeLine(res.Exchanges[f.Exchanges[0]]) + ")"
 }
 
 // plural is k of a thing, its noun one or many.
@@ -277,6 +294,10 @@ func (m *markdown) section(rc *receipt, res *result) {
 	slices.SortStableFunc(findings, func(a, b finding) int { return order(b) - order(a) })
 	m.p("Findings, worst first:\n\n")
 	for i, f := range findings {
+		if i == shownFindings && len(findings) > shownFindings+1 {
+			m.p("%d. … and %d more findings; the receipt holds every one.\n", i+1, len(findings)-i)
+			break
+		}
 		m.p("%d. %s: %s", i+1, findingKind(f), mdText(f.Text))
 		if f.Rule != "" {
 			m.p(" This breaks a rule %s: %s.", ruleSource(f.Doc), mdText(f.Rule))
@@ -298,7 +319,7 @@ func (m *markdown) section(rc *receipt, res *result) {
 	}
 	m.evidence(rc, res, lead)
 	m.reproduce(rc, res, lead)
-	m.exchanges(res)
+	m.exchanges(res, lead)
 }
 
 // findingKind is how a finding reads in a list: its verdict and severity.

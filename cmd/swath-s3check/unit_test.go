@@ -139,6 +139,11 @@ func TestSummary(t *testing.T) {
 			t.Errorf("the summary lacks %q:\n%s", want, b.String())
 		}
 	}
+	for _, absent := range []string{"\n  stop: ", "\n  minor: ", "\nskipped: ", "\nplanted: ", "\nnot judged: "} {
+		if strings.Contains(b.String(), absent) {
+			t.Errorf("the legend explains %q, which the run does not hold:\n%s", strings.TrimSpace(absent), b.String())
+		}
+	}
 	b.Reset()
 	for _, res := range rc.Results {
 		checkLines(&b, "", res, true)
