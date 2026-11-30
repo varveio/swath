@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -205,10 +206,19 @@ func xmlChar(r rune) bool {
 // cref is a numeric character reference; badRef judges its value.
 var cref = regexp.MustCompile(`&#(x[0-9a-fA-F]+|[0-9]+);`)
 
+// literal is a CDATA section or a comment: what looks like a character
+// reference in one is text.
+var literal = regexp.MustCompile(`(?s)<!\[CDATA\[.*?\]\]>|<!--.*?-->`)
+
 // badRef is the offset of the first character reference in body to a
-// character XML 1.0 does not allow, or -1.
+// character XML 1.0 does not allow, or -1. References inside a CDATA
+// section or a comment are not references.
 func badRef(body []byte) int {
+	text := literal.FindAllIndex(body, -1)
 	for _, m := range cref.FindAllSubmatchIndex(body, -1) {
+		if slices.ContainsFunc(text, func(l []int) bool { return l[0] <= m[0] && m[0] < l[1] }) {
+			continue
+		}
 		num, base := string(body[m[2]:m[3]]), 10
 		if h, ok := strings.CutPrefix(num, "x"); ok {
 			num, base = h, 16
@@ -221,8 +231,9 @@ func badRef(body []byte) int {
 	return -1
 }
 
-// unXML finds the first thing in body XML 1.0 cannot carry and the
-// element holding it.
+// unXML finds the first thing in body XML 1.0 cannot carry, raw or as a
+// character reference, and the element open where it is: the innermost
+// element the body before it has started and not ended, "?" if none.
 func unXML(body []byte) (string, bool) {
 	at := badRef(body)
 	for i := 0; i < len(body) && (at < 0 || i < at); {
@@ -236,13 +247,28 @@ func unXML(body []byte) (string, bool) {
 	if at < 0 {
 		return "", false
 	}
-	open := bytes.LastIndexByte(body[:at], '<')
-	if open < 0 {
+	// The body before the fault is read as XML tokens, without the checks
+	// that need the rest (tags matched, names resolved): it ends where the
+	// fault is, or earlier at some other fault, which leaves the elements
+	// open up to there.
+	d := xml.NewDecoder(bytes.NewReader(body[:at]))
+	var open []string
+	for {
+		tok, err := d.RawToken()
+		if err != nil {
+			break
+		}
+		switch e := tok.(type) {
+		case xml.StartElement:
+			open = append(open, e.Name.Local)
+		case xml.EndElement:
+			if len(open) > 0 {
+				open = open[:len(open)-1]
+			}
+		}
+	}
+	if len(open) == 0 {
 		return "?", true
 	}
-	name := body[open+1 : at]
-	if end := bytes.IndexAny(name, " />"); end >= 0 {
-		name = name[:end]
-	}
-	return string(name), true
+	return open[len(open)-1], true
 }

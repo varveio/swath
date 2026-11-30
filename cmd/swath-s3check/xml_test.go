@@ -26,6 +26,14 @@ func TestUnXML(t *testing.T) {
 		{"<A><K>&#x110000;</K></A>", "K", true},
 		{"<A><K>&#99999999999999999999;</K></A>", "K", true},
 		{"<A><K>&#xD7FF;&#xE000;&#xFFFD;&#x10000;&#1114111;&#x00041;</K></A>", "", false},
+		// A reference in a CDATA section or a comment is text, not a
+		// reference: it is not what is wrong, and does not name the element.
+		{"<A><C><![CDATA[&#1;]]></C><!-- &#1; --></A>", "", false},
+		{"<A><C><![CDATA[&#1; <K>]]></C><Key>x\x01</Key></A>", "Key", true},
+		// The element holding the fault is the one open there, not the
+		// tag written nearest before it.
+		{"<A><Key>ok</Key>\x01</A>", "A", true},
+		{"<A><C><![CDATA[<K>]]>\x01</C></A>", "C", true},
 	} {
 		elem, bad := unXML([]byte(c.body))
 		if bad != c.bad || elem != c.elem {
