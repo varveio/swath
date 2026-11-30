@@ -105,11 +105,11 @@ func TestRunRoot(t *testing.T) {
 
 // TestSummary: the table shows each check's first finding, for differs as
 // for deviates, and an error's cause, then a legend; -v adds each rule,
-// every finding and refusal, and where it was seen; a long key is cut.
+// every finding and refusal; a long key is cut.
 func TestSummary(t *testing.T) {
 	long := "p/" + strings.Repeat("x", 1022)
 	rc := &receipt{Results: []*result{
-		{ID: "a", Verdict: deviates, Severity: silent, Rule: "keys are listed", Basis: documented, Seen: "R2",
+		{ID: "a", Verdict: deviates, Severity: silent, Rule: "keys are listed", Basis: documented,
 			Findings: []string{"keys missing", "more missing"}, Refused: []string{quoteKey(long) + ": 400 KeyTooLong"}},
 		{ID: "b", Verdict: differs, Findings: []string{"refuses NUL"}},
 		{ID: "c", Verdict: failed, Error: "500 InternalError"},
@@ -124,7 +124,7 @@ func TestSummary(t *testing.T) {
 	}
 	b.Reset()
 	rc.summary(&b, true)
-	for _, want := range []string{"rule (documented): keys are listed", "also: more missing", "seen before: R2", `"p/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"… (1024 bytes): 400 KeyTooLong`} {
+	for _, want := range []string{"rule (documented): keys are listed", "also: more missing", `"p/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"… (1024 bytes): 400 KeyTooLong`} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("the verbose summary lacks %q:\n%s", want, b.String())
 		}

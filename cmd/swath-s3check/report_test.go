@@ -24,8 +24,7 @@ var lastModified = regexp.MustCompile(`<LastModified>[^<]*</LastModified>`)
 // missing feature (B2's 501 to conditional writes) and a difference (a
 // prefix that is not UTF-8 matched as bytes), as testdata's golden
 // Markdown. It reads nothing but the receipt: no endpoint, no
-// credentials, and leaves out where each check was seen before. Run with
-// UPDATE=1 to rewrite it.
+// credentials. Run with UPDATE=1 to rewrite it.
 func TestReportGolden(t *testing.T) {
 	const golden = "testdata/report.golden"
 	run := runOnFake(t, quirks{minioFolder: true, b2NoConditional: true, bytePrefix: true}, true)
@@ -49,13 +48,6 @@ func TestReportGolden(t *testing.T) {
 	got := out.String()
 	if strings.Contains(got, canary) {
 		t.Error("the report holds the access key id")
-	}
-	// The report goes to one provider: where other stores were seen to
-	// differ is not in it.
-	for _, res := range rc.Results {
-		if res.Seen != "" && res.Seen != "-" && strings.Contains(got, res.Seen) {
-			t.Errorf("the report names where %s was seen before: %q", res.ID, res.Seen)
-		}
 	}
 	if os.Getenv("UPDATE") != "" {
 		if err := os.WriteFile(golden, []byte(got), 0o644); err != nil {

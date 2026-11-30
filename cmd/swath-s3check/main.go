@@ -129,7 +129,7 @@ usage: swath-s3check -endpoint URL -region REGION -bucket SCRATCH [-versions-buc
 	fs.BoolVar(&o.list, "list", false, "print the checks and exit")
 	fs.BoolVar(&o.version, "version", false, "print the build and exit")
 	fs.StringVar(&o.report, "report", "", "print a -receipt file as a Markdown report for the store's provider, and exit (reads nothing else)")
-	fs.BoolVar(&o.verbose, "v", false, "after each check that does not conform, print its rule, every finding and where it was seen before")
+	fs.BoolVar(&o.verbose, "v", false, "after each check that does not conform, print its rule and every finding")
 	fs.BoolVar(&o.virtualHost, "virtual-host", false, "address the bucket in the host name, not the path")
 	fs.BoolVar(&o.anonymous, "anonymous", false, "send requests unsigned (a public bucket, or a local swath-replay)")
 	fs.BoolVar(&o.recordEndpoint, "record-endpoint", false, "record the endpoint host as given (default: account-like labels masked)")

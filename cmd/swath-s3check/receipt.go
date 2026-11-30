@@ -140,7 +140,7 @@ func (r *receipt) write(path string) error {
 // summary prints the table: one line a check, then the totals and, when
 // a check does not conform, what its verdicts mean. With verbose, each
 // check that does not conform is followed by its rule, every finding and
-// refusal, and where it has been seen before.
+// refusal.
 func (r *receipt) summary(w io.Writer, verbose bool) {
 	odd := false
 	for _, res := range r.Results {
@@ -172,9 +172,6 @@ func (r *receipt) summary(w io.Writer, verbose bool) {
 			}
 			for _, k := range res.Refused {
 				fmt.Fprintf(w, "    refused: %s\n", k)
-			}
-			if res.Seen != "" && res.Seen != "-" {
-				fmt.Fprintf(w, "    seen before: %s\n", res.Seen)
 			}
 		}
 	}

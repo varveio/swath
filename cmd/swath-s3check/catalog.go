@@ -23,93 +23,69 @@ const (
 
 // catalog is every check, in the order they run. key-charset runs first:
 // what the store refuses there explains the Refused of later fixtures.
+// Where each store was seen to deviate or differ is the published page's
+// (docs/sources/s3-compatible.md), not the catalog's.
 func catalog(seed uint64) []check {
 	return []check{
 		{id: "key-charset", writes: true, basis: capability, run: checkKeyCharset,
-			rule: "S3 stores keys of up to 1,024 bytes holding any character but NUL, C0 controls, DEL and . segments included, and lists them",
-			seen: "B2 refuses C0 controls and DEL; R2 refuses . segments; Tigris stores 1,025 bytes"},
+			rule: "S3 stores keys of up to 1,024 bytes holding any character but NUL, C0 controls, DEL and . segments included, and lists them"},
 		{id: "order-prefix-key", basis: documented, doc: docKeys, run: checkOrderPrefixKey,
-			rule: "ListObjectsV2 returns keys in UTF-8 binary order: a key before the keys it begins",
-			seen: "R2 (a key sorts as if it ended between 0x39 and 0x3a)"},
+			rule: "ListObjectsV2 returns keys in UTF-8 binary order: a key before the keys it begins"},
 		{id: "order-unnormalized", basis: documented, doc: docKeys, run: checkOrderUnnormalized,
-			rule: "keys sort by their bytes as stored, not by a Unicode normal form",
-			seen: "R2 (sorts the NFC form)"},
+			rule: "keys sort by their bytes as stored, not by a Unicode normal form"},
 		{id: "prefix-raw-bytes", basis: documented, doc: docListV2, run: checkPrefixRawBytes,
-			rule: "prefix matches the stored bytes: e matches a decomposed \u00e9, \u00e9 does not",
-			seen: "R2 (matches the NFC form)"},
+			rule: "prefix matches the stored bytes: e matches a decomposed \u00e9, \u00e9 does not"},
 		{id: "prefix-invalid-utf8", basis: established, run: checkPrefixInvalidUTF8,
-			rule: "a prefix that is not valid UTF-8 is refused when signed (AWS signs its U+FFFD form), or read as U+FFFD",
-			seen: "-"},
+			rule: "a prefix that is not valid UTF-8 is refused when signed (AWS signs its U+FFFD form), or read as U+FFFD"},
 		{id: "nfd-nfc-distinct", writes: true, basis: established, run: checkNFDNFCDistinct,
-			rule: "the NFD and NFC spellings of a name are two keys, two objects (AWS documents keys as UTF-8 bytes, not normalization; AWS keeps both, and a store that folds them differs)",
-			seen: "R2 (one object, spelled as put last)"},
+			rule: "the NFD and NFC spellings of a name are two keys, two objects (AWS documents keys as UTF-8 bytes, not normalization; AWS keeps both, and a store that folds them differs)"},
 		{id: "start-after-exclusive", basis: documented, doc: docListV2, run: checkStartAfterExclusive,
-			rule: "start-after lists the keys after it, whether it is a key, a gap, the prefix or before it",
-			seen: "-"},
+			rule: "start-after lists the keys after it, whether it is a key, a gap, the prefix or before it"},
 		{id: "start-after-byte-order", basis: documented, doc: docListV2, run: checkStartAfterByteOrder,
-			rule: "start-after compares in byte order: after q:7 comes q:8, never q",
-			seen: "R2 (seeks in its own order)"},
+			rule: "start-after compares in byte order: after q:7 comes q:8, never q"},
 		{id: "start-after-in-folder", basis: documented, doc: docListV2, run: checkStartAfterInFolder,
-			rule: "start-after a folder name lists the folder's keys, whatever sorts between them",
-			seen: "MinIO (an empty, final page while keys follow)"},
+			rule: "start-after a folder name lists the folder's keys, whatever sorts between them"},
 		{id: "start-after-tokens", basis: documented, doc: docListV2, run: checkStartAfterTokens,
-			rule: "a listing from start-after, continued by tokens, stays above the bound to its end",
-			seen: "R2 (drops a key equal to the bound from the first page only)"},
+			rule: "a listing from start-after, continued by tokens, stays above the bound to its end"},
 		{id: "bounds-special", basis: documented, doc: docListV2, run: checkBoundsSpecial,
-			rule: "a start-after holding space, + or % means its own bytes",
-			seen: "-"},
+			rule: "a start-after holding space, + or % means its own bytes"},
 		{id: "delimiter-spellings", basis: documented, doc: docListV2, run: checkDelimiterSpellings,
-			rule: "a delimiter rolls keys up by their bytes: two spellings of a folder are two common prefixes",
-			seen: "R2 (one, and a listing of the other spelling hangs)"},
+			rule: "a delimiter rolls keys up by their bytes: two spellings of a folder are two common prefixes"},
 		{id: "prefixes-encoded-order", basis: documented, doc: docKeys, run: checkPrefixesEncodedOrder,
-			rule: "common prefixes come in byte order of their decoded names",
-			seen: "B2 (sorted by their URL-encoded text), LocalStack"},
+			rule: "common prefixes come in byte order of their decoded names"},
 		{id: "delimiter-paginated", basis: documented, doc: docListV2, run: checkDelimiterPaginated,
-			rule: "a delimited listing continued by tokens returns each common prefix once, and a folder's marker under the folder",
-			seen: "-"},
+			rule: "a delimited listing continued by tokens returns each common prefix once, and a folder's marker under the folder"},
 		{id: "delimiter-start-after", basis: documented, doc: docListV2, run: checkDelimiterStartAfter,
-			rule: "a delimited listing from start-after returns no common prefix at or below the bound",
-			seen: "LocalStack, Garage, Ceph RGW dbstore (the bound's own folder)"},
+			rule: "a delimited listing from start-after returns no common prefix at or below the bound"},
 		{id: "long-key-bounds", basis: documented, doc: docListV2, run: checkLongKeyBounds,
-			rule: "a 1,024-byte key can be a start-after, and the token after it continues",
-			seen: "B2 (400 on both)"},
+			rule: "a 1,024-byte key can be a start-after, and the token after it continues"},
 		{id: "encoding-roundtrip", basis: documented, doc: docListV2, run: checkEncodingRoundtrip,
-			rule: "with encoding-type=url the answer says so and every key decodes to its stored bytes",
-			seen: "-"},
+			rule: "with encoding-type=url the answer says so and every key decodes to its stored bytes"},
 		{id: "token-resume", basis: documented, doc: docListV2, run: checkTokenResume,
-			rule: "a continuation token resumes right after the page's last entry, whatever that entry holds",
-			seen: "Tigris (the token is the key as XML text: U+FFFD for C0 controls and U+FFFF, so keys are skipped or repeated)"},
+			rule: "a continuation token resumes right after the page's last entry, whatever that entry holds"},
 		{id: "page-shape", basis: documented, doc: docListV2, run: checkPageShape,
-			rule: "a page holds at most max-keys entries, KeyCount counts them, and a truncated page has a token",
-			seen: "-"},
+			rule: "a page holds at most max-keys entries, KeyCount counts them, and a truncated page has a token"},
 		{id: "metadata", writes: true, basis: documented, doc: docObject, run: checkMetadata,
-			rule: "a listed object has its size, ETag and modification time; a time far from this machine's clock only differs",
-			seen: "-"},
+			rule: "a listed object has its size, ETag and modification time; a time far from this machine's clock only differs"},
 		{id: "versions-order", writes: true, basis: documented, doc: docVersionsOrder, versions: true, run: checkVersionsOrder,
-			rule: "ListObjectVersions returns every version and delete marker once, keys in byte order, each key's newest first",
-			seen: "-"},
+			rule: "ListObjectVersions returns every version and delete marker once, keys in byte order, each key's newest first"},
 		{id: "versions-interleave", writes: true, basis: established, versions: true, run: checkVersionsInterleave,
-			rule: "Version and DeleteMarker entries are sent as one sequence in that order",
-			seen: "B2 (markers before versions on each page), Tigris (versions before markers)"},
+			rule: "Version and DeleteMarker entries are sent as one sequence in that order"},
 		{id: "versions-latest", writes: true, basis: documented, doc: docObjectVersion, versions: true, run: checkVersionsLatest,
-			rule: "exactly one entry of a key is marked latest, its newest, on every page size",
-			seen: "B2 (a continuation page marks its first entry latest)"},
+			rule: "exactly one entry of a key is marked latest, its newest, on every page size"},
 		{id: "conditional-put", writes: true, basis: documented, doc: docPutObject, run: checkConditionalPut,
-			rule: "PUT honors If-None-Match: * and If-Match",
-			seen: "B2 (501)"},
+			rule: "PUT honors If-None-Match: * and If-Match"},
 		{id: "max-keys-cap", basis: documented, doc: docListV2, costly: true, run: checkMaxKeysCap,
-			rule: "max-keys above 1,000 returns at most 1,000 keys",
-			seen: "Tigris (honors it), LocalStack, moto"},
+			rule: "max-keys above 1,000 returns at most 1,000 keys"},
 		{id: "order-random", basis: documented, doc: docKeys, costly: true, run: checkOrderRandom(seed),
-			rule: "a random corpus of order-sensitive keys lists in byte order",
-			seen: "R2 (found its order rule)"},
+			rule: "a random corpus of order-sensitive keys lists in byte order"},
 	}
 }
 
 // printCatalog is -list: a line a check, its doc last.
 func printCatalog(w io.Writer, checks []check) {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tBASIS\tRULE\tSEEN\tDOC")
+	fmt.Fprintln(tw, "ID\tBASIS\tRULE\tDOC")
 	for _, c := range checks {
 		basis := string(c.basis)
 		if c.versions {
@@ -118,7 +94,7 @@ func printCatalog(w io.Writer, checks []check) {
 		if c.costly {
 			basis += ", -costly"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", c.id, basis, c.rule, c.seen, cmp.Or(c.doc, "-"))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", c.id, basis, c.rule, cmp.Or(c.doc, "-"))
 	}
 	tw.Flush()
 }
