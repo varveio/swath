@@ -11,12 +11,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	seekparquet "github.com/varveio/seekparquet/go"
 
@@ -43,8 +41,24 @@ func prefixRange(dir string) keyRange {
 	return keyRange{start: []byte(dir), end: end}
 }
 
+// keysWithPrefix is the range of every key that begins with p: to the
+// end of the keys when no key above p's lacks it (p empty or all 0xff).
+func keysWithPrefix(p string) keyRange {
+	end := []byte(p)
+	for len(end) > 0 && end[len(end)-1] == 0xff {
+		end = end[:len(end)-1]
+	}
+	if len(end) == 0 {
+		return keyRange{start: []byte(p)}
+	}
+	end[len(end)-1]++
+	return keyRange{start: []byte(p), end: end}
+}
+
+// overlaps reports whether r and o share a key; a nil end is past every
+// key.
 func (r keyRange) overlaps(o keyRange) bool {
-	return bytes.Compare(r.start, o.end) < 0 && bytes.Compare(o.start, r.end) < 0
+	return (o.end == nil || bytes.Compare(r.start, o.end) < 0) && (r.end == nil || bytes.Compare(o.start, r.end) < 0)
 }
 
 // datedRange is a replaced key range and the window of the read that
@@ -71,8 +85,9 @@ func replacedRanges(prefix string) []keyRange {
 // listing; one that does not state its filters and exclusions; one filtered
 // by anything but one_file_system, which a live walk keeps to as well (it
 // does not enter another device, and a walk that meets one is
-// incomplete); one with an exclusion whose keys meet ranges; and ranges
-// outside its scope.
+// incomplete); one with an exclusion whose keys meet ranges, an exclusion
+// whose name was not UTF-8 (written with U+FFFD) meeting them wherever its
+// original bytes could lie; and ranges outside its scope.
 //
 // A listing that stopped early or could not read some entries is
 // admitted: a complete walk's rows are its directory's whole content,
@@ -94,6 +109,12 @@ func admit(m reader.Metadata, ranges []keyRange) error {
 		excluded := []keyRange{exactRange(x)}
 		if strings.HasSuffix(x, "/") {
 			excluded = append(excluded, prefixRange(x))
+		}
+		if i := strings.IndexRune(x, utf8.RuneError); i >= 0 {
+			// The manifest's JSON spelled bytes that are not UTF-8 as
+			// U+FFFD: the excluded key is one of those that begin with
+			// the bytes before it.
+			excluded = []keyRange{keysWithPrefix(x[:i])}
 		}
 		for _, e := range excluded {
 			if slices.ContainsFunc(ranges, e.overlaps) {
@@ -119,13 +140,14 @@ func admit(m reader.Metadata, ranges []keyRange) error {
 // newVersion is the manifest of the version of base in which rep's rows
 // replace the rows of ranges, as bytes: base's manifest with the ranges'
 // rows replaced and its extensions.swath changed as PrepareDirectory
-// states. root is base's directory.
-func newVersion(ctx context.Context, base *reader.Dataset, root string, rep seekparquet.Replacement, ranges []datedRange, publishedAt time.Time) ([]byte, error) {
+// states. A manifest a reader would refuse at its default limits is
+// ErrIncompatibleDataset.
+func newVersion(ctx context.Context, base *reader.Dataset, rep seekparquet.Replacement, ranges []datedRange, publishedAt time.Time) ([]byte, error) {
 	spans := make([]seekparquet.Span, len(ranges))
 	for i, r := range ranges {
 		spans[i] = seekparquet.Span{Start: r.start, End: r.end}
 	}
-	m, err := replaceSpans(ctx, base, root, spans, rep)
+	m, err := base.SeekParquet().ReplaceSpans(ctx, spans, rep, nil)
 	if errors.Is(err, seekparquet.ErrInvalidRequest) {
 		return nil, fmt.Errorf("%w: %w", listing.ErrInvalidRequest, err)
 	}
@@ -140,43 +162,15 @@ func newVersion(ctx context.Context, base *reader.Dataset, root string, rep seek
 	if err != nil {
 		return nil, fmt.Errorf("refresh: %w", err)
 	}
+	if _, err := seekparquet.ParseManifest(b, manifestLimits); err != nil {
+		return nil, fmt.Errorf("%w: the new version's manifest would not open: %w", ErrIncompatibleDataset, err)
+	}
 	return b, nil
 }
 
-// replaceSpans is base's manifest with the rows of spans replaced by rep's
-// (seekparquet.Dataset.ReplaceSpans). A base that already names rep's
-// part, written by an earlier refresh of the same rows, cannot take it as
-// a replacement: every row of the part lies in spans, so emptying them
-// first drops every entry that names it, and the replacement is made on
-// that emptied manifest, opened from a temporary file under root that is
-// removed on return.
-func replaceSpans(ctx context.Context, base *reader.Dataset, root string, spans []seekparquet.Span, rep seekparquet.Replacement) (seekparquet.Manifest, error) {
-	d := base.SeekParquet()
-	if rep.Path == "" || !slices.ContainsFunc(d.Metadata().Parts, func(e seekparquet.PartEntry) bool { return e.File.Path == rep.Path }) {
-		return d.ReplaceSpans(ctx, spans, rep, nil)
-	}
-
-	emptied, err := d.ReplaceSpans(ctx, spans, seekparquet.Replacement{}, nil)
-	if err != nil {
-		return seekparquet.Manifest{}, err
-	}
-	b, err := seekparquet.MarshalManifest(emptied)
-	if err != nil {
-		return seekparquet.Manifest{}, err
-	}
-	tmp, err := writeTemp(filepath.Join(root, manifestDir), ".emptied-*.tmp", b)
-	if err != nil {
-		return seekparquet.Manifest{}, err
-	}
-	defer os.Remove(tmp)
-
-	e, err := seekparquet.OpenDir(ctx, root, seekparquet.OpenOptions{ManifestPath: path.Join(manifestDir, filepath.Base(tmp))})
-	if err != nil {
-		return seekparquet.Manifest{}, err
-	}
-	defer e.Close()
-	return e.ReplaceSpans(ctx, spans, rep, nil)
-}
+// manifestLimits are the limits a reader opens a version with by default
+// (seekparquet.Limits' zero value), which a new manifest must keep to.
+var manifestLimits = seekparquet.Limits{}
 
 // refreshedRange is a member of extensions.swath.refreshed_ranges as a
 // refresh writes it (reader.RefreshedRange reads it).

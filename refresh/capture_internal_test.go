@@ -49,7 +49,6 @@ func TestCaptureRejectsIncompleteWalk(t *testing.T) {
 		{"miscounted", []localfs.Row{self}, two, nil, 1024, ErrIncompleteWalk},
 		{"missing self", []localfs.Row{row("a/sub/", localfs.KindDir)}, complete, nil, 1024, ErrIncompleteWalk},
 		{"link target unread", []localfs.Row{self, link}, two, nil, 1024, ErrIncompleteWalk},
-		{"special file", []localfs.Row{self, row("a/fifo", localfs.KindFIFO)}, two, nil, 1024, listing.ErrUnsupported},
 		{"unknown kind", []localfs.Row{self, row("a/what", localfs.KindUnknown)}, two, nil, 1024, listing.ErrUnsupported},
 		{"lexical sibling", []localfs.Row{self, row("a0/", localfs.KindDir)}, two, nil, 1024, listing.ErrInvalidRequest},
 		{"budget", []localfs.Row{self}, complete, nil, 129, ErrRowBudgetExceeded},
@@ -84,12 +83,13 @@ func TestReadAs(t *testing.T) {
 		{"an unknown tier", &reader.Collected{Metadata: new("xattrs")}},
 		{"another column", &reader.Collected{Metadata: new("stat"), Columns: []string{"link_target", "owner_id"}}},
 		{"link targets at the names tier", &reader.Collected{Metadata: new("names"), Columns: []string{"link_target"}}},
+		{"no list of columns", &reader.Collected{Metadata: new("stat")}},
 	} {
 		if _, _, err := readAs(tc.collected); !errors.Is(err, ErrIncompatibleDataset) {
 			t.Errorf("%s: readAs = %v, want ErrIncompatibleDataset", tc.name, err)
 		}
 	}
-	opt, names, err := readAs(&reader.Collected{Metadata: new("names")})
+	opt, names, err := readAs(&reader.Collected{Metadata: new("names"), Columns: []string{}})
 	if err != nil || !names || opt.Fields != localfs.Stat || opt.LinkTarget {
 		t.Fatalf("names: %+v, %v, %v", opt, names, err)
 	}
@@ -124,18 +124,23 @@ func TestAncestorsAndRanges(t *testing.T) {
 func TestWritePartLeavesNothingOnFailure(t *testing.T) {
 	link := row("a/link", localfs.KindSymlink)
 	link.Data.LinkTarget, link.Data.Present = strings.Repeat("x", 5000), link.Data.Present|localfs.HasLink
-	root := t.TempDir()
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
 	if _, err := writePart(context.Background(), root, []localfs.Row{row("a/", localfs.KindDir), link}); err == nil {
 		t.Fatal("writePart of an over-long link target succeeded")
 	}
-	assertEmpty(t, filepath.Join(root, partDir))
+	assertEmpty(t, filepath.Join(dir, partDir))
 
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := writePart(cancelled, root, []localfs.Row{row("a/", localfs.KindDir)}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("writePart = %v, want context cancellation", err)
 	}
-	assertEmpty(t, filepath.Join(root, partDir))
+	assertEmpty(t, filepath.Join(dir, partDir))
 }
 
 // TestCaptureCopies: the capture keeps the values it took, not the walk's

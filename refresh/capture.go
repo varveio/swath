@@ -88,6 +88,10 @@ func readAs(c *reader.Collected) (localfs.Options, bool, error) {
 	if c == nil || c.Metadata == nil {
 		return localfs.Options{}, false, fmt.Errorf("%w: the manifest records no metadata tier", ErrIncompatibleDataset)
 	}
+	if c.Columns == nil {
+		// Without the list, link targets the listing holds would be dropped.
+		return localfs.Options{}, false, fmt.Errorf("%w: the manifest records no list of collected columns", ErrIncompatibleDataset)
+	}
 	fields, err := localfs.ParseFields(*c.Metadata)
 	if err != nil {
 		return localfs.Options{}, false, fmt.Errorf("%w: %w", ErrIncompatibleDataset, err)
@@ -249,14 +253,15 @@ func (c *capture) add(r *localfs.Row) error {
 }
 
 // row is a copy of r as the listing holds it: its kind alone at the names
-// tier, else every value the walk read. A kind the part has no rows of is
+// tier, else every value the walk read, a FIFO, socket or device as its
+// own kind, as the listing writes it. An entry of unknown kind is
 // listing.ErrUnsupported, and a symbolic link without the target the
 // listing collected is ErrIncompleteWalk.
 func (c *capture) row(r *localfs.Row) (localfs.Row, error) {
 	d := r.Data
 	switch {
-	case d.Kind != localfs.KindDir && d.Kind != localfs.KindFile && d.Kind != localfs.KindSymlink:
-		return localfs.Row{}, fmt.Errorf("%w: a local listing's part has no row of kind %s", listing.ErrUnsupported, d.Kind)
+	case d.Kind == localfs.KindUnknown:
+		return localfs.Row{}, fmt.Errorf("%w: an entry of unknown kind", listing.ErrUnsupported)
 	case c.names:
 		d = localfs.Entry{Kind: d.Kind}
 	case d.Kind == localfs.KindSymlink && c.linkTargets && !d.Has(localfs.HasLink):

@@ -24,14 +24,16 @@ import (
 )
 
 // fidelityTree has regular files of distinct modes, a hard-linked pair,
-// directories, an empty one among them, and symbolic links to a file, to
-// a directory and to nothing, in "top/d/", the directory the test
+// directories, an empty one among them, symbolic links to a file, to a
+// directory and to nothing, a FIFO and a socket, in "top/d/", the
+// directory the test
 // refreshes, below "top/", which the refresh restates.
 var fidelityTree = []struct {
 	name   string
 	mode   fs.FileMode
 	link   string // a symbolic link's target
 	hardOf string // a hard link's other name
+	kind   string // "fifo" or "socket" for those, else ""
 }{
 	{name: "top/", mode: 0o755},
 	{name: "top/other", mode: 0o644},
@@ -46,6 +48,8 @@ var fidelityTree = []struct {
 	{name: "top/d/lfile", link: "f1"},
 	{name: "top/d/ldir", link: "sub"},
 	{name: "top/d/dangling", link: "nowhere"},
+	{name: "top/d/fifo", mode: 0o600, kind: "fifo"},
+	{name: "top/d/sock", mode: 0o700, kind: "socket"},
 }
 
 // TestRowsMatchListing: at each metadata tier, with and without link
@@ -116,6 +120,10 @@ func buildFidelityTree(t *testing.T, root string) {
 			err = os.Symlink(e.link, p)
 		case e.hardOf != "":
 			err = os.Link(filepath.Join(root, filepath.FromSlash(e.hardOf)), p)
+		case e.kind == "fifo":
+			err = unix.Mkfifo(p, 0o600)
+		case e.kind == "socket":
+			err = bindSocket(p)
 		case strings.HasSuffix(e.name, "/"):
 			err = os.MkdirAll(p, 0o700)
 		default:
@@ -129,6 +137,16 @@ func buildFidelityTree(t *testing.T, root string) {
 		}
 	}
 	setTimes(t, root)
+}
+
+// bindSocket leaves a socket's name at p.
+func bindSocket(p string) error {
+	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	return unix.Bind(fd, &unix.SockaddrUnix{Name: p})
 }
 
 // setTimes gives every entry below root, symbolic links included, its own

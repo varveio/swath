@@ -26,6 +26,7 @@ import (
 	seekparquet "github.com/varveio/seekparquet/go"
 
 	"github.com/varveio/swath/command"
+	"github.com/varveio/swath/internal/buildinfo"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 	"github.com/varveio/swath/reader/view"
@@ -120,6 +121,11 @@ func TestRefreshedRanges(t *testing.T) {
 	mk(t, root, baseTree...)
 	ds := listTree(t, root)
 	src := openSource(t, root)
+
+	// A base written by another build: the refresh names its own.
+	editManifest(t, ds, func(ext map[string]any) {
+		ext["written_by"] = map[string]any{"tool": "swath", "version": "0.0.1-seeded"}
+	})
 	first := initialDigest(t, ds)
 
 	r1 := prepare(t, src, ds, first, "a/b/")
@@ -146,8 +152,11 @@ func TestRefreshedRanges(t *testing.T) {
 	}
 
 	m0 := openDataset(t, ds, first).Metadata()
-	if *m2.Source.URI != *m0.Source.URI || *m2.Coverage.ListingStartedAt != *m0.Coverage.ListingStartedAt || m2.WrittenBy == nil || m2.WrittenBy.Version == nil {
-		t.Fatalf("members not carried over or set: %+v", m2)
+	if *m2.Source.URI != *m0.Source.URI || *m2.Coverage.ListingStartedAt != *m0.Coverage.ListingStartedAt {
+		t.Fatalf("members not carried over: %+v", m2)
+	}
+	if b := buildinfo.Read(); m2.WrittenBy == nil || m2.WrittenBy.Version == nil || *m2.WrittenBy.Version != b.Version || *m0.WrittenBy.Version == b.Version {
+		t.Fatalf("written_by %+v, want this build's %+v in place of the base's %+v", m2.WrittenBy, b, m0.WrittenBy)
 	}
 	if m2.PublishedAt == nil || !m2.PublishedAt.Equal(r2.PublishedAt) || r2.PublishedAt.Location() != time.UTC || r2.PublishedAt.Nanosecond()%1000 != 0 {
 		t.Fatalf("published_at %v, the Result's %v (want it exactly, UTC, in microseconds)", m2.PublishedAt, r2.PublishedAt)
@@ -549,6 +558,21 @@ func TestRefuses(t *testing.T) {
 		editManifest(t, ds, func(ext map[string]any) { delete(ext, "collected") })
 		refused(t, ds)
 	})
+	t.Run("no list of columns", func(t *testing.T) {
+		ds := listTree(t, root)
+		editManifest(t, ds, func(ext map[string]any) { delete(ext["collected"].(map[string]any), "columns") })
+		refused(t, ds)
+	})
+	t.Run("an exclusion that was not UTF-8", func(t *testing.T) {
+		// The manifest spells the excluded "\xff/" as "\ufffd/", which no
+		// key of "\xff/" begins with.
+		ds := listTree(t, root)
+		editManifest(t, ds, func(ext map[string]any) { ext["coverage"].(map[string]any)["exclusions"] = []string{"\ufffd/"} })
+		_, err := refresh.PrepareDirectory(context.Background(), refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: initialDigest(t, ds), Prefix: []byte("\xff/"), MaxRowBytes: 1 << 20})
+		if !errors.Is(err, refresh.ErrIncompatibleDataset) {
+			t.Fatalf("PrepareDirectory: %v, want ErrIncompatibleDataset", err)
+		}
+	})
 	t.Run("a column a refresh does not read", func(t *testing.T) {
 		ds := listTree(t, root)
 		editManifest(t, ds, func(ext map[string]any) {
@@ -566,6 +590,93 @@ func TestRefuses(t *testing.T) {
 			t.Fatalf("a listing kept to one filesystem: %v", err)
 		}
 	})
+}
+
+// TestConfinedToDatasetDir: a manifests or patches directory that is a
+// symbolic link out of the dataset directory is refused and nothing is
+// written through it; the dataset directory renamed while the call runs
+// still receives the version, and nothing reaches what took its name.
+func TestConfinedToDatasetDir(t *testing.T) {
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "tree")
+	mk(t, root, baseTree...)
+	src := openSource(t, root)
+
+	for _, name := range []string{"manifests", "patches"} {
+		ds := listTree(t, root)
+		outside := t.TempDir()
+		if err := os.Symlink(outside, filepath.Join(ds, name)); err != nil {
+			t.Fatal(err)
+		}
+		_, err := refresh.PrepareDirectory(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: initialDigest(t, ds), Prefix: []byte("f/"), MaxRowBytes: 1 << 20})
+		if err == nil {
+			t.Errorf("%s a symbolic link out of the dataset: the call succeeded", name)
+		}
+		if names := dirNames(t, outside); len(names) != 0 {
+			t.Errorf("%s a symbolic link out of the dataset: %v written outside", name, names)
+		}
+	}
+
+	ds := listTree(t, root)
+	moved := ds + "-moved"
+	var once bool
+	res, err := refresh.PrepareDirectory(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: initialDigest(t, ds), Prefix: []byte("f/"), MaxRowBytes: 1 << 20,
+		Emit: func(listing.WalkBatch) error {
+			if !once {
+				once = true
+				if err := os.Rename(ds, moved); err != nil {
+					return err
+				}
+				return os.Mkdir(ds, 0o755)
+			}
+			return nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names := dirNames(t, ds); len(names) != 0 {
+		t.Fatalf("what took the dataset directory's name holds %v", names)
+	}
+	if _, err := os.Stat(filepath.Join(moved, "manifests", res.ManifestSHA256+".json")); err != nil {
+		t.Fatalf("the renamed dataset directory lacks the version: %v", err)
+	}
+}
+
+// TestLimitsBeforeWork: a prefix past the key length a listing keeps is
+// refused, and one whose replaced key ranges alone exceed MaxRowBytes is
+// ErrRowBudgetExceeded, both before the dataset directory is opened (here
+// it does not exist); a manifest a reader would refuse at its default
+// limits is not installed.
+func TestLimitsBeforeWork(t *testing.T) {
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "tree")
+	mk(t, root, baseTree...)
+	src := openSource(t, root)
+	missing := filepath.Join(t.TempDir(), "no-dataset")
+	req := func(prefix string, budget int64) refresh.Request {
+		return refresh.Request{Source: src, DatasetDir: missing, BaseManifestSHA256: strings.Repeat("0", 64), Prefix: []byte(prefix), MaxRowBytes: budget}
+	}
+
+	if _, err := refresh.PrepareDirectory(ctx, req(strings.Repeat("a/", 16385), 1<<40)); !errors.Is(err, listing.ErrUnsupported) {
+		t.Errorf("a prefix of %d bytes: %v, want listing.ErrUnsupported", 2*16385, err)
+	}
+	if _, err := refresh.PrepareDirectory(ctx, req(strings.Repeat("a/", 16000), 1<<20)); !errors.Is(err, refresh.ErrRowBudgetExceeded) {
+		t.Errorf("16,000 directories deep within 1 MiB: %v, want ErrRowBudgetExceeded", err)
+	}
+
+	ds := listTree(t, root)
+	b, err := os.ReadFile(filepath.Join(ds, seekparquet.ManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := *refresh.ManifestLimits
+	refresh.ManifestLimits.ManifestBytes = int64(len(b)) + 16
+	defer func() { *refresh.ManifestLimits = saved }()
+	_, err = refresh.PrepareDirectory(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: digest(b), Prefix: []byte("f/"), MaxRowBytes: 1 << 20})
+	if !errors.Is(err, refresh.ErrIncompatibleDataset) {
+		t.Fatalf("a manifest past the reader's limit: %v, want ErrIncompatibleDataset", err)
+	}
+	assertNoVersion(t, ds)
 }
 
 // prepare refreshes prefix of the listing in ds at base and fails the test

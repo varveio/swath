@@ -5,6 +5,7 @@ package refresh
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -30,106 +31,129 @@ const (
 )
 
 // writePart writes rows, in key order, as one part of a local listing and
-// installs it as patches/<sha256>.parquet under root (install), the
+// installs it as patches/<sha256>.parquet in root (install), the
 // directory and root synced after. It returns the part as a replacement
 // for a manifest: the zero Replacement when there are no rows.
-func writePart(ctx context.Context, root string, rows []localfs.Row) (seekparquet.Replacement, error) {
+func writePart(ctx context.Context, root *os.Root, rows []localfs.Row) (seekparquet.Replacement, error) {
 	if len(rows) == 0 {
 		return seekparquet.Replacement{}, nil
 	}
-	dir := filepath.Join(root, partDir)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return seekparquet.Replacement{}, fmt.Errorf("refresh: %w", err)
-	}
-	f, err := os.CreateTemp(dir, ".part-*.tmp")
+	dir, err := subdir(root, partDir)
 	if err != nil {
-		return seekparquet.Replacement{}, fmt.Errorf("refresh: %w", err)
+		return seekparquet.Replacement{}, err
 	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
+	defer dir.Close()
+	tmp, f, err := createTemp(dir, ".part-")
+	if err != nil {
+		return seekparquet.Replacement{}, err
+	}
+	defer dir.Remove(tmp)
 
-	if err := f.Chmod(0o644); err != nil {
-		f.Close()
-		return seekparquet.Replacement{}, fmt.Errorf("refresh: %w", err)
-	}
 	part, err := parquetout.WriteFile(ctx, f, &localfs.Schema, rows) // syncs and closes f
 	if err != nil {
 		return seekparquet.Replacement{}, fmt.Errorf("refresh: %w", err)
 	}
 
 	name := part.SHA256 + ".parquet"
-	if err := install(tmp, filepath.Join(dir, name), part.SHA256); err != nil {
+	if err := install(dir, tmp, name, part.SHA256); err != nil {
 		return seekparquet.Replacement{}, err
 	}
-	if err := errors.Join(dataset.SyncDir(dir), dataset.SyncDir(root)); err != nil {
+	if err := syncDirs(root, partDir); err != nil {
 		return seekparquet.Replacement{}, fmt.Errorf("refresh: sync after %s: %w", name, err)
 	}
 	return seekparquet.Replacement{Path: path.Join(partDir, name), SHA256: part.SHA256}, nil
 }
 
-// writeManifest installs b as manifests/<sha256>.json under root (install)
+// writeManifest installs b as manifests/<sha256>.json in root (install)
 // through a synced temporary file, the directory and root synced after,
 // and returns its SHA-256.
-func writeManifest(ctx context.Context, root string, b []byte) (string, error) {
+func writeManifest(ctx context.Context, root *os.Root, b []byte) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	dir := filepath.Join(root, manifestDir)
-	tmp, err := writeTemp(dir, ".manifest-*.tmp", b)
+	dir, err := subdir(root, manifestDir)
 	if err != nil {
 		return "", err
 	}
-	defer os.Remove(tmp)
+	defer dir.Close()
+	tmp, f, err := createTemp(dir, ".manifest-")
+	if err != nil {
+		return "", err
+	}
+	defer dir.Remove(tmp)
+
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return "", fmt.Errorf("refresh: %w", err)
+	}
 
 	sum := sha256.Sum256(b)
 	digest := hex.EncodeToString(sum[:])
 	name := digest + ".json"
-	if err := install(tmp, filepath.Join(dir, name), digest); err != nil {
+	if err := install(dir, tmp, name, digest); err != nil {
 		return "", err
 	}
-	if err := errors.Join(dataset.SyncDir(dir), dataset.SyncDir(root)); err != nil {
+	if err := syncDirs(root, manifestDir); err != nil {
 		return "", fmt.Errorf("refresh: sync after %s: %w", name, err)
 	}
 	return digest, nil
 }
 
-// writeTemp writes b to a new temporary file in dir, made if missing,
-// named by pattern (os.CreateTemp), synced and closed, and returns its
-// path. The caller removes it.
-func writeTemp(dir, pattern string, b []byte) (string, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", fmt.Errorf("refresh: %w", err)
+// subdir is the directory name in root, made if missing, as a root of its
+// own. A name that is not a directory, a symbolic link included, is
+// refused: what a refresh writes stays in root's own directories.
+func subdir(root *os.Root, name string) (*os.Root, error) {
+	if err := root.Mkdir(name, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, fmt.Errorf("refresh: %w", err)
 	}
-	f, err := os.CreateTemp(dir, pattern)
+	info, err := root.Lstat(name)
 	if err != nil {
-		return "", fmt.Errorf("refresh: %w", err)
+		return nil, fmt.Errorf("refresh: %w", err)
 	}
-
-	_, err = f.Write(b)
-	if err == nil {
-		err = f.Chmod(0o644)
+	if !info.IsDir() {
+		return nil, fmt.Errorf("refresh: %s in the dataset directory is not a directory (%s)", name, info.Mode().Type())
 	}
-	if err == nil {
-		err = f.Sync()
+	dir, err := root.OpenRoot(name)
+	if err != nil {
+		return nil, fmt.Errorf("refresh: %w", err)
 	}
-	if err = errors.Join(err, f.Close()); err != nil {
-		os.Remove(f.Name())
-		return "", fmt.Errorf("refresh: %w", err)
-	}
-	return f.Name(), nil
+	return dir, nil
 }
 
-// install gives tmp, a synced file whose bytes have the SHA-256 sum, the
-// name name, without replacing anything there: a hard link, which fails
-// when the name exists. A file already at name must be a regular file
-// whose bytes have the same SHA-256, or install fails with an error that
-// matches fs.ErrExist. Every file a refresh names was synced before it was
-// linked, so a name another call installed is as durable as this call's
-// once the directory is synced. The caller removes tmp.
-func install(tmp, name, sum string) error {
-	err := os.Link(tmp, name)
+// createTemp creates a new file in dir named prefix, random hex digits
+// and ".tmp", readable by all, and returns its name and the file open for
+// writing. The caller removes it.
+func createTemp(dir *os.Root, prefix string) (string, *os.File, error) {
+	for range 10 {
+		var b [8]byte
+		rand.Read(b[:])
+		name := prefix + hex.EncodeToString(b[:]) + ".tmp"
+		f, err := dir.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return "", nil, fmt.Errorf("refresh: %w", err)
+		}
+		return name, f, nil
+	}
+	return "", nil, errors.New("refresh: no free temporary name")
+}
+
+// install gives tmp, a synced file in dir whose bytes have the SHA-256
+// sum, the name name, without replacing anything there: a hard link, which
+// fails when the name exists. A file already at name must be a regular
+// file whose bytes have the same SHA-256, checked on one descriptor that
+// is then synced, since the call that linked it may not have finished; else
+// install fails with an error that matches fs.ErrExist. The caller removes
+// tmp.
+func install(dir *os.Root, tmp, name, sum string) error {
+	err := dir.Link(tmp, name)
 	if errors.Is(err, fs.ErrExist) {
-		err = holds(name, sum)
+		err = holds(dir, name, sum)
 	}
 	if err != nil {
 		return fmt.Errorf("refresh: %w", err)
@@ -137,17 +161,10 @@ func install(tmp, name, sum string) error {
 	return nil
 }
 
-// holds checks that name is a regular file whose bytes have the SHA-256
-// sum.
-func holds(name, sum string) error {
-	info, err := os.Lstat(name)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%s: %w and is not a regular file", name, fs.ErrExist)
-	}
-	f, err := os.Open(name)
+// holds checks that name in dir is a regular file whose bytes have the
+// SHA-256 sum, reading it through one descriptor, which it then syncs.
+func holds(dir *os.Root, name, sum string) error {
+	f, err := openRegular(dir, name)
 	if err != nil {
 		return err
 	}
@@ -160,5 +177,70 @@ func holds(name, sum string) error {
 	if got := hex.EncodeToString(h.Sum(nil)); got != sum {
 		return fmt.Errorf("%s: %w with other bytes (sha256 %s)", name, fs.ErrExist, got)
 	}
-	return nil
+	return f.Sync()
 }
+
+// openRegular opens name in dir to read it, refusing anything but a
+// regular file, before the open (a FIFO would block it) and on the
+// descriptor it opened, as fs.ErrExist.
+func openRegular(dir *os.Root, name string) (*os.File, error) {
+	if info, err := dir.Lstat(name); err != nil {
+		return nil, err
+	} else if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: %w and is not a regular file", name, fs.ErrExist)
+	}
+	f, err := dir.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = fmt.Errorf("%s: %w and is not a regular file", name, fs.ErrExist)
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// syncDirs syncs the directory name in root, then root.
+func syncDirs(root *os.Root, name string) error {
+	return errors.Join(dataset.SyncDirIn(root, name), dataset.SyncDirIn(root, "."))
+}
+
+// rootSource is a dataset directory held as root, as a seekparquet.Source:
+// every file is opened through root and must be a regular file, or it is
+// reported as not existing, as seekparquet.OpenDir reports it.
+type rootSource struct {
+	root *os.Root
+}
+
+// Open opens the file at the slash-separated path name under the root.
+func (s rootSource) Open(ctx context.Context, name string) (seekparquet.SourceFile, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	f, err := openRegular(s.root, filepath.FromSlash(name))
+	if errors.Is(err, fs.ErrExist) {
+		err = fmt.Errorf("%s: %w: not a regular file", name, fs.ErrNotExist)
+	}
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return sourceFile{f, info.Size()}, nil
+}
+
+// sourceFile is an open file of a rootSource and its size.
+type sourceFile struct {
+	*os.File
+	size int64
+}
+
+// Size is the file's size when it was opened.
+func (f sourceFile) Size() int64 { return f.size }
