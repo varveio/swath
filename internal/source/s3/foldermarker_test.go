@@ -6,16 +6,23 @@ package s3
 import (
 	"context"
 	"encoding/hex"
+	"encoding/xml"
 	"fmt"
+	"io"
+	"net/http"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/source/s3/client"
+	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/internal/source/tree"
+	"github.com/varveio/swath/reader/listing"
 )
 
 // finalMarkers is a store that lists as S3 does (byte order, opaque
@@ -151,6 +158,98 @@ func TestFinalMarkerShape(t *testing.T) {
 						t.Errorf("range page %d workers %d: exit 0 with %d of %d keys (%d final-marker answers)", page, workers, len(c.rows), len(keys), f.hit)
 					}
 				}
+			}
+		}
+	}
+}
+
+// listServer serves api's ListObjectsV2 answers over HTTP, keys as XML
+// text, for the client a live page lists through.
+func listServer(t *testing.T, api API) *client.Client {
+	t.Helper()
+	s3test.NoCredentials(t)
+	text := func(s string) string {
+		var b strings.Builder
+		xml.EscapeText(&b, []byte(s))
+		return b.String()
+	}
+	ep := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		max, _ := strconv.Atoi(q.Get("max-keys"))
+		out, err := api.ListObjectsV2(r.Context(), &client.ListInput{Prefix: q.Get("prefix"), Delimiter: q.Get("delimiter"),
+			ContinuationToken: q.Get("continuation-token"), StartAfter: q.Get("start-after"), MaxKeys: max})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		var b strings.Builder
+		b.WriteString("<ListBucketResult>")
+		for _, o := range out.Contents {
+			fmt.Fprintf(&b, "<Contents><Key>%s</Key><Size>1</Size></Contents>", text(o.Key))
+		}
+		for _, p := range out.CommonPrefixes {
+			fmt.Fprintf(&b, "<CommonPrefixes><Prefix>%s</Prefix></CommonPrefixes>", text(p))
+		}
+		fmt.Fprintf(&b, "<IsTruncated>%t</IsTruncated><NextContinuationToken>%s</NextContinuationToken></ListBucketResult>", out.IsTruncated, text(out.NextContinuationToken))
+		io.WriteString(w, b.String())
+	}))
+	c, err := client.New(context.Background(), client.Config{Endpoint: ep, PathStyle: true, Anonymous: true, Region: "us-east-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// TestLiveFinalMarkerShape: a library's live pages of Limit 1 meet the
+// shape too: a folder's first page would ask for one entry and get the
+// folder's marker alone, marked final. Every level comes back whole, its
+// marker as Self, each child once.
+func TestLiveFinalMarkerShape(t *testing.T) {
+	keys := markerFolders()
+	f := &finalMarkers{keys: keys}
+	src := live.NewSource(&Live{bucket: "b", client: listServer(t, f), location: "test"}, false)
+	for _, prefix := range []string{"", "d00/", "n/", "n/m/"} {
+		for _, limit := range []int{1, 2} {
+			req := listing.PageRequest{Prefix: []byte(prefix), Limit: limit}
+			var self string
+			var got []string
+			for pages := 0; ; pages++ {
+				if pages > len(keys) {
+					t.Fatalf("%q, limit %d: the level does not end", prefix, limit)
+				}
+				page, err := src.Page(context.Background(), req)
+				if err != nil {
+					t.Fatalf("%q, limit %d: %v", prefix, limit, err)
+				}
+				if page.Self != nil {
+					self = string(page.Self.Key)
+				}
+				for _, e := range page.Entries {
+					got = append(got, string(e.Key))
+				}
+				if page.Next == "" {
+					break
+				}
+				req.Token = page.Next
+			}
+			var want []string
+			for _, k := range keys {
+				if rest, ok := strings.CutPrefix(k, prefix); ok && rest != "" {
+					if i := strings.IndexByte(rest, '/'); i >= 0 {
+						rest = rest[:i+1]
+					}
+					if c := prefix + rest; len(want) == 0 || want[len(want)-1] != c {
+						want = append(want, c)
+					}
+				}
+			}
+			wantSelf := ""
+			if prefix != "" {
+				wantSelf = prefix
+			}
+			if self != wantSelf || !slices.Equal(got, want) {
+				t.Errorf("%q, limit %d: Self %q and %d children %q, want %q and %d (%d final-marker answers)",
+					prefix, limit, self, len(got), got, wantSelf, len(want), f.hit)
 			}
 		}
 	}

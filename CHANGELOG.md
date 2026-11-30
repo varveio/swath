@@ -184,6 +184,9 @@ Notable changes per release. The human summary of the current release is in the
 - The folder walk asks for at least two entries a page. With `--page-size 1` Tigris answered a folder with its
   marker alone, marked final, and MinIO a top level with one folder and then an empty page: the walk listed 32
   and 1 of 1,235 keys and exited 0.
+- A library's live page of `Limit` 1 (`source.Source.Page`) asks the store for two children, returns the first,
+  and reads the same answer again for the next page. At one, a folder on Tigris paged as its marker alone, its
+  `Next` empty, and the children were missing without an error.
 - Listings of a store whose continuation token changes the key. Tigris and versitygw write the page's last key
   into the token as text and replace a character XML cannot carry (a control character other than tab and
   newline, U+FFFF) with U+FFFD, so the next page started in the wrong place: a 2,000-key prefix listed as 1,200

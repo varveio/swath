@@ -6,6 +6,8 @@ package live
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/varveio/swath/reader/listing"
@@ -124,5 +126,120 @@ func TestPagePrefixesInAnyOrder(t *testing.T) {
 	keys := Level{Objects: []listing.Entry{object("p/b"), object("p/a")}}
 	if _, err := NewSource(answering{keys}, false).Page(ctx, req); !errors.Is(err, listing.ErrInvalidPage) {
 		t.Errorf("keys out of order: %v, want ErrInvalidPage", err)
+	}
+}
+
+// keyStore lists one flat level of keys as S3 does: in byte order, after
+// the key its token names, at most max entries a page, the entry at
+// exactly the prefix counted among them. repeat makes its token resume one
+// key early, so a page begins with the last key of the one before. empty
+// answers the requests it holds (by their index) with an empty page that
+// goes on from where it was asked, as a JSON API may.
+type keyStore struct {
+	answering
+	keys   []string // in byte order
+	repeat bool
+	empty  map[int]bool
+	asked  []int    // each request's max
+	sent   []string // each request's token
+}
+
+func (k *keyStore) List(_ context.Context, prefix []byte, token string, max int) (*Level, error) {
+	k.asked, k.sent = append(k.asked, max), append(k.sent, token)
+	if k.empty[len(k.sent)-1] {
+		return &Level{Truncated: true, Next: "+" + token}, nil
+	}
+	token = strings.TrimLeft(token, "+")
+	size := int64(1)
+	lvl := &Level{}
+	for i, key := range k.keys {
+		if !strings.HasPrefix(key, string(prefix)) || token != "" && key <= token {
+			continue
+		}
+		if len(lvl.Objects) == max {
+			lvl.Truncated, lvl.Next = true, string(lvl.Objects[max-1].Key)
+			if k.repeat && max > 1 {
+				lvl.Next = string(lvl.Objects[max-2].Key)
+			}
+			break
+		}
+		lvl.Objects = append(lvl.Objects, listing.Entry{Key: []byte(k.keys[i]), Kind: listing.KindObject, Size: &size})
+	}
+	return lvl, nil
+}
+
+// pageAll pages req's level to its end: its Self and its children.
+func pageAll(t *testing.T, src *Source, req listing.PageRequest) (self string, children []string, err error) {
+	t.Helper()
+	for pages := 0; pages < 100; pages++ {
+		page, err := src.Page(context.Background(), req)
+		if err != nil {
+			return self, children, err
+		}
+		if len(page.Entries) > req.Limit {
+			t.Fatalf("%d children, Limit %d", len(page.Entries), req.Limit)
+		}
+		if page.Self != nil {
+			if self != "" {
+				t.Fatalf("Self %q again", page.Self.Key)
+			}
+			self = string(page.Self.Key)
+		}
+		for _, e := range page.Entries {
+			children = append(children, string(e.Key))
+		}
+		if page.Next == "" {
+			return self, children, nil
+		}
+		req.Token = page.Next
+	}
+	t.Fatal("the level does not end")
+	return
+}
+
+// TestPageLimitOneAsksTwo: a page of Limit 1 asks the store for two
+// children (minAsk), since at one S3-compatible stores end a delimited
+// listing early. When two come it returns the first, and the next page
+// reads the same answer again, from the same store token, after it: every
+// child comes once, in order, the Self once.
+func TestPageLimitOneAsksTwo(t *testing.T) {
+	k := &keyStore{keys: []string{"a/", "a/1", "a/2", "a/3", "a/4", "b"}}
+	self, children, err := pageAll(t, NewSource(k, false), listing.PageRequest{Prefix: []byte("a/"), Limit: 1})
+	if err != nil || self != "a/" || !slices.Equal(children, []string{"a/1", "a/2", "a/3", "a/4"}) {
+		t.Fatalf("Self %q, children %q, %v", self, children, err)
+	}
+	// [a/ a/1] [a/2 a/3] cut, again [a/2 a/3], [a/4]
+	if !slices.Equal(k.asked, []int{2, 2, 2, 2}) || !slices.Equal(k.sent, []string{"", "a/1", "a/1", "a/3"}) {
+		t.Fatalf("asked %v with tokens %q", k.asked, k.sent)
+	}
+	k = &keyStore{keys: []string{"a/1", "a/2", "a/3"}}
+	if _, children, err := pageAll(t, NewSource(k, false), listing.PageRequest{Prefix: []byte("a/"), Limit: 1}); err != nil ||
+		!slices.Equal(children, []string{"a/1", "a/2", "a/3"}) || !slices.Equal(k.sent, []string{"", "", "a/2"}) {
+		t.Fatalf("no Self: children %q, %v, tokens %q", children, err, k.sent)
+	}
+	// The answer read again comes empty and goes on: the page after it
+	// still leaves out the keys the cut page returned.
+	k = &keyStore{keys: []string{"a/1", "a/2", "a/3", "a/4"}, empty: map[int]bool{1: true}}
+	if _, children, err := pageAll(t, NewSource(k, false), listing.PageRequest{Prefix: []byte("a/"), Limit: 1}); err != nil ||
+		!slices.Equal(children, []string{"a/1", "a/2", "a/3", "a/4"}) {
+		t.Fatalf("an empty page read again: children %q, %v, tokens %q", children, err, k.sent)
+	}
+}
+
+// TestPageRepeatRefused: only an answer a page cut is read again past its
+// keys; a store token that resumes before the page's last key is
+// ErrInvalidPage, as is an answer of more children than asked for.
+func TestPageRepeatRefused(t *testing.T) {
+	for _, limit := range []int{1, 3} {
+		k := &keyStore{keys: []string{"a/1", "a/2", "a/3", "a/4", "a/5", "a/6", "a/7"}, repeat: true}
+		if _, children, err := pageAll(t, NewSource(k, false), listing.PageRequest{Prefix: []byte("a/"), Limit: limit}); !errors.Is(err, listing.ErrInvalidPage) {
+			t.Errorf("limit %d: children %q, %v: want ErrInvalidPage", limit, children, err)
+		}
+	}
+	size := int64(1)
+	three := Level{Objects: []listing.Entry{{Key: []byte("a/w"), Kind: listing.KindObject, Size: &size},
+		{Key: []byte("a/x"), Kind: listing.KindObject, Size: &size}, {Key: []byte("a/y"), Kind: listing.KindObject, Size: &size}}}
+	if _, err := NewSource(answering{three}, false).Page(context.Background(), listing.PageRequest{Prefix: []byte("a/"), Limit: 1}); !errors.Is(err, listing.ErrInvalidPage) {
+		t.Errorf("three children at Limit 1: %v, want ErrInvalidPage", err)
 	}
 }

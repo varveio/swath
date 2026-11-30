@@ -124,7 +124,10 @@ object whose key is exactly that prefix. Such an object comes back once, as the 
 never as a child. A prefix is taken literally: `a` holds `a.txt`, `a0` and the prefix `a/`, so ask for `a/` to list
 the folder `a`. A prefix exists only through the keys that begin with it: one with none pages empty, never
 `listing.ErrNotFound`. `Limit` bounds the children; `Self` comes beside them, though the page that holds it may hold
-one child fewer, since the store's own page size counts it.
+one child fewer, since the store's own page size counts it. A page of `Limit` 1 asks the store for two children, since
+at one some S3-compatible stores end a level early (Tigris answers a folder with its marker alone, marked final); when
+two come, it returns the first, and the next page asks for the same two again and returns the second, each page one
+request.
 
 A page may be short, or empty, and still carry a token: only an empty `Next` ends the level. The token is opaque and
 bound to the bucket, the endpoint and region it is read through, and the prefix; given with another, it is refused
