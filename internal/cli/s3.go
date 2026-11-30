@@ -99,16 +99,6 @@ func tracked(p *bool, on bool, set *bool) pflag.Value {
 
 func s3Defaults() any { return &s3Flagged{} }
 
-// Diagnosed is a provider's command-line options told which command they
-// serve, once the flags are parsed: swath diag, or swath resume, which
-// takes a run's diagnostic flags (diag), or another. The flag set holds
-// every flag in either, so the registration cannot tell.
-type Diagnosed interface{ Diagnose(diag bool) }
-
-// Diagnose lets swath diag list Cloudflare R2 by key ranges, an experiment
-// any other command refuses (s3.Options.RangeOnR2).
-func (o *s3Flagged) Diagnose(diag bool) { o.RangeOnR2 = diag }
-
 // s3Flags registers the S3 flag group beside the shared groups' values;
 // the returned value is filled when the flag set is parsed.
 func s3Flags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
@@ -178,6 +168,9 @@ func openS3(ctx context.Context, req registry.Request) (registry.Source, error) 
 		return nil, fmt.Errorf("S3: options are %T, not *s3.Options", req.Options)
 	}
 	opt.Workers, opt.Warn = req.Workers, req.Warn
+	if req.Diag {
+		opt.RangeOnR2 = true // swath diag lists Cloudflare R2 by key ranges, for an experiment
+	}
 	if req.Resume && req.Recorded != nil && (opt.Listing == s3.ListingAuto || opt.Listing == "") {
 		// A run whose recorded command names no listing continues as its
 		// journal says it listed: folder by folder when its identity
@@ -226,7 +219,7 @@ func (o *s3TreeSource) Run(ctx context.Context, env registry.Env) (order.Stats, 
 	}
 	st, enc, err := o.Bound.Run(ctx, env)
 	if le := (*tree.FolderLimitError)(nil); errors.As(err, &le) {
-		err = fmt.Errorf("%w; --s3-listing range lists by key ranges and holds no folder (on Cloudflare R2 only swath diag list does, and it can miss keys there without an error)", err)
+		err = fmt.Errorf("%w; --s3-listing range lists by key ranges and holds no folder (on Cloudflare R2 only %s does, and it can miss keys there without an error)", err, s3.DiagRangeCommand)
 	}
 	return st, enc, err
 }

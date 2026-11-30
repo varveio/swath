@@ -80,10 +80,11 @@ type Options struct {
 	// or a folder walk (Tree), which the default chooses for a
 	// Cloudflare R2 endpoint (r2Endpoint).
 	Listing Listing // "" is ListingAuto
-	// RangeOnR2 lists a Cloudflare R2 bucket by key ranges when Listing
-	// asks for ListingRange, with a warning, for an experiment (swath
-	// diag); otherwise that is refused, since it can miss keys there
-	// without an error.
+	// RangeOnR2 lets a Cloudflare R2 bucket be listed by key ranges, with
+	// a warning, for an experiment (swath diag): when Listing asks for
+	// ListingRange, or is ListingAuto with Compat naming another store
+	// (CompatS3, CompatB2) on an R2 host. Without it both are refused,
+	// since key ranges can miss keys there without an error.
 	RangeOnR2 bool
 	// TreeFolderBytes and TreeStagingBytes bound what the folder walk
 	// holds while it reads folders whole: one folder, and every folder
@@ -191,7 +192,7 @@ func New(ctx context.Context, opt Options) (*Provider, error) {
 		Requeue:     objhttp.Requeue,
 		InvalidPage: objhttp.ErrInvalidPage,
 		Size:        func(o *Object) int64 { return o.Size },
-		Counters:    clientCounters,
+		Counters:    rangeCounters,
 		Unbounded:   true,
 		Modified:    func(o *Object) int64 { return o.Mtime },
 	}, p.fetch)
@@ -361,6 +362,7 @@ func (p *provider[P]) fetch(ctx context.Context, q *keyrange.Query) (*keyrange.P
 		return nil, err
 	}
 	if err := inPrefix(in.Prefix, out.Contents, func(o *client.Object) string { return o.Key }, out.CommonPrefixes); err != nil {
+		p.Set().Inc(p.ID(cRawPrefix))
 		return nil, err
 	}
 	if !p.b2 { // B2's token is the key in base64, not XML text; its bounds stop at 1,023 bytes
@@ -389,7 +391,8 @@ func (p *provider[P]) fetch(ctx context.Context, q *keyrange.Query) (*keyrange.P
 }
 
 // inPrefix refuses a page holding an entry or a folder that does not start
-// with the request's prefix: listed, it would land outside the scope.
+// with the request's prefix: listed, it would land outside the scope. The
+// caller counts it (violations.raw_prefix).
 // SeaweedFS 4.55 matches a prefix holding "//" as if folded to "/", so a
 // listing of d/a// answered d/a/b (measured 2026-11-29); Cloudflare R2
 // matches by the NFC form. The live paging checks its levels itself

@@ -35,13 +35,10 @@ func openArgs(t *testing.T, root string, diag bool, warn func(code, msg string),
 	if err := fs.Parse(args); err != nil {
 		t.Fatal(err)
 	}
-	if d, ok := o.(Diagnosed); ok {
-		d.Diagnose(diag) // as the command does once its flags are parsed
-	}
 	if warn == nil {
 		warn = func(string, string) {}
 	}
-	return f.Open(context.Background(), registry.Request{Root: root, Options: o, Workers: 1, Warn: warn})
+	return f.Open(context.Background(), registry.Request{Root: root, Options: o, Workers: 1, Warn: warn, Diag: diag})
 }
 
 // identityField is the value of id's field name, "" without one.

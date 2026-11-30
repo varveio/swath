@@ -197,6 +197,11 @@ type Request struct {
 	// the opened source's identity against the journal's, under the
 	// output's lock.
 	Recorded []source.IdentityField
+	// Diag: the run is a diagnostic command, swath diag list or swath diag
+	// count, or swath resume, which runs as one so that it takes a run's
+	// diagnostic flags (and so continues a run that one started). A
+	// provider may allow there an experiment it refuses otherwise.
+	Diag bool
 	// Held, if set, is a local directory the caller holds open, listed
 	// instead of Root (then ""). Only the local provider (scheme "") takes
 	// one.

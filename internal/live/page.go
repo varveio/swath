@@ -30,21 +30,18 @@ func (s *Source) Page(ctx context.Context, req listing.PageRequest) (listing.Pag
 	}
 
 	started := time.Now()
-	lvl, err := s.store.List(ctx, req.Prefix, cur.store, req.Limit)
+	lvl, err := s.store.List(ctx, req.Prefix, cur.store, max(req.Limit, minAsk))
 	finished := time.Now()
 	if err != nil {
 		return listing.Page{}, failure(ctx, err)
 	}
 
-	page, last, err := s.level(req.Prefix, cur.last, lvl, req.Limit)
+	page, next, err := s.level(req.Prefix, cur, lvl, req.Limit)
 	if err != nil {
 		return listing.Page{}, objfile.RedactError(err) // it quotes the store's keys
 	}
-	if lvl.Truncated {
-		if err := checkContinuation(cur.store, lvl.Next); err != nil {
-			return listing.Page{}, err
-		}
-		page.Next = encodeToken(bind, cursor{last: last, store: lvl.Next})
+	if next != nil {
+		page.Next = encodeToken(bind, *next)
 	}
 	page.Evidence = evidence(started, finished, true)
 	return page, nil
@@ -61,13 +58,36 @@ func (s *Source) checkPage(req listing.PageRequest) error {
 	return nil
 }
 
-// level checks one answer of the store against the level of prefix, after
-// the level's last key so far (nil before any), and makes it a page of at
-// most limit children: the entries and common prefixes merged in byte
-// order, and the entry at exactly prefix as Self, which a store may add
-// beyond them. It returns the page and the level's last key after it.
-func (s *Source) level(prefix, last []byte, lvl *Level, limit int) (listing.Page, []byte, error) {
-	page := listing.Page{}
+// minAsk is the fewest children a page asks the store for. At max-keys 1
+// S3-compatible stores end a delimited listing early, marked final, while
+// entries follow: Tigris answers a folder with its marker alone, MinIO a
+// top level with one folder and then an empty page (measured 2026-11-29).
+// Both answer two whole. A page of Limit 1 so gets up to two children, and
+// returns the first (level, cursor.repeats).
+const minAsk = 2
+
+// level checks one answer of the store against the level of prefix at cur,
+// and makes it a page of at most limit children: the entries and common
+// prefixes merged in byte order, and the entry at exactly prefix as Self,
+// which a store may add beyond them. Every key must sort after the level's
+// last key so far; with cur.repeats the keys up to it may come again, and
+// are left out. It returns the page and where the level goes on (nil where
+// it ends):
+//   - an answer of more children than limit, as minAsk asks for, is cut
+//     after the limit-th, and the next page sends the same store token
+//     again: its keys up to the page's last repeat;
+//   - an answer with cur.repeats that held nothing past the last key goes
+//     on from the store's next token, which may still hold such keys: they
+//     repeat (a store may answer a page empty and go on);
+//   - any other truncated answer goes on from the store's next token.
+func (s *Source) level(prefix []byte, cur cursor, lvl *Level, limit int) (listing.Page, *cursor, error) {
+	var page listing.Page
+	last := cur.last
+	var given []byte // the keys up to it were returned already
+	if cur.repeats {
+		given, last = cur.last, nil
+	}
+	children, past := 0, false
 	objects, prefixes := lvl.Objects, lvl.Prefixes
 	// Keys must come in byte order; common prefixes need not. S3 promises
 	// no order for them, and Backblaze B2 sorts a page's by their
@@ -88,16 +108,36 @@ func (s *Source) level(prefix, last []byte, lvl *Level, limit int) (listing.Page
 			return listing.Page{}, nil, err
 		}
 		last = e.Key
-		if len(e.Key) == len(prefix) {
-			page.Self = &e
-			continue
+		self := len(e.Key) == len(prefix)
+		if !self {
+			children++
 		}
-		page.Entries = append(page.Entries, e)
+		switch {
+		case given != nil && bytes.Compare(e.Key, given) <= 0:
+		case self:
+			past = true
+			page.Self = &e
+		default:
+			page.Entries, past = append(page.Entries, e), true
+		}
+	}
+	if asked := max(limit, minAsk); children > asked {
+		return listing.Page{}, nil, badPage("%d children, %d asked for", children, asked)
 	}
 	if len(page.Entries) > limit {
-		return listing.Page{}, nil, badPage("%d children, %d asked for", len(page.Entries), limit)
+		page.Entries = page.Entries[:limit]
+		return page, &cursor{last: page.Entries[limit-1].Key, store: cur.store, repeats: true}, nil
 	}
-	return page, last, nil
+	if !lvl.Truncated {
+		return page, nil, nil
+	}
+	if err := checkContinuation(cur.store, lvl.Next); err != nil {
+		return listing.Page{}, nil, err
+	}
+	if given != nil && !past {
+		return page, &cursor{last: given, store: lvl.Next, repeats: true}, nil
+	}
+	return page, &cursor{last: last, store: lvl.Next}, nil
 }
 
 // checkEntry refuses an entry that is not one child of prefix, or the
@@ -147,14 +187,27 @@ func badPage(format string, args ...any) error {
 
 // tokenVersion begins every page token: "live1.", the base64url of the
 // binding, then of the level's last key and of the store's continuation
-// token, each after a ".". A token of another version is refused.
+// token, each after a ".", and ".repeats" when the store's next answer may
+// repeat keys up to the last (cursor.repeats). A token of another version
+// is refused.
 const tokenVersion = "live1"
 
+// tokenRepeats ends the token of a cursor with repeats.
+const tokenRepeats = "repeats"
+
 // cursor is where a level goes on: after its last key so far (nil before
-// any), from the store's continuation token ("" at the start).
+// any), from the store's continuation token ("" at the start). A store
+// token resumes after the last key, so an answer to it holding a key at or
+// before last is ErrInvalidPage: a store that resumes early is refused, not
+// trusted to resume right elsewhere. repeats is the one exception: the
+// answer to store may hold keys up to last, which an earlier page
+// returned, and they are left out. It is set when a page cut the store's
+// answer and store is the token that answer came from (Source.level), and
+// kept while the answers that follow hold nothing past last.
 type cursor struct {
-	last  []byte
-	store string
+	last    []byte
+	store   string
+	repeats bool
 }
 
 // binding ties a token to one location and one prefix. Limit may change
@@ -171,19 +224,27 @@ func binding(location string, prefix []byte) string {
 
 func encodeToken(bind string, c cursor) string {
 	enc := base64.RawURLEncoding
-	return strings.Join([]string{tokenVersion, bind, enc.EncodeToString(c.last), enc.EncodeToString([]byte(c.store))}, ".")
+	parts := []string{tokenVersion, bind, enc.EncodeToString(c.last), enc.EncodeToString([]byte(c.store))}
+	if c.repeats {
+		parts = append(parts, tokenRepeats)
+	}
+	return strings.Join(parts, ".")
 }
 
 // decodeToken returns where the token of prefix's level, bound as bind,
 // goes on: the start for the empty token. A token of another version or
-// binding, whose last key is not in the level, or that carries no
-// continuation token of the store, is ErrInvalidToken.
+// binding, or whose last key is not in the level, is ErrInvalidToken, as
+// is one that carries no continuation token of the store, unless its keys
+// up to its last may repeat (cursor.repeats): a page that cut the level's
+// first answer sends the level's start, "", again. A token with repeats
+// carries a last key.
 func decodeToken(prefix []byte, bind, token string) (cursor, error) {
 	if token == "" {
 		return cursor{}, nil
 	}
 	parts := strings.Split(token, ".")
-	if len(parts) != 4 || parts[0] != tokenVersion {
+	repeats := len(parts) == 5 && parts[4] == tokenRepeats
+	if len(parts) != 4 && !repeats || parts[0] != tokenVersion {
 		return cursor{}, badToken("not a token of this version")
 	}
 	if parts[1] != bind {
@@ -194,12 +255,14 @@ func decodeToken(prefix []byte, bind, token string) (cursor, error) {
 	switch {
 	case lerr != nil || serr != nil:
 		return cursor{}, badToken("it does not decode")
-	case len(store) == 0:
+	case repeats && len(last) == 0:
+		return cursor{}, badToken("it lets keys repeat up to no key")
+	case len(store) == 0 && !repeats:
 		return cursor{}, badToken("it carries no continuation token")
 	case len(last) > 0 && !bytes.HasPrefix(last, prefix):
 		return cursor{}, badToken("its last key is outside the prefix")
 	}
-	c := cursor{store: string(store)}
+	c := cursor{store: string(store), repeats: repeats}
 	if len(last) > 0 {
 		c.last = last
 	}

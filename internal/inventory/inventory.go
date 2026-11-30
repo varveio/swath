@@ -136,6 +136,8 @@ type SourceConfig struct {
 	// Held, if set, is a local directory the caller holds open, listed
 	// instead of URI, which is then "" (registry.Request.Held).
 	Held *source.Held
+	// Diag: the run is a diagnostic command (registry.Request.Diag).
+	Diag bool
 }
 
 // OutputConfig is where the dataset goes.
@@ -814,7 +816,7 @@ func run(ctx context.Context, cfg Config) (Report, error) {
 		seen = journal.Witness(cfg.Output.Dir)
 	}
 	src, err := f.Open(ctx, registry.Request{Root: cfg.Source.URI, OriginalRoot: cfg.Source.OriginalURI, Options: opts, Workers: cfg.Limits.Workers, Warn: warn,
-		Resume: cfg.Output.Resume, Recorded: recordedSource(cfg), Held: cfg.Source.Held})
+		Resume: cfg.Output.Resume, Recorded: recordedSource(cfg), Held: cfg.Source.Held, Diag: cfg.Source.Diag})
 	if err != nil {
 		// Before ownership (credentials, say): the outcome of the run this
 		// invocation would have continued or replaced is recorded too, so

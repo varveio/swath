@@ -61,11 +61,15 @@ const (
 	reasonExplicitTree  = "explicit_tree"  // ListingTree
 )
 
+// DiagRangeCommand is the command that lists Cloudflare R2 by key ranges,
+// for an experiment (Options.RangeOnR2): the refusals elsewhere name it.
+const DiagRangeCommand = "swath diag list --s3-listing range"
+
 // Notices of the listing's choice (Options.Warn).
 const (
 	r2Notice       = "Cloudflare R2 does not list keys in byte order: listing folder by folder (--s3-listing tree), each folder read whole and sorted"
 	r2RangeWarning = "--s3-listing range on Cloudflare R2, which does not list keys in byte order: listing by key ranges can miss keys there without an error (--s3-listing tree lists folder by folder)"
-	r2RangeRefusal = "--s3-listing range is refused on Cloudflare R2, which does not list keys in byte order: listing by key ranges can miss keys there without an error. --s3-listing tree, the default there, lists folder by folder; swath diag list --s3-listing range lists by key ranges, for an experiment"
+	r2RangeRefusal = "--s3-listing range is refused on Cloudflare R2, which does not list keys in byte order: listing by key ranges can miss keys there without an error. --s3-listing tree, the default there, lists folder by folder; " + DiagRangeCommand + " lists by key ranges, for an experiment"
 )
 
 // listing is how opt lists: the folder walk (tree) or the range engine,
@@ -90,7 +94,7 @@ func (o *Options) listing() (tree bool, reason string, err error) {
 			// auto would list by key ranges: allowing for no difference
 			// does not make R2's order byte order.
 			return false, "", source.Unsupported(fmt.Errorf("--s3-compat %s on Cloudflare R2 lists by key ranges, which R2's "+
-				"order can miss keys in without an error: give --s3-listing tree to list folder by folder (swath diag list lists by key ranges, for an experiment)", s))
+				"order can miss keys in without an error: give --s3-listing tree to list folder by folder (%s lists by key ranges, for an experiment)", s, DiagRangeCommand))
 		}
 		return false, reasonDefault, nil
 	case ListingRange:
@@ -148,7 +152,7 @@ func treeRefusal(opt *Options, reason string) error {
 		why = "on Cloudflare R2 the listing walks folders (--s3-listing tree), since R2 does not list keys in byte order"
 	}
 	if r2Reason(reason) || opt.r2() {
-		ranges = "swath diag list --s3-listing range"
+		ranges = DiagRangeCommand
 	}
 	control := ""
 	switch p := opt.Policy; {

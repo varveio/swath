@@ -13,6 +13,7 @@ package client
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +21,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 	"unsafe"
+
+	"github.com/varveio/swath/internal/source/objhttp"
 )
 
 type oldParser struct {
@@ -480,7 +483,7 @@ func (p *oldParser) finish() (*Page, error) {
 // NextVersionIdMarker are not encoded by S3 and are kept verbatim.
 func (p *oldParser) finishVersions() (*VersionPage, error) {
 	// Since: the echoes are not decoded, and the NextKeyMarker is kept as
-	// sent, decoded beside it (decodeMarker).
+	// sent, decoded beside it (below).
 	if err := p.decode(); err != nil {
 		return nil, err
 	}
@@ -493,7 +496,15 @@ func (p *oldParser) finishVersions() (*VersionPage, error) {
 			DeleteMarker: s.deleteMarker}
 	}
 	pg.CommonPrefixes = p.prefixStrings()
-	pg.decodeMarker(p.text(p.encoding) == "url")
+	// Since: the marker decoded beside it under encoding-type=url, by this
+	// oldParser's own unescape; empty when it does not decode.
+	if pg.Encoded = p.text(p.encoding) == "url"; pg.Encoded {
+		m := oldParser{arena: []byte(pg.NextKeyMarker)}
+		sp := span{0, uint32(len(m.arena))}
+		if m.unescape(&sp) == nil {
+			pg.DecodedKeyMarker = string(m.arena[:sp.n])
+		}
+	}
 	return pg, nil
 }
 
@@ -520,7 +531,8 @@ func (p *oldParser) unescape(s *span) error {
 			b[w] = ' '
 		case '%':
 			if r+2 >= len(b) || !oldIshex(b[r+1]) || !oldIshex(b[r+2]) {
-				return badEscape(b) // Since: an invalid page, not a syntax error
+				// Since: an invalid page, not a syntax error
+				return fmt.Errorf("%w: invalid URL escape in %q", objhttp.ErrInvalidPage, b)
 			}
 			b[w] = oldUnhex(b[r+1])<<4 | oldUnhex(b[r+2])
 			r += 2

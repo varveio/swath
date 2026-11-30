@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/varveio/swath/internal/counters"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
@@ -265,6 +266,7 @@ func (p *provider[P]) fetchVersions(ctx context.Context, api VersionsAPI, q *key
 		return nil, err
 	}
 	if err := inPrefix(in.Prefix, out.Versions, func(v *client.Version) string { return v.Key }, out.CommonPrefixes); err != nil {
+		p.Set().Inc(p.ID(cRawPrefix))
 		return nil, err
 	}
 	var form markerForm
@@ -295,6 +297,18 @@ func (p *provider[P]) fetchVersions(ctx context.Context, api VersionsAPI, q *key
 	return versionsPage(out, p.opt.FetchOwner && !q.Probe)
 }
 
+// The versions listing's counters: the range listing's, the B2 repairs',
+// then how keyMarker read a page's NextKeyMarker.
+const (
+	cMarkersRepaired = cB2LatestCleared + 1 + iota
+	cMarkersAsSent
+)
+
+var versionsCounters = slices.Concat(rangeCounters, b2VersionsCounters, []counters.Def{
+	{Key: "versions.markers_repaired", Kind: counters.Count, Unit: "pages", Help: "ListObjectVersions pages that ended on an entry XML cannot carry whose NextKeyMarker was that key as XML text (each such character U+FFFD, as Tigris writes it), sent or decoded, with the page's last version id; continued from the key itself"},
+	{Key: "versions.markers_as_sent", Kind: counters.Count, Unit: "pages", Help: "Truncated ListObjectVersions pages under encoding-type=url whose NextKeyMarker was the page's last entry only as sent, not decoded (LocalStack sends it unencoded); followed as sent"},
+})
+
 // markerForm is the form a truncated page's NextKeyMarker was read in
 // (keyMarker).
 type markerForm int
@@ -312,9 +326,9 @@ const (
 //
 //  1. decoded, it is the entry's key: S3's marker, encoded as keys are
 //     under encoding-type=url (or sent as the key without it);
-//  2. as sent, it is the entry's key: LocalStack (3.8, 4.14) sends the key
-//     unencoded, which decoding would change ("p/a+b" to "p/a b") or fail
-//     on ("p/100%");
+//  2. as sent, it is the entry's key: LocalStack (4.14.0, recorded in
+//     client/testdata/stores) sends the key unencoded, which decoding
+//     would change ("p/a+b" to "p/a b") or fail on ("p/100%");
 //  3. as sent or decoded, it is the entry's key as XML text (xmlTextForm):
 //     Tigris writes U+FFFD for each character XML 1.0 cannot carry,
 //     unencoded, and from that marker answers an empty, final page,
