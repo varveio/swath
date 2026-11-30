@@ -224,7 +224,10 @@ func TestEndCheckLastKeyVersionsCut(t *testing.T) {
 // newer version of b and a key ba with versions of its own written after
 // the chain listed b, whether they carry the run's time or an earlier one
 // (a multipart upload begun before the run); a middle version of b
-// deleted.
+// deleted. A chain whose page that holds b's last version is truncated,
+// and whose next page is empty and final, confirms b by the last version
+// it holds: held (a range's whole group on one page), or the last of the
+// sequential chain's pages.
 func TestEndCheckLastKeyVersionsWhole(t *testing.T) {
 	v := newVersioned([]string{"a/1", "b"}, func(i int) int { return 1 + 3*i }, 1) // b: rows 1-4
 	// during is the Size of a row written during the run.
@@ -234,14 +237,16 @@ func TestEndCheckLastKeyVersionsWhole(t *testing.T) {
 		written = append(written, Row{Key: "ba", Data: Object{Size: during}})
 	}
 	for _, tc := range []struct {
-		change string
-		later  []Row // the store the confirmation lists (nil: unchanged)
-		stamp  int64 // the time of the rows written during the run (0: now)
+		change    string
+		later     []Row // the store the confirmation lists (nil: unchanged)
+		stamp     int64 // the time of the rows written during the run (0: now)
+		emptyTail bool  // the page with b's last version is truncated, the next empty and final
 	}{
-		{"none", nil, 0},
-		{"written", written, 0},
-		{"written, an earlier time", written, 1},
-		{"middle version deleted", []Row{v.rows[0], v.rows[1], v.rows[3], v.rows[4]}, 0},
+		{"none", nil, 0, false},
+		{"written", written, 0, false},
+		{"written, an earlier time", written, 1, false},
+		{"middle version deleted", []Row{v.rows[0], v.rows[1], v.rows[3], v.rows[4]}, 0, false},
+		{"an empty final page after b's last version", nil, 0, true},
 	} {
 		modified := func(o *Object) int64 {
 			if o.Size == during && tc.stamp == 0 {
@@ -257,6 +262,18 @@ func TestEndCheckLastKeyVersionsWhole(t *testing.T) {
 					return later.fetch(ctx, q)
 				}
 				return v.fetch(ctx, q)
+			}
+		}
+		if tc.emptyTail {
+			fetch = func(ctx context.Context, q *Query) (*Page[Object], error) {
+				if q.Token == "end" {
+					return &Page[Object]{}, nil
+				}
+				pg, err := v.fetch(ctx, q)
+				if n := len(pg.Rows); err == nil && q.Prefix == "" && n > 0 && pg.Rows[n-1].Data.Size == 4 && !pg.Truncated {
+					pg.Truncated, pg.Token = true, "end"
+				}
+				return pg, err
 			}
 		}
 		// The pages of b's versions the confirmation lists, and at most one

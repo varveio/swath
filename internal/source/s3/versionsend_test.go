@@ -167,7 +167,8 @@ func TestVersionsEarlyFinalResume(t *testing.T) {
 	}
 }
 
-// lastKeyVersions is 1,500 keys z-x/NNNN, then z/a with three entries, the
+// lastKeyVersions is 1,500 keys z-x/NNNN, then z/a with three entries (a
+// version, then two delete markers, which have version ids too), the
 // last key: a listing resumed after the folder name z/ starts with z/a,
 // which earlyFinalVersions answers early and short, while nothing follows
 // z/a to contradict it.
@@ -175,7 +176,7 @@ func lastKeyVersions() (entries, after []client.Version) {
 	for i := range 1500 {
 		entries = append(entries, ver(fmt.Sprintf("z-x/%04d", i), "v1", true, false))
 	}
-	entries = append(entries, ver("z/a", "v3", true, false), ver("z/a", "v2", false, false), ver("z/a", "v1", false, false))
+	entries = append(entries, ver("z/a", "v3", true, false), ver("z/a", "v2", false, true), ver("z/a", "v1", false, true))
 	slices.SortStableFunc(entries, func(a, b client.Version) int { return strings.Compare(a.Key, b.Key) })
 	for _, e := range entries {
 		if e.Key > "z/" {
