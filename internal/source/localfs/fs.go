@@ -121,12 +121,12 @@ type Stats struct {
 }
 
 // DirOpens account for the directories below the root opened relative to
-// an open directory (Linux, macOS: openRange). Each is opened one name
-// down from its parent's descriptor, which the walk keeps for its queued
-// subdirectories; past the limit on kept descriptors, a directory's
-// subdirectories are opened from a kept ancestor's, several names down (a
-// redescent). Elsewhere a directory is opened by its path and nothing is
-// counted.
+// an open directory (Linux and macOS: openRange, Windows held roots:
+// openHeldLevelWithMissingClass). Each is opened one name at a time. On Linux
+// and macOS the walk keeps parent descriptors for queued subdirectories. Past
+// the limit on kept descriptors, it opens from a kept ancestor several names
+// down (a redescent). Windows held opens start from the root handle. Elsewhere
+// a directory is opened by its path and nothing is counted.
 type DirOpens struct {
 	Opened     int64 `json:"opened"`
 	Redescents int64 `json:"redescents"` // opens attempted from an ancestor, more than one name down
