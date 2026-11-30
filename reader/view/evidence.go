@@ -5,6 +5,7 @@ package view
 
 import (
 	"bytes"
+	"sort"
 	"time"
 
 	"github.com/varveio/swath/reader"
@@ -134,11 +135,17 @@ func (inv *Inventory) refreshedHolds(key []byte, subtree bool) bool {
 	if len(inv.refreshed) == 0 || !inv.inScope(key) {
 		return false
 	}
-	held := inv.ancestorRanges(key)
-	if subtree {
-		held = append(held, prefixRange(key))
-	} else {
-		held = append(held, inv.nameRanges(key)...)
+	if inv.rows.local {
+		for i, c := range key {
+			if c == '/' && i > 0 && !inv.inRefreshed(key[:i]) {
+				return false
+			}
+		}
+	}
+
+	held := []keyRange{prefixRange(key)}
+	if !subtree {
+		held = inv.nameRanges(key)
 	}
 	for _, q := range held {
 		if inv.touchesListing(q, func(window) {}) {
@@ -148,15 +155,14 @@ func (inv *Inventory) refreshedHolds(key []byte, subtree bool) bool {
 	return true
 }
 
-// ancestorRanges are the ranges of the names on the way to a local key
-// (ancestors), whose rows say whether anything at or under it can be
-// absent.
-func (inv *Inventory) ancestorRanges(key []byte) []keyRange {
-	var out []keyRange
-	for _, a := range inv.ancestors(key) {
-		out = append(out, exactRange(a))
-	}
-	return out
+// inRefreshed reports whether key lies in a refreshed range, and so does
+// the range of key alone: no key sorts between key and key+"\x00". It
+// searches the ranges, which are in key order and do not overlap, and
+// copies nothing, so that checking every name on the way to a deep key
+// costs no more than the key's own length.
+func (inv *Inventory) inRefreshed(key []byte) bool {
+	i := sort.Search(len(inv.refreshed), func(i int) bool { return bytes.Compare(inv.refreshed[i].end, key) > 0 })
+	return i < len(inv.refreshed) && bytes.Compare(inv.refreshed[i].start, key) <= 0
 }
 
 // touchesListing hands consider the window of every refreshed range that

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -311,4 +312,28 @@ func TestRefreshedKindChange(t *testing.T) {
 			t.Errorf("Summarize f: complete %v, %v; want complete", out[0].Complete, err)
 		}
 	})
+}
+
+// TestRefreshedProofAllocation: checking that refreshed ranges prove a
+// question about a key of 16,000 components allocates in proportion to the
+// key, not to its length times its depth, which would be some 256 MB.
+func TestRefreshedProofAllocation(t *testing.T) {
+	inv := refreshedVersion(t, gappedTree(fTree))
+	key := []byte("f/" + strings.Repeat("a/", 16000) + "x")
+
+	held := true
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	for _, subtree := range []bool{false, true} {
+		held = held && inv.proves(key, subtree) && inv.evidenceOver(key, subtree, inv.nameRanges(key)...).Unlocated != nil
+	}
+	runtime.ReadMemStats(&after)
+
+	if !held {
+		t.Fatal("the refreshed ranges do not prove a key under f/")
+	}
+	if n := after.TotalAlloc - before.TotalAlloc; n > 1<<20 {
+		t.Errorf("proving a key of %d bytes allocated %d bytes", len(key), n)
+	}
 }
