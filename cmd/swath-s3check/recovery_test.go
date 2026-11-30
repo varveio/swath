@@ -121,7 +121,7 @@ func (e *env) suspend() *store {
 	e.f.mu.Unlock()
 	s := e.mk("suspended", "sbkt")
 	e.stores["suspended"] = s
-	if err := e.j.add(entry{Store: s.name, Op: "store", Key: s.identity()}); err != nil {
+	if err := e.j.add(entry{Store: s.name, Op: opStore, Key: s.identity()}); err != nil {
 		panic(err)
 	}
 	return s

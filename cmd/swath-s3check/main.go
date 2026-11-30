@@ -339,7 +339,7 @@ func (o *options) cleanupJournal(ctx context.Context, stdout, stderr io.Writer, 
 // and phase, and, for a run that writes, its journal, which finish closes.
 // It returns the journal's path as the run prints it.
 func (o *options) setup(stores map[string]*store, scrub redactor, planted []entry, started time.Time) (*runner, string, error) {
-	r := &runner{bucket: stores["bucket"], vers: stores["versions"], root: o.root, scrub: scrub, timeout: o.timeout}
+	r := &runner{bucket: stores[bucketStore], vers: stores[versionsStore], root: o.root, scrub: scrub, timeout: o.timeout}
 	if o.readOnly {
 		r.phase = readOnly
 		if o.journal != "" {
@@ -550,9 +550,9 @@ func (o *options) stores(ctx context.Context) (map[string]*store, *signingSecret
 		return &store{name: name, http: httpClient(o.timeout), signer: signer, creds: provider, endpoint: u,
 			region: o.region, bucket: bucket, virtualHost: o.virtualHost, secrets: secrets}
 	}
-	stores := map[string]*store{"bucket": mk("bucket", o.bucket)}
+	stores := map[string]*store{bucketStore: mk(bucketStore, o.bucket)}
 	if o.versions != "" {
-		stores["versions"] = mk("versions", o.versions)
+		stores[versionsStore] = mk(versionsStore, o.versions)
 	}
 	return stores, secrets, nil
 }

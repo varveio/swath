@@ -40,7 +40,7 @@ func httpClient(timeout time.Duration) *http.Client {
 // store sends signed S3 requests to one bucket and returns the answers as
 // sent: no retries, no decoding beyond what a check asks for.
 type store struct {
-	name        string // "bucket" or "versions", as the journal names it
+	name        string // bucketStore or versionsStore, as the journal names it
 	http        *http.Client
 	signer      *v4.Signer
 	creds       aws.CredentialsProvider // nil: unsigned

@@ -99,7 +99,7 @@ func TestPlainDeleteLeavesMarker(t *testing.T) {
 		return true
 	})
 	c := cleaner{ctx: context.Background(), written: map[string]map[string]bool{}}
-	err := c.clean(e.stores["bucket"], key, &plan{plain: true})
+	err := c.clean(e.stores[bucketStore], key, &plan{plain: true})
 	if held := e.left(); len(held) > 0 && err == nil {
 		t.Errorf("the key was called clean while the store holds %v", held)
 	}
@@ -148,7 +148,7 @@ func TestCleanupOlderJournalOps(t *testing.T) {
 	if _, err := tt.plantKeys("k"); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.j.add(entry{Store: "bucket", Op: "initiate", Key: tt.key("o")}); err != nil {
+	if err := e.j.add(entry{Store: bucketStore, Op: "initiate", Key: tt.key("o")}); err != nil {
 		t.Fatal(err)
 	}
 	left := e.cleanup(t)

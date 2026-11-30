@@ -76,7 +76,7 @@ func TestPreflightVersionsFailure(t *testing.T) {
 				xmlError(w, c.status, "InternalError")
 				return true
 			})
-			err := e.r.unused(context.Background(), e.stores["bucket"], false)
+			err := e.r.unused(context.Background(), e.stores[bucketStore], false)
 			if c.pass && err != nil {
 				t.Errorf("a store that does not list versions failed the preflight: %v", err)
 			}

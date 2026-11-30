@@ -142,11 +142,11 @@ func (t *checkRun) send(s *store, r *request) (*response, error) {
 // when the store answered that nothing was made). A write whose answer is
 // lost, or a server error, leaves the intent alone: the cleanup recovers
 // it. A 200 whose body is an S3 error made nothing.
-func (t *checkRun) write(s *store, op string, r *request) (*response, error) {
-	if err := t.j.add(entry{Store: s.name, Op: op, Key: r.Key}); err != nil {
+func (t *checkRun) write(s *store, intent op, r *request) (*response, error) {
+	if err := t.j.add(entry{Store: s.name, Op: intent, Key: r.Key}); err != nil {
 		return nil, err
 	}
-	if op == "put" {
+	if intent == opPut {
 		t.res.Puts++
 	}
 	resp, err := t.send(s, r)
@@ -156,9 +156,9 @@ func (t *checkRun) write(s *store, op string, r *request) (*response, error) {
 	outcome := entry{Store: s.name, Key: r.Key}
 	switch {
 	case acked(resp):
-		outcome.Op, outcome.VersionID = "acked", resp.Header.Get("X-Amz-Version-Id")
+		outcome.Op, outcome.VersionID = opAcked, resp.Header.Get("X-Amz-Version-Id")
 	case resp.Status/100 == 2, resp.Status/100 == 4:
-		outcome.Op = "refused"
+		outcome.Op = opRefused
 	default:
 		return resp, nil
 	}
@@ -167,12 +167,12 @@ func (t *checkRun) write(s *store, op string, r *request) (*response, error) {
 
 // put writes an object at key (absolute) on s.
 func (t *checkRun) put(s *store, key string, body []byte, h http.Header) (*response, error) {
-	return t.write(s, "put", &request{Method: http.MethodPut, Key: key, Body: body, Header: h})
+	return t.write(s, opPut, &request{Method: http.MethodPut, Key: key, Body: body, Header: h})
 }
 
 // del deletes key on s (a delete marker on a versioned bucket).
 func (t *checkRun) del(s *store, key string) (*response, error) {
-	return t.write(s, "delete", &request{Method: http.MethodDelete, Key: key})
+	return t.write(s, opDelete, &request{Method: http.MethodDelete, Key: key})
 }
 
 // get reads key on s.

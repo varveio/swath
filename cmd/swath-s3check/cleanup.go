@@ -42,7 +42,7 @@ type work struct {
 func planCleanup(es []entry) (work, error) {
 	w := work{plans: map[target]*plan{}}
 	for _, e := range es {
-		if e.Op == "store" {
+		if e.Op == opStore {
 			continue
 		}
 		tg := target{e.Store, e.Key}
@@ -53,16 +53,16 @@ func planCleanup(es []entry) (work, error) {
 			w.order = append(w.order, tg)
 		}
 		switch e.Op {
-		case "put", "delete":
+		case opPut, opDelete:
 			p.unresolved++
-		case "acked":
+		case opAcked:
 			p.unresolved--
 			if e.VersionID == "" || e.VersionID == "null" {
 				p.plain = true
 			} else {
 				p.versions = append(p.versions, e.VersionID)
 			}
-		case "refused":
+		case opRefused:
 			p.unresolved--
 		default:
 			return work{}, fmt.Errorf("the journal records %s %q, which this version does not clean up (run the -cleanup of the version that wrote it); nothing deleted", e.Op, e.Key)

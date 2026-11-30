@@ -51,15 +51,15 @@ func newEnv(t *testing.T, q quirks) *env {
 	mk := func(name, bucket string) *store {
 		return &store{name: name, http: httpClient(5 * time.Second), signer: signer, creds: creds, endpoint: u, region: "us-east-1", bucket: bucket}
 	}
-	e := &env{f: f, stores: map[string]*store{"bucket": mk("bucket", "bkt"), "versions": mk("versions", "vbkt")},
+	e := &env{f: f, stores: map[string]*store{bucketStore: mk(bucketStore, "bkt"), versionsStore: mk(versionsStore, "vbkt")},
 		jpath: filepath.Join(t.TempDir(), "run.journal"), mk: mk}
 	var err error
-	if e.j, err = createJournal(e.jpath, e.stores["bucket"], e.stores["versions"]); err != nil {
+	if e.j, err = createJournal(e.jpath, e.stores[bucketStore], e.stores[versionsStore]); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = e.j.close() }) // an open file keeps Windows from removing the temp dir
 	root, _ := runRoot("swath-s3check/", nowForTest, 0xbeef)
-	e.r = &runner{bucket: e.stores["bucket"], vers: e.stores["versions"], root: root, j: e.j, scrub: scrubber(secretsOf(canary), nil), timeout: 5 * time.Second}
+	e.r = &runner{bucket: e.stores[bucketStore], vers: e.stores[versionsStore], root: root, j: e.j, scrub: scrubber(secretsOf(canary), nil), timeout: 5 * time.Second}
 	return e
 }
 
@@ -115,7 +115,7 @@ func (e *env) assertNothingLeft(t *testing.T, left []string) {
 
 // writer is a checkRun writing under the run's prefix of e, as a check does.
 func (e *env) writer(dir string) *checkRun {
-	return &checkRun{ctx: context.Background(), bucket: e.stores["bucket"], vers: e.stores["versions"], prefix: e.r.root + dir + "/",
+	return &checkRun{ctx: context.Background(), bucket: e.stores[bucketStore], vers: e.stores[versionsStore], prefix: e.r.root + dir + "/",
 		res: &result{}, j: e.j, scrub: e.r.scrub}
 }
 
@@ -170,7 +170,7 @@ func runOnFake(t *testing.T, q quirks, versions bool, hooks ...func(*fake)) fake
 	t.Helper()
 	e := newEnv(t, q)
 	if !versions {
-		delete(e.stores, "versions")
+		delete(e.stores, versionsStore)
 		e.r.vers = nil
 	}
 	ctx := context.Background()

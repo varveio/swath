@@ -98,7 +98,7 @@ func TestRenewedKeyRedacted(t *testing.T) {
 	const renewed = "ASIARENEWED000000001"
 	e := newEnv(t, quirks{})
 	var calls atomic.Int32
-	s := e.mk("bucket", "bkt")
+	s := e.mk(bucketStore, "bkt")
 	s.creds = aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
 		if calls.Add(1) == 1 {
 			return aws.Credentials{AccessKeyID: canary, SecretAccessKey: "secret"}, nil
@@ -132,7 +132,7 @@ func TestRenewedKeyRedacted(t *testing.T) {
 func TestSessionTokenRedacted(t *testing.T) {
 	const token = "IQoJb3JpZ2luX2VjEXAMPLESESSIONTOKEN0123456789"
 	e := newEnv(t, quirks{})
-	s := e.mk("bucket", "bkt")
+	s := e.mk(bucketStore, "bkt")
 	s.creds = aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
 		return aws.Credentials{AccessKeyID: canary, SecretAccessKey: "secret", SessionToken: token}, nil
 	})
