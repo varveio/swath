@@ -23,7 +23,8 @@ API compatibility promise: a minor release may change its API.
 
 ## Opening and metadata
 
-`Open(ctx, src, opt)` takes `seekparquet.Source` and `seekparquet.OpenOptions`;
+`Open(ctx, src, opt)` takes `seekparquet.Source` and `seekparquet.OpenOptions` (whose `Manifest` opens another
+version of the dataset than `manifest.json`, such as one `source/local/patch.Apply` wrote);
 `OpenDir(ctx, path, opt)` opens a local directory. Both read the manifest alone,
 resolve its registered schema id and parse `extensions.swath`. A present extension
 must have integer `version: 1`: one without a `version`, or with any other, is a `SemanticError` of
@@ -169,7 +170,8 @@ dataset. `view.OpenDir(ctx, dir)` opens a local dataset directory, checks its pa
 inventory, which `Close` closes; `view.Open(d)` takes a `Dataset` the caller opened and owns, and reads nothing. Both
 refuse a dataset of versions, whose keys repeat, and one whose manifest records no scope, with
 `listing.ErrUnsupported`. `Page` is SeekParquet's delimited `List`, with opaque tokens bound to the manifest
-digest and the prefix; `Lookup` reads the key's row; `Walk` is a range scan, in parallel shards unless `Workers` is 1;
+digest (that of the dataset's first manifest, `origin_manifest_sha256`, on a refreshed version, so a token continues
+by key from one version to a later one) and the prefix; `Lookup` reads the key's row; `Walk` is a range scan, in parallel shards unless `Workers` is 1;
 `Summarize` reads the entries at its targets' keys, then counts its subtree targets' rows in one
 `FoldRows` call, checking their key order: to size a page's child folders, summarize its `KindDir` and
 `KindPrefix` entries as subtree targets. With `SummaryOptions.Split` it also gives each target's `Groups`: its
@@ -178,7 +180,9 @@ which recombine to the target's totals. A local inventory has no storage class. 
 its context. An object store's prefix may be any key prefix; a local one is empty or a
 directory key, and a local inventory has no row for its root.
 
-Every answer's `Evidence` comes from the manifest and never widens it: the listing's interval, its scope, and its
+Every answer's `Evidence` comes from the manifest and never widens it: the listing's interval, or on a refreshed
+version (a manifest whose `extensions.swath.refreshed` records key ranges a program listed again) the oldest
+interval among the listing's and the refreshed ranges the answer's keys touch, its scope, and its
 count of unreadable entries as `Unlocated` only when
 the listing reached the end of its scope with no filter and no exclusion. A key is absent only inside the scope
 and when `Unlocated` is 0, never at or under a local entry of unknown kind (`listing.KindUnknown`, which may be a

@@ -42,7 +42,22 @@ func (inv *Inventory) Summarize(ctx context.Context, targets []listing.Target, o
 		return nil, listing.Evidence{}, failed(ctx, err)
 	}
 	s.complete()
-	return s.out, inv.evidence(), nil
+	return s.out, inv.evidenceOver(targetRanges(inv, targets)...), nil
+}
+
+// targetRanges are the ranges whose rows answer targets: each key's
+// names, and a subtree's keys.
+func targetRanges(inv *Inventory, targets []listing.Target) []keyRange {
+	var out []keyRange
+	for _, t := range targets {
+		if len(t.Key) > 0 {
+			out = append(out, inv.nameRanges(t.Key)...)
+		}
+		if t.Subtree {
+			out = append(out, prefixRange(t.Key))
+		}
+	}
+	return out
 }
 
 // checkSummary refuses targets of the wrong form and a split's bounds out

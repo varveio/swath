@@ -35,7 +35,7 @@ func (inv *Inventory) Walk(ctx context.Context, req listing.WalkRequest, emit fu
 		err = inv.missingDirectory(ctx, req.Prefix)
 	}
 
-	res := listing.WalkSummary{Entries: w.entries, Evidence: inv.evidence()}
+	res := listing.WalkSummary{Entries: w.entries, Evidence: inv.evidenceOver(prefixRange(req.Prefix))}
 	switch {
 	case w.emitErr != nil:
 		return res, w.emitErr

@@ -23,7 +23,7 @@ func (inv *Inventory) Lookup(ctx context.Context, key []byte) (listing.LookupRes
 	if err := inv.checkKey(key); err != nil {
 		return listing.LookupResult{}, err
 	}
-	result := listing.LookupResult{Evidence: inv.evidence()}
+	result := listing.LookupResult{Evidence: inv.evidenceOver(inv.nameRanges(key)...)}
 	if !inv.inScope(key) {
 		result.Reason = errOutOfScope
 		return result, nil
@@ -50,6 +50,16 @@ func (inv *Inventory) names(key []byte) [][]byte {
 		return [][]byte{key}
 	}
 	return [][]byte{key, append(bytes.Clone(key), '/')}
+}
+
+// nameRanges are the ranges of key's names, whose rows a lookup of key
+// answers from.
+func (inv *Inventory) nameRanges(key []byte) []keyRange {
+	var out []keyRange
+	for _, name := range inv.names(key) {
+		out = append(out, exactRange(name))
+	}
+	return out
 }
 
 // ancestors are the names on the way to a local key, each component but
