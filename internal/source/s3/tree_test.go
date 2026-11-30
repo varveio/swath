@@ -549,6 +549,13 @@ func TestTreeRefusals(t *testing.T) {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 	}
+	// On R2, where --s3-listing range is refused, the way out is swath diag.
+	opt := r2Options(u)
+	opt.Compat, opt.Policy.Sequential = CompatR2, true
+	if _, err := Open(context.Background(), "s3://bkt", opt); !errors.Is(err, source.ErrUnsupported) ||
+		!strings.Contains(err.Error(), "give swath diag list --s3-listing range") {
+		t.Fatalf("on R2: %v", err)
+	}
 	for _, endpoint := range []string{u, "https://acct.r2.cloudflarestorage.com"} {
 		opt := r2Options(endpoint)
 		if endpoint == u {

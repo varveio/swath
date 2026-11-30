@@ -138,7 +138,7 @@ func s3Flags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
 	Define(f, Flag{Name: "s3-dualstack", Familiar: []string{"dualstack"}, Value: tracked(&o.DualStack, true, &o.dualStackSet), Usage: "use the dual-stack (IPv6) endpoint",
 		Long: "Default: AWS_USE_DUALSTACK_ENDPOINT. Refused with --endpoint-url, where it would select nothing."})
 	Define(f, Flag{Name: "s3-compat", Metavar: "auto|s3|r2|b2", Default: string(s3.CompatAuto), Usage: "the S3-compatible store the bucket is on",
-		Long: "auto: by the endpoint's host name: Cloudflare R2 (*.r2.cloudflarestorage.com) is r2, Backblaze B2 (*.backblazeb2.com) is b2, any other s3. r2 does not list keys in byte order, so --s3-listing auto lists it folder by folder; b2 has its versions pages repaired and its 1,024-byte keys listed past. Give r2 or b2 for that store behind another host name, s3 to allow for no difference.",
+		Long: "auto: by the endpoint's host name: Cloudflare R2 (*.r2.cloudflarestorage.com) is r2, Backblaze B2 (*.backblazeb2.com) is b2, any other s3. r2 does not list keys in byte order, so --s3-listing auto lists it folder by folder; b2 has its versions pages repaired and its 1,024-byte keys listed past. Give r2 or b2 for that store behind another host name, s3 to allow for no difference; on an R2 host, s3 or b2 lists by key ranges, which only swath diag does.",
 		Value: Func(func(v string) error {
 			c, err := s3.ParseCompat(v)
 			if err != nil {

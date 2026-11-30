@@ -211,7 +211,7 @@ so in its manifest.
 - <a id="option-s3-compat"></a>[`--s3-compat auto|s3|r2|b2`](#option-s3-compat)\
   the S3-compatible store the bucket is on (default `auto`)
 
-  auto: by the endpoint's host name: Cloudflare R2 (\*.r2.cloudflarestorage.com) is r2, Backblaze B2 (\*.backblazeb2.com) is b2, any other s3. r2 does not list keys in byte order, so --s3-listing auto lists it folder by folder; b2 has its versions pages repaired and its 1,024-byte keys listed past. Give r2 or b2 for that store behind another host name, s3 to allow for no difference.
+  auto: by the endpoint's host name: Cloudflare R2 (\*.r2.cloudflarestorage.com) is r2, Backblaze B2 (\*.backblazeb2.com) is b2, any other s3. r2 does not list keys in byte order, so --s3-listing auto lists it folder by folder; b2 has its versions pages repaired and its 1,024-byte keys listed past. Give r2 or b2 for that store behind another host name, s3 to allow for no difference; on an R2 host, s3 or b2 lists by key ranges, which only swath diag does.
 
 - <a id="option-s3-listing"></a>[`--s3-listing auto|range|tree`](#option-s3-listing)\
   list by key ranges (range) or folder by folder (tree) (default `auto`)

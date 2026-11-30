@@ -322,8 +322,8 @@ func TestStore(t *testing.T) {
 		{"r2 by name", Options{Endpoint: other, Compat: CompatR2}, CompatR2, true, reasonR2Compat},
 		{"r2 by name, no endpoint", Options{Compat: CompatR2}, CompatR2, true, reasonR2Compat},
 		{"b2 by name", Options{Endpoint: other, Compat: CompatB2}, CompatB2, false, reasonDefault},
-		{"s3 on an r2 host", Options{Endpoint: r2, Compat: CompatS3}, CompatS3, false, reasonDefault},
-		{"b2 on an r2 host", Options{Endpoint: r2, Compat: CompatB2}, CompatB2, false, reasonDefault},
+		{"s3 on an r2 host (swath diag)", Options{Endpoint: r2, Compat: CompatS3, RangeOnR2: true}, CompatS3, false, reasonDefault},
+		{"b2 on an r2 host (swath diag)", Options{Endpoint: r2, Compat: CompatB2, RangeOnR2: true}, CompatB2, false, reasonDefault},
 		{"r2, range asked (swath diag)", Options{Endpoint: r2, Listing: ListingRange, RangeOnR2: true}, CompatR2, false, reasonExplicitRange},
 		{"b2, tree asked", Options{Endpoint: b2, Listing: ListingTree}, CompatB2, true, reasonExplicitTree},
 	} {
@@ -341,8 +341,12 @@ func TestStore(t *testing.T) {
 	if o := (&Options{Endpoint: r2, Compat: CompatS3}); !o.r2() {
 		t.Error("an R2 host with --s3-compat s3 is not warned as R2")
 	}
-	if _, _, err := (&Options{Endpoint: r2, Listing: ListingRange}).listing(); !errors.Is(err, source.ErrUnsupported) {
-		t.Errorf("R2 by key ranges outside swath diag: %v", err)
+	// Outside swath diag every way to key ranges on an R2 host is refused:
+	// asked for, or chosen by auto for the store --s3-compat names.
+	for _, o := range []Options{{Endpoint: r2, Listing: ListingRange}, {Endpoint: r2, Compat: CompatS3}, {Endpoint: r2, Compat: CompatB2}} {
+		if _, _, err := o.listing(); !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), "swath diag list") {
+			t.Errorf("R2 by key ranges outside swath diag, listing %q, compat %q: %v", o.Listing, o.Compat, err)
+		}
 	}
 	if _, _, err := (&Options{Compat: "minio"}).listing(); err == nil {
 		t.Error("an unknown store listed")

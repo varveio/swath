@@ -85,6 +85,12 @@ func (o *Options) listing() (tree bool, reason string, err error) {
 			return true, reasonR2Compat, nil
 		case s == CompatR2:
 			return true, reasonR2Endpoint, nil
+		case o.r2() && !o.RangeOnR2:
+			// An R2 host given another store (--s3-compat s3 or b2), which
+			// auto would list by key ranges: allowing for no difference
+			// does not make R2's order byte order.
+			return false, "", source.Unsupported(fmt.Errorf("--s3-compat %s on Cloudflare R2 lists by key ranges, which R2's "+
+				"order can miss keys in without an error: give --s3-listing tree to list folder by folder (swath diag list lists by key ranges, for an experiment)", s))
 		}
 		return false, reasonDefault, nil
 	case ListingRange:
@@ -159,5 +165,5 @@ func treeRefusal(opt *Options, reason string) error {
 	default:
 		return nil
 	}
-	return source.Unsupported(fmt.Errorf("%s is an option of the listing by key ranges, and %s: give --s3-listing range to list by key ranges", control, why))
+	return source.Unsupported(fmt.Errorf("%s is an option of the listing by key ranges, and %s: give %s to list by key ranges", control, why, ranges))
 }

@@ -49,6 +49,9 @@ func TestListingFlag(t *testing.T) {
 		{"r2 env s3", map[string]string{"AWS_ENDPOINT_URL_S3": r2, "AWS_ENDPOINT_URL": "http://127.0.0.1:1"}, nil, false, true, source.WarnTreeListing, false},
 		{"r2 range", map[string]string{"AWS_ENDPOINT_URL": r2}, []string{"--s3-listing", "range"}, false, false, "", true},
 		{"r2 range, compat s3", nil, []string{"--endpoint-url", r2, "--s3-compat", "s3", "--s3-listing", "range"}, false, false, "", true},
+		{"r2, compat s3", nil, []string{"--endpoint-url", r2, "--s3-compat", "s3"}, false, false, "", true},
+		{"r2, compat b2, diag", nil, []string{"--endpoint-url", r2, "--s3-compat", "b2"}, true, false, source.WarnUnorderedRange, false},
+		{"r2, compat s3, tree", nil, []string{"--endpoint-url", r2, "--s3-compat", "s3", "--s3-listing", "tree"}, false, true, "", false},
 		{"r2 range, diag", map[string]string{"AWS_ENDPOINT_URL": r2}, []string{"--s3-listing", "range"}, true, false, source.WarnUnorderedRange, false},
 		{"other env", map[string]string{"AWS_ENDPOINT_URL": "https://storage.example.com"}, nil, false, false, "", false},
 	} {
@@ -62,7 +65,7 @@ func TestListingFlag(t *testing.T) {
 			src, err := openArgs(t, "s3://bkt", tc.diag, func(code, _ string) { warned = append(warned, code) },
 				append([]string{"--anonymous", "--s3-region", "auto"}, tc.args...)...)
 			if tc.refused {
-				if !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), "swath diag list --s3-listing range") {
+				if !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), "swath diag list") {
 					t.Fatalf("opened %T, err %v: want the refusal pointing to swath diag", src, err)
 				}
 				return
