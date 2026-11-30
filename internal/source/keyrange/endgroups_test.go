@@ -164,12 +164,15 @@ func listLastKey(t *testing.T, chain string, fetch Fetch[Object], modified func(
 // TestEndCheckLastKeyVersionsCut: a page the service calls final after a/1
 // ends inside the versions of b, the scope's last key: two of three on the
 // chain's first page, or, at page size 2, the third of four on the page
-// after b's first two (held, or emitted by the sequential chain). No key
-// follows b, so nothing contradicts the claim, and before the check b's
-// other versions were lost with exit 0. Now b's versions are confirmed by
-// b's own prefix: a range lists b again whole, the seed tiles again, and a
-// resumed sequential chain, which emits its pages whole, stops
-// (end_check.cut_emitted). A store that answers so every time stops every
+// after b's first two (held, or emitted by the sequential chain). Or the
+// final page is empty and holds none of b's rows: after b's first two,
+// held (page size 2), or after its first three, emitted in an open group
+// (page size 1). No key follows b, so nothing contradicts the claim, and
+// before the check b's other versions were lost with exit 0. Now b's
+// versions are confirmed by b's own prefix: a range lists b again whole,
+// the seed tiles again, and a resumed sequential chain, which emits its
+// pages whole, stops (end_check.cut_emitted), as a range does whose group
+// of b is emitted in part. A store that answers so every time stops every
 // chain with omitted_keys, in a bounded number of requests. Never exit 0
 // short.
 func TestEndCheckLastKeyVersionsCut(t *testing.T) {
@@ -179,9 +182,12 @@ func TestEndCheckLastKeyVersionsCut(t *testing.T) {
 		page, versions int
 		match          func(q *Query) bool
 		cut            func(rows []Row) []Row // the final page's rows
+		emitted        bool                   // b's group is emitted in part: every chain stops
 	}{
-		{10, 3, func(q *Query) bool { return chain(q) && q.After == "a/1" && q.Token == "" }, func(rows []Row) []Row { return rows[1:3] }},
-		{2, 4, func(q *Query) bool { return chain(q) && q.Token != "" }, func(rows []Row) []Row { return rows[3:4] }},
+		{10, 3, func(q *Query) bool { return chain(q) && q.After == "a/1" && q.Token == "" }, func(rows []Row) []Row { return rows[1:3] }, false},
+		{2, 4, func(q *Query) bool { return chain(q) && q.Token != "" }, func(rows []Row) []Row { return rows[3:4] }, false},
+		{2, 4, func(q *Query) bool { return chain(q) && q.Token == "3" }, func([]Row) []Row { return nil }, false},
+		{1, 4, func(q *Query) bool { return chain(q) && q.Token == "4" }, func([]Row) []Row { return nil }, true},
 	} {
 		for _, always := range []bool{false, true} {
 			for _, name := range lastKeyChains {
@@ -193,11 +199,12 @@ func TestEndCheckLastKeyVersionsCut(t *testing.T) {
 				want := sizes(v.rows[1:])
 				exact := err == nil && slices.Equal(sizes(rows), want)
 				stopped := errors.Is(err, source.ErrOmitted)
-				if !exact && !stopped || st.Get(cEndGroupsCut) == 0 || always && !stopped ||
-					name == "sequential" && (!stopped || st.Get(cEndCutEmitted) != 1) || !always && name != "sequential" && !exact {
-					t.Errorf("page %d, %s, every time %v: err %v, rows %v, %d requests, cut %d, cut emitted %d: want b's versions %v, or "+
-						"omitted_keys where the store keeps cutting them or the chain emitted them", tc.page, name, always, err, sizes(rows),
-						calls.Load(), st.Get(cEndGroupsCut), st.Get(cEndCutEmitted), want)
+				emitted := name == "sequential" || tc.emitted
+				if !f.told() || !exact && !stopped || st.Get(cEndGroupsCut) == 0 || always && !stopped ||
+					emitted && (!stopped || st.Get(cEndCutEmitted) != 1) || !always && !emitted && !exact {
+					t.Errorf("page %d, cut %v, %s, every time %v: err %v, rows %v, %d requests, cut %d, cut emitted %d: want b's versions %v, "+
+						"or omitted_keys where the store keeps cutting them or the chain emitted them", tc.page, sizes(tc.cut(v.rows)), name,
+						always, err, sizes(rows), calls.Load(), st.Get(cEndGroupsCut), st.Get(cEndCutEmitted), want)
 				}
 			}
 		}
@@ -266,6 +273,35 @@ func TestEndCheckLastKeyVersionsWhole(t *testing.T) {
 						st.Get(cEndGroupAnchorGone))
 				}
 			}
+		}
+	}
+}
+
+// TestEndCheckLastKeyPublished: a run resumed after a/x\x01, the scope's
+// last key, which an earlier run published and the provider refuses as a
+// bound: the chain starts after a/x and the service answers it with a
+// final page that holds only a/x\x01's first version. Those rows are the
+// earlier run's and the chain drops them, so their versions are not
+// confirmed: the run ends exactly, nothing emitted, not stopped as a cut
+// (a range and the sequential chain).
+func TestEndCheckLastKeyPublished(t *testing.T) {
+	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	for _, sequential := range []bool{false, true} {
+		v := newVersioned([]string{"a/1", "a/x\x01"}, func(i int) int { return 1 + 2*i }, 1) // a/x\x01: rows 1-3
+		f := &lying{versioned: v, always: true, match: func(q *Query) bool { return q.Prefix == "" && q.After == "a/x" && q.Token == "" },
+			page: func(v *versioned) *Page[Object] { return &Page[Object]{Rows: slices.Clone(v.rows[1:2])} }}
+		p := endGroupEngine(t, f.fetch, Options{Workers: 1, PageSize: 10, Resume: &Resume{After: "a/x\x01"}, Sequential: sequential,
+			SplitCoin: func() bool { return false }})
+		b := &batches{}
+		var err error
+		if sequential {
+			err = p.expandSequential(t.Context(), b)
+		} else {
+			err = p.expandRange(t.Context(), Range{lo: "a/x", after: "a/x\x01", open: true, id: 1, born: fromSeed}, b)
+		}
+		if st := p.Stats(); err != nil || len(b.rowsOf()) != 0 || !f.told() || st.Get(cEndGroupChecks) != 0 {
+			t.Errorf("sequential %v: err %v, rows %v, lie told %v, group checks %d: want an exact end, nothing emitted or confirmed",
+				sequential, err, sizes(b.rowsOf()), f.told(), st.Get(cEndGroupChecks))
 		}
 	}
 }
