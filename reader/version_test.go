@@ -76,6 +76,28 @@ func TestOpenDirVersion(t *testing.T) {
 	}
 }
 
+// TestOpenVersionMissingManifestJSON: an existing directory with no
+// manifest.json is fs.ErrNotExist for OpenDirVersion and OpenVersion
+// alike, as a missing later version's manifest is.
+func TestOpenVersionMissingManifestJSON(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	version := strings.Repeat("0", 64)
+
+	if _, err := OpenDirVersion(ctx, dir, version, seekparquet.OpenOptions{}); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("OpenDirVersion: %v, want fs.ErrNotExist", err)
+	}
+
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if _, err := OpenVersion(ctx, rootSource{root}, version, seekparquet.OpenOptions{}); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("OpenVersion: %v, want fs.ErrNotExist", err)
+	}
+}
+
 // TestOpenDirVersionRefusesLineageOnManifestJSON: a later version copied
 // over manifest.json is not a first version, so OpenDirVersion refuses it
 // as metadata at its own digest and at any other; Open still opens it, as

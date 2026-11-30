@@ -34,11 +34,11 @@ const versionDir = "manifests"
 // lineage of its own.
 //
 // A digest that is not 64 lowercase hex digits, and an opt whose
-// ManifestPath is set, are seekparquet.ErrInvalidRequest. A version whose
-// manifest file does not exist is an error for which errors.Is(err,
-// fs.ErrNotExist) is true. A manifest whose bytes do not hash to its name,
-// a version of another listing, and a manifest.json that is not a first
-// version are a SemanticError of KindMetadata.
+// ManifestPath is set, are seekparquet.ErrInvalidRequest. When
+// manifest.json, or the version's file under manifests, does not exist,
+// errors.Is(err, fs.ErrNotExist) is true. A manifest whose bytes do not
+// hash to its name, a version of another listing, and a manifest.json
+// that is not a first version are a SemanticError of KindMetadata.
 func OpenVersion(ctx context.Context, src seekparquet.Source, manifestSHA256 string, opt seekparquet.OpenOptions) (*Dataset, error) {
 	if err := checkVersionRequest(manifestSHA256, opt); err != nil {
 		return nil, err
@@ -53,7 +53,8 @@ func OpenVersion(ctx context.Context, src seekparquet.Source, manifestSHA256 str
 // does. It opens dir once, as an os.Root, and reads both manifests and
 // every part through it, as seekparquet.OpenDir reads a directory, so a
 // directory put at dir's path meanwhile is never read; the directory
-// stays open until Close.
+// stays open until Close. A dir that does not exist is fs.ErrNotExist
+// too.
 func OpenDirVersion(ctx context.Context, dir, manifestSHA256 string, opt seekparquet.OpenOptions) (*Dataset, error) {
 	if err := checkVersionRequest(manifestSHA256, opt); err != nil {
 		return nil, err
@@ -94,7 +95,7 @@ func checkVersionRequest(manifestSHA256 string, opt seekparquet.OpenOptions) err
 func openVersion(manifestSHA256 string, opt seekparquet.OpenOptions, openAt func(seekparquet.OpenOptions) (*seekparquet.Dataset, error)) (*Dataset, error) {
 	sp, err := openAt(opt)
 	if err != nil {
-		return nil, err
+		return nil, missingManifest(seekparquet.ManifestName, err)
 	}
 	initial, err := open(sp)
 	if err != nil {
@@ -117,11 +118,8 @@ func openVersion(manifestSHA256 string, opt seekparquet.OpenOptions, openAt func
 
 	opt.ManifestPath = path.Join(versionDir, manifestSHA256+".json")
 	sp, err = openAt(opt)
-	if seekparquet.RefusalCodeOf(err) == seekparquet.CodeNoManifest {
-		return nil, fmt.Errorf("swath reader: version %s: %w: %w", manifestSHA256, fs.ErrNotExist, err)
-	}
 	if err != nil {
-		return nil, err
+		return nil, missingManifest("version "+manifestSHA256, err)
 	}
 	d, err := open(sp)
 	if err != nil {
@@ -131,6 +129,17 @@ func openVersion(manifestSHA256 string, opt seekparquet.OpenOptions, openAt func
 		return nil, errors.Join(err, d.Close())
 	}
 	return d, nil
+}
+
+// missingManifest makes err, from opening the manifest what names, one for
+// which errors.Is(err, fs.ErrNotExist) is true when it is SeekParquet's
+// refusal of a manifest that does not exist; other errors are returned as
+// they are.
+func missingManifest(what string, err error) error {
+	if seekparquet.RefusalCodeOf(err) == seekparquet.CodeNoManifest {
+		return fmt.Errorf("swath reader: %s: %w: %w", what, fs.ErrNotExist, err)
+	}
+	return err
 }
 
 // checkInitial refuses a manifest.json that carries the lineage of a later
