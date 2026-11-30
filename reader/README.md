@@ -30,7 +30,8 @@ otherwise `manifests/<sha256>.json`, such as one `refresh.PrepareDirectory` wrot
 and whose `initial_manifest_sha256` must be `manifest.json`'s digest (`SemanticError` of `KindMetadata` otherwise).
 `manifest.json` is the listing as first written: one with `initial_manifest_sha256` or `refreshed_ranges`, such as a
 later version copied over it, is refused the same way whichever version is asked for. `Open` and `OpenDir` verify no
-lineage and open it as the manifest it is.
+lineage and open it as the manifest it is. `OpenDirVersion` opens its directory once and reads both manifests and
+every part through that handle until `Close`, so a directory put at the path meanwhile is never read.
 A version that is not there matches `fs.ErrNotExist`; a malformed digest or a set `OpenOptions.ManifestPath` is
 `seekparquet.ErrInvalidRequest`. Both read the manifest alone,
 resolve its registered schema id and parse `extensions.swath`. A present extension

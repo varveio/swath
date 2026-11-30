@@ -6,6 +6,7 @@ package reader
 import (
 	"context"
 	"errors"
+	"os"
 
 	seekparquet "github.com/varveio/seekparquet/go"
 )
@@ -16,6 +17,9 @@ type Dataset struct {
 	sp   *seekparquet.Dataset
 	meta Metadata
 	spec SchemaSpec
+	// root is the directory OpenDirVersion opened, which sp reads
+	// through; nil otherwise.
+	root *os.Root
 }
 
 // Open opens the dataset at src through the SeekParquet module, which
@@ -70,5 +74,12 @@ func (d *Dataset) Metadata() Metadata {
 // the Dataset owns it and closes it.
 func (d *Dataset) SeekParquet() *seekparquet.Dataset { return d.sp }
 
-// Close closes the module's dataset.
-func (d *Dataset) Close() error { return d.sp.Close() }
+// Close closes the module's dataset, and the directory OpenDirVersion
+// opened.
+func (d *Dataset) Close() error {
+	err := d.sp.Close()
+	if d.root != nil {
+		err = errors.Join(err, d.root.Close())
+	}
+	return err
+}

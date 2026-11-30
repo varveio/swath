@@ -111,6 +111,39 @@ func TestOpenDirVersionRefusesLineageOnManifestJSON(t *testing.T) {
 	}
 }
 
+// TestOpenDirVersionHoldsItsDirectory: a directory replaced at its path
+// between OpenDirVersion's reads of manifest.json and of the later
+// version's manifest is not read: the version, and its parts, come from
+// the directory OpenDirVersion opened, held until Close.
+func TestOpenDirVersionHoldsItsDirectory(t *testing.T) {
+	ctx := context.Background()
+	dir := writeDataset(t, s3Spec(), s3Rows(10))
+	later := writeVersion(t, dir, digest(readFile(t, filepath.Join(dir, seekparquet.ManifestName))), "2026-11-30T10:00:00Z")
+	moved := 0
+	afterInitial = func() {
+		moved++
+		if err := os.Rename(dir, dir+".moved"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() { afterInitial = nil }()
+
+	d, err := OpenDirVersion(ctx, dir, later, seekparquet.OpenOptions{})
+	if moved != 1 {
+		t.Fatalf("the directory was replaced %d times, want once", moved)
+	}
+	if err != nil {
+		t.Fatalf("a directory replaced at its path: %v", err)
+	}
+	defer d.Close()
+	if err := d.CheckSchema(ctx); err != nil {
+		t.Errorf("reading the parts after the replacement: %v", err)
+	}
+}
+
 // writeVersion writes a later version of the dataset in dir: manifest.json
 // with initial as its initial_manifest_sha256 and publishedAt as its
 // published_at, at manifests/<digest>.json, and returns its digest.

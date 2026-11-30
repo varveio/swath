@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path"
 	"strings"
 
@@ -39,6 +40,9 @@ const versionDir = "manifests"
 // a version of another listing, and a manifest.json that is not a first
 // version are a SemanticError of KindMetadata.
 func OpenVersion(ctx context.Context, src seekparquet.Source, manifestSHA256 string, opt seekparquet.OpenOptions) (*Dataset, error) {
+	if err := checkVersionRequest(manifestSHA256, opt); err != nil {
+		return nil, err
+	}
 	return openVersion(manifestSHA256, opt, func(opt seekparquet.OpenOptions) (*seekparquet.Dataset, error) {
 		return seekparquet.OpenDataset(ctx, src, opt)
 	})
@@ -46,23 +50,48 @@ func OpenVersion(ctx context.Context, src seekparquet.Source, manifestSHA256 str
 
 // OpenDirVersion opens the dataset in the local directory at dir at the
 // version whose manifest has the SHA-256 manifestSHA256, as OpenVersion
-// does, through seekparquet.OpenDir.
+// does. It opens dir once, as an os.Root, and reads both manifests and
+// every part through it, as seekparquet.OpenDir reads a directory, so a
+// directory put at dir's path meanwhile is never read; the directory
+// stays open until Close.
 func OpenDirVersion(ctx context.Context, dir, manifestSHA256 string, opt seekparquet.OpenOptions) (*Dataset, error) {
-	return openVersion(manifestSHA256, opt, func(opt seekparquet.OpenOptions) (*seekparquet.Dataset, error) {
-		return seekparquet.OpenDir(ctx, dir, opt)
+	if err := checkVersionRequest(manifestSHA256, opt); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+
+	d, err := openVersion(manifestSHA256, opt, func(opt seekparquet.OpenOptions) (*seekparquet.Dataset, error) {
+		return seekparquet.OpenDataset(ctx, rootSource{root}, opt)
 	})
+	if err != nil {
+		return nil, errors.Join(err, root.Close())
+	}
+	d.root = root
+	return d, nil
+}
+
+// afterInitial, when set by a test, runs once the version's manifest.json
+// has been read, before the later version's manifest is.
+var afterInitial func()
+
+// checkVersionRequest refuses a digest that is not 64 lowercase hex
+// digits and an opt whose ManifestPath is set.
+func checkVersionRequest(manifestSHA256 string, opt seekparquet.OpenOptions) error {
+	if !isSHA256(manifestSHA256) {
+		return fmt.Errorf("%w: a version is named by 64 lowercase hex digits, not %q", seekparquet.ErrInvalidRequest, manifestSHA256)
+	}
+	if opt.ManifestPath != "" {
+		return fmt.Errorf("%w: a version is named by its digest, not by OpenOptions.ManifestPath", seekparquet.ErrInvalidRequest)
+	}
+	return nil
 }
 
 // openVersion resolves the version manifestSHA256 names through openAt,
 // which opens the dataset at opt.ManifestPath.
 func openVersion(manifestSHA256 string, opt seekparquet.OpenOptions, openAt func(seekparquet.OpenOptions) (*seekparquet.Dataset, error)) (*Dataset, error) {
-	if !isSHA256(manifestSHA256) {
-		return nil, fmt.Errorf("%w: a version is named by 64 lowercase hex digits, not %q", seekparquet.ErrInvalidRequest, manifestSHA256)
-	}
-	if opt.ManifestPath != "" {
-		return nil, fmt.Errorf("%w: a version is named by its digest, not by OpenOptions.ManifestPath", seekparquet.ErrInvalidRequest)
-	}
-
 	sp, err := openAt(opt)
 	if err != nil {
 		return nil, err
@@ -81,6 +110,9 @@ func openVersion(manifestSHA256 string, opt seekparquet.OpenOptions, openAt func
 	}
 	if err := initial.Close(); err != nil {
 		return nil, err
+	}
+	if afterInitial != nil {
+		afterInitial()
 	}
 
 	opt.ManifestPath = path.Join(versionDir, manifestSHA256+".json")
