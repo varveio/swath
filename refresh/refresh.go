@@ -154,7 +154,7 @@ type Result struct {
 // when a sync after the manifest's link fails, the complete manifest is
 // visible under its name though the call reports the failure. A crash can
 // leave temporary files (".part-*.tmp", ".manifest-*.tmp") in those
-// directories.
+// directories; Prune removes them, and versions no longer kept.
 func PrepareDirectory(ctx context.Context, req Request) (Result, error) {
 	if err := req.check(); err != nil {
 		return Result{}, err

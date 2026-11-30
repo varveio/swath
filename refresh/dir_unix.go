@@ -73,8 +73,13 @@ func (d *datasetDir) child(name string, create bool) (*childDir, error) {
 	return &childDir{parent: d, name: name, fd: fd, dev: uint64(s.Dev), ino: uint64(s.Ino)}, nil //nolint:unconvert // the types differ by platform
 }
 
-// Close closes the directory.
-func (c *childDir) Close() error { return unix.Close(c.fd) }
+// Close closes the directory; a nil one is none.
+func (c *childDir) Close() error {
+	if c == nil {
+		return nil
+	}
+	return unix.Close(c.fd)
+}
 
 // create creates the new file name in c, readable by all, open to write.
 func (c *childDir) create(name string) (*os.File, error) {

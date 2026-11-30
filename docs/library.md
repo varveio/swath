@@ -16,7 +16,7 @@ The library is **experimental**: it is implemented and tested, but its API may c
 | `github.com/varveio/swath/source/gcs` | `Open`, which opens a Google Cloud Storage bucket as a `Source` ([Google Cloud Storage](#google-cloud-storage)) |
 | `github.com/varveio/swath/source/azblob` | `Open`, which opens an Azure Blob Storage container as a `Source` ([Azure Blob Storage](#azure-blob-storage)) |
 | `github.com/varveio/swath/source/local` | `Open`, which opens a directory the program opened as a `Source` ([A local directory](#a-local-directory)) |
-| `github.com/varveio/swath/refresh` | `PrepareDirectory`, which lists one directory of a saved local listing again and writes a new version of the listing with that directory's rows replaced ([Refresh a directory of a saved listing](#refresh-a-directory-of-a-saved-listing)) |
+| `github.com/varveio/swath/refresh` | `PrepareDirectory`, which lists one directory of a saved local listing again and writes a new version of the listing with that directory's rows replaced ([Refresh a directory of a saved listing](#refresh-a-directory-of-a-saved-listing)); `Prune`, which removes the versions and parts a program no longer keeps ([Prune a listing's versions](#prune-a-listings-versions)) |
 | `github.com/varveio/swath/command` | `Main`, the whole `swath` command line as a function ([Run the command line](#run-the-command-line)); `List`, one `swath list` run from typed options ([Run a listing from Go](#run-a-listing-from-go)), of a directory the program holds open too ([A directory the program holds open](#a-directory-the-program-holds-open)) |
 | `github.com/varveio/swath/reader/listing` | the requests, results, entries, evidence and error classes ([the listing contract](../reader/README.md#the-listing-contract)) |
 | `github.com/varveio/swath/reader/du` | `New`, a `Tally` that sums a walk's entries per key prefix by du's rules ([Sum a walk as du does](#sum-a-walk-as-du-does)) |
@@ -518,6 +518,32 @@ d, err := reader.OpenDirVersion(ctx, ds, res.ManifestSHA256, seekparquet.OpenOpt
   prefix with `Unlocated` 0. Page tokens are bound to `manifest.json`: a token continues by key at a later version,
   and one from another dataset is refused. `OpenDirVersion` refuses a `manifest.json` that carries
   `initial_manifest_sha256` or `refreshed_ranges`.
+
+### Prune a listing's versions
+
+`refresh.Prune(ctx, ds, keep)` removes from the listing in `ds` every later version that `keep` does not name (by
+the SHA-256 that `PrepareDirectory` returned), every part under `patches/` that neither `manifest.json` nor a kept
+version names, and every temporary file a preparation left. `manifest.json` and the parts it names are never
+removed, so `Prune(ctx, ds, nil)` leaves the listing as `swath list` first wrote it; a program that retires a
+listing calls it before deleting the directory, without knowing any name inside it.
+
+```go
+if err := refresh.Prune(ctx, ds, []string{current}); err != nil {
+	log.Fatal(err)
+}
+```
+
+- **Checked before anything goes.** Each kept version is opened first, as `reader.OpenDirVersion` opens it: a
+  digest that is not 64 lowercase hex digits is `listing.ErrInvalidRequest`, and one that names no version of
+  this listing fails the call with nothing removed. A `manifests` or `patches` that is not a directory of its own
+  (a symbolic link) is refused, also before anything is removed.
+- **Only its own names.** It removes `<sha256>.json` in `manifests`, `<sha256>.parquet` in `patches`, and their
+  `.manifest-*.tmp` and `.part-*.tmp` files; any other name is left. Manifests go first, then parts, each
+  directory synced after, so a crash leaves no kept version naming a removed part. Calling it again removes
+  nothing more.
+- **The program's part.** Keep every version the program still records or may open; run no `PrepareDirectory`
+  on the listing while `Prune` runs (a preparation's part may be removed before its manifest names it); and stop
+  reading versions it removes. Linux and macOS only, as `PrepareDirectory`.
 
 ## Run the command line
 

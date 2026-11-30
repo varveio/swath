@@ -18,7 +18,9 @@ Notable changes per release. The human summary of the current release is in the
   directory than the source's. Every directory its walk enters must be the one its parent's read statted (a
   directory moved and replaced meanwhile, or one without an inode to check, makes the walk incomplete). The new
   manifest's `extensions.swath` records the refreshed key ranges, each with the window of the read that restated it
-  (`refreshed_ranges`), and the digest of `manifest.json` (`initial_manifest_sha256`).
+  (`refreshed_ranges`), and the digest of `manifest.json` (`initial_manifest_sha256`). `refresh.Prune` removes the
+  later versions a program no longer keeps, the parts only they named and any temporary files, leaving
+  `manifest.json` and what it names.
 - `reader.OpenVersion` and `reader.OpenDirVersion` open a dataset at the version whose manifest has a given SHA-256:
   `manifest.json`, or `manifests/<sha256>.json` verified against its name and `manifest.json`. `reader.Metadata`
   reads `refreshed_ranges` (`RefreshedRanges`, `RefreshedRange`) and `initial_manifest_sha256`
