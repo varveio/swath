@@ -9,11 +9,16 @@
 - Endpoint: `https://s3.ACCOUNT.example.com`, region `us-east-1`
 - Bucket: `bkt`; versioned bucket: `vbkt`
 - Prefix: `swath-s3check/20261129T120000Z-beef/`
-- 26 checks: 23 conform, 3 do not; 1730 PUTs, 1945 requests
+- 26 checks: conforms 23, deviates 2, differs 1; 1730 PUTs, 1945 requests
 
 ## Summary
 
-**deviates** breaks a rule AWS documents: **silent** when a client that follows S3's rules gets wrong output and cannot tell, **stop** when it gets an answer it can detect and stop on, **minor** when a listing is not harmed. **differs** is unlike AWS where AWS promises nothing. **skipped** was not run, **error** could not be judged.
+deviates: breaks a rule AWS documents. silent: a client that follows S3's rules gets wrong output
+  and cannot tell; stop: it gets an answer it can detect and stop on; minor: harmless to a listing.
+differs: unlike AWS, where AWS promises nothing. skipped: no verdict, and why: the run lacks what the check
+  needs, the store refuses fixture keys it needs, or the store's answers say nothing either way (not judged).
+planted: -plant-only wrote its fixture; a -read-only run judges it. error: the check could not finish
+  (throttling or refused credentials that did not end, a lost answer), which says nothing of the store.
 
 | Check | Verdict | First finding |
 |---|---|---|

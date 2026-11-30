@@ -36,6 +36,16 @@ const (
 	failed   verdict = "error"    // the check could not be judged
 )
 
+// legend is what the verdicts and severities mean: the one text the
+// console summary and the report print.
+const legend = `deviates: breaks a rule AWS documents. silent: a client that follows S3's rules gets wrong output
+  and cannot tell; stop: it gets an answer it can detect and stop on; minor: harmless to a listing.
+differs: unlike AWS, where AWS promises nothing. skipped: no verdict, and why: the run lacks what the check
+  needs, the store refuses fixture keys it needs, or the store's answers say nothing either way (not judged).
+planted: -plant-only wrote its fixture; a -read-only run judges it. error: the check could not finish
+  (throttling or refused credentials that did not end, a lost answer), which says nothing of the store.
+`
+
 // severity is what a deviation costs a client that follows S3's rules.
 type severity string
 

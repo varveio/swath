@@ -88,7 +88,7 @@ func report(w io.Writer, file string) error {
 		p("; versioned bucket: %s", code(r.Versions))
 	}
 	p("\n- Prefix: %s\n", code(r.Prefix))
-	p("- %d checks: %d conform, %d do not; %d PUTs, %d requests\n", len(r.Results), len(ok)+len(partly), len(odd), r.Puts, r.Requests)
+	p("- %d checks: %s; %d PUTs, %d requests\n", len(r.Results), tallyVerdicts(r.Results), r.Puts, r.Requests)
 	if r.Interrupted {
 		p("- Interrupted: the checks after the last one listed were not run\n")
 	}
@@ -96,9 +96,7 @@ func report(w io.Writer, file string) error {
 
 	if len(odd) > 0 {
 		p("## Summary\n\n")
-		p("**deviates** breaks a rule AWS documents: **silent** when a client that follows S3's rules gets wrong output " +
-			"and cannot tell, **stop** when it gets an answer it can detect and stop on, **minor** when a listing is not harmed. " +
-			"**differs** is unlike AWS where AWS promises nothing. **skipped** was not run, **error** could not be judged.\n\n")
+		p("%s\n", legend)
 		p("| Check | Verdict | First finding |\n|---|---|---|\n")
 		for _, res := range odd {
 			p("| `%s` | %s | %s |\n", res.ID, verdictOf(res), mdText(excerpt(firstFinding(res), shownFinding)))
@@ -192,6 +190,22 @@ func report(w io.Writer, file string) error {
 		"The report covers the checks listed here and nothing else: not other endpoints, regions or bucket settings, " +
 		"not the S3 API beyond listing and the few writes the checks make. A skipped check covers nothing.\n")
 	return werr
+}
+
+// tallyVerdicts is how many results have each verdict, conforming first,
+// the verdicts no result has left out.
+func tallyVerdicts(results []*result) string {
+	n := map[verdict]int{}
+	for _, r := range results {
+		n[r.Verdict]++
+	}
+	var parts []string
+	for _, v := range []verdict{conforms, deviates, differs, skipped, planted, failed} {
+		if n[v] > 0 {
+			parts = append(parts, fmt.Sprintf("%s %d", v, n[v]))
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 func verdictOf(res *result) string {

@@ -183,10 +183,3 @@ func (r *receipt) summary(w io.Writer, verbose bool) {
 		}
 	}
 }
-
-// legend is what the verdicts and severities mean.
-const legend = `deviates: breaks a rule AWS documents. silent: a client that follows S3's rules gets wrong output
-  and cannot tell; stop: it gets an answer it can detect and stop on; minor: harmless to a listing.
-differs: unlike AWS, where AWS promises nothing. skipped: not run (the store refuses keys it needs,
-  or the run lacks what it needs). error: could not be judged.
-`

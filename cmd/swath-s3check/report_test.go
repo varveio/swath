@@ -209,3 +209,30 @@ func TestReportWriteFails(t *testing.T) {
 		t.Errorf("exit %d, stderr %q", code, errs.String())
 	}
 }
+
+// TestReportCounts: the run's line counts each verdict apart (a skipped
+// check, or one not yet judged, is not one that failed a rule), and the
+// summary's legend is the one the console prints, saying what skipped
+// means for a check that ran but could not be judged.
+func TestReportCounts(t *testing.T) {
+	rc := &receipt{Tool: "swath-s3check", Started: nowForTest, Endpoint: "https://s3.example.com", Region: "r", Bucket: "b",
+		Prefix: "swath-s3check/20261129T120000Z-beef/", Config: &runConfig{Seed: defaultSeed},
+		Results: []*result{
+			{ID: "a", Verdict: conforms}, {ID: "b", Verdict: conforms},
+			{ID: "c", Verdict: deviates, Severity: stop, Findings: []string{"x"}},
+			{ID: "d", Verdict: differs, Findings: []string{"y"}},
+			{ID: "e", Verdict: skipped, Error: "needs -versions-bucket"},
+			{ID: "f", Verdict: skipped, Error: "not judged, the store answers the listing with a server error: 500 InternalError"},
+			{ID: "g", Verdict: failed, Error: "429 TooManyRequests"},
+		}}
+	got := renderReceipt(t, rc)
+	if want := "- 7 checks: conforms 2, deviates 1, differs 1, skipped 2, error 1; 0 PUTs, 0 requests\n"; !strings.Contains(got, want) {
+		t.Errorf("the report lacks %q:\n%s", want, got)
+	}
+	if !strings.Contains(got, legend) {
+		t.Errorf("the report's summary is not the legend:\n%s", got)
+	}
+	if !strings.Contains(legend, "not judged") {
+		t.Errorf("the legend does not say what a skipped check that was not judged is: %q", legend)
+	}
+}
