@@ -494,7 +494,9 @@ func (p *Engine[P]) follows(ctx context.Context, in *Query, l, w string, young b
 // readOn reads a chain on past young keys from out, its first page (q is
 // the chain's request, which sends out's token next): the first key from
 // before the run on out or on the pages after it, as far as youngPages
-// pages after out (end_check.young_pages); "" when the chain ends first, or
+// pages after out (end_check.young_pages; an empty page that continues is
+// followed within list, as on every path, and not counted: it holds no
+// write to chase); "" when the chain ends first, or
 // when reach (nil: never) accepts a page first (reached). Past the bound it
 // is errYoung (s's end_check.ran_out_* counter): whether an older key
 // follows is not known.

@@ -264,7 +264,9 @@ Notable changes per release. The human summary of the current release is in the
   and exited 0. Younger keys listed first never hide older ones behind them: the check reads on past them, as
   far as 16 pages; past that the end is not confirmed, never certified: the range lists on once, as when keys
   follow (`end_check.young_continued`), and a second time the run stops (`end_check.unconfirmed`, cause
-  `omitted_keys`, whose message says to list again) rather than certify it or call keys omitted (#265).
+  `omitted_keys`, whose message says to list again) rather than certify it or call keys omitted (#265). A
+  resumed `--sequential --all-versions` chain, and a versions range whose last key it has emitted in part (a key
+  with more versions than a page), cannot list on and stop the first time.
 
 - `swath du --allocated`: the view's heading says `on disk`, not `size`, and the closing line gives the space on
   disk, not the lengths.
