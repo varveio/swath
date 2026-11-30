@@ -141,6 +141,27 @@ func (c *childDir) sync() error {
 	return unix.Fsync(c.parent.fd)
 }
 
+// removeIfEmpty removes c from the dataset directory when it holds
+// nothing and is still the directory at its name, and reports whether it
+// did: rmdir refuses a directory with an entry, which then stays.
+func (c *childDir) removeIfEmpty() (bool, error) {
+	var s unix.Stat_t
+	if err := unix.Fstatat(c.parent.fd, c.name, &s, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return false, err
+	}
+	if uint64(s.Dev) != c.dev || uint64(s.Ino) != c.ino { //nolint:unconvert // the types differ by platform
+		return false, nil
+	}
+	err := unix.Unlinkat(c.parent.fd, c.name, unix.AT_REMOVEDIR)
+	if errors.Is(err, unix.ENOTEMPTY) || errors.Is(err, unix.EEXIST) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// sync makes the dataset directory's entries durable.
+func (d *datasetDir) sync() error { return unix.Fsync(d.fd) }
+
 // source is d as a seekparquet.Source: each file is opened from d one name
 // at a time, never following a symbolic link and without blocking, and
 // must be a regular file, or it is reported as not existing, as

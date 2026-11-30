@@ -22,7 +22,9 @@ import (
 // keep names versions by the SHA-256 of their manifests, as
 // Prepare returns them; manifest.json, the listing as first
 // written, and every file it names, whatever its name, are never removed,
-// so a Prune with no keep leaves the listing as first written.
+// so a Prune with no keep leaves the listing as first written: manifests
+// and patches are removed too when Prune leaves them empty (one that holds
+// anything else stays), and the dataset directory synced.
 //
 // Each kept version is opened first (reader.OpenVersion, which checks its
 // bytes and that it is a version of this listing): a digest that is not 64
@@ -75,7 +77,33 @@ func Prune(ctx context.Context, datasetDir string, keep []string) error {
 		return err
 	}
 	keepPart := func(name, _ string) bool { return named[partDir+"/"+name] }
-	return removeUnnamed(patches, ".part-", ".parquet", keepPart)
+	if err := removeUnnamed(patches, ".part-", ".parquet", keepPart); err != nil {
+		return err
+	}
+	return removeEmpty(d, manifests, patches)
+}
+
+// removeEmpty removes each of dirs that Prune left empty from d, and then
+// syncs d. A directory that holds anything stays.
+func removeEmpty(d *datasetDir, dirs ...*childDir) error {
+	removed := false
+	for _, c := range dirs {
+		if c == nil {
+			continue
+		}
+		r, err := c.removeIfEmpty()
+		if err != nil {
+			return fmt.Errorf("refresh: remove %s: %w", c.name, err)
+		}
+		removed = removed || r
+	}
+	if !removed {
+		return nil
+	}
+	if err := d.sync(); err != nil {
+		return fmt.Errorf("refresh: sync the dataset directory: %w", err)
+	}
+	return nil
 }
 
 // namedPaths opens manifest.json and each kept version, which must all

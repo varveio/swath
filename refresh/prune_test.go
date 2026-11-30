@@ -7,6 +7,8 @@ package refresh_test
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,7 +46,8 @@ func pruneFixture(t *testing.T) (root, ds string, versions []string) {
 
 // TestPruneKeepsNone: with nothing kept, the listing is as first written
 // and reads as before; every version, part and temporary file a
-// preparation wrote is gone; a second Prune finds nothing to do.
+// preparation wrote is gone, and manifests/ and patches/ with them; a
+// second Prune finds nothing to do.
 func TestPruneKeepsNone(t *testing.T) {
 	root, ds, _ := pruneFixture(t)
 	first := initialDigest(t, ds)
@@ -55,8 +58,8 @@ func TestPruneKeepsNone(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, dir := range []string{"manifests", "patches"} {
-			if names := dirNames(t, filepath.Join(ds, dir)); len(names) != 0 {
-				t.Fatalf("%s/ holds %v after Prune", dir, names)
+			if _, err := os.Lstat(filepath.Join(ds, dir)); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("%s/ after Prune: %v, want it removed", dir, err)
 			}
 		}
 		compareReads(t, "the first version after Prune", reads(t, openVersion(t, ds, first), root), before)
@@ -97,6 +100,25 @@ func TestPruneKeepsOne(t *testing.T) {
 	}
 	if got := dirNames(t, filepath.Join(ds, "manifests")); !slices.Equal(got, []string{kept + ".json"}) {
 		t.Fatalf("manifests/ holds %v, want the kept version's alone", got)
+	}
+}
+
+// TestPruneLeavesWhatItDoesNotOwn: a directory that holds a file Prune
+// does not own stays, with the file, when nothing is kept; the other goes.
+func TestPruneLeavesWhatItDoesNotOwn(t *testing.T) {
+	_, ds, _ := pruneFixture(t)
+	notes := filepath.Join(ds, "manifests", "notes.txt")
+	if err := os.WriteFile(notes, []byte("a program's own"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := refresh.Prune(context.Background(), ds, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := dirNames(t, filepath.Join(ds, "manifests")); !slices.Equal(got, []string{"notes.txt"}) {
+		t.Fatalf("manifests/ holds %v, want the program's file alone", got)
+	}
+	if _, err := os.Lstat(filepath.Join(ds, "patches")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("patches/ after Prune: %v, want it removed", err)
 	}
 }
 

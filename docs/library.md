@@ -548,8 +548,10 @@ rule.
 `refresh.Prune(ctx, ds, keep)` removes from the listing in `ds` every later version that `keep` does not name (by
 the SHA-256 that `Prepare` returned), every part under `patches/` that neither `manifest.json` nor a kept
 version names, and every temporary file a preparation left that neither names. `manifest.json` and every file it
-names, whatever its name, are never removed, so `Prune(ctx, ds, nil)` leaves the listing as `swath list` first wrote it; a program that retires a
-listing calls it before deleting the directory, without knowing any name inside it.
+names, whatever its name, are never removed. `manifests/` and `patches/` go too when `Prune` leaves them empty (one
+that holds a file `Prune` does not own, or one a kept version or `manifest.json` names, stays), so `Prune(ctx, ds,
+nil)` leaves the listing as `swath list` first wrote it; a program that retires a listing calls it before deleting
+the directory, without knowing any name inside it.
 
 ```go
 if err := refresh.Prune(ctx, ds, []string{current}); err != nil {
@@ -563,7 +565,8 @@ if err := refresh.Prune(ctx, ds, []string{current}); err != nil {
   (a symbolic link) is refused, also before anything is removed.
 - **Only its own names.** It removes `<sha256>.json` in `manifests`, `<sha256>.parquet` in `patches`, and their
   `.manifest-*.tmp` and `.part-*.tmp` files; any other name is left. Manifests go first, then parts, each
-  directory synced after, so a crash leaves no kept version naming a removed part. Calling it again removes
+  directory synced after, so a crash leaves no kept version naming a removed part; then each directory left
+  empty is removed and the dataset directory synced. Calling it again removes
   nothing more.
 - **The program's part.** Keep every version the program still records or may open; run no `Prepare`
   on the listing while `Prune` runs (a preparation's part may be removed before its manifest names it); and stop

@@ -55,3 +55,8 @@ func (*childDir) remove(string) error { return errDatasetDir }
 func (*childDir) names() ([]string, error) { return nil, errDatasetDir }
 
 func (*childDir) sync() error { return errDatasetDir }
+
+func (*childDir) removeIfEmpty() (bool, error) { return false, errDatasetDir }
+
+// sync is not supported here (listing.ErrUnsupported).
+func (*datasetDir) sync() error { return errDatasetDir }
