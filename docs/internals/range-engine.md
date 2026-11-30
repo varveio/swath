@@ -160,8 +160,9 @@ one order (S3 newest first; Backblaze B2's order once its pages are repaired) an
 prefix of that listing, so the chain's versions of the key are a prefix of them and a cut takes a tail: the
 chain's last version of the key (on the page, held, or emitted while its group was open) is looked for by its
 identity (`Description.GroupID`, S3's version id), and a version after it is a cut (`end_check.groups_cut`),
-answered as keys following the key. A version written since the chain listed the key comes before that one,
-whatever time it carries, and a deleted version is not looked for, so neither is a cut; that version itself
+answered as keys following the key. A version written since the chain listed the key comes before that one where
+the service lists versions in the order they were written (S3), whatever time it carries, and a deleted version
+is not looked for, so neither is a cut; that version itself
 deleted cannot be told from a cut and is answered as one (`end_check.group_anchor_gone`,
 `TestEndCheckLastKeyVersionsDeleted`). The confirmation trusts the key's own listing: a service whose listing of
 the key's prefix is itself short is not detected, and a key with more versions than a page is confirmed across
