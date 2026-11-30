@@ -17,12 +17,12 @@ import (
 )
 
 // Prune removes from the saved listing in datasetDir every later version
-// that keep does not name, every part that neither manifest.json nor a
-// kept version names, and every temporary file a preparation left. keep
-// names versions by the SHA-256 of their manifests, as PrepareDirectory
-// returns them; manifest.json, the listing as first written, and the parts
-// it names are never removed, so a Prune with no keep leaves the listing
-// as first written.
+// that keep does not name, and every part and temporary file a
+// preparation left that neither manifest.json nor a kept version names.
+// keep names versions by the SHA-256 of their manifests, as
+// PrepareDirectory returns them; manifest.json, the listing as first
+// written, and every file it names, whatever its name, are never removed,
+// so a Prune with no keep leaves the listing as first written.
 //
 // Each kept version is opened first (reader.OpenVersion, which checks its
 // bytes and that it is a version of this listing): a digest that is not 64
@@ -55,7 +55,7 @@ func Prune(ctx context.Context, datasetDir string, keep []string) error {
 	}
 	defer d.Close()
 
-	named, err := namedParts(ctx, d, kept)
+	named, err := namedPaths(ctx, d, kept)
 	if err != nil {
 		return err
 	}
@@ -70,21 +70,22 @@ func Prune(ctx context.Context, datasetDir string, keep []string) error {
 	}
 	defer patches.Close()
 
-	if err := removeUnnamed(manifests, ".manifest-", ".json", func(digest string) bool { return kept[digest] }); err != nil {
+	keepManifest := func(name, digest string) bool { return kept[digest] || named[manifestDir+"/"+name] }
+	if err := removeUnnamed(manifests, ".manifest-", ".json", keepManifest); err != nil {
 		return err
 	}
-	return removeUnnamed(patches, ".part-", ".parquet", func(digest string) bool { return named[digest] })
+	keepPart := func(name, _ string) bool { return named[partDir+"/"+name] }
+	return removeUnnamed(patches, ".part-", ".parquet", keepPart)
 }
 
-// namedParts opens manifest.json and each kept version, which must all
-// open, and returns the digests of the parts under patches they name.
-func namedParts(ctx context.Context, d *datasetDir, kept map[string]bool) (map[string]bool, error) {
+// namedPaths opens manifest.json and each kept version, which must all
+// open, and returns the paths, relative to the dataset directory, of the
+// parts they name.
+func namedPaths(ctx context.Context, d *datasetDir, kept map[string]bool) (map[string]bool, error) {
 	named := map[string]bool{}
 	add := func(ds *reader.Dataset) {
 		for _, f := range ds.Metadata().Manifest.Files() {
-			if digest, ok := strings.CutPrefix(f.Path, partDir+"/"); ok {
-				named[strings.TrimSuffix(digest, ".parquet")] = true
-			}
+			named[f.Path] = true
 		}
 	}
 
@@ -120,9 +121,10 @@ func existingChild(d *datasetDir, name string) (*childDir, error) {
 }
 
 // removeUnnamed removes from dir, when there is one, each file named
-// <sha256><suffix> whose digest keep does not hold and each temporary
-// file named tmp*.tmp, then syncs dir. Other names are left.
-func removeUnnamed(dir *childDir, tmp, suffix string, keep func(digest string) bool) error {
+// <sha256><suffix> and each temporary file named tmp*.tmp that keep, given
+// the file's name and its digest (empty for a temporary file), does not
+// hold, then syncs dir. Other names are left.
+func removeUnnamed(dir *childDir, tmp, suffix string, keep func(name, digest string) bool) error {
 	if dir == nil {
 		return nil
 	}
@@ -133,8 +135,11 @@ func removeUnnamed(dir *childDir, tmp, suffix string, keep func(digest string) b
 	for _, name := range names {
 		digest, ok := strings.CutSuffix(name, suffix)
 		version := ok && len(digest) == 64 && strings.Trim(digest, "0123456789abcdef") == ""
+		if !version {
+			digest = ""
+		}
 		temporary := strings.HasPrefix(name, tmp) && strings.HasSuffix(name, ".tmp")
-		if !temporary && (!version || keep(digest)) {
+		if (!temporary && !version) || keep(name, digest) {
 			continue
 		}
 		if err := dir.remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {

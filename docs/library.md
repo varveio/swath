@@ -523,8 +523,8 @@ d, err := reader.OpenDirVersion(ctx, ds, res.ManifestSHA256, seekparquet.OpenOpt
 
 `refresh.Prune(ctx, ds, keep)` removes from the listing in `ds` every later version that `keep` does not name (by
 the SHA-256 that `PrepareDirectory` returned), every part under `patches/` that neither `manifest.json` nor a kept
-version names, and every temporary file a preparation left. `manifest.json` and the parts it names are never
-removed, so `Prune(ctx, ds, nil)` leaves the listing as `swath list` first wrote it; a program that retires a
+version names, and every temporary file a preparation left that neither names. `manifest.json` and every file it
+names, whatever its name, are never removed, so `Prune(ctx, ds, nil)` leaves the listing as `swath list` first wrote it; a program that retires a
 listing calls it before deleting the directory, without knowing any name inside it.
 
 ```go

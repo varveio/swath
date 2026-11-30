@@ -139,6 +139,51 @@ func TestPruneRefuses(t *testing.T) {
 	}
 }
 
+// TestPruneKeepsWhatManifestJSONNames: a listing whose manifest.json names
+// parts with the temporary names a preparation gives, in patches/ and in
+// manifests/, as an imported layout may, keeps them through a Prune with
+// nothing kept, and still opens and reads as before.
+func TestPruneKeepsWhatManifestJSONNames(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "tree")
+	mk(t, root, baseTree...)
+	ds := listTree(t, root)
+	manifest := filepath.Join(ds, seekparquet.ManifestName)
+	b, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := openDataset(t, ds, digest(b)).Metadata().Manifest.Files()
+	if len(parts) < 2 {
+		t.Fatalf("the fixture has %d parts, want at least 2", len(parts))
+	}
+	moved := []string{"patches/.part-import.tmp", "manifests/.manifest-import.tmp"}
+	for i, to := range moved {
+		from := parts[len(parts)-1-i].Path
+		if err := os.MkdirAll(filepath.Join(ds, filepath.Dir(to)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(ds, filepath.FromSlash(from)), filepath.Join(ds, filepath.FromSlash(to))); err != nil {
+			t.Fatal(err)
+		}
+		b = []byte(strings.Replace(string(b), `"`+from+`"`, `"`+to+`"`, 1))
+	}
+	if err := os.WriteFile(manifest, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first := initialDigest(t, ds)
+	before := reads(t, openVersion(t, ds, first), root)
+
+	if err := refresh.Prune(context.Background(), ds, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range moved {
+		if _, err := os.Stat(filepath.Join(ds, filepath.FromSlash(name))); err != nil {
+			t.Errorf("%s, named by manifest.json, after Prune: %v", name, err)
+		}
+	}
+	compareReads(t, "the first version after Prune", reads(t, openVersion(t, ds, first), root), before)
+}
+
 // patchesOf are the parts under patches/ that version names.
 func patchesOf(t *testing.T, ds, version string) []string {
 	t.Helper()
