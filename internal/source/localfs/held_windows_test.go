@@ -396,3 +396,53 @@ func TestWindowsHeldRootTokenWithoutFileIndex(t *testing.T) {
 		t.Errorf("continuation on second root = %+v, %v, want ErrInvalidToken", other, err)
 	}
 }
+
+// TestWindowsHeldRootSpelling: a lookup's key is a listing's. A name NTFS
+// resolves from another case is absent, at the key and at a directory on
+// the way, and a level of a directory spelled otherwise is not found; the
+// stored spelling is present under its own key. A stored name that cannot
+// be had leaves the key unknown, never present.
+func TestWindowsHeldRootSpelling(t *testing.T) {
+	path := t.TempDir()
+	mk(t, path, "Notes/Sub/x", false)
+	ctx := context.Background()
+	o, err := OpenDir(openWindowsTestRoot(t, path), "", Options{Fields: Stat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(path, "notes", "sub", "X")); err != nil {
+		t.Skipf("the volume resolves no name from another case: %v", err)
+	}
+
+	for key, want := range map[string]listing.LookupState{
+		"Notes": listing.LookupPresent, "Notes/": listing.LookupPresent, "Notes/Sub/x": listing.LookupPresent,
+		"notes": listing.LookupAbsent, "notes/": listing.LookupAbsent, "NOTES/Sub/x": listing.LookupAbsent,
+		"Notes/sub/x": listing.LookupAbsent, "Notes/Sub/X": listing.LookupAbsent,
+	} {
+		r, err := o.Lookup(ctx, key)
+		if err != nil || r.State != want {
+			t.Errorf("Lookup(%q) = %v, %v, %v; want %v", key, r.State, r.Err, err, want)
+		}
+		if want == listing.LookupPresent && strings.TrimSuffix(r.Row.Key, "/") != strings.TrimSuffix(key, "/") {
+			t.Errorf("Lookup(%q) answers the key %q", key, r.Row.Key)
+		}
+	}
+	if f, _, err := o.p.openHeldLevel(ctx, "notes/sub/"); !errors.Is(err, listing.ErrNotFound) {
+		if err == nil {
+			f.Close()
+		}
+		t.Errorf("a level spelled otherwise: %v, want ErrNotFound", err)
+	}
+	f, _, err := o.p.openHeldLevel(ctx, "Notes/Sub/")
+	if err != nil {
+		t.Fatalf("a level spelled as stored: %v", err)
+	}
+	f.Close()
+
+	saved := heldFinalPath
+	defer func() { heldFinalPath = saved }()
+	heldFinalPath = func(windows.Handle, *uint16, uint32, uint32) (uint32, error) { return 0, windows.ERROR_ACCESS_DENIED }
+	if r, err := o.Lookup(ctx, "Notes/Sub/x"); err != nil || r.State != listing.LookupUnknown || r.Err == nil {
+		t.Errorf("a stored name that cannot be had: %v, %v, %v; want unknown with the reason", r.State, r.Err, err)
+	}
+}

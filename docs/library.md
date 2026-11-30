@@ -501,9 +501,12 @@ of its kind.
   following a symbolic link and on the root's device. One above that is absent, not a directory or not reached
   fails the call (`refresh.ErrIncompleteWalk`) before the listing's cost is spent, and so does a prefix that names
   a file or a symbolic link. The listing then opens the directory from the root again: one renamed or replaced
-  between its lookup and its listing is read as what its name then holds. A name is taken as the request spells
-  it: on a filesystem that matches names without case (APFS by default, NTFS), give the prefix as the directory
-  is spelled, since a `notes/` whose directory is `Notes/` is restated under `notes/`.
+  between its lookup and its listing is read as what its name then holds. A key is a listing's: where the
+  filesystem resolves a name from another case or Unicode normalization (APFS, NTFS), a `notes/` whose directory
+  is `Notes/` names nothing, so its refresh is `Absent` and writes no row under that spelling, and one above the
+  prefix spelled otherwise fails the call; `Lookup` on the source answers the same. A lookup on macOS reads the
+  names of each directory on the way to check them. The one exception is a Linux directory or filesystem that
+  folds case (ext4's and f2fs's `casefold`, FAT, exFAT, NTFS, CIFS), where a name is taken as given.
 - **What was read.** `Emit` (which may be nil) receives the entries read, in batches, serially and borrowed, the
   directory's own first for a local one, so the program counts what it needs from the same read the parts hold; a
   place the listing could not read comes as an `Unread`, in a batch of its own. An error `Emit` returns stops the
@@ -731,6 +734,8 @@ The command line has no form of it.
 
 A walk of a Cloudflare R2 bucket is `listing.ErrUnsupported`: R2 does not list keys in byte order, and the folder
 walk the command uses there is not offered to a walk yet; pages and lookups work. There is no Vercel Blob
-source in the library: `source.Open` takes no `vercel://` address.
+source in the library: `source.Open` takes no `vercel://` address. `s3.Open` takes no listing mode and no store
+override: a bucket behind another host name than the store's own, such as a Cloudflare R2 bucket behind a
+proxy, is listed by key ranges, by a refresh too.
 
 A walk on a local directory reports no observer requests. A source's request limits hold within one process only.

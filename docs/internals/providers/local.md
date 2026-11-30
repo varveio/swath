@@ -161,7 +161,15 @@ is submitted, even if submission returns an error.
   every range is expanded or disposed. `Lookup` resolves one key the same way: `ENOENT` or `ENOTDIR` at the
   key, or at a directory on the way whose name is no symbolic link (`fstatat` tells), is absent; a symbolic link at the key is present as itself; a symbolic link or
   another device on the way, `EACCES`, `EPERM`, `ENAMETOOLONG` and other errors are unknown, with the
-  contract's class as the reason (`unreadReason`). The walk reports each place it could not read as a worker
+  contract's class as the reason (`unreadReason`). A key is a listing's, so each of its names must be the name its
+  directory stores, byte for byte: one the filesystem resolves from another case or Unicode normalization is
+  absent, and one whose stored name cannot be had is unknown. macOS gives no stored name by descriptor, so the
+  directory's names are read until the name is among them (`storesName`), for each directory a lookup or a
+  level resolves, but for a name of ASCII bytes that are no letters; Windows reads the last name of the handle's
+  normalized path (`heldSpelling`, `GetFinalPathNameByHandle`), one call a name; Linux resolves names by their
+  bytes and checks nothing, so a directory or filesystem that folds case (ext4's and f2fs's `casefold`, FAT,
+  exFAT, NTFS, CIFS) takes a key spelled otherwise as given. Names a directory's own enumeration gave, a walk's,
+  are the stored ones and are not checked. The walk reports each place it could not read as a worker
   meets it (`Provider.unread`), with its key and a reason of the contract's classes (`reader/listing`), to the
   emitter of the range that met it (`source.Unreader`), so a count whose sink is an `order.UnreadSink`, a
   library walk's, is told them: a directory not opened or not entered (`ErrAuth` for a refusal,

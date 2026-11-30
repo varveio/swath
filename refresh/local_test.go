@@ -4,12 +4,16 @@
 package refresh_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/varveio/swath/command"
+	"github.com/varveio/swath/reader/listing"
 	"github.com/varveio/swath/refresh"
 )
 
@@ -89,4 +93,49 @@ func TestPrepareLocalSeveralParts(t *testing.T) {
 	fresh := listTree(t, root, coarse)
 	got, want := walkRows(t, openVersion(t, ds, res.ManifestSHA256), ""), walkRows(t, openVersion(t, fresh, initialDigest(t, fresh)), "")
 	compareEntries(t, "the refreshed version", got, want)
+}
+
+// TestPrepareLocalSpelledAsStored: on a filesystem that resolves a name
+// from another case (APFS and NTFS by default), a prefix spelled
+// otherwise than its directory names no key of any listing: its refresh
+// finds nothing there and writes no row under that spelling, the new
+// version's entries are the base version's, and a directory above it
+// spelled otherwise fails the call. The live source's lookup answers the
+// same: absent for the other spelling, present for the stored one.
+func TestPrepareLocalSpelledAsStored(t *testing.T) {
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "tree")
+	mk(t, root, "Notes/x", "Notes/Sub/y", "other")
+	if _, err := os.Stat(filepath.Join(root, "notes", "sub")); err != nil {
+		t.Skipf("the filesystem resolves no name from another case: %v", err)
+	}
+	settle(t, root)
+	ds := listTree(t, root)
+	first := initialDigest(t, ds)
+	base := walkRows(t, openVersion(t, ds, first), "")
+	src := openSource(t, root)
+
+	for key, want := range map[string]listing.LookupState{"Notes/x": listing.LookupPresent, "notes/x": listing.LookupAbsent, "Notes/sub/y": listing.LookupAbsent} {
+		if r, err := src.Lookup(ctx, []byte(key)); err != nil || r.State != want {
+			t.Errorf("Lookup(%q) = %v, %v; want %v", key, r.State, err, want)
+		}
+	}
+
+	version := first
+	for _, prefix := range []string{"notes/", "Notes/sub/"} {
+		res := prepare(t, src, ds, version, prefix)
+		if !res.Absent || res.Summary.Entries != 0 {
+			t.Fatalf("%s: Absent %v, %d entries read; want nothing at a key no listing has", prefix, res.Absent, res.Summary.Entries)
+		}
+		version = res.ManifestSHA256
+	}
+	compareEntries(t, "the version after refreshes of prefixes spelled otherwise", walkRows(t, openVersion(t, ds, version), ""), base)
+
+	if _, err := refresh.Prepare(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: first, Prefix: []byte("notes/Sub/")}); !errors.Is(err, refresh.ErrIncompleteWalk) {
+		t.Fatalf("a directory above the prefix spelled otherwise: %v, want ErrIncompleteWalk", err)
+	}
+	res := prepare(t, src, ds, first, "Notes/Sub/")
+	if res.Absent || res.Summary.Entries != 2 {
+		t.Fatalf("the prefix as stored: Absent %v, %d entries; want the directory and its file", res.Absent, res.Summary.Entries)
+	}
 }

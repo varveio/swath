@@ -157,7 +157,11 @@ func heldDirectory(info windows.ByHandleFileInformation) error {
 
 // resolveHeld returns a handle for the last name, or the borrowed root for
 // an empty key. An ordinary file can be a leaf but never an ancestor.
-func (p *Provider) resolveHeld(ctx context.Context, names []string, directory bool) (windows.Handle, windows.ByHandleFileInformation, error) {
+// With exact, for names a caller gave, each must be the name its
+// directory stores, byte for byte (heldSpelling): one stored under
+// another spelling is not found. Names a directory's enumeration gave
+// are the stored ones, and need no check.
+func (p *Provider) resolveHeld(ctx context.Context, names []string, directory, exact bool) (windows.Handle, windows.ByHandleFileInformation, error) {
 	var info windows.ByHandleFileInformation
 	if err := ctx.Err(); err != nil {
 		return 0, info, err
@@ -189,12 +193,69 @@ func (p *Provider) resolveHeld(ctx context.Context, names []string, directory bo
 				err = fmt.Errorf("%w: ancestor is not a directory", listing.ErrNotFound)
 			}
 		}
+		if err == nil && exact {
+			err = heldSpelling(h, name)
+		}
 		if err != nil {
 			windows.CloseHandle(h)
 			return 0, info, fmt.Errorf("level %d: %w", i+1, err)
 		}
 	}
 	return h, info, nil
+}
+
+// volumeNameNone asks GetFinalPathNameByHandle for a path without its
+// volume (VOLUME_NAME_NONE), which every volume has.
+const volumeNameNone = 0x4
+
+// errSpelledOtherwise: a name resolved to an entry its directory stores
+// under another spelling, which no listing's key has.
+var errSpelledOtherwise = fmt.Errorf("%w: the name is stored under another spelling", listing.ErrNotFound)
+
+// heldFinalPath is the path of an open handle, its names as stored
+// (GetFinalPathNameByHandle, normalized). Tests replace it to fail.
+var heldFinalPath = windows.GetFinalPathNameByHandle
+
+// heldSpelling checks that h, opened by name in its directory, is stored
+// there under that name, byte for byte: NTFS resolves a name in another
+// case to the entry stored under its own. The stored name is the last of
+// the handle's normalized path. One that differs from name only as case
+// folds is errSpelledOtherwise, not found; any other difference, and a
+// path that cannot be had, leaves the spelling unknown, an error of no
+// class a lookup reads as absence.
+func heldSpelling(h windows.Handle, name string) error {
+	buf := make([]uint16, 512)
+	n, err := heldFinalPath(h, &buf[0], uint32(len(buf)), volumeNameNone)
+	if err == nil && int(n) >= len(buf) {
+		buf = make([]uint16, n+1)
+		n, err = heldFinalPath(h, &buf[0], uint32(len(buf)), volumeNameNone)
+	}
+	if err != nil || int(n) >= len(buf) {
+		return fmt.Errorf("%w: the stored name: %v", errSpellingUnknown, err)
+	}
+	path := buf[:n]
+	stored := syscall.UTF16ToString(path[lastIndex(path, '\\')+1:])
+	switch {
+	case stored == name:
+		return nil
+	case strings.EqualFold(stored, name):
+		return errSpelledOtherwise
+	}
+	return fmt.Errorf("%w: the handle's path ends in another name", errSpellingUnknown)
+}
+
+// errSpellingUnknown: the name an entry is stored under could not be
+// established.
+var errSpellingUnknown = errors.New("the stored spelling of the name is not known")
+
+// lastIndex is the index of the last c in s, or -1.
+func lastIndex(s []uint16, c uint16) int {
+	for i := len(s) - 1; i >= 0; i-- {
+		if s[i] == c {
+			return i
+		}
+	}
+	return -1
 }
 
 func (p *Provider) closeHeld(h windows.Handle) {
@@ -226,6 +287,10 @@ func heldLevelError(err error) error {
 
 // Lookup reports the entry itself. A missing or ordinary non-directory
 // ancestor means absence, while an ancestor reparse point means unknown.
+// A key is a listing's: each of its names must be the name its directory
+// stores, byte for byte (heldSpelling). One NTFS resolves from another
+// case is absent, as it is from every listing; one whose stored name
+// cannot be had is unknown.
 func (o *Opened) Lookup(ctx context.Context, key string) (LookupResult, error) {
 	p := o.p
 	if p.held == nil {
@@ -238,7 +303,7 @@ func (o *Opened) Lookup(ctx context.Context, key string) (LookupResult, error) {
 	if len(names) == 0 {
 		return LookupResult{}, errors.New("localfs: a lookup needs a key below the root")
 	}
-	h, info, err := p.resolveHeld(ctx, names, false)
+	h, info, err := p.resolveHeld(ctx, names, false, true)
 	switch {
 	case ctx.Err() != nil:
 		if err == nil {
@@ -386,12 +451,13 @@ func heldLinkTarget(h windows.Handle) (string, error) {
 }
 
 // openHeldLevel reopens the verified object with list access and an
-// independent enumeration cursor, even for the root itself.
+// independent enumeration cursor, even for the root itself. The key is a
+// caller's: its names must be the stored ones (resolveHeld's exact).
 func (p *Provider) openHeldLevel(ctx context.Context, key string) (*os.File, windows.ByHandleFileInformation, error) {
-	return p.openHeldLevelWithMissingClass(ctx, key, listing.ErrNotFound)
+	return p.openHeldLevelWithMissingClass(ctx, key, listing.ErrNotFound, true)
 }
 
-func (p *Provider) openHeldLevelWithMissingClass(ctx context.Context, key string, missingClass error) (*os.File, windows.ByHandleFileInformation, error) {
+func (p *Provider) openHeldLevelWithMissingClass(ctx context.Context, key string, missingClass error, exact bool) (*os.File, windows.ByHandleFileInformation, error) {
 	levelError := func(err error) error {
 		if heldMissing(err) {
 			return fmt.Errorf("%w: %w", missingClass, err)
@@ -403,7 +469,7 @@ func (p *Provider) openHeldLevelWithMissingClass(ctx context.Context, key string
 	if err != nil {
 		return nil, info, fmt.Errorf("%w: %w", listing.ErrInvalidRequest, err)
 	}
-	h, info, err := p.resolveHeld(ctx, names, true)
+	h, info, err := p.resolveHeld(ctx, names, true, exact)
 	if err != nil {
 		return nil, info, levelError(err)
 	}
@@ -439,7 +505,7 @@ func (p *Provider) expandNative(ctx context.Context, r Range, emit source.Emitte
 	if strings.Count(prefix, "/") > 1 {
 		st.DirOpens.Redescents++
 	}
-	f, _, err := p.openHeldLevelWithMissingClass(ctx, prefix, listing.ErrUnavailable)
+	f, _, err := p.openHeldLevelWithMissingClass(ctx, prefix, listing.ErrUnavailable, false)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
