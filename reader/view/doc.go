@@ -26,13 +26,13 @@
 // with listing.ErrNotDirectory as the Reason), and only as of the listing.
 //
 // A refreshed version of a dataset records key ranges a program listed
-// again (reader.Metadata.Refreshed). Its answers are dated by the oldest
+// again (reader.Metadata.RefreshedRanges). Its answers are dated by the oldest
 // window among the listing's, when the answer reads a key outside every
 // refreshed range, and those of the refreshed ranges it reads, a range
 // with no rows included: a Lookup reads its key's names ("a" and "a/"), a
 // Page or Walk its prefix's keys, a Summarize each target's names and
 // subtree. An unknown time is older than any. Page tokens are bound to the
-// dataset's first manifest (reader.Metadata.OriginManifestSHA256), so a
+// dataset's manifest.json (reader.Metadata.InitialManifestSHA256), so a
 // token continues by key at a later version of the same dataset.
 //
 // An inventory's own gaps are never located: a Walk hands on no

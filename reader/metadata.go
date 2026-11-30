@@ -5,12 +5,10 @@ package reader
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	seekparquet "github.com/varveio/seekparquet/go"
@@ -60,29 +58,29 @@ type Metadata struct {
 	// WrittenBy is extensions.swath.written_by: the swath build that wrote
 	// the manifest. Nil for a manifest written before builds recorded it.
 	WrittenBy *WrittenBy
-	// Refreshed is extensions.swath.refreshed: the key ranges a program
-	// listed again after the listing and replaced in this version of the
-	// dataset, in key order and not overlapping, each with the window of
-	// its own listing. A range is the claim, its rows or their absence:
-	// one with no rows proves its keys absent at that time. Nil when the
-	// manifest has none.
-	Refreshed []RefreshedRange
-	// OriginManifestSHA256 is extensions.swath.origin_manifest_sha256: the
-	// lowercase hex SHA-256 of the bytes of the dataset's first manifest,
-	// the listing as first written, which a refreshed version carries
-	// forward. Nil for a manifest that is that first one.
-	OriginManifestSHA256 *string
+	// RefreshedRanges is extensions.swath.refreshed_ranges: the key ranges
+	// a program listed again after the listing and replaced in this
+	// version of the dataset, in key order and not overlapping, each with
+	// the window of its own read. A range is the claim, its rows or their
+	// absence: one with no rows proves its keys absent at that time. Nil
+	// when the manifest has none.
+	RefreshedRanges []RefreshedRange
+	// InitialManifestSHA256 is extensions.swath.initial_manifest_sha256:
+	// the lowercase hex SHA-256 of the bytes of the dataset's manifest.json,
+	// the listing as first written, which every later version carries
+	// forward (OpenVersion). Nil for manifest.json itself.
+	InitialManifestSHA256 *string
 }
 
 // RefreshedRange is one key range of a dataset that a program listed
 // again: the keys from StartKey, included, to EndKey, excluded, compared
-// as bytes, and the window of that listing. Every member is present in a
+// as bytes, and the window of that read. Every member is present in a
 // manifest ParseMetadata accepts.
 type RefreshedRange struct {
-	StartKey          []byte     `json:"start_key_base64"`
-	EndKey            []byte     `json:"end_key_base64"`
-	ListingStartedAt  *time.Time `json:"listing_started_at"`
-	ListingFinishedAt *time.Time `json:"listing_finished_at"`
+	StartKey          []byte    `json:"start_key_base64"`
+	EndKey            []byte    `json:"end_key_base64"`
+	ListingStartedAt  time.Time `json:"listing_started_at"`
+	ListingFinishedAt time.Time `json:"listing_finished_at"`
 }
 
 // WrittenBy is the build that wrote a manifest: the tool (swath), its
@@ -200,49 +198,49 @@ func ParseMetadata(m seekparquet.Metadata) (Metadata, error) {
 		return Metadata{}, semantic(KindSchema, "", nil, "unsupported swath metadata version: extensions.swath.version %s, this reader reads %d", got, MetadataVersion)
 	}
 	var x struct {
-		PublishedAt          *time.Time       `json:"published_at"`
-		Source               *SourceInfo      `json:"source"`
-		Scope                *Scope           `json:"scope"`
-		Coverage             *Coverage        `json:"coverage"`
-		Collected            *Collected       `json:"collected"`
-		CommittedObjectBytes *int64           `json:"committed_object_bytes"`
-		Filesystem           *FilesystemSpace `json:"filesystem"`
-		WrittenBy            *WrittenBy       `json:"written_by"`
-		Refreshed            []RefreshedRange `json:"refreshed"`
-		OriginManifestSHA256 *string          `json:"origin_manifest_sha256"`
+		PublishedAt           *time.Time       `json:"published_at"`
+		Source                *SourceInfo      `json:"source"`
+		Scope                 *Scope           `json:"scope"`
+		Coverage              *Coverage        `json:"coverage"`
+		Collected             *Collected       `json:"collected"`
+		CommittedObjectBytes  *int64           `json:"committed_object_bytes"`
+		Filesystem            *FilesystemSpace `json:"filesystem"`
+		WrittenBy             *WrittenBy       `json:"written_by"`
+		RefreshedRanges       []RefreshedRange `json:"refreshed_ranges"`
+		InitialManifestSHA256 *string          `json:"initial_manifest_sha256"`
 	}
 	if err := json.Unmarshal(raw, &x); err != nil {
 		return Metadata{}, &SemanticError{Kind: KindMetadata, Err: err}
 	}
-	if err := checkRefreshed(x.Refreshed, x.OriginManifestSHA256); err != nil {
+	if err := checkRefreshed(x.RefreshedRanges, x.InitialManifestSHA256); err != nil {
 		return Metadata{}, &SemanticError{Kind: KindMetadata, Err: err}
 	}
 
 	out.Swath, out.PublishedAt, out.Source, out.Scope, out.Coverage, out.CommittedObjectBytes = true, x.PublishedAt, x.Source, x.Scope, x.Coverage, x.CommittedObjectBytes
 	out.Collected, out.Filesystem, out.WrittenBy = x.Collected, x.Filesystem, x.WrittenBy
-	out.Refreshed, out.OriginManifestSHA256 = x.Refreshed, x.OriginManifestSHA256
+	out.RefreshedRanges, out.InitialManifestSHA256 = x.RefreshedRanges, x.InitialManifestSHA256
 	return out, nil
 }
 
 // checkRefreshed refuses refreshed ranges a reader cannot date answers
 // by: a range without both keys and both times, an empty or reversed
 // range, a window that ends before it starts, ranges out of key order or
-// overlapping; and an origin digest that is not lowercase hex SHA-256.
-func checkRefreshed(ranges []RefreshedRange, origin *string) error {
+// overlapping; and an initial digest that is not lowercase hex SHA-256.
+func checkRefreshed(ranges []RefreshedRange, initial *string) error {
 	for i, r := range ranges {
 		switch {
-		case len(r.StartKey) == 0 || r.EndKey == nil || r.ListingStartedAt == nil || r.ListingFinishedAt == nil:
+		case len(r.StartKey) == 0 || r.EndKey == nil || r.ListingStartedAt.IsZero() || r.ListingFinishedAt.IsZero():
 			return fmt.Errorf("refreshed range %d lacks a key or a time", i)
 		case bytes.Compare(r.StartKey, r.EndKey) >= 0:
 			return fmt.Errorf("refreshed range %d does not end after its start", i)
-		case r.ListingFinishedAt.Before(*r.ListingStartedAt):
+		case r.ListingFinishedAt.Before(r.ListingStartedAt):
 			return fmt.Errorf("refreshed range %d finished before it started", i)
 		case i > 0 && bytes.Compare(ranges[i-1].EndKey, r.StartKey) > 0:
 			return fmt.Errorf("refreshed range %d is not after range %d", i, i-1)
 		}
 	}
-	if origin != nil && (len(*origin) != 2*sha256.Size || strings.Trim(*origin, "0123456789abcdef") != "") {
-		return errors.New("origin_manifest_sha256 is not a lowercase hex SHA-256")
+	if initial != nil && !isSHA256(*initial) {
+		return errors.New("initial_manifest_sha256 is not a lowercase hex SHA-256")
 	}
 	return nil
 }

@@ -141,23 +141,24 @@ func TestParseMetadataVersion(t *testing.T) {
 	}
 }
 
-// TestParseMetadataRefreshed: extensions.swath.refreshed reads its ranges
-// in key order with their windows, and origin_manifest_sha256 its digest;
+// TestParseMetadataRefreshed: extensions.swath.refreshed_ranges reads its
+// ranges in key order with their windows, and initial_manifest_sha256 its
+// digest;
 // a range without a key or a time, an empty or reversed one, a window that
 // ends before it starts, ranges out of order or overlapping, and a digest
 // that is not lowercase hex SHA-256 are malformed metadata.
 func TestParseMetadataRefreshed(t *testing.T) {
 	const at = `"listing_started_at": "2026-11-30T10:00:00Z", "listing_finished_at": "2026-11-30T10:00:01Z"`
 	digest := strings.Repeat("0123456789abcdef", 4)
-	m, err := ParseMetadata(manifestWith(`{"swath": {"version": 1, "origin_manifest_sha256": "` + digest + `", "refreshed": [
+	m, err := ParseMetadata(manifestWith(`{"swath": {"version": 1, "initial_manifest_sha256": "` + digest + `", "refreshed_ranges": [
 		{"start_key_base64": "YQ==", "end_key_base64": "YQA=", ` + at + `},
 		{"start_key_base64": "YS8=", "end_key_base64": "YTA=", ` + at + `}]}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Refreshed) != 2 || string(m.Refreshed[1].StartKey) != "a/" || string(m.Refreshed[1].EndKey) != "a0" ||
-		m.Refreshed[0].ListingFinishedAt.Second() != 1 || m.OriginManifestSHA256 == nil || *m.OriginManifestSHA256 != digest {
-		t.Fatalf("parsed %+v, origin %v", m.Refreshed, m.OriginManifestSHA256)
+	if len(m.RefreshedRanges) != 2 || string(m.RefreshedRanges[1].StartKey) != "a/" || string(m.RefreshedRanges[1].EndKey) != "a0" ||
+		m.RefreshedRanges[0].ListingFinishedAt.Second() != 1 || m.InitialManifestSHA256 == nil || *m.InitialManifestSHA256 != digest {
+		t.Fatalf("parsed %+v, initial %v", m.RefreshedRanges, m.InitialManifestSHA256)
 	}
 
 	for _, ext := range []string{
@@ -168,15 +169,15 @@ func TestParseMetadataRefreshed(t *testing.T) {
 		`{"start_key_base64": "YS8=", "end_key_base64": "YTA=", ` + at + `}, {"start_key_base64": "YQ==", "end_key_base64": "YQA=", ` + at + `}`,
 		`{"start_key_base64": "YQ==", "end_key_base64": "YTA=", ` + at + `}, {"start_key_base64": "YS8=", "end_key_base64": "YTA=", ` + at + `}`,
 	} {
-		_, err := ParseMetadata(manifestWith(`{"swath": {"version": 1, "refreshed": [` + ext + `]}}`))
+		_, err := ParseMetadata(manifestWith(`{"swath": {"version": 1, "refreshed_ranges": [` + ext + `]}}`))
 		if !errors.Is(err, ErrMetadata) {
 			t.Errorf("refreshed %s: %v, want a metadata error", ext, err)
 		}
 	}
-	for _, origin := range []string{strings.ToUpper(digest), digest[1:], digest + "0", strings.Repeat("g", 64)} {
-		_, err := ParseMetadata(manifestWith(`{"swath": {"version": 1, "origin_manifest_sha256": "` + origin + `"}}`))
+	for _, initial := range []string{strings.ToUpper(digest), digest[1:], digest + "0", strings.Repeat("g", 64)} {
+		_, err := ParseMetadata(manifestWith(`{"swath": {"version": 1, "initial_manifest_sha256": "` + initial + `"}}`))
 		if !errors.Is(err, ErrMetadata) {
-			t.Errorf("origin %s: %v, want a metadata error", origin, err)
+			t.Errorf("initial %s: %v, want a metadata error", initial, err)
 		}
 	}
 }

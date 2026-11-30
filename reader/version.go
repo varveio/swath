@@ -1,0 +1,114 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package reader
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path"
+	"strings"
+
+	seekparquet "github.com/varveio/seekparquet/go"
+)
+
+// versionDir is the directory under a dataset's root that holds the
+// manifests of its later versions, each named by its SHA-256.
+const versionDir = "manifests"
+
+// OpenVersion opens the dataset at src, as Open does, at the version whose
+// manifest's bytes have the SHA-256 manifestSHA256, 64 lowercase hex
+// digits: manifest.json when its bytes hash to it, otherwise
+// manifests/<manifestSHA256>.json, whose bytes must hash to its name and
+// whose extensions.swath.initial_manifest_sha256 must be the digest of
+// manifest.json, so that a version of another listing written to the same
+// directory is not read as one of this listing.
+//
+// A digest that is not 64 lowercase hex digits, and an opt whose
+// ManifestPath is set, are seekparquet.ErrInvalidRequest. A version whose
+// manifest file does not exist is an error for which errors.Is(err,
+// fs.ErrNotExist) is true. A manifest whose bytes do not hash to its name,
+// and a version of another listing, are a SemanticError of KindMetadata.
+func OpenVersion(ctx context.Context, src seekparquet.Source, manifestSHA256 string, opt seekparquet.OpenOptions) (*Dataset, error) {
+	return openVersion(manifestSHA256, opt, func(opt seekparquet.OpenOptions) (*seekparquet.Dataset, error) {
+		return seekparquet.OpenDataset(ctx, src, opt)
+	})
+}
+
+// OpenDirVersion opens the dataset in the local directory at dir at the
+// version whose manifest has the SHA-256 manifestSHA256, as OpenVersion
+// does, through seekparquet.OpenDir.
+func OpenDirVersion(ctx context.Context, dir, manifestSHA256 string, opt seekparquet.OpenOptions) (*Dataset, error) {
+	return openVersion(manifestSHA256, opt, func(opt seekparquet.OpenOptions) (*seekparquet.Dataset, error) {
+		return seekparquet.OpenDir(ctx, dir, opt)
+	})
+}
+
+// openVersion resolves the version manifestSHA256 names through openAt,
+// which opens the dataset at opt.ManifestPath.
+func openVersion(manifestSHA256 string, opt seekparquet.OpenOptions, openAt func(seekparquet.OpenOptions) (*seekparquet.Dataset, error)) (*Dataset, error) {
+	if !isSHA256(manifestSHA256) {
+		return nil, fmt.Errorf("%w: a version is named by 64 lowercase hex digits, not %q", seekparquet.ErrInvalidRequest, manifestSHA256)
+	}
+	if opt.ManifestPath != "" {
+		return nil, fmt.Errorf("%w: a version is named by its digest, not by OpenOptions.ManifestPath", seekparquet.ErrInvalidRequest)
+	}
+
+	initial, err := openAt(opt)
+	if err != nil {
+		return nil, err
+	}
+	initialSHA256 := digest(initial.Metadata().Manifest)
+	if initialSHA256 == manifestSHA256 {
+		return open(initial)
+	}
+	if err := initial.Close(); err != nil {
+		return nil, err
+	}
+
+	opt.ManifestPath = path.Join(versionDir, manifestSHA256+".json")
+	sp, err := openAt(opt)
+	if seekparquet.RefusalCodeOf(err) == seekparquet.CodeNoManifest {
+		return nil, fmt.Errorf("swath reader: version %s: %w: %w", manifestSHA256, fs.ErrNotExist, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	d, err := open(sp)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.checkVersion(manifestSHA256, initialSHA256); err != nil {
+		return nil, errors.Join(err, d.Close())
+	}
+	return d, nil
+}
+
+// checkVersion refuses a version whose manifest's bytes do not hash to
+// manifestSHA256, or that is not a later version of the listing whose
+// manifest.json has the digest initialSHA256.
+func (d *Dataset) checkVersion(manifestSHA256, initialSHA256 string) error {
+	if got := digest(d.meta.Manifest.Manifest); got != manifestSHA256 {
+		return semantic(KindMetadata, "", nil, "version %s: the manifest's bytes hash to %s", manifestSHA256, got)
+	}
+	if i := d.meta.InitialManifestSHA256; i == nil || *i != initialSHA256 {
+		return semantic(KindMetadata, "", nil, "version %s is not a later version of the listing in manifest.json (%s)", manifestSHA256, initialSHA256)
+	}
+	return nil
+}
+
+// isSHA256 reports whether s is a SHA-256 as a version is named by: 64
+// lowercase hex digits.
+func isSHA256(s string) bool {
+	return len(s) == 2*sha256.Size && strings.Trim(s, "0123456789abcdef") == ""
+}
+
+// digest is the lowercase hex SHA-256 of b.
+func digest(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}

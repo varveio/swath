@@ -97,9 +97,9 @@ func Open(d *reader.Dataset) (*Inventory, error) {
 	}
 
 	inv := &Inventory{sp: d.SeekParquet(), rows: shapeOf(spec), digest: sha256.Sum256(m.Manifest.Manifest), refreshed: refreshedOf(m)}
-	if o := m.OriginManifestSHA256; o != nil {
-		if _, err := hex.Decode(inv.digest[:], []byte(*o)); err != nil {
-			return nil, fmt.Errorf("%w: origin_manifest_sha256: %w", listing.ErrInvalidPage, err)
+	if i := m.InitialManifestSHA256; i != nil {
+		if _, err := hex.Decode(inv.digest[:], []byte(*i)); err != nil {
+			return nil, fmt.Errorf("%w: initial_manifest_sha256: %w", listing.ErrInvalidPage, err)
 		}
 	}
 	inv.base = listing.Evidence{

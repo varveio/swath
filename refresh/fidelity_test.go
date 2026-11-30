@@ -3,7 +3,7 @@
 
 //go:build linux || darwin
 
-package patch_test
+package refresh_test
 
 import (
 	"context"
@@ -21,15 +21,12 @@ import (
 
 	"github.com/varveio/swath/command"
 	"github.com/varveio/swath/reader"
-	"github.com/varveio/swath/reader/listing"
-	"github.com/varveio/swath/source"
-	"github.com/varveio/swath/source/local/patch"
 )
 
 // fidelityTree has regular files of distinct modes, a hard-linked pair,
 // directories, an empty one among them, and symbolic links to a file, to
 // a directory and to nothing, in "top/d/", the directory the test
-// captures, below "top/", which it restates.
+// refreshes, below "top/", which the refresh restates.
 var fidelityTree = []struct {
 	name   string
 	mode   fs.FileMode
@@ -51,12 +48,13 @@ var fidelityTree = []struct {
 	{name: "top/d/dangling", link: "nowhere"},
 }
 
-// TestCaptureMatchesListingRows: at each metadata tier, with and without
-// link targets, every row of a captured directory and of the directory
-// restated above it is, column for column, the row a full listing of the
-// same tree wrote for the same entry; after the tree changes, the
-// refreshed rows of the version Apply writes are a fresh listing's.
-func TestCaptureMatchesListingRows(t *testing.T) {
+// TestRowsMatchListing: at each metadata tier, with and without link
+// targets, every row a refresh of an unchanged directory writes, and the
+// row of the directory it restates above it, is, column for column, the
+// row a full listing of the same tree wrote for the same entry; after the
+// tree changes, the refreshed rows of the new version are a fresh
+// listing's.
+func TestRowsMatchListing(t *testing.T) {
 	tiers := []struct {
 		name string
 		opt  func(*command.ListOptions)
@@ -76,16 +74,14 @@ func TestCaptureMatchesListingRows(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "tree")
 			buildFidelityTree(t, root)
 			ds := listTree(t, root, tier.opt)
-			collected := metadata(t, ds, "").Collected
+			first := initialDigest(t, ds)
 			src := openSource(t, root)
-			r := refresh{"top/d/", []string{"top/"}}
 
-			dir := datasetDir(t)
-			res := captureFor(t, src, collected, r, filepath.Join(dir, partName))
-			patched := rawRows(t, openPart(t, dir, res), "top/")
-			listed := rawRows(t, openDataset(t, ds, ""), "top/")
+			res := prepare(t, src, ds, first, "top/d/")
+			patched := rawRows(t, openPart(t, ds, res.ManifestSHA256), "top/")
+			listed := rawRows(t, openDataset(t, ds, first), "top/")
 			delete(listed, "top/other") // neither the directory nor restated
-			compareRows(t, "the patch", patched, listed)
+			compareRows(t, "the part", patched, listed)
 
 			rm(t, root, "top/d/x")
 			mk(t, root, "top/d/new", "top/d/sub/deeper/")
@@ -97,10 +93,10 @@ func TestCaptureMatchesListingRows(t *testing.T) {
 			}
 			setTimes(t, root)
 
-			res = captureFor(t, src, collected, r, filepath.Join(ds, "patches", "two", "part-00000.parquet"))
-			v := applyAt(t, ds, "patches/two/part-00000.parquet", res)
-			refreshed := rawRows(t, openDataset(t, ds, v.Manifest), "top/")
-			fresh := rawRows(t, openDataset(t, listTree(t, root, tier.opt), ""), "top/")
+			res = prepare(t, src, ds, first, "top/d/")
+			refreshed := rawRows(t, openDataset(t, ds, res.ManifestSHA256), "top/")
+			freshDS := listTree(t, root, tier.opt)
+			fresh := rawRows(t, openDataset(t, freshDS, initialDigest(t, freshDS)), "top/")
 			delete(refreshed, "top/other") // setTimes moved its times, and the refresh did not restate it
 			delete(fresh, "top/other")
 			compareRows(t, "the refreshed version", refreshed, fresh)
@@ -161,53 +157,6 @@ func setTimes(t *testing.T, root string) {
 	}
 }
 
-// captureFor captures r in src for a listing that collected collected,
-// writing the part at path, whose directory it makes.
-func captureFor(t *testing.T, src *source.Source, collected *reader.Collected, r refresh, path string) patch.Result {
-	t.Helper()
-	ctx := context.Background()
-	c, err := patch.New(src, []byte(r.prefix), 1<<20, collected)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, a := range r.ancestors {
-		if err := c.AddAncestor(ctx, []byte(a)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := c.Walk(ctx, listing.WalkRequest{Prefix: []byte(r.prefix)}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	res, err := c.Write(ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return res
-}
-
-// applyAt applies the part at part, relative to ds, to ds's first version.
-func applyAt(t *testing.T, ds, part string, res patch.Result) patch.Version {
-	t.Helper()
-	v, err := patch.Apply(context.Background(), openDataset(t, ds, ""), ds, part, res, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return v
-}
-
-func openDataset(t *testing.T, ds, manifest string) *reader.Dataset {
-	t.Helper()
-	d, err := reader.OpenDir(context.Background(), ds, seekparquet.OpenOptions{ManifestPath: manifest})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { d.Close() })
-	return d
-}
-
 // rawRows is every row of d whose key begins with prefix: each column's
 // value as text, by column name, by key.
 func rawRows(t *testing.T, d *reader.Dataset, prefix string) map[string]map[string]string {
@@ -246,6 +195,54 @@ func rawRows(t *testing.T, d *reader.Dataset, prefix string) map[string]map[stri
 	return out
 }
 
+// openPart opens the part under patches/ that version of ds names as the
+// one part of a dataset of its own, every row of the file as written: a
+// directory that links the file, with a manifest that names all of it. A
+// version holds every row of the part it writes, so its entries of the
+// file give the file's first and last keys.
+func openPart(t *testing.T, ds, version string) *reader.Dataset {
+	t.Helper()
+	ctx := context.Background()
+	part := patchOf(t, ds, version)
+	m := openDataset(t, ds, version).Metadata().Manifest
+	entry := seekparquet.PartEntry{}
+	for _, e := range m.Parts {
+		if e.File.Path != part {
+			continue
+		}
+		if entry.File.Path == "" {
+			entry = seekparquet.PartEntry{File: e.File, Rows: e.File.Rows, MinKey: e.MinKey}
+		}
+		entry.MaxKey = e.MaxKey
+	}
+
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "patches"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(ds, filepath.FromSlash(part)), filepath.Join(dir, filepath.FromSlash(part))); err != nil {
+		t.Fatal(err)
+	}
+	b, err := seekparquet.MarshalManifest(seekparquet.Manifest{Key: m.Key, Version: m.Version, SchemaID: m.SchemaID, Extensions: m.Extensions,
+		Parts: []seekparquet.PartEntry{entry}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, seekparquet.ManifestName), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := reader.OpenDir(ctx, dir, seekparquet.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	if err := d.CheckSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
 // compareRows fails naming each key one side lacks and each column whose
 // value differs.
 func compareRows(t *testing.T, what string, got, want map[string]map[string]string) {
@@ -264,7 +261,7 @@ func compareRows(t *testing.T, what string, got, want map[string]map[string]stri
 		g, inGot := got[key]
 		w, inWant := want[key]
 		if !inGot || !inWant {
-			t.Errorf("%s: key %q: in the patch %v, in the listing %v", what, key, inGot, inWant)
+			t.Errorf("%s: key %q: in the part %v, in the listing %v", what, key, inGot, inWant)
 			continue
 		}
 		cols := slices.Sorted(func(yield func(string) bool) {

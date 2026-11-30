@@ -75,9 +75,9 @@ type refreshed struct {
 // refreshedOf is the manifest's refreshed ranges, which ParseMetadata
 // checked to be in key order and not overlapping.
 func refreshedOf(m reader.Metadata) []refreshed {
-	out := make([]refreshed, len(m.Refreshed))
-	for i, r := range m.Refreshed {
-		out[i] = refreshed{keyRange{r.StartKey, r.EndKey}, window{r.ListingStartedAt, r.ListingFinishedAt}}
+	out := make([]refreshed, len(m.RefreshedRanges))
+	for i, r := range m.RefreshedRanges {
+		out[i] = refreshed{keyRange{r.StartKey, r.EndKey}, window{new(r.ListingStartedAt), new(r.ListingFinishedAt)}}
 	}
 	return out
 }
