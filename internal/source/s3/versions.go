@@ -326,9 +326,9 @@ const (
 //
 //  1. decoded, it is the entry's key: S3's marker, encoded as keys are
 //     under encoding-type=url (or sent as the key without it);
-//  2. as sent, it is the entry's key: LocalStack (3.8, 4.14) sends the key
-//     unencoded, which decoding would change ("p/a+b" to "p/a b") or fail
-//     on ("p/100%");
+//  2. as sent, it is the entry's key: LocalStack (4.14.0, recorded in
+//     client/testdata/stores) sends the key unencoded, which decoding
+//     would change ("p/a+b" to "p/a b") or fail on ("p/100%");
 //  3. as sent or decoded, it is the entry's key as XML text (xmlTextForm):
 //     Tigris writes U+FFFD for each character XML 1.0 cannot carry,
 //     unencoded, and from that marker answers an empty, final page,
