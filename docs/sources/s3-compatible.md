@@ -167,7 +167,8 @@ go build -o swath-s3check ./cmd/swath-s3check
 ```
 
 It writes small fixtures under a fresh prefix of the scratch buckets and deletes exactly what it wrote; it
-prints a verdict for each check, and `-v` the rule behind it and every finding. `-receipt` keeps each check's
+prints a verdict for each check, and with `-v`, for each check that does not conform, its rule and every
+finding. `-receipt` keeps each check's
 requests and the store's answers (bodies cut at 64 KiB; request headers and bodies, and the preflight's and the
 cleanup's exchanges, are not kept), with signing echoes, owner ids, the run's key ids and session tokens, and
 account-like host labels scrubbed (a scrub aimed at those, not a guarantee; the receipt is written readable by
