@@ -58,7 +58,7 @@ func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listin
 		next = entries[limit-1].Cursor()
 	}
 
-	page := listing.Page{Evidence: inv.evidenceOver(req.Prefix, prefixRange(req.Prefix))}
+	page := listing.Page{Evidence: inv.evidenceOver(req.Prefix, true, prefixRange(req.Prefix))}
 	if limit > req.Limit {
 		if page.Self, entries, next, err = inv.self(req.Prefix, req.Limit, entries, next); err != nil {
 			return listing.Page{}, failed(ctx, err)
@@ -159,7 +159,7 @@ func (inv *Inventory) missingDirectory(ctx context.Context, prefix []byte) error
 		return errThroughLink
 	case found[string(name)] != nil:
 		return errNotDirectory
-	case inv.proves(prefix):
+	case inv.proves(prefix, true):
 		return errNotFound
 	}
 	return nil

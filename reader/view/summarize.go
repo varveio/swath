@@ -42,7 +42,7 @@ func (inv *Inventory) Summarize(ctx context.Context, targets []listing.Target, o
 		return nil, listing.Evidence{}, failed(ctx, err)
 	}
 	s.complete()
-	return s.out, inv.evidenceOver(commonPrefix(targets), targetRanges(inv, targets)...), nil
+	return s.out, inv.evidenceOver(commonPrefix(targets), true, targetRanges(inv, targets)...), nil
 }
 
 // targetRanges are the ranges whose rows answer targets: each key's
@@ -235,7 +235,7 @@ func (s *summary) readOwn(ctx context.Context) error {
 	}
 	for _, i := range admitted {
 		t := s.targets[i]
-		s.out[i].State, s.out[i].Self, s.out[i].Reason = s.inv.resolve(t.Key, found, s.inv.proves(t.Key))
+		s.out[i].State, s.out[i].Self, s.out[i].Reason = s.inv.resolve(t.Key, found, s.inv.proves(t.Key, t.Subtree))
 		s.known[i] = true
 		if !t.Subtree {
 			s.set(i, s.entryTallies(s.out[i].Self))
@@ -301,12 +301,12 @@ func (s *summary) set(i int, ts tallies) {
 }
 
 // complete marks the targets whose totals cover everything at or under
-// them: the inventory proves absence at and under the target's key
-// (Inventory.proves), the target is in its scope, and its state is known,
-// the root's excepted.
+// them: the inventory proves absence in the target's question, its
+// subtree or its key's names (Inventory.proves), the target is in its
+// scope, and its state is known, the root's excepted.
 func (s *summary) complete() {
 	for i, t := range s.targets {
 		known := s.out[i].State != listing.LookupUnknown || len(t.Key) == 0
-		s.out[i].Complete = s.inv.proves(t.Key) && s.inv.inScope(t.Key) && known
+		s.out[i].Complete = s.inv.proves(t.Key, t.Subtree) && s.inv.inScope(t.Key) && known
 	}
 }

@@ -42,18 +42,19 @@
 // records only for a read that left nothing unread, unfiltered or
 // excluded there; a range with no rows proves its keys absent, whatever
 // the listing missed elsewhere. So where the listing proves nothing
-// absent, the refreshed ranges prove a question about a key or prefix K
-// that they hold whole: every key that begins with K, and the names on
-// the way to it, whose rows the answer consults ("a" and "a/b" for
-// "a/b/c"). Its Evidence then has Scope K and Unlocated 0,
-// and the absences and completeness above follow from it: K is a Lookup's
-// key, a Page's or Walk's prefix, a Summarize target's key for that
-// target's State and Complete, and the longest common prefix of the
-// targets' keys for the Summarize's Evidence. A question that reaches a
-// key outside them keeps the listing's Scope and Unlocated. A Lookup of
-// "f" after a refresh of "f/" is one: "f.txt" begins with "f" and is the
-// listing's. Where the listing does prove absence, every answer keeps its
-// Evidence's Scope and Unlocated.
+// absent, the refreshed ranges prove a question that they hold whole,
+// with the names on the way to it, whose rows the answer consults ("a"
+// and "a/b" for "a/b/c"). A Lookup of a key K, and a Summarize target
+// that is not a subtree, ask about K's names alone: "f" and "f/" for "f",
+// both of which a refresh of "f/" restates, and not "f.txt". A Page or
+// Walk of a prefix K, a subtree target K, and the Summarize's Evidence,
+// for K the longest common prefix of the targets' keys, ask about every
+// key that begins with K. The answer's Evidence then has Scope K and
+// Unlocated 0, which for a Lookup speaks for K's names, and the absences
+// and completeness above follow from it. A question that reaches a key
+// outside them keeps the listing's Scope and Unlocated. Where the listing
+// does prove absence, every answer keeps its Evidence's Scope and
+// Unlocated.
 //
 // An inventory's own gaps are never located: a Walk hands on no
 // listing.Unread, and a Summarize target is complete only when its

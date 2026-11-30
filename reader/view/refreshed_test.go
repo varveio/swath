@@ -12,7 +12,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,17 +30,26 @@ var refreshedAt = [2]time.Time{
 	time.Date(2026, 11, 12, 10, 0, 5, 0, time.UTC),
 }
 
-// gappedTree is a local tree beside "f/": an unrefreshed directory "e/",
-// a name "f.txt" that sorts between "f" and "f/", and a file "g".
-func gappedTree(withF bool) []rec {
-	entry := func(key, kind string) rec {
-		return rec{key: key, kind: kind, size: ptr[int64](1), modified: ptr(base)}
+// fTree is the rows of "f/" in the fixtures' tree.
+var fTree = []string{"f/", "f/sub/", "f/sub/y", "f/x"}
+
+// gappedTree is a local tree of the keys f, a directory where the key ends
+// in "/" and else a file, beside an unrefreshed directory "e/", a name
+// "f.txt" that sorts between "f" and "f/", and a file "g", leaving out
+// the keys in drop.
+func gappedTree(f []string, drop ...string) []rec {
+	var rs []rec
+	for _, key := range append([]string{"e/", "e/x", "f.txt", "g"}, f...) {
+		kind := "file"
+		if strings.HasSuffix(key, "/") {
+			kind = "dir"
+		}
+		if !slices.Contains(drop, key) {
+			rs = append(rs, rec{key: key, kind: kind, size: ptr[int64](1), modified: ptr(base)})
+		}
 	}
-	rs := []rec{entry("e/", "dir"), entry("e/x", "file"), entry("f.txt", "file")}
-	if withF {
-		rs = append(rs, entry("f/", "dir"), entry("f/sub/", "dir"), entry("f/sub/y", "file"), entry("f/x", "file"))
-	}
-	return append(rs, entry("g", "file"))
+	slices.SortFunc(rs, func(a, b rec) int { return strings.Compare(a.key, b.key) })
+	return rs
 }
 
 // refreshedVersion writes rs as a local listing that could not read one
@@ -130,13 +141,13 @@ func count(n *int64) string {
 // entry elsewhere, the keys a complete refresh of "f/" restated are proven
 // by it: a missing name under "f/" is absent, a missing directory there
 // is ErrNotFound, and a walk and summary of "f/" are complete, each with
-// its evidence narrowed to the question. Under the unrefreshed "e/", and
-// for a question that reaches keys outside the refresh ("f", whose prefix
-// holds "f.txt", the root, "e/" and "f/" together), the listing's gap
-// still applies.
+// its evidence narrowed to the question, as is a lookup of "f", whose names
+// "f" and "f/" the refresh restated. Under the unrefreshed "e/", and for a
+// question that reaches keys outside the refresh (the root, "e/" and "f/"
+// together), the listing's gap still applies.
 func TestRefreshedRangeProves(t *testing.T) {
 	ctx := context.Background()
-	inv := refreshedVersion(t, gappedTree(true))
+	inv := refreshedVersion(t, gappedTree(fTree))
 	noop := func(listing.WalkBatch) error { return nil }
 
 	r, err := inv.Lookup(ctx, []byte("f/missing"))
@@ -152,7 +163,7 @@ func TestRefreshedRangeProves(t *testing.T) {
 	if r, err = inv.Lookup(ctx, []byte("f")); err != nil || r.State != listing.LookupPresent {
 		t.Fatalf("Lookup f: %v, %v; want present", r.State, err)
 	}
-	gapped(t, "Lookup f", r.Evidence)
+	proven(t, "Lookup f", r.Evidence, "f")
 
 	if _, err := inv.Page(ctx, listing.PageRequest{Prefix: []byte("f/nope/"), Limit: 5}); !errors.Is(err, listing.ErrNotFound) {
 		t.Errorf("Page f/nope/: %v, want ErrNotFound", err)
@@ -214,24 +225,27 @@ func TestRefreshedRangeProves(t *testing.T) {
 }
 
 // TestRefreshedRangeFoundEmpty: where the refresh found "f/" gone, its
-// keys are proven absent and its directory ErrNotFound, but "f" itself
-// stays unknown: its prefix holds "f.txt", which the refresh did not
-// read.
+// names and keys are proven absent, "f" itself included, and its
+// directory is ErrNotFound; "f.txt", which the refresh did not read, stays
+// unknown.
 func TestRefreshedRangeFoundEmpty(t *testing.T) {
 	ctx := context.Background()
-	inv := refreshedVersion(t, gappedTree(false))
+	inv := refreshedVersion(t, gappedTree(nil, "f.txt"))
 	noop := func(listing.WalkBatch) error { return nil }
 
-	for _, key := range []string{"f/x", "f/"} {
+	for _, key := range []string{"f/x", "f/", "f"} {
 		r, err := inv.Lookup(ctx, []byte(key))
 		if err != nil || r.State != listing.LookupAbsent {
-			t.Fatalf("Lookup %s: %v, %v; want absent", key, r.State, err)
+			t.Errorf("Lookup %s: %v, %v; want absent", key, r.State, err)
+			continue
 		}
 		proven(t, "Lookup "+key, r.Evidence, key)
 	}
-	if r, err := inv.Lookup(ctx, []byte("f")); err != nil || r.State != listing.LookupUnknown {
-		t.Errorf("Lookup f: %v, %v; want unknown", r.State, err)
+	r, err := inv.Lookup(ctx, []byte("f.txt"))
+	if err != nil || r.State != listing.LookupUnknown {
+		t.Errorf("Lookup f.txt: %v, %v; want unknown", r.State, err)
 	}
+	gapped(t, "Lookup f.txt", r.Evidence)
 
 	for _, prefix := range []string{"f/", "f/sub/"} {
 		if _, err := inv.Page(ctx, listing.PageRequest{Prefix: []byte(prefix), Limit: 5}); !errors.Is(err, listing.ErrNotFound) {
@@ -250,4 +264,51 @@ func TestRefreshedRangeFoundEmpty(t *testing.T) {
 		t.Errorf("Summarize f/: %v, complete %v, %d entries; want absent, complete, none", out[0].State, out[0].Complete, out[0].Entries)
 	}
 	proven(t, "Summarize f/", ev, "f/")
+	out, ev, err = inv.Summarize(ctx, []listing.Target{{Key: []byte("f")}, {Key: []byte("f.txt")}}, listing.SummaryOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out[0].State != listing.LookupAbsent || !out[0].Complete || out[1].State != listing.LookupUnknown || out[1].Complete {
+		t.Errorf("Summarize f and f.txt: %v, complete %v and %v, complete %v; want absent and complete, unknown and not",
+			out[0].State, out[0].Complete, out[1].State, out[1].Complete)
+	}
+	gapped(t, "Summarize f and f.txt", ev)
+}
+
+// TestRefreshedKindChange: where the refresh found "f" a file in place of
+// the directory "f/", or the reverse, a lookup of either name answers
+// what the refresh found, proven by it, and the directory "f/" of a file
+// is ErrNotDirectory.
+func TestRefreshedKindChange(t *testing.T) {
+	ctx := context.Background()
+	noop := func(listing.WalkBatch) error { return nil }
+	lookup := func(t *testing.T, inv *Inventory, key string, want listing.LookupState, entry string) {
+		t.Helper()
+		r, err := inv.Lookup(ctx, []byte(key))
+		if err != nil || r.State != want || want == listing.LookupPresent && string(r.Entry.Key) != entry {
+			t.Errorf("Lookup %s: %v %v, %v; want %v %s", key, r.State, r.Entry, err, want, entry)
+			return
+		}
+		proven(t, "Lookup "+key, r.Evidence, key)
+	}
+
+	t.Run("directory to file", func(t *testing.T) {
+		inv := refreshedVersion(t, gappedTree([]string{"f"}))
+		lookup(t, inv, "f", listing.LookupPresent, "f")
+		lookup(t, inv, "f/", listing.LookupAbsent, "")
+		lookup(t, inv, "f/x", listing.LookupAbsent, "")
+		if _, err := inv.Walk(ctx, listing.WalkRequest{Prefix: []byte("f/")}, noop); !errors.Is(err, listing.ErrNotDirectory) {
+			t.Errorf("Walk f/: %v, want ErrNotDirectory", err)
+		}
+	})
+	t.Run("file to directory", func(t *testing.T) {
+		inv := refreshedVersion(t, gappedTree([]string{"f/", "f/x"}))
+		lookup(t, inv, "f", listing.LookupPresent, "f/")
+		lookup(t, inv, "f/x", listing.LookupPresent, "f/x")
+		lookup(t, inv, "f/y", listing.LookupAbsent, "")
+		out, _, err := inv.Summarize(ctx, []listing.Target{{Key: []byte("f")}}, listing.SummaryOptions{})
+		if err != nil || !out[0].Complete {
+			t.Errorf("Summarize f: complete %v, %v; want complete", out[0].Complete, err)
+		}
+	})
 }

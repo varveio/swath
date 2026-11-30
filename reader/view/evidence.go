@@ -82,14 +82,15 @@ func refreshedOf(m reader.Metadata) []refreshed {
 	return out
 }
 
-// evidenceOver is the inventory's evidence for an answer about the keys
-// that begin with scope, drawn from the rows of reads. Its window is the
-// oldest among the listing's, when a key of reads lies outside every
-// refreshed range, and those of the refreshed ranges that reads touch, a
-// range with no rows included; with no refreshed range it is the
-// listing's. When the listing proves nothing absent but the refreshed
-// ranges hold scope (refreshedHolds), its Scope is scope and Unlocated 0.
-func (inv *Inventory) evidenceOver(scope []byte, reads ...keyRange) listing.Evidence {
+// evidenceOver is the inventory's evidence for an answer about scope, a
+// subtree's keys or a key's names (refreshedHolds), drawn from the rows
+// of reads. Its window is the oldest among the listing's, when a key of
+// reads lies outside every refreshed range, and those of the refreshed
+// ranges that reads touch, a range with no rows included; with no
+// refreshed range it is the listing's. When the listing proves nothing
+// absent but the refreshed ranges hold the question, its Scope is scope
+// and Unlocated 0.
+func (inv *Inventory) evidenceOver(scope []byte, subtree bool, reads ...keyRange) listing.Evidence {
 	e := inv.evidence()
 	if len(inv.refreshed) == 0 {
 		return e
@@ -110,29 +111,36 @@ func (inv *Inventory) evidenceOver(scope []byte, reads ...keyRange) listing.Evid
 		e.Started, e.Finished = clone(oldest.started), clone(oldest.finished)
 	}
 
-	if !inv.provable && inv.refreshedHolds(scope) {
+	if !inv.provable && inv.refreshedHolds(scope, subtree) {
 		e.Scope, e.Unlocated = bytes.Clone(scope), new(int64(0))
 	}
 	return e
 }
 
-// proves reports whether the inventory proves a key at or under key
-// absent when it has no row for it: the listing proves absence in its
-// whole scope, or the refreshed ranges hold key (refreshedHolds).
-func (inv *Inventory) proves(key []byte) bool {
-	return inv.provable || inv.refreshedHolds(key)
+// proves reports whether the inventory proves absent what it has no row
+// for in a question about key: with subtree, the keys that begin with key;
+// without, key's names. The listing proves absence in its whole scope, or
+// the refreshed ranges hold the question (refreshedHolds).
+func (inv *Inventory) proves(key []byte, subtree bool) bool {
+	return inv.provable || inv.refreshedHolds(key, subtree)
 }
 
 // refreshedHolds reports whether key lies in the inventory's scope and
-// the refreshed ranges hold every key that begins with key and every name
-// on the way to it (ancestors), so that the rows there are those of the
-// complete reads the ranges record, whatever the listing missed
-// elsewhere.
-func (inv *Inventory) refreshedHolds(key []byte) bool {
+// the refreshed ranges hold every name on the way to it (ancestors) and,
+// with subtree, every key that begins with key, else each of key's names
+// ("f" and "f/" for "f"), so that the rows there are those of the complete
+// reads the ranges record, whatever the listing missed elsewhere.
+func (inv *Inventory) refreshedHolds(key []byte, subtree bool) bool {
 	if len(inv.refreshed) == 0 || !inv.inScope(key) {
 		return false
 	}
-	for _, q := range append(inv.ancestorRanges(key), prefixRange(key)) {
+	held := inv.ancestorRanges(key)
+	if subtree {
+		held = append(held, prefixRange(key))
+	} else {
+		held = append(held, inv.nameRanges(key)...)
+	}
+	for _, q := range held {
 		if inv.touchesListing(q, func(window) {}) {
 			return false
 		}

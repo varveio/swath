@@ -23,7 +23,7 @@ func (inv *Inventory) Lookup(ctx context.Context, key []byte) (listing.LookupRes
 	if err := inv.checkKey(key); err != nil {
 		return listing.LookupResult{}, err
 	}
-	result := listing.LookupResult{Evidence: inv.evidenceOver(key, inv.nameRanges(key)...)}
+	result := listing.LookupResult{Evidence: inv.evidenceOver(key, false, inv.nameRanges(key)...)}
 	if !inv.inScope(key) {
 		result.Reason = errOutOfScope
 		return result, nil
@@ -33,7 +33,7 @@ func (inv *Inventory) Lookup(ctx context.Context, key []byte) (listing.LookupRes
 	if err != nil {
 		return listing.LookupResult{}, failed(ctx, err)
 	}
-	result.State, result.Entry, result.Reason = inv.resolve(key, found, inv.proves(key))
+	result.State, result.Entry, result.Reason = inv.resolve(key, found, inv.proves(key, false))
 	return result, nil
 }
 
