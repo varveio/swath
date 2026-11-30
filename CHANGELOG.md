@@ -7,8 +7,12 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
-- Package `github.com/varveio/swath/refresh` (experimental): `PrepareDirectory` lists one directory of a saved local
-  listing again, restating the directories above it from the one descent that reaches it (each name as its
+- Package `github.com/varveio/swath/refresh` (experimental): `Prepare` lists one part of a saved listing again,
+  through one call for every source. For an object store's listing (S3 and S3-compatible stores, Google Cloud
+  Storage, a flat Azure Blob namespace) it lists one key prefix and replaces every key that begins with it, from a
+  complete walk on the range engine whose rows are the provider's own, with the optional columns the listing
+  collected; a listing of another bucket, account or provider, of versions, filtered, scoped elsewhere, or of an
+  R2 bucket or a hierarchical namespace is refused. For a local listing it lists one directory again, restating the directories above it from the one descent that reaches it (each name as its
   parent lists it, so a case-insensitive filesystem's other spelling is refused), and writes a new version of the
   listing with those rows replaced: a part `patches/<sha256>.parquet` and a manifest `manifests/<sha256>.json`,
   each named by its bytes, created if absent and never replaced, all through the dataset directory opened once.

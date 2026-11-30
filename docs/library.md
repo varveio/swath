@@ -16,7 +16,7 @@ The library is **experimental**: it is implemented and tested, but its API may c
 | `github.com/varveio/swath/source/gcs` | `Open`, which opens a Google Cloud Storage bucket as a `Source` ([Google Cloud Storage](#google-cloud-storage)) |
 | `github.com/varveio/swath/source/azblob` | `Open`, which opens an Azure Blob Storage container as a `Source` ([Azure Blob Storage](#azure-blob-storage)) |
 | `github.com/varveio/swath/source/local` | `Open`, which opens a directory the program opened as a `Source` ([A local directory](#a-local-directory)) |
-| `github.com/varveio/swath/refresh` | `PrepareDirectory`, which lists one directory of a saved local listing again and writes a new version of the listing with that directory's rows replaced ([Refresh a directory of a saved listing](#refresh-a-directory-of-a-saved-listing)); `Prune`, which removes the versions and parts a program no longer keeps ([Prune a listing's versions](#prune-a-listings-versions)) |
+| `github.com/varveio/swath/refresh` | `Prepare`, which lists one directory of a saved local listing, or one key prefix of a saved bucket listing, again and writes a new version of the listing with those rows replaced ([Refresh part of a saved listing](#refresh-part-of-a-saved-listing)); `Prune`, which removes the versions and parts a program no longer keeps ([Prune a listing's versions](#prune-a-listings-versions)) |
 | `github.com/varveio/swath/command` | `Main`, the whole `swath` command line as a function ([Run the command line](#run-the-command-line)); `List`, one `swath list` run from typed options ([Run a listing from Go](#run-a-listing-from-go)), of a directory the program holds open too ([A directory the program holds open](#a-directory-the-program-holds-open)) |
 | `github.com/varveio/swath/reader/listing` | the requests, results, entries, evidence and error classes ([the listing contract](../reader/README.md#the-listing-contract)) |
 | `github.com/varveio/swath/reader/du` | `New`, a `Tally` that sums a walk's entries per key prefix by du's rules ([Sum a walk as du does](#sum-a-walk-as-du-does)) |
@@ -434,17 +434,20 @@ library guarantees:
 To count or trace a call's work, an `objfile.Observer` on its context is told of each page as one list request
 and each lookup as one metadata request, named by the program's key.
 
-### Refresh a directory of a saved listing
+## Refresh part of a saved listing
 
-`github.com/varveio/swath/refresh` lists one directory of a saved local listing again, through the program's open
-directory, and writes a new version of the listing in which that directory's rows are current. It writes a part
+`github.com/varveio/swath/refresh` lists one part of a saved listing again, through the program's opened source,
+and writes a new version of the listing in which that part's rows are current: a directory of a local listing, or
+a key prefix of an object store's (S3 and S3-compatible stores, Google Cloud Storage, Azure Blob). It writes a part
 holding the walk's rows and a complete manifest naming it beside the parts the version keeps, as row ranges of
 them (SeekParquet's row-range entries). No file of the listing changes, the version it started from still opens,
-and the new version is not current until the program records its digest.
+and the new version is not current until the program records its digest. The saved listing is a local
+directory whatever its source.
 
 ```go
-// src is the listing's root, opened with local.Open; base the digest of the version to build on.
-res, err := refresh.PrepareDirectory(ctx, refresh.Request{
+// src is the listing's source: its root opened with local.Open, or its bucket opened with s3.Open,
+// gcs.Open or azblob.Open; base is the digest of the version to build on.
+res, err := refresh.Prepare(ctx, refresh.Request{
 	Source:             src,
 	DatasetDir:         ds,
 	BaseManifestSHA256: base,
@@ -458,45 +461,65 @@ if err != nil {
 d, err := reader.OpenDirVersion(ctx, ds, res.ManifestSHA256, seekparquet.OpenOptions{})
 ```
 
-- **What is replaced.** For the directory `f/`, the key `f` (a file or link that had its name) and every key
-  that begins with `f/`; for each directory `p/` above it and below the root, the keys `p` and `p/` alone, which
-  `PrepareDirectory` restates itself. Names that sort between them, such as `f.txt`, keep their
-  rows. A directory the walk finds absent leaves its keys empty (`Result.Absent`).
-- **The listing's rows.** Each row holds what the listing's row of the same entry holds: the walk reads at the
-  listing's metadata tier (`extensions.swath.collected`), a symbolic link's target as `swath list` reads it when
-  the listing collected `link_target`, a FIFO, socket or device as its own kind. At the `names` tier a row holds
-  its kind alone.
-- **One descent, one walk.** The directory is reached by one descent from the source's root: each directory on the
+The program makes one call for every source: `Prepare` reads the kind of `Source` and applies that kind's key
+rule.
+
+| | A local directory | An object store's prefix |
+|---|---|---|
+| `Prefix` | a directory's key below the root, ending in `/`: `f/` | any non-empty UTF-8 key prefix: `logs/2026-11` or `logs/`; it need not end at a `/` |
+| Keys replaced | the key `f` and every key that begins with `f/`; for each directory `p/` above it and below the root, the keys `p` and `p/`, which `Prepare` restates itself. Names that sort between them, such as `f.txt`, keep their rows | every key that begins with the prefix, one key range, and nothing else: no folder above it, no key without its trailing `/` |
+| Nothing there (`Result.Absent`) | the walk proves the directory absent: its keys are left empty, the directories above it still restated | no key begins with the prefix: the range is left empty |
+| The walk | one descent from the root, then the parallel walker from the directory the descent opened | the source's walk on the range engine, `Workers` key ranges at once (64 by default) |
+| Dated by | the walk for the directory; each directory's own open and stat for one above it | the walk |
+
+- **The listing's rows.** Each row holds what the listing's row of the same entry holds. For a local directory the
+  walk reads at the listing's metadata tier (`extensions.swath.collected`), a symbolic link's target as `swath
+  list` reads it when the listing collected `link_target`, a FIFO, socket or device as its own kind; at the `names`
+  tier a row holds its kind alone. For an object store the rows are the provider's own, as `swath list` writes
+  them, with the optional columns the listing collected: S3's `owner_id` and `owner_display_name`
+  (`--s3-fetch-owner`), Azure's `metadata`, `tags` and immutability columns.
+- **One descent, one walk (local).** The directory is reached by one descent from the source's root: each directory on the
   way is opened by name from the one opened before it, never following a symbolic link and on the root's device,
   its name must be one its parent lists, byte for byte, still naming the directory opened, and its row is a stat
   of that open directory. On a case-insensitive filesystem (APFS by default) a `notes/` whose directory is `Notes/`
   is therefore refused, not restated under a second spelling. A directory above the walked one that is absent,
   not a directory, spelled otherwise or replaced during the descent fails the call before the walk's cost is
-  spent. The walk then reads the directory the descent opened, once, and `Emit` (which may be nil) receives
-  every batch of that walk, serially and borrowed, so the program counts what it needs from the same walk the
-  part holds. An error `Emit` returns stops the call.
-- **Only proven content.** A walk that failed, did not finish or handed on an `Unread`, a symbolic link whose
-  target the listing collected and the walk could not read, and a directory above the walked one that the descent
-  does not prove are `refresh.ErrIncompleteWalk`: refresh a wider directory instead. A directory whose entries
-  change during the walk (one renamed or replaced between the directory's read and the entry's stat) can make a
-  refresh incomplete too; the caller may simply try again. An entry of unknown kind is `listing.ErrUnsupported`.
+  spent. The walk then reads the directory the descent opened, once.
+- **The walk's batches.** `Emit` (which may be nil) receives every batch of the walk, serially and borrowed, so
+  the program counts what it needs from the same walk the part holds. An error `Emit` returns stops the call.
+- **Only proven content.** A walk that failed, did not finish or handed on an `Unread` is `refresh.ErrIncompleteWalk`:
+  refresh a wider prefix instead. For an object store that means a page that failed, its retries spent, fails the
+  walk rather than leaving its keys out, and every key range is read to its end. For a local directory a symbolic
+  link whose target the listing collected and the walk could not read, and a directory above the walked one that
+  the descent does not prove, are too, and a directory whose entries change during the walk (one renamed or
+  replaced between the directory's read and the entry's stat) can make a refresh incomplete; the caller may simply
+  try again. An entry of unknown kind is `listing.ErrUnsupported`.
 - **A byte budget.** `MaxRowBytes` bounds the rows held until they are written, each charged 128 bytes plus its
-  key and link target, and the replaced key ranges, checked before anything is read; past it the call is
-  `refresh.ErrRowBudgetExceeded`. It does not bound the walk's own memory or the writer's. A prefix longer than the
-  32 KiB a listing keeps of a key is `listing.ErrUnsupported`.
-- **Only a listing a complete walk can replace.** A dataset that is not a local listing, whose coverage does not
-  state its filters and exclusions, that was filtered by anything but `--one-file-system` (which the live walk
-  keeps to as well: a walk that meets another device is incomplete), that excluded a key the refresh would
-  restate (an exclusion whose name was not UTF-8, which the manifest spells with U+FFFD, wherever its original
-  bytes could lie), whose metadata tier or columns the live walk does not read here (the `links` tier, the `statx`
-  tier off Linux), whose manifest records no list of collected columns, or whose new manifest a reader would refuse
-  at its default limits is `refresh.ErrIncompatibleDataset`: in those, a key the walk did not find need not be
-  gone. A listing that stopped early or could not read some entries is accepted: the walk is its directory's whole
-  content.
-- **The listing's root.** A listing records its root only as `source.uri`. When that is an absolute path that names
-  a directory now, `Source` must hold that same directory (device and inode), or the call is
+  key and its strings (a link target, an ETag, a storage class), and the replaced key ranges, checked before
+  anything is read; past it the call is `refresh.ErrRowBudgetExceeded`. It does not bound the walk's own memory or
+  the writer's. A local prefix longer than the 32 KiB a listing keeps of a key is `listing.ErrUnsupported`.
+- **Only a listing a complete walk can replace.** `refresh.ErrIncompatibleDataset` refuses a listing in which a
+  key the walk did not find need not be gone, or whose rows the walk does not reproduce:
+  - of either kind: a listing of another kind of source; one whose coverage does not state its filters and
+    exclusions; one that excluded a key the refresh would restate (an exclusion whose name was not UTF-8, which
+    the manifest spells with U+FFFD, wherever its original bytes could lie); one whose manifest records no list of
+    collected columns, or whose new manifest a reader would refuse at its default limits;
+  - a local listing filtered by anything but `--one-file-system` (which the live walk keeps to as well: a walk
+    that meets another device is incomplete), one whose metadata tier or columns the live walk does not read here
+    (the `links` tier, the `statx` tier off Linux), or one whose scope is not the whole root;
+  - an object store's listing filtered by anything; one of versions, generations or soft-deleted blobs
+    (`--all-versions`); one that collected a column the walk does not read; one of another provider, bucket, or
+    Azure account or container than `Source`, as its `source` records them; one whose scope is a prefix that the
+    request's does not begin with (a listing of `logs/` takes a refresh of `logs/2026/`, not of `data/`); and a
+    source the walk does not list by key ranges: a Cloudflare R2 bucket, an Azure hierarchical namespace.
+
+  A listing that stopped early or could not read some entries is accepted: the walk is its prefix's whole content.
+- **The listing's source.** A local listing records its root only as `source.uri`. When that is an absolute path
+  that names a directory now, `Source` must hold that same directory (device and inode), or the call is
   `refresh.ErrIncompatibleDataset`. A URI that is a label, as a held root's is, or a path no longer there checks
-  nothing: that `Source` is the listing's root is then the program's to keep.
+  nothing: that `Source` is the listing's root is then the program's to keep. An object store's listing does not
+  record its endpoint: that an S3-compatible endpoint, an emulator's or a proxy's is the listing's store is the
+  program's to keep.
 - **Files named by their bytes, inside the dataset directory.** `DatasetDir` is opened once, and every read and
   write of the call goes through that open directory: renaming it during the call does not move the writes, and a
   `manifests` or `patches` that is not a directory of its own (a symbolic link) is refused. The part is
@@ -514,7 +537,7 @@ d, err := reader.OpenDirVersion(ctx, ds, res.ManifestSHA256, seekparquet.OpenOpt
   ([the `swath` extension](dataset.md#the-swath-extension)).
 - **Reading a version.** `reader.OpenDirVersion` opens a version by its digest and `view.Open` answers from it. An
   answer's evidence is the oldest window among the listing's and the refreshed ranges its keys touch, so a lookup
-  or walk inside a refreshed directory is dated by that walk. A question whose keys lie wholly in refreshed ranges
+  or walk inside a refreshed directory or prefix is dated by that walk. A question whose keys lie wholly in refreshed ranges
   is proven by those complete reads even where the listing had gaps elsewhere; its evidence narrows to its key or
   prefix with `Unlocated` 0 where the ranges hold every key that begins with it. Page tokens are bound to `manifest.json`: a token continues by key at a later version,
   and one from another dataset is refused. `OpenDirVersion` refuses a `manifest.json` that carries
@@ -523,7 +546,7 @@ d, err := reader.OpenDirVersion(ctx, ds, res.ManifestSHA256, seekparquet.OpenOpt
 ### Prune a listing's versions
 
 `refresh.Prune(ctx, ds, keep)` removes from the listing in `ds` every later version that `keep` does not name (by
-the SHA-256 that `PrepareDirectory` returned), every part under `patches/` that neither `manifest.json` nor a kept
+the SHA-256 that `Prepare` returned), every part under `patches/` that neither `manifest.json` nor a kept
 version names, and every temporary file a preparation left that neither names. `manifest.json` and every file it
 names, whatever its name, are never removed, so `Prune(ctx, ds, nil)` leaves the listing as `swath list` first wrote it; a program that retires a
 listing calls it before deleting the directory, without knowing any name inside it.
@@ -542,9 +565,9 @@ if err := refresh.Prune(ctx, ds, []string{current}); err != nil {
   `.manifest-*.tmp` and `.part-*.tmp` files; any other name is left. Manifests go first, then parts, each
   directory synced after, so a crash leaves no kept version naming a removed part. Calling it again removes
   nothing more.
-- **The program's part.** Keep every version the program still records or may open; run no `PrepareDirectory`
+- **The program's part.** Keep every version the program still records or may open; run no `Prepare`
   on the listing while `Prune` runs (a preparation's part may be removed before its manifest names it); and stop
-  reading versions it removes. Linux and macOS only, as `PrepareDirectory`.
+  reading versions it removes. Linux and macOS only, as `Prepare`.
 
 ## Run the command line
 

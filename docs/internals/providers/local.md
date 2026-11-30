@@ -149,7 +149,7 @@ is submitted, even if submission returns an error.
   report's `dir_opens` counts `opened`, `redescents` (opens from an ancestor), `refused` (directories not
   kept), `failed` by reason (`not_found`, `permission`, `not_directory`, `symlink`, `name_too_long`,
   `other_device`, `other_volume`, `filesystem_identity`, `replaced`, `no_identity`, `other`), `peak_kept` and
-  `max_kept`. Only a refresh's walk (`refresh.PrepareDirectory`) checks each directory it enters against its
+  `max_kept`. Only a refresh's walk (`refresh.Prepare`) checks each directory it enters against its
   parent's stat of it: one whose device and inode differ (moved or replaced since) is `replaced`, one whose stat
   gave none is `no_identity`, and either is left unread, so the refresh is incomplete. An ordinary listing makes
   no such check and no extra stat: a filesystem whose inode numbers are not stable lists as before.
