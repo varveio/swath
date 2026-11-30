@@ -101,14 +101,9 @@ func cleanup(ctx context.Context, stores map[string]*store, es []entry, patience
 	if err != nil {
 		return []string{err.Error()}
 	}
-	var left []string
+	left := &leftovers{reported: map[target]bool{}}
 	var mu sync.Mutex
-	failed := map[target]bool{}   // keys whose clean failed, for a second pass (under mu)
-	reported := map[target]bool{} // keys named in left
-	report := func(tg target, err error) {
-		left = append(left, fmt.Sprintf("%s %q: %v", tg.store, tg.key, err))
-		reported[tg] = true
-	}
+	failed := map[target]bool{} // keys whose clean failed, for a second pass (under mu)
 	c := cleaner{ctx: ctx, written: w.written(), patience: patience}
 	jobs := make(chan func())
 	var wg sync.WaitGroup
@@ -124,7 +119,7 @@ func cleanup(ctx context.Context, stores map[string]*store, es []entry, patience
 	for _, tg := range w.order {
 		s, p := stores[tg.store], w.plans[tg]
 		if s == nil {
-			report(tg, errNoStore)
+			left.addKey(tg, errNoStore)
 			continue
 		}
 		jobs <- func() {
@@ -145,17 +140,33 @@ func cleanup(ctx context.Context, stores map[string]*store, es []entry, patience
 	})
 	for _, tg := range again {
 		if err := c.clean(stores[tg.store], tg.key, w.plans[tg]); err != nil {
-			report(tg, err)
+			left.addKey(tg, err)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.written)) {
 		if s := stores[name]; s != nil { // a missing store's keys are reported each
-			rest := c.remains(s, journalRoot(es), reported, report) // report appends to left
-			left = append(left, rest...)
+			c.remains(s, journalRoot(es), left)
 		}
 	}
-	slices.Sort(left)
-	return left
+	slices.Sort(left.lines)
+	return left.lines
+}
+
+// leftovers is what the cleanup could not show deleted, one line each.
+type leftovers struct {
+	lines    []string
+	reported map[target]bool // the keys a line names
+}
+
+// addKey reports a key the cleanup could not show deleted, and why.
+func (l *leftovers) addKey(tg target, err error) {
+	l.lines = append(l.lines, fmt.Sprintf("%s %q: %v", tg.store, tg.key, err))
+	l.reported[tg] = true
+}
+
+// addStore reports that what a store holds could not be shown, and why.
+func (l *leftovers) addStore(name string, err error) {
+	l.lines = append(l.lines, fmt.Sprintf("%s: %v", name, err))
 }
 
 // remains is the cleanup's last word on store s: it lists everything s
@@ -167,22 +178,24 @@ func cleanup(ctx context.Context, stores map[string]*store, es []entry, patience
 // lists what it holds. An entry naming a key the journal records, and not
 // yet reported, is recovered as a lost write is, and the root listed again;
 // any other entry is named and never deleted: nothing shows it is the
-// run's. A root the store cannot list leaves the cleanup unproven.
-func (c cleaner) remains(s *store, root string, reported map[target]bool, report func(target, error)) []string {
+// run's. A root the store cannot list leaves the cleanup unproven. What it
+// finds goes to left, beside what the keys' own cleanup reported there.
+func (c cleaner) remains(s *store, root string, left *leftovers) {
 	if root == "" {
-		return []string{fmt.Sprintf("%s: the journal names no run prefix, so what the store holds beyond the keys it names was not listed", s.name)}
+		left.addStore(s.name, errors.New("the journal names no run prefix, so what the store holds beyond the keys it names was not listed"))
+		return
 	}
 	found, err := c.sweep(s, root)
 	if err == nil {
 		recovered := map[string]bool{}
 		for _, v := range found {
 			tg := target{s.name, v.Key}
-			if !c.written[s.name][v.Key] || reported[tg] || recovered[v.Key] {
+			if !c.written[s.name][v.Key] || left.reported[tg] || recovered[v.Key] {
 				continue
 			}
 			recovered[v.Key] = true
 			if err := c.recover(s, v.Key); err != nil {
-				report(tg, err)
+				left.addKey(tg, err)
 			}
 		}
 		if len(recovered) > 0 {
@@ -190,43 +203,52 @@ func (c cleaner) remains(s *store, root string, reported map[target]bool, report
 		}
 	}
 	if err != nil {
-		return []string{fmt.Sprintf("%s: listing the run's prefix %q, to show nothing is left: %v", s.name, root, err)}
+		left.addStore(s.name, fmt.Errorf("listing the run's prefix %q, to show nothing is left: %w", root, err))
+		return
 	}
-	var keys []string
-	entries := map[string][]string{}
+	var keys []string // in listing order
+	byKey := map[string][]version{}
 	for _, v := range found {
-		if _, seen := entries[v.Key]; !seen {
+		if _, seen := byKey[v.Key]; !seen {
 			keys = append(keys, v.Key)
 		}
-		switch {
-		case v.Marker:
-			entries[v.Key] = append(entries[v.Key], "delete marker "+v.ID)
-		case v.ID != "":
-			entries[v.Key] = append(entries[v.Key], "version "+v.ID)
-		default:
-			entries[v.Key] = append(entries[v.Key], "the key")
-		}
+		byKey[v.Key] = append(byKey[v.Key], v)
 	}
-	var left []string
 	for _, k := range keys {
-		if reported[target{s.name, k}] || c.folderOnly(s, k, entries[k]) {
+		tg, vs := target{s.name, k}, byKey[k]
+		if left.reported[tg] || c.folderOnly(s, k, vs) {
 			continue // named already, or not an object
 		}
 		why := "not a key the journal records, so not deleted"
 		if c.written[s.name][k] {
 			why = "a key the run wrote; its recovery did not remove it"
 		}
-		left = append(left, fmt.Sprintf("%s %q: still listed under the run's prefix (%s): %s", s.name, k, strings.Join(entries[k], ", "), why))
+		listed := make([]string, len(vs))
+		for i, v := range vs {
+			listed[i] = describe(v)
+		}
+		left.addKey(tg, fmt.Errorf("still listed under the run's prefix (%s): %s", strings.Join(listed, ", "), why))
 	}
-	return left
 }
 
-// folderOnly reports whether what the sweep lists of key is SeaweedFS's
-// folder, not an object: a key ending in / listed as one entry that is not
-// a delete marker, which HEAD answers as the folder headAfterDelete lets
-// through, while a listing of the key does not name it.
-func (c cleaner) folderOnly(s *store, key string, entries []string) bool {
-	if !strings.HasSuffix(key, "/") || len(entries) != 1 || strings.HasPrefix(entries[0], "delete marker") {
+// describe is an entry of the sweep as a leftover names it.
+func describe(v version) string {
+	switch {
+	case v.Marker:
+		return "delete marker " + v.ID
+	case v.ID != "":
+		return "version " + v.ID
+	}
+	return "the key" // listed by ListObjectsV2, which names no version
+}
+
+// folderOnly reports whether vs, what the sweep lists of key, is
+// SeaweedFS's folder, not an object: a key ending in / listed as one entry
+// that is not a delete marker, which HEAD answers as the folder
+// headAfterDelete lets through, while a listing of the key does not name
+// it.
+func (c cleaner) folderOnly(s *store, key string, vs []version) bool {
+	if !strings.HasSuffix(key, "/") || len(vs) != 1 || vs[0].Marker {
 		return false
 	}
 	resp, there, err := c.headAfterDelete(s, key)
