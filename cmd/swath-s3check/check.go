@@ -235,7 +235,7 @@ func (t *checkRun) list(q listQuery) (*listPage, error) {
 	}
 	p, err := parseList(resp.Body)
 	if err != nil {
-		return nil, t.notXML("ListObjectsV2", resp.Body, err)
+		return nil, t.unreadable("ListObjectsV2", resp.Body, err)
 	}
 	t.shape(q, p)
 	return p, nil
@@ -421,16 +421,24 @@ func (t *checkRun) listVersions(q versionsQuery) (*versionsPage, error) {
 	}
 	vp, err := parseVersions(resp.Body)
 	if err != nil {
-		return nil, t.notXML("ListObjectVersions", resp.Body, err)
+		return nil, t.unreadable("ListObjectVersions", resp.Body, err)
 	}
 	return vp, nil
 }
 
-// notXML judges a 200 answer that does not parse. One that holds what XML
-// 1.0 cannot carry (a C0 control, raw or as a character reference; bytes
-// that are not UTF-8) is the store's: a stop, naming the element, and the
-// listing ends there (errStopped). Anything else is an error of the check.
-func (t *checkRun) notXML(what string, body []byte, err error) error {
+// unreadable judges a 200 answer that cannot be read. Two kinds are the
+// store's, and a client sees them: one that holds what XML 1.0 cannot
+// carry (a C0 control, raw or as a character reference; bytes that are
+// not UTF-8), and one that says EncodingType url while a value in it does
+// not decode, which a client decoding as the AWS SDKs do cannot read. Each
+// is a stop, naming the element, and the listing ends there (errStopped).
+// Anything else is an error of the check.
+func (t *checkRun) unreadable(what string, body []byte, err error) error {
+	var u *undecodable
+	if errors.As(err, &u) {
+		t.deviate(stop, "a 200 answer to %s says EncodingType url, but %v", what, u)
+		return errStopped
+	}
 	elem, ok := unXML(body)
 	if !ok {
 		return err

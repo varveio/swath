@@ -65,3 +65,38 @@ func TestNotXMLForbiddenReference(t *testing.T) {
 		t.Errorf("got %s %s %v %q, want deviates stop naming NextContinuationToken", res.Verdict, res.Severity, res.Findings, res.Error)
 	}
 }
+
+// TestUndecodableEscape: a listing that says EncodingType url but holds an
+// escape that does not decode (here the key a% sent as a raw %, or a
+// versions listing's key) cannot be read by a client that decodes as the AWS SDKs
+// do. That is the store's fault, visible to the client: deviates stop,
+// exit 1, naming the element, never an error of the run.
+func TestUndecodableEscape(t *testing.T) {
+	for _, c := range []struct{ id, from, to string }{
+		{"encoding-roundtrip", "%2Fa%25</Key>", "%2Fa%</Key>"}, // the key a%
+		{"bounds-special", "%2Fa%25</Key>", "%2Fa%</Key>"},
+		{"versions-order", "%2Fx%01</Key>", "%2Fx%</Key>"}, // the key x\x01
+	} {
+		t.Run(c.id, func(t *testing.T) {
+			e := newEnv(t, quirks{})
+			e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+				if r.Method != http.MethodGet || key != "" || r.URL.Query().Get("list-type") != "2" && !r.URL.Query().Has("versions") {
+					return false
+				}
+				rec := e.f.serve(r, key)
+				w.WriteHeader(rec.Code)
+				w.Write(bytes.ReplaceAll(rec.Body.Bytes(), []byte(c.from), []byte(c.to)))
+				return true
+			})
+			res := e.check(t, c.id)
+			if f := strings.Join(res.Findings, " | "); res.Verdict != deviates || res.Severity != stop || res.Error != "" || !strings.Contains(f, "<Key>") || !strings.Contains(f, "does not decode") {
+				t.Errorf("got %s %s %q %q, want deviates stop naming <Key>", res.Verdict, res.Severity, res.Findings, res.Error)
+			}
+			if code := exit([]*result{res}, nil, false); code != 1 {
+				t.Errorf("exit %d, want 1", code)
+			}
+			e.f.setAnswer(nil)
+			e.cleanup(t)
+		})
+	}
+}

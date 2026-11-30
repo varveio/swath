@@ -61,7 +61,7 @@ func parseList(body []byte) (*listPage, error) {
 	}
 	p := &listPage{Truncated: x.IsTruncated, Token: x.NextContinuationToken, KeyCount: x.KeyCount, EncodingType: x.EncodingType}
 	for _, c := range x.Contents {
-		k, err := decode(c.Key, x.EncodingType)
+		k, err := decode("Key", c.Key, x.EncodingType)
 		if err != nil {
 			return nil, err
 		}
@@ -69,7 +69,7 @@ func parseList(body []byte) (*listPage, error) {
 		p.Objects = append(p.Objects, listObject{Key: k, Size: c.Size, LastModified: c.LastModified, ETag: c.ETag})
 	}
 	for _, c := range x.CommonPrefixes {
-		k, err := decode(c.Prefix, x.EncodingType)
+		k, err := decode("Prefix", c.Prefix, x.EncodingType)
 		if err != nil {
 			return nil, err
 		}
@@ -121,14 +121,14 @@ func parseVersions(body []byte) (*versionsPage, error) {
 	}
 	p := &versionsPage{Truncated: x.IsTruncated, NextVersionID: x.NextVersionIDMarker}
 	var err error
-	if p.NextKeyMarker, err = decode(x.NextKeyMarker, x.EncodingType); err != nil {
+	if p.NextKeyMarker, err = decode("NextKeyMarker", x.NextKeyMarker, x.EncodingType); err != nil {
 		return nil, err
 	}
 	for _, e := range x.Entries {
 		if e.XMLName.Local != "Version" && e.XMLName.Local != "DeleteMarker" {
 			continue
 		}
-		k, err := decode(e.Key, x.EncodingType)
+		k, err := decode("Key", e.Key, x.EncodingType)
 		if err != nil {
 			return nil, err
 		}
@@ -138,16 +138,29 @@ func parseVersions(body []byte) (*versionsPage, error) {
 }
 
 // decode undoes encoding-type=url as the AWS SDKs do (form encoding: '+'
-// is a space).
-func decode(s, encoding string) (string, error) {
+// is a space) on the text of element elem. A value that does not decode
+// is an undecodable.
+func decode(elem, s, encoding string) (string, error) {
 	if encoding != "url" {
 		return s, nil
 	}
 	d, err := url.QueryUnescape(s)
 	if err != nil {
-		return "", fmt.Errorf("%q: %w", s, err)
+		return "", &undecodable{elem, s, err}
 	}
 	return d, nil
+}
+
+// undecodable is a value an answer says it url-encoded (EncodingType url)
+// that does not decode, such as a raw % in a key: the element holding it,
+// the value as sent, and why.
+type undecodable struct {
+	elem, value string
+	err         error
+}
+
+func (e *undecodable) Error() string {
+	return fmt.Sprintf("<%s> %s does not decode (%v)", e.elem, quoteKey(e.value), e.err)
 }
 
 // errorCode is the Code of an S3 error body, "" if none.
