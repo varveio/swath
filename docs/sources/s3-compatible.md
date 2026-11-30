@@ -29,27 +29,42 @@ that was skipped or not judged (a key the store refused, an answer it could not 
 cell names it rather than count it as a pass; `read-only` marks the groups a store that cannot be written
 does not run. A deviation is **silent** when a
 client that follows S3's rules gets wrong output and cannot tell, **stop** when it gets an answer it can see is
-wrong, and **minor** when a listing is not harmed. **Differs** is unlike AWS where AWS promises nothing. Every
-row but AWS S3's comes from a run of the checker at `b9219428` on 2026-11-29, 20:20 to 21:00 UTC, from one
-4-vCPU Linux host, with `-costly` and a versioned bucket where the store versions; the local stores ran the
-images pinned in `scripts/ci/s3check-local.sh` or listed under [The stores](#the-stores), and the hosted
-services do not disclose their versions.
+wrong, and **minor** when a listing is not harmed. **Differs** is unlike AWS where AWS promises nothing. Where
+a check's findings differ in severity, the cell gives each finding its own.
+
+Every row but AWS S3's and `swath-replay`'s comes from one run of the checker on 2026-11-29, from one 4-vCPU
+Linux host, with `-costly` and a versioned bucket where the store versions; the local stores ran the images
+pinned in `scripts/ci/s3check-local.sh` or listed under [The stores](#the-stores), and the hosted services do
+not disclose their versions. The R2, Tigris, Ceph RGW, LocalStack, Garage, moto and s3proxy runs started between
+20:24 and 20:32 UTC, with a build of `b9219428`. The MinIO, SeaweedFS and versitygw runs started between 20:14
+and 20:19 UTC, with a build of `5c0ee0b2` that had uncommitted changes, which the receipts do not record; the
+commits between `5c0ee0b2` and `b9219428` change documentation and a CI script, not the checker's source.
+One cell is not its receipt's verdict: R2's `nfd-nfc-distinct` receipt says `deviates silent`, the verdict that
+build gave one key listed for two spellings; the checker now gives `differs` where the two spellings are one
+object, as on R2, and the table gives that.
+
+AWS S3's row comes from an earlier build of the checker, run on 2026-11-29 at 13:45 UTC, before the changes
+that made it this one; that build is not a commit of this repository. It ran 27 checks (one since removed),
+`key-charset` did not plant its empty-segment key (`d//x`), and `conditional-put` read nothing back, so whether
+a refused conditional write changed the object was not judged on AWS. The row is to be replaced by a run of the
+current checker. The `swath-replay` row has no receipt: it is what the test `TestSwathReplay` asserts of
+`swath-replay` serving the keys `-fixture` writes, judged by a `-read-only` run.
 
 | Store | Keys and order | Start keys | Pages | Folders | Versions | Writes |
 |---|---|---|---|---|---|---|
 | [AWS S3](#aws-s3), `us-east-1` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| [Cloudflare R2](#cloudflare-r2) | not byte order (stop); NFC look-alikes are one object (differs), so keys are missing from listings (silent); refuses `.` and `..` segments (differs) | keys at or before the bound returned (stop) | ✓ | NFD and NFC folders merged (silent); a marker after its folder's keys (stop); one listing answers 500 | no versioning | `If-Match` on a missing key is 412 (stop) |
-| [Tigris](#tigris) | stores a 1,025-byte key (differs) | ✓ | text tokens skip keys (silent), and repeat tokens and a key (stop); `max-keys` above 1,000 honored (minor) | a folder marker ends a page as final (silent) | text markers skip entries; versions and markers not one sequence (silent) | ✓ |
-| [MinIO](#minio) | 2 random-corpus keys missing (silent); refuses empty, `.` and `..` segments and 1,024-byte keys (differs) | inside a folder (silent); 1,024-byte bounds skipped (keys refused) | ✓ | a folder marker ends a page as final (silent) | ✓ | ✓ |
+| [Cloudflare R2](#cloudflare-r2) | not byte order (stop); a prefix matches keys by their NFC form (silent); the NFD and NFC spellings of a name are one object (differs), so checks that plant both and expect both listed find one missing (silent); refuses `.` and `..` segments (differs) | keys at or before the bound returned (stop) | ✓ | a prefix matches folders by their NFC form, and the NFD and NFC spellings of a folder are one (silent); keys and common prefixes not in byte order (stop); one listing answers 500, the rest of `delimiter-spellings` not judged | no versioning | `If-Match` on a missing key is 412 (stop) |
+| [Tigris](#tigris) | stores a 1,025-byte key (differs) | ✓ | text tokens: at `max-keys` 1 a token repeats (stop); at `max-keys` 2 keys skipped (silent) and one sent twice (stop); `max-keys` above 1,000 honored (minor) | a folder marker ends a page as final (silent) | text markers skip entries (silent); versions sent before delete markers, not one sequence (differs) | ✓ |
+| [MinIO](#minio) | 2 random-corpus keys missing (silent); refuses empty, `.` and `..` segments and 1,024-byte keys (differs) | inside a folder (silent); 1,024-byte bounds skipped (keys refused) | ✓ | at `max-keys` 1, the page after a common prefix is empty and final (silent); a folder marker ends a page as final (silent) | ✓ | ✓ |
 | [Ceph RGW](#ceph-rgw), RADOS | an invalid-UTF-8 prefix echoed raw, not XML (stop) | ✓ | tokens holding control characters, not XML (stop) | ✓ | the echoed `KeyMarker` unencoded, not XML (stop) | `If-Match` with the quoted ETag, and on a missing key, is 412 (stop) |
-| [LocalStack](#localstack) 4.14.0 | stores NUL; an invalid-UTF-8 prefix lists nothing (differs) | byte order (silent) | keys missing (silent), then 500; 1,001 keys (minor) | common prefixes out of byte order; the bound's folder returned (stop) | raw markers, not XML (stop); delete markers before versions (differs) | ✓ |
-| [LocalStack](#localstack) 3.8 | stores NUL; an invalid-UTF-8 prefix lists nothing (differs) | byte order; `start-after` decoded twice (silent) | repeated tokens, a key sent twice (stop); at `max-keys` 2, where tokens do not repeat, keys missing (silent); 1,001 keys (minor) | common prefixes out of byte order; the bound's folder returned (stop) | raw markers, not XML (stop); delete markers before versions (differs) | `If-Match` with a wrong ETag, or on a missing key, writes (silent) |
+| [LocalStack](#localstack) 4.14.0 | stores NUL; an invalid-UTF-8 prefix lists nothing (differs) | compared with keys URL-encoded (silent) | keys missing (silent), then 500; 1,001 keys (minor) | common prefixes out of byte order; the bound's folder returned (stop) | raw markers, not XML (stop); delete markers before versions (differs) | ✓ |
+| [LocalStack](#localstack) 3.8 | stores NUL; an invalid-UTF-8 prefix lists nothing (differs) | compared with keys URL-encoded (silent) | at `max-keys` 1 a token repeats (stop); at `max-keys` 2, where tokens do not repeat, keys missing (silent) and, with a delimiter, one sent twice (stop); 1,001 keys (minor) | common prefixes out of byte order; the bound's folder returned (stop) | raw markers, not XML (stop); delete markers before versions (differs) | `If-Match` with a wrong ETag, or on a missing key, writes (silent) |
 | [SeaweedFS](#seaweedfs) 4.55 | `//` folded (silent); refuses `.` and `..` segments (differs); a 1,024-byte key answers 503, an invalid-UTF-8 prefix 500 (not judged) | 1,024-byte bounds skipped (keys answer 503) | ✓ | ✓ | ✓ | ✓ |
-| [versitygw](#versitygw) 1.11.0 | `//` folded (silent); refuses `.` and `..` segments and 1,024-byte keys (differs); NUL answers 500 (not judged); an invalid-UTF-8 prefix matched as raw bytes (differs) | 1,024-byte bounds skipped (keys refused) | repeated tokens, a key sent twice (stop); at `max-keys` 2, where tokens do not repeat, keys missing (silent) | ✓ | control characters renamed (silent) | ✓ |
+| [versitygw](#versitygw) 1.11.0 | `//` folded (silent); refuses `.` and `..` segments and 1,024-byte keys (differs); NUL answers 500 (not judged); an invalid-UTF-8 prefix matched as raw bytes (differs) | 1,024-byte bounds skipped (keys refused) | at `max-keys` 1 a token repeats (stop); at `max-keys` 2, where tokens do not repeat, keys missing (silent) and one sent twice (stop) | ✓ | control characters renamed (silent) | ✓ |
 | [Garage](#garage) 2.1.0 | stores NUL and 1,025-byte keys (differs) | ✓ | ✓ | the bound's folder returned (stop) | no versioning | `If-None-Match: *` overwrites; `If-Match` with a wrong ETag, or on a missing key, writes (silent) |
 | [moto](#moto) 5.2.6.dev0 | stores NUL and 1,025-byte keys; refuses a key ending in a newline; an invalid-UTF-8 prefix lists nothing (differs) | ✓ | 1,001 keys (minor) | ✓ | `encoding-type` ignored, not XML (stop) | ✓ |
 | [s3proxy](#s3proxy) | UTF-16 order (stop); refuses empty, `.` and `..` segments (differs) | ✓ | UTF-16 order (stop) | ✓ | ✓ | ✓ |
-| `swath-replay` | `key-charset` and `nfd-nfc-distinct` skipped (they write); the rest ✓ | ✓ | ✓ | ✓ | read-only | read-only |
+| `swath-replay` (no receipt; `TestSwathReplay`) | `key-charset` and `nfd-nfc-distinct` skipped (they write); the rest ✓ | ✓ | ✓ | ✓ | read-only | read-only |
 
 Not yet run with `swath-s3check`: Backblaze B2 (what earlier checks found is under
 [S3-compatible stores](s3.md#s3-compatible-stores) on the S3 page) and Wasabi.
@@ -61,27 +76,16 @@ and `max-keys-cap`; **folders** is `delimiter-spellings`, `prefixes-encoded-orde
 `delimiter-start-after`; **versions** is the three `versions-*` checks; **writes** is `conditional-put` and
 `metadata`. `swath-s3check -list` gives each check's rule and, for a documented one, the AWS page that states it.
 
-AWS S3's row comes from a run of the checker at `fca0386f`, earlier that day; a run at `b9219428` is pending.
-Since `fca0386f` the checker reports an entry at or before `start-after` as a stop,
-not silent, a 200 whose body holds what XML 1.0 cannot carry as a stop, not an error (the checks ask for
-`encoding-type=url`, under which AWS encodes what it returns; without it AWS
-[warns](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectVersions.html) that such keys can make a
-response XML 1.0 parsers refuse), the three rules AWS documents (1,000 keys a page; no common prefix at or
-before `start-after`; common prefixes in byte order) as deviations, not differences, and Garage's 403 to a
-signed invalid-UTF-8 prefix, when the same credentials list a valid one, as the refusal AWS gives, so it
-conforms. Those readings apply to the AWS row as well. Since `b9219428` the checker reports a store that holds
-the NFD and NFC spellings of a name as one key (`nfd-nfc-distinct`, whose basis is established) as a
-difference, not a silent deviation; the R2 cell uses that reading. A repeated continuation token is a stop, as
-a client can see it; where the table says keys are missing beside it, a listing at another page size, whose
-tokens did not repeat, left them out.
+A repeated continuation token is a stop, as a client can see it; where a cell names keys missing beside it, a
+listing at another page size, whose tokens did not repeat, left them out.
 
 ## The stores
 
 ### AWS S3
 
-The reference. Two scratch buckets in `us-east-1`, one with versioning on, signed with temporary credentials:
-all 27 checks of that run conform (1,734 PUTs, 1,954 requests; one of them, a race of a plain PUT with a
-multipart upload, has since been removed). A check that fails on AWS needs investigating: the check, or AWS, has
+The reference. Two scratch buckets in `us-east-1`, one with versioning on, signed with temporary credentials,
+checked by the earlier build described [above](#results): all 27 checks of that run conform (1,734 PUTs, 1,954
+requests; one of them, a race of a plain PUT with a multipart upload, has since been removed). A check that fails on AWS needs investigating: the check, or AWS, has
 changed. The first run on AWS corrected two checks: AWS refuses a key holding NUL, and a signed request whose
 prefix is not valid UTF-8 is refused (403), while unsigned it is read as U+FFFD.
 
@@ -89,7 +93,10 @@ prefix is not valid UTF-8 is refused (403), while unsigned it is read as U+FFFD.
 
 An account endpoint, region `auto`, no versioning. Its listing order is not byte order: a key that is a prefix
 of another sorts among the keys it begins, and keys sort by their Unicode NFC form. `start-after`, prefixes and
-delimiters follow that order and form, so keys are skipped without a sign. **Swath lists R2 folder by folder**
+delimiters follow that order and form, so keys are skipped without a sign. R2 keeps one object for the NFD and
+NFC spellings of a name, which `nfd-nfc-distinct` reports as a difference (AWS keeps both, without promising
+to), while `order-unnormalized`, `prefixes-encoded-order` and `order-random`, which plant both spellings and
+expect both listed, report the folded one as missing (silent). **Swath lists R2 folder by folder**
 by default ([Cloudflare R2](s3.md#cloudflare-r2)), which these checks do not exercise. By key ranges, one live
 listing of 40 folders, each with a marker, exited 0 with all 40 markers missing.
 
@@ -116,9 +123,12 @@ checked that way.
 
 ### Ceph RGW
 
-A single-node cluster in Docker (`quay.io/ceph/demo:latest-squid`: RGW 19.2.0 on BlueStore, and RGW 19.2.3
-against the same cluster), the bucket index in 11, 7 and 1 shards: the same results each time, and 20 checks
-conform. With `encoding-type=url`, RGW does not encode the `Prefix` and `KeyMarker` it echoes from the request,
+A single-node cluster in Docker (`quay.io/ceph/demo:latest-squid`: RGW 19.2.0 on BlueStore), the bucket index
+in 11 shards: the row is that run, in which 20 of 26 checks conform. Four runs with an earlier build of the
+checker (`fca0386f`), which ended five checks in an error where this one stops, answered alike: 11, 7 and 1
+index shards, and an RGW 19.2.3 against the same cluster, whose OSD (and so the bucket-index code that runs in
+it) stayed 19.2.0. They show the shard count and that RGW release changed nothing that build saw; they were not
+judged by the current checker. With `encoding-type=url`, RGW does not encode the `Prefix` and `KeyMarker` it echoes from the request,
 nor the continuation tokens, though it encodes the `NextKeyMarker` it sends (the echoed `KeyMarker` of
 `…/x\x01` comes back as `…/x&#x01;`, the `NextKeyMarker` before it as `…%2Fx%01`), so a key holding a control
 character or U+FFFF comes back as XML that XML 1.0 forbids, which strict parsers refuse; read leniently, those
@@ -128,8 +138,10 @@ SQLite backend (`dbstore`) fails many more checks; that is not how Ceph is deplo
 
 ### LocalStack
 
-`localstack/localstack:3.8` and `4.14.0`, the last tag that starts without an auth token. 3.8 decodes
-`start-after` twice, so a key holding `%` used as a start key skips keys; 4.14.0 does not.
+`localstack/localstack:3.8` and `4.14.0`, the last tag that starts without an auth token. With
+`encoding-type=url`, both compare `start-after` with each key URL-encoded rather than with its bytes, so after
+`q:7` they skip `q:8` (encoded `q%3A8`, which sorts before `q:7`). 4.14.0 encodes the bound too; 3.8 compares it
+as sent, so it also returns keys at or before a bound holding a space or `%`, and skips one after `a%2Bb`.
 
 ### SeaweedFS
 
