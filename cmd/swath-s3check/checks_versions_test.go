@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // TestVersionsAfterStop: a versions walk that stops early at one page size
@@ -68,4 +69,31 @@ func TestVersionsKindInIdentity(t *testing.T) {
 	if tt.sameEntries(1, got, want) {
 		t.Error("a delete marker listed as a version counted as the same entry")
 	}
+}
+
+// TestVersionsWriteOutcomeUnknown: a versions-bucket PUT answered 500 may
+// have made a version (here it did), so the retry that succeeds leaves one
+// the checker has no id for, and a correct listing would show an "extra"
+// entry. The fixture is then not known: the check is an error, not a
+// deviation, and the cleanup still removes the unrecorded version.
+func TestVersionsWriteOutcomeUnknown(t *testing.T) {
+	defer func(p time.Duration) { patience = p }(patience)
+	patience = 200 * time.Millisecond // the PUT is sent again, and the second succeeds
+	e := newEnv(t, quirks{})
+	answered := false
+	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+		if answered || r.Method != http.MethodPut || !strings.HasSuffix(key, "/versions-order/m") {
+			return false
+		}
+		answered = true
+		e.f.serve(r, key) // stored, and answered as failed
+		xmlError(w, 500, "InternalError")
+		return true
+	})
+	res := e.check(t, "versions-order")
+	if res.Verdict != failed || len(res.Findings) > 0 {
+		t.Errorf("got %s %v %q, want an error and no findings", res.Verdict, res.Findings, res.Error)
+	}
+	e.f.setAnswer(nil)
+	e.assertNothingLeft(t, e.cleanup(t))
 }

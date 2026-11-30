@@ -33,15 +33,31 @@ func (t *checkRun) writeHistory() ([]version, error) {
 	byKey := map[string][]version{}
 	for _, h := range history {
 		k := t.key(h.name)
-		var resp *response
-		var err error
-		if h.del {
-			resp, err = t.patiently(func() (*response, error) { return t.del(t.vers, k) })
-		} else {
-			resp, err = t.putPatiently(t.vers, k, []byte(h.name))
-		}
-		if err != nil {
+		// A write answered with a server error may still have made a version
+		// (AWS documents that a 500 can leave the request done): a retry's
+		// success would then leave a version the history has no id for, and
+		// a correct listing would show it as extra. The fixture is then not
+		// known, and is not judged; the journal sends the cleanup to recover
+		// the key.
+		var unknown *response
+		resp, err := t.patiently(func() (*response, error) {
+			var resp *response
+			var err error
+			if h.del {
+				resp, err = t.del(t.vers, k)
+			} else {
+				resp, err = t.put(t.vers, k, []byte(h.name), nil)
+			}
+			if err == nil && resp.Status/100 == 5 && !slowedDown(resp) && unknown == nil {
+				unknown = resp
+			}
+			return resp, err
+		})
+		switch {
+		case err != nil:
 			return nil, err
+		case unknown != nil:
+			return nil, fmt.Errorf("writing %q: answered %d %s, which may have made a version the history cannot name", h.name, unknown.Status, errorCode(unknown.Body))
 		}
 		id := resp.Header.Get("X-Amz-Version-Id")
 		if !h.del && refuses(resp) {
