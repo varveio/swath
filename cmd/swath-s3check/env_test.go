@@ -60,12 +60,14 @@ func newEnv(t *testing.T, q quirks) *env {
 	e := &env{f: f, stores: map[string]*store{bucketStore: mk(bucketStore, "bkt"), versionsStore: mk(versionsStore, "vbkt")},
 		jpath: filepath.Join(t.TempDir(), "run.journal"), mk: mk}
 	const root = "swath-s3check/20261129T120000Z-beef/" // a run's prefix, as report.golden shows it
-	var err error
-	if e.j, err = createJournal(e.jpath, root, e.stores[bucketStore], e.stores[versionsStore]); err != nil {
+	jf, err := os.Create(e.jpath)
+	if err != nil {
 		t.Fatal(err)
 	}
-	e.j.f = unsynced{e.j.f}
-	t.Cleanup(func() { _ = e.j.close() }) // an open file keeps Windows from removing the temp dir
+	t.Cleanup(func() { _ = jf.Close() }) // an open file keeps Windows from removing the temp dir
+	if e.j, err = startJournal(unsynced{jf}, root, e.stores[bucketStore], e.stores[versionsStore]); err != nil {
+		t.Fatal(err)
+	}
 	e.r = &runner{bucket: e.stores[bucketStore], vers: e.stores[versionsStore], root: root, j: e.j, scrub: scrubber(secretsOf(canary), nil), timeout: 5 * time.Second, patience: testPatience}
 	return e
 }
@@ -74,7 +76,7 @@ func newEnv(t *testing.T, q quirks) *env {
 // disk: what the tests read back is the same, and a full catalog run
 // appends thousands of lines (about 3 ms a sync on a shared disk, more on
 // Windows). TestJournalSyncsEachLine and the end-to-end tests (newCLI) keep
-// the run's own journal, which syncs each line.
+// the run's own journal (createJournal), which syncs each line.
 type unsynced struct{ journalFile }
 
 func (unsynced) Sync() error { return nil }

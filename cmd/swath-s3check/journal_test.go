@@ -147,8 +147,9 @@ func (f *syncLog) synced(line string) (all, has bool) {
 
 // TestJournalSyncsEachLine: a write's intent is on the disk before its
 // request is sent, and its outcome before the next one: the journal syncs
-// each line it appends. A run's journal is the file createJournal opens,
-// synced as such (the other tests' unsynced wrapper is theirs).
+// each line it appends, its header's too. A run's journal is the file
+// createJournal opens, synced as such (the other tests' unsynced wrapper is
+// theirs).
 func TestJournalSyncsEachLine(t *testing.T) {
 	j, err := createJournal(filepath.Join(t.TempDir(), "run.journal"), "root/")
 	if err != nil {
@@ -161,7 +162,10 @@ func TestJournalSyncsEachLine(t *testing.T) {
 
 	e := newEnv(t, quirks{})
 	log := &syncLog{}
-	e.j.f = log
+	if e.j, err = startJournal(log, e.r.root, e.stores[bucketStore], e.stores[versionsStore]); err != nil {
+		t.Fatal(err)
+	}
+	e.r.j = e.j
 	var early []string
 	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
 		if r.Method == http.MethodPut {

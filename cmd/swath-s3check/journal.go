@@ -78,18 +78,27 @@ func createJournal(path, root string, stores ...*store) (*journal, error) {
 		os.Remove(path)
 		return nil, err
 	}
+	j, err := startJournal(f, root, stores...)
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return j, nil
+}
+
+// startJournal is a journal appending to f, its header written: a line
+// binding each store, then the root's.
+func startJournal(f journalFile, root string, stores ...*store) (*journal, error) {
 	j := &journal{f: f}
 	for _, s := range stores {
 		if s == nil {
 			continue
 		}
 		if err := j.add(entry{Store: s.name, Op: opStore, Key: s.identity()}); err != nil {
-			f.Close()
 			return nil, err
 		}
 	}
 	if err := j.add(entry{Op: opRoot, Key: root}); err != nil {
-		f.Close()
 		return nil, err
 	}
 	return j, nil
