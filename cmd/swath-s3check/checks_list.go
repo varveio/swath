@@ -227,7 +227,7 @@ func checkNFDNFCDistinct(t *checkRun) error {
 	if err != nil && !stopped {
 		return err
 	}
-	var read []string // each spelling's body, as GET answers it
+	read := map[string]string{} // each spelling's key whose GET answers 200, and its body
 	for name, body := range map[string]string{nfd: "nfd", nfc: "nfc"} {
 		resp, err := t.get(t.bucket, t.key(name))
 		switch {
@@ -240,14 +240,20 @@ func checkNFDNFCDistinct(t *checkRun) error {
 			t.differ("GET %s: %d %q, want 200 %q (one object for both spellings)", quote(name), resp.Status, resp.Body, body)
 		}
 		if resp.Status == 200 {
-			read = append(read, string(resp.Body))
+			read[t.key(name)] = string(resp.Body)
 		}
 	}
-	// One key listed is the fold only when both spellings read as one
-	// object; where each reads as its own, the listing leaves one out.
+	// One key listed for both spellings is the fold when the store keeps
+	// one object for them, read back either way: both spellings answer
+	// the body put last (R2, which folds on write and on read), or the
+	// listed one answers and the other is not found (a store that folds on
+	// write only). Where each spelling answers its own body, the store
+	// keeps two objects and the listing leaves one out: a silent deviation.
+	two := read[t.key(nfd)] == "nfd" && read[t.key(nfc)] == "nfc"
+	readable := func(k string) bool { _, ok := read[k]; return ok }
 	switch {
 	case stopped:
-	case len(got) == 1 && slices.Contains(keys, got[0]) && len(read) == 2 && read[0] == read[1]:
+	case len(got) == 1 && slices.Contains(keys, got[0]) && readable(got[0]) && !two:
 		t.differ("the listing holds one key, %s, for both spellings", quote(t.rel(got[0])))
 	default:
 		t.expect("listing", got, keys)

@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -13,6 +14,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // TestLongKeyBoundsOperational: a 429, SlowDown or refused credentials on
@@ -247,4 +250,32 @@ func TestNFDNFCListingHidesOne(t *testing.T) {
 	if code := exit([]*result{res}, nil, false); code != 1 {
 		t.Errorf("exit %d, want 1", code)
 	}
+}
+
+// TestNFDNFCFoldedOnWrite: a store that folds the NFD spelling into the
+// NFC one when it is written, and not when it is read (the NFD spelling is
+// stored as NFC; GET of the NFD spelling answers 404; the listing holds the
+// NFC key alone), keeps one object for both spellings: a fold, which only
+// differs (exit 0), as R2's fold on write and read does.
+func TestNFDNFCFoldedOnWrite(t *testing.T) {
+	e := newEnv(t, quirks{})
+	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+		if r.Method != http.MethodPut || !strings.Contains(key, "pair-café") {
+			return false
+		}
+		rec := e.f.serve(r, norm.NFC.String(key))
+		maps.Copy(w.Header(), rec.Header())
+		w.WriteHeader(rec.Code)
+		w.Write(rec.Body.Bytes())
+		return true
+	})
+	res := e.check(t, "nfd-nfc-distinct")
+	if f := strings.Join(res.Findings, " | "); res.Verdict != differs || !strings.Contains(f, "one key, \"pair-café\", for both spellings") {
+		t.Errorf("got %s %s %q %q, want differs: one key for both spellings", res.Verdict, res.Severity, res.Findings, res.Error)
+	}
+	if code := exit([]*result{res}, nil, false); code != 0 {
+		t.Errorf("exit %d, want 0", code)
+	}
+	e.f.setAnswer(nil)
+	e.assertNothingLeft(t, e.cleanup(t))
 }
