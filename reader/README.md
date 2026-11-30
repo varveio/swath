@@ -191,8 +191,12 @@ count of unreadable entries as `Unlocated` only when
 the listing reached the end of its scope with no filter and no exclusion. A key is absent only inside the scope
 and when `Unlocated` is 0, never at or under a local entry of unknown kind (`listing.KindUnknown`, which may be a
 directory the listing did not read), and never below a symbolic link, which no listing follows (unknown, with
-`ErrNotDirectory`); a question outside the scope is unknown (`ErrOutOfScope`). The listing's own gaps stay
-unlocated: a walk hands on no `Unread`, and a summary target is `Complete` only when `Unlocated` is 0 and its
+`ErrNotDirectory`); a question outside the scope is unknown (`ErrOutOfScope`). On a refreshed version whose listing
+proves nothing absent, a question about a key or prefix whose keys, and the names on the way to them, lie wholly in
+refreshed ranges is proven by those complete reads: its evidence narrows its scope to that key or prefix with
+`Unlocated` 0, so a missing name there is absent, a missing directory `ErrNotFound`, and a walk or summary target
+complete; a question reaching any other key keeps the listing's scope and count. The listing's own gaps stay
+unlocated: a walk hands on no `Unread`, and a summary target is `Complete` only when its question is proven and its
 key's state is known. The view checks every value it reads (a missing column, a negative size, a local kind swath
 does not write), not every part's schema: an application admitting an inventory runs `Dataset.CheckSchema` first.
 A call that fails returns an error of one of the contract's classes with its cause wrapped: data the reader refuses

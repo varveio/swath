@@ -513,8 +513,10 @@ d, err := reader.OpenDirVersion(ctx, ds, res.ManifestSHA256, seekparquet.OpenOpt
   ([the `swath` extension](dataset.md#the-swath-extension)).
 - **Reading a version.** `reader.OpenDirVersion` opens a version by its digest and `view.Open` answers from it. An
   answer's evidence is the oldest window among the listing's and the refreshed ranges its keys touch, so a lookup
-  or walk inside a refreshed directory is dated by that walk. Page tokens are bound to `manifest.json`: a token
-  continues by key at a later version, and one from another dataset is refused.
+  or walk inside a refreshed directory is dated by that walk. A question whose keys lie wholly in refreshed ranges
+  is proven by those complete reads even where the listing had gaps elsewhere: its evidence narrows to its key or
+  prefix with `Unlocated` 0. Page tokens are bound to `manifest.json`: a token continues by key at a later version,
+  and one from another dataset is refused.
 
 ## Run the command line
 

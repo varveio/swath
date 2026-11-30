@@ -1,0 +1,253 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package view
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	seekparquet "github.com/varveio/seekparquet/go"
+
+	"github.com/varveio/swath/reader"
+	"github.com/varveio/swath/reader/listing"
+)
+
+// refreshedAt is the window of the fixtures' refresh of "f/".
+var refreshedAt = [2]time.Time{
+	time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC),
+	time.Date(2026, 11, 12, 10, 0, 5, 0, time.UTC),
+}
+
+// gappedTree is a local tree beside "f/": an unrefreshed directory "e/",
+// a name "f.txt" that sorts between "f" and "f/", and a file "g".
+func gappedTree(withF bool) []rec {
+	entry := func(key, kind string) rec {
+		return rec{key: key, kind: kind, size: ptr[int64](1), modified: ptr(base)}
+	}
+	rs := []rec{entry("e/", "dir"), entry("e/x", "file"), entry("f.txt", "file")}
+	if withF {
+		rs = append(rs, entry("f/", "dir"), entry("f/sub/", "dir"), entry("f/sub/y", "file"), entry("f/x", "file"))
+	}
+	return append(rs, entry("g", "file"))
+}
+
+// refreshedVersion writes rs as a local listing that could not read one
+// entry, and a later version of it in which "f/" was listed again (the
+// key "f" and the keys under "f/", as package refresh replaces them, at
+// refreshedAt), and returns that version's inventory.
+func refreshedVersion(t *testing.T, rs []rec) *Inventory {
+	t.Helper()
+	ext := coverage(extension(reader.LocalV1), map[string]any{"complete": false, "unreadable": 1})
+	dir := write(t, fixture{id: reader.LocalV1, ext: ext, rows: rs})
+
+	initial, err := os.ReadFile(filepath.Join(dir, seekparquet.ManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := seekparquet.ParseManifest(initial, seekparquet.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exts map[string]map[string]any
+	if err := json.Unmarshal(m.Extensions, &exts); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(initial)
+	exts[reader.Extension]["initial_manifest_sha256"] = hex.EncodeToString(sum[:])
+	var ranges []map[string]any
+	for _, r := range [][2]string{{"f", "f\x00"}, {"f/", "f0"}} {
+		ranges = append(ranges, map[string]any{"start_key_base64": []byte(r[0]), "end_key_base64": []byte(r[1]),
+			"listing_started_at": refreshedAt[0], "listing_finished_at": refreshedAt[1]})
+	}
+	exts[reader.Extension]["refreshed_ranges"] = ranges
+	if m.Extensions, err = json.Marshal(exts); err != nil {
+		t.Fatal(err)
+	}
+	b, err := seekparquet.MarshalManifest(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum = sha256.Sum256(b)
+	version := hex.EncodeToString(sum[:])
+	if err := os.MkdirAll(filepath.Join(dir, "manifests"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "manifests", version+".json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := reader.OpenDirVersion(context.Background(), dir, version, seekparquet.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	inv, err := Open(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inv
+}
+
+// proven checks that e proves absence over scope alone, as of the
+// refresh: Unlocated 0, Scope narrowed to scope, the refresh's window.
+func proven(t *testing.T, what string, e listing.Evidence, scope string) {
+	t.Helper()
+	if e.Unlocated == nil || *e.Unlocated != 0 || !bytes.Equal(e.Scope, []byte(scope)) {
+		t.Errorf("%s: evidence over %q with %s unlocated, want %q with 0", what, e.Scope, count(e.Unlocated), scope)
+	}
+	if e.Started == nil || e.Finished == nil || !e.Started.Equal(refreshedAt[0]) || !e.Finished.Equal(refreshedAt[1]) {
+		t.Errorf("%s: evidence %v to %v, want the refresh's window", what, e.Started, e.Finished)
+	}
+}
+
+// gapped checks that e is the listing's own: the whole scope, with its
+// one unlocated entry.
+func gapped(t *testing.T, what string, e listing.Evidence) {
+	t.Helper()
+	if e.Unlocated == nil || *e.Unlocated != 1 || len(e.Scope) != 0 {
+		t.Errorf("%s: evidence over %q with %s unlocated, want the listing's 1 over the whole scope", what, e.Scope, count(e.Unlocated))
+	}
+}
+
+func count(n *int64) string {
+	if n == nil {
+		return "nil"
+	}
+	return strconv.FormatInt(*n, 10)
+}
+
+// TestRefreshedRangeProves: in a version whose listing could not read one
+// entry elsewhere, the keys a complete refresh of "f/" restated are proven
+// by it: a missing name under "f/" is absent, a missing directory there
+// is ErrNotFound, and a walk and summary of "f/" are complete, each with
+// its evidence narrowed to the question. Under the unrefreshed "e/", and
+// for a question that reaches keys outside the refresh ("f", whose prefix
+// holds "f.txt", the root, "e/" and "f/" together), the listing's gap
+// still applies.
+func TestRefreshedRangeProves(t *testing.T) {
+	ctx := context.Background()
+	inv := refreshedVersion(t, gappedTree(true))
+	noop := func(listing.WalkBatch) error { return nil }
+
+	r, err := inv.Lookup(ctx, []byte("f/missing"))
+	if err != nil || r.State != listing.LookupAbsent {
+		t.Fatalf("Lookup f/missing: %v, %v; want absent", r.State, err)
+	}
+	proven(t, "Lookup f/missing", r.Evidence, "f/missing")
+	r, err = inv.Lookup(ctx, []byte("e/missing"))
+	if err != nil || r.State != listing.LookupUnknown || r.Reason != nil {
+		t.Fatalf("Lookup e/missing: %v (%v), %v; want unknown", r.State, r.Reason, err)
+	}
+	gapped(t, "Lookup e/missing", r.Evidence)
+	if r, err = inv.Lookup(ctx, []byte("f")); err != nil || r.State != listing.LookupPresent {
+		t.Fatalf("Lookup f: %v, %v; want present", r.State, err)
+	}
+	gapped(t, "Lookup f", r.Evidence)
+
+	if _, err := inv.Page(ctx, listing.PageRequest{Prefix: []byte("f/nope/"), Limit: 5}); !errors.Is(err, listing.ErrNotFound) {
+		t.Errorf("Page f/nope/: %v, want ErrNotFound", err)
+	}
+	if _, err := inv.Walk(ctx, listing.WalkRequest{Prefix: []byte("f/nope/")}, noop); !errors.Is(err, listing.ErrNotFound) {
+		t.Errorf("Walk f/nope/: %v, want ErrNotFound", err)
+	}
+	if p, err := inv.Page(ctx, listing.PageRequest{Prefix: []byte("e/nope/"), Limit: 5}); err != nil || len(p.Entries) != 0 {
+		t.Errorf("Page e/nope/: %d entries, %v; want an empty page", len(p.Entries), err)
+	}
+	if s, err := inv.Walk(ctx, listing.WalkRequest{Prefix: []byte("e/nope/")}, noop); err != nil || s.Complete {
+		t.Errorf("Walk e/nope/: complete %v, %v; want an incomplete empty walk", s.Complete, err)
+	}
+
+	page, err := inv.Page(ctx, listing.PageRequest{Prefix: []byte("f/"), Limit: 1})
+	if err != nil || page.Next == "" {
+		t.Fatalf("Page f/: %+v, %v", page, err)
+	}
+	proven(t, "Page f/", page.Evidence, "f/")
+	if page, err = inv.Page(ctx, listing.PageRequest{Prefix: []byte("f/"), Limit: 1, Token: page.Next}); err != nil {
+		t.Fatal(err)
+	}
+	proven(t, "Page f/, its next page", page.Evidence, "f/")
+
+	for _, tc := range []struct {
+		prefix   string
+		complete bool
+	}{{"f/", true}, {"f/sub/", true}, {"e/", false}, {"", false}} {
+		s, err := inv.Walk(ctx, listing.WalkRequest{Prefix: []byte(tc.prefix), Workers: 1}, noop)
+		if err != nil || s.Complete != tc.complete {
+			t.Errorf("Walk %q: complete %v, %v; want %v", tc.prefix, s.Complete, err, tc.complete)
+			continue
+		}
+		if tc.complete {
+			proven(t, "Walk "+tc.prefix, s.Evidence, tc.prefix)
+		} else {
+			gapped(t, "Walk "+tc.prefix, s.Evidence)
+		}
+	}
+
+	f := listing.Target{Key: []byte("f/"), Subtree: true}
+	e := listing.Target{Key: []byte("e/"), Subtree: true}
+	out, ev, err := inv.Summarize(ctx, []listing.Target{f, {Key: []byte("f/x")}}, listing.SummaryOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out[0].Complete || !out[1].Complete || out[0].Entries != 2 {
+		t.Errorf("Summarize f/ and f/x: complete %v and %v, %d entries under f/", out[0].Complete, out[1].Complete, out[0].Entries)
+	}
+	proven(t, "Summarize f/ and f/x", ev, "f/")
+	out, ev, err = inv.Summarize(ctx, []listing.Target{f, e}, listing.SummaryOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out[0].Complete || out[1].Complete {
+		t.Errorf("Summarize f/ and e/: complete %v and %v, want true and false", out[0].Complete, out[1].Complete)
+	}
+	gapped(t, "Summarize f/ and e/", ev)
+}
+
+// TestRefreshedRangeFoundEmpty: where the refresh found "f/" gone, its
+// keys are proven absent and its directory ErrNotFound, but "f" itself
+// stays unknown: its prefix holds "f.txt", which the refresh did not
+// read.
+func TestRefreshedRangeFoundEmpty(t *testing.T) {
+	ctx := context.Background()
+	inv := refreshedVersion(t, gappedTree(false))
+	noop := func(listing.WalkBatch) error { return nil }
+
+	for _, key := range []string{"f/x", "f/"} {
+		r, err := inv.Lookup(ctx, []byte(key))
+		if err != nil || r.State != listing.LookupAbsent {
+			t.Fatalf("Lookup %s: %v, %v; want absent", key, r.State, err)
+		}
+		proven(t, "Lookup "+key, r.Evidence, key)
+	}
+	if r, err := inv.Lookup(ctx, []byte("f")); err != nil || r.State != listing.LookupUnknown {
+		t.Errorf("Lookup f: %v, %v; want unknown", r.State, err)
+	}
+
+	for _, prefix := range []string{"f/", "f/sub/"} {
+		if _, err := inv.Page(ctx, listing.PageRequest{Prefix: []byte(prefix), Limit: 5}); !errors.Is(err, listing.ErrNotFound) {
+			t.Errorf("Page %s: %v, want ErrNotFound", prefix, err)
+		}
+		if _, err := inv.Walk(ctx, listing.WalkRequest{Prefix: []byte(prefix)}, noop); !errors.Is(err, listing.ErrNotFound) {
+			t.Errorf("Walk %s: %v, want ErrNotFound", prefix, err)
+		}
+	}
+
+	out, ev, err := inv.Summarize(ctx, []listing.Target{{Key: []byte("f/"), Subtree: true}}, listing.SummaryOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out[0].State != listing.LookupAbsent || !out[0].Complete || out[0].Entries != 0 {
+		t.Errorf("Summarize f/: %v, complete %v, %d entries; want absent, complete, none", out[0].State, out[0].Complete, out[0].Entries)
+	}
+	proven(t, "Summarize f/", ev, "f/")
+}
