@@ -1,0 +1,6 @@
+# SeaweedFS 4.55, the image scripts/ci/s3check-local.sh pins (chrislusf/seaweedfs@sha256:7ca46aea...),
+# as the s3check-local run of 2026-11-30 found it.
+key-charset            deviates silent  # // folded; refuses . and .. segments; a 1,024-byte key answers 503
+prefix-invalid-utf8    skipped          # an invalid-UTF-8 prefix answers 500: not judged
+long-key-bounds        skipped          # a 1,024-byte key answers 503
+order-random           deviates silent  # // folded: keys of the corpus listed as others

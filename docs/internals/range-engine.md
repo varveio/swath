@@ -64,8 +64,8 @@ key after the page's last key `L` (after the request's start, for an empty page)
 above the scope's last key end that way, so any key or folder the run has listed past `L` proves the page
 wrong. Some S3-compatible services answer a `start-after` inside a folder with such a page while keys
 follow: MinIO, when more than about `max-keys` keys start with the folder's name followed by a byte below
-`/` ([s3.md](../sources/s3.md#s3-compatible-stores), [measurements.md](measurements.md#durable-spill),
-`bench/minio_start_after.sh`).
+`/` ([s3.md](../sources/s3.md#s3-compatible-stores), [measurements.md](measurements.md#durable-spill);
+`swath-s3check` checks it as `start-after-in-folder`).
 
 The end check (`keyrange/endcheck.go`, `Description.Unbounded`, S3's current-object and versions listings) uses that. It
 checks every chain that started after a key and ends on a page that is not truncated (a claim,

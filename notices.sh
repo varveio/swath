@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Writes the third-party notices of swath and swath-replay to OUTPUT: ./notices.sh OUTPUT
+# Writes the third-party notices of swath, swath-replay and swath-s3check to OUTPUT: ./notices.sh OUTPUT
 #
-# First a license gate: every module linked into either command must carry a license that
+# First a license gate: every module linked into any of the commands must carry a license that
 # go-licenses classifies and that ALLOWED_LICENSES names, or the script fails. The list holds SPDX
 # identifiers: permissive licenses (plus ISC, MIT-equivalent and common among Go modules) and the
 # weak-copyleft EPL and CDDL, no GPL, LGPL or AGPL. Then the notices: an
@@ -19,7 +19,7 @@ cd "$(dirname "$0")"
 GO_LICENSES_VERSION=v2.0.1
 ALLOWED_LICENSES=Apache-2.0,MIT,MIT-0,ISC,BSD-2-Clause,BSD-3-Clause,EPL-1.0,EPL-2.0,CDDL-1.0,CDDL-1.1,CC0-1.0
 FIRST_PARTY=github.com/varveio/swath
-COMMANDS=(./cmd/swath ./cmd/swath-replay)
+COMMANDS=(./cmd/swath ./cmd/swath-replay ./cmd/swath-s3check)
 GOOSES=(linux darwin windows)
 
 [[ $# -eq 1 ]] || { echo "usage: $0 OUTPUT" >&2; exit 2; }
@@ -71,7 +71,7 @@ done | sort -u | while read -r path version dir; do
 done > "$work/module-notices"
 
 {
-  printf 'Third-party notices for swath and swath-replay\n\n'
+  printf 'Third-party notices for swath, swath-replay and swath-s3check\n\n'
   printf 'The binaries statically link the Go modules listed below, whose license texts follow\n'
   printf 'the list, then the NOTICE files of the modules that ship one, and the runtime and\n'
   printf 'standard library of the Go distribution (%s), whose license closes this file.\n\n' "$go_version"

@@ -1,0 +1,7 @@
+# MinIO, the image scripts/ci/s3check-local.sh pins (cgr.dev/chainguard/minio@sha256:869ca317...),
+# as the s3check-local run of 2026-11-30 found it.
+key-charset            differs          # refuses empty, . and .. segments and 1,024-byte keys
+start-after-in-folder  deviates silent  # a start-after inside a folder: a page marked final while keys remain
+delimiter-paginated    deviates silent  # at max-keys 1 the page after a common prefix is empty and final; a folder marker ends a page as final
+long-key-bounds        skipped          # the store refuses 1,024-byte keys
+order-random           deviates silent  # random-corpus keys missing
