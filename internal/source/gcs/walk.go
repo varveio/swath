@@ -29,6 +29,33 @@ const walkWorkers = 64
 // walk (FailExhausted): ErrUnavailable, not asked again for as long as
 // ctx lives, unless w.RequeueExhausted asks it again until ctx ends.
 func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
+	return l.walk(ctx, w, sink, nil)
+}
+
+// WalkRows is a walk of req.Prefix as a source.Source over l answers it,
+// whose rows, every column a listing of the bucket writes, are also handed
+// to rows, each batch's before the walk hands on its entries. rows is
+// called concurrently from the walk's workers, and a batch's rows, their
+// strings included, are the walk's again once it returns.
+func (l *Live) WalkRows(ctx context.Context, req listing.WalkRequest, emit func(listing.WalkBatch) error, rows func([]Row)) (listing.WalkSummary, error) {
+	return live.NewSource(rowWalk{Live: l, rows: rows}, false).Walk(ctx, req, emit)
+}
+
+// Bucket is the bucket l lists.
+func (l *Live) Bucket() string { return l.bucket }
+
+// rowWalk is a store whose walk hands its rows to rows (WalkRows).
+type rowWalk struct {
+	*Live
+	rows func([]Row)
+}
+
+func (r rowWalk) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
+	return r.Live.walk(ctx, w, sink, r.rows)
+}
+
+// walk is Walk, which also hands its rows to rows unless it is nil.
+func (l *Live) walk(ctx context.Context, w live.Walk, sink live.Sink, rows func([]Row)) error {
 	workers := w.Workers
 	if workers == 0 {
 		workers = walkWorkers
@@ -44,7 +71,14 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 		return err
 	}
 
-	if err := live.Count(ctx, b, order.Options{Workers: workers}, entries, sink); err != nil {
+	toEntries := entries
+	if rows != nil {
+		toEntries = func(rs []Row) []listing.Entry {
+			rows(rs)
+			return entries(rs)
+		}
+	}
+	if err := live.Count(ctx, b, order.Options{Workers: workers}, toEntries, sink); err != nil {
 		return failure(ctx, err)
 	}
 	return nil

@@ -36,6 +36,36 @@ const walkWorkers = 64
 // keys without an error, and the folder walk (Tree) is not offered to a
 // live walk yet.
 func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
+	return l.walk(ctx, w, sink, false, nil)
+}
+
+// WalkRows is a walk of req.Prefix as a source.Source over l answers it,
+// whose rows, every column a listing of the bucket writes (the owner's
+// when fetchOwner, as --s3-fetch-owner lists them), are also handed to
+// rows, each batch's before the walk hands on its entries. rows is called
+// concurrently from the walk's workers, and a batch's rows, their strings
+// included, are the walk's again once it returns.
+func (l *Live) WalkRows(ctx context.Context, req listing.WalkRequest, fetchOwner bool, emit func(listing.WalkBatch) error, rows func([]Row)) (listing.WalkSummary, error) {
+	return live.NewSource(rowWalk{Live: l, fetchOwner: fetchOwner, rows: rows}, false).Walk(ctx, req, emit)
+}
+
+// Bucket is the bucket l lists.
+func (l *Live) Bucket() string { return l.bucket }
+
+// rowWalk is a store whose walk hands its rows to rows (WalkRows).
+type rowWalk struct {
+	*Live
+	fetchOwner bool
+	rows       func([]Row)
+}
+
+func (r rowWalk) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
+	return r.Live.walk(ctx, w, sink, r.fetchOwner, r.rows)
+}
+
+// walk is Walk, listing the owner when fetchOwner, which also hands its
+// rows to rows unless it is nil.
+func (l *Live) walk(ctx context.Context, w live.Walk, sink live.Sink, fetchOwner bool, rows func([]Row)) error {
 	if l.r2 {
 		return errR2Walk
 	}
@@ -44,7 +74,7 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 		workers = walkWorkers
 	}
 
-	p, err := New(ctx, Options{Bucket: l.bucket, Prefix: string(w.Prefix), Workers: workers, Client: l.client, NeedSize: true,
+	p, err := New(ctx, Options{Bucket: l.bucket, Prefix: string(w.Prefix), Workers: workers, Client: l.client, NeedSize: true, FetchOwner: fetchOwner,
 		Policy: keyrange.Policy{Sequential: workers == 1, FailExhausted: !w.RequeueExhausted}})
 	if err != nil {
 		return failure(ctx, err)
@@ -54,7 +84,14 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 		return err
 	}
 
-	if err := live.Count(ctx, b, order.Options{Workers: workers}, entries, sink); err != nil {
+	toEntries := entries
+	if rows != nil {
+		toEntries = func(rs []Row) []listing.Entry {
+			rows(rs)
+			return entries(rs)
+		}
+	}
+	if err := live.Count(ctx, b, order.Options{Workers: workers}, toEntries, sink); err != nil {
 		return failure(ctx, err)
 	}
 	return nil
