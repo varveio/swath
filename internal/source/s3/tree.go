@@ -38,8 +38,14 @@ type Tree struct {
 }
 
 // The tree listing's counters: the client's (clientCounters, from ID 0),
-// then the delimited reader's (tree.DelimitedCounters).
-var treeCounters = append(append([]counters.Def(nil), clientCounters...), tree.DelimitedCounters...)
+// then the delimited reader's (tree.DelimitedCounters), then the walk's
+// own (cTreePageFloor).
+var treeCounters = slices.Concat(clientCounters, tree.DelimitedCounters, []counters.Def{
+	{Key: "tree.page_size_floor", Kind: counters.Max, Unit: "entries", Help: "the max-keys each folder's page asked for in place of a smaller --page-size (at max-keys 1 Tigris and MinIO end a delimited listing early, marked final); 0: not engaged"},
+})
+
+// cTreePageFloor is tree.page_size_floor's ID.
+var cTreePageFloor = counters.ID(len(clientCounters) + len(tree.DelimitedCounters))
 
 var _ source.Provider[tree.FolderRange, Object] = (*Tree)(nil)
 
@@ -51,6 +57,9 @@ func newTree(p *Provider, own bool, reason string) (*Tree, error) {
 		return nil, err
 	}
 	t := &Tree{p: p, Activity: p.Activity, own: own, reason: reason, set: counters.New(treeCounters)}
+	if size := p.opt.Policy.PageSize; size != 0 && size < treeMinPage {
+		t.set.Set(cTreePageFloor, treeMinPage)
+	}
 	// With Policy.FailExhausted a page whose client retries are exhausted
 	// fails the walk, as it fails the range engine, instead of being asked
 	// again for as long as the run lives.
@@ -106,12 +115,26 @@ func objectBytes(o *Object) int64 {
 // from a start-after; objects mapped to rows as the range engine maps them.
 type folderLister struct{ p *Provider }
 
+// treeMinPage is the fewest entries a folder's page asks for
+// (tree.page_size_floor). At max-keys 1 Tigris answers a folder with its
+// marker alone, and MinIO a top level with one folder and then an empty
+// page, each marked final, while entries follow (measured 2026-11-29).
+// Both answer max-keys 2 whole.
+const treeMinPage = 2
+
 func (l folderLister) ListFolder(ctx context.Context, prefix, token string) (*tree.FolderPage[Object], error) {
 	opt := &l.p.opt
+	size := opt.Policy.PageSize
+	if size != 0 {
+		size = max(size, treeMinPage)
+	}
 	out, err := l.p.client.ListObjectsV2(ctx, &client.ListInput{Bucket: opt.Bucket, Prefix: prefix, Delimiter: "/",
-		ContinuationToken: token, MaxKeys: opt.Policy.PageSize, FetchOwner: opt.FetchOwner})
+		ContinuationToken: token, MaxKeys: size, FetchOwner: opt.FetchOwner})
 	if err != nil {
 		return nil, err
+	}
+	if !l.p.b2 && textToken(out) {
+		l.p.tokens.repaired.Add(1)
 	}
 	if opt.NeedSize && slices.ContainsFunc(out.Contents, func(o client.Object) bool { return o.NoSize }) {
 		return nil, source.Violation(errors.New("s3: a listed object has no size"))
@@ -128,6 +151,7 @@ func (t *Tree) Stats() Stats {
 		t.set.Set(counters.ID(cCredentialRefreshes), n)
 		t.set.Set(counters.ID(cCredentialExpired), forced)
 	}
+	t.set.Set(counters.ID(cTokenCheckRepaired), t.p.tokens.repaired.Load())
 	p := t.p
 	return Stats{Anonymous: p.anonymous, Credentials: p.creds, Region: p.region, NoVerifySSL: p.opt.Client == nil && p.opt.Trust.NoVerify,
 		Listing: "tree", ListingReason: t.reason, R2Endpoint: r2Endpoint(p.opt.endpoint()),

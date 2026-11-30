@@ -164,14 +164,7 @@ func (p *hotVersions) ListObjectVersions(ctx context.Context, in *client.Version
 		n, _ := strconv.Atoi(in.VersionIDMarker)
 		i = n + 1
 	}
-	end := min(len(p.rows), i+7)
-	out := &client.VersionPage{Versions: append([]client.Version(nil), p.rows[i:end]...)}
-	if end < len(p.rows) {
-		out.IsTruncated = true
-		out.NextKeyMarker = p.rows[end-1].Key
-		out.NextVersionIDMarker = p.rows[end-1].VersionID
-	}
-	return out, nil
+	return versionsPage(p.rows, in.Prefix, i, 7), nil
 }
 
 func hotVersionsConfig(api *hotVersions, out string, resume bool) Config {

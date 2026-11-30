@@ -129,6 +129,11 @@ type Range struct {
 	// children inherit the scope, including an explicitly empty prefix.
 	scope  string
 	scoped bool
+	// ranOut: an end check on the range's chain, an ancestor's or its
+	// seed's first page ran out past young keys and listed on (the verdict
+	// unsettled): a second stops the run. Split children and the pieces of
+	// a tile cut around reused spans inherit it.
+	ranOut bool
 }
 
 // estimate is the range's remainder before its first page: +Inf on the
@@ -368,7 +373,7 @@ func (p *Engine[P]) cutReuse(rc *reuseCut, t Range, out []Range) []Range {
 		if !open && hi <= lo {
 			return
 		}
-		g := Range{lo: lo, hi: hi, open: open, id: p.ids.Add(1), born: t.born, gapEnd: gapEnd, tile: t.tile}
+		g := Range{lo: lo, hi: hi, open: open, id: p.ids.Add(1), born: t.born, gapEnd: gapEnd, tile: t.tile, ranOut: t.ranOut}
 		if lo == max(t.lo, t.after) {
 			g.lo, g.after = t.lo, t.after
 		}
@@ -586,9 +591,14 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 	// The end check (endcheck.go): afterKey, the chain started after a key;
 	// from, the chain goes on after that key (a final page that keys
 	// followed after all), listed by listAfter, which never sends a bound
-	// the provider refuses; stalls, restarts after the same key that
-	// listed nothing.
-	afterKey, from, stalls := in.After != "", "", 0
+	// the provider refuses; idle, how many times the chain has gone on so
+	// since it last emitted rows, whatever key each time (in group mode a
+	// restart may drop rows of a key the next lists again, regroup, and two
+	// keys may take turns), bounded as the end check's asking again is.
+	afterKey, from, idle := in.After != "", "", 0
+	// listed: group mode, the last key a resume suppressed (the cursor stays
+	// on emitted keys), which the chain listed: its claims are after it.
+	listed := ""
 	for {
 		var before string // the cursor before the page, for the trace
 		if p.tr != nil {
@@ -597,7 +607,6 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 		t0 := time.Now()
 		var out *Page[P]
 		var err error
-		restarted := from
 		if from != "" {
 			out, err = p.listAfter(ctx, in, from)
 			from = ""
@@ -611,24 +620,58 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 		// follow it after all: the page is not final, and the chain goes on
 		// after its last key.
 		restart := ""
-		// A page that reaches hi ends the range whatever follows it.
-		atHi := !r.open && len(out.Rows) > 0 && out.Rows[len(out.Rows)-1].Key >= r.hi
+		// A page that reaches hi ends the range whatever follows it; in
+		// group mode only a key past hi does, since a page that ends on hi
+		// may have cut its versions.
+		atHi := false
+		if n := len(out.Rows); !r.open && n > 0 {
+			last := out.Rows[n-1].Key
+			atHi = last > r.hi || last == r.hi && !p.d.Groups
+		}
 		if !out.Truncated && afterKey && !atHi && !r.scoped && p.endChecks() {
 			// The chain started after a key and the service says the scope
-			// ends here: checked before the range declares its end.
-			more, l, err := p.checkEnd(ctx, in, out, c)
+			// ends here: checked before the range declares its end. In group
+			// mode the claim is after the held group too, and the keys a
+			// resume suppressed, which the chain listed.
+			cur := max(c, listed)
+			if len(grp.held) > 0 {
+				cur = max(cur, grp.held[0].Key)
+			}
+			v, l, err := p.checkEnd(ctx, in, out, chainEnd[P]{c: cur, g: &grp, emitted: c, resume: r.after})
 			if err != nil {
 				return err
 			}
-			if more {
+			if v == unsettled && r.ranOut {
+				return p.unconfirmed(in, l)
+			}
+			relisted := "" // group mode: the key whose rows regroup dropped
+			if v != ends && p.d.Groups {
+				var ok bool
+				if l, relisted, ok = p.regroup(&grp, out, max(c, listed)); !ok {
+					if v == unsettled {
+						// Only young keys follow, unsettled: no omission is
+						// known, but l's group cannot be listed on.
+						return p.unconfirmed(in, l)
+					}
+					return p.cut(in, l)
+				}
+			}
+			if v == unsettled {
+				// The first time on the range: it lists on.
+				r.ranOut = true
+				p.c.Inc(cEndYoungContinued)
+			}
+			if v != ends {
+				idle++
 				if len(out.Rows) == 0 {
 					// Nothing to emit: the chain starts after l again. A
-					// service that answers it empty again, while asking
-					// again lists keys after l, makes no progress.
-					if l == restarted {
-						if stalls++; stalls > endTries {
-							return p.stalled(in, l)
+					// service that keeps ending the listing early, with
+					// nothing emitted between, makes no progress.
+					if idle > endTries {
+						if relisted != "" {
+							return p.cutAgain(in, relisted, l)
 						}
+						return p.stalled(in, l)
 					}
 					if ctx.Err() != nil {
 						return context.Cause(ctx)
@@ -652,6 +695,8 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 				// there too), and the split cursor must be complete.
 				if skipped = n; !p.d.Groups {
 					c = out.Rows[n-1].Key
+				} else {
+					listed = strings.Clone(out.Rows[n-1].Key)
 				}
 				out.Rows = out.Rows[n:]
 				if p.d.Groups {
@@ -741,6 +786,9 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 		overfetch := len(out.Rows) - kept
 		if p.d.Groups {
 			p.c.Add(cGroupsOverfetchRows, int64(overfetch))
+		}
+		if len(rows) > 0 {
+			idle = 0
 		}
 		if err := p.emit(rows, e); err != nil {
 			return err
@@ -1252,11 +1300,11 @@ func (p *Engine[P]) commit(st *running, r Range, c string, pv pivot) (lower, upp
 		p.tileRanges(r.tile, 0, 2) // the children; the parent ends after
 	}
 	lower = Range{lo: c, hi: m, scope: r.scope, scoped: r.scoped, id: p.ids.Add(1), born: fromLower, depth: depth, pivot: pv.src, hiSrc: pv.src, tile: r.tile,
-		handout: r.open || r.handout, sb: structure{bounds: within(st.sb.bounds, c, m), capped: st.sb.capped}, zeroes: st.zeroes}
+		handout: r.open || r.handout, sb: structure{bounds: within(st.sb.bounds, c, m), capped: st.sb.capped}, zeroes: st.zeroes, ranOut: r.ranOut}
 	upper = Range{lo: m, hi: r.hi, open: r.open, scope: r.scope, scoped: r.scoped, id: p.ids.Add(1), born: fromUpper, depth: depth, pivot: pv.src, hiSrc: r.hiSrc, tile: r.tile,
 		handout: r.handout, sb: structure{bounds: within(st.sb.bounds, m, r.hi), capped: st.sb.capped},
 		gen: min(r.gen+1, gallopMaxGen), anchor: pv.chain, zeroes: st.zeroes,
-		stall: !r.scoped && stalled(c, m, r, len(p.opt.Prefix)), gapEnd: r.gapEnd}
+		stall: !r.scoped && stalled(c, m, r, len(p.opt.Prefix)), gapEnd: r.gapEnd, ranOut: r.ranOut}
 	lower.lat, upper.lat, lower.slow, upper.slow = st.lat, st.lat, pv.slow, pv.slow
 	lower.est, lower.estOK, lower.prior = pv.lower, pv.estOK, pv.prior
 	lower.grown, upper.grown = st.grown, st.grown

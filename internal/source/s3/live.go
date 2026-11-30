@@ -61,13 +61,17 @@ func location(opt Options, region string) string {
 func (l *Live) Location() string { return l.location }
 
 // List is one ListObjectsV2 with the delimiter "/", the client's retries
-// included (live.Store).
+// included (live.Store). A continuation token that is the page's last key
+// as XML text is set back to the key (textToken), as in a run; a library
+// page has no run report, so nothing counts it (token_check.repaired
+// counts it in a run).
 func (l *Live) List(ctx context.Context, prefix []byte, token string, max int) (*live.Level, error) {
 	in := &client.ListInput{Bucket: l.bucket, Prefix: string(prefix), Delimiter: "/", ContinuationToken: token, MaxKeys: min(max, maxListKeys)}
 	out, err := l.client.ListObjectsV2(ctx, in)
 	if err != nil {
 		return nil, failure(ctx, err)
 	}
+	textToken(out) // the key a text token stands for (tokencheck.go)
 
 	lvl := &live.Level{
 		Objects:   make([]listing.Entry, len(out.Contents)),

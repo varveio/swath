@@ -7,11 +7,13 @@ package client
 // changes, kept verbatim but for its identifiers (prefixed "old") as the
 // oracle of the differential tests in xml_diff_test.go: the scanner must
 // accept and refuse the same documents and return the same pages and
-// errors.
+// errors. Changes since to what is decoded are made here too, each marked
+// "Since:".
 
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +21,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 	"unsafe"
+
+	"github.com/varveio/swath/internal/source/objhttp"
 )
 
 type oldParser struct {
@@ -35,7 +39,7 @@ type oldParser struct {
 	encoding  span
 
 	// ListObjectVersions only.
-	nextKey, nextVID, prefix, keyMarker span
+	nextKey, nextVID span
 }
 
 const (
@@ -196,11 +200,7 @@ func (p *oldParser) versionsBody(self []byte) error {
 			s = &p.nextKey
 		case "NextVersionIdMarker":
 			s = &p.nextVID
-		case "Prefix":
-			s = &p.prefix
-		case "KeyMarker":
-			s = &p.keyMarker
-		default:
+		default: // Since: the echoes (Prefix, KeyMarker) too, read by nothing
 			if err := p.skip(name, empty); err != nil {
 				return err
 			}
@@ -482,7 +482,9 @@ func (p *oldParser) finish() (*Page, error) {
 // are decoded only to refuse a malformed escape; version IDs and the
 // NextVersionIdMarker are not encoded by S3 and are kept verbatim.
 func (p *oldParser) finishVersions() (*VersionPage, error) {
-	if err := p.decode(&p.nextKey, &p.prefix, &p.keyMarker); err != nil {
+	// Since: the echoes are not decoded, and the NextKeyMarker is kept as
+	// sent, decoded beside it (below).
+	if err := p.decode(); err != nil {
 		return nil, err
 	}
 	defer p.own()()
@@ -494,6 +496,15 @@ func (p *oldParser) finishVersions() (*VersionPage, error) {
 			DeleteMarker: s.deleteMarker}
 	}
 	pg.CommonPrefixes = p.prefixStrings()
+	// Since: the marker decoded beside it under encoding-type=url, by this
+	// oldParser's own unescape; empty when it does not decode.
+	if pg.Encoded = p.text(p.encoding) == "url"; pg.Encoded {
+		m := oldParser{arena: []byte(pg.NextKeyMarker)}
+		sp := span{0, uint32(len(m.arena))}
+		if m.unescape(&sp) == nil {
+			pg.DecodedKeyMarker = string(m.arena[:sp.n])
+		}
+	}
 	return pg, nil
 }
 
@@ -520,7 +531,8 @@ func (p *oldParser) unescape(s *span) error {
 			b[w] = ' '
 		case '%':
 			if r+2 >= len(b) || !oldIshex(b[r+1]) || !oldIshex(b[r+2]) {
-				return syntax("invalid URL escape in %q", b)
+				// Since: an invalid page, not a syntax error
+				return fmt.Errorf("%w: invalid URL escape in %q", objhttp.ErrInvalidPage, b)
 			}
 			b[w] = oldUnhex(b[r+1])<<4 | oldUnhex(b[r+2])
 			r += 2
