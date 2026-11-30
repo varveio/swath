@@ -26,7 +26,7 @@ const bodyLimit = 64 << 10
 type exchange struct {
 	Method    string `json:"method"`
 	Key       string `json:"key,omitempty"`   // percent-escaped as sent: a key is bytes, JSON is text
-	Query     string `json:"query,omitempty"` // as sent, before signing
+	Query     string `json:"query,omitempty"` // each parameter as sent, in the order the check gave them (signed, they are sent sorted by name)
 	Status    int    `json:"status,omitempty"`
 	RequestID string `json:"request_id,omitempty"`
 	Body      string `json:"body,omitempty"`

@@ -36,6 +36,21 @@ func TestEncodedTokenScrubbed(t *testing.T) {
 	}
 }
 
+// TestShortSecretsScrubbed: a key id shorter than 16 bytes (a local
+// store's: MinIO's default "minioadmin", LocalStack's "test") is scrubbed
+// where it stands alone, as a store echoes it, and ordinary text that
+// holds it inside a word is kept.
+func TestShortSecretsScrubbed(t *testing.T) {
+	scrub := scrubber(secretsOf("test", "minioadmin"), nil)
+	got := scrub.text("<Message>The key minioadmin is not valid</Message> Credential=test/20261129/us-east-1/s3 <IsLatest>true</IsLatest> contest")
+	if strings.Contains(got, "minioadmin") || strings.Contains(got, "=test/") {
+		t.Errorf("a short key id survives: %s", got)
+	}
+	if !strings.Contains(got, "<IsLatest>") || !strings.Contains(got, "contest") {
+		t.Errorf("ordinary text holding a short key id was scrubbed: %s", got)
+	}
+}
+
 // TestSummaryShowsError: a check with findings that then failed shows why
 // it could not finish, with -v or without.
 func TestSummaryShowsError(t *testing.T) {

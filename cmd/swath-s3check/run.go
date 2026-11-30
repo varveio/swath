@@ -255,9 +255,13 @@ type redactor func([]byte) []byte
 func (r redactor) text(s string) string { return string(r([]byte(s))) }
 
 // scrubber is the redactor of a run: signing echoes and owner ids, every
-// access key id and session token the run has signed with (secrets), and
-// the endpoint host's account-like labels, wherever they appear, in bytes
-// that need not be UTF-8.
+// access key id, secret key and session token the run has signed with
+// (secrets), and the endpoint host's account-like labels, in bytes that
+// need not be UTF-8. Each is scrubbed whatever its length: one of 16
+// bytes or more (alone) wherever it appears, a shorter one (a local
+// store's key id, such as "minioadmin" or "test") where it stands alone,
+// not inside a longer run of letters and digits, which would shred
+// ordinary text ("IsLatest" holds "test").
 func scrubber(secrets *signingSecrets, labels []string) redactor {
 	return func(b []byte) []byte {
 		b = secretElements.ReplaceAll(b, []byte("<$1>REDACTED</$1>"))
@@ -266,15 +270,47 @@ func scrubber(secrets *signingSecrets, labels []string) redactor {
 			known = secrets.list()
 		}
 		for _, s := range append(known, labels...) {
-			if len(s) < 16 { // a real key id, token or account id; a shorter string would scrub ordinary text
+			if s == "" {
 				continue
 			}
 			for _, spelled := range spellings(s) {
-				b = bytes.ReplaceAll(b, []byte(spelled), []byte("REDACTED"))
+				b = redact(b, []byte(spelled), len(s) >= alone)
 			}
 		}
 		return b
 	}
+}
+
+// alone is the length from which a secret is scrubbed wherever it
+// appears: a real key id, token or account id.
+const alone = 16
+
+// redact replaces each s in b with REDACTED: anywhere, or only where s is
+// not part of a longer run of ASCII letters and digits.
+func redact(b, s []byte, anywhere bool) []byte {
+	if anywhere {
+		return bytes.ReplaceAll(b, s, []byte("REDACTED"))
+	}
+	word := func(i int) bool { return i >= 0 && i < len(b) && isAlnum(b[i]) }
+	var out []byte
+	for i := 0; ; {
+		j := bytes.Index(b[i:], s)
+		if j < 0 {
+			return append(out, b[i:]...)
+		}
+		j += i
+		end := j + len(s)
+		if word(j-1) || word(end) {
+			out = append(out, b[i:end]...)
+		} else {
+			out = append(append(out, b[i:j]...), "REDACTED"...)
+		}
+		i = end
+	}
+}
+
+func isAlnum(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9'
 }
 
 // spellings are the ways a store can send s back: as it is, and

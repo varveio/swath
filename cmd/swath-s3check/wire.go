@@ -52,7 +52,7 @@ type store struct {
 }
 
 // signingSecrets is what a run has signed with and must scrub from what
-// it records: every access key id and session token. A provider of
+// it records: every access key id, secret key and session token. A provider of
 // temporary credentials may renew them, and the new ones mid-run.
 type signingSecrets struct {
 	mu     sync.Mutex
@@ -129,6 +129,9 @@ func (s *store) url(r *request) *url.URL {
 		path += "/" + r.Key
 	}
 	u.Path, u.RawPath = path, escape(path, true)
+	// Each parameter is escaped as SigV4 escapes it. The signer rewrites a
+	// signed request's query in its canonical order, sorted by name, so
+	// that is the order it is sent in; an unsigned one is sent in this.
 	q := make([]string, len(r.Query))
 	for i, p := range r.Query {
 		q[i] = escape(p[0], false) + "=" + escape(p[1], false)
@@ -159,6 +162,7 @@ func (s *store) send(ctx context.Context, r *request) (*response, error) {
 		}
 		if s.secrets != nil {
 			s.secrets.add(creds.AccessKeyID) // before the answer is recorded: it may echo them
+			s.secrets.add(creds.SecretAccessKey)
 			s.secrets.add(creds.SessionToken)
 		}
 		if err := s.signer.SignHTTP(ctx, creds, req, hash, "s3", s.region, time.Now()); err != nil {

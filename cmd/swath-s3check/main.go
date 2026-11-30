@@ -631,6 +631,7 @@ func (o *options) stores(ctx context.Context) (map[string]*store, *signingSecret
 			return nil, nil, fmt.Errorf("credentials: %w (or -anonymous)", err)
 		}
 		secrets.add(creds.AccessKeyID)
+		secrets.add(creds.SecretAccessKey) // never sent; scrubbed should a store echo it
 		secrets.add(creds.SessionToken)
 		provider = cfg.Credentials
 	}
