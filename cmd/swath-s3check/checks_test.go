@@ -121,6 +121,20 @@ func quirkCases() []quirkCase {
 		{"ignoreIfNoneMatch", quirks{ignoreIfNoneMatch: true}, map[string]string{"conditional-put": "deviates silent"}},
 		{"refuseInvalidPrefix", quirks{refuseInvalidPrefix: true}, map[string]string{}}, // as AWS, signed
 		{"bytePrefix", quirks{bytePrefix: true}, map[string]string{"prefix-invalid-utf8": "differs"}},
+		// Measured 2026-11-29, as the published table gives them.
+		{"lsBound38", quirks{lsBound38: true}, map[string]string{"start-after-byte-order": "deviates silent", "bounds-special": "deviates silent"}},
+		{"lsBound414", quirks{lsBound414: true}, map[string]string{"start-after-byte-order": "deviates silent"}},
+		{"boundFolder", quirks{boundFolder: true}, map[string]string{"delimiter-start-after": "deviates stop"}},
+		{"rawEchoes", quirks{rawEchoes: true}, map[string]string{"prefix-invalid-utf8": "deviates stop", "token-resume": "deviates stop", "versions-order": "deviates stop", "versions-interleave": "deviates stop", "versions-latest": "deviates stop"}},
+		{"ifMatchQuoted412", quirks{ifMatchQuoted412: true}, map[string]string{"conditional-put": "deviates stop"}},
+		{"ifMatchMissing412", quirks{ifMatchMissing412: true}, map[string]string{"conditional-put": "deviates stop"}},
+		{"ignoreIfMatch", quirks{ignoreIfMatch: true}, map[string]string{"conditional-put": "deviates silent"}},
+		{"versionKeysText", quirks{versionKeysText: true}, map[string]string{"versions-order": "deviates silent", "versions-interleave": "deviates silent", "versions-latest": "deviates silent"}},
+		{"versionKeysRaw", quirks{versionKeysRaw: true}, map[string]string{"versions-order": "deviates stop", "versions-interleave": "deviates stop", "versions-latest": "deviates stop"}},
+		{"utf16Order", quirks{utf16Order: true}, map[string]string{"token-resume": "deviates stop", "order-random": "deviates stop"}},
+		{"invalidPrefixEmpty", quirks{invalidPrefixEmpty: true}, map[string]string{"prefix-invalid-utf8": "differs"}},
+		{"keys1025", quirks{keys1025: true}, map[string]string{"key-charset": "differs"}},
+		{"keysNUL", quirks{keysNUL: true}, map[string]string{"key-charset": "differs"}},
 		{"noEncodingEcho", quirks{noEncodingEcho: true}, map[string]string{"key-charset": "deviates silent", "order-prefix-key": "deviates silent", "order-unnormalized": "deviates silent", "prefix-raw-bytes": "deviates silent", "prefix-invalid-utf8": "differs", "nfd-nfc-distinct": "deviates silent", "start-after-exclusive": "deviates silent", "start-after-byte-order": "deviates silent", "start-after-in-folder": "deviates silent", "start-after-tokens": "deviates silent", "bounds-special": "deviates silent", "delimiter-spellings": "deviates silent", "prefixes-encoded-order": "deviates silent", "delimiter-paginated": "deviates silent", "delimiter-start-after": "deviates silent", "long-key-bounds": "deviates silent", "encoding-roundtrip": "deviates silent", "token-resume": "deviates silent", "page-shape": "deviates silent", "metadata": "deviates silent", "max-keys-cap": "deviates silent", "order-random": "deviates silent"}},
 	}
 }

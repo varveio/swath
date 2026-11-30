@@ -21,14 +21,26 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 )
 
-// quirks are the deviations from S3 measured on real stores, one switch
-// each. The zero value is S3 as documented; the checks must find each
-// switch, and only the checks that measure it.
+// quirks are deviations from S3, one switch each: most of those measured
+// on real stores (the store and date name each), and a few plausible ones
+// ("never seen"). The zero value is S3 as documented; the checks must find
+// each switch, and only the checks that measure it (TestQuirks).
+//
+// Measured, and not modeled here: R2's 500 to one delimited listing;
+// MinIO's empty, final page after a common prefix at max-keys 1; MinIO's
+// and s3proxy's refusal of an empty path segment (r2Dots models the . and
+// .. segments) and MinIO's and versitygw's of a 1,024-byte key; moto's of a
+// key ending in a newline; LocalStack's continuation tokens (3.8 repeats
+// them, 4.14.0 skips the keys after U+FFFF and then answers 500), whose
+// repeated-token stop TestRepeatedToken pins. The server errors SeaweedFS
+// and versitygw answer to some keys and to an invalid-UTF-8 prefix are
+// fault tests (TestKeyCharsetCarriesOn, TestInvalidPrefixServerError).
 type quirks struct {
 	// Cloudflare R2 (2026-11-27).
 	r2Order     bool // keys sort by NFC(key)+":7e", start-after compares the raw bound with that form
@@ -42,27 +54,26 @@ type quirks struct {
 	// Backblaze B2 (2026-11-27).
 	b2Bound          bool // a bound (start-after, token, key-marker) over 1,023 bytes is refused
 	b2Control        bool // a key with a C0 control or DEL is refused
-	b2MarkersFirst   bool // a versions page sends its delete markers before its versions
+	b2MarkersFirst   bool // a versions page sends its delete markers before its versions (LocalStack too)
 	b2LatestEachPage bool // a continuation page marks its first entry latest
-	b2EncodedCPOrder bool // common prefixes sorted by their encoded text
+	b2EncodedCPOrder bool // common prefixes sorted by their encoded text (LocalStack too)
 	b2NoConditional  bool // If-None-Match and If-Match answer 501
 	// Tigris (2026-11-29).
 	tigrisTextTokens    bool // the token is the last key as XML text (U+FFFD for what XML cannot carry)
 	tigrisVersionsFirst bool // a versions page sends its versions before its delete markers
-	tigrisMaxKeys       bool // max-keys over 1,000 is honored
+	tigrisMaxKeys       bool // max-keys over 1,000 is honored (LocalStack, moto too)
 	// Never seen; plausible ways to get S3 wrong.
 	inclusiveStartAfter bool // start-after lists the bound itself
 	truncatedNoToken    bool // a truncated page carries no token
 	literalPlus         bool // url encoding writes a space as %20 and leaves + as it is
-	ignoreIfNoneMatch   bool // If-None-Match: * overwrites
 	noEncodingEcho      bool // keys are url-encoded but the answer does not say so
 	fail500             bool // every listing answers 500
 	// AWS, R2 and Tigris with a signed request: a prefix that is not valid
 	// UTF-8 is refused. Off, the fake reads it as U+FFFD, as AWS does unsigned.
 	refuseInvalidPrefix bool
-	bytePrefix          bool // never seen: an invalid-UTF-8 prefix is matched as raw bytes
-	// Tigris (2026-11-29): a delimited page of a folder ending on the
-	// folder's marker is final, while keys follow; NextKeyMarker is the key
+	bytePrefix          bool // versitygw (2026-11-29): an invalid-UTF-8 prefix is matched as raw bytes
+	// Tigris, MinIO (2026-11-29): a delimited page of a folder ending on the
+	// folder's marker is final, while keys follow. Tigris: NextKeyMarker is the key
 	// as XML text (U+FFFD for what XML cannot carry).
 	tigrisFolderMarkerEnd, tigrisTextMarkers bool
 	// R2: an unversioned bucket's writes answer X-Amz-Version-Id, and a
@@ -94,7 +105,66 @@ type quirks struct {
 	// opaque (base64, or the key with a suffix), not the key; here "~" and
 	// the key in base64, which sorts after it.
 	opaqueMarkers bool
+	// LocalStack (2026-11-29): with encoding-type=url, start-after is
+	// compared with each key URL-encoded ('/' kept), not with its bytes;
+	// 4.14.0 encodes the bound too, 3.8 compares it as sent.
+	lsBound38, lsBound414 bool
+	// Garage, LocalStack (2026-11-29): a delimited listing from start-after
+	// returns the bound's own folder as a common prefix.
+	boundFolder bool
+	// Ceph RGW (2026-11-29): the Prefix and the versions KeyMarker of the
+	// request are echoed as text, a control character as a character
+	// reference and other bytes as they are, though encoding-type=url was
+	// asked; the continuation token is the page's last key written so.
+	rawEchoes bool
+	// Ceph RGW (2026-11-29): If-Match with the ETag as served, quoted,
+	// answers 412 (unquoted, it matches).
+	ifMatchQuoted412 bool
+	// Ceph RGW, R2 (2026-11-29): If-Match on a missing key answers 412,
+	// not 404.
+	ifMatchMissing412 bool
+	// Garage (2026-11-29): If-None-Match: * overwrites an existing key.
+	ignoreIfNoneMatch bool
+	// Garage, LocalStack 3.8 (2026-11-29): If-Match is not honored: the
+	// write is made whatever the ETag, or whether the key exists.
+	ignoreIfMatch bool
+	// The versions listing ignores encoding-type=url (no EncodingType),
+	// keys and NextKeyMarker written as text: versitygw (2026-11-29) as
+	// XML text, a control character becoming U+FFFD; moto (2026-11-29)
+	// raw, control characters included, so the answer is not XML.
+	versionKeysText, versionKeysRaw bool
+	// s3proxy (2026-11-29): keys are listed in UTF-16 order, so a key
+	// holding an emoji sorts before one holding U+FFFF.
+	utf16Order bool
+	// LocalStack, moto (2026-11-29): a prefix that is not valid UTF-8
+	// lists nothing.
+	invalidPrefixEmpty bool
+	// Stores that take keys AWS refuses (2026-11-29): one of 1,025 bytes
+	// (Tigris, Garage, moto), and one holding NUL (LocalStack, Garage,
+	// moto).
+	keys1025, keysNUL bool
 }
+
+// refText is s as Ceph RGW echoes it: <, > and & escaped, a C0 control
+// as a character reference, every other byte as it is.
+func refText(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '<', c == '>', c == '&':
+			b.WriteString(html.EscapeString(string(c)))
+		case c < 0x20:
+			fmt.Fprintf(&b, "&#x%02x;", c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// textTokens reports whether the continuation token is the last key as
+// text (Tigris's XML text, Ceph's references), not opaque.
+func (f *fake) textTokens() bool { return f.q.tigrisTextTokens || f.q.rawEchoes }
 
 // asText is s as S3 reads a request parameter: each byte that is not part
 // of valid UTF-8 becomes U+FFFD (measured on AWS, 2026-11-29).
@@ -171,8 +241,16 @@ func (f *fake) id(key string) string {
 
 // sortForm is the form keys are ordered by.
 func (f *fake) sortForm(key string) string {
-	if f.q.r2Order {
+	switch {
+	case f.q.r2Order:
 		return norm.NFC.String(key) + ":7e"
+	case f.q.utf16Order: // code units, big-endian: their bytes sort as the units do
+		var b strings.Builder
+		for _, u := range utf16.Encode([]rune(key)) {
+			b.WriteByte(byte(u >> 8))
+			b.WriteByte(byte(u))
+		}
+		return b.String()
 	}
 	return key
 }
@@ -321,10 +399,10 @@ func (f *fake) newID() string { return fmt.Sprintf("v%06d", f.seq) }
 
 func (f *fake) putObject(w http.ResponseWriter, r *http.Request, b *fakeBucket, key string, body []byte) {
 	switch {
-	case len(key) > 1024:
+	case len(key) > 1024 && !(f.q.keys1025 && len(key) == 1025):
 		xmlError(w, 400, "KeyTooLongError")
 		return
-	case strings.ContainsRune(key, 0):
+	case strings.ContainsRune(key, 0) && !f.q.keysNUL:
 		xmlError(w, 400, "InvalidArgument")
 		return
 	case f.q.b2Control && strings.ContainsFunc(key, func(r rune) bool { return r < 0x20 || r == 0x7f }):
@@ -345,10 +423,14 @@ func (f *fake) putObject(w http.ResponseWriter, r *http.Request, b *fakeBucket, 
 	case inm == "*" && exists && !f.q.ignoreIfNoneMatch:
 		xmlError(w, 412, "PreconditionFailed")
 		return
+	case im != "" && f.q.ignoreIfMatch:
+	case im != "" && !exists && f.q.ifMatchMissing412:
+		xmlError(w, 412, "PreconditionFailed")
+		return
 	case im != "" && !exists:
 		xmlError(w, 404, "NoSuchKey")
 		return
-	case im != "" && im != etag(vs[0].body):
+	case im != "" && f.q.ifMatchQuoted412 && strings.HasPrefix(im, `"`), im != "" && im != etag(vs[0].body):
 		xmlError(w, 412, "PreconditionFailed")
 		return
 	}
@@ -449,7 +531,7 @@ func (f *fake) list(w http.ResponseWriter, b *fakeBucket, q url.Values) {
 	bound, byToken := asText(q.Get("start-after")), false
 	if t := q.Get("continuation-token"); t != "" {
 		bound, byToken = t, true
-		if !f.q.tigrisTextTokens {
+		if !f.textTokens() {
 			raw, err := hex.DecodeString(strings.TrimPrefix(t, "t"))
 			if err != nil {
 				xmlError(w, 400, "InvalidArgument")
@@ -463,6 +545,9 @@ func (f *fake) list(w http.ResponseWriter, b *fakeBucket, q url.Values) {
 		return
 	}
 	keys := f.liveKeys(b, prefix)
+	if f.q.invalidPrefixEmpty && !utf8.ValidString(q.Get("prefix")) {
+		keys = nil
+	}
 	if f.q.minioFolder && !byToken && strings.HasSuffix(bound, "/") {
 		stem, n := bound[:len(bound)-1], 0
 		for _, k := range keys {
@@ -479,8 +564,12 @@ func (f *fake) list(w http.ResponseWriter, b *fakeBucket, q url.Values) {
 		switch {
 		case f.q.inclusiveStartAfter && !byToken:
 			return k >= bound
-		case byToken && !f.q.tigrisTextTokens:
+		case byToken && !f.textTokens():
 			return f.sortForm(k) > f.sortForm(bound)
+		case f.q.lsBound38 && !byToken:
+			return escape(k, true) > bound
+		case f.q.lsBound414 && !byToken:
+			return escape(k, true) > escape(bound, true)
 		case f.q.r2Order && !byToken:
 			return f.sortForm(k) > bound && k != bound
 		}
@@ -506,7 +595,7 @@ func (f *fake) list(w http.ResponseWriter, b *fakeBucket, q url.Values) {
 		if cp && len(entries) > 0 && isPrefix[len(entries)-1] && entries[len(entries)-1] == entry {
 			continue
 		}
-		if cp && bound != "" && !byToken && entry <= bound {
+		if cp && bound != "" && !byToken && entry <= bound && !f.q.boundFolder {
 			continue // S3 returns no common prefix at or below start-after
 		}
 		if cp && bound != "" && byToken && strings.HasPrefix(bound, entry) {
@@ -529,6 +618,9 @@ func (f *fake) list(w http.ResponseWriter, b *fakeBucket, q url.Values) {
 	out.WriteString("<ListBucketResult>")
 	if encURL && !f.q.noEncodingEcho {
 		out.WriteString("<EncodingType>url</EncodingType>")
+	}
+	if f.q.rawEchoes {
+		out.WriteString("<Prefix>" + refText(q.Get("prefix")) + "</Prefix>")
 	}
 	fmt.Fprintf(&out, "<IsTruncated>%v</IsTruncated><KeyCount>%d</KeyCount>", truncated, len(entries))
 	var cps []string
@@ -553,12 +645,15 @@ func (f *fake) list(w http.ResponseWriter, b *fakeBucket, q url.Values) {
 	}
 	if truncated && !f.q.truncatedNoToken {
 		lastEntry := entries[len(entries)-1]
-		tok := "t" + hex.EncodeToString([]byte(lastEntry))
-		if f.q.tigrisTextTokens {
-			tok = xmlText(lastEntry)
-		}
 		out.WriteString("<NextContinuationToken>")
-		xml.EscapeText(&out, []byte(tok))
+		switch {
+		case f.q.rawEchoes:
+			out.WriteString(refText(lastEntry))
+		case f.q.tigrisTextTokens:
+			xml.EscapeText(&out, []byte(xmlText(lastEntry)))
+		default:
+			xml.EscapeText(&out, []byte("t"+hex.EncodeToString([]byte(lastEntry))))
+		}
 		out.WriteString("</NextContinuationToken>")
 	}
 	out.WriteString("</ListBucketResult>")
@@ -624,11 +719,23 @@ func (f *fake) listVersions(w http.ResponseWriter, b *fakeBucket, q url.Values) 
 			return rank(x) - rank(y)
 		})
 	}
-	encURL := q.Get("encoding-type") == "url"
+	encURL := q.Get("encoding-type") == "url" && !f.q.versionKeysText && !f.q.versionKeysRaw
+	// text is a key or marker as the listing writes it
+	text := func(s string) string {
+		if f.q.versionKeysRaw {
+			return html.EscapeString(s)
+		}
+		var b bytes.Buffer
+		xml.EscapeText(&b, []byte(s))
+		return b.String()
+	}
 	var out bytes.Buffer
 	out.WriteString("<ListVersionsResult>")
 	if encURL {
 		out.WriteString("<EncodingType>url</EncodingType>")
+	}
+	if f.q.rawEchoes {
+		out.WriteString("<KeyMarker>" + refText(q.Get("key-marker")) + "</KeyMarker>")
 	}
 	fmt.Fprintf(&out, "<IsTruncated>%v</IsTruncated>", truncated)
 	for i, e := range page {
@@ -640,8 +747,7 @@ func (f *fake) listVersions(w http.ResponseWriter, b *fakeBucket, q url.Values) 
 		if e.v.marker {
 			tag = "DeleteMarker"
 		}
-		fmt.Fprintf(&out, "<%s><Key>", tag)
-		xml.EscapeText(&out, []byte(f.enc(e.key, encURL)))
+		fmt.Fprintf(&out, "<%s><Key>%s", tag, text(f.enc(e.key, encURL)))
 		fmt.Fprintf(&out, "</Key><VersionId>%s</VersionId><IsLatest>%v</IsLatest><LastModified>2026-11-29T00:00:%02dZ</LastModified></%s>",
 			e.v.id, latest, e.v.seq%60, tag)
 	}
@@ -661,7 +767,7 @@ func (f *fake) listVersions(w http.ResponseWriter, b *fakeBucket, q url.Values) 
 		if f.q.rawMarkers {
 			out.WriteString(lastE.key)
 		} else {
-			xml.EscapeText(&out, []byte(marker))
+			out.WriteString(text(marker))
 		}
 		fmt.Fprintf(&out, "</NextKeyMarker><NextVersionIdMarker>%s</NextVersionIdMarker>", lastE.v.id)
 	}
