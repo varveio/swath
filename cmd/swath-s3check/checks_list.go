@@ -236,15 +236,11 @@ func checkNFDNFCDistinct(t *checkRun) error {
 	// store that folds them into one key differs. A listing wrong in any
 	// other way breaks what AWS documents of every listing.
 	got, _, err := t.walk(listQuery{Prefix: t.prefix})
-	switch {
-	case errors.Is(err, errStopped): // recorded
-	case err != nil:
+	stopped := errors.Is(err, errStopped) // recorded
+	if err != nil && !stopped {
 		return err
-	case len(got) == 1 && slices.Contains(keys, got[0]):
-		t.differ("the listing holds one key, %s, for both spellings", quote(t.rel(got[0])))
-	default:
-		t.expect("listing", got, keys)
 	}
+	var read []string // each spelling's body, as GET answers it
 	for name, body := range map[string]string{nfd: "nfd", nfc: "nfc"} {
 		resp, err := t.get(t.bucket, t.key(name))
 		switch {
@@ -256,6 +252,18 @@ func checkNFDNFCDistinct(t *checkRun) error {
 		if resp.Status != 200 || string(resp.Body) != body {
 			t.differ("GET %s: %d %q, want 200 %q (one object for both spellings)", quote(name), resp.Status, resp.Body, body)
 		}
+		if resp.Status == 200 {
+			read = append(read, string(resp.Body))
+		}
+	}
+	// One key listed is the fold only when both spellings read as one
+	// object; where each reads as its own, the listing leaves one out.
+	switch {
+	case stopped:
+	case len(got) == 1 && slices.Contains(keys, got[0]) && len(read) == 2 && read[0] == read[1]:
+		t.differ("the listing holds one key, %s, for both spellings", quote(t.rel(got[0])))
+	default:
+		t.expect("listing", got, keys)
 	}
 	return nil
 }

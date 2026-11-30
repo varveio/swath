@@ -227,3 +227,24 @@ func TestNFDNFCListingDocumented(t *testing.T) {
 		t.Errorf("a key sent twice: %s %s %v, want deviates stop", res.Verdict, res.Severity, res.Findings)
 	}
 }
+
+// TestNFDNFCListingHidesOne: a store that keeps both spellings, each GET
+// answering its own object, but lists only the NFC one does not fold
+// them: its listing leaves out a key it holds, a silent deviation, exit 1.
+func TestNFDNFCListingHidesOne(t *testing.T) {
+	e := newEnv(t, quirks{})
+	e.f.setAnswer(listAnswer(e, func(_ *http.Request, b []byte) []byte {
+		i, j := bytes.Index(b, []byte("<Contents>")), bytes.Index(b, []byte("</Contents>"))
+		if i < 0 || j < 0 {
+			return b
+		}
+		return slices.Concat(b[:i], b[j+len("</Contents>"):]) // the first entry: NFD sorts first
+	}))
+	res := e.check(t, "nfd-nfc-distinct")
+	if f := strings.Join(res.Findings, " | "); res.Verdict != deviates || res.Severity != silent || !strings.Contains(f, "1 missing") || !strings.Contains(f, "pair-café") {
+		t.Errorf("the NFD key left out of the listing: %s %s %v, want deviates silent naming it", res.Verdict, res.Severity, res.Findings)
+	}
+	if code := exit([]*result{res}, nil, false); code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+}
