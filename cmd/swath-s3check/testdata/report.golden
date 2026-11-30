@@ -19,7 +19,7 @@
 |---|---|---|
 | `prefix-invalid-utf8` | differs | prefix "\\xc3" lists "éy", where AWS, reading it as U+FFFD, lists "�y" |
 | `start-after-in-folder` | deviates silent | start-after "a/" at max-keys 5: 3 missing ("a/1", "a/2", "a/3") |
-| `conditional-put` | deviates stop | conditional writes are not supported: If-None-Match answers 501 NotImplemented |
+| `conditional-put` | deviates stop | conditional writes are not supported: If-None-Match: \* on a new key answers 501 NotImplemented |
 
 ### prefix-invalid-utf8
 
@@ -66,7 +66,7 @@ Basis: documented: AWS's S3 documentation states this rule (<https://docs.aws.am
 
 Verdict: deviates stop.
 
-- conditional writes are not supported: If-None-Match answers 501 NotImplemented
+- conditional writes are not supported: If-None-Match: \* on a new key answers 501 NotImplemented
 
 Requests and answers, in order (method, key and query as sent, status, body):
 

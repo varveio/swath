@@ -4,6 +4,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -178,6 +179,44 @@ func TestConditionalPutRefusedReadbackFails(t *testing.T) {
 			})
 			if res := e.check(t, "conditional-put"); res.Verdict != failed {
 				t.Errorf("got %s %v %q, want an error", res.Verdict, res.Findings, res.Error)
+			}
+			e.f.setAnswer(nil)
+			e.assertNothingLeft(t, e.cleanup(t))
+		})
+	}
+}
+
+// TestConditionalPutRefusedOnNewKey: AWS answers If-None-Match: * on a key
+// that does not exist (the check's prefix is fresh) with 200. A store that
+// refuses it instead, whatever the status (B2's 501, a 400 NotImplemented
+// or InvalidArgument, a 412), has no exclusive create: deviates stop,
+// exit 1, never an error of the run.
+func TestConditionalPutRefusedOnNewKey(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		code   string
+		want   string
+	}{
+		{501, "NotImplemented", "conditional writes are not supported"},
+		{400, "NotImplemented", "conditional writes are not supported"},
+		{400, "InvalidArgument", "If-None-Match: * on a new key: 400 InvalidArgument, S3 answers 200"},
+		{412, "PreconditionFailed", "If-None-Match: * on a new key: 412 PreconditionFailed, S3 answers 200"},
+	} {
+		t.Run(fmt.Sprintf("%d %s", c.status, c.code), func(t *testing.T) {
+			e := newEnv(t, quirks{})
+			e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+				if r.Method == http.MethodPut && (r.Header.Get("If-None-Match") != "" || r.Header.Get("If-Match") != "") {
+					xmlError(w, c.status, c.code)
+					return true
+				}
+				return false
+			})
+			res := e.check(t, "conditional-put")
+			if res.Verdict != deviates || res.Severity != stop || res.Error != "" || len(res.Findings) != 1 || !strings.Contains(res.Findings[0], c.want) {
+				t.Errorf("got %s %s %q %q, want deviates stop: %s", res.Verdict, res.Severity, res.Findings, res.Error, c.want)
+			}
+			if code := exit([]*result{res}, nil, false); code != 1 {
+				t.Errorf("exit %d, want 1", code)
 			}
 			e.f.setAnswer(nil)
 			e.assertNothingLeft(t, e.cleanup(t))

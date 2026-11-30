@@ -14,12 +14,20 @@ func checkConditionalPut(t *checkRun) error {
 	if err != nil {
 		return err
 	}
-	if first.Status == http.StatusNotImplemented {
-		t.deviate(stop, "conditional writes are not supported: If-None-Match answers %d %s", first.Status, errorCode(first.Body))
+	// S3 answers 200: the key is new, the check's prefix fresh. A refusal
+	// is the store's (the rule is documented, so a stop, not a difference
+	// in capability): unless it is about the run (throttling, the caller
+	// refused) or a server error, which says nothing of conditional writes.
+	switch code := errorCode(first.Body); {
+	case acked(first):
+	case operational(first.Status, code), first.Status/100 == 5 && first.Status != http.StatusNotImplemented:
+		return fmt.Errorf("If-None-Match: * on a new key: %d %s", first.Status, code)
+	case first.Status == http.StatusNotImplemented || code == "NotImplemented":
+		t.deviate(stop, "conditional writes are not supported: If-None-Match: * on a new key answers %d %s", first.Status, code)
 		return nil
-	}
-	if !acked(first) {
-		return fmt.Errorf("If-None-Match: * on a new key: %d %s", first.Status, errorCode(first.Body))
+	default:
+		t.deviate(stop, "If-None-Match: * on a new key: %d %s, S3 answers 200", first.Status, code)
+		return nil
 	}
 	// Each write is judged by what the store did, read back, as well as by
 	// the status it answered: a store may answer 412 and write, or 200 and
