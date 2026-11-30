@@ -121,8 +121,8 @@ before the claim was asked again.
 - **A claim contradicted** (`end_check.contradicted`) may be a write or a delete during the run, or a service
   whose listing lags, so the engine asks again, up to three times with the requeue backoff:
   - the witness, by a listing of its own prefix with no `start-after` (the shape those services answer whole):
-    gone (deleted: while a key of any age lies under it, it is there), the claim goes to a ladder, which finds another witness
-    or confirms it (`end_check.raced_gone`). A claim it confirms ends: a key modified since the run started that
+    gone (deleted: while a key of any age lies under it, it is there), the claim goes to a ladder, which finds another witness,
+    confirms it, or runs out among young keys and settles nothing (`end_check.raced_gone`). A claim it confirms ends: a key modified since the run started that
     the run listed past `L` is not asked about there, as it is for a claim with no witness from before the run
     recorded at all. The greatest witness is never lowered, so a deleted one never stands for a claim. A witness
     found gone spends one of the three tries, and one found gone at the last is replaced and checked once more,

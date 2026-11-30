@@ -396,7 +396,7 @@ Discarded speculative work is `overfetch_keys` and `child_empty.*` below.
 | `end_check.witness_checks` | count | requests | end_check | requests that asked whether a contradicting key or folder still exists (prefix, no start-after; also counted in requests) |
 | `end_check.asked_again` | count | requests | end_check | contradicted pages asked again after their last key (also counted in requests) |
 | `end_check.raced_new_keys` | count | pages | end_check | contradicted pages asked again that listed keys after them: written meanwhile, or a service whose listing lags; the page was not final and the chain went on after it |
-| `end_check.raced_gone` | count | pages | end_check | contradicting keys or folders that no longer existed when asked (deleted meanwhile): the claim went to a ladder, which found another witness or confirmed the claim |
+| `end_check.raced_gone` | count | pages | end_check | contradicting keys or folders that no longer existed when asked (deleted meanwhile): the claim went to a ladder for another witness or its confirmation |
 | `end_check.omitted` | count | pages | end_check | pages still contradicted after being asked again 3 times: the service omitted keys and the run failed (cause omitted_keys) |
 | `end_check.ladders` | count | claims | end_check | claims nothing the run had seen contradicted, confirmed by asking whether any key follows them (one round trip of max-keys 1 requests, one per folder level and two per level above) |
 | `end_check.ladder_requests` | count | requests | end_check | the ladders' requests (also counted in requests) |
