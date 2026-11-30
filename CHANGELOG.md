@@ -17,7 +17,7 @@ Notable changes per release. The human summary of the current release is in the
   `swath-s3check cleanup JOURNAL` can finish an interrupted cleanup. Before its first write it prints the buckets,
   the prefix and about how many objects and requests it will send; then a line for each check as it finishes.
   Exit status 0 when no check that ran deviated or erred, 1 when one deviates, 2 on an error of the run. `list`
-  shows each check's group, rule, basis and the AWS page that states a documented one; `explain CHECK` its
+  shows each check's group, basis and rule; `explain CHECK` the AWS page that states a documented one, its
   fixture, requests and what each deviation means for a client. Every run that reaches the preflight writes a
   receipt, every request and answer of the checks, scrubbed; `report RECEIPT` turns it into a Markdown report for
   the store's provider, with the evidence for each finding and how to reproduce it. `--expect FILE` compares a

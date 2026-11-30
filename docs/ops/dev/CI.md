@@ -21,7 +21,7 @@ runners are owned elsewhere and are only summarized here:
 | [`site.yml`](../../../.github/workflows/site.yml) | every pull request and push; dispatch | site consistency checks over the built site, with its videos fetched from a release and verified by sha256; deploy to GitHub Pages from `main` |
 | [`cache-maintenance.yml`](../../../.github/workflows/cache-maintenance.yml) | main CI or CodeQL completion, hourly, dispatch | bound Go and CodeQL cache generations |
 | [`go-stress.yml`](../../../.github/workflows/go-stress.yml) | dispatch only | repeat one Go test or pattern N times on a chosen runner |
-| [`s3check-local.yml`](../../../.github/workflows/s3check-local.yml) | dispatch only, with a `stores` selector | `swath-s3check` against MinIO, SeaweedFS and versitygw in Docker, one job a store ([`scripts/ci/s3check-local.sh`](../../../scripts/ci/s3check-local.sh)) |
+| [`s3check-local.yml`](../../../.github/workflows/s3check-local.yml) | a pull request that changes `cmd/swath-s3check/`, `scripts/ci/s3check-local.sh`, `scripts/ci/s3check-expect/` or the workflow (every store); dispatch, with a `stores` selector | `swath-s3check` against MinIO, SeaweedFS, versitygw, LocalStack 3.8 and 4.14.0, moto, s3proxy and Garage in Docker, one job a store ([`scripts/ci/s3check-local.sh`](../../../scripts/ci/s3check-local.sh)) |
 
 The split follows one question: what does a failure mean? A red `ci.yml` means this commit broke
 something and must not merge. A red nightly means an invariant broke outside the per-commit gate,
@@ -30,11 +30,12 @@ without any commit at all. A red release means the
 tag must not be published. `site.yml` keeps its checks and its deploy in one file so the deploy's
 gate is the file itself, not a branch rule someone has to remember. `go-stress.yml` is a tool, not a
 gate: it exists so a suspected flake is measured by repetition instead of being retried until green.
-`s3check-local.yml` is a tool too: the stores it checks deviate, so each store's pinned image has an
-expectations file (`scripts/ci/s3check-expect/STORE.expect`) naming the checks it does not conform to,
-and the script runs the checker with `--expect`. A job passes when the outcomes match it, and fails
-when one changed, a known deviation fixed included (exit 1), or when a check could not be judged or the
-cleanup did not finish (exit 2). `swath-s3check expect --check FILE RECEIPT` compares a receipt a run
+`s3check-local.yml` is a tool too, no part of `ci-gate`: the stores it checks deviate, so a store's pinned
+image has an expectations file (`scripts/ci/s3check-expect/STORE.expect`) naming the checks it does not
+conform to, and the script runs the checker with `--expect`. A job passes when the outcomes match it, and
+fails when one changed, a known deviation fixed included (exit 1), or when a check could not be judged or the
+cleanup did not finish (exit 2); a store with no expectations file yet passes on the checker's 0 or 1. Its
+receipts and JUnit reports are kept 30 days. `swath-s3check expect --check FILE RECEIPT` compares a receipt a run
 uploaded with the file, and `swath-s3check expect RECEIPT` prints a new file after a pin changes.
 
 `release.yml` ships the Go implementation. It does not trust the `ci.yml`

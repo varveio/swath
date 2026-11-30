@@ -12,8 +12,8 @@ Swath listing code; maintained by Swath's authors.
 A backup tool, a sync or an inventory trusts what a listing says: that keys come in byte order, that a
 continuation token resumes where its page ended, and that a page without one is the last. When a store breaks one
 of these rules, such a client finishes without an error and with the wrong set of objects. On 2026-11-29 a prefix
-of 2,000 keys on Tigris, whose 1,000th key held an escape character, listed as 1,200 keys by every client that
-follows continuation tokens ([details](s3.md#s3-compatible-stores)).
+of 2,000 keys on one hosted store, whose 1,000th key held an escape character, listed as 1,200 keys by every client
+that follows continuation tokens ([details](s3.md#s3-compatible-stores)).
 
 ## Run it in five minutes
 
@@ -112,20 +112,59 @@ only, and warns that it does. A store that needs the bucket in the host name tak
 write the run prints what it is about to do: the target, the endpoint, the buckets, the run's prefix, about how
 many objects and requests it will send (the cleanup's included), and where the journal and the receipt go:
 
-<!-- sample:run-start -->
+<!-- sample:run-start:begin -->
+```text
+swath-s3check 0.5.0: checking Example Store 4.2
+  endpoint  https://s3.example.com, region us-east-1
+  buckets   bkt, versioned: vbkt
+  prefix    swath-s3check/20261130T094512Z-3f9c0a1b2c3d4e5f/
+  writes    about 233 objects, then deletes them (about 699 requests with the cleanup's, besides the listings)
+  journal   swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.journal: keep it until the cleanup succeeds
+  receipt   swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.json
+Use a scratch bucket without Object Lock, replication or event notifications: the run writes objects there and deletes them.
+```
+<!-- sample:run-start:end -->
 
 Then one line when planting starts, one line for each check as it finishes (its verdict, severity and first
-finding), and a line when the cleanup starts and when it ends:
+finding), a line when the cleanup starts and when it ends, the totals, what the verdicts mean when a check does
+not conform, and where the receipt is, with the command that turns it into a report:
 
-<!-- sample:run-progress -->
+<!-- sample:run-progress:begin -->
+```text
+planting fixtures and judging 24 checks
+[ 1/24] key-charset              conforms
+[ 2/24] order-prefix-key         conforms
+[ 3/24] order-unnormalized       conforms
+[ 4/24] prefix-raw-bytes         conforms
+…
+[ 9/24] start-after-in-folder    deviates  silent start-after "a/" at max-keys 5: 3 missing ("a/1", "a/2", "a/3") (+1 more)
+…
+[24/24] conditional-put          conforms
+cleaning up: deleting what the journal records
+cleaned up: nothing left
+24 checks: conforms 23, deviates 1; the checks sent 450 requests (233 PUTs); the preflight 7, the cleanup 472
+conforms: the store answered as S3 does
+deviates: breaks a rule AWS documents, at a severity:
+  silent: a client that follows S3's rules gets wrong output and cannot tell
+  stop: it gets an answer it can detect and stop on
+  minor: harmless to a listing
+differs: unlike AWS S3, where AWS promises nothing
+skipped: no verdict, and why: the run lacks what the check needs, the store refuses fixture keys it needs, or the store's answers say nothing either way (not judged)
+planted: `fixture plant` wrote its fixture; `fixture judge` judges it
+error: the check could not finish (throttling or refused credentials that did not end, a lost answer), which says nothing of the store
+-v shows each check's rule and every finding; the receipt keeps every request and answer.
+receipt: swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.json; its report: ./swath-s3check report swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.json
+```
+<!-- sample:run-progress:end -->
 
-`--costly` adds the two checks that plant 1,001 and 500 objects. The AWS S3 control run of 2026-11-30, with
-`--costly` and both buckets, sent 1,954 requests for its checks, 1,734 of them PUTs; the cleanup then sends a
-DELETE and a HEAD for each object and version written, and lists the run's prefix in each bucket. Without
-`--costly`, the run sends about 1,500 fewer PUTs.
+`--costly` adds the two checks that plant 1,001 and 500 objects. With `--costly` and both buckets, the checks send
+about 1,950 requests to a store that conforms to every check, 1,734 of them PUTs; the cleanup then sends a DELETE
+and a HEAD for each object and version written, and lists the run's prefix in each bucket. Without `--costly`, the
+checks send about 1,500 fewer PUTs.
 
-`--only` and `--skip` take check ids or group names, comma-separated; `--only` naming a costly check runs it.
-`swath-s3check list` names every check and its group, and `swath-s3check -h` every flag.
+`--only` and `--skip` take check ids or group names, comma-separated; `--only` naming a costly check by its id runs
+it, and a group's costly checks run with `--costly`. `swath-s3check list` names every check and its group,
+`swath-s3check explain CHECK` describes one, and `swath-s3check run -h` gives every flag of a run.
 
 A store that cannot be written, or a run split into phases, uses `swath-s3check fixture`: `plant` writes the
 listing checks' fixtures and keeps them (their checks show `planted`), `judge` judges a store that already holds
@@ -143,9 +182,10 @@ conditional writes, and, in the versioned bucket, versions and delete markers.
 Every write is recorded in a journal before it is sent, and its outcome after: the version it made, or the
 store's refusal. The journal is `swath-s3check-STAMP-RANDOM.journal` in the working directory, or `--journal
 FILE`. When the checks end, the cleanup deletes exactly what the journal records, by version id where the store
-gave one, and requires each object to be gone (HEAD 404). It then lists the run's prefix in each bucket and names
-whatever is still there. It never deletes an object the journal does not record. A cleanup that leaves nothing
-removes the journal.
+gave one, and requires each object to be gone (HEAD 404). A request the store keeps refusing, or answering with a
+server error, is given up on after 5 tries over about 4 seconds and named with the store's last answer. The cleanup
+then lists the run's prefix in each bucket, however long the deletes took, and names whatever is still there. It
+never deletes an object the journal does not record. A cleanup that leaves nothing removes the journal.
 
 When the cleanup cannot show everything deleted, the run prints each object left and the command that finishes
 the job, and exits 2. Keep the journal until that command succeeds:
@@ -155,7 +195,16 @@ the job, and exits 2. Keep the journal until that command succeeds:
   swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.journal
 ```
 
-<!-- sample:cleanup-left -->
+<!-- sample:cleanup-left:begin -->
+```text
+cleaning up: deleting what the journal records
+cleaned up, but 1 left
+1 check: conforms 1; the checks sent 10 requests (4 PUTs); the preflight 7, the cleanup 14
+left: bucket "swath-s3check/20261130T094512Z-3f9c0a1b2c3d4e5f/start-after-exclusive/b": 403 AccessDenied
+finish the cleanup with: ./swath-s3check cleanup --endpoint https://s3.example.com --region us-east-1 --bucket bkt --versions-bucket vbkt swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.journal
+receipt: swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.json; its report: ./swath-s3check report swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.json
+```
+<!-- sample:cleanup-left:end -->
 
 The printed command carries every flag the cleanup needs; copy that one. Ctrl-C stops the checks and starts the
 cleanup; a second Ctrl-C ends the process, and the journal remains for `cleanup`. `--keep` leaves the objects
@@ -219,11 +268,87 @@ credentials and no request:
 
 It opens with the run and its outcome in at most three sentences, then a table of the checks that do not
 conform with what each means for a client, and a section for each of them: the rule, the basis and its AWS page,
-every finding, the request and answer behind the first finding with what AWS answers (observed in the control
-run, or expected from the documentation) above what the store answered, and how to reproduce it. The run's
-details, the verdict legend and how to repeat the run follow.
+every finding, the request and answer behind the first finding with what S3 answers (expected from the
+documentation, or what AWS S3 does for a rule it keeps without documenting it) above what the store answered, and
+how to reproduce it. The run's details, the verdict legend and how to repeat the run follow.
 
-<!-- sample:report-excerpt -->
+<!-- sample:report-excerpt:begin -->
+````markdown
+# S3 listing conformance of `https://s3.ACCOUNT.example.com`
+
+`swath-s3check` `v0.5.0 0123456789abcdef` ran 26 checks against `https://s3.ACCOUNT.example.com` (bucket `bkt`, versioned bucket `vbkt`) on 2026-11-29 12:00 UTC. 2 deviations, 2 of them silent; 1 difference; 23 of 26 checks conform.
+
+## Summary
+
+| Check | Verdict | Impact | First finding |
+|---|---|---|---|
+| [`start-after-in-folder`](#start-after-in-folder) | deviates silent | A client that resumes a listing from a folder's name misses the folder's keys and finishes as if it had them all. | start-after "a/" at max-keys 5: 3 missing ("a/1", "a/2", "a/3") |
+| [`conditional-put`](#conditional-put) | deviates silent | An exclusive create or a compare-and-swap write can overwrite an object it was meant to leave alone, or report a write it did not make. | If-None-Match: \* on an existing key: written (200, read back), S3 answers 412 |
+| [`prefix-invalid-utf8`](#prefix-invalid-utf8) | differs | A client that lists with a prefix that is not valid UTF-8 gets other keys than AWS S3 lists for it. | prefix "\\xc3" lists "éy", where AWS, reading it as U+FFFD, lists "�y" |
+
+## start-after-in-folder
+
+Rule: start-after a folder name lists the folder's keys, whatever sorts between them.
+
+Basis: documented: AWS's S3 documentation states this rule, on [ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html).
+
+Impact: A client that resumes a listing from a folder's name misses the folder's keys and finishes as if it had them all.
+
+Findings, worst first:
+
+1. **deviates silent**: start-after "a/" at max-keys 5: 3 missing ("a/1", "a/2", "a/3") (exchange 14)
+2. **deviates silent**: start-after "a/" at max-keys 10: 3 missing ("a/1", "a/2", "a/3") (exchange 15)
+
+### Evidence for the first finding
+
+Expected (expected from the documentation): start-after a folder name lists the folder's keys, whatever sorts between them.
+
+```
+a/1
+a/2
+a/3
+```
+
+Actual: start-after "a/" at max-keys 5: 3 missing ("a/1", "a/2", "a/3")
+
+```
+(none)
+```
+
+Exchange 14, the request as sent:
+
+```
+GET https://s3.ACCOUNT.example.com/bkt/?list-type=2&encoding-type=url&prefix=swath-s3check%2F20261129T120000Z-beef%2Fstart-after-in-folder%2F&start-after=swath-s3check%2F20261129T120000Z-beef%2Fstart-after-in-folder%2Fa%2F&max-keys=5
+```
+
+The answer:
+
+```
+200 OK
+
+<ListBucketResult>
+  <IsTruncated>false</IsTruncated>
+  <KeyCount>0</KeyCount>
+</ListBucketResult>
+```
+
+### How to reproduce
+
+Plant the check's fixture and keep it, send the request of exchange 14 under the new run's prefix, then delete the fixture:
+
+```sh
+swath-s3check run --endpoint https://s3.ACCOUNT.example.com --region us-east-1 --bucket bkt --only start-after-in-folder --keep --journal start-after-in-folder.journal
+ROOT='the prefix the run prints'
+curl --aws-sigv4 aws:amz:us-east-1:s3 --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" "https://s3.ACCOUNT.example.com/bkt/?list-type=2&encoding-type=url&prefix=${ROOT//\//%2F}start-after-in-folder%2F&start-after=${ROOT//\//%2F}start-after-in-folder%2Fa%2F&max-keys=5"
+swath-s3check cleanup --endpoint https://s3.ACCOUNT.example.com --region us-east-1 --bucket bkt start-after-in-folder.journal
+```
+
+With temporary credentials, add `-H "x-amz-security-token: $AWS_SESSION_TOKEN"` to the curl command.
+
+The receipt masks the endpoint's account labels: put them back.
+
+````
+<!-- sample:report-excerpt:end -->
 
 ## The checks
 
@@ -340,7 +465,13 @@ deviations remain` and exits 0. Otherwise it exits 1 and labels each mismatch: `
 CHECK`, `fixed (now conforms): CHECK`, or `changed (deviates stop, expected deviates silent): CHECK`. A check that
 conforms where the file expects otherwise is a mismatch too: update the file in the same change as the fix.
 
-<!-- sample:expect-mismatch -->
+<!-- sample:expect-mismatch:begin -->
+```text
+against expectations (s3check.expect):
+  fixed (now conforms): delimiter-paginated
+receipt: swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.json; its report: ./swath-s3check report swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.json
+```
+<!-- sample:expect-mismatch:end -->
 
 Expectations are per check, its verdict and worst severity: a second finding of the same severity in a check
 already expected to deviate changes nothing.
@@ -426,9 +557,8 @@ against several providers.
 ## Dispute a finding
 
 Each finding names its rule and basis. A documented rule links the AWS page that states it. An established rule
-is AWS S3's behavior: every check is run against AWS S3 with the same build as the control, and where that run
-shows the answer, the report labels it "AWS, observed". A check that fails on AWS S3 is a fault of the check, or
-a change at AWS, and is fixed in the checker.
+is AWS S3's behavior, and AWS S3 is the control: a check that fails on AWS S3 is a fault of the check, or a change
+at AWS, and is fixed in the checker.
 
 To look at one finding on your store, run that check alone and keep its fixture, send the request the report
 gives for it as a `curl --aws-sigv4` command, and then clean up with the journal the run names:

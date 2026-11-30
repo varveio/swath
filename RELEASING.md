@@ -60,12 +60,12 @@ For each `vX.Y.Z` tag, once the environment is approved:
   `scratch`), both from the `Dockerfile`, signed and attested. They carry the archived linux
   binaries byte for byte, and the archives' three legal files in `/licenses/`: the publish job
   replaces the Dockerfile's build stage with the binaries and notices unpacked from the
-  verified archives (`release-assets.sh image-context`). `swath-s3check` has no image: it is run by
-  hand against a scratch bucket, and its journal, the record of what it wrote, must outlive the run
+  verified archives (`release-assets.sh image-context`). `swath-s3check` has no image: it runs
+  from an archive against a scratch bucket, by hand or on a CI runner (`s3check-local.yml`), and its journal, the record of what it wrote, must outlive the run
   until its cleanup succeeds, which a container's filesystem does not unless a directory is mounted.
   The static binary in the archive needs only the host's CA certificates and a writable working
   directory, and a third image would add a push, a smoke, a signature and attestations to the
-  publish job for a tool run by hand;
+  publish job for a tool that needs none;
 - build provenance for the archives, `SHA256SUMS` and both images, and an SBOM attestation
   for the archives;
 - a GitHub release led by the repository-owned human summary, followed by generated notes

@@ -263,7 +263,7 @@ func checkLines(w io.Writer, prefix string, res *result, verbose bool) {
 // it sent; then, when a check does not conform, or with verbose, what the
 // verdicts mean.
 func (r *receipt) summary(w io.Writer, verbose bool) {
-	fmt.Fprintf(w, "%d checks: %s; %s\n", len(r.Results), tallyVerdicts(r.Results), r.Requests)
+	fmt.Fprintf(w, "%s: %s; %s\n", plural(len(r.Results), "check", "checks"), tallyVerdicts(r.Results), r.Requests)
 	odd := slices.ContainsFunc(r.Results, func(res *result) bool {
 		return res.Verdict != conforms && res.Verdict != skipped && res.Verdict != planted // these explain themselves
 	})

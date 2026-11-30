@@ -224,9 +224,13 @@ type cli struct {
 	endpoint string
 }
 
-func newCLI(t *testing.T) *cli {
+func newCLI(t *testing.T) *cli { return newCLIOn(t, quirks{}, map[string]bool{"bkt": false}) }
+
+// newCLIOn is newCLI's setting on a fake with quirks q and buckets (by
+// name: whether each versions).
+func newCLIOn(t *testing.T, q quirks, buckets map[string]bool) *cli {
 	t.Helper()
-	f := newFake(quirks{}, map[string]bool{"bkt": false})
+	f := newFake(q, buckets)
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	t.Setenv("AWS_ACCESS_KEY_ID", canary)

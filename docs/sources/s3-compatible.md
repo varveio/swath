@@ -106,8 +106,9 @@ Swath relies on each of these when it lists a store ([how](s3.md#s3-compatible-s
 - **Writes** (`conditional-put`, `metadata`; Swath's `-o` to the store). `If-None-Match` and `If-Match` refuse
   what they should, and do not change the object when they refuse.
 
-`swath-s3check list` gives each check's rule and, for a documented one, the AWS page that states it;
-`swath-s3check explain CHECK` gives what it plants, what it asks, and what each deviation means for a client.
+`swath-s3check list` gives each check's group, basis and rule; `swath-s3check explain CHECK` gives, for a
+documented one, the AWS page that states it, and for each what it plants, what it asks, and what each deviation
+means for a client.
 
 ## The stores
 
