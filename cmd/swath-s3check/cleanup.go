@@ -13,10 +13,22 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // cleanupWorkers is how many deletes the cleanup sends at once.
 const cleanupWorkers = 16
+
+// keyRequests is about how many requests the cleanup sends for one key: a
+// DELETE and the HEAD that shows it gone, or the listing of its versions
+// and their DELETEs; for a time budget.
+const keyRequests = 4
+
+// sweepRequests is about how many requests the cleanup's last listing of
+// a store sends for n keys: a page of each listing per 1,000 entries, two
+// listings (the second after recovering what the first found), and the
+// recovery of a few keys; for a time budget.
+func sweepRequests(n int) int { return 2*(n/1000+1) + 4*keyRequests }
 
 // target is one key of one store the journal names.
 type target struct{ store, key string }
@@ -84,7 +96,8 @@ func (w work) written() map[string]map[string]bool {
 
 // cleanup deletes what the journal says a run wrote, sending each request
 // again as patience allows while the store throttles or fails, and returns
-// what it could not show deleted. For each key it deletes the versions its writes
+// what it could not show deleted, each with the store's last answer when it
+// answered. For each key it deletes the versions its writes
 // made, by id. A key with a write whose answer was lost, or written with no
 // version id, is recovered by listing the versions of that one key
 // (ListObjectVersions with the key as the prefix, only entries naming the
@@ -93,6 +106,11 @@ func (w work) written() map[string]map[string]bool {
 // the run's prefix in each store the run wrote to (sweep) and names what
 // is still there. The checks' requests are never sent again; only fixture
 // writes and the cleanup's are.
+//
+// The deletes have a time budget sized from the work (the keys, the
+// workers, the backoff); the last listing has its own, so it runs however
+// long the deletes took. Only ctx ending, the user stopping the cleanup,
+// skips it.
 func cleanup(ctx context.Context, stores map[string]*store, es []entry, patience backoff) []string {
 	if err := bound(stores, es); err != nil {
 		return []string{err.Error()}
@@ -104,7 +122,10 @@ func cleanup(ctx context.Context, stores map[string]*store, es []entry, patience
 	left := &leftovers{reported: map[target]bool{}}
 	var mu sync.Mutex
 	failed := map[target]bool{} // keys whose clean failed, for a second pass (under mu)
-	c := cleaner{ctx: ctx, written: w.written(), patience: patience}
+	c := cleaner{written: w.written(), patience: patience}
+	var cancel context.CancelFunc
+	c.ctx, cancel = within(ctx, patience.budget(keyRequests*((len(w.order)+cleanupWorkers-1)/cleanupWorkers)))
+	defer cancel()
 	jobs := make(chan func())
 	var wg sync.WaitGroup
 	for range cleanupWorkers {
@@ -138,14 +159,25 @@ func cleanup(ctx context.Context, stores map[string]*store, es []entry, patience
 	again := slices.SortedFunc(maps.Keys(failed), func(a, b target) int {
 		return cmp.Or(len(b.key)-len(a.key), strings.Compare(a.key, b.key), strings.Compare(a.store, b.store))
 	})
+	cancel()
+	c.ctx, cancel = within(ctx, patience.budget(keyRequests*len(again)))
+	defer cancel()
 	for _, tg := range again {
 		if err := c.clean(stores[tg.store], tg.key, w.plans[tg]); err != nil {
 			left.addKey(tg, err)
 		}
 	}
+	cancel()
 	for _, name := range slices.Sorted(maps.Keys(c.written)) {
-		if s := stores[name]; s != nil { // a missing store's keys are reported each
+		s := stores[name]
+		switch {
+		case s == nil: // its keys are reported each
+		case ctx.Err() != nil:
+			left.addStore(name, fmt.Errorf("the run's prefix was not listed to show nothing is left: the cleanup was stopped (%w)", ctx.Err()))
+		default:
+			c.ctx, cancel = within(ctx, patience.budget(sweepRequests(len(w.order))))
 			c.remains(s, journalRoot(es), left)
+			cancel()
 		}
 	}
 	slices.Sort(left.lines)
@@ -309,6 +341,14 @@ func (c cleaner) eachKey(s *store, prefix string, visit func(key string)) error 
 }
 
 var errNoStore = errors.New("no such store in this run (give its bucket flag)")
+
+// within is ctx bounded by budget, if there is one.
+func within(ctx context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
+	if budget <= 0 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, budget)
+}
 
 // cleaner sends the cleanup's requests.
 type cleaner struct {

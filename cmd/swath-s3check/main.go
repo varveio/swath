@@ -819,7 +819,7 @@ func (o *options) cleanupCommandRun(args []string, stdout, stderr io.Writer) int
 	if err != nil {
 		return fail(stderr, err)
 	}
-	left := cleanup(ctx, stores, es, patience)
+	left := cleanup(ctx, stores, es, cleanupPatience)
 	for _, l := range left {
 		fmt.Fprintln(stdout, "left:", scrub.text(l))
 	}
@@ -833,7 +833,7 @@ func (o *options) cleanupCommandRun(args []string, stdout, stderr io.Writer) int
 // setup makes the run's runner: its prefix and phase and, for a run that
 // writes, its journal at jpath, which finish closes.
 func (o *options) setup(stores map[string]*store, scrub redactor, planted []entry, root, jpath string) (*runner, error) {
-	r := &runner{bucket: stores[bucketStore], vers: stores[versionsStore], root: root, scrub: scrub, timeout: o.timeout, patience: patience, phase: o.phase}
+	r := &runner{bucket: stores[bucketStore], vers: stores[versionsStore], root: root, scrub: scrub, timeout: o.timeout, patience: patience, cleanupPatience: cleanupPatience, phase: o.phase}
 	if o.phase == readOnly {
 		if o.journal != "" {
 			if err := bound(stores, planted); err != nil {
@@ -878,10 +878,10 @@ func (o *options) finish(w io.Writer, r *runner, jpath string, stores map[string
 		return nil, err
 	}
 	fmt.Fprintln(w, "cleaning up: deleting what the journal records")
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
 	sent := sentBy(r.bucket, r.vers)
-	left := cleanup(ctx, stores, es, r.patience)
+	// Not the run's context: a Ctrl-C has already stopped the checks, and a
+	// second one ends the process; the cleanup's own budgets bound it.
+	left := cleanup(context.Background(), stores, es, r.cleanupPatience)
 	r.cleanupRequests = sentBy(r.bucket, r.vers) - sent
 	for i, l := range left {
 		left[i] = r.scrub.text(l)

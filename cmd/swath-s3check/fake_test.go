@@ -799,6 +799,9 @@ func (m memTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if w.serve(m.f, got.WithContext(req.Context())); w.cut {
 		return nil, io.ErrUnexpectedEOF // the answer never arrives
 	}
+	if err := req.Context().Err(); err != nil {
+		return nil, err // the request ended before its answer, as on a network
+	}
 	var answer bytes.Buffer
 	if err := w.Result().Write(&answer); err != nil {
 		return nil, err

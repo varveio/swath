@@ -26,7 +26,7 @@ var nowForTest = time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 
 // testPatience is the tests' backoff: a write or a cleanup request is sent
 // again a few times, with waits of milliseconds.
-var testPatience = backoff{time.Millisecond, 10 * time.Millisecond}
+var testPatience = backoff{first: time.Millisecond, limit: 10 * time.Millisecond}
 
 // canary is the access key id the tests sign with: it must never reach a
 // receipt.
@@ -68,7 +68,7 @@ func newEnv(t *testing.T, q quirks) *env {
 	if e.j, err = startJournal(unsynced{jf}, root, e.stores[bucketStore], e.stores[versionsStore]); err != nil {
 		t.Fatal(err)
 	}
-	e.r = &runner{bucket: e.stores[bucketStore], vers: e.stores[versionsStore], root: root, j: e.j, scrub: scrubber(secretsOf(canary), nil), timeout: 5 * time.Second, patience: testPatience}
+	e.r = &runner{bucket: e.stores[bucketStore], vers: e.stores[versionsStore], root: root, j: e.j, scrub: scrubber(secretsOf(canary), nil), timeout: 5 * time.Second, patience: testPatience, cleanupPatience: testPatience}
 	return e
 }
 

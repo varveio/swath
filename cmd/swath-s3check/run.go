@@ -29,7 +29,9 @@ type runner struct {
 	j            *journal
 	scrub        redactor
 	timeout      time.Duration
-	patience     backoff // how writes and the cleanup wait out throttling
+	// patience and cleanupPatience are how fixture writes and the cleanup
+	// wait out throttling and server errors.
+	patience, cleanupPatience backoff
 	// bucketVersioning is the bucket's versioning status ("Enabled" or
 	// "Suspended") as the preflight of a run that writes found it, "" when
 	// off or not known.

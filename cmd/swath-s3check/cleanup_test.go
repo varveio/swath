@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // TestVersionDeleteVerified: a store that answers DELETE ?versionId= 204
@@ -460,4 +462,133 @@ func TestCleanupConditionalRefusedButStored(t *testing.T) {
 		t.Fatal("the conditional PUT stored nothing")
 	}
 	e.assertNothingLeft(t, e.cleanup(t))
+}
+
+// TestBackoff: the cleanup's backoff tries a request 5 times over 3.75 s
+// of waits, the fixture's 10 times over 51.1 s; the cleanup's time budget
+// is sized from the requests it may send and what each try is allowed.
+func TestBackoff(t *testing.T) {
+	if got := cleanupPatience.tries(); got != 5 {
+		t.Errorf("the cleanup tries a request %d times, want 5", got)
+	}
+	if got := patience.tries(); got != 10 {
+		t.Errorf("a fixture write is tried %d times, want 10", got)
+	}
+	if got, want := cleanupPatience.budget(1), 3750*time.Millisecond+5*2*time.Second; got != want {
+		t.Errorf("one cleanup request's budget is %s, want %s", got, want)
+	}
+	if one, many := cleanupPatience.budget(keyRequests), cleanupPatience.budget(keyRequests*10); many != 10*one {
+		t.Errorf("the budget of ten keys is %s, of one %s", many, one)
+	}
+	if got := patience.budget(100); got != 0 {
+		t.Errorf("a backoff with no try has a budget: %s", got)
+	}
+}
+
+// TestRetryKeepsLastAnswer: a context that ends while a request waits for
+// its next try gets the store's last answer, not the context's error.
+func TestRetryKeepsLastAnswer(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	resp, err := cleanupPatience.retry(ctx, true, func() (*response, error) {
+		cancel() // the wait that follows ends at once
+		return &response{Status: 500, Body: []byte("<Error><Code>InternalError</Code></Error>")}, nil
+	})
+	if err != nil || resp == nil || resp.Status != 500 {
+		t.Errorf("got %v, %v; want the 500 the store answered", resp, err)
+	}
+}
+
+// scaledDown is b with its waits and tries a thousandth as long: the same
+// number of tries, in milliseconds.
+func scaledDown(b backoff) backoff { return backoff{b.first / 1000, b.limit / 1000, b.try / 1000} }
+
+// TestCleanupGivesUpOnServerErrors: a store that answers 500 forever to
+// the DELETE of some versions (a key holding a control character, on one
+// hosted store) has each such key's DELETE sent as the cleanup's backoff
+// allows, in each of the two passes, and no more; the cleanup then lists
+// the run's prefix, and names each such key once with what the store
+// answered.
+func TestCleanupGivesUpOnServerErrors(t *testing.T) {
+	e := newEnv(t, quirks{})
+	e.r.patience, e.r.cleanupPatience = scaledDown(patience), scaledDown(cleanupPatience) // the run's two, in milliseconds
+	w := e.writer("versions-order")
+	refused := []string{w.key("x\x01"), w.key("x\x01a")}
+	for _, k := range append(slices.Clone(refused), w.key("y")) {
+		for range 2 {
+			if _, err := w.put(e.stores[versionsStore], k, []byte("v"), nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	deletes, listed := map[string]int{}, map[string]int{} // under the fake's lock, read once the cleanup has returned
+	e.f.setAnswer(func(rw http.ResponseWriter, r *http.Request, key string) bool {
+		bucket, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		q := r.URL.Query()
+		switch {
+		case r.Method == http.MethodDelete && q.Has("versionId") && slices.Contains(refused, key):
+			deletes[key]++
+			xmlError(rw, 500, "InternalError")
+			return true
+		case r.Method == http.MethodGet && q.Has("versions") && q.Get("prefix") == e.r.root:
+			listed[bucket]++
+		}
+		return false
+	})
+	left, err := (&options{}).finish(io.Discard, e.r, e.jpath, e.stores)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range refused {
+		if want := 2 * cleanupPatience.tries(); deletes[k] != want {
+			t.Errorf("%q: %d DELETEs, want %d: the backoff's tries in each pass", k, deletes[k], want)
+		}
+		var named []string
+		for _, l := range left {
+			if strings.Contains(l, strconv.Quote(k)) {
+				named = append(named, l)
+			}
+		}
+		if len(named) != 1 || !strings.Contains(named[0], "500 InternalError") {
+			t.Errorf("%q is named %q, want once with the store's 500 InternalError", k, named)
+		}
+	}
+	if listed["vbkt"] == 0 {
+		t.Errorf("the run's prefix was not listed at the end: %v", listed)
+	}
+	if strings.Contains(strings.Join(left, "\n"), "deadline") || len(left) != len(refused) {
+		t.Errorf("left %q, want only the two refused keys", left)
+	}
+}
+
+// TestCleanupListsAfterItsDeletesRunOut: DELETEs that get no answer use up
+// the deletes' time budget; the last listing has its own, and still shows
+// what the store holds. A key whose DELETE got no answer says so.
+func TestCleanupListsAfterItsDeletesRunOut(t *testing.T) {
+	e := newEnv(t, quirks{})
+	w := e.writer("hang")
+	k := w.key("k")
+	if _, err := w.put(e.stores[bucketStore], k, []byte("v"), nil); err != nil {
+		t.Fatal(err)
+	}
+	listed := 0
+	e.f.setAnswer(func(rw http.ResponseWriter, r *http.Request, key string) bool {
+		switch {
+		case r.Method == http.MethodDelete:
+			<-r.Context().Done() // no answer: the request ends with its context
+			return true
+		case r.Method == http.MethodGet && r.URL.Query().Get("prefix") == e.r.root:
+			listed++
+		}
+		return false
+	})
+	es, err := readJournal(e.jpath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := backoff{first: time.Microsecond, limit: 10 * time.Microsecond, try: 5 * time.Millisecond}
+	left := cleanup(context.Background(), e.stores, es, b)
+	joined := strings.Join(left, "\n")
+	if listed == 0 || strings.Contains(joined, "to show nothing is left") || !strings.Contains(joined, strconv.Quote(k)+": ") || !strings.Contains(joined, "deadline exceeded") {
+		t.Errorf("listed %d times; left %q; want the prefix listed and the key named with no answer", listed, left)
+	}
 }

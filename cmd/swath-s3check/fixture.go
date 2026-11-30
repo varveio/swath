@@ -128,27 +128,56 @@ func (t *checkRun) held(names []string, optional func(name string) bool) ([]stri
 
 // backoff is how a request is sent again while the store throttles it or
 // fails: after waits doubling from first, until the next wait would reach
-// limit.
-type backoff struct{ first, limit time.Duration }
+// limit. try is what one try is allowed on average, for a time budget
+// sized from it (0: none).
+type backoff struct{ first, limit, try time.Duration }
 
-// patience is a run's backoff: 10 tries, with waits of 0.1 s doubling to
-// 25.6 s between them (51.1 s in all). Tests give their runs a shorter one.
-var patience = backoff{100 * time.Millisecond, 30 * time.Second}
+// The run's two backoffs. patience is a fixture write's: 10 tries, with
+// waits of 0.1 s doubling to 25.6 s between them (51.1 s in all), since a
+// fixture the store does not hold proves nothing. cleanupPatience is a
+// cleanup request's: 5 tries, with waits of 0.25 s doubling to 2 s (3.75 s
+// in all), since what the cleanup cannot delete is better named, with the
+// store's answer, than waited on: the cleanup command finishes it. Tests
+// give their runs shorter ones.
+var (
+	patience        = backoff{first: 100 * time.Millisecond, limit: 30 * time.Second}
+	cleanupPatience = backoff{first: 250 * time.Millisecond, limit: 4 * time.Second, try: 2 * time.Second}
+)
+
+// tries is how many times b sends a request that keeps failing.
+func (b backoff) tries() int {
+	n := 1
+	for wait := b.first; wait > 0 && wait < b.limit; wait *= 2 {
+		n++
+	}
+	return n
+}
+
+// budget is how long n requests sent as b allows may take, each try taking
+// b.try; 0 when b sets no try.
+func (b backoff) budget(n int) time.Duration {
+	if b.try <= 0 {
+		return 0
+	}
+	waits := time.Duration(0)
+	for wait := b.first; wait > 0 && wait < b.limit; wait *= 2 {
+		waits += wait
+	}
+	return time.Duration(n) * (waits + time.Duration(b.tries())*b.try)
+}
 
 // retry sends with send again while the answer is transient (throttling,
 // or a server error other than 501) and the backoff lasts, and returns the
-// last answer as it is. A transport error is transient only for an
-// idempotent request: a write whose answer was lost may have been done.
+// last answer as it is, also when ctx ends the wait before the next try. A
+// transport error is transient only for an idempotent request: a write
+// whose answer was lost may have been done.
 func (b backoff) retry(ctx context.Context, idempotent bool, send func() (*response, error)) (*response, error) {
 	for wait := b.first; ; wait *= 2 {
 		resp, err := send()
 		transient := err == nil && (throttled(resp) || resp.Status/100 == 5 && resp.Status != http.StatusNotImplemented) ||
 			err != nil && idempotent && ctx.Err() == nil
-		if !transient || wait <= 0 || wait >= b.limit {
+		if !transient || wait <= 0 || wait >= b.limit || sleep(ctx, wait) != nil {
 			return resp, err
-		}
-		if err := sleep(ctx, wait); err != nil {
-			return nil, err
 		}
 	}
 }
