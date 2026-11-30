@@ -12,22 +12,25 @@ import (
 	"unicode/utf8"
 )
 
-// expect compares the entries a listing returned with the ones S3 would:
-// one missing or extra is silent; one twice, or out of order, a client can
-// see and stop on.
-func (t *checkRun) expect(what string, got, want []string) {
+// expect compares the entries a listing returned, read from the exchanges
+// ev, with the ones S3 would: one missing or extra is silent; one twice,
+// or out of order, a client can see and stop on.
+func (t *checkRun) expect(what string, got, want []string, ev []int) {
 	missing, extra, twice := compare(got, want)
+	found := func(sev severity, format string, args ...any) {
+		t.find(finding{Severity: sev, Text: fmt.Sprintf(format, args...), Exchanges: ev, Expected: t.rels(want), Actual: t.rels(got)}, &ruleListed)
+	}
 	if len(missing) > 0 {
-		t.deviate(silent, "%s: %d missing (%s)", what, len(missing), clip(t.rels(missing)))
+		found(silent, "%s: %d missing (%s)", what, len(missing), clip(t.rels(missing)))
 	}
 	if len(extra) > 0 {
-		t.deviate(silent, "%s: %d extra (%s)", what, len(extra), clip(t.rels(extra)))
+		found(silent, "%s: %d extra (%s)", what, len(extra), clip(t.rels(extra)))
 	}
 	if len(twice) > 0 {
-		t.deviate(stop, "%s: %d sent twice (%s)", what, len(twice), clip(t.rels(twice)))
+		found(stop, "%s: %d sent twice (%s)", what, len(twice), clip(t.rels(twice)))
 	}
 	if i := unordered(got); i >= 0 {
-		t.deviate(stop, "%s: not in byte order: %s after %s", what, quote(t.rel(got[i])), quote(t.rel(got[i-1])))
+		found(stop, "%s: not in byte order: %s after %s", what, quote(t.rel(got[i])), quote(t.rel(got[i-1])))
 	}
 }
 
@@ -136,10 +139,11 @@ func (t *checkRun) expectDelimited(what, delim string, p *listPage, want []strin
 			keys = append(keys, w)
 		}
 	}
-	t.expect(what+", keys", p.Keys, keys)
-	t.expect(what+", common prefixes", slices.Sorted(slices.Values(p.Prefixes)), prefixes)
+	t.expect(what+", keys", p.Keys, keys, p.exchanges)
+	t.expect(what+", common prefixes", slices.Sorted(slices.Values(p.Prefixes)), prefixes, p.exchanges)
 	if !slices.IsSorted(p.Prefixes) {
-		t.deviate(stop, "%s: common prefixes in the order %s, not byte order of the decoded names", what, clip(t.rels(p.Prefixes)))
+		t.find(finding{Severity: stop, Text: fmt.Sprintf("%s: common prefixes in the order %s, not byte order of the decoded names", what, clip(t.rels(p.Prefixes))),
+			Exchanges: p.exchanges, Expected: t.rels(prefixes), Actual: t.rels(p.Prefixes)}, &ruleListed)
 	}
 }
 
@@ -182,6 +186,7 @@ func checkPrefixInvalidUTF8(t *checkRun) error {
 	}
 	// Each page is asked with the patience a write gets: one server error
 	// or throttled answer is asked again before it is judged.
+	mark := t.mark()
 	got, _, err := t.walkWith(listQuery{Prefix: t.key("\xc3")}, t.listPatiently)
 	var se *statusError
 	switch {
@@ -210,7 +215,8 @@ func checkPrefixInvalidUTF8(t *checkRun) error {
 	// Unsigned, AWS reads the byte as U+FFFD (it echoes the prefix so) and lists the keys beginning with that.
 	want := slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return k != t.key("\ufffdy") })
 	if !slices.Equal(got, want) {
-		t.differ(`prefix "\xc3" lists %s, where AWS, reading it as U+FFFD, lists %s`, clip(t.rels(got)), clip(t.rels(want)))
+		t.find(finding{Severity: difference, Text: fmt.Sprintf(`prefix "\xc3" lists %s, where AWS, reading it as U+FFFD, lists %s`, clip(t.rels(got)), clip(t.rels(want))),
+			Exchanges: t.since(mark), Expected: t.rels(want), Actual: t.rels(got)}, nil)
 	}
 	return nil
 }
@@ -224,7 +230,8 @@ func checkNFDNFCDistinct(t *checkRun) error {
 	// AWS keeps both spellings but does not promise to (established): a
 	// store that folds them into one key differs. A listing wrong in any
 	// other way breaks what AWS documents of every listing.
-	got, _, err := t.walk(listQuery{Prefix: t.prefix})
+	mark := t.mark()
+	got, pages, err := t.walk(listQuery{Prefix: t.prefix})
 	stopped := errors.Is(err, errStopped) // recorded
 	if err != nil && !stopped {
 		return err
@@ -256,9 +263,10 @@ func checkNFDNFCDistinct(t *checkRun) error {
 	switch {
 	case stopped:
 	case len(got) == 1 && slices.Contains(keys, got[0]) && readable(got[0]) && !two:
-		t.differ("the listing holds one key, %s, for both spellings", quote(t.rel(got[0])))
+		t.find(finding{Severity: difference, Text: fmt.Sprintf("the listing holds one key, %s, for both spellings", quote(t.rel(got[0]))),
+			Exchanges: t.since(mark), Expected: t.rels(keys), Actual: t.rels(got)}, nil)
 	default:
-		t.expect("listing", got, keys)
+		t.expect("listing", got, keys, exchangesOf(pages))
 	}
 	return nil
 }
@@ -390,7 +398,7 @@ func checkDelimiterPaginated(t *checkRun) error {
 		}
 		for i, p := range pages {
 			if n := len(p.Keys) + len(p.Prefixes); p.KeyCount != nil && *p.KeyCount != n {
-				t.deviate(minor, "max-keys %d page %d: KeyCount %d for %d keys and common prefixes", max, i+1, *p.KeyCount, n)
+				t.findOn(p.exchanges, minor, "max-keys %d page %d: KeyCount %d for %d keys and common prefixes", max, i+1, *p.KeyCount, n)
 			}
 		}
 	}
@@ -437,7 +445,7 @@ func checkLongKeyBounds(t *checkRun) error {
 		{"the continuation token after a 1,024-byte key", listQuery{Prefix: t.prefix, MaxKeys: 1}, keys},
 	} {
 		var se *statusError
-		got, _, err := t.walk(w.q)
+		got, pages, err := t.walk(w.q)
 		switch {
 		case errors.As(err, &se) && operational(se.Status, se.Code):
 			return fmt.Errorf("%s: %w", w.what, err)
@@ -447,7 +455,7 @@ func checkLongKeyBounds(t *checkRun) error {
 		case err != nil:
 			return err
 		default:
-			t.expect(w.what, got, w.want)
+			t.expect(w.what, got, w.want, exchangesOf(pages))
 		}
 	}
 	return nil
@@ -501,9 +509,9 @@ func checkKeyCharset(t *checkRun) error {
 		}
 	}
 	if len(refused) > 0 {
-		t.differ("refuses keys AWS stores: %s", strings.Join(refused, ", "))
+		t.findOn(t.refusals, difference, "refuses keys AWS stores: %s", strings.Join(refused, ", "))
 	}
-	got, _, err := t.walk(listQuery{Prefix: t.prefix})
+	got, pages, err := t.walk(listQuery{Prefix: t.prefix})
 	switch {
 	case errors.Is(err, errStopped):
 	case err != nil:
@@ -511,24 +519,26 @@ func checkKeyCharset(t *checkRun) error {
 	default:
 		// A probe whose write got no usable answer may or may not be stored.
 		got = slices.DeleteFunc(got, func(k string) bool { _, ok := t.unjudged[k]; return ok })
-		t.expect("the stored keys listed", got, keys)
+		t.expect("the stored keys listed", got, keys, exchangesOf(pages))
 	}
 	// A probe the store answers with a server error says the store cannot
 	// take that key, here, now: it is named, not judged, and the check
 	// stands. Any other failure (a lost answer, throttling or refused
 	// credentials that do not end) is the run's.
 	var server, other []string
+	var answered []int
 	for _, k := range slices.Sorted(maps.Keys(t.unjudged)) {
 		u := t.unjudged[k]
 		why := fmt.Sprintf("%s (%s)", label[k], u.why)
 		if u.server {
 			server = append(server, why)
+			answered = append(answered, u.exchanges...)
 		} else {
 			other = append(other, why)
 		}
 	}
 	if len(server) > 0 {
-		t.res.Findings = append(t.res.Findings, "not judged, the store answers the write with a server error: "+strings.Join(server, ", "))
+		t.findOn(answered, remark, "not judged, the store answers the write with a server error: %s", strings.Join(server, ", "))
 	}
 	if len(other) > 0 {
 		return fmt.Errorf("not judged, the write got no usable answer: %s", strings.Join(other, ", "))
@@ -547,9 +557,9 @@ func checkEncodingRoundtrip(t *checkRun) error {
 		return err
 	}
 	if p.EncodingType != "url" {
-		t.deviate(silent, "encoding-type=url was asked but the answer does not say EncodingType url, so a client cannot tell encoded keys from raw ones")
+		t.findOn(p.exchanges, silent, "encoding-type=url was asked but the answer does not say EncodingType url, so a client cannot tell encoded keys from raw ones")
 	}
-	t.expect("keys decoded", p.Keys, keys)
+	t.expect("keys decoded", p.Keys, keys, p.exchanges)
 	return nil
 }
 

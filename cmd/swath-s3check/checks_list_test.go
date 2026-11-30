@@ -35,7 +35,7 @@ func TestLongKeyBoundsOperational(t *testing.T) {
 				return true
 			})
 			if res := e.check(t, "long-key-bounds"); res.Verdict == deviates {
-				t.Errorf("%d %s judged a deviation: %v", c.status, c.code, res.Findings)
+				t.Errorf("%d %s judged a deviation: %v", c.status, c.code, texts(res))
 			}
 		})
 	}
@@ -61,9 +61,9 @@ func TestKeyCharsetCarriesOn(t *testing.T) {
 		return false
 	})
 	res := e.check(t, "key-charset")
-	f := strings.Join(res.Findings, " | ")
+	f := strings.Join(texts(res), " | ")
 	if res.Verdict != deviates || res.Severity != silent || res.Error != "" {
-		t.Errorf("got %s %s %v %q, want deviates silent (the folded //) and no error", res.Verdict, res.Severity, res.Findings, res.Error)
+		t.Errorf("got %s %s %v %q, want deviates silent (the folded //) and no error", res.Verdict, res.Severity, texts(res), res.Error)
 	}
 	if !strings.Contains(f, "not judged") || !strings.Contains(f, "1,024 bytes (503") || !strings.Contains(f, "NUL (500") {
 		t.Errorf("findings %q do not name the probes it could not judge", f)
@@ -86,7 +86,7 @@ func TestNFDGetFails(t *testing.T) {
 		return false
 	})
 	if res := e.check(t, "nfd-nfc-distinct"); res.Verdict != failed {
-		t.Errorf("nfd-nfc-distinct with GETs answered 500: %s %v %s", res.Verdict, res.Findings, res.Error)
+		t.Errorf("nfd-nfc-distinct with GETs answered 500: %s %v %s", res.Verdict, texts(res), res.Error)
 	}
 }
 
@@ -161,7 +161,7 @@ func TestLongKeyBoundsAfterStop(t *testing.T) {
 	})
 	res := e.check(t, "long-key-bounds")
 	if res.Verdict != deviates || tokenWalks.Load() == 0 {
-		t.Errorf("long-key-bounds: %s %v %s; %d token listings", res.Verdict, res.Findings, res.Error, tokenWalks.Load())
+		t.Errorf("long-key-bounds: %s %v %s; %d token listings", res.Verdict, texts(res), res.Error, tokenWalks.Load())
 	}
 }
 
@@ -199,7 +199,7 @@ func TestKeyCharsetProbeThrottled(t *testing.T) {
 	})
 	res := e.check(t, "key-charset")
 	if res.Verdict != failed || !strings.Contains(res.Error, "SlowDown") {
-		t.Errorf("got %s %v %q, want an error naming the throttling", res.Verdict, res.Findings, res.Error)
+		t.Errorf("got %s %v %q, want an error naming the throttling", res.Verdict, texts(res), res.Error)
 	}
 	if code := exit([]*result{res}, nil, false); code != 2 {
 		t.Errorf("exit %d, want 2", code)
@@ -223,7 +223,7 @@ func TestNFDNFCListingDocumented(t *testing.T) {
 		return slices.Concat(b[:end], b[i:end], b[end:])
 	}))
 	if res := e.check(t, "nfd-nfc-distinct"); res.Verdict != deviates || res.Severity != stop {
-		t.Errorf("a key sent twice: %s %s %v, want deviates stop", res.Verdict, res.Severity, res.Findings)
+		t.Errorf("a key sent twice: %s %s %v, want deviates stop", res.Verdict, res.Severity, texts(res))
 	}
 }
 
@@ -240,8 +240,8 @@ func TestNFDNFCListingHidesOne(t *testing.T) {
 		return slices.Concat(b[:i], b[j+len("</Contents>"):]) // the first entry: NFD sorts first
 	}))
 	res := e.check(t, "nfd-nfc-distinct")
-	if f := strings.Join(res.Findings, " | "); res.Verdict != deviates || res.Severity != silent || !strings.Contains(f, "1 missing") || !strings.Contains(f, "pair-café") {
-		t.Errorf("the NFD key left out of the listing: %s %s %v, want deviates silent naming it", res.Verdict, res.Severity, res.Findings)
+	if f := strings.Join(texts(res), " | "); res.Verdict != deviates || res.Severity != silent || !strings.Contains(f, "1 missing") || !strings.Contains(f, "pair-café") {
+		t.Errorf("the NFD key left out of the listing: %s %s %v, want deviates silent naming it", res.Verdict, res.Severity, texts(res))
 	}
 	if code := exit([]*result{res}, nil, false); code != 1 {
 		t.Errorf("exit %d, want 1", code)
@@ -266,8 +266,8 @@ func TestNFDNFCFoldedOnWrite(t *testing.T) {
 		return true
 	})
 	res := e.check(t, "nfd-nfc-distinct")
-	if f := strings.Join(res.Findings, " | "); res.Verdict != differs || !strings.Contains(f, "one key, \"pair-café\", for both spellings") {
-		t.Errorf("got %s %s %q %q, want differs: one key for both spellings", res.Verdict, res.Severity, res.Findings, res.Error)
+	if f := strings.Join(texts(res), " | "); res.Verdict != differs || !strings.Contains(f, "one key, \"pair-café\", for both spellings") {
+		t.Errorf("got %s %s %q %q, want differs: one key for both spellings", res.Verdict, res.Severity, texts(res), res.Error)
 	}
 	if code := exit([]*result{res}, nil, false); code != 0 {
 		t.Errorf("exit %d, want 0", code)
@@ -291,6 +291,6 @@ func TestInvalidPrefixTransient500(t *testing.T) {
 		return true
 	})
 	if res := e.check(t, "prefix-invalid-utf8"); res.Verdict != conforms || res.Error != "" {
-		t.Errorf("got %s %q %q, want conforms (the answer after the 500, as AWS reads the prefix)", res.Verdict, res.Findings, res.Error)
+		t.Errorf("got %s %q %q, want conforms (the answer after the 500, as AWS reads the prefix)", res.Verdict, texts(res), res.Error)
 	}
 }

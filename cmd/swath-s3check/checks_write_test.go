@@ -32,7 +32,7 @@ func TestConditionalPutOperational(t *testing.T) {
 				return true
 			})
 			if res := e.check(t, "conditional-put"); res.Verdict == deviates {
-				t.Errorf("%d %s judged a deviation: %v", c.status, c.code, res.Findings)
+				t.Errorf("%d %s judged a deviation: %v", c.status, c.code, texts(res))
 			}
 		})
 	}
@@ -85,7 +85,7 @@ func TestConditionalPutReadBack(t *testing.T) {
 			e.f.setAnswer(conditionalFault(e, kind))
 			res := e.check(t, "conditional-put")
 			if res.Verdict != deviates || res.Severity != silent {
-				t.Errorf("got %s %s %v, want deviates silent", res.Verdict, res.Severity, res.Findings)
+				t.Errorf("got %s %s %v, want deviates silent", res.Verdict, res.Severity, texts(res))
 			}
 			e.f.setAnswer(nil)
 			e.assertNothingLeft(t, e.cleanup(t))
@@ -144,7 +144,7 @@ func TestConditionalPutReadbackUnavailable(t *testing.T) {
 	})
 	res := e.check(t, "conditional-put")
 	if res.Verdict == deviates {
-		t.Errorf("an unavailable read back was judged a deviation: %v", res.Findings)
+		t.Errorf("an unavailable read back was judged a deviation: %v", texts(res))
 	}
 }
 
@@ -178,7 +178,7 @@ func TestConditionalPutRefusedReadbackFails(t *testing.T) {
 				return false
 			})
 			if res := e.check(t, "conditional-put"); res.Verdict != failed {
-				t.Errorf("got %s %v %q, want an error", res.Verdict, res.Findings, res.Error)
+				t.Errorf("got %s %v %q, want an error", res.Verdict, texts(res), res.Error)
 			}
 			e.f.setAnswer(nil)
 			e.assertNothingLeft(t, e.cleanup(t))
@@ -212,8 +212,8 @@ func TestConditionalPutRefusedOnNewKey(t *testing.T) {
 				return false
 			})
 			res := e.check(t, "conditional-put")
-			if res.Verdict != deviates || res.Severity != stop || res.Error != "" || len(res.Findings) != 1 || !strings.Contains(res.Findings[0], c.want) {
-				t.Errorf("got %s %s %q %q, want deviates stop: %s", res.Verdict, res.Severity, res.Findings, res.Error, c.want)
+			if res.Verdict != deviates || res.Severity != stop || res.Error != "" || len(res.Findings) != 1 || !strings.Contains(res.Findings[0].Text, c.want) {
+				t.Errorf("got %s %s %q %q, want deviates stop: %s", res.Verdict, res.Severity, texts(res), res.Error, c.want)
 			}
 			if code := exit([]*result{res}, nil, false); code != 1 {
 				t.Errorf("exit %d, want 1", code)

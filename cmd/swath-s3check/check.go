@@ -24,6 +24,13 @@ const (
 	capability  basis = "capability"  // what the store accepts; a difference is "differs"
 )
 
+// basisText says what each basis holds a store to.
+var basisText = map[basis]string{
+	documented:  "documented: AWS's S3 documentation states this rule",
+	established: "established: AWS S3 does this but does not document it, so a store that does otherwise differs",
+	capability:  "capability: what a store accepts; AWS S3 accepts it",
+}
+
 // verdict is what a check found.
 type verdict string
 
@@ -32,7 +39,7 @@ const (
 	deviates verdict = "deviates" // it broke a documented rule (see the findings)
 	differs  verdict = "differs"  // it differs from what AWS does, where AWS promises nothing
 	skipped  verdict = "skipped"  // the check needs what the run was not given
-	planted  verdict = "planted"  // -plant-only: its fixture is in the store, not yet judged
+	planted  verdict = "planted"  // fixture plant: its fixture is in the store, not yet judged
 	failed   verdict = "error"    // the check could not be judged
 )
 
@@ -41,56 +48,154 @@ const (
 var verdicts = []verdict{conforms, deviates, differs, skipped, planted, failed}
 
 // legend is what the verdicts and severities mean: the one text the
-// console summary and the report print.
-const legend = `deviates: breaks a rule AWS documents. silent: a client that follows S3's rules gets wrong output
-  and cannot tell; stop: it gets an answer it can detect and stop on; minor: harmless to a listing.
-differs: unlike AWS, where AWS promises nothing. skipped: no verdict, and why: the run lacks what the check
-  needs, the store refuses fixture keys it needs, or the store's answers say nothing either way (not judged).
-planted: -plant-only wrote its fixture; a -read-only run judges it. error: the check could not finish
-  (throttling or refused credentials that did not end, a lost answer), which says nothing of the store.
-`
+// console summary and the report print, each as it writes a list.
+var legend = []struct {
+	term, meaning string
+	sub           bool // a severity, under deviates
+}{
+	{term: "conforms", meaning: "the store answered as S3 does"},
+	{term: "deviates", meaning: "breaks a rule AWS documents, at a severity:"},
+	{term: "silent", meaning: "a client that follows S3's rules gets wrong output and cannot tell", sub: true},
+	{term: "stop", meaning: "it gets an answer it can detect and stop on", sub: true},
+	{term: "minor", meaning: "harmless to a listing", sub: true},
+	{term: "differs", meaning: "unlike AWS S3, where AWS promises nothing"},
+	{term: "skipped", meaning: "no verdict, and why: the run lacks what the check needs, the store refuses fixture keys it needs, or the store's answers say nothing either way (not judged)"},
+	{term: "planted", meaning: "`fixture plant` wrote its fixture; `fixture judge` judges it"},
+	{term: "error", meaning: "the check could not finish (throttling or refused credentials that did not end, a lost answer), which says nothing of the store"},
+}
 
-// severity is what a deviation costs a client that follows S3's rules.
+// severity is what a deviation costs a client that follows S3's rules;
+// a finding's severity may also be difference or remark.
 type severity string
 
 const (
 	silent severity = "silent" // wrong output it cannot detect: keys missing, extra or wrong
 	stop   severity = "stop"   // an answer it can detect and stop on
 	minor  severity = "minor"  // different, harmless to a listing
+
+	difference severity = "differs" // a finding of a difference from what AWS does, where it promises nothing
+	remark     severity = "note"    // what a check could not judge; no verdict of its own
 )
+
+// kindOf is how a finding of sev reads: its verdict, and a deviation's
+// severity.
+func kindOf(sev severity) string {
+	switch sev {
+	case difference:
+		return "differs"
+	case remark:
+		return "not judged"
+	}
+	return "deviates " + string(sev)
+}
+
+// group is a family of checks, which -only and -skip can name.
+type group string
+
+const (
+	keysGroup       group = "keys"        // which keys a store takes, and whether it keeps them apart
+	orderGroup      group = "order"       // the order of a listing
+	prefixGroup     group = "prefix"      // what a prefix matches
+	startAfterGroup group = "start-after" // listing from a bound
+	delimiterGroup  group = "delimiter"   // common prefixes
+	pagesGroup      group = "pages"       // what a page holds, its tokens and encoding
+	versionsGroup   group = "versions"    // ListObjectVersions
+	writesGroup     group = "writes"      // conditional writes
+)
+
+// rule is a rule of S3's that a finding breaks: what S3 does, the AWS page
+// that states it, and what a client that follows it experiences, by the
+// severity of the finding.
+type rule struct {
+	text   string
+	doc    string
+	impact map[severity]string
+}
 
 // check is one assertion about the store, on a fixture of its own under
 // its own prefix.
 type check struct {
 	id       string
+	group    group
 	rule     string // what S3 does, in a sentence
 	basis    basis
 	doc      string // documented: the AWS page that states the rule
 	versions bool   // needs the versioned bucket
 	writes   bool   // writes beyond planting its fixture, or needs bodies: not in a read-only run
-	costly   bool   // hundreds of PUTs: only with -costly
-	run      func(t *checkRun) error
+	costly   bool   // hundreds of PUTs: only with --costly, or when --only names it
+	// impact is what a client that follows S3's rules experiences, for each
+	// severity (or difference) a finding against the check's rule can have.
+	impact map[severity]string
+	// owns are the shared rules the check's own rule includes: a finding
+	// against one is the check's, with its impact; one against any other
+	// shared rule names that rule.
+	owns []*rule
+	// plants is what the check writes, where its fixture cannot be named
+	// by planting it in no store (explain); asks is what it sends and
+	// compares.
+	plants, asks string
+	run          func(t *checkRun) error
+}
+
+// finding is one thing a check found, and the exchanges that show it.
+type finding struct {
+	Severity severity `json:"severity"` // silent, stop or minor; differs; or note
+	Text     string   `json:"text"`
+	// Rule and Doc are the documented rule the finding breaks when it is not
+	// the check's own: a listing that leaves out a key breaks what AWS
+	// documents of every listing, whatever the check asked.
+	Rule   string `json:"rule,omitempty"`
+	Doc    string `json:"doc,omitempty"`
+	Impact string `json:"impact,omitempty"` // what a client that follows S3's rules experiences
+	// Exchanges are the result's exchanges that show it, by their index
+	// from 0: at least the one whose answer it judges.
+	Exchanges []int `json:"exchanges,omitempty"`
+	// Expected and Actual are, where the check computes them, what S3
+	// answers and what the store answered: a listing's entries, relative to
+	// the check's prefix, or a write's status and what reading it back gave.
+	Expected []string `json:"expected,omitempty"`
+	Actual   []string `json:"actual,omitempty"`
 }
 
 // result is a check's outcome, as the receipt records it.
 type result struct {
-	ID        string     `json:"id"`
-	Rule      string     `json:"rule"`
-	Basis     basis      `json:"basis"`
-	Doc       string     `json:"doc,omitempty"` // the AWS page that states a documented rule
-	Verdict   verdict    `json:"verdict"`
-	Severity  severity   `json:"severity,omitempty"`
-	Findings  []string   `json:"findings,omitempty"`
-	Refused   []string   `json:"refused,omitempty"` // fixture keys the store refused, with its answer
-	Error     string     `json:"error,omitempty"`
+	ID       string    `json:"id"`
+	Group    group     `json:"group"`
+	Rule     string    `json:"rule"`
+	Basis    basis     `json:"basis"`
+	Doc      string    `json:"doc,omitempty"` // the AWS page that states a documented rule
+	Verdict  verdict   `json:"verdict"`
+	Severity severity  `json:"severity,omitempty"` // a deviation's: its worst finding's
+	Findings []finding `json:"findings,omitempty"`
+	Refused  []string  `json:"refused,omitempty"` // fixture keys the store refused, with its answer
+	Error    string    `json:"error,omitempty"`
+	Seconds  float64   `json:"seconds"` // how long the check took
+	// Puts and Requests count the check's own: its exchanges, and the PUTs
+	// among them.
 	Puts      int        `json:"puts"`
 	Requests  int        `json:"requests"`
 	Exchanges []exchange `json:"exchanges,omitempty"`
 }
 
+// lead is the finding a result's verdict comes from: the first of its
+// worst severity, or of its difference; nil for a check that found nothing.
+func (r *result) lead() *finding {
+	want := r.Severity
+	if r.Verdict == differs {
+		want = difference
+	}
+	for i, f := range r.Findings {
+		if f.Severity == want {
+			return &r.Findings[i]
+		}
+	}
+	return nil
+}
+
 // checkRun is one check's run: its prefix, its stores, what it sent and found.
 type checkRun struct {
 	ctx     context.Context
+	chk     *check // nil outside a check (the preflight)
 	bucket  *store // the listing bucket
 	vers    *store // the versioned bucket, or nil
 	prefix  string // the check's prefix, under the run's
@@ -106,35 +211,86 @@ type checkRun struct {
 	// check goes on, instead of ending.
 	probing  bool
 	unjudged map[string]failedProbe
+	refusals []int   // the exchanges in which the store refused a fixture key
 	patience backoff // how its fixture writes wait out throttling
 }
 
 // failedProbe is why a probe's write got no usable answer.
 type failedProbe struct {
-	why    string
-	server bool // the store answered it with a 5xx that is not throttling: about the key, not the run
+	why       string
+	server    bool  // the store answered it with a 5xx that is not throttling: about the key, not the run
+	exchanges []int // the write's last exchange
 }
 
-// deviate records a finding against a documented rule. The worst severity
-// is the check's.
-func (t *checkRun) deviate(sev severity, format string, args ...any) {
-	t.res.Verdict = deviates
-	if rank(sev) > rank(t.res.Severity) {
-		t.res.Severity = sev
+// find records f: shown by f.Exchanges (none given: the latest exchange),
+// breaking r (nil: the check's own rule). A deviation makes the check
+// deviate, its worst severity the check's; a difference makes it differ
+// unless it deviates; a remark changes no verdict.
+func (t *checkRun) find(f finding, r *rule) {
+	if f.Exchanges == nil {
+		f.Exchanges = t.latest()
 	}
-	t.res.Findings = append(t.res.Findings, fmt.Sprintf(format, args...))
+	switch {
+	case r != nil && (t.chk == nil || !slices.Contains(t.chk.owns, r)):
+		f.Rule, f.Doc, f.Impact = r.text, r.doc, r.impact[f.Severity]
+	case t.chk != nil:
+		f.Impact = t.chk.impact[f.Severity]
+	}
+	switch f.Severity {
+	case remark:
+	case difference:
+		if t.res.Verdict != deviates {
+			t.res.Verdict = differs
+		}
+	default:
+		t.res.Verdict = deviates
+		if rank(f.Severity) > rank(t.res.Severity) {
+			t.res.Severity = f.Severity
+		}
+	}
+	t.res.Findings = append(t.res.Findings, f)
+}
+
+// deviate records a finding against the check's documented rule, shown by
+// the latest exchange.
+func (t *checkRun) deviate(sev severity, format string, args ...any) {
+	t.find(finding{Severity: sev, Text: fmt.Sprintf(format, args...)}, nil)
+}
+
+// findOn records a finding of sev against the check's own rule, shown by
+// the exchanges ev.
+func (t *checkRun) findOn(ev []int, sev severity, format string, args ...any) {
+	t.find(finding{Severity: sev, Text: fmt.Sprintf(format, args...), Exchanges: ev}, nil)
 }
 
 // differ records a difference from what AWS does where it promises
-// nothing; it never outranks a deviation.
+// nothing, shown by the latest exchange; it never outranks a deviation.
 func (t *checkRun) differ(format string, args ...any) {
-	if t.res.Verdict != deviates {
-		t.res.Verdict = differs
-	}
-	t.res.Findings = append(t.res.Findings, fmt.Sprintf(format, args...))
+	t.find(finding{Severity: difference, Text: fmt.Sprintf(format, args...)}, nil)
 }
 
 func rank(s severity) int { return slices.Index([]severity{"", minor, stop, silent}, s) }
+
+// latest is the index of the check's latest exchange, as a finding cites
+// it; none before the check's first.
+func (t *checkRun) latest() []int {
+	if n := len(t.res.Exchanges); n > 0 {
+		return []int{n - 1}
+	}
+	return nil
+}
+
+// mark is where the check's next exchange will be; since is every exchange
+// from a mark on, the span of a judgment that took several.
+func (t *checkRun) mark() int { return len(t.res.Exchanges) }
+
+func (t *checkRun) since(mark int) []int {
+	var out []int
+	for i := mark; i < len(t.res.Exchanges); i++ {
+		out = append(out, i)
+	}
+	return out
+}
 
 // key is name under the check's prefix.
 func (t *checkRun) key(name string) string { return t.prefix + name }
@@ -146,7 +302,9 @@ func (t *checkRun) rel(key string) string { return strings.TrimPrefix(key, t.pre
 func (t *checkRun) send(s *store, r *request) (*response, error) {
 	t.res.Requests++
 	resp, err := s.send(t.ctx, r)
-	t.res.Exchanges = append(t.res.Exchanges, record(r, resp, err, t.scrub))
+	e := record(r, resp, err, t.scrub)
+	e.Versioned = s.name == versionsStore
+	t.res.Exchanges = append(t.res.Exchanges, e)
 	return resp, err
 }
 
@@ -269,8 +427,9 @@ func (t *checkRun) page(q listQuery, resp *response) (*listPage, error) {
 	}
 	p, err := parseList(resp.Body)
 	if err != nil {
-		return nil, t.unreadable("ListObjectsV2", resp.Body, err)
+		return nil, t.unreadable("ListObjectsV2", &ruleEncodedList, resp.Body, err)
 	}
+	p.exchanges = t.latest()
 	t.shape(q, p)
 	return p, nil
 }
@@ -286,15 +445,15 @@ func (t *checkRun) shape(q listQuery, p *listPage) {
 	for _, k := range p.Keys {
 		switch {
 		case !strings.HasPrefix(k, q.Prefix):
-			t.deviate(silent, "prefix %s returns %s, outside it", quote(t.rel(q.Prefix)), quote(t.rel(k)))
+			t.breaks(&ruleShape, silent, "prefix %s returns %s, outside it", quote(t.rel(q.Prefix)), quote(t.rel(k)))
 		case q.Delimiter != "" && strings.Contains(k[len(q.Prefix):], q.Delimiter):
-			t.deviate(stop, "delimiter %s: key %s is returned whole, not rolled up into a common prefix", quote(q.Delimiter), quote(t.rel(k)))
+			t.breaks(&ruleShape, stop, "delimiter %s: key %s is returned whole, not rolled up into a common prefix", quote(q.Delimiter), quote(t.rel(k)))
 		}
 	}
 	for _, cp := range p.Prefixes {
 		rest, ok := strings.CutPrefix(cp, q.Prefix)
 		if q.Delimiter == "" || !ok || rest == "" || !strings.HasSuffix(rest, q.Delimiter) || strings.Index(rest, q.Delimiter) != len(rest)-len(q.Delimiter) {
-			t.deviate(stop, "prefix %s, delimiter %s: common prefix %s is not the prefix, more bytes and the delimiter", quote(t.rel(q.Prefix)), quote(q.Delimiter), quote(t.rel(cp)))
+			t.breaks(&ruleShape, stop, "prefix %s, delimiter %s: common prefix %s is not the prefix, more bytes and the delimiter", quote(t.rel(q.Prefix)), quote(q.Delimiter), quote(t.rel(cp)))
 		}
 	}
 }
@@ -326,22 +485,28 @@ func (t *checkRun) walkWith(q listQuery, list func(listQuery) (*listPage, error)
 		got = append(got, t.pastBound(bound, merge(p.Keys, p.Prefixes))...)
 		switch {
 		case !p.Truncated && p.Token != "":
-			t.deviate(stop, "page %d is final (IsTruncated false) but holds a continuation token", len(pages))
+			t.breaks(&ruleTokens, stop, "page %d is final (IsTruncated false) but holds a continuation token", len(pages))
 			return got, pages, errStopped
 		case !p.Truncated:
 			return got, pages, nil
 		case p.Token == "":
-			t.deviate(stop, "page %d is truncated with no continuation token", len(pages))
+			t.breaks(&ruleTokens, stop, "page %d is truncated with no continuation token", len(pages))
 			return got, pages, errStopped
 		case seen[p.Token]:
-			t.deviate(stop, "page %d returns a continuation token already followed", len(pages))
+			t.breaks(&ruleTokens, stop, "page %d returns a continuation token already followed", len(pages))
 			return got, pages, errStopped
 		}
 		seen[p.Token] = true
 		q.Token, q.StartAfter = p.Token, ""
 	}
-	t.deviate(stop, "the listing did not end within %d pages", pageLimit)
+	t.breaks(&ruleTokens, stop, "the listing did not end within %d pages", pageLimit)
 	return got, pages, errStopped
+}
+
+// breaks records a finding against the shared rule r, shown by the latest
+// exchange.
+func (t *checkRun) breaks(r *rule, sev severity, format string, args ...any) {
+	t.find(finding{Severity: sev, Text: fmt.Sprintf(format, args...)}, r)
 }
 
 // pastBound is the entries a page returned past bound; each one at or
@@ -362,7 +527,7 @@ func (t *checkRun) pastBound(bound string, entries []string) []string {
 		}
 	}
 	if len(before) > 0 {
-		t.deviate(stop, "start-after %s returns %s, not after it", quote(t.rel(bound)), clip(before))
+		t.breaks(&ruleBound, stop, "start-after %s returns %s, not after it", quote(t.rel(bound)), clip(before))
 	}
 	return out
 }
@@ -387,6 +552,7 @@ func (t *checkRun) listAll(q listQuery) (p *listPage, ok bool, err error) {
 		all.Keys = append(all.Keys, slices.DeleteFunc(slices.Clone(pg.Keys), notAfter)...)
 		all.Prefixes = append(all.Prefixes, slices.DeleteFunc(slices.Clone(pg.Prefixes), notAfter)...)
 		all.Objects = append(all.Objects, pg.Objects...)
+		all.exchanges = append(all.exchanges, pg.exchanges...)
 		if pg.EncodingType != "url" {
 			all.EncodingType = pg.EncodingType
 		}
@@ -412,8 +578,17 @@ func (t *checkRun) walkExpect(what string, q listQuery, want []string) ([]*listP
 	case err != nil:
 		return nil, err
 	}
-	t.expect(what, got, want)
+	t.expect(what, got, want, exchangesOf(pages))
 	return pages, nil
+}
+
+// exchangesOf is the exchanges pages were read from, in order.
+func exchangesOf(pages []*listPage) []int {
+	var out []int
+	for _, p := range pages {
+		out = append(out, p.exchanges...)
+	}
+	return out
 }
 
 // merge is a page's keys and common prefixes as one sequence: S3 sends
@@ -460,29 +635,29 @@ func (t *checkRun) listVersions(q versionsQuery) (*versionsPage, error) {
 	}
 	vp, err := parseVersions(resp.Body)
 	if err != nil {
-		return nil, t.unreadable("ListObjectVersions", resp.Body, err)
+		return nil, t.unreadable("ListObjectVersions", &ruleEncodedVersions, resp.Body, err)
 	}
 	return vp, nil
 }
 
-// unreadable judges a 200 answer that cannot be read. Two kinds are the
-// store's, and a client sees them: one that holds what XML 1.0 cannot
-// carry (a C0 control, raw or as a character reference; bytes that are
-// not UTF-8), and one that says EncodingType url while a value in it does
-// not decode, which a client decoding as the AWS SDKs do cannot read. Each
-// is a stop, naming the element, and the listing ends there (errStopped).
-// Anything else is an error of the check.
-func (t *checkRun) unreadable(what string, body []byte, err error) error {
+// unreadable judges a 200 answer to a listing (what) asked with
+// encoding-type=url, under the rule r, that cannot be read. Two kinds are the store's, and a client sees them: one that holds
+// what XML 1.0 cannot carry (a C0 control, raw or as a character
+// reference; bytes that are not UTF-8), and one that says EncodingType url
+// while a value in it does not decode, which a client decoding as the AWS
+// SDKs do cannot read. Each is a stop, naming the element, and the listing
+// ends there (errStopped). Anything else is an error of the check.
+func (t *checkRun) unreadable(what string, r *rule, body []byte, err error) error {
 	var u *undecodable
 	if errors.As(err, &u) {
-		t.deviate(stop, "a 200 answer to %s says EncodingType url, but %v", what, u)
+		t.breaks(r, stop, "a 200 answer to %s says EncodingType url, but %v", what, u)
 		return errStopped
 	}
 	elem, ok := unXML(body)
 	if !ok {
 		return err
 	}
-	t.deviate(stop, "a 200 answer to %s is not XML: <%s> holds what XML 1.0 cannot carry (%v)", what, elem, err)
+	t.breaks(r, stop, "a 200 answer to %s asked with encoding-type=url is not XML: <%s> holds what XML 1.0 cannot carry (%v)", what, elem, err)
 	return errStopped
 }
 

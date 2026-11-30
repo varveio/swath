@@ -48,7 +48,7 @@ func TestFinalPageWithToken(t *testing.T) {
 	}))
 	res := e.r.run(context.Background(), []check{walkCheck})[0]
 	if res.Verdict != deviates || res.Severity != stop {
-		t.Errorf("got %s %s %v, want deviates stop", res.Verdict, res.Severity, res.Findings)
+		t.Errorf("got %s %s %v, want deviates stop", res.Verdict, res.Severity, texts(res))
 	}
 }
 
@@ -62,8 +62,8 @@ func TestNotXMLForbiddenReference(t *testing.T) {
 			[]byte("<IsTruncated>true</IsTruncated><NextContinuationToken>q&#65535;</NextContinuationToken>"), 1)
 	}))
 	res := e.r.run(context.Background(), []check{walkCheck})[0]
-	if res.Verdict != deviates || res.Severity != stop || !strings.Contains(strings.Join(res.Findings, " "), "NextContinuationToken") {
-		t.Errorf("got %s %s %v %q, want deviates stop naming NextContinuationToken", res.Verdict, res.Severity, res.Findings, res.Error)
+	if res.Verdict != deviates || res.Severity != stop || !strings.Contains(strings.Join(texts(res), " "), "NextContinuationToken") {
+		t.Errorf("got %s %s %v %q, want deviates stop naming NextContinuationToken", res.Verdict, res.Severity, texts(res), res.Error)
 	}
 }
 
@@ -90,8 +90,8 @@ func TestUndecodableEscape(t *testing.T) {
 				return true
 			})
 			res := e.check(t, c.id)
-			if f := strings.Join(res.Findings, " | "); res.Verdict != deviates || res.Severity != stop || res.Error != "" || !strings.Contains(f, "<Key>") || !strings.Contains(f, "does not decode") {
-				t.Errorf("got %s %s %q %q, want deviates stop naming <Key>", res.Verdict, res.Severity, res.Findings, res.Error)
+			if f := strings.Join(texts(res), " | "); res.Verdict != deviates || res.Severity != stop || res.Error != "" || !strings.Contains(f, "<Key>") || !strings.Contains(f, "does not decode") {
+				t.Errorf("got %s %s %q %q, want deviates stop naming <Key>", res.Verdict, res.Severity, texts(res), res.Error)
 			}
 			if code := exit([]*result{res}, nil, false); code != 1 {
 				t.Errorf("exit %d, want 1", code)
@@ -124,8 +124,8 @@ func TestRepeatedToken(t *testing.T) {
 	e := newEnv(t, quirks{})
 	e.f.setAnswer(endless(func(int) string { return "same" }))
 	res := e.r.run(context.Background(), []check{walkCheck})[0]
-	if res.Verdict != deviates || res.Severity != stop || len(res.Findings) != 1 || res.Findings[0] != "page 2 returns a continuation token already followed" {
-		t.Errorf("got %s %s %q, want deviates stop: page 2 returns a continuation token already followed", res.Verdict, res.Severity, res.Findings)
+	if res.Verdict != deviates || res.Severity != stop || len(res.Findings) != 1 || res.Findings[0].Text != "page 2 returns a continuation token already followed" {
+		t.Errorf("got %s %s %q, want deviates stop: page 2 returns a continuation token already followed", res.Verdict, res.Severity, texts(res))
 	}
 	if res.Requests != 2 {
 		t.Errorf("%d listings, want 2", res.Requests)
@@ -140,8 +140,8 @@ func TestPageLimit(t *testing.T) {
 	e.f.setAnswer(endless(func(n int) string { return fmt.Sprintf("t%d", n) }))
 	res := e.r.run(context.Background(), []check{walkCheck})[0]
 	want := fmt.Sprintf("the listing did not end within %d pages", pageLimit)
-	if res.Verdict != deviates || res.Severity != stop || len(res.Findings) != 1 || res.Findings[0] != want {
-		t.Errorf("got %s %s %q, want deviates stop: %s", res.Verdict, res.Severity, res.Findings, want)
+	if res.Verdict != deviates || res.Severity != stop || len(res.Findings) != 1 || res.Findings[0].Text != want {
+		t.Errorf("got %s %s %q, want deviates stop: %s", res.Verdict, res.Severity, texts(res), want)
 	}
 	if res.Requests != pageLimit {
 		t.Errorf("%d listings, want %d", res.Requests, pageLimit)

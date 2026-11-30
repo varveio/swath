@@ -32,7 +32,7 @@ func TestVersionsAfterStop(t *testing.T) {
 	})
 	res := e.check(t, "versions-order")
 	if res.Verdict != deviates || small.Load() == 0 {
-		t.Errorf("versions-order: %s %v %s; %d listings at the other page sizes", res.Verdict, res.Findings, res.Error, small.Load())
+		t.Errorf("versions-order: %s %v %s; %d listings at the other page sizes", res.Verdict, texts(res), res.Error, small.Load())
 	}
 }
 
@@ -48,7 +48,7 @@ func TestVersionsMembershipFirst(t *testing.T) {
 			e := newEnv(t, quirks{})
 			e.f.setAnswer(renameVersionKeys(e))
 			res := e.check(t, c.id)
-			f := strings.Join(res.Findings, " | ")
+			f := strings.Join(texts(res), " | ")
 			if res.Verdict != deviates || res.Severity != silent || !strings.Contains(f, "missing") {
 				t.Errorf("got %s %s %q, want the missing entries, deviates silent", res.Verdict, res.Severity, f)
 			}
@@ -67,7 +67,7 @@ func TestVersionsKindInIdentity(t *testing.T) {
 	tt := &checkRun{res: &result{}}
 	got := []version{{Key: "k", ID: "2"}, {Key: "k", ID: "1"}}
 	want := []version{{Key: "k", ID: "2", Marker: true}, {Key: "k", ID: "1"}}
-	if tt.sameEntries(1, got, want) {
+	if tt.sameEntries(1, got, want, nil) {
 		t.Error("a delete marker listed as a version counted as the same entry")
 	}
 }
@@ -91,7 +91,7 @@ func TestVersionsWriteOutcomeUnknown(t *testing.T) {
 	})
 	res := e.check(t, "versions-order")
 	if res.Verdict != failed || len(res.Findings) > 0 {
-		t.Errorf("got %s %v %q, want an error and no findings", res.Verdict, res.Findings, res.Error)
+		t.Errorf("got %s %v %q, want an error and no findings", res.Verdict, texts(res), res.Error)
 	}
 	e.f.setAnswer(nil)
 	e.assertNothingLeft(t, e.cleanup(t))
@@ -182,8 +182,8 @@ func TestVersionsOrderWithinKey(t *testing.T) {
 		return firstTwo(body, func(a, b []byte) ([]byte, []byte) { return b, a }) // the two versions of "a"
 	}))
 	res := e.check(t, "versions-order")
-	if f := strings.Join(res.Findings, " | "); res.Verdict != deviates || res.Severity != stop || !strings.Contains(f, "max-keys 1000: the versions are not in key order, newest first") {
-		t.Errorf("got %s %s %q, want deviates stop: the versions not in order at max-keys 1000", res.Verdict, res.Severity, res.Findings)
+	if f := strings.Join(texts(res), " | "); res.Verdict != deviates || res.Severity != stop || !strings.Contains(f, "max-keys 1000: the versions are not in key order, newest first") {
+		t.Errorf("got %s %s %q, want deviates stop: the versions not in order at max-keys 1000", res.Verdict, res.Severity, texts(res))
 	}
 	e.f.setAnswer(nil)
 	e.assertNothingLeft(t, e.cleanup(t))
@@ -204,8 +204,8 @@ func TestVersionsLatestWrongID(t *testing.T) {
 		return firstTwo(body, func(a, b []byte) ([]byte, []byte) { return flip(a), flip(b) }) // "a": its older version marked latest
 	}))
 	res := e.check(t, "versions-latest")
-	if f := strings.Join(res.Findings, " | "); res.Verdict != deviates || res.Severity != silent || !strings.Contains(f, `max-keys 1000: "a" marks`) || !strings.Contains(f, "latest, its newest is") {
-		t.Errorf("got %s %s %q, want deviates silent: \"a\" marks its older version latest", res.Verdict, res.Severity, res.Findings)
+	if f := strings.Join(texts(res), " | "); res.Verdict != deviates || res.Severity != silent || !strings.Contains(f, `max-keys 1000: "a" marks`) || !strings.Contains(f, "latest, its newest is") {
+		t.Errorf("got %s %s %q, want deviates silent: \"a\" marks its older version latest", res.Verdict, res.Severity, texts(res))
 	}
 	e.f.setAnswer(nil)
 	e.assertNothingLeft(t, e.cleanup(t))

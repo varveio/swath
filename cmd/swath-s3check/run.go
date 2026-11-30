@@ -34,6 +34,9 @@ type runner struct {
 	phase            phase
 	stored           map[string]bool      // readOnly: the keys a -plant-only run stored (its journal); nil: all
 	collect          func(keys ...string) // fixtureOnly: receives each check's fixture keys
+	// preflightRequests and cleanupRequests are how many requests the
+	// preflight and the cleanup sent: the checks' are in their results.
+	preflightRequests, cleanupRequests int
 }
 
 // phase is which part of a check a run does. A full run plants each
@@ -65,7 +68,7 @@ func (r *runner) run(ctx context.Context, checks []check) []*result {
 		if ctx.Err() != nil {
 			break
 		}
-		res := &result{ID: c.id, Rule: c.rule, Basis: c.basis, Doc: c.doc, Verdict: conforms}
+		res := &result{ID: c.id, Group: c.group, Rule: c.rule, Basis: c.basis, Doc: c.doc, Verdict: conforms}
 		out = append(out, res)
 		switch {
 		case c.writes && r.phase != full:
@@ -75,11 +78,14 @@ func (r *runner) run(ctx context.Context, checks []check) []*result {
 			res.Verdict, res.Error = skipped, "needs -versions-bucket"
 			continue
 		}
-		t := &checkRun{ctx: ctx, bucket: r.bucket, vers: r.vers, prefix: r.root + c.id + "/", res: res, j: r.j, scrub: r.scrub,
+		t := &checkRun{ctx: ctx, chk: &c, bucket: r.bucket, vers: r.vers, prefix: r.root + c.id + "/", res: res, j: r.j, scrub: r.scrub,
 			phase: r.phase, stored: r.stored, collect: r.collect, patience: r.patience}
 		var refused *fixtureRefused
 		var unjudged *notJudged
-		switch err := c.run(t); {
+		start := time.Now()
+		err := c.run(t)
+		res.Seconds = time.Since(start).Round(time.Microsecond).Seconds()
+		switch {
 		case errors.Is(err, errPlanted) && r.phase == fixtureOnly:
 			out = out[:len(out)-1]
 		case errors.Is(err, errPlanted):
@@ -87,7 +93,7 @@ func (r *runner) run(ctx context.Context, checks []check) []*result {
 		case errors.Is(err, errStopped):
 			// a listing ended early; its finding is recorded
 		case errors.Is(err, errTimeout):
-			t.deviate(stop, "a request got no answer within %s: %v", r.timeout, err)
+			t.breaks(&ruleAnswered, stop, "a request got no answer within %s: %v", r.timeout, err)
 		case errors.As(err, &refused), errors.As(err, &unjudged):
 			res.Verdict, res.Error = skipped, err.Error()
 		case err != nil && (res.Verdict == deviates || res.Verdict == differs):
@@ -104,8 +110,14 @@ func (r *runner) run(ctx context.Context, checks []check) []*result {
 func (r *runner) finish(res *result) {
 	// Findings and errors quote keys and URLs: they are scrubbed too.
 	res.Error = r.scrub.text(res.Error)
-	for i, f := range res.Findings {
-		res.Findings[i] = r.scrub.text(f)
+	for i := range res.Findings {
+		f := &res.Findings[i]
+		f.Text = r.scrub.text(f.Text)
+		for _, entries := range [][]string{f.Expected, f.Actual} { // a listing's may be another's sent back
+			for j, e := range entries {
+				entries[j] = r.scrub.text(e)
+			}
+		}
 	}
 	for i, k := range res.Refused {
 		res.Refused[i] = r.scrub.text(k) // with the store's answer
@@ -118,6 +130,8 @@ func (r *runner) finish(res *result) {
 // whose answer is lost is recovered by listing its key's versions, and
 // those must all be the run's.
 func (r *runner) preflight(ctx context.Context) error {
+	sent := sentBy(r.bucket, r.vers)
+	defer func() { r.preflightRequests = sentBy(r.bucket, r.vers) - sent }()
 	t := &checkRun{ctx: ctx, bucket: r.bucket, prefix: r.root, res: &result{}, j: r.j, scrub: r.scrub}
 	p, err := t.list(listQuery{Prefix: r.root, MaxKeys: 1})
 	if err != nil {

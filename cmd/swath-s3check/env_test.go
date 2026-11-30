@@ -316,3 +316,12 @@ func TestShellWordsReadsShellJoin(t *testing.T) {
 		t.Errorf("shellWords(shellJoin(%q)) = %q", want, got)
 	}
 }
+
+// texts is the text of each of res's findings, in order.
+func texts(res *result) []string {
+	out := make([]string, len(res.Findings))
+	for i, f := range res.Findings {
+		out[i] = f.Text
+	}
+	return out
+}

@@ -120,8 +120,8 @@ func TestSummary(t *testing.T) {
 	long := "p/" + strings.Repeat("x", 1022)
 	rc := &receipt{Results: []*result{
 		{ID: "a", Verdict: deviates, Severity: silent, Rule: "keys are listed", Basis: documented,
-			Findings: []string{"keys missing", "more missing"}, Refused: []string{quoteKey(long) + ": 400 KeyTooLong"}},
-		{ID: "b", Verdict: differs, Findings: []string{"refuses NUL"}},
+			Findings: []finding{{Severity: silent, Text: "keys missing"}, {Severity: silent, Text: "more missing"}}, Refused: []string{quoteKey(long) + ": 400 KeyTooLong"}},
+		{ID: "b", Verdict: differs, Findings: []finding{{Severity: difference, Text: "refuses NUL"}}},
 		{ID: "c", Verdict: failed, Error: "500 InternalError"},
 		{ID: "d", Verdict: conforms},
 	}}
@@ -134,7 +134,7 @@ func TestSummary(t *testing.T) {
 	}
 	b.Reset()
 	rc.summary(&b, true)
-	for _, want := range []string{"rule (documented): keys are listed", "also: more missing", `"p/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"… (1024 bytes): 400 KeyTooLong`} {
+	for _, want := range []string{"rule (documented): keys are listed", "also: silent more missing", `"p/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"… (1024 bytes): 400 KeyTooLong`} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("the verbose summary lacks %q:\n%s", want, b.String())
 		}
@@ -180,7 +180,7 @@ func TestShape(t *testing.T) {
 		tt := &checkRun{res: &result{}}
 		tt.shape(c.q, &c.p)
 		if tt.res.Severity != c.want {
-			t.Errorf("%s: severity %q %v, want %q", c.name, tt.res.Severity, tt.res.Findings, c.want)
+			t.Errorf("%s: severity %q %v, want %q", c.name, tt.res.Severity, texts(tt.res), c.want)
 		}
 	}
 }

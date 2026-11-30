@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 func checkConditionalPut(t *checkRun) error {
@@ -56,6 +57,7 @@ func checkConditionalPut(t *checkRun) error {
 		if h == nil {
 			h = http.Header{"If-Match": {etag}}
 		}
+		mark := t.mark()
 		resp, err := t.put(t.bucket, p.key, []byte(p.what), h)
 		if err != nil {
 			return err
@@ -90,22 +92,36 @@ func checkConditionalPut(t *checkRun) error {
 				return err
 			}
 		}
+		// What S3 answers, and what reading the key back then shows.
+		expected := []string{fmt.Sprintf("PUT: %d %s", p.want, http.StatusText(p.want))}
+		switch {
+		case p.want/100 == 2:
+			expected = append(expected, fmt.Sprintf("GET: 200 %q (the write)", p.what))
+		case p.key == absent:
+			expected = append(expected, "GET: 404 (nothing written)")
+		default:
+			expected = append(expected, fmt.Sprintf("GET: 200 %q (unchanged)", body))
+		}
+		found := func(sev severity, format string, args ...any) {
+			t.find(finding{Severity: sev, Text: fmt.Sprintf(format, args...), Exchanges: t.since(mark), Expected: expected,
+				Actual: []string{strings.TrimSpace(fmt.Sprintf("PUT: %d %s", resp.Status, errorCode(resp.Body))), fmt.Sprintf("GET: %d %q", got.Status, clipBody(got.Body))}}, nil)
+		}
 		switch {
 		case resp.Status == p.want && p.want/100 == 2 && !stored:
-			t.deviate(silent, "%s: answered %d, but GET returns %d %q, not the write", p.what, resp.Status, got.Status, clipBody(got.Body))
+			found(silent, "%s: answered %d, but GET returns %d %q, not the write", p.what, resp.Status, got.Status, clipBody(got.Body))
 		case resp.Status == p.want && p.want/100 != 2 && changed:
-			t.deviate(silent, "%s: answered %d, S3's answer, but the object changed: GET returns %d %q", p.what, resp.Status, got.Status, clipBody(got.Body))
+			found(silent, "%s: answered %d, S3's answer, but the object changed: GET returns %d %q", p.what, resp.Status, got.Status, clipBody(got.Body))
 		case resp.Status == p.want:
 		case acked(resp) && stored:
-			t.deviate(silent, "%s: written (%d, read back), S3 answers %d", p.what, resp.Status, p.want)
+			found(silent, "%s: written (%d, read back), S3 answers %d", p.what, resp.Status, p.want)
 		case acked(resp):
-			t.deviate(silent, "%s: answered %d but not stored (GET %d %q), S3 answers %d", p.what, resp.Status, got.Status, clipBody(got.Body), p.want)
+			found(silent, "%s: answered %d but not stored (GET %d %q), S3 answers %d", p.what, resp.Status, got.Status, clipBody(got.Body), p.want)
 		case resp.Status/100 == 5 && resp.Status != http.StatusNotImplemented:
 			return fmt.Errorf("%s: %d %s", p.what, resp.Status, errorCode(resp.Body))
 		case changed:
-			t.deviate(silent, "%s: %d %s, S3 answers %d, and the object changed: GET returns %d %q", p.what, resp.Status, errorCode(resp.Body), p.want, got.Status, clipBody(got.Body))
+			found(silent, "%s: %d %s, S3 answers %d, and the object changed: GET returns %d %q", p.what, resp.Status, errorCode(resp.Body), p.want, got.Status, clipBody(got.Body))
 		default:
-			t.deviate(stop, "%s: %d %s, S3 answers %d", p.what, resp.Status, errorCode(resp.Body), p.want)
+			found(stop, "%s: %d %s, S3 answers %d", p.what, resp.Status, errorCode(resp.Body), p.want)
 		}
 		if p.key == k && got.Status == http.StatusOK {
 			body, etag = string(got.Body), got.Header.Get("ETag")

@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -49,6 +50,22 @@ type store struct {
 	bucket      string
 	virtualHost bool
 	secrets     *signingSecrets // what it signs with, for the scrubber; nil: not tracked
+	// sent is how many requests it has sent, answered or not, counted
+	// atomically: the cleanup's workers send at once. A plain integer, so a
+	// store can be copied before it sends.
+	sent int64
+}
+
+// sentBy is how many requests the stores have sent; a nil store has sent
+// none.
+func sentBy(stores ...*store) int {
+	n := 0
+	for _, s := range stores {
+		if s != nil {
+			n += int(atomic.LoadInt64(&s.sent))
+		}
+	}
+	return n
 }
 
 // signingSecrets is what a run has signed with and must scrub from what
@@ -142,6 +159,7 @@ func (s *store) url(r *request) *url.URL {
 
 // send signs and sends r once.
 func (s *store) send(ctx context.Context, r *request) (*response, error) {
+	atomic.AddInt64(&s.sent, 1)
 	u := s.url(r)
 	req, err := http.NewRequestWithContext(ctx, r.Method, u.String(), bytes.NewReader(r.Body))
 	if err != nil {

@@ -147,3 +147,24 @@ func TestPreflightBucketVersioning(t *testing.T) {
 		})
 	}
 }
+
+// TestRunCountsWhatSentIt: the preflight's requests are counted apart from
+// the checks', each check's are its exchanges, and every request a store
+// sent is one or the other; a check records its group and how long it
+// took.
+func TestRunCountsWhatSentIt(t *testing.T) {
+	e := newEnv(t, quirks{})
+	if err := e.r.preflight(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if e.r.preflightRequests == 0 || e.r.preflightRequests != sentBy(e.r.bucket, e.r.vers) {
+		t.Errorf("the preflight counted %d requests; the stores sent %d", e.r.preflightRequests, sentBy(e.r.bucket, e.r.vers))
+	}
+	res := e.check(t, "order-prefix-key")
+	if res.Requests != len(res.Exchanges) || e.r.preflightRequests+res.Requests != sentBy(e.r.bucket, e.r.vers) {
+		t.Errorf("the check counted %d requests, %d exchanges; the stores sent %d after the preflight's %d", res.Requests, len(res.Exchanges), sentBy(e.r.bucket, e.r.vers), e.r.preflightRequests)
+	}
+	if res.Group != orderGroup || res.Seconds <= 0 {
+		t.Errorf("group %q, %v seconds", res.Group, res.Seconds)
+	}
+}

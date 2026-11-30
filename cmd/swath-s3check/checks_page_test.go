@@ -18,8 +18,8 @@ func TestMetadataSize(t *testing.T) {
 		return bytes.Replace(b, []byte("<Size>5</Size>"), []byte("<Size>6</Size>"), 1) // s5, "hello"
 	}))
 	res := e.check(t, "metadata")
-	if res.Verdict != deviates || res.Severity != silent || len(res.Findings) != 1 || res.Findings[0] != `"s5": Size 6 for 5 bytes` {
-		t.Errorf("got %s %s %q, want deviates silent: \"s5\": Size 6 for 5 bytes", res.Verdict, res.Severity, res.Findings)
+	if res.Verdict != deviates || res.Severity != silent || len(res.Findings) != 1 || res.Findings[0].Text != `"s5": Size 6 for 5 bytes` {
+		t.Errorf("got %s %s %q, want deviates silent: \"s5\": Size 6 for 5 bytes", res.Verdict, res.Severity, texts(res))
 	}
 	e.f.setAnswer(nil)
 	e.assertNothingLeft(t, e.cleanup(t))
@@ -36,7 +36,7 @@ func TestPageShapeKeyCount(t *testing.T) {
 		return bytes.Replace(b, []byte("<KeyCount>3</KeyCount>"), []byte("<KeyCount>2</KeyCount>"), 1)
 	}))
 	res := e.check(t, "page-shape")
-	if f := strings.Join(res.Findings, " | "); res.Verdict != deviates || res.Severity != minor || !strings.Contains(f, "max-keys 3: page 1 KeyCount 2 for 3 entries") {
-		t.Errorf("got %s %s %q, want deviates minor: max-keys 3: page 1 KeyCount 2 for 3 entries", res.Verdict, res.Severity, res.Findings)
+	if f := strings.Join(texts(res), " | "); res.Verdict != deviates || res.Severity != minor || !strings.Contains(f, "max-keys 3: page 1 KeyCount 2 for 3 entries") {
+		t.Errorf("got %s %s %q, want deviates minor: max-keys 3: page 1 KeyCount 2 for 3 entries", res.Verdict, res.Severity, texts(res))
 	}
 }
