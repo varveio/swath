@@ -356,8 +356,9 @@ jobs:
               ln "$RUNNER_TEMP/$cmd-${target%/*}-${target#*/}" "$staged/$cmd$ext"
             done
             # The packages a program imports on their own: every one compiles for the target,
-            # those no command links included.
-            GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0 go build ./reader/... ./objfile/...
+            # those no command links included; and swath-s3check, which the release archives ship
+            # beside the two commands above.
+            GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0 go build ./reader/... ./objfile/... ./cmd/swath-s3check
           done
           # The journal's tests (its Windows lock test included) compile for Windows without
           # cgo, as the static builds do; go-xos (windows) runs them.

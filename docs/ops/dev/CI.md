@@ -21,6 +21,7 @@ runners are owned elsewhere and are only summarized here:
 | [`site.yml`](../../../.github/workflows/site.yml) | every pull request and push; dispatch | site consistency checks over the built site, with its videos fetched from a release and verified by sha256; deploy to GitHub Pages from `main` |
 | [`cache-maintenance.yml`](../../../.github/workflows/cache-maintenance.yml) | main CI or CodeQL completion, hourly, dispatch | bound Go and CodeQL cache generations |
 | [`go-stress.yml`](../../../.github/workflows/go-stress.yml) | dispatch only | repeat one Go test or pattern N times on a chosen runner |
+| [`s3check-local.yml`](../../../.github/workflows/s3check-local.yml) | a pull request that changes `cmd/swath-s3check/`, `scripts/ci/s3check-local.sh`, `scripts/ci/s3check-expect/` or the workflow (every store); dispatch, with a `stores` selector | `swath-s3check` against MinIO, SeaweedFS, versitygw, LocalStack 3.8 and 4.14.0, moto, s3proxy and Garage in Docker, one job a store ([`scripts/ci/s3check-local.sh`](../../../scripts/ci/s3check-local.sh)) |
 
 The split follows one question: what does a failure mean? A red `ci.yml` means this commit broke
 something and must not merge. A red nightly means an invariant broke outside the per-commit gate,
@@ -29,6 +30,13 @@ without any commit at all. A red release means the
 tag must not be published. `site.yml` keeps its checks and its deploy in one file so the deploy's
 gate is the file itself, not a branch rule someone has to remember. `go-stress.yml` is a tool, not a
 gate: it exists so a suspected flake is measured by repetition instead of being retried until green.
+`s3check-local.yml` is a tool too, no part of `ci-gate`: the stores it checks deviate, so a store's pinned
+image has an expectations file (`scripts/ci/s3check-expect/STORE.expect`) naming the checks it does not
+conform to, and the script runs the checker with `--expect`. A job passes when the outcomes match it, and
+fails when one changed, a known deviation fixed included (exit 1), or when a check could not be judged or the
+cleanup did not finish (exit 2); a store with no expectations file yet passes on the checker's 0 or 1. Its
+receipts and JUnit reports are kept 30 days. `swath-s3check expect --check FILE RECEIPT` compares a receipt a run
+uploaded with the file, and `swath-s3check expect RECEIPT` prints a new file after a pin changes.
 
 `release.yml` ships the Go implementation. It does not trust the `ci.yml`
 run of the tagged commit to have produced the bytes it ships, but it does rely on that commit having
@@ -67,11 +75,12 @@ the license gate remain on every selected main-module PR. Nothing
 outside a release pushes a tag, so the registry holds release versions and nothing else. An
 unreleased commit's image is built locally from the checkout (`docker build .`).
 
-The artifact uploads of `ci.yml`, `acceptance.yml`, `nightly.yml`, `go-stress.yml` and `release.yml` set their own `retention-days`
+The artifact uploads of `ci.yml`, `acceptance.yml`, `nightly.yml`, `go-stress.yml`, `s3check-local.yml` and `release.yml` set their own `retention-days`
 instead of taking the repository default:
 
 - 14 days for the per-commit `go test -json` streams in `ci.yml` and the acceptance legs' `go test -v` output;
-- 30 days for the diagnostics and reports of `nightly.yml` and `go-stress.yml`, and the release's
+- 30 days for the diagnostics and reports of `nightly.yml`, `go-stress.yml` and `s3check-local.yml`
+  (its receipts), and the release's
   `go test -json` streams (one per shard);
 - 1 day for an artifact that only hands files from one job to another in the same run (`go-build`'s
   binaries for the acceptance suite among them).
@@ -367,7 +376,7 @@ the generations and saves each build cache trimmed to what its job used.
 ### Go caches
 
 The [`setup-go`](../../../.github/actions/setup-go/action.yml) composite action, used by every Go
-job of `ci.yml`, `nightly.yml` and `go-stress.yml`, restores two caches; the acceptance legs and
+job of `ci.yml`, `nightly.yml` and `go-stress.yml`, restores two caches; the acceptance legs, `s3check-local.yml` and
 `release.yml` use `actions/setup-go` directly, with no cache. DEPS is one hash of `go.mod` and
 `go.sum`.
 

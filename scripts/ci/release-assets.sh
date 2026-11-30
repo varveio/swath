@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build, stage and verify the exact public release asset set: one archive per target holding
-# swath and swath-replay with the legal files and the third-party notices, the SPDX SBOM and
-# SHA256SUMS. No release-facing
+# swath, swath-replay and swath-s3check with the legal files and the third-party notices, the SPDX
+# SBOM and SHA256SUMS. No release-facing
 # glob belongs here: the set is named in full, so a stray file can never be published.
 set -euo pipefail
 
@@ -10,7 +10,9 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 # The release targets, GOOS/GOARCH. Windows archives are zip, the others tar.gz.
 TARGETS=(linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64)
-COMMANDS=(swath swath-replay)
+COMMANDS=(swath swath-replay swath-s3check)
+# The commands with an image (the Dockerfile's targets); swath-s3check ships in the archives only.
+IMAGE_COMMANDS=(swath swath-replay)
 LEGAL=(LICENSE NOTICE)
 # Generated beside the binaries by notices.sh, which fails on a disallowed license.
 NOTICES=THIRD_PARTY_NOTICES
@@ -158,8 +160,8 @@ stage() {
   rm -rf -- "$work"
 }
 
-# image-context: the linux commands out of the staged archives, as the Dockerfile's build stage
-# would have written them (out/linux-ARCH/, and the notices at out/), for
+# image-context: the linux commands of the images out of the staged archives, as the Dockerfile's
+# build stage would have written them (out/linux-ARCH/, and the notices at out/), for
 # `build-contexts: build=DIRECTORY`.
 image_context() {
   local version=$1 assets=$2 context=$3 target name
@@ -169,14 +171,14 @@ image_context() {
     name="swath-${version}-$(platform "$target")"
     mkdir -p "$context/out/$(platform "$target")"
     tar -xzf "$assets/$(archive_name "$version" "$target")" -C "$context/out/$(platform "$target")" \
-      --strip-components=1 "${COMMANDS[@]/#/$name/}"
+      --strip-components=1 "${IMAGE_COMMANDS[@]/#/$name/}"
   done
   tar -xzf "$assets/$(archive_name "$version" linux/amd64)" -C "$context/out" --strip-components=1 \
     "swath-${version}-$(platform linux/amd64)/$NOTICES"
 }
 
 self_test() {
-  local scratch version=1.2.3 assets target cmd name
+  local scratch version=1.2.3 assets target cmd name listing
   scratch=$(mktemp -d)
   SELF_TEST_SCRATCH=$scratch
   trap 'rm -rf -- "${SELF_TEST_SCRATCH:?}"' EXIT
@@ -207,34 +209,39 @@ self_test() {
   "$0" checksums "$version" "$assets"
   "$0" verify-unsigned "$version" "$assets"
 
-  # The archives hold the commands, legal files and notices under one directory, executable.
-  tar -tvzf "$assets/swath-${version}-linux-amd64.tar.gz" |
-    grep -q "^-rwxr-xr-x 0/0 .* swath-${version}-linux-amd64/swath-replay$" || {
-      echo "self-test failed: the linux archive lacks an executable swath-replay" >&2
+  # The archives hold the commands, legal files and notices under one directory, executable. Each
+  # archive is listed once and the listing read whole: `grep -q` on the lister's pipe could exit
+  # first and fail the lister, and so the check, with SIGPIPE.
+  listing=$(tar -tvzf "$assets/swath-${version}-linux-amd64.tar.gz")
+  for cmd in swath swath-replay swath-s3check; do
+    grep -q "^-rwxr-xr-x 0/0 .* swath-${version}-linux-amd64/$cmd$" <<< "$listing" || {
+      echo "self-test failed: the linux archive lacks an executable $cmd" >&2
       exit 1
     }
-  tar -tzf "$assets/swath-${version}-darwin-arm64.tar.gz" |
-    grep -qx "swath-${version}-darwin-arm64/$NOTICES" || {
-      echo "self-test failed: the darwin archive lacks $NOTICES" >&2
-      exit 1
-    }
+  done
+  listing=$(tar -tzf "$assets/swath-${version}-darwin-arm64.tar.gz")
+  grep -qx "swath-${version}-darwin-arm64/$NOTICES" <<< "$listing" || {
+    echo "self-test failed: the darwin archive lacks $NOTICES" >&2
+    exit 1
+  }
   for arch in amd64 arm64; do
-    python3 -m zipfile -l "$assets/swath-${version}-windows-$arch.zip" |
-      grep -q "^swath-${version}-windows-$arch/swath.exe " || {
-        echo "self-test failed: the windows-$arch archive lacks swath.exe" >&2
+    listing=$(python3 -m zipfile -l "$assets/swath-${version}-windows-$arch.zip")
+    for name in swath.exe swath-replay.exe swath-s3check.exe "$NOTICES"; do
+      grep -q "^swath-${version}-windows-$arch/$name " <<< "$listing" || {
+        echo "self-test failed: the windows-$arch archive lacks $name" >&2
         exit 1
       }
-    python3 -m zipfile -l "$assets/swath-${version}-windows-$arch.zip" |
-      grep -q "^swath-${version}-windows-$arch/$NOTICES " || {
-        echo "self-test failed: the windows-$arch archive lacks $NOTICES" >&2
-        exit 1
-      }
+    done
   done
 
-  # The image context carries the archived bytes.
+  # The image context carries the archived bytes of the images' commands, and no other command.
   "$0" image-context "$version" "$assets" "$scratch/context"
   for target in linux/amd64 linux/arm64; do
-    for cmd in "${COMMANDS[@]}"; do
+    [[ ! -e $scratch/context/out/$(platform "$target")/swath-s3check ]] || {
+      echo "self-test failed: the image context's $target holds swath-s3check" >&2
+      exit 1
+    }
+    for cmd in "${IMAGE_COMMANDS[@]}"; do
       cmp -s "$scratch/bin/$(platform "$target")/$cmd" "$scratch/context/out/$(platform "$target")/$cmd" || {
         echo "self-test failed: the image context's $target $cmd is not the archived one" >&2
         exit 1

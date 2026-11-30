@@ -26,6 +26,25 @@ Notable changes per release. The human summary of the current release is in the
   they hold every key that begins with it), and
   page tokens are bound to the dataset's `manifest.json`, so a token continues by key from one version to the next.
   `OpenVersion` refuses a `manifest.json` that carries `initial_manifest_sha256` or `refreshed_ranges`.
+- `swath-s3check`, the S3 listing contract checker, in the release archives beside `swath` and `swath-replay`
+  (no image), for those who build or run an S3-compatible store
+  ([Check an S3 implementation's listing](docs/sources/s3check.md)). `swath-s3check run --endpoint URL --bucket B
+  [--versions-bucket V]` writes small fixtures under a fresh prefix of a scratch bucket (and a versioned one, for
+  the versions checks), sends the listing requests S3 clients rely on and a few conditional writes, judges each
+  answer against AWS's documentation or AWS S3's own answers (`conforms`, `deviates` as `silent`, `stop` or
+  `minor`, `differs`, `skipped`, `error`), and deletes exactly what it wrote, journaling every write so that
+  `swath-s3check cleanup JOURNAL` can finish an interrupted cleanup. Before its first write it prints the buckets,
+  the prefix and about how many objects and requests it will send; then a line for each check as it finishes.
+  Exit status 0 when no check that ran deviated or erred, 1 when one deviates, 2 on an error of the run. `list`
+  shows each check's group, basis and rule; `explain CHECK` the AWS page that states a documented one, its
+  fixture, requests and what each deviation means for a client. Every run that reaches the preflight writes a
+  receipt, every request and answer of the checks, scrubbed; `report RECEIPT` turns it into a Markdown report for
+  the store's provider, with the evidence for each finding and how to reproduce it. `--expect FILE` compares a
+  run with a file of the checks a store is known not to conform to (exit 1 on any change), `expect RECEIPT`
+  prints that file from a run, and `--junit FILE` writes a JUnit report; `fixture plant | judge | export` checks
+  a store in phases, or one that cannot be written, such as `swath-replay`. What it found on R2, Tigris, MinIO,
+  Ceph RGW, LocalStack, SeaweedFS, versitygw, Garage, moto and s3proxy is on
+  [S3-compatible stores: what was checked](docs/sources/s3-compatible.md).
 - Release archives for Windows on ARM (`swath-X.Y.Z-windows-arm64.zip`), built as the other targets are and run
   through the acceptance suite on a Windows ARM runner.
 - `--azure-refuse-hns` (`command.ListOptions.AzureRefuseHNS`, and `source.Options.AzureRefuseHNS` for a live walk)

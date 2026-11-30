@@ -114,9 +114,9 @@ that run the built binaries as a user does, on every platform, against v0.4.0 an
 ## The Go code
 
 - The module `github.com/varveio/swath` is the repository root: the command in `cmd/swath`,
-  the replay server in `cmd/swath-replay`, the experimental live library in `source/`, the command line as
-  a function for a host program in `command/` (a thin public package over `internal/command`), packages
-  under `internal/`. `objfile/` and `reader/`
+  the replay server in `cmd/swath-replay`, the S3 listing contract checker in `cmd/swath-s3check`,
+  the experimental live library in `source/`, the command line as a function for a host program
+  in `command/` (a thin public package over `internal/command`), packages under `internal/`. `objfile/` and `reader/`
   are packages of the same module that a program can import on their own: the repository is one Go module,
   one `go.mod` and one release tag ([`RELEASING.md`](RELEASING.md#versioning)), and `reader/` must link no cloud SDK
   and no other package of the module (`TestNoCloudSDK`). Its launcher and dataset differ
