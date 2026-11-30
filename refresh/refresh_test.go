@@ -728,9 +728,7 @@ func TestSpillsPastSortBuffer(t *testing.T) {
 
 	fresh := listTree(t, root, coarse)
 	got, want := walkRows(t, openVersion(t, ds, res.ManifestSHA256), ""), walkRows(t, openVersion(t, fresh, initialDigest(t, fresh)), "")
-	if !slices.Equal(got, want) {
-		t.Fatalf("the refreshed version holds %d entries, a fresh listing %d, or they differ", len(got), len(want))
-	}
+	compareEntries(t, "the refreshed version", got, want)
 }
 
 // TestUnreadIsIncomplete: a directory under the prefix that cannot be

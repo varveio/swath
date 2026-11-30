@@ -399,6 +399,27 @@ func mk(t *testing.T, root string, names ...string) {
 	}
 }
 
+// compareEntries fails naming the first entries, as walkRows describes
+// them, that only one of got and want holds.
+func compareEntries(t *testing.T, what string, got, want []string) {
+	t.Helper()
+	if slices.Equal(got, want) {
+		return
+	}
+	var only []string
+	for _, e := range got {
+		if _, ok := slices.BinarySearch(want, e); !ok && len(only) < 6 {
+			only = append(only, "got  "+e)
+		}
+	}
+	for _, e := range want {
+		if _, ok := slices.BinarySearch(got, e); !ok && len(only) < 12 {
+			only = append(only, "want "+e)
+		}
+	}
+	t.Fatalf("%s holds %d entries, a fresh listing %d; the first that differ:\n%s", what, len(got), len(want), strings.Join(only, "\n"))
+}
+
 // settle reads every directory below root once. A listing on Windows
 // reads a directory's times from its parent's entry, which NTFS brings up
 // to date only when a handle on the directory closes: two listings
