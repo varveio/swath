@@ -55,3 +55,11 @@ func (*Live) WalkRows(context.Context, listing.WalkRequest, func(listing.WalkBat
 func (*Live) LookupRow(context.Context, string) (LookupResult, error) {
 	return LookupResult{}, errLiveUnsupported
 }
+
+// WalkDescended is not supported here (listing.ErrUnsupported).
+func (*Live) WalkDescended(context.Context, listing.WalkRequest, func(listing.WalkBatch) error, func([]Row)) ([]Restated, listing.WalkSummary, error) {
+	return nil, listing.WalkSummary{}, errLiveUnsupported
+}
+
+// SameDirectory is not supported here (listing.ErrUnsupported).
+func (*Live) SameDirectory(string) (bool, error) { return false, errLiveUnsupported }

@@ -4,8 +4,10 @@
 package localfs
 
 import (
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/varveio/swath/reader/listing"
 )
@@ -48,3 +50,14 @@ func CheckBase(base string) error {
 	_, err := keyNames(base, true)
 	return err
 }
+
+// Restated is a directory above a walk's prefix as WalkDescended's
+// descent read it: its row, and when the descent opened and statted it.
+type Restated struct {
+	Row               Row
+	Started, Finished time.Time
+}
+
+// ErrPathNotProven means a directory on the way to a walk's prefix, or
+// the prefix's own spelling, is not proven (WalkDescended).
+var ErrPathNotProven = errors.New("localfs: a directory on the way to the prefix is not proven")

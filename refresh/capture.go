@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -80,6 +81,23 @@ func newCapture(src *source.Source, prefix string, budget int64, collected *read
 	return &capture{prefix: prefix, store: store, linkTargets: opt.LinkTarget, names: names, remaining: budget}, nil
 }
 
+// checkRoot refuses, with ErrIncompatibleDataset, a source that is not
+// the listing's root by the one fact both record: the listing's
+// source.uri, when it is an absolute path that names a directory now, must
+// name the source's directory (the same device and inode). A URI that is
+// a label, or a path that is not there or cannot be reached, checks
+// nothing.
+func (c *capture) checkRoot(m reader.Metadata) error {
+	if m.Source == nil || m.Source.URI == nil || !filepath.IsAbs(*m.Source.URI) {
+		return nil
+	}
+	same, err := c.store.SameDirectory(*m.Source.URI)
+	if err != nil || same {
+		return nil
+	}
+	return fmt.Errorf("%w: the listing's root path names another directory than the source's", ErrIncompatibleDataset)
+}
+
 // readAs is how a capture reads the entries of a listing that collected
 // c: the walk's tier and whether it reads link targets, and whether rows
 // keep their kind alone (the names tier, which a live walk does not read
@@ -110,16 +128,12 @@ func readAs(c *reader.Collected) (localfs.Options, bool, error) {
 	return opt, false, nil
 }
 
-// read looks up every directory above the capture's prefix, then walks
-// the prefix once with workers, handing emit every batch, and returns the
-// rows to write. The summary is the walk's whenever the walk ran, also
-// with an error.
+// read walks the capture's prefix once with workers, handing emit every
+// batch, through a descent that proves the path to it and restates every
+// directory above it (localfs.Live.WalkDescended), and returns the rows to
+// write. The summary is the walk's whenever the walk ran, also with an
+// error.
 func (c *capture) read(ctx context.Context, workers int, emit func(listing.WalkBatch) error) (reading, error) {
-	ancestors, err := c.lookUpAncestors(ctx)
-	if err != nil {
-		return reading{}, err
-	}
-
 	var emitErr error
 	hand := func(b listing.WalkBatch) error {
 		if emit == nil {
@@ -128,56 +142,43 @@ func (c *capture) read(ctx context.Context, workers int, emit func(listing.WalkB
 		emitErr = emit(b)
 		return emitErr
 	}
-	summary, walkErr := c.store.WalkRows(ctx, listing.WalkRequest{Prefix: []byte(c.prefix), Workers: workers}, hand, c.take)
-	out := reading{ancestors: ancestors, summary: summary}
+	above, summary, walkErr := c.store.WalkDescended(ctx, listing.WalkRequest{Prefix: []byte(c.prefix), Workers: workers}, hand, c.take)
+	out := reading{summary: summary}
 	if emitErr != nil {
 		return out, emitErr
 	}
 
-	out.absent, err = c.check(summary, walkErr)
+	absent, err := c.check(summary, walkErr)
 	if err != nil {
 		return out, err
 	}
-	for _, a := range ancestors {
+	if out.ancestors, err = c.restated(above); err != nil {
+		return out, err
+	}
+	out.absent = absent
+	for _, a := range out.ancestors {
 		out.rows = append(out.rows, a.row)
 	}
-	if !out.absent {
+	if !absent {
 		out.rows = append(out.rows, c.rows...)
 	}
 	return out, nil
 }
 
-// lookUpAncestors looks up each directory above the capture's prefix and
-// below the root, in key order, and retains its row with the window of its
-// own lookup. One that is not there, not a directory or not reachable is
-// ErrIncompleteWalk.
-func (c *capture) lookUpAncestors(ctx context.Context) ([]ancestor, error) {
+// restated is the rows of the directories above the prefix, as the walk's
+// descent read them, each with the window of its read, within the
+// capture's budget.
+func (c *capture) restated(above []localfs.Restated) ([]ancestor, error) {
 	var out []ancestor
-	for _, key := range ancestorsOf(c.prefix) {
-		started := time.Now()
-		r, err := c.store.LookupRow(ctx, key)
-		finished := time.Now()
-		switch {
-		case err != nil && ctx.Err() != nil:
-			return nil, ctx.Err()
-		case err != nil:
-			return nil, fmt.Errorf("%w: directory %q: %w", ErrIncompleteWalk, key, err)
-		case r.State == listing.LookupAbsent:
-			return nil, fmt.Errorf("%w: directory %q is not there", ErrIncompleteWalk, key)
-		case r.State != listing.LookupPresent:
-			return nil, fmt.Errorf("%w: directory %q: %w", ErrIncompleteWalk, key, r.Err)
-		case r.Row.Data.Kind != localfs.KindDir:
-			return nil, fmt.Errorf("%w: %q is not a directory", ErrIncompleteWalk, key)
-		}
-
-		row, err := c.row(&r.Row)
+	for i := range above {
+		row, err := c.row(&above[i].Row)
 		if err != nil {
 			return nil, err
 		}
 		if err := c.charge(&row); err != nil {
 			return nil, err
 		}
-		out = append(out, ancestor{row: row, window: window{started, finished}})
+		out = append(out, ancestor{row: row, window: window{above[i].Started, above[i].Finished}})
 	}
 	return out, nil
 }
@@ -274,7 +275,8 @@ func (c *capture) row(r *localfs.Row) (localfs.Row, error) {
 // check refuses a walk that is not evidence of the directory's rows, or of
 // its absence, and reports whether it proved the directory absent: a walk
 // whose error is listing.ErrNotFound and that found nothing. Any other
-// walk error, listing.ErrNotDirectory included, is ErrIncompleteWalk; so
+// walk error, listing.ErrNotDirectory and localfs.ErrPathNotProven
+// included, is ErrIncompleteWalk; so
 // is a walk that did not finish, handed on an Unread, has rows unlocated or
 // lacks the directory's own row, which an empty directory has too. A
 // capture the walk disqualified returns that error. It sorts the

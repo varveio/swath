@@ -151,7 +151,7 @@ func failed(ctx context.Context, prefix string, err error) error {
 // entry it cannot stat, and a directory on another device, which it lists
 // and does not enter, reach sink.Unread as the walk meets them (unread).
 func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
-	return l.walk(ctx, w, sink, nil)
+	return l.walk(ctx, w, sink, nil, nil)
 }
 
 // WalkRows is a walk of req.Prefix as a source.Source over l answers it,
@@ -162,27 +162,36 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 // concurrently from the walk's workers, and a batch's rows, their strings
 // included, are the walk's again once it returns.
 func (l *Live) WalkRows(ctx context.Context, req listing.WalkRequest, emit func(listing.WalkBatch) error, rows func([]Row)) (listing.WalkSummary, error) {
-	return live.NewSource(rowWalk{l, rows}, true).Walk(ctx, req, emit)
+	return live.NewSource(rowWalk{Live: l, rows: rows}, true).Walk(ctx, req, emit)
 }
 
-// rowWalk is a store whose walk hands its rows to rows (WalkRows).
+// rowWalk is a store whose walk hands its rows to rows (WalkRows), and,
+// when above is not nil, reaches its prefix by a proven descent that
+// appends the directories above it there (WalkDescended).
 type rowWalk struct {
 	*Live
-	rows func([]Row)
+	rows  func([]Row)
+	above *[]Restated
 }
 
 func (r rowWalk) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
-	return r.Live.walk(ctx, w, sink, r.rows)
+	return r.Live.walk(ctx, w, sink, r.rows, r.above)
 }
 
-// walk is Walk, which also hands its rows to rows unless it is nil.
-func (l *Live) walk(ctx context.Context, w live.Walk, sink live.Sink, rows func([]Row)) error {
+// walk is Walk, which also hands its rows to rows unless it is nil, and
+// reaches its prefix by descendProven when above is not nil.
+func (l *Live) walk(ctx context.Context, w live.Walk, sink live.Sink, rows func([]Row), above *[]Restated) error {
 	prefix := string(w.Prefix)
 	names, err := keyNames(prefix, true)
 	if err != nil {
 		return fmt.Errorf("%w: %w", listing.ErrInvalidRequest, err)
 	}
-	fd, _, err := l.o.p.openLevel(ctx, names)
+	var fd int
+	if above != nil {
+		fd, err = l.o.p.descendProven(ctx, prefix, names, above)
+	} else {
+		fd, _, err = l.o.p.openLevel(ctx, names)
+	}
 	if err != nil {
 		return failed(ctx, prefix, err)
 	}
@@ -454,6 +463,20 @@ func (l *Live) LookupRow(ctx context.Context, key string) (LookupResult, error) 
 		return LookupResult{}, fmt.Errorf("%w: %w", listing.ErrInvalidRequest, err)
 	}
 	return r, nil
+}
+
+// SameDirectory reports whether path, resolved now (a symbolic link
+// followed), names the held directory: the same device and inode. An
+// error is the stat's: path not there, or not reachable.
+func (l *Live) SameDirectory(path string) (bool, error) {
+	var at, held unix.Stat_t
+	if err := unix.Stat(path, &at); err != nil {
+		return false, err
+	}
+	if err := unix.Fstat(int(l.o.p.heldFile.Fd()), &held); err != nil {
+		return false, err
+	}
+	return at.Dev == held.Dev && at.Ino == held.Ino, nil
 }
 
 // OpenRows is s, a store OpenLive opened, reading each entry as a listing

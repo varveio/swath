@@ -1,0 +1,160 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build linux || darwin
+
+package localfs
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/varveio/swath/reader/listing"
+)
+
+// descended walks prefix below root by WalkDescended, with hook run on
+// each open of the descent, before it opens name and after (nil: none),
+// and returns the directories above the prefix, the walk's keys and its
+// error.
+func descended(t *testing.T, root, prefix string, hook func(name string, opened bool)) ([]Restated, []string, listing.WalkSummary, error) {
+	t.Helper()
+	if hook != nil {
+		openat := provenOpenat
+		provenOpenat = func(dir int, name string, flags int, mode uint32) (int, error) {
+			hook(name, false)
+			fd, err := openat(dir, name, flags, mode)
+			hook(name, true)
+			return fd, err
+		}
+		defer func() { provenOpenat = openat }()
+	}
+	st, err := OpenLive(holdDir(t, root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := OpenRows(st, Options{Fields: Stat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	above, sum, err := l.WalkDescended(context.Background(), listing.WalkRequest{Prefix: []byte(prefix), Workers: 1}, func(b listing.WalkBatch) error {
+		for _, e := range b.Entries {
+			keys = append(keys, string(e.Key))
+		}
+		return nil
+	}, nil)
+	slices.Sort(keys)
+	return above, keys, sum, err
+}
+
+func inode(t *testing.T, path string) int64 {
+	t.Helper()
+	var s unix.Stat_t
+	if err := unix.Lstat(path, &s); err != nil {
+		t.Fatal(err)
+	}
+	return int64(s.Ino) //nolint:unconvert // Ino's type differs by platform
+}
+
+// TestDescendedRestatesTheOpenedChain: each directory above the prefix
+// is restated from the descriptor the descent opened, and the walk reads
+// the prefix through that same chain: a directory above it moved away
+// and replaced while the descent holds it (a hold on the open below it)
+// leaves the moved one's row and its subdirectory, never the replacement's
+// row beside the old children nor an absence.
+func TestDescendedRestatesTheOpenedChain(t *testing.T) {
+	root := t.TempDir()
+	mk(t, root, "a/b/x", false)
+	moved := inode(t, filepath.Join(root, "a"))
+
+	above, keys, sum, err := descended(t, root, "a/b/", func(name string, opened bool) {
+		if name != "b" || opened {
+			return
+		}
+		if err := os.Rename(filepath.Join(root, "a"), filepath.Join(root, "a-moved")); err != nil {
+			t.Error(err)
+		}
+		if err := os.Mkdir(filepath.Join(root, "a"), 0o755); err != nil {
+			t.Error(err)
+		}
+	})
+	if err != nil || !sum.Complete {
+		t.Fatalf("the walk: %+v, %v", sum, err)
+	}
+	if len(above) != 1 || above[0].Row.Key != "a/" || above[0].Row.Data.Inode != moved || above[0].Finished.Before(above[0].Started) {
+		t.Fatalf("restated %+v, want a/ as the directory the descent opened (inode %d)", above, moved)
+	}
+	if !slices.Equal(keys, []string{"a/b/", "a/b/x"}) {
+		t.Fatalf("walked %q, want the opened chain's a/b/", keys)
+	}
+}
+
+// TestDescendedRefuses: only the prefix may be absent; a directory above
+// it absent or not a directory, a prefix that is not a directory, a name
+// opened as spelled otherwise (as a case-insensitive filesystem opens
+// it), and a directory above replaced between its open and its check are
+// not proven.
+func TestDescendedRefuses(t *testing.T) {
+	root := t.TempDir()
+	mk(t, root, "a/b/x", false)
+	mk(t, root, "Docs/y", false)
+	mk(t, root, "f", false)
+
+	for _, tc := range []struct {
+		prefix string
+		want   error
+	}{
+		{"a/gone/", listing.ErrNotFound},
+		{"gone/b/", ErrPathNotProven},
+		{"f/b/", ErrPathNotProven},
+		{"a/b/x/", listing.ErrNotDirectory},
+	} {
+		_, _, _, err := descended(t, root, tc.prefix, nil)
+		if !errors.Is(err, tc.want) || tc.want == ErrPathNotProven && errors.Is(err, listing.ErrNotFound) {
+			t.Errorf("%s: %v, want %v", tc.prefix, err, tc.want)
+		}
+	}
+
+	// A case-insensitive filesystem opens "docs" as "Docs": the listing
+	// check sees that the parent lists no "docs".
+	openat, fstatat := provenOpenat, provenFstatat
+	fold := func(name string) string {
+		if name == "docs" {
+			return "Docs"
+		}
+		return name
+	}
+	provenOpenat = func(dir int, name string, flags int, mode uint32) (int, error) {
+		return openat(dir, fold(name), flags, mode)
+	}
+	provenFstatat = func(dir int, name string, s *unix.Stat_t, flags int) error {
+		return fstatat(dir, fold(name), s, flags)
+	}
+	_, _, _, err := descended(t, root, "docs/", nil)
+	provenOpenat, provenFstatat = openat, fstatat
+	if !errors.Is(err, ErrPathNotProven) {
+		t.Errorf("docs/ opened as Docs/: %v, want ErrPathNotProven", err)
+	}
+
+	// a/ replaced right after the descent opened it, before its check.
+	_, _, _, err = descended(t, root, "a/b/", func(name string, opened bool) {
+		if name != "a" || !opened {
+			return
+		}
+		if err := os.Rename(filepath.Join(root, "a"), filepath.Join(root, "a-old")); err != nil {
+			t.Error(err)
+		}
+		if err := os.Mkdir(filepath.Join(root, "a"), 0o755); err != nil {
+			t.Error(err)
+		}
+	})
+	if !errors.Is(err, ErrPathNotProven) {
+		t.Fatalf("a/ replaced after its open: %v, want ErrPathNotProven", err)
+	}
+}

@@ -97,11 +97,19 @@ type Result struct {
 // with "f/"; for each directory "p/" above it and below the root, the keys
 // "p" and "p/" alone. Names that sort between them, such as "f.txt", keep
 // their rows. A directory the walk proves absent leaves its keys empty.
-// Each replaced key range is recorded in extensions.swath.refreshed_ranges
-// with the window of the read that restated it: the walk's for the
-// directory, each lookup's own for a directory above it. The directories
-// above it are looked up before the walk, so that a missing one fails the
-// call before the walk's cost is spent.
+// The walk reaches the directory by one descent from the source's root:
+// each directory on the way is opened by name from the one opened before
+// it, never following a symbolic link and on the root's device, its name
+// must be one its parent lists, byte for byte (so a case-insensitive
+// filesystem's "Docs/" is not restated as "docs/"), naming the directory
+// opened, and its row is a stat of that descriptor; the walk then reads
+// the directory from the descriptor the descent opened. Only the
+// directory itself may be absent: a directory above it that is absent, not
+// a directory, spelled otherwise, replaced during the descent or not
+// reachable is ErrIncompleteWalk, before the walk's cost is spent. Each
+// replaced key range is recorded in extensions.swath.refreshed_ranges with
+// the window of the read that restated it: the walk's for the directory,
+// each directory's own open and stat for one above it.
 //
 // Each row holds what the listing's row of the same entry holds: it is
 // read at the listing's metadata tier, with symbolic links' targets when
@@ -118,8 +126,14 @@ type Result struct {
 // req.MaxRowBytes are ErrRowBudgetExceeded, the ranges checked before
 // anything is read; a prefix longer than a listing keeps a key
 // (localfs' 32 KiB) is listing.ErrUnsupported; a malformed request is
-// listing.ErrInvalidRequest. PrepareDirectory does not check that
-// req.Source is the listing's root: that is the caller's to keep.
+// listing.ErrInvalidRequest.
+//
+// A listing records its root only as source.uri. When that is an absolute
+// path naming a directory now, req.Source must hold that directory (the
+// same device and inode), or the call is ErrIncompatibleDataset. A URI
+// that is a label (a held root's), or a path no longer there, checks
+// nothing: that req.Source is the listing's root is then the caller's to
+// keep.
 //
 // req.DatasetDir is opened once, and everything the call reads and writes
 // there goes through that open directory: a rename of it during the call
@@ -166,6 +180,9 @@ func PrepareDirectory(ctx context.Context, req Request) (Result, error) {
 	}
 	c, err := newCapture(req.Source, prefix, req.MaxRowBytes-held, meta.Collected)
 	if err != nil {
+		return Result{}, err
+	}
+	if err := c.checkRoot(meta); err != nil {
 		return Result{}, err
 	}
 

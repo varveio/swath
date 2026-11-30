@@ -164,7 +164,8 @@ func TestRefreshedRanges(t *testing.T) {
 }
 
 // TestAncestorDatedByItsLookup: a directory above the walked one is dated
-// by its own lookup, which runs before the walk, not by the walk's window.
+// by its own read on the walk's descent, inside the walk's window and not
+// the walk's window itself.
 func TestAncestorDatedByItsLookup(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "tree")
 	mk(t, root, baseTree...)
@@ -176,11 +177,13 @@ func TestAncestorDatedByItsLookup(t *testing.T) {
 	m := openDataset(t, ds, res.ManifestSHA256).Metadata()
 	for _, r := range m.RefreshedRanges {
 		walked := strings.HasPrefix(string(r.StartKey), "a/b/d")
+		own := !r.ListingStartedAt.Before(walkStarted) && !r.ListingFinishedAt.After(walkFinished) &&
+			!(r.ListingStartedAt.Equal(walkStarted) && r.ListingFinishedAt.Equal(walkFinished))
 		switch {
 		case walked && (!r.ListingStartedAt.Equal(walkStarted) || !r.ListingFinishedAt.Equal(walkFinished)):
 			t.Errorf("range %q: %v to %v, want the walk's %v to %v", r.StartKey, r.ListingStartedAt, r.ListingFinishedAt, walkStarted, walkFinished)
-		case !walked && (r.ListingFinishedAt.After(walkStarted) || r.ListingFinishedAt.Equal(walkFinished)):
-			t.Errorf("range %q of a directory above: %v to %v, want its lookup's window, before the walk's %v to %v",
+		case !walked && !own:
+			t.Errorf("range %q of a directory above: %v to %v, want its own read's window, inside the walk's %v to %v",
 				r.StartKey, r.ListingStartedAt, r.ListingFinishedAt, walkStarted, walkFinished)
 		}
 	}
@@ -583,6 +586,12 @@ func TestRefuses(t *testing.T) {
 	t.Run("the links tier", func(t *testing.T) {
 		ds := listTree(t, root)
 		editManifest(t, ds, func(ext map[string]any) { ext["collected"].(map[string]any)["metadata"] = "links" })
+		refused(t, ds)
+	})
+	t.Run("another root", func(t *testing.T) {
+		other := filepath.Join(t.TempDir(), "other")
+		mk(t, other, "g")
+		ds := listTree(t, other)
 		refused(t, ds)
 	})
 	t.Run("one file system", func(t *testing.T) {
