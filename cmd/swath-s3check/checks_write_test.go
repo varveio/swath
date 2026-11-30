@@ -146,3 +146,41 @@ func TestConditionalPutReadbackUnavailable(t *testing.T) {
 		t.Errorf("an unavailable read back was judged a deviation: %v", res.Findings)
 	}
 }
+
+// TestConditionalPutRefusedReadbackFails: on a versioned bucket, a
+// conditional PUT to the existing key that the store writes while
+// answering 412, followed by a read back the store cannot serve, may have
+// made a version the journal records as refused. The check ends with an
+// error, and the cleanup still finds the version.
+func TestConditionalPutRefusedReadbackFails(t *testing.T) {
+	for _, readback := range []string{"503", "no answer"} {
+		t.Run(readback, func(t *testing.T) {
+			e := newEnv(t, quirks{})
+			e.f.mu.Lock()
+			e.f.buckets["bkt"].versioned = true
+			e.f.mu.Unlock()
+			write, wrote := conditionalFault(e, "412-but-writes"), false
+			e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+				switch {
+				case r.Method == http.MethodPut && write(w, r, key):
+					wrote = true
+					return true
+				case r.Method == http.MethodGet && wrote && strings.HasSuffix(key, "/c") && readback == "503":
+					xmlError(w, 503, "ServiceUnavailable")
+					return true
+				case r.Method == http.MethodGet && wrote && strings.HasSuffix(key, "/c"):
+					if c, _, err := w.(http.Hijacker).Hijack(); err == nil {
+						c.Close()
+					}
+					return true
+				}
+				return false
+			})
+			if res := e.check(t, "conditional-put"); res.Verdict != failed {
+				t.Errorf("got %s %v %q, want an error", res.Verdict, res.Findings, res.Error)
+			}
+			e.f.setAnswer(nil)
+			e.assertNothingLeft(t, e.cleanup(t))
+		})
+	}
+}

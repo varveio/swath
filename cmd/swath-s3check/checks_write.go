@@ -60,11 +60,12 @@ func checkConditionalPut(t *checkRun) error {
 			err = fmt.Errorf("reading back after %s: %d %s", p.what, got.Status, errorCode(got.Body))
 		}
 		if err != nil {
-			if p.key == absent {
+			if p.key == absent || !acked(resp) {
 				// What the write did is not known: the journal may record it
-				// refused, so an intent with no outcome sends the cleanup to
-				// recover the key.
-				if jerr := t.j.add(entry{Store: t.bucket.name, Op: "put", Key: absent}); jerr != nil {
+				// refused, while it made a version (on a versioned bucket,
+				// existing key or not), so an intent with no outcome sends
+				// the cleanup to recover the key.
+				if jerr := t.j.add(entry{Store: t.bucket.name, Op: "put", Key: p.key}); jerr != nil {
 					return jerr
 				}
 			}
