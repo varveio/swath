@@ -102,6 +102,10 @@ func keepLimit() int64 {
 // relative to another, intermediates included, is checked against the
 // root's device.
 //
+// A directory below the root whose parent's listing statted it must be
+// that directory when opened (sameDir): one replaced or moved since is not
+// listed under the old one's row.
+//
 // A directory it does not open is accounted for, reported unread, and ok
 // is false: a symbolic link in its place as unsafe_dirs, a
 // directory on another device as other_device_dirs (no error, as at a
@@ -129,6 +133,9 @@ func (p *Provider) openRange(ctx context.Context, r Range, st *Stats) (d *dirFD,
 			st.DirOpens.Redescents++
 		}
 		fd, err = p.descend(ctx, r)
+		if err == nil && r.seen {
+			err = sameDir(fd, r)
+		}
 	}
 	if err == nil {
 		if long {
@@ -169,6 +176,20 @@ func (p *Provider) openRange(ctx context.Context, r Range, st *Stats) (d *dirFD,
 	}
 	p.unreadableDir(r)
 	return nil, false, nil
+}
+
+// sameDir checks that fd, the directory opened for r, is the one r's
+// parent listed (Range.seen), else closes fd and returns errReplaced.
+func sameDir(fd int, r Range) error {
+	var s unix.Stat_t
+	err := unix.Fstat(fd, &s)
+	if err == nil && (int64(s.Dev) != r.dev || int64(s.Ino) != r.ino) { //nolint:unconvert // the types differ by platform
+		err = errReplaced
+	}
+	if err != nil {
+		unix.Close(fd)
+	}
+	return err
 }
 
 // readOwn is a descriptor to read the directory fd from its start: a
@@ -302,6 +323,8 @@ func openReason(err error) string {
 		return "other_device"
 	case errors.Is(err, errSymlink):
 		return "symlink"
+	case errors.Is(err, errReplaced):
+		return "replaced"
 	case errors.Is(err, unix.ENOENT):
 		return "not_found"
 	case errors.Is(err, unix.EACCES), errors.Is(err, unix.EPERM):

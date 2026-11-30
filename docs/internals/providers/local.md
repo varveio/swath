@@ -148,7 +148,10 @@ is submitted, even if submission returns an error.
   coverage; it is never recorded as a boundary. The
   report's `dir_opens` counts `opened`, `redescents` (opens from an ancestor), `refused` (directories not
   kept), `failed` by reason (`not_found`, `permission`, `not_directory`, `symlink`, `name_too_long`,
-  `other_device`, `other_volume`, `filesystem_identity`, `other`), `peak_kept` and `max_kept`.
+  `other_device`, `other_volume`, `filesystem_identity`, `replaced`, `other`), `peak_kept` and `max_kept`. A
+  directory whose device and inode, as its parent's listing statted it, differ from those of the directory opened
+  at its name later (moved or replaced since) is `replaced`: it is not listed under the first one's row, and the
+  listing counts it unreadable. At the `names` tier, which reads no inode, the check is not made.
 - **A held root** (`OpenDir`, Linux and macOS; no command-line option uses it). A caller that opened the root
   itself (`O_DIRECTORY`, not following a link) hands the open file to the provider, which never resolves the
   root by a path: it lists the directory at a prefix below it (`""`, or a directory key `a/b/`, keys staying

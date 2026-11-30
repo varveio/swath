@@ -138,3 +138,49 @@ func TestLiveWalkUnsearchable(t *testing.T) {
 		t.Fatalf("walk of a readable, unsearchable directory: %q, %+v, %v", keys, res, err)
 	}
 }
+
+// TestWalkRefusesReplacedDirectory: a directory moved away after its
+// parent's listing statted it, and another put at its name, is not listed
+// under the first one's row: the walk leaves it unread and is incomplete.
+// One worker hands a directory's rows, which hold the hook, before it
+// opens any subdirectory.
+func TestWalkRefusesReplacedDirectory(t *testing.T) {
+	root := t.TempDir()
+	mk(t, root, "a/b/old", false)
+	mk(t, root, "other/new", false)
+	st, err := OpenLive(holdDir(t, root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := OpenRows(st, Options{Fields: Stat})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	swapped := false
+	var keys []string
+	res, err := l.WalkRows(context.Background(), listing.WalkRequest{Prefix: []byte("a/"), Workers: 1}, func(b listing.WalkBatch) error {
+		for _, e := range b.Entries {
+			keys = append(keys, string(e.Key))
+		}
+		return nil
+	}, func(rows []Row) {
+		for _, r := range rows {
+			if r.Key == "a/b/" && !swapped {
+				swapped = true
+				if err := os.Rename(filepath.Join(root, "a/b"), filepath.Join(root, "b-moved")); err != nil {
+					t.Error(err)
+				}
+				if err := os.Rename(filepath.Join(root, "other"), filepath.Join(root, "a/b")); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+	})
+	if !swapped {
+		t.Fatal("the walk never handed the row of a/b/")
+	}
+	if err != nil || res.Complete || res.Unread == 0 || slices.Contains(keys, "a/b/new") {
+		t.Fatalf("a directory replaced after its row: %q, %+v, %v; want it unread and the walk incomplete", keys, res, err)
+	}
+}

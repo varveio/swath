@@ -360,6 +360,11 @@ type Range struct {
 	// directories are opened by their path.
 	at    *dirFD
 	below int
+	// dev and ino identify the directory as its parent's listing statted
+	// it, when known (seen): the directory openRange opens must be that
+	// one, not another moved to its name since.
+	dev, ino int64
+	seen     bool
 }
 
 // Provider lists one root. It implements source.Provider[Range, Entry].
@@ -596,6 +601,10 @@ func unreadReason(err error) error {
 // than the root's (OneFilesystem).
 var errOtherDevice = errors.New("on another device than the root")
 
+// errReplaced: the directory opened at a name is not the one its parent's
+// listing statted there: it was replaced or moved since.
+var errReplaced = errors.New("replaced since its parent was read")
+
 // errSymlink: a name opened as a directory is a symbolic link, which the
 // walk never follows.
 var errSymlink = errors.New("a symbolic link, not followed")
@@ -656,7 +665,11 @@ func (p *Provider) emit(r Range, d *dirFD, rows []Row, e source.Emitter[Range, E
 		// before Rows transfers ownership so a queued child keeps only
 		// its own key, even if a filter clears the directory row.
 		key := row.Key
-		return Range{path: r.path + string(os.PathSeparator) + key[len(r.prefix):len(key)-1], prefix: strings.Clone(key)}, tree.Descend
+		child := Range{path: r.path + string(os.PathSeparator) + key[len(r.prefix):len(key)-1], prefix: strings.Clone(key)}
+		if row.Data.Has(HasDev) && row.Data.Has(HasInode) {
+			child.dev, child.ino, child.seen = row.Data.Dev, row.Data.Inode, true
+		}
+		return child, tree.Descend
 	}, func(child Range) Range {
 		child.at, child.below = d.child()
 		return child
