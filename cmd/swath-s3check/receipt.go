@@ -9,8 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -200,26 +198,18 @@ func buildVersion() string {
 	return b.Version + " (" + b.Revision + ")"
 }
 
+// write writes the receipt to path: a new private file (the scrubber is
+// targeted, not a guarantee), renamed over any file there, whose mode
+// os.WriteFile would keep.
 func (r *receipt) write(path string) error {
 	b, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
 		return err
 	}
-	// Private (the scrubber is targeted, not a guarantee), even over an
-	// existing file, whose mode os.WriteFile would keep: a new file, renamed.
-	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
+	return replaceFile(path, func(w io.Writer) error {
+		_, err := w.Write(append(b, '\n'))
 		return err
-	}
-	defer os.Remove(f.Name()) // gone once renamed; left only on failure
-	if _, err := f.Write(append(b, '\n')); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
+	})
 }
 
 // checkLines prints res as its check finishes, after prefix: its verdict
