@@ -589,10 +589,7 @@ func (p *Engine[P]) expandSequential(ctx context.Context, e source.Emitter[Range
 		// A page that reaches --max-keys ends the listing whatever follows.
 		capped := p.opt.MaxKeys > 0 && p.objects.Load()+int64(len(out.Rows)) >= p.opt.MaxKeys
 		if !out.Truncated && afterKey && !capped && p.endChecks() {
-			v, l, err := p.checkEnd(ctx, in, out, max(listed, last, in.After))
-			if err == nil && v == ends && p.d.Groups && l > skip {
-				v, err = p.wholeGroup(ctx, &grp, out.Rows, last, l)
-			}
+			v, l, err := p.checkEnd(ctx, in, out, chainEnd[P]{c: max(listed, last, in.After), g: &grp, emitted: last, resume: skip})
 			if err != nil {
 				return err
 			}

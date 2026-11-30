@@ -191,24 +191,46 @@ func (p *Engine[P]) past(l string) (w string, folder bool) {
 	return w, folder
 }
 
+// chainEnd is where a chain stands at its final page, as the end check
+// reads it.
+type chainEnd[P any] struct {
+	// c is the chain's last key listed before the page: the claim is after
+	// the page's last key, or after c when the page is empty.
+	c string
+	// Group mode: the chain's group state (held rows, open group), its last
+	// emitted key, and its resume key (none: ""), at or below which rows
+	// are an earlier run's (wholeGroup).
+	g       *groups[P]
+	emitted string
+	resume  string
+}
+
 // checkEnd checks out, the final page of the chain in (not truncated),
-// whose cursor before it was c, and returns the claim's last key l and its
-// verdict: ends, or follow when keys follow l after all (written
-// meanwhile, or a service whose listing lags). The caller then takes the
-// page as not final: it emits its rows and goes on with a chain that
-// starts after l, through its own page path, so every page is emitted,
-// fenced and checked as any other, one at a time. err is the omission,
-// when the service keeps omitting the keys. A search past young keys that
-// runs out (errYoung) settles nothing: unsettled, which the caller answers
-// (listing on once per range, or stopping the run: unconfirmed).
-func (p *Engine[P]) checkEnd(ctx context.Context, in *Query, out *Page[P], c string) (verdict, string, error) {
-	l := c
+// standing at at, and returns the claim's last key l and its verdict: ends,
+// or follow when keys follow l after all (written meanwhile, or a service
+// whose listing lags), or, in group mode, when the page cut l's versions
+// (wholeGroup). The caller then takes the page as not final: it emits its
+// rows and goes on with a chain that starts after l, through its own page
+// path, so every page is emitted, fenced and checked as any other, one at a
+// time (in group mode after the last complete key before l: regroup). err
+// is the omission, when the service keeps omitting the keys. A search past
+// young keys that runs out (errYoung) settles nothing: unsettled, which the
+// caller answers (listing on once per range, or stopping the run:
+// unconfirmed).
+func (p *Engine[P]) checkEnd(ctx context.Context, in *Query, out *Page[P], at chainEnd[P]) (verdict, string, error) {
+	l := at.c
 	if n := len(out.Rows); n > 0 {
 		l = out.Rows[n-1].Key
 	}
 	v, err := p.settle(ctx, in, l)
 	if errors.Is(err, errYoung) {
 		return unsettled, l, nil
+	}
+	// A claim that stands may still have cut l's versions. A key at or
+	// below the resume key is not judged: its rows are an earlier run's,
+	// published by it, and the chain drops them.
+	if err == nil && v == ends && p.d.Groups && l > at.resume {
+		v, err = p.wholeGroup(ctx, at.g, out.Rows, at.emitted, l)
 	}
 	return v, l, err
 }

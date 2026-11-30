@@ -637,10 +637,7 @@ func (p *Engine[P]) expandRange(ctx context.Context, r Range, e source.Emitter[R
 			if len(grp.held) > 0 {
 				cur = max(cur, grp.held[0].Key)
 			}
-			v, l, err := p.checkEnd(ctx, in, out, cur)
-			if err == nil && v == ends && p.d.Groups && l > r.after {
-				v, err = p.wholeGroup(ctx, &grp, out.Rows, c, l)
-			}
+			v, l, err := p.checkEnd(ctx, in, out, chainEnd[P]{c: cur, g: &grp, emitted: c, resume: r.after})
 			if err != nil {
 				return err
 			}

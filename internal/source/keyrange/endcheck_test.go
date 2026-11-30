@@ -216,11 +216,11 @@ func (s *omitScript) List(ctx context.Context, in *keyrangetest.ListInput) (*key
 	return s.sorted.List(ctx, in)
 }
 
-// checkEndOnce is checkEnd on a chain that cannot list on past young keys:
-// a claim it leaves unsettled stops the run (unconfirmed). more: keys
-// follow l, the claim's last key.
+// checkEndOnce is checkEnd on a chain, with no group state and no resume
+// key, that cannot list on past young keys: a claim it leaves unsettled
+// stops the run (unconfirmed). more: keys follow l, the claim's last key.
 func checkEndOnce(ctx context.Context, p *Engine[Object], in *Query, out *Page[Object], c string) (more bool, l string, err error) {
-	v, l, err := p.checkEnd(ctx, in, out, c)
+	v, l, err := p.checkEnd(ctx, in, out, chainEnd[Object]{c: c, g: &groups[Object]{}, emitted: c})
 	if v == unsettled {
 		return false, l, p.unconfirmed(in, l)
 	}
