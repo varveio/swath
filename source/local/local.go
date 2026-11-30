@@ -3,7 +3,7 @@
 
 // Package local opens a local directory, one the caller has already
 // opened, as a live source.Source: pages of one directory level, lookups of
-// one key, walks and summaries of the tree below it. Linux and macOS only.
+// one key, walks and summaries of the tree below it. Linux, macOS and Windows.
 //
 // The API is experimental: it may change in any release.
 package local
@@ -19,8 +19,11 @@ import (
 )
 
 // Open opens root, a directory the caller opened, as a live source. The
-// caller opens it with O_DIRECTORY and O_NOFOLLOW, owns it, and keeps it
-// open until the source's Close returns; Close does not close it. The
+// caller opens it with O_DIRECTORY and O_NOFOLLOW on Linux and macOS.
+// On Windows, open the directory with CreateFile, including
+// FILE_FLAG_BACKUP_SEMANTICS and FILE_FLAG_OPEN_REPARSE_POINT, and wrap the
+// handle with os.NewFile. The caller owns it and keeps it open until the
+// source's Close returns; Close does not close it. The
 // source never resolves root by a path: it opens every directory it reads
 // relative to root's descriptor, one name at a time, never following a
 // symbolic link, and refuses one on another device or macOS volume than root's. Keys are
@@ -44,7 +47,7 @@ import (
 // process-wide setting.
 //
 // A root that is not a directory is listing.ErrNotDirectory. On other
-// systems than Linux and macOS, Open is listing.ErrUnsupported.
+// systems than Linux, macOS and Windows, Open is listing.ErrUnsupported.
 func Open(root *os.File) (*source.Source, error) {
 	if root == nil {
 		return nil, fmt.Errorf("%w: no root", listing.ErrInvalidRequest)

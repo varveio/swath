@@ -18,7 +18,7 @@ type dirFD struct{ f *os.File }
 
 // release closes d; a nil d holds nothing.
 func (d *dirFD) release() {
-	if d != nil {
+	if d != nil && d.f != nil {
 		d.f.Close()
 	}
 }
