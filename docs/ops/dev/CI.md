@@ -30,9 +30,12 @@ without any commit at all. A red release means the
 tag must not be published. `site.yml` keeps its checks and its deploy in one file so the deploy's
 gate is the file itself, not a branch rule someone has to remember. `go-stress.yml` is a tool, not a
 gate: it exists so a suspected flake is measured by repetition instead of being retried until green.
-`s3check-local.yml` is a tool too: the stores it checks deviate, so a job passes when the checker
-reports deviations (exit 1) and fails when a check could not be judged or the cleanup did not
-finish (exit 2).
+`s3check-local.yml` is a tool too: the stores it checks deviate, so each store's pinned image has an
+expectations file (`scripts/ci/s3check-expect/STORE.expect`) naming the checks it does not conform to,
+and the script runs the checker with `--expect`. A job passes when the outcomes match it, and fails
+when one changed, a known deviation fixed included (exit 1), or when a check could not be judged or the
+cleanup did not finish (exit 2). `swath-s3check expect --check FILE RECEIPT` compares a receipt a run
+uploaded with the file, and `swath-s3check expect RECEIPT` prints a new file after a pin changes.
 
 `release.yml` ships the Go implementation. It does not trust the `ci.yml`
 run of the tagged commit to have produced the bytes it ships, but it does rely on that commit having
