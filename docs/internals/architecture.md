@@ -94,12 +94,14 @@ package links the command, pflag, the registry, the run pipeline or a writer (`T
 `github.com/varveio/swath/refresh` (`refresh.Prepare`) is the library package that writes. It names no
 provider: it asks the opened `Source`'s store for `live.Refreshable`, which each store implements in its own
 package, where its rows' type lives. The store's `live.RefreshKind` says which key ranges a prefix replaces,
-which listings it admits, and walks: `internal/source/localfs` a directory by its proven descent, the S3, GCS and
-Azure Blob stores a key prefix through `live.ObjectRefresh` and their `WalkRows`. The walk hands back its rows
-erased to one payload type (`schema.Erase`), which `refresh` writes as one part with `internal/parquetout` before
+which listings it admits, and walks: `internal/source/localfs` a directory by its proven descent (Linux and macOS:
+its Windows store implements no `live.Refreshable`), the S3, GCS and Azure Blob stores a key prefix through
+`live.ObjectRefresh` and their `WalkRows`. The walk hands back its rows erased to one payload type
+(`schema.Erase`), which `refresh` writes as one part with `internal/parquetout` before
 it writes a later manifest version with SeekParquet's `ReplaceSpans`. So `refresh` links the part writer, as the
 command does, and only the providers the program links itself: with `source/local` alone, no cloud SDK
-(`TestNoProviderLinked`).
+(`TestNoProviderLinked`). It writes the dataset directory through descriptors it holds open, on Linux and macOS
+only: elsewhere `Prepare` and `Prune` are `listing.ErrUnsupported` for every source.
 
 `Source.Walk` lists a prefix flat. A store (`live.Store`) builds a provider of its own for each call,
 over its shared client (S3's, GCS's and Azure's `Live.Walk`: the range engine with no seed and no probes, Azure's

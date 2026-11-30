@@ -11,6 +11,10 @@
 // a manifest under the listing's directory, which stays a local directory,
 // named by its SHA-256, which reader.OpenDirVersion opens.
 //
+// Prepare and Prune run on Linux and macOS. Elsewhere, Windows included,
+// they are listing.ErrUnsupported for every source; a version they wrote
+// opens with reader.OpenDirVersion on every platform.
+//
 // A local directory whose entries change during the walk (one renamed or
 // replaced between the directory's read and the entry's stat) can make a
 // refresh incomplete (ErrIncompleteWalk); the caller may simply try again.

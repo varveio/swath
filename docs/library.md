@@ -431,9 +431,10 @@ library guarantees:
 - **A walk is the command's walker.** A walk takes `""` or a directory key, ending in `/`; any other prefix is
   `listing.ErrInvalidRequest`, never matched literally. It fails where a page of the same prefix fails, then hands
   on the directory's own entry (below the root) and lists what is under it with the parallel walker the command
-  lists a tree with, by descriptor and following no symbolic link. It descends from the directory it opened for
-  that entry, so a prefix renamed or replaced by a symbolic link during the walk does not mix two directories. Each directory's entries come unsorted and the batches in no
-  key order. A directory it cannot open or read, an entry it cannot stat and a directory on another device (listed,
+  lists a tree with, by descriptor and following no symbolic link. On Linux and macOS it descends from the directory
+  it opened for that entry, so a prefix renamed or replaced by a symbolic link during the walk does not mix two
+  directories. Each directory's entries come unsorted and the batches in no key order. A directory it cannot open
+  or read, an entry it cannot stat and a directory on another device (listed,
   not entered) reach your function as an `Unread` as the walk meets them. It has no depth limit, but no key longer
   than 32 KiB: such an entry, a directory with its subtree, is an `Unread` of class `listing.ErrUnsupported`. A walk
   changes no process-wide setting.
@@ -449,7 +450,9 @@ a key prefix of an object store's (S3 and S3-compatible stores, Google Cloud Sto
 holding the walk's rows and a complete manifest naming it beside the parts the version keeps, as row ranges of
 them (SeekParquet's row-range entries). No file of the listing changes, the version it started from still opens,
 and the new version is not current until the program records its digest. The saved listing is a local
-directory whatever its source.
+directory whatever its source. `Prepare` and `Prune` run on Linux and macOS; elsewhere, Windows included, they are
+`listing.ErrUnsupported` for every source, a local one or a bucket, before any request. A version they wrote opens
+with `reader.OpenDirVersion` on every platform.
 
 ```go
 // src is the listing's source: its root opened with local.Open, or its bucket opened with s3.Open,
