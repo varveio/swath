@@ -196,6 +196,23 @@ func sameDir(fd int, r Range) error {
 	return err
 }
 
+// listedInodes sets each name of dirs to the inode a read of d's
+// directory, from a descriptor of its own, lists it with; a name it does
+// not list keeps its value.
+func listedInodes(ctx context.Context, d *dirFD, dirs map[string]uint64) error {
+	rd, err := unix.Openat(d.fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(rd)
+
+	return readInodes(ctx, rd, func(name string, ino uint64) {
+		if _, ok := dirs[name]; ok {
+			dirs[name] = ino
+		}
+	})
+}
+
 // readOwn is a descriptor to read the directory fd, which nothing has read
 // yet: a duplicate, close-on-exec from its creation, which shares fd's
 // offset, so only for a directory nothing else reads (Provider.ownsHeld).

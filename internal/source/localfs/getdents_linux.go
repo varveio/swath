@@ -8,6 +8,7 @@ package localfs
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -58,7 +59,10 @@ const (
 // entry is one directory entry: its name in the scratch name buffer and its
 // key in the directory's key arena, as offsets. It holds no pointer, so a
 // huge directory's entries are grown, sorted and handed to chunks without
-// GC write barriers or scanning.
+// GC write barriers or scanning. In a refresh's walk (requireIdentity) the
+// name is followed in the buffer by the 8 bytes of the inode the read
+// listed it with (listedInode), which nameLen leaves out; no other walk
+// keeps them.
 type entry struct {
 	nameOff, nameLen uint32
 	keyOff, keyLen   uint32
@@ -190,6 +194,9 @@ func (p *Provider) countSlab(ctx context.Context, d *dirFD, r Range, e source.Em
 		if err != nil {
 			return err
 		}
+		if entriesRead != nil {
+			entriesRead(r.prefix)
+		}
 		if len(sc.ents) == 0 && !first { // a continuation at the end: the last slab filled exactly
 			return nil
 		}
@@ -244,9 +251,12 @@ func (p *Provider) slabChunks(d *dirFD, r Range, sc *scratch, e source.Emitter[R
 func (p *Provider) readSlab(ctx context.Context, fd int, r Range, sc *scratch, st *Stats) (more bool, err error) {
 	stat := p.opt.Fields != Names
 	sc.names, sc.ents = sc.names[:0], sc.ents[:0]
-	add := func(_ uint64, typ uint8, name []byte) {
+	add := func(ino uint64, typ uint8, name []byte) {
 		sc.ents = append(sc.ents, entry{nameOff: uint32(len(sc.names)), nameLen: uint32(len(name)), typ: typ})
 		sc.names = append(sc.names, name...)
+		if p.requireIdentity {
+			sc.names = binary.NativeEndian.AppendUint64(sc.names, ino)
+		}
 	}
 	for len(sc.ents) < slabEntries {
 		if ctx.Err() != nil {
@@ -294,9 +304,12 @@ func (p *Provider) readSlab(ctx context.Context, fd int, r Range, sc *scratch, s
 func (p *Provider) readNames(ctx context.Context, fd int, r Range, sc *scratch, st *Stats) error {
 	stat := p.opt.Fields != Names
 	sc.names, sc.ents = sc.names[:0], sc.ents[:0]
-	add := func(_ uint64, typ uint8, name []byte) {
+	add := func(ino uint64, typ uint8, name []byte) {
 		sc.ents = append(sc.ents, entry{nameOff: uint32(len(sc.names)), nameLen: uint32(len(name)), typ: typ})
 		sc.names = append(sc.names, name...)
+		if p.requireIdentity {
+			sc.names = binary.NativeEndian.AppendUint64(sc.names, ino)
+		}
 	}
 	presized := false
 	for batches := 0; ; batches++ {
@@ -558,6 +571,10 @@ func (p *Provider) statInto(ctx context.Context, fd int, path string, names, key
 			*r = Row{}
 			continue
 		}
+		if p.requireIdentity && p.listedElsewhere(r, listedInode(names, e), path+string(os.PathSeparator)+name, st) {
+			*r = Row{}
+			continue
+		}
 		if r.Data.Kind == KindSymlink && p.opt.LinkTarget {
 			if t, err := readlinkAt(fd, name); err == nil {
 				r.Data.LinkTarget, r.Data.Present = t, r.Data.Present|HasLink
@@ -568,6 +585,13 @@ func (p *Provider) statInto(ctx context.Context, fd int, path string, names, key
 		n++
 	}
 	return rows[:n], nil
+}
+
+// listedInode is the inode the read listed e with, kept after its name in
+// a refresh's walk (entry).
+func listedInode(names []byte, e *entry) uint64 {
+	end := e.nameOff + e.nameLen
+	return binary.NativeEndian.Uint64(names[end : end+8])
 }
 
 // nameOf views an entry's name without copying; names is not modified while

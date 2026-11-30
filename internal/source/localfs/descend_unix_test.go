@@ -159,3 +159,120 @@ func TestDescendedRefuses(t *testing.T) {
 		t.Fatalf("a/ replaced after its open: %v, want ErrPathNotProven", err)
 	}
 }
+
+// walkChanging walks prefix below root at opt, by WalkDescended when
+// proven, else by WalkRows (an ordinary walk), with change run once, when
+// prefix's entries have been read and before any is statted. It fails
+// the test if change never ran.
+func walkChanging(t *testing.T, root, prefix string, opt Options, proven bool, change func()) ([]string, listing.WalkSummary) {
+	t.Helper()
+	ran := false
+	entriesRead = func(p string) {
+		if p == prefix && !ran {
+			ran = true
+			change()
+		}
+	}
+	defer func() { entriesRead = nil }()
+
+	st, err := OpenLive(holdDir(t, root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := OpenRows(st, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	emit := func(b listing.WalkBatch) error {
+		for _, e := range b.Entries {
+			keys = append(keys, string(e.Key))
+		}
+		return nil
+	}
+	req := listing.WalkRequest{Prefix: []byte(prefix), Workers: 1}
+	var sum listing.WalkSummary
+	if proven {
+		_, sum, err = l.WalkDescended(context.Background(), req, emit, nil)
+	} else {
+		sum, err = l.WalkRows(context.Background(), req, emit, nil)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ran {
+		t.Fatalf("%s was never read", prefix)
+	}
+	slices.Sort(keys)
+	return keys, sum
+}
+
+// engines are the walk's engines this platform runs: the native one
+// where there is one, and the portable one.
+func engines() map[string]Options {
+	out := map[string]Options{"portable": {Fields: Stat, Portable: true}}
+	if nativeEngine {
+		out["native"] = Options{Fields: Stat}
+	}
+	return out
+}
+
+// TestDescendedRenameIsUnread: a directory renamed within the walked
+// directory after its read and before its stat leaves a refresh's walk
+// incomplete, its subtree not known to have left; an ordinary walk counts
+// it as vanished and stays complete, as it always has.
+func TestDescendedRenameIsUnread(t *testing.T) {
+	for name, opt := range engines() {
+		for _, proven := range []bool{true, false} {
+			root := t.TempDir()
+			mk(t, root, "f/old/x", false)
+			keys, sum := walkChanging(t, root, "f/", opt, proven, func() {
+				if err := os.Rename(filepath.Join(root, "f", "old"), filepath.Join(root, "f", "new")); err != nil {
+					t.Error(err)
+				}
+			})
+			if !slices.Equal(keys, []string{"f/"}) {
+				t.Errorf("%s, proven %v: walked %q, want f/ alone", name, proven, keys)
+			}
+			if proven && (sum.Complete || sum.Unread != 1) {
+				t.Errorf("%s: a refresh's walk with old/ renamed: %+v, want incomplete with one unread", name, sum)
+			}
+			if !proven && (!sum.Complete || sum.Unread != 0) {
+				t.Errorf("%s: an ordinary walk with old/ renamed: %+v, want complete", name, sum)
+			}
+		}
+	}
+}
+
+// TestDescendedSwapIsUnread: a directory put at a subdirectory's name
+// after the walked directory's read and before the stat, as a
+// case-insensitive filesystem lets a "docs/" moved in answer for the
+// "Docs/" the read listed, is not entered in a refresh's walk: the read
+// listed another inode at the name, so the walk is incomplete. An
+// ordinary walk enters it, as it always has.
+func TestDescendedSwapIsUnread(t *testing.T) {
+	for name, opt := range engines() {
+		for _, proven := range []bool{true, false} {
+			root := t.TempDir()
+			mk(t, root, "f/Docs/old", false)
+			mk(t, root, "staged/new", false)
+			keys, sum := walkChanging(t, root, "f/", opt, proven, func() {
+				if err := os.Rename(filepath.Join(root, "f", "Docs"), filepath.Join(root, "away")); err != nil {
+					t.Error(err)
+				}
+				if err := os.Rename(filepath.Join(root, "staged"), filepath.Join(root, "f", "Docs")); err != nil {
+					t.Error(err)
+				}
+			})
+			if proven {
+				if !slices.Equal(keys, []string{"f/"}) || sum.Complete || sum.Unread != 1 {
+					t.Errorf("%s: a refresh's walk with Docs/ swapped: %q, %+v, want f/ alone, incomplete with one unread", name, keys, sum)
+				}
+				continue
+			}
+			if !slices.Equal(keys, []string{"f/", "f/Docs/", "f/Docs/new"}) || !sum.Complete {
+				t.Errorf("%s: an ordinary walk with Docs/ swapped: %q, %+v, want the staged directory, complete", name, keys, sum)
+			}
+		}
+	}
+}

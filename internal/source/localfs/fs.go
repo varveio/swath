@@ -84,7 +84,7 @@ type Stats struct {
 	ReadErrors       int64    `json:"read_errors"`
 	StatErrors       int64    `json:"stat_errors"`
 	Vanished         int64    `json:"vanished"` // gone between listing and stat
-	Changed          int64    `json:"changed"`  // type changed between listing and stat; dropped
+	Changed          int64    `json:"changed"`  // type changed between listing and stat, or (a refresh's walk) a directory replaced; dropped
 	ReadlinkErrors   int64    `json:"readlink_errors"`
 	Skipped          int64    `json:"skipped_outputs"`             // entries left out as the run's own output (Options.Skip)
 	Unsafe           int64    `json:"unsafe_dirs"`                 // a directory replaced by a symlink before open
@@ -382,8 +382,10 @@ type Provider struct {
 	heldFile *os.File
 	prefix   string
 	// requireIdentity: every directory the walk enters must be the one
-	// its parent's listing statted (sameDir), as a refresh's proof needs;
-	// set before workers start.
+	// its parent's read listed at its name (listedElsewhere) and its
+	// listing statted (sameDir), and an entry gone before its stat is
+	// unread (statFailed), as a refresh's proof needs; set before workers
+	// start, on Linux and macOS only.
 	requireIdentity bool
 	// ownsHeld: the held directory is the listing's alone (a live walk's
 	// own descriptor of its prefix), so the root range reads it through
@@ -630,14 +632,44 @@ func (p *Provider) readFailed(r Range, st *Stats, err error) {
 
 // statFailed counts an entry left out because its stat failed (path names
 // it), unless it vanished: an entry gone is no longer part of the tree.
+// In a refresh's walk (requireIdentity) a vanished entry is also unread:
+// it may have been renamed within the directory after the read, so the
+// walk cannot say its subtree left.
 func (p *Provider) statFailed(key, path string, st *Stats, err error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		st.note(&st.Vanished, path, err)
+		if p.requireIdentity {
+			p.unread(st, key, unreadReason(err))
+		}
 		return
 	}
 	st.note(&st.StatErrors, path, err)
 	p.unread(st, key, unreadReason(err))
 }
+
+// listedElsewhere says, in a refresh's walk, that the directory statted as
+// row is not the one its parent's read listed at its name, with the inode
+// listed (0: not listed), and reports it unread: the name has come to name
+// another directory since the read (one moved to it, or, on a
+// case-insensitive filesystem, one spelled otherwise), which the walk
+// would otherwise enter under the name, its identity checked only against
+// that stat (sameDir). A directory on another device than the root's is
+// not checked: the read lists the inode of the directory it covers, and
+// the walk does not enter it (otherDevice); nor is one whose stat gave no
+// inode, which sameDir refuses.
+func (p *Provider) listedElsewhere(row *Row, listed uint64, path string, st *Stats) bool {
+	if row.Data.Kind != KindDir || !row.Data.Has(HasInode) || p.otherDevice(row) || uint64(row.Data.Inode) == listed {
+		return false
+	}
+	st.note(&st.Changed, path, errReplaced)
+	p.unread(st, row.Key, unreadReason(errReplaced))
+	return true
+}
+
+// entriesRead, when set by a test, runs each time a directory's entries
+// have been read (with listedDirs' inodes), before any is statted, with
+// the directory's key prefix.
+var entriesRead func(prefix string)
 
 // emit classifies rows for the shared tree walker and prepares child ranges
 // relative to d, the directory read. Only a child handed to the emitter
@@ -742,7 +774,17 @@ func (p *Provider) expandPortable(ctx context.Context, r Range, e source.Emitter
 	if err != nil {
 		p.readFailed(r, st, err)
 	}
-	rows, err := p.portableRows(ctx, r, d.f, ents, st)
+	listed, err := p.listedDirs(ctx, d, ents)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		p.readFailed(r, st, err)
+	}
+	if entriesRead != nil {
+		entriesRead(r.prefix)
+	}
+	rows, err := p.portableRows(ctx, r, d.f, ents, listed, st)
 	if err != nil {
 		return err
 	}
@@ -754,9 +796,28 @@ func (p *Provider) expandPortable(ctx context.Context, r Range, e source.Emitter
 	return p.emit(r, d, rows, e, st)
 }
 
+// listedDirs is, in a refresh's walk (requireIdentity), the inode a read
+// of d lists each directory of ents with, 0 for one it does not list: the
+// portable engine's read (os.File.ReadDir) gives none, so d is read again
+// for them (listedInodes). It is nil in any other walk.
+func (p *Provider) listedDirs(ctx context.Context, d *dirFD, ents []fs.DirEntry) (map[string]uint64, error) {
+	if !p.requireIdentity {
+		return nil, nil
+	}
+	listed := map[string]uint64{}
+	for _, e := range ents {
+		if e.IsDir() {
+			listed[e.Name()] = 0
+		}
+	}
+	return listed, listedInodes(ctx, d, listed)
+}
+
 // portableRows stats ents, read from the directory f (statEntry), into
-// rows, leaving out an entry whose stat failed.
-func (p *Provider) portableRows(ctx context.Context, r Range, f *os.File, ents []fs.DirEntry, st *Stats) ([]Row, error) {
+// rows, leaving out an entry whose stat failed, and, when listed is not
+// nil (listedDirs), a directory the read did not list as the one statted
+// (listedElsewhere).
+func (p *Provider) portableRows(ctx context.Context, r Range, f *os.File, ents []fs.DirEntry, listed map[string]uint64, st *Stats) ([]Row, error) {
 	rows := make([]Row, 0, len(ents))
 	for i, d := range ents {
 		if i%1024 == 1023 && ctx.Err() != nil { // stat-heavy loop: stay cancellable
@@ -799,6 +860,9 @@ func (p *Provider) portableRows(ctx context.Context, r Range, f *os.File, ents [
 		}
 		if row.Data.Kind == KindDir {
 			row.Key += "/"
+		}
+		if listed != nil && p.listedElsewhere(&row, listed[name], path, st) {
+			continue
 		}
 		rows = append(rows, row)
 	}

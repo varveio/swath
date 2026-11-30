@@ -477,8 +477,9 @@ d, err := reader.OpenDirVersion(ctx, ds, res.ManifestSHA256, seekparquet.OpenOpt
   part holds. An error `Emit` returns stops the call.
 - **Only proven content.** A walk that failed, did not finish or handed on an `Unread`, a symbolic link whose
   target the listing collected and the walk could not read, and a directory above the walked one that the descent
-  does not prove are `refresh.ErrIncompleteWalk`: refresh a wider directory instead. An entry of unknown kind is
-  `listing.ErrUnsupported`.
+  does not prove are `refresh.ErrIncompleteWalk`: refresh a wider directory instead. A directory whose entries
+  change during the walk (one renamed or replaced between the directory's read and the entry's stat) can make a
+  refresh incomplete too; the caller may simply try again. An entry of unknown kind is `listing.ErrUnsupported`.
 - **A byte budget.** `MaxRowBytes` bounds the rows held until they are written, each charged 128 bytes plus its
   key and link target, and the replaced key ranges, checked before anything is read; past it the call is
   `refresh.ErrRowBudgetExceeded`. It does not bound the walk's own memory or the writer's. A prefix longer than the
