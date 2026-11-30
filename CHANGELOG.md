@@ -7,6 +7,17 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- `swath-s3check`, the S3 listing contract checker, in the release archives beside `swath` and `swath-replay`
+  (no image). It writes small fixtures under a fresh prefix of a scratch bucket (and a versioned one, for the
+  versions checks), sends the listing requests Swath relies on and a few conditional writes, judges each answer
+  against AWS's documentation or recorded AWS behavior (`conforms`, `deviates` as `silent`, `stop` or `minor`,
+  `differs`, `skipped`, `error`), and deletes exactly what it wrote, journaling every write so an interrupted
+  cleanup can be finished with `-cleanup`. Exit status 0 when no check that ran deviated or erred, 1 when one
+  deviates, 2 on an error. `-list` shows each check's rule, basis and the AWS page that states a documented one;
+  `-receipt` keeps every request and answer, scrubbed; `-report` turns a receipt into a Markdown report for the
+  store's provider; `-fixture` and `-read-only` check a store that cannot be written, such as `swath-replay`.
+  What it found on R2, Tigris, MinIO, Ceph RGW, LocalStack, SeaweedFS, versitygw, Garage, moto and s3proxy is on
+  [S3-compatible stores: what was checked](docs/sources/s3-compatible.md).
 - Release archives for Windows on ARM (`swath-X.Y.Z-windows-arm64.zip`), built as the other targets are and run
   through the acceptance suite on a Windows ARM runner.
 - `--azure-refuse-hns` (`command.ListOptions.AzureRefuseHNS`, and `source.Options.AzureRefuseHNS` for a live walk)
@@ -179,8 +190,8 @@ Notable changes per release. The human summary of the current release is in the
   newline, U+FFFF) with U+FFFD, so the next page started in the wrong place: a 2,000-key prefix listed as 1,200
   keys, exit 0, at every worker count. After a page that ends on such a key, swath now lists from a start key
   before it and requires the next page to start where that answer continues, else stops with exit 1, cause
-  `protocol`. It takes up to four requests on such pages; a token whose next entry lies further away is not
-  checked (counted as unverified). The folder walk and versions listings are not checked, and a token that
+  `protocol`. It takes up to four requests on such pages; a token whose next entry lies further away, or past
+  another such key, is not checked (counted as unverified). The folder walk and versions listings are not checked, and a token that
   changes a key XML can carry is not caught.
 - A listing by key ranges on an S3-compatible store that ends a listing early now stops in the cases below
   instead of yielding a complete-looking dataset with keys missing. MinIO answers a start key inside a folder
@@ -192,8 +203,8 @@ Notable changes per release. The human summary of the current release is in the
   round trip of small requests that these stores answer correctly; the check covers every range, a resumed
   `--sequential` chain and a resumed first page, and adds a few requests a run on correct stores (1 to 6 on AWS).
   Only keys modified at least a minute before the run started count as evidence, so writes at the end of a busy
-  bucket do not keep a run going, and an omission is not caught where every key the run has listed past it is
-  newer than that.
+  bucket do not keep a run going; a page past which the run has listed only newer keys (and no folder) is
+  confirmed as one with nothing listed past it.
   Versions listings are not checked yet (#265).
 
 - `swath du --allocated`: the view's heading says `on disk`, not `size`, and the closing line gives the space on
