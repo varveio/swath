@@ -8,7 +8,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 )
 
@@ -67,22 +66,6 @@ func prefixRange(prefix []byte) keyRange {
 	return keyRange{start: prefix, end: end}
 }
 
-// refreshed is one refreshed range of the manifest and its window.
-type refreshed struct {
-	keyRange
-	window
-}
-
-// refreshedOf is the manifest's refreshed ranges, which ParseMetadata
-// checked to be in key order and not overlapping.
-func refreshedOf(m reader.Metadata) []refreshed {
-	out := make([]refreshed, len(m.RefreshedRanges))
-	for i, r := range m.RefreshedRanges {
-		out[i] = refreshed{keyRange{r.StartKey, r.EndKey}, window{new(r.ListingStartedAt), new(r.ListingFinishedAt)}}
-	}
-	return out
-}
-
 // evidenceOver is the inventory's evidence for an answer about keys that
 // begin with scope, drawn from the rows of reads. Its window is the oldest
 // among the listing's, when a key of reads lies outside every refreshed
@@ -106,7 +89,7 @@ func (inv *Inventory) evidenceOver(scope []byte, reads ...keyRange) listing.Evid
 	}
 	for _, q := range reads {
 		if inv.touchesListing(q, consider) {
-			consider(inv.listing)
+			consider(window{inv.base.Started, inv.base.Finished})
 		}
 	}
 	if oldest != nil {
@@ -162,8 +145,8 @@ func (inv *Inventory) refreshedHolds(key []byte, subtree bool) bool {
 // copies nothing, so that checking every name on the way to a deep key
 // costs no more than the key's own length.
 func (inv *Inventory) inRefreshed(key []byte) bool {
-	i := sort.Search(len(inv.refreshed), func(i int) bool { return bytes.Compare(inv.refreshed[i].end, key) > 0 })
-	return i < len(inv.refreshed) && bytes.Compare(inv.refreshed[i].start, key) <= 0
+	i := sort.Search(len(inv.refreshed), func(i int) bool { return bytes.Compare(inv.refreshed[i].EndKey, key) > 0 })
+	return i < len(inv.refreshed) && bytes.Compare(inv.refreshed[i].StartKey, key) <= 0
 }
 
 // touchesListing hands consider the window of every refreshed range that
@@ -172,18 +155,19 @@ func (inv *Inventory) inRefreshed(key []byte) bool {
 func (inv *Inventory) touchesListing(q keyRange, consider func(window)) bool {
 	gap := false
 	cur := q.start
-	for _, r := range inv.refreshed {
-		if q.end != nil && bytes.Compare(r.start, q.end) >= 0 {
+	for i := range inv.refreshed {
+		r := &inv.refreshed[i]
+		if q.end != nil && bytes.Compare(r.StartKey, q.end) >= 0 {
 			break
 		}
-		if bytes.Compare(r.end, cur) <= 0 {
+		if bytes.Compare(r.EndKey, cur) <= 0 {
 			continue
 		}
-		if bytes.Compare(r.start, cur) > 0 {
+		if bytes.Compare(r.StartKey, cur) > 0 {
 			gap = true
 		}
-		consider(r.window)
-		cur = r.end
+		consider(window{&r.ListingStartedAt, &r.ListingFinishedAt})
+		cur = r.EndKey
 	}
 	return gap || q.end == nil || bytes.Compare(cur, q.end) < 0
 }

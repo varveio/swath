@@ -124,13 +124,6 @@ type capture struct {
 	err       error
 }
 
-// ancestor is a directory above the walked one: its row and the window of
-// the lookup that read it.
-type ancestor struct {
-	row Row
-	live.Window
-}
-
 // newCapture prepares to capture the walk of prefix in src, the held
 // root's store, for a local listing that collected collected, within
 // budget bytes of rows. A tier or column the walk does not read here is
@@ -197,9 +190,10 @@ func readAs(c *reader.Collected) (Options, bool, error) {
 // read walks the capture's prefix once with workers, handing emit every
 // batch, through a descent that proves the path to it and restates every
 // directory above it (Live.WalkDescended), and returns the rows to
-// write, in key order (the ancestors', then the directory's unless it is
-// absent), and the windows of replacedRanges' ranges: two per ancestor,
-// by its read on the descent, then the directory's two, by the walk. The
+// write, in key order (those of the directories above it, within the
+// capture's budget, then the directory's unless it is absent), and the
+// windows of replacedRanges' ranges: two per directory above, by its read
+// on the descent, then the directory's two, by the walk. The
 // summary is the walk's whenever the walk ran, also with an error.
 func (c *capture) read(ctx context.Context, workers int, emit func(listing.WalkBatch) error) (live.RefreshRead, error) {
 	above, summary, walkErr := c.store.WalkDescended(ctx, listing.WalkRequest{Prefix: []byte(c.prefix), Workers: workers}, emit, c.take)
@@ -209,15 +203,18 @@ func (c *capture) read(ctx context.Context, workers int, emit func(listing.WalkB
 	if err != nil {
 		return out, err
 	}
-	ancestors, err := c.restated(above)
-	if err != nil {
-		return out, err
-	}
-
 	var rows []Row
-	for _, a := range ancestors {
-		rows = append(rows, a.row)
-		out.Windows = append(out.Windows, a.Window, a.Window)
+	for i := range above {
+		row, err := c.row(&above[i].Row)
+		if err == nil {
+			err = c.charge(&row)
+		}
+		if err != nil {
+			return out, err
+		}
+		rows = append(rows, row)
+		read := live.Window{Started: above[i].Started, Finished: above[i].Finished}
+		out.Windows = append(out.Windows, read, read)
 	}
 	walk := live.Window{Started: *summary.Evidence.Started, Finished: *summary.Evidence.Finished}
 	out.Windows = append(out.Windows, walk, walk)
@@ -226,24 +223,6 @@ func (c *capture) read(ctx context.Context, workers int, emit func(listing.WalkB
 	}
 	out.Absent = absent
 	out.Schema, out.Rows = schema.Erase(&Schema, rows)
-	return out, nil
-}
-
-// restated is the rows of the directories above the prefix, as the walk's
-// descent read them, each with the window of its read, within the
-// capture's budget.
-func (c *capture) restated(above []Restated) ([]ancestor, error) {
-	var out []ancestor
-	for i := range above {
-		row, err := c.row(&above[i].Row)
-		if err != nil {
-			return nil, err
-		}
-		if err := c.charge(&row); err != nil {
-			return nil, err
-		}
-		out = append(out, ancestor{row: row, Window: live.Window{Started: above[i].Started, Finished: above[i].Finished}})
-	}
 	return out, nil
 }
 
