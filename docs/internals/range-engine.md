@@ -83,9 +83,11 @@ no witness from before the run, confirmed by its ladder, while the run has liste
 asked again as below; an answer that reaches that key settles the claim (it may have been true when it was
 made), and a service that keeps ending the listing below it omits it (`end_check.young_witnesses`). Young keys
 first never hide older ones: a ladder step, a witness check and the answer asked again each read on past them,
-in pages, as far as 16 pages (`youngPages`), for an older key (which proves the claim wrong) or the witness; a
-witness with an older version or key under it is not young. Past that bound nothing is settled, and the claim
-is asked again (`TestEndCheckYoungRowsHideOlder`, `TestEndCheckYoungNewestVersion`). Before, a run within a minute of the writes on MinIO exited 0 with 13,600 of
+in pages, as far as 16 pages past the first (`youngPages`), for an older key (which proves the claim wrong) or the witness; a
+witness with an older version or key under it is not young. Past that bound nothing is settled: the run stops,
+the end not confirmed and no omission claimed (`end_check.unconfirmed`, under cause `omitted_keys`), never
+taking the claim as true nor its key as young (`TestEndCheckYoungRowsHideOlder`, `TestEndCheckYoungNewestVersion`,
+`TestEndCheckYoungPagesBeyondBound`, `TestEndCheckYoungBurstNotOmitted`). Before, a run within a minute of the writes on MinIO exited 0 with 13,600 of
 16,000 keys, every key too young to count; it now stops with `omitted_keys` (2026-11-29,
 `TestEndCheckYoungKeysOmitted`). The ordering this relies on is the run's own: the witness was listed again
 before the claim was asked again.

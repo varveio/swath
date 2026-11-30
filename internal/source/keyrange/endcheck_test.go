@@ -837,3 +837,63 @@ func TestEndCheckSkipsPagesThatEndAnyway(t *testing.T) {
 		t.Fatalf("%d claims checked on a page at --max-keys", st.Get(cEndClaims))
 	}
 }
+
+// TestEndCheckYoungPagesBeyondBound: a claim after a, the key after it b
+// young by its first eighteen versions (a page each) and old by the last.
+// No search within its bound reaches the old version, so nothing settles
+// that b is young: the check must not certify the claim (b's old version
+// would be lost), and stops the run.
+func TestEndCheckYoungPagesBeyondBound(t *testing.T) {
+	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	v := newVersioned([]string{"a", "b"}, func(i int) int { return 1 + 18*i }, 1) // b: rows 1..18 young, 19 old
+	p, err := New(Options{Workers: 1, PageSize: 1}, Description[Object]{Target: "test", Listing: Listing, Groups: true, Unbounded: true,
+		Detach: groupSchema.Detach, Modified: func(o *Object) int64 {
+			if o.Size >= 1 && o.Size <= 18 {
+				return time.Now().UnixMicro()
+			}
+			return 1
+		}}, v.fetch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.witness(&Page[Object]{Rows: v.rows[1:2]}) // b's newest version, young
+	more, _, err := p.checkEnd(t.Context(), &Query{After: "a", Max: 1}, &Page[Object]{}, "a")
+	if err == nil || !errors.Is(err, source.ErrOmitted) || !strings.Contains(err.Error(), "could not be confirmed") {
+		t.Fatalf("more %v, err %v: want the run stopped, the end not confirmed (b's old version is past the bound)", more, err)
+	}
+}
+
+// TestEndCheckYoungBurstNotOmitted: a correct store answered the claim
+// after a/3 final, then twenty keys were written after it, before the young
+// witness c/9. At page size 1 the answers asked again are truncated, their
+// tokens advancing, and reach neither c/9 nor an older key within the
+// bound: that is no omission, and nothing is certified either; the run
+// stops, the end not confirmed. Without a floor the ladder meets the
+// burst; with one, the claim asked again does.
+func TestEndCheckYoungBurstNotOmitted(t *testing.T) {
+	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	keys := []string{"a/1", "a/2", "a/3", "c/9"}
+	young := map[string]bool{"c/9": true}
+	for i := range 20 {
+		k := fmt.Sprintf("b/%02d", i)
+		keys, young[k] = append(keys, k), true
+	}
+	for _, floor := range []string{"", "a/1"} {
+		api := &aged{newSorted(keys, false, 1), young}
+		p, err := New(Options{Workers: 1, PageSize: 1}, Description[Object]{Target: "test", Listing: Listing, Unbounded: true,
+			Modified: func(o *Object) int64 { return o.Size }}, fetchFrom(api))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.witness(&Page[Object]{Rows: []Row{{Key: "c/9", Data: Object{Size: time.Now().UnixMicro()}}}})
+		if floor != "" {
+			lower(&p.seen.floor, floor)
+		}
+		more, _, err := p.checkEnd(t.Context(), &Query{After: "a/2", Max: 1}, &Page[Object]{Rows: []Row{{Key: "a/3", Data: Object{Size: 1}}}}, "a/2")
+		if st := p.Stats(); err == nil || !errors.Is(err, source.ErrOmitted) || !strings.Contains(err.Error(), "could not be confirmed") ||
+			strings.Contains(err.Error(), "omitted keys") || st.Get(cEndOmitted) != 0 {
+			t.Errorf("floor %q: more %v, err %v, omitted %d: want the run stopped, the end not confirmed, no omission",
+				floor, more, err, st.Get(cEndOmitted))
+		}
+	}
+}

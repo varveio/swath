@@ -72,10 +72,14 @@ import (
 // contradicted page an omission.
 const endTries = 3
 
-// youngPages bounds the pages the check reads past young keys (exists,
-// follows) looking for an older one or the witness: past it they settle
-// nothing, and a claim they alone answer is asked again.
+// youngPages bounds the pages the check reads past young keys (a ladder
+// step, exists, follows) looking for an older one or the witness, after the
+// first: past it nothing is settled (errYoung), and the run stops with the
+// end not confirmed (unconfirmed), neither certified nor called an omission.
 const youngPages = 16
+
+// errYoung: a search past young keys reached its bound unsettled.
+var errYoung = errors.New("young keys past the bound")
 
 // endSkew is how far the provider's clock may run ahead of the engine's: a
 // key modified less than this before the run started may be the run's own
@@ -159,6 +163,11 @@ func (p *Engine[P]) past(l string) (w string, folder bool) {
 // every page is emitted, fenced and checked as any other, one at a time.
 // err is the omission, when the service keeps omitting the keys.
 func (p *Engine[P]) checkEnd(ctx context.Context, in *Query, out *Page[P], c string) (more bool, l string, err error) {
+	defer func() {
+		if errors.Is(err, errYoung) {
+			more, err = false, p.unconfirmed(in, l)
+		}
+	}()
 	l = c
 	if n := len(out.Rows); n > 0 {
 		l = out.Rows[n-1].Key
@@ -242,6 +251,17 @@ func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder
 	}
 }
 
+// unconfirmed stops a run whose claim after l more than youngPages pages
+// of young keys stand behind, settling neither it nor an older key: no
+// omission is known, and the end is not certified either.
+func (p *Engine[P]) unconfirmed(in *Query, l string) error {
+	p.c.Inc(cEndUnconfirmed)
+	return source.Omitted(fmt.Errorf("list %s: the service ended the listing after %q (prefix %q, start-after %q, max-keys %d), and more "+
+		"than %d pages of keys modified since the run started (less a minute) lie after it, before any key from before the run or the "+
+		"key the run saw past it: the end of the listing could not be confirmed, and no keys are known to be omitted (list again once "+
+		"the writes settle)", p.d.Target, l, in.Prefix, in.After, in.Max, youngPages))
+}
+
 // stalled is the omission of a service that keeps answering a chain that
 // starts after l with an empty final page while asking again lists keys
 // after l.
@@ -293,9 +313,10 @@ func (p *Engine[P]) follows(ctx context.Context, in *Query, l, w string, young b
 		return false, out.Rows[len(out.Rows)-1].Key >= w, nil
 	}
 	// Young keys first may hide older ones behind them: the pages are
-	// followed, a bounded number, to an older key or to w.
+	// followed, a bounded number, to an older key or to w; past the bound
+	// nothing is settled (errYoung).
 	q := &Query{Prefix: in.Prefix, After: p.safeStart(l), Max: in.Max}
-	for range youngPages {
+	for i := 0; ; i++ {
 		if n := len(out.Rows); n > 0 && out.Rows[n-1].Key >= w {
 			p.c.Inc(cEndNewWrites)
 			return false, true, nil
@@ -303,6 +324,9 @@ func (p *Engine[P]) follows(ctx context.Context, in *Query, l, w string, young b
 		if !out.Truncated || out.Token == "" {
 			p.c.Inc(cEndNewWrites)
 			return false, false, nil
+		}
+		if i == youngPages {
+			return false, false, errYoung
 		}
 		q.Token = out.Token
 		if out, err = p.list(ctx, q); err != nil {
@@ -314,7 +338,6 @@ func (p *Engine[P]) follows(ctx context.Context, in *Query, l, w string, young b
 			}
 		}
 	}
-	return false, false, nil
 }
 
 // listAfter lists the first page of the chain after l in in's scope, with
@@ -373,8 +396,8 @@ func (p *Engine[P]) listAfter(ctx context.Context, in *Query, l string) (*Page[P
 // sends no start-after (the shape the services that omit keys after a
 // start-after answer whole); young when that key was modified since the
 // run started (less a minute) and no older row follows it under w (a
-// key's older version, a folder's older key; older). w lies in the scope:
-// every witness was listed under it.
+// key's older version, a folder's older key; older, whose errYoung leaves
+// it unknown). w lies in the scope: every witness was listed under it.
 func (p *Engine[P]) exists(ctx context.Context, w string) (there, young bool, err error) {
 	p.c.Inc(cEndWitnessChecks)
 	out, err := p.list(ctx, &Query{Prefix: w, Max: 1})
@@ -389,28 +412,31 @@ func (p *Engine[P]) exists(ctx context.Context, w string) (there, young bool, er
 }
 
 // older is the first key from before the run under prefix after after,
-// listed in pages of the page size as far as youngPages pages (the rows
-// up to a refused after dropped, listAfter), or "" when none is within
-// them: young keys first must not hide an older one behind them.
+// listed in pages of the page size as far as youngPages pages after the
+// first (the rows up to a refused after dropped, listAfter), or "" when
+// the listing ends with none: young keys first must not hide an older one
+// behind them. Past the bound it is errYoung: none older is not known.
 func (p *Engine[P]) older(ctx context.Context, prefix, after string) (string, error) {
 	out, err := p.listAfter(ctx, &Query{Prefix: prefix, Max: p.opt.PageSize}, after)
 	q := &Query{Prefix: prefix, After: p.safeStart(after), Max: p.opt.PageSize}
-	for range youngPages {
+	for i := 0; ; i++ {
 		if err != nil {
 			return "", err
 		}
-		for i := range out.Rows {
-			if p.old(&out.Rows[i]) {
-				return strings.Clone(out.Rows[i].Key), nil
+		for j := range out.Rows {
+			if p.old(&out.Rows[j]) {
+				return strings.Clone(out.Rows[j].Key), nil
 			}
 		}
 		if !out.Truncated || out.Token == "" {
 			return "", nil
 		}
+		if i == youngPages {
+			return "", errYoung
+		}
 		q.Token = out.Token
 		out, err = p.list(ctx, q)
 	}
-	return "", err
 }
 
 // confirm asks whether any key from before the run follows l in the scope,
@@ -519,7 +545,10 @@ func (p *Engine[P]) climb(ctx context.Context, l string) (string, error) {
 		})
 	}
 	wg.Wait()
-	if err := errors.Join(errs...); err != nil {
+	// A step past young keys unsettled (errYoung) leaves the claim
+	// unconfirmed unless another step found a key: never a floor.
+	unsettled := slices.Contains(errs, errYoung)
+	if err := errors.Join(slices.DeleteFunc(errs, func(e error) bool { return e == errYoung })...); err != nil {
 		return "", err
 	}
 	for _, k := range found {
@@ -527,6 +556,9 @@ func (p *Engine[P]) climb(ctx context.Context, l string) (string, error) {
 			p.c.Inc(cEndLadderFound)
 			return k, nil
 		}
+	}
+	if unsettled {
+		return "", errYoung
 	}
 	lower(&p.seen.floor, l)
 	return "", nil
