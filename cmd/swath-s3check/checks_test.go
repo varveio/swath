@@ -90,7 +90,7 @@ func quirkCases() []quirkCase {
 	return []quirkCase{
 		{"r2Order", quirks{r2Order: true}, map[string]string{"key-charset": "deviates stop", "order-prefix-key": "deviates stop", "order-unnormalized": "deviates stop", "start-after-byte-order": "deviates stop", "start-after-tokens": "deviates stop", "bounds-special": "deviates stop", "delimiter-spellings": "deviates stop", "delimiter-paginated": "deviates stop", "encoding-roundtrip": "deviates stop", "order-random": "deviates stop"}},
 		{"r2NFCPrefix", quirks{r2NFCPrefix: true}, map[string]string{"prefix-raw-bytes": "deviates silent", "delimiter-spellings": "deviates silent"}},
-		{"r2FoldNFC", quirks{r2FoldNFC: true}, map[string]string{"order-unnormalized": "deviates silent", "nfd-nfc-distinct": "deviates silent", "prefixes-encoded-order": "deviates silent", "order-random": "deviates silent"}},
+		{"r2FoldNFC", quirks{r2FoldNFC: true}, map[string]string{"order-unnormalized": "deviates silent", "nfd-nfc-distinct": "differs", "prefixes-encoded-order": "deviates silent", "order-random": "deviates silent"}},
 		{"r2Dots", quirks{r2Dots: true}, map[string]string{"key-charset": "differs"}},
 		{"minioFolder", quirks{minioFolder: true}, map[string]string{"start-after-in-folder": "deviates silent"}},
 		{"b2Bound", quirks{b2Bound: true}, map[string]string{"long-key-bounds": "deviates stop"}},

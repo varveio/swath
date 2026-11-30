@@ -41,7 +41,7 @@ func catalog(seed uint64) []check {
 			rule: "a prefix that is not valid UTF-8 is refused when signed (AWS signs its U+FFFD form), or read as U+FFFD",
 			seen: "-"},
 		{id: "nfd-nfc-distinct", writes: true, basis: established, run: checkNFDNFCDistinct,
-			rule: "the NFD and NFC spellings of a name are two keys, two objects (AWS documents keys as UTF-8 bytes, not normalization; AWS keeps both)",
+			rule: "the NFD and NFC spellings of a name are two keys, two objects (AWS documents keys as UTF-8 bytes, not normalization; AWS keeps both, and a store that folds them differs)",
 			seen: "R2 (one object, spelled as put last)"},
 		{id: "start-after-exclusive", basis: documented, doc: docListV2, run: checkStartAfterExclusive,
 			rule: "start-after lists the keys after it, whether it is a key, a gap, the prefix or before it",

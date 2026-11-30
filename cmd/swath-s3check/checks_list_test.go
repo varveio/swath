@@ -4,8 +4,10 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -205,4 +207,23 @@ func TestKeyCharsetProbeThrottled(t *testing.T) {
 	}
 	e.f.setAnswer(nil)
 	e.assertNothingLeft(t, e.cleanup(t))
+}
+
+// TestNFDNFCListingDocumented: nfd-nfc-distinct's basis is established
+// (AWS keeps both spellings; it does not promise to), so one key listed
+// for both spellings only differs. A listing that is wrong in a way AWS
+// documents (here a key sent twice) still deviates.
+func TestNFDNFCListingDocumented(t *testing.T) {
+	e := newEnv(t, quirks{})
+	e.f.setAnswer(listAnswer(e, func(_ *http.Request, b []byte) []byte {
+		i, j := bytes.Index(b, []byte("<Contents>")), bytes.Index(b, []byte("</Contents>"))
+		if i < 0 || j < 0 {
+			return b
+		}
+		end := j + len("</Contents>")
+		return slices.Concat(b[:end], b[i:end], b[end:])
+	}))
+	if res := e.check(t, "nfd-nfc-distinct"); res.Verdict != deviates || res.Severity != stop {
+		t.Errorf("a key sent twice: %s %s %v, want deviates stop", res.Verdict, res.Severity, res.Findings)
+	}
 }
