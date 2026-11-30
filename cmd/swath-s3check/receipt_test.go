@@ -6,13 +6,16 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -158,5 +161,62 @@ func TestSessionTokenRedacted(t *testing.T) {
 	}
 	if got := scrubber(secrets, nil).text("echo " + token); strings.Contains(got, token) {
 		t.Errorf("the session token survives the scrubber: %s", got)
+	}
+}
+
+// TestS3checkLocalCompare: scripts/ci/s3check-local.sh passes a run of a
+// pinned store only when the checks that deviate in its receipt are the
+// ones it expects of that store, among the checks that ran. Its comparison
+// (--compare) reads receipts as this package writes them.
+func TestS3checkLocalCompare(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the script runs on Linux and macOS")
+	}
+	for _, tool := range []string{"bash", "jq", "comm", "diff"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("no", tool)
+		}
+	}
+	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "ci", "s3check-local.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := []string{"delimiter-paginated", "order-random", "start-after-in-folder"} // the script's for minio
+	compare := func(deviating []string, ran ...string) (int, string) {
+		rc := &receipt{Tool: "swath-s3check"}
+		for _, id := range ran {
+			v := conforms
+			if slices.Contains(deviating, id) {
+				v = deviates
+			}
+			rc.Results = append(rc.Results, &result{ID: id, Verdict: v})
+		}
+		p := filepath.Join(t.TempDir(), "minio.json")
+		if err := rc.write(p); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command("bash", script, "--compare", "minio", p).CombinedOutput()
+		var exit *exec.ExitError
+		switch {
+		case err == nil:
+			return 0, string(out)
+		case !errors.As(err, &exit):
+			t.Fatal(err)
+		}
+		return exit.ExitCode(), string(out)
+	}
+	all := append([]string{"key-charset", "token-resume"}, expected...)
+	if code, out := compare(expected, all...); code != 0 {
+		t.Errorf("the expected checks deviate: exit %d\n%s", code, out)
+	}
+	if code, out := compare(append([]string{"token-resume"}, expected...), all...); code != 4 || !strings.Contains(out, "+ token-resume") {
+		t.Errorf("one more check deviates: exit %d\n%s", code, out)
+	}
+	if code, out := compare(expected[1:], all...); code != 4 || !strings.Contains(out, "- delimiter-paginated\n") || strings.Contains(out, "\n+ ") {
+		t.Errorf("an expected deviation is gone: exit %d\n%s", code, out)
+	}
+	skipped := slices.DeleteFunc(slices.Clone(all), func(id string) bool { return id == "delimiter-paginated" })
+	if code, out := compare(expected[1:], skipped...); code != 0 { // -skip delimiter-paginated: not expected
+		t.Errorf("a check skipped: exit %d\n%s", code, out)
 	}
 }

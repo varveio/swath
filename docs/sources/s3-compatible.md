@@ -184,7 +184,8 @@ the flags that say where the buckets are, and `-report` none. `go run` reports a
 and `-read-only -root ROOT` judges them. How the checks and the cleanup work is in the
 [S3 internals](../internals/providers/s3.md#store-conformance). From a checkout,
 `scripts/ci/s3check-local.sh` runs it against MinIO, SeaweedFS or versitygw in Docker, as the manual
-`s3check-local.yml` workflow does.
+`s3check-local.yml` workflow does, and passes only when the checks that deviate are the ones it expects of
+that store's pinned image.
 
 `-report run.json > report.md` turns a receipt into a Markdown report for the store's provider: what Swath and
 the checker are, the run, each check that did not conform (its rule, the AWS page that states a documented one,

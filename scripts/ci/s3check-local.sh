@@ -3,6 +3,7 @@
 # runs, one store a job, and the same on a laptop.
 #
 #   s3check-local.sh STORE [OUT]
+#   s3check-local.sh --compare STORE RECEIPT
 #
 # STORE is minio, seaweedfs or versitygw, each image pinned by digest (MinIO's is bench/minio.sh's).
 # The script starts the store on 127.0.0.1:PORT with throwaway keys and its data on a tmpfs, creates
@@ -12,9 +13,15 @@
 # (the store's log). The container is removed on exit, and its data with it; KEEP=1 leaves it
 # running.
 #
-# Exit status: swath-s3check's (0 no check deviates, 1 a check deviates; 2 a check could not be
-# judged, the cleanup did not show everything deleted, or the run was interrupted); 3 the store
-# could not be set up.
+# The images are pinned, so the checks that deviate on each are known: a run is compared with the
+# expectation below (expected_deviations), and passes only when the checks that deviate in its
+# receipt are exactly those expected of the checks that ran. --compare does only that, on a receipt
+# already written (one a workflow run uploaded, say).
+#
+# Exit status: 0 the checks that deviate are the expected ones (swath-s3check exited 0 or 1); 4
+# they are not (the difference is printed); 2 swath-s3check's 2 (a check could not be judged, the
+# cleanup did not show everything deleted, or the run was interrupted), or a receipt that cannot be
+# read; 3 the store could not be set up.
 #
 # Environment: PORT (default the store's own port), CONTAINER (default swath-s3check-STORE),
 # SWATH_S3CHECK (a built swath-s3check to run instead of building one), SKIP (checks to skip,
@@ -23,10 +30,55 @@ set -Eeuo pipefail
 
 usage() {
   echo "usage: $0 minio|seaweedfs|versitygw [OUT]" >&2
+  echo "       $0 --compare minio|seaweedfs|versitygw RECEIPT" >&2
   exit 3
 }
+
+# expected_deviations STORE: the checks that deviate on STORE at the image pinned below.
+# EXPECTATION, at the pinned digests: derived from the results table in
+# docs/sources/s3-compatible.md (runs of the checker at b9219428) and the checks each quirk there
+# turns; confirm it against a run's receipt whenever a pin or the checker changes.
+expected_deviations() {
+  case $1 in
+    # a start-after inside a folder; a folder marker ending a page as final; random-corpus keys missing
+    minio) echo delimiter-paginated order-random start-after-in-folder ;;
+    # // folded
+    seaweedfs) echo key-charset order-random ;;
+    # // folded; repeated tokens; control characters renamed in the versions listing
+    versitygw) echo key-charset order-random token-resume versions-interleave versions-latest versions-order ;;
+    *) return 1 ;;
+  esac
+}
+
+# compare STORE RECEIPT: 0 when the checks that deviate in RECEIPT are those expected of STORE,
+# among the checks that ran (-skip leaves some out); else 4, printing the difference.
+compare() {
+  local store=$1 receipt=$2 expected ran got want
+  expected=$(expected_deviations "$store") || usage
+  if ! ran=$(jq -r '.results[].id' "$receipt" | LC_ALL=C sort) ||
+    ! got=$(jq -r '.results[] | select(.verdict == "deviates") | .id' "$receipt" | LC_ALL=C sort); then
+    echo "s3check-local: cannot read the receipt $receipt" >&2
+    return 2
+  fi
+  want=$(LC_ALL=C comm -12 <(tr ' ' '\n' <<< "$expected" | LC_ALL=C sort) <(printf '%s\n' "$ran"))
+  if [[ $got == "$want" ]]; then
+    echo "s3check-local: $store: the checks that deviate are the expected ones: ${got//$'\n'/ }"
+    return 0
+  fi
+  echo "s3check-local: $store: the checks that deviate are not the expected ones (-: expected, not deviating; +: deviating, not expected):" >&2
+  diff <(printf '%s' "${want:+$want$'\n'}") <(printf '%s' "${got:+$got$'\n'}") | sed -n 's/^< /- /p; s/^> /+ /p' >&2
+  return 4
+}
+
+if [[ ${1:-} == --compare ]]; then
+  [[ $# -eq 3 ]] || usage
+  status=0
+  compare "$2" "$3" || status=$?
+  exit "$status"
+fi
 [[ $# -ge 1 && $# -le 2 ]] || usage
 store=$1
+expected_deviations "$store" > /dev/null || usage
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 # Throwaway keys: the store lives on loopback for one run.
@@ -138,4 +190,8 @@ env -u AWS_SESSION_TOKEN -u AWS_PROFILE -u AWS_ENDPOINT_URL -u AWS_ENDPOINT_URL_
   -costly -v -skip "$SKIP" -receipt "$out/$store.json" -journal "$out/$store.journal" 2>&1 |
   tee "$out/$store.out" || status=$?
 echo "s3check-local: $store: swath-s3check exited $status"
+if [[ $status == 0 || $status == 1 ]]; then
+  status=0
+  compare "$store" "$out/$store.json" || status=$?
+fi
 exit "$status"

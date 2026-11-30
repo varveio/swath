@@ -6,10 +6,10 @@ name: S3 checks on local stores
 # exactly as it does on a laptop. Every run is the same: a fresh container, the same keys and
 # buckets, -costly and -versions-bucket.
 #
-# A tool, not a gate: dispatch only, and no other workflow waits for it. These stores deviate, so
-# a job passes on exit 0 or 1 and fails on 2, a check that could not be judged or a cleanup that
-# did not finish, and on 3, a store that could not be set up. Compare a run's receipts with the
-# earlier ones to see what changed.
+# A tool, not a gate: dispatch only, and no other workflow waits for it. These stores deviate, and
+# the script knows which checks deviate on each pinned image: a job passes when exactly those do
+# (exit 0), and fails when the set changes (4, the difference in the log), on 2, a check that could
+# not be judged or a cleanup that did not finish, and on 3, a store that could not be set up.
 #
 #   gh workflow run s3check-local.yml --ref <branch> [-f stores=seaweedfs]
 
@@ -59,8 +59,9 @@ jobs:
           status=0
           ./scripts/ci/s3check-local.sh "$STORE" "$RUNNER_TEMP/s3check" || status=$?
           case $status in
-            0) echo "::notice::$STORE: every check that ran conforms or differs" ;;
-            1) echo "::notice::$STORE: deviates, as expected (exit 1); the verdicts are in the log and the receipt" ;;
+            0) echo "::notice::$STORE: the checks that deviate are the expected ones; the verdicts are in the log and the receipt" ;;
+            4) echo "::error::$STORE: the checks that deviate changed (the difference is in the log): a store or a checker regression, or a pin to re-measure"
+               exit "$status" ;;
             *) echo "::error::$STORE: exit $status (2: a check not judged or a cleanup not finished; 3: the store could not be set up)"
                exit "$status" ;;
           esac
