@@ -429,8 +429,7 @@ repetitions and host were not recorded.
   2,180 to 62,557 keys. Before the ladder (a build of the same branch whose check sent no request without a
   key or folder listed past the page), a prefix of `noaa-gestofs-pds` and `nara-1950-census/1950census-maps/`
   listed the same objects with the same requests as `main`: `end_check.claims` 6 and 37, nothing contradicted.
-- **MinIO** (the pinned Chainguard image; [s3.md](../sources/s3.md#s3-compatible-stores) names
-  `RELEASE.2026-11-23T00-10-37Z`), the first 250,000 keys of `nara-1950-census`: where `main` listed 107,651
+- **MinIO** (the pinned Chainguard image, `RELEASE.2026-11-23T00-10-37Z`), the first 250,000 keys of `nara-1950-census`: where `main` listed 107,651
   keys and exited 0, the build exits 1, cause `omitted_keys`, at 1, 8 and 64 workers, with and
   without the seed; `error.json` says `resumable: true`, and `swath resume` fails the same way. The ladder
   answered 30,393 claims under four scopes with no wrong answer.

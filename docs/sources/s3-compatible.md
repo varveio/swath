@@ -146,10 +146,10 @@ from our users, we have chosen to NFC-normalize key names before storing by defa
 interoperability](https://developers.cloudflare.com/r2/reference/unicode-interoperability/), read 2026-11-30). A
 GET of the NFD spelling returns what was uploaded under the NFC one, and the listing holds one key for both: the
 NFC spelling, which the check uploads last, as Cloudflare says a listing returns the last one uploaded.
-`nfd-nfc-distinct` reports the folding as a difference (AWS keeps both, without promising to), while
-`order-unnormalized`, `prefixes-encoded-order` and `order-random`, which plant both spellings and expect both
-listed, report the folded one as missing (silent): documented or not, a client that follows S3's rules loses a key
-without a sign.
+`nfd-nfc-distinct` reports the folding as a difference (AWS keeps both, without promising to).
+`order-unnormalized`, `prefixes-encoded-order` and `order-random` plant both spellings and expect two keys listed;
+R2, by that design, holds one object for both, so one of the two names is not in the listing, and no answer says
+so. The checks report that name as missing (silent), which is what a client written for S3's rules meets.
 
 One delimited listing of `delimiter-spellings` answered 500 `InternalError` while the check's prefix listed; the
 check's other listings were judged.
@@ -215,6 +215,14 @@ prefix listed, so `prefix-invalid-utf8` is skipped.
 Differs from AWS: it refuses keys with a `.` or `..` segment or ending in `.` or `..` (400 `InvalidRequest`).
 `order-random` was judged without 5 corpus keys it refused (400 `InvalidRequest`, 409 `ExistingObjectIsFile`).
 
+SeaweedFS's source states the folding, in a comment: "NormalizeObjectKey normalizes object keys by removing
+duplicate slashes and converting backslashes."
+([header.go](https://github.com/seaweedfs/seaweedfs/blob/760f88e29488/weed/s3api/s3_constants/header.go), read
+2026-11-30); its wiki does not mention it, as far as we found. The wiki's comparison with Amazon S3 does give "Same
+path for both a file and a folder" as "No" for SeaweedFS
+([Amazon S3 API](https://github.com/seaweedfs/seaweedfs/wiki/Amazon-S3-API), read 2026-11-30), which is the 409
+above.
+
 ### versitygw
 
 `//` is folded as on SeaweedFS. A key holding a control character is listed in the versions listing with U+FFFD in
@@ -268,8 +276,8 @@ Differs from AWS: it refuses keys with an empty, `.` or `..` segment, or ending 
 Where a store's own documentation states a behavior reported here, the store's notes above quote it, with the
 date it was read. That does not change a verdict: a check reports what a client that follows S3's rules meets,
 whether or not the store says so. For every other deviation on this page we found no statement in the store's
-documentation (Cloudflare R2, Tigris, MinIO, Ceph RGW, SeaweedFS, versitygw and Garage, read on 2026-11-30); a
-pointer to one is a correction we want.
+documentation (Cloudflare R2, Tigris, MinIO, Ceph RGW, SeaweedFS, versitygw and Garage, read on 2026-11-30;
+SeaweedFS's `//` folding is stated in its source, not in its wiki); a pointer to one is a correction we want.
 
 ## Corrections and retests
 
