@@ -53,3 +53,30 @@ func isDirAt(fd int, name []byte) bool {
 	var s unix.Stat_t
 	return unix.Fstatat(fd, string(name), &s, unix.AT_SYMLINK_NOFOLLOW) == nil && s.Mode&unix.S_IFMT == unix.S_IFDIR
 }
+
+// readInodes calls add with each name the directory fd lists and the
+// inode its entry carries (d_ino), skipping "." and "..".
+func readInodes(ctx context.Context, fd int, add func(name string, ino uint64)) error {
+	buf := make([]byte, direntBuffer)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, err := levelGetdents(fd, buf)
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil {
+			return readError(err)
+		}
+		if n <= 0 {
+			return nil
+		}
+		err = parseDirents(buf[:n], func(ino uint64, _ uint8, name []byte) {
+			add(unsafe.String(unsafe.SliceData(name), len(name)), ino)
+		})
+		if err != nil {
+			return readError(err)
+		}
+	}
+}

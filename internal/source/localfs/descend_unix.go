@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -19,12 +18,12 @@ import (
 )
 
 // The open of each directory on a proven descent (descendProven), and the
-// stat of its name that checks it is still the one opened. Tests replace
-// them to change the tree at a known point, or to resolve names as a
+// read of its parent's entries that ties its name to it. Tests replace them
+// to change the tree at a known point, or to resolve names as a
 // case-insensitive filesystem does.
 var (
-	provenOpenat  = unix.Openat
-	provenFstatat = unix.Fstatat
+	provenOpenat     = unix.Openat
+	provenReadInodes = readInodes
 )
 
 // WalkDescended is WalkRows over a descent that proves the path to
@@ -121,28 +120,31 @@ func (p *Provider) openProven(ctx context.Context, dir int, name string, level i
 	return fd, nil
 }
 
-// listedAs checks that dir lists name, byte for byte, and that name in
-// dir is still the directory whose stat is s.
+// listedAs checks that dir lists name, byte for byte, as an entry whose
+// inode, read with the name from the directory, is that of s, the opened
+// directory's stat: one observation ties the spelling to the descriptor.
+// A name listed with another inode (a directory spelled so beside the one
+// a case-insensitive lookup opened, or one put there since) is refused.
 func listedAs(ctx context.Context, dir int, name string, s *unix.Stat_t) error {
 	rd, err := unix.Openat(dir, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}
-	f := os.NewFile(uintptr(rd), ".") // it owns rd
-	defer f.Close()
-	listed := false
-	if err := readLevel(ctx, f, rd, func(n string, _ bool) { listed = listed || n == name }); err != nil {
-		return err
-	}
-	if !listed {
-		return errors.New("its parent lists no name spelled so")
-	}
+	defer unix.Close(rd)
 
-	var at unix.Stat_t
-	if err := provenFstatat(dir, name, &at, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	var ino uint64
+	listed := false
+	err = provenReadInodes(ctx, rd, func(n string, i uint64) {
+		if n == name {
+			listed, ino = true, i
+		}
+	})
+	switch {
+	case err != nil:
 		return err
-	}
-	if at.Dev != s.Dev || at.Ino != s.Ino {
+	case !listed:
+		return errors.New("its parent lists no name spelled so")
+	case ino != uint64(s.Ino): //nolint:unconvert // Ino's type differs by platform
 		return errReplaced
 	}
 	return nil

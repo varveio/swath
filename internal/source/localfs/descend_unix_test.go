@@ -123,24 +123,25 @@ func TestDescendedRefuses(t *testing.T) {
 
 	// A case-insensitive filesystem opens "notes" as "Notes": the listing
 	// check sees that the parent lists no "notes".
-	openat, fstatat := provenOpenat, provenFstatat
-	fold := func(name string) string {
-		if name == "notes" {
-			return "Notes"
-		}
-		return name
-	}
+	openat := provenOpenat
 	provenOpenat = func(dir int, name string, flags int, mode uint32) (int, error) {
-		return openat(dir, fold(name), flags, mode)
-	}
-	provenFstatat = func(dir int, name string, s *unix.Stat_t, flags int) error {
-		return fstatat(dir, fold(name), s, flags)
+		if name == "notes" {
+			name = "Notes"
+		}
+		return openat(dir, name, flags, mode)
 	}
 	_, _, _, err := descended(t, root, "notes/", nil)
-	provenOpenat, provenFstatat = openat, fstatat
 	if !errors.Is(err, ErrPathNotProven) {
 		t.Errorf("notes/ opened as Notes/: %v, want ErrPathNotProven", err)
 	}
+	// Another directory spelled "notes" beside it: the name is listed, but
+	// its entry's inode is not the opened directory's.
+	mk(t, root, "notes", true)
+	_, _, _, err = descended(t, root, "notes/", nil)
+	if !errors.Is(err, ErrPathNotProven) {
+		t.Errorf("notes/ opened as Notes/ beside another notes/: %v, want ErrPathNotProven", err)
+	}
+	provenOpenat = openat
 
 	// a/ replaced right after the descent opened it, before its check.
 	_, _, _, err = descended(t, root, "a/b/", func(name string, opened bool) {
