@@ -6,8 +6,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -97,6 +103,85 @@ func TestJournalLatchesFailure(t *testing.T) {
 	}
 	if f.writes != 1 {
 		t.Errorf("%d writes reached the file, want 1", f.writes)
+	}
+}
+
+// syncLog is a journal's file that keeps what it was given and the order
+// of its writes and syncs; a handler of the fake reads it while the
+// client waits.
+type syncLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+	ops []string // "write" or "sync", in order
+}
+
+func (f *syncLog) Write(b []byte) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ops = append(f.ops, "write")
+	return f.buf.Write(b)
+}
+
+func (f *syncLog) Sync() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ops = append(f.ops, "sync")
+	return nil
+}
+
+func (f *syncLog) Close() error { return nil }
+
+// synced reports whether every line written so far was synced after it,
+// and whether line is among them.
+func (f *syncLog) synced(line string) (all, has bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	all = len(f.ops) > 0 && f.ops[len(f.ops)-1] == "sync"
+	for i, op := range f.ops {
+		if op == "write" && (i+1 == len(f.ops) || f.ops[i+1] != "sync") {
+			all = false
+		}
+	}
+	return all, strings.Contains(f.buf.String(), line)
+}
+
+// TestJournalSyncsEachLine: a write's intent is on the disk before its
+// request is sent, and its outcome before the next one: the journal syncs
+// each line it appends. A run's journal is the file createJournal opens,
+// synced as such (the other tests' unsynced wrapper is theirs).
+func TestJournalSyncsEachLine(t *testing.T) {
+	j, err := createJournal(filepath.Join(t.TempDir(), "run.journal"), "root/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := j.f.(*os.File); !ok {
+		t.Errorf("a run's journal writes to %T, not the file", j.f)
+	}
+	j.close()
+
+	e := newEnv(t, quirks{})
+	log := &syncLog{}
+	e.j.f = log
+	var early []string
+	e.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
+		if r.Method == http.MethodPut {
+			intent, _ := json.Marshal(entry{Store: bucketStore, Op: opPut, Key: key})
+			if all, has := log.synced(string(intent)); !all || !has {
+				early = append(early, fmt.Sprintf("%s (every line synced: %v, its intent written: %v)", key, all, has))
+			}
+		}
+		return false
+	})
+	if _, err := e.writer("sync").plantKeys("a", "b"); err != nil {
+		t.Fatal(err)
+	}
+	e.f.mu.Lock()
+	defer e.f.mu.Unlock()
+	if e.f.puts != 2 || len(early) > 0 {
+		t.Errorf("%d PUTs; sent before their intent was synced: %v", e.f.puts, early)
+	}
+	if all, _ := log.synced(""); !all {
+		t.Errorf("a line was not synced: %v", log.ops)
 	}
 }
 

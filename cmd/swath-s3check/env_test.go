@@ -64,10 +64,20 @@ func newEnv(t *testing.T, q quirks) *env {
 	if e.j, err = createJournal(e.jpath, root, e.stores[bucketStore], e.stores[versionsStore]); err != nil {
 		t.Fatal(err)
 	}
+	e.j.f = unsynced{e.j.f}
 	t.Cleanup(func() { _ = e.j.close() }) // an open file keeps Windows from removing the temp dir
 	e.r = &runner{bucket: e.stores[bucketStore], vers: e.stores[versionsStore], root: root, j: e.j, scrub: scrubber(secretsOf(canary), nil), timeout: 5 * time.Second, patience: testPatience}
 	return e
 }
+
+// unsynced is a journal's file whose lines are written, not flushed to the
+// disk: what the tests read back is the same, and a full catalog run
+// appends thousands of lines (about 3 ms a sync on a shared disk, more on
+// Windows). TestJournalSyncsEachLine and the end-to-end tests (newCLI) keep
+// the run's own journal, which syncs each line.
+type unsynced struct{ journalFile }
+
+func (unsynced) Sync() error { return nil }
 
 // check runs one check of the catalog.
 func (e *env) check(t *testing.T, id string) *result {
