@@ -169,7 +169,9 @@ is submitted, even if submission returns an error.
   more (`TestUnreadReachesTheSink`). The order stage's `order.SubtreeSink` tells when a directory's subtree
   ended; every report under it was made before.
   On Windows, the caller supplies a directory handle. `NtCreateFile` opens each component relative to that
-  handle or to a verified child handle, with reparse processing disabled. Swath compares the volume serial
+  handle or to a verified child handle, with reparse processing disabled. On older Windows that rejects
+  `OBJ_DONT_REPARSE`, it retries the relative open with `FILE_OPEN_REPARSE_POINT` and checks the returned handle.
+  Swath compares the volume serial
   on each handle, refuses to enter any reparse point, and reports a junction or symbolic link at the key as a
   leaf. A reparse point on the way yields unknown. A missing name or ordinary non-directory ancestor yields
   absent. The walker opens independent enumeration handles and records its opens and failures in `dir_opens`.

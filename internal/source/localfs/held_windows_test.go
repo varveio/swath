@@ -227,3 +227,90 @@ func TestWindowsHeldRootSymlink(t *testing.T) {
 		t.Fatalf("lookup through symlink = %+v, %v", r, err)
 	}
 }
+
+func TestWindowsHeldRootUnread(t *testing.T) {
+	path := t.TempDir()
+	mk(t, path, "file", false)
+	target := t.TempDir()
+	junction(t, filepath.Join(path, "junction"), target)
+	root := openWindowsTestRoot(t, path)
+	for _, tt := range []struct {
+		prefix string
+		reason error
+	}{
+		{"missing/", listing.ErrUnavailable},
+		{"file/", listing.ErrUnavailable},
+		{"file/deeper/", listing.ErrUnavailable},
+		{"junction/", listing.ErrNotDirectory},
+	} {
+		t.Run(tt.prefix, func(t *testing.T) {
+			o, err := OpenDir(root, tt.prefix, Options{Fields: Stat})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sink := &heldWindowsSink{}
+			o.p.unreadTo = func(key string, reason error) {
+				sink.Unread(listing.Unread{Key: []byte(key), Reason: reason})
+			}
+			rows, _ := walk(t, o.p, 2, 64)
+			if len(rows) != 0 || len(sink.unread) != 1 {
+				t.Fatalf("rows = %+v, unreads = %+v, want no rows and one unread", rows, sink.unread)
+			}
+			u := sink.unread[0]
+			if string(u.Key) != tt.prefix || !errors.Is(u.Reason, tt.reason) ||
+				(tt.reason == listing.ErrUnavailable && heldAbsent(u.Reason)) {
+				t.Errorf("unread = %q, %v, want %q with class %v", u.Key, u.Reason, tt.prefix, tt.reason)
+			}
+		})
+	}
+}
+
+func TestWindowsHeldRootOpenFallback(t *testing.T) {
+	path := t.TempDir()
+	mk(t, path, "dir/file", false)
+	junction(t, filepath.Join(path, "junction"), filepath.Join(path, "dir"))
+	root := openWindowsTestRoot(t, path)
+
+	open := ntCreateHeldFile
+	t.Cleanup(func() { ntCreateHeldFile = open })
+	var first, retries int
+	var parent windows.Handle
+	var name *windows.NTUnicodeString
+	ntCreateHeldFile = func(h *windows.Handle, access uint32, attr *windows.OBJECT_ATTRIBUTES,
+		status *windows.IO_STATUS_BLOCK, size *int64, fileAttrs, share, disposition, options uint32,
+		ea uintptr, eaLen uint32) error {
+		if attr.Attributes&windows.OBJ_DONT_REPARSE != 0 {
+			first++
+			parent, name = attr.RootDirectory, attr.ObjectName
+			return windows.STATUS_INVALID_PARAMETER
+		}
+		retries++
+		if first != retries || attr.RootDirectory == 0 || attr.RootDirectory != parent ||
+			attr.ObjectName != name || options&windows.FILE_OPEN_REPARSE_POINT == 0 {
+			t.Fatalf("retry changed the relative open: first=%d retries=%d attributes=%+v options=%#x", first, retries, *attr, options)
+		}
+		return open(h, access, attr, status, size, fileAttrs, share, disposition, options, ea, eaLen)
+	}
+
+	ctx := context.Background()
+	o, err := OpenDir(root, "", Options{Fields: Stat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := o.Lookup(ctx, "missing"); err != nil || r.State != listing.LookupAbsent {
+		t.Errorf("Lookup(missing) = %+v, %v, want absent", r, err)
+	}
+	if r, err := o.Lookup(ctx, "junction/file"); err != nil ||
+		r.State != listing.LookupUnknown || !errors.Is(r.Err, listing.ErrNotDirectory) {
+		t.Errorf("Lookup(junction/file) = %+v, %v, want unknown with %v", r, err, listing.ErrNotDirectory)
+	}
+	f, _, err := o.p.openHeldLevel(ctx, "dir/")
+	if err != nil {
+		t.Errorf("openHeldLevel(dir/) = %v", err)
+	} else {
+		f.Close()
+	}
+	if first != 4 || retries != first {
+		t.Errorf("opens with OBJ_DONT_REPARSE = %d, retries = %d, want four of each", first, retries)
+	}
+}

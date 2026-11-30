@@ -22,6 +22,8 @@ import (
 	"github.com/varveio/swath/reader/listing"
 )
 
+var ntCreateHeldFile = windows.NtCreateFile
+
 const heldShare = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
 
 // OpenDir anchors a listing at the caller's open directory handle. The caller
@@ -114,9 +116,19 @@ func openHeldRelative(parent windows.Handle, name string, access uint32) (window
 	attr := windows.OBJECT_ATTRIBUTES{RootDirectory: parent, ObjectName: objectName, Attributes: windows.OBJ_DONT_REPARSE}
 	attr.Length = uint32(unsafe.Sizeof(attr))
 	var h windows.Handle
-	err = windows.NtCreateFile(&h, access|windows.SYNCHRONIZE,
-		&attr, &windows.IO_STATUS_BLOCK{}, nil, 0, heldShare, windows.FILE_OPEN,
-		windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
+	open := func() error {
+		return ntCreateHeldFile(&h, access|windows.SYNCHRONIZE,
+			&attr, &windows.IO_STATUS_BLOCK{}, nil, 0, heldShare, windows.FILE_OPEN,
+			windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
+	}
+	err = open()
+	if err == windows.STATUS_INVALID_PARAMETER {
+		// Older Windows rejects OBJ_DONT_REPARSE. The name is one validated
+		// component or empty, so FILE_OPEN_REPARSE_POINT protects the open
+		// and callers still check the returned handle.
+		attr.Attributes &^= windows.OBJ_DONT_REPARSE
+		err = open()
+	}
 	switch status := err.(type) {
 	case nil:
 		return h, nil
@@ -432,6 +444,9 @@ func (p *Provider) expandWindowsHeld(ctx context.Context, r Range, emit source.E
 		}
 		st.DirOpens.fail(reason)
 		st.note(counter, r.path, err)
+		if heldAbsent(err) {
+			err = fmt.Errorf("%w: %v", listing.ErrUnavailable, err)
+		}
 		p.unread(st, r.prefix, err)
 		p.unreadableDir(r)
 		return nil
