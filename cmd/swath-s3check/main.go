@@ -108,7 +108,7 @@ the receipt keeps every request and answer. With --expect it compares each
 outcome with an expectations file, and exits 1 only when one differs. A run
 that cannot finish its cleanup prints the command that does.`,
 		required: []string{"endpoint", "bucket"}, flags: runFlags, run: (*options).check},
-	{name: "list", summary: "list the checks: id, basis, rule and the AWS page that states it",
+	{name: "list", summary: "list the checks: id, group, basis, what a run needs for each, rule",
 		about: `Prints every check, one a line, in the order a run runs them.`,
 		run: func(o *options, _ []string, stdout, _ io.Writer) int {
 			printCatalog(stdout, catalog(defaultSeed))
