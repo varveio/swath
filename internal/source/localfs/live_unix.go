@@ -220,8 +220,9 @@ func (l *Live) walk(ctx context.Context, w live.Walk, sink live.Sink, rows func(
 	if err != nil {
 		return fmt.Errorf("%w: %w", listing.ErrUnavailable, err)
 	}
-	o.p.unsorted = true // nothing orders a walk's rows
-	o.p.ownsHeld = true // folder is this walk's alone: read it, not "." in it
+	o.p.unsorted = true                // nothing orders a walk's rows
+	o.p.ownsHeld = true                // folder is this walk's alone: read it, not "." in it
+	o.p.requireIdentity = above != nil // a proven walk enters only directories it can identify
 	workers := w.Workers
 	if workers == 0 {
 		workers = DefaultWorkers()

@@ -139,48 +139,75 @@ func TestLiveWalkUnsearchable(t *testing.T) {
 	}
 }
 
-// TestWalkRefusesReplacedDirectory: a directory moved away after its
-// parent's listing statted it, and another put at its name, is not listed
-// under the first one's row: the walk leaves it unread and is incomplete.
-// One worker hands a directory's rows, which hold the hook, before it
-// opens any subdirectory.
+// TestWalkRefusesReplacedDirectory: in a proven walk (WalkDescended) a
+// directory moved away after its parent's listing statted it, and another
+// put at its name, is not listed under the first one's row: the walk
+// leaves it unread and is incomplete. An ordinary walk makes no such
+// check, as before: it lists the replacement's entries. One worker hands
+// a directory's rows, which hold the hook, before it opens any
+// subdirectory.
 func TestWalkRefusesReplacedDirectory(t *testing.T) {
-	root := t.TempDir()
-	mk(t, root, "a/b/old", false)
-	mk(t, root, "other/new", false)
-	st, err := OpenLive(holdDir(t, root))
-	if err != nil {
-		t.Fatal(err)
-	}
-	l, err := OpenRows(st, Options{Fields: Stat})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	swapped := false
-	var keys []string
-	res, err := l.WalkRows(context.Background(), listing.WalkRequest{Prefix: []byte("a/"), Workers: 1}, func(b listing.WalkBatch) error {
-		for _, e := range b.Entries {
-			keys = append(keys, string(e.Key))
+	for _, proven := range []bool{true, false} {
+		root := t.TempDir()
+		mk(t, root, "a/b/old", false)
+		mk(t, root, "other/new", false)
+		st, err := OpenLive(holdDir(t, root))
+		if err != nil {
+			t.Fatal(err)
 		}
-		return nil
-	}, func(rows []Row) {
-		for _, r := range rows {
-			if r.Key == "a/b/" && !swapped {
-				swapped = true
-				if err := os.Rename(filepath.Join(root, "a/b"), filepath.Join(root, "b-moved")); err != nil {
-					t.Error(err)
-				}
-				if err := os.Rename(filepath.Join(root, "other"), filepath.Join(root, "a/b")); err != nil {
-					t.Error(err)
+		l, err := OpenRows(st, Options{Fields: Stat})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		swapped := false
+		var keys []string
+		emit := func(b listing.WalkBatch) error {
+			for _, e := range b.Entries {
+				keys = append(keys, string(e.Key))
+			}
+			return nil
+		}
+		rows := func(rows []Row) {
+			for _, r := range rows {
+				if r.Key == "a/b/" && !swapped {
+					swapped = true
+					if err := os.Rename(filepath.Join(root, "a/b"), filepath.Join(root, "b-moved")); err != nil {
+						t.Error(err)
+					}
+					if err := os.Rename(filepath.Join(root, "other"), filepath.Join(root, "a/b")); err != nil {
+						t.Error(err)
+					}
 				}
 			}
 		}
-	})
-	if !swapped {
-		t.Fatal("the walk never handed the row of a/b/")
+		req := listing.WalkRequest{Prefix: []byte("a/"), Workers: 1}
+		var res listing.WalkSummary
+		if proven {
+			_, res, err = l.WalkDescended(context.Background(), req, emit, rows)
+		} else {
+			res, err = l.WalkRows(context.Background(), req, emit, rows)
+		}
+		if !swapped {
+			t.Fatal("the walk never handed the row of a/b/")
+		}
+		switch {
+		case proven && (err != nil || res.Complete || res.Unread == 0 || slices.Contains(keys, "a/b/new")):
+			t.Errorf("a proven walk, a directory replaced after its row: %q, %+v, %v; want it unread and the walk incomplete", keys, res, err)
+		case !proven && (err != nil || !res.Complete || !slices.Contains(keys, "a/b/new")):
+			t.Errorf("an ordinary walk: %q, %+v, %v; want it complete, as before", keys, res, err)
+		}
 	}
-	if err != nil || res.Complete || res.Unread == 0 || slices.Contains(keys, "a/b/new") {
-		t.Fatalf("a directory replaced after its row: %q, %+v, %v; want it unread and the walk incomplete", keys, res, err)
+}
+
+// TestSameDirNeedsIdentity: a directory whose parent's stat gave no
+// device and inode cannot be checked, which a proven walk refuses.
+func TestSameDirNeedsIdentity(t *testing.T) {
+	fd, err := unix.Open(t.TempDir(), unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sameDir(fd, Range{}); !errors.Is(err, errNoIdentity) {
+		t.Fatalf("sameDir without an identity: %v, want errNoIdentity", err)
 	}
 }

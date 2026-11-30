@@ -14,8 +14,9 @@ Notable changes per release. The human summary of the current release is in the
   each named by its bytes, created if absent and never replaced, all through the dataset directory opened once.
   Each row holds every column the listing holds for that entry. It writes only a walk that proves the directory's
   content, within a byte budget, hands the program the walk's batches, and refuses a listing whose filters,
-  exclusions or columns make a key missing from the walk not a deletion, or whose root path names another
-  directory than the source's. The new
+  exclusions, scope or columns make a key missing from the walk not a deletion, or whose root path names another
+  directory than the source's. Every directory its walk enters must be the one its parent's read statted (a
+  directory moved and replaced meanwhile, or one without an inode to check, makes the walk incomplete). The new
   manifest's `extensions.swath` records the refreshed key ranges, each with the window of the read that restated it
   (`refreshed_ranges`), and the digest of `manifest.json` (`initial_manifest_sha256`).
 - `reader.OpenVersion` and `reader.OpenDirVersion` open a dataset at the version whose manifest has a given SHA-256:
@@ -200,9 +201,6 @@ Notable changes per release. The human summary of the current release is in the
 - A live walk of a local directory (`source/local`) descends from the directory it opened for the prefix's own
   entry. It opened the prefix again by its path, so a prefix renamed and replaced by another directory or by a
   symbolic link in between gave the first directory's entry and the second's contents, or an incomplete walk.
-- A local listing, and a live walk, no longer list a directory under the row of another: a directory moved away
-  and replaced at its name between its parent's read and its own open is left unread (`dir_opens.failed`
-  `replaced`) and the listing is incomplete.
 - A live walk of a directory the program may read but not search lists it again: its own entry is a stat of its
   descriptor and its entries are read through that descriptor, not through `.` in it.
 - A store whose continuation token changes the key no longer yields a complete-looking listing with keys

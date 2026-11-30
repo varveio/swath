@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path"
 	"sync/atomic"
@@ -102,9 +101,10 @@ func keepLimit() int64 {
 // relative to another, intermediates included, is checked against the
 // root's device.
 //
-// A directory below the root whose parent's listing statted it must be
-// that directory when opened (sameDir): one replaced or moved since is not
-// listed under the old one's row.
+// With requireIdentity (a refresh's walk), a directory below the root must
+// be the one its parent's listing statted when opened (sameDir): one
+// replaced or moved since, or one whose identity the stat did not give, is
+// not listed under the row. An ordinary listing makes no such check.
 //
 // A directory it does not open is accounted for, reported unread, and ok
 // is false: a symbolic link in its place as unsafe_dirs, a
@@ -133,7 +133,7 @@ func (p *Provider) openRange(ctx context.Context, r Range, st *Stats) (d *dirFD,
 			st.DirOpens.Redescents++
 		}
 		fd, err = p.descend(ctx, r)
-		if err == nil && r.seen {
+		if err == nil && p.requireIdentity {
 			err = sameDir(fd, r)
 		}
 	}
@@ -179,12 +179,16 @@ func (p *Provider) openRange(ctx context.Context, r Range, st *Stats) (d *dirFD,
 }
 
 // sameDir checks that fd, the directory opened for r, is the one r's
-// parent listed (Range.seen), else closes fd and returns errReplaced.
+// parent listed (Range.seen), else closes fd and returns errReplaced, or
+// errNoIdentity when the parent's stat gave no device and inode to check.
 func sameDir(fd int, r Range) error {
-	var s unix.Stat_t
-	err := unix.Fstat(fd, &s)
-	if err == nil && (int64(s.Dev) != r.dev || int64(s.Ino) != r.ino) { //nolint:unconvert // the types differ by platform
-		err = errReplaced
+	err := errNoIdentity
+	if r.seen {
+		var s unix.Stat_t
+		err = unix.Fstat(fd, &s)
+		if err == nil && (int64(s.Dev) != r.dev || int64(s.Ino) != r.ino) { //nolint:unconvert // the types differ by platform
+			err = errReplaced
+		}
 	}
 	if err != nil {
 		unix.Close(fd)
@@ -192,20 +196,11 @@ func sameDir(fd int, r Range) error {
 	return err
 }
 
-// readOwn is a descriptor to read the directory fd from its start: a
-// duplicate, which shares fd's offset, so only for a directory nothing
-// else reads (Provider.ownsHeld).
+// readOwn is a descriptor to read the directory fd, which nothing has read
+// yet: a duplicate, close-on-exec from its creation, which shares fd's
+// offset, so only for a directory nothing else reads (Provider.ownsHeld).
 func readOwn(fd int) (int, error) {
-	dup, err := unix.Dup(fd)
-	if err != nil {
-		return -1, err
-	}
-	unix.CloseOnExec(dup)
-	if _, err := unix.Seek(dup, 0, io.SeekStart); err != nil {
-		unix.Close(dup)
-		return -1, err
-	}
-	return dup, nil
+	return unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
 }
 
 // descend opens r's directory from r.at (openRange): one name down, or,
@@ -325,6 +320,8 @@ func openReason(err error) string {
 		return "symlink"
 	case errors.Is(err, errReplaced):
 		return "replaced"
+	case errors.Is(err, errNoIdentity):
+		return "no_identity"
 	case errors.Is(err, unix.ENOENT):
 		return "not_found"
 	case errors.Is(err, unix.EACCES), errors.Is(err, unix.EPERM):

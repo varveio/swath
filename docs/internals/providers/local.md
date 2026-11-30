@@ -148,10 +148,11 @@ is submitted, even if submission returns an error.
   coverage; it is never recorded as a boundary. The
   report's `dir_opens` counts `opened`, `redescents` (opens from an ancestor), `refused` (directories not
   kept), `failed` by reason (`not_found`, `permission`, `not_directory`, `symlink`, `name_too_long`,
-  `other_device`, `other_volume`, `filesystem_identity`, `replaced`, `other`), `peak_kept` and `max_kept`. A
-  directory whose device and inode, as its parent's listing statted it, differ from those of the directory opened
-  at its name later (moved or replaced since) is `replaced`: it is not listed under the first one's row, and the
-  listing counts it unreadable. At the `names` tier, which reads no inode, the check is not made.
+  `other_device`, `other_volume`, `filesystem_identity`, `replaced`, `no_identity`, `other`), `peak_kept` and
+  `max_kept`. Only a refresh's walk (`refresh.PrepareDirectory`) checks each directory it enters against its
+  parent's stat of it: one whose device and inode differ (moved or replaced since) is `replaced`, one whose stat
+  gave none is `no_identity`, and either is left unread, so the refresh is incomplete. An ordinary listing makes
+  no such check and no extra stat: a filesystem whose inode numbers are not stable lists as before.
 - **A held root** (`OpenDir`, Linux and macOS; no command-line option uses it). A caller that opened the root
   itself (`O_DIRECTORY`, not following a link) hands the open file to the provider, which never resolves the
   root by a path: it lists the directory at a prefix below it (`""`, or a directory key `a/b/`, keys staying

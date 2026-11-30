@@ -361,8 +361,8 @@ type Range struct {
 	at    *dirFD
 	below int
 	// dev and ino identify the directory as its parent's listing statted
-	// it, when known (seen): the directory openRange opens must be that
-	// one, not another moved to its name since.
+	// it, when known (seen): with requireIdentity, the directory openRange
+	// opens must be that one, not another moved to its name since.
 	dev, ino int64
 	seen     bool
 }
@@ -381,6 +381,10 @@ type Provider struct {
 	held     *dirFD
 	heldFile *os.File
 	prefix   string
+	// requireIdentity: every directory the walk enters must be the one
+	// its parent's listing statted (sameDir), as a refresh's proof needs;
+	// set before workers start.
+	requireIdentity bool
 	// ownsHeld: the held directory is the listing's alone (a live walk's
 	// own descriptor of its prefix), so the root range reads it through
 	// a duplicate of its descriptor instead of opening "." in it, which
@@ -604,6 +608,10 @@ var errOtherDevice = errors.New("on another device than the root")
 // errReplaced: the directory opened at a name is not the one its parent's
 // listing statted there: it was replaced or moved since.
 var errReplaced = errors.New("replaced since its parent was read")
+
+// errNoIdentity: the parent's stat of a directory gave no device and inode
+// to tell it from one put at its name since.
+var errNoIdentity = errors.New("its parent's stat gave no identity to check it by")
 
 // errSymlink: a name opened as a directory is a symbolic link, which the
 // walk never follows.
