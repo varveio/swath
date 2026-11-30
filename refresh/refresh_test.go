@@ -380,8 +380,8 @@ func TestContentAddressed(t *testing.T) {
 
 	r1 := prepare(t, src, ds, first, "a/b/")
 	r2 := prepare(t, src, ds, first, "a/b/")
-	part := patchOf(t, ds, r1.ManifestSHA256)
-	if p := patchOf(t, ds, r2.ManifestSHA256); p != part {
+	part := refreshPartOf(t, ds, r1.ManifestSHA256)
+	if p := refreshPartOf(t, ds, r2.ManifestSHA256); p != part {
 		t.Fatalf("parts %s and %s for the same rows", part, p)
 	}
 	if names := dirNames(t, filepath.Join(ds, "patches")); len(names) != 1 {
@@ -429,7 +429,7 @@ func TestContentAddressed(t *testing.T) {
 
 	// A file at the part's name with other bytes.
 	r3 := prepare(t, src, ds, first, "f/")
-	name := filepath.Join(ds, filepath.FromSlash(patchOf(t, ds, r3.ManifestSHA256)))
+	name := filepath.Join(ds, filepath.FromSlash(refreshPartOf(t, ds, r3.ManifestSHA256)))
 	if err := os.Remove(name); err != nil {
 		t.Fatal(err)
 	}
@@ -778,8 +778,8 @@ func openVersion(t *testing.T, ds, version string) *view.Inventory {
 	return inv
 }
 
-// patchOf is the path of the one part under patches/ that version names.
-func patchOf(t *testing.T, ds, version string) string {
+// refreshPartOf is the path of the one part under patches/ that version names.
+func refreshPartOf(t *testing.T, ds, version string) string {
 	t.Helper()
 	var out []string
 	for _, f := range openDataset(t, ds, version).Metadata().Manifest.Files() {

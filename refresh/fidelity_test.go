@@ -225,7 +225,7 @@ func rawRows(t *testing.T, d *reader.Dataset, prefix string) map[string]map[stri
 func openPart(t *testing.T, ds, version string) *reader.Dataset {
 	t.Helper()
 	ctx := context.Background()
-	part := patchOf(t, ds, version)
+	part := refreshPartOf(t, ds, version)
 	m := openDataset(t, ds, version).Metadata().Manifest
 	entry := seekparquet.PartEntry{}
 	for _, e := range m.Parts {

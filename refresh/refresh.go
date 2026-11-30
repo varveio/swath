@@ -11,7 +11,7 @@
 // a manifest under the listing's directory, which stays a local directory,
 // named by its SHA-256, which reader.OpenDirVersion opens.
 //
-// A directory whose entries change during the walk (one renamed or
+// A local directory whose entries change during the walk (one renamed or
 // replaced between the directory's read and the entry's stat) can make a
 // refresh incomplete (ErrIncompleteWalk); the caller may simply try again.
 //

@@ -624,7 +624,7 @@ func TestPrepareBucketVersions(t *testing.T) {
 
 			r1 := prepareBucket(t, src, ds, first, "big/")
 			r2 := prepareBucket(t, src, ds, r1.ManifestSHA256, "big/")
-			if a, b := patchOf(t, ds, r1.ManifestSHA256), patchOf(t, ds, r2.ManifestSHA256); a != b {
+			if a, b := refreshPartOf(t, ds, r1.ManifestSHA256), refreshPartOf(t, ds, r2.ManifestSHA256); a != b {
 				t.Fatalf("an unchanged prefix wrote %s, then %s", a, b)
 			}
 			compareRows(t, "the unchanged prefix", rawRows(t, openPart(t, ds, r1.ManifestSHA256), "big/"), rawRows(t, openDataset(t, ds, first), "big/"))

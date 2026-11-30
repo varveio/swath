@@ -73,8 +73,8 @@ func TestPruneKeepsOne(t *testing.T) {
 	root, ds, versions := pruneFixture(t)
 	kept := versions[2] // a/b/ on top of f/'s version
 	before := reads(t, openVersion(t, ds, kept), root)
-	keptParts := patchesOf(t, ds, kept)
-	shared := patchesOf(t, ds, versions[0])
+	keptParts := refreshPartsOf(t, ds, kept)
+	shared := refreshPartsOf(t, ds, versions[0])
 	if !slices.Contains(keptParts, shared[0]) {
 		t.Fatalf("the fixture's kept version %v does not share %v's part", keptParts, shared)
 	}
@@ -206,8 +206,8 @@ func TestPruneKeepsWhatManifestJSONNames(t *testing.T) {
 	compareReads(t, "the first version after Prune", reads(t, openVersion(t, ds, first), root), before)
 }
 
-// patchesOf are the parts under patches/ that version names.
-func patchesOf(t *testing.T, ds, version string) []string {
+// refreshPartsOf are the parts under patches/ that version names.
+func refreshPartsOf(t *testing.T, ds, version string) []string {
 	t.Helper()
 	var out []string
 	for _, f := range openDataset(t, ds, version).Metadata().Manifest.Files() {
