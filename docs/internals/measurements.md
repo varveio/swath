@@ -415,6 +415,15 @@ exFAT (no file ID; `TestAllocatedBytes` covers the class without IDs). Runs
 ./internal/source/localfs`; the rows are the `MEASURE` lines of its output. (The runs above made it through
 `go-stress.yml` before the test was gated.)
 
+## Links tier on a Windows held directory, 2026-11-30
+
+A shared Windows amd64 VM with Go 1.26.11 listed one directory of 100,000 synthetic empty files on `D:`.
+A temporary package test created the files before timing, passed an open directory to `OpenDir`, and
+timed the order stage with one worker and an in-memory sink. It alternated stat and links three times.
+Stat opened zero files and took 0.133, 0.077 and 0.080 s. Links opened 100,000 files and took 2.867,
+2.845 and 2.849 s. The mean difference was 27.57 µs per file on this fixture.
+[PR #747 has the run table](https://github.com/varveio/swath/pull/747).
+
 ## The end check of S3 listings (2026-11-25)
 
 What the end check ([range engine](range-engine.md), `end_check` counters) cost on AWS and caught on MinIO, as
