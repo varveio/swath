@@ -10,10 +10,12 @@ package gcs
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/varveio/swath/internal/live"
 	gcssource "github.com/varveio/swath/internal/source/gcs"
+	"github.com/varveio/swath/internal/source/gcs/client"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/reader/listing"
@@ -82,12 +84,14 @@ func Open(ctx context.Context, bucket string, opts Options) (*source.Source, err
 		}
 		return nil, objfile.RedactError(err)
 	}
-	return (*source.Source)(live.NewSource(st, false)), nil
+	return (*source.Source)(live.NewBucketSource(st, func(context.Context) (*url.URL, error) {
+		return requestURL(opts.Endpoint)
+	})), nil
 }
 
 // init links addresses gs://BUCKET to Open for source.Open.
 func init() {
-	live.Register("gs", func(ctx context.Context, bucket string, o live.Options) (*live.Source, error) {
+	live.Register("gs", live.Provider{Open: func(ctx context.Context, bucket string, o live.Options) (*live.Source, error) {
 		s, err := Open(ctx, bucket, Options{
 			Endpoint:        o.Endpoint,
 			CredentialsFile: o.CredentialsFile,
@@ -97,5 +101,15 @@ func init() {
 			RequestRate:     o.RequestRate,
 		})
 		return (*live.Source)(s), err
-	})
+	}, RequestURL: func(_ context.Context, _ string, o live.Options) (*url.URL, error) {
+		return requestURL(o.Endpoint)
+	}})
+}
+
+func requestURL(endpoint string) (*url.URL, error) {
+	endpoint, err := client.Endpoint(endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", listing.ErrUnsupported, err)
+	}
+	return url.Parse(endpoint)
 }

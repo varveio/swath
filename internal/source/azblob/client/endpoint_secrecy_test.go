@@ -14,7 +14,7 @@ func TestEndpointSecrecy(t *testing.T) {
 		"https://user:SECRET@host", "host/?sig=SECRET", "ftp://host/SECRET", "https:///SECRET",
 	} {
 		t.Run(ep, func(t *testing.T) {
-			_, err := baseURL(ep, "acct")
+			_, err := BaseURL(ep, "acct")
 			if err == nil {
 				t.Fatal("endpoint accepted")
 			}

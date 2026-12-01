@@ -5,6 +5,7 @@ package source
 
 import (
 	"context"
+	"net/url"
 
 	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/reader/listing"
@@ -48,6 +49,28 @@ func (s *Source) Lookup(ctx context.Context, key []byte) (listing.LookupResult, 
 // a panic in emit is not recovered.
 func (s *Source) Walk(ctx context.Context, req listing.WalkRequest, emit func(listing.WalkBatch) error) (listing.WalkSummary, error) {
 	return (*live.Source)(s).Walk(ctx, req, emit)
+}
+
+// Description holds the request destination and any placement facts the provider supplies.
+type Description struct {
+	// Location is the provider's lowercase location code.
+	Location string
+	// LocationKind is the provider's lowercase classification of the placement.
+	LocationKind string
+	// ExtraLocations lists lowercase members of a dual or multi-region placement.
+	ExtraLocations []string
+	// RequestURL is the request destination configured for the source. It is nil for a local directory.
+	RequestURL *url.URL
+}
+
+// Describe returns the source's request destination and reads any placement
+// facts the provider supplies. Unavailable facts are empty. A local directory
+// has an empty description. Request failures match listing.ErrNotFound for a
+// missing bucket, listing.ErrAuth for denied access, or listing.ErrUnavailable
+// for other failures. Cancellation returns the context's error.
+func (s *Source) Describe(ctx context.Context) (Description, error) {
+	d, err := (*live.Source)(s).Describe(ctx)
+	return Description(d), err
 }
 
 // Close releases what the source holds open, such as its idle

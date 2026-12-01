@@ -51,8 +51,11 @@ type Strict struct {
 	// particular metadata, such as an object without an MD5, states it.
 	// It returns a new map on each call: the fields selector trims it.
 	Resource func(i int, k string) map[string]any
-	requests atomic.Int64
-	last     atomic.Value // the last request's query
+	// BucketResource supplies a bucket resource when set. It returns a new
+	// map on each call, as the fields selector trims it.
+	BucketResource func(name string) map[string]any
+	requests       atomic.Int64
+	last           atomic.Value // the last request's query
 
 	secret  [16]byte
 	mu      sync.Mutex
@@ -154,7 +157,11 @@ func (f *Strict) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	route := strings.SplitN(rest, "/", 3)
 	switch {
 	case ok && len(route) == 1 && route[0] != "":
-		f.write(w, q, map[string]any{"kind": "storage#bucket", "name": route[0]})
+		bucket := map[string]any{"kind": "storage#bucket", "name": route[0]}
+		if f.BucketResource != nil {
+			bucket = f.BucketResource(route[0])
+		}
+		f.write(w, q, bucket)
 		return
 	case ok && len(route) == 3 && route[1] == "o":
 		f.serveObject(w, q, route[2])

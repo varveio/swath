@@ -449,14 +449,16 @@ func TestRedaction(t *testing.T) {
 // observed is an objfile.Observer that records each request and its
 // outcome.
 type observed struct {
-	mu   sync.Mutex
-	seen []string
+	mu      sync.Mutex
+	seen    []string
+	results []objfile.RequestResult
 }
 
 func (o *observed) Begin(r objfile.Request) func(objfile.RequestResult) {
 	return func(res objfile.RequestResult) {
 		o.mu.Lock()
 		defer o.mu.Unlock()
+		o.results = append(o.results, res)
 		o.seen = append(o.seen, fmt.Sprintf("%v %q retry=%t failed=%t", r.Kind, r.Name, r.Retry, res.Err != nil))
 	}
 }
@@ -499,5 +501,37 @@ func TestObserved(t *testing.T) {
 	}
 	if !slices.Equal(obs.seen, want) {
 		t.Errorf("observed %q, want %q", obs.seen, want)
+	}
+}
+
+func TestDescribeHTTPErrorOmitsProviderText(t *testing.T) {
+	sent := &requests{}
+	endpoint := s3test.Serve(t, sent.record(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Amz-Request-Id", "Authorization: Bearer fixture-token")
+		w.WriteHeader(http.StatusForbidden)
+	})))
+	src := open(t, endpoint, s3test.Name)
+	wantRequest := "HEAD /" + s3test.Name
+	const wantBytes = 0
+
+	o := &observed{}
+	_, err := src.Describe(objfile.WithObserver(t.Context(), o))
+	want := fmt.Sprintf("%s: S3 %d", listing.ErrAuth, http.StatusForbidden)
+	if !errors.Is(err, listing.ErrAuth) || err.Error() != want {
+		t.Errorf("Describe error = %v, want %q wrapping ErrAuth", err, want)
+	}
+	if got := sent.list(); !slices.Equal(got, []string{wantRequest}) {
+		t.Errorf("requests = %v, want [%s]", got, wantRequest)
+	}
+	if len(o.results) != 1 {
+		t.Errorf("observed results = %d, want 1", len(o.results))
+	}
+	for _, res := range o.results {
+		if !errors.Is(res.Err, listing.ErrAuth) || res.Err.Error() != want {
+			t.Errorf("observed error = %v, want %q wrapping ErrAuth", res.Err, want)
+		}
+		if res.Bytes != wantBytes {
+			t.Errorf("observed bytes = %d, want %d", res.Bytes, wantBytes)
+		}
 	}
 }

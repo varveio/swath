@@ -34,11 +34,13 @@ package azblob
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 
 	"github.com/varveio/swath/internal/live"
 	azsource "github.com/varveio/swath/internal/source/azblob"
+	"github.com/varveio/swath/internal/source/azblob/client"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/reader/listing"
@@ -111,12 +113,14 @@ func Open(ctx context.Context, account, container string, opts Options) (*source
 		}
 		return nil, objfile.RedactError(err)
 	}
-	return (*source.Source)(live.NewSource(st, false)), nil
+	return (*source.Source)(live.NewBucketSource(st, func(context.Context) (*url.URL, error) {
+		return requestURL(opts.Endpoint, account)
+	})), nil
 }
 
 // init links addresses az://ACCOUNT/CONTAINER to Open for source.Open.
 func init() {
-	live.Register("az", func(ctx context.Context, location string, o live.Options) (*live.Source, error) {
+	live.Register("az", live.Provider{Open: func(ctx context.Context, location string, o live.Options) (*live.Source, error) {
 		account, container, _ := strings.Cut(location, "/")
 		s, err := Open(ctx, account, container, Options{
 			Endpoint:    o.Endpoint,
@@ -126,5 +130,19 @@ func init() {
 			RefuseHNS:   o.AzureRefuseHNS,
 		})
 		return (*live.Source)(s), err
-	})
+	}, RequestURL: func(_ context.Context, location string, o live.Options) (*url.URL, error) {
+		account, _, _ := strings.Cut(location, "/")
+		return requestURL(o.Endpoint, account)
+	}})
+}
+
+func requestURL(endpoint, account string) (*url.URL, error) {
+	if !accountName.MatchString(account) {
+		return nil, objfile.RedactError(fmt.Errorf("%w: account %q", listing.ErrInvalidRequest, account))
+	}
+	u, err := client.BaseURL(endpoint, account)
+	if err != nil {
+		return nil, objhttp.Classed(err)
+	}
+	return u, nil
 }

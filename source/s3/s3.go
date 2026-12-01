@@ -10,11 +10,13 @@ package s3
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/internal/source/objhttp"
 	s3source "github.com/varveio/swath/internal/source/s3"
+	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/reader/listing"
 	"github.com/varveio/swath/source"
@@ -93,12 +95,12 @@ func Open(ctx context.Context, bucket string, opts Options) (*source.Source, err
 		}
 		return nil, objfile.RedactError(err)
 	}
-	return (*source.Source)(live.NewSource(st, false)), nil
+	return (*source.Source)(live.NewBucketSource(st, st.RequestURL)), nil
 }
 
 // init links addresses s3://BUCKET to Open for source.Open.
 func init() {
-	live.Register("s3", func(ctx context.Context, bucket string, o live.Options) (*live.Source, error) {
+	live.Register("s3", live.Provider{Open: func(ctx context.Context, bucket string, o live.Options) (*live.Source, error) {
 		s, err := Open(ctx, bucket, Options{
 			Region:          o.Region,
 			Endpoint:        o.Endpoint,
@@ -110,5 +112,10 @@ func init() {
 			RequestRate:     o.RequestRate,
 		})
 		return (*live.Source)(s), err
-	})
+	}, RequestURL: func(ctx context.Context, bucket string, o live.Options) (*url.URL, error) {
+		return client.RequestURL(ctx, bucket, client.Config{
+			Region: o.Region, Endpoint: o.Endpoint, PathStyle: o.PathStyle,
+			Profile: o.Profile, CredentialsFile: o.CredentialsFile,
+		})
+	}})
 }

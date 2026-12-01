@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/url"
 	"time"
 	"unicode/utf8"
 
@@ -17,7 +18,8 @@ import (
 // Source is an opened live location over a Store. Package source defines
 // source.Source on it and documents the methods there.
 type Source struct {
-	store Store
+	store      Store
+	requestURL func(context.Context) (*url.URL, error)
 	// utf8Keys: the store's keys are UTF-8 (NewSource).
 	utf8Keys bool
 }
@@ -30,6 +32,14 @@ type Source struct {
 // listing.ErrInvalidPage.
 func NewSource(s Store, byteKeys bool) *Source {
 	return &Source{store: s, utf8Keys: !byteKeys}
+}
+
+// NewBucketSource owns the opened store and resolves its request destination
+// when described. Bucket and container keys are UTF-8.
+func NewBucketSource(s Store, requestURL func(context.Context) (*url.URL, error)) *Source {
+	src := NewSource(s, false)
+	src.requestURL = requestURL
+	return src
 }
 
 // Lookup answers source.Source.Lookup.

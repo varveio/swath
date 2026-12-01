@@ -110,13 +110,9 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	fips, dualStack := cfg.FIPS, cfg.DualStack
-	var base *string
-	if cfg.Endpoint != "" {
-		if _, err := objhttp.ParseEndpoint(cfg.Endpoint, "http(s)://host[:port][/path]"); err != nil {
-			return nil, err
-		}
-		base, fips, dualStack = aws.String(cfg.Endpoint), false, false
+	base, err := baseEndpoint(cfg.Endpoint)
+	if err != nil {
+		return nil, err
 	}
 	c := &Client{cfg: cfg, auth: a,
 		Meter: objhttp.NewMeter(cfg.Retry),
@@ -130,10 +126,26 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 		return guard
 	})[0]
 
-	c.sdk = awss3.New(awss3.Options{
-		Region:       a.region,
+	c.sdk = newSDK(cfg, a.region, base, c.hc)
+	return c, nil
+}
+
+func baseEndpoint(endpoint string) (*string, error) {
+	if endpoint == "" {
+		return nil, nil
+	}
+	if _, err := objhttp.ParseEndpoint(endpoint, "http(s)://host[:port][/path]"); err != nil {
+		return nil, err
+	}
+	return aws.String(endpoint), nil
+}
+
+func newSDK(cfg Config, region string, base *string, httpClient awss3.HTTPClient) *awss3.Client {
+	fips, dualStack := cfg.FIPS && base == nil, cfg.DualStack && base == nil
+	return awss3.New(awss3.Options{
+		Region:       region,
 		Credentials:  aws.AnonymousCredentials{}, // a signed attempt supplies its own (attempt)
-		HTTPClient:   c.hc,
+		HTTPClient:   httpClient,
 		Retryer:      aws.NopRetryer{},
 		BaseEndpoint: base,
 		UsePathStyle: cfg.PathStyle,
@@ -147,7 +159,6 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 		ResponseChecksumValidation:  aws.ResponseChecksumValidationWhenRequired,
 		APIOptions:                  []func(*smithymiddleware.Stack) error{prependUserAgent(buildinfo.UserAgent()), allowGzip},
 	})
-	return c, nil
 }
 
 // prependUserAgent puts swath's token first, after the SDK builds its
@@ -291,20 +302,50 @@ func (c *Client) HeadObject(ctx context.Context, bucket, key string) (*Head, err
 	})
 }
 
-// HeadBucket sends one HeadBucket request on ListObjectsV2's path. It
+// HeadBucket sends one HeadBucket request per attempt on ListObjectsV2's path. It
 // succeeds when the bucket exists and the credentials may list it; a
 // missing bucket is an *Error of status 404.
 func (c *Client) HeadBucket(ctx context.Context, bucket string) error {
+	_, err := c.headBucket(ctx, bucket, false)
+	return err
+}
+
+// HeadBucketRegion reads the region with one HeadBucket attempt. A redirect
+// can supply the region header without being followed.
+func (c *Client) HeadBucketRegion(ctx context.Context, bucket string) (string, error) {
+	return c.headBucket(ctx, bucket, true)
+}
+
+func (c *Client) headBucket(ctx context.Context, bucket string, placement bool) (string, error) {
+	retry := c.Retry
+	if placement {
+		retry.MaxAttempts = 1
+	}
 	req := &awss3.HeadBucketInput{Bucket: aws.String(bucket)}
-	op := &operation{request: objfile.Request{Kind: objfile.MetadataRequest}}
-	answer := func([]byte) (*struct{}, error) { return &struct{}{}, nil }
-	_, err := objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (*struct{}, error) {
+	op := &operation{request: objfile.Request{Kind: objfile.MetadataRequest}, placement: placement}
+	out, err := objhttp.Do(ctx, retry, &c.Tally, func(ctx context.Context) (*awss3.HeadBucketOutput, error) {
+		var out *awss3.HeadBucketOutput
+		answer := func([]byte) (*awss3.HeadBucketOutput, error) { return out, nil }
 		return attempt(c, ctx, op, nil, answer, func(actx context.Context, opts ...func(*awss3.Options)) error {
-			_, err := c.sdk.HeadBucket(actx, req, opts...)
+			var err error
+			out, err = c.sdk.HeadBucket(actx, req, opts...)
+			var response *awshttp.ResponseError
+			if placement && errors.As(err, &response) {
+				switch response.HTTPStatusCode() {
+				case http.StatusMovedPermanently, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+					if region := response.Response.Header.Get("X-Amz-Bucket-Region"); region != "" {
+						out = &awss3.HeadBucketOutput{BucketRegion: aws.String(region)}
+						return nil
+					}
+				}
+			}
 			return err
 		})
 	})
-	return err
+	if err != nil {
+		return "", err
+	}
+	return aws.ToString(out.BucketRegion), nil
 }
 
 // CloseIdleConnections closes the client's idle connections. The client
@@ -386,8 +427,9 @@ func attempt[T any](c *Client, ctx context.Context, op *operation, replace []byt
 // expired-token answer has renewed the credentials (auth.expired), and the
 // request each attempt reports to ctx's objfile.Observer.
 type operation struct {
-	renewed bool
-	request objfile.Request
+	renewed   bool
+	request   objfile.Request
+	placement bool
 }
 
 // begin reports an attempt to ctx's observer, when it carries one, and
@@ -403,7 +445,12 @@ func (op *operation) begin(ctx context.Context) func(bytes int64, err error) {
 	op.request.Retry = true
 	return func(bytes int64, err error) {
 		if end != nil {
-			end(objfile.RequestResult{Bytes: bytes, Err: objfile.RedactError(err)})
+			if op.placement {
+				err = objhttp.PlacementError(err, "S3")
+			} else {
+				err = objfile.RedactError(err)
+			}
+			end(objfile.RequestResult{Bytes: bytes, Err: err})
 		}
 	}
 }

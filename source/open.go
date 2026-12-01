@@ -6,6 +6,7 @@ package source
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -72,7 +73,7 @@ var addressable = map[string]struct {
 // An address names a bucket or container only: a key prefix goes in each
 // request, and an address with one is listing.ErrInvalidRequest, as is an
 // address of a scheme swath does not know, with an empty name, or with a
-// query or fragment.
+// query, fragment or user information in its authority.
 //
 // Open opens the providers compiled into the program: a program links
 // one by importing its package, such as
@@ -84,27 +85,49 @@ var addressable = map[string]struct {
 // message naming the import to add. Otherwise Open is the provider's own
 // Open, with its errors.
 func Open(ctx context.Context, address string, opts Options) (*Source, error) {
+	location, provider, err := resolve(address)
+	if err != nil {
+		return nil, err
+	}
+	s, err := provider.Open(ctx, location, live.Options(opts))
+	return (*Source)(s), err
+}
+
+// RequestURL returns the destination URL of a bucket or container request
+// so callers can inspect its scheme, host and port before opening it. It
+// accepts the same addresses and provider imports as Open. It resolves
+// the endpoint without sending any request or retrieving credentials.
+// For Azure it returns the Blob service destination.
+func RequestURL(ctx context.Context, address string, opts Options) (*url.URL, error) {
+	location, provider, err := resolve(address)
+	if err != nil {
+		return nil, err
+	}
+	u, err := provider.RequestURL(ctx, location, live.Options(opts))
+	return u, objfile.RedactError(err)
+}
+
+func resolve(address string) (string, live.Provider, error) {
 	scheme, location, ok := strings.Cut(address, "://")
 	p, known := addressable[scheme]
 	location = strings.TrimSuffix(location, "/")
 	parts := strings.Split(location, "/")
-	if !ok || !known || len(parts) != p.segments || slices.Contains(parts, "") || strings.ContainsAny(location, "?#") {
-		return nil, objfile.RedactError(fmt.Errorf("%w: address %q: not s3://BUCKET, gs://BUCKET or az://ACCOUNT/CONTAINER (a key prefix goes in each request)", listing.ErrInvalidRequest, address))
+	if ok && strings.Contains(parts[0], "@") {
+		return "", live.Provider{}, fmt.Errorf("%w: user information in the address authority is forbidden", listing.ErrInvalidRequest)
+	}
+	if !ok || !known || len(parts) != p.segments || slices.Contains(parts, "") || strings.ContainsAny(location, "?#\x00") {
+		return "", live.Provider{}, objfile.RedactError(fmt.Errorf("%w: address %q: not s3://BUCKET, gs://BUCKET or az://ACCOUNT/CONTAINER (a key prefix goes in each request)", listing.ErrInvalidRequest, address))
 	}
 
-	open, ok := live.Lookup(scheme)
+	provider, ok := live.Lookup(scheme)
 	if !ok {
 		linked := "none"
 		if s := live.Schemes(); len(s) > 0 {
 			linked = strings.Join(s, ", ")
 		}
-		return nil, fmt.Errorf("%w: address scheme %s:// is not compiled in (compiled in: %s); add import _ %q",
+		return "", live.Provider{}, fmt.Errorf("%w: address scheme %s:// is not compiled in (compiled in: %s); add import _ %q",
 			listing.ErrUnsupported, scheme, linked, "github.com/varveio/swath/source/"+p.pkg)
 	}
 
-	s, err := open(ctx, location, live.Options(opts))
-	if err != nil {
-		return nil, err
-	}
-	return (*Source)(s), nil
+	return location, provider, nil
 }
