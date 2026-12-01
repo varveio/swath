@@ -54,7 +54,8 @@ src, err := source.Open(ctx, "s3://example-bucket", source.Options{Region: "eu-w
 
 `source.Open` takes `s3://BUCKET`, `gs://BUCKET` or `az://ACCOUNT/CONTAINER`, as the command does. An address names
 a bucket or container only: a key prefix goes in each page, lookup or walk request, and an address with one is
-`listing.ErrInvalidRequest`. `Open` opens the providers the program links, as `database/sql` opens its drivers:
+`listing.ErrInvalidRequest`. User information in the address authority also returns `listing.ErrInvalidRequest`.
+`Open` opens the providers the program links, as `database/sql` opens its drivers:
 import one provider's package for its side effect, several, or `github.com/varveio/swath/source/all` for every
 one; a program links only the cloud SDKs of the providers it imports. An address whose provider is not linked is
 `listing.ErrUnsupported`, and its message names the import to add. `source.Options` holds every provider's
@@ -68,18 +69,19 @@ scheme and port before opening a source, without sending a request. For Azure it
 
 Call `Source.Describe` on an opened source for its request destination and any placement facts the provider
 supplies. `Location`, `LocationKind` and the members of `ExtraLocations` use the provider's spelling in lowercase.
-Fields stay empty when the provider cannot supply them.
+Fields stay empty when the provider cannot supply them. Each placement read makes at most one attempt.
 
 - GCS reads `buckets.get` with `storage.buckets.get` permission. It can return the location, placement kind and
   members of a custom dual-region placement.
 - S3 reads the `x-amz-bucket-region` header from [HeadBucket](https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadBucket.html).
+  Swath can use the header from a temporary or permanent redirect without following it.
   For general purpose buckets, this uses the same `s3:ListBucket` permission as listing. The placement kind and
   extra locations are empty.
 - Azure Blob returns its Blob service destination. The data-plane requests Swath uses give no location.
 - A local directory has an empty description.
 
 Errors match `listing.ErrNotFound`, `listing.ErrAuth` or `listing.ErrUnavailable` with `errors.Is`.
-Cancellation returns the context's error.
+GCS HTTP failures report the error class and status only. Cancellation returns the context's error.
 
 ## Open, page, look up, close
 

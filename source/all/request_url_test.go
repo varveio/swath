@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -102,5 +103,31 @@ func TestRequestURLRejectsInvalidSettings(t *testing.T) {
 		if !errors.Is(err, tc.want) {
 			t.Errorf("RequestURL(%q, %q) error = %v, want %v", tc.address, tc.endpoint, err, tc.want)
 		}
+	}
+}
+
+func TestAddressRejectsUserInfo(t *testing.T) {
+	s3test.NoCredentials(t)
+	opts := source.Options{Region: "us-east-1", PathStyle: true, Anonymous: true}
+	for _, address := range []string{"s3://user:SAMPLESECRET@archive", "az://user:SAMPLESECRET@media/archive"} {
+		t.Run(strings.SplitN(address, ":", 2)[0], func(t *testing.T) {
+			u, err := source.RequestURL(t.Context(), address, opts)
+			if u != nil || !errors.Is(err, listing.ErrInvalidRequest) {
+				t.Errorf("RequestURL returned URL = %t, invalid request = %t, want false, true", u != nil, errors.Is(err, listing.ErrInvalidRequest))
+			}
+			if err != nil && strings.Contains(err.Error(), "SAMPLESECRET") {
+				t.Error("RequestURL error contains the fixture password")
+			}
+			src, err := source.Open(t.Context(), address, opts)
+			if src != nil {
+				src.Close()
+			}
+			if src != nil || !errors.Is(err, listing.ErrInvalidRequest) {
+				t.Errorf("Open returned source = %t, invalid request = %t, want false, true", src != nil, errors.Is(err, listing.ErrInvalidRequest))
+			}
+			if err != nil && strings.Contains(err.Error(), "SAMPLESECRET") {
+				t.Error("Open error contains the fixture password")
+			}
+		})
 	}
 }

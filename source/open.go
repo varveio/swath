@@ -73,7 +73,7 @@ var addressable = map[string]struct {
 // An address names a bucket or container only: a key prefix goes in each
 // request, and an address with one is listing.ErrInvalidRequest, as is an
 // address of a scheme swath does not know, with an empty name, or with a
-// query or fragment.
+// query, fragment or user information in its authority.
 //
 // Open opens the providers compiled into the program: a program links
 // one by importing its package, such as
@@ -112,6 +112,9 @@ func resolve(address string) (string, live.Provider, error) {
 	p, known := addressable[scheme]
 	location = strings.TrimSuffix(location, "/")
 	parts := strings.Split(location, "/")
+	if ok && strings.Contains(parts[0], "@") {
+		return "", live.Provider{}, fmt.Errorf("%w: user information in the address authority is forbidden", listing.ErrInvalidRequest)
+	}
 	if !ok || !known || len(parts) != p.segments || slices.Contains(parts, "") || strings.ContainsAny(location, "?#\x00") {
 		return "", live.Provider{}, objfile.RedactError(fmt.Errorf("%w: address %q: not s3://BUCKET, gs://BUCKET or az://ACCOUNT/CONTAINER (a key prefix goes in each request)", listing.ErrInvalidRequest, address))
 	}

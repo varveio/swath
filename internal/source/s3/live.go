@@ -161,10 +161,6 @@ func (l *Live) Placement(ctx context.Context) (live.Description, error) {
 	var response *client.Error
 	if errors.As(err, &response) {
 		switch response.Status {
-		case http.StatusMovedPermanently:
-			if response.Region != "" {
-				return live.Description{Location: response.Region}, nil
-			}
 		case http.StatusMethodNotAllowed, http.StatusNotImplemented:
 			return live.Description{}, nil
 		case http.StatusNotFound:

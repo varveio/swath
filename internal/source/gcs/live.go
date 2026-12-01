@@ -144,10 +144,12 @@ func (l *Live) Placement(ctx context.Context) (live.Description, error) {
 			case http.StatusUnauthorized, http.StatusForbidden:
 				class = listing.ErrAuth
 			}
-		} else if objhttp.ListingClass(err) == listing.ErrAuth {
+			return live.Description{}, fmt.Errorf("%w: GCS %d", class, provider.Status)
+		}
+		if objhttp.ListingClass(err) == listing.ErrAuth {
 			class = listing.ErrAuth
 		}
-		return live.Description{}, fmt.Errorf("%w: %w", class, err)
+		return live.Description{}, class
 	}
 	return live.Description{
 		Location: b.Location, LocationKind: b.LocationType, ExtraLocations: b.CustomPlacementConfig.DataLocations,

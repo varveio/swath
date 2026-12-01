@@ -557,3 +557,37 @@ func TestDescribeErrors(t *testing.T) {
 		}
 	})
 }
+
+func TestDescribeHTTPErrorOmitsProviderText(t *testing.T) {
+	src := open(t, serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"error":{"code":403,"message":"Authorization: Bearer fixture-token","errors":[{"reason":"fixture-reason"}]}}`)
+	})), "example-bucket")
+
+	_, err := src.Describe(t.Context())
+	want := fmt.Sprintf("%s: GCS %d", listing.ErrAuth, http.StatusForbidden)
+	if !errors.Is(err, listing.ErrAuth) || err.Error() != want {
+		t.Errorf("Describe error = %v, want %q wrapping ErrAuth", err, want)
+	}
+}
+
+func TestDescribeDoesNotRetry(t *testing.T) {
+	fake := gcstest.NewStrict(nil)
+	sent := &requests{}
+	endpoint := serve(t, sent.record(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(sent.list()) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		fake.ServeHTTP(w, r)
+	})))
+	src := open(t, endpoint, "example-bucket")
+
+	if _, err := src.Describe(t.Context()); !errors.Is(err, listing.ErrUnavailable) {
+		t.Errorf("Describe error = %v, want %v", err, listing.ErrUnavailable)
+	}
+	want := []string{"GET /storage/v1/b/example-bucket"}
+	if got := sent.list(); !slices.Equal(got, want) {
+		t.Errorf("requests = %v, want %v", got, want)
+	}
+}

@@ -302,24 +302,43 @@ func (c *Client) HeadObject(ctx context.Context, bucket, key string) (*Head, err
 	})
 }
 
-// HeadBucket sends one HeadBucket request on ListObjectsV2's path. It
+// HeadBucket sends one HeadBucket request per attempt on ListObjectsV2's path. It
 // succeeds when the bucket exists and the credentials may list it; a
 // missing bucket is an *Error of status 404.
 func (c *Client) HeadBucket(ctx context.Context, bucket string) error {
-	_, err := c.HeadBucketRegion(ctx, bucket)
+	_, err := c.headBucket(ctx, bucket, false)
 	return err
 }
 
-// HeadBucketRegion sends HeadBucket and returns the region header on success.
+// HeadBucketRegion reads the region with one HeadBucket attempt. A redirect
+// can supply the region header without being followed.
 func (c *Client) HeadBucketRegion(ctx context.Context, bucket string) (string, error) {
+	return c.headBucket(ctx, bucket, true)
+}
+
+func (c *Client) headBucket(ctx context.Context, bucket string, placement bool) (string, error) {
+	retry := c.Retry
+	if placement {
+		retry.MaxAttempts = 1
+	}
 	req := &awss3.HeadBucketInput{Bucket: aws.String(bucket)}
 	op := &operation{request: objfile.Request{Kind: objfile.MetadataRequest}}
-	out, err := objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (*awss3.HeadBucketOutput, error) {
+	out, err := objhttp.Do(ctx, retry, &c.Tally, func(ctx context.Context) (*awss3.HeadBucketOutput, error) {
 		var out *awss3.HeadBucketOutput
 		answer := func([]byte) (*awss3.HeadBucketOutput, error) { return out, nil }
 		return attempt(c, ctx, op, nil, answer, func(actx context.Context, opts ...func(*awss3.Options)) error {
 			var err error
 			out, err = c.sdk.HeadBucket(actx, req, opts...)
+			var response *awshttp.ResponseError
+			if placement && errors.As(err, &response) {
+				switch response.HTTPStatusCode() {
+				case http.StatusMovedPermanently, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+					if region := response.Response.Header.Get("X-Amz-Bucket-Region"); region != "" {
+						out = &awss3.HeadBucketOutput{BucketRegion: aws.String(region)}
+						return nil
+					}
+				}
+			}
 			return err
 		})
 	})

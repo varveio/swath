@@ -70,11 +70,13 @@ type BucketPlacement struct {
 	} `json:"customPlacementConfig"`
 }
 
-// BucketPlacement reads the placement fields with the bucket probe's credentials and retries.
+// BucketPlacement reads the placement fields in one attempt with the bucket probe's credentials.
 func (c *Client) BucketPlacement(ctx context.Context, bucket string) (BucketPlacement, error) {
 	r := &objfile.Request{Kind: objfile.MetadataRequest}
 	target := c.bucketURL(bucket, locationFields)
-	return objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (BucketPlacement, error) {
+	retry := c.Retry
+	retry.MaxAttempts = 1
+	return objhttp.Do(ctx, retry, &c.Tally, func(ctx context.Context) (BucketPlacement, error) {
 		return exchange(c, ctx, r, target, locationResource)
 	})
 }

@@ -89,6 +89,9 @@ func TestDescribeS3(t *testing.T) {
 		{"region", http.StatusOK, "EU-WEST-2", "eu-west-2", nil},
 		{"no region", http.StatusOK, "", "", nil},
 		{"redirect", http.StatusMovedPermanently, "EU-WEST-2", "eu-west-2", nil},
+		{"temporary redirect", http.StatusTemporaryRedirect, "EU-WEST-2", "eu-west-2", nil},
+		{"permanent redirect", http.StatusPermanentRedirect, "EU-WEST-2", "eu-west-2", nil},
+		{"unavailable", http.StatusServiceUnavailable, "", "", listing.ErrUnavailable},
 		{"head unsupported", http.StatusMethodNotAllowed, "", "", nil},
 		{"missing bucket", http.StatusNotFound, "", "", listing.ErrNotFound},
 		{"denied", http.StatusForbidden, "EU-WEST-2", "", listing.ErrAuth},
@@ -97,14 +100,18 @@ func TestDescribeS3(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
 			endpoint := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
+				n := calls.Add(1)
 				if r.Method != http.MethodHead || r.URL.RequestURI() != "/"+s3test.Name {
 					t.Errorf("request = %s %s, want HEAD /%s", r.Method, r.URL.RequestURI(), s3test.Name)
 				}
 				if tc.region != "" {
 					w.Header().Set("X-Amz-Bucket-Region", tc.region)
 				}
-				if tc.status != http.StatusOK {
+				switch tc.status {
+				case http.StatusMovedPermanently, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+					w.Header().Set("Location", "/redirect-target")
+				}
+				if tc.status != http.StatusOK && (tc.status != http.StatusServiceUnavailable || n == 1) {
 					w.WriteHeader(tc.status)
 					return
 				}
