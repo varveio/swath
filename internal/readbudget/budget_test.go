@@ -19,14 +19,12 @@ import (
 	"testing"
 	"time"
 
-	"cloud.google.com/go/storage"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	azsdk "github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/parquet-go/parquet-go"
-	"google.golang.org/api/option"
 
 	seekparquet "github.com/varveio/seekparquet/go"
 
@@ -352,7 +350,7 @@ func stores(t *testing.T, dir string) []store {
 		Credentials: aws.NewCredentialsCache(staticCreds{}), HTTPClient: hc})
 
 	gcsrec := &recorder{classify: func(r *http.Request) kind {
-		if strings.HasPrefix(r.URL.Path, "/storage/v1/") {
+		if strings.HasPrefix(r.URL.Path, "/storage/v1/") && r.URL.Query().Get("alt") != "media" {
 			return metadata
 		}
 		return rangeOf(r)
@@ -361,8 +359,10 @@ func stores(t *testing.T, dir string) []store {
 	upload(t, dir, func(n string, b []byte) { gcsf.Put(n, b) })
 	gcssrv := httptest.NewServer(gcsrec.wrap(gcsf))
 	t.Cleanup(gcssrv.Close)
-	gcsc, err := storage.NewClient(context.Background(), option.WithEndpoint(gcssrv.URL+"/storage/v1/"),
-		option.WithoutAuthentication(), option.WithHTTPClient(transport()))
+	gcsc, err := gcs.NewClient(gcs.ClientOptions{
+		Endpoint:   gcssrv.URL + "/storage/v1/",
+		HTTPClient: transport(),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

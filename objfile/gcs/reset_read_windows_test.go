@@ -13,8 +13,6 @@ import (
 	"syscall"
 	"testing"
 
-	"cloud.google.com/go/storage"
-
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/gcs"
 )
@@ -43,19 +41,17 @@ func (tr *resetFirst) RoundTrip(req *http.Request) (*http.Response, error) {
 // aborted is retried, on a client with an attempt allowance (a
 // destination's, remote.OpenDestination) and on one without (a store's,
 // remote.Open): the object's metadata, a range of it and the whole object
-// are each read, the reset request asked again. The SDK's policy
-// (storage.ShouldRetry) matches only "connection reset" in the message, so
-// before, each read failed at the first reset, as uploads did before
-// TestResetRetriedOnWindows.
+// are each read, the reset request asked again.
 func TestReadResetRetriedOnWindows(t *testing.T) {
 	data := []byte("0123456789abcdef")
 	for _, errno := range []syscall.Errno{syscall.WSAECONNRESET, syscall.WSAECONNABORTED} {
 		for _, bounded := range []bool{true, false} {
 			tr := &resetFirst{errno: errno, next: http.DefaultTransport}
-			f, c := clientOf(t, func(h http.Handler) http.Handler { return h }, tr)
+			opts := gcs.ClientOptions{}
 			if bounded {
-				c.SetRetry(storage.WithMaxAttempts(gcs.DefaultMaxAttempts))
+				opts.MaxAttempts = gcs.DefaultMaxAttempts
 			}
+			f, c := clientOfOpts(t, func(h http.Handler) http.Handler { return h }, tr, opts)
 			f.Put("obj", data)
 			ctx := context.Background()
 			op := gcs.New(c, bucket)

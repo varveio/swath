@@ -18,37 +18,32 @@ Root parse errors keep clean roots and hide credential-bearing authorities.
 
 ## Provider implementation
 
-**Client** (`internal/source/gcs/client`). Google's generated JSON API client
-(`google.golang.org/api/storage/v1`) sends one `objects.list` GET per attempt: `ENDPOINT/b/BUCKET/o` with
-`projection=noAcl`, `prefix`, `delimiter`, `startOffset`, `endOffset`, `pageToken`, `maxResults` and
-`userProject` when set (`TestRequests`; the rest of the query is the generated client's). **Endpoint**
+**Client** (`internal/source/gcs/client`). Swath's direct JSON API v1 client sends one `objects.list` GET per attempt over `net/http`: `ENDPOINT/b/BUCKET/o` with
+`alt=json`, `prettyPrint=false`, `projection=noAcl`, `prefix`, `delimiter`, `startOffset`, `endOffset`, `pageToken`, `maxResults` and
+`userProject` when set (`TestRequests`). **Endpoint**
 (the shared `--endpoint-url`, default `https://storage.googleapis.com/storage/v1/`): a URL accepted by the
-[shared endpoint check](../clients.md#endpoint-validation), with no URI-template brace (`{`, `}`, `%7B`, `%7D`) in its path, which the generated client would expand as a
-template (an empty expression panics, a named one is dropped). `client.Endpoint` normalizes it once, for the
+[shared endpoint check](../clients.md#endpoint-validation), with no URI-template brace (`{`, `}`, `%7B`, `%7D`) in its path. `client.Endpoint` normalizes it once, for the
 client and the resume identity alike: a literal `/` is added when the escaped path does not end in one, and
-escapes are kept, so `…/tenant%2F` is the base `…/tenant%2F/`. The generated client then resolves `b/BUCKET/o`
-against that base and re-escapes the decoded path, and Swath accepts its reading: dot segments are removed
+escapes are kept, so `…/tenant%2F` is the base `…/tenant%2F/`. Request paths then resolve `b/BUCKET/o`
+against that base: dot segments are removed
 (`/a/../storage/v1/` lists `/storage/v1/b/BUCKET/o`, `/a/./storage/v1/` lists `/a/storage/v1/b/BUCKET/o`) and
 an escaped separator is sent as a separator (`/proxy%2Ftenant/storage/v1/` lists
 `/proxy/tenant/storage/v1/b/BUCKET/o`, `/tenant%2F` lists `/tenant//b/BUCKET/o`); other escapes are sent as given
 (`/custom%20base/v1`). Two such spellings of one destination record different identities, which refuses a resume
 that was safe; two endpoints with one identity always list one path (`TestEndpoint`,
-`TestEndpointIdentityIsDestination`). The generated client is built with a logger that emits nothing: its
-default one, switched on by `GOOGLE_SDK_GO_LOGGING_LEVEL`, writes request headers, `Authorization` included,
-and response bodies to stderr (`TestSDKLogsNothing`). On Google's endpoint the request asks for
+`TestEndpointIdentityIsDestination`). On Google's endpoint the request asks for
 the listed fields only (`fields=kind,nextPageToken,prefixes,items(name,size,updated,…)`); another endpoint (an
-emulator or the replay server) gets the full response. The generated client makes one request per call and never
-retries: `objhttp.Do` retries, backs off and admits requests, and an attempt is counted from just before the call
+emulator or the replay server) gets the full response. Each call sends one request and never
+retries on its own: `objhttp.Do` retries, backs off and admits requests, and an attempt is counted from just before the call
 until it returns. Below it, every response passes `objhttp.Guard`, which reads a success body up to 16 MiB (a
 longer one fails the attempt, class `other`) and an error body up to 64 KiB, closes the original body on every
-path, and rejects a 200 that carries a top-level `error` member (`"error": null` included), which the generated
-decoder would drop; the body is parsed for that only when it can hold one (a backslash, or `"error"` in any
+path, and rejects a 200 that carries a top-level `error` member (`"error": null` included); the body is parsed for that only when it can hold one (a backslash, or `"error"` in any
 letter case). The decoded page must name `kind: storage#objects` (so `{}`, `null`, an empty body or another JSON
 value is a `parse` failure, retried, never an empty final page), every item must be present, a size must fit
 `int64` and a time must be RFC 3339. Any 2xx other than 200 is an answer, not a page (class `other`, or
 `throttle` by its reason). An answer is a `client.Error` by the HTTP status sent (never the body's `code`), with
 the first reason and the message; a 400 names its query. The User-Agent is Swath's product token
-(`swath/<version>`) followed by the generated client's. `TestAnswers` drives each scripted answer through
+(`swath/<version>`). `TestAnswers` drives each scripted answer through
 the client: class, retry decision, attempts and counters, the answer, every body closed once, no redirect
 followed. Credentials: `--anonymous` (shared with S3 and Azure Blob) sends none, and is the only way a request goes
 unauthenticated (`TestAnonymousPrecedence`); `--gcs-credentials-file FILE` loads Google credential JSON through the pinned OAuth library; otherwise Application Default Credentials, found by the client library's own search
@@ -62,12 +57,10 @@ that refresh. A token endpoint's or the metadata server's (`metadata.Error`) 5xx
 or timeout is retried; a refused grant stops the request (`TestAuthorizedUserADC`, `TestSlowRefreshBounded`,
 `TestRefusedGrant`, `TestADCConfiguredButBroken`). `TestConcurrentBearerRequests` checks concurrent client
 wiring; coalescing mechanics are tested in `source/tokensource`. The token is fetched before the attempt is
-counted and set as `Authorization`. The supplied HTTP client bypasses the generated client's authentication
-construction, so Swath owns bearer injection; a credential failure is an `objhttp.CredentialError` and not
-an attempt. The scope is `devstorage.read_only`. The client is Google's
-generated `google.golang.org/api/storage/v1` client, with `golang.org/x/oauth2` credentials ([clients.md](../clients.md));
+counted and set as `Authorization`, so Swath owns bearer injection; a credential failure is an `objhttp.CredentialError` and not
+an attempt. The scope is `devstorage.read_only`. The client talks directly to the JSON API v1 over `net/http`, with `golang.org/x/oauth2` credentials ([clients.md](../clients.md));
 `gcs` `TestClientPagesMatchGoogleClient` compares the client's pages, through
-the production fields selector too, with the generated client's own full responses. Retries: 429, 408, 5xx and transport errors, up to 9 attempts with exponential backoff
+the production fields selector too, with Google's generated `storage/v1` client's full responses. Retries: 429, 408, 5xx and transport errors, up to 9 attempts with exponential backoff
 (100 ms to 5 s); exhaustion is requeued by the engine, as for S3. *Failures* are normalized once into `objhttp.Failure` with transient/throttle/timeout signals,
 HTTP status, the first reason, and a safe cause. A 403 with `rateLimitExceeded` or
 `userRateLimitExceeded` is a throttle; another 403 is a terminal permission refusal. A token endpoint

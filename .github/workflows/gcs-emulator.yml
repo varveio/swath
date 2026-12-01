@@ -1,0 +1,64 @@
+name: GCS emulator checks
+
+# Exercises Swath's direct GCS JSON API clients (objfile/gcs, objfile/remote,
+# internal/source/gcs/client) against an independent third-party GCS emulator
+# (fsouza/fake-gcs-server, pinned by digest) in Docker: metadata, alt=media
+# ranged and whole-object reads, CreateOnly multipart and chunked resumable
+# uploads, conditional DeleteIf, STORAGE_EMULATOR_HOST routing, and objects.list /
+# objects.get / buckets.get.
+
+on:
+  pull_request:
+    paths:
+      - objfile/gcs/**
+      - objfile/remote/**
+      - objfile/internal/ranged/**
+      - internal/source/gcs/**
+      - .github/workflows/gcs-emulator.yml
+  push:
+    branches: [main]
+    paths:
+      - objfile/gcs/**
+      - objfile/remote/**
+      - objfile/internal/ranged/**
+      - internal/source/gcs/**
+      - .github/workflows/gcs-emulator.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gcs-emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gcs-emulator:
+    name: fake-gcs-server
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go (version from go.mod)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Run GCS emulator tests against fake-gcs-server
+        run: |
+          set -euo pipefail
+          IMAGE="fsouza/fake-gcs-server@sha256:797ce226d62f947c009dc40246b30cfb456b8473d8241407f9d6f2c04e4d69ef"
+          CID=$(docker run -d --rm -p 127.0.0.1:4443:4443 "$IMAGE" -scheme http -port 4443 -external-url http://127.0.0.1:4443)
+          trap 'docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
+          for _ in $(seq 1 50); do
+            if curl -sf http://127.0.0.1:4443/storage/v1/b >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.2
+          done
+          curl -sf http://127.0.0.1:4443/storage/v1/b >/dev/null
+          SWATH_GCS_EMULATOR=http://127.0.0.1:4443 go test -race -v -run 'TestGCSEmulator' ./objfile/gcs ./objfile/remote ./internal/source/gcs/client

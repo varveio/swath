@@ -6,8 +6,7 @@ package client
 import (
 	"context"
 	"fmt"
-
-	storage "google.golang.org/api/storage/v1"
+	"net/url"
 
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/objfile"
@@ -29,18 +28,25 @@ const (
 // an *Error of status 404, which Bucket tells apart.
 func (c *Client) Get(ctx context.Context, bucket, name string) (*Object, error) {
 	r := &objfile.Request{Kind: objfile.MetadataRequest, Name: name}
+	target := c.getURL(bucket, name)
 	return objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (*Object, error) {
-		return exchange(c, ctx, r, func(svc *storage.Service, actx context.Context) caller[*storage.Object] {
-			call := svc.Objects.Get(bucket, name).Projection("noAcl").Context(actx)
-			if c.endpoint == DefaultEndpoint {
-				call.Fields(objectFields)
-			}
-			if p := c.cfg.UserProject; p != "" {
-				call.UserProject(p)
-			}
-			return call
-		}, resource)
+		return exchange(c, ctx, r, target, resource)
 	})
+}
+
+func (c *Client) getURL(bucket, name string) *url.URL {
+	q := url.Values{
+		"alt":         {"json"},
+		"prettyPrint": {"false"},
+		"projection":  {"noAcl"},
+	}
+	if c.endpoint == DefaultEndpoint {
+		q.Set("fields", objectFields)
+	}
+	if p := c.cfg.UserProject; p != "" {
+		q.Set("userProject", p)
+	}
+	return c.requestURL(q, "b", bucket, "o", name)
 }
 
 // Bucket sends one buckets.get request per attempt on List's path. It
@@ -50,32 +56,39 @@ func (c *Client) Get(ctx context.Context, bucket, name string) (*Object, error) 
 // request with an empty name.
 func (c *Client) Bucket(ctx context.Context, bucket string) error {
 	r := &objfile.Request{Kind: objfile.MetadataRequest}
+	target := c.bucketURL(bucket)
 	_, err := objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (struct{}, error) {
-		return exchange(c, ctx, r, func(svc *storage.Service, actx context.Context) caller[*storage.Bucket] {
-			call := svc.Buckets.Get(bucket).Projection("noAcl").Context(actx)
-			if c.endpoint == DefaultEndpoint {
-				call.Fields(bucketFields)
-			}
-			if p := c.cfg.UserProject; p != "" {
-				call.UserProject(p)
-			}
-			return call
-		}, bucketResource)
+		return exchange(c, ctx, r, target, bucketResource)
 	})
 	return err
+}
+
+func (c *Client) bucketURL(bucket string) *url.URL {
+	q := url.Values{
+		"alt":         {"json"},
+		"prettyPrint": {"false"},
+		"projection":  {"noAcl"},
+	}
+	if c.endpoint == DefaultEndpoint {
+		q.Set("fields", bucketFields)
+	}
+	if p := c.cfg.UserProject; p != "" {
+		q.Set("userProject", p)
+	}
+	return c.requestURL(q, "b", bucket)
 }
 
 // CloseIdleConnections closes the idle connections of every pooled
 // transport. The client stays usable: a later request opens a new one.
 func (c *Client) CloseIdleConnections() {
-	for _, hc := range c.pool {
+	for _, hc := range c.http {
 		hc.CloseIdleConnections()
 	}
 }
 
 // resource converts a decoded objects.get 200 strictly: an object resource
 // (kind), as a listed item is converted.
-func resource(o *storage.Object) (*Object, error) {
+func resource(o *wireObject) (*Object, error) {
 	switch {
 	case o == nil:
 		return nil, fmt.Errorf("%w: a 200 whose body is null", objhttp.ErrSyntax)
@@ -91,7 +104,7 @@ func resource(o *storage.Object) (*Object, error) {
 
 // bucketResource checks a decoded buckets.get 200: a bucket resource
 // (kind).
-func bucketResource(b *storage.Bucket) (struct{}, error) {
+func bucketResource(b *wireBucket) (struct{}, error) {
 	if b == nil || b.Kind != "storage#bucket" {
 		return struct{}{}, fmt.Errorf("%w: a 200 that is not a bucket resource", objhttp.ErrSyntax)
 	}

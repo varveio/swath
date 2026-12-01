@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"cloud.google.com/go/storage"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	azsdk "github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
@@ -158,14 +157,11 @@ func OpenDestination(ctx context.Context, location string, o Options) (*Destinat
 		return nil, err
 	}
 	d.scope = s.scope
-	client, err := gcsClient(ctx, pool, o, storage.ScopeReadWrite)
+	// Reads (metadata, ranges) are bounded as uploads are.
+	client, err := gcsClient(ctx, pool, o, gcs.ScopeReadWrite, gcs.DefaultMaxAttempts)
 	if err != nil {
 		return nil, err
 	}
-	// Reads (metadata, ranges) are bounded as uploads are: the SDK's
-	// default retries them until the context ends. gcs.New gives them the
-	// uploads' error function (a reset as Windows words it).
-	client.SetRetry(storage.WithMaxAttempts(gcs.DefaultMaxAttempts))
 	d.o = objfile.Root(gcs.New(client, l.Container), l.Prefix)
 	d.w = objfile.RootWriter(gcs.NewWriter(client, l.Container, o.GCSWrite), l.Prefix)
 	d.close = func() error { err := client.Close(); pool.CloseIdleConnections(); return err }

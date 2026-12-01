@@ -4,6 +4,7 @@
 package gcs
 
 import (
+	"context"
 	"net"
 	"net/url"
 	"os"
@@ -18,7 +19,7 @@ import (
 func TestResetRetriedOnWindows(t *testing.T) {
 	for _, errno := range []syscall.Errno{syscall.WSAECONNRESET, syscall.WSAECONNABORTED} {
 		err := &url.Error{Op: "Post", URL: "http://127.0.0.1/upload", Err: &net.OpError{Op: "write", Net: "tcp", Err: os.NewSyscallError("wsasend", errno)}}
-		if !retryable(err) {
+		if !retryable(context.Background(), err) {
 			t.Errorf("%v: not retried", err)
 		}
 	}

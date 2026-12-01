@@ -20,9 +20,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"cloud.google.com/go/storage"
-	"google.golang.org/api/option"
-
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/gcs"
 	"github.com/varveio/swath/objfile/gcs/gcsfake"
@@ -33,12 +30,11 @@ func fakeRemote(t *testing.T) (*gcsfake.Server, *Remote) {
 	f := gcsfake.New("b")
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
-	c, err := storage.NewClient(context.Background(), option.WithEndpoint(srv.URL+"/storage/v1/"), option.WithoutAuthentication())
+	c, err := gcs.NewClient(gcs.ClientOptions{Endpoint: srv.URL + "/storage/v1/", MaxAttempts: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.Close() })
-	c.SetRetry(storage.WithMaxAttempts(2))
 	l, _ := objfile.ParseLocation("gs://b/ds")
 	w := gcs.NewWriter(c, "b", gcs.WriteOptions{ChunkSize: 256 << 10, MaxAttempts: 2})
 	return f, &Remote{Location: l, Opener: objfile.Root(gcs.New(c, "b"), l.Prefix), Writer: objfile.RootWriter(w, l.Prefix)}

@@ -22,9 +22,6 @@ import (
 	"testing"
 	"time"
 
-	"cloud.google.com/go/storage"
-	"google.golang.org/api/option"
-
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/journal"
@@ -33,7 +30,6 @@ import (
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/gcs"
 	"github.com/varveio/swath/objfile/gcs/gcsfake"
-	"google.golang.org/api/googleapi"
 )
 
 // Fault schedules of a dataset in a bucket: commits whose outcome is
@@ -159,7 +155,10 @@ func TestRemoteDelayedCommit(t *testing.T) {
 			return nil, io.ErrUnexpectedEOF
 		})
 		out := &RemoteOutput{Location: "gs://" + dstBucket + "/http", Open: func(ctx context.Context, s *dataset.UploadStats) (*dataset.Remote, func() error, error) {
-			c, err := storage.NewClient(ctx, option.WithEndpoint(srv.URL+"/storage/v1/"), option.WithoutAuthentication(), option.WithHTTPClient(&http.Client{Transport: tr}))
+			c, err := gcs.NewClient(gcs.ClientOptions{
+				Endpoint:   srv.URL + "/storage/v1/",
+				HTTPClient: &http.Client{Transport: tr},
+			})
 			if err != nil {
 				return nil, nil, err
 			}
@@ -273,7 +272,10 @@ func TestRemoteSessionSecrecy(t *testing.T) {
 				return http.DefaultTransport.RoundTrip(q)
 			})
 			out := &RemoteOutput{Location: "gs://" + dstBucket + "/s", Open: func(ctx context.Context, s *dataset.UploadStats) (*dataset.Remote, func() error, error) {
-				c, err := storage.NewClient(ctx, option.WithEndpoint(srv.URL+"/storage/v1/"), option.WithoutAuthentication(), option.WithHTTPClient(&http.Client{Transport: tr}))
+				c, err := gcs.NewClient(gcs.ClientOptions{
+					Endpoint:   srv.URL + "/storage/v1/",
+					HTTPClient: &http.Client{Transport: tr},
+				})
 				if err != nil {
 					return nil, nil, err
 				}
@@ -559,7 +561,7 @@ func (w *mixedWriter) PutIfAbsent(ctx context.Context, n string, b []byte) (objf
 		w.pending = bytes.Clone(b)
 		return objfile.Receipt{}, objfile.ErrUnresolved
 	}
-	return objfile.Receipt{}, &googleapi.Error{Code: http.StatusForbidden}
+	return objfile.Receipt{}, errors.New("403 Forbidden")
 }
 
 // TestRemoteAmbiguityKept: once any creation of the manifest failed

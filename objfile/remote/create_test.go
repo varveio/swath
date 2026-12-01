@@ -25,8 +25,6 @@ import (
 	"testing"
 	"time"
 
-	"cloud.google.com/go/storage"
-
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/azblob"
 	"github.com/varveio/swath/objfile/azblob/azfake"
@@ -212,7 +210,7 @@ func TestOpenDestinationTokenBounded(t *testing.T) {
 // reading and writing, while the same key given as CredentialsFile, whose
 // requests go through the client RequestTimeout bounds, fails.
 func TestGCSDefaultCredentialsKeepLibraryClient(t *testing.T) {
-	if c := gcsDetectOptions(storage.ScopeReadOnly).Client; c != nil {
+	if c := gcsDetectOptions(gcs.ScopeReadOnly).Client; c != nil {
 		t.Fatal("credentials are detected with a client of ours")
 	}
 	f := gcsfake.New("bkt")

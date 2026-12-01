@@ -1,12 +1,11 @@
 # The list clients
 
-S3, GCS and Azure Blob each list through a client built on the vendor's SDK service client:
+S3 and Azure Blob each list through a client built on the vendor's SDK service client, while GCS lists directly over the GCS JSON API (`net/http`):
 `internal/source/s3/client` over `service/s3` (ListObjectsV2 and ListObjectVersions; HeadObject and HeadBucket for
 the library's lookups, [library.md](../library.md)),
-`internal/source/gcs/client` over Google's generated `google.golang.org/api/storage/v1` (`objects.list`), and
+`internal/source/gcs/client` directly over GCS's JSON API v1 (`objects.list`, `objects.get`, `buckets.get`), and
 `internal/source/azblob/client` over `sdk/storage/azblob` v1.8.3 (List Blobs and Get Account Information; Get Blob
-Properties for the library's lookups). The SDK
-sends the request; Swath keeps what a listing tool must guarantee and the SDKs do not. The providers above the
+Properties for the library's lookups). Swath keeps what a listing tool must guarantee across all three. The providers above the
 clients are described in [providers.md](providers.md) and the page of each provider.
 
 ## What the SDK owns
@@ -25,8 +24,8 @@ clients are described in [providers.md](providers.md) and the page of each provi
 
 ## What Swath keeps
 
-- **One retry owner.** Every SDK client is built with its retries off (`aws.NopRetryer`; the generated GCS `Do`
-  makes one request; azcore `MaxRetries: -1`), so one SDK call is one attempt. `objhttp.Do` retries with
+- **One retry owner.** Every client makes one HTTP request per attempt (`aws.NopRetryer`; GCS direct `net/http`
+  makes one request; azcore `MaxRetries: -1`). `objhttp.Do` retries with
   full-jitter backoff, honors a provider-supplied `Retry-After`, admits each attempt through the limiter and
   the request rate, counts attempts, retries, throttles, timeouts and parse failures, and hands an exhausted
   engine listing failure to the engine, whose `Description.Requeue` is `objhttp.Requeue`: only an exhausted
@@ -86,7 +85,7 @@ clients are described in [providers.md](providers.md) and the page of each provi
   answer's, which describes the object and goes up unchanged. Guard failures are `*GuardError`, recovered through `objhttp.Cause`,
   so the wrapping `url.Error` is never mistaken for a retryable connection failure.
   Guard validation is only part of page validation: S3 scans its captured listing body after the SDK
-  call; GCS decodes in the SDK, then maps and validates rows; Azure checks the XML or Arrow envelope in the
+  call; GCS decodes its captured JSON body directly, then maps and validates rows; Azure checks the XML or Arrow envelope in the
   Guard (by `Content-Type`: `Validate` sees the status, headers and body), then checks and maps the SDK result.
   Malformed-page failures can therefore occur after the
   Guard delivers status 200. A captured 200 does not certify a valid listing page.
@@ -94,7 +93,7 @@ clients are described in [providers.md](providers.md) and the page of each provi
   requests go. Azure drops the `Location` header before `net/http` sees it, so a malformed one never reaches an
   error.
 - **The transport pool** (`objhttp.Pool`): see [pool construction](#pool-construction). S3 takes one client;
-  GCS and Azure size their pools by workers and rotate their SDK services.
+  GCS rotates pooled HTTP clients and Azure rotates its SDK services.
 - **Secret-safe diagnostics.** [Endpoint validation](#endpoint-validation) refuses credential-bearing
   endpoint URLs before they can be recorded. `registry.RedactArgv`, shared by the command and listing,
   replaces every URL flag declared by the shared flag groups (`registry.FlagGroup.URLs`, currently
@@ -109,8 +108,8 @@ clients are described in [providers.md](providers.md) and the page of each provi
   replacing each credential-bearing value with `[redacted]`; clean values are shown unchanged.
   Display redaction leaves the journal on disk and identity comparison unchanged.
   The SAS is scrubbed by parameter name from every error's code and message, 400 query echoes and SDK decoder
-  errors included (`TestSASRedacted`, `TestScrubSASParameters`, `TestRedactedRefusal`). The SDKs' own logs, which quote request headers or URLs, are off: S3 and GCS give their
-  clients a logger that discards everything (`logging.Nop` for S3; `gcs/client` `TestSDKLogsNothing`), and the command turns azcore's off at startup
+  errors included (`TestSASRedacted`, `TestScrubSASParameters`, `TestRedactedRefusal`). The SDKs' own logs, which quote request headers or URLs, are off: S3 gives its
+  client a logger that discards everything (`logging.Nop`), GCS emits no SDK debug logs (`gcs/client` `TestSDKLogsNothing`), and the command turns azcore's off at startup
   (`TestAzureSDKLogSuppressed`).
 - **Identity and admission.** The resume identity is the inputs the listing was asked with (bucket or container,
   prefix, endpoint, region, addressing flags), not a resolver's route; each provider page lists its fields.
@@ -128,10 +127,9 @@ only: S3 `NoSuchBucket`, GCS's 404 `notFound` to objects.list, Azure `ContainerN
 without a label. Each provider's `Failure` method in its `classify.go` produces the signals from status and code,
 held by the shared contract `objhttptest.Contract` that every client passes (`TestRetryContract`).
 
-**The User-Agent.** Swath's product token (`buildinfo.UserAgent`, `swath/<version>`) comes first and the SDK's own
-string follows, as the Java tool's `USER_AGENT_PREFIX` does: S3 through a build middleware inserted after the
-SDK's, GCS by setting the header before the generated client's, Azure through azcore's telemetry policy
-(`TelemetryOptions.ApplicationID`, which azcore cuts to 24 bytes; a development token is 23). `TestUserAgent`,
+**The User-Agent.** Swath's product token (`buildinfo.UserAgent`, `swath/<version>`) comes first; S3 and Azure follow it with the SDK's own
+string (S3 through a build middleware inserted after the SDK's, Azure through azcore's telemetry policy
+`TelemetryOptions.ApplicationID`, which azcore cuts to 24 bytes; a development token is 23), while GCS's direct HTTP client sends `buildinfo.UserAgent` alone. `TestUserAgent`,
 `TestCredentialsAndHeaders` and `TestServiceVersionPinned` pin it.
 
 ## Endpoint validation
@@ -201,7 +199,7 @@ aligned with what the SDK received. A non-2xx with a cut body is still delivered
 `Body` holds the 2xx bytes accepted by the Guard; `Replace`, when set by validation's owner, is the minimal envelope the
 SDK decodes instead. `TestCaptureDelivery` and `TestCaptureWithoutAnswer` in `source/objhttp` pin the timing.
 
-GCS uses the capture directly for SDK errors and success status. Azure retains its per-attempt `sent` state
+GCS uses the capture directly for error bodies and success status. Azure retains its per-attempt `sent` state
 for a scrubbed URL and decoder checks; S3 uses `Body` / `Replace` for its scanner.
 The captured URL is not a diagnostic redaction boundary: each client must sanitize it before retaining it
 in an error.
@@ -213,8 +211,8 @@ in an error.
 configuration, and with `trust` (`source.Trust.Config`: `--ca-bundle`'s roots, or `--no-verify-ssl`) the roots
 and whether they are verified; a supplied client keeps its own TLS settings. Transports share that cache, set `MaxIdleConns` to 0 (no global idle cap) and
 `MaxIdleConnsPerHost` to 1,024. The size is `ceil(workers/16)`, clamped to 1..8: below a server's HTTP/2
-stream limit a single transport uses one connection. S3 calls `Pool(1, ...)[0]`; GCS rotates generated
-services; Azure rotates corresponding service and HTTP-client slices. Selection stays provider-owned.
+stream limit a single transport uses one connection. S3 calls `Pool(1, ...)[0]`; GCS rotates pooled HTTP
+clients; Azure rotates corresponding service and HTTP-client slices. Selection stays provider-owned.
 
 With a supplied HTTP client the pool is one copy of it, preserving its timeout and transport (the default
 transport when nil) and leaving the original unchanged. Every returned client refuses redirects. Each
@@ -295,8 +293,8 @@ the SDK resolves it, to the region's FIPS host; the identity records the region 
 
 ## GCS decoding
 
-The generated client decodes the page, and Swath checks what it decodes. The Guard's validation rejects a 200 that
-carries a top-level `error` member (`"error": null` included), which the generated decoder would drop; a body is
+Swath's direct JSON API client decodes the page into its wire structs and checks every field (accepting both GCS's quoted decimal strings and bare JSON integers for `size`, `generation`, and `metageneration`, so emulators work too). The Guard's validation rejects a 200 that
+carries a top-level `error` member (`"error": null` included); a body is
 parsed for that only when it can hold one (a backslash, or `"error"` in any letter case). The decoded page must
 have `kind == "storage#objects"` (the fields selector, sent on Google's endpoint only, starts with `kind`, so an
 empty listing names it too): a `{}` body is a parse failure, not an empty page. Every item must be present; a size

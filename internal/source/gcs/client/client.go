@@ -1,12 +1,11 @@
 // Copyright 2026 Varve Systems Ltd
 // SPDX-License-Identifier: Apache-2.0
 
-// Package client lists Cloud Storage buckets through Google's generated
-// JSON API client (google.golang.org/api/storage/v1): objects.list, and
-// objects.get and buckets.get for a lookup, one call per attempt, with
-// OAuth2 credentials from golang.org/x/oauth2/google (or none), counted
-// retries with full-jitter backoff (objhttp.Do; the generated Do sends one
-// request and never retries), and typed errors.
+// Package client lists Cloud Storage buckets through direct net/http calls to
+// the Cloud Storage JSON API v1: objects.list, and objects.get and
+// buckets.get for a lookup, one call per attempt, with OAuth2 credentials
+// from golang.org/x/oauth2/google (or none), counted retries with
+// full-jitter backoff (objhttp.Do), and typed errors.
 //
 // Every response passes an objhttp.Guard first (16 MiB success bodies,
 // 64 KiB error bodies, the original body closed); a 200 must decode to the
@@ -29,8 +28,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -39,8 +38,6 @@ import (
 	"cloud.google.com/go/compute/metadata"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
-	"google.golang.org/api/option"
-	storage "google.golang.org/api/storage/v1"
 
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/objhttp"
@@ -146,9 +143,9 @@ func (e *Error) Error() string {
 // Client lists Cloud Storage buckets; safe for concurrent use.
 type Client struct {
 	cfg      Config
-	endpoint string             // the JSON API base, with a trailing slash
-	svc      []*storage.Service // one per pooled transport, over its Guard; requests round-robin (pick)
-	pool     []*http.Client     // the pooled transports' clients (CloseIdleConnections)
+	endpoint string         // the JSON API base, with a trailing slash
+	base     *url.URL       // normalized base URL for request resolution
+	http     []*http.Client // one per pooled transport, over its Guard; requests round-robin (pick)
 	next     atomic.Uint64
 	ts       *tokensource.Shared // nil: anonymous
 	source   string
@@ -189,7 +186,13 @@ func newClient(ctx context.Context, cfg Config, finder credentialFinder, pool []
 	if err != nil {
 		return nil, err
 	}
-	c := &Client{cfg: cfg, endpoint: ep, pool: pool, source: "anonymous",
+	base, err := url.Parse(ep)
+	if err != nil {
+		return nil, err
+	}
+	base = base.ResolveReference(&url.URL{Path: "."})
+	base.RawPath = ""
+	c := &Client{cfg: cfg, endpoint: ep, base: base, source: "anonymous",
 		Meter: objhttp.NewMeter(cfg.Retry)}
 	// The token source keeps this context for every refresh: it must
 	// outlive New's caller's deadline. The attempt deadline bounds the wait
@@ -222,39 +225,25 @@ func newClient(ctx context.Context, cfg Config, finder credentialFinder, pool []
 	for _, hc := range pool {
 		g := *hc // keeps the pool's no-redirect policy
 		g.Transport = &objhttp.Guard{Next: hc.Transport, Validate: validate}
-		svc, err := storage.NewService(ctx, option.WithHTTPClient(&g), option.WithEndpoint(c.endpoint),
-			option.WithLogger(quiet))
-		if err != nil {
-			return nil, err
-		}
-		c.svc = append(c.svc, svc)
+		c.http = append(c.http, &g)
 	}
 	return c, nil
 }
-
-// quiet is the generated client's logger: it emits nothing. The default
-// one, switched on by GOOGLE_SDK_GO_LOGGING_LEVEL, writes every request's
-// headers to stderr unredacted, the Authorization header this client sets
-// included, and every response body.
-var quiet = slog.New(slog.DiscardHandler)
 
 // Endpoint is the JSON API base a client built with ep sends to, and the
 // form the resume identity records: DefaultEndpoint for "", an http(s) URL
 // with a host and no user information (a password would be recorded), its
 // path's escapes kept as given and a literal trailing slash added when the
 // escaped path has none (so "tenant%2F" is the base "tenant%2F/", not a base
-// whose last segment the generated client's relative resolution would
-// drop). A path holding a URI-template brace, literal or escaped (%7B, %7D),
-// is refused: the generated client expands the request path as a template,
-// which panics on an empty expression and drops a named one.
+// whose last segment relative resolution would drop). A path holding a
+// URI-template brace, literal or escaped (%7B, %7D), is refused.
 //
-// The generated client resolves the request path against the base (dot
-// segments removed: "/a/../storage/v1/" sends to "/storage/v1/...") and
-// then re-escapes the decoded path, so an escaped separator is sent as a
-// separator ("/proxy%2Ftenant/storage/v1/" sends to
-// "/proxy/tenant/storage/v1/..."). Two such spellings record different
-// identities for one destination, which refuses a resume that would have
-// been safe; never the converse.
+// Requests resolve against the base (dot segments removed:
+// "/a/../storage/v1/" sends to "/storage/v1/...") and then re-escape the
+// decoded base path, so an escaped separator is sent as a separator
+// ("/proxy%2Ftenant/storage/v1/" sends to "/proxy/tenant/storage/v1/...").
+// Two such spellings record different identities for one destination, which
+// refuses a resume that would have been safe; never the converse.
 func Endpoint(ep string) (string, error) {
 	if ep == "" {
 		ep = DefaultEndpoint
@@ -264,7 +253,7 @@ func Endpoint(ep string) (string, error) {
 		return "", err
 	}
 	if strings.ContainsAny(u.Path, "{}") {
-		return "", source.Unsupported(fmt.Errorf("endpoint %q: a path with { or } (escaped or not) is a URI template to the generated client", ep))
+		return "", source.Unsupported(fmt.Errorf("endpoint %q: a path with { or } (escaped or not) is not supported", ep))
 	}
 	if p := u.EscapedPath(); !strings.HasSuffix(p, "/") {
 		u.Path, u.RawPath = u.Path+"/", p+"/"
@@ -272,14 +261,43 @@ func Endpoint(ep string) (string, error) {
 	return u.String(), nil
 }
 
+// requestURL builds a request URL under c.base by appending path segments
+// (each segment escaped independently so slashes and reserved characters in
+// an object name stay within their segment) and setting RawQuery.
+func (c *Client) requestURL(q url.Values, segments ...string) *url.URL {
+	u := *c.base
+	var path, raw strings.Builder
+	path.WriteString(u.Path)
+	raw.WriteString(u.EscapedPath())
+	for i, seg := range segments {
+		if i > 0 {
+			path.WriteByte('/')
+			raw.WriteByte('/')
+		}
+		path.WriteString(seg)
+		raw.WriteString(escapeSegment(seg))
+	}
+	u.Path = path.String()
+	u.RawPath = raw.String()
+	u.RawQuery = q.Encode()
+	return &u
+}
+
+// escapeSegment percent-encodes every byte outside RFC 3986 unreserved
+// characters (ALPHA, DIGIT, '-', '.', '_', '~'), escaping spaces as %20
+// and reserved characters ('/', '+', '&', '=', '#', '?', '%', ...) so an
+// object name stays within one path segment.
+func escapeSegment(s string) string {
+	return strings.ReplaceAll(url.QueryEscape(s), "+", "%20")
+}
+
 // Transports is the size of the client's transport pool (1 with a supplied
 // HTTPClient): the report's transport.pool_size.
-func (c *Client) Transports() int { return len(c.svc) }
+func (c *Client) Transports() int { return len(c.http) }
 
-// pick is the index of the transport (and service) the next request
-// takes, round-robin.
+// pick is the index of the pooled client the next request takes, round-robin.
 func (c *Client) pick() int {
-	return int((c.next.Add(1) - 1) % uint64(len(c.svc)))
+	return int((c.next.Add(1) - 1) % uint64(len(c.http)))
 }
 
 // transientToken: the token endpoint's or the metadata server's 5xx, 408

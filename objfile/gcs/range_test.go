@@ -21,9 +21,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"cloud.google.com/go/storage"
-	"google.golang.org/api/option"
-
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/gcs"
 	"github.com/varveio/swath/objfile/internal/objfiletest"
@@ -35,7 +32,7 @@ import (
 func misserve(t *testing.T, data []byte, serve func(w http.ResponseWriter, start, end int, attempt int32)) string {
 	var attempts atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/storage/v1/") {
+		if strings.HasPrefix(r.URL.Path, "/storage/v1/") && r.URL.Query().Get("alt") != "media" {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]string{"bucket": bucket, "name": "obj", "size": strconv.Itoa(len(data)), "generation": "7"})
 			return
@@ -62,24 +59,18 @@ func partial(w http.ResponseWriter, data []byte, first, last int) {
 
 // TestServedRange: a read returns exactly the requested bytes of the pinned
 // object or fails, when the store ignores the range or serves another one,
-// on the first request (gcs.New, which checks the reader's start offset) and
-// on the request the SDK's reader sends on its own for the rest of a body cut
-// short (ranged.Transport on the client, as remote.Open builds it; varve's
-// TestGCSClientRejectsUnboundedResponses and rangeTransport).
+// both on the first request and when objfile requests the rest of a body cut
+// short. Both plain and guarded clients reject shifted/ignored ranges and
+// never silently reopen cut bodies.
 func TestServedRange(t *testing.T) {
 	data := objfiletest.Data(1<<16, 3)
 	const off, n = 1000, 4000
 	const exact, fails, wrong = "exact", "fails", "wrong bytes"
 	for _, c := range []struct {
-		name string
-		// unguarded and guarded are the outcome without and with the
-		// transport.
+		name               string
 		unguarded, guarded string
-		// cut: the first body is cut part way, and the rest is requested
-		// by the SDK itself without the transport, by objfile (a second
-		// range request of its own) with it.
-		cut   bool
-		serve func(w http.ResponseWriter, start, end int, attempt int32)
+		cut                bool
+		serve              func(w http.ResponseWriter, start, end int, attempt int32)
 	}{
 		{"exact", exact, exact, false, func(w http.ResponseWriter, start, end int, _ int32) { partial(w, data, start, end) }},
 		{"ignored", fails, fails, false, func(w http.ResponseWriter, _, _ int, _ int32) {
@@ -94,19 +85,13 @@ func TestServedRange(t *testing.T) {
 			}
 			partial(w, data, start, end)
 		}},
-		// The SDK checks only the status of the request it sends for the
-		// rest: without the transport the read returns another range's bytes.
-		{"cut, then the rest shifted", wrong, fails, true, func(w http.ResponseWriter, start, end int, attempt int32) {
+		{"cut, then the rest shifted", fails, fails, true, func(w http.ResponseWriter, start, end int, attempt int32) {
 			if attempt == 1 {
 				cut(w, data, start, end, 2)
 				return
 			}
 			partial(w, data, start+1, end+1)
 		}},
-		// An object stored with Content-Encoding: gzip, read as stored:
-		// without the transport the SDK requests the rest itself and reads
-		// that 206 from its start; with it the cut body ends and objfile
-		// requests the rest.
 		{"gzip, cut at a quarter, then the rest", exact, exact, true, func(w http.ResponseWriter, start, end int, attempt int32) {
 			w.Header().Set("Content-Encoding", "gzip")
 			if attempt == 1 {
@@ -119,11 +104,14 @@ func TestServedRange(t *testing.T) {
 		for _, guard := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/guarded=%t", c.name, guard), func(t *testing.T) {
 				url := misserve(t, data, c.serve)
-				opts := []option.ClientOption{option.WithEndpoint(url + "/storage/v1/"), option.WithoutAuthentication()}
+				var tr http.RoundTripper = http.DefaultTransport
 				if guard {
-					opts = append(opts, option.WithHTTPClient(&http.Client{Transport: ranged.Transport(http.DefaultTransport)}))
+					tr = ranged.Transport(tr)
 				}
-				client, err := storage.NewClient(context.Background(), opts...)
+				client, err := gcs.NewClient(gcs.ClientOptions{
+					Endpoint:   url + "/storage/v1/",
+					HTTPClient: &http.Client{Transport: tr},
+				})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -149,8 +137,8 @@ func TestServedRange(t *testing.T) {
 				if got != want {
 					t.Fatalf("read: %s (%v), want %s", got, err, want)
 				}
-				wantReqs := 1 // the first; the SDK requests the rest itself
-				if c.cut && guard {
+				wantReqs := 1
+				if c.cut {
 					wantReqs = 2 // the first and objfile's request for the rest
 				}
 				if reqs := obs.Count(objfile.RangeRequest); c.cut && reqs != wantReqs {
@@ -178,7 +166,7 @@ func cut(w http.ResponseWriter, data []byte, start, end, part int) {
 func wholeServer(t *testing.T, data []byte, whole func(w http.ResponseWriter, r *http.Request, attempt int32)) string {
 	var attempts atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/storage/v1/") {
+		if strings.HasPrefix(r.URL.Path, "/storage/v1/") && r.URL.Query().Get("alt") != "media" {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]string{"bucket": bucket, "name": "obj", "size": strconv.Itoa(len(data)), "generation": "7"})
 			return
@@ -202,18 +190,19 @@ func wholeServer(t *testing.T, data []byte, whole func(w http.ResponseWriter, r 
 	return srv.URL
 }
 
-func wholeClient(t *testing.T, url string, guard bool) *storage.Client {
+func wholeClient(t *testing.T, url string, guard bool) *gcs.Client {
 	return wholeClientOver(t, url, guard, http.DefaultTransport)
 }
 
 // wholeClientOver is wholeClient over base.
-func wholeClientOver(t *testing.T, url string, guard bool, base http.RoundTripper) *storage.Client {
-	opts := []option.ClientOption{option.WithEndpoint(url + "/storage/v1/"), option.WithoutAuthentication()}
+func wholeClientOver(t *testing.T, url string, guard bool, base http.RoundTripper) *gcs.Client {
 	if guard {
 		base = ranged.Transport(base)
 	}
-	opts = append(opts, option.WithHTTPClient(&http.Client{Transport: base}))
-	client, err := storage.NewClient(context.Background(), opts...)
+	client, err := gcs.NewClient(gcs.ClientOptions{
+		Endpoint:   url + "/storage/v1/",
+		HTTPClient: &http.Client{Transport: base},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,10 +211,8 @@ func wholeClientOver(t *testing.T, url string, guard bool, base http.RoundTrippe
 }
 
 // TestReadObjectCut: a whole-object read of a gzip-labelled object whose
-// body is cut at a quarter reads the object at its generation. Without the
-// transport the SDK requests the rest itself and reads that 206 from its
-// start; with it the body ends where it was cut, and ReadObject reads the
-// rest as a checked ranged read of its own.
+// body is cut at a quarter reads the object at its generation, resuming the
+// rest via objfile's checked ranged read for both plain and guarded clients.
 func TestReadObjectCut(t *testing.T) {
 	data := objfiletest.Data(10000, 4) // a quarter is not a multiple of Data's period
 	for _, guard := range []bool{false, true} {
@@ -244,10 +231,7 @@ func TestReadObjectCut(t *testing.T) {
 		if err != nil || !bytes.Equal(b, data) || id != "7" {
 			t.Fatalf("ReadObject of a cut body (guarded=%t): %d bytes, %q, %v; want the object", guard, len(b), id, err)
 		}
-		wantReqs := 0 // the SDK requests the rest itself
-		if guard {
-			wantReqs = 1 // objfile's request for the rest
-		}
+		const wantReqs = 1 // objfile's checked ranged request for the rest
 		if reqs := obs.Count(objfile.RangeRequest); reqs != wantReqs {
 			t.Fatalf("ReadObject of a cut body (guarded=%t): objfile made %d range requests for the rest, want %d", guard, reqs, wantReqs)
 		}
@@ -263,45 +247,48 @@ func TestReadObjectChunked(t *testing.T) {
 		w.(http.Flusher).Flush() // headers sent with no length: the body is chunked
 		_, _ = w.Write(data)
 	})
-	o := gcs.New(wholeClient(t, url, true), bucket).(objfile.ObjectReader)
-	if b, _, err := o.ReadObject(context.Background(), "obj", 1<<20); err != nil || !bytes.Equal(b, data) {
-		t.Fatalf("ReadObject of a chunked answer = %d bytes, %v; want %d", len(b), err, len(data))
-	}
-	if _, _, err := o.ReadObject(context.Background(), "obj", 4999); !errors.Is(err, objfile.ErrTooLarge) {
-		t.Fatalf("ReadObject of a chunked answer over the limit = %v", err)
+	for _, guard := range []bool{false, true} {
+		o := gcs.New(wholeClient(t, url, guard), bucket).(objfile.ObjectReader)
+		if b, _, err := o.ReadObject(context.Background(), "obj", 1<<20); err != nil || !bytes.Equal(b, data) {
+			t.Fatalf("ReadObject of a chunked answer (guarded=%t) = %d bytes, %v; want %d", guard, len(b), err, len(data))
+		}
+		if _, _, err := o.ReadObject(context.Background(), "obj", 4999); !errors.Is(err, objfile.ErrTooLarge) {
+			t.Fatalf("ReadObject of a chunked answer over the limit (guarded=%t) = %v", guard, err)
+		}
 	}
 
 	// A chunked body broken part way, or cancelled part way (once the client
 	// has read some of the body), is a failure, not the object: its end is
-	// not the object's end. (Without the transport the SDK requests the rest
-	// itself, as the package says.)
-	for _, c := range []struct {
-		name   string
-		cancel bool
-	}{{"aborted", false}, {"cancelled", true}} {
-		ctx, cancel := context.WithCancel(context.Background())
-		url := wholeServer(t, data, func(w http.ResponseWriter, r *http.Request, _ int32) {
-			w.WriteHeader(http.StatusOK)
-			w.(http.Flusher).Flush()
-			_, _ = w.Write(data[:1000])
-			w.(http.Flusher).Flush()
+	// not the object's end.
+	for _, guard := range []bool{false, true} {
+		for _, c := range []struct {
+			name   string
+			cancel bool
+		}{{"aborted", false}, {"cancelled", true}} {
+			ctx, cancel := context.WithCancel(context.Background())
+			url := wholeServer(t, data, func(w http.ResponseWriter, r *http.Request, _ int32) {
+				w.WriteHeader(http.StatusOK)
+				w.(http.Flusher).Flush()
+				_, _ = w.Write(data[:1000])
+				w.(http.Flusher).Flush()
+				if c.cancel {
+					<-r.Context().Done() // until the client, cancelled reading the body, has gone
+				}
+				panic(http.ErrAbortHandler)
+			})
+			base := http.RoundTripper(http.DefaultTransport)
 			if c.cancel {
-				<-r.Context().Done() // until the client, cancelled reading the body, has gone
+				base = onBodyRead{base: base, read: cancel} // cancelled as the body streams
 			}
-			panic(http.ErrAbortHandler)
-		})
-		base := http.RoundTripper(http.DefaultTransport)
-		if c.cancel {
-			base = onBodyRead{base: base, read: cancel} // cancelled as the body streams
+			b, _, err := gcs.New(wholeClientOver(t, url, guard, base), bucket).(objfile.ObjectReader).ReadObject(ctx, "obj", 1<<20)
+			if err == nil {
+				t.Fatalf("%s chunked answer (guarded=%t): ReadObject = %d bytes, nil; want an error", c.name, guard, len(b))
+			}
+			if c.cancel && !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancelled chunked answer (guarded=%t): %v, want context.Canceled", guard, err)
+			}
+			cancel()
 		}
-		b, _, err := gcs.New(wholeClientOver(t, url, true, base), bucket).(objfile.ObjectReader).ReadObject(ctx, "obj", 1<<20)
-		if err == nil {
-			t.Fatalf("%s chunked answer: ReadObject = %d bytes, nil; want an error", c.name, len(b))
-		}
-		if c.cancel && !errors.Is(err, context.Canceled) {
-			t.Fatalf("cancelled chunked answer: %v, want context.Canceled", err)
-		}
-		cancel()
 	}
 }
 
@@ -334,8 +321,7 @@ func (b *readSignal) Read(p []byte) (int, error) {
 }
 
 // TestReadObjectChecksum: a whole-object answer whose bytes do not match
-// its x-goog-hash crc32c fails ReadObject. The SDK's reader checks the
-// checksum only at the body's end, which ReadObject reads to.
+// its x-goog-hash crc32c fails ReadObject.
 func TestReadObjectChecksum(t *testing.T) {
 	data := objfiletest.Data(5000, 6)
 	for _, c := range []struct {

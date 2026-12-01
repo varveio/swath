@@ -58,7 +58,7 @@ largest gauge value), never the last finite edge, which would read as a bound (`
 buckets themselves are not counters: 157 rows would swamp the report for the four numbers a reader uses. The built client's [`objhttp.Meter`](clients.md#retry-policy-and-accounting) owns these readings.
 Attempt timing starts after credential readiness and covers the SDK call, including Guard body
 handling and any decoding the SDK performs, on success or failure. It excludes S3's subsequent
-scan of the captured listing body and GCS's row mapping and validation after SDK decoding.
+scan of the captured listing body and GCS's JSON decoding, row mapping and validation.
 A delivered status 200 alone does not certify a valid page; see
 [capture timing](clients.md#capture-timing). Admission feedback measures the attempt callback, including credential waits, and excludes
 limiter/rate waits ([request admission](clients.md#request-admission)).
