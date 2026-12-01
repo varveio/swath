@@ -524,6 +524,33 @@ func TestDescribe(t *testing.T) {
 	}
 }
 
+func TestDescribePlacementWithoutKind(t *testing.T) {
+	fake := gcstest.NewStrict(nil)
+	fake.BucketResource = func(string) map[string]any {
+		return map[string]any{"location": "US", "locationType": "multi-region"}
+	}
+	sent := &requests{}
+	endpoint := serve(t, sent.record(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		response := httptest.NewRecorder()
+		fake.ServeHTTP(response, r)
+		w.Header().Set("Content-Type", response.Header().Get("Content-Type"))
+		w.WriteHeader(response.Code)
+		// Remove the fake encoder's trailing newline to match the wire fixture.
+		fmt.Fprint(w, strings.TrimSuffix(response.Body.String(), "\n"))
+	})))
+	src := open(t, endpoint, "example-bucket")
+
+	got, err := src.Describe(t.Context())
+	if err != nil || got.Location != "us" || got.LocationKind != "multi-region" {
+		t.Errorf("Describe location = %q, kind = %q, error = %v, want us, multi-region, nil",
+			got.Location, got.LocationKind, err)
+	}
+	want := []string{"GET /storage/v1/b/example-bucket"}
+	if got := sent.list(); !slices.Equal(got, want) {
+		t.Errorf("requests = %v, want %v", got, want)
+	}
+}
+
 func TestDescribeErrors(t *testing.T) {
 	for _, tc := range []struct {
 		status int

@@ -90,6 +90,10 @@ func locationResource(b *wireLocation) (BucketPlacement, error) {
 	if b == nil {
 		return BucketPlacement{}, fmt.Errorf("%w: a 200 that is not a bucket resource", objhttp.ErrSyntax)
 	}
+	// A partial bucket response can carry placement without a resource kind.
+	if b.Kind == "" && (b.Location != "" || b.LocationType != "" || len(b.CustomPlacementConfig.DataLocations) != 0) {
+		return b.BucketPlacement, nil
+	}
 	if _, err := bucketResource(&b.wireBucket); err != nil {
 		return BucketPlacement{}, err
 	}
