@@ -75,6 +75,9 @@ func TestPlacementErrorDNSCause(t *testing.T) {
 	if !errors.Is(err, listing.ErrUnavailable) {
 		t.Errorf("placement error lost its class: %v", err)
 	}
+	if got, want := err.Error(), listing.ErrUnavailable.Error(); got != want {
+		t.Errorf("placement message = %q, want %q", got, want)
+	}
 	for _, diagnostic := range []string{original.Name, original.Server, original.Err} {
 		if strings.Contains(err.Error(), diagnostic) {
 			t.Errorf("placement message contains %q: %v", diagnostic, err)

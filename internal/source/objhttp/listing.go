@@ -90,12 +90,28 @@ func PlacementError(err error, provider string) error {
 	} else {
 		var dns *net.DNSError
 		if errors.As(err, &dns) {
-			f.Cause = errors.Join(class, &net.DNSError{
-				IsNotFound:  dns.IsNotFound,
-				IsTemporary: dns.IsTemporary,
-				IsTimeout:   dns.IsTimeout,
-			})
+			f.Cause = placementDNSCause{
+				class: class,
+				dns: &net.DNSError{
+					IsNotFound:  dns.IsNotFound,
+					IsTemporary: dns.IsTemporary,
+					IsTimeout:   dns.IsTimeout,
+				},
+			}
 		}
 	}
 	return &f
+}
+
+type placementDNSCause struct {
+	class error
+	dns   *net.DNSError
+}
+
+func (c placementDNSCause) Error() string {
+	return c.class.Error()
+}
+
+func (c placementDNSCause) Unwrap() []error {
+	return []error{c.class, c.dns}
 }
