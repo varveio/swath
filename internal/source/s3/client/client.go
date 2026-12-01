@@ -322,7 +322,7 @@ func (c *Client) headBucket(ctx context.Context, bucket string, placement bool) 
 		retry.MaxAttempts = 1
 	}
 	req := &awss3.HeadBucketInput{Bucket: aws.String(bucket)}
-	op := &operation{request: objfile.Request{Kind: objfile.MetadataRequest}}
+	op := &operation{request: objfile.Request{Kind: objfile.MetadataRequest}, placement: placement}
 	out, err := objhttp.Do(ctx, retry, &c.Tally, func(ctx context.Context) (*awss3.HeadBucketOutput, error) {
 		var out *awss3.HeadBucketOutput
 		answer := func([]byte) (*awss3.HeadBucketOutput, error) { return out, nil }
@@ -427,8 +427,9 @@ func attempt[T any](c *Client, ctx context.Context, op *operation, replace []byt
 // expired-token answer has renewed the credentials (auth.expired), and the
 // request each attempt reports to ctx's objfile.Observer.
 type operation struct {
-	renewed bool
-	request objfile.Request
+	renewed   bool
+	request   objfile.Request
+	placement bool
 }
 
 // begin reports an attempt to ctx's observer, when it carries one, and
@@ -444,7 +445,12 @@ func (op *operation) begin(ctx context.Context) func(bytes int64, err error) {
 	op.request.Retry = true
 	return func(bytes int64, err error) {
 		if end != nil {
-			end(objfile.RequestResult{Bytes: bytes, Err: objfile.RedactError(err)})
+			if op.placement {
+				err = objhttp.PlacementError(err, "S3")
+			} else {
+				err = objfile.RedactError(err)
+			}
+			end(objfile.RequestResult{Bytes: bytes, Err: err})
 		}
 	}
 }

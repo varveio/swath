@@ -28,7 +28,7 @@ func (c *Client) Get(ctx context.Context, bucket, name string) (*Object, error) 
 	r := &objfile.Request{Kind: objfile.MetadataRequest, Name: name}
 	target := c.getURL(bucket, name)
 	return objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (*Object, error) {
-		return exchange(c, ctx, r, target, resource)
+		return exchange(c, ctx, r, target, false, resource)
 	})
 }
 
@@ -56,7 +56,7 @@ func (c *Client) Bucket(ctx context.Context, bucket string) error {
 	r := &objfile.Request{Kind: objfile.MetadataRequest}
 	target := c.bucketURL(bucket, bucketFields)
 	_, err := objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (struct{}, error) {
-		return exchange(c, ctx, r, target, bucketResource)
+		return exchange(c, ctx, r, target, false, bucketResource)
 	})
 	return err
 }
@@ -77,7 +77,7 @@ func (c *Client) BucketPlacement(ctx context.Context, bucket string) (BucketPlac
 	retry := c.Retry
 	retry.MaxAttempts = 1
 	return objhttp.Do(ctx, retry, &c.Tally, func(ctx context.Context) (BucketPlacement, error) {
-		return exchange(c, ctx, r, target, locationResource)
+		return exchange(c, ctx, r, target, true, locationResource)
 	})
 }
 

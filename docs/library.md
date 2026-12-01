@@ -81,7 +81,8 @@ Fields stay empty when the provider cannot supply them. Each placement read make
 - A local directory has an empty description.
 
 Errors match `listing.ErrNotFound`, `listing.ErrAuth` or `listing.ErrUnavailable` with `errors.Is`.
-GCS HTTP failures report the error class and status only. Cancellation returns the context's error.
+GCS and S3 placement failures report the error class and numeric HTTP status when available, including in
+request observer results. Cancellation returns the context's error.
 
 ## Open, page, look up, close
 

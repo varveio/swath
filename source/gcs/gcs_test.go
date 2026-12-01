@@ -432,14 +432,16 @@ func TestRedaction(t *testing.T) {
 // observed is an objfile.Observer that records each request and its
 // outcome.
 type observed struct {
-	mu   sync.Mutex
-	seen []string
+	mu      sync.Mutex
+	seen    []string
+	results []objfile.RequestResult
 }
 
 func (o *observed) Begin(r objfile.Request) func(objfile.RequestResult) {
 	return func(res objfile.RequestResult) {
 		o.mu.Lock()
 		defer o.mu.Unlock()
+		o.results = append(o.results, res)
 		o.seen = append(o.seen, fmt.Sprintf("%v %q retry=%t failed=%t", r.Kind, r.Name, r.Retry, res.Err != nil))
 	}
 }
@@ -525,18 +527,10 @@ func TestDescribe(t *testing.T) {
 }
 
 func TestDescribePlacementWithoutKind(t *testing.T) {
-	fake := gcstest.NewStrict(nil)
-	fake.BucketResource = func(string) map[string]any {
-		return map[string]any{"location": "US", "locationType": "multi-region"}
-	}
 	sent := &requests{}
 	endpoint := serve(t, sent.record(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		response := httptest.NewRecorder()
-		fake.ServeHTTP(response, r)
-		w.Header().Set("Content-Type", response.Header().Get("Content-Type"))
-		w.WriteHeader(response.Code)
-		// Remove the fake encoder's trailing newline to match the wire fixture.
-		fmt.Fprint(w, strings.TrimSuffix(response.Body.String(), "\n"))
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"location":"US","locationType":"multi-region"}`)
 	})))
 	src := open(t, endpoint, "example-bucket")
 
@@ -586,15 +580,35 @@ func TestDescribeErrors(t *testing.T) {
 }
 
 func TestDescribeHTTPErrorOmitsProviderText(t *testing.T) {
-	src := open(t, serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	const body = `{"error":{"code":403,"message":"Authorization: Bearer fixture-token","errors":[{"reason":"fixture-reason"}]}}`
+	sent := &requests{}
+	endpoint := serve(t, sent.record(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
-		fmt.Fprint(w, `{"error":{"code":403,"message":"Authorization: Bearer fixture-token","errors":[{"reason":"fixture-reason"}]}}`)
-	})), "example-bucket")
+		fmt.Fprint(w, body)
+	})))
+	src := open(t, endpoint, "example-bucket")
+	wantRequest := "GET /storage/v1/b/example-bucket"
+	const wantBytes = 0
 
-	_, err := src.Describe(t.Context())
+	o := &observed{}
+	_, err := src.Describe(objfile.WithObserver(t.Context(), o))
 	want := fmt.Sprintf("%s: GCS %d", listing.ErrAuth, http.StatusForbidden)
 	if !errors.Is(err, listing.ErrAuth) || err.Error() != want {
 		t.Errorf("Describe error = %v, want %q wrapping ErrAuth", err, want)
+	}
+	if got := sent.list(); !slices.Equal(got, []string{wantRequest}) {
+		t.Errorf("requests = %v, want [%s]", got, wantRequest)
+	}
+	if len(o.results) != 1 {
+		t.Errorf("observed results = %d, want 1", len(o.results))
+	}
+	for _, res := range o.results {
+		if !errors.Is(res.Err, listing.ErrAuth) || res.Err.Error() != want {
+			t.Errorf("observed error = %v, want %q wrapping ErrAuth", res.Err, want)
+		}
+		if res.Bytes != wantBytes {
+			t.Errorf("observed bytes = %d, want %d", res.Bytes, wantBytes)
+		}
 	}
 }
 

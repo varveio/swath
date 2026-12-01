@@ -157,24 +157,14 @@ func (l *Live) Placement(ctx context.Context) (live.Description, error) {
 		return live.Description{Location: region}, nil
 	}
 
-	class := objhttp.ListingClass(err)
 	var response *client.Error
 	if errors.As(err, &response) {
 		switch response.Status {
 		case http.StatusMethodNotAllowed, http.StatusNotImplemented:
 			return live.Description{}, nil
-		case http.StatusNotFound:
-			class = listing.ErrNotFound
-		case http.StatusUnauthorized, http.StatusForbidden:
-			class = listing.ErrAuth
 		}
 	}
-	switch class {
-	case listing.ErrNotFound, listing.ErrAuth:
-	default:
-		class = listing.ErrUnavailable
-	}
-	return live.Description{}, fmt.Errorf("%w: %w", class, library(err))
+	return live.Description{}, objhttp.PlacementError(err, "S3")
 }
 
 // Lookup is HeadObject of key (live.Store): present with what the answer

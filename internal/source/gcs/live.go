@@ -135,21 +135,7 @@ func listed(o *client.Object) listing.Entry {
 func (l *Live) Placement(ctx context.Context) (live.Description, error) {
 	b, err := l.client.BucketPlacement(ctx, l.bucket)
 	if err != nil {
-		class := listing.ErrUnavailable
-		var provider *client.Error
-		if errors.As(err, &provider) {
-			switch provider.Status {
-			case http.StatusNotFound:
-				class = listing.ErrNotFound
-			case http.StatusUnauthorized, http.StatusForbidden:
-				class = listing.ErrAuth
-			}
-			return live.Description{}, fmt.Errorf("%w: GCS %d", class, provider.Status)
-		}
-		if objhttp.ListingClass(err) == listing.ErrAuth {
-			class = listing.ErrAuth
-		}
-		return live.Description{}, class
+		return live.Description{}, objhttp.PlacementError(err, "GCS")
 	}
 	return live.Description{
 		Location: b.Location, LocationKind: b.LocationType, ExtraLocations: b.CustomPlacementConfig.DataLocations,
