@@ -209,7 +209,7 @@ func newClient(ctx context.Context, cfg Config, b build) (*Client, error) {
 		}
 		return nil, fmt.Errorf("account %q: want 3 to 24 lower-case letters and digits", shown)
 	}
-	base, err := baseURL(cfg.Endpoint, cfg.Account)
+	base, err := BaseURL(cfg.Endpoint, cfg.Account)
 	if err != nil {
 		return nil, err
 	}
@@ -247,8 +247,8 @@ func (n noLocation) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
-// baseURL is the account's root URL, ending in '/'.
-func baseURL(endpoint, account string) (*url.URL, error) {
+// BaseURL is the account's root URL, ending in '/'.
+func BaseURL(endpoint, account string) (*url.URL, error) {
 	if endpoint == "" {
 		return &url.URL{Scheme: "https", Host: account + blobSuffix, Path: "/"}, nil
 	}

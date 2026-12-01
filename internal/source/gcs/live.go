@@ -131,6 +131,17 @@ func listed(o *client.Object) listing.Entry {
 	return e
 }
 
+// Placement reads the bucket's placement metadata from buckets.get.
+func (l *Live) Placement(ctx context.Context) (live.Description, error) {
+	b, err := l.client.BucketPlacement(ctx, l.bucket)
+	if err != nil {
+		return live.Description{}, objhttp.PlacementError(err, "GCS")
+	}
+	return live.Description{
+		Location: b.Location, LocationKind: b.LocationType, ExtraLocations: b.CustomPlacementConfig.DataLocations,
+	}, nil
+}
+
 // Lookup is objects.get of key (live.Store): present with what the
 // object's metadata says. GCS answers a missing object and a missing
 // bucket with the same 404, so a 404 is absent only once buckets.get shows

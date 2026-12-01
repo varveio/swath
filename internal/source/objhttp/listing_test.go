@@ -5,6 +5,9 @@ package objhttp
 
 import (
 	"errors"
+	"net"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/varveio/swath/internal/source"
@@ -45,5 +48,56 @@ func TestListingClass(t *testing.T) {
 		if !errors.Is(got, c.want) || !errors.Is(got, c.err) {
 			t.Errorf("%s: %v, want %v around the failure", c.name, got, c.want)
 		}
+	}
+}
+
+func TestPlacementErrorDNSCause(t *testing.T) {
+	original := &net.DNSError{
+		IsNotFound:  true,
+		IsTemporary: true,
+		IsTimeout:   true,
+		Name:        "secret.example",
+		Server:      "10.0.0.1",
+		Err:         "resolver diagnostic",
+	}
+	err := PlacementError(original, "provider")
+	var dns *net.DNSError
+	if !errors.As(err, &dns) {
+		t.Error("placement error has no DNS cause")
+	} else {
+		if !dns.IsNotFound || !dns.IsTemporary || !dns.IsTimeout {
+			t.Errorf("DNS flags were not preserved: %#v", dns)
+		}
+		if dns.Name != "" || dns.Server != "" || dns.Err != "" {
+			t.Errorf("DNS cause contains diagnostics: %#v", dns)
+		}
+	}
+	if !errors.Is(err, listing.ErrUnavailable) {
+		t.Errorf("placement error lost its class: %v", err)
+	}
+	if got, want := err.Error(), listing.ErrUnavailable.Error(); got != want {
+		t.Errorf("placement message = %q, want %q", got, want)
+	}
+	for _, diagnostic := range []string{original.Name, original.Server, original.Err} {
+		if strings.Contains(err.Error(), diagnostic) {
+			t.Errorf("placement message contains %q: %v", diagnostic, err)
+		}
+	}
+}
+
+func TestPlacementErrorOtherCauses(t *testing.T) {
+	err := PlacementError(errors.New("transport diagnostic"), "provider")
+	if cause := errors.Unwrap(err); cause != listing.ErrUnavailable {
+		t.Errorf("non-DNS cause = %v, want the unavailable sentinel", cause)
+	}
+
+	err = PlacementError(&Failure{
+		Status: http.StatusServiceUnavailable,
+		Cause:  &net.DNSError{Name: "secret.example"},
+	}, "provider")
+	cause := errors.Unwrap(err)
+	if errors.Unwrap(cause) != listing.ErrUnavailable ||
+		cause.Error() != listing.ErrUnavailable.Error()+": provider 503" {
+		t.Errorf("503 cause = %v, want the unavailable sentinel wrapped with provider 503", cause)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -115,6 +116,49 @@ func count(n *int64) string {
 		return "nil"
 	}
 	return strconv.FormatInt(*n, 10)
+}
+
+func TestSummarizeTargetEvidenceRefreshed(t *testing.T) {
+	ext := refreshedExt([]byte("the listing as first written"))
+	ranges := ext["refreshed_ranges"].([]map[string]any)
+	// One interval holds both the subtree and its ancestor's exact name.
+	ranges[0]["end_key_base64"] = ranges[1]["end_key_base64"]
+	ext["refreshed_ranges"] = ranges[:1]
+	inv := open(t, write(t, fixture{id: reader.LocalV1, rows: gappedTree(fTree), ext: ext}))
+	targets := []listing.Target{
+		{Key: []byte("f/"), Subtree: true},
+		{Key: []byte("f/x")},
+		{Key: []byte("e/"), Subtree: true},
+		{Subtree: true},
+	}
+	out, ev, err := inv.Summarize(context.Background(), targets, listing.SummaryOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proven(t, "target f/", out[0].Evidence, "f/")
+	proven(t, "target f/x", out[1].Evidence, "f/x")
+	want := inv.evidence()
+	for i := 2; i < len(targets); i++ {
+		if got := out[i].Evidence; !reflect.DeepEqual(got, want) {
+			t.Errorf("target %q: evidence %+v, want listing evidence %+v", targets[i].Key, got, want)
+		}
+	}
+	if !reflect.DeepEqual(ev, want) {
+		t.Errorf("aggregate evidence %+v, want listing evidence %+v", ev, want)
+	}
+}
+
+func TestSummarizeTargetEvidenceEmptyRefresh(t *testing.T) {
+	inv := refreshedSnapshot(t, gappedTree(nil, "f.txt"))
+	targets := []listing.Target{{Key: []byte("f/"), Subtree: true}, {Key: []byte("e/"), Subtree: true}}
+	out, _, err := inv.Summarize(context.Background(), targets, listing.SummaryOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := out[0]; got.State != listing.LookupAbsent || !got.Complete || got.Entries != 0 {
+		t.Fatalf("target f/: state %v, complete %v, entries %d; want absent, complete, none", got.State, got.Complete, got.Entries)
+	}
+	proven(t, "empty target f/", out[0].Evidence, "f/")
 }
 
 // TestRefreshedRangeProves: in a snapshot whose listing could not read one

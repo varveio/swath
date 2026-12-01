@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -141,6 +142,29 @@ func listed(o *client.Object) listing.Entry {
 		e.StorageClass = &class
 	}
 	return e
+}
+
+// RequestURL resolves the opened bucket's request destination without I/O.
+func (l *Live) RequestURL(ctx context.Context) (*url.URL, error) {
+	return l.client.RequestURL(ctx, l.bucket)
+}
+
+// Placement reads the region reported by HeadBucket, which uses the same
+// s3:ListBucket permission as listing a general purpose bucket.
+func (l *Live) Placement(ctx context.Context) (live.Description, error) {
+	region, err := l.client.HeadBucketRegion(ctx, l.bucket)
+	if err == nil {
+		return live.Description{Location: region}, nil
+	}
+
+	var response *client.Error
+	if errors.As(err, &response) {
+		switch response.Status {
+		case http.StatusMethodNotAllowed, http.StatusNotImplemented:
+			return live.Description{}, nil
+		}
+	}
+	return live.Description{}, objhttp.PlacementError(err, "S3")
 }
 
 // Lookup is HeadObject of key (live.Store): present with what the answer

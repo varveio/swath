@@ -84,6 +84,22 @@ func fake(t *testing.T, s *azblobtest.Store) (endpoint string, sent *requests) {
 	return fakeIn(t, "false", s)
 }
 
+func TestDescribe(t *testing.T) {
+	noCredentials(t)
+	endpoint, sent := fake(t, azblobtest.NewStore(nil))
+	src := open(t, endpoint)
+
+	got, err := src.Describe(t.Context())
+	wantURL := endpoint + "/" + account + "/"
+	if err != nil || got.Location != "" || got.LocationKind != "" || len(got.ExtraLocations) != 0 ||
+		got.RequestURL == nil || got.RequestURL.String() != wantURL {
+		t.Errorf("Describe = %+v, %v, want only %s", got, err, wantURL)
+	}
+	if seen := sent.list(); len(seen) != 0 {
+		t.Errorf("Azure requests = %v, want none", seen)
+	}
+}
+
 // fakeIn serves s as fake does, in an account whose Get Account
 // Information says x-ms-is-hns-enabled hns.
 func fakeIn(t *testing.T, hns string, s *azblobtest.Store) (endpoint string, sent *requests) {

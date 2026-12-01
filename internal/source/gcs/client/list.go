@@ -30,7 +30,7 @@ func (c *Client) List(ctx context.Context, in *ListInput) (*Page, error) {
 	r := &objfile.Request{Kind: objfile.ListRequest, Name: in.Prefix}
 	target := c.listURL(in)
 	return objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (*Page, error) {
-		return exchange(c, ctx, r, target, page)
+		return exchange(c, ctx, r, target, false, page)
 	})
 }
 
@@ -90,7 +90,7 @@ func (c *Client) listURL(in *ListInput) *url.URL {
 // credentials' token, is counted, and is reported to ctx's objfile.Observer
 // as r (observe). A non-200 status becomes an *Error; a transport, Guard or
 // decode failure is normalized accordingly.
-func exchange[T, R any](c *Client, ctx context.Context, r *objfile.Request, target *url.URL, parse func(*T) (R, error)) (R, error) {
+func exchange[T, R any](c *Client, ctx context.Context, r *objfile.Request, target *url.URL, placement bool, parse func(*T) (R, error)) (R, error) {
 	var zero R
 	actx, cancel := context.WithTimeout(ctx, c.cfg.RequestTimeout)
 	defer cancel()
@@ -108,7 +108,7 @@ func exchange[T, R any](c *Client, ctx context.Context, r *objfile.Request, targ
 		req.Header.Set("Authorization", tok.Type()+" "+tok.AccessToken)
 	}
 
-	end := observe(ctx, r)
+	end := observe(ctx, r, placement)
 	done := c.Tally.Attempt()
 	resp, err := c.http[c.pick()].Do(req)
 	done()
@@ -150,7 +150,7 @@ func outcome[T, R any](c *Client, actx, ctx context.Context, s *objhttp.Capture,
 // carries one, and returns what reports the attempt's end, with the bytes
 // of the answer read and its failure, redacted. Every attempt after the
 // first is a retry.
-func observe(ctx context.Context, r *objfile.Request) func(bytes int64, err error) {
+func observe(ctx context.Context, r *objfile.Request, placement bool) func(bytes int64, err error) {
 	o := objfile.ObserverFromContext(ctx)
 	if o == nil {
 		return func(int64, error) {}
@@ -160,7 +160,12 @@ func observe(ctx context.Context, r *objfile.Request) func(bytes int64, err erro
 	r.Retry = true
 	return func(bytes int64, err error) {
 		if end != nil {
-			end(objfile.RequestResult{Bytes: bytes, Err: objfile.RedactError(err)})
+			if placement {
+				err = objhttp.PlacementError(err, "GCS")
+			} else {
+				err = objfile.RedactError(err)
+			}
+			end(objfile.RequestResult{Bytes: bytes, Err: err})
 		}
 	}
 }

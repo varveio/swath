@@ -432,14 +432,16 @@ func TestRedaction(t *testing.T) {
 // observed is an objfile.Observer that records each request and its
 // outcome.
 type observed struct {
-	mu   sync.Mutex
-	seen []string
+	mu      sync.Mutex
+	seen    []string
+	results []objfile.RequestResult
 }
 
 func (o *observed) Begin(r objfile.Request) func(objfile.RequestResult) {
 	return func(res objfile.RequestResult) {
 		o.mu.Lock()
 		defer o.mu.Unlock()
+		o.results = append(o.results, res)
 		o.seen = append(o.seen, fmt.Sprintf("%v %q retry=%t failed=%t", r.Kind, r.Name, r.Retry, res.Err != nil))
 	}
 }
@@ -482,5 +484,151 @@ func TestObserved(t *testing.T) {
 	}
 	if !slices.Equal(obs.seen, want) {
 		t.Errorf("observed %q, want %q", obs.seen, want)
+	}
+}
+
+func TestDescribe(t *testing.T) {
+	for _, tc := range []struct {
+		name, location, locationType string
+		regions, wantRegions         []string
+	}{
+		{"regional", "US-CENTRAL1", "REGION", nil, nil},
+		{"dual region", "US", "DUAL-REGION", []string{"US-CENTRAL1", "US-EAST1"}, []string{"us-central1", "us-east1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := gcstest.NewStrict(nil)
+			fake.BucketResource = func(name string) map[string]any {
+				resource := map[string]any{
+					"kind": "storage#bucket", "name": name,
+					"location": tc.location, "locationType": tc.locationType,
+				}
+				if tc.regions != nil {
+					resource["customPlacementConfig"] = map[string]any{"dataLocations": tc.regions}
+				}
+				return resource
+			}
+			sent := &requests{}
+			endpoint := serve(t, sent.record(fake))
+			src := open(t, endpoint, "example-bucket")
+
+			got, err := src.Describe(t.Context())
+			wantLocation, wantKind := strings.ToLower(tc.location), strings.ToLower(tc.locationType)
+			wantURL := endpoint
+			if err != nil || got.Location != wantLocation || got.LocationKind != wantKind ||
+				!slices.Equal(got.ExtraLocations, tc.wantRegions) || got.RequestURL == nil || got.RequestURL.String() != wantURL {
+				t.Errorf("Describe = %+v, %v, want %s %s %v at %s", got, err, wantLocation, wantKind, tc.wantRegions, wantURL)
+			}
+			want := []string{"GET /storage/v1/b/example-bucket"}
+			if got := sent.list(); !slices.Equal(got, want) {
+				t.Errorf("requests = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestDescribePlacementWithoutKind(t *testing.T) {
+	sent := &requests{}
+	endpoint := serve(t, sent.record(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"location":"US","locationType":"multi-region"}`)
+	})))
+	src := open(t, endpoint, "example-bucket")
+
+	got, err := src.Describe(t.Context())
+	if err != nil || got.Location != "us" || got.LocationKind != "multi-region" {
+		t.Errorf("Describe location = %q, kind = %q, error = %v, want us, multi-region, nil",
+			got.Location, got.LocationKind, err)
+	}
+	want := []string{"GET /storage/v1/b/example-bucket"}
+	if got := sent.list(); !slices.Equal(got, want) {
+		t.Errorf("requests = %v, want %v", got, want)
+	}
+}
+
+func TestDescribeErrors(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		want   error
+	}{
+		{http.StatusNotFound, listing.ErrNotFound},
+		{http.StatusUnauthorized, listing.ErrAuth},
+		{http.StatusForbidden, listing.ErrAuth},
+		{http.StatusBadRequest, listing.ErrUnavailable},
+	} {
+		t.Run(strconv.Itoa(tc.status), func(t *testing.T) {
+			src := open(t, serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				fmt.Fprintf(w, `{"error":{"code":%d,"message":"fixture failure"}}`, tc.status)
+			})), "example-bucket")
+			if _, err := src.Describe(t.Context()); !errors.Is(err, tc.want) {
+				t.Errorf("Describe error = %v, want %v", err, tc.want)
+			}
+		})
+	}
+
+	t.Run("canceled", func(t *testing.T) {
+		src := open(t, serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Error("canceled call sent a request")
+			w.WriteHeader(http.StatusBadRequest)
+		})), "example-bucket")
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := src.Describe(ctx); !errors.Is(err, context.Canceled) {
+			t.Errorf("Describe error = %v, want %v", err, context.Canceled)
+		}
+	})
+}
+
+func TestDescribeHTTPErrorOmitsProviderText(t *testing.T) {
+	const body = `{"error":{"code":403,"message":"Authorization: Bearer fixture-token","errors":[{"reason":"fixture-reason"}]}}`
+	sent := &requests{}
+	endpoint := serve(t, sent.record(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, body)
+	})))
+	src := open(t, endpoint, "example-bucket")
+	wantRequest := "GET /storage/v1/b/example-bucket"
+	const wantBytes = 0
+
+	o := &observed{}
+	_, err := src.Describe(objfile.WithObserver(t.Context(), o))
+	want := fmt.Sprintf("%s: GCS %d", listing.ErrAuth, http.StatusForbidden)
+	if !errors.Is(err, listing.ErrAuth) || err.Error() != want {
+		t.Errorf("Describe error = %v, want %q wrapping ErrAuth", err, want)
+	}
+	if got := sent.list(); !slices.Equal(got, []string{wantRequest}) {
+		t.Errorf("requests = %v, want [%s]", got, wantRequest)
+	}
+	if len(o.results) != 1 {
+		t.Errorf("observed results = %d, want 1", len(o.results))
+	}
+	for _, res := range o.results {
+		if !errors.Is(res.Err, listing.ErrAuth) || res.Err.Error() != want {
+			t.Errorf("observed error = %v, want %q wrapping ErrAuth", res.Err, want)
+		}
+		if res.Bytes != wantBytes {
+			t.Errorf("observed bytes = %d, want %d", res.Bytes, wantBytes)
+		}
+	}
+}
+
+func TestDescribeDoesNotRetry(t *testing.T) {
+	fake := gcstest.NewStrict(nil)
+	sent := &requests{}
+	endpoint := serve(t, sent.record(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(sent.list()) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		fake.ServeHTTP(w, r)
+	})))
+	src := open(t, endpoint, "example-bucket")
+
+	if _, err := src.Describe(t.Context()); !errors.Is(err, listing.ErrUnavailable) {
+		t.Errorf("Describe error = %v, want %v", err, listing.ErrUnavailable)
+	}
+	want := []string{"GET /storage/v1/b/example-bucket"}
+	if got := sent.list(); !slices.Equal(got, want) {
+		t.Errorf("requests = %v, want %v", got, want)
 	}
 }
