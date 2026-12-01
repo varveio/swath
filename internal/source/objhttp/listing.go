@@ -6,6 +6,7 @@ package objhttp
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 
 	"github.com/varveio/swath/internal/source"
@@ -65,8 +66,8 @@ func Classed(err error) error {
 	return fmt.Errorf("%w: %w", ListingClass(err), err)
 }
 
-// PlacementError keeps a placement failure's classification and numeric
-// status without exposing untrusted provider diagnostics in the error chain.
+// PlacementError keeps a placement failure's classification, numeric status,
+// and DNS flags without exposing untrusted provider diagnostics in the error chain.
 func PlacementError(err error, provider string) error {
 	if err == nil {
 		return nil
@@ -86,6 +87,31 @@ func PlacementError(err error, provider string) error {
 	f.Cause = class
 	if f.Status != 0 {
 		f.Cause = fmt.Errorf("%w: %s %d", class, provider, f.Status)
+	} else {
+		var dns *net.DNSError
+		if errors.As(err, &dns) {
+			f.Cause = placementDNSCause{
+				class: class,
+				dns: &net.DNSError{
+					IsNotFound:  dns.IsNotFound,
+					IsTemporary: dns.IsTemporary,
+					IsTimeout:   dns.IsTimeout,
+				},
+			}
+		}
 	}
 	return &f
+}
+
+type placementDNSCause struct {
+	class error
+	dns   *net.DNSError
+}
+
+func (c placementDNSCause) Error() string {
+	return c.class.Error()
+}
+
+func (c placementDNSCause) Unwrap() []error {
+	return []error{c.class, c.dns}
 }
