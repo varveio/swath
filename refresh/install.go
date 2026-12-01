@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sync"
 
 	seekparquet "github.com/varveio/seekparquet/go"
@@ -68,13 +69,19 @@ func (st *staging) open() error {
 	return nil
 }
 
-// spill is the pathname of the preparation's spill directory, which the
-// order stage makes and reaches by that name, and the check it makes
-// before each use (order.Options.SpillVerify): the dataset directory's
-// pathname must still name the directory the preparation holds, and
-// patches the directory opened in it, so nothing spills into what took
-// either name since. The directory is one of the staging's temporary
-// names, which remove removes.
+// spill makes the preparation's spill directory, through the patches
+// directory it holds, and returns a pathname for it, which the order
+// stage reaches it by, with the check it makes before each use
+// (order.Options.SpillVerify).
+//
+// The pathname is the dataset directory's as the system resolves it
+// (resolved), not as its text reads: a pathname through a symbolic link
+// and "..", as given, names another directory once it is cleaned, as the
+// order stage cleans the pathnames it joins. The check holds it to the
+// directory the preparation opened: it must still name that directory,
+// and patches the directory opened in it, so nothing spills into what
+// took either name since. The directory is one of the staging's
+// temporary names, which remove removes.
 func (st *staging) spill() (string, func() error, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -82,8 +89,15 @@ func (st *staging) spill() (string, func() error, error) {
 	if err := st.open(); err != nil {
 		return "", nil, err
 	}
+	base, err := resolved(st.path)
+	if err == nil {
+		err = st.dir.Mkdir(st.spillName())
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("%w: the spill directory: %w", errStaging, err)
+	}
 	verify := func() error {
-		err := st.root.Held(st.path)
+		err := st.root.Held(base)
 		if err == nil {
 			err = st.dir.Held()
 		}
@@ -92,7 +106,23 @@ func (st *staging) spill() (string, func() error, error) {
 		}
 		return nil
 	}
-	return filepath.Join(st.path, partDir, st.spillName()), verify, nil
+	return filepath.Join(base, partDir, st.spillName()), verify, nil
+}
+
+// resolved is the absolute pathname of the directory path names, with no
+// symbolic link and no ".." in it, so that cleaning it, or joining a name
+// to it, names what the system resolves. On Windows the system itself
+// resolves a pathname's ".." by its text, before any link, so the
+// absolute pathname is that already.
+func resolved(path string) (string, error) {
+	if runtime.GOOS != "windows" {
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return "", err
+		}
+		path = real
+	}
+	return filepath.Abs(path)
 }
 
 // spillName is the spill directory's name in patches.

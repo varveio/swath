@@ -213,6 +213,15 @@ func (s *Sub) Remove(name string) error {
 	return s.root.Remove(name)
 }
 
+// Mkdir makes the directory name in s, through s's handle; one already
+// there is no error.
+func (s *Sub) Mkdir(name string) error {
+	if err := s.root.Mkdir(name, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	return nil
+}
+
 // RemoveAll removes name from s with everything it holds, through s's
 // handle; a name not there is no error.
 func (s *Sub) RemoveAll(name string) error { return s.root.RemoveAll(name) }

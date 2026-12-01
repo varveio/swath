@@ -807,3 +807,49 @@ func TestSpillOutsideTheTree(t *testing.T) {
 	fresh := listTree(t, root)
 	compareEntries(t, "the refreshed version", walkRows(t, openVersion(t, ds, res.ManifestSHA256), ""), walkRows(t, openVersion(t, fresh, initialDigest(t, fresh)), ""))
 }
+
+// TestSpillFollowsTheOpenedDirectory: a dataset directory given by a
+// pathname through a symbolic link and "..", which the system resolves to
+// another directory than the pathname's text cleans to, has its spill in
+// the directory the system opens, under its patches/, while the listing
+// runs; nothing is made in the directory the text names.
+func TestSpillFollowsTheOpenedDirectory(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "tree")
+	mk(t, root, baseTree...)
+	base := t.TempDir()
+	opened, textual := filepath.Join(base, "archive", "inventory"), filepath.Join(base, "work", "inventory")
+	for _, dir := range []string{filepath.Join(base, "archive", "run"), textual} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Rename(listTree(t, root), opened); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(base, "archive", "run"), filepath.Join(base, "work", "link")); err != nil {
+		t.Fatal(err)
+	}
+	given := filepath.Join(base, "work") + "/link/../inventory" // not cleaned: the system resolves link first
+
+	var during []string
+	batch := 0
+	res, err := refresh.Prepare(context.Background(), refresh.Request{Source: openSource(t, root), DatasetDir: given, BaseManifestSHA256: initialDigest(t, opened),
+		Prefix: []byte("a/"), Emit: func(listing.WalkBatch) error {
+			if batch++; batch == 2 { // the listing runs: its spill directory is made
+				during = dirNames(t, filepath.Join(opened, "patches"))
+			}
+			return nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(during, func(name string) bool { return strings.HasSuffix(name, "-spill.tmp") }) {
+		t.Errorf("while the listing ran, the opened directory's patches held %q: no spill directory", during)
+	}
+	if names := dirNames(t, textual); len(names) != 0 {
+		t.Errorf("the directory the pathname's text names holds %q", names)
+	}
+	if _, err := os.Stat(filepath.Join(opened, "manifests", res.ManifestSHA256+".json")); err != nil {
+		t.Errorf("the opened directory lacks the version: %v", err)
+	}
+}
