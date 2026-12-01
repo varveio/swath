@@ -229,6 +229,20 @@ Notable changes per release. The human summary of the current release is in the
   the prefix's own entry. It opened the prefix again by its path, so a prefix renamed and replaced by another
   directory or by a symbolic link in between gave the first directory's entry and the second's contents, or an
   incomplete walk.
+- A local source's `Lookup` (`source/local`) answers a key only as its directory stores it, as a listing writes it:
+  where the filesystem resolves a name from another case or Unicode normalization (APFS, NTFS), the key spelled
+  otherwise is absent, where it was present under the key as asked, and a page of a directory spelled otherwise
+  is `listing.ErrNotFound`. On macOS the check reads the names of each directory on the way. A Linux directory
+  or filesystem that folds case takes a key as given.
+- On Windows, a listing from a directory the program holds open (`command.ListOptions.Root`, `source/local`) gives
+  a directory that is a reparse point of a tag that is no name surrogate, such as a cloud placeholder, the row a
+  listing by path gives it, a directory, and reports it unread, so the listing is incomplete; it listed it as
+  an entry of unknown kind and dropped what it holds without saying so. A lookup or a level's own entry of a
+  directory gives the length a listing gives it, 0, not the length of its index.
+- A library listing of an Azure hierarchical namespace that asks a failed page not to be asked again
+  (a refresh) returns the failure once the client's retries are exhausted, for a directory's first page, a page
+  that resolves directories and a directory lookup, as it does for a flat account; it asked again for as long as
+  its context lived.
 - A live walk of a directory the program may read but not search lists it again: its own entry is a stat of its
   descriptor and its entries are read through that descriptor, not through `.` in it.
 - A page holding a key outside the requested prefix stops the run with exit 1, cause `protocol`, current
