@@ -21,33 +21,6 @@ import (
 	"github.com/varveio/swath/refresh"
 )
 
-// pruneFixture is a listing with three later versions: f/ and p/
-// refreshed from the first, then a/b/ from f/'s, which so shares f/'s part,
-// and the temporary files and the spill directory a crash left; it returns
-// the tree, the dataset directory and the versions' digests.
-func pruneFixture(t *testing.T) (root, ds string, versions []string) {
-	t.Helper()
-	root = filepath.Join(t.TempDir(), "tree")
-	mk(t, root, baseTree...)
-	ds = listTree(t, root)
-	first := initialDigest(t, ds)
-	mk(t, root, "a/b/new", "f/new", "p/new")
-	src := openSource(t, root)
-	v1 := prepare(t, src, ds, first, "f/").ManifestSHA256
-	v2 := prepare(t, src, ds, first, "p/").ManifestSHA256
-	v3 := prepare(t, src, ds, v1, "a/b/").ManifestSHA256
-	spill := filepath.Join(ds, "patches", ".part-89ab-spill.tmp", "spill-1")
-	if err := os.MkdirAll(spill, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"manifests/.manifest-0123.tmp", "patches/.part-4567.tmp", "patches/.part-89ab-spill.tmp/spill-1/00000001.spill"} {
-		if err := os.WriteFile(filepath.Join(ds, filepath.FromSlash(name)), []byte("left"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return root, ds, []string{v1, v2, v3}
-}
-
 // TestPruneKeepsNone: with nothing kept, the listing is as first written
 // and reads as before; every version, part and temporary file a
 // preparation wrote is gone, and manifests/ and patches/ with them; a
@@ -88,8 +61,8 @@ func TestPruneKeepsOne(t *testing.T) {
 	}
 	compareReads(t, "the kept version after Prune", reads(t, openVersion(t, ds, kept), root), before)
 	for _, v := range versions[:2] {
-		if _, err := reader.OpenDirVersion(context.Background(), ds, v, seekparquet.OpenOptions{}); err == nil {
-			t.Errorf("version %s opens after Prune", v)
+		if _, err := reader.OpenDirSnapshot(context.Background(), ds, v, seekparquet.OpenOptions{}); err == nil {
+			t.Errorf("snapshot %s opens after Prune", v)
 		}
 	}
 	got := dirNames(t, filepath.Join(ds, "patches"))

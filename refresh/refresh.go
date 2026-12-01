@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package refresh lists one part of a saved listing again and writes the
-// result as a new version of that listing: parts that hold the rows
+// result as a new snapshot of that listing: parts that hold the rows
 // read, and a complete manifest that names them beside the parts of the
-// version it builds on. One call, Prepare, serves every kind of source: a
+// snapshot it builds on. One call, Prepare, serves every kind of source: a
 // directory of a local listing, or a key prefix of an object store's (S3
 // and S3-compatible stores, Google Cloud Storage, Azure Blob), each by the
-// key rule of its kind. No file of the listing changes; the new version is
+// key rule of its kind. No file of the listing changes; the new snapshot is
 // a manifest under the listing's directory, which stays a local directory,
-// named by its SHA-256, which reader.OpenDirVersion opens.
+// named by its SHA-256, which reader.OpenDirSnapshot opens and SetCurrent
+// can make current for reader.OpenDir.
 //
 // A refresh is a listing of the prefix: the source is listed as swath's
 // command lists it, in parallel and in key order, by the engine the
@@ -75,8 +76,8 @@ type Request struct {
 	Source *source.Source
 	// DatasetDir is the saved listing's directory.
 	DatasetDir string
-	// BaseManifestSHA256 names the version to build on, as
-	// reader.OpenDirVersion takes it: 64 lowercase hex digits.
+	// BaseManifestSHA256 names the snapshot to build on, as
+	// reader.OpenDirSnapshot takes it: 64 lowercase hex digits.
 	BaseManifestSHA256 string
 	// Prefix is what to list again. For a local source it is a
 	// directory's key below the root, ending in "/": "a/b/". For an object
@@ -100,10 +101,10 @@ type Request struct {
 	Emit func(listing.WalkBatch) error
 }
 
-// Result is a version Prepare wrote.
+// Result is a snapshot Prepare wrote.
 type Result struct {
-	// ManifestSHA256 names the new version: the SHA-256 of its manifest's
-	// bytes, which reader.OpenDirVersion takes.
+	// ManifestSHA256 names the new snapshot: the SHA-256 of its manifest's
+	// bytes, which reader.OpenDirSnapshot takes.
 	ManifestSHA256 string
 	// PublishedAt is the manifest's extensions.swath.published_at, exactly
 	// as written: UTC, in microseconds.
@@ -111,7 +112,7 @@ type Result struct {
 	// Summary counts what Emit was handed, over the window of the whole
 	// read. On failure it is the read's so far, when the read began.
 	Summary listing.WalkSummary
-	// Absent reports that nothing is at the prefix, which the new version
+	// Absent reports that nothing is at the prefix, which the new snapshot
 	// then holds no key of: a local directory proven absent, or an object
 	// store's prefix that no key begins with. The rows restated above a
 	// local directory are kept.
@@ -124,7 +125,7 @@ type Result struct {
 }
 
 // Prepare lists req.Prefix of req.Source once and writes parts and a
-// complete manifest into req.DatasetDir: a version of the listing at
+// complete manifest into req.DatasetDir: a snapshot of the listing at
 // req.BaseManifestSHA256 in which the rows read replace the listing's in
 // the key ranges the prefix names, by the key rule of the listing's kind.
 // For an object store the ranges are every key that begins with the
@@ -136,11 +137,11 @@ type Result struct {
 // metadata tier and with its optional columns, and the rows are written
 // as a listing's parts are, cut by size (package refresh's documentation).
 //
-// The new version is not current until the caller records
-// Result.ManifestSHA256; Prepare changes no file the listing had, and the
-// caller removes nothing in req.DatasetDir (Prune does). Each replaced key
-// range is recorded in extensions.swath.refreshed_ranges with the window
-// of the read that restated it, and returned in Result.Replaced.
+// The new snapshot is not current until the caller calls SetCurrent or
+// records Result.ManifestSHA256; Prepare changes no file the listing had,
+// and the caller removes nothing in req.DatasetDir (Prune does). Each
+// replaced key range is recorded in extensions.swath.refreshed_ranges with
+// the window of the read that restated it, and returned in Result.Replaced.
 //
 // A listing that does not prove the prefix's whole content, or a
 // directory above a local prefix that cannot be read, is
@@ -177,9 +178,9 @@ func Prepare(ctx context.Context, req Request) (Result, error) {
 		return Result{}, fmt.Errorf("refresh: the dataset directory: %w", err)
 	}
 	defer dir.Close()
-	base, err := reader.OpenVersion(ctx, dir.Source(), req.BaseManifestSHA256, seekparquet.OpenOptions{})
+	base, err := reader.OpenSnapshot(ctx, dir.Source(), req.BaseManifestSHA256, seekparquet.OpenOptions{})
 	if err != nil {
-		return Result{}, fmt.Errorf("refresh: the base version: %w", err)
+		return Result{}, fmt.Errorf("refresh: the base snapshot: %w", err)
 	}
 	defer base.Close()
 
@@ -276,8 +277,8 @@ func (r *Request) check() error {
 		return fmt.Errorf("%w: no source", listing.ErrInvalidRequest)
 	case r.DatasetDir == "":
 		return fmt.Errorf("%w: no dataset directory", listing.ErrInvalidRequest)
-	case len(r.BaseManifestSHA256) != 64 || strings.Trim(r.BaseManifestSHA256, "0123456789abcdef") != "":
-		return fmt.Errorf("%w: the base version is named by 64 lowercase hex digits", listing.ErrInvalidRequest)
+	case !isDigest(r.BaseManifestSHA256):
+		return fmt.Errorf("%w: the base snapshot is named by 64 lowercase hex digits", listing.ErrInvalidRequest)
 	case len(r.Prefix) == 0:
 		return fmt.Errorf("%w: the prefix is empty", listing.ErrInvalidRequest)
 	case strings.IndexByte(string(r.Prefix), 0) >= 0:

@@ -24,16 +24,24 @@ API compatibility promise: a minor release may change its API.
 ## Opening and metadata
 
 `Open(ctx, src, opt)` takes `seekparquet.Source` and `seekparquet.OpenOptions`; `OpenDir(ctx, path, opt)` opens a
-local directory. `OpenVersion(ctx, src, sha256, opt)` and `OpenDirVersion(ctx, dir, sha256, opt)` open the version
-whose manifest's bytes have that SHA-256 (64 lowercase hex digits): `manifest.json` when its bytes hash to it,
-otherwise `manifests/<sha256>.json`, such as one `refresh.Prepare` wrote, whose bytes must hash to its name
-and whose `initial_manifest_sha256` must be `manifest.json`'s digest (`SemanticError` of `KindMetadata` otherwise).
-`manifest.json` is the listing as first written: one with `initial_manifest_sha256` or `refreshed_ranges`, such as a
-later version copied over it, is refused the same way whichever version is asked for. `Open` and `OpenDir` verify no
-lineage and open it as the manifest it is. `OpenDirVersion` opens its directory once and reads both manifests and
-every part through that handle until `Close`, so a directory put at the path meanwhile is never read.
-A missing `manifest.json`, or a version whose manifest is not there, matches `fs.ErrNotExist`; a malformed digest or a set `OpenOptions.ManifestPath` is
-`seekparquet.ErrInvalidRequest`. Both read the manifest alone,
+local directory. With `ManifestPath` and `SnapshotDigest` both empty, both follow `CURRENT`: SeekParquet opens the
+snapshot `CURRENT` names (`manifests/<sha256>.json`, checking its bytes against that digest), or `manifest.json`
+when `CURRENT` does not exist; a malformed `CURRENT` (`CodeInvalidCurrent`), missing snapshot
+(`CodeMissingManifest`), or tampered snapshot (`CodeManifestMismatch`) is refused without falling back to
+`manifest.json`. `OpenSnapshot(ctx, src, sha256, opt)` and `OpenDirSnapshot(ctx, dir, sha256, opt)` open the
+snapshot whose manifest's bytes have that SHA-256 (64 lowercase hex digits): `manifest.json` (read explicitly,
+without following `CURRENT`) when its bytes hash to it, otherwise `manifests/<sha256>.json` (through
+`OpenOptions.SnapshotDigest`), such as one `refresh.Prepare` wrote, whose bytes SeekParquet checks against its
+digest (`CodeManifestMismatch` otherwise) and whose `initial_manifest_sha256` must be `manifest.json`'s digest
+(`SemanticError` of `KindMetadata` otherwise). `manifest.json` is the listing as first written: one with
+`initial_manifest_sha256` or `refreshed_ranges`, such as a later snapshot copied over it, is refused the same way
+whichever snapshot is asked for. `Open` and `OpenDir` verify no lineage and open the selected manifest as it is.
+`OpenDirSnapshot` opens its directory once and reads both manifests and every part through that handle until
+`Close`, so a directory put at the path meanwhile is never read.
+A missing `manifest.json`, or a snapshot whose manifest is not there, matches `fs.ErrNotExist` (preserving
+SeekParquet's `CodeNoManifest` or `CodeMissingManifest` refusal); a malformed digest or a set
+`OpenOptions.ManifestPath` or `OpenOptions.SnapshotDigest` is `seekparquet.ErrInvalidRequest`. All of them read
+the manifest alone,
 resolve its registered schema id and parse `extensions.swath`. A present extension
 must have integer `version: 1`: one without a `version`, or with any other, is a `SemanticError` of
 `KindSchema` ("unsupported swath metadata version"), and a member of the wrong JSON type one of
@@ -174,12 +182,13 @@ any release.
 ## The inventory view
 
 The package [`github.com/varveio/swath/reader/view`](view/doc.go) answers those questions from an opened
-dataset. `view.OpenDir(ctx, dir)` opens a local dataset directory, checks its parts' schemas and returns the
+dataset. `view.OpenDir(ctx, dir)` opens a local dataset directory at its current snapshot (following `CURRENT`, as
+`reader.OpenDir` does), checks its parts' schemas and returns the
 inventory, which `Close` closes; `view.Open(d)` takes a `Dataset` the caller opened and owns, and reads nothing. Both
 refuse a dataset of versions, whose keys repeat, and one whose manifest records no scope, with
 `listing.ErrUnsupported`. `Page` is SeekParquet's delimited `List`, with opaque tokens bound to the manifest
-digest (that of the dataset's `manifest.json`, `initial_manifest_sha256`, on a later version, so a token continues
-by key from one version to a later one) and the prefix; `Lookup` reads the key's row; `Walk` is a range scan, in parallel shards unless `Workers` is 1;
+digest (that of the dataset's `manifest.json`, `initial_manifest_sha256`, on a later snapshot, so a token continues
+by key from one snapshot to a later one) and the prefix; `Lookup` reads the key's row; `Walk` is a range scan, in parallel shards unless `Workers` is 1;
 `Summarize` reads the entries at its targets' keys, then counts its subtree targets' rows in one
 `FoldRows` call, checking their key order: to size a page's child folders, summarize its `KindDir` and
 `KindPrefix` entries as subtree targets. With `SummaryOptions.Split` it also gives each target's `Groups`: its
@@ -189,13 +198,13 @@ its context. An object store's prefix may be any key prefix; a local one is empt
 directory key, and a local inventory has no row for its root.
 
 Every answer's `Evidence` comes from the manifest and never widens it: the listing's interval, or on a refreshed
-version (a manifest whose `extensions.swath.refreshed_ranges` records key ranges a program listed again) the oldest
+snapshot (a manifest whose `extensions.swath.refreshed_ranges` records key ranges a program listed again) the oldest
 interval among the listing's and the refreshed ranges the answer's keys touch, its scope, and its
 count of unreadable entries as `Unlocated` only when
 the listing reached the end of its scope with no filter and no exclusion. A key is absent only inside the scope
 and when `Unlocated` is 0, never at or under a local entry of unknown kind (`listing.KindUnknown`, which may be a
 directory the listing did not read), and never below a symbolic link, which no listing follows (unknown, with
-`ErrNotDirectory`); a question outside the scope is unknown (`ErrOutOfScope`). On a refreshed version whose listing
+`ErrNotDirectory`); a question outside the scope is unknown (`ErrOutOfScope`). On a refreshed snapshot whose listing
 proves nothing absent, a question whose keys (a lookup's or exact target's key and its directory spelling, `f` and
 `f/`; a page's, walk's or subtree's every key under its prefix), and the names on the way to them, lie wholly in
 refreshed ranges is proven by those complete reads: a missing name there is absent, a missing directory

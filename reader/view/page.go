@@ -23,7 +23,7 @@ import (
 // is ErrNotDirectory; one it lacks, ErrNotFound when it proves the
 // absence, and an empty page otherwise. A continuation that finds nothing
 // left answers so too when the directory is no longer there, as at a later
-// version of the dataset than its token's.
+// snapshot of the dataset than its token's.
 func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listing.Page, error) {
 	if err := inv.checkPage(req); err != nil {
 		return listing.Page{}, err
@@ -145,9 +145,9 @@ func prefixEntry(key []byte, kind listing.Kind) (*listing.Entry, error) {
 
 // emptyLevel explains a local level that returned nothing: on its first
 // page, a directory with no row and nothing under it (missingDirectory);
-// on a continuation, which a token may carry from an earlier version of
+// on a continuation, which a token may carry from an earlier snapshot of
 // the dataset, the same when the level holds no entry at all in this
-// version, its own row included, and nothing when it does.
+// snapshot, its own row included, and nothing when it does.
 func (inv *Inventory) emptyLevel(ctx context.Context, prefix []byte, first bool) error {
 	if !first {
 		entries, err := inv.sp.List(ctx, seekparquet.ListQuery{Prefix: prefix, Delimiter: '/', Limit: 1}, nil)

@@ -37,14 +37,15 @@ type Inventory struct {
 	// (reader.ParseMetadata checked them).
 	refreshed []reader.RefreshedRange
 	// digest binds tokens: the SHA-256 of the dataset's first manifest,
-	// which a refreshed version records, else of this manifest's bytes.
+	// which a refreshed snapshot records, else of this manifest's bytes.
 	digest [sha256.Size]byte
 	// provable: the evidence proves absence inside its scope (Unlocated
 	// is 0).
 	provable bool
 }
 
-// OpenDir opens the dataset in the local directory dir, checks every
+// OpenDir opens the dataset in the local directory dir at its current
+// snapshot (following CURRENT, as reader.OpenDir does), checks every
 // part's schema (reader.Dataset.CheckSchema) and returns its inventory,
 // which owns the dataset until Close. It refuses what Open refuses, and a
 // failure to read the dataset is of a class of package listing, as a

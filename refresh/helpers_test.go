@@ -90,7 +90,7 @@ func digest(b []byte) string {
 
 func openDataset(t *testing.T, ds, version string) *reader.Dataset {
 	t.Helper()
-	d, err := reader.OpenDirVersion(context.Background(), ds, version, seekparquet.OpenOptions{})
+	d, err := reader.OpenDirSnapshot(context.Background(), ds, version, seekparquet.OpenOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

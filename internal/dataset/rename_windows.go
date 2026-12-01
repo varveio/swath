@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -59,6 +61,165 @@ func renameFile(old, new string) error {
 		time.Sleep(wait)
 		wait = min(2*wait, 100*time.Millisecond)
 	}
+}
+
+// renameInRoot renames oldname to newname inside r, replacing newname,
+// retrying ERROR_ACCESS_DENIED and ERROR_SHARING_VIOLATION with the same
+// bounded backoff as renameFile when another handle holds the target open.
+func renameInRoot(r *os.Root, oldname, newname string) error {
+	deadline := time.Now().Add(replaceRetry)
+	wait := time.Millisecond
+	for {
+		err := r.Rename(oldname, newname)
+		if err == nil {
+			return nil
+		}
+		held := errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION)
+		if !held {
+			return err
+		}
+		if !time.Now().Add(wait).Before(deadline) {
+			return fmt.Errorf("%w (another program may hold it, or a file in it, open: close that program and run again)", err)
+		}
+		time.Sleep(wait)
+		wait = min(2*wait, 100*time.Millisecond)
+	}
+}
+
+// renameBetweenDirs renames a single entry directly from held directory
+// handle src to held directory handle dst using NtCreateFile +
+// NtSetInformationFile (FileRenameInformationEx with FileRenameInformation
+// fallback), never re-resolving any parent directory path component, and
+// retrying sharing violations with the same bounded backoff as renameFile.
+func renameBetweenDirs(src, dst *os.Root, srcName, dstName string) error {
+	sf, err := src.Open(".")
+	if err != nil {
+		return err
+	}
+	defer sf.Close()
+	df, err := dst.Open(".")
+	if err != nil {
+		return err
+	}
+	defer df.Close()
+
+	deadline := time.Now().Add(replaceRetry)
+	wait := time.Millisecond
+	for {
+		err := renameAtHandles(windows.Handle(sf.Fd()), srcName, windows.Handle(df.Fd()), dstName)
+		runtime.KeepAlive(sf)
+		runtime.KeepAlive(df)
+		if err == nil {
+			return nil
+		}
+		held := errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION)
+		if !held {
+			return &os.LinkError{Op: "rename", Old: srcName, New: dstName, Err: err}
+		}
+		if !time.Now().Add(wait).Before(deadline) {
+			return fmt.Errorf("%w (another program may hold it, or a file in it, open: close that program and run again)", &os.LinkError{Op: "rename", Old: srcName, New: dstName, Err: err})
+		}
+		time.Sleep(wait)
+		wait = min(2*wait, 100*time.Millisecond)
+	}
+}
+
+type fileRenameInfo struct {
+	ReplaceIfExists byte
+	RootDirectory   windows.Handle
+	FileNameLength  uint32
+	FileName        [windows.MAX_PATH]uint16
+}
+
+type fileRenameInfoEx struct {
+	Flags          uint32
+	RootDirectory  windows.Handle
+	FileNameLength uint32
+	FileName       [windows.MAX_PATH]uint16
+}
+
+func renameAtHandles(srcDir windows.Handle, srcName string, dstDir windows.Handle, dstName string) error {
+	objName, err := windows.NewNTUnicodeString(srcName)
+	if err != nil {
+		return err
+	}
+	oa := &windows.OBJECT_ATTRIBUTES{
+		RootDirectory: srcDir,
+		ObjectName:    objName,
+		Attributes:    windows.OBJ_CASE_INSENSITIVE,
+	}
+	oa.Length = uint32(unsafe.Sizeof(*oa))
+
+	var h windows.Handle
+	err = windows.NtCreateFile(
+		&h,
+		windows.DELETE|windows.SYNCHRONIZE,
+		oa,
+		&windows.IO_STATUS_BLOCK{},
+		nil,
+		0,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		windows.FILE_OPEN,
+		windows.FILE_OPEN_REPARSE_POINT|windows.FILE_OPEN_FOR_BACKUP_INTENT|windows.FILE_SYNCHRONOUS_IO_NONALERT,
+		0,
+		0,
+	)
+	runtime.KeepAlive(objName)
+	if err != nil {
+		if st, ok := err.(windows.NTStatus); ok {
+			return st.Errno()
+		}
+		return err
+	}
+	defer windows.CloseHandle(h)
+
+	p16, err := windows.UTF16FromString(dstName)
+	if err != nil {
+		return err
+	}
+	var infoEx fileRenameInfoEx
+	if len(p16) > len(infoEx.FileName) {
+		return windows.ERROR_INVALID_NAME
+	}
+	const (
+		fileRenameReplaceIfExists = 0x00000001
+		fileRenamePOSIXSemantics  = 0x00000002
+		fileRenameInformation     = 10
+		fileRenameInformationEx   = 65
+	)
+	infoEx.Flags = fileRenameReplaceIfExists | fileRenamePOSIXSemantics
+	infoEx.RootDirectory = dstDir
+	copy(infoEx.FileName[:], p16)
+	infoEx.FileNameLength = uint32((len(p16) - 1) * 2)
+
+	err = windows.NtSetInformationFile(
+		h,
+		&windows.IO_STATUS_BLOCK{},
+		(*byte)(unsafe.Pointer(&infoEx)),
+		uint32(unsafe.Sizeof(infoEx)),
+		fileRenameInformationEx,
+	)
+	if err == nil {
+		return nil
+	}
+
+	var info fileRenameInfo
+	info.ReplaceIfExists = 1
+	info.RootDirectory = dstDir
+	copy(info.FileName[:], p16)
+	info.FileNameLength = infoEx.FileNameLength
+
+	err = windows.NtSetInformationFile(
+		h,
+		&windows.IO_STATUS_BLOCK{},
+		(*byte)(unsafe.Pointer(&info)),
+		uint32(unsafe.Sizeof(info)),
+		fileRenameInformation,
+	)
+	if st, ok := err.(windows.NTStatus); ok {
+		return st.Errno()
+	}
+	return err
 }
 
 // movePath is p as MoveFileExW takes it: as given while its absolute

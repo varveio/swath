@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	seekparquet "github.com/varveio/seekparquet/go"
+
+	"github.com/varveio/swath/internal/faults"
 )
 
 // Dir is a dataset directory opened once, as an os.Root, for files
@@ -294,9 +296,138 @@ func (s *Sub) RemoveIfEmpty() (bool, error) {
 
 // Source is d as a seekparquet.Source: each file is opened from d one name
 // at a time, each directory on its path a directory of its own
-// (openOwnDir), without blocking on a FIFO, and must be a regular file,
-// or it is reported as not existing, as seekparquet.OpenDir reports it.
+// (openOwnDir), without blocking on a FIFO. Layout and storage errors on
+// intermediate directories are returned directly without masking as
+// fs.ErrNotExist; a non-regular final entry is reported as not existing,
+// as seekparquet.OpenDir reports it — except CURRENT, whose non-regular
+// entry is returned without wrapping fs.ErrNotExist so OpenDataset never
+// treats it as absent (SNAPSHOT-3).
 func (d *Dir) Source() seekparquet.Source { return dirSource{d} }
+
+// StatPathChain walks the slash-separated relative path rel through d one
+// component at a time without following symbolic links or junctions: each
+// intermediate directory is opened with openOwnDir (and its FileInfo
+// recorded in dirs, outermost to innermost), and the final component is
+// checked with NeedIn to be a regular file. Any non-directory parent or
+// non-regular target (including a symbolic link or junction) fails with an
+// error matching ErrUnsafeLayout; a missing component matches fs.ErrNotExist.
+func (d *Dir) StatPathChain(rel string) (file fs.FileInfo, dirs []fs.FileInfo, err error) {
+	parts, err := splitRelPath(rel)
+	if err != nil {
+		return nil, nil, err
+	}
+	at := d.root
+	defer func() {
+		if at != d.root {
+			_ = at.Close()
+		}
+	}()
+	if len(parts) > 1 {
+		dirs = make([]fs.FileInfo, 0, len(parts)-1)
+	}
+	for _, dir := range parts[:len(parts)-1] {
+		r, info, err := openOwnDir(at, dir)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", rel, err)
+		}
+		if at != d.root {
+			_ = at.Close()
+		}
+		at = r
+		dirs = append(dirs, info)
+	}
+	fi, err := NeedIn(at, parts[len(parts)-1], false, false)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", rel, err)
+	}
+	return fi, dirs, nil
+}
+
+// SyncFile syncs the regular file at the slash-separated relative path rel
+// inside d and every containing directory back to d, without following
+// symbolic links or junctions (SNAPSHOT-5). After syncing, it verifies that
+// every containing directory and the file still resolve at their path in d.
+func (d *Dir) SyncFile(rel string) error {
+	parts, err := splitRelPath(rel)
+	if err != nil {
+		return err
+	}
+	type syncedDir struct {
+		parent *os.Root
+		name   string
+		root   *os.Root
+		info   fs.FileInfo
+	}
+	var opened []syncedDir
+	defer func() {
+		for _, sd := range opened {
+			_ = sd.root.Close()
+		}
+	}()
+	at := d.root
+	for _, dir := range parts[:len(parts)-1] {
+		r, info, err := openOwnDir(at, dir)
+		if err != nil {
+			return fmt.Errorf("sync %s: %w", rel, err)
+		}
+		opened = append(opened, syncedDir{parent: at, name: dir, root: r, info: info})
+		at = r
+	}
+	fileName := parts[len(parts)-1]
+	f, err := openRegular(at, fileName, verifyFlag)
+	if err != nil {
+		return fmt.Errorf("sync %s: %w", rel, err)
+	}
+	fileInfo, statErr := f.Stat()
+	if statErr != nil {
+		_ = f.Close()
+		return fmt.Errorf("sync %s: %w", rel, statErr)
+	}
+	if err := errors.Join(faults.Sync(f), f.Close()); err != nil {
+		return fmt.Errorf("sync %s: %w", rel, err)
+	}
+	for i := len(opened) - 1; i >= 0; i-- {
+		if err := SyncDirIn(opened[i].root, "."); err != nil {
+			return fmt.Errorf("sync dir for %s: %w", rel, err)
+		}
+	}
+	if err := d.Sync(); err != nil {
+		return fmt.Errorf("sync root for %s: %w", rel, err)
+	}
+	for _, sd := range opened {
+		now, err := sd.parent.Lstat(sd.name)
+		if err != nil {
+			return fmt.Errorf("sync %s: %s is no longer in the dataset directory: %w", rel, sd.name, err)
+		}
+		if !now.Mode().IsDir() || !os.SameFile(now, sd.info) {
+			return fmt.Errorf("sync %s: %s in the dataset directory was replaced during sync", rel, sd.name)
+		}
+	}
+	now, err := at.Lstat(fileName)
+	if err != nil {
+		return fmt.Errorf("sync %s: %s is no longer at its path: %w", rel, rel, err)
+	}
+	if !now.Mode().IsRegular() || !os.SameFile(now, fileInfo) {
+		return fmt.Errorf("sync %s: %s was replaced during sync", rel, rel)
+	}
+	return nil
+}
+
+// splitRelPath splits a slash-separated relative path into non-empty path
+// components, rejecting empty paths, leading/trailing/repeated slashes,
+// and "." or ".." components.
+func splitRelPath(rel string) ([]string, error) {
+	if rel == "" {
+		return nil, fmt.Errorf("invalid relative path %q", rel)
+	}
+	parts := strings.Split(rel, "/")
+	for _, p := range parts {
+		if p == "" || p == "." || p == ".." {
+			return nil, fmt.Errorf("invalid relative path %q", rel)
+		}
+	}
+	return parts, nil
+}
 
 // dirSource is a Dir as a seekparquet.Source.
 type dirSource struct {
@@ -309,6 +440,18 @@ func (s dirSource) Open(ctx context.Context, name string) (seekparquet.SourceFil
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if name == CurrentName {
+		f, err := openCurrentNoFollow(s.d.root)
+		if err != nil {
+			return nil, err
+		}
+		info, err := f.Stat()
+		if err != nil {
+			f.Close()
+			return nil, err
+		}
+		return sourceFile{f, info.Size()}, nil
+	}
 	dirs := strings.Split(name, "/")
 	base := dirs[len(dirs)-1]
 	at := s.d.root
@@ -318,7 +461,10 @@ func (s dirSource) Open(ctx context.Context, name string) (seekparquet.SourceFil
 			at.Close()
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w: %w", name, fs.ErrNotExist, err)
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil, fmt.Errorf("%s: %w: %w", name, fs.ErrNotExist, err)
+			}
+			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 		at = r
 	}

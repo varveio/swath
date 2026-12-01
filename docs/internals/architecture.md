@@ -101,7 +101,7 @@ type erased (`bind.Listing`, `bind.Erase`): the provider and the order stage run
 the store's package, so they spill as a listing's do, and the rows reach the sink as references
 (`schema.Erased`). `refresh` runs it through `Prepared.Run` into `parquetout.NewRouter` over that erased schema,
 whose parts it stages in the dataset directory, checks the provider's coverage report and the row counts, and
-writes a later manifest version with SeekParquet's `ReplaceSpans`. Which key ranges a prefix replaces is
+writes a later snapshot manifest with SeekParquet's `ReplaceSpans`. Which key ranges a prefix replaces is
 `refresh`'s own rule, by the saved listing's schema: a local tree's, in which directories have rows, or an
 object store's. A listing of a tree from one of its directories holds no row for that directory, so it is a
 `bind.Keyed`, whose lookup reads that row as the parent's listing writes it: a local directory's, and an Azure
@@ -112,7 +112,10 @@ command does, and only the providers the program links itself: with `source/loca
 writer's own publication: `dataset.Dir`, the directory opened once as an `os.Root`, and its `Sub`, a directory of it
 opened as one of its own (not through a link), whose `Install` creates a file under a name it keeps (a hard link,
 never a replacement, an existing file verified by its bytes) and syncs the directories with `SyncDirIn`, which
-flushes them on Windows as the listing writer does. It runs on Linux, macOS and Windows.
+flushes them on Windows as the listing writer does. `refresh.Current`, `refresh.SetCurrent` and `refresh.Prune`
+coordinate updates to the `CURRENT` snapshot pointer through `dataset.Dir.Lock` (`.swath/lock`), `ReadCurrent`,
+`ReplaceCurrent` and `CleanCurrentTemps`, and `swath show` and `swath du --from-dataset` follow `CURRENT` through
+SeekParquet's `OpenDir` and `reader.OpenDir`. It runs on Linux, macOS and Windows.
 
 `Source.Walk` lists a prefix flat. A store (`live.Store`) builds a provider of its own for each call,
 over its shared client (S3's, GCS's and Azure's `Live.Walk`: the range engine with no seed and no probes, Azure's

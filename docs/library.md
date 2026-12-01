@@ -16,7 +16,7 @@ The library is **experimental**: it is implemented and tested, but its API may c
 | `github.com/varveio/swath/source/gcs` | `Open`, which opens a Google Cloud Storage bucket as a `Source` ([Google Cloud Storage](#google-cloud-storage)) |
 | `github.com/varveio/swath/source/azblob` | `Open`, which opens an Azure Blob Storage container as a `Source` ([Azure Blob Storage](#azure-blob-storage)) |
 | `github.com/varveio/swath/source/local` | `Open`, which opens a directory the program opened as a `Source` ([A local directory](#a-local-directory)) |
-| `github.com/varveio/swath/refresh` | `Prepare`, which lists one directory of a saved local listing, or one key prefix of a saved bucket listing, again and writes a new version of the listing with those rows replaced ([Refresh part of a saved listing](#refresh-part-of-a-saved-listing)); `Prune`, which removes the versions and parts a program no longer keeps ([Prune a listing's versions](#prune-a-listings-versions)) |
+| `github.com/varveio/swath/refresh` | `Prepare`, which lists one directory of a saved local listing, or one key prefix of a saved bucket listing, again and writes a new snapshot of the listing with those rows replaced ([Refresh part of a saved listing](#refresh-part-of-a-saved-listing)); `Current` and `SetCurrent`, which read and atomically update the dataset's `CURRENT` snapshot pointer; `Prune`, which removes the snapshots and parts a program no longer keeps ([Prune a listing's snapshots](#prune-a-listings-snapshots)) |
 | `github.com/varveio/swath/command` | `Main`, the whole `swath` command line as a function ([Run the command line](#run-the-command-line)); `List`, one `swath list` run from typed options ([Run a listing from Go](#run-a-listing-from-go)), of a directory the program holds open too ([A directory the program holds open](#a-directory-the-program-holds-open)) |
 | `github.com/varveio/swath/reader/listing` | the requests, results, entries, evidence and error classes ([the listing contract](../reader/README.md#the-listing-contract)) |
 | `github.com/varveio/swath/reader/du` | `New`, a `Tally` that sums a walk's entries per key prefix by du's rules ([Sum a walk as du does](#sum-a-walk-as-du-does)) |
@@ -445,19 +445,24 @@ and each lookup as one metadata request, named by the program's key.
 ## Refresh part of a saved listing
 
 `github.com/varveio/swath/refresh` lists one part of a saved listing again, through the program's opened source,
-and writes a new version of the listing in which that part's rows are current: a directory of a local listing, or
+and writes a new snapshot of the listing in which that part's rows are current: a directory of a local listing, or
 a key prefix of an object store's (S3 and S3-compatible stores, Google Cloud Storage, Azure Blob). A refresh is a
 listing of the prefix: the source is listed as `swath list` lists it, and the rows are written as `swath list`
 writes a listing's parts. `Prepare` writes those parts and a complete manifest naming them beside the parts the
-version keeps, as row ranges of them (SeekParquet's row-range entries). No file of the listing changes, the
-version it started from still opens, and the new version is not current until the program records its digest.
-The saved listing is a local directory whatever its source. `Prepare` and `Prune` run on Linux, macOS and
-Windows, for every source a listing lists there, and a version they wrote opens with `reader.OpenDirVersion` on
-every platform.
+snapshot keeps, as row ranges of them (SeekParquet's row-range entries). No file of the listing changes, the
+snapshot it started from still opens, and the new snapshot is not current until the program promotes it with
+`SetCurrent` (or records its digest).
+The saved listing is a local directory whatever its source. `Prepare`, `Current`, `SetCurrent` and `Prune` run on
+Linux, macOS and Windows, for every source a listing lists there, and a snapshot they wrote opens with
+`reader.OpenDirSnapshot` (or `reader.OpenDir` once `SetCurrent` promotes it) on every platform.
 
 ```go
 // src is the listing's source: its root opened with local.Open, or its bucket opened with s3.Open,
-// gcs.Open or azblob.Open; base is the digest of the version to build on.
+// gcs.Open or azblob.Open; base is the digest of the snapshot to build on.
+cur, err := refresh.Current(ctx, ds) // "" when CURRENT does not exist yet
+if err != nil {
+	log.Fatal(err)
+}
 res, err := refresh.Prepare(ctx, refresh.Request{
 	Source:             src,
 	DatasetDir:         ds,
@@ -468,7 +473,11 @@ res, err := refresh.Prepare(ctx, refresh.Request{
 if err != nil {
 	log.Fatal(err)
 }
-d, err := reader.OpenDirVersion(ctx, ds, res.ManifestSHA256, seekparquet.OpenOptions{})
+if err := refresh.SetCurrent(ctx, ds, res.ManifestSHA256, cur); err != nil {
+	log.Fatal(err)
+}
+// OpenDir follows CURRENT; OpenDirSnapshot opens a specific snapshot by digest.
+d, err := reader.OpenDir(ctx, ds, seekparquet.OpenOptions{})
 ```
 
 The program makes one call for every source: `Prepare` reads the saved listing's schema and applies the key rule
@@ -557,50 +566,72 @@ of its kind.
   own temporary files and its spill: a part it had installed stays, unreferenced, and if a sync after the
   manifest's link fails, the complete manifest is visible under its name though the call fails. A crash can leave
   temporary files and a spill directory (`.part-*.tmp`, `.manifest-*.tmp`) there.
-- **The new manifest.** Its `extensions.swath` is the base version's with `published_at` set to the call's time
+- **The new manifest.** Its `extensions.swath` is the base snapshot's with `published_at` set to the call's time
   (`Result.PublishedAt`, exactly as written), `written_by` this build, the replaced key ranges added to
   `refreshed_ranges` (a later range replaces what it covers of an earlier one), each dated by the read that
   restated it, `initial_manifest_sha256` naming `manifest.json`, and no `committed_object_bytes`
   ([the `swath` extension](dataset.md#the-swath-extension)). `Result.Replaced` is the call's own ranges, as the
   manifest records them, for a program that measures what changed.
-- **Reading a version.** `reader.OpenDirVersion` opens a version by its digest and `view.Open` answers from it. An
-  answer's evidence is the oldest window among the listing's and the refreshed ranges its keys touch, so a lookup
-  or walk inside a refreshed directory or prefix is dated by that read. A question whose keys lie wholly in refreshed ranges
-  is proven by those complete reads even where the listing had gaps elsewhere; its evidence narrows to its key or
-  prefix with `Unlocated` 0 where the ranges hold every key that begins with it. Page tokens are bound to `manifest.json`: a token continues by key at a later version,
-  and one from another dataset is refused. `OpenDirVersion` refuses a `manifest.json` that carries
-  `initial_manifest_sha256` or `refreshed_ranges`.
+- **Promoting a snapshot (`CURRENT`).** A dataset's `CURRENT` file holds 64 lowercase hexadecimal digits and a line
+  feed (`\n`, SeekParquet SNAPSHOT-2), naming the snapshot `manifests/<sha256>.json` that default readers open.
+  `refresh.Current(ctx, ds)` reads `CURRENT` without following symbolic links, returning `""` when `CURRENT` is
+  absent and an error when it is malformed or not a regular file. `refresh.SetCurrent(ctx, ds, manifestSHA256,
+  expectedCurrent)` acquires the dataset directory's exclusive lock (`.swath/lock`), verifies `manifestSHA256`
+  through `reader.OpenSnapshot`, checks that `CURRENT` matches `expectedCurrent` (`""` requires `CURRENT` to be
+  absent; a mismatch fails with `refresh.ErrCurrentChanged`, and a malformed or non-regular `CURRENT` is refused
+  without modifying it), and atomically installs (hard link) or replaces (rename) `CURRENT` before syncing the
+  dataset directory (SNAPSHOT-5, SNAPSHOT-6). When `manifestSHA256` is the digest of `manifest.json` itself (a
+  rollback to the initial snapshot), `SetCurrent` durably installs `manifest.json`'s bytes at
+  `manifests/<sha256>.json` before updating `CURRENT` so readers following `CURRENT` always find
+  `manifests/<sha256>.json` (SNAPSHOT-2).
+- **Reading a snapshot.** `reader.Open`, `reader.OpenDir`, `view.OpenDir`, `swath show` and
+  `swath du --from-dataset` follow `CURRENT`: they open `manifests/<sha256>.json` verified against its digest, or
+  `manifest.json` when `CURRENT` does not exist; a malformed `CURRENT`, missing snapshot or mismatched digest is
+  refused without falling back to `manifest.json`. `reader.OpenSnapshot` and `reader.OpenDirSnapshot` open a
+  snapshot by its digest (`manifest.json` explicitly when its bytes hash to it, otherwise `manifests/<sha256>.json`
+  verified against `manifest.json`), and `view.Open` answers from any opened `Dataset`. An answer's evidence is the
+  oldest window among the listing's and the refreshed ranges its keys touch, so a lookup or walk inside a refreshed
+  directory or prefix is dated by that read. A question whose keys lie wholly in refreshed ranges is proven by
+  those complete reads even where the listing had gaps elsewhere; its evidence narrows to its key or prefix with
+  `Unlocated` 0 where the ranges hold every key that begins with it. Page tokens are bound to `manifest.json`: a
+  token continues by key at a later snapshot, and one from another dataset is refused. `OpenSnapshot` and
+  `OpenDirSnapshot` refuse a `manifest.json` that carries `initial_manifest_sha256` or `refreshed_ranges`.
 
-### Prune a listing's versions
+### Prune a listing's snapshots
 
-`refresh.Prune(ctx, ds, keep)` removes from the listing in `ds` every later version that `keep` does not name (by
-the SHA-256 that `Prepare` returned), every part under `patches/` that neither `manifest.json` nor a kept
-version names, and every temporary file and spill directory a preparation left that neither names. `manifest.json` and every file it
-names, whatever its name, are never removed. `manifests/` and `patches/` go too when `Prune` leaves them empty (one
-that holds a file `Prune` does not own, or one a kept version or `manifest.json` names, stays), so `Prune(ctx, ds,
-nil)` leaves the listing as `swath list` first wrote it; a program that retires a listing calls it before deleting
-the directory, without knowing any name inside it.
+`refresh.Prune(ctx, ds, keep)` removes from the listing in `ds` every later snapshot that neither `keep` nor
+`CURRENT` names (by the SHA-256 that `Prepare` returned), every part under `patches/` that neither `manifest.json`,
+`CURRENT` nor a kept snapshot names, and every temporary file and spill directory a preparation or `SetCurrent`
+left that none of them names. `manifest.json` (SNAPSHOT-7), `CURRENT` and the snapshot it names (SNAPSHOT-8), and
+every file they name, whatever its name, are never removed. `manifests/` and `patches/` go too when `Prune` leaves
+them empty (one that holds a file `Prune` does not own, or one `manifest.json`, `CURRENT` or a kept snapshot names,
+stays), so when `CURRENT` is absent `Prune(ctx, ds, nil)` leaves the listing as `swath list` first wrote it; a
+program that retires a listing calls it before deleting the directory, without knowing any name inside it.
 
 ```go
-if err := refresh.Prune(ctx, ds, []string{current}); err != nil {
+if err := refresh.Prune(ctx, ds, []string{previous}); err != nil {
 	log.Fatal(err)
 }
 ```
 
-- **Checked before anything goes.** Each kept version is opened first, as `reader.OpenDirVersion` opens it: a
-  digest that is not 64 lowercase hex digits is `listing.ErrInvalidRequest`, and one that names no version of
-  this listing fails the call with nothing removed. A `manifests` or `patches` that is not a directory of its own
-  (a symbolic link, or on Windows a junction) is refused, also before anything is removed.
-- **Only its own names.** It removes `<sha256>.json` in `manifests`, `<sha256>.parquet` in `patches`, and their
-  `.manifest-*.tmp` and `.part-*.tmp` names (a preparation's temporary files, and its spill directory with what
-  it holds); any other name is left, and so is a name of those forms that is, or holds, a part `manifest.json`
-  or a kept version names. Manifests go first, then parts, each
-  directory synced after, so a crash leaves no kept version naming a removed part; then each directory left
-  empty is removed and the dataset directory synced. Calling it again removes
-  nothing more.
-- **The program's part.** Keep every version the program still records or may open; run no `Prepare`
+- **Checked before anything goes.** `Prune` holds the dataset directory's exclusive lock (`.swath/lock`) to
+  coordinate with `SetCurrent`. If `CURRENT` is present it is read first (a malformed or non-regular `CURRENT` is
+  refused before anything is removed) and its snapshot is kept alongside `keep`. Each kept snapshot and `CURRENT`'s
+  snapshot are opened first, as `reader.OpenSnapshot` opens them (and `manifests/<sha256>.json` is verified directly
+  when `CURRENT` names `manifest.json`'s digest): a digest that is not 64 lowercase hex digits is
+  `listing.ErrInvalidRequest`, and one that names no valid snapshot of this listing fails the call with nothing
+  removed. A `manifests` or `patches` that is not a directory of its own (a symbolic link, or on Windows a junction)
+  is refused, also before anything is removed.
+- **Only its own names.** It removes `<sha256>.json` in `manifests`, `<sha256>.parquet` in `patches`, their
+  `.manifest-*.tmp` and `.part-*.tmp` names (a preparation's temporary files, and its spill directory with what it
+  holds), and leftover `.CURRENT.*.tmp` files in the dataset root; any other name is left, and so is a name of those
+  forms that is, or holds, a part `manifest.json`, `CURRENT` or a kept snapshot names. Manifests go first, then
+  parts, each directory synced after, so a crash leaves no kept snapshot naming a removed part; then leftover
+  `.CURRENT.*.tmp` files and each directory left empty are removed and the dataset directory synced. Calling it
+  again removes nothing more.
+- **The program's part.** Keep every snapshot the program still records or may open; run no `Prepare`
   on the listing while `Prune` runs (a preparation's part may be removed before its manifest names it); and stop
-  reading versions it removes (on Windows a file another program holds open without delete sharing cannot be
+  reading snapshots it removes (on Windows a file another program holds open without delete sharing cannot be
   removed, and the call fails). Linux, macOS and Windows, as `Prepare`.
 
 ## Run the command line

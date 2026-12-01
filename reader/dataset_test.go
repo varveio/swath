@@ -191,8 +191,9 @@ func semanticAt(t *testing.T, err error, kind Kind, column string) *SemanticErro
 }
 
 // TestOpenRecordsCoverage: a partial, filtered listing with no publication
-// time opens through the manifest alone, and Metadata hands on how the
-// listing ran for the application to judge.
+// time opens through CURRENT (absent) and the manifest alone, opening no
+// part, and Metadata hands on how the listing ran for the application to
+// judge.
 func TestOpenRecordsCoverage(t *testing.T) {
 	ext := swathExtension()
 	delete(ext, "published_at")
@@ -219,8 +220,8 @@ func TestOpenRecordsCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if !reflect.DeepEqual(src.opens, []string{seekparquet.ManifestName}) {
-		t.Fatalf("opened %q, want the manifest alone", src.opens)
+	if !reflect.DeepEqual(src.opens, []string{seekparquet.CurrentName, seekparquet.ManifestName}) {
+		t.Fatalf("opened %q, want CURRENT probe and the manifest alone", src.opens)
 	}
 	m := d.Metadata()
 	c := m.Coverage

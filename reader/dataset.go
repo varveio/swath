@@ -17,17 +17,21 @@ type Dataset struct {
 	sp   *seekparquet.Dataset
 	meta Metadata
 	spec SchemaSpec
-	// root is the directory OpenDirVersion opened, which sp reads
-	// through; nil otherwise.
+	// root is the directory OpenDir or OpenDirSnapshot opened, which sp
+	// reads through; nil otherwise.
 	root *os.Root
 }
 
 // Open opens the dataset at src through the SeekParquet module, which
 // reads and checks the manifest and opens no part (seekparquet.OpenDataset),
 // parses its extensions.swath (ParseMetadata) and resolves the spec of its
-// schema id. A schema id swath does not write is a SemanticError of
-// KindSchema; the module's refusals and errors are returned unchanged. The
-// Source must stay usable until Close.
+// schema id. With opt.ManifestPath and opt.SnapshotDigest both empty, it
+// follows CURRENT: opening the snapshot CURRENT names (checking its bytes
+// against that digest), or manifest.json when CURRENT does not exist; a
+// malformed CURRENT, missing snapshot or tampered snapshot is refused
+// without falling back to manifest.json. A schema id swath does not write
+// is a SemanticError of KindSchema; the module's refusals and errors are
+// returned unchanged. The Source must stay usable until Close.
 func Open(ctx context.Context, src seekparquet.Source, opt seekparquet.OpenOptions) (*Dataset, error) {
 	sp, err := seekparquet.OpenDataset(ctx, src, opt)
 	if err != nil {
@@ -36,14 +40,33 @@ func Open(ctx context.Context, src seekparquet.Source, opt seekparquet.OpenOptio
 	return open(sp)
 }
 
-// OpenDir opens the dataset in the local directory at path, as Open does,
-// through seekparquet.OpenDir. The directory stays open until Close.
+// OpenDir opens the dataset in the local directory at path, following
+// CURRENT as Open does. It opens path once, as an os.Root, and reads
+// CURRENT (without following symbolic links), the manifest, and every
+// part through it; a non-regular CURRENT (such as a directory or symbolic
+// link) is refused as a SemanticError of KindMetadata without falling
+// back to manifest.json. The directory stays open until Close.
 func OpenDir(ctx context.Context, path string, opt seekparquet.OpenOptions) (*Dataset, error) {
-	sp, err := seekparquet.OpenDir(ctx, path, opt)
+	if opt.Read.MetadataPrefetchBytes == 0 {
+		opt.Read.MetadataPrefetchBytes = 64 << 10
+	}
+	root, err := os.OpenRoot(path)
 	if err != nil {
 		return nil, err
 	}
-	return open(sp)
+	sp, err := seekparquet.OpenDataset(ctx, rootSource{root}, opt)
+	if err != nil {
+		if errors.Is(err, errCurrentNotRegular) {
+			err = semantic(KindMetadata, "", nil, "%s is not a regular file", seekparquet.CurrentName)
+		}
+		return nil, errors.Join(err, root.Close())
+	}
+	d, err := open(sp)
+	if err != nil {
+		return nil, errors.Join(err, root.Close())
+	}
+	d.root = root
+	return d, nil
 }
 
 func open(sp *seekparquet.Dataset) (*Dataset, error) {
@@ -74,8 +97,8 @@ func (d *Dataset) Metadata() Metadata {
 // the Dataset owns it and closes it.
 func (d *Dataset) SeekParquet() *seekparquet.Dataset { return d.sp }
 
-// Close closes the module's dataset, and the directory OpenDirVersion
-// opened.
+// Close closes the module's dataset, and the directory OpenDir or
+// OpenDirSnapshot opened.
 func (d *Dataset) Close() error {
 	err := d.sp.Close()
 	if d.root != nil {

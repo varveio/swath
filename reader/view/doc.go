@@ -6,7 +6,8 @@
 // and checks the questions, and SeekParquet executes them (Dataset.List,
 // Plan, Scan and FoldRows); it reads a row's columns into the
 // common listing.Entry, with nil for every value the row does not hold.
-// OpenDir opens a dataset directory for it in one call; Open takes a
+// OpenDir opens a dataset directory at its current snapshot (following
+// CURRENT, as reader.OpenDir does) in one call; Open takes a
 // reader.Dataset the caller opened.
 //
 // The API is experimental: it may change in any release.
@@ -27,7 +28,7 @@
 // with listing.ErrNotDirectory as the Reason), and only as of the reads
 // the Evidence dates.
 //
-// A refreshed version of a dataset records key ranges a program listed
+// A refreshed snapshot of a dataset records key ranges a program listed
 // again (reader.Metadata.RefreshedRanges). Its answers are dated by the oldest
 // window among the listing's, when the answer reads a key outside every
 // refreshed range, and those of the refreshed ranges it reads, a range
@@ -35,8 +36,8 @@
 // Page or Walk its prefix's keys, a Summarize each target's names and
 // subtree. An unknown time is older than any. Page tokens are bound to the
 // dataset's manifest.json (reader.Metadata.InitialManifestSHA256), so a
-// token continues by key at a later version of the same dataset; each
-// page's Evidence is that of the version it was read from.
+// token continues by key at a later snapshot of the same dataset; each
+// page's Evidence is that of the snapshot it was read from.
 //
 // A refreshed range is a complete read of its keys, which its writer
 // records only for a read that left nothing unread, unfiltered or

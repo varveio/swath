@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -31,6 +32,13 @@ const (
 const (
 	DataDir      = "data"
 	ManifestName = seekparquet.ManifestName
+	// CurrentName is the file in a dataset root that names its current
+	// snapshot (SNAPSHOT-2): 64 lowercase hexadecimal digits and a line feed.
+	CurrentName = seekparquet.CurrentName
+	// ManifestsDir holds immutable snapshot manifests keyed by SHA-256.
+	ManifestsDir = "manifests"
+	// PatchesDir holds immutable patch parts written for snapshots.
+	PatchesDir = "patches"
 	// ReportName is the run report, operational, written after the commit.
 	ReportName = "run.json"
 	// ErrorName is the outcome of a run that did not complete (class, exit
@@ -129,10 +137,93 @@ func ClaimPath(out string, i int) string { return TempPath(out, i) + ClaimSuffix
 // Swath's .swath-state.json) are removed too, so an old dataset can be
 // replaced.
 // commitEntries are the entries that make a directory a dataset (the
-// manifest; _SUCCESS for earlier layouts): overwrite removes them first.
-var commitEntries = []string{ManifestName, legacySuccess}
+// manifest, CURRENT for snapshots, _SUCCESS for earlier layouts):
+// overwrite removes or retires them first, manifest.json before CURRENT so
+// a crash or failed retirement never leaves manifest.json without CURRENT.
+var commitEntries = []string{ManifestName, CurrentName, legacySuccess}
 
-var ownEntries = []string{DataDir, ManifestName, ReportName, CutsName, ErrorName, RemoteCommitName, legacyLocalSummary, legacySummary, legacySuccess, legacySymlink, legacyLock, ".swath-state.json", "_staging"}
+var ownEntries = []string{DataDir, ManifestName, CurrentName, ReportName, CutsName, ErrorName, RemoteCommitName, legacyLocalSummary, legacySummary, legacySuccess, legacySymlink, legacyLock, ".swath-state.json", "_staging"}
+
+// snapshotDirs are the directories that hold immutable snapshot files:
+// overwrite removes or retires only swath-owned snapshot entries inside
+// them (isSnapshotOwned) and removes each directory only if it becomes
+// empty, leaving unrelated user files untouched.
+var snapshotDirs = []string{ManifestsDir, PatchesDir}
+
+// isSnapshotOwned reports whether entryName (with Lstat mode) inside
+// snapshot directory dirName (ManifestsDir or PatchesDir) matches an exact
+// filename shape and entry type written by refresh (never matching symlinks
+// or arbitrary user files/directories with similar names).
+func isSnapshotOwned(dirName, entryName string, mode fs.FileMode) bool {
+	switch dirName {
+	case ManifestsDir:
+		if !mode.IsRegular() {
+			return false
+		}
+		if base, ok := strings.CutSuffix(entryName, ".json"); ok && isDigest([]byte(base)) {
+			return true
+		}
+		// refresh/install.go writes ".manifest-<16 lowercase hex>.tmp".
+		if mid, ok := strings.CutPrefix(entryName, ".manifest-"); ok {
+			if id, ok := strings.CutSuffix(mid, ".tmp"); ok && isLowerHex(id, 16) {
+				return true
+			}
+		}
+		return false
+	case PatchesDir:
+		if mode.IsRegular() {
+			if base, ok := strings.CutSuffix(entryName, ".parquet"); ok && isDigest([]byte(base)) {
+				return true
+			}
+			// refresh/install.go writes ".part-<16 lowercase hex>-<digits>.tmp".
+			if mid, ok := strings.CutPrefix(entryName, ".part-"); ok {
+				if rest, ok := strings.CutSuffix(mid, ".tmp"); ok {
+					call, seq, ok := strings.Cut(rest, "-")
+					if ok && isLowerHex(call, 16) && isDecimalDigits(seq) {
+						return true
+					}
+				}
+			}
+			return false
+		}
+		if mode.IsDir() {
+			// refresh/install.go writes spill directory ".part-<16 lowercase hex>-spill.tmp".
+			if mid, ok := strings.CutPrefix(entryName, ".part-"); ok {
+				if call, ok := strings.CutSuffix(mid, "-spill.tmp"); ok && isLowerHex(call, 16) {
+					return true
+				}
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
+
+func isLowerHex(s string, wantLen int) bool {
+	if len(s) != wantLen {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func isDecimalDigits(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
 
 const (
 	legacyLocalSummary = "_swath_local_summary.json"

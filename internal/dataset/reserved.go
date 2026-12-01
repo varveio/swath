@@ -18,7 +18,9 @@ import (
 // earlier layouts' entries an overwrite removes). The comparison ignores
 // case: on a case-insensitive filesystem MANIFEST.JSON is the manifest.
 func Reserved(name string) bool {
-	return strings.EqualFold(name, Workspace) || slices.ContainsFunc(ownEntries, func(e string) bool { return strings.EqualFold(e, name) })
+	return strings.EqualFold(name, Workspace) ||
+		slices.ContainsFunc(ownEntries, func(e string) bool { return strings.EqualFold(e, name) }) ||
+		slices.ContainsFunc(snapshotDirs, func(e string) bool { return strings.EqualFold(e, name) })
 }
 
 // Managed reports whether dir holds this tool's output, by a heuristic

@@ -691,8 +691,8 @@ func TestPrepareBucketVersions(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, v := range []string{r1.ManifestSHA256, r2.ManifestSHA256} {
-				if _, err := reader.OpenDirVersion(ctx, ds, v, seekparquet.OpenOptions{}); err == nil {
-					t.Fatalf("version %s still opens after Prune", v)
+				if _, err := reader.OpenDirSnapshot(ctx, ds, v, seekparquet.OpenOptions{}); err == nil {
+					t.Fatalf("snapshot %s still opens after Prune", v)
 				}
 			}
 			compareRows(t, "the kept version", rawRows(t, openDataset(t, ds, r3.ManifestSHA256), "big/"), rawRows(t, openDataset(t, fresh, initialDigest(t, fresh)), "big/"))
