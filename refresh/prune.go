@@ -20,7 +20,7 @@ import (
 // Prune removes from the saved listing in datasetDir every later version
 // that keep does not name, and every part, temporary file and spill
 // directory a preparation left that neither manifest.json nor a kept
-// version names.
+// version names, nor holds a part one of them names.
 // keep names versions by the SHA-256 of their manifests, as
 // Prepare returns them; manifest.json, the listing as first
 // written, and every file it names, whatever its name, are never removed,
@@ -74,15 +74,32 @@ func Prune(ctx context.Context, datasetDir string, keep []string) error {
 	}
 	defer patches.Close()
 
-	keepManifest := func(name, digest string) bool { return kept[digest] || named[manifestDir+"/"+name] }
+	keepManifest := func(name, digest string) bool { return kept[digest] || holdsNamed(named, manifestDir, name) }
 	if err := removeUnnamed(manifests, ".manifest-", ".json", keepManifest); err != nil {
 		return err
 	}
-	keepPart := func(name, _ string) bool { return named[partDir+"/"+name] }
+	keepPart := func(name, _ string) bool { return holdsNamed(named, partDir, name) }
 	if err := removeUnnamed(patches, ".part-", ".parquet", keepPart); err != nil {
 		return err
 	}
 	return removeEmpty(d, manifests, patches)
+}
+
+// holdsNamed reports whether name in the directory dir of a listing is a
+// path of named, the parts manifest.json and the kept versions name, or a
+// directory that holds one: such a name is never removed, whatever it
+// looks like.
+func holdsNamed(named map[string]bool, dir, name string) bool {
+	at := dir + "/" + name
+	if named[at] {
+		return true
+	}
+	for path := range named {
+		if strings.HasPrefix(path, at+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // removeEmpty removes each of dirs that Prune left empty from d, and then

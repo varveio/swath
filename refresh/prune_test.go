@@ -209,3 +209,66 @@ func TestPruneKeepsWhatManifestJSONNames(t *testing.T) {
 	}
 	compareReads(t, "the first version after Prune", reads(t, openVersion(t, ds, first), root), before)
 }
+
+// TestPruneKeepsWhatAStagingNameHolds: a part a kept manifest names is
+// never removed, wherever it lies: a directory under patches/ whose name
+// is one a preparation gives its staging, holding a part manifest.json
+// names, stays with what it holds, and the listing reads as before; a
+// staging directory beside it that holds no named part is removed.
+func TestPruneKeepsWhatAStagingNameHolds(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "tree")
+	mk(t, root, baseTree...)
+	ds := listTree(t, root)
+
+	// The listing's first part moves into patches/.part-import.tmp/, and
+	// manifest.json names it there.
+	path := filepath.Join(ds, seekparquet.ManifestName)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := seekparquet.ParseManifest(raw, seekparquet.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const named = "patches/.part-import.tmp/chunk.parquet"
+	old := m.Parts[0].File.Path
+	if err := os.MkdirAll(filepath.Join(ds, "patches", ".part-import.tmp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(ds, filepath.FromSlash(old)), filepath.Join(ds, filepath.FromSlash(named))); err != nil {
+		t.Fatal(err)
+	}
+	for i := range m.Parts {
+		if m.Parts[i].File.Path == old {
+			m.Parts[i].File.Path = named
+		}
+	}
+	if raw, err = seekparquet.MarshalManifest(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	first := initialDigest(t, ds)
+	before := walkRows(t, openVersion(t, ds, first), "")
+
+	unnamed := filepath.Join(ds, "patches", ".part-dead-spill.tmp")
+	if err := os.MkdirAll(filepath.Join(unnamed, "spill-1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(unnamed, "spill-1", "00000001.spill"), []byte("left"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := refresh.Prune(context.Background(), ds, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(ds, filepath.FromSlash(named))); err != nil {
+		t.Fatalf("the part manifest.json names: %v", err)
+	}
+	if _, err := os.Lstat(unnamed); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the staging directory that holds no named part: %v, want it removed", err)
+	}
+	compareEntries(t, "the listing after Prune", walkRows(t, openVersion(t, ds, first), ""), before)
+}
