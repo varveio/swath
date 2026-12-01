@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -82,6 +83,27 @@ func TestSummarizeMatchesTheRecords(t *testing.T) {
 					t.Fatalf("%s %v: %q subtree %t = %s, complete %t; want %s", c.id, kinds, key, target.Subtree, showTotals(s.Totals), s.Complete, showTotals(want))
 				}
 			}
+		}
+	}
+}
+
+func TestSummarizeTargetEvidenceUnrefreshed(t *testing.T) {
+	inv := open(t, write(t, fixture{id: reader.S3ObjectsV1, rows: objects()}))
+	targets := []listing.Target{
+		{Subtree: true},
+		{Key: []byte("a/"), Subtree: true},
+		{Key: []byte("missing")},
+	}
+	out, ev, err := inv.Summarize(context.Background(), targets, listing.SummaryOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := inv.evidence(); !reflect.DeepEqual(ev, want) {
+		t.Fatalf("aggregate evidence %+v, want listing evidence %+v", ev, want)
+	}
+	for i, got := range out {
+		if !reflect.DeepEqual(got.Evidence, ev) {
+			t.Errorf("target %q: evidence %+v, want aggregate evidence %+v", targets[i].Key, got.Evidence, ev)
 		}
 	}
 }

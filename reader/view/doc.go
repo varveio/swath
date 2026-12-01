@@ -33,7 +33,9 @@
 // refreshed range, and those of the refreshed ranges it reads, a range
 // with no rows included: a Lookup reads its key's names ("a" and "a/"), a
 // Page or Walk its prefix's keys, a Summarize each target's names and
-// subtree. An unknown time is older than any. Page tokens are bound to the
+// subtree. Each TargetSummary's Evidence covers its target's reads; the
+// call's Evidence covers every target's reads. An unknown time is older
+// than any. Page tokens are bound to the
 // dataset's manifest.json (reader.Metadata.InitialManifestSHA256), so a
 // token continues by key at a later version of the same dataset; each
 // page's Evidence is that of the version it was read from.

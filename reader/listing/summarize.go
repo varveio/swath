@@ -105,4 +105,7 @@ type TargetSummary struct {
 	// listing, or later complete reads hold the target's keys
 	// (Evidence.Unlocated).
 	Complete bool
+	// Evidence dates the oldest read that answers this target and says
+	// what that answer can prove.
+	Evidence Evidence
 }
