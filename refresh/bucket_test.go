@@ -898,3 +898,36 @@ func TestPrepareBucketHierarchical(t *testing.T) {
 		t.Fatalf("a prefix that ends inside a name: %v, want listing.ErrUnsupported", err)
 	}
 }
+
+// TestPrepareBucketOnePage: a refresh of a prefix whose keys fit in one
+// page sends one list request of that prefix, at the default concurrency
+// as at one worker, and the refreshed version's rows are a fresh
+// listing's.
+func TestPrepareBucketOnePage(t *testing.T) {
+	const prefix = "a/b/"
+	for _, p := range providers {
+		for _, workers := range []int{0, 1} {
+			t.Run(fmt.Sprintf("%s/workers %d", p.name, workers), func(t *testing.T) {
+				noCredentials(t)
+				s := baseState()
+				b := serveBucket(t, s)
+				ds := listBucket(t, p, b)
+				s.put("GLACIER", 4, "a/b/2", "a/b/9")
+				b.set(t, s)
+				src := openBucket(t, p, b)
+
+				sent := b.listed(prefix)
+				res, err := refresh.Prepare(context.Background(), refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: initialDigest(t, ds),
+					Prefix: []byte(prefix), Workers: workers})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n := b.listed(prefix) - sent; n != 1 {
+					t.Errorf("the refresh sent %d list requests of %s, want one", n, prefix)
+				}
+				fresh := listBucket(t, p, b)
+				compareRows(t, "the refreshed version", rawRows(t, openDataset(t, ds, res.ManifestSHA256), ""), rawRows(t, openDataset(t, fresh, initialDigest(t, fresh)), ""))
+			})
+		}
+	}
+}
