@@ -33,7 +33,7 @@ const secret = "secret-key-never-recorded"
 var data = bytes.Repeat([]byte("0123456789abcdef"), 512)
 
 // store serves the object ds/obj of bucket (or container) bkt on the S3,
-// GCS (JSON metadata and XML reads) and Azure Blob APIs. With shiftRest set,
+// GCS (JSON metadata and alt=media reads) and Azure Blob APIs. With shiftRest set,
 // a ranged read's body is cut half way and every later read shifted by one
 // byte.
 type store struct {
@@ -51,11 +51,12 @@ func (s *store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"error":{"code":404}}`, http.StatusNotFound)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"bucket": "bkt", "name": name, "size": strconv.Itoa(len(data)), "generation": "7"})
-		return
-	}
-	if r.URL.Path != "/bkt/ds/obj" {
+		if r.URL.Query().Get("alt") != "media" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"bucket": "bkt", "name": name, "size": strconv.Itoa(len(data)), "generation": "7"})
+			return
+		}
+	} else if r.URL.Path != "/bkt/ds/obj" {
 		w.Header().Set("x-ms-error-code", "BlobNotFound")
 		http.Error(w, "NoSuchKey", http.StatusNotFound)
 		return

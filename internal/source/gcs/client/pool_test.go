@@ -24,8 +24,8 @@ func TestServicePool(t *testing.T) {
 		if supplied != nil {
 			want = 1
 		}
-		if c.Transports() != want || len(c.svc) != want {
-			t.Fatalf("%d transports, %d services, want %d", c.Transports(), len(c.svc), want)
+		if c.Transports() != want || len(c.http) != want {
+			t.Fatalf("%d transports, %d clients, want %d", c.Transports(), len(c.http), want)
 		}
 	}
 }

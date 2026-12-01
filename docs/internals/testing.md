@@ -682,9 +682,9 @@ against `bench/s3fake`.
   percent escapes in decoded fields (under the last EncodingType, the one the scanner applies), 570 and 951
   refused for a malformed escape, and decoded `&`, `<`, `é` and `~` (from `%7E`) in more than 600 page values each
   per operation.
-- **GCS client vs Google's JSON API client:** the client is Google's generated `storage/v1` client with
-  Swath's envelope checks. `TestClientPagesMatchGoogleClient` sends the same requests through the client and
-  the plain generated client to a fake JSON server and compares every field the schema keeps (names,
+- **GCS client vs Google's JSON API client:** the production client calls GCS's JSON API v1 directly over
+  `net/http` with Swath's envelope checks. `TestClientPagesMatchGoogleClient` sends the same requests through the client and
+  Google's generated `storage/v1` client (test-only oracle) to a fake JSON server and compares every field the schema keeps (names,
   prefixes, tokens, size, generation, metageneration, etag, update time, creation time, storage class, MD5,
   CRC32C, content type) across prefixes, delimiters, both offsets and keys that need escaping or hold control characters. Our
   client runs twice: on the fake's endpoint, and addressed to Google's endpoint (redirected to the fake), where

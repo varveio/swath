@@ -5,6 +5,6 @@
 
 package gcs
 
-// connReset is false: elsewhere a reset's message is the one the SDK's
-// policy (storage.ShouldRetry) matches.
+// connReset reports platform-specific Windows reset errors; POSIX errnos are
+// matched directly in retryable.
 func connReset(error) bool { return false }

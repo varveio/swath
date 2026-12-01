@@ -1,12 +1,11 @@
 # The list clients
 
-S3, GCS and Azure Blob each list through a client built on the vendor's SDK service client:
+S3 and Azure Blob each list through a client built on the vendor's SDK service client, while GCS lists directly over the GCS JSON API (`net/http`):
 `internal/source/s3/client` over `service/s3` (ListObjectsV2 and ListObjectVersions; HeadObject and HeadBucket for
 the library's lookups, [library.md](../library.md)),
-`internal/source/gcs/client` over Google's generated `google.golang.org/api/storage/v1` (`objects.list`), and
+`internal/source/gcs/client` directly over GCS's JSON API v1 (`objects.list`, `objects.get`, `buckets.get`), and
 `internal/source/azblob/client` over `sdk/storage/azblob` v1.8.3 (List Blobs and Get Account Information; Get Blob
-Properties for the library's lookups). The SDK
-sends the request; Swath keeps what a listing tool must guarantee and the SDKs do not. The providers above the
+Properties for the library's lookups). Swath keeps what a listing tool must guarantee across all three. The providers above the
 clients are described in [providers.md](providers.md) and the page of each provider.
 
 ## What the SDK owns

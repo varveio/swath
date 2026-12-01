@@ -9,9 +9,10 @@ identity for read-back or conditional deletion.
 
 These packages are part of the module `github.com/varveio/swath`, versioned by its release
 tag, and importable without the swath lister. The
-core package uses only the standard library. Provider packages use their official
-SDKs; all three SDKs appear in the module graph, but a program links only the
-providers it imports. Importing `objfile/remote` links all three.
+core package uses only the standard library. `objfile/s3` and `objfile/azblob` use their official
+SDKs; `objfile/gcs` talks directly to the GCS JSON API over `net/http` (with `objfile/remote`
+loading Google credentials through `cloud.google.com/go/auth/credentials`). A program links only the
+providers it imports; importing `objfile/remote` links all three.
 
 Require `github.com/varveio/swath` at a release (`go get github.com/varveio/swath@vX.Y.Z`) and import
 `github.com/varveio/swath/objfile`. In 0.4.0 and 0.5.0-rc.1 it was a module with tags of its own
@@ -95,12 +96,10 @@ range response yields an error. S3 objects without a unique version id (includin
 `"null"`) use the ETag as `Identity`: a replacement with the same ETag and size
 cannot be distinguished. Pinning does not provide a dataset-wide snapshot.
 
-**Custom GCS clients need care:** after a response body fails partway, the SDK can
-retry a range without checking its offset and return wrong bytes without an
-error. The clients built by `remote.OpenWith` and `remote.OpenDestination` install a
-validating transport, which checks each response against the one byte range its
-request names; every objfile request, a batched one included, names one range.
-See the [GCS package contract](gcs/gcs.go) before supplying your own client.
+`objfile/gcs` validates every ranged response (status, `Content-Range`, `Content-Length`,
+and lack of transport decompression) directly and never silently reopens a cut body;
+`remote.OpenWith` and `remote.OpenDestination` also install an observing transport for
+per-attempt IO reporting (`ReportsIO`). See the [GCS package contract](gcs/gcs.go).
 
 ## Open a SeekParquet dataset
 
@@ -175,7 +174,7 @@ For more control:
   it may have in flight: the `Limit` you wrap it in, or else
   `BatchPolicy.MaxConcurrent` times the batches you run at once (Go's default
   transport keeps 2).
-- Build an SDK client and pass it to `s3.New`, `gcs.New`, or `azblob.New`; wrap the
+- Build a provider client (`*s3.Client`, `*gcs.Client`, or `*azblob.Client`) and pass it to `s3.New`, `gcs.New`, or `azblob.New`; wrap the
   opener with `Root` for path confinement and `Limit` for bounded requests. `Limit`
   holds a slot per request: each `Open`, `OpenSized(…, 0)`, `ReadObject` and `ReadAt`,
   and each request of a batch, so a batch never has more requests in flight than

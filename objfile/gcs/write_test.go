@@ -16,9 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"cloud.google.com/go/storage"
-	"google.golang.org/api/option"
-
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/gcs"
 	"github.com/varveio/swath/objfile/gcs/gcsfake"
@@ -395,8 +392,10 @@ func TestSessionSecrecy(t *testing.T) {
 			srv := httptest.NewServer(f)
 			t.Cleanup(srv.Close)
 			c.fail.base = http.DefaultTransport
-			cl, err := storage.NewClient(context.Background(), option.WithEndpoint(srv.URL+"/storage/v1/"), option.WithoutAuthentication(),
-				option.WithHTTPClient(&http.Client{Transport: c.fail}))
+			cl, err := gcs.NewClient(gcs.ClientOptions{
+				Endpoint:   srv.URL + "/storage/v1/",
+				HTTPClient: &http.Client{Transport: c.fail},
+			})
 			if err != nil {
 				t.Fatal(err)
 			}

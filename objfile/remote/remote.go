@@ -30,12 +30,9 @@ import (
 
 	"cloud.google.com/go/auth"
 	"cloud.google.com/go/auth/credentials"
-	"cloud.google.com/go/storage"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	s3sdk "github.com/aws/aws-sdk-go-v2/service/s3"
-	"google.golang.org/api/option"
-	htransport "google.golang.org/api/transport/http"
 
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/azblob"
@@ -136,7 +133,7 @@ func OpenWith(ctx context.Context, location string, o Options) (*Store, error) {
 		if err := s.at(o.Endpoint); err != nil {
 			return nil, err
 		}
-		client, err := gcsClient(ctx, observed, o, storage.ScopeReadOnly)
+		client, err := gcsClient(ctx, observed, o, gcs.ScopeReadOnly, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -214,27 +211,24 @@ func (s *Store) at(endpoint string) error {
 
 // gcsClient returns a GCS client over pool for o, whose transport checks
 // every ranged response (ranged.Transport): with o.Emulator, the emulator's
-// client, without credentials; else one with o's credentials and scope
-// (gcsCredentials). The SDK's logger is silenced: its debug output,
-// switched on by the environment, writes request headers unredacted, the
-// bearer token included.
-func gcsClient(ctx context.Context, pool http.RoundTripper, o Options, scope string) (*storage.Client, error) {
+// client, without credentials; else one authenticating requests with o's
+// credentials and scope (gcsCredentials).
+func gcsClient(ctx context.Context, pool http.RoundTripper, o Options, scope string, maxAttempts int) (*gcs.Client, error) {
 	tr := ranged.Transport(pool)
 	if !o.Emulator {
 		creds, err := gcsCredentials(o, scope)
 		if err != nil {
 			return nil, err
 		}
-		if tr, err = htransport.NewTransport(ctx, tr, option.WithAuthCredentials(creds), option.WithLogger(quietLog)); err != nil {
+		if tr, err = newGCSAuthTransport(ctx, tr, creds); err != nil {
 			return nil, err
 		}
 	}
-	opts := []option.ClientOption{option.WithLogger(quietLog), option.WithHTTPClient(&http.Client{Transport: tr})}
-	if ep := o.Endpoint; ep != "" {
+	ep := o.Endpoint
+	if ep != "" {
 		if o.Emulator {
-			// The emulator's JSON API base, as the SDK makes it from
-			// STORAGE_EMULATOR_HOST, given explicitly: the environment
-			// is not read again.
+			// The emulator's JSON API base, as from STORAGE_EMULATOR_HOST,
+			// given explicitly: the environment is not read again.
 			if !strings.Contains(ep, "://") {
 				ep = "http://" + ep
 			}
@@ -242,9 +236,12 @@ func gcsClient(ctx context.Context, pool http.RoundTripper, o Options, scope str
 		} else if ep[len(ep)-1] != '/' {
 			ep += "/"
 		}
-		opts = append(opts, option.WithEndpoint(ep))
 	}
-	return storage.NewClient(ctx, opts...)
+	return gcs.NewClient(gcs.ClientOptions{
+		HTTPClient:  &http.Client{Transport: tr},
+		Endpoint:    ep,
+		MaxAttempts: maxAttempts,
+	})
 }
 
 // gcsCredentials loads o's credentials with scope: the file o names (a

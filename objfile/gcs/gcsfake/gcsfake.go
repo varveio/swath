@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package gcsfake is an in-process fake of the Google Cloud Storage calls
-// the objfile packages make, for tests: object metadata and deletion on the
-// JSON API, reads on the XML API (of the whole object, of one closed byte
-// range, or of the rest from a byte), and uploads on the JSON upload API,
+// the objfile packages make, for tests: object metadata, media reads (whole,
+// closed byte ranges, or open-ended ranges) and deletion on the JSON API
+// (plus XML API reads as a fallback), and uploads on the JSON upload API,
 // single-request (multipart) and resumable, with the generation
 // preconditions (ifGenerationMatch) evaluated atomically when an object is
 // created. It keeps each object's live generation only, as a bucket without
@@ -36,7 +36,7 @@ import (
 // Steps a Fault sees, in the order an upload meets them.
 const (
 	OpMetadata = "metadata" // GET of an object's JSON metadata
-	OpRead     = "read"     // ranged XML read
+	OpRead     = "read"     // media read (JSON alt=media or XML)
 	OpDelete   = "delete"   // JSON delete
 	OpSession  = "session"  // a resumable upload's initiation
 	OpChunk    = "chunk"    // a resumable upload's chunk that does not complete it
@@ -187,7 +187,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		switch r.Method {
 		case http.MethodGet:
-			s.metadata(w, r, name)
+			if r.URL.Query().Get("alt") == "media" {
+				s.readJSON(w, r, name)
+			} else {
+				s.metadata(w, r, name)
+			}
 		case http.MethodDelete:
 			s.delete(w, r, name)
 		default:
@@ -454,6 +458,49 @@ func (s *Server) chunk(w http.ResponseWriter, r *http.Request) {
 		crc = h
 	}
 	x.complete = s.create(w, x.name, x.cond, x.data, crc)
+}
+
+func (s *Server) readJSON(w http.ResponseWriter, r *http.Request, name string) {
+	if s.faulted(w, OpRead, name, false) {
+		return
+	}
+	o, found := s.objects[name]
+	if gen := r.URL.Query().Get("generation"); !found || gen != "" && gen != strconv.FormatInt(o.Gen, 10) {
+		jsonError(w, http.StatusNotFound, "No such object")
+		return
+	}
+	w.Header().Set("X-Goog-Generation", strconv.FormatInt(o.Gen, 10))
+	// The body is object bytes; never let a client take it for a page.
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	rng := r.Header.Get("Range")
+	if rng == "" { // the whole object
+		sum := crc32.Checksum(o.Data, crc32.MakeTable(crc32.Castagnoli))
+		var b [4]byte
+		binary.BigEndian.PutUint32(b[:], sum)
+		w.Header().Set("X-Goog-Hash", "crc32c="+base64.StdEncoding.EncodeToString(b[:]))
+		w.Header().Set("Content-Length", strconv.Itoa(len(o.Data)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(o.Data)
+		return
+	}
+	start, end := 0, len(o.Data)-1
+	if open, ok := strings.CutSuffix(rng, "-"); ok { // to the end
+		if _, err := fmt.Sscanf(open, "bytes=%d", &start); err != nil {
+			start = len(o.Data)
+		}
+	} else if _, err := fmt.Sscanf(rng, "bytes=%d-%d", &start, &end); err != nil {
+		start = len(o.Data)
+	}
+	if start < 0 || start >= len(o.Data) || end < start {
+		jsonError(w, http.StatusRequestedRangeNotSatisfiable, "bad range")
+		return
+	}
+	end = min(end, len(o.Data)-1) // a range past the end is clipped, as the store does
+	w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(o.Data)))
+	w.Header().Set("Content-Length", strconv.Itoa(end-start+1))
+	w.WriteHeader(http.StatusPartialContent)
+	_, _ = w.Write(o.Data[start : end+1])
 }
 
 func (s *Server) read(w http.ResponseWriter, r *http.Request) {

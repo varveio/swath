@@ -19,7 +19,6 @@ import (
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
-	"google.golang.org/api/googleapi"
 
 	"github.com/varveio/swath/internal/buildinfo"
 	"github.com/varveio/swath/internal/source/gcs/gcstest"
@@ -237,9 +236,9 @@ func (s tokens) Token() (*oauth2.Token, error) {
 }
 
 // TestCredentialsAndHeaders: each attempt carries the credentials' shared
-// token source's bearer token and swath's product token (prepended to the generated
-// client's own User-Agent); a token the source will not issue is a
-// credential failure before any request (no attempt counted).
+// token source's bearer token and swath's User-Agent; a token the source
+// will not issue is a credential failure before any request (no attempt
+// counted).
 func TestCredentialsAndHeaders(t *testing.T) {
 	var auth, agent string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -254,7 +253,7 @@ func TestCredentialsAndHeaders(t *testing.T) {
 	if _, err := c.List(context.Background(), &ListInput{Bucket: "b"}); err != nil {
 		t.Fatal(err)
 	}
-	if want := buildinfo.UserAgent() + " " + googleapi.UserAgent; auth != "Bearer tok" || agent != want {
+	if want := buildinfo.UserAgent(); auth != "Bearer tok" || agent != want {
 		t.Fatalf("Authorization %q, User-Agent %q", auth, agent)
 	}
 	c, err = withTokens(Config{Endpoint: srv.URL + "/storage/v1/"}, tokens{errors.New("refused")})

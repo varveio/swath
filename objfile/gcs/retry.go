@@ -1,0 +1,131 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package gcs
+
+import (
+	"context"
+	"errors"
+	"io"
+	"math/rand/v2"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// retryable reports whether err is a transient failure that may be retried,
+// matching cloud.google.com/go/storage's ShouldRetry policy plus Windows
+// connection-reset error numbers via connReset: HTTP 408, 429, 5xx; unexpected
+// EOF; closed network connections; network timeouts; temporary DNS errors; and
+// socket/transport connection resets, broken pipes, refusals, or EOF wrapped
+// in a net/url error. Context cancellation and deadline expiration are never
+// retried here.
+func retryable(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if code := status(err); code != 0 {
+		switch code {
+		case http.StatusRequestTimeout,
+			http.StatusTooManyRequests,
+			http.StatusInternalServerError,
+			http.StatusBadGateway,
+			http.StatusServiceUnavailable,
+			http.StatusGatewayTimeout:
+			return true
+		default:
+			return false
+		}
+	}
+	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) {
+		return true
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return true
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) && dnsErr.IsTemporary {
+		return true
+	}
+	if connReset(err) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.ECONNABORTED) ||
+		errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	var opErr *net.OpError
+	var urlErr *url.Error
+	if errors.As(err, &opErr) || errors.As(err, &urlErr) {
+		if errors.Is(err, io.EOF) {
+			return true
+		}
+		msg := err.Error()
+		for _, sub := range []string{
+			"connection refused",
+			"connection reset",
+			"broken pipe",
+			"client connection lost",
+			"server closed idle connection",
+			"use of closed network connection",
+		} {
+			if strings.Contains(msg, sub) {
+				return true
+			}
+		}
+	}
+	if strings.Contains(err.Error(), "connection reset") {
+		return true
+	}
+	return false
+}
+
+// backoff computes full-jitter exponential backoff delays.
+type backoff struct {
+	base time.Duration
+	max  time.Duration
+	n    int
+}
+
+func newBackoff() backoff {
+	return backoff{
+		base: 50 * time.Millisecond,
+		max:  32 * time.Second,
+	}
+}
+
+func (b *backoff) next() time.Duration {
+	ceil := b.base
+	for range b.n {
+		if ceil >= b.max/2 {
+			ceil = b.max
+			break
+		}
+		ceil *= 2
+	}
+	b.n++
+	if ceil <= 0 {
+		return 0
+	}
+	return time.Duration(rand.Int64N(int64(ceil) + 1))
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}

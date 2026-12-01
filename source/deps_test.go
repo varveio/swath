@@ -106,8 +106,9 @@ func TestLibraryImports(t *testing.T) {
 }
 
 // TestGCSImports: the gcs package links none of the command and
-// parquet-go only through SeekParquet's reader; it links Google's SDK and
-// no other provider's, and the s3 package does not link Google's.
+// parquet-go only through SeekParquet's reader; it links its own direct
+// HTTP client (with oauth2) and no Google API/Storage/gRPC SDK or other
+// provider's SDK, and the s3 package does not link Google's packages.
 func TestGCSImports(t *testing.T) {
 	gcs := deps(t, src+"/gcs")
 	for _, c := range command {
@@ -127,9 +128,18 @@ func TestGCSImports(t *testing.T) {
 	}
 
 	google := []string{"cloud.google.com/", "google.golang.org/api/"}
-	others := []string{"github.com/aws/", "github.com/Azure/", mod + "/internal/source/s3", mod + "/internal/source/azblob", mod + "/internal/source/localfs"}
+	disallowed := []string{
+		"google.golang.org/api/",
+		"cloud.google.com/go/storage",
+		"google.golang.org/grpc",
+		"github.com/aws/",
+		"github.com/Azure/",
+		mod + "/internal/source/s3",
+		mod + "/internal/source/azblob",
+		mod + "/internal/source/localfs",
+	}
 	for path := range gcs {
-		if slices.ContainsFunc(others, func(p string) bool { return strings.HasPrefix(path, p) }) {
+		if slices.ContainsFunc(disallowed, func(p string) bool { return strings.HasPrefix(path, p) }) {
 			t.Errorf("%s/gcs links %s", src, path)
 		}
 	}
@@ -139,8 +149,10 @@ func TestGCSImports(t *testing.T) {
 		}
 	}
 	// The walk sees what it looks for where it is linked (not vacuous).
-	if _, ok := gcs["google.golang.org/api/storage/v1"]; !ok {
-		t.Error("the walk does not see the GCS SDK in the gcs package")
+	for _, want := range []string{mod + "/internal/source/gcs/client", "golang.org/x/oauth2/google"} {
+		if _, ok := gcs[want]; !ok {
+			t.Errorf("the walk does not see %s in the gcs package", want)
+		}
 	}
 }
 
@@ -219,9 +231,9 @@ func TestAddressableImports(t *testing.T) {
 	}
 
 	all := deps(t, src+"/all")
-	for _, sdk := range []string{"github.com/aws/aws-sdk-go-v2/service/s3", "google.golang.org/api/storage/v1", "github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container"} {
-		if _, ok := all[sdk]; !ok {
-			t.Errorf("%s/all does not link %s", src, sdk)
+	for _, pkg := range []string{"github.com/aws/aws-sdk-go-v2/service/s3", mod + "/internal/source/gcs/client", "github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container"} {
+		if _, ok := all[pkg]; !ok {
+			t.Errorf("%s/all does not link %s", src, pkg)
 		}
 	}
 	for _, c := range command {

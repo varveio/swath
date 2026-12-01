@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"cloud.google.com/go/storage"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	azsdk "github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
@@ -19,7 +18,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws/ratelimit"
 	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
-	"google.golang.org/api/option"
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/objfile"
@@ -139,7 +137,7 @@ var gcsProvider = provider{name: "gcs", root: "gs://" + dstBucket,
 	output: func(url, prefix string) *RemoteOutput {
 		loc := "gs://" + dstBucket + "/" + prefix
 		return &RemoteOutput{Location: loc, ChunkSize: 256 << 10, Open: func(ctx context.Context, stats *dataset.UploadStats) (*dataset.Remote, func() error, error) {
-			c, err := storage.NewClient(ctx, option.WithEndpoint(url+"/storage/v1/"), option.WithoutAuthentication())
+			c, err := gcs.NewClient(gcs.ClientOptions{Endpoint: url + "/storage/v1/"})
 			if err != nil {
 				return nil, nil, err
 			}

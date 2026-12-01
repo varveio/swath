@@ -150,9 +150,8 @@ is importable as a library and one tag versions all of it
 ([RELEASING.md](../../RELEASING.md#versioning)). The lister imports `reader` because its producers' schemas
 are bound to the reader's specs (`schema.Bind`), so what Swath writes and what a reader decodes are described
 once. It imports `objfile` for a dataset written to a bucket: the uploads, the manifest's
-conditional creation and the read-back of retained parts go through `objfile/gcs`, `objfile/s3` or `objfile/azblob` and `objfile/remote.OpenDestination`,
-which links `cloud.google.com/go/storage` into the `swath` binary
-([durability.md](durability.md#a-dataset-in-a-bucket)). Neither imports the lister or the other: a program that imports `reader` links no cloud SDK (`TestNoCloudSDK`).
+conditional creation and the read-back of retained parts go through `objfile/gcs`, `objfile/s3` or `objfile/azblob` and `objfile/remote.OpenDestination`
+([durability.md](durability.md#a-dataset-in-a-bucket)); `objfile/gcs` speaks GCS's JSON API directly over `net/http` with `cloud.google.com/go/auth/credentials`, linking no `cloud.google.com/go/storage` or gRPC packages. Neither imports the lister or the other: a program that imports `reader` links no cloud SDK (`TestNoCloudSDK`).
 The optional objfile byte cache rejects an already cancelled read context before
 lookup, for both scalar and batched reads ([cache contract](../../objfile/cache.go)).
 The reader and SeekParquet adapter preserve the caller's cache policy in the
