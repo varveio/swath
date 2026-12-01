@@ -136,10 +136,20 @@ func TestWindowsHeldRootSpace(t *testing.T) {
 		t.Fatal(err)
 	}
 	walk(t, o.p, 1, 1<<20)
+	query := queryVolumeSize
+	t.Cleanup(func() { queryVolumeSize = query })
+	var queried windows.Handle
+	queryVolumeSize = func(h windows.Handle, size *fsFullSizeInformation) windows.NTStatus {
+		queried = h
+		return query(h, size)
+	}
 	space := o.Report().Filesystem
-	if space == nil || space.TotalBytes <= 0 || space.FreeBytes < 0 || space.FreeBytes > space.TotalBytes ||
+	if space == nil || space.TotalBytes <= 0 || space.FreeBytes < 0 ||
 		space.AvailableBytes < 0 || space.AvailableBytes > space.TotalBytes || space.MeasuredAt.IsZero() {
 		t.Fatalf("held root filesystem space = %+v", space)
+	}
+	if want := windows.Handle(root.Fd()); queried != want {
+		t.Fatalf("volume query handle = %#x, want held root %#x", queried, want)
 	}
 }
 

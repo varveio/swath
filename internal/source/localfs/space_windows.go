@@ -20,6 +20,13 @@ var ntQueryVolumeInformationFile = windows.NewLazySystemDLL("ntdll.dll").NewProc
 
 const fileFsFullSizeInformation = 7
 
+var queryVolumeSize = func(h windows.Handle, size *fsFullSizeInformation) windows.NTStatus {
+	var status windows.IO_STATUS_BLOCK
+	result, _, _ := ntQueryVolumeInformationFile.Call(uintptr(h), uintptr(unsafe.Pointer(&status)),
+		uintptr(unsafe.Pointer(size)), unsafe.Sizeof(*size), fileFsFullSizeInformation)
+	return windows.NTStatus(result)
+}
+
 // fsFullSizeInformation mirrors FILE_FS_FULL_SIZE_INFORMATION.
 type fsFullSizeInformation struct {
 	totalUnits     uint64
@@ -57,11 +64,8 @@ func measureSpace(root string, file bool) *source.FilesystemSpace {
 // The full size query gives total and available units within the caller's
 // quota, and free units for the whole volume.
 func measureVolumeSpace(h windows.Handle) *source.FilesystemSpace {
-	var status windows.IO_STATUS_BLOCK
 	var size fsFullSizeInformation
-	result, _, _ := ntQueryVolumeInformationFile.Call(uintptr(h), uintptr(unsafe.Pointer(&status)),
-		uintptr(unsafe.Pointer(&size)), unsafe.Sizeof(size), fileFsFullSizeInformation)
-	if windows.NTStatus(result) != windows.STATUS_SUCCESS {
+	if queryVolumeSize(h, &size) != windows.STATUS_SUCCESS {
 		return nil
 	}
 	unit := int64(uint64(size.sectorsPerUnit) * uint64(size.bytesPerSector))
