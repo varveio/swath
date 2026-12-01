@@ -168,8 +168,10 @@ is submitted, even if submission returns an error.
   level resolves, but for a name of ASCII bytes that are no letters; Windows reads the last name of the handle's
   normalized path (`heldSpelling`, `GetFinalPathNameByHandle`), one call a name; Linux resolves names by their
   bytes and checks nothing, so a directory or filesystem that folds case (ext4's and f2fs's `casefold`, FAT,
-  exFAT, NTFS, CIFS) takes a key spelled otherwise as given. Names a directory's own enumeration gave, a walk's,
-  are the stored ones and are not checked. The walk reports each place it could not read as a worker
+  exFAT, NTFS, CIFS) takes a key spelled otherwise as given. A level and a walk resolve their prefix by the same
+  rule, its last name included (`openLevel`, `resolveHeld`), so the three agree: a prefix no directory entry
+  spells is not found. Names a directory's own enumeration gave, a walk's, are the stored ones and are not
+  checked. The walk reports each place it could not read as a worker
   meets it (`Provider.unread`), with its key and a reason of the contract's classes (`reader/listing`), to the
   emitter of the range that met it (`source.Unreader`), so a count whose sink is an `order.UnreadSink`, a
   library walk's, is told them: a directory not opened or not entered (`ErrAuth` for a refusal,
@@ -187,7 +189,8 @@ is submitted, even if submission returns an error.
   listing by path keeps a directory and walks, is a directory row here too (`heldReparseKind`), and since a held
   root opens no reparse point as a directory, the walk reports it unread and the listing incomplete: a handle on
   the reparse point itself goes past the filter that owns the tag, so what it enumerates need not be what the
-  path's open does. A reparse point on the way yields unknown. A missing name or ordinary non-directory ancestor yields
+  path's open does. A level lists it by the same rule, a directory under its key with a `/`. A reparse point on
+  the way yields unknown. A missing name or ordinary non-directory ancestor yields
   absent. The walker opens independent enumeration handles and records its opens and failures in `dir_opens`.
   At the links tier it opens each entry relative to its enumerating directory, with the same no-follow
   flags. It checks the volume serial, directory and reparse attributes, and any file index from enumeration

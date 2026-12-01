@@ -504,9 +504,9 @@ of its kind.
   between its lookup and its listing is read as what its name then holds. A key is a listing's: where the
   filesystem resolves a name from another case or Unicode normalization (APFS, NTFS), a `notes/` whose directory
   is `Notes/` names nothing, so its refresh is `Absent` and writes no row under that spelling, and one above the
-  prefix spelled otherwise fails the call; `Lookup` on the source answers the same. A lookup on macOS reads the
-  names of each directory on the way to check them. The one exception is a Linux directory or filesystem that
-  folds case (ext4's and f2fs's `casefold`, FAT, exFAT, NTFS, CIFS), where a name is taken as given.
+  prefix spelled otherwise fails the call; `Lookup`, `Page` and `Walk` on the source answer the same (absent, or
+  `listing.ErrNotFound` for a prefix). A lookup on macOS reads the names of each directory on the way to check
+  them. On Linux a directory with the casefold attribute is not checked.
 - **What was read.** `Emit` (which may be nil) receives the entries read, in batches, serially and borrowed, the
   directory's own first for a local one, so the program counts what it needs from the same read the parts hold; a
   place the listing could not read comes as an `Unread`, in a batch of its own. An error `Emit` returns stops the
@@ -542,8 +542,9 @@ of its kind.
   record its endpoint: that an S3-compatible endpoint, an emulator's or a proxy's is the listing's store is the
   program's to keep.
 - **Files named by their bytes, inside the dataset directory.** `DatasetDir` is opened once, and every read and
-  write of the call goes through that open directory, but for the spill, which is reached by the directory's
-  pathname and checked against the open directory before each use: renaming it during the call does not move the
+  write of the call goes through that open directory, but for the spill, which is made through it and then reached
+  by the pathname the system resolves `DatasetDir` to (through any symbolic link, not as its text cleans),
+  checked against the open directory before each use: renaming it during the call does not move the
   writes, and fails a call that has yet to start its listing or has rows to spill (on
   Windows the directory cannot be renamed while a call holds it), and a `manifests` or `patches` that is not a
   directory of its own (a symbolic link, or on Windows a junction) is refused. Each part is
@@ -592,7 +593,8 @@ if err := refresh.Prune(ctx, ds, []string{current}); err != nil {
   (a symbolic link, or on Windows a junction) is refused, also before anything is removed.
 - **Only its own names.** It removes `<sha256>.json` in `manifests`, `<sha256>.parquet` in `patches`, and their
   `.manifest-*.tmp` and `.part-*.tmp` names (a preparation's temporary files, and its spill directory with what
-  it holds); any other name is left. Manifests go first, then parts, each
+  it holds); any other name is left, and so is a name of those forms that is, or holds, a part `manifest.json`
+  or a kept version names. Manifests go first, then parts, each
   directory synced after, so a crash leaves no kept version naming a removed part; then each directory left
   empty is removed and the dataset directory synced. Calling it again removes
   nothing more.

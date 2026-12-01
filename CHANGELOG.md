@@ -231,13 +231,13 @@ Notable changes per release. The human summary of the current release is in the
   incomplete walk.
 - A local source's `Lookup` (`source/local`) answers a key only as its directory stores it, as a listing writes it:
   where the filesystem resolves a name from another case or Unicode normalization (APFS, NTFS), the key spelled
-  otherwise is absent, where it was present under the key as asked, and a page of a directory spelled otherwise
-  is `listing.ErrNotFound`. On macOS the check reads the names of each directory on the way. A Linux directory
-  or filesystem that folds case takes a key as given.
+  otherwise is absent, where it was present under the key as asked, and a page or a walk of a directory spelled
+  otherwise is `listing.ErrNotFound`. On macOS the check reads the names of each directory on the way. On Linux
+  a directory with the casefold attribute is not checked.
 - On Windows, a listing from a directory the program holds open (`command.ListOptions.Root`, `source/local`) gives
   a directory that is a reparse point of a tag that is no name surrogate, such as a cloud placeholder, the row a
   listing by path gives it, a directory, and reports it unread, so the listing is incomplete; it listed it as
-  an entry of unknown kind and dropped what it holds without saying so. A lookup or a level's own entry of a
+  an entry of unknown kind and dropped what it holds without saying so. A page lists it as a directory too. A lookup or a level's own entry of a
   directory gives the length a listing gives it, 0, not the length of its index.
 - A library listing of an Azure hierarchical namespace that asks a failed page not to be asked again
   (a refresh) returns the failure once the client's retries are exhausted, for a directory's first page, a page
