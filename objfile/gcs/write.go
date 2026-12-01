@@ -273,16 +273,31 @@ func (u *upload) crc32cBase64() string {
 	return base64.StdEncoding.EncodeToString(b[:])
 }
 
-func (u *upload) allowRetry(op string, err error) bool {
+func (u *upload) retryBudgetRemaining() bool {
+	limit := int64(u.w.o.MaxAttempts-1) * (1 + u.chunksSent)
+	return u.retries.Load() < limit
+}
+
+// prepareRetry waits for backoff (within deadline) if retry budget allows, and
+// only accounts the retry (incrementing retries, marking uncertain, invoking
+// Retried) once the next attempt is actually about to begin.
+func (u *upload) prepareRetry(op string, err error, deadline time.Time, bo *backoff) (bool, error) {
+	if !u.retryBudgetRemaining() {
+		return false, nil
+	}
+	ok, serr := u.retryWait(deadline, bo)
+	if serr != nil || !ok {
+		return false, serr
+	}
 	limit := int64(u.w.o.MaxAttempts-1) * (1 + u.chunksSent)
 	if u.retries.Add(1) > limit {
-		return false
+		return false, nil
 	}
 	u.uncertain.Store(true)
 	if u.w.o.Retried != nil {
 		u.w.o.Retried(op, redact.URLs(objfile.WithHTTPStatus(err, status(err))))
 	}
-	return true
+	return true, nil
 }
 
 func (u *upload) canRetryAttempt(err error) bool {
@@ -351,10 +366,7 @@ func (u *upload) initiateSession() error {
 		if !u.canRetryAttempt(err) {
 			return err
 		}
-		if time.Until(deadline) <= 0 || !u.allowRetry("upload", err) {
-			return err
-		}
-		ok, serr := u.retryWait(deadline, &bo)
+		ok, serr := u.prepareRetry("upload", err, deadline, &bo)
 		if serr != nil {
 			return serr
 		}
@@ -388,7 +400,9 @@ func (u *upload) initiateOnce(ctx context.Context, target *url.URL, metaBytes []
 	}
 	parsed, err := target.Parse(loc)
 	if err != nil {
-		return "", fmt.Errorf("gcs: invalid resumable session URI: %w", err)
+		// Do not wrap url.Parse's error: a malformed relative Location lacks
+		// "://" and could quote upload_id past redact.URLs.
+		return "", errors.New("gcs: invalid resumable session URI")
 	}
 	if parsed.Scheme != target.Scheme || !strings.EqualFold(parsed.Host, target.Host) {
 		return "", errors.New("gcs: resumable session URI points to a different origin")
@@ -440,10 +454,7 @@ func (u *upload) sendMiddleChunk(data []byte) error {
 		if !errors.As(err, &ackErr) && !u.canRetryAttempt(err) {
 			return err
 		}
-		if time.Until(deadline) <= 0 || !u.allowRetry("upload", err) {
-			return err
-		}
-		ok, serr := u.retryWait(deadline, &bo)
+		ok, serr := u.prepareRetry("upload", err, deadline, &bo)
 		if serr != nil {
 			return serr
 		}
@@ -566,10 +577,7 @@ func (u *upload) sendFinalChunk() (int64, int64, error) {
 		if !errors.As(err, &ackErr) && !u.canRetryAttempt(err) {
 			return 0, 0, err
 		}
-		if time.Until(deadline) <= 0 || !u.allowRetry("upload", err) {
-			return 0, 0, err
-		}
-		ok, serr := u.retryWait(deadline, &bo)
+		ok, serr := u.prepareRetry("upload", err, deadline, &bo)
 		if serr != nil {
 			return 0, 0, serr
 		}
@@ -654,10 +662,7 @@ func (u *upload) uploadMultipart() (int64, int64, error) {
 		if !u.canRetryAttempt(err) {
 			return 0, 0, err
 		}
-		if time.Until(deadline) <= 0 || !u.allowRetry("upload", err) {
-			return 0, 0, err
-		}
-		ok, serr := u.retryWait(deadline, &bo)
+		ok, serr := u.prepareRetry("upload", err, deadline, &bo)
 		if serr != nil {
 			return 0, 0, serr
 		}
@@ -718,9 +723,10 @@ func (w writer) deleteIf(ctx context.Context, name, identity string) error {
 	if err != nil || gen <= 0 {
 		return &fs.PathError{Op: "delete", Path: name, Err: fmt.Errorf("%w: identity %q is not a generation", fs.ErrInvalid, identity)}
 	}
+	genStr := strconv.FormatInt(gen, 10)
 	u := w.client.objectURL(w.bucket, name, url.Values{
-		"generation":        {identity},
-		"ifGenerationMatch": {identity},
+		"generation":        {genStr},
+		"ifGenerationMatch": {genStr},
 	})
 	bo := newBackoff()
 	for attempt := 1; ; attempt++ {

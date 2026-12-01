@@ -31,11 +31,13 @@ func TestGCSEmulatorRemote(t *testing.T) {
 	if !strings.Contains(ep, "://") {
 		ep = "http://" + ep
 	}
-	host := strings.TrimPrefix(strings.TrimPrefix(ep, "http://"), "https://")
+
+	setupCtx, cancelSetup := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancelSetup()
 
 	bkt := fmt.Sprintf("swath-remote-emu-%d", time.Now().UnixNano())
 	createBody, _ := json.Marshal(map[string]string{"name": bkt})
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, ep+"/storage/v1/b?project=test", bytes.NewReader(createBody))
+	req, err := http.NewRequestWithContext(setupCtx, http.MethodPost, ep+"/storage/v1/b?project=test", bytes.NewReader(createBody))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +51,7 @@ func TestGCSEmulatorRemote(t *testing.T) {
 		t.Fatalf("create emulator bucket status = %d", res.StatusCode)
 	}
 
-	t.Setenv("STORAGE_EMULATOR_HOST", host)
+	t.Setenv("STORAGE_EMULATOR_HOST", ep)
 	ctx := context.Background()
 
 	dst, err := OpenDestination(ctx, "gs://"+bkt+"/ds", Options{

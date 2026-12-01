@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"hash/crc32"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -468,8 +469,10 @@ func TestResumableFinalChunkPartialCommit(t *testing.T) {
 			// Save only the first 400 bytes of the final chunk by forwarding a
 			// middle-chunk request for those 400 bytes to gcsfake.
 			body := make([]byte, 400)
-			if _, err := r.Body.Read(body); err != nil {
+			if _, err := io.ReadFull(r.Body, body); err != nil {
 				t.Errorf("reading final chunk prefix: %v", err)
+				http.Error(w, "short read", http.StatusBadRequest)
+				return
 			}
 			r2 := r.Clone(r.Context())
 			r2.Body = http.NoBody
@@ -617,34 +620,155 @@ func TestRedirectRefusedEvenWithCallerCheckRedirect(t *testing.T) {
 }
 
 // TestChunkRetryDeadlineNotExceeded verifies retries stop before dispatching a
-// new attempt once ChunkRetryDeadline has elapsed.
+// second attempt once ChunkRetryDeadline has elapsed (for both multipart and
+// resumable chunks) and do not invoke Retried for an undispatched retry.
 func TestChunkRetryDeadlineNotExceeded(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		size int
+	}{
+		{"multipart", 10},
+		{"resumable", 2*chunk + 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := gcsfake.New(bucket)
+			var failAttempts atomic.Int64
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				isTarget := (tc.name == "multipart" && r.URL.Query().Get("uploadType") == "multipart") ||
+					(tc.name == "resumable" && r.URL.Query().Get("upload_id") != "" && strings.HasSuffix(r.Header.Get("Content-Range"), "/*"))
+				if isTarget {
+					failAttempts.Add(1)
+					time.Sleep(40 * time.Millisecond) // past the 20ms ChunkRetryDeadline
+					http.Error(w, `{"error":{"code":503,"message":"busy"}}`, http.StatusServiceUnavailable)
+					return
+				}
+				f.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+
+			cl, err := gcs.NewClient(gcs.ClientOptions{Endpoint: srv.URL + "/storage/v1/"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = cl.Close() })
+
+			var retried atomic.Int64
+			w := gcs.NewWriter(cl, bucket, gcs.WriteOptions{
+				ChunkSize:          chunk,
+				MaxAttempts:        5,
+				ChunkRetryDeadline: 20 * time.Millisecond,
+				Retried:            func(string, error) { retried.Add(1) },
+			})
+			if _, err := upload(t, w, "deadline", objfiletest.Data(tc.size, 7)); err == nil {
+				t.Fatal("expected failure")
+			}
+			if got := failAttempts.Load(); got != 1 {
+				t.Fatalf("got %d attempts past deadline, want exactly 1", got)
+			}
+			if got := retried.Load(); got != 0 {
+				t.Fatalf("Retried called %d times for undispatched retry, want 0", got)
+			}
+		})
+	}
+}
+
+type tempCredError struct{ temporary bool }
+
+func (e tempCredError) Error() string   { return "token endpoint error" }
+func (e tempCredError) Temporary() bool { return e.temporary }
+
+type tempCredTransport struct {
+	base      http.RoundTripper
+	failOnce  atomic.Bool
+	temporary bool
+}
+
+func (tr *tempCredTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if tr.failOnce.CompareAndSwap(true, false) {
+		return nil, tempCredError{temporary: tr.temporary}
+	}
+	return tr.base.RoundTrip(req)
+}
+
+// TestTemporaryCredentialErrorRetried verifies that a wrapped Temporary()==true
+// credential error (matching cloud.google.com/go/auth *auth.Error on 503) is
+// retried, while a non-temporary credential error fails immediately.
+func TestTemporaryCredentialErrorRetried(t *testing.T) {
 	f := gcsfake.New(bucket)
-	f.SetFault(func(op, _ string, after bool) int {
-		if op == gcsfake.OpCreate && !after {
-			return http.StatusServiceUnavailable
-		}
-		return 0
-	})
+	f.Put("obj", []byte("ok"))
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 
+	for _, temporary := range []bool{true, false} {
+		tr := &tempCredTransport{base: http.DefaultTransport, temporary: temporary}
+		tr.failOnce.Store(true)
+		cl, err := gcs.NewClient(gcs.ClientOptions{
+			Endpoint:    srv.URL + "/storage/v1/",
+			MaxAttempts: 3,
+			HTTPClient:  &http.Client{Transport: tr},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = gcs.New(cl, bucket).Open(context.Background(), "obj")
+		_ = cl.Close()
+		if temporary && err != nil {
+			t.Fatalf("temporary credential error was not retried: %v", err)
+		}
+		if !temporary && err == nil {
+			t.Fatal("permanent credential error unexpectedly succeeded")
+		}
+	}
+}
+
+// TestWholeObjectPartialContentRangeRejected verifies that a 200 whole-object
+// response carrying a partial Content-Range header is refused rather than
+// returned as a complete object.
+func TestWholeObjectPartialContentRangeRejected(t *testing.T) {
+	data := []byte("abcdef")
+	url := wholeServer(t, data, func(w http.ResponseWriter, _ *http.Request, _ int32) {
+		w.Header().Set("Content-Range", "bytes 0-2/6")
+		w.Header().Set("Content-Length", "3")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(data[:3])
+	})
+	if b, _, err := gcs.New(wholeClient(t, url, false), bucket).(objfile.ObjectReader).ReadObject(context.Background(), "obj", 1<<20); err == nil {
+		t.Fatalf("whole-object read accepted partial Content-Range: %q", b)
+	}
+}
+
+// TestEndpointAndSessionErrorSecrecy verifies that invalid credential-bearing
+// endpoints and malformed relative Location headers do not leak secrets.
+func TestEndpointAndSessionErrorSecrecy(t *testing.T) {
+	for _, ep := range []string{
+		"https://user:supersecret@example.com/%zz",
+		"https://user:supersecret@example.com/storage/v1/",
+	} {
+		_, err := gcs.NewClient(gcs.ClientOptions{Endpoint: ep})
+		if err == nil {
+			t.Fatalf("NewClient(%q) succeeded, want error", ep)
+		}
+		if strings.Contains(err.Error(), "supersecret") {
+			t.Fatalf("NewClient error leaked credentials: %v", err)
+		}
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "/upload/%zz?upload_id=top-secret-session")
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
 	cl, err := gcs.NewClient(gcs.ClientOptions{Endpoint: srv.URL + "/storage/v1/"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cl.Close() })
-
-	w := gcs.NewWriter(cl, bucket, gcs.WriteOptions{
-		ChunkSize:          chunk,
-		MaxAttempts:        5,
-		ChunkRetryDeadline: 10 * time.Millisecond,
-	})
-	start := time.Now()
-	if _, err := w.PutIfAbsent(context.Background(), "deadline", []byte("x")); err == nil {
-		t.Fatal("expected failure")
+	w := gcs.NewWriter(cl, bucket, gcs.WriteOptions{ChunkSize: chunk, MaxAttempts: 1})
+	_, err = upload(t, w, "obj", objfiletest.Data(2*chunk+1, 2))
+	if err == nil {
+		t.Fatal("malformed relative Location accepted")
 	}
-	if took := time.Since(start); took > 500*time.Millisecond {
-		t.Fatalf("retried well past 10ms ChunkRetryDeadline: took %v", took)
+	if strings.Contains(err.Error(), "top-secret-session") || strings.Contains(err.Error(), "upload_id") {
+		t.Fatalf("malformed relative Location leaked session URI: %v", err)
 	}
 }

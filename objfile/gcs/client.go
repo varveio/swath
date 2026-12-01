@@ -58,11 +58,8 @@ func NewClient(opts ClientOptions) (*Client, error) {
 		ep = DefaultEndpoint
 	}
 	base, err := url.Parse(ep)
-	if err != nil {
-		return nil, fmt.Errorf("objfile/gcs: invalid endpoint %q: %w", ep, err)
-	}
-	if base.Scheme == "" || base.Host == "" {
-		return nil, fmt.Errorf("objfile/gcs: invalid endpoint %q: missing scheme or host", ep)
+	if err != nil || base.Scheme == "" || base.Host == "" || base.User != nil {
+		return nil, errors.New("objfile/gcs: invalid endpoint URL (want scheme and host without user information)")
 	}
 	if base.Path == "" {
 		base.Path = "/"

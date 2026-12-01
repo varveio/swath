@@ -249,12 +249,12 @@ func (o opener) getOnce(ctx context.Context, u *url.URL, off, n int64) (ranged.R
 	}
 	var start int64
 	if cr := res.Header.Get("Content-Range"); cr != "" {
-		s, _ := ranged.Stated(cr)
-		if s != 0 {
+		a, b, total, ok := ranged.ContentRange(cr)
+		if !ok || a != 0 || b != total-1 || (res.ContentLength >= 0 && res.ContentLength != total) {
 			res.Body.Close()
 			return ranged.Response{}, fmt.Errorf("gcs: whole-object read served Content-Range %q", cr)
 		}
-		start = s
+		start = a
 	}
 
 	var verify func([]byte) error

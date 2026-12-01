@@ -28,9 +28,12 @@ func TestGCSEmulatorList(t *testing.T) {
 		ep = "http://" + ep
 	}
 
+	setupCtx, cancelSetup := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancelSetup()
+
 	bkt := fmt.Sprintf("swath-list-emu-%d", time.Now().UnixNano())
 	createBody, _ := json.Marshal(map[string]string{"name": bkt})
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, ep+"/storage/v1/b?project=test", bytes.NewReader(createBody))
+	req, err := http.NewRequestWithContext(setupCtx, http.MethodPost, ep+"/storage/v1/b?project=test", bytes.NewReader(createBody))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +50,7 @@ func TestGCSEmulatorList(t *testing.T) {
 	keys := []string{"a/1.txt", "a/2+space .txt", "b/sub/3.txt"}
 	for _, k := range keys {
 		u := ep + "/upload/storage/v1/b/" + bkt + "/o?uploadType=media&name=" + escapeSegment(k)
-		ureq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, u, strings.NewReader("body-"+k))
+		ureq, err := http.NewRequestWithContext(setupCtx, http.MethodPost, u, strings.NewReader("body-"+k))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -35,9 +35,12 @@ func TestGCSEmulator(t *testing.T) {
 		ep = "http://" + ep
 	}
 
+	setupCtx, cancelSetup := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancelSetup()
+
 	bkt := fmt.Sprintf("swath-emu-%d", time.Now().UnixNano())
 	createBody, _ := json.Marshal(map[string]string{"name": bkt})
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, ep+"/storage/v1/b?project=test", bytes.NewReader(createBody))
+	req, err := http.NewRequestWithContext(setupCtx, http.MethodPost, ep+"/storage/v1/b?project=test", bytes.NewReader(createBody))
 	if err != nil {
 		t.Fatal(err)
 	}

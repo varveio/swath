@@ -36,17 +36,9 @@ func retryable(ctx context.Context, err error) bool {
 		return false
 	}
 	if code := status(err); code != 0 {
-		switch code {
-		case http.StatusRequestTimeout,
-			http.StatusTooManyRequests,
-			http.StatusInternalServerError,
-			http.StatusBadGateway,
-			http.StatusServiceUnavailable,
-			http.StatusGatewayTimeout:
-			return true
-		default:
-			return false
-		}
+		return code == http.StatusRequestTimeout ||
+			code == http.StatusTooManyRequests ||
+			(code >= 500 && code < 600)
 	}
 	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) {
 		return true
@@ -62,6 +54,12 @@ func retryable(ctx context.Context, err error) bool {
 	}
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) && dnsErr.IsTemporary {
+		return true
+	}
+	var tempErr interface{ Temporary() bool }
+	if errors.As(err, &tempErr) && tempErr.Temporary() {
+		// Transient credential errors (e.g. cloud.google.com/go/auth *auth.Error
+		// on a 503 token endpoint) implement Temporary() == true.
 		return true
 	}
 	if connReset(err) ||
