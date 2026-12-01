@@ -268,3 +268,34 @@ func TestCredentialsAndHeaders(t *testing.T) {
 		t.Fatalf("credentials %q %v", source, anonymous)
 	}
 }
+
+func TestBucketLocationRequest(t *testing.T) {
+	rec := newRecorder(t)
+	u, err := url.Parse(rec.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	to := &addressed{toServer: toServer{u}}
+	c, err := withTokens(Config{
+		UserProject: "billing-project",
+		HTTPClient:  &http.Client{Transport: to},
+	}, tokens{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := c.BucketLocation(t.Context(), "example-bucket"); err != nil {
+		t.Fatal(err)
+	}
+	req := rec.last()
+	if got := req.Method + " " + req.URL.Path; got != "GET /storage/v1/b/example-bucket" {
+		t.Errorf("request = %q, want GET /storage/v1/b/example-bucket", got)
+	}
+	q := req.URL.Query()
+	if got := q.Get("fields"); got != "kind,location,locationType,customPlacementConfig/dataLocations" {
+		t.Errorf("fields = %q, want location and placement fields", got)
+	}
+	if q.Get("userProject") != "billing-project" || req.Header.Get("Authorization") != "Bearer tok" {
+		t.Error("request did not carry the billed project and bearer token")
+	}
+}

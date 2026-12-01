@@ -12,13 +12,11 @@ import (
 	"github.com/varveio/swath/objfile"
 )
 
-// objectFields and bucketFields are the partial-response selectors of
-// objects.get and buckets.get on Google's endpoint: what Get reads of an
-// object, and only the kind and name of a bucket, plus the kind every 200
-// must name.
+// Partial-response selectors for metadata reads on Google's endpoint.
 const (
-	objectFields = "kind,name,size,updated,timeCreated,etag,generation,metageneration,storageClass,md5Hash,crc32c,contentType"
-	bucketFields = "kind,name"
+	objectFields   = "kind,name,size,updated,timeCreated,etag,generation,metageneration,storageClass,md5Hash,crc32c,contentType"
+	bucketFields   = "kind,name"
+	locationFields = "kind,location,locationType,customPlacementConfig/dataLocations"
 )
 
 // Get sends one objects.get request per attempt for name's metadata, not
@@ -56,21 +54,54 @@ func (c *Client) getURL(bucket, name string) *url.URL {
 // request with an empty name.
 func (c *Client) Bucket(ctx context.Context, bucket string) error {
 	r := &objfile.Request{Kind: objfile.MetadataRequest}
-	target := c.bucketURL(bucket)
+	target := c.bucketURL(bucket, bucketFields)
 	_, err := objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (struct{}, error) {
 		return exchange(c, ctx, r, target, bucketResource)
 	})
 	return err
 }
 
-func (c *Client) bucketURL(bucket string) *url.URL {
+// BucketLocation holds the placement fields returned by buckets.get.
+type BucketLocation struct {
+	Location              string `json:"location"`
+	LocationType          string `json:"locationType"`
+	CustomPlacementConfig struct {
+		DataLocations []string `json:"dataLocations"`
+	} `json:"customPlacementConfig"`
+}
+
+// BucketLocation reads the placement fields with the bucket probe's credentials and retries.
+func (c *Client) BucketLocation(ctx context.Context, bucket string) (BucketLocation, error) {
+	r := &objfile.Request{Kind: objfile.MetadataRequest}
+	target := c.bucketURL(bucket, locationFields)
+	return objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (BucketLocation, error) {
+		return exchange(c, ctx, r, target, locationResource)
+	})
+}
+
+type wireLocation struct {
+	wireBucket
+	BucketLocation
+}
+
+func locationResource(b *wireLocation) (BucketLocation, error) {
+	if b == nil {
+		return BucketLocation{}, fmt.Errorf("%w: a 200 that is not a bucket resource", objhttp.ErrSyntax)
+	}
+	if _, err := bucketResource(&b.wireBucket); err != nil {
+		return BucketLocation{}, err
+	}
+	return b.BucketLocation, nil
+}
+
+func (c *Client) bucketURL(bucket, fields string) *url.URL {
 	q := url.Values{
 		"alt":         {"json"},
 		"prettyPrint": {"false"},
 		"projection":  {"noAcl"},
 	}
 	if c.endpoint == DefaultEndpoint {
-		q.Set("fields", bucketFields)
+		q.Set("fields", fields)
 	}
 	if p := c.cfg.UserProject; p != "" {
 		q.Set("userProject", p)

@@ -74,3 +74,16 @@ func TestOpenInvalid(t *testing.T) {
 		}
 	}
 }
+
+func TestBucketLocationUnsupported(t *testing.T) {
+	s3test.NoCredentials(t)
+	src, err := source.Open(t.Context(), "s3://archive", source.Options{Anonymous: true, Region: "us-east-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+
+	if _, err := src.BucketLocation(t.Context()); !errors.Is(err, listing.ErrUnsupported) {
+		t.Errorf("BucketLocation error = %v, want %v", err, listing.ErrUnsupported)
+	}
+}

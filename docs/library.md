@@ -63,6 +63,9 @@ settings, each field naming the providers that read it; the others ignore it.
 A program that names its provider in code can call that package's own `Open` and `Options` instead, as below, and
 the compiler checks them. A local directory has no address: `local.Open` takes the directory the program opened.
 
+`source.RequestURL` uses the same address, provider imports and endpoint settings to resolve the request's host,
+scheme and port without sending a request. For Azure it resolves the Blob service endpoint.
+
 ## Open, page, look up, close
 
 ```go
@@ -344,6 +347,8 @@ otherwise come from Application Default Credentials, as for the command
   same 404 with reason `notFound`, so after one the lookup reads the bucket's (`buckets.get`), and the key is absent
   only when that succeeds. A 403 to either, a 404 without that reason, a missing bucket (`listing.ErrNotFound`) and
   a probe that fails leave the key unknown.
+- `Source.BucketLocation` reads the location code, location type and any custom dual-region placement from
+  `buckets.get` with `storage.buckets.get` permission. Other sources return `listing.ErrUnsupported`.
 - A walk's ranges are `objects.list` bounded by `startOffset` and `endOffset`. The client reads an object listed
   without a size as size zero, as a page does: a walk cannot refuse it as on S3.
 - A page and a walk need `storage.objects.list` on the bucket. A lookup needs `storage.objects.get`, and

@@ -57,10 +57,10 @@ type auth struct {
 // not answer) are a *objhttp.CredentialError (class auth) and nothing is
 // sent. Once a lookup has succeeded, each request's signing refreshes them,
 // a transient refresh failure retried (then the range requeued).
-func loadAuth(ctx context.Context, cfg Config) (*auth, error) {
+func loadAuth(ctx context.Context, cfg Config, opts ...func(*config.LoadOptions) error) (*auth, error) {
 	// The SDK's own log lines (an IMDS fallback warning on every host
 	// without instance metadata) are not for swath's users.
-	opts := []func(*config.LoadOptions) error{config.WithLogger(logging.Nop{})}
+	opts = append(opts, config.WithLogger(logging.Nop{}))
 	if cfg.Profile != "" {
 		opts = append(opts, config.WithSharedConfigProfile(cfg.Profile))
 	}

@@ -110,13 +110,9 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	fips, dualStack := cfg.FIPS, cfg.DualStack
-	var base *string
-	if cfg.Endpoint != "" {
-		if _, err := objhttp.ParseEndpoint(cfg.Endpoint, "http(s)://host[:port][/path]"); err != nil {
-			return nil, err
-		}
-		base, fips, dualStack = aws.String(cfg.Endpoint), false, false
+	base, err := baseEndpoint(cfg.Endpoint)
+	if err != nil {
+		return nil, err
 	}
 	c := &Client{cfg: cfg, auth: a,
 		Meter: objhttp.NewMeter(cfg.Retry),
@@ -130,10 +126,26 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 		return guard
 	})[0]
 
-	c.sdk = awss3.New(awss3.Options{
-		Region:       a.region,
+	c.sdk = newSDK(cfg, a.region, base, c.hc)
+	return c, nil
+}
+
+func baseEndpoint(endpoint string) (*string, error) {
+	if endpoint == "" {
+		return nil, nil
+	}
+	if _, err := objhttp.ParseEndpoint(endpoint, "http(s)://host[:port][/path]"); err != nil {
+		return nil, err
+	}
+	return aws.String(endpoint), nil
+}
+
+func newSDK(cfg Config, region string, base *string, httpClient awss3.HTTPClient) *awss3.Client {
+	fips, dualStack := cfg.FIPS && base == nil, cfg.DualStack && base == nil
+	return awss3.New(awss3.Options{
+		Region:       region,
 		Credentials:  aws.AnonymousCredentials{}, // a signed attempt supplies its own (attempt)
-		HTTPClient:   c.hc,
+		HTTPClient:   httpClient,
 		Retryer:      aws.NopRetryer{},
 		BaseEndpoint: base,
 		UsePathStyle: cfg.PathStyle,
@@ -147,7 +159,6 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 		ResponseChecksumValidation:  aws.ResponseChecksumValidationWhenRequired,
 		APIOptions:                  []func(*smithymiddleware.Stack) error{prependUserAgent(buildinfo.UserAgent()), allowGzip},
 	})
-	return c, nil
 }
 
 // prependUserAgent puts swath's token first, after the SDK builds its

@@ -484,3 +484,72 @@ func TestObserved(t *testing.T) {
 		t.Errorf("observed %q, want %q", obs.seen, want)
 	}
 }
+
+func TestBucketLocation(t *testing.T) {
+	for _, tc := range []struct {
+		name, location, locationType string
+		regions                      []string
+	}{
+		{"regional", "US-CENTRAL1", "region", nil},
+		{"dual region", "US", "dual-region", []string{"US-CENTRAL1", "US-EAST1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := gcstest.NewStrict(nil)
+			fake.BucketResource = func(name string) map[string]any {
+				resource := map[string]any{
+					"kind": "storage#bucket", "name": name,
+					"location": tc.location, "locationType": tc.locationType,
+				}
+				if tc.regions != nil {
+					resource["customPlacementConfig"] = map[string]any{"dataLocations": tc.regions}
+				}
+				return resource
+			}
+			sent := &requests{}
+			src := open(t, serve(t, sent.record(fake)), "example-bucket")
+
+			got, err := src.BucketLocation(t.Context())
+			if err != nil || got.Location != tc.location || got.LocationType != tc.locationType || !slices.Equal(got.DataLocations, tc.regions) {
+				t.Fatalf("BucketLocation = %+v, %v, want %s %s %v", got, err, tc.location, tc.locationType, tc.regions)
+			}
+			want := []string{"GET /storage/v1/b/example-bucket"}
+			if got := sent.list(); !slices.Equal(got, want) {
+				t.Errorf("requests = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestBucketLocationErrors(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		want   error
+	}{
+		{http.StatusNotFound, listing.ErrNotFound},
+		{http.StatusUnauthorized, listing.ErrAuth},
+		{http.StatusForbidden, listing.ErrAuth},
+		{http.StatusBadRequest, listing.ErrUnavailable},
+	} {
+		t.Run(strconv.Itoa(tc.status), func(t *testing.T) {
+			src := open(t, serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				fmt.Fprintf(w, `{"error":{"code":%d,"message":"fixture failure"}}`, tc.status)
+			})), "example-bucket")
+			if _, err := src.BucketLocation(t.Context()); !errors.Is(err, tc.want) {
+				t.Errorf("BucketLocation error = %v, want %v", err, tc.want)
+			}
+		})
+	}
+
+	t.Run("canceled", func(t *testing.T) {
+		src := open(t, serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Error("canceled call sent a request")
+			w.WriteHeader(http.StatusBadRequest)
+		})), "example-bucket")
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := src.BucketLocation(ctx); !errors.Is(err, context.Canceled) {
+			t.Errorf("BucketLocation error = %v, want %v", err, context.Canceled)
+		}
+	})
+}
