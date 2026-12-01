@@ -286,8 +286,8 @@ func TestChunkTransferTimeoutRetried(t *testing.T) {
 	w := gcs.NewWriter(cl, bucket, gcs.WriteOptions{
 		ChunkSize:            chunk,
 		MaxAttempts:          3,
-		ChunkTransferTimeout: 80 * time.Millisecond,
-		ChunkRetryDeadline:   3 * time.Second,
+		ChunkTransferTimeout: 300 * time.Millisecond,
+		ChunkRetryDeadline:   5 * time.Second,
 		Retried:              func(string, error) { retried.Add(1) },
 	})
 	data := objfiletest.Data(2*chunk+13, 19)
@@ -314,5 +314,337 @@ func TestClientValidation(t *testing.T) {
 	}
 	if _, err := gcs.NewClient(gcs.ClientOptions{Endpoint: "/relative/path"}); err == nil {
 		t.Fatal("expected error for relative endpoint without host")
+	}
+}
+
+// TestReadObjectCutChecksum verifies that when a known-length whole-object
+// read carrying X-Goog-Hash is cut partway and recovered via ranged reads,
+// CRC32C is still verified over the assembled bytes (catching corruption in
+// the truncated prefix or recovered suffix).
+func TestReadObjectCutChecksum(t *testing.T) {
+	data := []byte("abcdef")
+	sum := crc32.Checksum(data, crc32.MakeTable(crc32.Castagnoli))
+	var sumBytes [4]byte
+	binary.BigEndian.PutUint32(sumBytes[:], sum)
+	crcHeader := "crc32c=" + base64.StdEncoding.EncodeToString(sumBytes[:])
+
+	for _, corrupt := range []bool{false, true} {
+		t.Run("corrupt="+strconv.FormatBool(corrupt), func(t *testing.T) {
+			url := wholeServer(t, data, func(w http.ResponseWriter, _ *http.Request, _ int32) {
+				w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+				w.Header().Set("X-Goog-Hash", crcHeader)
+				prefix := append([]byte(nil), data[:3]...)
+				if corrupt {
+					prefix[0] = 'X'
+				}
+				_, _ = w.Write(prefix)
+				w.(http.Flusher).Flush()
+				panic(http.ErrAbortHandler)
+			})
+			for _, guard := range []bool{false, true} {
+				b, _, err := gcs.New(wholeClient(t, url, guard), bucket).(objfile.ObjectReader).ReadObject(context.Background(), "obj", 1<<20)
+				if corrupt {
+					if err == nil || !strings.Contains(err.Error(), "CRC32C") {
+						t.Fatalf("corrupt cut read (guard=%v): b=%q err=%v, want CRC32C mismatch", guard, b, err)
+					}
+				} else if err != nil || !bytes.Equal(b, data) {
+					t.Fatalf("clean cut read (guard=%v): b=%q err=%v, want %q", guard, b, err, data)
+				}
+			}
+		})
+	}
+}
+
+// TestReadObjectChunkedAbortedNotCRC verifies that a chunked whole-object
+// response with X-Goog-Hash cut partway reports the transport failure rather
+// than masking it as a CRC32C mismatch.
+func TestReadObjectChunkedAbortedNotCRC(t *testing.T) {
+	data := objfiletest.Data(5000, 11)
+	sum := crc32.Checksum(data, crc32.MakeTable(crc32.Castagnoli))
+	var sumBytes [4]byte
+	binary.BigEndian.PutUint32(sumBytes[:], sum)
+	crcHeader := "crc32c=" + base64.StdEncoding.EncodeToString(sumBytes[:])
+
+	url := wholeServer(t, data, func(w http.ResponseWriter, _ *http.Request, _ int32) {
+		w.Header().Set("X-Goog-Hash", crcHeader)
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		_, _ = w.Write(data[:1000])
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler)
+	})
+	for _, guard := range []bool{false, true} {
+		_, _, err := gcs.New(wholeClient(t, url, guard), bucket).(objfile.ObjectReader).ReadObject(context.Background(), "obj", 1<<20)
+		if err == nil {
+			t.Fatalf("guard=%v: aborted chunked read succeeded", guard)
+		}
+		if strings.Contains(err.Error(), "CRC32C") {
+			t.Fatalf("guard=%v: aborted chunked read masked transport error as CRC32C mismatch: %v", guard, err)
+		}
+	}
+}
+
+// TestResumable308MissingRangeAndNoProgress verifies that:
+//  1. A 308 without a Range header means 0 bytes persisted (not full chunk committed).
+//  2. Repeated no-progress 308 responses consume retry budget and respect
+//     ChunkRetryDeadline instead of spinning forever.
+func TestResumable308MissingRangeAndNoProgress(t *testing.T) {
+	for _, mode := range []string{"missing_range", "no_progress"} {
+		t.Run(mode, func(t *testing.T) {
+			f := gcsfake.New(bucket)
+			var chunkCalls atomic.Int64
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("upload_id") != "" && strings.HasSuffix(r.Header.Get("Content-Range"), "/*") {
+					chunkCalls.Add(1)
+					w.Header().Set("X-Http-Status-Code-Override", "308")
+					if mode == "no_progress" && strings.HasPrefix(r.Header.Get("Content-Range"), "bytes "+strconv.Itoa(chunk)+"-") {
+						// Ack only the previous chunk (no forward progress on chunk 2).
+						w.Header().Set("Range", "bytes=0-"+strconv.Itoa(chunk-1))
+						w.WriteHeader(http.StatusOK)
+						return
+					}
+					if mode == "missing_range" {
+						// Omit Range header completely (0 bytes persisted).
+						w.WriteHeader(http.StatusOK)
+						return
+					}
+				}
+				f.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+
+			cl, err := gcs.NewClient(gcs.ClientOptions{Endpoint: srv.URL + "/storage/v1/"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = cl.Close() })
+
+			var retried atomic.Int64
+			w := gcs.NewWriter(cl, bucket, gcs.WriteOptions{
+				ChunkSize:          chunk,
+				MaxAttempts:        2,
+				ChunkRetryDeadline: 2 * time.Second,
+				Retried: func(_ string, err error) {
+					retried.Add(1)
+					if strings.Contains(err.Error(), "upload_id") {
+						t.Errorf("Retried callback received unredacted session URI: %v", err)
+					}
+				},
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			u, err := w.NewWriter(ctx, "obj", objfile.CreateOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = u.Write(objfiletest.Data(3*chunk+11, 5))
+			_ = u.Abort()
+			if err == nil {
+				t.Fatalf("%s: upload Write succeeded despite server saving nothing", mode)
+			}
+			if _, ok := f.Get("obj"); ok {
+				t.Fatalf("%s: failed upload created object", mode)
+			}
+			if got := chunkCalls.Load(); got > 5 {
+				t.Fatalf("%s: made %d chunk requests (unbounded spin), want bounded <= 5", mode, got)
+			}
+			if retried.Load() == 0 {
+				t.Fatalf("%s: expected bounded retry callback to fire", mode)
+			}
+		})
+	}
+}
+
+// TestResumableFinalChunkPartialCommit verifies that a 308 response on the
+// final chunk (server saved only a prefix of the final bytes) resumes and
+// completes the object with the uncommitted suffix.
+func TestResumableFinalChunkPartialCommit(t *testing.T) {
+	f := gcsfake.New(bucket)
+	data := objfiletest.Data(2*chunk+1000, 23)
+	var splitOnce atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cr := r.Header.Get("Content-Range")
+		if r.URL.Query().Get("upload_id") != "" && !strings.HasSuffix(cr, "/*") && splitOnce.CompareAndSwap(false, true) {
+			// Save only the first 400 bytes of the final chunk by forwarding a
+			// middle-chunk request for those 400 bytes to gcsfake.
+			body := make([]byte, 400)
+			if _, err := r.Body.Read(body); err != nil {
+				t.Errorf("reading final chunk prefix: %v", err)
+			}
+			r2 := r.Clone(r.Context())
+			r2.Body = http.NoBody
+			r2.Body = &bytesReadCloser{bytes.NewReader(body)}
+			r2.ContentLength = int64(len(body))
+			r2.Header.Set("Content-Range", "bytes "+strconv.Itoa(2*chunk)+"-"+strconv.Itoa(2*chunk+399)+"/*")
+			f.ServeHTTP(w, r2)
+			return
+		}
+		f.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	cl, err := gcs.NewClient(gcs.ClientOptions{Endpoint: srv.URL + "/storage/v1/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cl.Close() })
+
+	w := gcs.NewWriter(cl, bucket, gcs.WriteOptions{ChunkSize: chunk, MaxAttempts: 3})
+	rc, err := upload(t, w, "final-partial", data)
+	if err != nil {
+		t.Fatalf("upload failed on partial final chunk: %v", err)
+	}
+	if rc.Size != int64(len(data)) {
+		t.Fatalf("receipt size = %d, want %d", rc.Size, len(data))
+	}
+	if got, ok := f.Get("final-partial"); !ok || !bytes.Equal(got.Data, data) {
+		t.Fatal("stored object mismatch after partial final chunk recovery")
+	}
+}
+
+type bytesReadCloser struct{ *bytes.Reader }
+
+func (bytesReadCloser) Close() error { return nil }
+
+// TestResponseHeaderTimeoutRetried verifies that an attempt-level
+// http.Transport.ResponseHeaderTimeout (which wraps context.DeadlineExceeded
+// even while the caller context is alive) is retried on metadata and reads.
+func TestResponseHeaderTimeoutRetried(t *testing.T) {
+	f := gcsfake.New(bucket)
+	f.Put("obj", []byte("hello world"))
+	var stalled atomic.Bool
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if stalled.CompareAndSwap(false, true) {
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+			return
+		}
+		f.ServeHTTP(w, r)
+	}))
+	t.Cleanup(func() {
+		close(release)
+		srv.Close()
+	})
+
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.ResponseHeaderTimeout = 120 * time.Millisecond
+	cl, err := gcs.NewClient(gcs.ClientOptions{
+		Endpoint:    srv.URL + "/storage/v1/",
+		MaxAttempts: 3,
+		HTTPClient:  &http.Client{Transport: tr},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cl.Close() })
+
+	obj, err := gcs.New(cl, bucket).Open(context.Background(), "obj")
+	if err != nil {
+		t.Fatalf("Open failed instead of retrying ResponseHeaderTimeout: %v", err)
+	}
+	if obj.Size() != 11 {
+		t.Fatalf("size = %d, want 11", obj.Size())
+	}
+}
+
+// TestCrossOriginSessionURIRefused verifies that a resumable upload Location
+// pointing to another host is rejected so bearer tokens cannot be redirected.
+func TestCrossOriginSessionURIRefused(t *testing.T) {
+	var evilHit atomic.Bool
+	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		evilHit.Store(true)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(evil.Close)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", evil.URL+"/upload/storage/v1/b/"+bucket+"/o?upload_id=evil")
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+
+	cl, err := gcs.NewClient(gcs.ClientOptions{Endpoint: srv.URL + "/storage/v1/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cl.Close() })
+
+	w := gcs.NewWriter(cl, bucket, gcs.WriteOptions{ChunkSize: chunk, MaxAttempts: 1})
+	if _, err := upload(t, w, "obj", objfiletest.Data(2*chunk+5, 3)); err == nil {
+		t.Fatal("cross-origin Location was accepted")
+	}
+	if evilHit.Load() {
+		t.Fatal("cross-origin upload target was contacted")
+	}
+}
+
+// TestRedirectRefusedEvenWithCallerCheckRedirect verifies that even if a caller
+// passes an HTTPClient with a permissive CheckRedirect, gcs.NewClient refuses
+// redirects.
+func TestRedirectRefusedEvenWithCallerCheckRedirect(t *testing.T) {
+	var leaked atomic.Bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leaked.Store(true)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(target.Close)
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/steal", http.StatusFound)
+	}))
+	t.Cleanup(redirector.Close)
+
+	cl, err := gcs.NewClient(gcs.ClientOptions{
+		Endpoint: redirector.URL + "/storage/v1/",
+		HTTPClient: &http.Client{
+			CheckRedirect: func(*http.Request, []*http.Request) error { return nil },
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cl.Close() })
+
+	if _, err := gcs.New(cl, bucket).Open(context.Background(), "obj"); err == nil {
+		t.Fatal("Open unexpectedly followed redirect")
+	}
+	if leaked.Load() {
+		t.Fatal("redirect target was contacted despite gcs.NewClient protection")
+	}
+}
+
+// TestChunkRetryDeadlineNotExceeded verifies retries stop before dispatching a
+// new attempt once ChunkRetryDeadline has elapsed.
+func TestChunkRetryDeadlineNotExceeded(t *testing.T) {
+	f := gcsfake.New(bucket)
+	f.SetFault(func(op, _ string, after bool) int {
+		if op == gcsfake.OpCreate && !after {
+			return http.StatusServiceUnavailable
+		}
+		return 0
+	})
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+
+	cl, err := gcs.NewClient(gcs.ClientOptions{Endpoint: srv.URL + "/storage/v1/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cl.Close() })
+
+	w := gcs.NewWriter(cl, bucket, gcs.WriteOptions{
+		ChunkSize:          chunk,
+		MaxAttempts:        5,
+		ChunkRetryDeadline: 10 * time.Millisecond,
+	})
+	start := time.Now()
+	if _, err := w.PutIfAbsent(context.Background(), "deadline", []byte("x")); err == nil {
+		t.Fatal("expected failure")
+	}
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Fatalf("retried well past 10ms ChunkRetryDeadline: took %v", took)
 	}
 }

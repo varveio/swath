@@ -32,9 +32,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"hash"
 	"hash/crc32"
-	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -43,6 +41,7 @@ import (
 
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/internal/ranged"
+	"github.com/varveio/swath/objfile/internal/redact"
 )
 
 var crc32cTable = crc32.MakeTable(crc32.Castagnoli)
@@ -102,14 +101,14 @@ func statObject(ctx context.Context, client *Client, bucket, name string, maxAtt
 		if err == nil {
 			return size, ranged.Pin{Version: strconv.FormatInt(gen, 10)}, nil
 		}
-		if !retryable(err) || (maxAttempts > 0 && attempt >= maxAttempts) {
+		if !retryable(ctx, err) || (maxAttempts > 0 && attempt >= maxAttempts) {
 			if status(err) == http.StatusNotFound {
 				err = fmt.Errorf("%w: %w", fs.ErrNotExist, err)
 			}
 			return 0, ranged.Pin{}, err
 		}
 		if retried != nil {
-			retried("metadata", objfile.WithHTTPStatus(err, status(err)))
+			retried("metadata", redact.URLs(objfile.WithHTTPStatus(err, status(err))))
 		}
 		if serr := sleep(ctx, bo.next()); serr != nil {
 			return 0, ranged.Pin{}, serr
@@ -149,7 +148,7 @@ func (o opener) getter(name string) ranged.Getter {
 			if err == nil {
 				return res, nil
 			}
-			if !retryable(err) || (o.client.maxAttempts > 0 && attempt >= o.client.maxAttempts) {
+			if !retryable(ctx, err) || (o.client.maxAttempts > 0 && attempt >= o.client.maxAttempts) {
 				return ranged.Response{}, mapGetError(err, pin)
 			}
 			if serr := sleep(ctx, bo.next()); serr != nil {
@@ -185,8 +184,6 @@ func (o opener) getOnce(ctx context.Context, u *url.URL, off, n int64) (ranged.R
 			return ranged.Response{}, fmt.Errorf("gcs: invalid zero-length range request at offset %d", off)
 		}
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, off+n-1))
-	} else if off > 0 {
-		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", off))
 	}
 
 	res, err := o.client.httpClient.Do(req)
@@ -205,9 +202,12 @@ func (o opener) getOnce(ctx context.Context, u *url.URL, off, n int64) (ranged.R
 
 	var resPin ranged.Pin
 	if genStr := res.Header.Get("X-Goog-Generation"); genStr != "" {
-		if gen, err := strconv.ParseInt(genStr, 10, 64); err == nil && gen > 0 {
-			resPin.Version = strconv.FormatInt(gen, 10)
+		gen, err := strconv.ParseInt(genStr, 10, 64)
+		if err != nil || gen <= 0 {
+			res.Body.Close()
+			return ranged.Response{}, fmt.Errorf("gcs: invalid X-Goog-Generation header %q", genStr)
 		}
+		resPin.Version = strconv.FormatInt(gen, 10)
 	}
 
 	if n >= 0 {
@@ -257,17 +257,16 @@ func (o opener) getOnce(ctx context.Context, u *url.URL, off, n int64) (ranged.R
 		start = s
 	}
 
-	body := res.Body
+	var verify func([]byte) error
 	if expected, hasCRC, err := parseCRC32CHash(res.Header.Values("X-Goog-Hash")); err != nil {
 		res.Body.Close()
 		return ranged.Response{}, err
 	} else if hasCRC {
-		body = &crcReader{
-			body:     res.Body,
-			ctx:      ctx,
-			expected: expected,
-			wantLen:  res.ContentLength,
-			hash:     crc32.New(crc32cTable),
+		verify = func(b []byte) error {
+			if got := crc32.Checksum(b, crc32cTable); got != expected {
+				return fmt.Errorf("gcs: CRC32C mismatch: got %08x, want %08x", got, expected)
+			}
+			return nil
 		}
 	}
 
@@ -276,11 +275,12 @@ func (o opener) getOnce(ctx context.Context, u *url.URL, off, n int64) (ranged.R
 		total, length = -1, -1
 	}
 	return ranged.Response{
-		Body:   body,
+		Body:   res.Body,
 		Pin:    resPin,
 		Start:  start,
 		Total:  total,
 		Length: length,
+		Verify: verify,
 	}, nil
 }
 
@@ -303,57 +303,4 @@ func parseCRC32CHash(vals []string) (sum uint32, ok bool, err error) {
 		}
 	}
 	return 0, false, nil
-}
-
-// crcReader verifies the CRC32C of a whole-object response at EOF.
-// For known-length responses, verification runs only when all expected bytes
-// have arrived so a cut body returns EOF/error cleanly for ranged resumption.
-// For chunked responses (wantLen < 0), ctx cancellation is checked first so it
-// is not masked by a checksum mismatch.
-type crcReader struct {
-	body     io.ReadCloser
-	ctx      context.Context
-	expected uint32
-	wantLen  int64
-	hash     hash.Hash32
-	read     int64
-	checked  bool
-	crcErr   error
-}
-
-func (r *crcReader) Read(p []byte) (int, error) {
-	if r.checked {
-		if r.crcErr != nil {
-			return 0, r.crcErr
-		}
-		return 0, io.EOF
-	}
-	n, err := r.body.Read(p)
-	if n > 0 {
-		_, _ = r.hash.Write(p[:n])
-		r.read += int64(n)
-	}
-	if err == io.EOF {
-		if r.wantLen < 0 {
-			if cerr := r.ctx.Err(); cerr != nil {
-				return n, cerr
-			}
-			r.checked = true
-			if got := r.hash.Sum32(); got != r.expected {
-				r.crcErr = fmt.Errorf("gcs: CRC32C mismatch: got %08x, want %08x", got, r.expected)
-				return n, r.crcErr
-			}
-		} else if r.read == r.wantLen {
-			r.checked = true
-			if got := r.hash.Sum32(); got != r.expected {
-				r.crcErr = fmt.Errorf("gcs: CRC32C mismatch: got %08x, want %08x", got, r.expected)
-				return n, r.crcErr
-			}
-		}
-	}
-	return n, err
-}
-
-func (r *crcReader) Close() error {
-	return r.body.Close()
 }

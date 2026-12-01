@@ -94,10 +94,10 @@ func NewClient(opts ClientOptions) (*Client, error) {
 	} else {
 		hc.Transport = http.DefaultTransport
 	}
-	if hc.CheckRedirect == nil {
-		hc.CheckRedirect = func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		}
+	// Always refuse redirects so bearer tokens can never be forwarded to
+	// another host, even if the caller supplied an HTTPClient.
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
 	}
 
 	return &Client{
@@ -116,9 +116,10 @@ func (c *Client) Close() error {
 }
 
 // escapeSegment escapes a single path segment for the GCS JSON API,
-// percent-encoding '/', ' ', '+', '?', '#', '%' and other reserved bytes.
+// percent-encoding every byte outside RFC 3986 unreserved characters
+// (matching GCS path-parameter encoding and internal/source/gcs/client).
 func escapeSegment(s string) string {
-	return strings.ReplaceAll(url.PathEscape(s), "+", "%2B")
+	return strings.ReplaceAll(url.QueryEscape(s), "+", "%20")
 }
 
 // objectURL builds the JSON API URL for bucket/name while keeping u.Path
@@ -192,15 +193,22 @@ func (e *httpError) Error() string {
 
 func (e *httpError) HTTPStatusCode() int { return e.StatusCode }
 
-const maxErrorBodyBytes = 64 << 10
+const (
+	maxErrorBodyBytes    = 64 << 10
+	maxErrorMessageBytes = 512
+)
 
 // readHTTPError reads a bounded slice of res.Body and builds an *httpError,
 // parsing the standard GCS JSON error envelope when present.
 func readHTTPError(res *http.Response) *httpError {
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBodyBytes))
+	body := strings.TrimSpace(string(raw))
+	if len(body) > maxErrorMessageBytes {
+		body = body[:maxErrorMessageBytes] + "..."
+	}
 	e := &httpError{
 		StatusCode: res.StatusCode,
-		Body:       strings.TrimSpace(string(raw)),
+		Body:       body,
 	}
 	var envelope struct {
 		Error struct {

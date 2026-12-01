@@ -280,7 +280,7 @@ func (u *upload) allowRetry(op string, err error) bool {
 	}
 	u.uncertain.Store(true)
 	if u.w.o.Retried != nil {
-		u.w.o.Retried(op, objfile.WithHTTPStatus(err, status(err)))
+		u.w.o.Retried(op, redact.URLs(objfile.WithHTTPStatus(err, status(err))))
 	}
 	return true
 }
@@ -289,11 +289,28 @@ func (u *upload) canRetryAttempt(err error) bool {
 	if u.ctx.Err() != nil {
 		return false
 	}
-	if retryable(err) {
-		return true
+	return retryable(u.ctx, err)
+}
+
+// retryWait checks whether another attempt can still begin before deadline,
+// sleeps for the next backoff interval (stopping early if the backoff itself
+// would run past deadline), and re-verifies deadline before returning ok=true.
+func (u *upload) retryWait(deadline time.Time, bo *backoff) (bool, error) {
+	rem := time.Until(deadline)
+	if rem <= 0 {
+		return false, nil
 	}
-	// Per-chunk transfer timeout when parent upload context is still alive.
-	return errors.Is(err, context.DeadlineExceeded)
+	d := bo.next()
+	if d >= rem {
+		return false, nil
+	}
+	if err := sleep(u.ctx, d); err != nil {
+		return false, err
+	}
+	if !time.Now().Before(deadline) {
+		return false, nil
+	}
+	return true, nil
 }
 
 func (u *upload) flushChunk() error {
@@ -334,15 +351,15 @@ func (u *upload) initiateSession() error {
 		if !u.canRetryAttempt(err) {
 			return err
 		}
-		rem := time.Until(deadline)
-		if rem <= 0 {
+		if time.Until(deadline) <= 0 || !u.allowRetry("upload", err) {
 			return err
 		}
-		if !u.allowRetry("upload", err) {
-			return err
-		}
-		if serr := sleep(u.ctx, min(bo.next(), rem)); serr != nil {
+		ok, serr := u.retryWait(deadline, &bo)
+		if serr != nil {
 			return serr
+		}
+		if !ok {
+			return err
 		}
 	}
 }
@@ -373,8 +390,17 @@ func (u *upload) initiateOnce(ctx context.Context, target *url.URL, metaBytes []
 	if err != nil {
 		return "", fmt.Errorf("gcs: invalid resumable session URI: %w", err)
 	}
+	if parsed.Scheme != target.Scheme || !strings.EqualFold(parsed.Host, target.Host) {
+		return "", errors.New("gcs: resumable session URI points to a different origin")
+	}
 	return parsed.String(), nil
 }
+
+// errRetryableAck marks a 308 response that made no forward progress or had a
+// malformed Range header so it consumes the retry budget and backoff.
+type errRetryableAck struct{ msg string }
+
+func (e errRetryableAck) Error() string { return e.msg }
 
 func (u *upload) sendMiddleChunk(data []byte) error {
 	token := randomHex(16)
@@ -389,32 +415,71 @@ func (u *upload) sendMiddleChunk(data []byte) error {
 		committedEnd, err := u.sendMiddleOnce(attemptCtx, off, slice, token)
 		cancelAttempt()
 		if err == nil {
-			if committedEnd >= chunkEnd {
+			switch {
+			case committedEnd > chunkEnd:
+				return fmt.Errorf("gcs: server committed %d bytes, past chunk end %d", committedEnd, chunkEnd)
+			case committedEnd == chunkEnd:
 				u.sentOffset = chunkEnd
 				return nil
+			case committedEnd > off:
+				// Server committed a strict prefix of the chunk; advance and send the rest.
+				off = committedEnd
+				u.sentOffset = off
+				token = randomHex(16)
+				if !time.Now().Before(deadline) {
+					return fmt.Errorf("gcs: resumable chunk stalled at offset %d before deadline", off)
+				}
+				continue
+			default:
+				// No forward progress (including a 308 with no Range header):
+				// fall through to bounded retry + deadline + backoff.
+				err = errRetryableAck{fmt.Sprintf("gcs: server made no progress on resumable chunk at offset %d (committed %d)", off, committedEnd)}
 			}
-			// Server committed a prefix of the chunk; advance and send the rest.
-			off = committedEnd
-			u.sentOffset = off
-			token = randomHex(16)
-			continue
 		}
-		if !u.canRetryAttempt(err) {
+		var ackErr errRetryableAck
+		if !errors.As(err, &ackErr) && !u.canRetryAttempt(err) {
 			return err
 		}
-		rem := time.Until(deadline)
-		if rem <= 0 {
+		if time.Until(deadline) <= 0 || !u.allowRetry("upload", err) {
 			return err
 		}
-		if !u.allowRetry("upload", err) {
-			return err
-		}
-		if serr := sleep(u.ctx, min(bo.next(), rem)); serr != nil {
+		ok, serr := u.retryWait(deadline, &bo)
+		if serr != nil {
 			return serr
+		}
+		if !ok {
+			return err
 		}
 	}
 	u.sentOffset = chunkEnd
 	return nil
+}
+
+func isResumeIncomplete(res *http.Response) bool {
+	return res.StatusCode == http.StatusPermanentRedirect ||
+		(res.StatusCode == http.StatusOK && res.Header.Get("X-Http-Status-Code-Override") == "308")
+}
+
+// committedOffsetFrom308 interprets a 308 Resume Incomplete response's Range
+// header: per GCS protocol, an absent Range header means 0 bytes persisted;
+// a malformed Range header is returned as a retryable error rather than
+// inferring full commitment.
+func committedOffsetFrom308(res *http.Response, offset int64) (int64, error) {
+	rng := res.Header.Get("Range")
+	if rng == "" {
+		if offset > 0 {
+			return 0, fmt.Errorf("gcs: server acknowledged 0 bytes, behind chunk offset %d", offset)
+		}
+		return 0, nil
+	}
+	committed, ok := parseCommittedRange(rng)
+	if !ok {
+		return 0, errRetryableAck{fmt.Sprintf("gcs: malformed Range header %q on 308 response", rng)}
+	}
+	if committed < offset {
+		return 0, fmt.Errorf("gcs: server committed %d bytes, behind chunk offset %d", committed, offset)
+	}
+	return committed, nil
 }
 
 func (u *upload) sendMiddleOnce(ctx context.Context, offset int64, chunk []byte, token string) (int64, error) {
@@ -434,22 +499,14 @@ func (u *upload) sendMiddleOnce(ctx context.Context, offset int64, chunk []byte,
 	}
 	defer res.Body.Close()
 
-	isResumeIncomplete := res.StatusCode == http.StatusPermanentRedirect ||
-		(res.StatusCode == http.StatusOK && res.Header.Get("X-Http-Status-Code-Override") == "308")
-	if !isResumeIncomplete {
+	if !isResumeIncomplete(res) {
 		if res.StatusCode >= 200 && res.StatusCode <= 299 {
 			return 0, fmt.Errorf("gcs: unexpected status %d for intermediate resumable chunk", res.StatusCode)
 		}
 		return 0, readHTTPError(res)
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, maxErrorBodyBytes))
-	if committed, ok := parseCommittedRange(res.Header.Get("Range")); ok {
-		if committed < offset {
-			return 0, fmt.Errorf("gcs: server committed %d bytes, behind chunk offset %d", committed, offset)
-		}
-		return committed, nil
-	}
-	return offset + int64(len(chunk)), nil
+	return committedOffsetFrom308(res, offset)
 }
 
 // parseCommittedRange parses GCS's 308 "Range: bytes=0-N" header and returns
@@ -459,8 +516,8 @@ func parseCommittedRange(v string) (int64, bool) {
 	if !ok {
 		return 0, false
 	}
-	_, endStr, ok := strings.Cut(rng, "-")
-	if !ok {
+	startStr, endStr, ok := strings.Cut(rng, "-")
+	if !ok || startStr != "0" {
 		return 0, false
 	}
 	end, err := strconv.ParseInt(endStr, 10, 64)
@@ -476,30 +533,53 @@ func (u *upload) sendFinalChunk() (int64, int64, error) {
 	crcHeader := "crc32c=" + u.crc32cBase64()
 	deadline := time.Now().Add(u.w.o.ChunkRetryDeadline)
 	bo := newBackoff()
+	chunkStart := u.sentOffset
+	off := chunkStart
 	for {
+		var slice []byte
+		if off < total {
+			slice = u.buf[off-chunkStart:]
+		}
 		attemptCtx, cancelAttempt := context.WithTimeout(u.ctx, u.w.o.ChunkTransferTimeout)
-		size, gen, err := u.sendFinalOnce(attemptCtx, u.sentOffset, u.buf, total, crcHeader, token)
+		size, gen, committedEnd, incomplete, err := u.sendFinalOnce(attemptCtx, off, slice, total, crcHeader, token)
 		cancelAttempt()
-		if err == nil {
+		if err == nil && !incomplete {
 			return size, gen, nil
 		}
-		if !u.canRetryAttempt(err) {
+		if err == nil && incomplete {
+			switch {
+			case committedEnd > total:
+				return 0, 0, fmt.Errorf("gcs: server committed %d bytes, past object total %d", committedEnd, total)
+			case committedEnd > off:
+				off = committedEnd
+				u.sentOffset = off
+				token = randomHex(16)
+				if !time.Now().Before(deadline) {
+					return 0, 0, fmt.Errorf("gcs: final resumable chunk stalled at offset %d before deadline", off)
+				}
+				continue
+			default:
+				err = errRetryableAck{fmt.Sprintf("gcs: server made no progress on final chunk at offset %d (committed %d)", off, committedEnd)}
+			}
+		}
+		var ackErr errRetryableAck
+		if !errors.As(err, &ackErr) && !u.canRetryAttempt(err) {
 			return 0, 0, err
 		}
-		rem := time.Until(deadline)
-		if rem <= 0 {
+		if time.Until(deadline) <= 0 || !u.allowRetry("upload", err) {
 			return 0, 0, err
 		}
-		if !u.allowRetry("upload", err) {
-			return 0, 0, err
-		}
-		if serr := sleep(u.ctx, min(bo.next(), rem)); serr != nil {
+		ok, serr := u.retryWait(deadline, &bo)
+		if serr != nil {
 			return 0, 0, serr
+		}
+		if !ok {
+			return 0, 0, err
 		}
 	}
 }
 
-func (u *upload) sendFinalOnce(ctx context.Context, offset int64, chunk []byte, total int64, crcHeader, token string) (int64, int64, error) {
+func (u *upload) sendFinalOnce(ctx context.Context, offset int64, chunk []byte, total int64, crcHeader, token string) (size, gen, committed int64, incomplete bool, err error) {
 	var body io.Reader = http.NoBody
 	var cr string
 	if len(chunk) > 0 {
@@ -510,7 +590,7 @@ func (u *upload) sendFinalOnce(ctx context.Context, offset int64, chunk []byte, 
 	}
 	req, err := u.w.client.newRawRequest(ctx, http.MethodPost, u.sessionURI, body)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, false, err
 	}
 	req.ContentLength = int64(len(chunk))
 	req.Header.Set("Content-Type", "application/octet-stream")
@@ -521,13 +601,19 @@ func (u *upload) sendFinalOnce(ctx context.Context, offset int64, chunk []byte, 
 
 	res, err := u.w.client.httpClient.Do(req)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, false, err
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusCreated {
-		return 0, 0, readHTTPError(res)
+	if isResumeIncomplete(res) {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, maxErrorBodyBytes))
+		c, cerr := committedOffsetFrom308(res, offset)
+		return 0, 0, c, true, cerr
 	}
-	return parseObjectResource(res.Body)
+	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusCreated {
+		return 0, 0, 0, false, readHTTPError(res)
+	}
+	size, gen, err = parseObjectResource(res.Body)
+	return size, gen, 0, false, err
 }
 
 func (u *upload) uploadMultipart() (int64, int64, error) {
@@ -568,15 +654,15 @@ func (u *upload) uploadMultipart() (int64, int64, error) {
 		if !u.canRetryAttempt(err) {
 			return 0, 0, err
 		}
-		rem := time.Until(deadline)
-		if rem <= 0 {
+		if time.Until(deadline) <= 0 || !u.allowRetry("upload", err) {
 			return 0, 0, err
 		}
-		if !u.allowRetry("upload", err) {
-			return 0, 0, err
-		}
-		if serr := sleep(u.ctx, min(bo.next(), rem)); serr != nil {
+		ok, serr := u.retryWait(deadline, &bo)
+		if serr != nil {
 			return 0, 0, serr
+		}
+		if !ok {
+			return 0, 0, err
 		}
 	}
 }
@@ -642,11 +728,11 @@ func (w writer) deleteIf(ctx context.Context, name, identity string) error {
 		if err == nil {
 			return nil
 		}
-		if !retryable(err) || attempt >= w.o.MaxAttempts {
+		if !retryable(ctx, err) || attempt >= w.o.MaxAttempts {
 			break
 		}
 		if w.o.Retried != nil {
-			w.o.Retried("delete", objfile.WithHTTPStatus(err, status(err)))
+			w.o.Retried("delete", redact.URLs(objfile.WithHTTPStatus(err, status(err))))
 		}
 		if serr := sleep(ctx, bo.next()); serr != nil {
 			return &fs.PathError{Op: "delete", Path: name, Err: serr}
@@ -655,8 +741,12 @@ func (w writer) deleteIf(ctx context.Context, name, identity string) error {
 	switch status(err) {
 	case http.StatusNotFound:
 		// Gone, or another generation is live: tell them apart.
-		if _, pin, aerr := statObject(ctx, w.client, w.bucket, name, w.o.MaxAttempts, w.o.Retried); aerr == nil && pin.Version != identity {
-			err = fmt.Errorf("%w: generation %s is live, not %d", objfile.ErrObjectChanged, pin.Version, gen)
+		if _, pin, aerr := statObject(ctx, w.client, w.bucket, name, w.o.MaxAttempts, w.o.Retried); aerr == nil {
+			if liveGen, perr := strconv.ParseInt(pin.Version, 10, 64); perr == nil && liveGen != gen {
+				err = fmt.Errorf("%w: generation %d is live, not %d", objfile.ErrObjectChanged, liveGen, gen)
+			} else {
+				err = fmt.Errorf("%w: %w", fs.ErrNotExist, err)
+			}
 		} else {
 			err = fmt.Errorf("%w: %w", fs.ErrNotExist, err)
 		}

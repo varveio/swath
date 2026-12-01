@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/varveio/swath/objfile"
@@ -31,8 +32,15 @@ func BenchmarkUpload(b *testing.B) {
 			if discard {
 				wrap = func(h http.Handler) http.Handler {
 					return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-						if r.URL.Query().Get("upload_id") != "" && r.Header.Get("Content-Range") != "" && r.Header.Get("Content-Range")[len(r.Header.Get("Content-Range"))-1] == '*' {
+						if r.URL.Query().Get("upload_id") != "" && strings.HasSuffix(r.Header.Get("Content-Range"), "/*") {
 							_, _ = io.Copy(io.Discard, r.Body) // a middle chunk: taken and dropped
+							if rng, ok := strings.CutPrefix(r.Header.Get("Content-Range"), "bytes "); ok {
+								if span, _, ok := strings.Cut(rng, "/"); ok {
+									if _, endStr, ok := strings.Cut(span, "-"); ok {
+										w.Header().Set("Range", "bytes=0-"+endStr)
+									}
+								}
+							}
 							w.Header().Set("X-Http-Status-Code-Override", "308")
 							w.WriteHeader(http.StatusOK)
 							return

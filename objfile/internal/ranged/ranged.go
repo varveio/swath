@@ -34,13 +34,16 @@ func (p Pin) IsZero() bool { return p == Pin{} }
 // Response is a ranged read's body and what its headers said: the version
 // served, the offset of the body's first byte, the object's total size and
 // the body's length (each -1 when not given). A response that states no
-// start serves the object from its first byte.
+// start serves the object from its first byte. Verify, if set on a
+// whole-object response, checks the assembled object bytes (for example
+// against a header-supplied CRC32C) after an intact or ranged-recovered read.
 type Response struct {
 	Body   io.ReadCloser
 	Pin    Pin
 	Start  int64
 	Total  int64
 	Length int64
+	Verify func([]byte) error
 }
 
 // Getter reads the bytes [off, off+n) of the object; n is at least 1 and
@@ -594,8 +597,8 @@ func readObject(ctx, wctx context.Context, failure *bodyFailure, name string, li
 		}
 		b, err := io.ReadAll(io.LimitReader(res.Body, probe))
 		*read = int64(len(b))
-		if err == nil {
-			err = failure.get() // a body Transport ended where it failed
+		if ferr := failure.get(); ferr != nil {
+			err = ferr // a body Transport ended where it failed
 		}
 		if err == nil {
 			err = ctx.Err()
@@ -607,6 +610,12 @@ func readObject(ctx, wctx context.Context, failure *bodyFailure, name string, li
 		if int64(len(b)) > limit {
 			*bodyErr = fmt.Errorf("%w: more than %d bytes", objfile.ErrTooLarge, limit)
 			return nil, id, fail(*bodyErr)
+		}
+		if res.Verify != nil {
+			if err := res.Verify(b); err != nil {
+				*bodyErr = err
+				return nil, "", fail(err)
+			}
 		}
 		return b, id, nil
 	}
@@ -624,10 +633,8 @@ func readObject(ctx, wctx context.Context, failure *bodyFailure, name string, li
 	*bodyErr = err
 	if err != nil && m == len(b) {
 		// Every byte arrived, but the body did not end cleanly: an error
-		// with its last bytes or at its end (the GCS reader's CRC32C check
-		// fails only then), or bytes past the length stated. The bytes
-		// are not trusted, and not read again: a ranged read checks no
-		// checksum.
+		// with its last bytes or at its end, or bytes past the length stated.
+		// The bytes are not trusted, and not read again.
 		return nil, "", fail(err)
 	}
 	if err != nil {
@@ -643,6 +650,12 @@ func readObject(ctx, wctx context.Context, failure *bodyFailure, name string, li
 				err = fail(io.ErrUnexpectedEOF)
 			}
 			return nil, "", err
+		}
+	}
+	if res.Verify != nil {
+		if err := res.Verify(b); err != nil {
+			*bodyErr = err
+			return nil, "", fail(err)
 		}
 	}
 	return b, id, nil

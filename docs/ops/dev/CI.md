@@ -22,6 +22,7 @@ runners are owned elsewhere and are only summarized here:
 | [`cache-maintenance.yml`](../../../.github/workflows/cache-maintenance.yml) | main CI or CodeQL completion, hourly, dispatch | bound Go and CodeQL cache generations |
 | [`go-stress.yml`](../../../.github/workflows/go-stress.yml) | dispatch only | repeat one Go test or pattern N times on a chosen runner |
 | [`s3check-local.yml`](../../../.github/workflows/s3check-local.yml) | a pull request that changes `cmd/swath-s3check/`, `scripts/ci/s3check-local.sh`, `scripts/ci/s3check-expect/` or the workflow (every store); dispatch, with a `stores` selector | `swath-s3check` against MinIO, SeaweedFS, versitygw, LocalStack 3.8 and 4.14.0, moto, s3proxy and Garage in Docker, one job a store ([`scripts/ci/s3check-local.sh`](../../../scripts/ci/s3check-local.sh)) |
+| [`gcs-emulator.yml`](../../../.github/workflows/gcs-emulator.yml) | pull requests and `main` pushes changing `objfile/gcs/`, `objfile/remote/`, `objfile/internal/ranged/`, `internal/source/gcs/`, or the workflow; dispatch | `TestGCSEmulator*` against `fsouza/fake-gcs-server` (pinned by digest) in Docker covering direct JSON API metadata, `alt=media` reads, `CreateOnly` multipart and resumable uploads, conditional deletes, `STORAGE_EMULATOR_HOST` routing, and listing |
 
 The split follows one question: what does a failure mean? A red `ci.yml` means this commit broke
 something and must not merge. A red nightly means an invariant broke outside the per-commit gate,

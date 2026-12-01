@@ -16,18 +16,23 @@ import (
 	"time"
 )
 
-// retryable reports whether err is a transient failure that may be retried,
-// matching cloud.google.com/go/storage's ShouldRetry policy plus Windows
-// connection-reset error numbers via connReset: HTTP 408, 429, 5xx; unexpected
-// EOF; closed network connections; network timeouts; temporary DNS errors; and
-// socket/transport connection resets, broken pipes, refusals, or EOF wrapped
-// in a net/url error. Context cancellation and deadline expiration are never
-// retried here.
-func retryable(err error) bool {
+// retryable reports whether err is a transient failure that may be retried
+// while caller context ctx is still active, matching cloud.google.com/go/storage's
+// ShouldRetry policy plus Windows connection-reset error numbers via connReset:
+// HTTP 408, 429, 5xx; unexpected EOF; closed network connections; attempt-level
+// transport timeouts (including http.Transport ResponseHeaderTimeout, which
+// satisfies context.DeadlineExceeded even when ctx is still alive); temporary
+// DNS errors; and socket/transport connection resets, broken pipes, refusals,
+// or EOF wrapped in a net/url error. Caller context cancellation or expiration
+// is never retried.
+func retryable(ctx context.Context, err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if ctx != nil && ctx.Err() != nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) {
 		return false
 	}
 	if code := status(err); code != 0 {
@@ -48,6 +53,11 @@ func retryable(err error) bool {
 	}
 	var ne net.Error
 	if errors.As(err, &ne) && ne.Timeout() {
+		return true
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		// Caller ctx is still active (checked above), so this deadline came
+		// from an attempt-level transport timeout (e.g. ResponseHeaderTimeout).
 		return true
 	}
 	var dnsErr *net.DNSError
