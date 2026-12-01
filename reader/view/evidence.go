@@ -155,13 +155,13 @@ func (inv *Inventory) inRefreshed(key []byte) bool {
 func (inv *Inventory) touchesListing(q keyRange, consider func(window)) bool {
 	gap := false
 	cur := q.start
-	for i := range inv.refreshed {
+	first := sort.Search(len(inv.refreshed), func(i int) bool {
+		return bytes.Compare(inv.refreshed[i].EndKey, q.start) > 0
+	})
+	for i := first; i < len(inv.refreshed); i++ {
 		r := &inv.refreshed[i]
 		if q.end != nil && bytes.Compare(r.StartKey, q.end) >= 0 {
 			break
-		}
-		if bytes.Compare(r.EndKey, cur) <= 0 {
-			continue
 		}
 		if bytes.Compare(r.StartKey, cur) > 0 {
 			gap = true
