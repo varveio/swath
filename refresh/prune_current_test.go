@@ -296,8 +296,12 @@ func TestPruneSyncsRootBeforeDeleting(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(ds, "manifests", v1+".json")); err != nil {
 		t.Fatalf("v1 manifest removed despite failed pre-prune root sync: %v", err)
 	}
-	if _, err := reader.OpenDirSnapshot(ctx, ds, v1, seekparquet.OpenOptions{}); err != nil {
+	d, err := reader.OpenDirSnapshot(ctx, ds, v1, seekparquet.OpenOptions{})
+	if err != nil {
 		t.Fatalf("v1 no longer opens after refused Prune: %v", err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatalf("close v1: %v", err)
 	}
 
 	// Once root sync succeeds, Prune succeeds and deletes v1.
