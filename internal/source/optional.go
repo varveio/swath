@@ -4,7 +4,11 @@
 package source
 
 import (
+	"errors"
+	"fmt"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/varveio/swath/internal/runtrace"
@@ -208,6 +212,59 @@ type Priced interface {
 // Reporter sources describe the listing for the run summary.
 type Reporter interface {
 	Report() Report
+}
+
+// ColumnGroup is the optional columns one option of a provider fills
+// together: a listing records them as collected (Report.Collected) when
+// the option is on.
+type ColumnGroup struct {
+	// On is the option.
+	On *bool
+	// Names are the columns it fills.
+	Names []string
+}
+
+// Collected is the columns of the groups whose option is on, in the
+// groups' order: a report's Collected.
+func Collected(groups ...ColumnGroup) []string {
+	var out []string
+	for _, g := range groups {
+		if *g.On {
+			out = append(out, g.Names...)
+		}
+	}
+	return out
+}
+
+// Collect sets each group's option to whether columns, the collected
+// columns a saved listing records, hold the group's: the options a
+// listing that collects the same columns is opened with. A column of no
+// group, and a group held in part, is an error: the provider lists no
+// such rows.
+func Collect(columns []string, groups ...ColumnGroup) error {
+	known := 0
+	for _, g := range groups {
+		held := 0
+		for _, n := range g.Names {
+			if slices.Contains(columns, n) {
+				held++
+			}
+		}
+		if held != 0 && held != len(g.Names) {
+			return fmt.Errorf("the listing collected only part of the columns %s", strings.Join(g.Names, ", "))
+		}
+		*g.On = held != 0
+		known += held
+	}
+	if known != len(columns) {
+		for _, c := range columns {
+			if !slices.ContainsFunc(groups, func(g ColumnGroup) bool { return slices.Contains(g.Names, c) }) {
+				return fmt.Errorf("the listing collected the column %q, which a listing of the source does not read", c)
+			}
+		}
+		return errors.New("the listing names a collected column twice")
+	}
+	return nil
 }
 
 // Report is a provider's account of a listing.

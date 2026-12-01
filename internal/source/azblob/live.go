@@ -17,10 +17,13 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
 
+	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/azblob/client"
+	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
+	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 )
 
@@ -89,6 +92,46 @@ func OpenLive(ctx context.Context, opt Options) (*Live, error) {
 	return &Live{account: opt.Account, container: opt.Container, client: p.client.(*client.Client), location: location,
 		namespace: p.namespaceOf, unsigned: p.unsigned(), refuseHNS: opt.RefuseHNS}, nil
 }
+
+// OpenListing opens the lister's listing of the container's current blobs
+// under prefix (live.Lister): Open's, by key ranges on a flat account or
+// directory by directory on a hierarchical one, as its admission finds,
+// over the source's client, with the columns the saved listing collected.
+// A hierarchical account's listing of a directory holds no row for the
+// directory itself, which its lookup reads (bind.Keyed,
+// OpenedTree.Lookup). A page or an admission call whose client retries
+// are exhausted fails the listing.
+func (l *Live) OpenListing(ctx context.Context, prefix string, workers int, as reader.Metadata) (bind.Listing, error) {
+	columns, err := live.ObjectsOf(as, Schema.ID, "azure", "az://"+l.account+"/"+l.container, l.container)
+	if err != nil {
+		return nil, err
+	}
+	if workers == 0 {
+		workers = walkWorkers
+	}
+	opt := Options{Workers: workers, Client: l.client, RefuseHNS: l.refuseHNS, Policy: keyrange.Policy{FailExhausted: true}}
+	if err := source.Collect(columns, opt.columns()...); err != nil {
+		return nil, fmt.Errorf("%w: %w", live.ErrNotAsListed, err)
+	}
+
+	o, err := Open(ctx, "az://"+l.account+"/"+l.container+"/"+prefix, opt)
+	if err != nil {
+		return nil, failure(ctx, err)
+	}
+	t := bind.Typed[Object]{Entries: entries, Report: o.Report, Workers: workers}
+	if tree, ok := o.(*OpenedTree); ok {
+		t.Lookup = func(ctx context.Context, key string) (bind.Looked[Object], error) {
+			r, err := tree.Lookup(ctx, key)
+			if r.Reason != nil {
+				r.Reason = failure(ctx, r.Reason)
+			}
+			return r, err
+		}
+	}
+	return bind.Erase(o.Bound(), t), nil
+}
+
+var _ live.Lister = (*Live)(nil)
 
 // hierarchical reports whether the account's namespace is hierarchical,
 // asked as admission asks it (Get Account Information, then the Data Lake

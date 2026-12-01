@@ -27,6 +27,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -36,6 +37,7 @@ import (
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/reader/listing"
 )
 
 // Sink receives ascending row segments from a single goroutine. The segments
@@ -43,6 +45,10 @@ import (
 type Sink[P any] interface {
 	Write(ctx context.Context, segs [][]schema.Row[P]) error
 }
+
+// DefaultBudget is the row budget of a run that is given none and finds
+// no memory limit to size one by.
+const DefaultBudget = 128 << 20
 
 // Options configure Run.
 type Options struct {
@@ -430,9 +436,12 @@ type run[R, P any] struct {
 	sp      *spiller[P]                 // nil: no spill
 	measure func([]schema.Row[P]) int64 // budget bytes of rows
 	sink    Sink[P]
-	segs    [][]schema.Row[P]
-	segRows int
-	rows    int64
+	unreads UnreadSink // the sink, if it is told what was not read
+	// recovers: a panic in Expand is the run's error (Recovering).
+	recovers bool
+	segs     [][]schema.Row[P]
+	segRows  int
+	rows     int64
 	// Distinct keys validated in the pending batch, transferred at flush.
 	segDistinct int64
 	// released: bytes drained but still counted; releasedMeta: the part
@@ -859,6 +868,10 @@ func Run[R, P any](ctx context.Context, p source.Provider[R, P], sink Sink[P], s
 func newRun[R, P any](ctx context.Context, p source.Provider[R, P], sink Sink[P], s *schema.Schema[P], opt Options) (*run[R, P], func(), error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	o := &run[R, P]{ctx: ctx, cancel: cancel, p: p, opt: opt, sink: sink, measure: s.RowsBytes, schema: s}
+	o.unreads, _ = sink.(UnreadSink)
+	if r, ok := sink.(Recovering); ok {
+		o.recovers = r.Recovers()
+	}
 	if sg, ok := sink.(Segmenter[P]); ok {
 		o.seg = &segState[P]{sg: sg, waitRows: -1}
 	}
@@ -1119,6 +1132,21 @@ func (o *run[R, P]) expand(n *node[R, P], direct bool) error {
 	return o.expandBy(n, direct, false)
 }
 
+// expandRange expands r. For a Recovering sink, a panic in the provider's
+// Expand is returned as the run's error, as a count returns it
+// (counter.expand).
+func (o *run[R, P]) expandRange(r R, e *emitter[R, P]) (err error) {
+	if !o.recovers {
+		return o.p.Expand(o.ctx, r, e)
+	}
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("order: a range's listing panicked: %v\n%s", v, debug.Stack())
+		}
+	}()
+	return o.p.Expand(o.ctx, r, e)
+}
+
 // expandBy is expand; drainer is set when the drainer runs it.
 func (o *run[R, P]) expandBy(n *node[R, P], direct, drainer bool) error {
 	if i, ok := o.replayOf(n); ok {
@@ -1138,7 +1166,7 @@ func (o *run[R, P]) expandBy(n *node[R, P], direct, drainer bool) error {
 		return err
 	}
 	e := &emitter[R, P]{o: o, n: n, direct: direct, drainer: drainer}
-	err := o.p.Expand(o.ctx, n.r, e)
+	err := o.expandRange(n.r, e)
 	listed := false
 	defer func() { // after the unlock below
 		if listed {
@@ -1264,6 +1292,14 @@ func (e *emitter[R, P]) Fence(x string, top bool) {
 // the node it waits for or expands itself (source.Awaiter). Read for the
 // provider's account only.
 func (e *emitter[R, P]) Awaited() bool { return e.n.onPath.Load() || e.n.awaited.Load() }
+
+// Unread hands a place the range could not read to an UnreadSink
+// (source.Unreader), and drops it for any other sink.
+func (e *emitter[R, P]) Unread(u listing.Unread) {
+	if e.o.unreads != nil {
+		e.o.unreads.Unread(u)
+	}
+}
 
 const publishRows = 1024
 

@@ -111,6 +111,12 @@ var (
 // EACCES, EPERM, ENAMETOOLONG and other errors leave the key unknown, not
 // reached. A key that is not one, a root not held, and a stop of ctx are
 // errors. A lookup holds at most two descriptors at once.
+//
+// A key is a listing's: each of its names must be the name its directory
+// stores, byte for byte (spelled). Where the filesystem resolves a name
+// spelled otherwise, in another case or Unicode normalization, the key is
+// absent, as it is from every listing; where the stored name cannot be
+// read, unknown.
 func (o *Opened) Lookup(ctx context.Context, key string) (LookupResult, error) {
 	p := o.p
 	if p.held == nil {
@@ -144,6 +150,12 @@ func (o *Opened) Lookup(ctx context.Context, key string) (LookupResult, error) {
 		}
 		return lookupUnknown(err), nil
 	}
+	switch other, err := spelled(ctx, dir, last, len(names)); {
+	case err != nil:
+		return LookupResult{}, err
+	case other != nil:
+		return *other, nil
+	}
 	if strings.HasSuffix(key, "/") && row.Data.Kind != KindDir {
 		return LookupResult{State: listing.LookupAbsent}, nil
 	}
@@ -161,7 +173,8 @@ func (o *Opened) Lookup(ctx context.Context, key string) (LookupResult, error) {
 
 // resolve opens the directories names below the held root, each relative
 // to the one before, only to resolve names in it (longpath.Search) and with
-// O_NOFOLLOW, and checks each against the root's device; a stop of ctx is
+// O_NOFOLLOW, and checks each against the root's device and its name
+// against the one its directory stores (spelled); a stop of ctx is
 // checked for before each. It returns the last one's descriptor, the held
 // root's own for no names, which the caller passes to closeResolved. When
 // one is not reached it returns instead the lookup's answer, absent or
@@ -180,7 +193,12 @@ func (p *Provider) resolve(ctx context.Context, names []string) (int, *LookupRes
 			p.closeResolved(dir)
 			return -1, &r, nil
 		}
+		other, err := spelled(ctx, dir, name, i+1)
 		p.closeResolved(dir)
+		if err != nil || other != nil {
+			unix.Close(fd)
+			return -1, other, err
+		}
 		dir = fd
 
 		var s unix.Stat_t
@@ -199,6 +217,25 @@ func (p *Provider) resolve(ctx context.Context, names []string) (int, *LookupRes
 		return -1, &r, nil
 	}
 	return dir, nil, nil
+}
+
+// spelled checks that name, which resolved in the directory dir at level
+// below the root, is the name dir stores, byte for byte (storesName). It
+// returns nil when it is; the lookup's answer otherwise: absent when the
+// directory stores it under another spelling, unknown when its names
+// cannot be read. A stop of ctx is an error.
+func spelled(ctx context.Context, dir int, name string, level int) (*LookupResult, error) {
+	stored, err := storesName(ctx, dir, name)
+	switch {
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	case err != nil:
+		r := lookupUnknown(fmt.Errorf("level %d below the root: the stored name: %w", level, err))
+		return &r, nil
+	case !stored:
+		return &LookupResult{State: listing.LookupAbsent}, nil
+	}
+	return nil, nil
 }
 
 // closeResolved closes dir, a descriptor resolve returned, unless it is

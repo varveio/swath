@@ -7,6 +7,28 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- Package `github.com/varveio/swath/refresh` (experimental): `Prepare` lists one directory of a saved local
+  listing, or one key prefix of a saved S3, GCS or Azure Blob listing, again, through one call for every source,
+  and writes a new version of the listing with those rows replaced, every column as the listing holds it: parts
+  and a manifest under the listing's directory, each named by its bytes. A refresh is a listing of the prefix: it
+  lists as `swath list` does, in parallel, by the engine the command uses for the store (Cloudflare R2 folder by
+  folder, an Azure hierarchical namespace directory by directory), orders the rows within `Request.SortBuffer`,
+  spilling past it, and cuts parts by size, so a prefix has no size limit. It writes only a listing that proves
+  the prefix's content, and refuses a saved listing in which a key the refresh did not find need not be gone. The
+  new manifest records the refreshed key ranges, each dated by its read (`refreshed_ranges`), which
+  `Result.Replaced` returns, and the digest of `manifest.json` (`initial_manifest_sha256`). `refresh.Prune`
+  removes the versions a program no longer keeps and what only they named, leaving the listing as first written.
+  Both run on Linux, macOS and Windows, for every source a listing lists there
+  ([library guide](docs/library.md#refresh-part-of-a-saved-listing)).
+- `reader.OpenVersion` and `reader.OpenDirVersion` open a dataset at the version whose manifest has a given SHA-256:
+  `manifest.json`, or `manifests/<sha256>.json` verified against its name and `manifest.json`. `reader.Metadata`
+  reads `refreshed_ranges` (`RefreshedRanges`, `RefreshedRange`) and `initial_manifest_sha256`
+  (`InitialManifestSHA256`). In `reader/view`, an answer from a later version is dated by the oldest window among
+  the listing's and the refreshed ranges it reads, a question whose keys lie wholly in refreshed ranges is proven by
+  them even where the listing had gaps elsewhere (its evidence narrowed to its key or prefix, `Unlocated` 0, where
+  they hold every key that begins with it), and
+  page tokens are bound to the dataset's `manifest.json`, so a token continues by key from one version to the next.
+  `OpenVersion` refuses a `manifest.json` that carries `initial_manifest_sha256` or `refreshed_ranges`.
 - `swath-s3check`, the S3 listing contract checker, in the release archives beside `swath` and `swath-replay`
   (no image), for those who build or run an S3-compatible store
   ([Check an S3 implementation's listing](docs/sources/s3check.md)). `swath-s3check run --endpoint URL --bucket B
@@ -51,7 +73,8 @@ Notable changes per release. The human summary of the current release is in the
   view with the package; what it prints is unchanged. Package `reader/du/tree` requires `golang.org/x/text` for the
   package's width tables (#693).
 - `command.ListOptions.Root`, a `command.HeldRoot`, lists a local directory the calling program has already opened
-  (`O_DIRECTORY|O_NOFOLLOW`) instead of a `Source` path, on Linux and macOS: every directory is opened relative to
+  (`O_DIRECTORY|O_NOFOLLOW`, or on Windows a handle that does not follow a reparse point) instead of a `Source`
+  path, on Linux, macOS and Windows: every directory is opened relative to
   that descriptor, one name at a time, never following a symbolic link or leaving its device, so a directory or a
   parent replaced after the program's open is not what is listed. `HeldRoot.URI` is recorded as the manifest's
   `source.uri` and never resolved; a nonempty `HeldRoot.Prefix` starts every row key and is recorded as `scope.prefix`
@@ -197,6 +220,31 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- A dataset's part bytes (`swath show`'s storage line, the run report's prior dataset) count each file once when
+  several manifest entries select row ranges of it, as SeekParquet's row-range entries do. `--seed-from` still
+  refuses a manifest at draft revision 2, the revision such entries need, so it never meets one.
+- The replay server counts a sliced manifest entry's row groups as those holding the rows it selects, not every
+  row group of its file.
+- A live walk of a local directory (`source/local`) on Linux and macOS descends from the directory it opened for
+  the prefix's own entry. It opened the prefix again by its path, so a prefix renamed and replaced by another
+  directory or by a symbolic link in between gave the first directory's entry and the second's contents, or an
+  incomplete walk.
+- A local source's `Lookup` (`source/local`) answers a key only as its directory stores it, as a listing writes it:
+  where the filesystem resolves a name from another case or Unicode normalization (APFS, NTFS), the key spelled
+  otherwise is absent, where it was present under the key as asked, and a page or a walk of a directory spelled
+  otherwise is `listing.ErrNotFound`. On macOS the check reads the names of each directory on the way. On Linux
+  a directory with the casefold attribute is not checked.
+- On Windows, a listing from a directory the program holds open (`command.ListOptions.Root`, `source/local`) gives
+  a directory that is a reparse point of a tag that is no name surrogate, such as a cloud placeholder, the row a
+  listing by path gives it, a directory, and reports it unread, so the listing is incomplete; it listed it as
+  an entry of unknown kind and dropped what it holds without saying so. A page lists it as a directory too. A lookup or a level's own entry of a
+  directory gives the length a listing gives it, 0, not the length of its index.
+- A library listing of an Azure hierarchical namespace that asks a failed page not to be asked again
+  (a refresh) returns the failure once the client's retries are exhausted, for a directory's first page, a page
+  that resolves directories and a directory lookup, as it does for a flat account; it asked again for as long as
+  its context lived.
+- A live walk of a directory the program may read but not search lists it again: its own entry is a stat of its
+  descriptor and its entries are read through that descriptor, not through `.` in it.
 - A page holding a key outside the requested prefix stops the run with exit 1, cause `protocol`, current
   objects and versions alike (`violations.raw_prefix`). SeaweedFS matches a prefix holding `//` as if folded to
   `/`, and `s3://bucket/d/a//` listed `d/a/b` and exited 0.
@@ -346,7 +394,8 @@ Notable changes per release. The human summary of the current release is in the
   holds is sorted from Azure's UTF-16 order into byte order; a longer level is `ErrUnsupported` from the page
   where it leaves byte order. A hierarchical namespace's directories come back once, as prefixes
   ([library guide](docs/library.md#azure-blob-storage)).
-- `local.Open` (`source/local`) opens a directory the program already opened as a `Source` (Linux and macOS). Each page and lookup
+- `local.Open` (`source/local`) opens a directory the program already opened as a `Source` (Linux, macOS and
+  Windows). Each page and lookup
   opens what it reads relative to that directory, one name at a time, never following a symbolic link or
   crossing to another device; a page is one directory level in byte order, a subdirectory a `dir` entry with its
   metadata, and its memory follows the page's `Limit`, not the directory's size. Names are bytes: one that is

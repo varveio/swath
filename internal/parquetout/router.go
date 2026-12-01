@@ -20,6 +20,10 @@ import (
 	"github.com/varveio/swath/internal/schema"
 )
 
+// DefaultPartSize is the encoded bytes a listing's parts are cut at when
+// it is given none.
+const DefaultPartSize = 64 << 20
+
 // initialRatio is the compression ratio (encoded / logical bytes) assumed
 // until a part has been measured. Listings of the realistic
 // benchmark tree measure about 0.11.
@@ -31,7 +35,7 @@ const partQueue = 16
 
 // Options configure a Router.
 type Options struct {
-	Out      string // dataset directory; parts go to .swath/parts/
+	Out      string // dataset directory; parts go to .swath/parts/. "" with Create: the router makes no directory
 	PartSize int64  // target encoded bytes per part
 	Encoders int    // parts encoded concurrently (>= 1)
 	// MaxEncoders, if above Encoders, is how many Admit raises them to
@@ -313,8 +317,10 @@ func NewRouter[P any](opt Options, s *schema.Schema[P]) (*Router[P], error) {
 			return nil, fmt.Errorf("parquet router: %w", err)
 		}
 	}
-	if err := os.MkdirAll(filepath.Join(opt.Out, dataset.Workspace, dataset.PartsDir), 0o755); err != nil {
-		return nil, fmt.Errorf("parquet router: %w", err)
+	if opt.Out != "" {
+		if err := os.MkdirAll(filepath.Join(opt.Out, dataset.Workspace, dataset.PartsDir), 0o755); err != nil {
+			return nil, fmt.Errorf("parquet router: %w", err)
+		}
 	}
 	opt.MaxEncoders = max(opt.Encoders, opt.MaxEncoders)
 	// One codec for every writer: its zstd states (each grows to the

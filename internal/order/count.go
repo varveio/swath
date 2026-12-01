@@ -136,18 +136,19 @@ type SubtreeSink[P any] interface {
 	SubtreeEnd(prefix string)
 }
 
-// UnreadSink is a count's sink also told of each place a provider could
-// not read and went on past, as the provider reports it through its
-// emitter (source.Unreader). It is called concurrently, from the worker
-// that met the place, and keeps the Unread's key.
+// UnreadSink is a sink, a count's or an ordered run's, also told of each
+// place a provider could not read and went on past, as the provider
+// reports it through its emitter (source.Unreader). It is called
+// concurrently, from the worker that met the place, and keeps the Unread's
+// key.
 type UnreadSink interface {
 	Unread(u listing.Unread)
 }
 
-// Recovering is a count's sink that takes a panic in a provider's Expand
-// as the count's error when Recovers says so: a library walk's, which
-// runs in its host's process. Any other count lets the panic end the
-// process.
+// Recovering is a sink, a count's or an ordered run's, that takes a panic
+// in a provider's Expand as the listing's error when Recovers says so: a
+// library's, which runs in its host's process. Any other listing lets the
+// panic end the process.
 type Recovering interface {
 	Recovers() bool
 }

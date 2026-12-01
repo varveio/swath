@@ -372,6 +372,11 @@ type Provider struct {
 	held     *dirFD
 	heldFile *os.File
 	prefix   string
+	// ownsHeld: the held directory is the listing's alone (a live walk's
+	// own descriptor of its prefix), so the root range reads it through
+	// a duplicate of its descriptor instead of opening "." in it, which
+	// would need search permission.
+	ownsHeld bool
 	prune    func(string) bool // immutable directory predicate, set before workers start
 	keyOut   func(string) bool // the filters' key-only exclusion (filter.Spec.KeyExcluded), set before workers start
 	// base is a held root's key base (OpenHeld): a storage-relative

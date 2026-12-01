@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/tree"
+	"github.com/varveio/swath/reader/listing"
 )
 
 // hnsCorpus is a hierarchical namespace for the tree mode: siblings that
@@ -201,6 +203,124 @@ func TestTreeResolutionRetry(t *testing.T) {
 				t.Fatalf("resolution requeues %d", n)
 			}
 		})
+	}
+}
+
+// TestTreeLookupIsTheListingsRow: a lookup of a directory's name answers
+// the row the listing of its parent writes for it, value for value, for
+// every directory of a hierarchical namespace, an empty one among them,
+// from a listing opened at any directory; a file's name, a name that only
+// begins others and a name nothing has are absent.
+func TestTreeLookupIsTheListingsRow(t *testing.T) {
+	ctx := context.Background()
+	store := azblobtest.NewTreeStore(append(hnsCorpus(40), "empty/", "deep/er/", "deep/er/f", "deep/er.txt"))
+	rows, err := runTree(ctx, mustOpenTree(t, store, "", 4, 7), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]Row{}
+	dirs := 0
+	for _, r := range rows {
+		listed[r.Key] = r
+	}
+
+	o := mustOpenTree(t, store, "deep/", 1, 7)
+	for key, want := range listed {
+		name, dir := strings.CutSuffix(key, "/")
+		got, err := o.Lookup(ctx, name)
+		switch {
+		case err != nil:
+			t.Fatalf("%q: %v", name, err)
+		case dir:
+			dirs++
+			if got.State != listing.LookupPresent || !reflect.DeepEqual(got.Row, want) {
+				t.Errorf("directory %q: %v %+v, want present with the listing's row %+v", name, got.State, got.Row, want)
+			}
+		case got.State != listing.LookupAbsent:
+			t.Errorf("a file's name %q: %v, want absent", name, got.State)
+		}
+	}
+	if dirs < 5 || listed["empty/"].Key == "" {
+		t.Fatalf("the listing holds %d directories, empty/ among them %v: nothing compared", dirs, listed["empty/"].Key != "")
+	}
+	for _, name := range []string{"deep/e", "nothing", "deep/er/nothing"} {
+		if got, err := o.Lookup(ctx, name); err != nil || got.State != listing.LookupAbsent {
+			t.Errorf("%q: %v, %v; want absent", name, got.State, err)
+		}
+	}
+	if _, err := o.Lookup(ctx, "deep/"); err == nil {
+		t.Error("a name ending in /: accepted")
+	}
+}
+
+// TestTreeFailExhausted: with Policy.FailExhausted a child directory's
+// first page, a resolve page and a directory lookup whose client retries
+// are exhausted each fail the listing with that failure, as they fail the
+// range engine's pages, instead of being asked again for as long as the
+// listing lives.
+func TestTreeFailExhausted(t *testing.T) {
+	open := func(t *testing.T, c API, page int) *OpenedTree {
+		t.Helper()
+		opt := Options{Client: c, Workers: 1, Policy: keyrange.Policy{FailExhausted: true, PageSize: page}}
+		src, err := Open(context.Background(), "az://acct/c", opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return src.(*OpenedTree)
+	}
+	exhausted := func(err error) bool {
+		var ex *objhttp.ExhaustedError
+		return errors.As(err, &ex)
+	}
+
+	for _, tc := range []struct {
+		name string
+		keys []string
+		page int
+		fail int // the first request, counted from 0, that fails, as every one after it
+	}{
+		// The container's first page is request 0, the directory d/'s request 1.
+		{"a child directory's first page", []string{"a", "d/x", "d/y", "z"}, 100, 1},
+		// A page that resolves which names are directories (TestTreeResolutionRetry).
+		{"a resolve page", []string{"0", "1", "2", "a/", "a-/", "a--/", "z"}, 1, 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := azblobtest.NewTreeStore(tc.keys)
+			store.Fail = func(n int) error {
+				if n >= tc.fail {
+					return treeExhausted()
+				}
+				return nil
+			}
+			done := make(chan error, 1)
+			o := open(t, store, tc.page)
+			go func() {
+				_, err := runTree(context.Background(), o, 1)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if !exhausted(err) || len(store.Log()) != tc.fail+1 {
+					t.Fatalf("err %v after %d requests, want the exhausted page's failure at request %d", err, len(store.Log()), tc.fail+1)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("the listing asked the exhausted page again instead of failing")
+			}
+		})
+	}
+
+	calls := 0
+	api := lookupPages{TreeStore: azblobtest.NewTreeStore(nil), list: func(*client.ListInput) (*client.ListOutput, error) {
+		calls++
+		if calls > 1 {
+			return nil, errors.New("the lookup asked again")
+		}
+		return nil, treeExhausted()
+	}}
+	o := open(t, api, 1)
+	l := dirLister{c: o.t.client, p: o.t.p, t: o.t}
+	if _, _, err := l.Lookup(context.Background(), "d/", "a"); !exhausted(err) || calls != 1 {
+		t.Fatalf("lookup: %v after %d requests, want the exhausted page's failure after one", err, calls)
 	}
 }
 

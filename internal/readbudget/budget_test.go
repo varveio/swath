@@ -881,7 +881,7 @@ func TestGeometry(t *testing.T) {
 			var starts []int64 // row-group starts inside a part
 			var ordinal int64
 			for i, part := range parts {
-				f, err := os.Open(filepath.Join(dir, part.Path))
+				f, err := os.Open(filepath.Join(dir, part.File.Path))
 				mustDo(t, err)
 				info, err := f.Stat()
 				mustDo(t, err)

@@ -208,10 +208,16 @@ func (o *Opened[P]) Capabilities() source.Capabilities {
 func (o *Opened[P]) Report() source.Report {
 	st := o.p.Stats()
 	r := keyrange.Report("s3", o.target(), o.p.opt.Prefix, &st, st.Counters)
-	if o.p.opt.FetchOwner {
-		r.Collected = []string{"owner_id", "owner_display_name"}
-	}
+	r.Collected = source.Collected(o.p.opt.columns()...)
 	return r
+}
+
+// columns are the optional columns each option fills (source.ColumnGroup):
+// the owner's with FetchOwner. A report names them as collected
+// (source.Collected), and a listing that reads the columns a saved one
+// collected is opened with the options they set (source.Collect).
+func (o *Options) columns() []source.ColumnGroup {
+	return []source.ColumnGroup{{On: &o.FetchOwner, Names: []string{"owner_id", "owner_display_name"}}}
 }
 
 // The opened view's whole method set (keyrange.Registered: the eleven

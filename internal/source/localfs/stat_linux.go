@@ -33,6 +33,26 @@ func statAt(dirfd int, name string, f Fields, r *Entry) error {
 	return nil
 }
 
+// statFD fills r from the directory or file fd itself, at tier f, as
+// statAt fills it from its name: no name is resolved, so it needs no
+// search permission on fd.
+func statFD(fd int, f Fields, r *Entry) error {
+	if f == Statx {
+		var s unix.Statx_t
+		if err := unix.Statx(fd, "", unix.AT_EMPTY_PATH|unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT, unix.STATX_ALL, &s); err != nil {
+			return err
+		}
+		fillStatx(r, &s)
+		return nil
+	}
+	var s unix.Stat_t
+	if err := unix.Fstat(fd, &s); err != nil {
+		return err
+	}
+	fillStat(r, &s)
+	return nil
+}
+
 // dtKinds maps d_type values (0..15) to kinds; unlisted values are unknown.
 var dtKinds = [16]Kind{
 	unix.DT_REG: KindFile, unix.DT_DIR: KindDir, unix.DT_LNK: KindSymlink,

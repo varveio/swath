@@ -53,3 +53,14 @@ func isDirAt(fd int, name []byte) bool {
 	var s unix.Stat_t
 	return unix.Fstatat(fd, string(name), &s, unix.AT_SYMLINK_NOFOLLOW) == nil && s.Mode&unix.S_IFMT == unix.S_IFDIR
 }
+
+// storesName reports whether the directory dir stores the name that
+// resolved in it as name, byte for byte. Linux resolves a name by its
+// bytes, so the name that resolved is the name stored, and nothing is
+// read. The exception is a directory that folds case (ext4's and f2fs's
+// casefold attribute) and a filesystem that does (FAT, exFAT, NTFS,
+// CIFS): telling one costs a call per directory on every lookup, which
+// is not made, so a key spelled otherwise resolves there.
+//
+// Tests replace it to resolve names as such a filesystem does.
+var storesName = func(context.Context, int, string) (bool, error) { return true, nil }

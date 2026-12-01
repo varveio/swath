@@ -1,0 +1,289 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+// Package refresh lists one part of a saved listing again and writes the
+// result as a new version of that listing: parts that hold the rows
+// read, and a complete manifest that names them beside the parts of the
+// version it builds on. One call, Prepare, serves every kind of source: a
+// directory of a local listing, or a key prefix of an object store's (S3
+// and S3-compatible stores, Google Cloud Storage, Azure Blob), each by the
+// key rule of its kind. No file of the listing changes; the new version is
+// a manifest under the listing's directory, which stays a local directory,
+// named by its SHA-256, which reader.OpenDirVersion opens.
+//
+// A refresh is a listing of the prefix: the source is listed as swath's
+// command lists it, in parallel and in key order, by the engine the
+// command would choose for the store (a Cloudflare R2 bucket folder by
+// folder, an Azure hierarchical namespace directory by directory), and
+// its rows are written as the command writes a listing's parts. So it
+// works where a listing of the source does, on Linux, macOS and Windows,
+// and a prefix has no size limit: rows past the memory given are spilled
+// into the listing's directory, and the parts are cut by size.
+//
+// A local directory whose entries change during the listing (one removed
+// or replaced between the directory's read and the entry's stat) can make
+// a refresh incomplete (ErrIncompleteWalk); the caller may simply try
+// again.
+//
+// The API is experimental: it may change in any release.
+package refresh
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	seekparquet "github.com/varveio/seekparquet/go"
+
+	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/live"
+	"github.com/varveio/swath/internal/order"
+	"github.com/varveio/swath/objfile"
+	"github.com/varveio/swath/reader"
+	"github.com/varveio/swath/reader/listing"
+	"github.com/varveio/swath/source"
+)
+
+var (
+	// ErrIncompleteWalk means the reads do not prove the prefix's whole
+	// content: the listing failed, did not reach the end of its scope,
+	// could not read an entry or went on past a place it could not read,
+	// or its row counts do not reconcile; a symbolic link's target the
+	// saved listing collected could not be read; or, for a local
+	// directory, a directory above it is absent, not a directory or could
+	// not be reached, or the prefix names something that is no directory.
+	// The caller tries again, or refreshes a wider prefix instead.
+	ErrIncompleteWalk = errors.New("refresh: the listing does not prove the prefix's content")
+	// ErrIncompatibleDataset means the saved listing cannot take a refresh
+	// soundly from this source: it is a listing of another kind of source,
+	// of another bucket or root, or of versions; its metadata tier or
+	// columns are not ones a listing of the source reads here (the names
+	// tier of a local listing among them); a filter, an exclusion or its
+	// scope means a key the refresh does not find need not be gone; or its
+	// manifest is one a reader would refuse.
+	ErrIncompatibleDataset = errors.New("refresh: the listing cannot take a refresh")
+)
+
+// Request names a prefix to list again and the saved listing to put it
+// in.
+type Request struct {
+	// Source is the listing's source: its root as source/local.Open opened
+	// it, or its bucket or container as source/s3, source/gcs or
+	// source/azblob opened it.
+	Source *source.Source
+	// DatasetDir is the saved listing's directory.
+	DatasetDir string
+	// BaseManifestSHA256 names the version to build on, as
+	// reader.OpenDirVersion takes it: 64 lowercase hex digits.
+	BaseManifestSHA256 string
+	// Prefix is what to list again. For a local source it is a
+	// directory's key below the root, ending in "/": "a/b/". For an object
+	// store it is any non-empty key prefix, UTF-8: "logs/2026-11", or
+	// "logs/" for a folder; it need not end at a "/". An Azure account
+	// with a hierarchical namespace lists directories: its prefix ends in
+	// "/".
+	Prefix []byte
+	// Workers is the listing's concurrency; 0 is the source's default.
+	Workers int
+	// SortBuffer bounds the bytes of rows held in memory while they are
+	// put in key order and written, as a listing's --sort-buffer does
+	// (command.ListOptions.SortBuffer); rows past it are spilled into
+	// DatasetDir, beside the parts being written. 0 is 128 MiB.
+	SortBuffer int64
+	// Emit, which may be nil, receives the entries read, in batches, and
+	// each place the listing could not read in a batch of its own,
+	// serially, from the goroutine that called Prepare; a batch is
+	// borrowed and valid only during the call. An error it returns stops
+	// the preparation, and is returned.
+	Emit func(listing.WalkBatch) error
+}
+
+// Result is a version Prepare wrote.
+type Result struct {
+	// ManifestSHA256 names the new version: the SHA-256 of its manifest's
+	// bytes, which reader.OpenDirVersion takes.
+	ManifestSHA256 string
+	// PublishedAt is the manifest's extensions.swath.published_at, exactly
+	// as written: UTC, in microseconds.
+	PublishedAt time.Time
+	// Summary counts what Emit was handed, over the window of the whole
+	// read. On failure it is the read's so far, when the read began.
+	Summary listing.WalkSummary
+	// Absent reports that nothing is at the prefix, which the new version
+	// then holds no key of: a local directory proven absent, or an object
+	// store's prefix that no key begins with. The rows restated above a
+	// local directory are kept.
+	Absent bool
+	// Replaced are the key ranges this call replaced, in key order, each
+	// with the window of the read that restated it, as the manifest
+	// records them. The manifest's extensions.swath.refreshed_ranges holds
+	// these and what earlier refreshes left.
+	Replaced []reader.RefreshedRange
+}
+
+// Prepare lists req.Prefix of req.Source once and writes parts and a
+// complete manifest into req.DatasetDir: a version of the listing at
+// req.BaseManifestSHA256 in which the rows read replace the listing's in
+// the key ranges the prefix names, by the key rule of the listing's kind.
+// For an object store the ranges are every key that begins with the
+// prefix; for a local root, the directory's own key and everything under
+// it, and the keys of each directory above it, which Prepare restates.
+// docs/library.md compares the two rules and lists what each refuses.
+//
+// The source is listed as the command lists it, at the saved listing's
+// metadata tier and with its optional columns, and the rows are written
+// as a listing's parts are, cut by size (package refresh's documentation).
+//
+// The new version is not current until the caller records
+// Result.ManifestSHA256; Prepare changes no file the listing had, and the
+// caller removes nothing in req.DatasetDir (Prune does). Each replaced key
+// range is recorded in extensions.swath.refreshed_ranges with the window
+// of the read that restated it, and returned in Result.Replaced.
+//
+// A listing that does not prove the prefix's whole content, or a
+// directory above a local prefix that cannot be read, is
+// ErrIncompleteWalk. A saved listing in which a key the refresh did not
+// find need not be gone, or whose rows a listing of the source does not
+// reproduce (another source or bucket, versions, a filter, an exclusion,
+// a scope, a tier or column the source does not read, a manifest a reader
+// would refuse), is ErrIncompatibleDataset. A malformed request is
+// listing.ErrInvalidRequest, and a source no listing lists is
+// listing.ErrUnsupported. An error Emit returns stops the call and is
+// returned.
+//
+// Each part and the manifest are named by the SHA-256 of their bytes,
+// created if absent and never replaced, and durable on return: each is
+// synced and linked under its name, its directory and the dataset
+// directory synced, the parts before the manifest, all through
+// req.DatasetDir opened once, never following a symbolic link or a
+// junction; its filesystem must have hard links (NTFS has). Concurrent
+// calls on one listing may share a part. A failed call removes its own
+// temporary files and its spill, and names no part in a manifest; a crash
+// can leave some, which Prune removes. A dataset directory renamed while
+// a call lists fails the call: nothing is written to what took its name.
+func Prepare(ctx context.Context, req Request) (Result, error) {
+	if err := req.check(); err != nil {
+		return Result{}, err
+	}
+	lister, ok := (*live.Source)(req.Source).Store().(live.Lister)
+	if !ok {
+		return Result{}, fmt.Errorf("%w: a refresh of this kind of source", listing.ErrUnsupported)
+	}
+
+	dir, err := dataset.OpenDir(req.DatasetDir)
+	if err != nil {
+		return Result{}, fmt.Errorf("refresh: the dataset directory: %w", err)
+	}
+	defer dir.Close()
+	base, err := reader.OpenVersion(ctx, dir.Source(), req.BaseManifestSHA256, seekparquet.OpenOptions{})
+	if err != nil {
+		return Result{}, fmt.Errorf("refresh: the base version: %w", err)
+	}
+	defer base.Close()
+
+	r, ranges, err := admit(ctx, req, lister, base.Metadata())
+	if err != nil {
+		return Result{}, err
+	}
+	r.st = newStaging(dir, req.DatasetDir)
+	defer r.st.remove()
+
+	got, err := r.run(ctx)
+	res := Result{Summary: got.summary, Absent: got.absent}
+	if err != nil {
+		return res, err
+	}
+	dated, err := dateRanges(ranges, got.windows)
+	if err != nil {
+		return res, err
+	}
+	reps := make([]seekparquet.Replacement, len(got.parts))
+	for i, p := range got.parts {
+		if reps[i], err = r.st.install(p.tmp, p.Part); err != nil {
+			return res, err
+		}
+	}
+
+	publishedAt := time.Now().UTC().Truncate(time.Microsecond)
+	manifest, err := newVersion(ctx, base, reps, dated, publishedAt)
+	if err != nil {
+		return res, err
+	}
+	if res.ManifestSHA256, err = writeManifest(ctx, dir, manifest); err != nil {
+		return res, err
+	}
+	res.PublishedAt = publishedAt
+	for _, d := range dated {
+		res.Replaced = append(res.Replaced, reader.RefreshedRange{StartKey: d.Start, EndKey: d.End,
+			ListingStartedAt: d.Started.UTC().Truncate(time.Microsecond), ListingFinishedAt: d.Finished.UTC().Truncate(time.Microsecond)})
+	}
+	return res, nil
+}
+
+// admit refuses a request the saved listing (m) cannot take, before
+// anything is listed, and returns the read of its prefix and the key
+// ranges the read replaces. The prefix must have the form of the
+// listing's key rule (listing.ErrInvalidRequest). The listing's scope
+// must hold it, the source's lister must open a listing of it as the
+// saved one was listed (live.ErrNotAsListed), and the listing's filters
+// and exclusions must leave the ranges whole (admitCoverage); otherwise
+// the request is ErrIncompatibleDataset.
+func admit(ctx context.Context, req Request, lister live.Lister, m reader.Metadata) (*reading, []keyRange, error) {
+	prefix := string(req.Prefix)
+	rule, err := ruleOf(m.SchemaID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := rule.checkPrefix(prefix); err != nil {
+		return nil, nil, err
+	}
+	if err := rule.admitScope(m.Scope, prefix); err != nil {
+		return nil, nil, err
+	}
+
+	l, err := lister.OpenListing(ctx, prefix, req.Workers, m)
+	switch {
+	case ctx.Err() != nil:
+		return nil, nil, ctx.Err()
+	case errors.Is(err, live.ErrNotAsListed):
+		return nil, nil, fmt.Errorf("%w: %w", ErrIncompatibleDataset, err)
+	case err != nil:
+		return nil, nil, objfile.RedactError(err)
+	}
+	ranges := rule.replaced(prefix)
+	if err := admitCoverage(m.Coverage, l.Report().Coverage.Filters, ranges); err != nil {
+		return nil, nil, err
+	}
+
+	budget := req.SortBuffer
+	if budget == 0 {
+		budget = order.DefaultBudget
+	}
+	var columns []string
+	if m.Collected != nil {
+		columns = m.Collected.Columns
+	}
+	return &reading{l: l, rule: rule, prefix: prefix, budget: budget, emitter: emitter{emit: req.Emit}, links: linksOf(l.Schema(), columns)}, ranges, nil
+}
+
+// check refuses a malformed request with listing.ErrInvalidRequest, before
+// its prefix is read by its listing's key rule.
+func (r *Request) check() error {
+	switch {
+	case r.Source == nil:
+		return fmt.Errorf("%w: no source", listing.ErrInvalidRequest)
+	case r.DatasetDir == "":
+		return fmt.Errorf("%w: no dataset directory", listing.ErrInvalidRequest)
+	case len(r.BaseManifestSHA256) != 64 || strings.Trim(r.BaseManifestSHA256, "0123456789abcdef") != "":
+		return fmt.Errorf("%w: the base version is named by 64 lowercase hex digits", listing.ErrInvalidRequest)
+	case len(r.Prefix) == 0:
+		return fmt.Errorf("%w: the prefix is empty", listing.ErrInvalidRequest)
+	case strings.IndexByte(string(r.Prefix), 0) >= 0:
+		return fmt.Errorf("%w: the prefix holds a NUL byte", listing.ErrInvalidRequest)
+	case r.Workers < 0 || r.SortBuffer < 0:
+		return fmt.Errorf("%w: a negative Workers or SortBuffer", listing.ErrInvalidRequest)
+	}
+	return nil
+}

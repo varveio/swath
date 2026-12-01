@@ -101,6 +101,8 @@ type TargetSummary struct {
 	Groups []Group
 	// Complete says every entry at or under the target was read: its own
 	// entry's state is known (the root's, which is no entry, excepted) and
-	// the inventory has no unlocated gap.
+	// the inventory has no unlocated gap at or under it: none in its
+	// listing, or later complete reads hold the target's keys
+	// (Evidence.Unlocated).
 	Complete bool
 }

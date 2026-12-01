@@ -21,6 +21,7 @@ import (
 	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/tree"
+	"github.com/varveio/swath/reader/listing"
 )
 
 // Tree lists an account with a hierarchical namespace (HNS) on the tree
@@ -89,6 +90,12 @@ func newTree(p *Provider, own bool) (*Tree, error) {
 	// segment is one directory's names.
 	eo.Seed, eo.SeedFirstPage, eo.Structure = false, false, keyrange.StructureOff
 	d := p.description()
+	if opt.FailExhausted {
+		// As the range engine's pages: a directory's first page or a
+		// resolve page whose client retries are exhausted fails the
+		// listing instead of being asked again for as long as it lives.
+		d.Requeue = nil
+	}
 	t := &Tree{p: p, Activity: p.Activity, counterBase: len(d.Counters)}
 	d.Counters = append(d.Counters, treeCounters...)
 	t.client = treeClient{c: p.client, n: &t.requests}
@@ -190,6 +197,8 @@ func (l dirLister) List(ctx context.Context, q *tree.DirQuery) (*tree.DirPage[Ob
 // Lookup asks for the first entry under dir+name by name: the directory
 // named name, if there is one, sorts before every other name it begins.
 // Its row is a directory's, which no include adds to, so it sends none.
+// A page whose client retries are exhausted is asked again after a
+// backoff, unless Policy.FailExhausted, which returns its failure.
 func (l dirLister) Lookup(ctx context.Context, dir, name string) (tree.Entry[Object], bool, error) {
 	in := &client.ListInput{Container: l.p.opt.Container, Prefix: dir + name, Delimiter: "/", MaxResults: 1}
 	var seen *keyrange.TokenWindow
@@ -197,7 +206,7 @@ func (l dirLister) Lookup(ctx context.Context, dir, name string) (tree.Entry[Obj
 	var wait time.Duration
 	for {
 		out, err := l.c.List(ctx, in)
-		if objhttp.Requeue(err) {
+		if objhttp.Requeue(err) && !l.p.opt.FailExhausted {
 			l.t.lookupRequeues.Add(1)
 			if err := keyrange.RequeueBackoff(ctx, &wait); err != nil {
 				return tree.Entry[Object]{}, false, err
@@ -278,6 +287,30 @@ func openTree(p *Provider, own bool, includePrefix string) (*OpenedTree, error) 
 
 // Bound is the provider bound to its row schema.
 func (o *OpenedTree) Bound() bind.Bound[Object] { return o.bound }
+
+// Lookup reads the row of the directory at key, a directory's name with
+// no trailing '/' ("a/b"), as the listing of its parent writes it
+// (dirLister.Lookup): the listing of a directory holds no row for the
+// directory itself. No directory of that name is absent, whatever else
+// the name begins; a request that failed leaves the key unknown, with
+// the failure as the reason. A key that names no entry is an error, as
+// is ctx's end.
+func (o *OpenedTree) Lookup(ctx context.Context, key string) (bind.Looked[Object], error) {
+	i := strings.LastIndexByte(key, '/') + 1
+	if i == len(key) {
+		return bind.Looked[Object]{}, fmt.Errorf("Azure Blob: %q is not a directory's name", key)
+	}
+	e, found, err := dirLister{c: o.t.client, p: o.t.p, t: o.t}.Lookup(ctx, key[:i], key[i:])
+	switch {
+	case ctx.Err() != nil:
+		return bind.Looked[Object]{}, ctx.Err()
+	case err != nil:
+		return bind.Looked[Object]{State: listing.LookupUnknown, Reason: err}, nil
+	case !found:
+		return bind.Looked[Object]{State: listing.LookupAbsent}, nil
+	}
+	return bind.Looked[Object]{State: listing.LookupPresent, Row: Row{Key: key + "/", Data: e.Data}}, nil
+}
 
 // Options returns the options the listing opened with.
 func (o *OpenedTree) Options() Options { return o.t.p.opt }

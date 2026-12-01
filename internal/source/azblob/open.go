@@ -221,16 +221,20 @@ func (o *Opened[P]) Report() source.Report {
 
 func (p *provider[P]) report(st *Stats) source.Report {
 	r := keyrange.Report("azure", p.target(), p.opt.Prefix, st, st.Counters)
-	if p.opt.FetchMetadata {
-		r.Collected = append(r.Collected, "metadata")
-	}
-	if p.opt.FetchTags {
-		r.Collected = append(r.Collected, "tags")
-	}
-	if p.opt.FetchImmutability {
-		r.Collected = append(r.Collected, "immutability_policy_until", "immutability_policy_mode", "legal_hold")
-	}
+	r.Collected = source.Collected(p.opt.columns()...)
 	return r
+}
+
+// columns are the optional columns each option fills (source.ColumnGroup):
+// a report names them as collected (source.Collected), and a listing that
+// reads the columns a saved one collected is opened with the options they
+// set (source.Collect).
+func (o *Options) columns() []source.ColumnGroup {
+	return []source.ColumnGroup{
+		{On: &o.FetchMetadata, Names: []string{"metadata"}},
+		{On: &o.FetchTags, Names: []string{"tags"}},
+		{On: &o.FetchImmutability, Names: []string{"immutability_policy_until", "immutability_policy_mode", "legal_hold"}},
+	}
 }
 
 // The opened view's whole method set (keyrange.Registered: the eleven

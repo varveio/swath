@@ -38,7 +38,7 @@ func (d *Dataset) CheckSchema(ctx context.Context) error {
 		return err
 	}
 	for i, p := range d.meta.Manifest.Parts {
-		if err := d.checkPart(ctx, i, p.Path); err != nil {
+		if err := d.checkPart(ctx, i, p.File.Path); err != nil {
 			return err
 		}
 	}

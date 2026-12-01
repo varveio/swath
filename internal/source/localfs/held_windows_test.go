@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -394,5 +395,183 @@ func TestWindowsHeldRootTokenWithoutFileIndex(t *testing.T) {
 	}
 	if other, err := live.NewSource(b, true).Page(ctx, req); !errors.Is(err, listing.ErrInvalidToken) {
 		t.Errorf("continuation on second root = %+v, %v, want ErrInvalidToken", other, err)
+	}
+}
+
+// TestWindowsHeldRootSpelling: a lookup's key is a listing's. A name NTFS
+// resolves from another case is absent, at the key and at a directory on
+// the way, and a level of a directory spelled otherwise is not found; the
+// stored spelling is present under its own key. A stored name that cannot
+// be had leaves the key unknown, never present.
+func TestWindowsHeldRootSpelling(t *testing.T) {
+	path := t.TempDir()
+	mk(t, path, "Notes/Sub/x", false)
+	ctx := context.Background()
+	o, err := OpenDir(openWindowsTestRoot(t, path), "", Options{Fields: Stat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(path, "notes", "sub", "X")); err != nil {
+		t.Skipf("the volume resolves no name from another case: %v", err)
+	}
+
+	for key, want := range map[string]listing.LookupState{
+		"Notes": listing.LookupPresent, "Notes/": listing.LookupPresent, "Notes/Sub/x": listing.LookupPresent,
+		"notes": listing.LookupAbsent, "notes/": listing.LookupAbsent, "NOTES/Sub/x": listing.LookupAbsent,
+		"Notes/sub/x": listing.LookupAbsent, "Notes/Sub/X": listing.LookupAbsent,
+	} {
+		r, err := o.Lookup(ctx, key)
+		if err != nil || r.State != want {
+			t.Errorf("Lookup(%q) = %v, %v, %v; want %v", key, r.State, r.Err, err, want)
+		}
+		if want == listing.LookupPresent && strings.TrimSuffix(r.Row.Key, "/") != strings.TrimSuffix(key, "/") {
+			t.Errorf("Lookup(%q) answers the key %q", key, r.Row.Key)
+		}
+	}
+	if f, _, err := o.p.openHeldLevel(ctx, "notes/sub/"); !errors.Is(err, listing.ErrNotFound) {
+		if err == nil {
+			f.Close()
+		}
+		t.Errorf("a level spelled otherwise: %v, want ErrNotFound", err)
+	}
+	f, _, err := o.p.openHeldLevel(ctx, "Notes/Sub/")
+	if err != nil {
+		t.Fatalf("a level spelled as stored: %v", err)
+	}
+	f.Close()
+
+	// A level and a walk answer a prefix as a lookup answers its key.
+	st, err := OpenLive(openWindowsTestRoot(t, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := live.NewSource(st, true)
+	for prefix, want := range map[string]error{"Notes/": nil, "Notes/Sub/": nil, "notes/": listing.ErrNotFound, "Notes/sub/": listing.ErrNotFound, "NOTES/Sub/": listing.ErrNotFound} {
+		var keys []string
+		_, err := src.Walk(ctx, listing.WalkRequest{Prefix: []byte(prefix)}, func(b listing.WalkBatch) error {
+			for _, e := range b.Entries {
+				keys = append(keys, string(e.Key))
+			}
+			return nil
+		})
+		if !errors.Is(err, want) || want != nil && len(keys) != 0 {
+			t.Errorf("a walk of %q: %v, entries %q; want %v", prefix, err, keys, want)
+		}
+		if _, err := st.List(ctx, []byte(prefix), "", 10); !errors.Is(err, want) {
+			t.Errorf("a level of %q: %v, want %v", prefix, err, want)
+		}
+	}
+
+	saved := heldFinalPath
+	defer func() { heldFinalPath = saved }()
+	heldFinalPath = func(windows.Handle, *uint16, uint32, uint32) (uint32, error) { return 0, windows.ERROR_ACCESS_DENIED }
+	if r, err := o.Lookup(ctx, "Notes/Sub/x"); err != nil || r.State != listing.LookupUnknown || r.Err == nil {
+		t.Errorf("a stored name that cannot be had: %v, %v, %v; want unknown with the reason", r.State, r.Err, err)
+	}
+}
+
+// TestHeldReparseKind: a held root gives a directory reparse point the
+// kind a listing by path gives it, by its tag: a junction's a symbolic
+// link, another name surrogate's unknown, and any other tag's (a cloud
+// placeholder's, a DFS link's, a deduplicated directory's) a directory,
+// which a listing by path walks.
+func TestHeldReparseKind(t *testing.T) {
+	const (
+		wciLink     = 0xA0000027 // IO_REPARSE_TAG_WCI_LINK
+		cloud       = 0x9000001A // IO_REPARSE_TAG_CLOUD
+		dfs         = 0x8000000A // IO_REPARSE_TAG_DFS
+		placeholder = 0x80000015 // IO_REPARSE_TAG_FILE_PLACEHOLDER
+	)
+	for _, tc := range []struct {
+		name string
+		tag  uint32
+		want Kind
+	}{
+		{"a junction", ioReparseTagMountPoint, KindSymlink},
+		{"a symbolic link", syscall.IO_REPARSE_TAG_SYMLINK, KindSymlink},
+		{"another name surrogate", wciLink, KindUnknown},
+		{"a cloud placeholder", cloud, KindDir},
+		{"a DFS link", dfs, KindDir},
+		{"an obsolete placeholder", placeholder, KindDir},
+		{"a deduplicated directory", ioReparseTagDedup, KindDir},
+	} {
+		e := winEntry{name: "d", info: winInfo{Win32FileAttributeData: syscall.Win32FileAttributeData{FileAttributes: surrogateDirectory}, ReparseTag: tc.tag}}
+		e.mode = winMode(e.info.FileAttributes, tc.tag)
+		var row Entry
+		fromFileInfo(&row, &e)
+		heldReparseKind(&e.info, &row)
+		if row.Kind != tc.want {
+			t.Errorf("%s (tag %#x): kind %v, want %v", tc.name, tc.tag, row.Kind, tc.want)
+		}
+	}
+}
+
+// TestWindowsHeldRootPlaceholderDirectory: a directory that is a reparse
+// point of a tag that is no name surrogate, as a cloud placeholder is,
+// lists from a held root as a listing by path lists it, a directory under
+// its key with a "/", and the held root, which opens no reparse point as a
+// directory, reports it unread: the listing is incomplete, and the
+// directory is no leaf that hides what it holds.
+func TestWindowsHeldRootPlaceholderDirectory(t *testing.T) {
+	const placeholder = 0x80000015 // IO_REPARSE_TAG_FILE_PLACEHOLDER
+	path := t.TempDir()
+	mk(t, path, "a/x", false)
+	mk(t, path, "z", false)
+	if !otherSurrogate(t, filepath.Join(path, "p"), placeholder) {
+		t.Skip("no reparse point of a tag that is no name surrogate can be set here")
+	}
+
+	byPath, err := New(path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, _ := walk(t, byPath, 2, 64)
+	i := slices.IndexFunc(listed, func(r Row) bool { return strings.TrimSuffix(r.Key, "/") == "p" })
+	if i < 0 || listed[i].Key != "p/" || listed[i].Data.Kind != KindDir {
+		t.Fatalf("a listing by path: rows %v; want p/ a directory (the test's premise)", listed)
+	}
+
+	o, err := OpenDir(openWindowsTestRoot(t, path), "", Options{Fields: Stat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := &heldWindowsSink{}
+	o.p.unreadTo = func(key string, reason error) {
+		sink.Unread(listing.Unread{Key: []byte(key), Reason: reason})
+	}
+	rows, st := walk(t, o.p, 2, 64)
+	i = slices.IndexFunc(rows, func(r Row) bool { return strings.TrimSuffix(r.Key, "/") == "p" })
+	if i < 0 || rows[i].Key != "p/" || rows[i].Data.Kind != KindDir {
+		t.Fatalf("the held root: rows %v; want p/ a directory, as the listing by path has it", rows)
+	}
+	if len(sink.unread) != 1 || string(sink.unread[0].Key) != "p/" || st.Errors() == 0 || o.Report().Coverage.Complete {
+		t.Fatalf("the held root: unread %v, %d errors, complete %v; want p/ unread and the listing incomplete",
+			sink.unread, st.Errors(), o.Report().Coverage.Complete)
+	}
+	if r, err := o.Lookup(context.Background(), "p"); err != nil || r.State != listing.LookupPresent || r.Row.Key != "p/" || r.Row.Data.Kind != KindDir {
+		t.Errorf("Lookup(p) = %+v, %v; want the directory's row", r, err)
+	}
+}
+
+// TestWindowsHeldRootPlaceholderPage: a level lists a directory that is a
+// reparse point of a tag that is no name surrogate as the walk lists it,
+// a directory under its key with a "/": a root whose only child is one
+// pages one entry.
+func TestWindowsHeldRootPlaceholderPage(t *testing.T) {
+	const placeholder = 0x80000015 // IO_REPARSE_TAG_FILE_PLACEHOLDER
+	path := t.TempDir()
+	if !otherSurrogate(t, filepath.Join(path, "p"), placeholder) {
+		t.Skip("no reparse point of a tag that is no name surrogate can be set here")
+	}
+	st, err := OpenLive(openWindowsTestRoot(t, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lvl, err := st.List(context.Background(), nil, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lvl.Objects) != 1 || string(lvl.Objects[0].Key) != "p/" || lvl.Objects[0].Kind != listing.KindDir || lvl.Truncated {
+		t.Fatalf("the level: %+v, truncated %v; want the one directory p/", lvl.Objects, lvl.Truncated)
 	}
 }

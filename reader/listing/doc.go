@@ -74,8 +74,8 @@
 // without recording their keys. Source coverage (Unread,
 // Evidence.Unlocated) is not the call's completeness, which is its
 // returning no error: an exact sum over an inventory's rows says nothing
-// about what its listing missed. Nothing is proven absent from a source
-// with unlocated gaps, and nothing outside an answer's scope is absent: it
+// about what its listing missed. Nothing is proven absent where a source
+// has unlocated gaps, and nothing outside an answer's scope is absent: it
 // is unknown.
 //
 // # Errors

@@ -15,19 +15,54 @@
 //
 // Every answer's Evidence comes from the manifest and is never wider than
 // it: the acquisition interval is the listing's start and finish, each as
-// the manifest records it, and its Scope is the listing's prefix scope; a
-// question outside it is unknown (ErrOutOfScope), never absent. Unlocated
+// the manifest records it, and its Scope is the listing's prefix scope, or
+// a question's own inside a refreshed range (below); a question outside
+// the listing's scope is unknown (ErrOutOfScope), never absent. Unlocated
 // is the manifest's count of unreadable entries only when the listing
 // reached the end of its scope and records no filter and no exclusion;
-// otherwise it is nil. A key is proven absent only when
-// Unlocated is 0, never at or under a local entry of unknown kind
-// (listing.KindUnknown), which may be a directory the listing did not
-// read, never below a symbolic link, which no listing follows (unknown,
-// with listing.ErrNotDirectory as the Reason), and only as of the listing.
+// otherwise it is nil. A key is proven absent only when Unlocated is 0 or
+// refreshed ranges prove it (below), never at or under a local entry of
+// unknown kind (listing.KindUnknown), which may be a directory the listing
+// did not read, never below a symbolic link, which no listing follows (unknown,
+// with listing.ErrNotDirectory as the Reason), and only as of the reads
+// the Evidence dates.
+//
+// A refreshed version of a dataset records key ranges a program listed
+// again (reader.Metadata.RefreshedRanges). Its answers are dated by the oldest
+// window among the listing's, when the answer reads a key outside every
+// refreshed range, and those of the refreshed ranges it reads, a range
+// with no rows included: a Lookup reads its key's names ("a" and "a/"), a
+// Page or Walk its prefix's keys, a Summarize each target's names and
+// subtree. An unknown time is older than any. Page tokens are bound to the
+// dataset's manifest.json (reader.Metadata.InitialManifestSHA256), so a
+// token continues by key at a later version of the same dataset; each
+// page's Evidence is that of the version it was read from.
+//
+// A refreshed range is a complete read of its keys, which its writer
+// records only for a read that left nothing unread, unfiltered or
+// excluded there; a range with no rows proves its keys absent, whatever
+// the listing missed elsewhere. So where the listing proves nothing
+// absent, the refreshed ranges prove a question that they hold whole,
+// with the names on the way to it, whose rows the answer consults ("a"
+// and "a/b" for "a/b/c"). A Lookup of a key K, and a Summarize target
+// that is not a subtree, ask about K's names alone: "f" and "f/" for "f",
+// both of which a refresh of "f/" restates, and not "f.txt". A Page or
+// Walk of a prefix K, a subtree target K, and the Summarize's Evidence,
+// for K the longest common prefix of the targets' keys, ask about every
+// key that begins with K. Such a question is proven: a missing name or
+// directory is absent or ErrNotFound, and a walk or target complete. Its
+// Evidence has Scope K and Unlocated 0 when the refreshed ranges hold
+// every key that begins with K, as for a Page, Walk or subtree; a Lookup
+// of "f" proven by its names alone keeps the listing's Scope and
+// Unlocated, since Scope is a prefix and "f.txt" begins with "f", and is
+// dated by the refresh. A question that reaches a key outside them keeps
+// the listing's Scope and Unlocated, and is proven only where the listing
+// proves absence, when every answer keeps its Evidence's Scope and
+// Unlocated.
 //
 // An inventory's own gaps are never located: a Walk hands on no
-// listing.Unread, and a Summarize target is complete only when Unlocated
-// is 0.
+// listing.Unread, and a Summarize target is complete only when its
+// question is proven, as above.
 //
 // # Keys
 //

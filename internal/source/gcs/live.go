@@ -7,13 +7,18 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/live"
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/gcs/client"
+	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
+	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 )
 
@@ -47,6 +52,31 @@ func OpenLive(ctx context.Context, opt Options) (*Live, error) {
 	ep, _ := client.Endpoint(opt.Endpoint)
 	return &Live{bucket: opt.Bucket, client: p.client.(*client.Client), location: location(opt.Bucket, ep)}, nil
 }
+
+// OpenListing opens the lister's listing of the bucket's live objects
+// under prefix (live.Lister): Open's, over the source's client. A GCS
+// listing collects no optional column. A page whose client retries are
+// exhausted fails the listing.
+func (l *Live) OpenListing(ctx context.Context, prefix string, workers int, as reader.Metadata) (bind.Listing, error) {
+	columns, err := live.ObjectsOf(as, Schema.ID, "gcs", "gs://"+l.bucket, l.bucket)
+	if err != nil {
+		return nil, err
+	}
+	if err := source.Collect(columns); err != nil {
+		return nil, fmt.Errorf("%w: %w", live.ErrNotAsListed, err)
+	}
+	if workers == 0 {
+		workers = walkWorkers
+	}
+
+	o, err := Open(ctx, "gs://"+l.bucket+"/"+prefix, Options{Workers: workers, Client: l.client, Policy: keyrange.Policy{FailExhausted: true}})
+	if err != nil {
+		return nil, failure(ctx, err)
+	}
+	return bind.Erase(o.Bound(), bind.Typed[Object]{Entries: entries, Report: o.Report, Workers: workers}), nil
+}
+
+var _ live.Lister = (*Live)(nil)
 
 // location names the bucket the client reaches by what decides which
 // bucket of a name that is, as Identity does: the bucket and the JSON API

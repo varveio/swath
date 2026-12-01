@@ -23,7 +23,7 @@ func (inv *Inventory) Lookup(ctx context.Context, key []byte) (listing.LookupRes
 	if err := inv.checkKey(key); err != nil {
 		return listing.LookupResult{}, err
 	}
-	result := listing.LookupResult{Evidence: inv.evidence()}
+	result := listing.LookupResult{Evidence: inv.evidenceOver(key, inv.nameRanges(key)...)}
 	if !inv.inScope(key) {
 		result.Reason = errOutOfScope
 		return result, nil
@@ -33,7 +33,7 @@ func (inv *Inventory) Lookup(ctx context.Context, key []byte) (listing.LookupRes
 	if err != nil {
 		return listing.LookupResult{}, failed(ctx, err)
 	}
-	result.State, result.Entry, result.Reason = inv.resolve(key, found)
+	result.State, result.Entry, result.Reason = inv.resolve(key, found, inv.proves(key, false))
 	return result, nil
 }
 
@@ -50,6 +50,16 @@ func (inv *Inventory) names(key []byte) [][]byte {
 		return [][]byte{key}
 	}
 	return [][]byte{key, append(bytes.Clone(key), '/')}
+}
+
+// nameRanges are the ranges of key's names, whose rows a lookup of key
+// answers from.
+func (inv *Inventory) nameRanges(key []byte) []keyRange {
+	var out []keyRange
+	for _, name := range inv.names(key) {
+		out = append(out, exactRange(name))
+	}
+	return out
 }
 
 // ancestors are the names on the way to a local key, each component but
@@ -83,10 +93,10 @@ var (
 // resolve answers what is at key from the entries found at its keys: the
 // entry at key itself before a directory's; else unknown with
 // errThroughLink when an ancestor found is a symbolic link; else absent
-// when the inventory proves it and no ancestor found is of unknown kind;
-// else unknown, with errUnresolvedKind when such an ancestor is the
+// when provable (Inventory.proves) and no ancestor found is of unknown
+// kind; else unknown, with errUnresolvedKind when such an ancestor is the
 // reason.
-func (inv *Inventory) resolve(key []byte, found map[string]*listing.Entry) (listing.LookupState, *listing.Entry, error) {
+func (inv *Inventory) resolve(key []byte, found map[string]*listing.Entry, provable bool) (listing.LookupState, *listing.Entry, error) {
 	for _, name := range inv.names(key) {
 		if e := found[string(name)]; e != nil {
 			return listing.LookupPresent, cloneEntry(e), nil
@@ -96,7 +106,7 @@ func (inv *Inventory) resolve(key []byte, found map[string]*listing.Entry) (list
 	switch {
 	case foundKind(found, ancestors, listing.KindSymlink):
 		return listing.LookupUnknown, nil, errThroughLink
-	case !inv.provable:
+	case !provable:
 		return listing.LookupUnknown, nil, nil
 	case foundKind(found, ancestors, listing.KindUnknown):
 		return listing.LookupUnknown, nil, errUnresolvedKind

@@ -26,9 +26,10 @@ const (
 	// link as ENOTDIR or ELOOP. A symbolic link or another device on the
 	// way, EACCES, EPERM, ENAMETOOLONG and I/O errors leave the key
 	// unknown: it was not reached. An inventory proves it only inside its
-	// scope, from a listing whose Evidence.Unlocated is 0, never at or
+	// scope, from a listing whose Evidence.Unlocated is 0 or a later
+	// complete read of the key's names (Evidence.Unlocated), never at or
 	// under the key of a KindUnknown entry nor below a KindSymlink entry,
-	// and only as of that listing.
+	// and only as of those reads.
 	LookupAbsent
 )
 

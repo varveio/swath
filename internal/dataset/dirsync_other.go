@@ -8,6 +8,7 @@ package dataset
 import (
 	"errors"
 	"os"
+	"syscall"
 
 	"github.com/varveio/swath/internal/faults"
 )
@@ -34,3 +35,11 @@ func SyncDirIn(root *os.Root, name string) error {
 
 // probeDirSync does nothing: a directory opened for reading is fsynced.
 func probeDirSync(string) error { return nil }
+
+// openNonblock: a file opened to be read is opened without blocking, so
+// that a FIFO put at its name does not hold the call (Sub.Install).
+const openNonblock = syscall.O_NONBLOCK
+
+// verifyFlag is how Sub.Install opens a file it verifies and then syncs:
+// a descriptor open to read is synced here.
+const verifyFlag = os.O_RDONLY

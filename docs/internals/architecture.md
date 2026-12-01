@@ -91,6 +91,28 @@ at a time. `internal/live` joins the two: the `Store` a provider implements, and
 (`live.NewSource`), which package `source` defines `source.Source` on, with methods that call it. A provider's failures take the
 contract's classes through `objhttp.ListingClass`, which reads them as the command's `objhttp.Label` does. Neither
 package links the command, pflag, the registry, the run pipeline or a writer (`TestLibraryImports`).
+`github.com/varveio/swath/refresh` (`refresh.Prepare`) is the library package that writes: it runs the lister on
+a prefix and writes its rows as the listing writer does. It names no provider. It asks the opened `Source`'s store
+for `live.Lister`, which each store implements in its own package in a few lines over its ordinary opener
+(`s3.Open`, `gcs.Open`, `azblob.Open`, `localfs.OpenDir`): the listing the command would open of the same prefix,
+by the same choice of engine, with the options the saved listing's collected columns and metadata tier set
+(`source.Collect`, the reverse of what each opener's report states). The opened listing comes back with its rows'
+type erased (`bind.Listing`, `bind.Erase`): the provider and the order stage run on the provider's own rows, in
+the store's package, so they spill as a listing's do, and the rows reach the sink as references
+(`schema.Erased`). `refresh` runs it through `Prepared.Run` into `parquetout.NewRouter` over that erased schema,
+whose parts it stages in the dataset directory, checks the provider's coverage report and the row counts, and
+writes a later manifest version with SeekParquet's `ReplaceSpans`. Which key ranges a prefix replaces is
+`refresh`'s own rule, by the saved listing's schema: a local tree's, in which directories have rows, or an
+object store's. A listing of a tree from one of its directories holds no row for that directory, so it is a
+`bind.Keyed`, whose lookup reads that row as the parent's listing writes it: a local directory's, and an Azure
+hierarchical namespace's. No source package knows a refresh. So `refresh` links
+the part writer, as the
+command does, and only the providers the program links itself: with `source/local` alone, no cloud SDK
+(`TestNoProviderLinked`). It writes the dataset directory through `internal/dataset`, beside the listing
+writer's own publication: `dataset.Dir`, the directory opened once as an `os.Root`, and its `Sub`, a directory of it
+opened as one of its own (not through a link), whose `Install` creates a file under a name it keeps (a hard link,
+never a replacement, an existing file verified by its bytes) and syncs the directories with `SyncDirIn`, which
+flushes them on Windows as the listing writer does. It runs on Linux, macOS and Windows.
 
 `Source.Walk` lists a prefix flat. A store (`live.Store`) builds a provider of its own for each call,
 over its shared client (S3's, GCS's and Azure's `Live.Walk`: the range engine with no seed and no probes, Azure's

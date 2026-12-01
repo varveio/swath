@@ -182,7 +182,8 @@ type Manifest struct {
 }
 
 // Totals is a committed dataset's account, from its manifest: its rows and
-// part bytes (the parts' sums), and its object bytes (nil: unknown).
+// part bytes (the entries' rows and each file's bytes once, however many
+// entries select rows of it), and its object bytes (nil: unknown).
 type Totals struct {
 	Rows, Bytes          int64
 	CommittedObjectBytes *int64
@@ -193,9 +194,26 @@ func (m *Manifest) Totals() Totals {
 	t := Totals{CommittedObjectBytes: m.CommittedObjectBytes}
 	for _, p := range m.Parts {
 		t.Rows += p.Rows
-		t.Bytes += p.Bytes
+	}
+	for _, f := range (seekparquet.Manifest{Parts: m.entries()}).Files() {
+		t.Bytes += f.Bytes
 	}
 	return t
+}
+
+// entries are m's parts as the module's manifest entries, each naming the
+// whole of its file: a part's Rows are its file's.
+func (m *Manifest) entries() []seekparquet.PartEntry {
+	out := make([]seekparquet.PartEntry, len(m.Parts))
+	for i, p := range m.Parts {
+		out[i] = seekparquet.PartEntry{
+			File:   seekparquet.PartFile{Path: p.Path, Rows: p.Rows, Bytes: p.Bytes, SHA256: p.SHA256},
+			Rows:   p.Rows,
+			MinKey: []byte(p.MinKey),
+			MaxKey: []byte(p.MaxKey),
+		}
+	}
+	return out
 }
 
 // ObjectBytes is the object bytes of the dataset parts make: the parts'
@@ -236,11 +254,8 @@ func (m Manifest) MarshalJSON() ([]byte, error) {
 	if x.Collected.Columns == nil {
 		x.Collected.Columns = []string{}
 	}
-	sm := seekparquet.Manifest{Key: m.Key, SchemaID: m.SchemaID, Parts: make([]seekparquet.PartInfo, len(m.Parts)),
+	sm := seekparquet.Manifest{Key: m.Key, SchemaID: m.SchemaID, Parts: m.entries(),
 		Version: seekparquet.Version{FormatVersion: int64(m.FormatVersion), DraftRevision: int64(m.DraftRevision)}}
-	for i, p := range m.Parts {
-		sm.Parts[i] = seekparquet.PartInfo{Path: p.Path, Rows: p.Rows, Bytes: p.Bytes, MinKey: []byte(p.MinKey), MaxKey: []byte(p.MaxKey), SHA256: p.SHA256}
-	}
 	ext, err := json.Marshal(map[string]swathExtension{Extension: x})
 	if err != nil {
 		return nil, err
@@ -273,7 +288,7 @@ func (m *Manifest) UnmarshalJSON(b []byte) error {
 		CommittedObjectBytes: x.CommittedObjectBytes,
 		Filesystem:           x.Filesystem, WrittenBy: x.WrittenBy, Parts: make([]ManifestPart, len(sm.Parts))}
 	for i, p := range sm.Parts {
-		m.Parts[i] = ManifestPart{Path: p.Path, PartInfo: PartInfo{Rows: p.Rows, Bytes: p.Bytes, MinKey: Key(p.MinKey), MaxKey: Key(p.MaxKey), SHA256: p.SHA256}}
+		m.Parts[i] = ManifestPart{Path: p.File.Path, PartInfo: PartInfo{Rows: p.Rows, Bytes: p.File.Bytes, MinKey: Key(p.MinKey), MaxKey: Key(p.MaxKey), SHA256: p.File.SHA256}}
 	}
 	return nil
 }

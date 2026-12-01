@@ -57,6 +57,12 @@ func (s *Source) Close() error {
 	return s.store.Close()
 }
 
+// Store is the store the Source answers from, for a package of this
+// module that asks it for more than the contract: its lister (Lister).
+func (s *Source) Store() Store {
+	return s.store
+}
+
 // evidence is a live answer's: read from the store between started and
 // finished. A complete answer has every gap located (Unlocated 0); any
 // other has an unknown count (nil).

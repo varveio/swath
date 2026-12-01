@@ -266,9 +266,7 @@ func (o *OpenedTree) Report() source.Report {
 			w.Files, w.Bytes, v("tree.folders_completed"), v("tree.pages"), v("attempts"), v("retries"), v("tree.max_folder_entries"), v("tree.peak_staged_bytes")),
 		Coverage: source.Coverage{Target: o.opened().target(), Prefix: o.t.p.opt.Prefix, Complete: complete, StopReason: stop},
 	}
-	if o.t.p.opt.FetchOwner {
-		r.Collected = []string{"owner_id", "owner_display_name"}
-	}
+	r.Collected = source.Collected(o.t.p.opt.columns()...)
 	return r
 }
 

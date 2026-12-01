@@ -73,7 +73,7 @@ func writeSeekWith(t testing.TB, key seekparquet.Key, opts write.PartOptions, sc
 		if err != nil {
 			t.Fatal(err)
 		}
-		info.Path = name
+		info.File.Path = name
 		m.Parts = append(m.Parts, info)
 	}
 	raw, err := seekparquet.MarshalManifest(m)

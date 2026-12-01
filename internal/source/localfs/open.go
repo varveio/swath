@@ -337,7 +337,7 @@ func splitParent(path string) (dir, name string) {
 func (o *Opened) Report() source.Report {
 	st := o.p.Stats()
 	unreadable := st.Errors() - st.ReadlinkErrors - st.Vanished
-	cov := source.Coverage{Target: o.Locator().Root, Prefix: o.p.base, Complete: unreadable == 0, StopReason: source.StopEndOfScope, Unreadable: unreadable}
+	cov := source.Coverage{Target: o.Locator().Root, Prefix: o.p.base + o.p.prefix, Complete: unreadable == 0, StopReason: source.StopEndOfScope, Unreadable: unreadable}
 	cov.Exclusions = slices.Sorted(maps.Keys(o.p.opt.Skip))
 	if o.p.opt.OneFilesystem {
 		// The tree is listed only as far as its filesystem reaches; the
@@ -350,11 +350,47 @@ func (o *Opened) Report() source.Report {
 		cov.Filters = append(cov.Filters, noDirsFilter)
 	}
 	var collected []string
-	if o.p.opt.LinkTarget && o.p.opt.Fields != Names {
-		collected = []string{"link_target"}
+	if o.p.opt.Fields != Names {
+		collected = source.Collected(o.p.opt.columns()...)
 	}
 	return source.Report{Name: "local", Stats: &st, Fields: o.p.opt.Fields.String(), Collected: collected, Coverage: cov, Filesystem: o.p.filesystemSpace(),
 		Brief: fmt.Sprintf("files=%d dirs=%d bytes=%d errors=%d", st.Files, st.Dirs, st.Bytes, st.Errors())}
+}
+
+// columns are the optional columns each option fills (source.ColumnGroup):
+// a symbolic link's target with LinkTarget, at a stat tier.
+func (o *Options) columns() []source.ColumnGroup {
+	return []source.ColumnGroup{{On: &o.LinkTarget, Names: []string{"link_target"}}}
+}
+
+// Recorded is the options a listing is opened with to read each entry as
+// m, a saved local listing's metadata, records that listing read it: its
+// metadata tier and its optional columns, as Report states them. A
+// listing that is not a local one, or records no tier, no list of
+// columns, or a column its tier does not read, is an error.
+func Recorded(m reader.Metadata) (Options, error) {
+	if m.SchemaID != reader.LocalV1 || m.Source == nil || m.Source.Kind == nil || *m.Source.Kind != "local" {
+		return Options{}, errors.New("it is not a local listing")
+	}
+	c := m.Collected
+	switch {
+	case c == nil || c.Metadata == nil:
+		return Options{}, errors.New("its manifest records no metadata tier")
+	case c.Columns == nil:
+		return Options{}, errors.New("its manifest records no list of collected columns")
+	}
+	fields, err := ParseFields(*c.Metadata)
+	if err != nil {
+		return Options{}, err
+	}
+	opt := Options{Fields: fields}
+	if err := source.Collect(c.Columns, opt.columns()...); err != nil {
+		return Options{}, err
+	}
+	if fields == Names && opt.LinkTarget {
+		return Options{}, errors.New("the names tier reads no link target")
+	}
+	return opt, nil
 }
 
 // Capabilities: a directory is read whole and sorted; there is no seek and

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -104,5 +105,36 @@ func TestLiveLevelSelf(t *testing.T) {
 	defer f.Close()
 	if _, err := OpenLive(f); !errors.Is(err, listing.ErrNotDirectory) {
 		t.Errorf("a file root: %v", err)
+	}
+}
+
+// TestLiveWalkUnsearchable: a walk of a directory the caller may read but
+// not search, here an empty one, lists it: its own row is a stat of its
+// descriptor and its entries are read through that descriptor, neither
+// through "." in it, which would need search permission.
+func TestLiveWalkUnsearchable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root searches any directory")
+	}
+	root := t.TempDir()
+	mk(t, root, "d", true)
+	if err := os.Chmod(filepath.Join(root, "d"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(filepath.Join(root, "d"), 0o755)
+	st, err := OpenLive(holdDir(t, root))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var keys []string
+	res, err := live.NewSource(st, true).Walk(context.Background(), listing.WalkRequest{Prefix: []byte("d/")}, func(b listing.WalkBatch) error {
+		for _, e := range b.Entries {
+			keys = append(keys, string(e.Key))
+		}
+		return nil
+	})
+	if err != nil || !res.Complete || !slices.Equal(keys, []string{"d/"}) {
+		t.Fatalf("walk of a readable, unsearchable directory: %q, %+v, %v", keys, res, err)
 	}
 }

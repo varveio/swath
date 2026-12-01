@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -28,9 +29,15 @@ type Inventory struct {
 	dataset *reader.Dataset
 	// rows says how a row of the dataset's schema becomes an Entry.
 	rows rowShape
-	// base is every answer's Evidence.
+	// base is every answer's Evidence, but for its window where the
+	// manifest records refreshed ranges: its window is the listing's.
 	base listing.Evidence
-	// digest is the SHA-256 of the manifest's bytes, which binds tokens.
+	// refreshed are the manifest's refreshed ranges, which date the rows
+	// of their keys instead, in key order and not overlapping
+	// (reader.ParseMetadata checked them).
+	refreshed []reader.RefreshedRange
+	// digest binds tokens: the SHA-256 of the dataset's first manifest,
+	// which a refreshed version records, else of this manifest's bytes.
 	digest [sha256.Size]byte
 	// provable: the evidence proves absence inside its scope (Unlocated
 	// is 0).
@@ -89,7 +96,12 @@ func Open(d *reader.Dataset) (*Inventory, error) {
 		return nil, fmt.Errorf("%w: the manifest records no scope", listing.ErrUnsupported)
 	}
 
-	inv := &Inventory{sp: d.SeekParquet(), rows: shapeOf(spec), digest: sha256.Sum256(m.Manifest.Manifest)}
+	inv := &Inventory{sp: d.SeekParquet(), rows: shapeOf(spec), digest: sha256.Sum256(m.Manifest.Manifest), refreshed: m.RefreshedRanges}
+	if i := m.InitialManifestSHA256; i != nil {
+		if _, err := hex.Decode(inv.digest[:], []byte(*i)); err != nil {
+			return nil, fmt.Errorf("%w: initial_manifest_sha256: %w", listing.ErrInvalidPage, err)
+		}
+	}
 	inv.base = listing.Evidence{
 		Scope:     scope,
 		Unlocated: unlocated(m.Coverage),

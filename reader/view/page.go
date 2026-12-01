@@ -21,7 +21,9 @@ import (
 // A prefix outside the inventory's scope is ErrOutOfScope. A local
 // directory the inventory has as another kind, or below a symbolic link,
 // is ErrNotDirectory; one it lacks, ErrNotFound when it proves the
-// absence, and an empty page otherwise.
+// absence, and an empty page otherwise. A continuation that finds nothing
+// left answers so too when the directory is no longer there, as at a later
+// version of the dataset than its token's.
 func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listing.Page, error) {
 	if err := inv.checkPage(req); err != nil {
 		return listing.Page{}, err
@@ -58,7 +60,7 @@ func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listin
 		next = entries[limit-1].Cursor()
 	}
 
-	page := listing.Page{Evidence: inv.evidence()}
+	page := listing.Page{Evidence: inv.evidenceOver(req.Prefix, prefixRange(req.Prefix))}
 	if limit > req.Limit {
 		if page.Self, entries, next, err = inv.self(req.Prefix, req.Limit, entries, next); err != nil {
 			return listing.Page{}, failed(ctx, err)
@@ -73,8 +75,8 @@ func (inv *Inventory) Page(ctx context.Context, req listing.PageRequest) (listin
 		page.Entries[i] = *e
 	}
 
-	if first && len(page.Entries) == 0 && page.Self == nil && inv.rows.local && len(req.Prefix) > 0 {
-		if err := inv.missingDirectory(ctx, req.Prefix); err != nil {
+	if len(page.Entries) == 0 && page.Self == nil && inv.rows.local && len(req.Prefix) > 0 {
+		if err := inv.emptyLevel(ctx, req.Prefix, first); err != nil {
 			return listing.Page{}, failed(ctx, err)
 		}
 	}
@@ -141,6 +143,21 @@ func prefixEntry(key []byte, kind listing.Kind) (*listing.Entry, error) {
 	return &listing.Entry{Key: key, Kind: kind}, nil
 }
 
+// emptyLevel explains a local level that returned nothing: on its first
+// page, a directory with no row and nothing under it (missingDirectory);
+// on a continuation, which a token may carry from an earlier version of
+// the dataset, the same when the level holds no entry at all in this
+// version, its own row included, and nothing when it does.
+func (inv *Inventory) emptyLevel(ctx context.Context, prefix []byte, first bool) error {
+	if !first {
+		entries, err := inv.sp.List(ctx, seekparquet.ListQuery{Prefix: prefix, Delimiter: '/', Limit: 1}, nil)
+		if err != nil || len(entries) > 0 {
+			return err
+		}
+	}
+	return inv.missingDirectory(ctx, prefix)
+}
+
 // missingDirectory explains a local directory key with no row and nothing
 // under it: nothing when its name or an ancestor is an entry of unknown
 // kind, ErrNotDirectory when an ancestor is a symbolic link or the
@@ -159,7 +176,7 @@ func (inv *Inventory) missingDirectory(ctx context.Context, prefix []byte) error
 		return errThroughLink
 	case found[string(name)] != nil:
 		return errNotDirectory
-	case inv.provable:
+	case inv.proves(prefix, true):
 		return errNotFound
 	}
 	return nil

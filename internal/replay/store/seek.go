@@ -159,7 +159,8 @@ func openSeek(ctx context.Context, dir string, expect []legacy.Column, files *le
 // a SeekParquet part, whose key bounds are its first and last keys).
 func (r *seekReader) inspect(src *cachedSource, expect []legacy.Column) error {
 	seen := map[string]bool{}
-	for _, part := range r.meta.Parts {
+	for _, entry := range r.meta.Parts {
+		part := entry.File
 		f := src.opened[part.Path]
 		if f == nil {
 			return fmt.Errorf("%s: not opened", part.Path)
@@ -181,15 +182,23 @@ func (r *seekReader) inspect(src *cachedSource, expect []legacy.Column) error {
 				r.columns = append(r.columns, path[0])
 			}
 		}
-		for i, rg := range footer.Metadata().RowGroups {
-			if rg.NumRows == 0 {
+		// A sliced entry selects rows FirstRow to FirstRow+Rows: only the
+		// row groups that hold some of them count, and the first of those
+		// starts at the entry's first key.
+		var start int64
+		firstGroup := true
+		for _, rg := range footer.Metadata().RowGroups {
+			from, to := start, start+rg.NumRows
+			start = to
+			if rg.NumRows == 0 || to <= entry.FirstRow || from >= entry.FirstRow+entry.Rows {
 				continue
 			}
 			r.groups++
 			first := rg.Columns[key.ColumnIndex].MetaData.Statistics.MinValue
-			if len(first) == 0 || i == 0 {
-				first = part.MinKey
+			if len(first) == 0 || firstGroup || from < entry.FirstRow {
+				first = entry.MinKey
 			}
+			firstGroup = false
 			r.first = append(r.first, bytes.Clone(first))
 		}
 	}

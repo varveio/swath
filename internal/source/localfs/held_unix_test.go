@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/varveio/swath/internal/bind"
+	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/reader/listing"
 )
@@ -508,5 +509,80 @@ func TestSpellingByRoot(t *testing.T) {
 	}
 	if got := held.spelling(dir, alias, fi); got != stored {
 		t.Errorf("held root: spelling(%+q) = %+q, want %+q", alias, got, stored)
+	}
+}
+
+// TestLookupSpelledAsStored: on a filesystem that resolves a name spelled
+// in another case, or in another Unicode normalization, to the entry
+// stored under its own (APFS does both), a lookup's key is still a
+// listing's: the stored spelling is present under its key, and the other
+// is absent, at the key and at a directory on the way, and a level or a
+// walk of the other spelling is not found. A pair of
+// spellings the filesystem keeps apart is not tested: there the name
+// that resolves is the name stored.
+func TestLookupSpelledAsStored(t *testing.T) {
+	ctx := context.Background()
+	tested := 0
+	for _, pair := range []struct{ stored, other string }{
+		{"Notes", "notes"},
+		{"café", "café"},
+		{"café-nfd", "café-nfd"},
+	} {
+		root := t.TempDir()
+		mk(t, root, pair.stored+"/Sub/x", false)
+		if _, err := os.Stat(filepath.Join(root, pair.other)); err != nil {
+			continue // the filesystem keeps the two spellings apart
+		}
+		names, err := os.ReadDir(root)
+		if err != nil || len(names) != 1 {
+			t.Fatal(names, err)
+		}
+		stored := names[0].Name() // HFS+ stores its own normalization
+		if stored == pair.other {
+			continue
+		}
+		tested++
+
+		o, err := OpenDir(holdDir(t, root), "", Options{Fields: Stat})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for key, want := range map[string]listing.LookupState{
+			stored: listing.LookupPresent, stored + "/": listing.LookupPresent, stored + "/Sub/x": listing.LookupPresent,
+			pair.other: listing.LookupAbsent, pair.other + "/": listing.LookupAbsent, pair.other + "/Sub/x": listing.LookupAbsent,
+		} {
+			r, err := o.Lookup(ctx, key)
+			if err != nil || r.State != want {
+				t.Errorf("stored %+q: Lookup(%+q) = %v, %v, %v; want %v", stored, key, r.State, r.Err, err, want)
+			}
+			if want == listing.LookupPresent && strings.TrimSuffix(r.Row.Key, "/") != strings.TrimSuffix(key, "/") {
+				t.Errorf("stored %+q: Lookup(%+q) answers the key %+q", stored, key, r.Row.Key)
+			}
+		}
+
+		// A level and a walk answer a prefix as a lookup answers its key.
+		st, err := OpenLive(holdDir(t, root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := live.NewSource(st, true)
+		for prefix, want := range map[string]error{stored + "/": nil, stored + "/Sub/": nil, pair.other + "/": listing.ErrNotFound, pair.other + "/Sub/": listing.ErrNotFound} {
+			var keys []string
+			_, err := src.Walk(ctx, listing.WalkRequest{Prefix: []byte(prefix)}, func(b listing.WalkBatch) error {
+				for _, e := range b.Entries {
+					keys = append(keys, string(e.Key))
+				}
+				return nil
+			})
+			if !errors.Is(err, want) || want != nil && len(keys) != 0 {
+				t.Errorf("stored %+q: a walk of %+q: %v, entries %+q; want %v", stored, prefix, err, keys, want)
+			}
+			if _, err := st.List(ctx, []byte(prefix), "", 10); !errors.Is(err, want) {
+				t.Errorf("stored %+q: a level of %+q: %v, want %v", stored, prefix, err, want)
+			}
+		}
+	}
+	if tested == 0 {
+		t.Skip("the filesystem resolves no name from another spelling")
 	}
 }

@@ -137,13 +137,15 @@ func failed(ctx context.Context, prefix string, err error) error {
 
 // Walk lists every entry at or under w.Prefix for one walk (live.Store):
 // "" for the held directory, or a directory key below it, whose own entry
-// comes first, from the fstat of its descriptor. The prefix is opened
+// comes first, from a stat of its descriptor. The prefix is opened
 // first as a level is (openLevel), so one that is not there, is no
 // directory or lies past a symbolic link or on another device fails as a
-// page of it does; anything else is listing.ErrInvalidRequest. Then the
-// parallel local walker lists it from
-// the held directory, as a count does: each directory's entries unsorted,
-// its subdirectories handed to other workers, so batches come in no key
+// page of it does; anything else is listing.ErrInvalidRequest. The
+// parallel local walker then descends from that same descriptor, so the
+// prefix's own row and its descendants come from one opened directory even
+// if its path is renamed or replaced by a symbolic link meanwhile. It
+// lists as a count does: each directory's entries unsorted, its
+// subdirectories handed to other workers, so batches come in no key
 // order; w.Workers, zero for DefaultWorkers. It changes no process-wide
 // setting (it does not Begin). A directory it cannot open or read, an
 // entry it cannot stat, and a directory on another device, which it lists
@@ -154,24 +156,29 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", listing.ErrInvalidRequest, err)
 	}
-	fd, st, err := l.o.p.openLevel(ctx, names)
+	fd, _, err := l.o.p.openLevel(ctx, names)
 	if err != nil {
 		return failed(ctx, prefix, err)
 	}
-	unix.Close(fd)
+	folder := os.NewFile(uintptr(fd), prefix)
+	defer folder.Close()
+
 	if prefix != "" {
-		var e Entry
-		fillStat(&e, &st)
-		if err := sink.Entries(ctx, []listing.Entry{entryOf(prefix, &e)}); err != nil {
+		self := []Row{{Key: prefix}}
+		if err := statFD(fd, l.o.p.opt.Fields, &self[0].Data); err != nil {
+			return failed(ctx, prefix, unreadReason(levelError(len(names), err)))
+		}
+		if err := sink.Entries(ctx, walkEntries(self)); err != nil {
 			return err
 		}
 	}
 
-	o, err := OpenDir(l.o.p.heldFile, prefix, l.o.p.opt)
+	o, err := OpenHeld(folder, "", prefix, l.o.p.opt, nil)
 	if err != nil {
 		return fmt.Errorf("%w: %w", listing.ErrUnavailable, err)
 	}
 	o.p.unsorted = true // nothing orders a walk's rows
+	o.p.ownsHeld = true // folder is this walk's alone: read it, not "." in it
 	workers := w.Workers
 	if workers == 0 {
 		workers = DefaultWorkers()
@@ -191,8 +198,9 @@ func walkEntries(rows []Row) []listing.Entry {
 
 // openLevel opens the directory names name below the held root to read
 // it: its ancestors as resolve opens them, then the directory itself with
-// O_RDONLY and O_NOFOLLOW, checked against the root's device; the held
-// root as ".", so that the read has its own offset. It returns the
+// O_RDONLY and O_NOFOLLOW, checked against the root's device and, as its
+// ancestors are, against the name its directory stores (spelled); the
+// held root as ".", so that the read has its own offset. It returns the
 // descriptor and the directory's stat, or an error in the contract's
 // class that says why it was not opened. At most two descriptors are open
 // at once.
@@ -215,6 +223,19 @@ func (p *Provider) openLevel(ctx context.Context, names []string) (int, unix.Sta
 		err = notOpened(dir, name, len(names), err)
 		p.closeResolved(dir)
 		return -1, s, err
+	}
+	if len(names) > 0 {
+		// The directory's own name, as a lookup of it answers: one its
+		// directory stores under another spelling is not there.
+		other, err := spelled(ctx, dir, name, len(names))
+		if err == nil && other != nil {
+			err = unreached(*other)
+		}
+		if err != nil {
+			unix.Close(fd)
+			p.closeResolved(dir)
+			return -1, s, err
+		}
 	}
 	p.closeResolved(dir)
 

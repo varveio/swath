@@ -30,7 +30,9 @@ is submitted, even if submission returns an error.
   FAT, exFAT, some shares), beside the size, times and attributes (no call per file; no `uid`, `gid`, `nlink` or
   `dev` but at the `links` tier, below). The enumeration gives a directory an allocation of 0 whatever its index takes, so a directory's own
   `allocated_bytes` is read through a handle that asks for attributes alone (`fillDirBlocks`, one per directory);
-  a failed read leaves it null, which `swath du` counts as missing (`BlocksMayLack`, as for `statx`). The entries' modes are Go's (`winMode`, checked against
+  a failed read leaves it null, which `swath du` counts as missing (`BlocksMayLack`, as for `statx`). The enumeration gives a
+  directory a length of 0 too, which its row keeps: an entry a held root reads through a handle (a lookup, a
+  level's own directory) takes that 0, not the handle's length, which is its index's (`heldEntryInfo`). The entries' modes are Go's (`winMode`, checked against
   `ReadDir` by `TestReadDirIsReadDir`). NTFS keeps a copy of the length and allocation in each directory entry and
   refreshes only the one a file was opened through, so they can lag under a hard link's other names and for a
   file being written until it is flushed or closed; a compressed or sparse file's is its compressed or
@@ -159,7 +161,17 @@ is submitted, even if submission returns an error.
   every range is expanded or disposed. `Lookup` resolves one key the same way: `ENOENT` or `ENOTDIR` at the
   key, or at a directory on the way whose name is no symbolic link (`fstatat` tells), is absent; a symbolic link at the key is present as itself; a symbolic link or
   another device on the way, `EACCES`, `EPERM`, `ENAMETOOLONG` and other errors are unknown, with the
-  contract's class as the reason (`unreadReason`). The walk reports each place it could not read as a worker
+  contract's class as the reason (`unreadReason`). A key is a listing's, so each of its names must be the name its
+  directory stores, byte for byte: one the filesystem resolves from another case or Unicode normalization is
+  absent, and one whose stored name cannot be had is unknown. macOS gives no stored name by descriptor, so the
+  directory's names are read until the name is among them (`storesName`), for each directory a lookup or a
+  level resolves, but for a name of ASCII bytes that are no letters; Windows reads the last name of the handle's
+  normalized path (`heldSpelling`, `GetFinalPathNameByHandle`), one call a name; Linux resolves names by their
+  bytes and checks nothing, so a directory or filesystem that folds case (ext4's and f2fs's `casefold`, FAT,
+  exFAT, NTFS, CIFS) takes a key spelled otherwise as given. A level and a walk resolve their prefix by the same
+  rule, its last name included (`openLevel`, `resolveHeld`), so the three agree: a prefix no directory entry
+  spells is not found. Names a directory's own enumeration gave, a walk's, are the stored ones and are not
+  checked. The walk reports each place it could not read as a worker
   meets it (`Provider.unread`), with its key and a reason of the contract's classes (`reader/listing`), to the
   emitter of the range that met it (`source.Unreader`), so a count whose sink is an `order.UnreadSink`, a
   library walk's, is told them: a directory not opened or not entered (`ErrAuth` for a refusal,
@@ -173,7 +185,12 @@ is submitted, even if submission returns an error.
   `OBJ_DONT_REPARSE`, it retries the relative open with `FILE_OPEN_REPARSE_POINT` and checks the returned handle.
   Swath compares the volume serial returned by `GetFileInformationByHandle` against the held root,
   refuses to enter any reparse point, and reports a junction or symbolic link at the key as a
-  leaf. A reparse point on the way yields unknown. A missing name or ordinary non-directory ancestor yields
+  leaf. A directory reparse point of a tag that is no name surrogate (a cloud placeholder, a DFS link), which a
+  listing by path keeps a directory and walks, is a directory row here too (`heldReparseKind`), and since a held
+  root opens no reparse point as a directory, the walk reports it unread and the listing incomplete: a handle on
+  the reparse point itself goes past the filter that owns the tag, so what it enumerates need not be what the
+  path's open does. A level lists it by the same rule, a directory under its key with a `/`. A reparse point on
+  the way yields unknown. A missing name or ordinary non-directory ancestor yields
   absent. The walker opens independent enumeration handles and records its opens and failures in `dir_opens`.
   At the links tier it opens each entry relative to its enumerating directory, with the same no-follow
   flags. It checks the volume serial, directory and reparse attributes, and any file index from enumeration

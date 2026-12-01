@@ -121,6 +121,8 @@ func (p *Provider) openRange(ctx context.Context, r Range, st *Stats) (d *dirFD,
 				return nil, false, fmt.Errorf("the root's filesystem changed or cannot be checked: %w", err)
 			}
 		}
+	} else if p.ownsHeld && r.at == p.held && p.isRoot(r) {
+		fd, err = readOwn(r.at.fd)
 	} else {
 		if r.below > 1 && r.at != p.held {
 			st.DirOpens.Redescents++
@@ -166,6 +168,13 @@ func (p *Provider) openRange(ctx context.Context, r Range, st *Stats) (d *dirFD,
 	}
 	p.unreadableDir(r)
 	return nil, false, nil
+}
+
+// readOwn is a descriptor to read the directory fd, which nothing has read
+// yet: a duplicate, close-on-exec from its creation, which shares fd's
+// offset, so only for a directory nothing else reads (Provider.ownsHeld).
+func readOwn(fd int) (int, error) {
+	return unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
 }
 
 // descend opens r's directory from r.at (openRange): one name down, or,
