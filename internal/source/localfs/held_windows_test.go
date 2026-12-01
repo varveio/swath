@@ -604,3 +604,73 @@ func TestWindowsHeldRootPlaceholderPage(t *testing.T) {
 		t.Fatalf("the level: %+v, truncated %v; want the one directory p/", lvl.Objects, lvl.Truncated)
 	}
 }
+
+// An entry replaced between enumeration and the attributes open must not
+// inherit the replacement's facts, even if the kind and volume still match.
+func TestWindowsLiveRejectsReplacementHandle(t *testing.T) {
+	path := t.TempDir()
+	mk(t, path, "original", false)
+	mk(t, path, "replacement", false)
+	store, err := OpenLive(openWindowsTestRoot(t, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := windows.NewNTUnicodeString("replacement")
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := ntCreateHeldFile
+	t.Cleanup(func() { ntCreateHeldFile = open })
+	ntCreateHeldFile = func(h *windows.Handle, access uint32, attr *windows.OBJECT_ATTRIBUTES,
+		status *windows.IO_STATUS_BLOCK, size *int64, fileAttrs, share, disposition, options uint32,
+		ea uintptr, eaLen uint32) error {
+		if attr.ObjectName.String() == "original" {
+			if access != windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE || options&windows.FILE_OPEN_REPARSE_POINT == 0 {
+				t.Errorf("attributes open requested access %#x and options %#x", access, options)
+			}
+			redirected := *attr
+			redirected.ObjectName = replacement
+			attr = &redirected
+		}
+		return open(h, access, attr, status, size, fileAttrs, share, disposition, options, ea, eaLen)
+	}
+	level, err := store.List(t.Context(), nil, "", 10)
+	if err != nil || len(level.Objects) != 1 || string(level.Objects[0].Key) != "replacement" {
+		t.Fatalf("level with replaced entry = %+v, %v; want only replacement", level, err)
+	}
+	sink := &heldWindowsSink{}
+	if err := store.Walk(t.Context(), live.Walk{Workers: 1}, sink); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(sink.keys, []string{"replacement"}) || len(sink.unread) != 1 ||
+		string(sink.unread[0].Key) != "original" || !errors.Is(sink.unread[0].Reason, listing.ErrUnavailable) {
+		t.Fatalf("walk with replaced entry = %q, unread %+v; want replacement and original unread", sink.keys, sink.unread)
+	}
+}
+
+func TestWindowsLiveWalkKeepsScopeHandle(t *testing.T) {
+	path := t.TempDir()
+	mk(t, path, "data/original", false)
+	store, err := OpenLive(openWindowsTestRoot(t, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := live.NewSource(store, true)
+	var keys []string
+	summary, err := src.Walk(t.Context(), listing.WalkRequest{Prefix: []byte("data/"), Workers: 1}, func(b listing.WalkBatch) error {
+		for _, entry := range b.Entries {
+			key := string(entry.Key)
+			keys = append(keys, key)
+			if key == "data/" {
+				if err := os.Rename(filepath.Join(path, "data"), filepath.Join(path, "old")); err != nil {
+					return err
+				}
+				mk(t, path, "data/replacement", false)
+			}
+		}
+		return nil
+	})
+	if err != nil || !summary.Complete || !slices.Equal(keys, []string{"data/", "data/original"}) {
+		t.Fatalf("walk after scope rename = %q, %+v, %v; want the original scope and child", keys, summary, err)
+	}
+}
