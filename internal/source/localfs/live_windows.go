@@ -14,8 +14,10 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/internal/order"
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/reader/listing"
 )
@@ -32,7 +34,7 @@ var liveRootInfo = heldRootInfo
 // OpenLive uses the caller's open directory for pages, lookups and walks.
 // The caller retains ownership and keeps the handle open until Close.
 func OpenLive(root *os.File) (live.Store, error) {
-	o, err := OpenDir(root, "", Options{Fields: Stat})
+	o, err := OpenDir(root, "", Options{Fields: Links})
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +64,7 @@ func (l *Live) Lookup(ctx context.Context, key []byte) (out listing.LookupResult
 			end(out.Reason)
 		}
 	}()
-	r, err := l.o.Lookup(ctx, string(key))
+	r, err := l.o.p.lookupHeld(ctx, string(key), true)
 	if err != nil {
 		if ctx.Err() != nil {
 			return out, ctx.Err()
@@ -94,12 +96,15 @@ func (l *Live) List(ctx context.Context, prefix []byte, token string, limit int)
 	lvl := &live.Level{}
 	if token == "" && key != "" {
 		var self Entry
-		heldEntryInfo(windows.Handle(f.Fd()), info, &self)
+		if err := heldEntryInfo(windows.Handle(f.Fd()), info, &self, true); err != nil {
+			return nil, heldLevelError(err)
+		}
 		lvl.Objects = append(lvl.Objects, entryOf(key, &self))
 	}
 	type candidate struct {
-		key string
-		dir bool
+		key    string
+		kind   Kind
+		listed winEntry
 	}
 	kids := make([]candidate, 0)
 	trim := func() {
@@ -128,7 +133,7 @@ func (l *Live) List(ctx context.Context, prefix []byte, token string, limit int)
 		if child <= token || bound != "" && child >= bound {
 			return nil
 		}
-		kids = append(kids, candidate{key: child, dir: dir})
+		kids = append(kids, candidate{key: child, kind: listed.Kind, listed: *e})
 		if len(kids)-limit > limit {
 			trim()
 			if len(kids) > limit {
@@ -153,17 +158,14 @@ func (l *Live) List(ctx context.Context, prefix []byte, token string, limit int)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		name := strings.TrimSuffix(child.key[len(key):], "/")
-		entry, err := l.o.p.heldChildEntry(parent, name)
+		entry, err := l.o.p.heldLiveChild(parent, &child.listed, child.kind)
 		switch {
-		case heldMissing(err):
+		case heldMissing(err), err == errHandleChanged:
 			continue
-		case err != nil && child.dir:
+		case err != nil && child.kind == KindDir:
 			entry = Entry{Kind: KindDir}
 		case err != nil:
 			entry = Entry{Kind: KindUnknown}
-		case (entry.Kind == KindDir) != child.dir:
-			continue
 		}
 		lvl.Objects = append(lvl.Objects, entryOf(child.key, &entry))
 	}
@@ -179,26 +181,52 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 	if err != nil {
 		return err
 	}
-	var self Entry
+	defer f.Close()
 	if prefix != "" {
-		heldEntryInfo(windows.Handle(f.Fd()), info, &self)
-	}
-	f.Close()
-	if prefix != "" {
+		var self Entry
+		if err := heldEntryInfo(windows.Handle(f.Fd()), info, &self, true); err != nil {
+			return heldLevelError(err)
+		}
 		if err := sink.Entries(ctx, []listing.Entry{entryOf(prefix, &self)}); err != nil {
 			return err
 		}
 	}
-	o, err := OpenDir(l.o.p.heldFile, prefix, l.o.p.opt)
+	p, err := newHeldProvider(f, "", l.o.p.opt)
 	if err != nil {
 		return fmt.Errorf("%w: %w", listing.ErrUnavailable, err)
 	}
-	o.p.unsorted = true
+	// Keep the walk anchored to the same directory as its scope row.
+	p.base, p.unsorted = prefix, true
+	b, err := bind.Provider[Range, Entry](heldLiveWalk{p}, &Schema)
+	if err != nil {
+		return err
+	}
 	workers := w.Workers
 	if workers == 0 {
 		workers = DefaultWorkers()
 	}
-	return live.Count(ctx, o.bound, order.Options{Workers: workers, Unordered: true}, walkEntries, sink)
+	return live.Count(ctx, b, order.Options{Workers: workers, Unordered: true}, walkEntries, sink)
+}
+
+// heldLiveWalk requires verified handle facts for each row. The dataset
+// links tier can retain enumeration metadata if the entry cannot be opened.
+type heldLiveWalk struct{ *Provider }
+
+func (w heldLiveWalk) Expand(ctx context.Context, r Range, e source.Emitter[Range, Entry]) error {
+	defer w.release(r)
+	var st Stats
+	st.unreadTo, _ = e.(source.Unreader)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if t, ok := e.(source.Subtreer); ok {
+		t.Subtree(r.prefix)
+	}
+	err := w.expandHeld(ctx, r, e, &st, true)
+	w.mu.Lock()
+	w.stats.add(&st)
+	w.mu.Unlock()
+	return err
 }
 
 // walkEntries are a walk's rows as the contract's entries, which share the

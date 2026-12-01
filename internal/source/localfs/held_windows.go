@@ -29,6 +29,18 @@ const heldShare = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.F
 // OpenDir anchors a listing at the caller's open directory handle. The caller
 // owns it and keeps it open until every range has been expanded or disposed.
 func OpenDir(root *os.File, prefix string, opt Options) (*Opened, error) {
+	p, err := newHeldProvider(root, prefix, opt)
+	if err != nil {
+		return nil, err
+	}
+	b, err := bind.Provider[Range, Entry](p, &Schema)
+	if err != nil {
+		return nil, err
+	}
+	return &Opened{bound: b, p: p}, nil
+}
+
+func newHeldProvider(root *os.File, prefix string, opt Options) (*Provider, error) {
 	if _, err := windowsKeyNames(prefix, true); err != nil {
 		return nil, err
 	}
@@ -43,15 +55,10 @@ func OpenDir(root *os.File, prefix string, opt Options) (*Opened, error) {
 		return nil, errors.New("the statx tier needs the Linux engine")
 	}
 	opt.OneFilesystem = true
-	p := &Provider{
+	return &Provider{
 		root: ".", opt: opt, native: true, held: &dirFD{}, heldFile: root,
 		prefix: prefix, dev: int64(info.VolumeSerialNumber), volumeDev: true,
-	}
-	b, err := bind.Provider[Range, Entry](p, &Schema)
-	if err != nil {
-		return nil, err
-	}
-	return &Opened{bound: b, p: p}, nil
+	}, nil
 }
 
 // OpenHeld lists the whole held directory. URI and base label the resulting
@@ -290,7 +297,10 @@ func heldLevelError(err error) error {
 // case is absent, as it is from every listing; one whose stored name
 // cannot be had is unknown.
 func (o *Opened) Lookup(ctx context.Context, key string) (LookupResult, error) {
-	p := o.p
+	return o.p.lookupHeld(ctx, key, false)
+}
+
+func (p *Provider) lookupHeld(ctx context.Context, key string, liveFacts bool) (LookupResult, error) {
 	if p.held == nil {
 		return LookupResult{}, errors.New("localfs: a lookup needs a held root (OpenDir)")
 	}
@@ -315,8 +325,10 @@ func (o *Opened) Lookup(ctx context.Context, key string) (LookupResult, error) {
 	}
 	defer p.closeHeld(h)
 	var row Row
-	heldEntryInfo(h, info, &row.Data)
-	if p.opt.Fields == Links {
+	if err := heldEntryInfo(h, info, &row.Data, liveFacts); err != nil {
+		return LookupResult{State: listing.LookupUnknown, Err: heldLevelError(err)}, nil
+	}
+	if p.opt.Fields == Links && !liveFacts {
 		fillHeldIdentity(info, &row.Data)
 	}
 	if row.Data.Kind != KindDir && strings.HasSuffix(key, "/") {
@@ -332,32 +344,33 @@ func (o *Opened) Lookup(ctx context.Context, key string) (LookupResult, error) {
 	return LookupResult{State: listing.LookupPresent, Row: row}, nil
 }
 
-// heldChildEntry reads the entry itself relative to an already verified
-// directory. The volume check applies to leaves as well as to directories.
-func (p *Provider) heldChildEntry(parent windows.Handle, name string) (Entry, error) {
+// heldLiveChild reads facts from the entry itself, after checking it
+// against the identity and kind seen during enumeration.
+func (p *Provider) heldLiveChild(parent windows.Handle, listed *winEntry, kind Kind) (Entry, error) {
+	if listed.info.FileID == 0 {
+		return Entry{}, errors.New("directory record has no file ID")
+	}
 	var entry Entry
-	h, err := openHeldName(parent, name)
+	h, info, err := p.openHeldListed(parent, listed)
 	if err != nil {
 		return entry, err
 	}
 	defer windows.CloseHandle(h)
-	var info windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
-		return entry, err
+	if err := heldEntryInfo(h, info, &entry, true); err != nil {
+		return Entry{}, err
 	}
-	if int64(info.VolumeSerialNumber) != p.dev {
-		return entry, errOtherDevice
+	if entry.Kind != kind {
+		return Entry{}, errHandleChanged
 	}
-	heldEntryInfo(h, info, &entry)
 	return entry, nil
 }
 
 // heldEntryInfo fills e, the entry the handle h is open on, from info,
 // h's file information, as a listing's row of the entry holds it: a
-// directory's length is the 0 its parent's enumeration gives, its space
-// on disk the handle's (heldAllocation), and a reparse point is the kind
-// its tag makes it (heldReparseKind).
-func heldEntryInfo(h windows.Handle, info windows.ByHandleFileInformation, e *Entry) {
+// directory's length in a dataset follows the enumeration convention.
+// The live row takes its length and identity from the handle. Both use
+// the handle's allocation and classify reparse points by tag.
+func heldEntryInfo(h windows.Handle, info windows.ByHandleFileInformation, e *Entry, liveFacts bool) error {
 	entry := winEntry{info: winInfo{Win32FileAttributeData: syscall.Win32FileAttributeData{
 		FileAttributes: info.FileAttributes,
 		CreationTime:   syscall.Filetime(info.CreationTime), LastAccessTime: syscall.Filetime(info.LastAccessTime),
@@ -365,23 +378,37 @@ func heldEntryInfo(h windows.Handle, info windows.ByHandleFileInformation, e *En
 	}, FileID: handleFileIndex(info)}}
 	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 		var tag struct{ attributes, tag uint32 }
-		if windows.GetFileInformationByHandleEx(h, windows.FileAttributeTagInfo, (*byte)(unsafe.Pointer(&tag)), uint32(unsafe.Sizeof(tag))) == nil {
+		err := windows.GetFileInformationByHandleEx(h, windows.FileAttributeTagInfo, (*byte)(unsafe.Pointer(&tag)), uint32(unsafe.Sizeof(tag)))
+		if err == nil {
 			entry.info.ReparseTag = tag.tag
+		} else if liveFacts {
+			return err
 		}
 	}
 	entry.mode = winMode(info.FileAttributes, entry.info.ReparseTag)
 	fromFileInfo(e, &entry)
-	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
+	if !liveFacts && info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
 		// A listing takes a directory's length from its parent's
 		// enumeration, which gives 0; the handle gives its index's.
 		e.Size = 0
 	}
-	if blocks, ok := heldAllocation(h); ok {
-		e.Blocks = blocks
+	standard, err := readHandleStandard(h)
+	if err == nil {
+		e.Blocks = standard.alloc
+		if liveFacts {
+			e.Size = standard.size
+		}
 	} else {
 		e.Present &^= HasBlocks
 	}
+	if liveFacts {
+		fillHeldIdentity(info, e)
+		if info.LastWriteTime == (windows.Filetime{}) {
+			e.Present &^= HasMtime
+		}
+	}
 	heldReparseKind(&entry.info, e)
+	return nil
 }
 
 func heldAllocation(h windows.Handle) (int64, bool) {
@@ -501,6 +528,10 @@ func (p *Provider) openHeldLevelWithMissingClass(ctx context.Context, key string
 
 // expandNative is selected only for held Windows directories.
 func (p *Provider) expandNative(ctx context.Context, r Range, emit source.Emitter[Range, Entry], st *Stats) error {
+	return p.expandHeld(ctx, r, emit, st, false)
+}
+
+func (p *Provider) expandHeld(ctx context.Context, r Range, emit source.Emitter[Range, Entry], st *Stats, liveFacts bool) error {
 	prefix := strings.TrimPrefix(r.prefix, p.base)
 	if strings.Count(prefix, "/") > 1 {
 		st.DirOpens.Redescents++
@@ -561,7 +592,20 @@ func (p *Provider) expandNative(ctx context.Context, r Range, emit source.Emitte
 		if row.Data.Kind == KindDir {
 			row.Key += "/"
 		}
-		if p.opt.Fields == Links {
+		if liveFacts {
+			if row.Data.Kind == KindDir {
+				st.Handles.Dirs++
+			} else {
+				st.Handles.Files++
+			}
+			entry, err := p.heldLiveChild(parent, e, row.Data.Kind)
+			if err != nil {
+				st.Handles.fail(err)
+				p.unread(st, row.Key, heldLevelError(err))
+				continue
+			}
+			row.Data = entry
+		} else if p.opt.Fields == Links {
 			p.fillHeldLinks(parent, e, &row, st)
 		} else if row.Data.Kind == KindDir {
 			fillHeldDirBlocks(p, parent, d.Name(), &row.Data)
@@ -596,26 +640,12 @@ func (p *Provider) fillHeldLinks(parent windows.Handle, listed *winEntry, row *R
 		st.Handles.Files++
 	}
 
-	h, err := openHeldName(parent, listed.name)
+	h, info, err := p.openHeldListed(parent, listed)
 	if err != nil {
 		st.Handles.fail(err)
 		return
 	}
 	defer windows.CloseHandle(h)
-	var info windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
-		st.Handles.fail(err)
-		return
-	}
-	if int64(info.VolumeSerialNumber) != p.dev {
-		st.Handles.fail(errOtherDevice)
-		return
-	}
-	if (info.FileAttributes^listed.info.FileAttributes)&surrogateDirectory != 0 ||
-		e.Has(HasInode) && handleFileIndex(info) != e.Inode {
-		st.Handles.fail(errHandleChanged)
-		return
-	}
 
 	fillHeldIdentity(info, e)
 	standard, err := readHandleStandard(h)
@@ -632,6 +662,30 @@ func (p *Provider) fillHeldLinks(parent windows.Handle, listed *winEntry, row *R
 			st.note(&st.ReadlinkErrors, row.Key, err)
 		}
 	}
+}
+
+// openHeldListed opens one enumerated name for attributes only and verifies
+// that its handle still matches the directory record.
+func (p *Provider) openHeldListed(parent windows.Handle, listed *winEntry) (windows.Handle, windows.ByHandleFileInformation, error) {
+	var info windows.ByHandleFileInformation
+	h, err := openHeldName(parent, listed.name)
+	if err != nil {
+		return 0, info, err
+	}
+	err = windows.GetFileInformationByHandle(h, &info)
+	switch {
+	case err != nil:
+	case int64(info.VolumeSerialNumber) != p.dev:
+		err = errOtherDevice
+	case (info.FileAttributes^listed.info.FileAttributes)&surrogateDirectory != 0 ||
+		listed.info.FileID != 0 && handleFileIndex(info) != listed.info.FileID:
+		err = errHandleChanged
+	}
+	if err != nil {
+		windows.CloseHandle(h)
+		return 0, info, err
+	}
+	return h, info, nil
 }
 
 func fillHeldIdentity(info windows.ByHandleFileInformation, e *Entry) {
