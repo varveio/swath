@@ -442,6 +442,18 @@ library guarantees:
 To count or trace a call's work, an `objfile.Observer` on its context is told of each page as one list request
 and each lookup as one metadata request, named by the program's key.
 
+### Read the volume of an opened directory
+
+Use a zero-value `local.VolumeProbe` and call `ReadVolumeID(ctx, root)` with a directory you already
+opened. Keep the handle open during the call. The operation reads
+filesystem metadata and returns a kind and a lowercase, hyphenated UUID when available.
+
+Linux reports filesystem UUIDs for opened mount roots of whole ext4 and XFS filesystems with a matching
+device UUID link.
+macOS probes local APFS volumes. Windows reports the host-local volume GUID. An unavailable,
+ambiguous, unsupported or denied observation returns a nil ID and a nil error. A canceled context
+returns its error. Copied filesystems can share a UUID.
+
 ## Refresh part of a saved listing
 
 `github.com/varveio/swath/refresh` lists one part of a saved listing again, through the program's opened source,
