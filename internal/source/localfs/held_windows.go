@@ -347,6 +347,9 @@ func (p *Provider) lookupHeld(ctx context.Context, key string, liveFacts bool) (
 // heldLiveChild reads facts from the entry itself, after checking it
 // against the identity and kind seen during enumeration.
 func (p *Provider) heldLiveChild(parent windows.Handle, listed *winEntry, kind Kind) (Entry, error) {
+	if listed.info.FileID == 0 {
+		return Entry{}, errors.New("directory record has no file ID")
+	}
 	var entry Entry
 	h, info, err := p.openHeldListed(parent, listed)
 	if err != nil {

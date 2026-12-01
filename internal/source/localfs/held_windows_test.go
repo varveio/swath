@@ -608,6 +608,18 @@ func TestWindowsHeldRootPlaceholderPage(t *testing.T) {
 // An entry replaced between enumeration and the attributes open must not
 // inherit the replacement's facts, even if the kind and volume still match.
 func TestWindowsLiveRejectsReplacementHandle(t *testing.T) {
+	testWindowsLiveReplacementHandle(t, true)
+}
+
+func TestWindowsLiveReplacementWithoutListedID(t *testing.T) {
+	testWindowsLiveReplacementHandle(t, false)
+}
+
+func testWindowsLiveReplacementHandle(t *testing.T, withID bool) {
+	t.Helper()
+	previous := readDirFileIDs
+	t.Cleanup(func() { readDirFileIDs = previous })
+	readDirFileIDs = withID
 	path := t.TempDir()
 	mk(t, path, "original", false)
 	mk(t, path, "replacement", false)
@@ -635,12 +647,37 @@ func TestWindowsLiveRejectsReplacementHandle(t *testing.T) {
 		return open(h, access, attr, status, size, fileAttrs, share, disposition, options, ea, eaLen)
 	}
 	level, err := store.List(t.Context(), nil, "", 10)
-	if err != nil || len(level.Objects) != 1 || string(level.Objects[0].Key) != "replacement" {
+	if !withID {
+		if err != nil || len(level.Objects) != 2 ||
+			string(level.Objects[0].Key) != "original" || string(level.Objects[1].Key) != "replacement" {
+			t.Fatalf("level without listed IDs = %+v, %v; want original and replacement", level, err)
+		}
+		for _, entry := range level.Objects {
+			if entry.Size != nil || entry.AllocatedBytes != nil || entry.LastModified != nil ||
+				entry.Device != nil || entry.Inode != nil || entry.Links != nil {
+				t.Errorf("Page published handle facts for %q without a listed file ID", entry.Key)
+			}
+		}
+	} else if err != nil || len(level.Objects) != 1 || string(level.Objects[0].Key) != "replacement" {
 		t.Fatalf("level with replaced entry = %+v, %v; want only replacement", level, err)
 	}
 	sink := &heldWindowsSink{}
 	if err := store.Walk(t.Context(), live.Walk{Workers: 1}, sink); err != nil {
 		t.Fatal(err)
+	}
+	if !withID {
+		if len(sink.keys) != 0 || len(sink.unread) != 2 {
+			t.Fatalf("Walk without listed IDs emitted keys %q and %d unread entries; want both children unread", sink.keys, len(sink.unread))
+		}
+		slices.SortFunc(sink.unread, func(a, b listing.Unread) int {
+			return strings.Compare(string(a.Key), string(b.Key))
+		})
+		for i, key := range []string{"original", "replacement"} {
+			if string(sink.unread[i].Key) != key || !errors.Is(sink.unread[i].Reason, listing.ErrUnavailable) {
+				t.Errorf("Walk unread entry %d = %+v; want %q unavailable", i, sink.unread[i], key)
+			}
+		}
+		return
 	}
 	if !slices.Equal(sink.keys, []string{"replacement"}) || len(sink.unread) != 1 ||
 		string(sink.unread[0].Key) != "original" || !errors.Is(sink.unread[0].Reason, listing.ErrUnavailable) {
