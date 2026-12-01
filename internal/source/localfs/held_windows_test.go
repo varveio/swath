@@ -124,6 +124,25 @@ func TestWindowsHeldRootListing(t *testing.T) {
 	}
 }
 
+func TestWindowsHeldRootSpace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "root")
+	mk(t, path, "file", false)
+	root := openWindowsTestRoot(t, path)
+	o, err := OpenHeld(root, "label://root", "", Options{Fields: Stat}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, path+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	walk(t, o.p, 1, 1<<20)
+	space := o.Report().Filesystem
+	if space == nil || space.TotalBytes <= 0 || space.FreeBytes < 0 || space.FreeBytes > space.TotalBytes ||
+		space.AvailableBytes < 0 || space.AvailableBytes > space.TotalBytes || space.MeasuredAt.IsZero() {
+		t.Fatalf("held root filesystem space = %+v", space)
+	}
+}
+
 type heldWindowsSink struct {
 	mu     sync.Mutex
 	keys   []string
