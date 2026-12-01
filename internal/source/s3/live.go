@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -141,6 +142,43 @@ func listed(o *client.Object) listing.Entry {
 		e.StorageClass = &class
 	}
 	return e
+}
+
+// RequestURL resolves the opened bucket's request destination without I/O.
+func (l *Live) RequestURL(ctx context.Context) (*url.URL, error) {
+	return l.client.RequestURL(ctx, l.bucket)
+}
+
+// Placement reads the region reported by HeadBucket, which uses the same
+// s3:ListBucket permission as listing a general purpose bucket.
+func (l *Live) Placement(ctx context.Context) (live.Description, error) {
+	region, err := l.client.HeadBucketRegion(ctx, l.bucket)
+	if err == nil {
+		return live.Description{Location: region}, nil
+	}
+
+	class := objhttp.ListingClass(err)
+	var response *client.Error
+	if errors.As(err, &response) {
+		switch response.Status {
+		case http.StatusMovedPermanently:
+			if response.Region != "" {
+				return live.Description{Location: response.Region}, nil
+			}
+		case http.StatusMethodNotAllowed, http.StatusNotImplemented:
+			return live.Description{}, nil
+		case http.StatusNotFound:
+			class = listing.ErrNotFound
+		case http.StatusUnauthorized, http.StatusForbidden:
+			class = listing.ErrAuth
+		}
+	}
+	switch class {
+	case listing.ErrNotFound, listing.ErrAuth:
+	default:
+		class = listing.ErrUnavailable
+	}
+	return live.Description{}, fmt.Errorf("%w: %w", class, library(err))
 }
 
 // Lookup is HeadObject of key (live.Store): present with what the answer

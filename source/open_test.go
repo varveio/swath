@@ -6,7 +6,9 @@ package source_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/varveio/swath/internal/source/s3/s3test"
@@ -75,15 +77,59 @@ func TestOpenInvalid(t *testing.T) {
 	}
 }
 
-func TestBucketLocationUnsupported(t *testing.T) {
+func TestDescribeS3(t *testing.T) {
 	s3test.NoCredentials(t)
-	src, err := source.Open(t.Context(), "s3://archive", source.Options{Anonymous: true, Region: "us-east-1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer src.Close()
+	fake := s3test.Handler(s3test.Backend(t, nil))
+	for _, tc := range []struct {
+		name               string
+		status             int
+		region, wantRegion string
+		wantErr            error
+	}{
+		{"region", http.StatusOK, "EU-WEST-2", "eu-west-2", nil},
+		{"no region", http.StatusOK, "", "", nil},
+		{"redirect", http.StatusMovedPermanently, "EU-WEST-2", "eu-west-2", nil},
+		{"head unsupported", http.StatusMethodNotAllowed, "", "", nil},
+		{"missing bucket", http.StatusNotFound, "", "", listing.ErrNotFound},
+		{"denied", http.StatusForbidden, "EU-WEST-2", "", listing.ErrAuth},
+		{"other failure", http.StatusBadRequest, "", "", listing.ErrUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			endpoint := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.Method != http.MethodHead || r.URL.RequestURI() != "/"+s3test.Name {
+					t.Errorf("request = %s %s, want HEAD /%s", r.Method, r.URL.RequestURI(), s3test.Name)
+				}
+				if tc.region != "" {
+					w.Header().Set("X-Amz-Bucket-Region", tc.region)
+				}
+				if tc.status != http.StatusOK {
+					w.WriteHeader(tc.status)
+					return
+				}
+				fake.ServeHTTP(w, r)
+			}))
+			src, err := source.Open(t.Context(), "s3://"+s3test.Name, source.Options{
+				Endpoint: endpoint, PathStyle: true, Anonymous: true, Region: "us-east-1",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer src.Close()
 
-	if _, err := src.BucketLocation(t.Context()); !errors.Is(err, listing.ErrUnsupported) {
-		t.Errorf("BucketLocation error = %v, want %v", err, listing.ErrUnsupported)
+			got, err := src.Describe(t.Context())
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("Describe error = %v, want %v", err, tc.wantErr)
+			}
+			if tc.wantErr == nil && (got.Location != tc.wantRegion || got.LocationKind != "" ||
+				len(got.ExtraLocations) != 0 || got.RequestURL == nil ||
+				got.RequestURL.Scheme+"://"+got.RequestURL.Host != endpoint) {
+				t.Errorf("Describe = %+v, want location %q at %s with no kind or extra locations", got, tc.wantRegion, endpoint)
+			}
+			if n := calls.Load(); n != 1 {
+				t.Errorf("S3 requests = %d, want 1", n)
+			}
+		})
 	}
 }

@@ -95,7 +95,7 @@ func Open(ctx context.Context, bucket string, opts Options) (*source.Source, err
 		}
 		return nil, objfile.RedactError(err)
 	}
-	return (*source.Source)(live.NewSource(st, false)), nil
+	return (*source.Source)(live.NewBucketSource(st, st.RequestURL)), nil
 }
 
 // init links addresses s3://BUCKET to Open for source.Open.

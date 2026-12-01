@@ -5,6 +5,7 @@ package source
 
 import (
 	"context"
+	"net/url"
 
 	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/reader/listing"
@@ -50,26 +51,26 @@ func (s *Source) Walk(ctx context.Context, req listing.WalkRequest, emit func(li
 	return (*live.Source)(s).Walk(ctx, req, emit)
 }
 
-// BucketLocation holds the provider's location code and location type, and
-// the data placement regions for a custom dual-region bucket when supplied.
-type BucketLocation struct {
-	// Location is the provider's location code, which can name multiple regions.
+// Description holds the request destination and any placement facts the provider supplies.
+type Description struct {
+	// Location is the provider's lowercase location code.
 	Location string
-	// LocationType is the provider's classification of Location.
-	LocationType string
-	// DataLocations lists the regions of a custom dual-region placement.
-	DataLocations []string
+	// LocationKind is the provider's lowercase classification of the placement.
+	LocationKind string
+	// ExtraLocations lists lowercase members of a dual or multi-region placement.
+	ExtraLocations []string
+	// RequestURL is the request destination configured for the source. It is nil for a local directory.
+	RequestURL *url.URL
 }
 
-// BucketLocation reads the bucket's placement metadata. GCS requires
-// storage.buckets.get. Errors match listing.ErrUnsupported when location
-// facts are unavailable for the provider, listing.ErrNotFound for a
-// missing bucket, listing.ErrAuth for denied access, or
-// listing.ErrUnavailable for other request failures. Cancellation returns
-// the context's error.
-func (s *Source) BucketLocation(ctx context.Context) (BucketLocation, error) {
-	location, err := (*live.Source)(s).BucketLocation(ctx)
-	return BucketLocation(location), err
+// Describe returns the source's request destination and reads any placement
+// facts the provider supplies. Unavailable facts are empty. A local directory
+// has an empty description. Request failures match listing.ErrNotFound for a
+// missing bucket, listing.ErrAuth for denied access, or listing.ErrUnavailable
+// for other failures. Cancellation returns the context's error.
+func (s *Source) Describe(ctx context.Context) (Description, error) {
+	d, err := (*live.Source)(s).Describe(ctx)
+	return Description(d), err
 }
 
 // Close releases what the source holds open, such as its idle

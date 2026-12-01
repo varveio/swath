@@ -485,13 +485,13 @@ func TestObserved(t *testing.T) {
 	}
 }
 
-func TestBucketLocation(t *testing.T) {
+func TestDescribe(t *testing.T) {
 	for _, tc := range []struct {
 		name, location, locationType string
-		regions                      []string
+		regions, wantRegions         []string
 	}{
-		{"regional", "US-CENTRAL1", "region", nil},
-		{"dual region", "US", "dual-region", []string{"US-CENTRAL1", "US-EAST1"}},
+		{"regional", "US-CENTRAL1", "REGION", nil, nil},
+		{"dual region", "US", "DUAL-REGION", []string{"US-CENTRAL1", "US-EAST1"}, []string{"us-central1", "us-east1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := gcstest.NewStrict(nil)
@@ -506,11 +506,15 @@ func TestBucketLocation(t *testing.T) {
 				return resource
 			}
 			sent := &requests{}
-			src := open(t, serve(t, sent.record(fake)), "example-bucket")
+			endpoint := serve(t, sent.record(fake))
+			src := open(t, endpoint, "example-bucket")
 
-			got, err := src.BucketLocation(t.Context())
-			if err != nil || got.Location != tc.location || got.LocationType != tc.locationType || !slices.Equal(got.DataLocations, tc.regions) {
-				t.Fatalf("BucketLocation = %+v, %v, want %s %s %v", got, err, tc.location, tc.locationType, tc.regions)
+			got, err := src.Describe(t.Context())
+			wantLocation, wantKind := strings.ToLower(tc.location), strings.ToLower(tc.locationType)
+			wantURL := endpoint
+			if err != nil || got.Location != wantLocation || got.LocationKind != wantKind ||
+				!slices.Equal(got.ExtraLocations, tc.wantRegions) || got.RequestURL == nil || got.RequestURL.String() != wantURL {
+				t.Errorf("Describe = %+v, %v, want %s %s %v at %s", got, err, wantLocation, wantKind, tc.wantRegions, wantURL)
 			}
 			want := []string{"GET /storage/v1/b/example-bucket"}
 			if got := sent.list(); !slices.Equal(got, want) {
@@ -520,7 +524,7 @@ func TestBucketLocation(t *testing.T) {
 	}
 }
 
-func TestBucketLocationErrors(t *testing.T) {
+func TestDescribeErrors(t *testing.T) {
 	for _, tc := range []struct {
 		status int
 		want   error
@@ -535,8 +539,8 @@ func TestBucketLocationErrors(t *testing.T) {
 				w.WriteHeader(tc.status)
 				fmt.Fprintf(w, `{"error":{"code":%d,"message":"fixture failure"}}`, tc.status)
 			})), "example-bucket")
-			if _, err := src.BucketLocation(t.Context()); !errors.Is(err, tc.want) {
-				t.Errorf("BucketLocation error = %v, want %v", err, tc.want)
+			if _, err := src.Describe(t.Context()); !errors.Is(err, tc.want) {
+				t.Errorf("Describe error = %v, want %v", err, tc.want)
 			}
 		})
 	}
@@ -548,8 +552,8 @@ func TestBucketLocationErrors(t *testing.T) {
 		})), "example-bucket")
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if _, err := src.BucketLocation(ctx); !errors.Is(err, context.Canceled) {
-			t.Errorf("BucketLocation error = %v, want %v", err, context.Canceled)
+		if _, err := src.Describe(ctx); !errors.Is(err, context.Canceled) {
+			t.Errorf("Describe error = %v, want %v", err, context.Canceled)
 		}
 	})
 }

@@ -64,7 +64,22 @@ A program that names its provider in code can call that package's own `Open` and
 the compiler checks them. A local directory has no address: `local.Open` takes the directory the program opened.
 
 `source.RequestURL` uses the same address, provider imports and endpoint settings to resolve the request's host,
-scheme and port without sending a request. For Azure it resolves the Blob service endpoint.
+scheme and port before opening a source, without sending a request. For Azure it resolves the Blob service endpoint.
+
+Call `Source.Describe` on an opened source for its request destination and any placement facts the provider
+supplies. `Location`, `LocationKind` and the members of `ExtraLocations` use the provider's spelling in lowercase.
+Fields stay empty when the provider cannot supply them.
+
+- GCS reads `buckets.get` with `storage.buckets.get` permission. It can return the location, placement kind and
+  members of a custom dual-region placement.
+- S3 reads the `x-amz-bucket-region` header from [HeadBucket](https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadBucket.html).
+  For general purpose buckets, this uses the same `s3:ListBucket` permission as listing. The placement kind and
+  extra locations are empty.
+- Azure Blob returns its Blob service destination. The data-plane requests Swath uses give no location.
+- A local directory has an empty description.
+
+Errors match `listing.ErrNotFound`, `listing.ErrAuth` or `listing.ErrUnavailable` with `errors.Is`.
+Cancellation returns the context's error.
 
 ## Open, page, look up, close
 
@@ -347,8 +362,6 @@ otherwise come from Application Default Credentials, as for the command
   same 404 with reason `notFound`, so after one the lookup reads the bucket's (`buckets.get`), and the key is absent
   only when that succeeds. A 403 to either, a 404 without that reason, a missing bucket (`listing.ErrNotFound`) and
   a probe that fails leave the key unknown.
-- `Source.BucketLocation` reads the location code, location type and any custom dual-region placement from
-  `buckets.get` with `storage.buckets.get` permission. Other sources return `listing.ErrUnsupported`.
 - A walk's ranges are `objects.list` bounded by `startOffset` and `endOffset`. The client reads an object listed
   without a size as size zero, as a page does: a walk cannot refuse it as on S3.
 - A page and a walk need `storage.objects.list` on the bucket. A lookup needs `storage.objects.get`, and

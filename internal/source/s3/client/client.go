@@ -306,16 +306,27 @@ func (c *Client) HeadObject(ctx context.Context, bucket, key string) (*Head, err
 // succeeds when the bucket exists and the credentials may list it; a
 // missing bucket is an *Error of status 404.
 func (c *Client) HeadBucket(ctx context.Context, bucket string) error {
+	_, err := c.HeadBucketRegion(ctx, bucket)
+	return err
+}
+
+// HeadBucketRegion sends HeadBucket and returns the region header on success.
+func (c *Client) HeadBucketRegion(ctx context.Context, bucket string) (string, error) {
 	req := &awss3.HeadBucketInput{Bucket: aws.String(bucket)}
 	op := &operation{request: objfile.Request{Kind: objfile.MetadataRequest}}
-	answer := func([]byte) (*struct{}, error) { return &struct{}{}, nil }
-	_, err := objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (*struct{}, error) {
+	out, err := objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (*awss3.HeadBucketOutput, error) {
+		var out *awss3.HeadBucketOutput
+		answer := func([]byte) (*awss3.HeadBucketOutput, error) { return out, nil }
 		return attempt(c, ctx, op, nil, answer, func(actx context.Context, opts ...func(*awss3.Options)) error {
-			_, err := c.sdk.HeadBucket(actx, req, opts...)
+			var err error
+			out, err = c.sdk.HeadBucket(actx, req, opts...)
 			return err
 		})
 	})
-	return err
+	if err != nil {
+		return "", err
+	}
+	return aws.ToString(out.BucketRegion), nil
 }
 
 // CloseIdleConnections closes the client's idle connections. The client

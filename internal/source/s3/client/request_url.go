@@ -37,9 +37,19 @@ func RequestURL(ctx context.Context, bucket string, cfg Config) (*url.URL, error
 		}
 		region = auth.region
 	}
+	return requestURL(ctx, newSDK(cfg, region, base, nil), bucket)
+}
+
+// RequestURL resolves the destination using the opened client's endpoint settings.
+func (c *Client) RequestURL(ctx context.Context, bucket string) (*url.URL, error) {
+	return requestURL(ctx, c.sdk, bucket)
+}
+
+func requestURL(ctx context.Context, sdk *awss3.Client, bucket string) (*url.URL, error) {
 	recorder := &requestRecorder{}
-	sdk := newSDK(cfg, region, base, recorder)
-	_, err = sdk.ListObjectsV2(ctx, &awss3.ListObjectsV2Input{Bucket: aws.String(bucket)})
+	_, err := sdk.ListObjectsV2(ctx, &awss3.ListObjectsV2Input{Bucket: aws.String(bucket)}, func(o *awss3.Options) {
+		o.HTTPClient = recorder
+	})
 	if recorder.url != nil {
 		return recorder.url, nil
 	}

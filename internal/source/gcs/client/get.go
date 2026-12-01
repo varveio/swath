@@ -61,8 +61,8 @@ func (c *Client) Bucket(ctx context.Context, bucket string) error {
 	return err
 }
 
-// BucketLocation holds the placement fields returned by buckets.get.
-type BucketLocation struct {
+// BucketPlacement holds the placement fields returned by buckets.get.
+type BucketPlacement struct {
 	Location              string `json:"location"`
 	LocationType          string `json:"locationType"`
 	CustomPlacementConfig struct {
@@ -70,28 +70,28 @@ type BucketLocation struct {
 	} `json:"customPlacementConfig"`
 }
 
-// BucketLocation reads the placement fields with the bucket probe's credentials and retries.
-func (c *Client) BucketLocation(ctx context.Context, bucket string) (BucketLocation, error) {
+// BucketPlacement reads the placement fields with the bucket probe's credentials and retries.
+func (c *Client) BucketPlacement(ctx context.Context, bucket string) (BucketPlacement, error) {
 	r := &objfile.Request{Kind: objfile.MetadataRequest}
 	target := c.bucketURL(bucket, locationFields)
-	return objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (BucketLocation, error) {
+	return objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (BucketPlacement, error) {
 		return exchange(c, ctx, r, target, locationResource)
 	})
 }
 
 type wireLocation struct {
 	wireBucket
-	BucketLocation
+	BucketPlacement
 }
 
-func locationResource(b *wireLocation) (BucketLocation, error) {
+func locationResource(b *wireLocation) (BucketPlacement, error) {
 	if b == nil {
-		return BucketLocation{}, fmt.Errorf("%w: a 200 that is not a bucket resource", objhttp.ErrSyntax)
+		return BucketPlacement{}, fmt.Errorf("%w: a 200 that is not a bucket resource", objhttp.ErrSyntax)
 	}
 	if _, err := bucketResource(&b.wireBucket); err != nil {
-		return BucketLocation{}, err
+		return BucketPlacement{}, err
 	}
-	return b.BucketLocation, nil
+	return b.BucketPlacement, nil
 }
 
 func (c *Client) bucketURL(bucket, fields string) *url.URL {

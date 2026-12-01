@@ -269,7 +269,7 @@ func TestCredentialsAndHeaders(t *testing.T) {
 	}
 }
 
-func TestBucketLocationRequest(t *testing.T) {
+func TestBucketPlacementRequest(t *testing.T) {
 	rec := newRecorder(t)
 	u, err := url.Parse(rec.URL)
 	if err != nil {
@@ -284,7 +284,7 @@ func TestBucketLocationRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := c.BucketLocation(t.Context(), "example-bucket"); err != nil {
+	if _, err := c.BucketPlacement(t.Context(), "example-bucket"); err != nil {
 		t.Fatal(err)
 	}
 	req := rec.last()

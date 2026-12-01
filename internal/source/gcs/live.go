@@ -131,9 +131,9 @@ func listed(o *client.Object) listing.Entry {
 	return e
 }
 
-// BucketLocation reads the bucket's placement metadata from buckets.get.
-func (l *Live) BucketLocation(ctx context.Context) (live.BucketLocation, error) {
-	b, err := l.client.BucketLocation(ctx, l.bucket)
+// Placement reads the bucket's placement metadata from buckets.get.
+func (l *Live) Placement(ctx context.Context) (live.Description, error) {
+	b, err := l.client.BucketPlacement(ctx, l.bucket)
 	if err != nil {
 		class := listing.ErrUnavailable
 		var provider *client.Error
@@ -147,10 +147,10 @@ func (l *Live) BucketLocation(ctx context.Context) (live.BucketLocation, error) 
 		} else if objhttp.ListingClass(err) == listing.ErrAuth {
 			class = listing.ErrAuth
 		}
-		return live.BucketLocation{}, fmt.Errorf("%w: %w", class, err)
+		return live.Description{}, fmt.Errorf("%w: %w", class, err)
 	}
-	return live.BucketLocation{
-		Location: b.Location, LocationType: b.LocationType, DataLocations: b.CustomPlacementConfig.DataLocations,
+	return live.Description{
+		Location: b.Location, LocationKind: b.LocationType, ExtraLocations: b.CustomPlacementConfig.DataLocations,
 	}, nil
 }
 

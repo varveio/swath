@@ -84,7 +84,9 @@ func Open(ctx context.Context, bucket string, opts Options) (*source.Source, err
 		}
 		return nil, objfile.RedactError(err)
 	}
-	return (*source.Source)(live.NewSource(st, false)), nil
+	return (*source.Source)(live.NewBucketSource(st, func(context.Context) (*url.URL, error) {
+		return requestURL(opts.Endpoint)
+	})), nil
 }
 
 // init links addresses gs://BUCKET to Open for source.Open.
@@ -100,10 +102,14 @@ func init() {
 		})
 		return (*live.Source)(s), err
 	}, RequestURL: func(_ context.Context, _ string, o live.Options) (*url.URL, error) {
-		endpoint, err := client.Endpoint(o.Endpoint)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", listing.ErrUnsupported, err)
-		}
-		return url.Parse(endpoint)
+		return requestURL(o.Endpoint)
 	}})
+}
+
+func requestURL(endpoint string) (*url.URL, error) {
+	endpoint, err := client.Endpoint(endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", listing.ErrUnsupported, err)
+	}
+	return url.Parse(endpoint)
 }
