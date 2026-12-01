@@ -24,8 +24,8 @@ import (
 // to a directory is walked through, so its target is measured. A root
 // that no longer names what New found (a link retargeted, a directory
 // replaced) is not measured: the path may now lead to another filesystem.
-// A held root (OpenDir) has no path the listing resolves, so only platforms
-// that measure it by handle can report its space.
+// For a held root (OpenDir), Linux and macOS measure space from its
+// descriptor, and Windows measures it from its handle.
 func (p *Provider) filesystemSpace() *source.FilesystemSpace {
 	p.spaceOnce.Do(func() {
 		if p.held != nil {
