@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/reader/listing"
 )
 
@@ -17,9 +18,10 @@ import (
 // under another spelling, as a case-folding filesystem resolves it (made
 // so here by the stored-name check, since this filesystem resolves bytes),
 // a lookup is absent, at the key and at a directory on the way, and a
-// level through such a directory is not found; where the stored name
-// cannot be read the key is unknown, in the read's class, never present;
-// every other key answers as before.
+// level or a walk of such a directory, or through one, is not found;
+// where the stored name cannot be read the key is unknown, in the read's
+// class, never present, and a level or a walk fails in that class; every
+// other key answers as before.
 func TestLookupSpellingRule(t *testing.T) {
 	root := t.TempDir()
 	mk(t, root, "alias/alias", false)
@@ -61,10 +63,15 @@ func TestLookupSpellingRule(t *testing.T) {
 			t.Errorf("Lookup(%q): reason %v, want the class of the read that failed", key, r.Err)
 		}
 	}
-	if _, err := st.List(ctx, []byte("alias/kept/"), "", 10); !errors.Is(err, listing.ErrNotFound) {
-		t.Errorf("a level through a directory spelled otherwise: %v, want ErrNotFound", err)
-	}
-	if _, err := st.List(ctx, []byte("kept/"), "", 10); err != nil {
-		t.Errorf("a level spelled as stored: %v", err)
+	// A level and a walk answer a prefix as a lookup answers its key.
+	src := live.NewSource(st, true)
+	none := func(listing.WalkBatch) error { return nil }
+	for prefix, want := range map[string]error{"alias/": listing.ErrNotFound, "alias/kept/": listing.ErrNotFound, "kept/alias/": listing.ErrNotFound, "locked/": listing.ErrAuth, "kept/": nil} {
+		if _, err := st.List(ctx, []byte(prefix), "", 10); !errors.Is(err, want) {
+			t.Errorf("a level of %q: %v, want %v", prefix, err, want)
+		}
+		if _, err := src.Walk(ctx, listing.WalkRequest{Prefix: []byte(prefix)}, none); !errors.Is(err, want) {
+			t.Errorf("a walk of %q: %v, want %v", prefix, err, want)
+		}
 	}
 }

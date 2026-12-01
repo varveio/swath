@@ -114,7 +114,13 @@ func (l *Live) List(ctx context.Context, prefix []byte, token string, limit int)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		dir := e.IsDir() && e.info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0
+		// A directory by the rule its entry's handle reads it by
+		// (heldChildEntry): a reparse point of a tag that is no name
+		// surrogate is one, a junction or a symbolic link is not.
+		var listed Entry
+		fromFileInfo(&listed, e)
+		heldReparseKind(&e.info, &listed)
+		dir := listed.Kind == KindDir
 		child := key + e.Name()
 		if dir {
 			child += "/"

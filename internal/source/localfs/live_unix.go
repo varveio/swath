@@ -198,8 +198,9 @@ func walkEntries(rows []Row) []listing.Entry {
 
 // openLevel opens the directory names name below the held root to read
 // it: its ancestors as resolve opens them, then the directory itself with
-// O_RDONLY and O_NOFOLLOW, checked against the root's device; the held
-// root as ".", so that the read has its own offset. It returns the
+// O_RDONLY and O_NOFOLLOW, checked against the root's device and, as its
+// ancestors are, against the name its directory stores (spelled); the
+// held root as ".", so that the read has its own offset. It returns the
 // descriptor and the directory's stat, or an error in the contract's
 // class that says why it was not opened. At most two descriptors are open
 // at once.
@@ -222,6 +223,19 @@ func (p *Provider) openLevel(ctx context.Context, names []string) (int, unix.Sta
 		err = notOpened(dir, name, len(names), err)
 		p.closeResolved(dir)
 		return -1, s, err
+	}
+	if len(names) > 0 {
+		// The directory's own name, as a lookup of it answers: one its
+		// directory stores under another spelling is not there.
+		other, err := spelled(ctx, dir, name, len(names))
+		if err == nil && other != nil {
+			err = unreached(*other)
+		}
+		if err != nil {
+			unix.Close(fd)
+			p.closeResolved(dir)
+			return -1, s, err
+		}
 	}
 	p.closeResolved(dir)
 

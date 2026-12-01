@@ -440,6 +440,28 @@ func TestWindowsHeldRootSpelling(t *testing.T) {
 	}
 	f.Close()
 
+	// A level and a walk answer a prefix as a lookup answers its key.
+	st, err := OpenLive(openWindowsTestRoot(t, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := live.NewSource(st, true)
+	for prefix, want := range map[string]error{"Notes/": nil, "Notes/Sub/": nil, "notes/": listing.ErrNotFound, "Notes/sub/": listing.ErrNotFound, "NOTES/Sub/": listing.ErrNotFound} {
+		var keys []string
+		_, err := src.Walk(ctx, listing.WalkRequest{Prefix: []byte(prefix)}, func(b listing.WalkBatch) error {
+			for _, e := range b.Entries {
+				keys = append(keys, string(e.Key))
+			}
+			return nil
+		})
+		if !errors.Is(err, want) || want != nil && len(keys) != 0 {
+			t.Errorf("a walk of %q: %v, entries %q; want %v", prefix, err, keys, want)
+		}
+		if _, err := st.List(ctx, []byte(prefix), "", 10); !errors.Is(err, want) {
+			t.Errorf("a level of %q: %v, want %v", prefix, err, want)
+		}
+	}
+
 	saved := heldFinalPath
 	defer func() { heldFinalPath = saved }()
 	heldFinalPath = func(windows.Handle, *uint16, uint32, uint32) (uint32, error) { return 0, windows.ERROR_ACCESS_DENIED }
@@ -528,5 +550,28 @@ func TestWindowsHeldRootPlaceholderDirectory(t *testing.T) {
 	}
 	if r, err := o.Lookup(context.Background(), "p"); err != nil || r.State != listing.LookupPresent || r.Row.Key != "p/" || r.Row.Data.Kind != KindDir {
 		t.Errorf("Lookup(p) = %+v, %v; want the directory's row", r, err)
+	}
+}
+
+// TestWindowsHeldRootPlaceholderPage: a level lists a directory that is a
+// reparse point of a tag that is no name surrogate as the walk lists it,
+// a directory under its key with a "/": a root whose only child is one
+// pages one entry.
+func TestWindowsHeldRootPlaceholderPage(t *testing.T) {
+	const placeholder = 0x80000015 // IO_REPARSE_TAG_FILE_PLACEHOLDER
+	path := t.TempDir()
+	if !otherSurrogate(t, filepath.Join(path, "p"), placeholder) {
+		t.Skip("no reparse point of a tag that is no name surrogate can be set here")
+	}
+	st, err := OpenLive(openWindowsTestRoot(t, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lvl, err := st.List(context.Background(), nil, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lvl.Objects) != 1 || string(lvl.Objects[0].Key) != "p/" || lvl.Objects[0].Kind != listing.KindDir || lvl.Truncated {
+		t.Fatalf("the level: %+v, truncated %v; want the one directory p/", lvl.Objects, lvl.Truncated)
 	}
 }
