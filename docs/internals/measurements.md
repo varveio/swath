@@ -1469,6 +1469,22 @@ OpenTelemetry. The cost is inherent to the generated client: `google.golang.org/
 gRPC through `google.golang.org/api/internal/settings.go`, however the service is constructed. These sizes
 are of a later tree than the table above, so they do not compare with it.
 
+### Direct GCS JSON API clients (2026-12-01)
+
+Replacing `cloud.google.com/go/storage` (in `objfile/gcs` and `objfile/remote`) and `google.golang.org/api/storage/v1`
+(in `internal/source/gcs/client`) with direct `net/http` JSON API v1 requests while retaining
+`cloud.google.com/go/auth/credentials` (`objfile/remote`) and `golang.org/x/oauth2/google` (listing), measured on
+`linux/arm64` (`CGO_ENABLED=0 go build -trimpath -ldflags='-s -w'`, Go 1.27.4, base `a1d0cf83`, PR #753):
+
+| Target | Before (`a1d0cf83`) | After | Delta |
+|---|---:|---:|---:|
+| `cmd/swath` stripped (`linux/arm64`) | 63,963,296 B | 33,751,200 B | **-30,212,096 B (-47.2 %)** |
+| `go list -deps ./cmd/swath` | 1,030 | 647 | **-383** (0 gRPC / OTel / Envoy / xDS) |
+| `objfile/remote` minimal binary (`linux/arm64`) | 48,627,872 B | 13,566,112 B | **-35,061,760 B (-72.1 %)** |
+| `go list -deps ./objfile/remote` | 937 | 504 | **-433** (0 gRPC / OTel / Envoy / xDS / protobuf) |
+
+`cmd/swath` stripped for `linux/amd64` after the change is 37,093,536 bytes.
+
 **Whole-process comparison (2026-11-09, commit 915e0c0 of `exp/measure-preview`, 4 vCPU, 975,077 keys shaped like the
 `realistic` tree, medians; the fake server's CPU is not included).** Three S3 arms: the default build; the tagged build
 with the scanner decoding (production); the tagged build with the SDK decoding current-object pages

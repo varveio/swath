@@ -166,7 +166,7 @@ by about 15 MiB at the smallest `--sort-buffer`; RSS at 512 workers with 1 KiB k
 a floor of one: as many encoders as fit in an encoder allowance of their own, apart from the row budget, each
 priced from the provider's schema before the source opens (`parquetout.EncoderBytes`,
 `registry.Factory.EncoderBytes`) plus, for a dataset in a bucket, the one buffer its upload holds (`inventory.uploadBytes`): 8 MiB by default
-for every provider; a GCS chunk asked is rounded up to 256 KiB as the SDK sends it, an S3 part (5 MiB to
+for every provider; a GCS chunk asked is rounded up to 256 KiB as GCS's resumable upload protocol requires, an S3 part (5 MiB to
 5 GiB) and an Azure block (1 byte to 256 MiB) are exactly the size asked, any other size refused. The allowance is the default row budget's share of the
 memory found (1/16, at least 128 KiB, at most 1 GiB; 128 MiB when no limit is found), whatever `--sort-buffer`
 says: the sort buffer sizes row storage only, and a small one does not starve the writers. [Writer buffers and admission](parquet-output.md#writer-buffers-and-admission)
