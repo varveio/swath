@@ -148,18 +148,14 @@ func (e *Error) text(advice string) string {
 	return s
 }
 
-// Validate checks the continuation contract, including supplied clients.
-// A key-only marker is valid at a prefix boundary; at the last version's
-// key it would skip the rest of that key's history.
+// Validate checks the continuation contract, including supplied clients: a
+// truncated page has a NextKeyMarker. Whether that marker may stand
+// without a NextVersionIdMarker depends on the key it names, which the
+// listing settles from the forms stores send it in (the parser decides
+// nothing about them).
 func (p *VersionPage) Validate() error {
-	if !p.IsTruncated {
-		return nil
-	}
-	if p.NextKeyMarker == "" {
+	if p.IsTruncated && p.NextKeyMarker == "" {
 		return fmt.Errorf("%w: a truncated ListObjectVersions page without a NextKeyMarker", objhttp.ErrInvalidPage)
-	}
-	if n := len(p.Versions); n > 0 && p.Versions[n-1].Key == p.NextKeyMarker && p.NextVersionIDMarker == "" {
-		return fmt.Errorf("%w: a truncated ListObjectVersions page ending at its NextKeyMarker without a NextVersionIdMarker", objhttp.ErrInvalidPage)
 	}
 	return nil
 }

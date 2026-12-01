@@ -47,15 +47,22 @@ type winEntry struct {
 	info winInfo
 }
 
-func (e *winEntry) Name() string               { return e.name }
-func (e *winEntry) IsDir() bool                { return e.mode.IsDir() }
-func (e *winEntry) Type() fs.FileMode          { return e.mode.Type() }
+func (e *winEntry) Name() string { return e.name }
+
+func (e *winEntry) IsDir() bool { return e.mode.IsDir() }
+
+func (e *winEntry) Type() fs.FileMode { return e.mode.Type() }
+
 func (e *winEntry) Info() (fs.FileInfo, error) { return e, nil }
-func (e *winEntry) Mode() fs.FileMode          { return e.mode }
-func (e *winEntry) Sys() any                   { return &e.info }
+
+func (e *winEntry) Mode() fs.FileMode { return e.mode }
+
+func (e *winEntry) Sys() any { return &e.info }
+
 func (e *winEntry) Size() int64 {
 	return int64(e.info.FileSizeHigh)<<32 | int64(e.info.FileSizeLow)
 }
+
 func (e *winEntry) ModTime() time.Time {
 	return time.Unix(0, e.info.LastWriteTime.Nanoseconds())
 }
@@ -379,6 +386,34 @@ func readHandle(path string, ask handleAsk) (handleRead, error) {
 		return out, err
 	}
 	defer windows.CloseHandle(h)
+
+	out, err = readHandleStandard(h)
+	if err != nil {
+		return out, err
+	}
+
+	var flags uint32
+	var bh windows.ByHandleFileInformation
+	switch ask {
+	case askFileID:
+		if err := windows.GetFileInformationByHandle(h, &bh); err != nil {
+			return out, err
+		}
+		out.fileID = handleFileIndex(bh)
+	case askVolume:
+		if windows.GetVolumeInformationByHandle(h, nil, 0, &out.volume, nil, &flags, nil, 0) == nil {
+			out.hasVolume = true
+			if readDirFileIDs && flags&windows.FILE_SUPPORTS_OBJECT_IDS != 0 && flags&windows.FILE_SUPPORTS_OPEN_BY_FILE_ID != 0 &&
+				windows.GetFileInformationByHandle(h, &bh) == nil {
+				out.fileID = handleFileIndex(bh)
+			}
+		}
+	}
+	return out, nil
+}
+
+func readHandleStandard(h windows.Handle) (handleRead, error) {
+	var out handleRead
 	var s struct { // FILE_STANDARD_INFO
 		AllocationSize, EndOfFile int64
 		NumberOfLinks             uint32
@@ -388,24 +423,11 @@ func readHandle(path string, ask handleAsk) (handleRead, error) {
 		return out, err
 	}
 	out.alloc, out.size, out.links, out.dir = s.AllocationSize, s.EndOfFile, s.NumberOfLinks, s.Directory != 0
-	var flags uint32
-	var bh windows.ByHandleFileInformation
-	switch ask {
-	case askFileID:
-		if err := windows.GetFileInformationByHandle(h, &bh); err != nil {
-			return out, err
-		}
-		out.fileID = int64(bh.FileIndexHigh)<<32 | int64(bh.FileIndexLow)
-	case askVolume:
-		if windows.GetVolumeInformationByHandle(h, nil, 0, &out.volume, nil, &flags, nil, 0) == nil {
-			out.hasVolume = true
-			if readDirFileIDs && flags&windows.FILE_SUPPORTS_OBJECT_IDS != 0 && flags&windows.FILE_SUPPORTS_OPEN_BY_FILE_ID != 0 &&
-				windows.GetFileInformationByHandle(h, &bh) == nil {
-				out.fileID = int64(bh.FileIndexHigh)<<32 | int64(bh.FileIndexLow)
-			}
-		}
-	}
 	return out, nil
+}
+
+func handleFileIndex(info windows.ByHandleFileInformation) int64 {
+	return int64(info.FileIndexHigh)<<32 | int64(info.FileIndexLow)
 }
 
 // longPathW gives a path of MAX_PATH or more the extended-length form the

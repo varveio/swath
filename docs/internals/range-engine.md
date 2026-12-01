@@ -84,7 +84,9 @@ asked again as below; an answer that reaches that key settles the claim (it may 
 made), and a service that keeps ending the listing below it omits it (`end_check.young_witnesses`). Young keys
 first never hide older ones: a ladder step, a witness check and the answer asked again each read on past them,
 in pages, as far as 16 pages past the first (`youngPages`), for an older key (which proves the claim wrong) or the witness; a
-witness with an older version or key under it is not young. Past that bound nothing is settled, never
+witness with an older version or key under it is not young. The bound counts pages that hold an entry: an empty page
+that continues is followed as on every path, under the token and progress checks of **Paging** above, since it holds
+no write to chase. Past that bound nothing is settled, never
 taking the claim as true nor its key as young: the first time on a range the chain lists on after the claim,
 as when keys follow (`end_check.young_continued`; the young keys are real, and listing them reaches the older
 key or the witness, if any), and a second time on the range (its split children, a seed's tiles and the
@@ -119,9 +121,13 @@ before the claim was asked again.
 - **A claim contradicted** (`end_check.contradicted`) may be a write or a delete during the run, or a service
   whose listing lags, so the engine asks again, up to three times with the requeue backoff:
   - the witness, by a listing of its own prefix with no `start-after` (the shape those services answer whole):
-    gone (deleted, or written since the run started), the claim goes to a ladder, which finds another witness
-    or confirms it (`end_check.raced_gone`). The greatest witness is never lowered, so a deleted one never
-    stands for a claim;
+    gone (deleted: while a key of any age lies under it, it is there), the claim goes to a ladder, which finds another witness,
+    confirms it, or runs out among young keys and settles nothing (`end_check.raced_gone`). A claim it confirms ends: a key modified since the run started that
+    the run listed past `L` is not asked about there, as it is for a claim with no witness from before the run
+    recorded at all. The greatest witness is never lowered, so a deleted one never stands for a claim. A witness
+    found gone spends one of the three tries, and one found gone at the last is replaced and checked once more,
+    so the omission may come after fewer than three requests asked again, never after more
+    (`TestEndCheckWitnessGoneAfterLastAsk`);
   - the claim, by `start-after=L` (after `L`'s longest accepted prefix, keys up to `L` dropped, when the
     provider refuses `L` as a bound; those pages must ascend and their tokens progress): keys after `L` now,
     the page is not final (`end_check.raced_new_keys`). Only keys from before the run, or a page of later keys
@@ -135,7 +141,9 @@ before the claim was asked again.
 
 A witness that stays while `start-after=L` still ends the listing below it is an omission: the run fails
 with cause `omitted_keys` (`source.ErrOmitted`, `end_check.omitted`), resumable, since the range never
-declared its end. A resume lists it again and checks it the same way.
+declared its end. A resume lists it again and checks it the same way. The check knows a witness only by its
+key: one deleted and written again between each check and each request asked again reads as one that outlived
+them, and stops the run with `omitted_keys` though every answer was true.
 
 **Cost.** On a correct service the check asks nothing again: only ladders, one round trip each, and in group
 mode one request a claim that confirms its last key's versions. On AWS, at
@@ -164,9 +172,12 @@ of the key (on the page, held, or emitted while its group was open) is looked fo
 (`end_check.groups_cut`), answered as keys following the key. The identity must be unique among a key's versions
 and stable across requests: the search takes the first version that carries it, at or before the chain's last,
 so two versions listed together that share one can only make a false stop; an identity that an older version
-took over after the chain's last was deleted could hide a cut. A version written since the chain listed the key
-comes before that one where the service lists versions in the order they were written (S3), whatever time it
-carries, and a deleted version is not looked for, so neither is a cut; that version itself deleted cannot be told
+took over after the chain's last was deleted could hide a cut. S3 reuses one: in a versioning-suspended bucket a
+write to a key (an upload, or a delete's marker) replaces its `null` version with a new, newest one of the same id,
+so where the chain's last version of the key was `null` and the key has others, the confirmation finds the new one
+first and takes the versions after it for a cut: a false stop, as for that version deleted, never a hidden cut. A
+version written since the chain listed the key comes before that one where the service lists versions in the
+order they were written (S3), whatever time it carries, and a deleted version is not looked for, so neither is a cut; that version itself deleted cannot be told
 from a cut and is answered as one (`end_check.group_anchor_gone`, `TestEndCheckLastKeyVersionsDeleted`). On
 Backblaze B2 the premise holds for the order after Swath's repair, which sorts each page (B2's own pages put
 delete markers first): a B2 page cut early in B2's wire order need not be a prefix after the repair, and such a
@@ -185,10 +196,11 @@ the check: a page that ends on `hi` may have cut its versions too (`TestEndCheck
 sequential versions chain emits each page whole, so a contradicted or cut final page there fails the run with
 `omitted_keys` (`end_check.cut_emitted`) rather than going on after a key it may have cut
 (`TestEndCheckResumedSequentialVersions`, `TestEndCheckLastKeyVersionsCut`, `TestVersionsLastKeyCut`): list
-such a run again rather than resume it. Two changes during the run end that way on a correct service, where a
+such a run again rather than resume it. Three changes during the run end that way on a correct service, where a
 range lists the key again and a group emitted in part or the sequential chain stops: the chain's last version
-of the key deleted before the confirmation, and, on B2, which orders a key's versions by `LastModified`, a
-multipart upload begun before that version and completed after the chain listed it.
+of the key deleted before the confirmation; on S3, that version the key's `null` one, replaced by a write to a
+versioning-suspended bucket; and, on B2, which orders a key's versions by `LastModified`, a multipart upload begun
+before that version and completed after the chain listed it.
 On MinIO (2026-11-29) `--all-versions` of 16,000 keys and 16,480 entries listed 13,600 entries at 8 and 64
 workers and 10,201 at page size 2, exit 0, before the check, and stops with `omitted_keys` with it; at one
 worker and page size 1,000 it stays exact (`TestVersionsEarlyFinalPage`, `TestGroupsRegroup`). A journal
@@ -300,9 +312,11 @@ request per tile. A cut coarser than a tile (a counted cut file of one cut per p
 which splits on demand as any range. Reused certificates are cut out of each tile as it is made, one position
 among the spans kept from tile to tile, so a certificate across several tiles is replayed once and every gap
 around it listed. A tile is queued work for the split demand only once admitted, and once the order stage's
-window binds (`Planner.Bound`: it refused a tile; for the rest of the run) idle workers are demand only for a range whose
-remainder holds two tiles or more
-(`split.skipped.window` counts the splits refused for want of other demand). A tile's account (its expected
+window binds (`Planner.Bound`, for the rest of the run: at its first refusal, a worker's or the one the drainer
+forces a tile past; with spill off, not at a refusal before the first rows are measured) idle workers are demand
+only for a range whose estimated remainder holds two tiles or more (a coarse cut's tile, the open frontier while
+its estimate does) or that listed past its prior's count (`seed.from.outrun`), its children included
+(`Engine.demand`; `split.skipped.window` counts the splits refused for want of other demand). A tile's account (its expected
 keys and the keys its ranges listed, for `seed.from.error.*`) opens when it is admitted and is retired into the
 error counters when its last range ends, so the engine holds accounts for the tiles still listing only, and
 `Stats` scans those (`TestPlanAccountsStayBounded`: 3,000 tiles at 8 workers, at most 32 held).

@@ -265,7 +265,8 @@ Notable changes per release. The human summary of the current release is in the
 - `--all-versions` on LocalStack follows its `NextKeyMarker`, which LocalStack sends as the raw key under
   `encoding-type=url`, as sent (`versions.markers_as_sent`): decoded, `p/a+b` became `p/a b` and listed one key
   of three, exit 0, and `p/100%` stalled. A marker that neither decodes nor names the page's last entry now stops
-  the run with exit 1, cause `protocol`.
+  the run with exit 1, cause `protocol`, and so does one that names the page's last version, in any form Swath
+  reads, without a version id marker: the next page would skip the rest of that key's versions.
 - Resuming a run on Tigris or versitygw, an `--all-versions` run on Ceph RGW or LocalStack, or a run on MinIO
   (an `--all-versions` one, or one started within a minute of writes), that an earlier build started keeps what
   that build saved, incomplete ranges included, since a resume checks the run's settings and not the build: list
@@ -297,7 +298,9 @@ Notable changes per release. The human summary of the current release is in the
   and exited 0. Younger keys listed first never hide older ones behind them: the check reads on past them, as
   far as 16 pages; past that the end is not confirmed, never certified: the range lists on once, as when keys
   follow (`end_check.young_continued`), and a second time the run stops (`end_check.unconfirmed`, cause
-  `omitted_keys`, whose message says to list again) rather than certify it or call keys omitted (#265).
+  `omitted_keys`, whose message says to list again) rather than certify it or call keys omitted (#265). A
+  resumed `--sequential --all-versions` chain, and a versions range whose last key it has emitted in part (a key
+  with more versions than a page), cannot list on and stop the first time.
 
 - `swath du --allocated`: the view's heading says `on disk`, not `size`, and the closing line gives the space on
   disk, not the lengths.
@@ -312,6 +315,16 @@ Notable changes per release. The human summary of the current release is in the
   counts in `unsafe_dirs` (the getdents engine counted such a link in `open_errors`). The run report's
   diagnostics gain `dir_opens` (`opened`, `redescents`, `refused`, `failed` by reason, `peak_kept`, `max_kept`).
   Windows is unchanged.
+
+- A run seeded from a counted prior (`--seed-from`) no longer slices its tiles for idle workers depending on
+  whether the drainer or a worker reached the frontier window first. When the window refuses a tile (a window
+  smaller than one tile, as under a small spill cap at the start of a run), the drainer admits it anyway once
+  every other is drained (`window.forced`), but that refusal did not bind the window as a worker's does: when the
+  drainer asked first, the idle workers split the tiles admitted until a worker was refused, and 256 workers sent
+  up to 14 % more requests than one worker for the same 40,000 keys (`split.accepted_bounded`, empty children).
+  The window now binds on either refusal; with spill off, as before, not on a refusal before the first rows are
+  measured. Once it binds, a coarse cut's tile, the open frontier and a range that listed past its prior's count
+  still split for idle workers (#653).
 
 ### Libraries
 

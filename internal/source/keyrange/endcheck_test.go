@@ -130,6 +130,56 @@ func TestEndCheckYoungKeyOnly(t *testing.T) {
 	}
 }
 
+// errRequestCap ends a check that keeps asking.
+var errRequestCap = errors.New("more requests than the check needs")
+
+// TestEndCheckWitnessGoneAfterLastAsk: the witness b/0 stands while the
+// claim after a/1 is asked again three times, the store ending the listing
+// below it each time, and is deleted before it is asked about again; the
+// ladder then finds c/0, from before the run, and the store keeps ending
+// the listing below it. c/0 existed through the three answers, so they
+// omitted it: the run stops, with no request asked again, within a bound of
+// requests (a witness replaced at the last ask once went on asking without
+// end).
+func TestEndCheckWitnessGoneAfterLastAsk(t *testing.T) {
+	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	inner := fetchFrom(newSorted([]string{"a/1", "b/0", "c/0"}, false, 1))
+	var mu sync.Mutex
+	claims, requests := 0, 0
+	fetch := func(ctx context.Context, q *Query) (*Page[Object], error) {
+		claim := q.Prefix == "" && q.After == "a/1" && q.Token == ""
+		mu.Lock()
+		requests++
+		if claim {
+			claims++
+		}
+		over, deleted := requests > 100, claims > endTries // the chain's own page and three asked again
+		mu.Unlock()
+		if over {
+			return nil, errRequestCap
+		}
+		if claim {
+			return &Page[Object]{}, nil
+		}
+		pg, err := inner(ctx, q)
+		if err == nil && deleted {
+			pg.Rows = slices.DeleteFunc(pg.Rows, func(r Row) bool { return r.Key == "b/0" })
+		}
+		return pg, err
+	}
+	p, err := New(Options{Workers: 1}, Description[Object]{Target: "test", Listing: Listing, Unbounded: true}, fetch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.witness(&Page[Object]{Rows: []Row{{Key: "b/0"}}})
+	err = p.expandRange(t.Context(), Range{lo: "a/1", open: true, id: 1, born: fromSeed}, &batches{})
+	if st := p.Stats(); !errors.Is(err, source.ErrOmitted) || !strings.Contains(err.Error(), `"c/0"`) ||
+		st.Get(cEndRacedGone) != 1 || st.Get(cEndAskedAgain) != endTries {
+		t.Fatalf("err %v after %d requests, gone %d, asked again %d: want omitted_keys naming c/0 after %d asked again",
+			err, requests, st.Get(cEndRacedGone), st.Get(cEndAskedAgain), endTries)
+	}
+}
+
 // On a store that answers correctly the check finds nothing to contradict:
 // the same keys, no contradiction and no request asked again, across the
 // keyspaces, worker counts, short pages, the seed and structure probes. Its

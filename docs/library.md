@@ -527,7 +527,7 @@ of its kind.
     collected columns, or whose new manifest a reader would refuse at its default limits;
   - a local listing filtered by anything but `--one-file-system` (which a listing from a held directory keeps to
     as well), one whose metadata tier or columns a listing from a held directory does not read (the `names` tier
-    everywhere, the `links` tier, the `statx` tier off Linux), or one whose scope is not the whole root;
+    everywhere, the `links` tier off Windows, the `statx` tier off Linux), or one whose scope is not the whole root;
   - an object store's listing filtered by anything; one of versions, generations or soft-deleted blobs
     (`--all-versions`); one that collected a column the store's listing does not read; one of another provider,
     bucket, or Azure account or container than `Source`, as its `source` records them; and one whose scope is a

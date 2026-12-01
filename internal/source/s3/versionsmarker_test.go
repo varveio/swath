@@ -187,7 +187,9 @@ func TestVersionsTextMarkerRepaired(t *testing.T) {
 // (Tigris, set back to the key), then decoded as the store's own marker
 // (SeaweedFS's base64, MinIO's suffix, a next key), which is followed as
 // sent. A marker that names no entry and does not decode is an invalid
-// page.
+// page, and so is one that names the page's last version, in any of the
+// first three forms, without a version marker: the key marker alone would
+// skip the rest of that key's versions. A common prefix has none.
 func TestKeyMarker(t *testing.T) {
 	page := func(key, vid, sent, decoded string, encoded bool) *client.VersionPage {
 		return &client.VersionPage{Versions: []client.Version{ver("p/0", "v9", true, false), ver(key, "v1", true, false)}, IsTruncated: true,
@@ -195,6 +197,12 @@ func TestKeyMarker(t *testing.T) {
 	}
 	prefix := page("a", "", "dir+one%2F", "dir one/", true)
 	prefix.CommonPrefixes = []string{"b/", "dir one/"}
+	beforePrefix := page("p/x\x01", "", "p/x\uFFFD", "", false)
+	beforePrefix.CommonPrefixes = []string{"q/"}
+	deleted := page("k", "", "k", "", false)
+	deleted.Versions[1].DeleteMarker = true
+	noID := page("k", "", "k", "", false)
+	noID.Versions[1].VersionID = ""
 	for _, c := range []struct {
 		name string
 		out  *client.VersionPage
@@ -215,17 +223,28 @@ func TestKeyMarker(t *testing.T) {
 		{"minio", page("p/a+b", "v1", "p/a%2Bb%5Bminio_cache%3Av2%5D", "p/a+b[minio_cache:v2]", true), "p/a+b[minio_cache:v2]", markerDecoded},
 		{"next key", page("p/x\x01", "v1", "p/x\x01a", "", false), "p/x\x01a", markerDecoded},
 		{"text, another version", page("p/x\x01", "v0", "p/x\uFFFD", "", false), "p/x\uFFFD", markerDecoded},
-		{"as sent, another version", page("p/100%", "v0", "p/100%", "", true), "", 0},
 	} {
 		got, form, err := keyMarker(c.out)
-		if c.want == "" {
-			if !errors.Is(err, objhttp.ErrInvalidPage) || !strings.Contains(err.Error(), "invalid URL escape") {
-				t.Errorf("%s: %q %v, want an invalid page", c.name, got, err)
-			}
-			continue
-		}
 		if err != nil || got != c.want || form != c.form {
 			t.Errorf("%s: %q form %d (%v), want %q form %d", c.name, got, form, err, c.want, c.form)
+		}
+	}
+	for _, c := range []struct {
+		name, refused string
+		out           *client.VersionPage
+	}{
+		{"as sent, another version", "invalid URL escape", page("p/100%", "v0", "p/100%", "", true)},
+		{"aws, no version", "without a NextVersionIdMarker", page("p/a b", "", "p/a+b", "p/a b", true)},
+		{"unencoded, no version", "without a NextVersionIdMarker", page("k", "", "k", "", false)},
+		{"as sent, no version", "without a NextVersionIdMarker", page("p/a+b", "", "p/a+b", "p/a b", true)},
+		{"text, no version", "without a NextVersionIdMarker", page("p/x\x01", "", "p/x\uFFFD", "", false)},
+		{"text encoded, no version", "without a NextVersionIdMarker", page("p/x\x01", "", "p%2Fx%EF%BF%BD", "p/x\uFFFD", true)},
+		{"delete marker, no version", "without a NextVersionIdMarker", deleted},
+		{"a version without an id, no version", "without a NextVersionIdMarker", noID},
+		{"before a common prefix, no version", "without a NextVersionIdMarker", beforePrefix},
+	} {
+		if got, _, err := keyMarker(c.out); !errors.Is(err, objhttp.ErrInvalidPage) || !strings.Contains(err.Error(), c.refused) {
+			t.Errorf("%s: %q %v, want an invalid page (%s)", c.name, got, err, c.refused)
 		}
 	}
 }
