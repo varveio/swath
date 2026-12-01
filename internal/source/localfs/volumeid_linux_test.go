@@ -26,7 +26,7 @@ func TestVolumeIDMount(t *testing.T) {
 		{"xfs", strings.Replace(good, "ext4", "xfs", 1), nil, true},
 		{"wrong-mount-id", strings.Replace(good, "81 ", "82 ", 1), nil, false},
 		{"wrong-device", strings.Replace(good, "259:1", "259:2", 1), nil, false},
-		{"partial-root", strings.Replace(good, " / ", " /subtree ", 1), nil, false},
+		{"subtree-bind", "81 23 259:1 /subtree /mnt/bind rw - ext4 /dev/root rw", nil, false},
 		{"excluded-type", strings.Replace(good, "ext4", "tmpfs", 1), nil, false},
 		{"disappeared", good, &missing, false},
 		{"replaced", good, &replacement, false},
@@ -124,5 +124,46 @@ func TestVolumeIDLinuxHost(t *testing.T) {
 			}
 			t.Logf("%s: %v", tt.path, got)
 		})
+	}
+}
+
+func TestVolumeIDUUIDLinksRefresh(t *testing.T) {
+	const first = "c957c053-c987-4b47-a32b-fb74b268f3eb"
+	const second = "306ede03-c6a1-4ded-9f9e-1b95a07beeb7"
+	const dev = 1
+	dir := t.TempDir()
+	var probe VolumeProbe
+	device := func(string) (uint64, bool, error) { return dev, true, nil }
+	for _, want := range []string{first, second} {
+		link := filepath.Join(dir, want)
+		if err := os.Symlink("device-alias", link); err != nil {
+			t.Fatal(err)
+		}
+		if got := probe.scan.uuidLinks(t.Context(), dir, device)[dev]; got != want {
+			t.Fatalf("UUID = %q, want %q", got, want)
+		}
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestVolumeIDLinuxSubdirectory(t *testing.T) {
+	root, err := os.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	var fs unix.Statfs_t
+	if err := unix.Fstatfs(int(root.Fd()), &fs); err != nil {
+		t.Fatal(err)
+	}
+	if fs.Type != unix.EXT4_SUPER_MAGIC && fs.Type != unix.XFS_SUPER_MAGIC {
+		t.Skip("temporary directory is outside an ext4 or XFS mount")
+	}
+	var probe VolumeProbe
+	if id, err := probe.ReadVolumeID(t.Context(), root); id != nil || err != nil {
+		t.Fatalf("subdirectory = %v, %v, want nil, nil", id, err)
 	}
 }

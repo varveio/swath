@@ -25,8 +25,7 @@ const (
 // VolumeID contains a kind and a lowercase, hyphenated UUID value.
 type VolumeID = localfs.VolumeID
 
-// VolumeProbe reads volume IDs for one scan. Its zero value is ready to use.
-// Use a fresh probe for a new scan and do not copy a probe after first use.
+// VolumeProbe reads volume IDs. Its zero value is ready to use.
 type VolumeProbe struct {
 	probe localfs.VolumeProbe
 }
@@ -34,6 +33,11 @@ type VolumeProbe struct {
 // ReadVolumeID reads the volume holding an opened directory. It returns nil
 // if the ID is unavailable, ambiguous, unsupported or denied. Cancellation
 // returns the context error. The caller keeps root open and owns its lifetime.
+//
+// On Linux, the directory must be the mount root of a whole ext4 or XFS
+// filesystem. Two mounts of one whole filesystem report one ID.
+// If another mount covers the original, the descriptor still names the mount
+// it was opened on, and its ID is that mount's.
 func (p *VolumeProbe) ReadVolumeID(ctx context.Context, root *os.File) (*VolumeID, error) {
 	return p.probe.ReadVolumeID(ctx, root)
 }

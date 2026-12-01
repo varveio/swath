@@ -13,20 +13,17 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 
 	"golang.org/x/sys/unix"
 )
 
-type volumeScan struct {
-	mu    sync.Mutex
-	links map[uint64]string
-}
+type volumeScan struct{}
 
 func (s *volumeScan) read(ctx context.Context, fd uintptr) *VolumeID {
 	var st unix.Statx_t
 	if err := unix.Statx(int(fd), "", unix.AT_EMPTY_PATH|unix.AT_STATX_DONT_SYNC, unix.STATX_MNT_ID, &st); err != nil ||
-		st.Mask&unix.STATX_MNT_ID == 0 {
+		st.Mask&unix.STATX_MNT_ID == 0 ||
+		st.Attributes_mask&unix.STATX_ATTR_MOUNT_ROOT == 0 || st.Attributes&unix.STATX_ATTR_MOUNT_ROOT == 0 {
 		return nil
 	}
 	mountID := strconv.FormatUint(st.Mnt_id, 10)
@@ -39,7 +36,8 @@ func (s *volumeScan) read(ctx context.Context, fd uintptr) *VolumeID {
 		defer f.Close()
 		return wholeVolumeMount(f, mountID, dev)
 	}, func() string {
-		return s.uuidLinks(ctx)[unix.Mkdev(st.Dev_major, st.Dev_minor)]
+		// /dev/disk/by-uuid is the system's own device UUID table.
+		return s.uuidLinks(ctx, "/dev/disk/by-uuid", blockDeviceNumber)[unix.Mkdev(st.Dev_major, st.Dev_minor)]
 	})
 }
 
@@ -75,26 +73,20 @@ func wholeVolumeMount(r io.Reader, mountID, dev string) string {
 	return ""
 }
 
-func (s *volumeScan) uuidLinks(ctx context.Context) map[uint64]string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.links != nil {
-		return s.links
-	}
-	const dir = "/dev/disk/by-uuid"
+func (*volumeScan) uuidLinks(ctx context.Context, dir string, device func(string) (uint64, bool, error)) map[uint64]string {
 	links, err := os.ReadDir(dir)
 	if err != nil {
-		links = nil
+		return nil
 	}
-	index := indexUUIDLinks(ctx, links, func(name string) (uint64, bool, error) {
-		var st unix.Stat_t
-		err := unix.Stat(filepath.Join(dir, name), &st)
-		return uint64(st.Rdev), st.Mode&unix.S_IFMT == unix.S_IFBLK, err //nolint:unconvert // field type differs by architecture
+	return indexUUIDLinks(ctx, links, func(name string) (uint64, bool, error) {
+		return device(filepath.Join(dir, name))
 	})
-	if ctx.Err() == nil {
-		s.links = index
-	}
-	return index
+}
+
+func blockDeviceNumber(path string) (uint64, bool, error) {
+	var st unix.Stat_t
+	err := unix.Stat(path, &st)
+	return uint64(st.Rdev), st.Mode&unix.S_IFMT == unix.S_IFBLK, err //nolint:unconvert // field type differs by architecture
 }
 
 func indexUUIDLinks(ctx context.Context, links []os.DirEntry, device func(string) (uint64, bool, error)) map[uint64]string {

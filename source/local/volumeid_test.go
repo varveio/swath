@@ -32,6 +32,22 @@ func TestVolumeIDCanceled(t *testing.T) {
 	}
 }
 
+func TestVolumeIDKeepsRootOpen(t *testing.T) {
+	root, err := os.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	var probe local.VolumeProbe
+	if _, err := probe.ReadVolumeID(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := root.Stat(); err != nil {
+		t.Fatalf("caller lost its handle: %v", err)
+	}
+}
+
 func ExampleVolumeProbe_ReadVolumeID() {
 	root, err := os.Open(".")
 	if err != nil {
