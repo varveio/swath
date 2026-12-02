@@ -37,6 +37,10 @@ var errNoCommand = errors.New("the interrupted run stopped before recording its 
 // resume continues the interrupted run in DIR with the command its journal
 // recorded; only the runtime flags may be given again.
 func resume(ctx context.Context, args []string, stdout io.Writer) error {
+	return resumeWith(ctx, args, stdout, nil)
+}
+
+func resumeWith(ctx context.Context, args []string, stdout io.Writer, embed *embedding) error {
 	var o options
 	f := newFlags(&o, true)
 	p, err := parseFlags(f, "resume", args, func(fl *pflag.Flag) error {
@@ -195,7 +199,7 @@ func resume(ctx context.Context, args []string, stdout io.Writer) error {
 	// (registry.Request.Diag) and allows what swath diag does, so a run on
 	// Cloudflare R2 by key ranges continues, also one an earlier build
 	// started with swath list, as the changelog says.
-	return runWith(ctx, command{diag: true}, cmd, stdout, argv, true, att)
+	return runWith(ctx, command{diag: true, embed: embed}, cmd, stdout, argv, true, att)
 }
 
 // renamedFlags are the flags renamed since a journal could record them,

@@ -226,10 +226,9 @@ func (s ListStatus) String() string {
 	return "ListStatus(" + strconv.Itoa(int(s)) + ")"
 }
 
-// ListResult is how a run of List ended. Class, Cause, ExitCode and
-// Resumable (for Source) are the outcome swath list records for the same end, in the run
-// report and in DIR/.swath/error.json (the exit codes and classes of
-// docs/reference/exit-codes.md); ExitCode is what swath list exits with.
+// ListResult is how a run of List or Resume ended. Class, Cause, ExitCode
+// and Resumable come from the command outcome, as recorded in the run
+// report and DIR/.swath/error.json (see docs/reference/exit-codes.md).
 type ListResult struct {
 	Status    ListStatus
 	Class     string // ok, usage, refused, fatal, incomplete, ...
@@ -239,7 +238,7 @@ type ListResult struct {
 	Complete  bool // the output covers its whole scope
 }
 
-// The reasons a run failed that List's error matches with errors.Is. A
+// The reasons a run failed that List and Resume match with errors.Is. A
 // canceled run's error matches its context's error (context.Canceled or
 // context.DeadlineExceeded) instead.
 var (
@@ -259,7 +258,7 @@ var (
 )
 
 // ListError is the error of a run that did not complete. Its message is
-// the one swath list prints; it matches the reasons above with errors.Is
+// the one the command prints; it matches the reasons above with errors.Is
 // and wraps the run's own error, whose text may change in any release.
 type ListError struct {
 	Result ListResult
@@ -296,23 +295,69 @@ func (e *ListError) Unwrap() []error {
 // Stdout or Stderr) leaves the next call its turn. Stderr is written through a goroutine; a line still waiting
 // for a Stderr that does not take it can be written after List returns.
 func List(ctx context.Context, opts ListOptions) (ListResult, error) {
-	stdout, stderr := opts.Stdout, opts.Stderr
+	var held *source.Held
+	if r := opts.Root; r != nil {
+		held = &source.Held{Dir: r.Dir, URI: r.URI, Prefix: r.Prefix}
+	}
+
+	stdout, stderr := listWriters(opts.Stdout, opts.Stderr)
+	end := command.List(ctx, listArgs(&opts), held, stdout, stderr, listProgress(opts.Progress))
+	return listResult(end, held == nil)
+}
+
+// ResumeOptions describes an attempt to continue the run recorded in Dir.
+// For a dataset in a bucket, Dir is its local work directory.
+// Anonymous requests anonymous access. False keeps the recorded setting.
+// Report is this attempt's JSON report destination. Empty omits the report
+// and "-" writes it to Stdout. Writers and Progress work as in ListOptions.
+type ResumeOptions struct {
+	Dir            string
+	Anonymous      bool
+	Report         string
+	Stdout, Stderr io.Writer
+	Progress       func(ListProgress)
+}
+
+// Resume runs swath resume in this process, using ctx for cancellation.
+// It shares List's admission queue and returns the same result and error
+// types. It installs no signal handlers. If a run starts, Resume delivers
+// its final progress after settlement and before returning.
+func Resume(ctx context.Context, opts ResumeOptions) (ListResult, error) {
+	var args []string
+	if opts.Anonymous {
+		args = append(args, "--anonymous")
+	}
+	if opts.Report != "" {
+		args = append(args, "--report="+opts.Report)
+	}
+	if opts.Dir != "" {
+		args = append(args, "--", opts.Dir)
+	}
+
+	stdout, stderr := listWriters(opts.Stdout, opts.Stderr)
+	end := command.Resume(ctx, args, stdout, stderr, listProgress(opts.Progress))
+	return listResult(end, true)
+}
+
+func listWriters(stdout, stderr io.Writer) (io.Writer, io.Writer) {
 	if stdout == nil {
 		stdout = io.Discard
 	}
 	if stderr == nil {
 		stderr = io.Discard
 	}
-	var progress func(inventory.ProgressSnapshot)
-	if opts.Progress != nil {
-		progress = func(s inventory.ProgressSnapshot) { opts.Progress(progressOf(s)) }
+	return stdout, stderr
+}
+
+func listProgress(progress func(ListProgress)) func(inventory.ProgressSnapshot) {
+	if progress == nil {
+		return nil
 	}
-	var held *source.Held
-	if r := opts.Root; r != nil {
-		held = &source.Held{Dir: r.Dir, URI: r.URI, Prefix: r.Prefix}
-	}
-	end := command.List(ctx, listArgs(&opts), held, stdout, stderr, progress)
-	r := ListResult{Status: ListCompleted, Class: end.Class, Cause: end.Cause, ExitCode: end.ExitCode, Resumable: opts.Root == nil && end.Resumable, Complete: end.Complete}
+	return func(s inventory.ProgressSnapshot) { progress(progressOf(s)) }
+}
+
+func listResult(end command.ListEnd, canResume bool) (ListResult, error) {
+	r := ListResult{Status: ListCompleted, Class: end.Class, Cause: end.Cause, ExitCode: end.ExitCode, Resumable: canResume && end.Resumable, Complete: end.Complete}
 	if end.Err == nil {
 		return r, nil
 	}

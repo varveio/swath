@@ -24,7 +24,9 @@ import (
 
 	"github.com/varveio/swath/internal/command"
 	"github.com/varveio/swath/internal/faults"
+	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
+	"github.com/varveio/swath/internal/shapes"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 )
@@ -636,5 +638,109 @@ func TestListPanicReleasesTurn(t *testing.T) {
 	defer cancel()
 	if r, err := List(ctx, ListOptions{Source: src}); err != nil {
 		t.Errorf("the next call: %+v %v", r, err)
+	}
+}
+
+func TestResume(t *testing.T) {
+	s3test.NoCredentials(t)
+	t.Setenv("AWS_ACCESS_KEY_ID", "test-key")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
+	t.Chdir(t.TempDir())
+	const dir = "-inventory"
+	keys := s3test.Keys(10001, 1)
+	bucket := s3test.Handler(s3test.Backend(t, keys))
+	held, published := make(chan struct{}), make(chan struct{})
+	var publishOnce sync.Once
+	var pages atomic.Int64
+	var replay atomic.Bool
+	defer faults.Set(func(point string) error {
+		if point == "renamed" {
+			publishOnce.Do(func() { close(published) })
+		}
+		return nil
+	})()
+	endpoint := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if replay.Load() {
+			if r.Header.Get("Authorization") != "" {
+				t.Error("the resumed request was signed")
+			}
+		} else if r.URL.Query().Get("list-type") == "2" && pages.Add(1) == 8 {
+			select {
+			case <-published:
+				close(held)
+			case <-r.Context().Done():
+				return
+			}
+			<-r.Context().Done()
+			return
+		}
+		bucket.ServeHTTP(w, r)
+	}))
+
+	ctx, stop := context.WithTimeout(context.Background(), 15*time.Second)
+	defer stop()
+	done := make(chan ListResult, 1)
+	go func() {
+		r, _ := List(ctx, ListOptions{Source: "s3://bkt", EndpointURL: endpoint, S3Region: "us-east-1",
+			S3PathStyle: new(true), Workers: 1, Output: dir, PartMaxRows: 100, SortBuffer: 512 << 10})
+		done <- r
+	}()
+	select {
+	case <-held:
+	case r := <-done:
+		t.Fatalf("the request hold did not engage: %+v", r)
+	}
+
+	t.Run("queued cancellation", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		r, err := Resume(ctx, ResumeOptions{Dir: dir})
+		if r.Status != ListCanceled || !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "waiting for another run") {
+			t.Fatalf("queued Resume: %+v, %v", r, err)
+		}
+	})
+	stop()
+	if r := <-done; r.Status != ListCanceled || !r.Resumable {
+		t.Fatalf("interrupted List: %+v", r)
+	}
+
+	replay.Store(true)
+	var out bytes.Buffer
+	var report inventory.Report
+	var final ListProgress
+	var reportErr error
+	r, err := Resume(context.Background(), ResumeOptions{Dir: dir, Anonymous: true, Report: "-", Stdout: &out,
+		Progress: func(p ListProgress) {
+			final = p
+			if p.State == "done" {
+				reportErr = json.Unmarshal(out.Bytes(), &report)
+			}
+		}})
+	want := ListResult{Status: ListCompleted, Class: "ok", Complete: true}
+	if err != nil || r != want {
+		t.Fatalf("Resume: %+v, %v", r, err)
+	}
+	if final.State != "done" || final.RowsRetained == 0 {
+		t.Fatalf("final resume progress: %+v", final)
+	}
+	if reportErr != nil || !report.Invocation.Resume || !report.Outcome.Complete || report.Output.RowsCommitted != int64(len(keys)) {
+		t.Fatalf("report at final progress: %v, outcome %+v, %d committed rows", reportErr, report.Outcome, report.Output.RowsCommitted)
+	}
+
+	if got, err := shapes.DatasetKeys(dir); err != nil || !slices.Equal(got, keys) {
+		t.Fatalf("resumed dataset: got %d keys, want %d in exact order: %v", len(got), len(keys), err)
+	}
+	r, err = Resume(context.Background(), ResumeOptions{Dir: dir})
+	if err != nil || r != want {
+		t.Fatalf("already committed Resume: %+v, %v", r, err)
+	}
+}
+
+func TestResumeMissingDir(t *testing.T) {
+	r, err := Resume(context.Background(), ResumeOptions{Anonymous: true, Report: "-"})
+	var le *ListError
+	if !errors.As(err, &le) || !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), "missing DIR") ||
+		r != (ListResult{Status: ListFailed, Class: "usage", ExitCode: 2}) || le.Result != r {
+		t.Fatalf("Resume without Dir: %+v, %v", r, err)
 	}
 }

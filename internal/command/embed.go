@@ -145,7 +145,7 @@ func (e *embedding) deliver() {
 	}
 }
 
-// listing admits one List at a time: the command keeps its stderr, its
+// listing admits one List or Resume at a time: the command keeps its stderr, its
 // terminal detection and its event log in package state. A call waits for
 // it only as long as its context lets it.
 var listing = make(chan struct{}, 1)
@@ -164,6 +164,19 @@ var listing = make(chan struct{}, 1)
 // is slow, and the final one once the command has ended, before List
 // returns; List waits for it to return.
 func List(ctx context.Context, args []string, held *source.Held, stdout, stderr io.Writer, progress func(inventory.ProgressSnapshot)) ListEnd {
+	return embedded(ctx, held, stdout, stderr, progress, func(e *embedding) error {
+		return runWith(ctx, command{embed: e}, args, stdout, nil, false, nil)
+	})
+}
+
+// Resume runs swath resume args with the same embedding as List.
+func Resume(ctx context.Context, args []string, stdout, stderr io.Writer, progress func(inventory.ProgressSnapshot)) ListEnd {
+	return embedded(ctx, nil, stdout, stderr, progress, func(e *embedding) error {
+		return resumeWith(ctx, args, stdout, e)
+	})
+}
+
+func embedded(ctx context.Context, held *source.Held, stdout, stderr io.Writer, progress func(inventory.ProgressSnapshot), run func(*embedding) error) ListEnd {
 	notRun := func(err error) ListEnd {
 		o := classify(err, nil, "")
 		return ListEnd{Err: err, Class: o.Class, ExitCode: o.ExitCode, Canceled: ctx.Err()}
@@ -180,23 +193,22 @@ func List(ctx context.Context, args []string, held *source.Held, stdout, stderr 
 	e := &embedding{ctx: ctx, progress: progress, held: held}
 	end := func() ListEnd {
 		defer func() { <-listing }() // a panic out of the command too
-		return list(ctx, e, args, stdout, stderr)
+		return embeddedTurn(e, stdout, stderr, run)
 	}()
 	e.deliver()
 	return end
 }
 
-// list is List's turn: the command, run with the package's writers set to
-// stdout and stderr, and its end.
-func list(ctx context.Context, e *embedding, args []string, stdout, stderr io.Writer) ListEnd {
+// embeddedTurn runs the command with the package's writers and settles its result.
+func embeddedTurn(e *embedding, stdout, stderr io.Writer, run func(*embedding) error) ListEnd {
 	azlog.SetListener(nil) // as Main: it quotes request URLs, a SAS included
 	prevErr, prevOut, prevErrFile := errOut, stdoutFile, stderrFile
 	errOut = keyable(stderr)
 	stdoutFile, stderrFile = streamFile(stdout), streamFile(stderr)
 	defer func() { errOut, stdoutFile, stderrFile = prevErr, prevOut, prevErrFile }()
-	err := runWith(ctx, command{embed: e}, args, stdout, nil, false, nil)
+	err := run(e)
 	if e.run == nil {
-		e.canceled = canceledBy(ctx, err) // the command stopped before the run: its error is settled now
+		e.canceled = canceledBy(e.ctx, err) // the command stopped before the run: its error is settled now
 	}
 	o := concluded(err)
 	end := ListEnd{Class: o.Class, Cause: o.Cause, ExitCode: o.ExitCode, Resumable: o.Resumable, Complete: o.Complete}
