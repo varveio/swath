@@ -375,6 +375,7 @@ func (c *linkCheck) missing(row *schema.Row[schema.Ref]) bool {
 type emitter struct {
 	emit            func(listing.WalkBatch) error // nil: none
 	entries, unread int64
+	local           bool
 	// err is Emit's error, which stops the preparation.
 	err error
 
@@ -389,6 +390,17 @@ type emitter struct {
 func (e *emitter) entriesOf(entries []listing.Entry) error {
 	if err := e.flush(); err != nil {
 		return err
+	}
+	// Local live reads retain sub-microsecond timestamps. Emit uses
+	// the precision of the parts written by the same refresh.
+	if e.local && e.emit != nil {
+		for i := range entries {
+			mtime := entries[i].LastModified
+			if mtime != nil && mtime.Nanosecond()%1000 != 0 {
+				stored := mtime.Truncate(time.Microsecond)
+				entries[i].LastModified = &stored
+			}
+		}
 	}
 	if err := e.send(listing.WalkBatch{Entries: entries}); err != nil {
 		return err

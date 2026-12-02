@@ -558,7 +558,7 @@ of its kind.
 - **What was read.** `Emit` (which may be nil) receives the entries read, in batches, serially and borrowed, the
   directory's own first for a local one, so the program counts what it needs from the same read the parts hold; a
   place the listing could not read comes as an `Unread`, in a batch of its own. An error `Emit` returns stops the
-  call.
+  call. Local modification times in `Emit` match the microsecond precision of the parts.
 - **Only proven content.** A listing that failed, did not reach the end of its scope, could not read an entry or
   went on past a place it could not read, or whose row counts do not reconcile from the provider to the parts, is
   `refresh.ErrIncompleteWalk`: try again, or refresh a wider prefix. For an object store a page that failed, its

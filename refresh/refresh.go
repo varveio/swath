@@ -266,7 +266,7 @@ func admit(ctx context.Context, req Request, lister live.Lister, m reader.Metada
 	if m.Collected != nil {
 		columns = m.Collected.Columns
 	}
-	return &reading{l: l, rule: rule, prefix: prefix, budget: budget, emitter: emitter{emit: req.Emit}, links: linksOf(l.Schema(), columns)}, ranges, nil
+	return &reading{l: l, rule: rule, prefix: prefix, budget: budget, emitter: emitter{emit: req.Emit, local: rule == entryKeys}, links: linksOf(l.Schema(), columns)}, ranges, nil
 }
 
 // check refuses a malformed request with listing.ErrInvalidRequest, before

@@ -338,6 +338,60 @@ func TestEmitAndAbsent(t *testing.T) {
 	}
 }
 
+func TestEmitMatchesPartModificationTime(t *testing.T) {
+	ctx := t.Context()
+	root := filepath.Join(t.TempDir(), "tree")
+	mk(t, root, "f/file")
+	ds := listTree(t, root)
+	src := openSource(t, root)
+	first := initialDigest(t, ds)
+
+	keys := []string{"f/", "f/file"}
+	when := time.Unix(1_700_000_000, 123456700).UTC()
+	for _, key := range keys {
+		path := filepath.Join(root, key)
+		if err := os.Chtimes(path, when, when); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.ModTime(); got.Nanosecond()%1000 == 0 {
+			t.Skipf("%s: filesystem did not retain sub-microsecond mtime: %s", key, got)
+		}
+	}
+
+	emitted := make(map[string]time.Time)
+	res, err := refresh.Prepare(ctx, refresh.Request{
+		Source: src, DatasetDir: ds, BaseManifestSHA256: first, Prefix: []byte("f/"),
+		Emit: func(batch listing.WalkBatch) error {
+			for _, entry := range batch.Entries {
+				if entry.LastModified != nil {
+					emitted[string(entry.Key)] = *entry.LastModified
+				}
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	version := openVersion(t, ds, res.ManifestSHA256)
+	for _, key := range keys {
+		// A directory lookup takes the key without its trailing slash.
+		row, err := version.Lookup(ctx, []byte(strings.TrimSuffix(key, "/")))
+		if err != nil || row.State != listing.LookupPresent || row.Entry.LastModified == nil {
+			t.Fatalf("%s: snapshot lookup = %+v, %v, want a modification time", key, row, err)
+		}
+		got, ok := emitted[key]
+		if !ok || !got.Equal(*row.Entry.LastModified) {
+			t.Errorf("%s: Emit time = %s (present: %t), part time = %s", key, got.Format(time.RFC3339Nano), ok, row.Entry.LastModified.Format(time.RFC3339Nano))
+		}
+	}
+}
+
 // TestAncestorMissing: a directory above the walked one that is absent or
 // not a directory is ErrIncompleteWalk, and no version is written.
 func TestAncestorMissing(t *testing.T) {
