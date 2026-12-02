@@ -119,3 +119,23 @@ func TestExcludeStoredSpelling(t *testing.T) {
 		t.Fatalf("a new name: left out %q", got)
 	}
 }
+
+func TestExcludeOutputDirectory(t *testing.T) {
+	root := t.TempDir()
+	mk(t, root, "work/out/data", false)
+	t.Chdir(filepath.Join(root, "work"))
+
+	for _, path := range []string{"out", filepath.Join(root, "work", "out")} {
+		o := pruneOpen(t, root, Options{Skip: map[string]bool{"other/": true}})
+		if err := o.Exclude(path); err != nil {
+			t.Fatal(err)
+		}
+		coverage := o.Report().Coverage
+		if want := []string{"other/", "work/out/"}; !slices.Equal(coverage.Exclusions, want) {
+			t.Errorf("%q: exclusions = %q, want %q", path, coverage.Exclusions, want)
+		}
+		if want := []string{"work/out/"}; !slices.Equal(coverage.OwnOutputExclusions, want) {
+			t.Errorf("%q: own output exclusions = %q, want %q", path, coverage.OwnOutputExclusions, want)
+		}
+	}
+}

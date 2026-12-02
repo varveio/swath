@@ -67,8 +67,9 @@ func BlocksMayLack(f Fields) bool { return f == Statx || dirBlocks && (f == Stat
 // listing. It chooses no writer; the command joins it with one
 // (internal/cli).
 type Opened struct {
-	bound bind.Bound[Entry]
-	p     *Provider
+	bound               bind.Bound[Entry]
+	p                   *Provider
+	ownOutputExclusions map[string]bool
 }
 
 // Open validates root, a directory or a file, and opens it with opt (New);
@@ -203,7 +204,14 @@ func (o *Opened) Exclude(path string) error {
 		if o.p.opt.Skip == nil {
 			o.p.opt.Skip = map[string]bool{}
 		}
-		o.p.opt.Skip[o.p.base+key] = true
+		key = o.p.base + key
+		o.p.opt.Skip[key] = true
+		if key != "/" && strings.HasSuffix(key, "/") {
+			if o.ownOutputExclusions == nil {
+				o.ownOutputExclusions = make(map[string]bool)
+			}
+			o.ownOutputExclusions[key] = true
+		}
 	}
 	return nil
 }
@@ -267,6 +275,18 @@ func (o *Opened) rootInfo() (fs.FileInfo, error) {
 func (o *Opened) below(rfi fs.FileInfo, path string) (rel string, inside bool, err error) {
 	if o.p.held != nil {
 		return dataset.LocateBelow(rfi, path)
+	}
+	if runtime.GOOS != "windows" && !filepath.IsAbs(path) {
+		// Keep the spelling until LocateInside resolves symlinks. On POSIX,
+		// cleaning link/.. first could locate a different directory.
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", false, err
+		}
+		if !os.IsPathSeparator(wd[len(wd)-1]) {
+			wd += string(os.PathSeparator)
+		}
+		path = wd + path
 	}
 	return dataset.LocateInside(o.p.root, path)
 }
@@ -339,6 +359,7 @@ func (o *Opened) Report() source.Report {
 	unreadable := st.Errors() - st.ReadlinkErrors - st.Vanished
 	cov := source.Coverage{Target: o.Locator().Root, Prefix: o.p.base + o.p.prefix, Complete: unreadable == 0, StopReason: source.StopEndOfScope, Unreadable: unreadable}
 	cov.Exclusions = slices.Sorted(maps.Keys(o.p.opt.Skip))
+	cov.OwnOutputExclusions = slices.Sorted(maps.Keys(o.ownOutputExclusions))
 	if o.p.opt.OneFilesystem {
 		// The tree is listed only as far as its filesystem reaches; the
 		// manifest records it so an application can tell.
