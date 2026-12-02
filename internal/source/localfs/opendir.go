@@ -7,6 +7,8 @@ package localfs
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,6 +36,9 @@ func OpenAbsoluteDirectory(ctx context.Context, path string, read bool) (*os.Fil
 			return nil, stop
 		}
 		if err != nil {
+			if errors.Is(err, errSymlink) {
+				err = withDirectoryLink(err)
+			}
 			return nil, &os.PathError{Op: "open directory", Path: path, Err: err}
 		}
 		if i == len(names) {
@@ -52,6 +57,11 @@ func OpenAbsoluteDirectory(ctx context.Context, path string, read bool) (*os.Fil
 		current.Close()
 		current = next
 	}
+}
+
+func withDirectoryLink(err error) error {
+	// A zero precision wraps the sentinel without changing the message.
+	return fmt.Errorf("%w%.0w", err, listing.ErrLink)
 }
 
 func directoryComponents(path string) (string, []string, error) {
