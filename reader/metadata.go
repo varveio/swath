@@ -55,6 +55,12 @@ type Metadata struct {
 	// the listing did not measure it (a platform without a measurement, a
 	// failed call, a filesystem that reports no size).
 	Filesystem *FilesystemSpace
+	// RootDirectory is extensions.swath.root_directory: the facts of a
+	// local source's root directory itself, which the dataset has no row
+	// for, read from the directory the listing held. Nil for a remote
+	// source, a root listed by its path, a manifest written before
+	// listings recorded it, and when no fact could be read.
+	RootDirectory *RootDirectory
 	// WrittenBy is extensions.swath.written_by: the swath build that wrote
 	// the manifest. Nil for a manifest written before builds recorded it.
 	WrittenBy *WrittenBy
@@ -113,6 +119,16 @@ type FilesystemSpace struct {
 	// Windows, within the caller's quota.
 	AvailableBytes *int64     `json:"available_bytes"`
 	MeasuredAt     *time.Time `json:"measured_at"`
+}
+
+// RootDirectory is a local source's root directory's own facts, as the
+// listing read them from the directory it held. Each is nil when unknown.
+type RootDirectory struct {
+	// Dev is its device, as the dev column states an entry's.
+	Dev *uint64 `json:"dev"`
+	// AllocatedBytes is the directory's own allocation, as the
+	// allocated_bytes column states an entry's; 0 is a real value.
+	AllocatedBytes *int64 `json:"allocated_bytes"`
 }
 
 // SourceInfo is what was listed.
@@ -211,6 +227,7 @@ func ParseMetadata(m seekparquet.Metadata) (Metadata, error) {
 		CommittedObjectBytes  *int64           `json:"committed_object_bytes"`
 		Filesystem            *FilesystemSpace `json:"filesystem"`
 		WrittenBy             *WrittenBy       `json:"written_by"`
+		RootDirectory         *RootDirectory   `json:"root_directory"`
 		RefreshedRanges       []RefreshedRange `json:"refreshed_ranges"`
 		InitialManifestSHA256 *string          `json:"initial_manifest_sha256"`
 	}
@@ -224,6 +241,7 @@ func ParseMetadata(m seekparquet.Metadata) (Metadata, error) {
 	out.Swath, out.PublishedAt, out.Source, out.Scope, out.Coverage, out.CommittedObjectBytes = true, x.PublishedAt, x.Source, x.Scope, x.Coverage, x.CommittedObjectBytes
 	out.Collected, out.Filesystem, out.WrittenBy = x.Collected, x.Filesystem, x.WrittenBy
 	out.RefreshedRanges, out.InitialManifestSHA256 = x.RefreshedRanges, x.InitialManifestSHA256
+	out.RootDirectory = x.RootDirectory
 	return out, nil
 }
 

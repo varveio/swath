@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -516,6 +517,50 @@ func TestManifestFilesystem(t *testing.T) {
 		}
 		if (back.Filesystem == nil) != (want == nil) || want != nil && *back.Filesystem != *want {
 			t.Fatalf("%+v: read back %+v", want, back.Filesystem)
+		}
+		again, err := json.Marshal(back)
+		if err != nil || !bytes.Equal(again, b) {
+			t.Fatalf("rewritten: %v\n%s\n%s", err, again, b)
+		}
+	}
+}
+
+// TestManifestRootDirectory: extensions.swath.root_directory is written
+// when the source read a fact of its root, a known 0 allocation included,
+// each unknown fact and the whole unknown member left out; it reads back
+// as written, and a manifest read and written again keeps it byte for byte.
+func TestManifestRootDirectory(t *testing.T) {
+	dev, zero, alloc := uint64(2049), int64(0), int64(4096)
+	for _, c := range []struct {
+		root *RootDirectory
+		json string // "": no member
+	}{
+		{nil, ""},
+		{&RootDirectory{Dev: &dev, AllocatedBytes: &alloc}, `{"dev":2049,"allocated_bytes":4096}`},
+		{&RootDirectory{AllocatedBytes: &zero}, `{"allocated_bytes":0}`},
+		{&RootDirectory{Dev: &dev}, `{"dev":2049}`},
+	} {
+		meta := Meta{SchemaID: id, Source: Source{Kind: "local", URI: "/data"}, Scope: Scope{Kind: "whole"},
+			Coverage: Coverage{Complete: true, StopReason: "end_of_scope"}, RootDirectory: c.root}
+		b, err := json.Marshal(newManifest(meta, nil, func(int, Part) string { return "" }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var raw struct {
+			Extensions map[string]map[string]json.RawMessage `json:"extensions"`
+		}
+		if err := json.Unmarshal(b, &raw); err != nil {
+			t.Fatal(err)
+		}
+		if got, has := raw.Extensions["swath"]["root_directory"]; has != (c.json != "") || string(got) != c.json {
+			t.Fatalf("root_directory %s (present %v), want %q", got, has, c.json)
+		}
+		var back Manifest
+		if err := json.Unmarshal(b, &back); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(back.RootDirectory, c.root) {
+			t.Fatalf("read back %+v, want %+v", back.RootDirectory, c.root)
 		}
 		again, err := json.Marshal(back)
 		if err != nil || !bytes.Equal(again, b) {

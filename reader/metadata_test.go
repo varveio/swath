@@ -6,6 +6,7 @@ package reader
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -69,6 +70,22 @@ func TestParseMetadata(t *testing.T) {
 	m, err = ParseMetadata(manifestWith(`{"swath": {"version": 1, "filesystem": {"total_bytes": 100, "free_bytes": 0, "available_bytes": 0}}}`))
 	if f := m.Filesystem; err != nil || f == nil || f.FreeBytes == nil || *f.FreeBytes != 0 || f.AvailableBytes == nil || *f.AvailableBytes != 0 {
 		t.Fatalf("a full filesystem %+v, %v", f, err)
+	}
+
+	// root_directory: absent (a manifest written before it) or null is
+	// nil; each fact is independently optional; a 0 allocation is a value.
+	for _, ext := range []string{`{"swath": {"version": 1}}`, `{"swath": {"version": 1, "root_directory": null}}`} {
+		if m, err := ParseMetadata(manifestWith(ext)); err != nil || m.RootDirectory != nil {
+			t.Fatalf("%s: %+v, %v", ext, m.RootDirectory, err)
+		}
+	}
+	m, err = ParseMetadata(manifestWith(`{"swath": {"version": 1, "root_directory": {"dev": 18446744073709551615, "allocated_bytes": 4096}}}`))
+	if r := m.RootDirectory; err != nil || r == nil || r.Dev == nil || *r.Dev != math.MaxUint64 || r.AllocatedBytes == nil || *r.AllocatedBytes != 4096 {
+		t.Fatalf("root_directory %+v, %v", r, err)
+	}
+	m, err = ParseMetadata(manifestWith(`{"swath": {"version": 1, "root_directory": {"allocated_bytes": 0}}}`))
+	if r := m.RootDirectory; err != nil || r == nil || r.Dev != nil || r.AllocatedBytes == nil || *r.AllocatedBytes != 0 {
+		t.Fatalf("a known zero allocation %+v, %v", r, err)
 	}
 
 	// committed_object_bytes 0 is a total (a dataset of empty objects, or of none);
