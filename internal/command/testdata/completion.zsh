@@ -399,6 +399,36 @@ _swath_show() {
         '1:directory:_files -/'
 }
 
+_swath_import() {
+    _arguments \
+        '--all-versions[every version and delete marker (s3-versions/v1), not the current objects]' \
+        '--anonymous[read an s3:// SOURCE unsigned (a public bucket)]' \
+        '--buckets=[the range mode'\''s key ranges (default: by the report'\''s size, at least 16)]:N: ' \
+        '--color=[color progress, closing lines, the help and du'\''s view]:value:(auto always never)' \
+        '--duckdb=[the duckdb command line (1.5 or later) the range, direct and ORC paths run]:COMMAND: ' \
+        '--endpoint-url=[an S3-compatible endpoint for an s3:// SOURCE (path-style)]:URL: ' \
+        '--log-format=[stderr as text, or json: one JSON object per line]:value:(text json)' \
+        '--mode=[how rows are put in order: auto streams, and sorts by range when it must]:value:(auto stream range direct)' \
+        '(-o --output)'{-o+,--output=}'[the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)]:PATH:_files' \
+        '--output-azure-sas-token=[a shared access signature for an Azure -o]:TOKEN: ' \
+        '--output-endpoint-url=[the endpoint of a bucket -o (default: the provider'\''s)]:URL: ' \
+        '--output-gcs-credentials-file=[credentials for a GCS -o (default: Application Default Credentials)]:FILE:_files' \
+        '--output-s3-profile=[the shared config profile an S3 -o takes credentials (and region) from]:NAME: ' \
+        '--output-s3-region=[the region of an S3 -o]:NAME: ' \
+        '--overwrite[replace a previous dataset in a local -o]' \
+        '--part-size=[the encoded size a part is cut at]:SIZE: ' \
+        '--prefix=[the report configuration'\''s prefix filter: the dataset'\''s scope]:PREFIX: ' \
+        '(-q --quiet)'{-q,--quiet}'[no warnings, no automatic progress or closing lines (-qq: no errors)]' \
+        '--report=[write the import'\''s JSON report to FILE (- for stdout)]:FILE:_files' \
+        '--s3-region=[the region of an s3:// SOURCE'\''s bucket (default: us-east-1)]:NAME: ' \
+        '--scratch=[where staged files and sort spill go (default: in the output'\''s workspace)]:DIR:_files -/' \
+        '--seed-from=[the range mode'\''s key ranges from a dataset of the bucket (its cuts.txt), not a sample]:PATH:_files' \
+        '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
+        '(-j --workers)'{-j+,--workers=}'[files read, runs encoded and duckdb threads at once]:N: ' \
+        '(-h --help)'{-h,--help}'[print help]' \
+        '1:source:_swath_source'
+}
+
 _swath_diag() {
     local context state state_descr line
     typeset -A opt_args
@@ -433,6 +463,7 @@ _swath() {
             'du:total SOURCE'\''s objects and bytes, per prefix down to -d levels'
             'resume:continue an interrupted run'
             'show:show a dataset or an interrupted run'
+            'import:convert an S3 Inventory report into a dataset'
             'diag:list or count with the diagnostic options (experiments, comparisons)'
             'completion:print a shell completion script (bash, zsh, fish)'
             'help:show a command'\''s help (swath help COMMAND)'
@@ -446,7 +477,7 @@ _swath() {
         resume) _swath_resume;;
         show) _swath_show;;
         diag) _swath_diag;;
-        help) _arguments '1:command:(list ls du resume show diag completion help version)';;
+        help) _arguments '1:command:(list ls du resume show import diag completion help version)';;
         completion) _arguments '1:shell:(bash zsh fish)';;
         esac;;
     esac

@@ -1,0 +1,127 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+// Package importer holds what converting a store's own inventory report
+// into a Swath dataset needs whatever the store: the duckdb command line
+// runner the range and direct paths sort with, the stream path's overlap
+// rules, the splitters a prior dataset's cuts give, and the errors and
+// report fields every importer shares. A store's importer is its
+// directory below (internal/importer/s3: S3 Inventory).
+package importer
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/varveio/swath/internal/jsontime"
+	"github.com/varveio/swath/internal/source"
+)
+
+// ErrMalformed marks an inventory value that cannot be imported: a key
+// that is empty, not UTF-8, too long or badly encoded, a value that does
+// not parse, a required flag that is null, or an entry of another bucket.
+var ErrMalformed = errors.New("malformed inventory entry")
+
+// ErrDuplicateVersion is a key listed twice with one version ID (null
+// included): the inventory repeats an entry.
+var ErrDuplicateVersion = errors.New("an entry is listed twice")
+
+// OrderError is a row out of order: its key sorts before the previous
+// row's, or (current objects) repeats it.
+type OrderError struct {
+	Prev, Key string
+	Repeat    bool
+}
+
+func (e *OrderError) Error() string {
+	if e.Repeat {
+		return fmt.Sprintf("key %.64q repeats", e.Key)
+	}
+	return fmt.Sprintf("key %.64q sorts before the previous key %.64q", e.Key, e.Prev)
+}
+
+// FallbackError ends the stream path: the files are not sorted and
+// disjoint enough to repair locally. With --mode auto the import sorts by
+// range instead; --mode stream fails with it.
+type FallbackError struct{ Reason string }
+
+func (e *FallbackError) Error() string { return "stream mode: " + e.Reason }
+
+// MaxClusterRuns is the most runs the stream path merges into one.
+const MaxClusterRuns = 8
+
+// Widespread reports whether n of total files or runs overlapping is past
+// local repair: more than MaxClusterRuns, and more than a tenth.
+func Widespread(n, total int) bool { return n > MaxClusterRuns && n*10 > total }
+
+// Overlapping are the groups of runs (sorted by first key; span gives a
+// run's first and last keys) whose key ranges overlap or touch, by their
+// indexes: a run that starts at or before the furthest last key of the
+// runs before it joins their group. A group of one is not returned.
+// Touching runs share a key, which no two parts may.
+func Overlapping[R any](runs []R, span func(R) (lo, hi string)) [][]int {
+	var out [][]int
+	var cur []int
+	var hi string
+	for i, r := range runs {
+		lo, rhi := span(r)
+		if i > 0 && lo <= hi {
+			if len(cur) == 0 {
+				cur = []int{i - 1}
+			}
+			cur = append(cur, i)
+			hi = max(hi, rhi)
+			continue
+		}
+		if len(cur) > 1 {
+			out = append(out, cur)
+		}
+		cur, hi = nil, rhi
+	}
+	if len(cur) > 1 {
+		out = append(out, cur)
+	}
+	return out
+}
+
+// SeedSplitters are n-1 splitters of about equal rows from a prior
+// dataset's counted cuts: the first cut at or past each n-th of its rows.
+func SeedSplitters(cuts []source.Cut, n int) []string {
+	var total int64
+	for _, c := range cuts {
+		total += c.Rows
+	}
+	var out []string
+	var cum int64
+	j := 1
+	for _, c := range cuts {
+		cum += c.Rows
+		for j < n && cum*int64(n) >= total*int64(j) {
+			if len(out) == 0 || c.Key > out[len(out)-1] {
+				out = append(out, c.Key)
+			}
+			j++
+		}
+	}
+	// The last cut is the prior dataset's last key: a splitter there
+	// would leave the last bucket only the keys past it.
+	if len(out) > 0 && len(cuts) > 0 && out[len(out)-1] == cuts[len(cuts)-1].Key {
+		out = out[:len(out)-1]
+	}
+	return out
+}
+
+// DuckDBInfo is the duckdb command line an import ran.
+type DuckDBInfo struct {
+	Path    string `json:"path"`
+	Version string `json:"version"`
+}
+
+// Timings are an import's phases, in milliseconds.
+type Timings struct {
+	StartedAt jsontime.Time `json:"started_at"`
+	StageMs   int64         `json:"stage_ms"`
+	ConvertMs int64         `json:"convert_ms"`
+	PublishMs int64         `json:"publish_ms"`
+	WallMs    int64         `json:"wall_ms"`
+}

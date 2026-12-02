@@ -1,0 +1,875 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package s3
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/md5"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/parquet-go/parquet-go"
+	seekparquet "github.com/varveio/seekparquet/go"
+
+	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/objfile/s3/s3fake"
+	"github.com/varveio/swath/reader"
+)
+
+// The CSV inventories' columns: current objects, and every version with
+// the extra fields.
+const (
+	currentCols  = "Bucket, Key, Size, LastModifiedDate, ETag, StorageClass"
+	versionsCols = "Bucket, Key, VersionId, IsLatest, IsDeleteMarker, Size, LastModifiedDate, ETag, StorageClass, IsMultipartUploaded, ReplicationStatus, ObjectLockRetainUntilDate"
+)
+
+const testBucket = "src-bucket"
+
+// csvLine is one CSV inventory line, every field quoted as S3 writes it.
+func csvLine(fields ...string) string {
+	q := make([]string, len(fields))
+	for i, f := range fields {
+		q[i] = `"` + strings.ReplaceAll(f, `"`, `""`) + `"`
+	}
+	return strings.Join(q, ",")
+}
+
+// cur is a current-objects line for key (raw: as the CSV holds it,
+// percent-encoded).
+func cur(key string, size int) string {
+	return csvLine(testBucket, key, fmt.Sprint(size), "2026-11-30T10:00:00.000Z", `"etag-`+key+`"`, "STANDARD")
+}
+
+// ver is a versions line.
+func ver(key, vid string, latest, marker bool, size, minute int) string {
+	sz := fmt.Sprint(size)
+	return csvLine(testBucket, key, vid, fmt.Sprint(latest), fmt.Sprint(marker), sz, fmt.Sprintf("2026-11-30T10:%02d:00.000Z", minute), "etag", "STANDARD", "false", "", "")
+}
+
+// writeInventory writes a CSV inventory: a manifest.json in dir and one
+// .csv.gz in dir/data per file, its lines as given. It returns dir.
+func writeInventory(t *testing.T, dir, cols string, files ...[]string) string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	type file struct {
+		Key  string `json:"key"`
+		Size int    `json:"size"`
+		MD5  string `json:"MD5checksum"`
+	}
+	list := []file{} // "files": [] for no files: an empty bucket's report
+	for i, lines := range files {
+		var b bytes.Buffer
+		zw := gzip.NewWriter(&b)
+		for _, l := range lines {
+			fmt.Fprintln(zw, l)
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		name := fmt.Sprintf("f%03d.csv.gz", i)
+		if err := os.WriteFile(filepath.Join(dir, "data", name), b.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		sum := md5.Sum(b.Bytes())
+		list = append(list, file{"inv/" + testBucket + "/cfg/data/" + name, b.Len(), hex.EncodeToString(sum[:])})
+	}
+	m, err := json.Marshal(map[string]any{"sourceBucket": testBucket, "destinationBucket": "arn:aws:s3:::inv", "fileFormat": "CSV",
+		"fileSchema": cols, "creationTimestamp": "1764496800000", "files": list})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), m, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// importInto runs an import of src into a fresh directory with o's options.
+func importInto(t *testing.T, src string, o Options) (string, *Report, error) {
+	t.Helper()
+	o.Source = src
+	if o.Out == "" {
+		o.Out = filepath.Join(t.TempDir(), "out")
+	}
+	if o.Workers == 0 {
+		o.Workers = 4
+	}
+	rep, err := Run(context.Background(), o)
+	return o.Out, rep, err
+}
+
+// row is a dataset row as the public reader decodes it.
+type row struct {
+	key    string
+	values map[string]seekparquet.Value
+}
+
+// scan reads the dataset in dir with the public reader, its schema
+// checked: every row's key and the named columns.
+func scan(t *testing.T, dir string, cols ...string) []row {
+	t.Helper()
+	ctx := context.Background()
+	d, err := reader.OpenDir(ctx, dir, seekparquet.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if err := d.CheckSchema(ctx); err != nil {
+		t.Fatalf("CheckSchema: %v", err)
+	}
+	var out []row
+	err = d.SeekParquet().Scan(ctx, seekparquet.Query{Columns: cols}, nil, func(b *seekparquet.Batch) error {
+		for i := range b.Len() {
+			r := b.Row(i)
+			v := map[string]seekparquet.Value{}
+			for j, c := range r.Columns {
+				v[c] = r.Values[j].Clone()
+			}
+			out = append(out, row{string(r.Key), v})
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func keysOf(rows []row) []string {
+	var k []string
+	for _, r := range rows {
+		k = append(k, r.key)
+	}
+	return k
+}
+
+// noScratch fails when the import left a file in its workspace other than
+// the lock a listing leaves too: a run, a spool, a staged file.
+func noScratch(t *testing.T, out string) {
+	t.Helper()
+	err := filepath.WalkDir(filepath.Join(out, dataset.Workspace), func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && d.Name() != "lock" {
+			return fmt.Errorf("left in the workspace: %s", p)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readManifest(t *testing.T, dir string) map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, dataset.ManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestPercentDecode(t *testing.T) {
+	for _, c := range []struct {
+		in, want string
+		bad      bool
+	}{
+		{in: "plain/key", want: "plain/key"},
+		{in: "a+b", want: "a+b"},     // a literal '+' is a '+', not a space
+		{in: "a%2Bb", want: "a+b"},   // %2B is '+'
+		{in: "a%2bb", want: "a+b"},   // lower-case hex
+		{in: "a%20b", want: "a b"},   // %20 is a space
+		{in: "a%252F", want: "a%2F"}, // decoded once, not twice
+		{in: "%C3%A9t%C3%A9", want: "été"},
+		{in: "%00x", want: "\x00x"},
+		{in: "%FF", want: "\xff"}, // decodes; checkKey refuses the invalid UTF-8
+		{in: "%GG", bad: true},
+		{in: "a%2", bad: true},
+		{in: "a%", bad: true},
+		{in: "%%41", bad: true},
+	} {
+		got, err := percentDecode(nil, []byte(c.in))
+		switch {
+		case c.bad && !errors.Is(err, importer.ErrMalformed):
+			t.Errorf("%q: %q, %v; want importer.ErrMalformed", c.in, got, err)
+		case !c.bad && (err != nil || string(got) != c.want):
+			t.Errorf("%q: %q, %v; want %q", c.in, got, err, c.want)
+		}
+	}
+}
+
+// TestCSVKeys: keys are decoded exactly once, end to end; two spellings
+// of one key are one key (a duplicate); a malformed escape, a key that is
+// not UTF-8, an empty key or one over 1,024 bytes fails the import.
+func TestCSVKeys(t *testing.T) {
+	src := writeInventory(t, t.TempDir(), currentCols, []string{cur("a+b", 1), cur("a%20b", 2), cur("a%252F", 3), cur("%C3%A9", 5)})
+	out, _, err := importInto(t, src, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := keysOf(scan(t, out)), []string{"a b", "a%2F", "a+b", "é"}; !slices.Equal(got, want) {
+		t.Fatalf("keys %q, want %q", got, want)
+	}
+	for name, c := range map[string]struct {
+		lines []string
+		want  error
+	}{
+		"same key twice": {[]string{cur("a+b", 1), cur("a%2Bb", 2)}, &importer.OrderError{}},
+		"malformed":      {[]string{cur("a%GG", 1)}, importer.ErrMalformed},
+		"invalid UTF-8":  {[]string{cur("a%FF", 1)}, importer.ErrMalformed},
+		"empty key":      {[]string{cur("", 1)}, importer.ErrMalformed},
+		"1025-byte key":  {[]string{cur(strings.Repeat("k", MaxKeyBytes+1), 1)}, importer.ErrMalformed},
+		"another bucket": {[]string{csvLine("other", "k", "1", "2026-11-30T10:00:00Z", "e", "STANDARD")}, importer.ErrMalformed},
+		"field count":    {[]string{csvLine(testBucket, "k", "1")}, importer.ErrMalformed},
+		"bad size":       {[]string{csvLine(testBucket, "k", "x", "2026-11-30T10:00:00Z", "e", "STANDARD")}, importer.ErrMalformed},
+		"bad time":       {[]string{csvLine(testBucket, "k", "1", "yesterday", "e", "STANDARD")}, importer.ErrMalformed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := writeInventory(t, t.TempDir(), currentCols, c.lines)
+			out, _, err := importInto(t, src, Options{Mode: ModeStream})
+			var oe *importer.OrderError
+			if _, isOrder := c.want.(*importer.OrderError); isOrder && !errors.As(err, &oe) || !isOrder && !errors.Is(err, c.want) {
+				t.Fatalf("err %v, want %v", err, c.want)
+			}
+			if dataset.Committed(out) {
+				t.Fatal("a failed import committed a dataset")
+			}
+		})
+	}
+	if len(strings.Repeat("k", MaxKeyBytes)) != 1024 {
+		t.Fatal("MaxKeyBytes")
+	}
+}
+
+// TestOrderer: current objects take strictly ascending keys; versions take
+// a key's rows together in any order, and put them in S3's order.
+func TestOrderer(t *testing.T) {
+	collect := func(versions bool, rows ...Row) ([]Row, error) {
+		var got []Row
+		o := orderer{versions: versions, emit: func(r []Row) error { got = append(got, r...); return nil }}
+		for _, r := range rows {
+			if err := o.add([]Row{r}); err != nil {
+				return got, err
+			}
+		}
+		return got, o.flush()
+	}
+	k := func(key string) Row { return Row{Key: key} }
+	v := func(key, id string, latest bool, mtime int64) Row {
+		return Row{Key: key, Data: Object{VersionID: id, IsLatest: latest, Mtime: mtime, HasMtime: true}}
+	}
+	var oe *importer.OrderError
+	if _, err := collect(false, k("a"), k("b"), k("b")); !errors.As(err, &oe) || !oe.Repeat {
+		t.Fatalf("current, a repeated key: %v", err)
+	}
+	if _, err := collect(false, k("b"), k("a")); !errors.As(err, &oe) || oe.Repeat {
+		t.Fatalf("current, a descent: %v", err)
+	}
+	if _, err := collect(false, k("a\xff"), k("ab")); !errors.As(err, &oe) {
+		t.Fatalf("current, keys compare as unsigned bytes: %v", err)
+	}
+	if _, err := collect(true, v("b", "1", true, 1), v("a", "2", true, 1)); !errors.As(err, &oe) {
+		t.Fatalf("versions, a descent: %v", err)
+	}
+	if _, err := collect(true, v("a", "x", false, 1), v("a", "x", true, 2)); !errors.Is(err, importer.ErrDuplicateVersion) {
+		t.Fatalf("versions, one ID twice: %v", err)
+	}
+	got, err := collect(true, v("a", "old", false, 1), v("a", "null", false, 5), v("a", "new", true, 9), v("b", "1", true, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, r := range got {
+		ids = append(ids, r.Key+"/"+r.Data.VersionID)
+	}
+	if want := []string{"a/new", "a/null", "a/old", "b/1"}; !slices.Equal(ids, want) {
+		t.Fatalf("versions %q, want %q", ids, want)
+	}
+}
+
+// TestImportCurrent: a current-objects import of an inventory of every
+// version keeps each key's latest version that is not a delete marker,
+// with the schema's columns typed (the null owner and checksum type
+// included), the ETag's quotes stripped (an empty one null), times in
+// microseconds, the extra columns the inventory has, and a manifest that
+// records the report it came from and no listing time.
+func TestImportCurrent(t *testing.T) {
+	cols := versionsCols + ", EncryptionStatus"
+	line := func(key, vid string, latest, marker bool, size, etag, retain string) string {
+		return csvLine(testBucket, key, vid, fmt.Sprint(latest), fmt.Sprint(marker), size, "2026-11-30T10:00:00.123456Z", etag, "STANDARD", "true", "COMPLETED", retain, "SSE-S3")
+	}
+	src := writeInventory(t, t.TempDir(), cols, []string{
+		line("a", "v2", true, false, "10", `"abc"`, "2027-01-01T00:00:00Z"),
+		line("a", "v1", false, false, "9", `"old"`, ""),
+		line("b", "m", true, true, "", "", ""), // deleted: its latest is a delete marker
+		line("b", "v0", false, false, "3", `"b"`, ""),
+		line("c", "null", true, false, "0", "", ""), // an empty ETag is null
+	})
+	out, rep, err := importInto(t, src, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := scan(t, out, "size", "last_modified", "etag", "storage_class", "owner_id", "owner_display_name", "checksum_algorithm", "checksum_type",
+		"is_multipart_uploaded", "replication_status", "encryption_status", "object_lock_retain_until_date")
+	if got := keysOf(rows); !slices.Equal(got, []string{"a", "c"}) {
+		t.Fatalf("keys %q", got)
+	}
+	a, c := rows[0].values, rows[1].values
+	mtime := time.Date(2026, 11, 30, 10, 0, 0, 123456000, time.UTC).UnixMicro()
+	retain := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC).UnixMicro()
+	switch {
+	case a["size"].Int64() != 10, a["last_modified"].Int64() != mtime, a["etag"].String() != "abc", a["storage_class"].String() != "STANDARD":
+		t.Fatalf("a: %v", a)
+	case !a["owner_id"].IsNull(), !a["owner_display_name"].IsNull(), !a["checksum_algorithm"].IsNull(), !a["checksum_type"].IsNull():
+		t.Fatalf("a: the columns an inventory has no field for are not null: %v", a)
+	case !a["is_multipart_uploaded"].Boolean(), a["replication_status"].String() != "COMPLETED", a["encryption_status"].String() != "SSE-S3",
+		a["object_lock_retain_until_date"].Int64() != retain:
+		t.Fatalf("a's extra columns: %v", a)
+	case !c["etag"].IsNull(), c["size"].Int64() != 0, !c["object_lock_retain_until_date"].IsNull():
+		t.Fatalf("c: %v", c)
+	}
+	if want := []string{"is_multipart_uploaded", "replication_status", "encryption_status", "object_lock_retain_until_date"}; !slices.Equal(rep.ExtraColumns, want) {
+		t.Fatalf("extra columns %q, want %q", rep.ExtraColumns, want)
+	}
+	if rep.SchemaID != string(reader.S3ObjectsV1) || rep.Rows != 2 || rep.ModeUsed != ModeStream || rep.Cuts != "written" {
+		t.Fatalf("report %+v", rep)
+	}
+	m := readManifest(t, out)
+	x := m["extensions"].(map[string]any)["swath"].(map[string]any)
+	cov := x["coverage"].(map[string]any)
+	origin := x["origin"].(map[string]any)
+	switch {
+	case cov["complete"] != true, cov["stop_reason"] != "end_of_scope", cov["listing_started_at"] != nil, cov["listing_finished_at"] != nil:
+		t.Fatalf("coverage %v", cov)
+	case origin["kind"] != "s3_inventory", origin["format"] != "CSV", origin["source_files"] != float64(1), origin["creation_timestamp"] != "2025-11-30T10:00:00Z":
+		t.Fatalf("origin %v", origin)
+	case x["source"].(map[string]any)["uri"] != "s3://"+testBucket, x["committed_object_bytes"] != float64(10):
+		t.Fatalf("manifest %v", x)
+	}
+	if _, err := os.Stat(filepath.Join(out, dataset.CutsName)); err != nil {
+		t.Fatalf("cuts.txt: %v", err)
+	}
+	noScratch(t, out)
+}
+
+// TestImportVersions: every version and delete marker, in S3's order
+// within a key whatever the inventory's; the version ID "null" kept; a
+// delete marker's size null though the inventory says 0; and a key's
+// versions never split across parts, however small they are.
+func TestImportVersions(t *testing.T) {
+	var lines []string
+	lines = append(lines, ver("a", "null", false, false, 1, 1), ver("a", "va2", true, false, 2, 3), ver("a", "dm", false, true, 0, 2))
+	for i := range 40 { // a key with many versions, to be cut inside it if anything is
+		lines = append(lines, ver("m", fmt.Sprintf("v%02d", i), i == 39, false, i+1, i))
+	}
+	lines = append(lines, ver("z", "dz", true, true, 0, 1))
+	src := writeInventory(t, t.TempDir(), versionsCols, lines)
+	out, rep, err := importInto(t, src, Options{AllVersions: true, PartSize: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := scan(t, out, "version_id", "is_latest", "is_delete_marker", "size")
+	if len(rows) != 44 {
+		t.Fatalf("%d rows", len(rows))
+	}
+	var a []string
+	for _, r := range rows[:3] {
+		a = append(a, r.values["version_id"].String())
+	}
+	if want := []string{"va2", "dm", "null"}; !slices.Equal(a, want) {
+		t.Fatalf("a's versions %q, want %q (latest, then newest first)", a, want)
+	}
+	if dm := rows[1].values; !dm["is_delete_marker"].Boolean() || !dm["size"].IsNull() {
+		t.Fatalf("delete marker %v", dm)
+	}
+	if rows[3].values["version_id"].String() != "v39" || !rows[3].values["is_latest"].Boolean() {
+		t.Fatalf("m's first row %v", rows[3].values)
+	}
+	if rep.Parts < 3 {
+		t.Fatalf("%d parts: the part size did not cut", rep.Parts)
+	}
+	m := readManifest(t, out)
+	parts := m["parts"].([]any)
+	key := func(p any, name string) string {
+		b, err := base64.StdEncoding.DecodeString(p.(map[string]any)[name+"_base64"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	for i := 1; i < len(parts); i++ {
+		prev, next := parts[i-1], parts[i]
+		if !(key(prev, "max_key") < key(next, "min_key")) {
+			t.Fatalf("parts %d and %d share a key: %v, %v", i-1, i, prev, next)
+		}
+	}
+	if x := m["extensions"].(map[string]any)["swath"].(map[string]any); x["committed_object_bytes"] != float64(3+40*41/2) {
+		t.Fatalf("committed_object_bytes %v", x["committed_object_bytes"])
+	}
+	// Without the version columns there is nothing to import.
+	if _, _, err := importInto(t, writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1)}), Options{AllVersions: true}); !errors.Is(err, errNoVersions) {
+		t.Fatalf("--all-versions of current objects: %v", err)
+	}
+	// A versions import needs both flags.
+	bad := csvLine(testBucket, "k", "v", "", "false", "1", "2026-11-30T10:00:00Z", "e", "STANDARD", "false", "", "")
+	if _, _, err := importInto(t, writeInventory(t, t.TempDir(), versionsCols, []string{bad}), Options{AllVersions: true}); !errors.Is(err, importer.ErrMalformed) {
+		t.Fatalf("a null is_latest: %v", err)
+	}
+}
+
+// TestStreamRepair: the stream path repairs local disorder: (a) a file out
+// of order is sorted in memory; (b) two files overlapping at their seam
+// are merged; (c) two files splitting a key's versions are merged; each
+// output in order, as the same rows sorted.
+func TestStreamRepair(t *testing.T) {
+	t.Run("a file out of order", func(t *testing.T) {
+		src := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("b", 1)}, []string{cur("d", 1), cur("c", 1), cur("e", 1)})
+		out, rep, err := importInto(t, src, Options{Mode: ModeStream})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"a", "b", "c", "d", "e"}) {
+			t.Fatalf("keys %q", got)
+		}
+		if rep.Stream.SortedInMemory != 1 || rep.Stream.Clusters != 0 {
+			t.Fatalf("stream %+v", rep.Stream)
+		}
+	})
+	t.Run("files overlapping at a seam", func(t *testing.T) {
+		src := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("c", 1), cur("e", 1)}, []string{cur("d", 1), cur("f", 1)}, []string{cur("x", 1)})
+		out, rep, err := importInto(t, src, Options{Mode: ModeStream})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"a", "c", "d", "e", "f", "x"}) {
+			t.Fatalf("keys %q", got)
+		}
+		if rep.Stream.SortedInMemory != 0 || rep.Stream.Clusters != 1 || rep.Stream.MergedRuns != 2 || rep.Stream.Runs != 2 {
+			t.Fatalf("stream %+v", rep.Stream)
+		}
+	})
+	t.Run("files splitting a key's versions", func(t *testing.T) {
+		src := writeInventory(t, t.TempDir(), versionsCols,
+			[]string{ver("a", "1", true, false, 1, 1), ver("k", "old", false, false, 1, 1)},
+			[]string{ver("k", "new", true, false, 2, 2), ver("z", "1", true, false, 1, 1)})
+		out, rep, err := importInto(t, src, Options{Mode: ModeStream, AllVersions: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, r := range scan(t, out, "version_id") {
+			got = append(got, r.key+"/"+r.values["version_id"].String())
+		}
+		if want := []string{"a/1", "k/new", "k/old", "z/1"}; !slices.Equal(got, want) {
+			t.Fatalf("rows %q, want %q", got, want)
+		}
+		if rep.Stream.Clusters != 1 || rep.Stream.MergedRuns != 2 {
+			t.Fatalf("stream %+v", rep.Stream)
+		}
+	})
+	t.Run("a key in two files, current objects", func(t *testing.T) {
+		src := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("k", 1)}, []string{cur("k", 2), cur("z", 1)})
+		var oe *importer.OrderError
+		if _, _, err := importInto(t, src, Options{Mode: ModeStream}); !errors.As(err, &oe) || !oe.Repeat {
+			t.Fatalf("err %v, want a repeated key", err)
+		}
+	})
+}
+
+// interleaved is an inventory of n files, each holding every n-th key:
+// every file overlaps every other.
+func interleaved(t *testing.T, n, per int) (string, []string) {
+	files := make([][]string, n)
+	var keys []string
+	for i := range n * per {
+		k := fmt.Sprintf("key-%05d", i)
+		keys = append(keys, k)
+		files[i%n] = append(files[i%n], cur(k, i))
+	}
+	return writeInventory(t, t.TempDir(), currentCols, files...), keys
+}
+
+// TestStreamWidespread: disorder past local repair fails the stream mode;
+// auto then sorts by range.
+func TestStreamWidespread(t *testing.T) {
+	src, keys := interleaved(t, 10, 30)
+	var fb *importer.FallbackError
+	out, _, err := importInto(t, src, Options{Mode: ModeStream})
+	if !errors.As(err, &fb) {
+		t.Fatalf("stream: %v, want a importer.FallbackError", err)
+	}
+	if dataset.Committed(out) {
+		t.Fatal("the failed stream committed")
+	}
+	bin := needDuckDB(t)
+	out, rep, err := importInto(t, src, Options{DuckDB: bin, Buckets: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.ModeUsed != ModeRange || rep.Fallback == "" || rep.Range == nil || rep.Range.Buckets != 4 {
+		t.Fatalf("report %+v", rep)
+	}
+	if got := keysOf(scan(t, out)); !slices.Equal(got, keys) {
+		t.Fatalf("%d keys, want %d in order", len(got), len(keys))
+	}
+}
+
+// needDuckDB is the duckdb command line the range tests run, or skips.
+func needDuckDB(t *testing.T) string {
+	t.Helper()
+	bin := os.Getenv("SWATH_TEST_DUCKDB")
+	if bin == "" {
+		bin = "duckdb"
+	}
+	if _, err := exec.LookPath(bin); err != nil {
+		t.Skipf("no duckdb command line (%v); set SWATH_TEST_DUCKDB", err)
+	}
+	if _, err := importer.FindDuckDB(context.Background(), bin); err != nil {
+		t.Skipf("duckdb: %v", err)
+	}
+	return bin
+}
+
+// TestModes: range and direct give the stream mode's dataset, row for row,
+// for versions too.
+func TestModes(t *testing.T) {
+	bin := needDuckDB(t)
+	var lines []string
+	for i := range 200 {
+		k := fmt.Sprintf("k%03d/%c", (i*37)%100, 'a'+i%3)
+		lines = append(lines, ver(k, fmt.Sprintf("v%d", i), i%2 == 0, i%5 == 0, i, i%60))
+	}
+	// One key, one latest per key: make the flags consistent per key.
+	seen := map[string]bool{}
+	for i, l := range lines {
+		k := fmt.Sprintf("k%03d/%c", (i*37)%100, 'a'+i%3)
+		if !seen[k] {
+			seen[k] = true
+			continue
+		}
+		lines[i] = strings.Replace(l, `"true"`, `"false"`, 1)
+	}
+	src := writeInventory(t, t.TempDir(), versionsCols, lines[:70], lines[70:140], lines[140:])
+	read := func(out string) []string {
+		var s []string
+		for _, r := range scan(t, out, "version_id", "is_latest", "is_delete_marker", "size", "last_modified", "etag") {
+			s = append(s, fmt.Sprint(r.key, r.values["version_id"], r.values["is_latest"], r.values["is_delete_marker"], r.values["size"], r.values["last_modified"], r.values["etag"]))
+		}
+		return s
+	}
+	for _, versions := range []bool{false, true} {
+		var want []string
+		for _, mode := range []string{ModeAuto, ModeRange, ModeDirect} {
+			out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: bin, AllVersions: versions, Buckets: 3})
+			if err != nil {
+				t.Fatalf("%s (versions %v): %v", mode, versions, err)
+			}
+			got := read(out)
+			if want == nil {
+				want = got
+				continue
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("%s (versions %v): %d rows differ from auto's %d", mode, versions, len(got), len(want))
+			}
+			if rep.ModeUsed != mode {
+				t.Fatalf("mode used %s", rep.ModeUsed)
+			}
+		}
+	}
+}
+
+// TestSeedFrom: a dataset's cuts.txt routes a later range import.
+func TestSeedFrom(t *testing.T) {
+	bin := needDuckDB(t)
+	src, keys := interleaved(t, 3, 2000)
+	first, rep, err := importInto(t, src, Options{Mode: ModeStream, PartSize: 4 << 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Cuts != "written" {
+		t.Fatalf("cuts %s", rep.Cuts)
+	}
+	out, rep, err := importInto(t, src, Options{Mode: ModeRange, DuckDB: bin, SeedFrom: first, Buckets: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Range.SplitterSource != "seed" || rep.Range.SeedCutsFile != "read" || rep.Range.Splitters != 3 {
+		t.Fatalf("range %+v", rep.Range)
+	}
+	if got := keysOf(scan(t, out)); !slices.Equal(got, keys) {
+		t.Fatal("the seeded import's keys differ")
+	}
+}
+
+// pqEntry is a Parquet inventory's row, as S3 Inventory names and types
+// its columns.
+type pqEntry struct {
+	Bucket       string  `parquet:"bucket"`
+	Key          string  `parquet:"key"`
+	Size         *int64  `parquet:"size,optional"`
+	LastModified *int64  `parquet:"last_modified_date,optional,timestamp(millisecond)"`
+	ETag         *string `parquet:"e_tag,optional"`
+	StorageClass *string `parquet:"storage_class,optional"`
+	Intelligent  *string `parquet:"intelligent_tiering_access_tier,optional"`
+}
+
+const pqSchema = "message s3.inventory { required binary bucket (STRING); required binary key (STRING); optional int64 size; " +
+	"optional int64 last_modified_date (TIMESTAMP(MILLIS,true)); optional binary e_tag (STRING); optional binary storage_class (STRING); " +
+	"optional binary intelligent_tiering_access_tier (STRING); }"
+
+// writeParquetInventory writes a Parquet inventory of the files' keys.
+func writeParquetInventory(t *testing.T, dir string, files ...[]string) string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var list []map[string]any
+	for i, keys := range files {
+		var b bytes.Buffer
+		w := parquet.NewGenericWriter[pqEntry](&b)
+		for j, k := range keys {
+			size, ms, etag, class := int64(j+1), int64(1764496800123), `"e`+k+`"`, "INTELLIGENT_TIERING"
+			tier := "FREQUENT"
+			if _, err := w.Write([]pqEntry{{testBucket, k, &size, &ms, &etag, &class, &tier}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		name := fmt.Sprintf("f%03d.parquet", i)
+		if err := os.WriteFile(filepath.Join(dir, "data", name), b.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		list = append(list, map[string]any{"key": "inv/data/" + name, "size": b.Len()})
+	}
+	m, _ := json.Marshal(map[string]any{"sourceBucket": testBucket, "fileFormat": "Parquet", "fileSchema": pqSchema, "files": list})
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), m, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// TestImportParquet: a Parquet inventory streams natively, its millisecond
+// times as microseconds, its footers' key ranges planned; files whose
+// footers show them overlapping are merged.
+func TestImportParquet(t *testing.T) {
+	src := writeParquetInventory(t, t.TempDir(), []string{"a", "b", "d"}, []string{"c", "e"}, []string{"x", "y"})
+	out, rep, err := importInto(t, src, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := scan(t, out, "size", "last_modified", "etag", "storage_class", "intelligent_tiering_access_tier")
+	if got := keysOf(rows); !slices.Equal(got, []string{"a", "b", "c", "d", "e", "x", "y"}) {
+		t.Fatalf("keys %q", got)
+	}
+	if v := rows[0].values; v["last_modified"].Int64() != 1764496800123000 || v["etag"].String() != "ea" || v["intelligent_tiering_access_tier"].String() != "FREQUENT" {
+		t.Fatalf("a: %v", v)
+	}
+	if rep.Stream.FooterOverlaps != 2 || rep.Stream.Clusters != 1 || rep.Stream.MergedRuns != 2 {
+		t.Fatalf("stream %+v", rep.Stream)
+	}
+}
+
+// TestOverwrite: a second import into a dataset is refused without
+// --overwrite, and replaces it with.
+func TestOverwrite(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out")
+	if _, _, err := importInto(t, writeInventory(t, t.TempDir(), currentCols, []string{cur("old", 1)}), Options{Out: out}); err != nil {
+		t.Fatal(err)
+	}
+	src := writeInventory(t, t.TempDir(), currentCols, []string{cur("new", 1)})
+	if _, _, err := importInto(t, src, Options{Out: out}); err == nil {
+		t.Fatal("an import over a dataset without --overwrite")
+	}
+	if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"old"}) {
+		t.Fatalf("the refused import changed the dataset: %q", got)
+	}
+	_, rep, err := importInto(t, src, Options{Out: out, Overwrite: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"new"}) || !rep.Replaced {
+		t.Fatalf("after --overwrite: %q, replaced %v", got, rep.Replaced)
+	}
+	noScratch(t, out)
+}
+
+// TestS3 reads an inventory from S3 (staged, its MD5s checked) and writes
+// the dataset to a bucket, created only if absent.
+func TestS3(t *testing.T) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "none"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "none"))
+	inv := s3fake.New("inv")
+	isrv := httptest.NewServer(inv)
+	defer isrv.Close()
+	local := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("b", 2)}, []string{cur("c", 3)})
+	var m struct {
+		Files []struct{ Key string } `json:"files"`
+	}
+	mb, _ := os.ReadFile(filepath.Join(local, "manifest.json"))
+	_ = json.Unmarshal(mb, &m)
+	inv.Put("inv/"+testBucket+"/cfg/2026-12-01T01-00Z/manifest.json", mb)
+	for _, f := range m.Files {
+		b, err := os.ReadFile(filepath.Join(local, "data", path.Base(f.Key)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		inv.Put(f.Key, b)
+	}
+	dst := s3fake.New("out")
+	dsrv := httptest.NewServer(dst)
+	defer dsrv.Close()
+	read := SourceOptions{Endpoint: isrv.URL, Region: "us-east-1", Anonymous: true}
+	o := Options{Source: "s3://inv/inv/" + testBucket + "/cfg/2026-12-01T01-00Z/", Out: "s3://out/ds", Read: read, Workers: 2,
+		Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: dsrv.URL, Region: "us-east-1"}}
+	rep, err := Run(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Rows != 3 || rep.Cuts != "written" || rep.Timings.StageMs < 0 {
+		t.Fatalf("report %+v", rep)
+	}
+	if _, ok := dst.Get("ds/" + dataset.ManifestName); !ok {
+		t.Fatalf("no manifest in the bucket: %q", dst.Names())
+	}
+	if _, ok := dst.Get("ds/" + dataset.CutsName); !ok {
+		t.Fatalf("no cuts.txt in the bucket: %q", dst.Names())
+	}
+	// The destination holds a dataset now: a second import is refused.
+	if _, err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "already holds a dataset") {
+		t.Fatalf("second import: %v", err)
+	}
+	// A staged file that is not the manifest's (its MD5 differs) fails.
+	inv.Put(m.Files[0].Key, []byte("not the file"))
+	o.Remote.Location, o.Out = "s3://out/ds2", "s3://out/ds2"
+	if _, err := Run(context.Background(), o); err == nil {
+		t.Fatal("a corrupt staged file was imported")
+	}
+}
+
+// TestEmptyInventory: an empty bucket's report ("files": []) publishes an
+// empty dataset, valid in full and open to the public reader, in every
+// mode and without running duckdb; a manifest without a files list is
+// refused.
+func TestEmptyInventory(t *testing.T) {
+	src := writeInventory(t, t.TempDir(), currentCols)
+	for _, mode := range Modes {
+		t.Run(mode, func(t *testing.T) {
+			// A duckdb that is not there: the range and direct modes
+			// have nothing to sort.
+			out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: filepath.Join(t.TempDir(), "no-duckdb")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := mode
+			if mode == ModeAuto {
+				want = ModeStream
+			}
+			if rep.Rows != 0 || rep.Parts != 0 || rep.Files != 0 || rep.ModeUsed != want || rep.DuckDB != nil || rep.Cuts != "not written: no rows" {
+				t.Fatalf("report %+v", rep)
+			}
+			vr, err := seekparquet.ValidateDir(context.Background(), out, seekparquet.ValidateOptions{Level: seekparquet.LevelFull})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r := vr.Result(); r != seekparquet.ResultComplete {
+				t.Fatalf("validation %s: %+v", r, vr.Levels)
+			}
+			if rows := scan(t, out); len(rows) != 0 {
+				t.Fatalf("%d rows", len(rows))
+			}
+			if x := readManifest(t, out)["extensions"].(map[string]any)["swath"].(map[string]any); x["origin"].(map[string]any)["source_files"] != float64(0) {
+				t.Fatalf("manifest %v", x)
+			}
+			noScratch(t, out)
+		})
+	}
+	for _, files := range []string{``, `, "files": null`} {
+		b := `{"sourceBucket": "` + testBucket + `", "fileFormat": "CSV", "fileSchema": "` + currentCols + `"` + files + `}`
+		if _, err := parseManifest([]byte(b), "manifest.json"); err == nil || !strings.Contains(err.Error(), "no files list") {
+			t.Errorf("%s: %v, want no files list", b, err)
+		}
+	}
+}
+
+// TestDuckDBOnce: the callers of job.duckdb at once (an ORC inventory's
+// stream workers) find duckdb and check its ORC extension once, and share
+// the runner. A fake duckdb records each start; the callers are held at a
+// barrier and released together, so under -race a call unguarded is a
+// data race.
+func TestDuckDBOnce(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake duckdb is a shell script")
+	}
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	bin := filepath.Join(dir, "duckdb")
+	script := "#!/bin/sh\necho \"$1\" >> '" + calls + "'\ncat > /dev/null\necho v1.5.0\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	im := &job{opt: Options{DuckDB: bin}, inv: &Inventory{Format: FormatORC}, scratch: t.TempDir(), rep: &Report{}}
+	const callers = 16
+	got := make([]*importer.Duck, callers)
+	errs := make([]error, callers)
+	var ready, done sync.WaitGroup
+	release := make(chan struct{})
+	for i := range callers {
+		ready.Add(1)
+		done.Add(1)
+		go func() {
+			defer done.Done()
+			ready.Done()
+			<-release
+			got[i], errs[i] = im.duckdb(context.Background())
+		}()
+	}
+	ready.Wait()
+	close(release)
+	done.Wait()
+	for i := range callers {
+		if errs[i] != nil {
+			t.Fatalf("caller %d: %v", i, errs[i])
+		}
+		if got[i] != got[0] {
+			t.Fatalf("caller %d has another runner", i)
+		}
+	}
+	b, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if starts := strings.Fields(string(b)); !slices.Equal(starts, []string{"--version", "-batch"}) {
+		t.Fatalf("duckdb started as %q, want one --version and one ORC check", starts)
+	}
+	if im.rep.DuckDB == nil || im.rep.DuckDB.Path != bin || im.rep.DuckDB.Version != "v1.5.0" {
+		t.Fatalf("report %+v", im.rep.DuckDB)
+	}
+}

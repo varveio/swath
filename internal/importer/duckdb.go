@@ -1,0 +1,344 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package importer
+
+import (
+	"bytes"
+	"context"
+	"encoding/csv"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// ErrDuckDB marks a step that needs the duckdb command line (a range or
+// direct sort, an ORC inventory) when it cannot run: missing, too old, or
+// without the ORC extension.
+var ErrDuckDB = errors.New("duckdb")
+
+// minDuckDB is the oldest duckdb this runner's SQL is written for.
+var minDuckDB = [2]int{1, 5}
+
+// Duck runs the duckdb command line: SQL on its stdin, never in its
+// arguments, each run in its own process group, killed whole when the
+// import stops.
+type Duck struct {
+	Path    string // the command found
+	Version string // as --version prints it: v1.5.2
+	Temp    string // DuckDB's spill directory; "" leaves it DuckDB's default
+	orc     bool   // load the ORC extension in every session (CheckORC)
+}
+
+var versionRE = regexp.MustCompile(`v(\d+)\.(\d+)\.(\d+)`)
+
+// FindDuckDB checks bin (a name on PATH or a path) is a duckdb of at least
+// minDuckDB.
+func FindDuckDB(ctx context.Context, bin string) (*Duck, error) {
+	if bin == "" {
+		bin = "duckdb"
+	}
+	path, err := exec.LookPath(bin)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s not found (install DuckDB %d.%d or later, or give --duckdb PATH): %v", ErrDuckDB, bin, minDuckDB[0], minDuckDB[1], err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "--version")
+	procGroup(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s --version: %v", ErrDuckDB, path, err)
+	}
+	m := versionRE.FindStringSubmatch(string(out))
+	if m == nil {
+		return nil, fmt.Errorf("%w: %s --version printed %q, not a DuckDB version", ErrDuckDB, path, strings.TrimSpace(string(out)))
+	}
+	major, _ := strconv.Atoi(m[1])
+	minor, _ := strconv.Atoi(m[2])
+	if major < minDuckDB[0] || major == minDuckDB[0] && minor < minDuckDB[1] {
+		return nil, fmt.Errorf("%w: %s is DuckDB %s; %d.%d or later is needed", ErrDuckDB, path, m[0], minDuckDB[0], minDuckDB[1])
+	}
+	return &Duck{Path: path, Version: m[0]}, nil
+}
+
+// Session is a run's settings.
+type Session struct {
+	Threads  int
+	Memory   int64  // bytes
+	Ordered  bool   // preserve_insertion_order: a sorted COPY keeps its order
+	TempName string // the run's spill directory under Duck.Temp ("": Temp itself)
+}
+
+// maxStderr bounds the duckdb error text kept for a failure.
+const maxStderr = 16 << 10
+
+// Run runs sql in a fresh duckdb and returns what it printed (CSV).
+func (d *Duck) Run(ctx context.Context, s Session, sql string) ([]byte, error) {
+	var pre strings.Builder
+	fmt.Fprintf(&pre, "SET threads=%d;\nSET memory_limit='%dMB';\nSET preserve_insertion_order=%t;\nSET enable_progress_bar=false;\n", max(1, s.Threads), max(64, s.Memory>>20), s.Ordered)
+	if d.Temp != "" {
+		t := d.Temp
+		if s.TempName != "" {
+			t = filepath.Join(t, s.TempName)
+		}
+		// duckdb creates its temporary directory when it first spills,
+		// but not the directories above it.
+		if err := os.MkdirAll(t, 0o755); err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(&pre, "SET temp_directory=%s;\n", Quote(t))
+	}
+	if d.orc {
+		pre.WriteString("LOAD orc;\n")
+	}
+	cmd := exec.CommandContext(ctx, d.Path, "-batch", "-bail", "-csv")
+	procGroup(cmd)
+	cmd.WaitDelay = 5 * time.Second
+	cmd.Stdin = strings.NewReader(pre.String() + sql)
+	var stdout bytes.Buffer
+	stderr := &capped{max: maxStderr}
+	cmd.Stdout, cmd.Stderr = &stdout, stderr
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return nil, context.Cause(ctx)
+	}
+	if err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = strings.TrimSpace(stdout.String())
+		}
+		return nil, fmt.Errorf("%w: %v: %s", ErrDuckDB, err, msg)
+	}
+	return stdout.Bytes(), nil
+}
+
+// capped keeps the first max bytes written to it.
+type capped struct {
+	bytes.Buffer
+	max int
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if room := c.max - c.Len(); room > 0 {
+		c.Buffer.Write(p[:min(room, len(p))])
+	}
+	return len(p), nil
+}
+
+// CheckORC loads the ORC extension once, refusing with what to do when
+// it is not installed.
+func (d *Duck) CheckORC(ctx context.Context) error {
+	if _, err := d.Run(ctx, Session{Threads: 1, Memory: 256 << 20}, "LOAD orc;\nSELECT 1;\n"); err != nil {
+		return fmt.Errorf("%w: an ORC inventory needs DuckDB's orc extension (%s -c \"INSTALL orc FROM community\"): %v", ErrDuckDB, d.Path, err)
+	}
+	d.orc = true
+	return nil
+}
+
+// Quote is a SQL string literal.
+func Quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+
+// Ident is a SQL identifier.
+func Ident(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
+
+// Blob is a BLOB literal of b's exact bytes, every byte escaped, so no
+// byte of a key (a quote, a backslash, NUL, invalid UTF-8) is read as
+// syntax.
+func Blob(b string) string {
+	var s strings.Builder
+	s.Grow(4*len(b) + 10)
+	s.WriteByte('\'')
+	for i := 0; i < len(b); i++ {
+		fmt.Fprintf(&s, `\x%02X`, b[i])
+	}
+	s.WriteString("'::BLOB")
+	return s.String()
+}
+
+// KeyBytes is the expression every byte comparison, route and sort is on:
+// the key's UTF-8 bytes as a BLOB. CAST(key AS BLOB) would read \xNN
+// escapes in the key's text, and COLLATE BINARY does not parse.
+const KeyBytes = "encode(key)"
+
+// RouteExpr is a bucket number for each row: bucket i holds the keys in
+// (splitters[i-1], splitters[i]], the last those after the last splitter.
+// It is a binary search of CASE WHENs, evaluated row by row as the rows
+// stream (a join on the splitters would sort them).
+func RouteExpr(splitters []string) string {
+	var rec func(lo, hi int) string
+	rec = func(lo, hi int) string {
+		if lo == hi {
+			return strconv.Itoa(lo)
+		}
+		mid := (lo + hi) / 2
+		return fmt.Sprintf("(CASE WHEN %s <= %s THEN %s ELSE %s END)", KeyBytes, Blob(splitters[mid]), rec(lo, mid), rec(mid+1, hi))
+	}
+	return rec(0, len(splitters))
+}
+
+// List is a SQL list of string literals: the files a read_csv or
+// read_parquet reads.
+func List(files []string) string {
+	q := make([]string, len(files))
+	for i, f := range files {
+		q[i] = Quote(f)
+	}
+	return "[" + strings.Join(q, ", ") + "]"
+}
+
+// Copied is one file a COPY wrote (RETURN_STATS): its path, rows and bytes.
+type Copied struct {
+	Path  string
+	Rows  int64
+	Bytes int64
+}
+
+// parseStats reads a COPY's RETURN_STATS output (CSV with a header).
+func parseStats(out []byte) ([]Copied, error) {
+	r := csv.NewReader(bytes.NewReader(out))
+	r.FieldsPerRecord = -1
+	recs, err := r.ReadAll()
+	if err != nil {
+		return nil, fmt.Errorf("%w: COPY statistics: %v", ErrDuckDB, err)
+	}
+	if len(recs) == 0 {
+		return nil, fmt.Errorf("%w: COPY printed no statistics", ErrDuckDB)
+	}
+	at := map[string]int{}
+	for i, h := range recs[0] {
+		at[h] = i
+	}
+	fi, ci, bi := at["filename"], at["count"], at["file_size_bytes"]
+	if _, ok := at["filename"]; !ok {
+		return nil, fmt.Errorf("%w: COPY statistics without filename: %v", ErrDuckDB, recs[0])
+	}
+	var out2 []Copied
+	for _, rec := range recs[1:] {
+		if len(rec) <= max(fi, ci, bi) {
+			continue
+		}
+		n, err1 := strconv.ParseInt(rec[ci], 10, 64)
+		b, err2 := strconv.ParseInt(rec[bi], 10, 64)
+		if err := errors.Join(err1, err2); err != nil {
+			return nil, fmt.Errorf("%w: COPY statistics: %v", ErrDuckDB, err)
+		}
+		out2 = append(out2, Copied{Path: rec[fi], Rows: n, Bytes: b})
+	}
+	return out2, nil
+}
+
+// sampleRows is the keys sampled a bucket: enough that the tiles' ends
+// split the keys evenly, whatever the inventory's size.
+const sampleRows = 1024
+
+// Sample picks up to n-1 splitters from a reservoir sample of the keys
+// (sampleRows a bucket, every key of a smaller inventory): the last key of
+// each of n tiles of the sorted sample, ascending without repeats.
+func (d *Duck) Sample(ctx context.Context, s Session, src string, n int) ([]string, error) {
+	sql := fmt.Sprintf(`SELECT hex(max(kb)) AS b FROM (SELECT kb, ntile(%d) OVER (ORDER BY kb) AS t FROM (SELECT %s AS kb FROM (%s) USING SAMPLE %d ROWS (reservoir))) WHERE t < %d GROUP BY t ORDER BY t;`+"\n",
+		n, KeyBytes, src, n*sampleRows, n)
+	out, err := d.Run(ctx, s, sql)
+	if err != nil {
+		return nil, err
+	}
+	recs, err := csv.NewReader(bytes.NewReader(out)).ReadAll()
+	if err != nil {
+		return nil, fmt.Errorf("%w: sample: %v", ErrDuckDB, err)
+	}
+	var keys []string
+	for i, rec := range recs {
+		if i == 0 || len(rec) != 1 { // the header
+			continue
+		}
+		k, err := hex.DecodeString(rec[0])
+		if err != nil {
+			return nil, fmt.Errorf("%w: sample: %v", ErrDuckDB, err)
+		}
+		if len(keys) == 0 || string(k) > keys[len(keys)-1] {
+			keys = append(keys, string(k))
+		}
+	}
+	return keys, nil
+}
+
+// Partition routes src's rows into buckets by splitters, each bucket's
+// files under dir/bucket_id=N.
+func (d *Duck) Partition(ctx context.Context, s Session, src string, splitters []string, dir string) (map[int][]Copied, error) {
+	sql := fmt.Sprintf("COPY (SELECT *, %s AS bucket_id FROM (%s)) TO %s (FORMAT parquet, PARTITION_BY (bucket_id), COMPRESSION zstd, COMPRESSION_LEVEL 1, ROW_GROUP_SIZE 100000, OVERWRITE_OR_IGNORE, RETURN_STATS);\n",
+		RouteExpr(splitters), src, Quote(dir))
+	out, err := d.Run(ctx, s, sql)
+	if err != nil {
+		return nil, err
+	}
+	stats, err := parseStats(out)
+	if err != nil {
+		return nil, err
+	}
+	byBucket := map[int][]Copied{}
+	for _, c := range stats {
+		b, ok := bucketOf(c.Path)
+		if !ok {
+			return nil, fmt.Errorf("%w: partition wrote %s, outside any bucket", ErrDuckDB, c.Path)
+		}
+		byBucket[b] = append(byBucket[b], c)
+	}
+	return byBucket, nil
+}
+
+func bucketOf(path string) (int, bool) {
+	for _, seg := range strings.Split(filepath.ToSlash(path), "/") {
+		if v, ok := strings.CutPrefix(seg, "bucket_id="); ok {
+			n, err := strconv.Atoi(v)
+			return n, err == nil
+		}
+	}
+	return 0, false
+}
+
+// SortTo writes src's rows sorted by key bytes to the Parquet file out
+// (LZ4, read straight back by the encoder) and returns the rows written.
+func (d *Duck) SortTo(ctx context.Context, s Session, src, out string) (int64, error) {
+	s.Ordered = true
+	sql := fmt.Sprintf("COPY (SELECT * FROM (%s) ORDER BY %s) TO %s (FORMAT parquet, COMPRESSION lz4, ROW_GROUP_SIZE 65536, RETURN_STATS);\n", src, KeyBytes, Quote(out))
+	o, err := d.Run(ctx, s, sql)
+	if err != nil {
+		return 0, err
+	}
+	stats, err := parseStats(o)
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	for _, c := range stats {
+		n += c.Rows
+	}
+	return n, nil
+}
+
+// Transcode writes src's rows, in their order, to the Parquet file out
+// (ORC's stream path: the encoder checks the order).
+func (d *Duck) Transcode(ctx context.Context, s Session, src, out string) (int64, error) {
+	s.Ordered = true
+	sql := fmt.Sprintf("COPY (%s) TO %s (FORMAT parquet, COMPRESSION lz4, ROW_GROUP_SIZE 65536, RETURN_STATS);\n", src, Quote(out))
+	o, err := d.Run(ctx, s, sql)
+	if err != nil {
+		return 0, err
+	}
+	stats, err := parseStats(o)
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	for _, c := range stats {
+		n += c.Rows
+	}
+	return n, nil
+}

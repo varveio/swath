@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/varveio/swath/internal/cli"
+	s3inv "github.com/varveio/swath/internal/importer/s3"
 	"github.com/varveio/swath/internal/registry"
 )
 
@@ -107,7 +108,7 @@ var (
 // completionContexts reads the flag table: the root's flags, those each
 // list command takes (swath diag list: swath list's and the diagnostic
 // ones), swath resume's (the other spellings that undo a recorded switch
-// included) and swath show's.
+// included), swath show's and swath import's.
 func completionContexts() []compContext {
 	var all []*pflag.Flag
 	newFlags(&options{}, true).VisitAll(func(fl *pflag.Flag) {
@@ -133,7 +134,23 @@ func completionContexts() []compContext {
 	}
 	return append(ctxs,
 		compContext{key: "resume", operand: operandDir, flags: collect(func(fl *pflag.Flag) bool { return mayChange(fl.Name) })},
-		compContext{key: "show", operand: operandDir, flags: append(collect(global), compFlag{long: "journal", usage: "dump the journal's header and records as JSON lines"})})
+		compContext{key: "show", operand: operandDir, flags: append(collect(global), compFlag{long: "journal", usage: "dump the journal's header and records as JSON lines"})},
+		compContext{key: "import", operand: operandSource, flags: importCompletion()})
+}
+
+// importCompletion is swath import's flags, read from its flag table.
+func importCompletion() []compFlag {
+	f := pflag.NewFlagSet("import", pflag.ContinueOnError)
+	s3inv.Define(f, &s3inv.Flags{})
+	var t termOptions
+	t.registerGlobal(f)
+	var out []compFlag
+	f.VisitAll(func(fl *pflag.Flag) {
+		if !fl.Hidden {
+			out = append(out, compFlagOf(fl))
+		}
+	})
+	return append(out, helpFlag)
 }
 
 // compCommand is a command word with its one-line description.
