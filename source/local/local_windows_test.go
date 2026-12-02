@@ -122,7 +122,10 @@ func TestWindowsLiveHandleFacts(t *testing.T) {
 		if e.Size == nil || *e.Size != standard.size {
 			t.Errorf("%s %s: missing or incorrect size, want %d", where, key, standard.size)
 		}
-		wantTime := time.Unix(0, info.LastWriteTime.Nanoseconds()).UTC()
+		const ticksPerSecond = 10_000_000
+		filetimeEpoch := time.Date(1601, time.January, 1, 0, 0, 0, 0, time.UTC)
+		ticks := uint64(info.LastWriteTime.HighDateTime)<<32 | uint64(info.LastWriteTime.LowDateTime)
+		wantTime := time.Unix(filetimeEpoch.Unix()+int64(ticks/ticksPerSecond), int64(ticks%ticksPerSecond)*100).UTC()
 		if e.LastModified == nil || !e.LastModified.Equal(wantTime) {
 			t.Errorf("%s %s: missing or incorrect last-write time, want %s", where, key, wantTime)
 		}

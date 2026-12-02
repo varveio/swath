@@ -405,6 +405,11 @@ func heldEntryInfo(h windows.Handle, info windows.ByHandleFileInformation, e *En
 		fillHeldIdentity(info, e)
 		if info.LastWriteTime == (windows.Filetime{}) {
 			e.Present &^= HasMtime
+		} else {
+			ticks := uint64(info.LastWriteTime.HighDateTime)<<32 | uint64(info.LastWriteTime.LowDateTime)
+			mtime := liveFiletime(ticks)
+			e.Mtime = mtime.UnixMicro()
+			e.mtimeNanos = uint16(mtime.Nanosecond() % 1000)
 		}
 	}
 	heldReparseKind(&entry.info, e)
