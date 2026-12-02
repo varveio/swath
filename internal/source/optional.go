@@ -285,6 +285,18 @@ type Report struct {
 	// source, a platform without a measurement, a failed call). It goes
 	// into the manifest.
 	Filesystem *FilesystemSpace
+	// RootDirectory is the facts of a local root directory itself, read
+	// from the directory the listing holds; nil for a remote source, a
+	// root opened by its path, and when no fact could be read. It goes
+	// into the manifest.
+	RootDirectory *RootDirectory
+}
+
+// RootDirectory is the facts of a listed root directory itself, each nil
+// when unknown.
+type RootDirectory struct {
+	Device         *uint64 // as an entry's device
+	AllocatedBytes *int64  // the directory's own allocation; 0 is a value
 }
 
 // FilesystemSpace is a filesystem's space as the operating system reports

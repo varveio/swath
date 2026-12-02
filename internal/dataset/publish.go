@@ -175,6 +175,9 @@ type Manifest struct {
 	// Filesystem is extensions.swath.filesystem: the space of the
 	// filesystem that holds a local source's root; nil when not measured.
 	Filesystem *FilesystemSpace
+	// RootDirectory is extensions.swath.root_directory: the facts of a
+	// local source's root directory itself; nil when not read.
+	RootDirectory *RootDirectory
 	// WrittenBy is extensions.swath.written_by: the build that wrote the
 	// manifest; zero for a manifest written before builds recorded it.
 	WrittenBy buildinfo.Build
@@ -244,13 +247,14 @@ type swathExtension struct {
 	Collected            Collected        `json:"collected"`
 	CommittedObjectBytes *int64           `json:"committed_object_bytes,omitempty"`
 	Filesystem           *FilesystemSpace `json:"filesystem,omitempty"`
+	RootDirectory        *RootDirectory   `json:"root_directory,omitempty"`
 	WrittenBy            buildinfo.Build  `json:"written_by,omitzero"`
 }
 
 // MarshalJSON writes m in the SeekParquet form.
 func (m Manifest) MarshalJSON() ([]byte, error) {
 	x := swathExtension{Version: reader.MetadataVersion, PublishedAt: jsontime.Of(m.PublishedAt), Source: m.Source, Scope: m.Scope, Coverage: m.Coverage,
-		Collected: m.Collected, CommittedObjectBytes: m.CommittedObjectBytes, Filesystem: m.Filesystem, WrittenBy: m.WrittenBy}
+		Collected: m.Collected, CommittedObjectBytes: m.CommittedObjectBytes, Filesystem: m.Filesystem, RootDirectory: m.RootDirectory, WrittenBy: m.WrittenBy}
 	if x.Collected.Columns == nil {
 		x.Collected.Columns = []string{}
 	}
@@ -286,7 +290,7 @@ func (m *Manifest) UnmarshalJSON(b []byte) error {
 	*m = Manifest{Format: seekparquet.Format, FormatVersion: int(sm.Version.FormatVersion), DraftRevision: int(sm.Version.DraftRevision), SchemaID: sm.SchemaID,
 		Key: sm.Key, MetadataVersion: x.Version, PublishedAt: x.PublishedAt.Time, Source: x.Source, Scope: x.Scope, Coverage: x.Coverage, Collected: x.Collected,
 		CommittedObjectBytes: x.CommittedObjectBytes,
-		Filesystem:           x.Filesystem, WrittenBy: x.WrittenBy, Parts: make([]ManifestPart, len(sm.Parts))}
+		Filesystem:           x.Filesystem, RootDirectory: x.RootDirectory, WrittenBy: x.WrittenBy, Parts: make([]ManifestPart, len(sm.Parts))}
 	for i, p := range sm.Parts {
 		m.Parts[i] = ManifestPart{Path: p.File.Path, PartInfo: PartInfo{Rows: p.Rows, Bytes: p.File.Bytes, MinKey: Key(p.MinKey), MaxKey: Key(p.MaxKey), SHA256: p.File.SHA256}}
 	}
@@ -352,6 +356,16 @@ type FilesystemSpace struct {
 	MeasuredAt     jsontime.Time `json:"measured_at"`
 }
 
+// RootDirectory is the facts of a local source's root directory itself,
+// read from the directory the listing held when it ended: its device (as
+// the dev column) and its own allocation (as allocated_bytes; the dataset
+// has no row for its root). Each is nil, and left out, when unknown; a
+// known 0 is written.
+type RootDirectory struct {
+	Dev            *uint64 `json:"dev,omitempty"`
+	AllocatedBytes *int64  `json:"allocated_bytes,omitempty"`
+}
+
 // ManifestPart is one part in the manifest: its path, relative to the
 // dataset root, and its PartInfo (keys exact, never truncated, base64).
 type ManifestPart struct {
@@ -375,6 +389,9 @@ type Meta struct {
 	// Filesystem is the local root's filesystem space (nil: not measured,
 	// and the manifest leaves the member out).
 	Filesystem *FilesystemSpace
+	// RootDirectory is the local root directory's own facts (nil: none
+	// read, and the manifest leaves the member out).
+	RootDirectory *RootDirectory
 }
 
 // ReportError is a run report that could not be written after the dataset

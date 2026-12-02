@@ -375,7 +375,7 @@ func (o *Opened) Report() source.Report {
 		collected = source.Collected(o.p.opt.columns()...)
 	}
 	return source.Report{Name: "local", Stats: &st, Fields: o.p.opt.Fields.String(), Collected: collected, Coverage: cov, Filesystem: o.p.filesystemSpace(),
-		Brief: fmt.Sprintf("files=%d dirs=%d bytes=%d errors=%d", st.Files, st.Dirs, st.Bytes, st.Errors())}
+		RootDirectory: o.p.rootDirectory(), Brief: fmt.Sprintf("files=%d dirs=%d bytes=%d errors=%d", st.Files, st.Dirs, st.Bytes, st.Errors())}
 }
 
 // columns are the optional columns each option fills (source.ColumnGroup):

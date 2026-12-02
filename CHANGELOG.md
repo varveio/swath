@@ -7,6 +7,12 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- A listing of a directory a program holds open records the directory's own device and allocation, read from the
+  held handle when the listing ends, in the manifest's optional `root_directory` member, and `reader.Metadata`
+  returns them (`RootDirectory`: `Dev`, `AllocatedBytes`, each nil when unknown). The dataset has no row for its
+  root, so a program can add the root's own blocks to the `allocated_bytes` sum of a saved listing without
+  reading the directory again. A listing by path, a remote listing and an older manifest have no member; every
+  other manifest byte is unchanged ([dataset](docs/dataset.md)).
 - Package `github.com/varveio/swath/refresh` (experimental): `Prepare` lists one directory of a saved local
   listing, or one key prefix of a saved S3, GCS or Azure Blob listing, again, through one call for every source,
   and writes a new snapshot of the listing with those rows replaced, every column as the listing holds it: parts

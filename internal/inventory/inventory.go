@@ -988,6 +988,9 @@ func manifestMeta(s schema.Info, loc source.Locator, rep *source.Report, started
 	if f := rep.Filesystem; f != nil {
 		m.Filesystem = &dataset.FilesystemSpace{TotalBytes: f.TotalBytes, FreeBytes: f.FreeBytes, AvailableBytes: f.AvailableBytes, MeasuredAt: jsontime.Of(f.MeasuredAt)}
 	}
+	if r := rep.RootDirectory; r != nil {
+		m.RootDirectory = &dataset.RootDirectory{Dev: r.Device, AllocatedBytes: r.AllocatedBytes}
+	}
 	c := rep.Coverage
 	if c.Prefix != "" {
 		m.Scope = dataset.Scope{Kind: "prefix", Prefix: c.Prefix}

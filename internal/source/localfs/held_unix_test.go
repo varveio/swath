@@ -586,3 +586,38 @@ func TestLookupSpelledAsStored(t *testing.T) {
 		t.Skip("the filesystem resolves no name from another spelling")
 	}
 }
+
+// TestReportRootDirectory: a listing of the held directory reports its
+// facts as ReadRootFacts reads them from the handle; a listing of a
+// directory below it and a root opened by its path report none.
+func TestReportRootDirectory(t *testing.T) {
+	root := t.TempDir()
+	mk(t, filepath.Join(root, "a"), "f", false)
+	dir := holdDir(t, root)
+	want, err := ReadRootFacts(context.Background(), dir)
+	if err != nil || want.Device == nil || want.AllocatedBytes == nil {
+		t.Fatalf("root facts %+v, %v", want, err)
+	}
+
+	held, err := OpenHeld(dir, "label://root", "", Options{Fields: Stat}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := held.Report().RootDirectory; got == nil || got.Device == nil || *got.Device != *want.Device || got.AllocatedBytes == nil || *got.AllocatedBytes != *want.AllocatedBytes {
+		t.Fatalf("held root %+v, want device %d allocation %d", got, *want.Device, *want.AllocatedBytes)
+	}
+
+	below, err := OpenDir(dir, "a/", Options{Fields: Stat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPath, err := Open(root, Options{Fields: Stat}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, o := range map[string]*Opened{"a directory below the held one": below, "a root opened by its path": byPath} {
+		if got := o.Report().RootDirectory; got != nil {
+			t.Fatalf("%s: %+v", name, got)
+		}
+	}
+}

@@ -203,7 +203,9 @@ is submitted, even if submission returns an error.
   it names nothing below the held directory and is never opened (`descend` opens the names of a key below the
   base only). The label (`HeldRoot.URI`) is the locator's root, so the manifest's `source.uri`; it is never
   opened, statted or resolved, and the locator has no path. `Exclude` locates an output by the held
-  descriptor's identity (`dataset.LocateBelow`) and refuses the held directory itself. The walk, its
+  descriptor's identity (`dataset.LocateBelow`) and refuses the held directory itself. The report reads the
+  held directory's own facts once from its descriptor (`ReadRootFacts`), for the manifest's `root_directory`; a
+  path root and `OpenDir` of a directory below the held one read none. The walk, its
   accounting and the dataset's machinery are a path root's; a local listing keeps no journal, so neither
   is resumable.
 - **The library's live source** (`OpenLive`; the public package `local`, Linux, macOS and Windows,

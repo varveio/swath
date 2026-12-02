@@ -6,6 +6,8 @@ package localfs
 import (
 	"context"
 	"os"
+
+	"github.com/varveio/swath/internal/source"
 )
 
 // RootFacts holds the facts available from an open directory handle.
@@ -32,4 +34,19 @@ func ReadRootFacts(ctx context.Context, root *os.File) (RootFacts, error) {
 		return RootFacts{}, err
 	}
 	return facts, nil
+}
+
+// rootDirectory is the facts of the directory a held root lists (OpenHeld,
+// or OpenDir without a prefix), read from the handle the caller holds and
+// never by path: nil for a root opened by its path (New), a listing of a
+// directory below the held one, and when no fact could be read.
+func (p *Provider) rootDirectory() *source.RootDirectory {
+	if p.heldFile == nil || p.prefix != "" {
+		return nil
+	}
+	f, err := ReadRootFacts(context.Background(), p.heldFile)
+	if err != nil || f.Device == nil && f.AllocatedBytes == nil {
+		return nil
+	}
+	return &source.RootDirectory{Device: f.Device, AllocatedBytes: f.AllocatedBytes}
 }
