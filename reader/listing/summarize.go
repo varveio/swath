@@ -59,15 +59,38 @@ type Group struct {
 // Totals measure the counted entries of a set. Counts are one per
 // directory entry, with no hard-link dedupe. A total that a counted entry
 // cannot supply is nil, never a partial sum, and so is a sum that would
-// overflow.
+// overflow. Beside each byte total are the sum of the values the entries
+// do supply, how many supply none, and whether that sum overflows.
 type Totals struct {
 	// Entries is the number of counted entries.
 	Entries int64
 	// Bytes is the sum of their Size; nil when one has no Size.
 	Bytes *int64
+	// KnownBytes is the sum of the Size of those that have one, and
+	// equals Bytes when SizeMissing is 0. A Size of zero is a value. Nil
+	// when every counted entry lacks a Size and there is at least one, or
+	// when BytesOverflow; zero when none is counted.
+	KnownBytes *int64
+	// SizeMissing is the number of counted entries without a Size.
+	SizeMissing int64
+	// BytesOverflow says the sum of the sizes they have exceeds an int64,
+	// which leaves Bytes and KnownBytes nil. It is not a missing value.
+	BytesOverflow bool
 	// AllocatedBytes is the sum of their AllocatedBytes; nil when one has
 	// none.
 	AllocatedBytes *int64
+	// KnownAllocatedBytes is the sum of the AllocatedBytes of those that
+	// have it, as KnownBytes is of sizes: nil when every counted entry
+	// lacks it and there is at least one, as an object store's do, or
+	// when AllocatedOverflow; zero when none is counted.
+	KnownAllocatedBytes *int64
+	// AllocatedMissing is the number of counted entries without
+	// AllocatedBytes.
+	AllocatedMissing int64
+	// AllocatedOverflow says the sum of the AllocatedBytes they have
+	// exceeds an int64, which leaves AllocatedBytes and
+	// KnownAllocatedBytes nil.
+	AllocatedOverflow bool
 	// Newest is the latest of their LastModified; nil when one has none,
 	// or when none is counted.
 	Newest *time.Time
@@ -96,8 +119,9 @@ type TargetSummary struct {
 	//
 	// The groups recombine to Totals: their entries add; their bytes and
 	// allocated bytes add, nil when any group's is nil or the sum
-	// overflows; and the newest change is the latest of theirs, nil when
-	// any group's is nil.
+	// overflows; their known sums and missing counts add, and a known sum
+	// overflows when any group's does or their sum does; and the newest
+	// change is the latest of theirs, nil when any group's is nil.
 	Groups []Group
 	// Complete says every entry at or under the target was read: its own
 	// entry's state is known (the root's, which is no entry, excepted) and

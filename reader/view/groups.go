@@ -67,32 +67,54 @@ func band(size optional, bounds []int64) int {
 	return n
 }
 
-// sum is a sum of byte counts, none negative: unknown once a counted
-// entry lacks one or the sum overflows.
+// sum is a sum of byte counts, none negative: v adds the values the
+// counted entries have, missing counts those without one, and overflow
+// says v passed an int64, after which it adds nothing.
 type sum struct {
-	v       int64
-	unknown bool
+	v        int64
+	missing  int64
+	overflow bool
+}
+
+// sumOf is the sum a Totals' known sum, missing count and overflow give.
+func sumOf(known *int64, missing int64, overflow bool) sum {
+	s := sum{missing: missing, overflow: overflow}
+	if known != nil {
+		s.v = *known
+	}
+	return s
 }
 
 func (s *sum) add(x optional) {
 	switch {
-	case s.unknown:
-	case !x.ok || s.v > math.MaxInt64-x.v:
-		s.unknown = true
+	case !x.ok:
+		s.missing++
+	case s.overflow:
+	case s.v > math.MaxInt64-x.v:
+		s.overflow = true
 	default:
 		s.v += x.v
 	}
 }
 
 func (s *sum) merge(from sum) {
-	s.add(optional{v: from.v, ok: !from.unknown})
+	s.missing += from.missing
+	s.overflow = s.overflow || from.overflow
+	s.add(optional{v: from.v, ok: true})
 }
 
-func (s sum) totals() *int64 {
-	if s.unknown {
-		return nil
+// totals are a sum's figures in the Totals of entries: the whole, nil
+// once a value is missing or it overflows; the known part, nil when it
+// overflows or there are entries and none has a value; the missing count
+// and the overflow.
+func (s sum) totals(entries int64) (whole, known *int64, missing int64, overflow bool) {
+	if !s.overflow && (s.missing < entries || entries == 0) {
+		known = new(s.v)
 	}
-	return new(s.v)
+	if s.missing == 0 && !s.overflow {
+		whole = known
+	}
+	return whole, known, s.missing, s.overflow
 }
 
 // groupKey names a group: its storage class, if any, and size band.
@@ -212,8 +234,8 @@ func group(t *tally) listing.Group {
 		g.StorageClass = new(t.key.class)
 	}
 	g.Entries = t.entries
-	g.Bytes = t.bytes.totals()
-	g.AllocatedBytes = t.allocated.totals()
+	g.Bytes, g.KnownBytes, g.SizeMissing, g.BytesOverflow = t.bytes.totals(t.entries)
+	g.AllocatedBytes, g.KnownAllocatedBytes, g.AllocatedMissing, g.AllocatedOverflow = t.allocated.totals(t.entries)
 	if !t.undated {
 		g.Newest = new(time.UnixMicro(t.newest).UTC())
 	}
@@ -236,15 +258,16 @@ func order(a, b listing.Group) int {
 }
 
 // recombined is the totals of groups by the rules of a target's: counts
-// and sums add, a sum is nil when a group's is or it overflows, and
-// Newest is the latest, nil when a group's is or there is no group.
+// and sums add, a sum is nil when a group's is or it overflows, a known
+// sum overflows when a group's does or it does, and Newest is the latest,
+// nil when a group's is or there is no group.
 func recombined(groups []listing.Group) listing.Totals {
 	var bytes, allocated sum
 	var t listing.Totals
 	for i, g := range groups {
 		t.Entries += g.Entries
-		bytes.add(optionalOf(g.Bytes))
-		allocated.add(optionalOf(g.AllocatedBytes))
+		bytes.merge(sumOf(g.KnownBytes, g.SizeMissing, g.BytesOverflow))
+		allocated.merge(sumOf(g.KnownAllocatedBytes, g.AllocatedMissing, g.AllocatedOverflow))
 		switch {
 		case i == 0:
 			t.Newest = g.Newest
@@ -254,8 +277,8 @@ func recombined(groups []listing.Group) listing.Totals {
 			t.Newest = g.Newest
 		}
 	}
-	t.Bytes = bytes.totals()
-	t.AllocatedBytes = allocated.totals()
+	t.Bytes, t.KnownBytes, t.SizeMissing, t.BytesOverflow = bytes.totals(t.Entries)
+	t.AllocatedBytes, t.KnownAllocatedBytes, t.AllocatedMissing, t.AllocatedOverflow = allocated.totals(t.Entries)
 	if t.Newest != nil {
 		t.Newest = new(*t.Newest)
 	}
