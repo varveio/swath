@@ -4,6 +4,7 @@
 package localfs
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -66,7 +67,7 @@ func openDirectoryChild(parent *os.File, name, _ string, read bool) (*os.File, e
 		return directoryFile(h, name, err)
 	}
 
-	volume := mountedDirectoryVolume(h)
+	volume := mountedDirectoryVolume(h, new(volumeScan).read)
 	windows.CloseHandle(h)
 	if volume == "" {
 		return nil, err
@@ -102,7 +103,7 @@ func directoryFile(h windows.Handle, name string, err error) (*os.File, error) {
 
 // mountedDirectoryVolume reads the substitute name from a volume mount
 // point. A print name is informational and cannot authorize following it.
-func mountedDirectoryVolume(h windows.Handle) string {
+func mountedDirectoryVolume(h windows.Handle, readOrigin func(context.Context, uintptr) *VolumeID) string {
 	var data [windows.MAXIMUM_REPARSE_DATA_BUFFER_SIZE]byte
 	var n uint32
 	err := windows.DeviceIoControl(h, windows.FSCTL_GET_REPARSE_POINT, nil, 0, &data[0], uint32(len(data)), &n, nil)
@@ -127,6 +128,12 @@ func mountedDirectoryVolume(h windows.Handle) string {
 		return ""
 	}
 	if canonicalVolumeUUID(strings.TrimSuffix(guid, `}\`)) == "" {
+		return ""
+	}
+
+	// Network shares have no volume GUID path. Require a local GUID from
+	// the inspected handle before resolving the payload on this machine.
+	if readOrigin(context.Background(), uintptr(h)) == nil {
 		return ""
 	}
 	return `\\?\Volume{` + guid

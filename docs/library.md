@@ -378,8 +378,10 @@ otherwise come from Application Default Credentials, as for the command
 `github.com/varveio/swath/source/local` opens a directory as a `Source` on Linux, macOS and Windows. The program opens the
 directory and hands `local.Open` the open file, so the source keeps reading that directory even once its
 path names something else. Use `local.OpenDirectory` to select it by absolute path. The opener checks each
-component and refuses symbolic links. On Windows it accepts drive-rooted and UNC share paths and crosses a mounted-volume
-folder by opening the volume GUID root from its reparse payload and verifying the resulting handle names that root.
+component and refuses symbolic links. On Windows it accepts drive-rooted and UNC share paths. It crosses a mount point
+only after identifying a local volume from the mount point's handle. It then opens the volume GUID root from the
+reparse payload and verifies that the resulting handle names that root. It refuses remote mount points and mount
+points whose origin it cannot verify with `listing.ErrNotDirectory`.
 
 The caller closes the returned file. For traversal without enumeration access, use `local.OpenSearchDirectory`.
 Both openers refuse dot and dot-dot components. Use `errors.Is` with `listing.ErrInvalidRequest` for invalid

@@ -6,6 +6,7 @@
 package localfs
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"os"
@@ -60,6 +61,29 @@ func TestOpenDirectoryWindowsMountAndJunction(t *testing.T) {
 			t.Fatalf("open junction = %v, want ErrNotDirectory", err)
 		}
 	})
+	t.Run("unverified_origin", func(t *testing.T) {
+		name, err := windows.UTF16PtrFromString(mount)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := windows.CreateFile(name, directoryAccess(false), heldShare, nil, windows.OPEN_EXISTING,
+			windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer windows.CloseHandle(h)
+
+		// A network share or failed GUID query yields no volume identity.
+		got := mountedDirectoryVolume(h, func(_ context.Context, fd uintptr) *VolumeID {
+			if fd != uintptr(h) {
+				t.Fatalf("volume queried for handle %v, want inspected handle %v", fd, h)
+			}
+			return nil
+		})
+		if got != "" {
+			t.Fatalf("mount target = %q without verified local origin, want refusal", got)
+		}
+	})
 	t.Run("substitution", func(t *testing.T) {
 		parent, err := OpenAbsoluteDirectory(t.Context(), base, false)
 		if err != nil {
@@ -97,7 +121,7 @@ func TestOpenDirectoryWindowsMountAndJunction(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				identified := mountedDirectoryVolume(h)
+				identified := mountedDirectoryVolume(h, new(volumeScan).read)
 				windows.CloseHandle(h)
 				if !strings.EqualFold(identified, volume) {
 					t.Fatalf("inspected volume = %q, want %q", identified, volume)
