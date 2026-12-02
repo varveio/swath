@@ -74,6 +74,7 @@ type Entry struct {
 	Nlink      uint32
 	Present    Presence
 	Kind       Kind
+	mtimeNanos uint16 // sub-microsecond remainder, used only by live reads
 }
 
 // Row is one listed filesystem entry.

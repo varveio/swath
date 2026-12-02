@@ -427,6 +427,12 @@ and macOS. On Windows, open the directory with `CreateFile`, including `FILE_FLA
 opens each component below the root by handle. Junctions, volume mount points and other reparse points are
 never followed.
 
+Live lookup, page and walk entries report modification times in UTC at the filesystem's precision.
+Saved dataset timestamps have microsecond precision.
+
+`local.ReadRootFacts(ctx, root)` borrows the open directory and reads its device and its own allocated
+bytes. Each field is independently optional. The device uses the same identifier as `listing.Entry.Device`.
+
 The program owns the directory: it keeps it open until the source's `Close` returns, and `Close` does not close
 it. Keys are relative to it. A page's prefix is `""` for the directory itself or a directory's key, such as
 `logs/2026/`, which ends in `/`; a lookup's key names an entry of any kind, `logs/a.gz` or `logs`. What the
@@ -564,7 +570,7 @@ of its kind.
 - **What was read.** `Emit` (which may be nil) receives the entries read, in batches, serially and borrowed, the
   directory's own first for a local one, so the program counts what it needs from the same read the parts hold; a
   place the listing could not read comes as an `Unread`, in a batch of its own. An error `Emit` returns stops the
-  call.
+  call. Local modification times in `Emit` match the microsecond precision of the parts.
 - **Only proven content.** A listing that failed, did not reach the end of its scope, could not read an entry or
   went on past a place it could not read, or whose row counts do not reconcile from the provider to the parts, is
   `refresh.ErrIncompleteWalk`: try again, or refresh a wider prefix. For an object store a page that failed, its

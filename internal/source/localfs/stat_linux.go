@@ -95,6 +95,7 @@ func fillStatx(r *Entry, s *unix.Statx_t) {
 	r.UID, r.GID, r.Nlink = s.Uid, s.Gid, s.Nlink
 	r.Inode, r.Dev, r.Blocks = int64(s.Ino), int64(unix.Mkdev(s.Dev_major, s.Dev_minor)), int64(s.Blocks)*512
 	r.Mtime = schema.Micros(s.Mtime.Sec, int64(s.Mtime.Nsec))
+	r.mtimeNanos = uint16(s.Mtime.Nsec % 1000)
 	r.Ctime = schema.Micros(s.Ctime.Sec, int64(s.Ctime.Nsec))
 	r.Atime = schema.Micros(s.Atime.Sec, int64(s.Atime.Nsec))
 	r.Btime = schema.Micros(s.Btime.Sec, int64(s.Btime.Nsec))

@@ -436,7 +436,7 @@ func entryOf(key string, d *Entry) listing.Entry {
 		e.AllocatedBytes = &d.Blocks
 	}
 	if d.Has(HasMtime) {
-		t := time.UnixMicro(d.Mtime).UTC()
+		t := time.UnixMicro(d.Mtime).Add(time.Duration(d.mtimeNanos)).UTC()
 		e.LastModified = &t
 	}
 	if d.Has(HasDev) {
@@ -475,4 +475,19 @@ func observe(ctx context.Context, kind objfile.RequestKind, name string) func(er
 		}
 	}
 	return func(error) {}
+}
+
+func readRootFacts(fd uintptr) RootFacts {
+	var stat unix.Stat_t
+	if err := unix.Fstat(int(fd), &stat); err != nil {
+		return RootFacts{}
+	}
+
+	device := uint64(stat.Dev)
+	facts := RootFacts{Device: &device}
+	if stat.Blocks >= 0 {
+		bytes := stat.Blocks * 512
+		facts.AllocatedBytes = &bytes
+	}
+	return facts
 }

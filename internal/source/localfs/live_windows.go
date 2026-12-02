@@ -250,7 +250,7 @@ func entryOf(key string, d *Entry) listing.Entry {
 		e.AllocatedBytes = &d.Blocks
 	}
 	if d.Has(HasMtime) {
-		t := time.UnixMicro(d.Mtime).UTC()
+		t := time.UnixMicro(d.Mtime).Add(time.Duration(d.mtimeNanos)).UTC()
 		e.LastModified = &t
 	}
 	if d.Has(HasDev) {
@@ -289,4 +289,18 @@ func observe(ctx context.Context, kind objfile.RequestKind, name string) func(er
 		}
 	}
 	return func(error) {}
+}
+
+func readRootFacts(fd uintptr) RootFacts {
+	h := windows.Handle(fd)
+	var facts RootFacts
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err == nil {
+		device := uint64(info.VolumeSerialNumber)
+		facts.Device = &device
+	}
+	if bytes, ok := heldAllocation(h); ok {
+		facts.AllocatedBytes = &bytes
+	}
+	return facts
 }

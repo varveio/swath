@@ -38,6 +38,7 @@ func fillStat(r *Entry, s *unix.Stat_t) {
 	r.UID, r.GID, r.Nlink = s.Uid, s.Gid, uint32(s.Nlink)
 	r.Inode, r.Dev, r.Blocks = int64(s.Ino), int64(s.Dev), s.Blocks*512
 	r.Mtime = schema.Micros(s.Mtim.Unix())
+	r.mtimeNanos = uint16(s.Mtim.Nsec % 1000)
 	r.Ctime = schema.Micros(s.Ctim.Unix())
 	r.Atime = schema.Micros(s.Atim.Unix())
 	r.Present |= HasStat
