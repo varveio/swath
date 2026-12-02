@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -191,6 +192,37 @@ func TestPlacementFailureDetailsWithoutAnswer(t *testing.T) {
 	}
 }
 
+// TestPlacementFailureDetailsDeepChain: a long chain of plain wrappers,
+// walked on a small goroutine stack, gives false when it ends in another
+// error and the details when it ends in a placement failure, the leftmost
+// of a join.
+func TestPlacementFailureDetailsDeepChain(t *testing.T) {
+	defer debug.SetMaxStack(debug.SetMaxStack(1 << 20))
+	placement := objhttp.PlacementError(&objhttp.Failure{Status: 503, Class: objhttp.ClassThrottle, Transient: true}, "S3")
+
+	for _, tc := range []struct {
+		name string
+		end  error
+		want source.PlacementFailure
+		ok   bool
+	}{
+		{"other error", listing.ErrUnavailable, source.PlacementFailure{}, false},
+		{"placement failure", placement, source.PlacementFailure{Status: 503, Class: source.FailureThrottle, Transient: true}, true},
+		{"first of two joined", errors.Join(plainWrapper{placement}, objhttp.PlacementError(&objhttp.Failure{Status: 403}, "S3")),
+			source.PlacementFailure{Status: 503, Class: source.FailureThrottle, Transient: true}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.end
+			for range 30_000 {
+				err = plainWrapper{err}
+			}
+			if got, ok := source.PlacementFailureDetails(err); got != tc.want || ok != tc.ok {
+				t.Errorf("PlacementFailureDetails = %+v, %t, want %+v, %t", got, ok, tc.want, tc.ok)
+			}
+		})
+	}
+}
+
 // TestFailureClasses: each class objhttp labels a failure with is a
 // FailureClass of the same name.
 func TestFailureClasses(t *testing.T) {
@@ -222,3 +254,9 @@ type forwarder struct{ saved error }
 func (forwarder) Error() string { return "forwarder" }
 
 func (f forwarder) As(target any) bool { return errors.As(f.saved, target) }
+
+// plainWrapper wraps one error and has no other method.
+type plainWrapper struct{ err error }
+
+func (plainWrapper) Error() string   { return "wrapper" }
+func (w plainWrapper) Unwrap() error { return w.err }

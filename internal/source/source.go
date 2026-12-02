@@ -65,21 +65,32 @@ var PlacementOf func(node error) (status int, class string, transient, ok bool)
 // PlacementDetails returns the details of the first placement failure
 // (PlacementOf) in err's tree, walking Unwrap() error and Unwrap() []error;
 // ok is false when the tree holds none. No method of a node other than
-// Unwrap takes part, so no error answers for another.
+// Unwrap takes part, so no error answers for another. The walk is depth
+// first and left to right, without recursion, so a deep chain cannot
+// exhaust the stack.
 func PlacementDetails(err error) (status int, class string, transient, ok bool) {
-	if err == nil || PlacementOf == nil {
+	if PlacementOf == nil {
 		return 0, "", false, false
 	}
-	if status, class, transient, ok = PlacementOf(err); ok {
-		return status, class, transient, true
-	}
-	switch u := err.(type) {
-	case interface{ Unwrap() error }:
-		return PlacementDetails(u.Unwrap())
-	case interface{ Unwrap() []error }:
-		for _, e := range u.Unwrap() {
-			if status, class, transient, ok = PlacementDetails(e); ok {
+	pending := []error{err} // nodes still to walk, the next one last
+	for len(pending) > 0 {
+		node := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		for node != nil {
+			if status, class, transient, ok = PlacementOf(node); ok {
 				return status, class, transient, true
+			}
+			switch u := node.(type) {
+			case interface{ Unwrap() error }:
+				node = u.Unwrap()
+			case interface{ Unwrap() []error }:
+				errs := u.Unwrap()
+				for i := len(errs) - 1; i >= 0; i-- {
+					pending = append(pending, errs[i])
+				}
+				node = nil
+			default:
+				node = nil
 			}
 		}
 	}
