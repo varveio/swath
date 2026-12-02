@@ -115,6 +115,7 @@ func TestDocsCLIPages(t *testing.T) {
 		"du":         helpOf(command{count: true, du: true}).usage,
 		"resume":     resumeHelp.usage,
 		"show":       showHelp.usage,
+		"import":     importHelp.usage,
 		"completion": completionHelp.usage,
 	}
 	for _, c := range rootCommands {

@@ -238,6 +238,23 @@ func datasetPrior(dir string, loc source.Locator, stream, cuts bool) (*source.Pr
 	return pr, side, nil
 }
 
+// DatasetCuts reads a committed dataset's key distribution as --seed-from
+// reads it, for a dataset that must have listed loc's source (its kind and
+// container): counted cuts, its own cut file's when it holds one
+// (datasetCuts), else about priorCuts cuts of equal rows from its key page
+// index. cutsFile is how the cut file was taken: "read", "absent" or
+// "refused".
+func DatasetCuts(dir string, loc source.Locator) (cuts []source.Cut, cutsFile string, err error) {
+	pr, side, err := datasetPrior(dir, loc, false, true)
+	if err != nil {
+		return nil, "", err
+	}
+	if side.state == "" {
+		side.state = "absent"
+	}
+	return pr.Cuts, side.state, nil
+}
+
 // datasetCuts reads the cut file a dataset holds (dataset.CutsName) as
 // its prior's cuts when it is the dataset's own: every line counted, the
 // cuts ascending without repeats from the first part's first key, the last

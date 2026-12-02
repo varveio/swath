@@ -252,6 +252,21 @@ func openRemote(ctx context.Context, r *RemoteOutput) (*remoteState, error) {
 	return rs, nil
 }
 
+// OpenRemote opens r's destination (its options checked, no request yet)
+// for a producer that is not a listing (swath import): the dataset's
+// remote, the stats its uploads count retries in, and its close.
+func OpenRemote(ctx context.Context, r *RemoteOutput) (*dataset.Remote, *dataset.UploadStats, func() error, error) {
+	rs, err := openRemote(ctx, r)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	closeFn := rs.closeFn
+	if closeFn == nil {
+		closeFn = func() error { return nil }
+	}
+	return rs.d, rs.stats, closeFn, nil
+}
+
 func (rs *remoteState) close() {
 	if rs == nil {
 		return

@@ -422,6 +422,8 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer) error {
 		return resume(ctx, with(rest), stdout)
 	case "show":
 		return show(with(rest), stdout)
+	case "import":
+		return runImport(ctx, with(rest), stdout)
 	case "completion":
 		return completion(with(rest), stdout)
 	case "version":

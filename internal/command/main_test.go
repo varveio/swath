@@ -26,6 +26,7 @@ import (
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/filter"
+	s3inv "github.com/varveio/swath/internal/importer/s3"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/source"
@@ -331,6 +332,16 @@ func TestDocsCLIFlags(t *testing.T) {
 			global = append(global, fl)
 		}
 	})
+	// importList is swath import's own options, by group.
+	importList := func() optionList {
+		f := pflag.NewFlagSet("import", pflag.ContinueOnError)
+		s3inv.Define(f, &s3inv.Flags{})
+		all := func(*pflag.Flag) bool { return true }
+		gs, _ := groupFlags(f, all)
+		var b strings.Builder
+		writeGroups(&b, f, docStyle, all)
+		return optionList{gs, strings.TrimPrefix(b.String(), "\n")}
+	}
 	var journal bool
 	diagnostic := func(fl *pflag.Flag) bool { return groupOf(fl) == cli.GroupDiagnostics }
 	for _, b := range []struct {
@@ -342,6 +353,7 @@ func TestDocsCLIFlags(t *testing.T) {
 		{"commands/swath-du.md", "flags", grouped(false, func(fl *pflag.Flag) bool { return shown(fl, command{count: true, du: true}) })},
 		{"commands/swath-resume.md", "flags", grouped(true, func(fl *pflag.Flag) bool { return mayChange(fl.Name) && !diagnostic(fl) })},
 		{"commands/swath-show.md", "flags", flat(showFlags(pflag.NewFlagSet("show", pflag.ContinueOnError), &journal))},
+		{"commands/swath-import.md", "flags", importList()},
 		{"internals/diagnostics.md", "diag-list", grouped(true, func(fl *pflag.Flag) bool { return shown(fl, command{diag: true}) })},
 		{"internals/diagnostics.md", "diag-count", grouped(true, func(fl *pflag.Flag) bool { return shown(fl, command{diag: true, count: true}) && diagnostic(fl) })},
 		{"internals/diagnostics.md", "diag-resume", grouped(true, func(fl *pflag.Flag) bool { return mayChange(fl.Name) && diagnostic(fl) })},
