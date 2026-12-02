@@ -909,11 +909,8 @@ func TestCurrentConcurrentWithSetCurrent(t *testing.T) {
 
 // TestSetCurrentSyncsOnlyNewParts sets CURRENT after each of 40 versions,
 // each refreshing a directory of its own so that every version still names
-// the patch parts of the versions before it, and records the part files
-// SetCurrent opens, each to sync it (its other check of a part is an
-// lstat). Each call syncs exactly the parts new to its version, so the
-// work stays bounded by what a version adds instead of growing with the
-// version count.
+// the patch parts before it, and checks that each call syncs exactly the
+// parts new to its version, not a set growing with the version count.
 func TestSetCurrentSyncsOnlyNewParts(t *testing.T) {
 	ctx := context.Background()
 	const versions = 40
@@ -1034,5 +1031,16 @@ func TestClearCurrent(t *testing.T) {
 	}
 	if fi, err := os.Lstat(currentPath); err != nil || !fi.IsDir() {
 		t.Fatalf("directory CURRENT after a refused ClearCurrent: %v", err)
+	}
+
+	if err := os.Remove(currentPath); err != nil {
+		t.Fatal(err)
+	}
+	bindSocketOrSkip(t, currentPath)
+	if err := refresh.ClearCurrent(ctx, ds, ""); !errors.Is(err, dataset.ErrUnsafeLayout) {
+		t.Fatalf("ClearCurrent of a socket CURRENT = %v, want ErrUnsafeLayout", err)
+	}
+	if fi, err := os.Lstat(currentPath); err != nil || fi.Mode().Type() != fs.ModeSocket {
+		t.Fatalf("socket CURRENT after a refused ClearCurrent: %v", err)
 	}
 }

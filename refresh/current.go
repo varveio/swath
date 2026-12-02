@@ -253,6 +253,11 @@ func ClearCurrent(ctx context.Context, datasetDir, expectedCurrent string) error
 	switch {
 	case errors.Is(err, dataset.ErrInvalidCurrent): // names no snapshot
 	case err != nil:
+		// A non-regular CURRENT that fails to open (a socket: ENXIO on
+		// Linux) is a layout error, not the open's.
+		if _, _, lerr := d.StatPathChain(dataset.CurrentName); errors.Is(lerr, dataset.ErrUnsafeLayout) {
+			return fmt.Errorf("refresh: %w", lerr)
+		}
 		return fmt.Errorf("refresh: %w", err)
 	case !exists:
 		return nil

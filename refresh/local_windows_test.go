@@ -43,3 +43,9 @@ func openWindowsRoot(t *testing.T, path string) *os.File {
 	t.Cleanup(func() { f.Close() })
 	return f
 }
+
+// bindSocketOrSkip skips the rest of the test: its socket cases run on
+// Linux and macOS.
+func bindSocketOrSkip(t *testing.T, p string) {
+	t.Skip("no Unix-domain socket is bound on Windows")
+}
