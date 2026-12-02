@@ -15,11 +15,36 @@ import (
 	"sync/atomic"
 
 	"github.com/varveio/swath/objfile"
+	"github.com/varveio/swath/reader/listing"
 )
 
 // errUnwound is the result of a request whose reader unwound (a panic)
 // before it ended.
 var errUnwound = errors.New("objfile: the read unwound before the request ended")
+
+var errHTTPFailure = errors.New("objfile: unsuccessful HTTP response")
+
+func observedError(err error) error {
+	switch err {
+	case nil, errUnwound, errResent:
+		return err
+	}
+	var status interface{ HTTPStatusCode() int }
+	if !errors.As(err, &status) {
+		return listing.ErrUnavailable
+	}
+	code := status.HTTPStatusCode()
+	class := listing.ErrUnavailable
+	switch code {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		class = listing.ErrAuth
+	case http.StatusNotFound:
+		class = listing.ErrNotFound
+	case 0:
+		return class
+	}
+	return objfile.WithHTTPStatus(fmt.Errorf("%w: %d", class, code), code)
+}
 
 // report is how one request's end is reported, exactly once: by the
 // Observer's done for a request reported here, or, for one an Observe
@@ -56,7 +81,7 @@ func (r *report) end(bytes int64, err error) {
 		return
 	}
 	if r.done != nil {
-		r.done(objfile.RequestResult{Bytes: bytes, Err: err})
+		r.done(objfile.RequestResult{Bytes: bytes, Err: observedError(err)})
 	}
 }
 
@@ -132,7 +157,7 @@ func (s *sent) complete(err error) {
 				err = errUnwound
 			}
 			if s.done != nil {
-				s.done(objfile.RequestResult{Bytes: s.bytes.Load(), Err: err})
+				s.done(objfile.RequestResult{Bytes: s.bytes.Load(), Err: observedError(err)})
 			}
 		}()
 		if body != nil {
@@ -252,7 +277,7 @@ func (t observe) RoundTrip(req *http.Request) (*http.Response, error) {
 		return res, err
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		s.fail(fmt.Errorf("the store answered %s", res.Status))
+		s.fail(objfile.WithHTTPStatus(errHTTPFailure, res.StatusCode))
 	}
 	body := &counted{ReadCloser: res.Body, s: s}
 	s.mu.Lock()

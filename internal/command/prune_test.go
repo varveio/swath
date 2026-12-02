@@ -6,15 +6,20 @@ package command
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+
+	seekparquet "github.com/varveio/seekparquet/go"
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/filter"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/source/localfs"
+	"github.com/varveio/swath/reader"
 )
 
 type commandPruneReport struct {
@@ -126,4 +131,42 @@ func TestPruneCommandFileRoot(t *testing.T) {
 		t.Fatalf("file-root rows %q", out.String())
 	}
 	checkCommandPruning(t, reportPath, 0, 1, 0, 1)
+}
+
+func TestPublishedOwnOutputExclusion(t *testing.T) {
+	root := t.TempDir()
+	out := filepath.Join(root, "out")
+	if err := os.WriteFile(filepath.Join(root, "keep"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(t.Context(), []string{root, "-o", out, "--no-stats"}, io.Discard, false); err != nil {
+		t.Fatal(err)
+	}
+	if keys := datasetKeys(t, out); !slices.Equal(keys, []string{"keep"}) {
+		t.Fatalf("keys = %q, want keep", keys)
+	}
+
+	d, err := reader.OpenDir(t.Context(), out, seekparquet.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	m := d.Metadata()
+	want := []string{"out/"}
+	if c := m.Coverage; c == nil || !slices.Equal(c.OwnOutputExclusions, want) {
+		t.Fatalf("published own output exclusions: %+v, want %q", c, want)
+	}
+
+	// A version 1 reader from before the optional member used ordinary
+	// JSON decoding into a coverage struct that had only exclusions.
+	raw, _ := m.Manifest.Extension("swath")
+	var old struct {
+		Version  int `json:"version"`
+		Coverage struct {
+			Exclusions []string `json:"exclusions"`
+		} `json:"coverage"`
+	}
+	if err := json.Unmarshal(raw, &old); err != nil || old.Version != 1 || !slices.Equal(old.Coverage.Exclusions, want) {
+		t.Fatalf("version 1 reader: %+v (%v), want exclusions %q", old, err, want)
+	}
 }

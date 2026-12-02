@@ -59,7 +59,8 @@ type RequestResult struct {
 	// attempt.
 	Bytes int64
 	// Err is the attempt's failure, nil on success. It includes response
-	// validation and body-read failures.
+	// validation and body-read failures. Cloud attempts omit free-form
+	// provider diagnostics.
 	Err error
 }
 

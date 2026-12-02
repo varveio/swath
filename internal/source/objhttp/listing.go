@@ -69,25 +69,58 @@ func Classed(err error) error {
 // PlacementError keeps a placement failure's classification, numeric status,
 // and DNS flags without exposing untrusted provider diagnostics in the error chain.
 func PlacementError(err error, provider string) error {
+	return boundedError(err, provider, true)
+}
+
+// AttemptError bounds the error handed to a request observer.
+func AttemptError(err error, provider string) error {
+	return boundedError(err, provider, false)
+}
+
+func boundedError(err error, provider string, placement bool) error {
 	if err == nil {
 		return nil
 	}
 	f := *Normalize(err)
 	class := ListingClass(err)
-	switch f.Status {
-	case http.StatusNotFound:
-		class = listing.ErrNotFound
-	case http.StatusUnauthorized, http.StatusForbidden:
-		class = listing.ErrAuth
+	if placement {
+		switch f.Status {
+		case http.StatusNotFound:
+			class = listing.ErrNotFound
+		case http.StatusUnauthorized, http.StatusForbidden:
+			class = listing.ErrAuth
+		}
+		if class != listing.ErrNotFound && class != listing.ErrAuth {
+			class = listing.ErrUnavailable
+		}
+		f.Code = ""
+	} else {
+		if f.Status == 0 {
+			var status interface{ HTTPStatusCode() int }
+			if errors.As(err, &status) {
+				f.Status = status.HTTPStatusCode()
+				switch f.Status {
+				case http.StatusUnauthorized, http.StatusForbidden:
+					class = listing.ErrAuth
+				case http.StatusNotFound:
+					class = listing.ErrNotFound
+				}
+			}
+		}
+		f.Code = attemptCode(provider, f.Code)
+		f.Wait = 0
 	}
-	if class != listing.ErrNotFound && class != listing.ErrAuth {
-		class = listing.ErrUnavailable
-	}
-	f.Code = ""
 	f.Cause = class
 	if f.Status != 0 {
-		f.Cause = fmt.Errorf("%w: %s %d", class, provider, f.Status)
-	} else {
+		detail := fmt.Sprint(f.Status)
+		if provider != "" {
+			detail = provider + " " + detail
+		}
+		if f.Code != "" {
+			detail += " " + f.Code
+		}
+		f.Cause = fmt.Errorf("%w: %s", class, detail)
+	} else if placement {
 		var dns *net.DNSError
 		if errors.As(err, &dns) {
 			f.Cause = placementDNSCause{
@@ -101,6 +134,34 @@ func PlacementError(err error, provider string) error {
 		}
 	}
 	return &f
+}
+
+// attemptCode admits only exact provider codes and reasons known to Swath.
+func attemptCode(provider, code string) string {
+	switch provider {
+	case "S3":
+		switch code {
+		case "AccessDenied", "AllAccessDisabled", "AuthorizationHeaderMalformed", "ExpiredToken",
+			"ExpiredTokenException", "InternalError", "InvalidAccessKeyId", "InvalidToken",
+			"NoSuchBucket", "NoSuchKey", "PermanentRedirect", "RequestLimitExceeded",
+			"RequestThrottled", "RequestTimeout", "ServiceUnavailable", "SignatureDoesNotMatch",
+			"SlowDown", "Throttling", "ThrottlingException", "TokenRefreshRequired", "TooManyRequestsException":
+			return code
+		}
+	case "GCS":
+		switch code {
+		case "authError", "backendError", "forbidden", "invalid", "notFound", "rateLimitExceeded", "userRateLimitExceeded":
+			return code
+		}
+	case "Azure Blob":
+		switch code {
+		case "AuthenticationFailed", "AuthorizationFailure", "AuthorizationPermissionMismatch", "BlobNotFound",
+			"ContainerNotFound", "InternalError", "InvalidAuthenticationInfo", "NoAuthenticationInformation",
+			"OperationTimedOut", "ServerBusy":
+			return code
+		}
+	}
+	return ""
 }
 
 type placementDNSCause struct {
