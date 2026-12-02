@@ -1,0 +1,30 @@
+# swath du below a prefix: the key logs is in the total only; the first
+# level groups the rest by what follows the prefix up to its next slash.
+
+replay --fixture keys.tsv --bucket bkt --protocols s3,gcs,azure
+
+exec swath du s3://bkt/logs --endpoint-url $REPLAY --anonymous -d 1 --format jsonl
+cmp stdout want-du-logs.jsonl
+! stderr .
+exec swath du s3://bkt/logs/ --endpoint-url $REPLAY --anonymous -d 1 --format jsonl
+cmp stdout want-du-logs-slash.jsonl
+! stderr .
+
+-- keys.tsv --
+m	9	1767225600000000
+logs/b/c	4	1767225600000000
+log	7	1767225600000000
+logs2/x	5	1767225600000000
+logs	1	1767225600000000
+logs-old/y	6	1767225600000000
+logt	8	1767225600000000
+logs/a	3	1767225600000000
+logs/	2	1767225600000000
+-- want-du-logs.jsonl --
+{"row_type":"total","depth":0,"prefix":"logs","objects":6,"size":21,"size_missing":0,"allocated_bytes":null,"allocated_bytes_missing":6,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false}
+{"row_type":"prefix","depth":1,"prefix":"logs-old/","objects":1,"size":6,"size_missing":0,"allocated_bytes":null,"allocated_bytes_missing":1,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false}
+{"row_type":"prefix","depth":1,"prefix":"logs/","objects":3,"size":9,"size_missing":0,"allocated_bytes":null,"allocated_bytes_missing":3,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false}
+{"row_type":"prefix","depth":1,"prefix":"logs2/","objects":1,"size":5,"size_missing":0,"allocated_bytes":null,"allocated_bytes_missing":1,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false}
+-- want-du-logs-slash.jsonl --
+{"row_type":"total","depth":0,"prefix":"logs/","objects":3,"size":9,"size_missing":0,"allocated_bytes":null,"allocated_bytes_missing":3,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false}
+{"row_type":"prefix","depth":1,"prefix":"logs/b/","objects":1,"size":4,"size_missing":0,"allocated_bytes":null,"allocated_bytes_missing":1,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false}

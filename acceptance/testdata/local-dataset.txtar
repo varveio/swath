@@ -1,0 +1,178 @@
+# A dataset of a tree with hostile names: its parts' schema, its rows in
+# stored order, its manifest and its run report. Files are never read, so
+# each is accessed at its modification time.
+
+mktree t tree.spec
+
+# Linux reads no birth time; macOS and Windows record one.
+[linux] env BORN=\N BORN_US=NULL
+[darwin] env BORN={time} BORN_US={int}
+
+exec swath list t -o ds --report report.json
+! stdout .
+stderr '^  complete: 15 entries, '
+exists ds/manifest.json ds/run.json ds/data/part-00000.parquet
+! exists ds/error.json
+[expect:v0.4.0] exists ds/cuts.txt
+# #620: a dataset of a local tree has no cuts.txt.
+[expect:current] ! exists ds/cuts.txt
+
+dataset ds 'SELECT * FROM ds_schema'
+cmp stdout want-schema.tsv
+dataset ds 'SELECT column_name, column_type FROM (DESCRIBE ds)'
+cmp stdout want-types.tsv
+
+# Windows: modes 0666 and 0777, a directory's size 0, no owner, link count, device or change time.
+dataset ds 'SELECT decode(key), kind, size, epoch_us(last_modified), mode, uid, gid, nlink, inode, dev, allocated_bytes, epoch_us(metadata_changed_at), epoch_us(accessed_at), epoch_us(created_at), decode(link_target) FROM ds'
+[!windows] cmpform stdout want-rows.tsv
+[windows] [expect:v0.4.0] cmpform stdout want-rows-windows-v040.tsv
+# #568: the dataset records the file ID and the space on disk on Windows.
+[windows] [expect:current] cmpform stdout want-rows-windows.tsv
+
+json ds/manifest.json format format_version draft_revision schema_id key extensions.swath.version
+cmp stdout want-manifest-head.txt
+json ds/manifest.json extensions.swath.source.kind extensions.swath.scope extensions.swath.coverage.complete extensions.swath.coverage.stop_reason extensions.swath.coverage.unreadable extensions.swath.coverage.filters extensions.swath.coverage.exclusions extensions.swath.collected extensions.swath.committed_object_bytes
+cmp stdout want-manifest-swath.txt
+json ds/manifest.json parts.0.rows parts.0.min_key_base64 parts.0.max_key_base64
+cmp stdout want-manifest-part.txt
+json ds/manifest.json extensions.swath.filesystem.total_bytes
+stdout '^[1-9][0-9]*$'
+[expect:v0.4.0] ! json ds/manifest.json extensions.swath.written_by
+# #644: the manifest records the build that wrote it.
+[expect:current] json ds/manifest.json extensions.swath.written_by.tool
+[expect:current] stdout '^"swath"$'
+
+json report.json report_version build.tool outcome.class outcome.exit_code outcome.status outcome.complete outcome.stop_reason outcome.unreadable output.rows_committed output.committed_object_bytes invocation.schema_id
+cmp stdout want-report.txt
+json ds/run.json outcome.class outcome.exit_code outcome.complete output.rows_committed
+stdout '\A"ok"\n0\ntrue\n15\n\z'
+
+-- tree.spec --
+dir a 2026-01-01T00:00:00Z
+file a/x 1 2026-03-01T00:00:00Z
+file "a b" 20 2026-01-02T00:00:00Z
+file a-b 300 2026-01-03T00:00:00Z
+file a.txt 4000 2026-01-04T00:00:00Z
+file a0 50000 2026-01-05T00:00:00Z
+file B.txt 6 2026-01-06T00:00:00Z
+file "café crème.txt" 70 2026-01-07T00:00:00Z
+dir ünïcødé 2026-01-01T00:00:00Z
+dir ünïcødé/日本語 2026-01-01T00:00:00Z
+file "ünïcødé/日本語/ファイル 名.txt" 800 2026-06-01T00:00:00Z
+dir empty 2026-01-01T00:00:00Z
+dir deep 2026-01-01T00:00:00Z
+dir deep/er 2026-01-01T00:00:00Z
+file deep/er/z.bin 0 2026-02-01T00:00:00Z
+-- want-schema.tsv --
+key	BYTE_ARRAY	REQUIRED	NULL
+size	INT64	OPTIONAL	INT_64
+last_modified	INT64	OPTIONAL	TIMESTAMP_MICROS
+kind	BYTE_ARRAY	REQUIRED	UTF8
+mode	INT32	OPTIONAL	UINT_32
+uid	INT32	OPTIONAL	UINT_32
+gid	INT32	OPTIONAL	UINT_32
+nlink	INT32	OPTIONAL	UINT_32
+inode	INT64	OPTIONAL	UINT_64
+dev	INT64	OPTIONAL	UINT_64
+allocated_bytes	INT64	OPTIONAL	INT_64
+metadata_changed_at	INT64	OPTIONAL	TIMESTAMP_MICROS
+accessed_at	INT64	OPTIONAL	TIMESTAMP_MICROS
+created_at	INT64	OPTIONAL	TIMESTAMP_MICROS
+link_target	BYTE_ARRAY	OPTIONAL	NULL
+-- want-types.tsv --
+key	BLOB
+size	BIGINT
+last_modified	TIMESTAMP WITH TIME ZONE
+kind	VARCHAR
+mode	UINTEGER
+uid	UINTEGER
+gid	UINTEGER
+nlink	UINTEGER
+inode	UBIGINT
+dev	UBIGINT
+allocated_bytes	BIGINT
+metadata_changed_at	TIMESTAMP WITH TIME ZONE
+accessed_at	TIMESTAMP WITH TIME ZONE
+created_at	TIMESTAMP WITH TIME ZONE
+link_target	BLOB
+-- want-rows.tsv --
+B.txt	file	6	1767657600000000	420	$UID	{int}	1	{int}	{int}	{pos}	{int}	1767657600000000	$BORN_US	NULL
+a b	file	20	1767312000000000	420	$UID	{int}	1	{int}	{int}	{pos}	{int}	1767312000000000	$BORN_US	NULL
+a-b	file	300	1767398400000000	420	$UID	{int}	1	{int}	{int}	{pos}	{int}	1767398400000000	$BORN_US	NULL
+a.txt	file	4000	1767484800000000	420	$UID	{int}	1	{int}	{int}	{pos}	{int}	1767484800000000	$BORN_US	NULL
+a/	dir	{pos}	1767225600000000	493	$UID	{int}	{int}	{int}	{int}	{int}	{int}	{int}	$BORN_US	NULL
+a/x	file	1	1772323200000000	420	$UID	{int}	1	{int}	{int}	{pos}	{int}	1772323200000000	$BORN_US	NULL
+a0	file	50000	1767571200000000	420	$UID	{int}	1	{int}	{int}	{pos}	{int}	1767571200000000	$BORN_US	NULL
+café crème.txt	file	70	1767744000000000	420	$UID	{int}	1	{int}	{int}	{pos}	{int}	1767744000000000	$BORN_US	NULL
+deep/	dir	{pos}	1767225600000000	493	$UID	{int}	{int}	{int}	{int}	{int}	{int}	{int}	$BORN_US	NULL
+deep/er/	dir	{pos}	1767225600000000	493	$UID	{int}	{int}	{int}	{int}	{int}	{int}	{int}	$BORN_US	NULL
+deep/er/z.bin	file	0	1769904000000000	420	$UID	{int}	1	{int}	{int}	{int}	{int}	1769904000000000	$BORN_US	NULL
+empty/	dir	{pos}	1767225600000000	493	$UID	{int}	{int}	{int}	{int}	{int}	{int}	{int}	$BORN_US	NULL
+ünïcødé/	dir	{pos}	1767225600000000	493	$UID	{int}	{int}	{int}	{int}	{int}	{int}	{int}	$BORN_US	NULL
+ünïcødé/日本語/	dir	{pos}	1767225600000000	493	$UID	{int}	{int}	{int}	{int}	{int}	{int}	{int}	$BORN_US	NULL
+ünïcødé/日本語/ファイル 名.txt	file	800	1780272000000000	420	$UID	{int}	1	{int}	{int}	{pos}	{int}	1780272000000000	$BORN_US	NULL
+-- want-rows-windows-v040.tsv --
+B.txt	file	6	1767657600000000	438	NULL	NULL	NULL	NULL	NULL	NULL	NULL	1767657600000000	{int}	NULL
+a b	file	20	1767312000000000	438	NULL	NULL	NULL	NULL	NULL	NULL	NULL	1767312000000000	{int}	NULL
+a-b	file	300	1767398400000000	438	NULL	NULL	NULL	NULL	NULL	NULL	NULL	1767398400000000	{int}	NULL
+a.txt	file	4000	1767484800000000	438	NULL	NULL	NULL	NULL	NULL	NULL	NULL	1767484800000000	{int}	NULL
+a/	dir	0	1767225600000000	511	NULL	NULL	NULL	NULL	NULL	NULL	NULL	{int}	{int}	NULL
+a/x	file	1	1772323200000000	438	NULL	NULL	NULL	NULL	NULL	NULL	NULL	1772323200000000	{int}	NULL
+a0	file	50000	1767571200000000	438	NULL	NULL	NULL	NULL	NULL	NULL	NULL	1767571200000000	{int}	NULL
+café crème.txt	file	70	1767744000000000	438	NULL	NULL	NULL	NULL	NULL	NULL	NULL	1767744000000000	{int}	NULL
+deep/	dir	0	1767225600000000	511	NULL	NULL	NULL	NULL	NULL	NULL	NULL	{int}	{int}	NULL
+deep/er/	dir	0	1767225600000000	511	NULL	NULL	NULL	NULL	NULL	NULL	NULL	{int}	{int}	NULL
+deep/er/z.bin	file	0	1769904000000000	438	NULL	NULL	NULL	NULL	NULL	NULL	NULL	1769904000000000	{int}	NULL
+empty/	dir	0	1767225600000000	511	NULL	NULL	NULL	NULL	NULL	NULL	NULL	{int}	{int}	NULL
+ünïcødé/	dir	0	1767225600000000	511	NULL	NULL	NULL	NULL	NULL	NULL	NULL	{int}	{int}	NULL
+ünïcødé/日本語/	dir	0	1767225600000000	511	NULL	NULL	NULL	NULL	NULL	NULL	NULL	{int}	{int}	NULL
+ünïcødé/日本語/ファイル 名.txt	file	800	1780272000000000	438	NULL	NULL	NULL	NULL	NULL	NULL	NULL	1780272000000000	{int}	NULL
+-- want-rows-windows.tsv --
+B.txt	file	6	1767657600000000	438	NULL	NULL	NULL	{int}	NULL	{pos}	NULL	1767657600000000	{int}	NULL
+a b	file	20	1767312000000000	438	NULL	NULL	NULL	{int}	NULL	{pos}	NULL	1767312000000000	{int}	NULL
+a-b	file	300	1767398400000000	438	NULL	NULL	NULL	{int}	NULL	{pos}	NULL	1767398400000000	{int}	NULL
+a.txt	file	4000	1767484800000000	438	NULL	NULL	NULL	{int}	NULL	{pos}	NULL	1767484800000000	{int}	NULL
+a/	dir	0	1767225600000000	511	NULL	NULL	NULL	{int}	NULL	{int}	NULL	{int}	{int}	NULL
+a/x	file	1	1772323200000000	438	NULL	NULL	NULL	{int}	NULL	{pos}	NULL	1772323200000000	{int}	NULL
+a0	file	50000	1767571200000000	438	NULL	NULL	NULL	{int}	NULL	{pos}	NULL	1767571200000000	{int}	NULL
+café crème.txt	file	70	1767744000000000	438	NULL	NULL	NULL	{int}	NULL	{pos}	NULL	1767744000000000	{int}	NULL
+deep/	dir	0	1767225600000000	511	NULL	NULL	NULL	{int}	NULL	{int}	NULL	{int}	{int}	NULL
+deep/er/	dir	0	1767225600000000	511	NULL	NULL	NULL	{int}	NULL	{int}	NULL	{int}	{int}	NULL
+deep/er/z.bin	file	0	1769904000000000	438	NULL	NULL	NULL	{int}	NULL	{int}	NULL	1769904000000000	{int}	NULL
+empty/	dir	0	1767225600000000	511	NULL	NULL	NULL	{int}	NULL	{int}	NULL	{int}	{int}	NULL
+ünïcødé/	dir	0	1767225600000000	511	NULL	NULL	NULL	{int}	NULL	{int}	NULL	{int}	{int}	NULL
+ünïcødé/日本語/	dir	0	1767225600000000	511	NULL	NULL	NULL	{int}	NULL	{int}	NULL	{int}	{int}	NULL
+ünïcødé/日本語/ファイル 名.txt	file	800	1780272000000000	438	NULL	NULL	NULL	{int}	NULL	{pos}	NULL	1780272000000000	{int}	NULL
+-- want-manifest-head.txt --
+"seekparquet"
+0
+1
+"swath/local-entries/v1"
+{"column":"key","unique":true}
+1
+-- want-manifest-swath.txt --
+"local"
+{"kind":"whole"}
+true
+"end_of_scope"
+0
+[]
+[]
+{"columns":["link_target"],"metadata":"stat"}
+55197
+-- want-manifest-part.txt --
+15
+"Qi50eHQ="
+"w7xuw69jw7hkw6kv5pel5pys6KqeL+ODleOCoeOCpOODqyDlkI0udHh0"
+-- want-report.txt --
+1
+"swath"
+"ok"
+0
+"committed"
+true
+"end_of_scope"
+0
+15
+55197
+"swath/local-entries/v1"

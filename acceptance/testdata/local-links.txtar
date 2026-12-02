@@ -1,0 +1,39 @@
+# A file with two names is counted once by swath du, under each name with
+# -l (Windows reads no link counts). A symbolic link is an entry with its target.
+
+[!windows] mktree h hardlink.spec
+[!windows] exec swath du h --apparent-size --format jsonl
+[!windows] cmpform stdout want-du-h.jsonl
+[!windows] exec swath du h -l --apparent-size --format jsonl
+[!windows] cmpform stdout want-du-h-l.jsonl
+[!windows] exec swath list h -o hds
+[!windows] dataset hds 'SELECT decode(key), nlink, inode = (SELECT inode FROM ds WHERE decode(key) = ''f'') FROM ds'
+[!windows] cmp stdout want-h-rows.tsv
+[!windows] exec swath du --from-dataset hds --apparent-size --format jsonl
+[!windows] cmpform stdout want-saved-du-h.jsonl
+
+[symlink] mktree sl symlink.spec
+[symlink] symlink sl/l -> f
+[symlink] exec swath list sl --columns key,kind,link_target
+[symlink] cmp stdout want-symlink.tsv
+
+-- hardlink.spec --
+file f 10 2026-01-01T00:00:00Z
+link g f
+file o 5 2026-01-01T00:00:00Z
+-- want-du-h.jsonl --
+{"row_type":"total","depth":0,"prefix":"","objects":2,"dirs":0,"size":15,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":true}
+-- want-du-h-l.jsonl --
+{"row_type":"total","depth":0,"prefix":"","objects":3,"dirs":0,"size":25,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false}
+-- want-h-rows.tsv --
+f	2	true
+g	2	true
+o	1	false
+-- want-saved-du-h.jsonl --
+{"row_type":"total","depth":0,"prefix":"","objects":2,"dirs":0,"size":15,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":true,"dataset":{"path":"hds","source":"$WORK/h","schema_id":"swath/local-entries/v1","listing_started_at":"{time}","listing_finished_at":"{time}","complete":true,"stop_reason":"end_of_scope","unreadable":0,"filters":[],"exclusions":[]}}
+-- symlink.spec --
+file f 3 2026-01-01T00:00:00Z
+-- want-symlink.tsv --
+key	kind	link_target
+f	file	\N
+l	symlink	f

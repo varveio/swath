@@ -1,0 +1,54 @@
+# swath show describes a dataset of a tree, and swath du --from-dataset
+# totals it as du of the tree does, naming the listing.
+
+mktree t tree.spec
+
+# Windows reads no link counts (links_once false); 0.4.0 read no blocks there.
+[expect:v0.4.0] [windows] env NOBLOCKS=9
+
+exec swath list t -o ds
+
+exec swath show ds
+stdout -count=6 '\n'
+stdout '\Ads: complete\n'
+stdout '^  source    .*[/\\]t \(whole tree\)$'
+stdout '^  listed    \d{4}-\d\d-\d\d \d\d:\d\d:\d\d to \d\d:\d\d:\d\d \S+ \(\d+\.\ds\)$'
+stdout '^  contents  15 entries, 53\.9 KiB; keys "B\.txt" \.\. "ünïcødé/日本語/ファイル 名\.txt"$'
+stdout '^  coverage  nothing unreadable; no filters; no exclusions$'
+[expect:v0.4.0] stdout '^  storage   1 part, [0-9.]+ KiB of Parquet \(SeekParquet format 0 draft 1, schema swath/local-entries/v1\)$'
+# #620: swath show names the storage by its parts and schema; -v adds the format id.
+[expect:current] stdout '^  storage   1 part, [0-9.]+ KiB of Parquet \(schema swath/local-entries/v1\)$'
+
+exec swath show -v ds
+[expect:v0.4.0] stdout '^  storage   1 part, [0-9.]+ KiB of Parquet \(SeekParquet format 0 draft 1, schema swath/local-entries/v1\)$'
+# #620, #644: -v adds the SeekParquet format id, and the build that wrote the manifest.
+[expect:current] stdout '^  storage   1 part, [0-9.]+ KiB of Parquet \(SeekParquet format 0 draft 1, schema swath/local-entries/v1, written by swath \S+ revision [0-9a-f]{40}(-dirty)?\)$'
+
+exec swath du --from-dataset ds --apparent-size --format jsonl
+[!windows] cmpform stdout want-saved-du.jsonl
+[windows] [expect:v0.4.0] cmpform stdout want-saved-du-windows-v040.jsonl
+# #568: a dataset listed on Windows holds the space on disk.
+[windows] [expect:current] cmpform stdout want-saved-du-windows.jsonl
+
+-- tree.spec --
+dir a 2026-01-01T00:00:00Z
+file a/x 1 2026-03-01T00:00:00Z
+file "a b" 20 2026-01-02T00:00:00Z
+file a-b 300 2026-01-03T00:00:00Z
+file a.txt 4000 2026-01-04T00:00:00Z
+file a0 50000 2026-01-05T00:00:00Z
+file B.txt 6 2026-01-06T00:00:00Z
+file "café crème.txt" 70 2026-01-07T00:00:00Z
+dir ünïcødé 2026-01-01T00:00:00Z
+dir ünïcødé/日本語 2026-01-01T00:00:00Z
+file "ünïcødé/日本語/ファイル 名.txt" 800 2026-06-01T00:00:00Z
+dir empty 2026-01-01T00:00:00Z
+dir deep 2026-01-01T00:00:00Z
+dir deep/er 2026-01-01T00:00:00Z
+file deep/er/z.bin 0 2026-02-01T00:00:00Z
+-- want-saved-du.jsonl --
+{"row_type":"total","depth":0,"prefix":"","objects":9,"dirs":6,"size":55197,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-06-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":true,"dataset":{"path":"ds","source":"$WORK/t","schema_id":"swath/local-entries/v1","listing_started_at":"{time}","listing_finished_at":"{time}","complete":true,"stop_reason":"end_of_scope","unreadable":0,"filters":[],"exclusions":[]}}
+-- want-saved-du-windows-v040.jsonl --
+{"row_type":"total","depth":0,"prefix":"","objects":9,"dirs":6,"size":55197,"size_missing":0,"allocated_bytes":null,"allocated_bytes_missing":$NOBLOCKS,"max_last_modified":"2026-06-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false,"dataset":{"path":"ds","source":"{path}\\t","schema_id":"swath/local-entries/v1","listing_started_at":"{time}","listing_finished_at":"{time}","complete":true,"stop_reason":"end_of_scope","unreadable":0,"filters":[],"exclusions":[]}}
+-- want-saved-du-windows.jsonl --
+{"row_type":"total","depth":0,"prefix":"","objects":9,"dirs":6,"size":55197,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-06-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false,"dataset":{"path":"ds","source":"{path}\\t","schema_id":"swath/local-entries/v1","listing_started_at":"{time}","listing_finished_at":"{time}","complete":true,"stop_reason":"end_of_scope","unreadable":0,"filters":[],"exclusions":[]}}

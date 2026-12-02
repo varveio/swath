@@ -1,0 +1,43 @@
+# A local SOURCE is a path, not a string prefix: a directory with or without
+# a trailing separator, a file, and a symbolic link, never followed.
+
+mktree t tree.spec
+
+exec swath list t --columns key,kind --no-stats
+cmp stdout want-tree.tsv
+! stderr .
+exec swath list t/ --columns key,kind --no-stats
+cmp stdout want-tree.tsv
+! stderr .
+exec swath list t/d --columns key,kind,size --no-stats
+cmp stdout want-d.tsv
+! stderr .
+exec swath list t/f --columns key,kind,size --no-stats
+cmp stdout want-f.tsv
+! stderr .
+
+[symlink] symlink t/l -> f
+[symlink] exec swath list t/l --columns key,kind,link_target --no-stats
+[symlink] cmp stdout want-l.tsv
+[symlink] ! stderr .
+
+-- tree.spec --
+dir d 2026-01-01T00:00:00Z
+dir d2 2026-01-01T00:00:00Z
+file d/g 5 2026-01-01T00:00:00Z
+file f 3 2026-01-01T00:00:00Z
+-- want-tree.tsv --
+key	kind
+d/	dir
+d/g	file
+d2/	dir
+f	file
+-- want-d.tsv --
+key	kind	size
+g	file	5
+-- want-f.tsv --
+key	kind	size
+f	file	3
+-- want-l.tsv --
+key	kind	link_target
+l	symlink	f

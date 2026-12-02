@@ -1,0 +1,44 @@
+# A non-empty output directory is refused and left as it was; --overwrite
+# replaces it, here with the 4 .txt files (6+4000+70+800 = 4876 bytes).
+
+mktree t tree.spec
+exec swath list t -o ds
+
+digests ds
+cp stdout ds-before.txt
+exits 2 swath list t -o ds
+cmp stderr refused.txt
+digests ds
+cmp stdout ds-before.txt
+
+exec swath list t -o ds --overwrite --include '*.txt'
+json ds/manifest.json extensions.swath.coverage.filters parts.0.rows extensions.swath.committed_object_bytes
+stdout '\A\[\{"filter":"include","value":"\*\.txt"\}\]\n4\n4876\n\z'
+dataset ds 'SELECT decode(key), size FROM ds'
+cmp stdout want-txt-rows.tsv
+exec swath show ds
+stdout '^  coverage  nothing unreadable; filtered: include=\*\.txt; no exclusions$'
+
+-- tree.spec --
+dir a 2026-01-01T00:00:00Z
+file a/x 1 2026-03-01T00:00:00Z
+file "a b" 20 2026-01-02T00:00:00Z
+file a-b 300 2026-01-03T00:00:00Z
+file a.txt 4000 2026-01-04T00:00:00Z
+file a0 50000 2026-01-05T00:00:00Z
+file B.txt 6 2026-01-06T00:00:00Z
+file "café crème.txt" 70 2026-01-07T00:00:00Z
+dir ünïcødé 2026-01-01T00:00:00Z
+dir ünïcødé/日本語 2026-01-01T00:00:00Z
+file "ünïcødé/日本語/ファイル 名.txt" 800 2026-06-01T00:00:00Z
+dir empty 2026-01-01T00:00:00Z
+dir deep 2026-01-01T00:00:00Z
+dir deep/er 2026-01-01T00:00:00Z
+file deep/er/z.bin 0 2026-02-01T00:00:00Z
+-- refused.txt --
+swath: ds: output directory is not empty (use --overwrite to replace a previous dataset)
+-- want-txt-rows.tsv --
+B.txt	6
+a.txt	4000
+café crème.txt	70
+ünïcødé/日本語/ファイル 名.txt	800

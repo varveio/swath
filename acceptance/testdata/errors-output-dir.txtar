@@ -1,0 +1,31 @@
+# --report into a missing directory is refused before anything is listed;
+# an output into a directory the user cannot write fails and creates nothing.
+
+mkdir t
+cp hello.txt t/a
+
+exits 2 swath list t --report missing/r.json
+cmpform stderr report-missing.txt
+! stdout .
+! exists missing
+
+# Windows does not apply the mode. The text output's message names an
+# internal scratch file (issue 615), so only its shape is checked.
+[!windows] mkdir ro
+[!windows] chmod 0555 ro
+[!windows] exits 1 swath list t -o ro/ds
+[!windows] cmp stderr ro-ds.txt
+[!windows] ! stdout .
+[!windows] exits 1 swath list t -o ro/rows.tsv
+[!windows] stderr '\Aswath: [^\n]+\n\z'
+[!windows] ! stdout .
+[!windows] digests ro
+[!windows] ! stdout .
+
+-- hello.txt --
+hello
+-- report-missing.txt --
+swath: --report missing/r.json: its directory $WORK${/}missing does not exist
+See 'swath list --help'.
+-- ro-ds.txt --
+swath: output: mkdir ro/ds: permission denied
