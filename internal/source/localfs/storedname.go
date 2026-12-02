@@ -21,18 +21,18 @@ func StoredName(ctx context.Context, entry *os.File) (string, error) {
 		return "", fmt.Errorf("%w: no entry", listing.ErrInvalidRequest)
 	}
 
-	conn, err := entry.SyscallConn()
-	if err != nil {
-		return "", err
-	}
 	var name string
-	if cerr := conn.Control(func(fd uintptr) { name, err = handleStoredName(fd) }); cerr != nil {
+	conn, err := entry.SyscallConn()
+	if err == nil {
+		if cerr := conn.Control(func(fd uintptr) { name, err = handleStoredName(fd) }); cerr != nil {
+			err = cerr
+		}
+	}
+	// Cancellation wins over the read's own result, as in ReadRootFacts.
+	if cerr := ctx.Err(); cerr != nil {
 		return "", cerr
 	}
 	if err != nil {
-		return "", err
-	}
-	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	return name, nil

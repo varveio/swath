@@ -499,8 +499,8 @@ returns its error. Copied filesystems can share a UUID.
 directory stores for it, byte for byte. On Windows, a file opened as `foo.txt` and stored as `Foo.txt` is named
 `Foo.txt`; a hard link is named by the link the handle was opened through. The name never comes from the path the
 program opened. A volume root, which has no name, is `listing.ErrUnsupported`, and so is every call on Linux and
-macOS, where a handle alone gives no trustworthy name. A failed read returns the native error, and a canceled
-context returns its error.
+macOS, where a handle alone gives no trustworthy name. A failed read returns the native error, unless the context
+is canceled before the call returns: cancellation always returns the context's error, even when the read also failed.
 
 ## Refresh part of a saved listing
 
