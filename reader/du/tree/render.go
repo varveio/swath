@@ -32,6 +32,15 @@ type Layout struct {
 	// "size" and "objects"; swath du writes "on disk" for the space on
 	// disk and "files" for a local tree).
 	SizeHeading, CountHeading string
+	// Bound, when not empty, marks every known size and count as a lower
+	// bound (of a listing that did not finish, for instance): it is written
+	// before them as it is, in place of ">= ", and before the count of a
+	// fold's "(N more)". "≥", for instance.
+	Bound string
+	// Unknown is the cell of a size or a count not known (Row.BytesUnknown,
+	// Row.ObjectsUnknown), and of the share of a size or a total not
+	// known, which has no bar ("": "-").
+	Unknown string
 }
 
 // Align is how a Column's cells sit in its width.
@@ -97,7 +106,9 @@ var eighths = [...]string{"", "▏", "▎", "▍", "▌", "▋", "▊", "▉"}
 // "!" after the size marks a row whose sums leave out a directory that
 // could not be read, at or below it. The sizes are Size's, after ">= "
 // for a row with Missing objects; the counts are Count's; the dates are
-// local, the zone named on the total's row.
+// local, the zone named on the total's row. Layout's Bound marks every
+// known size and count, and its Unknown is written for those not known
+// (Row.BytesUnknown, Row.ObjectsUnknown).
 //
 // Rows fit the width. The paths keep a room: the longest indented path
 // below the total (two columns a level and its name), at most 16 columns,
@@ -136,6 +147,9 @@ func Render(w io.Writer, l Layout, rows []Row, extra ...Column) error {
 		return nil
 	}
 	total := rows[0].Bytes
+	unknown := cmp.Or(l.Unknown, missingCell)
+	// unshared: the row's share of the total is not known.
+	unshared := func(r *Row) bool { return r.BytesUnknown || rows[0].BytesUnknown }
 	loc := l.Loc
 	if loc == nil {
 		loc = time.Local
@@ -156,7 +170,9 @@ func Render(w io.Writer, l Layout, rows []Row, extra ...Column) error {
 			extraW[j] = max(extraW[j], Cells(s))
 		}
 	}
-	timed, marked := false, false
+	// opted: the view writes Bound or Unknown, so its path room is kept
+	// at zero or more
+	timed, marked, opted := false, false, l.Bound != "" || l.Unknown != ""
 	for i := range rows {
 		r := &rows[i]
 		switch {
@@ -165,17 +181,27 @@ func Render(w io.Writer, l Layout, rows []Row, extra ...Column) error {
 		case r.Fold && r.More < 0:
 			names[i] = "(more)"
 		case r.Fold:
-			names[i] = "(" + Grouped(r.More) + " more)"
+			names[i] = "(" + l.Bound + Grouped(r.More) + " more)"
 		default:
 			names[i] = r.Name
 		}
 		b := []byte(nil)
-		if r.Missing > 0 {
+		switch {
+		case l.Bound != "":
+			b = append(b, l.Bound...)
+		case r.Missing > 0:
 			b = append(b, partialMark...)
 		}
-		sizes[i] = string(AppendSize(b, r.Bytes))
-		counts[i] = Count(r.Objects)
-		shares[i] = share(r.Bytes, total)
+		sizes[i], counts[i], shares[i] = unknown, unknown, unknown
+		if !r.BytesUnknown {
+			sizes[i] = string(AppendSize(b, r.Bytes))
+		}
+		if !r.ObjectsUnknown {
+			counts[i] = l.Bound + Count(r.Objects)
+		}
+		if !unshared(r) {
+			shares[i] = share(r.Bytes, total)
+		}
 		switch {
 		case r.Newest != nil:
 			dates[i] = r.Newest.In(loc).Format(dateLayout)
@@ -187,9 +213,10 @@ func Render(w io.Writer, l Layout, rows []Row, extra ...Column) error {
 			dates[i] = missingCell
 		}
 		marked = marked || r.Unreadable
-		sizeW = max(sizeW, len(sizes[i]))
-		countW = max(countW, len(counts[i]))
-		shareW = max(shareW, len(shares[i]))
+		opted = opted || r.BytesUnknown || r.ObjectsUnknown
+		sizeW = max(sizeW, Cells(sizes[i]))
+		countW = max(countW, Cells(counts[i]))
+		shareW = max(shareW, Cells(shares[i]))
 		dateW = max(dateW, len(dates[i]))
 		if i > 0 { // the total's label may run past the room: it is alone on its row
 			nameW = max(nameW, 2*r.Level+Cells(names[i]))
@@ -310,11 +337,18 @@ func Render(w io.Writer, l Layout, rows []Row, extra ...Column) error {
 	for i := range rows {
 		r := &rows[i]
 		var drawn func([]byte) []byte
-		if bar > 0 {
+		switch {
+		case bar > 0 && unshared(r):
+			drawn = blank // the bar's columns, kept
+		case bar > 0:
 			drawn = func(b []byte) []byte { return appendBar(b, r.Bytes, total, bar, l.Color) }
 		}
 		indent := strings.Repeat(" ", 2*r.Level)
-		name := indent + Clip(names[i], width-cols-2*r.Level)
+		room := width - cols - 2*r.Level
+		if opted {
+			room = max(room, 0)
+		}
+		name := indent + Clip(names[i], room)
 		mark := byte(' ')
 		if r.Unreadable {
 			mark = '!'

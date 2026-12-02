@@ -31,6 +31,14 @@ type Tree struct {
 	// node's Unreadable says one is at or below it, and Select marks a
 	// fold that holds one.
 	Unreadable []string
+	// Overlap: the totals of a node's children may hold more than the node
+	// (a file with names under two prefixes counted under each), so Select
+	// neither adds nor subtracts them. A node shown with children not shown
+	// gets a fold whatever the bytes of those shown: its More is the count
+	// of those not shown (Children), and its sizes are unknown
+	// (BytesUnknown, ObjectsUnknown, Missing 0) for the caller to fill in
+	// where it can measure them.
+	Overlap bool
 }
 
 // Node is a prefix's or an object's totals. Its Key is the origin's for
@@ -75,6 +83,10 @@ type Row struct {
 	// children's one more.
 	Level                   int
 	Bytes, Objects, Missing int64
+	// BytesUnknown and ObjectsUnknown: the row's Bytes or Objects are not
+	// known (Render writes Layout.Unknown); Select sets both on a fold of a
+	// Tree with Overlap.
+	BytesUnknown, ObjectsUnknown bool
 	// Unreadable: a directory at or below the row's node (a fold: below a
 	// child it holds) could not be read.
 	Unreadable bool
@@ -113,7 +125,10 @@ func parentOf(name string) string {
 // their parents, and pdu, which hides what is below 1 % without saying
 // so. A prefix with one child shares its row with it (it holds the same
 // bytes). The rows come in tree order: a parent first, its children by
-// size, the larger first, then by key. Select does not change t.
+// size, the larger first, then by key. Select does not change t. A Tree
+// with Overlap is chosen from the same way, its folds as Overlap says,
+// and never gives more than rows: none when the total and its fold do not
+// fit.
 func Select(t *Tree, rows int) []Row {
 	type sel struct {
 		n     *Node
@@ -186,6 +201,12 @@ func Select(t *Tree, rows int) []Row {
 	// total always does) and some not shown hold bytes or a directory that
 	// could not be read.
 	folds := func(s *sel) int {
+		if t.Overlap { // the bytes shown say nothing of those not shown
+			if shown(s) < s.n.Children || s.next < len(s.kids) || hiddenUnreadable(s) {
+				return 1
+			}
+			return 0
+		}
 		if s.next == 0 && s != &nodes[0] {
 			return 0
 		}
@@ -210,6 +231,9 @@ func Select(t *Tree, rows int) []Row {
 		parts = append(parts, part{0})
 	}
 	used := 1 + folds(&nodes[0])
+	if t.Overlap && used > rows {
+		return nil // the total and its fold do not fit
+	}
 	for len(parts) > 0 {
 		best, worth := -1, int64(-1)
 		for j, pt := range parts {
@@ -227,14 +251,20 @@ func Select(t *Tree, rows int) []Row {
 		before := folds(s)
 		c := s.kids[s.next]
 		s.next++
-		s.bytes += nodes[c].n.Bytes
-		cost := 1 + folds(s) - before
-		if joins(s) {
-			cost = 0 // on its parent's row
+		if !t.Overlap {
+			s.bytes += nodes[c].n.Bytes
+		}
+		// and c's fold: with Overlap, a node shown with children not shown
+		// has one from the start
+		cost := folds(s) - before + folds(&nodes[c])
+		if !joins(s) {
+			cost++ // not on its parent's row
 		}
 		if used+cost > rows {
 			s.next--
-			s.bytes -= nodes[c].n.Bytes
+			if !t.Overlap {
+				s.bytes -= nodes[c].n.Bytes
+			}
 			continue // a cheaper part may still fit
 		}
 		used += cost
@@ -288,15 +318,20 @@ func Select(t *Tree, rows int) []Row {
 		// The fold is the rest of the row's sums: the shared row's, its
 		// joined prefixes' own blocks too.
 		f := Row{Level: level + 1, Fold: true, Bytes: top.n.Bytes, Objects: top.n.Objects, Missing: top.n.Missing, More: s.n.Children - shown(s)}
+		if t.Overlap {
+			f = Row{Level: level + 1, Fold: true, BytesUnknown: true, ObjectsUnknown: true, More: s.n.Children - shown(s)}
+		}
 		if s.n.Children < 0 {
 			f.More = -1
 		}
 		var shownNewest *time.Time
 		for _, k := range s.kids[:s.next] {
 			walk(k, level+1)
-			f.Bytes -= nodes[k].n.Bytes
-			f.Objects -= nodes[k].n.Objects
-			f.Missing -= nodes[k].n.Missing
+			if !t.Overlap {
+				f.Bytes -= nodes[k].n.Bytes
+				f.Objects -= nodes[k].n.Objects
+				f.Missing -= nodes[k].n.Missing
+			}
 			if kn := nodes[k].n; kn.Newest != nil && (shownNewest == nil || kn.Newest.After(*shownNewest)) {
 				shownNewest = kn.Newest
 			}

@@ -32,7 +32,9 @@
 // alone cannot say which name to count it under; a caller whose hard links
 // cross prefixes attributes each such file to one of its names before it
 // sums (swath du takes its smallest), for instance by feeding package du
-// that name only.
+// that name only, or sets the Tree's Overlap: Select then neither adds nor
+// subtracts the totals, and a fold says how many children it holds but
+// not their size.
 //
 // # Rows
 //
