@@ -18,6 +18,7 @@ import (
 
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/internal/objfiletest"
+	"github.com/varveio/swath/reader/listing"
 )
 
 // httpGetter is a Getter of the object at url through client, as a store
@@ -78,11 +79,11 @@ func TestObservedLateFailure(t *testing.T) {
 		client := &http.Client{Transport: Observe(objectTransport(true))}
 		obs := &objfiletest.Observer{}
 		f := NewSized("b/obj", 1000, httpGetter(client, "http://store/b/obj"), nil, true)
-		if _, err := f.WithContext(observed(obs)).ReadAt(make([]byte, 10), 0); err == nil {
-			t.Fatal("a response naming no version was accepted")
+		if _, err := f.WithContext(observed(obs)).ReadAt(make([]byte, 10), 0); err == nil || !strings.Contains(err.Error(), "no version") {
+			t.Fatalf("ReadAt = %v, want the missing version rejection", err)
 		}
 		_, ends := obs.Events()
-		if len(ends) != 1 || ends[0].Err == nil || !strings.Contains(ends[0].Err.Error(), "no version") {
+		if len(ends) != 1 || ends[0].Err == nil || ends[0].Err.Error() != listing.ErrUnavailable.Error() {
 			t.Fatalf("results %+v; want the rejection", ends)
 		}
 	})
@@ -104,8 +105,8 @@ func TestObservedLateFailure(t *testing.T) {
 			t.Fatalf("ReadObject = %v, want the checksum failure", err)
 		}
 		_, ends := obs.Events()
-		if len(ends) != 1 || !errors.Is(ends[0].Err, crc) || ends[0].Bytes != 1000 {
-			t.Fatalf("results %+v; want 1000 bytes and the checksum failure", ends)
+		if len(ends) != 1 || !errors.Is(ends[0].Err, listing.ErrUnavailable) || ends[0].Bytes != 1000 {
+			t.Fatalf("results %+v; want 1000 bytes and a bounded failure", ends)
 		}
 	})
 	t.Run("MalformedMetadata", func(t *testing.T) {
@@ -121,7 +122,7 @@ func TestObservedLateFailure(t *testing.T) {
 			return 0, Pin{}, bad // the SDK's parse of the answer fails
 		})
 		_, ends := obs.Events()
-		if !errors.Is(err, bad) || len(ends) != 1 || !errors.Is(ends[0].Err, bad) {
+		if !errors.Is(err, bad) || len(ends) != 1 || !errors.Is(ends[0].Err, listing.ErrUnavailable) {
 			t.Fatalf("Metadata = %v, results %+v; want the parse failure", err, ends)
 		}
 	})
@@ -372,5 +373,32 @@ func TestObservedWholeCleanup(t *testing.T) {
 				t.Fatalf("observed %+v, %+v, early %v", reqs, ends, obs.early.Load())
 			}
 		})
+	}
+}
+
+func TestObservedHTTPErrorOmitsProviderText(t *testing.T) {
+	const echoed = "Authorization: Bearer fixture-token; response-marker"
+	base := rtFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusForbidden, Status: "403 " + echoed,
+			Body: http.NoBody, Request: req,
+		}, nil
+	})
+	client := &http.Client{Transport: Observe(base)}
+	obs := &objfiletest.Observer{}
+	_, _, err := ReadObject(observed(obs), "b/obj", 1000, true, httpGetter(client, "http://store/b/obj"))
+	if err == nil || !strings.Contains(err.Error(), echoed) {
+		t.Fatalf("ReadObject = %v, want provider detail", err)
+	}
+	_, ends := obs.Events()
+	if len(ends) != 1 || ends[0].Err == nil {
+		t.Fatalf("results %+v, want one failed attempt", ends)
+	}
+	got := ends[0].Err
+	if diagnostic := fmt.Sprintf("%+v %#v", got, got); strings.Contains(diagnostic, "fixture-token") || strings.Contains(diagnostic, "response-marker") {
+		t.Errorf("observer received provider text: %s", diagnostic)
+	}
+	if !errors.Is(got, listing.ErrAuth) || got.Error() != listing.ErrAuth.Error()+": 403" {
+		t.Errorf("observed error = %v, want ErrAuth and HTTP 403", got)
 	}
 }
