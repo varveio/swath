@@ -572,6 +572,40 @@ func TestSetCurrentRefusesMissingPart(t *testing.T) {
 		}
 	})
 
+	// A part the current snapshot names is not synced again, but it is
+	// still checked: one removed or truncated since is noticed.
+	for _, damage := range []string{"missing", "truncated"} {
+		t.Run(damage+" part of the current snapshot", func(t *testing.T) {
+			_, ds, _, v1, v2 := currentFixture(t)
+			if err := refresh.SetCurrent(ctx, ds, v1, ""); err != nil {
+				t.Fatal(err)
+			}
+			kept := map[string]bool{}
+			for _, p := range refreshPartsOf(t, ds, v2) {
+				kept[p] = true
+			}
+			v1Parts := refreshPartsOf(t, ds, v1)
+			i := slices.IndexFunc(v1Parts, func(p string) bool { return kept[p] })
+			if i < 0 {
+				t.Fatal("v2 names no patch part of v1")
+			}
+			part := filepath.Join(ds, filepath.FromSlash(v1Parts[i]))
+			if damage == "missing" {
+				if err := os.Remove(part); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(part, []byte("short"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := refresh.SetCurrent(ctx, ds, v2, v1); err == nil {
+				t.Fatalf("SetCurrent succeeded with a %s part v1 names", damage)
+			}
+			if got, err := refresh.Current(ctx, ds); err != nil || got != v1 {
+				t.Fatalf("Current after the refused SetCurrent = (%q, %v), want (%q, nil)", got, err, v1)
+			}
+		})
+	}
+
 	t.Run("missing initial part on rollback", func(t *testing.T) {
 		_, ds, initial, _, _ := currentFixture(t)
 		parts := openDataset(t, ds, initial).Metadata().Manifest.Files()
@@ -1037,6 +1071,9 @@ func TestClearCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	bindSocketOrSkip(t, currentPath)
+	if err := refresh.SetCurrent(ctx, ds, v2, ""); !errors.Is(err, dataset.ErrUnsafeLayout) {
+		t.Fatalf("SetCurrent over a socket CURRENT = %v, want ErrUnsafeLayout", err)
+	}
 	if err := refresh.ClearCurrent(ctx, ds, ""); !errors.Is(err, dataset.ErrUnsafeLayout) {
 		t.Fatalf("ClearCurrent of a socket CURRENT = %v, want ErrUnsafeLayout", err)
 	}

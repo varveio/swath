@@ -645,10 +645,10 @@ of its kind.
   dataset directory (SNAPSHOT-5, SNAPSHOT-6). When `manifestSHA256` is the digest of `manifest.json` itself (a
   rollback to the initial snapshot), `SetCurrent` durably installs `manifest.json`'s bytes at
   `manifests/<sha256>.json` before updating `CURRENT` so readers following `CURRENT` always find
-  `manifests/<sha256>.json` (SNAPSHOT-2). Every part's path is checked (SNAPSHOT-1), but only the parts new to
-  `manifestSHA256` are checked on disk and synced: a part the snapshot `expectedCurrent` names at the same path
-  and size was checked and synced when `CURRENT` was set to that snapshot, so setting `CURRENT` after each new
-  version costs what the version adds, not what it keeps.
+  `manifests/<sha256>.json` (SNAPSHOT-2). Every referenced part's path (SNAPSHOT-1) and its presence and size on
+  disk are checked, but only the patch parts new to `manifestSHA256` are synced: a part the snapshot
+  `expectedCurrent` names at the same path and size was synced when `CURRENT` was set to that snapshot, so setting
+  `CURRENT` after each new version opens only the parts the version adds, not those it keeps.
 - **Clearing `CURRENT`.** `refresh.ClearCurrent(ctx, ds, expectedCurrent)` removes `CURRENT` under the same lock,
   so readers open `manifest.json` again, when `CURRENT` names `expectedCurrent` or is malformed (a regular file
   that names no snapshot, which `SetCurrent` refuses to replace), and syncs the dataset directory. A `CURRENT`

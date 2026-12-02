@@ -20,13 +20,13 @@ Notable changes per release. The human summary of the current release is in the
   reads the dataset's `CURRENT` snapshot pointer (64 lowercase hex digits and `\n`, SeekParquet SNAPSHOT-2), and
   `refresh.SetCurrent(ctx, ds, manifestSHA256, expectedCurrent)` atomically installs or updates `CURRENT` under
   `.swath/lock` with a compare-and-swap precondition (`refresh.ErrCurrentChanged` on mismatch; rolling back to
-  `manifest.json` durably installs its bytes at `manifests/<sha256>.json` first; it checks and syncs only the
-  parts new to the target, since those `expectedCurrent` names were synced when `CURRENT` was set to it), and
-  `refresh.ClearCurrent(ctx, ds, expectedCurrent)` removes `CURRENT` when it names `expectedCurrent` or is
-  malformed. `refresh.Prune` removes the snapshots a program no longer keeps and what only they named, always
-  keeping `manifest.json`, `CURRENT` and the snapshot `CURRENT` names, and cleaning leftover `.CURRENT.*.tmp`
-  files; when `CURRENT` is absent and `keep` is empty, it leaves the listing as first written. All of them run on
-  Linux, macOS and Windows, for every source a listing lists there
+  `manifest.json` durably installs its bytes at `manifests/<sha256>.json` first; it checks the presence and size of
+  every part the target names but syncs only the patch parts new to it, since those `expectedCurrent` names were
+  synced when `CURRENT` was set to it), and `refresh.ClearCurrent(ctx, ds, expectedCurrent)` removes `CURRENT` when
+  it names `expectedCurrent` or is malformed. `refresh.Prune` removes the snapshots a program no longer keeps and
+  what only they named, always keeping `manifest.json`, `CURRENT` and the snapshot `CURRENT` names, and cleaning
+  leftover `.CURRENT.*.tmp` files; when `CURRENT` is absent and `keep` is empty, it leaves the listing as first
+  written. All of them run on Linux, macOS and Windows, for every source a listing lists there
   ([library guide](docs/library.md#refresh-part-of-a-saved-listing)).
 - Dataset snapshots and `CURRENT` pointer: `reader.Open`, `reader.OpenDir`, `view.OpenDir`, `swath show` and
   `swath du --from-dataset` follow `CURRENT` when present (opening `manifests/<sha256>.json` verified against its

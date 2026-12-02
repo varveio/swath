@@ -60,15 +60,15 @@ func Current(ctx context.Context, datasetDir string) (string, error) {
 // directory's exclusive lock (.swath/lock) and checks CURRENT against
 // expectedCurrent before opening manifestSHA256 so a stale CAS returns
 // ErrCurrentChanged even if the candidate was pruned. It verifies both
-// manifest.json and manifestSHA256 (SNAPSHOT-1 forbidden part paths of
-// every part, and regular-file presence and size under the dataset
-// directory of every part new to manifestSHA256), makes the patch parts
-// new to it and the target manifest durable (SNAPSHOT-5), installs
-// manifests/<manifestSHA256>.json on rollback to manifest.json, and
-// updates CURRENT atomically. A part is new unless the snapshot
-// expectedCurrent names it at the same path and size: that part was
-// checked and made durable when CURRENT was set to expectedCurrent, so
-// the work grows with the parts a version adds, not with its versions.
+// manifest.json and manifestSHA256 (SNAPSHOT-1 forbidden part paths and
+// regular-file presence and size under the dataset directory of every
+// referenced part), makes the new patch parts and the target manifest
+// durable (SNAPSHOT-5), installs manifests/<manifestSHA256>.json on
+// rollback to manifest.json, and updates CURRENT atomically. A patch part
+// is new unless the snapshot expectedCurrent names it at the same path and
+// size: that part was made durable when CURRENT was set to
+// expectedCurrent, so the syncs grow with the parts a version adds, not
+// with its versions.
 //
 // Malformed arguments fail with listing.ErrInvalidRequest before any I/O.
 // A CURRENT mismatch returns an error matching ErrCurrentChanged; a
@@ -113,6 +113,11 @@ func SetCurrent(ctx context.Context, datasetDir, manifestSHA256, expectedCurrent
 	// touching anything.
 	got, exists, err := d.ReadCurrent()
 	if err != nil {
+		// A non-regular CURRENT that fails to open (a socket: ENXIO on
+		// Linux) is a layout error, not the open's.
+		if _, _, lerr := d.StatPathChain(dataset.CurrentName); errors.Is(lerr, dataset.ErrUnsafeLayout) {
+			return fmt.Errorf("refresh: %w", lerr)
+		}
 		return fmt.Errorf("refresh: %w", err)
 	}
 	if err := checkCurrentPrecondition(got, exists, expectedCurrent); err != nil {
@@ -147,9 +152,6 @@ func SetCurrent(ctx context.Context, datasetDir, manifestSHA256, expectedCurrent
 	}
 	durable := durableParts(ctx, d, expectedCurrent)
 	for _, f := range snapFiles {
-		if size, ok := durable[f.Path]; ok && size == f.Bytes {
-			continue
-		}
 		fi, _, err := d.StatPathChain(f.Path)
 		if err != nil {
 			return fmt.Errorf("refresh: snapshot %s part %s: %w", manifestSHA256, f.Path, err)
@@ -157,10 +159,13 @@ func SetCurrent(ctx context.Context, datasetDir, manifestSHA256, expectedCurrent
 		if fi.Size() != f.Bytes {
 			return fmt.Errorf("refresh: snapshot %s part %s: size %d, manifest expects %d", manifestSHA256, f.Path, fi.Size(), f.Bytes)
 		}
-		if !initialPaths[f.Path] {
-			if err := d.SyncFile(f.Path); err != nil {
-				return fmt.Errorf("refresh: snapshot %s part %s: %w", manifestSHA256, f.Path, err)
-			}
+
+		size, known := durable[f.Path]
+		if initialPaths[f.Path] || known && size == f.Bytes {
+			continue
+		}
+		if err := d.SyncFile(f.Path); err != nil {
+			return fmt.Errorf("refresh: snapshot %s part %s: %w", manifestSHA256, f.Path, err)
 		}
 	}
 
@@ -191,9 +196,9 @@ func SetCurrent(ctx context.Context, datasetDir, manifestSHA256, expectedCurrent
 }
 
 // durableParts maps each part the snapshot digest names to its size: the
-// parts SetCurrent checked and synced when it set CURRENT to digest. It is
-// empty for an empty digest, and for one that does not open, whose parts
-// SetCurrent then checks as it checks a new snapshot's.
+// parts SetCurrent synced when it set CURRENT to digest. It is empty for
+// an empty digest, and for one that does not open, whose parts SetCurrent
+// then syncs as it syncs a new snapshot's.
 func durableParts(ctx context.Context, d *dataset.Dir, digest string) map[string]int64 {
 	if digest == "" {
 		return nil
