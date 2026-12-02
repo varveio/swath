@@ -1,0 +1,69 @@
+# Each kind of mistake exits with its code and one line on stderr, nothing on
+# stdout: a usage error or a refusal 2, a source that does not exist 1
+# (docs/reference/exit-codes.md). A refusal changes nothing.
+
+exits 2 swath nosuch
+cmp stderr unknown-command
+! stdout .
+exits 2 swath list --nosuch .
+cmp stderr unknown-flag
+! stdout .
+exits 2 swath list
+cmp stderr missing-source
+! stdout .
+exits 2 swath list s3://
+stderr '\Aswath: not an s3://bucket\[/prefix\] URL: "s3://"\nSee ''swath list --help''\.\n\z'
+! stdout .
+exits 2 swath list ftp://host/x
+stderr '\Aswath: unsupported source ftp://; SOURCE is a local directory or file, [^\n]*\nSee ''swath list --help''\.\n\z'
+! stdout .
+
+mkdir t
+exits 2 swath list t --sort-buffer 1KiB -o out
+stderr '\Aswath: --sort-buffer "1KiB": want at least 128KiB\nSee ''swath list --help''\.\n\z'
+! stdout .
+! exists out
+exits 2 swath list t --report -
+stderr '\Aswath: --report - prints the report on stdout, which carries the rows: give --report FILE\nSee ''swath list --help''\.\n\z'
+! stdout .
+exits 2 swath list t -o x.parquet
+stderr '\Aswath: -o x\.parquet: a dataset is a directory of parts; use a name without \.parquet, or add / to select a directory\nSee ''swath list --help''\.\n\z'
+! stdout .
+! exists x.parquet
+
+exits 1 swath list nosuchdir
+stderr '^swath: nosuchdir: '
+[!windows] cmp stderr no-such-dir
+! stdout .
+exits 1 swath show t
+stderr '\Aswath: t holds neither a dataset nor an interrupted run\n\z'
+! stdout .
+
+exec swath list t -o ds
+exists ds/manifest.json
+digests ds
+cp stdout ds-before.txt
+
+exits 2 swath list t -o ds
+stderr '\Aswath: ds: output directory is not empty \(use --overwrite to replace a previous dataset\)\n\z'
+! stdout .
+digests ds
+cmp stdout ds-before.txt
+
+exits 2 swath resume t
+stderr '\Aswath: nothing to resume: no interrupted run in the output directory\n\z'
+! stdout .
+digests t
+! stdout .
+
+-- unknown-command --
+swath: unknown command "nosuch"
+See 'swath --help'.
+-- unknown-flag --
+swath: unknown flag --nosuch
+See 'swath list --help'.
+-- missing-source --
+swath: missing SOURCE
+See 'swath list --help'.
+-- no-such-dir --
+swath: nosuchdir: no such file or directory
