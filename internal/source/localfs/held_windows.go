@@ -113,6 +113,10 @@ func openHeldName(parent windows.Handle, name string) (windows.Handle, error) {
 // An empty name reopens the directory already represented by parent
 // with a fresh file object and enumeration cursor.
 func openHeldRelative(parent windows.Handle, name string, access uint32) (windows.Handle, error) {
+	return openHeldRelativeWithFlags(parent, name, access, windows.OBJ_DONT_REPARSE, windows.FILE_OPEN_REPARSE_POINT)
+}
+
+func openHeldRelativeWithFlags(parent windows.Handle, name string, access, attributes, options uint32) (windows.Handle, error) {
 	objectName, err := windows.NewNTUnicodeString(name)
 	if err != nil {
 		return 0, err
@@ -121,16 +125,16 @@ func openHeldRelative(parent windows.Handle, name string, access uint32) (window
 	if objectName.String() != name {
 		return 0, windows.ERROR_FILE_NOT_FOUND
 	}
-	attr := windows.OBJECT_ATTRIBUTES{RootDirectory: parent, ObjectName: objectName, Attributes: windows.OBJ_DONT_REPARSE}
+	attr := windows.OBJECT_ATTRIBUTES{RootDirectory: parent, ObjectName: objectName, Attributes: attributes}
 	attr.Length = uint32(unsafe.Sizeof(attr))
 	var h windows.Handle
 	open := func() error {
 		return ntCreateHeldFile(&h, access|windows.SYNCHRONIZE,
 			&attr, &windows.IO_STATUS_BLOCK{}, nil, 0, heldShare, windows.FILE_OPEN,
-			windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
+			options|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
 	}
 	err = open()
-	if err == windows.STATUS_INVALID_PARAMETER {
+	if err == windows.STATUS_INVALID_PARAMETER && attributes&windows.OBJ_DONT_REPARSE != 0 {
 		// Older Windows rejects OBJ_DONT_REPARSE. The name is one validated
 		// component or empty, so FILE_OPEN_REPARSE_POINT protects the open
 		// and callers still check the returned handle.

@@ -35,3 +35,11 @@ func (o *Opened) Lookup(context.Context, string) (LookupResult, error) {
 func OpenLive(*os.File) (live.Store, error) {
 	return nil, fmt.Errorf("%w: a local source lists on Linux, macOS and Windows only", listing.ErrUnsupported)
 }
+
+// OpenAbsoluteDirectory is not supported here (listing.ErrUnsupported).
+func OpenAbsoluteDirectory(ctx context.Context, _ string, _ bool) (*os.File, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return nil, fmt.Errorf("%w: %w", listing.ErrUnsupported, errHeldUnsupported)
+}

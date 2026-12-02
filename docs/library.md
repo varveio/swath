@@ -376,13 +376,19 @@ otherwise come from Application Default Credentials, as for the command
 ## A local directory
 
 `github.com/varveio/swath/source/local` opens a directory as a `Source` on Linux, macOS and Windows. The program opens the
-directory itself, without following a symbolic link, and hands Swath the open file: Swath never resolves the
-directory by its path, so what it reads is the directory the program opened, even once that path names
-something else.
+directory and hands `local.Open` the open file, so the source keeps reading that directory even once its
+path names something else. Use `local.OpenDirectory` to select it by absolute path. The opener checks each
+component and refuses symbolic links. On Windows it accepts drive-rooted and UNC share paths and crosses a mounted-volume
+folder only if the reparse payload identifies the same volume root as the opened handle.
+
+The caller closes the returned file. For traversal without enumeration access, use `local.OpenSearchDirectory`.
+Both openers refuse dot and dot-dot components. Use `errors.Is` with `listing.ErrInvalidRequest` for invalid
+paths, `listing.ErrNotDirectory` for files and refused links, and `listing.ErrUnsupported` on unsupported
+platforms. Native errors such as `os.ErrNotExist` and `os.ErrPermission`, and context errors, remain testable.
 
 ```go
 ctx := context.Background()
-root, err := os.OpenFile("/srv/data", os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+root, err := local.OpenDirectory(ctx, "/srv/data")
 if err != nil {
 	log.Fatal(err)
 }
