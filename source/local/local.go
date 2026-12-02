@@ -39,7 +39,8 @@ import (
 // that stayed. A prefix that names a symbolic link, or has one on the way,
 // is listing.ErrNotDirectory: a link is never followed, so what lies past
 // it is not reached, never shown absent. An unknown Lookup's Reason has
-// the class a page through the same place fails with.
+// the class a page through the same place fails with. Modification times
+// are UTC at the filesystem's precision.
 //
 // A walk fails where a page of the same prefix fails. It has no depth
 // limit, but no key longer than 32 KiB: such an entry, a directory with

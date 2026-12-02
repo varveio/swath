@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/varveio/swath/reader/listing"
+	"github.com/varveio/swath/source"
 	"github.com/varveio/swath/source/local"
 )
 
@@ -30,6 +31,23 @@ func openAttributes(t *testing.T, path string, access uint32) windows.Handle {
 		t.Fatal(err)
 	}
 	return h
+}
+
+func hold(t *testing.T, dir string) *os.File {
+	t.Helper()
+	root := os.NewFile(uintptr(openAttributes(t, dir, windows.FILE_LIST_DIRECTORY)), dir)
+	t.Cleanup(func() { root.Close() })
+	return root
+}
+
+func open(t *testing.T, root *os.File) *source.Source {
+	t.Helper()
+	src, err := local.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { src.Close() })
+	return src
 }
 
 func TestWindowsLiveHandleFacts(t *testing.T) {
@@ -104,7 +122,7 @@ func TestWindowsLiveHandleFacts(t *testing.T) {
 		if e.Size == nil || *e.Size != standard.size {
 			t.Errorf("%s %s: missing or incorrect size, want %d", where, key, standard.size)
 		}
-		wantTime := time.Unix(0, info.LastWriteTime.Nanoseconds()).Truncate(time.Microsecond)
+		wantTime := time.Unix(0, info.LastWriteTime.Nanoseconds()).UTC()
 		if e.LastModified == nil || !e.LastModified.Equal(wantTime) {
 			t.Errorf("%s %s: missing or incorrect last-write time, want %s", where, key, wantTime)
 		}

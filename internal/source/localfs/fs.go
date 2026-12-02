@@ -854,7 +854,9 @@ func fromFileInfo(r *Entry, fi fs.FileInfo) {
 	m := fi.Mode()
 	r.Kind = kindOf(m)
 	r.Size = fi.Size()
-	r.Mtime = fi.ModTime().UnixMicro()
+	mtime := fi.ModTime()
+	r.Mtime = mtime.UnixMicro()
+	r.mtimeNanos = uint16(mtime.Nanosecond() % 1000)
 	r.Mode = uint32(m.Perm())
 	if m&fs.ModeSetuid != 0 {
 		r.Mode |= 0o4000

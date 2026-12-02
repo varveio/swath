@@ -415,6 +415,12 @@ and macOS. On Windows, open the directory with `CreateFile`, including `FILE_FLA
 opens each component below the root by handle. Junctions, volume mount points and other reparse points are
 never followed.
 
+Live lookup, page and walk entries report modification times in UTC at the filesystem's precision.
+Saved dataset timestamps have microsecond precision.
+
+`local.ReadRootFacts(ctx, root)` borrows the open directory and reads its device and its own allocated
+bytes. Each field is independently optional. The device uses the same identifier as `listing.Entry.Device`.
+
 The program owns the directory: it keeps it open until the source's `Close` returns, and `Close` does not close
 it. Keys are relative to it. A page's prefix is `""` for the directory itself or a directory's key, such as
 `logs/2026/`, which ends in `/`; a lookup's key names an entry of any kind, `logs/a.gz` or `logs`. What the
