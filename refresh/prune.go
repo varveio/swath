@@ -42,7 +42,8 @@ import (
 // this listing), and every live part they reference is verified on disk
 // without following symbolic links: a digest that is not 64 lowercase hex
 // digits is listing.ErrInvalidRequest, and a missing or invalid snapshot or
-// live part fails the call before anything is removed. The dataset
+// any live-part stat error other than not found fails the call before
+// anything is removed. Missing live parts are skipped. The dataset
 // directory is opened once and manifests and patches as directories of
 // their own, never through a symbolic link or a junction (one is refused,
 // before anything is removed); a file is removed only when its name is one
@@ -213,6 +214,9 @@ func (k *keptFiles) add(d *dataset.Dir, ds *reader.Dataset) error {
 			continue
 		}
 		fi, pdirs, err := d.StatPathChain(f.Path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return fmt.Errorf("refresh: live part %s: %w", f.Path, err)
 		}
