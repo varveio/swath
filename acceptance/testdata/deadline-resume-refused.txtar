@@ -13,6 +13,8 @@ env REFUSED=$REPLAY
 replay --fixture keys.tsv --bucket bkt --inject-latency worker_page=1000ms,pivot_probe=200ms,structure_probe=200ms --slow-request-log-ms 0
 
 exec swath list s3://bkt --endpoint-url $FAST --anonymous -j 2 --part-interval 0 --part-max-rows 500 --sort-buffer 128KiB -o whole
+dataset whole 'SELECT count(*) FROM ds'
+stdout '\A30000\n\z'
 json whole/manifest.json parts
 cp stdout whole-parts.json
 
