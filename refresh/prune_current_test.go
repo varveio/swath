@@ -319,8 +319,7 @@ func TestPruneSyncsRootBeforeDeleting(t *testing.T) {
 
 // TestPrunePreservesAliasedPart verifies that Prune identifies live parts
 // by resolved file identity (os.SameFile) as well as path strings, and
-// refuses to remove anything if a live part referenced by a kept manifest
-// is missing.
+// refuses to remove anything if a live part path names a directory.
 func TestPrunePreservesAliasedPart(t *testing.T) {
 	ctx := context.Background()
 
@@ -360,22 +359,26 @@ func TestPrunePreservesAliasedPart(t *testing.T) {
 		_ = root
 	})
 
-	t.Run("missing live part fails Prune before deleting anything", func(t *testing.T) {
+	t.Run("directory at live part path fails Prune before deleting anything", func(t *testing.T) {
 		_, ds, versions := pruneFixture(t)
 		first := initialDigest(t, ds)
 		liveParts := openDataset(t, ds, first).Metadata().Manifest.Files()
 		if len(liveParts) == 0 {
 			t.Fatal("fixture has no live parts")
 		}
-		if err := os.Remove(filepath.Join(ds, filepath.FromSlash(liveParts[0].Path))); err != nil {
+		livePath := filepath.Join(ds, filepath.FromSlash(liveParts[0].Path))
+		if err := os.Remove(livePath); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(livePath, 0o755); err != nil {
 			t.Fatal(err)
 		}
 
 		beforeManifests := dirNames(t, filepath.Join(ds, "manifests"))
 		beforePatches := dirNames(t, filepath.Join(ds, "patches"))
 
-		if err := refresh.Prune(ctx, ds, []string{versions[0]}); err == nil {
-			t.Fatal("Prune succeeded despite missing live part")
+		if err := refresh.Prune(ctx, ds, []string{versions[0]}); !errors.Is(err, dataset.ErrUnsafeLayout) {
+			t.Fatalf("Prune with a directory at a live part path: %v, want ErrUnsafeLayout", err)
 		}
 		if got := dirNames(t, filepath.Join(ds, "manifests")); !slices.Equal(got, beforeManifests) {
 			t.Fatalf("manifests/ changed on refused Prune: got %v, want %v", got, beforeManifests)
@@ -592,5 +595,37 @@ func TestPruneStopsWhenLockReplacedBeforeUnlink(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPruneWithMissingLivePart(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "tree")
+	mk(t, root, baseTree...)
+	ds := listTree(t, root)
+	first := initialDigest(t, ds)
+	mk(t, root, "f/new")
+	prepare(t, openSource(t, root), ds, first, "f/")
+
+	live := openDataset(t, ds, first).Metadata().Manifest.Files()
+	missing := filepath.Join(ds, filepath.FromSlash(live[0].Path))
+	if err := os.Remove(missing); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := refresh.Prune(context.Background(), ds, nil); err != nil {
+		t.Fatalf("Prune with a missing live part: %v, want nil", err)
+	}
+	for _, dir := range []string{"manifests", "patches"} {
+		if _, err := os.Lstat(filepath.Join(ds, dir)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s/ after Prune: %v, want it removed", dir, err)
+		}
+	}
+	for _, f := range live[1:] {
+		if _, err := os.Stat(filepath.Join(ds, filepath.FromSlash(f.Path))); err != nil {
+			t.Errorf("live part %s after Prune: %v", f.Path, err)
+		}
+	}
+	if got := initialDigest(t, ds); got != first {
+		t.Errorf("manifest.json after Prune has digest %s, want %s", got, first)
 	}
 }
