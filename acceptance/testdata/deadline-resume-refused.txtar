@@ -1,0 +1,45 @@
+# A new run into the directory of a run stopped by --max-duration, as in
+# deadline-resume, is refused before it sends a request and changes nothing:
+# every file keeps its digest, and the stopped run still resumes to the parts
+# of a run never stopped.
+
+seq keys.tsv 30000 'k/%05[1]d\t%[1]d\t1767225600000000'
+replay --fixture keys.tsv --bucket bkt
+env FAST=$REPLAY
+# A server of its own for the refused run: one the stopped run left in flight
+# can still log a request after the stop.
+replay --fixture keys.tsv --bucket bkt --slow-request-log-ms 0
+env REFUSED=$REPLAY
+replay --fixture keys.tsv --bucket bkt --inject-latency worker_page=1000ms,pivot_probe=200ms,structure_probe=200ms --slow-request-log-ms 0
+
+exec swath list s3://bkt --endpoint-url $FAST --anonymous -j 2 --part-interval 0 --part-max-rows 500 --sort-buffer 128KiB -o whole
+dataset whole 'SELECT count(*) FROM ds'
+stdout '\A30000\n\z'
+json whole/manifest.json parts
+cp stdout whole-parts.json
+
+exits 124 swath list s3://bkt --endpoint-url $REPLAY --anonymous -j 2 --part-interval 0 --part-max-rows 500 --sort-buffer 128KiB -o cut --max-duration 9s --report stopped.json
+exists cut/error.json cut/data/part-00000.parquet
+! exists cut/manifest.json
+
+digests cut
+cp stdout cut-before.txt
+replaylog $REFUSED started.log
+exits 2 swath list s3://bkt --endpoint-url $REFUSED --anonymous -o cut
+cmp stderr refused.txt
+! stdout .
+digests cut
+cmp stdout cut-before.txt
+replaylog $REFUSED refused.log
+! grep . refused.log
+
+exec swath resume cut --max-duration 0 --report resumed.json
+json resumed.json outcome.class outcome.exit_code outcome.complete output.parts_retained output.rows_committed
+stdout '\A"ok"\n0\ntrue\n[1-9][0-9]*\n30000\n\z'
+json cut/manifest.json parts
+cmp stdout whole-parts.json
+dataset cut 'SELECT count(*) FROM ds'
+stdout '\A30000\n\z'
+
+-- refused.txt --
+swath: cut: output directory is not empty: it holds an interrupted run (swath resume DIR continues it; --overwrite starts over)

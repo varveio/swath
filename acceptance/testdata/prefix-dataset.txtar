@@ -1,0 +1,32 @@
+# A dataset of a prefix holds the keys that start with it and records the
+# prefix as its scope.
+
+replay --fixture keys.tsv --bucket bkt --protocols s3,gcs,azure
+
+exec swath list s3://bkt/logs --endpoint-url $REPLAY --anonymous -o ds
+dataset ds 'SELECT key, size FROM ds'
+cmp stdout want-logs-rows.tsv
+json ds/manifest.json extensions.swath.source extensions.swath.scope extensions.swath.coverage.complete
+stdout '\A{"container":"bkt","kind":"s3","uri":"s3://bkt/logs"}\n{"kind":"prefix","prefix":"logs"}\ntrue\n\z'
+exec swath show ds
+stdout '^  source    s3://bkt/logs$'
+stdout '^  contents  6 objects, 21 B; keys "logs" \.\. "logs2/x"$'
+! stderr .
+
+-- keys.tsv --
+m	9	1767225600000000
+logs/b/c	4	1767225600000000
+log	7	1767225600000000
+logs2/x	5	1767225600000000
+logs	1	1767225600000000
+logs-old/y	6	1767225600000000
+logt	8	1767225600000000
+logs/a	3	1767225600000000
+logs/	2	1767225600000000
+-- want-logs-rows.tsv --
+logs	1
+logs-old/y	6
+logs/	2
+logs/a	3
+logs/b/c	4
+logs2/x	5

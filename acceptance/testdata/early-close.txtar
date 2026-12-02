@@ -1,16 +1,11 @@
-# A reader that stops reading (swath list ... | head): swath stops listing,
-# writes nothing on stderr and exits 0, its report saying the output is not
-# complete because the reader closed it (docs/reference/exit-codes.md, exit
-# 0). The bucket holds 12,000 keys k/00001..k/12000 whose sizes are
-# 1..12000. Served with 300 ms per listing page of 1,000 keys to one worker,
-# which lists them in order, the whole listing takes at least 3.6 s; the
-# replay server logs every request it answers (--slow-request-log-ms 0), and
-# a listing that stopped never asks for the last page (truncated=false).
+# A reader that closes the pipe (| head): swath stops listing, exits 0 with
+# nothing on stderr, and reports downstream_closed. 12,000 keys at 300 ms per
+# page of 1,000 to one worker take at least 3.6 s, and a listing that stopped
+# never asks for the last page (truncated=false).
 
 seq keys.tsv 12000 'k/%05[1]d\t%[1]d\t1767225600000000'
 replay --fixture keys.tsv --bucket bkt --inject-latency worker_page=300ms,pivot_probe=100ms,structure_probe=100ms --slow-request-log-ms 0
 
-# TSV: the reader takes the header and the first row, then closes the pipe.
 head 2 0 swath list s3://bkt --endpoint-url $REPLAY --anonymous -j 1 --report tsv.json
 cmp stdout want-2.tsv
 ! stderr .
@@ -20,7 +15,6 @@ grep '^replay slow request shape=WORKER_PAGE ms=[0-9.]+ prefix=- delimiter=- sta
 json tsv.json outcome.class outcome.exit_code outcome.status outcome.complete outcome.stop_reason
 stdout '\A"ok"\n0\n"stopped"\nfalse\n"downstream_closed"\n\z'
 
-# JSONL: the reader takes one row.
 head 1 0 swath list s3://bkt --endpoint-url $REPLAY --anonymous -j 1 --format jsonl --columns key,size --report jsonl.json
 cmp stdout want-1.jsonl
 ! stderr .

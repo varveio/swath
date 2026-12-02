@@ -1,0 +1,20 @@
+# --work-dir belongs to a dataset in a bucket: with a local dataset it is
+# refused (exit 2) and nothing is created.
+
+mktree t tree.spec
+
+exits 2 swath list t -o ds --work-dir w
+cmp stderr want-work-dir.txt
+! exists ds
+! exists w
+
+-- tree.spec --
+dir a 2026-01-01T00:00:00Z
+dir a/b 2026-01-01T00:00:00Z
+dir c 2026-01-01T00:00:00Z
+file a/b/x 7 2026-01-01T00:00:00Z
+file c/y 2 2026-01-01T00:00:00Z
+file e 3 2026-01-01T00:00:00Z
+-- want-work-dir.txt --
+swath: --work-dir is the work directory of a dataset in a bucket; a dataset directory is its own
+See 'swath list --help'.

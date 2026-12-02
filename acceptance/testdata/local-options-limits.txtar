@@ -1,0 +1,69 @@
+# A swath du past --max-prefixes (t has 3 prefixes at -d 2) or --max-inodes
+# (h has 2 hard-linked files) fails with exit 1 and its cause; a high enough bound passes.
+
+mktree t tree.spec
+
+[expect:v0.4.0] env PRIMARY=size
+# #660: swath du leads with the space on disk for a local tree.
+[expect:current] env PRIMARY=allocated_bytes
+
+exits 1 swath du t -d 2 --max-prefixes 2 --no-stats --report prefixes.json
+cmp stderr want-prefix-limit.txt
+! stdout .
+json prefixes.json outcome.class outcome.exit_code outcome.cause
+stdout '\A"fatal"\n1\n"prefix_limit"\n\z'
+exec swath du t -d 2 --max-prefixes 4 --format jsonl --no-stats
+[!windows] cmpform stdout want-du-2.jsonl
+# Windows reads no blocks: allocated_bytes is null, and the size comes first.
+[windows] [expect:v0.4.0] cmp stdout want-du-2-windows-v040.jsonl
+# #660, #568: the directories' blocks count too, and Windows reads every entry's.
+[windows] [expect:current] cmpform stdout want-du-2-windows.jsonl
+
+# Not on Windows, which reads no link counts.
+[!windows] mktree h hardlink.spec
+[!windows] exits 1 swath du h --max-inodes 1 --no-stats --report inodes.json
+[!windows] cmp stderr want-inode-limit.txt
+[!windows] json inodes.json outcome.class outcome.exit_code outcome.cause
+[!windows] stdout '\A"fatal"\n1\n"inode_limit"\n\z'
+[!windows] exec swath du h --max-inodes 2 -d 1 --format jsonl --no-stats
+[!windows] cmpform stdout want-du-h.jsonl
+
+-- tree.spec --
+dir a 2026-01-01T00:00:00Z
+dir a/b 2026-01-01T00:00:00Z
+dir c 2026-01-01T00:00:00Z
+file a/b/x 7 2026-01-01T00:00:00Z
+file c/y 2 2026-01-01T00:00:00Z
+file e 3 2026-01-01T00:00:00Z
+-- hardlink.spec --
+dir a 2026-01-01T00:00:00Z
+dir a/b 2026-01-01T00:00:00Z
+dir c 2026-01-01T00:00:00Z
+file a/b/x 7 2026-01-01T00:00:00Z
+link a/b/w a/b/x
+file c/y 2 2026-01-01T00:00:00Z
+link c/z c/y
+file e 3 2026-01-01T00:00:00Z
+-- want-prefix-limit.txt --
+swath: totals: more than 2 distinct prefixes at depth 2 (lower --depth, or raise --max-prefixes if memory allows: about 150 bytes a prefix)
+-- want-du-2.jsonl --
+{"row_type":"total","depth":0,"prefix":"","objects":3,"dirs":3,"size":12,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"$PRIMARY","sort":"name","links_once":true}
+{"row_type":"prefix","depth":1,"prefix":"a/","objects":1,"dirs":1,"size":7,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"$PRIMARY","sort":"name","links_once":true}
+{"row_type":"prefix","depth":2,"prefix":"a/b/","objects":1,"dirs":0,"size":7,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"$PRIMARY","sort":"name","links_once":true}
+{"row_type":"prefix","depth":1,"prefix":"c/","objects":1,"dirs":0,"size":2,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"$PRIMARY","sort":"name","links_once":true}
+-- want-du-2-windows-v040.jsonl --
+{"row_type":"total","depth":0,"prefix":"","objects":3,"dirs":3,"size":12,"size_missing":0,"allocated_bytes":null,"allocated_bytes_missing":3,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false}
+{"row_type":"prefix","depth":1,"prefix":"a/","objects":1,"dirs":1,"size":7,"size_missing":0,"allocated_bytes":null,"allocated_bytes_missing":1,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false}
+{"row_type":"prefix","depth":2,"prefix":"a/b/","objects":1,"dirs":0,"size":7,"size_missing":0,"allocated_bytes":null,"allocated_bytes_missing":1,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false}
+{"row_type":"prefix","depth":1,"prefix":"c/","objects":1,"dirs":0,"size":2,"size_missing":0,"allocated_bytes":null,"allocated_bytes_missing":1,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false}
+-- want-du-2-windows.jsonl --
+{"row_type":"total","depth":0,"prefix":"","objects":3,"dirs":3,"size":12,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"$PRIMARY","sort":"name","links_once":false}
+{"row_type":"prefix","depth":1,"prefix":"a/","objects":1,"dirs":1,"size":7,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"$PRIMARY","sort":"name","links_once":false}
+{"row_type":"prefix","depth":2,"prefix":"a/b/","objects":1,"dirs":0,"size":7,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"$PRIMARY","sort":"name","links_once":false}
+{"row_type":"prefix","depth":1,"prefix":"c/","objects":1,"dirs":0,"size":2,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"$PRIMARY","sort":"name","links_once":false}
+-- want-inode-limit.txt --
+swath: the tree has more than 1 file with several hard links, which swath du counts once each: run it again with -l to count every name, or with --max-inodes N to remember more of them (about 100 MB a million)
+-- want-du-h.jsonl --
+{"row_type":"total","depth":0,"prefix":"","objects":3,"dirs":3,"size":12,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"$PRIMARY","sort":"name","links_once":true}
+{"row_type":"prefix","depth":1,"prefix":"a/","objects":1,"dirs":1,"size":7,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"$PRIMARY","sort":"name","links_once":true}
+{"row_type":"prefix","depth":1,"prefix":"c/","objects":1,"dirs":0,"size":2,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"$PRIMARY","sort":"name","links_once":true}

@@ -1,0 +1,33 @@
+# --allocated makes swath du lead with the space on disk; it is refused with
+# --metadata names, which reads no blocks, and with -A.
+
+mktree t tree.spec
+
+# Not on Windows, where 0.4.0 read no blocks.
+[!windows] exec swath du t --allocated -d 1 --format jsonl --no-stats
+[!windows] env PRIMARY=allocated_bytes
+[!windows] cmpform stdout want-du-1.jsonl
+
+exits 2 swath du t --allocated --metadata names
+cmp stderr want-allocated-names.txt
+# #660 added -A (--apparent-size), which --allocated contradicts.
+[expect:current] exits 2 swath du t --allocated -A
+[expect:current] cmp stderr want-allocated-apparent.txt
+
+-- tree.spec --
+dir a 2026-01-01T00:00:00Z
+dir a/b 2026-01-01T00:00:00Z
+dir c 2026-01-01T00:00:00Z
+file a/b/x 7 2026-01-01T00:00:00Z
+file c/y 2 2026-01-01T00:00:00Z
+file e 3 2026-01-01T00:00:00Z
+-- want-du-1.jsonl --
+{"row_type":"total","depth":0,"prefix":"","objects":3,"dirs":3,"size":12,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"$PRIMARY","sort":"name","links_once":true}
+{"row_type":"prefix","depth":1,"prefix":"a/","objects":1,"dirs":1,"size":7,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"$PRIMARY","sort":"name","links_once":true}
+{"row_type":"prefix","depth":1,"prefix":"c/","objects":1,"dirs":0,"size":2,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"$PRIMARY","sort":"name","links_once":true}
+-- want-allocated-names.txt --
+swath: --allocated reads each entry's stat: not with --metadata names
+See 'swath du --help'.
+-- want-allocated-apparent.txt --
+swath: --allocated and --apparent-size each choose the figure that comes first: give one
+See 'swath du --help'.

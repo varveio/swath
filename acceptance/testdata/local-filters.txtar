@@ -1,0 +1,67 @@
+# Filters select rows in swath list and in swath du, which then totals only
+# the files they keep: the 4 .txt files, 6+4000+70+800 = 4876 bytes.
+
+mktree t tree.spec
+
+exec swath list t --include '*.txt' --columns key
+cmp stdout want-txt.tsv
+exec swath list t --exclude 'ünïcødé/**' --exclude 'a/**' --exclude 'deep/**' --no-dirs --columns key
+cmp stdout want-excluded.tsv
+exec swath list t --no-dirs --min-size 300 --max-size 4000 --columns key,size
+cmp stdout want-sized.tsv
+exec swath list t --include-regex '^a[^/]' --no-header --columns key
+cmp stdout want-regex.tsv
+
+# Windows reads no link counts (links_once false); 0.4.0 read no blocks there.
+exec swath du t --include '*.txt' --apparent-size --format tsv --no-header
+[!windows] cmpform stdout want-du-txt.tsv
+[windows] [expect:v0.4.0] cmpform stdout want-du-txt-windows-v040.tsv
+# #568: the kept files' space on disk is known on Windows.
+[windows] [expect:current] cmpform stdout want-du-txt-windows.tsv
+
+-- tree.spec --
+dir a 2026-01-01T00:00:00Z
+file a/x 1 2026-03-01T00:00:00Z
+file "a b" 20 2026-01-02T00:00:00Z
+file a-b 300 2026-01-03T00:00:00Z
+file a.txt 4000 2026-01-04T00:00:00Z
+file a0 50000 2026-01-05T00:00:00Z
+file B.txt 6 2026-01-06T00:00:00Z
+file "café crème.txt" 70 2026-01-07T00:00:00Z
+dir ünïcødé 2026-01-01T00:00:00Z
+dir ünïcødé/日本語 2026-01-01T00:00:00Z
+file "ünïcødé/日本語/ファイル 名.txt" 800 2026-06-01T00:00:00Z
+dir empty 2026-01-01T00:00:00Z
+dir deep 2026-01-01T00:00:00Z
+dir deep/er 2026-01-01T00:00:00Z
+file deep/er/z.bin 0 2026-02-01T00:00:00Z
+-- want-txt.tsv --
+key
+B.txt
+a.txt
+café crème.txt
+ünïcødé/日本語/ファイル 名.txt
+-- want-excluded.tsv --
+key
+B.txt
+a b
+a-b
+a.txt
+a0
+café crème.txt
+-- want-sized.tsv --
+key	size
+a-b	300
+a.txt	4000
+ünïcødé/日本語/ファイル 名.txt	800
+-- want-regex.tsv --
+a b
+a-b
+a.txt
+a0
+-- want-du-txt.tsv --
+total	0	4	0	4876	0	{pos}	0	2026-06-01T00:00:00.000000Z	size	name	true	
+-- want-du-txt-windows-v040.tsv --
+total	0	4	0	4876	0	\N	4	2026-06-01T00:00:00.000000Z	size	name	false	
+-- want-du-txt-windows.tsv --
+total	0	4	0	4876	0	{pos}	0	2026-06-01T00:00:00.000000Z	size	name	false	

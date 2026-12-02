@@ -1,0 +1,26 @@
+# A new listing of the same bucket starts from the cut file of the dataset
+# 0.4.0 wrote (compat-v040 says how), lists the same rows, and leaves that
+# dataset as it was.
+
+mkdir v040/data
+cp $TESTDATA/compat-v040/manifest.json v040/manifest.json
+cp $TESTDATA/compat-v040/cuts.txt v040/cuts.txt
+cp $TESTDATA/compat-v040/data/part-00000.parquet v040/data/part-00000.parquet
+cp $TESTDATA/compat-v040/data/part-00001.parquet v040/data/part-00001.parquet
+cp $TESTDATA/compat-v040/data/part-00002.parquet v040/data/part-00002.parquet
+digests v040
+cp stdout v040-before.txt
+
+seq keys.tsv 600 'logs/%04[1]d.gz\t%[1]d\t1767225600000000'
+seq keys.tsv 600 'img/%04[1]d.png\t%[1]d\t1767312000000000'
+replay --fixture keys.tsv --bucket bkt
+exec swath list s3://bkt --endpoint-url $REPLAY --anonymous --seed-from v040 -o new --report seeded.json
+stdout '\A\z'
+json seeded.json invocation.prior
+stdout '\A\{"counted":true,"cuts":3,"cuts_file":"read","path":"v040","source":"dataset"\}\n\z'
+digests v040
+cmp stdout v040-before.txt
+dataset new 'SELECT * REPLACE (epoch_us(last_modified) AS last_modified) FROM ds'
+seq want-rows.tsv 600 'img/%04[1]d.png\t%[1]d\t1767312000000000\tNULL\tNULL\tNULL\tNULL\tNULL\tNULL'
+seq want-rows.tsv 600 'logs/%04[1]d.gz\t%[1]d\t1767225600000000\tNULL\tNULL\tNULL\tNULL\tNULL\tNULL'
+cmp stdout want-rows.tsv

@@ -1,32 +1,19 @@
-# A dataset run killed outright (SIGKILL; on Windows TerminateProcess) once it
-# has committed a part loses nothing it saved: swath show reports the
-# interrupted run, swath resume continues it, and the result is the parts,
-# byte for byte, of a run never stopped. The bucket holds 12,000 keys
-# k/00001..k/12000 whose sizes are 1..12000 (72,006,000 bytes). Served with
-# 300 ms per listing page of 1,000 keys to one worker, the 12 pages take at
-# least 3.6 s (4.7 s measured), and the first part is published after about
-# 1.4 s: a part reaches data/ only once the journal has recorded it, so its
-# file is the signal that the run has committed progress. Parts close at 500
-# rows, never by time.
-#
-# The replay server logs every request it answers (--slow-request-log-ms 0):
-# no request of the resume without a continuation token may start below the
-# last key of the parts the killed run left in data/, which DuckDB reads
-# (saved.sql, witness.sql; deadline-resume says more).
+# A run killed outright once part-00000 is in data/ (published only once the
+# journal records it) loses nothing it saved: swath show reports it
+# interrupted, and the resume gives the parts, byte for byte, of a run never
+# stopped. 12,000 keys at 300 ms a page of 1,000 to one worker take at least
+# 3.6 s.
 
 seq keys.tsv 12000 'k/%05[1]d\t%[1]d\t1767225600000000'
 replay --fixture keys.tsv --bucket bkt
 env FAST=$REPLAY
 replay --fixture keys.tsv --bucket bkt --inject-latency worker_page=300ms,pivot_probe=100ms,structure_probe=100ms --slow-request-log-ms 0
 
-# The run that is never stopped, against a server without delays.
 exec swath list s3://bkt --endpoint-url $FAST --anonymous -j 1 --part-interval 0 --part-max-rows 500 --sort-buffer 128KiB -o whole
 json whole/manifest.json parts.23.rows extensions.swath.committed_object_bytes
 stdout '\A500\n72006000\n\z'
 ! json whole/manifest.json parts.24
 
-# The killed run: killed as soon as its first part is in data/. A kill leaves
-# no closing lines, no error.json and no manifest.
 [!windows] env KILLED=killed
 # Windows: TerminateProcess ends the process with exit status 1.
 [windows] env KILLED=1
@@ -38,33 +25,32 @@ signal KILL cut/data/part-00000.parquet $KILLED swath list s3://bkt --endpoint-u
 replaylog $REPLAY killed.log
 grep '^replay slow request shape=WORKER_PAGE ms=[0-9.]+ prefix=- delimiter=- start_after=- continuation=none max_keys=1000 entries=1000 truncated=true$' killed.log
 
+# The kill can cut a later journal append short: show names that torn tail.
 exec swath show cut
-stdout '\Acut: interrupted run\n'
-stdout '^  command   swath list --endpoint-url=http://127\.0\.0\.1:[0-9]+ --anonymous --workers=1 --part-interval=0 --part-max-rows=500 --sort-buffer=128KiB --output=cut s3://bkt$'
-stdout '^  saved     [1-9][0-9]* parts?, [0-9,]+ rows; swath resume lists after "k/[0-9]{5}"$'
 ! stderr .
+[expect:v0.4.0] stdout '\Acut: interrupted run\n  started   \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \S+ \(journal version 1\)\n  command   swath list --endpoint-url=http://127\.0\.0\.1:[0-9]+ --anonymous --workers=1 --part-interval=0 --part-max-rows=500 --sort-buffer=128KiB --output=cut s3://bkt\n  identity  provider s3, schema swath/s3-objects/v1, .*, source s3://bkt/, endpoint http://127\.0\.0\.1:[0-9]+, region us-east-1, path style true, fips false, dual-stack false, fetch owner false\n  saved     [1-9][0-9]* parts?, [0-9,]+ rows; swath resume lists after "k/[0-9]{5}"\n(torn tail: [0-9,]+ bytes \(dropped by swath resume; its part, if written, must be reproduced exactly\)\n)?\z'
+# #620: swath show leaves the journal version and the resume identity to -v.
+[expect:current] stdout '\Acut: interrupted run\n  started   \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \S+\n  command   swath list --endpoint-url=http://127\.0\.0\.1:[0-9]+ --anonymous --workers=1 --part-interval=0 --part-max-rows=500 --sort-buffer=128KiB --output=cut s3://bkt\n  saved     [1-9][0-9]* parts?, [0-9,]+ rows; swath resume lists after "k/[0-9]{5}"\n(torn tail: [0-9,]+ bytes \(dropped by swath resume; its part, if written, must be reproduced exactly\)\n)?\z'
 
-# The last key of the parts saved before the resume, read from their files.
-stdin saved.sql
+# witness.sql: no resume request without a token starts below the saved key.
+stdin $TESTDATA/resume/saved.sql
 exec duckdb -no-init -batch -bail -list -noheader -cmd 'SET VARIABLE run = ''cut'''
 stdout '\Ak/[0-9]{5}\r?\n\z'
-
-# The resume keeps the saved parts and lists the rest, after the last saved
-# key: no request it sends without a continuation token starts below it.
 exec swath resume cut --report resumed.json
 replaylog $REPLAY cut-resumed.log
 grep '^replay slow request shape=WORKER_PAGE ' cut-resumed.log
-stdin witness.sql
+stdin $TESTDATA/resume/witness.sql
 exec duckdb -no-init -batch -bail -list -noheader -cmd 'SET VARIABLE run = ''cut'''
 stdout '\Ak/[0-9]{5}\|[1-9][0-9]*\r?\n\z'
 json resumed.json outcome.class outcome.exit_code outcome.complete output.rows_committed
 stdout '\A"ok"\n0\ntrue\n12000\n\z'
 ! exists cut/error.json
-exec swath show cut
-stdout '\Acut: complete\n'
-stdout '^  contents  12,000 objects, 68\.7 MiB; keys "k/00001" \.\. "k/12000"$'
 
-# The same parts as the run that was never stopped, and every row.
+exec swath show cut
+! stderr .
+[expect:v0.4.0] stdout '\Acut: complete\n  source    s3://bkt \(whole bucket\)\n  listed    [^\n]+\n  contents  12,000 objects, 68\.7 MiB; keys "k/00001" \.\. "k/12000"\n  coverage  nothing unreadable; no filters; no exclusions\n  storage   24 parts, [0-9.]+ KiB of Parquet \(SeekParquet format 0 draft 1, schema swath/s3-objects/v1\)\n\z'
+# #620: swath show leaves the format id to -v.
+[expect:current] stdout '\Acut: complete\n  source    s3://bkt \(whole bucket\)\n  listed    [^\n]+\n  contents  12,000 objects, 68\.7 MiB; keys "k/00001" \.\. "k/12000"\n  coverage  nothing unreadable; no filters; no exclusions\n  storage   24 parts, [0-9.]+ KiB of Parquet \(schema swath/s3-objects/v1\)\n\z'
 json whole/manifest.json parts
 cp stdout whole-parts.json
 json cut/manifest.json parts
@@ -72,27 +58,3 @@ cmp stdout whole-parts.json
 dataset cut 'SELECT key, size, epoch_us(last_modified), etag, storage_class, owner_id, owner_display_name, checksum_algorithm, checksum_type FROM ds'
 seq want-rows.tsv 12000 'k/%05[1]d\t%[1]d\t1767225600000000\tNULL\tNULL\tNULL\tNULL\tNULL\tNULL'
 cmp stdout want-rows.tsv
--- saved.sql --
--- The last key of the parts the stopped run left in RUN/data/ (a part is
--- published there only once the journal has recorded it), kept in
--- RUN-saved.parquet for witness.sql, and printed.
-COPY (SELECT max(key) AS key FROM read_parquet(getvariable('run') || '/data/*.parquet'))
-  TO (getvariable('run') || '-saved.parquet') (FORMAT parquet);
-FROM read_parquet(getvariable('run') || '-saved.parquet');
--- witness.sql --
--- The requests in RUN-resumed.log without a continuation token, whatever
--- their shape, must not start below the last key saved before the resume
--- (RUN-saved.parquet): the lowest key such a request can return is the
--- greater of its prefix and its start-after ("-": none). A request with a
--- token is left out: the log does not say where its token points. Prints the
--- saved key and how many requests were checked.
-CREATE TEMP TABLE requests AS
-  SELECT line, greatest(
-      coalesce(nullif(regexp_extract(line, ' prefix=(\S*) ', 1), '-'), ''),
-      coalesce(nullif(regexp_extract(line, ' start_after=(\S*) ', 1), '-'), '')) AS lowest
-  FROM (SELECT unnest(string_split(content, chr(10))) AS line FROM read_text(getvariable('run') || '-resumed.log'))
-  WHERE line LIKE 'replay slow request % continuation=none %';
-CREATE TEMP TABLE saved AS FROM read_parquet(getvariable('run') || '-saved.parquet');
-SELECT error(printf('the resume asked for keys from %s, below %s, the last key saved before it: %s', lowest, saved.key, line))
-  FROM requests, saved WHERE lowest < saved.key;
-SELECT saved.key, count(*) FROM requests, saved GROUP BY saved.key;

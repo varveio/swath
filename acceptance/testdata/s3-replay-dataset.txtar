@@ -1,0 +1,127 @@
+# A dataset of an S3 bucket in parts of at most 1,000 rows, as DuckDB, swath
+# show and du --from-dataset read it. keys.tsv: hostile.tsv's 14 keys (100
+# bytes, newest 2026-06-01) and zz/00001..zz/02500 of 1..2500 bytes; 2,514
+# objects, 3,126,350 bytes.
+
+cp hostile.tsv keys.tsv
+seq keys.tsv 2500 'zz/%05[1]d\t%[1]d\t1767225600000000'
+replay --fixture keys.tsv --bucket bkt --protocols s3
+
+exec swath list s3://bkt --endpoint-url $REPLAY --anonymous -o ds --part-max-rows 1000 --report report.json
+! stdout .
+exists ds/manifest.json ds/run.json ds/cuts.txt
+! exists ds/error.json
+json ds/run.json outcome.class outcome.exit_code outcome.complete output.rows_committed
+stdout '\A"ok"\n0\ntrue\n2514\n\z'
+dataset ds 'SELECT * FROM ds_schema'
+cmp stdout want-schema.tsv
+dataset ds 'SELECT column_name, column_type FROM (DESCRIBE ds)'
+cmp stdout want-types.tsv
+# Every column of every row; a key with a tab, line feed or backslash as hex.
+dataset ds 'SELECT * REPLACE (CASE WHEN regexp_matches(key, ''[\t\n\\]'') THEN ''hex:'' || hex(key) ELSE key END AS key, epoch_us(last_modified) AS last_modified) FROM ds'
+cp want-rows-hostile.tsv want-rows.tsv
+seq want-rows.tsv 2500 'zz/%05[1]d\t%[1]d\t1767225600000000\tNULL\tNULL\tNULL\tNULL\tNULL\tNULL'
+cmp stdout want-rows.tsv
+
+json ds/manifest.json format format_version draft_revision schema_id key extensions.swath.version extensions.swath.source extensions.swath.scope extensions.swath.coverage.complete extensions.swath.coverage.stop_reason extensions.swath.coverage.unreadable extensions.swath.coverage.filters extensions.swath.coverage.exclusions extensions.swath.collected extensions.swath.committed_object_bytes
+cmp stdout want-manifest.txt
+json ds/manifest.json parts.0.path parts.0.rows parts.0.min_key_base64 parts.1.path parts.1.rows parts.2.path parts.2.rows parts.2.max_key_base64
+cmp stdout want-parts.txt
+! json ds/manifest.json parts.3
+json report.json outcome.class outcome.exit_code outcome.status outcome.complete output.rows_committed output.committed_object_bytes invocation.schema_id
+stdout '\A"ok"\n0\n"committed"\ntrue\n2514\n3126350\n"swath/s3-objects/v1"\n\z'
+
+exec swath show ds
+stdout -count=6 '\n'
+stdout '\Ads: complete\n'
+stdout '^  source    s3://bkt \(whole bucket\)$'
+stdout '^  contents  2,514 objects, 2\.98 MiB; keys "B" \.\. "zz/02500"$'
+stdout '^  coverage  nothing unreadable; no filters; no exclusions$'
+[expect:v0.4.0] stdout '^  storage   3 parts, [0-9.]+ KiB of Parquet \(SeekParquet format 0 draft 1, schema swath/s3-objects/v1\)$'
+# #620: swath show names the storage by its parts and schema; -v adds the format id.
+[expect:current] stdout '^  storage   3 parts, [0-9.]+ KiB of Parquet \(schema swath/s3-objects/v1\)$'
+
+exec swath du --from-dataset ds -d 1 --format jsonl
+cmpform stdout want-saved-du-1.jsonl
+
+-- hostile.tsv --
+# key	size	last_modified_us	etag	storage_class	owner_id	owner_display_name	checksum_algorithm	checksum_type
+z/%F0%9F%98%80	13	1767225600000000	e13	STANDARD
+tab%09here	11	1767225600000000
+a0	7	1767225600000000
+a/	0	1767225600000000
+B	1	1767312000000000	e1	GLACIER	\N	\N	CRC64NVME	FULL_OBJECT
+a%20b	2	1767225600000000
+z/%EF%BD%9E	12	1767225600000000
+a-b	3	1767225600000000
+back%5Cslash	8	1767225600000000
+a.b	4	1767225600000000
+a/x	6	1780272000000000
+caf%C3%A9	9	1767225600000000
+new%0Aline	10	1767225600000000
+z/%E6%97%A5%E6%9C%AC	14	1767225600000000
+-- want-schema.tsv --
+key	BYTE_ARRAY	REQUIRED	UTF8
+size	INT64	OPTIONAL	INT_64
+last_modified	INT64	OPTIONAL	TIMESTAMP_MICROS
+etag	BYTE_ARRAY	OPTIONAL	UTF8
+storage_class	BYTE_ARRAY	OPTIONAL	UTF8
+owner_id	BYTE_ARRAY	OPTIONAL	UTF8
+owner_display_name	BYTE_ARRAY	OPTIONAL	UTF8
+checksum_algorithm	BYTE_ARRAY	OPTIONAL	UTF8
+checksum_type	BYTE_ARRAY	OPTIONAL	UTF8
+-- want-types.tsv --
+key	VARCHAR
+size	BIGINT
+last_modified	TIMESTAMP WITH TIME ZONE
+etag	VARCHAR
+storage_class	VARCHAR
+owner_id	VARCHAR
+owner_display_name	VARCHAR
+checksum_algorithm	VARCHAR
+checksum_type	VARCHAR
+-- want-rows-hostile.tsv --
+B	1	1767312000000000	e1	GLACIER	NULL	NULL	CRC64NVME	FULL_OBJECT
+a b	2	1767225600000000	NULL	NULL	NULL	NULL	NULL	NULL
+a-b	3	1767225600000000	NULL	NULL	NULL	NULL	NULL	NULL
+a.b	4	1767225600000000	NULL	NULL	NULL	NULL	NULL	NULL
+a/	0	1767225600000000	NULL	NULL	NULL	NULL	NULL	NULL
+a/x	6	1780272000000000	NULL	NULL	NULL	NULL	NULL	NULL
+a0	7	1767225600000000	NULL	NULL	NULL	NULL	NULL	NULL
+hex:6261636B5C736C617368	8	1767225600000000	NULL	NULL	NULL	NULL	NULL	NULL
+café	9	1767225600000000	NULL	NULL	NULL	NULL	NULL	NULL
+hex:6E65770A6C696E65	10	1767225600000000	NULL	NULL	NULL	NULL	NULL	NULL
+hex:7461620968657265	11	1767225600000000	NULL	NULL	NULL	NULL	NULL	NULL
+z/日本	14	1767225600000000	NULL	NULL	NULL	NULL	NULL	NULL
+z/～	12	1767225600000000	NULL	NULL	NULL	NULL	NULL	NULL
+z/😀	13	1767225600000000	e13	STANDARD	NULL	NULL	NULL	NULL
+-- want-manifest.txt --
+"seekparquet"
+0
+1
+"swath/s3-objects/v1"
+{"column":"key","unique":true}
+1
+{"container":"bkt","kind":"s3","uri":"s3://bkt"}
+{"kind":"whole"}
+true
+"end_of_scope"
+0
+[]
+[]
+{"columns":[]}
+3126350
+-- want-parts.txt --
+"data/part-00000.parquet"
+1000
+"Qg=="
+"data/part-00001.parquet"
+1000
+"data/part-00002.parquet"
+514
+"enovMDI1MDA="
+-- want-saved-du-1.jsonl --
+{"row_type":"total","depth":0,"prefix":"","objects":2514,"size":3126350,"size_missing":0,"allocated_bytes":null,"allocated_bytes_missing":2514,"max_last_modified":"2026-06-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false,"dataset":{"path":"ds","source":"s3://bkt","schema_id":"swath/s3-objects/v1","listing_started_at":"{time}","listing_finished_at":"{time}","complete":true,"stop_reason":"end_of_scope","unreadable":0,"filters":[],"exclusions":[]}}
+{"row_type":"prefix","depth":1,"prefix":"a/","objects":2,"size":6,"size_missing":0,"allocated_bytes":null,"allocated_bytes_missing":2,"max_last_modified":"2026-06-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false,"dataset":{"path":"ds","source":"s3://bkt","schema_id":"swath/s3-objects/v1","listing_started_at":"{time}","listing_finished_at":"{time}","complete":true,"stop_reason":"end_of_scope","unreadable":0,"filters":[],"exclusions":[]}}
+{"row_type":"prefix","depth":1,"prefix":"z/","objects":3,"size":39,"size_missing":0,"allocated_bytes":null,"allocated_bytes_missing":3,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false,"dataset":{"path":"ds","source":"s3://bkt","schema_id":"swath/s3-objects/v1","listing_started_at":"{time}","listing_finished_at":"{time}","complete":true,"stop_reason":"end_of_scope","unreadable":0,"filters":[],"exclusions":[]}}
+{"row_type":"prefix","depth":1,"prefix":"zz/","objects":2500,"size":3126250,"size_missing":0,"allocated_bytes":null,"allocated_bytes_missing":2500,"max_last_modified":"2026-01-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false,"dataset":{"path":"ds","source":"s3://bkt","schema_id":"swath/s3-objects/v1","listing_started_at":"{time}","listing_finished_at":"{time}","complete":true,"stop_reason":"end_of_scope","unreadable":0,"filters":[],"exclusions":[]}}

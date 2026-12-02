@@ -1,0 +1,14 @@
+# A source that does not exist: exit 1, one message, no output created.
+
+exits 1 swath du nosuch
+[!windows] cmp stderr nosuch.txt
+[windows] stderr '\Aswath: nosuch: [^\n]+\n\z'
+! stdout .
+exits 1 swath list nosuch -o ds
+[!windows] cmp stderr nosuch.txt
+[windows] stderr '\Aswath: nosuch: [^\n]+\n\z'
+! stdout .
+! exists ds
+
+-- nosuch.txt --
+swath: nosuch: no such file or directory

@@ -1,0 +1,20 @@
+# --overwrite replaces the dataset 0.4.0 wrote (compat-v040 says how) in place
+# with a listing of another bucket: 300 keys of 1..300 bytes, 45,150 bytes.
+
+mkdir v040/data
+cp $TESTDATA/compat-v040/manifest.json v040/manifest.json
+cp $TESTDATA/compat-v040/cuts.txt v040/cuts.txt
+cp $TESTDATA/compat-v040/data/part-00000.parquet v040/data/part-00000.parquet
+cp $TESTDATA/compat-v040/data/part-00001.parquet v040/data/part-00001.parquet
+cp $TESTDATA/compat-v040/data/part-00002.parquet v040/data/part-00002.parquet
+
+seq other.tsv 300 'new/%04[1]d.dat\t%[1]d\t1767398400000000'
+replay --fixture other.tsv --bucket other
+exec swath list s3://other --endpoint-url $REPLAY --anonymous -o v040 --overwrite
+stdout '\A\z'
+json v040/manifest.json schema_id extensions.swath.source.uri extensions.swath.coverage.complete extensions.swath.committed_object_bytes parts.0.rows
+stdout '\A"swath/s3-objects/v1"\n"s3://other"\ntrue\n45150\n300\n\z'
+! json v040/manifest.json parts.1
+dataset v040 'SELECT * REPLACE (epoch_us(last_modified) AS last_modified) FROM ds'
+seq want-other.tsv 300 'new/%04[1]d.dat\t%[1]d\t1767398400000000\tNULL\tNULL\tNULL\tNULL\tNULL\tNULL'
+cmp stdout want-other.tsv

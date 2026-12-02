@@ -1,0 +1,88 @@
+# swath du totals a tree as TSV, as JSONL by first-level directory, and as a
+# table: 9 files of 1+20+300+4000+50000+6+70+800+0 = 55197 bytes, 6 directories.
+
+mktree t tree.spec
+
+[expect:v0.4.0] env PRIMARY=size
+# #660: a local tree whose listing reads blocks leads with the space on disk; #568: Windows reads them too.
+[expect:current] env PRIMARY=allocated_bytes
+# Windows reads no link counts (links_once false); 0.4.0 read no blocks there.
+[expect:v0.4.0] [windows] env NOBLOCKS=9
+
+exec swath du t
+[!windows] cmpform stdout want-du.tsv
+[windows] [expect:v0.4.0] cmpform stdout want-du-windows-v040.tsv
+# #568: every entry's space on disk is known on Windows.
+[windows] [expect:current] cmpform stdout want-du-windows.tsv
+
+exec swath du t -d 1 --apparent-size --format jsonl
+[!windows] cmpform stdout want-du-1.jsonl
+[windows] [expect:v0.4.0] cmpform stdout want-du-1-windows-v040.jsonl
+# #660, #568: a prefix counts its own directory's blocks, on Windows too.
+[windows] [expect:current] cmpform stdout want-du-1-windows.jsonl
+
+# The table names the zone it prints times in, the TZ the suite sets (UTC);
+# Windows keeps the runner's own zone, so the table runs off Windows only.
+[!windows] exec swath du t -d 1 --format table --apparent-size
+[!windows] [expect:v0.4.0] cmp stdout want-du-table-v040.txt
+# #620: the table heads the newest time under a prefix newest, as the view does.
+[!windows] [expect:current] cmp stdout want-du-table.txt
+[!windows] stderr '^  53\.9 KiB in 9 files · [1-9][0-9.]* [KMG]?i?B on disk$'
+
+-- tree.spec --
+dir a 2026-01-01T00:00:00Z
+file a/x 1 2026-03-01T00:00:00Z
+file "a b" 20 2026-01-02T00:00:00Z
+file a-b 300 2026-01-03T00:00:00Z
+file a.txt 4000 2026-01-04T00:00:00Z
+file a0 50000 2026-01-05T00:00:00Z
+file B.txt 6 2026-01-06T00:00:00Z
+file "café crème.txt" 70 2026-01-07T00:00:00Z
+dir ünïcødé 2026-01-01T00:00:00Z
+dir ünïcødé/日本語 2026-01-01T00:00:00Z
+file "ünïcødé/日本語/ファイル 名.txt" 800 2026-06-01T00:00:00Z
+dir empty 2026-01-01T00:00:00Z
+dir deep 2026-01-01T00:00:00Z
+dir deep/er 2026-01-01T00:00:00Z
+file deep/er/z.bin 0 2026-02-01T00:00:00Z
+-- want-du.tsv --
+row_type	depth	objects	dirs	size	size_missing	allocated_bytes	allocated_bytes_missing	max_last_modified	primary	sort	links_once	prefix
+total	0	9	6	55197	0	{pos}	0	2026-06-01T00:00:00.000000Z	$PRIMARY	name	true	
+-- want-du-windows-v040.tsv --
+row_type	depth	objects	dirs	size	size_missing	allocated_bytes	allocated_bytes_missing	max_last_modified	primary	sort	links_once	prefix
+total	0	9	6	55197	0	\N	$NOBLOCKS	2026-06-01T00:00:00.000000Z	$PRIMARY	name	false	
+-- want-du-windows.tsv --
+row_type	depth	objects	dirs	size	size_missing	allocated_bytes	allocated_bytes_missing	max_last_modified	primary	sort	links_once	prefix
+total	0	9	6	55197	0	{pos}	0	2026-06-01T00:00:00.000000Z	$PRIMARY	name	false	
+-- want-du-1.jsonl --
+{"row_type":"total","depth":0,"prefix":"","objects":9,"dirs":6,"size":55197,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-06-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":true}
+{"row_type":"prefix","depth":1,"prefix":"a/","objects":1,"dirs":0,"size":1,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-03-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":true}
+{"row_type":"prefix","depth":1,"prefix":"deep/","objects":1,"dirs":1,"size":0,"size_missing":0,"allocated_bytes":{int},"allocated_bytes_missing":0,"max_last_modified":"2026-02-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":true}
+{"row_type":"prefix","depth":1,"prefix":"empty/","objects":0,"dirs":0,"size":0,"size_missing":0,"allocated_bytes":{int},"allocated_bytes_missing":0,"max_last_modified":null,"primary":"size","sort":"name","links_once":true}
+{"row_type":"prefix","depth":1,"prefix":"ünïcødé/","objects":1,"dirs":1,"size":800,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-06-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":true}
+-- want-du-1-windows-v040.jsonl --
+{"row_type":"total","depth":0,"prefix":"","objects":9,"dirs":6,"size":55197,"size_missing":0,"allocated_bytes":null,"allocated_bytes_missing":9,"max_last_modified":"2026-06-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false}
+{"row_type":"prefix","depth":1,"prefix":"a/","objects":1,"dirs":0,"size":1,"size_missing":0,"allocated_bytes":null,"allocated_bytes_missing":1,"max_last_modified":"2026-03-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false}
+{"row_type":"prefix","depth":1,"prefix":"deep/","objects":1,"dirs":1,"size":0,"size_missing":0,"allocated_bytes":null,"allocated_bytes_missing":1,"max_last_modified":"2026-02-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false}
+{"row_type":"prefix","depth":1,"prefix":"empty/","objects":0,"dirs":0,"size":0,"size_missing":0,"allocated_bytes":0,"allocated_bytes_missing":0,"max_last_modified":null,"primary":"size","sort":"name","links_once":false}
+{"row_type":"prefix","depth":1,"prefix":"ünïcødé/","objects":1,"dirs":1,"size":800,"size_missing":0,"allocated_bytes":null,"allocated_bytes_missing":1,"max_last_modified":"2026-06-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false}
+-- want-du-1-windows.jsonl --
+{"row_type":"total","depth":0,"prefix":"","objects":9,"dirs":6,"size":55197,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-06-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false}
+{"row_type":"prefix","depth":1,"prefix":"a/","objects":1,"dirs":0,"size":1,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-03-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false}
+{"row_type":"prefix","depth":1,"prefix":"deep/","objects":1,"dirs":1,"size":0,"size_missing":0,"allocated_bytes":{int},"allocated_bytes_missing":0,"max_last_modified":"2026-02-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false}
+{"row_type":"prefix","depth":1,"prefix":"empty/","objects":0,"dirs":0,"size":0,"size_missing":0,"allocated_bytes":{int},"allocated_bytes_missing":0,"max_last_modified":null,"primary":"size","sort":"name","links_once":false}
+{"row_type":"prefix","depth":1,"prefix":"ünïcødé/","objects":1,"dirs":1,"size":800,"size_missing":0,"allocated_bytes":{pos},"allocated_bytes_missing":0,"max_last_modified":"2026-06-01T00:00:00.000000Z","primary":"size","sort":"name","links_once":false}
+-- want-du-table-v040.txt --
+    size  files  dirs  last_modified (UTC)  path
+     1 B      1     0  2026-03-01 00:00:00  a/
+     0 B      1     1  2026-02-01 00:00:00  deep/
+     0 B      0     0  -                    empty/
+   800 B      1     1  2026-06-01 00:00:00  ünïcødé/
+53.9 KiB      9     6  2026-06-01 00:00:00  t (total)
+-- want-du-table.txt --
+    size  files  dirs  newest (UTC)         path
+     1 B      1     0  2026-03-01 00:00:00  a/
+     0 B      1     1  2026-02-01 00:00:00  deep/
+     0 B      0     0  -                    empty/
+   800 B      1     1  2026-06-01 00:00:00  ünïcødé/
+53.9 KiB      9     6  2026-06-01 00:00:00  t (total)

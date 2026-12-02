@@ -1,0 +1,54 @@
+# SIGTERM stops a dataset run (docs/reference/exit-codes.md): error.json records
+# exit 143, swath dies by the signal, and the resume gives the parts, byte for
+# byte, of a run never stopped. 12,000 keys at 300 ms a page of 1,000 to one
+# worker take at least 3.6 s; the signal comes once part-00000 is in data/.
+
+[!unix] skip 'SIGTERM: Windows has none to send'
+
+seq keys.tsv 12000 'k/%05[1]d\t%[1]d\t1767225600000000'
+replay --fixture keys.tsv --bucket bkt
+env FAST=$REPLAY
+replay --fixture keys.tsv --bucket bkt --inject-latency worker_page=300ms,pivot_probe=100ms,structure_probe=100ms --slow-request-log-ms 0
+
+exec swath list s3://bkt --endpoint-url $FAST --anonymous -j 1 --part-interval 0 --part-max-rows 500 --sort-buffer 128KiB -o whole
+json whole/manifest.json parts.23.rows extensions.swath.committed_object_bytes
+stdout '\A500\n72006000\n\z'
+! json whole/manifest.json parts.24
+json whole/manifest.json parts
+cp stdout whole-parts.json
+dataset whole 'SELECT key, size, epoch_us(last_modified) FROM ds'
+seq want-rows.tsv 12000 'k/%05[1]d\t%[1]d\t1767225600000000'
+cmp stdout want-rows.tsv
+
+signal TERM term/data/part-00000.parquet killed swath list s3://bkt --endpoint-url $REPLAY --anonymous -j 1 --part-interval 0 --part-max-rows 500 --sort-buffer 128KiB -o term
+! stdout .
+stderr '\A  interrupted: SIGTERM; [0-9,]+ saved, [0-9,]+ listed in [0-9.]+s( · [0-9,]+ keys/s)? → term \([1-9][0-9]* parts?, [0-9.]+ KiB\)\n  next: swath resume term\nswath: stopped by SIGTERM\n\z'
+! exists term/manifest.json
+json term/error.json class exit_code resumable status complete stop_source message
+stdout '\A"terminated"\n143\ntrue\n"failed"\nfalse\n"sigterm"\n"stopped by SIGTERM"\n\z'
+replaylog $REPLAY term-stopped.log
+grep '^replay slow request shape=WORKER_PAGE ms=[0-9.]+ prefix=- delimiter=- start_after=- continuation=none max_keys=1000 entries=1000 truncated=true$' term-stopped.log
+
+exec swath show term
+! stderr .
+[expect:v0.4.0] stdout '\Aterm: interrupted run\n  started   \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \S+ \(journal version 1\)\n  command   swath list --endpoint-url=http://127\.0\.0\.1:[0-9]+ --anonymous --workers=1 --part-interval=0 --part-max-rows=500 --sort-buffer=128KiB --output=term s3://bkt\n  identity  provider s3, schema swath/s3-objects/v1, .*, source s3://bkt/, endpoint http://127\.0\.0\.1:[0-9]+, region us-east-1, path style true, fips false, dual-stack false, fetch owner false\n  saved     [1-9][0-9]* parts?, [0-9,]+ rows; swath resume lists after "k/[0-9]{5}"\n\z'
+# #620: swath show leaves the journal version and the resume identity to -v.
+[expect:current] stdout '\Aterm: interrupted run\n  started   \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \S+\n  command   swath list --endpoint-url=http://127\.0\.0\.1:[0-9]+ --anonymous --workers=1 --part-interval=0 --part-max-rows=500 --sort-buffer=128KiB --output=term s3://bkt\n  saved     [1-9][0-9]* parts?, [0-9,]+ rows; swath resume lists after "k/[0-9]{5}"\n\z'
+
+# witness.sql: no resume request without a token starts below the saved key.
+stdin $TESTDATA/resume/saved.sql
+exec duckdb -no-init -batch -bail -list -noheader -cmd 'SET VARIABLE run = ''term'''
+stdout '\Ak/[0-9]{5}\r?\n\z'
+exec swath resume term --report term-resumed.json
+replaylog $REPLAY term-resumed.log
+grep '^replay slow request shape=WORKER_PAGE ' term-resumed.log
+stdin $TESTDATA/resume/witness.sql
+exec duckdb -no-init -batch -bail -list -noheader -cmd 'SET VARIABLE run = ''term'''
+stdout '\Ak/[0-9]{5}\|[1-9][0-9]*\r?\n\z'
+json term-resumed.json outcome.class outcome.exit_code outcome.complete output.rows_committed
+stdout '\A"ok"\n0\ntrue\n12000\n\z'
+! exists term/error.json
+json term/manifest.json parts
+cmp stdout whole-parts.json
+dataset term 'SELECT count(*) FROM ds'
+stdout '\A12000\n\z'
