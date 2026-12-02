@@ -137,10 +137,14 @@ type Scope struct {
 // point-in-time snapshot: entries that changed while it ran may or may
 // not be in it.
 type Coverage struct {
-	Complete          *bool      `json:"complete"`
-	StopReason        *string    `json:"stop_reason"`
-	Unreadable        *int64     `json:"unreadable"`
-	Exclusions        []string   `json:"exclusions"`
+	Complete   *bool    `json:"complete"`
+	StopReason *string  `json:"stop_reason"`
+	Unreadable *int64   `json:"unreadable"`
+	Exclusions []string `json:"exclusions"`
+
+	// OwnOutputExclusions names the run's own output directories by listing key.
+	OwnOutputExclusions []string `json:"own_output_exclusions,omitempty"`
+
 	Filters           []Filter   `json:"filters"`
 	ListingStartedAt  *time.Time `json:"listing_started_at"`
 	ListingFinishedAt *time.Time `json:"listing_finished_at"`

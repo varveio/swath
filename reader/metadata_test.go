@@ -6,6 +6,7 @@ package reader
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -179,5 +180,16 @@ func TestParseMetadataRefreshed(t *testing.T) {
 		if !errors.Is(err, ErrMetadata) {
 			t.Errorf("initial %s: %v, want a metadata error", initial, err)
 		}
+	}
+}
+
+func TestParseCoverageWithoutOwnOutputEvidence(t *testing.T) {
+	m, err := ParseMetadata(manifestWith(`{"swath":{"version":1,"coverage":{"complete":true,"exclusions":["out/"]}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := m.Coverage; c == nil || c.Complete == nil || !*c.Complete ||
+		!slices.Equal(c.Exclusions, []string{"out/"}) || c.OwnOutputExclusions != nil {
+		t.Fatalf("coverage without own output evidence: %+v", c)
 	}
 }
