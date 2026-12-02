@@ -84,6 +84,11 @@ $ swath resume noaa
 noaa is already complete: nothing to resume
 ```
 
+In Go, call `command.Resume(ctx, command.ResumeOptions{Dir: dir})` from
+`github.com/varveio/swath/command`. It shares `command.List`'s in-process queue,
+result and error types, and progress callback contract. Set `Report` for this
+attempt's JSON report, or use `Report: "-"` to write it to `Stdout`.
+
 ### What a resume keeps and lists again
 
 - **It keeps every saved part**, and checks each against the journal (its size and SHA-256) before it lists
