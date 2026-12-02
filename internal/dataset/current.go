@@ -131,7 +131,7 @@ func openLockFile(ws *Sub) (*os.File, fs.FileInfo, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", Workspace, err)
 	}
-	f, err := ws.root.OpenFile(LockName, os.O_CREATE|os.O_RDWR|openNonblock, 0o644)
+	f, err := openLockFileForCreate(ws, os.O_CREATE|os.O_RDWR|openNonblock, 0o644)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s/%s: %w", Workspace, LockName, err)
 	}
