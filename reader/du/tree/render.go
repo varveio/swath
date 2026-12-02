@@ -170,7 +170,9 @@ func Render(w io.Writer, l Layout, rows []Row, extra ...Column) error {
 			extraW[j] = max(extraW[j], Cells(s))
 		}
 	}
-	timed, marked := false, false
+	// opted: the view writes Bound or Unknown, so its path room is kept
+	// at zero or more
+	timed, marked, opted := false, false, l.Bound != "" || l.Unknown != ""
 	for i := range rows {
 		r := &rows[i]
 		switch {
@@ -190,17 +192,15 @@ func Render(w io.Writer, l Layout, rows []Row, extra ...Column) error {
 		case r.Missing > 0:
 			b = append(b, partialMark...)
 		}
-		sizes[i] = string(AppendSize(b, r.Bytes))
-		counts[i] = l.Bound + Count(r.Objects)
-		shares[i] = share(r.Bytes, total)
-		if r.BytesUnknown {
-			sizes[i] = unknown
+		sizes[i], counts[i], shares[i] = unknown, unknown, unknown
+		if !r.BytesUnknown {
+			sizes[i] = string(AppendSize(b, r.Bytes))
 		}
-		if r.ObjectsUnknown {
-			counts[i] = unknown
+		if !r.ObjectsUnknown {
+			counts[i] = l.Bound + Count(r.Objects)
 		}
-		if unshared(r) {
-			shares[i] = unknown
+		if !unshared(r) {
+			shares[i] = share(r.Bytes, total)
 		}
 		switch {
 		case r.Newest != nil:
@@ -213,6 +213,7 @@ func Render(w io.Writer, l Layout, rows []Row, extra ...Column) error {
 			dates[i] = missingCell
 		}
 		marked = marked || r.Unreadable
+		opted = opted || r.BytesUnknown || r.ObjectsUnknown
 		sizeW = max(sizeW, Cells(sizes[i]))
 		countW = max(countW, Cells(counts[i]))
 		shareW = max(shareW, Cells(shares[i]))
@@ -343,7 +344,11 @@ func Render(w io.Writer, l Layout, rows []Row, extra ...Column) error {
 			drawn = func(b []byte) []byte { return appendBar(b, r.Bytes, total, bar, l.Color) }
 		}
 		indent := strings.Repeat(" ", 2*r.Level)
-		name := indent + Clip(names[i], width-cols-2*r.Level)
+		room := width - cols - 2*r.Level
+		if opted {
+			room = max(room, 0)
+		}
+		name := indent + Clip(names[i], room)
 		mark := byte(' ')
 		if r.Unreadable {
 			mark = '!'

@@ -363,4 +363,16 @@ func TestRenderBoundUnknown(t *testing.T) {
 		"          -        -      -                          (1,234 more)\n"; b.String() != want {
 		t.Errorf("unknown total:\n%s\nwant\n%s", b.String(), want)
 	}
+	// An Unknown wider than the view leaves the paths no room, not less:
+	// the total's empty label stays empty.
+	b.Reset()
+	marker := strings.Repeat("?", 40)
+	if err := Render(&b, Layout{Width: 80, Unknown: marker}, []Row{{BytesUnknown: true, ObjectsUnknown: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "" +
+		"                                    size                                   objects  path\n" +
+		marker + "  " + marker + "  \n"; b.String() != want {
+		t.Errorf("no room for the path:\n%q\nwant\n%q", b.String(), want)
+	}
 }

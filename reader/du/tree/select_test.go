@@ -131,7 +131,9 @@ func TestSelectRowBudget(t *testing.T) {
 // or pass their parent's (a file under several names counted under each)
 // still leave a fold for the children not shown, budgeted as a row: of the
 // known count of them, its size and count unknown, never a sum. A node
-// whose children are all shown gets none.
+// whose children are all shown gets none; a node shown with children not
+// in Nodes gets one, and is not shown when it does not fit. The rows never
+// pass the budget: none when the total and its fold do not fit.
 func TestSelectOverlap(t *testing.T) {
 	links := []Node{ // one 10-byte file under three names
 		{Key: "a/", Bytes: 10, Objects: 1, Children: 1},
@@ -139,10 +141,10 @@ func TestSelectOverlap(t *testing.T) {
 		{Key: "c/", Bytes: 10, Objects: 1, Children: 1},
 	}
 	over := []Node{ // a/ and b/ hold more than the total together; c/ is under the floor
-		{Key: "a/", Bytes: 800, Objects: 1, Children: 2},
+		{Key: "a/", Bytes: 800, Objects: 1, Missing: 1, Children: 2},
 		{Key: "a/x", Bytes: 800, Objects: 1},
 		{Key: "a/y", Bytes: 800, Objects: 1},
-		{Key: "b/", Bytes: 700, Objects: 1, Children: 1},
+		{Key: "b/", Bytes: 700, Objects: 1, Missing: 1, Children: 1},
 		{Key: "c/", Bytes: 1, Objects: 1, Children: 1},
 	}
 	for _, c := range []struct {
@@ -151,16 +153,22 @@ func TestSelectOverlap(t *testing.T) {
 		rows int
 		want string
 	}{
-		{"zero residual", Tree{Total: Node{Bytes: 10, Objects: 1, Children: 3}, Nodes: links}, 3,
-			"0  10 -\n1 a/ 10 -\n1 +2 0 -\n"},
+		{"zero residual", Tree{Total: Node{Bytes: 10, Objects: 1, Children: 3}, Nodes: links}, 4,
+			"0  10 -\n1 a/ 10 -\n2 +1 0 -\n1 +2 0 -\n"},
+		{"no room for a child's fold", Tree{Total: Node{Bytes: 10, Objects: 1, Children: 3}, Nodes: links}, 3,
+			"0  10 -\n1 +3 0 -\n"},
+		{"a child's fold", Tree{Total: Node{Bytes: 10, Objects: 1, Children: 1}, Nodes: links[:1]}, 3,
+			"0  10 -\n1 a/ 10 -\n2 +1 0 -\n"},
 		{"fold alone", Tree{Total: Node{Bytes: 10, Objects: 1, Children: 3}, Nodes: links}, 2,
 			"0  10 -\n1 +3 0 -\n"},
-		{"sum over the parent", Tree{Total: Node{Bytes: 1000, Objects: 2, Children: 3}, Nodes: over}, 20,
-			"0  1000 -\n1 a/ 800 -\n2 x 800 -\n2 y 800 -\n1 b/ 700 -\n1 +1 0 -\n"},
+		{"sum over the parent", Tree{Total: Node{Bytes: 1000, Objects: 2, Missing: 1, Children: 3}, Nodes: over}, 20,
+			"0  1000 -\n1 a/ 800 -\n2 x 800 -\n2 y 800 -\n1 b/ 700 -\n2 +1 0 -\n1 +1 0 -\n"},
+		{"no room for the total's fold", Tree{Total: Node{Children: 1}}, 1, ""},
+		{"no room for the total", Tree{}, 0, ""},
 	} {
 		c.tree.Overlap = true
 		rows := Select(&c.tree, c.rows)
-		if got := rowsOf(rows); got != c.want {
+		if got := rowsOf(rows); got != c.want || len(rows) > c.rows {
 			t.Errorf("%s:\n%s\nwant\n%s", c.name, got, c.want)
 		}
 		for _, r := range rows {
