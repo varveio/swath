@@ -57,6 +57,46 @@ type marked struct {
 func (m marked) Unwrap() error        { return m.error }
 func (m marked) Is(target error) bool { return target == m.mark }
 
+// PlacementOf reads one node of an error tree: the status, class and
+// transience of the sanitized placement failure the node is, and false
+// for any other node. objhttp, which builds that failure, sets it.
+var PlacementOf func(node error) (status int, class string, transient, ok bool)
+
+// PlacementDetails returns the details of the first placement failure
+// (PlacementOf) in err's tree, walking Unwrap() error and Unwrap() []error;
+// ok is false when the tree holds none. No method of a node other than
+// Unwrap takes part, so no error answers for another. The walk is depth
+// first and left to right, without recursion, so a deep chain cannot
+// exhaust the stack.
+func PlacementDetails(err error) (status int, class string, transient, ok bool) {
+	if PlacementOf == nil {
+		return 0, "", false, false
+	}
+	pending := []error{err} // nodes still to walk, the next one last
+	for len(pending) > 0 {
+		node := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		for node != nil {
+			if status, class, transient, ok = PlacementOf(node); ok {
+				return status, class, transient, true
+			}
+			switch u := node.(type) {
+			case interface{ Unwrap() error }:
+				node = u.Unwrap()
+			case interface{ Unwrap() []error }:
+				errs := u.Unwrap()
+				for i := len(errs) - 1; i >= 0; i-- {
+					pending = append(pending, errs[i])
+				}
+				node = nil
+			default:
+				node = nil
+			}
+		}
+	}
+	return 0, "", false, false
+}
+
 // Emitter receives the content of one range in ascending key order.
 type Emitter[R, P any] interface {
 	// Rows appends rows that sort after everything emitted so far in this
