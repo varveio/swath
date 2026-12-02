@@ -132,18 +132,10 @@ type Failure struct {
 	Class     Class  // diagnostic only
 	Cause     error
 	Wait      time.Duration // service Retry-After, already bounded by the provider
-	placement bool          // made by PlacementError
 }
 
 func (f *Failure) Error() string { return f.Cause.Error() }
 func (f *Failure) Unwrap() error { return f.Cause }
-
-// PlacementFailure returns the status, class and transience of a failure
-// PlacementError made, for source.PlacementFailureDetails; ok is false
-// for any other failure.
-func (f *Failure) PlacementFailure() (status int, class string, transient, ok bool) {
-	return f.Status, string(f.Class), f.Transient, f.placement
-}
 
 // Normalize computes a failed attempt's decisions once. Already normalized
 // errors (including exhausted calls) return the same value. Caller

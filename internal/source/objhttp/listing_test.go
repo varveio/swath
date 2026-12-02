@@ -100,4 +100,7 @@ func TestPlacementErrorOtherCauses(t *testing.T) {
 		cause.Error() != listing.ErrUnavailable.Error()+": provider 503" {
 		t.Errorf("503 cause = %v, want the unavailable sentinel wrapped with provider 503", cause)
 	}
+	if f := Normalize(err); f.Status != http.StatusServiceUnavailable {
+		t.Errorf("503 placement error normalizes to status %d, want its own", f.Status)
+	}
 }

@@ -5,10 +5,10 @@ package source
 
 import (
 	"context"
-	"errors"
 	"net/url"
 
 	"github.com/varveio/swath/internal/live"
+	isource "github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/reader/listing"
 )
 
@@ -106,13 +106,7 @@ type PlacementFailure struct {
 // A failure whose cause is a DNS answer keeps a *net.DNSError holding only
 // its flags, for errors.As.
 func PlacementFailureDetails(err error) (PlacementFailure, bool) {
-	var placement interface {
-		PlacementFailure() (status int, class string, transient, ok bool)
-	}
-	if !errors.As(err, &placement) {
-		return PlacementFailure{}, false
-	}
-	status, class, transient, ok := placement.PlacementFailure()
+	status, class, transient, ok := isource.PlacementDetails(err)
 	if !ok {
 		return PlacementFailure{}, false
 	}

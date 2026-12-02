@@ -57,6 +57,36 @@ type marked struct {
 func (m marked) Unwrap() error        { return m.error }
 func (m marked) Is(target error) bool { return target == m.mark }
 
+// Placement marks err, the sanitized failure of a placement request, with
+// its numeric status, class and transience for PlacementDetails. It reads
+// as err: the same message and errors.Unwrap, and errors.As finds what
+// err's chain holds.
+func Placement(err error, status int, class string, transient bool) error {
+	return &placement{err, status, class, transient}
+}
+
+// PlacementDetails returns the status, class and transience of the
+// placement failure (Placement) err is, wraps or joins; ok is false when
+// it holds none.
+func PlacementDetails(err error) (status int, class string, transient, ok bool) {
+	var p *placement
+	if !errors.As(err, &p) {
+		return 0, "", false, false
+	}
+	return p.status, p.class, p.transient, true
+}
+
+type placement struct {
+	err       error
+	status    int
+	class     string
+	transient bool
+}
+
+func (p *placement) Error() string      { return p.err.Error() }
+func (p *placement) Unwrap() error      { return errors.Unwrap(p.err) }
+func (p *placement) As(target any) bool { return errors.As(p.err, target) }
+
 // Emitter receives the content of one range in ascending key order.
 type Emitter[R, P any] interface {
 	// Rows appends rows that sort after everything emitted so far in this

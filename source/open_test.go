@@ -6,11 +6,15 @@ package source_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/reader/listing"
 	"github.com/varveio/swath/source"
@@ -139,4 +143,71 @@ func TestDescribeS3(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestPlacementFailureDetailsWithoutAnswer: a placement failure that had no
+// answer gives status 0 through wrapping, and keeps its class sentinel and
+// its DNS flags; one joined after another failure gives its own details;
+// any other error, an observer's or one with a look-alike method included,
+// gives false.
+func TestPlacementFailureDetailsWithoutAnswer(t *testing.T) {
+	expired, cancel := context.WithDeadline(context.Background(), time.Time{})
+	defer cancel()
+	timeout := objhttp.Timeout(expired, context.Background(), time.Second, expired.Err())
+	dns := &net.DNSError{IsNotFound: true, Name: "bucket.example", Err: "no such host"}
+
+	for _, tc := range []struct {
+		name string
+		err  error
+		want source.PlacementFailure
+		ok   bool
+	}{
+		{"timeout", objhttp.PlacementError(timeout, "GCS"), source.PlacementFailure{Class: source.FailureTimeout, Transient: true}, true},
+		{"permanent DNS", objhttp.PlacementError(dns, "S3"), source.PlacementFailure{Class: source.FailureOther, Transient: true}, true},
+		{"unknown class", objhttp.PlacementError(&objhttp.Failure{Status: 418, Class: "teapot", Cause: dns}, "S3"), source.PlacementFailure{Status: 418, Class: source.FailureOther}, true},
+		{"observer attempt", objhttp.AttemptError(&objhttp.Failure{Status: 403, Class: objhttp.ClassAccessDenied, Cause: dns}, "S3"), source.PlacementFailure{}, false},
+		{"other error", fmt.Errorf("%w: example", listing.ErrUnavailable), source.PlacementFailure{}, false},
+		{"look-alike", lookalike{}, source.PlacementFailure{}, false},
+		{"joined after an attempt", errors.Join(
+			objhttp.AttemptError(&objhttp.Failure{Status: 403, Class: objhttp.ClassAccessDenied, Cause: dns}, "S3"),
+			objhttp.PlacementError(&objhttp.Failure{Status: 503, Class: objhttp.ClassThrottle, Transient: true, Cause: dns}, "S3"),
+		), source.PlacementFailure{Status: 503, Class: source.FailureThrottle, Transient: true}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wrapped := fmt.Errorf("caller: %w", tc.err)
+			if got, ok := source.PlacementFailureDetails(wrapped); got != tc.want || ok != tc.ok {
+				t.Errorf("PlacementFailureDetails(%v) = %+v, %t, want %+v, %t", wrapped, got, ok, tc.want, tc.ok)
+			}
+		})
+	}
+
+	err := fmt.Errorf("caller: %w", objhttp.PlacementError(dns, "S3"))
+	var kept *net.DNSError
+	if !errors.Is(err, listing.ErrUnavailable) || !errors.As(err, &kept) || !kept.IsNotFound || kept.Name != "" {
+		t.Errorf("wrapped DNS placement failure %v lost its class or DNS flags: %#v", err, kept)
+	}
+}
+
+// TestFailureClasses: each class objhttp labels a failure with is a
+// FailureClass of the same name.
+func TestFailureClasses(t *testing.T) {
+	for _, class := range []objhttp.Class{
+		objhttp.ClassAuth, objhttp.ClassAccessDenied, objhttp.ClassThrottle, objhttp.ClassTimeout, objhttp.ClassParse,
+		objhttp.ClassUnsupported, objhttp.ClassNotFound, objhttp.ClassRegionRedirect, objhttp.ClassOther,
+	} {
+		got, ok := source.PlacementFailureDetails(objhttp.PlacementError(&objhttp.Failure{Status: 400, Class: class}, "S3"))
+		if !ok || string(got.Class) != string(class) {
+			t.Errorf("class %q gives %+v, %t", class, got, ok)
+		}
+	}
+}
+
+// lookalike is an unrelated error with a method that reports placement
+// details.
+type lookalike struct{}
+
+func (lookalike) Error() string { return "look-alike" }
+
+func (lookalike) PlacementFailure() (int, string, bool, bool) {
+	return 403, string(source.FailureAccessDenied), false, true
 }
