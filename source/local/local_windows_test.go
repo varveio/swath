@@ -4,6 +4,7 @@
 package local_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,6 +49,21 @@ func open(t *testing.T, root *os.File) *source.Source {
 	}
 	t.Cleanup(func() { src.Close() })
 	return src
+}
+
+func TestOpenDirectoryJunction(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	junction := filepath.Join(base, "junction")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", junction, t.TempDir()).CombinedOutput(); err != nil {
+		t.Fatalf("mklink /J: %v: %s", err, out)
+	}
+	err = checkDirectoryOpen(t, local.OpenDirectory, t.Context(), junction, listing.ErrNotDirectory)
+	if !errors.Is(err, listing.ErrLink) {
+		t.Fatalf("open junction = %v, want ErrLink", err)
+	}
 }
 
 func TestWindowsLiveHandleFacts(t *testing.T) {

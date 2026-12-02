@@ -54,7 +54,10 @@ func TestOpenDirectoryPaths(t *testing.T) {
 				{"missing", filepath.Join(base, "missing"), os.ErrNotExist},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
-					checkDirectoryOpen(t, opener.open, t.Context(), tc.path, tc.want)
+					err := checkDirectoryOpen(t, opener.open, t.Context(), tc.path, tc.want)
+					if tc.want == listing.ErrNotDirectory && errors.Is(err, listing.ErrLink) {
+						t.Fatalf("open file component = %v, unexpectedly matches ErrLink", err)
+					}
 				})
 			}
 			t.Run("canceled", func(t *testing.T) {
@@ -69,17 +72,23 @@ func TestOpenDirectoryPaths(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Run("middle", func(t *testing.T) {
-					checkDirectoryOpen(t, opener.open, t.Context(), filepath.Join(link, "child"), listing.ErrNotDirectory)
+					err := checkDirectoryOpen(t, opener.open, t.Context(), filepath.Join(link, "child"), listing.ErrNotDirectory)
+					if !errors.Is(err, listing.ErrLink) {
+						t.Fatalf("open link component = %v, want ErrLink", err)
+					}
 				})
 				t.Run("last", func(t *testing.T) {
-					checkDirectoryOpen(t, opener.open, t.Context(), link, listing.ErrNotDirectory)
+					err := checkDirectoryOpen(t, opener.open, t.Context(), link, listing.ErrNotDirectory)
+					if !errors.Is(err, listing.ErrLink) {
+						t.Fatalf("open link component = %v, want ErrLink", err)
+					}
 				})
 			})
 		})
 	}
 }
 
-func checkDirectoryOpen(t *testing.T, open func(context.Context, string) (*os.File, error), ctx context.Context, path string, want error) {
+func checkDirectoryOpen(t *testing.T, open func(context.Context, string) (*os.File, error), ctx context.Context, path string, want error) error {
 	t.Helper()
 	f, err := open(ctx, path)
 	if f != nil {
@@ -94,4 +103,5 @@ func checkDirectoryOpen(t *testing.T, open func(context.Context, string) (*os.Fi
 			t.Fatalf("stat opened directory = (%v, %v)", info, err)
 		}
 	}
+	return err
 }

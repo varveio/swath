@@ -33,12 +33,19 @@ func openDirectoryAt(parent int, name, displayName string, read bool) (*os.File,
 		access = unix.O_RDONLY
 	}
 	fd, err := unix.Openat(parent, name, access|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	switch {
-	case err == nil:
+	if err == nil {
 		return os.NewFile(uintptr(fd), displayName), nil
-	case errors.Is(err, unix.ENOTDIR), errors.Is(err, unix.ELOOP):
-		return nil, fmt.Errorf("%w: %w", listing.ErrNotDirectory, err)
-	default:
-		return nil, err
 	}
+	if errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP) {
+		err = fmt.Errorf("%w: %w", listing.ErrNotDirectory, err)
+	}
+
+	var info unix.Stat_t
+	if unix.Fstatat(parent, name, &info, unix.AT_SYMLINK_NOFOLLOW) == nil && info.Mode&unix.S_IFMT == unix.S_IFLNK {
+		if !errors.Is(err, listing.ErrNotDirectory) {
+			err = fmt.Errorf("%w%.0w", err, listing.ErrNotDirectory)
+		}
+		err = withDirectoryLink(err)
+	}
+	return nil, err
 }

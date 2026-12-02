@@ -16,9 +16,10 @@ import (
 // Windows accepts drive-rooted and UNC share paths. Dot and dot-dot components are invalid.
 //
 // Use errors.Is with listing.ErrInvalidRequest for invalid paths,
-// listing.ErrNotDirectory for files and refused links, and
-// listing.ErrUnsupported on unsupported platforms. Native open errors
-// and context cancellation are preserved.
+// listing.ErrNotDirectory for files and refused links, and listing.ErrLink
+// to distinguish refused links. On unsupported platforms the error matches
+// listing.ErrUnsupported. Native open errors and context cancellation are
+// preserved.
 func OpenDirectory(ctx context.Context, absolutePath string) (*os.File, error) {
 	return localfs.OpenAbsoluteDirectory(ctx, absolutePath, true)
 }

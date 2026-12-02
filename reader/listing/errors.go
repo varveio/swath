@@ -31,6 +31,11 @@ var (
 	// ErrNotDirectory is a local prefix that names an entry other than a
 	// directory.
 	ErrNotDirectory = errors.New("listing: not a directory")
+
+	// ErrLink indicates that a path component was a symbolic link or, on
+	// Windows, a reparse point that is not followed.
+	ErrLink = errors.New("listing: link not followed")
+
 	// ErrOtherDevice is a local prefix beyond the source's filesystem
 	// boundary: another device, or on macOS another containing volume.
 	ErrOtherDevice = errors.New("listing: on another device")

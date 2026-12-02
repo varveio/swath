@@ -391,8 +391,9 @@ points whose origin it cannot verify with `listing.ErrNotDirectory`.
 
 The caller closes the returned file. For traversal without enumeration access, use `local.OpenSearchDirectory`.
 Both openers refuse dot and dot-dot components. Use `errors.Is` with `listing.ErrInvalidRequest` for invalid
-paths, `listing.ErrNotDirectory` for files and refused links, and `listing.ErrUnsupported` on unsupported
-platforms. Native errors such as `os.ErrNotExist` and `os.ErrPermission`, and context errors, remain testable.
+paths, `listing.ErrNotDirectory` for files and refused links, and `listing.ErrLink` to distinguish refused links.
+On unsupported platforms the error matches `listing.ErrUnsupported`. Native errors such as `os.ErrNotExist`
+and `os.ErrPermission`, and context errors, remain testable.
 
 ```go
 ctx := context.Background()
