@@ -18,7 +18,8 @@ import (
 // TestSubRefusesAJunction: a directory name that is a junction (mklink
 // /J, which needs no privilege), to a directory inside the Dir or out of
 // it, is refused (ErrUnsafeLayout), nothing is created through it, and a
-// file read through a junction on its path is reported as not existing.
+// file read through a junction on its path is refused with ErrUnsafeLayout
+// (never masked as fs.ErrNotExist).
 func TestSubRefusesAJunction(t *testing.T) {
 	ds, outside := t.TempDir(), t.TempDir()
 	if err := os.MkdirAll(filepath.Join(ds, "real"), 0o755); err != nil {
@@ -53,7 +54,7 @@ func TestSubRefusesAJunction(t *testing.T) {
 		t.Fatalf("real/f: %v", err)
 	}
 	f.Close()
-	if _, err := d.Source().Open(context.Background(), "inside/f"); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("inside/f through a junction: %v, want fs.ErrNotExist", err)
+	if _, err := d.Source().Open(context.Background(), "inside/f"); !errors.Is(err, ErrUnsafeLayout) || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("inside/f through a junction: %v, want ErrUnsafeLayout (not fs.ErrNotExist)", err)
 	}
 }

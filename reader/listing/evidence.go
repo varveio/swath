@@ -11,8 +11,8 @@ import "time"
 type Evidence struct {
 	// Started and Finished bound the interval over which the entries were
 	// acquired: the call's own on a live answer, the listing's, across its
-	// resumes, on an inventory's. An inventory version whose key ranges a
-	// program read again (a refreshed version) dates an answer by the
+	// resumes, on an inventory's. An inventory snapshot whose key ranges a
+	// program read again (a refreshed snapshot) dates an answer by the
 	// oldest of the windows of the reads it draws on, the listing's among
 	// them when it reads a key no later read restated: the window that
 	// finished first, or with the same finish started first, an unknown
@@ -32,7 +32,7 @@ type Evidence struct {
 	// Unlocated counts the entries in Scope the source may lack and whose
 	// keys it did not record; nil when that count is not known. While it is
 	// not 0, no walk is complete and no key is proven absent, but on a
-	// refreshed version a key whose names a later complete read restated:
+	// refreshed snapshot a key whose names a later complete read restated:
 	// a Lookup or Summarize target there is absent while Unlocated keeps
 	// the listing's count for Scope, which reaches keys that read did not
 	// (a read of "f" and "f/" proves "f", not "f.txt"). A live answer
@@ -46,7 +46,7 @@ type Evidence struct {
 	// leaves entries out), an exclusion, or a coverage member the manifest
 	// does not state. A filtered listing can be complete for its filters,
 	// with nothing unreadable, and still lack entries that exist. A
-	// refreshed version narrows Scope to an answer's key or prefix, with
+	// refreshed snapshot narrows Scope to an answer's key or prefix, with
 	// Unlocated 0, where later complete reads hold every key that begins
 	// with it.
 	Unlocated *int64

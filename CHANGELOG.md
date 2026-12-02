@@ -9,26 +9,37 @@ Notable changes per release. The human summary of the current release is in the
 
 - Package `github.com/varveio/swath/refresh` (experimental): `Prepare` lists one directory of a saved local
   listing, or one key prefix of a saved S3, GCS or Azure Blob listing, again, through one call for every source,
-  and writes a new version of the listing with those rows replaced, every column as the listing holds it: parts
+  and writes a new snapshot of the listing with those rows replaced, every column as the listing holds it: parts
   and a manifest under the listing's directory, each named by its bytes. A refresh is a listing of the prefix: it
   lists as `swath list` does, in parallel, by the engine the command uses for the store (Cloudflare R2 folder by
   folder, an Azure hierarchical namespace directory by directory), orders the rows within `Request.SortBuffer`,
   spilling past it, and cuts parts by size, so a prefix has no size limit. It writes only a listing that proves
   the prefix's content, and refuses a saved listing in which a key the refresh did not find need not be gone. The
   new manifest records the refreshed key ranges, each dated by its read (`refreshed_ranges`), which
-  `Result.Replaced` returns, and the digest of `manifest.json` (`initial_manifest_sha256`). `refresh.Prune`
-  removes the versions a program no longer keeps and what only they named, leaving the listing as first written.
-  Both run on Linux, macOS and Windows, for every source a listing lists there
-  ([library guide](docs/library.md#refresh-part-of-a-saved-listing)).
-- `reader.OpenVersion` and `reader.OpenDirVersion` open a dataset at the version whose manifest has a given SHA-256:
-  `manifest.json`, or `manifests/<sha256>.json` verified against its name and `manifest.json`. `reader.Metadata`
+  `Result.Replaced` returns, and the digest of `manifest.json` (`initial_manifest_sha256`). `refresh.Current`
+  reads the dataset's `CURRENT` snapshot pointer (64 lowercase hex digits and `\n`, SeekParquet SNAPSHOT-2), and
+  `refresh.SetCurrent(ctx, ds, manifestSHA256, expectedCurrent)` atomically installs or updates `CURRENT` under
+  `.swath/lock` with a compare-and-swap precondition (`refresh.ErrCurrentChanged` on mismatch; rolling back to
+  `manifest.json` durably installs its bytes at `manifests/<sha256>.json` first). `refresh.Prune` removes the
+  snapshots a program no longer keeps and what only they named, always keeping `manifest.json`, `CURRENT` and the
+  snapshot `CURRENT` names, and cleaning leftover `.CURRENT.*.tmp` files; when `CURRENT` is absent and `keep` is
+  empty, it leaves the listing as first written. All of them run on Linux, macOS and Windows, for every source a
+  listing lists there ([library guide](docs/library.md#refresh-part-of-a-saved-listing)).
+- Dataset snapshots and `CURRENT` pointer: `reader.Open`, `reader.OpenDir`, `view.OpenDir`, `swath show` and
+  `swath du --from-dataset` follow `CURRENT` when present (opening `manifests/<sha256>.json` verified against its
+  digest, or `manifest.json` when `CURRENT` does not exist; refusing a malformed `CURRENT`, missing snapshot or
+  mismatched digest without falling back to `manifest.json`). `swath list --overwrite` removes `CURRENT`,
+  `manifests/` and `patches/` when replacing a dataset. `reader.OpenSnapshot` and `reader.OpenDirSnapshot` open a
+  dataset at the snapshot whose manifest has a given SHA-256: `manifest.json` (read explicitly, without following
+  `CURRENT`), or `manifests/<sha256>.json` verified against its name and `manifest.json`. `reader.Metadata`
   reads `refreshed_ranges` (`RefreshedRanges`, `RefreshedRange`) and `initial_manifest_sha256`
-  (`InitialManifestSHA256`). In `reader/view`, an answer from a later version is dated by the oldest window among
+  (`InitialManifestSHA256`). In `reader/view`, an answer from a later snapshot is dated by the oldest window among
   the listing's and the refreshed ranges it reads, a question whose keys lie wholly in refreshed ranges is proven by
   them even where the listing had gaps elsewhere (its evidence narrowed to its key or prefix, `Unlocated` 0, where
   they hold every key that begins with it), and
-  page tokens are bound to the dataset's `manifest.json`, so a token continues by key from one version to the next.
-  `OpenVersion` refuses a `manifest.json` that carries `initial_manifest_sha256` or `refreshed_ranges`.
+  page tokens are bound to the dataset's `manifest.json`, so a token continues by key from one snapshot to the next.
+  `OpenSnapshot` and `OpenDirSnapshot` refuse a `manifest.json` that carries `initial_manifest_sha256` or
+  `refreshed_ranges`.
 - `swath-s3check`, the S3 listing contract checker, in the release archives beside `swath` and `swath-replay`
   (no image), for those who build or run an S3-compatible store
   ([Check an S3 implementation's listing](docs/sources/s3check.md)). `swath-s3check run --endpoint URL --bucket B

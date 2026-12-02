@@ -60,16 +60,16 @@ type Metadata struct {
 	WrittenBy *WrittenBy
 	// RefreshedRanges is extensions.swath.refreshed_ranges: the key ranges
 	// a program listed again after the listing and replaced in this
-	// version of the dataset, in key order and not overlapping, each with
+	// snapshot of the dataset, in key order and not overlapping, each with
 	// the window of its own read. A range is the claim, its rows or their
 	// absence: one with no rows proves its keys absent at that time. Nil
 	// when the manifest has none.
 	RefreshedRanges []RefreshedRange
 	// InitialManifestSHA256 is extensions.swath.initial_manifest_sha256:
 	// the lowercase hex SHA-256 of the bytes of the dataset's manifest.json,
-	// the listing as first written, which every later version carries
-	// forward (OpenVersion). Nil for manifest.json itself, which
-	// OpenVersion refuses when it has this or RefreshedRanges.
+	// the listing as first written, which every later snapshot carries
+	// forward (OpenSnapshot). Nil for manifest.json itself, which
+	// OpenSnapshot refuses when it has this or RefreshedRanges.
 	InitialManifestSHA256 *string
 }
 

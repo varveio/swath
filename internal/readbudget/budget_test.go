@@ -72,7 +72,8 @@ type geometry struct {
 // about 1.4 MB each).
 var smallGeo = &geometry{name: "small", tenants: 169, browse: 50, folderObjs: 300, partRows: 50_000, tenantFormat: "t-%03d/", mid: 60, parts: 4,
 	expect: map[string][2]count{
-		"open":                    {{2, 1}, {1, 0}},
+		// +1 metadata request on cold open for SeekParquet SNAPSHOT-3's CURRENT probe.
+		"open":                    {{3, 2}, {2, 1}},
 		"point lookup":            {{5, 1}, {4, 0}},
 		"one-part scan":           {{3, 1}, {2, 0}},
 		"CheckSchema":             {{16, 4}, {12, 0}},
@@ -96,7 +97,8 @@ var smallGeo = &geometry{name: "small", tenants: 169, browse: 50, folderObjs: 30
 var largeGeo = &geometry{name: "large", tenants: 1399, browse: 300, folderObjs: 2000, partRows: 400_000, tenantFormat: "t-%04d/", mid: 450, parts: 4,
 	groups: 2, smallBudget: 64 << 10, smallSummed: 9,
 	expect: map[string][2]count{
-		"open":                      {{2, 1}, {1, 0}},
+		// +1 metadata request on cold open for SeekParquet SNAPSHOT-3's CURRENT probe.
+		"open":                      {{3, 2}, {2, 1}},
 		"point lookup":              {{7, 1}, {6, 0}},
 		"one-part scan":             {{5, 1}, {4, 0}},
 		"CheckSchema":               {{20, 4}, {16, 0}},

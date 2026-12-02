@@ -42,6 +42,17 @@ inventory/run.json
   included, except beside a dataset that an `--overwrite` run failed to replace, where it is that run's outcome.
 - **`.swath/`** is the run's private workspace (its lock, journal, unpublished parts, spill and
   `progress.json`), which `swath resume DIR` continues from. Readers ignore it.
+- **`CURRENT`, `manifests/` and `patches/`** appear when a program refreshes part of a local dataset with
+  [`refresh`](library.md#refresh-part-of-a-saved-listing). `refresh.Prepare` writes patch parts under
+  `patches/<sha256>.parquet` and immutable snapshot manifests under `manifests/<sha256>.json`, leaving
+  `manifest.json` unchanged. When `CURRENT` exists, it holds 64 lowercase hexadecimal digits and a line feed
+  (`\n`, SeekParquet SNAPSHOT-2) naming the current snapshot `manifests/<sha256>.json`, which `reader.Open`,
+  `reader.OpenDir`, `swath show` and `swath du --from-dataset` follow; a malformed `CURRENT`, missing snapshot or
+  mismatched digest is refused without falling back to `manifest.json`. Without `CURRENT`, readers open
+  `manifest.json`. `refresh.SetCurrent` updates `CURRENT` atomically (and on rollback to `manifest.json`, installs
+  its bytes at `manifests/<sha256>.json` first), `refresh.Prune` keeps `manifest.json`, `CURRENT` and the snapshot
+  `CURRENT` names (cleaning leftover `.CURRENT.*.tmp` files), and `swath list --overwrite` removes `CURRENT`,
+  `manifests/` and `patches/` when replacing a dataset.
 
 The dataset is a [SeekParquet](https://github.com/varveio/seekparquet) dataset
 ([format 1](https://github.com/varveio/seekparquet/blob/go/v0.2.0/spec/format-1.md)), so DuckDB, pandas, Spark or any Parquet reader reads the parts, and a SeekParquet reader can seek by key.
@@ -51,7 +62,7 @@ run writes these files is in [Parquet output (internals)](internals/parquet-outp
 
 ## The `swath` extension
 
-`swath show DIR` reads the manifest and says what the listing covered:
+`swath show DIR` reads the current manifest (following `CURRENT` when present, otherwise `manifest.json`) and says what the listing covered:
 
 ```bash
 swath show inventory
@@ -161,8 +172,8 @@ A local listing also records its metadata tier and its filesystem's space (the p
 | `committed_object_bytes` | The dataset's object bytes: the `size` column summed over every object (a local tree's files only, not its directories; not an S3 delete marker), counted as the parts were written, so a resumed dataset states the same total as an uninterrupted one; the run report's `output.committed_object_bytes` holds the same value. Absent when unknown: a schema without a size column, or an object whose size is null (a local tree listed with `--metadata names`, which reads no sizes); `0` is a real total |
 | `written_by` | The build that wrote the manifest: `tool` (`swath`), `version` (a release's `X.Y.Z` or `X.Y.Z-rc.N`; for a build from source, `devel` or a Go pseudo-version) and `revision`, the commit it was built from (`-dirty` when modified; absent when the build does not know it). Absent in manifests written by 0.4.0 and earlier |
 | `filesystem` | A local source's filesystem space when the listing ended, as the operating system reports it: `total_bytes`, `free_bytes` (including space reserved for the superuser), `available_bytes` (what an unprivileged writer may use) and `measured_at`. It is what the filesystem says of itself, not the dataset's size or a disk's capacity: volumes that share a pool (an APFS container, a ZFS pool) each report the pool's free space, so do not sum it across datasets. Absent for a remote source and where it could not be measured ([which filesystem, and how](internals/providers/local.md)) |
-| `refreshed_ranges` | Only in a later version of a dataset, one that [`refresh.Prepare`](library.md#refresh-part-of-a-saved-listing) wrote under `manifests/`: the key ranges a program listed again, in key order and not overlapping, each `start_key_base64` (included) to `end_key_base64` (excluded), keys in standard base64 as SeekParquet spells them, with `listing_started_at` and `listing_finished_at`, the window of the read that restated it. A range with no rows is a dated proof that its keys were absent. A refresh of a local directory `f/` records the key `f` and the keys that begin with `f/`, dated by its read, and for each directory `p/` above it the keys `p` and `p/`, dated by that directory's own lookup; a refresh of an object store's prefix `p` records the keys that begin with `p`, dated by its listing |
-| `initial_manifest_sha256` | With `refreshed_ranges`: the SHA-256 of the bytes of the dataset's `manifest.json`, the listing as first written, which every later version carries. A later version has no `committed_object_bytes`; `manifest.json` itself has neither member, or `reader.OpenVersion` refuses it |
+| `refreshed_ranges` | Only in a later snapshot of a dataset, one that [`refresh.Prepare`](library.md#refresh-part-of-a-saved-listing) wrote under `manifests/`: the key ranges a program listed again, in key order and not overlapping, each `start_key_base64` (included) to `end_key_base64` (excluded), keys in standard base64 as SeekParquet spells them, with `listing_started_at` and `listing_finished_at`, the window of the read that restated it. A range with no rows is a dated proof that its keys were absent. A refresh of a local directory `f/` records the key `f` and the keys that begin with `f/`, dated by its read, and for each directory `p/` above it the keys `p` and `p/`, dated by that directory's own lookup; a refresh of an object store's prefix `p` records the keys that begin with `p`, dated by its listing |
+| `initial_manifest_sha256` | With `refreshed_ranges`: the SHA-256 of the bytes of the dataset's `manifest.json`, the listing as first written, which every later snapshot carries. A later snapshot has no `committed_object_bytes`; `manifest.json` itself has neither member, or `reader.OpenSnapshot` refuses it |
 
 **Reading coverage.** A listing with `coverage.complete` true and no filters covers its whole scope, minus its
 `exclusions`, which are left out by design. Whether a partial, filtered or prefix-scoped dataset will do is
@@ -425,17 +436,19 @@ run, are in [Contracts (internals)](internals/contracts.md#version-identifiers).
 The sections above are written for someone reading a dataset. This one states the profile an independent reader
 implements: what makes a SeekParquet dataset a Swath dataset, and what a reader checks. The SeekParquet
 specification ([`spec/format-1.md`](https://github.com/varveio/seekparquet/blob/go/v0.2.0/spec/format-1.md), at
-`go/v0.2.0`, the release that fixed draft revision 1, the revision Swath writes) owns the format itself: the
-manifest's own members, part bounds, footer stamps, key order and commit. The SeekParquet Go module Swath builds
-with is a separate pin, which follows its API rather than the format ([Dependencies](internals/dependencies.md)).
-The Go API over this profile is [`reader`](../reader/README.md); the guarantees Swath's writer keeps, with their
-tests, are in [Contracts (internals)](internals/contracts.md#dataset-guarantees-readers-rely-on-these).
+`go/v0.2.0`, which fixed draft revision 1) owns the format itself: the manifest's own members, part bounds, footer
+stamps, key order, snapshot selection and commit. `swath list` writes `manifest.json` at draft revision 1; later
+refreshed snapshots under `manifests/<sha256>.json`, selected via `CURRENT`, may be draft revision 2 when they carry
+sliced row-range entries. The SeekParquet Go module Swath builds with is a separate pin, which follows its API rather
+than the format ([Dependencies](internals/dependencies.md)). The Go API over this profile is
+[`reader`](../reader/README.md); the guarantees Swath's writer keeps, with their tests, are in
+[Contracts (internals)](internals/contracts.md#dataset-guarantees-readers-rely-on-these).
 
 A directory (or object-store prefix) is a Swath dataset when all of the following are true:
 
 | Layer | Identified by | Defined by |
 |---|---|---|
-| SeekParquet dataset | `manifest.json` with `format` `seekparquet`, `format_version` 0, `draft_revision` 1, and the `seekparquet.*` stamps in every part's footer | the SeekParquet specification |
+| SeekParquet dataset | `manifest.json` (`format` `seekparquet`, `format_version` 0, `draft_revision` 1) or, when `CURRENT` is present, the selected snapshot under `manifests/<sha256>.json` (`format_version` 0, `draft_revision` 1 or 2 when carrying sliced row-range entries), and the `seekparquet.*` stamps in every part's footer | the SeekParquet specification |
 | Swath schema | `schema_id`: exactly one of the [registered ids](#schema-registry), compared byte for byte, never by prefix or after normalization | [Schema registry](#schema-registry) |
 | Swath metadata | `extensions.swath` with `version` 1 and well-formed members | [The `swath` extension](#the-swath-extension) |
 
@@ -451,14 +464,15 @@ A reader makes two checks, and judges nothing beyond them:
 
 | Check | What it establishes | Reads |
 |---|---|---|
-| Identification | The manifest is SeekParquet format version 0, draft revision 1, and the schema id is registered. When `extensions.swath` is present, its `version` is the integer 1 (absent, `null`, non-integer or any other value is refused as an unsupported version) and its members have the right JSON types (a wrong type is malformed metadata). A manifest with no `extensions.swath` opens, so identification alone does not prove that Swath wrote a dataset | the manifest only |
+| Identification | `CURRENT` (when present) selects a valid snapshot manifest under `manifests/<sha256>.json` matching its digest; the selected manifest is SeekParquet format version 0, draft revision 1 (for `manifest.json`) or draft revision 1 or 2 (for a refreshed snapshot carrying sliced row-range entries), and the schema id is registered. When `extensions.swath` is present, its `version` is the integer 1 (absent, `null`, non-integer or any other value is refused as an unsupported version) and its members have the right JSON types (a wrong type is malformed metadata). A manifest with no `extensions.swath` opens, so identification alone does not prove that Swath wrote a dataset | `CURRENT` (when present) and the selected manifest |
 | Validation | The manifest's key declaration and every part's footer, stamps and columns match the schema id's row contract | every footer and each row group's first key page |
 
 Neither check reads every row's value or the part digests. Part digests are for checking a dataset after it is
 copied or moved: [Verify a dataset](query.md#verify-a-dataset).
 
-**Footer stamps.** Every part's footer carries SeekParquet's five stamps, equal to the manifest's:
-`seekparquet.format_version`, `seekparquet.draft_revision`, `seekparquet.schema_id`, `seekparquet.key_column`
-(`key`) and `seekparquet.key_unique`. Within-part order is the standard `sorting_columns` (`key`, ascending).
+**Footer stamps.** Every part's footer carries SeekParquet's five stamps: `seekparquet.format_version`,
+`seekparquet.draft_revision` (1 for parts Swath writes), `seekparquet.schema_id`, `seekparquet.key_column` (`key`)
+and `seekparquet.key_unique`, matching the manifest (with draft revision 1 parts accepted by a draft revision 2
+snapshot). Within-part order is the standard `sorting_columns` (`key`, ascending).
 Swath adds no stamp of its own. A footer identifies the row contract its part claims; it cannot show that the
 part belongs to a dataset, whether parts are missing, or what the listing covered. Those are the manifest's.

@@ -19,6 +19,7 @@ import (
 	seekparquet "github.com/varveio/seekparquet/go"
 
 	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/faults"
 )
 
 // The directories under a listing's root that hold what a refresh
@@ -212,7 +213,7 @@ func writeManifest(ctx context.Context, d *dataset.Dir, b []byte) (string, error
 
 	_, err = f.Write(b)
 	if err == nil {
-		err = f.Sync()
+		err = faults.Sync(f)
 	}
 	if err = errors.Join(err, f.Close()); err != nil {
 		return "", fmt.Errorf("refresh: %w", err)

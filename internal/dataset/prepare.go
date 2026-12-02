@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -107,10 +109,17 @@ func prepareOut(absOut string, replace bool) error {
 	if ents, err := os.ReadDir(absOut); err == nil && replace && nonLock(absOut, ents) > 0 {
 		// The commit record goes first, durably: from here the directory
 		// holds no dataset, so a crash part way through the removal never
-		// leaves a manifest naming parts already gone.
+		// leaves a manifest naming parts already gone. Sync immediately
+		// after manifest.json so a crash cannot persist CURRENT's removal
+		// while manifest.json is still visible.
 		for _, n := range commitEntries {
 			if err := os.RemoveAll(filepath.Join(absOut, n)); err != nil {
 				return fmt.Errorf("remove previous dataset: %w", err)
+			}
+			if n == ManifestName {
+				if err := syncDir(absOut); err != nil {
+					return fmt.Errorf("remove previous dataset: %w", err)
+				}
 			}
 		}
 		if err := syncDir(absOut); err != nil {
@@ -132,6 +141,9 @@ func prepareOut(absOut string, replace bool) error {
 					return fmt.Errorf("remove previous dataset: %w", err)
 				}
 			}
+		}
+		if err := removeSnapshotDirs(absOut); err != nil {
+			return fmt.Errorf("remove previous dataset: %w", err)
 		}
 		// Empty the workspace but keep the lock: its holder is this run.
 		ws, _ := os.ReadDir(filepath.Join(absOut, Workspace))
@@ -228,7 +240,11 @@ func InstallNext(out string) error {
 		var moved []string
 		// The commit entries move first, and both directories are synced
 		// before any other entry moves (as prepareOut's removal): no later
-		// rename reaches the disk before the manifest has left out.
+		// rename reaches the disk before the manifest has left out. Sync
+		// immediately after manifest.json's slot (even on retry when
+		// manifest.json already moved before a failed sync) so a crash
+		// cannot persist CURRENT's retirement while manifest.json is still
+		// in out.
 		for _, names := range [][]string{commitEntries, ownEntries} {
 			for _, n := range names {
 				if _, err := os.Lstat(filepath.Join(out, n)); err == nil {
@@ -241,10 +257,18 @@ func InstallNext(out string) error {
 					}
 					moved = append(moved, n)
 				}
+				if n == ManifestName {
+					if err := errors.Join(syncDir(retiring), syncDir(out)); err != nil {
+						return fmt.Errorf("retire the replaced dataset: %w", err)
+					}
+				}
 			}
 			if err := errors.Join(syncDir(retiring), syncDir(out)); err != nil {
 				return fmt.Errorf("retire the replaced dataset: %w", err)
 			}
+		}
+		if err := retireSnapshotDirs(out, retiring, &moved); err != nil {
+			return fmt.Errorf("retire the replaced dataset: %w", err)
 		}
 		if err := renameFile(retiring, retired); err != nil {
 			return fmt.Errorf("retire the replaced dataset: %w", noDataset(out, err))
@@ -283,16 +307,178 @@ func InstallNext(out string) error {
 	return nil
 }
 
+// removeSnapshotDirs removes swath-owned snapshot entries inside real
+// manifests/ and patches/ directories through held, no-follow directory
+// handles, removing each directory only when empty and leaving symlinks and
+// unrelated user files untouched.
+func removeSnapshotDirs(absOut string) error {
+	outDir, err := OpenDir(absOut)
+	if err != nil {
+		return err
+	}
+	defer outDir.Close()
+	for _, sd := range snapshotDirs {
+		sub, err := outDir.Sub(sd, false)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrUnsafeLayout) {
+				continue
+			}
+			return err
+		}
+		err = cleanSnapshotSub(sub, sd)
+		err = errors.Join(err, sub.Close())
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func cleanSnapshotSub(sub *Sub, sd string) error {
+	names, err := sub.Names()
+	if err != nil {
+		return err
+	}
+	removedAny := false
+	for _, name := range names {
+		fi, err := sub.root.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !isSnapshotOwned(sd, name, fi.Mode()) {
+			continue
+		}
+		if fi.Mode().IsDir() {
+			err = sub.RemoveAll(name)
+		} else {
+			err = sub.Remove(name)
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		removedAny = true
+	}
+	if removedAny {
+		if err := sub.Sync(); err != nil {
+			return err
+		}
+	}
+	if _, err := sub.RemoveIfEmpty(); err != nil {
+		return err
+	}
+	return nil
+}
+
+// retireSnapshotDirs moves swath-owned snapshot entries from real manifests/
+// and patches/ directories into retiring through held, no-follow directory
+// handles (renameBetweenDirs), leaving symlinks and unrelated user files
+// untouched.
+func retireSnapshotDirs(out, retiring string, moved *[]string) error {
+	outDir, err := OpenDir(out)
+	if err != nil {
+		return errors.Join(err, restore(out, retiring, *moved))
+	}
+	defer outDir.Close()
+	retiringDir, err := OpenDir(retiring)
+	if err != nil {
+		return errors.Join(err, restore(out, retiring, *moved))
+	}
+	defer retiringDir.Close()
+
+	needRootSync := false
+	for _, sd := range snapshotDirs {
+		sub, err := outDir.Sub(sd, false)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrUnsafeLayout) {
+				continue
+			}
+			return errors.Join(err, restore(out, retiring, *moved))
+		}
+		names, err := sub.Names()
+		if err != nil {
+			_ = sub.Close()
+			return errors.Join(err, restore(out, retiring, *moved))
+		}
+		var retSub *Sub
+		for _, name := range names {
+			fi, err := sub.root.Lstat(name)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				_ = retSub.Close()
+				_ = sub.Close()
+				return errors.Join(err, restore(out, retiring, *moved))
+			}
+			if !isSnapshotOwned(sd, name, fi.Mode()) {
+				continue
+			}
+			if retSub == nil {
+				retSub, err = retiringDir.Sub(sd, true)
+				if err != nil {
+					_ = sub.Close()
+					return errors.Join(err, restore(out, retiring, *moved))
+				}
+			}
+			err = faults.At("install-retire") // tests: a refused rename or mid-retire swap
+			if err == nil {
+				err = sub.Held()
+			}
+			if err == nil {
+				err = retSub.Held()
+			}
+			if err == nil {
+				err = renameBetweenDirs(sub.root, retSub.root, name, name)
+			}
+			if err != nil {
+				_ = retSub.Close()
+				_ = sub.Close()
+				return errors.Join(err, restore(out, retiring, *moved))
+			}
+			*moved = append(*moved, path.Join(sd, name))
+		}
+		touched := retSub != nil
+		if touched {
+			syncErr := errors.Join(retSub.Sync(), sub.Sync())
+			closeErr := retSub.Close()
+			if err := errors.Join(syncErr, closeErr); err != nil {
+				_ = sub.Close()
+				return err
+			}
+		}
+		removedDir, err := sub.RemoveIfEmpty()
+		err = errors.Join(err, sub.Close())
+		if err != nil {
+			return err
+		}
+		if removedDir || touched {
+			needRootSync = true
+		}
+	}
+	if needRootSync {
+		if err := errors.Join(retiringDir.Sync(), outDir.Sync()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // restore moves the entries a refused retirement moved (names, in order)
 // back from retiring into out, the last first, and syncs both: out holds
 // its dataset again, readable as before, and the replacement stays
-// pending (InstallPending) for a later InstallNext. The commit record (the
-// manifest) goes back only once every other entry is back, data/ and the
-// parts it names among them, and out is synced: a manifest restored beside
-// a data/ that could not return, or whose return is not yet on disk, would
-// advertise a dataset whose parts are missing. If any entry stays retired,
-// so does the manifest, and the error says that out holds no dataset until
-// a resume finishes the replacement. A refusal
+// pending (InstallPending) for a later InstallNext. The commit records go
+// back only once every other entry is back, data/ and the parts it names
+// among them, and out is synced: a manifest restored beside a data/ that
+// could not return, or whose return is not yet on disk, would advertise a
+// dataset whose parts are missing. When CURRENT was retired too, CURRENT
+// returns first and is synced before manifest.json returns: if CURRENT
+// cannot be durably restored, manifest.json stays retired so out never
+// silently falls back to a stale manifest without CURRENT. If any entry
+// stays retired, so does the manifest, and the error says that out holds
+// no dataset until a resume finishes the replacement. A refusal
 // is a rename the platform declined (Windows: a reader holds a part open),
 // not a crash; a crash part way through the restore leaves a partial
 // retirement, as one during the retirement does, which InstallNext, run
@@ -300,9 +486,65 @@ func InstallNext(out string) error {
 func restore(out, retiring string, names []string) error {
 	var err error
 	var commit []string
+	outSubs := map[string]*Sub{}
+	retSubs := map[string]*Sub{}
+	defer func() {
+		for _, s := range retSubs {
+			_ = s.Close()
+		}
+		for _, s := range outSubs {
+			_ = s.Close()
+		}
+	}()
+	outDir, openErr := OpenDir(out)
+	if outDir != nil {
+		defer outDir.Close()
+	}
+	retiringDir, retOpenErr := OpenDir(retiring)
+	if retiringDir != nil {
+		defer retiringDir.Close()
+	}
 	for _, n := range slices.Backward(names) {
 		if slices.Contains(commitEntries, n) {
 			commit = append(commit, n)
+			continue
+		}
+		if sd, base, isSub := strings.Cut(n, "/"); isSub {
+			if outDir == nil || retiringDir == nil {
+				err = errors.Join(err, openErr, retOpenErr)
+				continue
+			}
+			sub := outSubs[sd]
+			if sub == nil {
+				var subErr error
+				sub, subErr = outDir.Sub(sd, true)
+				if subErr != nil {
+					err = errors.Join(err, subErr)
+					continue
+				}
+				outSubs[sd] = sub
+			}
+			retSub := retSubs[sd]
+			if retSub == nil {
+				var retSubErr error
+				retSub, retSubErr = retiringDir.Sub(sd, false)
+				if retSubErr != nil {
+					err = errors.Join(err, retSubErr)
+					continue
+				}
+				retSubs[sd] = retSub
+			}
+			e := faults.At("install-restore") // tests: a refused rename
+			if e == nil {
+				e = sub.Held()
+			}
+			if e == nil {
+				e = retSub.Held()
+			}
+			if e == nil {
+				e = renameBetweenDirs(retSub.root, sub.root, base, base)
+			}
+			err = errors.Join(err, e)
 			continue
 		}
 		e := faults.At("install-restore") // tests: a refused rename
@@ -312,17 +554,39 @@ func restore(out, retiring string, names []string) error {
 		err = errors.Join(err, e)
 	}
 	if err == nil {
+		for _, sub := range outSubs {
+			err = errors.Join(err, sub.Sync())
+		}
+	}
+	if err == nil {
 		err = syncDir(out)
+	}
+	if err == nil && slices.Contains(commit, CurrentName) {
+		e := faults.At("install-restore") // tests: a refused rename
+		if e == nil {
+			e = renameFile(filepath.Join(retiring, CurrentName), filepath.Join(out, CurrentName))
+		}
+		if e == nil {
+			e = syncDir(out)
+		}
+		err = errors.Join(err, e)
 	}
 	if err == nil {
 		for _, n := range commit {
+			if n == CurrentName {
+				continue
+			}
 			err = errors.Join(err, renameFile(filepath.Join(retiring, n), filepath.Join(out, n)))
 		}
 	}
 	if err != nil {
 		err = fmt.Errorf("the rollback is incomplete, so %w", noDataset(out, err))
 	}
-	return errors.Join(err, syncDir(out), syncDir(retiring))
+	syncs := []error{err, syncDir(out), syncDir(retiring)}
+	for _, retSub := range retSubs {
+		syncs = append(syncs, retSub.Sync())
+	}
+	return errors.Join(syncs...)
 }
 
 // noDataset is err, a failure that leaves out's dataset retired and the

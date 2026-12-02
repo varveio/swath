@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/spf13/pflag"
+	seekparquet "github.com/varveio/seekparquet/go"
 
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/dataset"
@@ -367,20 +368,38 @@ func show(args []string, stdout io.Writer) error {
 	if dataset.Committed(dir) {
 		var m dataset.Manifest
 		name, commit := dir, ""
-		b, err := os.ReadFile(filepath.Join(dir, dataset.ManifestName))
-		if errors.Is(err, os.ErrNotExist) {
+		var b []byte
+		var err error
+		if _, statErr := os.Lstat(filepath.Join(dir, dataset.ManifestName)); errors.Is(statErr, os.ErrNotExist) {
 			// A bucket dataset's work directory: the dataset is the
 			// destination its commit marker names, its manifest the one
-			// the work directory committed there.
-			rec, merr := commitMarker(dir)
-			if merr != nil {
-				err = merr
-			} else if rec != nil {
+			// the work directory committed there. Check manifest.json
+			// before opening the dataset so a stray local CURRENT file
+			// cannot shadow the bucket commit record.
+			var rec *dataset.RemoteCommitRecord
+			rec, err = commitMarker(dir)
+			if err == nil && rec != nil {
 				b, err = dataset.CommittedCandidate(dir)
 				name = registry.Redact(rec.Destination)
 				commit = "committed from the work directory " + dir + " (finalized)"
 				if !rec.Finalized {
 					commit = "committed from the work directory " + dir + ", its cleanup unfinished (swath resume " + shellOperand(dir) + " finishes it)"
+				}
+			} else if err == nil {
+				err = statErr
+			}
+		} else if statErr != nil {
+			err = statErr
+		} else {
+			var dsDir *dataset.Dir
+			dsDir, err = dataset.OpenDir(dir)
+			if err == nil {
+				defer dsDir.Close()
+				var d *seekparquet.Dataset
+				d, err = seekparquet.OpenDataset(context.Background(), dsDir.Source(), seekparquet.OpenOptions{Limits: dataset.ManifestLimits})
+				if err == nil {
+					b = d.Metadata().Manifest
+					err = d.Close()
 				}
 			}
 		}
@@ -537,7 +556,11 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 			written += " revision " + b.Revision
 		}
 	}
-	parts := int64(len(m.Parts))
+	seen := make(map[string]struct{}, len(m.Parts))
+	for _, p := range m.Parts {
+		seen[p.Path] = struct{}{}
+	}
+	parts := int64(len(seen))
 	label(w, "storage", fmt.Sprintf("%s %s, %s of Parquet (%sschema %s%s)", count(parts), plural(parts, "part", "parts"), textout.Size(t.Bytes), format, m.SchemaID, escapeControl(written)))
 }
 

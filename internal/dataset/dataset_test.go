@@ -698,3 +698,706 @@ func TestInstallNextFinishesAPartialRetirement(t *testing.T) {
 		})
 	}
 }
+
+// TestOverwriteRetiresSnapshotEntries verifies that --overwrite (both
+// Prepare and InstallNext) removes/retires manifest.json first alongside
+// CURRENT and cleanly removes owned snapshot entries in manifests/ and
+// patches/ (and removes empty manifests/ and patches/) plus leftover
+// .CURRENT.*.tmp files while preserving unrelated user files and the lock.
+func TestOverwriteRetiresSnapshotEntries(t *testing.T) {
+	for _, name := range []string{CurrentName, "current", ManifestsDir, "MANIFESTS", PatchesDir, "PATCHES"} {
+		if !Reserved(name) {
+			t.Errorf("Reserved(%q) = false, want true", name)
+		}
+	}
+
+	snapManifest := ManifestsDir + "/" + strings.Repeat("a", 64) + ".json"
+	tmpManifest := ManifestsDir + "/.manifest-deadbeef01234567.tmp"
+	snapPatch := PatchesDir + "/" + strings.Repeat("b", 64) + ".parquet"
+	tmpPatch := PatchesDir + "/.part-deadbeef01234567-0.tmp"
+	spillPatch := PatchesDir + "/.part-cafebabe01234567-spill.tmp/chunk.spill"
+
+	t.Run("Prepare", func(t *testing.T) {
+		out := filepath.Join(t.TempDir(), "ds")
+		manifest := fmt.Sprintf(`{"format":%q,"format_version":%d,"draft_revision":%d,"schema_id":%q}`,
+			seekparquet.Format, seekparquet.FormatVersion, seekparquet.DraftRevision, id)
+		for _, f := range []string{
+			"data/part-00000.parquet",
+			CurrentName,
+			".CURRENT.deadbeef.tmp",
+			snapManifest,
+			tmpManifest,
+			snapPatch,
+			tmpPatch,
+			spillPatch,
+			".swath/journal",
+			".swath/lock",
+			"notes.txt",
+		} {
+			touch(t, filepath.Join(out, f))
+		}
+		if err := os.WriteFile(filepath.Join(out, ManifestName), []byte(manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		// Crash right after commitEntries removal: manifest.json and CURRENT
+		// must already be gone while data/, manifests/, and patches/ still sit there.
+		restore := faults.Set(func(p string) error {
+			if p == "overwrite-uncommitted" {
+				return faults.ErrCrash
+			}
+			return nil
+		})
+		err := Prepare(out, t.TempDir(), id, true)
+		restore()
+		if !errors.Is(err, faults.ErrCrash) {
+			t.Fatalf("expected crash at overwrite-uncommitted, got %v", err)
+		}
+		for _, gone := range []string{ManifestName, CurrentName} {
+			if _, err := os.Stat(filepath.Join(out, gone)); !os.IsNotExist(err) {
+				t.Fatalf("%s outlived overwrite-uncommitted", gone)
+			}
+		}
+		exists(t,
+			filepath.Join(out, "data/part-00000.parquet"),
+			filepath.Join(out, snapManifest),
+			filepath.Join(out, snapPatch),
+		)
+
+		// Finish Prepare (directory still has data/ + .swath/lock so isDataset accepts it).
+		if err := Prepare(out, t.TempDir(), id, true); err != nil {
+			t.Fatalf("Prepare(replace=true): %v", err)
+		}
+		exists(t, filepath.Join(out, "notes.txt"), filepath.Join(out, DataDir), filepath.Join(out, ".swath/lock"))
+		for _, gone := range []string{
+			"data/part-00000.parquet",
+			ManifestName,
+			CurrentName,
+			".CURRENT.deadbeef.tmp",
+			ManifestsDir,
+			PatchesDir,
+			".swath/journal",
+		} {
+			if _, err := os.Stat(filepath.Join(out, gone)); !os.IsNotExist(err) {
+				t.Errorf("%s survived Prepare --overwrite", gone)
+			}
+		}
+	})
+
+	t.Run("InstallNext", func(t *testing.T) {
+		out := filepath.Join(t.TempDir(), "ds")
+		next := NextDir(out)
+		write := func(p, s string) {
+			t.Helper()
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, f := range []string{
+			ManifestName,
+			CurrentName,
+			"data/part-00000.parquet",
+			snapManifest,
+			tmpManifest,
+			snapPatch,
+			tmpPatch,
+			spillPatch,
+			"notes.txt",
+		} {
+			write(filepath.Join(out, f), "old")
+		}
+		for _, f := range []string{ManifestName, "data/part-00000.parquet"} {
+			write(filepath.Join(next, f), "new")
+		}
+
+		// Verify commitEntries (manifest.json first, then CURRENT) are moved before data/manifests/patches.
+		var checkedManifestFirst, checkedOrder bool
+		retireCalls := 0
+		restore := faults.Set(func(p string) error {
+			if p == "install-retire" {
+				retireCalls++
+				if retireCalls == 2 {
+					// First move was ManifestName; CurrentName must still be in out.
+					if _, err := os.Lstat(filepath.Join(out, ManifestName)); !os.IsNotExist(err) {
+						t.Errorf("before retiring CURRENT: %s still in out", ManifestName)
+					}
+					exists(t, filepath.Join(out, CurrentName))
+					checkedManifestFirst = true
+				}
+				if retireCalls == 3 {
+					// First two moves were commitEntries (ManifestName and CurrentName).
+					for _, gone := range []string{ManifestName, CurrentName} {
+						if _, err := os.Lstat(filepath.Join(out, gone)); !os.IsNotExist(err) {
+							t.Errorf("before moving ownEntries: %s still in out", gone)
+						}
+					}
+					exists(t,
+						filepath.Join(out, DataDir),
+						filepath.Join(out, snapManifest),
+						filepath.Join(out, snapPatch),
+					)
+					checkedOrder = true
+				}
+			}
+			return nil
+		})
+		err := InstallNext(out)
+		restore()
+		if err != nil {
+			t.Fatalf("InstallNext: %v", err)
+		}
+		if !checkedManifestFirst || !checkedOrder {
+			t.Fatalf("did not observe expected retirement order (manifestFirst=%v, order=%v)", checkedManifestFirst, checkedOrder)
+		}
+		if err := RemoveNext(out); err != nil {
+			t.Fatalf("RemoveNext: %v", err)
+		}
+
+		exists(t, filepath.Join(out, "notes.txt"), filepath.Join(out, ManifestName), filepath.Join(out, "data/part-00000.parquet"))
+		for _, gone := range []string{CurrentName, ManifestsDir, PatchesDir} {
+			if _, err := os.Lstat(filepath.Join(out, gone)); !os.IsNotExist(err) {
+				t.Errorf("%s survived InstallNext", gone)
+			}
+		}
+		if b, _ := os.ReadFile(filepath.Join(out, ManifestName)); string(b) != "new" {
+			t.Fatalf("manifest = %q, want \"new\"", b)
+		}
+	})
+}
+
+// TestOverwritePreservesUnrelatedFilesInSnapshotDirs verifies that --overwrite
+// (both Prepare and InstallNext) removes swath-owned snapshot entries inside
+// manifests/ and patches/ (and removes those directories when empty) while
+// preserving unrelated user files inside them on both refreshed and
+// never-refreshed datasets (Finding #C).
+func TestOverwritePreservesUnrelatedFilesInSnapshotDirs(t *testing.T) {
+	snapManifest := ManifestsDir + "/" + strings.Repeat("a", 64) + ".json"
+	tmpManifest := ManifestsDir + "/.manifest-0123456789abcdef.tmp"
+	snapPatch := PatchesDir + "/" + strings.Repeat("b", 64) + ".parquet"
+	tmpPatch := PatchesDir + "/.part-0123456789abcdef-0.tmp"
+	tmpSpill := PatchesDir + "/.part-0123456789abcdef-spill.tmp/spill-1"
+	unrelatedManifest := ManifestsDir + "/unrelated.txt"
+	unrelatedManifestJSON := ManifestsDir + "/custom.json"
+	unrelatedManifestTmpDir := ManifestsDir + "/.manifest-user-notes.tmp/note.txt"
+	unrelatedPatch := PatchesDir + "/unrelated.txt"
+	unrelatedPatchParquet := PatchesDir + "/custom.parquet"
+	unrelatedPatchTmp := PatchesDir + "/.part-user-work.tmp"
+
+	manifest := fmt.Sprintf(`{"format":%q,"format_version":%d,"draft_revision":%d,"schema_id":%q}`,
+		seekparquet.Format, seekparquet.FormatVersion, seekparquet.DraftRevision, id)
+
+	write := func(t *testing.T, p, s string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, refreshed := range []bool{true, false} {
+		label := "never_refreshed"
+		if refreshed {
+			label = "refreshed"
+		}
+
+		t.Run("Prepare/"+label, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "ds")
+			write(t, filepath.Join(out, ManifestName), manifest)
+			write(t, filepath.Join(out, "data/part-00000.parquet"), "old-part")
+			write(t, filepath.Join(out, ".swath/lock"), "")
+			write(t, filepath.Join(out, unrelatedManifest), "keep-manifest-note")
+			write(t, filepath.Join(out, unrelatedManifestJSON), "keep-custom-json")
+			write(t, filepath.Join(out, unrelatedManifestTmpDir), "keep-manifest-tmp-dir")
+			write(t, filepath.Join(out, unrelatedPatch), "keep-patch-note")
+			write(t, filepath.Join(out, unrelatedPatchParquet), "keep-custom-parquet")
+			write(t, filepath.Join(out, unrelatedPatchTmp), "keep-patch-tmp")
+			if refreshed {
+				write(t, filepath.Join(out, CurrentName), strings.Repeat("a", 64)+"\n")
+				write(t, filepath.Join(out, snapManifest), "snap-manifest")
+				write(t, filepath.Join(out, tmpManifest), "tmp-manifest")
+				write(t, filepath.Join(out, snapPatch), "snap-patch")
+				write(t, filepath.Join(out, tmpPatch), "tmp-patch")
+				write(t, filepath.Join(out, tmpSpill), "tmp-spill")
+			}
+
+			if err := Prepare(out, t.TempDir(), id, true); err != nil {
+				t.Fatalf("Prepare: %v", err)
+			}
+
+			for path, want := range map[string]string{
+				unrelatedManifest:       "keep-manifest-note",
+				unrelatedManifestJSON:   "keep-custom-json",
+				unrelatedManifestTmpDir: "keep-manifest-tmp-dir",
+				unrelatedPatch:          "keep-patch-note",
+				unrelatedPatchParquet:   "keep-custom-parquet",
+				unrelatedPatchTmp:       "keep-patch-tmp",
+			} {
+				if b, err := os.ReadFile(filepath.Join(out, path)); err != nil || string(b) != want {
+					t.Errorf("%s = %q, %v; want %q", path, b, err, want)
+				}
+			}
+			for _, gone := range []string{ManifestName, CurrentName, snapManifest, tmpManifest, snapPatch, tmpPatch, filepath.Dir(tmpSpill)} {
+				if _, err := os.Lstat(filepath.Join(out, gone)); !os.IsNotExist(err) {
+					t.Errorf("%s survived Prepare --overwrite: %v", gone, err)
+				}
+			}
+		})
+
+		t.Run("InstallNext/"+label, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "ds")
+			next := NextDir(out)
+			write(t, filepath.Join(out, ManifestName), "old")
+			write(t, filepath.Join(out, "data/part-00000.parquet"), "old")
+			write(t, filepath.Join(out, unrelatedManifest), "keep-manifest-note")
+			write(t, filepath.Join(out, unrelatedManifestJSON), "keep-custom-json")
+			write(t, filepath.Join(out, unrelatedManifestTmpDir), "keep-manifest-tmp-dir")
+			write(t, filepath.Join(out, unrelatedPatch), "keep-patch-note")
+			write(t, filepath.Join(out, unrelatedPatchParquet), "keep-custom-parquet")
+			write(t, filepath.Join(out, unrelatedPatchTmp), "keep-patch-tmp")
+			if refreshed {
+				write(t, filepath.Join(out, CurrentName), strings.Repeat("a", 64)+"\n")
+				write(t, filepath.Join(out, snapManifest), "snap-manifest")
+				write(t, filepath.Join(out, tmpManifest), "tmp-manifest")
+				write(t, filepath.Join(out, snapPatch), "snap-patch")
+				write(t, filepath.Join(out, tmpPatch), "tmp-patch")
+				write(t, filepath.Join(out, tmpSpill), "tmp-spill")
+			}
+			write(t, filepath.Join(next, ManifestName), "new")
+			write(t, filepath.Join(next, "data/part-00000.parquet"), "new")
+
+			if err := InstallNext(out); err != nil {
+				t.Fatalf("InstallNext: %v", err)
+			}
+			if err := RemoveNext(out); err != nil {
+				t.Fatalf("RemoveNext: %v", err)
+			}
+
+			if b, err := os.ReadFile(filepath.Join(out, ManifestName)); err != nil || string(b) != "new" {
+				t.Fatalf("manifest = %q, %v; want \"new\"", b, err)
+			}
+			for path, want := range map[string]string{
+				unrelatedManifest:       "keep-manifest-note",
+				unrelatedManifestJSON:   "keep-custom-json",
+				unrelatedManifestTmpDir: "keep-manifest-tmp-dir",
+				unrelatedPatch:          "keep-patch-note",
+				unrelatedPatchParquet:   "keep-custom-parquet",
+				unrelatedPatchTmp:       "keep-patch-tmp",
+			} {
+				if b, err := os.ReadFile(filepath.Join(out, path)); err != nil || string(b) != want {
+					t.Errorf("%s = %q, %v; want %q", path, b, err, want)
+				}
+			}
+			for _, gone := range []string{CurrentName, snapManifest, tmpManifest, snapPatch, tmpPatch, filepath.Dir(tmpSpill)} {
+				if _, err := os.Lstat(filepath.Join(out, gone)); !os.IsNotExist(err) {
+					t.Errorf("%s survived InstallNext: %v", gone, err)
+				}
+			}
+		})
+	}
+}
+
+// TestInstallNextRollbackDoesNotRestoreManifestWithoutCurrent verifies both
+// retirement/rollback failure scenarios for snapshot datasets (Finding #B):
+//  1. Retiring manifest.json succeeds, retiring CURRENT fails -> restore puts
+//     manifest.json back while CURRENT never left (both intact).
+//  2. Retiring manifest.json + CURRENT succeeds, retiring data/ fails, and
+//     restoring CURRENT fails (rename refused or post-CURRENT dir sync fails)
+//     -> manifest.json is NOT restored so out never silently falls back to a
+//     stale manifest without CURRENT.
+func TestInstallNextRollbackDoesNotRestoreManifestWithoutCurrent(t *testing.T) {
+	snapManifest := ManifestsDir + "/" + strings.Repeat("a", 64) + ".json"
+	snapPatch := PatchesDir + "/" + strings.Repeat("b", 64) + ".parquet"
+
+	setup := func(t *testing.T) string {
+		t.Helper()
+		out := filepath.Join(t.TempDir(), "ds")
+		next := NextDir(out)
+		write := func(p, s string) {
+			t.Helper()
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, f := range []string{
+			ManifestName,
+			CurrentName,
+			"data/part-00000.parquet",
+			snapManifest,
+			snapPatch,
+		} {
+			write(filepath.Join(out, f), "old")
+		}
+		for _, f := range []string{ManifestName, "data/part-00000.parquet"} {
+			write(filepath.Join(next, f), "new")
+		}
+		return out
+	}
+
+	t.Run("current_retire_refused", func(t *testing.T) {
+		out := setup(t)
+		held := errors.New("CURRENT held by reader")
+		retires := 0
+		unset := faults.Set(func(p string) error {
+			if p == "install-retire" {
+				retires++
+				// 1: manifest.json (succeeds), 2: CURRENT (fail here)
+				if retires == 2 {
+					return held
+				}
+			}
+			return nil
+		})
+		err := InstallNext(out)
+		unset()
+
+		if !errors.Is(err, held) {
+			t.Fatalf("InstallNext error = %v, want %v", err, held)
+		}
+		if strings.Contains(err.Error(), "the rollback is incomplete") {
+			t.Fatalf("unexpected incomplete rollback: %v", err)
+		}
+		for _, f := range []string{ManifestName, CurrentName, "data/part-00000.parquet", snapManifest, snapPatch} {
+			if b, readErr := os.ReadFile(filepath.Join(out, f)); readErr != nil || string(b) != "old" {
+				t.Fatalf("after CURRENT retire refusal, %s = %q, %v; want \"old\"", f, b, readErr)
+			}
+		}
+		if !Committed(out) {
+			t.Fatal("out should remain Committed after manifest.json rollback")
+		}
+		if !InstallPending(out) {
+			t.Fatal("replacement should remain pending")
+		}
+	})
+
+	t.Run("current_restore_refused", func(t *testing.T) {
+		out := setup(t)
+		held := errors.New("held by reader")
+		blocked := errors.New("current restore blocked")
+		retires, restores := 0, 0
+		unset := faults.Set(func(p string) error {
+			switch p {
+			case "install-retire":
+				retires++
+				// 1: manifest.json, 2: CURRENT, 3: data/ (fail here)
+				if retires == 3 {
+					return held
+				}
+			case "install-restore":
+				restores++
+				// 1: CURRENT (fail here; data/ never left)
+				if restores == 1 {
+					return blocked
+				}
+			}
+			return nil
+		})
+		err := InstallNext(out)
+		unset()
+
+		if !errors.Is(err, held) || !errors.Is(err, blocked) {
+			t.Fatalf("InstallNext error = %v, want both %v and %v", err, held, blocked)
+		}
+		if !strings.Contains(err.Error(), "the rollback is incomplete") {
+			t.Fatalf("expected incomplete rollback message, got %v", err)
+		}
+		if restores != 1 {
+			t.Fatalf("install-restore called %d times, want 1", restores)
+		}
+		// data/ never left, and neither CURRENT nor manifest.json may be back.
+		exists(t, filepath.Join(out, "data/part-00000.parquet"))
+		for _, absent := range []string{CurrentName, ManifestName} {
+			if _, statErr := os.Lstat(filepath.Join(out, absent)); !os.IsNotExist(statErr) {
+				t.Fatalf("%s must NOT be restored when CURRENT restore fails: stat=%v", absent, statErr)
+			}
+		}
+		if Committed(out) {
+			t.Fatal("out reported Committed after CURRENT failed to restore")
+		}
+		if !InstallPending(out) {
+			t.Fatal("replacement should remain pending")
+		}
+
+		// Re-running InstallNext finishes forward cleanly.
+		if err := InstallNext(out); err != nil {
+			t.Fatalf("resume InstallNext: %v", err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(out, ManifestName)); string(b) != "new" {
+			t.Fatalf("manifest after resume = %q, want \"new\"", b)
+		}
+		if _, statErr := os.Lstat(filepath.Join(out, CurrentName)); !os.IsNotExist(statErr) {
+			t.Fatalf("old CURRENT survived resume: %v", statErr)
+		}
+	})
+
+	t.Run("current_sync_fails", func(t *testing.T) {
+		out := setup(t)
+		held := errors.New("held by reader")
+		syncFail := errors.New("sync after current failed")
+		retires, restores := 0, 0
+		var currentRestored bool
+		unsetAt := faults.Set(func(p string) error {
+			switch p {
+			case "install-retire":
+				retires++
+				// 1: manifest.json, 2: CURRENT, 3: data/ (fail here)
+				if retires == 3 {
+					return held
+				}
+			case "install-restore":
+				restores++
+				// 1: CURRENT
+				if restores == 1 {
+					currentRestored = true
+				}
+			}
+			return nil
+		})
+		syncFired := false
+		unsetIO := faults.SetIO(func(op, name string, _ []byte) (int, error) {
+			if op == "sync" && currentRestored && !syncFired && name == out {
+				syncFired = true
+				return 0, syncFail
+			}
+			return 0, nil
+		})
+		err := InstallNext(out)
+		unsetIO()
+		unsetAt()
+
+		if !syncFired {
+			t.Fatal("did not intercept post-CURRENT syncDir(out)")
+		}
+		if !errors.Is(err, held) || !errors.Is(err, syncFail) {
+			t.Fatalf("InstallNext error = %v, want %v and %v", err, held, syncFail)
+		}
+		if _, statErr := os.Lstat(filepath.Join(out, ManifestName)); !os.IsNotExist(statErr) {
+			t.Fatalf("manifest.json must NOT be restored when post-CURRENT sync fails: stat=%v", statErr)
+		}
+	})
+
+	t.Run("current_restore_succeeds", func(t *testing.T) {
+		out := setup(t)
+		held := errors.New("held by reader")
+		retires := 0
+		unset := faults.Set(func(p string) error {
+			if p == "install-retire" {
+				retires++
+				// 1: manifest.json, 2: CURRENT, 3: data/, 4: manifests/<hex>.json, 5: patches/<hex>.parquet (fail here)
+				if retires == 5 {
+					return held
+				}
+			}
+			return nil
+		})
+		err := InstallNext(out)
+		unset()
+
+		if !errors.Is(err, held) {
+			t.Fatalf("InstallNext error = %v, want %v", err, held)
+		}
+		if strings.Contains(err.Error(), "the rollback is incomplete") {
+			t.Fatalf("unexpected incomplete rollback: %v", err)
+		}
+		for _, f := range []string{CurrentName, ManifestName, "data/part-00000.parquet", snapManifest, snapPatch} {
+			if b, readErr := os.ReadFile(filepath.Join(out, f)); readErr != nil || string(b) != "old" {
+				t.Fatalf("after clean rollback, %s = %q, %v; want \"old\"", f, b, readErr)
+			}
+		}
+	})
+}
+
+// TestInstallNextRefusesManifestsSymlinkSwap verifies that replacing
+// manifests/ with a symlink to a sibling dataset during InstallNext
+// retirement fails cleanly without moving any file out of the sibling
+// dataset.
+func TestInstallNextRefusesManifestsSymlinkSwap(t *testing.T) {
+	snapName := strings.Repeat("a", 64) + ".json"
+	out := filepath.Join(t.TempDir(), "ds")
+	sibling := filepath.Join(t.TempDir(), "sibling")
+	next := NextDir(out)
+
+	write := func(p, s string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(out, ManifestName), "old")
+	write(filepath.Join(out, CurrentName), strings.Repeat("a", 64)+"\n")
+	write(filepath.Join(out, "data/part-00000.parquet"), "old")
+	write(filepath.Join(out, ManifestsDir, snapName), "old-snap")
+	write(filepath.Join(sibling, snapName), "sibling-snap")
+	write(filepath.Join(next, ManifestName), "new")
+	write(filepath.Join(next, "data/part-00000.parquet"), "new")
+
+	aside := filepath.Join(t.TempDir(), "aside")
+	swapped := false
+	retires := 0
+	unset := faults.Set(func(p string) error {
+		if p == "install-retire" {
+			retires++
+			// 1: manifest.json, 2: CURRENT, 3: data/, 4: manifests/<snap>.json
+			if retires == 4 {
+				if err := os.Rename(filepath.Join(out, ManifestsDir), aside); err != nil {
+					t.Errorf("move manifests aside: %v", err)
+					return nil
+				}
+				if err := os.Symlink(sibling, filepath.Join(out, ManifestsDir)); err != nil {
+					_ = os.Rename(aside, filepath.Join(out, ManifestsDir))
+					t.Skipf("symlink unavailable: %v", err)
+				}
+				swapped = true
+			}
+		}
+		return nil
+	})
+	err := InstallNext(out)
+	unset()
+
+	if !swapped {
+		t.Fatal("symlink swap did not trigger")
+	}
+	if err == nil {
+		t.Fatal("InstallNext succeeded after manifests/ was replaced with a symlink")
+	}
+	if b, readErr := os.ReadFile(filepath.Join(sibling, snapName)); readErr != nil || string(b) != "sibling-snap" {
+		t.Fatalf("sibling manifest was touched: %q, %v", b, readErr)
+	}
+}
+
+// TestOverwriteSyncsManifestRemovalBeforeCurrent verifies that both Prepare
+// and InstallNext sync out after removing/retiring manifest.json and BEFORE
+// touching CURRENT, so a power loss cannot persist CURRENT's removal while
+// manifest.json is still on disk.
+func TestOverwriteSyncsManifestRemovalBeforeCurrent(t *testing.T) {
+	manifest := fmt.Sprintf(`{"format":%q,"format_version":%d,"draft_revision":%d,"schema_id":%q}`,
+		seekparquet.Format, seekparquet.FormatVersion, seekparquet.DraftRevision, id)
+	write := func(t *testing.T, p, s string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("Prepare", func(t *testing.T) {
+		out := filepath.Join(t.TempDir(), "ds")
+		write(t, filepath.Join(out, ManifestName), manifest)
+		write(t, filepath.Join(out, CurrentName), strings.Repeat("a", 64)+"\n")
+		write(t, filepath.Join(out, "data/part-00000.parquet"), "old")
+		write(t, filepath.Join(out, ".swath/lock"), "")
+
+		barrierSeen := false
+		unset := faults.SetIO(func(op, name string, _ []byte) (int, error) {
+			if op == "sync" && name == out {
+				_, mErr := os.Lstat(filepath.Join(out, ManifestName))
+				_, cErr := os.Lstat(filepath.Join(out, CurrentName))
+				if os.IsNotExist(mErr) && cErr == nil {
+					barrierSeen = true
+				}
+			}
+			return 0, nil
+		})
+		err := Prepare(out, t.TempDir(), id, true)
+		unset()
+		if err != nil {
+			t.Fatalf("Prepare: %v", err)
+		}
+		if !barrierSeen {
+			t.Fatal("Prepare did not sync out between removing manifest.json and removing CURRENT")
+		}
+	})
+
+	t.Run("InstallNext", func(t *testing.T) {
+		out := filepath.Join(t.TempDir(), "ds")
+		next := NextDir(out)
+		write(t, filepath.Join(out, ManifestName), "old")
+		write(t, filepath.Join(out, CurrentName), strings.Repeat("a", 64)+"\n")
+		write(t, filepath.Join(out, "data/part-00000.parquet"), "old")
+		write(t, filepath.Join(next, ManifestName), "new")
+		write(t, filepath.Join(next, "data/part-00000.parquet"), "new")
+
+		barrierSeen := false
+		unset := faults.SetIO(func(op, name string, _ []byte) (int, error) {
+			if op == "sync" && name == out {
+				_, mErr := os.Lstat(filepath.Join(out, ManifestName))
+				_, cErr := os.Lstat(filepath.Join(out, CurrentName))
+				if os.IsNotExist(mErr) && cErr == nil {
+					barrierSeen = true
+				}
+			}
+			return 0, nil
+		})
+		err := InstallNext(out)
+		unset()
+		if err != nil {
+			t.Fatalf("InstallNext: %v", err)
+		}
+		if !barrierSeen {
+			t.Fatal("InstallNext did not sync out between retiring manifest.json and retiring CURRENT")
+		}
+	})
+
+	t.Run("InstallNext_retry_after_sync_failure", func(t *testing.T) {
+		out := filepath.Join(t.TempDir(), "ds")
+		next := NextDir(out)
+		retiring := filepath.Join(next, retiringName)
+		write(t, filepath.Join(out, ManifestName), "old")
+		write(t, filepath.Join(out, CurrentName), strings.Repeat("a", 64)+"\n")
+		write(t, filepath.Join(next, ManifestName), "new")
+
+		firstSyncFailed := errors.New("first output sync failed")
+		unset := faults.SetIO(func(op, name string, _ []byte) (int, error) {
+			if op == "sync" && name == out {
+				return 0, firstSyncFailed
+			}
+			return 0, nil
+		})
+		err := InstallNext(out)
+		unset()
+		if !errors.Is(err, firstSyncFailed) {
+			t.Fatalf("first InstallNext: %v, want %v", err, firstSyncFailed)
+		}
+		exists(t, filepath.Join(retiring, ManifestName), filepath.Join(out, CurrentName))
+
+		var outSynced, retiringSynced, sawCurrent bool
+		unsetIO := faults.SetIO(func(op, name string, _ []byte) (int, error) {
+			if op == "sync" && name == out {
+				outSynced = true
+			}
+			if op == "sync" && name == retiring {
+				retiringSynced = true
+			}
+			return 0, nil
+		})
+		defer unsetIO()
+		stop := errors.New("stop before moving CURRENT")
+		unsetAt := faults.Set(func(p string) error {
+			if p == "install-retire" && !sawCurrent {
+				sawCurrent = true
+				if !outSynced || !retiringSynced {
+					t.Errorf("retry reached CURRENT before sync barrier (out synced=%v, retiring synced=%v)", outSynced, retiringSynced)
+				}
+				return stop
+			}
+			return nil
+		})
+		defer unsetAt()
+		if err := InstallNext(out); !sawCurrent || !errors.Is(err, stop) {
+			t.Fatalf("retry InstallNext: err=%v, sawCurrent=%v", err, sawCurrent)
+		}
+	})
+}

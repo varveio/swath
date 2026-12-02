@@ -5,8 +5,11 @@
 // concrete row decoders on top of github.com/varveio/seekparquet/go.
 // It depends on no cloud SDK or swath lister package.
 //
-// Open and OpenDir read the manifest, resolve its registered schema id and parse
-// extensions.swath. Dataset.Metadata returns publication, source, scope and
+// Open and OpenDir read the current snapshot's manifest (following CURRENT,
+// or manifest.json when CURRENT does not exist), resolve its registered
+// schema id and parse extensions.swath; OpenSnapshot and OpenDirSnapshot
+// open a named snapshot by its manifest SHA-256 and check its lineage
+// against manifest.json. Dataset.Metadata returns publication, source, scope and
 // coverage information; the application decides whether that listing suits its
 // purpose. Dataset.CheckSchema checks the manifest's key declaration and every
 // part's verified footer and registered columns, without checking all values or

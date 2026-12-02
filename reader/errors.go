@@ -21,9 +21,9 @@ const (
 	// extensions.swath's version is not one this module reads.
 	KindSchema Kind = "schema"
 	// KindMetadata: the manifest's extensions.swath is malformed (a
-	// member of another type than swath writes), or a version OpenVersion
-	// resolved is not the one its digest names, or not of the listing in
-	// manifest.json.
+	// member of another type than swath writes), or a snapshot OpenSnapshot
+	// resolved is not of the listing in manifest.json (or manifest.json is
+	// not a first snapshot).
 	KindMetadata Kind = "metadata"
 	// KindRow: a row holds a value its schema forbids (a null in a required
 	// column).

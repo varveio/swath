@@ -21,7 +21,7 @@ const tokenVersion = "inv1"
 
 // binding is the part of a token that ties it to one inventory, by the
 // digest of its first manifest (Inventory.digest), and to one prefix: a
-// token continues by key at a later version of the same dataset. Limit
+// token continues by key at a later snapshot of the same dataset. Limit
 // bounds one page's work, not what the level holds, and may change from
 // page to page. Tokens are not signed: the binding detects a token used
 // with another inventory or prefix, not a forged one.

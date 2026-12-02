@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -53,16 +54,16 @@ func gappedTree(f []string, drop ...string) []rec {
 	return rs
 }
 
-// refreshedVersion writes rs as a later version of a local listing that
+// refreshedSnapshot writes rs as a later snapshot of a local listing that
 // could not read one entry, in which "f/" was listed again (the key "f"
 // and the keys under "f/", as package refresh replaces them, at
 // refreshedAt), and returns its inventory.
-func refreshedVersion(t *testing.T, rs []rec) *Inventory {
+func refreshedSnapshot(t *testing.T, rs []rec) *Inventory {
 	t.Helper()
 	return open(t, write(t, fixture{id: reader.LocalV1, rows: rs, ext: refreshedExt([]byte("the listing as first written"))}))
 }
 
-// refreshedExt is the extension of a later version of a local listing
+// refreshedExt is the extension of a later snapshot of a local listing
 // that could not read one entry, whose manifest.json is initial, in which
 // "f/" was listed again at refreshedAt.
 func refreshedExt(initial []byte) map[string]any {
@@ -148,7 +149,7 @@ func TestSummarizeTargetEvidenceRefreshed(t *testing.T) {
 }
 
 func TestSummarizeTargetEvidenceEmptyRefresh(t *testing.T) {
-	inv := refreshedVersion(t, gappedTree(nil, "f.txt"))
+	inv := refreshedSnapshot(t, gappedTree(nil, "f.txt"))
 	targets := []listing.Target{{Key: []byte("f/"), Subtree: true}, {Key: []byte("e/"), Subtree: true}}
 	out, _, err := inv.Summarize(context.Background(), targets, listing.SummaryOptions{})
 	if err != nil {
@@ -160,7 +161,7 @@ func TestSummarizeTargetEvidenceEmptyRefresh(t *testing.T) {
 	proven(t, "empty target f/", out[0].Evidence, "f/")
 }
 
-// TestRefreshedRangeProves: in a version whose listing could not read one
+// TestRefreshedRangeProves: in a snapshot whose listing could not read one
 // entry elsewhere, the keys a complete refresh of "f/" restated are proven
 // by it: a missing name under "f/" is absent, a missing directory there
 // is ErrNotFound, and a walk and summary of "f/" are complete, each with
@@ -171,7 +172,7 @@ func TestSummarizeTargetEvidenceEmptyRefresh(t *testing.T) {
 // root, "e/" and "f/" together), the listing's gap still applies.
 func TestRefreshedRangeProves(t *testing.T) {
 	ctx := context.Background()
-	inv := refreshedVersion(t, gappedTree(fTree))
+	inv := refreshedSnapshot(t, gappedTree(fTree))
 	noop := func(listing.WalkBatch) error { return nil }
 
 	r, err := inv.Lookup(ctx, []byte("f/missing"))
@@ -254,7 +255,7 @@ func TestRefreshedRangeProves(t *testing.T) {
 // unknown.
 func TestRefreshedRangeFoundEmpty(t *testing.T) {
 	ctx := context.Background()
-	inv := refreshedVersion(t, gappedTree(nil, "f.txt"))
+	inv := refreshedSnapshot(t, gappedTree(nil, "f.txt"))
 	noop := func(listing.WalkBatch) error { return nil }
 
 	for _, key := range []string{"f/x", "f/", "f"} {
@@ -325,7 +326,7 @@ func TestRefreshedKindChange(t *testing.T) {
 	}
 
 	t.Run("directory to file", func(t *testing.T) {
-		inv := refreshedVersion(t, gappedTree([]string{"f"}))
+		inv := refreshedSnapshot(t, gappedTree([]string{"f"}))
 		lookup(t, inv, "f", listing.LookupPresent, "f")
 		lookup(t, inv, "f/", listing.LookupAbsent, "")
 		lookup(t, inv, "f/x", listing.LookupAbsent, "")
@@ -334,7 +335,7 @@ func TestRefreshedKindChange(t *testing.T) {
 		}
 	})
 	t.Run("file to directory", func(t *testing.T) {
-		inv := refreshedVersion(t, gappedTree([]string{"f/", "f/x"}))
+		inv := refreshedSnapshot(t, gappedTree([]string{"f/", "f/x"}))
 		lookup(t, inv, "f", listing.LookupPresent, "f/")
 		lookup(t, inv, "f/x", listing.LookupPresent, "f/x")
 		lookup(t, inv, "f/y", listing.LookupAbsent, "")
@@ -349,7 +350,7 @@ func TestRefreshedKindChange(t *testing.T) {
 // question about a key of 16,000 components allocates in proportion to the
 // key, not to its length times its depth, which would be some 256 MB.
 func TestRefreshedProofAllocation(t *testing.T) {
-	inv := refreshedVersion(t, gappedTree(fTree))
+	inv := refreshedSnapshot(t, gappedTree(fTree))
 	key := []byte("f/" + strings.Repeat("a/", 16000) + "x")
 
 	held := true
@@ -370,7 +371,7 @@ func TestRefreshedProofAllocation(t *testing.T) {
 }
 
 // TestRefreshedContinuation: a token for "f/" issued before a refresh
-// continues at the refreshed version; when nothing is left on the level,
+// continues at the refreshed snapshot; when nothing is left on the level,
 // the continuation says, as a first page would, that the directory is
 // gone (ErrNotFound) or now a file (ErrNotDirectory), and is an empty
 // page where it still exists.
@@ -401,5 +402,142 @@ func TestRefreshedContinuation(t *testing.T) {
 		if tc.want == nil && (err != nil || len(next.Entries) != 0) || tc.want != nil && !errors.Is(err, tc.want) {
 			t.Errorf("%s: continued with %d entries, %v; want none, %v", tc.name, len(next.Entries), err, tc.want)
 		}
+	}
+}
+
+// TestOpenDirFollowsCurrent: view.OpenDir follows CURRENT, answering with
+// the refreshed snapshot's rows and dated evidence while still honoring
+// page tokens issued from the initial snapshot, and refusing a malformed
+// CURRENT as ErrInvalidPage.
+func TestOpenDirFollowsCurrent(t *testing.T) {
+	ctx := context.Background()
+	dir := write(t, fixture{
+		id:   reader.LocalV1,
+		rows: gappedTree(fTree),
+		ext:  coverage(extension(reader.LocalV1), map[string]any{"complete": false, "unreadable": 1}),
+	})
+	initial, err := os.ReadFile(filepath.Join(dir, seekparquet.ManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	initialSum := sha256.Sum256(initial)
+	initialDigest := hex.EncodeToString(initialSum[:])
+
+	// Build a refreshed snapshot where f/x is gone and f/z is added under f/.
+	refreshedRows := []string{"f/", "f/sub/", "f/sub/y", "f/z"}
+	afterDir := write(t, fixture{
+		id:   reader.LocalV1,
+		rows: gappedTree(refreshedRows),
+		ext:  refreshedExt(initial),
+	})
+	snapManifestBytes, err := os.ReadFile(filepath.Join(afterDir, seekparquet.ManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := seekparquet.ParseManifest(snapManifestBytes, seekparquet.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := map[string]string{}
+	for i := range m.Parts {
+		oldPath := m.Parts[i].File.Path
+		newPath, ok := copied[oldPath]
+		if !ok {
+			newPath = fmt.Sprintf("data/refreshed-%05d.parquet", len(copied))
+			b, err := os.ReadFile(filepath.Join(afterDir, filepath.FromSlash(oldPath)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(newPath)), b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			copied[oldPath] = newPath
+		}
+		m.Parts[i].File.Path = newPath
+	}
+	snapBytes, err := seekparquet.MarshalManifest(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapSum := sha256.Sum256(snapBytes)
+	snapDigest := hex.EncodeToString(snapSum[:])
+	if err := os.MkdirAll(filepath.Join(dir, "manifests"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "manifests", snapDigest+".json"), snapBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, seekparquet.CurrentName), []byte(snapDigest+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Issue a page token on "f/" from the initial snapshot before opening via CURRENT.
+	origDS, err := reader.OpenDirSnapshot(ctx, dir, initialDigest, seekparquet.OpenOptions{})
+	if err != nil {
+		t.Fatalf("OpenDirSnapshot initial: %v", err)
+	}
+	defer origDS.Close()
+	origInv, err := Open(origDS)
+	if err != nil {
+		t.Fatalf("Open initial: %v", err)
+	}
+	firstPage, err := origInv.Page(ctx, listing.PageRequest{Prefix: []byte("f/"), Limit: 1})
+	if err != nil || firstPage.Next == "" || len(firstPage.Entries) != 1 || string(firstPage.Entries[0].Key) != "f/sub/" {
+		t.Fatalf("initial Page f/: %+v, %v", firstPage, err)
+	}
+
+	// view.OpenDir must follow CURRENT to the refreshed snapshot.
+	inv, err := OpenDir(ctx, dir)
+	if err != nil {
+		t.Fatalf("OpenDir: %v", err)
+	}
+	defer inv.Close()
+
+	r, err := inv.Lookup(ctx, []byte("f/z"))
+	if err != nil || r.State != listing.LookupPresent {
+		t.Fatalf("Lookup f/z: %v, %v; want present", r.State, err)
+	}
+	proven(t, "Lookup f/z", r.Evidence, "f/z")
+
+	r, err = inv.Lookup(ctx, []byte("f/x"))
+	if err != nil || r.State != listing.LookupAbsent {
+		t.Fatalf("Lookup f/x: %v, %v; want absent", r.State, err)
+	}
+	proven(t, "Lookup f/x", r.Evidence, "f/x")
+
+	r, err = inv.Lookup(ctx, []byte("e/missing"))
+	if err != nil || r.State != listing.LookupUnknown {
+		t.Fatalf("Lookup e/missing: %v, %v; want unknown", r.State, err)
+	}
+	gapped(t, "Lookup e/missing", r.Evidence)
+
+	var walked []string
+	summary, err := inv.Walk(ctx, listing.WalkRequest{Prefix: []byte("f/"), Workers: 1}, func(b listing.WalkBatch) error {
+		for _, e := range b.Entries {
+			walked = append(walked, string(e.Key))
+		}
+		return nil
+	})
+	if err != nil || !summary.Complete || !slices.Equal(walked, refreshedRows) {
+		t.Fatalf("Walk f/: complete=%v keys=%v err=%v; want complete %v", summary.Complete, walked, err, refreshedRows)
+	}
+	proven(t, "Walk f/", summary.Evidence, "f/")
+
+	nextPage, err := inv.Page(ctx, listing.PageRequest{Prefix: []byte("f/"), Limit: 5, Token: firstPage.Next})
+	if err != nil || len(nextPage.Entries) != 1 || string(nextPage.Entries[0].Key) != "f/z" {
+		t.Fatalf("continued Page f/: %+v, %v; want [f/z]", nextPage, err)
+	}
+	proven(t, "continued Page f/", nextPage.Evidence, "f/")
+
+	// Malformed CURRENT must be refused by view.OpenDir as ErrInvalidPage.
+	if err := os.WriteFile(filepath.Join(dir, seekparquet.CurrentName), []byte("bad\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	badInv, err := OpenDir(ctx, dir)
+	if badInv != nil {
+		badInv.Close()
+	}
+	if !errors.Is(err, listing.ErrInvalidPage) {
+		t.Errorf("OpenDir with malformed CURRENT: %v, want ErrInvalidPage", err)
 	}
 }

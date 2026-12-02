@@ -66,7 +66,7 @@ func admitCoverage(c *reader.Coverage, applied []reader.Filter, ranges []keyRang
 	return nil
 }
 
-// newVersion is the manifest of the version of base in which the rows of
+// newVersion is the manifest of the snapshot of base in which the rows of
 // reps, part files in key order, replace the rows of ranges, as bytes:
 // base's manifest with the ranges' rows replaced and its extensions.swath
 // changed as Prepare states. A manifest a reader would refuse at its
@@ -94,16 +94,16 @@ func newVersion(ctx context.Context, base *reader.Dataset, reps []seekparquet.Re
 	}
 	parsed, err := seekparquet.ParseManifest(b, manifestLimits)
 	if err != nil {
-		return nil, fmt.Errorf("%w: the new version's manifest would not open: %w", ErrIncompatibleDataset, err)
+		return nil, fmt.Errorf("%w: the new snapshot's manifest would not open: %w", ErrIncompatibleDataset, err)
 	}
 	if _, err := reader.ParseMetadata(seekparquet.Metadata{Key: parsed.Key, Version: parsed.Version, SchemaID: parsed.SchemaID,
 		Parts: parsed.Parts, Extensions: parsed.Extensions, Manifest: b}); err != nil {
-		return nil, fmt.Errorf("refresh: the new version's extensions.swath would not read: %w", err)
+		return nil, fmt.Errorf("refresh: the new snapshot's extensions.swath would not read: %w", err)
 	}
 	return b, nil
 }
 
-// manifestLimits are the limits a reader opens a version with by default
+// manifestLimits are the limits a reader opens a snapshot with by default
 // (seekparquet.Limits' zero value), which a new manifest must keep to.
 var manifestLimits = seekparquet.Limits{}
 

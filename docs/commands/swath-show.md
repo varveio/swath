@@ -36,8 +36,10 @@ run applied by their rules (`filtered: include=*.jpg, min_size=200k`), and what 
 (`excluded: ...`, an output directory inside the tree). A complete dataset without filters covers the source
 on the line below the verdict, minus its exclusions
 ([Understand your results](../results.md#coverage-and-unreadable-entries),
-[The Swath dataset format](../dataset.md#the-swath-extension)). There is no machine form of this summary: a program
-reads `manifest.json`.
+[The Swath dataset format](../dataset.md#the-swath-extension)). For a dataset with a `CURRENT` snapshot pointer,
+`swath show` follows `CURRENT` to `manifests/<sha256>.json` and refuses a malformed, missing or mismatched
+`CURRENT` without falling back to `manifest.json`. There is no machine form of this summary: a program
+reads the manifest directly.
 
 For the work directory of a dataset written to a bucket (`-o s3://...`, `gs://...` or `az://...` with
 `--work-dir DIR`), it prints the same summary of the manifest the run committed there, under the destination
@@ -119,7 +121,7 @@ dataset's run kept); 1 when DIR does not exist, holds neither a dataset nor an i
 
 ## Files
 
-`DIR/manifest.json`, `DIR/.swath/journal`; for a bucket dataset's work directory `DIR/commit.json` and the
+`DIR/manifest.json`, `DIR/CURRENT`, `DIR/manifests/<sha256>.json`, `DIR/.swath/journal`; for a bucket dataset's work directory `DIR/commit.json` and the
 manifest it committed, under `DIR/.swath/`.
 
 ## See also
