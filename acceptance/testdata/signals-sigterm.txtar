@@ -3,7 +3,7 @@
 # byte, of a run never stopped. 12,000 keys at 300 ms a page of 1,000 to one
 # worker take at least 3.6 s; the signal comes once part-00000 is in data/.
 
-[!unix] skip 'SIGINT, SIGTERM and SIGHUP: Windows has none to send'
+[!unix] skip 'SIGTERM: Windows has none to send'
 
 seq keys.tsv 12000 'k/%05[1]d\t%[1]d\t1767225600000000'
 replay --fixture keys.tsv --bucket bkt
@@ -16,6 +16,9 @@ stdout '\A500\n72006000\n\z'
 ! json whole/manifest.json parts.24
 json whole/manifest.json parts
 cp stdout whole-parts.json
+dataset whole 'SELECT key, size, epoch_us(last_modified) FROM ds'
+seq want-rows.tsv 12000 'k/%05[1]d\t%[1]d\t1767225600000000'
+cmp stdout want-rows.tsv
 
 signal TERM term/data/part-00000.parquet killed swath list s3://bkt --endpoint-url $REPLAY --anonymous -j 1 --part-interval 0 --part-max-rows 500 --sort-buffer 128KiB -o term
 ! stdout .

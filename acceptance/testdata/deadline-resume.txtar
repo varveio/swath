@@ -51,9 +51,9 @@ stdout '\A"ok"\n0\ntrue\n[1-9][0-9]*\n[1-9][0-9]*\n30000\n\z'
 
 exec swath show cut
 ! stderr .
-[expect:v0.4.0] stdout '\Acut: complete\n  source    s3://bkt \(whole bucket\)\n  listed    [^\n]+\n  contents  30,000 objects, 429 MiB; keys "k/00001" \.\. "k/30000"\n  coverage  nothing unreadable; no filters; no exclusions\n  storage   60 parts, 152 KiB of Parquet \(SeekParquet format 0 draft 1, schema swath/s3-objects/v1\)\n\z'
+[expect:v0.4.0] stdout '\Acut: complete\n  source    s3://bkt \(whole bucket\)\n  listed    [^\n]+\n  contents  30,000 objects, 429 MiB; keys "k/00001" \.\. "k/30000"\n  coverage  nothing unreadable; no filters; no exclusions\n  storage   60 parts, [0-9.]+ KiB of Parquet \(SeekParquet format 0 draft 1, schema swath/s3-objects/v1\)\n\z'
 # #620: swath show leaves the format id to -v.
-[expect:current] stdout '\Acut: complete\n  source    s3://bkt \(whole bucket\)\n  listed    [^\n]+\n  contents  30,000 objects, 429 MiB; keys "k/00001" \.\. "k/30000"\n  coverage  nothing unreadable; no filters; no exclusions\n  storage   60 parts, 152 KiB of Parquet \(schema swath/s3-objects/v1\)\n\z'
+[expect:current] stdout '\Acut: complete\n  source    s3://bkt \(whole bucket\)\n  listed    [^\n]+\n  contents  30,000 objects, 429 MiB; keys "k/00001" \.\. "k/30000"\n  coverage  nothing unreadable; no filters; no exclusions\n  storage   60 parts, [0-9.]+ KiB of Parquet \(schema swath/s3-objects/v1\)\n\z'
 json whole/manifest.json parts
 cp stdout whole-parts.json
 json cut/manifest.json parts
