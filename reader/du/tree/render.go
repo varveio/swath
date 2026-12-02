@@ -41,6 +41,8 @@ type Layout struct {
 	// Row.ObjectsUnknown), and of the share of a size or a total not
 	// known, which has no bar ("": "-").
 	Unknown string
+	// FoldBlank leaves a fold's unknown size, count and share cells blank.
+	FoldBlank bool
 }
 
 // Align is how a Column's cells sit in its width.
@@ -192,7 +194,11 @@ func Render(w io.Writer, l Layout, rows []Row, extra ...Column) error {
 		case r.Missing > 0:
 			b = append(b, partialMark...)
 		}
-		sizes[i], counts[i], shares[i] = unknown, unknown, unknown
+		unknownCell := unknown
+		if l.FoldBlank && r.Fold {
+			unknownCell = ""
+		}
+		sizes[i], counts[i], shares[i] = unknownCell, unknownCell, unknownCell
 		if !r.BytesUnknown {
 			sizes[i] = string(AppendSize(b, r.Bytes))
 		}

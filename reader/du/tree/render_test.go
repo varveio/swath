@@ -376,3 +376,46 @@ func TestRenderBoundUnknown(t *testing.T) {
 		t.Errorf("no room for the path:\n%q\nwant\n%q", b.String(), want)
 	}
 }
+
+// TestRenderFoldBlank: a fold's unknown cells can be blank, with their
+// columns kept. An ordinary row still uses Unknown.
+func TestRenderFoldBlank(t *testing.T) {
+	rows := []Row{
+		{Name: "root", Bytes: 300, Objects: 3},
+		{Name: "unknown", Level: 1, BytesUnknown: true, ObjectsUnknown: true},
+		{Fold: true, Level: 1, More: 2, BytesUnknown: true, ObjectsUnknown: true},
+	}
+	for _, c := range []struct {
+		name string
+		mode Layout
+		want string
+	}{
+		{
+			"default", Layout{Width: 60},
+			"    -        -      -    unknown\n" +
+				"    -        -      -    (2 more)\n",
+		},
+		{
+			"custom", Layout{Width: 60, Unknown: "?"},
+			"    ?        ?      ?    unknown\n" +
+				"    ?        ?      ?    (2 more)\n",
+		},
+		{
+			"blank_fold", Layout{Width: 60, Unknown: "?", FoldBlank: true},
+			"    ?        ?      ?    unknown\n" +
+				"                         (2 more)\n",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var b bytes.Buffer
+			if err := Render(&b, c.mode, rows); err != nil {
+				t.Fatal(err)
+			}
+			want := " size  objects  share  path\n" +
+				"300 B        3   100%  root\n" + c.want
+			if b.String() != want {
+				t.Errorf("rendered view = %q, want %q", b.String(), want)
+			}
+		})
+	}
+}
