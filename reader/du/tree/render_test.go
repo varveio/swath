@@ -289,3 +289,78 @@ func TestRenderRefuses(t *testing.T) {
 		t.Errorf("rows in tree order: %v", err)
 	}
 }
+
+// TestRenderBoundUnknown: a Layout's Bound marks every known size and
+// count, a zero, a row with Missing objects (in place of ">= ") and a
+// fold's count of children included; its Unknown is the cell of a size
+// or a count not known, each on its own, and of the share of an unknown
+// size or total, which has no bar but keeps the bar's columns. The cells
+// are measured in terminal columns, and no line passes a width that holds
+// the size, the count and the paths' ellipses.
+func TestRenderBoundUnknown(t *testing.T) {
+	rows := []Row{
+		{Name: "/data", Bytes: 4 << 20, Objects: 3},
+		{Name: "links/", Level: 1, Bytes: 4 << 20, ObjectsUnknown: true},
+		{Name: "empty/", Level: 1},
+		{Name: "partial/", Level: 1, Bytes: 1 << 20, Objects: 2, Missing: 1},
+		{Fold: true, Level: 1, More: 1234, BytesUnknown: true, ObjectsUnknown: true},
+	}
+	l := Layout{Bound: "≥", Unknown: "—"}
+	want := map[int]string{
+		100: "" +
+			"     size  objects  share                        path\n" +
+			"≥4.00 MiB       ≥3   100%  ████████████████████  /data\n" +
+			"≥4.00 MiB        —   100%  ████████████████████    links/\n" +
+			"     ≥0 B       ≥0   0.0%                          empty/\n" +
+			"≥1.00 MiB       ≥2  25.0%  █████                   partial/\n" +
+			"        —        —      —                          (≥1,234 more)\n",
+		72: "" +
+			"     size  objects  share              path\n" +
+			"≥4.00 MiB       ≥3   100%  ██████████  /data\n" +
+			"≥4.00 MiB        —   100%  ██████████    links/\n" +
+			"     ≥0 B       ≥0   0.0%                empty/\n" +
+			"≥1.00 MiB       ≥2  25.0%  ██▌           partial/\n" +
+			"        —        —      —                (≥1,234 more)\n",
+		30: "" +
+			"     size  objects  path\n" +
+			"≥4.00 MiB       ≥3  /data\n" +
+			"≥4.00 MiB        —    links/\n" +
+			"     ≥0 B       ≥0    empty/\n" +
+			"≥1.00 MiB       ≥2    partial/\n" +
+			"        —        —    (≥1…ore)\n",
+	}
+	for width, w := range want {
+		l.Width = width
+		var b bytes.Buffer
+		if err := Render(&b, l, rows); err != nil {
+			t.Fatal(err)
+		}
+		if b.String() != w {
+			t.Errorf("width %d:\n%s\nwant\n%s", width, b.String(), w)
+		}
+	}
+	for width := 24; width <= 120; width++ { // narrower, the size, the count and the heading pass it
+		l.Width, l.Color = width, true
+		var b bytes.Buffer
+		if err := Render(&b, l, rows); err != nil {
+			t.Fatal(err)
+		}
+		checkWidth(t, b.String(), width)
+	}
+	// A total of an unknown size: no share is known, nor any bar; the
+	// default Unknown is "-", and without Bound ">= " marks Missing.
+	rows[0].BytesUnknown = true
+	var b bytes.Buffer
+	if err := Render(&b, Layout{Width: 100}, rows); err != nil {
+		t.Fatal(err)
+	}
+	if want := "" +
+		"       size  objects  share                        path\n" +
+		"          -        3      -                        /data\n" +
+		"   4.00 MiB        -      -                          links/\n" +
+		"        0 B        0      -                          empty/\n" +
+		">= 1.00 MiB        2      -                          partial/\n" +
+		"          -        -      -                          (1,234 more)\n"; b.String() != want {
+		t.Errorf("unknown total:\n%s\nwant\n%s", b.String(), want)
+	}
+}

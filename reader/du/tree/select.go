@@ -31,6 +31,14 @@ type Tree struct {
 	// node's Unreadable says one is at or below it, and Select marks a
 	// fold that holds one.
 	Unreadable []string
+	// Overlap: the totals of a node's children may hold more than the node
+	// (a file with names under two prefixes counted under each), so Select
+	// neither adds nor subtracts them. A node shown with children not shown
+	// gets a fold whatever the bytes of those shown: its More is the count
+	// of those not shown (Children), and its sizes are unknown
+	// (BytesUnknown, ObjectsUnknown, Missing 0) for the caller to fill in
+	// where it can measure them.
+	Overlap bool
 }
 
 // Node is a prefix's or an object's totals. Its Key is the origin's for
@@ -75,6 +83,10 @@ type Row struct {
 	// children's one more.
 	Level                   int
 	Bytes, Objects, Missing int64
+	// BytesUnknown and ObjectsUnknown: the row's Bytes or Objects are not
+	// known (Render writes Layout.Unknown); Select sets both on a fold of a
+	// Tree with Overlap.
+	BytesUnknown, ObjectsUnknown bool
 	// Unreadable: a directory at or below the row's node (a fold: below a
 	// child it holds) could not be read.
 	Unreadable bool
@@ -113,7 +125,8 @@ func parentOf(name string) string {
 // their parents, and pdu, which hides what is below 1 % without saying
 // so. A prefix with one child shares its row with it (it holds the same
 // bytes). The rows come in tree order: a parent first, its children by
-// size, the larger first, then by key. Select does not change t.
+// size, the larger first, then by key. Select does not change t. A Tree
+// with Overlap is chosen from the same way, its folds as Overlap says.
 func Select(t *Tree, rows int) []Row {
 	type sel struct {
 		n     *Node
@@ -187,6 +200,12 @@ func Select(t *Tree, rows int) []Row {
 	// could not be read.
 	folds := func(s *sel) int {
 		if s.next == 0 && s != &nodes[0] {
+			return 0
+		}
+		if t.Overlap { // the bytes shown say nothing of those not shown
+			if shown(s) < s.n.Children || s.next < len(s.kids) || hiddenUnreadable(s) {
+				return 1
+			}
 			return 0
 		}
 		if (s.n.Children < 0 || shown(s) < s.n.Children) && (s.bytes < s.n.Bytes || hiddenUnreadable(s)) {
@@ -300,6 +319,9 @@ func Select(t *Tree, rows int) []Row {
 			if kn := nodes[k].n; kn.Newest != nil && (shownNewest == nil || kn.Newest.After(*shownNewest)) {
 				shownNewest = kn.Newest
 			}
+		}
+		if t.Overlap {
+			f.Bytes, f.Objects, f.Missing, f.BytesUnknown, f.ObjectsUnknown = 0, 0, 0, true, true
 		}
 		if folds(s) > 0 {
 			f.Newest = foldNewest(s, shownNewest)
