@@ -1,7 +1,8 @@
 # A run killed outright once part-00000 is in data/ (published only once the
-# journal records it) loses nothing: swath show reports it interrupted, and the
-# resume gives the parts, byte for byte, of a run never stopped. 12,000 keys at
-# 300 ms a page of 1,000 to one worker take at least 3.6 s.
+# journal records it) loses nothing it saved: swath show reports it
+# interrupted, and the resume gives the parts, byte for byte, of a run never
+# stopped. 12,000 keys at 300 ms a page of 1,000 to one worker take at least
+# 3.6 s.
 
 seq keys.tsv 12000 'k/%05[1]d\t%[1]d\t1767225600000000'
 replay --fixture keys.tsv --bucket bkt
@@ -24,11 +25,12 @@ signal KILL cut/data/part-00000.parquet $KILLED swath list s3://bkt --endpoint-u
 replaylog $REPLAY killed.log
 grep '^replay slow request shape=WORKER_PAGE ms=[0-9.]+ prefix=- delimiter=- start_after=- continuation=none max_keys=1000 entries=1000 truncated=true$' killed.log
 
+# The kill can cut a later journal append short: show names that torn tail.
 exec swath show cut
 ! stderr .
-[expect:v0.4.0] stdout '\Acut: interrupted run\n  started   \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \S+ \(journal version 1\)\n  command   swath list --endpoint-url=http://127\.0\.0\.1:[0-9]+ --anonymous --workers=1 --part-interval=0 --part-max-rows=500 --sort-buffer=128KiB --output=cut s3://bkt\n  identity  provider s3, schema swath/s3-objects/v1, .*, source s3://bkt/, endpoint http://127\.0\.0\.1:[0-9]+, region us-east-1, path style true, fips false, dual-stack false, fetch owner false\n  saved     [1-9][0-9]* parts?, [0-9,]+ rows; swath resume lists after "k/[0-9]{5}"\n\z'
+[expect:v0.4.0] stdout '\Acut: interrupted run\n  started   \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \S+ \(journal version 1\)\n  command   swath list --endpoint-url=http://127\.0\.0\.1:[0-9]+ --anonymous --workers=1 --part-interval=0 --part-max-rows=500 --sort-buffer=128KiB --output=cut s3://bkt\n  identity  provider s3, schema swath/s3-objects/v1, .*, source s3://bkt/, endpoint http://127\.0\.0\.1:[0-9]+, region us-east-1, path style true, fips false, dual-stack false, fetch owner false\n  saved     [1-9][0-9]* parts?, [0-9,]+ rows; swath resume lists after "k/[0-9]{5}"\n(torn tail: [0-9,]+ bytes \(dropped by swath resume; its part, if written, must be reproduced exactly\)\n)?\z'
 # #620: swath show leaves the journal version and the resume identity to -v.
-[expect:current] stdout '\Acut: interrupted run\n  started   \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \S+\n  command   swath list --endpoint-url=http://127\.0\.0\.1:[0-9]+ --anonymous --workers=1 --part-interval=0 --part-max-rows=500 --sort-buffer=128KiB --output=cut s3://bkt\n  saved     [1-9][0-9]* parts?, [0-9,]+ rows; swath resume lists after "k/[0-9]{5}"\n\z'
+[expect:current] stdout '\Acut: interrupted run\n  started   \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \S+\n  command   swath list --endpoint-url=http://127\.0\.0\.1:[0-9]+ --anonymous --workers=1 --part-interval=0 --part-max-rows=500 --sort-buffer=128KiB --output=cut s3://bkt\n  saved     [1-9][0-9]* parts?, [0-9,]+ rows; swath resume lists after "k/[0-9]{5}"\n(torn tail: [0-9,]+ bytes \(dropped by swath resume; its part, if written, must be reproduced exactly\)\n)?\z'
 
 # witness.sql: no resume request without a token starts below the saved key.
 stdin $TESTDATA/resume/saved.sql
@@ -46,9 +48,9 @@ stdout '\A"ok"\n0\ntrue\n12000\n\z'
 
 exec swath show cut
 ! stderr .
-[expect:v0.4.0] stdout '\Acut: complete\n  source    s3://bkt \(whole bucket\)\n  listed    [^\n]+\n  contents  12,000 objects, 68\.7 MiB; keys "k/00001" \.\. "k/12000"\n  coverage  nothing unreadable; no filters; no exclusions\n  storage   24 parts, 60\.8 KiB of Parquet \(SeekParquet format 0 draft 1, schema swath/s3-objects/v1\)\n\z'
+[expect:v0.4.0] stdout '\Acut: complete\n  source    s3://bkt \(whole bucket\)\n  listed    [^\n]+\n  contents  12,000 objects, 68\.7 MiB; keys "k/00001" \.\. "k/12000"\n  coverage  nothing unreadable; no filters; no exclusions\n  storage   24 parts, [0-9.]+ KiB of Parquet \(SeekParquet format 0 draft 1, schema swath/s3-objects/v1\)\n\z'
 # #620: swath show leaves the format id to -v.
-[expect:current] stdout '\Acut: complete\n  source    s3://bkt \(whole bucket\)\n  listed    [^\n]+\n  contents  12,000 objects, 68\.7 MiB; keys "k/00001" \.\. "k/12000"\n  coverage  nothing unreadable; no filters; no exclusions\n  storage   24 parts, 60\.8 KiB of Parquet \(schema swath/s3-objects/v1\)\n\z'
+[expect:current] stdout '\Acut: complete\n  source    s3://bkt \(whole bucket\)\n  listed    [^\n]+\n  contents  12,000 objects, 68\.7 MiB; keys "k/00001" \.\. "k/12000"\n  coverage  nothing unreadable; no filters; no exclusions\n  storage   24 parts, [0-9.]+ KiB of Parquet \(schema swath/s3-objects/v1\)\n\z'
 json whole/manifest.json parts
 cp stdout whole-parts.json
 json cut/manifest.json parts

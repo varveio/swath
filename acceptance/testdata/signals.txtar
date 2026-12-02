@@ -3,7 +3,7 @@
 # byte, of a run never stopped. 12,000 keys at 300 ms a page of 1,000 to one
 # worker take at least 3.6 s; the signal comes once part-00000 is in data/.
 
-[!unix] skip 'SIGINT, SIGTERM and SIGHUP: Windows has none to send'
+[!unix] skip 'SIGINT: Windows has none to send'
 
 seq keys.tsv 12000 'k/%05[1]d\t%[1]d\t1767225600000000'
 replay --fixture keys.tsv --bucket bkt
