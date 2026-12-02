@@ -233,17 +233,10 @@ var heldFinalPath = windows.GetFinalPathNameByHandle
 // path that cannot be had, leaves the spelling unknown, an error of no
 // class a lookup reads as absence.
 func heldSpelling(h windows.Handle, name string) error {
-	buf := make([]uint16, 512)
-	n, err := heldFinalPath(h, &buf[0], uint32(len(buf)), volumeNameNone)
-	if err == nil && int(n) >= len(buf) {
-		buf = make([]uint16, n+1)
-		n, err = heldFinalPath(h, &buf[0], uint32(len(buf)), volumeNameNone)
-	}
-	if err != nil || int(n) >= len(buf) {
+	stored, err := heldStoredName(h)
+	if err != nil {
 		return fmt.Errorf("%w: the stored name: %v", errSpellingUnknown, err)
 	}
-	path := buf[:n]
-	stored := syscall.UTF16ToString(path[lastIndex(path, '\\')+1:])
 	switch {
 	case stored == name:
 		return nil
@@ -251,6 +244,25 @@ func heldSpelling(h windows.Handle, name string) error {
 		return errSpelledOtherwise
 	}
 	return fmt.Errorf("%w: the handle's path ends in another name", errSpellingUnknown)
+}
+
+// heldStoredName is the last name of h's normalized path, as its
+// directory stores it; a volume root's, which has none, is "".
+func heldStoredName(h windows.Handle) (string, error) {
+	buf := make([]uint16, 512)
+	n, err := heldFinalPath(h, &buf[0], uint32(len(buf)), volumeNameNone)
+	if err == nil && int(n) >= len(buf) {
+		buf = make([]uint16, n+1)
+		n, err = heldFinalPath(h, &buf[0], uint32(len(buf)), volumeNameNone)
+	}
+	if err == nil && int(n) >= len(buf) {
+		err = windows.ERROR_INSUFFICIENT_BUFFER
+	}
+	if err != nil {
+		return "", err
+	}
+	path := buf[:n]
+	return syscall.UTF16ToString(path[lastIndex(path, '\\')+1:]), nil
 }
 
 // errSpellingUnknown: the name an entry is stored under could not be
