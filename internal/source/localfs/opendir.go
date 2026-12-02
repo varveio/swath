@@ -25,7 +25,7 @@ func OpenAbsoluteDirectory(ctx context.Context, path string, read bool) (*os.Fil
 		return nil, &os.PathError{Op: "open directory", Path: path, Err: err}
 	}
 
-	current, err := openDirectoryRoot(root, read && len(names) == 0)
+	current, err := openDirectoryRoot(root, path, read && len(names) == 0)
 	for i := 0; ; i++ {
 		if stop := ctx.Err(); stop != nil {
 			if current != nil {
@@ -40,8 +40,15 @@ func OpenAbsoluteDirectory(ctx context.Context, path string, read bool) (*os.Fil
 			return current, nil
 		}
 
+		name := names[i]
+		last := i == len(names)-1
+		displayName := name
+		if last {
+			// On Unix, ReadDir entry metadata uses the file's name.
+			displayName = path
+		}
 		var next *os.File
-		next, err = openDirectoryChild(current, names[i], read && i == len(names)-1)
+		next, err = openDirectoryChild(current, name, displayName, read && last)
 		current.Close()
 		current = next
 	}
@@ -49,7 +56,7 @@ func OpenAbsoluteDirectory(ctx context.Context, path string, read bool) (*os.Fil
 
 func directoryComponents(path string) (string, []string, error) {
 	path = filepath.ToSlash(path)
-	volume := filepath.VolumeName(path)
+	volume := filepath.ToSlash(filepath.VolumeName(path))
 	if !filepath.IsAbs(path) || !validDirectoryVolume(volume) || strings.ContainsRune(path, 0) {
 		return "", nil, listing.ErrInvalidRequest
 	}

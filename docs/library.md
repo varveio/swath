@@ -379,7 +379,7 @@ otherwise come from Application Default Credentials, as for the command
 directory and hands `local.Open` the open file, so the source keeps reading that directory even once its
 path names something else. Use `local.OpenDirectory` to select it by absolute path. The opener checks each
 component and refuses symbolic links. On Windows it accepts drive-rooted and UNC share paths and crosses a mounted-volume
-folder only if the reparse payload identifies the same volume root as the opened handle.
+folder by opening the volume GUID root from its reparse payload and verifying the resulting handle names that root.
 
 The caller closes the returned file. For traversal without enumeration access, use `local.OpenSearchDirectory`.
 Both openers refuse dot and dot-dot components. Use `errors.Is` with `listing.ErrInvalidRequest` for invalid

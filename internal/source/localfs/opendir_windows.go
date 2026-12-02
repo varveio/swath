@@ -37,7 +37,7 @@ func directoryAccess(read bool) uint32 {
 	return windows.FILE_TRAVERSE | windows.FILE_READ_ATTRIBUTES
 }
 
-func openDirectoryRoot(root string, read bool) (*os.File, error) {
+func openDirectoryRoot(root, _ string, read bool) (*os.File, error) {
 	prefix := `\\?\`
 	if unc, ok := strings.CutPrefix(root, "//"); ok {
 		prefix += `UNC\`
@@ -52,7 +52,7 @@ func openDirectoryRoot(root string, read bool) (*os.File, error) {
 	return checkedDirectoryFile(h, root, err)
 }
 
-func openDirectoryChild(parent *os.File, name string, read bool) (*os.File, error) {
+func openDirectoryChild(parent *os.File, name, _ string, read bool) (*os.File, error) {
 	dir := windows.Handle(parent.Fd())
 	access := directoryAccess(read)
 	const insensitive = windows.OBJ_CASE_INSENSITIVE
@@ -71,7 +71,7 @@ func openDirectoryChild(parent *os.File, name string, read bool) (*os.File, erro
 	if volume == "" {
 		return nil, err
 	}
-	return openMountedDirectory(dir, name, access, volume)
+	return openMountedDirectory(volume, access)
 }
 
 func checkedDirectoryFile(h windows.Handle, name string, err error) (*os.File, error) {
@@ -132,14 +132,18 @@ func mountedDirectoryVolume(h windows.Handle) string {
 	return `\\?\Volume{` + guid
 }
 
-func openMountedDirectory(parent windows.Handle, name string, access uint32, volume string) (*os.File, error) {
-	h, err := openHeldRelativeWithFlags(parent, name, access, windows.OBJ_CASE_INSENSITIVE, windows.FILE_DIRECTORY_FILE)
+func openMountedDirectory(volume string, access uint32) (*os.File, error) {
+	name, err := windows.UTF16PtrFromString(volume)
 	if err != nil {
-		return checkedDirectoryFile(h, name, err)
+		return nil, err
+	}
+	h, err := windows.CreateFile(name, access, heldShare, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return checkedDirectoryFile(h, volume, err)
 	}
 
-	// The name may have changed since inspection. Only accept the root
-	// of the volume identified by the inspected mount point.
+	// Verify the opened handle names the root identified by the mount point.
 	const volumeNameGUID = 1
 	var path [windows.MAX_PATH]uint16
 	n, err := windows.GetFinalPathNameByHandle(h, &path[0], uint32(len(path)), volumeNameGUID)
@@ -149,5 +153,5 @@ func openMountedDirectory(parent windows.Handle, name string, access uint32, vol
 	if err == nil {
 		err = checkDirectoryHandle(h)
 	}
-	return directoryFile(h, name, err)
+	return directoryFile(h, volume, err)
 }

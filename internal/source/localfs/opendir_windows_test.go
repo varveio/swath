@@ -67,25 +67,61 @@ func TestOpenDirectoryWindowsMountAndJunction(t *testing.T) {
 		}
 		defer parent.Close()
 
-		dir := windows.Handle(parent.Fd())
-		h, err := openHeldRelativeWithFlags(dir, "mount", windows.FILE_READ_ATTRIBUTES, 0, windows.FILE_OPEN_REPARSE_POINT)
-		if err != nil {
-			t.Fatal(err)
-		}
-		identified := mountedDirectoryVolume(h)
-		windows.CloseHandle(h)
-		if !strings.EqualFold(identified, volume) {
-			t.Fatalf("inspected volume = %q, want %q", identified, volume)
-		}
+		for _, tc := range []struct {
+			name    string
+			replace func(*testing.T, string)
+		}{
+			{"ordinary_junction", func(t *testing.T, path string) {
+				setDirectoryMountPoint(t, path, folderTarget)
+			}},
+			{"same_root_symlink", func(t *testing.T, path string) {
+				if err := os.Symlink(drive, path); err != nil {
+					if errors.Is(err, os.ErrPermission) || errors.Is(err, windows.ERROR_PRIVILEGE_NOT_HELD) {
+						t.Skipf("cannot create a symlink: %v", err)
+					}
+					t.Fatal(err)
+				}
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				path := filepath.Join(base, tc.name)
+				setDirectoryMountPoint(t, path, target)
+				t.Cleanup(func() {
+					if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+						t.Error(err)
+					}
+				})
 
-		removeDirectoryMountPoint(t, mount)
-		setDirectoryMountPoint(t, mount, folderTarget)
-		f, err := openMountedDirectory(dir, "mount", directoryAccess(true), identified)
-		if f != nil {
-			f.Close()
-		}
-		if !errors.Is(err, listing.ErrNotDirectory) {
-			t.Fatalf("open substituted mount = %v, want ErrNotDirectory", err)
+				h, err := openHeldRelativeWithFlags(windows.Handle(parent.Fd()), tc.name,
+					windows.FILE_READ_ATTRIBUTES, 0, windows.FILE_OPEN_REPARSE_POINT)
+				if err != nil {
+					t.Fatal(err)
+				}
+				identified := mountedDirectoryVolume(h)
+				windows.CloseHandle(h)
+				if !strings.EqualFold(identified, volume) {
+					t.Fatalf("inspected volume = %q, want %q", identified, volume)
+				}
+
+				removeDirectoryMountPoint(t, path)
+				tc.replace(t, path)
+				f, err := OpenAbsoluteDirectory(t.Context(), path, true)
+				if f != nil {
+					f.Close()
+				}
+				if !errors.Is(err, listing.ErrNotDirectory) {
+					t.Fatalf("open substituted path = %v, want ErrNotDirectory", err)
+				}
+
+				f, err = openMountedDirectory(identified, directoryAccess(true))
+				if err != nil {
+					t.Fatalf("open inspected volume after substitution: %v", err)
+				}
+				defer f.Close()
+				if f.Name() != identified {
+					t.Fatalf("opened volume name = %q, want %q", f.Name(), identified)
+				}
+			})
 		}
 	})
 }

@@ -39,3 +39,39 @@ func TestOpenDirectorySearchOnlyAncestor(t *testing.T) {
 	checkDirectoryOpen(t, local.OpenDirectory, t.Context(), parent, os.ErrPermission)
 	checkDirectoryOpen(t, local.OpenSearchDirectory, t.Context(), parent, nil)
 }
+
+func TestOpenDirectoryReadDirEntryInfo(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(base, "target")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const contents = "directory entry"
+	if err := os.WriteFile(filepath.Join(dir, "entry"), []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+
+	f, err := local.OpenDirectory(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	entries, err := f.ReadDir(-1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "entry" {
+		t.Fatalf("ReadDir = %v, want one entry named entry", entries)
+	}
+	info, err := entries[0].Info()
+	if err != nil {
+		t.Fatalf("entry.Info: %v", err)
+	}
+	if info.Name() != "entry" || info.Size() != int64(len(contents)) {
+		t.Fatalf("entry.Info = %q (%d bytes), want entry (%d bytes)", info.Name(), info.Size(), len(contents))
+	}
+}
