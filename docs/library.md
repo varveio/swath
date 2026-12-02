@@ -495,6 +495,15 @@ macOS probes local APFS volumes. Windows reports the host-local volume GUID. An 
 ambiguous, unsupported or denied observation returns a nil ID and a nil error. A canceled context
 returns its error. Copied filesystems can share a UUID.
 
+### Read the stored name of an opened entry
+
+`local.StoredName(ctx, entry)` borrows an opened file or directory and reads, from its handle, the basename its
+directory stores for it, byte for byte. On Windows, a file opened as `foo.txt` and stored as `Foo.txt` is named
+`Foo.txt`; a hard link is named by the link the handle was opened through. The name never comes from the path the
+program opened. A volume root, which has no name, is `listing.ErrUnsupported`, and so is every call on Linux and
+macOS, where a handle alone gives no trustworthy name. A failed read returns the native error, unless the context
+is canceled before the call returns: cancellation always returns the context's error, even when the read also failed.
+
 ## Refresh part of a saved listing
 
 `github.com/varveio/swath/refresh` lists one part of a saved listing again, through the program's opened source,
