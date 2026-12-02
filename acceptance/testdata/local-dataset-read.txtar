@@ -6,7 +6,7 @@ mktree t tree.spec
 # Windows reads no link counts (links_once false); 0.4.0 read no blocks there.
 [expect:v0.4.0] [windows] env NOBLOCKS=9
 
-exec swath list t -o ds
+exec swath list t -o ds --report report.json
 
 exec swath show ds
 stdout -count=6 '\n'

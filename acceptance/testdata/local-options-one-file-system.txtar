@@ -1,25 +1,26 @@
-# --one-file-system over a junction (mklink /J, no privilege needed): Windows
-# only, as Linux and macOS read each directory's device and take the option.
+# --one-file-system over a junction (mklink /J, no privilege needed).
 
-[windows] mktree t tree.spec
-[windows] mktree jt symlink.spec
-[windows] exec cmd /c mklink /J jt${/}j $WORK${/}t
-[windows] exec swath list jt --columns key,kind,link_target --no-stats
+[!windows] skip 'a junction is Windows only; Linux and macOS read each directory''s device and take the option'
+
+mktree t tree.spec
+mktree jt symlink.spec
+exec cmd /c mklink /J jt${/}j $WORK${/}t
+exec swath list jt --columns key,kind,link_target --no-stats
 # 0.4.0: the junction is kind unknown, and the option is refused for want of
 # a device, which its Windows engine does not read.
-[windows] [expect:v0.4.0] stdout '\Akey\tkind\tlink_target\nf\tfile\t\\N\nj\tunknown\t\\N\n\z'
-[windows] [expect:v0.4.0] exits 1 swath list jt --one-file-system -o onefs
-[windows] [expect:v0.4.0] cmp stderr want-one-fs-windows-v040.txt
-[windows] [expect:v0.4.0] ! stdout .
-[windows] [expect:v0.4.0] ! exists onefs
+[expect:v0.4.0] stdout '\Akey\tkind\tlink_target\nf\tfile\t\\N\nj\tunknown\t\\N\n\z'
+[expect:v0.4.0] exits 1 swath list jt --one-file-system -o onefs
+[expect:v0.4.0] cmp stderr want-one-fs-windows-v040.txt
+[expect:v0.4.0] ! stdout .
+[expect:v0.4.0] ! exists onefs
 # #686: the junction is a symbolic link to t (absolute, forward slashes) the
 # walk does not enter; the option is accepted and recorded as a filter.
-[windows] [expect:current] stdout '\Akey\tkind\tlink_target\nf\tfile\t\\N\nj\tsymlink\t[A-Za-z]:/[^\t\n\\]*/t\n\z'
-[windows] [expect:current] exec swath list jt --one-file-system -o onefs
-[windows] [expect:current] dataset onefs 'SELECT key, kind, link_target FROM ds'
-[windows] [expect:current] stdout '\Af\tfile\tNULL\nj\tsymlink\t[A-Za-z]:/[^\t\n\\]*/t\n\z'
-[windows] [expect:current] json onefs/manifest.json extensions.swath.coverage.filters
-[windows] [expect:current] stdout '\A\[{"filter":"one_file_system","value":null}\]\n\z'
+[expect:current] stdout '\Akey\tkind\tlink_target\nf\tfile\t\\N\nj\tsymlink\t[A-Za-z]:/[^\t\n\\]*/t\n\z'
+[expect:current] exec swath list jt --one-file-system -o onefs
+[expect:current] dataset onefs 'SELECT key, kind, link_target FROM ds'
+[expect:current] stdout '\Af\tfile\tNULL\nj\tsymlink\t[A-Za-z]:/[^\t\n\\]*/t\n\z'
+[expect:current] json onefs/manifest.json extensions.swath.coverage.filters
+[expect:current] stdout '\A\[{"filter":"one_file_system","value":null}\]\n\z'
 
 -- tree.spec --
 dir a 2026-01-01T00:00:00Z

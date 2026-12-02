@@ -5,8 +5,8 @@
 mktree t tree.spec
 
 # Linux reads no birth time; macOS and Windows record one.
-[linux] env BORN=\N BORN_US=NULL
-[darwin] env BORN={time} BORN_US={int}
+[linux] env BORN=\N
+[darwin] env BORN={time}
 
 exec swath list t --columns key,kind --no-stats
 cmp stdout want-keys.tsv

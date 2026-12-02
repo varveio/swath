@@ -29,6 +29,7 @@ cmp stderr from-notds.txt
 exits 2 swath du --from-dataset nosuch
 cmp stderr from-nosuch.txt
 ! stdout .
+! exists nosuch
 digests notds
 cmp stdout notds-before.txt
 

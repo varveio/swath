@@ -1,12 +1,28 @@
 # A dataset of a tree with hostile names: its parts' schema, its rows in
 # stored order, its manifest and its run report. Files are never read, so
-# each is accessed at its modification time.
+# each is accessed at its modification time, even after the live listings
+# and totals of local, local-filters and local-du.
 
 mktree t tree.spec
 
+# The live listings and totals of local, local-filters and local-du, first.
+exec swath list t --columns key,kind --no-stats
+exec swath list t --no-dirs --columns key,size,last_modified
+exec swath list t
+exec swath list t --format jsonl --columns key,size,last_modified,kind --no-dirs
+exec swath list t --include '*.txt' --columns key
+exec swath list t --exclude 'ünïcødé/**' --exclude 'a/**' --exclude 'deep/**' --no-dirs --columns key
+exec swath list t --no-dirs --min-size 300 --max-size 4000 --columns key,size
+exec swath list t --include-regex '^a[^/]' --no-header --columns key
+exec swath list t -o rows.tsv --no-dirs --columns key,size,last_modified
+exec swath du t
+exec swath du t -d 1 --apparent-size --format jsonl
+[!windows] exec swath du t -d 1 --format table --apparent-size
+exec swath du t --include '*.txt' --apparent-size --format tsv --no-header
+
 # Linux reads no birth time; macOS and Windows record one.
-[linux] env BORN=\N BORN_US=NULL
-[darwin] env BORN={time} BORN_US={int}
+[linux] env BORN_US=NULL
+[darwin] env BORN_US={int}
 
 exec swath list t -o ds --report report.json
 ! stdout .

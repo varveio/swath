@@ -1,40 +1,42 @@
 # An s3://, gs:// or az:// source naming a prefix lists the keys that start
 # with that string; a trailing slash makes it a directory's.
+# --no-stats: a run over 1.5 s prints closing lines by default, and a
+# loaded runner can take that long even here.
 
 replay --fixture keys.tsv --bucket bkt --protocols s3,gcs,azure
 
-exec swath list s3://bkt/logs --endpoint-url $REPLAY --anonymous --columns key,size
+exec swath list s3://bkt/logs --endpoint-url $REPLAY --anonymous --columns key,size --no-stats
 cmp stdout want-logs.tsv
 ! stderr .
-exec swath list s3://bkt/logs/ --endpoint-url $REPLAY --anonymous --columns key,size
+exec swath list s3://bkt/logs/ --endpoint-url $REPLAY --anonymous --columns key,size --no-stats
 cmp stdout want-logs-slash.tsv
 ! stderr .
-exec swath list s3://bkt/logs2 --endpoint-url $REPLAY --anonymous --columns key,size
+exec swath list s3://bkt/logs2 --endpoint-url $REPLAY --anonymous --columns key,size --no-stats
 cmp stdout want-logs2.tsv
 ! stderr .
 
-exec swath list gs://bkt/logs --endpoint-url $REPLAY/storage/v1/ --anonymous --columns key,size
+exec swath list gs://bkt/logs --endpoint-url $REPLAY/storage/v1/ --anonymous --columns key,size --no-stats
 cmp stdout want-logs.tsv
 ! stderr .
-exec swath list gs://bkt/logs/ --endpoint-url $REPLAY/storage/v1/ --anonymous --columns key,size
+exec swath list gs://bkt/logs/ --endpoint-url $REPLAY/storage/v1/ --anonymous --columns key,size --no-stats
 cmp stdout want-logs-slash.tsv
 ! stderr .
-exec swath list gs://bkt/logs2 --endpoint-url $REPLAY/storage/v1/ --anonymous --columns key,size
+exec swath list gs://bkt/logs2 --endpoint-url $REPLAY/storage/v1/ --anonymous --columns key,size --no-stats
 cmp stdout want-logs2.tsv
 ! stderr .
 
-exec swath list az://replay/bkt/logs --endpoint-url $REPLAY --anonymous --columns key,size
+exec swath list az://replay/bkt/logs --endpoint-url $REPLAY --anonymous --columns key,size --no-stats
 cmp stdout want-logs.tsv
 ! stderr .
-exec swath list az://replay/bkt/logs/ --endpoint-url $REPLAY --anonymous --columns key,size
+exec swath list az://replay/bkt/logs/ --endpoint-url $REPLAY --anonymous --columns key,size --no-stats
 cmp stdout want-logs-slash.tsv
 ! stderr .
-exec swath list az://replay/bkt/logs2 --endpoint-url $REPLAY --anonymous --columns key,size
+exec swath list az://replay/bkt/logs2 --endpoint-url $REPLAY --anonymous --columns key,size --no-stats
 cmp stdout want-logs2.tsv
 ! stderr .
 
 # A prefix no key starts with lists nothing, and says so.
-exec swath list s3://bkt/nothing --endpoint-url $REPLAY --anonymous --columns key,size
+exec swath list s3://bkt/nothing --endpoint-url $REPLAY --anonymous --columns key,size --no-stats
 stdout '\Akey\tsize\n\z'
 cmp stderr want-nothing.txt
 
