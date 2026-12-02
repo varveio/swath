@@ -193,7 +193,10 @@ by key from one snapshot to a later one) and the prefix; `Lookup` reads the key'
 `FoldRows` call, checking their key order: to size a page's child folders, summarize its `KindDir` and
 `KindPrefix` entries as subtree targets. With `SummaryOptions.Split` it also gives each target's `Groups`: its
 totals by storage class, by size band (how many entries and bytes lie in each band `SizeBounds` marks), or by both,
-which recombine to the target's totals. A local inventory has no storage class. A walk or summary sets no limit: a caller stops it by cancelling
+which recombine to the target's totals. A byte total is nil when a counted entry lacks its value or the sum
+overflows; beside it, `KnownBytes` and `KnownAllocatedBytes` add the values the entries have, `SizeMissing` and
+`AllocatedMissing` count the entries without one, and `BytesOverflow` and `AllocatedOverflow` tell an overflow from a
+missing value. A local inventory has no storage class. A walk or summary sets no limit: a caller stops it by cancelling
 its context. An object store's prefix may be any key prefix; a local one is empty or a
 directory key, and a local inventory has no row for its root.
 

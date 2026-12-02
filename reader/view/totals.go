@@ -194,7 +194,7 @@ func int64Of(c seekparquet.ColumnView, i int) optional {
 
 // zeroTotals are the totals of no counted entry.
 func zeroTotals() *listing.Totals {
-	return &listing.Totals{Bytes: new(int64), AllocatedBytes: new(int64)}
+	return &listing.Totals{Bytes: new(int64), KnownBytes: new(int64), AllocatedBytes: new(int64), KnownAllocatedBytes: new(int64)}
 }
 
 // present refuses a column a part lacks or holds with another physical
