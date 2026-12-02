@@ -87,6 +87,10 @@ func TestParseMetadata(t *testing.T) {
 	if r := m.RootDirectory; err != nil || r == nil || r.Dev != nil || r.AllocatedBytes == nil || *r.AllocatedBytes != 0 {
 		t.Fatalf("a known zero allocation %+v, %v", r, err)
 	}
+	// A caller that serialises Metadata gets no member when it is absent.
+	if b, err := json.Marshal(Metadata{}); err != nil || strings.Contains(string(b), "RootDirectory") {
+		t.Fatalf("serialised without root_directory: %s, %v", b, err)
+	}
 
 	// committed_object_bytes 0 is a total (a dataset of empty objects, or of none);
 	// absent is unknown, never 0.

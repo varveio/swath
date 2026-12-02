@@ -598,6 +598,7 @@ func TestReportRootDirectory(t *testing.T) {
 	if err != nil || want.Device == nil || want.AllocatedBytes == nil {
 		t.Fatalf("root facts %+v, %v", want, err)
 	}
+
 	held, err := OpenHeld(dir, "label://root", "", Options{Fields: Stat}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -605,6 +606,7 @@ func TestReportRootDirectory(t *testing.T) {
 	if got := held.Report().RootDirectory; got == nil || got.Device == nil || *got.Device != *want.Device || got.AllocatedBytes == nil || *got.AllocatedBytes != *want.AllocatedBytes {
 		t.Fatalf("held root %+v, want device %d allocation %d", got, *want.Device, *want.AllocatedBytes)
 	}
+
 	below, err := OpenDir(dir, "a/", Options{Fields: Stat})
 	if err != nil {
 		t.Fatal(err)

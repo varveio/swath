@@ -546,6 +546,7 @@ func TestManifestRootDirectory(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		var raw struct {
 			Extensions map[string]map[string]json.RawMessage `json:"extensions"`
 		}
@@ -555,6 +556,7 @@ func TestManifestRootDirectory(t *testing.T) {
 		if got, has := raw.Extensions["swath"]["root_directory"]; has != (c.json != "") || string(got) != c.json {
 			t.Fatalf("root_directory %s (present %v), want %q", got, has, c.json)
 		}
+
 		var back Manifest
 		if err := json.Unmarshal(b, &back); err != nil {
 			t.Fatal(err)
@@ -562,6 +564,7 @@ func TestManifestRootDirectory(t *testing.T) {
 		if !reflect.DeepEqual(back.RootDirectory, c.root) {
 			t.Fatalf("read back %+v, want %+v", back.RootDirectory, c.root)
 		}
+
 		again, err := json.Marshal(back)
 		if err != nil || !bytes.Equal(again, b) {
 			t.Fatalf("rewritten: %v\n%s\n%s", err, again, b)

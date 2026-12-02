@@ -60,7 +60,7 @@ type Metadata struct {
 	// for, read from the directory the listing held. Nil for a remote
 	// source, a root listed by its path, a manifest written before
 	// listings recorded it, and when no fact could be read.
-	RootDirectory *RootDirectory
+	RootDirectory *RootDirectory `json:",omitempty"`
 	// WrittenBy is extensions.swath.written_by: the swath build that wrote
 	// the manifest. Nil for a manifest written before builds recorded it.
 	WrittenBy *WrittenBy
