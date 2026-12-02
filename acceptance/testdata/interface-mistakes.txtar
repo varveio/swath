@@ -1,43 +1,36 @@
-# Each kind of mistake exits with its code and one line on stderr, nothing on
-# stdout: a usage error or a refusal 2, a source that does not exist 1
-# (docs/reference/exit-codes.md). A refusal changes nothing.
+# Each kind of mistake exits with its code and prints nothing on stdout. A
+# usage error exits 2 with a line naming the mistake and one saying where to
+# look; a refusal exits 2 with one line and changes nothing; a source that
+# does not exist exits 1 with one line (docs/reference/exit-codes.md).
 
 exits 2 swath nosuch
 cmp stderr unknown-command
 ! stdout .
 exits 2 swath list --nosuch .
 cmp stderr unknown-flag
-! stdout .
+stdout '\A\z'
 exits 2 swath list
 cmp stderr missing-source
-! stdout .
+stdout '\A\z'
 exits 2 swath list s3://
 stderr '\Aswath: not an s3://bucket\[/prefix\] URL: "s3://"\nSee ''swath list --help''\.\n\z'
-! stdout .
+stdout '\A\z'
 exits 2 swath list ftp://host/x
 stderr '\Aswath: unsupported source ftp://; SOURCE is a local directory or file, [^\n]*\nSee ''swath list --help''\.\n\z'
-! stdout .
+stdout '\A\z'
 
 mkdir t
 exits 2 swath list t --sort-buffer 1KiB -o out
 stderr '\Aswath: --sort-buffer "1KiB": want at least 128KiB\nSee ''swath list --help''\.\n\z'
-! stdout .
+stdout '\A\z'
 ! exists out
 exits 2 swath list t --report -
 stderr '\Aswath: --report - prints the report on stdout, which carries the rows: give --report FILE\nSee ''swath list --help''\.\n\z'
 ! stdout .
 exits 2 swath list t -o x.parquet
 stderr '\Aswath: -o x\.parquet: a dataset is a directory of parts; use a name without \.parquet, or add / to select a directory\nSee ''swath list --help''\.\n\z'
-! stdout .
+stdout '\A\z'
 ! exists x.parquet
-
-exits 1 swath list nosuchdir
-stderr '^swath: nosuchdir: '
-[!windows] cmp stderr no-such-dir
-! stdout .
-exits 1 swath show t
-stderr '\Aswath: t holds neither a dataset nor an interrupted run\n\z'
-! stdout .
 
 exec swath list t -o ds
 exists ds/manifest.json
@@ -46,15 +39,23 @@ cp stdout ds-before.txt
 
 exits 2 swath list t -o ds
 stderr '\Aswath: ds: output directory is not empty \(use --overwrite to replace a previous dataset\)\n\z'
-! stdout .
+stdout '\A\z'
 digests ds
 cmp stdout ds-before.txt
 
 exits 2 swath resume t
 stderr '\Aswath: nothing to resume: no interrupted run in the output directory\n\z'
-! stdout .
+stdout '\A\z'
 digests t
 ! stdout .
+
+exits 1 swath list nosuchdir
+stderr '^swath: nosuchdir: '
+[!windows] cmp stderr no-such-dir
+stdout '\A\z'
+exits 1 swath show t
+stderr '\Aswath: t holds neither a dataset nor an interrupted run\n\z'
+stdout '\A\z'
 
 -- unknown-command --
 swath: unknown command "nosuch"

@@ -1,8 +1,9 @@
 # A dataset swath 0.4.0 wrote stays readable: its rows and manifest, swath
-# show, du --from-dataset, and a resume that has nothing to do and changes
-# nothing. testdata/compat-v040/ holds its manifest, cuts.txt and parts as
-# 0.4.0 wrote them on linux-amd64 from 600 logs/NNNN.gz (2026-01-01) and 600
-# img/NNNN.png (2026-01-02) of 1..600 bytes each, 360,600 bytes in all:
+# show, du --from-dataset, and a resume that has nothing to do. None of them
+# changes a file. testdata/compat-v040/ holds its manifest, cuts.txt and
+# parts as 0.4.0 wrote them on linux-amd64 from 600 logs/NNNN.gz (2026-01-01)
+# and 600 img/NNNN.png (2026-01-02) of 1..600 bytes each, 360,600 bytes in
+# all, with keys.tsv as compat-v040-seed makes it:
 #
 #   swath-replay serve --fixture keys.tsv --bucket bkt --port 0
 #   swath list s3://bkt --endpoint-url http://127.0.0.1:PORT --anonymous --part-max-rows 500 -o v040
@@ -13,6 +14,8 @@ cp $TESTDATA/compat-v040/cuts.txt v040/cuts.txt
 cp $TESTDATA/compat-v040/data/part-00000.parquet v040/data/part-00000.parquet
 cp $TESTDATA/compat-v040/data/part-00001.parquet v040/data/part-00001.parquet
 cp $TESTDATA/compat-v040/data/part-00002.parquet v040/data/part-00002.parquet
+digests v040
+cp stdout v040-before.txt
 
 dataset v040 'SELECT * REPLACE (epoch_us(last_modified) AS last_modified) FROM ds'
 seq want-rows.tsv 600 'img/%04[1]d.png\t%[1]d\t1767312000000000\tNULL\tNULL\tNULL\tNULL\tNULL\tNULL'
@@ -39,12 +42,12 @@ exec swath du --from-dataset v040 -d 1 --format tsv
 cmp stdout want-du.tsv
 [!windows] stderr '\Aswath: totals of the dataset v040, not a live listing: s3://bkt as listed 2026-11-19 10:40:23 UTC \(.*\); complete\n\z'
 [windows] stderr '^swath: totals of the dataset v040, not a live listing: s3://bkt as listed .*; complete$'
-
 digests v040
-cp stdout v040-before.txt
+cmp stdout v040-before.txt
+
 exec swath resume v040
 stdout '\Av040 is already complete: nothing to resume\n\z'
-! stderr .
+stderr '\A\z'
 digests v040
 cmp stdout v040-before.txt
 

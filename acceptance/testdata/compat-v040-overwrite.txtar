@@ -11,7 +11,7 @@ cp $TESTDATA/compat-v040/data/part-00002.parquet v040/data/part-00002.parquet
 seq other.tsv 300 'new/%04[1]d.dat\t%[1]d\t1767398400000000'
 replay --fixture other.tsv --bucket other
 exec swath list s3://other --endpoint-url $REPLAY --anonymous -o v040 --overwrite
-! stdout .
+stdout '\A\z'
 json v040/manifest.json schema_id extensions.swath.source.uri extensions.swath.coverage.complete extensions.swath.committed_object_bytes parts.0.rows
 stdout '\A"swath/s3-objects/v1"\n"s3://other"\ntrue\n45150\n300\n\z'
 ! json v040/manifest.json parts.1
