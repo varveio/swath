@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -570,6 +572,40 @@ func TestSetCurrentRefusesMissingPart(t *testing.T) {
 		}
 	})
 
+	// A part the current snapshot names is not synced again, but it is
+	// still checked: one removed or truncated since is noticed.
+	for _, damage := range []string{"missing", "truncated"} {
+		t.Run(damage+" part of the current snapshot", func(t *testing.T) {
+			_, ds, _, v1, v2 := currentFixture(t)
+			if err := refresh.SetCurrent(ctx, ds, v1, ""); err != nil {
+				t.Fatal(err)
+			}
+			kept := map[string]bool{}
+			for _, p := range refreshPartsOf(t, ds, v2) {
+				kept[p] = true
+			}
+			v1Parts := refreshPartsOf(t, ds, v1)
+			i := slices.IndexFunc(v1Parts, func(p string) bool { return kept[p] })
+			if i < 0 {
+				t.Fatal("v2 names no patch part of v1")
+			}
+			part := filepath.Join(ds, filepath.FromSlash(v1Parts[i]))
+			if damage == "missing" {
+				if err := os.Remove(part); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(part, []byte("short"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := refresh.SetCurrent(ctx, ds, v2, v1); err == nil {
+				t.Fatalf("SetCurrent succeeded with a %s part v1 names", damage)
+			}
+			if got, err := refresh.Current(ctx, ds); err != nil || got != v1 {
+				t.Fatalf("Current after the refused SetCurrent = (%q, %v), want (%q, nil)", got, err, v1)
+			}
+		})
+	}
+
 	t.Run("missing initial part on rollback", func(t *testing.T) {
 		_, ds, initial, _, _ := currentFixture(t)
 		parts := openDataset(t, ds, initial).Metadata().Manifest.Files()
@@ -902,5 +938,146 @@ func TestCurrentConcurrentWithSetCurrent(t *testing.T) {
 
 	for err := range errCh {
 		t.Fatal(err)
+	}
+}
+
+// TestSetCurrentSyncsOnlyNewParts sets CURRENT after each of 40 versions,
+// each refreshing a directory of its own so that every version still names
+// the patch parts before it, and checks that each call syncs exactly the
+// parts new to its version, not a set growing with the version count.
+func TestSetCurrentSyncsOnlyNewParts(t *testing.T) {
+	ctx := context.Background()
+	const versions = 40
+	root := filepath.Join(t.TempDir(), "tree")
+	for i := range versions {
+		mk(t, root, fmt.Sprintf("d%02d/x", i))
+	}
+	ds := listTree(t, root)
+	src := openSource(t, root)
+
+	var synced []string
+	restore := faults.SetIO(func(op, name string, _ []byte) (int, error) {
+		if op == "sync" && strings.HasSuffix(name, ".parquet") {
+			synced = append(synced, filepath.Base(name))
+		}
+		return 0, nil
+	})
+	defer restore()
+
+	cur, base, total := "", initialDigest(t, ds), 0
+	named := map[string]bool{}
+	for i := range versions {
+		dir := fmt.Sprintf("d%02d/", i)
+		mk(t, root, dir+"y")
+		next := prepare(t, src, ds, base, dir).ManifestSHA256
+		var added []string
+		parts := refreshPartsOf(t, ds, next)
+		for _, p := range parts {
+			if !named[p] {
+				added = append(added, path.Base(p))
+			}
+		}
+		synced = nil
+		if err := refresh.SetCurrent(ctx, ds, next, cur); err != nil {
+			t.Fatalf("version %d: SetCurrent: %v", i+1, err)
+		}
+		slices.Sort(added)
+		slices.Sort(synced)
+		if !slices.Equal(synced, added) {
+			t.Fatalf("version %d of %d parts: SetCurrent synced %d parts %v, want the %d new to it %v", i+1, len(parts), len(synced), synced, len(added), added)
+		}
+		total += len(synced)
+		named = map[string]bool{}
+		for _, p := range parts {
+			named[p] = true
+		}
+		cur, base = next, next
+	}
+	t.Logf("%d versions: SetCurrent opened %d part files, the last version naming %d patch parts", versions, total, len(named))
+}
+
+// TestClearCurrent removes CURRENT when it names the snapshot expected or
+// is malformed, which SetCurrent refuses to replace, and leaves one that
+// names another snapshot or is not a regular file.
+func TestClearCurrent(t *testing.T) {
+	ctx := context.Background()
+	_, ds, initial, v1, v2 := currentFixture(t)
+	currentPath := filepath.Join(ds, dataset.CurrentName)
+
+	if err := refresh.ClearCurrent(ctx, ds, "v1"); !errors.Is(err, listing.ErrInvalidRequest) {
+		t.Fatalf("ClearCurrent with a malformed digest = %v, want ErrInvalidRequest", err)
+	}
+	if err := refresh.ClearCurrent(ctx, ds, v1); err != nil {
+		t.Fatalf("ClearCurrent without CURRENT = %v, want nil", err)
+	}
+	if err := refresh.SetCurrent(ctx, ds, v1, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"", v2} {
+		if err := refresh.ClearCurrent(ctx, ds, expected); !errors.Is(err, refresh.ErrCurrentChanged) {
+			t.Fatalf("ClearCurrent(%q) with CURRENT at v1 = %v, want ErrCurrentChanged", expected, err)
+		}
+		if got, err := refresh.Current(ctx, ds); err != nil || got != v1 {
+			t.Fatalf("Current after a refused ClearCurrent = (%q, %v), want (%q, nil)", got, err, v1)
+		}
+	}
+	if err := refresh.ClearCurrent(ctx, ds, v1); err != nil {
+		t.Fatalf("ClearCurrent(v1): %v", err)
+	}
+	if _, err := os.Lstat(currentPath); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("CURRENT after ClearCurrent: %v, want it absent", err)
+	}
+	if got := openCurrentDataset(t, ds).Metadata().Manifest.ManifestSHA256; got != initial {
+		t.Fatalf("OpenDir after ClearCurrent opened %s, want initial %s", got, initial)
+	}
+	if _, err := os.Lstat(filepath.Join(ds, "manifests", v1+".json")); err != nil {
+		t.Fatalf("ClearCurrent removed v1's manifest: %v", err)
+	}
+
+	malformed := []byte("not a snapshot\n")
+	if err := os.WriteFile(currentPath, malformed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := refresh.SetCurrent(ctx, ds, v2, ""); !errors.Is(err, dataset.ErrInvalidCurrent) {
+		t.Fatalf("SetCurrent over a malformed CURRENT = %v, want ErrInvalidCurrent", err)
+	}
+	if b, err := os.ReadFile(currentPath); err != nil || !bytes.Equal(b, malformed) {
+		t.Fatalf("CURRENT after the refused SetCurrent = (%q, %v), want %q", b, err, malformed)
+	}
+	if err := refresh.ClearCurrent(ctx, ds, v1); err != nil {
+		t.Fatalf("ClearCurrent of a malformed CURRENT: %v", err)
+	}
+	if _, err := os.Lstat(currentPath); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("malformed CURRENT after ClearCurrent: %v, want it absent", err)
+	}
+	if err := refresh.SetCurrent(ctx, ds, v2, ""); err != nil {
+		t.Fatalf("SetCurrent after clearing a malformed CURRENT: %v", err)
+	}
+
+	if err := os.Remove(currentPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(currentPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := refresh.ClearCurrent(ctx, ds, ""); !errors.Is(err, dataset.ErrUnsafeLayout) {
+		t.Fatalf("ClearCurrent of a directory CURRENT = %v, want ErrUnsafeLayout", err)
+	}
+	if fi, err := os.Lstat(currentPath); err != nil || !fi.IsDir() {
+		t.Fatalf("directory CURRENT after a refused ClearCurrent: %v", err)
+	}
+
+	if err := os.Remove(currentPath); err != nil {
+		t.Fatal(err)
+	}
+	bindSocketOrSkip(t, currentPath)
+	if err := refresh.SetCurrent(ctx, ds, v2, ""); !errors.Is(err, dataset.ErrUnsafeLayout) {
+		t.Fatalf("SetCurrent over a socket CURRENT = %v, want ErrUnsafeLayout", err)
+	}
+	if err := refresh.ClearCurrent(ctx, ds, ""); !errors.Is(err, dataset.ErrUnsafeLayout) {
+		t.Fatalf("ClearCurrent of a socket CURRENT = %v, want ErrUnsafeLayout", err)
+	}
+	if fi, err := os.Lstat(currentPath); err != nil || fi.Mode().Type() != fs.ModeSocket {
+		t.Fatalf("socket CURRENT after a refused ClearCurrent: %v", err)
 	}
 }

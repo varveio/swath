@@ -16,7 +16,7 @@ The library is **experimental**: it is implemented and tested, but its API may c
 | `github.com/varveio/swath/source/gcs` | `Open`, which opens a Google Cloud Storage bucket as a `Source` ([Google Cloud Storage](#google-cloud-storage)) |
 | `github.com/varveio/swath/source/azblob` | `Open`, which opens an Azure Blob Storage container as a `Source` ([Azure Blob Storage](#azure-blob-storage)) |
 | `github.com/varveio/swath/source/local` | `Open`, which opens a directory the program opened as a `Source` ([A local directory](#a-local-directory)) |
-| `github.com/varveio/swath/refresh` | `Prepare`, which lists one directory of a saved local listing, or one key prefix of a saved bucket listing, again and writes a new snapshot of the listing with those rows replaced ([Refresh part of a saved listing](#refresh-part-of-a-saved-listing)); `Current` and `SetCurrent`, which read and atomically update the dataset's `CURRENT` snapshot pointer; `Prune`, which removes the snapshots and parts a program no longer keeps ([Prune a listing's snapshots](#prune-a-listings-snapshots)) |
+| `github.com/varveio/swath/refresh` | `Prepare`, which lists one directory of a saved local listing, or one key prefix of a saved bucket listing, again and writes a new snapshot of the listing with those rows replaced ([Refresh part of a saved listing](#refresh-part-of-a-saved-listing)); `Current`, `SetCurrent` and `ClearCurrent`, which read, atomically update and remove the dataset's `CURRENT` snapshot pointer; `Prune`, which removes the snapshots and parts a program no longer keeps ([Prune a listing's snapshots](#prune-a-listings-snapshots)) |
 | `github.com/varveio/swath/command` | `Main`, the whole `swath` command line as a function ([Run the command line](#run-the-command-line)); `List`, one `swath list` run from typed options ([Run a listing from Go](#run-a-listing-from-go)), of a directory the program holds open too ([A directory the program holds open](#a-directory-the-program-holds-open)) |
 | `github.com/varveio/swath/reader/listing` | the requests, results, entries, evidence and error classes ([the listing contract](../reader/README.md#the-listing-contract)) |
 | `github.com/varveio/swath/reader/du` | `New`, a `Tally` that sums a walk's entries per key prefix by du's rules ([Sum a walk as du does](#sum-a-walk-as-du-does)) |
@@ -514,8 +514,8 @@ writes a listing's parts. `Prepare` writes those parts and a complete manifest n
 snapshot keeps, as row ranges of them (SeekParquet's row-range entries). No file of the listing changes, the
 snapshot it started from still opens, and the new snapshot is not current until the program promotes it with
 `SetCurrent` (or records its digest).
-The saved listing is a local directory whatever its source. `Prepare`, `Current`, `SetCurrent` and `Prune` run on
-Linux, macOS and Windows, for every source a listing lists there, and a snapshot they wrote opens with
+The saved listing is a local directory whatever its source. `Prepare`, `Current`, `SetCurrent`, `ClearCurrent` and
+`Prune` run on Linux, macOS and Windows, for every source a listing lists there, and a snapshot they wrote opens with
 `reader.OpenDirSnapshot` (or `reader.OpenDir` once `SetCurrent` promotes it) on every platform.
 
 ```go
@@ -645,7 +645,16 @@ of its kind.
   dataset directory (SNAPSHOT-5, SNAPSHOT-6). When `manifestSHA256` is the digest of `manifest.json` itself (a
   rollback to the initial snapshot), `SetCurrent` durably installs `manifest.json`'s bytes at
   `manifests/<sha256>.json` before updating `CURRENT` so readers following `CURRENT` always find
-  `manifests/<sha256>.json` (SNAPSHOT-2).
+  `manifests/<sha256>.json` (SNAPSHOT-2). Every referenced part's path (SNAPSHOT-1) and its presence and size on
+  disk are checked, but only the patch parts new to `manifestSHA256` are synced: a part the snapshot
+  `expectedCurrent` names at the same path and size was synced when `CURRENT` was set to that snapshot, so setting
+  `CURRENT` after each new version opens only the parts the version adds, not those it keeps.
+- **Clearing `CURRENT`.** `refresh.ClearCurrent(ctx, ds, expectedCurrent)` removes `CURRENT` under the same lock,
+  so readers open `manifest.json` again, when `CURRENT` names `expectedCurrent` or is malformed (a regular file
+  that names no snapshot, which `SetCurrent` refuses to replace), and syncs the dataset directory. A `CURRENT`
+  already absent is no error; one that names another snapshot (any, when `expectedCurrent` is `""`) fails with
+  `refresh.ErrCurrentChanged`, and one that is not a regular file is refused, both left as they are. It removes
+  no snapshot or part: `Prune` removes what nothing kept names afterwards.
 - **Reading a snapshot.** `reader.Open`, `reader.OpenDir`, `view.OpenDir`, `swath show` and
   `swath du --from-dataset` follow `CURRENT`: they open `manifests/<sha256>.json` verified against its digest, or
   `manifest.json` when `CURRENT` does not exist; a malformed `CURRENT`, missing snapshot or mismatched digest is

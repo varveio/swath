@@ -45,6 +45,19 @@ func (d *Dir) Close() error { return d.root.Close() }
 // Sync makes the directory's entries durable (SyncDirIn).
 func (d *Dir) Sync() error { return SyncDirIn(d.root, ".") }
 
+// RemoveCurrent removes CURRENT from d, refusing anything but a regular
+// file (ErrUnsafeLayout), and syncs d; a CURRENT already gone is no error.
+// The caller holds d's lock and has read CURRENT under it.
+func (d *Dir) RemoveCurrent() error {
+	if _, err := NeedIn(d.root, CurrentName, false, true); err != nil {
+		return err
+	}
+	if err := d.root.Remove(CurrentName); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return d.Sync()
+}
+
 // Held checks that path, resolved now, names the directory d holds: one
 // renamed away or replaced since d was opened is not it. Code that must
 // reach d by a pathname (a spill directory's) asks before each use.

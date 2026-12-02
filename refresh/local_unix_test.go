@@ -30,3 +30,11 @@ func openSource(t *testing.T, root string) *source.Source {
 	t.Cleanup(func() { src.Close() })
 	return src
 }
+
+// bindSocketOrSkip leaves a Unix-domain socket's name at p.
+func bindSocketOrSkip(t *testing.T, p string) {
+	t.Helper()
+	if err := bindSocket(t, p); err != nil {
+		t.Fatal(err)
+	}
+}
