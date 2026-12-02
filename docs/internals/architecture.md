@@ -112,10 +112,11 @@ command does, and only the providers the program links itself: with `source/loca
 writer's own publication: `dataset.Dir`, the directory opened once as an `os.Root`, and its `Sub`, a directory of it
 opened as one of its own (not through a link), whose `Install` creates a file under a name it keeps (a hard link,
 never a replacement, an existing file verified by its bytes) and syncs the directories with `SyncDirIn`, which
-flushes them on Windows as the listing writer does. `refresh.Current`, `refresh.SetCurrent` and `refresh.Prune`
-coordinate updates to the `CURRENT` snapshot pointer through `dataset.Dir.Lock` (`.swath/lock`), `ReadCurrent`,
-`ReplaceCurrent` and `CleanCurrentTemps`, and `swath show` and `swath du --from-dataset` follow `CURRENT` through
-SeekParquet's `OpenDir` and `reader.OpenDir`. It runs on Linux, macOS and Windows.
+flushes them on Windows as the listing writer does. `refresh.Current`, `refresh.SetCurrent`, `refresh.ClearCurrent`
+and `refresh.Prune` coordinate updates to the `CURRENT` snapshot pointer through `dataset.Dir.Lock` (`.swath/lock`),
+`ReadCurrent`, `ReplaceCurrent`, `RemoveCurrent` and `CleanCurrentTemps`, and `swath show` and
+`swath du --from-dataset` follow `CURRENT` through SeekParquet's `OpenDir` and `reader.OpenDir`. It runs on Linux,
+macOS and Windows.
 
 `Source.Walk` lists a prefix flat. A store (`live.Store`) builds a provider of its own for each call,
 over its shared client (S3's, GCS's and Azure's `Live.Walk`: the range engine with no seed and no probes, Azure's

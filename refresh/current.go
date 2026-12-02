@@ -60,11 +60,15 @@ func Current(ctx context.Context, datasetDir string) (string, error) {
 // directory's exclusive lock (.swath/lock) and checks CURRENT against
 // expectedCurrent before opening manifestSHA256 so a stale CAS returns
 // ErrCurrentChanged even if the candidate was pruned. It verifies both
-// manifest.json and manifestSHA256 (SNAPSHOT-1 forbidden part paths,
-// regular-file presence and size of every referenced part under the
-// dataset directory, and durability of newly added patch parts and the
-// target manifest per SNAPSHOT-5), installs manifests/<manifestSHA256>.json
-// on rollback to manifest.json, and updates CURRENT atomically.
+// manifest.json and manifestSHA256 (SNAPSHOT-1 forbidden part paths of
+// every part, and regular-file presence and size under the dataset
+// directory of every part new to manifestSHA256), makes the patch parts
+// new to it and the target manifest durable (SNAPSHOT-5), installs
+// manifests/<manifestSHA256>.json on rollback to manifest.json, and
+// updates CURRENT atomically. A part is new unless the snapshot
+// expectedCurrent names it at the same path and size: that part was
+// checked and made durable when CURRENT was set to expectedCurrent, so
+// the work grows with the parts a version adds, not with its versions.
 //
 // Malformed arguments fail with listing.ErrInvalidRequest before any I/O.
 // A CURRENT mismatch returns an error matching ErrCurrentChanged; a
@@ -141,7 +145,11 @@ func SetCurrent(ctx context.Context, datasetDir, manifestSHA256, expectedCurrent
 	for _, f := range initialFiles {
 		initialPaths[f.Path] = true
 	}
+	durable := durableParts(ctx, d, expectedCurrent)
 	for _, f := range snapFiles {
+		if size, ok := durable[f.Path]; ok && size == f.Bytes {
+			continue
+		}
 		fi, _, err := d.StatPathChain(f.Path)
 		if err != nil {
 			return fmt.Errorf("refresh: snapshot %s part %s: %w", manifestSHA256, f.Path, err)
@@ -177,6 +185,86 @@ func SetCurrent(ctx context.Context, datasetDir, manifestSHA256, expectedCurrent
 		if errors.Is(err, dataset.ErrCurrentMismatch) {
 			return fmt.Errorf("%w: %w", ErrCurrentChanged, err)
 		}
+		return fmt.Errorf("refresh: %w", err)
+	}
+	return nil
+}
+
+// durableParts maps each part the snapshot digest names to its size: the
+// parts SetCurrent checked and synced when it set CURRENT to digest. It is
+// empty for an empty digest, and for one that does not open, whose parts
+// SetCurrent then checks as it checks a new snapshot's.
+func durableParts(ctx context.Context, d *dataset.Dir, digest string) map[string]int64 {
+	if digest == "" {
+		return nil
+	}
+	snap, err := reader.OpenSnapshot(ctx, d.Source(), digest, seekparquet.OpenOptions{})
+	if err != nil {
+		return nil
+	}
+	defer snap.Close()
+	sizes := map[string]int64{}
+	for _, f := range snap.Metadata().Manifest.Files() {
+		sizes[f.Path] = f.Bytes
+	}
+	return sizes
+}
+
+// ClearCurrent removes datasetDir's CURRENT snapshot pointer, so that
+// readers open the listing as first written (manifest.json), when CURRENT
+// names expectedCurrent or is malformed (a regular file that names no
+// snapshot), and syncs the dataset directory; a CURRENT already absent is
+// no error. Like SetCurrent, it first verifies that datasetDir holds a
+// valid initial Swath manifest.json without creating .swath/, then holds
+// the dataset directory's exclusive lock (.swath/lock). A CURRENT that
+// names another snapshot (any, when expectedCurrent is empty) returns an
+// error matching ErrCurrentChanged, and a non-regular one an error
+// wrapping dataset.ErrUnsafeLayout, both leaving CURRENT as it is. No
+// snapshot or part is removed: Prune removes what nothing kept names.
+//
+// Malformed arguments fail with listing.ErrInvalidRequest before any I/O.
+func ClearCurrent(ctx context.Context, datasetDir, expectedCurrent string) error {
+	if datasetDir == "" {
+		return fmt.Errorf("%w: no dataset directory", listing.ErrInvalidRequest)
+	}
+	if expectedCurrent != "" && !isDigest(expectedCurrent) {
+		return fmt.Errorf("%w: expectedCurrent must be empty or 64 lowercase hex digits, not %q", listing.ErrInvalidRequest, expectedCurrent)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	d, err := dataset.OpenDir(datasetDir)
+	if err != nil {
+		return fmt.Errorf("refresh: the dataset directory: %w", err)
+	}
+	defer d.Close()
+
+	if err := verifySwathRoot(ctx, d); err != nil {
+		return err
+	}
+	lock, err := d.Lock(ctx)
+	if err != nil {
+		return fmt.Errorf("refresh: %w", err)
+	}
+	defer lock.Release()
+
+	got, exists, err := d.ReadCurrent()
+	switch {
+	case errors.Is(err, dataset.ErrInvalidCurrent): // names no snapshot
+	case err != nil:
+		return fmt.Errorf("refresh: %w", err)
+	case !exists:
+		return nil
+	default:
+		if err := checkCurrentPrecondition(got, exists, expectedCurrent); err != nil {
+			return err
+		}
+	}
+	if err := lock.Verify(); err != nil {
+		return fmt.Errorf("refresh: %w", err)
+	}
+	if err := d.RemoveCurrent(); err != nil {
 		return fmt.Errorf("refresh: %w", err)
 	}
 	return nil

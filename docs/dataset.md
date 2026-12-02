@@ -50,9 +50,9 @@ inventory/run.json
   `reader.OpenDir`, `swath show` and `swath du --from-dataset` follow; a malformed `CURRENT`, missing snapshot or
   mismatched digest is refused without falling back to `manifest.json`. Without `CURRENT`, readers open
   `manifest.json`. `refresh.SetCurrent` updates `CURRENT` atomically (and on rollback to `manifest.json`, installs
-  its bytes at `manifests/<sha256>.json` first), `refresh.Prune` keeps `manifest.json`, `CURRENT` and the snapshot
-  `CURRENT` names (cleaning leftover `.CURRENT.*.tmp` files), and `swath list --overwrite` removes `CURRENT`,
-  `manifests/` and `patches/` when replacing a dataset.
+  its bytes at `manifests/<sha256>.json` first), `refresh.ClearCurrent` removes it, `refresh.Prune` keeps
+  `manifest.json`, `CURRENT` and the snapshot `CURRENT` names (cleaning leftover `.CURRENT.*.tmp` files), and
+  `swath list --overwrite` removes `CURRENT`, `manifests/` and `patches/` when replacing a dataset.
 
 The dataset is a [SeekParquet](https://github.com/varveio/seekparquet) dataset
 ([format 1](https://github.com/varveio/seekparquet/blob/go/v0.2.0/spec/format-1.md)), so DuckDB, pandas, Spark or any Parquet reader reads the parts, and a SeekParquet reader can seek by key.
