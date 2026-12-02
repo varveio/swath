@@ -19,6 +19,23 @@ Any change under `acceptance/`, an addition as much as an edit or a deletion, ne
 changes with the reason. The suite exists to notice when swath's behaviour changes; editing it in the same
 change that changes swath defeats that.
 
+### Writing a scenario
+
+Write it for a person to read:
+
+- **One behaviour per file,** named for it, with its family as a prefix (`local-links`, `interface-mistakes`).
+  A failing name then says what broke.
+- **Short.** Open with one or two plain sentences, and comment only what the commands cannot say: what the
+  fixture holds, why a platform differs, which pull request changed an expectation.
+- **Setup in view.** Repeat the few setup lines in each file rather than hide them; a fixture shared byte
+  for byte goes in a directory under `testdata/` (`compat-v040/`, `resume/`).
+- **Whole output.** Compare with `cmp` or `cmpform` against a want file at the file's foot, and a short
+  message with one `stderr '\A…\z'` pattern. Keep a line pattern only where one line matters among many.
+- **Timing intact.** In scenarios that stop, signal, kill or close a pipe, the server's ceilings, the waits
+  and the order are the behaviour under test.
+- **Expected values from the input.** They follow from how the scenario built its tree, key list or
+  dataset, never from asking swath; there is no update flag.
+
 ## Running it
 
 ```bash
@@ -51,20 +68,44 @@ script: commands as a user types them, then the files they use.
 
 | Scenario | What it checks |
 |---|---|
-| `interface` | the version line, the commands, the options the other scenarios use, and the exit code and message of each kind of mistake |
-| `local` | a tree with hostile names (spaces, non-ASCII, byte-order traps, an empty directory, a hard link, a symbolic link, a non-UTF-8 name on Linux, a path over 260 characters) as text, totals and a dataset |
-| `local-permissions` | an unreadable directory: exit 3, the entries left out, the dataset's coverage (not on Windows) |
-| `s3-replay`, `gcs-replay`, `azure-replay` | a key list served over each provider's API: the listing equals it exactly and in byte order, filters, columns, formats, totals, the dataset's schema, rows, manifest and report |
-| `deadline-resume` | a run stopped by `--max-duration` (exit 124) after committing parts, then resumed, gives the same parts byte for byte as a run never stopped, listing after the last saved key; a new run over the interrupted one is refused before it sends a request |
-| `resume-kill` | a run killed outright (SIGKILL; TerminateProcess on Windows) once a part is in `data/`: `swath show`, then `swath resume` gives the same parts as a run never stopped, listing after the last saved key |
-| `signals` | SIGINT, SIGTERM and SIGHUP (Unix): exit by the signal, `error.json` with 130, 143 or 129, then a resume as in `resume-kill` |
-| `resume-spill` | a resume reads back the stopped run's sealed durable spill (only its report's `replayed_rows` says so), lists after the last saved key, and gives the same parts as a run never stopped; the server's ceiling makes the stop land before the listing could end |
-| `early-close` | a reader that closes the pipe (`\| head`): exit 0, nothing on stderr, the report's `downstream_closed`, and the server never asked for the last page |
-| `prefix` | `s3://`, `gs://` and `az://` sources naming a prefix list the keys that start with that string (a trailing slash makes it a directory's), with nothing on stderr; a local directory with and without a trailing separator, a file and a symbolic link as SOURCE |
-| `local-options` | `--metadata names`, `stat`, `statx` (Linux), `--no-link-target`, `--max-prefixes`, `--max-inodes`, `--allocated`, `--one-file-system` with a junction (Windows) and `--work-dir` on a local tree |
+| `interface` | the version line (and `version`, `-V`), `swath-replay`'s version, the commands in order and the global options, bare `swath` printing what `-h` prints, and `--log-format json`'s one event per line |
+| `interface-commands` | each command's help (usage lines and the options the other scenarios use, `help list` = `list --help`) and the bash completion script, which bash can parse |
+| `interface-mistakes` | each kind of mistake: a usage error or a refusal exits 2, a missing source 1, each with its one message and nothing on stdout; a refusal changes nothing |
+| `local` | a tree with hostile names (spaces, non-ASCII, byte-order traps, an empty directory) listed as TSV, JSONL and a text file in unsigned byte order, a path over 260 characters, a non-UTF-8 name on Linux |
+| `local-filters` | `--include`, `--exclude`, `--min-size`/`--max-size` and `--include-regex` select rows, and `swath du` with a filter totals only the files it keeps |
+| `local-du` | `swath du` of a local tree as TSV, JSONL by first-level directory and a table, with the figure that leads |
+| `local-dataset` | a dataset of a local tree: its parts' schema, rows in stored order, manifest, run report and `run.json` |
+| `local-dataset-read` | `swath show` and `swath du --from-dataset` on a dataset of a local tree |
+| `local-overwrite` | a non-empty output directory is refused (exit 2) and left as it was; `--overwrite` replaces the dataset |
+| `local-links` | a hard-linked file counted once by `swath du` and under each name with `-l` (not on Windows); a symbolic link listed with its target |
+| `local-options` | `--metadata names`, `stat`, `statx` (Linux) and `--no-link-target`: what the listing reads, and what each dataset records as collected |
+| `local-options-one-file-system` | `--one-file-system` with a junction (Windows only) |
+| `local-options-limits` | `swath du` past `--max-prefixes` or `--max-inodes` fails with exit 1 and its cause; a bound high enough passes |
+| `local-options-allocated` | `--allocated` leads with the space on disk; it is refused with `--metadata names` and with `-A` |
+| `local-options-work-dir` | `--work-dir` with a local dataset is refused (exit 2) and nothing is created |
+| `local-permissions` | an unreadable directory: `swath du` and `swath list` exit 3 and name the entries left out (not on Windows) |
+| `local-permissions-dataset` | a dataset of a tree with an unreadable directory: exit 3, its coverage, `swath show`, `du --from-dataset`, then a full listing once the permission is fixed (not on Windows) |
+| `prefix` | `s3://`, `gs://` and `az://` sources naming a prefix list the keys that start with that string (a trailing slash makes it a directory's), with nothing on stderr; a prefix that matches no key warns |
+| `prefix-du` | `swath du` below a prefix: the key equal to the prefix counts only in the total, and the first level groups the rest by the next slash |
+| `prefix-dataset` | a dataset of a prefix holds its keys and records the prefix as its scope |
+| `prefix-local` | a local SOURCE is a path: a directory with and without a trailing separator, a file, and a symbolic link that is never followed |
+| `errors` | `show`, `resume` and `du --from-dataset` on what is not a dataset or does not exist: each exit code, its one message, nothing on stdout, nothing changed |
+| `errors-missing-source` | a source that does not exist: exit 1, one message, no output created |
+| `errors-output-dir` | `--report` into a missing directory is refused (exit 2); an output into an unwritable directory fails (exit 1) and creates nothing (not on Windows) |
+| `s3-replay`, `gcs-replay`, `azure-replay` | a key list served over each provider's API: the listing equals it exactly and in byte order, filters and columns select from it, totals agree with it |
+| `s3-replay-dataset`, `gcs-replay-dataset`, `azure-replay-dataset` | the same key list listed into a dataset: its schema, rows, manifest, parts and report, `swath show`, and `du --from-dataset` naming the listing |
 | `s3-owner` | `--s3-fetch-owner` fills the owner columns from the server and leaves the others as listed, and their absence leaves them null (the replay server serves no versioned listing and no Azure metadata, so `--all-versions` and `--azure-fetch-*` are not checked) |
-| `errors` | the first errors a new user meets offline: `show`, `resume` and `du --from-dataset` on what is not a dataset, a missing source, `--report` into a missing directory, an output into an unwritable one: each exit code, its one message and nothing on stdout |
-| `compat-v040` | a dataset written by 0.4.0 (`testdata/compat-v040/`, provenance in the script) is read by `swath show`, `swath du --from-dataset` and `--seed-from`, and replaced by `--overwrite` |
+| `compat-v040` | a dataset written by 0.4.0 (`testdata/compat-v040/`, provenance in the script) is read as written by DuckDB, `swath show` and `swath du --from-dataset`, and `swath resume` has nothing to do and changes nothing |
+| `compat-v040-seed` | `--seed-from` the 0.4.0 dataset reads its cut file and lists the same rows |
+| `compat-v040-overwrite` | `--overwrite` replaces the 0.4.0 dataset in place with another bucket's listing, leaving none of its rows or parts |
+| `early-close` | a reader that closes the pipe (`\| head`): exit 0, nothing on stderr, the report's `downstream_closed`, and the server never asked for the last page |
+| `deadline-resume` | a run stopped by `--max-duration` (exit 124) after committing parts: its whole stderr, report, `error.json`, `swath show` and `show -v`, then a resume that gives the same parts byte for byte as a run never stopped, listing after the last saved key, and a second resume that has nothing to do and changes nothing |
+| `deadline-resume-refused` | a new run into the directory of a run stopped by `--max-duration` is refused (exit 2, one message) before it sends a request, and changes no file there |
+| `resume-kill` | a run killed outright (SIGKILL; TerminateProcess on Windows) once a part is in `data/`: the whole `swath show` before and after, then `swath resume` gives the same parts as a run never stopped, listing after the last saved key |
+| `signals` | SIGINT (Unix): exit by the signal, `error.json` with 130 and `sigint`, the whole `swath show` of the interrupted run, then a resume that lists after the last saved key and gives the same parts as a run never stopped |
+| `signals-sigterm` | SIGTERM (Unix): as `signals`, with 143 and `sigterm` |
+| `signals-sighup` | SIGHUP (Unix): as `signals`, with 129 and `sighup` |
+| `resume-spill` | a resume reads back the stopped run's sealed durable spill (only its report's `replayed_rows` says so), lists after the last saved key, and gives the same parts as a run never stopped; the server's ceiling makes the stop land before the listing could end |
 
 Commands beside testscript's own:
 
@@ -119,7 +160,7 @@ bytes, an allocation total over one), the form is `{pos}`, so a zero there fails
 flags `-no-init -batch -bail -list -noheader -nullvalue -separator`. Rows come back in the order the table was
 built in, the manifest's part order and each part's row order.
 
-The resume scenarios also run the CLI themselves (`exec duckdb`, their `saved.sql` and `witness.sql` on stdin,
+The resume scenarios also run the CLI themselves (`exec duckdb`, `testdata/resume/saved.sql` and `witness.sql`, which the resume scenarios share, on stdin,
 `-cmd 'SET VARIABLE run = ...'`), and rely on `getvariable`, `read_parquet` of a glob, `COPY ... TO` a Parquet file,
 `read_text`, `string_split`, `unnest`, `regexp_extract`, `nullif`, `coalesce`, `greatest` and string comparison in
 byte order.
