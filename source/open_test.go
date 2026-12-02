@@ -148,8 +148,8 @@ func TestDescribeS3(t *testing.T) {
 // TestPlacementFailureDetailsWithoutAnswer: a placement failure that had no
 // answer gives status 0 through wrapping, and keeps its class sentinel and
 // its DNS flags; one joined after another failure gives its own details;
-// any other error, an observer's or one with a look-alike method included,
-// gives false.
+// any other error, an observer's, one with a look-alike method and one
+// whose As answers for a saved placement failure included, gives false.
 func TestPlacementFailureDetailsWithoutAnswer(t *testing.T) {
 	expired, cancel := context.WithDeadline(context.Background(), time.Time{})
 	defer cancel()
@@ -168,6 +168,9 @@ func TestPlacementFailureDetailsWithoutAnswer(t *testing.T) {
 		{"observer attempt", objhttp.AttemptError(&objhttp.Failure{Status: 403, Class: objhttp.ClassAccessDenied, Cause: dns}, "S3"), source.PlacementFailure{}, false},
 		{"other error", fmt.Errorf("%w: example", listing.ErrUnavailable), source.PlacementFailure{}, false},
 		{"look-alike", lookalike{}, source.PlacementFailure{}, false},
+		{"As answering for a saved failure", forwarder{objhttp.PlacementError(
+			&objhttp.Failure{Status: 503, Transient: true, Cause: dns}, "GCS",
+		)}, source.PlacementFailure{}, false},
 		{"joined after an attempt", errors.Join(
 			objhttp.AttemptError(&objhttp.Failure{Status: 403, Class: objhttp.ClassAccessDenied, Cause: dns}, "S3"),
 			objhttp.PlacementError(&objhttp.Failure{Status: 503, Class: objhttp.ClassThrottle, Transient: true, Cause: dns}, "S3"),
@@ -211,3 +214,11 @@ func (lookalike) Error() string { return "look-alike" }
 func (lookalike) PlacementFailure() (int, string, bool, bool) {
 	return 403, string(source.FailureAccessDenied), false, true
 }
+
+// forwarder is an unrelated error, wrapping nothing, whose As answers for
+// a saved error.
+type forwarder struct{ saved error }
+
+func (forwarder) Error() string { return "forwarder" }
+
+func (f forwarder) As(target any) bool { return errors.As(f.saved, target) }

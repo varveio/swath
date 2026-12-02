@@ -57,35 +57,34 @@ type marked struct {
 func (m marked) Unwrap() error        { return m.error }
 func (m marked) Is(target error) bool { return target == m.mark }
 
-// Placement marks err, the sanitized failure of a placement request, with
-// its numeric status, class and transience for PlacementDetails. It reads
-// as err: the same message and errors.Unwrap, and errors.As finds what
-// err's chain holds.
-func Placement(err error, status int, class string, transient bool) error {
-	return &placement{err, status, class, transient}
-}
+// PlacementOf reads one node of an error tree: the status, class and
+// transience of the sanitized placement failure the node is, and false
+// for any other node. objhttp, which builds that failure, sets it.
+var PlacementOf func(node error) (status int, class string, transient, ok bool)
 
-// PlacementDetails returns the status, class and transience of the
-// placement failure (Placement) err is, wraps or joins; ok is false when
-// it holds none.
+// PlacementDetails returns the details of the first placement failure
+// (PlacementOf) in err's tree, walking Unwrap() error and Unwrap() []error;
+// ok is false when the tree holds none. No method of a node other than
+// Unwrap takes part, so no error answers for another.
 func PlacementDetails(err error) (status int, class string, transient, ok bool) {
-	var p *placement
-	if !errors.As(err, &p) {
+	if err == nil || PlacementOf == nil {
 		return 0, "", false, false
 	}
-	return p.status, p.class, p.transient, true
+	if status, class, transient, ok = PlacementOf(err); ok {
+		return status, class, transient, true
+	}
+	switch u := err.(type) {
+	case interface{ Unwrap() error }:
+		return PlacementDetails(u.Unwrap())
+	case interface{ Unwrap() []error }:
+		for _, e := range u.Unwrap() {
+			if status, class, transient, ok = PlacementDetails(e); ok {
+				return status, class, transient, true
+			}
+		}
+	}
+	return 0, "", false, false
 }
-
-type placement struct {
-	err       error
-	status    int
-	class     string
-	transient bool
-}
-
-func (p *placement) Error() string      { return p.err.Error() }
-func (p *placement) Unwrap() error      { return errors.Unwrap(p.err) }
-func (p *placement) As(target any) bool { return errors.As(p.err, target) }
 
 // Emitter receives the content of one range in ascending key order.
 type Emitter[R, P any] interface {

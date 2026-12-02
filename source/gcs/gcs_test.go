@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/varveio/swath/internal/source/gcs/gcstest"
+	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/reader/listing"
 	"github.com/varveio/swath/source"
@@ -638,7 +639,8 @@ const marker = "provider-text-marker"
 
 // TestPlacementFailureDetails: a failed Describe, wrapped by the caller,
 // gives the answer's status, a class of the run report and its transience,
-// and nothing of the provider's text.
+// and nothing of the provider's text; its errors.Unwrap chain still holds
+// the normalized failure a caller deciding a retry looks for.
 func TestPlacementFailureDetails(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -650,6 +652,7 @@ func TestPlacementFailureDetails(t *testing.T) {
 		{"408", status(408), source.PlacementFailure{Status: 408, Class: source.FailureTimeout, Transient: true}},
 		{"429", status(429), source.PlacementFailure{Status: 429, Class: source.FailureThrottle, Transient: true}},
 		{"500", status(500), source.PlacementFailure{Status: 500, Class: source.FailureOther, Transient: true}},
+		{"503", status(503), source.PlacementFailure{Status: 503, Class: source.FailureOther, Transient: true}},
 		{"599", status(599), source.PlacementFailure{Status: 599, Class: source.FailureOther, Transient: true}},
 		{"600", status(600), source.PlacementFailure{Status: 600, Class: source.FailureOther, Transient: true}},
 		{"unexpected EOF", func(w http.ResponseWriter) {
@@ -669,6 +672,13 @@ func TestPlacementFailureDetails(t *testing.T) {
 			}
 			if strings.Contains(fmt.Sprintf("%#v", got), marker) {
 				t.Errorf("details %#v hold the provider's text", got)
+			}
+			normalized := false
+			for e := err; e != nil && !normalized; e = errors.Unwrap(e) {
+				_, normalized = e.(*objhttp.Failure)
+			}
+			if !normalized {
+				t.Errorf("the errors.Unwrap chain of %v holds no *objhttp.Failure", err)
 			}
 		})
 	}

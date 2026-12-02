@@ -132,6 +132,7 @@ type Failure struct {
 	Class     Class  // diagnostic only
 	Cause     error
 	Wait      time.Duration // service Retry-After, already bounded by the provider
+	placement bool          // built by PlacementError; read by source.PlacementOf
 }
 
 func (f *Failure) Error() string { return f.Cause.Error() }

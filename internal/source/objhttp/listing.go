@@ -133,10 +133,18 @@ func boundedError(err error, provider string, placement bool) error {
 			}
 		}
 	}
-	if placement {
-		return source.Placement(&f, f.Status, string(f.Class), f.Transient)
-	}
+	f.placement = placement
 	return &f
+}
+
+func init() {
+	source.PlacementOf = func(node error) (int, string, bool, bool) {
+		f, ok := node.(*Failure)
+		if !ok || !f.placement {
+			return 0, "", false, false
+		}
+		return f.Status, string(f.Class), f.Transient, true
+	}
 }
 
 // attemptCode admits only exact provider codes and reasons known to Swath.
