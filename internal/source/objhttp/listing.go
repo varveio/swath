@@ -81,11 +81,6 @@ func boundedError(err error, provider string, placement bool) error {
 	if err == nil {
 		return nil
 	}
-	// Wrap arbitrary transport errors before normalization so even error
-	// values with non-comparable dynamic types can be inspected.
-	if provider == "" && !placement {
-		err = fmt.Errorf("%w", err)
-	}
 	f := *Normalize(err)
 	class := ListingClass(err)
 	if placement {

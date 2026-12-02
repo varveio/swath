@@ -6,6 +6,7 @@ package ranged
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptrace"
@@ -13,8 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/objfile"
+	"github.com/varveio/swath/reader/listing"
 )
 
 // errUnwound is the result of a request whose reader unwound (a panic)
@@ -24,10 +25,25 @@ var errUnwound = errors.New("objfile: the read unwound before the request ended"
 var errHTTPFailure = errors.New("objfile: unsuccessful HTTP response")
 
 func observedError(err error) error {
-	if err == errUnwound || err == errResent {
+	switch err {
+	case nil, errUnwound, errResent:
 		return err
 	}
-	return objhttp.AttemptError(err, "")
+	var status interface{ HTTPStatusCode() int }
+	if !errors.As(err, &status) {
+		return listing.ErrUnavailable
+	}
+	code := status.HTTPStatusCode()
+	class := listing.ErrUnavailable
+	switch code {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		class = listing.ErrAuth
+	case http.StatusNotFound:
+		class = listing.ErrNotFound
+	case 0:
+		return class
+	}
+	return objfile.WithHTTPStatus(fmt.Errorf("%w: %d", class, code), code)
 }
 
 // report is how one request's end is reported, exactly once: by the
