@@ -12,7 +12,7 @@ exec swath list s3://bkt --endpoint-url $REPLAY --anonymous --columns key,size,l
 cmp stdout want-no-owners.tsv
 
 exec swath list s3://bkt --endpoint-url $REPLAY --anonymous --s3-fetch-owner -o ds
-! stdout .
+stdout '\A\z'
 dataset ds 'SELECT key, size, epoch_us(last_modified), etag, storage_class, owner_id, replace(owner_display_name, chr(9), ''<TAB>'') FROM ds'
 cmp stdout want-owner-rows.tsv
 json ds/manifest.json extensions.swath.collected
