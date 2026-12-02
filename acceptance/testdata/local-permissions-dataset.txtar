@@ -1,12 +1,18 @@
-# A dataset of a tree with an unreadable directory holds the rest and says
-# what it lacks (exit 3), as do swath show and du --from-dataset; once the
-# permission is fixed, a new listing holds the whole tree.
+# A tree with an unreadable directory, which swath du and swath list leave
+# unreadable: its dataset holds the rest and says what it lacks (exit 3),
+# swath show describes it, and swath du --from-dataset totals the rest
+# (exit 3 again). Once the permission is fixed, a new listing holds the
+# whole tree.
 
 [windows] skip 'chmod 000 does not make a directory unreadable on Windows'
 
 mktree p tree.spec
 chmod 000 p/locked
 # The suite must not run as root, which reads the directory anyway.
+! exists p/locked/hidden.txt
+
+exits 3 swath du p
+exits 3 swath list p --columns key,kind,size --no-dirs
 ! exists p/locked/hidden.txt
 
 exits 3 swath list p -o pds --report report.json

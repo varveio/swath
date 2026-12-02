@@ -2,7 +2,7 @@
 # replaces it, here with the 4 .txt files (6+4000+70+800 = 4876 bytes).
 
 mktree t tree.spec
-exec swath list t -o ds
+exec swath list t -o ds --report report.json
 
 digests ds
 cp stdout ds-before.txt

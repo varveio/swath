@@ -21,7 +21,8 @@ exec swath du t -d 1 --apparent-size --format jsonl
 # #660, #568: a prefix counts its own directory's blocks, on Windows too.
 [windows] [expect:current] cmpform stdout want-du-1-windows.jsonl
 
-# The table names its time zone: TZ here, the runner's own on Windows.
+# The table names the zone it prints times in, the TZ the suite sets (UTC);
+# Windows keeps the runner's own zone, so the table runs off Windows only.
 [!windows] exec swath du t -d 1 --format table --apparent-size
 [!windows] [expect:v0.4.0] cmp stdout want-du-table-v040.txt
 # #620: the table heads the newest time under a prefix newest, as the view does.

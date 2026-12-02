@@ -1,12 +1,14 @@
 # swath du below a prefix: the key logs is in the total only; the first
 # level groups the rest by what follows the prefix up to its next slash.
+# --no-stats: a run over 1.5 s prints closing lines by default, and a
+# loaded runner can take that long even here.
 
 replay --fixture keys.tsv --bucket bkt --protocols s3,gcs,azure
 
-exec swath du s3://bkt/logs --endpoint-url $REPLAY --anonymous -d 1 --format jsonl
+exec swath du s3://bkt/logs --endpoint-url $REPLAY --anonymous -d 1 --format jsonl --no-stats
 cmp stdout want-du-logs.jsonl
 ! stderr .
-exec swath du s3://bkt/logs/ --endpoint-url $REPLAY --anonymous -d 1 --format jsonl
+exec swath du s3://bkt/logs/ --endpoint-url $REPLAY --anonymous -d 1 --format jsonl --no-stats
 cmp stdout want-du-logs-slash.jsonl
 ! stderr .
 
