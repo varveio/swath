@@ -609,14 +609,16 @@ func TestRedaction(t *testing.T) {
 // observed is an objfile.Observer that records each request and its
 // outcome.
 type observed struct {
-	mu   sync.Mutex
-	seen []string
+	mu      sync.Mutex
+	seen    []string
+	results []objfile.RequestResult
 }
 
 func (o *observed) Begin(r objfile.Request) func(objfile.RequestResult) {
 	return func(res objfile.RequestResult) {
 		o.mu.Lock()
 		defer o.mu.Unlock()
+		o.results = append(o.results, res)
 		o.seen = append(o.seen, fmt.Sprintf("%v %q retry=%t failed=%t", r.Kind, r.Name, r.Retry, res.Err != nil))
 	}
 }
@@ -659,5 +661,37 @@ func TestObserved(t *testing.T) {
 	}
 	if !slices.Equal(obs.seen, want) {
 		t.Errorf("observed %q, want %q", obs.seen, want)
+	}
+}
+
+func TestListObserverOmitsProviderText(t *testing.T) {
+	const echoed = "Authorization: Bearer fixture-token; response-marker"
+	for _, code := range []string{"AuthorizationFailure", "unknown-response-marker"} {
+		t.Run(code, func(t *testing.T) {
+			endpoint := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusForbidden)
+				fmt.Fprintf(w, `<Error><Code>%s</Code><Message>%s</Message></Error>`, code, echoed)
+			}))
+			src := open(t, endpoint)
+			obs := &observed{}
+			_, err := src.Page(objfile.WithObserver(t.Context(), obs), listing.PageRequest{Limit: 10})
+			if !errors.Is(err, listing.ErrAuth) || !strings.Contains(err.Error(), echoed) {
+				t.Fatalf("Page error = %v, want the authorization failure with provider detail", err)
+			}
+			if !slices.Equal(obs.seen, []string{`list "" retry=false failed=true`}) {
+				t.Fatalf("observed %q, want one failed list attempt", obs.seen)
+			}
+			got := obs.results[0].Err
+			if diagnostic := fmt.Sprintf("%+v %#v", got, got); strings.Contains(diagnostic, "fixture-token") || strings.Contains(diagnostic, "response-marker") {
+				t.Errorf("observer received provider text: %s", diagnostic)
+			}
+			want := listing.ErrAuth.Error() + ": Azure Blob 403"
+			if code == "AuthorizationFailure" {
+				want += " " + code
+			}
+			if !errors.Is(got, listing.ErrAuth) || got.Error() != want {
+				t.Errorf("observed error = %v, want %q wrapping ErrAuth", got, want)
+			}
+		})
 	}
 }

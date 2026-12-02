@@ -297,6 +297,10 @@ To count or trace the requests a call sends, put an `objfile.Observer` on its co
 for dataset reads: every attempt, retries included, is reported to it, a page's and each of a walk's as a list
 request and a lookup's HeadObject and HeadBucket as metadata requests.
 
+For cloud requests, an observer's attempt error carries a failure class, the numeric HTTP status when
+available, and a provider code or reason when Swath recognizes it. It omits response messages, reason phrases,
+and other free-form provider diagnostics. Attempt and byte counts are unchanged.
+
 ## Azure Blob Storage
 
 `azblob.Open` takes the account and the container:

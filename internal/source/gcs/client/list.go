@@ -148,7 +148,7 @@ func outcome[T, R any](c *Client, actx, ctx context.Context, s *objhttp.Capture,
 
 // observe reports an attempt of r to ctx's objfile.Observer, when it
 // carries one, and returns what reports the attempt's end, with the bytes
-// of the answer read and its failure, redacted. Every attempt after the
+// of the answer read and its bounded failure. Every attempt after the
 // first is a retry.
 func observe(ctx context.Context, r *objfile.Request, placement bool) func(bytes int64, err error) {
 	o := objfile.ObserverFromContext(ctx)
@@ -163,7 +163,7 @@ func observe(ctx context.Context, r *objfile.Request, placement bool) func(bytes
 			if placement {
 				err = objhttp.PlacementError(err, "GCS")
 			} else {
-				err = objfile.RedactError(err)
+				err = objhttp.AttemptError(err, "GCS")
 			}
 			end(objfile.RequestResult{Bytes: bytes, Err: err})
 		}

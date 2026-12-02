@@ -6,6 +6,7 @@ package client
 import (
 	"context"
 
+	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/objfile"
 )
 
@@ -29,7 +30,7 @@ func (o *observed) begin(ctx context.Context) func(bytes int64, err error) {
 	o.request.Retry = true
 	return func(bytes int64, err error) {
 		if end != nil {
-			end(objfile.RequestResult{Bytes: bytes, Err: objfile.RedactError(err)})
+			end(objfile.RequestResult{Bytes: bytes, Err: objhttp.AttemptError(err, "Azure Blob")})
 		}
 	}
 }

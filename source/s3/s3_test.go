@@ -535,3 +535,35 @@ func TestDescribeHTTPErrorOmitsProviderText(t *testing.T) {
 		}
 	}
 }
+
+func TestListObserverOmitsProviderText(t *testing.T) {
+	const echoed = "Authorization: Bearer fixture-token; response-marker"
+	for _, code := range []string{"AccessDenied", "unknown-response-marker"} {
+		t.Run(code, func(t *testing.T) {
+			endpoint := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusForbidden)
+				fmt.Fprintf(w, `<Error><Code>%s</Code><Message>%s</Message></Error>`, code, echoed)
+			}))
+			src := open(t, endpoint, s3test.Name)
+			obs := &observed{}
+			_, err := src.Page(objfile.WithObserver(t.Context(), obs), listing.PageRequest{Limit: 10})
+			if !errors.Is(err, listing.ErrAuth) || !strings.Contains(err.Error(), echoed) {
+				t.Fatalf("Page error = %v, want the authorization failure with provider detail", err)
+			}
+			if !slices.Equal(obs.seen, []string{`list "" retry=false failed=true`}) {
+				t.Fatalf("observed %q, want one failed list attempt", obs.seen)
+			}
+			got := obs.results[0].Err
+			if diagnostic := fmt.Sprintf("%+v %#v", got, got); strings.Contains(diagnostic, "fixture-token") || strings.Contains(diagnostic, "response-marker") {
+				t.Errorf("observer received provider text: %s", diagnostic)
+			}
+			want := listing.ErrAuth.Error() + ": S3 403"
+			if code == "AccessDenied" {
+				want += " " + code
+			}
+			if !errors.Is(got, listing.ErrAuth) || got.Error() != want {
+				t.Errorf("observed error = %v, want %q wrapping ErrAuth", got, want)
+			}
+		})
+	}
+}

@@ -448,7 +448,7 @@ func (op *operation) begin(ctx context.Context) func(bytes int64, err error) {
 			if op.placement {
 				err = objhttp.PlacementError(err, "S3")
 			} else {
-				err = objfile.RedactError(err)
+				err = objhttp.AttemptError(err, "S3")
 			}
 			end(objfile.RequestResult{Bytes: bytes, Err: err})
 		}
