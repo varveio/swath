@@ -111,6 +111,7 @@ func boundedError(err error, provider string, placement bool) error {
 		f.Wait = 0
 	}
 	f.Cause = class
+	f.placement = placement
 	if f.Status != 0 {
 		detail := fmt.Sprint(f.Status)
 		if provider != "" {

@@ -83,6 +83,8 @@ Fields stay empty when the provider cannot supply them. Each placement read make
 Errors match `listing.ErrNotFound`, `listing.ErrAuth` or `listing.ErrUnavailable` with `errors.Is`.
 GCS and S3 placement failures report the error class and numeric HTTP status when available, including in
 request observer results. Cancellation returns the context's error.
+`source.PlacementFailureDetails` returns a placement failure's numeric `Status` (0 without an answer), its `Class`
+and whether it is `Transient`, through any wrapping, and false for any other error, cancellation included.
 
 ## Open, page, look up, close
 

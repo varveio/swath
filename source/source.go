@@ -5,6 +5,7 @@ package source
 
 import (
 	"context"
+	"errors"
 	"net/url"
 
 	"github.com/varveio/swath/internal/live"
@@ -71,6 +72,59 @@ type Description struct {
 func (s *Source) Describe(ctx context.Context) (Description, error) {
 	d, err := (*live.Source)(s).Describe(ctx)
 	return Description(d), err
+}
+
+// FailureClass is the class of a placement failure: one of the constants
+// below, the labels of the run report.
+type FailureClass string
+
+const (
+	FailureAuth           FailureClass = "auth"
+	FailureAccessDenied   FailureClass = "access_denied"
+	FailureThrottle       FailureClass = "throttle"
+	FailureTimeout        FailureClass = "timeout"
+	FailureParse          FailureClass = "parse"
+	FailureUnsupported    FailureClass = "unsupported"
+	FailureNotFound       FailureClass = "not_found"
+	FailureRegionRedirect FailureClass = "region_redirect"
+	FailureOther          FailureClass = "other"
+)
+
+// PlacementFailure holds what a failed placement request of Describe
+// reveals: no provider text, response body or cause.
+type PlacementFailure struct {
+	// Status is the answer's numeric HTTP status, or 0 when no answer came.
+	Status int
+	// Class is the failure's class.
+	Class FailureClass
+	// Transient says asking again may succeed.
+	Transient bool
+}
+
+// PlacementFailureDetails returns the details of the placement failure err
+// is or wraps, and false for any other error, cancellation included.
+// A failure whose cause is a DNS answer keeps a *net.DNSError holding only
+// its flags, for errors.As.
+func PlacementFailureDetails(err error) (PlacementFailure, bool) {
+	var placement interface {
+		PlacementFailure() (status int, class string, transient, ok bool)
+	}
+	if !errors.As(err, &placement) {
+		return PlacementFailure{}, false
+	}
+	status, class, transient, ok := placement.PlacementFailure()
+	if !ok {
+		return PlacementFailure{}, false
+	}
+
+	c := FailureClass(class)
+	switch c {
+	case FailureAuth, FailureAccessDenied, FailureThrottle, FailureTimeout, FailureParse,
+		FailureUnsupported, FailureNotFound, FailureRegionRedirect:
+	default:
+		c = FailureOther
+	}
+	return PlacementFailure{Status: status, Class: c, Transient: transient}, true
 }
 
 // Close releases what the source holds open, such as its idle
