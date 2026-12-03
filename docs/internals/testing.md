@@ -506,7 +506,9 @@ build`: `build.sh` for the six targets with `SWATH_VERSION` and `SWATH_REVISION`
 `--version` exactly the tag's version and commit, every target binary's main-module build info at
 the release tag, and the [license gate](#license-gate); the archives, an SBOM checked for exactly
 one main-module record at the release tag per built binary and no `UNKNOWN` versions,
-`SHA256SUMS`), then `publish` (both
+`SHA256SUMS`; the binaries by `build`, the darwin ones signed and notarized by `codesign`, which
+runs when `publish` does and after `go-tests`, the rest by `pack`, each job checking the
+binaries it downloads against the digest the job before recorded), then `publish` (both
 `Dockerfile` images from the archived binaries, smoked by digest, assets and images signed, attested and
 verified), which runs only when the repository is public and the `PUBLIC_RELEASE_ENABLED` variable is `true`.
 It does not rerun `ci.yml`'s cross-OS legs, the `objfile` module or the fixture tier: `source` requires a

@@ -191,6 +191,8 @@ jobs:
     needs: source
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      binaries: ${{ steps.digest.outputs.binaries }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -235,9 +237,135 @@ jobs:
             }
           done
 
-      - name: Stage release assets
+      - id: digest
+        name: Record the digest of the built binaries
         env:
           VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          set -euo pipefail
+          digest=$(./scripts/ci/release-assets.sh binaries-digest "$VERSION" "$RUNNER_TEMP/release-bin")
+          printf 'binaries=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+
+      # actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-binaries
+          path: ${{ runner.temp }}/release-bin
+          if-no-files-found: error
+          retention-days: 1
+
+  # The darwin binaries signed with Varve's Developer ID certificate and notarized by Apple, in
+  # place, before anything is packed or checksummed: the archives, SHA256SUMS, the SBOM, the
+  # Sigstore bundles and the attestations all cover the signed bytes. A rejected notarization
+  # fails the release.
+  #
+  # This is the only job that reads the certificate and the App Store Connect key, which are
+  # secrets of the public-release environment. It builds nothing and runs nothing of the product:
+  # it takes the built binaries, checks them against the build job's digest and runs one pinned,
+  # checksum-verified tool on them. Keep it that way, and add no third-party action to it: a step
+  # of this job can read the certificate.
+  #
+  # It runs when publish would (the same `if`), and only on binaries whose tests passed. With the
+  # kill-switch unset it is skipped and pack takes the binaries as built.
+  codesign:
+    needs: [source, go-tests, build]
+    if: github.event.repository.visibility == 'public' && vars.PUBLIC_RELEASE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: public-release
+    permissions:
+      contents: read
+    outputs:
+      binaries: ${{ steps.digest.outputs.binaries }}
+    env:
+      VERSION: ${{ needs.source.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/ci
+
+      # actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-binaries
+          path: ${{ runner.temp }}/release-bin
+
+      - name: Verify the binaries are the ones built
+        env:
+          BUILT: ${{ needs.build.outputs.binaries }}
+        run: |
+          set -euo pipefail
+          got=$(./scripts/ci/release-assets.sh binaries-digest "$VERSION" "$RUNNER_TEMP/release-bin")
+          test "$got" = "$BUILT" || { echo "::error::downloaded binaries digest $got, built $BUILT"; exit 1; }
+
+      # Checksum-verified before it runs: this job holds the signing certificate. Hand-bumped,
+      # with the release asset's SHA-256.
+      - name: Install quill
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/anchore/quill/releases/download/v0.7.1/quill_0.7.1_linux_amd64.tar.gz -o "$RUNNER_TEMP/quill.tar.gz"
+          echo "e58c6f86378a22507c1123e24412afd4ee2d3bb32ebd94d6059827dc0c1b3fbf  $RUNNER_TEMP/quill.tar.gz" | sha256sum --check -
+          mkdir -p "$RUNNER_TEMP/quill"
+          tar -xzf "$RUNNER_TEMP/quill.tar.gz" -C "$RUNNER_TEMP/quill" quill
+          "$RUNNER_TEMP/quill/quill" --version
+
+      - name: Sign and notarize the darwin binaries
+        env:
+          QUILL: ${{ runner.temp }}/quill/quill
+          QUILL_SIGN_P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 }}
+          QUILL_SIGN_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          QUILL_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+          QUILL_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          QUILL_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+        run: ./scripts/ci/release-assets.sh codesign-darwin "$VERSION" "$RUNNER_TEMP/release-bin"
+
+      - id: digest
+        name: Record the digest of the code-signed binaries
+        run: |
+          set -euo pipefail
+          digest=$(./scripts/ci/release-assets.sh binaries-digest "$VERSION" "$RUNNER_TEMP/release-bin")
+          printf 'binaries=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+
+      # actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-binaries-codesigned
+          path: ${{ runner.temp }}/release-bin
+          if-no-files-found: error
+          retention-days: 1
+
+  # The archives, the SBOM and SHA256SUMS, from the code-signed binaries when codesign ran and
+  # from the built ones when it was skipped. A failed or cancelled codesign packs nothing.
+  pack:
+    needs: [source, build, codesign]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.codesign.result == 'success' || needs.codesign.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.source.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
+      # actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ needs.codesign.result == 'success' && 'release-binaries-codesigned' || 'release-binaries' }}
+          path: ${{ runner.temp }}/release-bin
+
+      - name: Verify the binaries are the ones built, or the ones code-signed
+        env:
+          WANT: ${{ needs.codesign.result == 'success' && needs.codesign.outputs.binaries || needs.build.outputs.binaries }}
+        run: |
+          set -euo pipefail
+          got=$(./scripts/ci/release-assets.sh binaries-digest "$VERSION" "$RUNNER_TEMP/release-bin")
+          test -n "$WANT" && test "$got" = "$WANT" || { echo "::error::downloaded binaries digest $got, want $WANT"; exit 1; }
+
+      - name: Stage release assets
         run: ./scripts/ci/release-assets.sh stage "$VERSION" "$RUNNER_TEMP/release-bin" release-assets
 
       # Syft reads each Go binary's embedded module list, so the SBOM names the modules
@@ -278,8 +406,6 @@ jobs:
           }
 
       - name: Write SHA256SUMS for release assets
-        env:
-          VERSION: ${{ needs.source.outputs.version }}
         run: ./scripts/ci/release-assets.sh checksums "$VERSION" release-assets
 
       # actions/upload-artifact@v7
@@ -293,7 +419,7 @@ jobs:
   publish:
     # go-tests is a matrix: it succeeds only when every leg does. The `if` below names no status
     # function, so success() applies and a failed, cancelled or skipped need skips publish.
-    needs: [source, go-tests, build]
+    needs: [source, go-tests, build, pack]
     # Publishing requires the repository to be public AND the PUBLIC_RELEASE_ENABLED
     # variable, which stays in place as an emergency kill-switch: unset it and tags
     # build assets without publishing anything, no code change required.

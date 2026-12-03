@@ -3,6 +3,8 @@
 # swath, swath-replay and swath-s3check with the legal files and the third-party notices, the SPDX
 # SBOM and SHA256SUMS. No release-facing
 # glob belongs here: the set is named in full, so a stray file can never be published.
+# "Signed" in the asset set's names is the Sigstore bundle beside each asset. The Apple signature
+# inside a darwin binary is the code signature (codesign-darwin).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,6 +23,7 @@ usage() {
   echo "usage: $0 build <version> <binary-directory>" >&2
   echo "       $0 stage|image-context <version> <binary-or-asset-directory> <output-directory>" >&2
   echo "       $0 checksums|verify-unsigned|verify-signed|list-signable|list-release <version> <asset-directory>" >&2
+  echo "       $0 binaries-digest|codesign-darwin <version> <binary-directory>" >&2
   echo "       $0 --self-test" >&2
   exit 2
 }
@@ -98,6 +101,57 @@ assert_exact() {
   done <<< "$expected"
 }
 
+# binary_names: every file of a binary directory, relative to it, in a fixed order.
+binary_names() {
+  local target cmd
+  for target in "${TARGETS[@]}"; do
+    for cmd in "${COMMANDS[@]}"; do
+      printf '%s/%s%s\n' "$(platform "$target")" "$cmd" "$(exe "$target")"
+    done
+  done
+  printf '%s\n' "$NOTICES"
+}
+
+assert_binaries() {
+  local binaries=$1 name
+  while IFS= read -r name; do
+    [[ -f $binaries/$name && ! -L $binaries/$name && -s $binaries/$name ]] || {
+      echo "release binary missing, empty or not a regular file: $binaries/$name" >&2
+      exit 1
+    }
+  done < <(binary_names)
+}
+
+# binaries_digest: one SHA-256 over the names and digests of a binary directory's files. A job
+# publishes it as an output and the next job compares it with what it downloaded, so the bytes
+# that are code-signed and packed are the bytes that were built.
+binaries_digest() {
+  local binaries=$1 names
+  assert_binaries "$binaries"
+  mapfile -t names < <(binary_names)
+  (cd "$binaries" && sha256sum "${names[@]}") | sha256sum | cut -d' ' -f1
+}
+
+# codesign_darwin: every darwin command signed with the Developer ID certificate, hardened runtime
+# on, and notarized, in place. quill reads the certificate and the App Store Connect key from the
+# environment, waits for Apple's answer and fails on a rejection. A bare executable cannot carry
+# a stapled ticket: Gatekeeper asks Apple on first run.
+codesign_darwin() {
+  local binaries=$1 quill=${QUILL:-quill} target cmd name
+  for name in QUILL_SIGN_P12 QUILL_SIGN_PASSWORD QUILL_NOTARY_KEY QUILL_NOTARY_KEY_ID QUILL_NOTARY_ISSUER; do
+    [[ -n ${!name:-} ]] || { echo "codesign-darwin needs $name" >&2; exit 1; }
+  done
+  assert_binaries "$binaries"
+  for target in "${TARGETS[@]}"; do
+    [[ ${target%/*} == darwin ]] || continue
+    for cmd in "${COMMANDS[@]}"; do
+      echo "signing and notarizing $cmd for $target"
+      "$quill" sign-and-notarize "$binaries/$(platform "$target")/$cmd"
+    done
+  done
+  assert_binaries "$binaries"
+}
+
 # build: every command for every target through build.sh, stamped with the version (and
 # $SWATH_REVISION, or the checkout's HEAD), into BINARIES/OS-ARCH/, and their third-party
 # notices into BINARIES/THIRD_PARTY_NOTICES.
@@ -123,19 +177,10 @@ stage() {
   local version=$1 binaries=$2 directory=$3 root=${SWATH_RELEASE_ROOT:-$REPO_ROOT}
   local target cmd file name tree work
   [[ ! -e $directory ]] || { echo "release asset directory already exists: $directory" >&2; exit 1; }
-  for target in "${TARGETS[@]}"; do
-    for cmd in "${COMMANDS[@]}"; do
-      file="$binaries/$(platform "$target")/$cmd$(exe "$target")"
-      [[ -f $file && -s $file ]] || { echo "release binary missing or empty: $file" >&2; exit 1; }
-    done
-  done
+  assert_binaries "$binaries"
   for file in "${LEGAL[@]}"; do
     [[ -f $root/$file && -s $root/$file ]] || { echo "legal file missing or empty: $root/$file" >&2; exit 1; }
   done
-  [[ -f $binaries/$NOTICES && -s $binaries/$NOTICES ]] || {
-    echo "third-party notices missing or empty: $binaries/$NOTICES" >&2
-    exit 1
-  }
   mkdir -p "$directory"
   directory=$(cd "$directory" && pwd)
   work=$(mktemp -d)
@@ -177,6 +222,65 @@ image_context() {
     "swath-${version}-$(platform linux/amd64)/$NOTICES"
 }
 
+# A stand-in for quill that appends a mark to the file it is given, so the test can tell which
+# binaries were signed, and fails on the file named in $FAKE_QUILL_REJECT.
+self_test_codesign() {
+  local scratch=$1 version=$2 before after target cmd file marked
+  local -a credentials=(QUILL_SIGN_P12=p12 QUILL_SIGN_PASSWORD=password QUILL_NOTARY_KEY=key
+    QUILL_NOTARY_KEY_ID=id QUILL_NOTARY_ISSUER=issuer)
+  cat > "$scratch/fake-quill" <<'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $1 == sign-and-notarize && $# -eq 2 ]] || { echo "unexpected quill arguments: $*" >&2; exit 2; }
+[[ $2 != "${FAKE_QUILL_REJECT:-}" ]] || { echo "notarization rejected: $2" >&2; exit 1; }
+printf ' code-signed' >> "$2"
+FAKE
+  chmod +x "$scratch/fake-quill"
+
+  before=$("$0" binaries-digest "$version" "$scratch/bin")
+  [[ $before == "$("$0" binaries-digest "$version" "$scratch/bin")" ]] || {
+    echo "self-test failed: the binaries digest is not stable" >&2
+    exit 1
+  }
+  if env QUILL="$scratch/fake-quill" "${credentials[@]:1}" "$0" codesign-darwin "$version" "$scratch/bin" >/dev/null 2>&1; then
+    echo "self-test failed: darwin binaries were code-signed without a certificate" >&2
+    exit 1
+  fi
+  [[ $before == "$("$0" binaries-digest "$version" "$scratch/bin")" ]] || {
+    echo "self-test failed: a refused code-signing changed a binary" >&2
+    exit 1
+  }
+  cp -R "$scratch/bin" "$scratch/bin-rejected"
+  if env QUILL="$scratch/fake-quill" FAKE_QUILL_REJECT="$scratch/bin-rejected/darwin-arm64/swath-s3check" \
+    "${credentials[@]}" "$0" codesign-darwin "$version" "$scratch/bin-rejected" >/dev/null 2>&1; then
+    echo "self-test failed: a rejected notarization did not fail codesign-darwin" >&2
+    exit 1
+  fi
+  rm -rf -- "$scratch/bin-rejected"
+
+  env QUILL="$scratch/fake-quill" "${credentials[@]}" "$0" codesign-darwin "$version" "$scratch/bin" >/dev/null
+  for target in "${TARGETS[@]}"; do
+    for cmd in "${COMMANDS[@]}"; do
+      file="$scratch/bin/$(platform "$target")/$cmd$(exe "$target")"
+      marked=no
+      [[ $(<"$file") != *' code-signed' ]] || marked=yes
+      if [[ ${target%/*} == darwin && $marked == no ]]; then
+        echo "self-test failed: $cmd for $target was not code-signed" >&2
+        exit 1
+      fi
+      if [[ ${target%/*} != darwin && $marked == yes ]]; then
+        echo "self-test failed: $cmd for $target was code-signed" >&2
+        exit 1
+      fi
+    done
+  done
+  after=$("$0" binaries-digest "$version" "$scratch/bin")
+  [[ $after != "$before" ]] || {
+    echo "self-test failed: the binaries digest did not change with the darwin binaries" >&2
+    exit 1
+  }
+}
+
 self_test() {
   local scratch version=1.2.3 assets target cmd name listing
   scratch=$(mktemp -d)
@@ -203,6 +307,8 @@ self_test() {
     exit 1
   fi
   mv "$scratch/swath.moved" "$scratch/bin/linux-arm64/swath"
+
+  self_test_codesign "$scratch" "$version"
 
   SWATH_RELEASE_ROOT=$scratch "$0" stage "$version" "$scratch/bin" "$assets"
   printf sbom > "$assets/swath-${version}.spdx.json"
@@ -282,6 +388,12 @@ validate_version "$version"
 case "$command" in
   build)
     build "$version" "$directory"
+    ;;
+  binaries-digest)
+    binaries_digest "$directory"
+    ;;
+  codesign-darwin)
+    codesign_darwin "$directory"
     ;;
   stage)
     stage "$version" "$directory" "$4"
