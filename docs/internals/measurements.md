@@ -2287,7 +2287,9 @@ defaults, with smaller hosts emulated) have one smoke run each and no numbers to
   kill at 40 % (p90 0.99) and 0.22x after a kill at 70 % (p90 0.43) ([Durable spill](#durable-spill)). What
   stays true, for S3, GCS and Azure Blob: a resume lists again the ranges unfinished at the kill (a durable
   file seals only when its range completes), the ranges that got no certificate slot, and the rows held in
-  memory or in disposable spill; and no kill and resume with durable spill is measured above 150 million keys.
+  memory or in disposable spill. Kills and resumes with durable spill have since run on production key lists of
+  160 to 593 million keys through the fake S3, every resume key-identical to the uninterrupted run
+  ([Durable spill slots](#durable-spill-slots), [the tail in segments](#kill-and-resume-the-tail-in-segments)).
   The relisted-work gate below is a target: the engine does not enforce it and no test asserts it
   (`bench/sortab_table.py` evaluates it on the sort A/B bench's killed cells only). The entry as first
   written:
@@ -2330,9 +2332,13 @@ defaults, with smaller hosts emulated) have one smoke run each and no numbers to
   zstd TSV row (143M keys, one file, through replay, [above](#engine-campaign-2026-11-07-prod-key-lists-through-a-fake-at-50-ms)) and the
   plain TSV row on nbm; the filters, the progress display, bearer tokens and row rotation have not. No consumer
   of the report (the cloud importer included) has read the new fields.
-- **Platforms.** Windows refuses journaled runs (no directory sync,
-  [durability.md](durability.md)); Windows and macOS run the test suite in CI, but nothing is measured there. Power
-  loss is untested.
+- **Platforms.** Windows runs journaled datasets and `swath resume`, a directory synced by `FlushFileBuffers`;
+  an output whose filesystem refuses that flush is refused before the run writes
+  ([durability.md](durability.md#the-journal)). Windows and macOS run the test suite in CI;
+  what is measured there is small runs on CI runners and a shared VM
+  ([macOS volume checks](#macos-volume-boundary-checks-2026-11-23),
+  [space on disk on Windows](#space-on-disk-in-a-windows-directory-listing-2026-11-25),
+  [the links tier on Windows](#links-tier-on-a-windows-held-directory-2026-11-30)). Power loss is untested.
 - **Scale.** The largest benchmarked runs are key lists of
   up to 593M keys through the fake and one live bucket of 1.09 billion objects, at 256 and 1,024 workers on a
   build of 2026-11-07 ([a billion live objects](#a-billion-live-objects-sentinel-cogs-2026-11-07)) and at 1,024
