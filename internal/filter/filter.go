@@ -166,6 +166,10 @@ func globsOf(flag string, pats []string) (globSet, error) {
 			return globSet{}, err
 		}
 		if sign, fix := regexSign(p); sign != "" {
+			if why := re2Refusal(p); why != "" {
+				return globSet{}, fmt.Errorf("--%[1]s %[2]s looks like a regular expression (%[3]s), but --%[1]s-regex refuses it (%[5]s): write %[4]s to keep it a glob",
+					flag, shellword.Quote(p), sign, fix, why)
+			}
 			return globSet{}, fmt.Errorf("--%[1]s %[2]s looks like a regular expression (%[3]s): give it as --%[1]s-regex %[2]s, or write %[4]s to keep it a glob",
 				flag, shellword.Quote(p), sign, fix)
 		}
@@ -195,11 +199,19 @@ func regexpsOf(flag string, pats []string) (*regexp.Regexp, error) {
 		if err := patternGiven(flag, p); err != nil {
 			return nil, err
 		}
-		if _, err := regexp.Compile(p); err != nil {
-			return nil, fmt.Errorf("--%s %s: want a regular expression in Go's RE2 syntax: %s", flag, shellword.Quote(p), strings.TrimPrefix(err.Error(), "error parsing regexp: "))
+		if why := re2Refusal(p); why != "" {
+			return nil, fmt.Errorf("--%s %s: want a regular expression in Go's RE2 syntax: %s", flag, shellword.Quote(p), why)
 		}
 	}
 	return alternation(pats)
+}
+
+// re2Refusal is why RE2 refuses regular expression p, "" when it takes it.
+func re2Refusal(p string) string {
+	if _, err := regexp.Compile(p); err != nil {
+		return strings.TrimPrefix(err.Error(), "error parsing regexp: ")
+	}
+	return ""
 }
 
 // patternGiven refuses an empty pattern.

@@ -48,9 +48,11 @@ prunes when combined with regex filters or includes, because excludes always win
 
 An empty or malformed pattern is refused with exit 2.
 
-A glob that looks like a regular expression (a leading `^`, a trailing `$`, `\d`, `.*\.parquet`, `.+`, an
-alternation `(a|b)`) is refused with exit 2 before anything is listed; the message gives the `--include-regex` or
-`--exclude-regex` option to type instead and how to write the pattern as a glob:
+A glob that looks like a regular expression (a leading `^`, a trailing `$`, `\d`, `.*\.parquet`, `.+` but not
+the `.++` of a name such as `c.++`, an alternation `(a|b)`) is refused with exit 2 before anything is listed; the
+message gives the `--include-regex` or `--exclude-regex` option to type instead, or says that the option refuses
+the pattern (`*.parquet$` is no RE2 expression), and how to write the pattern as a glob (`?*` for `.+`, `\.+` for
+a literal `.+`):
 
 ```text
 $ swath list /data --include '\.parquet$'

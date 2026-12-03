@@ -509,9 +509,10 @@ func TestMissingColumn(t *testing.T) {
 }
 
 // TestGlobRefusesRegexSigns: a glob that carries a sign of a regular
-// expression is refused naming the regex flag; the neighbors that are valid
-// globs (a quoted dot among them), and each escape the message offers, are
-// accepted.
+// expression is refused naming the regex flag, and offered to it only as a
+// regular expression RE2 takes; the neighbors that are valid globs (a
+// quoted dot and a name with .++ among them), and each spelling the
+// message offers, are accepted.
 func TestGlobRefusesRegexSigns(t *testing.T) {
 	for _, p := range []string{`\.parquet$`, `*\.tmp$`, `^logs/*`, `*.parquet$`, `\d*.csv`, `a\wb`, `x\s`, `(a|b).txt`, `logs/(2025|2026)/*`,
 		`.*\.parquet`, `logs/.*\.gz`, `\.tmp.*`, `notes.+`, `logs/.+/x`} {
@@ -525,6 +526,8 @@ func TestGlobRefusesRegexSigns(t *testing.T) {
 			err := s.Validate()
 			if err == nil || !strings.Contains(err.Error(), "--"+flag+"-regex") || !strings.HasPrefix(err.Error(), "--"+flag+" ") {
 				t.Errorf("--%s %q: %v", flag, p, err)
+			} else if _, re := regexp.Compile(p); re != nil && strings.Contains(err.Error(), "give it as --"+flag+"-regex") {
+				t.Errorf("--%s %q: %v, which RE2 refuses: %v", flag, p, err, re)
 			}
 		}
 	}
@@ -532,7 +535,9 @@ func TestGlobRefusesRegexSigns(t *testing.T) {
 	// the regex flag to type instead.
 	for _, c := range []struct{ flag, p, want string }{
 		{"include", `\.parquet$`, "--include %[1]s looks like a regular expression (a trailing $): give it as --include-regex %[1]s, or write \\$ to keep it a glob"},
-		{"exclude", `notes.+`, "--exclude %[1]s looks like a regular expression (.+): give it as --exclude-regex %[1]s, or write ?* for .+ to keep it a glob"},
+		{"exclude", `notes.+`, "--exclude %[1]s looks like a regular expression (.+): give it as --exclude-regex %[1]s, or write ?* for .+ (\\.+ for a literal .+) to keep it a glob"},
+		// A pattern RE2 refuses is not offered to the regex option.
+		{"include", `*.parquet$`, "--include %[1]s looks like a regular expression (a trailing $), but --include-regex refuses it (missing argument to repetition operator: `*`): write \\$ to keep it a glob"},
 	} {
 		s := Spec{Include: []string{c.p}}
 		if c.flag == "exclude" {
@@ -543,7 +548,7 @@ func TestGlobRefusesRegexSigns(t *testing.T) {
 		}
 	}
 	for _, p := range []string{`*.parquet`, `*\.parquet`, `\.parquet`, `a\.b*`, `.*.gz`, `.*`, `**/.*`, `\^a`, `a\$`, `a[$]`, `[^]a`, `a$b`, `a^b`, `photo (1).jpg`, `a(b)`, `a|b`, `a+b`, `a\\.b`,
-		`[(|)]*`, `[\\.]x`, `a\|b(c)`, `{a,b}.gz`, `(a)|(b)`, `[!(]|)`, `dir/.*`, `*.?`, `*.c++`, `notes\.+`, `[.]+`} {
+		`[(|)]*`, `[\\.]x`, `a\|b(c)`, `{a,b}.gz`, `(a)|(b)`, `[!(]|)`, `dir/.*`, `*.?`, `*.c++`, `notes\.+`, `notes?*`, `[.]+`, `c.++`, `g.++.txt`, `src/{c.++,h.++}`} {
 		if err := (&Spec{Include: []string{p}}).Validate(); err != nil {
 			t.Errorf("%q refused: %v", p, err)
 		}

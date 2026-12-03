@@ -323,7 +323,9 @@ func globLiteral(p string) (string, bool) {
 //   - .* with \.: a regex's any name and literal dot (.*\.gz), as no glob
 //     writes it (the glob is *.gz);
 //   - .+: a regex's one or more of any character (notes.+), which names
-//     rarely hold (the glob is ?*; a literal .+ is written \.+);
+//     rarely hold (the glob is ?*; a literal .+ is written \.+), but not
+//     .++, which RE2 refuses (it has no possessive +) and a name such as
+//     c.++ holds;
 //   - a | between ( and ): an alternation group (a glob's is {a,b}; a literal
 //     | is written \| or [|]).
 //
@@ -345,8 +347,11 @@ func regexSign(p string) (sign, glob string) {
 			dot = dot || i+1 < len(p) && p[i+1] == '.'
 			i++
 		case '.':
-			if i+1 < len(p) && p[i+1] == '+' {
-				return ".+", "?* for .+"
+			switch rest := p[i+1:]; {
+			case strings.HasPrefix(rest, "++"):
+				i += 2
+			case strings.HasPrefix(rest, "+"):
+				return ".+", `?* for .+ (\.+ for a literal .+)`
 			}
 			dotStar = dotStar || i+1 < len(p) && p[i+1] == '*'
 		case '[':

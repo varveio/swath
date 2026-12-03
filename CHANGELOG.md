@@ -388,8 +388,10 @@ Notable changes per release. The human summary of the current release is in the
 - A refused filter pattern is shown as it is typed in the shell, `--include '\.parquet$'`, not Go-quoted
   (`"\\.parquet$"`). A glob refused as a regular expression names the option to type instead,
   `--include-regex '\.parquet$'`, not that it is one "which --include no longer reads", and a glob with `.+`
-  (`--include 'notes.+'`), which matched only names holding `.+`, is refused as a regular expression too.
-  `--include 'dir/.*'` is still a glob: the names in `dir/` that start with a dot.
+  (`--include 'notes.+'`), which matched only names holding `.+`, is refused as a regular expression too; the
+  refusal says that `\.+` keeps a literal `.+`, and a name with `.++` (`c.++`) is still a glob, as is
+  `--include 'dir/.*'`: the names in `dir/` that start with a dot. A refused glob that RE2 does not take either
+  (`*.parquet$`) is not offered to `--include-regex`: the message says that option refuses it and why.
 
 - `swath du --from-dataset FILE` on a file that is not a directory says `not a directory: give the directory
   swath list -o wrote`; it said `no such directory`.
