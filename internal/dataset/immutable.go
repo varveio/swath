@@ -39,7 +39,11 @@ func OpenDir(path string) (*Dir, error) {
 	return &Dir{root: r}, nil
 }
 
-// Close closes the directory.
+// BorrowDir wraps root as a dataset directory. The caller keeps root open
+// while using the Dir and owns closing root directly.
+func BorrowDir(root *os.Root) *Dir { return &Dir{root: root} }
+
+// Close closes the directory. Use it only on a Dir returned by OpenDir.
 func (d *Dir) Close() error { return d.root.Close() }
 
 // Sync makes the directory's entries durable (SyncDirIn).
