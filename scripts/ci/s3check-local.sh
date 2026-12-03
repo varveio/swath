@@ -40,7 +40,9 @@ store=$1
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 # Throwaway keys: the store lives on loopback for one run. Garage takes keys only in its own form.
-AK=swath-s3check SK=swath-s3check-secret
+# The receipt scrubs the key id wherever it stands alone, so it must not be a word of the run's
+# prefix (swath-s3check/...): the report could not then put a new run's prefix in its curl commands.
+AK=local-key SK=local-secret-key
 REGION=us-east-1 BUCKET=scratch VBUCKET=scratch-versioned
 versioned=1
 case $store in
