@@ -70,20 +70,20 @@ type Options struct {
 
 // Compat is the S3-compatible store a bucket is on, and so which of its
 // differences from S3 a source allows for (Options.Compat).
-type Compat = s3source.Compat
+type Compat string
 
 const (
 	// CompatAuto decides by the endpoint's host name:
 	// *.r2.cloudflarestorage.com is CompatR2, *.backblazeb2.com is
 	// CompatB2, and any other is CompatS3.
-	CompatAuto = s3source.CompatAuto
+	CompatAuto Compat = "auto"
 	// CompatS3 allows for no difference: the store answers as S3 does.
-	CompatS3 = s3source.CompatS3
+	CompatS3 Compat = "s3"
 	// CompatR2 is Cloudflare R2, which does not list keys in byte order.
-	CompatR2 = s3source.CompatR2
+	CompatR2 Compat = "r2"
 	// CompatB2 is Backblaze B2, whose differences a walk allows for as
 	// the command does (--s3-compat b2).
-	CompatB2 = s3source.CompatB2
+	CompatB2 Compat = "b2"
 )
 
 // Open opens bucket as a live source. It builds the source's client,
@@ -118,7 +118,7 @@ func Open(ctx context.Context, bucket string, opts Options) (*source.Source, err
 		Profile:         opts.Profile,
 		CredentialsFile: opts.CredentialsFile,
 		Anonymous:       opts.Anonymous,
-		Compat:          opts.Compat,
+		Compat:          s3source.Compat(opts.Compat),
 		Workers:         opts.MaxRequests,
 		Admission:       objhttp.Admission{Limiter: opts.MaxRequests > 0, RequestRate: opts.RequestRate},
 	})

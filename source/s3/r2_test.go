@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	s3source "github.com/varveio/swath/internal/source/s3"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/reader/listing"
 	"github.com/varveio/swath/source"
@@ -232,5 +233,18 @@ func TestOpenR2Compat(t *testing.T) {
 	s3test.NoCredentials(t)
 	if _, err := s3.Open(context.Background(), "bkt", s3.Options{Anonymous: true, Compat: "r3"}); !errors.Is(err, listing.ErrInvalidRequest) {
 		t.Fatalf("%v, want ErrInvalidRequest", err)
+	}
+}
+
+// TestCompatValues: each Compat constant is the internal provider's own
+// value, which Open passes on as it is.
+func TestCompatValues(t *testing.T) {
+	for _, c := range []struct {
+		public   s3.Compat
+		internal s3source.Compat
+	}{{s3.CompatAuto, s3source.CompatAuto}, {s3.CompatS3, s3source.CompatS3}, {s3.CompatR2, s3source.CompatR2}, {s3.CompatB2, s3source.CompatB2}} {
+		if string(c.public) != string(c.internal) {
+			t.Errorf("Compat %q, the provider's %q", c.public, c.internal)
+		}
 	}
 }
