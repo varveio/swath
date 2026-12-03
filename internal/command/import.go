@@ -57,6 +57,20 @@ func runImport(ctx context.Context, args []string, stdout io.Writer) error {
 	if err != nil {
 		return usageError{fmt.Errorf("-o %s: %w", registry.Redact(o.Out), err)}
 	}
+	if o.Report != "" && o.Report != "-" { // - is stdout
+		// As swath list's --report (checkSidePaths): never a file of the
+		// local output (written after its commit, it would replace it),
+		// nor inside another dataset; a bucket -o has no local output.
+		side := options{}
+		if opt.Remote == nil {
+			side.out = opt.Out
+		}
+		dest, err := checkSideFile(side, o.Report, false)
+		if err != nil {
+			return usageError{fmt.Errorf("--report %s: %w", o.Report, err)}
+		}
+		o.Report = dest
+	}
 	opt.Log = func(msg string) { elog().event(lvInfo, evProgress, msg, struct{}{}) }
 	rep, runErr := s3inv.Run(ctx, opt)
 	if rerr := writeImportReport(o.Report, rep, stdout); rerr != nil {

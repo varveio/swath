@@ -37,6 +37,7 @@ import (
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/parquetout"
+	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
 )
@@ -77,7 +78,8 @@ type Options struct {
 	Log func(string)
 }
 
-// Report is an import's account, the --report file.
+// Report is an import's account, the --report file. Source and Output
+// are as given, any credentials in them redacted (registry.RedactPlace).
 type Report struct {
 	Source         string               `json:"source"`
 	Manifest       string               `json:"manifest"`
@@ -139,7 +141,8 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	if opt.Mode == "" {
 		opt.Mode = ModeAuto
 	}
-	rep := &Report{Source: opt.Source, ModeRequested: opt.Mode, Output: opt.Out, Timings: importer.Timings{StartedAt: jsontime.Of(start)}}
+	rep := &Report{Source: registry.RedactPlace(opt.Source), ModeRequested: opt.Mode, Output: registry.RedactPlace(opt.Out),
+		Timings: importer.Timings{StartedAt: jsontime.Of(start)}}
 	defer func() { rep.Timings.WallMs = time.Since(start).Milliseconds() }()
 	switch {
 	case !isMode(opt.Mode):
@@ -443,11 +446,12 @@ func (im *job) writeCuts(b []byte, err error, put func([]byte) error) string {
 // toBucket imports into a bucket: parts encoded locally, uploaded each
 // under a name no other run uses, and the manifest created only if absent
 // (dataset.PublishRemote); what this run uploaded is deleted when it does
-// not commit.
+// not commit: after a lost race, all but what the winner's manifest names;
+// after a commit that may stand (dataset.ErrCommitUnresolved), nothing.
 func (im *job) toBucket(ctx context.Context, rs *remoteSource, start time.Time) error {
 	d, stats, closeFn, err := inventory.OpenRemote(ctx, im.opt.Remote)
 	if err != nil {
-		return fmt.Errorf("-o %s: %w", im.opt.Out, err)
+		return fmt.Errorf("-o %s: %w", im.rep.Output, err)
 	}
 	defer closeFn()
 	switch state, _, _, err := dataset.ResolveManifest(ctx, d, nil); {
@@ -498,13 +502,14 @@ func (im *job) toBucket(ctx context.Context, rs *remoteSource, start time.Time) 
 		return err
 	}
 	committed := false
+	var keep map[string]bool // what cleanup leaves: the parts of a race's winner
 	defer func() {
 		if committed {
 			return
 		}
 		// Not committed, never to be: the parts this run created go.
 		if l, err := dataset.ReadAllocations(root); err == nil {
-			dataset.DeleteOwned(context.WithoutCancel(ctx), d, l, nil)
+			dataset.DeleteOwned(context.WithoutCancel(ctx), d, l, keep)
 		}
 	}()
 	rp := &dataset.RemoteParts{Ctx: ctx, Remote: d, Run: randomID(), Attempt: randomID()[:8], Alloc: alloc, Stats: stats}
@@ -513,7 +518,11 @@ func (im *job) toBucket(ctx context.Context, rs *remoteSource, start time.Time) 
 		return err
 	}
 	if _, err := dataset.PublishRemote(ctx, root, d, meta, uploaded, nil, nil); err != nil {
-		if errors.Is(err, dataset.ErrLostRace) || errors.Is(err, dataset.ErrCommitUnresolved) {
+		var lost *dataset.LostRaceError
+		switch {
+		case errors.As(err, &lost):
+			keep = dataset.ManifestParts(lost.Winner)
+		case errors.Is(err, dataset.ErrCommitUnresolved):
 			committed = true // nothing of a commit that may stand is touched
 		}
 		return fmt.Errorf("publish: %w", err)

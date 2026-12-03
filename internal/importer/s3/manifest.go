@@ -24,6 +24,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 
+	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/objfile"
 	objs3 "github.com/varveio/swath/objfile/s3"
 )
@@ -199,14 +200,49 @@ type SourceOptions struct {
 // isS3 reports whether src is an s3:// URI.
 func isS3(src string) bool { return strings.HasPrefix(src, "s3://") }
 
-// splitS3 is an s3:// URI's bucket and key.
+// splitS3 is an s3:// URI's bucket and key. Credentials or a query in its
+// authority (s3://user:secret@bucket) are refused, never echoed.
 func splitS3(src string) (bucket, key string, err error) {
 	rest := strings.TrimPrefix(src, "s3://")
 	bucket, key, _ = strings.Cut(rest, "/")
-	if bucket == "" {
+	switch {
+	case bucket == "":
 		return "", "", fmt.Errorf("%s: no bucket", src)
+	case strings.ContainsAny(bucket, "@?#:"):
+		return "", "", fmt.Errorf("%s: not a bucket name; the s3:// SOURCE takes no credentials or query (they come from the environment)", registry.RedactPlace(src))
 	}
 	return bucket, key, nil
+}
+
+// manifestKey is the manifest's key for an s3:// SOURCE's key: the key of
+// a .json, else the manifest.json under the prefix it names, its bytes
+// kept as given (a "//" in it is part of S3's key, not a separator).
+func manifestKey(key string) string {
+	if strings.HasSuffix(key, ".json") {
+		return key
+	}
+	if key != "" && !strings.HasSuffix(key, "/") {
+		key += "/"
+	}
+	return key + "manifest.json"
+}
+
+// readLocalManifest reads a local manifest, refusing one over maxManifestBytes
+// as a remote read does.
+func readLocalManifest(p string) ([]byte, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxManifestBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxManifestBytes {
+		return nil, fmt.Errorf("manifest %s: %w: over %d bytes", p, objfile.ErrTooLarge, maxManifestBytes)
+	}
+	return b, nil
 }
 
 // remoteSource reads an inventory's objects in its destination bucket.
@@ -253,9 +289,7 @@ func Load(ctx context.Context, src string, o SourceOptions) (*Inventory, *remote
 		if err != nil {
 			return nil, nil, err
 		}
-		if !strings.HasSuffix(key, ".json") {
-			key = path.Join(key, "manifest.json")
-		}
+		key = manifestKey(key)
 		rs, err := openRemoteSource(ctx, bucket, o)
 		if err != nil {
 			return nil, nil, err
@@ -274,7 +308,7 @@ func Load(ctx context.Context, src string, o SourceOptions) (*Inventory, *remote
 	if fi, err := os.Stat(p); err == nil && fi.IsDir() {
 		p = filepath.Join(p, "manifest.json")
 	}
-	b, err := os.ReadFile(p)
+	b, err := readLocalManifest(p)
 	if err != nil {
 		return nil, nil, err
 	}
