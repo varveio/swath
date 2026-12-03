@@ -256,17 +256,10 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
-- Side files (`--report`, `--trace`, `SWATH_CPUPROFILE`, `SWATH_MEMPROFILE` and profile phase files)
-  refuse to replace a local source itself or an existing regular file or symbolic link inside its directory
-  (exit 2), including inside `-o` and on early refusals. Every local operand, including unsupported `file://`
-  URLs and extra operands, is protected; a safe early refusal report is still written. Resume checks local
-  source paths recorded in the manifest, committed candidate or journal before any report, including
-  an already-complete report. Held roots use descriptor identity while open; on resume only a recorded
-  absolute local path can identify their source. New report names, including directly in a new or empty
-  output directory, and non-regular streams remain allowed under the managed-output rules. A descriptor
-  reaching source data is refused with its resolved target named. Profiles, trace files and streamed reports
-  also refuse to truncate regular files with multiple hard links. Unwritable existing regular profile and
-  trace paths are refused with exit 2; pre-check opens are nonblocking where supported (#791).
+- Side files refuse to replace a local source or existing regular files and symbolic links inside it (exit 2).
+  Profiles, traces and streamed reports also refuse regular files with multiple hard links.
+  New report names, safe link replacements and non-regular streams remain allowed under the output rules.
+  Resume can still overwrite source files after an interrupted local run, which records no readable source (#791).
 - A dataset's part bytes (`swath show`'s storage line, the run report's prior dataset) count each file once when
   several manifest entries select row ranges of it, as SeekParquet's row-range entries do. `--seed-from` still
   refuses a manifest at draft revision 2, the revision such entries need, so it never meets one.

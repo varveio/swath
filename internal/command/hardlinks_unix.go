@@ -1,0 +1,16 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build unix
+
+package command
+
+import (
+	"os"
+	"syscall"
+)
+
+func multipleLinks(_ *os.File, fi os.FileInfo) (bool, error) {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && st.Nlink > 1, nil
+}

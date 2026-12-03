@@ -6,6 +6,7 @@ package command
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,7 +21,6 @@ import (
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/inventory"
-	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/source"
 )
 
@@ -790,7 +790,23 @@ func TestDanglingLinkSidePaths(t *testing.T) {
 			if rerr == nil && !strings.Contains(string(b), `"coverage"`) {
 				t.Fatalf("the manifest was overwritten through the link: %d bytes", len(b))
 			}
-			if c := exitOf(err); c != exitUsage {
+			if tc.env == "" {
+				if err != nil {
+					t.Fatalf("rename-written report: %v", err)
+				}
+				var m dataset.Manifest
+				if err := json.Unmarshal(b, &m); err != nil || m.Source.URI != src || !m.Coverage.Complete {
+					t.Fatalf("manifest after link replacement: %+v (%v)", m, err)
+				}
+				var rep inventory.Report
+				readJSON(t, link, &rep)
+				if rep.Outcome.Class != inventory.ClassOK {
+					t.Errorf("report outcome: %+v", rep.Outcome)
+				}
+				if fi, err := os.Lstat(link); err != nil || !fi.Mode().IsRegular() {
+					t.Fatalf("report did not replace the link: %v (%v)", fi, err)
+				}
+			} else if c := exitOf(err); c != exitUsage {
 				t.Fatalf("exit %d (%v), want %d", c, err, exitUsage)
 			}
 		})
@@ -1025,7 +1041,7 @@ func TestRefusalReportsPreserveAllLocalOperands(t *testing.T) {
 
 func TestResumeReportPreservesRecordedLocalSource(t *testing.T) {
 	captureStderr(t)
-	for _, kind := range []string{"manifest", "held absolute manifest", "journal", "journal argv", "staged journal"} {
+	for _, kind := range []string{"manifest", "held absolute manifest", "staged manifest", "malformed manifest", "missing source", "absent manifest"} {
 		t.Run(kind, func(t *testing.T) {
 			src, out := t.TempDir(), filepath.Join(t.TempDir(), "ds")
 			item := filepath.Join(src, "item")
@@ -1033,38 +1049,47 @@ func TestResumeReportPreservesRecordedLocalSource(t *testing.T) {
 			if err := os.WriteFile(item, []byte(keep), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if kind == "manifest" || kind == "held absolute manifest" {
-				if kind == "held absolute manifest" {
-					f, err := os.Open(src)
-					if err != nil {
-						t.Fatal(err)
-					}
-					defer f.Close()
-					end := List(context.Background(), []string{"-o", out, "--no-progress", "--no-stats"}, &source.Held{Dir: f, URI: src}, io.Discard, io.Discard, nil)
-					if end.ExitCode != exitOK {
-						t.Fatalf("held list: %+v", end)
-					}
-				} else if err := run(context.Background(), []string{src, "-o", out, "--no-progress", "--no-stats"}, io.Discard, false); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				at := out
-				if kind == "staged journal" {
-					at = dataset.NextDir(out)
-				}
-				id := journal.Identity{Provider: "local"}
-				if kind != "journal argv" {
-					id.Source = []journal.Field{{Name: "source", Value: src}}
-				}
-				argv := []string{"list"}
-				if kind == "journal argv" {
-					argv = append(argv, "--output="+out, src)
-				}
-				j, err := journal.Create(at, id, argv)
+			at := out
+			if kind == "staged manifest" {
+				at = dataset.NextDir(out)
+			}
+			if kind == "held absolute manifest" {
+				f, err := os.Open(src)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := j.Close(); err != nil {
+				defer f.Close()
+				end := List(context.Background(), []string{"-o", at, "--no-progress", "--no-stats"}, &source.Held{Dir: f, URI: src}, io.Discard, io.Discard, nil)
+				if end.ExitCode != exitOK {
+					t.Fatalf("held list: %+v", end)
+				}
+			} else if err := run(context.Background(), []string{src, "-o", at, "--no-progress", "--no-stats"}, io.Discard, false); err != nil {
+				t.Fatal(err)
+			}
+			var rep inventory.Report
+			readJSON(t, filepath.Join(at, dataset.ReportName), &rep)
+			if rep.Invocation.Source != src {
+				t.Fatalf("recorded source = %q, want %q", rep.Invocation.Source, src)
+			}
+			manifest := filepath.Join(at, dataset.ManifestName)
+			switch kind {
+			case "malformed manifest":
+				if err := os.WriteFile(manifest, []byte("{"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			case "missing source":
+				var m map[string]any
+				readJSON(t, manifest, &m)
+				delete(m["extensions"].(map[string]any)["swath"].(map[string]any), "source")
+				b, err := json.Marshal(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(manifest, b, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			case "absent manifest":
+				if err := os.Remove(manifest); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -1076,6 +1101,48 @@ func TestResumeReportPreservesRecordedLocalSource(t *testing.T) {
 				t.Errorf("source bytes changed: %d bytes, prefix %q (%v)", len(b), b[:min(len(b), 24)], err)
 			}
 		})
+	}
+}
+
+func TestResumeReportRequiresExistingDirectory(t *testing.T) {
+	captureStderr(t)
+	out := filepath.Join(t.TempDir(), "nonexist")
+	report := filepath.Join(out, "r.json")
+	err := resume(context.Background(), []string{out, "--report", report}, io.Discard)
+	want := "--report " + report + ": its directory " + out + " does not exist"
+	if exitOf(err) != exitUsage || err.Error() != want {
+		t.Fatalf("got %v, want exit 2 with %q", err, want)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("resume created its missing directory: %v", err)
+	}
+}
+
+func TestReportMayReplaceSymlinkOutsideSource(t *testing.T) {
+	captureStderr(t)
+	src, base := localSource(t), t.TempDir()
+	item, report := filepath.Join(src, "item"), filepath.Join(base, "r.json")
+	const keep = "precious source bytes\n"
+	if err := os.WriteFile(item, []byte(keep), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(item, report); err != nil {
+		t.Skip("no symbolic links:", err)
+	}
+	err := run(context.Background(), []string{src, "-o", filepath.Join(base, "out"), "--report", report, "--no-progress", "--no-stats"}, io.Discard, false)
+	if err != nil {
+		t.Fatalf("report outside source: %v", err)
+	}
+	if b, err := os.ReadFile(item); err != nil || string(b) != keep {
+		t.Errorf("source bytes changed: %q (%v)", b, err)
+	}
+	if fi, err := os.Lstat(report); err != nil || !fi.Mode().IsRegular() {
+		t.Fatalf("report did not replace the link: %v (%v)", fi, err)
+	}
+	var rep inventory.Report
+	readJSON(t, report, &rep)
+	if rep.Outcome.Class != inventory.ClassOK {
+		t.Errorf("report outcome: %+v", rep.Outcome)
 	}
 }
 

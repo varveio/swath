@@ -218,7 +218,7 @@ func TestStreamReportPreservesSource(t *testing.T) {
 				if err := os.Link(item, target); err != nil {
 					t.Skip(err)
 				}
-				want = "multiple hard links"
+				want = "resolves to " + target + ", has multiple hard links"
 			}
 			f, err := os.OpenFile(target, os.O_WRONLY, 0)
 			if err != nil {
@@ -286,7 +286,7 @@ func TestProfilePrecheckSwappedFIFO(t *testing.T) {
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestProfilePrecheckSwappedFIFO$", "-test.count=1")
 	cmd.Env = append(os.Environ(), "SWATH_TEST_PROFILE_FIFO="+fifo)

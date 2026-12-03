@@ -39,7 +39,8 @@ New names and non-regular streams are allowed. A descriptor reaching a regular f
 is refused, as is a streamed report reaching a regular file with multiple hard links. Extra operands
 still write an early report when its path is safe: every local operand, including a `file://` URL, is
 protected. Resume checks the local source paths recorded by the dataset or work directory before
-writing a report, even when the dataset is already complete. See [side paths](../internals/run-lifecycle.md#side-paths)
+writing a report, even when the dataset is already complete. An interrupted local run records no readable
+source, so `swath resume ds --report src/item` can still replace `src/item`. See [side paths](../internals/run-lifecycle.md#side-paths)
 for held-root labels and the checks shared with profiles.
 
 Every time in these files, and in the manifest, the journal and the log events, is RFC 3339 in UTC with exactly

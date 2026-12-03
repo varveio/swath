@@ -244,6 +244,7 @@ func unknownFlag(f *pflag.FlagSet, flags []string) string {
 // names: the text file (or stdout) of a text run, refused below, or the
 // dataset directory.
 func resumeTarget(o options, dir string) options {
+	o.resume = true
 	switch {
 	case dir == "-":
 		o.text = &textout.Config{}
@@ -255,32 +256,19 @@ func resumeTarget(o options, dir string) options {
 	// Protect all recorded roots: the installed dataset and an interrupted
 	// replacement may describe different local sources.
 	for _, at := range []string{dir, dataset.NextDir(dir)} {
-		if m, ok := committedManifest(at); ok && m.Source.Kind == "local" && filepath.IsAbs(m.Source.URI) {
+		m, ok := committedManifest(at)
+		if ok && m.Source.Kind == "local" && filepath.IsAbs(m.Source.URI) {
 			o.protectLocalOperands([]string{m.Source.URI})
+			continue
 		}
-		if st, err := journal.Read(at); err == nil && st.Header.Identity.Provider == "local" {
-			// A local provider need not implement Identified: its canonical argv
-			// still records SOURCE after its flags (the same layout resume replays).
-			argv := st.Header.Argv
-			start := 1
-			if len(argv) >= 2 && argv[0] == "diag" && argv[1] == "list" {
-				start = 2
-			}
-			if len(argv) > start && (argv[0] == "list" || start == 2) {
-				base := argv[start:]
-				if i := slices.IndexFunc(base, func(a string) bool { return a == "--" || !strings.HasPrefix(a, "--") }); i >= 0 {
-					operands := base[i:]
-					if operands[0] == "--" {
-						operands = operands[1:]
-					}
-					o.protectLocalOperands(operands)
-				}
-			}
-			for _, field := range st.Header.Identity.Source {
-				if field.Name == "source" && filepath.IsAbs(field.Value) {
-					o.protectLocalOperands([]string{field.Value})
-				}
-			}
+		// An unreadable manifest or one without a usable source can still
+		// have its source recorded in the completed run's report.
+		if ok && m.Source.Kind != "" && m.Source.Kind != "local" && m.Source.URI != "" {
+			continue
+		}
+		var r inventory.Report
+		if b, err := os.ReadFile(filepath.Join(at, dataset.ReportName)); err == nil && json.Unmarshal(b, &r) == nil && filepath.IsAbs(r.Invocation.Source) {
+			o.protectLocalOperands([]string{r.Invocation.Source})
 		}
 	}
 	return o
