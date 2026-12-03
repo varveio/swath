@@ -5,10 +5,8 @@ package s3
 
 import (
 	"context"
-	"fmt"
 	"time"
 
-	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/source/keyrange"
@@ -19,49 +17,54 @@ import (
 // command's default for an object store (--workers).
 const walkWorkers = 64
 
-// Walk lists w.Prefix for one walk (live.Store): a provider of its own
-// over the source's client, on the range engine with no seed and no
-// probes, so that a prefix that fits in one page is one request and only
-// a larger one spreads, as idle workers ask for splits; one worker lists
-// one continuation chain (Sequential). An object listed without a size is
-// listing.ErrInvalidPage, and each range's keys are checked strictly
-// ascending and apart from every other range's (live.Count). Its errors
-// are classed as the source's other calls' are. A page whose client
-// retries are exhausted fails the walk (FailExhausted): ErrUnavailable,
-// not asked again for as long as ctx lives, unless w.RequeueExhausted
-// asks it again until ctx ends.
+// Walk lists w.Prefix for one walk (live.Store): Open's listing over the
+// source's client, as the options the bucket was opened with choose it
+// (OpenListing), so that a store whose listing is not in byte order
+// (Cloudflare R2, named by its endpoint or by Options.Compat) is walked
+// folder by folder (Tree) and any other by key ranges.
 //
-// On a Cloudflare R2 endpoint a walk is refused (listing.ErrUnsupported):
-// R2 does not list keys in byte order, so the range engine could miss
-// keys without an error, and the folder walk (Tree) is not offered to a
-// live walk yet.
+// By key ranges, the range engine has no seed and no probes, so that a
+// prefix that fits in one page is one request and only a larger one
+// spreads, as idle workers ask for splits; one worker lists one
+// continuation chain (Sequential). Folder by folder, each folder is read
+// whole by continuation tokens and sorted, and its child folders are
+// listed by as many workers as are free; one worker reads one folder at a
+// time. A folder that would hold more than the folder walk's bounds allow
+// (tree.FolderLimitError) is listing.ErrUnsupported (classed).
+//
+// An object listed without a size is listing.ErrInvalidPage, and each
+// range's keys (a folder's, between its child folders) are checked
+// strictly ascending and apart from every other range's (live.Count). Its
+// errors are classed as the source's other calls' are. A page whose
+// client retries are exhausted fails the walk (FailExhausted):
+// ErrUnavailable, not asked again for as long as ctx lives, unless
+// w.RequeueExhausted asks it again until ctx ends.
 func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
-	if l.r2 {
-		return errR2Walk
-	}
 	workers := w.Workers
 	if workers == 0 {
 		workers = walkWorkers
 	}
 
-	p, err := New(ctx, Options{Bucket: l.bucket, Prefix: string(w.Prefix), Workers: workers, Client: l.client, NeedSize: true,
-		Policy: keyrange.Policy{Sequential: workers == 1, FailExhausted: !w.RequeueExhausted}})
+	opt := l.opt
+	opt.Client, opt.Workers, opt.NeedSize, opt.Policy = l.client, workers, true, keyrange.Policy{FailExhausted: !w.RequeueExhausted}
+	walk, _, err := opt.listing()
 	if err != nil {
 		return failure(ctx, err)
 	}
-	b, err := bind.Provider[Range, Object](p, &Schema)
-	if err != nil {
-		return err
-	}
+	// One worker lists one continuation chain by key ranges; the folder
+	// walk takes no range-engine control (treeRefusal), and one worker
+	// reads one folder at a time there.
+	opt.Policy.Sequential = !walk && workers == 1
 
-	if err := live.Count(ctx, b, order.Options{Workers: workers}, entries, sink); err != nil {
+	o, err := Open(ctx, "s3://"+l.bucket+"/"+string(w.Prefix), opt)
+	if err != nil {
+		return failure(ctx, err)
+	}
+	if err := live.Count(ctx, o.Bound(), order.Options{Workers: workers}, entries, sink); err != nil {
 		return failure(ctx, err)
 	}
 	return nil
 }
-
-// errR2Walk refuses a live walk of a Cloudflare R2 bucket.
-var errR2Walk = fmt.Errorf("%w: a walk of a Cloudflare R2 bucket: R2 does not list keys in byte order, so a walk by key ranges could miss keys without an error", listing.ErrUnsupported)
 
 // entries are a range's rows as the contract's entries: an object each,
 // its key copied, the values the row's own, which share the page's

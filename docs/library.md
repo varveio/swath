@@ -134,8 +134,9 @@ The same program is the package's [`Example`](../source/s3/example_test.go), whi
 
 `Open` builds the bucket's client and may load credentials; it lists nothing, so a bucket that is not there fails
 the first call. `s3.Options` takes the region, an S3-compatible endpoint and path-style addressing, a profile, a
-credentials file, unsigned access to a public bucket, and two limits on the requests the source sends: how many at
-once (an adaptive limit that backs off while the service throttles) and how many per second. Credentials otherwise
+credentials file, unsigned access to a public bucket, two limits on the requests the source sends: how many at
+once (an adaptive limit that backs off while the service throttles) and how many per second, and the S3-compatible
+store the bucket is on ([Cloudflare R2](#cloudflare-r2-and-other-s3-compatible-stores)). Credentials otherwise
 come from the environment, as for the command ([Authentication and permissions](sources/s3.md#authentication-and-permissions)).
 A `Source` is safe for concurrent use and keeps its client and limits for as long as the program keeps it.
 
@@ -176,7 +177,8 @@ A walk hands a function of yours every object under a prefix, each once, in no o
 prefix included, and the prefix taken literally, as for a page. It lists the prefix flat, one request per thousand
 objects however deep their keys, and in parallel: workers list key ranges at once, and a range splits at a page
 boundary while workers are idle, so a prefix that fits in one page is one request and only a larger one spreads.
-`WalkRequest.Workers` says how many (64 when zero; 1 lists one continuation chain, never split). Each walk keeps its
+`WalkRequest.Workers` says how many (64 when zero; 1 lists one continuation chain, never split). A Cloudflare R2
+bucket is walked folder by folder instead ([below](#cloudflare-r2-and-other-s3-compatible-stores)). Each walk keeps its
 own ranges; walks of one `Source` at once share its client and its request limits, nothing else.
 
 Your function is called from the goroutine that called `Walk`, one batch at a time. A batch belongs to the walk
@@ -302,6 +304,31 @@ request and a lookup's HeadObject and HeadBucket as metadata requests.
 For cloud requests, an observer's attempt error carries a failure class, the numeric HTTP status when
 available, and a provider code or reason when Swath recognizes it. It omits response messages, reason phrases,
 and other free-form provider diagnostics. Attempt and byte counts are unchanged.
+
+## Cloudflare R2 and other S3-compatible stores
+
+`s3.Options.Compat` (`source.Options.S3Compat`, `--s3-compat` in the command) names the S3-compatible store the
+bucket is on. `CompatAuto`, the zero value, reads the endpoint's host name: an `r2.cloudflarestorage.com` endpoint
+is Cloudflare R2, a `backblazeb2.com` one Backblaze B2, any other S3. Give `CompatR2` for R2 behind a custom domain
+or a proxy, `CompatB2` for B2 behind another host name. A value that names no store is
+`listing.ErrInvalidRequest`. A refresh lists the bucket as the source's walk does.
+
+R2 does not list keys in byte order ([what was checked](sources/s3-compatible.md#cloudflare-r2)): a key that is a
+proper prefix of others sorts among them (`a.jpg` after `a.jpg.orig`, a folder's marker `d/` after `d/0`), and keys
+sort by their Unicode NFC form. What differs from S3 there:
+
+- **Pages.** A level that one answer of R2 holds (up to 1,000 entries) is sorted into byte order, and while a level
+  is sorted each of its pages reads it whole again. A longer level is paged in R2's order and checked, and is
+  `listing.ErrUnsupported` from the page where it shows R2's order: sorting each page cannot make byte order
+  across pages.
+- **Walks.** A walk lists the prefix folder by folder, as `swath list` does there (`--s3-listing tree`): each
+  folder read whole by continuation tokens and sorted, never from a start key in R2's order, and its folders
+  listed in parallel by `WalkRequest.Workers` (1 reads one folder at a time). Every key reaches your function once.
+  A folder is held in memory while it is read: up to 64 MiB of entries for one, 256 MiB for the folders being read
+  at once. A folder past either bound is `listing.ErrUnsupported`, not `listing.ErrUnavailable`: the store
+  answered, and asking again reads the same folder; fewer `Workers` read fewer folders at once. `CompatS3` or
+  `CompatB2` on an R2 host would walk by key ranges, which can miss keys there without an error, and is
+  `listing.ErrUnsupported`.
 
 ## Azure Blob Storage
 
@@ -837,10 +864,7 @@ The command line has no form of it.
 
 ## Not in the library yet
 
-A walk of a Cloudflare R2 bucket is `listing.ErrUnsupported`: R2 does not list keys in byte order, and the folder
-walk the command uses there is not offered to a walk yet; pages and lookups work. There is no Vercel Blob
-source in the library: `source.Open` takes no `vercel://` address. `s3.Open` takes no listing mode and no store
-override: a bucket behind another host name than the store's own, such as a Cloudflare R2 bucket behind a
-proxy, is listed by key ranges, by a refresh too.
+There is no Vercel Blob source in the library: `source.Open` takes no `vercel://` address. `s3.Open` takes no
+listing mode (`--s3-listing`): the store (`s3.Options.Compat`) chooses it, as `--s3-listing auto` does.
 
 A walk on a local directory reports no observer requests. A source's request limits hold within one process only.

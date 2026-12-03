@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -41,6 +42,63 @@ func TestOpenRegistered(t *testing.T) {
 	}
 	if len(page.Entries) != 1 || string(page.Entries[0].Key) != "a.txt" {
 		t.Errorf("entries %v, want a.txt", page.Entries)
+	}
+}
+
+// TestOpenS3Compat: S3Compat reaches the s3 package as its Compat. A
+// bucket on the R2 fake, behind a host name that does not say R2, pages
+// in byte order and walks every key once only when S3Compat says r2:
+// without it the page is R2's order, which the page check refuses. A
+// value that names no store is ErrInvalidRequest.
+func TestOpenS3Compat(t *testing.T) {
+	s3test.NoCredentials(t)
+	keys := []string{"a.jpg", "a.jpg.orig", "d/", "d/0", "e\u0301", "f"}
+	endpoint := s3test.Serve(t, s3test.NewR2(keys))
+	ctx := context.Background()
+	opts := source.Options{Endpoint: endpoint, PathStyle: true, Anonymous: true, Region: "auto"}
+
+	plain, err := source.Open(ctx, "s3://"+s3test.Name, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plain.Close()
+	if _, err := plain.Page(ctx, listing.PageRequest{Limit: 10}); !errors.Is(err, listing.ErrInvalidPage) {
+		t.Fatalf("a page of R2 opened without S3Compat: %v, want ErrInvalidPage (the fixture is not in byte order)", err)
+	}
+
+	opts.S3Compat = "r2"
+	src, err := source.Open(ctx, "s3://"+s3test.Name, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	page, err := src.Page(ctx, listing.PageRequest{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range page.Entries {
+		got = append(got, string(e.Key))
+	}
+	if want := []string{"a.jpg", "a.jpg.orig", "d/", "e\u0301", "f"}; !slices.Equal(got, want) || page.Next != "" {
+		t.Fatalf("page %q (next %q), want %q", got, page.Next, want)
+	}
+	got = nil
+	if _, err := src.Walk(ctx, listing.WalkRequest{Workers: 1}, func(b listing.WalkBatch) error {
+		for _, e := range b.Entries {
+			got = append(got, string(e.Key))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Sort(got); !slices.Equal(got, keys) {
+		t.Fatalf("walk %q, want %q", got, keys)
+	}
+
+	opts.S3Compat = "r3"
+	if _, err := source.Open(ctx, "s3://"+s3test.Name, opts); !errors.Is(err, listing.ErrInvalidRequest) {
+		t.Fatalf("S3Compat r3: %v, want ErrInvalidRequest", err)
 	}
 }
 

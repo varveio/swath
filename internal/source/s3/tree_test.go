@@ -644,32 +644,113 @@ func TestListingSelection(t *testing.T) {
 	}
 }
 
-// TestLiveWalkRefusedOnR2: a library walk, which lists on the range
-// engine, is refused on an R2 endpoint as unsupported, before any request:
-// OpenLive marks an R2 endpoint (and makes no request), and a walk of a
-// store so marked, whose client points at a server that fails the test if
-// asked anything, is refused.
-func TestLiveWalkRefusedOnR2(t *testing.T) {
+// liveKeys is a live.Sink that keeps the keys of the entries it takes,
+// each as often as it takes it.
+type liveKeys struct {
+	mu   sync.Mutex
+	keys []string
+}
+
+func (k *liveKeys) Entries(_ context.Context, es []listing.Entry) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for _, e := range es {
+		k.keys = append(k.keys, string(e.Key))
+	}
+	return nil
+}
+
+func (*liveKeys) Unread(listing.Unread) {}
+
+// TestLiveWalkOnR2: a library walk of a store that does not list keys in
+// byte order walks folder by folder (Open's choice), never sending a
+// start-after, and hands the sink every key under its prefix once, at one
+// worker and at eight. The store is R2 by its endpoint's host, the client
+// pointed at the R2 fake, and by Compat behind another host name. On an
+// R2 host given another store (CompatS3), which a walk would list by key
+// ranges, the walk is refused as unsupported before any request.
+func TestLiveWalkOnR2(t *testing.T) {
 	s3test.NoCredentials(t)
-	l, err := OpenLive(context.Background(), Options{Bucket: "bkt", Endpoint: "https://acct.r2.cloudflarestorage.com", Anonymous: true, Region: "auto"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !l.r2 {
-		t.Fatal("OpenLive does not mark an R2 endpoint")
-	}
-	u := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("a walk of an R2 store sent %s", r.URL)
-		w.WriteHeader(http.StatusForbidden) // not retried: a broken refusal ends here
-		fmt.Fprint(w, `<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>no</Message></Error>`)
-	}))
+	keys := r2Keys()
+	f, u := r2Bucket(t, keys)
 	c, err := client.New(context.Background(), client.Config{Endpoint: u, PathStyle: true, Anonymous: true, Region: "auto"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	marked := &Live{bucket: "bkt", client: c, r2: true}
-	if err := marked.Walk(context.Background(), live.Walk{Prefix: []byte("a/")}, nil); !errors.Is(err, listing.ErrUnsupported) {
+	byHost := &Live{bucket: s3test.Name, client: c, r2: true, opt: Options{Endpoint: "https://acct.r2.cloudflarestorage.com"}}
+	byCompat, err := OpenLive(context.Background(), Options{Bucket: s3test.Name, Endpoint: u, PathStyle: true, Anonymous: true, Region: "auto", Compat: CompatR2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !byCompat.r2 {
+		t.Fatal("OpenLive does not mark a store given CompatR2")
+	}
+	for name, l := range map[string]*Live{"host": byHost, "compat": byCompat} {
+		for _, prefix := range []string{"", "a", "a/", "d/", "deep/3/", "nfd/", "none/"} {
+			for _, workers := range []int{1, 8} {
+				var got liveKeys
+				if err := l.Walk(context.Background(), live.Walk{Prefix: []byte(prefix), Workers: workers}, &got); err != nil {
+					t.Fatalf("%s, %q at %d: %v", name, prefix, workers, err)
+				}
+				var want []string
+				for _, k := range keys {
+					if strings.HasPrefix(k, prefix) {
+						want = append(want, k)
+					}
+				}
+				slices.Sort(want)
+				slices.Sort(got.keys)
+				if !slices.Equal(got.keys, want) {
+					t.Fatalf("%s, %q at %d: got %q\nwant %q", name, prefix, workers, got.keys, want)
+				}
+			}
+		}
+	}
+	noSeek(t, f)
+
+	asked := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("a walk of an R2 host given CompatS3 sent %s", r.URL)
+		w.WriteHeader(http.StatusForbidden) // not retried: a broken refusal ends here
+		fmt.Fprint(w, `<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>no</Message></Error>`)
+	}))
+	refused, err := client.New(context.Background(), client.Config{Endpoint: asked, PathStyle: true, Anonymous: true, Region: "auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &Live{bucket: "bkt", client: refused, r2: true, opt: Options{Endpoint: "https://acct.r2.cloudflarestorage.com", Compat: CompatS3}}
+	if err := l.Walk(context.Background(), live.Walk{Prefix: []byte("a/")}, &liveKeys{}); !errors.Is(err, listing.ErrUnsupported) {
 		t.Fatalf("walk: %v", err)
+	}
+}
+
+// TestLiveWalkFolderLimit: a walk folder by folder that meets a folder
+// larger than the walk's bound on one folder, or on every folder read at
+// once, fails with listing.ErrUnsupported (not ErrUnavailable, as an
+// unclassed failure reads): the folder cannot be listed whole under the
+// bound, and asking again lists the same folder. The cause stays in the
+// chain.
+func TestLiveWalkFolderLimit(t *testing.T) {
+	s3test.NoCredentials(t)
+	_, u := r2Bucket(t, markerKeys())
+	for _, c := range []struct {
+		name    string
+		opt     func(*Options)
+		staging bool
+	}{
+		{"folder", func(o *Options) { o.TreeFolderBytes = 512 }, false},
+		{"staging", func(o *Options) { o.TreeStagingBytes = 512 }, true},
+	} {
+		opt := Options{Bucket: s3test.Name, Endpoint: u, PathStyle: true, Anonymous: true, Region: "auto", Compat: CompatR2}
+		c.opt(&opt)
+		l, err := OpenLive(context.Background(), opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = l.Walk(context.Background(), live.Walk{Workers: 4}, &liveKeys{})
+		var le *tree.FolderLimitError
+		if !errors.Is(err, listing.ErrUnsupported) || errors.Is(err, listing.ErrUnavailable) || !errors.As(err, &le) || le.Staging != c.staging {
+			t.Fatalf("%s: %v, want ErrUnsupported caused by a FolderLimitError (staging %v)", c.name, err, c.staging)
+		}
 	}
 }
 

@@ -166,6 +166,12 @@ Notable changes per release. The human summary of the current release is in the
   `backblazeb2.com` is refused before listing. `--s3-compat` does not apply to the destination, so B2 behind
   another host name is not recognized there: do not write a dataset to it
   ([S3-compatible stores](docs/sources/s3.md#s3-compatible-stores)) (#722).
+- The library walks a Cloudflare R2 bucket folder by folder, as `swath list` does there: every key once, at one
+  worker or many; a folder larger than the walk holds in memory is `listing.ErrUnsupported`. A page of R2 sorts a
+  level that one answer holds, and is `listing.ErrUnsupported` on a longer level once it shows R2's order, where
+  before it was `listing.ErrInvalidPage`. `s3.Options.Compat` (`source.Options.S3Compat`) names the store behind
+  another host name, as `--s3-compat` does, for a walk, a page and a refresh
+  ([library guide](docs/library.md#cloudflare-r2-and-other-s3-compatible-stores)).
 
 ### Changed
 

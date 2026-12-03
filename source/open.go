@@ -54,6 +54,10 @@ type Options struct {
 	// listing.ErrUnsupported ("only flat accounts are listed"). Read by
 	// azblob, as its RefuseHNS.
 	AzureRefuseHNS bool
+	// S3Compat is the S3-compatible store an S3 bucket is on: auto (the
+	// zero value), s3, r2 or b2. Read by s3, as its Compat, which says
+	// what each means: r2 lists Cloudflare R2 behind another host name.
+	S3Compat string
 }
 
 // addressable are the address schemes swath knows: the package under
