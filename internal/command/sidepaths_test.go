@@ -1109,9 +1109,11 @@ func TestResumeReportRequiresExistingDirectory(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "nonexist")
 	report := filepath.Join(out, "r.json")
 	err := resume(context.Background(), []string{out, "--report", report}, io.Discard)
-	want := "--report " + report + ": its directory " + out + " does not exist"
-	if exitOf(err) != exitUsage || err.Error() != want {
-		t.Fatalf("got %v, want exit 2 with %q", err, want)
+	// The directory is named as resolved: /var is /private/var on macOS,
+	// and a Windows temp path may be a short (8.3) name.
+	prefix, suffix := "--report "+report+": its directory ", string(filepath.Separator)+"nonexist does not exist"
+	if exitOf(err) != exitUsage || err == nil || !strings.HasPrefix(err.Error(), prefix) || !strings.HasSuffix(err.Error(), suffix) {
+		t.Fatalf("got %v, want exit 2 with %q...%q", err, prefix, suffix)
 	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
 		t.Fatalf("resume created its missing directory: %v", err)
