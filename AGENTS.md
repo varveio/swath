@@ -126,8 +126,8 @@ that run the built binaries as a user does, on every platform, against v0.4.0 an
   page there is current. Measurements are recorded, dated, in
   [`docs/internals/measurements.md`](docs/internals/measurements.md).
 - A provider's runtime integration is its directory under `internal/source/` plus one file
-  in `internal/cli`; reader contracts, verifier support and central conformance tests
-  still need explicit integration. Follow the verified
+  in `internal/cli`; reader contracts, verifier support, the live library and central
+  conformance tests still need explicit integration. Follow the verified
   [provider checklist](docs/internals/providers.md#adding-a-provider). Providers compose
   shared flag groups, the range engine and `keyrange.Registered`, `objhttp` client plumbing
   and schema helpers; credential, endpoint, identity and wire policies stay provider-owned.

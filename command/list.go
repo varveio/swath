@@ -20,9 +20,10 @@ import (
 )
 
 // ListOptions is one run of swath list. Source is the SOURCE the command
-// takes: a local directory or file, or an s3://, gs:// or az:// address.
-// Root is a local directory the caller holds open, listed instead: exactly
-// one of Source and Root is given, or the run is refused (ErrUsage).
+// takes: a local directory or file, or an s3://, gs://, az:// or vercel://
+// address. Root is a local directory the caller holds open, listed
+// instead: exactly one of Source and Root is given, or the run is refused
+// (ErrUsage).
 // Every other field but Root, Stdout, Stderr and Progress is the swath list flag
 // its flag tag names, with the meaning and the accepted values swath list
 // --help gives it. A zero field leaves its flag out, so the flag's default

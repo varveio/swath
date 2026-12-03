@@ -82,7 +82,8 @@ it did not name or a value of another type: a programming error, not a dropped f
 owned by those providers, so it is accepted for any of their roots and refused for any other (a local tree).
 A group declares its own `Operational` flags and `URLs` (flags whose value a recorded command line
 redacts when it carries user information, `registry.RedactArgv`) once, not per provider. Two groups exist.
-The store group (`cli.StoreGroup`, value `*source.Store`), named by S3, GCS and Azure Blob, supplies `--endpoint-url`
+The store group (`cli.StoreGroup`, value `*source.Store`), named by S3, GCS, Azure Blob and Vercel Blob (which refuses
+`--endpoint-url` and `--anonymous`), supplies `--endpoint-url`
 (the provider's own service replaced; part of each provider's resume identity, `endpoint` with its canonical
 route), `--request-timeout` and `--anonymous` (the only way a request goes unauthenticated); the
 last two are operational.
@@ -180,7 +181,7 @@ with compile-time interface assertions for each row type. The provider exports t
 `ParseURL`, `KeyPrefix` and `WithPrefix`. It imports no flag package, registry or writer, and does not
 register itself (`cli` `TestProviderImportBoundary`).
 
-Its file in `internal/cli` (`s3.go`, `gcs.go`, `azblob.go`, `localfs.go`) registers the factory described above
+Its file in `internal/cli` (`s3.go`, `gcs.go`, `azblob.go`, `localfs.go`, `vercel.go`) registers the factory described above
 from `cli`'s `init`: it writes the provider's flag declarations; turns the parsed flags, the shared group
 values and the environment variables they stand for into the provider's options, refusing conflicting
 ones; dispatches `Open` on them; and returns the source a run takes, a struct embedding
@@ -196,6 +197,7 @@ These integrations still require work outside the provider directory:
 | Touch point | When needed |
 |---|---|
 | `internal/cli/<provider>.go`, `internal/cli/<provider>_test.go` | The registration: flags, options, the factory and the joined source; the tests of its flags, environment variables and conflicts. The command's spelling guard discovers the registered roster; it needs no provider import. |
+| `command/list.go` | A `ListOptions` field for each flag the provider adds to `swath list` (`TestListOptionsCoverFlags` fails until it has one), and the provider's root form in `ListOptions`' documentation. |
 | `reader/schema.go` | A public dataset schema specification, including version roles when applicable. A directly declared producer schema can list without reader support. |
 | `reader/rows.go` | Current-object projection in `objectColumns` and any new typed row decoder. |
 | `dataset_schema.py`, `verify.py` | Independent schema and verifier support. |
@@ -205,6 +207,25 @@ These integrations still require work outside the provider directory:
 | `internal/inventory/reader_fixtures_test.go`, `scripts/ci/seekparquet-conformance.sh`, `scripts/ci/seekparquet_conformance.py` | When adding conformance support: produce the schema's fixture in `TestSeekParquetFixtures`, select it in the shell runner and declare projected columns in Python's `COLUMNS`. The scripts live at the repository root. |
 | `internal/replay/store/sorted.go` | When adding replay support: register the schema projection in `objectProjections`; unknown schema IDs currently replay keys only. |
 | `go.mod`, `go.sum` | Additional SDK dependencies, if needed. |
+
+The [live library](../library.md) (`source/`, and `refresh/` through it) is a second wiring of the same
+provider, which a Go program links one provider at a time, so each package links only its own SDK. A provider
+the command lists is opened by the library too, or is named with its reason in `cliOnly`, the allowlist of
+`source/all`'s `TestLiveParity`. That test opens every scheme the command registers through `source.Open`
+with `source/all` linked and checks that its store is a `live.Lister`, opens the local provider through
+`source/local`, and fails when `source/all` does not import a provider package under `source/`, when
+the library registers a scheme `source.Open` does not take, or when an allowlist entry outlives its reason.
+
+| Touch point | What it holds |
+|---|---|
+| `internal/source/<provider>/live.go` | `OpenLive`, the provider's `live.Store` (`Location`, `List`, `Lookup`, `Walk`, `Close`) over a client built as `Open` builds it, and `OpenListing`, its `live.Lister`: the listing `Open` would open, for `refresh`. |
+| `internal/source/<provider>/walk.go` | The store's `Walk`: every entry under a prefix, as package `listing` states. |
+| `source/<provider>/` | The public package: typed `Options` and `Open`, and an `init` that registers the address scheme with `live.Register`. |
+| `source/open.go` | The scheme in `addressable` (its package and the address's path segments), the address forms in `Open`'s documentation and refusal, and any field the provider reads in `source.Options`. |
+| `internal/live/providers.go` | `live.Options`: the same fields as `source.Options`. |
+| `source/all/all.go` | The provider package's import. |
+| `source/deps_test.go` | The package's import checks: none of the command, and of the cloud SDKs only its own. |
+| `docs/library.md` | The provider's section, and what of it is not in the library yet. |
 
 Shared help in `internal/cli/groups.go` (the store's and the range engine's groups) contains provider examples;
 updating them is an optional wording change. Documentation and generated help blocks also need review.
