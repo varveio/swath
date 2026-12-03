@@ -221,6 +221,7 @@ On a local walk, `vanished` counts entries gone after their parent listed them, 
 open. `vanished_dirs` is the subset of directories or entries whose type was unknown; neither makes the
 listing incomplete. The closing line mentions vanished directories when nonzero. See
 [Counters](../internals/counters.md) for type uncertainty and failed-open accounting.
+`firmlinks_counted_twice` is 1 when a macOS walk of `/` opened `System/Volumes/Data/` and warned, 0 otherwise.
 
 `sort_buffer` is how `invocation.sort_buffer_bytes` was chosen: `reason` `explicit`, `capacity_fraction` (1/16 of
 memory), `cap` (1 GiB), `minimum` or `unknown_fallback` (128 MiB, no memory limit found); `memory_bytes` and

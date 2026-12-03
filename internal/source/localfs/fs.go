@@ -116,6 +116,9 @@ type Stats struct {
 	// Handles count the entries read through a handle of their own
 	// (Windows). The report has them at the links tier only (IsZero).
 	Handles Handles `json:"entry_handles,omitzero"`
+	// FirmlinksCountedTwice is 0 or 1: a macOS walk of / opened
+	// System/Volumes/Data/ and warned. It counts no error or byte total.
+	FirmlinksCountedTwice int64 `json:"firmlinks_counted_twice"`
 	// unreadTo is the Expand's emitter, told what it did not read (unread);
 	// nil when the emitter takes no reports.
 	unreadTo source.Unreader
@@ -321,6 +324,7 @@ func (s *Stats) add(o *Stats) {
 	s.StatErrors += o.StatErrors
 	s.Vanished += o.Vanished
 	s.VanishedDirs += o.VanishedDirs
+	s.FirmlinksCountedTwice += o.FirmlinksCountedTwice
 	s.Changed += o.Changed
 	s.ReadlinkErrors += o.ReadlinkErrors
 	s.Skipped += o.Skipped
@@ -402,10 +406,11 @@ type Provider struct {
 	volumeDev bool
 	mu        sync.Mutex
 	stats     Stats
-	// warn tells the user of a directory left out (Open's warn); nil
+	// warn tells the user of provider warnings (Open's warn); nil
 	// outside a run. warnMu serialises the workers' calls.
-	warn   func(code, msg string)
-	warnMu sync.Mutex
+	warn            func(code, msg string)
+	warnMu          sync.Mutex
+	firmlinksWarned sync.Once // the Data-volume warning, once per walk
 	// space is the root's filesystem space, measured once (spaceOnce):
 	// nil when the measurement failed or the platform has none. rootInfo
 	// is the root New found, so a root replaced since is not measured.

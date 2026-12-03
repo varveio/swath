@@ -33,6 +33,10 @@ coverage incomplete; the dataset records the directory count as `coverage.vanish
 attempts, including vanished directories; it is not a count of unreadable entries. A missing root remains
 an error.
 
+A macOS walk of `/` that opens `System/Volumes/Data/` warns once with code `firmlinks_counted_twice` and
+records `diagnostics.source.stats.firmlinks_counted_twice` as 1 (0 otherwise). It counts the warning's
+engagement, not the duplicated bytes. A directory pruned or refused at a filesystem boundary never warns.
+
 **Feature state is separate from engagement; off, absent and zero are different.** A counter that measures
 a policy names it (`Feature`). `features` maps every such policy to whether this run had it on; the values of
 an off policy are left out (`TestSummaryDistinguishesOffFromZero`):

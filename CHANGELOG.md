@@ -7,6 +7,10 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- A macOS walk of `/` warns once when it opens `System/Volumes/Data/`: firmlinks reach the Data volume
+  twice, so `swath du` counts it twice. The warning names the cause and the commands to size each volume,
+  and the report records `firmlinks_counted_twice`. Excluding Data or stopping at it with `-x` does not warn (#676).
+
 - Package `github.com/varveio/swath/source/vercel` (experimental): `vercel.Open(ctx, "store_ID", opts)` opens a
   Vercel Blob store as a live `Source`, and `source.Open` takes `vercel://store_ID` once the package (or
   `source/all`) is linked; the token is `Options.Token` or `BLOB_READ_WRITE_TOKEN`. A page sorts a level that

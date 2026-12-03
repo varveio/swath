@@ -12,6 +12,7 @@ const (
 	WarnTLSUnverified        = "tls_unverified"                // --no-verify-ssl
 	WarnFlatAssumed          = "namespace_unread"              // Azure Blob: the account's namespace could not be read; listed as flat
 	WarnDirectoryTooLarge    = "directory_too_large"           // a local directory past what a listing sorts in memory, left out
+	WarnFirmlinksTwice       = "firmlinks_counted_twice"       // a macOS walk of / entered the Data volume through its second path
 	WarnLockUnenforced       = "lock_unenforced"               // the output lock is not enforced on this platform
 	WarnDurableSpillOff      = "durable_spill_off"             // durable spill could not be set up
 	WarnUnresumableNotMarked = "unresumable_not_marked"        // the journal could not mark the run unresumable
@@ -30,7 +31,7 @@ const (
 )
 
 // WarningCodes are the codes above, for the documentation's check.
-var WarningCodes = []string{WarnAnonymous, WarnTLSUnverified, WarnFlatAssumed, WarnDirectoryTooLarge, WarnLockUnenforced,
+var WarningCodes = []string{WarnAnonymous, WarnTLSUnverified, WarnFlatAssumed, WarnDirectoryTooLarge, WarnFirmlinksTwice, WarnLockUnenforced,
 	WarnDurableSpillOff, WarnUnresumableNotMarked, WarnSeedFromCuts, WarnSeedFromUnavailable, WarnEncodersLimited,
 	WarnSpillNotRemoved, WarnSpillInMemory, WarnRunReportUnwritten, WarnCutsUnwritten, WarnCommitMarker, WarnAftermath,
 	WarnReplacedNotRemoved, WarnTreeListing, WarnUnorderedRange}

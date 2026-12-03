@@ -344,8 +344,10 @@ results are in the `ci.yml` run of the push to `main` at the tagged commit and i
   so a DFS link or a share the server maps to another volume is walked.
 - **macOS `swath du /`** counts the Data volume twice: the firmlinked directories such as `/Users` are the same
   directories as those under `/System/Volumes/Data`, and the walk enters them along both paths
-  ([#676](https://github.com/varveio/swath/issues/676)). With `--one-file-system` a scan of `/` stops at the
-  Data volume; list `/System/Volumes/Data` as its own root.
+  ([#676](https://github.com/varveio/swath/issues/676)). Opening Data now warns once with
+  `firmlinks_counted_twice`, naming the cause and the commands to size each volume:
+  `swath du -x /System/Volumes/Data` for Data and `swath du -x /` for the system volume. Excluding Data or
+  stopping at it with `--one-file-system` does not warn.
 - **macOS Gatekeeper.** The binaries are not signed with an Apple Developer ID or notarized
   ([#420](https://github.com/varveio/swath/issues/420)). A browser download is refused until you clear its
   quarantine attribute, after verifying and extracting the archive (`darwin-amd64` on Intel):

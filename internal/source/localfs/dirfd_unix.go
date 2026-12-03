@@ -11,11 +11,13 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"runtime"
 	"sync/atomic"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/varveio/swath/internal/longpath"
+	"github.com/varveio/swath/internal/source"
 )
 
 // dirFD is an open directory shared by reference: the range that reads
@@ -133,6 +135,12 @@ func (p *Provider) openRange(ctx context.Context, r Range, st *Stats) (d *dirFD,
 	if err == nil {
 		if long {
 			st.LongPaths.Opened++
+		}
+		if runtime.GOOS == "darwin" && firmlinksCountedTwice(p.root, r.prefix) {
+			p.firmlinksWarned.Do(func() {
+				st.FirmlinksCountedTwice++
+				p.warnf(source.WarnFirmlinksTwice, "macOS firmlinks (/Users, /Applications, ...) are the directories under /System/Volumes/Data; this walk reaches them twice (swath du counts them twice); size Data with 'swath du -x /System/Volumes/Data' and the system volume with 'swath du -x /'")
+			})
 		}
 		return p.adopt(fd, r, st), true, nil
 	}
