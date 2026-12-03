@@ -149,14 +149,16 @@ func TestLivePageSorted(t *testing.T) {
 	}
 }
 
-// wide is n objects and a folder in one level, named so that byte order
-// is their numeric order.
+// wide is n objects and two folders in one level, named so that byte
+// order is their numeric order. One folder sorts among the objects of
+// the first answer, which lists it after them all; the other after every
+// object.
 func wide(n int) []string {
-	keys := make([]string, 0, n+1)
+	keys := make([]string, 0, n+2)
 	for i := range n {
 		keys = append(keys, fmt.Sprintf("w/%05d", i))
 	}
-	return append(keys, "w/50000/x")
+	return append(keys, "w/00500/x", "w/50000/x")
 }
 
 // TestLivePageLongLevel: a level longer than one answer is served in the
@@ -198,6 +200,26 @@ func TestLivePageLongLevel(t *testing.T) {
 				t.Fatalf("served %q... out of byte order", got[:min(len(got), 3)])
 			}
 		})
+	}
+}
+
+// TestLivePageCursorRepeated: an answer whose next cursor is the one it
+// was asked with is ErrInvalidPage, even when it lists new keys each
+// time: the level would never end.
+func TestLivePageCursorRepeated(t *testing.T) {
+	f := verceltest.New(nil)
+	var n int
+	var mu sync.Mutex
+	f.Answer(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		n++
+		return verceltest.Response(verceltest.Page{Blobs: []verceltest.WireBlob{blob(fmt.Sprintf("k%05d", n))}, Folders: []string{},
+			HasMore: true, Cursor: "c"})
+	})
+	_, got, err := pageAll(t, openLive(t, f), "", 1000)
+	if !errors.Is(err, listing.ErrInvalidPage) || len(got) != 1 {
+		t.Fatalf("served %q, then %v; want one page, then ErrInvalidPage", got, err)
 	}
 }
 

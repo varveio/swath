@@ -5,6 +5,7 @@ package refresh_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -15,8 +16,10 @@ import (
 
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/live"
+	"github.com/varveio/swath/internal/source/tree"
 	vercelsource "github.com/varveio/swath/internal/source/vercel"
 	"github.com/varveio/swath/internal/source/vercel/verceltest"
+	"github.com/varveio/swath/refresh"
 	"github.com/varveio/swath/source"
 )
 
@@ -83,5 +86,34 @@ func TestPrepareVercel(t *testing.T) {
 			}
 			compareRows(t, "the rows outside the prefix", newRows, firstRows)
 		})
+	}
+}
+
+// TestPrepareVercelFolderLimit: a refresh lists within the folder bound
+// the live store was opened with, as a walk does: a folder larger than it
+// fails the refresh with the bound's error.
+func TestPrepareVercelFolderLimit(t *testing.T) {
+	ctx := context.Background()
+	blobs := map[string]verceltest.Blob{}
+	for i := range 64 {
+		blobs[fmt.Sprintf("a/%03d", i)] = verceltest.Blob{Size: 1, UploadedAt: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), ETag: `"e"`}
+	}
+	f := verceltest.New(blobs)
+	ds := filepath.Join(t.TempDir(), "ds")
+	if _, err := inventory.Run(ctx, inventory.Config{Output: inventory.OutputConfig{Dir: ds}, Source: inventory.SourceConfig{
+		URI: "vercel://" + verceltest.Store, Options: &vercelsource.Options{Token: verceltest.Token, HTTPClient: f.Client()}}}); err != nil {
+		t.Fatal(err)
+	}
+	base := initialDigest(t, ds)
+
+	st, err := vercelsource.OpenLive(ctx, verceltest.Store, vercelsource.Options{Token: verceltest.Token, HTTPClient: f.Client(), FolderBytes: 512})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := (*source.Source)(live.NewBucketSource(st, nil))
+	defer src.Close()
+	_, err = refresh.Prepare(ctx, refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: base, Prefix: []byte("a/"), Workers: 4})
+	if _, ok := errors.AsType[*tree.FolderLimitError](err); !ok {
+		t.Fatalf("Prepare: %v, want the folder bound's error", err)
 	}
 }

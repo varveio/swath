@@ -86,7 +86,8 @@ func (l *Live) OpenListing(ctx context.Context, prefix string, workers int, as r
 		workers = DefaultWorkers()
 	}
 
-	o, err := Open(ctx, rootScheme+l.store+"/"+prefix, Options{Workers: workers, Client: l.client, FailExhausted: true})
+	o, err := Open(ctx, rootScheme+l.store+"/"+prefix, Options{Workers: workers, Client: l.client, FailExhausted: true,
+		FolderBytes: l.folderBytes, StagingBytes: l.stagingBytes})
 	if err != nil {
 		return nil, failure(ctx, err)
 	}
@@ -173,11 +174,39 @@ func (l *Live) List(ctx context.Context, prefix []byte, token string, max int) (
 		return nil, fmt.Errorf("%w: Vercel Blob store: the level of %q, which was sorted, no longer fits one answer of %d entries",
 			listing.ErrUnsupported, prefix, client.MaxPageSize)
 	}
+	// An answer lists its blobs and its folders apart: each must ascend,
+	// and the two are merged in byte order before the chain is checked.
+	descent := firstDescent(children[:len(out.Blobs)])
+	if descent == nil {
+		descent = firstDescent(children[len(out.Blobs):])
+	}
+	if descent != nil {
+		return nil, unordered(prefix, descent[1], descent[0])
+	}
+	slices.SortStableFunc(children, func(a, b listing.Entry) int { return bytes.Compare(a.Key, b.Key) })
 	return serveChain(prefix, cur, out.NextCursor, children, max)
 }
 
-// levelEntries are one answer's blobs as objects and its folders as
-// common prefixes, in the answer's order.
+// firstDescent is the first two neighbouring entries whose keys descend,
+// or nil. A key listed twice is no descent: serveChain refuses it.
+func firstDescent(entries []listing.Entry) [][]byte {
+	for i := 1; i < len(entries); i++ {
+		if bytes.Compare(entries[i-1].Key, entries[i].Key) > 0 {
+			return [][]byte{entries[i-1].Key, entries[i].Key}
+		}
+	}
+	return nil
+}
+
+// unordered refuses a level longer than one answer whose order is not
+// byte order: key came after prev.
+func unordered(prefix, key, prev []byte) error {
+	return fmt.Errorf("%w: Vercel Blob lists the level of %q in an order that is not byte order (%q after %q), "+
+		"and it is longer than one answer of %d entries, which could be sorted", listing.ErrUnsupported, prefix, key, prev, client.MaxPageSize)
+}
+
+// levelEntries are one answer's blobs as objects, then its folders as
+// common prefixes, each in the answer's order.
 func levelEntries(out *client.ListOutput) []listing.Entry {
 	rows := make([]schema.Row[Object], len(out.Blobs))
 	for i := range out.Blobs {
@@ -218,15 +247,20 @@ func serveSorted(children []listing.Entry, last []byte, max int) (*live.Level, e
 }
 
 // serveChain serves at most max entries of one answer of a level in
-// Vercel's order, read from cur.from and going on at next: they must
-// ascend in byte order, within the answer and, for an answer after the
-// one served last (nextCursor), after cur.last. An answer read again
+// Vercel's order, read from cur.from and going on at next: children, the
+// answer's blobs and folders merged in byte order, must all sort, for an
+// answer after the one served last (nextCursor), after cur.last. A next
+// cursor equal to the one sent is ErrInvalidPage: the level would not
+// end. An answer read again
 // (againCursor) leaves out its keys through cur.last, which were served.
 // A key before the one ahead of it shows the level's order is not byte
 // order, too late to sort: listing.ErrUnsupported. A key listed twice is
 // ErrInvalidPage. The level goes on from next once the answer is served
 // whole, else from this answer again.
 func serveChain(prefix []byte, cur cursor, next string, children []listing.Entry, max int) (*live.Level, error) {
+	if next != "" && next == cur.from {
+		return nil, fmt.Errorf("%w: Vercel Blob returned the continuation cursor it was sent", listing.ErrInvalidPage)
+	}
 	prev := cur.last
 	if cur.form != nextCursor {
 		prev = nil
@@ -237,8 +271,7 @@ func serveChain(prefix []byte, cur cursor, next string, children []listing.Entry
 		case c == 0:
 			return nil, twice(e.Key)
 		case c < 0:
-			return nil, fmt.Errorf("%w: Vercel Blob lists the level of %q in an order that is not byte order (%q after %q), "+
-				"and it is longer than one answer of %d entries, which could be sorted", listing.ErrUnsupported, prefix, e.Key, prev, client.MaxPageSize)
+			return nil, unordered(prefix, e.Key, prev)
 		}
 		prev = e.Key
 	}
