@@ -94,11 +94,11 @@ func FuzzPruneDirectoriesSound(f *testing.F) {
 		if err != nil || prune == nil || !prune(dir) || descendant == "" {
 			return
 		}
-		re, err := anyOf("exclude", []string{pattern}, true)
+		g, err := globsOf("exclude", []string{pattern})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !re.MatchString(dir + descendant) {
+		if !g.match(dir + descendant) {
 			t.Fatalf("%q prunes %q but keeps descendant %q", pattern, dir, dir+descendant)
 		}
 	})

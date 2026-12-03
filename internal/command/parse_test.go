@@ -24,6 +24,7 @@ import (
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/shellword"
 )
 
 // TestGNUParsing: short flags bundle and take attached values, long flags
@@ -81,6 +82,38 @@ func TestGNUParsing(t *testing.T) {
 	}
 }
 
+// TestEnumBeforeFlag: a flag that takes one of fixed choices does not take
+// the flag after it as its value (swath list SOURCE --sort -o out/, a 0.3
+// command line, read -o as --sort's value and refused out/ as a second
+// SOURCE), and the refusal is in the format the line asks for.
+func TestEnumBeforeFlag(t *testing.T) {
+	for _, c := range []struct {
+		cmd  command
+		args []string
+		want string
+	}{
+		{command{}, []string{"src", "--sort", "-o", "out/"}, "--sort has no meaning for swath list: it shapes swath du's totals"},
+		{command{}, []string{"src", "--sort"}, "--sort has no meaning for swath list: it shapes swath du's totals"},
+		{command{count: true, du: true}, []string{"src", "--sort", "-d", "1"}, "--sort needs a value (name|size)"},
+		{command{count: true, du: true}, []string{"src", "--format", "--no-header"}, "--format needs a value (auto|table|tsv|jsonl)"},
+		{command{}, []string{"src", "--color", "-v"}, "--color needs a value (auto|always|never)"},
+	} {
+		_, _, err := parseList(c.args, io.Discard, c.cmd)
+		if exitOf(err) != exitUsage || err == nil || err.Error() != c.want {
+			t.Errorf("swath %s %q: %v, want %q", c.cmd.name(), c.args, err, c.want)
+		}
+	}
+	for _, args := range [][]string{{"src", "--sort=size"}, {"src", "--sort", "size"}} {
+		if o, _, err := parseList(args, io.Discard, command{count: true, du: true}); err != nil || o.sortBy != sortSize {
+			t.Errorf("swath du %q: %v, sort %q", args, err, o.sortBy)
+		}
+	}
+	flags, _ := argFlags(newFlags(&options{}, false), []string{"src", "--sort", "--log-format", "json"}, true)
+	if askedFormat(flags) != logJSON {
+		t.Errorf("--sort took --log-format as its value: %+v", flags)
+	}
+}
+
 // TestUsageErrors: an unknown flag names the nearest one (or the flag
 // another tool's spelling stands for, or what swath du takes for a GNU du
 // spelling) and the help to read; a value error
@@ -127,7 +160,7 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"s3://b", "--tune", "x=y"}, "unknown flag --tune (the settings are flags"},
 		{[]string{"s3://b", "--min-size", "1e3"}, `--min-size "1e3": want a size such as 1K, 1.5GiB or 256MB: bytes, or K, M, G, T, KiB`},
 		{[]string{"s3://b", "--modified-since", "yesterday"}, `--modified-since "yesterday": want a time such as`},
-		{[]string{"s3://b", "--include-regex", "["}, `--include-regex "[": want a regular expression in Go's RE2 syntax: missing closing ]`},
+		{[]string{"s3://b", "--include-regex", "["}, "--include-regex " + shellword.Quote("[") + ": want a regular expression in Go's RE2 syntax: missing closing ]"},
 		{[]string{"s3://b", "--sort", "bytes"}, `--sort "bytes": want name or size`},
 		{[]string{"s3://b", "--format", "json"}, `--format "json": want auto, table, tsv or jsonl (did you mean jsonl?)`},
 		{[]string{"s3://b", "--format", "TSV"}, `--format "TSV": want auto, table, tsv or jsonl (did you mean tsv?)`},

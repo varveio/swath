@@ -33,6 +33,7 @@ import (
 
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/reader"
 )
@@ -54,13 +55,14 @@ type Spec struct {
 	// root).
 	Base string
 	// incGlob, excGlob, incRe and excRe match the key relative to Base:
-	// each the alternation of its rules, nil for none.
-	incGlob, excGlob, incRe, excRe *regexp.Regexp
-	minSize, maxSize               int64
-	since, until                   int64 // epoch microseconds
-	classes                        map[string]bool
-	hasSize, hasMtime              bool
-	compiled                       bool
+	// each the alternation of its rules, nil (or empty) for none.
+	incGlob, excGlob  globSet
+	incRe, excRe      *regexp.Regexp
+	minSize, maxSize  int64
+	since, until      int64 // epoch microseconds
+	classes           map[string]bool
+	hasSize, hasMtime bool
+	compiled          bool
 }
 
 // Empty reports whether s filters nothing.
@@ -75,16 +77,17 @@ func (s *Spec) Validate() error {
 		return nil
 	}
 	var err error
-	for _, r := range []struct {
-		flag  string
-		pats  []string
-		re    **regexp.Regexp
-		globs bool
-	}{{"include", s.Include, &s.incGlob, true}, {"exclude", s.Exclude, &s.excGlob, true},
-		{"include-regex", s.IncludeRegex, &s.incRe, false}, {"exclude-regex", s.ExcludeRegex, &s.excRe, false}} {
-		if *r.re, err = anyOf(r.flag, r.pats, r.globs); err != nil {
-			return err
-		}
+	if s.incGlob, err = globsOf("include", s.Include); err != nil {
+		return err
+	}
+	if s.excGlob, err = globsOf("exclude", s.Exclude); err != nil {
+		return err
+	}
+	if s.incRe, err = regexpsOf("include-regex", s.IncludeRegex); err != nil {
+		return err
+	}
+	if s.excRe, err = regexpsOf("exclude-regex", s.ExcludeRegex); err != nil {
+		return err
 	}
 	s.minSize, s.maxSize = 0, 1<<63-1
 	if s.MinSize != "" {
@@ -141,33 +144,91 @@ func (s *Spec) Reads() (size, mtime, class bool) {
 	return s.MinSize != "" || s.MaxSize != "", s.Since != "" || s.Until != "", len(s.StorageClasses) > 0
 }
 
-// anyOf compiles flag's patterns (globs, or regular expressions) to one
-// expression matching where any of them does; nil for none.
-func anyOf(flag string, pats []string, globs bool) (*regexp.Regexp, error) {
-	if len(pats) == 0 {
+// globSet is an option's globs: names, the alternation of their spellings
+// (one per {} alternative) that do not end in '/', matched against a key
+// without its trailing '/' (a directory's row as its name), and dirs, of
+// those that do, matched against a directory's key; each nil for none.
+type globSet struct{ names, dirs *regexp.Regexp }
+
+func (g globSet) empty() bool { return g.names == nil && g.dirs == nil }
+
+// match reports whether a glob of g matches rel, a key below Base.
+func (g globSet) match(rel string) bool {
+	name, dir := strings.CutSuffix(rel, "/")
+	return g.names != nil && g.names.MatchString(name) || dir && g.dirs != nil && g.dirs.MatchString(rel)
+}
+
+// globsOf compiles flag's globs.
+func globsOf(flag string, pats []string) (globSet, error) {
+	var names, dirs []string
+	for _, p := range pats {
+		if err := patternGiven(flag, p); err != nil {
+			return globSet{}, err
+		}
+		if sign, fix := regexSign(p); sign != "" {
+			if why := re2Refusal(p); why != "" {
+				return globSet{}, fmt.Errorf("--%[1]s %[2]s looks like a regular expression (%[3]s), but --%[1]s-regex refuses it (%[5]s): write %[4]s to keep it a glob",
+					flag, shellword.Quote(p), sign, fix, why)
+			}
+			return globSet{}, fmt.Errorf("--%[1]s %[2]s looks like a regular expression (%[3]s): give it as --%[1]s-regex %[2]s, or write %[4]s to keep it a glob",
+				flag, shellword.Quote(p), sign, fix)
+		}
+		re, err := globRegexp(p)
+		if err != nil {
+			return globSet{}, fmt.Errorf("--%s %s: %w", flag, shellword.Quote(p), err)
+		}
+		if re.names != "" {
+			names = append(names, re.names)
+		}
+		if re.dirs != "" {
+			dirs = append(dirs, re.dirs)
+		}
+	}
+	var g globSet
+	var err error
+	if g.names, err = alternation(names); err == nil {
+		g.dirs, err = alternation(dirs)
+	}
+	return g, err
+}
+
+// regexpsOf compiles flag's regular expressions to one matching where any
+// of them does; nil for none.
+func regexpsOf(flag string, pats []string) (*regexp.Regexp, error) {
+	for _, p := range pats {
+		if err := patternGiven(flag, p); err != nil {
+			return nil, err
+		}
+		if why := re2Refusal(p); why != "" {
+			return nil, fmt.Errorf("--%s %s: want a regular expression in Go's RE2 syntax: %s", flag, shellword.Quote(p), why)
+		}
+	}
+	return alternation(pats)
+}
+
+// re2Refusal is why RE2 refuses regular expression p, "" when it takes it.
+func re2Refusal(p string) string {
+	if _, err := regexp.Compile(p); err != nil {
+		return strings.TrimPrefix(err.Error(), "error parsing regexp: ")
+	}
+	return ""
+}
+
+// patternGiven refuses an empty pattern.
+func patternGiven(flag, p string) error {
+	if p == "" {
+		return fmt.Errorf("--%s %s: want a pattern", flag, shellword.Quote(p))
+	}
+	return nil
+}
+
+// alternation is one expression matching where any of res does; nil for
+// none.
+func alternation(res []string) (*regexp.Regexp, error) {
+	if len(res) == 0 {
 		return nil, nil
 	}
-	alt := make([]string, len(pats))
-	for i, p := range pats {
-		if p == "" {
-			return nil, fmt.Errorf("--%s \"\": want a pattern", flag)
-		}
-		alt[i] = p
-		if globs {
-			if sign, fix := regexSign(p); sign != "" {
-				return nil, fmt.Errorf("--%s %q looks like a regular expression (%s), which --%s no longer reads: --%s takes a regular expression; to keep it a glob, write %s",
-					flag, p, sign, flag, flag+"-regex", fix)
-			}
-			re, err := globRegexp(p)
-			if err != nil {
-				return nil, fmt.Errorf("--%s %q: %w", flag, p, err)
-			}
-			alt[i] = re
-		} else if _, err := regexp.Compile(p); err != nil {
-			return nil, fmt.Errorf("--%s %q: want a regular expression in Go's RE2 syntax: %s", flag, p, strings.TrimPrefix(err.Error(), "error parsing regexp: "))
-		}
-	}
-	return regexp.Compile("(?:" + strings.Join(alt, ")|(?:") + ")")
+	return regexp.Compile("(?:" + strings.Join(res, ")|(?:") + ")")
 }
 
 // Descriptions are the filters as the manifest's coverage.filters records
@@ -233,15 +294,15 @@ func (s *Spec) KeyExcluded() (func(string) bool, error) {
 		}
 	}
 	incGlob, excGlob, incRe, excRe, base := s.incGlob, s.excGlob, s.incRe, s.excRe, s.Base
-	if incGlob == nil && excGlob == nil && incRe == nil && excRe == nil {
+	if incGlob.empty() && excGlob.empty() && incRe == nil && excRe == nil {
 		return nil, nil
 	}
 	return func(key string) bool {
 		rel, _ := strings.CutPrefix(key, base)
-		if (incGlob != nil || incRe != nil) && !(incGlob != nil && incGlob.MatchString(rel) || incRe != nil && incRe.MatchString(rel)) {
+		if (!incGlob.empty() || incRe != nil) && !(incGlob.match(rel) || incRe != nil && incRe.MatchString(rel)) {
 			return true
 		}
-		return excGlob != nil && excGlob.MatchString(rel) || excRe != nil && excRe.MatchString(rel)
+		return excGlob.match(rel) || excRe != nil && excRe.MatchString(rel)
 	}, nil
 }
 

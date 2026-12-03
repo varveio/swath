@@ -67,9 +67,9 @@ sizes) with exit 2.
   By size the prefixes below each parent are ordered, each still above its own; the total keeps its place (last in the table, first in TSV and JSONL), and a prefix of unknown size comes last.
 
 - <a id="option-max-prefixes"></a>[`--max-prefixes N`](#option-max-prefixes)\
-  fail rather than hold more than N distinct prefixes (default `1000000`)
+  fail past N prefixes held, the total row included (default `1000000`)
 
-  Raise it for a deep --depth over a wide tree when memory allows (about 150 bytes a prefix); it bounds memory, never the objects counted.
+  It counts the prefixes of every depth down to --depth and the total's own row: swath du -d 1 over two prefixes holds 3. Raise it for a deep --depth over a wide tree when memory allows (about 150 bytes a prefix); it bounds memory, never the objects counted.
 
 - <a id="option-max-inodes"></a>[`--max-inodes N`](#option-max-inodes)\
   local: the most hard-linked files to remember (default `1000000`)

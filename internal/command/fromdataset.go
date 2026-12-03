@@ -87,6 +87,9 @@ func openSaved(ctx context.Context, dir string) (*reader.Dataset, error) {
 		}
 		return d, nil
 	case !isDir(dir):
+		if _, err := os.Stat(dir); err == nil {
+			return nil, usageError{fmt.Errorf("--from-dataset %s: not a directory: give the directory swath list -o wrote", dir)}
+		}
 		return nil, usageError{fmt.Errorf("--from-dataset %s: no such directory", dir)}
 	case dataset.Committed(dir):
 		return nil, usageError{fmt.Errorf("--from-dataset %s: the work directory of a dataset written to a bucket, which --from-dataset does not read yet (swath show %s)", dir, dir)}

@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -1347,11 +1348,7 @@ func orderOptions(cfg Config, jr *runJournal, budget int64, shared *order.Shared
 		// under the temporary directory ($TMPDIR), which the user points
 		// at a disk. Either way in this attempt's own scratch directory,
 		// which a listed tree holding it leaves out.
-		dir, name := os.TempDir(), ""
-		if path := cfg.Output.Text.Path; path != "" {
-			dir, name = filepath.Dir(path), filepath.Base(path)
-		}
-		if scratch, err = textScratch(dir, name, cfg.Attempt); err != nil {
+		if scratch, err = textScratch(cfg.Output.Text.Path, cfg.Attempt); err != nil {
 			return oopt, "", err
 		}
 		oopt.SpillDir = filepath.Join(scratch, "spill")
@@ -1395,26 +1392,34 @@ func removeSpill(spill string, keep bool) error {
 }
 
 // textScratch makes the scratch directory of one attempt writing text: for
-// the file NAME, in its directory dir, named for it and the attempt
+// the file path DIR/NAME, in DIR, named for it and the attempt
 // (.NAME.swath-ATTEMPT-RANDOM, created exclusively), so its spill is on
-// the output's filesystem; for the stream (name ""), in the temporary
-// directory dir (swath-ATTEMPT-RANDOM). Two attempts writing sibling
+// the output's filesystem; for the stream (path ""), in the temporary
+// directory (swath-ATTEMPT-RANDOM). Two attempts writing sibling
 // outputs, the same one, or streams never share or remove each other's.
 // Only the attempt that made it removes it; a killed attempt leaves it
-// (with a file's .NAME.*.tmp) for the user to delete.
-func textScratch(dir, name string, att *Attempt) (string, error) {
-	prefix := "swath-"
-	if name != "" {
-		prefix = "." + name + ".swath-"
+// (with a file's .NAME.*.tmp) for the user to delete. Its failure names
+// the output, or the temporary directory, not the scratch directory.
+func textScratch(path string, att *Attempt) (string, error) {
+	dir, prefix := os.TempDir(), "swath-"
+	if path != "" {
+		dir, prefix = filepath.Dir(path), "."+filepath.Base(path)+".swath-"
 	}
 	if att != nil && len(att.ID) >= 8 {
 		prefix += att.ID[:8] + "-"
 	}
-	dir, err := os.MkdirTemp(dir, prefix+"*")
-	if err != nil {
-		return "", fmt.Errorf("text output: scratch directory: %w", err)
+	scratch, err := os.MkdirTemp(dir, prefix+"*")
+	if err == nil {
+		return scratch, nil
 	}
-	return dir, nil
+	if pe := (*fs.PathError)(nil); errors.As(err, &pe) {
+		err = pe.Err
+	}
+	if path == "" {
+		// Not naming TMPDIR: os.TempDir reads TMP or TEMP on Windows.
+		return "", fmt.Errorf("text output: spill directory in the temporary directory %s: %w", dir, err)
+	}
+	return "", fmt.Errorf("text output: %w", dataset.WriteError(path, err))
 }
 
 // dryRun reports whether cfg writes nothing (no dataset, no text): its

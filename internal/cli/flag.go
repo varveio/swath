@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/pflag"
@@ -110,6 +111,15 @@ func Described(fl *pflag.Flag) Flag {
 	}
 	return Flag{Name: fl.Name, Short: fl.Shorthand, Value: fl.Value, Usage: fl.Usage, Metavar: a(annMetavar), Long: a(annLong),
 		Default: a(annDefault), Group: a(annGroup), Commands: fl.Annotations[annCommands], Familiar: fl.Annotations[annFamiliar], Shown: a(annShown)}
+}
+
+// Choices are an enum's values, from its Metavar (auto|table|tsv|jsonl);
+// nil for a flag whose value is not one of a fixed few.
+func (f Flag) Choices() []string {
+	if !strings.Contains(f.Metavar, "|") {
+		return nil
+	}
+	return strings.Split(f.Metavar, "|")
 }
 
 // SetGroup places fl in group when its definition named none: the

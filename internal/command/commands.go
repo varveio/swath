@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +25,7 @@ import (
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/textout"
 	"github.com/varveio/swath/reader"
 )
@@ -427,10 +427,12 @@ func show(args []string, stdout io.Writer) error {
 		return nil
 	}
 	st, err := journal.Read(dir)
-	if errors.Is(err, journal.ErrNoJournal) {
+	switch {
+	case errors.Is(err, journal.ErrNoJournal) && isDir(filepath.Join(dir, dataset.DataDir)):
+		return showUnjournaled(stdout, dir)
+	case errors.Is(err, journal.ErrNoJournal):
 		return fmt.Errorf("%s holds neither a dataset nor an interrupted run", dir)
-	}
-	if err != nil {
+	case err != nil:
 		return err
 	}
 	h := st.Header
@@ -463,6 +465,32 @@ func show(args []string, stdout io.Writer) error {
 	if ents, _ := os.ReadDir(filepath.Join(dir, dataset.Workspace, dataset.SuspectDir)); len(ents) > 0 {
 		fmt.Fprintf(stdout, "set aside: %s (a part whose record read as torn; swath resume must reproduce it exactly)\n", ents[0].Name())
 	}
+	return nil
+}
+
+// showUnjournaled describes dir, the output of a run that stopped before it
+// committed and kept no journal (a local listing keeps none, nor a
+// diagnostic run with --no-journal): when it started and how it stopped,
+// as its error.json records them, and that only a new run, from the
+// start, makes the dataset.
+func showUnjournaled(stdout io.Writer, dir string) error {
+	fmt.Fprintf(stdout, "%s: interrupted run, not resumable\n", dir)
+	var o outcome
+	b, err := os.ReadFile(filepath.Join(dir, errorName))
+	if err == nil {
+		err = json.Unmarshal(b, &o)
+	}
+	switch {
+	case err != nil || o.Message == "":
+		label(stdout, "stopped", "not recorded (a killed run records nothing)")
+	default:
+		if o.Attempt != nil && !o.Attempt.StartedAt.IsZero() {
+			label(stdout, "started", localTime(o.Attempt.StartedAt.Time))
+		}
+		label(stdout, "stopped", o.Message)
+	}
+	label(stdout, "resume", "none: it kept no journal (a local listing keeps none)")
+	label(stdout, "next", "swath list SOURCE -o "+shellOperand(dir)+" --overwrite lists it again from the start")
 	return nil
 }
 
@@ -621,65 +649,23 @@ func commitMarker(dir string) (*dataset.RemoteCommitRecord, error) {
 }
 
 // shellLine is args as one shell command line, each argument quoted as
-// shellQuote does: a printed command can be pasted as it is.
+// shellword.Quote does: a printed command can be pasted as it is.
 func shellLine(args []string) string {
 	q := make([]string, len(args))
 	for i, a := range args {
-		q[i] = shellQuote(a)
+		q[i] = shellword.Quote(a)
 	}
 	return strings.Join(q, " ")
 }
 
-// shellQuote is s as one word of this platform's shell (quoteFor).
-func shellQuote(s string) string { return quoteFor(runtime.GOOS, s) }
-
-// quoteFor is s as one shell word on goos: as it is when it holds only
-// characters no shell there treats specially and does not begin with '='
-// (zsh expands =cmd to its path), otherwise quoted: in POSIX single quotes,
-// or on Windows, where cmd and PowerShell take neither, in double quotes
-// (a Windows path holds no '"'; one in another argument is escaped as the
-// program's argument parser reads it).
-func quoteFor(goos, s string) string {
-	plain := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./=:,+@%"
-	if goos == "windows" {
-		plain = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./=:\\"
-	}
-	if s != "" && !strings.HasPrefix(s, "=") && strings.Trim(s, plain) == "" {
-		return s
-	}
-	if goos != "windows" {
-		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-	}
-	// The Windows argument rules (syscall.EscapeArg's): backslashes before
-	// a '"', or before the closing quote, are doubled, and the '"' escaped.
-	var b strings.Builder
-	b.WriteByte('"')
-	slashes := 0
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '\\':
-			slashes++
-		case '"':
-			b.WriteString(strings.Repeat(`\`, slashes+1))
-			slashes = 0
-		default:
-			slashes = 0
-		}
-		b.WriteByte(s[i])
-	}
-	b.WriteString(strings.Repeat(`\`, slashes))
-	b.WriteByte('"')
-	return b.String()
-}
-
-// shellOperand is the path dir as a command's operand, quoted (shellQuote):
+// shellOperand is the path dir as a command's operand, quoted (shellword.Quote):
 // one that begins with '-' is spelled ./-dir, which no parser takes for a
 // flag.
 func shellOperand(dir string) string {
 	if strings.HasPrefix(dir, "-") {
 		dir = "./" + dir
 	}
-	return shellQuote(dir)
+	return shellword.Quote(dir)
 }
 
 // isFile reports whether path is an existing non-directory.

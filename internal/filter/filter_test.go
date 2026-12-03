@@ -16,6 +16,7 @@ import (
 
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/internal/shellword"
 )
 
 type obj struct {
@@ -109,8 +110,20 @@ func TestGlob(t *testing.T) {
 		{"logs/*.gz", "", []string{"logs/a.gz", "logs/.gz"}, []string{"x/logs/a.gz", "logs/x/a.gz", "logsa.gz"}},
 		{"/a.txt", "", []string{"a.txt"}, []string{"d/a.txt", "/a.txt"}},
 		{"logs/", "", []string{"logs/"}, []string{"logs", "logs/a", "x/logs/"}},
+		// A directory's row is matched as its name: logs/* is what is
+		// directly in logs/, not the logs/ row, whose name is logs.
+		{"logs/*", "", []string{"logs/a", "logs/a/", "logs/.x"}, []string{"logs/", "logs", "logs/a/b"}},
+		{"logs/**/*", "", []string{"logs/a", "logs/a/b/"}, []string{"logs/", "logs"}},
+		// Each alternative is a glob of its own: one that ends in '/'
+		// matches a directory's key, the others the name.
+		{"x/{,y}", "", []string{"x/", "x/y", "x/y/"}, []string{"x"}},
+		{"{a/,b/}", "", []string{"a/", "b/"}, []string{"a", "b", "a/x", "c/", "x/a/"}},
+		{"dir/{a/,b}", "", []string{"dir/a/", "dir/b", "dir/b/"}, []string{"dir/a", "dir/", "dir/a/x", "dir/c/"}},
+		{"logs/{raw/,*.tmp}", "", []string{"logs/raw/", "logs/a.tmp", "logs/a.tmp/"}, []string{"logs/raw", "logs/raw/x", "x.tmp", "logs/"}},
+		{"*.{d/,gz}", "", []string{"x.d/", "x.gz", "x.gz/"}, []string{"x.d", "y/x.d/", "x.gz/a", "x.dgz"}},
+		{"{a/,b}{,c}", "", []string{"a/", "a/c", "a/c/", "b", "b/", "bc"}, []string{"a", "a/b", "bc/x"}},
 		// ** is whole segments, newlines included.
-		{"logs/**", "", []string{"logs/a", "logs/a/b", "logs/a/", "logs/a\n/b\n"}, []string{"logs/", "logs", "logsx/a", "x/logs/a"}},
+		{"logs/**", "", []string{"logs/a", "logs/a/b", "logs/a/", "logs/a\n/b\n", "logs//"}, []string{"logs/", "logs", "logsx/a", "x/logs/a"}},
 		{"**/x", "", []string{"x", "a/x", "a/b\n/x", "a/x/"}, []string{"ax", "x/a", "a/bx"}},
 		{"a/**/b", "", []string{"a/b", "a/x/b", "a/x/y/b"}, []string{"ab", "a/xb", "x/a/b"}},
 		{"**", "", []string{"", "a", "a/b\nc/d"}, nil},
@@ -146,9 +159,101 @@ func TestGlob(t *testing.T) {
 	}
 	// --exclude dir/** drops what is below dir/ and keeps its row; dir/
 	// drops the row.
-	for pattern, want := range map[string][]string{"2025/**": {"2025/", "x"}, "2025/": {"2025/a", "2025/b/", "2025/b/c", "x"}} {
+	for pattern, want := range map[string][]string{"2025/**": {"2025/", "x"}, "2025/": {"2025/a", "2025/b/", "2025/b/c", "x"}, "2025/*": {"2025/", "2025/b/c", "x"}} {
 		if got := kept(t, Spec{Exclude: []string{pattern}}, keyRows("2025/", "2025/a", "2025/b/", "2025/b/c", "x")); !slices.Equal(got, want) {
 			t.Errorf("--exclude %s kept %q, want %q", pattern, got, want)
+		}
+	}
+	for pattern, want := range map[string][]string{"{a/,b/}": {"a", "b", "a/x", "dir/a/", "dir/b/", "dir/a", "dir/b"}, "dir/{a/,b}": {"a/", "b/", "a", "b", "a/x", "dir/a"}} {
+		if got := kept(t, Spec{Exclude: []string{pattern}}, keyRows("a/", "b/", "a", "b", "a/x", "dir/a/", "dir/b/", "dir/a", "dir/b")); !slices.Equal(got, want) {
+			t.Errorf("--exclude %s kept %q, want %q", pattern, got, want)
+		}
+	}
+}
+
+// TestGlobBraceTailLinear: the expressions of a glob ending in {} groups
+// grow with the groups, each a bounded part of them, not with an
+// alternative for each prefix; at the bound they compile.
+func TestGlobBraceTailLinear(t *testing.T) {
+	size := func(n int) int {
+		p := "x/" + strings.Repeat("{,a/,b}", n)
+		g, err := globRegexp(p)
+		if err != nil {
+			t.Fatalf("%d groups: %v", n, err)
+		}
+		if _, err := globsOf("include", []string{p}); err != nil {
+			t.Fatalf("%d groups: %v", n, err)
+		}
+		return len(g.names) + len(g.dirs)
+	}
+	small, large := size(50), size(100)
+	if r := float64(large) / float64(small); r > 2.1 {
+		t.Errorf("50 groups: %d bytes, 100 groups: %d bytes (%.2fx), want about 2x", small, large, r)
+	}
+}
+
+// TestGlobBraceSpellings: a glob with {} groups matches as the globs its
+// groups expand to, each by whether it ends in '/'.
+func TestGlobBraceSpellings(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	// No lone *: two side by side would expand to **, another glob.
+	pieces := []string{"a", "/", "?"}
+	alts := []string{"", "a", "a/", "/", "*b", "b*/", "?"}
+	keys := []string{"", "a", "a/", "a//", "aa", "aa/", "a/a", "a/a/", "/", "//", "/a", "/a/", "b/", "ba/", "a/b/", "ab", "ab/", "a/ab/", "x/", "x/a", "x/a/", "x//", "x/b/a/"}
+	for range 3000 {
+		var p strings.Builder
+		var groups [][]string
+		for range 1 + rng.IntN(5) {
+			if rng.IntN(2) == 0 {
+				p.WriteString(pieces[rng.IntN(len(pieces))])
+				groups = append(groups, nil)
+				continue
+			}
+			var g []string
+			for range 1 + rng.IntN(3) {
+				g = append(g, alts[rng.IntN(len(alts))])
+			}
+			p.WriteString("{" + strings.Join(g, ",") + "}")
+			groups = append(groups, g)
+		}
+		pattern := "x/" + p.String()
+		got, err := globsOf("include", []string{pattern})
+		if err != nil {
+			t.Fatalf("%q: %v", pattern, err)
+		}
+		// The spellings, built piece by piece from the pattern's text.
+		spellings := []string{"x/"}
+		rest := p.String()
+		for _, g := range groups {
+			if g == nil {
+				for i := range spellings {
+					spellings[i] += rest[:1]
+				}
+				rest = rest[1:]
+				continue
+			}
+			rest = rest[len("{"+strings.Join(g, ",")+"}"):]
+			var next []string
+			for _, s := range spellings {
+				for _, a := range g {
+					next = append(next, s+a)
+				}
+			}
+			spellings = next
+		}
+		var each []globSet
+		for _, s := range spellings {
+			one, err := globsOf("include", []string{s})
+			if err != nil {
+				t.Fatalf("%q: %v", s, err)
+			}
+			each = append(each, one)
+		}
+		for _, k := range append(keys, "x/a/a", "x/a/a/", "x/aa/", "x/a/b/", "x/ab/") {
+			want := slices.ContainsFunc(each, func(g globSet) bool { return g.match(k) })
+			if got.match(k) != want {
+				t.Fatalf("%q on %q: %v, want %v (spellings %q)", pattern, k, got.match(k), want, spellings)
+			}
 		}
 	}
 }
@@ -157,7 +262,7 @@ func TestGlob(t *testing.T) {
 // error), naming the flag.
 func TestGlobMalformed(t *testing.T) {
 	for _, p := range []string{"", "/", "a**b", "***", "**a", "a**", "a/**b", "b**/x", "{a,{b}}", "{a", "a}", "[abc", "[", "[z-a]",
-		`a\`, "[/]", "[a-z/]", "[[:alpha:]]", "{**,a}", "x/{a,**}"} {
+		`a\`, "[/]", "[a-z/]", "[[:alpha:]]", "{**,a}", "x/{a,**}", "x/" + strings.Repeat("{,a}", maxBraceTail+1)} {
 		err := (&Spec{Include: []string{p}}).Validate()
 		if err == nil || !strings.HasPrefix(err.Error(), "--include") {
 			t.Errorf("%q: %v", p, err)
@@ -491,12 +596,13 @@ func TestMissingColumn(t *testing.T) {
 }
 
 // TestGlobRefusesRegexSigns: a glob that carries a sign of a regular
-// expression is refused naming the regex flag; the neighbors that are valid
-// globs (a quoted dot among them), and each escape the message offers, are
-// accepted.
+// expression is refused naming the regex flag, and offered to it only as a
+// regular expression RE2 takes; the neighbors that are valid globs (a
+// quoted dot and a name with .++ among them), and each spelling the
+// message offers, are accepted.
 func TestGlobRefusesRegexSigns(t *testing.T) {
 	for _, p := range []string{`\.parquet$`, `*\.tmp$`, `^logs/*`, `*.parquet$`, `\d*.csv`, `a\wb`, `x\s`, `(a|b).txt`, `logs/(2025|2026)/*`,
-		`.*\.parquet`, `logs/.*\.gz`, `\.tmp.*`} {
+		`.*\.parquet`, `logs/.*\.gz`, `\.tmp.*`, `notes.+`, `logs/.+/x`} {
 		for _, flag := range []string{"include", "exclude"} {
 			s := Spec{}
 			if flag == "include" {
@@ -507,11 +613,29 @@ func TestGlobRefusesRegexSigns(t *testing.T) {
 			err := s.Validate()
 			if err == nil || !strings.Contains(err.Error(), "--"+flag+"-regex") || !strings.HasPrefix(err.Error(), "--"+flag+" ") {
 				t.Errorf("--%s %q: %v", flag, p, err)
+			} else if _, re := regexp.Compile(p); re != nil && strings.Contains(err.Error(), "give it as --"+flag+"-regex") {
+				t.Errorf("--%s %q: %v, which RE2 refuses: %v", flag, p, err, re)
 			}
 		}
 	}
+	// The refusal shows the pattern as it is typed in the shell and gives
+	// the regex flag to type instead.
+	for _, c := range []struct{ flag, p, want string }{
+		{"include", `\.parquet$`, "--include %[1]s looks like a regular expression (a trailing $): give it as --include-regex %[1]s, or write \\$ to keep it a glob"},
+		{"exclude", `notes.+`, "--exclude %[1]s looks like a regular expression (.+): give it as --exclude-regex %[1]s, or write ?* for .+ (\\.+ for a literal .+) to keep it a glob"},
+		// A pattern RE2 refuses is not offered to the regex option.
+		{"include", `*.parquet$`, "--include %[1]s looks like a regular expression (a trailing $), but --include-regex refuses it (missing argument to repetition operator: `*`): write \\$ to keep it a glob"},
+	} {
+		s := Spec{Include: []string{c.p}}
+		if c.flag == "exclude" {
+			s = Spec{Exclude: []string{c.p}}
+		}
+		if err, want := s.Validate(), fmt.Sprintf(c.want, shellword.Quote(c.p)); err == nil || err.Error() != want {
+			t.Errorf("--%s %s: %v, want %s", c.flag, c.p, err, want)
+		}
+	}
 	for _, p := range []string{`*.parquet`, `*\.parquet`, `\.parquet`, `a\.b*`, `.*.gz`, `.*`, `**/.*`, `\^a`, `a\$`, `a[$]`, `[^]a`, `a$b`, `a^b`, `photo (1).jpg`, `a(b)`, `a|b`, `a+b`, `a\\.b`,
-		`[(|)]*`, `[\\.]x`, `a\|b(c)`, `{a,b}.gz`, `(a)|(b)`, `[!(]|)`} {
+		`[(|)]*`, `[\\.]x`, `a\|b(c)`, `{a,b}.gz`, `(a)|(b)`, `[!(]|)`, `dir/.*`, `*.?`, `*.c++`, `notes\.+`, `notes?*`, `[.]+`, `c.++`, `g.++.txt`, `src/{c.++,h.++}`} {
 		if err := (&Spec{Include: []string{p}}).Validate(); err != nil {
 			t.Errorf("%q refused: %v", p, err)
 		}

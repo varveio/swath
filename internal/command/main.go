@@ -390,6 +390,8 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	case err != nil:
 		return err
+	case version && len(p.operands) > 0:
+		return noArguments("--version", p.operands[0])
 	case version:
 		printVersion(stdout)
 		return nil
@@ -425,6 +427,9 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer) error {
 	case "completion":
 		return completion(with(rest), stdout)
 	case "version":
+		if len(rest) > 0 {
+			return noArguments("swath version", rest[0])
+		}
 		printVersion(stdout)
 		return nil
 	case "help":
@@ -435,6 +440,12 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer) error {
 		return dispatch(ctx, append(with(rest), "--help"), stdout)
 	}
 	return seeHelp{usageError{fmt.Errorf("unknown command %q%s", registry.Redact(word), suggestCommand(word))}, ""}
+}
+
+// noArguments refuses arg given to what, --version or swath version,
+// which takes none.
+func noArguments(what, arg string) error {
+	return seeHelp{usageError{fmt.Errorf("unexpected argument %q: %s takes none", registry.Redact(arg), what)}, ""}
 }
 
 // suggestCommand is the " (did you mean ...?)" of an unknown command

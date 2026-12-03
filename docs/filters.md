@@ -34,11 +34,11 @@ for a local tree the path below its root. The rows still show the full key.
 | `*`, `?` | any characters, or one, within a segment (never `/`) |
 | `**` | any number of whole segments, as a segment of its own: `logs/**`, `**/tmp`, `a/**/b`; a trailing `**` is at least one, so `logs/**` is what lies below `logs/`, not the `logs/` row (as in gitignore) |
 | `[abc]`, `[a-z]`, `[!a-z]` | one character (never `/`) |
-| `{a,b}` | either (not nested) |
+| `{a,b}` | either (not nested), each a glob of its own: `logs/{raw/,*.tmp}` is the directory `logs/raw/` or a `.tmp` name in `logs/` |
 | `\c` | the character `c` |
 
 A local directory's row has a key ending in `/` and is matched as its name: `--exclude raw` drops the row of
-the directory `raw/` but lists what is below it; `--exclude '2025/**'` drops everything below `2025/` but keeps
+the directory `raw/` but lists what is below it; `--include 'raw/*'` keeps what is directly in `raw/`, not its row; `--exclude '2025/**'` drops everything below `2025/` but keeps
 its row, and `--exclude 2025/ --exclude '2025/**'` drops both; `--exclude '**/node_modules/**'` drops the
 contents of every `node_modules` directory. On local and mounted filesystems, an exclude glob ending in
 a recursive `/**` also prevents descent into matching directories. The directory's own row still passes
@@ -46,13 +46,22 @@ through the ordinary filters. Other globs and regexes filter rows without stoppi
 size and time filters never decide whether to enter a directory. A supported recursive exclude still
 prunes when combined with regex filters or includes, because excludes always win.
 
-An empty or malformed pattern is refused with exit 2.
+An empty or malformed pattern is refused with exit 2, as is a glob that ends in more than 100 `{}` groups.
 
-A glob that looks like a regular expression (a leading `^`, a trailing `$`, `\d`, `.*\.parquet`, an
-alternation `(a|b)`) is refused with exit 2 before anything is listed; the message names `--include-regex` or
-`--exclude-regex` and how to write the pattern as a glob. Only such common spellings are caught: another
-regular expression given as a glob may be a valid glob that matches something else (`--include parquet` keeps
-entries named `parquet`, not `file.parquet`).
+A glob that looks like a regular expression (a leading `^`, a trailing `$`, `\d`, `.*\.parquet`, `.+` but not
+the `.++` of a name such as `c.++`, an alternation `(a|b)`) is refused with exit 2 before anything is listed; the
+message gives the `--include-regex` or `--exclude-regex` option to type instead, or says that the option refuses
+the pattern (`*.parquet$` is no RE2 expression), and how to write the pattern as a glob (`?*` for `.+`, `\.+` for
+a literal `.+`):
+
+```text
+$ swath list /data --include '\.parquet$'
+swath: --include '\.parquet$' looks like a regular expression (a trailing $): give it as --include-regex '\.parquet$', or write \$ to keep it a glob
+```
+
+Only such common spellings are caught: another regular expression given as a glob may be a valid glob that
+matches something else (`--include parquet` keeps entries named `parquet`, not `file.parquet`;
+`--include 'dir/.*'` keeps the names in `dir/` that start with a dot).
 
 ## Regular expressions
 
@@ -64,7 +73,7 @@ the text (`\Z` is refused). RE2 runs in time linear in the key, so no pattern ca
 
 ```text
 $ swath du s3://bucket --include-regex '(a|b)\1'
-swath: --include-regex "(a|b)\\1": want a regular expression in Go's RE2 syntax: invalid escape sequence: `\1`
+swath: --include-regex '(a|b)\1': want a regular expression in Go's RE2 syntax: invalid escape sequence: `\1`
 ```
 
 ## Sizes, times and storage classes

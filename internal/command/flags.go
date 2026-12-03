@@ -91,8 +91,9 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 		Usage: "order prefixes by name, or by size, largest first",
 		Long:  "By size the prefixes below each parent are ordered, each still above its own; the total keeps its place (last in the table, first in TSV and JSONL), and a prefix of unknown size comes last."})
 	def(cli.Flag{Name: "max-prefixes", Value: cli.Count(&o.maxPrefixes, 1), Metavar: "N", Default: strconv.Itoa(totals.DefaultMaxPrefixes),
-		Group: cli.GroupTotals, Commands: []string{cmdDu}, Usage: "fail rather than hold more than N distinct prefixes",
-		Long: "Raise it for a deep --depth over a wide tree when memory allows (about 150 bytes a prefix); it bounds memory, never the objects counted."})
+		Group: cli.GroupTotals, Commands: []string{cmdDu}, Usage: "fail past N prefixes held, the total row included",
+		Long: "It counts the prefixes of every depth down to --depth and the total's own row: swath du -d 1 over two prefixes holds 3. " +
+			"Raise it for a deep --depth over a wide tree when memory allows (about 150 bytes a prefix); it bounds memory, never the objects counted."})
 	def(cli.Flag{Name: "max-inodes", Value: cli.Count(&o.maxInodes, 1), Metavar: "N", Default: strconv.Itoa(totals.DefaultMaxInodes),
 		Group: cli.GroupTotals, Commands: []string{cmdDu}, Usage: "local: the most hard-linked files to remember",
 		Long: "Unless --count-links. Raise it for a tree of more hard-linked files when memory allows (about 100 bytes each)."})
@@ -424,8 +425,11 @@ func parseFlags(f *pflag.FlagSet, cmd string, args []string, accept func(*pflag.
 		return seeHelp{usageError{err}, cmd}
 	}
 	for _, a := range flags {
-		if a.dashLong {
+		switch {
+		case a.dashLong:
 			return p, usage(fmt.Errorf("unknown flag -%s (did you mean --%s?)", a.name, a.name))
+		case a.missing:
+			return p, usage(missingValue(a.fl, cmd))
 		}
 	}
 	f.Usage = func() {}
@@ -467,11 +471,20 @@ func parseFlags(f *pflag.FlagSet, cmd string, args []string, accept func(*pflag.
 		}
 		return p, usage(errors.New("unknown flag " + typed + suggestFlag(f, cmd, ne.GetSpecifiedName())))
 	case errors.As(err, &ve):
-		return p, usage(fmt.Errorf("--%s needs a value (%s)", ve.GetFlag().Name, cli.Described(ve.GetFlag()).Metavar))
+		return p, usage(missingValue(ve.GetFlag(), cmd))
 	case errors.As(err, &ie):
 		return p, usage(fmt.Errorf("--%s %q: %w", ie.GetFlag().Name, shownValue(ie.GetFlag(), ie.GetValue()), errors.Unwrap(ie)))
 	}
 	return p, usage(err)
+}
+
+// missingValue refuses fl given without its value: as a flag that has no
+// meaning for cmd when only swath du takes it (a 0.3 swath list --sort).
+func missingValue(fl *pflag.Flag, cmd string) error {
+	if err := duOnly(fl, cmd); err != nil {
+		return err
+	}
+	return fmt.Errorf("--%s needs a value (%s)", fl.Name, cli.Described(fl).Metavar)
 }
 
 // argFlag is one flag of a command line as a flag set's parser reads it.
@@ -480,14 +493,23 @@ type argFlag struct {
 	name     string      // as typed, without its dashes
 	value    string      // its value (a switch's NoOptDefVal when given bare)
 	dashLong bool        // a long name typed with one dash (-depth)
+	missing  bool        // an enum followed by a flag, which is not its value (--sort -o)
+}
+
+// enumBeforeFlag reports whether fl takes one of fixed choices and next,
+// the argument after it, is a flag: never one of the choices, so not
+// taken as the value (parseFlags refuses the missing value).
+func enumBeforeFlag(fl *pflag.Flag, next string) bool {
+	return cli.Described(fl).Choices() != nil && len(next) > 1 && next[0] == '-'
 }
 
 // argFlags walks args as f's parser reads them: a flag's value is
 // consumed, not read as a flag (--include -verbose, --include
-// --log-format), the flags end at -- and, unless interspersed, at the
-// first operand. A flag f does not define is taken to have no value (the
-// parser refuses it there); the walk goes on past it, so that a refusal
-// still finds the flags after it (askedFormat).
+// --log-format), unless it is an enum's (enumBeforeFlag); the flags end
+// at -- and, unless interspersed, at the first operand. A flag f does not
+// define is taken to have no value (the parser refuses it there); the walk
+// goes on past it, so that a refusal still finds the flags after it
+// (askedFormat).
 func argFlags(f *pflag.FlagSet, args []string, interspersed bool) (flags []argFlag, operands []string) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -506,6 +528,9 @@ func argFlags(f *pflag.FlagSet, args []string, interspersed bool) (flags []argFl
 			case fl == nil || eq:
 			case fl.NoOptDefVal != "":
 				v = fl.NoOptDefVal
+			case i+1 < len(args) && enumBeforeFlag(fl, args[i+1]):
+				flags = append(flags, argFlag{fl: fl, name: name, missing: true})
+				continue
 			case i+1 < len(args):
 				i++
 				v = args[i]
@@ -531,6 +556,8 @@ func argFlags(f *pflag.FlagSet, args []string, interspersed bool) (flags []argFl
 					continue
 				case rest != "":
 					flags = append(flags, argFlag{fl: fl, name: fl.Name, value: rest})
+				case i+1 < len(args) && enumBeforeFlag(fl, args[i+1]):
+					flags = append(flags, argFlag{fl: fl, name: fl.Name, missing: true})
 				case i+1 < len(args):
 					i++
 					flags = append(flags, argFlag{fl: fl, name: fl.Name, value: args[i]})

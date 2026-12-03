@@ -91,7 +91,7 @@ _swath_du() {
         '(-A --apparent-size)'{-A,--apparent-size}'[show and --sort size by the files'\'' lengths, as du -A]' \
         '(-l --count-links)'{-l,--count-links}'[local: count a file with several hard links under each of its names]' \
         '--sort=[order prefixes by name, or by size, largest first]:value:(name size)' \
-        '--max-prefixes=[fail rather than hold more than N distinct prefixes]:N: ' \
+        '--max-prefixes=[fail past N prefixes held, the total row included]:N: ' \
         '--max-inodes=[local: the most hard-linked files to remember]:N: ' \
         '--from-dataset=[total the dataset saved in DIR (swath list -o DIR) instead of listing]:DIR:_files -/' \
         '--format=[on stdout: auto is the table on a terminal, TSV otherwise]:value:(auto table tsv jsonl)' \

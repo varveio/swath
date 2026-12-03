@@ -26,6 +26,7 @@ import (
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/internal/totals"
 	"github.com/varveio/swath/reader"
@@ -367,9 +368,14 @@ func TestDuFromDatasetRefusals(t *testing.T) {
 			t.Errorf("%q: %v, stdout %q", tc.args, err, out)
 		}
 	}
+	file := filepath.Join(t.TempDir(), "rows.tsv")
+	if err := os.WriteFile(file, []byte("key\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	for dir, want := range map[string]string{
 		"s3://bkt/ds":                      "a dataset in a bucket is not supported yet",
-		filepath.Join(root, "nonexistent"): "no such directory",
+		filepath.Join(root, "nonexistent"): "--from-dataset " + filepath.Join(root, "nonexistent") + ": no such directory",
+		file:                               "--from-dataset " + file + ": not a directory: give the directory swath list -o wrote",
 		root:                               "no dataset (no manifest.json)",
 		interrupted:                        "an interrupted run, not a committed dataset: swath show " + interrupted + " describes it, swath resume " + interrupted + " finishes it",
 	} {
@@ -685,7 +691,7 @@ func TestDuSaveHint(t *testing.T) {
 	}
 	hintRows = 5 // the tree's 5 entries: 3 files, 2 directories
 	want := "hint: this run listed 5 entries; to explore them again without relisting, save an inventory once and total that:\n" +
-		"hint:   swath list " + shellQuote(root) + " -o DIR\n" +
+		"hint:   swath list " + shellword.Quote(root) + " -o DIR\n" +
 		"hint:   swath du --from-dataset DIR -d 1 --sort size\n"
 	try := func(name string, shown bool, cmd func() error) {
 		t.Helper()

@@ -6,6 +6,7 @@ package inventory
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -142,11 +143,11 @@ func TestTextScratchPerAttempt(t *testing.T) {
 	s3test.NoCredentials(t)
 	dir := t.TempDir()
 	att := &Attempt{ID: "0123456789abcdef0123456789abcdef"}
-	a, err := textScratch(dir, "a.tsv", att)
+	a, err := textScratch(filepath.Join(dir, "a.tsv"), att)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := textScratch(dir, "a.tsv", att)
+	b, err := textScratch(filepath.Join(dir, "a.tsv"), att)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,5 +178,42 @@ func TestTextScratchPerAttempt(t *testing.T) {
 	}
 	if got := entries(t, dir); len(got) != 2 {
 		t.Fatalf("output directory holds %v", got)
+	}
+}
+
+// TestTextScratchFailureNamesTheOutput: a scratch directory that cannot
+// be made fails naming the output and its directory, or the temporary
+// directory for the stream, never the scratch directory, whose name the
+// user never gave.
+func TestTextScratchFailureNamesTheOutput(t *testing.T) {
+	att := &Attempt{ID: "0123456789abcdef0123456789abcdef"}
+	gone := filepath.Join(t.TempDir(), "gone")
+	_, err := textScratch(filepath.Join(gone, "out.tsv"), att)
+	if want := "text output: write out.tsv in " + gone + ": "; err == nil || !strings.HasPrefix(err.Error(), want) || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("missing directory: %v, want %q and the cause", err, want)
+	}
+	// The stream's names the temporary directory, which os.TempDir reads
+	// from TMPDIR on Unix and TMP or TEMP on Windows, without naming
+	// either.
+	for _, v := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(v, gone)
+	}
+	_, err = textScratch("", att)
+	if want := "text output: spill directory in the temporary directory " + gone + ": "; err == nil || !strings.HasPrefix(err.Error(), want) || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stream: %v, want %q and the cause", err, want)
+	}
+	if runtime.GOOS == "windows" {
+		return // no mode bits
+	}
+	if os.Geteuid() != 0 { // root writes anyway
+		ro := t.TempDir()
+		if err := os.Chmod(ro, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(ro, 0o755) })
+		_, err := textScratch(filepath.Join(ro, "out.tsv"), att)
+		if want := "text output: write out.tsv in " + ro + ": permission denied"; err == nil || err.Error() != want || !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("read-only directory: %v, want %q", err, want)
+		}
 	}
 }

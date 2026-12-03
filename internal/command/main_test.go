@@ -28,6 +28,8 @@ import (
 	"github.com/varveio/swath/internal/filter"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
+	"github.com/varveio/swath/internal/jsontime"
+	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/tree"
 )
@@ -157,7 +159,7 @@ func TestShowInterruptedRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	started := "  started   " + localTime(st.Header.Created.Time)
-	command := "  command   swath list " + shellQuote("--output="+dir) + " s3://b/logs/"
+	command := "  command   swath list " + shellword.Quote("--output="+dir) + " s3://b/logs/"
 	saved := "  saved     no part; swath resume lists from the start"
 	for _, c := range []struct {
 		args []string
@@ -174,6 +176,55 @@ func TestShowInterruptedRun(t *testing.T) {
 		if got := strings.Split(strings.TrimSuffix(shown.String(), "\n"), "\n"); !slices.Equal(got, c.want) {
 			t.Fatalf("show %q:\n%s\nwant\n%s", c.args, shown.String(), strings.Join(c.want, "\n"))
 		}
+	}
+}
+
+// TestShowUnjournaledRun: swath show on the output of a run that stopped
+// before it committed and kept no journal (a local listing's: data/ and
+// error.json, as --max-duration leaves it) says what it holds, how it
+// stopped, that it cannot resume and what lists it again; with no
+// error.json (a killed run), that its stop is not recorded.
+func TestShowUnjournaledRun(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "my ds")
+	if err := os.MkdirAll(filepath.Join(dir, dataset.DataDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Date(2026, 12, 3, 11, 35, 28, 0, time.UTC)
+	o := outcome{Class: inventory.ClassDeadline, ExitCode: exitDeadline, Message: "deadline: --max-duration reached", Attempt: &inventory.Attempt{ID: "a", StartedAt: jsontime.Time{Time: started}}}
+	if err := writeOutcome(dir, o); err != nil {
+		t.Fatal(err)
+	}
+	tail := []string{
+		"  resume    none: it kept no journal (a local listing keeps none)",
+		"  next      swath list SOURCE -o " + shellOperand(dir) + " --overwrite lists it again from the start",
+	}
+	for _, c := range []struct {
+		name string
+		want []string
+	}{
+		{"error.json", append([]string{dir + ": interrupted run, not resumable", "  started   " + localTime(started), "  stopped   deadline: --max-duration reached"}, tail...)},
+		{"killed", append([]string{dir + ": interrupted run, not resumable", "  stopped   not recorded (a killed run records nothing)"}, tail...)},
+	} {
+		if c.name == "killed" {
+			if err := os.Remove(filepath.Join(dir, errorName)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var shown bytes.Buffer
+		if err := show([]string{dir}, &shown); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := strings.Split(strings.TrimSuffix(shown.String(), "\n"), "\n"); !slices.Equal(got, c.want) {
+			t.Errorf("%s:\n%s\nwant\n%s", c.name, shown.String(), strings.Join(c.want, "\n"))
+		}
+	}
+	// A directory of other files is no run.
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := show([]string{other}, io.Discard); err == nil || err.Error() != other+" holds neither a dataset nor an interrupted run" {
+		t.Errorf("a directory of other files: %v", err)
 	}
 }
 
@@ -205,13 +256,13 @@ func TestShowNotADataset(t *testing.T) {
 func TestPrintedCommandsQuoted(t *testing.T) {
 	for in, want := range map[string]string{"/data/ds": "/data/ds", "--output=/data/ds": "--output=/data/ds", "s3://b/p": "s3://b/p",
 		"/data/my ds": "'/data/my ds'", "": "''", "it's": `'it'\''s'`, "a*": "'a*'", "~/ds": "'~/ds'", "$HOME": "'$HOME'"} {
-		if got := quoteFor("linux", in); got != want {
-			t.Errorf("quoteFor(linux, %q) = %s, want %s", in, got, want)
+		if got := shellword.QuoteFor("linux", in); got != want {
+			t.Errorf("QuoteFor(linux, %q) = %s, want %s", in, got, want)
 		}
 	}
-	// This platform's quoting (TestQuoteFor) for the commands below.
+	// This platform's quoting (shellword.TestQuoteFor) for the commands below.
 	quoted := func(s string) string {
-		if q := shellQuote(s); q != s {
+		if q := shellword.Quote(s); q != s {
 			return q
 		}
 		t.Fatalf("%q is not quoted", s)
@@ -245,36 +296,23 @@ func TestPrintedCommandsQuoted(t *testing.T) {
 	}
 }
 
-// TestQuoteFor: a word the shell of the platform would change is quoted
-// for it: zsh expands a leading '=' (=ls is ls's path), so it is quoted
-// with POSIX single quotes; on Windows, where cmd and PowerShell take
-// neither single quotes nor a POSIX escape, in double quotes (a Windows
-// path holds no '"'), its backslashes and drive colon plain.
-func TestQuoteFor(t *testing.T) {
-	for _, c := range []struct{ goos, in, want string }{
-		{"linux", "=ls", "'=ls'"},
-		{"linux", "--output=/d", "--output=/d"},
-		{"darwin", "=x/y", "'=x/y'"},
-		{"windows", `C:\data\ds`, `C:\data\ds`},
-		{"windows", `C:\my data\ds`, `"C:\my data\ds"`},
-		{"windows", "=ls", `"=ls"`},
-		{"windows", "", `""`},
-		{"windows", "a,b", `"a,b"`},
-		{"windows", "%PATH%", `"%PATH%"`},
-		{"windows", "--output=C:\\ds", "--output=C:\\ds"},
-		{"windows", `C:\my data\`, `"C:\my data\\"`},
-		{"windows", `say "hi"`, `"say \"hi\""`},
-	} {
-		if got := quoteFor(c.goos, c.in); got != c.want {
-			t.Errorf("quoteFor(%s, %q) = %s, want %s", c.goos, c.in, got, c.want)
-		}
-	}
-}
-
+// TestVersion: --version, -V and swath version print the version line and
+// take no argument: one is a usage error, with nothing on stdout.
 func TestVersion(t *testing.T) {
 	var b bytes.Buffer
 	if err := dispatch(context.Background(), []string{"--version"}, &b); err != nil || !strings.HasPrefix(b.String(), "swath ") {
 		t.Fatalf("%v %q", err, b.String())
+	}
+	for _, c := range []struct {
+		args []string
+		what string
+	}{{[]string{"--version", "extra"}, "--version"}, {[]string{"-V", "list"}, "--version"}, {[]string{"version", "extra"}, "swath version"}} {
+		var out bytes.Buffer
+		args := c.args
+		err := dispatch(context.Background(), args, &out)
+		if exitOf(err) != exitUsage || err.Error() != fmt.Sprintf("unexpected argument %q: %s takes none", args[1], c.what) || out.Len() != 0 {
+			t.Errorf("%q: %v (exit %d), stdout %q", args, err, exitOf(err), out.String())
+		}
 	}
 }
 

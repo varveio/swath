@@ -30,6 +30,7 @@ import (
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
+	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/objfile/azblob/azfake"
 	"github.com/varveio/swath/objfile/gcs/gcsfake"
@@ -610,7 +611,7 @@ func TestShowRemoteWorkDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	shown.Reset()
-	if err := show([]string{work}, &shown); err != nil || !strings.HasSuffix(shown.String(), "\ncommitted from the work directory "+work+", its cleanup unfinished (swath resume "+shellQuote(work)+" finishes it)\n") {
+	if err := show([]string{work}, &shown); err != nil || !strings.HasSuffix(shown.String(), "\ncommitted from the work directory "+work+", its cleanup unfinished (swath resume "+shellword.Quote(work)+" finishes it)\n") {
 		t.Fatalf("show unfinalized: %v\n%s", err, shown.String())
 	}
 }

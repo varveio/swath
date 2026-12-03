@@ -378,6 +378,45 @@ Notable changes per release. The human summary of the current release is in the
   measured. Once it binds, a coarse cut's tile, the open frontier and a range that listed past its prior's count
   still split for idle workers (#653).
 
+- A flag that takes one of a few words (`--sort`, `--format`, `--color`, `--log-format`, `--metadata`,
+  `--s3-compat`, `--s3-listing`) no longer takes the flag after it as its value: `swath du SOURCE --sort -d 1`
+  says that `--sort` needs a value. A 0.3 command line `swath list SOURCE --sort -o out/` read `-o` as the value
+  and refused `out/` as a second SOURCE; it now says that `--sort` has no meaning for `swath list`.
+
+- A glob that ends in a segment that can be empty no longer matches the directory's row above it: `--include
+  'dir/*'` keeps what is directly in `dir/`, not the `dir/` row, which is matched as its name, `dir`, as
+  [Filter rows](docs/filters.md#globs) says. The same held for `dir/**/*`, and for `--exclude`.
+
+- A refused filter pattern is shown as it is typed in the shell, `--include '\.parquet$'`, not Go-quoted
+  (`"\\.parquet$"`). A glob refused as a regular expression names the option to type instead,
+  `--include-regex '\.parquet$'`, not that it is one "which --include no longer reads", and a glob with `.+`
+  (`--include 'notes.+'`), which matched only names holding `.+`, is refused as a regular expression too; the
+  refusal says that `\.+` keeps a literal `.+`, and a name with `.++` (`c.++`) is still a glob, as is
+  `--include 'dir/.*'`: the names in `dir/` that start with a dot. A refused glob that RE2 does not take either
+  (`*.parquet$`) is not offered to `--include-regex`: the message says that option refuses it and why.
+
+- `swath du --from-dataset FILE` on a file that is not a directory says `not a directory: give the directory
+  swath list -o wrote`; it said `no such directory`.
+
+- `swath --version extra`, `swath -V list` and `swath version extra` are usage errors (exit 2): the version
+  takes no argument. They printed the version and ignored the rest.
+
+- A text output or a run report that cannot be written names the file and its directory, `text output: write
+  out.tsv in ro: permission denied`, not the scratch directory or temporary file Swath makes beside it
+  (`mkdir ro/.out.tsv.swath-…`, `open ro/.r.json.….tmp`); a stream whose spill directory cannot be made names
+  the temporary directory, `text output: spill directory in the temporary directory /tmp: …`.
+
+- A committed dataset of no rows prints its closing lines, `complete: 0 entries, 0 B in 0.0s → ds` and its `next:`
+  line, as an empty text file does; it printed nothing.
+
+- `swath show` on the directory of a local listing that stopped before it committed (`--max-duration`, a
+  signal) says what it holds: an interrupted run that cannot resume, when it started and how it stopped (its
+  `error.json`), and that `swath list SOURCE -o DIR --overwrite` lists it again from the start. It said the
+  directory held "neither a dataset nor an interrupted run".
+
+- `swath du --help` says what `--max-prefixes` counts: the prefixes of every depth down to `--depth` and the total's
+  own row, so `-d 1` over two prefixes holds 3 ([Total a source](docs/totals.md)). The counting is unchanged.
+
 ### Libraries
 
 - The repository is one Go module, `github.com/varveio/swath`, and it is importable: its `go.mod` carries no

@@ -5,8 +5,10 @@ package dataset
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/varveio/swath/internal/faults"
@@ -63,5 +65,16 @@ func TestReplace(t *testing.T) {
 	}
 	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
 		t.Fatalf("directory sync fault: %d entries left", len(ents))
+	}
+}
+
+// TestReplaceFailureNamesTheFile: a replacement whose temporary file
+// cannot be made fails naming the file and its directory, not the
+// temporary file, whose name the user never gave.
+func TestReplaceFailureNamesTheFile(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "gone")
+	err := Replace(filepath.Join(gone, "r.json"), []byte("{}"), Durable)
+	if want := "write r.json in " + gone + ": "; err == nil || !strings.HasPrefix(err.Error(), want) || strings.Contains(err.Error(), ".tmp") || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("%v, want %q and the cause", err, want)
 	}
 }

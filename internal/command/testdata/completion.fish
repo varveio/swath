@@ -128,7 +128,7 @@ complete -c swath -n '__swath_cmd "du"' -l allocated -d 'local: show and --sort 
 complete -c swath -n '__swath_cmd "du"' -l apparent-size -s A -d 'show and --sort size by the files\' lengths, as du -A'
 complete -c swath -n '__swath_cmd "du"' -l count-links -s l -d 'local: count a file with several hard links under each of its names'
 complete -c swath -n '__swath_cmd "du"' -l sort -x -a 'name size' -d 'order prefixes by name, or by size, largest first'
-complete -c swath -n '__swath_cmd "du"' -l max-prefixes -x -d 'fail rather than hold more than N distinct prefixes'
+complete -c swath -n '__swath_cmd "du"' -l max-prefixes -x -d 'fail past N prefixes held, the total row included'
 complete -c swath -n '__swath_cmd "du"' -l max-inodes -x -d 'local: the most hard-linked files to remember'
 complete -c swath -n '__swath_cmd "du"' -l from-dataset -r -a '(__fish_complete_directories)' -d 'total the dataset saved in DIR (swath list -o DIR) instead of listing'
 complete -c swath -n '__swath_cmd "diag list" "resume"' -l no-spill-compress -d 'write spill frames uncompressed (not zstd level 1)'
