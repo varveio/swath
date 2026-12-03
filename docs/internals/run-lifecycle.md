@@ -141,14 +141,33 @@ deadline names the cause in its final error line, the outcome's `message` and th
 
 ## Side paths
 
+For a local source, a side file (report, trace, profile or profile phase file) is refused before any write
+(exit 2) when its resolved destination is the source itself, or an existing regular file or symbolic link
+inside the source directory, including inside `-o`. New names inside the source are allowed, as are
+non-regular streams. A descriptor such as `/dev/stderr` that reaches a regular file inside the source is
+refused; the diagnostic names the resolved target. Every operand naming a local path, including a
+`file://` URL, is protected even when extra operands or an unsupported source cause an early refusal;
+a safe report of that refusal is still written.
+
+A held local root is compared by its open directory's identity, without resolving its label as a path.
+Before `swath resume` writes even a completion or refusal report, it checks local source paths recorded
+in the manifest (including a bucket dataset's committed candidate), falling back to `run.json`'s
+`invocation.source` when the manifest cannot supply the source, for both the dataset and an interrupted
+replacement. A held root's recorded URI is usable here only when it is an absolute local
+path; an opaque label cannot recover the directory's identity after the original descriptor is gone.
+Local listings still cannot resume listing where they stopped.
+An interrupted local run records no readable source, so `swath resume ds --report src/item` can still replace `src/item`.
+
 `--report FILE` may not land on managed output (exit 2, checked before the source is opened, and by `swath
 resume` before it settles anything): the text output file, the dataset directory's own entries
 (`manifest.json`, `data/`, `run.json`, `error.json`, `.swath/` with the lock and journal) or anything below
 them, or anything inside another dataset or run of this tool; an ordinary name such as `OUT/report.json` is
-fine. FILE is resolved once and written where it was checked: its directory's symbolic links are resolved
-before a `..` after them applies (as an open climbs from a link's target), its own name is checked as the entry
-it is even while a symbolic link there points elsewhere, and so is where that link leads, a dangling one
-included, and the output is found by file identity (on a case-insensitive filesystem `out/` is `OUT/`).
+fine. Only list may write a report directly in an output directory it has yet to create; resume requires
+that directory to exist. FILE is resolved once and written where it was checked: its directory's symbolic
+links are resolved before a `..` after them applies (as an open climbs from a link's target), its own name is checked as the entry
+it is even while a symbolic link there points elsewhere; only in-place writers check where that link
+leads, a dangling one included. The output is found by file identity (on a case-insensitive filesystem
+`out/` is `OUT/`).
 Another dataset or run is recognized by a heuristic: a `.swath/lock` or `.swath/journal`, or a
 `manifest.json` with this tool's `format` and a `coverage` object; an earlier layout's marks (`_SUCCESS`
 beside `data/`, a `schemaId` manifest) and other tools' manifests are not. The `--trace` file, the
@@ -157,7 +176,14 @@ beside `data/`, a `schemaId` manifest) and other tools' manifests are not. The `
 through a link; the report replaces its name by a rename, which replaces a link there rather than writing its
 target, except a device, a descriptor such as `/dev/fd/N` or a named pipe, which it writes as it is). Nor may they be in the output directory, even as an ordinary name: they are opened before the run,
 which would then find the directory it is to create or fill not empty and refuse it; only `--report`, written
-after the run, may go there.
+after the run, may go there. Existing regular profile and trace paths, including phase files, must be
+writable during the pre-check; an unwritable one is refused with exit 2. Their pre-check opens use
+`O_NONBLOCK` where supported, so a FIFO substituted before open cannot block that check.
+Profiles, `--trace` and streamed reports refuse regular files with multiple hard links before truncating
+them: another name could share source bytes. A report written by rename replaces only its destination
+entry, so a link outside the source pointing into it may be replaced safely; a streamed report writes
+through its destination and receives the in-place hard-link check too. In-place writers inspect the opened
+descriptor and check its link count before truncating, as well as checking the path before listing.
 
 ## The part limit
 

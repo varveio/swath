@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/registry"
 )
 
 // checkSidePaths refuses, before the source is opened, a file the command
@@ -22,6 +23,8 @@ import (
 // entry); and anything inside another directory this tool manages (a
 // dataset or an interrupted run, whose lock this run does not hold); and
 // any of them that is another of them (one write would replace another).
+// A side file may not replace the local source or an existing regular file
+// or symbolic link inside it, including within the run's own output directory.
 //
 // Each path is resolved once (sideDest) and o then names the resolved
 // destination: every writer (the report's, the profiles') writes there,
@@ -78,16 +81,61 @@ type sideFile struct{ what, given, dest string }
 // directory.
 func checkSideFile(o options, path string, profile bool) (string, error) {
 	dest, err := checkSidePath(o, path, profile)
-	if err == nil {
-		err = writable(dest)
+	if err != nil {
+		return dest, err
 	}
-	if fi, lerr := os.Lstat(dest); err == nil && profile && lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+	// Only a new list output is created before its report is written;
+	// resume requires its directory to exist already.
+	parent := filepath.Dir(dest)
+	if !profile && !o.resume && cfgOut(o) != "" && samePlace(parent, resolvePath(cfgOut(o))) {
+		if _, err := os.Stat(parent); os.IsNotExist(err) {
+			return dest, nil
+		}
+	}
+	if err := writable(dest); err != nil {
+		return dest, err
+	}
+	fi, lerr := os.Lstat(dest)
+	if lerr != nil {
+		return dest, nil
+	}
+	if profile && fi.Mode()&os.ModeSymlink != 0 {
 		// A profile is opened, which would follow the link to wherever
 		// it points by then (createNoFollow refuses it there too); the
 		// report is renamed over its name, which replaces a link.
-		err = fmt.Errorf("is a symbolic link: a profile is not written through one")
+		return dest, fmt.Errorf("is a symbolic link: a profile is not written through one")
+	}
+	if (profile || streamed(dest)) && (fi.Mode().IsRegular() || fi.Mode()&os.ModeSymlink != 0) {
+		// Check every phase and streamed regular destination before starting:
+		// later profile failures are warnings, but an unsafe path is exit 2.
+		err = checkInPlaceSideFile(dest, profile)
+		if err != nil && !profile {
+			if through := resolvePath(dest); through != dest {
+				err = fmt.Errorf("resolves to %s, %w", through, err)
+			}
+		}
 	}
 	return dest, err
+}
+
+// checkInPlaceSideFile checks an existing regular destination's writability
+// and link count without truncating. O_NONBLOCK handles a FIFO swapped in
+// after the caller's Lstat; profiles also refuse a substituted symbolic link.
+func checkInPlaceSideFile(dest string, profile bool) error {
+	flags := os.O_WRONLY | oNonblock
+	if profile {
+		flags |= oNoFollow
+	}
+	f, err := os.OpenFile(dest, flags, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err == nil {
+		err = checkSingleLink(f, info)
+	}
+	return err
 }
 
 // writable refuses a side file's destination that cannot be written: a
@@ -105,26 +153,39 @@ func writable(dest string) error {
 // checkSidePath checks path (checkSidePaths) and returns its destination.
 // The destination keeps its last name as given (sideDest), so a reserved
 // slot is refused by its name whatever a symbolic link there points at;
-// where that name is such a link, what it reaches (a profile's open
-// follows it) is checked too. A file opened before the run (opened) may
-// not be in the output directory at all: the run then finds the directory
-// it is to create or fill not empty, and refuses it; --report is written
+// for an in-place writer (profiles, trace and streamed reports), what
+// a symbolic link there reaches is checked too. A file opened before the
+// run (opened) may not be in the output directory at all: the run then
+// finds the directory it is to create or fill not empty, and refuses it; --report is written
 // after the run, so an ordinary name directly in the directory is fine.
 func checkSidePath(o options, path string, opened bool) (string, error) {
 	dest, through := sideDest(path)
-	for _, p := range []string{dest, through} {
-		if err := checkDest(o, p, opened); err != nil {
+	paths := []string{dest}
+	stream := streamed(dest)
+	if (opened || stream) && through != dest {
+		paths = append(paths, through)
+	}
+	for _, p := range paths {
+		prefix := "is"
+		if p != dest || stream && through != dest {
+			prefix = fmt.Sprintf("resolves to %s,", through)
+		}
+		if err := checkDest(o, p, opened, prefix); err != nil {
 			return "", err
 		}
 	}
 	return dest, nil
 }
 
-func checkDest(o options, p string, opened bool) error {
+// checkDest formats a refusal with the destination prefix supplied by its caller.
+func checkDest(o options, p string, opened bool, prefix string) error {
+	if isLocalSource(o, p) {
+		return fmt.Errorf("%s the local source", prefix)
+	}
 	if o.text != nil && o.text.Path != "" {
 		td, tt := sideDest(o.text.Path)
 		if samePlace(p, td) || samePlace(p, tt) {
-			return fmt.Errorf("is the text output file")
+			return fmt.Errorf("%s the text output file", prefix)
 		}
 	}
 	out := ""
@@ -142,13 +203,13 @@ func checkDest(o options, p string, opened bool) error {
 		if isOut(d) {
 			switch {
 			case len(below) == 0:
-				return fmt.Errorf("is the output directory")
+				return fmt.Errorf("%s the output directory", prefix)
 			case len(below) > 1:
-				return fmt.Errorf("is inside the output's %s: only an ordinary name directly in the output directory may be written there", below[0])
+				return fmt.Errorf("%s inside the output's %s: only an ordinary name directly in the output directory may be written there", prefix, below[0])
 			case dataset.Reserved(below[0]):
-				return fmt.Errorf("is the output's own %s", below[0])
+				return fmt.Errorf("%s the output's own %s", prefix, below[0])
 			case opened:
-				return fmt.Errorf("is in the output directory: it is opened before the run, which needs the directory empty (only --report, written at the end, may go there)")
+				return fmt.Errorf("%s in the output directory: it is opened before the run, which needs the directory empty (only --report, written at the end, may go there)", prefix)
 			}
 			break
 		}
@@ -157,14 +218,71 @@ func checkDest(o options, p string, opened bool) error {
 		}
 		below = append([]string{filepath.Base(d)}, below...)
 	}
+	// Only existing source data is protected. A device or pipe is written
+	// as a stream, including a symbolic link such as /dev/stderr to one.
+	fi, err := os.Lstat(p)
+	data := err == nil && (fi.Mode().IsRegular() || fi.Mode()&os.ModeSymlink != 0)
+	if data && fi.Mode()&os.ModeSymlink != 0 {
+		if target, err := os.Stat(p); err == nil && !target.Mode().IsRegular() && !target.IsDir() {
+			data = false
+		}
+	}
+	if data {
+		for d := filepath.Dir(p); ; d = filepath.Dir(d) {
+			if isLocalSource(o, d) {
+				return fmt.Errorf("%s an existing file inside the local source directory", prefix)
+			}
+			if filepath.Dir(d) == d {
+				break
+			}
+		}
+	}
 	for d := filepath.Dir(p); ; d = filepath.Dir(d) {
 		if !isOut(d) && dataset.Managed(d) {
-			return fmt.Errorf("is inside %s, a dataset or run of this tool that this run does not own", d)
+			return fmt.Errorf("%s inside %s, a dataset or run of this tool that this run does not own", prefix, d)
 		}
 		if filepath.Dir(d) == d {
 			return nil
 		}
 	}
+}
+
+// protectLocalOperands collects every path an operand might list, even on
+// a refused command line. A file:// URL is unsupported but still names data.
+func (o *options) protectLocalOperands(operands []string) {
+	local, _ := registry.Lookup("")
+	for _, operand := range operands {
+		path := operand
+		pf, err := registry.Lookup(operand)
+		if err != nil || pf.Scheme != "" {
+			var ok bool
+			if local.Suggest == nil {
+				continue
+			}
+			path, ok = local.Suggest(operand)
+			if !ok {
+				continue
+			}
+		}
+		if abs, err := filepath.Abs(path); err == nil {
+			o.localSources = append(o.localSources, resolvePath(abs))
+		}
+	}
+}
+
+// isLocalSource compares a named source by samePlace, or a held root by
+// its descriptor's identity alone; the held root's name is never resolved.
+func isLocalSource(o options, p string) bool {
+	for _, src := range o.localSources {
+		if samePlace(p, src) {
+			return true
+		}
+	}
+	if o.localSourceInfo != nil {
+		fi, err := os.Lstat(p)
+		return err == nil && os.SameFile(fi, o.localSourceInfo)
+	}
+	return false
 }
 
 // samePlace reports whether a and b (resolved, absolute) name one place:

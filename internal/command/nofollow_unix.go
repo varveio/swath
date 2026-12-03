@@ -9,3 +9,6 @@ import "syscall"
 
 // oNoFollow makes an open of a symbolic link fail (ELOOP).
 const oNoFollow = syscall.O_NOFOLLOW
+
+// oNonblock prevents a FIFO substituted before open from blocking.
+const oNonblock = syscall.O_NONBLOCK

@@ -309,11 +309,20 @@ func writeStream(path string, r inventory.Report) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(b)
+	fi, err := f.Stat()
+	if err == nil && fi.Mode().IsRegular() {
+		err = checkSingleLink(f, fi)
+		if err == nil {
+			err = f.Truncate(0)
+		}
+	}
+	if err == nil {
+		_, err = f.Write(b)
+	}
 	return errors.Join(err, f.Close())
 }
 
@@ -505,7 +514,7 @@ type options struct {
 	du                     bool     // swath du: the per-prefix totals
 	report                 string   // --report: a file, or - for stdout
 	trace                  string   // --trace: the run trace's file, resolved (checkSidePaths)
-	parsed                 bool     // the flags parsed: a refusal after it writes the report
+	parsed                 bool     // command parsed enough to report an early refusal
 	argv                   []string // the command line as recorded: canonical flags, then SOURCE
 	cpuProfile, memProfile string   // SWATH_CPUPROFILE, SWATH_MEMPROFILE, resolved (checkSidePaths)
 	memProfileRate         int      // SWATH_MEMPROFILERATE, with memProfile
@@ -528,6 +537,8 @@ type options struct {
 	noHeader               bool            // --no-header
 	text                   *textout.Config // resolved: a text run's destination
 	held                   bool            // a held directory is listed: a local -o is made absolute once
+	localSources           []string        // resolved candidate local sources, including extra operands
+	localSourceInfo        os.FileInfo     // held directory identity, without resolving a path
 	filter                 filter.Spec
 	partMaxRows            int64
 	seedFrom               string
@@ -864,10 +875,16 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 		if err := checkHeld(h); err != nil {
 			return o, "", usageError{err}
 		}
+		info, statErr := h.Dir.Stat()
+		if statErr != nil {
+			return o, "", usageError{fmt.Errorf("the held directory: %w", statErr)}
+		}
+		o.localSourceInfo = info
 	}
 	o.parsed = err == nil
 	o.depthSet, o.sortSet = f.Changed("depth") || f.Changed("max-depth"), f.Changed("sort")
 	o.argv = commandLine(cmd.name(), p, p.operands...)
+	o.protectLocalOperands(p.operands)
 	switch {
 	case err != nil:
 		return o, "", err
@@ -1575,7 +1592,37 @@ func createNoFollow(path string) (*os.File, error) {
 	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 		return nil, fmt.Errorf("%s is a symbolic link: a profile is not written through one", path)
 	}
-	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|oNoFollow, 0o644)
+	// Inspect the opened file before truncating: a hard link outside the
+	// source can still share its bytes, and a name can change after Lstat.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|oNoFollow, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil && fi.Mode().IsRegular() {
+		err = checkSingleLink(f, fi)
+		if err == nil {
+			err = f.Truncate(0)
+		}
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// checkSingleLink protects data shared through a name outside the source.
+// Only in-place writers need it; a report's rename leaves other links intact.
+func checkSingleLink(f *os.File, fi os.FileInfo) error {
+	if !fi.Mode().IsRegular() {
+		return nil
+	}
+	linked, err := multipleLinks(f, fi)
+	if err == nil && linked {
+		err = errors.New("has multiple hard links: refusing to truncate shared file data")
+	}
+	return err
 }
 
 // size is a byte count flag, positive, parsed as the size filters are

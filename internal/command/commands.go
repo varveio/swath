@@ -244,6 +244,7 @@ func unknownFlag(f *pflag.FlagSet, flags []string) string {
 // names: the text file (or stdout) of a text run, refused below, or the
 // dataset directory.
 func resumeTarget(o options, dir string) options {
+	o.resume = true
 	switch {
 	case dir == "-":
 		o.text = &textout.Config{}
@@ -251,6 +252,24 @@ func resumeTarget(o options, dir string) options {
 		o.text = &textout.Config{Path: dir}
 	default:
 		o.out = dir
+	}
+	// Protect all recorded roots: the installed dataset and an interrupted
+	// replacement may describe different local sources.
+	for _, at := range []string{dir, dataset.NextDir(dir)} {
+		m, ok := committedManifest(at)
+		if ok && m.Source.Kind == "local" && filepath.IsAbs(m.Source.URI) {
+			o.protectLocalOperands([]string{m.Source.URI})
+			continue
+		}
+		// An unreadable manifest or one without a usable source can still
+		// have its source recorded in the completed run's report.
+		if ok && m.Source.Kind != "" && m.Source.Kind != "local" && m.Source.URI != "" {
+			continue
+		}
+		var r inventory.Report
+		if b, err := os.ReadFile(filepath.Join(at, dataset.ReportName)); err == nil && json.Unmarshal(b, &r) == nil && filepath.IsAbs(r.Invocation.Source) {
+			o.protectLocalOperands([]string{r.Invocation.Source})
+		}
 	}
 	return o
 }

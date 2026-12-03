@@ -258,6 +258,10 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- Side files refuse to replace a local source or existing regular files and symbolic links inside it (exit 2).
+  Profiles, traces and streamed reports also refuse regular files with multiple hard links.
+  New report names, safe link replacements and non-regular streams remain allowed under the output rules.
+  Resume can still overwrite source files after an interrupted local run, which records no readable source (#791).
 - A dataset's part bytes (`swath show`'s storage line, the run report's prior dataset) count each file once when
   several manifest entries select row ranges of it, as SeekParquet's row-range entries do. `--seed-from` still
   refuses a manifest at draft revision 2, the revision such entries need, so it never meets one.

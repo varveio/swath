@@ -6,8 +6,11 @@ package command
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,7 +19,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/source"
 )
 
 // exitOf is the exit code Main gives err.
@@ -32,6 +37,223 @@ func exitOf(err error) int {
 		return exitUsage
 	}
 	return exitFatal
+}
+
+// A refused side file must leave source bytes and symbolic links intact.
+func TestSidePathsCannotWriteLocalSource(t *testing.T) {
+	captureStderr(t)
+	for _, tc := range []struct {
+		name, source, side, env, extra, want string
+		link, operand                        bool
+	}{
+		{name: "report equals file source", source: "src/item", side: "src/item"},
+		{name: "report inside directory", side: "src/item"},
+		{name: "report equals source directory", side: "src"},
+		{name: "existing nested report", side: "src/sub/report.json"},
+		{name: "existing symbolic link", side: "src/item-link", link: true},
+		{name: "unclean report", side: "./src/sub/../item"},
+		{name: "symlinked parent and dot dot", side: "link/../item", link: true},
+		{name: "symlinked source", source: "src-link", side: "src/item", link: true},
+		{name: "cpu profile", side: "src/item", env: "SWATH_CPUPROFILE"},
+		{name: "memory profile", side: "src/item", env: "SWATH_MEMPROFILE"},
+		{name: "early refusal report", side: "src/item", extra: "--sort-buffer=1", want: "--sort-buffer"},
+		{name: "operand count refusal report", side: "src/item", extra: "extra", want: "unexpected argument", operand: true},
+		{name: "second operand source", source: "extra", side: "src/item", extra: "src", want: "unexpected argument", operand: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			t.Setenv("SWATH_CPUPROFILE", "")
+			t.Setenv("SWATH_MEMPROFILE", "")
+			if err := os.MkdirAll("src/sub", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			const keep = "keep me\n"
+			if err := os.WriteFile("src/item", []byte(keep), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile("src/sub/report.json", []byte(keep), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tc.link {
+				target, link := filepath.Join("src", "sub"), "link"
+				if tc.side == "src/item-link" {
+					target, link = "missing", tc.side
+				}
+				if tc.source == "src-link" {
+					target, link = "src", tc.source
+				}
+				if err := os.Symlink(target, link); err != nil {
+					t.Skip("no symbolic links:", err)
+				}
+			}
+			src := tc.source
+			if src == "" {
+				src = "src"
+			}
+			args := []string{src, "-o", "out", "--no-progress", "--no-stats"}
+			what := "--report"
+			if tc.env == "" {
+				args = append(args, what, tc.side)
+			} else {
+				what = tc.env
+				t.Setenv(tc.env, tc.side)
+			}
+			want := what + " " + tc.side + ": is "
+			if tc.extra != "" {
+				args = append(args, tc.extra)
+				want = tc.want
+			}
+			err := run(context.Background(), args, io.Discard, false)
+			if c := exitOf(err); c != exitUsage || classify(err, nil, "").Class != inventory.ClassUsage {
+				t.Errorf("exit %d (%v), want usage error (exit %d)", c, err, exitUsage)
+			} else if !strings.Contains(err.Error(), want) || !tc.operand && tc.extra == "" && !strings.Contains(err.Error(), "local source") {
+				t.Errorf("refusal %q, want %q naming the local source", err, want)
+			}
+			if b, err := os.ReadFile("src/item"); err != nil || string(b) != keep {
+				t.Errorf("source bytes changed: got %d bytes (%v), want %q", len(b), err, keep)
+			}
+			if _, err := os.Stat("out"); !os.IsNotExist(err) {
+				t.Errorf("refused run created output: %v", err)
+			}
+			if b, err := os.ReadFile("src/sub/report.json"); err != nil || string(b) != keep {
+				t.Errorf("nested source bytes changed: %d bytes, prefix %q (%v)", len(b), b[:min(len(b), 24)], err)
+			}
+			if tc.side == "src/item-link" {
+				if target, err := os.Readlink(tc.side); err != nil || target != "missing" {
+					t.Errorf("source symbolic link replaced: %q (%v)", target, err)
+				}
+			}
+		})
+	}
+}
+
+// A regular phase file inside the source must be protected by the source
+// check itself, without relying on the independent symbolic-link refusal.
+func TestProfilePhasesCannotWriteLocalSource(t *testing.T) {
+	captureStderr(t)
+	for _, tc := range []struct{ env, phase string }{
+		{"SWATH_CPUPROFILE", phaseListing}, {"SWATH_CPUPROFILE", phaseTail},
+		{"SWATH_MEMPROFILE", phaseListing}, {"SWATH_MEMPROFILE", phaseExit},
+	} {
+		t.Run(tc.env+tc.phase, func(t *testing.T) {
+			t.Setenv("SWATH_CPUPROFILE", "")
+			t.Setenv("SWATH_MEMPROFILE", "")
+			src := t.TempDir()
+			path := filepath.Join(src, "profile")
+			const keep = "source phase bytes\n"
+			if err := os.WriteFile(path+tc.phase, []byte(keep), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv(tc.env, path)
+			out := filepath.Join(t.TempDir(), "out")
+			err := run(context.Background(), []string{src, "-o", out, "--no-progress", "--no-stats"}, io.Discard, false)
+			if exitOf(err) != exitUsage || !strings.Contains(err.Error(), "local source") {
+				t.Errorf("got %v, want source refusal", err)
+			}
+			if b, err := os.ReadFile(path + tc.phase); err != nil || string(b) != keep {
+				t.Errorf("source phase bytes changed: %q (%v)", b, err)
+			}
+			for _, p := range []string{path, out} {
+				if _, err := os.Stat(p); !os.IsNotExist(err) {
+					t.Errorf("refused run created %s: %v", p, err)
+				}
+			}
+		})
+	}
+}
+
+func TestSidePathsAllowedWithinLocalSource(t *testing.T) {
+	captureStderr(t)
+	for _, tc := range []struct {
+		name, source, out, report string
+		du, existingOutput        bool
+	}{
+		{name: "source ancestor", source: "src", out: "out", report: "src/sub/r.json"},
+		{name: "new own output", source: "src", out: "src/out", report: "src/out/report.json"},
+		{name: "own output", source: "src", out: "src/out", report: "src/out/report.json", existingOutput: true},
+		{name: "relative source", source: ".", out: "out", report: "r.json"},
+		{name: "text output", source: "src", out: "src/rows.tsv", report: "src/r.json"},
+		{name: "du new report", source: "src", report: "src/sub/r.json", du: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			t.Setenv("SWATH_CPUPROFILE", "")
+			t.Setenv("SWATH_MEMPROFILE", "")
+			if err := os.MkdirAll("src/sub", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			const keep = "keep me\n"
+			if err := os.WriteFile("src/item", []byte(keep), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tc.existingOutput {
+				if err := os.Mkdir(tc.out, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.source == "." {
+				t.Chdir("src")
+			}
+			args := []string{tc.source, "--report", tc.report, "--no-progress", "--no-stats"}
+			var err error
+			if tc.du {
+				err = runDu(context.Background(), append(args, "--one-file-system", "-d", "0"), io.Discard)
+			} else {
+				err = run(context.Background(), append(args, "-o", tc.out), io.Discard, false)
+			}
+			if c := exitOf(err); c != exitOK {
+				t.Fatalf("exit %d (%v), want 0", c, err)
+			}
+			if b, err := os.ReadFile(tc.report); err != nil || !bytes.Contains(b, []byte(`"report_version"`)) {
+				t.Errorf("report: %s (%v)", b, err)
+			}
+			item := "src/item"
+			if tc.source == "." {
+				item = "item"
+			}
+			if b, err := os.ReadFile(item); err != nil || string(b) != keep {
+				t.Errorf("source changed: %q (%v)", b, err)
+			}
+		})
+	}
+}
+
+func TestSidePathsOutsideLocalSource(t *testing.T) {
+	captureStderr(t)
+	for _, file := range []bool{false, true} {
+		t.Run(fmt.Sprint("file=", file), func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if err := os.Mkdir("src", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			const keep = "keep me\n"
+			if err := os.WriteFile("src/item", []byte(keep), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			src, report := "src", "src-report.json"
+			if file {
+				src, report = "src/item", "src/item-report.json"
+			}
+			if err := run(context.Background(), []string{src, "-o", "out", "--report", report, "--no-progress", "--no-stats"}, io.Discard, false); err != nil {
+				t.Fatal(err)
+			}
+			if b, err := os.ReadFile(report); err != nil || !bytes.Contains(b, []byte(`"report_version"`)) {
+				t.Fatalf("report: %v %s", err, b)
+			}
+			if b, err := os.ReadFile("src/item"); err != nil || string(b) != keep {
+				t.Fatalf("source changed: %v %q", err, b)
+			}
+		})
+	}
+	for _, src := range []string{"s3://bucket/prefix", "gs://bucket/prefix", "az://account/container/prefix", "vercel://store_test/prefix"} {
+		t.Run(src, func(t *testing.T) {
+			report := filepath.Join(t.TempDir(), "report.json")
+			o, _, err := parseList([]string{src, "--report", report}, io.Discard, command{})
+			if err != nil || o.report != resolvePath(report) || len(o.localSources) != 0 {
+				t.Fatalf("remote source with local report: %v, report %q, local sources %q", err, o.report, o.localSources)
+			}
+		})
+	}
 }
 
 // TestReportCannotReplaceManagedOutput (R8): --report naming the output's
@@ -568,7 +790,23 @@ func TestDanglingLinkSidePaths(t *testing.T) {
 			if rerr == nil && !strings.Contains(string(b), `"coverage"`) {
 				t.Fatalf("the manifest was overwritten through the link: %d bytes", len(b))
 			}
-			if c := exitOf(err); c != exitUsage {
+			if tc.env == "" {
+				if err != nil {
+					t.Fatalf("rename-written report: %v", err)
+				}
+				var m dataset.Manifest
+				if err := json.Unmarshal(b, &m); err != nil || m.Source.URI != src || !m.Coverage.Complete {
+					t.Fatalf("manifest after link replacement: %+v (%v)", m, err)
+				}
+				var rep inventory.Report
+				readJSON(t, link, &rep)
+				if rep.Outcome.Class != inventory.ClassOK {
+					t.Errorf("report outcome: %+v", rep.Outcome)
+				}
+				if fi, err := os.Lstat(link); err != nil || !fi.Mode().IsRegular() {
+					t.Fatalf("report did not replace the link: %v (%v)", fi, err)
+				}
+			} else if c := exitOf(err); c != exitUsage {
 				t.Fatalf("exit %d (%v), want %d", c, err, exitUsage)
 			}
 		})
@@ -733,5 +971,215 @@ func TestReportDestination(t *testing.T) {
 	err = run(context.Background(), []string{src, "--columns", "key", "-q", "--report", filepath.Join(ro, "r.json")}, io.Discard, false)
 	if code := conclude(err); code != exitFatal || !strings.Contains(stderr.String(), "is not written to") {
 		t.Errorf("unwritable report: exit %d (%v), stderr %q", code, err, stderr.String())
+	}
+}
+
+func TestRefusalReportsPreserveAllLocalOperands(t *testing.T) {
+	captureStderr(t)
+	for _, tc := range []struct {
+		name               string
+		operands           []string
+		out, report, extra string
+		writes             bool
+	}{
+		{name: "output is source", operands: []string{"src"}, out: "src", report: "src/item"},
+		{name: "nonempty output inside source", operands: []string{"src"}, out: "src/sub", report: "src/sub/p"},
+		{name: "early refusal inside output", operands: []string{"src"}, out: "src/sub", report: "src/sub/p", extra: "--sort-buffer=1"},
+		{name: "nonexistent first operand", operands: []string{"nonexist", "src"}, out: "out", report: "src/item"},
+		{name: "file URL", operands: []string{"FILE_URL"}, out: "out", report: "src/item"},
+		{name: "second file URL", operands: []string{"s3://b", "FILE_URL"}, out: "out", report: "src/item"},
+		{name: "remote extra operand", operands: []string{"s3://b", "extra"}, out: "out", report: "r.json", writes: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if err := os.MkdirAll("src/sub", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			const keep = "precious source bytes\n"
+			for _, p := range []string{"src/item", "src/sub/p"} {
+				if err := os.WriteFile(p, []byte(keep), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			args := slices.Clone(tc.operands)
+			for i, arg := range args {
+				if arg == "FILE_URL" {
+					abs, err := filepath.Abs("src")
+					if err != nil {
+						t.Fatal(err)
+					}
+					path := filepath.ToSlash(abs)
+					if !strings.HasPrefix(path, "/") {
+						path = "/" + path
+					}
+					args[i] = (&url.URL{Scheme: "file", Path: path}).String()
+				}
+			}
+			args = append(args, "-o", tc.out, "--report", tc.report, "--no-progress", "--no-stats")
+			if tc.extra != "" {
+				args = append(args, tc.extra)
+			}
+			err := run(context.Background(), args, io.Discard, false)
+			if exitOf(err) != exitUsage {
+				t.Errorf("got %v, want exit 2", err)
+			}
+			for _, p := range []string{"src/item", "src/sub/p"} {
+				if b, err := os.ReadFile(p); err != nil || string(b) != keep {
+					t.Errorf("%s source bytes changed: %d bytes, prefix %q (%v)", p, len(b), b[:min(len(b), 24)], err)
+				}
+			}
+			if tc.writes {
+				var r inventory.Report
+				readJSON(t, tc.report, &r)
+				if r.Outcome.Class != inventory.ClassUsage {
+					t.Errorf("report outcome: %+v", r.Outcome)
+				}
+			}
+		})
+	}
+}
+
+func TestResumeReportPreservesRecordedLocalSource(t *testing.T) {
+	captureStderr(t)
+	for _, kind := range []string{"manifest", "held absolute manifest", "staged manifest", "malformed manifest", "missing source", "absent manifest"} {
+		t.Run(kind, func(t *testing.T) {
+			src, out := t.TempDir(), filepath.Join(t.TempDir(), "ds")
+			item := filepath.Join(src, "item")
+			const keep = "precious source bytes\n"
+			if err := os.WriteFile(item, []byte(keep), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			at := out
+			if kind == "staged manifest" {
+				at = dataset.NextDir(out)
+			}
+			if kind == "held absolute manifest" {
+				f, err := os.Open(src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				end := List(context.Background(), []string{"-o", at, "--no-progress", "--no-stats"}, &source.Held{Dir: f, URI: src}, io.Discard, io.Discard, nil)
+				if end.ExitCode != exitOK {
+					t.Fatalf("held list: %+v", end)
+				}
+			} else if err := run(context.Background(), []string{src, "-o", at, "--no-progress", "--no-stats"}, io.Discard, false); err != nil {
+				t.Fatal(err)
+			}
+			var rep inventory.Report
+			readJSON(t, filepath.Join(at, dataset.ReportName), &rep)
+			if rep.Invocation.Source != src {
+				t.Fatalf("recorded source = %q, want %q", rep.Invocation.Source, src)
+			}
+			manifest := filepath.Join(at, dataset.ManifestName)
+			switch kind {
+			case "malformed manifest":
+				if err := os.WriteFile(manifest, []byte("{"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			case "missing source":
+				var m map[string]any
+				readJSON(t, manifest, &m)
+				delete(m["extensions"].(map[string]any)["swath"].(map[string]any), "source")
+				b, err := json.Marshal(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(manifest, b, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			case "absent manifest":
+				if err := os.Remove(manifest); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := resume(context.Background(), []string{out, "--report", item}, io.Discard)
+			if exitOf(err) != exitUsage || !strings.Contains(err.Error(), "local source") {
+				t.Errorf("got %v, want source refusal (exit 2)", err)
+			}
+			if b, err := os.ReadFile(item); err != nil || string(b) != keep {
+				t.Errorf("source bytes changed: %d bytes, prefix %q (%v)", len(b), b[:min(len(b), 24)], err)
+			}
+		})
+	}
+}
+
+func TestResumeReportRequiresExistingDirectory(t *testing.T) {
+	captureStderr(t)
+	out := filepath.Join(t.TempDir(), "nonexist")
+	report := filepath.Join(out, "r.json")
+	err := resume(context.Background(), []string{out, "--report", report}, io.Discard)
+	// The directory is named as resolved: /var is /private/var on macOS,
+	// and a Windows temp path may be a short (8.3) name.
+	prefix, suffix := "--report "+report+": its directory ", string(filepath.Separator)+"nonexist does not exist"
+	if exitOf(err) != exitUsage || err == nil || !strings.HasPrefix(err.Error(), prefix) || !strings.HasSuffix(err.Error(), suffix) {
+		t.Fatalf("got %v, want exit 2 with %q...%q", err, prefix, suffix)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("resume created its missing directory: %v", err)
+	}
+}
+
+func TestReportMayReplaceSymlinkOutsideSource(t *testing.T) {
+	captureStderr(t)
+	src, base := localSource(t), t.TempDir()
+	item, report := filepath.Join(src, "item"), filepath.Join(base, "r.json")
+	const keep = "precious source bytes\n"
+	if err := os.WriteFile(item, []byte(keep), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(item, report); err != nil {
+		t.Skip("no symbolic links:", err)
+	}
+	err := run(context.Background(), []string{src, "-o", filepath.Join(base, "out"), "--report", report, "--no-progress", "--no-stats"}, io.Discard, false)
+	if err != nil {
+		t.Fatalf("report outside source: %v", err)
+	}
+	if b, err := os.ReadFile(item); err != nil || string(b) != keep {
+		t.Errorf("source bytes changed: %q (%v)", b, err)
+	}
+	if fi, err := os.Lstat(report); err != nil || !fi.Mode().IsRegular() {
+		t.Fatalf("report did not replace the link: %v (%v)", fi, err)
+	}
+	var rep inventory.Report
+	readJSON(t, report, &rep)
+	if rep.Outcome.Class != inventory.ClassOK {
+		t.Errorf("report outcome: %+v", rep.Outcome)
+	}
+}
+
+func TestHeldExtraOperandReports(t *testing.T) {
+	for _, unsafe := range []bool{false, true} {
+		t.Run(fmt.Sprint(unsafe), func(t *testing.T) {
+			src := t.TempDir()
+			item := filepath.Join(src, "item")
+			if err := os.WriteFile(item, []byte("keep"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			f, err := os.Open(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			report := filepath.Join(t.TempDir(), "r.json")
+			if unsafe {
+				report = item
+			}
+			end := List(context.Background(), []string{"extra", "--report", report}, &source.Held{Dir: f, URI: "opaque-label"}, io.Discard, io.Discard, nil)
+			if end.ExitCode != exitUsage {
+				t.Errorf("got %+v, want exit 2", end)
+			}
+			if unsafe {
+				if b, err := os.ReadFile(item); err != nil || string(b) != "keep" {
+					t.Errorf("source changed: %q (%v)", b, err)
+				}
+			} else {
+				var r inventory.Report
+				readJSON(t, report, &r)
+				if r.Outcome.Class != inventory.ClassUsage {
+					t.Errorf("report outcome: %+v", r.Outcome)
+				}
+			}
+		})
 	}
 }
