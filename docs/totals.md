@@ -218,6 +218,11 @@ open is still listed, with the listing's figures, but nothing identifies its lin
 `links_once` is false. So is a file on a volume without file IDs (FAT, exFAT), whose `inode` is null. Each row's
 `links_once` says which way it counted.
 
+A directory the walk reaches by two paths is not a hard link, and its files count under both. On macOS
+`swath du /` counts the Data volume twice this way, through its firmlinks (`/Users`, `/Applications`, ...) and
+through `/System/Volumes/Data`: size `/System/Volumes/Data` and `/` with `-x` instead
+([Local and mounted filesystems](sources/local.md#limits-and-known-differences)).
+
 To count a file once, Swath remembers each file with more than one link, about 100 bytes each, up to
 `--max-inodes` (1,000,000 by default). Past it the run fails rather than count some names twice: exit 1, no
 totals, and its last line says what to do:
