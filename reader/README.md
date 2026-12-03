@@ -134,7 +134,7 @@ null, so count the null and absent values before calling a sum complete.
 
 A row's offset is its zero-based position among the rows of its key. A row cursor
 `(key, offset)` continues after that row: at offset + 1 of the same key, then at the next key
-([SeekParquet PAGE-1](https://github.com/varveio/seekparquet/blob/go/v0.2.0/spec/format-1.md#page-1)).
+([SeekParquet PAGE-1](https://github.com/varveio/seekparquet/blob/go/v0.4.0/spec/format-1.md#page-1)).
 A cursor is always a row's: `Cursor{Key: k}` is the cursor after row 0 of `k`, not "after key
 `k`". To skip every row of `k`, use an exclusive key bound (`seekparquet.Span` with `Start` = `k`
 and `StartExclusive`), which also skips the rest of a versions group. An offset is valid only

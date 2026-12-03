@@ -55,7 +55,7 @@ inventory/run.json
   `swath list --overwrite` removes `CURRENT`, `manifests/` and `patches/` when replacing a dataset.
 
 The dataset is a [SeekParquet](https://github.com/varveio/seekparquet) dataset
-([format 1](https://github.com/varveio/seekparquet/blob/go/v0.2.0/spec/format-1.md)), so DuckDB, pandas, Spark or any Parquet reader reads the parts, and a SeekParquet reader can seek by key.
+([format 1](https://github.com/varveio/seekparquet/blob/go/v0.4.0/spec/format-1.md)), so DuckDB, pandas, Spark or any Parquet reader reads the parts, and a SeekParquet reader can seek by key.
 From Go, the [`reader`](../reader/README.md) module opens a dataset and decodes its rows, and its
 [inventory view](../reader/README.md#the-inventory-view) pages, looks up, walks and sums it. The order in which a
 run writes these files is in [Parquet output (internals)](internals/parquet-output.md#publication-gate-and-order).
@@ -437,8 +437,8 @@ run, are in [Contracts (internals)](internals/contracts.md#version-identifiers).
 
 The sections above are written for someone reading a dataset. This one states the profile an independent reader
 implements: what makes a SeekParquet dataset a Swath dataset, and what a reader checks. The SeekParquet
-specification ([`spec/format-1.md`](https://github.com/varveio/seekparquet/blob/go/v0.2.0/spec/format-1.md), at
-`go/v0.2.0`, which fixed draft revision 1) owns the format itself: the manifest's own members, part bounds, footer
+specification ([`spec/format-1.md`](https://github.com/varveio/seekparquet/blob/go/v0.4.0/spec/format-1.md), at
+`go/v0.4.0`, which fixed draft revision 2; draft revision 1 was fixed at `go/v0.2.0`) owns the format itself: the manifest's own members, part bounds, footer
 stamps, key order, snapshot selection and commit. `swath list` writes `manifest.json` at draft revision 1; later
 refreshed snapshots under `manifests/<sha256>.json`, selected via `CURRENT`, may be draft revision 2 when they carry
 sliced row-range entries. The SeekParquet Go module Swath builds with is a separate pin, which follows its API rather

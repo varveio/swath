@@ -191,12 +191,13 @@ image's new base
   column whose annotation SeekParquet does not recognize, which 0.4.0 took for an unannotated one. No Swath
   writer writes such a column. Package `reader/du/tree` requires `golang.org/x/text`.
 - **Programs that use SeekParquet through `reader.Dataset.SeekParquet()`.** Swath uses SeekParquet
-  `go/v0.3.0`, so such a program follows its breaking changes: `Dataset.Page` and the
+  `go/v0.4.0`, so such a program follows the breaking changes of `go/v0.3.0` and `go/v0.4.0`: `Dataset.Page` and the
   named reductions (`Dataset.Aggregate`, `Dataset.AggregateRows`) are removed (a page is a `List` of one entry
   more, a count `PlanRows` and `Plan.Count`, a reduction `FoldRows`), a zero `FoldOptions.ValueBudgetBytes` is
-  unlimited and a negative one refused, `Dataset.Columns` takes read statistics, and the repetition and
-  time-unit constants name their type
-  ([SeekParquet's changelog](https://github.com/varveio/seekparquet/blob/go/v0.3.0/go/CHANGELOG.md)). What
+  unlimited and a negative one refused, `Dataset.Columns` takes read statistics, the repetition and
+  time-unit constants name their type, and a manifest entry is a `PartEntry` whose file (`Path`, `Bytes`,
+  `SHA256`) is under `File`, where it was a `PartInfo`
+  ([SeekParquet's changelog](https://github.com/varveio/seekparquet/blob/go/v0.4.0/go/CHANGELOG.md)). What
   Swath's commands and its reader packages answer is otherwise unchanged.
 
 ## Evidence
