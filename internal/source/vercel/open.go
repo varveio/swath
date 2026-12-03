@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -78,7 +79,22 @@ type Options struct {
 	// FolderBytes and StagingBytes override the shared folder limits.
 	FolderBytes  int64
 	StagingBytes int64
+	// FailExhausted fails the listing at a page whose client retries are
+	// exhausted, instead of asking it again after a backoff.
+	FailExhausted bool
+	// Client is a built client, with its token, trust and admission
+	// (OpenLive's); Token, Timeout, Trust, Admission and HTTPClient are
+	// then unused. Nil builds one from them.
+	Client *client.Client
 }
+
+// CommandHTTPClient, when not nil, is the HTTP client of every source the
+// command opens from its flags (internal/cli), whose options carry no
+// HTTPClient: the seam a test that runs the command in process, such as
+// a recorded run that swath resume replays, reaches a fake store through,
+// since the command refuses --endpoint-url for Vercel Blob. Only tests
+// set it; a program outside this module cannot reach it.
+var CommandHTTPClient *http.Client
 
 // Opened is a folded listing bound to its object schema.
 type Opened struct {
@@ -92,6 +108,7 @@ type Opened struct {
 	store       string
 	prefix      string
 	noVerifySSL bool
+	ended       atomic.Bool // Ended: the walk reached its end in an earlier attempt
 }
 
 var (
@@ -102,6 +119,7 @@ var (
 	_ source.Faulted    = (*Opened)(nil)
 	_ source.Advancing  = (*Opened)(nil)
 	_ source.Requested  = (*Opened)(nil)
+	_ source.Resumable  = (*Opened)(nil)
 )
 
 var reportCounters = append(objhttp.CounterDefs("429 or rate_limited"), tree.DelimitedCounters...)
@@ -116,8 +134,8 @@ func Open(_ context.Context, root string, opt Options) (*Opened, error) {
 	if err != nil {
 		return nil, err
 	}
-	token := strings.TrimSpace(opt.Token)
-	if err := matchToken(token, store); err != nil {
+	c, own, err := connect(store, opt)
+	if err != nil {
 		return nil, err
 	}
 	if opt.PageSize < 0 || opt.PageSize > client.MaxPageSize {
@@ -126,16 +144,6 @@ func Open(_ context.Context, root string, opt Options) (*Opened, error) {
 	if opt.PageSize == 0 {
 		opt.PageSize = client.MaxPageSize
 	}
-	workers := opt.Workers
-	if workers <= 0 {
-		workers = DefaultWorkers()
-	}
-	lim, rate := opt.Admission.New(workers)
-	c, err := client.New(client.Config{Token: token, Workers: workers, Trust: opt.Trust,
-		HTTPClient: opt.HTTPClient, RequestTimeout: opt.Timeout, Retry: objhttp.Retry{Limiter: lim, Rate: rate}})
-	if err != nil {
-		return nil, err
-	}
 	set := counters.New(reportCounters)
 	folders := tree.NewDelimited(folderLister{c, opt.PageSize}, tree.DelimitedOptions[Object]{
 		Select: prefix, ExactPrefixes: true, Bytes: objectHeap,
@@ -143,7 +151,7 @@ func Open(_ context.Context, root string, opt Options) (*Opened, error) {
 		// HTTP retries cover cut or malformed JSON; do not replay a persistently
 		// bad body again at the folder level after those retries are exhausted.
 		Requeue: func(err error) bool {
-			return !errors.Is(err, objhttp.ErrSyntax) && objhttp.Requeue(err)
+			return !opt.FailExhausted && !errors.Is(err, objhttp.ErrSyntax) && objhttp.Requeue(err)
 		},
 		Counters: set, Base: counters.ID(objhttp.NumCounters),
 	})
@@ -153,7 +161,30 @@ func Open(_ context.Context, root string, opt Options) (*Opened, error) {
 		return nil, err
 	}
 	return &Opened{Activity: objhttp.Observe(c), bound: bound, walk: walk, folders: folders, counts: set,
-		off: opt.Admission.Off(true), root: root, store: store, prefix: prefix, noVerifySSL: opt.HTTPClient == nil && opt.Trust.NoVerify}, nil
+		off: opt.Admission.Off(own), root: root, store: store, prefix: prefix, noVerifySSL: own && opt.HTTPClient == nil && opt.Trust.NoVerify}, nil
+}
+
+// connect builds store's client, its token checked first, unless
+// opt.Client supplies one (own).
+func connect(store string, opt Options) (*client.Client, bool, error) {
+	if opt.Client != nil {
+		return opt.Client, false, nil
+	}
+	token := strings.TrimSpace(opt.Token)
+	if err := matchToken(token, store); err != nil {
+		return nil, false, err
+	}
+	workers := opt.Workers
+	if workers <= 0 {
+		workers = DefaultWorkers()
+	}
+	lim, rate := opt.Admission.New(workers)
+	c, err := client.New(client.Config{Token: token, Workers: workers, Trust: opt.Trust,
+		HTTPClient: opt.HTTPClient, RequestTimeout: opt.Timeout, Retry: objhttp.Retry{Limiter: lim, Rate: rate}})
+	if err != nil {
+		return nil, false, err
+	}
+	return c, true, nil
 }
 
 func matchToken(token, store string) error {
@@ -187,11 +218,16 @@ func (l folderLister) ListFolder(ctx context.Context, prefix, token string) (*tr
 		return nil, err
 	}
 	rows := make([]schema.Row[Object], len(out.Blobs))
-	for i, b := range out.Blobs {
-		rows[i] = schema.Row[Object]{Key: b.Pathname, Data: Object{Size: b.Size, UploadedAt: b.UploadedAt.UnixMicro(), ETag: b.ETag}}
+	for i := range out.Blobs {
+		rows[i] = row(&out.Blobs[i])
 	}
 	return &tree.FolderPage[Object]{Objects: rows, Folders: out.Folders,
 		Truncated: out.NextCursor != "", Token: out.NextCursor}, nil
+}
+
+// row is a listed blob's row.
+func row(b *client.Blob) schema.Row[Object] {
+	return schema.Row[Object]{Key: b.Pathname, Data: Object{Size: b.Size, UploadedAt: b.UploadedAt.UnixMicro(), ETag: b.ETag}}
 }
 
 // Bound is the provider bound to its row schema.
@@ -218,10 +254,23 @@ func (o *Opened) Identity() source.Identity {
 }
 
 // Capabilities describes the opaque cursor listing. Each folder is sorted
-// before it is emitted; the walk does not depend on service order.
+// before it is emitted; the walk does not depend on service order. A
+// dataset run resumes (Restart).
 func (o *Opened) Capabilities() source.Capabilities {
-	return source.Capabilities{Seek: source.SeekTokenOnly, Order: source.OrderNone}
+	return source.Capabilities{Resume: true, Seek: source.SeekTokenOnly, Order: source.OrderNone}
 }
+
+// Restart continues after the last published key (source.Resumable): the
+// walk starts at its root again and reads whole the folders on the path
+// to after, dropping what sorts at or before it, and skips unread every
+// folder wholly before it: Vercel matches prefixes by their raw bytes
+// (tree.DelimitedOptions.ExactPrefixes). No cursor is kept between runs.
+func (o *Opened) Restart(after string) error { return o.folders.Restart(after) }
+
+// Ended tells the walk that an earlier attempt of the run reached the end
+// of the scope and saved its last part (registry.Env.Empty): this attempt
+// lists nothing, and its coverage is that attempt's, complete.
+func (o *Opened) Ended() { o.ended.Store(true) }
 
 // Stats describes the chosen listing and its client and folder counters.
 type Stats struct {
@@ -233,14 +282,15 @@ type Stats struct {
 }
 
 // Report records the scope, work performed and whether every scheduled
-// folder, including the root, completed.
+// folder, including the root, completed. A resume with nothing left to
+// list (Ended) reads no folder and is complete.
 func (o *Opened) Report() source.Report {
 	o.Activity.Store(o.counts, 0)
 	st := Stats{Credentials: "read-write-token", NoVerifySSL: o.noVerifySSL,
 		Listing: "tree", ListingReason: "folded_cursor", Counters: o.counts.Snapshot(o.off...)}
 	w := o.walk.Stats()
 	v := st.Counters.Value
-	complete := v("tree.folders_completed") == 1+w.Folders
+	complete := o.ended.Load() || v("tree.folders_completed") == 1+w.Folders
 	var stop string
 	if complete {
 		stop = source.StopEndOfScope

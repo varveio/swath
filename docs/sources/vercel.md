@@ -69,10 +69,34 @@ destination. Vercel Blob itself is not an output destination. `du` works both on
 the live source and on a saved dataset; its newest time uses `last_modified`.
 Storage class remains unavailable in the saved inventory view.
 
+## Resume
+
+A dataset run keeps a journal of the parts it saved, and `swath resume DIR`
+continues an interrupted one ([Stop, resume and refresh](../resume-and-refresh.md)).
+No cursor is kept between runs: the resume walks the store from its root again,
+reads whole the folders on the path to the last saved key and drops what sorts at
+or before it, and skips every folder wholly before that key without a request.
+Vercel matches prefixes by their raw bytes, so a folder whose name has another
+Unicode spelling is skipped too, unlike on [Cloudflare R2](s3.md#cloudflare-r2).
+A store that changed meanwhile is listed as it is now: a blob added before the
+key is not in the dataset, one added after it is. A run whose last part was
+saved lists nothing again and is committed complete.
+
+## In the Go library
+
+A Go program can open a store with `vercel.Open` (package `github.com/varveio/swath/source/vercel`) or
+`source.Open(ctx, "vercel://store_ID", ...)`, with the token in `vercel.Options` or in `BLOB_READ_WRITE_TOKEN`,
+and page, look up and walk it, or refresh a prefix of a saved listing
+([The Go library](../library.md#vercel-blob)). A walk and a refresh use the folder walk above. A page sorts a
+level that one answer of 1,000 entries holds and refuses a longer level that Vercel lists out of byte order; a
+lookup is a folded listing with the key as the prefix, since Vercel reads a blob's metadata by its URL, not its
+pathname. Neither the page order across cursors, a partial (not `/`-ending) prefix on a folded page, nor a lookup
+has been checked against a live store yet: only against a fake of the list API.
+
 ## Limits and known differences
 
-- Dataset runs cannot be resumed. An interrupted run must be started again
-  (`swath resume` answers `nothing to resume`, exit 2).
+- A dataset run keeps a journal, and `swath resume DIR` continues an interrupted
+  one after its last saved key ([Resume](#resume)).
 - Current blobs only: `--all-versions` is refused (exit 2), and so are
   `--anonymous`, `--endpoint-url`, `--storage-class` and the key-range options
   (`--sequential`, `--max-keys`, `--slow-split`, `--structure=on`, `--seed-from`,
@@ -94,4 +118,6 @@ Storage class remains unavailable in the saved inventory view.
 
 The API supports public and private stores, but the [initial service evidence](../internals/measurements.md#vercel-blob-conformance-2026-11-27) is a private store; public-store behavior and cursor
 lifetime across long interruptions have not been established. The folder walk
-does not rely on Vercel's native ordering or persist cursors between runs.
+does not rely on Vercel's native ordering or persist cursors between runs, and a
+resume needs none. Resume is tested against fakes; it has not been run against
+the service.

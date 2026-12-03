@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -44,16 +45,76 @@ func TestOpenRegistered(t *testing.T) {
 	}
 }
 
+// TestOpenS3Compat: S3Compat reaches the s3 package as its Compat. A
+// bucket on the R2 fake, behind a host name that does not say R2, pages
+// in byte order and walks every key once only when S3Compat says r2:
+// without it the page is R2's order, which the page check refuses. A
+// value that names no store is ErrInvalidRequest.
+func TestOpenS3Compat(t *testing.T) {
+	s3test.NoCredentials(t)
+	keys := []string{"a.jpg", "a.jpg.orig", "d/", "d/0", "e\u0301", "f"}
+	endpoint := s3test.Serve(t, s3test.NewR2(keys))
+	ctx := context.Background()
+	opts := source.Options{Endpoint: endpoint, PathStyle: true, Anonymous: true, Region: "auto"}
+
+	plain, err := source.Open(ctx, "s3://"+s3test.Name, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plain.Close()
+	if _, err := plain.Page(ctx, listing.PageRequest{Limit: 10}); !errors.Is(err, listing.ErrInvalidPage) {
+		t.Fatalf("a page of R2 opened without S3Compat: %v, want ErrInvalidPage (the fixture is not in byte order)", err)
+	}
+
+	opts.S3Compat = "r2"
+	src, err := source.Open(ctx, "s3://"+s3test.Name, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	page, err := src.Page(ctx, listing.PageRequest{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range page.Entries {
+		got = append(got, string(e.Key))
+	}
+	if want := []string{"a.jpg", "a.jpg.orig", "d/", "e\u0301", "f"}; !slices.Equal(got, want) || page.Next != "" {
+		t.Fatalf("page %q (next %q), want %q", got, page.Next, want)
+	}
+	got = nil
+	if _, err := src.Walk(ctx, listing.WalkRequest{Workers: 1}, func(b listing.WalkBatch) error {
+		for _, e := range b.Entries {
+			got = append(got, string(e.Key))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Sort(got); !slices.Equal(got, keys) {
+		t.Fatalf("walk %q, want %q", got, keys)
+	}
+
+	opts.S3Compat = "r3"
+	if _, err := source.Open(ctx, "s3://"+s3test.Name, opts); !errors.Is(err, listing.ErrInvalidRequest) {
+		t.Fatalf("S3Compat r3: %v, want ErrInvalidRequest", err)
+	}
+}
+
 // TestOpenUnlinked: a known scheme whose package the program does not
 // import is ErrUnsupported, naming what is linked and the import to add.
 func TestOpenUnlinked(t *testing.T) {
-	_, err := source.Open(context.Background(), "gs://bkt", source.Options{})
-	if !errors.Is(err, listing.ErrUnsupported) {
-		t.Fatalf("err %v, want ErrUnsupported", err)
-	}
-	for _, want := range []string{"gs://", "compiled in: s3", `import _ "github.com/varveio/swath/source/gcs"`} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("err %q does not say %q", err, want)
+	for _, tc := range []struct{ address, pkg string }{{"gs://bkt", "gcs"}, {"vercel://store_AbC123", "vercel"}} {
+		_, err := source.Open(context.Background(), tc.address, source.Options{})
+		if !errors.Is(err, listing.ErrUnsupported) {
+			t.Fatalf("%s: err %v, want ErrUnsupported", tc.address, err)
+		}
+		scheme, _, _ := strings.Cut(tc.address, "//")
+		for _, want := range []string{scheme + "//", "compiled in: s3", `import _ "github.com/varveio/swath/source/` + tc.pkg + `"`} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("err %q does not say %q", err, want)
+			}
 		}
 	}
 }
@@ -75,6 +136,8 @@ func TestOpenInvalid(t *testing.T) {
 		"az://account/",
 		"gs://bkt?userProject=p",
 		"s3://bkt#frag",
+		"vercel://",
+		"vercel://store_AbC123/uploads",
 	} {
 		if _, err := source.Open(context.Background(), address, source.Options{}); !errors.Is(err, listing.ErrInvalidRequest) {
 			t.Errorf("%s: err %v, want ErrInvalidRequest", address, err)

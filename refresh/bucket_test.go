@@ -27,11 +27,9 @@ import (
 	seekparquet "github.com/varveio/seekparquet/go"
 
 	"github.com/varveio/swath/command"
-	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/internal/replay/server"
 	"github.com/varveio/swath/internal/replay/store"
 	"github.com/varveio/swath/internal/replay/store/memstore"
-	s3source "github.com/varveio/swath/internal/source/s3"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 	"github.com/varveio/swath/reader/view"
@@ -811,8 +809,9 @@ func TestPrepareBucketSeveralParts(t *testing.T) {
 }
 
 // TestPrepareBucketFolderWalk: a bucket on a store that does not list in
-// byte order (Cloudflare R2), which a listing walks folder by folder and
-// a live walk refuses, takes a refresh by that folder walk: each folder
+// byte order (Cloudflare R2), opened as one by source.Options.S3Compat
+// behind a host name that does not say so, is walked folder by folder,
+// each key once, and takes a refresh by that folder walk: each folder
 // under the prefix is listed by its own requests, and every row of the
 // new version is a fresh listing's.
 func TestPrepareBucketFolderWalk(t *testing.T) {
@@ -822,21 +821,32 @@ func TestPrepareBucketFolderWalk(t *testing.T) {
 	s := baseState()
 	b := serveBucket(t, s)
 	ds := listBucket(t, p, b)
-	st, err := s3source.OpenLive(ctx, s3source.Options{Bucket: bucketName, Endpoint: b.endpoint, PathStyle: true, Anonymous: true, Region: "us-east-1",
-		Compat: s3source.CompatR2})
+	src, err := source.Open(ctx, "s3://"+bucketName, source.Options{Endpoint: b.endpoint, PathStyle: true, Anonymous: true, Region: "us-east-1",
+		S3Compat: string(s3.CompatR2)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := (*source.Source)(live.NewSource(st, false))
 	defer src.Close()
-	if _, err := src.Walk(ctx, listing.WalkRequest{Prefix: []byte("a/")}, func(listing.WalkBatch) error { return nil }); !errors.Is(err, listing.ErrUnsupported) {
-		t.Fatalf("a live walk of the bucket: %v, want ErrUnsupported (the fixture is not opened as R2)", err)
+	sent := b.listed("a/b/")
+	var walked []string
+	if _, err := src.Walk(ctx, listing.WalkRequest{Prefix: []byte("a/")}, func(w listing.WalkBatch) error {
+		walked = append(walked, keysOf(w.Entries)...)
+		return nil
+	}); err != nil {
+		t.Fatalf("a live walk of the bucket: %v", err)
+	}
+	slices.Sort(walked)
+	if want := []string{"a/", "a/b/1", "a/b/2", "a/b/c/3", "a/z"}; !slices.Equal(walked, want) {
+		t.Fatalf("the walk of a/ emitted %q, want %q", walked, want)
+	}
+	if b.listed("a/b/") == sent {
+		t.Fatal("the walk sent no list request of the folder a/b/: it did not walk folders")
 	}
 
 	s.put("GLACIER", 5, "a/b/c/3", "a/b/c/d/4", "a/z")
 	s.del(t, "a/b/2")
 	b.set(t, s)
-	sent := b.listed("a/b/c/")
+	sent = b.listed("a/b/c/")
 	res := prepareBucket(t, src, ds, initialDigest(t, ds), "a/")
 	if b.listed("a/b/c/") == sent {
 		t.Fatal("the refresh sent no list request of the folder a/b/c/: it did not walk folders")

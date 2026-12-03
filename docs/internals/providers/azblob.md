@@ -338,8 +338,16 @@ either request leaves the key unknown with its class (`objhttp.Classed`, Azure's
 `listing.ErrAuth`, `ContainerNotFound` `listing.ErrNotFound`, and an authentication code that comes with a 404
 `listing.ErrAuth`. `TestLookupUnknown` covers each.
 
-**Walks.** `Live.Walk` (`walk.go`) builds a provider of its own over the live client (`New` with it as
-`Options.Client`, 64 workers unless the walk sets them, `Sequential` at one), so each walk runs admission: a
-hierarchical namespace, or one admission cannot establish as flat, is `listing.ErrUnsupported` before any List
-Blobs (`TestWalkHierarchicalRefused`). The byte-order adapter serves each range ascending, so `live.Count` checks
-each range's keys ascending and apart from the others' (`TestWalkEachEntryOnce`, over `azblobtest.Keys`).
+**Walks.** `Live.Walk` (`walk.go`) builds a listing of its own over the live client (64 workers unless the walk
+sets them), connected and admitted as `Open` admits one (`admitted`, the listing probe included), so each walk runs
+admission and takes the engine it selects. With `RefuseHNS` a hierarchical namespace, or one admission cannot
+establish as flat, is `listing.ErrUnsupported` before any List Blobs (`TestWalkRefuseHNS`,
+`TestWalkHierarchicalRefuseHNS`). A flat namespace gets the range engine (`Sequential` at one worker): the byte-order
+adapter serves each range ascending, so `live.Count` checks each range's keys ascending and apart from the others'
+(`TestWalkEachEntryOnce`, over `azblobtest.Keys`). A hierarchical one gets `Tree` (`openTree`, never `Sequential`,
+which it refuses), counted the same way: a directory's row is emitted just before the child range of its subtree,
+which ends the range's run, so the runs stay disjoint. Its prefix must be `""` or a directory's key, else
+`listing.ErrInvalidRequest` once admission has answered; a directory's own row, which its listing does not hold, comes
+first from `OpenedTree.Lookup`, and a directory that is not there walks nothing (`TestWalkHierarchical`,
+`TestWalkHierarchicalPrefix`, `TestWalkHierarchicalParallel`, `TestWalkHierarchicalCancel`, over
+`azblobtest.TreeHandler`, the `azblobtest.TreeStore` served over HTTP).

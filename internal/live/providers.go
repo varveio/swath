@@ -25,6 +25,7 @@ type Options struct {
 	MaxRequests     int
 	RequestRate     float64
 	AzureRefuseHNS  bool
+	S3Compat        string
 }
 
 // Opener opens the location an address names after its scheme's "://":

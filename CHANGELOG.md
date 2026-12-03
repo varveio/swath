@@ -7,6 +7,14 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- Package `github.com/varveio/swath/source/vercel` (experimental): `vercel.Open(ctx, "store_ID", opts)` opens a
+  Vercel Blob store as a live `Source`, and `source.Open` takes `vercel://store_ID` once the package (or
+  `source/all`) is linked; the token is `Options.Token` or `BLOB_READ_WRITE_TOKEN`. A page sorts a level that
+  one answer of 1,000 entries holds and refuses a longer level that Vercel lists out of byte order
+  (`listing.ErrUnsupported`); a lookup lists the folded level with the key as the prefix for a blob of exactly
+  that pathname; a walk is the command's folder walk. `refresh.Prepare` refreshes a prefix of a saved Vercel
+  Blob listing through it. Checked against a fake of the list API, not yet a live store
+  ([library](docs/library.md#vercel-blob)).
 - A listing of a directory a program holds open records the directory's own device and allocation, read from the
   held handle when the listing ends, in the manifest's optional `root_directory` member, and `reader.Metadata`
   returns them (`RootDirectory`: `Dev`, `AllocatedBytes`, each nil when unknown). The dataset has no row for its
@@ -139,15 +147,17 @@ Notable changes per release. The human summary of the current release is in the
   bytes, skips the check, and a bucket named that way can cost a resume about a fresh run's listing); a run listed by key ranges (`--s3-listing range`,
   or one started before this release) by key ranges, with R2's warning. The run report's
   `diagnostics.source.stats.listing` (`range` or `tree`) and
-  `listing_reason` say which listing a run used, and why. A library walk of an R2 bucket is refused
+  `listing_reason` say which listing a run used, and why
   ([Cloudflare R2](docs/sources/s3.md#cloudflare-r2)) (#707).
 - Vercel Blob is a source: `vercel://store_ID[/prefix]` lists the current blobs of one store for `swath list`,
   `swath du` and a dataset (schema `swath/vercel-objects/v1`: `key`, `size`, `last_modified` from Vercel's
   upload time, and `etag`). It reads `BLOB_READ_WRITE_TOKEN`, which must be the named store's; Swath only
   lists. The store is walked folder by folder, as `--s3-listing tree` walks a bucket, with four workers by
   default and the same memory bounds. A missing, malformed or mismatched token stops the run before any request
-  (exit 1, cause `auth`). Not supported: `--anonymous`, `--endpoint-url`, `--storage-class`, versions, `swath
-  resume`, `--seed-from`, the key-range options, and Vercel Blob as a dataset destination. The reader gains the schema (`reader.VercelObjectsV1`, `VercelObject`,
+  (exit 1, cause `auth`). A dataset run keeps a journal, and `swath resume` continues it as it continues an S3
+  folder walk, after its last saved key, skipping every folder wholly before it unread. Not supported:
+  `--anonymous`, `--endpoint-url`, `--storage-class`, versions, `--seed-from`, the key-range options, and Vercel
+  Blob as a dataset destination. The reader gains the schema (`reader.VercelObjectsV1`, `VercelObject`,
   `DecodeVercelObject`), and `verify.py` checks such a dataset ([Vercel Blob](docs/sources/vercel.md)) (#715).
 - `--s3-compat auto|s3|r2|b2` (S3) says which S3-compatible store a bucket is on, for the differences from S3
   that Swath allows for. `auto`, the default, reads the endpoint's host name (Cloudflare R2, Backblaze B2, else
@@ -164,6 +174,12 @@ Notable changes per release. The human summary of the current release is in the
   `backblazeb2.com` is refused before listing. `--s3-compat` does not apply to the destination, so B2 behind
   another host name is not recognized there: do not write a dataset to it
   ([S3-compatible stores](docs/sources/s3.md#s3-compatible-stores)) (#722).
+- The library walks a Cloudflare R2 bucket folder by folder, as `swath list` does there: every key once, at one
+  worker or many; a folder larger than the walk holds in memory is `listing.ErrUnsupported`. A page of R2 sorts a
+  level that one answer holds, and is `listing.ErrUnsupported` on a longer level once it shows R2's order, where
+  before it was `listing.ErrInvalidPage`. `s3.Options.Compat` (`source.Options.S3Compat`) names the store behind
+  another host name, as `--s3-compat` does, for a walk, a page and a refresh
+  ([library guide](docs/library.md#cloudflare-r2-and-other-s3-compatible-stores)).
 
 ### Changed
 

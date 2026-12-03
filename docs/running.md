@@ -20,7 +20,7 @@ swath list s3://bucket/prefix/ -o inventory --max-duration 6h
   ([disk sizing](size-a-run.md#disk-sizing)). When you list a mounted filesystem, keep the directory outside the
   tree you list.
 - `--max-duration 6h` stops the run if it is still going after six hours (exit 124); `swath resume` can
-  continue a dataset run of S3, GCS or flat-namespace Azure Blob (a Vercel Blob store or an Azure hierarchical
+  continue a dataset run of S3, GCS, flat-namespace Azure Blob or Vercel Blob (an Azure hierarchical
   namespace is run again). There is no limit by default. Give one to every run you will not watch: it is the one stop for a
   service that keeps returning rows without the listing ever finishing.
 
@@ -103,7 +103,7 @@ swath resume inventory
 
 The resume replays the recorded command, keeps the saved parts and continues after them. `swath show inventory`
 says where a stopped run is. To start over instead, run the command again with `--overwrite`, or into a new
-directory. A run of a mounted filesystem, a Vercel Blob store or an Azure hierarchical namespace keeps no journal and
+directory. A run of a mounted filesystem or an Azure hierarchical namespace keeps no journal and
 cannot be resumed: run it again with `--overwrite`. What a resume keeps and when it is refused: [Stop, resume and refresh](resume-and-refresh.md).
 
 ## List it again

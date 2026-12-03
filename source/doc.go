@@ -8,8 +8,9 @@
 //
 // The API is experimental: it may change in any release.
 //
-// Open opens a Source from an address, s3://BUCKET, gs://BUCKET or
-// az://ACCOUNT/CONTAINER, through the providers compiled into the program:
+// Open opens a Source from an address, s3://BUCKET, gs://BUCKET,
+// az://ACCOUNT/CONTAINER or vercel://store_ID, through the providers
+// compiled into the program:
 // a program links one provider by importing its package for its side
 // effect, several by importing each, or every one by importing
 // github.com/varveio/swath/source/all:
@@ -21,7 +22,8 @@
 // (github.com/varveio/swath/source/s3) an S3 bucket, gcs.Open
 // (github.com/varveio/swath/source/gcs) a Google Cloud Storage bucket,
 // azblob.Open (github.com/varveio/swath/source/azblob) an Azure Blob
-// Storage container, and local.Open (github.com/varveio/swath/source/local)
+// Storage container, vercel.Open (github.com/varveio/swath/source/vercel)
+// a Vercel Blob store, and local.Open (github.com/varveio/swath/source/local)
 // a directory the caller opened, which has no address. The Source owns the provider's client,
 // credentials and request limiter for as long as the caller keeps it, and
 // is safe for concurrent use: every call on it shares them, and builds its

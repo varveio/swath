@@ -57,7 +57,34 @@ type Options struct {
 	// RequestRate caps the requests the source sends per second, retries
 	// included. Zero sets no cap.
 	RequestRate float64
+	// Compat is the S3-compatible store the bucket is on. The zero value
+	// is CompatAuto, which tells it by the endpoint's host name. A store
+	// that does not list keys in byte order, CompatR2, has its levels
+	// paged sorted and is walked folder by folder; any other is paged as
+	// the store answers and walked by key ranges. Give CompatR2 for
+	// Cloudflare R2 behind another host name. CompatS3 or CompatB2 on an
+	// R2 host fails a walk with listing.ErrUnsupported: walked by key
+	// ranges, R2's order can miss keys without an error.
+	Compat Compat
 }
+
+// Compat is the S3-compatible store a bucket is on, and so which of its
+// differences from S3 a source allows for (Options.Compat).
+type Compat string
+
+const (
+	// CompatAuto decides by the endpoint's host name:
+	// *.r2.cloudflarestorage.com is CompatR2, *.backblazeb2.com is
+	// CompatB2, and any other is CompatS3.
+	CompatAuto Compat = "auto"
+	// CompatS3 allows for no difference: the store answers as S3 does.
+	CompatS3 Compat = "s3"
+	// CompatR2 is Cloudflare R2, which does not list keys in byte order.
+	CompatR2 Compat = "r2"
+	// CompatB2 is Backblaze B2, whose differences a walk allows for as
+	// the command does (--s3-compat b2).
+	CompatB2 Compat = "b2"
+)
 
 // Open opens bucket as a live source. It builds the source's client,
 // which may load credentials, and lists nothing: a bucket that is not
@@ -77,6 +104,11 @@ func Open(ctx context.Context, bucket string, opts Options) (*source.Source, err
 	case opts.MaxRequests < 0 || opts.RequestRate < 0:
 		return nil, fmt.Errorf("%w: a negative MaxRequests or RequestRate", listing.ErrInvalidRequest)
 	}
+	if opts.Compat != "" {
+		if _, err := s3source.ParseCompat(string(opts.Compat)); err != nil {
+			return nil, fmt.Errorf("%w: Compat %q: %w", listing.ErrInvalidRequest, opts.Compat, err)
+		}
+	}
 
 	st, err := s3source.OpenLive(ctx, s3source.Options{
 		Bucket:          bucket,
@@ -86,6 +118,7 @@ func Open(ctx context.Context, bucket string, opts Options) (*source.Source, err
 		Profile:         opts.Profile,
 		CredentialsFile: opts.CredentialsFile,
 		Anonymous:       opts.Anonymous,
+		Compat:          s3source.Compat(opts.Compat),
 		Workers:         opts.MaxRequests,
 		Admission:       objhttp.Admission{Limiter: opts.MaxRequests > 0, RequestRate: opts.RequestRate},
 	})
@@ -110,6 +143,7 @@ func init() {
 			Anonymous:       o.Anonymous,
 			MaxRequests:     o.MaxRequests,
 			RequestRate:     o.RequestRate,
+			Compat:          Compat(o.S3Compat),
 		})
 		return (*live.Source)(s), err
 	}, RequestURL: func(ctx context.Context, bucket string, o live.Options) (*url.URL, error) {

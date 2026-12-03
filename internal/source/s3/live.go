@@ -20,6 +20,7 @@ import (
 	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3/client"
+	"github.com/varveio/swath/internal/source/tree"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 )
@@ -29,15 +30,18 @@ const maxListKeys = 1000
 
 // Live is a bucket opened for one-level listings, lookups and walks
 // (OpenLive): the built client, with its credentials and admission, and
-// no range engine, which each walk builds for itself (Walk). It is a
+// no listing, which each walk opens for itself (Walk). It is a
 // live.Store, safe for concurrent use.
 type Live struct {
 	bucket   string
 	client   *client.Client
 	location string
-	r2       bool // a Cloudflare R2 endpoint (r2Endpoint): Walk is refused
+	// r2: the store does not list keys in byte order (Options.r2: a
+	// Cloudflare R2 endpoint, or Compat CompatR2), so List sorts what it
+	// serves (listSorted).
+	r2 bool
 	// opt is what the bucket was opened with: what decides how a listing
-	// of it is opened (OpenListing).
+	// of it is opened (OpenListing, Walk).
 	opt Options
 }
 
@@ -53,7 +57,14 @@ func OpenLive(ctx context.Context, opt Options) (*Live, error) {
 	if err != nil {
 		return nil, failure(ctx, err)
 	}
-	return &Live{bucket: opt.Bucket, client: p.client.(*client.Client), location: location(opt, p.region), r2: opt.r2(), opt: opt}, nil
+	r2 := opt.r2()
+	loc := location(opt, p.region)
+	if r2 {
+		// A sorted level's page tokens are not the store's (levelCursor):
+		// a token of one is not taken by the other.
+		loc += "\x00sorted"
+	}
+	return &Live{bucket: opt.Bucket, client: p.client.(*client.Client), location: loc, r2: r2, opt: opt}, nil
 }
 
 // OpenListing opens the lister's listing of the bucket's current objects
@@ -101,8 +112,12 @@ func (l *Live) Location() string { return l.location }
 // included (live.Store). A continuation token that is the page's last key
 // as XML text is set back to the key (textToken), as in a run; a library
 // page has no run report, so nothing counts it (token_check.repaired
-// counts it in a run).
+// counts it in a run). On a store that does not list keys in byte order
+// (r2) a level is served sorted, or refused (listSorted).
 func (l *Live) List(ctx context.Context, prefix []byte, token string, max int) (*live.Level, error) {
+	if l.r2 {
+		return l.listSorted(ctx, prefix, token, max)
+	}
 	in := &client.ListInput{Bucket: l.bucket, Prefix: string(prefix), Delimiter: "/", ContinuationToken: token, MaxKeys: min(max, maxListKeys)}
 	out, err := l.client.ListObjectsV2(ctx, in)
 	if err != nil {
@@ -226,8 +241,15 @@ func failure(ctx context.Context, err error) error {
 }
 
 // classed is err in its class (objhttp.Classed), told as a library caller
-// reads it (library).
+// reads it (library). A folder the folder walk would hold more of than its
+// bounds allow (tree.FolderLimitError) is listing.ErrUnsupported: the
+// store holds a folder this source cannot list whole, and asking again
+// lists the same folder; it is not a store that failed to answer
+// (ErrUnavailable, which objhttp.Classed would read it as).
 func classed(err error) error {
+	if le := (*tree.FolderLimitError)(nil); errors.As(err, &le) {
+		return fmt.Errorf("%w: %w", listing.ErrUnsupported, err)
+	}
 	return objhttp.Classed(library(err))
 }
 

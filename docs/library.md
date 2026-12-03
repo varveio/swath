@@ -1,7 +1,7 @@
 # The Go library
 
-Swath's listing code is also a Go library: a program can open an S3 or GCS bucket, an Azure container or a local
-directory and ask it, during its own run, for the next children of a prefix (a **page**), for what is at exactly
+Swath's listing code is also a Go library: a program can open an S3 or GCS bucket, an Azure container, a Vercel
+Blob store or a local directory and ask it, during its own run, for the next children of a prefix (a **page**), for what is at exactly
 one key (a **lookup**) or for everything under a prefix (a **walk**), with no `swath` process and no output files. A
 `Source` links neither Swath's command, its flags nor its Parquet writer. A program can also run
 the whole command line ([Run the command line](#run-the-command-line)).
@@ -15,6 +15,7 @@ The library is **experimental**: it is implemented and tested, but its API may c
 | `github.com/varveio/swath/source/s3` | `Open`, which opens a bucket of Amazon S3 or of an S3-compatible store as a `Source` |
 | `github.com/varveio/swath/source/gcs` | `Open`, which opens a Google Cloud Storage bucket as a `Source` ([Google Cloud Storage](#google-cloud-storage)) |
 | `github.com/varveio/swath/source/azblob` | `Open`, which opens an Azure Blob Storage container as a `Source` ([Azure Blob Storage](#azure-blob-storage)) |
+| `github.com/varveio/swath/source/vercel` | `Open`, which opens a Vercel Blob store as a `Source` ([Vercel Blob](#vercel-blob)) |
 | `github.com/varveio/swath/source/local` | `Open`, which opens a directory the program opened as a `Source` ([A local directory](#a-local-directory)) |
 | `github.com/varveio/swath/refresh` | `Prepare`, which lists one directory of a saved local listing, or one key prefix of a saved bucket listing, again and writes a new snapshot of the listing with those rows replaced ([Refresh part of a saved listing](#refresh-part-of-a-saved-listing)); `Current`, `SetCurrent` and `ClearCurrent`, which read, atomically update and remove the dataset's `CURRENT` snapshot pointer; `Prune`, which removes the snapshots and parts a program no longer keeps ([Prune a listing's snapshots](#prune-a-listings-snapshots)) |
 | `github.com/varveio/swath/command` | `Main`, the whole `swath` command line as a function ([Run the command line](#run-the-command-line)); `List`, one `swath list` run from typed options ([Run a listing from Go](#run-a-listing-from-go)), of a directory the program holds open too ([A directory the program holds open](#a-directory-the-program-holds-open)) |
@@ -52,8 +53,8 @@ import (
 src, err := source.Open(ctx, "s3://example-bucket", source.Options{Region: "eu-west-1"})
 ```
 
-`source.Open` takes `s3://BUCKET`, `gs://BUCKET` or `az://ACCOUNT/CONTAINER`, as the command does. An address names
-a bucket or container only: a key prefix goes in each page, lookup or walk request, and an address with one is
+`source.Open` takes `s3://BUCKET`, `gs://BUCKET`, `az://ACCOUNT/CONTAINER` or `vercel://store_ID`, as the command
+does. An address names a bucket, container or store only: a key prefix goes in each page, lookup or walk request, and an address with one is
 `listing.ErrInvalidRequest`. User information in the address authority also returns `listing.ErrInvalidRequest`.
 `Open` opens the providers the program links, as `database/sql` opens its drivers:
 import one provider's package for its side effect, several, or `github.com/varveio/swath/source/all` for every
@@ -78,6 +79,8 @@ Fields stay empty when the provider cannot supply them. Each placement read make
   For general purpose buckets, this uses the same `s3:ListBucket` permission as listing. The placement kind and
   extra locations are empty.
 - Azure Blob returns its Blob service destination. The data-plane requests Swath uses give no location.
+- Vercel Blob returns its fixed list endpoint, `https://vercel.com/api/blob`, and no location; `Endpoint` does not
+  change it.
 - A local directory has an empty description.
 
 Errors match `listing.ErrNotFound`, `listing.ErrAuth` or `listing.ErrUnavailable` with `errors.Is`.
@@ -134,8 +137,9 @@ The same program is the package's [`Example`](../source/s3/example_test.go), whi
 
 `Open` builds the bucket's client and may load credentials; it lists nothing, so a bucket that is not there fails
 the first call. `s3.Options` takes the region, an S3-compatible endpoint and path-style addressing, a profile, a
-credentials file, unsigned access to a public bucket, and two limits on the requests the source sends: how many at
-once (an adaptive limit that backs off while the service throttles) and how many per second. Credentials otherwise
+credentials file, unsigned access to a public bucket, two limits on the requests the source sends: how many at
+once (an adaptive limit that backs off while the service throttles) and how many per second, and the S3-compatible
+store the bucket is on ([Cloudflare R2](#cloudflare-r2-and-other-s3-compatible-stores)). Credentials otherwise
 come from the environment, as for the command ([Authentication and permissions](sources/s3.md#authentication-and-permissions)).
 A `Source` is safe for concurrent use and keeps its client and limits for as long as the program keeps it.
 
@@ -176,7 +180,8 @@ A walk hands a function of yours every object under a prefix, each once, in no o
 prefix included, and the prefix taken literally, as for a page. It lists the prefix flat, one request per thousand
 objects however deep their keys, and in parallel: workers list key ranges at once, and a range splits at a page
 boundary while workers are idle, so a prefix that fits in one page is one request and only a larger one spreads.
-`WalkRequest.Workers` says how many (64 when zero; 1 lists one continuation chain, never split). Each walk keeps its
+`WalkRequest.Workers` says how many (64 when zero; 1 lists one continuation chain, never split). A Cloudflare R2
+bucket is walked folder by folder instead ([below](#cloudflare-r2-and-other-s3-compatible-stores)). Each walk keeps its
 own ranges; walks of one `Source` at once share its client and its request limits, nothing else.
 
 Your function is called from the goroutine that called `Walk`, one batch at a time. A batch belongs to the walk
@@ -303,6 +308,31 @@ For cloud requests, an observer's attempt error carries a failure class, the num
 available, and a provider code or reason when Swath recognizes it. It omits response messages, reason phrases,
 and other free-form provider diagnostics. Attempt and byte counts are unchanged.
 
+## Cloudflare R2 and other S3-compatible stores
+
+`s3.Options.Compat` (`source.Options.S3Compat`, `--s3-compat` in the command) names the S3-compatible store the
+bucket is on. `CompatAuto`, the zero value, reads the endpoint's host name: an `r2.cloudflarestorage.com` endpoint
+is Cloudflare R2, a `backblazeb2.com` one Backblaze B2, any other S3. Give `CompatR2` for R2 behind a custom domain
+or a proxy, `CompatB2` for B2 behind another host name. A value that names no store is
+`listing.ErrInvalidRequest`. A refresh lists the bucket as the source's walk does.
+
+R2 does not list keys in byte order ([what was checked](sources/s3-compatible.md#cloudflare-r2)): a key that is a
+proper prefix of others sorts among them (`a.jpg` after `a.jpg.orig`, a folder's marker `d/` after `d/0`), and keys
+sort by their Unicode NFC form. What differs from S3 there:
+
+- **Pages.** A level that one answer of R2 holds (up to 1,000 entries) is sorted into byte order, and while a level
+  is sorted each of its pages reads it whole again. A longer level is paged in R2's order and checked, and is
+  `listing.ErrUnsupported` from the page where it shows R2's order: sorting each page cannot make byte order
+  across pages.
+- **Walks.** A walk lists the prefix folder by folder, as `swath list` does there (`--s3-listing tree`): each
+  folder read whole by continuation tokens and sorted, never from a start key in R2's order, and its folders
+  listed in parallel by `WalkRequest.Workers` (1 reads one folder at a time). Every key reaches your function once.
+  A folder is held in memory while it is read: up to 64 MiB of entries for one, 256 MiB for the folders being read
+  at once. A folder past either bound is `listing.ErrUnsupported`, not `listing.ErrUnavailable`: the store
+  answered, and asking again reads the same folder; fewer `Workers` read fewer folders at once. `CompatS3` or
+  `CompatB2` on an R2 host would walk by key ranges, which can miss keys there without an error, and is
+  `listing.ErrUnsupported`.
+
 ## Azure Blob Storage
 
 `azblob.Open` takes the account and the container:
@@ -330,7 +360,7 @@ What differs from S3:
   byte order, and while a level is sorted each of its pages reads it whole again. A longer level is paged in Azure's
   order and checked, and is `listing.ErrUnsupported` from the page where it shows a key out of byte order: sorting each
   page cannot make byte order across pages.
-- **Hierarchical namespaces.** The library pages and looks up a hierarchical namespace's levels; its walk does not (below). Azure lists each directory as a prefix and
+- **Hierarchical namespaces.** The library pages, looks up and walks a hierarchical namespace (walks below). Azure lists each directory as a prefix and
   as a blob marked `hdi_isfolder=true`; a page has it once, as the prefix, and a lookup of the directory's name answers
   present with the prefix's entry. A level longer than one answer that holds a directory is `listing.ErrUnsupported`.
   User metadata can mark a flat namespace's blob the same way, so the first marked blob makes the source ask the
@@ -343,12 +373,17 @@ What differs from S3:
   permission to list the container's blobs; a lookup needs permission to read the blob's properties, and to list to show
   a key absent. A request is reported to an `objfile.Observer` as a list request (List Blobs, the probe included) or a
   metadata request (Get Blob Properties, and the namespace's calls, unnamed).
-- **Walks.** A walk lists a flat namespace only (the command lists a hierarchical one directory by directory, or
-  refuses it as unsupported with `ListOptions.AzureRefuseHNS`, `--azure-refuse-hns`; the
-  library's walk does not yet): each walk first asks the
-  account's namespace with the same calls, and a hierarchical namespace, or one they cannot read, is
-  `listing.ErrUnsupported` before any listing. With `source.Options.AzureRefuseHNS` its message is 0.5.0-rc.1's,
-  which says "only flat accounts are listed". Its ranges are listed in byte order whatever order Azure lists in.
+- **Walks.** Each walk first asks the account's namespace as the command's admission does (the same calls, and where
+  they cannot tell, one listing that looks for a directory), and lists it as `swath list` does. A flat namespace's
+  ranges are listed in byte order whatever order Azure lists in. A hierarchical namespace is walked directory by
+  directory, each directory's subdirectories handed to other workers; `WalkRequest.Workers` of 1 lists one directory
+  at a time, not one continuation chain. Its prefix must be `""` or a directory's key, names that are not empty, each
+  followed by `/`; any other is `listing.ErrInvalidRequest`, never matched within a name. A directory's walk hands on
+  the directory's own row first (the container has none), and walks nothing, with no error, when no directory has that
+  name. A directory is an object entry keyed with its trailing `/`, with the size and times its listing gives it, as
+  an inventory of the namespace holds it. With `source.Options.AzureRefuseHNS` a hierarchical namespace, or one the
+  calls cannot read, is `listing.ErrUnsupported` before any listing, in 0.5.0-rc.1's words, which say "only flat
+  accounts are listed", as `--azure-refuse-hns` refuses it.
 
 ## Google Cloud Storage
 
@@ -378,6 +413,38 @@ otherwise come from Application Default Credentials, as for the command
 - A token is bound to the bucket and the endpoint it is read through; the billed project is not part of it.
 - The observer sees a lookup's `objects.get` and `buckets.get` as metadata requests, the bucket's with an empty
   name.
+
+## Vercel Blob
+
+`github.com/varveio/swath/source/vercel` opens a Vercel Blob store as a `Source`, with the same pages, lookups,
+walks, tokens, evidence and error classes as S3 (the package's [`Example`](../source/vercel/example_test.go)):
+
+```go
+src, err := vercel.Open(ctx, "store_AbC123xyz", vercel.Options{})
+```
+
+The store is its ID as Vercel shows it, `store_` and letters and digits; `source.Open` takes it as
+`vercel://store_ID`. The token is the store's read-write token, `vercel.Options.Token` or else
+`BLOB_READ_WRITE_TOKEN`, as for the command ([Vercel Blob](sources/vercel.md)). A token that is missing, is not a
+read-write token or is another store's is `listing.ErrAuth` from `Open`, before any request. `vercel.Options` takes
+the same two request limits as S3; the endpoint is fixed, and `source.Options` fields other than the limits are not
+read. What differs from S3, none of it yet checked against a live store, only against a fake of the list API:
+
+- **Order.** Vercel documents no order for its folded listing. A level that one answer holds (up to 1,000 entries,
+  blobs and folders) is sorted into byte order, and while a level is sorted each of its pages reads it whole again.
+  A longer level is paged in Vercel's order and checked, and is `listing.ErrUnsupported` from the page where it
+  shows a key out of byte order: sorting each answer cannot make byte order across answers. Each request asks for
+  1,000 entries, so a cursor is only ever sent with the limit it was issued for.
+- **Lookups.** Vercel reads a blob's metadata by its URL, not its pathname, so a lookup lists the folded level with
+  the key as the prefix, answer by answer, until a blob of exactly that pathname comes: present, or absent once the
+  level ends. A folder of the key's name with a `/`, or a blob whose name only begins with the key, is not the key. A
+  key that begins many names (`a` beside `a0`, `a1`, ...) reads every answer of them before it is absent. A refused
+  token leaves the key unknown (`listing.ErrAuth`), as does a missing store (`listing.ErrNotFound`).
+- **Walks.** A walk is the command's folder walk: each folder is read whole, checked and sorted, its child folders
+  listed in parallel, `WalkRequest.Workers` at once (4 when zero, the command's default). A folder that would stage
+  more than the walk's bounds (64 MiB, 256 MiB across the folders being read) is `listing.ErrUnsupported`.
+- **Pages, lookups and walks** send folded list requests, which the observer sees as list requests. The token
+  grants read-write access; the source only lists.
 
 ## A local directory
 
@@ -509,7 +576,7 @@ is canceled before the call returns: cancellation always returns the context's e
 
 `github.com/varveio/swath/refresh` lists one part of a saved listing again, through the program's opened source,
 and writes a new snapshot of the listing in which that part's rows are current: a directory of a local listing, or
-a key prefix of an object store's (S3 and S3-compatible stores, Google Cloud Storage, Azure Blob). A refresh is a
+a key prefix of an object store's (S3 and S3-compatible stores, Google Cloud Storage, Azure Blob, Vercel Blob). A refresh is a
 listing of the prefix: the source is listed as `swath list` lists it, and the rows are written as `swath list`
 writes a listing's parts. `Prepare` writes those parts and a complete manifest naming them beside the parts the
 snapshot keeps, as row ranges of them (SeekParquet's row-range entries). No file of the listing changes, the
@@ -521,7 +588,7 @@ The saved listing is a local directory whatever its source. `Prepare`, `Current`
 
 ```go
 // src is the listing's source: its root opened with local.Open, or its bucket opened with s3.Open,
-// gcs.Open or azblob.Open; base is the digest of the snapshot to build on.
+// gcs.Open, azblob.Open or vercel.Open; base is the digest of the snapshot to build on.
 cur, err := refresh.Current(ctx, ds) // "" when CURRENT does not exist yet
 if err != nil {
 	log.Fatal(err)
@@ -551,11 +618,11 @@ of its kind.
 | `Prefix` | a directory's key below the root, ending in `/`: `f/` | any non-empty UTF-8 key prefix: `logs/2026-11` or `logs/`; it need not end at a `/` (an Azure hierarchical namespace lists directories: there it ends in `/`) |
 | Keys replaced (`Result.Replaced`) | the key `f` and every key that begins with `f/`; for each directory `p/` above it and below the root, the keys `p` and `p/`, which `Prepare` restates itself. Names that sort between them, such as `f.txt`, keep their rows | every key that begins with the prefix, one key range, and nothing else: no folder above it, no key without its trailing `/`. In an Azure hierarchical namespace the prefix is a directory, whose own row (`logs/`) is among them |
 | Nothing there (`Result.Absent`) | nothing is at the directory's name: its keys are left empty, the directories above it still restated | no key begins with the prefix: the range is left empty. In an Azure hierarchical namespace, no directory of that name: one that is there and empty is not absent |
-| The read | a lookup of each directory above, and of the directory; then the listing of what lies below it | the listing of the prefix, by the engine `swath list` uses for the store: key ranges, or folder by folder on Cloudflare R2, or directory by directory in an Azure hierarchical namespace, after a lookup of the directory's own row, which the listing of a directory does not hold |
+| The read | a lookup of each directory above, and of the directory; then the listing of what lies below it | the listing of the prefix, by the engine `swath list` uses for the store: key ranges, or folder by folder on Cloudflare R2 and Vercel Blob, or directory by directory in an Azure hierarchical namespace, after a lookup of the directory's own row, which the listing of a directory does not hold |
 | Dated by | the whole read for the directory; each directory's own lookup for one above it | the listing |
 
 - **A listing, of any size.** The listing runs in parallel (`Workers`, the source's default when 0: 64 for an
-  object store) and its rows are put in key order as a listing's are, within `SortBuffer` bytes of memory (128 MiB
+  object store, 4 for Vercel Blob) and its rows are put in key order as a listing's are, within `SortBuffer` bytes of memory (128 MiB
   when 0; `command.ListOptions.SortBuffer` is the same budget); rows past it are spilled into the listing's directory
   (`patches/.part-*-spill.tmp/`, as a listing spills into its dataset's own) and removed when the call returns. The parts are cut at a listing's default size, so a
   small prefix is one part and a large one several; a local refresh writes the rows of the directory and of those
@@ -837,10 +904,6 @@ The command line has no form of it.
 
 ## Not in the library yet
 
-A walk of a Cloudflare R2 bucket is `listing.ErrUnsupported`: R2 does not list keys in byte order, and the folder
-walk the command uses there is not offered to a walk yet; pages and lookups work. There is no Vercel Blob
-source in the library: `source.Open` takes no `vercel://` address. `s3.Open` takes no listing mode and no store
-override: a bucket behind another host name than the store's own, such as a Cloudflare R2 bucket behind a
-proxy, is listed by key ranges, by a refresh too.
+`s3.Open` takes no listing mode (`--s3-listing`): the store (`s3.Options.Compat`) chooses it, as `--s3-listing auto` does.
 
 A walk on a local directory reports no observer requests. A source's request limits hold within one process only.

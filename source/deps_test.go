@@ -190,6 +190,42 @@ func TestAzblobImports(t *testing.T) {
 	}
 }
 
+// TestVercelImports: the vercel package links none of the command, its
+// parquet-go only through SeekParquet's reader, no cloud SDK and no other
+// provider; the s3 package does not link it.
+func TestVercelImports(t *testing.T) {
+	d := deps(t, src+"/vercel")
+	for _, c := range command {
+		if _, ok := d[c]; ok {
+			t.Errorf("%s/vercel links %s", src, c)
+		}
+	}
+	others := []string{mod + "/internal/source/s3", mod + "/internal/source/gcs", mod + "/internal/source/azblob", mod + "/internal/source/localfs"}
+	for path, imports := range d {
+		if slices.ContainsFunc(sdks, func(sdk string) bool { return strings.HasPrefix(path, sdk) }) ||
+			slices.ContainsFunc(others, func(p string) bool { return strings.HasPrefix(path, p) }) {
+			t.Errorf("%s/vercel links %s", src, path)
+		}
+		if strings.HasPrefix(path, "github.com/parquet-go/") || slices.Contains(readerEdge, path) {
+			continue
+		}
+		for _, imp := range imports {
+			if strings.HasPrefix(imp, "github.com/parquet-go/") {
+				t.Errorf("%s/vercel links %s through %s, not through SeekParquet's reader", src, imp, path)
+			}
+		}
+	}
+	// The walk sees what it looks for where it is linked (not vacuous).
+	if _, ok := d[mod+"/internal/source/vercel/client"]; !ok {
+		t.Error("the walk does not see the Vercel client in the vercel package")
+	}
+	for path := range deps(t, src+"/s3") {
+		if strings.HasPrefix(path, mod+"/internal/source/vercel") {
+			t.Errorf("%s/s3 links %s", src, path)
+		}
+	}
+}
+
 // TestLocalImports: the local source links none of the command (no flags,
 // registry, run pipeline or writer), no cloud SDK, and parquet-go only
 // through SeekParquet's reader, which the local schema reaches.
@@ -222,7 +258,7 @@ func TestLocalImports(t *testing.T) {
 // TestAddressableImports: the providers source.Open reaches are the ones a
 // program imports. A program of source and source/s3 links no Google or
 // Azure SDK (the s3 package imports source); source/all links all three
-// SDKs and none of the command.
+// SDKs and the Vercel client, and none of the command.
 func TestAddressableImports(t *testing.T) {
 	for path := range deps(t, src+"/s3") {
 		if slices.ContainsFunc([]string{"cloud.google.com/", "google.golang.org/api/", "github.com/Azure/"}, func(p string) bool { return strings.HasPrefix(path, p) }) {
@@ -231,7 +267,8 @@ func TestAddressableImports(t *testing.T) {
 	}
 
 	all := deps(t, src+"/all")
-	for _, pkg := range []string{"github.com/aws/aws-sdk-go-v2/service/s3", mod + "/internal/source/gcs/client", "github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container"} {
+	for _, pkg := range []string{"github.com/aws/aws-sdk-go-v2/service/s3", mod + "/internal/source/gcs/client", "github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container",
+		mod + "/internal/source/vercel/client"} {
 		if _, ok := all[pkg]; !ok {
 			t.Errorf("%s/all does not link %s", src, pkg)
 		}

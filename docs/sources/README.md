@@ -9,7 +9,7 @@ working command, authentication and permissions, its own options, writing a data
 | [Amazon S3 and S3-compatible stores](s3.md) (Cloudflare R2, Backblaze B2, MinIO and others) | `s3://BUCKET[/PREFIX]` | current objects of a general-purpose bucket | versions and delete markers (not on Cloudflare R2 or in a folder walk) | yes | `-o s3://BUCKET/PREFIX` (not to Backblaze B2, which has no conditional writes) |
 | [Google Cloud Storage](gcs.md) | `gs://BUCKET[/PREFIX]` | current objects | live and noncurrent generations | yes | `-o gs://BUCKET/PREFIX` |
 | [Azure Blob Storage](azure.md) | `az://ACCOUNT/CONTAINER[/PREFIX]` | current blobs; directories on hierarchical namespaces | versions, snapshots and soft-deleted blobs on flat namespaces | flat namespaces | `-o az://ACCOUNT/CONTAINER/PREFIX` |
-| [Vercel Blob](vercel.md) | `vercel://store_ID[/prefix]` | current blobs | no | no | not supported |
+| [Vercel Blob](vercel.md) | `vercel://store_ID[/prefix]` | current blobs | no | yes | not supported |
 
 A dataset of any source can be written to a local directory (`-o DIR`) or to S3 (not Backblaze B2), GCS or Azure
 Blob (`-o` a bucket prefix with `--work-dir DIR`). Vercel Blob is not a destination.
