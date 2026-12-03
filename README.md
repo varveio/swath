@@ -5,7 +5,11 @@
 **Parallel listing and inventory for object stores and filesystems.**
 
 See what's taking up space in a bucket or a directory, and save a sorted Parquet inventory you can query
-without listing again. Swath reads listing metadata only; it never reads, changes or deletes what it lists.
+without listing again. Swath reads listing metadata only; it never reads, changes, or deletes what it lists.
+
+> **Want cost estimates, tags, and a persistent record?** Swath is the listing engine behind
+> [**Varve**](https://github.com/varveio/varve)—offline `du`, monthly bucket prefix costs, descriptions and
+> inheritable tag rollups, filename-pattern summaries, and a browser UI over saved inventories.
 
 ![swath du s3://1000genomes: the largest prefixes of the bucket at any depth, each under its parent with its size, object count, share of the total as a bar, and newest object](site/readme/hero.png)
 
@@ -42,8 +46,10 @@ Listing a bucket makes billable API requests. For S3, `--s3-region REGION` names
 
 ## Save an inventory, query it with SQL
 
-`swath list -o DIR` writes what it lists as a sorted Parquet dataset. Here it is on a public prefix of 5,252
-objects, queried with [DuckDB](https://duckdb.org/):
+`swath list -o DIR` writes a sorted Parquet dataset in the
+[SeekParquet](https://github.com/varveio/seekparquet) profile—plain Parquet files with manifest key bounds and
+page indexes that [DuckDB](https://duckdb.org/), Spark, pyarrow, and [Varve](https://github.com/varveio/varve)
+read directly. Here it is on a public prefix of 5,252 objects, queried with DuckDB:
 
 ```bash
 swath list s3://noaa-gestofs-pds/stofs_2d_glo.20230113/ -o noaa --anonymous --s3-region us-east-1
@@ -59,13 +65,10 @@ An inventory is the result of one live listing, not a point-in-time snapshot of 
 the run. [Query an inventory](https://swath.varve.io/docs/query.html) has more queries, pandas and Spark.
 
 In one live run with `--workers 2048`, Swath 0.4.0 wrote a sorted Parquet inventory of 1.09 billion S3 objects
-in 238 seconds on one 64-vCPU VM
-([how this was measured](docs/internals/measurements.md#the-same-bucket-on-64-vcpus-at-2048-workers-sentinel-cogs-2026-11-17)).
+in 238 seconds on one 64-vCPU VM. The [field guide](https://swath.varve.io/field-guide/) walks through how
+dynamic key-range splitting listed 37M S3 objects in 60.9 seconds on a 4-vCPU VM (39,016 requests).
 
 ## Go further
-
-Swath lists ranges of a bucket's keys in parallel, splitting ranges further when workers become idle.
-The [field guide](https://swath.varve.io/field-guide/) shows how on a recorded run.
 
 The documentation is at [swath.varve.io](https://swath.varve.io/):
 
