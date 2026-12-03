@@ -510,7 +510,8 @@ the release tag, and the [license gate](#license-gate); two archive sets (`swath
 a release-wide SBOM checked for exactly
 one main-module record at the release tag per built binary and no `UNKNOWN` versions,
 `SHA256SUMS`; the binaries by `build`, the darwin ones signed and notarized by `codesign`, which
-runs when `publish` does and after `go-tests`, the rest by `pack`, each job checking the
+runs when `publish` does and after `go-tests` unless the `CODESIGN_DARWIN_ENABLED` variable is
+`false`, the rest by `pack`, each job checking the
 binaries it downloads against the digest the job before recorded), then `publish` (both
 `Dockerfile` images from the archived binaries, smoked by digest, assets and images signed, attested and
 verified), which runs only when the repository is public and the `PUBLIC_RELEASE_ENABLED` variable is `true`.

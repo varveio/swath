@@ -265,11 +265,13 @@ jobs:
   # checksum-verified tool on them. Keep it that way, and add no third-party action to it: a step
   # of this job can read the certificate.
   #
-  # It runs when publish would (the same `if`), and only on binaries whose tests passed. With the
-  # kill-switch unset it is skipped and pack takes the binaries as built.
+  # It runs when publish would, and only on binaries whose tests passed. With the kill-switch unset
+  # it is skipped and pack takes the binaries as built. So it is with the CODESIGN_DARWIN_ENABLED
+  # variable set to `false`: a release that cannot wait for Apple's notary service ships its darwin
+  # binaries unsigned, and pack says so. Unset, or any other value, signs.
   codesign:
     needs: [source, go-tests, build]
-    if: github.event.repository.visibility == 'public' && vars.PUBLIC_RELEASE_ENABLED == 'true'
+    if: github.event.repository.visibility == 'public' && vars.PUBLIC_RELEASE_ENABLED == 'true' && vars.CODESIGN_DARWIN_ENABLED != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: public-release
@@ -319,6 +321,8 @@ jobs:
           QUILL_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
           QUILL_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           QUILL_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+          # quill's wait for Apple's answer, 15 minutes by default, inside the job's 30.
+          QUILL_STATUS_TIMEOUT_SECONDS: "1500"
         run: ./scripts/ci/release-assets.sh codesign-darwin "$VERSION" "$RUNNER_TEMP/release-bin"
 
       - id: digest
@@ -364,6 +368,11 @@ jobs:
           set -euo pipefail
           got=$(./scripts/ci/release-assets.sh binaries-digest "$VERSION" "$RUNNER_TEMP/release-bin")
           test -n "$WANT" && test "$got" = "$WANT" || { echo "::error::downloaded binaries digest $got, want $WANT"; exit 1; }
+
+      - name: Say that the darwin binaries are not code-signed
+        if: needs.codesign.result == 'skipped'
+        run: |
+          echo "::warning::codesign was skipped: the darwin binaries of $VERSION are not signed or notarized"
 
       - name: Stage release assets
         run: ./scripts/ci/release-assets.sh stage "$VERSION" "$RUNNER_TEMP/release-bin" release-assets
@@ -419,8 +428,11 @@ jobs:
           retention-days: 1
 
   publish:
-    # go-tests is a matrix: it succeeds only when every leg does. The `if` below names no status
-    # function, so success() applies and a failed, cancelled or skipped need skips publish.
+    # go-tests is a matrix: it succeeds only when every leg does. The `if` below names each need's
+    # result, so a failed, cancelled or skipped one skips publish. It cannot leave that to the
+    # default success(): codesign is an ancestor through pack, and a skipped ancestor skips a job
+    # that names no status function, even when the job between them ran. A failed codesign still
+    # stops the release, because pack does not run after one.
     needs: [source, go-tests, build, pack]
     # Publishing requires the repository to be public AND the PUBLIC_RELEASE_ENABLED
     # variable, which stays in place as an emergency kill-switch: unset it and tags
@@ -429,7 +441,7 @@ jobs:
     # Operator note: this gate reads visibility from the TRIGGERING PUSH EVENT, so
     # re-running an old tag's workflow replays that tag's original payload. If a gate
     # input has changed since, push a FRESH tag rather than re-running.
-    if: github.event.repository.visibility == 'public' && vars.PUBLIC_RELEASE_ENABLED == 'true'
+    if: ${{ !cancelled() && needs.source.result == 'success' && needs.go-tests.result == 'success' && needs.build.result == 'success' && needs.pack.result == 'success' && github.event.repository.visibility == 'public' && vars.PUBLIC_RELEASE_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment: public-release
