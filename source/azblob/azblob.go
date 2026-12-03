@@ -28,6 +28,11 @@
 // the namespace cannot be read, a page holding a marked blob is
 // listing.ErrUnsupported and a lookup of one is unknown.
 //
+// A walk asks the account's namespace first and lists a flat one by key
+// ranges, a hierarchical one directory by directory: its prefix is then
+// "" or a directory's key, ending in "/", and a directory's walk hands on
+// the directory's own entry first.
+//
 // The API is experimental: it may change in any release.
 package azblob
 
@@ -71,8 +76,10 @@ type Options struct {
 	// RefuseHNS makes Walk refuse an account whose namespace is
 	// hierarchical, or cannot be established, with v0.5.0-rc.1's
 	// listing.ErrUnsupported, whose message says "only flat accounts are
-	// listed", before any listing request. Without it a walk refuses
-	// both too, as listing.ErrUnsupported worded otherwise.
+	// listed", before any listing request. Without it a walk lists a
+	// hierarchical namespace directory by directory, from a prefix that is
+	// "" or a directory's key, and refuses one that cannot be established
+	// as listing.ErrUnsupported worded otherwise.
 	RefuseHNS bool
 }
 

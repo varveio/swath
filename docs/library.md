@@ -357,7 +357,7 @@ What differs from S3:
   byte order, and while a level is sorted each of its pages reads it whole again. A longer level is paged in Azure's
   order and checked, and is `listing.ErrUnsupported` from the page where it shows a key out of byte order: sorting each
   page cannot make byte order across pages.
-- **Hierarchical namespaces.** The library pages and looks up a hierarchical namespace's levels; its walk does not (below). Azure lists each directory as a prefix and
+- **Hierarchical namespaces.** The library pages, looks up and walks a hierarchical namespace (walks below). Azure lists each directory as a prefix and
   as a blob marked `hdi_isfolder=true`; a page has it once, as the prefix, and a lookup of the directory's name answers
   present with the prefix's entry. A level longer than one answer that holds a directory is `listing.ErrUnsupported`.
   User metadata can mark a flat namespace's blob the same way, so the first marked blob makes the source ask the
@@ -370,12 +370,17 @@ What differs from S3:
   permission to list the container's blobs; a lookup needs permission to read the blob's properties, and to list to show
   a key absent. A request is reported to an `objfile.Observer` as a list request (List Blobs, the probe included) or a
   metadata request (Get Blob Properties, and the namespace's calls, unnamed).
-- **Walks.** A walk lists a flat namespace only (the command lists a hierarchical one directory by directory, or
-  refuses it as unsupported with `ListOptions.AzureRefuseHNS`, `--azure-refuse-hns`; the
-  library's walk does not yet): each walk first asks the
-  account's namespace with the same calls, and a hierarchical namespace, or one they cannot read, is
-  `listing.ErrUnsupported` before any listing. With `source.Options.AzureRefuseHNS` its message is 0.5.0-rc.1's,
-  which says "only flat accounts are listed". Its ranges are listed in byte order whatever order Azure lists in.
+- **Walks.** Each walk first asks the account's namespace as the command's admission does (the same calls, and where
+  they cannot tell, one listing that looks for a directory), and lists it as `swath list` does. A flat namespace's
+  ranges are listed in byte order whatever order Azure lists in. A hierarchical namespace is walked directory by
+  directory, each directory's subdirectories handed to other workers; `WalkRequest.Workers` of 1 lists one directory
+  at a time, not one continuation chain. Its prefix must be `""` or a directory's key, names that are not empty, each
+  followed by `/`; any other is `listing.ErrInvalidRequest`, never matched within a name. A directory's walk hands on
+  the directory's own row first (the container has none), and walks nothing, with no error, when no directory has that
+  name. A directory is an object entry keyed with its trailing `/`, with the size and times its listing gives it, as
+  an inventory of the namespace holds it. With `source.Options.AzureRefuseHNS` a hierarchical namespace, or one the
+  calls cannot read, is `listing.ErrUnsupported` before any listing, in 0.5.0-rc.1's words, which say "only flat
+  accounts are listed", as `--azure-refuse-hns` refuses it.
 
 ## Google Cloud Storage
 

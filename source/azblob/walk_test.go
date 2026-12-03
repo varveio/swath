@@ -117,20 +117,52 @@ func TestWalkEachEntryOnce(t *testing.T) {
 	}
 }
 
-// TestWalkHierarchicalRefused: a walk of a hierarchical-namespace account
-// is listing.ErrUnsupported once admission has read the namespace, before
-// any List Blobs request.
-func TestWalkHierarchicalRefused(t *testing.T) {
+// TestWalkHierarchical: a walk of a hierarchical-namespace account lists
+// it directory by directory and hands emit every file and directory under
+// its prefix once, a directory's own row included (none for the
+// container), at one worker and at eight, and completes; a prefix that
+// ends inside a name is listing.ErrInvalidRequest, before any List Blobs
+// request.
+func TestWalkHierarchical(t *testing.T) {
 	noCredentials(t)
+	store := azblobtest.NewTreeStore([]string{"a/x", "a-b", "a.b", "a0", "b/", "u/\U00010000", "u/\uff5a", "deep/1/2/leaf", "deep/1/empty/", "deep/f"})
 	rec := &queries{}
-	src := open(t, serve(t, rec.record(namespace("true", new(atomic.Int32), azblobtest.Handler(azblobtest.NewStore([]string{"a/b"}), account, container)))))
+	src := open(t, serve(t, rec.record(azblobtest.TreeHandler(store, account, container))))
 
-	_, err := src.Walk(context.Background(), listing.WalkRequest{}, func(listing.WalkBatch) error { return nil })
-	if !errors.Is(err, listing.ErrUnsupported) {
-		t.Fatalf("walk of a hierarchical namespace: %v, want ErrUnsupported", err)
+	for _, prefix := range []string{"", "deep/", "deep/1/", "u/", "none/"} {
+		for _, workers := range []int{8, 1} {
+			var got []string
+			sum, err := src.Walk(context.Background(), listing.WalkRequest{Prefix: []byte(prefix), Workers: workers}, func(b listing.WalkBatch) error {
+				for _, e := range b.Entries {
+					got = append(got, string(e.Key))
+				}
+				return nil
+			})
+			if err != nil || !sum.Complete {
+				t.Fatalf("%q at %d: %v, %+v", prefix, workers, err, sum)
+			}
+			slices.Sort(got)
+			var want []string
+			for _, k := range store.Keys() {
+				if strings.HasPrefix(k, prefix) {
+					want = append(want, k)
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("%q at %d: %q, want %q", prefix, workers, got, want)
+			}
+		}
 	}
-	if len(rec.all) != 0 {
-		t.Errorf("%d List Blobs requests, want none", len(rec.all))
+
+	rec.mu.Lock()
+	before := len(rec.all)
+	rec.mu.Unlock()
+	_, err := src.Walk(context.Background(), listing.WalkRequest{Prefix: []byte("dee")}, func(listing.WalkBatch) error { return nil })
+	rec.mu.Lock()
+	sent := len(rec.all) - before
+	rec.mu.Unlock()
+	if !errors.Is(err, listing.ErrInvalidRequest) || sent != 0 {
+		t.Fatalf("a prefix inside a name: %v after %d List Blobs requests, want ErrInvalidRequest before any", err, sent)
 	}
 }
 
@@ -139,15 +171,20 @@ func TestWalkHierarchicalRefused(t *testing.T) {
 // Get Account Information says its namespace is hierarchical, and one
 // whose namespace no call establishes (no header, and no Data Lake host
 // behind a custom endpoint), in v0.5.0-rc.1's words: listing.ErrUnsupported,
-// "only flat accounts are listed". Without it both are refused, worded
-// otherwise.
+// "only flat accounts are listed". Without it the hierarchical namespace
+// is walked (TestWalkHierarchical), and the one no call establishes is
+// refused, worded otherwise, after the one List Blobs request that probes
+// it for a directory, as the command's admission does.
 func TestWalkRefuseHNS(t *testing.T) {
 	noCredentials(t)
 	for _, c := range []struct{ hns, want, without string }{
-		{"true", "has a hierarchical namespace (account information); only flat accounts are listed", "the flat provider lists only flat accounts"},
+		{"true", "has a hierarchical namespace (account information); only flat accounts are listed", ""},
 		{"", "cannot establish that its namespace is flat (", "cannot establish its namespace ("},
 	} {
 		for _, refuse := range []bool{true, false} {
+			if !refuse && c.without == "" {
+				continue // walked
+			}
 			rec := &queries{}
 			endpoint := serve(t, rec.record(namespace(c.hns, new(atomic.Int32), azblobtest.Handler(azblobtest.NewStore([]string{"a/b"}), account, container))))
 			src, err := source.Open(context.Background(), "az://"+account+"/"+container, source.Options{Endpoint: endpoint, Anonymous: true, AzureRefuseHNS: refuse})
@@ -158,9 +195,11 @@ func TestWalkRefuseHNS(t *testing.T) {
 			src.Close()
 
 			want := map[bool]string{true: c.want, false: c.without}[refuse]
+			probed := len(rec.all) == 1 && rec.all[0].Get("delimiter") == "/" && rec.all[0].Get("maxresults") == "1"
 			if !errors.Is(err, listing.ErrUnsupported) || !strings.Contains(err.Error(), want) ||
-				strings.Contains(err.Error(), "only flat accounts are listed") != refuse || len(rec.all) != 0 {
-				t.Errorf("hns %q, AzureRefuseHNS %v: %v after %d List Blobs requests, want ErrUnsupported %q before any", c.hns, refuse, err, len(rec.all), want)
+				strings.Contains(err.Error(), "only flat accounts are listed") != refuse || (refuse && len(rec.all) != 0) || (!refuse && !probed) {
+				t.Errorf("hns %q, AzureRefuseHNS %v: %v after List Blobs requests %v, want ErrUnsupported %q after the probe only without AzureRefuseHNS, before any with it",
+					c.hns, refuse, err, rec.all, want)
 			}
 		}
 	}

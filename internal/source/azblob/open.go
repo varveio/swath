@@ -80,12 +80,7 @@ func OpenNarrowed(ctx context.Context, root, original string, opt Options) (Inve
 		}
 		opt.Prefix = prefix
 	}
-	p, own, err := connect[Object](ctx, opt)
-	if err != nil {
-		return nil, err
-	}
-	p.schema, p.row, p.size = &Schema, (*Provider).object, func(o *Object) int64 { return o.Size }
-	hns, err := p.admit(ctx, true)
+	p, own, hns, err := admitted(ctx, opt)
 	if err != nil {
 		return nil, err
 	}
@@ -110,6 +105,22 @@ func OpenNarrowed(ctx context.Context, root, original string, opt Options) (Inve
 		return nil, err
 	}
 	return opened(p, &Schema)
+}
+
+// admitted is the provider of opt's current blobs, connected (own: its
+// client built here) and admitted as Open admits it, with the listing
+// probe: hns says the namespace is hierarchical, to be listed by directory
+// (openTree), else flat, by key ranges (provider.flat).
+func admitted(ctx context.Context, opt Options) (p *Provider, own, hns bool, err error) {
+	p, own, err = connect[Object](ctx, opt)
+	if err != nil {
+		return nil, false, false, err
+	}
+	p.schema, p.row, p.size = &Schema, (*Provider).object, func(o *Object) int64 { return o.Size }
+	if hns, err = p.admit(ctx, true); err != nil {
+		return nil, false, false, err
+	}
+	return p, own, hns, nil
 }
 
 // OpenVersions is Open for every entry of each name (NewVersions), its
