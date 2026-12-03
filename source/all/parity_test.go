@@ -31,12 +31,7 @@ import (
 // source/<provider> package, its address in source.Open, its import in
 // source/all and its live.Lister; TestLiveParity fails while an entry
 // outlives that change.
-var cliOnly = map[string]string{
-	// Vercel Blob: internal/source/vercel has no OpenLive or OpenListing,
-	// so there is no source/vercel, no vercel:// address and no refresh
-	// (swath#787).
-	"vercel": "no live store (swath#787)",
-}
+var cliOnly = map[string]string{}
 
 // TestLiveParity: every provider the command lists is one the live
 // library opens, or is in cliOnly. A scheme's provider opens by address
@@ -49,6 +44,9 @@ var cliOnly = map[string]string{
 // provider package under source/ is linked by source/all.
 func TestLiveParity(t *testing.T) {
 	s3test.NoCredentials(t)
+	// Vercel takes its token from the environment and checks it against
+	// the address's store ID ("parity") before any request.
+	t.Setenv("BLOB_READ_WRITE_TOKEN", "vercel_blob_rw_parity_secret")
 	// Opening sends nothing; any request still stays on this machine.
 	store := httptest.NewServer(http.NotFoundHandler())
 	defer store.Close()
@@ -141,9 +139,14 @@ func TestLiveParity(t *testing.T) {
 // is listing.ErrInvalidRequest; the last one tried is returned.
 func openAddress(t *testing.T, scheme string, opts source.Options) (*source.Source, error) {
 	t.Helper()
+	// A Vercel address names a store ID, store_ followed by the ID.
+	segment := "parity/"
+	if scheme == "vercel" {
+		segment = "store_parity/"
+	}
 	var err error
 	for segments := 1; segments <= 3; segments++ {
-		address := scheme + "://" + strings.TrimSuffix(strings.Repeat("parity/", segments), "/")
+		address := scheme + "://" + strings.TrimSuffix(strings.Repeat(segment, segments), "/")
 		var src *source.Source
 		src, err = source.Open(t.Context(), address, opts)
 		if !errors.Is(err, listing.ErrInvalidRequest) {
