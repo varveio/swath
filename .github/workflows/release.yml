@@ -321,8 +321,10 @@ jobs:
           QUILL_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
           QUILL_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           QUILL_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
-          # quill's wait for Apple's answer, 15 minutes by default, inside the job's 30.
-          QUILL_STATUS_TIMEOUT_SECONDS: "1500"
+          # quill's wait for Apple's answer, 15 minutes by default. No more than 18: quill signs
+          # its App Store Connect token for this wait plus two minutes, and Apple refuses a
+          # token that lives longer than 20.
+          QUILL_STATUS_TIMEOUT_SECONDS: "1020"
         run: ./scripts/ci/release-assets.sh codesign-darwin "$VERSION" "$RUNNER_TEMP/release-bin"
 
       - id: digest
