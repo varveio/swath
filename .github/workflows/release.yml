@@ -26,6 +26,7 @@ jobs:
       actions: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      notes_start_tag: ${{ steps.version.outputs.notes_start_tag }}
       shards: ${{ steps.shards.outputs.shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -40,6 +41,7 @@ jobs:
           ./scripts/ci/verify-release-source.sh --self-test
           python3 scripts/ci/test-release-go-ci.py
           ./scripts/ci/verify-release-notes.sh --self-test
+          python3 scripts/ci/release-notes-base.py --self-test
 
       # Ancestor, rather than equality with origin/main: `just release` tags a commit already
       # on main, and main may have moved on by the time the tag is pushed. The tag commit's go.mod
@@ -75,6 +77,9 @@ jobs:
           version=${GITHUB_REF_NAME#v}
           ./scripts/ci/verify-release-notes.sh "$version" docs/ops/dev/RELEASE_NOTES.md
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          notes_start_tag=$(python3 scripts/ci/release-notes-base.py "$version")
+          printf 'notes_start_tag=%s\n' "$notes_start_tag" >> "$GITHUB_OUTPUT"
+          echo "Generated notes start tag: ${notes_start_tag:-<none>}"
 
       # go-tests runs one leg per shard of the race shard table at the tag; this needs no Go.
       - id: shards
@@ -532,6 +537,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PRERELEASE: ${{ steps.kind.outputs.prerelease }}
+          NOTES_START_TAG: ${{ needs.source.outputs.notes_start_tag }}
         run: |
           set -euo pipefail
           release_notes=$(<docs/ops/dev/RELEASE_NOTES.md)
@@ -539,6 +545,9 @@ jobs:
                 --notes "$release_notes")
           if [[ "$PRERELEASE" == "true" ]]; then
             ARGS+=(--prerelease)
+          fi
+          if [[ -n "$NOTES_START_TAG" ]]; then
+            ARGS+=(--notes-start-tag "$NOTES_START_TAG")
           fi
           asset_list=$(./scripts/ci/release-assets.sh list-release "$VERSION" release-assets)
           mapfile -t assets <<< "$asset_list"
