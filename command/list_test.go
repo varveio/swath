@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -649,9 +650,16 @@ func TestResume(t *testing.T) {
 	const dir = "-inventory"
 	keys := s3test.Keys(10001, 1)
 	bucket := s3test.Handler(s3test.Backend(t, keys))
+	// The interrupted run is held at every page that lists the last key,
+	// so its listing cannot end, and a part is published during the hold:
+	// the drainer hands rows on whenever 4096 are batched and before it
+	// lists or waits for a range, so most of the 10,000 rows before the
+	// held page reach the sink. A hold on an earlier page waiting for a
+	// part can wait forever: the drainer may be listing that page itself,
+	// every row before it still in its batch.
+	lastKey := []byte("<Key>" + keys[len(keys)-1] + "</Key>")
 	held, published := make(chan struct{}), make(chan struct{})
-	var publishOnce sync.Once
-	var pages atomic.Int64
+	var holdOnce, publishOnce sync.Once
 	var replay atomic.Bool
 	defer faults.Set(func(point string) error {
 		if point == "renamed" {
@@ -664,20 +672,22 @@ func TestResume(t *testing.T) {
 			if r.Header.Get("Authorization") != "" {
 				t.Error("the resumed request was signed")
 			}
-		} else if r.URL.Query().Get("list-type") == "2" && pages.Add(1) == 8 {
-			select {
-			case <-published:
-				close(held)
-			case <-r.Context().Done():
-				return
-			}
+			bucket.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		bucket.ServeHTTP(rec, r)
+		if bytes.Contains(rec.Body.Bytes(), lastKey) {
+			holdOnce.Do(func() { close(held) })
 			<-r.Context().Done()
 			return
 		}
-		bucket.ServeHTTP(w, r)
+		maps.Copy(w.Header(), rec.Header())
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(rec.Body.Bytes())
 	}))
 
-	ctx, stop := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute) // a guard: the run is held until stop
 	defer stop()
 	done := make(chan ListResult, 1)
 	go func() {
@@ -689,6 +699,11 @@ func TestResume(t *testing.T) {
 	case <-held:
 	case r := <-done:
 		t.Fatalf("the request hold did not engage: %+v", r)
+	}
+	select {
+	case <-published:
+	case r := <-done:
+		t.Fatalf("no part was published while the run was held: %+v", r)
 	}
 
 	t.Run("queued cancellation", func(t *testing.T) {
