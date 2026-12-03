@@ -381,6 +381,10 @@ Notable changes per release. The human summary of the current release is in the
   says that `--sort` needs a value. A 0.3 command line `swath list SOURCE --sort -o out/` read `-o` as the value
   and refused `out/` as a second SOURCE; it now says that `--sort` has no meaning for `swath list`.
 
+- A glob that ends in a segment that can be empty no longer matches the directory's row above it: `--include
+  'dir/*'` keeps what is directly in `dir/`, not the `dir/` row, which is matched as its name, `dir`, as
+  [Filter rows](docs/filters.md#globs) says. The same held for `dir/**/*` and `dir/{,x}`, and for `--exclude`.
+
 ### Libraries
 
 - The repository is one Go module, `github.com/varveio/swath`, and it is importable: its `go.mod` carries no

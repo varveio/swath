@@ -15,15 +15,17 @@ import (
 // relative to the source's prefix up to its last '/' (Spec.Base). A
 // pattern with a '/' is anchored at that root (a leading '/' only
 // anchors); one without matches the last segment at any depth. A key
-// ending in '/' (a directory's row) matches as the pattern without it. *
+// ending in '/' (a directory's row) matches as the key without it, its
+// name, except for a pattern that ends in '/', which matches directories'
+// keys only (globSet). *
 // is any run of characters but '/', ? one character but '/', ** any number
 // of whole segments (only as a segment of its own; a trailing one, a/**,
 // at least one: below a/, not a/ itself), [a-z] one character of
 // a class ([!a-z]: one not in it; never '/'), {a,b} one of the
 // alternatives (not nested), \c the character c.
 //
-// globRegexp translates it to an RE2 expression, which matches in time
-// linear in the key, newlines included.
+// globRegexp translates it to an RE2 expression, which matches the whole
+// of its target in time linear in the key, newlines included.
 func globRegexp(p string) (string, error) {
 	row, _, err := globRegexps(p)
 	return row, err
@@ -54,13 +56,14 @@ func globRegexps(p string) (row, descendants string, err error) {
 				return "", "", errors.New("** must be a whole segment (a/**/b, **/x, a/**)")
 			}
 			switch {
-			case end && i > 0:
+			case end:
 				// a/** is what lies below a/, not the a/ row itself
 				// (as gitignore's): --exclude a or a/ drops that row.
-				descendants = b.String() + `\z`
-				b.WriteString(`(?s:.+)`)
-				i += 2
-			case end:
+				// Every key below a/ starts a/, and the a/ row is
+				// matched as its name, a.
+				if i > 0 {
+					descendants = b.String() + `\z`
+				}
 				b.WriteString(`(?s:.*)`)
 				i += 2
 			default:
@@ -109,9 +112,6 @@ func globRegexps(p string) (row, descendants string, err error) {
 	}
 	if inBrace {
 		return "", "", errors.New("{ without }")
-	}
-	if !strings.HasSuffix(body, "/") {
-		b.WriteString(`/?`)
 	}
 	b.WriteString(`\z`)
 	return b.String(), descendants, nil

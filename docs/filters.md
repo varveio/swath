@@ -38,7 +38,7 @@ for a local tree the path below its root. The rows still show the full key.
 | `\c` | the character `c` |
 
 A local directory's row has a key ending in `/` and is matched as its name: `--exclude raw` drops the row of
-the directory `raw/` but lists what is below it; `--exclude '2025/**'` drops everything below `2025/` but keeps
+the directory `raw/` but lists what is below it; `--include 'raw/*'` keeps what is directly in `raw/`, not its row; `--exclude '2025/**'` drops everything below `2025/` but keeps
 its row, and `--exclude 2025/ --exclude '2025/**'` drops both; `--exclude '**/node_modules/**'` drops the
 contents of every `node_modules` directory. On local and mounted filesystems, an exclude glob ending in
 a recursive `/**` also prevents descent into matching directories. The directory's own row still passes
