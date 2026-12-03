@@ -32,7 +32,7 @@ bucket and a versioned one.
 | Tigris | 2026-11-30 17:59 | `0.5.0-rc.1.0.20261130174332-ea8aac278523` | not disclosed | `t3.storage.dev`, region `auto`; a scratch bucket, and one with versioning on |
 | MinIO | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | `cgr.dev/chainguard/minio@sha256:869ca3178831…` | scratch and versioned buckets |
 | SILO | 2026-12-03 09:02 | `devel (3ad00cc402a9)` | `RELEASE.2026-11-12T00-00-00Z`, `pgsty/silo@sha256:c20d112390b9…` | scratch and versioned buckets |
-| SeaweedFS | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | 4.55, `chrislusf/seaweedfs@sha256:7ca46aeae2f2…` | the default filer store; scratch and versioned buckets |
+| SeaweedFS | 2026-12-03 10:21 | `devel (989f3822e25d)` | 4.56, `chrislusf/seaweedfs@sha256:01e431db4f26…` | the default filer store; scratch and versioned buckets |
 | versitygw | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | 1.11.0, `versity/versitygw@sha256:8319a530d08d…` | the POSIX backend; scratch and versioned buckets |
 | Garage | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | 2.1.0, `dxflrs/garage@sha256:4c9b34c113e6…` | SQLite metadata, one node; one bucket (no versioning) |
 | LocalStack 4.14.0 | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | `localstack/localstack@sha256:3ebc37595918…` | the last tag that starts without an auth token; scratch and versioned buckets |
@@ -53,7 +53,9 @@ workflow on `main`, on GitHub's `ubuntu-latest` runners, with the build that wor
 `scripts/ci/s3check-expect/`. Ceph RGW ran a build of the same commit, from an arm64 Linux host that ran the image
 (amd64) under emulation. SILO ran later, alone, in a run of the same workflow on `main`, with its build of the commit
 `3ad00cc402a9c1c7510e9e7e805ffbfdf74b4a68`, which adds SILO to the workflow and changes no check; its outcomes
-matched its expectations file too.
+matched its expectations file too. SeaweedFS ran alone in the same way when its pin moved to 4.56, with the build of
+the commit `989f3822e25d5d238ab0a7b4ffad0298e518818a`, which changes only that pin and the header of its expectations
+file; its outcomes are those of 4.55 and of its expectations file.
 
 <!-- provenance:end -->
 
@@ -82,7 +84,7 @@ it, another listing of the check, whose tokens did not repeat, left them out.
 | [MinIO](#minio) | 2 random-corpus keys missing (silent) | start-after a folder's name: an empty page marked final, the folder's keys missing (silent); `long-key-bounds` skipped: 1,024-byte keys refused | ✓ | at `max-keys` 1, the page after a common prefix empty and final, 6 entries missing; a folder with its marker, 2 keys missing (silent) | ✓ | ✓ |
 | [SILO](#silo) | 2 random-corpus keys missing (silent) | start-after a folder's name: an empty page marked final, the folder's keys missing (silent); `long-key-bounds` skipped: 1,024-byte keys refused | ✓ | at `max-keys` 1, the page after a common prefix empty and final, 6 entries missing; a folder with its marker, 2 keys missing (silent) | ✓ | ✓ |
 | [Ceph RGW](#ceph-rgw), RADOS | an invalid-UTF-8 prefix echoed raw, not XML (stop) | ✓ | tokens holding control characters, not XML (stop) | ✓ | the echoed `KeyMarker` unencoded, not XML (stop) | `If-Match` with the quoted ETag, and on a missing key, is 412 (stop) |
-| [SeaweedFS](#seaweedfs) 4.55 | `d//x` listed as `d/x`, and 13 random-corpus keys as 11 others (silent); a 1,024-byte key answers 503 (not judged); `prefix-invalid-utf8` skipped: an invalid-UTF-8 prefix answers 500 (not judged) | `long-key-bounds` skipped: 1,024-byte keys answer 503 | ✓ | ✓ | ✓ | ✓ |
+| [SeaweedFS](#seaweedfs) 4.56 | `d//x` listed as `d/x`, and 13 random-corpus keys as 11 others (silent); a 1,024-byte key answers 503 (not judged); `prefix-invalid-utf8` skipped: an invalid-UTF-8 prefix answers 500 (not judged) | `long-key-bounds` skipped: 1,024-byte keys answer 503 | ✓ | ✓ | ✓ | ✓ |
 | [versitygw](#versitygw) 1.11.0 | `d//x` listed as `d/x`, and 13 random-corpus keys as 11 others (silent); a key holding NUL answers 500 (not judged) | `long-key-bounds` skipped: 1,024-byte keys refused | at `max-keys` 2, with and without a delimiter, keys missing (silent); a continuation token already followed, and a key sent twice (stop) | ✓ | a key holding a control character listed with U+FFFD in its place: its entries missing, others listed (silent) | ✓ |
 | [Garage](#garage) 2.1.0 | ✓ | ✓ | ✓ | start-after `g/` and `g/1` return the folder `g/` (stop) | not run: no versioning | `If-None-Match: *` on an existing key, and `If-Match` with a wrong ETag or on a missing key, write (silent) |
 
@@ -219,9 +221,12 @@ backend (`dbstore`) fails many more checks; that is not how Ceph is deployed.
 ### SeaweedFS
 
 A key holding `//` is stored as `/`: `d//x` is listed as `d/x`, and 13 keys of the random corpus came back as 11
-others. A 1,024-byte key answered 503 `ServiceUnavailable`, so `key-charset` names it not judged and
-`long-key-bounds` is skipped; a listing with an invalid-UTF-8 prefix answered 500 `InternalError` while the check's
-prefix listed, so `prefix-invalid-utf8` is skipped.
+others; a write or delete through the `//` spelling changes the other key
+([seaweedfs#11908](https://github.com/seaweedfs/seaweedfs/issues/11908)). An empty object with a 1,024-byte key
+answered 503 `ServiceUnavailable` ([seaweedfs#13347](https://github.com/seaweedfs/seaweedfs/issues/13347)), so
+`key-charset` names it not judged and `long-key-bounds` is skipped; a listing with an invalid-UTF-8 prefix answered
+500 `InternalError` while the check's prefix listed
+([seaweedfs#13348](https://github.com/seaweedfs/seaweedfs/issues/13348)), so `prefix-invalid-utf8` is skipped.
 
 Differs from AWS: it refuses keys with a `.` or `..` segment or ending in `.` or `..` (400 `InvalidRequest`).
 `order-random` was judged without 5 corpus keys it refused (400 `InvalidRequest`, 409 `ExistingObjectIsFile`).

@@ -71,6 +71,13 @@ receipt started at 09:02 UTC and recording `devel` with that commit's hash), in 
 requests (1,734 PUTs), everything deleted; the same outcomes as the pinned MinIO image, and those of its
 expectations file. The published page cites this run.
 
+**SeaweedFS 4.56, 2026-12-03.** After the pin moved from 4.55 to 4.56 (`989f3822`), SeaweedFS ran alone on `main`
+(run 47085209111, the receipt started at 10:21 UTC and recording `devel` with that commit's hash), in
+`chrislusf/seaweedfs@sha256:01e431db…` (4.56, `604d39101`): conforms 22, deviates 2 (both silent: `key-charset`,
+`order-random`), skipped 2 (`prefix-invalid-utf8`, `long-key-bounds`), 1,996 check requests (1,770 PUTs), everything
+deleted; the same outcomes as 4.55 on 2026-11-30, and those of its expectations file. The published page cites this
+run.
+
 ## S3-compatible store conformance (`swath-s3check`, 2026-11-29)
 
 The runs the published page showed until 2026-11-30; its Ceph RGW row was one of them until the rerun above. This section also keeps
