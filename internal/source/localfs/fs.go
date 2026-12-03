@@ -126,9 +126,9 @@ type Stats struct {
 // and macOS the walk keeps parent descriptors for queued subdirectories. Past
 // the limit on kept descriptors, it opens from a kept ancestor several names
 // down (a redescent). Windows held opens start from the root handle. Elsewhere
-// a directory is opened by its path and nothing is counted.
+// a directory is opened by its path and nothing is counted. The directories
+// opened are Stats.DirsRead, so they are not counted again here.
 type DirOpens struct {
-	Opened     int64 `json:"opened"`
 	Redescents int64 `json:"redescents"` // opens attempted from an ancestor, more than one name down
 	Refused    int64 `json:"refused"`    // directories the limit did not keep for their subdirectories
 	// Failed counts the opens that failed, by reason, as LongPaths.Failed.
@@ -145,7 +145,6 @@ func (o *DirOpens) fail(reason string) {
 }
 
 func (o *DirOpens) add(x *DirOpens) {
-	o.Opened += x.Opened
 	o.Redescents += x.Redescents
 	o.Refused += x.Refused
 	for k, v := range x.Failed {

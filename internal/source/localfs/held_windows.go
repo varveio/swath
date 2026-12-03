@@ -594,7 +594,6 @@ func (p *Provider) expandHeld(ctx context.Context, r Range, emit source.Emitter[
 		return nil
 	}
 	defer f.Close()
-	st.DirOpens.Opened++
 	st.DirsRead++
 	ents, err := readDir(f)
 	if err != nil {

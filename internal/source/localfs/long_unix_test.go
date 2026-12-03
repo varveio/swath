@@ -214,9 +214,9 @@ func TestLongPaths(t *testing.T) {
 					if !kept {
 						redescents, refused = dirs-1, dirs
 					}
-					if do.Opened != dirs || do.Redescents != redescents || do.Refused != refused || len(do.Failed) != 0 ||
+					if st.DirsRead != dirs+1 || do.Redescents != redescents || do.Refused != refused || len(do.Failed) != 0 ||
 						do.MaxKept != p.keep.limit || do.PeakKept < 1 || (!kept && do.PeakKept != 1) || p.keep.open.Load() != 0 {
-						t.Fatalf("dir_opens %+v, want %d opened, %d redescents, %d refused", do, dirs, redescents, refused)
+						t.Fatalf("dirs_read %d, dir_opens %+v, want %d read, %d redescents, %d refused", st.DirsRead, do, dirs+1, redescents, refused)
 					}
 					if fields == Names {
 						return
@@ -326,7 +326,7 @@ func TestLongPathSwaps(t *testing.T) {
 					disposeAll(p, x.kids)
 					st := p.Stats()
 					if kept && c.at < target-1 {
-						if len(x.rows) != 2 || st.Errors() != 0 || st.DirOpens.Opened != 1 {
+						if len(x.rows) != 2 || st.Errors() != 0 || st.DirsRead != 1 {
 							t.Fatalf("opened from its parent: %d rows, stats %+v", len(x.rows), st)
 						}
 						return

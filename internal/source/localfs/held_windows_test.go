@@ -74,8 +74,8 @@ func TestWindowsHeldRootListing(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("dataset keys = %q, want %q", got, want)
 	}
-	if st := o.p.Stats(); st.DirOpens.Opened != 3 || st.FilesystemBoundary == "" {
-		t.Fatalf("held directory opens = %+v, boundary %q", st.DirOpens, st.FilesystemBoundary)
+	if st := o.p.Stats(); st.DirsRead != 3 || st.FilesystemBoundary == "" {
+		t.Fatalf("held directories read = %d, dir_opens %+v, boundary %q", st.DirsRead, st.DirOpens, st.FilesystemBoundary)
 	}
 	o, err = OpenDir(root, "in/sub/", Options{Fields: Stat})
 	if err != nil {

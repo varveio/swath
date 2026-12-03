@@ -228,8 +228,8 @@ func TestWalkReleasesDescriptors(t *testing.T) {
 					t.Fatalf("kept=%v portable=%v %s: %v", kept, portable, end, err)
 				}
 				st := p.Stats()
-				if end == "completed" && (st.Files != warm.Files || st.Dirs != warm.Dirs || st.DirOpens.Opened != warm.Dirs) {
-					t.Fatalf("kept=%v portable=%v: files %d dirs %d opened %d, want %d %d %d", kept, portable, st.Files, st.Dirs, st.DirOpens.Opened, warm.Files, warm.Dirs, warm.Dirs)
+				if end == "completed" && (st.Files != warm.Files || st.Dirs != warm.Dirs || st.DirsRead != warm.Dirs+1) {
+					t.Fatalf("kept=%v portable=%v: files %d dirs %d read %d, want %d %d %d", kept, portable, st.Files, st.Dirs, st.DirsRead, warm.Files, warm.Dirs, warm.Dirs+1)
 				}
 				if n := p.keep.open.Load(); n != 0 {
 					t.Fatalf("kept=%v portable=%v %s: %d descriptors still kept", kept, portable, end, n)
