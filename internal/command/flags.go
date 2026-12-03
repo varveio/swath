@@ -91,8 +91,9 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 		Usage: "order prefixes by name, or by size, largest first",
 		Long:  "By size the prefixes below each parent are ordered, each still above its own; the total keeps its place (last in the table, first in TSV and JSONL), and a prefix of unknown size comes last."})
 	def(cli.Flag{Name: "max-prefixes", Value: cli.Count(&o.maxPrefixes, 1), Metavar: "N", Default: strconv.Itoa(totals.DefaultMaxPrefixes),
-		Group: cli.GroupTotals, Commands: []string{cmdDu}, Usage: "fail rather than hold more than N distinct prefixes",
-		Long: "Raise it for a deep --depth over a wide tree when memory allows (about 150 bytes a prefix); it bounds memory, never the objects counted."})
+		Group: cli.GroupTotals, Commands: []string{cmdDu}, Usage: "fail past N prefixes held, the total row included",
+		Long: "It counts the prefixes of every depth down to --depth and the total's own row: swath du -d 1 over two prefixes holds 3. " +
+			"Raise it for a deep --depth over a wide tree when memory allows (about 150 bytes a prefix); it bounds memory, never the objects counted."})
 	def(cli.Flag{Name: "max-inodes", Value: cli.Count(&o.maxInodes, 1), Metavar: "N", Default: strconv.Itoa(totals.DefaultMaxInodes),
 		Group: cli.GroupTotals, Commands: []string{cmdDu}, Usage: "local: the most hard-linked files to remember",
 		Long: "Unless --count-links. Raise it for a tree of more hard-linked files when memory allows (about 100 bytes each)."})

@@ -23,6 +23,9 @@ func TestSubcommandHelp(t *testing.T) {
 	}{
 		{[]string{"diag", "--help"}, []string{"swath diag list SOURCE", "swath diag count SOURCE"}},
 		{[]string{"show", "--help"}, []string{"swath show DIR", "--journal"}},
+		// What --max-prefixes counts: every depth's prefixes and the total.
+		{[]string{"du", "--help"}, []string{"--max-prefixes N fail past N prefixes held, the total row included",
+			"It counts the prefixes of every depth down to --depth and the total's own row: swath du -d 1 over two prefixes holds 3."}},
 		{[]string{"resume", "--help"}, []string{"swath resume DIR", "-workers", "--s3-bearer-token-command", "-progress"}},
 		{[]string{"list", "--help"}, []string{"SOURCE", "A name ending in .parquet is refused unless it ends in / (an explicit directory). A file's name says its format; a --format that agrees with it is accepted.", "-o logs-inventory", "swath list s3://bucket/logs/ -o logs-inventory", "swath list gs://bucket -o rows.jsonl.zst"}},
 	} {

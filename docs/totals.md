@@ -128,7 +128,8 @@ time, so `--max-size 4K` totals the small files, not every small directory.
 
 The totals take memory for each distinct prefix, never for each object: about 150 bytes a prefix. A run that
 would hold more than `--max-prefixes` (1,000,000 by default) fails rather than print partial totals; raise it
-for a deep `-d` over a wide tree. The view does not fail there: it keeps fewer levels and says so on stderr
+for a deep `-d` over a wide tree. It counts the prefixes of every depth down to `-d` and the total's own row:
+`swath du -d 1` over two prefixes holds 3, and the error's `at depth N` is that `-d`. The view does not fail there: it keeps fewer levels and says so on stderr
 (`levels below depth N are left out: more prefixes than --max-prefixes 1,000,000`).
 
 ## How sizes are counted

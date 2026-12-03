@@ -410,6 +410,9 @@ Notable changes per release. The human summary of the current release is in the
   `error.json`), and that `swath list SOURCE -o DIR --overwrite` lists it again from the start. It said the
   directory held "neither a dataset nor an interrupted run".
 
+- `swath du --help` says what `--max-prefixes` counts: the prefixes of every depth down to `--depth` and the total's
+  own row, so `-d 1` over two prefixes holds 3 ([Total a source](docs/totals.md)). The counting is unchanged.
+
 ### Libraries
 
 - The repository is one Go module, `github.com/varveio/swath`, and it is importable: its `go.mod` carries no
