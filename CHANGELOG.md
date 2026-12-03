@@ -147,7 +147,7 @@ Notable changes per release. The human summary of the current release is in the
   bytes, skips the check, and a bucket named that way can cost a resume about a fresh run's listing); a run listed by key ranges (`--s3-listing range`,
   or one started before this release) by key ranges, with R2's warning. The run report's
   `diagnostics.source.stats.listing` (`range` or `tree`) and
-  `listing_reason` say which listing a run used, and why. A library walk of an R2 bucket is refused
+  `listing_reason` say which listing a run used, and why
   ([Cloudflare R2](docs/sources/s3.md#cloudflare-r2)) (#707).
 - Vercel Blob is a source: `vercel://store_ID[/prefix]` lists the current blobs of one store for `swath list`,
   `swath du` and a dataset (schema `swath/vercel-objects/v1`: `key`, `size`, `last_modified` from Vercel's
