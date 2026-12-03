@@ -517,6 +517,7 @@ type options struct {
 	noHeader               bool            // --no-header
 	text                   *textout.Config // resolved: a text run's destination
 	held                   bool            // a held directory is listed: a local -o is made absolute once
+	localSource            string          // resolved local source path, for side-path checks before opening it
 	filter                 filter.Spec
 	partMaxRows            int64
 	seedFrom               string
@@ -879,6 +880,13 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 	if cmd.held() == nil {
 		root = registry.Canonical(p.operands[0])
 		o.argv = commandLine(cmd.name(), p, root)
+		if pf, err := registry.Lookup(root); err == nil && pf.Scheme == "" {
+			// Match the local provider's absolute path, then resolve its
+			// aliases for side paths, including reports of early refusals.
+			if abs, err := filepath.Abs(root); err == nil {
+				o.localSource = resolvePath(abs)
+			}
+		}
 	}
 	if err := placement(f, cmd); err != nil {
 		return o, "", usageError{err}

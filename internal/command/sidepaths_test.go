@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -32,6 +33,164 @@ func exitOf(err error) int {
 		return exitUsage
 	}
 	return exitFatal
+}
+
+// Side files must be refused before listing, even if their names do not
+// exist yet; a refused command must leave the source's bytes intact.
+func TestSidePathsCannotWriteLocalSource(t *testing.T) {
+	captureStderr(t)
+	for _, tc := range []struct {
+		name, source, side, env, extra, want string
+		link                                 bool
+	}{
+		{name: "report equals file source", source: "src/item", side: "src/item"},
+		{name: "report inside directory", side: "src/item"},
+		{name: "new report inside directory", side: "src/report.json"},
+		{name: "nested report", side: "src/sub/report.json"},
+		{name: "unclean report", side: "./src/sub/../item"},
+		{name: "symlinked parent and dot dot", side: "link/../item", link: true},
+		{name: "symlinked source", source: "src-link", side: "src/item", link: true},
+		{name: "cpu profile", side: "src/item", env: "SWATH_CPUPROFILE"},
+		{name: "memory profile", side: "src/item", env: "SWATH_MEMPROFILE"},
+		{name: "early refusal report", side: "src/item", extra: "--sort-buffer=1", want: "--sort-buffer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			t.Setenv("SWATH_CPUPROFILE", "")
+			t.Setenv("SWATH_MEMPROFILE", "")
+			if err := os.MkdirAll("src/sub", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			const keep = "keep me\n"
+			if err := os.WriteFile("src/item", []byte(keep), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tc.link {
+				target, link := filepath.Join("src", "sub"), "link"
+				if tc.source == "src-link" {
+					target, link = "src", tc.source
+				}
+				if err := os.Symlink(target, link); err != nil {
+					t.Skip("no symbolic links:", err)
+				}
+			}
+			src := tc.source
+			if src == "" {
+				src = "src"
+			}
+			args := []string{src, "-o", "out", "--no-progress", "--no-stats"}
+			what := "--report"
+			if tc.env == "" {
+				args = append(args, what, tc.side)
+			} else {
+				what = tc.env
+				t.Setenv(tc.env, tc.side)
+			}
+			want := what + " " + tc.side + ": is "
+			if tc.extra != "" {
+				args = append(args, tc.extra)
+				want = tc.want
+			}
+			err := run(context.Background(), args, io.Discard, false)
+			if c := exitOf(err); c != exitUsage || classify(err, nil, "").Class != inventory.ClassUsage {
+				t.Errorf("exit %d (%v), want usage error (exit %d)", c, err, exitUsage)
+			} else if !strings.Contains(err.Error(), want) || tc.extra == "" && !strings.Contains(err.Error(), "local source") {
+				t.Errorf("refusal %q, want %q naming the local source", err, want)
+			}
+			if b, err := os.ReadFile("src/item"); err != nil || string(b) != keep {
+				t.Errorf("source bytes changed: got %d bytes (%v), want %q", len(b), err, keep)
+			}
+			if _, err := os.Stat("out"); !os.IsNotExist(err) {
+				t.Errorf("refused run created output: %v", err)
+			}
+			for _, p := range []string{"src/report.json", "src/sub/report.json"} {
+				if _, err := os.Stat(p); !os.IsNotExist(err) {
+					t.Errorf("refused run created %s: %v", p, err)
+				}
+			}
+		})
+	}
+}
+
+func TestOpenedSidePathsCannotWriteLocalSource(t *testing.T) {
+	for _, what := range []string{"--trace", "SWATH_CPUPROFILE", "SWATH_MEMPROFILE"} {
+		t.Run(what, func(t *testing.T) {
+			t.Setenv("SWATH_CPUPROFILE", "")
+			t.Setenv("SWATH_MEMPROFILE", "")
+			src := t.TempDir()
+			path := filepath.Join(src, "new")
+			o := options{localSource: resolvePath(src)}
+			if what == "--trace" {
+				// Local sources refuse --trace as a provider flag too;
+				// exercise its shared destination check directly.
+				o.trace = path
+			} else {
+				t.Setenv(what, path)
+			}
+			want := what + " " + path + ": is inside the local source directory"
+			if err := checkSidePaths(&o); err == nil || err.Error() != want {
+				t.Fatalf("got %v, want %q", err, want)
+			}
+		})
+	}
+	for _, tc := range []struct{ env, phase string }{
+		{"SWATH_CPUPROFILE", phaseListing}, {"SWATH_CPUPROFILE", phaseTail},
+		{"SWATH_MEMPROFILE", phaseListing}, {"SWATH_MEMPROFILE", phaseExit},
+	} {
+		t.Run(tc.env+tc.phase, func(t *testing.T) {
+			t.Setenv("SWATH_CPUPROFILE", "")
+			t.Setenv("SWATH_MEMPROFILE", "")
+			src := t.TempDir()
+			path := filepath.Join(t.TempDir(), "profile")
+			if err := os.Symlink(filepath.Join(src, "new"), path+tc.phase); err != nil {
+				t.Skip("no symbolic links:", err)
+			}
+			t.Setenv(tc.env, path)
+			o := options{localSource: resolvePath(src)}
+			want := tc.env + " " + path + ": " + path + tc.phase + ": is inside the local source directory"
+			if err := checkSidePaths(&o); err == nil || err.Error() != want {
+				t.Fatalf("got %v, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestSidePathsOutsideLocalSource(t *testing.T) {
+	captureStderr(t)
+	for _, file := range []bool{false, true} {
+		t.Run(fmt.Sprint("file=", file), func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if err := os.Mkdir("src", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			const keep = "keep me\n"
+			if err := os.WriteFile("src/item", []byte(keep), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			src, report := "src", "src-report.json"
+			if file {
+				src, report = "src/item", "src/item-report.json"
+			}
+			if err := run(context.Background(), []string{src, "-o", "out", "--report", report, "--no-progress", "--no-stats"}, io.Discard, false); err != nil {
+				t.Fatal(err)
+			}
+			if b, err := os.ReadFile(report); err != nil || !bytes.Contains(b, []byte(`"report_version"`)) {
+				t.Fatalf("report: %v %s", err, b)
+			}
+			if b, err := os.ReadFile("src/item"); err != nil || string(b) != keep {
+				t.Fatalf("source changed: %v %q", err, b)
+			}
+		})
+	}
+	for _, src := range []string{"s3://bucket/prefix", "gs://bucket/prefix", "az://account/container/prefix", "vercel://store_test/prefix"} {
+		t.Run(src, func(t *testing.T) {
+			report := filepath.Join(t.TempDir(), "report.json")
+			o, _, err := parseList([]string{src, "--report", report}, io.Discard, command{})
+			if err != nil || o.report != resolvePath(report) || o.localSource != "" {
+				t.Fatalf("remote source with local report: %v, report %q, local source %q", err, o.report, o.localSource)
+			}
+		})
+	}
 }
 
 // TestReportCannotReplaceManagedOutput (R8): --report naming the output's

@@ -311,7 +311,7 @@ sizes) with exit 2.
 - <a id="option-report"></a>[`--report FILE`](#option-report)\
   write the run report (JSON) to FILE, or - for stdout, at the end
 
-  Written on failure too, with the outcome and the attempt id; not for a command line that does not parse (an unknown flag, a bad value). A directory, or a name whose directory does not exist, is refused before listing; a report that cannot be written at the end fails the command (exit 1). - is refused where stdout carries rows.
+  Written on failure too, with the outcome and the attempt id; not for a command line that does not parse (an unknown flag, a bad value). A directory, or a name whose directory does not exist, is refused before listing; a report that cannot be written at the end fails the command (exit 1). A report at the local source file or inside the local source directory is refused before the source is opened (exit 2), even if the report does not exist yet. - is refused where stdout carries rows.
 
 - <a id="option-verbose"></a>[`-v, --verbose`](#option-verbose)\
   a start line, progress records; -vv, -vvv: the request log

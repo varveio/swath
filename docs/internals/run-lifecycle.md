@@ -141,6 +141,9 @@ deadline names the cause in its final error line, the outcome's `message` and th
 
 ## Side paths
 
+For a local source, every side file (report, trace, profile or profile phase file) at the source file or inside
+the source directory is refused before the source is opened (exit 2), even if the side file does not exist yet.
+
 `--report FILE` may not land on managed output (exit 2, checked before the source is opened, and by `swath
 resume` before it settles anything): the text output file, the dataset directory's own entries
 (`manifest.json`, `data/`, `run.json`, `error.json`, `.swath/` with the lock and journal) or anything below

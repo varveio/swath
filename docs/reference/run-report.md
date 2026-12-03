@@ -33,6 +33,9 @@ is, so `--report /dev/stderr` streams the report where stdout carries rows. A re
 fails the command (exit 1). `--report -` where stdout carries rows is refused (exit 2) and prints nothing on
 stdout.
 
+For a local source, a report at the source file or inside the source directory is refused before the source
+is opened (exit 2), even if the report does not exist yet.
+
 Every time in these files, and in the manifest, the journal and the log events, is RFC 3339 in UTC with exactly
 six fraction digits (`2026-11-15T12:00:00.137198Z`): one width, so the strings sort as the times do.
 

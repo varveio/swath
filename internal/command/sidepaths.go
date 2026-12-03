@@ -22,6 +22,7 @@ import (
 // entry); and anything inside another directory this tool manages (a
 // dataset or an interrupted run, whose lock this run does not hold); and
 // any of them that is another of them (one write would replace another).
+// A side file may not be the local source or lie inside its directory.
 //
 // Each path is resolved once (sideDest) and o then names the resolved
 // destination: every writer (the report's, the profiles') writes there,
@@ -121,6 +122,19 @@ func checkSidePath(o options, path string, opened bool) (string, error) {
 }
 
 func checkDest(o options, p string, opened bool) error {
+	if o.localSource != "" {
+		for d := p; ; d = filepath.Dir(d) {
+			if samePlace(d, o.localSource) {
+				if d == p {
+					return fmt.Errorf("is the local source")
+				}
+				return fmt.Errorf("is inside the local source directory")
+			}
+			if filepath.Dir(d) == d {
+				break
+			}
+		}
+	}
 	if o.text != nil && o.text.Path != "" {
 		td, tt := sideDest(o.text.Path)
 		if samePlace(p, td) || samePlace(p, tt) {
