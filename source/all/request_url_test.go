@@ -39,6 +39,8 @@ func TestRequestURL(t *testing.T) {
 		{"GCS emulator", "gs://archive", "", "http://localhost:8080/storage/v1/", false, "http://localhost:8080"},
 		{"Azure", "az://media/archive", "", "", false, "https://media.blob.core.windows.net"},
 		{"Azure emulator", "az://media/archive", "", "http://127.0.0.1:10000", false, "http://127.0.0.1:10000"},
+		{"Vercel Blob", "vercel://store_AbC123", "", "", false, "https://vercel.com"},
+		{"Vercel Blob, another provider's endpoint", "vercel://store_AbC123", "", "http://127.0.0.1:10000", false, "https://vercel.com"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			u, err := source.RequestURL(t.Context(), tc.address, source.Options{

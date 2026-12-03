@@ -7,6 +7,14 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- Package `github.com/varveio/swath/source/vercel` (experimental): `vercel.Open(ctx, "store_ID", opts)` opens a
+  Vercel Blob store as a live `Source`, and `source.Open` takes `vercel://store_ID` once the package (or
+  `source/all`) is linked; the token is `Options.Token` or `BLOB_READ_WRITE_TOKEN`. A page sorts a level that
+  one answer of 1,000 entries holds and refuses a longer level that Vercel lists out of byte order
+  (`listing.ErrUnsupported`); a lookup lists the folded level with the key as the prefix for a blob of exactly
+  that pathname; a walk is the command's folder walk. `refresh.Prepare` refreshes a prefix of a saved Vercel
+  Blob listing through it. Checked against a fake of the list API, not yet a live store
+  ([library](docs/library.md#vercel-blob)).
 - A listing of a directory a program holds open records the directory's own device and allocation, read from the
   held handle when the listing ends, in the manifest's optional `root_directory` member, and `reader.Metadata`
   returns them (`RootDirectory`: `Dev`, `AllocatedBytes`, each nil when unknown). The dataset has no row for its

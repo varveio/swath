@@ -44,10 +44,11 @@ type Options struct {
 	// requester-pays bucket needs. Read by gcs.
 	UserProject string
 	// MaxRequests bounds the requests in flight at once, through an
-	// adaptive limiter. Zero sets no bound. Read by s3, gcs and azblob.
+	// adaptive limiter. Zero sets no bound. Read by s3, gcs, azblob and
+	// vercel.
 	MaxRequests int
 	// RequestRate caps the requests sent per second, retries included.
-	// Zero sets no cap. Read by s3, gcs and azblob.
+	// Zero sets no cap. Read by s3, gcs, azblob and vercel.
 	RequestRate float64
 	// AzureRefuseHNS makes a walk refuse an account whose namespace is
 	// hierarchical, or cannot be established, with v0.5.0-rc.1's
@@ -67,13 +68,16 @@ var addressable = map[string]struct {
 	pkg      string
 	segments int
 }{
-	"s3": {"s3", 1},
-	"gs": {"gcs", 1},
-	"az": {"azblob", 2},
+	"s3":     {"s3", 1},
+	"gs":     {"gcs", 1},
+	"az":     {"azblob", 2},
+	"vercel": {"vercel", 1},
 }
 
 // Open opens the location address names as a live source: s3://BUCKET,
-// gs://BUCKET or az://ACCOUNT/CONTAINER, with at most one trailing slash.
+// gs://BUCKET, az://ACCOUNT/CONTAINER or vercel://store_ID, with at most
+// one trailing slash. A Vercel Blob store's token comes from
+// BLOB_READ_WRITE_TOKEN; the vercel package's Open also takes one.
 // An address names a bucket or container only: a key prefix goes in each
 // request, and an address with one is listing.ErrInvalidRequest, as is an
 // address of a scheme swath does not know, with an empty name, or with a
@@ -120,7 +124,7 @@ func resolve(address string) (string, live.Provider, error) {
 		return "", live.Provider{}, fmt.Errorf("%w: user information in the address authority is forbidden", listing.ErrInvalidRequest)
 	}
 	if !ok || !known || len(parts) != p.segments || slices.Contains(parts, "") || strings.ContainsAny(location, "?#\x00") {
-		return "", live.Provider{}, objfile.RedactError(fmt.Errorf("%w: address %q: not s3://BUCKET, gs://BUCKET or az://ACCOUNT/CONTAINER (a key prefix goes in each request)", listing.ErrInvalidRequest, address))
+		return "", live.Provider{}, objfile.RedactError(fmt.Errorf("%w: address %q: not s3://BUCKET, gs://BUCKET, az://ACCOUNT/CONTAINER or vercel://store_ID (a key prefix goes in each request)", listing.ErrInvalidRequest, address))
 	}
 
 	provider, ok := live.Lookup(scheme)

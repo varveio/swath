@@ -20,6 +20,7 @@ import (
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/objhttp"
+	"github.com/varveio/swath/objfile"
 )
 
 const (
@@ -151,8 +152,10 @@ type ListInput struct {
 }
 
 // List fetches one folded listing page, retrying the same request when
-// necessary. Its cursor is opaque and belongs to this prefix.
+// necessary. Its cursor is opaque and belongs to this prefix. Each attempt
+// is reported to ctx's objfile.Observer as a list request of in.Prefix.
 func (c *Client) List(ctx context.Context, in ListInput) (ListOutput, error) {
+	r := &objfile.Request{Kind: objfile.ListRequest, Name: in.Prefix}
 	q := url.Values{"mode": {"folded"}, "limit": {strconv.Itoa(in.Limit)}}
 	if in.Prefix != "" {
 		q.Set("prefix", in.Prefix)
@@ -162,11 +165,11 @@ func (c *Client) List(ctx context.Context, in ListInput) (ListOutput, error) {
 	}
 	target := Endpoint + "?" + q.Encode()
 	return objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (ListOutput, error) {
-		return c.listOnce(ctx, target, in.Limit)
+		return c.listOnce(ctx, r, target, in.Limit)
 	})
 }
 
-func (c *Client) listOnce(ctx context.Context, target string, limit int) (ListOutput, error) {
+func (c *Client) listOnce(ctx context.Context, r *objfile.Request, target string, limit int) (_ ListOutput, err error) {
 	actx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	var capture objhttp.Capture
@@ -174,6 +177,8 @@ func (c *Client) listOnce(ctx context.Context, target string, limit int) (ListOu
 	if err != nil {
 		return ListOutput{}, errors.New("cannot build Vercel Blob list request")
 	}
+	end := observe(ctx, r)
+	defer func() { end(int64(len(capture.Body)), err) }()
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("X-Api-Version", Version)
 	req.Header.Set("User-Agent", buildinfo.UserAgent())
@@ -197,4 +202,23 @@ func (c *Client) listOnce(ctx context.Context, target string, limit int) (ListOu
 		return ListOutput{}, err
 	}
 	return decodePage(capture.Body, limit)
+}
+
+// observe reports an attempt of r to ctx's objfile.Observer, when it
+// carries one, and returns what reports the attempt's end, with the bytes
+// of the answer read and its bounded failure. Every attempt after the
+// first is a retry.
+func observe(ctx context.Context, r *objfile.Request) func(bytes int64, err error) {
+	o := objfile.ObserverFromContext(ctx)
+	if o == nil {
+		return func(int64, error) {}
+	}
+
+	end := o.Begin(*r)
+	r.Retry = true
+	return func(bytes int64, err error) {
+		if end != nil {
+			end(objfile.RequestResult{Bytes: bytes, Err: objhttp.AttemptError(err, "Vercel Blob")})
+		}
+	}
 }

@@ -105,13 +105,16 @@ func TestOpenS3Compat(t *testing.T) {
 // TestOpenUnlinked: a known scheme whose package the program does not
 // import is ErrUnsupported, naming what is linked and the import to add.
 func TestOpenUnlinked(t *testing.T) {
-	_, err := source.Open(context.Background(), "gs://bkt", source.Options{})
-	if !errors.Is(err, listing.ErrUnsupported) {
-		t.Fatalf("err %v, want ErrUnsupported", err)
-	}
-	for _, want := range []string{"gs://", "compiled in: s3", `import _ "github.com/varveio/swath/source/gcs"`} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("err %q does not say %q", err, want)
+	for _, tc := range []struct{ address, pkg string }{{"gs://bkt", "gcs"}, {"vercel://store_AbC123", "vercel"}} {
+		_, err := source.Open(context.Background(), tc.address, source.Options{})
+		if !errors.Is(err, listing.ErrUnsupported) {
+			t.Fatalf("%s: err %v, want ErrUnsupported", tc.address, err)
+		}
+		scheme, _, _ := strings.Cut(tc.address, "//")
+		for _, want := range []string{scheme + "//", "compiled in: s3", `import _ "github.com/varveio/swath/source/` + tc.pkg + `"`} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("err %q does not say %q", err, want)
+			}
 		}
 	}
 }
@@ -133,6 +136,8 @@ func TestOpenInvalid(t *testing.T) {
 		"az://account/",
 		"gs://bkt?userProject=p",
 		"s3://bkt#frag",
+		"vercel://",
+		"vercel://store_AbC123/uploads",
 	} {
 		if _, err := source.Open(context.Background(), address, source.Options{}); !errors.Is(err, listing.ErrInvalidRequest) {
 			t.Errorf("%s: err %v, want ErrInvalidRequest", address, err)

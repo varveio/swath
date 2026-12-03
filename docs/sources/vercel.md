@@ -82,6 +82,17 @@ A store that changed meanwhile is listed as it is now: a blob added before the
 key is not in the dataset, one added after it is. A run whose last part was
 saved lists nothing again and is committed complete.
 
+## In the Go library
+
+A Go program can open a store with `vercel.Open` (package `github.com/varveio/swath/source/vercel`) or
+`source.Open(ctx, "vercel://store_ID", ...)`, with the token in `vercel.Options` or in `BLOB_READ_WRITE_TOKEN`,
+and page, look up and walk it, or refresh a prefix of a saved listing
+([The Go library](../library.md#vercel-blob)). A walk and a refresh use the folder walk above. A page sorts a
+level that one answer of 1,000 entries holds and refuses a longer level that Vercel lists out of byte order; a
+lookup is a folded listing with the key as the prefix, since Vercel reads a blob's metadata by its URL, not its
+pathname. Neither the page order across cursors, a partial (not `/`-ending) prefix on a folded page, nor a lookup
+has been checked against a live store yet: only against a fake of the list API.
+
 ## Limits and known differences
 
 - A dataset run keeps a journal, and `swath resume DIR` continues an interrupted
