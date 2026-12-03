@@ -58,7 +58,10 @@ For each `vX.Y.Z` tag, once the environment is approved:
   The darwin binaries are signed with Varve's Developer ID certificate, hardened runtime on, and
   notarized by Apple before they are packed (the `codesign` job, `release-assets.sh
   codesign-darwin`), so the archives and everything below cover the signed bytes. The linux and
-  windows binaries are packed as built;
+  windows binaries are packed as built. With the repository variable `CODESIGN_DARWIN_ENABLED` set
+  to `false` the `codesign` job is skipped and the darwin binaries are packed as built too, with a
+  warning on the run: for a release that cannot wait for Apple's notary service, whose answer has
+  no deadline. Say so in that release's notes, and unset the variable afterwards;
 - `swath-X.Y.Z.spdx.json`, one release-wide SPDX SBOM of the modules linked into every shipped binary.
   Both archive sets share a module version and release; keeping the union preserves the check for exactly
   one main-module record per binary, using only Syft's Go catalogers. It is attested
@@ -182,7 +185,7 @@ substitute its version.
 3. On a clean checkout of `main` at that commit, release as step 3 of
    [Cutting a release](#cutting-a-release) do, with the version `0.4.0-rc.1`.
 4. Approve the `public-release` environment when the `Release` run waits on it: once for
-   `codesign` and once for `publish`.
+   `codesign`, unless `CODESIGN_DARWIN_ENABLED` is `false`, and once for `publish`.
 5. Check that the SBOM lists the Go modules, not Java artifacts: the names include `stdlib`
    and module paths such as `github.com/aws/aws-sdk-go-v2/service/s3`, and no Maven
    coordinates.

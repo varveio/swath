@@ -143,21 +143,37 @@ binaries_digest() {
 
 # codesign_darwin: every darwin command signed with the Developer ID certificate, hardened runtime
 # on, and notarized, in place. quill reads the certificate and the App Store Connect key from the
-# environment, waits for Apple's answer and fails on a rejection. A bare executable cannot carry
-# a stapled ticket: Gatekeeper asks Apple on first run.
+# environment, waits for Apple's answer and fails on a rejection. The commands go to Apple at the
+# same time, since each waits minutes for its answer; all are waited for, their output is printed
+# in order, and one failure fails the lot. A bare executable cannot carry a stapled ticket:
+# Gatekeeper asks Apple on first run.
 codesign_darwin() {
-  local binaries=$1 quill=${QUILL:-quill} target cmd name
+  local binaries=$1 quill=${QUILL:-quill} target cmd name logs failed=0
+  local -a pids=() labels=()
   for name in QUILL_SIGN_P12 QUILL_SIGN_PASSWORD QUILL_NOTARY_KEY QUILL_NOTARY_KEY_ID QUILL_NOTARY_ISSUER; do
     [[ -n ${!name:-} ]] || { echo "codesign-darwin needs $name" >&2; exit 1; }
   done
   assert_binaries "$binaries"
+  logs=$(mktemp -d)
   for target in "${TARGETS[@]}"; do
     [[ ${target%/*} == darwin ]] || continue
     for cmd in "${COMMANDS[@]}"; do
-      echo "signing and notarizing $cmd for $target"
-      "$quill" sign-and-notarize "$binaries/$(platform "$target")/$cmd"
+      "$quill" sign-and-notarize "$binaries/$(platform "$target")/$cmd" > "$logs/${#pids[@]}" 2>&1 &
+      pids+=($!)
+      labels+=("$cmd for $target")
     done
   done
+  for name in "${!pids[@]}"; do
+    if wait "${pids[$name]}"; then
+      echo "signed and notarized ${labels[$name]}"
+    else
+      echo "signing or notarizing ${labels[$name]} failed" >&2
+      failed=1
+    fi
+    cat "$logs/$name"
+  done
+  rm -rf -- "$logs"
+  [[ $failed -eq 0 ]] || exit 1
   assert_binaries "$binaries"
 }
 
@@ -244,7 +260,9 @@ image_context() {
 }
 
 # A stand-in for quill that appends a mark to the file it is given, so the test can tell which
-# binaries were signed, and fails on the file named in $FAKE_QUILL_REJECT.
+# binaries were signed, and fails on the file named in $FAKE_QUILL_REJECT. With $FAKE_QUILL_BARRIER
+# (a directory and a count) it marks nothing until that many of it are running at once, and fails
+# if they never are: run one after another, the first would wait for the rest forever.
 self_test_codesign() {
   local scratch=$1 version=$2 before after target cmd file marked
   local -a credentials=(QUILL_SIGN_P12=p12 QUILL_SIGN_PASSWORD=password QUILL_NOTARY_KEY=key
@@ -254,6 +272,16 @@ self_test_codesign() {
 set -euo pipefail
 [[ $1 == sign-and-notarize && $# -eq 2 ]] || { echo "unexpected quill arguments: $*" >&2; exit 2; }
 [[ $2 != "${FAKE_QUILL_REJECT:-}" ]] || { echo "notarization rejected: $2" >&2; exit 1; }
+if [[ -n ${FAKE_QUILL_BARRIER:-} ]]; then
+  read -r barrier want <<< "$FAKE_QUILL_BARRIER"
+  : > "$barrier/$$"
+  for _ in $(seq 100); do
+    running=("$barrier"/*)
+    [[ ${#running[@]} -lt $want ]] || break
+    sleep 0.1
+  done
+  [[ ${#running[@]} -ge $want ]] || { echo "only ${#running[@]} of $want running at once" >&2; exit 3; }
+fi
 printf ' code-signed' >> "$2"
 FAKE
   chmod +x "$scratch/fake-quill"
@@ -277,9 +305,19 @@ FAKE
     echo "self-test failed: a rejected notarization did not fail codesign-darwin" >&2
     exit 1
   fi
+  # The rejected command fails the lot, and the others were still waited for and signed.
+  [[ $(<"$scratch/bin-rejected/darwin-arm64/swath") == *' code-signed' ]] || {
+    echo "self-test failed: a rejection stopped the other notarizations from finishing" >&2
+    exit 1
+  }
   rm -rf -- "$scratch/bin-rejected"
 
-  env QUILL="$scratch/fake-quill" "${credentials[@]}" "$0" codesign-darwin "$version" "$scratch/bin" >/dev/null
+  mkdir "$scratch/barrier"
+  env QUILL="$scratch/fake-quill" FAKE_QUILL_BARRIER="$scratch/barrier 6" "${credentials[@]}" \
+    "$0" codesign-darwin "$version" "$scratch/bin" >/dev/null || {
+    echo "self-test failed: the darwin commands were not notarized at the same time" >&2
+    exit 1
+  }
   for target in "${TARGETS[@]}"; do
     for cmd in "${COMMANDS[@]}"; do
       file="$scratch/bin/$(platform "$target")/$cmd$(exe "$target")"
