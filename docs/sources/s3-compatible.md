@@ -196,8 +196,8 @@ of ``.``, ``..``, or ``/`` return an error of ``file access denied``."
 
 ### SILO
 
-SILO, formerly `pgsty/minio`, is a community fork of MinIO. The pinned build answers every check as the pinned
-MinIO build does: the same deviations, and the same differences from AWS. The `start-after` defect is tracked in
+SILO, formerly `pgsty/minio`, is a community fork of MinIO. The pinned SILO and MinIO builds have the same verdict
+and severity on every check, and the same differences from AWS. The `start-after` defect is tracked in
 [pgsty/silo#363](https://github.com/pgsty/silo/issues/363).
 
 ### Ceph RGW
