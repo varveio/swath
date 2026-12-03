@@ -368,9 +368,14 @@ func TestDuFromDatasetRefusals(t *testing.T) {
 			t.Errorf("%q: %v, stdout %q", tc.args, err, out)
 		}
 	}
+	file := filepath.Join(t.TempDir(), "rows.tsv")
+	if err := os.WriteFile(file, []byte("key\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	for dir, want := range map[string]string{
 		"s3://bkt/ds":                      "a dataset in a bucket is not supported yet",
-		filepath.Join(root, "nonexistent"): "no such directory",
+		filepath.Join(root, "nonexistent"): "--from-dataset " + filepath.Join(root, "nonexistent") + ": no such directory",
+		file:                               "--from-dataset " + file + ": not a directory: give the directory swath list -o wrote",
 		root:                               "no dataset (no manifest.json)",
 		interrupted:                        "an interrupted run, not a committed dataset: swath show " + interrupted + " describes it, swath resume " + interrupted + " finishes it",
 	} {

@@ -391,6 +391,9 @@ Notable changes per release. The human summary of the current release is in the
   (`--include 'notes.+'`), which matched only names holding `.+`, is refused as a regular expression too.
   `--include 'dir/.*'` is still a glob: the names in `dir/` that start with a dot.
 
+- `swath du --from-dataset FILE` on a file that is not a directory says `not a directory: give the directory
+  swath list -o wrote`; it said `no such directory`.
+
 ### Libraries
 
 - The repository is one Go module, `github.com/varveio/swath`, and it is importable: its `go.mod` carries no
