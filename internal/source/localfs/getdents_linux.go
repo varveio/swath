@@ -548,7 +548,7 @@ func (p *Provider) statInto(ctx context.Context, fd int, path string, names, key
 				*r = Row{}
 				continue
 			}
-			p.statFailed(r.Key, path+string(os.PathSeparator)+name, st, err)
+			p.statFailed(r.Key, path+string(os.PathSeparator)+name, e.typ == unix.DT_DIR || e.typ == unix.DT_UNKNOWN, st, err)
 			*r = Row{}
 			continue
 		}

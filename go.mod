@@ -19,7 +19,7 @@ require (
 	github.com/klauspost/compress v1.20.5
 	github.com/parquet-go/parquet-go v0.33.0
 	github.com/spf13/pflag v1.1.0
-	github.com/varveio/seekparquet/go v0.3.1-0.20261201084546-1de261831ff6
+	github.com/varveio/seekparquet/go v0.4.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.50.0

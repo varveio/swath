@@ -7,8 +7,6 @@ package localfs
 
 import (
 	"context"
-	"errors"
-	"io/fs"
 	"os"
 )
 
@@ -36,32 +34,4 @@ func (p *Provider) openPortable(_ context.Context, r Range, st *Stats) (*dirFD, 
 		return nil, false, nil
 	}
 	return &dirFD{f: f}, true, nil
-}
-
-// openChecked opens a directory by path. Below the root it then checks that
-// the path is still a real directory (Lstat: not a symlink) and the same
-// object as the opened file (fstat): best-effort protection against a
-// directory swapped for a symlink between listing and open. A directory it
-// does not open is accounted for.
-func (p *Provider) openChecked(r Range, st *Stats) (*os.File, bool) {
-	f, err := os.Open(r.path)
-	if err != nil {
-		st.note(&st.OpenErrors, r.path, err)
-		p.unread(st, r.prefix, unreadReason(err))
-		p.unreadableDir(r)
-		return nil, false
-	}
-	if r.prefix == "" {
-		return f, true
-	}
-	ffi, err1 := f.Stat()
-	lfi, err2 := os.Lstat(r.path)
-	if err1 != nil || err2 != nil || !ffi.IsDir() || !lfi.IsDir() || lfi.Mode()&fs.ModeSymlink != 0 || !os.SameFile(ffi, lfi) {
-		f.Close()
-		st.note(&st.Unsafe, r.path, errors.New("directory changed before open"))
-		p.unread(st, r.prefix, unreadReason(errSymlink))
-		p.unreadableDir(r)
-		return nil, false
-	}
-	return f, true
 }

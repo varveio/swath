@@ -31,9 +31,10 @@ type Dataset struct {
 // malformed CURRENT, missing snapshot or tampered snapshot is refused
 // without falling back to manifest.json. A schema id swath does not write
 // is a SemanticError of KindSchema; the module's refusals and errors are
-// returned unchanged. The Source must stay usable until Close.
+// returned unchanged. A manifest limit opt leaves zero is Limits'. The
+// Source must stay usable until Close.
 func Open(ctx context.Context, src seekparquet.Source, opt seekparquet.OpenOptions) (*Dataset, error) {
-	sp, err := seekparquet.OpenDataset(ctx, src, opt)
+	sp, err := seekparquet.OpenDataset(ctx, src, withLimits(opt))
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +55,7 @@ func OpenDir(ctx context.Context, path string, opt seekparquet.OpenOptions) (*Da
 	if err != nil {
 		return nil, err
 	}
-	sp, err := seekparquet.OpenDataset(ctx, rootSource{root}, opt)
+	sp, err := seekparquet.OpenDataset(ctx, rootSource{root}, withLimits(opt))
 	if err != nil {
 		if errors.Is(err, errCurrentNotRegular) {
 			err = semantic(KindMetadata, "", nil, "%s is not a regular file", seekparquet.CurrentName)

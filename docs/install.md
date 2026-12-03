@@ -23,11 +23,21 @@ and commit; `brew upgrade swath` installs a later release once the tap has it. A
 later, and Linux, get a prebuilt bottle. Intel Macs, and Apple silicon on macOS 14 and earlier, build from source.
 On macOS 14 Homebrew has no bottle of Go either, so it builds Go itself first, which can take long enough to look
 hung; the [release archive](#macos) needs no build. `swath-replay`, the replay server for testing, is in
-the release archives and its own [container image](#container-images), not in the formula. Installing by the full
+the `swath-tools` archives from 0.5.0 (in the `swath` archives in 0.4.0) and its own
+[container image](#container-images), not in the formula. Installing by the full
 name trusts only that formula ([tap trust](https://docs.brew.sh/Tap-Trust)). This install does not need the
 Gatekeeper step under [macOS](#macos).
 
 ## Install a release
+
+From 0.5.0, each target has two archives (`.tar.gz`, or `.zip` on Windows).
+Most users need only `swath-VERSION-OS-ARCH`, which holds the `swath` lister.
+Download `swath-tools-VERSION-OS-ARCH` for `swath-s3check`, the
+[S3 listing contract checker](sources/s3check.md), and [`swath-replay`](internals/swath-replay.md),
+the replay server for testing. Each extracts into a directory of the same name, with `LICENSE`,
+`NOTICE` and `THIRD_PARTY_NOTICES` for its commands beside the binaries (`.exe` on Windows).
+The existing `ghcr.io/varveio/swath-replay` image also provides the replay server;
+`swath-s3check` has no image.
 
 For 0.4.0, the archive for each platform is:
 
@@ -129,10 +139,14 @@ and published, for example before installing it on shared or production machines
 and before installing: download the archive and the checksum files below, run the checks in the same shell
 and directory, then install the archive you checked. If a check fails, do not install it.
 
-Each archive holds `swath`, `swath-replay` (a replay server for testing; `.exe` on Windows), `LICENSE`,
-`NOTICE` and `THIRD_PARTY_NOTICES` in a `swath-0.4.0-OS-ARCH/` directory. The release also carries
+In 0.4.0 each archive holds `swath`, `swath-replay` (a replay server for testing; `.exe` on Windows),
+`LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` in a `swath-0.4.0-OS-ARCH/` directory. The release also carries
 [`SHA256SUMS`](https://github.com/varveio/swath/releases/download/v0.4.0/SHA256SUMS), an SPDX SBOM ([`swath-0.4.0.spdx.json`](https://github.com/varveio/swath/releases/download/v0.4.0/swath-0.4.0.spdx.json))
 and a keyless cosign signature bundle (`.sigstore.json`) for each of them.
+
+From 0.5.0, both archive sets are covered by `SHA256SUMS`, signatures, build provenance and one
+release-wide `swath-VERSION.spdx.json` SBOM. The commands below verify the `swath` archive;
+use the tools archive's name to verify it in the same way.
 
 ### Download
 

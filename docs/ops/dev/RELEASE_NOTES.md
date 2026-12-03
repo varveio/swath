@@ -124,9 +124,11 @@ image's new base
   `--seed-from` does not take a local source. GCS reads on Windows retry a connection the server reset
   ([#689](https://github.com/varveio/swath/pull/689)). A GCS redirect's error message leaves out the target's
   query, and the Azure SDK's log never sees an error answer's body, so a SAS echoed in one is not logged.
-- **Install.** One archive per target (`linux-amd64`, `linux-arm64`, `darwin-amd64`, `darwin-arm64`,
-  `windows-amd64`, and `windows-arm64`, new in this release) holding static `swath` and `swath-replay` binaries, with `SHA256SUMS`, keyless cosign
-  signatures, an SPDX SBOM and build provenance; images `ghcr.io/varveio/swath:0.5.0-rc.2` and
+- **Install.** Two archives per target (`linux-amd64`, `linux-arm64`, `darwin-amd64`, `darwin-arm64`,
+  `windows-amd64`, and `windows-arm64`, new in this release) with static binaries: `swath` holds the lister;
+  `swath-tools` holds `swath-s3check` and `swath-replay`.
+  Each set has its own third-party notices. The release carries `SHA256SUMS`, keyless cosign signatures,
+  one release-wide SPDX SBOM and build provenance; images `ghcr.io/varveio/swath:0.5.0-rc.2` and
   `ghcr.io/varveio/swath-replay:0.5.0-rc.2` for linux/amd64 and linux/arm64. The Homebrew tap
   (`brew install varveio/tap/swath`) is updated for final releases only and stays on 0.4.0 for this candidate.
   The image is built on distroless static for Debian 13. The repository is one Go module with no `replace`,
@@ -135,6 +137,13 @@ image's new base
   ([Install](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/install.md)).
 
 ### Moving from 0.4.0
+
+- **Release archives.** The `swath-VERSION-OS-ARCH` archive now holds `swath` alone.
+  Download `swath-tools-VERSION-OS-ARCH` for `swath-s3check` and `swath-replay` (`.tar.gz`, or `.zip` on
+  Windows). Each archive includes `LICENSE`, `NOTICE` and the notices for its commands. The images stay
+  `ghcr.io/varveio/swath` and `ghcr.io/varveio/swath-replay`; `swath-s3check` has no image.
+- **Local walks.** A directory that vanishes mid-walk no longer makes the listing incomplete. The report
+  counts it in `vanished` and its subset `vanished_dirs`; the dataset records `coverage.vanished_dirs`.
 
 - **Go programs that required `github.com/varveio/swath/reader` or `/objfile`** as modules of their own
   (0.4.0, 0.5.0-rc.1) require the one module and drop those requirements, or Go reports an ambiguous import:
@@ -189,14 +198,18 @@ image's new base
   ([What narrows the listing](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/filters.md#what-narrows-the-listing)).
 - **Programs that read datasets.** `reader.Dataset.CheckSchema`, and `view.OpenDir`, which runs it, refuse a
   column whose annotation SeekParquet does not recognize, which 0.4.0 took for an unannotated one. No Swath
-  writer writes such a column. Package `reader/du/tree` requires `golang.org/x/text`.
+  writer writes such a column. Package `reader/du/tree` requires `golang.org/x/text`. `reader`'s opens use
+  `reader.Limits()` for a manifest limit the caller leaves zero, so they open a dataset of many parts with long
+  keys that SeekParquet's 64 MiB default refused; a program that opens a Swath dataset through SeekParquet
+  directly passes `reader.Limits()`.
 - **Programs that use SeekParquet through `reader.Dataset.SeekParquet()`.** Swath uses SeekParquet
-  `go/v0.3.0`, so such a program follows its breaking changes: `Dataset.Page` and the
+  `go/v0.4.0`, so such a program follows the breaking changes of `go/v0.3.0` and `go/v0.4.0`: `Dataset.Page` and the
   named reductions (`Dataset.Aggregate`, `Dataset.AggregateRows`) are removed (a page is a `List` of one entry
   more, a count `PlanRows` and `Plan.Count`, a reduction `FoldRows`), a zero `FoldOptions.ValueBudgetBytes` is
-  unlimited and a negative one refused, `Dataset.Columns` takes read statistics, and the repetition and
-  time-unit constants name their type
-  ([SeekParquet's changelog](https://github.com/varveio/seekparquet/blob/go/v0.3.0/go/CHANGELOG.md)). What
+  unlimited and a negative one refused, `Dataset.Columns` takes read statistics, the repetition and
+  time-unit constants name their type, and a manifest entry is a `PartEntry` whose file (`Path`, `Bytes`,
+  `SHA256`) is under `File`, where it was a `PartInfo`
+  ([SeekParquet's changelog](https://github.com/varveio/seekparquet/blob/go/v0.4.0/go/CHANGELOG.md)). What
   Swath's commands and its reader packages answer is otherwise unchanged.
 
 ## Evidence
@@ -331,14 +344,23 @@ results are in the `ci.yml` run of the push to `main` at the tagged commit and i
   so a DFS link or a share the server maps to another volume is walked.
 - **macOS `swath du /`** counts the Data volume twice: the firmlinked directories such as `/Users` are the same
   directories as those under `/System/Volumes/Data`, and the walk enters them along both paths
-  ([#676](https://github.com/varveio/swath/issues/676)). With `--one-file-system` a scan of `/` stops at the
-  Data volume; list `/System/Volumes/Data` as its own root.
+  ([#676](https://github.com/varveio/swath/issues/676)). Opening Data now warns once with
+  `firmlinks_counted_twice`, naming the cause and the commands to size each volume:
+  `swath du -x /System/Volumes/Data` for Data and `swath du -x /` for the system volume. Excluding Data or
+  stopping at it with `--one-file-system` does not warn.
 - **macOS Gatekeeper.** The binaries are not signed with an Apple Developer ID or notarized
   ([#420](https://github.com/varveio/swath/issues/420)). A browser download is refused until you clear its
   quarantine attribute, after verifying and extracting the archive (`darwin-amd64` on Intel):
 
   ```bash
-  xattr -d com.apple.quarantine swath-0.5.0-rc.2-darwin-arm64/swath swath-0.5.0-rc.2-darwin-arm64/swath-replay
+  xattr -d com.apple.quarantine swath-0.5.0-rc.2-darwin-arm64/swath
+  ```
+
+  For the tools archive, after verifying and extracting it:
+
+  ```bash
+  xattr -d com.apple.quarantine swath-tools-0.5.0-rc.2-darwin-arm64/swath-s3check
+  xattr -d com.apple.quarantine swath-tools-0.5.0-rc.2-darwin-arm64/swath-replay
   ```
 
 - **The rehearsal.** A candidate publishes no rolling image tags, so the step that moves `0.5` and `latest` to

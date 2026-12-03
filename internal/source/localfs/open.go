@@ -73,7 +73,7 @@ type Opened struct {
 }
 
 // Open validates root, a directory or a file, and opens it with opt (New);
-// warn (nil: no one) is told of a directory left out. A root that cannot
+// warn (nil: no one) receives provider warnings. A root that cannot
 // be had is refused naming root as given.
 func Open(root string, opt Options, warn func(code, msg string)) (*Opened, error) {
 	abs, err := filepath.Abs(root)
@@ -358,6 +358,7 @@ func (o *Opened) Report() source.Report {
 	st := o.p.Stats()
 	unreadable := st.Errors() - st.ReadlinkErrors - st.Vanished
 	cov := source.Coverage{Target: o.Locator().Root, Prefix: o.p.base + o.p.prefix, Complete: unreadable == 0, StopReason: source.StopEndOfScope, Unreadable: unreadable}
+	cov.VanishedDirs = &st.VanishedDirs
 	cov.Exclusions = slices.Sorted(maps.Keys(o.p.opt.Skip))
 	cov.OwnOutputExclusions = slices.Sorted(maps.Keys(o.ownOutputExclusions))
 	if o.p.opt.OneFilesystem {

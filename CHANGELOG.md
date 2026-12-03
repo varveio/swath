@@ -7,6 +7,10 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- A macOS walk of `/` warns once when it opens `System/Volumes/Data/`: firmlinks reach the Data volume
+  twice, so `swath du` counts it twice. The warning names the cause and the commands to size each volume,
+  and the report records `firmlinks_counted_twice`. Excluding Data or stopping at it with `-x` does not warn (#676).
+
 - Package `github.com/varveio/swath/source/vercel` (experimental): `vercel.Open(ctx, "store_ID", opts)` opens a
   Vercel Blob store as a live `Source`, and `source.Open` takes `vercel://store_ID` once the package (or
   `source/all`) is linked; the token is `Options.Token` or `BLOB_READ_WRITE_TOKEN`. A page sorts a level that
@@ -57,7 +61,7 @@ Notable changes per release. The human summary of the current release is in the
   page tokens are bound to the dataset's `manifest.json`, so a token continues by key from one snapshot to the next.
   `OpenSnapshot` and `OpenDirSnapshot` refuse a `manifest.json` that carries `initial_manifest_sha256` or
   `refreshed_ranges`.
-- `swath-s3check`, the S3 listing contract checker, in the release archives beside `swath` and `swath-replay`
+- `swath-s3check`, the S3 listing contract checker, in the `swath-tools` release archives beside `swath-replay`
   (no image), for those who build or run an S3-compatible store
   ([Check an S3 implementation's listing](docs/sources/s3check.md)). `swath-s3check run --endpoint URL --bucket B
   [--versions-bucket V]` writes small fixtures under a fresh prefix of a scratch bucket (and a versioned one, for
@@ -183,6 +187,16 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Changed
 
+- Release packaging: `swath-VERSION-OS-ARCH` archives now hold `swath` alone;
+  `swath-tools-VERSION-OS-ARCH` archives hold `swath-s3check` and `swath-replay`. Each set carries its own
+  third-party notices; both are checksummed, signed and attested with one release-wide SPDX SBOM.
+  The two existing container images keep using their archived binaries; `swath-s3check` has no image
+  ([install](docs/install.md#install-a-release)) (#646).
+- A local directory that vanishes after its parent listed it, before stat or open, no longer makes the
+  listing incomplete. The report's `vanished` total includes it; `vanished_dirs` counts the directories among
+  them, also recorded as `coverage.vanished_dirs` in local datasets: a directory moved to where the walk
+  already passed takes its subtree with it (#754). A missing walk root, and a lost drive or share on Windows,
+  stay errors.
 - Listing Cloudflare R2 by key ranges, with `--s3-listing range` or with `--s3-compat s3` or `b2` on an R2 host
   (which `auto` lists so), is refused (exit 2) by every command but `swath diag list` and `swath diag count`,
   which list so with the warning `range_listing_unordered`. R2 does not list keys in byte order, and
@@ -423,6 +437,13 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Libraries
 
+- `reader.Limits()` gives the SeekParquet limits that open every dataset Swath writes (a manifest of about
+  1.1 GiB, where SeekParquet's default is 64 MiB), with `reader.MaxParts` and `reader.ManifestKeyBytes`.
+  `Open`, `OpenDir`, `OpenSnapshot` and `OpenDirSnapshot` use them when the caller's `OpenOptions` leaves
+  `Limits.ManifestBytes` zero, so `view.OpenDir`, `refresh` and the replay server open a
+  dataset of many parts with long keys that SeekParquet's defaults refused. A local listing whose manifest would
+  pass them (keys longer than 4,096 bytes over many parts) stops before writing it: exit 1, `cause`
+  `manifest_limit` (#500).
 - The repository is one Go module, `github.com/varveio/swath`, and it is importable: its `go.mod` carries no
   `replace`. `github.com/varveio/swath/reader` and `github.com/varveio/swath/objfile` are packages of it, with
   the import paths they had, and no longer modules with versions of their own (`reader/v0.4.0`,

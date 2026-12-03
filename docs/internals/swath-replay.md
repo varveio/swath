@@ -11,6 +11,12 @@ ported from.
 It is not an object store: no object data, no writes, no authentication, path-style addressing only, current
 objects only.
 
+From 0.5.0, download the binary from the `swath-tools-VERSION-OS-ARCH.tar.gz` release archive
+(`.zip` on Windows), beside `swath-s3check` and their legal files. The `swath` archive holds only the
+lister. In 0.4.0, `swath-replay` is in the `swath` archive. See [Install](../install.md#verify-the-download)
+for checksums, signatures and provenance, or use the existing
+[`ghcr.io/varveio/swath-replay` image](#container-image).
+
 ## Build and run
 
 ```bash

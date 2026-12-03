@@ -153,10 +153,13 @@ type Scope struct {
 // point-in-time snapshot: entries that changed while it ran may or may
 // not be in it.
 type Coverage struct {
-	Complete   *bool    `json:"complete"`
-	StopReason *string  `json:"stop_reason"`
-	Unreadable *int64   `json:"unreadable"`
-	Exclusions []string `json:"exclusions"`
+	Complete   *bool   `json:"complete"`
+	StopReason *string `json:"stop_reason"`
+	Unreadable *int64  `json:"unreadable"`
+	// VanishedDirs counts local directories or entries of unknown type gone
+	// during the walk; nil means unknown, including older datasets.
+	VanishedDirs *int64   `json:"vanished_dirs,omitempty"`
+	Exclusions   []string `json:"exclusions"`
 
 	// OwnOutputExclusions names the run's own output directories by listing key.
 	OwnOutputExclusions []string `json:"own_output_exclusions,omitempty"`

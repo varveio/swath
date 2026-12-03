@@ -125,7 +125,10 @@ is submitted, even if submission returns an error.
   its path, so a directory replaced by a symbolic link after its parent was listed is not followed and the
   walk does not leave the root through one. A directory moved within the tree after its parent was opened is
   still reached through the parent's descriptor and lists as it is; a link in place of the directory is refused
-  (`unsafe_dirs`, unreadable), any other non-directory or nothing there fails as an open (`open_errors`).
+  (`unsafe_dirs`, unreadable), any other non-directory fails as an open (`open_errors`). A directory gone
+  before open counts in `vanished` and its subset `vanished_dirs`, without making coverage incomplete;
+  `dir_opens.failed.not_found` counts the failed attempt unless it was opened directly from the held root
+  (`r.at == p.held`). The Windows path-based walk does not record `dir_opens`.
   Descriptors are reference-counted (`dirFD`): the directory's own listing, its chunks and the queued range of
   each subdirectory hold one each, so a directory stays open until its last subdirectory is opened relative to
   it, and the last reference closes it. A range releases its reference when its `Expand` returns, however it

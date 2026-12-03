@@ -24,6 +24,23 @@ changes, without a new `report_version` ([run report](../reference/run-report.md
 person explaining a run, and for tests and benchmarks pinned to a build, not for a program that must keep working
 across releases.
 
+For a local walk, `diagnostics.source.stats.vanished` counts all entries gone between their parent's listing
+and their stat or directory open. `vanished_dirs` is the subset known to be directories, plus entries
+whose type the native Linux engine could not resolve; it is not another error in `Errors()`.
+With `--portable` on a filesystem without `d_type`, Go's own `lstat` drops an entry that vanishes before
+it can be typed, so these entries are never counted (an under-count).
+Neither counter makes coverage incomplete; the dataset records the directory count as `coverage.vanished_dirs`.
+On Linux and macOS, `dir_opens.failed.not_found` counts failed opens, including vanished directories,
+except opens directly from the held root (`r.at == p.held`); `long_paths.failed.not_found` counts long-path
+failures. The Windows path-based walk records neither counter. These count failed attempts, not unreadable
+entries. A missing root remains an error; the Windows path-based walk also keeps a missing child as an open
+error if the root is gone, replaced or cannot be checked.
+
+A macOS walk rooted at the same directory as `/` (by identity, including symbolic links to it) that opens
+`System/Volumes/Data/` warns once with code `firmlinks_counted_twice` and records
+`diagnostics.source.stats.firmlinks_counted_twice` as 1 (0 otherwise). It counts the warning's engagement,
+not the duplicated bytes. A directory pruned or refused at a filesystem boundary never warns.
+
 **Feature state is separate from engagement; off, absent and zero are different.** A counter that measures
 a policy names it (`Feature`). `features` maps every such policy to whether this run had it on; the values of
 an off policy are left out (`TestSummaryDistinguishesOffFromZero`):

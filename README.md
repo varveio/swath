@@ -81,7 +81,8 @@ The documentation is at [swath.varve.io](https://swath.varve.io/):
   `github.com/varveio/swath/source` opens a bucket or container from its address (`source.Open`, with the
   providers the program imports) or a directory, and pages, looks up and walks it live, with no `swath` process.
 - [Check an S3 implementation's listing](https://swath.varve.io/docs/sources/s3check.html): `swath-s3check`, in
-  the release archives, checks how an S3-compatible store answers listing requests, for those who build one.
+  the `swath-tools` release archives from 0.5.0, checks how an S3-compatible store answers listing requests,
+  for those who build one.
 
 To work on Swath, read the [contributor documentation](docs/internals/README.md) and
 [CONTRIBUTING.md](CONTRIBUTING.md). [Apache-2.0](LICENSE); Swath is by [Varve](https://varve.io).

@@ -55,7 +55,7 @@ inventory/run.json
   `swath list --overwrite` removes `CURRENT`, `manifests/` and `patches/` when replacing a dataset.
 
 The dataset is a [SeekParquet](https://github.com/varveio/seekparquet) dataset
-([format 1](https://github.com/varveio/seekparquet/blob/go/v0.2.0/spec/format-1.md)), so DuckDB, pandas, Spark or any Parquet reader reads the parts, and a SeekParquet reader can seek by key.
+([format 1](https://github.com/varveio/seekparquet/blob/go/v0.4.0/spec/format-1.md)), so DuckDB, pandas, Spark or any Parquet reader reads the parts, and a SeekParquet reader can seek by key.
 From Go, the [`reader`](../reader/README.md) module opens a dataset and decodes its rows, and its
 [inventory view](../reader/README.md#the-inventory-view) pages, looks up, walks and sums it. The order in which a
 run writes these files is in [Parquet output (internals)](internals/parquet-output.md#publication-gate-and-order).
@@ -164,7 +164,8 @@ A local listing also records its metadata tier and its filesystem's space (the p
 | `scope.prefix` | The prefix, with `prefix`; omitted when empty. `--seed-from` checks it against the new run's prefix |
 | `coverage.complete` | Nothing is missing: the listing reached the end of its scope and `unreadable` is 0. Filters and exclusions are recorded beside it; they do not make it false |
 | `coverage.stop_reason` | `end_of_scope` (the listing reached the end of its scope, whatever it could not read), or why it stopped early (`max_keys` only in a diagnostic sample, `unreported`, ...) |
-| `coverage.unreadable` | Entries that could not be read and are missing from the dataset (a local tree's: permissions, a directory replaced while the walk ran). An entry that vanished during the walk is not counted (it is no longer in the tree), nor a symbolic link whose target could not be read (its row is kept) |
+| `coverage.unreadable` | Entries that could not be read and are missing from the dataset (a local tree's: permissions, a directory replaced by a symbolic link or non-directory while the walk ran). A file or directory that vanished before its stat or directory open is not counted (it is no longer in the tree), nor a symbolic link whose target could not be read (its row is kept) |
+| `coverage.vanished_dirs` | Local listings only, including `0`: entries that vanished after their parent listed them and were directories or, on the native Linux engine, had a type that could not be resolved. A subset of the report's `vanished` total, not unreadable and not a reason for incomplete coverage. A directory moved to somewhere the walk already passed can take its subtree with it. Absent in older datasets and for other sources; absence means unknown. Later snapshots carry the initial listing's count unchanged |
 | `coverage.filters` | The filters the run applied, one object each: `filter`, the option's name in snake case (`include`, `include_regex`, `exclude`, `exclude_regex`, `min_size`, `max_size`, `modified_since`, `modified_until`, `storage_class`, and the local options that leave entries out, `one_file_system` and `no_dirs`), and `value`, as given (each pattern and storage class its own object), a time as RFC 3339 in UTC with six fraction digits (`--modified-since 7d` as the time it named), `null` for an option that takes no value |
 | `coverage.exclusions` | What the listing left out by design (an output directory inside a listed tree) |
 | `coverage.own_output_exclusions` | Optional subset of `coverage.exclusions` identifying the run’s own output directories. Each is a listing key relative to the root, with a trailing `/` |
@@ -437,8 +438,8 @@ run, are in [Contracts (internals)](internals/contracts.md#version-identifiers).
 
 The sections above are written for someone reading a dataset. This one states the profile an independent reader
 implements: what makes a SeekParquet dataset a Swath dataset, and what a reader checks. The SeekParquet
-specification ([`spec/format-1.md`](https://github.com/varveio/seekparquet/blob/go/v0.2.0/spec/format-1.md), at
-`go/v0.2.0`, which fixed draft revision 1) owns the format itself: the manifest's own members, part bounds, footer
+specification ([`spec/format-1.md`](https://github.com/varveio/seekparquet/blob/go/v0.4.0/spec/format-1.md), at
+`go/v0.4.0`, which fixed draft revision 2; draft revision 1 was fixed at `go/v0.2.0`) owns the format itself: the manifest's own members, part bounds, footer
 stamps, key order, snapshot selection and commit. `swath list` writes `manifest.json` at draft revision 1; later
 refreshed snapshots under `manifests/<sha256>.json`, selected via `CURRENT`, may be draft revision 2 when they carry
 sliced row-range entries. The SeekParquet Go module Swath builds with is a separate pin, which follows its API rather

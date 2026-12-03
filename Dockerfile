@@ -14,10 +14,11 @@
 # The build stage runs on the build platform and cross-compiles both commands for
 # TARGETOS/TARGETARCH (CGO_ENABLED=0 through build.sh), so a foreign-architecture image
 # needs no emulation. It writes them to /out/TARGETOS-TARGETARCH/, and their third-party notices
-# (notices.sh, which fails on a disallowed license) to /out/THIRD_PARTY_NOTICES. The release
-# workflow replaces the stage with the contents of its release archives (`build-contexts:
-# build=DIR`, DIR holding out/linux-amd64/, out/linux-arm64/ and out/THIRD_PARTY_NOTICES), so the
-# images carry the archived bytes. Each image holds LICENSE, NOTICE and THIRD_PARTY_NOTICES in
+# (notices.sh, which fails on a disallowed license) to /out/SET-THIRD_PARTY_NOTICES. The release
+# workflow replaces the stage with the contents of the swath and swath-tools archives
+# (`build-contexts: build=DIR`, DIR holding out/linux-amd64/, out/linux-arm64/ and both
+# sets of notices), so the images carry the archived bytes.
+# Each image holds LICENSE, NOTICE and THIRD_PARTY_NOTICES in
 # /licenses/.
 #
 # Neither runtime stage has a RUN, so a multi-architecture build pulls nothing and emulates
@@ -53,7 +54,7 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . ./
 ARG GOFLAGS=
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    mkdir -p /out && ./notices.sh /out/THIRD_PARTY_NOTICES
+    mkdir -p /out && ./notices.sh /out
 ARG TARGETOS
 ARG TARGETARCH
 ARG SWATH_VERSION=
@@ -68,7 +69,7 @@ ARG TARGETOS
 ARG TARGETARCH
 COPY --from=build --chmod=0555 /out/${TARGETOS}-${TARGETARCH}/swath-replay /opt/swath-replay/swath-replay
 COPY --chmod=0444 LICENSE NOTICE /licenses/
-COPY --from=build --chmod=0444 /out/THIRD_PARTY_NOTICES /licenses/
+COPY --from=build --chmod=0444 /out/swath-tools-THIRD_PARTY_NOTICES /licenses/THIRD_PARTY_NOTICES
 USER 65532:65532
 WORKDIR /opt/swath-replay
 ENTRYPOINT ["/opt/swath-replay/swath-replay"]
@@ -78,7 +79,7 @@ ARG TARGETOS
 ARG TARGETARCH
 COPY --from=build --chmod=0555 /out/${TARGETOS}-${TARGETARCH}/swath /opt/swath/swath
 COPY --chmod=0444 LICENSE NOTICE /licenses/
-COPY --from=build --chmod=0444 /out/THIRD_PARTY_NOTICES /licenses/
+COPY --from=build --chmod=0444 /out/swath-THIRD_PARTY_NOTICES /licenses/THIRD_PARTY_NOTICES
 USER 65532:65532
 WORKDIR /opt/swath
 ENTRYPOINT ["/opt/swath/swath"]

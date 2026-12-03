@@ -11,11 +11,13 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"runtime"
 	"sync/atomic"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/varveio/swath/internal/longpath"
+	"github.com/varveio/swath/internal/source"
 )
 
 // dirFD is an open directory shared by reference: the range that reads
@@ -101,10 +103,11 @@ func keepLimit() int64 {
 // relative to another, intermediates included, is checked against the
 // root's device.
 //
-// A directory it does not open is accounted for, reported unread, and ok
+// A directory it does not open is accounted for, and ok
 // is false: a symbolic link in its place as unsafe_dirs, a
 // directory on another device as other_device_dirs (no error, as at a
-// mount point), any other failure as open_errors; each by reason in
+// mount point), a missing directory as vanished and vanished_dirs (not
+// unreadable), any other failure as open_errors; each by reason in
 // dir_opens, and in long_paths when its path passes PATH_MAX. err is the
 // context's error when the run stopped during a descent.
 func (p *Provider) openRange(ctx context.Context, r Range, st *Stats) (d *dirFD, ok bool, err error) {
@@ -133,6 +136,12 @@ func (p *Provider) openRange(ctx context.Context, r Range, st *Stats) (d *dirFD,
 		if long {
 			st.LongPaths.Opened++
 		}
+		if runtime.GOOS == "darwin" && p.firmlinksCountedTwice(r.prefix) {
+			p.firmlinksWarned.Do(func() {
+				st.FirmlinksCountedTwice++
+				p.warnf(source.WarnFirmlinksTwice, "macOS firmlinks (/Users, /Applications, ...) are the directories under /System/Volumes/Data; this walk reaches them twice (swath du counts them twice); size Data with 'swath du -x /System/Volumes/Data' and the system volume with 'swath du -x /'")
+			})
+		}
 		return p.adopt(fd, r, st), true, nil
 	}
 	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
@@ -149,6 +158,11 @@ func (p *Provider) openRange(ctx context.Context, r Range, st *Stats) (d *dirFD,
 	}
 	if r.at != p.held {
 		st.DirOpens.fail(reason)
+	}
+	// A selected held prefix was not read from its parent (Root).
+	if r.prefix != p.base+p.prefix && errors.Is(err, os.ErrNotExist) {
+		st.vanish(true)
+		return nil, false, nil
 	}
 	p.unread(st, r.prefix, unreadReason(err))
 	switch {

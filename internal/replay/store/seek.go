@@ -20,6 +20,7 @@ import (
 	seekparquet "github.com/varveio/seekparquet/go"
 
 	"github.com/varveio/swath/internal/replay/legacy"
+	swathreader "github.com/varveio/swath/reader"
 )
 
 // ErrRepeatedKeys refuses a SeekParquet dataset whose keys repeat (a
@@ -131,7 +132,7 @@ func openSeek(ctx context.Context, dir string, expect []legacy.Column, files *le
 		return nil, err
 	}
 	src := &cachedSource{root: root, dir: dir, files: files, opened: map[string]*legacy.CachedFile{}}
-	d, err := seekparquet.OpenDataset(ctx, src, seekparquet.OpenOptions{})
+	d, err := seekparquet.OpenDataset(ctx, src, seekparquet.OpenOptions{Limits: swathreader.Limits()}) // every manifest swath writes
 	if err == nil {
 		if err = d.Verify(ctx, nil); err != nil {
 			_ = d.Close()

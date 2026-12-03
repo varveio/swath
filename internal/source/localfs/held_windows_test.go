@@ -39,6 +39,19 @@ func openWindowsTestRoot(t *testing.T, path string) *os.File {
 	return f
 }
 
+func TestWindowsHeldDirectoryVanishedBeforeOpen(t *testing.T) {
+	root := t.TempDir()
+	mk(t, root, "gone/sub/file", false)
+	o, err := OpenDir(openWindowsTestRoot(t, root), "", Options{Fields: Stat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vanishedDirectory(t, o, root)
+	if st := o.p.Stats(); st.DirOpens.Failed["not_found"] != 1 {
+		t.Fatalf("missing held open unaccounted: %+v", st.DirOpens)
+	}
+}
+
 func TestWindowsHeldRootListing(t *testing.T) {
 	base := t.TempDir()
 	path, outside := filepath.Join(base, "root"), filepath.Join(base, "outside")

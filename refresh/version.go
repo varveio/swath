@@ -104,8 +104,8 @@ func newVersion(ctx context.Context, base *reader.Dataset, reps []seekparquet.Re
 }
 
 // manifestLimits are the limits a reader opens a snapshot with by default
-// (seekparquet.Limits' zero value), which a new manifest must keep to.
-var manifestLimits = seekparquet.Limits{}
+// (reader.Limits), which a new manifest must keep to.
+var manifestLimits = reader.Limits()
 
 // refreshedRange is a member of extensions.swath.refreshed_ranges as a
 // refresh writes it (reader.RefreshedRange reads it).
