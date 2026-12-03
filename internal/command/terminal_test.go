@@ -482,3 +482,30 @@ func TestUnknownSizesNoBytes(t *testing.T) {
 		t.Fatalf("stderr %q, object_bytes %v, committed_object_bytes %v", stderr.String(), rep.Output.ObjectBytes, rep.Output.CommittedObjectBytes)
 	}
 }
+
+func TestStatsLinesVanishedDirectories(t *testing.T) {
+	// Obtain the provider's source report through a real empty listing, then
+	// set its measured count to exercise the closing block deterministically.
+	r, err := inventory.Run(context.Background(), inventory.Config{Source: inventory.SourceConfig{URI: t.TempDir()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sr := r.SourceReport()
+	if sr == nil {
+		t.Fatal("local listing returned no source report")
+	}
+	r.Timings = inventory.Timings{SessionMs: 100}
+	for _, tc := range []struct {
+		n      int64
+		suffix string
+	}{
+		{0, ""}, {1, " · 1 directory vanished"}, {2, " · 2 directories vanished"},
+	} {
+		sr.Coverage.VanishedDirs = &tc.n
+		got := statsLines(&r, false, rowNouns(true, false), false)
+		want := "complete: 0 entries, 0 B in 0.1s" + tc.suffix
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("vanished=%d: %q, want %q", tc.n, got, want)
+		}
+	}
+}

@@ -63,7 +63,6 @@ type entry struct {
 	nameOff, nameLen uint32
 	keyOff, keyLen   uint32
 	typ              uint8
-	unknown          bool // the parent said DT_UNKNOWN, even if resolveUnknown found a type
 }
 
 // errTooLarge: a directory whose names or keys exceed 4 GiB does not fit an
@@ -372,7 +371,6 @@ func (p *Provider) resolveUnknown(fd int, sc *scratch) {
 		if e.typ != unix.DT_UNKNOWN {
 			continue
 		}
-		e.unknown = true
 		var s unix.Stat_t
 		if unix.Fstatat(fd, nameOf(sc.names, e), &s, unix.AT_SYMLINK_NOFOLLOW) == nil {
 			e.typ = dtypeOf(kindOfMode(s.Mode))
@@ -550,7 +548,7 @@ func (p *Provider) statInto(ctx context.Context, fd int, path string, names, key
 				*r = Row{}
 				continue
 			}
-			p.statFailed(r.Key, path+string(os.PathSeparator)+name, e.typ == unix.DT_DIR || e.typ == unix.DT_UNKNOWN || e.unknown, st, err)
+			p.statFailed(r.Key, path+string(os.PathSeparator)+name, e.typ == unix.DT_DIR || e.typ == unix.DT_UNKNOWN, st, err)
 			*r = Row{}
 			continue
 		}

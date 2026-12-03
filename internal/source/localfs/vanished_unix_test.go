@@ -8,8 +8,10 @@ package localfs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/varveio/swath/reader/listing"
@@ -47,8 +49,8 @@ func TestEntryVanishedBeforeStat(t *testing.T) {
 		wantDirs int64
 	}{
 		{"directory", true, 1},
-		// The portable DirEntry type 0 cannot distinguish regular from unknown.
-		{"regular-or-unknown", false, 1},
+		// Go resolves DT_UNKNOWN before returning a DirEntry.
+		{"regular", false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -79,6 +81,33 @@ func TestEntryVanishedBeforeStat(t *testing.T) {
 			p.stats.add(&st)
 			if c := o.Report().Coverage; !c.Complete || c.Unreadable != 0 || *c.VanishedDirs != tc.wantDirs {
 				t.Fatalf("stat vanish coverage %+v", c)
+			}
+		})
+	}
+}
+
+// Open validates the root, then the first Expand must still report its loss
+// as a root error rather than treating it as an enumerated child.
+func TestRootRemovedBeforeExpand(t *testing.T) {
+	for _, portable := range []bool{false, true} {
+		t.Run(fmt.Sprintf("portable=%v", portable), func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "root")
+			if err := os.Mkdir(root, 0700); err != nil {
+				t.Fatal(err)
+			}
+			o, err := Open(root, Options{Fields: Stat, Portable: portable}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(root); err != nil {
+				t.Fatal(err)
+			}
+			err = o.p.Expand(context.Background(), o.p.Root(), &heldChildren{})
+			if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "the root directory cannot be opened or checked") {
+				t.Fatalf("removed root: %v, want root not-exist error", err)
+			}
+			if st := o.p.Stats(); st.Vanished != 0 || st.VanishedDirs != 0 {
+				t.Fatalf("root counted as vanished: %+v", st)
 			}
 		})
 	}

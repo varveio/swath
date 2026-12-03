@@ -21,7 +21,7 @@ func TestNativeVanishedTypes(t *testing.T) {
 	}{
 		{"directory", unix.DT_DIR, 1, false},
 		{"unknown", unix.DT_UNKNOWN, 1, false},
-		{"unknown-resolved-regular", unix.DT_UNKNOWN, 1, true},
+		{"unknown-resolved-regular", unix.DT_UNKNOWN, 0, true},
 		{"regular", unix.DT_REG, 0, false},
 		{"symlink", unix.DT_LNK, 0, false},
 	} {
@@ -37,7 +37,7 @@ func TestNativeVanishedTypes(t *testing.T) {
 			if tc.resolve {
 				mk(t, root, "gone", false)
 				p.resolveUnknown(fd, &sc)
-				if sc.ents[0].typ != unix.DT_REG || !sc.ents[0].unknown {
+				if sc.ents[0].typ != unix.DT_REG {
 					t.Fatalf("unknown-type resolution did not engage: %+v", sc.ents[0])
 				}
 				if err := os.Remove(filepath.Join(root, "gone")); err != nil {

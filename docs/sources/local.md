@@ -104,6 +104,9 @@ repeat.
 - A walk is not a snapshot: entries created, changed or removed while Swath walks may or may not appear. A
   file or directory that vanishes after its parent listed it, before its stat or directory open, is no longer
   part of the tree and does not make the listing incomplete. The report counts all such entries in `vanished`
-  and, within that total, directories and entries whose type was unknown in `vanished_dirs`; the dataset
-  records the latter as `coverage.vanished_dirs`. A directory moved to somewhere the walk already passed can
-  take its subtree with it, so check that count when completeness matters.
+  and, within that total, directories (plus entries the native Linux engine could not type) in `vanished_dirs`;
+  the dataset records the latter as `coverage.vanished_dirs`. A directory moved to somewhere the walk already passed can
+  take its subtree with it, so check that count when completeness matters. A failed automount (for example,
+  under `/net` on Linux without `-x`) can return `ENOENT` and count as a vanished directory, visible in that
+  count. On Windows, a lost or replaced root remains an open error rather than counting its remaining
+  directories as vanished.

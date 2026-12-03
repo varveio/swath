@@ -84,7 +84,7 @@ type Stats struct {
 	ReadErrors       int64    `json:"read_errors"`
 	StatErrors       int64    `json:"stat_errors"`
 	Vanished         int64    `json:"vanished"`      // all entries gone between the parent's listing and stat or directory open
-	VanishedDirs     int64    `json:"vanished_dirs"` // subset of Vanished: directories or entries of unknown type; not added again in Errors
+	VanishedDirs     int64    `json:"vanished_dirs"` // subset of Vanished: directories or unresolved native Linux entries; not added again in Errors
 	Changed          int64    `json:"changed"`       // type changed between listing and stat; dropped
 	ReadlinkErrors   int64    `json:"readlink_errors"`
 	Skipped          int64    `json:"skipped_outputs"`             // entries left out as the run's own output (Options.Skip)
@@ -767,9 +767,7 @@ func (p *Provider) portableRows(ctx context.Context, r Range, f *os.File, ents [
 				if d.IsDir() {
 					key += "/"
 				}
-				// DirEntry.Type's zero cannot distinguish a regular file
-				// from an unknown type, so count it conservatively.
-				p.statFailed(key, path, d.IsDir() || d.Type() == 0, st, err)
+				p.statFailed(key, path, d.IsDir(), st, err)
 				continue
 			}
 			switch {
