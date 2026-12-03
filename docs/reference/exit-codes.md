@@ -16,9 +16,9 @@ directory whose run did not commit, `error.json` carry the same code with its cl
 | 130 | `interrupted` | SIGINT | yes |
 | 143 | `terminated` | SIGTERM | yes |
 
-"Resumable" means a dataset run of S3 or an S3-compatible store (listed by key ranges or folder by folder), GCS
-or flat-namespace Azure Blob, whose journal is intact: `swath resume DIR` continues it. A local tree, Vercel Blob, an Azure hierarchical namespace,
-text output and `swath du` keep no journal and are run again.
+"Resumable" means a dataset run of S3 or an S3-compatible store (listed by key ranges or folder by folder), GCS,
+flat-namespace Azure Blob or Vercel Blob, whose journal is intact: `swath resume DIR` continues it. A local tree, an
+Azure hierarchical namespace, text output and `swath du` keep no journal and are run again.
 
 After SIGINT, SIGTERM or SIGHUP Swath stops and records its outcome, then on Linux and macOS dies by that
 signal, as any command a signal stops: a shell reports 130, 143 or 129 and a shell loop around `swath` stops too,

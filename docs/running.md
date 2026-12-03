@@ -103,7 +103,7 @@ swath resume inventory
 
 The resume replays the recorded command, keeps the saved parts and continues after them. `swath show inventory`
 says where a stopped run is. To start over instead, run the command again with `--overwrite`, or into a new
-directory. A run of a mounted filesystem, a Vercel Blob store or an Azure hierarchical namespace keeps no journal and
+directory. A run of a mounted filesystem or an Azure hierarchical namespace keeps no journal and
 cannot be resumed: run it again with `--overwrite`. What a resume keeps and when it is refused: [Stop, resume and refresh](resume-and-refresh.md).
 
 ## List it again

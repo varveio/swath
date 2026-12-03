@@ -146,8 +146,10 @@ Notable changes per release. The human summary of the current release is in the
   upload time, and `etag`). It reads `BLOB_READ_WRITE_TOKEN`, which must be the named store's; Swath only
   lists. The store is walked folder by folder, as `--s3-listing tree` walks a bucket, with four workers by
   default and the same memory bounds. A missing, malformed or mismatched token stops the run before any request
-  (exit 1, cause `auth`). Not supported: `--anonymous`, `--endpoint-url`, `--storage-class`, versions, `swath
-  resume`, `--seed-from`, the key-range options, and Vercel Blob as a dataset destination. The reader gains the schema (`reader.VercelObjectsV1`, `VercelObject`,
+  (exit 1, cause `auth`). A dataset run keeps a journal, and `swath resume` continues it as it continues an S3
+  folder walk, after its last saved key, skipping every folder wholly before it unread. Not supported:
+  `--anonymous`, `--endpoint-url`, `--storage-class`, versions, `--seed-from`, the key-range options, and Vercel
+  Blob as a dataset destination. The reader gains the schema (`reader.VercelObjectsV1`, `VercelObject`,
   `DecodeVercelObject`), and `verify.py` checks such a dataset ([Vercel Blob](docs/sources/vercel.md)) (#715).
 - `--s3-compat auto|s3|r2|b2` (S3) says which S3-compatible store a bucket is on, for the differences from S3
   that Swath allows for. `auto`, the default, reads the endpoint's host name (Cloudflare R2, Backblaze B2, else

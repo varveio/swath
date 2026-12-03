@@ -49,8 +49,7 @@ local directory left out), `lock_unenforced`, `durable_spill_off`, `unresumable_
 `spill_not_removed`, `spill_in_memory` (spill on `tmpfs`), and for a committed dataset whose aftermath failed:
 `run_report_unwritten`, `cuts_unwritten`, `commit_marker_unwritten`, `aftermath_unfinished`; and
 `replaced_not_removed` (`--overwrite`: the replaced dataset's files were not removed after the new one was
-installed); `tree_listing` (the folder walk chosen on Cloudflare R2, by its endpoint or `--s3-compat r2`, or a Vercel Blob
-dataset run, which cannot be resumed) and
+installed); `tree_listing` (the folder walk chosen on Cloudflare R2, by its endpoint or `--s3-compat r2`) and
 `range_listing_unordered` (`swath diag list --s3-listing range` on Cloudflare R2, or a resume of a run listed so:
 [S3](../sources/s3.md#cloudflare-r2)).
 

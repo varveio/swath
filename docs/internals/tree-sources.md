@@ -70,8 +70,8 @@ range-engine counters describe segment work. Azure reports requests for the whol
 activity with the watchdog.
 
 Neither the generic walker, Azure HNS nor the token-only folder walks declares durable coverage fences. Of
-the tree sources only the S3 folder walk resumes ([Resume](#resume-of-a-delimited-walk)); Azure HNS and Vercel
-Blob keep no journal. Unordered-directory spill is not implemented here.
+the tree sources the S3 folder walk and Vercel Blob resume ([Resume](#resume-of-a-delimited-walk)); Azure HNS
+keeps no journal. Unordered-directory spill is not implemented here.
 
 ## Token-only delimited folders
 
@@ -204,6 +204,11 @@ resumed walk sends continuation tokens only, and relies on the store's order no 
 validation applies to a folder read again, an entry at or before `K` included, and so do the staging bounds:
 `K`'s ancestors are held whole, as they were.
 
+Both `Delimited` walks resume: `s3.OpenedTree` and `vercel.Opened` implement `source.Resumable` by
+`Delimited.Restart` and declare `Capabilities.Resume`, and their `Ended` makes a resume whose last part is
+saved (`registry.Env.Empty`) list nothing and report its coverage complete. Vercel matches prefixes by their
+raw bytes (`ExactPrefixes`), so its resume reads no folder wholly before `K` to check it.
+
 The resumed walk emits what a first walk would emit after `K` provided each folder still answers as it did.
 A bucket that changed is listed as it is now, as on the range engine: a key added before `K` is not in the
 dataset, one added after it is, and a key that was there throughout and sorts after `K` is either listed or
@@ -212,10 +217,10 @@ does; that is a change to the key, not a loss.
 
 What it does not have: durable spill (no coverage fences, so a resume lists every key after `K` again, also
 those an interrupted run had spilled), and a resume for the other readers. `Ordered` (Azure HNS) cuts
-directories into segments at seeks and would restart differently; Vercel's walk uses `Delimited` and could
-adopt `Restart`, but declares no resume and keeps no journal. Tests: `TestDelimitedRestart`,
+directories into segments at seeks and would restart differently. Tests: `TestDelimitedRestart`,
 `TestDelimitedRestartRequests`, `TestDelimitedRestartValidates` (`source/tree`), `TestTreeRestartOnR2`
-(`source/s3`), `TestTreeDatasetResumes`, `TestTreeResumeFollowsJournal` (`cli`),
+(`source/s3`), `TestRestart`, `TestEnded` (`source/vercel`), `TestTreeDatasetResumes`,
+`TestTreeResumeFollowsJournal`, `TestVercelDatasetResumes` (`cli`),
 `TestTreeRunInterruptedResumes` (`command`). The crash matrices of `inventory` and `command`
 ([testing](testing.md)) do not run the folder walk.
 

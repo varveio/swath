@@ -59,14 +59,14 @@ func TestVercelFlags(t *testing.T) {
 		if got := src.(source.Requested).Requests().Limit; got != int64(tc.limit) {
 			t.Fatalf("requested %d workers, limiter = %d, want %d", tc.workers, got, tc.limit)
 		}
-		if cp := src.(source.Capable).Capabilities(); cp.Resume || cp.Seek != source.SeekTokenOnly {
+		if cp := src.(source.Capable).Capabilities(); cp != (source.Capabilities{Resume: true, Seek: source.SeekTokenOnly, Order: source.OrderNone}) {
 			t.Fatalf("capabilities %+v", cp)
 		}
 		if loc := src.Locator(); loc.Kind != "vercel" || loc.Container != "store_test" {
 			t.Fatalf("locator %+v", loc)
 		}
-		if _, ok := src.(source.Resumable); ok {
-			t.Fatal("token-only provider advertised restart")
+		if _, ok := src.(source.Resumable); !ok {
+			t.Fatal("the registered source does not restart: a resume could not continue it")
 		}
 	}
 }

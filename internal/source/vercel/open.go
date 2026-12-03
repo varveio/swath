@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -92,6 +93,7 @@ type Opened struct {
 	store       string
 	prefix      string
 	noVerifySSL bool
+	ended       atomic.Bool // Ended: the walk reached its end in an earlier attempt
 }
 
 var (
@@ -102,6 +104,7 @@ var (
 	_ source.Faulted    = (*Opened)(nil)
 	_ source.Advancing  = (*Opened)(nil)
 	_ source.Requested  = (*Opened)(nil)
+	_ source.Resumable  = (*Opened)(nil)
 )
 
 var reportCounters = append(objhttp.CounterDefs("429 or rate_limited"), tree.DelimitedCounters...)
@@ -218,10 +221,23 @@ func (o *Opened) Identity() source.Identity {
 }
 
 // Capabilities describes the opaque cursor listing. Each folder is sorted
-// before it is emitted; the walk does not depend on service order.
+// before it is emitted; the walk does not depend on service order. A
+// dataset run resumes (Restart).
 func (o *Opened) Capabilities() source.Capabilities {
-	return source.Capabilities{Seek: source.SeekTokenOnly, Order: source.OrderNone}
+	return source.Capabilities{Resume: true, Seek: source.SeekTokenOnly, Order: source.OrderNone}
 }
+
+// Restart continues after the last published key (source.Resumable): the
+// walk starts at its root again and reads whole the folders on the path
+// to after, dropping what sorts at or before it, and skips unread every
+// folder wholly before it: Vercel matches prefixes by their raw bytes
+// (tree.DelimitedOptions.ExactPrefixes). No cursor is kept between runs.
+func (o *Opened) Restart(after string) error { return o.folders.Restart(after) }
+
+// Ended tells the walk that an earlier attempt of the run reached the end
+// of the scope and saved its last part (registry.Env.Empty): this attempt
+// lists nothing, and its coverage is that attempt's, complete.
+func (o *Opened) Ended() { o.ended.Store(true) }
 
 // Stats describes the chosen listing and its client and folder counters.
 type Stats struct {
@@ -233,14 +249,15 @@ type Stats struct {
 }
 
 // Report records the scope, work performed and whether every scheduled
-// folder, including the root, completed.
+// folder, including the root, completed. A resume with nothing left to
+// list (Ended) reads no folder and is complete.
 func (o *Opened) Report() source.Report {
 	o.Activity.Store(o.counts, 0)
 	st := Stats{Credentials: "read-write-token", NoVerifySSL: o.noVerifySSL,
 		Listing: "tree", ListingReason: "folded_cursor", Counters: o.counts.Snapshot(o.off...)}
 	w := o.walk.Stats()
 	v := st.Counters.Value
-	complete := v("tree.folders_completed") == 1+w.Folders
+	complete := o.ended.Load() || v("tree.folders_completed") == 1+w.Folders
 	var stop string
 	if complete {
 		stop = source.StopEndOfScope

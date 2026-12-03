@@ -99,18 +99,18 @@ func openVercel(ctx context.Context, req registry.Request) (registry.Source, err
 	if opt.HTTPClient == nil && opt.Trust.NoVerify && req.Warn != nil {
 		req.Warn(source.WarnTLSUnverified, source.NoVerifyWarning)
 	}
-	return &vercelSource{registry.From(view.Bound()), view, req.Warn}, nil
+	return &vercelSource{registry.From(view.Bound()), view}, nil
 }
 
+// vercelSource is the folder walk as a run takes it.
 type vercelSource struct {
 	registry.Bound[vercel.Object]
 	*vercel.Opened
-	warn func(string, string)
 }
 
 func (o *vercelSource) Run(ctx context.Context, env registry.Env) (order.Stats, parquetout.Encoder, error) {
-	if env.Router != nil && o.warn != nil {
-		o.warn(source.WarnTreeListing, "Vercel Blob lists folder by folder and keeps no journal: if this dataset run is interrupted, swath resume cannot continue it; run the command again")
+	if env.Empty {
+		o.Ended()
 	}
 	return o.Bound.Run(ctx, env)
 }
@@ -124,4 +124,5 @@ var (
 	_ source.Advancing  = (*vercelSource)(nil)
 	_ source.Requested  = (*vercelSource)(nil)
 	_ source.Faulted    = (*vercelSource)(nil)
+	_ source.Resumable  = (*vercelSource)(nil)
 )

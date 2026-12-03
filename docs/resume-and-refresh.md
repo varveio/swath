@@ -35,12 +35,12 @@ Press Ctrl-C once: only the first signal counts, and Swath exits on its own at m
 (SIGKILL, an out-of-memory kill) or a crash loses nothing the run saved, and `swath resume DIR` continues it the
 same way; its `error.json` is missing then, or an earlier attempt's.
 
-Only a dataset run of S3, GCS or flat-namespace Azure Blob (with `-o DIR`, or with `-o` a bucket prefix and
-`--work-dir DIR`) can be resumed: it keeps a journal of what it saved in `DIR/.swath/`. Leave that directory in place and do not edit its files: without it there
+Only a dataset run of S3, GCS, flat-namespace Azure Blob or Vercel Blob (with `-o DIR`, or with `-o` a bucket
+prefix and `--work-dir DIR`) can be resumed: it keeps a journal of what it saved in `DIR/.swath/`. Leave that directory in place and do not edit its files: without it there
 is nothing to resume. An S3 bucket listed folder by folder (`--s3-listing tree`, the default on
-[Cloudflare R2](sources/s3.md#cloudflare-r2)) is resumed too: the resume reads again the folders on the path to
-the last saved key and lists on from there. A run of a local or mounted filesystem, an Azure hierarchical
-namespace or a [Vercel Blob](sources/vercel.md) store, a text
+[Cloudflare R2](sources/s3.md#cloudflare-r2)) is resumed too, and so is a [Vercel Blob](sources/vercel.md#resume)
+store, listed folder by folder: the resume reads again the folders on the path to the last saved key and lists
+on from there. A run of a local or mounted filesystem or an Azure hierarchical namespace, a text
 output (`-o rows.tsv`) and `swath du` keep no journal and are run again: a dataset with `--overwrite`, or into a new
 directory. A run listed by key ranges on R2 (`swath diag list --s3-listing range`, or a run of a version before the folder
 walk) keeps a journal and resumes, with its warning.
@@ -122,7 +122,7 @@ and the run can still be resumed with the original settings; a refused environme
 |---|---|---|
 | exit 2, `--NAME is fixed for the run and cannot change on resume` | the option is not one a resume may change | give only the options `swath resume --help` lists, or start over with `--overwrite` |
 | exit 2, `cannot resume: region was us-east-1, now eu-west-1 (start over with swath list --overwrite, or resume with the original settings)` | the environment or `--s3-profile` resolves another region or endpoint than the run's | restore the original environment, or start over with `--overwrite` |
-| exit 2, `nothing to resume: no interrupted run in the output directory`, or `text output ... is not resumable` | no journal: a filesystem run, Vercel Blob, an Azure hierarchical namespace, a text output, or another directory | run `swath list` again with `--overwrite`, or into a new directory |
+| exit 2, `nothing to resume: no interrupted run in the output directory`, or `text output ... is not resumable` | no journal: a filesystem run, an Azure hierarchical namespace, a text output, or another directory | run `swath list` again with `--overwrite`, or into a new directory |
 | exit 1, `journal version N is not supported`; exit 2, `an interrupted run written by swath 0.3`; exit 2, `this swath narrows the listing to the --include's literal prefix` (Azure Blob) | another Swath version started the run | finish it with that version, or start over with `--overwrite` |
 | exit 1, `another swath process owns this output directory` | the stopped run has not exited yet, or a wrapper was killed and `swath` under it lives on | wait for that process to exit (stop a wrapper's whole process group), then resume |
 | `"resumable": false` in `error.json` | the run cannot be continued as recorded: the bucket does not exist, it is in another region, or the service returned an invalid page (`cause` `protocol`) | fix the command, and start over with `--overwrite` |
