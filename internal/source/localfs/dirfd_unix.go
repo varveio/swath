@@ -101,10 +101,11 @@ func keepLimit() int64 {
 // relative to another, intermediates included, is checked against the
 // root's device.
 //
-// A directory it does not open is accounted for, reported unread, and ok
+// A directory it does not open is accounted for, and ok
 // is false: a symbolic link in its place as unsafe_dirs, a
 // directory on another device as other_device_dirs (no error, as at a
-// mount point), any other failure as open_errors; each by reason in
+// mount point), a missing directory as vanished and vanished_dirs (not
+// unreadable), any other failure as open_errors; each by reason in
 // dir_opens, and in long_paths when its path passes PATH_MAX. err is the
 // context's error when the run stopped during a descent.
 func (p *Provider) openRange(ctx context.Context, r Range, st *Stats) (d *dirFD, ok bool, err error) {
@@ -149,6 +150,11 @@ func (p *Provider) openRange(ctx context.Context, r Range, st *Stats) (d *dirFD,
 	}
 	if r.at != p.held {
 		st.DirOpens.fail(reason)
+	}
+	// A selected held prefix was not read from its parent (Root).
+	if r.prefix != p.base+p.prefix && errors.Is(err, os.ErrNotExist) {
+		st.vanish(true)
+		return nil, false, nil
 	}
 	p.unread(st, r.prefix, unreadReason(err))
 	switch {

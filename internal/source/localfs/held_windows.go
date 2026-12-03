@@ -572,6 +572,10 @@ func (p *Provider) expandHeld(ctx context.Context, r Range, emit source.Emitter[
 			reason, counter = "symlink", &st.Unsafe
 		case errors.Is(err, listing.ErrNotDirectory):
 			reason = "not_directory"
+		case r.prefix != p.base+p.prefix && heldMissing(err):
+			st.DirOpens.fail("not_found")
+			st.vanish(true)
+			return nil
 		case heldMissing(err), errors.Is(err, listing.ErrNotFound):
 			reason = "not_found"
 		case errors.Is(err, listing.ErrAuth):

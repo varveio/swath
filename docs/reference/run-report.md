@@ -217,6 +217,11 @@ without a new `report_version`; a program that reads them is pinned to a build.
 `r2_compat` ([S3](../sources/s3.md#options-for-this-source)). Vercel Blob is always `tree` (`folded_cursor`). On Azure Blob, `namespace` is how the account's
 namespace was established, and `listing` is `tree` for a hierarchical one ([Azure Blob](../sources/azure.md)).
 
+On a local walk, `vanished` counts entries gone after their parent listed them, before stat or directory
+open. `vanished_dirs` is the subset of directories or entries whose type was unknown; neither makes the
+listing incomplete. The closing line mentions vanished directories when nonzero. See
+[Counters](../internals/counters.md) for type uncertainty and failed-open accounting.
+
 `sort_buffer` is how `invocation.sort_buffer_bytes` was chosen: `reason` `explicit`, `capacity_fraction` (1/16 of
 memory), `cap` (1 GiB), `minimum` or `unknown_fallback` (128 MiB, no memory limit found); `memory_bytes` and
 `bound_by` (`physical`, `cgroup` or `go_memory_limit`), the least of the limits found: `physical_bytes`,

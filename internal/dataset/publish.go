@@ -341,10 +341,14 @@ type Scope struct {
 // point-in-time snapshot: entries that changed while it ran may or may not
 // be in it.
 type Coverage struct {
-	Complete   bool     `json:"complete"`    // the listing reached the end of the scope, and unreadable is 0
-	StopReason string   `json:"stop_reason"` // "end_of_scope" (the end of the scope reached), or why it stopped early
-	Unreadable int64    `json:"unreadable"`  // entries missing because they could not be read
-	Exclusions []string `json:"exclusions"`
+	Complete   bool   `json:"complete"`    // the listing reached the end of the scope, and unreadable is 0
+	StopReason string `json:"stop_reason"` // "end_of_scope" (the end of the scope reached), or why it stopped early
+	Unreadable int64  `json:"unreadable"`  // entries missing because they could not be read
+	// VanishedDirs is local only, including zero; absent in older datasets.
+	// It counts directories or entries of unknown type gone during the walk,
+	// which do not make coverage incomplete.
+	VanishedDirs *int64   `json:"vanished_dirs,omitempty"`
+	Exclusions   []string `json:"exclusions"`
 
 	// OwnOutputExclusions names the run's own output directories by listing key.
 	OwnOutputExclusions []string `json:"own_output_exclusions,omitempty"`

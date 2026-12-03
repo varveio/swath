@@ -83,8 +83,9 @@ type Stats struct {
 	OpenErrors       int64    `json:"open_errors"`
 	ReadErrors       int64    `json:"read_errors"`
 	StatErrors       int64    `json:"stat_errors"`
-	Vanished         int64    `json:"vanished"` // gone between listing and stat
-	Changed          int64    `json:"changed"`  // type changed between listing and stat; dropped
+	Vanished         int64    `json:"vanished"`      // all entries gone between the parent's listing and stat or directory open
+	VanishedDirs     int64    `json:"vanished_dirs"` // subset of Vanished: directories or entries of unknown type; not added again in Errors
+	Changed          int64    `json:"changed"`       // type changed between listing and stat; dropped
 	ReadlinkErrors   int64    `json:"readlink_errors"`
 	Skipped          int64    `json:"skipped_outputs"`             // entries left out as the run's own output (Options.Skip)
 	Unsafe           int64    `json:"unsafe_dirs"`                 // a directory replaced by a symlink before open
@@ -132,6 +133,7 @@ type DirOpens struct {
 	Redescents int64 `json:"redescents"` // opens attempted from an ancestor, more than one name down
 	Refused    int64 `json:"refused"`    // directories the limit did not keep for their subdirectories
 	// Failed counts the opens that failed, by reason, as LongPaths.Failed.
+	// not_found includes vanished directories: a failed open, not unreadable.
 	Failed   map[string]int64 `json:"failed,omitempty"`
 	PeakKept int64            `json:"peak_kept"` // the most descriptors of kept directories at once
 	MaxKept  int64            `json:"max_kept"`  // the limit on them (keepLimit)
@@ -318,6 +320,7 @@ func (s *Stats) add(o *Stats) {
 	s.ReadErrors += o.ReadErrors
 	s.StatErrors += o.StatErrors
 	s.Vanished += o.Vanished
+	s.VanishedDirs += o.VanishedDirs
 	s.Changed += o.Changed
 	s.ReadlinkErrors += o.ReadlinkErrors
 	s.Skipped += o.Skipped
@@ -608,13 +611,21 @@ func (p *Provider) readFailed(r Range, st *Stats, err error) {
 
 // statFailed counts an entry left out because its stat failed (path names
 // it), unless it vanished: an entry gone is no longer part of the tree.
-func (p *Provider) statFailed(key, path string, st *Stats, err error) {
+func (p *Provider) statFailed(key, path string, maybeDir bool, st *Stats, err error) {
 	if errors.Is(err, fs.ErrNotExist) {
-		st.note(&st.Vanished, path, err)
+		st.vanish(maybeDir)
 		return
 	}
 	st.note(&st.StatErrors, path, err)
 	p.unread(st, key, unreadReason(err))
+}
+
+// vanish counts an entry no longer in the tree, without an unread or sample.
+func (s *Stats) vanish(maybeDir bool) {
+	s.Vanished++
+	if maybeDir {
+		s.VanishedDirs++
+	}
 }
 
 // emit classifies rows for the shared tree walker and prepares child ranges
@@ -751,7 +762,9 @@ func (p *Provider) portableRows(ctx context.Context, r Range, f *os.File, ents [
 				if d.IsDir() {
 					key += "/"
 				}
-				p.statFailed(key, path, st, err)
+				// DirEntry.Type's zero cannot distinguish a regular file
+				// from an unknown type, so count it conservatively.
+				p.statFailed(key, path, d.IsDir() || d.Type() == 0, st, err)
 				continue
 			}
 			switch {

@@ -358,6 +358,7 @@ func (o *Opened) Report() source.Report {
 	st := o.p.Stats()
 	unreadable := st.Errors() - st.ReadlinkErrors - st.Vanished
 	cov := source.Coverage{Target: o.Locator().Root, Prefix: o.p.base + o.p.prefix, Complete: unreadable == 0, StopReason: source.StopEndOfScope, Unreadable: unreadable}
+	cov.VanishedDirs = &st.VanishedDirs
 	cov.Exclusions = slices.Sorted(maps.Keys(o.p.opt.Skip))
 	cov.OwnOutputExclusions = slices.Sorted(maps.Keys(o.ownOutputExclusions))
 	if o.p.opt.OneFilesystem {

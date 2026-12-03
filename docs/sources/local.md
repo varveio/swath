@@ -100,5 +100,8 @@ repeat.
   inside such a root, named through a symbolic link to the root rather than below its own path, stops the
   run with an error instead of being left out of the listing.
 - A walk is not a snapshot: entries created, changed or removed while Swath walks may or may not appear. A
-  file removed during the walk is not counted as unreadable; a directory removed after the walk found it and
-  before it read it is, so the run reports incomplete and exits 3.
+  file or directory that vanishes after its parent listed it, before its stat or directory open, is no longer
+  part of the tree and does not make the listing incomplete. The report counts all such entries in `vanished`
+  and, within that total, directories and entries whose type was unknown in `vanished_dirs`; the dataset
+  records the latter as `coverage.vanished_dirs`. A directory moved to somewhere the walk already passed can
+  take its subtree with it, so check that count when completeness matters.

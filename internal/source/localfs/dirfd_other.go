@@ -46,6 +46,10 @@ func (p *Provider) openPortable(_ context.Context, r Range, st *Stats) (*dirFD, 
 func (p *Provider) openChecked(r Range, st *Stats) (*os.File, bool) {
 	f, err := os.Open(r.path)
 	if err != nil {
+		if !p.isRoot(r) && r.prefix != p.base+p.prefix && errors.Is(err, fs.ErrNotExist) {
+			st.vanish(true)
+			return nil, false
+		}
 		st.note(&st.OpenErrors, r.path, err)
 		p.unread(st, r.prefix, unreadReason(err))
 		p.unreadableDir(r)

@@ -142,6 +142,8 @@ image's new base
   Download `swath-tools-VERSION-OS-ARCH` for `swath-s3check` and `swath-replay` (`.tar.gz`, or `.zip` on
   Windows). Each archive includes `LICENSE`, `NOTICE` and the notices for its commands. The images stay
   `ghcr.io/varveio/swath` and `ghcr.io/varveio/swath-replay`; `swath-s3check` has no image.
+- **Local walks.** A directory that vanishes mid-walk no longer makes the listing incomplete. The report
+  counts it in `vanished` and its subset `vanished_dirs`; the dataset records `coverage.vanished_dirs`.
 
 - **Go programs that required `github.com/varveio/swath/reader` or `/objfile`** as modules of their own
   (0.4.0, 0.5.0-rc.1) require the one module and drop those requirements, or Go reports an ambiguous import:

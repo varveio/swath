@@ -24,6 +24,15 @@ changes, without a new `report_version` ([run report](../reference/run-report.md
 person explaining a run, and for tests and benchmarks pinned to a build, not for a program that must keep working
 across releases.
 
+For a local walk, `diagnostics.source.stats.vanished` counts all entries gone between their parent's listing
+and their stat or directory open. `vanished_dirs` is the subset known to be directories or of unknown type,
+not another error in `Errors()`. The portable directory-entry API cannot distinguish a regular file's zero
+type from an unknown type, so a zero type that vanishes is included conservatively. Neither counter makes
+coverage incomplete; the dataset records the directory count as `coverage.vanished_dirs`.
+`dir_opens.failed.not_found` (and `long_paths.failed.not_found` for a long path) still counts failed open
+attempts, including vanished directories; it is not a count of unreadable entries. A missing root remains
+an error.
+
 **Feature state is separate from engagement; off, absent and zero are different.** A counter that measures
 a policy names it (`Feature`). `features` maps every such policy to whether this run had it on; the values of
 an off policy are left out (`TestSummaryDistinguishesOffFromZero`):

@@ -581,6 +581,9 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 	if c.Unreadable > 0 {
 		cov[0] = count(c.Unreadable) + " " + plural(c.Unreadable, "entry", "entries") + " unreadable"
 	}
+	if c.VanishedDirs != nil && *c.VanishedDirs > 0 {
+		cov = append(cov, vanishedDirsText(*c.VanishedDirs))
+	}
 	if len(c.Filters) > 0 {
 		cov = append(cov, "filtered: "+strings.Join(filter.Texts(c.Filters), ", "))
 	} else {
