@@ -494,14 +494,18 @@ before and after the change when it fixes a flake, as #300 does.
 ### Release
 
 `release.yml` runs on a `v*` tag and ships this implementation: `source` (release guard self-tests, tag SHA and
-`main` ancestry, that the commit is one module with no `replace`, full Go qualification at that SHA, the version read from the tag, the release notes), then side by side `go-tests` (one leg per
+`main` ancestry, that the commit is one module with no `replace`, full Go qualification at that SHA,
+the version read from the tag, the human release notes and the generated notes base selected from
+published, non-draft releases), then side by side `go-tests` (one leg per
 [race shard](#race-shards) at the tag, every one on amd64, each shard's `-json` stream the
 `go-race-release-SHARD` artifact, and a `vet` leg: the module's outside-project build
 (`go build ./...`, `go mod tidy -diff`; the workflow sets `GOWORK=off`), `go vet` and
 `go-race-shards.sh --check`; its legs' times are in
 [measurements](measurements.md#macos-legs-and-the-releases-race-shards-2026-11-17)) and `build` (`scripts/ci/release-assets.sh
 build`: `build.sh` for the six targets with `SWATH_VERSION` and `SWATH_REVISION` set, each linux/amd64
-`--version` exactly the tag's version and commit, and the [license gate](#license-gate); the archives, an SBOM,
+`--version` exactly the tag's version and commit, every target binary's main-module build info at
+the release tag, and the [license gate](#license-gate); the archives, an SBOM checked for exactly
+one main-module record at the release tag per built binary and no `UNKNOWN` versions,
 `SHA256SUMS`), then `publish` (both
 `Dockerfile` images from the archived binaries, smoked by digest, assets and images signed, attested and
 verified), which runs only when the repository is public and the `PUBLIC_RELEASE_ENABLED` variable is `true`.

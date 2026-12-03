@@ -263,9 +263,10 @@ module proxy keeps it; fix forward with the next version instead of moving or de
 - GitHub appends generated merged-PR notes (`--generate-notes`) after the human summary;
   write PR titles with that in mind, but do not use them as a substitute for the summary's
   user-facing changes, evidence, and limits.
-  Their base is the highest lower stable version tag for a stable release, or the highest lower
-  version tag (pre-releases included) for an RC; non-version tags are ignored, and with no earlier
-  tag the workflow omits `--notes-start-tag`.
+  Their base is selected from published, non-draft GitHub releases: the highest lower stable
+  version for a stable release, or the highest lower version (RCs included) for an RC.
+  Failed tags and tags outside the project's version grammar are ignored; with no earlier
+  published version the workflow omits `--notes-start-tag`.
 - Choosing the version is manual by design; `just release` wraps the guards so that the tag names a
   commit the workflow will accept. It commits nothing.
 - Artifact retention follows the [registry and artifacts](docs/ops/dev/CI.md#registry-and-artifacts)

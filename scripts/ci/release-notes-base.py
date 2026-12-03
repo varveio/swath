@@ -1,32 +1,22 @@
 #!/usr/bin/env python3
-"""Choose the preceding version tag for GitHub's generated release notes."""
+"""Choose a base for generated notes from published release tags on stdin."""
 import argparse
 import re
-import subprocess
+import sys
 
 
 VERSION_TAG = re.compile(
-    r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
-    r'(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?'
-    r'(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?')
+    r'v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)'
+    r'(?:-rc\.([1-9]\d*))?')
 
 
 def version_key(tag):
-    """SemVer precedence: numeric core, then prerelease identifiers, stable last."""
+    """Project version precedence: numeric core, then numeric RC, stable last."""
     match = VERSION_TAG.fullmatch(tag)
     if not match:
         return None
-    major, minor, patch, prerelease = match.groups()
-    identifiers = []
-    for part in prerelease.split('.') if prerelease is not None else []:
-        if part.isdigit():
-            if len(part) > 1 and part.startswith('0'):
-                return None
-            identifiers.append((0, int(part)))
-        else:
-            identifiers.append((1, part))
-    # Build metadata does not affect SemVer precedence.
-    return int(major), int(minor), int(patch), prerelease is None, tuple(identifiers)
+    major, minor, patch, rc = match.groups()
+    return int(major), int(minor), int(patch), rc is None, int(rc or 0)
 
 
 def select_base(version, tags):
@@ -60,15 +50,27 @@ def self_test():
         ('numeric patch', '0.6.0', ['v0.5.9', 'v0.5.10'], 'v0.5.10'),
         ('numeric RC', '0.5.0-rc.99', ['v0.5.0-rc.9', 'v0.5.0-rc.10'], 'v0.5.0-rc.10'),
         ('stable follows its RCs', '0.6.0-rc.1', tags, 'v0.5.0'),
-        ('other prereleases', '0.5.0-rc.1', ['v0.4.0', 'v0.5.0-beta.2'], 'v0.5.0-beta.2'),
-        ('build metadata has no precedence', '0.5.0', ['v0.4.0', 'v0.5.0+build'], 'v0.4.0'),
+        ('other prereleases ignored', '0.5.0-rc.1', ['v0.4.0', 'v0.5.0-beta.2'], 'v0.4.0'),
+        ('build metadata ignored', '0.5.0', ['v0.4.0+build'], ''),
+        ('extra version component', '0.5.0', ['v0.4.0.1'], ''),
+        ('RC suffix ignored', '0.5.0-rc.2', ['v0.5.0-rc.1x'], ''),
+        ('RC leading zero ignored', '0.5.0-rc.1', ['v0.4.0-rc.01'], ''),
         ('malformed versions', '0.5.0', ['v00.4.0', 'v0.4', 'v0.4.0-rc.01'], ''),
     ]
     for name, version, available, want in cases:
         got = select_base(version, available)
         if got != want:
             raise AssertionError(f'{name}: got {got!r}, want {want!r}')
-    print(f'release notes base self-test passed ({len(cases)} cases)')
+    invalid_versions = ['0.5.0-RC.1', '0.5.0-beta.2', '0.5.0+build',
+                        '0.4.0.1', '0.5.0-rc.1x', '0.4.0-rc.01', '00.5.0']
+    for version in invalid_versions:
+        try:
+            select_base(version, tags)
+        except ValueError:
+            continue
+        raise AssertionError(f'invalid current version accepted: {version}')
+    print(f'release notes base self-test passed ({len(cases)} selection cases, '
+          f'{len(invalid_versions)} invalid versions)')
 
 
 def main():
@@ -83,7 +85,7 @@ def main():
     else:
         if args.version is None:
             parser.error('version is required')
-        tags = subprocess.check_output(['git', 'tag', '--list'], text=True).splitlines()
+        tags = sys.stdin.read().splitlines()
         try:
             print(select_base(args.version, tags))
         except ValueError as error:

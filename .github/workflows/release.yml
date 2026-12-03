@@ -72,12 +72,17 @@ jobs:
       # rejects any other shape than X.Y.Z or X.Y.Z-rc.N.
       - id: version
         name: Read the version from the tag and verify the human release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           version=${GITHUB_REF_NAME#v}
           ./scripts/ci/verify-release-notes.sh "$version" docs/ops/dev/RELEASE_NOTES.md
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
-          notes_start_tag=$(python3 scripts/ci/release-notes-base.py "$version")
+          # Failed tags remain in Git; only published releases can be a notes base.
+          notes_start_tag=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts \
+            --limit 1000 --json tagName --jq '.[].tagName' |
+            python3 scripts/ci/release-notes-base.py "$version")
           printf 'notes_start_tag=%s\n' "$notes_start_tag" >> "$GITHUB_OUTPUT"
           echo "Generated notes start tag: ${notes_start_tag:-<none>}"
 
@@ -261,11 +266,16 @@ jobs:
         env:
           VERSION: ${{ needs.source.outputs.version }}
         run: |
-          jq -e --arg version "v$VERSION" '
+          set -euo pipefail
+          binaries=("$RUNNER_TEMP"/release-bin/*/*)
+          jq -e --arg version "v$VERSION" --argjson binaries "${#binaries[@]}" '
             all(.packages[]; .versionInfo != "UNKNOWN") and
             ([.packages[] | select(.name == "github.com/varveio/swath")] |
-             length > 0 and all(.[]; .versionInfo == $version))
-          ' "release-assets/swath-${VERSION}.spdx.json"
+             length == $binaries and length > 0 and all(.[]; .versionInfo == $version))
+          ' "release-assets/swath-${VERSION}.spdx.json" || {
+            echo "::error::SBOM must have exactly one github.com/varveio/swath record at v$VERSION per built binary (${#binaries[@]} total), and no UNKNOWN versions"
+            exit 1
+          }
 
       - name: Write SHA256SUMS for release assets
         env:
