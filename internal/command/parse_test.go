@@ -81,6 +81,38 @@ func TestGNUParsing(t *testing.T) {
 	}
 }
 
+// TestEnumBeforeFlag: a flag that takes one of fixed choices does not take
+// the flag after it as its value (swath list SOURCE --sort -o out/, a 0.3
+// command line, read -o as --sort's value and refused out/ as a second
+// SOURCE), and the refusal is in the format the line asks for.
+func TestEnumBeforeFlag(t *testing.T) {
+	for _, c := range []struct {
+		cmd  command
+		args []string
+		want string
+	}{
+		{command{}, []string{"src", "--sort", "-o", "out/"}, "--sort has no meaning for swath list: it shapes swath du's totals"},
+		{command{}, []string{"src", "--sort"}, "--sort has no meaning for swath list: it shapes swath du's totals"},
+		{command{count: true, du: true}, []string{"src", "--sort", "-d", "1"}, "--sort needs a value (name|size)"},
+		{command{count: true, du: true}, []string{"src", "--format", "--no-header"}, "--format needs a value (auto|table|tsv|jsonl)"},
+		{command{}, []string{"src", "--color", "-v"}, "--color needs a value (auto|always|never)"},
+	} {
+		_, _, err := parseList(c.args, io.Discard, c.cmd)
+		if exitOf(err) != exitUsage || err == nil || err.Error() != c.want {
+			t.Errorf("swath %s %q: %v, want %q", c.cmd.name(), c.args, err, c.want)
+		}
+	}
+	for _, args := range [][]string{{"src", "--sort=size"}, {"src", "--sort", "size"}} {
+		if o, _, err := parseList(args, io.Discard, command{count: true, du: true}); err != nil || o.sortBy != sortSize {
+			t.Errorf("swath du %q: %v, sort %q", args, err, o.sortBy)
+		}
+	}
+	flags, _ := argFlags(newFlags(&options{}, false), []string{"src", "--sort", "--log-format", "json"}, true)
+	if askedFormat(flags) != logJSON {
+		t.Errorf("--sort took --log-format as its value: %+v", flags)
+	}
+}
+
 // TestUsageErrors: an unknown flag names the nearest one (or the flag
 // another tool's spelling stands for, or what swath du takes for a GNU du
 // spelling) and the help to read; a value error

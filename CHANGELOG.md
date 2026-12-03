@@ -376,6 +376,11 @@ Notable changes per release. The human summary of the current release is in the
   measured. Once it binds, a coarse cut's tile, the open frontier and a range that listed past its prior's count
   still split for idle workers (#653).
 
+- A flag that takes one of a few words (`--sort`, `--format`, `--color`, `--log-format`, `--metadata`,
+  `--s3-compat`, `--s3-listing`) no longer takes the flag after it as its value: `swath du SOURCE --sort -d 1`
+  says that `--sort` needs a value. A 0.3 command line `swath list SOURCE --sort -o out/` read `-o` as the value
+  and refused `out/` as a second SOURCE; it now says that `--sort` has no meaning for `swath list`.
+
 ### Libraries
 
 - The repository is one Go module, `github.com/varveio/swath`, and it is importable: its `go.mod` carries no

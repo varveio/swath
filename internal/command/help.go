@@ -444,12 +444,13 @@ var diagOnly = sync.OnceValue(func() map[string]bool {
 // the flag too), a diagnostic flag on swath list or swath du.
 func placement(f *pflag.FlagSet, cmd command) (err error) {
 	f.Visit(func(fl *pflag.Flag) {
+		if err == nil {
+			err = duOnly(fl, cmd.name())
+		}
 		cmds := cli.Described(fl).Commands
 		taken := cmds == nil || slices.Contains(cmds, cmd.name())
 		switch {
 		case err != nil:
-		case !taken && slices.Equal(cmds, []string{cmdDu}):
-			err = fmt.Errorf("--%s has no meaning for swath %s: it shapes swath du's totals", fl.Name, cmd.name())
 		case !taken && cmd.count:
 			to := "swath list"
 			if diagOnly()[fl.Name] {
@@ -471,6 +472,15 @@ func placement(f *pflag.FlagSet, cmd command) (err error) {
 	return err
 }
 
+// duOnly refuses fl given to cmd when only swath du takes it; nil
+// otherwise, the root's flags ("") included.
+func duOnly(fl *pflag.Flag, cmd string) error {
+	if cmd == "" || cmd == cmdDu || !slices.Equal(cli.Described(fl).Commands, []string{cmdDu}) {
+		return nil
+	}
+	return fmt.Errorf("--%s has no meaning for swath %s: it shapes swath du's totals", fl.Name, cmd)
+}
+
 // errHelpGroups is TestHelpGroupsCoverFlags's refusal.
 var errHelpGroups = errors.New("help groups")
 
@@ -488,7 +498,7 @@ func checkHelpGroups(f *pflag.FlagSet) error {
 		if !slices.Contains(groupOrder(), groupOf(fl)) {
 			problems = append(problems, fmt.Sprintf("--%s is in no help group (%q)", fl.Name, groupOf(fl)))
 		}
-		if d.Metavar != "" && !slices.Contains(metavars, d.Metavar) && !strings.Contains(d.Metavar, "|") {
+		if d.Metavar != "" && !slices.Contains(metavars, d.Metavar) && d.Choices() == nil {
 			problems = append(problems, fmt.Sprintf("--%s: placeholder %q", fl.Name, d.Metavar))
 		}
 		line := d.Usage

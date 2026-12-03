@@ -89,8 +89,8 @@ func compFlagOf(fl *pflag.Flag) compFlag {
 	switch {
 	case d.Metavar == "":
 		c.kind = kindSwitch
-	case strings.Contains(d.Metavar, "|"):
-		c.kind, c.choices = kindEnum, strings.Split(d.Metavar, "|")
+	case d.Choices() != nil:
+		c.kind, c.choices = kindEnum, d.Choices()
 	case d.Metavar == "PATH" || d.Metavar == "FILE":
 		c.kind = kindFile
 	case d.Metavar == "DIR":
