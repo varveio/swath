@@ -390,7 +390,7 @@ func TestManifestLimitsReadSwathsLargest(t *testing.T) {
 	}
 	entry := int64(len(manifest(part(0, reader.ManifestKeyBytes), part(1, reader.ManifestKeyBytes))) - len(manifest(part(0, reader.ManifestKeyBytes))))
 	price := 2*int64(base64.StdEncoding.EncodedLen(reader.ManifestKeyBytes)) + 1<<10
-	if entry > price || MaxParts*price+1<<20 > ManifestLimits.ManifestBytes || ManifestLimits.Parts < MaxParts {
+	if entry > price || MaxParts*price+1<<20 > ManifestLimits.ManifestBytes || ManifestLimits.Parts != 0 {
 		t.Fatalf("a part entry at %d-byte keys is %d bytes, priced %d; ManifestLimits %+v", reader.ManifestKeyBytes, entry, price, ManifestLimits)
 	}
 	// Written as JSON directly (MarshalManifest would check it again).
@@ -418,6 +418,27 @@ func TestManifestLimitsReadSwathsLargest(t *testing.T) {
 	}
 	if _, err := seekparquet.ParseManifest(b.Bytes(), seekparquet.Limits{ManifestBytes: int64(b.Len() - 1)}); !errors.Is(err, seekparquet.ErrLimitExceeded) {
 		t.Fatalf("%d bytes under a limit of %d: %v", b.Len(), b.Len()-1, err)
+	}
+}
+
+// TestManifestLimitsReadRefreshedEntries: a refreshed snapshot may have
+// more entries than a listing's MaxParts parts (a refresh splits and adds
+// entries), and ManifestLimits reads one of MaxParts+1 short-key entries,
+// as the module's default, a million entries, does.
+func TestManifestLimitsReadRefreshedEntries(t *testing.T) {
+	var b bytes.Buffer
+	b.WriteString(`{"format":"seekparquet","format_version":0,"draft_revision":1,"schema_id":"x/v1","key":{"column":"key","unique":true},"parts":[`)
+	for n := range MaxParts + 1 {
+		if n > 0 {
+			b.WriteByte(',')
+		}
+		k := func(i int) string { return base64.StdEncoding.EncodeToString(fmt.Appendf(nil, "%08d", i)) }
+		fmt.Fprintf(&b, `{"path":"data/e-%06d.parquet","rows":1,"bytes":1,"min_key_base64":"%s","max_key_base64":"%s"}`, n, k(2*n), k(2*n+1))
+	}
+	b.WriteString(`]}`)
+	m, err := seekparquet.ParseManifest(b.Bytes(), ManifestLimits)
+	if err != nil || len(m.Parts) != MaxParts+1 {
+		t.Fatalf("%d entries: %d read, %v", MaxParts+1, len(m.Parts), err)
 	}
 }
 
