@@ -113,7 +113,10 @@ jobs:
     needs: source
     name: go-tests (${{ matrix.leg }})
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # A whole-package leg has twice a shard's limits: all of a split package's tests in one
+    # process has taken 17 to 23 minutes for internal/inventory (docs/ops/dev/CI.md), and the job's
+    # limit leaves go test's own room to end in a goroutine dump and upload its stream.
+    timeout-minutes: ${{ matrix.package && 60 || 40 }}
     strategy:
       fail-fast: false
       matrix:
@@ -154,6 +157,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           PACKAGE: ${{ matrix.package }}
+          TEST_TIMEOUT: ${{ matrix.package && '40m' || '20m' }}
         run: |
           set -euo pipefail
           if [ -n "$SHARD" ]; then
@@ -163,10 +167,10 @@ jobs:
           else
             args=("${PACKAGE:?a leg runs a shard or a package}")
           fi
-          printf 'go test -race -count=1 -timeout 20m'; printf " '%s'" "${args[@]}"; echo
+          printf 'go test -race -count=1 -timeout %s' "$TEST_TIMEOUT"; printf " '%s'" "${args[@]}"; echo
           json="$RUNNER_TEMP/go-race-release.json"
           set +e
-          go test -race -count=1 -timeout 20m -json "${args[@]}" | tee "$json" |
+          go test -race -count=1 -timeout "$TEST_TIMEOUT" -json "${args[@]}" | tee "$json" |
             jq --unbuffered -rj 'select(.Action == "output" and .Test == null) | .Output'
           status=${PIPESTATUS[0]}
           set -e

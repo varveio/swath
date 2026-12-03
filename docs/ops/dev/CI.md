@@ -63,15 +63,18 @@ package the table splits (`--whole-matrix`: `internal/inventory` and `internal/c
 `go test -race` of the package alone, all its tests in one process) and a
 `vet` leg (the outside-project build, `go vet`, the table's `--check`); `publish`
 needs every leg. One unsharded run took 19.5 to 25.5 of the about 28 minutes from a tag push to
-the approval prompt, `internal/inventory` alone 1,044 to 1,369 s; the slowest leg sets that wait
-now, `cmd` at about 10 minutes in a rehearsal of the shards ([measurements](../../internals/measurements.md#macos-legs-and-the-releases-race-shards-2026-11-17)).
+the approval prompt, `internal/inventory` alone 1,044 to 1,369 s; with the shards alone the slowest
+leg set that wait, `cmd` at about 10 minutes in a rehearsal ([measurements](../../internals/measurements.md#macos-legs-and-the-releases-race-shards-2026-11-17)).
 The whole-package legs keep the one check sharding gives up, a split package's tests in one
 process, where state one test leaks into a test of another shard shows. Before them, a release
 waited for a successful nightly `go-race-nightly` on its commit, which a person checked; that job
 races every package side by side on four vCPUs and took 33.8 to 36.2 minutes, while release run
 47159472441 spent 776 s of test time on all of `internal/inventory` and 624 s on all of
-`internal/command`, each in its shards on a runner of its own. So `whole-inventory` is expected to
-be the slowest leg, at about 15 minutes with a cold compile, until a release measures it.
+`internal/command`, each in its shards on a runner of its own. `whole-inventory` is expected to be
+the slowest leg and to set the wait again. No release has measured it: the shards' sum puts it at
+about 15 minutes with a cold compile, the unsharded run's `internal/inventory` at 17 to 23, and its
+tests have grown since. A whole-package leg therefore has a 40-minute `go test` timeout in a
+60-minute job, against a shard's 20 in 40.
 
 [`dependabot.yml`](../../../.github/dependabot.yml) keeps the pinned actions (in the workflows and the composite actions under `.github/actions/`), Docker base images (`Dockerfile`) and the Go module current, with one weekly pull request per configured group. The acceptance suite's module is an entry of its own, so its update arrives alone and the label it needs ([the acceptance suite](#the-acceptance-suite)) never holds up the root module's. The Actions and Docker groups take every update, majors included; the Go module groups take only minor and patch updates, so a Go module's major update arrives in a pull request of its own. The Azure SDK modules (`github.com/Azure/azure-sdk-for-go/*`) form a group of their own, out of the catch-all one: their minor releases change the requests Swath sends, so each is reviewed alone. Each provider client in the root module (S3, GCS and Azure) holds the requests it sends to a wire snapshot (`TestWireSnapshot`, [clients](../../internals/clients.md#wire-snapshots)), so an AWS SDK or Google API update in the catch-all group that changes a request fails that test and is reviewed against the snapshot as well. It does not raise the `toolchain` line of `go.mod`, so the golang image digest in the `Dockerfile` and that line move together by hand. Tools downloaded by version are hand-bumped as well, each with the release asset's SHA-256 where the download is direct: the DuckDB CLI in the `ci.yml` jobs that read Parquet back, in `acceptance.yml` (one asset per target) and in `release.yml` `publish`, OSV-Scanner in `scripts/ci/osv-scan.sh`, quill in `release.yml` `codesign`, Syft as the `syft-version` input of `anchore/sbom-action` in `release.yml`, go-licenses in `notices.sh`, and Buildx and the BuildKit image (`version` and `driver-opts` of `docker/setup-buildx-action` in `release.yml`, the image by digest).
 
