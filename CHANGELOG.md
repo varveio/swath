@@ -194,6 +194,8 @@ Notable changes per release. The human summary of the current release is in the
   space on disk there as on Linux and macOS and takes `--allocated`. The figure can lag under a hard link's other
   names and for a file still being written ([How sizes are counted](docs/totals.md#how-sizes-are-counted)).
   Link counts are still not read on Windows, so every name of a hard-linked file counts (#568).
+- The run report's `dir_opens` (local listings) no longer has `opened`, which 0.5.0-rc.1 reported: it repeated
+  `dirs_read`, less the root on Linux and macOS (#662).
 
 - On Windows, `--one-file-system` is accepted, and the dataset records the `one_file_system` filter as on Linux and
   macOS. The walk never enters a junction or a volume mount point, with or without it; no device or volume is
@@ -363,7 +365,7 @@ Notable changes per release. The human summary of the current release is in the
   descriptor (`openat`, `O_NOFOLLOW`), never by its path. A symbolic link swapped in for a directory, or for any
   directory above it, while the walk runs is not followed, so the walk does not leave its root through one; it
   counts in `unsafe_dirs` (the getdents engine counted such a link in `open_errors`). The run report's
-  diagnostics gain `dir_opens` (`opened`, `redescents`, `refused`, `failed` by reason, `peak_kept`, `max_kept`).
+  diagnostics gain `dir_opens` (`redescents`, `refused`, `failed` by reason, `peak_kept`, `max_kept`).
   Windows is unchanged.
 
 - A run seeded from a counted prior (`--seed-from`) no longer slices its tiles for idle workers depending on

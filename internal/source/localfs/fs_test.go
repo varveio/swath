@@ -5,9 +5,11 @@ package localfs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -140,6 +142,32 @@ func walk(t *testing.T, p *Provider, workers, budget int) ([]Row, Stats) {
 		t.Fatal(err)
 	}
 	return c.rows, p.Stats()
+}
+
+// TestDirOpensReported: the report's dir_opens carries what no other
+// counter has (opens from an ancestor, directories not kept, the kept
+// descriptors and, when an open fails, the reasons); the directories opened
+// are dirs_read and are not repeated in it.
+func TestDirOpensReported(t *testing.T) {
+	root := t.TempDir()
+	mk(t, root, "a/b/f", false)
+	_, st := list(t, root, Options{Fields: Stat}, 2, 1<<12)
+	if st.DirsRead != 3 || st.Errors() != 0 {
+		t.Fatalf("dirs_read %d, errors %d %q", st.DirsRead, st.Errors(), st.Samples)
+	}
+	b, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		DirOpens map[string]json.RawMessage `json:"dir_opens"`
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := slices.Sorted(maps.Keys(m.DirOpens)), []string{"max_kept", "peak_kept", "redescents", "refused"}; !slices.Equal(got, want) {
+		t.Fatalf("dir_opens members %q, want %q: %s", got, want, b)
+	}
 }
 
 func TestListingEqualsSortedOracle(t *testing.T) {

@@ -244,9 +244,6 @@ func (p *Provider) openAt(dir int, name string, last bool) (int, error) {
 func (p *Provider) adopt(fd int, r Range, st *Stats) *dirFD {
 	d := &dirFD{fd: fd, fds: &p.keep}
 	d.refs.Store(1)
-	if r.at != p.held {
-		st.DirOpens.Opened++
-	}
 	if d.pooled = p.keep.take(r.at == p.held); d.pooled {
 		return d
 	}

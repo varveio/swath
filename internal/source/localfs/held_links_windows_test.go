@@ -95,9 +95,9 @@ func TestWindowsHeldRootLinksReparseLeaves(t *testing.T) {
 	junction(t, filepath.Join(path, "junction"), outside)
 
 	rows, st := walk(t, o.p, 2, 64)
-	if len(rows) != 2 || st.Errors() != 0 || st.DirOpens.Opened != 1 || st.Handles.Files != 2 || len(st.Handles.Failed) != 0 {
-		t.Fatalf("reparse leaves: %d rows, %d errors, %d directory opens, handles %+v",
-			len(rows), st.Errors(), st.DirOpens.Opened, st.Handles)
+	if len(rows) != 2 || st.Errors() != 0 || st.DirsRead != 1 || st.Handles.Files != 2 || len(st.Handles.Failed) != 0 {
+		t.Fatalf("reparse leaves: %d rows, %d errors, %d directories read, handles %+v",
+			len(rows), st.Errors(), st.DirsRead, st.Handles)
 	}
 	for i, key := range []string{"junction", "symlink"} {
 		leaf := openWindowsTestRoot(t, filepath.Join(path, key))
