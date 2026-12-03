@@ -12,13 +12,13 @@ command describes an existing dataset or interrupted run, not an unlisted source
 
 ### Versioned-listing coverage
 
-S3 `--all-versions`, GCS generations and Azure Blob versions, snapshots and soft-deleted blobs are implemented
-in Go under their own schemas. Large versioned-bucket measurements, a live check of Azure versions and snapshots
+S3 `--all-versions`, GCS generations and Azure Blob versions, snapshots and soft-deleted blobs are listed,
+each under its own schema. Large versioned-bucket measurements, a live check of Azure versions and snapshots
 against a writable account, and GCS soft-deleted objects remain future work.
 
 ### Supplied keyspace hints
 
-Go already accepts `--seed-from` for a previous dataset or a cut file. Broader ways to
+Swath already accepts `--seed-from` for a previous dataset or a cut file. Broader ways to
 provide known keyspace structure still need a design that preserves disjoint ranges
 and resume identity.
 

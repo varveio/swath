@@ -42,7 +42,7 @@ undone by its other spelling: `--no-anonymous` undoes `--anonymous`, `--adaptive
 
 ```text
 $ swath resume logs-inventory --part-size 1MiB
-swath: --part-size is fixed for the run and cannot change on resume (see 'swath resume --help')
+swath: --part-size is fixed for the run and cannot change on resume
 See 'swath resume --help'.
 ```
 

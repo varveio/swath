@@ -109,8 +109,8 @@ Azure's own:
   SAS, Swath lists the URL as given and filters the rows, and the report says why (`invocation.narrowing`
   `provider_declined_prefix`). For a hierarchical namespace, narrowing uses a directory boundary
   that retains any matching directory row and skips unrelated subtrees; the row filter applies the exact include.
-- A run with such an include that was interrupted under 0.4.0 must be finished with 0.4.0: 0.4.0 listed the
-  whole source URL, this release lists the narrowed prefix, so `swath resume` refuses the run (exit 2).
+- `swath resume` refuses (exit 2) a run with such an include that 0.4.0 started: 0.4.0 listed the whole source
+  URL, where Swath now lists the narrowed prefix. Finish that run with 0.4.0, or list it again.
 - The report has no cost estimate for an Azure listing.
 - `--seed-from` fails the run on a seed whose key pages end at a blob name longer than 1,024 bytes; list
   without it ([known limits](../troubleshooting.md#known-limits)).

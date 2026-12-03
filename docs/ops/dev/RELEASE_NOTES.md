@@ -58,7 +58,8 @@ image's new base
   ([S3-compatible stores](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/sources/s3.md#s3-compatible-stores)).
 - **Vercel Blob is a source.** `vercel://store_ID[/prefix]` lists the current blobs of one store for
   `swath list`, `swath du` and a dataset, with the store's token in `BLOB_READ_WRITE_TOKEN`. It is walked
-  folder by folder, with four workers by default; no versions and no resume
+  folder by folder, with four workers by default, and `swath resume` continues a dataset run as it continues
+  an S3 folder walk; no versions
   ([Vercel Blob](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/sources/vercel.md)).
 - **`--all-versions` on S3 and S3-compatible stores** stops (exit 1, cause `protocol`) on a key with a second
   entry marked latest, instead of writing two `is_latest` rows
@@ -92,10 +93,12 @@ image's new base
   ([`swath show`](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/commands/swath-show.md),
   [The `swath` extension](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/dataset.md#the-swath-extension)).
 - **Live listing from Go.** Package `github.com/varveio/swath/source` opens an S3 bucket or an S3-compatible
-  store, a GCS bucket, an Azure Blob container or a local directory (Linux and macOS) as a
-  `Source`, and asks it during the program's own run for a page of a prefix's children, a lookup of one key, or
-  a walk of everything under a prefix, with no `swath` process and no output files. `source.Open` takes an
-  address (`s3://BUCKET`, `gs://BUCKET`, `az://ACCOUNT/CONTAINER`) through the providers the program imports;
+  store, a GCS bucket, an Azure Blob container, a Vercel Blob store or a local directory (Linux, macOS and
+  Windows) as a `Source`, and asks it during the program's own run for a page of a prefix's children, a lookup
+  of one key, or a walk of everything under a prefix, with no `swath` process and no output files. A walk of a
+  Cloudflare R2 bucket or a Vercel Blob store goes folder by folder, and one of an Azure hierarchical namespace
+  directory by directory, as `swath list` lists them. `source.Open` takes an address (`s3://BUCKET`,
+  `gs://BUCKET`, `az://ACCOUNT/CONTAINER`, `vercel://store_ID`) through the providers the program imports;
   each provider also has its own typed `Open`. Every answer carries its `Evidence`, and an error matches one of
   `reader/listing`'s classes with `errors.Is`, but for the context's own error and, from a walk, an error the
   program's callback returned or a panic the walk recovered. An `objfile` `Observer` on the context also
@@ -303,17 +306,15 @@ results are in the `ci.yml` run of the push to `main` at the tagged commit and i
   by this version, have not been tried yet ([#567](https://github.com/varveio/swath/issues/567)); the release
   builds the command as an outside project does, from its own checkout.
 - **Not listed:** S3 directory buckets, access points and Outposts, and GCS soft-deleted objects.
-- **Resume:** only dataset runs of S3, GCS and flat-namespace Azure Blob resume. A filesystem listing, a
-  Vercel Blob store, an Azure hierarchical namespace, text output and `swath du`
-  are run again.
+- **Resume:** only dataset runs of S3 (folder walks included), GCS, flat-namespace Azure Blob and Vercel Blob
+  resume. A filesystem listing, an Azure hierarchical namespace, text output and `swath du` are run again.
 - **Folder walks** hold a folder whole in memory (64 MiB for one, 256 MiB at once) and do not spill it to
   disk; the bounds cannot be set from the command line. They take no `--seed-from` and no `--all-versions`.
 - **Backblaze B2:** no dataset output, recognized by the destination's host name only (`--s3-compat` does not
   apply to `-o`); a versions listing or a folder walk past a 1,024-byte key stops with B2's error.
 - **Vercel Blob:** run against one private store; public stores and long-lived cursors are not verified, and
-  OIDC is not supported.
-- **The library** has no Vercel Blob source, and its walk refuses a Cloudflare R2 bucket and an Azure
-  hierarchical namespace; pages and lookups work there.
+  OIDC is not supported. `swath resume` and the library's Vercel Blob source are checked only against a fake of
+  the list API, not yet against a live store ([#802](https://github.com/varveio/swath/issues/802)).
 - **S3-compatible stores:** versions listings (`--all-versions`) are not checked for a final page that ends
   early ([#265](https://github.com/varveio/swath/issues/265)). Before relying on a new store, compare one
   prefix's object count with an independent listing

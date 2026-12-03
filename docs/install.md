@@ -19,8 +19,10 @@ swath --version
 
 This installs `swath` and its completion files for bash, zsh and fish from the
 [varveio/tap](https://github.com/varveio/homebrew-tap) formula, which builds the release's source with its version
-and commit; `brew upgrade swath` installs a later release once the tap has it. Apple silicon (macOS 15 and later)
-and Linux get a prebuilt bottle; Intel Macs build from source. `swath-replay`, the replay server for testing, is in
+and commit; `brew upgrade swath` installs a later release once the tap has it. Apple silicon on macOS 15 and
+later, and Linux, get a prebuilt bottle. Intel Macs, and Apple silicon on macOS 14 and earlier, build from source.
+On macOS 14 Homebrew has no bottle of Go either, so it builds Go itself first, which can take long enough to look
+hung; the [release archive](#macos) needs no build. `swath-replay`, the replay server for testing, is in
 the release archives and its own [container image](#container-images), not in the formula. Installing by the full
 name trusts only that formula ([tap trust](https://docs.brew.sh/Tap-Trust)). This install does not need the
 Gatekeeper step under [macOS](#macos).
