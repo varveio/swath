@@ -1,7 +1,7 @@
 name: S3 checks on local stores
 
 # swath-s3check, the S3 listing contract checker, against local S3-compatible servers in Docker,
-# one job a store: MinIO, SeaweedFS, versitygw, LocalStack 3.8 and 4.14.0, moto, s3proxy and
+# one job a store: MinIO, SILO, SeaweedFS, versitygw, LocalStack 3.8 and 4.14.0, moto, s3proxy and
 # Garage, each image pinned by digest in scripts/ci/s3check-local.sh, which starts the store, makes
 # its buckets and runs the checker exactly as it does on a laptop. Every run is the same: a fresh
 # container, the same keys and buckets, --costly, and --versions-bucket where the store versions.
@@ -29,7 +29,7 @@ on:
         description: Stores to check
         type: choice
         default: all
-        options: [all, minio, seaweedfs, versitygw, localstack-3.8, localstack-4.14, moto, s3proxy, garage]
+        options: [all, minio, silo, seaweedfs, versitygw, localstack-3.8, localstack-4.14, moto, s3proxy, garage]
 
 permissions:
   contents: read
@@ -45,7 +45,7 @@ jobs:
       fail-fast: false
       matrix:
         # A pull request runs every store (inputs.stores is empty there).
-        store: ${{ fromJSON((inputs.stores || 'all') == 'all' && '["minio", "seaweedfs", "versitygw", "localstack-3.8", "localstack-4.14", "moto", "s3proxy", "garage"]' || format('["{0}"]', inputs.stores)) }}
+        store: ${{ fromJSON((inputs.stores || 'all') == 'all' && '["minio", "silo", "seaweedfs", "versitygw", "localstack-3.8", "localstack-4.14", "moto", "s3proxy", "garage"]' || format('["{0}"]', inputs.stores)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
