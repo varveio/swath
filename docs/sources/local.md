@@ -80,11 +80,13 @@ repeat.
 ## Limits and known differences
 
 - A local listing keeps no journal: an interrupted one is run again, and `swath resume` does not apply.
-- On macOS a walk of `/` reaches the Data volume twice. The firmlinked directories (`/Users`, `/Applications`,
-  `/Library`, `/private` and the others `/usr/share/firmlinks` names) are the directories under
-  `/System/Volumes/Data`, and the walk enters them by both paths: `swath list /` lists them under both names,
-  and `swath du /` counts them twice, with no warning, so its total can be about twice what the disk holds. Its
-  files have one link each, so counting a hard-linked file once does not catch it. Size each volume as its own
+- On macOS a walk of `/` (including a symbolic link to it, such as `/Volumes/Macintosh HD`) reaches the Data
+  volume twice. The firmlinked directories (`/Users`, `/Applications`, `/Library`, `/private` and the others
+  `/usr/share/firmlinks` names) are the directories under `/System/Volumes/Data`, and the walk enters them by both paths: `swath list /` lists them under both names,
+  and `swath du /` counts them twice, so its total can be about twice what the disk holds. When the walk opens
+  `System/Volumes/Data/`, the warning `firmlinks_counted_twice` names the cause and the commands below. Pruning
+  that directory with `--exclude` or stopping at it with `-x` produces no warning. Its files have one link each,
+  so counting a hard-linked file once does not catch it. Size each volume as its own
   root: `swath du -x /System/Volumes/Data` for the Data volume, which holds the users' files and the
   installed applications, and `swath du -x /` for the system volume, which stops at Data.
 - Names that are not valid UTF-8 are listed with their exact bytes: escaped in TSV and the table, in
@@ -100,5 +102,11 @@ repeat.
   inside such a root, named through a symbolic link to the root rather than below its own path, stops the
   run with an error instead of being left out of the listing.
 - A walk is not a snapshot: entries created, changed or removed while Swath walks may or may not appear. A
-  file removed during the walk is not counted as unreadable; a directory removed after the walk found it and
-  before it read it is, so the run reports incomplete and exits 3.
+  file or directory that vanishes after its parent listed it, before its stat or directory open, is no longer
+  part of the tree and does not make the listing incomplete. The report counts all such entries in `vanished`
+  and, within that total, directories (plus entries the native Linux engine could not type) in `vanished_dirs`;
+  the dataset records the latter as `coverage.vanished_dirs`. A directory moved to somewhere the walk already passed can
+  take its subtree with it, so check that count when completeness matters. A failed automount (for example,
+  under `/net` on Linux without `-x`) can return `ENOENT` and count as a vanished directory, visible in that
+  count. On Windows, a lost or replaced root remains an open error rather than counting its remaining
+  directories as vanished.

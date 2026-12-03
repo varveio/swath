@@ -104,10 +104,16 @@ frontier (in memory or spill) and parts encoded after a gap in the ordinals are 
 part up to 99,999 and stops (exit 1, `cause` `part_limit`, not resumable: the part size and row cap are in
 the identity, so a resume would stop at the same part); its journal and parts are kept, and the run starts
 over with a larger `--part-size` ([parquet-output.md](parquet-output.md)). Its readers accept a manifest of every dataset within the limit:
-`dataset.ManifestLimits` sizes the manifest for 100,000 parts with keys up to 4,096 bytes (about 1.1 GiB),
+`reader.Limits` (`dataset.ManifestLimits`) sizes the manifest for 100,000 parts with keys up to 4,096 bytes (about 1.1 GiB),
 where the seekparquet module's default (64 MiB) would refuse, for example, 30,000 one-row parts of 1,024-byte
 keys (about 82 MB). `TestManifestLimitsReadSwathsLargest` proves the sizing by arithmetic from a measured part
-entry, reads a 3,000-part manifest within it, and shows a smaller limit refusing the same manifest.
+entry, reads a 3,000-part manifest within it, and shows a smaller limit refusing the same manifest. Every
+reader of a Swath dataset opens with them: `swath show`, `du --from-dataset`, `--seed-from`, the `reader`
+package's opens when the caller leaves the limits zero (and so `view` and `refresh`; `TestOpenDefaultsToLimits`),
+and the replay server. A local tree's keys may be longer than 4,096 bytes, so its manifest can pass the limit
+within 100,000 parts; publication encodes the manifest (`dataset.EncodeManifest`) and refuses one past the limit
+rather than write a dataset its readers refuse (exit 1, `cause` `manifest_limit`, not resumable, as `part_limit`;
+`TestManifestPastLimitsRefused`).
 
 **The promise:**
 - On a static source, recovery is byte-identical to an uninterrupted run when no part was cut by time;

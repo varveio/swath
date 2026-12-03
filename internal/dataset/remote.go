@@ -385,7 +385,7 @@ func PublishRemote(ctx context.Context, ws *os.Root, r *Remote, meta Meta, parts
 		return rc, fmt.Errorf("%w: %w", ErrCommitUnresolved, ErrCandidateMismatch)
 	case b == nil:
 		var err error
-		if b, err = EncodeJSON(newManifest(meta, parts, func(_ int, p Part) string { return p.Path })); err != nil {
+		if b, err = EncodeManifest(newManifest(meta, parts, func(_ int, p Part) string { return p.Path })); err != nil {
 			return rc, err
 		}
 	}

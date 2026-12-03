@@ -325,7 +325,9 @@ the files that had no value for it ([Apparent and allocated bytes](totals.md#app
 
 On macOS the firmlinked directories (`/Users`, `/Applications`, `/Library`, ...) are the directories under
 `/System/Volumes/Data`, and a walk of `/` enters them by both paths, so `swath du /` counts the Data volume
-twice, with no warning. Size each volume as its own root:
+twice. When the walk opens `System/Volumes/Data/`, the warning `firmlinks_counted_twice` names this cause and
+the commands to use. An `--exclude` that prunes it, or `-x` that stops at Data, produces no warning. Size each
+volume as its own root:
 
 ```bash
 swath du -x /System/Volumes/Data

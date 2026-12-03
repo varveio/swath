@@ -101,7 +101,7 @@ jobs:
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           echo "go-xos legs: $matrix"
 
-  # Self-tests of the Python scripts that no Go job runs: the OSV image policy (synthetic
+  # Self-tests of the scripts that no Go job runs: the OSV image policy (synthetic
   # fixtures keep its fail-closed parsing of scanner JSON and Ubuntu USN groups under the
   # per-commit gate without downloading a scanner database or building an image), the
   # release notes base selector, provider-conformance campaign, evidence and ledger tools,
@@ -118,6 +118,10 @@ jobs:
 
       - name: OSV image-policy self-test
         run: python3 ./scripts/ci/osv-image-policy.py --self-test
+
+      # Ubuntu provides Bash 4+, Python 3, GNU tar and sha256sum.
+      - name: Release assets self-test
+        run: ./scripts/ci/release-assets.sh --self-test
 
       - name: Release notes base self-test
         run: python3 scripts/ci/release-notes-base.py --self-test
@@ -387,7 +391,7 @@ jobs:
       # Preserve the license gate when a PR does not build the packaged images.
       - name: Linked-module license gate
         if: needs.changes.outputs.go == 'true' && needs.changes.outputs.images != 'true'
-        run: ./notices.sh "$RUNNER_TEMP/THIRD_PARTY_NOTICES"
+        run: ./notices.sh "$RUNNER_TEMP/release-notices"
 
       # The Go images, built as release.yml builds them but compiled here rather than promoted
       # from release archives: both architectures of each target (no push), then the

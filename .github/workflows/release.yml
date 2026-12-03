@@ -369,7 +369,9 @@ jobs:
         run: ./scripts/ci/release-assets.sh stage "$VERSION" "$RUNNER_TEMP/release-bin" release-assets
 
       # Syft reads each Go binary's embedded module list, so the SBOM names the modules
-      # linked into every shipped binary, for every target, and no test-only module.
+      # linked into every shipped binary, for every target, and no test-only module. Keep one
+      # release-wide SPDX file: both archive sets share the release and module version, and
+      # the binary-count check below proves the union includes every shipped command.
       # The action's default Syft lags Syft's releases, so syft-version names one; a release
       # tag also pins the action's installer to that tag. Hand-bumped: Dependabot does not
       # track this input.
@@ -627,6 +629,22 @@ jobs:
           cosign sign --yes "ghcr.io/${GITHUB_REPOSITORY}-replay@${REPLAY_DIGEST}"
           ./scripts/ci/release-assets.sh verify-signed "$VERSION" release-assets
 
+      - name: List archive attestation subjects
+        id: archive-subjects
+        run: |
+          set -euo pipefail
+          archives=$(./scripts/ci/release-assets.sh list-archives "$VERSION")
+          {
+            echo 'names<<EOF'
+            printf '%s\n' "$archives"
+            echo 'EOF'
+            echo 'paths<<EOF'
+            while IFS= read -r archive; do
+              printf 'release-assets/%s\n' "$archive"
+            done <<< "$archives"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
       # Attestations answer a different question from the signatures above: not "are
       # these the bytes that were signed" but "which workflow, in which repo, at which
       # commit, produced this" — SLSA v1.0 build provenance, verifiable with `gh
@@ -636,8 +654,7 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
         with:
           subject-path: |
-            release-assets/swath-${{ env.VERSION }}-*.tar.gz
-            release-assets/swath-${{ env.VERSION }}-*.zip
+            ${{ steps.archive-subjects.outputs.paths }}
             release-assets/SHA256SUMS
 
       # actions/attest-build-provenance@v4
@@ -662,8 +679,7 @@ jobs:
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e
         with:
           subject-path: |
-            release-assets/swath-${{ env.VERSION }}-*.tar.gz
-            release-assets/swath-${{ env.VERSION }}-*.zip
+            ${{ steps.archive-subjects.outputs.paths }}
           sbom-path: release-assets/swath-${{ env.VERSION }}.spdx.json
 
       # Created as a DRAFT. `gh release create` publishes the release and then uploads
@@ -696,6 +712,7 @@ jobs:
       # execute.
       - name: Self-verify the published release
         env:
+          ARCHIVES: ${{ steps.archive-subjects.outputs.names }}
           GH_TOKEN: ${{ github.token }}
           DIGEST: ${{ steps.image.outputs.digest }}
           REPLAY_DIGEST: ${{ steps.replay-image.outputs.digest }}
@@ -740,9 +757,9 @@ jobs:
           gh attestation verify "oci://ghcr.io/${GITHUB_REPOSITORY}-replay@${REPLAY_DIGEST}" \
             --repo "$GITHUB_REPOSITORY"
           gh attestation verify release-verify/SHA256SUMS --repo "$GITHUB_REPOSITORY"
-          for archive in release-verify/swath-"${VERSION}"-*.tar.gz release-verify/swath-"${VERSION}"-*.zip; do
-            gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY"
-          done
+          while IFS= read -r archive; do
+            gh attestation verify "release-verify/$archive" --repo "$GITHUB_REPOSITORY"
+          done <<< "$ARCHIVES"
           echo "::endgroup::"
 
       # The rolling tags move last, after every image is signed, attested and has passed

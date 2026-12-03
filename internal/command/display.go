@@ -708,6 +708,9 @@ func statsLines(r *inventory.Report, brokenPipe bool, n nouns, detail bool) []st
 		took = time.Duration(r.Timings.WallMs) * time.Millisecond
 	}
 	head := closingCount(r, n) + " in " + elapsed(took)
+	if sr := r.SourceReport(); sr != nil && sr.Coverage.VanishedDirs != nil && *sr.Coverage.VanishedDirs > 0 {
+		head += sep + vanishedDirsText(*sr.Coverage.VanishedDirs)
+	}
 	if fetched := r.Output.RowsFetched; took >= rateMin && fetched > 0 {
 		head += sep + count(int64(float64(fetched)/took.Seconds()+0.5)) + " " + n.rate
 	}
@@ -723,6 +726,10 @@ func statsLines(r *inventory.Report, brokenPipe bool, n nouns, detail bool) []st
 		lines = append(lines, closingDetail(r)...)
 	}
 	return lines
+}
+
+func vanishedDirsText(n int64) string {
+	return count(n) + " " + plural(n, "directory vanished", "directories vanished")
 }
 
 // saved says a dataset run stopped with parts kept for swath resume.

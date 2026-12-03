@@ -268,6 +268,24 @@ func (m Manifest) MarshalJSON() ([]byte, error) {
 	return seekparquet.MarshalManifest(sm)
 }
 
+// EncodeManifest is m as publication writes it (EncodeJSON), refused when
+// it is past ManifestLimits (ErrManifestTooLarge).
+func EncodeManifest(m Manifest) ([]byte, error) {
+	b, err := EncodeJSON(m)
+	if err == nil && int64(len(b)) > ManifestLimits.ManifestBytes {
+		return nil, fmt.Errorf("%w: %d parts make %d bytes, more than the %d its readers accept (their boundary keys are long)",
+			ErrManifestTooLarge, len(m.Parts), len(b), ManifestLimits.ManifestBytes)
+	}
+	return b, err
+}
+
+// ErrManifestTooLarge: a manifest past ManifestLimits, which publication
+// refuses rather than write a dataset its readers refuse. Only a local
+// tree's keys, longer than reader.ManifestKeyBytes, reach it within
+// MaxParts. As ErrPartLimit, a resume would reach it again: the run is not
+// resumable (exit 1, class fatal, cause manifest_limit).
+var ErrManifestTooLarge = errors.New("the dataset's manifest is past its limit")
+
 // UnmarshalJSON reads a SeekParquet manifest as the module parses it
 // (strictly, its version one this build reads, within ManifestLimits),
 // with extensions.swath, when present, at version reader.MetadataVersion.
@@ -323,10 +341,14 @@ type Scope struct {
 // point-in-time snapshot: entries that changed while it ran may or may not
 // be in it.
 type Coverage struct {
-	Complete   bool     `json:"complete"`    // the listing reached the end of the scope, and unreadable is 0
-	StopReason string   `json:"stop_reason"` // "end_of_scope" (the end of the scope reached), or why it stopped early
-	Unreadable int64    `json:"unreadable"`  // entries missing because they could not be read
-	Exclusions []string `json:"exclusions"`
+	Complete   bool   `json:"complete"`    // the listing reached the end of the scope, and unreadable is 0
+	StopReason string `json:"stop_reason"` // "end_of_scope" (the end of the scope reached), or why it stopped early
+	Unreadable int64  `json:"unreadable"`  // entries missing because they could not be read
+	// VanishedDirs is local only, including zero; absent in older datasets.
+	// It counts directories or entries of unknown type gone during the walk,
+	// which do not make coverage incomplete.
+	VanishedDirs *int64   `json:"vanished_dirs,omitempty"`
+	Exclusions   []string `json:"exclusions"`
 
 	// OwnOutputExclusions names the run's own output directories by listing key.
 	OwnOutputExclusions []string `json:"own_output_exclusions,omitempty"`
@@ -436,7 +458,13 @@ func Publish(out string, meta Meta, parts []Part, commit func(install func() err
 		return err
 	}
 	m.PublishedAt = time.Now().UTC()
-	install := func() error { return writeJSON(out, ManifestName, m) }
+	install := func() error {
+		b, err := EncodeManifest(m)
+		if err != nil {
+			return err
+		}
+		return Replace(filepath.Join(out, ManifestName), b, Durable)
+	}
 	if commit == nil {
 		commit = func(install func() error) error { return install() }
 	}

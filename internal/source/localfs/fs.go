@@ -83,8 +83,9 @@ type Stats struct {
 	OpenErrors       int64    `json:"open_errors"`
 	ReadErrors       int64    `json:"read_errors"`
 	StatErrors       int64    `json:"stat_errors"`
-	Vanished         int64    `json:"vanished"` // gone between listing and stat
-	Changed          int64    `json:"changed"`  // type changed between listing and stat; dropped
+	Vanished         int64    `json:"vanished"`      // all entries gone between the parent's listing and stat or directory open
+	VanishedDirs     int64    `json:"vanished_dirs"` // subset of Vanished: directories or unresolved native Linux entries; not added again in Errors
+	Changed          int64    `json:"changed"`       // type changed between listing and stat; dropped
 	ReadlinkErrors   int64    `json:"readlink_errors"`
 	Skipped          int64    `json:"skipped_outputs"`             // entries left out as the run's own output (Options.Skip)
 	Unsafe           int64    `json:"unsafe_dirs"`                 // a directory replaced by a symlink before open
@@ -115,6 +116,9 @@ type Stats struct {
 	// Handles count the entries read through a handle of their own
 	// (Windows). The report has them at the links tier only (IsZero).
 	Handles Handles `json:"entry_handles,omitzero"`
+	// FirmlinksCountedTwice is 0 or 1: a macOS walk of / opened
+	// System/Volumes/Data/ and warned. It counts no error or byte total.
+	FirmlinksCountedTwice int64 `json:"firmlinks_counted_twice"`
 	// unreadTo is the Expand's emitter, told what it did not read (unread);
 	// nil when the emitter takes no reports.
 	unreadTo source.Unreader
@@ -132,6 +136,7 @@ type DirOpens struct {
 	Redescents int64 `json:"redescents"` // opens attempted from an ancestor, more than one name down
 	Refused    int64 `json:"refused"`    // directories the limit did not keep for their subdirectories
 	// Failed counts the opens that failed, by reason, as LongPaths.Failed.
+	// not_found includes vanished directories: a failed open, not unreadable.
 	Failed   map[string]int64 `json:"failed,omitempty"`
 	PeakKept int64            `json:"peak_kept"` // the most descriptors of kept directories at once
 	MaxKept  int64            `json:"max_kept"`  // the limit on them (keepLimit)
@@ -318,6 +323,8 @@ func (s *Stats) add(o *Stats) {
 	s.ReadErrors += o.ReadErrors
 	s.StatErrors += o.StatErrors
 	s.Vanished += o.Vanished
+	s.VanishedDirs += o.VanishedDirs
+	s.FirmlinksCountedTwice += o.FirmlinksCountedTwice
 	s.Changed += o.Changed
 	s.ReadlinkErrors += o.ReadlinkErrors
 	s.Skipped += o.Skipped
@@ -399,10 +406,11 @@ type Provider struct {
 	volumeDev bool
 	mu        sync.Mutex
 	stats     Stats
-	// warn tells the user of a directory left out (Open's warn); nil
+	// warn tells the user of provider warnings (Open's warn); nil
 	// outside a run. warnMu serialises the workers' calls.
-	warn   func(code, msg string)
-	warnMu sync.Mutex
+	warn            func(code, msg string)
+	warnMu          sync.Mutex
+	firmlinksWarned sync.Once // the Data-volume warning, once per walk
 	// space is the root's filesystem space, measured once (spaceOnce):
 	// nil when the measurement failed or the platform has none. rootInfo
 	// is the root New found, so a root replaced since is not measured.
@@ -608,13 +616,21 @@ func (p *Provider) readFailed(r Range, st *Stats, err error) {
 
 // statFailed counts an entry left out because its stat failed (path names
 // it), unless it vanished: an entry gone is no longer part of the tree.
-func (p *Provider) statFailed(key, path string, st *Stats, err error) {
+func (p *Provider) statFailed(key, path string, maybeDir bool, st *Stats, err error) {
 	if errors.Is(err, fs.ErrNotExist) {
-		st.note(&st.Vanished, path, err)
+		st.vanish(maybeDir)
 		return
 	}
 	st.note(&st.StatErrors, path, err)
 	p.unread(st, key, unreadReason(err))
+}
+
+// vanish counts an entry no longer in the tree, without an unread or sample.
+func (s *Stats) vanish(maybeDir bool) {
+	s.Vanished++
+	if maybeDir {
+		s.VanishedDirs++
+	}
 }
 
 // emit classifies rows for the shared tree walker and prepares child ranges
@@ -751,7 +767,7 @@ func (p *Provider) portableRows(ctx context.Context, r Range, f *os.File, ents [
 				if d.IsDir() {
 					key += "/"
 				}
-				p.statFailed(key, path, st, err)
+				p.statFailed(key, path, d.IsDir(), st, err)
 				continue
 			}
 			switch {

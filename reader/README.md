@@ -36,6 +36,9 @@ digest (`CodeManifestMismatch` otherwise) and whose `initial_manifest_sha256` mu
 (`SemanticError` of `KindMetadata` otherwise). `manifest.json` is the listing as first written: one with
 `initial_manifest_sha256` or `refreshed_ranges`, such as a later snapshot copied over it, is refused the same way
 whichever snapshot is asked for. `Open` and `OpenDir` verify no lineage and open the selected manifest as it is.
+A zero `opt.Limits.ManifestBytes` is `Limits()`'s, which opens every manifest Swath writes: about 1.1 GiB, where
+SeekParquet's default (64 MiB) refuses, for example, 30,000 parts of 1,024-byte keys. A program that opens a Swath dataset through SeekParquet directly
+passes `Limits()` in `OpenOptions.Limits`.
 `OpenDirSnapshot` opens its directory once and reads both manifests and every part through that handle until
 `Close`, so a directory put at the path meanwhile is never read.
 A missing `manifest.json`, or a snapshot whose manifest is not there, matches `fs.ErrNotExist` (preserving
@@ -134,7 +137,7 @@ null, so count the null and absent values before calling a sum complete.
 
 A row's offset is its zero-based position among the rows of its key. A row cursor
 `(key, offset)` continues after that row: at offset + 1 of the same key, then at the next key
-([SeekParquet PAGE-1](https://github.com/varveio/seekparquet/blob/go/v0.2.0/spec/format-1.md#page-1)).
+([SeekParquet PAGE-1](https://github.com/varveio/seekparquet/blob/go/v0.4.0/spec/format-1.md#page-1)).
 A cursor is always a row's: `Cursor{Key: k}` is the cursor after row 0 of `k`, not "after key
 `k`". To skip every row of `k`, use an exclusive key bound (`seekparquet.Span` with `Start` = `k`
 and `StartExclusive`), which also skips the rest of a versions group. An offset is valid only

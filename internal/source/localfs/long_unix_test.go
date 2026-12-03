@@ -272,7 +272,7 @@ func TestKeyTooLong(t *testing.T) {
 // there leaves its listing whole. Opened again from the root (no
 // descriptor kept), it refuses each: a symbolic link to the same directory
 // (symlink, unsafe_dirs), a file (not_directory) and nothing there
-// (not_found, open_errors), naming the level refused. The directory itself
+// (not_found, vanished_dirs). Errors name the level refused. The directory itself
 // replaced is refused either way. Each refusal counts as a directory that
 // could not be opened.
 func TestLongPathSwaps(t *testing.T) {
@@ -331,16 +331,23 @@ func TestLongPathSwaps(t *testing.T) {
 						}
 						return
 					}
-					unsafe, open := int64(0), int64(1)
+					unsafe, open, vanished := int64(0), int64(1), int64(0)
 					if c.reason == "symlink" {
 						unsafe, open = 1, 0
 					}
+					if c.reason == "not_found" {
+						open, vanished = 0, 1
+					}
 					if len(x.rows) != 0 || len(x.kids) != 0 || st.Unsafe != unsafe || st.OpenErrors != open ||
+						st.Vanished != vanished || st.VanishedDirs != vanished ||
 						st.LongPaths.Failed[c.reason] != 1 || len(st.LongPaths.Failed) != 1 || st.DirOpens.Failed[c.reason] != 1 {
 						t.Fatalf("%d rows, %d children, unsafe %d, open errors %d, long_paths %+v, dir_opens %+v, samples %.200q",
 							len(x.rows), len(x.kids), st.Unsafe, st.OpenErrors, st.LongPaths, st.DirOpens, st.Samples)
 					}
-					if want := fmt.Sprintf("level %d below the root", c.at+1); !kept && !strings.Contains(st.Samples[0], want) {
+					if vanished > 0 && len(st.Samples) != 0 {
+						t.Fatalf("vanished directory has error samples: %q", st.Samples)
+					}
+					if want := fmt.Sprintf("level %d below the root", c.at+1); !kept && vanished == 0 && !strings.Contains(st.Samples[0], want) {
 						t.Fatalf("sample %.200q, want %q", st.Samples[0][len(st.Samples[0])-120:], want)
 					}
 				})

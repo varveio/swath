@@ -9,5 +9,5 @@ This distribution bundles third-party dependencies under their own licenses.
 Those dependencies and their licenses are inventoried in a generated notices file,
 which — not this file — is the authoritative attribution record for bundled
 third-party code. The release archives and container images carry
-THIRD_PARTY_NOTICES, generated from the Go modules linked into swath and
-swath-replay (notices.sh).
+THIRD_PARTY_NOTICES, generated from the Go modules linked into each archive
+set's commands (swath, or swath-s3check and swath-replay) by notices.sh.

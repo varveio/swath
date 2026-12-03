@@ -317,6 +317,7 @@ type Coverage struct {
 	Exclusions          []string        // left out by design (an output directory inside a listed tree)
 	OwnOutputExclusions []string        // excluded keys of the run’s own output directories
 	Unreadable          int64           // entries missing from the listing because they could not be read
+	VanishedDirs        *int64          // local only: vanished directories or entries whose type was unknown
 	Complete            bool            // the listing reached the end of its scope and read every entry (Unreadable 0)
 	StopReason          string          // StopEndOfScope, or why it stopped early (StopMaxKeys)
 }

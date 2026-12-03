@@ -44,7 +44,8 @@ timeout without progress), `stuck` (the stall timeout: the run stops), `stacks` 
 under the source's prefix, or `swath du --from-dataset`'s), `coverage_unknown` (`swath du --from-dataset`: a
 manifest that does not say whether its listing completed), `anonymous_credentials_ignored` (`--anonymous` with credentials in the environment),
 `tls_unverified` (`--no-verify-ssl`), `namespace_unread` (Azure Blob: listed as flat), `directory_too_large` (a
-local directory left out), `lock_unenforced`, `durable_spill_off`, `unresumable_not_marked`,
+local directory left out), `firmlinks_counted_twice` (a macOS walk of `/` opened `System/Volumes/Data/`),
+`lock_unenforced`, `durable_spill_off`, `unresumable_not_marked`,
 `seed_from_cuts_refused`, `seed_from_unavailable` (a resume without its `--seed-from` prior), `encoders_limited`,
 `spill_not_removed`, `spill_in_memory` (spill on `tmpfs`), and for a committed dataset whose aftermath failed:
 `run_report_unwritten`, `cuts_unwritten`, `commit_marker_unwritten`, `aftermath_unfinished`; and
