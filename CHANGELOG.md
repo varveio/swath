@@ -193,8 +193,10 @@ Notable changes per release. The human summary of the current release is in the
   The two existing container images keep using their archived binaries; `swath-s3check` has no image
   ([install](docs/install.md#install-a-release)) (#646).
 - A local directory that vanishes after its parent listed it, before stat or open, no longer makes the
-  listing incomplete. The report's `vanished` total includes it; `vanished_dirs` counts the subset of
-  directories or entries of unknown type, also recorded as `coverage.vanished_dirs` in local datasets (#754).
+  listing incomplete. The report's `vanished` total includes it; `vanished_dirs` counts the directories among
+  them, also recorded as `coverage.vanished_dirs` in local datasets: a directory moved to where the walk
+  already passed takes its subtree with it (#754). A missing walk root, and a lost drive or share on Windows,
+  stay errors.
 - Listing Cloudflare R2 by key ranges, with `--s3-listing range` or with `--s3-compat s3` or `b2` on an R2 host
   (which `auto` lists so), is refused (exit 2) by every command but `swath diag list` and `swath diag count`,
   which list so with the warning `range_listing_unordered`. R2 does not list keys in byte order, and
