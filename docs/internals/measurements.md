@@ -64,6 +64,13 @@ Ceph RGW 19.2.0 ran a build of the same commit at 20:18 UTC: conforms 20, deviat
 emulation. The published page cites these nine runs; for the eight local stores the table above is the runs it
 cited before them.
 
+**SILO, 2026-12-03.** After SILO joined the workflow (`3ad00cc4`), it ran alone on `main` (run 47071968198, the
+receipt started at 09:02 UTC and recording `devel` with that commit's hash), in `pgsty/silo@sha256:c20d1123…`
+(`RELEASE.2026-11-12T00-00-00Z`, 44e848f): conforms 21, deviates 3 (all silent: `start-after-in-folder`,
+`delimiter-paginated`, `order-random`), differs 1 (`key-charset`), skipped 1 (`long-key-bounds`), 1,951 check
+requests (1,734 PUTs), everything deleted; the same outcomes as the pinned MinIO image, and those of its
+expectations file. The published page cites this run.
+
 ## S3-compatible store conformance (`swath-s3check`, 2026-11-29)
 
 The runs the published page showed until 2026-11-30; its Ceph RGW row was one of them until the rerun above. This section also keeps

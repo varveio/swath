@@ -31,6 +31,7 @@ bucket and a versioned one.
 | Cloudflare R2 | 2026-11-30 18:18 | `0.5.0-rc.1.0.20261130181024-236af7b952b8` | not disclosed | an account endpoint, region `auto`; one bucket (no versioning) |
 | Tigris | 2026-11-30 17:59 | `0.5.0-rc.1.0.20261130174332-ea8aac278523` | not disclosed | `t3.storage.dev`, region `auto`; a scratch bucket, and one with versioning on |
 | MinIO | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | `cgr.dev/chainguard/minio@sha256:869ca3178831…` | scratch and versioned buckets |
+| SILO | 2026-12-03 09:02 | `devel (3ad00cc402a9)` | `RELEASE.2026-11-12T00-00-00Z`, `pgsty/silo@sha256:c20d112390b9…` | scratch and versioned buckets |
 | SeaweedFS | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | 4.55, `chrislusf/seaweedfs@sha256:7ca46aeae2f2…` | the default filer store; scratch and versioned buckets |
 | versitygw | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | 1.11.0, `versity/versitygw@sha256:8319a530d08d…` | the POSIX backend; scratch and versioned buckets |
 | Garage | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | 2.1.0, `dxflrs/garage@sha256:4c9b34c113e6…` | SQLite metadata, one node; one bucket (no versioning) |
@@ -50,7 +51,9 @@ workflow on `main`, on GitHub's `ubuntu-latest` runners, with the build that wor
 `5fa9d1c4bc39f1bb0095f0a886b0da62a648924f` (`devel` and that hash); each image is the one
 `scripts/ci/s3check-local.sh` pins, and every outcome matched the store's expectations file in
 `scripts/ci/s3check-expect/`. Ceph RGW ran a build of the same commit, from an arm64 Linux host that ran the image
-(amd64) under emulation.
+(amd64) under emulation. SILO ran later, alone, in a run of the same workflow on `main`, with its build of the commit
+`3ad00cc402a9c1c7510e9e7e805ffbfdf74b4a68`, which adds SILO to the workflow and changes no check; its outcomes
+matched its expectations file too.
 
 <!-- provenance:end -->
 
@@ -77,6 +80,7 @@ it, another listing of the check, whose tokens did not repeat, left them out.
 | [Cloudflare R2](#cloudflare-r2) | a prefix matches keys by their NFC form (silent); 2 spellings of `Å` and 4 random-corpus keys missing (silent); not byte order: `a.jpg` after `a.jpg.orig`, keys sorted by their NFC form (stop) | keys at or before the bound returned (stop) | ✓ | a prefix matches folders by their NFC form, and a folder of two spellings is listed once (silent); keys, common prefixes and a folder's marker not in byte order (stop); one listing answers 500 (not judged) | not run: no versioning | `If-Match` on a missing key is 412, not 404 (stop) |
 | [Tigris](#tigris) | ✓ | ✓ | at `max-keys` 2, with and without a delimiter, keys missing (silent); a continuation token already followed, and a key sent twice (stop); `max-keys` 1500 answers 1,001 keys (minor) | at `max-keys` 1, a folder's marker answered alone and marked final, its keys missing (silent) | at `max-keys` 3 and 1, entries missing (silent) | ✓ |
 | [MinIO](#minio) | 2 random-corpus keys missing (silent) | start-after a folder's name: an empty page marked final, the folder's keys missing (silent); `long-key-bounds` skipped: 1,024-byte keys refused | ✓ | at `max-keys` 1, the page after a common prefix empty and final, 6 entries missing; a folder with its marker, 2 keys missing (silent) | ✓ | ✓ |
+| [SILO](#silo) | 2 random-corpus keys missing (silent) | start-after a folder's name: an empty page marked final, the folder's keys missing (silent); `long-key-bounds` skipped: 1,024-byte keys refused | ✓ | at `max-keys` 1, the page after a common prefix empty and final, 6 entries missing; a folder with its marker, 2 keys missing (silent) | ✓ | ✓ |
 | [Ceph RGW](#ceph-rgw), RADOS | an invalid-UTF-8 prefix echoed raw, not XML (stop) | ✓ | tokens holding control characters, not XML (stop) | ✓ | the echoed `KeyMarker` unencoded, not XML (stop) | `If-Match` with the quoted ETag, and on a missing key, is 412 (stop) |
 | [SeaweedFS](#seaweedfs) 4.55 | `d//x` listed as `d/x`, and 13 random-corpus keys as 11 others (silent); a 1,024-byte key answers 503 (not judged); `prefix-invalid-utf8` skipped: an invalid-UTF-8 prefix answers 500 (not judged) | `long-key-bounds` skipped: 1,024-byte keys answer 503 | ✓ | ✓ | ✓ | ✓ |
 | [versitygw](#versitygw) 1.11.0 | `d//x` listed as `d/x`, and 13 random-corpus keys as 11 others (silent); a key holding NUL answers 500 (not judged) | `long-key-bounds` skipped: 1,024-byte keys refused | at `max-keys` 2, with and without a delimiter, keys missing (silent); a continuation token already followed, and a key sent twice (stop) | ✓ | a key holding a control character listed with U+FFFD in its place: its entries missing, others listed (silent) | ✓ |
@@ -189,6 +193,12 @@ it refused that way. MinIO documents two of these limits
 a maximum of 255 for "each ``/`` separated segment of an object name", which the checks' 1,024-byte keys exceed (a
 long last segment), with 1,024 for the name itself; and "On Unix-like operating systems, objects with a path name
 of ``.``, ``..``, or ``/`` return an error of ``file access denied``."
+
+### SILO
+
+SILO, formerly `pgsty/minio`, is a community fork of MinIO. The pinned SILO and MinIO builds have the same verdict
+and severity on every check, and the same differences from AWS. The `start-after` defect is tracked in
+[pgsty/silo#363](https://github.com/pgsty/silo/issues/363).
 
 ### Ceph RGW
 
