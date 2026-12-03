@@ -187,8 +187,14 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
 
-      - name: Assert exact tag SHA checkout
-        run: test "$(git rev-parse HEAD)" = "$(git rev-parse "${GITHUB_SHA}^{commit}")"
+      # Go derives the main module version from local tags. A SHA-only shallow checkout
+      # stamps a pseudo-version; fetch just this tag, keeping the build checkout shallow.
+      - name: Fetch the release tag and assert exact tag SHA checkout
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "${GITHUB_SHA}^{commit}")"
+          test "$(git rev-parse "refs/tags/${GITHUB_REF_NAME}^{commit}")" = "$(git rev-parse HEAD)"
 
       # actions/setup-go@v7
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -209,6 +215,14 @@ jobs:
             want="$cmd $VERSION ($GITHUB_SHA)"
             echo "$got"
             test "$got" = "$want" || { echo "::error::$cmd --version is '$got', want '$want'"; exit 1; }
+          done
+          # Read build info without executing cross-target binaries: every command on every target.
+          for binary in "$RUNNER_TEMP"/release-bin/*/*; do
+            got=$(go version -m "$binary" | awk '$1 == "mod" && $2 == "github.com/varveio/swath" { print $3 }')
+            test "$got" = "v$VERSION" || {
+              echo "::error::$binary main module version is '$got', want 'v$VERSION'"
+              exit 1
+            }
           done
 
       - name: Stage release assets
@@ -234,6 +248,19 @@ jobs:
         env:
           SYFT_SOURCE_NAME: swath
           SYFT_SOURCE_VERSION: ${{ needs.source.outputs.version }}
+          # Only Go binaries live here. The generic PE cataloger adds duplicate Windows
+          # packages with UNKNOWN versions because these commands have no PE version resources.
+          SYFT_SELECT_CATALOGERS: go
+
+      - name: Verify the SBOM main module version
+        env:
+          VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          jq -e --arg version "v$VERSION" '
+            all(.packages[]; .versionInfo != "UNKNOWN") and
+            ([.packages[] | select(.name == "github.com/varveio/swath")] |
+             length > 0 and all(.[]; .versionInfo == $version))
+          ' "release-assets/swath-${VERSION}.spdx.json"
 
       - name: Write SHA256SUMS for release assets
         env:

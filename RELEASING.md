@@ -40,6 +40,8 @@ implementation's last release was v0.3.2; it is no longer on `main` and is prese
 - **The binaries are checked against it.** The build job fails unless each linux/amd64
   binary prints exactly `swath X.Y.Z (<commit>)`, `swath-replay X.Y.Z (<commit>)` or
   `swath-s3check X.Y.Z (<commit>)`, and the publish job checks the same of each pushed image digest.
+  It also requires `vX.Y.Z` in every target binary's Go main-module build info and in the SBOM's
+  `github.com/varveio/swath` packages, so scanners can match the shipped bytes to the release.
 
 ## What the pipeline produces
 
