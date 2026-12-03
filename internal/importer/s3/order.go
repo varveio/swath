@@ -78,12 +78,10 @@ func (o *orderer) push(r Row) error {
 func (o *orderer) closeGroup() error {
 	g := o.group
 	if len(g) > 1 {
-		slices.SortStableFunc(g, func(a, b Row) int { return compareVersions(&a.Data, &b.Data) })
-		for i := 1; i < len(g); i++ {
-			if g[i].Data.VersionID == g[i-1].Data.VersionID {
-				return fmt.Errorf("%w: key %.64q, version ID %q", importer.ErrDuplicateVersion, g[i].Key, g[i].Data.VersionID)
-			}
+		if id, ok := repeatedVersion(g); ok {
+			return fmt.Errorf("%w: key %.64q, version ID %q", importer.ErrDuplicateVersion, g[0].Key, id)
 		}
+		slices.SortStableFunc(g, func(a, b Row) int { return compareVersions(&a.Data, &b.Data) })
 	}
 	for _, r := range g {
 		if err := o.push(r); err != nil {
@@ -93,6 +91,31 @@ func (o *orderer) closeGroup() error {
 	clear(g)
 	o.group = g[:0]
 	return nil
+}
+
+// repeatedVersion is a version ID two of a key's rows share, wherever
+// they are among its rows: compareVersions puts two rows of one ID apart
+// when their times or latest flags differ.
+func repeatedVersion(g []Row) (string, bool) {
+	if len(g) <= 8 {
+		for i := range g {
+			for j := range i {
+				if g[i].Data.VersionID == g[j].Data.VersionID {
+					return g[i].Data.VersionID, true
+				}
+			}
+		}
+		return "", false
+	}
+	seen := make(map[string]struct{}, len(g))
+	for i := range g {
+		id := g[i].Data.VersionID
+		if _, ok := seen[id]; ok {
+			return id, true
+		}
+		seen[id] = struct{}{}
+	}
+	return "", false
 }
 
 // flush hands on the rows held back: the last group and the last batch.

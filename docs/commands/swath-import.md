@@ -18,8 +18,8 @@ S3 Inventory writes a bucket's objects, daily or weekly, as CSV, Parquet or ORC 
 (schema `swath/s3-objects/v1`), or with `--all-versions` every version and delete marker
 (`swath/s3-versions/v1`), sorted by key, in parts, with a `cuts.txt` that `swath list --seed-from` takes. The
 inventory's fields that the schema has no column for (`is_multipart_uploaded`, `replication_status`,
-`encryption_status`, the object lock fields, `intelligent_tiering_access_tier`, `bucket_key_status`) are extra
-columns after the schema's, when the report has them; readers that check the schema ignore them. Its other
+`encryption_status`, the object lock fields, `intelligent_tiering_access_tier`, `bucket_key_status`,
+`intelligent_tiering_reference_date`) are extra columns after the schema's, when the report has them; readers that check the schema ignore them. Its other
 columns are dropped and named in the report.
 
 SOURCE is the report's `manifest.json`, or the directory that holds it, local or `s3://BUCKET/PATH`. A local
@@ -30,7 +30,10 @@ manifest's size and MD5.
 What the dataset holds:
 
 - A current-objects import keeps each key's latest version unless it is a delete marker. A report of all
-  versions is needed for `--all-versions`; a version or delete-marker entry without its flags fails it.
+  versions is needed for `--all-versions`; a version or delete-marker entry without its flags fails it. In
+  either mode, an empty `IsLatest` or `IsDeleteMarker` in a report that has the field fails the import.
+- Every entry is checked, also one a current-objects import leaves out, in every mode. A CSV report's values
+  must be as S3 writes them: a size in digits, a time in RFC 3339 with its offset, a flag `true` or `false`.
 - Keys in a CSV report are percent-decoded once (a literal `+` stays `+`); a malformed escape, a key that is
   not UTF-8, an empty key or one over 1,024 bytes fails the import, as does an entry of another bucket. A key
   listed twice (or a version twice) fails it too: the import never chooses between two entries.
@@ -144,7 +147,12 @@ swath list s3://logs --seed-from bucket-inventory -o logs-listing
 
 ## Exit status
 
-0 when the dataset is committed; 1 when the import failed and wrote nothing; 2 for a usage error.
+0 when the dataset is committed; 1 when the import failed; 2 for a usage error.
+
+An import that fails before it commits leaves no dataset at the destination: what it staged, spooled or
+encoded is removed, and a dataset it was to replace is left as it was. The `--report` file is written last,
+after the commit, and also when the import fails. So a failed import can still write its report, and a
+report that cannot be written exits 1 though the dataset is committed.
 
 ## See also
 

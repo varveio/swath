@@ -5,9 +5,11 @@ package importer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -72,5 +74,117 @@ func TestRouteExpr(t *testing.T) {
 		if !strings.HasSuffix(lines[i], fmt.Sprintf(",%d", want)) {
 			t.Errorf("key %q: %q, want bucket %d", k, lines[i], want)
 		}
+	}
+}
+
+// TestRunIgnoresDuckDBRC: a ~/.duckdbrc whose statement prints a result
+// does not reach what the runner parses: Sample, Partition, SortTo and
+// Transcode read their own output only.
+func TestRunIgnoresDuckDBRC(t *testing.T) {
+	bin := needDuckDB(t)
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, ".duckdbrc"), []byte("SELECT 1 AS startup;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	ctx := context.Background()
+	d, err := FindDuckDB(ctx, bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	d.Temp = filepath.Join(dir, "duckdb")
+	s := Session{Threads: 1, Memory: MinMemory}
+	src := "SELECT key FROM (VALUES ('c'), ('a'), ('d'), ('b')) t(key)"
+	if keys, err := d.Sample(ctx, s, src, 2); err != nil || len(keys) != 1 {
+		t.Fatalf("Sample: %q, %v", keys, err)
+	}
+	byBucket, err := d.Partition(ctx, s, src, []string{"b"}, filepath.Join(dir, "spool"))
+	if err != nil || len(byBucket) != 2 || byBucket[0][0].Rows != 2 || byBucket[1][0].Rows != 2 {
+		t.Fatalf("Partition: %+v, %v", byBucket, err)
+	}
+	if n, err := d.SortTo(ctx, s, src, filepath.Join(dir, "sorted.parquet")); err != nil || n != 4 {
+		t.Fatalf("SortTo: %d, %v", n, err)
+	}
+	if n, err := d.Transcode(ctx, s, src, filepath.Join(dir, "transcoded.parquet")); err != nil || n != 4 {
+		t.Fatalf("Transcode: %d, %v", n, err)
+	}
+	// The init files are the runs' own, removed after them.
+	if m, _ := filepath.Glob(filepath.Join(d.Temp, "duckdb-init-*")); len(m) != 0 {
+		t.Fatalf("init files left: %q", m)
+	}
+}
+
+// TestParseStats: a COPY's statistics are its header's three columns and
+// a whole record for every file; a header alone is no file (a COPY of no
+// rows that wrote none), while no output, a header without a column, or a
+// record cut short or not a number is an error, never fewer files.
+func TestParseStats(t *testing.T) {
+	const header = "filename,count,file_size_bytes,footer_size_bytes\n"
+	got, err := parseStats([]byte(header + "a.parquet,3,100,10\nb.parquet,0,113,101\n"))
+	if want := []Copied{{"a.parquet", 3, 100}, {"b.parquet", 0, 113}}; err != nil || !slices.Equal(got, want) {
+		t.Fatalf("%+v, %v; want %+v", got, err, want)
+	}
+	if got, err := parseStats([]byte(header)); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("header alone: %+v, %v; want no files", got, err)
+	}
+	for name, out := range map[string]string{
+		"no output": "",
+		// Numbers everywhere: a column missing is refused as missing, not
+		// as another column's value that does not parse.
+		"no filename":          "count,file_size_bytes\n1,2\n",
+		"no count":             "filename,file_size_bytes\n7,2\n",
+		"no file_size_bytes":   "filename,count\n7,1\n",
+		"a record cut short":   header + "a.parquet,3,100,10\nb.parquet,4\n",
+		"a count not a number": header + "a.parquet,x,100,10\n",
+	} {
+		if got, err := parseStats([]byte(out)); !errors.Is(err, ErrDuckDB) {
+			t.Errorf("%s: %+v, %v; want ErrDuckDB", name, got, err)
+		}
+	}
+}
+
+// TestCopyNoRows: duckdb's statistics of a COPY of no rows, as the runner
+// reads them: Partition writes no file (no bucket), SortTo and Transcode
+// one file of no rows.
+func TestCopyNoRows(t *testing.T) {
+	bin := needDuckDB(t)
+	ctx := context.Background()
+	d, err := FindDuckDB(ctx, bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	d.Temp = filepath.Join(dir, "duckdb")
+	s := Session{Threads: 1, Memory: MinMemory}
+	src := "SELECT key FROM (VALUES ('a')) t(key) WHERE false"
+	if byBucket, err := d.Partition(ctx, s, src, []string{"m"}, filepath.Join(dir, "spool")); err != nil || len(byBucket) != 0 {
+		t.Fatalf("Partition: %+v, %v", byBucket, err)
+	}
+	if n, err := d.SortTo(ctx, s, src, filepath.Join(dir, "sorted.parquet")); err != nil || n != 0 {
+		t.Fatalf("SortTo: %d, %v", n, err)
+	}
+	if n, err := d.Transcode(ctx, s, src, filepath.Join(dir, "transcoded.parquet")); err != nil || n != 0 {
+		t.Fatalf("Transcode: %d, %v", n, err)
+	}
+}
+
+// TestRefuse: a check that fails in SQL (Refuse) is ErrMalformed, with
+// its message and without duckdb's; any other failure is ErrDuckDB.
+func TestRefuse(t *testing.T) {
+	bin := needDuckDB(t)
+	ctx := context.Background()
+	d, err := FindDuckDB(ctx, bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Temp = t.TempDir()
+	s := Session{Threads: 1, Memory: MinMemory}
+	_, err = d.Run(ctx, s, "SELECT CASE WHEN k = 'x' THEN "+Refuse("'key ' || k")+" ELSE k END FROM (VALUES ('a'), ('x')) t(k);\n")
+	if !errors.Is(err, ErrMalformed) || errors.Is(err, ErrDuckDB) || err.Error() != "malformed inventory entry: key x" {
+		t.Fatalf("%v; want ErrMalformed: key x", err)
+	}
+	if _, err := d.Run(ctx, s, "SELECT nope;\n"); !errors.Is(err, ErrDuckDB) || errors.Is(err, ErrMalformed) {
+		t.Fatalf("%v; want ErrDuckDB", err)
 	}
 }

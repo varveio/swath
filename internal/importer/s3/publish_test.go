@@ -1,0 +1,183 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package s3
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/objfile"
+	"github.com/varveio/swath/objfile/s3/s3fake"
+)
+
+// TestManifestKey: an s3:// SOURCE's key names the manifest as given: a
+// .json itself, else the manifest.json under it, a "//" in it kept.
+func TestManifestKey(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                         "manifest.json",
+		"daily/reports":            "daily/reports/manifest.json",
+		"daily/reports/":           "daily/reports/manifest.json",
+		"daily//reports/":          "daily//reports/manifest.json",
+		"daily//reports":           "daily//reports/manifest.json",
+		"daily/reports/other.json": "daily/reports/other.json",
+	} {
+		if got := manifestKey(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestLocalManifestLimit: a local manifest over maxManifestBytes is
+// refused as a remote one is, before it is parsed.
+func TestLocalManifestLimit(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "manifest.json")
+	if err := os.WriteFile(p, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(p, maxManifestBytes+1); err != nil { // sparse
+		t.Fatal(err)
+	}
+	if _, _, err := Load(context.Background(), p, SourceOptions{}); !errors.Is(err, objfile.ErrTooLarge) {
+		t.Fatalf("%v; want objfile.ErrTooLarge", err)
+	}
+}
+
+// TestRedacted: credentials in SOURCE or OUT reach neither the error nor
+// the report.
+func TestRedacted(t *testing.T) {
+	local := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1)})
+	for _, o := range []Options{
+		{Source: "s3://user:secret@bucket/manifest.json", Out: filepath.Join(t.TempDir(), "out")},
+		{Source: "s3://user:secret@bucket/daily/", Out: filepath.Join(t.TempDir(), "out")},
+		{Source: local, Out: "az://acct/c/out?sv=1&sig=secret", Remote: &inventory.RemoteOutput{Location: "az://acct/c/out?sv=1&sig=secret"}},
+		{Source: local, Out: "s3://user:secret@out/ds", Remote: &inventory.RemoteOutput{Location: "s3://user:secret@out/ds"}},
+	} {
+		rep, err := Run(context.Background(), o)
+		if err == nil {
+			t.Fatalf("%+v: no error", o)
+		}
+		b, jerr := json.Marshal(rep)
+		if jerr != nil {
+			t.Fatal(jerr)
+		}
+		if strings.Contains(err.Error(), "secret") || strings.Contains(string(b), "secret") {
+			t.Errorf("a credential is shown:\nerror: %v\nreport: %s", err, b)
+		}
+		if rep.Source == "" || rep.Output == "" {
+			t.Errorf("the report names no source or output: %s", b)
+		}
+	}
+}
+
+// remoteImport is an import of a local inventory into s3://out/ds at a
+// fake bucket served by h (which hands what it does not answer to dst).
+func remoteImport(t *testing.T, h http.Handler) (*Report, error) {
+	t.Helper()
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "none"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "none"))
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	src := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("b", 2)}, []string{cur("c", 3)})
+	return Run(context.Background(), Options{Source: src, Out: "s3://out/ds", Workers: 2, PartSize: 1,
+		Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: srv.URL, Region: "us-east-1"}})
+}
+
+// TestLostRace: when another run's manifest lands first, this run's parts
+// are deleted, but for any the winner's manifest names; the winner's parts
+// stay. The winner, another import's dataset made to name one of this
+// run's parts too, is created as this run's manifest creation arrives.
+func TestLostRace(t *testing.T) {
+	other := s3fake.New("out")
+	if _, err := remoteImport(t, other); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := other.Get("ds/" + dataset.ManifestName)
+	var theirs []string
+	for _, n := range other.Names() {
+		if strings.HasPrefix(n, "ds/"+dataset.DataDir+"/") {
+			theirs = append(theirs, n)
+		}
+	}
+	dst := s3fake.New("out")
+	var winner []byte
+	var ours []string // this run's parts at the race
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && r.URL.Path == "/out/ds/"+dataset.ManifestName && winner == nil {
+			for _, n := range dst.Names() {
+				ours = append(ours, strings.TrimPrefix(n, "ds/"))
+			}
+			if len(ours) < 2 {
+				t.Errorf("%d parts uploaded; the race needs two", len(ours))
+			}
+			for _, n := range theirs {
+				o, _ := other.Get(n)
+				dst.Put(n, o.Data)
+			}
+			winner = []byte(strings.Replace(string(m.Data), `"`+strings.TrimPrefix(theirs[0], "ds/")+`"`, `"`+ours[0]+`"`, 1))
+			if keep := dataset.ManifestParts(winner); !keep[ours[0]] {
+				t.Errorf("the winner's manifest does not name %s: %v", ours[0], keep)
+			}
+			dst.Put("ds/"+dataset.ManifestName, winner)
+		}
+		dst.ServeHTTP(w, r)
+	})
+	_, err := remoteImport(t, h)
+	if !errors.Is(err, dataset.ErrLostRace) {
+		t.Fatalf("%v; want dataset.ErrLostRace", err)
+	}
+	want := append([]string{"ds/" + ours[0], "ds/" + dataset.ManifestName}, theirs...)
+	slices.Sort(want)
+	if got := dst.Names(); !slices.Equal(got, want) {
+		t.Fatalf("left %q, want %q: this run's other parts deleted, the winner's manifest and parts kept", got, want)
+	}
+	if m, _ := dst.Get("ds/" + dataset.ManifestName); string(m.Data) != string(winner) {
+		t.Fatalf("the winner's manifest was replaced: %s", m.Data)
+	}
+}
+
+// TestCommitUnresolved: a manifest creation neither confirmed nor refuted
+// (it fails, and so does its read-back) may still stand: no part of the
+// run is deleted.
+func TestCommitUnresolved(t *testing.T) {
+	dst := s3fake.New("out")
+	manifest := "ds/" + dataset.ManifestName
+	var creating atomic.Bool
+	dst.SetFault(func(op, name string, after bool) int {
+		switch {
+		case name != manifest:
+		case op == s3fake.OpCreate:
+			creating.Store(true)
+			return http.StatusInternalServerError
+		case creating.Load(): // the read-back
+			return http.StatusForbidden
+		}
+		return 0
+	})
+	_, err := remoteImport(t, dst)
+	if !errors.Is(err, dataset.ErrCommitUnresolved) {
+		t.Fatalf("%v; want dataset.ErrCommitUnresolved", err)
+	}
+	var parts int
+	for _, n := range dst.Names() {
+		if strings.HasPrefix(n, "ds/"+dataset.DataDir+"/") {
+			parts++
+		}
+	}
+	if parts < 2 {
+		t.Fatalf("%d parts left of the run (%q): an unresolved commit's parts were deleted", parts, dst.Names())
+	}
+}

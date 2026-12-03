@@ -190,9 +190,10 @@ type entry struct {
 
 // rules are what an entry must satisfy, and how it is normalized, for the
 // dataset: its bucket the inventory's, its key under the declared prefix,
-// a current-objects import keeping only latest non-delete-marker entries,
-// a versions import requiring both flags and nulling a delete marker's
-// size. Verbatim rows (a dataset part's, read back) are only checked.
+// its flags not null where the inventory has them, a current-objects
+// import keeping only latest non-delete-marker entries, a versions import
+// requiring both flags and nulling a delete marker's size. Verbatim rows
+// (a dataset part's, read back) are only checked.
 type rules struct {
 	bucket   string
 	prefix   string
@@ -212,10 +213,12 @@ func (r *rules) apply(e *entry, verbatim bool) (bool, error) {
 	}
 	o := &e.row.Data
 	if !r.versions {
-		if e.hasLatestCol && (e.latestNull || !o.IsLatest) {
-			return false, nil
-		}
-		if e.hasMarkerCol && !e.markerNull && o.DeleteMarker {
+		switch {
+		case e.hasLatestCol && e.latestNull:
+			return false, fmt.Errorf("%w: key %.64q: is_latest is null", importer.ErrMalformed, e.row.Key)
+		case e.hasMarkerCol && e.markerNull:
+			return false, fmt.Errorf("%w: key %.64q: is_delete_marker is null", importer.ErrMalformed, e.row.Key)
+		case e.hasLatestCol && !o.IsLatest, e.hasMarkerCol && o.DeleteMarker:
 			return false, nil
 		}
 		o.VersionID, o.IsLatest, o.DeleteMarker = "", false, false

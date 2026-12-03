@@ -69,10 +69,14 @@ func FindDuckDB(ctx context.Context, bin string) (*Duck, error) {
 	return &Duck{Path: path, Version: m[0]}, nil
 }
 
+// MinMemory is the least memory a run is given, whatever its Session
+// asks.
+const MinMemory = 64 << 20
+
 // Session is a run's settings.
 type Session struct {
 	Threads  int
-	Memory   int64  // bytes
+	Memory   int64  // bytes (at least MinMemory)
 	Ordered  bool   // preserve_insertion_order: a sorted COPY keeps its order
 	TempName string // the run's spill directory under Duck.Temp ("": Temp itself)
 }
@@ -80,10 +84,15 @@ type Session struct {
 // maxStderr bounds the duckdb error text kept for a failure.
 const maxStderr = 16 << 10
 
-// Run runs sql in a fresh duckdb and returns what it printed (CSV).
+// Run runs sql in a fresh duckdb and returns what it printed (CSV). The
+// session starts from an empty init file, not the user's ~/.duckdbrc,
+// whose statements would print into the output; HOME is kept, so the
+// extensions installed there load. A failure an entry's check raised
+// (Refuse) is ErrMalformed.
 func (d *Duck) Run(ctx context.Context, s Session, sql string) ([]byte, error) {
 	var pre strings.Builder
-	fmt.Fprintf(&pre, "SET threads=%d;\nSET memory_limit='%dMB';\nSET preserve_insertion_order=%t;\nSET enable_progress_bar=false;\n", max(1, s.Threads), max(64, s.Memory>>20), s.Ordered)
+	fmt.Fprintf(&pre, "SET threads=%d;\nSET memory_limit='%dMB';\nSET preserve_insertion_order=%t;\nSET enable_progress_bar=false;\n", max(1, s.Threads), max(MinMemory, s.Memory)>>20, s.Ordered)
+	initDir := os.TempDir()
 	if d.Temp != "" {
 		t := d.Temp
 		if s.TempName != "" {
@@ -95,18 +104,25 @@ func (d *Duck) Run(ctx context.Context, s Session, sql string) ([]byte, error) {
 			return nil, err
 		}
 		fmt.Fprintf(&pre, "SET temp_directory=%s;\n", Quote(t))
+		initDir = d.Temp
 	}
 	if d.orc {
 		pre.WriteString("LOAD orc;\n")
 	}
-	cmd := exec.CommandContext(ctx, d.Path, "-batch", "-bail", "-csv")
+	rc, err := os.CreateTemp(initDir, "duckdb-init-*.sql")
+	if err != nil {
+		return nil, fmt.Errorf("%w: its init file: %v", ErrDuckDB, err)
+	}
+	_ = rc.Close()
+	defer os.Remove(rc.Name())
+	cmd := exec.CommandContext(ctx, d.Path, "-batch", "-init", rc.Name(), "-bail", "-csv")
 	procGroup(cmd)
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Stdin = strings.NewReader(pre.String() + sql)
 	var stdout bytes.Buffer
 	stderr := &capped{max: maxStderr}
 	cmd.Stdout, cmd.Stderr = &stdout, stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	if ctx.Err() != nil {
 		return nil, context.Cause(ctx)
 	}
@@ -115,10 +131,23 @@ func (d *Duck) Run(ctx context.Context, s Session, sql string) ([]byte, error) {
 		if msg == "" {
 			msg = strings.TrimSpace(stdout.String())
 		}
+		if _, what, ok := strings.Cut(msg, refused); ok {
+			what, _, _ = strings.Cut(what, "\n")
+			return nil, fmt.Errorf("%w: %s", ErrMalformed, what)
+		}
 		return nil, fmt.Errorf("%w: %v: %s", ErrDuckDB, err, msg)
 	}
 	return stdout.Bytes(), nil
 }
+
+// refused starts the message of an entry's check that failed in SQL
+// (Refuse): Run reads it back as ErrMalformed.
+var refused = ErrMalformed.Error() + ": "
+
+// Refuse is an SQL expression that fails the statement with what (an SQL
+// string expression): an inventory entry that cannot be imported, which
+// Run returns as ErrMalformed.
+func Refuse(what string) string { return "error(" + Quote(refused) + " || " + what + ")" }
 
 // capped keeps the first max bytes written to it.
 type capped struct {
@@ -201,7 +230,14 @@ type Copied struct {
 	Bytes int64
 }
 
-// parseStats reads a COPY's RETURN_STATS output (CSV with a header).
+// statsColumns are the RETURN_STATS columns parseStats reads.
+var statsColumns = []string{"filename", "count", "file_size_bytes"}
+
+// parseStats reads a COPY's RETURN_STATS output: CSV with a header that
+// names statsColumns, then a record for each file written. A COPY of no
+// rows that writes no file (PARTITION_BY) prints the header alone; no
+// output at all, a header without those columns, or a record cut short or
+// not a number is an error, never fewer files.
 func parseStats(out []byte) ([]Copied, error) {
 	r := csv.NewReader(bytes.NewReader(out))
 	r.FieldsPerRecord = -1
@@ -216,23 +252,28 @@ func parseStats(out []byte) ([]Copied, error) {
 	for i, h := range recs[0] {
 		at[h] = i
 	}
-	fi, ci, bi := at["filename"], at["count"], at["file_size_bytes"]
-	if _, ok := at["filename"]; !ok {
-		return nil, fmt.Errorf("%w: COPY statistics without filename: %v", ErrDuckDB, recs[0])
+	var idx [3]int
+	for i, c := range statsColumns {
+		j, ok := at[c]
+		if !ok {
+			return nil, fmt.Errorf("%w: COPY statistics without %s: %q", ErrDuckDB, c, recs[0])
+		}
+		idx[i] = j
 	}
-	var out2 []Copied
-	for _, rec := range recs[1:] {
+	fi, ci, bi := idx[0], idx[1], idx[2]
+	copied := []Copied{}
+	for i, rec := range recs[1:] {
 		if len(rec) <= max(fi, ci, bi) {
-			continue
+			return nil, fmt.Errorf("%w: COPY statistics: record %d has %d fields, the header %d", ErrDuckDB, i+1, len(rec), len(recs[0]))
 		}
 		n, err1 := strconv.ParseInt(rec[ci], 10, 64)
 		b, err2 := strconv.ParseInt(rec[bi], 10, 64)
 		if err := errors.Join(err1, err2); err != nil {
-			return nil, fmt.Errorf("%w: COPY statistics: %v", ErrDuckDB, err)
+			return nil, fmt.Errorf("%w: COPY statistics: record %d: %v", ErrDuckDB, i+1, err)
 		}
-		out2 = append(out2, Copied{Path: rec[fi], Rows: n, Bytes: b})
+		copied = append(copied, Copied{Path: rec[fi], Rows: n, Bytes: b})
 	}
-	return out2, nil
+	return copied, nil
 }
 
 // sampleRows is the keys sampled a bucket: enough that the tiles' ends

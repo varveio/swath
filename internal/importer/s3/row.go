@@ -30,6 +30,8 @@ type Object struct {
 	Multipart, HasMultipart     bool
 	RetainUntil                 int64
 	HasRetainUntil              bool
+	TieringRefDate              int64
+	HasTieringRefDate           bool
 	Replication, Encryption     string
 	LockMode, LegalHold         string
 	TieringTier, BucketKeyState string
@@ -59,6 +61,7 @@ const (
 	fTiering
 	fBucketKey
 	fChecksumAlgorithm
+	fTieringRefDate
 	nFields
 )
 
@@ -101,6 +104,8 @@ var fields = [nFields]fieldSpec{
 	fTiering:           {name: "intelligent_tiering_access_tier", aliases: []string{"intelligenttieringaccesstier"}, extra: "intelligent_tiering_access_tier"},
 	fBucketKey:         {name: "bucket_key_status", aliases: []string{"bucketkeystatus"}, extra: "bucket_key_status"},
 	fChecksumAlgorithm: {name: "checksum_algorithm", aliases: []string{"checksumalgorithm"}},
+	fTieringRefDate: {name: "intelligent_tiering_reference_date", aliases: []string{"intelligenttieringreferencedate"}, kind: kindTime,
+		extra: "intelligent_tiering_reference_date"},
 }
 
 // compact is a column name as fieldOf compares it.
@@ -136,6 +141,7 @@ var extraColumns = func() []schema.Column[Object] {
 		{Spec: schema.Spec{Name: "object_lock_legal_hold_status", Type: schema.String}, Str: str(func(o *Object) string { return o.LegalHold })},
 		{Spec: schema.Spec{Name: "intelligent_tiering_access_tier", Type: schema.String}, Str: str(func(o *Object) string { return o.TieringTier })},
 		{Spec: schema.Spec{Name: "bucket_key_status", Type: schema.String}, Str: str(func(o *Object) string { return o.BucketKeyState })},
+		{Spec: schema.Spec{Name: "intelligent_tiering_reference_date", Type: schema.TimestampMicros}, Int: func(o *Object) (int64, bool) { return o.TieringRefDate, o.HasTieringRefDate }},
 	}
 }()
 

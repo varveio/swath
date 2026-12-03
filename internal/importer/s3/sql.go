@@ -14,11 +14,17 @@ import (
 
 // sourceSQL is a SELECT of the inventory's files as the dataset's
 // columns, by their output names: the key (a CSV key percent-decoded once,
-// a malformed escape an error), each time as UTC epoch microseconds, the
-// rest as read with "" null. A current-objects import keeps only latest
-// entries that are not delete markers. The Go side (rules) normalizes
-// again and checks every value.
-func sourceSQL(inv *Inventory, files []string, gzipped bool, versions bool) string {
+// a malformed escape refused), each time as UTC epoch microseconds, the
+// rest as read with "" null. A CSV value is read as the Go reader reads it
+// (csvTypes): any other is refused. The Go side (rules) checks again every
+// row the SELECT returns.
+//
+// current, when not nil, is a current-objects import's rules: the SELECT
+// keeps only latest entries that are not delete markers. An entry it drops
+// never reaches the Go side, so it is checked here as the Go reader and
+// rules.apply would check it (dropped); an entry it keeps is checked as it
+// is written (its values' casts) and read back.
+func sourceSQL(inv *Inventory, files []string, gzipped bool, current *rules) string {
 	var from string
 	col := func(i int) string { return importer.Ident(inv.Columns[i]) }
 	switch inv.Format {
@@ -46,59 +52,103 @@ func sourceSQL(inv *Inventory, files []string, gzipped bool, versions bool) stri
 	}
 	csv := inv.Format == FormatCSV
 	var exprs []string
+	var at [nFields]string // each field's expression, "" when absent
+	var malformed []string // a CSV value's check (WHEN ... THEN refuse)
 	for i, f := range inv.fieldAt {
 		if f < 0 {
 			continue
 		}
 		c := col(i)
-		var e, name string
-		switch f {
-		case fKey:
-			name = "key"
+		e, name := "NULLIF("+c+", '')", fields[f].name
+		switch k := fields[f].kind; {
+		case f == fKey:
+			name, e = "key", c
+			if csv {
+				// A malformed escape, or a key that decodes to bytes that
+				// are not UTF-8 (url_decode's own failure, not an entry's).
+				e = fmt.Sprintf("CASE WHEN contains(regexp_replace(%[1]s, '%%[0-9A-Fa-f]{2}', '', 'g'), '%%') THEN %[2]s "+
+					"ELSE coalesce(TRY(url_decode(%[1]s)), CASE WHEN %[1]s IS NOT NULL THEN %[3]s END) END",
+					c, importer.Refuse("'percent-encoding in key ' || "+c), importer.Refuse("'key is not UTF-8: ' || "+c))
+			}
+		case csv && k != kindString:
+			t := csvTypes[k]
+			e = fmt.Sprintf("CASE WHEN NULLIF(%[1]s, '') IS NULL THEN NULL WHEN %[2]s THEN CAST(%[1]s AS %[3]s) ELSE %[4]s END",
+				c, fmt.Sprintf(t.shape, c), t.typ, refuseValue(name, c))
+			malformed = append(malformed, fmt.Sprintf("WHEN NULLIF(%[1]s, '') IS NOT NULL AND NOT (%[2]s AND TRY_CAST(%[1]s AS %[3]s) IS NOT NULL) THEN %[4]s",
+				c, fmt.Sprintf(t.shape, c), t.typ, refuseValue(name, c)))
+		case k == kindTime: // a TIMESTAMP, read as it is: a cast would apply the session's time zone
 			e = c
-			if csv {
-				e = fmt.Sprintf("CASE WHEN contains(regexp_replace(%[1]s, '%%[0-9A-Fa-f]{2}', '', 'g'), '%%') THEN error('malformed percent-encoding in key: ' || %[1]s) ELSE url_decode(%[1]s) END", c)
-			}
-		case fLastModified, fRetainUntil:
+		case k == kindInt, k == kindBool:
+			e = fmt.Sprintf("CAST(%s AS %s)", c, csvTypes[k].typ)
+		}
+		at[f] = "(" + e + ")"
+		switch f {
+		case fLastModified:
 			name = "last_modified"
-			if f == fRetainUntil {
-				name = fields[f].extra
-			}
-			if csv {
-				e = fmt.Sprintf("epoch_us(CAST(NULLIF(%s, '') AS TIMESTAMPTZ))", c)
-			} else {
-				e = fmt.Sprintf("epoch_us(%s)", c)
-			}
 		case fSize:
 			name = "size"
-			e = fmt.Sprintf("CAST(%s AS BIGINT)", nullEmpty(c, csv))
-		case fIsLatest, fIsDeleteMarker, fMultipart:
-			name = fields[f].name
-			e = fmt.Sprintf("CAST(%s AS BOOLEAN)", nullEmpty(c, csv))
 		case fETag:
-			name, e = "etag", nullEmpty(c, true)
-		default:
-			name, e = fields[f].name, nullEmpty(c, true)
+			name = "etag"
+		}
+		if fields[f].kind == kindTime {
+			e = "epoch_us(" + e + ")"
 		}
 		exprs = append(exprs, e+" AS "+importer.Ident(name))
 	}
 	sql := "SELECT " + strings.Join(exprs, ", ") + " FROM " + from
-	if !versions && inv.present[fIsLatest] {
-		cond := "is_latest"
-		if inv.present[fIsDeleteMarker] {
-			cond += " AND NOT coalesce(is_delete_marker, false)"
-		}
-		sql = "SELECT * FROM (" + sql + ") WHERE " + cond
+	if current == nil || current.versions || !inv.present[fIsLatest] {
+		return sql
 	}
-	return sql
+	return sql + " WHERE " + dropped(at, malformed, current)
 }
 
-// nullEmpty is c with "" null, for a string column (or a CSV field).
-func nullEmpty(c string, str bool) string {
-	if !str {
-		return c
+// dropped is a current-objects import's filter: true for a latest entry
+// that is not a delete marker; false for any other, once it passes what
+// the Go reader and rules.apply check (in their order: its values, its
+// key, its bucket, the prefix, its flags), refused when it does not. A
+// CASE tries a row's WHENs in order and the first that holds decides: an
+// entry kept is decided by the first (and checked downstream), every
+// other is checked by the rest.
+func dropped(at [nFields]string, malformed []string, r *rules) string {
+	key, keep := at[fKey], at[fIsLatest]
+	if m := at[fIsDeleteMarker]; m != "" {
+		keep += " AND NOT " + m
 	}
-	return "NULLIF(" + c + ", '')"
+	what := func(s string) string {
+		return importer.Refuse(fmt.Sprintf("'key ' || left(%s, 64) || %s", key, importer.Quote(s)))
+	}
+	w := []string{"CASE WHEN " + keep + " THEN true"}
+	w = append(w, malformed...)
+	w = append(w,
+		fmt.Sprintf("WHEN %[1]s IS NULL OR %[1]s = '' THEN %[2]s", key, importer.Refuse("'empty key'")),
+		fmt.Sprintf("WHEN strlen(%s) > %d THEN %s", key, MaxKeyBytes, what(fmt.Sprintf(": over %d bytes", MaxKeyBytes))))
+	if b := at[fBucket]; b != "" && r.bucket != "" {
+		w = append(w, fmt.Sprintf("WHEN %s <> %s THEN %s", b, importer.Quote(r.bucket), what(" is listed in another bucket than the inventory's")))
+	}
+	if p := r.prefix; p != "" {
+		w = append(w, fmt.Sprintf("WHEN encode(%s)[1:%d] <> %s THEN %s", key, len(p), importer.Blob(p), what(" is outside the inventory's prefix")))
+	}
+	w = append(w, fmt.Sprintf("WHEN %s IS NULL THEN %s", at[fIsLatest], what(": is_latest is null")))
+	if m := at[fIsDeleteMarker]; m != "" {
+		w = append(w, fmt.Sprintf("WHEN %s IS NULL THEN %s", m, what(": is_delete_marker is null")))
+	}
+	return strings.Join(append(w, "ELSE false END"), " ")
+}
+
+// csvTypes are how a CSV value of each kind but a string is read, as the
+// Go reader reads it (strconv.ParseInt, parseTime, parseBool): the shape
+// its text must have (a format of the column), then its cast. "" is null;
+// any other text is refused, where a cast alone would read 1.5 as 2, t as
+// true, or a time without its offset in the session's time zone.
+var csvTypes = map[fieldKind]struct{ shape, typ string }{
+	kindInt:  {`regexp_full_match(%s, '[+-]?[0-9]+')`, "BIGINT"},
+	kindTime: {`regexp_full_match(%s, '[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})')`, "TIMESTAMPTZ"},
+	kindBool: {`lower(%s) IN ('true', 'false')`, "BOOLEAN"},
+}
+
+// refuseValue refuses column c's value for field name.
+func refuseValue(name, c string) string {
+	return importer.Refuse(importer.Quote(name+" ") + " || " + c)
 }
 
 // gzipped reports whether path starts with the gzip magic.

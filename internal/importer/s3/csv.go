@@ -116,8 +116,10 @@ func (c *csvReader) record() error {
 				if k < 0 {
 					// A quoted line feed: the field goes on in the next line.
 					c.buf = append(c.buf, '\n')
-					if err := c.readLine(); err != nil {
+					if err := c.readLine(); errors.Is(err, io.EOF) {
 						return fmt.Errorf("%w: %s: line %d: a quoted field is not closed", importer.ErrMalformed, c.name, start)
+					} else if err != nil {
+						return fmt.Errorf("%s: line %d: %w", c.name, start, err)
 					}
 					continue
 				}
@@ -144,12 +146,18 @@ func (c *csvReader) record() error {
 			continue
 		}
 		k := bytes.IndexByte(c.buf[i:], ',')
+		end := i + k
 		if k < 0 {
-			c.fields = append(c.fields, c.buf[i:])
+			end = len(c.buf)
+		}
+		if bytes.IndexByte(c.buf[i:end], '"') >= 0 {
+			return fmt.Errorf("%w: %s: line %d: a quote in a field that is not quoted", importer.ErrMalformed, c.name, c.line)
+		}
+		c.fields = append(c.fields, c.buf[i:end])
+		if k < 0 {
 			return nil
 		}
-		c.fields = append(c.fields, c.buf[i:i+k])
-		i += k + 1
+		i = end + 1
 	}
 }
 
@@ -240,6 +248,9 @@ func (c *csvReader) fill(e *entry, ar *arena) error {
 		case fRetainUntil:
 			o.RetainUntil, err = parseTime(v)
 			o.HasRetainUntil = err == nil
+		case fTieringRefDate:
+			o.TieringRefDate, err = parseTime(v)
+			o.HasTieringRefDate = err == nil
 		case fStorageClass:
 			o.StorageClass = ar.str(v)
 		case fChecksumAlgorithm:

@@ -19,6 +19,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/source"
 )
 
@@ -78,7 +79,7 @@ func (im *job) sortByRange(ctx context.Context, direct bool) ([]*run, *RangeStat
 			return nil, st, err
 		}
 	}
-	src := sourceSQL(im.inv, paths, gz, im.opt.AllVersions)
+	src := sourceSQL(im.inv, paths, gz, &im.rules)
 	whole := importer.Session{Threads: im.workers, Memory: duckBudget, TempName: "route"}
 
 	var splitters []string
@@ -90,7 +91,7 @@ func (im *job) sortByRange(ctx context.Context, direct bool) ([]*run, *RangeStat
 		case im.opt.SeedFrom != "":
 			cuts, file, err := inventory.DatasetCuts(im.opt.SeedFrom, source.Locator{Kind: "s3", Container: im.inv.Bucket})
 			if err != nil {
-				return nil, st, fmt.Errorf("--seed-from %s: %w", im.opt.SeedFrom, err)
+				return nil, st, fmt.Errorf("--seed-from %s: %w", registry.RedactPlace(im.opt.SeedFrom), err)
 			}
 			splitters, st.SplitterSource, st.SeedCutsFile = importer.SeedSplitters(cuts, n), "seed", file
 		default:
@@ -132,6 +133,9 @@ func (im *job) sortByRange(ctx context.Context, direct bool) ([]*run, *RangeStat
 		sort.Slice(buckets, func(a, b int) bool { return buckets[a].id < buckets[b].id })
 	}
 	defer os.RemoveAll(spool)
+	if len(buckets) == 0 { // no row routed: every entry dropped (current objects), an empty dataset
+		return nil, st, nil
+	}
 
 	// Sort jobs at once, each with its share of threads and memory; the
 	// encoders read each sorted bucket back as it lands.
@@ -302,7 +306,9 @@ func (im *job) openInput(ctx context.Context, i int) (rowReader, error) {
 		return nil, err
 	}
 	out := filepath.Join(im.scratch, fmt.Sprintf("orc-%06d-%d.parquet", i, im.seq.Add(1)))
-	n, err := d.Transcode(ctx, importer.Session{Threads: 2, Memory: 1 << 30}, sourceSQL(im.inv, []string{f.Path}, false, im.opt.AllVersions), out)
+	// Every entry, none dropped in SQL: the Go side checks and filters
+	// each, and counts them against the rows written.
+	n, err := d.Transcode(ctx, im.orcSession(), sourceSQL(im.inv, []string{f.Path}, false, nil), out)
 	if err != nil {
 		_ = os.Remove(out)
 		return nil, err
@@ -313,6 +319,14 @@ func (im *job) openInput(ctx context.Context, i int) (rowReader, error) {
 		return nil, err
 	}
 	return &stagedReader{parquetReader: rd, path: out, want: n}, nil
+}
+
+// orcSession is an ORC file's transcode: the stream path's workers read
+// up to one file each at once, so each takes its share of the workers'
+// threads and of duckBudget.
+func (im *job) orcSession() importer.Session {
+	par := max(1, min(im.workers, len(im.inv.Files)))
+	return importer.Session{Threads: max(1, im.workers/par), Memory: max(importer.MinMemory, duckBudget/int64(par))}
 }
 
 // stagedReader is a staged file's reader: it checks the rows read are

@@ -1,0 +1,503 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package s3
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/parquet-go/parquet-go"
+	"github.com/parquet-go/parquet-go/deprecated"
+	seekparquet "github.com/varveio/seekparquet/go"
+
+	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/importer"
+)
+
+// The fields of a versionsCols line, by index.
+const (
+	vBucket = iota
+	vKey
+	vID
+	vLatest
+	vMarker
+	vSize
+	vTime
+	_ // ETag
+	_ // StorageClass
+	vMultipart
+	_ // ReplicationStatus
+	vRetain
+)
+
+// verFields is a valid versionsCols entry's fields: key's version v1, not
+// latest, not a delete marker.
+func verFields(key string) []string {
+	return []string{testBucket, key, "v1", "false", "false", "1", "2026-11-30T10:00:00.000Z", "etag", "STANDARD", "false", "", ""}
+}
+
+// sortModes are the modes the entry checks must agree in: the Go reader's
+// and the two duckdb SELECTs (direct; range, routed by a sample).
+var sortModes = []string{ModeStream, ModeDirect, ModeRange}
+
+// TestEntriesChecked: a current-objects import refuses a malformed entry
+// in every mode, also one it would leave out (not latest, or a delete
+// marker), which the duckdb modes drop in SQL before the Go side sees it;
+// a CSV value is read as the Go reader reads it (no 1.5 for 2, no t for
+// true, no time without its offset).
+func TestEntriesChecked(t *testing.T) {
+	bin := needDuckDB(t)
+	set := func(i int, v string) func([]string) { return func(f []string) { f[i] = v } }
+	for _, c := range []struct {
+		name   string
+		prefix string
+		bad    []func([]string) // applied to a dropped entry (not latest)
+		marker bool             // the bad entry is a latest delete marker instead
+	}{
+		{name: "another bucket", bad: []func([]string){set(vBucket, "other")}},
+		{name: "outside the prefix", prefix: "p/", bad: []func([]string){set(vKey, "q/x")}},
+		{name: "empty key", bad: []func([]string){set(vKey, "")}},
+		{name: "1025-byte key", bad: []func([]string){set(vKey, strings.Repeat("k", MaxKeyBytes+1))}},
+		{name: "malformed escape", bad: []func([]string){set(vKey, "a%GG")}},
+		{name: "key not UTF-8", bad: []func([]string){set(vKey, "a%FF")}},
+		{name: "null is_latest", bad: []func([]string){set(vLatest, "")}},
+		{name: "null is_delete_marker", bad: []func([]string){set(vMarker, "")}},
+		{name: "null is_delete_marker of a latest entry", bad: []func([]string){set(vLatest, "true"), set(vMarker, "")}},
+		{name: "is_latest t", bad: []func([]string){set(vLatest, "t")}},
+		{name: "is_latest t of a kept entry", bad: []func([]string){set(vKey, "z"), set(vLatest, "t")}},
+		{name: "is_delete_marker 0", bad: []func([]string){set(vMarker, "0")}},
+		{name: "multipart yes", bad: []func([]string){set(vMultipart, "yes")}},
+		{name: "size not a number", bad: []func([]string){set(vSize, "notanumber")}},
+		{name: "size 1.5", bad: []func([]string){set(vSize, "1.5")}},
+		{name: "size 1.5 of a kept entry", bad: []func([]string){set(vKey, "z"), set(vLatest, "true"), set(vSize, "1.5")}},
+		{name: "size past int64", bad: []func([]string){set(vSize, "9223372036854775808")}},
+		{name: "time not a time", bad: []func([]string){set(vTime, "notadate")}},
+		{name: "time without its offset", bad: []func([]string){set(vTime, "2026-11-30T10:00:00")}},
+		{name: "time of February 30th", bad: []func([]string){set(vTime, "2026-02-30T10:00:00Z")}},
+		{name: "retain-until not a time", bad: []func([]string){set(vRetain, "x")}},
+		{name: "size not a number of a delete marker", marker: true, bad: []func([]string){set(vSize, "x")}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			good := verFields(c.prefix + "a")
+			good[vLatest] = "true"
+			bad := verFields(c.prefix + "b")
+			if c.marker {
+				bad[vLatest], bad[vMarker] = "true", "true"
+			}
+			for _, f := range c.bad {
+				f(bad)
+			}
+			src := writeInventory(t, t.TempDir(), versionsCols, []string{csvLine(good...), csvLine(bad...)})
+			for _, mode := range sortModes {
+				out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: bin, Buckets: 2, Prefix: c.prefix})
+				if !errors.Is(err, importer.ErrMalformed) {
+					t.Errorf("%s: %v; want importer.ErrMalformed", mode, err)
+				}
+				if dataset.Committed(out) {
+					t.Errorf("%s: a failed import committed a dataset", mode)
+				}
+			}
+		})
+	}
+	// The entries left out that are well formed are left out, in every
+	// mode alike: an old version, a deleted key's delete marker and its
+	// old version.
+	var lines []string
+	for _, f := range [][]string{{"a", "v2", "true", "false"}, {"a", "v1", "false", "false"}, {"b", "dm", "true", "true"}, {"b", "v0", "false", "false"}, {"c", "null", "true", "false"}} {
+		e := verFields(f[0])
+		e[vID], e[vLatest], e[vMarker] = f[1], f[2], f[3]
+		lines = append(lines, csvLine(e...))
+	}
+	src := writeInventory(t, t.TempDir(), versionsCols, lines)
+	for _, mode := range sortModes {
+		out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: bin, Buckets: 2})
+		if err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"a", "c"}) || rep.Rows != 2 {
+			t.Fatalf("%s: keys %q, %d rows", mode, got, rep.Rows)
+		}
+	}
+}
+
+// pqVersion is a Parquet inventory's row of every version, as S3
+// Inventory names and types its columns, its flags nullable.
+type pqVersion struct {
+	Bucket       string `parquet:"bucket"`
+	Key          string `parquet:"key"`
+	VersionID    string `parquet:"version_id"`
+	IsLatest     *bool  `parquet:"is_latest,optional"`
+	IsMarker     *bool  `parquet:"is_delete_marker,optional"`
+	Size         *int64 `parquet:"size,optional"`
+	LastModified *int64 `parquet:"last_modified_date,optional,timestamp(millisecond)"`
+	TieringDate  *int64 `parquet:"intelligent_tiering_reference_date,optional,timestamp(millisecond)"`
+}
+
+const pqVersionSchema = "message s3.inventory { required binary bucket (STRING); required binary key (STRING); required binary version_id (STRING); " +
+	"optional boolean is_latest; optional boolean is_delete_marker; optional int64 size; optional int64 last_modified_date (TIMESTAMP(MILLIS,true)); " +
+	"optional int64 intelligent_tiering_reference_date (TIMESTAMP(MILLIS,true)); }"
+
+func ptr[T any](v T) *T { return &v }
+
+// pqVer is a well-formed Parquet version: not latest, not a delete marker.
+func pqVer(key string) pqVersion {
+	return pqVersion{Bucket: testBucket, Key: key, VersionID: "v1", IsLatest: ptr(false), IsMarker: ptr(false), Size: ptr(int64(1)), LastModified: ptr(int64(1764496800123))}
+}
+
+// writeParquetVersions writes a one-file Parquet inventory of rows.
+func writeParquetVersions(t *testing.T, rows ...pqVersion) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	w := parquet.NewGenericWriter[pqVersion](&b)
+	if _, err := w.Write(rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "data", "f.parquet"), b.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := json.Marshal(map[string]any{"sourceBucket": testBucket, "fileFormat": "Parquet", "fileSchema": pqVersionSchema,
+		"files": []map[string]any{{"key": "inv/data/f.parquet", "size": b.Len()}}})
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), m, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// TestParquetEntriesChecked: a Parquet inventory's null flags, and an
+// entry left out that is another bucket's or has an empty key, fail a
+// current-objects import in every mode.
+func TestParquetEntriesChecked(t *testing.T) {
+	bin := needDuckDB(t)
+	good := pqVer("a")
+	good.IsLatest = ptr(true)
+	for name, bad := range map[string]func(*pqVersion){
+		"null is_latest":                          func(e *pqVersion) { e.IsLatest = nil },
+		"null is_latest of a kept entry":          func(e *pqVersion) { e.IsLatest, e.IsMarker = nil, ptr(false) },
+		"null is_delete_marker":                   func(e *pqVersion) { e.IsMarker = nil },
+		"null is_delete_marker of a latest entry": func(e *pqVersion) { e.IsLatest, e.IsMarker = ptr(true), nil },
+		"another bucket":                          func(e *pqVersion) { e.Bucket = "other" },
+		"empty key":                               func(e *pqVersion) { e.Key = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := pqVer("b")
+			bad(&e)
+			src := writeParquetVersions(t, good, e)
+			for _, mode := range sortModes {
+				out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: bin, Buckets: 2})
+				if !errors.Is(err, importer.ErrMalformed) || dataset.Committed(out) {
+					t.Errorf("%s: %v (committed %v); want importer.ErrMalformed", mode, err, dataset.Committed(out))
+				}
+			}
+		})
+	}
+}
+
+// TestNoEntryKept: an inventory whose every entry is left out (old
+// versions and delete markers) publishes an empty dataset, valid in full,
+// in every mode: streamed, sorted whole, routed by a sample, and routed by
+// a prior dataset's cuts, where no bucket receives a row.
+func TestNoEntryKept(t *testing.T) {
+	bin := needDuckDB(t)
+	seedSrc, _ := interleaved(t, 1, 3000)
+	seed, rep, err := importInto(t, seedSrc, Options{Mode: ModeStream, PartSize: 4 << 10})
+	if err != nil || rep.Cuts != "written" {
+		t.Fatalf("seed: %v, cuts %s", err, rep.Cuts)
+	}
+	var lines []string
+	for _, f := range [][]string{{"key-00010", "false", "false"}, {"key-01000", "true", "true"}, {"key-02000", "false", "false"}} {
+		e := verFields(f[0])
+		e[vLatest], e[vMarker] = f[1], f[2]
+		lines = append(lines, csvLine(e...))
+	}
+	src := writeInventory(t, t.TempDir(), versionsCols, lines)
+	for _, c := range []struct {
+		name string
+		opt  Options
+	}{
+		{"stream", Options{Mode: ModeStream}},
+		{"direct", Options{Mode: ModeDirect}},
+		{"range", Options{Mode: ModeRange, Buckets: 4}},
+		{"range seeded", Options{Mode: ModeRange, Buckets: 4, SeedFrom: seed}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			c.opt.DuckDB = bin
+			out, rep, err := importInto(t, src, c.opt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rep.Rows != 0 || rep.Parts != 0 || rep.Files != 1 || rep.Cuts != "not written: no rows" {
+				t.Fatalf("report %+v", rep)
+			}
+			if c.opt.SeedFrom != "" && (rep.Range.Splitters == 0 || rep.Range.RowsRouted != 0) {
+				t.Fatalf("range %+v: the seed did not route", rep.Range)
+			}
+			vr, err := seekparquet.ValidateDir(context.Background(), out, seekparquet.ValidateOptions{Level: seekparquet.LevelFull})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r := vr.Result(); r != seekparquet.ResultComplete {
+				t.Fatalf("validation %s: %+v", r, vr.Levels)
+			}
+			if rows := scan(t, out); len(rows) != 0 {
+				t.Fatalf("%d rows", len(rows))
+			}
+			noScratch(t, out)
+		})
+	}
+}
+
+// TestTieringReferenceDate: IntelligentTieringReferenceDate is an extra
+// column of microseconds, from CSV and Parquet, streamed and sorted.
+func TestTieringReferenceDate(t *testing.T) {
+	bin := needDuckDB(t)
+	when := time.Date(2026, 10, 1, 12, 30, 0, 250_000_000, time.UTC)
+	csvSrc := writeInventory(t, t.TempDir(), currentCols+", IntelligentTieringReferenceDate", []string{
+		csvLine(testBucket, "a", "1", "2026-11-30T10:00:00.000Z", "e", "INTELLIGENT_TIERING", "2026-10-01T12:30:00.250Z"),
+		csvLine(testBucket, "b", "2", "2026-11-30T10:00:00.000Z", "e", "STANDARD", ""),
+	})
+	pa := pqVer("a")
+	pa.IsLatest, pa.TieringDate = ptr(true), ptr(when.UnixMilli())
+	pb := pqVer("b")
+	pb.IsLatest = ptr(true)
+	pqSrc := writeParquetVersions(t, pa, pb)
+	for name, src := range map[string]string{"CSV": csvSrc, "Parquet": pqSrc} {
+		for _, mode := range []string{ModeStream, ModeRange} {
+			out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: bin, Buckets: 2})
+			if err != nil {
+				t.Fatalf("%s %s: %v", name, mode, err)
+			}
+			if !slices.Contains(rep.ExtraColumns, "intelligent_tiering_reference_date") {
+				t.Fatalf("%s %s: extra columns %q", name, mode, rep.ExtraColumns)
+			}
+			rows := scan(t, out, "intelligent_tiering_reference_date")
+			if len(rows) != 2 || rows[0].values["intelligent_tiering_reference_date"].Int64() != when.UnixMicro() ||
+				!rows[1].values["intelligent_tiering_reference_date"].IsNull() {
+				t.Fatalf("%s %s: %v", name, mode, rows)
+			}
+		}
+	}
+}
+
+// csvOf is a csvReader of text, as read from a file named f.csv.
+func csvOf(r io.Reader) *csvReader {
+	return &csvReader{name: "f.csv", br: bufio.NewReader(r)}
+}
+
+// failAfter reads its bytes, then fails with err.
+type failAfter struct {
+	r   io.Reader
+	err error
+}
+
+func (f *failAfter) Read(p []byte) (int, error) {
+	n, err := f.r.Read(p)
+	if err == io.EOF {
+		return n, f.err
+	}
+	return n, err
+}
+
+// TestCSVQuoting: a doubled quote in a quoted field is one quote; a quote
+// in a field that is not quoted is refused; a quoted field the file ends
+// in is malformed, while a read that fails inside one is that failure.
+func TestCSVQuoting(t *testing.T) {
+	c := csvOf(strings.NewReader(`"bucket","ab""cd",1` + "\n"))
+	if err := c.record(); err != nil || len(c.fields) != 3 || string(c.fields[1]) != `ab"cd` || string(c.fields[2]) != "1" {
+		t.Fatalf("%q, %v", c.fields, err)
+	}
+	for _, line := range []string{`bucket,ab"cd,1`, `bucket,1,ab"cd`, `"bucket",x"`} {
+		if err := csvOf(strings.NewReader(line + "\n")).record(); !errors.Is(err, importer.ErrMalformed) {
+			t.Errorf("%s: %v; want importer.ErrMalformed", line, err)
+		}
+	}
+	if err := csvOf(strings.NewReader("\"bucket\",\"a\nb")).record(); !errors.Is(err, importer.ErrMalformed) {
+		t.Errorf("a quoted field the file ends in: %v; want importer.ErrMalformed", err)
+	}
+	broken := errors.New("the disk is gone")
+	err := csvOf(&failAfter{strings.NewReader("\"bucket\",\"a\nb"), broken}).record()
+	if !errors.Is(err, broken) || errors.Is(err, importer.ErrMalformed) || !strings.Contains(err.Error(), "f.csv: line 1") {
+		t.Fatalf("a read failing in a quoted field: %v; want it, not importer.ErrMalformed", err)
+	}
+}
+
+// TestDuplicateVersionApart: a version ID twice among a key's rows fails,
+// wherever the order of its rows puts the two (their times differ), in a
+// key of few rows or of many.
+func TestDuplicateVersionApart(t *testing.T) {
+	v := func(id string, mtime int64) Row {
+		return Row{Key: "k", Data: Object{VersionID: id, Mtime: mtime, HasMtime: true}}
+	}
+	few := []Row{v("v1", 5), v("v2", 3), v("v1", 1)}
+	many := []Row{v("v1", 50)}
+	for i := range 10 {
+		many = append(many, v(fmt.Sprintf("x%d", i), int64(40-i)))
+	}
+	many = append(many, v("v1", 1))
+	for name, rows := range map[string][]Row{"few": few, "many": many} {
+		o := orderer{versions: true, emit: func([]Row) error { return nil }}
+		err := o.add(rows)
+		if err == nil {
+			err = o.flush()
+		}
+		if !errors.Is(err, importer.ErrDuplicateVersion) || !strings.Contains(err.Error(), `"v1"`) {
+			t.Errorf("%s: %v; want importer.ErrDuplicateVersion of v1", name, err)
+		}
+	}
+	// The same rows in a CSV inventory fail the import.
+	var lines []string
+	for _, r := range few {
+		lines = append(lines, ver(r.Key, r.Data.VersionID, false, false, 1, int(r.Data.Mtime)))
+	}
+	src := writeInventory(t, t.TempDir(), versionsCols, lines)
+	if _, _, err := importInto(t, src, Options{Mode: ModeStream, AllVersions: true}); !errors.Is(err, importer.ErrDuplicateVersion) {
+		t.Fatalf("import: %v; want importer.ErrDuplicateVersion", err)
+	}
+}
+
+// TestParquetTimeRange: a millisecond time, or an INT96 one, past int64
+// microseconds is refused, not wrapped; a time before or after 1970 is
+// read exactly.
+func TestParquetTimeRange(t *testing.T) {
+	conv, err := timeConversion(parquet.Timestamp(parquet.Millisecond).Type(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ms, want := range map[int64]int64{-1500: -1_500_000, 1764496800123: 1764496800123000, math.MaxInt64 / 1000: math.MaxInt64 / 1000 * 1000} {
+		if got, err := conv(parquet.Int64Value(ms)); err != nil || got != want {
+			t.Errorf("%d ms: %d, %v; want %d", ms, got, err, want)
+		}
+	}
+	for _, ms := range []int64{math.MaxInt64/1000 + 1, math.MinInt64/1000 - 1, math.MaxInt64, math.MinInt64} {
+		if got, err := conv(parquet.Int64Value(ms)); !errors.Is(err, importer.ErrMalformed) {
+			t.Errorf("%d ms: %d, %v; want importer.ErrMalformed", ms, got, err)
+		}
+	}
+	int96 := func(julianDay uint32, nanos uint64) deprecated.Int96 {
+		return deprecated.Int96{uint32(nanos), uint32(nanos >> 32), julianDay}
+	}
+	if got, err := int96Micros(int96(2440588+1, 1500)); err != nil || got != 86_400_000_000+1 {
+		t.Errorf("INT96 a day and 1.5us after 1970: %d, %v", got, err)
+	}
+	if got, err := int96Micros(int96(2440588-1, 0)); err != nil || got != -86_400_000_000 {
+		t.Errorf("INT96 a day before 1970: %d, %v", got, err)
+	}
+	if got, err := int96Micros(int96(0, 0)); err != nil || got != -2440588*86_400_000_000 {
+		t.Errorf("INT96 Julian day 0: %d, %v", got, err)
+	}
+	for name, v := range map[string]deprecated.Int96{
+		"day past int64":         int96(math.MaxUint32, 0),
+		"nanoseconds past a day": int96(2440588, 86_400_000_000_000),
+	} {
+		if got, err := int96Micros(v); !errors.Is(err, importer.ErrMalformed) {
+			t.Errorf("INT96 %s: %d, %v; want importer.ErrMalformed", name, got, err)
+		}
+	}
+	// End to end: a Parquet inventory's time past the range fails it.
+	for _, ms := range []int64{9223372036854776, -9223372036854776} {
+		e := pqVer("a")
+		e.IsLatest, e.LastModified = ptr(true), ptr(ms)
+		if _, _, err := importInto(t, writeParquetVersions(t, e), Options{Mode: ModeStream}); !errors.Is(err, importer.ErrMalformed) {
+			t.Errorf("%d ms: %v; want importer.ErrMalformed", ms, err)
+		}
+	}
+	e := pqVer("a")
+	e.IsLatest, e.LastModified = ptr(true), ptr(int64(-1500))
+	out, _, err := importInto(t, writeParquetVersions(t, e), Options{Mode: ModeStream})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows := scan(t, out, "last_modified"); len(rows) != 1 || rows[0].values["last_modified"].Int64() != -1_500_000 {
+		t.Fatalf("a time before 1970: %v", rows)
+	}
+}
+
+// TestORCSession: an ORC file's transcode takes its share of the workers
+// and of duckBudget, by the files read at once, and never less than
+// importer.MinMemory.
+func TestORCSession(t *testing.T) {
+	for _, c := range []struct {
+		workers, files, threads int
+		memory                  int64
+	}{
+		{18, 1, 18, duckBudget},
+		{18, 100, 1, duckBudget / 18},
+		{4, 2, 2, duckBudget / 2},
+		{8, 3, 2, duckBudget / 3},
+		{128, 1000, 1, importer.MinMemory},
+	} {
+		im := &job{workers: c.workers, inv: &Inventory{Files: make([]File, c.files)}}
+		s := im.orcSession()
+		if s.Threads != c.threads || s.Memory != c.memory {
+			t.Errorf("%d workers, %d files: %d threads, %d bytes; want %d, %d", c.workers, c.files, s.Threads, s.Memory, c.threads, c.memory)
+		}
+		par := int64(min(c.workers, c.files))
+		if s.Memory > importer.MinMemory && s.Memory*par > duckBudget || int64(s.Threads)*par > int64(c.workers) {
+			t.Errorf("%d workers, %d files: %d at once over the budget: %+v", c.workers, c.files, par, s)
+		}
+	}
+}
+
+// TestORCTranscodeKeepsEveryEntry: an ORC file is transcoded whole, every
+// entry for the Go side to check and filter, in the session orcSession
+// gives. A fake duckdb records the SQL it is given.
+func TestORCTranscodeKeepsEveryEntry(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake duckdb is a shell script")
+	}
+	dir, scratch := t.TempDir(), t.TempDir()
+	stdin := filepath.Join(dir, "stdin")
+	bin := filepath.Join(dir, "duckdb")
+	script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo v1.5.0; exit 0; fi\ncat >> '" + stdin + "'\necho filename,count,file_size_bytes\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m := `{"sourceBucket": "` + testBucket + `", "fileFormat": "ORC", "files": [{"key": "a.orc"}, {"key": "b.orc"}],
+		"fileSchema": "struct<bucket:string,key:string,version_id:string,is_latest:boolean,is_delete_marker:boolean,size:bigint>"}`
+	inv, err := parseManifest([]byte(m), "manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv.Files[0].Path = filepath.Join(dir, "a.orc")
+	im := &job{opt: Options{DuckDB: bin}, inv: inv, rules: rules{bucket: testBucket}, scratch: scratch, rep: &Report{}, workers: 6}
+	if _, err := im.openInput(context.Background(), 0); err == nil {
+		t.Fatal("the fake duckdb wrote no file, yet it was opened")
+	}
+	b, err := os.ReadFile(stdin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := string(b)
+	i := strings.Index(sql, "COPY")
+	if i < 0 {
+		t.Fatalf("no transcode: %s", sql)
+	}
+	copySQL := sql[i:]
+	if !strings.Contains(copySQL, "read_orc") || strings.Contains(copySQL, "WHERE") {
+		t.Fatalf("the transcode drops entries in SQL: %s", copySQL)
+	}
+	s := im.orcSession()
+	if want := fmt.Sprintf("SET threads=%d;\nSET memory_limit='%dMB';", s.Threads, s.Memory>>20); !strings.Contains(sql[strings.LastIndex(sql[:i], "SET threads"):], want) {
+		t.Fatalf("the transcode's session is not %q: %s", want, sql)
+	}
+}

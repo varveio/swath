@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"time"
 
 	"github.com/parquet-go/parquet-go"
 	"github.com/parquet-go/parquet-go/deprecated"
 	"github.com/parquet-go/parquet-go/format"
+
+	"github.com/varveio/swath/internal/importer"
 )
 
 // parquetMode is what a Parquet file holds, which decides how its values
@@ -39,10 +42,10 @@ type parquetReader struct {
 	r      *parquet.Reader
 	mode   parquetMode
 	rules  *rules
-	field  []int                       // by column index: the field, or -1
-	conv   []func(parquet.Value) int64 // by column index: a time's microseconds
-	latest bool                        // an is_latest column
-	marker bool                        // an is_delete_marker column
+	field  []int                                // by column index: the field, or -1
+	conv   []func(parquet.Value) (int64, error) // by column index: a time's microseconds
+	latest bool                                 // an is_latest column
+	marker bool                                 // an is_delete_marker column
 	buf    []parquet.Row
 	at, n  int
 	row    int64
@@ -66,7 +69,7 @@ func openParquet(path string, mode parquetMode, r *rules) (*parquetReader, error
 	p := &parquetReader{name: path, f: f, mode: mode, rules: r, buf: make([]parquet.Row, 256)}
 	cols := pf.Schema().Columns()
 	p.field = make([]int, len(cols))
-	p.conv = make([]func(parquet.Value) int64, len(cols))
+	p.conv = make([]func(parquet.Value) (int64, error), len(cols))
 	for i := range p.field {
 		p.field[i] = -1
 	}
@@ -134,16 +137,22 @@ func (p *parquetReader) bind(leaf parquet.LeafColumn, fi int) error {
 
 // timeConversion reads a time column's values as epoch microseconds: a
 // TIMESTAMP of any unit (or its converted type), INT96, or, in a staged
-// file, INT64 microseconds.
-func timeConversion(t parquet.Type, staged bool) (func(parquet.Value) int64, error) {
-	scale := func(unit time.Duration) func(parquet.Value) int64 {
+// file, INT64 microseconds. A time past int64 microseconds is refused.
+func timeConversion(t parquet.Type, staged bool) (func(parquet.Value) (int64, error), error) {
+	scale := func(unit time.Duration) func(parquet.Value) (int64, error) {
 		switch unit {
 		case time.Millisecond:
-			return func(v parquet.Value) int64 { return v.Int64() * 1000 }
+			return func(v parquet.Value) (int64, error) {
+				ms := v.Int64()
+				if ms > math.MaxInt64/1000 || ms < math.MinInt64/1000 {
+					return 0, fmt.Errorf("%w: time %d ms is past the microseconds a time holds", importer.ErrMalformed, ms)
+				}
+				return ms * 1000, nil
+			}
 		case time.Nanosecond:
-			return func(v parquet.Value) int64 { return floorDiv(v.Int64(), 1000) }
+			return func(v parquet.Value) (int64, error) { return floorDiv(v.Int64(), 1000), nil }
 		}
-		return func(v parquet.Value) int64 { return v.Int64() }
+		return func(v parquet.Value) (int64, error) { return v.Int64(), nil }
 	}
 	var ts *format.TimestampType
 	if lt := t.LogicalType(); lt != nil {
@@ -151,7 +160,7 @@ func timeConversion(t parquet.Type, staged bool) (func(parquet.Value) int64, err
 	}
 	switch k := t.Kind(); {
 	case k == parquet.Int96:
-		return func(v parquet.Value) int64 { return int96Micros(v.Int96()) }, nil
+		return func(v parquet.Value) (int64, error) { return int96Micros(v.Int96()) }, nil
 	case k != parquet.Int64:
 	case ts != nil:
 		return scale(ts.Unit.Value.Duration()), nil
@@ -176,11 +185,22 @@ func floorDiv(a, b int64) int64 {
 }
 
 // int96Micros converts an INT96 timestamp (nanoseconds of the day, then
-// the Julian day) to epoch microseconds.
-func int96Micros(i deprecated.Int96) int64 {
-	nanos := int64(uint64(i[1])<<32 | uint64(i[0]))
-	const unixJulianDay = 2440588
-	return (int64(i[2])-unixJulianDay)*86_400_000_000 + floorDiv(nanos, 1000)
+// the Julian day) to epoch microseconds: nanoseconds past a day's, or a
+// day past int64 microseconds, are refused.
+func int96Micros(i deprecated.Int96) (int64, error) {
+	const unixJulianDay, dayMicros = 2440588, 86_400_000_000
+	nanos := uint64(i[1])<<32 | uint64(i[0])
+	day := int64(i[2]) - unixJulianDay
+	if nanos >= dayMicros*1000 {
+		return 0, fmt.Errorf("%w: INT96 time of %d nanoseconds in a day", importer.ErrMalformed, nanos)
+	}
+	// 0 <= us < dayMicros, and day >= -unixJulianDay: only a day far
+	// past 1970 overflows.
+	us := int64(nanos / 1000)
+	if day > (math.MaxInt64-us)/dayMicros {
+		return 0, fmt.Errorf("%w: INT96 time of Julian day %d is past the microseconds a time holds", importer.ErrMalformed, i[2])
+	}
+	return day*dayMicros + us, nil
 }
 
 func (p *parquetReader) Close() error { return errors.Join(p.r.Close(), p.f.Close()) }
@@ -222,6 +242,7 @@ func (p *parquetReader) Read() ([]Row, error) {
 
 // fill sets e from a row's values.
 func (p *parquetReader) fill(e *entry, row parquet.Row, ar *arena) error {
+	var err error
 	o := &e.row.Data
 	for _, v := range row {
 		c := v.Column()
@@ -275,9 +296,17 @@ func (p *parquetReader) fill(e *entry, row parquet.Row, ar *arena) error {
 			}
 			o.HasSize = true
 		case fLastModified:
-			o.Mtime, o.HasMtime = p.conv[c](v), true
+			o.Mtime, err = p.conv[c](v)
+			o.HasMtime = true
 		case fRetainUntil:
-			o.RetainUntil, o.HasRetainUntil = p.conv[c](v), true
+			o.RetainUntil, err = p.conv[c](v)
+			o.HasRetainUntil = true
+		case fTieringRefDate:
+			o.TieringRefDate, err = p.conv[c](v)
+			o.HasTieringRefDate = true
+		}
+		if err != nil {
+			return err
 		}
 	}
 	return nil
