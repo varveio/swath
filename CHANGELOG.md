@@ -405,6 +405,11 @@ Notable changes per release. The human summary of the current release is in the
 - A committed dataset of no rows prints its closing lines, `complete: 0 entries, 0 B in 0.0s → ds` and its `next:`
   line, as an empty text file does; it printed nothing.
 
+- `swath show` on the directory of a local listing that stopped before it committed (`--max-duration`, a
+  signal) says what it holds: an interrupted run that cannot resume, when it started and how it stopped (its
+  `error.json`), and that `swath list SOURCE -o DIR --overwrite` lists it again from the start. It said the
+  directory held "neither a dataset nor an interrupted run".
+
 ### Libraries
 
 - The repository is one Go module, `github.com/varveio/swath`, and it is importable: its `go.mod` carries no

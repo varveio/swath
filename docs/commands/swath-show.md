@@ -77,6 +77,19 @@ logs-inventory: interrupted run
   saved     1 part, 1,000 rows; swath resume lists after "logs/2026/00/app-00999.log.gz"
 ```
 
+A run that keeps no journal, a local listing, cannot resume. For the directory of one that stopped before it
+committed, `swath show` prints when it started and how it stopped, as its `error.json` records them, and the
+command that lists it again from the start:
+
+```text
+$ swath show photos-inventory
+photos-inventory: interrupted run, not resumable
+  started   2026-11-15 21:04:35 CET
+  stopped   deadline: --max-duration reached
+  resume    none: it kept no journal (a local listing keeps none)
+  next      swath list SOURCE -o photos-inventory --overwrite lists it again from the start
+```
+
 The command is recorded in its canonical spelling, each option `--name=value`, then SOURCE. It is printed as a
 shell line: an argument the shell would split or expand (a path with a space, a leading `=`) is quoted, in
 single quotes, or on Windows in double quotes, so the line can be pasted as it is.

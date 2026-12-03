@@ -28,6 +28,7 @@ import (
 	"github.com/varveio/swath/internal/filter"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
+	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/tree"
@@ -175,6 +176,55 @@ func TestShowInterruptedRun(t *testing.T) {
 		if got := strings.Split(strings.TrimSuffix(shown.String(), "\n"), "\n"); !slices.Equal(got, c.want) {
 			t.Fatalf("show %q:\n%s\nwant\n%s", c.args, shown.String(), strings.Join(c.want, "\n"))
 		}
+	}
+}
+
+// TestShowUnjournaledRun: swath show on the output of a run that stopped
+// before it committed and kept no journal (a local listing's: data/ and
+// error.json, as --max-duration leaves it) says what it holds, how it
+// stopped, that it cannot resume and what lists it again; with no
+// error.json (a killed run), that its stop is not recorded.
+func TestShowUnjournaledRun(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "my ds")
+	if err := os.MkdirAll(filepath.Join(dir, dataset.DataDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Date(2026, 12, 3, 11, 35, 28, 0, time.UTC)
+	o := outcome{Class: inventory.ClassDeadline, ExitCode: exitDeadline, Message: "deadline: --max-duration reached", Attempt: &inventory.Attempt{ID: "a", StartedAt: jsontime.Time{Time: started}}}
+	if err := writeOutcome(dir, o); err != nil {
+		t.Fatal(err)
+	}
+	tail := []string{
+		"  resume    none: it kept no journal (a local listing keeps none)",
+		"  next      swath list SOURCE -o " + shellOperand(dir) + " --overwrite lists it again from the start",
+	}
+	for _, c := range []struct {
+		name string
+		want []string
+	}{
+		{"error.json", append([]string{dir + ": interrupted run, not resumable", "  started   " + localTime(started), "  stopped   deadline: --max-duration reached"}, tail...)},
+		{"killed", append([]string{dir + ": interrupted run, not resumable", "  stopped   not recorded (a killed run records nothing)"}, tail...)},
+	} {
+		if c.name == "killed" {
+			if err := os.Remove(filepath.Join(dir, errorName)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var shown bytes.Buffer
+		if err := show([]string{dir}, &shown); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := strings.Split(strings.TrimSuffix(shown.String(), "\n"), "\n"); !slices.Equal(got, c.want) {
+			t.Errorf("%s:\n%s\nwant\n%s", c.name, shown.String(), strings.Join(c.want, "\n"))
+		}
+	}
+	// A directory of other files is no run.
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := show([]string{other}, io.Discard); err == nil || err.Error() != other+" holds neither a dataset nor an interrupted run" {
+		t.Errorf("a directory of other files: %v", err)
 	}
 }
 

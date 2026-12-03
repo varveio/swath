@@ -427,10 +427,12 @@ func show(args []string, stdout io.Writer) error {
 		return nil
 	}
 	st, err := journal.Read(dir)
-	if errors.Is(err, journal.ErrNoJournal) {
+	switch {
+	case errors.Is(err, journal.ErrNoJournal) && isDir(filepath.Join(dir, dataset.DataDir)):
+		return showUnjournaled(stdout, dir)
+	case errors.Is(err, journal.ErrNoJournal):
 		return fmt.Errorf("%s holds neither a dataset nor an interrupted run", dir)
-	}
-	if err != nil {
+	case err != nil:
 		return err
 	}
 	h := st.Header
@@ -463,6 +465,32 @@ func show(args []string, stdout io.Writer) error {
 	if ents, _ := os.ReadDir(filepath.Join(dir, dataset.Workspace, dataset.SuspectDir)); len(ents) > 0 {
 		fmt.Fprintf(stdout, "set aside: %s (a part whose record read as torn; swath resume must reproduce it exactly)\n", ents[0].Name())
 	}
+	return nil
+}
+
+// showUnjournaled describes dir, the output of a run that stopped before it
+// committed and kept no journal (a local listing keeps none, nor a
+// diagnostic run with --no-journal): when it started and how it stopped,
+// as its error.json records them, and that only a new run, from the
+// start, makes the dataset.
+func showUnjournaled(stdout io.Writer, dir string) error {
+	fmt.Fprintf(stdout, "%s: interrupted run, not resumable\n", dir)
+	var o outcome
+	b, err := os.ReadFile(filepath.Join(dir, errorName))
+	if err == nil {
+		err = json.Unmarshal(b, &o)
+	}
+	switch {
+	case err != nil || o.Message == "":
+		label(stdout, "stopped", "not recorded (a killed run records nothing)")
+	default:
+		if o.Attempt != nil && !o.Attempt.StartedAt.IsZero() {
+			label(stdout, "started", localTime(o.Attempt.StartedAt.Time))
+		}
+		label(stdout, "stopped", o.Message)
+	}
+	label(stdout, "resume", "none: it kept no journal (a local listing keeps none)")
+	label(stdout, "next", "swath list SOURCE -o "+shellOperand(dir)+" --overwrite lists it again from the start")
 	return nil
 }
 
