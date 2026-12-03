@@ -54,7 +54,11 @@ For each `vX.Y.Z` tag, once the environment is approved:
   `windows-arm64`; archives are `.tar.gz`, or `.zip` with `.exe` binaries on Windows. The binaries
   are static (`CGO_ENABLED=0`, `-trimpath`), built once by `scripts/ci/release-assets.sh build`.
   `scripts/ci/release-layout.sh` owns the archive-to-command table shared by staging and `notices.sh`,
-  which writes one notices file per set: every linked module's license and the Go distribution's;
+  which writes one notices file per set: every linked module's license and the Go distribution's.
+  The darwin binaries are signed with Varve's Developer ID certificate, hardened runtime on, and
+  notarized by Apple before they are packed (the `codesign` job, `release-assets.sh
+  codesign-darwin`), so the archives and everything below cover the signed bytes. The linux and
+  windows binaries are packed as built;
 - `swath-X.Y.Z.spdx.json`, one release-wide SPDX SBOM of the modules linked into every shipped binary.
   Both archive sets share a module version and release; keeping the union preserves the check for exactly
   one main-module record per binary, using only Syft's Go catalogers. It is attested
@@ -171,10 +175,14 @@ substitute its version.
 2. Before the first publish, check the repository settings the `publish` job reads: the
    `PUBLIC_RELEASE_ENABLED` variable is `true`, `SWATH_SMOKE_BUCKET` is unset (the image
    smoke's default public prefix) or names a prefix it can list anonymously, and the
-   `public-release` environment has its reviewers.
+   `public-release` environment has its reviewers and the five secrets the `codesign` job reads:
+   `APPLE_DEVELOPER_ID_P12` (the Developer ID Application certificate and its key, base64),
+   `APPLE_DEVELOPER_ID_P12_PASSWORD`, and the App Store Connect key that notarizes,
+   `APPLE_NOTARY_KEY` (the `.p8`, base64), `APPLE_NOTARY_KEY_ID` and `APPLE_NOTARY_ISSUER`.
 3. On a clean checkout of `main` at that commit, release as step 3 of
    [Cutting a release](#cutting-a-release) do, with the version `0.4.0-rc.1`.
-4. Approve the `public-release` environment when the `Release` run waits on it.
+4. Approve the `public-release` environment when the `Release` run waits on it: once for
+   `codesign` and once for `publish`.
 5. Check that the SBOM lists the Go modules, not Java artifacts: the names include `stdlib`
    and module paths such as `github.com/aws/aws-sdk-go-v2/service/s3`, and no Maven
    coordinates.
@@ -236,6 +244,8 @@ do not repair the published candidate by hand.
    requires its successful full Go qualification,
    and checks the release notes, then runs the Go gate and builds the assets once on that
    exact tag SHA, and then waits on the protected `public-release` environment. **Approve it.**
+   The `codesign` job signs and notarizes the darwin binaries, `pack` writes the archives, the
+   SBOM and `SHA256SUMS` from them, and the run waits on the environment again. **Approve it.**
    The publish job then pushes both images by digest, smokes those digests, gives them
    the `X.Y.Z` tag, signs and attests everything, creates the GitHub release as a **draft**,
    runs the verification commands below against what it just published, moves the rolling
