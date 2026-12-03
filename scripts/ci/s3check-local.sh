@@ -53,11 +53,11 @@ case $store in
   silo)
     target="SILO RELEASE.2026-11-12T00-00-00Z" image=pgsty/silo@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329
     port=9000 ;;
-  # 4.55 (a98c9e271), the default filer store. A 1,024-byte key answers 503 however long the
+  # 4.56, the default filer store. A 1,024-byte key answers 503 however long the
   # checker backs off (refused: long-key-bounds is skipped; key-charset names it not judged), and
   # an invalid-UTF-8 prefix 500 (prefix-invalid-utf8 skipped, not judged).
   seaweedfs)
-    target="SeaweedFS 4.55" image=chrislusf/seaweedfs@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
+    target="SeaweedFS 4.56" image=chrislusf/seaweedfs@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d
     port=8333 ;;
   # 1.11.0 (e42ae7ab), the POSIX backend. A 1,024-byte key answers 400 KeyTooLongError (refused:
   # long-key-bounds is skipped), and a key holding NUL 500 (key-charset names it not judged).
