@@ -36,6 +36,10 @@ digest (`CodeManifestMismatch` otherwise) and whose `initial_manifest_sha256` mu
 (`SemanticError` of `KindMetadata` otherwise). `manifest.json` is the listing as first written: one with
 `initial_manifest_sha256` or `refreshed_ranges`, such as a later snapshot copied over it, is refused the same way
 whichever snapshot is asked for. `Open` and `OpenDir` verify no lineage and open the selected manifest as it is.
+A manifest limit `opt.Limits` leaves zero (`ManifestBytes`, `Parts`) is `Limits()`'s, which opens every manifest
+Swath writes: at most `MaxParts` (100,000) parts, and about 1.1 GiB, where SeekParquet's default (64 MiB) refuses,
+for example, 30,000 parts of 1,024-byte keys. A program that opens a Swath dataset through SeekParquet directly
+passes `Limits()` in `OpenOptions.Limits`.
 `OpenDirSnapshot` opens its directory once and reads both manifests and every part through that handle until
 `Close`, so a directory put at the path meanwhile is never read.
 A missing `manifest.json`, or a snapshot whose manifest is not there, matches `fs.ErrNotExist` (preserving

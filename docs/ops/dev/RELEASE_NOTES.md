@@ -189,7 +189,10 @@ image's new base
   ([What narrows the listing](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/filters.md#what-narrows-the-listing)).
 - **Programs that read datasets.** `reader.Dataset.CheckSchema`, and `view.OpenDir`, which runs it, refuse a
   column whose annotation SeekParquet does not recognize, which 0.4.0 took for an unannotated one. No Swath
-  writer writes such a column. Package `reader/du/tree` requires `golang.org/x/text`.
+  writer writes such a column. Package `reader/du/tree` requires `golang.org/x/text`. `reader`'s opens use
+  `reader.Limits()` for a manifest limit the caller leaves zero, so they open a dataset of many parts with long
+  keys that SeekParquet's 64 MiB default refused; a program that opens a Swath dataset through SeekParquet
+  directly passes `reader.Limits()`.
 - **Programs that use SeekParquet through `reader.Dataset.SeekParquet()`.** Swath uses SeekParquet
   `go/v0.4.0`, so such a program follows the breaking changes of `go/v0.3.0` and `go/v0.4.0`: `Dataset.Page` and the
   named reductions (`Dataset.Aggregate`, `Dataset.AggregateRows`) are removed (a page is a `List` of one entry

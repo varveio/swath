@@ -268,6 +268,24 @@ func (m Manifest) MarshalJSON() ([]byte, error) {
 	return seekparquet.MarshalManifest(sm)
 }
 
+// EncodeManifest is m as publication writes it (EncodeJSON), refused when
+// it is past ManifestLimits (ErrManifestTooLarge).
+func EncodeManifest(m Manifest) ([]byte, error) {
+	b, err := EncodeJSON(m)
+	if err == nil && int64(len(b)) > ManifestLimits.ManifestBytes {
+		return nil, fmt.Errorf("%w: %d parts make %d bytes, more than the %d its readers accept (their boundary keys are long)",
+			ErrManifestTooLarge, len(m.Parts), len(b), ManifestLimits.ManifestBytes)
+	}
+	return b, err
+}
+
+// ErrManifestTooLarge: a manifest past ManifestLimits, which publication
+// refuses rather than write a dataset its readers refuse. Only a local
+// tree's keys, longer than reader.ManifestKeyBytes, reach it within
+// MaxParts. As ErrPartLimit, a resume would reach it again: the run is not
+// resumable (exit 1, class fatal, cause manifest_limit).
+var ErrManifestTooLarge = errors.New("the dataset's manifest is past its limit")
+
 // UnmarshalJSON reads a SeekParquet manifest as the module parses it
 // (strictly, its version one this build reads, within ManifestLimits),
 // with extensions.swath, when present, at version reader.MetadataVersion.
@@ -436,7 +454,13 @@ func Publish(out string, meta Meta, parts []Part, commit func(install func() err
 		return err
 	}
 	m.PublishedAt = time.Now().UTC()
-	install := func() error { return writeJSON(out, ManifestName, m) }
+	install := func() error {
+		b, err := EncodeManifest(m)
+		if err != nil {
+			return err
+		}
+		return Replace(filepath.Join(out, ManifestName), b, Durable)
+	}
 	if commit == nil {
 		commit = func(install func() error) error { return install() }
 	}

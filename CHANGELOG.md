@@ -423,6 +423,13 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Libraries
 
+- `reader.Limits()` gives the SeekParquet limits that open every dataset Swath writes (at most 100,000 parts,
+  a manifest of about 1.1 GiB, where SeekParquet's default is 64 MiB), with `reader.MaxParts` and
+  `reader.ManifestKeyBytes`. `Open`, `OpenDir`, `OpenSnapshot` and `OpenDirSnapshot` use them for a manifest
+  limit the caller's `OpenOptions` leaves zero, so `view.OpenDir`, `refresh` and the replay server open a
+  dataset of many parts with long keys that SeekParquet's defaults refused. A local listing whose manifest would
+  pass them (keys longer than 4,096 bytes over many parts) stops before writing it: exit 1, `cause`
+  `manifest_limit` (#500).
 - The repository is one Go module, `github.com/varveio/swath`, and it is importable: its `go.mod` carries no
   `replace`. `github.com/varveio/swath/reader` and `github.com/varveio/swath/objfile` are packages of it, with
   the import paths they had, and no longer modules with versions of their own (`reader/v0.4.0`,

@@ -203,6 +203,9 @@ func classify(err, cause error, dir string) outcome {
 		// The part size and row cap are frozen in the identity, so a
 		// resume would reach the limit again; it outranks a stop cause.
 		o.Class, o.ExitCode, o.Resumable, o.Cause = inventory.ClassFatal, exitFatal, false, "part_limit"
+	case errors.Is(err, dataset.ErrManifestTooLarge):
+		// As part_limit: the parts a resume would write are the same.
+		o.Class, o.ExitCode, o.Resumable, o.Cause = inventory.ClassFatal, exitFatal, false, "manifest_limit"
 	case unresumable(err):
 		// The source says a resume would meet the failure again (a folder
 		// past what a folder walk holds): as part_limit, it outranks a

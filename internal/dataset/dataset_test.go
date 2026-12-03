@@ -364,7 +364,7 @@ func TestManifestShape(t *testing.T) {
 }
 
 // TestManifestLimitsReadSwathsLargest: every manifest swath can write reads
-// back. A part entry written at manifestKeyBytes is within its price in
+// back. A part entry written at reader.ManifestKeyBytes is within its price in
 // ManifestLimits (two base64 bounds and 1 KiB), so MaxParts of them and
 // 1 MiB for the rest fit: the proof. (The module's default, 64 MiB, would
 // refuse 30,000 one-row parts of 1,024-byte keys, about 82 MB.) A manifest
@@ -388,10 +388,10 @@ func TestManifestLimitsReadSwathsLargest(t *testing.T) {
 		}
 		return b
 	}
-	entry := int64(len(manifest(part(0, manifestKeyBytes), part(1, manifestKeyBytes))) - len(manifest(part(0, manifestKeyBytes))))
-	price := 2*int64(base64.StdEncoding.EncodedLen(manifestKeyBytes)) + 1<<10
+	entry := int64(len(manifest(part(0, reader.ManifestKeyBytes), part(1, reader.ManifestKeyBytes))) - len(manifest(part(0, reader.ManifestKeyBytes))))
+	price := 2*int64(base64.StdEncoding.EncodedLen(reader.ManifestKeyBytes)) + 1<<10
 	if entry > price || MaxParts*price+1<<20 > ManifestLimits.ManifestBytes || ManifestLimits.Parts < MaxParts {
-		t.Fatalf("a part entry at %d-byte keys is %d bytes, priced %d; ManifestLimits %+v", manifestKeyBytes, entry, price, ManifestLimits)
+		t.Fatalf("a part entry at %d-byte keys is %d bytes, priced %d; ManifestLimits %+v", reader.ManifestKeyBytes, entry, price, ManifestLimits)
 	}
 	// Written as JSON directly (MarshalManifest would check it again).
 	head := manifest()
@@ -418,6 +418,35 @@ func TestManifestLimitsReadSwathsLargest(t *testing.T) {
 	}
 	if _, err := seekparquet.ParseManifest(b.Bytes(), seekparquet.Limits{ManifestBytes: int64(b.Len() - 1)}); !errors.Is(err, seekparquet.ErrLimitExceeded) {
 		t.Fatalf("%d bytes under a limit of %d: %v", b.Len(), b.Len()-1, err)
+	}
+}
+
+// TestManifestPastLimitsRefused: publication encodes a manifest past
+// ManifestLimits as ErrManifestTooLarge, and one at the limit as it writes
+// it (EncodeJSON). The limit is lowered to the size of a two-part manifest
+// of 16 KiB keys, which a long local key's manifest reaches at about
+// MaxParts / 4 parts.
+func TestManifestPastLimitsRefused(t *testing.T) {
+	part := func(i int) ManifestPart {
+		k := strings.Repeat("d/", 16<<10/2)
+		return ManifestPart{Path: DataDir + "/" + PartName(i),
+			PartInfo: PartInfo{Rows: 1, Bytes: 1, MinKey: Key(k + fmt.Sprintf("%08d", 2*i)), MaxKey: Key(k + fmt.Sprintf("%08d", 2*i+1)), SHA256: strings.Repeat("f", 64)}}
+	}
+	m := Manifest{Format: seekparquet.Format, DraftRevision: int(seekparquet.DraftRevision), SchemaID: "x/v1",
+		Key: seekparquet.Key{Column: KeyColumn, Unique: true}, Coverage: Coverage{Exclusions: []string{}, Filters: []reader.Filter{}}, Parts: []ManifestPart{part(0), part(1)}}
+	want, err := EncodeJSON(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := ManifestLimits
+	t.Cleanup(func() { ManifestLimits = saved })
+	ManifestLimits.ManifestBytes = int64(len(want))
+	if b, err := EncodeManifest(m); err != nil || !bytes.Equal(b, want) {
+		t.Fatalf("a manifest at the limit: %d bytes, %v; want the %d EncodeJSON writes", len(b), err, len(want))
+	}
+	ManifestLimits.ManifestBytes--
+	if _, err := EncodeManifest(m); !errors.Is(err, ErrManifestTooLarge) {
+		t.Fatalf("a manifest one byte past the limit: %v, want ErrManifestTooLarge", err)
 	}
 }
 

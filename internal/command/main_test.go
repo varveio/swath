@@ -609,6 +609,7 @@ func TestTerminalCausesOutrankStops(t *testing.T) {
 	}{
 		{fmt.Errorf("resume: %w", &dataset.LayoutError{Path: "data", Want: "a directory", Got: "a symbolic link"}), "unsafe_layout"},
 		{fmt.Errorf("router: %w", dataset.ErrPartLimit), "part_limit"},
+		{fmt.Errorf("publish: %w", dataset.ErrManifestTooLarge), "manifest_limit"},
 		{fmt.Errorf("list: %w", &tree.FolderLimitError{Folder: "big/", Limit: 64 << 20}), "folder_limit"},
 	} {
 		for _, stop := range []error{nil, &stuckError{stuckNoRows}, errDeadline, &signalError{syscall.SIGTERM}, &signalError{os.Interrupt}} {
