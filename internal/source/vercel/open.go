@@ -79,6 +79,10 @@ type Options struct {
 	// FolderBytes and StagingBytes override the shared folder limits.
 	FolderBytes  int64
 	StagingBytes int64
+	// Client is a built client, with its token, trust and admission
+	// (OpenLive's); Token, Timeout, Trust, Admission and HTTPClient are
+	// then unused. Nil builds one from them.
+	Client *client.Client
 }
 
 // Opened is a folded listing bound to its object schema.
@@ -119,8 +123,8 @@ func Open(_ context.Context, root string, opt Options) (*Opened, error) {
 	if err != nil {
 		return nil, err
 	}
-	token := strings.TrimSpace(opt.Token)
-	if err := matchToken(token, store); err != nil {
+	c, own, err := connect(store, opt)
+	if err != nil {
 		return nil, err
 	}
 	if opt.PageSize < 0 || opt.PageSize > client.MaxPageSize {
@@ -128,16 +132,6 @@ func Open(_ context.Context, root string, opt Options) (*Opened, error) {
 	}
 	if opt.PageSize == 0 {
 		opt.PageSize = client.MaxPageSize
-	}
-	workers := opt.Workers
-	if workers <= 0 {
-		workers = DefaultWorkers()
-	}
-	lim, rate := opt.Admission.New(workers)
-	c, err := client.New(client.Config{Token: token, Workers: workers, Trust: opt.Trust,
-		HTTPClient: opt.HTTPClient, RequestTimeout: opt.Timeout, Retry: objhttp.Retry{Limiter: lim, Rate: rate}})
-	if err != nil {
-		return nil, err
 	}
 	set := counters.New(reportCounters)
 	folders := tree.NewDelimited(folderLister{c, opt.PageSize}, tree.DelimitedOptions[Object]{
@@ -156,7 +150,30 @@ func Open(_ context.Context, root string, opt Options) (*Opened, error) {
 		return nil, err
 	}
 	return &Opened{Activity: objhttp.Observe(c), bound: bound, walk: walk, folders: folders, counts: set,
-		off: opt.Admission.Off(true), root: root, store: store, prefix: prefix, noVerifySSL: opt.HTTPClient == nil && opt.Trust.NoVerify}, nil
+		off: opt.Admission.Off(own), root: root, store: store, prefix: prefix, noVerifySSL: own && opt.HTTPClient == nil && opt.Trust.NoVerify}, nil
+}
+
+// connect builds store's client, its token checked first, unless
+// opt.Client supplies one (own).
+func connect(store string, opt Options) (*client.Client, bool, error) {
+	if opt.Client != nil {
+		return opt.Client, false, nil
+	}
+	token := strings.TrimSpace(opt.Token)
+	if err := matchToken(token, store); err != nil {
+		return nil, false, err
+	}
+	workers := opt.Workers
+	if workers <= 0 {
+		workers = DefaultWorkers()
+	}
+	lim, rate := opt.Admission.New(workers)
+	c, err := client.New(client.Config{Token: token, Workers: workers, Trust: opt.Trust,
+		HTTPClient: opt.HTTPClient, RequestTimeout: opt.Timeout, Retry: objhttp.Retry{Limiter: lim, Rate: rate}})
+	if err != nil {
+		return nil, false, err
+	}
+	return c, true, nil
 }
 
 func matchToken(token, store string) error {
