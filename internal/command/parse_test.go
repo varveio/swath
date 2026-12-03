@@ -24,6 +24,7 @@ import (
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/shellword"
 )
 
 // TestGNUParsing: short flags bundle and take attached values, long flags
@@ -159,7 +160,7 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"s3://b", "--tune", "x=y"}, "unknown flag --tune (the settings are flags"},
 		{[]string{"s3://b", "--min-size", "1e3"}, `--min-size "1e3": want a size such as 1K, 1.5GiB or 256MB: bytes, or K, M, G, T, KiB`},
 		{[]string{"s3://b", "--modified-since", "yesterday"}, `--modified-since "yesterday": want a time such as`},
-		{[]string{"s3://b", "--include-regex", "["}, `--include-regex "[": want a regular expression in Go's RE2 syntax: missing closing ]`},
+		{[]string{"s3://b", "--include-regex", "["}, "--include-regex " + shellword.Quote("[") + ": want a regular expression in Go's RE2 syntax: missing closing ]"},
 		{[]string{"s3://b", "--sort", "bytes"}, `--sort "bytes": want name or size`},
 		{[]string{"s3://b", "--format", "json"}, `--format "json": want auto, table, tsv or jsonl (did you mean jsonl?)`},
 		{[]string{"s3://b", "--format", "TSV"}, `--format "TSV": want auto, table, tsv or jsonl (did you mean tsv?)`},

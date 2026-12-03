@@ -221,12 +221,15 @@ func globLiteral(p string) (string, bool) {
 //     is written without the backslash);
 //   - .* with \.: a regex's any name and literal dot (.*\.gz), as no glob
 //     writes it (the glob is *.gz);
+//   - .+: a regex's one or more of any character (notes.+), which names
+//     rarely hold (the glob is ?*; a literal .+ is written \.+);
 //   - a | between ( and ): an alternation group (a glob's is {a,b}; a literal
 //     | is written \| or [|]).
 //
 // Not signs: \. alone (a quoted dot, *\.gz), .* alone (a glob for names
-// starting with a dot), + ? and a bare ( ) | or $ elsewhere, which are
-// valid in keys.
+// starting with a dot: dir/.* is the dot files in dir), .? (a dot and one
+// character: *.? is a one-letter extension), + ? and a bare ( ) | or $
+// elsewhere, which are valid in keys.
 func regexSign(p string) (sign, glob string) {
 	if strings.HasPrefix(p, "^") {
 		return "a leading ^", `\^`
@@ -241,6 +244,9 @@ func regexSign(p string) (sign, glob string) {
 			dot = dot || i+1 < len(p) && p[i+1] == '.'
 			i++
 		case '.':
+			if i+1 < len(p) && p[i+1] == '+' {
+				return ".+", "?* for .+"
+			}
 			dotStar = dotStar || i+1 < len(p) && p[i+1] == '*'
 		case '[':
 			j := i + 1

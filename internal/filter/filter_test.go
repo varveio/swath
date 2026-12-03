@@ -16,6 +16,7 @@ import (
 
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/internal/shellword"
 )
 
 type obj struct {
@@ -501,7 +502,7 @@ func TestMissingColumn(t *testing.T) {
 // accepted.
 func TestGlobRefusesRegexSigns(t *testing.T) {
 	for _, p := range []string{`\.parquet$`, `*\.tmp$`, `^logs/*`, `*.parquet$`, `\d*.csv`, `a\wb`, `x\s`, `(a|b).txt`, `logs/(2025|2026)/*`,
-		`.*\.parquet`, `logs/.*\.gz`, `\.tmp.*`} {
+		`.*\.parquet`, `logs/.*\.gz`, `\.tmp.*`, `notes.+`, `logs/.+/x`} {
 		for _, flag := range []string{"include", "exclude"} {
 			s := Spec{}
 			if flag == "include" {
@@ -515,8 +516,22 @@ func TestGlobRefusesRegexSigns(t *testing.T) {
 			}
 		}
 	}
+	// The refusal shows the pattern as it is typed in the shell and gives
+	// the regex flag to type instead.
+	for _, c := range []struct{ flag, p, want string }{
+		{"include", `\.parquet$`, "--include %[1]s looks like a regular expression (a trailing $): give it as --include-regex %[1]s, or write \\$ to keep it a glob"},
+		{"exclude", `notes.+`, "--exclude %[1]s looks like a regular expression (.+): give it as --exclude-regex %[1]s, or write ?* for .+ to keep it a glob"},
+	} {
+		s := Spec{Include: []string{c.p}}
+		if c.flag == "exclude" {
+			s = Spec{Exclude: []string{c.p}}
+		}
+		if err, want := s.Validate(), fmt.Sprintf(c.want, shellword.Quote(c.p)); err == nil || err.Error() != want {
+			t.Errorf("--%s %s: %v, want %s", c.flag, c.p, err, want)
+		}
+	}
 	for _, p := range []string{`*.parquet`, `*\.parquet`, `\.parquet`, `a\.b*`, `.*.gz`, `.*`, `**/.*`, `\^a`, `a\$`, `a[$]`, `[^]a`, `a$b`, `a^b`, `photo (1).jpg`, `a(b)`, `a|b`, `a+b`, `a\\.b`,
-		`[(|)]*`, `[\\.]x`, `a\|b(c)`, `{a,b}.gz`, `(a)|(b)`, `[!(]|)`} {
+		`[(|)]*`, `[\\.]x`, `a\|b(c)`, `{a,b}.gz`, `(a)|(b)`, `[!(]|)`, `dir/.*`, `*.?`, `*.c++`, `notes\.+`, `[.]+`} {
 		if err := (&Spec{Include: []string{p}}).Validate(); err != nil {
 			t.Errorf("%q refused: %v", p, err)
 		}

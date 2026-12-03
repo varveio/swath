@@ -385,6 +385,12 @@ Notable changes per release. The human summary of the current release is in the
   'dir/*'` keeps what is directly in `dir/`, not the `dir/` row, which is matched as its name, `dir`, as
   [Filter rows](docs/filters.md#globs) says. The same held for `dir/**/*` and `dir/{,x}`, and for `--exclude`.
 
+- A refused filter pattern is shown as it is typed in the shell, `--include '\.parquet$'`, not Go-quoted
+  (`"\\.parquet$"`). A glob refused as a regular expression names the option to type instead,
+  `--include-regex '\.parquet$'`, not that it is one "which --include no longer reads", and a glob with `.+`
+  (`--include 'notes.+'`), which matched only names holding `.+`, is refused as a regular expression too.
+  `--include 'dir/.*'` is still a glob: the names in `dir/` that start with a dot.
+
 ### Libraries
 
 - The repository is one Go module, `github.com/varveio/swath`, and it is importable: its `go.mod` carries no

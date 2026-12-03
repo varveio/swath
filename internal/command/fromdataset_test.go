@@ -26,6 +26,7 @@ import (
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/internal/totals"
 	"github.com/varveio/swath/reader"
@@ -685,7 +686,7 @@ func TestDuSaveHint(t *testing.T) {
 	}
 	hintRows = 5 // the tree's 5 entries: 3 files, 2 directories
 	want := "hint: this run listed 5 entries; to explore them again without relisting, save an inventory once and total that:\n" +
-		"hint:   swath list " + shellQuote(root) + " -o DIR\n" +
+		"hint:   swath list " + shellword.Quote(root) + " -o DIR\n" +
 		"hint:   swath du --from-dataset DIR -d 1 --sort size\n"
 	try := func(name string, shown bool, cmd func() error) {
 		t.Helper()

@@ -20,6 +20,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/gcs/gcstest"
 	"github.com/varveio/swath/internal/source/s3/s3test"
@@ -328,7 +329,7 @@ func TestOverwriteKeepsThePreviousDataset(t *testing.T) {
 		t.Fatalf("exit %d (%v)", code, err)
 	}
 	now.Reset()
-	if err := show([]string{dir}, &now); err != nil || !strings.HasPrefix(now.String(), was.String()) || !strings.Contains(now.String(), "swath resume "+shellQuote(dir)+" continues it") {
+	if err := show([]string{dir}, &now); err != nil || !strings.HasPrefix(now.String(), was.String()) || !strings.Contains(now.String(), "swath resume "+shellword.Quote(dir)+" continues it") {
 		t.Fatalf("show after the stopped overwrite: %v\n%s", err, now.String())
 	}
 	slow.Store(false)

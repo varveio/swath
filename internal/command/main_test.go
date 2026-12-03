@@ -28,6 +28,7 @@ import (
 	"github.com/varveio/swath/internal/filter"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
+	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/tree"
 )
@@ -157,7 +158,7 @@ func TestShowInterruptedRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	started := "  started   " + localTime(st.Header.Created.Time)
-	command := "  command   swath list " + shellQuote("--output="+dir) + " s3://b/logs/"
+	command := "  command   swath list " + shellword.Quote("--output="+dir) + " s3://b/logs/"
 	saved := "  saved     no part; swath resume lists from the start"
 	for _, c := range []struct {
 		args []string
@@ -205,13 +206,13 @@ func TestShowNotADataset(t *testing.T) {
 func TestPrintedCommandsQuoted(t *testing.T) {
 	for in, want := range map[string]string{"/data/ds": "/data/ds", "--output=/data/ds": "--output=/data/ds", "s3://b/p": "s3://b/p",
 		"/data/my ds": "'/data/my ds'", "": "''", "it's": `'it'\''s'`, "a*": "'a*'", "~/ds": "'~/ds'", "$HOME": "'$HOME'"} {
-		if got := quoteFor("linux", in); got != want {
-			t.Errorf("quoteFor(linux, %q) = %s, want %s", in, got, want)
+		if got := shellword.QuoteFor("linux", in); got != want {
+			t.Errorf("QuoteFor(linux, %q) = %s, want %s", in, got, want)
 		}
 	}
-	// This platform's quoting (TestQuoteFor) for the commands below.
+	// This platform's quoting (shellword.TestQuoteFor) for the commands below.
 	quoted := func(s string) string {
-		if q := shellQuote(s); q != s {
+		if q := shellword.Quote(s); q != s {
 			return q
 		}
 		t.Fatalf("%q is not quoted", s)
@@ -242,32 +243,6 @@ func TestPrintedCommandsQuoted(t *testing.T) {
 	}
 	if want := "\n  command   swath list " + quoted("--output="+dir) + " s3://b\n"; !strings.Contains(shown.String(), want) {
 		t.Fatalf("show:\n%s\nwant %q", shown.String(), want)
-	}
-}
-
-// TestQuoteFor: a word the shell of the platform would change is quoted
-// for it: zsh expands a leading '=' (=ls is ls's path), so it is quoted
-// with POSIX single quotes; on Windows, where cmd and PowerShell take
-// neither single quotes nor a POSIX escape, in double quotes (a Windows
-// path holds no '"'), its backslashes and drive colon plain.
-func TestQuoteFor(t *testing.T) {
-	for _, c := range []struct{ goos, in, want string }{
-		{"linux", "=ls", "'=ls'"},
-		{"linux", "--output=/d", "--output=/d"},
-		{"darwin", "=x/y", "'=x/y'"},
-		{"windows", `C:\data\ds`, `C:\data\ds`},
-		{"windows", `C:\my data\ds`, `"C:\my data\ds"`},
-		{"windows", "=ls", `"=ls"`},
-		{"windows", "", `""`},
-		{"windows", "a,b", `"a,b"`},
-		{"windows", "%PATH%", `"%PATH%"`},
-		{"windows", "--output=C:\\ds", "--output=C:\\ds"},
-		{"windows", `C:\my data\`, `"C:\my data\\"`},
-		{"windows", `say "hi"`, `"say \"hi\""`},
-	} {
-		if got := quoteFor(c.goos, c.in); got != c.want {
-			t.Errorf("quoteFor(%s, %q) = %s, want %s", c.goos, c.in, got, c.want)
-		}
 	}
 }
 

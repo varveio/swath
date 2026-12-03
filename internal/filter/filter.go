@@ -33,6 +33,7 @@ import (
 
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/reader"
 )
@@ -165,12 +166,12 @@ func globsOf(flag string, pats []string) (globSet, error) {
 			return globSet{}, err
 		}
 		if sign, fix := regexSign(p); sign != "" {
-			return globSet{}, fmt.Errorf("--%s %q looks like a regular expression (%s), which --%s no longer reads: --%s takes a regular expression; to keep it a glob, write %s",
-				flag, p, sign, flag, flag+"-regex", fix)
+			return globSet{}, fmt.Errorf("--%[1]s %[2]s looks like a regular expression (%[3]s): give it as --%[1]s-regex %[2]s, or write %[4]s to keep it a glob",
+				flag, shellword.Quote(p), sign, fix)
 		}
 		re, err := globRegexp(p)
 		if err != nil {
-			return globSet{}, fmt.Errorf("--%s %q: %w", flag, p, err)
+			return globSet{}, fmt.Errorf("--%s %s: %w", flag, shellword.Quote(p), err)
 		}
 		if strings.HasSuffix(p, "/") {
 			dirs = append(dirs, re)
@@ -194,7 +195,7 @@ func regexpsOf(flag string, pats []string) (*regexp.Regexp, error) {
 			return nil, err
 		}
 		if _, err := regexp.Compile(p); err != nil {
-			return nil, fmt.Errorf("--%s %q: want a regular expression in Go's RE2 syntax: %s", flag, p, strings.TrimPrefix(err.Error(), "error parsing regexp: "))
+			return nil, fmt.Errorf("--%s %s: want a regular expression in Go's RE2 syntax: %s", flag, shellword.Quote(p), strings.TrimPrefix(err.Error(), "error parsing regexp: "))
 		}
 	}
 	return alternation(pats)
@@ -203,7 +204,7 @@ func regexpsOf(flag string, pats []string) (*regexp.Regexp, error) {
 // patternGiven refuses an empty pattern.
 func patternGiven(flag, p string) error {
 	if p == "" {
-		return fmt.Errorf("--%s \"\": want a pattern", flag)
+		return fmt.Errorf("--%s %s: want a pattern", flag, shellword.Quote(p))
 	}
 	return nil
 }

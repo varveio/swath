@@ -48,11 +48,18 @@ prunes when combined with regex filters or includes, because excludes always win
 
 An empty or malformed pattern is refused with exit 2.
 
-A glob that looks like a regular expression (a leading `^`, a trailing `$`, `\d`, `.*\.parquet`, an
-alternation `(a|b)`) is refused with exit 2 before anything is listed; the message names `--include-regex` or
-`--exclude-regex` and how to write the pattern as a glob. Only such common spellings are caught: another
-regular expression given as a glob may be a valid glob that matches something else (`--include parquet` keeps
-entries named `parquet`, not `file.parquet`).
+A glob that looks like a regular expression (a leading `^`, a trailing `$`, `\d`, `.*\.parquet`, `.+`, an
+alternation `(a|b)`) is refused with exit 2 before anything is listed; the message gives the `--include-regex` or
+`--exclude-regex` option to type instead and how to write the pattern as a glob:
+
+```text
+$ swath list /data --include '\.parquet$'
+swath: --include '\.parquet$' looks like a regular expression (a trailing $): give it as --include-regex '\.parquet$', or write \$ to keep it a glob
+```
+
+Only such common spellings are caught: another regular expression given as a glob may be a valid glob that
+matches something else (`--include parquet` keeps entries named `parquet`, not `file.parquet`;
+`--include 'dir/.*'` keeps the names in `dir/` that start with a dot).
 
 ## Regular expressions
 
@@ -64,7 +71,7 @@ the text (`\Z` is refused). RE2 runs in time linear in the key, so no pattern ca
 
 ```text
 $ swath du s3://bucket --include-regex '(a|b)\1'
-swath: --include-regex "(a|b)\\1": want a regular expression in Go's RE2 syntax: invalid escape sequence: `\1`
+swath: --include-regex '(a|b)\1': want a regular expression in Go's RE2 syntax: invalid escape sequence: `\1`
 ```
 
 ## Sizes, times and storage classes
