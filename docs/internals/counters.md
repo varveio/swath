@@ -36,9 +36,10 @@ failures. The Windows path-based walk records neither counter. These count faile
 entries. A missing root remains an error; the Windows path-based walk also keeps a missing child as an open
 error if the root is gone, replaced or cannot be checked.
 
-A macOS walk of `/` that opens `System/Volumes/Data/` warns once with code `firmlinks_counted_twice` and
-records `diagnostics.source.stats.firmlinks_counted_twice` as 1 (0 otherwise). It counts the warning's
-engagement, not the duplicated bytes. A directory pruned or refused at a filesystem boundary never warns.
+A macOS walk rooted at the same directory as `/` (by identity, including symbolic links to it) that opens
+`System/Volumes/Data/` warns once with code `firmlinks_counted_twice` and records
+`diagnostics.source.stats.firmlinks_counted_twice` as 1 (0 otherwise). It counts the warning's engagement,
+not the duplicated bytes. A directory pruned or refused at a filesystem boundary never warns.
 
 **Feature state is separate from engagement; off, absent and zero are different.** A counter that measures
 a policy names it (`Feature`). `features` maps every such policy to whether this run had it on; the values of

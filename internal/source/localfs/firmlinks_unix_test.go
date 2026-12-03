@@ -7,6 +7,7 @@ package localfs
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -22,7 +23,7 @@ import (
 // Linux runs the same walk and proves the warning is darwin-only.
 func TestFirmlinkWarningOnOpen(t *testing.T) {
 	const dataKey = "System/Volumes/Data/"
-	for _, name := range []string{"opened", "excluded", "boundary", "other-root", "missing"} {
+	for _, name := range []string{"opened", "excluded", "boundary", "other-root", "missing", "system-root-stat-fails"} {
 		t.Run(name, func(t *testing.T) {
 			root, calls := volumeFixture(t)
 			mk(t, root, "System/Volumes", true)
@@ -35,13 +36,25 @@ func TestFirmlinkWarningOnOpen(t *testing.T) {
 				t.Fatal(err)
 			}
 			p := o.p
-			// All opens still use the held descriptor; root is only the label
-			// tested by the warning predicate.
-			p.root = "/"
-			p.opt.OneFilesystem = name == "boundary"
+			// Substitute the system root's identity, not the held root's label.
+			systemRoot := root
 			if name == "other-root" {
-				p.root = root
+				systemRoot = t.TempDir()
+				p.root = "/"
 			}
+			saved := statFirmlinkRoot
+			t.Cleanup(func() { statFirmlinkRoot = saved })
+			statFirmlinkRoot = func(path string) (fs.FileInfo, error) {
+				if path != "/" {
+					t.Errorf("system root stat: %q", path)
+					return nil, fs.ErrInvalid
+				}
+				if name == "system-root-stat-fails" {
+					return nil, os.ErrPermission
+				}
+				return os.Stat(systemRoot)
+			}
+			p.opt.OneFilesystem = name == "boundary"
 			if name == "excluded" {
 				p.prune = func(key string) bool { return key == dataKey }
 			}
@@ -66,7 +79,7 @@ func TestFirmlinkWarningOnOpen(t *testing.T) {
 				rows, stats := walk(t, p, 4, 1<<20)
 				st = stats
 				entered := slices.Contains(rowKeys(rows), dataKey+"hidden/file")
-				if entered != (name == "opened" || name == "other-root") {
+				if entered != (name == "opened" || name == "other-root" || name == "system-root-stat-fails") {
 					t.Fatalf("Data traversal did not engage as expected: %q", rowKeys(rows))
 				}
 				if name == "boundary" && (calls.Load() == 0 || st.OtherVolume != 1) {
@@ -104,5 +117,42 @@ func TestFirmlinkWarningOnOpen(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A fake / makes aliases testable on either Unix platform. New captures the
+// followed root's identity; its spelling must not decide whether Data repeats.
+func TestFirmlinkRootAliases(t *testing.T) {
+	root := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "Macintosh HD")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	saved := statFirmlinkRoot
+	t.Cleanup(func() { statFirmlinkRoot = saved })
+	calls := 0
+	statFirmlinkRoot = func(path string) (fs.FileInfo, error) {
+		calls++
+		if path != "/" {
+			t.Errorf("system root stat: %q", path)
+			return nil, fs.ErrInvalid
+		}
+		return os.Stat(root)
+	}
+	for _, path := range []string{root, alias} {
+		p, err := New(path, Options{Fields: Stat})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !p.firmlinksCountedTwice("System/Volumes/Data/") {
+			t.Errorf("root %q did not match system root identity", path)
+		}
+		before := calls
+		if p.firmlinksCountedTwice("Users/") || calls != before {
+			t.Error("unrelated key checked or matched system root")
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("system root identity checks=%d, want 2", calls)
 	}
 }

@@ -136,7 +136,7 @@ func (p *Provider) openRange(ctx context.Context, r Range, st *Stats) (d *dirFD,
 		if long {
 			st.LongPaths.Opened++
 		}
-		if runtime.GOOS == "darwin" && firmlinksCountedTwice(p.root, r.prefix) {
+		if runtime.GOOS == "darwin" && p.firmlinksCountedTwice(r.prefix) {
 			p.firmlinksWarned.Do(func() {
 				st.FirmlinksCountedTwice++
 				p.warnf(source.WarnFirmlinksTwice, "macOS firmlinks (/Users, /Applications, ...) are the directories under /System/Volumes/Data; this walk reaches them twice (swath du counts them twice); size Data with 'swath du -x /System/Volumes/Data' and the system volume with 'swath du -x /'")

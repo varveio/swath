@@ -80,9 +80,9 @@ repeat.
 ## Limits and known differences
 
 - A local listing keeps no journal: an interrupted one is run again, and `swath resume` does not apply.
-- On macOS a walk of `/` reaches the Data volume twice. The firmlinked directories (`/Users`, `/Applications`,
-  `/Library`, `/private` and the others `/usr/share/firmlinks` names) are the directories under
-  `/System/Volumes/Data`, and the walk enters them by both paths: `swath list /` lists them under both names,
+- On macOS a walk of `/` (including a symbolic link to it, such as `/Volumes/Macintosh HD`) reaches the Data
+  volume twice. The firmlinked directories (`/Users`, `/Applications`, `/Library`, `/private` and the others
+  `/usr/share/firmlinks` names) are the directories under `/System/Volumes/Data`, and the walk enters them by both paths: `swath list /` lists them under both names,
   and `swath du /` counts them twice, so its total can be about twice what the disk holds. When the walk opens
   `System/Volumes/Data/`, the warning `firmlinks_counted_twice` names the cause and the commands below. Pruning
   that directory with `--exclude` or stopping at it with `-x` produces no warning. Its files have one link each,
