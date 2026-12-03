@@ -97,7 +97,7 @@ swath list s3://noaa-gestofs-pds/stofs_2d_glo.20230113/ --anonymous --s3-region 
 The first line is the verdict, what was listed and its size, the time (and from 2 s the rate), and the output
 written. `next:` is what to run next: `swath show` and `swath du --from-dataset` for a committed dataset,
 `swath resume DIR` for a run that can resume. The closing lines print for runs over 1.5 s, runs that write
-output and runs that do not complete; `--no-stats` and `-q` drop them. `--stats` prints them always and adds
+output (a committed dataset, even of no rows) and runs that do not complete; `--no-stats` and `-q` drop them. `--stats` prints them always and adds
 the run's statistics: the requests with the mean and peak in flight, `throttled N · retried N` when there were
 any, the cost estimate where the list price is known, and the process's peak memory
 ([a sample](#throttling)).

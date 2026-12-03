@@ -21,6 +21,7 @@ import (
 
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/jsontime"
+	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/internal/totals"
@@ -299,6 +300,21 @@ func TestStatsBlock(t *testing.T) {
 		t.Fatal("--stats does not force them")
 	case showStats(termOptions{stats: tri{true, false}}, r, false):
 		t.Fatal("--no-stats prints them")
+	}
+}
+
+// TestEmptyDatasetClosingLines: a committed dataset of no rows, and so no
+// parts, prints its closing lines as an empty text file does.
+func TestEmptyDatasetClosingLines(t *testing.T) {
+	stderr := captureStderr(t)
+	empty, ds := t.TempDir(), filepath.Join(t.TempDir(), "ds")
+	if err := run(context.Background(), []string{empty, "-o", ds}, io.Discard, false); err != nil {
+		t.Fatal(err)
+	}
+	q := regexp.QuoteMeta(shellword.Quote(ds))
+	want := regexp.MustCompile(`\A  complete: 0 entries, 0 B in [0-9.]+s → ` + regexp.QuoteMeta(ds) + `\n  next: swath show ` + q + ` · swath du --from-dataset ` + q + `\n\z`)
+	if !want.MatchString(stderr.String()) {
+		t.Fatalf("stderr %q, want %s", stderr.String(), want)
 	}
 }
 

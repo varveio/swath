@@ -608,7 +608,8 @@ const autoStatsMin = 1500 * time.Millisecond
 
 // showStats is Java's gating: --stats/--no-stats decide; otherwise not with
 // -q nor after a closed downstream pipe, and on for a run over 1.5 s, one
-// that wrote output, or one that did not complete.
+// that wrote output (a dataset it committed, of no parts too), or one that
+// did not complete.
 func showStats(t termOptions, r *inventory.Report, brokenPipe bool) bool {
 	switch {
 	case t.stats.set:
@@ -617,7 +618,8 @@ func showStats(t termOptions, r *inventory.Report, brokenPipe bool) bool {
 		return false
 	}
 	return time.Duration(r.Timings.SessionMs)*time.Millisecond > autoStatsMin ||
-		r.Output.PartsWritten+r.Output.PartsRetained > 0 || (r.Output.Text != nil && r.Output.Text.Destination != "-" && r.Output.Text.Bytes > 0) ||
+		r.Outcome.Status == inventory.StatusCommitted || r.Output.PartsWritten+r.Output.PartsRetained > 0 ||
+		(r.Output.Text != nil && r.Output.Text.Destination != "-" && r.Output.Text.Bytes > 0) ||
 		r.Outcome.ExitCode != exitOK
 }
 
