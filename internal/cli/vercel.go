@@ -43,7 +43,7 @@ func vercelFlags(fs *pflag.FlagSet, _ bool, shared registry.SharedValues) any {
 }
 
 func (o *vercelFlagged) options() (vercel.Options, error) {
-	opt := vercel.Options{Token: os.Getenv(vercel.TokenEnv)}
+	opt := vercel.Options{Token: os.Getenv(vercel.TokenEnv), HTTPClient: vercel.CommandHTTPClient}
 	if o.store != nil {
 		opt.Timeout, opt.Trust = o.store.Timeout, o.store.Trust
 		switch {

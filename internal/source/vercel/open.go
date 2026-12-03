@@ -88,6 +88,14 @@ type Options struct {
 	Client *client.Client
 }
 
+// CommandHTTPClient, when not nil, is the HTTP client of every source the
+// command opens from its flags (internal/cli), whose options carry no
+// HTTPClient: the seam a test that runs the command in process, such as
+// a recorded run that swath resume replays, reaches a fake store through,
+// since the command refuses --endpoint-url for Vercel Blob. Only tests
+// set it; a program outside this module cannot reach it.
+var CommandHTTPClient *http.Client
+
 // Opened is a folded listing bound to its object schema.
 type Opened struct {
 	objhttp.Activity

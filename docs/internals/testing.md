@@ -880,7 +880,9 @@ holds `Keys` (the hostile corpus for UTF-16 order, with long names and a 5,000-n
 (for SDK oracles against the replay), `CompareUTF16` (an independent UTF-16 comparator for fakes) and `Store` (an in-memory List Blobs for the byte-order adapter and the provider's engine tests: keys in `CompareUTF16` order, inclusive `startFrom`, markers bound to their query, `maxresults`, roll-ups by Azure's rule, injected short, empty continuing and failed responses, every request recorded). For Vercel Blob,
 `internal/source/vercel/verceltest` holds `Fake`, an `http.RoundTripper` that answers folded listings of a set
 of blobs a test sets and changes, in reverse byte order unless told another (`Arrange`), with cursors bound to
-the prefix and limit they were issued for; the live store's and the library's tests run against it. A test
+the prefix and limit they were issued for; the live store's and the library's tests run against it, and an
+in-process command test reaches it through `vercel.CommandHTTPClient`, as the command refuses `--endpoint-url`
+for Vercel Blob. A test
 that injects faults wraps the handler; protocol oracles
 and malformed-response handlers stay in their tests. `keyrangetest` (engine laws), `scalefake` (lazy large
 keyspaces, key lists and service behaviors), `shapes` (bucket shapes, below) and `faulttest` (transport disturbance) keep their own purposes.
