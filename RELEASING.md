@@ -40,6 +40,8 @@ implementation's last release was v0.3.2; it is no longer on `main` and is prese
 - **The binaries are checked against it.** The build job fails unless each linux/amd64
   binary prints exactly `swath X.Y.Z (<commit>)`, `swath-replay X.Y.Z (<commit>)` or
   `swath-s3check X.Y.Z (<commit>)`, and the publish job checks the same of each pushed image digest.
+  It also requires `vX.Y.Z` in every target binary's Go main-module build info and in the SBOM's
+  `github.com/varveio/swath` packages, so scanners can match the shipped bytes to the release.
 
 ## What the pipeline produces
 
@@ -261,6 +263,10 @@ module proxy keeps it; fix forward with the next version instead of moving or de
 - GitHub appends generated merged-PR notes (`--generate-notes`) after the human summary;
   write PR titles with that in mind, but do not use them as a substitute for the summary's
   user-facing changes, evidence, and limits.
+  Their base is selected from published, non-draft GitHub releases: the highest lower stable
+  version for a stable release, or the highest lower version (RCs included) for an RC.
+  Failed tags and tags outside the project's version grammar are ignored; with no earlier
+  published version the workflow omits `--notes-start-tag`.
 - Choosing the version is manual by design; `just release` wraps the guards so that the tag names a
   commit the workflow will accept. It commits nothing.
 - Artifact retention follows the [registry and artifacts](docs/ops/dev/CI.md#registry-and-artifacts)
