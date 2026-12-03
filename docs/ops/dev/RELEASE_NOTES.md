@@ -227,16 +227,14 @@ results are in the `ci.yml` run of the push to `main` at the tagged commit and i
 - `release.yml` on the tag, from a cold cache: first, that the tag names a commit on `main` whose `go.mod`
   carries no `replace`, and that the repository holds no nested module under the root module's path, which the
   tag would not version. Then
-  the race tests of the module, one leg per shard, every leg on linux/amd64, and one leg that builds the
+  the race tests of the module, one leg per shard, every leg on linux/amd64; all the tests of
+  `internal/inventory`, and all those of `internal/command`, in one process each; and one leg that builds the
   module as an outside project does (`go build ./...`, `go mod tidy -diff`), runs `go vet` and checks that
   every test runs in exactly one shard. The six targets are built once, each linux/amd64 binary's `--version` checked. Before any image
   tag exists, the `--version` of both pushed image digests is checked, the lister image is smoked (an anonymous
   listing of a small public S3 prefix over HTTPS into a dataset, read back with DuckDB from the manifest's part
   list, then resumed as a no-op), and the replay image serves that dataset. The release stays a draft until its
   own signatures and attestations verify against the published assets.
-- No release leg runs all the tests of `internal/inventory`, or all those of `command`, in one process under
-  the race detector. Nightly's `go-race-nightly` does, and the release checklist requires it to have succeeded
-  on the released commit, or on one with the same Go sources, before the tag is pushed.
 - The license gate that generates `THIRD_PARTY_NOTICES` fails the build on a linked module whose license is
   not recognized or not allowed, or when the targets link different modules
   ([license gate](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/internals/testing.md#license-gate)).

@@ -17,8 +17,8 @@ workflows are in `.github/workflows/`. The one required check is `ci.yml` `ci-ga
 | Docs tier (`TestDocs*`) | the tests that read pages under `docs/`: the generated option, synopsis, log-event, run report and counter blocks, and the messages `docs/troubleshooting.md` quotes ([docs tier](#docs-tier)) | PR: pages under `docs/` changed and no main-module input; main, dispatch: always | ubuntu-latest | `ci.yml` `go-docs` |
 | Race tests: `internal/inventory`, `command` | unit and law tests, oracles, the crash, kill and durable-spill matrices, under `-race` | PR: main module selected; main, dispatch: always | ubuntu-24.04-arm | `ci.yml` `go-race (crash)`, `(durable)`, `(remote-crash)`, `(inventory-rest)`, `(cmd-kill)`, `(cmd)` |
 | Race tests: every other package | the same for the rest of the module | PR: main module selected; main, dispatch: always | ubuntu-latest | `ci.yml` `go-race (rest-replay)`, `(rest-source)`, `(rest)` |
-| Race tests, unsharded | `go test -race ./...` on amd64: the amd64 race coverage of `internal/inventory` and `command` | nightly; dispatch `jobs=all` or `go-race-nightly` | ubuntu-latest | `nightly.yml` `go-race-nightly` |
-| Release gate | on the tag SHA: the race shards of the module, every one on amd64, and the module's build and strict `go mod tidy -diff` as an outside project, `go vet` and the shard check; the six targets' builds and their exact `--version` ([RELEASING.md](../../RELEASING.md#what-gates-a-release)) | a pushed `v*` tag | ubuntu-latest | `release.yml` `go-tests (SHARD)`, `go-tests (vet)`, `build` |
+| Race tests, unsharded | `go test -race ./...` on amd64: the daily amd64 race coverage of `internal/inventory` and `command` on `main`, every package beside the others | nightly; dispatch `jobs=all` or `go-race-nightly` | ubuntu-latest | `nightly.yml` `go-race-nightly` |
+| Release gate | on the tag SHA: the race shards of the module, every one on amd64, each package the shards split raced whole (all its tests in one process), and the module's build and strict `go mod tidy -diff` as an outside project, `go vet` and the shard check; the six targets' builds and their exact `--version` ([RELEASING.md](../../RELEASING.md#what-gates-a-release)) | a pushed `v*` tag | ubuntu-latest | `release.yml` `go-tests (SHARD)`, `go-tests (whole-inventory)`, `(whole-command)`, `go-tests (vet)`, `build` |
 | Release image smoke | the pushed lister digest lists a public S3 prefix over HTTPS, reads the dataset back with DuckDB and resumes it as a no-op; the replay digest serves it | a pushed `v*` tag, when the repository is public and `PUBLIC_RELEASE_ENABLED` is `true` | ubuntu-latest | `release.yml` `publish` |
 | Heap gates (`SWATH_HEAP_GATES=1`) | the writer admission covers the measured live heap | PR: main module selected; main, dispatch: always | ubuntu-latest | `ci.yml` `go-nonrace` |
 | Shape suite, per push (`TestShapes`) | 21 shapes at 200,000 keys: exact keys, byte-identical Parquet at 16 and 5 workers, tenfold bounds | PR: main module selected; main, dispatch: always | ubuntu-latest | `ci.yml` `go-nonrace` |
@@ -265,7 +265,8 @@ package no selector names.
 shards build them. It fails when two rows share a name, there is not exactly one `rest` or it is empty, a
 selector matches no package, a package is selected twice by whole-package rows (or twice within one), a
 whole-package row selects a split package, a split package has no remainder row or two, a row of a split
-package (pattern or remainder) selects no test, or a test of a split package is selected twice. Whole-package
+package (pattern or remainder) selects no test, a test of a split package is selected twice, or two split
+packages, or a split package and a shard, share a release leg name. Whole-package
 rows are checked for packages, not tests: a row whose packages have no tests (`./internal/faults` alone,
 say) passes and runs nothing.
 It also fails a row that shares the build cache of a row that is unknown, shares another's itself, or runs other
@@ -273,6 +274,10 @@ packages or on another runner: shards share a cache only when they build the sam
 `command` shards' tests also build the `swath` binary with the `swathtest` tag, and `cmd`'s without it as well).
 `--self-test`, also in `go-lint`, runs these table checks against synthetic package lists, with no Go. A new
 package needs no edit; a new `-run` row needs its package's remainder to stay nonempty.
+
+`--whole-matrix` (no Go) names each split package and its release leg, `whole-` and the package's last path
+element: `release.yml` `go-tests` races each one whole at the tag, all its tests in one process, so state a test
+leaks into a test of another shard fails before a release ships ([release](#release)).
 
 #### Windows legs
 
@@ -322,7 +327,8 @@ job did; their times are in [measurements](measurements.md#macos-legs-and-the-re
 
 The heavy packages race on arm64 only: its weaker memory model makes it the better race target, and the same
 `-race` suite took about 30 % less time there than on amd64 (`internal/inventory` 490 s against 700 s). The
-nightly `go-race-nightly` covers amd64. The three `rest*` shards stay on amd64: the arm64 gain was measured on
+nightly `go-race-nightly` covers amd64, and a release races each of them whole on amd64 at the tag
+([release](#release)). The three `rest*` shards stay on amd64: the arm64 gain was measured on
 `internal/inventory` only, and some packages record amd64-specific results (`internal/parquetout`
 `footeronly_test.go`).
 
@@ -500,7 +506,9 @@ before and after the change when it fixes a flake, as #300 does.
 the version read from the tag, the human release notes and the generated notes base selected from
 published, non-draft releases), then side by side `go-tests` (one leg per
 [race shard](#race-shards) at the tag, every one on amd64, each shard's `-json` stream the
-`go-race-release-SHARD` artifact, and a `vet` leg: the module's outside-project build
+`go-race-release-SHARD` artifact; one leg per package the shards split, `whole-inventory` and
+`whole-command` from `go-race-shards.sh --whole-matrix`, that runs `go test -race` on the package alone,
+all its tests in one process, its stream the `go-race-release-whole-NAME` artifact; and a `vet` leg: the module's outside-project build
 (`go build ./...`, `go mod tidy -diff`; the workflow sets `GOWORK=off`), `go vet` and
 `go-race-shards.sh --check`; its legs' times are in
 [measurements](measurements.md#macos-legs-and-the-releases-race-shards-2026-11-17)) and `build` (`scripts/ci/release-assets.sh
