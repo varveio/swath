@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Requires Bash 4+ for associative arrays.
 # Shared by release-assets.sh and notices.sh: one command belongs to exactly one archive set.
 ARCHIVE_SETS=(swath swath-tools)
 declare -A ARCHIVE_COMMANDS=(

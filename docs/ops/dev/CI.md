@@ -53,9 +53,9 @@ verifies; the rolling tags (`X.Y`, `latest`) move to the verified digests last.
 [`RELEASING.md`](../../../RELEASING.md#what-gates-a-release) owns what gates a release and why.
 The build checkout fetches the release tag so Go embeds its version instead of a pseudo-version.
 Syft uses only its Go catalogers to read those binaries directly, avoiding duplicate Windows PE
-packages with unknown versions. The release keeps one SPDX file covering all 18 binaries, attested to
+packages with unknown versions. The release keeps one SPDX file covering every binary, attested to
 both the `swath` and `swath-tools` archive sets; the main-module record count must equal the binary count.
-The images take `swath` from the first set and `swath-replay` from the tools set, with each set's notices.
+The images take `swath` from the `swath` set and `swath-replay` from the `swath-tools` set, with each set's notices.
 
 The release's `go-tests` runs the race tests in the shards of `scripts/ci/go-race-shards.sh`,
 read from the table at the tag, one matrix leg per shard and every one on amd64, beside a
@@ -196,9 +196,10 @@ Those examples motivate explicit tiers, not a claim that deferring platform test
 
 ## Script self-tests
 
-`scripts` runs the self-tests of the Python scripts that no Go job exercises: the OSV image
+`scripts` runs the self-tests of the scripts that no Go job exercises: the OSV image
 policy (`osv-image-policy.py --self-test`, which the nightly `osv-scan` relies on), the release
-notes base selector (`release-notes-base.py --self-test`), the
+notes base selector (`release-notes-base.py --self-test`), the release asset layout and packaging
+(`release-assets.sh --self-test`, using fake binaries), the
 provider-conformance tools under `scripts/provider-conformance/`, the replay benchmark
 runners under `scripts/benchmarks/replay/`, and the run explainer (`tools/explainer/explainer.py
 --self-test`, over a captured run trace). They are hermetic and take

@@ -30,6 +30,15 @@ Gatekeeper step under [macOS](#macos).
 
 ## Install a release
 
+From 0.5.0, each target has two archives (`.tar.gz`, or `.zip` on Windows).
+Most users need only `swath-VERSION-OS-ARCH`, which holds the `swath` lister.
+Download `swath-tools-VERSION-OS-ARCH` for `swath-s3check`, the
+[S3 listing contract checker](sources/s3check.md), and [`swath-replay`](internals/swath-replay.md),
+the replay server for testing. Each extracts into a directory of the same name, with `LICENSE`,
+`NOTICE` and `THIRD_PARTY_NOTICES` for its commands beside the binaries (`.exe` on Windows).
+The existing `ghcr.io/varveio/swath-replay` image also provides the replay server;
+`swath-s3check` has no image.
+
 For 0.4.0, the archive for each platform is:
 
 | Platform | Archive |
@@ -135,18 +144,9 @@ In 0.4.0 each archive holds `swath`, `swath-replay` (a replay server for testing
 [`SHA256SUMS`](https://github.com/varveio/swath/releases/download/v0.4.0/SHA256SUMS), an SPDX SBOM ([`swath-0.4.0.spdx.json`](https://github.com/varveio/swath/releases/download/v0.4.0/swath-0.4.0.spdx.json))
 and a keyless cosign signature bundle (`.sigstore.json`) for each of them.
 
-From 0.5.0, each target has two archives (`.tar.gz`, or `.zip` on Windows):
-
-- `swath-VERSION-OS-ARCH` holds only `swath` and the legal files.
-- `swath-tools-VERSION-OS-ARCH` holds `swath-s3check`, the
-  [S3 listing contract checker](sources/s3check.md), and
-  [`swath-replay`](internals/swath-replay.md), the replay server for testing.
-
-Each extracts into a directory of the same name, with `LICENSE`, `NOTICE` and a `THIRD_PARTY_NOTICES`
-for its commands beside the binaries (`.exe` on Windows). Both archive sets are covered by `SHA256SUMS`,
-signatures, build provenance and one release-wide `swath-VERSION.spdx.json` SBOM. The existing
-`ghcr.io/varveio/swath-replay` image also provides the replay server; `swath-s3check` has no image.
-The download and verification commands below keep using the `swath` archive to install the lister.
+From 0.5.0, both archive sets are covered by `SHA256SUMS`, signatures, build provenance and one
+release-wide `swath-VERSION.spdx.json` SBOM. The commands below verify the `swath` archive;
+use the tools archive's name to verify it in the same way.
 
 ### Download
 

@@ -33,8 +33,10 @@ cd "swath-tools-$VERSION-$OS-$ARCH"
 ./swath-s3check version
 ```
 
-Windows archives, checksums and signatures are under [Install](../install.md#install-a-release); from source,
-`go install github.com/varveio/swath/cmd/swath-s3check@VERSION`.
+On Windows, download `swath-tools-$Version-windows-amd64.zip`; it extracts `swath-s3check.exe`
+under `swath-tools-$Version-windows-amd64\`. See [Install a release](../install.md#install-a-release)
+for the archive sets and [Verify the download](../install.md#verify-the-download) for checksums and
+signatures. From source, `go install github.com/varveio/swath/cmd/swath-s3check@VERSION`.
 
 ### Make two scratch buckets
 

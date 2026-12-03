@@ -57,8 +57,8 @@ For each `vX.Y.Z` tag, once the environment is approved:
   which writes one notices file per set: every linked module's license and the Go distribution's;
 - `swath-X.Y.Z.spdx.json`, one release-wide SPDX SBOM of the modules linked into every shipped binary.
   Both archive sets share a module version and release; keeping the union preserves the check for exactly
-  one main-module record per binary (18 across six targets), using only Syft's Go catalogers. It is attested
-  to all twelve archives;
+  one main-module record per binary, using only Syft's Go catalogers. It is attested
+  to every archive of both sets;
 - `SHA256SUMS` over all of them, and a keyless (cosign) signature bundle per asset;
 - multi-arch (`linux/amd64`, `linux/arm64`) images `ghcr.io/varveio/swath` (the lister, on
   distroless static, for its CA certificates) and `ghcr.io/varveio/swath-replay` (on
@@ -145,14 +145,6 @@ the main qualification ensures their packaged images are validated before releas
 
 ## Release candidates
 
-After an archive-layout change, rehearse with a new candidate before the final release. Check all twelve
-archives for their exact commands, executable modes and set-specific notices, the single SPDX file for all
-18 binaries, checksums and signature bundles for both sets, and build provenance and SBOM attestations for
-every archive. Confirm both images use the verified archives' linux bytes and corresponding notices, pass
-the digest smokes, and publish only candidate tags. Download the draft's assets to verify them before it
-becomes public. The pinned v0.4.0 acceptance baseline continues to use its original combined archives;
-candidate acceptance uses CI's built binaries directly.
-
 A `vX.Y.Z-rc.N` tag runs the **entire** publish path — archives, digest push, deep
 container smoke, signing, attestation, self-verification — and differs only in what it
 names: the `X.Y.Z-rc.N` container tags alone (no `:latest`, no rolling `X.Y`) and a GitHub
@@ -190,10 +182,17 @@ substitute its version.
    gh release download v0.4.0-rc.1 --repo varveio/swath --dir rc
    jq -r '.packages[].name' rc/swath-0.4.0-rc.1.spdx.json | sort -u
    ```
-6. Check that each archive holds `THIRD_PARTY_NOTICES` beside the binaries
-   (`tar -tzf rc/swath-0.4.0-rc.1-linux-amd64.tar.gz`), then run every command under
+6. Check every archive of both sets for its exact commands, executable modes and set-specific
+   `THIRD_PARTY_NOTICES` beside the binaries. After an archive-layout change, rehearse with a new
+   candidate before the final release; for example, inspect the tools archive with
+   `tar -tzf rc/swath-tools-0.5.0-rc.N-linux-amd64.tar.gz` (substitute the candidate number).
+   Check the single SPDX file for every binary, checksums and signature bundles for both sets, and
+   build provenance and SBOM attestations for every archive. Confirm both images use the verified
+   archives' linux bytes and corresponding notices, pass the digest smokes, and publish only candidate
+   tags. Download the draft's assets to verify them before it becomes public. Run every command under
    [Verifying a release](#verifying-a-release) with `TAG=v0.4.0-rc.1`, the archive
-   `swath-0.4.0-rc.1-linux-amd64.tar.gz`, and the digests from the run's summary.
+   `swath-0.4.0-rc.1-linux-amd64.tar.gz`, and the digests from the run's summary. The pinned v0.4.0
+   acceptance baseline uses its original combined archives; candidate acceptance uses CI's built binaries.
 7. Set the new `ghcr.io/varveio/swath-replay` package public and connect it to this
    repository ([Container tags](#container-tags)), then confirm both images pull
    anonymously and name the tag:

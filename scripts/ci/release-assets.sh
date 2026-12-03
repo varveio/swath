@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build, stage and verify the exact public release asset set: swath and swath-tools archives
 # per target, with their legal files and third-party notices, the SPDX SBOM and SHA256SUMS.
+# Requires Bash 4+ (mapfile and the shared layout's associative arrays), Python 3 and GNU tar.
 # No release-facing glob belongs here: the set is named in full, so a stray file can never be published.
 set -euo pipefail
 
@@ -19,6 +20,7 @@ usage() {
   echo "usage: $0 build <version> <binary-directory>" >&2
   echo "       $0 stage|image-context <version> <binary-or-asset-directory> <output-directory>" >&2
   echo "       $0 checksums|verify-unsigned|verify-signed|list-signable|list-release <version> <asset-directory>" >&2
+  echo "       $0 list-archives <version>" >&2
   echo "       $0 --self-test" >&2
   exit 2
 }
@@ -44,7 +46,7 @@ archive_name() {
   fi
 }
 
-payload_names() {
+archive_names() {
   local version=$1 target archive_set
   for target in "${TARGETS[@]}"; do
     for archive_set in "${ARCHIVE_SETS[@]}"; do
@@ -52,6 +54,11 @@ payload_names() {
       printf '\n'
     done
   done
+}
+
+payload_names() {
+  local version=$1
+  archive_names "$version"
   printf '%s\n' "swath-${version}.spdx.json"
 }
 
@@ -236,8 +243,9 @@ self_test() {
 
   # Check every archive's exact payload independently of the production command table,
   # including executable modes on Unix and Windows and the set-specific notices.
-  python3 - "$assets" "$version" "${TARGETS[@]}" <<'PYTEST'
+  python3 - "$assets" "$version" "$0" "${TARGETS[@]}" <<'PYTEST'
 import pathlib
+import subprocess
 import tarfile
 import zipfile
 import sys
@@ -246,8 +254,10 @@ assets, version = pathlib.Path(sys.argv[1]), sys.argv[2]
 sets = {"swath": ["swath"], "swath-tools": ["swath-s3check", "swath-replay"]}
 expected_archives = {
     f"{name}-{version}-{target.replace('/', '-')}{'.zip' if target.startswith('windows/') else '.tar.gz'}"
-    for target in sys.argv[3:] for name in sets
+    for target in sys.argv[4:] for name in sets
 }
+listed_archives = subprocess.check_output([sys.argv[3], "list-archives", version], text=True).splitlines()
+assert set(listed_archives) == expected_archives and len(listed_archives) == len(expected_archives), "list-archives: missing, duplicate or unexpected archive"
 archives = [path for path in assets.iterdir() if path.name.endswith((".tar.gz", ".zip"))]
 assert {path.name for path in archives} == expected_archives, "missing or unexpected archive"
 for path in sorted(archives):
@@ -317,13 +327,17 @@ if [[ $1 == --self-test ]]; then
 fi
 command=${1:-}
 case "$command" in
+  list-archives) [[ $# -eq 2 ]] || usage ;;
   stage|image-context) [[ $# -eq 4 ]] || usage ;;
   *) [[ $# -eq 3 ]] || usage ;;
 esac
-version=$2 directory=$3
+version=$2 directory=${3:-}
 validate_version "$version"
 
 case "$command" in
+  list-archives)
+    archive_names "$version"
+    ;;
   build)
     build "$version" "$directory"
     ;;

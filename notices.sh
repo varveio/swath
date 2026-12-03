@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Requires Bash 4+ for the shared layout's associative arrays.
 # Writes SET-THIRD_PARTY_NOTICES for each release archive set: ./notices.sh OUTPUT_DIRECTORY
 #
 # First a license gate: every module linked into any of the commands must carry a license that
@@ -80,7 +81,8 @@ for archive_set in "${ARCHIVE_SETS[@]}"; do
   done > "$work/module-notices"
 
   {
-    printf 'Third-party notices for %s (%s)\n\n' "$archive_set" "${commands[*]}"
+    command_list=$(IFS=,; echo "${commands[*]}")
+    printf 'Third-party notices for the %s archive: %s\n\n' "$archive_set" "${command_list//,/, }"
     printf 'The binaries statically link the Go modules listed below, whose license texts follow\n'
     printf 'the list, then the NOTICE files of the modules that ship one, and the runtime and\n'
     printf 'standard library of the Go distribution (%s), whose license closes this file.\n\n' "$go_version"

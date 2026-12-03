@@ -127,8 +127,8 @@ image's new base
 - **Install.** Two archives per target (`linux-amd64`, `linux-arm64`, `darwin-amd64`, `darwin-arm64`,
   `windows-amd64`, and `windows-arm64`, new in this release) with static binaries: `swath` holds the lister;
   `swath-tools` holds `swath-s3check` and `swath-replay`.
-  Each set has its own third-party notices, with `SHA256SUMS`, keyless cosign signatures, one release-wide
-  SPDX SBOM and build provenance; images `ghcr.io/varveio/swath:0.5.0-rc.2` and
+  Each set has its own third-party notices. The release carries `SHA256SUMS`, keyless cosign signatures,
+  one release-wide SPDX SBOM and build provenance; images `ghcr.io/varveio/swath:0.5.0-rc.2` and
   `ghcr.io/varveio/swath-replay:0.5.0-rc.2` for linux/amd64 and linux/arm64. The Homebrew tap
   (`brew install varveio/tap/swath`) is updated for final releases only and stays on 0.4.0 for this candidate.
   The image is built on distroless static for Debian 13. The repository is one Go module with no `replace`,
@@ -352,8 +352,12 @@ results are in the `ci.yml` run of the push to `main` at the tagged commit and i
   xattr -d com.apple.quarantine swath-0.5.0-rc.2-darwin-arm64/swath
   ```
 
-  For the tools archive, clear the attribute on `swath-tools-0.5.0-rc.2-darwin-arm64/swath-s3check`
-  and `swath-tools-0.5.0-rc.2-darwin-arm64/swath-replay` after verifying and extracting it.
+  For the tools archive, after verifying and extracting it:
+
+  ```bash
+  xattr -d com.apple.quarantine swath-tools-0.5.0-rc.2-darwin-arm64/swath-s3check
+  xattr -d com.apple.quarantine swath-tools-0.5.0-rc.2-darwin-arm64/swath-replay
+  ```
 
 - **The rehearsal.** A candidate publishes no rolling image tags, so the step that moves `0.5` and `latest` to
   the verified digests, new since 0.4.0, first runs at 0.5.0.
