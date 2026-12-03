@@ -449,16 +449,18 @@ There is no weekly Go job, no Go fuzzing, `SWATH_PERF` or `govulncheck` run in C
 ### License gate
 
 [`notices.sh`](../../notices.sh) runs
-[go-licenses](https://github.com/google/go-licenses) (version pinned in the script) over `./cmd/swath` and
-`./cmd/swath-replay` for linux, darwin and windows. It fails when a linked module's license is not recognized
+[go-licenses](https://github.com/google/go-licenses) (version pinned in the script) over `./cmd/swath`,
+`./cmd/swath-s3check` and `./cmd/swath-replay` for linux, darwin and windows. It fails when a linked module's
+license is not recognized
 or is not on its allow-list (SPDX identifiers: Apache-2.0, MIT, MIT-0, ISC, BSD-2-Clause, BSD-3-Clause, EPL, CDDL, CC0; no GPL, LGPL or AGPL), or when the three
-targets link different modules. It then writes `THIRD_PARTY_NOTICES`: the module inventory, each module's
+targets link different modules within either archive set. It writes `swath-THIRD_PARTY_NOTICES` and
+`swath-tools-THIRD_PARTY_NOTICES` under its output directory: each set's module inventory, each module's
 license text, the `NOTICE` file of each linked module that ships one at its root (Apache-2.0 section 4(d)),
 and the Go distribution's license. `go-build` runs it directly whenever main is selected
 and packaging is deferred; otherwise the `Dockerfile`'s build stage runs it. This includes source/import
-changes, not just manifest changes. Both images carry the file in `/licenses/`; `release-assets.sh build` runs it, so
-every release archive carries it. It needs the network: go-licenses is installed with `go install` and looks
-license URLs up online.
+changes, not just manifest changes. Both images carry their set's file as `/licenses/THIRD_PARTY_NOTICES`;
+`release-assets.sh build` runs it, so every release archive carries its set's file as `THIRD_PARTY_NOTICES`.
+It needs the network: go-licenses is installed with `go install` and looks license URLs up online.
 
 ### Stress repeats
 
@@ -504,7 +506,8 @@ published, non-draft releases), then side by side `go-tests` (one leg per
 [measurements](measurements.md#macos-legs-and-the-releases-race-shards-2026-11-17)) and `build` (`scripts/ci/release-assets.sh
 build`: `build.sh` for the six targets with `SWATH_VERSION` and `SWATH_REVISION` set, each linux/amd64
 `--version` exactly the tag's version and commit, every target binary's main-module build info at
-the release tag, and the [license gate](#license-gate); the archives, an SBOM checked for exactly
+the release tag, and the [license gate](#license-gate); two archive sets (`swath` and `swath-tools`) per target,
+a release-wide SBOM checked for exactly
 one main-module record at the release tag per built binary and no `UNKNOWN` versions,
 `SHA256SUMS`), then `publish` (both
 `Dockerfile` images from the archived binaries, smoked by digest, assets and images signed, attested and

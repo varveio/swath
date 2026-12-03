@@ -241,7 +241,9 @@ jobs:
         run: ./scripts/ci/release-assets.sh stage "$VERSION" "$RUNNER_TEMP/release-bin" release-assets
 
       # Syft reads each Go binary's embedded module list, so the SBOM names the modules
-      # linked into every shipped binary, for every target, and no test-only module.
+      # linked into every shipped binary, for every target, and no test-only module. Keep one
+      # release-wide SPDX file: both archive sets share the release and module version, and
+      # the binary-count check below proves the union includes every shipped command.
       # The action's default Syft lags Syft's releases, so syft-version names one; a release
       # tag also pins the action's installer to that tag. Hand-bumped: Dependabot does not
       # track this input.
@@ -512,6 +514,8 @@ jobs:
           subject-path: |
             release-assets/swath-${{ env.VERSION }}-*.tar.gz
             release-assets/swath-${{ env.VERSION }}-*.zip
+            release-assets/swath-tools-${{ env.VERSION }}-*.tar.gz
+            release-assets/swath-tools-${{ env.VERSION }}-*.zip
             release-assets/SHA256SUMS
 
       # actions/attest-build-provenance@v4
@@ -538,6 +542,8 @@ jobs:
           subject-path: |
             release-assets/swath-${{ env.VERSION }}-*.tar.gz
             release-assets/swath-${{ env.VERSION }}-*.zip
+            release-assets/swath-tools-${{ env.VERSION }}-*.tar.gz
+            release-assets/swath-tools-${{ env.VERSION }}-*.zip
           sbom-path: release-assets/swath-${{ env.VERSION }}.spdx.json
 
       # Created as a DRAFT. `gh release create` publishes the release and then uploads
@@ -614,7 +620,8 @@ jobs:
           gh attestation verify "oci://ghcr.io/${GITHUB_REPOSITORY}-replay@${REPLAY_DIGEST}" \
             --repo "$GITHUB_REPOSITORY"
           gh attestation verify release-verify/SHA256SUMS --repo "$GITHUB_REPOSITORY"
-          for archive in release-verify/swath-"${VERSION}"-*.tar.gz release-verify/swath-"${VERSION}"-*.zip; do
+          for archive in release-verify/swath-"${VERSION}"-*.tar.gz release-verify/swath-"${VERSION}"-*.zip \
+                         release-verify/swath-tools-"${VERSION}"-*.tar.gz release-verify/swath-tools-"${VERSION}"-*.zip; do
             gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY"
           done
           echo "::endgroup::"

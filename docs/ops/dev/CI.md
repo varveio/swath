@@ -53,7 +53,9 @@ verifies; the rolling tags (`X.Y`, `latest`) move to the verified digests last.
 [`RELEASING.md`](../../../RELEASING.md#what-gates-a-release) owns what gates a release and why.
 The build checkout fetches the release tag so Go embeds its version instead of a pseudo-version.
 Syft uses only its Go catalogers to read those binaries directly, avoiding duplicate Windows PE
-packages with unknown versions.
+packages with unknown versions. The release keeps one SPDX file covering all 18 binaries, attested to
+both the `swath` and `swath-tools` archive sets; the main-module record count must equal the binary count.
+The images take `swath` from the first set and `swath-replay` from the tools set, with each set's notices.
 
 The release's `go-tests` runs the race tests in the shards of `scripts/ci/go-race-shards.sh`,
 read from the table at the tag, one matrix leg per shard and every one on amd64, beside a

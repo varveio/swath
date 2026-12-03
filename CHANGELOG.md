@@ -57,7 +57,7 @@ Notable changes per release. The human summary of the current release is in the
   page tokens are bound to the dataset's `manifest.json`, so a token continues by key from one snapshot to the next.
   `OpenSnapshot` and `OpenDirSnapshot` refuse a `manifest.json` that carries `initial_manifest_sha256` or
   `refreshed_ranges`.
-- `swath-s3check`, the S3 listing contract checker, in the release archives beside `swath` and `swath-replay`
+- `swath-s3check`, the S3 listing contract checker, in the `swath-tools` release archives beside `swath-replay`
   (no image), for those who build or run an S3-compatible store
   ([Check an S3 implementation's listing](docs/sources/s3check.md)). `swath-s3check run --endpoint URL --bucket B
   [--versions-bucket V]` writes small fixtures under a fresh prefix of a scratch bucket (and a versioned one, for
@@ -182,6 +182,12 @@ Notable changes per release. The human summary of the current release is in the
   ([library guide](docs/library.md#cloudflare-r2-and-other-s3-compatible-stores)).
 
 ### Changed
+
+- Release packaging: `swath-VERSION-OS-ARCH` archives now hold `swath` alone;
+  `swath-tools-VERSION-OS-ARCH` archives hold `swath-s3check` and `swath-replay`. Each set carries its own
+  third-party notices; both are checksummed, signed and attested with one release-wide SPDX SBOM.
+  The two existing container images keep using their archived binaries; `swath-s3check` has no image
+  ([install](docs/install.md#verify-the-download)) (#646).
 
 - Listing Cloudflare R2 by key ranges, with `--s3-listing range` or with `--s3-compat s3` or `b2` on an R2 host
   (which `auto` lists so), is refused (exit 2) by every command but `swath diag list` and `swath diag count`,

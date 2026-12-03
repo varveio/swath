@@ -19,15 +19,17 @@ that follows continuation tokens ([details](s3-compatible.md#tigris)).
 
 ### Get the binary
 
-`swath-s3check` is in every Swath release archive from 0.5.0, beside `swath`. On Linux or macOS:
+`swath-s3check` is in the `swath-tools-VERSION-OS-ARCH` release archives from 0.5.0, beside
+`swath-replay`, with `LICENSE`, `NOTICE` and their `THIRD_PARTY_NOTICES`. It has no container image.
+On Linux or macOS:
 
 ```bash
 VERSION=0.5.0
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
-curl -fLO "https://github.com/varveio/swath/releases/download/v$VERSION/swath-$VERSION-$OS-$ARCH.tar.gz"
-tar -xzf "swath-$VERSION-$OS-$ARCH.tar.gz"
-cd "swath-$VERSION-$OS-$ARCH"
+curl -fLO "https://github.com/varveio/swath/releases/download/v$VERSION/swath-tools-$VERSION-$OS-$ARCH.tar.gz"
+tar -xzf "swath-tools-$VERSION-$OS-$ARCH.tar.gz"
+cd "swath-tools-$VERSION-$OS-$ARCH"
 ./swath-s3check version
 ```
 
@@ -515,12 +517,12 @@ jobs:
       - name: Install swath-s3check
         run: |
           base=https://github.com/varveio/swath/releases/download/v$SWATH_VERSION
-          archive=swath-$SWATH_VERSION-linux-amd64.tar.gz
+          archive=swath-tools-$SWATH_VERSION-linux-amd64.tar.gz
           curl -fsSLO "$base/$archive"
           curl -fsSLO "$base/SHA256SUMS"
           sha256sum --check --ignore-missing SHA256SUMS
           tar -xzf "$archive"
-          echo "$PWD/swath-$SWATH_VERSION-linux-amd64" >> "$GITHUB_PATH"
+          echo "$PWD/swath-tools-$SWATH_VERSION-linux-amd64" >> "$GITHUB_PATH"
       - name: Make the scratch buckets
         run: |
           aws --endpoint-url "$ENDPOINT" s3api create-bucket --bucket s3check

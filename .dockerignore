@@ -1,10 +1,10 @@
 # Build context for the Dockerfile.
 #
 # The context is what the build stage compiles and the images carry: the module's go.mod,
-# go.sum, build.sh and notices.sh, the packages the two commands build from (cmd/, command/,
-# internal/, objfile/, reader/), plus LICENSE
+# go.sum, build.sh, notices.sh and scripts/ci/release-layout.sh, the packages the two commands
+# build from (cmd/, command/, internal/, objfile/, reader/), plus LICENSE
 # and NOTICE for /licenses/. Nothing else from the repository: not docs/ (its media and evidence
-# archives), bench/, testdata/, site/, tools/, scripts/ or .git. Inside the directories it admits it
+# archives), bench/, testdata/, site/, tools/, other scripts/ files or .git. Inside admitted directories it
 # leaves out what a working tree accumulates and the build never reads: built binaries, listing
 # output (Parquet parts, dataset data/ directories, run.json and error.json, checkpoints and the
 # lister's .swath/ state), databases, logs, caches, editor and OS files, and private or agent
@@ -14,6 +14,11 @@
 !go.sum
 !build.sh
 !notices.sh
+!scripts/
+scripts/*
+!scripts/ci/
+scripts/ci/*
+!scripts/ci/release-layout.sh
 !cmd/
 !command/
 !internal/

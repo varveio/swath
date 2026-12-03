@@ -47,22 +47,26 @@ implementation's last release was v0.3.2; it is no longer on `main` and is prese
 
 For each `vX.Y.Z` tag, once the environment is approved:
 
-- one archive per target, each holding `swath`, `swath-replay`, `swath-s3check`, `LICENSE`, `NOTICE` and
-  `THIRD_PARTY_NOTICES` under a `swath-X.Y.Z-OS-ARCH/` directory: `swath-X.Y.Z-linux-amd64.tar.gz`,
-  `swath-X.Y.Z-linux-arm64.tar.gz`, `swath-X.Y.Z-darwin-amd64.tar.gz`,
-  `swath-X.Y.Z-darwin-arm64.tar.gz`, `swath-X.Y.Z-windows-amd64.zip` and
-  `swath-X.Y.Z-windows-arm64.zip` (`.exe` binaries). The binaries are static
-  (`CGO_ENABLED=0`, `-trimpath`), built once by `scripts/ci/release-assets.sh build`, which
-  also generates `THIRD_PARTY_NOTICES` with `notices.sh`: the license of every module
-  linked into the binaries, and the Go distribution's;
-- `swath-X.Y.Z.spdx.json`, an SPDX SBOM of the modules linked into every shipped binary;
+- two archives per target: `swath-X.Y.Z-OS-ARCH` holds `swath` alone, and
+  `swath-tools-X.Y.Z-OS-ARCH` holds `swath-s3check` and `swath-replay`. Each extracts into a
+  directory of the same name with `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` for its commands.
+  The targets are `linux-amd64`, `linux-arm64`, `darwin-amd64`, `darwin-arm64`, `windows-amd64` and
+  `windows-arm64`; archives are `.tar.gz`, or `.zip` with `.exe` binaries on Windows. The binaries
+  are static (`CGO_ENABLED=0`, `-trimpath`), built once by `scripts/ci/release-assets.sh build`.
+  `scripts/ci/release-layout.sh` owns the archive-to-command table shared by staging and `notices.sh`,
+  which writes one notices file per set: every linked module's license and the Go distribution's;
+- `swath-X.Y.Z.spdx.json`, one release-wide SPDX SBOM of the modules linked into every shipped binary.
+  Both archive sets share a module version and release; keeping the union preserves the check for exactly
+  one main-module record per binary (18 across six targets), using only Syft's Go catalogers. It is attested
+  to all twelve archives;
 - `SHA256SUMS` over all of them, and a keyless (cosign) signature bundle per asset;
 - multi-arch (`linux/amd64`, `linux/arm64`) images `ghcr.io/varveio/swath` (the lister, on
   distroless static, for its CA certificates) and `ghcr.io/varveio/swath-replay` (on
   `scratch`), both from the `Dockerfile`, signed and attested. They carry the archived linux
   binaries byte for byte, and the archives' three legal files in `/licenses/`: the publish job
   replaces the Dockerfile's build stage with the binaries and notices unpacked from the
-  verified archives (`release-assets.sh image-context`). `swath-s3check` has no image: it runs
+  verified archives (`release-assets.sh image-context`): `swath` and its notices from the `swath` set,
+  `swath-replay` and the tools notices from `swath-tools`. `swath-s3check` has no image: it runs
   from an archive against a scratch bucket, by hand or on a CI runner (`s3check-local.yml`), and its journal, the record of what it wrote, must outlive the run
   until its cleanup succeeds, which a container's filesystem does not unless a directory is mounted.
   The static binary in the archive needs only the host's CA certificates and a writable working
@@ -140,6 +144,14 @@ packaging/dependency/full PRs. Ordinary code PRs retain native cross-builds and 
 the main qualification ensures their packaged images are validated before release.
 
 ## Release candidates
+
+After an archive-layout change, rehearse with a new candidate before the final release. Check all twelve
+archives for their exact commands, executable modes and set-specific notices, the single SPDX file for all
+18 binaries, checksums and signature bundles for both sets, and build provenance and SBOM attestations for
+every archive. Confirm both images use the verified archives' linux bytes and corresponding notices, pass
+the digest smokes, and publish only candidate tags. Download the draft's assets to verify them before it
+becomes public. The pinned v0.4.0 acceptance baseline continues to use its original combined archives;
+candidate acceptance uses CI's built binaries directly.
 
 A `vX.Y.Z-rc.N` tag runs the **entire** publish path — archives, digest push, deep
 container smoke, signing, attestation, self-verification — and differs only in what it

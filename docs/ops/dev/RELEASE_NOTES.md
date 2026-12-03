@@ -124,9 +124,11 @@ image's new base
   `--seed-from` does not take a local source. GCS reads on Windows retry a connection the server reset
   ([#689](https://github.com/varveio/swath/pull/689)). A GCS redirect's error message leaves out the target's
   query, and the Azure SDK's log never sees an error answer's body, so a SAS echoed in one is not logged.
-- **Install.** One archive per target (`linux-amd64`, `linux-arm64`, `darwin-amd64`, `darwin-arm64`,
-  `windows-amd64`, and `windows-arm64`, new in this release) holding static `swath` and `swath-replay` binaries, with `SHA256SUMS`, keyless cosign
-  signatures, an SPDX SBOM and build provenance; images `ghcr.io/varveio/swath:0.5.0-rc.2` and
+- **Install.** Two archives per target (`linux-amd64`, `linux-arm64`, `darwin-amd64`, `darwin-arm64`,
+  `windows-amd64`, and `windows-arm64`, new in this release) with static binaries: `swath` holds the lister;
+  `swath-tools` holds `swath-s3check` and `swath-replay`.
+  Each set has its own third-party notices, with `SHA256SUMS`, keyless cosign signatures, one release-wide
+  SPDX SBOM and build provenance; images `ghcr.io/varveio/swath:0.5.0-rc.2` and
   `ghcr.io/varveio/swath-replay:0.5.0-rc.2` for linux/amd64 and linux/arm64. The Homebrew tap
   (`brew install varveio/tap/swath`) is updated for final releases only and stays on 0.4.0 for this candidate.
   The image is built on distroless static for Debian 13. The repository is one Go module with no `replace`,
@@ -135,6 +137,11 @@ image's new base
   ([Install](https://github.com/varveio/swath/blob/v0.5.0-rc.2/docs/install.md)).
 
 ### Moving from 0.4.0
+
+- **Release archives.** The `swath-VERSION-OS-ARCH` archive now holds `swath` alone.
+  Download `swath-tools-VERSION-OS-ARCH` for `swath-s3check` and `swath-replay` (`.tar.gz`, or `.zip` on
+  Windows). Each archive includes `LICENSE`, `NOTICE` and the notices for its commands. The images stay
+  `ghcr.io/varveio/swath` and `ghcr.io/varveio/swath-replay`; `swath-s3check` has no image.
 
 - **Go programs that required `github.com/varveio/swath/reader` or `/objfile`** as modules of their own
   (0.4.0, 0.5.0-rc.1) require the one module and drop those requirements, or Go reports an ambiguous import:
@@ -342,8 +349,11 @@ results are in the `ci.yml` run of the push to `main` at the tagged commit and i
   quarantine attribute, after verifying and extracting the archive (`darwin-amd64` on Intel):
 
   ```bash
-  xattr -d com.apple.quarantine swath-0.5.0-rc.2-darwin-arm64/swath swath-0.5.0-rc.2-darwin-arm64/swath-replay
+  xattr -d com.apple.quarantine swath-0.5.0-rc.2-darwin-arm64/swath
   ```
+
+  For the tools archive, clear the attribute on `swath-tools-0.5.0-rc.2-darwin-arm64/swath-s3check`
+  and `swath-tools-0.5.0-rc.2-darwin-arm64/swath-replay` after verifying and extracting it.
 
 - **The rehearsal.** A candidate publishes no rolling image tags, so the step that moves `0.5` and `latest` to
   the verified digests, new since 0.4.0, first runs at 0.5.0.

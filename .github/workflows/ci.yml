@@ -387,7 +387,7 @@ jobs:
       # Preserve the license gate when a PR does not build the packaged images.
       - name: Linked-module license gate
         if: needs.changes.outputs.go == 'true' && needs.changes.outputs.images != 'true'
-        run: ./notices.sh "$RUNNER_TEMP/THIRD_PARTY_NOTICES"
+        run: ./notices.sh "$RUNNER_TEMP/release-notices"
 
       # The Go images, built as release.yml builds them but compiled here rather than promoted
       # from release archives: both architectures of each target (no push), then the
