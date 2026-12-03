@@ -171,11 +171,98 @@ func TestGlob(t *testing.T) {
 	}
 }
 
+// TestGlobBraceTailLinear: the expressions of a glob ending in {} groups
+// grow with the groups, each a bounded part of them, not with an
+// alternative for each prefix; at the bound they compile.
+func TestGlobBraceTailLinear(t *testing.T) {
+	size := func(n int) int {
+		p := "x/" + strings.Repeat("{,a/,b}", n)
+		g, err := globRegexp(p)
+		if err != nil {
+			t.Fatalf("%d groups: %v", n, err)
+		}
+		if _, err := globsOf("include", []string{p}); err != nil {
+			t.Fatalf("%d groups: %v", n, err)
+		}
+		return len(g.names) + len(g.dirs)
+	}
+	small, large := size(50), size(100)
+	if r := float64(large) / float64(small); r > 2.1 {
+		t.Errorf("50 groups: %d bytes, 100 groups: %d bytes (%.2fx), want about 2x", small, large, r)
+	}
+}
+
+// TestGlobBraceSpellings: a glob with {} groups matches as the globs its
+// groups expand to, each by whether it ends in '/'.
+func TestGlobBraceSpellings(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	// No lone *: two side by side would expand to **, another glob.
+	pieces := []string{"a", "/", "?"}
+	alts := []string{"", "a", "a/", "/", "*b", "b*/", "?"}
+	keys := []string{"", "a", "a/", "a//", "aa", "aa/", "a/a", "a/a/", "/", "//", "/a", "/a/", "b/", "ba/", "a/b/", "ab", "ab/", "a/ab/", "x/", "x/a", "x/a/", "x//", "x/b/a/"}
+	for range 3000 {
+		var p strings.Builder
+		var groups [][]string
+		for range 1 + rng.IntN(5) {
+			if rng.IntN(2) == 0 {
+				p.WriteString(pieces[rng.IntN(len(pieces))])
+				groups = append(groups, nil)
+				continue
+			}
+			var g []string
+			for range 1 + rng.IntN(3) {
+				g = append(g, alts[rng.IntN(len(alts))])
+			}
+			p.WriteString("{" + strings.Join(g, ",") + "}")
+			groups = append(groups, g)
+		}
+		pattern := "x/" + p.String()
+		got, err := globsOf("include", []string{pattern})
+		if err != nil {
+			t.Fatalf("%q: %v", pattern, err)
+		}
+		// The spellings, built piece by piece from the pattern's text.
+		spellings := []string{"x/"}
+		rest := p.String()
+		for _, g := range groups {
+			if g == nil {
+				for i := range spellings {
+					spellings[i] += rest[:1]
+				}
+				rest = rest[1:]
+				continue
+			}
+			rest = rest[len("{"+strings.Join(g, ",")+"}"):]
+			var next []string
+			for _, s := range spellings {
+				for _, a := range g {
+					next = append(next, s+a)
+				}
+			}
+			spellings = next
+		}
+		var each []globSet
+		for _, s := range spellings {
+			one, err := globsOf("include", []string{s})
+			if err != nil {
+				t.Fatalf("%q: %v", s, err)
+			}
+			each = append(each, one)
+		}
+		for _, k := range append(keys, "x/a/a", "x/a/a/", "x/aa/", "x/a/b/", "x/ab/") {
+			want := slices.ContainsFunc(each, func(g globSet) bool { return g.match(k) })
+			if got.match(k) != want {
+				t.Fatalf("%q on %q: %v, want %v (spellings %q)", pattern, k, got.match(k), want, spellings)
+			}
+		}
+	}
+}
+
 // TestGlobMalformed: a malformed or empty pattern is refused (a usage
 // error), naming the flag.
 func TestGlobMalformed(t *testing.T) {
 	for _, p := range []string{"", "/", "a**b", "***", "**a", "a**", "a/**b", "b**/x", "{a,{b}}", "{a", "a}", "[abc", "[", "[z-a]",
-		`a\`, "[/]", "[a-z/]", "[[:alpha:]]", "{**,a}", "x/{a,**}"} {
+		`a\`, "[/]", "[a-z/]", "[[:alpha:]]", "{**,a}", "x/{a,**}", "x/" + strings.Repeat("{,a}", maxBraceTail+1)} {
 		err := (&Spec{Include: []string{p}}).Validate()
 		if err == nil || !strings.HasPrefix(err.Error(), "--include") {
 			t.Errorf("%q: %v", p, err)

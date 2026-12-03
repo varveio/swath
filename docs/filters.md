@@ -46,7 +46,7 @@ through the ordinary filters. Other globs and regexes filter rows without stoppi
 size and time filters never decide whether to enter a directory. A supported recursive exclude still
 prunes when combined with regex filters or includes, because excludes always win.
 
-An empty or malformed pattern is refused with exit 2.
+An empty or malformed pattern is refused with exit 2, as is a glob that ends in more than 100 `{}` groups.
 
 A glob that looks like a regular expression (a leading `^`, a trailing `$`, `\d`, `.*\.parquet`, `.+` but not
 the `.++` of a name such as `c.++`, an alternation `(a|b)`) is refused with exit 2 before anything is listed; the
