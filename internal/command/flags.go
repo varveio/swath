@@ -199,9 +199,9 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 
 	def(cli.Flag{Name: "report", Value: cli.Text(&o.report), Metavar: "FILE", Group: cli.GroupReporting,
 		Usage: "write the run report (JSON) to FILE, or - for stdout, at the end",
-		Long: "Written on failure too, with the outcome and the attempt id; not for a command line that does not parse (an unknown flag, a bad value). " +
+		Long: "Written on failure too, with the outcome and the attempt id; not for a command line that does not parse (an unknown flag, a bad value) or has extra operands. " +
 			"A directory, or a name whose directory does not exist, is refused before listing; a report that cannot be written at the end fails the command (exit 1). " +
-			"A report at the local source file or inside the local source directory is refused before the source is opened (exit 2), even if the report does not exist yet. - is refused where stdout carries rows."})
+			"For list and du with a local source, a report that names the source itself or an existing regular file or symbolic link inside it is refused before listing (exit 2). New names and non-regular streams are allowed; the run's own output directory follows the managed-output rules. - is refused where stdout carries rows."})
 	o.term.register(f)
 
 	o.spillCompress = true

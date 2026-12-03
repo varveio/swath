@@ -22,7 +22,8 @@ import (
 // entry); and anything inside another directory this tool manages (a
 // dataset or an interrupted run, whose lock this run does not hold); and
 // any of them that is another of them (one write would replace another).
-// A side file may not be the local source or lie inside its directory.
+// A side file may not replace the local source or an existing regular file
+// or symbolic link inside it, except within the run's own output directory.
 //
 // Each path is resolved once (sideDest) and o then names the resolved
 // destination: every writer (the report's, the profiles') writes there,
@@ -88,6 +89,20 @@ func checkSideFile(o options, path string, profile bool) (string, error) {
 		// report is renamed over its name, which replaces a link.
 		err = fmt.Errorf("is a symbolic link: a profile is not written through one")
 	}
+	if fi, lerr := os.Lstat(dest); err == nil && profile && lerr == nil && fi.Mode().IsRegular() {
+		// Check every phase before starting: later profile write failures
+		// are warnings, but an unsafe destination is a usage refusal.
+		f, e := os.OpenFile(dest, os.O_WRONLY|oNoFollow, 0)
+		if e != nil {
+			return dest, e
+		}
+		info, e := f.Stat()
+		if e == nil {
+			e = checkSingleLink(f, info)
+		}
+		f.Close()
+		err = e
+	}
 	return dest, err
 }
 
@@ -122,18 +137,8 @@ func checkSidePath(o options, path string, opened bool) (string, error) {
 }
 
 func checkDest(o options, p string, opened bool) error {
-	if o.localSource != "" {
-		for d := p; ; d = filepath.Dir(d) {
-			if samePlace(d, o.localSource) {
-				if d == p {
-					return fmt.Errorf("is the local source")
-				}
-				return fmt.Errorf("is inside the local source directory")
-			}
-			if filepath.Dir(d) == d {
-				break
-			}
-		}
+	if isLocalSource(o, p) {
+		return fmt.Errorf("is the local source")
 	}
 	if o.text != nil && o.text.Path != "" {
 		td, tt := sideDest(o.text.Path)
@@ -151,9 +156,11 @@ func checkDest(o options, p string, opened bool) error {
 	// The output and its entries are found by identity (samePlace), not by
 	// spelling: on a case-insensitive filesystem base/out is base/OUT.
 	isOut := func(d string) bool { return out != "" && samePlace(d, out) }
+	inOutput := false
 	var below []string // the names of p below the output, if p is in it
 	for d := p; ; d = filepath.Dir(d) {
 		if isOut(d) {
+			inOutput = true
 			switch {
 			case len(below) == 0:
 				return fmt.Errorf("is the output directory")
@@ -171,6 +178,25 @@ func checkDest(o options, p string, opened bool) error {
 		}
 		below = append([]string{filepath.Base(d)}, below...)
 	}
+	// Only existing source data is protected. A device or pipe is written
+	// as a stream, including a symbolic link such as /dev/stderr to one.
+	fi, err := os.Lstat(p)
+	data := err == nil && (fi.Mode().IsRegular() || fi.Mode()&os.ModeSymlink != 0)
+	if data && fi.Mode()&os.ModeSymlink != 0 {
+		if target, err := os.Stat(p); err == nil && !target.Mode().IsRegular() && !target.IsDir() {
+			data = false
+		}
+	}
+	if !inOutput && data {
+		for d := filepath.Dir(p); ; d = filepath.Dir(d) {
+			if isLocalSource(o, d) {
+				return fmt.Errorf("is an existing file inside the local source directory")
+			}
+			if filepath.Dir(d) == d {
+				break
+			}
+		}
+	}
 	for d := filepath.Dir(p); ; d = filepath.Dir(d) {
 		if !isOut(d) && dataset.Managed(d) {
 			return fmt.Errorf("is inside %s, a dataset or run of this tool that this run does not own", d)
@@ -179,6 +205,19 @@ func checkDest(o options, p string, opened bool) error {
 			return nil
 		}
 	}
+}
+
+// isLocalSource compares a named source by samePlace, or a held root by
+// its descriptor's identity alone; the held root's name is never resolved.
+func isLocalSource(o options, p string) bool {
+	if o.localSource != "" && samePlace(p, o.localSource) {
+		return true
+	}
+	if o.localSourceInfo != nil {
+		fi, err := os.Lstat(p)
+		return err == nil && os.SameFile(fi, o.localSourceInfo)
+	}
+	return false
 }
 
 // samePlace reports whether a and b (resolved, absolute) name one place:

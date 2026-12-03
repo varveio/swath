@@ -256,9 +256,11 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
-- Side files (`--report`, `--trace`, `SWATH_CPUPROFILE`, `SWATH_MEMPROFILE` and the profiles' phase files) at a
-  local source file or inside a local source directory are refused before the source is opened (exit 2), even
-  if the side file does not exist yet; they could replace a source file or create one during listing (#791).
+- For local sources, side files (`--report`, `SWATH_CPUPROFILE`, `SWATH_MEMPROFILE` and the profiles' phase
+  files) are refused before listing (exit 2) when their resolved destination is the source itself, or an
+  existing regular file or symbolic link inside the source directory. New names and non-regular streams
+  (including `/dev/stderr`) are allowed; the run's own output directory follows the managed-output rules.
+  Profiles and `--trace` also refuse to truncate regular files with multiple hard links (#791).
 - A dataset's part bytes (`swath show`'s storage line, the run report's prior dataset) count each file once when
   several manifest entries select row ranges of it, as SeekParquet's row-range entries do. `--seed-from` still
   refuses a manifest at draft revision 2, the revision such entries need, so it never meets one.

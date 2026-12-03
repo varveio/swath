@@ -603,3 +603,47 @@ func TestListHeldRootRefusedWritesNothing(t *testing.T) {
 		})
 	}
 }
+
+// The held directory is protected by identity even after its original name
+// is replaced. The caller's opaque URI is not a path used by this check.
+func TestListHeldRootSideFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name, side string
+		rename     bool
+	}{
+		{"existing report", "item", false},
+		{"directory itself", ".", false},
+		{"renamed directory", "item", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			src := filepath.Join(base, "src")
+			if err := os.Mkdir(src, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			populate(t, src, "item")
+			dir := hold(t, src)
+			if tc.rename {
+				moved := filepath.Join(base, "moved")
+				if err := os.Rename(src, moved); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(src, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				src = moved
+			}
+			out := filepath.Join(base, "out")
+			r, err := List(context.Background(), ListOptions{Root: &HeldRoot{Dir: dir, URI: "opaque-label"}, Output: out, Report: filepath.Join(src, tc.side), Stdout: io.Discard, Stderr: io.Discard})
+			if !errors.Is(err, ErrUsage) || r.ExitCode != 2 || !strings.Contains(err.Error(), "local source") {
+				t.Errorf("exit %d (%v), want local source usage refusal", r.ExitCode, err)
+			}
+			if b, err := os.ReadFile(filepath.Join(src, "item")); err != nil || string(b) != "item" {
+				t.Errorf("source bytes changed: %q (%v)", b, err)
+			}
+			if _, err := os.Stat(out); !os.IsNotExist(err) {
+				t.Errorf("refused run created output: %v", err)
+			}
+		})
+	}
+}

@@ -141,8 +141,12 @@ deadline names the cause in its final error line, the outcome's `message` and th
 
 ## Side paths
 
-For a local source, every side file (report, trace, profile or profile phase file) at the source file or inside
-the source directory is refused before the source is opened (exit 2), even if the side file does not exist yet.
+For a local source, a side file (report, profile or profile phase file) is refused before listing (exit 2)
+when its resolved destination is the source itself, or an existing regular file or symbolic link inside the
+source directory. New names inside the source are allowed, as are non-regular streams (including
+`/dev/stderr`). The run's own output directory follows the managed-output rules below. A held local root
+is compared by its open directory's identity, without resolving a source path. Extra operands write
+no early report.
 
 `--report FILE` may not land on managed output (exit 2, checked before the source is opened, and by `swath
 resume` before it settles anything): the text output file, the dataset directory's own entries
@@ -160,7 +164,9 @@ beside `data/`, a `schemaId` manifest) and other tools' manifests are not. The `
 through a link; the report replaces its name by a rename, which replaces a link there rather than writing its
 target, except a device, a descriptor such as `/dev/fd/N` or a named pipe, which it writes as it is). Nor may they be in the output directory, even as an ordinary name: they are opened before the run,
 which would then find the directory it is to create or fill not empty and refuse it; only `--report`, written
-after the run, may go there.
+after the run, may go there. Profiles and `--trace` refuse regular files with multiple hard links before
+truncating them, including their phase files: another name could share source bytes. The report's rename
+replaces only its destination entry.
 
 ## The part limit
 

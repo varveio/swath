@@ -5,7 +5,15 @@
 
 package command
 
-import "syscall"
+import (
+	"os"
+	"syscall"
+)
 
 // oNoFollow makes an open of a symbolic link fail (ELOOP).
 const oNoFollow = syscall.O_NOFOLLOW
+
+func multipleLinks(_ *os.File, fi os.FileInfo) (bool, error) {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && st.Nlink > 1, nil
+}

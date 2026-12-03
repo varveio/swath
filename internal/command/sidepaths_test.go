@@ -35,24 +35,26 @@ func exitOf(err error) int {
 	return exitFatal
 }
 
-// Side files must be refused before listing, even if their names do not
-// exist yet; a refused command must leave the source's bytes intact.
+// A refused side file must leave source bytes and symbolic links intact.
 func TestSidePathsCannotWriteLocalSource(t *testing.T) {
 	captureStderr(t)
 	for _, tc := range []struct {
 		name, source, side, env, extra, want string
-		link                                 bool
+		link, operand                        bool
 	}{
 		{name: "report equals file source", source: "src/item", side: "src/item"},
 		{name: "report inside directory", side: "src/item"},
-		{name: "new report inside directory", side: "src/report.json"},
-		{name: "nested report", side: "src/sub/report.json"},
+		{name: "report equals source directory", side: "src"},
+		{name: "existing nested report", side: "src/sub/report.json"},
+		{name: "existing symbolic link", side: "src/item-link", link: true},
 		{name: "unclean report", side: "./src/sub/../item"},
 		{name: "symlinked parent and dot dot", side: "link/../item", link: true},
 		{name: "symlinked source", source: "src-link", side: "src/item", link: true},
 		{name: "cpu profile", side: "src/item", env: "SWATH_CPUPROFILE"},
 		{name: "memory profile", side: "src/item", env: "SWATH_MEMPROFILE"},
 		{name: "early refusal report", side: "src/item", extra: "--sort-buffer=1", want: "--sort-buffer"},
+		{name: "operand count refusal report", side: "src/item", extra: "extra", want: "unexpected argument", operand: true},
+		{name: "second operand source", source: "extra", side: "src/item", extra: "src", want: "unexpected argument", operand: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
@@ -65,8 +67,14 @@ func TestSidePathsCannotWriteLocalSource(t *testing.T) {
 			if err := os.WriteFile("src/item", []byte(keep), 0o644); err != nil {
 				t.Fatal(err)
 			}
+			if err := os.WriteFile("src/sub/report.json", []byte(keep), 0o644); err != nil {
+				t.Fatal(err)
+			}
 			if tc.link {
 				target, link := filepath.Join("src", "sub"), "link"
+				if tc.side == "src/item-link" {
+					target, link = "missing", tc.side
+				}
 				if tc.source == "src-link" {
 					target, link = "src", tc.source
 				}
@@ -94,7 +102,7 @@ func TestSidePathsCannotWriteLocalSource(t *testing.T) {
 			err := run(context.Background(), args, io.Discard, false)
 			if c := exitOf(err); c != exitUsage || classify(err, nil, "").Class != inventory.ClassUsage {
 				t.Errorf("exit %d (%v), want usage error (exit %d)", c, err, exitUsage)
-			} else if !strings.Contains(err.Error(), want) || tc.extra == "" && !strings.Contains(err.Error(), "local source") {
+			} else if !strings.Contains(err.Error(), want) || !tc.operand && tc.extra == "" && !strings.Contains(err.Error(), "local source") {
 				t.Errorf("refusal %q, want %q naming the local source", err, want)
 			}
 			if b, err := os.ReadFile("src/item"); err != nil || string(b) != keep {
@@ -103,36 +111,22 @@ func TestSidePathsCannotWriteLocalSource(t *testing.T) {
 			if _, err := os.Stat("out"); !os.IsNotExist(err) {
 				t.Errorf("refused run created output: %v", err)
 			}
-			for _, p := range []string{"src/report.json", "src/sub/report.json"} {
-				if _, err := os.Stat(p); !os.IsNotExist(err) {
-					t.Errorf("refused run created %s: %v", p, err)
+			if b, err := os.ReadFile("src/sub/report.json"); err != nil || string(b) != keep {
+				t.Errorf("nested source bytes changed: %q (%v)", b, err)
+			}
+			if tc.side == "src/item-link" {
+				if target, err := os.Readlink(tc.side); err != nil || target != "missing" {
+					t.Errorf("source symbolic link replaced: %q (%v)", target, err)
 				}
 			}
 		})
 	}
 }
 
-func TestOpenedSidePathsCannotWriteLocalSource(t *testing.T) {
-	for _, what := range []string{"--trace", "SWATH_CPUPROFILE", "SWATH_MEMPROFILE"} {
-		t.Run(what, func(t *testing.T) {
-			t.Setenv("SWATH_CPUPROFILE", "")
-			t.Setenv("SWATH_MEMPROFILE", "")
-			src := t.TempDir()
-			path := filepath.Join(src, "new")
-			o := options{localSource: resolvePath(src)}
-			if what == "--trace" {
-				// Local sources refuse --trace as a provider flag too;
-				// exercise its shared destination check directly.
-				o.trace = path
-			} else {
-				t.Setenv(what, path)
-			}
-			want := what + " " + path + ": is inside the local source directory"
-			if err := checkSidePaths(&o); err == nil || err.Error() != want {
-				t.Fatalf("got %v, want %q", err, want)
-			}
-		})
-	}
+// A regular phase file inside the source must be protected by the source
+// check itself, without relying on the independent symbolic-link refusal.
+func TestProfilePhasesCannotWriteLocalSource(t *testing.T) {
+	captureStderr(t)
 	for _, tc := range []struct{ env, phase string }{
 		{"SWATH_CPUPROFILE", phaseListing}, {"SWATH_CPUPROFILE", phaseTail},
 		{"SWATH_MEMPROFILE", phaseListing}, {"SWATH_MEMPROFILE", phaseExit},
@@ -141,15 +135,80 @@ func TestOpenedSidePathsCannotWriteLocalSource(t *testing.T) {
 			t.Setenv("SWATH_CPUPROFILE", "")
 			t.Setenv("SWATH_MEMPROFILE", "")
 			src := t.TempDir()
-			path := filepath.Join(t.TempDir(), "profile")
-			if err := os.Symlink(filepath.Join(src, "new"), path+tc.phase); err != nil {
-				t.Skip("no symbolic links:", err)
+			path := filepath.Join(src, "profile")
+			const keep = "source phase bytes\n"
+			if err := os.WriteFile(path+tc.phase, []byte(keep), 0o644); err != nil {
+				t.Fatal(err)
 			}
 			t.Setenv(tc.env, path)
-			o := options{localSource: resolvePath(src)}
-			want := tc.env + " " + path + ": " + path + tc.phase + ": is inside the local source directory"
-			if err := checkSidePaths(&o); err == nil || err.Error() != want {
-				t.Fatalf("got %v, want %q", err, want)
+			out := filepath.Join(t.TempDir(), "out")
+			err := run(context.Background(), []string{src, "-o", out, "--no-progress", "--no-stats"}, io.Discard, false)
+			if exitOf(err) != exitUsage || !strings.Contains(err.Error(), "local source") {
+				t.Errorf("got %v, want source refusal", err)
+			}
+			if b, err := os.ReadFile(path + tc.phase); err != nil || string(b) != keep {
+				t.Errorf("source phase bytes changed: %q (%v)", b, err)
+			}
+			for _, p := range []string{path, out} {
+				if _, err := os.Stat(p); !os.IsNotExist(err) {
+					t.Errorf("refused run created %s: %v", p, err)
+				}
+			}
+		})
+	}
+}
+
+func TestSidePathsAllowedWithinLocalSource(t *testing.T) {
+	captureStderr(t)
+	for _, tc := range []struct {
+		name, source, out, report string
+		du, existingOutput        bool
+	}{
+		{name: "source ancestor", source: "src", out: "out", report: "src/sub/r.json"},
+		{name: "own output", source: "src", out: "src/out", report: "src/out/report.json", existingOutput: true},
+		{name: "relative source", source: ".", out: "out", report: "r.json"},
+		{name: "text output", source: "src", out: "src/rows.tsv", report: "src/r.json"},
+		{name: "du new report", source: "src", report: "src/sub/r.json", du: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			t.Setenv("SWATH_CPUPROFILE", "")
+			t.Setenv("SWATH_MEMPROFILE", "")
+			if err := os.MkdirAll("src/sub", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			const keep = "keep me\n"
+			if err := os.WriteFile("src/item", []byte(keep), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tc.existingOutput {
+				if err := os.Mkdir(tc.out, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			args := []string{tc.source, "--report", tc.report, "--no-progress", "--no-stats"}
+			var err error
+			if tc.du {
+				err = runDu(context.Background(), append(args, "--one-file-system", "-d", "0"), io.Discard)
+			} else {
+				err = run(context.Background(), append(args, "-o", tc.out), io.Discard, false)
+			}
+			if c := exitOf(err); c != exitOK {
+				t.Fatalf("exit %d (%v), want 0", c, err)
+			}
+			if b, err := os.ReadFile(tc.report); err != nil || !bytes.Contains(b, []byte(`"report_version"`)) {
+				t.Errorf("report: %s (%v)", b, err)
+			}
+			if b, err := os.ReadFile("src/item"); err != nil || string(b) != keep {
+				t.Errorf("source changed: %q (%v)", b, err)
+			}
+			if tc.existingOutput {
+				// The report now exists in our output, which remains governed
+				// by managed-output rules even though it is below the source.
+				o := options{localSource: resolvePath(tc.source), out: tc.out, report: tc.report}
+				if err := checkSidePaths(&o); err != nil {
+					t.Fatal(err)
+				}
 			}
 		})
 	}
