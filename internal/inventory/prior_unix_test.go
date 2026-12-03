@@ -25,38 +25,60 @@ import (
 	"github.com/varveio/swath/reader"
 )
 
-// TestSeedFromStreamedCutFileBounded: a cut file streamed through a named
-// pipe (as a process substitution is) reports size zero to the stat, so
-// the 16 MiB budget is enforced while scanning: 200,000 valid ascending
-// cuts of about 100 bytes (under the cut-count bound, over the byte one)
-// are refused with ErrPrior; a small streamed file seeds the run.
+// TestSeedFromStreamedCutFileBounded: a cut file streamed through a pipe,
+// named /dev/fd/N as a shell names a process substitution, tells the stat
+// nothing of its size, so the 16 MiB budget is enforced while scanning:
+// 200,000 valid ascending cuts of about 100 bytes (under the cut-count
+// bound, over the byte one) are refused with ErrPrior; a small streamed
+// file seeds the run. The pipe is open before the run opens its name, so
+// that open waits for no writer (a named FIFO's open waits for one, and on
+// macOS a signal during that wait can make it miss a writer that has
+// already come and gone).
 func TestSeedFromStreamedCutFileBounded(t *testing.T) {
 	url := fakeS3(t, 300)
 	dir := t.TempDir()
-	stream := func(name string, lines int) string {
-		p := filepath.Join(dir, name)
-		if err := syscall.Mkfifo(p, 0o600); err != nil {
+	// stream writes lines cuts into a pipe and returns the name of its read
+	// end and wrote, which closes the read end and returns the writer's
+	// error.
+	stream := func(lines int) (name string, wrote func() error) {
+		r, w, err := os.Pipe()
+		if err != nil {
 			t.Fatal(err)
 		}
+		// Fd puts r in blocking mode: on macOS the run's open of the name
+		// is a dup, sharing r's file description, and its reads must block.
+		name = fmt.Sprintf("/dev/fd/%d", r.Fd())
+		errc := make(chan error, 1)
 		go func() {
-			f, err := os.OpenFile(p, os.O_WRONLY, 0)
-			if err != nil {
-				return
-			}
-			defer f.Close()
+			defer w.Close()
 			pad := strings.Repeat("x", 88)
 			for i := range lines {
-				if _, err := fmt.Fprintf(f, "logs/%07d/%s\n", i, pad); err != nil {
-					return // the reader stopped at its budget
+				if _, err := fmt.Fprintf(w, "logs/%07d/%s\n", i, pad); err != nil {
+					errc <- err
+					return
 				}
 			}
+			errc <- nil
 		}()
-		return p
+		return name, func() error {
+			r.Close()
+			return <-errc
+		}
 	}
-	if _, err := listS3(t, url, "s3://bkt", filepath.Join(dir, "big.out"), stream("big.cuts", 200_000)); !errors.Is(err, ErrPrior) || !strings.Contains(err.Error(), "bytes") {
+	big, wrote := stream(200_000)
+	_, err := listS3(t, url, "s3://bkt", filepath.Join(dir, "big.out"), big)
+	if werr := wrote(); !errors.Is(werr, syscall.EPIPE) {
+		t.Errorf("writing the streamed cut file over 16 MiB: %v, want EPIPE (the run stopped reading at its budget)", werr)
+	}
+	if !errors.Is(err, ErrPrior) || !strings.Contains(err.Error(), "bytes") {
 		t.Fatalf("a streamed cut file over 16 MiB: %v, want ErrPrior naming the byte bound", err)
 	}
-	if _, err := listS3(t, url, "s3://bkt", filepath.Join(dir, "small.out"), stream("small.cuts", 3)); err != nil {
+	small, wrote := stream(3)
+	_, err = listS3(t, url, "s3://bkt", filepath.Join(dir, "small.out"), small)
+	if werr := wrote(); werr != nil {
+		t.Errorf("writing the small streamed cut file: %v", werr)
+	}
+	if err != nil {
 		t.Fatalf("a small streamed cut file: %v", err)
 	}
 }
