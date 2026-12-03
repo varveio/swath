@@ -371,7 +371,8 @@ jobs:
 
       - name: Say that the darwin binaries are not code-signed
         if: needs.codesign.result == 'skipped'
-        run: echo "::warning::codesign was skipped: the darwin binaries of $VERSION are not signed or notarized"
+        run: |
+          echo "::warning::codesign was skipped: the darwin binaries of $VERSION are not signed or notarized"
 
       - name: Stage release assets
         run: ./scripts/ci/release-assets.sh stage "$VERSION" "$RUNNER_TEMP/release-bin" release-assets
@@ -427,8 +428,11 @@ jobs:
           retention-days: 1
 
   publish:
-    # go-tests is a matrix: it succeeds only when every leg does. The `if` below names no status
-    # function, so success() applies and a failed, cancelled or skipped need skips publish.
+    # go-tests is a matrix: it succeeds only when every leg does. The `if` below names each need's
+    # result, so a failed, cancelled or skipped one skips publish. It cannot leave that to the
+    # default success(): codesign is an ancestor through pack, and a skipped ancestor skips a job
+    # that names no status function, even when the job between them ran. A failed codesign still
+    # stops the release, because pack does not run after one.
     needs: [source, go-tests, build, pack]
     # Publishing requires the repository to be public AND the PUBLIC_RELEASE_ENABLED
     # variable, which stays in place as an emergency kill-switch: unset it and tags
@@ -437,7 +441,7 @@ jobs:
     # Operator note: this gate reads visibility from the TRIGGERING PUSH EVENT, so
     # re-running an old tag's workflow replays that tag's original payload. If a gate
     # input has changed since, push a FRESH tag rather than re-running.
-    if: github.event.repository.visibility == 'public' && vars.PUBLIC_RELEASE_ENABLED == 'true'
+    if: ${{ !cancelled() && needs.source.result == 'success' && needs.go-tests.result == 'success' && needs.build.result == 'success' && needs.pack.result == 'success' && github.event.repository.visibility == 'public' && vars.PUBLIC_RELEASE_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment: public-release
