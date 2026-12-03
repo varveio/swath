@@ -10,6 +10,7 @@
 #   go-race-shards.sh --windows LEG the `go test` arguments of each shard of LEG, one shard per line
 #   go-race-shards.sh --macos-matrix the macOS legs of ci.yml `go-xos`, as JSON (needs no Go)
 #   go-race-shards.sh --macos LEG   the `go test` arguments of macOS leg LEG, one command per line
+#   go-race-shards.sh --whole-matrix the split packages, each raced whole by release.yml `go-tests`, as JSON (needs no Go)
 #   go-race-shards.sh --self-test   the table checks against synthetic package lists (needs no Go)
 #
 # A row names its packages and a -run pattern. A row with a pattern splits one package: the
@@ -214,6 +215,25 @@ split_packages() {
   done | sed '/^$/d' | sort -u
 }
 
+# The leg of release.yml `go-tests` that races split package $1 whole: whole-NAME, NAME its last
+# path element.
+whole_leg() {
+  printf 'whole-%s' "${1##*/}"
+}
+
+# The split packages as the whole-package legs of release.yml `go-tests`, JSON: each leg runs all
+# the tests of its package in one process, so state one test leaks into a test of another shard
+# fails at the tag.
+whole_matrix() {
+  local pkg sep=
+  printf '['
+  for pkg in $(split_packages); do
+    printf '%s{"leg":"%s","package":"%s"}' "$sep" "$(whole_leg "$pkg")" "$pkg"
+    sep=,
+  done
+  printf ']\n'
+}
+
 # The union of the -run patterns of the rows that split package $1.
 split_union() {
   local row union=
@@ -392,6 +412,11 @@ validate() {
   if dup=$(sed '/^$/d' <<<"$names" | sort | uniq -d) && [ -n "$dup" ]; then
     echo "::error::shard names used twice: $dup"; fail=1
   fi
+  # The release's legs are the shards and the whole-package legs, so their names are one namespace.
+  if dup=$(for sel in $split; do whole_leg "$sel"; echo; done | sort - <(sed '/^$/d' <<<"$names" | sort -u) | uniq -d) &&
+    [ -n "$dup" ]; then
+    echo "::error::whole-package leg names used twice or by a shard: $dup"; fail=1
+  fi
   # A shared build cache: the owner exists, keeps its own, and runs the same packages on the same
   # runner, so the entries one shard saves are the ones the others use.
   local owner other
@@ -472,6 +497,9 @@ check() {
   for row in "${table[@]}"; do
     echo "shard $(field "$row" 1) ($(field "$row" 2), cache go-race-$(cache_of "$(field "$row" 1)")): $(shard_args "$(field "$row" 1)" | paste -sd' ' -)"
   done
+  for pkg in $(split_packages); do
+    echo "release leg $(whole_leg "$pkg"): $pkg, all its tests in one process"
+  done
   for row in "${windows[@]}"; do
     echo "Windows leg $(field "$row" 1) (cache $(leg_cache windows "$(field "$row" 1)")): $(field "$row" 2)"
   done
@@ -511,6 +539,16 @@ self_test() {
   expect fail "cache of a sharing shard"    "s r ./a ^TestX\$ t" "t r ./a ^TestY\$ s-rest" "s-rest r ./a - -" "rest r - -"
   expect fail "cache of other packages"     "s r ./a ^TestX\$ c" "s-rest r ./a - -" "c r ./c - -" "rest r - -"
   expect fail "cache on another runner"     "s r ./a ^TestX\$ s-rest" "s-rest q ./a - -" "rest r - -"
+  expect fail "whole leg named as a shard"  "s r ./a ^TestX\$" "s-rest r ./a -" "whole-a r ./c -" "rest r - -"
+  ALL=$(printf '%s\n' ./a ./a/b ./b ./c)
+  expect ok   "whole legs of other names"   "s r ./a/b ^TestX\$" "s-rest r ./a/b -" "t r ./c ^TestX\$" "t-rest r ./c -" "rest r - -"
+  expect fail "two whole legs of one name"  "s r ./a/b ^TestX\$" "s-rest r ./a/b -" "t r ./b ^TestX\$" "t-rest r ./b -" "rest r - -"
+  ALL=$(printf '%s\n' ./a ./a/b ./ab ./c ./d)
+  table=("s r ./a/b ^TestX\$" "s-rest r ./a/b -" "t r ./c ^TestX\$" "t-rest r ./c -" "rest r - -")
+  got=$(whole_matrix)
+  if [ "$got" != '[{"leg":"whole-b","package":"./a/b"},{"leg":"whole-c","package":"./c"}]' ]; then
+    echo "self-test: whole-package legs are '$got'"; fail=1
+  fi
   table=("x r ./a/...,./c -" "rest r - -")
   got=$(shard_args x | paste -sd' ' -)
   if [ "$got" != "./a ./a/b ./c" ]; then echo "self-test: x expands to '$got', want './a ./a/b ./c'"; fail=1; fi
@@ -583,12 +621,13 @@ case "${1:-}" in
     printf ']\n'
     ;;
   --windows-matrix) legs_matrix windows windows-latest ;;
+  --whole-matrix) whole_matrix ;;
   --macos-matrix) legs_matrix macos macos-latest ;;
   --windows) [ -n "${2:-}" ] || { echo "--windows needs a leg" >&2; exit 2; }; load_packages; windows_args "$2" ;;
   --macos) [ -n "${2:-}" ] || { echo "--macos needs a leg" >&2; exit 2; }; load_packages; macos_args "$2" ;;
   --self-test) self_test ;;
   --arm64-extra) load_packages -race; arm64_extra ;;
   --check) load_packages -race; check ;;
-  ''|-*) sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+  ''|-*) sed -n '2,14s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
   *) load_packages -race; shard_args "$1" ;;
 esac

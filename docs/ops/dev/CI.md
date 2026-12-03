@@ -58,17 +58,23 @@ both the `swath` and `swath-tools` archive sets; the main-module record count mu
 The images take `swath` from the `swath` set and `swath-replay` from the `swath-tools` set, with each set's notices.
 
 The release's `go-tests` runs the race tests in the shards of `scripts/ci/go-race-shards.sh`,
-read from the table at the tag, one matrix leg per shard and every one on amd64, beside a
+read from the table at the tag, one matrix leg per shard and every one on amd64, beside one leg per
+package the table splits (`--whole-matrix`: `internal/inventory` and `internal/command`, each
+`go test -race` of the package alone, all its tests in one process) and a
 `vet` leg (the outside-project build, `go vet`, the table's `--check`); `publish`
 needs every leg. One unsharded run took 19.5 to 25.5 of the about 28 minutes from a tag push to
-the approval prompt, `internal/inventory` alone 1,044 to 1,369 s; the slowest shard sets that wait
-now, `cmd` at about 10 minutes in a rehearsal of the job ([measurements](../../internals/measurements.md#macos-legs-and-the-releases-race-shards-2026-11-17)).
-The cost: no leg runs all the tests of `internal/inventory` or of `command`, the two split
-packages, in one process under the race detector, so state leaking from one of their tests into a
-test of another shard is caught only by nightly's unsharded amd64 `go-race-nightly`. The release
-does not check it: its checklist requires a successful `go-race-nightly` job on the commit being
-released or on one with the same Go sources, a step for a person that no workflow enforces
-([RELEASING.md](../../../RELEASING.md#cutting-a-release)).
+the approval prompt, `internal/inventory` alone 1,044 to 1,369 s; with the shards alone the slowest
+leg set that wait, `cmd` at about 10 minutes in a rehearsal ([measurements](../../internals/measurements.md#macos-legs-and-the-releases-race-shards-2026-11-17)).
+The whole-package legs keep the one check sharding gives up, a split package's tests in one
+process, where state one test leaks into a test of another shard shows. Before them, a release
+waited for a successful nightly `go-race-nightly` on its commit, which a person checked; that job
+races every package side by side on four vCPUs and took 33.8 to 36.2 minutes, while release run
+47159472441 spent 776 s of test time on all of `internal/inventory` and 624 s on all of
+`internal/command`, each in its shards on a runner of its own. `whole-inventory` is expected to be
+the slowest leg and to set the wait again. No release has measured it: the shards' sum puts it at
+about 15 minutes with a cold compile, the unsharded run's `internal/inventory` at 17 to 23, and its
+tests have grown since. A whole-package leg therefore has a 40-minute `go test` timeout in a
+60-minute job, against a shard's 20 in 40.
 
 [`dependabot.yml`](../../../.github/dependabot.yml) keeps the pinned actions (in the workflows and the composite actions under `.github/actions/`), Docker base images (`Dockerfile`) and the Go module current, with one weekly pull request per configured group. The acceptance suite's module is an entry of its own, so its update arrives alone and the label it needs ([the acceptance suite](#the-acceptance-suite)) never holds up the root module's. The Actions and Docker groups take every update, majors included; the Go module groups take only minor and patch updates, so a Go module's major update arrives in a pull request of its own. The Azure SDK modules (`github.com/Azure/azure-sdk-for-go/*`) form a group of their own, out of the catch-all one: their minor releases change the requests Swath sends, so each is reviewed alone. Each provider client in the root module (S3, GCS and Azure) holds the requests it sends to a wire snapshot (`TestWireSnapshot`, [clients](../../internals/clients.md#wire-snapshots)), so an AWS SDK or Google API update in the catch-all group that changes a request fails that test and is reviewed against the snapshot as well. It does not raise the `toolchain` line of `go.mod`, so the golang image digest in the `Dockerfile` and that line move together by hand. Tools downloaded by version are hand-bumped as well, each with the release asset's SHA-256 where the download is direct: the DuckDB CLI in the `ci.yml` jobs that read Parquet back, in `acceptance.yml` (one asset per target) and in `release.yml` `publish`, OSV-Scanner in `scripts/ci/osv-scan.sh`, quill in `release.yml` `codesign`, Syft as the `syft-version` input of `anchore/sbom-action` in `release.yml`, go-licenses in `notices.sh`, and Buildx and the BuildKit image (`version` and `driver-opts` of `docker/setup-buildx-action` in `release.yml`, the image by digest).
 
@@ -251,7 +257,8 @@ the same suite took about 30 % less time there (`internal/inventory` 490 s again
 encoder path differs by architecture (AVX2 on amd64, generic elsewhere; `internal/parquetout`
 `footeronly_test.go` pins the bytes of both, #308), so the `rest*` shards' amd64 run and the
 `ubuntu-24.04-arm` `go-xos` leg each exercise one of them. The nightly unsharded
-`go-race-nightly` run on amd64 covers the other side of each heavy shard.
+`go-race-nightly` run on amd64 covers the other side of each heavy shard on `main`, and a release
+races each heavy package whole on amd64 at the tag.
 
 In the measured history (2026-11-09, about 200 runs), a warm run took 7–8 minutes and its critical
 path was the single `go-race (rest)` shard at 5.4–8.4 minutes. That shard is now three

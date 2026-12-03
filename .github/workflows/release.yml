@@ -27,7 +27,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       notes_start_tag: ${{ steps.version.outputs.notes_start_tag }}
-      shards: ${{ steps.shards.outputs.shards }}
+      legs: ${{ steps.legs.outputs.legs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -86,36 +86,41 @@ jobs:
           printf 'notes_start_tag=%s\n' "$notes_start_tag" >> "$GITHUB_OUTPUT"
           echo "Generated notes start tag: ${notes_start_tag:-<none>}"
 
-      # go-tests runs one leg per shard of the race shard table at the tag; this needs no Go.
-      - id: shards
-        name: Read the race shards from the shard table
+      # go-tests runs one leg per shard of the race shard table at the tag, one per package the
+      # table splits (all its tests in one process), and vet; this needs no Go.
+      - id: legs
+        name: Read the race shards and the split packages from the shard table
         run: |
           set -euo pipefail
-          shards=$(./scripts/ci/go-race-shards.sh --matrix | jq -c 'map(.shard)')
-          printf 'shards=%s\n' "$shards" >> "$GITHUB_OUTPUT"
-          echo "go-tests shards: $shards"
+          shards=$(./scripts/ci/go-race-shards.sh --matrix)
+          whole=$(./scripts/ci/go-race-shards.sh --whole-matrix)
+          legs=$(jq -cn --argjson shards "$shards" --argjson whole "$whole" \
+            '[$shards[] | {leg: .shard, shard: .shard}] + $whole + [{leg: "vet"}]')
+          printf 'legs=%s\n' "$legs" >> "$GITHUB_OUTPUT"
+          echo "go-tests legs: $legs"
 
   # The Go gate on the tag SHA, from a cold cache: the race tests of the module in the shards
-  # of scripts/ci/go-race-shards.sh, every shard on amd64 (ci.yml races the heavy ones on arm64),
-  # and one more leg, vet: the outside-project check (go build and a strict go mod tidy -diff),
-  # go vet, and the shard table's --check (every package's tests in exactly one shard, reader/
-  # and objfile/ among them). The source job separately requires main
-  # CI's full Go gate at this SHA; this reruns the suite that guards what ships. No leg runs all
-  # of internal/inventory's or command's tests in one process; nightly's go-race-nightly does.
-  # A failed or cancelled leg fails the job, so publish, which needs it, does not run. go test's
-  # -timeout is per package binary and leaves the job's limit room for a cold compile, so a hang
-  # ends in a goroutine dump.
+  # of scripts/ci/go-race-shards.sh, every shard on amd64 (ci.yml races the heavy ones on arm64);
+  # one whole-package leg per package the table splits (internal/inventory and internal/command),
+  # all its tests in one process, so state a test leaks into a test of another shard fails here;
+  # and vet: the outside-project check (go build and a strict go mod tidy -diff), go vet, and the
+  # shard table's --check (every package's tests in exactly one shard, reader/ and objfile/ among
+  # them). The source job separately requires main CI's full Go gate at this SHA; this reruns the
+  # suite that guards what ships. A failed or cancelled leg fails the job, so publish, which needs
+  # it, does not run. go test's -timeout is per package binary and leaves the job's limit room for
+  # a cold compile, so a hang ends in a goroutine dump.
   go-tests:
     needs: source
     name: go-tests (${{ matrix.leg }})
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # A whole-package leg has twice a shard's limits: all of a split package's tests in one
+    # process has taken 17 to 23 minutes for internal/inventory (docs/ops/dev/CI.md), and the job's
+    # limit leaves go test's own room to end in a goroutine dump and upload its stream.
+    timeout-minutes: ${{ matrix.package && 60 || 40 }}
     strategy:
       fail-fast: false
       matrix:
-        leg: ${{ fromJSON(needs.source.outputs.shards) }}
-        include:
-          - leg: vet
+        include: ${{ fromJSON(needs.source.outputs.legs) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -147,19 +152,25 @@ jobs:
         if: matrix.leg == 'vet'
         run: ./scripts/ci/go-race-shards.sh --check
 
-      - name: go test -race (shard ${{ matrix.leg }}, amd64)
+      - name: go test -race (${{ matrix.shard && 'shard' || 'whole package' }} ${{ matrix.shard || matrix.package }}, amd64)
         if: matrix.leg != 'vet'
         env:
-          SHARD: ${{ matrix.leg }}
+          SHARD: ${{ matrix.shard }}
+          PACKAGE: ${{ matrix.package }}
+          TEST_TIMEOUT: ${{ matrix.package && '40m' || '20m' }}
         run: |
           set -euo pipefail
-          # Captured first, so a failing script fails the step instead of running no arguments.
-          shard_args=$(./scripts/ci/go-race-shards.sh "$SHARD")
-          mapfile -t args <<<"$shard_args"
-          printf 'go test -race -count=1 -timeout 20m'; printf " '%s'" "${args[@]}"; echo
+          if [ -n "$SHARD" ]; then
+            # Captured first, so a failing script fails the step instead of running no arguments.
+            shard_args=$(./scripts/ci/go-race-shards.sh "$SHARD")
+            mapfile -t args <<<"$shard_args"
+          else
+            args=("${PACKAGE:?a leg runs a shard or a package}")
+          fi
+          printf 'go test -race -count=1 -timeout %s' "$TEST_TIMEOUT"; printf " '%s'" "${args[@]}"; echo
           json="$RUNNER_TEMP/go-race-release.json"
           set +e
-          go test -race -count=1 -timeout 20m -json "${args[@]}" | tee "$json" |
+          go test -race -count=1 -timeout "$TEST_TIMEOUT" -json "${args[@]}" | tee "$json" |
             jq --unbuffered -rj 'select(.Action == "output" and .Test == null) | .Output'
           status=${PIPESTATUS[0]}
           set -e
