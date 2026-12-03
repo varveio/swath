@@ -144,10 +144,10 @@ func (s *Spec) Reads() (size, mtime, class bool) {
 	return s.MinSize != "" || s.MaxSize != "", s.Since != "" || s.Until != "", len(s.StorageClasses) > 0
 }
 
-// globSet is an option's globs: names, the alternation of those that do
-// not end in '/', matched against a key without its trailing '/' (a
-// directory's row as its name), and dirs, of those that do, matched
-// against a directory's key; each nil for none.
+// globSet is an option's globs: names, the alternation of their spellings
+// (one per {} alternative) that do not end in '/', matched against a key
+// without its trailing '/' (a directory's row as its name), and dirs, of
+// those that do, matched against a directory's key; each nil for none.
 type globSet struct{ names, dirs *regexp.Regexp }
 
 func (g globSet) empty() bool { return g.names == nil && g.dirs == nil }
@@ -173,10 +173,11 @@ func globsOf(flag string, pats []string) (globSet, error) {
 		if err != nil {
 			return globSet{}, fmt.Errorf("--%s %s: %w", flag, shellword.Quote(p), err)
 		}
-		if strings.HasSuffix(p, "/") {
-			dirs = append(dirs, re)
-		} else {
-			names = append(names, re)
+		if re.names != "" {
+			names = append(names, re.names)
+		}
+		if re.dirs != "" {
+			dirs = append(dirs, re.dirs)
 		}
 	}
 	var g globSet

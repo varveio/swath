@@ -114,7 +114,14 @@ func TestGlob(t *testing.T) {
 		// directly in logs/, not the logs/ row, whose name is logs.
 		{"logs/*", "", []string{"logs/a", "logs/a/", "logs/.x"}, []string{"logs/", "logs", "logs/a/b"}},
 		{"logs/**/*", "", []string{"logs/a", "logs/a/b/"}, []string{"logs/", "logs"}},
-		{"x/{,y}", "", []string{"x/y", "x/y/"}, []string{"x/"}},
+		// Each alternative is a glob of its own: one that ends in '/'
+		// matches a directory's key, the others the name.
+		{"x/{,y}", "", []string{"x/", "x/y", "x/y/"}, []string{"x"}},
+		{"{a/,b/}", "", []string{"a/", "b/"}, []string{"a", "b", "a/x", "c/", "x/a/"}},
+		{"dir/{a/,b}", "", []string{"dir/a/", "dir/b", "dir/b/"}, []string{"dir/a", "dir/", "dir/a/x", "dir/c/"}},
+		{"logs/{raw/,*.tmp}", "", []string{"logs/raw/", "logs/a.tmp", "logs/a.tmp/"}, []string{"logs/raw", "logs/raw/x", "x.tmp", "logs/"}},
+		{"*.{d/,gz}", "", []string{"x.d/", "x.gz", "x.gz/"}, []string{"x.d", "y/x.d/", "x.gz/a", "x.dgz"}},
+		{"{a/,b}{,c}", "", []string{"a/", "a/c", "a/c/", "b", "b/", "bc"}, []string{"a", "a/b", "bc/x"}},
 		// ** is whole segments, newlines included.
 		{"logs/**", "", []string{"logs/a", "logs/a/b", "logs/a/", "logs/a\n/b\n", "logs//"}, []string{"logs/", "logs", "logsx/a", "x/logs/a"}},
 		{"**/x", "", []string{"x", "a/x", "a/b\n/x", "a/x/"}, []string{"ax", "x/a", "a/bx"}},
@@ -154,6 +161,11 @@ func TestGlob(t *testing.T) {
 	// drops the row.
 	for pattern, want := range map[string][]string{"2025/**": {"2025/", "x"}, "2025/": {"2025/a", "2025/b/", "2025/b/c", "x"}, "2025/*": {"2025/", "2025/b/c", "x"}} {
 		if got := kept(t, Spec{Exclude: []string{pattern}}, keyRows("2025/", "2025/a", "2025/b/", "2025/b/c", "x")); !slices.Equal(got, want) {
+			t.Errorf("--exclude %s kept %q, want %q", pattern, got, want)
+		}
+	}
+	for pattern, want := range map[string][]string{"{a/,b/}": {"a", "b", "a/x", "dir/a/", "dir/b/", "dir/a", "dir/b"}, "dir/{a/,b}": {"a/", "b/", "a", "b", "a/x", "dir/a"}} {
+		if got := kept(t, Spec{Exclude: []string{pattern}}, keyRows("a/", "b/", "a", "b", "a/x", "dir/a/", "dir/b/", "dir/a", "dir/b")); !slices.Equal(got, want) {
 			t.Errorf("--exclude %s kept %q, want %q", pattern, got, want)
 		}
 	}

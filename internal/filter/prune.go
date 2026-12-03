@@ -34,16 +34,16 @@ func (s *Spec) PruneDirectories() (func(string) bool, Pruning, error) {
 	plan.RegexRules = len(s.ExcludeRegex)
 	var alternatives []string
 	for _, pattern := range s.Exclude {
-		_, descendants, err := globRegexps(pattern)
+		re, err := globRegexp(pattern)
 		if err != nil {
 			return nil, plan, err
 		}
-		if descendants == "" {
+		if re.descendants == "" {
 			plan.RowOnlyGlobs++
 			continue
 		}
 		plan.RecursiveGlobs++
-		alternatives = append(alternatives, "(?:"+descendants+")")
+		alternatives = append(alternatives, "(?:"+re.descendants+")")
 	}
 	if len(alternatives) == 0 {
 		if plan.RowOnlyGlobs+plan.RegexRules > 0 {

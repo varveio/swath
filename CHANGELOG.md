@@ -383,7 +383,7 @@ Notable changes per release. The human summary of the current release is in the
 
 - A glob that ends in a segment that can be empty no longer matches the directory's row above it: `--include
   'dir/*'` keeps what is directly in `dir/`, not the `dir/` row, which is matched as its name, `dir`, as
-  [Filter rows](docs/filters.md#globs) says. The same held for `dir/**/*` and `dir/{,x}`, and for `--exclude`.
+  [Filter rows](docs/filters.md#globs) says. The same held for `dir/**/*`, and for `--exclude`.
 
 - A refused filter pattern is shown as it is typed in the shell, `--include '\.parquet$'`, not Go-quoted
   (`"\\.parquet$"`). A glob refused as a regular expression names the option to type instead,

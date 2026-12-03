@@ -34,7 +34,7 @@ for a local tree the path below its root. The rows still show the full key.
 | `*`, `?` | any characters, or one, within a segment (never `/`) |
 | `**` | any number of whole segments, as a segment of its own: `logs/**`, `**/tmp`, `a/**/b`; a trailing `**` is at least one, so `logs/**` is what lies below `logs/`, not the `logs/` row (as in gitignore) |
 | `[abc]`, `[a-z]`, `[!a-z]` | one character (never `/`) |
-| `{a,b}` | either (not nested) |
+| `{a,b}` | either (not nested), each a glob of its own: `logs/{raw/,*.tmp}` is the directory `logs/raw/` or a `.tmp` name in `logs/` |
 | `\c` | the character `c` |
 
 A local directory's row has a key ending in `/` and is matched as its name: `--exclude raw` drops the row of

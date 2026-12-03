@@ -17,43 +17,68 @@ import (
 // anchors); one without matches the last segment at any depth. A key
 // ending in '/' (a directory's row) matches as the key without it, its
 // name, except for a pattern that ends in '/', which matches directories'
-// keys only (globSet). *
+// keys only. *
 // is any run of characters but '/', ? one character but '/', ** any number
 // of whole segments (only as a segment of its own; a trailing one, a/**,
 // at least one: below a/, not a/ itself), [a-z] one character of
 // a class ([!a-z]: one not in it; never '/'), {a,b} one of the
-// alternatives (not nested), \c the character c.
-//
-// globRegexp translates it to an RE2 expression, which matches the whole
-// of its target in time linear in the key, newlines included.
-func globRegexp(p string) (string, error) {
-	row, _, err := globRegexps(p)
-	return row, err
+// alternatives (not nested), each a pattern of its own: dir/{a/,b} is
+// dir/a/, which ends in '/', or dir/b, which does not, \c the character c.
+type globRe struct {
+	// names and dirs are RE2 expressions matching the whole of their
+	// target in time linear in the key, newlines included: names, for
+	// the pattern's spellings that do not end in '/', a key without its
+	// trailing '/'; dirs, for those that do, a directory's key; each ""
+	// for none (globSet).
+	names, dirs string
+	// descendants matches the directory keys whose descendants a terminal
+	// recursive segment covers, "" without one (PruneDirectories).
+	descendants string
 }
 
-// globRegexps also derives the directory keys whose descendants a terminal
-// recursive segment covers, using the row expression's parser and anchoring.
-func globRegexps(p string) (row, descendants string, err error) {
+// globRegexp translates glob p, deciding per {} alternative whether a
+// spelling ends in '/'. Only the groups after the last piece outside
+// braces can decide it, so only they are split.
+func globRegexp(p string) (globRe, error) {
+	var g globRe
 	if p == "" {
-		return "", "", errors.New("empty pattern")
+		return g, errors.New("empty pattern")
 	}
 	anchored := strings.Contains(p, "/")
 	body := strings.TrimPrefix(p, "/")
 	if body == "" {
-		return "", "", errors.New("nothing after the leading /")
+		return g, errors.New("nothing after the leading /")
 	}
 	var b strings.Builder
 	b.WriteString(`\A`)
 	if !anchored {
 		b.WriteString(anySegments)
 	}
-	inBrace := false
+	// head is b's length at the end of the last piece outside braces
+	// (headSet: there is one), headSlash whether that piece is a '/' (a
+	// ** before one included), tail the groups since; in a group, alt is
+	// where b's current alternative starts, altSlash whether its last
+	// piece is a '/'.
+	head, headSet, headSlash := b.Len(), false, false
+	var tail []globGroup
+	inBrace, alt, altSlash := false, 0, false
+	piece := func(slash bool) {
+		if inBrace {
+			altSlash = slash
+		} else {
+			head, headSet, headSlash, tail = b.Len(), true, slash, nil
+		}
+	}
+	endAlt := func() {
+		g := &tail[len(tail)-1]
+		g.alts = append(g.alts, globAlt{b.String()[alt:], alt == b.Len(), altSlash})
+	}
 	for i := 0; i < len(body); {
 		switch c := body[i]; {
 		case c == '*' && i+1 < len(body) && body[i+1] == '*':
 			end := i+2 == len(body)
 			if inBrace || i > 0 && body[i-1] != '/' || !end && body[i+2] != '/' {
-				return "", "", errors.New("** must be a whole segment (a/**/b, **/x, a/**)")
+				return g, errors.New("** must be a whole segment (a/**/b, **/x, a/**)")
 			}
 			switch {
 			case end:
@@ -62,59 +87,135 @@ func globRegexps(p string) (row, descendants string, err error) {
 				// Every key below a/ starts a/, and the a/ row is
 				// matched as its name, a.
 				if i > 0 {
-					descendants = b.String() + `\z`
+					g.descendants = b.String() + `\z`
 				}
 				b.WriteString(`(?s:.*)`)
 				i += 2
+				piece(false)
 			default:
 				b.WriteString(anySegments)
 				i += 3
+				piece(true)
 			}
 		case c == '*':
 			b.WriteString(`[^/]*`)
 			i++
+			piece(false)
 		case c == '?':
 			b.WriteString(`[^/]`)
 			i++
+			piece(false)
 		case c == '[':
 			n, err := globClass(&b, body[i:])
 			if err != nil {
-				return "", "", err
+				return g, err
 			}
 			i += n
+			piece(false)
 		case c == '{':
 			if inBrace {
-				return "", "", errors.New("nested { is not supported")
+				return g, errors.New("nested { is not supported")
 			}
 			inBrace = true
 			b.WriteString(`(?:`)
+			tail = append(tail, globGroup{})
+			alt, altSlash = b.Len(), false
 			i++
 		case c == ',' && inBrace:
+			endAlt()
 			b.WriteByte('|')
+			alt, altSlash = b.Len(), false
 			i++
 		case c == '}':
 			if !inBrace {
-				return "", "", errors.New("} without {")
+				return g, errors.New("} without {")
 			}
+			endAlt()
 			inBrace = false
 			b.WriteByte(')')
 			i++
 		default:
 			if c == '\\' {
 				if i++; i == len(body) {
-					return "", "", errors.New(`trailing \`)
+					return g, errors.New(`trailing \`)
 				}
 			}
-			_, n := utf8.DecodeRuneInString(body[i:])
+			r, n := utf8.DecodeRuneInString(body[i:])
 			b.WriteString(regexp.QuoteMeta(body[i : i+n]))
 			i += n
+			piece(r == '/')
 		}
 	}
 	if inBrace {
-		return "", "", errors.New("{ without }")
+		return g, errors.New("{ without }")
 	}
-	b.WriteString(`\z`)
-	return b.String(), descendants, nil
+	g.names, g.dirs = splitTail(b.String()[:head], headSet, headSlash, tail)
+	return g, nil
+}
+
+// globGroup is a {} group's alternatives, globAlt one of them: its
+// expression, whether it is empty, and whether it ends in '/'.
+type globGroup struct{ alts []globAlt }
+
+type globAlt struct {
+	re           string
+	empty, slash bool
+}
+
+// splitTail is the expressions of a glob's spellings that do not end in
+// '/' and of those that do ("" for none), given the expression up to its
+// last piece outside braces (head; nonEmpty when there is such a piece,
+// slash when it is a '/') and the groups after it. A spelling's last
+// non-empty alternative decides, or head when they are all empty.
+func splitTail(head string, nonEmpty, slash bool, tail []globGroup) (names, dirs string) {
+	var sn, sl []string // the spellings so far by how they end
+	switch {
+	case !nonEmpty:
+	case slash:
+		sl = []string{head}
+	default:
+		sn = []string{head}
+	}
+	empty, all := !nonEmpty, head
+	for _, grp := range tail {
+		var other, slashed, alts []string
+		hasEmpty := false
+		for _, a := range grp.alts {
+			alts = append(alts, a.re)
+			switch {
+			case a.empty:
+				hasEmpty = true
+			case a.slash:
+				slashed = append(slashed, a.re)
+			default:
+				other = append(other, a.re)
+			}
+		}
+		if !hasEmpty {
+			sn, sl = nil, nil
+		}
+		if len(other) > 0 {
+			sn = append(sn, all+`(?:`+strings.Join(other, "|")+`)`)
+		}
+		if len(slashed) > 0 {
+			sl = append(sl, all+`(?:`+strings.Join(slashed, "|")+`)`)
+		}
+		empty = empty && hasEmpty
+		all += `(?:` + strings.Join(alts, "|") + `)`
+	}
+	if empty {
+		sn = append(sn, head)
+	}
+	return union(sn), union(sl)
+}
+
+// union is one expression matching the whole of its target where any of
+// res, each from \A, does; "" for none.
+func union(res []string) string {
+	if len(res) == 0 {
+		return ""
+	}
+	return `(?:` + strings.Join(res, `\z)|(?:`) + `\z)`
 }
 
 // anySegments is ** followed by '/': zero or more whole segments.
