@@ -26,14 +26,14 @@ import (
 var restartKeys = []string{"/leading", "K/x", "a", "a-foo", "a.foo", "a/", "a//", "a//x", "a/marker/", "a/nested/x", "a/nested/y/z",
 	"a0", "ab/x", "b/", "é/x", "é/y", "k?%+/x", "é/x", "é/y/z", "K/x", "", "\U00010000"}
 
-// listing is a fixture store's transport that records the folder (prefix)
+// recorder is a fixture store's transport that records the folder (prefix)
 // and cursor of every request.
-type listing struct {
+type recorder struct {
 	mu       sync.Mutex
 	requests [][2]string
 }
 
-func (l *listing) client(t *testing.T, limit int) *http.Client {
+func (l *recorder) client(t *testing.T, limit int) *http.Client {
 	blobs := make(map[string]wireBlob, len(restartKeys))
 	for i, key := range restartKeys {
 		blobs[key] = wireBlob{key, int64(i), "2026-01-01T00:00:00Z", fmt.Sprintf("e%d", i)}
@@ -54,9 +54,9 @@ func (l *listing) client(t *testing.T, limit int) *http.Client {
 
 // walkAfter lists scope through the folder walk and the order stage,
 // restarted after the key after when restart is set.
-func walkAfter(t *testing.T, scope string, workers, limit int, restart bool, after string) (*Opened, rowSink, *listing) {
+func walkAfter(t *testing.T, scope string, workers, limit int, restart bool, after string) (*Opened, rowSink, *recorder) {
 	t.Helper()
-	l := &listing{}
+	l := &recorder{}
 	o, err := Open(t.Context(), testRoot+"/"+scope, Options{Token: testToken, Workers: workers, PageSize: limit, HTTPClient: l.client(t, limit)})
 	if err != nil {
 		t.Fatal(err)
@@ -138,7 +138,7 @@ func TestRestart(t *testing.T) {
 // TestRestartOutsideScope: a key outside the scope is refused before any
 // request.
 func TestRestartOutsideScope(t *testing.T) {
-	l := &listing{}
+	l := &recorder{}
 	o, err := Open(t.Context(), testRoot+"/a/", Options{Token: testToken, HTTPClient: l.client(t, 1000)})
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +155,7 @@ func TestRestartOutsideScope(t *testing.T) {
 // incomplete.
 func TestEnded(t *testing.T) {
 	for _, ended := range []bool{false, true} {
-		l := &listing{}
+		l := &recorder{}
 		o, err := Open(t.Context(), testRoot+"/a/", Options{Token: testToken, HTTPClient: l.client(t, 1000)})
 		if err != nil {
 			t.Fatal(err)

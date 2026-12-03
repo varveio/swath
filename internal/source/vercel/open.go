@@ -79,6 +79,9 @@ type Options struct {
 	// FolderBytes and StagingBytes override the shared folder limits.
 	FolderBytes  int64
 	StagingBytes int64
+	// FailExhausted fails the listing at a page whose client retries are
+	// exhausted, instead of asking it again after a backoff.
+	FailExhausted bool
 	// Client is a built client, with its token, trust and admission
 	// (OpenLive's); Token, Timeout, Trust, Admission and HTTPClient are
 	// then unused. Nil builds one from them.
@@ -140,7 +143,7 @@ func Open(_ context.Context, root string, opt Options) (*Opened, error) {
 		// HTTP retries cover cut or malformed JSON; do not replay a persistently
 		// bad body again at the folder level after those retries are exhausted.
 		Requeue: func(err error) bool {
-			return !errors.Is(err, objhttp.ErrSyntax) && objhttp.Requeue(err)
+			return !opt.FailExhausted && !errors.Is(err, objhttp.ErrSyntax) && objhttp.Requeue(err)
 		},
 		Counters: set, Base: counters.ID(objhttp.NumCounters),
 	})
@@ -207,11 +210,16 @@ func (l folderLister) ListFolder(ctx context.Context, prefix, token string) (*tr
 		return nil, err
 	}
 	rows := make([]schema.Row[Object], len(out.Blobs))
-	for i, b := range out.Blobs {
-		rows[i] = schema.Row[Object]{Key: b.Pathname, Data: Object{Size: b.Size, UploadedAt: b.UploadedAt.UnixMicro(), ETag: b.ETag}}
+	for i := range out.Blobs {
+		rows[i] = row(&out.Blobs[i])
 	}
 	return &tree.FolderPage[Object]{Objects: rows, Folders: out.Folders,
 		Truncated: out.NextCursor != "", Token: out.NextCursor}, nil
+}
+
+// row is a listed blob's row.
+func row(b *client.Blob) schema.Row[Object] {
+	return schema.Row[Object]{Key: b.Pathname, Data: Object{Size: b.Size, UploadedAt: b.UploadedAt.UnixMicro(), ETag: b.ETag}}
 }
 
 // Bound is the provider bound to its row schema.
