@@ -246,10 +246,23 @@ func TestPrintedCommandsQuoted(t *testing.T) {
 	}
 }
 
+// TestVersion: --version, -V and swath version print the version line and
+// take no argument: one is a usage error, with nothing on stdout.
 func TestVersion(t *testing.T) {
 	var b bytes.Buffer
 	if err := dispatch(context.Background(), []string{"--version"}, &b); err != nil || !strings.HasPrefix(b.String(), "swath ") {
 		t.Fatalf("%v %q", err, b.String())
+	}
+	for _, c := range []struct {
+		args []string
+		what string
+	}{{[]string{"--version", "extra"}, "--version"}, {[]string{"-V", "list"}, "--version"}, {[]string{"version", "extra"}, "swath version"}} {
+		var out bytes.Buffer
+		args := c.args
+		err := dispatch(context.Background(), args, &out)
+		if exitOf(err) != exitUsage || err.Error() != fmt.Sprintf("unexpected argument %q: %s takes none", args[1], c.what) || out.Len() != 0 {
+			t.Errorf("%q: %v (exit %d), stdout %q", args, err, exitOf(err), out.String())
+		}
 	}
 }
 

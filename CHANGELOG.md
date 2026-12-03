@@ -394,6 +394,9 @@ Notable changes per release. The human summary of the current release is in the
 - `swath du --from-dataset FILE` on a file that is not a directory says `not a directory: give the directory
   swath list -o wrote`; it said `no such directory`.
 
+- `swath --version extra`, `swath -V list` and `swath version extra` are usage errors (exit 2): the version
+  takes no argument. They printed the version and ignored the rest.
+
 ### Libraries
 
 - The repository is one Go module, `github.com/varveio/swath`, and it is importable: its `go.mod` carries no
