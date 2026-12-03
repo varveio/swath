@@ -32,7 +32,7 @@ What the supervisor does with the exit code:
 | Exit | Do |
 |---|---|
 | 0 | done |
-| 3 (partial) | accept the partial output, or fix the permissions and run again |
+| 3 (partial) | a filesystem listing only, with entries it could not read (the bucket above never exits 3): accept the partial output, or fix the permissions and run again |
 | 129, 130, 143 (signals) | `swath resume DIR` |
 | 75 (stuck) | resume once; a second 75 in a row on the same output needs a person |
 | 74 (disk full) | free space or move the directory to a larger disk, then `swath resume DIR` |

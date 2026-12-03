@@ -220,9 +220,11 @@ jobs:
           echo "go-xos-windows legs: $matrix"
 
   # The Go default tier on Windows, as ci.yml go-xos runs it: vet and the whole suite without
-  # -race, in the same legs along the race shards. ci.yml runs it on main and dispatch but not on
-  # pull requests, so a Windows-only break in a pull request shows on its merge to main at the
-  # latest; this run is the scheduled backstop.
+  # -race, in the same legs along the race shards. ci.yml runs it on main and dispatch, and on a
+  # pull request only when its paths select the cross-OS legs (scripts/ci/go-ci-policy.py:
+  # platform-specific files, go.mod, build tags, CI changes, ci:full), so a Windows-only break in
+  # another pull request shows on its merge to main at the latest; this run is the scheduled
+  # backstop.
   go-xos-windows:
     needs: go-xos-windows-legs
     name: go-xos-windows (${{ matrix.leg }})

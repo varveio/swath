@@ -270,9 +270,9 @@ module proxy keeps it; fix forward with the next version instead of moving or de
 ## Verifying a release
 
 These are the commands a user runs, and the same ones the publish job runs against itself
-before un-drafting. `IDENTITY` is the workflow that produced the release — renaming
-`release.yml` would change it and invalidate every published instruction, which is why the
-filename is frozen.
+before un-drafting (its `gh attestation verify` gives `--repo` alone). `IDENTITY` is the
+workflow that produced the release — renaming `release.yml` would change it and invalidate
+every published instruction, which is why the filename is frozen.
 
 The image signatures are stored in the Sigstore bundle format, which cosign reads from v3:
 cosign 2.x verifies the `SHA256SUMS` bundle but reports no signatures on the images.
@@ -296,8 +296,8 @@ cosign verify --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISS
   ghcr.io/varveio/swath-replay@sha256:<replay-digest>
 
 # 4. Build provenance — which workflow, at which commit, built this.
-gh attestation verify oci://ghcr.io/varveio/swath@sha256:<digest> --repo varveio/swath
-gh attestation verify oci://ghcr.io/varveio/swath-replay@sha256:<replay-digest> --repo varveio/swath
-gh attestation verify SHA256SUMS --repo varveio/swath
-gh attestation verify swath-0.4.0-linux-amd64.tar.gz --repo varveio/swath
+gh attestation verify oci://ghcr.io/varveio/swath@sha256:<digest> --repo varveio/swath --cert-identity "$IDENTITY"
+gh attestation verify oci://ghcr.io/varveio/swath-replay@sha256:<replay-digest> --repo varveio/swath --cert-identity "$IDENTITY"
+gh attestation verify SHA256SUMS --repo varveio/swath --cert-identity "$IDENTITY"
+gh attestation verify swath-0.4.0-linux-amd64.tar.gz --repo varveio/swath --cert-identity "$IDENTITY"
 ```

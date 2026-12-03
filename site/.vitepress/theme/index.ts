@@ -63,11 +63,12 @@ const HERO = {
   ] as Session,
 }
 
-// The second example: real output of a live run on 2026-11-15 with main at d8fbe439, a sorted inventory of
+// The second example: a live run on 2026-11-15 with main at d8fbe439, a sorted inventory of
 // s3://noaa-gestofs-pds, then a DuckDB query over it (docs/internals/measurements.md, "A public bucket for the home
-// page"). The run was `swath diag list` with --trace
-// and --report added, for the replay beside it; swath's cost estimate line is left out where the output reads
-// "…", and DuckDB's trailing spaces are trimmed. Nothing else is changed. The video is a release asset that the
+// page"). The run was `swath diag list` with --trace, --report and --stats added, for the replay beside it. The
+// closing lines are the ones `swath list` prints without --stats (internal/command/display.go, statsLines), filled
+// with that run's figures: the objects, time and rate its own closing line printed, the bytes, parts and bytes
+// written its report recorded. DuckDB's output is real, with its trailing spaces trimmed. The video is a release asset that the
 // deploy fetches and verifies (site/static/data/media.json, scripts/ci/fetch-site-media.sh); the poster is in
 // site/static/media/.
 const INVENTORY = {
@@ -79,10 +80,8 @@ const INVENTORY = {
   session: [
     [`swath list s3://noaa-gestofs-pds/ -o noaa \\
     --anonymous --s3-region us-east-1`,
-      `  37,064,981 objects in 1m00s · 609,802 keys/s
-  39,016 API calls · in flight avg 52.27 · peak 64
-  …
-  11 parts · 825 MiB written · peak RSS 1.51 GiB`],
+      `  complete: 37,064,981 objects, 1.38 PiB in 1m00s · 609,802 keys/s → noaa (11 parts, 825 MiB)
+  next: swath show noaa · swath du --from-dataset noaa`],
     [`duckdb -column -c "SELECT
     regexp_extract(key, '\\.(\\w+)$', 1) AS ext,
     count(*) AS objects,
