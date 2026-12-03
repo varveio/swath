@@ -397,6 +397,11 @@ Notable changes per release. The human summary of the current release is in the
 - `swath --version extra`, `swath -V list` and `swath version extra` are usage errors (exit 2): the version
   takes no argument. They printed the version and ignored the rest.
 
+- A text output or a run report that cannot be written names the file and its directory, `text output: write
+  out.tsv in ro: permission denied`, not the scratch directory or temporary file swath makes beside it
+  (`mkdir ro/.out.tsv.swath-…`, `open ro/.r.json.….tmp`); a stream whose spill directory cannot be made names
+  the temporary directory (`TMPDIR`).
+
 ### Libraries
 
 - The repository is one Go module, `github.com/varveio/swath`, and it is importable: its `go.mod` carries no

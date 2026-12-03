@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,12 +58,22 @@ type Pending struct {
 
 // NewPending creates the temporary file for a replacement of path.
 func NewPending(path string) (*Pending, error) {
-	name := filepath.Base(path)
-	f, err := os.CreateTemp(filepath.Dir(path), "."+name+".*.tmp")
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
 	if err != nil {
-		return nil, fmt.Errorf("write %s: %w", name, err)
+		return nil, WriteError(path, err)
 	}
 	return &Pending{path: path, tmp: f.Name(), f: f}, nil
+}
+
+// WriteError is the failure to write the file path, err that of a file
+// or directory of swath's own beside it (a temporary file, a text output's
+// scratch directory): the name of that, which the user never gave, is
+// left out, and the file and its directory named.
+func WriteError(path string, err error) error {
+	if pe := (*fs.PathError)(nil); errors.As(err, &pe) {
+		err = pe.Err
+	}
+	return fmt.Errorf("write %s in %s: %w", filepath.Base(path), filepath.Dir(path), err)
 }
 
 // Temp is the temporary file's path.
