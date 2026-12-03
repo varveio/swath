@@ -192,8 +192,18 @@ func TestTextScratchFailureNamesTheOutput(t *testing.T) {
 	if want := "text output: write out.tsv in " + gone + ": "; err == nil || !strings.HasPrefix(err.Error(), want) || !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("missing directory: %v, want %q and the cause", err, want)
 	}
+	// The stream's names the temporary directory, which os.TempDir reads
+	// from TMPDIR on Unix and TMP or TEMP on Windows, without naming
+	// either.
+	for _, v := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(v, gone)
+	}
+	_, err = textScratch("", att)
+	if want := "text output: spill directory in the temporary directory " + gone + ": "; err == nil || !strings.HasPrefix(err.Error(), want) || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stream: %v, want %q and the cause", err, want)
+	}
 	if runtime.GOOS == "windows" {
-		return // no mode bits; os.TempDir reads TMP
+		return // no mode bits
 	}
 	if os.Geteuid() != 0 { // root writes anyway
 		ro := t.TempDir()
@@ -205,10 +215,5 @@ func TestTextScratchFailureNamesTheOutput(t *testing.T) {
 		if want := "text output: write out.tsv in " + ro + ": permission denied"; err == nil || err.Error() != want || !errors.Is(err, fs.ErrPermission) {
 			t.Errorf("read-only directory: %v, want %q", err, want)
 		}
-	}
-	t.Setenv("TMPDIR", gone)
-	_, err = textScratch("", att)
-	if want := "text output: spill directory in " + gone + " (TMPDIR): "; err == nil || !strings.HasPrefix(err.Error(), want) || !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("stream: %v, want %q and the cause", err, want)
 	}
 }

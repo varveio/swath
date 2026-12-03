@@ -400,9 +400,9 @@ Notable changes per release. The human summary of the current release is in the
   takes no argument. They printed the version and ignored the rest.
 
 - A text output or a run report that cannot be written names the file and its directory, `text output: write
-  out.tsv in ro: permission denied`, not the scratch directory or temporary file swath makes beside it
+  out.tsv in ro: permission denied`, not the scratch directory or temporary file Swath makes beside it
   (`mkdir ro/.out.tsv.swath-…`, `open ro/.r.json.….tmp`); a stream whose spill directory cannot be made names
-  the temporary directory (`TMPDIR`).
+  the temporary directory, `text output: spill directory in the temporary directory /tmp: …`.
 
 - A committed dataset of no rows prints its closing lines, `complete: 0 entries, 0 B in 0.0s → ds` and its `next:`
   line, as an empty text file does; it printed nothing.

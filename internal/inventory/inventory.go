@@ -1416,7 +1416,8 @@ func textScratch(path string, att *Attempt) (string, error) {
 		err = pe.Err
 	}
 	if path == "" {
-		return "", fmt.Errorf("text output: spill directory in %s (TMPDIR): %w", dir, err)
+		// Not naming TMPDIR: os.TempDir reads TMP or TEMP on Windows.
+		return "", fmt.Errorf("text output: spill directory in the temporary directory %s: %w", dir, err)
 	}
 	return "", fmt.Errorf("text output: %w", dataset.WriteError(path, err))
 }
