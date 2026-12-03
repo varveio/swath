@@ -17,7 +17,7 @@ version or image, and its configuration. AWS S3 is the control: a check that doe
 the check, or a change at AWS, not a finding about other stores. Receipts are never edited: a reading that changed
 is shown as a new run.
 
-The eight stores the `s3check-local.yml` workflow runs in Docker (MinIO, SeaweedFS, versitygw, LocalStack 3.8 and 4.14.0, moto, s3proxy and
+The nine stores the `s3check-local.yml` workflow runs in Docker (MinIO, SILO, SeaweedFS, versitygw, LocalStack 3.8 and 4.14.0, moto, s3proxy and
 Garage) are reproduced by `scripts/ci/s3check-local.sh STORE`, which starts the image it pins and runs the checker
 as the workflow does; a hosted service by a run with the configuration below
 ([Check an S3 implementation's listing](s3check.md#run-it-in-five-minutes)); Ceph RGW by its image, with a scratch

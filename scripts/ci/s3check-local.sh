@@ -29,7 +29,7 @@
 # default), KEEP.
 set -Eeuo pipefail
 
-stores="minio seaweedfs versitygw localstack-3.8 localstack-4.14 moto s3proxy garage"
+stores="minio silo seaweedfs versitygw localstack-3.8 localstack-4.14 moto s3proxy garage"
 usage() {
   echo "usage: $0 STORE [OUT], STORE one of: $stores" >&2
   exit 3
@@ -46,6 +46,10 @@ versioned=1
 case $store in
   minio)
     target=MinIO image=cgr.dev/chainguard/minio@sha256:869ca3178831d9f521ea02258a0f0d4fbc1e9f84302e707514e1f861b860865d
+    port=9000 ;;
+  # SILO, the community MinIO fork formerly pgsty/minio, RELEASE.2026-11-12T00-00-00Z (44e848f).
+  silo)
+    target="SILO RELEASE.2026-11-12T00-00-00Z" image=pgsty/silo@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329
     port=9000 ;;
   # 4.55 (a98c9e271), the default filer store. A 1,024-byte key answers 503 however long the
   # checker backs off (refused: long-key-bounds is skipped; key-charset names it not judged), and
@@ -130,7 +134,7 @@ ready() {
 docker rm -f "$CONTAINER" > /dev/null 2>&1 || true
 run=(--name "$CONTAINER" ${publish[@]+"${publish[@]}"})
 case $store in
-  minio)
+  minio | silo)
     docker run -d "${run[@]}" --tmpfs /data:rw,mode=1777 \
       -e MINIO_ROOT_USER="$AK" -e MINIO_ROOT_PASSWORD="$SK" "$image" server /data > /dev/null ;;
   seaweedfs)
