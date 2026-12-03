@@ -17,3 +17,6 @@ func multipleLinks(_ *os.File, fi os.FileInfo) (bool, error) {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	return ok && st.Nlink > 1, nil
 }
+
+// oNonblock prevents a FIFO substituted before open from blocking.
+const oNonblock = syscall.O_NONBLOCK

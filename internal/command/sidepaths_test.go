@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,7 +18,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/journal"
+	"github.com/varveio/swath/internal/source"
 )
 
 // exitOf is the exit code Main gives err.
@@ -112,7 +116,7 @@ func TestSidePathsCannotWriteLocalSource(t *testing.T) {
 				t.Errorf("refused run created output: %v", err)
 			}
 			if b, err := os.ReadFile("src/sub/report.json"); err != nil || string(b) != keep {
-				t.Errorf("nested source bytes changed: %q (%v)", b, err)
+				t.Errorf("nested source bytes changed: %d bytes, prefix %q (%v)", len(b), b[:min(len(b), 24)], err)
 			}
 			if tc.side == "src/item-link" {
 				if target, err := os.Readlink(tc.side); err != nil || target != "missing" {
@@ -165,6 +169,7 @@ func TestSidePathsAllowedWithinLocalSource(t *testing.T) {
 		du, existingOutput        bool
 	}{
 		{name: "source ancestor", source: "src", out: "out", report: "src/sub/r.json"},
+		{name: "new own output", source: "src", out: "src/out", report: "src/out/report.json"},
 		{name: "own output", source: "src", out: "src/out", report: "src/out/report.json", existingOutput: true},
 		{name: "relative source", source: ".", out: "out", report: "r.json"},
 		{name: "text output", source: "src", out: "src/rows.tsv", report: "src/r.json"},
@@ -186,6 +191,9 @@ func TestSidePathsAllowedWithinLocalSource(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if tc.source == "." {
+				t.Chdir("src")
+			}
 			args := []string{tc.source, "--report", tc.report, "--no-progress", "--no-stats"}
 			var err error
 			if tc.du {
@@ -199,16 +207,12 @@ func TestSidePathsAllowedWithinLocalSource(t *testing.T) {
 			if b, err := os.ReadFile(tc.report); err != nil || !bytes.Contains(b, []byte(`"report_version"`)) {
 				t.Errorf("report: %s (%v)", b, err)
 			}
-			if b, err := os.ReadFile("src/item"); err != nil || string(b) != keep {
-				t.Errorf("source changed: %q (%v)", b, err)
+			item := "src/item"
+			if tc.source == "." {
+				item = "item"
 			}
-			if tc.existingOutput {
-				// The report now exists in our output, which remains governed
-				// by managed-output rules even though it is below the source.
-				o := options{localSource: resolvePath(tc.source), out: tc.out, report: tc.report}
-				if err := checkSidePaths(&o); err != nil {
-					t.Fatal(err)
-				}
+			if b, err := os.ReadFile(item); err != nil || string(b) != keep {
+				t.Errorf("source changed: %q (%v)", b, err)
 			}
 		})
 	}
@@ -245,8 +249,8 @@ func TestSidePathsOutsideLocalSource(t *testing.T) {
 		t.Run(src, func(t *testing.T) {
 			report := filepath.Join(t.TempDir(), "report.json")
 			o, _, err := parseList([]string{src, "--report", report}, io.Discard, command{})
-			if err != nil || o.report != resolvePath(report) || o.localSource != "" {
-				t.Fatalf("remote source with local report: %v, report %q, local source %q", err, o.report, o.localSource)
+			if err != nil || o.report != resolvePath(report) || len(o.localSources) != 0 {
+				t.Fatalf("remote source with local report: %v, report %q, local sources %q", err, o.report, o.localSources)
 			}
 		})
 	}
@@ -951,5 +955,162 @@ func TestReportDestination(t *testing.T) {
 	err = run(context.Background(), []string{src, "--columns", "key", "-q", "--report", filepath.Join(ro, "r.json")}, io.Discard, false)
 	if code := conclude(err); code != exitFatal || !strings.Contains(stderr.String(), "is not written to") {
 		t.Errorf("unwritable report: exit %d (%v), stderr %q", code, err, stderr.String())
+	}
+}
+
+func TestRefusalReportsPreserveAllLocalOperands(t *testing.T) {
+	captureStderr(t)
+	for _, tc := range []struct {
+		name               string
+		operands           []string
+		out, report, extra string
+		writes             bool
+	}{
+		{name: "output is source", operands: []string{"src"}, out: "src", report: "src/item"},
+		{name: "nonempty output inside source", operands: []string{"src"}, out: "src/sub", report: "src/sub/p"},
+		{name: "early refusal inside output", operands: []string{"src"}, out: "src/sub", report: "src/sub/p", extra: "--sort-buffer=1"},
+		{name: "nonexistent first operand", operands: []string{"nonexist", "src"}, out: "out", report: "src/item"},
+		{name: "file URL", operands: []string{"FILE_URL"}, out: "out", report: "src/item"},
+		{name: "second file URL", operands: []string{"s3://b", "FILE_URL"}, out: "out", report: "src/item"},
+		{name: "remote extra operand", operands: []string{"s3://b", "extra"}, out: "out", report: "r.json", writes: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if err := os.MkdirAll("src/sub", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			const keep = "precious source bytes\n"
+			for _, p := range []string{"src/item", "src/sub/p"} {
+				if err := os.WriteFile(p, []byte(keep), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			args := slices.Clone(tc.operands)
+			for i, arg := range args {
+				if arg == "FILE_URL" {
+					abs, err := filepath.Abs("src")
+					if err != nil {
+						t.Fatal(err)
+					}
+					path := filepath.ToSlash(abs)
+					if !strings.HasPrefix(path, "/") {
+						path = "/" + path
+					}
+					args[i] = (&url.URL{Scheme: "file", Path: path}).String()
+				}
+			}
+			args = append(args, "-o", tc.out, "--report", tc.report, "--no-progress", "--no-stats")
+			if tc.extra != "" {
+				args = append(args, tc.extra)
+			}
+			err := run(context.Background(), args, io.Discard, false)
+			if exitOf(err) != exitUsage {
+				t.Errorf("got %v, want exit 2", err)
+			}
+			for _, p := range []string{"src/item", "src/sub/p"} {
+				if b, err := os.ReadFile(p); err != nil || string(b) != keep {
+					t.Errorf("%s source bytes changed: %d bytes, prefix %q (%v)", p, len(b), b[:min(len(b), 24)], err)
+				}
+			}
+			if tc.writes {
+				var r inventory.Report
+				readJSON(t, tc.report, &r)
+				if r.Outcome.Class != inventory.ClassUsage {
+					t.Errorf("report outcome: %+v", r.Outcome)
+				}
+			}
+		})
+	}
+}
+
+func TestResumeReportPreservesRecordedLocalSource(t *testing.T) {
+	captureStderr(t)
+	for _, kind := range []string{"manifest", "held absolute manifest", "journal", "journal argv", "staged journal"} {
+		t.Run(kind, func(t *testing.T) {
+			src, out := t.TempDir(), filepath.Join(t.TempDir(), "ds")
+			item := filepath.Join(src, "item")
+			const keep = "precious source bytes\n"
+			if err := os.WriteFile(item, []byte(keep), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "manifest" || kind == "held absolute manifest" {
+				if kind == "held absolute manifest" {
+					f, err := os.Open(src)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer f.Close()
+					end := List(context.Background(), []string{"-o", out, "--no-progress", "--no-stats"}, &source.Held{Dir: f, URI: src}, io.Discard, io.Discard, nil)
+					if end.ExitCode != exitOK {
+						t.Fatalf("held list: %+v", end)
+					}
+				} else if err := run(context.Background(), []string{src, "-o", out, "--no-progress", "--no-stats"}, io.Discard, false); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				at := out
+				if kind == "staged journal" {
+					at = dataset.NextDir(out)
+				}
+				id := journal.Identity{Provider: "local"}
+				if kind != "journal argv" {
+					id.Source = []journal.Field{{Name: "source", Value: src}}
+				}
+				argv := []string{"list"}
+				if kind == "journal argv" {
+					argv = append(argv, "--output="+out, src)
+				}
+				j, err := journal.Create(at, id, argv)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := j.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := resume(context.Background(), []string{out, "--report", item}, io.Discard)
+			if exitOf(err) != exitUsage || !strings.Contains(err.Error(), "local source") {
+				t.Errorf("got %v, want source refusal (exit 2)", err)
+			}
+			if b, err := os.ReadFile(item); err != nil || string(b) != keep {
+				t.Errorf("source bytes changed: %d bytes, prefix %q (%v)", len(b), b[:min(len(b), 24)], err)
+			}
+		})
+	}
+}
+
+func TestHeldExtraOperandReports(t *testing.T) {
+	for _, unsafe := range []bool{false, true} {
+		t.Run(fmt.Sprint(unsafe), func(t *testing.T) {
+			src := t.TempDir()
+			item := filepath.Join(src, "item")
+			if err := os.WriteFile(item, []byte("keep"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			f, err := os.Open(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			report := filepath.Join(t.TempDir(), "r.json")
+			if unsafe {
+				report = item
+			}
+			end := List(context.Background(), []string{"extra", "--report", report}, &source.Held{Dir: f, URI: "opaque-label"}, io.Discard, io.Discard, nil)
+			if end.ExitCode != exitUsage {
+				t.Errorf("got %+v, want exit 2", end)
+			}
+			if unsafe {
+				if b, err := os.ReadFile(item); err != nil || string(b) != "keep" {
+					t.Errorf("source changed: %q (%v)", b, err)
+				}
+			} else {
+				var r inventory.Report
+				readJSON(t, report, &r)
+				if r.Outcome.Class != inventory.ClassUsage {
+					t.Errorf("report outcome: %+v", r.Outcome)
+				}
+			}
+		})
 	}
 }

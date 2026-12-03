@@ -309,11 +309,20 @@ func writeStream(path string, r inventory.Report) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(b)
+	fi, err := f.Stat()
+	if err == nil && fi.Mode().IsRegular() {
+		err = checkSingleLink(f, fi)
+		if err == nil {
+			err = f.Truncate(0)
+		}
+	}
+	if err == nil {
+		_, err = f.Write(b)
+	}
 	return errors.Join(err, f.Close())
 }
 
@@ -517,7 +526,7 @@ type options struct {
 	noHeader               bool            // --no-header
 	text                   *textout.Config // resolved: a text run's destination
 	held                   bool            // a held directory is listed: a local -o is made absolute once
-	localSource            string          // resolved local source path, for side-path checks before opening it
+	localSources           []string        // resolved candidate local sources, including extra operands
 	localSourceInfo        os.FileInfo     // held directory identity, without resolving a path
 	filter                 filter.Spec
 	partMaxRows            int64
@@ -864,13 +873,13 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 	o.parsed = err == nil
 	o.depthSet, o.sortSet = f.Changed("depth") || f.Changed("max-depth"), f.Changed("sort")
 	o.argv = commandLine(cmd.name(), p, p.operands...)
+	o.protectLocalOperands(p.operands)
 	switch {
 	case err != nil:
 		return o, "", err
 	case o.fromDataset != "" && cmd.du:
 		return o, "", datasetOptions(f, &o, p.operands)
 	case cmd.held() != nil && len(p.operands) > 0:
-		o.parsed = false // no report when SOURCE operands are invalid
 		return o, "", usageError{errors.New("a held directory is listed instead of SOURCE: give no SOURCE")}
 	case cmd.held() != nil:
 		// The local provider lists the held directory: no root is named,
@@ -882,19 +891,11 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 	case len(p.operands) == 0:
 		return o, "", seeHelp{usageError{errors.New("missing SOURCE")}, cmd.name()}
 	case len(p.operands) > 1:
-		o.parsed = false // no unambiguous source to protect an early report
 		return o, "", seeHelp{usageError{fmt.Errorf("unexpected argument %q", registry.Redact(p.operands[1]))}, cmd.name()}
 	}
 	if cmd.held() == nil {
 		root = registry.Canonical(p.operands[0])
 		o.argv = commandLine(cmd.name(), p, root)
-		if pf, err := registry.Lookup(root); err == nil && pf.Scheme == "" {
-			// Match the local provider's absolute path, then resolve its
-			// aliases for side paths, including reports of early refusals.
-			if abs, err := filepath.Abs(root); err == nil {
-				o.localSource = resolvePath(abs)
-			}
-		}
 	}
 	if err := placement(f, cmd); err != nil {
 		return o, "", usageError{err}
@@ -1608,7 +1609,7 @@ func checkSingleLink(f *os.File, fi os.FileInfo) error {
 	}
 	linked, err := multipleLinks(f, fi)
 	if err == nil && linked {
-		err = fmt.Errorf("%s has multiple hard links: refusing to truncate shared file data", f.Name())
+		err = errors.New("has multiple hard links: refusing to truncate shared file data")
 	}
 	return err
 }

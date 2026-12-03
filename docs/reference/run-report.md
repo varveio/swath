@@ -24,7 +24,7 @@ The fields most runs need:
 | `process.peak_rss_bytes` | the process's peak memory |
 | `timings.wall_ms` | the run's duration |
 
-`--report FILE` may not name a directory, a file in a directory that does not exist, the text output file,
+`--report FILE` may not name a directory, a file in a directory that does not exist (except the output directory the run creates), the text output file,
 one of the dataset directory's own entries (`manifest.json`, `data/`, `run.json`, `error.json`, `.swath/`)
 or a path inside another Swath dataset: those are refused before listing, with exit 2. A name of its own in
 the output directory, such as `DIR/attempt-1.json`, is accepted. A file is replaced whole (a temporary file
@@ -33,10 +33,14 @@ is, so `--report /dev/stderr` streams the report where stdout carries rows. A re
 fails the command (exit 1). `--report -` where stdout carries rows is refused (exit 2) and prints nothing on
 stdout.
 
-For a local source, a report is refused before listing (exit 2) when its resolved destination is the source
-itself, or an existing regular file or symbolic link inside the source directory. New names and non-regular
-streams (including `/dev/stderr`) are allowed; the run's own output directory follows the managed-output
-rules above. Extra operands write no early report.
+For a local source, a report is refused before writing (exit 2) when its resolved destination is the source
+itself, or an existing regular file or symbolic link inside the source directory, including inside `-o`.
+New names and non-regular streams are allowed. A descriptor reaching a regular file inside the source
+is refused, as is a streamed report reaching a regular file with multiple hard links. Extra operands
+still write an early report when its path is safe: every local operand, including a `file://` URL, is
+protected. Resume checks the local source paths recorded by the dataset or work directory before
+writing a report, even when the dataset is already complete. See [side paths](../internals/run-lifecycle.md#side-paths)
+for held-root labels and the checks shared with profiles.
 
 Every time in these files, and in the manifest, the journal and the log events, is RFC 3339 in UTC with exactly
 six fraction digits (`2026-11-15T12:00:00.137198Z`): one width, so the strings sort as the times do.

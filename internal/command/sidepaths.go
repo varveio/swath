@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/registry"
 )
 
 // checkSidePaths refuses, before the source is opened, a file the command
@@ -23,7 +24,7 @@ import (
 // dataset or an interrupted run, whose lock this run does not hold); and
 // any of them that is another of them (one write would replace another).
 // A side file may not replace the local source or an existing regular file
-// or symbolic link inside it, except within the run's own output directory.
+// or symbolic link inside it, including within the run's own output directory.
 //
 // Each path is resolved once (sideDest) and o then names the resolved
 // destination: every writer (the report's, the profiles') writes there,
@@ -81,7 +82,12 @@ type sideFile struct{ what, given, dest string }
 func checkSideFile(o options, path string, profile bool) (string, error) {
 	dest, err := checkSidePath(o, path, profile)
 	if err == nil {
-		err = writable(dest)
+		// A report directly in a new output is written after the run creates it.
+		parent := filepath.Dir(dest)
+		_, parentErr := os.Stat(parent)
+		if profile || cfgOut(o) == "" || !samePlace(parent, resolvePath(cfgOut(o))) || !os.IsNotExist(parentErr) {
+			err = writable(dest)
+		}
 	}
 	if fi, lerr := os.Lstat(dest); err == nil && profile && lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
 		// A profile is opened, which would follow the link to wherever
@@ -89,21 +95,32 @@ func checkSideFile(o options, path string, profile bool) (string, error) {
 		// report is renamed over its name, which replaces a link.
 		err = fmt.Errorf("is a symbolic link: a profile is not written through one")
 	}
-	if fi, lerr := os.Lstat(dest); err == nil && profile && lerr == nil && fi.Mode().IsRegular() {
-		// Check every phase before starting: later profile write failures
-		// are warnings, but an unsafe destination is a usage refusal.
-		f, e := os.OpenFile(dest, os.O_WRONLY|oNoFollow, 0)
-		if e != nil {
-			return dest, e
-		}
-		info, e := f.Stat()
-		if e == nil {
-			e = checkSingleLink(f, info)
-		}
-		f.Close()
-		err = e
+	if fi, lerr := os.Lstat(dest); err == nil && (profile || streamed(dest)) && lerr == nil && (fi.Mode().IsRegular() || fi.Mode()&os.ModeSymlink != 0) {
+		// Check every phase and streamed regular destination before starting:
+		// later profile failures are warnings, but an unsafe path is exit 2.
+		err = checkInPlaceSideFile(dest, profile)
 	}
 	return dest, err
+}
+
+// checkInPlaceSideFile checks an existing regular destination's writability
+// and link count without truncating. O_NONBLOCK handles a FIFO swapped in
+// after the caller's Lstat; profiles also refuse a substituted symbolic link.
+func checkInPlaceSideFile(dest string, profile bool) error {
+	flags := os.O_WRONLY | oNonblock
+	if profile {
+		flags |= oNoFollow
+	}
+	f, err := os.OpenFile(dest, flags, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err == nil {
+		err = checkSingleLink(f, info)
+	}
+	return err
 }
 
 // writable refuses a side file's destination that cannot be written: a
@@ -130,6 +147,9 @@ func checkSidePath(o options, path string, opened bool) (string, error) {
 	dest, through := sideDest(path)
 	for _, p := range []string{dest, through} {
 		if err := checkDest(o, p, opened); err != nil {
+			if p != dest || streamed(dest) && through != dest {
+				return "", fmt.Errorf("resolves to %s, %s", through, strings.TrimPrefix(err.Error(), "is "))
+			}
 			return "", err
 		}
 	}
@@ -156,11 +176,9 @@ func checkDest(o options, p string, opened bool) error {
 	// The output and its entries are found by identity (samePlace), not by
 	// spelling: on a case-insensitive filesystem base/out is base/OUT.
 	isOut := func(d string) bool { return out != "" && samePlace(d, out) }
-	inOutput := false
 	var below []string // the names of p below the output, if p is in it
 	for d := p; ; d = filepath.Dir(d) {
 		if isOut(d) {
-			inOutput = true
 			switch {
 			case len(below) == 0:
 				return fmt.Errorf("is the output directory")
@@ -187,7 +205,7 @@ func checkDest(o options, p string, opened bool) error {
 			data = false
 		}
 	}
-	if !inOutput && data {
+	if data {
 		for d := filepath.Dir(p); ; d = filepath.Dir(d) {
 			if isLocalSource(o, d) {
 				return fmt.Errorf("is an existing file inside the local source directory")
@@ -207,11 +225,36 @@ func checkDest(o options, p string, opened bool) error {
 	}
 }
 
+// protectLocalOperands collects every path an operand might list, even on
+// a refused command line. A file:// URL is unsupported but still names data.
+func (o *options) protectLocalOperands(operands []string) {
+	local, _ := registry.Lookup("")
+	for _, operand := range operands {
+		path := operand
+		pf, err := registry.Lookup(operand)
+		if err != nil || pf.Scheme != "" {
+			var ok bool
+			if local.Suggest == nil {
+				continue
+			}
+			path, ok = local.Suggest(operand)
+			if !ok {
+				continue
+			}
+		}
+		if abs, err := filepath.Abs(path); err == nil {
+			o.localSources = append(o.localSources, resolvePath(abs))
+		}
+	}
+}
+
 // isLocalSource compares a named source by samePlace, or a held root by
 // its descriptor's identity alone; the held root's name is never resolved.
 func isLocalSource(o options, p string) bool {
-	if o.localSource != "" && samePlace(p, o.localSource) {
-		return true
+	for _, src := range o.localSources {
+		if samePlace(p, src) {
+			return true
+		}
 	}
 	if o.localSourceInfo != nil {
 		fi, err := os.Lstat(p)

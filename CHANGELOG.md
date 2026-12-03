@@ -256,11 +256,17 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
-- For local sources, side files (`--report`, `SWATH_CPUPROFILE`, `SWATH_MEMPROFILE` and the profiles' phase
-  files) are refused before listing (exit 2) when their resolved destination is the source itself, or an
-  existing regular file or symbolic link inside the source directory. New names and non-regular streams
-  (including `/dev/stderr`) are allowed; the run's own output directory follows the managed-output rules.
-  Profiles and `--trace` also refuse to truncate regular files with multiple hard links (#791).
+- Side files (`--report`, `--trace`, `SWATH_CPUPROFILE`, `SWATH_MEMPROFILE` and profile phase files)
+  refuse to replace a local source itself or an existing regular file or symbolic link inside its directory
+  (exit 2), including inside `-o` and on early refusals. Every local operand, including unsupported `file://`
+  URLs and extra operands, is protected; a safe early refusal report is still written. Resume checks local
+  source paths recorded in the manifest, committed candidate or journal before any report, including
+  an already-complete report. Held roots use descriptor identity while open; on resume only a recorded
+  absolute local path can identify their source. New report names, including directly in a new or empty
+  output directory, and non-regular streams remain allowed under the managed-output rules. A descriptor
+  reaching source data is refused with its resolved target named. Profiles, trace files and streamed reports
+  also refuse to truncate regular files with multiple hard links. Unwritable existing regular profile and
+  trace paths are refused with exit 2; pre-check opens are nonblocking where supported (#791).
 - A dataset's part bytes (`swath show`'s storage line, the run report's prior dataset) count each file once when
   several manifest entries select row ranges of it, as SeekParquet's row-range entries do. `--seed-from` still
   refuses a manifest at draft revision 2, the revision such entries need, so it never meets one.
