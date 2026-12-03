@@ -159,7 +159,13 @@ func openAddress(t *testing.T, scheme string, opts source.Options) (*source.Sour
 // openLocal opens a temporary directory through source/local.
 func openLocal(t *testing.T) *source.Source {
 	t.Helper()
-	root, err := local.OpenDirectory(t.Context(), t.TempDir())
+	// OpenDirectory follows no link, and macOS's temporary directory is
+	// under one (/var is /private/var).
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := local.OpenDirectory(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
