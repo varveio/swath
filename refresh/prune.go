@@ -62,23 +62,35 @@ func Prune(ctx context.Context, datasetDir string, keep []string) error {
 	if datasetDir == "" {
 		return fmt.Errorf("%w: no dataset directory", listing.ErrInvalidRequest)
 	}
-	kept := map[string]bool{}
-	for _, k := range keep {
-		if !isDigest(k) {
-			return fmt.Errorf("%w: a snapshot is named by 64 lowercase hex digits, not %q", listing.ErrInvalidRequest, k)
-		}
-		kept[k] = true
-	}
-	if err := ctx.Err(); err != nil {
+	if err := validatePrune(ctx, keep); err != nil {
 		return err
 	}
 
-	d, err := dataset.OpenDir(datasetDir)
+	root, err := os.OpenRoot(datasetDir)
 	if err != nil {
 		return fmt.Errorf("refresh: the dataset directory: %w", err)
 	}
-	defer d.Close()
+	defer root.Close()
 
+	return PruneIn(ctx, root, keep)
+}
+
+// PruneIn acts like Prune on an already-open dataset directory.
+// The caller keeps root open for the call and owns closing it.
+func PruneIn(ctx context.Context, root *os.Root, keep []string) error {
+	if root == nil {
+		return fmt.Errorf("%w: no dataset directory", listing.ErrInvalidRequest)
+	}
+	if err := validatePrune(ctx, keep); err != nil {
+		return err
+	}
+
+	kept := make(map[string]bool, len(keep))
+	for _, k := range keep {
+		kept[k] = true
+	}
+
+	d := dataset.BorrowDir(root)
 	if err := verifySwathRoot(ctx, d); err != nil {
 		return err
 	}
@@ -171,6 +183,15 @@ func Prune(ctx context.Context, datasetDir string, keep []string) error {
 		return fmt.Errorf("refresh: %w", err)
 	}
 	return removeEmpty(d, lock.Verify, manifests, patches)
+}
+
+func validatePrune(ctx context.Context, keep []string) error {
+	for _, k := range keep {
+		if !isDigest(k) {
+			return fmt.Errorf("%w: a snapshot is named by 64 lowercase hex digits, not %q", listing.ErrInvalidRequest, k)
+		}
+	}
+	return ctx.Err()
 }
 
 // keptDir is a parent directory of one or more live parts, paired with a

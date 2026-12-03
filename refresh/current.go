@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path"
 	"strings"
 
@@ -232,19 +233,30 @@ func ClearCurrent(ctx context.Context, datasetDir, expectedCurrent string) error
 	if datasetDir == "" {
 		return fmt.Errorf("%w: no dataset directory", listing.ErrInvalidRequest)
 	}
-	if expectedCurrent != "" && !isDigest(expectedCurrent) {
-		return fmt.Errorf("%w: expectedCurrent must be empty or 64 lowercase hex digits, not %q", listing.ErrInvalidRequest, expectedCurrent)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := validateClearCurrent(ctx, expectedCurrent); err != nil {
 		return err
 	}
 
-	d, err := dataset.OpenDir(datasetDir)
+	root, err := os.OpenRoot(datasetDir)
 	if err != nil {
 		return fmt.Errorf("refresh: the dataset directory: %w", err)
 	}
-	defer d.Close()
+	defer root.Close()
 
+	return ClearCurrentIn(ctx, root, expectedCurrent)
+}
+
+// ClearCurrentIn acts like ClearCurrent on an already-open dataset directory.
+// The caller keeps root open for the call and owns closing it.
+func ClearCurrentIn(ctx context.Context, root *os.Root, expectedCurrent string) error {
+	if root == nil {
+		return fmt.Errorf("%w: no dataset directory", listing.ErrInvalidRequest)
+	}
+	if err := validateClearCurrent(ctx, expectedCurrent); err != nil {
+		return err
+	}
+
+	d := dataset.BorrowDir(root)
 	if err := verifySwathRoot(ctx, d); err != nil {
 		return err
 	}
@@ -278,6 +290,13 @@ func ClearCurrent(ctx context.Context, datasetDir, expectedCurrent string) error
 		return fmt.Errorf("refresh: %w", err)
 	}
 	return nil
+}
+
+func validateClearCurrent(ctx context.Context, expectedCurrent string) error {
+	if expectedCurrent != "" && !isDigest(expectedCurrent) {
+		return fmt.Errorf("%w: expectedCurrent must be empty or 64 lowercase hex digits, not %q", listing.ErrInvalidRequest, expectedCurrent)
+	}
+	return ctx.Err()
 }
 
 // verifySwathRoot checks that d holds a valid initial Swath manifest.json
