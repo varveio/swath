@@ -17,7 +17,7 @@
       "id": "check",
       "fixture": "continue",
       "requires": "linux",
-      "setup": "chmod 700 media/locked\njq -er '\"swath \" + .build.version + (if (.build.revision // \"\") == \"\" then \"\" else \" (\" + .build.revision + \")\" end)' attempt-1.json | diff - swath-version.txt"
+      "setup": "chmod 700 media/locked"
     },
     {
       "id": "result",

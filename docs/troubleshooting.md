@@ -2,9 +2,9 @@
 
 <a id="troubleshooting"></a>
 
-Match stderr and the [exit code](reference/exit-codes.md) to a symptom. For a failure after listing
-starts, [troubleshoot the run](guide/troubleshoot-a-run.md). The exit-2 invocation and output refusals
-below leave the selected rows and journal intact.
+Match stderr and the [exit code](reference/exit-codes.md) to a symptom. If listing started,
+[troubleshoot the run](guide/troubleshoot-a-run.md). Invalid invocations and initial output refusals
+(exit 2) leave the destination, its parts and its journal unchanged.
 
 ## Credentials could not be loaded
 
@@ -52,7 +52,8 @@ cause. [Choose a source](sources/README.md).
 
 ## The source directory does not exist
 
-Exit 1. This local example writes an external report and stops before reading any entries.
+Exit 1. A fatal error before a listing request answers or a directory is read prints one line on ordinary
+stderr, without closing lines. This attempt writes an external report.
 
 <!-- example: missing -->
 ```sh
@@ -120,9 +121,9 @@ swath: inventory: output directory is not empty (use --overwrite to replace a pr
 ```
 <!-- output-not-empty:end -->
 
-Exit 2. Choose a new or empty directory. Check the existing dataset’s source and coverage with
-`swath show` before discarding it with `--overwrite`.
-[Replacing output](resume-and-refresh.md#start-over-with---overwrite).
+Exit 2. Choose a new or empty directory. Check the source and coverage with `swath show` before
+[discarding the dataset with `--overwrite`](resume-and-refresh.md#start-over-with---overwrite). On Windows,
+[check for an open file](#windows-cannot-replace-an-open-file).
 
 ## The directory holds other files
 
@@ -177,8 +178,8 @@ Exit 2. Inspect the source and stopping reason with `swath show`. Resume to keep
 
 > `journaled output needs directory syncs, which the output's filesystem refused, so a power loss could lose acknowledged parts; write the output on another filesystem`
 
-Exit 1. All dataset writers sync directories. Check that the output or bucket work directory is on local
-NTFS, or export text rows.
+Exit 1. A journaled object-store run or any resume checks directory syncs before listing. Use local NTFS
+for the output or bucket work directory, or export text rows.
 [Windows dataset destinations](guide/known-limits.md#windows-dataset-destinations).
 
 ## Windows cannot replace an open file
@@ -267,8 +268,8 @@ Exit 2. Finish the Azure run with the 0.4.0 build that started it.
 
 > `the output directory holds an interrupted run written by swath 0.3, which cannot be resumed; --overwrite replaces it`
 
-Exit 2. A 0.3 run (`.swath-state.json` or `.swath/checkpoint.sqlite`) needs a fresh listing. For
-`journal version N is not supported` (exit 1), finish with the matching build. Overwrite starts over and
+Exit 2. A 0.3 run (`.swath-state.json` or `.swath/checkpoint.sqlite`) needs a fresh listing. For a version error such as
+`journal version 99 is not supported` (exit 1), finish with the matching build. Overwrite starts over and
 discards saved work.
 [Resume an interrupted listing](resume-and-refresh.md).
 
@@ -276,12 +277,14 @@ discards saved work.
 
 > `another swath process owns this output directory`
 
-Exit 1. Wait for the owner, including a surviving child. Stop the wrapper’s whole process group before retrying.
+Exit 1. Wait for the owner, including a surviving child. Stop the wrapper’s whole process group.
+[Check the recorded outcome](reference/exit-codes.md#the-outcome-of-record) before retrying.
 
 A corrupt journal, altered part or invalid service page gives exit 1. List afresh. For
 `the journal's last record is damaged or torn and the source no longer reproduces its part`, the range may
-have changed. Try the original encoder machine before discarding the part in `.swath/suspect/`. A fresh
-directory preserves evidence. Removing the suspect directory accepts today’s source.
+have changed. Resume on a machine with the original Parquet encoder path (amd64 with AVX2, or not) before
+discarding the part in `.swath/suspect/`. A fresh directory preserves evidence. Removing the suspect directory
+accepts today’s source.
 [Recovery rules](internals/durability.md#resume).
 
 ## `swath du` shows a size of `-`

@@ -1,6 +1,8 @@
 {
   "generated": [
     "deadlines",
+    "stall-warning",
+    "stall-outcome",
     "request-warning",
     "deadline-failing",
     "unreachable",

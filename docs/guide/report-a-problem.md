@@ -46,11 +46,15 @@ credential errors and service refusals can already print their cause in full.
 
 ## Check it worked
 
-Read just the fields that explain the incident. This example’s report should identify the same binary you
-recorded and show one unreadable entry.
+Read just the fields that explain the incident. This example’s report should show exit 3 and one unreadable
+entry. Its `build.version` should match `swath-version.txt`. The first command checks the version and any
+recorded revision. A match produces no output.
 
 <!-- example: check -->
 ```sh
+jq -er '.build | "swath " + .version +
+  (if (.revision // "") == "" then "" else " (" + .revision + ")" end)' attempt-1.json |
+  diff - swath-version.txt
 jq -c '.outcome | {exit_code,class,complete,unreadable}' attempt-1.json
 ```
 

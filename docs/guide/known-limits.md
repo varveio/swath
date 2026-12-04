@@ -18,7 +18,8 @@ processes on a running kernel. Power loss and kernel crashes remain untested.
 Use local NTFS for journaled output or its work directory. Swath checks directory syncs at startup.
 ReFS or SMB may accept a sync yet lose recent part names after power loss.
 
-Windows CI covers process crashes and kills. Listing performance beyond this single-directory comparison remains unmeasured. On 2026-11-30 a shared Windows amd64 VM with Go 1.26.11 listed
+Windows CI covers process crashes and kills. Apart from the single-directory comparison below, Windows listing performance
+remains unmeasured. On 2026-11-30 a shared Windows amd64 VM with Go 1.26.11 listed
 one directory of 100,000 synthetic empty files on `D:`. The test created the files before timing, passed
 an open directory to `OpenDir` and timed the order stage with one worker
 and an in-memory sink. It alternated stat and links three times. Stat opened zero files (0.133, 0.077 and
@@ -71,9 +72,9 @@ If part of the keyspace grew substantially, a seeded listing can crawl or time o
 this happened with spill caps below 6 MiB. Runs with at least 22 MiB completed with identical keys.
 
 In the `stale4` fake-store test (2026-11-07, `fe7347e7`), ten lists of 44M to 131M keys were listed cold.
-Each key in the 40–45 % band was then replaced with ten keys. With the stale dataset as seed, 64 workers
-and a fixed cap, all results matched the grown key lists byte for byte. Listing times were 1.11–1.15x the
-64-worker ideal. That comparison has no default-cap measurement. Give spill more
+Each key in the 40–45 % band was then replaced with ten keys. With the stale dataset as seed and 64 workers,
+all results matched the grown key lists byte for byte. Listing times were 1.11–1.15x the
+64-worker ideal. The record does not give the spill cap for that comparison. Give spill more
 disk or budget, use fewer workers, or omit the seed.
 [Seeded frontier measurements](../internals/measurements.md#the-seeded-frontier-window) and
 [64-worker runs](../internals/measurements.md#warm-start-from-the-previous-dataset---seed-from).

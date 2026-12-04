@@ -14,14 +14,17 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/varveio/swath/docs"
+	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
+	"github.com/varveio/swath/internal/source/s3/client"
 )
 
 // TestDocsTroubleshootingMessages keeps the refusals docs/troubleshooting.md
@@ -139,6 +142,40 @@ func TestDocsCredentialAndResumeMessages(t *testing.T) {
 	}
 }
 
+// TestDocsTroubleshootingQuotes checks both whole errors and the excerpts
+// an operator can recognize inside a longer diagnostic.
+func TestDocsTroubleshootingQuotes(t *testing.T) {
+	page, err := os.ReadFile(docs.Path(t, "troubleshooting.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	region := &journal.MismatchError{Field: "region", Stored: "us-east-1", Requested: "eu-west-1"}
+	for _, err := range []error{
+		explain(region),
+		inventory.ErrUnenforced,
+		dataset.ErrPriorRelease,
+		journal.ErrLocked,
+		inventory.ErrAmbiguousTail,
+	} {
+		if !strings.Contains(string(page), "`"+err.Error()+"`") {
+			t.Errorf("missing quoted diagnostic %q", err)
+		}
+	}
+	narrowed := &journal.MismatchError{Field: "source", Stored: "az://replay/corpus", Requested: "az://replay/corpus/d/"}
+	for _, tc := range []struct {
+		err     error
+		excerpt string
+	}{
+		{&client.Error{Status: 301, Code: "PermanentRedirect", Region: "eu-west-1"}, "give --s3-region eu-west-1"},
+		{explain(&narrowedResume{narrowed}), "this swath narrows the listing to the --include's literal prefix"},
+		{&journal.VersionError{Found: 99, Want: journal.Version}, "journal version 99 is not supported"},
+	} {
+		if !strings.Contains(tc.err.Error(), tc.excerpt) || !strings.Contains(string(page), "`"+tc.excerpt+"`") {
+			t.Errorf("quoted excerpt %q must appear in both %q and the page", tc.excerpt, tc.err)
+		}
+	}
+}
+
 // TestDocsRunMessages renders the same terminal messages as a listing, with
 // a controlled clock, request exchanges and progress samples. No requests
 // are made and no test waits for a network retry or a full disk.
@@ -176,6 +213,25 @@ func TestDocsRunMessages(t *testing.T) {
 	finish(errDeadline, errDeadline, "inv", "", exitDeadline)
 	finish(errDeadline, errDeadline, "", "", exitDeadline)
 	compare("deadlines")
+
+	// Leave the listing idle until the real watchdog issues its halfway warning.
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		stop := supervise(ctx, cancel, &inventory.Progress{}, "", time.Minute, nil, func(code, msg string) {
+			if code != warnNoProgress {
+				t.Errorf("first watchdog warning = %s, want %s", code, warnNoProgress)
+			}
+			elog().warn(code, msg)
+			cancel(nil)
+		}, nil, nil)
+		<-ctx.Done()
+		stop()
+	})
+	compare("stall-warning")
+	stalled := &stuckError{stuckCause(inventory.ProgressSnapshot{}, inventory.ProgressSnapshot{Timeouts: 1})}
+	finish(stalled, stalled, "inv", "", exitStuck)
+	compare("stall-outcome")
 
 	at := time.Unix(1_000_000, 0)
 	// The last exchange crosses the warning threshold. The earlier ones

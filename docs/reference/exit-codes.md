@@ -46,7 +46,7 @@ The ordinary closing line explains the partial verdict. With `-q` the error line
 | `protocol` | The journal cannot resume after an invalid service page, two latest versions of one key, or an R2 folder that could contain keys of the scope under another spelling. Correct the source or mode and start over. |
 | `omitted_keys` | The store ended a page chain early and a recheck still missed known keys. Resume to recheck the range. |
 | `folder_limit` | Resume with fewer workers for a combined active-folder limit. One oversized folder requires a different scope or listing mode. |
-| `part_limit`, `manifest_limit` | More than 100,000 parts, or a manifest too large for readers (possible with long local keys). Start over with larger parts or without the diagnostic row cap. |
+| `part_limit`, `manifest_limit` | More than 100,000 parts, or a manifest too large for readers (possible with long local keys). Start over with a larger `--part-size`, a larger or zero `--part-max-rows`, or a longer `--part-interval`. |
 | `prefix_limit`, `inode_limit` | The total exceeds `--max-prefixes`, or tracks more multiply linked files than `swath du --max-inodes` permits. Adjust the applicable limit and rerun. |
 | `unsafe_layout`, `lost_race`, `remote_altered`, `candidate_mismatch` | Inspect the local layout, competing manifest, changed part or ambiguous saved manifest before taking action. [Match the bucket failure](../guide/troubleshoot-a-run.md#a-dataset-in-a-bucket-fails). |
 

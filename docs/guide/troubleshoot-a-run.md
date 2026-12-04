@@ -25,9 +25,10 @@ dataset’s coverage or the new file. [Resume an interrupted listing](../resume-
 
 ## The listing stopped with `protocol`, `omitted_keys` or `folder_limit`
 
-Exit 1. Find the cause in the report or the dataset’s `error.json`. An invalid page makes the journal
-unresumable. Confirm the corrected run reaches the end of the intended scope. Choose a fresh destination,
-or deliberately replace the failed run with `--overwrite`.
+Exit 1. Read the last line on stderr for the cause, or check the report or the dataset’s `error.json`.
+An invalid page makes the journal unresumable. For `protocol`, choose a fresh destination or replace the
+failed run with `--overwrite`. Resume after `omitted_keys` or a combined `folder_limit`. Confirm the
+corrected run reaches the end of the intended scope.
 
 | Cause or diagnostic | Remedy |
 |---|---|
@@ -35,8 +36,8 @@ or deliberately replace the failed run with `--overwrite`.
 | R2 folder “could hold keys of the scope under another spelling” | R2 merges folder spellings. Choose a source ending in `/`. List the parent folder or each desired folder. |
 | A second `is_latest` entry for one key with `--all-versions` | Start over. Select B2 compatibility on a custom B2 host. |
 | `omitted_keys` | The store ended a listing early even on recheck. Resume once. If the omission repeats, the store needs correction. |
-| `folder_limit`, combined active folders | Resume with fewer `--workers`. |
-| `folder_limit`, one oversized folder | A resume reaches the same limit. List subfolders separately if they cover the keys you need, or select `--s3-listing range` on an S3 store other than R2. |
+| `folder_limit`, `the folders being read at once would hold more than N MiB` | Resume with fewer `--workers`. |
+| `folder_limit`, `folder "…" holds more than N MiB of entries` | A resume reaches the same limit. List subfolders separately if they cover the keys you need, or select `--s3-listing range` on an S3 store other than R2. |
 
 [Check the S3-compatible store’s listing mode](../sources/s3.md#s3-compatible-stores) or
 [Vercel’s folder limits](../sources/vercel.md#limits-and-known-differences).
@@ -98,27 +99,44 @@ rule to remove them. [Check what is left behind](../production.md#what-is-left-b
 
 ## The run stops as stuck (exit 75)
 
-A zero rate or `retrying:` can precede a stall. Swath warns halfway through `--stall-timeout` (default 10
-minutes). Verification, row or part progress resets the clock. So do pages advancing the listing,
-including the first 1,024 consecutive empty continuing pages per chain.
-[Read the progress file](../reference/progress.md).
+<!-- stall-warning:begin -->
+```text
+swath: warning: no progress for 30s (the run is stopped as stuck at 1m0s)
+```
+<!-- stall-warning:end -->
 
-The report’s cause distinguishes throttles (`stuck_throttle`), request timeouts (`stuck_timeouts`),
-further empty continuing pages (`stuck_empty_chain`) and other failures, hangs or a stopped pipeline
-(`stuck_no_rows`). The watchdog writes every goroutine’s stack to `DIR/.swath/stacks-stuck.txt`. A warning
-on stderr names the path. Resume once. If the same output stalls again,
-[keep the stack dump and report](report-a-problem.md). Raise the timeout for a service that routinely
-takes minutes to answer. An Azure namespace check repeatedly returning 503 `ServerBusy` can stop before
-listing. Rerun once it answers.
+A zero rate or `retrying:` can precede the warning halfway through `--stall-timeout` (default 10 minutes). Verification,
+rows, parts and advancing pages reset the clock, including the first 1,024 consecutive empty continuing
+pages per chain. [Read the progress file](../reference/progress.md).
 
-## Parts stop increasing while rows still arrive
+<!-- stall-outcome:begin -->
+```text
+swath: stuck: no progress within the stall timeout (stuck_timeouts)
+```
+<!-- stall-outcome:end -->
 
-One slow range at the front can hold back later rows. Watch `part_age_ms` and free disk space while Swath
-spills ahead. Parts can advance even after requests stop succeeding. In a local server run recorded on
+| Report cause | What to check |
+|---|---|
+| `stuck_timeouts` | Requests timed out. Raise `--stall-timeout` for a service that routinely takes minutes to answer. |
+| `stuck_throttle` | Requests were throttled. |
+| `stuck_empty_chain` | Empty continuing pages exceeded the allowance. |
+| `stuck_no_rows` | Other failures, hangs or a stopped pipeline. |
+
+Stderr names the dump of every goroutine in `DIR/.swath/stacks-stuck.txt`. Resume once. If the same output
+stalls again, [keep the stack dump and report](report-a-problem.md). An Azure namespace check repeatedly
+returning 503 `ServerBusy` can stall before listing. Rerun once it answers.
+
+Parts can advance even after requests stop succeeding. In a local server run recorded on
 2026-11-17, the server stopped answering after a second and a half. With `--stall-timeout 1m` and
 `--progress --progress-interval 15s`, a part at 30 seconds restarted the clock. Of 743,000 objects listed,
 503,000 were saved in one 2.10 MiB part when the run stopped at 1m36s.
 [Read the recorded run and all samples](https://github.com/varveio/swath/blob/8d5fa653e2486aea4f51a204aabb66f22b78e785/docs/watch-a-run.md#is-the-run-stuck).
+
+## Parts stop increasing while rows still arrive
+
+One slow range at the front of the key space can hold back every later part while listing continues.
+`part_age_ms` grows and Swath spills the rows listed ahead. It writes the parts once that range answers.
+Watch free disk space and [size the disk](../size-a-run.md#disk-sizing).
 
 ## The run crawls under throttling
 
