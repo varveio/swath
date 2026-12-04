@@ -6,11 +6,13 @@
       "exists": "media-inventory/manifest.json",
       "carry": [
         "dataset"
-      ]
+      ],
+      "requires": "bash"
     },
     {
       "id": "show",
-      "fixture": "continue"
+      "fixture": "continue",
+      "requires": "bash"
     },
     {
       "id": "verdict",
@@ -19,26 +21,31 @@
     },
     {
       "id": "total",
-      "fixture": "continue"
+      "fixture": "continue",
+      "requires": "bash"
     },
     {
       "id": "rows",
-      "fixture": "continue"
+      "fixture": "continue",
+      "requires": "bash"
     },
     {
       "id": "refusal",
       "fixture": "continue",
-      "exit": 2
+      "exit": 2,
+      "requires": "bash"
     },
     {
       "id": "filtered",
       "fixture": "continue",
-      "stdout": "filtered: complete\n  coverage  nothing unreadable; filtered: include=song; no exclusions\n"
+      "stdout": "filtered: complete\n  coverage  nothing unreadable; filtered: include=song; no exclusions\n",
+      "requires": "bash"
     },
     {
       "id": "empty",
       "fixture": "continue",
-      "stdout": "empty-inventory: complete\n  contents  0 entries, 0 B\n  coverage  nothing unreadable; no filters; no exclusions\n"
+      "stdout": "empty-inventory: complete\n  contents  0 entries, 0 B\n  coverage  nothing unreadable; no filters; no exclusions\n",
+      "requires": "bash"
     },
     {
       "id": "typed-list",
@@ -47,7 +54,8 @@
     {
       "id": "copied-prefix",
       "fixture": "continue",
-      "stdout": "row_type\tobjects\tdirs\tsize\ntotal\t1\t1\t3\n"
+      "stdout": "row_type\tobjects\tdirs\tsize\ntotal\t1\t1\t3\n",
+      "requires": "bash"
     }
   ]
 }

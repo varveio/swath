@@ -1,4 +1,7 @@
 {
+  "generated": [
+    "synopsis"
+  ],
   "legacy": [
     "bash:8ca493609cdac331f2becd326c621d3568c8225dd159cb1f37a9faa1c01de5f0",
     "bash:7ff9573b88888fbcfc7bc3b4ef930e6fe3866ed76ad38028e6f02f85c54f242d",

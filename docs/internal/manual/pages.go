@@ -18,6 +18,16 @@ type Page struct {
 	Model, Published  bool
 }
 
+// Complete reports whether every leaf in the migration plan has landed.
+func Complete(pages []Page) bool {
+	for _, p := range pages {
+		if !p.Published {
+			return false
+		}
+	}
+	return true
+}
+
 // Pages returns the manual in navigation order. A planned leaf joins
 // both gates when its source lands. Removing a published page is an error.
 func Pages(root string) ([]Page, error) {

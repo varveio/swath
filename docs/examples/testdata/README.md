@@ -16,6 +16,7 @@ provides setup and expectations.
 | --- | --- |
 | `id` | Marker ID, unique on this page |
 | `fixture` | `empty` or `media` starts a fresh temporary directory, home and credentials environment. `continue` reuses that directory, its files and bound values. Bash steps continue in the last successful step’s working directory. |
+| `requires` | Each shell case names an OS or runtime from the table below. A continued fixture uses the same execution tier as its setup. A separate output fence inherits its producer’s check. Go examples run on every platform unless they declare a requirement. |
 | `shell` | Defaults to the language on the fence. Use `bash`, `sh`, `zsh`, `fish`, `pwsh`, `python` or `sql` (DuckDB). A console transcript defaults to bash. |
 | `exit`, `stdout`, `stderr` | Exact expected status and streams. Defaults are zero and two empty streams. Include final newlines. In a console fence, the command starts with a dollar prompt. Following lines are stdout, or stderr when prefixed with `stderr> `. |
 | `from`, `stream` | A separate output fence supplies the exact stdout or stderr of the earlier case named by `from`. |
@@ -42,11 +43,24 @@ and the selected artifacts for release verification. For a Varve import use a pi
 consumer with a temporary record home and check the returned ID, source scope, external
 ownership, use state and a known row.
 
+| Requirement | Owning CI job |
+| --- | --- |
+| `linux`, `bash`, `python` | `go-docs` on Ubuntu. Ordinary Linux package tests run these cases too. |
+| `fish`, `pandas`, `duckdb` | `go-docs` provisions the declared runtime. To run this tier locally, install the required runtimes and run `scripts/ci/go-docs-tests.sh` on Linux. |
+| `windows`, `pwsh` | The Windows `go-xos` leg containing the rest shard. |
+| `darwin`, `zsh` | The macOS `go-xos` rest leg. |
+
+List the bounding marker names for generator-checked fences in the page fixture’s
+`generated` array. Each name covers one fence immediately between its begin and end
+comments. Its producer test must compare the displayed block in the docs tier.
+
 The `legacy` list freezes pre-rewrite fences by language and SHA-256 of the de-indented
 body including its final newline. Each fingerprint permits one occurrence on this page.
 A changed or new fence needs a case. Remove the fingerprint when migrating or deleting
 the old fence. An existing fence can gain a case before its page is edited by moving its
 fingerprint into the case's `digest` field. The suite reports legacy fences separately.
+The frozen baseline bounds each page’s original occurrences. All legacy fences must
+have migrated when the last planned page lands.
 
 
 The copied-prefix case includes a valid, unlisted Parquet file. The selected manifest

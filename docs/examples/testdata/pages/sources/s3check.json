@@ -1,4 +1,11 @@
 {
+  "generated": [
+    "sample:run-start",
+    "sample:run-progress",
+    "sample:cleanup-left",
+    "sample:report-excerpt",
+    "sample:expect-mismatch"
+  ],
   "legacy": [
     "bash:73af20ebbe2506b95e7a6adb32b2dad7abd61a8a74226b340e6abb0862211ffb",
     "bash:230af1a985e1117e66946e7054895e45f44e907d9cb0cf15d1b7470d2987ef2f",

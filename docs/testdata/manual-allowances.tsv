@@ -9,6 +9,7 @@
 1	results.md / missing Example
 1	results.md / missing What it does not do
 1	results.md / missing Related
+
 2889	totals.md
 1	totals.md / missing numbered steps
 1	totals.md / missing Check it worked
@@ -23,11 +24,13 @@
 1	query.md / missing numbered steps
 1	query.md / missing Check it worked
 1	query.md / missing Next
+
 654	sources/README.md
 1162	sources/local.md
 2038	sources/s3.md
 1133	sources/azure.md
 1026	sources/vercel.md
+
 1	running.md / missing numbered steps
 1	running.md / missing Check it worked
 1	running.md / missing Next
@@ -50,20 +53,25 @@
 1	production.md / missing numbered steps
 1	production.md / missing Check it worked
 1	production.md / missing Next
+
 258	troubleshooting.md / Credentials could not be loaded
 370	troubleshooting.md / The output directory is refused
 259	troubleshooting.md / The disk filled (exit 74)
 203	troubleshooting.md / Entries could not be read
 690	troubleshooting.md / Known limits
 3018	troubleshooting.md
+
 1141	commands/swath.md / Description
 468	commands/swath-list.md / Description
 172	commands/swath-du.md / Description
 244	commands/swath-resume.md / Description
 523	commands/swath-show.md / Description
 3460	reference/run-report.md
+
 3272	dataset.md
+
 9036	library.md
+
 4318	sources/s3check.md
 1	sources/s3check.md / missing numbered steps
 1	sources/s3check.md / missing Check it worked

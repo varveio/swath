@@ -32,6 +32,7 @@ tables, fenced blocks, comments and list markers. An entry extends from its seco
 heading to the next one and includes its subsections. Review the rendered length of
 tables, output and full option lists separately. Internals, package documentation,
 historical evidence and this guide sit outside the public word budget.
+Do not meet a limit by moving sentences into tables or overlong bullets.
 
 ## Page shapes
 
@@ -49,7 +50,7 @@ historical evidence and this guide sit outside the public word budget.
   limitations and a dated qualification.
 - **Format specification.** Begin with applicability and identification. Preserve required
   and optional fields, validation, compatibility, normative tables, pinned upstream
-  revision and counterexamples. Split by contract subject when needed.
+  revision and counterexamples. Split by contract subject when needed. Every requirement must survive a split.
 - **Reference.** Identify the lookup and its stability or version. Group its fields or
   operations, explain how to interpret a value, and give a small example.
 - **Generated reference.** Keep the synopsis, description, complete grouped entries,
@@ -109,8 +110,6 @@ Contributor specifications can use exact internal terminology when the term has 
 contract. User guides should introduce an internal term only when the user must recognize
 it in a command, file, report, or error message.
 
-### Core terms
-
 ### Object, key, and prefix
 
 Use **object** for an S3 object and **key** for its byte-exact name. Do not use **file** as
@@ -137,7 +136,8 @@ devices) and **directories**. Do not call a local entry an object in prose or on
 terminal. Machine-readable names (report fields, TSV columns, JSON members) stay the same
 for every source so one script reads them all: there `objects` counts a local tree's files and
 never a directory, and a field that means rows, directories included, says `rows` (`rows_emitted`;
-`progress.json`'s `rows_fetched`). Directory lengths do not contribute apparent file bytes. Directory blocks contribute to on-disk totals.
+`progress.json`'s `rows_fetched`). Directory lengths do not contribute apparent file bytes. Directory blocks
+contribute to on-disk totals unless a size or time filter applies.
 
 On the terminal a rate takes the rows' noun (`entries/s` for a local tree, `keys/s` for a store,
 `rows/s` with `--all-versions`), what Swath writes is a **part** (Parquet) or a **file** (a `.tsv` or
@@ -154,7 +154,8 @@ consistency matters:
 > observations over the listing interval.
 
 The initial dataset commits through `manifest.json`. When a local dataset has a `CURRENT`
-pointer, it selects a particular dataset snapshot. Check the selected manifest’s coverage
+pointer, it selects a particular dataset snapshot (a file-format object, not a point-in-time
+view of the source). Check the selected manifest’s coverage
 before using its totals. A committed listing can be partial or complete for a filtered scope.
 
 ### Swath dataset and SeekParquet dataset
@@ -199,6 +200,7 @@ machine and region, storage region and credential mode. Include the sanitized co
 workers, output and sort mode, clock, row and request counts, bytes, and report or trace.
 Say which inputs are missing. For prices, give the dated regional tariff and request class.
 
+Label an observed number as an observation, not a portable limit or promise.
 Tie a rate to the run that reached it. Distinguish listing time from wall time and
 publication. Label calculations and extrapolations. An empirical change needs new
 dated evidence for that combination of provider, build and mode. Keep the old observation

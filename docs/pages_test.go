@@ -4,6 +4,7 @@
 package docs_test
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"io/fs"
 	"os"
@@ -28,15 +29,22 @@ type section struct {
 
 // sections counts subheadings with their enclosing entry. Parked sections
 // keep their old bookmarks but do not spend the destination's prose budget.
-func sections(prose string, destinations map[string]bool) ([]section, error) {
+func sections(prose, page string, destinations map[string]bool, complete bool) ([]section, error) {
 	result := []section{{}}
 	parked := false
 	for _, line := range strings.Split(prose, "\n") {
 		line = strings.TrimSpace(line)
 		if h, ok := strings.CutPrefix(line, "## "); ok {
 			if dest, ok := strings.CutPrefix(h, "To move: "); ok {
-				if !destinations[strings.TrimPrefix(strings.Trim(dest, "`"), "docs/")] {
+				dest = strings.TrimPrefix(strings.Trim(dest, "`"), "docs/")
+				if dest == page {
+					return nil, fmt.Errorf("To move destination is the page itself")
+				}
+				if !destinations[dest] {
 					return nil, fmt.Errorf("unknown To move destination %q", dest)
+				}
+				if complete {
+					return nil, fmt.Errorf("To move section remains after all planned pages landed")
 				}
 				parked = true
 			} else if parked {
@@ -72,16 +80,74 @@ func TestProseSections(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := sections(prose, map[string]bool{"query.md": true})
+		got, err := sections(prose, "source.md", map[string]bool{"query.md": true}, false)
 		if err != nil || !slices.Equal(got, c.want) {
 			t.Errorf("%q: %v, %v; want %v", c.body, got, err, c.want)
 		}
 	}
 }
 
+func readAllowances(t *testing.T, filename string) map[string]int {
+	t.Helper()
+	b, err := os.ReadFile(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]int{}
+	for _, line := range strings.Split(string(b), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		raw, key, ok := strings.Cut(line, "\t")
+		n, err := strconv.Atoi(raw)
+		if !ok || key == "" || err != nil || n <= 0 || rows[key] != 0 {
+			t.Fatalf("%s: invalid or duplicate allowance %q", filename, line)
+		}
+		rows[key] = n
+	}
+	return rows
+}
+
+func checkLegacyRoutes(t *testing.T) {
+	t.Helper()
+	b, err := os.ReadFile("testdata/legacy-routes.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var routes []string
+	for _, line := range strings.Split(string(b), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		route, _, _ := strings.Cut(line, "\t")
+		routes = append(routes, route)
+		path, ok := strings.CutPrefix(route, "/docs/")
+		if !ok || strings.Contains(path, "#") || route == "/docs/sources" || route == "/docs/commands/" || route == "/docs/reference/" {
+			continue
+		}
+		targets := []string{filepath.Join(path, "README.md")}
+		if path != "" && !strings.HasSuffix(path, "/") {
+			targets = append(targets, path+".md")
+		}
+		if !slices.ContainsFunc(targets, func(name string) bool {
+			info, err := os.Stat(name)
+			return err == nil && info.Mode().IsRegular()
+		}) {
+			t.Errorf("legacy route %s needs one of %v", route, targets)
+		}
+	}
+	slices.Sort(routes)
+	// SHA-256 of sorted column one, one LF-terminated route per row.
+	sum := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(routes, "\n")+"\n")))
+	if len(routes) != 643 || sum != "dcc8ce6a72182e13b11515d583395fd931bf5d07241282290d06344d31b51403" {
+		t.Errorf("legacy route baseline changed: %d rows, SHA-256 %s", len(routes), sum)
+	}
+}
+
 // Budget and shape debts are individual, exact and removable. Lower the
 // stored count on a reduction; delete the row when the public limit is met.
 func TestPageLimits(t *testing.T) {
+	checkLegacyRoutes(t)
 	pages, err := manual.Pages(".")
 	if err != nil {
 		t.Fatal(err)
@@ -109,21 +175,16 @@ func TestPageLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pending := map[string]int{}
-	b, err := os.ReadFile("testdata/manual-allowances.tsv")
-	if err != nil {
-		t.Fatal(err)
+	complete := manual.Complete(pages)
+	baseline := readAllowances(t, "testdata/manual-allowances.baseline.tsv")
+	pending := readAllowances(t, "testdata/manual-allowances.tsv")
+	if complete && len(pending) != 0 {
+		t.Error("allowances remain after all planned pages landed")
 	}
-	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
+	for key, n := range pending {
+		if n > baseline[key] {
+			t.Errorf("%s: allowance %d exceeds frozen baseline %d", key, n, baseline[key])
 		}
-		raw, key, ok := strings.Cut(line, "\t")
-		n, err := strconv.Atoi(raw)
-		if !ok || err != nil || n <= 0 || pending[key] != 0 {
-			t.Fatalf("invalid or duplicate allowance %q", line)
-		}
-		pending[key] = n
 	}
 	check := func(key string, actual, limit int) {
 		was, found := pending[key]
@@ -149,7 +210,7 @@ func TestPageLimits(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", p.Path, err)
 		}
-		ss, err := sections(prose, destinations)
+		ss, err := sections(prose, p.Path, destinations, complete)
 		if err != nil {
 			t.Fatalf("%s: %v", p.Path, err)
 		}

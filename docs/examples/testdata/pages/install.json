@@ -3,7 +3,8 @@
     {
       "id": "load-bash-completion",
       "digest": "bash:27bc5867a94cf18b16a11c5b6fa856a6179a818afbcc213715a8779dfbed664a",
-      "fixture": "empty"
+      "fixture": "empty",
+      "requires": "bash"
     }
   ],
   "legacy": [

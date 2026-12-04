@@ -35,6 +35,7 @@ type exampleCase struct {
 	// Digest selects an existing unmarked fence until the writer can mark it.
 	Digest         string `json:"digest,omitempty"`
 	Fixture        string `json:"fixture,omitempty"`
+	Requires       string `json:"requires,omitempty"`
 	Shell          string `json:"shell,omitempty"`
 	Exit           int    `json:"exit,omitempty"`
 	Stdout, Stderr string
@@ -48,10 +49,39 @@ type exampleCase struct {
 }
 
 type fixtureFile struct {
-	Cases []exampleCase `json:"cases"`
+	Cases     []exampleCase `json:"cases"`
+	Generated []string      `json:"generated"`
 	// One fingerprint per occurrence, scoped to this page. Changing the
 	// language or a single displayed byte requires a real case.
 	Legacy []string `json:"legacy"`
+}
+
+// Only admit requirements supplied by a CI job that runs this package.
+// go-docs owns the Linux cases; the Windows and macOS go-xos rest legs
+// own their native cases. The same selection applies to a local go test.
+func caseTier(t *testing.T, ex exampleCase) string {
+	t.Helper()
+	if ex.Fixture == "" && ex.Example == "" && ex.Requires != "" {
+		t.Fatalf("%s: requires belongs on the executing case", ex.ID)
+	}
+	switch ex.Requires {
+	case "":
+		if ex.Fixture != "" {
+			t.Fatalf("%s: executable fixture needs a requires field", ex.ID)
+		}
+		return "" // portable Go example, evidence, or a producer's output
+	case "linux", "bash", "python":
+		return "linux"
+	case "fish", "pandas", "duckdb":
+		return "go-docs" // CI provisions these runtimes for the docs-tier script.
+	case "windows", "pwsh":
+		return "windows"
+	case "darwin", "zsh":
+		return "darwin"
+	default:
+		t.Fatalf("%s: no owning CI job for requirement %q", ex.ID, ex.Requires)
+		return ""
+	}
 }
 
 func readJSON(t *testing.T, path string, v any) {
@@ -104,13 +134,30 @@ func TestDocsExamples(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := []string{"../README.md"}
+	complete := manual.Complete(pages)
+	baseline := map[string]map[string]int{}
+	for _, line := range strings.Split(read(t, "testdata/legacy-baseline.tsv"), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		page, key, ok := strings.Cut(line, "\t")
+		if !ok || page == "" || key == "" {
+			t.Fatalf("invalid legacy baseline row %q", line)
+		}
+		if baseline[page] == nil {
+			baseline[page] = map[string]int{}
+		}
+		baseline[page][key]++
+	}
 	for _, p := range pages {
 		if p.Published {
 			names = append(names, p.Path)
 		}
 	}
 	bin := binary(t, repo)
-	type counts struct{ discovered, run, evidence, generated, outputs, legacy int }
+	required := os.Getenv("SWATH_REQUIRE_DOC_EXAMPLES") == "1"
+	activeTiers := map[string]bool{"": true, runtime.GOOS: true, "go-docs": required && runtime.GOOS == "linux"}
+	type counts struct{ discovered, run, otherTier, evidence, generated, outputs, legacy int }
 	var total counts
 	entered := 0
 	seenFiles := map[string]bool{}
@@ -135,6 +182,19 @@ func TestDocsExamples(t *testing.T) {
 			legacy := map[string]int{}
 			for _, key := range ff.Legacy {
 				legacy[key]++
+				if legacy[key] > baseline[name][key] {
+					t.Fatalf("legacy fence %s exceeds frozen count %d for this page", key, baseline[name][key])
+				}
+			}
+			if complete && len(legacy) != 0 {
+				t.Fatal("legacy fences remain after all planned pages landed")
+			}
+			generated := map[string]bool{}
+			for _, marker := range ff.Generated {
+				if marker == "" || generated[marker] {
+					t.Fatalf("empty or duplicate generated marker %q", marker)
+				}
+				generated[marker] = true
 			}
 			for i := range ff.Cases {
 				ex := &ff.Cases[i]
@@ -158,7 +218,8 @@ func TestDocsExamples(t *testing.T) {
 			ids := make([]string, len(fences))
 			for i, f := range fences {
 				id := f.Marker
-				if id == "" && generatedFence(name, lines, f) {
+				if marker := generatedMarker(lines, f); id == "" && generated[marker] {
+					delete(generated, marker)
 					c.generated++
 					continue
 				}
@@ -206,6 +267,9 @@ func TestDocsExamples(t *testing.T) {
 					}
 				}
 			}
+			if len(generated) != 0 {
+				t.Fatalf("missing generated fences: %v", generated)
+			}
 			for key, n := range legacy {
 				if n != 0 {
 					t.Fatalf("remove %d stale legacy fence(s) %s", n, key)
@@ -217,12 +281,28 @@ func TestDocsExamples(t *testing.T) {
 				}
 			}
 			var values map[string]string
-			var dir string
+			var dir, fixtureTier string
 			for i, id := range ids {
 				if id == "" {
 					continue
 				}
 				f, ex := fences[i], *cases[id]
+				target := caseTier(t, ex)
+				switch ex.Fixture {
+				case "": // separate output, evidence or Go example
+				case "continue":
+					if fixtureTier != target {
+						t.Fatalf("%s: continue needs an earlier fixture in tier %s", id, target)
+					}
+				case "media", "empty":
+					fixtureTier = target
+				default:
+					t.Fatalf("%s: unknown fixture %q", id, ex.Fixture)
+				}
+				if !activeTiers[target] {
+					c.otherTier++
+					continue
+				}
 				switch {
 				case ex.From != "":
 					c.outputs++
@@ -233,16 +313,9 @@ func TestDocsExamples(t *testing.T) {
 					checkGoExample(t, repo, f, ex)
 					c.run++
 				default:
-					switch ex.Fixture {
-					case "empty", "media":
+					if ex.Fixture != "continue" {
 						dir = newFixture(t, ex.Fixture)
 						values = map[string]string{}
-					case "continue":
-						if dir == "" {
-							t.Fatalf("%s: continue before fixture", id)
-						}
-					default:
-						t.Fatalf("%s: missing or unknown fixture %q", id, ex.Fixture)
 					}
 					execute(t, bin, dir, f, ex, values)
 					c.run++
@@ -251,6 +324,7 @@ func TestDocsExamples(t *testing.T) {
 			total.discovered += c.discovered
 			total.generated += c.generated
 			total.run += c.run
+			total.otherTier += c.otherTier
 			total.evidence += c.evidence
 			total.outputs += c.outputs
 			total.legacy += c.legacy
@@ -263,7 +337,7 @@ func TestDocsExamples(t *testing.T) {
 		}
 		run(name, docs.Path(t, name), filepath.Join("testdata", "pages", filepath.FromSlash(key+".json")))
 	}
-	if os.Getenv("SWATH_REQUIRE_DOC_EXAMPLES") == "1" && (entered != len(names) || total.run == 0) {
+	if required && (entered != len(names) || total.run == 0) {
 		t.Errorf("required examples: visited %d/%d pages, ran %d manual commands", entered, len(names), total.run)
 	}
 	// A deleted or renamed page cannot leave a fixture unexecuted.
@@ -276,36 +350,26 @@ func TestDocsExamples(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("manual and root README: %d discovered, %d executed, %d evidence-backed, %d generator-checked, %d output fences, %d frozen legacy fences", total.discovered, total.run, total.evidence, total.generated, total.outputs, total.legacy)
+	t.Logf("manual and root README: %d discovered, %d executed, %d owned by another tier, %d evidence-backed, %d generator-checked, %d output fences, %d frozen legacy fences", total.discovered, total.run, total.otherTier, total.evidence, total.generated, total.outputs, total.legacy)
 	run("fixture-conventions", "testdata/foundation.md", "testdata/foundation.json")
-	if runtime.GOOS == "linux" {
-		run("linux-fixtures", "testdata/linux.md", "testdata/linux.json")
-	}
+	run("linux-fixtures", "testdata/linux.md", "testdata/linux.json")
 }
 
 // These complete fenced blocks already have exact producer comparisons in
 // the docs tier. Match both bounding markers so an adjacent example cannot
 // hitch a ride on a generator's test.
-func generatedFence(page string, lines []string, f manual.Fence) bool {
+func generatedMarker(lines []string, f manual.Fence) string {
 	end := f.Line + strings.Count(f.Body, "\n") + 1
 	if f.Line < 2 || end >= len(lines) {
-		return false
+		return ""
 	}
 	first := lines[f.Line-2]
 	name, ok := strings.CutPrefix(first, "<!-- ")
 	name, closed := strings.CutSuffix(name, ":begin -->")
 	if !ok || !closed || lines[end] != "<!-- "+name+":end -->" {
-		return false
+		return ""
 	}
-	switch page {
-	case "commands/swath-list.md", "commands/swath-du.md", "commands/swath-resume.md", "commands/swath-show.md", "commands/swath-completion.md":
-		return name == "synopsis"
-	case "reference/log-events.md":
-		return name == "events"
-	case "sources/s3check.md":
-		return slices.Contains([]string{"sample:run-start", "sample:run-progress", "sample:cleanup-left", "sample:report-excerpt", "sample:expect-mismatch"}, name)
-	}
-	return false
+	return name
 }
 
 func newFixture(t *testing.T, name string) string {

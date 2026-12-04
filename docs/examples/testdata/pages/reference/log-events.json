@@ -1,4 +1,7 @@
 {
+  "generated": [
+    "events"
+  ],
   "legacy": [
     "bash:d111c164768c77f3347e090200b0f4a6e5b2b29fd8007f03ca6357c0cd3c1cee"
   ]

@@ -2,7 +2,8 @@
   "cases": [
     {
       "id": "sparse",
-      "fixture": "empty"
+      "fixture": "empty",
+      "requires": "linux"
     },
     {
       "id": "terminal",
@@ -10,27 +11,32 @@
       "tty": [
         100,
         30
-      ]
+      ],
+      "requires": "linux"
     },
     {
       "id": "pipe",
-      "fixture": "continue"
+      "fixture": "continue",
+      "requires": "linux"
     },
     {
       "id": "binary",
       "fixture": "continue",
-      "stdout": "key\nraw\\xff\n"
+      "stdout": "key\nraw\\xff\n",
+      "requires": "linux"
     },
     {
       "id": "unreadable",
       "fixture": "continue",
       "exit": 3,
       "stderr": "swath: 1 entry could not be read and is missing from the output\n",
-      "exists": "partial-inventory/manifest.json"
+      "exists": "partial-inventory/manifest.json",
+      "requires": "linux"
     },
     {
       "id": "coverage",
-      "fixture": "continue"
+      "fixture": "continue",
+      "requires": "linux"
     }
   ]
 }
