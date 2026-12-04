@@ -369,11 +369,35 @@ even the smallest entries. `TZ` sets the zone and `--color` and `NO_COLOR` contr
 [how sizes are counted](../totals.md#how-sizes-are-counted) and
 [how to draw the view from Go](../library.md#draw-the-view-as-swath-du-does).
 
-The [archived NOAA terminal example](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/totals.md#the-view)
-preserves the full command and the 100-column, 24-line view in the 2026-12-04 manual.
-It listed `s3://noaa-gestofs-pds/stofs_2d_glo.20230113/` with `TZ=UTC`, `--anonymous`
-and `--s3-region us-east-1`.
-It totaled 383 GiB in 5,252 objects.
+The [2026-12-04 manual](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/totals.md#the-view)
+preserves this view of a public NOAA prefix on a terminal 100 columns wide and 24 lines high.
+The 2026-11-17 transcript gives no run date or binary revision.
+
+<!-- example: noaa-view -->
+```console
+$ TZ=UTC swath du s3://noaa-gestofs-pds/stofs_2d_glo.20230113/ --anonymous --s3-region us-east-1
+    size  objects  share                        newest          path
+ 383 GiB    5.25k   100%  ████████████████████  2023-01-14 UTC  s3://noaa-gestofs…s_2d_glo.20230113/
+33.5 GiB       11   8.8%  █▊                    2023-01-14        18/rerun/
+12.4 GiB        1   3.2%  ▋                     2023-01-14          stofs_2d_glo_fcst.64.nc
+21.1 GiB       10   5.5%  █                     2023-01-14          (10 more)
+33.5 GiB       11   8.8%  █▊                    2023-01-13        12/rerun/
+12.4 GiB        1   3.2%  ▋                     2023-01-13          stofs_2d_glo_fcst.64.nc
+21.1 GiB       10   5.5%  █                     2023-01-13          (10 more)
+33.5 GiB       11   8.7%  █▋                    2023-01-13        06/rerun/
+12.4 GiB        1   3.2%  ▋                     2023-01-13          stofs_2d_glo_fcst.64.nc
+21.0 GiB       10   5.5%  █                     2023-01-13          (10 more)
+33.4 GiB       11   8.7%  █▋                    2023-01-13        00/rerun/
+12.4 GiB        1   3.2%  ▋                     2023-01-13          stofs_2d_glo_fcst.64.nc
+21.0 GiB       10   5.5%  █                     2023-01-13          (10 more)
+23.8 GiB        1   6.2%  █▏                    2023-01-13        stofs_2d_glo.t12…fields.cwl.vel.nc
+23.8 GiB        1   6.2%  █▏                    2023-01-14        stofs_2d_glo.t18…fields.cwl.vel.nc
+23.8 GiB        1   6.2%  █▏                    2023-01-13        stofs_2d_glo.t06…fields.cwl.vel.nc
+23.8 GiB        1   6.2%  █▏                    2023-01-13        stofs_2d_glo.t00…fields.cwl.vel.nc
+11.2 GiB        1   2.9%  ▌                     2023-01-13        stofs_2d_glo.t12z.fields.cwl.nc
+ 142 GiB    5.20k  37.2%  ███████▍              2023-01-14        (5,203 more)
+  383 GiB in 5,252 objects
+```
 
 ### Memory per prefix
 
@@ -395,23 +419,26 @@ See [filters before counting](../totals.md#filters-before-counting).
 
 ## Examples
 
-In a directory with a four-byte file named `clip` and an empty subdirectory, show apparent
-bytes on a 100-column, 24-line terminal. The date depends on the file's modification time.
+Show apparent bytes on a 100-column, 24-line terminal. Here `video/` shares a line with
+its only file, `clip`. Two one-byte files at the root fold into `(2 more)`. The figures line
+counts all three files. Dates follow the files’ modification times and allocation depends on the filesystem.
 
 <!-- example: tree -->
 ```sh
-swath du media -q -A
+swath du media -A
 ```
 
 <!-- example: tree-rows -->
 ```text
-size  files  share                        newest          path
- 4 B      1   100%  ████████████████████  2026-12-04 UTC  media
- 4 B      1   100%  ████████████████████  2026-12-04        clip
+    size  files  share                        newest          path
+1.00 KiB      3   100%  ████████████████████  2026-12-04 UTC  media
+1.00 KiB      1  99.8%  ███████████████████▉  2026-12-04        video/clip
+     2 B      2   0.2%                        2026-12-04        (2 more)
+  1.00 KiB in 3 files · 12.0 KiB on disk
 ```
 
-For a script, request one level and select the row type, prefix, files, directories and
-apparent bytes. The total includes the empty directory. Its own prefix contains no children.
+For a directory containing a four-byte file and an empty subdirectory, request one level
+and select the row type, prefix, files, directories and apparent bytes. The total includes the empty directory. Its own prefix contains no children.
 
 <!-- example: depth -->
 ```bash

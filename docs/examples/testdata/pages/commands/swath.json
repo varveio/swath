@@ -37,6 +37,17 @@
       "id": "usage",
       "from": "help-du",
       "stream": "stdout"
+    },
+    {
+      "id": "list-sizes",
+      "fixture": "empty",
+      "requires": "sh",
+      "setup": "mkdir media\nprintf abcd > media/clip"
+    },
+    {
+      "id": "sizes",
+      "from": "list-sizes",
+      "stream": "stdout"
     }
   ]
 }

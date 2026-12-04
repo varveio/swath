@@ -5,7 +5,6 @@
       "fixture": "empty",
       "requires": "unix",
       "setup": "mkdir -p media/empty\nprintf abcd > media/clip\nswath list media -q -o media-inventory",
-      "stdout": "media-inventory: complete\n  source    {{workdir}}/media (whole tree)\n  listed    2026-12-04 11:22:52 to 11:22:52 UTC (0.1s)\n{{display}}  storage   1 part, 3.50 KiB of Parquet (schema swath/local-entries/v1)\n",
       "bindings": [
         {
           "name": "listed",
@@ -40,6 +39,8 @@
   ],
   "generated": [
     "synopsis",
-    "show-journal"
+    "show-journal",
+    "work-directory",
+    "journal-identity"
   ]
 }

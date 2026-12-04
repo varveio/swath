@@ -15,9 +15,9 @@ output file or another dataset's interior. Inside this run's output it must be a
 name directly in the root. Swath reserves `manifest.json`, `CURRENT`, `manifests/`, `patches/`,
 `data/`, `run.json`, `error.json`, `cuts.txt`, `commit.json`, `.swath/` and earlier layouts'
 entries, ignoring case. The report's parent must exist unless it is the output directory Swath creates.
-Requesting stdout where stdout carries rows leaves stdout empty.
+With `--report -` where stdout carries rows, Swath refuses the command and prints nothing on stdout.
 
-Swath protects the local source itself and existing regular files and symlinks inside it,
+Swath refuses (exit 2, before writing) a report at the local source itself or at an existing regular file or symlink inside it,
 including inside the output directory. This applies to every local operand, including
 `file://` URLs and extra operands on a refused command. New names are allowed. Resume checks
 the recorded source even on an already committed dataset. An interrupted local run has no
@@ -34,7 +34,8 @@ file is refused. Failure to write the final report exits 1. See [side path check
 Version 1 covers the stable core. A change to its contract requires a new version.
 [Run diagnostics](report-diagnostics.md) follow the implementation and can change in any release.
 Durations use integer units named in the field. Times use UTC RFC 3339 with six fractional
-digits, including in the manifest, journal, progress and log events. Distinguish an absent
+digits, including in the manifest, journal, progress and log events. The strings sort as the times do.
+Distinguish an absent
 measurement from a measured zero. A `peak_` is a high-water mark. A `max_` can be a
 configured cap or the largest observed value, depending on the field.
 

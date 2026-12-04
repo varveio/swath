@@ -1,6 +1,10 @@
 {
   "cases": [
     {
+      "id": "noaa-view",
+      "evidence": "docs/examples/testdata/evidence/swath-du/noaa-view.json"
+    },
+    {
       "id": "prefix-cap",
       "fixture": "empty",
       "requires": "sh",
@@ -12,13 +16,20 @@
       "id": "tree",
       "fixture": "empty",
       "requires": "unix",
-      "setup": "mkdir -p media/empty\nprintf abcd > media/clip\ntouch -t 202612041000 media/clip",
+      "setup": "mkdir -p media/video\ndd if=/dev/zero of=media/video/clip bs=1024 count=1 2>/dev/null\nprintf x > media/note\nprintf y > media/cue\ntouch -t 202612041000 media/video/clip media/cue media/note media/video media",
       "tty": [
         100,
         24
       ],
       "shell": "bash",
-      "no_color": true
+      "no_color": true,
+      "bindings": [
+        {
+          "name": "allocated",
+          "type": "size",
+          "shown": "12.0 KiB"
+        }
+      ]
     },
     {
       "id": "tree-rows",

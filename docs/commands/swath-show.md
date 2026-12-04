@@ -35,7 +35,7 @@ restart key. Without a journal it shows the recorded stop and how to list again.
 ## Examples
 
 For a saved directory with one four-byte file and one empty directory, inspect the manifest.
-The source path, listing interval and Parquet size vary.
+Here `{{workdir}}` stands for the absolute path of the working directory. The listing interval and Parquet size vary.
 
 <!-- example: show -->
 ```sh
@@ -44,8 +44,12 @@ swath show media-inventory
 
 <!-- example: contents -->
 ```text
+media-inventory: complete
+  source    {{workdir}}/media (whole tree)
+  listed    2026-12-04 11:22:52 to 11:22:52 UTC (0.1s)
   contents  2 entries, 4 B; keys "clip" .. "empty/"
   coverage  nothing unreadable; no filters; no exclusions
+  storage   1 part, 3.50 KiB of Parquet (schema swath/local-entries/v1)
 ```
 
 The first line says `complete` or gives the reason for partial coverage, such as
@@ -58,10 +62,26 @@ Parquet bytes and schema. With `-v`, it also gives the SeekParquet format and wr
 For machine input, read the [selected manifest](../format/manifest.md) and
 [coverage metadata](../dataset.md#the-swath-extension).
 
-For a bucket work directory, the final line names the directory and says `(finalized)` or
-gives the resume command to finish cleanup. For a journal, `-v` adds the journal version and
-the frozen provider, schema, writer recipe, part size and nonempty source settings.
-The command uses canonical option names followed by SOURCE. Arguments requiring shell quoting
+For a bucket destination, `swath show DIR` ends with this line once cleanup finishes.
+DIR is the local work directory. If cleanup is unfinished, the line gives the resume command.
+
+<!-- work-directory:begin -->
+```text
+committed from the work directory DIR (finalized)
+```
+<!-- work-directory:end -->
+
+For an interrupted run with a journal, `swath show DIR -v` adds the journal version to the
+start line. Below the recorded command it prints the identity a resume must match.
+It omits source settings with empty values. This journal records a region and a FIPS setting.
+
+<!-- journal-identity:begin -->
+```text
+  identity  provider s3, schema swath/s3-objects/v1, writer swath/parquet-r5, part size 64.0 MiB, source s3://b/logs/, region us-east-1, fips false
+```
+<!-- journal-identity:end -->
+
+The recorded command uses canonical option names followed by SOURCE. Arguments requiring shell quoting
 use single quotes on Unix and double quotes on Windows.
 
 For an interrupted local listing the stop line can say `deadline: --max-duration reached`. The resume line says

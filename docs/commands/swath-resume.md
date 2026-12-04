@@ -19,7 +19,8 @@ can supply them. Only journaled object-store runs support this restart. Local di
 and Azure hierarchical namespaces keep no journal.
 
 The source, route (endpoint, addressing and region), filters, schema and part size stay fixed.
-Only the options below can change. The last value wins. Use `--no-anonymous` to undo
+Only the options below and the [diagnostic resume options](../internals/diagnostics.md#options)
+can change. Giving any other listing option exits 2 before listing. The last value wins. Use `--no-anonymous` to undo
 `--anonymous`, or `--adaptive-limit` to undo `--no-adaptive-limit`.
 See [Resume an interrupted run](../resume-and-refresh.md#resume-an-interrupted-run).
 
@@ -226,7 +227,7 @@ media-inventory is already complete: nothing to resume
 
 You can raise the worker count, set a new deadline and give this attempt a fresh report path.
 Swath writes an external report only when the resume requests one. It never replays the earlier
-attempt's `--report`. For a journaled bucket run stopped after three published parts,
+attempt's `--report`. For a journaled listing of a bucket stopped after three published parts,
 the following command keeps those parts, makes any remaining billable listing requests,
 and writes a new report. With `-q` a successful restart prints no closing lines.
 

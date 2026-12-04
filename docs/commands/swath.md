@@ -12,7 +12,7 @@ Use `-h` or `--help` for help and `-V` or `--version` for the installed version.
 ## Description
 
 Swath reads listing metadata (names, sizes, times, storage classes) through each object store's listing API
-or by walking a directory tree. Swath leaves source contents untouched. Choose a [source address](#source) and a command below.
+or by walking a directory tree. Swath never reads or changes object or file contents. Choose a [source address](#source) and a command below.
 
 | Command | What it does |
 |---|---|
@@ -76,7 +76,21 @@ given to `-o` are `[redacted]` in errors, logs, the report and the journal. Plai
 Both go to stdout and exit 0; `swath` alone prints its own short help. `swath list` and `swath du` refuse `-h`
 given with anything else (exit 2): `du -h` users mean human-readable sizes, which the table already prints.
 
-## Sizes and durations
+To inspect the installed command syntax offline, ask for help by command name. This extracts
+both forms that accept a live source or a saved dataset.
+
+<!-- example: help-du -->
+```bash
+swath help du | sed -n '/^Usage:/,/^$/ { /^$/!p; }'
+```
+
+<!-- example: usage -->
+```text
+Usage: swath du SOURCE [OPTIONS]
+       swath du --from-dataset DIR [SOURCE] [OPTIONS]
+```
+
+### Sizes and durations
 
 A SIZE is a decimal number and an optional unit, in any case: bytes without one (or `B`); `K`, `M`, `G`,
 `T` and `KiB`, `MiB`, `GiB`, `TiB` are binary; `KB`, `MB`, `GB`, `TB` are decimal. `64M` is 64 MiB, `64MB`
@@ -87,7 +101,7 @@ A DURATION is a number with a unit: `90s`, `1h30m`, and `d` (24 hours) and `w` (
 `1d12h`). A negative duration is refused. `0` turns off `--max-duration`, `--stall-timeout` and
 `--part-interval`.
 
-## stdout and stderr
+### stdout and stderr
 
 stdout carries data only: text rows, totals, or the run report with `--report -`. A run that writes a dataset
 (`-o DIR`) or a text file (`-o FILE`) prints nothing on stdout unless `--report -` puts the report there; `-o -`
@@ -133,6 +147,19 @@ carries one JSON event per line.
 On Unix, `SIGUSR1` (and `SIGINFO`, Ctrl-T, on macOS and the BSDs) prints one progress record on stderr, whatever
 the progress settings.
 
+### Environment
+
+| Variable | Effect |
+|---|---|
+| `NO_COLOR` | set and not empty: no color with `--color auto` |
+| `CLICOLOR_FORCE` | with auto color, forces color on a nonterminal unless disabled by `NO_COLOR` or `TERM=dumb` |
+| `TERM` | `dumb`: no color with `--color auto` |
+| `TZ` | the time zone of the tables' local times |
+| `TMPDIR` | where text rows on stdout spill (see [Size a run](../size-a-run.md)) |
+| `AWS_*`, `GOOGLE_APPLICATION_CREDENTIALS`, `AZURE_STORAGE_*` | credentials, regions and endpoints: [Sources](../sources/README.md) |
+
+The development variables (profiles, engine switches) are in [Diagnostics](../internals/diagnostics.md#environment).
+
 ## Options
 
 These options are taken by every command, before or after the command word. `-h, --help` and `-V, --version`
@@ -163,19 +190,18 @@ are described above.
 
 ## Examples
 
-To inspect the installed command syntax offline, ask for help by command name. This extracts
-both forms that accept a live source or a saved dataset.
+To list the names and sizes in a local directory as tab-separated rows, select the two
+columns. This directory contains one four-byte file.
 
-<!-- example: help-du -->
-```bash
-swath help du | sed -n '/^Usage:/,/^$/p'
+<!-- example: list-sizes -->
+```sh
+swath list media --columns key,size --format tsv
 ```
 
-<!-- example: usage -->
+<!-- example: sizes -->
 ```text
-Usage: swath du SOURCE [OPTIONS]
-       swath du --from-dataset DIR [SOURCE] [OPTIONS]
-
+key	size
+clip	4
 ```
 
 For working commands, see [listing to stdout or a dataset](swath-list.md),
@@ -197,19 +223,6 @@ For working commands, see [listing to stdout or a dataset](swath-list.md),
 | 143 | terminated (SIGTERM) |
 
 What each one means and what to do: [Exit codes](../reference/exit-codes.md).
-
-## Environment
-
-| Variable | Effect |
-|---|---|
-| `NO_COLOR` | set and not empty: no color with `--color auto` |
-| `CLICOLOR_FORCE` | with auto color, forces color on a nonterminal unless disabled by `NO_COLOR` or `TERM=dumb` |
-| `TERM` | `dumb`: no color with `--color auto` |
-| `TZ` | the time zone of the tables' local times |
-| `TMPDIR` | where text rows on stdout spill (see [Size a run](../size-a-run.md)) |
-| `AWS_*`, `GOOGLE_APPLICATION_CREDENTIALS`, `AZURE_STORAGE_*` | credentials, regions and endpoints: [Sources](../sources/README.md) |
-
-The development variables (profiles, engine switches) are in [Diagnostics](../internals/diagnostics.md#environment).
 
 ## See also
 
