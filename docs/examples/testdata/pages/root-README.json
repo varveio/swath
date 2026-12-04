@@ -26,6 +26,13 @@
       "id": "groups",
       "from": "sql",
       "stream": "stdout"
+    },
+    {
+      "id": "hero",
+      "evidence": "docs/examples/testdata/evidence/listing-runs/1000genomes.json"
     }
+  ],
+  "generated": [
+    "docker-hero"
   ]
 }

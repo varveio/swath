@@ -12,6 +12,12 @@ Install Git and Go. Check the revision’s `go.mod` for its minimum and preferre
 
 Clone the [Swath repository](https://github.com/varveio/swath) and enter its top-level directory. Check out the desired tag or commit. To build the offered release, select the tag `v0.4.0`. Start from a clean checkout if you need to reproduce a revision.
 
+<!-- clone-release:begin -->
+```sh
+git clone https://github.com/varveio/swath.git && cd swath && git checkout v0.4.0
+```
+<!-- clone-release:end -->
+
 ## 2. Build the lister
 
 The following command writes or replaces the executable named `swath` in the checkout. The script interprets relative output paths from the repository root. An existing directory as the output, such as `../swath` from a clone named `swath`, puts the executable inside that directory. Set `GOOS` and `GOARCH` if you want to compile for another target.
@@ -40,7 +46,13 @@ For module releases after 0.4.0, Go also supports installing `github.com/varveio
 
 ## Check it worked
 
-The build script reports `devel` and the full checkout commit by default, including when building a release tag yourself. Local changes add `-dirty` to the revision. Compare the installed binary’s version line with the one from step 2. For a cross-build, check it on the target platform.
+The build script reports `devel` and the full checkout commit by default, including when building a release tag yourself. Local changes add `-dirty` to the revision. Run the installed binary on the target platform and compare its version line with the one from step 2.
+
+<!-- installed-version:begin -->
+```sh
+"$HOME/.local/bin/swath" --version
+```
+<!-- installed-version:end -->
 
 ## Next
 

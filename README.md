@@ -31,7 +31,20 @@ key
 notes.txt
 ```
 
-Bucket listings send billable requests, charged to the owner or the requester on requester-pays buckets. For S3, `--s3-region` names the bucket’s region. [Choose a source and credentials](docs/sources/README.md).
+Bucket listings send billable requests, charged to the owner or the requester on requester-pays buckets. To try the hero’s public bucket, `--anonymous` sends no credentials and `--s3-region` names the bucket’s region. [Choose a source and credentials](docs/sources/README.md).
+
+<!-- example: hero -->
+```bash
+swath du s3://1000genomes --anonymous --s3-region us-east-1
+```
+
+With Docker, `-t` gives Swath a terminal to draw the view on.
+
+<!-- docker-hero:begin -->
+```bash
+docker run --rm -t ghcr.io/varveio/swath:0.4.0 du s3://1000genomes --anonymous --s3-region us-east-1
+```
+<!-- docker-hero:end -->
 
 ## Save an inventory, query it with SQL
 
@@ -67,7 +80,7 @@ txt,1,4
 
 [Query a listing](docs/query.md) with DuckDB, pandas or Spark, [total saved rows](docs/totals.md#totals-from-a-saved-dataset) or [import them into Varve](https://github.com/varveio/varve/blob/main/docs/guide/import-a-listing.md). After a refresh, [read the selected snapshot](docs/format/manifest.md), which can select slices of parts. [5,252-object NOAA prefix example](docs/dataset.md#the-swath-extension).
 
-The [field guide](https://swath.varve.io/field-guide/) follows the 2026-11-15 NOAA run that wrote 37,064,981 objects in 60.9 seconds on a shared 4-vCPU VM (39,016 requests). Two other sorted runs took 62.1 and 128.3 seconds, the latter on a loaded host. On 2026-11-17, Swath 0.4.0 wrote 1,091,787,122 S3 objects in 238 seconds at 2,048 workers on a 64-vCPU VM. The two 32-vCPU sorted runs took 289 and 338 seconds. [Commands, conditions and results for all five runs](docs/measurements/listing-runs.md).
+The [field guide](https://swath.varve.io/field-guide/) follows the 2026-11-15 NOAA run that wrote 37,064,981 objects in 60.9 seconds on a shared 4-vCPU VM (39,016 requests). Two other sorted runs took 62.1 and 128.3 seconds, the latter on a loaded host. On 2026-11-17, Swath 0.4.0 wrote 1,091,787,122 S3 objects in 238 seconds at 2,048 workers on a 64-vCPU VM. The two 32-vCPU sorted runs took 289 and 338 seconds. [Commands, conditions and results for these runs](docs/measurements/listing-runs.md).
 
 ## Go further
 
@@ -75,7 +88,7 @@ The [field guide](https://swath.varve.io/field-guide/) follows the 2026-11-15 NO
 
 - [Choose a job](docs/start-here.md) and see where Swath fits.
 - [Run a large listing](docs/running.md), including stopping and resuming.
-- [Choose a source](docs/sources/README.md) and check its credentials and supported modes.
+- [Choose a source](docs/sources/README.md): Amazon S3 and S3-compatible stores, Google Cloud Storage, Azure Blob Storage, Vercel Blob, and local or mounted filesystems.
 - [Use Swath from Go](docs/library.md). The experimental `github.com/varveio/swath/source` package opens a directory or an address with the providers you import. Page, look up and walk entries within your process.
 - [Check an S3 implementation’s listing](docs/sources/s3check.md) with `swath-s3check` in the `swath-tools` archives from 0.5.0.
 

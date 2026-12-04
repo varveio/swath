@@ -25,13 +25,6 @@
       "exists": "installed/bin/swath"
     },
     {
-      "id": "windows-install",
-      "fixture": "empty",
-      "requires": "pwsh",
-      "setup": "pwsh -NoProfile -Command '$ErrorActionPreference = \"Stop\"; $dir = \"swath-0.4.0-windows-amd64\"; New-Item -ItemType Directory $dir | Out-Null; Copy-Item (Get-Command swath.exe).Source \"$dir/swath.exe\"; Compress-Archive $dir \"$dir.zip\"; Remove-Item \"$dir/swath.exe\"; Remove-Item $dir'\npwsh -NoProfile -Command '$d = Join-Path $env:USERPROFILE \"AppData/Local\"; New-Item -ItemType Directory -Force $d | Out-Null; New-Item -ItemType Junction -Path installed -Target $d | Out-Null'",
-      "exists": "installed/Programs/swath/swath.exe"
-    },
-    {
       "id": "path",
       "fixture": "empty",
       "requires": "unix"
@@ -47,6 +40,9 @@
     }
   ],
   "generated": [
-    "homebrew-install"
+    "homebrew-install",
+    "homebrew-upgrade",
+    "unix-download",
+    "windows-install"
   ]
 }

@@ -12,7 +12,7 @@ Choose Homebrew or a release archive. Both install the lister without a cloud ac
 
 ### Homebrew
 
-On macOS or Linux, install the fully qualified formula. This trusts that formula and installs the lister and completion files for bash, zsh and fish.
+On macOS or Linux, install the fully qualified formula. This trusts that formula and installs the lister and completion files for bash, zsh and fish. The formula builds the release’s source with its version and commit.
 
 <!-- homebrew-install:begin -->
 ```sh
@@ -20,7 +20,15 @@ brew install varveio/tap/swath
 ```
 <!-- homebrew-install:end -->
 
-To update once the tap has a later release, use Homebrew’s upgrade command for the same formula. [Homebrew tap](https://github.com/varveio/homebrew-tap) · [Tap trust](https://docs.brew.sh/Tap-Trust)
+To update once the tap has a later release, run the following command.
+
+<!-- homebrew-upgrade:begin -->
+```sh
+brew update && brew upgrade varveio/tap/swath
+```
+<!-- homebrew-upgrade:end -->
+
+[Homebrew tap](https://github.com/varveio/homebrew-tap) · [Tap trust](https://docs.brew.sh/Tap-Trust)
 
 For 0.4.0, Linux and Apple silicon on macOS 15 or newer have bottles. Intel Macs and Apple silicon on macOS 14 or earlier build from source. On macOS 14, Homebrew may spend a long time building Go first. Choose the archive below to skip the build. Homebrew users can go straight to [Check it worked](#check-it-worked).
 
@@ -39,6 +47,14 @@ Download the archive for your machine into an empty directory. To check the publ
 | macOS, Intel | [`swath-0.4.0-darwin-amd64.tar.gz`](https://github.com/varveio/swath/releases/download/v0.4.0/swath-0.4.0-darwin-amd64.tar.gz) |
 | macOS, Apple silicon | [`swath-0.4.0-darwin-arm64.tar.gz`](https://github.com/varveio/swath/releases/download/v0.4.0/swath-0.4.0-darwin-arm64.tar.gz) |
 | Windows, x86-64 | [`swath-0.4.0-windows-amd64.zip`](https://github.com/varveio/swath/releases/download/v0.4.0/swath-0.4.0-windows-amd64.zip) |
+
+On Linux or macOS, use the filename for your platform from the table. This example downloads the Linux x86-64 archive.
+
+<!-- unix-download:begin -->
+```bash
+curl -fLO https://github.com/varveio/swath/releases/download/v0.4.0/swath-0.4.0-linux-amd64.tar.gz
+```
+<!-- unix-download:end -->
 
 0.4.0 includes the lister and the replay server. Starting with 0.5.0, the main archive contains the lister alone. Choose the separate `swath-tools-VERSION-OS-ARCH` archive for the [S3 checker](sources/s3check.md) or the [replay server](internals/swath-replay.md). Both archive sets include their licenses and notices. The replay server also has its own `ghcr.io/varveio/swath-replay` image. The Homebrew formula supplies neither tool, and the checker has no image.
 
@@ -80,17 +96,18 @@ Alternatively, download the archive with `curl -fLO` and its link above. The Hom
 
 ### Windows
 
-0.4.0 supplies an x86-64 executable, which Windows on ARM runs under emulation. Starting with 0.5.0, choose the native ARM64 archive and use its matching directory name. In PowerShell, stop on any extraction or copy error. If Windows redirects Local AppData, set `$Bin` to the `Programs/swath` directory under `$env:LOCALAPPDATA` instead.
+0.4.0 supplies an x86-64 executable, which Windows on ARM runs under emulation. Starting with 0.5.0, choose the native ARM64 archive and use its matching directory name. In PowerShell, stop on any extraction or copy error.
 
-<!-- example: windows-install -->
+<!-- windows-install:begin -->
 ```powershell
 $ErrorActionPreference = "Stop"
 $Release = "swath-0.4.0-windows-amd64"
-$Bin = Join-Path $HOME "AppData/Local/Programs/swath"
+$Bin = Join-Path $env:LOCALAPPDATA "Programs/swath"
 Expand-Archive "$Release.zip" -DestinationPath . -Force
 New-Item -ItemType Directory -Force $Bin | Out-Null
 Copy-Item "$Release/swath.exe" $Bin -Force
 ```
+<!-- windows-install:end -->
 
 For a command-line download, Windows 10 version 1803 and later and Windows 11 include `curl.exe`. Use its full executable name in Windows PowerShell, where `curl` aliases `Invoke-WebRequest`. Stop after a nonzero download status (`download failed: $Archive` in the [PowerShell download recipe](guide/verify-a-download.md#download)).
 
@@ -107,7 +124,7 @@ On Windows add `%LOCALAPPDATA%\Programs\swath` to your user Path in **Edit envir
 
 ## Check it worked
 
-Use `command -v swath` on Linux or macOS, or `Get-Command swath` in PowerShell, to check which installation your shell found. The release prints its version and full commit. A build of the 0.4.0 tag produced this line.
+Use `command -v swath` on Linux or macOS, or `Get-Command swath` in PowerShell, to check which installation your shell found. The release prints its version and full commit. The 0.4.0 tag built with the release's version stamp (`SWATH_VERSION=0.4.0 ./build.sh`) produced this line.
 
 <!-- example: installed-version -->
 ```console

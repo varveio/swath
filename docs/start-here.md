@@ -2,7 +2,7 @@
 
 <a id="start-here"></a>
 
-Swath reads listing metadata, including names, sizes, times and storage fields. The source contents stay in place. Choose a local or mounted directory, or an address beginning with `s3://`, `gs://`, `az://` or `vercel://`. [Choose a source](sources/README.md).
+Swath reads listing metadata, including names, sizes, times and storage fields. It never reads, changes or deletes file or object contents. Choose a local or mounted directory, or an address beginning with `s3://`, `gs://`, `az://` or `vercel://`. [Choose a source](sources/README.md).
 
 ## Pick a job
 

@@ -10,7 +10,15 @@ Use a Linux container engine on AMD64 or ARM64 and a POSIX shell. Have a readabl
 
 ## 1. Choose the image
 
-The release image `ghcr.io/varveio/swath:0.4.0` contains the archived Linux binary for each architecture. Pull that release with Docker. In the shell where you will run the listing, capture its immutable local image ID.
+The release image `ghcr.io/varveio/swath:0.4.0` contains the archived Linux binary for each architecture. Pull that release with Docker.
+
+<!-- container-pull:begin -->
+```bash
+docker pull ghcr.io/varveio/swath:0.4.0
+```
+<!-- container-pull:end -->
+
+In the shell where you will run the listing, capture its immutable local image ID.
 
 <!-- container-pin:begin -->
 ```bash
@@ -18,7 +26,7 @@ image=$(docker image inspect --format '{{.Id}}' ghcr.io/varveio/swath:0.4.0)
 ```
 <!-- container-pin:end -->
 
-To repeat the job on another host, keep the registry digest Docker prints when pulling. Use `ghcr.io/varveio/swath@sha256:` followed by that digest there. A final release can move the minor and `latest` tags. [Verify the image signature and provenance](../../RELEASING.md#verifying-a-release).
+To repeat the job on another host, keep the registry digest Docker prints when pulling. Use `ghcr.io/varveio/swath@` followed by the full `sha256:…` digest there. The `0.4` and `latest` tags can move with a final release. [Verify the image signature and provenance](../../RELEASING.md#verifying-a-release).
 
 ## 2. Mount the source and save the listing
 
@@ -37,9 +45,21 @@ docker run --rm --pull=never --user "$(id -u):$(id -g)" \
 
 For a live total without saving rows, keep the read-only source mount and pass `du -d 1 /data` to the image. The output stops at depth one and the walk still reads all descendants. Give Docker a terminal with `-t` for the terminal view.
 
-For S3, listing a bucket or prefix sends billable requests. The default container user generally cannot read your mode-0600 credential files. Run as your UID and GID, mount `$HOME/.aws` read-only at `/aws`, and pass `AWS_SHARED_CREDENTIALS_FILE=/aws/credentials` and `AWS_CONFIG_FILE=/aws/config` with Docker’s `-e`. Alternatively forward `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, for session credentials, `AWS_SESSION_TOKEN` by name.
+For S3, listing a bucket or prefix sends billable requests. The default container user generally cannot read your mode-0600 credential files. Replace `s3://bucket/prefix/` with your source. Run as your UID and GID, with your AWS files mounted read-only. Use a fresh `out/inventory` for the saved names.
 
-For a public S3 bucket, `--anonymous` sends no credentials. The [AWS mount example](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/install.md#container-images) shows the read-only credential mount beside a writable output.
+<!-- container-aws:begin -->
+```bash
+mkdir -p "$PWD/out"
+docker run --rm --pull=never --user "$(id -u):$(id -g)" \
+  -v ~/.aws:/aws:ro -e AWS_SHARED_CREDENTIALS_FILE=/aws/credentials -e AWS_CONFIG_FILE=/aws/config \
+  -v "$PWD/out:/out" "$image" \
+  list s3://bucket/prefix/ -o /out/inventory
+```
+<!-- container-aws:end -->
+
+Alternatively forward `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, for session credentials, `AWS_SESSION_TOKEN` by name.
+
+For a public S3 bucket, `--anonymous` sends no credentials.
 
 The distroless image has no shell. Both `--s3-bearer-token-command` and a profile’s `credential_process` need `sh -c`. For either, use the release binary or supply a custom image containing the shell and helper. [S3 credentials and permissions](../sources/s3.md#authentication-and-permissions)
 

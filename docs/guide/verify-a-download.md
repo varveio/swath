@@ -14,7 +14,17 @@ Use one empty directory and keep the same archive throughout. The checksum tools
 
 Choose your [0.4.0 archive](../install.md#install-a-release). Save [SHA256SUMS](https://github.com/varveio/swath/releases/download/v0.4.0/SHA256SUMS) and [its signature bundle](https://github.com/varveio/swath/releases/download/v0.4.0/SHA256SUMS.sigstore.json) from the same release beside it. A failed download means you must fetch that file again before continuing.
 
-For example, on Windows you can download all three in PowerShell. Stop at the first error.
+On Linux or macOS, substitute your archive’s filename in the first command. The example uses Linux x86-64.
+
+<!-- unix-download:begin -->
+```bash
+curl -fLO https://github.com/varveio/swath/releases/download/v0.4.0/swath-0.4.0-linux-amd64.tar.gz &&
+curl -fLO https://github.com/varveio/swath/releases/download/v0.4.0/SHA256SUMS &&
+curl -fLO https://github.com/varveio/swath/releases/download/v0.4.0/SHA256SUMS.sigstore.json
+```
+<!-- unix-download:end -->
+
+On Windows you can download all three in PowerShell. Stop at the first error.
 
 <!-- windows-download:begin -->
 ```powershell

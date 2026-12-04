@@ -8,6 +8,8 @@
     }
   ],
   "generated": [
-    "build-lister"
+    "build-lister",
+    "clone-release",
+    "installed-version"
   ]
 }

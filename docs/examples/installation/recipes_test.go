@@ -92,6 +92,10 @@ func TestDocsReleaseVerification(t *testing.T) {
 		t.Fatal("Homebrew install must select the release tap's lister formula")
 	}
 
+	if got, want := block(t, "install.md", "homebrew-upgrade"), "brew update && brew upgrade "+formula+"\n"; got != want {
+		t.Fatalf("Homebrew upgrade: want %q, got %q", want, got)
+	}
+
 	const page = "guide/verify-a-download.md"
 	identity := "https://github.com/varveio/swath/.github/workflows/release.yml@refs/tags/v" + channel.Version
 	archive := "swath-" + channel.Version + "-linux-amd64.tar.gz"
@@ -109,10 +113,32 @@ func TestDocsReleaseVerification(t *testing.T) {
 		}
 	}
 
+	url := "https://github.com/varveio/swath/releases/download/v" + channel.Version
+	download := "curl -fLO " + url + "/"
+	for _, tc := range []struct{ page, want string }{
+		{"install.md", download + archive + "\n"},
+		{page, strings.Join([]string{download + archive, download + "SHA256SUMS", download + "SHA256SUMS.sigstore.json"}, " &&\n") + "\n"},
+	} {
+		if got := block(t, tc.page, "unix-download"); got != tc.want {
+			t.Fatalf("%s download: want %q, got %q", tc.page, tc.want, got)
+		}
+	}
+
+	image := "ghcr.io/varveio/swath:" + channel.Version
+	if got, want := block(t, "guide/run-the-container.md", "container-pull"), "docker pull "+image+"\n"; got != want {
+		t.Fatalf("image pull: want %q, got %q", want, got)
+	}
+	const readme = "../README.md"
+	hero := strings.TrimPrefix(block(t, readme, "hero"), "swath ")
+	if got, want := block(t, readme, "docker-hero"), "docker run --rm -t "+image+" "+hero; got != want {
+		t.Fatalf("Docker hero command: want %q, got %q", want, got)
+	}
+	if got, want := block(t, "guide/build-from-source.md", "clone-release"), "git clone https://github.com/varveio/swath.git && cd swath && git checkout v"+channel.Version+"\n"; got != want {
+		t.Fatalf("release checkout: want %q, got %q", want, got)
+	}
 	// Use the actual native downloader against local files. Keep its public
 	// URL and filenames checked even on platforms without PowerShell.
 	body := block(t, page, "windows-download")
-	url := "https://github.com/varveio/swath/releases/download/v" + channel.Version
 	winArchive := "swath-" + channel.Version + "-windows-amd64.zip"
 	if !strings.HasPrefix(body, fmt.Sprintf("$Url = %q\n$Archive = %q\n", url, winArchive)) {
 		t.Fatalf("download does not select the offered Windows archive")
@@ -135,6 +161,64 @@ func TestDocsReleaseVerification(t *testing.T) {
 				t.Fatalf("wrong downloaded bytes for %s", name)
 			}
 		}
+	}
+}
+
+// Exercise the native archive and a Local AppData directory outside the profile.
+func TestDocsWindowsInstall(t *testing.T) {
+	body := block(t, "install.md", "windows-install")
+	if !strings.Contains(body, `$Bin = Join-Path $env:LOCALAPPDATA "Programs/swath"`+"\n") {
+		t.Fatal("installed directory must match the user Path under Local AppData")
+	}
+	if runtime.GOOS != "windows" {
+		return
+	}
+	dir := t.TempDir()
+	appData := filepath.Join(dir, "redirected app data")
+	env := []string{"LOCALAPPDATA=" + appData}
+	const release = "swath-0.4.0-windows-amd64"
+	if err := os.Mkdir(filepath.Join(dir, release), 0700); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(dir, release, "swath.exe")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", exe, "./cmd/swath")
+	build.Dir = filepath.Dir(docs.Path(t, "."))
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build archive fixture: %v: %s", err, out)
+	}
+	contents := read(t, exe)
+	run(t, dir, env, "pwsh", "-NoProfile", "-Command", "$ErrorActionPreference='Stop'; Compress-Archive "+release+" "+release+".zip")
+	if err := os.RemoveAll(filepath.Join(dir, release)); err != nil {
+		t.Fatal(err)
+	}
+	run(t, dir, env, "pwsh", "-NoProfile", "-Command", body)
+	if got := read(t, filepath.Join(appData, "Programs", "swath", "swath.exe")); got != contents {
+		t.Fatal("installed executable differs from the archived binary")
+	}
+}
+
+// Capture Docker's arguments in the shell that expands the documented mounts.
+// The fixture has no credentials and never starts a container or contacts S3.
+func TestDocsContainerAWSMount(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		return
+	}
+	dir := t.TempDir()
+	home := filepath.Join(dir, "user home")
+	const image = "fixture-image"
+	env := []string{"HOME=" + home, "image=" + image}
+	user := strings.TrimSpace(run(t, dir, nil, "id", "-u")) + ":" + strings.TrimSpace(run(t, dir, nil, "id", "-g"))
+	args := []string{
+		"run", "--rm", "--pull=never", "--user", user,
+		"-v", home + "/.aws:/aws:ro", "-e", "AWS_SHARED_CREDENTIALS_FILE=/aws/credentials", "-e", "AWS_CONFIG_FILE=/aws/config",
+		"-v", dir + "/out:/out", image, "list", "s3://bucket/prefix/", "-o", "/out/inventory",
+	}
+	body := block(t, "guide/run-the-container.md", "container-aws")
+	if got, want := run(t, dir, env, "bash", "-ec", `docker() { printf '%s\n' "$@"; }`+"\n"+body), strings.Join(args, "\n")+"\n"; got != want {
+		t.Fatalf("credential mount arguments: want %q, got %q", want, got)
+	}
+	if info, err := os.Stat(filepath.Join(dir, "out")); err != nil || !info.IsDir() {
+		t.Fatalf("missing output directory: %v", err)
 	}
 }
 
@@ -183,6 +267,14 @@ func TestDocsSourceBuild(t *testing.T) {
 	body := block(t, "guide/build-from-source.md", "build-lister")
 	if got := run(t, src, env, "sh", "-ec", body); got != "swath devel ("+rev+")\n" {
 		t.Fatalf("build and version check printed %q", got)
+	}
+
+	install := block(t, "guide/build-from-source.md", "install-built")
+	check := block(t, "guide/build-from-source.md", "installed-version")
+	installedEnv := []string{"HOME=" + t.TempDir()}
+	run(t, src, installedEnv, "sh", "-ec", install)
+	if got := run(t, t.TempDir(), installedEnv, "sh", "-ec", check); got != "swath devel ("+rev+")\n" {
+		t.Fatalf("installed binary version: got %q", got)
 	}
 
 	if runtime.GOOS == "linux" && os.Getenv("SWATH_REQUIRE_DOC_EXAMPLES") == "1" {

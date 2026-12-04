@@ -33,7 +33,7 @@ Swath reads the entries under `media` on this filesystem. It writes their names,
 swath list media --one-file-system --metadata stat -o media-inventory
 ```
 
-Wait for the closing line that starts with `complete` and counts five entries. A Swath dataset holds sorted Parquet parts and the `manifest.json` that commits them, in the SeekParquet format with a registered Swath schema and Swath metadata. Keep the manifest and parts together when you copy the directory. See [Swath dataset format](dataset.md).
+Wait for the closing line that starts with `complete` and counts five entries. The new directory is a Swath dataset: it holds sorted Parquet parts and the `manifest.json` that commits them, in the SeekParquet format with a registered Swath schema and Swath metadata. Keep the manifest and parts together when you copy the directory. See [Swath dataset format](dataset.md).
 
 <a id="4-look-at-what-you-saved"></a>
 
@@ -67,7 +67,7 @@ Read the saved file lengths with `--apparent-size`. A depth of zero gives you on
 swath du --from-dataset media-inventory --apparent-size -d 0
 ```
 
-On a 100-column terminal the total is on the last line. The table above it gives the size, file and directory counts, newest file time and path. The time heading is `last_modified` in 0.4.0 and `newest` in this build. Allocation depends on your filesystem and Swath version.
+On a 100-column terminal the total is on the last line. The table above it gives the size, file and directory counts, newest file time and path. The time heading is `last_modified` in 0.4.0 and `newest` from 0.5.0 (including 0.5.0-rc.1). Allocation depends on your filesystem and Swath version.
 
 <!-- example: total-rows -->
 ```text

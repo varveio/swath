@@ -18,6 +18,7 @@
   "generated": [
     "windows-download",
     "release-signature",
-    "release-attestation"
+    "release-attestation",
+    "unix-download"
   ]
 }
