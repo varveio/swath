@@ -1,4 +1,25 @@
-# The Go library
+# Use Swath from Go
+
+<a id="the-go-library"></a>
+
+Use a live source to ask what a directory or object store holds now. Use a saved inventory to answer from the entries Swath already listed.
+
+- [Open a live source](#open-by-address) by address, or [use a directory handle](#a-local-directory) your program already holds. See [Require the library](#require-the-library) for module setup.
+- [Read a saved inventory](../reader/README.md#the-inventory-view) with `reader/view`. It follows the selected snapshot, including slices of older parts after a refresh, and links no cloud SDK.
+- [Page through one level](#pages) or [look up an exact key](#lookups). Use the returned [evidence](#evidence-and-errors) to tell what the source could read.
+- [Walk a whole prefix](#walks) to consume batches as they arrive. [Summarize the entries](#sum-a-walk-as-du-does) or [draw the size view](#draw-the-view-as-swath-du-does).
+- [Run the command line](#run-the-command-line) with `command.Main` in a dedicated child process.
+- [Write a listing from Go](#run-a-listing-from-go) with `command.List` when your program owns cancellation and needs typed options.
+- [Refresh a saved prefix](#refresh-part-of-a-saved-listing) and choose when readers see it. [Prune snapshots](#prune-a-listings-snapshots) when you can release their parts.
+
+<a id="not-in-the-library-yet"></a>
+
+Every package here is experimental or at version 0: its API may change in any release. `s3.Open` takes no listing mode; `s3.Options.Compat` chooses it, as `--s3-listing auto` does. Request limits apply within one process, and local walks report no observer requests. See [Cloud source adapters](#cloudflare-r2-and-other-s3-compatible-stores).
+
+<details>
+<summary>Go API details and examples</summary>
+
+## To move: docs/go/open-a-source.md
 
 Swath's listing code is also a Go library: a program can open an S3 or GCS bucket, an Azure container, a Vercel
 Blob store or a local directory and ask it, during its own run, for the next children of a prefix (a **page**), for what is at exactly
@@ -27,7 +48,7 @@ Pages, lookups and walks answer from the location as it is during the call. To a
 instead, or for the totals under several prefixes (a summary), open it with the `reader/view` package
 ([the inventory view](../reader/README.md#the-inventory-view)).
 
-## Require the library
+### Require the library
 
 ```bash
 go get github.com/varveio/swath@vX.Y.Z
@@ -42,7 +63,7 @@ and dropping the old requirements, or Go reports an ambiguous import:
 go get github.com/varveio/swath@vX.Y.Z github.com/varveio/swath/reader@none github.com/varveio/swath/objfile@none
 ```
 
-## Open by address
+### Open by address
 
 ```go
 import (
@@ -89,7 +110,7 @@ request observer results. Cancellation returns the context's error.
 `source.PlacementFailureDetails` returns a placement failure's numeric `Status` (0 without an answer), its `Class`
 and whether it is `Transient`, through any wrapping, and false for any other error, cancellation included.
 
-## Open, page, look up, close
+### Open, page, look up, close
 
 ```go
 ctx := context.Background()
@@ -143,7 +164,9 @@ store the bucket is on ([Cloudflare R2](#cloudflare-r2-and-other-s3-compatible-s
 come from the environment, as for the command ([Authentication and permissions](sources/s3.md#authentication-and-permissions)).
 A `Source` is safe for concurrent use and keeps its client and limits for as long as the program keeps it.
 
-## Pages
+## To move: docs/go/pages-and-lookups.md
+
+### Pages
 
 A page is one delimiter listing of one level, by `/` only: one request, the client's retries included, and no
 request per child. Its entries come in byte order, so a prefix `a/` sorts after an object `a.txt`, and every page
@@ -164,7 +187,7 @@ children or out of order, more children than the page asked the store for, and a
 that repeats the one sent, are `listing.ErrInvalidPage`. A live page is a traversal, not a snapshot: a key added or removed while a level is paged
 may or may not be in it.
 
-## Lookups
+### Lookups
 
 A lookup has three answers: present, with the entry; absent; or unknown, with the reason. Absence is never the
 fallback. On S3 a key is absent only when HeadObject finds no object and HeadBucket then shows the bucket is there.
@@ -174,7 +197,35 @@ Without list permission S3 answers a missing key with 403, not 404, so a 403 lea
 A page needs `s3:ListBucket` on the bucket. A lookup needs `s3:GetObject` on the key, and `s3:ListBucket` to show a key
 absent.
 
-## Walks
+### Evidence and errors
+
+Every answer carries its evidence: it is live, and was read between the call's start and finish, which it gives.
+A walk that did not finish and a lookup left unknown have a nil `Evidence.Unlocated`, so their evidence never reads
+as complete. No call has a time limit of its own: bound any call with a context deadline, and it returns
+`context.DeadlineExceeded`, but for the one exception of a live walk ([Walks](#walks)).
+
+A call that fails returns an error that `errors.Is` matches to one of the contract's classes, read from the failure
+as Swath's command reads it for its outcome: `ErrAuth` for credentials that do not load or a refusal,
+`ErrNotFound` for a bucket that is not there, `ErrInvalidRequest` for a request the contract refuses and for a
+bucket that is there but in another region than the source's (the message names the bucket's region),
+`ErrUnavailable` once the client's retries are spent (throttling included), `ErrInvalidPage`, `ErrInvalidToken` and
+`ErrUnsupported`. A call whose context ends returns the context's error, but a live walk returns `ErrInvalidPage`
+when entries a store handed on had already failed the walk's own check ([Walks](#walks)). A walk has two exceptions, which need not
+match a class: an error your function returns, which `Walk` returns unchanged, and a panic in the walk's own
+goroutines, which `Walk` recovers and returns as an error. A panic in your function is not recovered. Error messages
+pass through Swath's redaction and carry no credential.
+
+To count or trace the requests a call sends, put an `objfile.Observer` on its context (`objfile.WithObserver`), as
+for dataset reads: every attempt, retries included, is reported to it, a page's and each of a walk's as a list
+request and a lookup's HeadObject and HeadBucket as metadata requests.
+
+For cloud requests, an observer's attempt error carries a failure class, the numeric HTTP status when
+available, and a provider code or reason when Swath recognizes it. It omits response messages, reason phrases,
+and other free-form provider diagnostics. Attempt and byte counts are unchanged.
+
+## To move: docs/go/walk-a-source.md
+
+### Walks
 
 A walk hands a function of yours every object under a prefix, each once, in no order: the object at exactly the
 prefix included, and the prefix taken literally, as for a page. It lists the prefix flat, one request per thousand
@@ -231,7 +282,9 @@ default:
 The program is the s3 package's [`Example_walk`](../source/s3/example_test.go). A walk needs `s3:ListBucket` on the
 bucket.
 
-## Sum a walk as du does
+## To move: docs/go/summarize-a-walk.md
+
+### Sum a walk as du does
 
 The package `github.com/varveio/swath/reader/du` sums a walk's entries per requested key prefix by du's rules:
 space on disk with directories' own blocks, and a file with several hard links once within each prefix that holds
@@ -259,7 +312,7 @@ so feed a `KindDir` at `""` with the root's blocks; and a same-device bind mount
 Swath's walk enters and counts again, where GNU du skips it. Every bound and equality holds on acyclic traversal
 scopes only, and on a tree that does not change during the walk.
 
-## Draw the view as `swath du` does
+### Draw the view as `swath du` does
 
 The package `github.com/varveio/swath/reader/du/tree` draws [the view](totals.md#the-view) of `swath du` from
 totals the program holds, live or from an inventory, and `swath du` draws its own with it. `Select` chooses the
@@ -282,33 +335,9 @@ the first; the size, the count and the path stay, a path cut in the middle. The 
 a `du.Totals` becomes a node and why the totals must add up (a hard-linked file with names under two prefixes
 is counted under one of them), and its example draws a column.
 
-## Evidence and errors
+## To move: docs/go/object-stores.md
 
-Every answer carries its evidence: it is live, and was read between the call's start and finish, which it gives.
-A walk that did not finish and a lookup left unknown have a nil `Evidence.Unlocated`, so their evidence never reads
-as complete. No call has a time limit of its own: bound any call with a context deadline, and it returns
-`context.DeadlineExceeded`, but for the one exception of a live walk ([Walks](#walks)).
-
-A call that fails returns an error that `errors.Is` matches to one of the contract's classes, read from the failure
-as Swath's command reads it for its outcome: `ErrAuth` for credentials that do not load or a refusal,
-`ErrNotFound` for a bucket that is not there, `ErrInvalidRequest` for a request the contract refuses and for a
-bucket that is there but in another region than the source's (the message names the bucket's region),
-`ErrUnavailable` once the client's retries are spent (throttling included), `ErrInvalidPage`, `ErrInvalidToken` and
-`ErrUnsupported`. A call whose context ends returns the context's error, but a live walk returns `ErrInvalidPage`
-when entries a store handed on had already failed the walk's own check ([Walks](#walks)). A walk has two exceptions, which need not
-match a class: an error your function returns, which `Walk` returns unchanged, and a panic in the walk's own
-goroutines, which `Walk` recovers and returns as an error. A panic in your function is not recovered. Error messages
-pass through Swath's redaction and carry no credential.
-
-To count or trace the requests a call sends, put an `objfile.Observer` on its context (`objfile.WithObserver`), as
-for dataset reads: every attempt, retries included, is reported to it, a page's and each of a walk's as a list
-request and a lookup's HeadObject and HeadBucket as metadata requests.
-
-For cloud requests, an observer's attempt error carries a failure class, the numeric HTTP status when
-available, and a provider code or reason when Swath recognizes it. It omits response messages, reason phrases,
-and other free-form provider diagnostics. Attempt and byte counts are unchanged.
-
-## Cloudflare R2 and other S3-compatible stores
+### Cloudflare R2 and other S3-compatible stores
 
 `s3.Options.Compat` (`source.Options.S3Compat`, `--s3-compat` in the command) names the S3-compatible store the
 bucket is on. `CompatAuto`, the zero value, reads the endpoint's host name: an `r2.cloudflarestorage.com` endpoint
@@ -333,7 +362,7 @@ sort by their Unicode NFC form. What differs from S3 there:
   `CompatB2` on an R2 host would walk by key ranges, which can miss keys there without an error, and is
   `listing.ErrUnsupported`.
 
-## Azure Blob Storage
+### Azure Blob Storage
 
 `azblob.Open` takes the account and the container:
 
@@ -385,7 +414,7 @@ What differs from S3:
   calls cannot read, is `listing.ErrUnsupported` before any listing, in 0.5.0-rc.1's words, which say "only flat
   accounts are listed", as `--azure-refuse-hns` refuses it.
 
-## Google Cloud Storage
+### Google Cloud Storage
 
 `github.com/varveio/swath/source/gcs` opens a Google Cloud Storage bucket as a `Source`, with the same pages, lookups,
 walks, tokens, evidence, error classes and observer as S3 (the package's [`Example`](../source/gcs/example_test.go)):
@@ -414,7 +443,7 @@ otherwise come from Application Default Credentials, as for the command
 - The observer sees a lookup's `objects.get` and `buckets.get` as metadata requests, the bucket's with an empty
   name.
 
-## Vercel Blob
+### Vercel Blob
 
 `github.com/varveio/swath/source/vercel` opens a Vercel Blob store as a `Source`, with the same pages, lookups,
 walks, tokens, evidence and error classes as S3 (the package's [`Example`](../source/vercel/example_test.go)):
@@ -446,7 +475,9 @@ read. What differs from S3, none of it yet checked against a live store, only ag
 - **Pages, lookups and walks** send folded list requests, which the observer sees as list requests. The token
   grants read-write access; the source only lists.
 
-## A local directory
+## To move: docs/go/local-directories.md
+
+### A local directory
 
 `github.com/varveio/swath/source/local` opens a directory as a `Source` on Linux, macOS and Windows. The program opens the
 directory and hands `local.Open` the open file, so the source keeps reading that directory even once its
@@ -551,7 +582,7 @@ library guarantees:
 To count or trace a call's work, an `objfile.Observer` on its context is told of each page as one list request
 and each lookup as one metadata request, named by the program's key.
 
-### Read the volume of an opened directory
+#### Read the volume of an opened directory
 
 Use a zero-value `local.VolumeProbe` and call `ReadVolumeID(ctx, root)` with a directory you already
 opened. Keep the handle open during the call. The operation reads
@@ -563,7 +594,7 @@ macOS probes local APFS volumes. Windows reports the host-local volume GUID. An 
 ambiguous, unsupported or denied observation returns a nil ID and a nil error. A canceled context
 returns its error. Copied filesystems can share a UUID.
 
-### Read the stored name of an opened entry
+#### Read the stored name of an opened entry
 
 `local.StoredName(ctx, entry)` borrows an opened file or directory and reads, from its handle, the basename its
 directory stores for it, byte for byte. On Windows, a file opened as `foo.txt` and stored as `Foo.txt` is named
@@ -572,7 +603,9 @@ program opened. A volume root, which has no name, is `listing.ErrUnsupported`, a
 macOS, where a handle alone gives no trustworthy name. A failed read returns the native error, unless the context
 is canceled before the call returns: cancellation always returns the context's error, even when the read also failed.
 
-## Refresh part of a saved listing
+## To move: docs/go/refresh-a-prefix.md
+
+### Refresh part of a saved listing
 
 `github.com/varveio/swath/refresh` lists one part of a saved listing again, through the program's opened source,
 and writes a new snapshot of the listing in which that part's rows are current: a directory of a local listing, or
@@ -610,6 +643,8 @@ if err := refresh.SetCurrent(ctx, ds, res.ManifestSHA256, cur); err != nil {
 d, err := reader.OpenDir(ctx, ds, seekparquet.OpenOptions{})
 ```
 
+## To move: docs/go/refresh-rules.md
+
 The program makes one call for every source: `Prepare` reads the saved listing's schema and applies the key rule
 of its kind.
 
@@ -627,6 +662,7 @@ of its kind.
   (`patches/.part-*-spill.tmp/`, as a listing spills into its dataset's own) and removed when the call returns. The parts are cut at a listing's default size, so a
   small prefix is one part and a large one several; a local refresh writes the rows of the directory and of those
   above it as a small part of their own. A prefix of one page costs one list request.
+  The 64-worker default applies to S3, GCS and Azure.
 - **The listing's rows.** Each row holds what the listing's row of the same entry holds. A local directory is
   listed at the saved listing's metadata tier (`extensions.swath.collected`), a symbolic link's target as `swath
   list` reads it when the listing collected `link_target`. For an object store the rows are the provider's own,
@@ -696,12 +732,6 @@ of its kind.
   own temporary files and its spill: a part it had installed stays, unreferenced, and if a sync after the
   manifest's link fails, the complete manifest is visible under its name though the call fails. A crash can leave
   temporary files and a spill directory (`.part-*.tmp`, `.manifest-*.tmp`) there.
-- **The new manifest.** Its `extensions.swath` is the base snapshot's with `published_at` set to the call's time
-  (`Result.PublishedAt`, exactly as written), `written_by` this build, the replaced key ranges added to
-  `refreshed_ranges` (a later range replaces what it covers of an earlier one), each dated by the read that
-  restated it, `initial_manifest_sha256` naming `manifest.json`, and no `committed_object_bytes`
-  ([the `swath` extension](dataset.md#the-swath-extension)). `Result.Replaced` is the call's own ranges, as the
-  manifest records them, for a program that measures what changed.
 - **Promoting a snapshot (`CURRENT`).** A dataset's `CURRENT` file holds 64 lowercase hexadecimal digits and a line
   feed (`\n`, SeekParquet SNAPSHOT-2), naming the snapshot `manifests/<sha256>.json` that default readers open.
   `refresh.Current(ctx, ds)` reads `CURRENT` without following symbolic links, returning `""` when `CURRENT` is
@@ -736,7 +766,7 @@ of its kind.
   token continues by key at a later snapshot, and one from another dataset is refused. `OpenSnapshot` and
   `OpenDirSnapshot` refuse a `manifest.json` that carries `initial_manifest_sha256` or `refreshed_ranges`.
 
-### Prune a listing's snapshots
+#### Prune a listing's snapshots
 
 `refresh.Prune(ctx, ds, keep)` removes from the listing in `ds` every later snapshot that neither `keep` nor
 `CURRENT` names (by the SHA-256 that `Prepare` returned), every part under `patches/` that neither `manifest.json`,
@@ -773,7 +803,18 @@ if err := refresh.Prune(ctx, ds, []string{previous}); err != nil {
   reading snapshots it removes (on Windows a file another program holds open without delete sharing cannot be
   removed, and the call fails). Linux, macOS and Windows, as `Prepare`.
 
-## Run the command line
+## To move: docs/format/swath-metadata.md
+
+- **The new manifest.** Its `extensions.swath` is the base snapshot's with `published_at` set to the call's time
+  (`Result.PublishedAt`, exactly as written), `written_by` this build, the replaced key ranges added to
+  `refreshed_ranges` (a later range replaces what it covers of an earlier one), each dated by the read that
+  restated it, `initial_manifest_sha256` naming `manifest.json`, and no `committed_object_bytes`
+  ([the `swath` extension](dataset.md#the-swath-extension)). `Result.Replaced` is the call's own ranges, as the
+  manifest records them, for a program that measures what changed.
+
+## To move: docs/go/run-the-command.md
+
+### Run the command line
 
 A program that needs a whole run, with its flags, output, progress files and exit codes, rather than one page or
 lookup, can build the `swath` command line into its own binary. `command.Main(ctx, host, args, stdout, stderr)` runs one
@@ -800,7 +841,9 @@ signal.
 of the `swath` module the host requires, or `devel` for a local replacement or a workspace module, with no revision, unless
 the host's build sets Swath's version or revision at link time.
 
-## Run a listing from Go
+## To move: docs/go/write-a-listing.md
+
+### Run a listing from Go
 
 `command.List(ctx, opts)` runs the work of `swath list` in the calling process from a `command.ListOptions` instead of
 arguments: `Source` is the SOURCE operand, and each other field is the flag its tag names, with the meaning, values
@@ -857,7 +900,7 @@ its turn. A process should not call `Main` and `List` at once. `Stdout` and `Std
 command writes there (nil discards it), and a writer that is not an `*os.File` is not a terminal. For a run isolated
 from the program, call `List` in a child process the program starts.
 
-### A directory the program holds open
+#### A directory the program holds open
 
 `ListOptions.Root`, a `command.HeldRoot`, lists a local directory the program has already opened instead of a
 `Source` path, on Linux, macOS and Windows. Exactly one of `Source` and `Root` is given, or the run is refused
@@ -902,8 +945,4 @@ r, err := command.List(ctx, command.ListOptions{
 
 The command line has no form of it.
 
-## Not in the library yet
-
-`s3.Open` takes no listing mode (`--s3-listing`): the store (`s3.Options.Compat`) chooses it, as `--s3-listing auto` does.
-
-A walk on a local directory reports no observer requests. A source's request limits hold within one process only.
+</details>

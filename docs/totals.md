@@ -1,19 +1,89 @@
-# Total a source
+# Find where the space went
 
-`swath du` answers where the bytes are in a directory or a bucket: how much each part of it holds, in how many
-files or objects, and how recently it changed. Give it a source:
+<a id="total-a-source"></a>
 
-```bash
-swath du media
+Find the largest files in a directory, then get a breakdown you can pass to another command.
+
+## Before you begin
+
+Choose a directory you can read. Use its path in place of `media`. The last step uses `awk` in a shell. To follow the example, create the [media directory from Your first inventory](first-inventory.md#1-make-a-directory-to-list).
+
+<a id="1-find-where-the-space-went"></a>
+
+## 1. Find the largest files
+
+Each run reads the directory and its descendants again and prints the result. For a bucket or prefix, each run sends LIST requests that can incur charges for the bucket owner, or for you on a requester-pays bucket.
+
+Choose `--apparent-size` to rank files by length. Without an option, this build ranks a local tree by space on disk (0.4.0 ranks by length); `--allocated` requires that figure for every entry.
+
+<!-- example: seed=media -->
+```sh
+swath du --apparent-size media
 ```
 
-On a terminal it draws [the view](#the-view), the largest prefixes and objects at any depth. With `-d N` it
-prints the totals of every prefix down to N levels, as a table or as rows for scripts
-([Totals per prefix](#totals-per-prefix)). To total the same source several ways without listing it each
-time, save it once and total the saved dataset ([Totals from a saved dataset](#totals-from-a-saved-dataset)).
-Every option is in [`swath du`](commands/swath-du.md).
+Here are the rows from a 100-column terminal. Your dates and time zone will differ.
 
-## The view
+```text
+size  files  share                        newest          path
+16 B      2   100%  ████████████████████  2026-12-04 UTC  media
+12 B      1  75.0%  ███████████████       2026-12-04        photos/cover.txt
+ 4 B      1  25.0%  █████                 2026-12-04        notes.txt
+```
+
+Start at the root line, then read the indented lines under it. The largest file, `photos/cover.txt`, accounts for three quarters of the directory's file bytes. A directory with a single child can share a line with that child.
+
+The view expands the largest branches that fit on your terminal. A bar shows each entry's share of the whole source. The date is the newest file modification under that entry. A line ending in `(N more)` groups the remaining children. An empty directory may have no line of its own.
+
+See [How sizes are counted](#how-sizes-are-counted).
+
+## 2. Compare directories at one depth
+
+<!-- example: continue -->
+```sh
+swath du --apparent-size -d 1 --sort size media
+```
+
+```text
+size  files  dirs  newest (UTC)         path
+12 B      1     0  2026-12-04 10:00:00  photos/
+ 0 B      0     0  -                    empty/
+16 B      2     2  2026-12-04 10:00:00  media (total)
+```
+
+Read the terminal table from the top. At depth one, each directory directly under `media` gets a row. The largest comes first, and the total comes last. Depth limits the rows you see. Each directory still includes everything below it, so adding a child row to its parent counts those bytes twice.
+
+## 3. Pipe the breakdown
+
+A pipe receives tab-separated rows with the total first and a header that names the columns. Use `awk` to select just the prefix rows. Field 13 is `prefix` and field 5 is `size` in the header. They give the directory path and the sum of file lengths in bytes.
+
+<!-- example: continue -->
+```sh
+swath du --apparent-size -d 1 --sort size media | awk -F '\t' '$1 == "prefix" {print $13, $5}'
+```
+
+```text
+photos/ 12
+empty/ 0
+```
+
+## Check it worked
+
+The two directories account for 12 B. The other 4 B belong to `notes.txt` directly under `media`. It contributes to the total even though it has no directory row of its own. With a bare command in a pipe, you get just the total.
+
+An exclamation mark beside a size in the tree means a directory could not be read. Check the warning before relying on that branch or the total. See [Coverage and unreadable entries](results.md#coverage-and-unreadable-entries).
+
+## Next
+
+- [Read the size and allocation rules](#how-sizes-are-counted) for directory blocks, missing values and hard links.
+- [Total a saved listing](#totals-from-a-saved-dataset) to compare depths without another walk.
+- [Look up the summary fields](output.md#du-rows) for scripts that consume TSV or JSONL.
+
+<details>
+<summary>View layout, prefix totals, filters, size rules and saved-dataset examples</summary>
+
+## To move: docs/commands/swath-du.md
+
+### The view
 
 Bare `swath du SOURCE` on a terminal shows a tree of the largest prefixes and objects, largest first, each under
 its parent. This one is a public NOAA prefix, on a terminal 100 columns wide and 24 lines high:
@@ -78,7 +148,19 @@ The view is for reading. In a pipe, bare `swath du` prints the total row only, a
 included), `--sort` or `--format` prints the table or the rows of [Totals per prefix](#totals-per-prefix)
 instead. `--from-dataset` draws the same view from a saved dataset.
 
-## Totals per prefix
+### Memory per prefix
+
+The totals take memory for each distinct prefix, never for each object: about 150 bytes a prefix. A run that
+would hold more than `--max-prefixes` (1,000,000 by default) fails rather than print partial totals; raise it
+for a deep `-d` over a wide tree. It counts the prefixes of every depth down to `-d` and the total's own row:
+`swath du -d 1` over two prefixes holds 3, and the error's `at depth N` is that `-d`. The view does not fail there: it keeps fewer levels and says so on stderr
+(`levels below depth N are left out: more prefixes than --max-prefixes 1,000,000`).
+
+## To move: docs/reference/du-rows.md
+
+### Totals per prefix
+
+The following transcript uses the larger `media` tree from the earlier tutorial.
 
 With `-d N`, `swath du` prints the total of each prefix down to N levels below SOURCE, a parent including its
 children. On the `media` directory of [Your first inventory](first-inventory.md):
@@ -121,20 +203,22 @@ $ swath du -d 1 s3://noaa-gestofs-pds/stofs_2d_glo.20230113/ --anonymous --s3-re
 
 The rows' fields, their types and when they are null are in [Output](output.md#du-rows).
 
+## To move: docs/filters.md
+
+### Filters before counting
+
 The [filters](filters.md) apply before counting, to every row: in a directory to its subdirectories too, so
 `--min-size 1M` keeps the large files and drops the directories, whose own size is small. With a size or time
 filter the space on disk leaves out directories' own blocks: a directory passes such a filter by its own size and
 time, so `--max-size 4K` totals the small files, not every small directory.
 
-The totals take memory for each distinct prefix, never for each object: about 150 bytes a prefix. A run that
-would hold more than `--max-prefixes` (1,000,000 by default) fails rather than print partial totals; raise it
-for a deep `-d` over a wide tree. It counts the prefixes of every depth down to `-d` and the total's own row:
-`swath du -d 1` over two prefixes holds 3, and the error's `at depth N` is that `-d`. The view does not fail there: it keeps fewer levels and says so on stderr
-(`levels below depth N are left out: more prefixes than --max-prefixes 1,000,000`).
+## To move: docs/concepts/sizes.md
 
-## How sizes are counted
+### How sizes are counted
 
-### Apparent and allocated bytes
+#### Apparent and allocated bytes
+
+In builds after 0.4.0, the on-disk total includes blocks allocated to directories below the source. Swath 0.4.0 counted only file blocks. Apparent file bytes count just file lengths in both versions.
 
 Every row has two byte figures. `allocated_bytes` is the space the filesystem reports for each entry, its blocks
 × 512 (`st_blocks`), shown as `on disk`. `size` is the apparent size: the length of each file as `ls -l` shows
@@ -172,6 +256,8 @@ The space on disk is what the filesystem says, what `du` prints, but not the spa
   The source directory's own blocks are in no total, so a tree's figure is below `du -sB1`'s by that one
   directory; with `--one-file-system` a mount point's own blocks count, where `du -x` leaves the mount point
   out. Directories are counted in `dirs`, never as files.
+  A listing by path has no row for the source directory. A listing written from a held directory can record
+  its root's allocation separately in [listing metadata](dataset.md#the-swath-extension).
 - A symbolic link counts as a file of its own length; Swath does not follow it.
 - Sparse files, compression, data stored inline in the metadata and cloud placeholder files can report less
   allocation than their length, down to zero; block rounding and preallocation can report more.
@@ -193,7 +279,7 @@ An object store has no allocated bytes: its rows carry them as null, and its tab
 `size` is not the stored or billed size either: storage classes, minimum storage durations, versions and
 replication are outside it.
 
-### Hard links
+#### Hard links
 
 A file with several hard links has several names; `swath list` writes each name as a row. `swath du` counts the
 file once, as `du` does, under the first of its names in byte order, so the totals do not depend on which name
@@ -231,6 +317,8 @@ totals, and its last line says what to do:
 ```text
 swath: the tree has more than 1,000,000 files with several hard links, which swath du counts once each: run it again with -l to count every name, or with --max-inodes N to remember more of them (about 100 MB a million)
 ```
+
+## To move: docs/results.md
 
 ### Entries that could not be read
 
@@ -274,10 +362,12 @@ Under `-q` the last line says it instead: `swath: 1 entry could not be read and 
 A symbolic link whose target cannot be read, and a file removed during the walk, do not make the totals
 incomplete ([Troubleshooting](troubleshooting.md#entries-could-not-be-read)).
 
-## Totals from a saved dataset
+## To move: docs/guide/total-a-listing.md
+
+### Totals from a saved dataset
 
 Each `swath du SOURCE` lists SOURCE again. To total a large source at several depths, or with other filters,
-list it once into a dataset and total that instead. [Your first inventory](first-inventory.md) saved `media`
+list it once into a dataset and total that instead. This older example uses a larger `media` directory, saved
 as `media-inventory`; without one, save it first with `swath list media -o media-inventory` (an existing
 dataset directory is refused unless you add `--overwrite`). Then:
 
@@ -287,7 +377,7 @@ swath du --from-dataset media-inventory -d 1 --sort size
 
 `--from-dataset` reads a dataset in a local directory only. A dataset in a bucket is refused (exit 2): copy its
 `manifest.json` and the parts the manifest names, at the same paths, to a local directory and total that, or
-query it in place with DuckDB ([Query an inventory](query.md)).
+query its committed initial parts in place with DuckDB ([Query an inventory](query.md)). For a refreshed local listing, `--from-dataset` follows the selected snapshot and reads its row ranges ([the inventory view](../reader/README.md#the-inventory-view)).
 
 ```text
 $ swath du --from-dataset media-inventory -d 1 --sort size
@@ -334,3 +424,5 @@ The filters, the totals options, `--format`, `--no-header` and the terminal opti
 since the dataset is already listed: provider, credential, performance, limit and report options and
 `--all-versions`, and `--allocated`, `--count-links` or `--storage-class` when the dataset has no column for
 them. A duration in `--modified-since` counts back from now, not from the listing.
+
+</details>

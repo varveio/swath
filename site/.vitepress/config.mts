@@ -312,7 +312,7 @@ export default defineConfig({
         {
           text: 'Tasks',
           items: [
-            { text: 'Total a source', link: '/docs/totals' },
+            { text: 'Find where the space went', link: '/docs/totals' },
             { text: 'Query an inventory', link: '/docs/query' },
             { text: 'Filter rows', link: '/docs/filters' },
             { text: 'Run large listings', link: '/docs/running' },
