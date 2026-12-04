@@ -1,119 +1,132 @@
-# Query an inventory
+# Query a listing with DuckDB
 
-A committed inventory is a directory of Parquet parts that DuckDB, pandas, Spark or any Parquet reader can
-query. Below are queries to start from, how to tell whether an inventory is complete, and how to verify one;
-[the Swath dataset format](dataset.md) defines every file, column and field.
+<a id="query-an-inventory"></a>
+<a id="reading-the-output"></a>
 
-## Query an inventory with DuckDB
+Find the largest regular files in a saved listing. DuckDB reads the selected Parquet files locally, without opening the source files.
 
-The examples below read the initial inventory. When Swath commits it to a local directory, its parts match
-`data/*.parquet`. A refreshed snapshot can combine patch parts with slices of earlier parts. Use the
-[inventory view](../reader/README.md#the-inventory-view) to read the snapshot selected by `CURRENT`.
+## Before you begin
 
-This query lists the five largest files of a local inventory in `inventory/`:
+Use Bash, jq, DuckDB and a local Swath dataset from [Your first inventory](first-inventory.md). A Swath dataset has sorted Parquet parts committed by a SeekParquet manifest with a registered schema and Swath metadata. Keep the directory stable while querying it. The example uses `media-inventory` beside the source.
 
+<a id="check-that-an-inventory-is-complete"></a>
+
+## 1. Check the source and scope
+
+<!-- example: inspect -->
 ```bash
-duckdb -c "
-  SELECT try(decode(key)) AS key, size
-  FROM read_parquet('inventory/data/*.parquet')
-  WHERE kind = 'file'
-  ORDER BY size DESC
-  LIMIT 5;"
+swath show media-inventory
 ```
 
+Check the source, listed interval, verdict, unreadable count, filters and exclusions. The example is complete for one filesystem. For a whole-source answer, make sure the recorded scope and restrictions match the question. Missing fields in an older manifest mean unknown. [What a listing covers](results.md).
+
+The source path starts with your current directory, shown here as a placeholder. Your listing interval will differ.
+
+<!-- example: coverage -->
 ```text
-┌───────────────────────┬──────────┐
-│          key          │   size   │
-│        varchar        │  int64   │
-├───────────────────────┼──────────┤
-│ archive/disk.img      │ 67108864 │
-│ videos/trip.mp4       │ 31000000 │
-│ photos/2025/beach.jpg │  2400000 │
-│ photos/2026/snow.jpg  │  2100000 │
-│ photos/2025/hills.jpg │  1900000 │
-└───────────────────────┴──────────┘
+media-inventory: complete
+  source    {{workdir}}/media (whole tree)
+  listed    2026-12-01 10:01:02 to 10:01:03 UTC (0.1s)
+  contents  5 entries, 20 B; keys "empty/" .. "photos/cover.txt"
+  coverage  nothing unreadable; filtered: one_file_system; no exclusions
 ```
 
-A local tree's `key` is binary, since file names need not be UTF-8, so `try(decode(key))` reads it as text: a
-name that is not UTF-8 reads as NULL there instead of failing the query (plain `decode` refuses it), and `key`
-itself keeps its exact bytes. An object store's `key` is text already, so write `key`, and leave out `kind`,
-which only a local tree has. Each source's columns are in the [schema registry](dataset.md#schema-registry); every part
-of a dataset has every column of its schema.
+<a id="query-an-inventory-with-duckdb"></a>
 
-For the initial inventory, the glob is not enough in two cases. There, read the part list from `manifest.json`:
+## 2. Read the initial manifest's files
 
-- **The directory has no `manifest.json`.** Its run has not committed. An interrupted run's `data/` holds the
-  parts written so far, and a glob reads them as a partial listing without an error. `swath show DIR` says
-  whether a dataset is there and how complete it is ([below](#check-that-an-inventory-is-complete)).
-- **The dataset is in a bucket.** Its parts are under `data/RUN/ATTEMPT/`, and a run that was abandoned can
-  leave parts beside them that the manifest does not name ([a dataset in a bucket](dataset.md#a-dataset-in-a-bucket)).
+If `CURRENT` exists, a snapshot-aware reader must resolve it and honor each selected row range. Reading whole files can bring back a removed name or count rows twice. A malformed pointer stops the read. Before the initial manifest commits, loose parts can look like a successful partial query. In a bucket the parts are under `data/RUN/ATTEMPT/`. A copied or remote dataset can hold unlisted parts from other attempts. A glob works only if it selects exactly the nonempty initial manifest’s files, with no extra parts. [Manifest and publication](format/manifest.md).
 
+This Bash command checks for a pointer (including a dangling symlink), handles an empty committed listing and passes only the manifest's paths to DuckDB. The first query sorts ties by raw key. The second counts rows by kind, excluding directory lengths from the byte sum. Run it on the initial local directory you just checked.
+
+<!-- example: largest -->
 ```bash
-duckdb -c "
-  SET VARIABLE parts = (SELECT list('inventory/' || p.path)
-                        FROM (SELECT unnest(parts) AS p FROM read_json('inventory/manifest.json')));
-  SELECT try(decode(key)) AS key, size
-  FROM read_parquet(getvariable('parts'))
-  WHERE kind = 'file'
-  ORDER BY size DESC
-  LIMIT 5;"
+if [[ -e media-inventory/CURRENT || -L media-inventory/CURRENT ]]; then
+  echo 'Use a snapshot-aware reader for this listing.' >&2
+  exit 1
+fi
+parts=$(jq -er '.parts | arrays | length' media-inventory/manifest.json) || exit 1
+if [[ $parts == 0 ]]; then
+  echo 'No entries.'
+else
+  duckdb -csv -nullvalue NULL -c "
+    SET VARIABLE paths = (SELECT list('media-inventory/' || p.path)
+      FROM (SELECT unnest(parts) AS p FROM read_json('media-inventory/manifest.json')));
+    CREATE TEMP VIEW listed AS
+      SELECT * FROM read_parquet(getvariable('paths'), union_by_name = true);
+    SELECT try(decode(key)) AS name, size FROM listed
+    WHERE kind = 'file' ORDER BY size DESC NULLS LAST, key LIMIT 5;
+    SELECT kind, count(*) AS entries, sum(size) FILTER (WHERE kind <> 'dir') AS file_bytes
+    FROM listed GROUP BY kind ORDER BY kind;"
+fi
 ```
 
-This query reads the parts a local dataset's manifest lists and totals its rows by kind:
+<!-- example: largest-rows -->
+```text
+name,size
+photos/cover.txt,12
+notes.txt,4
+notes.txt.bak,4
+kind,entries,file_bytes
+dir,2,NULL
+file,3,20
+```
 
+A local key is binary. Plain `decode` fails on invalid UTF-8. With `try(decode(key))` the displayed name is SQL NULL and the original bytes remain available in `key`. For an object schema, select its text key directly and omit the local `kind` predicate. Reading by column name accommodates optional fields across parts. The file sum includes both names of a hard link. [Row schemas](dataset.md#schema-registry).
+
+## Check it worked
+
+The photo is 12 bytes. The two four-byte names refer to one file. SQL counts both names, while a [saved size total](guide/total-a-listing.md) can count that file once. A listed ETag carries provider-specific semantics. Consult the schema before using it in a comparison.
+
+<a id="reading-text-rows-in-duckdb"></a>
+
+### Read a text export
+
+For a JSONL export, DuckDB infers column types. If every row has null in one column, the inferred type can be JSON. Specify its type when filtering. For example, read a local `rows.jsonl` export containing `key` and `size`, keeping the base64 companion so a non-UTF-8 name survives.
+
+<!-- example: jsonl -->
 ```bash
-duckdb -c "
-  SET VARIABLE parts = (SELECT list('media-inventory/' || p.path)
-                        FROM (SELECT unnest(parts) AS p FROM read_json('media-inventory/manifest.json')));
-  SELECT kind, count(*) AS entries, sum(size) AS bytes
-  FROM read_parquet(getvariable('parts'), union_by_name = true)
-  GROUP BY kind ORDER BY kind;"
+duckdb -csv -nullvalue NULL -c "
+  SELECT key, key_base64, size FROM read_json('rows.jsonl')
+  ORDER BY size DESC, key;"
 ```
 
-`union_by_name = true` reads optional columns by name across parts.
+For a `rows.tsv` export of the same columns, disable quoting, name the tab delimiter and null marker, and undo Swath's escapes after splitting fields. This query reads a two-column export even when a name contains a literal backslash or tab.
 
-## pandas and Spark
-
-The same two forms read an inventory into pandas (with pyarrow installed) or Spark. pandas reads the directory
-of parts; a local tree's `key` arrives as `bytes`, decoded here for display:
-
-```python
-import pandas as pd
-
-df = pd.read_parquet("inventory/data/", columns=["key", "size", "kind"])
-files = df[df["kind"] == "file"].nlargest(5, "size")
-files["key"] = files["key"].str.decode("utf-8", errors="replace")
-print(files[["key", "size"]])
+<!-- example: text -->
+```bash
+duckdb -csv -c "
+  CREATE MACRO swath_unescape(s) AS
+    array_to_string(list_transform(string_split(s, '\\\\'),
+      lambda p: replace(replace(replace(p, '\t', chr(9)), '\n', chr(10)), '\r', chr(13))), '\\');
+  SELECT swath_unescape(key) AS name, size
+  FROM read_csv('rows.tsv', delim = '\t', quote = '', escape = '',
+                nullstr = '\N', header = true, types = {'key': 'VARCHAR', 'size': 'BIGINT'})
+  ORDER BY size DESC, key;"
 ```
 
-To read the initial inventory by manifest, use its list of parts:
+The macro leaves `\xHH` byte escapes in the text. In SQL, `contains(replace(key, '\\', ''), '\x')` detects those escapes before unescaping. Use JSONL's base64 companion for invalid UTF-8, or keep the exact binary Parquet column. [Text row formats](reference/text-rows.md).
 
-```python
-import json
-import pandas as pd
+## Next
 
-with open("inventory/manifest.json") as f:
-    parts = ["inventory/" + p["path"] for p in json.load(f)["parts"]]
-df = pd.concat(pd.read_parquet(p, columns=["key", "size", "kind"]) for p in parts)
-```
+- <a id="pandas-and-spark"></a>[Load these rows into a data frame](guide/read-in-python-or-spark.md).
+- [Read a refreshed listing with a snapshot-aware reader](../reader/README.md#the-inventory-view).
+- [Use a listing with Varve](guide/use-with-varve.md).
 
-Spark takes the same glob, or the manifest's list as paths. An object store's `key` is a string already:
+## To move: docs/results.md
 
-```python
-df = spark.read.parquet("logs-inventory/data/*.parquet")  # or spark.read.parquet(*parts)
-df.orderBy("size", ascending=False).select("key", "size").show(5)
-```
-
-## Check that an inventory is complete
+### Inspect initial coverage in SQL
 
 `swath show DIR` prints the coverage on one line; a program reads the same from the manifest:
 
+<!-- example: coverage-sql -->
 ```bash
 duckdb -c "SELECT c.complete, c.stop_reason, c.unreadable,
                   len(c.filters) AS filters, len(c.exclusions) AS exclusions
            FROM (SELECT extensions.swath.coverage AS c FROM read_json('inventory/manifest.json'))"
 ```
 
+<!-- example: coverage-sql-rows -->
 ```text
 ┌──────────┬──────────────┬────────────┬─────────┬────────────┐
 │ complete │ stop_reason  │ unreadable │ filters │ exclusions │
@@ -130,14 +143,16 @@ the filters it records, so check that `filters` and `exclusions` are empty, or t
 field as unknown, not as 0 ([the `swath` extension](dataset.md#the-swath-extension)). Listed ETags are not portable content hashes; check the
 provider's caveats in the [schema registry](dataset.md#schema-registry) before comparing inventories.
 
-## Verify a dataset
+## To move: docs/guide/verify-a-copy.md
+
+### Verify a dataset
 
 `swath show DIR` says what a dataset holds and how completely it covers its source. To check that a copied or
-moved dataset's parts are the bytes its manifest committed, run this in the directory that holds
-`manifest.json`, with `jq` and `sha256sum`. It checks the initial inventory. For a refreshed dataset, also check
-that `manifests/<sha256>.json` hashes to the digest `CURRENT` names, then check the parts that manifest lists:
+moved dataset's parts are the bytes its manifest committed in the initial layout (no `CURRENT`), run this from the parent of the copied `inventory` directory, with `jq` and `sha256sum`:
 
+<!-- example: verify-initial -->
 ```bash
+cd inventory
 jq -r '.parts[] | "\(.sha256)  \(.path)"' manifest.json | sha256sum -c
 ```
 

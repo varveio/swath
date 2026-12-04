@@ -1,8 +1,43 @@
 {
-  "legacy": [
-    "bash:7d78cf76fde1c07a14503428331f6348b88026b51b938ec68ff5ff6132297a65",
-    "text:b9ab1a3b8c89219ef7f671396c289d2ae05ba6f4b05782c6802eb1428cae67a1",
-    "text:da23bc51c56108aadde6075652e76cf4f2def54677e63072ca709e31651adbec",
-    "text:6cfec4fac2186dccf9d6165865dcdfb211dcbf5ec5d2913a1f32b0735671f561"
+  "cases": [
+    {
+      "id": "match",
+      "fixture": "empty",
+      "requires": "bash",
+      "setup": "mkdir -p media/photos media/empty\nprintf 'front cover\\n' > media/photos/cover.txt\nprintf 'cut\\n' > media/notes.txt\nln media/notes.txt media/notes.txt.bak\ntouch -t 202612041000.00 media/photos/cover.txt media/notes.txt"
+    },
+    {
+      "id": "names",
+      "from": "match",
+      "stream": "stdout"
+    },
+    {
+      "id": "save",
+      "fixture": "continue",
+      "requires": "bash",
+      "stdout": "{{display}}  storage   1 part, 3.67 KiB of Parquet (schema swath/local-entries/v1)\n",
+      "bindings": [
+        {
+          "name": "listed",
+          "type": "interval",
+          "shown": "2026-12-01 10:01:02 to 10:01:03 UTC"
+        },
+        {
+          "name": "listing-time",
+          "type": "elapsed",
+          "shown": "0.1s"
+        },
+        {
+          "name": "part-size",
+          "type": "size",
+          "shown": "3.67 KiB"
+        }
+      ]
+    },
+    {
+      "id": "scope",
+      "from": "save",
+      "stream": "stdout"
+    }
   ]
 }

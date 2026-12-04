@@ -1,0 +1,15 @@
+{
+  "cases": [
+    {
+      "id": "escapes",
+      "fixture": "empty",
+      "requires": "linux",
+      "setup": "mkdir media\ntouch media/ok \"media/$(printf '\\377')\""
+    },
+    {
+      "id": "encoded",
+      "from": "escapes",
+      "stream": "stdout"
+    }
+  ]
+}

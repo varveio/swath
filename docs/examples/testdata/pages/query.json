@@ -1,14 +1,75 @@
 {
-  "legacy": [
-    "bash:a1d74985660561e3f1fd8ef362c0bf04d97cdadfbd42ca85684c10023d116507",
-    "text:d8a08d41e78007a60958fdb72b49d117efb22031ba13b68d45dcf5b96b2e78da",
-    "bash:f1880e31e88af6d0c01a7f147af47114a00ac3f0d9e9d1df6dd59483759b6056",
-    "bash:ce98e45e891b2c80c1a6eb78be5e71f5af20a74d473a7141033b515750fb26a9",
-    "python:042a09db563bf485b8ef272221ba617706556cea1424beb038f7abf6d0b50b4e",
-    "python:857114e932cd61e3179d9dea5300355bf1448843de6ef2c481ad618a5338d58a",
-    "python:a790b1e94c92b344c943aa3f9e9c41cb3dbe69a2d7c1354989330d9ea3765c2b",
-    "bash:fdf0f9007ed6041bed4bcee5636595b64e28f73544d0ebd1ab1eaf94602b51eb",
-    "text:a22ef62ec9cd11540932d9723bebcaa132fe5d981e89ba663088b631d1b9118f",
-    "bash:0d70d2b2da9f459d46c55a6dc6e089bb5bab510a01a373d51a28aac7521aef44"
+  "cases": [
+    {
+      "id": "inspect",
+      "fixture": "empty",
+      "requires": "duckdb",
+      "stdout": "{{display}}  storage   1 part, 3.67 KiB of Parquet (schema swath/local-entries/v1)\n",
+      "bindings": [
+        {
+          "name": "listed",
+          "type": "interval",
+          "shown": "2026-12-01 10:01:02 to 10:01:03 UTC"
+        },
+        {
+          "name": "listing-time",
+          "type": "elapsed",
+          "shown": "0.1s"
+        },
+        {
+          "name": "part-size",
+          "type": "size",
+          "shown": "3.67 KiB"
+        }
+      ],
+      "setup": "mkdir -p media/photos media/empty\nprintf 'front cover\\n' > media/photos/cover.txt\nprintf 'cut\\n' > media/notes.txt\nln media/notes.txt media/notes.txt.bak\ntouch -t 202612041000.00 media/photos/cover.txt media/notes.txt\nswath list media --one-file-system --metadata stat -q -o media-inventory"
+    },
+    {
+      "id": "coverage",
+      "from": "inspect",
+      "stream": "stdout"
+    },
+    {
+      "id": "largest",
+      "fixture": "continue",
+      "requires": "duckdb",
+      "setup": "cp media-inventory/data/part-00000.parquet media-inventory/data/unlisted.parquet"
+    },
+    {
+      "id": "largest-rows",
+      "from": "largest",
+      "stream": "stdout"
+    },
+    {
+      "id": "jsonl",
+      "fixture": "empty",
+      "requires": "duckdb",
+      "setup": "mkdir media\nprintf a > 'media/slash\\name'\nprintf abc > \"media/$(printf 'with\\ttab')\"\nprintf ab > \"media/$(printf 'raw\\377')\"\nswath list media --columns key,size -q -o rows.jsonl\nswath list media --columns key,size -q -o rows.tsv",
+      "stdout": "key,key_base64,size\n\"with\ttab\",NULL,3\nNULL,cmF3/w==,2\nslash\\name,NULL,1\n"
+    },
+    {
+      "id": "text",
+      "fixture": "continue",
+      "requires": "duckdb",
+      "stdout": "name,size\n\"with\ttab\",3\nraw\\xff,2\nslash\\name,1\n"
+    },
+    {
+      "id": "coverage-sql",
+      "fixture": "media",
+      "requires": "duckdb",
+      "setup": "swath list media -q -o inventory"
+    },
+    {
+      "id": "coverage-sql-rows",
+      "from": "coverage-sql",
+      "stream": "stdout"
+    },
+    {
+      "id": "verify-initial",
+      "fixture": "media",
+      "requires": "linux",
+      "setup": "swath list media -q -o inventory",
+      "stdout": "data/part-00000.parquet: OK\n"
+    }
   ]
 }

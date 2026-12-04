@@ -1,0 +1,8 @@
+{
+  "date": "2026-11-18",
+  "build": "Transcript preserved in Swath c495dc2d81bb634bae0788140056b175c47ca250 (source date; run date and build not recorded)",
+  "command": "swath du media",
+  "output": "36.5 MiB !      6   100%  ████████████████████  2026-11-02 CET  media\n...\n4.00 KiB !      0   0.0%                                          (1 more)\n  36.5 MiB on disk in 6 files · 100 MiB of data\n! 1 directory could not be read (marked ! above); -v lists them\n  partial: 1 unreadable entry; 6 files, 6 directories, 36.5 MiB on disk in 0.0s\n",
+  "transcript": "docs/examples/testdata/evidence/totals/unreadable-tree.txt",
+  "sha256": "91a0fa7452da3a2acaceb0b145ca6e8331764d799caef4862c321fa18ef0c21f"
+}

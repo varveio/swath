@@ -1,0 +1,39 @@
+{
+  "cases": [
+    {
+      "id": "glob",
+      "fixture": "media",
+      "requires": "linux",
+      "exit": 2
+    },
+    {
+      "id": "regex",
+      "fixture": "media",
+      "requires": "linux",
+      "exit": 2
+    },
+    {
+      "id": "names-tier",
+      "fixture": "media",
+      "requires": "linux",
+      "exit": 2
+    },
+    {
+      "id": "class",
+      "fixture": "media",
+      "requires": "linux",
+      "exit": 2
+    },
+    {
+      "id": "prune",
+      "fixture": "empty",
+      "requires": "bash",
+      "setup": "mkdir -p media/photos\ntouch media/photos/cover.txt media/notes.txt"
+    },
+    {
+      "id": "counters",
+      "from": "prune",
+      "stream": "stdout"
+    }
+  ]
+}

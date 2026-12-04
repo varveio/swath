@@ -1,12 +1,22 @@
 {
-  "legacy": [
-    "bash:1ec27993685db04ccdae1804bd799631959ae4f48b48a100c849f6da165ddec2",
-    "text:c089f5f486a8a85885a21aba2537f515c34ee857712a493be80861c8471f9a90",
-    "text:d44f248c7682576232cf26df9e954f4eef5a81e11d3f990c4ab698ba0c14d850",
-    "text:4ddce1e35a9661d8678e8ae1b573db4df6c5c340a4b0653ebc1ccab5c20fde8c",
-    "sql:797804e47e6143c1fef659edfc3590161b93fe6d29e0d4d617ffa83eb6cd77d1",
-    "sql:79eadd81e3d35672a46ab84b6976156319cdac048671f75cc7f891316652f18d",
-    "text:e734bf174256b3d3c7d1884dfbf78e661cf9172c5623ded58fcf1928c27c9ff2",
-    "text:aec69ae318388bc35e3ab4c575fa8f144a01f43c195ee8e0a52f63c67d935d59"
+  "cases": [
+    {
+      "id": "rows",
+      "fixture": "empty",
+      "requires": "unix",
+      "setup": "mkdir -p media/photos media/empty\nprintf 'front cover\\n' > media/photos/cover.txt\nprintf 'cut\\n' > media/notes.txt\nln media/notes.txt media/notes.txt.bak\ntouch -t 202612041000.00 media/photos/cover.txt media/notes.txt"
+    },
+    {
+      "id": "preview",
+      "from": "rows",
+      "stream": "stdout"
+    },
+    {
+      "id": "export",
+      "fixture": "continue",
+      "requires": "unix",
+      "exists": "rows.tsv.gz",
+      "stdout": "size\tkey\n4\tnotes.txt\n4\tnotes.txt.bak\n12\tphotos/cover.txt\n"
+    }
   ]
 }

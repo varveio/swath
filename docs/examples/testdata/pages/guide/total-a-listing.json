@@ -1,0 +1,74 @@
+{
+  "cases": [
+    {
+      "id": "show",
+      "fixture": "empty",
+      "requires": "bash",
+      "stdout": "{{display}}  storage   1 part, 3.67 KiB of Parquet (schema swath/local-entries/v1)\n",
+      "bindings": [
+        {
+          "name": "listed",
+          "type": "interval",
+          "shown": "2026-12-01 10:01:02 to 10:01:03 UTC"
+        },
+        {
+          "name": "listing-time",
+          "type": "elapsed",
+          "shown": "0.1s"
+        },
+        {
+          "name": "part-size",
+          "type": "size",
+          "shown": "3.67 KiB"
+        }
+      ],
+      "setup": "mkdir -p media/photos media/empty\nprintf 'front cover\\n' > media/photos/cover.txt\nprintf 'cut\\n' > media/notes.txt\nln media/notes.txt media/notes.txt.bak\ntouch -t 202612041000.00 media/photos/cover.txt media/notes.txt\nswath list media --one-file-system --metadata stat -q -o media-inventory"
+    },
+    {
+      "id": "scope",
+      "from": "show",
+      "stream": "stdout"
+    },
+    {
+      "id": "subtree",
+      "fixture": "continue",
+      "requires": "bash",
+      "setup": "mv media moved",
+      "stderr": "swath: totals of the dataset media-inventory, not a live listing: {{workdir}}/media as listed 2026-12-01 10:01:03 UTC (0 seconds ago); complete; filtered: one_file_system\n",
+      "bindings": [
+        {
+          "name": "finished",
+          "type": "local-timestamp",
+          "shown": "2026-12-01 10:01:03"
+        },
+        {
+          "name": "age",
+          "type": "seconds-ago",
+          "shown": "0 seconds ago"
+        }
+      ]
+    },
+    {
+      "id": "figures",
+      "from": "subtree",
+      "stream": "stdout"
+    },
+    {
+      "id": "depth",
+      "fixture": "continue",
+      "requires": "bash"
+    },
+    {
+      "id": "depth-rows",
+      "from": "depth",
+      "stream": "stdout"
+    },
+    {
+      "id": "partial",
+      "fixture": "empty",
+      "requires": "linux",
+      "setup": "mkdir -p media/private\nprintf x > media/readable\nchmod 000 media/private\ncode=0\nswath list media -q -o partial 2>listing.stderr || code=$?\ntest \"$code\" = 3\ntest \"$(cat listing.stderr)\" = 'swath: 1 entry could not be read and is missing from the output'\nchmod 700 media/private",
+      "exit": 3
+    }
+  ]
+}
