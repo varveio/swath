@@ -41,7 +41,7 @@ in `.tsv` is instead a key list loaded into memory (one object per line: key, si
 ETag, storage class, owner id, owner display name, checksum algorithm, checksum type; fields percent-escaped,
 `\N` for null), for tests and for listings that have no Parquet form; `bench/replaydiff -dump-tsv` writes one.
 
-`swath-replay --version` prints `swath-replay VERSION (REVISION)`, then the website's address on a line of its own.
+`swath-replay --version` prints `swath-replay VERSION (REVISION)`.
 
 `swath-replay sort-fixture --capture PATH --output DIR [--key-limit N]` turns an unsorted capture (one Parquet
 part in the 13-column canonical schema, or a directory of `*.parquet` parts) into a sorted SeekParquet dataset

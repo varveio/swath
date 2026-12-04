@@ -78,7 +78,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	case "sort-fixture":
 		return sortFixture(args[1:], stdout, stderr)
 	case "version", "-version", "--version", "-V":
-		fmt.Fprintf(stdout, "%s\n%s\n", version(), buildinfo.Homepage)
+		fmt.Fprintln(stdout, version())
 		return nil
 	case "help", "-h", "-help", "--help":
 		usage(stdout)
