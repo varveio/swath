@@ -11,7 +11,7 @@
       "requires": "unix",
       "setup": "touch -t 202612041000.00 media/photos/cover.txt media/notes.txt",
       "exists": "media-inventory/manifest.json",
-      "stderr": "  complete: 5 entries, 20 B in 0.0s → media-inventory (1 part, 3.67 KiB)\n  next: swath show media-inventory · swath du --from-dataset media-inventory\n",
+      "stderr": "  complete: 5 entries, 20 B in 0.0s \u2192 media-inventory (1 part, 3.67 KiB)\n  next: swath show media-inventory \u00b7 swath du --from-dataset media-inventory\n",
       "bindings": [
         {
           "name": "part-size",
@@ -63,7 +63,7 @@
         24
       ],
       "shell": "bash",
-      "stdout": "swath: totals of the dataset media-inventory, not a live listing: {{workdir}}/media as listed 2026-12-01 10:01:03 UTC (0 seconds ago); complete; filtered: one_file_system\n{{display}}",
+      "stdout": "swath: totals of the dataset media-inventory, not a live listing: {{workdir}}/media as listed 2026-12-01 10:01:03 UTC (0 seconds ago); complete; filtered: one_file_system\nsize  files  dirs  newest (UTC)         path\n16 B      2     2  2026-12-04 10:00:00  media-inventory (total)\n{{display}}",
       "bindings": [
         {
           "name": "finished",
@@ -87,9 +87,44 @@
       "id": "total-rows",
       "from": "saved-total",
       "stream": "stdout"
+    },
+    {
+      "id": "pipe-total",
+      "fixture": "continue",
+      "requires": "unix",
+      "stderr": "swath: totals of the dataset media-inventory, not a live listing: {{workdir}}/media as listed 2026-12-01 10:01:03 UTC (0 seconds ago); complete; filtered: one_file_system\n",
+      "bindings": [
+        {
+          "name": "finished",
+          "type": "local-timestamp",
+          "shown": "2026-12-01 10:01:03"
+        },
+        {
+          "name": "pipe-age",
+          "type": "seconds-ago",
+          "shown": "0 seconds ago"
+        }
+      ]
+    },
+    {
+      "id": "bare-saved-total",
+      "fixture": "empty",
+      "requires": "unix",
+      "setup": "mkdir media\nswath list media --metadata names -q -o media-inventory",
+      "stderr": "swath: totals of the dataset media-inventory, not a live listing: {{workdir}}/media as listed 2026-12-01 10:01:03 UTC (0 seconds ago); complete\n",
+      "bindings": [
+        {
+          "name": "finished",
+          "type": "local-timestamp",
+          "shown": "2026-12-01 10:01:03"
+        },
+        {
+          "name": "age",
+          "type": "seconds-ago",
+          "shown": "0 seconds ago"
+        }
+      ],
+      "stdout": "row_type\tdepth\tobjects\tdirs\tsize\tsize_missing\tallocated_bytes\tallocated_bytes_missing\tmax_last_modified\tprimary\tsort\tlinks_once\tprefix\ntotal\t0\t0\t0\t0\t0\t0\t0\t\\N\tsize\tname\tfalse\t\n"
     }
-  ],
-  "legacy": [
-    "bash:7c4469770c6225d0e2d25a9874ca902c2d88f526a32355ace85b9200d3d91a39"
   ]
 }

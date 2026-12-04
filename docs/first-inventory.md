@@ -33,7 +33,7 @@ Swath reads the entries under `media` on this filesystem. It writes their names,
 swath list media --one-file-system --metadata stat -o media-inventory
 ```
 
-Wait for the closing line that starts with `complete` and counts five entries. The new directory holds sorted Parquet parts and the `manifest.json` that commits them as a Swath dataset. Keep the manifest and parts together when you copy the directory. See [Swath dataset format](dataset.md).
+Wait for the closing line that starts with `complete` and counts five entries. The new directory is a Swath dataset: it holds sorted Parquet parts and the `manifest.json` that commits them, in the SeekParquet format with a registered Swath schema and Swath metadata. Keep the manifest and parts together when you copy the directory. See [Swath dataset format](dataset.md).
 
 <a id="4-look-at-what-you-saved"></a>
 
@@ -67,13 +67,20 @@ Read the saved file lengths with `--apparent-size`. A depth of zero gives you on
 swath du --from-dataset media-inventory --apparent-size -d 0
 ```
 
-On a terminal, the last three lines look like this. The time and space on disk depend on your files and filesystem.
+On a 100-column terminal the total is on the last line. The table above it gives the size, file and directory counts, newest file time and path. The time heading is `last_modified` in 0.4.0 and `newest` from 0.5.0 (including 0.5.0-rc.1). Allocation depends on your filesystem and Swath version.
 
 <!-- example: total-rows -->
 ```text
-size  files  dirs  newest (UTC)         path
-16 B      2     2  2026-12-04 10:00:00  media-inventory (total)
   16 B in 2 files · 16.0 KiB on disk
+```
+
+In a pipe, Swath writes a TSV header. Select the `row_type`, `objects` (files here), `dirs` and `size` columns to check the same figures in bytes.
+
+<!-- example: pipe-total -->
+```console
+$ swath du --from-dataset media-inventory --apparent-size -d 0 | cut -f1,3-5
+row_type	objects	dirs	size
+total	2	2	16
 ```
 
 ## Check it worked
@@ -96,6 +103,7 @@ The total is 16 B for two files and two directories. The saved rows identify the
 
 The saved inventory gives the totals without walking the tree:
 
+<!-- example: bare-saved-total -->
 ```bash
 swath du --from-dataset media-inventory
 ```

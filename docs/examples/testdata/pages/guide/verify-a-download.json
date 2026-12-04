@@ -1,0 +1,24 @@
+{
+  "cases": [
+    {
+      "id": "checksum-unix",
+      "fixture": "empty",
+      "requires": "unix",
+      "setup": "release=swath-0.4.0-linux-amd64\nmkdir \"$release\"\ncp \"$(command -v swath)\" \"$release/swath\"\ntar -czf \"$release.tar.gz\" \"$release\"\nshasum -a 256 \"$release.tar.gz\" > SHA256SUMS",
+      "stdout": "swath-0.4.0-linux-amd64.tar.gz: OK\n"
+    },
+    {
+      "id": "checksum-windows",
+      "fixture": "empty",
+      "requires": "pwsh",
+      "setup": "pwsh -NoProfile -Command '$ErrorActionPreference = \"Stop\"; $archive = \"swath-0.4.0-windows-amd64.zip\"; Compress-Archive (Get-Command swath.exe).Source $archive; $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant(); \"$hash  $archive\" | Set-Content SHA256SUMS'",
+      "stdout": "OK\n"
+    }
+  ],
+  "generated": [
+    "windows-download",
+    "release-signature",
+    "release-attestation",
+    "unix-download"
+  ]
+}
