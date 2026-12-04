@@ -1,34 +1,52 @@
 {
   "cases": [
     {
+      "id": "linux-install",
+      "fixture": "empty",
+      "requires": "linux",
+      "setup": "arch=$(uname -m | sed \"s/x86_64/amd64/; s/aarch64/arm64/\")\nrelease=\"swath-0.4.0-linux-$arch\"\nmkdir -p \"stage/$release\"\ncp \"$(command -v swath)\" \"stage/$release/swath\"\ntar -C stage -czf \"$release.tar.gz\" \"$release\"\nln -s \"$HOME/.local\" installed",
+      "exists": "installed/bin/swath"
+    },
+    {
+      "id": "mac-install",
+      "fixture": "empty",
+      "requires": "darwin",
+      "setup": "arch=$(uname -m | sed \"s/x86_64/amd64/; s/aarch64/arm64/\")\nrelease=\"swath-0.4.0-darwin-$arch\"\nmkdir -p \"stage/$release\"\ncp \"$(command -v swath)\" \"stage/$release/swath\"\ntar -C stage -czf \"$release.tar.gz\" \"$release\"\nln -s \"$HOME/.local\" installed",
+      "exists": "installed/bin/swath",
+      "carry": [
+        "release"
+      ]
+    },
+    {
+      "id": "mac-quarantine",
+      "fixture": "continue",
+      "requires": "darwin",
+      "setup": "arch=$(uname -m | sed s/x86_64/amd64/)\nxattr -w com.apple.quarantine \"0081;00000000;Fixture;\" \"swath-0.4.0-darwin-$arch/swath\"",
+      "exists": "installed/bin/swath"
+    },
+    {
+      "id": "windows-install",
+      "fixture": "empty",
+      "requires": "pwsh",
+      "setup": "pwsh -NoProfile -Command '$ErrorActionPreference = \"Stop\"; $dir = \"swath-0.4.0-windows-amd64\"; New-Item -ItemType Directory $dir | Out-Null; Copy-Item (Get-Command swath.exe).Source \"$dir/swath.exe\"; Compress-Archive $dir \"$dir.zip\"; Remove-Item \"$dir/swath.exe\"; Remove-Item $dir'\npwsh -NoProfile -Command '$d = Join-Path $env:USERPROFILE \"AppData/Local\"; New-Item -ItemType Directory -Force $d | Out-Null; New-Item -ItemType Junction -Path installed -Target $d | Out-Null'",
+      "exists": "installed/Programs/swath/swath.exe"
+    },
+    {
+      "id": "path",
+      "fixture": "empty",
+      "requires": "unix"
+    },
+    {
+      "id": "installed-version",
+      "evidence": "docs/examples/testdata/evidence/install/version.json"
+    },
+    {
       "id": "load-bash-completion",
-      "digest": "bash:27bc5867a94cf18b16a11c5b6fa856a6179a818afbcc213715a8779dfbed664a",
       "fixture": "empty",
       "requires": "bash"
     }
   ],
-  "legacy": [
-    "bash:d9015affb0b96c6d4a795493f6dfd35803bcf02d807cf3fe375d5a6c400ab06d",
-    "bash:16089404052d7c55dacf67158da70c1686c0962cad821f94773a8fdb95e358bf",
-    "text:2deb1c23b7fc690339f1072ff410988c0d345aa529016b8a5141e728c742a4e4",
-    "bash:e8f65c85b848fdff88297de8dac3cc1eb5f9b6bbbd2ae46333fc54018786cfd5",
-    "bash:b10cc93db34cd70ca93cd59b4a795281b358e1be349433a0dcd42f17e9b4baed",
-    "powershell:1f3d56fb7d4497f1a5ba937ab8fac5f54adc4fb869246c9a641d907b55378ea1",
-    "bash:54ca60e81c268e655c9e9d3ea91b0d76831df9a29d996975fa67e5eda2ca65cf",
-    "powershell:54bc39b795341b265ac561f0674bcf9f4264136b677c9629ddadda5b9f4e8e3b",
-    "bash:301df813d7b9edd94d35bea1f9c3a4c56f192241d09d7da203e4295b32ffbd90",
-    "bash:1e3fee3c758a93a4f4b691f794239ec35e7fa3151dcb061078ec979dcbc115f9",
-    "powershell:1acc02233bc5635ae38af083c1ea79d10be58ed42a46795afcfea55e4927a380",
-    "bash:68fe176a7502e20156bd3c794582dfdfbed7a2cffb21aad1229c6c569b0d32da",
-    "powershell:60fc0a0efdbaf0255ffeea34fde01234ee6cd07255e54f3384d4d46b4dd388c5",
-    "bash:0470a25306a8ed1200a2c22216eec8aafc9a7e2c9d2267ac88bf47f8fd4a7473",
-    "powershell:f9de2d731000420980c93522cee67e51997d715922dfbe9fa3978d55accb1ba8",
-    "bash:1b1135827d9598c97081ce812236afc30d4b15602e4d94a90ce0a4a5dd9c8fed",
-    "powershell:a20328375e4b5c55d2fa34e5c12faa2cf60066a323ec3c98eb781a1ee7b78a4b",
-    "bash:7bb4be0f460badac801aaf729cff7b7f713353ea8eec945bd50cefcd64acbd81",
-    "bash:b0ae7a863d3f0a0036833a9f4f9d908b504a279e874c08156d448d438352ed1c",
-    "bash:371d37bf1fab1950c2522dacbc7ed35e3713523f1e042404030d9756fc3cb38a",
-    "bash:766bc4475ded1aa29554e2abc7f6fcd7013394f6118fd1441911f626425275cd",
-    "bash:f3418723e22bd510121cc497939592ce362f20486bed6267ff3669c5ddf0c053"
+  "generated": [
+    "homebrew-install"
   ]
 }

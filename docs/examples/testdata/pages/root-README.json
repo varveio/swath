@@ -1,7 +1,31 @@
 {
-  "legacy": [
-    "bash:770b5d98dead966cab8366ffa36880128ea8402f4329c8868262878c4bdf7971",
-    "bash:caddc048cce6c1c6050685faae12526007f5f2f90b89868755406299ee468ea9",
-    "bash:5b71a4116fe66986d5dacde5a2e7c999bd1129722f662e58383d38c6e38890c6"
+  "cases": [
+    {
+      "id": "local",
+      "fixture": "empty",
+      "requires": "sh"
+    },
+    {
+      "id": "save",
+      "requires": "duckdb",
+      "fixture": "empty",
+      "setup": "mkdir media\nprintf 'cut\\n' > media/notes.txt",
+      "exists": "media-inventory/manifest.json"
+    },
+    {
+      "id": "verdict",
+      "from": "save",
+      "stream": "stdout"
+    },
+    {
+      "id": "sql",
+      "fixture": "continue",
+      "requires": "duckdb"
+    },
+    {
+      "id": "groups",
+      "from": "sql",
+      "stream": "stdout"
+    }
   ]
 }

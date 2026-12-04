@@ -1,6 +1,27 @@
 {
   "cases": [
     {
+      "id": "unreadable-total",
+      "fixture": "empty",
+      "requires": "linux",
+      "setup": "mkdir -p media/private\nprintf 'cut\\n' > media/notes.txt\nchmod 000 media/private",
+      "exit": 3,
+      "exists": "totals.tsv",
+      "stderr": "{{display}}  partial: 1 unreadable entry; 1 file, 1 directory, 4 B in 0.0s\n",
+      "bindings": [
+        {
+          "name": "elapsed",
+          "type": "elapsed",
+          "shown": "0.0s"
+        }
+      ]
+    },
+    {
+      "id": "unreadable-warning",
+      "from": "unreadable-total",
+      "stream": "stderr"
+    },
+    {
       "id": "filter",
       "fixture": "empty",
       "requires": "sh",
@@ -27,6 +48,17 @@
     {
       "id": "coverage",
       "from": "filter",
+      "stream": "stdout"
+    },
+    {
+      "id": "coverage-sql",
+      "fixture": "empty",
+      "requires": "duckdb",
+      "setup": "mkdir media\ndd if=/dev/zero of=media/photo.jpg bs=1024 count=1 2>/dev/null\nprintf 'note\\n' > media/notes.txt\nswath list media --min-size 1KiB -q -o media-inventory"
+    },
+    {
+      "id": "coverage-fields",
+      "from": "coverage-sql",
       "stream": "stdout"
     }
   ]

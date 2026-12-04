@@ -1,0 +1,244 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+// Package installation checks the install pages' release and build examples that
+// need the checkout, a versioned workflow identity or the docs job's Docker engine.
+package installation
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/varveio/swath/docs"
+	"github.com/varveio/swath/docs/internal/manual"
+)
+
+func read(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func block(t *testing.T, page, marker string) string {
+	t.Helper()
+	body := read(t, docs.Path(t, page))
+	lines := strings.Split(body, "\n")
+	_, fences, err := manual.Markdown(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range fences {
+		if f.Marker == marker || (f.Line > 1 && lines[f.Line-2] == "<!-- "+marker+":begin -->") {
+			return f.Body
+		}
+	}
+	t.Fatalf("%s missing from %s", marker, page)
+	return ""
+}
+
+func run(t *testing.T, dir string, env []string, args ...string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+	cmd.Dir = dir
+	home := t.TempDir()
+	cmd.Env = []string{
+		"PATH=" + filepath.Join(runtime.GOROOT(), "bin") + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"HOME=" + home, "USERPROFILE=" + home, "TMPDIR=" + home, "TEMP=" + home, "TMP=" + home,
+		"LC_ALL=C", "TZ=UTC", "GOTOOLCHAIN=local", "GOTELEMETRY=off", "GIT_TERMINAL_PROMPT=0",
+	}
+	if runtime.GOOS == "windows" {
+		cmd.Env = append(cmd.Env, "SystemRoot="+os.Getenv("SystemRoot"))
+	}
+	cmd.Env = append(cmd.Env, env...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	b, err := cmd.Output()
+	if err != nil || stderr.Len() != 0 {
+		t.Fatalf("%s: %v\nstdout: %s\nstderr: %s", args[0], err, b, stderr.String())
+	}
+	return string(b)
+}
+
+func TestDocsReleaseVerification(t *testing.T) {
+	repo := filepath.Dir(docs.Path(t, "."))
+	var channel struct{ Version string }
+	if err := json.Unmarshal([]byte(read(t, filepath.Join(repo, "site/static/data/channel.json"))), &channel); err != nil {
+		t.Fatal(err)
+	}
+	// Expand the release maintainer's tested commands for the selected channel.
+	// Flatten shell continuations so the same command also works in PowerShell.
+	recipe := strings.ReplaceAll(read(t, filepath.Join(repo, "RELEASING.md")), " \\\n  ", " ")
+	for _, line := range []string{"TAG=v" + channel.Version, `IDENTITY="https://github.com/varveio/swath/.github/workflows/release.yml@refs/tags/${TAG}"`, "ISSUER=https://token.actions.githubusercontent.com"} {
+		if !strings.Contains(recipe, "\n"+line+"\n") {
+			t.Fatalf("release recipe no longer defines %s", line)
+		}
+	}
+	_, upgrade, ok := strings.Cut(recipe, "brew update && brew upgrade ")
+	formula, _, hasCheck := strings.Cut(upgrade, " && swath --version   # brew install the first time")
+	if !ok || !hasCheck || block(t, "install.md", "homebrew-install") != "brew install "+formula+"\n" {
+		t.Fatal("Homebrew install must select the release tap's lister formula")
+	}
+
+	const page = "guide/verify-a-download.md"
+	identity := "https://github.com/varveio/swath/.github/workflows/release.yml@refs/tags/v" + channel.Version
+	archive := "swath-" + channel.Version + "-linux-amd64.tar.gz"
+	for marker, prefix := range map[string]string{
+		"release-signature": "cosign verify-blob ", "release-attestation": "gh attestation verify " + archive + " ",
+	} {
+		_, tail, ok := strings.Cut(recipe, "\n"+prefix)
+		if !ok {
+			t.Fatalf("missing release recipe %q", prefix)
+		}
+		line, _, _ := strings.Cut(tail, "\n")
+		want := strings.NewReplacer(`"$IDENTITY"`, identity, `"$ISSUER"`, "https://token.actions.githubusercontent.com", archive, `"$archive"`).Replace(prefix+line) + "\n"
+		if got := block(t, page, marker); got != want {
+			t.Fatalf("%s: want release command\n%s\ngot\n%s", marker, want, got)
+		}
+	}
+
+	// Use the actual native downloader against local files. Keep its public
+	// URL and filenames checked even on platforms without PowerShell.
+	body := block(t, page, "windows-download")
+	url := "https://github.com/varveio/swath/releases/download/v" + channel.Version
+	winArchive := "swath-" + channel.Version + "-windows-amd64.zip"
+	if !strings.HasPrefix(body, fmt.Sprintf("$Url = %q\n$Archive = %q\n", url, winArchive)) {
+		t.Fatalf("download does not select the offered Windows archive")
+	}
+	if runtime.GOOS == "windows" {
+		dir := t.TempDir()
+		server := filepath.Join(dir, "release")
+		if err := os.Mkdir(server, 0700); err != nil {
+			t.Fatal(err)
+		}
+		files := []string{winArchive, "SHA256SUMS", "SHA256SUMS.sigstore.json"}
+		for _, name := range files {
+			if err := os.WriteFile(filepath.Join(server, name), []byte(name), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		run(t, dir, nil, "pwsh", "-NoProfile", "-NonInteractive", "-Command", strings.Replace(body, url, "file:///"+filepath.ToSlash(server), 1))
+		for _, name := range files {
+			if read(t, filepath.Join(dir, name)) != name {
+				t.Fatalf("wrong downloaded bytes for %s", name)
+			}
+		}
+	}
+}
+
+// A checksum on a different archive must never stand in for the selected one.
+func TestDocsMissingArchive(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		return
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "other.tar.gz"), []byte("different archive"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	row := run(t, dir, nil, "sha256sum", "other.tar.gz")
+	if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(row), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "bash", "-ec", block(t, "guide/verify-a-download.md", "checksum-unix"))
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if status, ok := err.(*exec.ExitError); !ok || status.ExitCode() != 1 || len(out) != 0 {
+		t.Fatalf("missing selected row: want silent exit 1, got %v, %q", err, out)
+	}
+}
+
+func TestDocsSourceBuild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		return // The documented build uses a POSIX shell.
+	}
+	repo := filepath.Dir(docs.Path(t, "."))
+	dir := t.TempDir()
+	// Clone HEAD locally. The recipe can write its advertised relative output
+	// and the script can obtain its normal VCS stamp without dirtying a user tree.
+	run(t, dir, nil, "git", "clone", "--quiet", "--shared", "--no-checkout", repo, "source")
+	src := filepath.Join(dir, "source")
+	run(t, src, nil, "git", "checkout", "--quiet", "--detach", "HEAD")
+	rev := strings.TrimSpace(run(t, src, nil, "git", "rev-parse", "HEAD"))
+	cachePaths, err := exec.CommandContext(t.Context(), "go", "env", "-json", "GOCACHE", "GOMODCACHE").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var caches struct{ GOCACHE, GOMODCACHE string }
+	if err := json.Unmarshal(cachePaths, &caches); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"GOWORK=off", "GOPROXY=off", "GOCACHE=" + caches.GOCACHE, "GOMODCACHE=" + caches.GOMODCACHE}
+	body := block(t, "guide/build-from-source.md", "build-lister")
+	if got := run(t, src, env, "sh", "-ec", body); got != "swath devel ("+rev+")\n" {
+		t.Fatalf("build and version check printed %q", got)
+	}
+
+	if runtime.GOOS == "linux" && os.Getenv("SWATH_REQUIRE_DOC_EXAMPLES") == "1" {
+		t.Run("container", func(t *testing.T) { checkContainer(t, filepath.Join(src, "swath")) })
+	}
+}
+
+// Import the just-built static executable into a disposable local image.
+// There is no registry lookup. The release workflow owns the published image.
+func checkContainer(t *testing.T, bin string) {
+	dir := t.TempDir()
+	env := []string{"TZ=UTC"}
+	if err := os.MkdirAll(filepath.Join(dir, "opt/swath"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	run(t, dir, env, "cp", bin, "opt/swath/swath")
+	id := strings.TrimSpace(run(t, dir, env, "bash", "-eo", "pipefail", "-c",
+		`tar cf - opt | docker image import --change 'ENTRYPOINT ["/opt/swath/swath"]' --change 'USER 65532:65532' -`))
+	defer run(t, dir, env, "docker", "image", "rm", id)
+	const page = "guide/run-the-container.md"
+	const releaseImage = "ghcr.io/varveio/swath:0.4.0"
+	pin := block(t, page, "container-pin")
+	if strings.Count(pin, releaseImage) != 1 {
+		t.Fatalf("image selection must name %s", releaseImage)
+	}
+	// Resolve the fixture image instead of looking up or retagging a release.
+	selected := run(t, dir, env, "bash", "-ec", strings.Replace(pin, releaseImage, id, 1)+`printf '%s' "$image"`)
+	if selected != id {
+		t.Fatalf("image inspect selected %q, want imported digest %q", selected, id)
+	}
+	env = append(env, "image="+selected)
+	if err := os.Mkdir(filepath.Join(dir, "media"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "media/notes.txt"), []byte("cut\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// Stage through the engine: CI and a devcontainer can have distinct /tmp
+	// directories even when they use a local Docker socket.
+	if err := os.Mkdir(filepath.Join(dir, "out"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	holder := strings.TrimSpace(run(t, dir, env, "docker", "create",
+		"-v", filepath.Join(dir, "media")+":/source", "-v", filepath.Join(dir, "out")+":/result", id, "--version"))
+	defer run(t, dir, env, "docker", "rm", holder)
+	run(t, dir, env, "docker", "cp", "media/notes.txt", holder+":/source/notes.txt")
+
+	if out := run(t, dir, env, "bash", "-ec", block(t, page, "container-list")); out != "" {
+		t.Fatalf("unexpected list output: %s", out)
+	}
+	got := run(t, dir, env, "bash", "-ec", block(t, page, "container-show"))
+	run(t, dir, env, "docker", "cp", holder+":/result/media-inventory", "received")
+	want := run(t, dir, env, bin, "show", "received")
+	want = strings.Replace(want, "received:", "/out/media-inventory:", 1)
+	if got != want || !strings.Contains(got, "/out/media-inventory: complete\n  source    /data (whole tree)\n") ||
+		!strings.Contains(got, "  contents  1 entry, 4 B; keys \"notes.txt\" .. \"notes.txt\"\n  coverage  nothing unreadable; no filters; no exclusions\n") {
+		t.Fatalf("container show:\n%shost show:\n%s", got, want)
+	}
+}

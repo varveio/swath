@@ -1,0 +1,13 @@
+{
+  "cases": [
+    {
+      "id": "install-built",
+      "fixture": "empty",
+      "requires": "unix",
+      "setup": "cp \"$(command -v swath)\" ./swath"
+    }
+  ],
+  "generated": [
+    "build-lister"
+  ]
+}

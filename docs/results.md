@@ -10,11 +10,11 @@ read.
 
 ### Scope
 
-A local directory listing covers the entries below the directory you named. Swath records symbolic
-links as entries and never follows them. It normally descends into mounted filesystems. The
+A local directory listing covers the entries below the directory you named. Below the root, Swath records symbolic
+links as entries without descending through them. It normally descends into mounted filesystems. The
 `--one-file-system` filter limits that walk.
 
-For an object store, the scope can be a string prefix. The prefix `logs` includes keys under both
+Check the selected manifest’s `source` and `scope`. A `scope.kind` of `whole` identifies the whole source. For an object store, the scope can be a string prefix. The prefix `logs` includes keys under both
 `logs/` and `logs-old/`. Use `logs/` to leave out `logs-old/`.
 
 <a id="check-that-an-inventory-is-complete"></a>
@@ -32,10 +32,28 @@ If Swath cannot open a directory below the root, the directory's name can still 
 contents are missing. One unreadable directory can therefore hide many files. If the root itself cannot
 be opened, listing fails with exit 1.
 
-Swath normally names up to five unreadable entries on stderr. It commits the rows it could read and
-exits 3. Opening that dataset with `swath show` succeeds and prints a partial verdict.
+On a normal dataset run, Swath names up to five unreadable entries on stderr. It commits the rows it could read, prints their verdict and exits 3. Opening that dataset with `swath show` succeeds and prints a partial verdict.
 
-Totals from those rows are lower bounds. A `swath diag list` sample stopped by `--max-keys`
+Totals from those rows are lower bounds. An unreadable directory still contributes one directory to its parent, but none of its children or their bytes. In a fixed-depth table, its size and counts display as `-`, versus zero for an empty directory’s file count. In TSV and JSONL those counts and byte figures are null.
+
+For example, if `media/private` cannot be opened, the other totals still go to the output file. This command writes or replaces `totals.tsv` and exits 3 in that case.
+
+<!-- example: unreadable-total -->
+```bash
+swath du --apparent-size -d 1 media > totals.tsv
+```
+
+<!-- example: unreadable-warning -->
+```text
+swath: warning: unreadable entries:
+  private: permission denied
+```
+
+The tree view marks affected sums with `!`. For one unreadable directory it reports `! 1 directory could not be read (marked ! above); -v lists them`. Verbose output in the tree view names paths relative to the source.
+
+Quiet mode suppresses the closing summary. For one entry the warning is `swath: 1 entry could not be read and is missing from the output`. For several, it reads `swath: N entries could not be read and are missing from the output`, with the count in place of `N`. Restore access and list the directory again. [Troubleshoot unreadable entries](troubleshooting.md#entries-could-not-be-read).
+
+A `swath diag list` sample stopped by `--max-keys`
 (`partial: --max-keys reached`) is also partial even if every sampled entry was readable.
 
 An entry can vanish between reading its parent and opening it or checking its metadata. That leaves
@@ -53,7 +71,7 @@ The run report records the verdict in `outcome.complete` and the count in `outco
 [Run report](reference/run-report.md).
 
 When reading an older manifest, treat a missing or null coverage field as unknown. A missing
-filter list cannot establish that all rows were selected.
+filter list cannot establish that all rows were selected. A program can read `complete`, `stop_reason`, `unreadable`, `filters` and `exclusions` together under `extensions.swath.coverage`. When comparing inventories, check the provider’s [schema](dataset.md#schema-registry) before interpreting an ETag as a content hash.
 [Listing metadata](dataset.md#the-swath-extension).
 
 ### Observation time
@@ -82,6 +100,22 @@ is absent.
 ```text
   contents  1 entry, 1.00 KiB; keys "photo.jpg" .. "photo.jpg"
   coverage  nothing unreadable; filtered: min_size=1KiB; no exclusions
+```
+
+For this initial listing, DuckDB can read the verdict and the counts of filters and exclusions directly from the committed manifest. The one filter explains how the listing can be complete with just the photo.
+
+<!-- example: coverage-sql -->
+```sh
+duckdb -csv -c "SELECT c.complete, c.stop_reason, c.unreadable,
+       len(c.filters) AS filters, len(c.exclusions) AS exclusions
+  FROM (SELECT extensions.swath.coverage AS c
+        FROM read_json('media-inventory/manifest.json'))"
+```
+
+<!-- example: coverage-fields -->
+```text
+complete,stop_reason,unreadable,filters,exclusions
+true,end_of_scope,0,1,0
 ```
 
 ## What it does not do

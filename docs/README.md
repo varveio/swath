@@ -1,50 +1,26 @@
 # Swath documentation
 
-Swath lists object stores and filesystems in parallel, prints size totals and text rows, and writes sorted
-Parquet inventories. Releases are published on the [releases page](https://github.com/varveio/swath/releases)
-([Install](install.md)).
+Start with a directory you can read. [Install Swath](install.md), then [save your first inventory](first-inventory.md) and [check what the listing covers](results.md).
 
-**Start**
+## Daily use
 
-- [Start here](start-here.md): pick a job, and when Swath fits.
-- [Install](install.md): release binaries and their verification, the container image, a source build.
-- [Your first inventory](first-inventory.md): save, inspect and total a local inventory.
-- [Understand your results](results.md): scope, sizes, coverage, observation time, live and saved results.
+- [Choose a job](start-here.md) for a live total, a row stream or a saved inventory.
+- [Find where the space went](totals.md) in a directory or bucket, or [total a saved listing](totals.md#totals-from-a-saved-dataset).
+- [Choose a source](sources/README.md) and check its addresses, credentials, permissions and limits.
+- [Filter a listing](filters.md) and [export rows](output.md) for a script.
+- [Query an inventory](query.md) with DuckDB or load its rows into pandas or Spark.
 
-**Use**
+## Long runs and recovery
 
-- [Sources](sources/README.md): Amazon S3 and S3-compatible stores, Google Cloud Storage, Azure Blob Storage, Vercel Blob, and local
-  and mounted filesystems: URLs, credentials, permissions, endpoints, requests.
-  - [Check an S3 implementation's listing](sources/s3check.md): `swath-s3check`, for those who build or run an
-    S3-compatible store, and [the stores checked so far](sources/s3-compatible.md).
-- [Output](output.md): text rows (table, TSV, JSONL), the fields of `swath du`'s rows, reading them in DuckDB,
-  when to write a dataset.
-- [Total a source](totals.md): `swath du`, the view of where the bytes are, totals per prefix, totals from a
-  saved dataset, and how sizes, hard links and unreadable entries are counted.
-- [Filter rows](filters.md): globs, regular expressions, sizes, times and storage classes.
-- [Run large listings](running.md): list a bucket of your own start to finish: the command, what it prints,
-  stopping and resuming it, where the result is.
-  - [Size a run](size-a-run.md): the disk, memory and workers a bucket needs, and what it costs.
-  - [Watch and tune a run](watch-a-run.md): progress, the closing lines, throttling, memory and disk, a stuck run.
-  - [Stop, resume and refresh](resume-and-refresh.md): signals, `swath resume`, overwrite and seeding a refresh.
-  - [List every version](all-versions.md): versions, generations, snapshots and delete markers.
-- [Run on a schedule](production.md): a scheduled run under a supervisor, a dataset written to a
-  bucket, preemptible machines.
-- [Troubleshooting](troubleshooting.md): symptom, cause, fix.
-- [Known limits](guide/known-limits.md): platform, provider and scale restrictions.
+- [Size a run](size-a-run.md), [save a bucket listing](running.md) and [watch its progress](watch-a-run.md).
+- [Resume or repeat a listing](resume-and-refresh.md), [list every version](all-versions.md) or [schedule a run](production.md).
+- [Troubleshoot a listing](troubleshooting.md) or [check a known limit](guide/known-limits.md).
 
-**Read the output**
+## Reference and integrations
 
-- [Query an inventory](query.md): DuckDB, pandas and Spark, checking that an inventory is complete, verifying it.
-- [Dataset format](dataset.md): its files, schemas,
-  manifest and coverage. From Go, the [`reader`](../reader/README.md) package.
-
-**Reference**
-
-- Commands: [`swath`](commands/swath.md), [`swath list`](commands/swath-list.md), [`swath du`](commands/swath-du.md),
-  [`swath resume`](commands/swath-resume.md), [`swath show`](commands/swath-show.md),
-  [`swath completion`](commands/swath-completion.md).
-- [Exit codes](reference/exit-codes.md), [Run report and progress file](reference/run-report.md),
-  [Log events](reference/log-events.md).
-- [The Go library](library.md) (experimental): page, look up and walk a bucket, container or directory from a Go
-  program.
+- [Look up a command](commands/swath.md), [interpret an exit code](reference/exit-codes.md) or [identify a log event](reference/log-events.md).
+- [Read a progress file](reference/progress.md) or [inspect a run report](reference/run-report.md).
+- [Read the dataset format](dataset.md), [open saved rows in Go](../reader/README.md) or [use Swath from Go](library.md).
+- [Import a listing into Varve](https://github.com/varveio/varve/blob/main/docs/guide/import-a-listing.md) for reports over a saved inventory.
+- [Check an S3 implementation](sources/s3check.md), [look up tested stores](sources/s3-compatible.md) or [compare measured listing runs](measurements/listing-runs.md).
+- [Verify a release download](guide/verify-a-download.md), [run the container image](guide/run-the-container.md) or [build Swath from source](guide/build-from-source.md).
