@@ -92,8 +92,10 @@ repeat.
 - Names that are not valid UTF-8 are listed with their exact bytes: escaped in TSV and the table, in
   `key_base64` (with `key` null) in JSONL ([Output](../output.md#text-rows)). A dataset's `key` column is binary for the same
   reason.
-- A directory's row carries its own size (`st_size` on Unix); `swath du` counts directories separately and
-  leaves their sizes out of its byte totals.
+- A directory's row carries its own size (`st_size` on Unix). `swath du` counts directories separately,
+  excludes their lengths from apparent file bytes and includes their own blocks in the on-disk total by default.
+  The root has no row. Only a listing of a directory a program held open can record the root's device and allocation
+  separately in [`root_directory`](../dataset.md#the-swath-extension).
 - Paths longer than the system takes at once (4,096 bytes on Linux, 1,024 on macOS) are listed: such a
   directory is opened one name at a time below the root, never following a symbolic link. A key is at most
   32,768 bytes: an entry with a longer one is left out and counted as unreadable (the cause names
