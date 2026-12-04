@@ -15,7 +15,7 @@ The other stores can grant listing permission alone.
 
 Scheme names ignore case. Azure also accepts `https://ACCOUNT.blob.core.windows.net/CONTAINER[/PREFIX]`.
 A string prefix such as `logs` includes both `logs/` and `logs-old/`. Use `logs/` for the first
-alone. An Azure hierarchical prefix must end at a directory boundary.
+alone. On an Azure hierarchical namespace the prefix must name a directory and end in `/`.
 
 Save any source to a new local directory with `-o DIR`. A bucket destination needs its own
 credentials, a fresh prefix and a local `--work-dir DIR`. Readers with destination access can

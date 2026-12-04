@@ -6,8 +6,8 @@ Use `s3://BUCKET[/PREFIX]` with your store's endpoint URL, access keys and signi
 Swath uses the [AWS credential chain](s3.md#authentication-and-permissions). Set `ENDPOINT` to
 the service base (for example, `http://127.0.0.1:9000` for local MinIO) and `REGION` to a region
 it accepts. Replace `bkt` with your bucket. This reads metadata under `logs/`, sends listing
-requests billable to the bucket owner and saves the names for anyone with access to the new
-local `inventory` directory.
+requests the store may bill to the bucket owner and saves the names for anyone with access to
+the new local `inventory` directory.
 
 <!-- endpoint-prefix:begin -->
 ```sh
@@ -41,39 +41,39 @@ tokens. Detectable omissions stop the run (exit 1, cause `protocol` or `omitted_
 
 ## Cloudflare R2
 
-Use `https://ACCOUNT_ID.r2.cloudflarestorage.com` and region `auto`. With default Unicode
-normalization, canonically equivalent names identify one object. R2's listing order differs
+Use `https://ACCOUNT_ID.r2.cloudflarestorage.com` and region `auto`. By default,
+R2 stores canonically equivalent spellings of a name as one object. R2's listing order differs
 from byte order. Swath announces its folder walk on stderr. End the prefix in `/`: a partial
 prefix or a folder with both Unicode spellings can stop with `protocol`, naming the folder.
 [Cloudflare's Unicode behavior](https://developers.cloudflare.com/r2/reference/unicode-interoperability/).
 
-Each folder is a sequential chain. Swath buffers 64 MiB per folder (roughly 190,000 objects
-with 40-byte keys, fewer for longer keys) and 256 MiB across active folders. Exceeding either
+Each folder is a sequential chain of requests, so a flat bucket lists slowly.
+Swath buffers 64 MiB per folder (roughly 190,000 objects with 40-byte keys, fewer for longer
+keys) and 256 MiB across active folders. Exceeding either
 stops with `folder_limit`. List subfolders separately, or reduce `--workers` for a total-limit
 failure. Other stores using `--s3-listing tree` share these limits.
 
 Folder walks refuse `--all-versions`, `--seed-from` and range-only diagnostic controls such as
-`--sequential`, `--max-keys` and `--trace` (exit 2). R2 keeps no versions. Ordinary list
+`--sequential` and `--max-keys` (exit 2). `--trace` stops with exit 1. R2 keeps no versions. Ordinary list
 refuses `--s3-listing range` there. Diagnostic list permits it for experiments and warns
 that it can silently miss keys.
 
 Resume keeps saved parts, rereads the path to the last saved key and revisits earlier folders
 whose names admit another Unicode spelling (including `Kunden/`, `café/` and Hangul syllables).
-This can cost nearly a fresh listing. The folder walk matched sorted sequential listings on 21 test
-shapes. At 256 workers it listed 83,435 keys exactly in 3,090 requests. Folder-walk resume has
-fake-only coverage. Earlier range runs on 2026-11-27
-included kill/resume and a real R2 destination. [Folder checks](../internals/providers/s3.md#s3-compatible-stores)
-and [range runs, commands and limits](../internals/measurements.md#cloudflare-r2-first-run-2026-11-27).
+In a bucket where most folder names have another spelling, a resume can cost about the requests of a fresh listing.
+[R2 run conditions and resume coverage](#r2-folder-walk-and-range-runs).
 
 ## Backblaze B2
 
 Use `https://s3.REGION.backblazeb2.com` and its region. Current objects use key ranges.
 Swath reorders B2's version and delete-marker entries and clears a spurious latest marker on
-continuation. A same-key version and delete marker in the same millisecond cannot be ordered.
+continuation. A same-key version and delete marker in the same millisecond cannot be ordered, and
+the listing stops with an invalid-page error.
 If a versions or folder page ends on a 1,024-byte key, B2 refuses continuation. Current-object
 range listings can continue using a shorter bound. On 1,115 entries over eight keys, page sizes
 1,000, 7 and 1 at one or eight workers matched the native version listing row for row, including
-latest flags and delete markers. [B2 qualification and conditions](../internals/providers/s3.md#s3-compatible-stores).
+latest flags and delete markers (measured 2026-11-27 on `us-east-005`).
+[B2 qualification and conditions](../internals/providers/s3.md#s3-compatible-stores).
 
 ## MinIO
 
@@ -107,15 +107,17 @@ replace two local text files. Use a directory where those names are free.
 
 <!-- compare-versions:begin -->
 ```bash
-set -eo pipefail
-swath list s3://bkt/logs/ --all-versions --columns key,version_id,is_delete_marker --no-header \
-  --endpoint-url "$ENDPOINT" --s3-region "$REGION" | LC_ALL=C sort > swath.tsv
-for kind in Versions:false DeleteMarkers:true; do
-  aws s3api list-object-versions --bucket bkt --prefix logs/ --region "$REGION" --endpoint-url "$ENDPOINT" \
-    --query "${kind%:*}[].[Key, VersionId]" --output text |
-    awk -v k="${kind#*:}" '$0 != "None" { print $0 "\t" k }'
-done | LC_ALL=C sort > aws.tsv
-diff swath.tsv aws.tsv
+(
+  set -eo pipefail
+  swath list s3://bkt/logs/ --all-versions --columns key,version_id,is_delete_marker --no-header \
+    --endpoint-url "$ENDPOINT" --s3-region "$REGION" | LC_ALL=C sort > swath.tsv
+  for kind in Versions:false DeleteMarkers:true; do
+    aws s3api list-object-versions --bucket bkt --prefix logs/ --region "$REGION" --endpoint-url "$ENDPOINT" \
+      --query "${kind%:*}[].[Key, VersionId]" --output text |
+      awk -v k="${kind#*:}" '$0 != "None" { print $0 "\t" k }'
+  done | LC_ALL=C sort > aws.tsv
+  diff swath.tsv aws.tsv
+)
 ```
 <!-- compare-versions:end -->
 
@@ -130,3 +132,13 @@ B2 lacks the required conditional writes. A recognized B2 destination is refused
 (exit 2). Behind a custom hostname the destination check cannot recognize B2. Save locally or
 to another store. Source `--s3-compat` does not select a destination.
 [Destination permissions and lifecycle rule](s3.md#writing-a-dataset-to-s3).
+
+## To move: docs/measurements/provider-runs.md
+
+### R2 folder walk and range runs
+
+On an R2 test bucket the folder walk matched sorted sequential listings on 21 test shapes
+(measured 2026-11-27). At 256 workers it listed 83,435 keys exactly in 3,090 requests.
+Folder-walk resume has fake-only coverage. Earlier range runs on 2026-11-27 included
+kill/resume and a real R2 destination. [Folder checks](../internals/providers/s3.md#s3-compatible-stores)
+and [range runs, commands and limits](../internals/measurements.md#cloudflare-r2-first-run-2026-11-27).

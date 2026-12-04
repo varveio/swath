@@ -53,7 +53,7 @@ destination credentials resolve again on resume. Give the new file path if you r
 Grant `storage.objects.create`, `storage.objects.get` and `storage.objects.delete` on the
 destination prefix. Swath deletes its proven orphans by generation. An explicit
 `--output-endpoint-url` uses the SDK's base URL form and stays fixed for the run. Unfinished
-resumable upload sessions expire after a week without a lifecycle rule.
+resumable upload sessions expire on their own after a week, so no lifecycle rule is needed.
 [Bucket publication and cleanup](../production.md#writing-to-a-bucket).
 
 ## Limits and known differences

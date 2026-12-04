@@ -58,7 +58,7 @@ its subtree. The source directory has no row. Large directories can split across
 directories each need a listing request. Recursive excludes such as `dir/**` can skip a subtree.
 
 Hierarchical runs refuse resume, `--seed-from`, `--all-versions` and the diagnostic controls
-`--sequential`, `--max-keys` and `--trace` (exit 2). In `diagnostics.source.stats`,
+`--sequential` and `--max-keys` (exit 2). `--trace` stops with exit 1. In `diagnostics.source.stats`,
 `namespace` says how Swath established the namespace and `listing: tree` identifies the directory walk.
 
 ## Options for this source
@@ -111,8 +111,9 @@ retention with soft delete. With versioning they become billed previous versions
 
 ## Limits and known differences
 
-Azure lists in UTF-16 order. Swath reorders to byte order. Hierarchical directory keys over
-3,072 UTF-8 bytes including the slash are refused without truncation. An include's literal prefix
+Azure lists in UTF-16 order. Swath reorders to byte order. The Azure dataset schema limits keys to
+3,072 UTF-8 bytes. Swath counts the trailing slash in hierarchical directory keys and refuses longer
+keys without truncation. An include's literal prefix
 can narrow requests. If the URL cannot carry it alongside a SAS, Swath filters the original listing
 (`invocation.narrowing` = `provider_declined_prefix`). Hierarchical narrowing keeps matching directory
 rows and skips unrelated subtrees before applying the exact filter. Resuming a narrowed include

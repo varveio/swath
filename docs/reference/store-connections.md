@@ -60,6 +60,8 @@ or TLS choice on resume. Use `--verify-ssl` to undo a recorded override.
 
 ## Object-store requests
 
+S3, GCS, Azure Blob and Vercel Blob share the request options.
+
 | Setting | Default | Effect |
 |---|---|---|
 | `--request-timeout DURATION` | 30s | Timeout per request. A transient timeout is retried. |
