@@ -6,7 +6,7 @@ The experimental `source/local` adapter reads a directory your program already h
 
 ## Open and retain the root
 
-Use `local.OpenDirectory` with an absolute path. The opener checks every component, refuses symbolic links and refuses dot and dot-dot components. `local.OpenSearchDirectory` opens the final directory for traversal without requesting enumeration access. An invalid path matches `listing.ErrInvalidRequest`, a file or refused link matches `listing.ErrNotDirectory`, and `listing.ErrLink` distinguishes refused links. Unsupported systems return `listing.ErrUnsupported`. Native errors such as `os.ErrNotExist`, `os.ErrPermission` and context errors remain testable. [Directory openers](../../source/local/opendir.go)
+Use `local.OpenDirectory` with an absolute path (`media` is its absolute path). The opener checks every component, refuses symbolic links and refuses dot and dot-dot components. `local.OpenSearchDirectory` opens the final directory for traversal without requesting enumeration access. An invalid path matches `listing.ErrInvalidRequest`, a file or refused link matches `listing.ErrNotDirectory`, and `listing.ErrLink` distinguishes refused links. Unsupported systems return `listing.ErrUnsupported`. Native errors such as `os.ErrNotExist`, `os.ErrPermission` and context errors remain testable. [Directory openers](../../source/local/opendir.go)
 
 <!-- example: local -->
 ```go
@@ -45,7 +45,7 @@ A directory named `logs` answers with key `logs/`. A symbolic link at the final 
 | Another device or volume on the way | `listing.ErrOtherDevice` | Unknown with the same reason. |
 | Access denied, overlong system name, I/O failure | `listing.ErrAuth`, `ErrUnsupported`, `ErrUnavailable` respectively | Unknown with the corresponding reason. |
 
-Diagnostics identify the location by depth and the caller’s key. On case- or normalization-insensitive APFS and NTFS volumes, use the stored spelling. An alternate spelling gives absent for a lookup and `ErrNotFound` for a directory prefix. macOS checks component names by reading the directories along the path. Linux does not check casefold directories for this difference.
+Diagnostics identify the location by depth and the caller’s key, never by more of a path. On case- or normalization-insensitive APFS (macOS) and NTFS (Windows) volumes, use the stored spelling. An alternate spelling gives absent for a lookup and `ErrNotFound` for a directory prefix. macOS checks component names by reading the directories along the path. Linux does not check casefold directories for this difference.
 
 ## Walk below a directory
 

@@ -59,7 +59,7 @@ default:
 }
 ```
 
-On S3 a successful HeadObject proves presence. After a missing object, HeadBucket must establish that the bucket exists. Without list permission S3 can answer 403 for a missing key. The 403 leaves the key unknown with `listing.ErrAuth`. A missing bucket also leaves it unknown, with `listing.ErrNotFound`. If a probe fails for another reason, inspect that failure. A page requires `s3:ListBucket`; a lookup needs `s3:GetObject` and also `s3:ListBucket` to prove absence.
+On S3 a successful HeadObject proves presence. After a missing object, HeadBucket must establish that the bucket exists. Without list permission S3 can answer 403 for a missing key. The 403 leaves the key unknown with `listing.ErrAuth`. A missing bucket also leaves it unknown, with `listing.ErrNotFound`. A probe that fails for another reason also leaves it unknown, with that failure as `Reason`. If the context ends during the probe, the call returns the context error. A page requires `s3:ListBucket`; a lookup needs `s3:GetObject` and also `s3:ListBucket` to prove absence.
 
 ## Evidence and errors
 

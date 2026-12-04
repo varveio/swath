@@ -2,7 +2,7 @@
 
 <a id="refresh-part-of-a-saved-listing"></a>
 
-Replace the rows for one directory or key prefix and check the new snapshot before default readers see it. A snapshot selects logical rows from Parquet parts, including slices of earlier parts. The original listing and earlier snapshots remain readable. A seeded CLI relist still lists the whole requested scope. [Manifest selection](../format/manifest.md)
+Replace the rows for one directory or key prefix and check the new snapshot before default readers see it. A snapshot selects logical rows from Parquet parts, including slices of earlier parts. The original listing and earlier snapshots remain readable. Unlike `swath list --seed-from`, which lists the whole scope again, a refresh lists only the prefix. [Manifest selection](../format/manifest.md)
 
 ## Before you begin
 

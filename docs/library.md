@@ -17,6 +17,26 @@ Use a live source to ask what a directory or object store holds now. Use a saved
 Every package here is experimental or at version 0: its API may change in any release. `s3.Open` takes no listing mode; `s3.Options.Compat` chooses it, as `--s3-listing auto` does. Request limits apply within one process, and local walks report no observer requests. See the adapters for <a id="cloudflare-r2-and-other-s3-compatible-stores"></a>[S3-compatible stores](go/object-stores.md#cloudflare-r2-and-other-s3-compatible-stores), <a id="google-cloud-storage"></a>[GCS](go/object-stores.md#google-cloud-storage), <a id="azure-blob-storage"></a>[Azure](go/object-stores.md#azure-blob-storage) and <a id="vercel-blob"></a>[Vercel](go/object-stores.md#vercel-blob).
 
 <details>
+<summary>Package paths and entry points</summary>
+
+| Package | What to use |
+| --- | --- |
+| `github.com/varveio/swath/source` | `Open` by address, then `Page`, `Lookup`, `Walk` and `Close` on the live source. |
+| `github.com/varveio/swath/source/all` | Import for its side effect to register all address-based providers. |
+| `github.com/varveio/swath/source/s3` | `Open` an S3 or S3-compatible bucket. |
+| `github.com/varveio/swath/source/gcs` | `Open` a Google Cloud Storage bucket. |
+| `github.com/varveio/swath/source/azblob` | `Open` an Azure Blob Storage container. |
+| `github.com/varveio/swath/source/vercel` | `Open` a Vercel Blob store. |
+| `github.com/varveio/swath/source/local` | `Open` a directory your program holds. |
+| `github.com/varveio/swath/refresh` | `Prepare` a snapshot, read or change its selection with `Current`, `SetCurrent` and `ClearCurrent`, and `Prune` retired snapshots. |
+| `github.com/varveio/swath/command` | `Main` for the command line or `List` for a typed listing, including a held directory. |
+| `github.com/varveio/swath/reader/listing` | Page, lookup and walk requests, results, entries, evidence and error classes. |
+| `github.com/varveio/swath/reader/du` | `New` to tally a walk by prefix. |
+| `github.com/varveio/swath/reader/du/tree` | `Select` and `Render` for the terminal view, including custom columns. |
+
+</details>
+
+<details>
 <summary>Metadata written by a prefix refresh</summary>
 
 ## To move: docs/format/swath-metadata.md

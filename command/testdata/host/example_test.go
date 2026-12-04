@@ -7,8 +7,10 @@ package host_test
 import (
 	"bytes"
 	"context"
+	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	"github.com/varveio/swath/command"
@@ -32,4 +34,24 @@ func Example() {
 	// stdout "notes.txt\n"
 	// stderr ""
 	// exit 0
+}
+
+// Run the host entry point in a child so Exit can terminate the process.
+func Example_exit() {
+	if args := flag.Args(); len(args) > 0 && args[0] == "example-host" {
+		os.Args = args
+		command.Exit(command.Main(context.Background(), "example-host", os.Args[1:], os.Stdout, os.Stderr))
+		return
+	}
+
+	child := exec.Command(os.Args[0], "-test.run=^Example_exit$", "--", "example-host", "list", "--bogus")
+	var stderr bytes.Buffer
+	child.Stderr = &stderr
+	if err := child.Run(); err != nil && child.ProcessState == nil {
+		panic(err)
+	}
+	fmt.Printf("stderr %q\nexit %d\n", stderr.String(), child.ProcessState.ExitCode())
+	// Output:
+	// stderr "swath: unknown flag --bogus\nSee 'swath list --help'.\n"
+	// exit 2
 }

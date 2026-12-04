@@ -47,7 +47,7 @@ On a stable, acyclic traversal, `Allocated` is a lower bound even when the walk 
 
 ## 3. Draw a bounded view
 
-Build a `tree.Tree` with the total and nodes for prefixes and objects. Each node records bytes, objects, children and newest time. Make the children add up to their parent. If a hard-linked file has names in two sibling prefixes, assign its contribution to one for this display. [Node and tally mapping](../../reader/README.md#the-du-view)
+Build a `tree.Tree` with the total and nodes for prefixes and objects. Each node records bytes, objects, children and newest time. Make the children add up to their parent. If a hard-linked file has names in two sibling prefixes, assign its contribution to one for this display. Here `t` is that `*tree.Tree`. [Node and tally mapping](../../reader/README.md#the-du-view)
 
 `tree.Select` chooses at most the requested number of rows. For each custom column, supply a heading, alignment and one cell per selected row, including any folded “more” row (an empty cell is allowed). In this separate rendering example, the extra column prices the bytes in each row at two cents per GiB.
 

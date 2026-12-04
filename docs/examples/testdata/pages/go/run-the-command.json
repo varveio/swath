@@ -3,6 +3,10 @@
     {
       "id": "host",
       "example": "command/testdata/host/example_test.go#Example"
+    },
+    {
+      "id": "exit",
+      "example": "command/testdata/host/example_test.go#Example_exit"
     }
   ]
 }
