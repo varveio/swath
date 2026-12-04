@@ -1,0 +1,19 @@
+{
+  "generated": [
+    "version-order",
+    "version-rows"
+  ],
+  "cases": [
+    {
+      "id": "binary-bounds",
+      "fixture": "empty",
+      "requires": "duckdb",
+      "setup": "mkdir media && touch media/a \"media/$(printf '\\377')\" && swath list -q media -o media-inventory"
+    },
+    {
+      "id": "bounds",
+      "from": "binary-bounds",
+      "stream": "stdout"
+    }
+  ]
+}

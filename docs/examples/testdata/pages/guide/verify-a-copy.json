@@ -1,0 +1,21 @@
+{
+  "cases": [
+    {
+      "id": "select",
+      "fixture": "media",
+      "requires": "bash",
+      "setup": "swath list -q media -o media-inventory && cp -R media-inventory media-copy",
+      "carry": ["manifest"]
+    },
+    {
+      "id": "parts",
+      "fixture": "continue",
+      "requires": "bash"
+    },
+    {
+      "id": "hashes",
+      "from": "parts",
+      "stream": "stdout"
+    }
+  ]
+}
