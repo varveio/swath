@@ -22,6 +22,7 @@ import (
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/faults"
+	"github.com/varveio/swath/internal/faults/faultstest"
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/source/gcs/gcstest"
 	"github.com/varveio/swath/internal/source/s3/s3test"
@@ -69,29 +70,25 @@ func crashConfig(url, out string, resume bool) Config {
 // then; the trickling scripted source (one key per range, 1 ms apart, a
 // 4 ms interval) cuts nearly every part by time, so every crash point
 // meets a time-cut part.
+//
+// Each provider's mode (spill, interval) is a group of arms run in a
+// process of its own (faultstest.Isolated), beside the other groups: the
+// faults hook is process-wide, so a group's arms run one after another,
+// each with the hook to itself, on the group's own buckets and against its
+// own uninterrupted run.
 func TestCrashMatrix(t *testing.T) {
-	s3url, gcsep, azep := crashBucket(t), gcsBucket(t, 8000), azblobBucket(t, 8000)
-	// The seeded arm's prior: an earlier listing's dataset, its page index
+	// The seeded arms' prior: an earlier listing's dataset, its page index
 	// read as the run goes (its cut file removed; and its reader failing
 	// at seed-from-part).
-	prior := filepath.Join(t.TempDir(), "prior")
-	if _, err := Run(context.Background(), crashConfig(s3url, prior, false)); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(prior, dataset.CutsName)); err != nil {
-		t.Fatal(err)
-	}
-	// The coarse arm's prior: a counted cut file of a cut every 2,000 keys,
-	// ten tiles' worth each, which the workers the window holds back split.
-	coarse := filepath.Join(t.TempDir(), "coarse.cuts")
-	var body []byte
-	for i, k := range checkContract(t, prior) {
-		if (i+1)%2000 == 0 {
-			body = append(body, k+"\t2000\n"...)
+	seedPrior := func(t *testing.T, s3url string) string {
+		prior := filepath.Join(t.TempDir(), "prior")
+		if _, err := Run(context.Background(), crashConfig(s3url, prior, false)); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if err := os.WriteFile(coarse, body, 0o644); err != nil {
-		t.Fatal(err)
+		if err := os.Remove(filepath.Join(prior, dataset.CutsName)); err != nil {
+			t.Fatal(err)
+		}
+		return prior
 	}
 	var trickle []string
 	for i := range 400 {
@@ -99,8 +96,10 @@ func TestCrashMatrix(t *testing.T) {
 	}
 	const off = -1
 	for _, prov := range []struct {
-		name      string
-		config    func(out string, resume bool) Config
+		name string
+		// setup serves the provider's source in t's process and returns
+		// its runs' config.
+		setup     func(t *testing.T) func(out string, resume bool) Config
 		spill     []bool
 		intervals []time.Duration
 		nth       []int64 // occurrences to crash at, within each run (the GCS and Azure runs have fewer parts and requests)
@@ -116,38 +115,64 @@ func TestCrashMatrix(t *testing.T) {
 		// more: points beyond faults.Points on this provider's path.
 		more []string
 	}{
-		{"s3", func(out string, resume bool) Config { return crashConfig(s3url, out, resume) }, []bool{false, true}, []time.Duration{off, time.Millisecond}, []int64{1, 4, 12}, nil, calibrating, nil},
+		{"s3", func(t *testing.T) func(out string, resume bool) Config {
+			s3url := crashBucket(t)
+			return func(out string, resume bool) Config { return crashConfig(s3url, out, resume) }
+		}, []bool{false, true}, []time.Duration{off, time.Millisecond}, []int64{1, 4, 12}, nil, calibrating, nil},
 		// Planned from the dataset: tiles of 20 pages of 100, which the
 		// workers the window holds back do not split (split is absent).
-		{"s3-seeded", func(out string, resume bool) Config {
-			cfg := crashConfig(s3url, out, resume)
-			cfg.Source.SeedFrom = prior
-			cfg.Source.Options.(*S3Config).Policy.PageSize, cfg.Source.Options.(*S3Config).Policy.TilePages = 100, 20
-			return cfg
+		{"s3-seeded", func(t *testing.T) func(out string, resume bool) Config {
+			s3url := crashBucket(t)
+			prior := seedPrior(t, s3url)
+			return func(out string, resume bool) Config {
+				cfg := crashConfig(s3url, out, resume)
+				cfg.Source.SeedFrom = prior
+				cfg.Source.Options.(*S3Config).Policy.PageSize, cfg.Source.Options.(*S3Config).Policy.TilePages = 100, 20
+				return cfg
+			}
 		}, []bool{false, true}, []time.Duration{off}, []int64{1, 4}, []string{"split"}, calibrating, []string{"seed-from-part"}},
 		// Planned from coarse counted cuts, tiles of 2 pages of 100: each
 		// cut's tile is split behind the window.
-		{"s3-coarse", func(out string, resume bool) Config {
-			cfg := crashConfig(s3url, out, resume)
-			cfg.Source.SeedFrom = coarse
-			cfg.Source.Options.(*S3Config).Policy.PageSize, cfg.Source.Options.(*S3Config).Policy.TilePages = 100, 2
-			return cfg
+		{"s3-coarse", func(t *testing.T) func(out string, resume bool) Config {
+			s3url := crashBucket(t)
+			// A counted cut file of a cut every 2,000 keys of the prior,
+			// ten tiles' worth each, which the workers the window holds
+			// back split.
+			coarse := filepath.Join(t.TempDir(), "coarse.cuts")
+			var body []byte
+			for i, k := range checkContract(t, seedPrior(t, s3url)) {
+				if (i+1)%2000 == 0 {
+					body = append(body, k+"\t2000\n"...)
+				}
+			}
+			if err := os.WriteFile(coarse, body, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			return func(out string, resume bool) Config {
+				cfg := crashConfig(s3url, out, resume)
+				cfg.Source.SeedFrom = coarse
+				cfg.Source.Options.(*S3Config).Policy.PageSize, cfg.Source.Options.(*S3Config).Policy.TilePages = 100, 2
+				return cfg
+			}
 		}, []bool{false}, []time.Duration{off}, []int64{1}, nil, nil, nil},
-		{"gcs", func(out string, resume bool) Config { return gcsConfig(gcsep, out, resume) }, []bool{false}, []time.Duration{off, time.Millisecond}, []int64{1, 3, 7}, nil, calibrating, nil},
-		{"azblob", func(out string, resume bool) Config { return azblobConfig(azep, out, resume) }, []bool{false}, []time.Duration{off, time.Millisecond}, []int64{1, 3, 7}, nil, calibrating, nil},
-		{"trickle", func(out string, resume bool) Config {
-			scriptMu.Lock()
-			scriptNext = &scripted{keys: trickle, chunk: 1, slow: time.Millisecond}
-			scriptMu.Unlock()
-			return Config{Source: SourceConfig{URI: "scripted://x"}, Output: OutputConfig{Dir: out, Resume: resume},
-				Limits: Limits{PartSize: 2 << 10, Workers: 2, RowBudget: 128 << 10, Spill: SpillLimits{Off: true}, PartInterval: off}}
+		{"gcs", func(t *testing.T) func(out string, resume bool) Config {
+			gcsep := gcsBucket(t, 8000)
+			return func(out string, resume bool) Config { return gcsConfig(gcsep, out, resume) }
+		}, []bool{false}, []time.Duration{off, time.Millisecond}, []int64{1, 3, 7}, nil, calibrating, nil},
+		{"azblob", func(t *testing.T) func(out string, resume bool) Config {
+			azep := azblobBucket(t, 8000)
+			return func(out string, resume bool) Config { return azblobConfig(azep, out, resume) }
+		}, []bool{false}, []time.Duration{off, time.Millisecond}, []int64{1, 3, 7}, nil, calibrating, nil},
+		{"trickle", func(*testing.T) func(out string, resume bool) Config {
+			return func(out string, resume bool) Config {
+				scriptMu.Lock()
+				scriptNext = &scripted{keys: trickle, chunk: 1, slow: time.Millisecond}
+				scriptMu.Unlock()
+				return Config{Source: SourceConfig{URI: "scripted://x"}, Output: OutputConfig{Dir: out, Resume: resume},
+					Limits: Limits{PartSize: 2 << 10, Workers: 2, RowBudget: 128 << 10, Spill: SpillLimits{Off: true}, PartInterval: off}}
+			}
 		}, []bool{false}, []time.Duration{4 * time.Millisecond}, []int64{1, 4, 12}, []string{"response-read", "split", "range-done"}, nil, nil},
 	} {
-		ref := filepath.Join(t.TempDir(), "ref")
-		if _, err := Run(context.Background(), prov.config(ref, false)); err != nil {
-			t.Fatal(err)
-		}
-		refKeys := checkContract(t, ref)
 		for _, mode := range []struct {
 			spill    bool
 			interval time.Duration
@@ -156,63 +181,73 @@ func TestCrashMatrix(t *testing.T) {
 			if !slices.Contains(prov.spill, spill) || !slices.Contains(prov.intervals, mode.interval) {
 				continue
 			}
-			for _, point := range append(slices.Clone(faults.Points), prov.more...) {
-				for _, nth := range append(slices.Clone(prov.nth), prov.also[point]...) {
-					t.Run(fmt.Sprintf("%s/spill=%v/interval=%v/%s#%d", prov.name, spill, mode.interval > 0, point, nth), func(t *testing.T) {
-						out := filepath.Join(t.TempDir(), "ds")
-						var seen atomic.Int64
-						restore := faults.Set(func(p string) error {
-							if p == point && seen.Add(1) == nth {
-								return faults.ErrCrash
-							}
-							return nil
-						})
-						cfg := prov.config(out, false)
-						cfg.Limits.Spill.Off = !spill
-						cfg.Limits.PartInterval = mode.interval
-						_, err := Run(context.Background(), cfg)
-						restore()
-						if seen.Load() < nth {
-							if err != nil {
-								t.Fatal(err)
-							}
-							switch {
-							case slices.Contains(prov.absent, point):
-								t.Skipf("%s is not on this provider's path", point)
-							case nth == 1:
-								t.Fatalf("%s never reached: the matrix no longer crosses this boundary", point)
-							}
-							t.Skipf("%s reached %d times only", point, seen.Load())
+			t.Run(fmt.Sprintf("%s/spill=%v/interval=%v", prov.name, spill, mode.interval > 0), func(t *testing.T) {
+				faultstest.Isolated(t, func(t *testing.T) {
+					config := prov.setup(t)
+					ref := filepath.Join(t.TempDir(), "ref")
+					if _, err := Run(context.Background(), config(ref, false)); err != nil {
+						t.Fatal(err)
+					}
+					refKeys := checkContract(t, ref)
+					for _, point := range append(slices.Clone(faults.Points), prov.more...) {
+						for _, nth := range append(slices.Clone(prov.nth), prov.also[point]...) {
+							t.Run(fmt.Sprintf("%s#%d", point, nth), func(t *testing.T) {
+								out := filepath.Join(t.TempDir(), "ds")
+								var seen atomic.Int64
+								restore := faults.Set(func(p string) error {
+									if p == point && seen.Add(1) == nth {
+										return faults.ErrCrash
+									}
+									return nil
+								})
+								cfg := config(out, false)
+								cfg.Limits.Spill.Off = !spill
+								cfg.Limits.PartInterval = mode.interval
+								_, err := Run(context.Background(), cfg)
+								restore()
+								if seen.Load() < nth {
+									if err != nil {
+										t.Fatal(err)
+									}
+									switch {
+									case slices.Contains(prov.absent, point):
+										t.Skipf("%s is not on this provider's path", point)
+									case nth == 1:
+										t.Fatalf("%s never reached: the matrix no longer crosses this boundary", point)
+									}
+									t.Skipf("%s reached %d times only", point, seen.Load())
+								}
+								if !errors.Is(err, faults.ErrCrash) {
+									t.Fatalf("crash not injected: %v", err)
+								}
+								rcfg := config(out, true)
+								rcfg.Limits.PartInterval = mode.interval
+								sum, err := Run(context.Background(), rcfg)
+								if point == "manifest" {
+									if !errors.Is(err, ErrComplete) {
+										t.Fatalf("resume after the manifest: %v", err)
+									}
+								} else if err != nil {
+									t.Fatalf("resume: %v", err)
+								}
+								if mode.interval > 0 {
+									if got := checkContract(t, out); !slices.Equal(got, refKeys) {
+										t.Fatalf("%d rows after the resume, want %d", len(got), len(refKeys))
+									}
+								} else {
+									sameDataset(t, point, ref, out)
+								}
+								if point != "manifest" {
+									// Killed after the commit, the cut file is not
+									// written (nothing resumes a committed run).
+									requireCuts(t, point, out)
+								}
+								t.Logf("resumed %d parts (%d rows), listed %d more rows, %d parts cut by time", sum.Output.PartsRetained, sum.Output.RowsRetained, sum.Output.RowsEmitted, sum.Resources.PartTimeCuts)
+							})
 						}
-						if !errors.Is(err, faults.ErrCrash) {
-							t.Fatalf("crash not injected: %v", err)
-						}
-						rcfg := prov.config(out, true)
-						rcfg.Limits.PartInterval = mode.interval
-						sum, err := Run(context.Background(), rcfg)
-						if point == "manifest" {
-							if !errors.Is(err, ErrComplete) {
-								t.Fatalf("resume after the manifest: %v", err)
-							}
-						} else if err != nil {
-							t.Fatalf("resume: %v", err)
-						}
-						if mode.interval > 0 {
-							if got := checkContract(t, out); !slices.Equal(got, refKeys) {
-								t.Fatalf("%d rows after the resume, want %d", len(got), len(refKeys))
-							}
-						} else {
-							sameDataset(t, point, ref, out)
-						}
-						if point != "manifest" {
-							// Killed after the commit, the cut file is not
-							// written (nothing resumes a committed run).
-							requireCuts(t, point, out)
-						}
-						t.Logf("resumed %d parts (%d rows), listed %d more rows, %d parts cut by time", sum.Output.PartsRetained, sum.Output.RowsRetained, sum.Output.RowsEmitted, sum.Resources.PartTimeCuts)
-					})
-				}
-			}
+					}
+				})
+			})
 		}
 	}
 }

@@ -23,6 +23,7 @@ import (
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/faults"
+	"github.com/varveio/swath/internal/faults/faultstest"
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/source/gcs/gcstest"
@@ -235,80 +236,87 @@ var remotePoints = []string{"response-read", "split", "range-done", "encoding", 
 // crashed attempts left that the manifest does not name is deleted. A kill
 // once the manifest exists leaves a run whose resume finishes the
 // aftermath (orphans deleted, the run report) and reports it complete.
+// Each provider's spill setting is a group of arms in a process of its own
+// (faultstest.Isolated), beside the other groups, with its own buckets and
+// uninterrupted run; a group's arms run one after another.
 func TestRemoteCrashMatrix(t *testing.T) {
-	eachProvider(t, func(t *testing.T, p provider) {
-		url := crashBucket(t)
-		ref := filepath.Join(t.TempDir(), "ref")
-		if _, err := Run(context.Background(), crashConfig(url, ref, false)); err != nil {
-			t.Fatal(err)
-		}
-		d := newDestination(t, p, nil)
-		var n atomic.Int64
+	for _, p := range providers {
 		for _, spill := range []bool{false, true} {
-			for _, point := range remotePoints {
-				nths := []int64{1, 3}
-				if point == "journal-append" {
-					nths = append(nths, 2) // the first part's record: the calibrating part claimed, unrecorded
-				}
-				for _, nth := range nths {
-					t.Run(fmt.Sprintf("spill=%v/%s#%d", spill, point, nth), func(t *testing.T) {
-						prefix := fmt.Sprintf("m%d", n.Add(1))
-						ws := filepath.Join(t.TempDir(), "work")
-						var seen atomic.Int64
-						restore := faults.Set(func(p string) error {
-							if p == point && seen.Add(1) == nth {
-								return faults.ErrCrash
-							}
-							return nil
-						})
-						cfg := remoteConfig(url, ws, false, d.output(prefix))
-						cfg.Limits.Spill.Off = !spill
-						first, err := Run(context.Background(), cfg)
-						restore()
-						if seen.Load() < nth {
-							if err != nil {
-								t.Fatal(err)
-							}
-							if nth == 1 {
-								t.Fatalf("%s never reached", point)
-							}
-							t.Skipf("%s reached %d times only", point, seen.Load())
+			t.Run(fmt.Sprintf("%s/spill=%v", p.name, spill), func(t *testing.T) {
+				faultstest.Isolated(t, func(t *testing.T) {
+					url := crashBucket(t)
+					ref := filepath.Join(t.TempDir(), "ref")
+					if _, err := Run(context.Background(), crashConfig(url, ref, false)); err != nil {
+						t.Fatal(err)
+					}
+					d := newDestination(t, p, nil)
+					var n atomic.Int64
+					for _, point := range remotePoints {
+						nths := []int64{1, 3}
+						if point == "journal-append" {
+							nths = append(nths, 2) // the first part's record: the calibrating part claimed, unrecorded
 						}
-						if !errors.Is(err, faults.ErrCrash) {
-							t.Fatalf("crash not injected: %v", err)
+						for _, nth := range nths {
+							t.Run(fmt.Sprintf("%s#%d", point, nth), func(t *testing.T) {
+								prefix := fmt.Sprintf("m%d", n.Add(1))
+								ws := filepath.Join(t.TempDir(), "work")
+								var seen atomic.Int64
+								restore := faults.Set(func(p string) error {
+									if p == point && seen.Add(1) == nth {
+										return faults.ErrCrash
+									}
+									return nil
+								})
+								cfg := remoteConfig(url, ws, false, d.output(prefix))
+								cfg.Limits.Spill.Off = !spill
+								first, err := Run(context.Background(), cfg)
+								restore()
+								if seen.Load() < nth {
+									if err != nil {
+										t.Fatal(err)
+									}
+									if nth == 1 {
+										t.Fatalf("%s never reached", point)
+									}
+									t.Skipf("%s reached %d times only", point, seen.Load())
+								}
+								if !errors.Is(err, faults.ErrCrash) {
+									t.Fatalf("crash not injected: %v", err)
+								}
+								resumed, err := Run(context.Background(), remoteConfig(url, ws, true, d.output(prefix)))
+								// A run killed before its journal was opened has no id yet;
+								// once it has one, its resume is an attempt of the same run.
+								if resumed.Run == nil || first.Run != nil && resumed.Run.ID != first.Run.ID {
+									t.Fatalf("run %+v, its resume's %+v: want the same", first.Run, resumed.Run)
+								}
+								switch point {
+								case "manifest-created", "manifest", "run-report", "finalized":
+									// Committed: the resume finishes the aftermath (orphans,
+									// run report) and reports the run complete; the run
+									// report in the bucket names the run.
+									if !errors.Is(err, ErrComplete) {
+										t.Fatalf("resume after the manifest's creation: %v", err)
+									}
+									d.sameAsLocal(t, point, ref, prefix, true)
+									var rep Report
+									o, _ := d.Object(prefix + "/" + dataset.ReportName)
+									if err := json.Unmarshal(o, &rep); err != nil || rep.Run == nil || rep.Run.ID != resumed.Run.ID {
+										t.Fatalf("%s: the bucket's run report names run %+v (%v), want %s", point, rep.Run, err, resumed.Run.ID)
+									}
+									return
+								}
+								if err != nil {
+									t.Fatalf("resume: %v", err)
+								}
+								d.sameAsLocal(t, point, ref, prefix, true)
+								d.requireCuts(t, point, prefix)
+							})
 						}
-						resumed, err := Run(context.Background(), remoteConfig(url, ws, true, d.output(prefix)))
-						// A run killed before its journal was opened has no id yet;
-						// once it has one, its resume is an attempt of the same run.
-						if resumed.Run == nil || first.Run != nil && resumed.Run.ID != first.Run.ID {
-							t.Fatalf("run %+v, its resume's %+v: want the same", first.Run, resumed.Run)
-						}
-						switch point {
-						case "manifest-created", "manifest", "run-report", "finalized":
-							// Committed: the resume finishes the aftermath (orphans,
-							// run report) and reports the run complete; the run
-							// report in the bucket names the run.
-							if !errors.Is(err, ErrComplete) {
-								t.Fatalf("resume after the manifest's creation: %v", err)
-							}
-							d.sameAsLocal(t, point, ref, prefix, true)
-							var rep Report
-							o, _ := d.Object(prefix + "/" + dataset.ReportName)
-							if err := json.Unmarshal(o, &rep); err != nil || rep.Run == nil || rep.Run.ID != resumed.Run.ID {
-								t.Fatalf("%s: the bucket's run report names run %+v (%v), want %s", point, rep.Run, err, resumed.Run.ID)
-							}
-							return
-						}
-						if err != nil {
-							t.Fatalf("resume: %v", err)
-						}
-						d.sameAsLocal(t, point, ref, prefix, true)
-						d.requireCuts(t, point, prefix)
-					})
-				}
-			}
+					}
+				})
+			})
 		}
-	})
+	}
 }
 
 // TestRemoteRecoveryKilled: a resume killed while it verifies the retained

@@ -260,6 +260,18 @@ limit (by default `GOMAXPROCS`) bounds concurrency. Builds stay serial, and each
 arms retain their original order and all recovery assertions. This applies both to the race shard
 and the whole non-race cross-OS suite. Tests that mutate process-global state remain sequential.
 
+The in-process crash matrices of `internal/inventory`, `TestCrashMatrix` and `TestRemoteCrashMatrix`, inject
+their crashes through the `faults` hook, which is process-wide: two of their arms cannot share a process. Each
+group of arms (a provider and its spill and part-interval mode) runs in a process of its own instead,
+through `faultstest.Isolated`: the parent marks the group parallel and runs the test binary again for that
+group alone, and the child runs the group's arms one after another, with its own fake buckets and
+uninterrupted run, as the whole matrix ran before. Go's `-parallel` limit bounds the children. The group
+passes only on the child's pass line for it, so a child that ran nothing fails it; the child's output is
+the group's log (all of it on a failure, under `-v` otherwise). The child's `-run` is the group's name
+followed by what the parent's own `-run` names below it, so `-run '^TestCrashMatrix$/^s3$/^spill=false$/^interval=false$/^rename#4$'`
+still runs one arm; a pattern with alternation, grouping or classes runs the whole group. Under `-json` the
+parent test reports about 0 s, its groups their own time.
+
 A row either splits one package with a `-run` pattern or runs whole packages. A package split across rows
 has a remainder row that `-skip`s the union of its other rows' `-run` patterns, so the split is complete and
 disjoint by construction. A whole-package row names a comma-separated list of package paths and `./x/...`
