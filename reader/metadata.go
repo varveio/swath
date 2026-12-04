@@ -133,7 +133,7 @@ type RootDirectory struct {
 
 // SourceInfo is what was listed.
 type SourceInfo struct {
-	Kind      *string `json:"kind"`      // "s3", "gcs", "azure", "local"
+	Kind      *string `json:"kind"`      // "s3", "gcs", "azure", "vercel", "local"
 	URI       *string `json:"uri"`       // s3://bucket/prefix, gs://…, az://account/container/…, or the absolute root path
 	Container *string `json:"container"` // the bucket or container name; absent for a filesystem
 }

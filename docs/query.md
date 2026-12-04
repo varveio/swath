@@ -6,8 +6,11 @@ query. Below are queries to start from, how to tell whether an inventory is comp
 
 ## Query an inventory with DuckDB
 
-A committed inventory in a local directory holds exactly the parts its manifest lists, under `data/`, so a glob
-of them reads the whole dataset. This query lists the five largest files of a local inventory in `inventory/`:
+The examples below read the initial inventory. When Swath commits it to a local directory, its parts match
+`data/*.parquet`. A refreshed snapshot can combine patch parts with slices of earlier parts. Use the
+[inventory view](../reader/README.md#the-inventory-view) to read the snapshot selected by `CURRENT`.
+
+This query lists the five largest files of a local inventory in `inventory/`:
 
 ```bash
 duckdb -c "
@@ -37,7 +40,7 @@ itself keeps its exact bytes. An object store's `key` is text already, so write 
 which only a local tree has. Each source's columns are in the [schema registry](dataset.md#schema-registry); every part
 of a dataset has every column of its schema.
 
-The glob is not enough in two cases. There, read the part list from `manifest.json`:
+For the initial inventory, the glob is not enough in two cases. There, read the part list from `manifest.json`:
 
 - **The directory has no `manifest.json`.** Its run has not committed. An interrupted run's `data/` holds the
   parts written so far, and a glob reads them as a partial listing without an error. `swath show DIR` says
@@ -83,7 +86,7 @@ files["key"] = files["key"].str.decode("utf-8", errors="replace")
 print(files[["key", "size"]])
 ```
 
-Where the glob is not enough, read the parts the manifest lists:
+To read the initial inventory by manifest, use its list of parts:
 
 ```python
 import json
@@ -131,7 +134,8 @@ provider's caveats in the [schema registry](dataset.md#schema-registry) before c
 
 `swath show DIR` says what a dataset holds and how completely it covers its source. To check that a copied or
 moved dataset's parts are the bytes its manifest committed, run this in the directory that holds
-`manifest.json`, with `jq` and `sha256sum`:
+`manifest.json`, with `jq` and `sha256sum`. It checks the initial inventory. For a refreshed dataset, also check
+that `manifests/<sha256>.json` hashes to the digest `CURRENT` names, then check the parts that manifest lists:
 
 ```bash
 jq -r '.parts[] | "\(.sha256)  \(.path)"' manifest.json | sha256sum -c

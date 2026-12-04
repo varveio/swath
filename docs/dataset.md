@@ -50,8 +50,8 @@ inventory: complete
   storage   1 part, 121 KiB of Parquet (schema swath/s3-objects/v1)
 ```
 
-A program reads the same facts from `manifest.json`. Everything Swath records about the listing is under
-`extensions.swath`; the other members are SeekParquet's (the format, the schema id, the key column and the
+For the initial inventory, a program reads the same facts from `manifest.json`. Everything Swath records about
+the listing is under `extensions.swath`; the other members are SeekParquet's (the format, the schema id, the key column and the
 parts):
 
 ```json
@@ -130,9 +130,9 @@ A local listing also records its metadata tier and its filesystem's space (the p
 |---|---|
 | `version` | The version of this extension: `1`. A reader that does not know the version refuses the dataset, as `swath show` and `--seed-from` do |
 | `published_at` | When the manifest was written (RFC 3339, UTC). It does not date the source's state |
-| `source.kind` | `s3`, `gcs`, `azure` or `local` |
-| `source.uri` | What was listed: `s3://bucket/prefix`, `gs://…`, `az://account/container/…`, or the absolute root path; for a directory a program held open ([library](library.md#a-directory-the-program-holds-open)), the URI the program gave, which Swath never resolved. An Azure container's name is unique only within its account, which only `source.uri` records |
-| `source.container` | The bucket, or the Azure container's name; absent for a filesystem |
+| `source.kind` | Swath writes `s3`, `gcs`, `azure`, `vercel` or `local` |
+| `source.uri` | What was listed: `s3://bucket/prefix`, `gs://…`, `az://account/container/…`, `vercel://store_ID/…`, or the absolute root path; for a directory a program held open ([library](library.md#a-directory-the-program-holds-open)), the URI the program gave, which Swath never resolved. An Azure container's name is unique only within its account, which only `source.uri` records |
+| `source.container` | The bucket name, Azure container name or Vercel store ID; absent for a filesystem |
 | `scope.kind` | `whole` (the bucket, container or tree) or `prefix` (an object store's prefix, or a held directory's prefix, which starts every key) |
 | `scope.prefix` | The prefix, with `prefix`; omitted when empty. `--seed-from` checks it against the new run's prefix |
 | `coverage.complete` | Nothing is missing: the listing reached the end of its scope and `unreadable` is 0. Filters and exclusions are recorded beside it; they do not make it false |
@@ -246,7 +246,7 @@ records `no_dirs` in `coverage.filters`):
 | Column | Type | Source |
 |---|---|---|
 | `key` | binary, required | the path relative to the root, `/`-separated, no leading `/`; a directory's ends in `/`; the name's exact bytes |
-| `size` | int64 | `st_size` (apparent bytes); a directory's row carries its own, so a byte total excludes `kind = 'dir'` (or is `swath du`'s): a plain `sum(size)` exceeds `swath du -A`'s total |
+| `size` | int64 | `st_size` (apparent bytes); a directory's row carries its own, so a total of apparent file bytes excludes `kind = 'dir'`: a plain `sum(size)` can exceed `swath du -A`'s total |
 | `last_modified` | timestamp | `st_mtime` |
 | `kind` | STRING, required | `file`, `dir`, `symlink`, `fifo`, `socket`, `char_device`, `block_device`, `unknown`; on Windows a junction or a volume mount point is a `symlink` |
 | `mode` | uint32 | `st_mode & 0o7777` (permissions, setuid, setgid, sticky) |

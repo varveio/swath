@@ -56,7 +56,7 @@ is submitted, even if submission returns an error.
   directory's buffers rather than copies. Offsets are 32-bit: a listing skips a directory whose names, or
   keys, pass 4 GiB, counts it in `read_errors` and warns (a count reads in slabs and has no such limit).
 - **Workers: 4 per CPU, at most 64.** Without `--workers` a local tree gets `min(64, 4 × GOMAXPROCS)`
-  (GOMAXPROCS follows the CPU affinity and the cgroup quota), not the object stores' 64: a stat waits on the
+  (GOMAXPROCS follows the CPU affinity and the cgroup quota): a stat waits on the
   disk or the inode cache, not on a round trip. On a 1-CPU, 512 MiB cgroup (ext4 on a persistent disk, cold;
   issue #388; 2 rounds) 4 workers were fastest or tied on a nested tree of ~1M entries (28.3 s, 28.6 s at 64,
   44.6 s at 1) and on 32 directories of 60,000 files (19.9 s and 90 MiB, against 49.1 s and 261 MiB at 64). On
