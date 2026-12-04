@@ -1,0 +1,59 @@
+# Open a live source
+
+Use the experimental `source` package to read one location while your program runs. It links the providers you import and needs neither the command, its flags nor the Parquet writer. Its pages, point lookups and walks observe the source during each call. For repeatable reads and summaries of saved rows, open an [inventory view](../../reader/README.md#the-inventory-view).
+
+<a id="require-the-library"></a>
+
+## 1. Require the library
+
+In your program’s Go module, require `github.com/varveio/swath` at a revision that exports the operations you need. The four packages `reader`, `objfile`, `source` and `command` now belong to that module. Go builds the packages your program imports.
+
+In 0.4.0 and 0.5.0-rc.1, `reader` and `objfile` had separate module versions. An ambiguous import during migration means Go found the package in two modules. In one `go get` invocation specify the root module at your chosen version and remove the old requirements with `github.com/varveio/swath/reader@none` and `github.com/varveio/swath/objfile@none`. [Module versioning](../../RELEASING.md#versioning)
+
+<a id="open-by-address"></a>
+
+## 2. Open the location
+
+Import a provider such as `github.com/varveio/swath/source/s3` for its side effect if you only use it through `source.Open`. Import several, or import `github.com/varveio/swath/source/all` to register them all. You can also call the provider’s own `Open` to have Go check its options. Each provider reads only its fields in `source.Options`.
+
+Here `bucket.URL` is the endpoint of a local S3-compatible server. Opening the source builds its client and can load credentials. It sends no bucket listing. A missing or inaccessible S3 bucket fails on the first read.
+
+<!-- example: open -->
+```go
+src, err := source.Open(ctx, "s3://media", source.Options{
+	Endpoint: bucket.URL, Region: "us-east-1", PathStyle: true, Anonymous: true,
+})
+if err != nil {
+	panic(err)
+}
+defer src.Close()
+```
+
+Use `s3://BUCKET`, `gs://BUCKET`, `az://ACCOUNT/CONTAINER` or `vercel://store_ID`, optionally with one trailing slash. Supply the key prefix in each request. An unknown scheme, extra path component, missing name, NUL, query, fragment or user information in the authority returns `listing.ErrInvalidRequest`. A known provider missing from the build returns `listing.ErrUnsupported` and names the import to add. A local directory uses [a handle your program owns](local-directories.md).
+
+## 3. Check the destination
+
+Before opening, `source.RequestURL` resolves the scheme, host and port with the same provider registrations and endpoint settings, without retrieving credentials or sending a request. For Azure it resolves the Blob service endpoint.
+
+After opening, `src.Describe(ctx)` returns the request URL and available placement facts. Location, placement kind and extra locations use lowercase provider spellings. Missing facts stay empty. Each placement read takes at most one attempt.
+
+| Source | What Describe can read |
+| --- | --- |
+| S3 | [HeadBucket](https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadBucket.html) supplies the `x-amz-bucket-region` header, even on a temporary or permanent redirect without following it. General-purpose buckets require list permission. Placement kind and extra locations stay empty. |
+| GCS | With `storage.buckets.get`, reads location, placement kind and custom dual-region members. |
+| Azure / Vercel | Blob service destination / fixed Vercel list endpoint. Neither provides location. |
+| Local | Empty description. |
+
+Match placement errors with `errors.Is`: missing bucket, denied access and other failures map to `listing.ErrNotFound`, `ErrAuth` and `ErrUnavailable`. Cancellation returns the context error. For S3 and GCS, `source.PlacementFailureDetails` unwraps the class, transient flag and HTTP status (0 without an answer). It returns false for other errors, including cancellation. The observer also receives the failure class and available status. [Source contract](../../source/source.go)
+
+<a id="open-page-look-up-close"></a>
+
+## Check it worked
+
+Read one page and look up a known key before relying on the source. The [executable example](../../source/s3/example_test.go) reads a marker, an object and a child prefix from the local server, then confirms the object is present. A source shares its client and request limits across concurrent calls. Close it after the last call.
+
+## Next
+
+- [Page through a level and interpret a lookup](pages-and-lookups.md).
+- [Choose provider options and permissions](object-stores.md).
+- [Walk all entries under a prefix](walk-a-source.md).

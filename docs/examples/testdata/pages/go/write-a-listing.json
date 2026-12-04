@@ -1,0 +1,8 @@
+{
+  "cases": [
+    {
+      "id": "write",
+      "example": "refresh/example_test.go#ExamplePrepare"
+    }
+  ]
+}

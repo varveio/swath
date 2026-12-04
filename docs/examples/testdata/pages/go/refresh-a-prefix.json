@@ -1,0 +1,20 @@
+{
+  "cases": [
+    {
+      "id": "base",
+      "example": "refresh/example_test.go#ExamplePrepare"
+    },
+    {
+      "id": "prepare",
+      "example": "refresh/example_test.go#ExamplePrepare"
+    },
+    {
+      "id": "verify",
+      "example": "refresh/example_test.go#ExamplePrepare"
+    },
+    {
+      "id": "promote",
+      "example": "refresh/example_test.go#ExamplePrepare"
+    }
+  ]
+}
