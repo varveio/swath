@@ -44,7 +44,7 @@ inventory: complete
 ```
 <!-- inspect-prefix:end -->
 
-A failure before listing, such as a missing bucket or access denied, can print only the cause (exit 1). If writing fails later, read the last error after the closing verdict. A recorded run listed 5,252 objects (383 GiB) before publishing part 0 failed with `permission denied` on the rename into `data/part-00000.parquet`. Restore write access and check whether the attempt can resume. [Recorded closing lines, including the failing path](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/running.md#when-it-ends)
+A failure before listing, such as a missing bucket or access denied, can print only the cause (exit 1). If writing fails later, read the last error after the closing verdict. Restore write access and check whether the attempt can resume. [Failed publication](#failed-publication)
 
 ## Check it worked
 
@@ -52,7 +52,7 @@ Here the unfiltered listing reached the end of `logs/`. A key under a neighborin
 
 <a id="limits-and-the-outcome-of-record"></a>
 
-Readers open `manifest.json` and the parts it names under `data/`. The run also keeps its workspace under `.swath/`, normally writes `run.json`, and can write `cuts.txt` for a later listing. For a stop, consult this attempt's exit status and `error.json`. Use a fresh external report path to keep each attempt. [Exit status and outcome](reference/exit-codes.md#the-outcome-of-record)
+Readers open `manifest.json` and the parts it names under `data/`. The run also keeps its workspace under `.swath/`, normally writes `run.json`, and can write `cuts.txt` for a later listing. For a stop, consult this attempt's exit status and `error.json`. Add `--report FILE` at a fresh path outside the output directory to keep each attempt's report. [Exit status and outcome](reference/exit-codes.md#the-outcome-of-record)
 
 <a id="more"></a>
 
@@ -62,3 +62,19 @@ Readers open `manifest.json` and the parts it names under `data/`. The run also 
 - <a id="list-it-again"></a><a id="overwrite-and-refresh"></a><a id="seeding-a-refresh-from-the-previous-dataset"></a>[Replace or seed a listing](guide/repeat-a-listing.md) or [schedule it](production.md).
 - <a id="sizing-a-run"></a><a id="disk"></a>[Size the disk](size-a-run.md#disk-sizing). <a id="memory"></a><a id="throttling"></a>[Tune memory and requests](guide/tune-a-run.md). <a id="cost"></a>[Estimate request cost](measurements/listing-runs.md#cost).
 - <a id="listing-every-version"></a>[List historical versions](all-versions.md). <a id="reading-the-output"></a>[Query the rows](query.md). <a id="verify-a-dataset"></a>[Verify a dataset](query.md#verify-a-dataset). <a id="known-limits"></a>[Check known limits](guide/known-limits.md).
+
+## To move: docs/troubleshooting.md
+
+### Failed publication
+
+A run that fails before listing starts, on a bucket that does not exist or access that is denied, prints one
+`swath:` line with the cause (exit 1). A run that fails later prints a `failed:` closing line first, then the
+`swath:` line; here the output directory's `data/` could not be written:
+
+<!-- example: publish-failure -->
+```text
+  failed: 5,252 objects, 383 GiB in 6.0s · 869 keys/s
+swath: encode: publish part 0: renameat .swath/parts/part-00000.parquet.claimed data/part-00000.parquet: permission denied
+```
+
+Restore write access to the dataset’s `data/` directory. Check this attempt’s `error.json` for `resumable: true` before resuming. [Recorded failure](examples/testdata/evidence/large-runs/publish-failure.txt)

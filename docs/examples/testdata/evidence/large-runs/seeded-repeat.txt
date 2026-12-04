@@ -1,0 +1,15 @@
+Recorded in docs/resume-and-refresh.md on 2026-11-17 at e8e67d6dba50f2a0f2a1ced6917443e0bdadd265.
+The run sent 7 HTTP requests; the same listing without --seed-from sent 32. Executable build, host and run date unrecorded.
+
+$ swath list s3://noaa-gestofs-pds/stofs_2d_glo.20230113/ --anonymous --s3-region us-east-1 \
+    -o noaa-2 --seed-from noaa --report noaa-2.json
+  complete: 5,252 objects, 383 GiB in 0.5s → noaa-2 (1 part, 121 KiB)
+  next: swath show noaa-2 · swath du --from-dataset noaa-2
+
+{
+  "path": "noaa",
+  "source": "dataset",
+  "cuts": 6,
+  "counted": true,
+  "cuts_file": "read"
+}

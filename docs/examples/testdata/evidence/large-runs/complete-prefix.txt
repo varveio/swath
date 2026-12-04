@@ -1,0 +1,21 @@
+Recorded in docs/watch-a-run.md on 2026-11-17 at 8d5fa653e2486aea4f51a204aabb66f22b78e785.
+Executable build, host and run date unrecorded.
+
+swath list s3://noaa-gestofs-pds/stofs_2d_glo.20230113/ --anonymous --s3-region us-east-1 -o stofs
+
+  complete: 5,252 objects, 383 GiB in 1.0s → stofs (1 part, 121 KiB)
+  next: swath show stofs · swath du --from-dataset stofs
+
+jq '{class: .outcome.class, complete: .outcome.complete, rows: .output.rows_committed,
+     requests: .requests.http_attempts, throttles: .requests.throttles,
+     peak_rss: .process.peak_rss_bytes, wall_ms: .timings.wall_ms}' stofs/run.json
+
+{
+  "class": "ok",
+  "complete": true,
+  "rows": 5252,
+  "requests": 32,
+  "throttles": 0,
+  "peak_rss": 63320064,
+  "wall_ms": 968
+}

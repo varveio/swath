@@ -1,0 +1,8 @@
+{
+  "refuse-prefix": {
+    "exit": 2
+  },
+  "refuse-nonempty": {
+    "exit": 2
+  }
+}

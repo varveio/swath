@@ -25,7 +25,7 @@ inventory: interrupted run
 ```
 <!-- inspect-stop:end -->
 
-For an orderly stop, check that `error.json` is from this attempt and says `resumable: true`. A deadline (124), stall (75), full disk (74) or a repaired failure (1) can leave a resumable dataset. A crash, SIGKILL or OOM kill can leave a journal without a fresh outcome. An old `error.json` does not tell you how this attempt ended. [Exit codes](reference/exit-codes.md)
+For an orderly stop, check that `error.json` is from this attempt and says `resumable: true`. A deadline (124), stall (75), full disk (74) or a repaired failure (1) can leave a resumable dataset. A crash, SIGKILL or OOM kill can leave a journal without a fresh outcome. Nothing saved is lost; `swath resume DIR` continues it the same way. An old `error.json` does not tell you how this attempt ended. [Exit codes](reference/exit-codes.md)
 
 <a id="resume-it"></a>
 
@@ -67,7 +67,7 @@ The journal supplies the original command. Only the [options accepted by resume]
 
 ## 3. Account for retained work
 
-Swath verifies every retained part's size and SHA-256 before listing. While the terminal says `verifying`, it can be reading many bytes without fetching a row. For 10,000 retained 64 MiB parts the published estimate is roughly 30 to 45 minutes. Its test read 1 GiB in sixteen 64 MiB files on a 16 GiB, 4-vCPU VM with a virtio disk. Three cold-cache MD5 runs reached 247, 306 and 376 MiB/s, and the warm run 511 MiB/s. Journal version 9 switched to SHA-256. End-to-end verification has not been remeasured with that digest. [Recovery measurement and assumptions](internals/measurements.md#recovery-and-part-count)
+Swath verifies every retained part's size and SHA-256 before listing. While the terminal says `verifying`, it can be reading many bytes without fetching a row. For 10,000 retained 64 MiB parts the published estimate is roughly 30 to 45 minutes. Its test read 1 GiB in sixteen 64 MiB files on a 16 GiB, 4-vCPU VM with a virtio disk. Three cold-cache MD5 runs reached 247, 306 and 376 MiB/s, and the warm run 511 MiB/s. Journal version 9 switched to SHA-256. End-to-end verification has not been remeasured with that digest. Without SHA extensions a CPU hashes SHA-256 slower than MD5. [Recovery measurement and assumptions](internals/measurements.md#recovery-and-part-count)
 
 Swath lists after the last saved key. It can reuse complete, validated ranges from durable spill that fit the new spill cap. Other unpublished rows must be listed again. Retain the whole directory on the same disk or move that disk to another machine. Removing only `.swath/spill/durable/` before resume forces a relist after the saved parts. To observe the whole source again, start a fresh listing.
 
@@ -82,7 +82,13 @@ $ jq -c '{complete:.outcome.complete,rows:.output.rows_committed,retained:.outpu
 ```
 <!-- resume-result:end -->
 
-Here three rows survived the interruption. The final dataset holds all four. For a larger example, a NOAA run started on 2026-11-17 at 12:04:05 UTC with a rate cap of two requests per second, a one-second part interval and an 11-second deadline. It saved 2,033 rows in two parts before exit 124. Lifting the deadline produced 5,252 rows, including those 2,033, in four parts (128 KiB, 383 GiB of objects). [Recorded commands, prefix, saved key and closing lines](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/resume-and-refresh.md#resume-an-interrupted-run)
+Here three rows survived the interruption. The final dataset holds all four. For a larger example, a NOAA run started on 2026-11-17 at 12:04:05 UTC with a rate cap of two requests per second, a one-second part interval and an 11-second deadline. It saved 2,033 rows in two parts before exit 124. Lifting the deadline produced 5,252 rows, including those 2,033, in four parts (128 KiB, 383 GiB of objects). [Recorded commands, prefix, saved key and closing lines](examples/testdata/evidence/large-runs/resume-prefix.txt)
+
+<!-- example: resume-prefix -->
+```text
+  complete: 5,252 objects (2,033 from earlier attempts), 383 GiB in 4.0s · 795 keys/s → noaa (4 parts, 128 KiB)
+  next: swath show noaa · swath du --from-dataset noaa
+```
 
 A subsequent resume on a completed local dataset exits 0.
 

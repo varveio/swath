@@ -72,7 +72,7 @@ Text rows preserve S3 `version_id`, `is_latest`, `is_delete_marker`; GCS `genera
 
 ## To move: docs/measurements/provider-runs.md
 
-The earlier manual reports about 1.85 times the time per request for S3 versions relative to ListObjectsV2 at the median of its measurements, and slow time to first byte for pages of old versions. It gives no command, host, dates or per-run timings for that ratio. It also cites Microsoft's recommendation of fewer than 1,000 versions per blob for listing performance. [Original comparison and qualifications](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/all-versions.md)
+The earlier manual reports about 1.85 times the time per request for S3 versions relative to ListObjectsV2 at the median of its measurements, and slow time to first byte for pages of old versions. It gives no command, host, dates or per-run timings for that ratio. It also cites Microsoft's recommendation of fewer than 1,000 versions per blob for listing performance. [Comparison documented on 2026-11-16](https://github.com/varveio/swath/blob/33153742c0b2d537f1c2360b32060299198d7f6c/docs/all-versions.md)
 
 ## To move: docs/reference/run-report.md
 

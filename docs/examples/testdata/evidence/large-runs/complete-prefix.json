@@ -1,0 +1,8 @@
+{
+  "date": "2026-11-17",
+  "build": "Executable build unrecorded. Documentation revision 8d5fa653e2486aea4f51a204aabb66f22b78e785",
+  "command": "swath list s3://noaa-gestofs-pds/stofs_2d_glo.20230113/ --anonymous --s3-region us-east-1 -o stofs",
+  "output": "  complete: 5,252 objects, 383 GiB in 1.0s → stofs (1 part, 121 KiB)\n  next: swath show stofs · swath du --from-dataset stofs\n",
+  "transcript": "docs/examples/testdata/evidence/large-runs/complete-prefix.txt",
+  "sha256": "2e7a45c1833c35bb40260fbbceb7af746d139bc04e3aa48c43cfa5db87a8e62e"
+}

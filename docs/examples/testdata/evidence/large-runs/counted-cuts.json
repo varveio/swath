@@ -1,0 +1,8 @@
+{
+  "date": "2026-11-17",
+  "build": "Executable build unrecorded. Documentation revision c401d28f0766dfb10e244b2271e51768cd87d5b1",
+  "command": "Full command unrecorded.",
+  "output": "stofs_2d_glo.20230113/stofs_2d_glo.t00z.northpacific.f051.grib2\t1024\nstofs_2d_glo.20230113/stofs_2d_glo.t06z.guam.f141.grib2\t1024\nstofs_2d_glo.20230113/stofs_2d_glo.t12z.conus.west.f054.grib2\t1024\nstofs_2d_glo.20230113/stofs_2d_glo.t18z.alaska.f144.grib2\t1024\nstofs_2d_glo.20230113/stofs_2d_glo.t18z.puertori.f050.grib2\t1024\nstofs_2d_glo.20230113/stofs_2d_glo.t18z.puertori.swl.grib2\t132\n",
+  "transcript": "docs/examples/testdata/evidence/large-runs/counted-cuts.txt",
+  "sha256": "b13973ea0bc834c41e46812a651eaf9fe7835382993b99ac28b08f47e41a8624"
+}

@@ -11,6 +11,22 @@
       "id": "changed",
       "from": "compare",
       "stream": "stdout"
+    },
+    {
+      "id": "tmpfs",
+      "evidence": "docs/examples/testdata/evidence/large-runs/tmpfs.json"
+    },
+    {
+      "id": "slowdown",
+      "evidence": "docs/examples/testdata/evidence/large-runs/slowdown.json"
+    },
+    {
+      "id": "spill-pressure",
+      "evidence": "docs/examples/testdata/evidence/large-runs/spill-pressure.json"
     }
+  ],
+  "generated": [
+    "spill-resume",
+    "spill-cap"
   ]
 }

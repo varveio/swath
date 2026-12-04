@@ -31,12 +31,13 @@ import (
 // isolated source and destination endpoints. Check the saved rows too.
 func TestDocsBucketPages(t *testing.T) {
 	bin := binary(t, filepath.Dir(docs.Path(t, ".")))
-	for _, page := range []string{"running", "size-a-run", "resume-and-refresh", "guide/repeat-a-listing", "all-versions", "production", "guide/write-to-a-bucket", "reference/cut-file"} {
+	for _, page := range []string{"running", "size-a-run", "guide/tune-a-run", "resume-and-refresh", "guide/repeat-a-listing", "all-versions", "production", "guide/write-to-a-bucket", "reference/cut-file"} {
 		t.Run(page, func(t *testing.T) {
 			s3test.NoCredentials(t)
 			dir := newFixture(t, "empty")
 			keys := []string{"logs/a", "logs/b"}
-			if page == "resume-and-refresh" {
+			interrupted := page == "resume-and-refresh" || page == "guide/tune-a-run"
+			if interrupted {
 				keys = append(keys, "logs/c", "logs/d")
 			}
 			initial := slices.Clone(keys)
@@ -57,7 +58,7 @@ func TestDocsBucketPages(t *testing.T) {
 				outputURL = s3test.Serve(t, remote)
 				state += "export OUTPUT_ENDPOINT=" + outputURL + "\n"
 			}
-			if page == "resume-and-refresh" {
+			if interrupted {
 				state += "unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY\n"
 			}
 			if err := os.WriteFile(filepath.Join(filepath.Dir(dir), "tmp", "bash-state"), []byte(state), 0600); err != nil {
@@ -68,7 +69,13 @@ func TestDocsBucketPages(t *testing.T) {
 			// point as the CLI, with a fault on the third durable part record.
 			list := command.ListOptions{Source: "s3://bkt/logs/", EndpointURL: endpoint, Anonymous: true,
 				S3Region: "us-east-1", Output: filepath.Join(dir, "inventory")}
-			if page == "resume-and-refresh" {
+			if interrupted {
+				if page == "guide/tune-a-run" {
+					list.Output = filepath.Join(dir, "DIR")
+					list.SpillBudget = 2 << 20
+					stats := false
+					list.Stats = &stats
+				}
 				interruptAfterThreeParts(t, dir, list)
 			}
 			if page == "guide/repeat-a-listing" || page == "reference/cut-file" {
@@ -90,6 +97,9 @@ func TestDocsBucketPages(t *testing.T) {
 			runBucketExamples(t, bin, dir, page, outputURL)
 			out := "inventory"
 			switch page {
+			case "guide/tune-a-run":
+				out = "DIR"
+				compareResumedParts(t, filepath.Join(dir, "uninterrupted"), filepath.Join(dir, out))
 			case "size-a-run":
 				out = "sample"
 				checkPilotFigures(t, dir)
@@ -124,11 +134,12 @@ func TestDocsBucketPages(t *testing.T) {
 func interruptAfterThreeParts(t *testing.T, dir string, list command.ListOptions) {
 	t.Helper()
 	list.PartMaxRows, list.Encoders = 1, 1
+	resumed := list.Output
 	list.Output = filepath.Join(dir, "uninterrupted")
 	if _, err := command.List(t.Context(), list); err != nil {
 		t.Fatal(err)
 	}
-	list.Output = filepath.Join(dir, "inventory")
+	list.Output = resumed
 	var recorded atomic.Int32
 	restore := faults.Set(func(point string) error {
 		if point == "recorded" && recorded.Add(1) == 3 {
@@ -145,7 +156,7 @@ func interruptAfterThreeParts(t *testing.T, dir string, list command.ListOptions
 
 func runBucketExamples(t *testing.T, bin, dir, page, outputURL string) {
 	t.Helper()
-	body := read(t, docs.Path(t, page+".md"))
+	body := strings.ReplaceAll(read(t, docs.Path(t, page+".md")), "\r\n", "\n")
 	lines := strings.Split(body, "\n")
 	_, fences, err := manual.Markdown(body)
 	if err != nil {
@@ -153,26 +164,40 @@ func runBucketExamples(t *testing.T, bin, dir, page, outputURL string) {
 	}
 	var fixture fixtureFile
 	readJSON(t, filepath.Join("testdata", "pages", page+".json"), &fixture)
+	// The generated marker list is shared with TestDocsExamples. Only these
+	// loopback cases have additional stream, status or endpoint expectations.
+	var expected map[string]struct {
+		Exit          int
+		Stderr        string
+		Bindings      []binding
+		ShownEndpoint string `json:"shown_endpoint"`
+	}
+	path := filepath.Join("testdata", "bucket", page+".json")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		readJSON(t, path, &expected)
+	}
 	var ran []string
 	for _, f := range fences {
 		id := generatedMarker(lines, f)
 		if !slices.Contains(fixture.Generated, id) {
 			continue
 		}
-		ex := exampleCase{ID: id, Shell: "bash"}
-		switch id {
-		case "fixed-option", "fixed-part-size", "refuse-nonempty", "refuse-prefix":
-			ex.Exit = 2
-		case "existing-manifest":
-			ex.Exit = 2
-			// Only the port the OS assigned to the fake varies.
-			f.Body = strings.Replace(f.Body, " at http://127.0.0.1:9000: ", " at "+outputURL+": ", 1)
-		case "save-prefix":
-			ex.Stderr = "  complete: 2 objects, 12 B in 0.0s → inventory (1 part, 4.00 KiB)\n  next: swath show inventory · swath du --from-dataset inventory\n"
-			ex.Bindings = []binding{{"duration", "elapsed", "0.0s"}, {"part", "size", "4.00 KiB"}}
+		want := expected[id]
+		delete(expected, id)
+		ex := exampleCase{ID: id, Shell: "bash", Exit: want.Exit, Stderr: want.Stderr, Bindings: want.Bindings}
+		if want.ShownEndpoint != "" {
+			// Substitute only in the displayed refusal, never in the command.
+			cmd, output, ok := strings.Cut(f.Body, "\n")
+			if !ok || outputURL == "" || strings.Count(output, want.ShownEndpoint) != 1 {
+				t.Fatalf("%s: expected one displayed destination endpoint", id)
+			}
+			f.Body = cmd + "\n" + strings.Replace(output, want.ShownEndpoint, outputURL, 1)
 		}
 		execute(t, bin, dir, f, ex, map[string]string{})
 		ran = append(ran, id)
+	}
+	if len(expected) != 0 {
+		t.Fatalf("unused bucket expectations: %v", expected)
 	}
 	if len(ran) == 0 || !slices.Equal(ran, fixture.Generated) {
 		t.Fatalf("executed %v, want %v", ran, fixture.Generated)

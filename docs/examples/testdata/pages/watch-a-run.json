@@ -20,6 +20,22 @@
       "id": "verdict",
       "from": "report",
       "stream": "stdout"
+    },
+    {
+      "id": "stall",
+      "evidence": "docs/examples/testdata/evidence/large-runs/stall.json"
+    },
+    {
+      "id": "five-second-list",
+      "evidence": "docs/examples/testdata/evidence/large-runs/five-second-list.json"
+    },
+    {
+      "id": "two-second-sample",
+      "evidence": "docs/examples/testdata/evidence/large-runs/two-second-sample.json"
+    },
+    {
+      "id": "complete-prefix",
+      "evidence": "docs/examples/testdata/evidence/large-runs/complete-prefix.json"
     }
   ]
 }

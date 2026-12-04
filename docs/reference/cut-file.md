@@ -22,7 +22,17 @@ logs/b	2
 ```
 <!-- read-cuts:end -->
 
-In the original NOAA example, the first five intervals count 1,024 rows each and the last counts 132. Together they cover the manifest’s 5,252 rows. The six keys, including the final boundary, are in the [recorded cut file](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/dataset.md#the-cut-file).
+In the original NOAA example, the first five intervals count 1,024 rows each and the last counts 132. Together they cover the manifest’s 5,252 rows. The six keys, including the final boundary, are in the [recorded cut file](../examples/testdata/evidence/large-runs/counted-cuts.txt).
+
+<!-- example: counted-cuts -->
+```text
+stofs_2d_glo.20230113/stofs_2d_glo.t00z.northpacific.f051.grib2	1024
+stofs_2d_glo.20230113/stofs_2d_glo.t06z.guam.f141.grib2	1024
+stofs_2d_glo.20230113/stofs_2d_glo.t12z.conus.west.f054.grib2	1024
+stofs_2d_glo.20230113/stofs_2d_glo.t18z.alaska.f144.grib2	1024
+stofs_2d_glo.20230113/stofs_2d_glo.t18z.puertori.f050.grib2	1024
+stofs_2d_glo.20230113/stofs_2d_glo.t18z.puertori.swl.grib2	132
+```
 
 ## Selection and fallback
 

@@ -5,5 +5,11 @@
     "refuse-nonempty",
     "replace-listing",
     "seeded-result"
+  ],
+  "cases": [
+    {
+      "id": "seeded-repeat",
+      "evidence": "docs/examples/testdata/evidence/large-runs/seeded-repeat.json"
+    }
   ]
 }

@@ -76,7 +76,18 @@ $ jq -c '{source:.invocation.prior.source,cuts_file:.invocation.prior.cuts_file,
 ```
 <!-- seeded-result:end -->
 
-The previous listing contained `logs/a` and `logs/old`. Before the repeat, the source lost `logs/old` and gained `logs/b`. The new generation contains `logs/a` and `logs/b`. The repeat used the previous dataset's counted cuts and committed two rows. For the original 5,252-object NOAA prefix, the recorded seeded run used six counted cuts and seven requests versus 32 without a seed. See the commands, source, output, timings and report excerpt in the [recorded repeat listing](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/resume-and-refresh.md#refresh-from-the-previous-dataset).
+The previous listing contained `logs/a` and `logs/old`. Before the repeat, the source lost `logs/old` and gained `logs/b`. The new generation contains `logs/a` and `logs/b`. The repeat used the previous dataset's counted cuts and committed two rows. For the original 5,252-object NOAA prefix, the recorded seeded run used six counted cuts and seven requests versus 32 without a seed. See the commands, source, output, timings and report excerpt in the [recorded repeat listing](../examples/testdata/evidence/large-runs/seeded-repeat.txt).
+
+<!-- example: seeded-repeat -->
+```text
+{
+  "path": "noaa",
+  "source": "dataset",
+  "cuts": 6,
+  "counted": true,
+  "cuts_file": "read"
+}
+```
 
 ## Next
 

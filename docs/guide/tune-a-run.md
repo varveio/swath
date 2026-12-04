@@ -14,7 +14,16 @@ Inspect `requests.throttles`, `timings.wall_ms` and `process.peak_rss_bytes` in 
 
 Cap `--request-rate` below your share of a shared quota. Lower `--workers` if the store consistently throttles there. When the limit stays at one or two for minutes, try `--no-adaptive-limit` with a fixed request rate. Key-space probes can then run alongside the workers, taking in-flight requests above the worker count. After ten seconds of repeated failures without any usable answer, look for the [request warning](../troubleshooting.md#a-warning-repeats-about-failing-requests).
 
-A loopback service returning S3 SlowDown on 30 % of requests drove the limit from two to one in ten-second samples. The 2,000,000-object listing took 1m18s with 3,479 calls, 1,062 throttles and 1,062 retries. [Samples, closing statistics and conditions](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/watch-a-run.md#throttling)
+A loopback service returning S3 SlowDown on 30 % of requests drove the limit from two to one in ten-second samples. The 2,000,000-object listing took 1m18s with 3,479 calls, 1,062 throttles and 1,062 retries. [Samples, closing statistics and conditions](../examples/testdata/evidence/large-runs/slowdown.txt)
+
+<!-- example: slowdown -->
+```text
+  complete: 2,000,000 objects, 8.18 TiB in 1m18s · 25,542 keys/s → thr (3 parts, 8.36 MiB)
+  next: swath show thr · swath du --from-dataset thr
+  3,479 API calls · in flight avg 1.55 · peak 63
+  throttled 1,062 · retried 1,062
+  peak RSS 276 MiB
+```
 
 Try more workers only when the service, CPU and memory have headroom. For a 64-worker range listing, 256 is a useful comparison. On a network filesystem, extra workers can hide latency. A busy disk, encoder or single ordered text stream may absorb none of the extra listing throughput. Use separate directories and fresh reports. Both runs below walk the same readable directory and write complete datasets.
 
@@ -54,11 +63,40 @@ The default part-size target is 64 MiB with no row cap. Smaller parts suit reade
 
 ## 4. Relieve spill pressure
 
-Use disk-backed space for spill. On tmpfs its pages consume memory outside peak RSS. The warning names the directory and advises writing the output to a disk. Under pressure, `order.spill_pressure_since` appears. After two minutes Swath reports that listing is waiting on the writer, then repeats every 30 minutes while the wait continues.
+Use disk-backed space for spill. On tmpfs its pages consume memory outside peak RSS. The warning names the directory and advises writing the output to a disk.
 
-With the default cap, free space or grow the filesystem online. The cap follows it. With an explicit cap, stop the run and resume with a larger `--spill-budget` on a disk with that much room. A plain resume keeps the fixed cap. Left alone the run can finish at output speed, which can take hours or days. Bound an unattended wait with `--spill-wait-timeout` (exit 74). A full disk or quota writing a part, journal or manifest also exits 74. A read-only filesystem or denied write can instead fail with exit 1. [Size the work disk](../size-a-run.md#disk-sizing)
+<!-- example: tmpfs -->
+```text
+swath: warning: rows are spilling to inv/.swath/spill, which is on tmpfs: they are held in memory (outside the peak RSS); write the output to a disk
+```
 
-With an 8 MiB sort buffer and a 2 MiB fixed spill budget, the recorded local service test reported a 2m1s wait, 2.00 MiB spilled and a writer at 6,403 rows/s. Repeating with a ten-second spill-wait timeout stopped after 12.0 s with 0 saved and 1,022,591 listed. The remedy differs for a fixed cap and one that follows free space. [Exact warnings, timeout, resume commands and settings](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/watch-a-run.md#disk) · [tmpfs warning](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/watch-a-run.md#memory)
+Under pressure, `order.spill_pressure_since` appears. After two minutes Swath reports that listing is waiting on the writer, then repeats every 30 minutes while the wait continues.
+
+With the default cap, free space or grow the filesystem online. The cap follows it. With an explicit cap, stop the run and resume with a larger `--spill-budget` on a disk with that much room. For a journaled listing, replace `DIR` with its output or work directory.
+
+<!-- spill-resume:begin -->
+```sh
+swath resume DIR --spill-budget 200GiB
+```
+<!-- spill-resume:end -->
+
+To check the override after the resume finishes, read the cap and its source from the report.
+
+<!-- spill-cap:begin -->
+```console
+$ jq -c '.diagnostics.resources.spill | {max_by,max_bytes}' DIR/run.json
+{"max_by":"spill_budget","max_bytes":214748364800}
+```
+<!-- spill-cap:end -->
+
+A plain resume keeps the fixed cap. Left alone the run can finish at output speed, which can take hours or days. Bound an unattended wait with `--spill-wait-timeout` (exit 74). A full disk or quota writing a part, journal or manifest also exits 74. A read-only filesystem or denied write can instead fail with exit 1. [Size the work disk](../size-a-run.md#disk-sizing)
+
+With an 8 MiB sort buffer and a 2 MiB fixed spill budget, the recorded local service test reported a 2m1s wait, 2.00 MiB spilled and a writer at 6,403 rows/s. Repeating with a ten-second spill-wait timeout stopped after 12.0 s with 0 saved and 1,022,591 listed. The remedy differs for a fixed cap and one that follows free space. [Exact warnings, timeout, resume commands and settings](../examples/testdata/evidence/large-runs/spill-pressure.txt) · [tmpfs warning](../examples/testdata/evidence/large-runs/tmpfs.txt)
+
+<!-- example: spill-pressure -->
+```text
+swath: spill cap too small: listing has waited on the output for 2m1s: the spill cap cannot hold the rows listed ahead of it (spill 2.00 MiB, cap 2.00 MiB, free-space reserve 1.00 GiB); the output writes 6,403 rows/s; stop the run and resume it with more disk or a larger --spill-budget (swath resume sp2 --spill-budget SIZE), or let it run: it finishes, slowly
+```
 
 ## Check it worked
 

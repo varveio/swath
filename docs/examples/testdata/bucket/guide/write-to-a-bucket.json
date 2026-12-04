@@ -1,0 +1,6 @@
+{
+  "existing-manifest": {
+    "exit": 2,
+    "shown_endpoint": "http://127.0.0.1:9000"
+  }
+}

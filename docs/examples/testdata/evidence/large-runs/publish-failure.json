@@ -1,0 +1,8 @@
+{
+  "date": "2026-11-17",
+  "build": "Executable build unrecorded. Documentation revision b6d000a7d39eaec404fecf9e4718ba6fd84f3449",
+  "command": "Full command unrecorded.",
+  "output": "  failed: 5,252 objects, 383 GiB in 6.0s · 869 keys/s\nswath: encode: publish part 0: renameat .swath/parts/part-00000.parquet.claimed data/part-00000.parquet: permission denied\n",
+  "transcript": "docs/examples/testdata/evidence/large-runs/publish-failure.txt",
+  "sha256": "71a1048a01f1e58e65e68fc91aeea26a84640555715070ab6cd7cbede29ba358"
+}
