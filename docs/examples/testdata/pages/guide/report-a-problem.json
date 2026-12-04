@@ -1,0 +1,28 @@
+{
+  "cases": [
+    {
+      "id": "reproduce",
+      "fixture": "empty",
+      "requires": "linux",
+      "setup": "mkdir -p media/locked\nprintf 'note\\n' > media/note\nprintf 'hidden\\n' > media/locked/hidden\nchmod 000 media/locked",
+      "exit": 3,
+      "exists": "media-inventory/manifest.json"
+    },
+    {
+      "id": "diagnostic",
+      "from": "reproduce",
+      "stream": "stderr"
+    },
+    {
+      "id": "check",
+      "fixture": "continue",
+      "requires": "linux",
+      "setup": "chmod 700 media/locked\njq -er '\"swath \" + .build.version + (if (.build.revision // \"\") == \"\" then \"\" else \" (\" + .build.revision + \")\" end)' attempt-1.json | diff - swath-version.txt"
+    },
+    {
+      "id": "result",
+      "from": "check",
+      "stream": "stdout"
+    }
+  ]
+}

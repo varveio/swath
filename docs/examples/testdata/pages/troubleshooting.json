@@ -6,16 +6,98 @@
     "output-not-empty",
     "overwrite-a-stranger",
     "output-inside-the-tree",
+    "overwrite-inside-the-tree",
     "interrupted-run-inside-the-tree",
     "interrupted-run",
     "csv-output",
-    "macos-volumes"
+    "macos-volumes",
+    "key-pair",
+    "entra-chain",
+    "fixed-on-resume",
+    "no-journal"
   ],
-  "legacy": [
-    "text:7ca9faac659c1497cea87eb658f7a4c2dc1ba6c791ac1d85a55276f1f8ab4181",
-    "text:dedee2100f2b93cffc5054f2aeb3df5f79f5ff74ed89b5ab3f87bdcec43f29c4",
-    "text:f9ad61efb07d787418199cefadb188cf1cdbb2413543cc6cbbf6bb7edb8b594b",
-    "text:8411f1f24f7096469843c26021dfe4ac9452c384ae4637f9fda86c9da4ff13b5",
-    "text:b47b7c3a3f905c3d2a642bdddccb6d5d01adac91b43f0aba7d8d5a36178f57c1"
+  "cases": [
+    {
+      "id": "missing",
+      "fixture": "empty",
+      "requires": "linux",
+      "exit": 1,
+      "exists": "attempt-1.json"
+    },
+    {
+      "id": "missing-message",
+      "from": "missing",
+      "stream": "stderr"
+    },
+    {
+      "id": "text-resume",
+      "fixture": "empty",
+      "requires": "linux",
+      "exit": 2
+    },
+    {
+      "id": "text-resume-result",
+      "from": "text-resume",
+      "stream": "stderr"
+    },
+    {
+      "id": "partial-resume",
+      "fixture": "empty",
+      "requires": "linux",
+      "exit": 3,
+      "setup": "mkdir -p media/locked\nchmod 000 media/locked\ntrap 'chmod 700 media/locked' EXIT\nstatus=0\nswath list media -q -o inv 2>diagnostic || status=$?\ntest \"$status\" -eq 3"
+    },
+    {
+      "id": "partial-resume-result",
+      "from": "partial-resume",
+      "stream": "stderr"
+    },
+    {
+      "id": "unreadable",
+      "fixture": "empty",
+      "requires": "linux",
+      "exit": 3,
+      "setup": "mkdir -p media/locked\nprintf a > media/song\nchmod 000 media/locked",
+      "bindings": [
+        {
+          "name": "elapsed",
+          "type": "elapsed",
+          "shown": "0.1s"
+        },
+        {
+          "name": "part-size",
+          "type": "size",
+          "shown": "3.49 KiB"
+        }
+      ],
+      "exists": "inv/manifest.json"
+    },
+    {
+      "id": "unreadable-result",
+      "from": "unreadable",
+      "stream": "stderr"
+    },
+    {
+      "id": "quiet",
+      "fixture": "continue",
+      "requires": "linux",
+      "exit": 3
+    },
+    {
+      "id": "quiet-result",
+      "from": "quiet",
+      "stream": "stderr"
+    },
+    {
+      "id": "recovered",
+      "fixture": "continue",
+      "requires": "linux",
+      "setup": "chmod 700 media/locked"
+    },
+    {
+      "id": "recovered-result",
+      "from": "recovered",
+      "stream": "stdout"
+    }
   ]
 }

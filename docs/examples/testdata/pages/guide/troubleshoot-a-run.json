@@ -1,0 +1,11 @@
+{
+  "generated": [
+    "deadlines",
+    "request-warning",
+    "deadline-failing",
+    "unreachable",
+    "spill-pressure",
+    "fixed-cap",
+    "spill-timeout"
+  ]
+}
