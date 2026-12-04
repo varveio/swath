@@ -575,11 +575,11 @@ func TestRemoteAzureSASEchoed(t *testing.T) {
 	}
 }
 
-// TestShowRemoteWorkDir: after a run that committed its dataset to a
+// TestDocsShowRemoteWorkDir: after a run that committed its dataset to a
 // bucket, swath show WORK_DIR reports the dataset there (its destination,
 // the commit finalized) from the manifest the work directory committed,
 // not an error about a local manifest a bucket dataset never has.
-func TestShowRemoteWorkDir(t *testing.T) {
+func TestDocsShowRemoteWorkDir(t *testing.T) {
 	captureStderr(t)
 	s3test.NoCredentials(t)
 	awsProfiles(t, "output")
@@ -601,6 +601,7 @@ func TestShowRemoteWorkDir(t *testing.T) {
 		!strings.HasPrefix(lines[3], "  contents  3 objects, ") || lines[6] != "committed from the work directory "+work+" (finalized)" {
 		t.Fatalf("show:\n%s", shown.String())
 	}
+	docBlock(t, "commands/swath-show.md", "work-directory", "text", strings.Replace(lines[6], work, "DIR", 1)+"\n")
 	// Committed, its cleanup not finished: a resume finishes it.
 	marker := filepath.Join(work, dataset.RemoteCommitName)
 	b, err := os.ReadFile(marker)

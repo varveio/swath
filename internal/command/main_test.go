@@ -151,11 +151,11 @@ func TestShowVanishedDirectories(t *testing.T) {
 	}
 }
 
-// TestShowInterruptedRun: swath show prints an interrupted run's start,
+// TestDocsShowInterruptedRun: swath show prints an interrupted run's start,
 // its command and how far it got; -v adds the journal version and the
 // run's frozen identity, a setting without a value (an AWS run's
 // endpoint) left out.
-func TestShowInterruptedRun(t *testing.T) {
+func TestDocsShowInterruptedRun(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "run")
 	id := journal.Identity{Tool: "swath", SchemaID: "swath/s3-objects/v1", Writer: "swath/parquet-r5", PartSize: 64 << 20, Provider: "s3",
 		Source: []journal.Field{{Name: "source", Value: "s3://b/logs/"}, {Name: "endpoint", Value: ""}, {Name: "region", Value: "us-east-1"}, {Name: "fips", Value: "false"}}}
@@ -185,6 +185,8 @@ func TestShowInterruptedRun(t *testing.T) {
 		}
 		if got := strings.Split(strings.TrimSuffix(shown.String(), "\n"), "\n"); !slices.Equal(got, c.want) {
 			t.Fatalf("show %q:\n%s\nwant\n%s", c.args, shown.String(), strings.Join(c.want, "\n"))
+		} else if slices.Contains(c.args, "-v") {
+			docBlock(t, "commands/swath-show.md", "journal-identity", "text", got[3]+"\n")
 		}
 	}
 }
