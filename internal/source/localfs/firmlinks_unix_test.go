@@ -169,6 +169,10 @@ func TestDocsFirmlinkVolumeCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	intro, _, ok := strings.Cut(firmlinkWarning, ";")
+	if !ok || !strings.Contains(string(page), "> `"+intro+"`") {
+		t.Errorf("missing quoted firmlink warning %q", intro)
+	}
 	block := "<!-- macos-volumes:begin -->\n```sh\n" + strings.Join(commands, "\n") + "\n```\n<!-- macos-volumes:end -->"
 	if len(commands) != 2 || !strings.Contains(string(page), block) {
 		t.Fatalf("macOS volume advice differs from the displayed commands: %q", commands)
