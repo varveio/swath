@@ -17,7 +17,7 @@ Blob (`-o` a bucket prefix with `--work-dir DIR`). Vercel Blob is not a destinat
 Swath reads listings only: it never reads or writes object contents. Vercel Blob requires a read-write token
 even for listing; other providers can use listing permissions alone. Each object-store
 listing sends requests the provider may charge for; the run report estimates their cost on AWS S3 and GCS
-([Cost](../size-a-run.md#cost)).
+([Cost](../measurements/listing-runs.md#cost)).
 
 ## What has run against the real service
 

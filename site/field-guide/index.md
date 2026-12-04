@@ -300,7 +300,7 @@ that peels a little off the front makes a chain; one that hands out half or more
 
 The request count has a floor: one request per page of keys. The NOAA run made 39,016 requests for 37,064,981
 objects, about 1.05 per 1,000. On S3, a billion objects require at least a million listing requests
-([cost](../../docs/size-a-run.md#cost)). A scheduled inventory (S3 Inventory, GCS Storage Insights, Azure Blob
+([cost](../../docs/measurements/listing-runs.md#cost)). A scheduled inventory (S3 Inventory, GCS Storage Insights, Azure Blob
 inventory) can cost less, when a daily or weekly report is fresh enough
 ([when Swath fits](../../docs/start-here.md#when-swath-fits)).
 

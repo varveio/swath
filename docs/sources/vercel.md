@@ -1,6 +1,7 @@
 # Vercel Blob
 
-Swath lists the current blobs of one store. Vercel Blob support is included in 0.5.0-rc.3.
+Swath lists the current blobs of one store. Vercel Blob is new in the 0.5.0 pre-releases
+(0.5.0-rc.3 is the latest). Swath 0.4.0, the latest stable release, does not include it.
 Use `vercel://store_ID[/prefix]`. Copy the case-sensitive ID from the store settings,
 including `store_` and the letters and digits that follow it.
 
@@ -47,12 +48,13 @@ under throttling. Use `--request-rate` to cap requests for your quota. The share
 ## Limits and known differences
 
 - The folded API has a fixed endpoint and no arbitrary pathname seek. Swath refuses
-  `--endpoint-url` and range controls such as `--sequential`, `--max-keys`, `--slow-split`,
-  `--structure`, `--seed-from` and `--trace`.
+  `--endpoint-url` and `--seed-from`; under `swath diag list` it also refuses `--sequential`,
+  `--max-keys`, `--slow-split`, `--structure`, `--no-seed` and `--trace`.
 - Swath refuses `--all-versions` (exit 2) and `--storage-class`. You can filter by pathname,
   size or modification time. See the [row schema](../dataset.md#schema-registry).
 - Swath buffers up to 64 MiB of entries and names per folder and 256 MiB across active
-  folders. Exceeding either limit stops the run with `folder_limit`. Each in-flight
+  folders. Exceeding either limit stops the run with `folder_limit`; it never reports a truncated
+  inventory as complete. Each in-flight
   response adds up to 16 MiB of body plus decoder buffers and strings. Lower `--workers`
   to reduce concurrent responses. The report records HTTP activity and `tree.*` counters. See [folder-limit failures](../troubleshooting.md#the-listing-stopped-with-protocol-omitted_keys-or-folder_limit).
 
@@ -60,7 +62,8 @@ under throttling. Use `--request-rate` to cap requests for your quota. The share
 
 An interrupted dataset run keeps its published parts. Resume starts at the listing root,
 skips folders wholly before the last saved key and rereads folders on the path to it.
-It needs no saved cursor.
+It skips an earlier folder even if its name has another Unicode spelling, unlike on
+[Cloudflare R2](s3.md#cloudflare-r2). It needs no saved cursor.
 
 Swath drops keys at or before the last saved key, including newly added blobs in that range.
 A changing store is observed over the listing interval. [What a listing covers](../results.md#observation-time)
@@ -71,10 +74,13 @@ listing again. See [Resume an interrupted run](../resume-and-refresh.md#resume-a
 ## Service evidence
 
 On 2026-11-27 the compiled CLI listed 29 edge-case objects, 411 bytes, at one and
-eight workers in a private store in iad1. Public stores, concurrent service-side writes,
-long-lived cursors and live folders with over 1,000 child prefixes remain unqualified.
+eight workers in a private store in iad1. The eight-worker run peaked at four simultaneous
+requests under a reservation since removed; live concurrency above four is unmeasured.
+Public stores, concurrent service-side writes, long-lived cursors, live folders with over
+1,000 child prefixes, and process-kill recovery remain unqualified.
 
-The deadline case on that build checked a resume refusal. Successful resume, lookup and
+On that build a rate-limited deadline stopped after one request with exit 124 and no manifest;
+resume was refused with exit 2. Successful resume, lookup and
 folded page order across cursors have only been tested against fakes. The live checks did
 not establish how overwrites affect the reported time, or memory usage or speed on large flat stores.
 [Private-store run and its limits](../internals/measurements.md#vercel-blob-conformance-2026-11-27)

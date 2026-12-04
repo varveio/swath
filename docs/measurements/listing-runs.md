@@ -13,12 +13,22 @@ Swath listed `s3://noaa-gestofs-pds/` in AWS us-east-1 anonymously from a shared
 Build `d8fbe439` used its defaults of 64 workers and seeding. Each run covered the
 whole bucket, one after the other.
 
+```sh
+swath diag list s3://noaa-gestofs-pds/ -o noaa --anonymous --s3-region us-east-1 \
+  --trace noaa-gestofs-pds.trace.jsonl --report list.report.json --stats --no-progress --color never \
+  --max-duration 30m
+```
+
 | Run (start UTC) | Objects | Requests | Wall | Peak RSS | Output |
 |---|---:|---:|---:|---:|---|
 | Sorted Parquet (12:22:05) | 37,064,981 | 39,016 | 60.9 s | 1.51 GiB | 11 parts, 865,491,977 B (825 MiB) |
 | Size totals, depth one, sorted by size (12:01:18) | 37,064,981 | 39,191 | 53.0 s | 109 MiB | 2,169 top-level prefixes |
 
-Both runs listed 1,548,830,863,147,448 bytes. In the sorted run, spill peaked at 618 MB.
+The table shows the home page's run, one of three sorted runs. The earlier run took 62.1 s
+and the later one, on a loaded host, took 128.3 s. Each figure is an observation, not a rate.
+The size totals came from `swath du -d 1 --sort size`.
+Both runs in the table listed 1,548,830,863,147,448 bytes. In the home page's run,
+requests in flight averaged 52.3 of 64 and spill peaked at 618 MB.
 The last range ended at 53.1 s. Draining, publication and finalization continued for about
 7.8 s. The published trace visualization identifies the build and command. The raw trace and
 `list.report.json` are unpublished. [NOAA run record](../internals/measurements.md#a-public-bucket-for-the-home-page-noaa-gestofs-pds-2026-11-15) · [Trace from the field guide](https://swath.varve.io/runs/noaa-gestofs-pds/){target="_self"}
@@ -28,11 +38,20 @@ The last range ended at 53.1 s. Draining, publication and finalization continued
 Swath 0.4.0 (`7e75c77f59c9cc31248e6d1326d9140cb8be5567`) listed `s3://sentinel-cogs`
 in AWS us-west-2 anonymously. Each configuration ran once, in a fixed order on each VM, with a
 40-minute cap. Output went to the VM's disk and was deleted after each run. Object counts
-increased between runs, consistent with a growing bucket.
+increased between runs, consistent with a growing bucket. GB are 10^9 bytes.
 
 **32 vCPUs.** The n4-highcpu-32 in GCP us-east1 had 62 GiB of RAM and a 400 GB disk.
 Wall time and peak RSS came from the process timer. Disk peak was sampled every 5 s
 above the filesystem's usage before each run. [32-vCPU commands and measurements](../internals/measurements.md#a-billion-live-objects-on-the-040-release-against-032-sentinel-cogs-2026-11-17)
+
+```sh
+swath list s3://sentinel-cogs -o OUT --workers 1024 --report R.json --anonymous --s3-region us-west-2 \
+  --max-duration 2400s --stats -v --progress-interval 30s
+swath list s3://sentinel-cogs -o OUT --workers 2048 --report R.json --anonymous --s3-region us-west-2 \
+  --max-duration 2400s --stats -v --progress-interval 30s
+swath du s3://sentinel-cogs -d 0 --workers 1024 --report R.json --anonymous --s3-region us-west-2 \
+  --max-duration 2400s --stats -v --progress-interval 30s
+```
 
 | Output | Workers | Objects | Requests | Wall | Peak RSS | Spill peak | Disk peak |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -42,18 +61,35 @@ above the filesystem's usage before each run. [32-vCPU commands and measurements
 
 At 1,024 workers the last listing page came at 196 s, the tail took 87 s and publication
 6 s. At 2,048 workers the last page came at 194 s, the tail took 136 s and publication
-8 s. The record does not establish why the tail took longer. The datasets were never
+8 s. CPU averaged 22.8 of 32 cores at 1,024 workers and 21.1 at 2,048.
+The record does not establish why the tail took longer. The datasets were never
 compared with each other.
 
 **64 vCPUs.** Later that day a GCP Batch job ran on an n4-highcpu-64 in us-east1-b with
 125 GiB of RAM and a 1,500 GB hyperdisk-balanced disk. All three runs used 2,048 workers.
 Wall time is the time from process start to exit. [64-vCPU commands and measurements](../internals/measurements.md#the-same-bucket-on-64-vcpus-at-2048-workers-sentinel-cogs-2026-11-17)
 
+```sh
+swath list s3://sentinel-cogs -o cogs.tsv.zst --workers 2048 --anonymous --s3-region us-west-2
+swath list s3://sentinel-cogs -o ds           --workers 2048 --anonymous --s3-region us-west-2
+swath du   s3://sentinel-cogs -d 0            --workers 2048 --anonymous --s3-region us-west-2
+```
+
 | Output | Objects | HTTP attempts | Wall | Peak RSS | Spill peak | Disk peak |
 |---|---:|---:|---:|---:|---:|---:|
 | zstd TSV, one file, 37.6 GB | 1,091,779,640 | 1,128,531 | 621 s | 7.6 GB | 32.5 GB | 37.6 GB |
 | Sorted Parquet, 495 parts, 32.7 GB | 1,091,787,122 | 1,129,194 | 238 s | 7.0 GB | 32.5 GB | 65.2 GB |
 | Count, depth zero | 1,091,789,417 | 1,132,168 | 169 s | 2.7 GB | – | – |
+
+The TSV run's last listing page came at 143 s. One ordered drain of the spill into the file
+took 477 s, 77 % of the run. Parquet's last page came at 157 s and its tail took 73 s on
+32 segment workers. [Text output drain (#633)](https://github.com/varveio/swath/issues/633)
+
+A count writes no dataset or spill to disk. A sorted run's memory depends on `--sort-buffer`,
+`--workers` and the encoders. These timed runs give no measurements for other bucket sizes.
+For your own bucket, measure peak RSS on a representative prefix. Sorted Parquet also
+completed with `GOMAXPROCS=1` on the three largest iteration lists through the 50 ms fake.
+[One-core runs](../internals/measurements.md#workers-one-core-and-the-study-harness-through-the-fake)
 
 ### Spill across production runs
 
@@ -64,9 +100,10 @@ of the rows were ahead of the output. Spill peaked at 18 to 22 bytes per row, ab
 size of the Parquet output. The record gives no common elapsed time, host configuration
 or worker count for those completed listings. [Production spill measurements](../internals/measurements.md#spill-at-billion-scale-and-a-spill-cap-too-small-2026-11-13)
 
-The sizing guide also uses two measurements from fixtures. With a fake at 50 ms and
-64 workers, the median share of rows ahead of the output at peak was 71 % over 64 lists
-of 20M keys or more on 2026-11-07. The 53.2 bytes per row came from delta+zstd spill
+The sizing guide also uses three measurements from fixtures. With a fake at 50 ms on
+2026-11-07, the median share of rows ahead of the output at peak over 64 lists of 20M keys
+or more was 71 % at 64 workers and [94 % at 256 workers](../internals/measurements.md#workers-one-core-and-the-study-harness-through-the-fake).
+The 53.2 bytes per row came from delta+zstd spill
 frames with `idc-open-data` keys and a synthetic payload with random MD5 ETags.
 [Sorted runs on the fake](../internals/measurements.md#engine-campaign-2026-11-07-prod-key-lists-through-a-fake-at-50-ms) · [Spill frame benchmark](../internals/measurements.md#delta-coded-spill-frames)
 
@@ -77,11 +114,17 @@ The sizing guide's sample, recorded in the repository on 2026-11-17, gives
 
 ## Cost
 
-The tables count requests. For an estimate, the run report applies a reference rate to
-`requests.http_attempts`, including probes and retries. The repository's 2026-10-21 tariff
-for S3 Standard in us-east-1 records 0.005 USD per 1,000 PUT/COPY/POST/LIST requests.
+An S3 or GCS page holds up to 1,000 keys, an Azure Blob page up to 5,000. A range listing
+sends about one request per page plus delimiter listings for the seed, probes for split
+points and retries. Seeding from a previous dataset (`--seed-from`) comes close to one request
+per page. With a counted prior and the default page policy, Azure Blob asks for pages of 5,000.
+
+The run report's `cost.cost_usd` applies 0.005 USD per 1,000 HTTP attempts on AWS S3
+(`aws-list-reference-rate`) and GCS's own endpoint (`gcs-class-a-reference-rate`); the code
+gives the rate no date. The repository's 2026-10-21 S3 Standard us-east-1 tariff records the same LIST price.
 The run records give request counts without a billed total or a tariff for us-west-2. [Dated S3 tariff](../../scripts/provider-conformance/s3_live.py) · [Run report](../reference/run-report.md#run-report)
 
-Swath also estimates requests to GCS's own endpoint using a Class A reference rate.
+The progress line shows the estimate as `requests.http_attempts` grows. A resume can cost
+more because it lists unpublished rows again, except those it replays from retained spill files.
 Custom endpoints, Azure Blob and Vercel Blob have no request-cost estimate. For a budget,
 use the price for your region and request class.
