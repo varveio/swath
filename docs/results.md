@@ -1,82 +1,122 @@
-# Understand your results
+# What a listing covers
 
-What Swath's totals and inventories cover, and what they leave out, shown on the example tree from
-[Your first inventory](first-inventory.md).
+<a id="understand-your-results"></a>
 
-## Scope
+A listing tells you what Swath found in a directory, bucket or prefix during one run. To decide whether
+a missing file matters or a total covers the whole source, check where Swath looked and what it could
+read.
 
-A run covers its source and nothing else: the tree below a local directory, or the keys of a bucket or
-container that start with the prefix you named. An object-store prefix is a string prefix, not a directory:
-`s3://bucket/logs` covers `logs/` and `logs-old/`, while `s3://bucket/logs/` covers only `logs/`.
+## How it works
 
-In a directory, Swath does not follow symbolic links; it lists each link as an entry of kind `symlink` with its
-target. A mounted filesystem below the source is walked like any directory unless you pass
-`--one-file-system`. Filters such as `--include` or `--min-size` narrow the rows further. A dataset records
-both the scope and the filters, so you can tell later what it was meant to hold ([sources](sources/README.md),
-[filters](filters.md)).
+### Scope
 
-## Sizes and hard links
+A local directory listing covers the entries below the directory you named. Swath records symbolic
+links as entries and never follows them. It normally descends into mounted filesystems. The
+`--one-file-system` filter limits that walk.
 
-`size` is a file's apparent size, its length as `ls -l` shows it, or an object's length; `allocated_bytes` is
-the space the filesystem reports for a file (`on disk`), and an object store has none. A file with several hard
-links is one row per name in a listing, and `swath du` counts it once. [How sizes are
-counted](totals.md#how-sizes-are-counted) explains both figures, their limits and hard links. In a listing, the
-`inode`, `dev` and `nlink` columns identify the names of the same file.
+For an object store, the scope can be a string prefix. The prefix `logs` includes keys under both
+`logs/` and `logs-old/`. Use `logs/` to leave out `logs-old/`.
 
-## Coverage and unreadable entries
+<a id="check-that-an-inventory-is-complete"></a>
+<a id="entries-that-could-not-be-read"></a>
 
-An entry Swath cannot read, such as a directory without read permission, is missing from the output with
-everything below it. The rest is still listed and written; Swath names the entry on stderr (relative to
-SOURCE), its closing line's verdict counts the missing entries, and it exits with code 3. Under `-q`, which prints
-no closing line, a last line `swath: N entries could not be read and are missing from the output` says it:
+### Coverage and unreadable entries
 
-```text
-$ swath list media -o inv
-swath: warning: unreadable entries:
-  private: permission denied
-  partial: 1 unreadable entry; 13 entries, 101 MiB in 0.0s → inv (1 part, 4.04 KiB)
-  next: swath show inv · swath du --from-dataset inv
+A verdict of `complete` means Swath reached the end of the recorded scope with no unreadable entries.
+
+A filter selects which entries belong in the result. An exclusion records something Swath skipped by
+design, such as its own output directory inside the source. Both are compatible with a complete
+listing.
+
+If Swath cannot open a directory below the root, the directory's name can still appear, but its
+contents are missing. One unreadable directory can therefore hide many files. If the root itself cannot
+be opened, listing fails with exit 1.
+
+Swath normally names up to five unreadable entries on stderr. It commits the rows it could read and
+exits 3. Opening that dataset with `swath show` succeeds and prints a partial verdict.
+
+Totals from those rows are lower bounds. A `swath diag list` sample stopped by `--max-keys`
+(`partial: --max-keys reached`) is also partial even if every sampled entry was readable.
+
+An entry can vanish between reading its parent and opening it or checking its metadata. That leaves
+the unreadable count unchanged. The manifest’s `coverage.vanished_dirs` counts vanished directories
+and, on Linux, entries whose type Swath could no longer determine. A move into a directory already
+visited can take a whole subtree out of view.
+
+If Swath cannot read a symbolic link’s target text, the link keeps its row and adds nothing to the
+unreadable count.
+
+For a whole-source total, check the source address and scope, then look for complete coverage with
+empty filters and exclusions. In the selected manifest, `coverage.stop_reason` can be `end_of_scope`
+even when `coverage.unreadable` is positive and `coverage.complete` is false.
+The run report records the verdict in `outcome.complete` and the count in `outcome.unreadable`.
+[Run report](reference/run-report.md).
+
+When reading an older manifest, treat a missing or null coverage field as unknown. A missing
+filter list cannot establish that all rows were selected.
+[Listing metadata](dataset.md#the-swath-extension).
+
+### Observation time
+
+The `listed` line spans `coverage.listing_started_at` to `coverage.listing_finished_at`. The manifest's
+`published_at` dates publication.
+
+A row's `last_modified` comes from the entry itself. A size summary's `max_last_modified` is the newest
+such time under its prefix.
+
+## Example
+
+Suppose `media` contains a 1 KiB photo and a five-byte text file. This run reads their metadata and
+writes the selected rows to a new sibling directory. The second command reads the saved manifest.
+
+<!-- results-commands:begin -->
+```sh
+swath list media --min-size 1KiB -q -o media-inventory
+swath show media-inventory
 ```
+<!-- results-commands:end -->
 
-`swath du` leaves the entry out of its totals in the same way and marks it ([Entries that could not be
-read](totals.md#entries-that-could-not-be-read)).
+The verdict is `media-inventory: complete`. The contents and coverage lines explain why the text file
+is absent.
 
-A symbolic link whose target cannot be read keeps its row and is not counted, and an entry removed while
-Swath walks the tree is no longer part of it. A source directory that cannot be opened at all stops the run
-with exit code 1 ([troubleshooting](troubleshooting.md#entries-could-not-be-read)).
-
-A dataset keeps the count. `swath show` prints its verdict first, and the count on its coverage line:
-
+<!-- results-coverage:begin -->
 ```text
-inv: partial: 1 unreadable entry
-  ...
-  coverage  1 entry unreadable; no filters; no exclusions
+  contents  1 entry, 1.00 KiB; keys "photo.jpg" .. "photo.jpg"
+  coverage  nothing unreadable; filtered: min_size=1KiB; no exclusions
 ```
+<!-- results-coverage:end -->
 
-The verdict is `complete` when nothing is missing: the listing reached the end of its scope and read every
-entry. Otherwise it is `partial:` and what is missing (`1 unreadable entry`, or `--max-keys reached` for a
-diagnostic `swath diag list` sample). The
-coverage line names the filters and exclusions (`filtered: include=*.txt`, `excluded: ...`): a filtered
-dataset is complete for its filters, and an exclusion is what was left out by design, such as an output
-directory inside the tree.
-The run that wrote the dataset printed the same verdict, and `swath du --from-dataset` prints it too. A
-program reads `coverage.complete`, `stop_reason`, `unreadable` and `filters` from the manifest
-([dataset](dataset.md#the-swath-extension)); the run report's `outcome.complete` and `outcome.unreadable` hold
-the same ([run report](reference/run-report.md)).
+## What it does not do
 
-## Observation time
+A live listing observes entries over time. A file added after Swath passed its directory can be absent
+even from a complete listing.
 
-Swath publishes the complete result of the live listing it performed. It is not a point-in-time snapshot of a
-source that changes during the run. Each row records an entry as Swath saw it when it read that entry; a file
-created, changed or removed while Swath lists may or may not appear. The manifest records when the listing
-started and finished (`coverage.listing_started_at`, `coverage.listing_finished_at`), and `swath show` prints
-when the dataset was published. `last_modified` is the entry's own modification time, not the time Swath saw
-it; `swath du`'s `max_last_modified` is the newest of them under a prefix.
+<a id="live-and-saved-results"></a>
 
-## Live and saved results
+Reading a saved dataset leaves the source untouched and does not discover later changes. A new live
+total or listing reads the source again. After an interruption, local listings and text output start
+over, while journaled object-store listings can [resume](resume-and-refresh.md).
 
-`swath du` and `swath list` to a terminal, a pipe or a text file are live: each run lists the source again,
-and an interrupted run starts over. A dataset is saved: it describes the source as it was during that
-listing, and reading it later does not check the source again. To see changes, list again into a new
-directory. A dataset run of an object store can be resumed after an interruption
-([stopping and resuming](resume-and-refresh.md#stopping-and-resuming)); a local listing is run again.
+After a program promotes a refreshed range in a local dataset, `CURRENT` selects the snapshot to read.
+Unchanged ranges keep their earlier observation times. A snapshot-aware reader can read just the
+selected rows from each part.
+[Refresh part of a saved listing](library.md#refresh-part-of-a-saved-listing).
+
+## Related
+
+- [Your first inventory](first-inventory.md)
+- [Filter a listing](filters.md)
+- [Read totals from a saved dataset](totals.md#totals-from-a-saved-dataset)
+- [Troubleshoot unreadable entries](troubleshooting.md#entries-could-not-be-read)
+
+## To move: docs/concepts/sizes.md
+
+### Sizes and hard links
+
+`size` is a file's apparent size, its length, or an object's length. `allocated_bytes` is the space the
+filesystem reports on disk. Directory allocation contributes to on-disk totals. Apparent file bytes
+exclude directory lengths. Object stores have no allocation figure.
+
+A listing has one row per name. Where the metadata supplies device, inode and link count (`dev`,
+`inode`, `nlink`), the default size summary counts a hard-linked file once.
+[How sizes are counted](totals.md#how-sizes-are-counted).

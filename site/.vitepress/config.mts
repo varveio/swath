@@ -363,6 +363,7 @@ export default defineConfig({
           text: 'Help',
           items: [
             { text: 'Troubleshooting', link: '/docs/troubleshooting' },
+            { text: 'Known limits', link: '/docs/guide/known-limits' },
             { text: 'All documentation', link: '/docs/' },
           ],
         },

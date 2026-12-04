@@ -1,98 +1,86 @@
-# Troubleshooting
+# Troubleshoot a listing
 
-Start from the exit code and the last line on stderr. With `--report FILE`, the report's `outcome.class` and
-`outcome.cause` say the same in a form a program reads ([Exit codes](reference/exit-codes.md)).
+<a id="troubleshooting"></a>
 
-| Exit | Start with |
-|---|---|
-| 1 | [credentials](#credentials-could-not-be-loaded), [access denied](#access-denied), [the bucket or container does not exist](#the-bucket-or-container-does-not-exist), [the bucket is in another region](#the-bucket-is-in-another-region), [the resume is refused](#the-resume-is-refused), [a dataset in a bucket fails](#a-dataset-in-a-bucket-fails) |
-| 2 | [unknown flag](#unknown-flag), [the output directory is refused](#the-output-directory-is-refused), [`-o` names a format Swath does not write](#-o-names-a-format-swath-does-not-write), [the resume is refused](#the-resume-is-refused) |
-| 3 | [entries could not be read](#entries-could-not-be-read); the dataset's [coverage](results.md#coverage-and-unreadable-entries) counts them |
-| 74 | [the disk filled](#the-disk-filled-exit-74) |
-| 75 | [the run stops as stuck](#the-run-stops-as-stuck-exit-75), or `unresolved` under [a dataset in a bucket fails](#a-dataset-in-a-bucket-fails) |
-| 124, 129, 130, 143 | [the run was interrupted](#the-run-was-interrupted) |
-
-<!-- The first lines of the messages quoted under Unknown flag, The output directory is refused and
--o names a format are checked against the binary, with their exit code 2, by TestDocsTroubleshootingMessages
-in go test ./internal/command; the others are not. -->
+Match the message on stderr to an entry below. A run report also records the exit code, class and
+cause. [Exit codes](reference/exit-codes.md).
 
 ## Credentials could not be loaded
 
-```text
-swath: could not obtain credentials (Entra ID, DefaultAzureCredential): DefaultAzureCredential: failed to acquire a token. For public storage use --anonymous; -v shows the details
-swath: could not obtain credentials (environment): AWS_ACCESS_KEY_ID is set without AWS_SECRET_ACCESS_KEY
-```
+> `could not obtain credentials (environment): AWS_ACCESS_KEY_ID is set without AWS_SECRET_ACCESS_KEY`
 
-Exit 1, cause `auth`. Without `--anonymous` Swath needs working credentials before it sends a request, and
-it never falls back to unsigned requests. The line names the credential source and the first line of the
-cause. When Swath was searching for credentials on its own (the AWS default chain with no profile, keys or
-bearer token command; GCS Application Default Credentials; Azure's `DefaultAzureCredential`) and found none
-that work, a public bucket or container may be the reason: the line says to add `--anonymous`. A credential
-you configured (keys in the environment, a profile by `--s3-profile` or `AWS_PROFILE`, a bearer token command,
-a SAS, a GCS credentials file) or an AWS configuration that does not load gets no such advice: fix it.
+Swath stopped before listing with exit 1 and cause `auth`. Fix the credential source named in the
+message. For a key pair, check that the same process receives both variables.
 
-The whole cause, which can be long (an SDK's report of every credential it tried, a token endpoint's
-answer), is the outcome's message, which has a name in each place it is written: `message` in the outcome
-line `-v` prints first, `msg` in the `outcome` event under `--log-format json -v`, `outcome.error` in the
-report, and `message` in the output directory's `error.json`. "-v shows the details" says the line left some
-of it out:
+For a profile, token or credentials file, check that the listing account can load it. Renew an expired
+AWS SSO login with `aws sso login`. Check that the file named by `GOOGLE_APPLICATION_CREDENTIALS` exists.
 
-```text
-swath: outcome: {"class":"fatal","exit_code":1,"message":"Azure Blob client: credentials (Entra ID, DefaultAzureCredential): DefaultAzureCredential: failed to acquire a token.\nAttempted credentials:\n\tEnvironmentCredential: missing environment variable AZURE_TENANT_ID\n...",...}
-swath: could not obtain credentials (Entra ID, DefaultAzureCredential): DefaultAzureCredential: failed to acquire a token. For public storage use --anonymous
-```
+> `swath: could not obtain credentials (Entra ID, DefaultAzureCredential): DefaultAzureCredential: failed to acquire a token. For public storage use --anonymous; -v shows the details`
 
-Common causes: a key without its secret, a profile that does not exist, an expired SSO login (`aws sso login`),
-a `GOOGLE_APPLICATION_CREDENTIALS` that names a missing file, no Entra ID credential on a host outside Azure.
-Where each provider looks: [Sources](sources/README.md). A credential lookup that failed only transiently, and
-credentials the service refused ([access denied](#access-denied)), are not this failure: their errors are
-printed whole.
+On a host outside Azure, the listing account may have no Entra ID credential.
+If automatic credential discovery failed and the source permits public listing, select `--anonymous`
+explicitly. With `-v`, the outcome message gives the full cause. A run report stores it in
+`outcome.error`. [Source credentials](sources/README.md#credentials-on-every-object-store).
 
 ## Access denied
 
-Exit 1, cause `access_denied`. The credentials loaded but may not list: S3 needs `s3:ListBucket` on the bucket
-(`s3:ListBucketVersions` with `--all-versions`), GCS `storage.objects.list`, Azure Blob the permission to list
-the container. Swath reads no object, so it needs no read permission on objects.
+> `AccessDenied`
+
+The service refused the listing (exit 1, cause `access_denied`).
+Swath reads no objects, so object read permission is not needed. Check the identity's permission on
+the named bucket or container. S3 needs `s3:ListBucket` for current objects or `s3:ListBucketVersions`
+for versions.
+
+GCS needs `storage.objects.list`. An Azure SAS needs list permission.
+
+Retrying sends billable listing requests. Try a small prefix covered by the grant.
+[Source permissions](sources/README.md).
 
 ## The bucket or container does not exist
 
-Exit 1, cause `not_found`, not resumable. The bucket (S3 `NoSuchBucket`, GCS `notFound`) or the Azure container
-(`ContainerNotFound`) named in SOURCE does not exist; the message keeps the service's status and code. Check the
-name, and for S3 the endpoint. A prefix with no object under it is not this failure: it lists nothing and
-commits an empty dataset. Only Azure's `ContainerNotFound` is `not_found`: an anonymous caller (`--anonymous`)
-may get a generic `ResourceNotFound` instead, which carries no cause. A missing output bucket
-(`-o s3://…`) carries no cause either.
+> `NoSuchBucket` · `notFound` · `ContainerNotFound`
+
+Check the source name and endpoint. These source errors produce exit 1 with cause `not_found`. An empty
+prefix in an existing bucket can produce a complete listing with zero rows.
+
+A generic Azure `ResourceNotFound` or a missing destination bucket can have no recorded cause. Check
+which address the error names. [Choose a source](sources/README.md).
 
 ## The bucket is in another region
 
-Exit 1, cause `region_redirect`, not resumable. S3 answered that the bucket is in another region and named it
-(`X-Amz-Bucket-Region`); the error says which and the option to give, such as `give --s3-region eu-west-1`.
-Swath does not follow S3's redirects or discover a bucket's region; pass `--s3-region` (or set `AWS_REGION`).
+> `give --s3-region eu-west-1`
+
+S3 returned its bucket region (exit 1, not resumable, cause `region_redirect`). Set `--s3-region` or
+`AWS_REGION` to the region in your message. Check it against the bucket's configuration.
+[Amazon S3](sources/s3.md).
 
 ## Unknown flag
 
 ```text
 swath: unknown flag --region (did you mean --s3-region?)
-See 'swath list --help'.
 ```
 
-Exit 2. An option only one provider has carries its prefix (`--s3-region`, `--gcs-credentials-file`,
-`--azure-sas-token`), and a long option takes two dashes. `swath du` takes GNU `du`'s `-x` and `--max-depth N`
-(the same as `--depth N`), and a GNU `du` option it takes another way says so:
+Exit 2; nothing was changed. Use the provider prefix on options such as `--s3-region`. Check the
+command’s help for the spelling your build accepts.
+[Options changed since 0.3.2](https://github.com/varveio/swath/releases/tag/v0.4.0).
+
+## The total-only option is refused
 
 ```text
 swath: unknown flag --summarize (the total alone is the default: --depth 0)
 ```
 
-Most options of 0.3.2 name what replaced them (`--force-path-style` is `--s3-path-style`, `--idle-timeout` is
-`--stall-timeout`, `--compression` is the `-o` name); the release notes'
-[moving from 0.3.2](https://github.com/varveio/swath/releases/tag/v0.4.0) gives the others.
+Exit 2; nothing was changed. Use `--depth 0` for the total alone. In a pipe that is the default.
+[Size summary output](totals.md#totals-per-prefix).
 
-An option given for another provider's source is refused rather than ignored:
+## An option applies to another provider
 
 ```text
 swath: --s3-profile applies to S3 sources, not to GCS sources
 ```
+
+Exit 2; nothing was changed. The source address selects the provider. Remove the option or choose one
+for that source. Check the URI scheme before changing credentials. [List options](commands/swath-list.md#options).
 
 ## The output directory is refused
 
@@ -100,55 +88,69 @@ swath: --s3-profile applies to S3 sources, not to GCS sources
 swath: inventory: output directory is not empty (use --overwrite to replace a previous dataset)
 ```
 
-Exit 2, and nothing was changed (the messages here are for `-o inventory`). `-o DIR` takes a new or empty directory. `--overwrite` replaces a previous
-Swath dataset there and nothing else; a directory holding other files stays refused:
+Exit 2; nothing was changed. Choose a new or empty directory. To replace an existing Swath dataset,
+first inspect its source and coverage with `swath show`. Use `--overwrite` only if you intend to
+discard that dataset. For a Windows file in use, see
+[Windows cannot replace an open file](#windows-cannot-replace-an-open-file).
+[Replacing output](resume-and-refresh.md#start-over-with---overwrite).
+
+## The directory holds other files
 
 ```text
 swath: -o: inventory: output directory does not hold a previous swath dataset
 ```
 
-An output inside the local tree being listed (`swath list tree -o tree/inventory`) is refused when it is not empty, with or without `--overwrite`,
-which never replaces anything inside the listed tree. Write the dataset to a new directory outside it:
+Exit 2; nothing was changed. Swath found no dataset it could replace. Keep those files and choose a
+new sibling directory. Check its path before retrying.
+
+## The output is inside the listed directory
 
 ```text
 swath: -o: tree/inventory: output directory is not empty, and cannot replace an output inside the listed root (write the dataset to a new directory outside the listed root)
 ```
 
-When that directory holds an interrupted run (of another source), `swath resume DIR` still continues it; it is
-never replaced there:
+Exit 2; nothing was changed. The destination is already populated. Swath refuses to replace it inside
+the source, even with `--overwrite`. Check that the new destination sits outside the tree.
+
+## The output inside the listed directory holds an interrupted run
 
 ```text
 swath: -o: tree/inventory: output directory is not empty, and cannot replace an output inside the listed root: it holds an interrupted run (swath resume DIR continues it; a new dataset goes to a new directory outside the listed root)
 ```
 
-A directory that holds an interrupted run is continued with `swath resume DIR`, or replaced with `--overwrite`:
+Exit 2; nothing was changed. Check which source the interrupted run recorded with `swath show`.
+Resume that run if you want it. To list the current tree, choose a fresh sibling destination.
+
+## The output holds an interrupted run
 
 ```text
 swath: inventory: output directory is not empty: it holds an interrupted run (swath resume DIR continues it; --overwrite starts over)
 ```
 
-A dataset run of an S3, GCS or flat-namespace Azure Blob source keeps a journal (an S3 folder walk, the
-default on Cloudflare R2, too), and it and `swath resume` need an output
-directory (for a bucket destination, the `--work-dir`) on a filesystem that syncs directories. On Windows
-Swath checks this when the run starts, and where the filesystem refuses, the run is refused before it writes
-anything, the filesystem's error in parentheses:
+Exit 2; nothing was changed. Inspect the recorded source and stopping reason with `swath show`.
+Resume to keep its saved work. Starting over with `--overwrite` discards that work.
+[Resume an interrupted listing](resume-and-refresh.md).
 
-```text
-swath: journaled output needs directory syncs, which the output's filesystem refused, so a power loss could lose acknowledged parts; write the output on another filesystem (...)
-```
+## Windows refuses a directory sync
 
-Put the output on a local NTFS volume. Every dataset run syncs its output's directories, so no dataset run,
-journaled or not, writes to such a filesystem; text output does.
+> `journaled output needs directory syncs, which the output's filesystem refused`
 
-On Windows a file another program holds open cannot be replaced, and a directory holding one cannot be
-renamed. A run that must replace one (`--overwrite` retiring a dataset whose part a reader has open, a
-`--report` file open in an editor) waits up to two seconds, then fails naming the file, with
-`another program may hold it, or a file in it, open: close that program and run again`. A refused
-`--overwrite` puts back what it had moved and leaves the previous dataset as it was, readable, with the
-replacement committed beside it (`swath show DIR` says so); once the reader is closed, `swath resume DIR`
-installs the replacement. If something it moved cannot come back either (another program holds a file in
-it), the error says `the rollback is incomplete`: the directory holds no dataset until `swath resume DIR`,
-run once those programs are closed, finishes the replacement.
+Swath exits 1 because it cannot safely record progress on that filesystem. Choose a local NTFS volume
+for the output, or for the work directory of a bucket destination. Check the volume behind that path.
+Text output is an option when you only need rows.
+[Windows dataset destinations](guide/known-limits.md#windows-dataset-destinations).
+
+## Windows cannot replace an open file
+
+> `another program may hold it, or a file in it, open: close that program and run again`
+
+An editor or dataset reader holding the named file open can make replacement fail with exit 1.
+Close it. If an overwrite stopped during installation, inspect the destination with `swath show`.
+
+The previous dataset stays readable if rollback succeeded. Once the program is closed,
+`swath resume DIR` installs the replacement committed beside it. With `the rollback is incomplete`,
+neither version is installed. Resume the destination to finish installation, then check the selected dataset.
+[Replacing output](resume-and-refresh.md#start-over-with---overwrite).
 
 ## `-o` names a format Swath does not write
 
@@ -156,9 +158,95 @@ run once those programs are closed, finishes the replacement.
 swath: -o x.csv: swath does not write .csv files; -o takes a dataset directory (any other name, or one ending in /), a GCS, S3 or Azure Blob prefix with --work-dir, NAME.tsv or NAME.jsonl (optionally .gz or .zst), or - for stdout
 ```
 
-Write `.tsv` and convert it, or read the TSV directly ([Output](output.md#reading-text-rows-in-duckdb)).
+Exit 2. Choose a supported suffix. For a spreadsheet or SQL tool, write a TSV file and check its header.
+[Text output](output.md#text-rows).
 
-## The run was interrupted
+## The resume is refused
+
+> `nothing to resume: no interrupted run in the output directory`
+
+Exit 2. Check the directory with `swath show`. A remote destination resumes from its local work
+directory. A local listing or an Azure hierarchical listing keeps no journal.
+
+> `swath: inv is partial: 1 unreadable entry: it cannot be resumed; list the tree again once it can be read`
+
+Exit 3. The partial dataset is already committed. Restore access and list again.
+
+## An option is refused on resume
+
+> `--NAME is fixed for the run and cannot change on resume`
+
+Exit 2. Omit the named option. For an identity mismatch (exit 2), restore the recorded endpoint and
+region. If an explicit SAS or bearer-token command is missing (exit 2), give it again.
+
+## Another build started the run
+
+> `this swath narrows the listing to the --include's literal prefix`
+
+Exit 2. Finish the Azure run with the 0.4.0 build that started it.
+
+> `the output directory holds an interrupted run written by swath 0.3, which cannot be resumed; --overwrite replaces it`
+
+Exit 2. A 0.3 run needs a fresh listing. For an unsupported journal version (exit 1), finish with the
+matching build.
+[Resume refusals](resume-and-refresh.md#when-a-resume-is-refused).
+
+## Resume finds a lock or damaged state
+
+> `another swath process owns this output directory`
+
+Exit 1. Wait for the original process to exit, including any child still running after its wrapper
+stopped. Check the recorded outcome before retrying.
+
+A corrupt journal, altered part or nonresumable protocol error also gives exit 1 and calls for a
+fresh listing. If a part in `.swath/suspect/` cannot be reproduced (exit 1), its source range may
+have changed. A fresh directory preserves the stopped output. Removing the suspect directory instead
+accepts the source as it is now.
+[Recovery rules](internals/durability.md#resume).
+
+## `swath du` shows a size of `-`
+
+A dash means the size is unknown. A complete listing still exits 0. With names-only metadata, files
+lack both lengths and allocation. For lengths, list again without `--metadata names` (the default is `stat`).
+An object store supplies lengths only. Check `size_missing` and
+`allocated_bytes_missing` before using a total.
+[Apparent and allocated bytes](totals.md#apparent-and-allocated-bytes).
+
+## `swath du /` on macOS shows more than the disk holds
+
+> `macOS firmlinks (/Users, /Applications, ...) are the directories under /System/Volumes/Data`
+
+The `firmlinks_counted_twice` warning means the walk reached Data by both paths. A complete walk
+still exits 0. Total the Data volume and the system volume separately.
+
+```sh
+swath du -x /System/Volumes/Data
+swath du -x /
+```
+
+Check that each total names the intended root.
+[macOS volume boundaries](sources/local.md#limits-and-known-differences).
+
+## Entries could not be read
+
+> `swath: 1 entry could not be read and is missing from the output`
+
+With quiet output this line accompanies exit 3.
+
+> `swath: warning: unreadable entries:`
+
+Without `-q`, stderr names up to five affected entries and their causes. The exit status is also 3.
+Check access as the account that runs Swath. After restoring access, list into a new directory.
+Check the saved coverage before using its totals.
+[What a listing covers](results.md#coverage-and-unreadable-entries).
+
+<a id="known-limits"></a>
+
+[Known limits](guide/known-limits.md) covers platform, provider and scale restrictions.
+
+## To move: docs/guide/troubleshoot-a-run.md
+
+### The run was interrupted
 
 A dataset run of an object store stopped by a signal (129, 130, 143), `--max-duration` (124), `--stall-timeout`
 (75), a full disk or `--spill-wait-timeout` (74) keeps its published parts and journal. `swath show DIR` prints where it stopped,
@@ -171,25 +259,7 @@ swath: deadline: --max-duration reached (swath resume inv --max-duration 0 conti
 swath: deadline: --max-duration reached (it cannot be resumed: run it again with a longer --max-duration, or without one)
 ```
 
-## The resume is refused
-
-| Message or exit | Meaning | What to do |
-|---|---|---|
-| exit 2, `--NAME is fixed for the run` | the option cannot change on resume | give only the options `swath resume --help` lists |
-| exit 2, identity mismatch | the environment or `--s3-profile` resolves another region or endpoint than the run's | restore the original environment, or start over with `swath list --overwrite` |
-| exit 2, `this swath narrows the listing to the --include's literal prefix` | an Azure Blob run with a narrowing `--include` was started by 0.4.0, which listed the whole source | finish it with 0.4.0, or start over with `swath list --overwrite` |
-| exit 2, `nothing to resume` | no interrupted run in the directory, or the run was of an Azure hierarchical namespace, which keeps no journal | start a fresh `swath list` |
-| exit 2, `an interrupted run written by swath 0.3` | the directory holds a 0.3.2 run's state (`.swath-state.json` or `.swath/checkpoint.sqlite`) | `swath list ... --overwrite` replaces it |
-| exit 1, another swath process owns this output directory | a process still holds the output lock: the stopped run has not exited yet, or a wrapper was killed and `swath` under it lives on | wait for that process to exit (stop a wrapper's whole process group), then resume |
-| exit 1, `cause` `protocol` | the service returned an invalid page; the run cannot be resumed | `swath list --overwrite` |
-| exit 1, journal version | the run was written by another build | finish with that build, or `--overwrite` |
-| exit 1, part altered or journal corrupt | a retained part or the journal changed on disk | `--overwrite` |
-| exit 1, ambiguous tail | the part set aside in `.swath/suspect/` cannot be reproduced: the source changed in that part's range | `--overwrite`, or remove `.swath/suspect/` to accept the source as it is now |
-
-A run started with `--azure-sas-token` or `--s3-bearer-token-command` must be given it again: secrets are
-never recorded.
-
-## The listing stopped with `protocol`, `omitted_keys` or `folder_limit`
+### The listing stopped with `protocol`, `omitted_keys` or `folder_limit`
 
 Each is exit 1, with the cause in the last line on stderr, in the run report (`--report`) and, for a dataset
 run, in `error.json`. The store answered in a way
@@ -206,7 +276,7 @@ Swath will not write a dataset from, or a folder was too large for the listing i
 A Vercel Blob token that is missing, malformed or another store's stops the run with exit 1, cause `auth`,
 before any request ([Vercel Blob](sources/vercel.md)).
 
-## A dataset in a bucket fails
+### A dataset in a bucket fails
 
 | Message or exit | Meaning | What to do |
 |---|---|---|
@@ -232,7 +302,7 @@ multipart upload's id, an Azure destination's SAS or its block ids: a URL in an 
 path only, an upload id is shown as `[upload-id]`, a block id as `[block-id]`, and a SAS signature an Azure
 error body quotes back as `[redacted]`.
 
-## The run stops as stuck (exit 75)
+### The run stops as stuck (exit 75)
 
 Nothing progressed for `--stall-timeout` (10 minutes). The `cause` says what kept rising: `stuck_throttle`
 (the service throttled), `stuck_timeouts` (requests ran past `--request-timeout`), `stuck_empty_chain` (the
@@ -243,13 +313,13 @@ the report: a person needs to look. A service that is slow for minutes at a time
 `--stall-timeout`. An Azure account busy before the listing starts (503 `ServerBusy` on its namespace check)
 stops the same way: run the command again once the service answers.
 
-## The run crawls under throttling
+### The run crawls under throttling
 
 `throttles` rises in `progress.json` and the request limit falls below `--workers`. For a quota shared with
 other clients, set `--request-rate N` below it. If the limit stays near 1 under sustained throttling, use
 `--no-adaptive-limit --request-rate N` ([Throttling](watch-a-run.md#throttling)).
 
-## A warning repeats about failing requests
+### A warning repeats about failing requests
 
 ```text
 swath: warning: S3 127.0.0.1:9: 503 Service Unavailable (retrying; 14 attempts; the run stops as stuck after 10m0s without progress)
@@ -264,7 +334,7 @@ answered names the cause in its final error:
 swath: deadline: --max-duration reached; every request was failing: S3 127.0.0.1:1: connection refused (30 attempts)
 ```
 
-## The endpoint cannot be reached
+### The endpoint cannot be reached
 
 ```text
 swath: warning: S3 127.0.0.1:9000: connection refused (retrying; 25 attempts; nothing has answered: the run stops as unreachable 30s after the first attempt)
@@ -280,7 +350,7 @@ and work files: run the corrected command again on the same `-o` (the outcome is
 `swath resume DIR` continues it. Once anything has answered,
 connections that fail later are an outage instead: Swath retries them until `--stall-timeout`.
 
-## The disk filled (exit 74)
+### The disk filled (exit 74)
 
 A part, the journal or the manifest could not be written. Free space, or move the output directory to a
 larger disk, and `swath resume DIR`. A sorted run of a large bucket spills almost every row once on the
@@ -305,7 +375,7 @@ finds), or let it finish. With `--spill-wait-timeout DURATION` the run stops by 
 the wait has lasted that long: exit 74, `cause` `spill_budget`, the error ending
 `stopped by --spill-wait-timeout 30m0s: resume it with more disk or a larger --spill-budget (swath resume inventory --spill-budget SIZE)`.
 
-## Memory is higher than `--sort-buffer`
+### Memory is higher than `--sort-buffer`
 
 `--sort-buffer` bounds the rows held between listing and encoding, not the process's memory: pages in flight,
 directories being read, the encoders, the tail after listing and the garbage collector come on top, and Swath
@@ -313,111 +383,9 @@ sets no total-memory limit. Read `process.peak_rss_bytes` in the report of a rep
 lower the budget together with `--workers` and `--encoders`: a lower budget alone can spill more without
 lowering the peak ([Memory](size-a-run.md#memory)).
 
-## `swath du` shows a size of `-`
+## To move: docs/guide/report-a-problem.md
 
-With `--metadata names` a local walk reads no sizes or blocks: `size` and `allocated_bytes` are null, the
-table shows `-`, and `size_missing` and `allocated_bytes_missing` count the files without them. A bucket has
-no blocks: `allocated_bytes` is null there, and the line under a local table says
-`on disk unknown`. A figure shown as `>= 12.0 KiB` leaves out
-the files that had no value for it ([Apparent and allocated bytes](totals.md#apparent-and-allocated-bytes)).
-
-## `swath du /` on macOS shows more than the disk holds
-
-On macOS the firmlinked directories (`/Users`, `/Applications`, `/Library`, ...) are the directories under
-`/System/Volumes/Data`, and a walk of `/` enters them by both paths, so `swath du /` counts the Data volume
-twice. When the walk opens `System/Volumes/Data/`, the warning `firmlinks_counted_twice` names this cause and
-the commands to use. An `--exclude` that prunes it, or `-x` that stops at Data, produces no warning. Size each
-volume as its own root:
-
-```bash
-swath du -x /System/Volumes/Data
-swath du -x /
-```
-
-The first is the Data volume, with the users' files and the installed applications; the second the system
-volume, where `-x` stops at Data
-([Local and mounted filesystems](sources/local.md#limits-and-known-differences)).
-
-## Entries could not be read
-
-```text
-$ swath list /data -o inventory
-swath: warning: unreadable entries:
-  locked: permission denied
-  partial: 1 unreadable entry; …
-```
-
-A local walk that cannot read some entries (permissions, a directory replaced while the walk ran) leaves them
-out, names up to five on stderr with their cause (a path below SOURCE relative to it), and exits 3 (class
-`incomplete`); the closing line's verdict counts them. Under `-q`, which prints no closing line, the last line
-says it instead: `swath: 1 entry could not be read and is missing from the output`. `swath du`'s view marks
-the lines whose sums leave them out with `!`, and says so in one line under it (`-v` names them). The rows, totals or dataset hold everything else. A symbolic link whose target cannot be read keeps
-its row, a file removed during the walk is no longer part of the tree, and an entry the include and exclude
-rules leave out by its name is not selected: none of them counts. A directory removed after the walk found it
-and before it read it does count, so the run reports incomplete and exits 3. A root directory that
-cannot be opened stops the run instead (exit 1). `outcome.unreadable` in the report and the dataset's
-`coverage.unreadable` hold the count; `diagnostics.source.stats` in the report breaks the errors down.
-
-## Known limits
-
-The limits of this build, and what has not been measured:
-
-- **Windows:** journaled runs and resume work as on Linux and macOS, on an output whose filesystem
-  syncs directories (Swath checks when the run starts:
-  [the output directory is refused](#the-output-directory-is-refused)). The test suite, its crash and kill
-  matrices included, runs there in CI; performance is not measured there.
-- **Windows power loss:** a power loss keeps the latest part names on local NTFS only; on another filesystem
-  (ReFS, an SMB share) a crash or kill is still recovered, but a power loss may lose the latest part names.
-- **macOS:** the test suite runs there in CI. Performance has one recorded observation, a local tree on a
-  Mac ([measurements](internals/measurements.md#spill-read-handles-on-local-trees-2026-11-11)), and no
-  systematic benchmark. APFS refuses names that are not
-  UTF-8, so a filesystem run never meets one.
-- **Power loss or a kernel crash:** recovery relies on the filesystem honoring `fsync` on files and directories
-  (ext4, XFS, APFS do). Process crashes are tested at every crash point; power loss is not.
-- **Live scans, not snapshots:** objects added, removed or changed during the run change what it observes. A
-  committed dataset is the complete result of a live listing, exactly once per key (with `--all-versions`, once
-  per version), not a point-in-time view.
-- **Versioned listing** (`--all-versions`) was checked against an independent serial listing on small public
-  buckets (seven S3, one GCS; up to 40,000 versions, pages of 1 to 1,000 entries, interrupted and resumed runs);
-  large versioned buckets are unmeasured.
-- **Seeded runs** (`--seed-from`): on Azure Blob, a seed whose key pages end at a blob name longer than 1,024
-  bytes (Azure allows 3,072) is refused and fails the run, and a resume of that run fails at the same name;
-  list without `--seed-from`. A run seeded from a stale dataset (a part of the keyspace grown many times since)
-  at a very high worker count under a spill cap far below what the listing needs can crawl or time out; the
-  runs that complete are key-identical. At 2,048 workers it was seen with spill caps under 6 MiB, while caps
-  of 22 MiB and more completed ([measurements](internals/measurements.md#the-seeded-frontier-window)). At 64 workers, stale seeds of 44 to 131 million keys listed through a fake near the
-  64-worker ideal with byte-identical keys under a fixed spill cap
-  ([measurements](internals/measurements.md#warm-start-from-the-previous-dataset---seed-from)); with the
-  default spill cap, which follows the disk, that is not measured. Give a larger `--spill-budget` or more
-  spill disk, fewer workers, or list without `--seed-from`. Tracked in
-  [#576](https://github.com/varveio/swath/issues/576).
-- **Durable spill above 593M keys:** a kill and resume with durable spill was measured on lists of up to 593
-  million keys ([measurements](internals/measurements.md#durable-spill-slots)); above that, a billion keys
-  included, it is not measured. Tracked in [#513](https://github.com/varveio/swath/issues/513).
-- **S3 credentials that expire:** their refresh ahead of expiry is tested against fakes only, not against AWS,
-  and an upload to an S3 bucket destination that is answered as expired (clock skew, an early revocation)
-  fails instead of retrying with fresh credentials. Tracked in
-  [#577](https://github.com/varveio/swath/issues/577).
-- **Folder walks** (S3 `--s3-listing tree`, the default on Cloudflare R2; Vercel Blob): a folder is held whole
-  in memory, at most 64 MiB of entries for one folder and 256 MiB for all being read at once, and is not
-  spilled to disk; a dataset run resumes; no `--seed-from` and no
-  `--all-versions`
-  ([Cloudflare R2](sources/s3.md#cloudflare-r2)).
-- **Azure hierarchical namespaces:** no resume, `--seed-from`, `--all-versions`, `--sequential`, `--max-keys` or
-  `--trace` ([Azure Blob](sources/azure.md)).
-- **Backblaze B2:** a dataset cannot be written to it, and a versions listing or a folder walk past a
-  1,024-byte key stops with B2's error ([Backblaze B2](sources/s3.md#backblaze-b2)).
-- **Vercel Blob:** run against one private store; public stores and long-lived cursors are not verified, and
-  OIDC is not supported ([Vercel Blob](sources/vercel.md)).
-- **Memory:** `--sort-buffer` bounds rows in flight, not resident memory ([Size a run](size-a-run.md#memory)).
-- **Scale:** key lists of up to 593M keys were measured through a key-list fake at 50 ms, and one live bucket
-  of 1.09 billion objects at 256 and 1,024 workers on a build before the release and at 1,024 and 2,048 on
-  0.4.0. Production listings of public buckets of billions of
-  objects (35 completed, 50.6 billion objects in all) are individual runs, not a benchmark
-  ([measurements](internals/measurements.md#spill-at-billion-scale-and-a-spill-cap-too-small-2026-11-13));
-  other gaps are in [measurements](internals/measurements.md#known-gaps).
-
-## Reporting a problem
+### Reporting a problem
 
 Report a bug or a confusing message as a [GitHub issue](https://github.com/varveio/swath/issues/new), with:
 

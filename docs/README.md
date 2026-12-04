@@ -30,7 +30,8 @@ Parquet inventories. Releases are published on the [releases page](https://githu
   - [List every version](all-versions.md): versions, generations, snapshots and delete markers.
 - [Run on a schedule](production.md): a scheduled run under a supervisor, a dataset written to a
   bucket, preemptible machines.
-- [Troubleshooting](troubleshooting.md): symptom, cause, fix; the known limits.
+- [Troubleshooting](troubleshooting.md): symptom, cause, fix.
+- [Known limits](guide/known-limits.md): platform, provider and scale restrictions.
 
 **Read the output**
 
