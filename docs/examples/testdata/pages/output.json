@@ -1,0 +1,22 @@
+{
+  "cases": [
+    {
+      "id": "rows",
+      "fixture": "empty",
+      "requires": "unix",
+      "setup": "mkdir -p media/photos media/empty\nprintf 'front cover\\n' > media/photos/cover.txt\nprintf 'cut\\n' > media/notes.txt\nln media/notes.txt media/notes.txt.bak\ntouch -t 202612041000.00 media/photos/cover.txt media/notes.txt"
+    },
+    {
+      "id": "preview",
+      "from": "rows",
+      "stream": "stdout"
+    },
+    {
+      "id": "export",
+      "fixture": "continue",
+      "requires": "unix",
+      "exists": "rows.tsv.gz",
+      "stdout": "size\tkey\n4\tnotes.txt\n4\tnotes.txt.bak\n12\tphotos/cover.txt\n"
+    }
+  ]
+}

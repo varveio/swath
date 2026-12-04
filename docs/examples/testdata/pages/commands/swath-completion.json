@@ -1,0 +1,27 @@
+{
+  "cases": [
+    {
+      "id": "load-bash",
+      "fixture": "empty",
+      "requires": "bash"
+    },
+    {
+      "id": "load-zsh",
+      "fixture": "empty",
+      "requires": "zsh"
+    },
+    {
+      "id": "install-fish",
+      "fixture": "empty",
+      "requires": "unix"
+    },
+    {
+      "id": "check-fish",
+      "fixture": "continue",
+      "requires": "unix"
+    }
+  ],
+  "generated": [
+    "synopsis"
+  ]
+}

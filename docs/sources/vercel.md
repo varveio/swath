@@ -1,123 +1,105 @@
 # Vercel Blob
 
-Swath lists the current blobs of one Vercel Blob store. Use
-`vercel://store_ID[/prefix]`: the store ID as Vercel shows it in the store's
-settings, `store_` followed by letters and digits (`vercel://store_AbC123xyz`),
-case-sensitive. The part after the first slash is a literal pathname prefix: `%`, `+`, `?` and `#`
-are not decoded or treated as URL parameters.
+Swath lists the current blobs of one store. Vercel Blob is new in the 0.5.0 pre-releases
+(0.5.0-rc.3 is the latest). Swath 0.4.0, the latest stable release, does not include it.
+Use `vercel://store_ID[/prefix]`. Copy the case-sensitive ID from the store settings,
+including `store_` and the letters and digits that follow it.
 
-## Start here
+<a id="start-here"></a>
 
-Set `BLOB_READ_WRITE_TOKEN` in your environment to the store's read-write token,
-then run:
+## The smallest command
 
+Set `BLOB_READ_WRITE_TOKEN` for the store as described under [Authentication and permissions](#authentication-and-permissions).
+
+Replace `store_Test123` and `uploads/` with your store and prefix. Swath reads listing
+metadata and leaves the blobs untouched. Vercel may charge the store for requests.
+Swath gives no cost estimate.
+
+The command saves sorted Parquet in a new local directory, `inventory`. Anyone with
+read access there can read the listed names.
+
+<!-- vercel-prefix:begin -->
 ```sh
-swath list vercel://store_ID
-swath du vercel://store_ID/uploads/
-swath list vercel://store_ID -o ./inventory
+swath list vercel://store_Test123/uploads/ -o inventory
 ```
+<!-- vercel-prefix:end -->
 
-The token is the store's `BLOB_READ_WRITE_TOKEN`, of the form
-`vercel_blob_rw_ID_SECRET`, and its `ID` must be the store ID of the source
-without `store_`. A missing, malformed or mismatched token stops the run before
-any request (exit 1, cause `auth`). A public delivery URL does not
-grant listing access: `--anonymous` is unsupported. Swath only lists; it does not
-upload, modify or delete blobs. Vercel's token nevertheless grants read-write
-access, so keep it in the environment, outside command arguments and source URLs.
-OIDC authentication is not supported in this version.
+Look for the `complete` verdict. Omit the prefix to list the whole store, or
+omit `-o inventory` to print rows.
 
-## How it lists
+## Authentication and permissions
 
-Vercel's folded API returns direct blobs, virtual folder prefixes and an opaque
-continuation cursor. Swath reads each folder to its end, validates its entries,
-sorts by the raw UTF-8 bytes of their pathnames and schedules child folders.
-Virtual folders create no inventory rows. A real blob named `a/` remains a real
-row, emitted when listing that folder.
+Set `BLOB_READ_WRITE_TOKEN` to the store's read-write token in your environment.
+In `vercel_blob_rw_ID_SECRET`, the ID must match the store ID without `store_`.
+A missing, malformed or mismatched token stops the run before any request (exit 1, cause `auth`).
 
-Vercel always uses the folder walk. It supplies no arbitrary pathname seek, so
-the key-range options are refused ([below](#limits-and-known-differences)). Independent folders can run
-concurrently. The default is four workers; `--workers` can raise or lower it,
-and the adaptive limiter may reduce request concurrency when the service throttles.
-A large flat folder remains one cursor chain. Many tiny folders can require far
-more listing requests than an expanded sequential listing. Requests may incur
-service charges; Swath does not estimate Vercel charges.
+Keep the token out of arguments and URLs. A public delivery URL
+grants no listing access. The CLI supports neither anonymous access nor OIDC for Vercel Blob.
 
-The shared request timeout, rate cap and adaptive concurrency controls apply.
-For a store that throttles, set `--request-rate` to a suitable rate for its quota.
-The service endpoint is fixed; `--endpoint-url` is refused. The native Go client
-follows the official Blob SDK's version-13 listing wire format, with Swath's
-bounded responses, retries, cancellation and credential redaction.
+<a id="how-it-lists"></a>
 
-## Dataset and metadata
+## Options for this source
 
-The schema is [`swath/vercel-objects/v1`](../dataset.md#schema-registry): `key`,
-`size`, `last_modified` and `etag`. `last_modified` preserves the list API's
-`uploadedAt` value, normalized to UTC microseconds. This mapping follows Vercel's
-[SDK `get()` implementation](https://github.com/vercel/storage/blob/bf0c1c5446618fe86d67a9297cd21a58eb9a7274/packages/blob/src/get.ts#L242-L264),
-which exposes the HTTP `Last-Modified` header as `uploadedAt`. Swath keeps the list
-value's finer precision rather than substituting the HTTP header's whole seconds.
-This does not establish
-a separate creation time, nor a guarantee that metadata-only operations advance
-this value. Overwrite behavior has not been independently qualified live.
+The version-13 folded listing API returns blobs, child folder prefixes and a cursor.
+Swath reads each folder to the end, validates its entries and sorts pathnames by raw UTF-8
+bytes. Virtual folders create no rows. A real blob named `a/` appears when Swath lists
+that folder.
 
-Size, pathname and modification-time filters work on the reported values;
-`--storage-class` is refused because Vercel supplies no storage class. The ETag
-is opaque. URLs and synthetic folder rows are omitted.
+The prefix after the store ID is literal, including `%`, `+`, `?` and `#`. Without a
+trailing slash, Swath starts in the containing folder and may read siblings while
+selecting matching pathnames. Byte-distinct Unicode spellings stay separate.
 
-Datasets can be written to a local directory or an existing supported object-store
-destination. Vercel Blob itself is not an output destination. `du` works both on
-the live source and on a saved dataset; its newest time uses `last_modified`.
-Storage class remains unavailable in the saved inventory view.
+Start with the Vercel default of four workers. Independent folders can run concurrently,
+but a large flat folder has one cursor chain. Many tiny folders can require far more
+requests than an expanded sequential listing. The adaptive limiter can reduce concurrency
+under throttling. Use `--request-rate` to cap requests for your quota. The shared request timeout applies.
 
-## Resume
+## Writing a dataset
 
-A dataset run keeps a journal of the parts it saved, and `swath resume DIR`
-continues an interrupted one ([Stop, resume and refresh](../resume-and-refresh.md)).
-No cursor is kept between runs: the resume walks the store from its root again,
-reads whole the folders on the path to the last saved key and drops what sorts at
-or before it, and skips every folder wholly before that key without a request.
-Vercel matches prefixes by their raw bytes, so a folder whose name has another
-Unicode spelling is skipped too, unlike on [Cloudflare R2](s3.md#cloudflare-r2).
-A store that changed meanwhile is listed as it is now: a blob added before the
-key is not in the dataset, one added after it is. A run whose last part was
-saved lists nothing again and is committed complete.
-
-## In the Go library
-
-A Go program can open a store with `vercel.Open` (package `github.com/varveio/swath/source/vercel`) or
-`source.Open(ctx, "vercel://store_ID", ...)`, with the token in `vercel.Options` or in `BLOB_READ_WRITE_TOKEN`,
-and page, look up and walk it, or refresh a prefix of a saved listing
-([The Go library](../library.md#vercel-blob)). A walk and a refresh use the folder walk above. A page sorts a
-level that one answer of 1,000 entries holds and refuses a longer level that Vercel lists out of byte order; a
-lookup is a folded listing with the key as the prefix, since Vercel reads a blob's metadata by its URL, not its
-pathname. Neither the page order across cursors, a partial (not `/`-ending) prefix on a folded page, nor a lookup
-has been checked against a live store yet: only against a fake of the list API.
+Supported object-store destinations use their own
+credentials and require a local work directory. Vercel Blob is source-only. [Dataset destinations](README.md)
 
 ## Limits and known differences
 
-- A dataset run keeps a journal, and `swath resume DIR` continues an interrupted
-  one after its last saved key ([Resume](#resume)).
-- Current blobs only: `--all-versions` is refused (exit 2), and so are
-  `--anonymous`, `--endpoint-url`, `--storage-class` and the key-range options
-  (`--sequential`, `--max-keys`, `--slow-split`, `--structure=on`, `--seed-from`,
-  `--trace`).
-- A folder is buffered whole. The defaults allow 64 MiB of staged entries per
-  folder and 256 MiB across active folders. Crossing a limit fails with
-  `folder_limit`; it never reports a truncated inventory as complete. The limit
-  counts retained entries and names, not object content bytes.
-- Responses in flight are extra to the staging limits. Each body is capped at
-  16 MiB, with additional decoder buffers and strings. The worker count and
-  adaptive limiter control simultaneous requests; lower `--workers` to reduce
-  response memory. The report shows HTTP activity and `tree.*` staging counters.
-- Prefixes without a trailing slash are preserved exactly. The walk begins at
-  the containing folder and selects entries by raw prefix; it may read siblings
-  outside that prefix, but Vercel's literal prefix matching keeps byte-distinct
-  Unicode spellings separate.
-- Swath publishes the complete result of the live listing it performed. It is
-  not a point-in-time snapshot of a store that changes during the run.
+- The folded API has a fixed endpoint and no arbitrary pathname seek. Swath refuses
+  `--endpoint-url` and `--seed-from`; under `swath diag list` it also refuses `--sequential`,
+  `--max-keys`, `--slow-split`, `--structure`, `--no-seed`, `--trace`,
+  `--seed-from-tile-pages` and `--seed-from-window-rows`.
+- Swath refuses `--all-versions` (exit 2) and `--storage-class`. You can filter by pathname,
+  size or modification time. See the [row schema](../format/schemas.md#schema-registry).
+- Swath buffers up to 64 MiB of entries and names per folder and 256 MiB across active
+  folders. Exceeding either limit stops the run with `folder_limit`; it never reports a truncated
+  inventory as complete. Each in-flight
+  response adds up to 16 MiB of body plus decoder buffers and strings. Lower `--workers`
+  to reduce concurrent responses. The report records HTTP activity and `tree.*` counters. See [folder-limit failures](../guide/troubleshoot-a-run.md#the-listing-stopped-with-protocol-omitted_keys-or-folder_limit).
 
-The API supports public and private stores, but the [initial service evidence](../internals/measurements.md#vercel-blob-conformance-2026-11-27) is a private store; public-store behavior and cursor
-lifetime across long interruptions have not been established. The folder walk
-does not rely on Vercel's native ordering or persist cursors between runs, and a
-resume needs none. Resume is tested against fakes; it has not been run against
-the service.
+## Resume
+
+An interrupted dataset run keeps its published parts. Resume starts at the listing root,
+skips folders wholly before the last saved key and rereads folders on the path to it.
+It skips an earlier folder even if its name has another Unicode spelling, unlike on
+[Cloudflare R2](s3-endpoints.md#cloudflare-r2). It needs no saved cursor.
+
+Swath drops keys at or before the last saved key, including newly added blobs in that range.
+A changing store is observed over the listing interval. [What a listing covers](../results.md#observation-time)
+
+If the walk already reached the end and saved its last part, resume commits without
+listing again. See [Resume an interrupted run](../resume-and-refresh.md#resume-an-interrupted-run).
+
+## Service evidence
+
+On 2026-11-27 the compiled CLI listed 29 edge-case objects, 411 bytes, at one and
+eight workers in a private store in iad1. The eight-worker run peaked at four simultaneous
+requests under a reservation since removed; live concurrency above four is unmeasured.
+Public stores, concurrent service-side writes, long-lived cursors, live folders with over
+1,000 child prefixes, and process-kill recovery remain unqualified.
+
+On that build a rate-limited deadline stopped after one request with exit 124 and no manifest;
+resume was refused with exit 2. Successful resume, lookup and
+folded page order across cursors have only been tested against fakes. The live checks did
+not establish how overwrites affect the reported time, or memory usage or speed on large flat stores.
+[Private-store run and its limits](../internals/measurements.md#vercel-blob-conformance-2026-11-27)
+
+- <a id="dataset-and-metadata"></a>[Read the metadata for a Vercel listing](../format/swath-metadata.md#dataset-and-metadata).
+
+- <a id="in-the-go-library"></a>[Page, look up or walk a store from Go](../go/object-stores.md#in-the-go-library).

@@ -1,0 +1,53 @@
+{
+  "cases": [
+    {
+      "id": "make-file",
+      "fixture": "empty",
+      "requires": "sh",
+      "exists": "lab/runs/42/out.dat"
+    },
+    {
+      "id": "save",
+      "fixture": "continue",
+      "requires": "sh",
+      "exists": "listing/manifest.json",
+      "stdout": "{{display}}  storage   1 part, 3.25 KiB of Parquet (schema swath/local-entries/v1)\n",
+      "stderr": "  complete: 1 entry, 5 B in 0.3s → listing (1 part, 3.25 KiB)\n  next: swath show listing · swath du --from-dataset listing\n",
+      "bindings": [
+        {
+          "name": "listed",
+          "type": "interval",
+          "shown": "2026-12-04 15:35:17 to 15:35:17 UTC"
+        },
+        {
+          "name": "listing-time",
+          "type": "elapsed",
+          "shown": "0.2s"
+        },
+        {
+          "name": "part-size",
+          "type": "size",
+          "shown": "3.25 KiB"
+        },
+        {
+          "name": "save-time",
+          "type": "elapsed",
+          "shown": "0.3s"
+        }
+      ]
+    },
+    {
+      "id": "coverage",
+      "from": "save",
+      "stream": "stdout"
+    },
+    {
+      "id": "import",
+      "evidence": "docs/examples/testdata/evidence/use-with-varve/import.json"
+    },
+    {
+      "id": "record",
+      "evidence": "docs/examples/testdata/evidence/use-with-varve/import.json"
+    }
+  ]
+}

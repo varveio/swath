@@ -1,0 +1,38 @@
+{
+  "cases": [
+    {
+      "id": "local",
+      "fixture": "empty",
+      "requires": "sh"
+    },
+    {
+      "id": "save",
+      "requires": "duckdb",
+      "fixture": "empty",
+      "setup": "mkdir media\nprintf 'cut\\n' > media/notes.txt",
+      "exists": "media-inventory/manifest.json"
+    },
+    {
+      "id": "verdict",
+      "from": "save",
+      "stream": "stdout"
+    },
+    {
+      "id": "sql",
+      "fixture": "continue",
+      "requires": "duckdb"
+    },
+    {
+      "id": "groups",
+      "from": "sql",
+      "stream": "stdout"
+    },
+    {
+      "id": "hero",
+      "evidence": "docs/examples/testdata/evidence/listing-runs/1000genomes.json"
+    }
+  ],
+  "generated": [
+    "docker-hero"
+  ]
+}

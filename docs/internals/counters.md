@@ -20,7 +20,7 @@ its largest value over the items it measures, as SQL's `max()` (`split.max_depth
 
 **Every name on this page is a diagnostic.** The counters, and every member of the run report's
 `diagnostics` they sit in, follow the algorithm: a release renames, adds and removes them as the algorithm
-changes, without a new `report_version` ([run report](../reference/run-report.md#diagnostics)). They are for a
+changes, without a new `report_version` ([run report](../reference/report-diagnostics.md#diagnostics)). They are for a
 person explaining a run, and for tests and benchmarks pinned to a build, not for a program that must keep working
 across releases.
 
@@ -101,7 +101,7 @@ parallel listing finishes ranges in roughly key-uniform order, so most rows wait
 until the leftmost range ends, and are then replayed in order. `timings.provider_finished_at` is when the provider
 finished; `listing_finished_at` when the order stage ended; `drain.tail_ns` the interval between, the part of the
 run in which only the drain was left. In it idle workers read and decode spilled frames ahead of the drainer
-(`drain.read_ahead`) and more encoders are admitted ([encoders](../size-a-run.md#encoders)). What
+(`drain.read_ahead`) and more encoders are admitted ([encoders](../guide/tune-a-run.md#encoders)). What
 the drainer did: `replay_read_ns` and `ahead_wait_ns` (the spill), `order_check_ns`, `sink_write_ns` (the encoders,
 with `encoder_wait_ns`), over the whole run, not the tail alone; and in the tail, the workers'
 `worker_idle_after_provider_finished_ns`. A tail that is most of the run with `sink_write_ns` most of the drainer's
@@ -484,7 +484,7 @@ Discarded speculative work is `overfetch_keys` and `child_empty.*` below.
 
 ### The S3 folder walk (`--s3-listing tree`)
 
-A listing folder by folder (the default on Cloudflare R2: [S3](../sources/s3.md#cloudflare-r2)) has its own
+A listing folder by folder (the default on Cloudflare R2: [S3](../sources/s3-endpoints.md#cloudflare-r2)) has its own
 table: the HTTP client's counters above, then the delimited reader's (`tree.DelimitedCounters`, package
 `internal/source/tree`), which any provider listing folder by folder would share. Its engagement is not a
 counter: `diagnostics.source.stats.listing` (`range` or `tree`) and `listing_reason` (`default_range`,

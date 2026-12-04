@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"id": "entries", "fixture": "media", "requires": "unix"},
+    {"id": "rows", "from": "entries", "stream": "stdout"},
+    {"id": "locked", "fixture": "empty", "setup": "mkdir locked && chmod 000 locked", "requires": "linux", "exit": 1}
+  ]
+}

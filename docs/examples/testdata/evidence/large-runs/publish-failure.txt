@@ -1,0 +1,5 @@
+Recorded in docs/running.md on 2026-11-17 at b6d000a7d39eaec404fecf9e4718ba6fd84f3449.
+The data/ directory was not writable. Full invocation, executable build, host and run date unrecorded.
+
+  failed: 5,252 objects, 383 GiB in 6.0s · 869 keys/s
+swath: encode: publish part 0: renameat .swath/parts/part-00000.parquet.claimed data/part-00000.parquet: permission denied

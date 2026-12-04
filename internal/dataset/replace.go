@@ -16,6 +16,11 @@ import (
 	"github.com/varveio/swath/internal/faults"
 )
 
+// heldFileError adds the Windows sharing-violation advice after rename retries expire.
+func heldFileError(err error) error {
+	return fmt.Errorf("%w (another program may hold it, or a file in it, open: close that program and run again)", err)
+}
+
 // Durability is what a replacement (Replace) promises after a crash.
 type Durability int
 

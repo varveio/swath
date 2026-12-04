@@ -1,0 +1,12 @@
+Recorded in docs/watch-a-run.md on 2026-11-17 at 8d5fa653e2486aea4f51a204aabb66f22b78e785.
+Local test server answered 30 % of requests with 503 SlowDown. progress.json sampled every 10 seconds; closing lines with --stats. Full invocation unrecorded. Executable build, host and run date unrecorded.
+
+{"state":"listing","rows_fetched":785000,"throttles":382,"inflight":2,"limit":2,"part_age_ms":4000}
+{"state":"listing","rows_fetched":899000,"throttles":436,"inflight":1,"limit":1,"part_age_ms":8000}
+{"state":"listing","rows_fetched":1009000,"throttles":486,"inflight":1,"limit":1,"part_age_ms":14000}
+
+  complete: 2,000,000 objects, 8.18 TiB in 1m18s · 25,542 keys/s → thr (3 parts, 8.36 MiB)
+  next: swath show thr · swath du --from-dataset thr
+  3,479 API calls · in flight avg 1.55 · peak 63
+  throttled 1,062 · retried 1,062
+  peak RSS 276 MiB

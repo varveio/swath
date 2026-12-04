@@ -1,0 +1,14 @@
+{
+  "cases": [
+    {
+      "id": "list-files",
+      "fixture": "empty",
+      "requires": "sh",
+      "setup": "mkdir -p media/empty\nprintf abcd > media/clip",
+      "shell": "sh"
+    }
+  ],
+  "generated": [
+    "synopsis"
+  ]
+}

@@ -1,20 +1,18 @@
 # swath
 
-Swath lists object stores and file trees in parallel, into a sorted Parquet dataset, as text rows, or as
+Swath lists object stores and filesystems in parallel, into a sorted Parquet dataset, as text rows, or as
 size totals.
 
 ## Synopsis
 
-```text
-swath COMMAND [OPTIONS] ...
-swath --help | -h
-swath --version | -V
-```
+`swath COMMAND [OPTIONS] ...`
+
+Use `-h` or `--help` for help and `-V` or `--version` for the installed version.
 
 ## Description
 
 Swath reads listing metadata (names, sizes, times, storage classes) through each object store's listing API
-or by walking a directory tree. It never reads or changes object contents.
+or by walking a directory tree. Swath never reads or changes object or file contents. Choose a <a id="source"></a>[source address](../sources/README.md#choose-a-source) and a command below.
 
 | Command | What it does |
 |---|---|
@@ -29,22 +27,7 @@ or by walking a directory tree. It never reads or changes object contents.
 `swath diag` runs `list` or a count with options meant for experiments and comparisons, not for operating the
 tool; it is described with the [internals](../internals/diagnostics.md).
 
-### SOURCE
-
-| Form | Source |
-|---|---|
-| `s3://BUCKET[/PREFIX]` | an Amazon S3 bucket, or an S3-compatible store with `--endpoint-url` (Cloudflare R2, Backblaze B2, MinIO: `--s3-compat`) |
-| `gs://BUCKET[/PREFIX]` | a Google Cloud Storage bucket |
-| `az://ACCOUNT/CONTAINER[/PREFIX]` | an Azure Blob Storage container; `https://ACCOUNT.blob.core.windows.net/CONTAINER[/PREFIX]` is the same source |
-| `vercel://store_ID[/PREFIX]` | a Vercel Blob store (its token in `BLOB_READ_WRITE_TOKEN`) |
-| a path | a local or mounted directory, or a single file |
-
-The scheme is matched in any case (`S3://bucket`). The prefix is a key prefix, not a directory:
-`s3://bucket/logs` lists `logs/` and `logs-old/`, `s3://bucket/logs/` only `logs/` (on an Azure hierarchical
-namespace it must name a directory, ending in `/`). Each source's URL form,
-credentials and limits are in [Sources](../sources/README.md).
-
-### Command line
+## Command line
 
 Options are parsed GNU-style: short options bundle (`-vq`) and take attached values (`-d1`, `-oPATH`); long
 options take `--name value` or `--name=value`; options and operands may come in any order; `--` ends the
@@ -54,19 +37,21 @@ its `--no-` spelling (`--no-progress`, `--no-s3-path-style`). A list option (`--
 
 The [global options](#options) (`-v`, `-q`, `--color`, `--log-format`) may stand anywhere on the line, before
 or after the command word, and count only before `--`. A command line refused early, an unknown option among
-them, still reports in the `--log-format` it names:
+them, still reports in the `--log-format` it names. This exits 2:
 
-```text
-$ swath list /data --bogus --log-format json
-{"ts":"...","level":"error","event":"outcome","msg":"unknown flag --bogus","class":"usage","exit_code":2,"resumable":false,"status":"failed","complete":false}
+<!-- example: unknown-json -->
+```console
+$ swath list media --bogus --log-format json
+stderr> {"ts":"2026-12-04T11:22:52.569268Z","level":"error","event":"outcome","msg":"unknown flag --bogus","class":"usage","exit_code":2,"resumable":false,"status":"failed","complete":false}
 ```
 
 An unknown option is a usage error that names the nearest one and the help to read:
 
-```text
-$ swath list s3://bucket --region eu-west-1
-swath: unknown flag --region (did you mean --s3-region?)
-See 'swath list --help'.
+<!-- example: region -->
+```console
+$ swath list media --region eu-west-1
+stderr> swath: unknown flag --region (did you mean --s3-region?)
+stderr> See 'swath list --help'.
 ```
 
 An option that belongs to one provider carries its prefix (`--s3-region`, `--gcs-credentials-file`,
@@ -74,16 +59,36 @@ An option that belongs to one provider carries its prefix (`--s3-region`, `--gcs
 shares (`--endpoint-url`, `--anonymous`) and the local tree's own (`--one-file-system`, `-x`) are bare. A familiar
 spelling (`--endpoint`, `--profile`, `--region`, `--force-path-style`, `--idle-timeout`) gets the same
 suggestion of the current name, and an option Swath does not have (`--compression`, `--output-type`) says
-what does its work. A value error names the option and the value as typed, then what is wanted:
-`swath: --min-size "1e3": want a size such as 1K, ...`. Every usage error ends with the help to read.
+what does its work. A bad size exits 2 with the accepted units and the help command.
 
-A value that can carry a secret is never shown or recorded as typed: `--azure-sas-token`,
-`--s3-bearer-token-command`, and the user information, query or fragment of SOURCE, `--endpoint-url` or a URL
+<!-- example: bad-size -->
+```console
+$ swath list media --min-size 1e3
+stderr> swath: --min-size "1e3": want a size such as 1K, 1.5GiB or 256MB: bytes, or K, M, G, T, KiB, MiB, GiB, TiB (binary) or KB, MB, GB, TB (decimal)
+stderr> See 'swath list --help'.
+```
+
+Swath redacts credential arguments: `--azure-sas-token`, `--output-azure-sas-token`,
+`--s3-bearer-token-command`, and the user information, query or fragment of SOURCE, `--endpoint-url`, `--output-endpoint-url` or a URL
 given to `-o` are `[redacted]` in errors, logs, the report and the journal. Plain paths are shown as typed.
 
 `-h` prints a command's short help (the usage, the examples and the most used options), `--help` all of it.
 Both go to stdout and exit 0; `swath` alone prints its own short help. `swath list` and `swath du` refuse `-h`
 given with anything else (exit 2): `du -h` users mean human-readable sizes, which the table already prints.
+
+To inspect the installed command syntax offline, ask for help by command name. This extracts
+both forms that accept a live source or a saved dataset.
+
+<!-- example: help-du -->
+```bash
+swath help du | sed -n '/^Usage:/,/^$/ { /^$/!p; }'
+```
+
+<!-- example: usage -->
+```text
+Usage: swath du SOURCE [OPTIONS]
+       swath du --from-dataset DIR [SOURCE] [OPTIONS]
+```
 
 ### Sizes and durations
 
@@ -103,32 +108,24 @@ stdout carries data only: text rows, totals, or the run report with `--report -`
 sends the rows to stdout. Everything else goes to stderr:
 
 - **Errors and warnings**, each one line starting `swath:`. A usage error adds the help to read.
-- **The progress line**, on a terminal that does not also show the rows, redrawn every second:
-
-  ```text
-  listing · 33,010 objects · 5.30 TiB · 3.0s elapsed · 14,012 keys/s (avg 11,003) · 0 in flight · 84 API calls
-  ```
+- **The progress line**, on a terminal that does not also show the rows, redrawn every second.
 
   The objects listed and their bytes come first, then the elapsed time and the rate, the parts a dataset run
   has published, and last, for an object store, the requests in flight and sent and the cost estimate; a
   narrow terminal drops fields from the end. While every request fails, the cause being retried takes the
-  rate's place (`retrying: connection refused`). A local tree counts `entries` (and `entries/s`),
+  rate's place (`retrying: connection refused`). A filesystem listing counts `entries` (and `entries/s`),
   `--all-versions` counts `rows`. When stderr is not a
   terminal, `--progress` appends the same record as a line every 30 seconds (`--progress-interval` sets it).
   There is no percentage or ETA: a listing does not know its total in advance. A warning erases the line and
   it is drawn again below.
-- **The closing lines**, at the end of a run that took over 1.5 seconds, wrote output or did not complete:
-
-  ```text
-    complete: 60,010 objects, 5.55 TiB in 8.4s · 7,183 keys/s → all.tsv (4.83 MiB)
-  ```
+- **The closing lines**, at the end of a run that took over 1.5 seconds, wrote output or did not complete.
 
   The first line is the verdict (`complete`, or with its cause `partial: 1 unreadable entry`,
   `stopped: --max-duration reached`, `interrupted`), then what the run counted and the bytes listed when
   known (none when a size is unknown, as with `--metadata names`), the time it took, the rate for a run of
   2 seconds or more, and where the output went (nothing for stdout). Rows the filters dropped follow the ones
   kept (`3 objects kept, 1 filtered out`); `swath du` counts from its total row (`7 files, 9 directories`),
-  which counts a hard-linked file once, and gives the filters' account in rows after it
+  which counts an identified hard-linked file once by default, and gives the filters' account in rows after it
   (`1 file (2 entries kept, 1 filtered out)`); a dataset run that stopped says what it saved for a resume
   beside what it listed (`7,003 saved, 12,003 listed`), and a resume gives the dataset's total with the rows
   from earlier attempts apart. A dataset run adds a `next:` line: `swath show DIR · swath du --from-dataset
@@ -144,17 +141,24 @@ request, its credentials and tokens redacted. `-q` drops the warnings and the au
 statistics; `-qq` also drops the final error line, leaving the exit code and the reports.
 
 When requests keep failing with one cause for 10 seconds without an answer, Swath says so without `-v`, and
-again at most once a minute while it lasts:
-
-```text
-swath: warning: S3 127.0.0.1:9: connection refused (retrying; 14 attempts)
-```
-
-`--log-format json` writes stderr as one JSON object per line instead, with no redrawn line and no statistics
-block: [Log events](../reference/log-events.md).
+again at most once a minute while it lasts. See the exact `request_failures` warning in [Log events](../reference/log-events.md). With `--log-format json`, stderr
+carries one JSON event per line.
 
 On Unix, `SIGUSR1` (and `SIGINFO`, Ctrl-T, on macOS and the BSDs) prints one progress record on stderr, whatever
 the progress settings.
+
+### Environment
+
+| Variable | Effect |
+|---|---|
+| `NO_COLOR` | set and not empty: no color with `--color auto` |
+| `CLICOLOR_FORCE` | with auto color, forces color on a nonterminal unless disabled by `NO_COLOR` or `TERM=dumb` |
+| `TERM` | `dumb`: no color with `--color auto` |
+| `TZ` | the time zone of the tables' local times |
+| `TMPDIR` | where text rows on stdout spill (see [Size a run](../size-a-run.md)) |
+| `AWS_*`, `GOOGLE_APPLICATION_CREDENTIALS`, `AZURE_STORAGE_*` | credentials, regions and endpoints: [Sources](../sources/README.md) |
+
+The development variables (profiles, engine switches) are in [Diagnostics](../internals/diagnostics.md#environment).
 
 ## Options
 
@@ -186,29 +190,22 @@ are described above.
 
 ## Examples
 
-List a prefix as text rows and keep the first ten:
+To list the names and sizes in a local directory as tab-separated rows, select the two
+columns. This directory contains one four-byte file.
 
-```bash
-swath list s3://bucket/logs/ | head
+<!-- example: list-sizes -->
+```sh
+swath list media --columns key,size --format tsv
 ```
 
-Write a sorted Parquet dataset:
-
-```bash
-swath list s3://bucket/logs/ -o logs-inventory
+<!-- example: sizes -->
+```text
+key	size
+clip	4
 ```
 
-Total a local tree one level down:
-
-```bash
-swath du -d 1 /data
-```
-
-Print the short help of `swath du`:
-
-```bash
-swath du -h
-```
+For working commands, see [listing to stdout or a dataset](swath-list.md),
+[totals at a fixed depth](swath-du.md#examples) and [inspecting a dataset](swath-show.md#examples).
 
 ## Exit status
 
@@ -218,7 +215,7 @@ swath du -h
 | 1 | failed: a person fixes the cause; a run whose outcome says `resumable` then resumes |
 | 2 | a usage error, or a refusal that is the caller's to fix |
 | 3 | finished, but the output is incomplete; in a listing, entries could not be read |
-| 74 | the output's filesystem is full |
+| 74 | the output filesystem is full, or the configured spill wait timed out |
 | 75 | stuck: no progress for `--stall-timeout`, an endpoint that never answered, or a bucket commit whose outcome is unknown |
 | 124 | `--max-duration` reached |
 | 129 | hung up (SIGHUP: a closed terminal or SSH session) |
@@ -226,19 +223,6 @@ swath du -h
 | 143 | terminated (SIGTERM) |
 
 What each one means and what to do: [Exit codes](../reference/exit-codes.md).
-
-## Environment
-
-| Variable | Effect |
-|---|---|
-| `NO_COLOR` | set and not empty: no color with `--color auto` |
-| `CLICOLOR_FORCE` | color even when stderr is not a terminal |
-| `TERM` | `dumb`: no color with `--color auto` |
-| `TZ` | the time zone of the tables' local times |
-| `TMPDIR` | where text rows on stdout spill (see [Size a run](../size-a-run.md)) |
-| `AWS_*`, `GOOGLE_APPLICATION_CREDENTIALS`, `AZURE_STORAGE_*` | credentials, regions and endpoints: [Sources](../sources/README.md) |
-
-The development variables (profiles, engine switches) are in [Diagnostics](../internals/diagnostics.md#environment).
 
 ## See also
 

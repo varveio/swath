@@ -76,7 +76,7 @@ var EngineGroup = &registry.FlagGroup{
 // comparison modes and the limiter's slow start are diagnostic (swath diag
 // list): they exist to run an experiment. The limiter switch and the
 // request rate are on swath list too: they are how an operator answers a
-// service that throttles (docs/watch-a-run.md).
+// service that throttles (docs/guide/tune-a-run.md).
 func engineFlags(f *pflag.FlagSet, diag bool) *keyrange.Common {
 	// The command's defaults: the seed tiles the scope (--no-seed skips
 	// it), structure probes engage on their evidence (StructureAuto), and

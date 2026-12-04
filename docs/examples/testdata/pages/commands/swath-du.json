@@ -1,0 +1,155 @@
+{
+  "cases": [
+    {
+      "id": "noaa-view",
+      "evidence": "docs/examples/testdata/evidence/swath-du/noaa-view.json"
+    },
+    {
+      "id": "prefix-cap",
+      "fixture": "empty",
+      "requires": "sh",
+      "shell": "sh",
+      "setup": "mkdir -p media/empty",
+      "exit": 1
+    },
+    {
+      "id": "tree",
+      "fixture": "empty",
+      "requires": "unix",
+      "setup": "mkdir -p media/video\ndd if=/dev/zero of=media/video/clip bs=1024 count=1 2>/dev/null\nprintf x > media/note\nprintf y > media/cue\ntouch -t 202612041000 media/video/clip media/cue media/note media/video media",
+      "tty": [
+        100,
+        24
+      ],
+      "shell": "bash",
+      "no_color": true,
+      "bindings": [
+        {
+          "name": "allocated",
+          "type": "size",
+          "shown": "12.0 KiB"
+        }
+      ]
+    },
+    {
+      "id": "tree-rows",
+      "from": "tree",
+      "stream": "stdout"
+    },
+    {
+      "id": "depth",
+      "fixture": "empty",
+      "requires": "bash",
+      "setup": "mkdir -p media/empty\nprintf abcd > media/clip"
+    },
+    {
+      "id": "depth-rows",
+      "from": "depth",
+      "stream": "stdout"
+    },
+    {
+      "id": "unreadable-table",
+      "evidence": "docs/examples/testdata/evidence/totals/unreadable-table.json"
+    },
+    {
+      "id": "unreadable-tree",
+      "evidence": "docs/examples/testdata/evidence/totals/unreadable-tree.json"
+    },
+    {
+      "id": "denied-table",
+      "fixture": "empty",
+      "requires": "linux",
+      "setup": "mkdir -p media/locked\nchmod 000 media/locked",
+      "exit": 3,
+      "stderr": "  0 B in 0 files · 4.00 KiB on disk\nswath: warning: unreadable entries:\n  locked: permission denied\n  partial: 1 unreadable entry; 0 files, 1 directory, 0 B in 0.0s\n",
+      "bindings": [
+        {
+          "name": "alloc",
+          "type": "size",
+          "shown": "4.00 KiB"
+        },
+        {
+          "name": "elapsed",
+          "type": "elapsed",
+          "shown": "0.0s"
+        }
+      ]
+    },
+    {
+      "id": "denied-rows",
+      "from": "denied-table",
+      "stream": "stdout"
+    },
+    {
+      "id": "denied-tree",
+      "fixture": "empty",
+      "requires": "linux",
+      "setup": "mkdir -p media/locked\nchmod 000 media/locked",
+      "exit": 3,
+      "tty": [
+        100,
+        24
+      ],
+      "no_color": true,
+      "shell": "bash",
+      "stdout": "size    files  share                        path\n 0 B !      0      -                        media\n 0 B !      0      -                          (1 more)\n  0 B in 0 files · 4.00 KiB on disk\n{{display}}",
+      "bindings": [
+        {
+          "name": "alloc",
+          "type": "size",
+          "shown": "4.00 KiB"
+        },
+        {
+          "name": "elapsed",
+          "type": "elapsed",
+          "shown": "0.0s"
+        }
+      ]
+    },
+    {
+      "id": "denied-warning",
+      "from": "denied-tree",
+      "stream": "stdout"
+    },
+    {
+      "id": "denied-quiet",
+      "fixture": "empty",
+      "requires": "linux",
+      "setup": "mkdir -p media/locked\nchmod 000 media/locked",
+      "exit": 3,
+      "exists": "partial.jsonl"
+    },
+    {
+      "id": "quiet-warning",
+      "from": "denied-quiet",
+      "stream": "stderr"
+    },
+    {
+      "id": "unreadable-total",
+      "fixture": "empty",
+      "requires": "linux",
+      "setup": "mkdir -p media/private\nprintf 'cut\\n' > media/notes.txt\nchmod 000 media/private",
+      "exit": 3,
+      "exists": "totals.tsv",
+      "stderr": "{{display}}  partial: 1 unreadable entry; 1 file, 1 directory, 4 B in 0.0s\n",
+      "bindings": [
+        {
+          "name": "elapsed",
+          "type": "elapsed",
+          "shown": "0.0s"
+        }
+      ]
+    },
+    {
+      "id": "unreadable-warning",
+      "from": "unreadable-total",
+      "stream": "stderr"
+    }
+  ],
+  "generated": [
+    "synopsis"
+  ],
+  "passages": [
+    "The closing diagnostic below is from a 100-column, 24-line terminal. Use `-v` to see the names."
+  ]
+}

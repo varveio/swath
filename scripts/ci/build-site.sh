@@ -45,7 +45,12 @@ done
 rm -rf "${OUT}"
 mkdir -p "${OUT}"
 
-(cd "${SOURCE}" && npm ci --no-audit --no-fund && npx vitepress build --outDir "${OUT}")
+(
+  cd "${SOURCE}"
+  node --test .vitepress/bookmarks.test.mjs
+  npm ci --no-audit --no-fund
+  npx vitepress build --outDir "${OUT}"
+)
 
 # tar rather than cp so dotfiles -- .nojekyll -- come across without a glob that forgets them.
 collisions="$(cd "${STATIC}" && find . -type f | while read -r f; do

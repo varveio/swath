@@ -12,7 +12,7 @@
 // stops the run at SIGINT, SIGTERM and SIGHUP (unless SIGHUP was ignored at
 // start), ignores SIGPIPE, and arms the forced exit of a run that a signal or
 // a command-line timeout stopped and that has not finished stopping after a
-// grace period. docs/library.md has the details.
+// grace period. docs/go/run-the-command.md has the details.
 //
 // List runs the work of swath list in the calling process from a typed
 // ListOptions instead of arguments, through the same code as Main, and

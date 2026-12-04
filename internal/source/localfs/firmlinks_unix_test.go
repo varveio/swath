@@ -10,11 +10,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/varveio/swath/docs"
 	"github.com/varveio/swath/internal/source"
 )
 
@@ -154,5 +156,25 @@ func TestFirmlinkRootAliases(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("system root identity checks=%d, want 2", calls)
+	}
+}
+
+// Compare the two commands printed by the Darwin warning without walking the host's volumes.
+func TestDocsFirmlinkVolumeCommands(t *testing.T) {
+	var commands []string
+	for _, match := range regexp.MustCompile(`'(swath [^']+)'`).FindAllStringSubmatch(firmlinkWarning, -1) {
+		commands = append(commands, match[1])
+	}
+	page, err := os.ReadFile(docs.Path(t, "troubleshooting.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	intro, _, ok := strings.Cut(firmlinkWarning, ";")
+	if !ok || !strings.Contains(string(page), "> `"+intro+"`") {
+		t.Errorf("missing quoted firmlink warning %q", intro)
+	}
+	block := "<!-- macos-volumes:begin -->\n```sh\n" + strings.Join(commands, "\n") + "\n```\n<!-- macos-volumes:end -->"
+	if len(commands) != 2 || !strings.Contains(string(page), block) {
+		t.Fatalf("macOS volume advice differs from the displayed commands: %q", commands)
 	}
 }

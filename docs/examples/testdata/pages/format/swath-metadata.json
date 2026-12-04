@@ -1,0 +1,26 @@
+{
+  "cases": [
+    {
+      "id": "coverage",
+      "fixture": "media",
+      "requires": "linux",
+      "setup": "swath list -q media --include song -o media-inventory"
+    },
+    {
+      "id": "selected-fields",
+      "from": "coverage",
+      "stream": "stdout"
+    },
+    {
+      "id": "unfiltered-coverage",
+      "fixture": "media",
+      "requires": "duckdb",
+      "setup": "swath list media -q -o inventory"
+    },
+    {
+      "id": "coverage-sql-rows",
+      "from": "unfiltered-coverage",
+      "stream": "stdout"
+    }
+  ]
+}

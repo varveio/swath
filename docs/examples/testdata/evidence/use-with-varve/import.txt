@@ -1,0 +1,13 @@
+$ receipt=$(varve inventory import work ./listing --no-use -o json)
+id=$(jq -er '.inventory.id' <<< "$receipt")
+varve inventory show "$id" -o json |
+  jq --arg id "$id" '{same_id: (.id == $id), ownership, in_use, scope_prefix,
+                      files: .result.file_count, bytes: .result.size_bytes}'
+{
+  "same_id": true,
+  "ownership": "external",
+  "in_use": false,
+  "scope_prefix": "lab/runs/42",
+  "files": 1,
+  "bytes": 5
+}

@@ -1,0 +1,11 @@
+{
+  "generated": [
+    "sample:run-command",
+    "sample:run-start",
+    "sample:run-progress",
+    "sample:cleanup-left",
+    "sample:source-install",
+    "sample:make-buckets",
+    "sample:iam-policy"
+  ]
+}

@@ -1,0 +1,645 @@
+# Baseline d8a46a856b160d9bbe8cb92e6ffc236f827e5665. Old clean path[#id], company path[#id], old visible heading (tab-separated).
+# A leaf also accepts .html before the fragment; a directory also accepts index.html. Old origin: https://swath.varve.io
+/docs/all-versions	/swath/docs/all-versions	-
+/docs/all-versions#list-every-version	/swath/docs/all-versions#list-every-version	List every version
+/docs/commands/	/swath/docs/commands/swath	-
+/docs/commands/#commands	/swath/docs/commands/swath#description	Commands
+/docs/commands/swath-completion	/swath/docs/commands/swath-completion	-
+/docs/commands/swath-completion#swath-completion	/swath/docs/commands/swath-completion#swath-completion	swath completion
+/docs/commands/swath-completion#synopsis	/swath/docs/commands/swath-completion#synopsis	Synopsis
+/docs/commands/swath-completion#description	/swath/docs/commands/swath-completion#description	Description
+/docs/commands/swath-completion#examples	/swath/docs/commands/swath-completion#examples	Examples
+/docs/commands/swath-completion#exit-status	/swath/docs/commands/swath-completion#exit-status	Exit status
+/docs/commands/swath-completion#see-also	/swath/docs/commands/swath-completion#see-also	See also
+/docs/commands/swath-du	/swath/docs/commands/swath-du	-
+/docs/commands/swath-du#swath-du	/swath/docs/commands/swath-du#swath-du	swath du
+/docs/commands/swath-du#synopsis	/swath/docs/commands/swath-du#synopsis	Synopsis
+/docs/commands/swath-du#description	/swath/docs/commands/swath-du#description	Description
+/docs/commands/swath-du#the-view	/swath/docs/totals#the-view	The view
+/docs/commands/swath-du#totals-from-a-saved-dataset	/swath/docs/guide/total-a-listing#totals-from-a-saved-dataset	Totals from a saved dataset
+/docs/commands/swath-du#options	/swath/docs/commands/swath-du#options	Options
+/docs/commands/swath-du#totals	/swath/docs/commands/swath-du#totals	Totals
+/docs/commands/swath-du#option-depth	/swath/docs/commands/swath-du#option-depth	-
+/docs/commands/swath-du#option-allocated	/swath/docs/commands/swath-du#option-allocated	-
+/docs/commands/swath-du#option-apparent-size	/swath/docs/commands/swath-du#option-apparent-size	-
+/docs/commands/swath-du#option-count-links	/swath/docs/commands/swath-du#option-count-links	-
+/docs/commands/swath-du#option-sort	/swath/docs/commands/swath-du#option-sort	-
+/docs/commands/swath-du#option-max-prefixes	/swath/docs/commands/swath-du#option-max-prefixes	-
+/docs/commands/swath-du#option-max-inodes	/swath/docs/commands/swath-du#option-max-inodes	-
+/docs/commands/swath-du#option-from-dataset	/swath/docs/commands/swath-du#option-from-dataset	-
+/docs/commands/swath-du#output	/swath/docs/commands/swath-du#output	Output
+/docs/commands/swath-du#option-format	/swath/docs/commands/swath-du#option-format	-
+/docs/commands/swath-du#option-no-header	/swath/docs/commands/swath-du#option-no-header	-
+/docs/commands/swath-du#filters	/swath/docs/commands/swath-du#filters	Filters
+/docs/commands/swath-du#option-include	/swath/docs/commands/swath-du#option-include	-
+/docs/commands/swath-du#option-exclude	/swath/docs/commands/swath-du#option-exclude	-
+/docs/commands/swath-du#option-include-regex	/swath/docs/commands/swath-du#option-include-regex	-
+/docs/commands/swath-du#option-exclude-regex	/swath/docs/commands/swath-du#option-exclude-regex	-
+/docs/commands/swath-du#option-min-size	/swath/docs/commands/swath-du#option-min-size	-
+/docs/commands/swath-du#option-max-size	/swath/docs/commands/swath-du#option-max-size	-
+/docs/commands/swath-du#option-modified-since	/swath/docs/commands/swath-du#option-modified-since	-
+/docs/commands/swath-du#option-modified-until	/swath/docs/commands/swath-du#option-modified-until	-
+/docs/commands/swath-du#option-storage-class	/swath/docs/commands/swath-du#option-storage-class	-
+/docs/commands/swath-du#object-stores	/swath/docs/commands/swath-du#object-stores	Object stores
+/docs/commands/swath-du#option-anonymous	/swath/docs/commands/swath-du#option-anonymous	-
+/docs/commands/swath-du#option-endpoint-url	/swath/docs/commands/swath-du#option-endpoint-url	-
+/docs/commands/swath-du#option-ca-bundle	/swath/docs/commands/swath-du#option-ca-bundle	-
+/docs/commands/swath-du#option-no-verify-ssl	/swath/docs/commands/swath-du#option-no-verify-ssl	-
+/docs/commands/swath-du#option-all-versions	/swath/docs/commands/swath-du#option-all-versions	-
+/docs/commands/swath-du#s3	/swath/docs/commands/swath-du#s3	S3
+/docs/commands/swath-du#option-s3-region	/swath/docs/commands/swath-du#option-s3-region	-
+/docs/commands/swath-du#option-s3-profile	/swath/docs/commands/swath-du#option-s3-profile	-
+/docs/commands/swath-du#option-s3-requester-pays	/swath/docs/commands/swath-du#option-s3-requester-pays	-
+/docs/commands/swath-du#option-s3-path-style	/swath/docs/commands/swath-du#option-s3-path-style	-
+/docs/commands/swath-du#option-no-s3-path-style	/swath/docs/commands/swath-du#option-no-s3-path-style	-
+/docs/commands/swath-du#option-s3-bearer-token-command	/swath/docs/commands/swath-du#option-s3-bearer-token-command	-
+/docs/commands/swath-du#option-s3-bearer-token-refresh-interval	/swath/docs/commands/swath-du#option-s3-bearer-token-refresh-interval	-
+/docs/commands/swath-du#option-s3-fips	/swath/docs/commands/swath-du#option-s3-fips	-
+/docs/commands/swath-du#option-s3-dualstack	/swath/docs/commands/swath-du#option-s3-dualstack	-
+/docs/commands/swath-du#option-s3-compat	/swath/docs/commands/swath-du#option-s3-compat	-
+/docs/commands/swath-du#option-s3-listing	/swath/docs/commands/swath-du#option-s3-listing	-
+/docs/commands/swath-du#option-s3-fetch-owner	/swath/docs/commands/swath-du#option-s3-fetch-owner	-
+/docs/commands/swath-du#gcs	/swath/docs/commands/swath-du#gcs	GCS
+/docs/commands/swath-du#option-gcs-credentials-file	/swath/docs/commands/swath-du#option-gcs-credentials-file	-
+/docs/commands/swath-du#option-gcs-billing-project	/swath/docs/commands/swath-du#option-gcs-billing-project	-
+/docs/commands/swath-du#azure-blob	/swath/docs/commands/swath-du#azure-blob	Azure Blob
+/docs/commands/swath-du#option-azure-sas-token	/swath/docs/commands/swath-du#option-azure-sas-token	-
+/docs/commands/swath-du#option-azure-fetch-metadata	/swath/docs/commands/swath-du#option-azure-fetch-metadata	-
+/docs/commands/swath-du#option-azure-fetch-tags	/swath/docs/commands/swath-du#option-azure-fetch-tags	-
+/docs/commands/swath-du#option-azure-fetch-immutability	/swath/docs/commands/swath-du#option-azure-fetch-immutability	-
+/docs/commands/swath-du#option-azure-assume-flat	/swath/docs/commands/swath-du#option-azure-assume-flat	-
+/docs/commands/swath-du#option-azure-refuse-hns	/swath/docs/commands/swath-du#option-azure-refuse-hns	-
+/docs/commands/swath-du#local	/swath/docs/commands/swath-du#local	Local
+/docs/commands/swath-du#option-metadata	/swath/docs/commands/swath-du#option-metadata	-
+/docs/commands/swath-du#option-no-dirs	/swath/docs/commands/swath-du#option-no-dirs	-
+/docs/commands/swath-du#option-no-link-target	/swath/docs/commands/swath-du#option-no-link-target	-
+/docs/commands/swath-du#option-one-file-system	/swath/docs/commands/swath-du#option-one-file-system	-
+/docs/commands/swath-du#performance	/swath/docs/commands/swath-du#performance	Performance
+/docs/commands/swath-du#option-workers	/swath/docs/commands/swath-du#option-workers	-
+/docs/commands/swath-du#option-seed-from	/swath/docs/commands/swath-du#option-seed-from	-
+/docs/commands/swath-du#limits	/swath/docs/commands/swath-du#limits	Limits
+/docs/commands/swath-du#option-max-duration	/swath/docs/commands/swath-du#option-max-duration	-
+/docs/commands/swath-du#option-stall-timeout	/swath/docs/commands/swath-du#option-stall-timeout	-
+/docs/commands/swath-du#option-request-timeout	/swath/docs/commands/swath-du#option-request-timeout	-
+/docs/commands/swath-du#option-request-rate	/swath/docs/commands/swath-du#option-request-rate	-
+/docs/commands/swath-du#option-no-adaptive-limit	/swath/docs/commands/swath-du#option-no-adaptive-limit	-
+/docs/commands/swath-du#reporting	/swath/docs/commands/swath-du#reporting	Reporting
+/docs/commands/swath-du#option-report	/swath/docs/commands/swath-du#option-report	-
+/docs/commands/swath-du#option-verbose	/swath/docs/commands/swath-du#option-verbose	-
+/docs/commands/swath-du#option-quiet	/swath/docs/commands/swath-du#option-quiet	-
+/docs/commands/swath-du#option-progress	/swath/docs/commands/swath-du#option-progress	-
+/docs/commands/swath-du#option-no-progress	/swath/docs/commands/swath-du#option-no-progress	-
+/docs/commands/swath-du#option-progress-interval	/swath/docs/commands/swath-du#option-progress-interval	-
+/docs/commands/swath-du#option-stats	/swath/docs/commands/swath-du#option-stats	-
+/docs/commands/swath-du#option-no-stats	/swath/docs/commands/swath-du#option-no-stats	-
+/docs/commands/swath-du#option-color	/swath/docs/commands/swath-du#option-color	-
+/docs/commands/swath-du#option-log-format	/swath/docs/commands/swath-du#option-log-format	-
+/docs/commands/swath-du#examples	/swath/docs/commands/swath-du#examples	Examples
+/docs/commands/swath-du#exit-status	/swath/docs/commands/swath-du#exit-status	Exit status
+/docs/commands/swath-du#environment	/swath/docs/commands/swath-du#environment	Environment
+/docs/commands/swath-du#see-also	/swath/docs/commands/swath-du#see-also	See also
+/docs/commands/swath-list	/swath/docs/commands/swath-list	-
+/docs/commands/swath-list#swath-list	/swath/docs/commands/swath-list#swath-list	swath list
+/docs/commands/swath-list#synopsis	/swath/docs/commands/swath-list#synopsis	Synopsis
+/docs/commands/swath-list#description	/swath/docs/commands/swath-list#description	Description
+/docs/commands/swath-list#options	/swath/docs/commands/swath-list#options	Options
+/docs/commands/swath-list#output	/swath/docs/commands/swath-list#output	Output
+/docs/commands/swath-list#option-output	/swath/docs/commands/swath-list#option-output	-
+/docs/commands/swath-list#option-format	/swath/docs/commands/swath-list#option-format	-
+/docs/commands/swath-list#option-no-header	/swath/docs/commands/swath-list#option-no-header	-
+/docs/commands/swath-list#option-columns	/swath/docs/commands/swath-list#option-columns	-
+/docs/commands/swath-list#option-overwrite	/swath/docs/commands/swath-list#option-overwrite	-
+/docs/commands/swath-list#option-work-dir	/swath/docs/commands/swath-list#option-work-dir	-
+/docs/commands/swath-list#option-output-gcs-credentials-file	/swath/docs/commands/swath-list#option-output-gcs-credentials-file	-
+/docs/commands/swath-list#option-output-s3-region	/swath/docs/commands/swath-list#option-output-s3-region	-
+/docs/commands/swath-list#option-output-s3-profile	/swath/docs/commands/swath-list#option-output-s3-profile	-
+/docs/commands/swath-list#option-output-azure-sas-token	/swath/docs/commands/swath-list#option-output-azure-sas-token	-
+/docs/commands/swath-list#option-output-endpoint-url	/swath/docs/commands/swath-list#option-output-endpoint-url	-
+/docs/commands/swath-list#filters	/swath/docs/commands/swath-list#filters	Filters
+/docs/commands/swath-list#option-include	/swath/docs/commands/swath-list#option-include	-
+/docs/commands/swath-list#option-exclude	/swath/docs/commands/swath-list#option-exclude	-
+/docs/commands/swath-list#option-include-regex	/swath/docs/commands/swath-list#option-include-regex	-
+/docs/commands/swath-list#option-exclude-regex	/swath/docs/commands/swath-list#option-exclude-regex	-
+/docs/commands/swath-list#option-min-size	/swath/docs/commands/swath-list#option-min-size	-
+/docs/commands/swath-list#option-max-size	/swath/docs/commands/swath-list#option-max-size	-
+/docs/commands/swath-list#option-modified-since	/swath/docs/commands/swath-list#option-modified-since	-
+/docs/commands/swath-list#option-modified-until	/swath/docs/commands/swath-list#option-modified-until	-
+/docs/commands/swath-list#option-storage-class	/swath/docs/commands/swath-list#option-storage-class	-
+/docs/commands/swath-list#object-stores	/swath/docs/commands/swath-list#object-stores	Object stores
+/docs/commands/swath-list#option-anonymous	/swath/docs/commands/swath-list#option-anonymous	-
+/docs/commands/swath-list#option-endpoint-url	/swath/docs/commands/swath-list#option-endpoint-url	-
+/docs/commands/swath-list#option-ca-bundle	/swath/docs/commands/swath-list#option-ca-bundle	-
+/docs/commands/swath-list#option-no-verify-ssl	/swath/docs/commands/swath-list#option-no-verify-ssl	-
+/docs/commands/swath-list#option-all-versions	/swath/docs/commands/swath-list#option-all-versions	-
+/docs/commands/swath-list#s3	/swath/docs/commands/swath-list#s3	S3
+/docs/commands/swath-list#option-s3-region	/swath/docs/commands/swath-list#option-s3-region	-
+/docs/commands/swath-list#option-s3-profile	/swath/docs/commands/swath-list#option-s3-profile	-
+/docs/commands/swath-list#option-s3-requester-pays	/swath/docs/commands/swath-list#option-s3-requester-pays	-
+/docs/commands/swath-list#option-s3-path-style	/swath/docs/commands/swath-list#option-s3-path-style	-
+/docs/commands/swath-list#option-no-s3-path-style	/swath/docs/commands/swath-list#option-no-s3-path-style	-
+/docs/commands/swath-list#option-s3-bearer-token-command	/swath/docs/commands/swath-list#option-s3-bearer-token-command	-
+/docs/commands/swath-list#option-s3-bearer-token-refresh-interval	/swath/docs/commands/swath-list#option-s3-bearer-token-refresh-interval	-
+/docs/commands/swath-list#option-s3-fips	/swath/docs/commands/swath-list#option-s3-fips	-
+/docs/commands/swath-list#option-s3-dualstack	/swath/docs/commands/swath-list#option-s3-dualstack	-
+/docs/commands/swath-list#option-s3-compat	/swath/docs/commands/swath-list#option-s3-compat	-
+/docs/commands/swath-list#option-s3-listing	/swath/docs/commands/swath-list#option-s3-listing	-
+/docs/commands/swath-list#option-s3-fetch-owner	/swath/docs/commands/swath-list#option-s3-fetch-owner	-
+/docs/commands/swath-list#gcs	/swath/docs/commands/swath-list#gcs	GCS
+/docs/commands/swath-list#option-gcs-credentials-file	/swath/docs/commands/swath-list#option-gcs-credentials-file	-
+/docs/commands/swath-list#option-gcs-billing-project	/swath/docs/commands/swath-list#option-gcs-billing-project	-
+/docs/commands/swath-list#azure-blob	/swath/docs/commands/swath-list#azure-blob	Azure Blob
+/docs/commands/swath-list#option-azure-sas-token	/swath/docs/commands/swath-list#option-azure-sas-token	-
+/docs/commands/swath-list#option-azure-fetch-metadata	/swath/docs/commands/swath-list#option-azure-fetch-metadata	-
+/docs/commands/swath-list#option-azure-fetch-tags	/swath/docs/commands/swath-list#option-azure-fetch-tags	-
+/docs/commands/swath-list#option-azure-fetch-immutability	/swath/docs/commands/swath-list#option-azure-fetch-immutability	-
+/docs/commands/swath-list#option-azure-assume-flat	/swath/docs/commands/swath-list#option-azure-assume-flat	-
+/docs/commands/swath-list#option-azure-refuse-hns	/swath/docs/commands/swath-list#option-azure-refuse-hns	-
+/docs/commands/swath-list#local	/swath/docs/commands/swath-list#local	Local
+/docs/commands/swath-list#option-metadata	/swath/docs/commands/swath-list#option-metadata	-
+/docs/commands/swath-list#option-no-dirs	/swath/docs/commands/swath-list#option-no-dirs	-
+/docs/commands/swath-list#option-no-link-target	/swath/docs/commands/swath-list#option-no-link-target	-
+/docs/commands/swath-list#option-one-file-system	/swath/docs/commands/swath-list#option-one-file-system	-
+/docs/commands/swath-list#performance	/swath/docs/commands/swath-list#performance	Performance
+/docs/commands/swath-list#option-workers	/swath/docs/commands/swath-list#option-workers	-
+/docs/commands/swath-list#option-encoders	/swath/docs/commands/swath-list#option-encoders	-
+/docs/commands/swath-list#option-sort-buffer	/swath/docs/commands/swath-list#option-sort-buffer	-
+/docs/commands/swath-list#option-spill-budget	/swath/docs/commands/swath-list#option-spill-budget	-
+/docs/commands/swath-list#option-part-size	/swath/docs/commands/swath-list#option-part-size	-
+/docs/commands/swath-list#option-part-interval	/swath/docs/commands/swath-list#option-part-interval	-
+/docs/commands/swath-list#option-part-max-rows	/swath/docs/commands/swath-list#option-part-max-rows	-
+/docs/commands/swath-list#option-seed-from	/swath/docs/commands/swath-list#option-seed-from	-
+/docs/commands/swath-list#limits	/swath/docs/commands/swath-list#limits	Limits
+/docs/commands/swath-list#option-max-duration	/swath/docs/commands/swath-list#option-max-duration	-
+/docs/commands/swath-list#option-stall-timeout	/swath/docs/commands/swath-list#option-stall-timeout	-
+/docs/commands/swath-list#option-spill-wait-timeout	/swath/docs/commands/swath-list#option-spill-wait-timeout	-
+/docs/commands/swath-list#option-request-timeout	/swath/docs/commands/swath-list#option-request-timeout	-
+/docs/commands/swath-list#option-request-rate	/swath/docs/commands/swath-list#option-request-rate	-
+/docs/commands/swath-list#option-no-adaptive-limit	/swath/docs/commands/swath-list#option-no-adaptive-limit	-
+/docs/commands/swath-list#reporting	/swath/docs/commands/swath-list#reporting	Reporting
+/docs/commands/swath-list#option-report	/swath/docs/commands/swath-list#option-report	-
+/docs/commands/swath-list#option-verbose	/swath/docs/commands/swath-list#option-verbose	-
+/docs/commands/swath-list#option-quiet	/swath/docs/commands/swath-list#option-quiet	-
+/docs/commands/swath-list#option-progress	/swath/docs/commands/swath-list#option-progress	-
+/docs/commands/swath-list#option-no-progress	/swath/docs/commands/swath-list#option-no-progress	-
+/docs/commands/swath-list#option-progress-interval	/swath/docs/commands/swath-list#option-progress-interval	-
+/docs/commands/swath-list#option-stats	/swath/docs/commands/swath-list#option-stats	-
+/docs/commands/swath-list#option-no-stats	/swath/docs/commands/swath-list#option-no-stats	-
+/docs/commands/swath-list#option-color	/swath/docs/commands/swath-list#option-color	-
+/docs/commands/swath-list#option-log-format	/swath/docs/commands/swath-list#option-log-format	-
+/docs/commands/swath-list#examples	/swath/docs/commands/swath-list#examples	Examples
+/docs/commands/swath-list#exit-status	/swath/docs/commands/swath-list#exit-status	Exit status
+/docs/commands/swath-list#environment	/swath/docs/commands/swath-list#environment	Environment
+/docs/commands/swath-list#files	/swath/docs/commands/swath-list#files	Files
+/docs/commands/swath-list#see-also	/swath/docs/commands/swath-list#see-also	See also
+/docs/commands/swath-resume	/swath/docs/commands/swath-resume	-
+/docs/commands/swath-resume#swath-resume	/swath/docs/commands/swath-resume#swath-resume	swath resume
+/docs/commands/swath-resume#synopsis	/swath/docs/commands/swath-resume#synopsis	Synopsis
+/docs/commands/swath-resume#description	/swath/docs/resume-and-refresh#resume-an-interrupted-run	Description
+/docs/commands/swath-resume#options	/swath/docs/commands/swath-resume#options	Options
+/docs/commands/swath-resume#output	/swath/docs/commands/swath-resume#output	Output
+/docs/commands/swath-resume#option-output-gcs-credentials-file	/swath/docs/commands/swath-resume#option-output-gcs-credentials-file	-
+/docs/commands/swath-resume#option-output-s3-profile	/swath/docs/commands/swath-resume#option-output-s3-profile	-
+/docs/commands/swath-resume#option-output-azure-sas-token	/swath/docs/commands/swath-resume#option-output-azure-sas-token	-
+/docs/commands/swath-resume#object-stores	/swath/docs/commands/swath-resume#object-stores	Object stores
+/docs/commands/swath-resume#option-anonymous	/swath/docs/commands/swath-resume#option-anonymous	-
+/docs/commands/swath-resume#option-ca-bundle	/swath/docs/commands/swath-resume#option-ca-bundle	-
+/docs/commands/swath-resume#option-no-verify-ssl	/swath/docs/commands/swath-resume#option-no-verify-ssl	-
+/docs/commands/swath-resume#option-no-anonymous	/swath/docs/commands/swath-resume#option-no-anonymous	-
+/docs/commands/swath-resume#option-verify-ssl	/swath/docs/commands/swath-resume#option-verify-ssl	-
+/docs/commands/swath-resume#s3	/swath/docs/commands/swath-resume#s3	S3
+/docs/commands/swath-resume#option-s3-profile	/swath/docs/commands/swath-resume#option-s3-profile	-
+/docs/commands/swath-resume#option-s3-bearer-token-command	/swath/docs/commands/swath-resume#option-s3-bearer-token-command	-
+/docs/commands/swath-resume#option-s3-bearer-token-refresh-interval	/swath/docs/commands/swath-resume#option-s3-bearer-token-refresh-interval	-
+/docs/commands/swath-resume#gcs	/swath/docs/commands/swath-resume#gcs	GCS
+/docs/commands/swath-resume#option-gcs-credentials-file	/swath/docs/commands/swath-resume#option-gcs-credentials-file	-
+/docs/commands/swath-resume#azure-blob	/swath/docs/commands/swath-resume#azure-blob	Azure Blob
+/docs/commands/swath-resume#option-azure-sas-token	/swath/docs/commands/swath-resume#option-azure-sas-token	-
+/docs/commands/swath-resume#performance	/swath/docs/commands/swath-resume#performance	Performance
+/docs/commands/swath-resume#option-workers	/swath/docs/commands/swath-resume#option-workers	-
+/docs/commands/swath-resume#option-encoders	/swath/docs/commands/swath-resume#option-encoders	-
+/docs/commands/swath-resume#option-sort-buffer	/swath/docs/commands/swath-resume#option-sort-buffer	-
+/docs/commands/swath-resume#option-spill-budget	/swath/docs/commands/swath-resume#option-spill-budget	-
+/docs/commands/swath-resume#option-part-interval	/swath/docs/commands/swath-resume#option-part-interval	-
+/docs/commands/swath-resume#option-seed-from	/swath/docs/commands/swath-resume#option-seed-from	-
+/docs/commands/swath-resume#limits	/swath/docs/commands/swath-resume#limits	Limits
+/docs/commands/swath-resume#option-max-duration	/swath/docs/commands/swath-resume#option-max-duration	-
+/docs/commands/swath-resume#option-stall-timeout	/swath/docs/commands/swath-resume#option-stall-timeout	-
+/docs/commands/swath-resume#option-spill-wait-timeout	/swath/docs/commands/swath-resume#option-spill-wait-timeout	-
+/docs/commands/swath-resume#option-request-timeout	/swath/docs/commands/swath-resume#option-request-timeout	-
+/docs/commands/swath-resume#option-request-rate	/swath/docs/commands/swath-resume#option-request-rate	-
+/docs/commands/swath-resume#option-no-adaptive-limit	/swath/docs/commands/swath-resume#option-no-adaptive-limit	-
+/docs/commands/swath-resume#option-adaptive-limit	/swath/docs/commands/swath-resume#option-adaptive-limit	-
+/docs/commands/swath-resume#reporting	/swath/docs/commands/swath-resume#reporting	Reporting
+/docs/commands/swath-resume#option-report	/swath/docs/commands/swath-resume#option-report	-
+/docs/commands/swath-resume#option-verbose	/swath/docs/commands/swath-resume#option-verbose	-
+/docs/commands/swath-resume#option-quiet	/swath/docs/commands/swath-resume#option-quiet	-
+/docs/commands/swath-resume#option-progress	/swath/docs/commands/swath-resume#option-progress	-
+/docs/commands/swath-resume#option-no-progress	/swath/docs/commands/swath-resume#option-no-progress	-
+/docs/commands/swath-resume#option-progress-interval	/swath/docs/commands/swath-resume#option-progress-interval	-
+/docs/commands/swath-resume#option-stats	/swath/docs/commands/swath-resume#option-stats	-
+/docs/commands/swath-resume#option-no-stats	/swath/docs/commands/swath-resume#option-no-stats	-
+/docs/commands/swath-resume#option-color	/swath/docs/commands/swath-resume#option-color	-
+/docs/commands/swath-resume#option-log-format	/swath/docs/commands/swath-resume#option-log-format	-
+/docs/commands/swath-resume#examples	/swath/docs/commands/swath-resume#examples	Examples
+/docs/commands/swath-resume#exit-status	/swath/docs/commands/swath-resume#exit-status	Exit status
+/docs/commands/swath-resume#environment	/swath/docs/commands/swath-resume#environment	Environment
+/docs/commands/swath-resume#files	/swath/docs/commands/swath-resume#files	Files
+/docs/commands/swath-resume#see-also	/swath/docs/commands/swath-resume#see-also	See also
+/docs/commands/swath-show	/swath/docs/commands/swath-show	-
+/docs/commands/swath-show#swath-show	/swath/docs/commands/swath-show#swath-show	swath show
+/docs/commands/swath-show#synopsis	/swath/docs/commands/swath-show#synopsis	Synopsis
+/docs/commands/swath-show#description	/swath/docs/commands/swath-show#description	Description
+/docs/commands/swath-show#options	/swath/docs/commands/swath-show#options	Options
+/docs/commands/swath-show#option-journal	/swath/docs/commands/swath-show#option-journal	-
+/docs/commands/swath-show#examples	/swath/docs/commands/swath-show#examples	Examples
+/docs/commands/swath-show#exit-status	/swath/docs/commands/swath-show#exit-status	Exit status
+/docs/commands/swath-show#files	/swath/docs/commands/swath-show#files	Files
+/docs/commands/swath-show#see-also	/swath/docs/commands/swath-show#see-also	See also
+/docs/commands/swath	/swath/docs/commands/swath	-
+/docs/commands/swath#swath	/swath/docs/commands/swath#swath	swath
+/docs/commands/swath#synopsis	/swath/docs/commands/swath#synopsis	Synopsis
+/docs/commands/swath#description	/swath/docs/commands/swath#description	Description
+/docs/commands/swath#source	/swath/docs/sources/#choose-a-source	SOURCE
+/docs/commands/swath#command-line	/swath/docs/commands/swath#command-line	Command line
+/docs/commands/swath#sizes-and-durations	/swath/docs/commands/swath#sizes-and-durations	Sizes and durations
+/docs/commands/swath#stdout-and-stderr	/swath/docs/commands/swath#stdout-and-stderr	stdout and stderr
+/docs/commands/swath#options	/swath/docs/commands/swath#options	Options
+/docs/commands/swath#option-verbose	/swath/docs/commands/swath#option-verbose	-
+/docs/commands/swath#option-quiet	/swath/docs/commands/swath#option-quiet	-
+/docs/commands/swath#option-color	/swath/docs/commands/swath#option-color	-
+/docs/commands/swath#option-log-format	/swath/docs/commands/swath#option-log-format	-
+/docs/commands/swath#examples	/swath/docs/commands/swath#examples	Examples
+/docs/commands/swath#exit-status	/swath/docs/commands/swath#exit-status	Exit status
+/docs/commands/swath#environment	/swath/docs/commands/swath#environment	Environment
+/docs/commands/swath#see-also	/swath/docs/commands/swath#see-also	See also
+/docs/dataset	/swath/docs/dataset	-
+/docs/dataset#dataset-format	/swath/docs/dataset#dataset-format	Dataset format
+/docs/dataset#query-an-inventory-with-duckdb	/swath/docs/query#query-an-inventory-with-duckdb	-
+/docs/dataset#check-that-an-inventory-is-complete	/swath/docs/results#coverage-and-unreadable-entries	-
+/docs/dataset#what-is-in-a-dataset	/swath/docs/format/manifest#what-is-in-a-dataset	What is in a dataset
+/docs/dataset#what-a-swath-dataset-is	/swath/docs/format/manifest#what-is-in-a-dataset	-
+/docs/dataset#the-swath-extension	/swath/docs/format/swath-metadata#the-swath-extension	The swath extension
+/docs/dataset#schema-registry	/swath/docs/format/schemas#schema-registry	Schema registry
+/docs/dataset#keys-and-order	/swath/docs/format/key-order#keys-and-order	Keys and order
+/docs/dataset#a-dataset-in-a-bucket	/swath/docs/format/manifest#a-dataset-in-a-bucket	A dataset in a bucket
+/docs/dataset#the-cut-file	/swath/docs/reference/cut-file#the-cut-file	The cut file
+/docs/dataset#what-stays-stable-across-versions	/swath/docs/dataset#what-stays-stable-across-versions	What stays stable across versions
+/docs/dataset#reference-the-swath-dataset-profile	/swath/docs/dataset#reference-the-swath-dataset-profile	Reference: the Swath dataset profile
+/docs/filters	/swath/docs/filters	-
+/docs/filters#filter-rows	/swath/docs/filters#filter-rows	Filter rows
+/docs/filters#globs	/swath/docs/filters#globs	Globs
+/docs/filters#regular-expressions	/swath/docs/reference/filter-rules#regular-expressions	Regular expressions
+/docs/filters#sizes-times-and-storage-classes	/swath/docs/filters#sizes-times-and-storage-classes	Sizes, times and storage classes
+/docs/filters#what-narrows-the-listing	/swath/docs/reference/filter-rules#what-narrows-the-listing	What narrows the listing
+/docs/filters#filtered-datasets	/swath/docs/format/swath-metadata#filtered-datasets	Filtered datasets
+/docs/first-inventory	/swath/docs/first-inventory	-
+/docs/first-inventory#your-first-inventory	/swath/docs/first-inventory#your-first-inventory	Your first inventory
+/docs/first-inventory#1-find-where-the-space-went	/swath/docs/totals#1-find-the-largest-files	1. Find where the space went
+/docs/first-inventory#2-list-every-entry	/swath/docs/output#export-listing-rows	2. List every entry
+/docs/first-inventory#3-save-an-inventory	/swath/docs/first-inventory#2-save-the-names-and-sizes	3. Save an inventory
+/docs/first-inventory#4-look-at-what-you-saved	/swath/docs/first-inventory#3-check-what-the-listing-covers	4. Look at what you saved
+/docs/first-inventory#5-total-the-saved-inventory	/swath/docs/guide/total-a-listing#5-total-the-saved-inventory	5. Total the saved inventory
+/docs/first-inventory#next	/swath/docs/first-inventory#next	Next
+/docs/	/swath/docs/	-
+/docs/#swath-documentation	/swath/docs/#swath-documentation	Swath documentation
+/docs/install	/swath/docs/install	-
+/docs/install#install	/swath/docs/install#install	Install
+/docs/install#homebrew	/swath/docs/install#homebrew	Homebrew
+/docs/install#install-a-release	/swath/docs/install#install-a-release	Install a release
+/docs/install#linux	/swath/docs/install#linux	Linux
+/docs/install#macos	/swath/docs/install#macos	macOS
+/docs/install#windows	/swath/docs/install#windows	Windows
+/docs/install#verify-the-download	/swath/docs/guide/verify-a-download#verify-the-download	Verify the download
+/docs/install#download	/swath/docs/guide/verify-a-download#download	Download
+/docs/install#checksum	/swath/docs/guide/verify-a-download#checksum	Checksum
+/docs/install#signature	/swath/docs/guide/verify-a-download#signature	Signature
+/docs/install#build-attestation	/swath/docs/guide/verify-a-download#build-attestation	Build attestation
+/docs/install#install-the-checked-archive	/swath/docs/guide/verify-a-download#install-the-checked-archive	Install the checked archive
+/docs/install#container-images	/swath/docs/guide/run-the-container#container-images	Container images
+/docs/install#build-from-source	/swath/docs/guide/build-from-source#build-from-source	Build from source
+/docs/install#platforms	/swath/docs/install#platforms	Platforms
+/docs/install#shell-completion	/swath/docs/commands/swath-completion#examples	Shell completion
+/docs/library	/swath/docs/library	-
+/docs/library#the-go-library	/swath/docs/library#use-swath-from-go	The Go library
+/docs/library#require-the-library	/swath/docs/go/open-a-source#require-the-library	Require the library
+/docs/library#open-by-address	/swath/docs/go/open-a-source#open-by-address	Open by address
+/docs/library#open-page-look-up-close	/swath/docs/go/open-a-source#open-page-look-up-close	Open, page, look up, close
+/docs/library#pages	/swath/docs/go/pages-and-lookups#pages	Pages
+/docs/library#lookups	/swath/docs/go/pages-and-lookups#lookups	Lookups
+/docs/library#walks	/swath/docs/go/walk-a-source#walks	Walks
+/docs/library#sum-a-walk-as-du-does	/swath/docs/go/summarize-a-walk#sum-a-walk-as-du-does	Sum a walk as du does
+/docs/library#draw-the-view-as-swath-du-does	/swath/docs/go/summarize-a-walk#draw-the-view-as-swath-du-does	Draw the view as swath du does
+/docs/library#evidence-and-errors	/swath/docs/go/pages-and-lookups#evidence-and-errors	Evidence and errors
+/docs/library#cloudflare-r2-and-other-s3-compatible-stores	/swath/docs/go/object-stores#cloudflare-r2-and-other-s3-compatible-stores	Cloudflare R2 and other S3-compatible stores
+/docs/library#azure-blob-storage	/swath/docs/go/object-stores#azure-blob-storage	Azure Blob Storage
+/docs/library#google-cloud-storage	/swath/docs/go/object-stores#google-cloud-storage	Google Cloud Storage
+/docs/library#vercel-blob	/swath/docs/go/object-stores#vercel-blob	Vercel Blob
+/docs/library#a-local-directory	/swath/docs/go/local-directories#a-local-directory	A local directory
+/docs/library#read-the-volume-of-an-opened-directory	/swath/docs/go/local-directories#read-the-volume-of-an-opened-directory	Read the volume of an opened directory
+/docs/library#read-the-stored-name-of-an-opened-entry	/swath/docs/go/local-directories#read-the-stored-name-of-an-opened-entry	Read the stored name of an opened entry
+/docs/library#refresh-part-of-a-saved-listing	/swath/docs/go/refresh-a-prefix#refresh-part-of-a-saved-listing	Refresh part of a saved listing
+/docs/library#prune-a-listings-snapshots	/swath/docs/go/refresh-rules#prune-a-listings-snapshots	Prune a listing's snapshots
+/docs/library#run-the-command-line	/swath/docs/go/run-the-command#run-the-command-line	Run the command line
+/docs/library#run-a-listing-from-go	/swath/docs/go/write-a-listing#run-a-listing-from-go	Run a listing from Go
+/docs/library#a-directory-the-program-holds-open	/swath/docs/go/write-a-listing#a-directory-the-program-holds-open	A directory the program holds open
+/docs/library#not-in-the-library-yet	/swath/docs/library#not-in-the-library-yet	Not in the library yet
+/docs/output	/swath/docs/output	-
+/docs/output#output	/swath/docs/output#output	Output
+/docs/output#choosing-an-output	/swath/docs/output#choosing-an-output	Choosing an output
+/docs/output#text-rows	/swath/docs/reference/text-rows#text-rows	Text rows
+/docs/output#tsv	/swath/docs/reference/text-rows#tsv	TSV
+/docs/output#jsonl	/swath/docs/reference/text-rows#jsonl	JSONL
+/docs/output#the-table	/swath/docs/reference/text-rows#the-table	The table
+/docs/output#reading-text-rows-in-duckdb	/swath/docs/reference/text-rows#read-a-text-export	Reading text rows in DuckDB
+/docs/output#du-rows	/swath/docs/reference/du-rows#du-rows	du rows
+/docs/production	/swath/docs/production	-
+/docs/production#run-on-a-schedule	/swath/docs/production#run-on-a-schedule	Run on a schedule
+/docs/production#the-nightly-command	/swath/docs/production#the-nightly-command	The nightly command
+/docs/production#three-flags-on-a-small-runner	/swath/docs/guide/tune-a-run#three-flags-on-a-small-runner	-
+/docs/production#a-healthy-run-report	/swath/docs/watch-a-run#a-healthy-run-report	-
+/docs/production#three-bad-patterns	/swath/docs/guide/tune-a-run#three-bad-patterns	-
+/docs/production#warm-start-for-repeat-listings	/swath/docs/guide/repeat-a-listing#warm-start-for-repeat-listings	-
+/docs/production#resume-after-a-kill	/swath/docs/resume-and-refresh#resume-it	-
+/docs/production#where-things-are	/swath/docs/resume-and-refresh#a-run-that-can-be-resumed	-
+/docs/production#disk-sizing	/swath/docs/size-a-run#disk-sizing	-
+/docs/production#writing-to-a-bucket	/swath/docs/guide/write-to-a-bucket#writing-to-a-bucket	Writing to a bucket
+/docs/production#what-it-needs	/swath/docs/guide/write-to-a-bucket#what-it-needs	What it needs
+/docs/production#what-appears-in-the-bucket-and-when	/swath/docs/format/manifest#a-dataset-in-a-bucket	What appears in the bucket, and when
+/docs/production#interrupted-then-resumed	/swath/docs/guide/write-to-a-bucket#interrupted-then-resumed	Interrupted, then resumed
+/docs/production#on-a-preemptible-or-spot-machine	/swath/docs/guide/write-to-a-bucket#on-a-preemptible-or-spot-machine	On a preemptible or Spot machine
+/docs/production#what-is-left-behind	/swath/docs/guide/write-to-a-bucket#what-is-left-behind	What is left behind
+/docs/production#limits	/swath/docs/guide/write-to-a-bucket#limits	Limits
+/docs/query	/swath/docs/query	-
+/docs/query#query-an-inventory	/swath/docs/query#query-an-inventory	Query an inventory
+/docs/query#query-an-inventory-with-duckdb	/swath/docs/query#query-an-inventory-with-duckdb	Query an inventory with DuckDB
+/docs/query#pandas-and-spark	/swath/docs/guide/read-in-python-or-spark#pandas-and-spark	pandas and Spark
+/docs/query#check-that-an-inventory-is-complete	/swath/docs/results#coverage-and-unreadable-entries	Check that an inventory is complete
+/docs/query#verify-a-dataset	/swath/docs/guide/verify-a-copy#verify-a-dataset	Verify a dataset
+/docs/reference/exit-codes	/swath/docs/reference/exit-codes	-
+/docs/reference/exit-codes#exit-codes	/swath/docs/reference/exit-codes#exit-codes	Exit codes
+/docs/reference/exit-codes#what-a-supervisor-does-with-each-code	/swath/docs/reference/exit-codes#what-a-supervisor-does-with-each-code	What a supervisor does with each code
+/docs/reference/exit-codes#the-outcome-of-record	/swath/docs/reference/exit-codes#the-outcome-of-record	The outcome of record
+/docs/reference/	/swath/docs/reference/	-
+/docs/reference/#reference	/swath/docs/reference/#reference	Reference
+/docs/reference/log-events	/swath/docs/reference/log-events	-
+/docs/reference/log-events#log-events	/swath/docs/reference/log-events#log-events	Log events
+/docs/reference/run-report	/swath/docs/reference/run-report	-
+/docs/reference/run-report#run-report-and-progress-file	/swath/docs/reference/run-report#run-report-and-progress-file	Run report and progress file
+/docs/reference/run-report#progress-file	/swath/docs/reference/progress#progress-file	Progress file
+/docs/reference/run-report#run-report	/swath/docs/reference/run-report#run-report	Run report
+/docs/reference/run-report#diagnostics	/swath/docs/reference/report-diagnostics#diagnostics	Diagnostics
+/docs/results	/swath/docs/results	-
+/docs/results#understand-your-results	/swath/docs/results#what-a-listing-covers	Understand your results
+/docs/results#scope	/swath/docs/results#scope	Scope
+/docs/results#sizes-and-hard-links	/swath/docs/concepts/sizes#sizes-and-hard-links	Sizes and hard links
+/docs/results#coverage-and-unreadable-entries	/swath/docs/results#coverage-and-unreadable-entries	Coverage and unreadable entries
+/docs/results#observation-time	/swath/docs/results#observation-time	Observation time
+/docs/results#live-and-saved-results	/swath/docs/results#live-and-saved-results	Live and saved results
+/docs/resume-and-refresh	/swath/docs/resume-and-refresh	-
+/docs/resume-and-refresh#stop-resume-and-refresh	/swath/docs/resume-and-refresh#stop-resume-and-refresh	Stop, resume and refresh
+/docs/resume-and-refresh#stopping-and-resuming	/swath/docs/resume-and-refresh#stopping-and-resuming	-
+/docs/resume-and-refresh#resume-an-interrupted-run	/swath/docs/resume-and-refresh#resume-an-interrupted-run	Resume an interrupted run
+/docs/resume-and-refresh#a-run-that-can-be-resumed	/swath/docs/resume-and-refresh#a-run-that-can-be-resumed	A run that can be resumed
+/docs/resume-and-refresh#resume-it	/swath/docs/resume-and-refresh#resume-it	Resume it
+/docs/resume-and-refresh#what-a-resume-keeps-and-lists-again	/swath/docs/resume-and-refresh#what-a-resume-keeps-and-lists-again	What a resume keeps and lists again
+/docs/resume-and-refresh#when-a-resume-is-refused	/swath/docs/troubleshooting#the-resume-is-refused	When a resume is refused
+/docs/resume-and-refresh#a-dataset-in-a-bucket	/swath/docs/guide/write-to-a-bucket#a-dataset-in-a-bucket	A dataset in a bucket
+/docs/resume-and-refresh#overwrite-and-refresh	/swath/docs/guide/repeat-a-listing#overwrite-and-refresh	-
+/docs/resume-and-refresh#start-over-with---overwrite	/swath/docs/guide/repeat-a-listing#start-over-with---overwrite	Start over with --overwrite
+/docs/resume-and-refresh#seeding-a-refresh-from-the-previous-dataset	/swath/docs/guide/repeat-a-listing#seeding-a-refresh-from-the-previous-dataset	-
+/docs/resume-and-refresh#warm-start-for-repeat-listings	/swath/docs/guide/repeat-a-listing#warm-start-for-repeat-listings	-
+/docs/resume-and-refresh#refresh-from-the-previous-dataset	/swath/docs/guide/repeat-a-listing#refresh-from-the-previous-dataset	Refresh from the previous dataset
+/docs/running	/swath/docs/running	-
+/docs/running#run-large-listings	/swath/docs/running#run-large-listings	Run large listings
+/docs/running#the-command	/swath/docs/running#the-command	The command
+/docs/running#while-it-runs	/swath/docs/watch-a-run#is-the-run-making-progress	While it runs
+/docs/running#when-it-ends	/swath/docs/running#when-it-ends	When it ends
+/docs/running#limits-and-the-outcome-of-record	/swath/docs/reference/exit-codes#the-outcome-of-record	-
+/docs/running#stop-it-and-continue	/swath/docs/resume-and-refresh#resume-an-interrupted-run	Stop it and continue
+/docs/running#list-it-again	/swath/docs/guide/repeat-a-listing#list-it-again	List it again
+/docs/running#more	/swath/docs/running#more	More
+/docs/running#sizing-a-run	/swath/docs/size-a-run#size-a-run	-
+/docs/running#disk	/swath/docs/size-a-run#disk	-
+/docs/running#memory	/swath/docs/guide/tune-a-run#memory	-
+/docs/running#cost	/swath/docs/measurements/listing-runs#cost	-
+/docs/running#watching-a-run	/swath/docs/watch-a-run#watch-and-tune-a-run	-
+/docs/running#throttling	/swath/docs/guide/tune-a-run#throttling	-
+/docs/running#stopping-and-resuming	/swath/docs/resume-and-refresh#stopping-and-resuming	-
+/docs/running#overwrite-and-refresh	/swath/docs/guide/repeat-a-listing#overwrite-and-refresh	-
+/docs/running#seeding-a-refresh-from-the-previous-dataset	/swath/docs/guide/repeat-a-listing#seeding-a-refresh-from-the-previous-dataset	-
+/docs/running#listing-every-version	/swath/docs/all-versions#list-every-version	-
+/docs/running#reading-the-output	/swath/docs/query#query-an-inventory	-
+/docs/running#verify-a-dataset	/swath/docs/guide/verify-a-copy#verify-a-dataset	-
+/docs/running#known-limits	/swath/docs/guide/known-limits#known-limits	-
+/docs/size-a-run	/swath/docs/size-a-run	-
+/docs/size-a-run#size-a-run	/swath/docs/size-a-run#size-a-run	Size a run
+/docs/size-a-run#what-a-bucket-needs	/swath/docs/measurements/listing-runs#what-a-bucket-needs	What a bucket needs
+/docs/size-a-run#measure-a-prefix-of-your-own	/swath/docs/size-a-run#measure-a-prefix-of-your-own	Measure a prefix of your own
+/docs/size-a-run#disk-sizing	/swath/docs/size-a-run#disk-sizing	Disk sizing
+/docs/size-a-run#example-200-million-objects	/swath/docs/size-a-run#example-200-million-objects	Example: 200 million objects
+/docs/size-a-run#other-cases	/swath/docs/size-a-run#other-cases	Other cases
+/docs/size-a-run#workers	/swath/docs/guide/tune-a-run#workers	Workers
+/docs/size-a-run#memory	/swath/docs/guide/tune-a-run#memory	Memory
+/docs/size-a-run#disk	/swath/docs/size-a-run#disk	Disk
+/docs/size-a-run#encoders	/swath/docs/guide/tune-a-run#encoders	Encoders
+/docs/size-a-run#part-size	/swath/docs/guide/tune-a-run#part-size	Part size
+/docs/size-a-run#cost	/swath/docs/measurements/listing-runs#cost	Cost
+/docs/sources/azure	/swath/docs/sources/azure	-
+/docs/sources/azure#azure-blob-storage	/swath/docs/sources/azure#azure-blob-storage	Azure Blob Storage
+/docs/sources/azure#the-smallest-command	/swath/docs/sources/azure#the-smallest-command	The smallest command
+/docs/sources/azure#authentication-and-permissions	/swath/docs/sources/azure#authentication-and-permissions	Authentication and permissions
+/docs/sources/azure#options-for-this-source	/swath/docs/sources/azure#options-for-this-source	Options for this source
+/docs/sources/azure#writing-a-dataset-to-azure-blob-storage	/swath/docs/sources/azure#writing-a-dataset-to-azure-blob-storage	Writing a dataset to Azure Blob Storage
+/docs/sources/azure#limits-and-known-differences	/swath/docs/sources/azure#limits-and-known-differences	Limits and known differences
+/docs/sources/gcs	/swath/docs/sources/gcs	-
+/docs/sources/gcs#google-cloud-storage	/swath/docs/sources/gcs#google-cloud-storage	Google Cloud Storage
+/docs/sources/gcs#the-smallest-command	/swath/docs/sources/gcs#the-smallest-command	The smallest command
+/docs/sources/gcs#authentication-and-permissions	/swath/docs/sources/gcs#authentication-and-permissions	Authentication and permissions
+/docs/sources/gcs#options-for-this-source	/swath/docs/sources/gcs#options-for-this-source	Options for this source
+/docs/sources/gcs#writing-a-dataset-to-gcs	/swath/docs/sources/gcs#writing-a-dataset-to-gcs	Writing a dataset to GCS
+/docs/sources/gcs#limits-and-known-differences	/swath/docs/sources/gcs#limits-and-known-differences	Limits and known differences
+/docs/sources/	/swath/docs/sources/	-
+/docs/sources/#choose-a-source	/swath/docs/sources/#choose-a-source	Choose a source
+/docs/sources/#what-has-run-against-the-real-service	/swath/docs/measurements/provider-runs#what-has-run-against-the-real-service	What has run against the real service
+/docs/sources/#credentials-on-every-object-store	/swath/docs/reference/store-connections#credentials-on-every-object-store	Credentials on every object store
+/docs/sources/#endpoints-and-tls	/swath/docs/reference/store-connections#endpoints-and-tls	Endpoints and TLS
+/docs/sources/#object-store-requests	/swath/docs/reference/store-connections#object-store-requests	Object-store requests
+/docs/sources/local	/swath/docs/sources/local	-
+/docs/sources/local#local-and-mounted-filesystems	/swath/docs/sources/local#local-and-mounted-filesystems	Local and mounted filesystems
+/docs/sources/local#the-smallest-command	/swath/docs/sources/local#the-smallest-command	The smallest command
+/docs/sources/local#permissions	/swath/docs/sources/local#permissions	Permissions
+/docs/sources/local#options-for-this-source	/swath/docs/sources/local#options-for-this-source	Options for this source
+/docs/sources/local#writing-a-dataset	/swath/docs/sources/local#writing-a-dataset	Writing a dataset
+/docs/sources/local#limits-and-known-differences	/swath/docs/sources/local#limits-and-known-differences	Limits and known differences
+/docs/sources/s3-compatible	/swath/docs/sources/s3-compatible	-
+/docs/sources/s3-compatible#s3-compatible-stores-what-was-checked	/swath/docs/sources/s3-compatible#s3-compatible-stores-what-was-checked	S3-compatible stores: what was checked
+/docs/sources/s3-compatible#how-these-results-are-produced	/swath/docs/sources/s3-compatible#how-these-results-are-produced	How these results are produced
+/docs/sources/s3-compatible#reading-the-tables	/swath/docs/sources/s3-compatible#reading-the-tables	Reading the tables
+/docs/sources/s3-compatible#hosted-services-and-servers	/swath/docs/sources/s3-compatible#hosted-services-and-servers	Hosted services and servers
+/docs/sources/s3-compatible#test-emulators	/swath/docs/measurements/s3-emulators#test-emulators	Test emulators
+/docs/sources/s3-compatible#what-the-columns-check	/swath/docs/reference/s3check#what-the-columns-check	What the columns check
+/docs/sources/s3-compatible#the-stores	/swath/docs/measurements/s3-servers#the-stores	The stores
+/docs/sources/s3-compatible#aws-s3	/swath/docs/measurements/s3-servers#aws-s3	AWS S3
+/docs/sources/s3-compatible#cloudflare-r2	/swath/docs/measurements/s3-servers#cloudflare-r2	Cloudflare R2
+/docs/sources/s3-compatible#tigris	/swath/docs/measurements/s3-servers#tigris	Tigris
+/docs/sources/s3-compatible#minio	/swath/docs/measurements/s3-servers#minio	MinIO
+/docs/sources/s3-compatible#silo	/swath/docs/measurements/s3-servers#silo	SILO
+/docs/sources/s3-compatible#ceph-rgw	/swath/docs/measurements/s3-servers#ceph-rgw	Ceph RGW
+/docs/sources/s3-compatible#seaweedfs	/swath/docs/measurements/s3-servers#seaweedfs	SeaweedFS
+/docs/sources/s3-compatible#versitygw	/swath/docs/measurements/s3-servers#versitygw	versitygw
+/docs/sources/s3-compatible#garage	/swath/docs/measurements/s3-servers#garage	Garage
+/docs/sources/s3-compatible#localstack	/swath/docs/measurements/s3-emulators#localstack	LocalStack
+/docs/sources/s3-compatible#moto	/swath/docs/measurements/s3-emulators#moto	moto
+/docs/sources/s3-compatible#s3proxy	/swath/docs/measurements/s3-emulators#s3proxy	s3proxy
+/docs/sources/s3-compatible#what-the-stores-document	/swath/docs/measurements/s3-servers#what-the-stores-document	What the stores document
+/docs/sources/s3-compatible#corrections-and-retests	/swath/docs/sources/s3-compatible#corrections-and-retests	Corrections and retests
+/docs/sources/s3	/swath/docs/sources/s3	-
+/docs/sources/s3#amazon-s3-and-s3-compatible-stores	/swath/docs/sources/s3#amazon-s3-and-s3-compatible-stores	Amazon S3 and S3-compatible stores
+/docs/sources/s3#the-smallest-command	/swath/docs/sources/s3#the-smallest-command	The smallest command
+/docs/sources/s3#authentication-and-permissions	/swath/docs/sources/s3#authentication-and-permissions	Authentication and permissions
+/docs/sources/s3#options-for-this-source	/swath/docs/sources/s3#options-for-this-source	Options for this source
+/docs/sources/s3#s3-compatible-stores	/swath/docs/sources/s3-endpoints#s3-compatible-stores	S3-compatible stores
+/docs/sources/s3#cloudflare-r2	/swath/docs/sources/s3-endpoints#cloudflare-r2	Cloudflare R2
+/docs/sources/s3#backblaze-b2	/swath/docs/sources/s3-endpoints#backblaze-b2	Backblaze B2
+/docs/sources/s3#minio	/swath/docs/sources/s3-endpoints#minio	MinIO
+/docs/sources/s3#other-stores	/swath/docs/sources/s3-endpoints#other-stores	Other stores
+/docs/sources/s3#check-a-store-before-you-rely-on-it	/swath/docs/sources/s3-endpoints#check-a-store-before-you-rely-on-it	Check a store before you rely on it
+/docs/sources/s3#writing-a-dataset-to-s3	/swath/docs/sources/s3#writing-a-dataset-to-s3	Writing a dataset to S3
+/docs/sources/s3#limits-and-known-differences	/swath/docs/sources/s3#limits-and-known-differences	Limits and known differences
+/docs/sources/s3check	/swath/docs/sources/s3check	-
+/docs/sources/s3check#check-an-s3-implementations-listing	/swath/docs/sources/s3check#check-an-s3-implementations-listing	Check an S3 implementation's listing
+/docs/sources/s3check#why-listing-answers-matter	/swath/docs/sources/s3check#why-listing-answers-matter	Why listing answers matter
+/docs/sources/s3check#run-it-in-five-minutes	/swath/docs/sources/s3check#run-it-in-five-minutes	Run it in five minutes
+/docs/sources/s3check#get-the-binary	/swath/docs/sources/s3check#get-the-binary	Get the binary
+/docs/sources/s3check#make-two-scratch-buckets	/swath/docs/sources/s3check#make-two-scratch-buckets	Make two scratch buckets
+/docs/sources/s3check#permissions	/swath/docs/sources/s3check#permissions	Permissions
+/docs/sources/s3check#credentials-region-and-tls	/swath/docs/sources/s3check#credentials-region-and-tls	Credentials, region and TLS
+/docs/sources/s3check#run	/swath/docs/sources/s3check#run	Run
+/docs/sources/s3check#what-it-does-to-the-buckets	/swath/docs/sources/s3check#what-it-does-to-the-buckets	What it does to the buckets
+/docs/sources/s3check#read-the-output	/swath/docs/reference/s3check#read-the-output	Read the output
+/docs/sources/s3check#verdicts-and-severities	/swath/docs/reference/s3check#verdicts-and-severities	Verdicts and severities
+/docs/sources/s3check#exit-status	/swath/docs/reference/s3check#exit-status	Exit status
+/docs/sources/s3check#the-receipt-and-the-report	/swath/docs/reference/s3check#the-receipt-and-the-report	The receipt and the report
+/docs/sources/s3check#the-checks	/swath/docs/reference/s3check#the-checks	The checks
+/docs/sources/s3check#run-it-in-ci	/swath/docs/guide/automate-s3check#run-it-in-ci	Run it in CI
+/docs/sources/s3check#what-a-pass-means	/swath/docs/sources/s3-compatible#how-these-results-are-produced	What a pass means
+/docs/sources/s3check#dispute-a-finding	/swath/docs/sources/s3check#dispute-a-finding	Dispute a finding
+/docs/sources/s3check#send-results-or-a-correction	/swath/docs/sources/s3-compatible#corrections-and-retests	Send results or a correction
+/docs/sources/vercel	/swath/docs/sources/vercel	-
+/docs/sources/vercel#vercel-blob	/swath/docs/sources/vercel#vercel-blob	Vercel Blob
+/docs/sources/vercel#start-here	/swath/docs/sources/vercel#the-smallest-command	Start here
+/docs/sources/vercel#how-it-lists	/swath/docs/sources/vercel#options-for-this-source	How it lists
+/docs/sources/vercel#dataset-and-metadata	/swath/docs/format/swath-metadata#dataset-and-metadata	Dataset and metadata
+/docs/sources/vercel#resume	/swath/docs/sources/vercel#resume	Resume
+/docs/sources/vercel#in-the-go-library	/swath/docs/go/object-stores#in-the-go-library	In the Go library
+/docs/sources/vercel#limits-and-known-differences	/swath/docs/sources/vercel#limits-and-known-differences	Limits and known differences
+/docs/sources	/swath/docs/sources/	-
+/docs/sources#sources-have-moved	/swath/docs/sources/#choose-a-source	Sources have moved
+/docs/start-here	/swath/docs/start-here	-
+/docs/start-here#start-here	/swath/docs/start-here#start-here	Start here
+/docs/start-here#pick-a-job	/swath/docs/start-here#pick-a-job	Pick a job
+/docs/start-here#when-swath-fits	/swath/docs/start-here#when-swath-fits	When Swath fits
+/docs/totals	/swath/docs/totals	-
+/docs/totals#total-a-source	/swath/docs/totals#find-where-the-space-went	Total a source
+/docs/totals#the-view	/swath/docs/totals#the-view	The view
+/docs/totals#totals-per-prefix	/swath/docs/totals#totals-per-prefix	Totals per prefix
+/docs/totals#how-sizes-are-counted	/swath/docs/concepts/sizes#how-sizes-are-counted	How sizes are counted
+/docs/totals#apparent-and-allocated-bytes	/swath/docs/concepts/sizes#apparent-and-allocated-bytes	Apparent and allocated bytes
+/docs/totals#hard-links	/swath/docs/concepts/sizes#hard-links	Hard links
+/docs/totals#entries-that-could-not-be-read	/swath/docs/results#coverage-and-unreadable-entries	Entries that could not be read
+/docs/totals#totals-from-a-saved-dataset	/swath/docs/guide/total-a-listing#totals-from-a-saved-dataset	Totals from a saved dataset
+/docs/troubleshooting	/swath/docs/troubleshooting	-
+/docs/troubleshooting#troubleshooting	/swath/docs/troubleshooting#troubleshoot-a-listing	Troubleshooting
+/docs/troubleshooting#credentials-could-not-be-loaded	/swath/docs/troubleshooting#credentials-could-not-be-loaded	Credentials could not be loaded
+/docs/troubleshooting#access-denied	/swath/docs/troubleshooting#access-denied	Access denied
+/docs/troubleshooting#the-bucket-or-container-does-not-exist	/swath/docs/troubleshooting#the-bucket-or-container-does-not-exist	The bucket or container does not exist
+/docs/troubleshooting#the-bucket-is-in-another-region	/swath/docs/troubleshooting#the-bucket-is-in-another-region	The bucket is in another region
+/docs/troubleshooting#unknown-flag	/swath/docs/troubleshooting#unknown-flag	Unknown flag
+/docs/troubleshooting#the-output-directory-is-refused	/swath/docs/troubleshooting#the-output-directory-is-refused	The output directory is refused
+/docs/troubleshooting#-o-names-a-format-swath-does-not-write	/swath/docs/troubleshooting#-o-names-a-format-swath-does-not-write	-o names a format Swath does not write
+/docs/troubleshooting#the-run-was-interrupted	/swath/docs/guide/troubleshoot-a-run#the-run-was-interrupted	The run was interrupted
+/docs/troubleshooting#the-resume-is-refused	/swath/docs/troubleshooting#the-resume-is-refused	The resume is refused
+/docs/troubleshooting#the-listing-stopped-with-protocol-omitted_keys-or-folder_limit	/swath/docs/guide/troubleshoot-a-run#the-listing-stopped-with-protocol-omitted_keys-or-folder_limit	The listing stopped with protocol, omitted_keys or folder_limit
+/docs/troubleshooting#a-dataset-in-a-bucket-fails	/swath/docs/guide/troubleshoot-a-run#a-dataset-in-a-bucket-fails	A dataset in a bucket fails
+/docs/troubleshooting#the-run-stops-as-stuck-exit-75	/swath/docs/guide/troubleshoot-a-run#the-run-stops-as-stuck-exit-75	The run stops as stuck (exit 75)
+/docs/troubleshooting#the-run-crawls-under-throttling	/swath/docs/guide/troubleshoot-a-run#the-run-crawls-under-throttling	The run crawls under throttling
+/docs/troubleshooting#a-warning-repeats-about-failing-requests	/swath/docs/guide/troubleshoot-a-run#a-warning-repeats-about-failing-requests	A warning repeats about failing requests
+/docs/troubleshooting#the-endpoint-cannot-be-reached	/swath/docs/guide/troubleshoot-a-run#the-endpoint-cannot-be-reached	The endpoint cannot be reached
+/docs/troubleshooting#the-disk-filled-exit-74	/swath/docs/guide/troubleshoot-a-run#the-disk-filled-exit-74	The disk filled (exit 74)
+/docs/troubleshooting#memory-is-higher-than---sort-buffer	/swath/docs/guide/troubleshoot-a-run#memory-is-higher-than---sort-buffer	Memory is higher than --sort-buffer
+/docs/troubleshooting#swath-du-shows-a-size-of--	/swath/docs/troubleshooting#swath-du-shows-a-size-of--	swath du shows a size of -
+/docs/troubleshooting#swath-du--on-macos-shows-more-than-the-disk-holds	/swath/docs/troubleshooting#swath-du--on-macos-shows-more-than-the-disk-holds	swath du / on macOS shows more than the disk holds
+/docs/troubleshooting#entries-could-not-be-read	/swath/docs/troubleshooting#entries-could-not-be-read	Entries could not be read
+/docs/troubleshooting#known-limits	/swath/docs/guide/known-limits#known-limits	Known limits
+/docs/troubleshooting#reporting-a-problem	/swath/docs/guide/report-a-problem#reporting-a-problem	Reporting a problem
+/docs/watch-a-run	/swath/docs/watch-a-run	-
+/docs/watch-a-run#watch-and-tune-a-run	/swath/docs/watch-a-run#watch-and-tune-a-run	Watch and tune a run
+/docs/watch-a-run#is-the-run-making-progress	/swath/docs/watch-a-run#is-the-run-making-progress	Is the run making progress
+/docs/watch-a-run#the-progress-file	/swath/docs/reference/progress#progress-file	The progress file
+/docs/watch-a-run#a-healthy-run-report	/swath/docs/watch-a-run#a-healthy-run-report	-
+/docs/watch-a-run#when-the-run-ends	/swath/docs/watch-a-run#when-the-run-ends	When the run ends
+/docs/watch-a-run#throttling	/swath/docs/guide/tune-a-run#throttling	Throttling
+/docs/watch-a-run#short-of-memory-or-disk	/swath/docs/guide/tune-a-run#short-of-memory-or-disk	Short of memory or disk
+/docs/watch-a-run#three-flags-on-a-small-runner	/swath/docs/guide/tune-a-run#three-flags-on-a-small-runner	-
+/docs/watch-a-run#memory	/swath/docs/guide/tune-a-run#memory	Memory
+/docs/watch-a-run#three-bad-patterns	/swath/docs/guide/tune-a-run#three-bad-patterns	-
+/docs/watch-a-run#disk	/swath/docs/guide/tune-a-run#disk	Disk
+/docs/watch-a-run#is-the-run-stuck	/swath/docs/guide/troubleshoot-a-run#is-the-run-stuck	Is the run stuck
+/field-guide/	/swath/field-guide/	-
+/field-guide/#how-swath-lists-a-bucket-in-parallel	/swath/field-guide/#how-swath-lists-a-bucket-in-parallel	How Swath lists a bucket in parallel
+/field-guide/#the-mechanism-in-miniature	/swath/field-guide/#the-mechanism-in-miniature	The mechanism in miniature
+/field-guide/#the-constraint	/swath/field-guide/#the-constraint	The constraint
+/field-guide/#the-range-and-the-one-key-mistake	/swath/field-guide/#the-range-and-the-one-key-mistake	The range, and the one-key mistake
+/field-guide/#starting-ranges-the-seed	/swath/field-guide/#starting-ranges-the-seed	Starting ranges: the seed
+/field-guide/#splits-the-owner-hands-off	/swath/field-guide/#splits-the-owner-hands-off	Splits: the owner hands off
+/field-guide/#where-parallelism-stops-helping	/swath/field-guide/#where-parallelism-stops-helping	Where parallelism stops helping
+/field-guide/#one-sorted-stream	/swath/field-guide/#one-sorted-stream	One sorted stream
+/field-guide/#commit-before-emit-and-resume	/swath/field-guide/#commit-before-emit-and-resume	Commit before emit, and resume
+/field-guide/#listing-a-bucket-again-the-seeded-window	/swath/field-guide/#listing-a-bucket-again-the-seeded-window	Listing a bucket again: the seeded window
+/field-guide/#exact-totals-without-sorting-the-swath-du-view	/swath/field-guide/#exact-totals-without-sorting-the-swath-du-view	Exact totals without sorting: the swath du view
+/field-guide/#read-the-run	/swath/field-guide/#read-the-run	Read the run
+/	/swath/	-
+/#save-an-inventory	/swath/#save-an-inventory	Save an inventory, query it with SQL
+/#what-swath-is	/swath/#what-swath-is	What Swath is
+/#download	/swath/#download	Download
+/#try-a-public-bucket	/swath/#try-a-public-bucket	Try a public bucket
+/#try-it-on-a-local-directory	/swath/#try-it-on-a-local-directory	Try it on a local directory
+/#list-your-own-buckets	/swath/#list-your-own-buckets	List your own buckets
+/#documentation	/swath/#documentation	Documentation
+/runs/noaa-gestofs-pds/	/swath/runs/noaa-gestofs-pds/	-
+/runs/noaa-gestofs-pds/#main	/swath/runs/noaa-gestofs-pds/#main	-
+/runs/noaa-gestofs-pds/#title	/swath/runs/noaa-gestofs-pds/#title	swath run trace
+/runs/noaa-gestofs-pds/#subtitle	/swath/runs/noaa-gestofs-pds/#subtitle	-
+/runs/noaa-gestofs-pds/#swath-run-facts	/swath/runs/noaa-gestofs-pds/#swath-run-facts	-
+/runs/noaa-gestofs-pds/#run-id-line	/swath/runs/noaa-gestofs-pds/#run-id-line	-
+/runs/noaa-gestofs-pds/#run-id	/swath/runs/noaa-gestofs-pds/#run-id	-
+/runs/noaa-gestofs-pds/#tiles	/swath/runs/noaa-gestofs-pds/#tiles	-
+/runs/noaa-gestofs-pds/#findings	/swath/runs/noaa-gestofs-pds/#findings	-
+/runs/noaa-gestofs-pds/#seed-lede	/swath/runs/noaa-gestofs-pds/#seed-lede	-
+/runs/noaa-gestofs-pds/#seed-bars	/swath/runs/noaa-gestofs-pds/#seed-bars	-
+/runs/noaa-gestofs-pds/#seed-cap	/swath/runs/noaa-gestofs-pds/#seed-cap	-
+/runs/noaa-gestofs-pds/#fam-card	/swath/runs/noaa-gestofs-pds/#fam-card	-
+/runs/noaa-gestofs-pds/#fam-bars	/swath/runs/noaa-gestofs-pds/#fam-bars	-
+/runs/noaa-gestofs-pds/#time-lede	/swath/runs/noaa-gestofs-pds/#time-lede	-
+/runs/noaa-gestofs-pds/#rate	/swath/runs/noaa-gestofs-pds/#rate	-
+/runs/noaa-gestofs-pds/#rate-cap	/swath/runs/noaa-gestofs-pds/#rate-cap	-
+/runs/noaa-gestofs-pds/#mech-lede	/swath/runs/noaa-gestofs-pds/#mech-lede	-
+/runs/noaa-gestofs-pds/#mech-table	/swath/runs/noaa-gestofs-pds/#mech-table	-
+/runs/noaa-gestofs-pds/#mech-cap	/swath/runs/noaa-gestofs-pds/#mech-cap	-
+/runs/noaa-gestofs-pds/#static	/swath/runs/noaa-gestofs-pds/#static	-
+/runs/noaa-gestofs-pds/#static-key	/swath/runs/noaa-gestofs-pds/#static-key	-
+/runs/noaa-gestofs-pds/#static-cap	/swath/runs/noaa-gestofs-pds/#static-cap	-
+/runs/noaa-gestofs-pds/#play	/swath/runs/noaa-gestofs-pds/#play	-
+/runs/noaa-gestofs-pds/#restart	/swath/runs/noaa-gestofs-pds/#restart	-
+/runs/noaa-gestofs-pds/#speed	/swath/runs/noaa-gestofs-pds/#speed	-
+/runs/noaa-gestofs-pds/#scrub	/swath/runs/noaa-gestofs-pds/#scrub	-
+/runs/noaa-gestofs-pds/#clock	/swath/runs/noaa-gestofs-pds/#clock	-
+/runs/noaa-gestofs-pds/#map	/swath/runs/noaa-gestofs-pds/#map	-
+/runs/noaa-gestofs-pds/#live-tiles	/swath/runs/noaa-gestofs-pds/#live-tiles	-
+/runs/noaa-gestofs-pds/#ledger-lede	/swath/runs/noaa-gestofs-pds/#ledger-lede	-
+/runs/noaa-gestofs-pds/#run-record-sec	/swath/runs/noaa-gestofs-pds/#run-record-sec	-
+/runs/noaa-gestofs-pds/#provenance-panel	/swath/runs/noaa-gestofs-pds/#provenance-panel	-
+/runs/noaa-gestofs-pds/#run-facts-table	/swath/runs/noaa-gestofs-pds/#run-facts-table	-
+/runs/noaa-gestofs-pds/#provenance	/swath/runs/noaa-gestofs-pds/#provenance	-
+/media/noaa-gestofs-pds-replay-poster.jpg	/swath/media/noaa-gestofs-pds-replay-poster.jpg	-
+/media/noaa-gestofs-pds-replay.mp4	/swath/media/noaa-gestofs-pds-replay.mp4	-

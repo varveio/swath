@@ -7,7 +7,7 @@ entry (versions, snapshots, soft-deleted blobs; `NewVersions`, below). Current l
 namespaces use the [tree core](../tree-sources.md); grouped listings require a flat namespace. Namespace
 admission is required even for a public container; `--azure-assume-flat` overrides an unknown result,
 never an account reported as hierarchical.
-[Shared object-store controls](../../sources/README.md#object-store-requests) cover authentication,
+[Shared object-store controls](../../reference/store-connections.md#object-store-requests) cover authentication,
 request timeout, retries and admission.
 
 An anchored literal `--include` narrows the listing prefix (`withPrefix`). An `az://` root is not an
@@ -265,7 +265,7 @@ profile); `command`'s `TestAzblobAllVersions` runs `--all-versions` end to end t
 it as Azure answers it over a container of current blobs only: the plain listing (identical bytes, live).
 
 **Schema** `swath/azure-objects/v1`: [the schema binding](../parquet-output.md#schemas) takes its descriptor
-from the reader. [dataset.md](../../dataset.md#schema-registry) owns column semantics; the provider uses
+from the reader. [dataset.md](../../format/schemas.md#schema-registry) owns column semantics; the provider uses
 `MaxKeyBytes` 3,072, dictionary encoding for `blob_type` and the other short strings, and `DELTA_BYTE_ARRAY`
 for `etag`, `metadata` and `tags`. A row's logical size counts a property's integer or boolean only when it
 has a value. Its
@@ -302,7 +302,7 @@ controller and the limits of its tuning evidence. Namespace admission above rema
 ## The live source
 
 `OpenLive` builds the client as `New` does and sends nothing: no namespace admission, no range engine. `Live` is the
-`live.Store` of the library's `github.com/varveio/swath/source/azblob` ([library](../../library.md#azure-blob-storage)); its
+`live.Store` of the library's `github.com/varveio/swath/source/azblob` ([library](../../go/object-stores.md#azure-blob-storage)); its
 location is the account, the container and the canonical route.
 
 **Pages.** `List` is one List Blobs with the delimiter `/` and `include=metadata`, its names held to no order

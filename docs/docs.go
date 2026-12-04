@@ -10,6 +10,7 @@
 package docs
 
 import (
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -21,6 +22,31 @@ import (
 // only documentation; a test that read docs/ under another name would not
 // run there.
 const TestPrefix = "TestDocs"
+
+// ResolvedTempDir creates a fixture at the physical path Swath and shell
+// subprocesses see as their working directory, even if TMPDIR is a symlink.
+func ResolvedTempDir(t testing.TB) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// UnixShell locates sh or bash for a documented command. On Windows use
+// Git's shell and utilities, since bash.exe on PATH can be the WSL launcher.
+func UnixShell(t testing.TB, name string) string {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return name
+	}
+	core, err := exec.CommandContext(t.Context(), "git", "--exec-path").Output()
+	if err != nil {
+		t.Fatalf("locate Git shell: %v", err)
+	}
+	return filepath.Join(strings.TrimSpace(string(core)), "..", "..", "..", "bin", name+".exe")
+}
 
 // Unread are the names under docs/ no test may read, a directory by its
 // trailing slash: scripts/ci/go-ci-policy.py selects no Go test for a

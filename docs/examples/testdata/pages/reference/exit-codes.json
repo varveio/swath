@@ -1,0 +1,30 @@
+{
+  "cases": [
+    {
+      "id": "resume",
+      "fixture": "empty",
+      "requires": "linux",
+      "setup": "mkdir -p inv/.swath\n: > inv/.swath/journal",
+      "exit": 1,
+      "exists": "inv/error.json"
+    },
+    {
+      "id": "message",
+      "from": "resume",
+      "stream": "stderr"
+    },
+    {
+      "id": "outcome",
+      "fixture": "continue",
+      "requires": "linux"
+    },
+    {
+      "id": "outcome-fields",
+      "from": "outcome",
+      "stream": "stdout"
+    }
+  ],
+  "passages": [
+    "A crash records no outcome: no `swath: outcome` line with `-v`, no `outcome` event, no report."
+  ]
+}

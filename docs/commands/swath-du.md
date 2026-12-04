@@ -1,6 +1,6 @@
 # swath du
 
-`swath du` totals SOURCE's objects (a local tree's files), the space they take on disk and their lengths, and their newest time, per prefix down to a depth.
+Total objects or local files by prefix to see their count, size, newest modification time and, where available, space on disk.
 
 ## Synopsis
 
@@ -13,25 +13,14 @@ swath du --from-dataset DIR [SOURCE] [OPTIONS]
 
 ## Description
 
-`swath du` lists SOURCE and prints one total, or with `-d N` the total of each prefix down to N levels below
-SOURCE, a parent including its children, as `du` does for directories. On a terminal, without `-d`, it draws
-the largest prefixes and objects at whatever depth they are ([the view](#the-view)). It writes no rows and keeps
-nothing on disk.
+A live total reads listing metadata. An object-store total sends billable requests. In a pipe,
+the default is one TSV total. On a terminal the default is a tree. Use `-d N` for totals down
+to N levels below SOURCE, including children in each parent's total. An explicit depth
+(including zero), sort or non-auto format selects rows. Swath writes the totals to stdout.
+<a id="totals-from-a-saved-dataset"></a>
 
-### The view
-
-Bare `swath du SOURCE` on a terminal answers "where are the bytes": a tree of the largest prefixes and objects,
-largest first, each under its parent, with its size, count, share of the total, a bar and the newest date. What
-it shows, what it folds into `(N more)` lines and how it fits the terminal are in
-[Total a source](../totals.md#the-view).
-
-How depth counts, filters and memory are in [Total a source](../totals.md#totals-per-prefix); the two byte
-figures, hard links and unreadable entries in [How sizes are counted](../totals.md#how-sizes-are-counted).
-
-### Totals from a saved dataset
-
-`swath du --from-dataset DIR` prints the totals of a dataset saved by `swath list SOURCE -o DIR` instead of
-listing SOURCE again ([Total a source](../totals.md#totals-from-a-saved-dataset)).
+With `--from-dataset DIR`, Swath reads the selected local dataset and can draw the same view
+without listing the original source. See [Totals from a saved dataset](../guide/total-a-listing.md#totals-from-a-saved-dataset).
 
 ## Options
 
@@ -311,7 +300,7 @@ sizes) with exit 2.
 - <a id="option-report"></a>[`--report FILE`](#option-report)\
   write the run report (JSON) to FILE, or - for stdout, at the end
 
-  Written on failure too, with the outcome and the attempt id; not for a command line that does not parse (an unknown flag, a bad value). A directory, or a name whose directory does not exist (unless list creates it as its output directory), is refused before listing; a report that cannot be written at the end fails the command (exit 1). For a local source (list, du, or a source path recorded for resume), a report that names the source itself or an existing regular file or symbolic link inside it is refused before writing (exit 2), including inside -o. Every local operand, including file:// URLs, is protected on a refused command line. An interrupted local run records no readable source, so swath resume ds --report src/item can still replace src/item. New names and non-regular streams are allowed. A streamed report also refuses regular files with multiple hard links. - is refused where stdout carries rows.
+  Written on success or failure, not when the command line does not parse. Refused before listing (exit 2): a directory; a missing parent, unless it is the -o directory list creates; - where stdout carries rows; the local source or an existing regular file or symlink inside it, even inside -o. This covers every local operand, file:// URL and recorded resume source, even on a refused command line. An interrupted local run records no readable source, so its resume can replace a source file. Non-regular streams are allowed; a stream to a multiply linked regular file is refused. Failing the final write exits 1.
 
 - <a id="option-verbose"></a>[`-v, --verbose`](#option-verbose)\
   a start line, progress records; -vv, -vvv: the request log
@@ -356,46 +345,197 @@ sizes) with exit 2.
 
 <!-- flags:end -->
 
+## Saved listing options
+
+You can change depth, filters, totals options, format, header and terminal reporting (`-v`, `-q`, `--color`, `--log-format`, `--no-progress`, `--no-stats`). Relative modification times count back from the new invocation. Provider, credential, performance, limit and report options that configure a live listing are refused by name, as is `--all-versions`. Options requiring a missing column (`--allocated`, `--count-links`, `--storage-class`) are refused. An interrupted run directory is refused (exit 2) and points you to `swath show` and `swath resume`. Parts inconsistent with the schema give exit 1.
+
+## The view
+
+On a terminal Swath opens the largest children first, at any depth, and keeps the header and
+total on screen. Each line gives bytes, file or object count (three significant digits), share
+of the total, a bar, newest modification date in local time, and path. The root names SOURCE
+and its time zone. Each child is indented two spaces.
+
+A prefix with one child can share its line, including the first prefix's own directory blocks.
+A folded `(N more)` line gives the remaining children's count, combined bytes and newest date.
+On disk it includes the parent's own blocks when present. If every child has its own line,
+their sizes sum to the parent less its own blocks. A zero-byte folded line disappears unless
+it includes an unreadable directory. Visible counts can therefore omit empty files and directories.
+A `!` after a size marks sums missing an unreadable directory.
+
+An entry below 0.5% of the total (more on a short terminal) stays folded, so the view can
+leave unused lines at the bottom. A narrow terminal shrinks the bar, then omits share and date.
+A long path is clipped in the middle. Deep paths or a very narrow terminal can wrap.
+The figures line below the tree gives the total and,
+where available, the other byte measure. Folding affects only the display. The total includes
+even the smallest entries. `TZ` sets the zone and `--color` and `NO_COLOR` control color.
+`-q` suppresses the figures line. See
+[how sizes are counted](../concepts/sizes.md#how-sizes-are-counted) and
+[how to draw the view from Go](../go/summarize-a-walk.md#draw-the-view-as-swath-du-does).
+
+The [2026-12-04 manual](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/totals.md#the-view)
+preserves this view of a public NOAA prefix on a terminal 100 columns wide and 24 lines high.
+The 2026-11-17 transcript gives no run date or binary revision.
+
+<!-- example: noaa-view -->
+```console
+$ TZ=UTC swath du s3://noaa-gestofs-pds/stofs_2d_glo.20230113/ --anonymous --s3-region us-east-1
+    size  objects  share                        newest          path
+ 383 GiB    5.25k   100%  ████████████████████  2023-01-14 UTC  s3://noaa-gestofs…s_2d_glo.20230113/
+33.5 GiB       11   8.8%  █▊                    2023-01-14        18/rerun/
+12.4 GiB        1   3.2%  ▋                     2023-01-14          stofs_2d_glo_fcst.64.nc
+21.1 GiB       10   5.5%  █                     2023-01-14          (10 more)
+33.5 GiB       11   8.8%  █▊                    2023-01-13        12/rerun/
+12.4 GiB        1   3.2%  ▋                     2023-01-13          stofs_2d_glo_fcst.64.nc
+21.1 GiB       10   5.5%  █                     2023-01-13          (10 more)
+33.5 GiB       11   8.7%  █▋                    2023-01-13        06/rerun/
+12.4 GiB        1   3.2%  ▋                     2023-01-13          stofs_2d_glo_fcst.64.nc
+21.0 GiB       10   5.5%  █                     2023-01-13          (10 more)
+33.4 GiB       11   8.7%  █▋                    2023-01-13        00/rerun/
+12.4 GiB        1   3.2%  ▋                     2023-01-13          stofs_2d_glo_fcst.64.nc
+21.0 GiB       10   5.5%  █                     2023-01-13          (10 more)
+23.8 GiB        1   6.2%  █▏                    2023-01-13        stofs_2d_glo.t12…fields.cwl.vel.nc
+23.8 GiB        1   6.2%  █▏                    2023-01-14        stofs_2d_glo.t18…fields.cwl.vel.nc
+23.8 GiB        1   6.2%  █▏                    2023-01-13        stofs_2d_glo.t06…fields.cwl.vel.nc
+23.8 GiB        1   6.2%  █▏                    2023-01-13        stofs_2d_glo.t00…fields.cwl.vel.nc
+11.2 GiB        1   2.9%  ▌                     2023-01-13        stofs_2d_glo.t12z.fields.cwl.nc
+ 142 GiB    5.20k  37.2%  ███████▍              2023-01-14        (5,203 more)
+  383 GiB in 5,252 objects
+```
+
+### Memory per prefix
+
+Fixed-depth totals use about 150 bytes per distinct prefix including the total. Two prefixes
+at depth one need three slots. Exceeding `--max-prefixes` fails the command. Increase the cap
+for a wider or deeper tree if memory permits. The terminal view instead keeps fewer levels and
+reports `levels below depth N are left out: more prefixes than --max-prefixes 1,000,000`
+at the default limit. For fixed-depth totals, the error names the requested depth. With
+one empty subdirectory under `media`, a cap of one cannot hold both the total and the
+subdirectory. Swath exits 1 and prints no totals.
+
+<!-- example: prefix-cap -->
+```console
+$ swath du media -q -A -d 1 --max-prefixes 1
+stderr> swath: totals: more than 1 distinct prefixes at depth 1 (lower --depth, or raise --max-prefixes if memory allows: about 150 bytes a prefix)
+```
+
+See [filters before counting](../totals.md#filters-before-counting).
+
+## Unreadable directories
+
+For example, if `media/private` cannot be opened, the other totals still go to the output file. This command writes or replaces `totals.tsv` and exits 3 in that case.
+
+<!-- example: unreadable-total -->
+```bash
+swath du --apparent-size -d 1 media > totals.tsv
+```
+
+<!-- example: unreadable-warning -->
+```text
+swath: warning: unreadable entries:
+  private: permission denied
+```
+
+In this recorded listing, the account could see the directory named `private/` but could not enter it. The total includes that directory. Its children are missing.
+
+<!-- example: unreadable-table -->
+```text
+$ swath du -d 1 media
+ on disk  files  dirs  newest (CET)         path
+ 788 KiB      2     0  2026-11-02 10:30:00  archive/
+6.12 MiB      3     2  2026-11-02 10:30:00  photos/
+       -      -     -  -                    private/
+29.6 MiB      1     0  2026-11-02 10:30:00  videos/
+36.5 MiB      6     6  2026-11-02 10:30:00  media (total)
+  36.5 MiB on disk in 6 files · 100 MiB of data
+swath: warning: unreadable entries:
+  private: permission denied
+  partial: 1 unreadable entry; 6 files, 6 directories, 36.5 MiB on disk in 0.0s
+```
+
+<!-- example: unreadable-tree -->
+```text
+36.5 MiB !      6   100%  ████████████████████  2026-11-02 CET  media
+...
+4.00 KiB !      0   0.0%                                          (1 more)
+  36.5 MiB on disk in 6 files · 100 MiB of data
+! 1 directory could not be read (marked ! above); -v lists them
+  partial: 1 unreadable entry; 6 files, 6 directories, 36.5 MiB on disk in 0.0s
+```
+
+For a smaller example, suppose `media` contains only the directory `locked/`. Run as an account that can see its name but cannot enter it. Each command exits 3.
+
+<!-- example: denied-table -->
+```bash
+swath du media -A -d 1 --format table
+```
+
+<!-- example: denied-rows -->
+```text
+size  files  dirs  newest (UTC)         path
+   -      -     -  -                    locked/
+ 0 B      0     1  -                    media (total)
+```
+
+The closing diagnostic below is from a 100-column, 24-line terminal. Use `-v` to see the names.
+
+<!-- example: denied-tree -->
+```bash
+swath du -A --color never media
+```
+
+<!-- example: denied-warning -->
+```text
+! 1 directory could not be read (marked ! above); -v lists them
+  partial: 1 unreadable entry; 0 files, 1 directory, 0 B in 0.0s
+```
+
+Verbose tree output names paths relative to the source. Quiet mode suppresses the closing summary. For several unreadable entries its warning is `swath: N entries could not be read and are missing from the output`, with the count in place of `N`.
+
+This command replaces `partial.jsonl` with the available rows. The warning goes to stderr.
+
+<!-- example: denied-quiet -->
+```bash
+swath du media -A -d 1 --format jsonl -q > partial.jsonl
+```
+
+<!-- example: quiet-warning -->
+```text
+swath: 1 entry could not be read and is missing from the output
+```
+
 ## Examples
 
-Total a prefix:
+Show apparent bytes on a 100-column, 24-line terminal. Here `video/` shares a line with
+its only file, `clip`. Two one-byte files at the root fold into `(2 more)`. The figures line
+counts all three files. Dates follow the files’ modification times and allocation depends on the filesystem.
 
-```bash
-swath du s3://bucket/logs/
+<!-- example: tree -->
+```sh
+swath du media -A
 ```
 
-Total each top-level directory of a tree, largest first:
-
-```bash
-swath du -d 1 --sort size /data
+<!-- example: tree-rows -->
+```text
+    size  files  share                        newest          path
+1.00 KiB      3   100%  ████████████████████  2026-12-04 UTC  media
+1.00 KiB      1  99.8%  ███████████████████▉  2026-12-04        video/clip
+     2 B      2   0.2%                        2026-12-04        (2 more)
+  1.00 KiB in 3 files · 12.0 KiB on disk
 ```
 
-Read the totals of a bucket's first two levels as JSONL:
+For a directory containing a four-byte file and an empty subdirectory, request one level
+and select the row type, prefix, files, directories and apparent bytes. The total includes the empty directory. Its own prefix contains no children.
 
+<!-- example: depth -->
 ```bash
-swath du gs://bucket -d 2 --format jsonl
+swath du media -q -A -d 1 --format jsonl | jq -c '[.row_type,.prefix,.objects,.dirs,.size]'
 ```
 
-Total what a local tree takes on disk, without crossing into other filesystems, and the files' lengths instead:
-
-```bash
-swath du /home --one-file-system
-swath du /home --one-file-system -A
-```
-
-Total the objects larger than 1 GiB:
-
-```bash
-swath du s3://bucket --min-size 1GiB
-```
-
-List a bucket once, then total its saved dataset at two depths, and one prefix of it deeper, without listing
-the bucket again:
-
-```bash
-swath list s3://bucket -o bucket-inventory
-swath du --from-dataset bucket-inventory -d 2 --sort size
-swath du --from-dataset bucket-inventory s3://bucket/logs/2026/ -d 3
+<!-- example: depth-rows -->
+```jsonl
+["total","",1,1,4]
+["prefix","empty/",0,0,0]
 ```
 
 ## Exit status
@@ -412,5 +552,5 @@ See [swath(1)](swath.md#environment) and [Sources](../sources/README.md).
 
 ## See also
 
-[`swath list`](swath-list.md), [`swath show`](swath-show.md), [Output](../output.md#du-rows),
+[`swath list`](swath-list.md), [`swath show`](swath-show.md), [Output](../reference/du-rows.md#du-rows),
 [Filters](../filters.md), [Sources](../sources/README.md)

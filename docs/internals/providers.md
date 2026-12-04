@@ -262,4 +262,4 @@ What a provider must state about itself (built: `source.Capable` with `Resume`, 
   listing contract's terms (`listing.Unread`: a key and a `Reason` of the error classes), to an emitter that
   is a `source.Unreader`, which every adapter forwards, as it meets one. Only the local provider has such
   places; a stop is not reported. A count or an ordered run whose sink is an `order.UnreadSink` passes them on:
-  that is how a library walk, and a refresh, hand them to their caller ([library](../library.md#walks)).
+  that is how a library walk, and a refresh, hand them to their caller ([library](../go/walk-a-source.md#walks)).

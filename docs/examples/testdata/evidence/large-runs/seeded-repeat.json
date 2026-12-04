@@ -1,0 +1,8 @@
+{
+  "date": "2026-11-17",
+  "build": "Executable build unrecorded. Documentation revision e8e67d6dba50f2a0f2a1ced6917443e0bdadd265",
+  "command": "swath list s3://noaa-gestofs-pds/stofs_2d_glo.20230113/ --anonymous --s3-region us-east-1 \\\n    -o noaa-2 --seed-from noaa --report noaa-2.json",
+  "output": "{\n  \"path\": \"noaa\",\n  \"source\": \"dataset\",\n  \"cuts\": 6,\n  \"counted\": true,\n  \"cuts_file\": \"read\"\n}\n",
+  "transcript": "docs/examples/testdata/evidence/large-runs/seeded-repeat.txt",
+  "sha256": "a4ea9f28a620ea04a6f151fcfa939b4b43a71c4aa357b6bb3703cea8929dc2e3"
+}

@@ -177,6 +177,12 @@ The tests are in `command` (option blocks, command table and synopses, log event
 `internal/source/s3` (`docs/internals/counters.md`). Locally, `./scripts/ci/go-docs-tests.sh` from the root
 runs the tier and prints its command; `UPDATE=1` with that command rewrites the generated blocks.
 
+For the [manual examples](../examples/testdata/README.md), `go-docs` provisions
+Python 3.12 and the pinned pandas and PyArrow wheels when a fixture requires
+pandas. The Windows release download runs in PowerShell against a loopback HTTP
+server and checks all three downloaded files. The macOS and Linux shell cases
+compare local source paths against the resolved fixture directory.
+
 ### Go jobs per push
 
 | Job | Runs | Runner |

@@ -446,7 +446,7 @@ avoid.
 A sink that is an `order.UnreadSink`, a count's or an ordered run's, is told each place a provider could not read
 and went on past, as the provider reports it through its emitter (`source.Unreader`,
 [providers](providers.md#provider-capabilities)); a stop reports nothing (`TestCountTellsUnread`,
-`TestRunTellsUnread`). A library walk is such a sink ([library](../library.md#walks)), and so is a library
+`TestRunTellsUnread`). A library walk is such a sink ([library](../go/walk-a-source.md#walks)), and so is a library
 listing with its rows' type erased (`bind.Listing`, which a refresh runs). For a sink that is an
 `order.Recovering`, as both of those are, a panic in a provider's `Expand` ends the count or the run with an
 error that names it, not the process, its children dropped as at any stop (`TestCountRecoversAPanic`,

@@ -1,0 +1,110 @@
+{
+  "generated": [
+    "unknown-flag",
+    "du-spelling",
+    "provider-option",
+    "output-not-empty",
+    "overwrite-a-stranger",
+    "output-inside-the-tree",
+    "overwrite-inside-the-tree",
+    "interrupted-run-inside-the-tree",
+    "interrupted-run",
+    "csv-output",
+    "macos-volumes",
+    "key-pair",
+    "entra-chain",
+    "fixed-on-resume",
+    "no-journal"
+  ],
+  "cases": [
+    {
+      "id": "missing",
+      "fixture": "empty",
+      "requires": "linux",
+      "exit": 1,
+      "exists": "attempt-1.json"
+    },
+    {
+      "id": "missing-message",
+      "from": "missing",
+      "stream": "stderr"
+    },
+    {
+      "id": "text-resume",
+      "fixture": "empty",
+      "requires": "linux",
+      "exit": 2
+    },
+    {
+      "id": "text-resume-result",
+      "from": "text-resume",
+      "stream": "stderr"
+    },
+    {
+      "id": "partial-resume",
+      "fixture": "empty",
+      "requires": "linux",
+      "exit": 3,
+      "setup": "mkdir -p media/locked\nchmod 000 media/locked\ntrap 'chmod 700 media/locked' EXIT\nstatus=0\nswath list media -q -o inv 2>diagnostic || status=$?\ntest \"$status\" -eq 3"
+    },
+    {
+      "id": "partial-resume-result",
+      "from": "partial-resume",
+      "stream": "stderr"
+    },
+    {
+      "id": "unreadable",
+      "fixture": "empty",
+      "requires": "linux",
+      "exit": 3,
+      "setup": "mkdir -p media/locked\nprintf a > media/song\nchmod 000 media/locked",
+      "bindings": [
+        {
+          "name": "elapsed",
+          "type": "elapsed",
+          "shown": "0.1s"
+        },
+        {
+          "name": "part-size",
+          "type": "size",
+          "shown": "3.49 KiB"
+        }
+      ],
+      "exists": "inv/manifest.json"
+    },
+    {
+      "id": "unreadable-result",
+      "from": "unreadable",
+      "stream": "stderr"
+    },
+    {
+      "id": "quiet",
+      "fixture": "continue",
+      "requires": "linux",
+      "exit": 3
+    },
+    {
+      "id": "quiet-result",
+      "from": "quiet",
+      "stream": "stderr"
+    },
+    {
+      "id": "recovered",
+      "fixture": "continue",
+      "requires": "linux",
+      "setup": "chmod 700 media/locked"
+    },
+    {
+      "id": "recovered-result",
+      "from": "recovered",
+      "stream": "stdout"
+    },
+    {
+      "id": "publish-failure",
+      "evidence": "docs/examples/testdata/evidence/large-runs/publish-failure.json"
+    }
+  ],
+  "passages": [
+    "cannot resume: region was us-east-1, now eu-west-1 (start over with swath list --overwrite, or resume with the original settings)"
+  ]
+}

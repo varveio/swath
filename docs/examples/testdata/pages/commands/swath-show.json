@@ -1,0 +1,58 @@
+{
+  "cases": [
+    {
+      "id": "show",
+      "fixture": "empty",
+      "requires": "unix",
+      "setup": "mkdir -p media/empty\nprintf abcd > media/clip\nswath list media -q -o media-inventory",
+      "bindings": [
+        {
+          "name": "listed",
+          "type": "interval",
+          "shown": "2026-12-04 11:22:52 to 11:22:52 UTC"
+        },
+        {
+          "name": "elapsed",
+          "type": "elapsed",
+          "shown": "0.1s"
+        },
+        {
+          "name": "parquet",
+          "type": "size",
+          "shown": "3.50 KiB"
+        }
+      ]
+    },
+    {
+      "id": "contents",
+      "from": "show",
+      "stream": "stdout"
+    },
+    {
+      "id": "no-journal",
+      "fixture": "empty",
+      "requires": "sh",
+      "setup": "mkdir -p media/empty\nprintf abcd > media/clip\nswath list media -q -o media-inventory",
+      "exit": 1,
+      "shell": "sh"
+    },
+    {
+      "id": "stopped-local",
+      "fixture": "empty",
+      "requires": "sh",
+      "setup": "mkdir -p photos-inventory/data\nprintf '%s\\n' '{\"class\":\"deadline\",\"exit_code\":124,\"message\":\"deadline: --max-duration reached\",\"attempt\":{\"started_at\":\"2026-11-15T20:04:35Z\"}}' > photos-inventory/error.json"
+    },
+    {
+      "id": "resume-local",
+      "fixture": "continue",
+      "requires": "sh",
+      "exit": 2
+    }
+  ],
+  "generated": [
+    "synopsis",
+    "show-journal",
+    "work-directory",
+    "journal-identity"
+  ]
+}

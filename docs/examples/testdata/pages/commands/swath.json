@@ -1,0 +1,53 @@
+{
+  "cases": [
+    {
+      "id": "unknown-json",
+      "fixture": "empty",
+      "requires": "sh",
+      "exit": 2,
+      "shell": "sh",
+      "bindings": [
+        {
+          "name": "ts",
+          "type": "timestamp",
+          "shown": "2026-12-04T11:22:52.569268Z"
+        }
+      ]
+    },
+    {
+      "id": "region",
+      "fixture": "empty",
+      "requires": "sh",
+      "exit": 2,
+      "shell": "sh"
+    },
+    {
+      "id": "bad-size",
+      "fixture": "empty",
+      "requires": "sh",
+      "exit": 2,
+      "shell": "sh"
+    },
+    {
+      "id": "help-du",
+      "fixture": "empty",
+      "requires": "bash"
+    },
+    {
+      "id": "usage",
+      "from": "help-du",
+      "stream": "stdout"
+    },
+    {
+      "id": "list-sizes",
+      "fixture": "empty",
+      "requires": "sh",
+      "setup": "mkdir media\nprintf abcd > media/clip"
+    },
+    {
+      "id": "sizes",
+      "from": "list-sizes",
+      "stream": "stdout"
+    }
+  ]
+}

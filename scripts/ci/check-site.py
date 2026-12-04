@@ -45,7 +45,7 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Iterable
-from urllib.parse import unquote
+from urllib.parse import unquote, urljoin, urlsplit
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -198,6 +198,8 @@ class Page:
     ids: list[str] = field(default_factory=list)
     names: list[str] = field(default_factory=list)
     links: list[tuple[str, str, str]] = field(default_factory=list)  # (tag, attr, value)
+    sidebar: list[tuple[str, str]] = field(default_factory=list)
+    article_links: set[str] = field(default_factory=set)
     mains: int = 0
     title: str = ""
     description: str = ""
@@ -220,6 +222,8 @@ class PageParser(HTMLParser):
         self._in_a: str | None = None
         self._a_text: list[str] = []
         self._in_title = False
+        self._in_sidebar = False
+        self._in_main = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         a = {k: (v or "") for k, v in attrs}
@@ -242,7 +246,10 @@ class PageParser(HTMLParser):
             self._in_title = True
         if "swath-dev-banner" in a.get("class", "").split():
             self.page.dev_banner = True
+        if tag == "nav" and a.get("id") == "VPSidebarNav":
+            self._in_sidebar = True
         if tag == "main":
+            self._in_main = True
             self.page.mains += 1
         if tag == "img" and "alt" not in a:
             self.page.imgs_without_alt += 1
@@ -259,10 +266,18 @@ class PageParser(HTMLParser):
             self._a_text = []
 
     def handle_endtag(self, tag: str) -> None:
+        if tag == "main":
+            self._in_main = False
+        if tag == "nav":
+            self._in_sidebar = False
         if tag == "title":
             self._in_title = False
         if tag == "a" and self._in_a is not None:
             text = "".join(self._a_text).strip()
+            if self._in_sidebar:
+                self.page.sidebar.append((self._in_a, text))
+            if self._in_main and self._in_a:
+                self.page.article_links.add(self._in_a)
             if re.search(r"skip to\b", text, re.IGNORECASE):
                 self.page.skip_links.append(self._in_a)
             self._in_a = None
@@ -274,12 +289,10 @@ class PageParser(HTMLParser):
             self.page.title += data
 
     def handle_entityref(self, name: str) -> None:
-        if self._in_title:
-            self.page.title += html.unescape(f"&{name};")
+        self.handle_data(html.unescape(f"&{name};"))
 
     def handle_charref(self, name: str) -> None:
-        if self._in_title:
-            self.page.title += html.unescape(f"&#{name};")
+        self.handle_data(html.unescape(f"&#{name};"))
 
 
 def visible_text(markup: str) -> str:
@@ -666,7 +679,68 @@ def check_metadata(site: Path, pages: list[Page]) -> list[str]:
     return failures
 
 
-CHECKS = ("links", "media", "terminology", "channel", "metadata", "a11y")
+def check_manual(site: Path, pages: list[Page], repo: Path) -> list[str]:
+    """Check publication against the word/example manifest and preserve old bookmarks."""
+    docs = repo / "docs"
+    # The three redirect pages are built from site/moved/, outside the manual.
+    expected = {"docs/sources.html", "docs/commands/index.html", "docs/reference/index.html"}
+    sidebar = []
+    for row in (docs / "manual-pages.tsv").read_text().splitlines():
+        if row.startswith("#"):
+            continue
+        _, _, state, _, source = row.split("\t")
+        path = Path("docs", source)
+        if path.name == "README.md":
+            path = path.with_name("index.md")
+        rel = path.with_suffix(".html").as_posix()
+        if state != "published":
+            return [f"manual page is not marked published: {source}"]
+        expected.add(rel)
+        title = (docs / source).read_text().splitlines()[0].removeprefix("# ")
+        url = "/" + rel.removesuffix(".html")
+        sidebar.append((url.removesuffix("/index") + "/" if url.endswith("/index") else url, title))
+    actual = {p.rel for p in pages if p.rel.startswith("docs/")}
+    failures = [f"missing manual page: {p}" for p in sorted(expected - actual)]
+    failures.extend(f"unclassified published page: {p}" for p in sorted(actual - expected))
+
+    ids = {p.rel: set(p.ids + p.names) for p in pages}
+    articles = {}
+    for p in pages:
+        if p.rel not in actual:
+            continue
+        if p.sidebar != sidebar:
+            failures.append(f"{p.rel}: sidebar links or titles differ from the manual's navigation order")
+        articles[p.rel] = {urlsplit(urljoin("/" + p.rel, href)).path.removesuffix(".html")
+                           for href in p.article_links if not urlsplit(href).netloc}
+    media, _ = load_media_manifest(site)
+    fetched = {e["path"] for e in media.get("files", [])}
+    seen = set()
+    for row in (docs / "testdata/legacy-routes.tsv").read_text().splitlines():
+        if row.startswith("#"):
+            continue
+        old, destination, _ = row.split("\t")
+        if old in seen or not destination.startswith("/swath/"):
+            failures.append(f"invalid legacy route: {row}")
+        seen.add(old)
+        for route, future in [(old, False), (destination.removeprefix("/swath"), True)]:
+            url, _, fragment = route.partition("#")
+            rel = url.lstrip("/")
+            if url.endswith("/"):
+                rel += "index.html"
+            elif not Path(rel).suffix:
+                rel += ".html"
+            if not future and old.startswith("/docs/"):
+                target = destination.removeprefix("/swath").partition("#")[0]
+                if url != target and target not in articles.get(rel, set()):
+                    failures.append(f"{old}: missing article link to moved page {target}")
+            if rel not in ids and rel not in fetched and not (site / rel).is_file():
+                failures.append(f"missing legacy route: {route} (from {old})")
+            elif fragment and fragment not in ids.get(rel, set()):
+                failures.append(f"missing legacy fragment: {route} (from {old})")
+    return failures
+
+
+CHECKS = ("links", "media", "terminology", "channel", "metadata", "a11y", "manual")
 
 
 def main(argv: Iterable[str] | None = None) -> int:
@@ -704,6 +778,9 @@ def main(argv: Iterable[str] | None = None) -> int:
         results["metadata"] = check_metadata(site, pages)
     if "a11y" in selected:
         results["a11y"] = check_a11y(pages)
+
+    if "manual" in selected:
+        results["manual"] = check_manual(site, pages, repo)
 
     total = 0
     for name in CHECKS:

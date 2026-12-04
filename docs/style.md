@@ -1,9 +1,107 @@
 # Documentation style and terminology
 
-This guide keeps Swath's public writing consistent without flattening the technical
-detail that makes the project useful.
+Write for the person who opened the page. What do they have, what are they trying to do,
+and how will they know it worked? A first-time reader should be able to save and inspect
+one listing using only the walkthrough. An operator arriving from stderr should recognize
+the message and find a remedy. A reader implementing the dataset format needs every rule
+that affects the rows their program returns.
 
-## Names and voice
+## Page kinds
+
+Choose one job per page. The manifest lists the leaves in navigation order, with an example for each kind. Add a published row with the navigation group, kind and Markdown path. The site builds the sidebar from these rows.
+[Manual pages](manual-pages.tsv)
+
+Create the page under `docs/` and its fixture at `docs/examples/testdata/pages/<page>.json`, mirroring subdirectories. For a moved page or heading, keep the old fragment beside a link and update the destination in the [route ledger](testdata/legacy-routes.tsv). Verify both addresses against the built site.
+
+| Kind | Normal prose target | Upper bound | Example under `docs/` |
+| --- | --- | --- | --- |
+| I · Index | 150–200 | 300 | `library.md` |
+| T · Getting started | 450–600 | 1,200 | `first-inventory.md` |
+| H · How-to | 300–600 | 1,200 | `totals.md` |
+| C · Concept | 500 | 1,000 | `results.md` |
+| P · Provider | 400–700 | 900 | `sources/vercel.md` |
+| F · Format specification | One contract subject per leaf | 1,400 | `format/manifest.md` |
+| R · Reference | 300–800 | 1,200 | `reference/progress.md` |
+| G · Generated reference | One command or catalog | 120 per description and per option or check, including sub-bullets | `commands/swath-list.md` |
+| M · Measurement | 300–700 | 1,000 | `measurements/listing-runs.md` |
+| S · Troubleshooting | One symptom per entry | 150 per entry and 1,200 per page | `troubleshooting.md` |
+| L · Known limits | 60 per entry | 150 per entry and 1,200 per page | `guide/known-limits.md` |
+
+Count whitespace-delimited prose, including inline code and links. Leave out headings,
+tables, fenced blocks, comments and list markers. An entry extends from its second-level
+heading to the next one and includes its subsections. Review the rendered length of
+tables, output and full option lists separately. Internals, package documentation,
+historical evidence and this guide sit outside the public word budget.
+Stop cutting once the page meets its kind limit and does its job. A normal target is a
+planning estimate. Do not meet a limit by moving sentences into tables or overlong bullets.
+
+## Page shapes
+
+- **Index.** Give each job a one-line link whose text names the destination. Stop once
+  readers can choose their path.
+- **Getting started.** Follow one fixture from installation to one answer. Use at most
+  eight numbered actions, then *Check it worked* and *Next*.
+- **How-to.** Use an imperative title. State the outcome, then *Before you begin* if
+  installation, platform or filesystem requirements apply. Write steps as second-level headings numbered from one. End with
+  *Check it worked* and *Next*. Explain consequential options in their step. Use the check
+  to interpret the result the reader just saw. Keep branches the reader's platform or provider requires.
+- **Concept.** Name the idea and explain why it matters. Follow *How it works* with
+  *Example*, *What it does not do* and *Related*. Put verdicts, field meanings and
+  observation times under *How it works*. Use one case. Describe limits that apply even
+  after success. Link to the procedure.
+- **Provider.** Give the address and smallest useful invocation. Cover authentication
+  and permissions, source-specific choices, output credentials and destinations,
+  limitations and a dated qualification.
+- **Format specification.** Begin with applicability and identification. Preserve required
+  and optional fields, validation, compatibility, normative tables, pinned upstream
+  revision and counterexamples. Identify the owner of each requirement and any stricter
+  reader check. Explain which rows a manifest selects. Test shortcuts against an empty
+  listing, a sliced snapshot and an unlisted bucket part. Put Go calls with the Go task.
+  Every requirement must survive a split.
+- **Reference.** Identify the lookup and its stability or version. Group its fields or
+  operations, explain how to interpret a value, and give a small example. For a counter,
+  give its scope, unit and exceptions. Run the displayed projection and compare its output.
+- **Generated reference.** Keep the synopsis, description, complete grouped entries,
+  examples and cross-references. Edit an option's short effect and longer constraint in
+  its definition. Compare shorter help against the old text and refusal tests. Keep every
+  protected operand, condition, exception, timing and exit status. Regenerate each command
+  sharing the option. Keep installed help meaningful offline and preserve option anchors.
+- **Measurement.** Name the question, identify the run, give its result, limitations and
+  evidence. Check each table row against the run that produced it.
+- **Troubleshooting.** Use the symptom as the heading, quote the exact message, give
+  its exit status, cause and remedy, then one check that proves recovery. Name the command
+  that accepts the option and distinguish quiet stderr from ordinary stderr.
+- **Known limits.** Use the condition as the heading. Give the observed impact and workaround.
+  Name any evidence gap and link the owner and dated observation.
+
+Review a split when a page has two independent goals, repeats another owner's rule or
+has more than eight second-level headings (exclude *Next* in getting started). Move more
+than three sentences of how-to rationale to the concept owner. Several caveats in one
+step warrant another look at the normal case. Consider a simpler interface if the reader
+needs several paragraphs to understand one surprising behavior.
+
+## Consequences and examples
+
+Put the consequence directly before the command. Name the scope, the requests and their
+payer, what gets written, replaced or deleted, and who will see the result. Swath reads
+source listing metadata. Saving an inventory writes a destination. The S3 checker plants
+and deletes objects in its scratch buckets. Include each consequence where it affects a decision.
+
+Address the reader as “you”. Start steps with a verb and name the actor. Aim for short
+paragraphs of up to three sentences. Review sentences longer than 30 words. A link ends
+a sentence. Give a standalone reference link a verb. In *Next*, name the reader’s next
+action in the link. Keep a caveat beside the action it changes.
+
+Show the smallest command that achieves the goal and the shortest output that proves
+it, normally ten lines or fewer. Use the same names across related tasks and give each
+page its own starting state. Preserve warnings, headers, ordering, row values and the
+coverage verdict. For a terminal example give its dimensions and check a pipe separately.
+Use a projection for the fields the reader needs. Compare terminal rows with their exact spacing and column order. If a pipeline selects a
+column by number, name its header. Identify the values that vary by machine or run.
+
+## Swath terms
+
+### Names and voice
 
 - Write **Swath**, capitalized, when the text means the tool or the project: "Swath lists a
   bucket in parallel", "Swath's measurements", "Swath 0.5.0", a heading that names the tool.
@@ -24,8 +122,6 @@ detail that makes the project useful.
 Contributor specifications can use exact internal terminology when the term has a defined
 contract. User guides should introduce an internal term only when the user must recognize
 it in a command, file, report, or error message.
-
-## Core terms
 
 ### Object, key, and prefix
 
@@ -53,7 +149,9 @@ devices) and **directories**. Do not call a local entry an object in prose or on
 terminal. Machine-readable names (report fields, TSV columns, JSON members) stay the same
 for every source so one script reads them all: there `objects` counts a local tree's files and
 never a directory, and a field that means rows, directories included, says `rows` (`rows_emitted`;
-`progress.json`'s `rows_fetched`). A directory's own size is not an object's: it is in no object byte count.
+`progress.json`'s `rows_fetched`). Directory lengths do not contribute apparent file bytes. Directory blocks
+contribute to on-disk totals unless a size or time filter applies.
+
 On the terminal a rate takes the rows' noun (`entries/s` for a local tree, `keys/s` for a store,
 `rows/s` with `--all-versions`), what Swath writes is a **part** (Parquet) or a **file** (a `.tsv` or
 `.jsonl` output), and sizes are binary (`KiB`, `MiB`), as in the tables.
@@ -65,12 +163,13 @@ Swath performs a **live listing** and publishes a **listing result** or **invent
 Do not call the result a point-in-time snapshot. Use this standard qualification when
 consistency matters:
 
-> Swath publishes the complete result of the live listing it performed. It is not a
-> point-in-time snapshot of a bucket that changes during the run.
+> Swath publishes the result of a live listing. On a changing source, the rows reflect
+> observations over the listing interval.
 
-`manifest.json` commits the initial dataset. When present, `CURRENT` selects the snapshot manifest to read: a version of the saved listing, not a
-point-in-time snapshot of the source.
-The selected manifest records how much of the source the listing covered.
+The initial dataset commits through `manifest.json`. When a local dataset has a `CURRENT`
+pointer, it selects a particular dataset snapshot (a file-format object, not a point-in-time
+view of the source). Check the selected manifest’s coverage
+before using its totals. A committed listing can be partial or complete for a filtered scope.
 
 ### Swath dataset and SeekParquet dataset
 
@@ -109,52 +208,45 @@ limits to its page under `docs/sources/`.
 
 ## Evidence and performance claims
 
-Every prominent measured run should identify as much of the following as is available:
+For a measured result record the version and commit, UTC date, bucket or fixture, client
+machine and region, storage region and credential mode. Include the sanitized command,
+workers, output and sort mode, clock, row and request counts, bytes, and report or trace.
+Copy the numbers, units, dates and qualifications together. Give the byte basis, when
+the clock started and stopped, and the concurrency reached. Keep last-page time, drain
+and publication beside the table. When selecting one run, identify it and give the other
+timings and any recorded difference in host load. Check later records before calling a
+run unique. Name missing inputs and unqualified cases. Verify defaults and estimate
+formulas against the implementation. Date a regional tariff from its own record and name
+the request class.
 
-- Swath version and commit;
-- date;
-- target bucket or fixture;
-- client machine and region;
-- object-store region;
-- full command;
-- output mode;
-- clock being reported; and
-- machine-readable report or trace.
-
-Label an observed number as an observation, not a portable limit or promise. Prefer:
-
-> This run reached 655,346 keys/s on the stated machine and bucket.
-
-over:
-
-> Swath lists at 655,346 keys/s.
-
-When provenance is incomplete, say so rather than inferring it.
+Label an observed number as an observation, not a portable limit or promise.
+Tie a rate to the run that reached it. Distinguish listing time from wall time and
+publication. Label calculations and extrapolations. An empirical change needs new
+dated evidence for that combination of provider, build and mode. Keep the old observation
+addressable. A replay or a fake can demonstrate a command, refusal or cleanup procedure.
+For a prefix example, compare the complete saved key set with the fake’s expected keys.
+Check provider refusals on both `swath list` and `swath diag list`. Qualify a real service
+with evidence from that service.
 
 ## Information ownership
 
-Give each detailed fact one canonical owner. Other pages may summarize it in one or two
-sentences and link to that owner.
+Give each detailed fact one owner. Elsewhere give the immediate consequence and link to
+the owner. Use the table below when splitting an existing page. Keep version history with the rule that changed. Use the
+published title in navigation and command references. Link new readers directly to
+published guidance.
 
-| Fact | Owner |
+| Reader's question | Owner |
 | --- | --- |
-| Product promise, fit and release status | root `README.md` |
-| First successful workflow | `docs/first-inventory.md`; result scope, coverage and observation time: `docs/results.md` |
-| Go commands and options | `docs/commands/` (options generated from the flag table) and installed Go CLI help |
-| Go output formats and filters | `docs/output.md`, `docs/filters.md` |
-| Go sources, credentials and endpoints | `docs/sources/` (one page per source) |
-| Go exit codes, run report and log events | `docs/reference/` |
-| Go operations and recovery | `docs/running.md` (one run) and the pages it links: `docs/size-a-run.md`, `docs/watch-a-run.md`, `docs/resume-and-refresh.md`, `docs/all-versions.md`; scheduled runs and bucket destinations: `docs/production.md` |
-| Go known limits | `docs/troubleshooting.md` |
-| Go `swath du` totals | `docs/totals.md` |
-| Querying and verifying a dataset | `docs/query.md` |
-| Go schemas and dataset layout | `docs/dataset.md` |
-| Go engine and providers | `docs/internals/` |
-| Go dated measurements | `docs/internals/measurements.md` |
-| Option syntax, accepted values, and defaults | installed CLI help |
-| Dated raw evidence | `docs/ops/dev/field-investigations.md` |
-
-Do not copy a detailed table into several pages. Summarize and link.
+| Does Swath fit my job, and which version can I install? | Root README for fit and release status, install guide for the binary, site channel record for the offered version |
+| What did my first listing cover? | First inventory for the procedure, results for scope, exclusions, filters and observation time, format metadata for the wire fields |
+| How do I interpret sizes and rows? | Totals for the view, sizes concept for allocation and hard links, output and filters for the task, row and matching references for scripting |
+| Which source can I list? | Sources index for choosing, shared connection reference for common settings, each provider for permissions, destination and limits |
+| How do I size, watch or recover a run? | Sizing, tuning, progress, resume and repeat guides for their respective decisions. Scheduling and remote writes own supervisor and destination procedures. |
+| What does the CLI accept or report? | Installed help and generated command pages for option spelling, values and defaults. Exit codes, progress, run report and log events each have a reference owner. |
+| What does a failure mean? | Troubleshooting for the message and remedy, known limits for the condition and workaround |
+| How do I read or verify rows? | Query for initial-layout SQL, copy verification for digests, dataset profile and format leaves for selection, metadata, schemas and ordering |
+| Where does a program start? | Go index for routing, the exporting packages for exact method contracts, Varve's import guide for selection and retention after handoff |
+| How does the engine work and what has run? | Internals for engine and provider contracts. Measurement leaves describe dated observations, backed by `internals/measurements.md` and `ops/dev/field-investigations.md`. |
 
 ## Editing discipline
 
@@ -167,3 +259,25 @@ Do not copy a detailed table into several pages. Summarize and link.
 - Prefer one short caveat over several overlapping qualifications.
 - When a concept needs several paragraphs merely to explain a surprising CLI behavior,
   consider changing the interface before adding more prose.
+
+## Checks
+
+The fast docs tests check relative links, anchors, page budgets and required sections.
+The site check compares the actual HTML pages with the manifest. Every page must meet its kind’s limits.
+Preserve an old bookmark beside a link to its new owner. The legacy route fixture maps
+that bookmark to its destination on the website. Link directly to the owner in new text.
+
+Execute every runnable example as printed. For historical output, copy the evidence verbatim and compare it with a digest-pinned receipt. For Go excerpts and generated text, compare with the executable Example or the actual producer. Mark new fences and
+put cases in the fixture named for the page. Use the media tree for local examples and a
+sibling directory for the result. Connect each separate output fence to its producer.
+The [example fixture conventions](examples/testdata/README.md) give the marker, streams,
+evidence and execution tiers. Leave schema tables and navigation pages free of artificial
+examples. Check their registry rows and links directly.
+
+Declare the runtime and the job that supplies it. Say what
+the check executes and which output it compares. Retain generated markers and their
+owning tests. Review the diff when regenerating. Compare the old and new pages for each
+diagnostic, recovery command, caveat and tracking issue. Account for each at its owner
+or its named destination.
+Read a page once as its intended reader before accepting a shorter version. A preserved
+contract row, a working bookmark and an observable result each need their own check.

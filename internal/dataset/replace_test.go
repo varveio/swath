@@ -11,8 +11,22 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/varveio/swath/docs"
 	"github.com/varveio/swath/internal/faults"
 )
+
+func TestDocsWindowsHeldFile(t *testing.T) {
+	page, err := os.ReadFile(docs.Path(t, "troubleshooting.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("sharing violation")
+	text := heldFileError(cause).Error()
+	hint := strings.TrimSuffix(strings.TrimPrefix(text, cause.Error()+" ("), ")")
+	if !strings.Contains(string(page), "> `"+hint+"`") {
+		t.Errorf("missing quoted Windows rename advice %q", hint)
+	}
+}
 
 // TestReplace: a replacement at either durability installs the new bytes;
 // a failed write or sync leaves the old file and no temporary file. A

@@ -1,0 +1,19 @@
+{
+  "generated": [
+    "deadlines",
+    "stall-warning",
+    "stall-outcome",
+    "request-warning",
+    "deadline-failing",
+    "unreachable",
+    "spill-pressure",
+    "fixed-cap",
+    "spill-timeout"
+  ],
+  "cases": [
+    {
+      "id": "stall",
+      "evidence": "docs/examples/testdata/evidence/large-runs/stall.json"
+    }
+  ]
+}

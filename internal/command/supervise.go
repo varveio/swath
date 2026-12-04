@@ -333,7 +333,7 @@ func stopSource(cause error) string {
 // (an S3 directory bucket).
 func refusal(err error) bool {
 	var mm *journal.MismatchError
-	for _, r := range []error{dataset.ErrNotEmpty, dataset.ErrNotDataset, dataset.ErrPriorRelease, dataset.ErrOutIsRoot, dataset.ErrInsideRoot, inventory.ErrInterrupted, inventory.ErrNothingToResume, inventory.ErrPrior, source.ErrUnsupported,
+	for _, r := range []error{dataset.ErrNotEmpty, dataset.ErrNotDataset, dataset.ErrPriorRelease, dataset.ErrOutIsRoot, dataset.ErrInsideRoot, inventory.ErrInterrupted, errUnjournaled, inventory.ErrNothingToResume, inventory.ErrPrior, source.ErrUnsupported,
 		inventory.ErrDestinationExists, inventory.ErrOverlap} {
 		if errors.Is(err, r) {
 			return true

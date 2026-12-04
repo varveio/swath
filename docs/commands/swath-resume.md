@@ -12,42 +12,17 @@ swath resume DIR [OPTIONS]
 
 ## Description
 
-A dataset run of an object store (`swath list s3://..., gs://..., az://... or vercel://... -o DIR`; not an
-Azure hierarchical namespace, which keeps no journal) records its command in a
-journal under `DIR/.swath/` and publishes parts as it goes. When it stops before committing (a signal,
-`--max-duration`, `--stall-timeout`, a full disk, a crash), `swath resume DIR` keeps every published part,
-checks each against the journal (size and SHA-256), and lists from after the last published key:
+Give the local dataset directory, or the work directory for a bucket destination. Swath
+replays the recorded listing, verifies each journaled part by size and SHA-256, and resumes
+after the last published key. It lists unpublished rows again except where validated spill
+can supply them. Only journaled object-store runs support this restart. Local directories
+and Azure hierarchical namespaces keep no journal.
 
-```text
-$ swath list s3://bkt/logs/ -o logs-inventory ...
-^C  interrupted: 1,000 saved, 25,000 listed in 6.0s · 4,173 keys/s → logs-inventory (1 part, 6.05 KiB)
-  next: swath resume logs-inventory
-swath: stopped by interrupt
-$ swath resume logs-inventory
-  complete: 60,000 objects (1,000 from earlier attempts), 559 GiB in 24.0s · 2,457 keys/s → logs-inventory (7 parts, 281 KiB)
-  next: swath show logs-inventory · swath du --from-dataset logs-inventory
-$ swath resume logs-inventory
-logs-inventory is already complete: nothing to resume
-```
-
-The rows saved are the ones in published parts, which the resume keeps; the rows listed and not yet published
-are listed again, except those a validated spill file still holds. The `next:` line quotes a DIR the shell would split or expand (a path with a space; single quotes, double
-quotes on Windows), and spells
-one that begins with `-` as `./-DIR`, so it can be pasted as printed. [`swath show DIR`](swath-show.md) prints where a resume will continue before you run it.
-
-The source, the route (endpoint, addressing, region), the filters, the schema and the part size are fixed for
-the run. Only the options below may be given again; the last value wins. A switch the run was started with is
-undone by its other spelling: `--no-anonymous` undoes `--anonymous`, `--adaptive-limit` undoes
-`--no-adaptive-limit`. Any other option is a usage error:
-
-```text
-$ swath resume logs-inventory --part-size 1MiB
-swath: --part-size is fixed for the run and cannot change on resume
-See 'swath resume --help'.
-```
-
-What a resume keeps and lists again, secrets, a dataset in a bucket, complete and partial datasets, and the
-refused resumes are in [Stop, resume and refresh](../resume-and-refresh.md#stopping-and-resuming).
+The source, route (endpoint, addressing and region), filters, schema and part size stay fixed.
+Only the options below and the [diagnostic resume options](../internals/diagnostics.md#options)
+can change. Giving any other listing option exits 2 before listing. The last value wins. Use `--no-anonymous` to undo
+`--anonymous`, or `--adaptive-limit` to undo `--no-adaptive-limit`.
+See [Resume an interrupted run](../resume-and-refresh.md#resume-an-interrupted-run).
 
 ## Options
 
@@ -136,7 +111,7 @@ refused resumes are in [Stop, resume and refresh](../resume-and-refresh.md#stopp
 - <a id="option-sort-buffer"></a>[`--sort-buffer SIZE`](#option-sort-buffer)\
   bytes buffered for sorted output; not a total-memory limit
 
-  Rows listed ahead of the output, the output queues and the scheduler's metadata. Past it rows spill to disk; with no spill space listing waits. Request pages, directory reads, writers, compression and the Go runtime are extra, and the tail after listing holds about one more; encoders are admitted against an allowance of their own, so this sizes rows only. Default: 1/16 of the least of detected physical memory, the cgroup's limit and GOMEMLIMIT, at most 1GiB (128MiB when none is detected; the report's diagnostics.sort_buffer says which). Raise it when spill is heavy and memory is free; to use less memory lower it with --workers and --encoders.
+  Covers rows ahead of output, queues and scheduler metadata. Rows spill above this budget or wait when spill is full. Request pages, directory reads, writers, compression and the Go runtime need additional memory. Draining can take another buffer. Encoders have a separate allowance. Default: 1/16 of the lowest detected physical memory, cgroup limit or GOMEMLIMIT, capped at 1GiB (128MiB if unknown). See diagnostics.sort_buffer in the report. Raise it to reduce spill if memory permits. To reduce memory use, lower it along with --workers and --encoders.
 
 - <a id="option-spill-budget"></a>[`--spill-budget SIZE`](#option-spill-budget)\
   fixed cap on spill (default: follows the spill disk's free space)
@@ -193,7 +168,7 @@ refused resumes are in [Stop, resume and refresh](../resume-and-refresh.md#stopp
 - <a id="option-report"></a>[`--report FILE`](#option-report)\
   write the run report (JSON) to FILE, or - for stdout, at the end
 
-  Written on failure too, with the outcome and the attempt id; not for a command line that does not parse (an unknown flag, a bad value). A directory, or a name whose directory does not exist (unless list creates it as its output directory), is refused before listing; a report that cannot be written at the end fails the command (exit 1). For a local source (list, du, or a source path recorded for resume), a report that names the source itself or an existing regular file or symbolic link inside it is refused before writing (exit 2), including inside -o. Every local operand, including file:// URLs, is protected on a refused command line. An interrupted local run records no readable source, so swath resume ds --report src/item can still replace src/item. New names and non-regular streams are allowed. A streamed report also refuses regular files with multiple hard links. - is refused where stdout carries rows.
+  Written on success or failure, not when the command line does not parse. Refused before listing (exit 2): a directory; a missing parent, unless it is the -o directory list creates; - where stdout carries rows; the local source or an existing regular file or symlink inside it, even inside -o. This covers every local operand, file:// URL and recorded resume source, even on a refused command line. An interrupted local run records no readable source, so its resume can replace a source file. Non-regular streams are allowed; a stream to a multiply linked regular file is refused. Failing the final write exits 1.
 
 - <a id="option-verbose"></a>[`-v, --verbose`](#option-verbose)\
   a start line, progress records; -vv, -vvv: the request log
@@ -240,26 +215,41 @@ refused resumes are in [Stop, resume and refresh](../resume-and-refresh.md#stopp
 
 ## Examples
 
-Continue an interrupted run:
+After an interruption, use the directory on the `next:` line. Swath quotes a path the shell
+would split or expand (single quotes on Unix, double quotes on Windows) and prefixes a leading
+dash with `./`. A repeated resume on an already complete dataset exits 0.
 
-```bash
-swath resume logs-inventory
+<!-- example: complete -->
+```console
+$ swath resume media-inventory
+media-inventory is already complete: nothing to resume
 ```
 
-Continue it with more workers, a deadline and a fresh report path:
+You can raise the worker count, set a new deadline and give this attempt a fresh report path.
+Swath writes an external report only when the resume requests one. It never replays the earlier
+attempt's `--report`. For a journaled listing of a bucket stopped after three published parts,
+the following command keeps those parts, makes any remaining billable listing requests,
+and writes a new report. With `-q` a successful restart prints no closing lines.
 
-```bash
-swath resume logs-inventory --workers 128 --max-duration 1h --report /var/log/swath/attempt-2.json
+<!-- resume-journal:begin -->
+```sh
+swath resume logs-inventory --workers 128 --max-duration 1h --report attempt-2.json -q
+```
+<!-- resume-journal:end -->
+
+Resupply a required SAS with `--azure-sas-token` for the source or
+`--output-azure-sas-token` for the destination. Neither token is recorded.
+
+Changing the part size exits 2 before listing. Omit it to resume with the recorded size.
+
+<!-- example: fixed -->
+```console
+$ swath resume media-inventory --part-size 1MiB
+stderr> swath: --part-size is fixed for the run and cannot change on resume
+stderr> See 'swath resume --help'.
 ```
 
-A resume writes a report only when it is given `--report`: the run's recorded `--report` is not replayed, so
-the earlier attempt's report stays as it was.
-
-Continue a run whose SAS token is not recorded:
-
-```bash
-swath resume container-inventory --azure-sas-token "$SAS"
-```
+For an interrupted local listing, resume exits 2 and points to the saved status and restart instructions. [Example with a stopped directory](swath-show.md#examples).
 
 ## Exit status
 

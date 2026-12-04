@@ -1,0 +1,23 @@
+{
+  "cases": [
+    {
+      "id": "complete",
+      "fixture": "empty",
+      "requires": "sh",
+      "setup": "mkdir -p media/empty\nprintf abcd > media/clip\nswath list media -q -o media-inventory",
+      "shell": "sh"
+    },
+    {
+      "id": "fixed",
+      "fixture": "empty",
+      "requires": "sh",
+      "setup": "mkdir -p media/empty\nprintf abcd > media/clip\nswath list media -q -o media-inventory",
+      "shell": "sh",
+      "exit": 2
+    }
+  ],
+  "generated": [
+    "synopsis",
+    "resume-journal"
+  ]
+}

@@ -12,91 +12,15 @@ swath show DIR [OPTIONS]
 
 ## Description
 
-For a committed dataset, `swath show` prints the manifest's summary for people, in reading order: the verdict
-first, then labelled lines for the source, when it was listed (local time, the zone named), what the dataset
-holds (its rows, the bytes of the objects they list when every size is known, and the key range, clipped to
-a terminal's width and left out where it cannot fit), the
-coverage, and last how it is stored (the Parquet parts, their bytes and the Swath schema; `-v` adds the
-SeekParquet format id before the schema and the build that wrote the dataset after it):
+Read the selected manifest to see the verdict, source, local listing interval, contents,
+coverage and storage. Swath reads no rows. With a local `CURRENT` pointer it reads
+`manifests/<sha256>.json`. A malformed pointer or missing or mismatched target fails the command
+without fallback. For a bucket destination, give its local work directory. Swath reads the
+committed candidate named by its records and reports whether cleanup finished.
 
-```text
-$ swath show media-inventory
-media-inventory: complete
-  source    /home/you/media (whole tree)
-  listed    2026-11-15 21:03:25 to 21:03:25 CET (0.0s)
-  contents  12 entries, 101 MiB; keys "archive/" .. "videos/trip.mp4"
-  coverage  nothing unreadable; no filters; no exclusions
-  storage   1 part, 4.05 KiB of Parquet (schema swath/local-entries/v1)
-```
-
-The verdict is `complete` when nothing is missing: the listing reached the end of its scope and read every
-entry. Otherwise it is `partial:` and what is missing: `partial: 2 unreadable entries` (entries that could not
-be read; a diagnostic sample says `partial: --max-keys reached`). The coverage line counts the unreadable entries, names the filters the
-run applied by their rules (`filtered: include=*.jpg, min_size=200k`), and what was left out by design
-(`excluded: ...`, an output directory inside the tree). A complete dataset without filters covers the source
-on the line below the verdict, minus its exclusions
-([Understand your results](../results.md#coverage-and-unreadable-entries),
-[The Swath dataset format](../dataset.md#the-swath-extension)). For a dataset with a `CURRENT` snapshot pointer,
-`swath show` follows `CURRENT` to `manifests/<sha256>.json` and refuses a malformed, missing or mismatched
-`CURRENT` without falling back to `manifest.json`. There is no machine form of this summary: a program
-reads the manifest directly.
-
-For the work directory of a dataset written to a bucket (`-o s3://...`, `gs://...` or `az://...` with
-`--work-dir DIR`), it prints the same summary of the manifest the run committed there, under the destination
-its commit record (`DIR/commit.json`) names, and a last line saying the commit came from that work directory
-and whether its cleanup is finished (`finalized`) or a `swath resume DIR` still finishes it:
-
-```text
-$ swath show work
-s3://out/inv/: complete
-  ...
-committed from the work directory work (finalized)
-```
-
-For an interrupted run, it prints when it started, the command the journal recorded, the parts saved so far
-and where `swath resume` will continue:
-
-```text
-$ swath show logs-inventory
-logs-inventory: interrupted run
-  started   2026-11-15 21:04:35 CET
-  command   swath list --endpoint-url=http://127.0.0.1:19480 --anonymous --output=logs-inventory --request-rate=10 --part-interval=1s s3://bkt/logs/
-  saved     1 part, 1,000 rows; swath resume lists after "logs/2026/00/app-00999.log.gz"
-```
-
-`-v` adds the journal's version to the start line and, after the command, the identity a resume must match:
-the provider, the schema, the writer recipe, the part size and the source's frozen settings, each with its
-value (a setting without one, such as the endpoint of a run against AWS, is left out):
-
-```text
-$ swath show logs-inventory -v
-logs-inventory: interrupted run
-  started   2026-11-15 21:04:35 CET (journal version 1)
-  command   swath list --endpoint-url=http://127.0.0.1:19480 --anonymous --output=logs-inventory --request-rate=10 --part-interval=1s s3://bkt/logs/
-  identity  provider s3, schema swath/s3-objects/v1, writer swath/parquet-r5, part size 64.0 MiB, source s3://bkt/logs/, endpoint http://127.0.0.1:19480, region us-east-1, path style true, fips false, dual-stack false, fetch owner false
-  saved     1 part, 1,000 rows; swath resume lists after "logs/2026/00/app-00999.log.gz"
-```
-
-A run that keeps no journal, a local listing, cannot resume. For the directory of one that stopped before it
-committed, `swath show` prints when it started and how it stopped, as its `error.json` records them, and the
-command that lists it again from the start:
-
-```text
-$ swath show photos-inventory
-photos-inventory: interrupted run, not resumable
-  started   2026-11-15 21:04:35 CET
-  stopped   deadline: --max-duration reached
-  resume    none: it kept no journal (a local listing keeps none)
-  next      swath list SOURCE -o photos-inventory --overwrite lists it again from the start
-```
-
-The command is recorded in its canonical spelling, each option `--name=value`, then SOURCE. It is printed as a
-shell line: an argument the shell would split or expand (a path with a space, a leading `=`) is quoted, in
-single quotes, or on Windows in double quotes, so the line can be pasted as it is.
-
-`swath show` reads no rows. `swath du --from-dataset DIR` totals them per prefix
-([Total a source](../totals.md#totals-from-a-saved-dataset)); to query a dataset otherwise, read the parts its manifest
-lists ([Query an inventory](../query.md)).
+For an interrupted run, Swath prints the journal's start time, recorded command, parts and
+restart key. Without a journal it shows the recorded stop and how to list again. Use
+[`swath resume`](swath-resume.md) to continue a journaled run.
 
 ## Options
 
@@ -110,21 +34,97 @@ lists ([Query an inventory](../query.md)).
 
 ## Examples
 
-Summarize a dataset:
+For a saved directory with one four-byte file and one empty directory, inspect the manifest.
+Here `{{workdir}}` stands for the absolute path of the working directory. The listing interval and Parquet size vary.
 
-```bash
-swath show logs-inventory
+<!-- example: show -->
+```sh
+swath show media-inventory
 ```
 
-Dump an interrupted run's journal:
+<!-- example: contents -->
+```text
+media-inventory: complete
+  source    {{workdir}}/media (whole tree)
+  listed    2026-12-04 11:22:52 to 11:22:52 UTC (0.1s)
+  contents  2 entries, 4 B; keys "clip" .. "empty/"
+  coverage  nothing unreadable; no filters; no exclusions
+  storage   1 part, 3.50 KiB of Parquet (schema swath/local-entries/v1)
+```
 
-```bash
+The first line says `complete` or gives the reason for partial coverage, such as
+`partial: 2 unreadable entries` or `partial: --max-keys reached` for a diagnostic sample.
+Coverage names active rules (such as `filtered: include=*.jpg, min_size=200k`) and design
+exclusions (such as an output directory inside the tree). A complete, unfiltered listing covers
+the displayed source minus those exclusions. The contents line omits unknown
+object bytes and clips or omits the key range on a narrow terminal. Storage gives part count,
+Parquet bytes and schema. With `-v`, it also gives the SeekParquet format and writer build.
+For machine input, read the [selected manifest](../format/manifest.md) and
+[coverage metadata](../format/swath-metadata.md#the-swath-extension).
+
+For a bucket destination, `swath show DIR` ends with this line once cleanup finishes.
+DIR is the local work directory. If cleanup is unfinished, the line gives the resume command.
+
+<!-- work-directory:begin -->
+```text
+committed from the work directory DIR (finalized)
+```
+<!-- work-directory:end -->
+
+For an interrupted run with a journal, `swath show DIR -v` adds the journal version to the
+start line. Below the recorded command it prints the identity a resume must match.
+It omits source settings with empty values. This journal records a region and a FIPS setting.
+
+<!-- journal-identity:begin -->
+```text
+  identity  provider s3, schema swath/s3-objects/v1, writer swath/parquet-r5, part size 64.0 MiB, source s3://b/logs/, region us-east-1, fips false
+```
+<!-- journal-identity:end -->
+
+The recorded command uses canonical option names followed by SOURCE. Arguments requiring shell quoting
+use single quotes on Unix and double quotes on Windows.
+
+For an interrupted local listing the stop line can say `deadline: --max-duration reached`. The resume line says
+`none: it kept no journal (a local listing keeps none)`. Follow the printed
+`swath list SOURCE -o DIR --overwrite` remedy to start again. If a process died before
+recording an outcome, the stop line says `not recorded (a killed run records nothing)`.
+
+<!-- example: stopped-local -->
+```console
+$ swath show photos-inventory
+photos-inventory: interrupted run, not resumable
+  started   2026-11-15 20:04:35 UTC
+  stopped   deadline: --max-duration reached
+  resume    none: it kept no journal (a local listing keeps none)
+  next      swath list SOURCE -o photos-inventory --overwrite lists it again from the start
+```
+
+Resuming this directory exits 2.
+
+<!-- example: resume-local -->
+```console
+$ swath resume photos-inventory
+stderr> swath: nothing to resume: the interrupted run kept no journal (swath show photos-inventory prints its status)
+```
+
+To inspect a journaled run after three published parts, print its header and three part records.
+
+<!-- show-journal:begin -->
+```sh
 swath show logs-inventory --journal
 ```
+<!-- show-journal:end -->
 
-`--journal` is a diagnostic: it prints the journal, Swath's private resume record, as it is stored. Its
-members, their spelling and their types are not an interface and may change in any release; a program reads
-the run report, `progress.json`, `error.json` and the manifest instead.
+This also works for a committed run that kept its journal. Swath redacts secrets from the
+header. Its private JSON lines can change in any release. Programs can read the manifest,
+run report, progress and error files instead. Asking for the journal of the committed local
+listing above exits 1.
+
+<!-- example: no-journal -->
+```console
+$ swath show media-inventory --journal
+stderr> swath: media-inventory is a committed dataset, which keeps no journal (swath show media-inventory prints its summary)
+```
 
 ## Exit status
 
@@ -134,8 +134,9 @@ dataset's run kept); 1 when DIR does not exist, holds neither a dataset nor an i
 
 ## Files
 
-`DIR/manifest.json`, `DIR/CURRENT`, `DIR/manifests/<sha256>.json`, `DIR/.swath/journal`; for a bucket dataset's work directory `DIR/commit.json` and the
-manifest it committed, under `DIR/.swath/`.
+`DIR/manifest.json`, `DIR/CURRENT` and `DIR/manifests/<sha256>.json` describe local datasets.
+An interrupted run can have `DIR/error.json` and, for a journaled source, `DIR/.swath/journal`.
+A bucket work directory holds `DIR/commit.json` and the manifest it committed under `DIR/.swath/`.
 
 ## See also
 

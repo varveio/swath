@@ -7,7 +7,6 @@ package dataset
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -56,7 +55,7 @@ func renameFile(old, new string) error {
 			return &os.LinkError{Op: "rename", Old: old, New: new, Err: err}
 		}
 		if !time.Now().Add(wait).Before(deadline) {
-			return fmt.Errorf("%w (another program may hold it, or a file in it, open: close that program and run again)", &os.LinkError{Op: "rename", Old: old, New: new, Err: err})
+			return heldFileError(&os.LinkError{Op: "rename", Old: old, New: new, Err: err})
 		}
 		time.Sleep(wait)
 		wait = min(2*wait, 100*time.Millisecond)
@@ -79,7 +78,7 @@ func renameInRoot(r *os.Root, oldname, newname string) error {
 			return err
 		}
 		if !time.Now().Add(wait).Before(deadline) {
-			return fmt.Errorf("%w (another program may hold it, or a file in it, open: close that program and run again)", err)
+			return heldFileError(err)
 		}
 		time.Sleep(wait)
 		wait = min(2*wait, 100*time.Millisecond)
@@ -117,7 +116,7 @@ func renameBetweenDirs(src, dst *os.Root, srcName, dstName string) error {
 			return &os.LinkError{Op: "rename", Old: srcName, New: dstName, Err: err}
 		}
 		if !time.Now().Add(wait).Before(deadline) {
-			return fmt.Errorf("%w (another program may hold it, or a file in it, open: close that program and run again)", &os.LinkError{Op: "rename", Old: srcName, New: dstName, Err: err})
+			return heldFileError(&os.LinkError{Op: "rename", Old: srcName, New: dstName, Err: err})
 		}
 		time.Sleep(wait)
 		wait = min(2*wait, 100*time.Millisecond)

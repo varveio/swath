@@ -1,0 +1,44 @@
+{
+  "cases": [
+    {
+      "id": "inspect",
+      "fixture": "empty",
+      "requires": "duckdb",
+      "stdout": "{{display}}  storage   1 part, 3.67 KiB of Parquet (schema swath/local-entries/v1)\n",
+      "bindings": [
+        {
+          "name": "listed",
+          "type": "interval",
+          "shown": "2026-12-01 10:01:02 to 10:01:03 UTC"
+        },
+        {
+          "name": "listing-time",
+          "type": "elapsed",
+          "shown": "0.1s"
+        },
+        {
+          "name": "part-size",
+          "type": "size",
+          "shown": "3.67 KiB"
+        }
+      ],
+      "setup": "mkdir -p media/photos media/empty\nprintf 'front cover\\n' > media/photos/cover.txt\nprintf 'cut\\n' > media/notes.txt\nln media/notes.txt media/notes.txt.bak\ntouch -t 202612041000.00 media/photos/cover.txt media/notes.txt\nswath list media --one-file-system --metadata stat -q -o media-inventory"
+    },
+    {
+      "id": "coverage",
+      "from": "inspect",
+      "stream": "stdout"
+    },
+    {
+      "id": "largest",
+      "fixture": "continue",
+      "requires": "duckdb",
+      "setup": "cp media-inventory/data/part-00000.parquet media-inventory/data/unlisted.parquet"
+    },
+    {
+      "id": "largest-rows",
+      "from": "largest",
+      "stream": "stdout"
+    }
+  ]
+}

@@ -41,7 +41,7 @@ listing metadata only and never changes what it lists.
 
 In one live run with `--workers 2048`, Swath 0.4.0 wrote a sorted Parquet inventory of 1.09 billion S3
 objects in 238 seconds (under 4 minutes) on one 64-vCPU VM; a separate count-only run of the same bucket on
-the same VM, which wrote nothing, took 169 seconds ([how many workers to use](../docs/size-a-run.md#workers)).
+the same VM, which wrote nothing, took 169 seconds ([how many workers to use](../docs/guide/tune-a-run.md#workers)).
 [How this was measured](../docs/internals/measurements.md#the-same-bucket-on-64-vcpus-at-2048-workers-sentinel-cogs-2026-11-17)
 
 ## Download
@@ -78,7 +78,7 @@ swath show ~/downloads-inventory                # what it holds and how complete
 ```
 
 [Your first inventory](../docs/first-inventory.md) walks through the output, and
-[Understand your results](../docs/results.md) says what the numbers cover.
+[What a listing covers](../docs/results.md) says what the numbers cover.
 
 ## List your own buckets
 
@@ -99,6 +99,6 @@ or mounted filesystems. [What each supports](../docs/sources/README.md)
 
 - [Start here](../docs/start-here.md): pick a job, and when Swath fits.
 - [Sources](../docs/sources/README.md): URLs, credentials and what each source supports.
-- [Run large listings](../docs/running.md): list a bucket of your own start to finish.
+- [Save a bucket listing](../docs/running.md): list a bucket of your own start to finish.
 - [Commands](../docs/commands/swath.md): every command and option.
 - [Troubleshooting](../docs/troubleshooting.md): by symptom and exit code.

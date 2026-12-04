@@ -1,0 +1,16 @@
+Recorded in docs/watch-a-run.md on 2026-11-17 at 8d5fa653e2486aea4f51a204aabb66f22b78e785.
+Local test server stopped answering after a second and a half. Options: --stall-timeout 1m --progress --progress-interval 15s. Full invocation unrecorded. Executable build, host and run date unrecorded.
+
+  listing · 743,000 objects · 3.04 TiB · 2.0s elapsed · 371,500 keys/s (avg 371,500) · 0 parts · 64 in flight · 887 API calls
+  listing · 743,000 objects · 3.04 TiB · 18.0s elapsed · 0 keys/s (avg 41,278) · 0 parts · 64 in flight · 887 API calls
+  listing · 743,000 objects · 3.04 TiB · 34.0s elapsed · retrying: context deadline exceeded · 1 part · 64 in flight · 951 API calls
+  listing · 743,000 objects · 3.04 TiB · 50.0s elapsed · retrying: context deadline exceeded · 1 part · 64 in flight · 951 API calls
+swath: warning: S3 127.0.0.1:19424: context deadline exceeded (retrying; 65 attempts; the run stops as stuck after 1m0s without progress)
+swath: warning: no progress for 30s (the run is stopped as stuck at 1m0s)
+  listing · 743,000 objects · 3.04 TiB · 1m06s elapsed · retrying: context deadline exceeded · 1 part · 64 in flight · 1,015 API calls
+  listing · 743,000 objects · 3.04 TiB · 1m22s elapsed · retrying: context deadline exceeded · 1 part · 64 in flight · 1,015 API calls
+swath: warning: no progress for 1m2s (stuck_timeouts): stopping the run as stuck
+swath: warning: goroutine dump written to stall/.swath/stacks-stuck.txt
+  stopped: no progress within --stall-timeout; 503,000 saved, 743,000 listed in 1m36s · 7,738 keys/s → stall (1 part, 2.10 MiB)
+  next: swath resume stall
+swath: stuck: no progress within the stall timeout (stuck_timeouts); every request was failing: S3 127.0.0.1:19424: context deadline exceeded (192 attempts)

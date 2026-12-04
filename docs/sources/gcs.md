@@ -1,59 +1,72 @@
 # Google Cloud Storage
 
-`gs://BUCKET[/PREFIX]` lists a bucket's current objects through the JSON API, or those whose names start with
-the prefix; `--all-versions` lists every generation, live and noncurrent.
+Use `gs://BUCKET[/PREFIX]` for current objects. Swath reads the JSON API. Choose the [string prefix](README.md#string-prefixes) for the objects you need.
 
 ## The smallest command
 
-A public Landsat prefix, with no Google account:
+This lists one public Landsat prefix without a Google account. The bucket owner may incur listing
+charges. Swath reads object metadata and saves sorted Parquet in a new local directory.
+Anyone who can read `inventory` can read the listed names.
 
-```bash
+<!-- gcs-prefix:begin -->
+```sh
+swath list gs://gcp-public-data-landsat/LC08/01/001/ --anonymous -o inventory
+```
+<!-- gcs-prefix:end -->
+
+Check the closing coverage verdict. Omit the destination to print rows. For totals alone, list the prefix one level down.
+
+<!-- gcs-totals:begin -->
+```sh
 swath du gs://gcp-public-data-landsat/LC08/01/001/ -d 1 --anonymous
 ```
-
-Without `--anonymous` Swath uses your Google credentials.
+<!-- gcs-totals:end -->
 
 ## Authentication and permissions
 
-**Permissions.** `storage.objects.list` on the bucket (the same with `--all-versions`). The token's scope is
-read-only.
-
-**Credentials.** `--gcs-credentials-file FILE` (a service-account or authorized-user JSON file), else
-Application Default Credentials: `GOOGLE_APPLICATION_CREDENTIALS`, the gcloud credentials file, the metadata
-server on Google Cloud. Credentials that cannot be found or loaded (no ADC anywhere, a
-`GOOGLE_APPLICATION_CREDENTIALS` that names a missing file) stop the run before listing (`auth`). Rules shared
-by every object store are in [Choose a source](README.md#credentials-on-every-object-store).
+For private data, omit `--anonymous`. Grant `storage.objects.list` on the bucket, including for
+`--all-versions`. Swath requests the read-only storage scope. Choose a service-account or
+authorized-user JSON file with `--gcs-credentials-file FILE`, or use Application Default
+Credentials (ADC). ADC tries `GOOGLE_APPLICATION_CREDENTIALS`, the local gcloud ADC file and
+the Google Cloud metadata server. Missing ADC or a file that cannot be loaded stops the listing
+with exit 1, cause `auth`. [Object-store connections](../reference/store-connections.md).
 
 ## Options for this source
 
-- `--gcs-billing-project PROJECT` bills the requests to that project, for a requester-pays bucket. It is part
-  of the run's identity.
-- `--endpoint-url` replaces the JSON API's base URL, `https://storage.googleapis.com/storage/v1/` (for
-  fake-gcs-server).
-- `--all-versions` lists live and noncurrent generations; their metadata differs from S3's versions
-  ([List every version](../all-versions.md)).
+For a requester-pays bucket, `--gcs-billing-project PROJECT` bills requests to that project
+and becomes part of the run's identity. `--all-versions` includes live and noncurrent
+generations. [List every version](../all-versions.md).
 
-GCS's XML API also answers S3 requests: `s3://` with `--endpoint-url https://storage.googleapis.com` and
-`--s3-bearer-token-command 'gcloud auth print-access-token'` lists through it
-([Amazon S3](s3.md#options-for-this-source)). The native `gs://` source is the one to prefer.
+For a service such as fake-gcs-server, `--endpoint-url` replaces the JSON API base,
+`https://storage.googleapis.com/storage/v1/`. Prefer the native source for GCS. Its XML API
+also works through an S3 source with endpoint `https://storage.googleapis.com` and
+`--s3-bearer-token-command 'gcloud auth print-access-token'`.
+
+For this S3-compatible route, `--s3-bearer-token-command` supplies one line sent
+as `Authorization: Bearer TOKEN`, bypassing AWS credentials. It runs under `/bin/sh -c`
+(Windows: `cmd.exe /d /s /c`) and refreshes after `--s3-bearer-token-refresh-interval`
+(default 45 minutes). Failure, more than 30 seconds, empty output or multiple lines fails the
+request with cause `auth`. Pairing the command with `--s3-profile` is refused (exit 2). The published container has no shell. Use the binary or an image
+containing the shell and token program.
 
 ## Writing a dataset to GCS
 
-`-o gs://BUCKET/PREFIX --work-dir DIR` writes the dataset to GCS; the command, what appears in the bucket and
-how to resume and clean up are in [Writing to a bucket](../production.md#writing-to-a-bucket). What is GCS's
-own:
+Use `-o gs://BUCKET/PREFIX --work-dir DIR` to publish to a fresh prefix. Destination credentials
+use the read-write scope. Choose `--output-gcs-credentials-file FILE` (a service-account key or
+authorized-user JSON) or ADC. The source's file and anonymous mode do not carry over. The
+destination credentials resolve again on resume. Give the new file path if you rotated the key.
 
-- **Credentials:** the destination's are its own: `--output-gcs-credentials-file FILE` (a service account key
-  or authorized-user JSON) or Application Default Credentials, with the read-write scope. The source's
-  `--anonymous` or credentials never apply to it. A rotated key file is given to `swath resume DIR` again.
-- **Permissions:** `storage.objects.create`, `get` and `delete` on the prefix (delete removes this run's own
-  orphans, by generation).
-- **Endpoint:** `--output-endpoint-url`, as the SDK takes it, is fixed for the run.
-- **Unfinished uploads** are resumable upload sessions, which GCS keeps a week: no lifecycle rule is needed
-  for them.
+Grant `storage.objects.create`, `storage.objects.get` and `storage.objects.delete` on the
+destination prefix. Swath deletes its proven orphans by generation. An explicit
+`--output-endpoint-url` uses the SDK's base URL form and stays fixed for the run. Unfinished
+resumable upload sessions expire on their own, so no lifecycle rule is needed.
+[Bucket publication and cleanup](../guide/write-to-a-bucket.md#writing-to-a-bucket).
 
 ## Limits and known differences
 
-- Soft-deleted objects are not listed, with or without `--all-versions`.
-- A prefix is a string prefix: `gs://bucket/logs` covers `logs/` and `logs-old/`.
-- The run report estimates request cost at GCS's reference rate only with the default service endpoint.
+Soft-deleted objects are absent even with `--all-versions`. Swath estimates request cost at
+the GCS reference rate only with the default service endpoint. The private in-region run on 2026-11-06 listed a 5.1-million-object bucket.
+It used the merged port before the engine changes. Public buckets have also been listed. The versions qualification covers one small public
+bucket. The 35 public S3 listings recorded on 2026-11-13 wrote their datasets to GCS using
+default credentials. [GCS run conditions](../internals/measurements.md#gcs-route-parity), [production runs](../internals/measurements.md#spill-at-billion-scale-and-a-spill-cap-too-small-2026-11-13)
+and [provider qualifications](../measurements/provider-runs.md#what-has-run-against-the-real-service).

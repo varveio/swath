@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-04",
+  "build": "Swath 9421bed17f8486c9a119b41b4a5691707add0a56; Varve (binary SHA-256 514f3876c2eefa2530678223f3554afa740b8454bee45e7df857e1672cf6b150)",
+  "command": "receipt=$(varve inventory import work ./listing --no-use -o json)\nid=$(jq -er '.inventory.id' <<< \"$receipt\")\nvarve inventory show \"$id\" -o json |\n  jq --arg id \"$id\" '{same_id: (.id == $id), ownership, in_use, scope_prefix,\n                      files: .result.file_count, bytes: .result.size_bytes}'",
+  "output": "{\n  \"same_id\": true,\n  \"ownership\": \"external\",\n  \"in_use\": false,\n  \"scope_prefix\": \"lab/runs/42\",\n  \"files\": 1,\n  \"bytes\": 5\n}\n",
+  "transcript": "docs/examples/testdata/evidence/use-with-varve/import.txt",
+  "sha256": "f250c71863e8654dae0fd5f4bdb4820a7b433a2e796eb05b8cd7e6f48cdc1623"
+}

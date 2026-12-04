@@ -1,0 +1,17 @@
+{
+  "save-prefix": {
+    "stderr": "  complete: 2 objects, 12 B in 0.0s → inventory (1 part, 4.00 KiB)\n  next: swath show inventory · swath du --from-dataset inventory\n",
+    "bindings": [
+      {
+        "name": "duration",
+        "type": "elapsed",
+        "shown": "0.0s"
+      },
+      {
+        "name": "part",
+        "type": "size",
+        "shown": "4.00 KiB"
+      }
+    ]
+  }
+}

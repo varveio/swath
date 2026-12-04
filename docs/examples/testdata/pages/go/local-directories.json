@@ -1,0 +1,8 @@
+{
+  "cases": [
+    {
+      "id": "local",
+      "example": "source/local/example_test.go#Example"
+    }
+  ]
+}

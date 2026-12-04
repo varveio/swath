@@ -1,0 +1,25 @@
+{
+  "cases": [
+    {
+      "id": "progress",
+      "fixture": "empty",
+      "requires": "linux",
+      "setup": "mkdir -p media/photos media/empty\nprintf 'front cover\\n' > media/photos/cover.txt\nprintf 'cut\\n' > media/notes.txt\nln media/notes.txt media/notes.txt.bak\nswath list media --no-stats -o media-inventory"
+    },
+    {
+      "id": "sample",
+      "from": "progress",
+      "stream": "stdout"
+    },
+    {
+      "id": "report",
+      "fixture": "continue",
+      "requires": "linux"
+    },
+    {
+      "id": "verdict",
+      "from": "report",
+      "stream": "stdout"
+    }
+  ]
+}

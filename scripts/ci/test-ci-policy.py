@@ -133,7 +133,7 @@ class PolicyTests(unittest.TestCase):
             # them and docs/readers_test.go refuses any other read of docs/.
             (['docs/ops/dev/bench.json'], set()),
             (['docs/assets/diagram.svg'], set()),
-            (['README.md', 'SECURITY.md'], set()),
+            (['README.md', 'SECURITY.md'], {'docs'}),
             (['AGENTS.md', 'CONTRIBUTING.md', 'CHANGELOG.md'], set()),
             (['site/data/runs/facts.json'], set()),
             (['docs/assets/demo.mp4'], set()),

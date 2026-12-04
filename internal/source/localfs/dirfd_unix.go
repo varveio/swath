@@ -20,6 +20,8 @@ import (
 	"github.com/varveio/swath/internal/source"
 )
 
+const firmlinkWarning = "macOS firmlinks (/Users, /Applications, ...) are the directories under /System/Volumes/Data; this walk reaches them twice (swath du counts them twice); size Data with 'swath du -x /System/Volumes/Data' and the system volume with 'swath du -x /'"
+
 // dirFD is an open directory shared by reference: the range that reads
 // it, its chunks, and the queued ranges of its subdirectories, which are
 // opened relative to it. Each holder releases its reference; the last
@@ -139,7 +141,7 @@ func (p *Provider) openRange(ctx context.Context, r Range, st *Stats) (d *dirFD,
 		if runtime.GOOS == "darwin" && p.firmlinksCountedTwice(r.prefix) {
 			p.firmlinksWarned.Do(func() {
 				st.FirmlinksCountedTwice++
-				p.warnf(source.WarnFirmlinksTwice, "macOS firmlinks (/Users, /Applications, ...) are the directories under /System/Volumes/Data; this walk reaches them twice (swath du counts them twice); size Data with 'swath du -x /System/Volumes/Data' and the system volume with 'swath du -x /'")
+				p.warnf(source.WarnFirmlinksTwice, firmlinkWarning)
 			})
 		}
 		return p.adopt(fd, r, st), true, nil

@@ -12,19 +12,38 @@ import (
 	"github.com/varveio/swath/docs"
 )
 
-// TestDocsProgressSchema: docs/reference/run-report.md's progress-file table, the one
-// schema of progress.json, names every field ProgressSnapshot writes.
+// TestDocsProgressSchema checks the lookup column for every JSON field,
+// including the full paths of the ordering gauges and their peaks.
 func TestDocsProgressSchema(t *testing.T) {
-	b, err := os.ReadFile(docs.Path(t, "reference/run-report.md"))
+	b, err := os.ReadFile(docs.Path(t, "reference/progress.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc := string(b)
-	ty := reflect.TypeOf(ProgressSnapshot{})
-	for i := 0; i < ty.NumField(); i++ {
-		name, _, _ := strings.Cut(ty.Field(i).Tag.Get("json"), ",")
-		if name != "" && name != "order" && !strings.Contains(doc, "`"+name+"`") {
-			t.Errorf("progress.json field %q is not in docs/reference/run-report.md", name)
+	fields := make(map[string]bool)
+	for line := range strings.SplitSeq(string(b), "\n") {
+		row, ok := strings.CutPrefix(line, "| ")
+		if !ok {
+			continue
+		}
+		cell, _, _ := strings.Cut(row, "|")
+		for name := range strings.SplitSeq(strings.TrimSpace(cell), ", ") {
+			fields[name] = true
 		}
 	}
+	check := func(prefix string, ty reflect.Type) {
+		for i := range ty.NumField() {
+			field := ty.Field(i)
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if name == "" {
+				continue
+			}
+			path := prefix + name
+			if !fields["`"+path+"`"] {
+				t.Errorf("progress field %q is missing from the field tables", path)
+			}
+		}
+	}
+	var sample ProgressSnapshot
+	check("", reflect.TypeOf(sample))
+	check("order.", reflect.TypeOf(sample.Order).Elem())
 }

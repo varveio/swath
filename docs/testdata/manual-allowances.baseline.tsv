@@ -1,0 +1,53 @@
+# Frozen pre-rework baseline allowances (count, page or entry).
+355	README.md
+1356	install.md
+1	install.md / missing numbered steps
+1	install.md / missing Check it worked
+1	install.md / missing Next
+1430	output.md
+1	output.md / missing numbered steps
+1	output.md / missing Check it worked
+1	output.md / missing Next
+1	filters.md / missing numbered steps
+1	filters.md / missing Check it worked
+1	filters.md / missing Next
+1	query.md / missing numbered steps
+1	query.md / missing Check it worked
+1	query.md / missing Next
+654	sources/README.md
+1162	sources/local.md
+2038	sources/s3.md
+1133	sources/azure.md
+1	running.md / missing numbered steps
+1	running.md / missing Check it worked
+1	running.md / missing Next
+2651	size-a-run.md
+1	size-a-run.md / missing numbered steps
+1	size-a-run.md / missing Check it worked
+1	size-a-run.md / missing Next
+1926	watch-a-run.md
+1	watch-a-run.md / missing numbered steps
+1	watch-a-run.md / missing Check it worked
+1	watch-a-run.md / missing Next
+2080	resume-and-refresh.md
+1	resume-and-refresh.md / missing numbered steps
+1	resume-and-refresh.md / missing Check it worked
+1	resume-and-refresh.md / missing Next
+1	all-versions.md / missing numbered steps
+1	all-versions.md / missing Check it worked
+1	all-versions.md / missing Next
+1352	production.md
+1	production.md / missing numbered steps
+1	production.md / missing Check it worked
+1	production.md / missing Next
+1141	commands/swath.md / Description
+159	commands/swath-du.md / Description
+244	commands/swath-resume.md / Description
+523	commands/swath-show.md / Description
+3364	reference/run-report.md
+2704	dataset.md
+4318	sources/s3check.md
+1	sources/s3check.md / missing numbered steps
+1	sources/s3check.md / missing Check it worked
+1	sources/s3check.md / missing Next
+2667	sources/s3-compatible.md

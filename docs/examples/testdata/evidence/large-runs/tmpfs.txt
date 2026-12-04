@@ -1,0 +1,4 @@
+Recorded in docs/watch-a-run.md on 2026-11-17 at 8d5fa653e2486aea4f51a204aabb66f22b78e785.
+Example on a memory-backed output directory. Full invocation unrecorded. Executable build, host and run date unrecorded.
+
+swath: warning: rows are spilling to inv/.swath/spill, which is on tmpfs: they are held in memory (outside the peak RSS); write the output to a disk

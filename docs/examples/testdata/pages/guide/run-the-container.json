@@ -1,0 +1,9 @@
+{
+  "generated": [
+    "container-pin",
+    "container-list",
+    "container-show",
+    "container-pull",
+    "container-aws"
+  ]
+}

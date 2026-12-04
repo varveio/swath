@@ -30,6 +30,8 @@ import (
 	"github.com/varveio/swath/reader"
 )
 
+var errUnjournaled = errors.New("nothing to resume: the interrupted run kept no journal")
+
 // errNoCommand: an interrupted run that stopped before its journal header
 // was durable.
 var errNoCommand = errors.New("the interrupted run stopped before recording its command; nothing was published: run swath list again with --overwrite")
@@ -115,6 +117,9 @@ func resumeWith(ctx context.Context, args []string, stdout io.Writer, embed *emb
 			// The journal's header never became durable: nothing was
 			// published, and the command was not recorded.
 			return stop(errNoCommand)
+		}
+		if isDir(filepath.Join(at, dataset.DataDir)) {
+			return stop(fmt.Errorf("%w (swath show %s prints its status)", errUnjournaled, shellOperand(dir)))
 		}
 		return stop(inventory.ErrNothingToResume)
 	}

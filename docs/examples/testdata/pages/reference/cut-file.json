@@ -1,0 +1,11 @@
+{
+  "generated": [
+    "read-cuts"
+  ],
+  "cases": [
+    {
+      "id": "counted-cuts",
+      "evidence": "docs/examples/testdata/evidence/large-runs/counted-cuts.json"
+    }
+  ]
+}
