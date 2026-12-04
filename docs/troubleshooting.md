@@ -3,7 +3,7 @@
 <a id="troubleshooting"></a>
 
 Match stderr and the [exit code](reference/exit-codes.md) to a symptom. If listing started,
-[troubleshoot the run](guide/troubleshoot-a-run.md). Usage and initial output refusals (exit 2) preserve the destination.
+[troubleshoot the run](guide/troubleshoot-a-run.md). Usage and initial output refusals (exit 2) leave the destination, its parts and its journal unchanged.
 
 ## Credentials could not be loaded
 
