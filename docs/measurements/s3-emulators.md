@@ -12,7 +12,7 @@ Which pinned emulator produced a listing a client could misread? These checks us
 | [s3proxy](#s3proxy) | not byte order: `A\uffff` after `A😀가;` (stop) | ✓ | not byte order: `q\uffff` after `q😀` (stop) | ✓ | ✓ | ✓ |
 | `swath-replay` | `key-charset` and `nfd-nfc-distinct` not run (they write) | ✓ | ✓ | ✓ | read-only | read-only |
 
-A ✓ means all checks in the group ran without a deviation. A skipped or unjudged check gives no evidence for that case. A repeated token is detectable (stop); missing keys on a different walk without repetition are silent. Differences below concern behavior AWS does not promise. [Full legend](../sources/s3-compatible.md#reading-the-tables) · [Check IDs by column](../reference/s3check.md#what-the-columns-check)
+A ✓ means all checks in the group ran without a deviation. A skipped or unjudged check gives no evidence for that case. A repeated token is detectable (stop); missing keys on a different walk without repetition are silent. Each store's 'Differs from AWS' note concerns behavior AWS does not promise. [Full legend](../sources/s3-compatible.md#reading-the-tables) · [Check IDs by column](../reference/s3check.md#what-the-columns-check)
 
 ### LocalStack
 

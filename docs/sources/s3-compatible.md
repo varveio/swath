@@ -8,7 +8,7 @@ Can a client that follows S3's rules trust the keys this endpoint returns? Read 
 
 Each receipt-backed run selected the full catalog with `--costly`, a 30 s timeout and a second, versioned bucket where supported. The replay row comes from a read-only test with no receipt. AWS S3 is the control. A check that fails there needs investigation for a checker defect or an AWS change.
 
-The checker uses no Swath listing code. During the checks it sends one request at a time. The largest fixture has 1,001 keys. A pass covers the completed checks on that endpoint, configuration and date. It does not establish behavior at scale, with concurrent clients, in another region or for other S3 operations. Changed readings get new receipts.
+The checker uses no Swath listing code. During the checks it sends one request at a time. The largest fixture has 1,001 keys. A pass covers the completed checks on that endpoint, configuration and date. It does not establish behavior at scale, with concurrent clients, in another region or bucket configuration, or for other S3 operations. A skipped check covers nothing. Receipts are never edited: a changed reading is a new run.
 
 The [per-store runner](../../scripts/ci/s3check-local.sh) starts the nine pinned Docker configurations below. For Ceph, use the listed cluster configuration. For a hosted service, use its endpoint, region and buckets with the [checker quickstart](s3check.md#run-it-in-five-minutes).
 
@@ -107,7 +107,7 @@ Read [the emulator and read-only replay matrix](../measurements/s3-emulators.md#
 
 ## Corrections and retests
 
-A provider, or anyone, can send a correction or ask for a retest by opening an
+A provider, or anyone, can add a store, send a correction or ask for a retest by opening an
 [issue](https://github.com/varveio/swath/issues): with the receipt of a run that shows a different answer, the
 finding disputed and why, or the version that changes the result. Include the store's configuration. Read the receipt before sharing it. The scrub removes known credentials but can leave identifying information. A retest replaces the store's row and its provenance with the new run's date, build and version. How to run the checker and dispute a finding is on
 [Check an S3 implementation's listing](s3check.md#dispute-a-finding).

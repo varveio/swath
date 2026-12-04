@@ -1,0 +1,48 @@
+name: S3 listing conformance
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  s3check:
+    runs-on: ubuntu-latest
+    env:
+      SWATH_VERSION: 0.5.0-rc.2
+      ENDPOINT: http://127.0.0.1:9000
+      AWS_ACCESS_KEY_ID: local-key
+      AWS_SECRET_ACCESS_KEY: s3check-secret
+      AWS_REGION: us-east-1
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start MinIO
+        run: |
+          docker run -d -p 127.0.0.1:9000:9000 --tmpfs /data:rw,mode=1777 \
+            -e MINIO_ROOT_USER="$AWS_ACCESS_KEY_ID" -e MINIO_ROOT_PASSWORD="$AWS_SECRET_ACCESS_KEY" \
+            cgr.dev/chainguard/minio@sha256:869ca3178831d9f521ea02258a0f0d4fbc1e9f84302e707514e1f861b860865d server /data
+          curl -fsS --retry 60 --retry-connrefused --retry-delay 1 "$ENDPOINT/minio/health/ready"
+      - name: Install swath-s3check
+        run: |
+          base=https://github.com/varveio/swath/releases/download/v$SWATH_VERSION
+          archive=swath-tools-$SWATH_VERSION-linux-amd64.tar.gz
+          curl -fsSLO "$base/$archive"
+          curl -fsSLO "$base/SHA256SUMS"
+          awk -v file="$archive" '$2 == file' SHA256SUMS | sha256sum --check --strict
+          tar -xzf "$archive"
+          cp "swath-tools-$SWATH_VERSION-linux-amd64/swath-s3check" ./swath-s3check
+      - name: Make the scratch buckets
+        run: |
+          {{BUCKETS}}
+      - name: Check the listing
+        run: |
+          {{CHECK}}
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: s3check
+          path: |
+            s3check.xml
+            s3check.json
+            swath-s3check-*.journal
+          if-no-files-found: ignore

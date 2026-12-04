@@ -22,9 +22,9 @@ import (
 func TestDocsS3checkSamples(t *testing.T) {
 	samples := s3checkSamples(t)
 	for page, names := range map[string][]string{
-		"sources/s3check.md":        {"run-command", "run-start", "run-progress", "cleanup-left"},
+		"sources/s3check.md":        {"source-install", "make-buckets", "iam-policy", "run-command", "run-start", "run-progress", "cleanup-left"},
 		"reference/s3check.md":      {"report-command", "report-excerpt"},
-		"guide/automate-s3check.md": {"expect-command", "ci-command", "compare-command", "expect-mismatch"},
+		"guide/automate-s3check.md": {"expect-command", "ci-command", "compare-command", "expect-mismatch", "actions-job"},
 	} {
 		path := docs.Path(t, page)
 		body, err := os.ReadFile(path)
@@ -68,12 +68,28 @@ func s3checkSamples(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	policy, err := os.ReadFile("testdata/checker-policy.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := os.ReadFile("testdata/checker-job.yml.tmpl")
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
 	bin := filepath.Join(dir, name)
+	bash := "bash"
 	if runtime.GOOS == "windows" {
 		bin += ".exe"
+		// Git for Windows supplies Bash beside its mingw64/libexec/git-core.
+		// A PATH lookup for bash.exe can select the WSL launcher instead.
+		core, err := exec.Command("git", "--exec-path").Output()
+		if err != nil {
+			t.Fatalf("locate Git Bash: %v", err)
+		}
+		bash = filepath.Join(strings.TrimSpace(string(core)), "..", "..", "..", "bin", "bash.exe")
 	}
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-buildvcs=false", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build checker: %s: %v", out, err)
 	}
 	t.Chdir(dir)
@@ -82,7 +98,7 @@ func s3checkSamples(t *testing.T) map[string]string {
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 	runShell := func(command string, want int) string {
 		t.Helper()
-		cmd := exec.CommandContext(t.Context(), "bash", "-eu", "-o", "pipefail", "-c", command)
+		cmd := exec.CommandContext(t.Context(), bash, "-eu", "-o", "pipefail", "-c", command)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
@@ -121,10 +137,17 @@ func s3checkSamples(t *testing.T) map[string]string {
 			shown = append(shown, "…")
 		}
 	}
+	const buckets = `aws --endpoint-url "$ENDPOINT" s3api create-bucket --bucket bkt
+aws --endpoint-url "$ENDPOINT" s3api create-bucket --bucket vbkt
+aws --endpoint-url "$ENDPOINT" s3api put-bucket-versioning --bucket vbkt \
+  --versioning-configuration Status=Enabled`
 	samples := map[string]string{
-		"run-command":  block("sh", []string{command}),
-		"run-start":    block("text", strings.Split(strings.TrimSuffix(start, "\n"), "\n")),
-		"run-progress": block("text", shown),
+		"source-install": block("sh", []string{"go install github.com/varveio/swath/cmd/swath-s3check@v0.5.0-rc.2"}),
+		"make-buckets":   block("sh", []string{buckets}),
+		"iam-policy":     block("json", []string{strings.TrimSuffix(string(policy), "\n")}),
+		"run-command":    block("sh", []string{command}),
+		"run-start":      block("text", strings.Split(strings.TrimSuffix(start, "\n"), "\n")),
+		"run-progress":   block("text", shown),
 	}
 
 	c.f.setAnswer(func(w http.ResponseWriter, r *http.Request, key string) bool {
@@ -150,6 +173,10 @@ func s3checkSamples(t *testing.T) map[string]string {
 	const ci = `./swath-s3check run --endpoint "$ENDPOINT" --bucket bkt --versions-bucket vbkt \
   --costly --target "$GITHUB_REPOSITORY@$GITHUB_SHA" \
   --expect s3check.expect --junit s3check.xml --receipt s3check.json`
+	// Keep both workflow steps identical to the standalone examples.
+	indent := func(command string) string { return strings.ReplaceAll(command, "\n", "\n          ") }
+	workflow := strings.NewReplacer("{{BUCKETS}}", indent(buckets), "{{CHECK}}", indent(ci)).Replace(string(job))
+	samples["actions-job"] = block("yaml", []string{strings.TrimSuffix(workflow, "\n")})
 	t.Setenv("GITHUB_REPOSITORY", "example/store")
 	t.Setenv("GITHUB_SHA", "abc123")
 	runShell(`./swath-s3check run --endpoint "$ENDPOINT" --bucket bkt --versions-bucket vbkt --costly --receipt baseline.json`, 1)

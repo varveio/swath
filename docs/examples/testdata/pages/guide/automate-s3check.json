@@ -3,6 +3,7 @@
     "sample:expect-command",
     "sample:ci-command",
     "sample:expect-mismatch",
-    "sample:compare-command"
+    "sample:compare-command",
+    "sample:actions-job"
   ]
 }

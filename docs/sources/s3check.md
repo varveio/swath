@@ -2,20 +2,37 @@
 
 <a id="why-listing-answers-matter"></a>
 
-Use two disposable buckets to find out whether a client can trust the keys, order and continuation tokens your endpoint returns. A wrong token can silently drop objects. On 2026-11-29 a Tigris listing returned just 1,200 of 2,000 keys when the 1,000th key contained an escape character. [Tigris findings](../measurements/s3-servers.md#tigris)
+Use two disposable buckets to find out whether a client can trust the keys, order and continuation tokens your endpoint returns. A wrong token can silently drop objects. On 2026-11-29 a Tigris listing returned just 1,200 of 2,000 keys when the 1,000th key contained an escape character, as for every client that follows continuation tokens. [Tigris findings](../measurements/s3-servers.md#tigris)
 
 <a id="get-the-binary"></a>
 <a id="run-it-in-five-minutes"></a>
 
 ## Before you begin
 
-The checker first shipped in the 0.5.0-rc.2 tools archive. Choose `swath-tools-VERSION-OS-ARCH.tar.gz` on Linux or macOS, or `swath-tools-VERSION-windows-ARCH.zip` on Windows. Stable 0.4.0 predates the checker. Extract the verified tarball on Linux or macOS, or the ZIP containing `swath-s3check.exe` on Windows. It also carries `swath-replay`, `LICENSE`, `NOTICE` and third-party notices. There is no checker image. For a source install, select the `cmd/swath-s3check` package at the desired module tag. [Install a release](../install.md#install-a-release) · [Verify the download](../install.md#verify-the-download)
+The checker first shipped in the 0.5.0-rc.2 tools archive. Choose `swath-tools-VERSION-OS-ARCH.tar.gz` on Linux or macOS, or `swath-tools-VERSION-windows-ARCH.zip` on Windows. Stable 0.4.0 predates the checker. Extract the verified tarball on Linux or macOS, or the ZIP containing `swath-s3check.exe` on Windows. It also carries `swath-replay`, `LICENSE`, `NOTICE` and third-party notices. There is no checker image. [Install a release](../install.md#install-a-release) · [Verify the download](../install.md#verify-the-download)
+
+For a source install, choose the module tag you want. Go installs the checker in `GOBIN` (by default, `bin` under `GOPATH`). Use that binary’s path in the commands below.
+
+<!-- sample:source-install:begin -->
+```sh
+go install github.com/varveio/swath/cmd/swath-s3check@v0.5.0-rc.2
+```
+<!-- sample:source-install:end -->
 
 <a id="make-two-scratch-buckets"></a>
 
 ## 1. Prepare the buckets and credentials
 
-Create a scratch bucket (here `bkt`) and a different scratch bucket with versioning enabled (`vbkt`). With the AWS CLI, select the scratch service with `--endpoint-url` and use the `s3api create-bucket` operation for each and `put-bucket-versioning` with `Status=Enabled` for the second. Outside AWS `us-east-1`, supply the region's `LocationConstraint` when creating a bucket. Omitting the second bucket skips the three versions checks.
+Set `ENDPOINT` to your scratch service's URL. With provisioning credentials, create two empty scratch buckets and enable versioning on the second. Set `AWS_DEFAULT_REGION=us-east-1` for this AWS CLI example and replace `bkt` and `vbkt` throughout with available bucket names. Outside AWS `us-east-1`, also supply `--create-bucket-configuration LocationConstraint=REGION` when creating each bucket. Omitting the second bucket skips the three versions checks.
+
+<!-- sample:make-buckets:begin -->
+```sh
+aws --endpoint-url "$ENDPOINT" s3api create-bucket --bucket bkt
+aws --endpoint-url "$ENDPOINT" s3api create-bucket --bucket vbkt
+aws --endpoint-url "$ENDPOINT" s3api put-bucket-versioning --bucket vbkt \
+  --versioning-configuration Status=Enabled
+```
+<!-- sample:make-buckets:end -->
 
 <a id="permissions"></a>
 
@@ -32,11 +49,32 @@ Give the checker these permissions on both buckets. Scope object permissions to 
 | `DeleteObject` | `s3:DeleteObject` |
 | `DeleteObject` with `versionId` | `s3:DeleteObjectVersion` |
 
-Even the first bucket needs `ListObjectVersions` for the preflight unless the unversioned store answers 501 (not implemented).
+Even the first bucket needs `ListObjectVersions` for the preflight unless the unversioned store answers 501 (not implemented). For the default prefix, use this IAM policy with your bucket names:
+
+<!-- sample:iam-policy:begin -->
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket", "s3:ListBucketVersions", "s3:GetBucketVersioning"],
+      "Resource": ["arn:aws:s3:::bkt", "arn:aws:s3:::vbkt"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion",
+                 "s3:DeleteObject", "s3:DeleteObjectVersion"],
+      "Resource": ["arn:aws:s3:::bkt/swath-s3check/*", "arn:aws:s3:::vbkt/swath-s3check/*"]
+    }
+  ]
+}
+```
+<!-- sample:iam-policy:end -->
 
 <a id="credentials-region-and-tls"></a>
 
-Set `ENDPOINT` to your scratch service's URL. The checker signs with SigV4 using the AWS SDK's default credentials chain, including `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, optional `AWS_SESSION_TOKEN`, or the shared config and credentials profile selected by `AWS_PROFILE`. The signing region comes from `--region`, then `AWS_REGION`, `AWS_DEFAULT_REGION` or `us-east-1`. Use `--virtual-host` for a bucket in the hostname. Use `--ca-bundle FILE` (default `AWS_CA_BUNDLE`) to trust a private PEM CA alongside system roots. `--no-verify-ssl` disables certificate verification with a warning. `--anonymous` sends unsigned requests.
+The checker signs with SigV4 using the AWS SDK's default credentials chain, including `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, optional `AWS_SESSION_TOKEN`, or the shared config and credentials profile selected by `AWS_PROFILE`. The signing region comes from `--region`, then `AWS_REGION`, `AWS_DEFAULT_REGION` or `us-east-1`. Use `--virtual-host` for a bucket in the hostname. Use `--ca-bundle FILE` (default `AWS_CA_BUNDLE`) to trust a private PEM CA alongside system roots. `--no-verify-ssl` disables certificate verification with a warning. `--anonymous` sends unsigned requests.
 
 <a id="run"></a>
 <a id="what-it-does-to-the-buckets"></a>
@@ -94,17 +132,17 @@ its report: ./swath-s3check report swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e
 ```
 <!-- sample:run-progress:end -->
 
-Add `--costly` to include fixtures of 1,001 and 500 objects (about 1,500 more PUTs). The AWS control sent 1,954 check requests including 1,734 PUTs, seven preflight requests and 3,474 cleanup requests. [Control run](../measurements/s3-servers.md#aws-s3)
+Add `--costly` to include fixtures of 1,001 and 500 objects (about 1,500 more PUTs). The AWS S3 control run of 2026-11-30, with `--costly` and both buckets, sent 1,954 check requests including 1,734 PUTs, seven preflight requests and 3,474 cleanup requests. [Control run](../measurements/s3-servers.md#aws-s3)
 
 <a id="dispute-a-finding"></a>
 
 ## 3. Inspect the receipt
 
-Use the printed report command to read the local receipt offline. Check the selection, findings and cleanup state. Review the receipt for identifying information before sharing it. For a disputed finding, select the check by ID with `--only` and use `--keep` to leave its fixture in the bucket. Send the report's signed curl request under the **new** prefix, then run the printed cleanup command. To check the rule, repeat on two AWS scratch buckets under the same precautions. If AWS answers the same way, supply both reviewed receipts. If the documented rule is wrong, supply the AWS page.
+Use the printed report command to read the local receipt offline. Check the selection, findings and cleanup state. Review the receipt for identifying information before sharing it. For a disputed finding, select the check by ID with `--only` and use `--keep` to leave its fixture in the bucket. Send the report's signed curl request under the **new** prefix, then run the printed cleanup command. To check the rule, repeat on two AWS scratch buckets under the same precautions. If AWS answers the same way, supply both reviewed receipts in an [issue](https://github.com/varveio/swath/issues). If the documented rule is wrong, supply the AWS page.
 
 ## Check it worked
 
-Look for `cleaned up: nothing left` and the receipt path. Cleanup deletes recorded objects and versions by ID where available, verifies deletion (normally HEAD 404) and lists the run's prefix in each bucket. It leaves unknown keys alone. For transient cleanup failures the checker makes up to five attempts, with 3.75 s of backoff in addition to request time. A clean run removes its journal. [Cleanup verification and the folder-marker exception](../internals/providers/s3.md)
+Look for `cleaned up: nothing left` and the receipt path. Cleanup deletes recorded objects and versions by ID where available, verifies deletion (normally HEAD 404) and lists the run's prefix in each bucket. For a key ending in `/`, cleanup accepts SeaweedFS’s folder HEAD 200 only with content type `application/x-directory`, no body and a one-entry prefix listing that does not name the key first. It leaves unknown keys alone. For transient cleanup failures the checker makes up to five attempts, with 3.75 s of backoff in addition to request time. A clean run removes its journal. [Journal and cleanup, including SeaweedFS’s folder 200](https://github.com/varveio/swath/blob/7cb1100c14186c819d7c6e6065fe2382512a1a4a/docs/internals/providers/s3.md?plain=1#L199-L216)
 
 If cleanup cannot establish that everything is gone, the run exits 2 even if the checks conform. Here the fake refused one delete:
 
