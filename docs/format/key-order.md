@@ -55,7 +55,9 @@ keys. One worker reads a long history page by page, and resume starts beyond a w
 
 An S3-compatible store marking a later entry latest stops the listing (exit 1, cause `protocol`).
 That run cannot resume. List again after fixing the store or selecting the applicable
-[Backblaze B2 adaptation](../sources/s3.md#backblaze-b2). On B2 Swath repairs order and latest flags.
+[Backblaze B2 adaptation](../sources/s3.md#backblaze-b2). S3 rows carry the service's `is_delete_marker`
+and `is_latest` values. On B2 Swath repairs order and clears `is_latest` for the marker's key on a
+version-ID continuation page.
 An unfiltered S3 group can have no reported latest row. A filter can also remove a key's latest version
 on any provider. In particular, size filters never match an S3 delete marker. Apply the row predicate
 even if you read the first or last row of every group. A version ID of `"null"` is a literal string
@@ -87,8 +89,9 @@ duckdb -csv -c "
 ```
 <!-- version-order:end -->
 
-The first two rows in this replay have identical modification times. Their positions preserve the
-reported order of the version and delete marker.
+These rows come from a captured ListObjectVersions page (`internal/source/s3/client/testdata/versions/ties.xml`)
+replayed through a local fake. The first two have identical modification times. Their positions
+preserve the reported order of the version and delete marker.
 
 <!-- version-rows:begin -->
 ```text

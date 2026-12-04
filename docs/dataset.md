@@ -106,7 +106,7 @@ to the manifest's rows, and the last line is the dataset's last key:
 | `stofs_2d_glo.20230113/stofs_2d_glo.t18z.puertori.f050.grib2` | 1024 |
 | `stofs_2d_glo.20230113/stofs_2d_glo.t18z.puertori.swl.grib2` | 132 |
 
-These six cut intervals cover all 5,252 rows of the NOAA `stofs_2d_glo.20230113/` inventory described below.
+These six cut intervals cover all 5,252 rows of the NOAA `stofs_2d_glo.20230113/` inventory ([pinned record](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/dataset.md#L388-L419)).
 
 S3 folder walks (including the default on Cloudflare R2) and Vercel Blob do not produce cuts.
 The file stays within 262,144 lines and 16 MiB whatever the dataset's size. It is advisory and outside the

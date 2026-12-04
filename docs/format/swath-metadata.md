@@ -7,8 +7,8 @@ to decide whether the rows answer a question about a particular source, scope an
 
 ## The `swath` extension
 
-Require the JSON integer `1` in `version`. Swath readers, including the summary and dataset seed
-readers, refuse missing, null, non-integer and unsupported versions of a present extension.
+Require the JSON integer `1` in `version`. Swath's readers, including `swath show` and `--seed-from`,
+refuse missing, null, non-integer and unsupported versions of a present extension.
 A dataset seed must also match the new run’s source kind, container and prefix.
 Known descriptive fields must have the right JSON types. Ignore unknown members and member order.
 Except for `version`, a descriptive member may be missing or null. Treat either as unknown.
@@ -28,7 +28,7 @@ the listing was unfiltered. Individual refreshed ranges have additional requirem
 
 | Member under `coverage` | What a reader can conclude |
 |---|---|
-| `complete` | Boolean. True when the listing reached the end of the declared scope with zero unreadable entries, accounting for recorded filters and exclusions. False still describes a committed result. |
+| `complete` | Boolean. True when the listing reached the end of the declared scope with zero unreadable entries. Filters and exclusions are recorded beside it and do not make it false. False still describes a committed result. |
 | `stop_reason` | `end_of_scope` even if some entries were unreadable. Other strings identify why Swath cannot claim the end, e.g. `max_keys` for a diagnostic sample or `unreported` for a source without a report. |
 | `unreadable` | Integer count of missing entries. Includes local permission failures and directories replaced by symlinks or non-directories during the walk. Vanishing before stat or directory open does not count. A symlink whose target cannot be read keeps its row. |
 | `vanished_dirs` | Integer, including zero on a local listing. Counts vanished directories and, on native Linux, vanished entries whose type could not be resolved. A subset of the report's `vanished` count. Absent in older listings and for other sources. |
@@ -69,7 +69,7 @@ jq -c '.extensions.swath | {source: .source.kind, complete: .coverage.complete, 
 |---|---|
 | `collected.metadata` | Local metadata tier (`names`, `stat`, `statx` or `links`). Absent for object stores. The names tier leaves stat fields null, so saved and live totals count each hard-link name. On Windows the links tier requests `nlink` and `dev`. |
 | `collected.columns` | Array naming the optional columns requested. Local listings request `link_target` except at the names tier or with `--no-link-target`. S3 requests `owner_id` and `owner_display_name` with `--s3-fetch-owner`. Azure requests `metadata` with `--azure-fetch-metadata`, `tags` with `--azure-fetch-tags`, and `immutability_policy_until`, `immutability_policy_mode` and `legal_hold` with `--azure-fetch-immutability`. |
-| `committed_object_bytes` | Integer sum of object sizes over committed parts, including the retained parts of a resumed run, recorded in the run report as `output.committed_object_bytes`. Excludes local directories and S3 delete markers. Omitted for an unknown total (no size column or a counted object with null size). Zero is a known total. |
+| `committed_object_bytes` | Integer sum of object sizes over committed parts, including the retained parts of a resumed run, recorded in the run report as `output.committed_object_bytes`. A resumed dataset states the same total as an uninterrupted one. Excludes local directories and S3 delete markers. Omitted for an unknown total (no size column or a counted object with null size). Zero is a known total. |
 | `filesystem` | A local root's filesystem space at listing end. Integer `total_bytes`, `free_bytes` (includes reserved space), `available_bytes` (available to an unprivileged writer), and timestamp `measured_at`. Absent for remote or unmeasurable sources. On Windows the caller's quota can limit the total. |
 | `root_directory` | A held local root's own `dev` (unsigned device ID) and `allocated_bytes` (allocation in bytes), read at listing end through the held directory. Each is absent when unknown. Zero allocation is meaningful. The member is absent for path-based listings, remote sources, older manifests and platforms that supply neither fact. |
 
@@ -77,18 +77,13 @@ For an opt-in column, a null in a requested field means there was no value for t
 the run did not request can also be null. Use the [row schema](schemas.md) for inherently nullable fields.
 
 The root has no row. Add its recorded allocation to the corresponding entry allocations when counting the
-root's own blocks. A current stat cannot supply a historical missing figure. Filesystem space measures the
-filesystem, independently of listing size. Volumes that share an APFS container or ZFS pool can report the
+root's own blocks. When it is absent, a reader has no figure and must not stat the directory today to stand in for it.
+Filesystem space measures the filesystem, independently of listing size. Volumes that share an APFS container or ZFS pool can report the
 same free space. Summing them double-counts it. See [Local filesystem measurements](../internals/providers/local.md).
 
 ### Dataset and metadata
 
-A Vercel listing stores real pathnames (including slash-suffixed blobs), size, reported upload time as
-`last_modified`, and an opaque ETag. It omits virtual folders and URLs. Size, pathname and time filters
-apply to those reported values. The live and saved totals use `last_modified` for the newest time.
-Vercel has no storage class, so the live listing refuses `--storage-class` and saved views lack that field.
-A Vercel source can write locally or to a supported bucket destination. Vercel itself is source-only.
-See [Vercel row semantics](schemas.md#vercel) and [Vercel Blob](../sources/vercel.md).
+Vercel listings record `source.kind` `vercel` and the store ID in `source.container`; for row semantics see [Vercel](schemas.md#vercel).
 
 ## Refreshed ranges
 
@@ -110,3 +105,12 @@ that prefix. Refreshing a local directory `f/` covers the exact key `f` and all 
 `f/`. For each ancestor directory `p/`, the exact keys `p` and `p/` are dated by its own lookup.
 The Go result reports the publication time and the ranges replaced by that call. See the
 [refresh procedure](../library.md#refresh-part-of-a-saved-listing).
+
+## To move: docs/sources/vercel.md
+
+A Vercel listing stores real pathnames (including slash-suffixed blobs), size, reported upload time as
+`last_modified`, and an opaque ETag. It omits virtual folders and URLs. Size, pathname and time filters
+apply to those reported values. The live and saved totals use `last_modified` for the newest time.
+Vercel has no storage class, so the live listing refuses `--storage-class` and saved views lack that field.
+A Vercel source can write locally or to a supported bucket destination. Vercel itself is source-only.
+See [Vercel row semantics](schemas.md#vercel) and [Vercel Blob](../sources/vercel.md).
