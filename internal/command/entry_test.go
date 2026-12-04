@@ -17,7 +17,7 @@ import (
 // TestHostProgram: a separate program that calls Main (testdata/host)
 // behaves as the swath binary does: the same help, the same rows of a
 // local listing, and the same refusal of a usage error with its exit code.
-// Its --version is the binary's line followed by the host it is built into.
+// Its --version is the binary's, with the host it is built into at the end of the first line.
 func TestHostProgram(t *testing.T) {
 	swath := buildSwath(t)
 	host := filepath.Join(t.TempDir(), "host")
@@ -67,7 +67,7 @@ func TestHostProgram(t *testing.T) {
 	}
 
 	got, want := call(host, "--version"), call(swath, "--version")
-	if got.code != exitOK || want.code != exitOK || got.stdout != strings.TrimSuffix(want.stdout, "\n")+", the copy built into testhost\n" {
+	if got.code != exitOK || want.code != exitOK || got.stdout != strings.Replace(want.stdout, "\n", ", the copy built into testhost\n", 1) {
 		t.Errorf("host --version: %+v\nthe binary's: %+v", got, want)
 	}
 }

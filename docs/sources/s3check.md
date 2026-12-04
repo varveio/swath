@@ -98,7 +98,7 @@ This example uses the default selection. The target label is for the receipt and
 
 <!-- sample:run-start:begin -->
 ```text
-swath-s3check 0.5.0: checking Example Store 4.2
+swath-s3check devel: checking Example Store 4.2
   endpoint  https://s3.example.com, region us-east-1
   buckets   bkt, versioned: vbkt
   prefix    swath-s3check/20261130T094512Z-3f9c0a1b2c3d4e5f/

@@ -13,7 +13,7 @@ Parquet output. 0.4.0 is the latest release and the first from the Go implementa
 implementation is preserved at the tag `java-final`.
 
 Start with [`README.md`](README.md) and the [user guide](docs/start-here.md). The website,
-swath.varve.io, is a VitePress build of `docs/` and the home page in `site/`
+varve.io/swath, is a VitePress build of `docs/` and the home page in `site/`
 ([`site/README.md`](site/README.md)).
 
 ## Sources of truth

@@ -48,6 +48,7 @@ import (
 	azlog "github.com/Azure/azure-sdk-for-go/sdk/azcore/log"
 	"github.com/spf13/pflag"
 
+	"github.com/varveio/swath/internal/buildinfo"
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/faults"
@@ -483,7 +484,8 @@ func isDir(path string) bool {
 }
 
 // printVersion prints swath VERSION (REVISION), and in a host's copy
-// ", the copy built into HOST" after it (host).
+// ", the copy built into HOST" after it (host); then the website's address
+// on a line of its own, so the first line stays the one a script reads.
 func printVersion(w io.Writer) {
 	b := inventory.BuildInfo()
 	fmt.Fprintf(w, "swath %s", b.Version)
@@ -493,7 +495,7 @@ func printVersion(w io.Writer) {
 	if host != "" {
 		fmt.Fprintf(w, ", the copy built into %s", host)
 	}
-	fmt.Fprintln(w)
+	fmt.Fprintf(w, "\n%s\n", buildinfo.Homepage)
 }
 
 // killMarker is the line SWATH_TEST_KILL_AT=spec writes to stderr, a line

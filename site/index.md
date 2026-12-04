@@ -36,7 +36,7 @@ features:
 
 ## What Swath is
 
-Swath is an open-source command-line tool that lists object stores and filesystems in parallel. It reads
+Swath is an open-source command-line tool by [Varve](https://varve.io) that lists object stores and filesystems in parallel. It reads
 listing metadata only and never changes what it lists.
 
 In one live run with `--workers 2048`, Swath 0.4.0 wrote a sorted Parquet inventory of 1.09 billion S3

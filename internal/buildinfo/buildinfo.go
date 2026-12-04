@@ -15,6 +15,11 @@ import (
 // User-Agent).
 const Tool = "swath"
 
+// Homepage is the address of the website and its documentation. --version
+// prints it under the version line, and a command that sends the reader to
+// a documentation page builds the page's address on it.
+const Homepage = "https://varve.io/swath"
+
 // Version is the release version (X.Y.Z or X.Y.Z-rc.N), set at link time
 // by build.sh from $SWATH_VERSION (the release workflow passes its tag's
 // version); empty, the Go module version is used without its leading v

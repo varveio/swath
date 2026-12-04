@@ -21,8 +21,9 @@ import (
 // it and how to send it again. It is made from the receipt alone, which
 // the run has already scrubbed.
 const (
-	pageURL   = "https://swath.varve.io/docs/sources/s3-compatible"
-	checksURL = "https://swath.varve.io/docs/reference/s3check#the-checks"
+	// Pages of the website (buildinfo.Homepage; TestVersion holds them to it).
+	pageURL   = "https://varve.io/swath/docs/sources/s3-compatible"
+	checksURL = "https://varve.io/swath/docs/reference/s3check#the-checks"
 	repoURL   = "https://github.com/varveio/swath"
 
 	// shownFindings is how many findings a check's section lists, worst

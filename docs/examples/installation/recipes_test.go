@@ -22,6 +22,7 @@ import (
 
 	"github.com/varveio/swath/docs"
 	"github.com/varveio/swath/docs/internal/manual"
+	"github.com/varveio/swath/internal/buildinfo"
 )
 
 func read(t *testing.T, path string) string {
@@ -293,7 +294,7 @@ func TestDocsSourceBuild(t *testing.T) {
 	}
 	env := []string{"GOWORK=off", "GOPROXY=off", "GOCACHE=" + caches.GOCACHE, "GOMODCACHE=" + caches.GOMODCACHE}
 	body := block(t, "guide/build-from-source.md", "build-lister")
-	if got := run(t, src, env, "sh", "-ec", body); got != "swath devel ("+rev+")\n" {
+	if got := run(t, src, env, "sh", "-ec", body); got != "swath devel ("+rev+")\n"+buildinfo.Homepage+"\n" {
 		t.Fatalf("build and version check printed %q", got)
 	}
 
@@ -301,7 +302,7 @@ func TestDocsSourceBuild(t *testing.T) {
 	check := block(t, "guide/build-from-source.md", "installed-version")
 	installedEnv := []string{"HOME=" + t.TempDir()}
 	run(t, src, installedEnv, "sh", "-ec", install)
-	if got := run(t, t.TempDir(), installedEnv, "sh", "-ec", check); got != "swath devel ("+rev+")\n" {
+	if got := run(t, t.TempDir(), installedEnv, "sh", "-ec", check); got != "swath devel ("+rev+")\n"+buildinfo.Homepage+"\n" {
 		t.Fatalf("installed binary version: got %q", got)
 	}
 

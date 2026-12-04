@@ -80,7 +80,7 @@ txt,1,4
 
 [Query a listing](docs/query.md) with DuckDB, pandas or Spark, [total saved rows](docs/guide/total-a-listing.md#totals-from-a-saved-dataset) or [import them into Varve](docs/guide/use-with-varve.md). After a refresh, [read the selected snapshot](docs/format/manifest.md), which can select slices of parts. [5,252-object NOAA prefix example](docs/first-inventory.md#noaa-prefix-example).
 
-The [field guide](https://swath.varve.io/field-guide/) follows the 2026-11-15 NOAA run that wrote 37,064,981 objects in 60.9 seconds on a shared 4-vCPU VM (39,016 requests). Two other sorted runs took 62.1 and 128.3 seconds, the latter on a loaded host. On 2026-11-17, Swath 0.4.0 wrote 1,091,787,122 S3 objects in 238 seconds at 2,048 workers on a 64-vCPU VM. The two 32-vCPU sorted runs took 289 and 338 seconds. [Commands, conditions and results for these runs](docs/measurements/listing-runs.md).
+The [field guide](https://varve.io/swath/field-guide/) follows the 2026-11-15 NOAA run that wrote 37,064,981 objects in 60.9 seconds on a shared 4-vCPU VM (39,016 requests). Two other sorted runs took 62.1 and 128.3 seconds, the latter on a loaded host. On 2026-11-17, Swath 0.4.0 wrote 1,091,787,122 S3 objects in 238 seconds at 2,048 workers on a 64-vCPU VM. The two 32-vCPU sorted runs took 289 and 338 seconds. [Commands, conditions and results for these runs](docs/measurements/listing-runs.md).
 
 ## Go further
 

@@ -8,7 +8,7 @@ Swath lists object stores and filesystems in parallel: it shows where the space 
 Parquet inventory you can query without listing again. 0.5.0-rc.4 continues 0.4.0: the same commands and the
 same dataset format, a 0.4.0 dataset reads as before, and the changes below. It also makes Swath a Go library.
 [Start here](https://github.com/varveio/swath/blob/v0.5.0-rc.4/docs/start-here.md); the documentation is also
-at [swath.varve.io](https://swath.varve.io/).
+at [varve.io/swath](https://varve.io/swath/).
 
 This is a release candidate, a rehearsal of the publish path. Its binaries report `0.5.0-rc.4`; it is published
 as a GitHub pre-release, and its images carry only the `0.5.0-rc.4` tags, with no `latest` and no `0.5`. It is

@@ -53,6 +53,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/varveio/swath/internal/buildinfo"
 )
 
 // name is the program's name, as usage and the build line give it.
@@ -147,7 +148,7 @@ stays for another try. It exits 0 once it can show everything deleted.`,
 	{name: "version", summary: "print the build (also --version)",
 		about: `Prints the program's version and commit.`,
 		run: func(_ *options, _ []string, stdout, _ io.Writer) int {
-			fmt.Fprintln(stdout, name+" "+buildVersion())
+			fmt.Fprintf(stdout, "%s %s\n%s\n", name, buildVersion(), buildinfo.Homepage)
 			return 0
 		}},
 	{name: "fixture plant", advanced: true, synopsis: "--endpoint URL --bucket B [options]",
