@@ -1,0 +1,15 @@
+{
+  "cases": [
+    {
+      "id": "coverage",
+      "fixture": "media",
+      "requires": "linux",
+      "setup": "swath list -q media --include song -o media-inventory"
+    },
+    {
+      "id": "selected-fields",
+      "from": "coverage",
+      "stream": "stdout"
+    }
+  ]
+}

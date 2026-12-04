@@ -1,7 +1,7 @@
 # Manifest and publication
 
 The manifest identifies the schema and the rows in a committed listing or selected snapshot.
-For the source, scope and coverage of those rows, read `extensions.swath` in the [dataset profile](../dataset.md).
+For the source, scope and coverage of those rows, read `extensions.swath` in [Listing metadata](swath-metadata.md).
 
 ## What is in a dataset
 <a id="what-a-swath-dataset-is"></a>
@@ -32,25 +32,33 @@ and the separate [Go dependency pin](../internals/dependencies.md).
 
 Read `parts` in manifest order. A listing writes at most 100,000 parts, `data/part-00000.parquet`
 upward locally; a refreshed snapshot may have more entries. Every part has every column of its schema.
-Each entry gives the path, row count (`rows`), file size (`bytes`), first and last key
-(`min_key_base64` and `max_key_base64`, standard base64), and SHA-256 of the file (`sha256`).
+Swath writes a SHA-256 for every physical file, including when the format permits omission. Each Swath entry gives the path, row count (`rows`), file size (`bytes`), first and last key
+(`min_key_base64` and `max_key_base64`, canonical standard base64), and SHA-256 of the file (`sha256`).
 Compare decoded keys in unsigned byte order. Rows are in key order within each part, and every part
 starts after the previous part's last key. A committed manifest with an empty parts list represents zero rows.
+
+SeekParquet part paths are literal, root-relative, slash-separated names. Reject an empty segment,
+`.`, `..`, a leading slash, backslash, U+0000–001F or U+007F. Do not URL-decode or normalize a
+part path. For snapshot adoption, SNAPSHOT-1 reserves `CURRENT`, `manifest.json` and the `manifests/`
+namespace. Swath also rejects case-folded spellings of those first path segments.
 
 A selected manifest can be draft revision 1 or 2. In revision 2 a sliced entry carries both
 `first_row` and `file_rows`. Read `rows` rows starting at the zero-based `first_row`.
 Require `first_row >= 0`, `rows > 0` and `first_row + rows <= file_rows`.
-With neither field, read the whole file. Refuse an entry with only one.
+SeekParquet permits slices only at revision 2. With neither field, read the whole file. Refuse an entry with only one.
 The key bounds describe the selected rows. The byte size, digest and `file_rows` describe the whole file.
+Repeated references to one path must all carry range fields, agree on these whole-file facts, and select
+nonoverlapping rows in increasing file order. A slice must not divide an equal-key group.
 
 For example, renaming `f/old` to `f/new` and refreshing `f/` can leave two slices of the original
 part with patch rows between them. Reading those files in full brings back `f/old`.
 Use a [snapshot-aware reader](../../reader/README.md#the-inventory-view) for refreshed data.
-A glob assumes a committed local listing in its original layout. Any extra Parquet file under
-`data/` would contribute its rows too. Use a Parquet glob over `data/` only when the directory has
-no `CURRENT` and the manifest lists at least one part.
+A glob over `data/` works only for a committed local listing in its original layout with no
+`CURRENT`, at least one part, and exactly the matching files named in the manifest. Even one stray
+Parquet file contributes extra rows. An empty manifest needs no file scan.
 
-Schema validation checks the key declaration, every footer and each row group's first key page.
+Schema validation checks the key declaration, each distinct file's footer, and selected key pages and
+indexes, including entry bounds and slice boundaries.
 Verifying a copy also requires checking the selected manifest and hashing its physical files.
 See the [identification and validation tables and footer stamps](../dataset.md#reference-the-swath-dataset-profile).
 
