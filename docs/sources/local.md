@@ -1,112 +1,113 @@
 # Local and mounted filesystems
 
-A path lists a directory and everything below it, or a single file as its one row. Its rows are entries:
-files (every kind that is not a directory: regular files, symbolic links, devices) and directories, each
-directory's key ending in `/`. Swath walks the directory through the operating system, so a mounted share
-(NFS, SMB, a FUSE mount) lists as any directory does.
+Give Swath a directory path to list everything below it, including on NFS, SMB and FUSE mounts.
+A directory key ends in `/`. Files include regular files, symbolic links and devices.
+A single-file source produces one entry under its own name, with the same metadata as in its parent.
 
 ## The smallest command
 
-```bash
-swath du -d 1 ~/Downloads        # totals per directory, one level down
-swath list ~/Downloads | head    # every entry, as TSV in a pipe
+For a directory named `media`, print each entry's name and kind. Swath reads filesystem metadata
+as your current user. It needs no account, reads no file contents and writes no inventory.
+
+<!-- example: entries -->
+```sh
+swath list media --columns key,kind
 ```
 
-No account and no credentials: [Your first inventory](../first-inventory.md) walks through both and a saved
-inventory.
+With a file named `song`, a hard link named `copy` and an empty directory, you see both file names.
+
+<!-- example: rows -->
+```text
+key	kind
+copy	file
+empty/	dir
+song	file
+```
+
+For totals one level down, use `du` with `-d 1`. [Find where the space went](../totals.md).
 
 ## Permissions
 
-Swath needs to read the directories it walks and to stat their entries; it never opens a file's contents.
-A root directory that does not exist or cannot be opened (permissions) stops the run before anything is
-written, with exit 1 and one line on stderr (`swath: DIR: permission denied`).
+Swath needs permission to open directories and read entry attributes. A missing or inaccessible
+root stops the run before output (exit 1). On Linux, a user who cannot open the directory sees
 
-Entries below the root that cannot be read (permissions) are left out: Swath names up to five of them with
-their cause on stderr and exits 3, its last line counting them; the report's `outcome.unreadable` and the
-dataset's `coverage.unreadable` hold the count ([Troubleshooting](../troubleshooting.md#entries-could-not-be-read)).
+<!-- example: locked -->
+```console
+$ swath list locked
+stderr> swath: locked: permission denied
+```
+
+Below the root, unreadable entries make the result partial (exit 3). Stderr normally names up
+to five paths and causes. With `-q` only the error summary remains, and `-qq` suppresses it.
+Check the report's `outcome.unreadable` or the manifest's `coverage.unreadable`, restore access
+and list again. [Unreadable entries](../troubleshooting.md#entries-could-not-be-read).
 
 ## Options for this source
 
-| Option | Effect |
+| Metadata tier | When to use it |
 |---|---|
-| `--metadata names\|stat\|statx\|links` | what is read per entry: names only (no size or time), `stat` (the default), `statx`, which adds `created_at` (Linux), or `links`, which opens each entry for its link count so that `swath du` counts a hard-linked file once (Windows) |
-| `--no-dirs` | omit the directories' rows (they are still walked) |
-| `--no-link-target` | do not read symbolic links' targets |
-| `--one-file-system` | stop at a filesystem boundary; on macOS, also stop at a different volume even when its device number matches; keep the directory row; on Windows, see below |
+| `--metadata stat` (default) | Read sizes, times and available allocation. |
+| `--metadata names` | Read names and kinds. Size, time, allocation and link counts are unavailable. Size/time filters, `--allocated` and `--one-file-system` are refused. |
+| `--metadata statx` (Linux) | Request creation time where available. Some filesystems omit blocks. |
+| `--metadata links` (Windows) | Open each entry for link identity and count so totals can count a hard-linked file once. NTFS directory enumeration at the default tier can lag under another name or before a write is flushed. |
 
-`swath du` leads with the space on disk, as `du` does, and also takes `-A`, `--apparent-size` (the files'
-lengths instead), `--allocated` (require the space on disk) and `-l`, `--count-links`
-(count a hard-linked file under each of its names; by default it counts once), and `--max-inodes`, the most
-hard-linked files it remembers ([How sizes are counted](../totals.md#how-sizes-are-counted)).
+`--no-link-target` skips reading link targets. A symlink below the root is never followed.
+A symlink source pointing to a file lists the link itself. A source pointing to a directory walks that directory.
+`--no-dirs` omits directory rows while still descending. Recursive exclude globs can prune subtrees.
+Other row filters leave traversal intact. The default is four workers per available CPU, capped at 64.
+[Filter a listing](../filters.md#globs).
 
-On Linux, `--one-file-system` compares device numbers, like `du -x` and `find -xdev`;
-a bind mount on the same device is still traversed. On macOS it also checks the containing
-volume of each opened directory. A scan of `/` therefore stops at APFS Data through both
-firmlinks such as `/Users` and `/System/Volumes/Data`, even when their ordinary device numbers
-match System's. Selecting a directory on Data as the root scans that volume normally.
-A volume identity lookup failure prevents descent and counts as unreadable, not as a confirmed boundary.
-Ordinary `dev` and `inode` columns keep their original stat values. The dataset records the
-`one_file_system` filter, but does not identify individual stopped directories.
+**Directory sizes.** Apparent bytes exclude directory lengths (`st_size` on Unix).
+On-disk totals include directory allocation unless a size or time filter applies.
+A directory row carries its own size. The source directory has no row. A listing by path has no saved allocation for that root.
+A listing written from a held directory can record its device and allocation separately in
+`root_directory`. Absence means unknown. [Listing metadata](../dataset.md#the-swath-extension).
 
-On Windows a junction and a volume mount point are listed as kind `symlink`, with their target in
-`link_target` (a path such as `C:/Data`, or `//?/Volume{GUID}/` for a volume), and never walked, as a
-symbolic link is not, with or without `--one-file-system`. The option is accepted there and records the
-`one_file_system` filter, but no device or volume is compared: the walk stops only at those two kinds of
-entry. A directory the system redirects elsewhere without either (a DFS link, a folder of a network share
-the server maps to another volume) is walked like any other.
+`du` leads with on-disk bytes where available. Use `-A` (`--apparent-size`) for apparent bytes or `--allocated` to require allocation.
+With link identity and counts available, totals count hard-linked files once. Use `-l` (`--count-links`)
+to count every name. `--max-inodes` limits how many hard-linked files Swath remembers.
+[How sizes are counted](../totals.md#how-sizes-are-counted).
 
-`--no-dirs` and `--one-file-system` mark a dataset as not the whole directory (`coverage.filters` holds
-`no_dirs` or `one_file_system`). `--one-file-system` and `--allocated` need each entry's stat: they are refused
-with `--metadata names`.
+## Filesystem boundaries
 
-A SOURCE that is a file is read as the same entry in a listing of its parent: at the `--metadata` tier, and a
-symbolic link as the link (kind `symlink`, its target in `link_target`), never followed. Its key is its name.
+`-x` (`--one-file-system`) keeps the boundary directory row. On Linux it compares device numbers,
+so a same-device bind mount is traversed. On macOS it checks each opened directory's volume too.
+A failed volume lookup counts as unreadable and prevents descent. The ordinary `dev` and `inode` values stay as reported by stat.
 
-Recursive exclude globs can prevent descent into entire subtrees ([Filters](../filters.md#globs)); other row
-filters do not stop the walk. On a filesystem `--workers` defaults to 4 per CPU, at most 64.
+On macOS, walking `/` or its alias can count Data twice, through firmlinks such as `/Users` and
+through `/System/Volumes/Data`. The names in `/usr/share/firmlinks` include `/Applications`, `/Library`
+and `/private`. Hard-link deduplication cannot help. Opening `System/Volumes/Data/` on this walk
+triggers `firmlinks_counted_twice`. Pruning it or stopping with `-x` avoids the warning.
+Use Data as the root for user files and applications, and `/` with `-x` for System.
+[Commands for both volumes](../troubleshooting.md#swath-du--on-macos-shows-more-than-the-disk-holds).
+
+Windows lists junctions and volume mount points as symlinks and never descends through them.
+Targets can look like `C:/Data` or `//?/Volume{GUID}/`. Windows accepts `-x` without comparing
+volumes. DFS redirects and server-side remapping of a share can still cross volumes.
+The manifest records `no_dirs` and `one_file_system` in `coverage.filters` when selected.
+It does not identify individual stopped directories.
 
 ## Writing a dataset
 
-A directory's dataset can be written to a local directory (`-o DIR`) or to a bucket (`-o s3://...`,
-`gs://...` or `az://...` with `--work-dir DIR`; see that store's page).
-
-The output may not be the listed directory itself or contain it. A new or empty directory inside the listed
-one is accepted as the output: the walk skips it and the dataset records it in `coverage.exclusions`.
-`--overwrite` of an output inside the listed directory is refused (exit 2): write the dataset to a new
-directory outside it. A text file inside the listed directory is left out the same way, with its temporary
-and the attempt's scratch directory beside it: the rows never list the run's own output, on a first run or a
-repeat.
+Choose a sibling directory, or a supported bucket prefix with its own credentials and local work directory.
+The output cannot equal or contain the source. A new or empty output directory inside the source
+is skipped and recorded in `coverage.exclusions`. Swath refuses populated output there and refuses `--overwrite` even for a new directory (exit 2). Use a new directory outside. For text output inside the source, Swath skips the file,
+its temporary file and scratch directory on first and repeat runs. [Dataset destinations](README.md).
 
 ## Limits and known differences
 
-- A local listing keeps no journal: an interrupted one is run again, and `swath resume` does not apply.
-- On macOS a walk of `/` (including a symbolic link to it, such as `/Volumes/Macintosh HD`) reaches the Data
-  volume twice. The firmlinked directories (`/Users`, `/Applications`, `/Library`, `/private` and the others
-  `/usr/share/firmlinks` names) are the directories under `/System/Volumes/Data`, and the walk enters them by both paths: `swath list /` lists them under both names,
-  and `swath du /` counts them twice, so its total can be about twice what the disk holds. When the walk opens
-  `System/Volumes/Data/`, the warning `firmlinks_counted_twice` names the cause and the commands below. Pruning
-  that directory with `--exclude` or stopping at it with `-x` produces no warning. Its files have one link each,
-  so counting a hard-linked file once does not catch it. Size each volume as its own
-  root: `swath du -x /System/Volumes/Data` for the Data volume, which holds the users' files and the
-  installed applications, and `swath du -x /` for the system volume, which stops at Data.
-- Names that are not valid UTF-8 are listed with their exact bytes: escaped in TSV and the table, in
-  `key_base64` (with `key` null) in JSONL ([Output](../output.md#text-rows)). A dataset's `key` column is binary for the same
-  reason.
-- A directory's row carries its own size (`st_size` on Unix); `swath du` counts directories separately and
-  leaves their sizes out of its byte totals.
-- Paths longer than the system takes at once (4,096 bytes on Linux, 1,024 on macOS) are listed: such a
-  directory is opened one name at a time below the root, never following a symbolic link. A key is at most
-  32,768 bytes: an entry with a longer one is left out and counted as unreadable (the cause names
-  `passes the limit of 32768`), a directory with everything below it. A single name longer than the
-  filesystem allows (255 bytes on most) stays an error. Windows takes long paths as they are. An output
-  inside such a root, named through a symbolic link to the root rather than below its own path, stops the
-  run with an error instead of being left out of the listing.
-- A walk is not a snapshot: entries created, changed or removed while Swath walks may or may not appear. A
-  file or directory that vanishes after its parent listed it, before its stat or directory open, is no longer
-  part of the tree and does not make the listing incomplete. The report counts all such entries in `vanished`
-  and, within that total, directories (plus entries the native Linux engine could not type) in `vanished_dirs`;
-  the dataset records the latter as `coverage.vanished_dirs`. A directory moved to somewhere the walk already passed can
-  take its subtree with it, so check that count when completeness matters. A failed automount (for example,
-  under `/net` on Linux without `-x`) can return `ENOENT` and count as a vanished directory, visible in that
-  count. On Windows, a lost or replaced root remains an open error rather than counting its remaining
-  directories as vanished.
+- Restart an interrupted local listing from the beginning. It keeps no resume journal.
+- Invalid UTF-8 names retain their bytes in binary Parquet keys, escaped TSV/table names and JSONL
+  `key_base64` with null `key`. [Text rows](../output.md#text-rows).
+- Unix opens long paths one component at a time without following symlinks below the root, even past
+  4,096 bytes on Linux or 1,024 on macOS. A component exceeding the filesystem limit (often 255 bytes)
+  still fails. Windows accepts long paths directly. Keys over 32,768 bytes are unreadable
+  (`passes the limit of 32768`), including a directory's subtree. An output inside a long root
+  addressed through a symlink alias can stop the run if Swath cannot safely exclude it.
+- A walk observes entries over time. A file created or changed during the walk can appear or be missed. Vanished entries count in `vanished` without making coverage partial.
+  `vanished_dirs` includes directories and entries the native Linux engine could not type.
+  Check `coverage.vanished_dirs` for possible moved subtrees or an automount returning `ENOENT`.
+  A lost or replaced Windows root is an open error.
+
+See the [macOS volume checks of 2026-11-23](../internals/measurements.md#macos-volume-boundary-checks-2026-11-23)
+and [Windows allocation checks of 2026-11-25](../internals/measurements.md#space-on-disk-in-a-windows-directory-listing-2026-11-25).

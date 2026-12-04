@@ -1,5 +1,7 @@
 {
-  "legacy": [
-    "bash:066f861a4c3d997ac63bf7c6688e9dfa1d009229afe4188e68014a4554d1c978"
+  "cases": [
+    {"id": "entries", "fixture": "media", "requires": "unix"},
+    {"id": "rows", "from": "entries", "stream": "stdout"},
+    {"id": "locked", "fixture": "empty", "setup": "mkdir locked && chmod 000 locked", "requires": "linux", "exit": 1}
   ]
 }

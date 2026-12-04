@@ -1,0 +1,7 @@
+{
+  "generated": ["gcs-anonymous-warning"],
+  "cases": [
+    {"id": "conflict", "fixture": "empty", "requires": "sh", "exit": 2},
+    {"id": "refusal", "from": "conflict", "stream": "stderr"}
+  ]
+}

@@ -29,7 +29,7 @@ swath list vercel://store_Test123/uploads/ -o inventory
 
 Look for the `complete` verdict. Omit the prefix to list the whole store, or
 omit `-o inventory` to print rows. Supported object-store destinations use their own
-credentials. Vercel Blob is source-only. [Dataset destinations](README.md)
+credentials and require a local work directory. Vercel Blob is source-only. [Dataset destinations](README.md)
 
 ## How it lists
 
@@ -51,7 +51,8 @@ under throttling. Use `--request-rate` to cap requests for your quota. The share
 
 - The folded API has a fixed endpoint and no arbitrary pathname seek. Swath refuses
   `--endpoint-url` and `--seed-from`; under `swath diag list` it also refuses `--sequential`,
-  `--max-keys`, `--slow-split`, `--structure`, `--no-seed` and `--trace`.
+  `--max-keys`, `--slow-split`, `--structure`, `--no-seed`, `--trace`,
+  `--seed-from-tile-pages` and `--seed-from-window-rows`.
 - Swath refuses `--all-versions` (exit 2) and `--storage-class`. You can filter by pathname,
   size or modification time. See the [row schema](../dataset.md#schema-registry).
 - Swath buffers up to 64 MiB of entries and names per folder and 256 MiB across active
@@ -65,7 +66,7 @@ under throttling. Use `--request-rate` to cap requests for your quota. The share
 An interrupted dataset run keeps its published parts. Resume starts at the listing root,
 skips folders wholly before the last saved key and rereads folders on the path to it.
 It skips an earlier folder even if its name has another Unicode spelling, unlike on
-[Cloudflare R2](s3.md#cloudflare-r2). It needs no saved cursor.
+[Cloudflare R2](s3-endpoints.md#cloudflare-r2). It needs no saved cursor.
 
 Swath drops keys at or before the last saved key, including newly added blobs in that range.
 A changing store is observed over the listing interval. [What a listing covers](../results.md#observation-time)

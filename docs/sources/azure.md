@@ -1,116 +1,126 @@
 # Azure Blob Storage
 
-`az://ACCOUNT/CONTAINER[/PREFIX]`, or the same as `https://ACCOUNT.blob.core.windows.net/CONTAINER[/PREFIX]`,
-lists a container's current blobs, or those whose names start with the prefix. An account with a hierarchical
-namespace (Data Lake Storage Gen2) is listed directory by directory, and each directory is a row too.
-`--all-versions` (flat namespaces only) lists every entry: blob versions, snapshots and soft-deleted blobs beside the
-current blobs.
+Use `az://ACCOUNT/CONTAINER[/PREFIX]` or `https://ACCOUNT.blob.core.windows.net/CONTAINER[/PREFIX]`.
+Swath lists current blobs by key ranges on a flat account and directory by directory on a
+hierarchical namespace (Data Lake Storage Gen2). The latter also produces directory rows.
 
 ## The smallest command
 
-A public container of Azure Open Datasets, with no Azure account:
+This reads listing metadata under one public Azure Open Datasets prefix without an Azure account.
+Azure may charge the account for requests. Swath saves sorted Parquet locally. Anyone with access
+to the new `inventory` directory can read the names.
 
-```bash
+<!-- azure-prefix:begin -->
+```sh
+swath list az://azureopendatastorage/citydatacontainer/Crime/ --anonymous -o inventory
+```
+<!-- azure-prefix:end -->
+
+Check the closing coverage verdict. Omit the destination to print rows. For totals alone, list the prefix one level down.
+
+<!-- azure-totals:begin -->
+```sh
 swath du az://azureopendatastorage/citydatacontainer/Crime/ -d 1 --anonymous
 ```
-
-Without `--anonymous` Swath uses your Azure credentials.
+<!-- azure-totals:end -->
 
 ## Authentication and permissions
 
-**Permissions.** Permission to list the container's blobs: a SAS with the list permission, or an Entra ID
-role that includes it. `--all-versions` needs no more: Azure lists versions, snapshots and soft-deleted blobs to
-anyone who may list, anonymous callers of a public container included.
+Grant permission to list the container's blobs, for example SAS list permission or an Entra ID
+data role that allows listing. On a flat account this also permits listing versions, snapshots
+and soft-deleted blobs, including anonymously where public container listing is allowed.
 
-**Credentials,** in this order: `--anonymous`; a SAS from `--azure-sas-token`, else from the source URL's query
-(`az://account/container?sv=...&sig=...`), else `AZURE_STORAGE_SAS_TOKEN`; an account key from
-`AZURE_STORAGE_KEY` (Shared Key); else Entra ID through the Azure SDK's default chain (environment, workload
-identity, managed identity, the Azure CLI and Developer CLI logins). A SAS is never recorded or shown: the
-source is shown as `?sig=[redacted]`, and a resume needs the SAS again, by `--azure-sas-token` or
-`AZURE_STORAGE_SAS_TOKEN`. A SAS that also names a request parameter Swath sets (`comp`, `restype`, `prefix`,
-`marker` or another List Blobs parameter, in any case) is refused at startup with exit 2, naming the parameter.
-Rules shared by every object store are in [Choose a source](README.md#credentials-on-every-object-store).
+For signed requests, omit `--anonymous`. Swath uses the first available credential in this order:
 
-**Namespace detection.** Before listing, Swath checks the account's namespace. A flat namespace uses
-key ranges; a hierarchical namespace is listed directory by directory, or refused as unsupported (exit 2) with
-`--azure-refuse-hns`, which also refuses a namespace the account checks cannot tell without trying a directory
-listing. When the account checks cannot tell,
-a directory listing can establish a hierarchical namespace. Otherwise the run is refused unless
-`--azure-assume-flat` asserts a flat namespace. That assertion never overrides an affirmative hierarchical
-result. A credential refused during the check ends the run as an authentication failure (exit 1, cause
-`auth`). A busy or failing service is asked again until it answers or the run stops as stuck (exit 75).
+1. A SAS in `--azure-sas-token`, then the source URL query, then `AZURE_STORAGE_SAS_TOKEN`.
+2. Shared Key through `AZURE_STORAGE_KEY`.
+3. Entra ID through the SDK default chain, including environment, workload identity, managed
+   identity, Azure CLI and Developer CLI logins.
 
-**Hierarchical namespaces.** List a container or a directory prefix ending in `/`; a prefix that does not name
-a directory is refused before listing (exit 2). Directory rows have a
-trailing `/`; their subtrees follow them in byte order. The directory at the source root is not a row.
-These listings do not yet support resume, `--seed-from`, `--sequential`, `--max-keys`, `--all-versions` or `--trace`: each is refused before listing (exit 2).
-A large directory can be divided among workers; small directories each cost a listing request. A recursive
-`--exclude` (`dir/**`) skips the covered subtree without listing it. The run report says which listing a run
-used: `diagnostics.source.stats.namespace` is how the namespace was established, and `listing` is `tree` for a
-hierarchical one.
+Swath redacts the URL query as `?sig=[redacted]`. Supply the SAS again on resume through the flag
+or environment. A SAS containing a List Blobs parameter Swath sets (`comp`, `restype`, `prefix`,
+`marker`, among others) is refused at startup, regardless of case. Exit 2 names the parameter.
+[Shared credential rules](../reference/store-connections.md#credentials-on-every-object-store).
+
+## Namespace and scope
+
+Swath checks account information and, where applicable, filesystem properties. For current blobs,
+a directory listing can establish a hierarchical namespace if the checks are inconclusive.
+`--azure-refuse-hns` refuses a hierarchical account (exit 2) and skips this listing probe.
+An unresolved namespace needs `--azure-assume-flat` to proceed. This assertion never overrides
+a positive hierarchical result. Rejected credentials can end admission with exit 1, cause
+`auth`. Swath retries transient failures until an answer or a run limit, including the stall
+timeout (exit 75).
+
+On a hierarchical account select the container or a directory prefix ending in `/`. A partial
+name is refused (exit 2). Each listed directory has a trailing slash followed in byte order by
+its subtree. The source directory has no row. Large directories can split across workers. Small
+directories each need a listing request. Recursive excludes such as `dir/**` can skip a subtree.
+
+Hierarchical runs refuse resume, `--seed-from`, `--all-versions` and the diagnostic controls
+`--sequential`, `--max-keys` and `--trace` (exit 2). In `diagnostics.source.stats`,
+`namespace` says how Swath established the namespace and `listing: tree` identifies the directory walk.
 
 ## Options for this source
 
-Each row carries what List Blobs returns for every blob at no extra request (size, times, ETag, MD5, content
-type, blob type, access tier and its change time, archive status, last access time where the account tracks
-it, encryption, lease state, tag count). Three switches ask for more, at the cost of larger responses; they
-are part of the run's identity:
+List Blobs includes size, timestamps, ETag, MD5, content and blob types, access tier and change
+time, archive status, last access time where tracked, encryption, lease state and tag count.
+These options increase response size and are part of resume identity:
 
-| Switch | Fills | Needs |
+| Option | Columns | Permission |
 |---|---|---|
-| `--azure-fetch-metadata` | `metadata`: the user metadata as a JSON object | listing permission |
-| `--azure-fetch-tags` | `tags`: the blob index tags as a JSON object | a SAS with the `t` permission, or an Entra ID role that reads tags; never anonymous |
-| `--azure-fetch-immutability` | `immutability_policy_until`, `immutability_policy_mode`, `legal_hold` | listing permission |
+| `--azure-fetch-metadata` | `metadata` (user metadata as JSON) | List |
+| `--azure-fetch-tags` | `tags` (index tags as JSON) | List plus SAS `t` or an Entra role that reads tags. Anonymous access cannot read them. |
+| `--azure-fetch-immutability` | `immutability_policy_until`, `immutability_policy_mode`, `legal_hold` | List |
 
-Azure refuses a whole listing that asks for tags without the right to read them; Swath then stops with that
-error and names the permission. `--storage-class` filters on the access tier (`Hot`, `Cool`, `Cold`,
-`Archive`), which the dataset holds as `storage_class`. `--endpoint-url URL` replaces `https://ACCOUNT.blob.core.windows.net`, and the account is then its
-first path segment (Azurite: `--endpoint-url http://127.0.0.1:10000 --azure-assume-flat`).
+Azure refuses the entire request without tag permission. Swath stops and names the required
+permission. These optional fields stay null on hierarchical directory rows. Filter on the
+access tier (Hot, Cool, Cold, Archive) with `--storage-class`. The column is `storage_class`.
+`--endpoint-url` replaces the Blob service base and puts the account first in the request path.
+For Azurite use `http://127.0.0.1:10000` and `--azure-assume-flat`.
 
-**Every entry** (`--all-versions`, schema `swath/azure-versions/v1`). Each version, snapshot and soft-deleted
-blob is a row, with `version_id`, `snapshot`, `is_deleted`, `deleted_at` and `remaining_retention_days`;
-`is_latest` marks the row a current listing has. A name's rows are consecutive, snapshots and versions oldest
-first, the current blob last. Soft-deleted blobs exist only while the account's retention keeps them, so two
-listings days apart differ.
+Flat-account `--all-versions` writes `swath/azure-versions/v1`. Each retained version,
+snapshot or soft-deleted blob has its own row. Read `version_id`, `snapshot`, `is_deleted`,
+`deleted_at` and `remaining_retention_days`. A name's rows are consecutive, oldest versions
+and snapshots first, current blob last (`is_latest`). Soft-deleted rows expire with account
+retention. [List every version](../all-versions.md).
 
 ## Writing a dataset to Azure Blob Storage
 
-`-o az://ACCOUNT/CONTAINER/PREFIX --work-dir DIR` writes the dataset to a container; the command, what appears
-in it and how to resume and clean up are in [Writing to a bucket](../production.md#writing-to-a-bucket). What is
-Azure's own:
+Use `-o az://ACCOUNT/CONTAINER/PREFIX --work-dir DIR`. Destination authentication uses
+`--output-azure-sas-token TOKEN`, else Entra ID through `DefaultAzureCredential`.
+Source credentials and anonymous mode never carry over. Destination account keys and connection
+strings are unsupported. Make a SAS from the key. Give the destination SAS on every resume:
+it is never recorded and no environment variable substitutes for it.
 
-- **Credentials:** `--output-azure-sas-token TOKEN`, else Entra ID through `DefaultAzureCredential`, whatever
-  the source's SAS, account key or `--anonymous`; account keys and connection strings are not taken for a
-  destination (make a SAS from the key). The SAS is never recorded: give it to every `swath resume DIR`.
-- **Permissions:** read, write and delete on the container's blobs (`sp=rwd`, a container SAS `sr=c`, or an
-  account SAS for the blob service with `srt=o`); a container listing is not needed. An Entra ID identity needs
-  a data role on the container or its account, `Storage Blob Data Contributor`, or a custom role with the data
-  actions `Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read`, `.../blobs/write` (Put Blob,
-  Put Block and Put Block List) and `.../blobs/delete` (orphans); a control-plane role such as `Contributor` is
-  not enough.
-- **Endpoint:** `--output-endpoint-url` (the blob service base with the account as its first path segment) is
-  `https://ACCOUNT.blob.core.windows.net` by default, is never taken from the environment, and is fixed for the
-  run. Entra ID needs an `https://` endpoint: an emulator is reached with a SAS.
-- **Staged blocks need no rule:** blocks staged by an aborted, failed or killed upload are never a blob, and
-  the service discards them a week after the last was staged. The orphans Swath deletes are not always gone:
-  with blob soft delete on, each is kept until the account's retention period expires; with blob versioning
-  on, each becomes a previous version that stays billed until deleted, so add a lifecycle rule that deletes
-  previous versions under the dataset prefixes (`daysAfterCreationGreaterThan` on `version`).
+Grant read, write and delete on blobs. Use `sp=rwd` with a container SAS (`sr=c`), or a blob-service
+account SAS with `srt=o`. Container listing is unnecessary. For Entra ID grant Storage Blob Data
+Contributor on the account or container, or a custom data role with
+`Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read`, `…/blobs/write`
+(Put Blob, Put Block and Put Block List) and `…/blobs/delete` (orphans). Control-plane Contributor
+alone is insufficient.
+
+`--output-endpoint-url` defaults to `https://ACCOUNT.blob.core.windows.net`, ignores endpoint
+environment variables and stays fixed. A custom base takes the account as its first path segment.
+Entra ID requires HTTPS. Use a SAS for an HTTP emulator.
+
+Uncommitted blocks expire one week after the last block was staged. Deleted orphans still incur
+retention with soft delete. With versioning they become billed previous versions: configure
+`daysAfterCreationGreaterThan` on `version` under the dataset prefixes.
+[Bucket publication and cleanup](../production.md#writing-to-a-bucket).
 
 ## Limits and known differences
 
-- Hierarchical namespaces are listed directory by directory, as described above; optional metadata, tags and
-  immutability columns remain null on directory rows.
-- A hierarchical directory whose key plus its trailing `/` exceeds the Azure dataset schema
-  limit of 3,072 UTF-8 bytes is refused; its name is never truncated.
-- Azure lists names in UTF-16 order; Swath reorders them into byte order, as every other source's.
-- An `--include` with a literal prefix narrows the listing to it, as on S3 and GCS ([what narrows the
-  listing](../filters.md#what-narrows-the-listing)). When the source URL cannot carry that prefix beside its
-  SAS, Swath lists the URL as given and filters the rows, and the report says why (`invocation.narrowing`
-  `provider_declined_prefix`). For a hierarchical namespace, narrowing uses a directory boundary
-  that retains any matching directory row and skips unrelated subtrees; the row filter applies the exact include.
-- `swath resume` refuses (exit 2) a run with such an include that 0.4.0 started: 0.4.0 listed the whole source
-  URL, where Swath now lists the narrowed prefix. Finish that run with 0.4.0, or list it again.
-- The report has no cost estimate for an Azure listing.
-- `--seed-from` fails the run on a seed whose key pages end at a blob name longer than 1,024 bytes; list
-  without it ([known limits](../troubleshooting.md#known-limits)).
+Azure lists in UTF-16 order. Swath reorders to byte order. Hierarchical directory keys over
+3,072 UTF-8 bytes including the slash are refused without truncation. An include's literal prefix
+can narrow requests. If the URL cannot carry it alongside a SAS, Swath filters the original listing
+(`invocation.narrowing` = `provider_declined_prefix`). Hierarchical narrowing keeps matching directory
+rows and skips unrelated subtrees before applying the exact filter. Resuming a narrowed include
+started by 0.4.0 is refused (exit 2). Finish with 0.4.0 or start again.
+
+Swath gives no Azure cost estimate. A seed with key pages ending at names over 1,024 bytes fails:
+start a fresh listing without `--seed-from`. [Azure seed limits](../guide/known-limits.md#an-azure-seed-contains-a-long-name).
+
+The 2026-11-27 anonymous hierarchical checks covered the normal listing, small-page splits and a
+filtered directory. Versions and Azure destinations have fake-only coverage. SAS, Shared Key and
+Entra ID remain unqualified live. [All three runs and their limits](../internals/measurements.md#azure-hns-live-verification-2026-11-27).
