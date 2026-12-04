@@ -20,7 +20,8 @@ With no destination or with `-o -`, stdout carries a table on a terminal and TSV
 Use `--format` to choose. A `.tsv` or `.jsonl` destination, optionally compressed, replaces
 the named file once the listing finishes. A directory destination receives sorted Parquet parts.
 Start with a new or empty directory, or use `--overwrite` to replace a previous Swath dataset.
-A bucket destination needs a fresh prefix and its own credentials. See
+A bucket destination (`-o gs://…`, `s3://…` or `az://…`) needs `--work-dir DIR`, a fresh prefix
+and its own credentials. See
 [Choosing an output](../output.md#choosing-an-output) and [Writing to a bucket](../production.md#writing-to-a-bucket).
 
 ## Options
@@ -334,7 +335,7 @@ A bucket destination needs a fresh prefix and its own credentials. See
 - <a id="option-report"></a>[`--report FILE`](#option-report)\
   write the run report (JSON) to FILE, or - for stdout, at the end
 
-  Records the outcome and attempt ID on success or failure after flag parsing. Supply an existing parent directory or the output directory list creates. Use - only when stdout is free of rows. Final write failure exits 1. Refuses directories (exit 2). A local source itself and existing regular files or symlinks inside it are protected, including inside -o. This covers every operand, file:// URLs and recorded resume sources. An interrupted local run lacks a recorded source, so its resume can overwrite a source file. New paths and non-regular streams are allowed. Streams to multiply linked regular files are refused.
+  Written on success or failure, not when the command line does not parse. Refused before listing (exit 2): a directory; a missing parent, unless it is the -o directory list creates; - where stdout carries rows; the local source or an existing regular file or symlink inside it, even inside -o. This covers every local operand, file:// URL and recorded resume source, even on a refused command line. An interrupted local run records no readable source, so its resume can replace a source file. Non-regular streams are allowed; a stream to a multiply linked regular file is refused. Failing the final write exits 1.
 
 - <a id="option-verbose"></a>[`-v, --verbose`](#option-verbose)\
   a start line, progress records; -vv, -vvv: the request log
@@ -394,8 +395,9 @@ clip	4
 
 ## Exit status
 
-Exit 0 means the listing completed or the reader closed stdout early. Exit 3 means Swath wrote
-a partial result. For refusals, failures and interrupted runs, see [Exit codes](../reference/exit-codes.md)
+0: completed, or the reader closed stdout early. 1: failed. 2: usage error or refusal.
+3: partial result written. 74, 75, 124, 129, 130, 143: the run stopped early. An object-store
+dataset run can resume if its outcome says `resumable`. See [Exit codes](../reference/exit-codes.md)
 and [Which runs can resume](../resume-and-refresh.md#a-run-that-can-be-resumed).
 
 ## Environment

@@ -42,10 +42,7 @@ Where the line appears:
   rows to a file or a dataset. `swath du` draws the line while it lists and erases it before its table.
 - `--color auto|always|never` colors the line and the closing lines; `auto` honors `NO_COLOR`.
 
-### The progress file
-
-A dataset run (`-o DIR`) also rewrites `DIR/.swath/progress.json` every 2 seconds, for a script or a
-supervisor. Read in another terminal while the run above goes (with `jq`, if you have it; any JSON reader
+Read the same run's counters in another terminal (with `jq`, if you have it; any JSON reader
 will do):
 
 ```bash
@@ -67,17 +64,12 @@ jq '{state, rows_fetched, object_bytes, parts_written, part_age_ms, advance, thr
 }
 ```
 
-| Field | What it says |
-|---|---|
-| `state` | `listing`; `draining` once listing is done and the rows it holds are being written; `publishing`; then `done` or `failed` |
-| `rows_fetched`, `object_bytes` | rows listed so far, and the objects' total size |
-| `parts_written`, `part_age_ms` | parts published, and the time since the last one was published (or since the start) |
-| `advance` | rises whenever rows are listed or written, parts published or a resume's parts verified: flat means nothing moves ([stuck](#is-the-run-stuck)) |
-| `throttles`, `limit`, `inflight` | throttle answers so far, the request limit (it starts at `--workers` and falls when the service throttles), and requests in flight: [throttling](#throttling) |
-| `order.spill_bytes`, `order.spill_max_bytes`, `order.spill_pressure_since` | rows waiting on disk for the output, their cap, and since when listing has waited on a full cap (present only while it does): [short of disk](#disk) |
+The directory above holds a resumable run; delete it when you are done (`rm -r noaa-all`).
 
-Every field is in [Run report and progress file](reference/run-report.md#progress-file). The directory above
-holds a resumable run; delete it when you are done (`rm -r noaa-all`).
+### The progress file
+
+See [Progress file](reference/progress.md) for the sample interval, field definitions and how to
+tell whether work is moving.
 
 <a id="a-healthy-run-report"></a>
 

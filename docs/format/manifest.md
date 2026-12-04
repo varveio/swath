@@ -1,14 +1,15 @@
 # Manifest and publication
 
 The manifest identifies the schema and the rows in a committed listing or selected snapshot.
-For the source, scope and coverage of those rows, read its [Swath metadata](../dataset.md#the-swath-extension).
+For the source, scope and coverage of those rows, read `extensions.swath` in the [dataset profile](../dataset.md).
 
 ## What is in a dataset
 <a id="what-a-swath-dataset-is"></a>
 
 Swath publishes the initial `manifest.json` after every part is in place. Until that commit there is
-no dataset. A part on its own is a readable Parquet file, but it does not show that a dataset exists,
-is complete or was published.
+no dataset. After it, the dataset is exactly the rows its selected manifest's entries select; other
+files under the root are not part of it. A part on its own is a readable Parquet file, but it does
+not show that a dataset exists, is complete or was published.
 
 The initial manifest declares `format` `seekparquet`, `format_version` 0 and `draft_revision` 1.
 SeekParquet fixed draft revision 1 at `go/v0.2.0` and draft revision 2 at `go/v0.4.0`.
@@ -18,22 +19,23 @@ and the separate [Go dependency pin](../internals/dependencies.md).
 ### Select the local manifest
 
 1. If `CURRENT` is absent, open `manifest.json`, including for older listings.
-2. If `CURRENT` exists, require a regular file. Refuse directories and symlinks, including dangling links.
-   SeekParquet SNAPSHOT-2 requires 64 lowercase hexadecimal digits followed by one line feed (`\n`). Open `manifests/<sha256>.json` and check that the SHA-256
-   of its bytes equals those digits.
-3. A malformed `CURRENT`, missing snapshot or mismatched digest is refused without falling back to
-   `manifest.json`. The Go reader's `Open` and `OpenDir`, `swath show` and
-   `swath du --from-dataset` follow this selection rule.
+2. If `CURRENT` exists, SeekParquet SNAPSHOT-2 requires 64 lowercase hexadecimal digits followed by
+   one line feed (`\n`). Refuse a path that resolves to a directory or another non-regular file.
+   Swath's `OpenDir`, `swath show` and `swath du --from-dataset` also refuse a symbolic link,
+   including a dangling one. Open `manifests/<sha256>.json` and check that the SHA-256 of its
+   bytes equals those digits.
+3. A malformed `CURRENT`, a missing snapshot, a mismatched digest, or a failure to read `CURRENT`
+   stops the reader without falling back to `manifest.json`. The Go reader's `Open` and `OpenDir`,
+   `swath show` and `swath du --from-dataset` follow this selection rule.
 
 ### Read the selected entries
 
-Read `parts` in manifest order. In the initial local listing, paths run from `data/part-00000.parquet`
-upward, with at most 100,000 parts. Every part has every column of its schema. Each entry gives the
-path, row count (`rows`), file size (`bytes`), first and last key (`min_key_base64` and `max_key_base64`,
-standard base64), and SHA-256 of the file (`sha256`).
-Compare decoded key bytes. Rows are in key order within each part, and every part starts after the
-previous part's last key. A committed manifest with an empty parts list represents zero rows.
-See [Keys and order](../dataset.md#keys-and-order).
+Read `parts` in manifest order. A listing writes at most 100,000 parts, `data/part-00000.parquet`
+upward locally; a refreshed snapshot may have more entries. Every part has every column of its schema.
+Each entry gives the path, row count (`rows`), file size (`bytes`), first and last key
+(`min_key_base64` and `max_key_base64`, standard base64), and SHA-256 of the file (`sha256`).
+Compare decoded keys in unsigned byte order. Rows are in key order within each part, and every part
+starts after the previous part's last key. A committed manifest with an empty parts list represents zero rows.
 
 A selected manifest can be draft revision 1 or 2. In revision 2 a sliced entry carries both
 `first_row` and `file_rows`. Read `rows` rows starting at the zero-based `first_row`.
@@ -44,7 +46,9 @@ The key bounds describe the selected rows. The byte size, digest and `file_rows`
 For example, renaming `f/old` to `f/new` and refreshing `f/` can leave two slices of the original
 part with patch rows between them. Reading those files in full brings back `f/old`.
 Use a [snapshot-aware reader](../../reader/README.md#the-inventory-view) for refreshed data.
-Reserve Parquet globs for a nonempty, committed initial local listing in its original layout.
+A glob assumes a committed local listing in its original layout. Any extra Parquet file under
+`data/` would contribute its rows too. Use a Parquet glob over `data/` only when the directory has
+no `CURRENT` and the manifest lists at least one part.
 
 Schema validation checks the key declaration, every footer and each row group's first key page.
 Verifying a copy also requires checking the selected manifest and hashing its physical files.
@@ -56,20 +60,19 @@ See the [identification and validation tables and footer stamps](../dataset.md#r
   [run report](../reference/run-report.md).
 - `cuts.txt` follows the report and can seed a repeat listing of the same bucket. Local listings,
   Azure hierarchical namespaces, S3 folder walks (the default on Cloudflare R2) and Vercel Blob do
-  not produce it. See [The cut file](../dataset.md#the-cut-file).
+  not produce it. See [`--seed-from`](../commands/swath-list.md#option-seed-from).
 - `error.json` records an attempt that failed to commit. A committed dataset has none, a partial one
   included, except beside a dataset that an `--overwrite` run failed to replace, where it is that run's outcome.
 - `.swath/` holds the private lock, journal, unpublished parts, spill and `progress.json`. Readers
   ignore it. A [resumable run](../resume-and-refresh.md#resume-an-interrupted-run) uses that workspace.
 
-A local refresh preserves `manifest.json`. `refresh.Prepare` writes immutable manifests under
-`manifests/<sha256>.json` and patch files under `patches/<sha256>.parquet`. `refresh.SetCurrent`
-selects a manifest atomically. On rollback it first installs the initial bytes under their digest.
-
-`refresh.ClearCurrent` removes the pointer. `refresh.Prune` keeps
-`manifest.json`, `CURRENT`, its target and their referenced files, and cleans leftover `.CURRENT.*.tmp`
-files. Replacing a dataset with `--overwrite` removes `CURRENT`, `manifests/` and `patches/`.
-See the [refresh](../library.md#refresh-part-of-a-saved-listing) and
+A local refresh preserves `manifest.json`. Immutable snapshots live under `manifests/<sha256>.json`
+and patch parts under `patches/<sha256>.parquet`. Selection changes atomically. A rollback to the
+initial snapshot installs its manifest bytes under their digest before selecting it. Clearing
+`CURRENT` selects `manifest.json` again. Pruning preserves the initial and selected manifests and
+their referenced files, and removes leftover `.CURRENT.*.tmp` files in the root.
+Replacing a dataset with `--overwrite` removes `CURRENT`, `manifests/` and `patches/`.
+For the Go calls, see the [refresh](../library.md#refresh-part-of-a-saved-listing) and
 [pruning rules](../library.md#prune-a-listings-snapshots).
 
 ## A dataset in a bucket

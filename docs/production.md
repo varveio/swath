@@ -94,20 +94,8 @@ and `swath show DIR`, given the work directory, prints the dataset's summary.
 
 ### What appears in the bucket, and when
 
-- **During the run**, parts appear under `PREFIX/data/RUN/ATTEMPT/` as they close. There is no
-  `PREFIX/manifest.json` yet, so the prefix holds no dataset: a reader that finds no manifest must not read
-  the parts.
-- **At the end**, the run creates `PREFIX/manifest.json`, only if it is absent: that creation is the commit,
-  and the dataset exists from then on. `run.json` and, for an object-store source, `cuts.txt` follow beside
-  it. The uploads happen inside the run, so the bucket's bandwidth is part of its wall time.
-- **Readers** take the parts from the manifest, never from a listing of `data/`
-  ([a dataset in a bucket](dataset.md#a-dataset-in-a-bucket)).
-- **One prefix per run.** A prefix that already holds a `manifest.json` is refused before the run starts
-  (exit 2), as are `--overwrite` and a prefix that overlaps the listed source: a dataset in a bucket is never
-  replaced. Write each run to a dated prefix and let readers find the newest by its manifest.
-- **Two runs, one prefix.** Two runners sharing one work directory are refused by its lock. Two work
-  directories writing one prefix race at the commit and exactly one wins; the other exits 1 (`lost_race`) and
-  deletes its parts.
+See [A dataset in a bucket](format/manifest.md#a-dataset-in-a-bucket) for when readers can open the
+listing and what happens if two writers use the same prefix.
 
 ### Interrupted, then resumed
 

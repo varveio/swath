@@ -200,8 +200,8 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 
 	def(cli.Flag{Name: "report", Value: cli.Text(&o.report), Metavar: "FILE", Group: cli.GroupReporting,
 		Usage: "write the run report (JSON) to FILE, or - for stdout, at the end",
-		Long: "Records the outcome and attempt ID on success or failure after flag parsing. Supply an existing parent directory or the output directory list creates. Use - only when stdout is free of rows. Final write failure exits 1. " +
-			"Refuses directories (exit 2). A local source itself and existing regular files or symlinks inside it are protected, including inside -o. This covers every operand, file:// URLs and recorded resume sources. An interrupted local run lacks a recorded source, so its resume can overwrite a source file. New paths and non-regular streams are allowed. Streams to multiply linked regular files are refused."})
+		Long: "Written on success or failure, not when the command line does not parse. Refused before listing (exit 2): a directory; a missing parent, unless it is the -o directory list creates; - where stdout carries rows; the local source or an existing regular file or symlink inside it, even inside -o. " +
+			"This covers every local operand, file:// URL and recorded resume source, even on a refused command line. An interrupted local run records no readable source, so its resume can replace a source file. Non-regular streams are allowed; a stream to a multiply linked regular file is refused. Failing the final write exits 1."})
 	o.term.register(f)
 
 	o.spillCompress = true

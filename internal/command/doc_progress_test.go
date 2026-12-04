@@ -6,7 +6,7 @@ package command
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -17,9 +17,11 @@ func TestDocsProgressExample(t *testing.T) {
 	if stdout := runMediaExample(t, args); stdout != "" {
 		t.Fatalf("quiet dataset listing wrote %q to stdout", stdout)
 	}
-	docBlock(t, page, "example-command", "sh", "swath "+strings.Join(args, " ")+"\n")
+	const filter = "{object_bytes, parts_written, rows_fetched, rows_retained, state}"
+	const progressFile = "media-inventory/.swath/progress.json"
+	docBlock(t, page, "example-command", "sh", "swath "+strings.Join(args, " ")+"\njq -S '"+filter+"' "+progressFile+"\n")
 
-	b, err := os.ReadFile(filepath.Join("media-inventory", progressName))
+	b, err := os.ReadFile(progressFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,5 +46,13 @@ func TestDocsProgressExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	docBlock(t, page, "example-sample", "json", string(excerpt)+"\n")
+	out, err := exec.CommandContext(t.Context(), "jq", "-S", filter, progressFile).Output()
+	if err != nil {
+		t.Fatalf("jq: %v", err)
+	}
+	projected := strings.ReplaceAll(string(out), "\r\n", "\n")
+	if want := string(excerpt) + "\n"; projected != want {
+		t.Fatalf("jq printed %q, want %q", projected, want)
+	}
+	docBlock(t, page, "example-sample", "json", projected)
 }

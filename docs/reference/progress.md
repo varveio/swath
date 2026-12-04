@@ -20,7 +20,8 @@ Reopen the path for each sample. Terminal progress samples the same counters. A 
 
 A run that started listing writes a final sample before releasing the directory. An attempt refused
 before listing leaves the previous sample in place. Check the attempt ID before acting on a final
-state. A killed process can leave a fresh-looking `listing` sample indefinitely. Check the
+state. A killed process leaves its last `listing`, `draining` or `publishing` sample, with an
+`as_of` that stops advancing. Check the
 [exit status and outcome](exit-codes.md#the-outcome-of-record) if samples stop.
 
 ## Rows, parts and liveness
@@ -48,8 +49,8 @@ tell you how much work a resume would repeat.
 |---|---|
 | `http_attempts`, `retries` | HTTP attempts sent and retry-loop repetitions. A credential wait can cause a retry before any HTTP attempt. |
 | `throttles`, `timeouts` | Throttle and timeout failures. Timeouts include credential waits before HTTP accounting starts. |
-| `inflight`, `limit` | Current attempts in flight and adaptive concurrency limit (0 without a limiter). |
-| `cost_usd`, `rate_per_1k_usd` | Estimated request cost and its reference rate per 1,000 attempts. Absent without a known tariff, including Azure Blob and custom endpoints. |
+| `inflight`, `limit` | Current attempts in flight and adaptive concurrency limit (starts at `--workers`, falls when the service throttles). Diagnostic slow start begins at the smaller of 4 and `--workers`. The limit is 0 without a limiter. |
+| `cost_usd`, `rate_per_1k_usd` | `http_attempts` priced at the service's reference list rate, and that rate per 1,000 attempts. Absent without a known tariff, including Azure Blob and custom endpoints. |
 | `mutex_wait_ns`, `max_mutex_hold_ns` | Total wait and longest hold for the range engine's decision mutex, in nanoseconds. |
 
 Each `peak_` member is its corresponding counter's high-water mark during this invocation.
@@ -65,17 +66,18 @@ Each `peak_` member is its corresponding counter's high-water mark during this i
 | `order.publish_waiters`, `order.peak_publish_waiters` | Workers still listing a range, waiting to publish rows against a full budget. |
 | `order.admission_waiters`, `order.peak_admission_waiters` | Workers waiting to claim a queued range because the budget and spill space are in use. |
 | `order.idle_workers`, `order.peak_idle_workers` | Workers with no queued range to list. |
-| `order.spill_pressure_since` | Start of a wait on refused spill, present only while listing workers wait to publish or claim work. A wait that recurs within 30 seconds keeps its start. After two minutes Swath emits the [spill pressure event](log-events.md). |
+| `order.spill_pressure_since` | Start of a wait on refused spill, present only while listing workers wait to publish or claim work. A wait that recurs within 30 seconds keeps its start. After two minutes Swath emits the [`spill_pressure` event](log-events.md). |
 | `order.spill_max_bytes`, `order.spill_reserve_bytes` | Current spill cap and reserved free space (0 means no reserve). The default cap can rise when the disk grows. |
 
 ## Example
 
 Suppose `media/` contains one four-byte file and one empty directory. This writes a listing to a
-new sibling directory.
+new sibling directory and prints five members of its final progress sample.
 
 <!-- example-command:begin -->
 ```sh
 swath list media -q -o media-inventory
+jq -S '{object_bytes, parts_written, rows_fetched, rows_retained, state}' media-inventory/.swath/progress.json
 ```
 <!-- example-command:end -->
 
@@ -94,6 +96,7 @@ empty directory contributes one fetched row. This first attempt has no retained 
 ```
 <!-- example-sample:end -->
 
-Use the [run report](run-report.md#run-report) for committed row counts across attempts and the
-[manifest](../format/manifest.md) for publication and coverage. Even a committed listing can have
-unreadable entries. Read the coverage verdict before using its counts as whole-source totals.
+Use the [run report](run-report.md#run-report) for committed row counts across attempts, the
+[manifest](../format/manifest.md) for publication and [Swath metadata](../dataset.md#the-swath-extension)
+for coverage. Even a committed listing can have unreadable entries. Read the coverage verdict
+before using its counts as whole-source totals.
