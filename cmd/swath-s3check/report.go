@@ -22,7 +22,7 @@ import (
 // the run has already scrubbed.
 const (
 	pageURL   = "https://swath.varve.io/docs/sources/s3-compatible"
-	checksURL = "https://swath.varve.io/docs/sources/s3check#the-checks"
+	checksURL = "https://swath.varve.io/docs/reference/s3check#the-checks"
 	repoURL   = "https://github.com/varveio/swath"
 
 	// shownFindings is how many findings a check's section lists, worst

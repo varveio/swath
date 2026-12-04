@@ -4,7 +4,7 @@ Choose an adjustment from a completed run's report or two progress samples from 
 
 ## Before you begin
 
-Start at the provider's default. S3, GCS and flat Azure normally use 64 workers. Vercel Blob defaults to four. A local walk defaults to four per CPU, capped at 64. Keep the default on a small runner until you have its peak memory and output rate. The one-core sorted runs were CPU- and disk-bound. Peak memory on a one-vCPU, 1–2 GB host has not been established by the larger-machine runs. [Machines, builds and worker comparisons](../internals/measurements.md#workers-one-core-and-the-study-harness-through-the-fake)
+Start at the provider's default. S3, GCS and flat Azure normally use 64 workers. Vercel Blob defaults to four. A local walk defaults to four per CPU, capped at 64. Keep the default on a small runner until you have its peak memory and output rate. The one-core sorted runs were CPU- and disk-bound. Peak memory on a one-vCPU, 1–2 GB host has not been established by the larger-machine runs. [Compare measured runs](../measurements/listing-runs.md) and [worker trials](../internals/measurements.md#workers-one-core-and-the-study-harness-through-the-fake)
 
 <a id="workers"></a><a id="throttling"></a>
 
@@ -12,7 +12,7 @@ Start at the provider's default. S3, GCS and flat Azure normally use 64 workers.
 
 Inspect `requests.throttles`, `timings.wall_ms` and `process.peak_rss_bytes` in the report. While listing, compare `inflight` and `limit` in successive progress samples. A 429 or S3 503 SlowDown costs retries and time. On S3, GCS and Azure the adaptive limit falls under sustained throttling and rises again with usable answers. A few throttles with the limit near the worker count need no intervention.
 
-Cap `--request-rate` below your share of a shared quota. Lower `--workers` if the store consistently throttles there. When the limit stays at one or two for minutes, try `--no-adaptive-limit` with a fixed request rate. Key-space probes can then run alongside the workers, taking in-flight requests above the worker count. After ten seconds of repeated failures without any usable answer, look for the [request warning](../troubleshooting.md#a-warning-repeats-about-failing-requests).
+Cap `--request-rate` below your share of a shared quota. Lower `--workers` if the store consistently throttles there. When the limit stays at one or two for minutes, try `--no-adaptive-limit` with a fixed request rate. Key-space probes can then run alongside the workers, taking in-flight requests above the worker count. After ten seconds of repeated failures without any usable answer, look for the [request warning](troubleshoot-a-run.md#a-warning-repeats-about-failing-requests).
 
 A loopback service returning S3 SlowDown on 30 % of requests drove the limit from two to one in ten-second samples. The 2,000,000-object listing took 1m18s with 3,479 calls, 1,062 throttles and 1,062 retries. [Samples, closing statistics and conditions](../examples/testdata/evidence/large-runs/slowdown.txt)
 

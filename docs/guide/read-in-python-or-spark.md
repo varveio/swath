@@ -6,7 +6,7 @@ Read file names and lengths into a data frame and find the largest regular files
 
 ## Before you begin
 
-Use pandas with pyarrow, or a PySpark session with access to the listing on every executor. Start with a local Swath dataset such as `media-inventory` from [Your first inventory](../first-inventory.md). This directory contains sorted Parquet parts and a committing SeekParquet manifest with a registered schema and Swath metadata. Keep the dataset stable while reading. The pandas example loads the selected columns into memory.
+Use pandas with pyarrow, or a PySpark session with access to the listing on every executor. Start with a local Swath dataset such as `media-inventory` from [Your first inventory](../first-inventory.md). Keep the dataset stable while reading. The pandas example loads the selected columns into memory.
 
 ## 1. Confirm the layout and coverage
 
@@ -92,7 +92,7 @@ Use `Path("largest.sql").read_text()` for the SQL string in the example’s `spa
 
 ## Check it worked
 
-The frame contains three file names, including both hard links. The 12-byte cover sorts first. A local key that cannot be decoded still has its original bytes in the frame. An object-store key is already text and its schema has no local file-kind column. [Row schemas](../dataset.md#schema-registry).
+The frame contains three file names, including both hard links. The 12-byte cover sorts first. A local key that cannot be decoded still has its original bytes in the frame. An object-store key is already text and its schema has no local file-kind column. [Row schemas](../format/schemas.md#schema-registry).
 
 ## Next
 

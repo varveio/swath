@@ -141,7 +141,7 @@ See [the frontier window](../internals/ordering.md#the-frontier-window).
 |---|---|
 | `runs`, `completed`, `remembered`, `dropped` | Stretches of rows read, prefixes or objects complete inside one stretch (or a finished local directory), and those remembered or dropped. The view keeps the largest 100 of each depth and those with hard links. |
 | `pruned`, `partial` | Previously remembered entries displaced by 100 larger peers, and entries cut by a range boundary and summed across stretches. |
-| `depth_kept`, `lowered` | Deepest level kept after exceeding `output.totals.max_prefixes`. Otherwise −1 and false. This object appears only when the [terminal view](../commands/swath-du.md#the-view) was drawn. |
+| `depth_kept`, `lowered` | Deepest level kept after exceeding `output.totals.max_prefixes`. Otherwise −1 and false. This object appears only when the [terminal view](../totals.md#the-view) was drawn. |
 
 ## History and profiles
 

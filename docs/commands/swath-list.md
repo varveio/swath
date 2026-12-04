@@ -14,7 +14,7 @@ swath ls SOURCE [OPTIONS]
 ## Description
 
 Swath lists metadata in ascending key-byte order. SOURCE can be a [bucket or prefix, a directory,
-or a single file](swath.md#source). Store listings make billable requests. Requester-pays buckets charge the requester.
+or a single file](../sources/README.md#choose-a-source). Store listings make billable requests. Requester-pays buckets charge the requester.
 
 With no destination or with `-o -`, stdout carries a table on a terminal and TSV in a pipe.
 Use `--format` to choose. A `.tsv` or `.jsonl` destination, optionally compressed, replaces
@@ -22,7 +22,7 @@ the named file once the listing finishes. A directory destination receives sorte
 Start with a new or empty directory, or use `--overwrite` to replace a previous Swath dataset.
 A bucket destination (`-o gs://…`, `s3://…` or `az://…`) needs `--work-dir DIR`, a fresh prefix
 and its own credentials. See
-[Choosing an output](../output.md#choosing-an-output) and [Writing to a bucket](../production.md#writing-to-a-bucket).
+[Choosing an output](../output.md#choosing-an-output) and [Writing to a bucket](../guide/write-to-a-bucket.md#writing-to-a-bucket).
 
 ## Options
 

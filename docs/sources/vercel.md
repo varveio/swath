@@ -54,12 +54,12 @@ under throttling. Use `--request-rate` to cap requests for your quota. The share
   `--max-keys`, `--slow-split`, `--structure`, `--no-seed`, `--trace`,
   `--seed-from-tile-pages` and `--seed-from-window-rows`.
 - Swath refuses `--all-versions` (exit 2) and `--storage-class`. You can filter by pathname,
-  size or modification time. See the [row schema](../dataset.md#schema-registry).
+  size or modification time. See the [row schema](../format/schemas.md#schema-registry).
 - Swath buffers up to 64 MiB of entries and names per folder and 256 MiB across active
   folders. Exceeding either limit stops the run with `folder_limit`; it never reports a truncated
   inventory as complete. Each in-flight
   response adds up to 16 MiB of body plus decoder buffers and strings. Lower `--workers`
-  to reduce concurrent responses. The report records HTTP activity and `tree.*` counters. See [folder-limit failures](../troubleshooting.md#the-listing-stopped-with-protocol-omitted_keys-or-folder_limit).
+  to reduce concurrent responses. The report records HTTP activity and `tree.*` counters. See [folder-limit failures](../guide/troubleshoot-a-run.md#the-listing-stopped-with-protocol-omitted_keys-or-folder_limit).
 
 ## Resume
 
@@ -88,38 +88,6 @@ folded page order across cursors have only been tested against fakes. The live c
 not establish how overwrites affect the reported time, or memory usage or speed on large flat stores.
 [Private-store run and its limits](../internals/measurements.md#vercel-blob-conformance-2026-11-27)
 
-## To move: docs/format/swath-metadata.md
+- <a id="dataset-and-metadata"></a>[Read the metadata for a Vercel listing](../format/swath-metadata.md#dataset-and-metadata).
 
-### Dataset and metadata
-
-The schema is [`swath/vercel-objects/v1`](../dataset.md#schema-registry): `key`,
-`size`, `last_modified` and `etag`. `last_modified` preserves the list API's
-`uploadedAt` value, normalized to UTC microseconds. This mapping follows Vercel's
-[SDK `get()` implementation](https://github.com/vercel/storage/blob/bf0c1c5446618fe86d67a9297cd21a58eb9a7274/packages/blob/src/get.ts#L242-L264),
-which exposes the HTTP `Last-Modified` header as `uploadedAt`. Swath keeps the list
-value's finer precision rather than substituting the HTTP header's whole seconds.
-This does not establish
-a separate creation time, nor a guarantee that metadata-only operations advance
-this value. Overwrite behavior has not been independently qualified live.
-
-Size, pathname and modification-time filters work on the reported values;
-`--storage-class` is refused because Vercel supplies no storage class. The ETag
-is opaque. URLs and synthetic folder rows are omitted.
-
-Datasets can be written to a local directory or an existing supported object-store
-destination. Vercel Blob itself is not an output destination. `du` works both on
-the live source and on a saved dataset; its newest time uses `last_modified`.
-Storage class remains unavailable in the saved inventory view.
-
-## To move: docs/go/object-stores.md
-
-### In the Go library
-
-A Go program can open a store with `vercel.Open` (package `github.com/varveio/swath/source/vercel`) or
-`source.Open(ctx, "vercel://store_ID", ...)`, with the token in `vercel.Options` or in `BLOB_READ_WRITE_TOKEN`,
-and page, look up and walk it, or refresh a prefix of a saved listing
-([The Go library](../library.md#vercel-blob)). A walk and a refresh use the folder walk above. A page sorts a
-level that one answer of 1,000 entries holds and refuses a longer level that Vercel lists out of byte order; a
-lookup is a folded listing with the key as the prefix, since Vercel reads a blob's metadata by its URL, not its
-pathname. Neither the page order across cursors, a partial (not `/`-ending) prefix on a folded page, nor a lookup
-has been checked against a live store yet: only against a fake of the list API.
+- <a id="in-the-go-library"></a>[Page, look up or walk a store from Go](../go/object-stores.md#in-the-go-library).

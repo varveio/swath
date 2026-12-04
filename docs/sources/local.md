@@ -61,12 +61,12 @@ Other row filters leave traversal intact. The default is four workers per availa
 On-disk totals include directory allocation unless a size or time filter applies.
 A directory row carries its own size. The source directory has no row. A listing by path has no saved allocation for that root.
 A listing written from a held directory can record its device and allocation separately in
-`root_directory`. Absence means unknown. [Listing metadata](../dataset.md#the-swath-extension).
+`root_directory`. Absence means unknown. [Listing metadata](../format/swath-metadata.md#the-swath-extension).
 
 `du` leads with on-disk bytes where available. Use `-A` (`--apparent-size`) for apparent bytes or `--allocated` to require allocation.
 With link identity and counts available, totals count hard-linked files once. Use `-l` (`--count-links`)
 to count every name. `--max-inodes` limits how many hard-linked files Swath remembers.
-[How sizes are counted](../totals.md#how-sizes-are-counted).
+[How sizes are counted](../concepts/sizes.md#how-sizes-are-counted).
 
 ## Filesystem boundaries
 
@@ -98,7 +98,7 @@ its temporary file and scratch directory on first and repeat runs. [Dataset dest
 
 - Restart an interrupted local listing from the beginning. It keeps no resume journal.
 - Invalid UTF-8 names retain their bytes in binary Parquet keys, escaped TSV/table names and JSONL
-  `key_base64` with null `key`. [Text rows](../output.md#text-rows).
+  `key_base64` with null `key`. [Text rows](../reference/text-rows.md#text-rows).
 - Unix opens long paths one component at a time without following symlinks below the root, even past
   4,096 bytes on Linux or 1,024 on macOS. A component exceeding the filesystem limit (often 255 bytes)
   still fails. Windows accepts long paths directly. Keys over 32,768 bytes are unreadable

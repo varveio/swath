@@ -2,7 +2,7 @@
 
 A local or mounted directory supports dataset output and direct `du` summaries. A local
 `list` prints text rows or writes a dataset; local scans do not resume. Mounted shares use the operating system's
-filesystem API. [Object-store request controls](../../sources/README.md#object-store-requests) do not
+filesystem API. [Object-store request controls](../../reference/store-connections.md#object-store-requests) do not
 apply to this provider; metadata and platform limits are described below.
 
 A range is a directory. Its entries are sorted by key, where a directory's key is `prefix/name/` and anything
@@ -214,7 +214,7 @@ is submitted, even if submission returns an error.
   is resumable.
 - **The library's live source** (`OpenLive`; the public package `local`, Linux, macOS and Windows,
   `listing.ErrUnsupported` elsewhere). A `live.Store` over a held root, for `source.Source`'s `Page`,
-  `Lookup` and `Walk` ([library](../../library.md#a-local-directory)). Its location, which page tokens are bound to, is
+  `Lookup` and `Walk` ([library](../../go/local-directories.md#a-local-directory)). Its location, which page tokens are bound to, is
   the root's device and inode on Unix or volume serial and file index on Windows. If Windows reports a zero
   file index, tokens are bound to that open alone. Windows treats a component that cannot round-trip through
   UTF-16 as missing and preserves unpaired surrogates encoded as WTF-8. Windows pages use private

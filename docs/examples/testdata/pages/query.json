@@ -52,24 +52,6 @@
       "fixture": "continue",
       "requires": "duckdb",
       "stdout": "name,size\n\"with\ttab\",3\nraw\\xff,2\nslash\\name,1\n"
-    },
-    {
-      "id": "coverage-sql",
-      "fixture": "media",
-      "requires": "duckdb",
-      "setup": "swath list media -q -o inventory"
-    },
-    {
-      "id": "coverage-sql-rows",
-      "from": "coverage-sql",
-      "stream": "stdout"
-    },
-    {
-      "id": "verify-initial",
-      "fixture": "media",
-      "requires": "linux",
-      "setup": "swath list media -q -o inventory",
-      "stdout": "data/part-00000.parquet: OK\n"
     }
   ]
 }

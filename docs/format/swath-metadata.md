@@ -104,13 +104,4 @@ its keys were absent during its read. Refreshing an object-store prefix covers a
 that prefix. Refreshing a local directory `f/` covers the exact key `f` and all keys starting with
 `f/`. For each ancestor directory `p/`, the exact keys `p` and `p/` are dated by its own lookup.
 The Go result reports the publication time and the ranges replaced by that call. See the
-[refresh procedure](../library.md#refresh-part-of-a-saved-listing).
-
-## To move: docs/sources/vercel.md
-
-A Vercel listing stores real pathnames (including slash-suffixed blobs), size, reported upload time as
-`last_modified`, and an opaque ETag. It omits virtual folders and URLs. Size, pathname and time filters
-apply to those reported values. The live and saved totals use `last_modified` for the newest time.
-Vercel has no storage class, so the live listing refuses `--storage-class` and saved views lack that field.
-A Vercel source can write locally or to a supported bucket destination. Vercel itself is source-only.
-See [Vercel row semantics](schemas.md#vercel) and [Vercel Blob](../sources/vercel.md).
+[refresh procedure](../go/refresh-a-prefix.md#refresh-part-of-a-saved-listing).

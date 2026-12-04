@@ -65,9 +65,12 @@ body including its final newline. Each fingerprint permits one occurrence on thi
 A changed or new fence needs a case. Remove the fingerprint when migrating or deleting
 the old fence. An existing fence can gain a case before its page is edited by moving its
 fingerprint into the case's `digest` field. The suite reports legacy fences separately.
-The frozen baseline bounds each page’s original occurrences. All legacy fences must
-have migrated when the last planned page lands.
+All published pages now use cases or generated comparisons. The harness retains the original
+fingerprint and word-allowance ledgers as migration baselines. Neither grants a current exception.
+The cutover checks reject any active legacy fence or allowance.
 
+
+Package D owns the bucket examples in `docs/examples/bucket_pages_test.go`. `TestDocsBucketPages` runs the marked commands against isolated source and destination servers, interrupts a listing after a durable part and compares the recovered rows. The per-page JSON names the blocks. Additional per-page stream, status and endpoint expectations live in `testdata/bucket/`. These tests need store state and fault injection beyond the shell fixtures.
 
 The copied-prefix case includes a valid, unlisted Parquet file. The selected manifest
 determines the total. For a sliced snapshot, use the existing refresh fixture that

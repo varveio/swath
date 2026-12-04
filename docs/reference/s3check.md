@@ -164,7 +164,7 @@ The receipt masks the endpoint's account labels: put them back.
 
 ## What the columns check
 
-Swath relies on each of these when it lists a store ([how](../sources/s3.md#s3-compatible-stores)).
+Swath relies on each of these when it lists a store ([how](../sources/s3-endpoints.md#s3-compatible-stores)).
 
 - **Keys and order** (`key-charset`, `order-prefix-key`, `order-unnormalized`, `prefix-raw-bytes`,
   `nfd-nfc-distinct`, `prefix-invalid-utf8`, `encoding-roundtrip`, `order-random`). Keys are listed in ascending

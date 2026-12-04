@@ -43,9 +43,9 @@ gzip -dc rows.tsv.gz
 
 The filename chooses TSV or JSONL and optional gzip or Zstandard compression. The same column selection and order apply. A compatible explicit format is allowed. To compress stdout, pipe it to a compressor. Inside a local source Swath excludes the output, its temporary file and its scratch directory. [Text row formats](reference/text-rows.md).
 
-Choose JSONL or TSV for a one-pass export. To record coverage and query the rows repeatedly, save a Swath dataset: sorted Parquet parts and a committing manifest with a registered schema and Swath metadata in the [SeekParquet format](dataset.md).
+Choose JSONL or TSV for a one-pass export. To record coverage and query the rows repeatedly, save a [Swath dataset](dataset.md).
 
-A directory destination receives the dataset; a fresh S3, GCS or Azure Blob destination prefix also needs a local `--work-dir` for spill and run metadata. Only supported dataset runs can resume. A destination whose final component ends in `.parquet` (case-insensitive) is refused unless you add a trailing separator to select a directory explicitly. This applies to local and bucket destinations and to the directory named by `swath resume`. A file or device such as `/dev/null` cannot be a dataset directory (exit 2): rows to stdout need no `-o`, and `swath du` counts without writing. [Write a dataset to a bucket](production.md#writing-to-a-bucket).
+A directory destination receives the dataset; a fresh S3, GCS or Azure Blob destination prefix also needs a local `--work-dir` for spill and run metadata. Only supported dataset runs can resume. A destination whose final component ends in `.parquet` (case-insensitive) is refused unless you add a trailing separator to select a directory explicitly. This applies to local and bucket destinations and to the directory named by `swath resume`. A file or device such as `/dev/null` cannot be a dataset directory (exit 2): rows to stdout need no `-o`, and `swath du` counts without writing. [Write a dataset to a bucket](guide/write-to-a-bucket.md#writing-to-a-bucket).
 
 ## Check it worked
 

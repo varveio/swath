@@ -20,7 +20,7 @@ to N levels below SOURCE, including children in each parent's total. An explicit
 <a id="totals-from-a-saved-dataset"></a>
 
 With `--from-dataset DIR`, Swath reads the selected local dataset and can draw the same view
-without listing the original source. See [Totals from a saved dataset](../totals.md#totals-from-a-saved-dataset).
+without listing the original source. See [Totals from a saved dataset](../guide/total-a-listing.md#totals-from-a-saved-dataset).
 
 ## Options
 
@@ -366,8 +366,8 @@ The figures line below the tree gives the total and,
 where available, the other byte measure. Folding affects only the display. The total includes
 even the smallest entries. `TZ` sets the zone and `--color` and `NO_COLOR` control color.
 `-q` suppresses the figures line. See
-[how sizes are counted](../totals.md#how-sizes-are-counted) and
-[how to draw the view from Go](../library.md#draw-the-view-as-swath-du-does).
+[how sizes are counted](../concepts/sizes.md#how-sizes-are-counted) and
+[how to draw the view from Go](../go/summarize-a-walk.md#draw-the-view-as-swath-du-does).
 
 The [2026-12-04 manual](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/totals.md#the-view)
 preserves this view of a public NOAA prefix on a terminal 100 columns wide and 24 lines high.
@@ -465,5 +465,5 @@ See [swath(1)](swath.md#environment) and [Sources](../sources/README.md).
 
 ## See also
 
-[`swath list`](swath-list.md), [`swath show`](swath-show.md), [Output](../output.md#du-rows),
+[`swath list`](swath-list.md), [`swath show`](swath-show.md), [Output](../reference/du-rows.md#du-rows),
 [Filters](../filters.md), [Sources](../sources/README.md)

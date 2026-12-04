@@ -2,6 +2,8 @@
 
 Use the schema ID in the selected manifest to decode the parts of a Swath dataset.
 
+In terminal version listings, the table shows the version ID (empty for an Azure snapshot), latest state and, on S3, delete-marker state in wire order. [Text row formats](../reference/text-rows.md).
+
 ## Schema registry
 
 The manifest's `schema_id`, which `swath show` prints on its storage line, says what a row is and which columns
@@ -145,17 +147,8 @@ Under `--metadata names` the stat columns are null. A held directory may supply 
 The root has no row, including when a program supplied `HeldRoot.Prefix`. To sum apparent file bytes,
 exclude `kind = 'dir'`. Summing every row includes directory lengths. For space on disk, include
 directory allocations. SQL counts a hard-linked file once per name.
-See [File sizes and hard links](../totals.md#how-sizes-are-counted).
+See [File sizes and hard links](../concepts/sizes.md#how-sizes-are-counted).
 
 A null size or time is unknown. A sum that skips unknown sizes gives a lower bound. If all sizes
 are null, as with the names tier, SQL returns null. Count missing values alongside an aggregate, as
 Swath does with `size_missing`. A maximum skips missing dates too.
-
-## To move: docs/concepts/sizes.md
-
-### Compare a SQL sum with saved totals
-
-With size or time filters Swath omits directory blocks from its on-disk total. Saved Swath totals
-count a hard-linked file once when the dataset records its links through `nlink`, `dev` and `inode`.
-On Windows without the links tier every name counts. With `--count-links`, saved totals count every
-name on every platform, as SQL does for the same filters and known sizes.

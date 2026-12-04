@@ -107,7 +107,7 @@ Entra ID requires HTTPS. Use a SAS for an HTTP emulator.
 Uncommitted blocks expire one week after the last block was staged. Deleted orphans still incur
 retention with soft delete. With versioning they become billed previous versions: configure
 `daysAfterCreationGreaterThan` on `version` under the dataset prefixes.
-[Bucket publication and cleanup](../production.md#writing-to-a-bucket).
+[Bucket publication and cleanup](../guide/write-to-a-bucket.md#writing-to-a-bucket).
 
 ## Limits and known differences
 

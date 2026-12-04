@@ -9,8 +9,7 @@ that affects the rows their program returns.
 ## Page kinds
 
 Choose one job per page. The manifest lists the leaves in navigation order, with a model
-for each kind. A planned page enters discovery when its file lands. At integration, mark
-it published so its removal fails the check. A model needs independent reader review.
+for each kind. Mark each manual page published. Its source, sidebar entry and fixtures share the same path. A model needs independent reader review.
 [Manual pages](manual-pages.tsv)
 
 Use the [package writer brief](ops/dev/manual-writer-brief.md) for fixture paths,
@@ -267,13 +266,9 @@ published guidance.
 ## Checks
 
 The fast docs tests check relative links, anchors, page budgets and required sections.
-The site check compares the actual HTML pages with the manifest. Old budget exceptions
-carry their measured counts. Lower the count as a page shrinks and remove the exception
-as soon as it meets the limit. Preserve old headings or their explicit aliases. During
-migration, keep material awaiting its owner under a final “To move” heading naming the
-destination path. Keep the old bookmark on the passage it names, including parked
-passages. Leave a pointer when the definition moves. Consult the fragment ledger before
-linking to a sibling. Clear all parked sections by cutover.
+The site check compares the actual HTML pages with the manifest. Every page must meet its kind’s limits.
+Preserve an old bookmark beside a link to its new owner. The legacy route fixture maps
+that bookmark to its destination on the website. Link directly to the owner in new text.
 
 The docs tier runs the built command against the displayed source. Mark new fences and
 put cases in the fixture named for the page. Use the media tree for local examples and a
@@ -282,7 +277,7 @@ The [example fixture conventions](examples/testdata/README.md) give the marker, 
 evidence and execution tiers. Leave schema tables and navigation pages free of artificial
 examples. Check their registry rows and links directly.
 
-Declare the runtime and the job that supplies it. Retire the old fingerprint. Say what
+Declare the runtime and the job that supplies it. Say what
 the check executes and which output it compares. Retain generated markers and their
 owning tests. Review the diff when regenerating. Compare the old and new pages for each
 diagnostic, recovery command, caveat and tracking issue. Account for each at its owner

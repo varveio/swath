@@ -39,7 +39,7 @@ corrected run reaches the end of the intended scope.
 | `folder_limit`, `the folders being read at once would hold more than N MiB` | Resume with fewer `--workers`. |
 | `folder_limit`, `folder "…" holds more than N MiB of entries` | A resume reaches the same limit. List subfolders separately if they cover the keys you need, or select `--s3-listing range` on an S3 store other than R2. |
 
-[Check the S3-compatible store’s listing mode](../sources/s3.md#s3-compatible-stores) or
+[Check the S3-compatible store’s listing mode](../sources/s3-endpoints.md#s3-compatible-stores) or
 [Vercel’s folder limits](../sources/vercel.md#limits-and-known-differences).
 
 ## A dataset in a bucket fails
@@ -57,7 +57,7 @@ and spill. Check the source and destination addresses separately.
 ## The destination rejects my credentials
 
 Match the option to the **destination** scheme. Fix the credential or grant before listing again.
-[Check the destination permissions](../production.md#what-it-needs).
+[Check the destination permissions](write-to-a-bucket.md#what-it-needs).
 
 | Message | Exit and remedy |
 |---|---|
@@ -93,7 +93,7 @@ listed parts.
 
 For S3, `output.remote.aborts_unconfirmed` above zero means an abort failed or could not be confirmed.
 Incomplete multipart uploads can remain invisible in listings and billable. Configure a bucket lifecycle
-rule to remove them. [Check what is left behind](../production.md#what-is-left-behind).
+rule to remove them. [Check what is left behind](write-to-a-bucket.md#what-is-left-behind).
 
 <a id="is-the-run-stuck"></a>
 
@@ -126,11 +126,34 @@ Stderr names the dump of every goroutine in `DIR/.swath/stacks-stuck.txt`. Resum
 stalls again, [keep the stack dump and report](report-a-problem.md). An Azure namespace check repeatedly
 returning 503 `ServerBusy` can stall before listing. Rerun once it answers.
 
-Parts can advance even after requests stop succeeding. In a local server run recorded on
-2026-11-17, the server stopped answering after a second and a half. With `--stall-timeout 1m` and
+On 2026-11-17 a local test server stopped answering after 1.5 seconds. With `--stall-timeout 1m` and
 `--progress --progress-interval 15s`, a part at 30 seconds restarted the clock. Of 743,000 objects listed,
 503,000 were saved in one 2.10 MiB part when the run stopped at 1m36s.
 [Read the recorded run and all samples](https://github.com/varveio/swath/blob/8d5fa653e2486aea4f51a204aabb66f22b78e785/docs/watch-a-run.md#is-the-run-stuck).
+
+<details>
+<summary>Recorded stall on a local test server</summary>
+
+<!-- example: stall -->
+```text
+  listing · 743,000 objects · 3.04 TiB · 2.0s elapsed · 371,500 keys/s (avg 371,500) · 0 parts · 64 in flight · 887 API calls
+  listing · 743,000 objects · 3.04 TiB · 18.0s elapsed · 0 keys/s (avg 41,278) · 0 parts · 64 in flight · 887 API calls
+  listing · 743,000 objects · 3.04 TiB · 34.0s elapsed · retrying: context deadline exceeded · 1 part · 64 in flight · 951 API calls
+  listing · 743,000 objects · 3.04 TiB · 50.0s elapsed · retrying: context deadline exceeded · 1 part · 64 in flight · 951 API calls
+swath: warning: S3 127.0.0.1:19424: context deadline exceeded (retrying; 65 attempts; the run stops as stuck after 1m0s without progress)
+swath: warning: no progress for 30s (the run is stopped as stuck at 1m0s)
+  listing · 743,000 objects · 3.04 TiB · 1m06s elapsed · retrying: context deadline exceeded · 1 part · 64 in flight · 1,015 API calls
+  listing · 743,000 objects · 3.04 TiB · 1m22s elapsed · retrying: context deadline exceeded · 1 part · 64 in flight · 1,015 API calls
+swath: warning: no progress for 1m2s (stuck_timeouts): stopping the run as stuck
+swath: warning: goroutine dump written to stall/.swath/stacks-stuck.txt
+  stopped: no progress within --stall-timeout; 503,000 saved, 743,000 listed in 1m36s · 7,738 keys/s → stall (1 part, 2.10 MiB)
+  next: swath resume stall
+swath: stuck: no progress within the stall timeout (stuck_timeouts); every request was failing: S3 127.0.0.1:19424: context deadline exceeded (192 attempts)
+```
+
+[Recorded stall transcript](../examples/testdata/evidence/large-runs/stall.txt)
+
+</details>
 
 ## Parts stop increasing while rows still arrive
 
@@ -143,7 +166,7 @@ Watch free disk space and [size the disk](../size-a-run.md#disk-sizing).
 While the run continues, `throttles` rises and `limit` falls below `--workers`. On a shared quota set
 `--request-rate` below your share. If sustained throttling drives the limit close to one, combine
 `--no-adaptive-limit` with an explicit request rate. Check whether rows advance on successive samples.
-[Watch throttling](../watch-a-run.md#throttling).
+[Watch throttling](tune-a-run.md#throttling).
 
 ## A warning repeats about failing requests
 
@@ -226,4 +249,4 @@ swath: spill cap too small: listing has waited on the output for 30m0s: the spil
 Request pages, directories being read, encoders, the tail after listing and garbage collection add to
 buffered rows. Swath sets no total process-memory limit. Compare `process.peak_rss_bytes` in the report on
 a representative prefix. Lower workers and encoders along with the sort budget. Lowering only the budget
-can increase spill without reducing the peak. [Size the memory budget](../size-a-run.md#memory).
+can increase spill without reducing the peak. [Size the memory budget](tune-a-run.md#memory).

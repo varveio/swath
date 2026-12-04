@@ -47,14 +47,14 @@ configured cap or the largest observed value, depending on the field.
 | `run.id` | Shared across a journaled run and its resumes and used in remote part names `data/RUN/ATTEMPT/`. An unjournaled run uses its attempt ID. Absent before the output opens. |
 | `args_hash` | SHA-256 of the frozen tool, format, schema, key cap, writer, part size, row bound, provider, source identity (including route, region and prefix) and filters, plus bucket destination identity and layout when applicable. Excludes credentials. |
 | `invocation.argv` | Canonical arguments, with each option spelled `--name=value`. Swath substitutes `[redacted]` for secret values and URL user info, query and fragment in source, destination and endpoints. Other values, including filter rules, retain their spelling. |
-| `invocation.source`, `invocation.narrowing` | Effective source root and the result of include-prefix narrowing. See [filter rules](../filters.md#what-narrows-the-listing). |
+| `invocation.source`, `invocation.narrowing` | Effective source root and the result of include-prefix narrowing. See [filter rules](filter-rules.md#what-narrows-the-listing). |
 | `invocation.out`, `invocation.resume`, `invocation.schema_id`, `invocation.metadata` | Output path, whether continuing a run, schema and metadata tier where applicable. |
 | `invocation.workers`, `invocation.encoders`, `invocation.sort_buffer_bytes`, `invocation.part_size_bytes` | Worker and encoder counts, ordering budget and target part size. |
 
 | Field in `invocation.prior` | Meaning |
 |---|---|
 | `path`, `source`, `counted`, `cuts` | Seed path, kind (`dataset` or `cuts`), whether counts are available and number of cuts offered. Zero cuts can mean a dataset whose page index will be read during listing. |
-| `cuts_file`, `cuts_refused` | For a dataset prior, `read`, `absent` or `refused`, and the reason if refused. See [the cut file](../dataset.md#the-cut-file). |
+| `cuts_file`, `cuts_refused` | For a dataset prior, `read`, `absent` or `refused`, and the reason if refused. See [the cut file](cut-file.md#the-cut-file). |
 
 ## Outcome and clocks
 
@@ -121,7 +121,7 @@ from the manifest without emitting or retaining any rows in this invocation.
 | `size`, `size_missing` | Known apparent file bytes and number of objects missing a size. A total without a known size can be null. Read byte totals as 64-bit integers, even above 2^53. |
 | `allocated_bytes`, `allocated_bytes_missing` | Known allocated bytes for files and directories, and entries missing allocation. Null if no entry supplied blocks or the source has no allocation measure. |
 | `max_last_modified` | Latest object modification time, null if no object supplied one. |
-| `links_once`, `linked_rows`, `inodes`, `max_inodes` | Whether identified hard links count once, rows with multiple links, distinct such inodes and their cap. `--count-links` counts each name. Names-only listings and Windows stat-tier rows lack link identity. See [size summary rows](../output.md#du-rows). |
+| `links_once`, `linked_rows`, `inodes`, `max_inodes` | Whether identified hard links count once, rows with multiple links, distinct such inodes and their cap. `--count-links` counts each name. Names-only listings and Windows stat-tier rows lack link identity. See [size summary rows](du-rows.md#du-rows). |
 
 | Field in `output.remote` | Meaning |
 |---|---|

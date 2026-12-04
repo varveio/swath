@@ -69,6 +69,26 @@
       "requires": "linux",
       "setup": "mkdir -p media/private\nprintf x > media/readable\nchmod 000 media/private\ncode=0\nswath list media -q -o partial 2>listing.stderr || code=$?\ntest \"$code\" = 3\ntest \"$(cat listing.stderr)\" = 'swath: 1 entry could not be read and is missing from the output'\nchmod 700 media/private",
       "exit": 3
+    },
+    {
+      "id": "bare-saved-total",
+      "fixture": "empty",
+      "requires": "unix",
+      "setup": "mkdir media\nswath list media --metadata names -q -o media-inventory",
+      "stderr": "swath: totals of the dataset media-inventory, not a live listing: {{workdir}}/media as listed 2026-12-01 10:01:03 UTC (0 seconds ago); complete\n",
+      "bindings": [
+        {
+          "name": "finished",
+          "type": "local-timestamp",
+          "shown": "2026-12-01 10:01:03"
+        },
+        {
+          "name": "age",
+          "type": "seconds-ago",
+          "shown": "0 seconds ago"
+        }
+      ],
+      "stdout": "row_type\tdepth\tobjects\tdirs\tsize\tsize_missing\tallocated_bytes\tallocated_bytes_missing\tmax_last_modified\tprimary\tsort\tlinks_once\tprefix\ntotal\t0\t0\t0\t0\t0\t0\t0\t\\N\tsize\tname\tfalse\t\n"
     }
   ]
 }

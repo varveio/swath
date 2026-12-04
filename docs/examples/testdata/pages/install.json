@@ -32,11 +32,6 @@
     {
       "id": "installed-version",
       "evidence": "docs/examples/testdata/evidence/install/version.json"
-    },
-    {
-      "id": "load-bash-completion",
-      "fixture": "empty",
-      "requires": "bash"
     }
   ],
   "generated": [

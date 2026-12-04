@@ -27,7 +27,7 @@ Outside Azure the account may lack Entra ID credentials. Only failed automatic d
 `--anonymous` for a public source. Swath never switches automatically. Use `-v` for the full cause. A
 configured credential that failed needs repair. A Vercel token that is missing, malformed or belongs to
 another store also exits 1 before any request.
-[Check the credential source](sources/README.md#credentials-on-every-object-store).
+[Check the credential source](reference/store-connections.md#credentials-on-every-object-store).
 
 ## Access denied
 
@@ -52,8 +52,7 @@ cause. [Choose a source](sources/README.md).
 
 ## The source directory does not exist
 
-Exit 1. A fatal error before a listing request answers or a directory is read prints one line on ordinary
-stderr, without closing lines. This attempt writes an external report.
+Exit 1. Before the first listing response or directory read, stderr gives only the cause.
 
 <!-- example: missing -->
 ```sh
@@ -65,8 +64,7 @@ swath list nosuchdir --report attempt-1.json
 swath: nosuchdir: no such file or directory
 ```
 
-Check the source path relative to the listing account’s working directory, or supply an absolute path.
-Start the corrected listing in a fresh destination and check the recorded source.
+Check the path from the listing account’s working directory. Retry with an absolute path and a fresh destination.
 
 ## The bucket is in another region
 
@@ -122,7 +120,7 @@ swath: inventory: output directory is not empty (use --overwrite to replace a pr
 <!-- output-not-empty:end -->
 
 Exit 2. Choose a new or empty directory. Check the source and coverage with `swath show` before
-[discarding the dataset with `--overwrite`](resume-and-refresh.md#start-over-with---overwrite). On Windows,
+[discarding the dataset with `--overwrite`](guide/repeat-a-listing.md#start-over-with---overwrite). On Windows,
 [check for an open file](#windows-cannot-replace-an-open-file).
 
 ## The directory holds other files
@@ -192,7 +190,7 @@ or report open. Inspect an interrupted overwrite with `swath show`.
 After successful rollback the previous dataset remains readable. Resume installs the replacement committed
 alongside it. With `the rollback is incomplete`, neither version is installed. Resume after closing the
 programs, then inspect the result.
-[Replacing output](resume-and-refresh.md#start-over-with---overwrite).
+[Replacing output](guide/repeat-a-listing.md#start-over-with---overwrite).
 
 ## `-o` names a format Swath does not write
 
@@ -204,7 +202,19 @@ See 'swath list --help'.
 <!-- csv-output:end -->
 
 Exit 2. For a spreadsheet or SQL tool choose TSV and check the header.
-[Text output](output.md#text-rows).
+[Text output](reference/text-rows.md#text-rows).
+
+## A part could not be published
+
+Swath could not install the part in `data/`.
+
+<!-- example: publish-failure -->
+```text
+  failed: 5,252 objects, 383 GiB in 6.0s · 869 keys/s
+swath: encode: publish part 0: renameat .swath/parts/part-00000.parquet.claimed data/part-00000.parquet: permission denied
+```
+
+Restore write access to the dataset’s `data/` directory. Check this attempt’s `error.json` for `resumable: true` before resuming. [Recorded failure](examples/testdata/evidence/large-runs/publish-failure.txt)
 
 <a id="when-a-resume-is-refused"></a>
 
@@ -280,7 +290,7 @@ discards saved work.
 Exit 1. Wait for the owner, including a surviving child. Stop the wrapper’s whole process group.
 [Check the recorded outcome](reference/exit-codes.md#the-outcome-of-record) before retrying.
 
-A corrupt journal, altered part or invalid service page gives exit 1. List afresh. For
+With `"resumable": false` in `error.json`, correct the cause and list afresh. A corrupt journal, altered part or invalid page gives exit 1. For
 `the journal's last record is damaged or torn and the source no longer reproduces its part`, the range may
 have changed. Resume on a machine with the original Parquet encoder path (amd64 with AVX2, or not) before
 discarding the part in `.swath/suspect/`. A fresh directory preserves evidence. Removing the suspect directory
@@ -292,7 +302,7 @@ accepts today’s source.
 A dash means unknown. A lower bound such as `>= 12.0 KiB` omits unknown sizes. A complete listing exits 0.
 For local lengths and allocation use default `stat` metadata in place of `names`. Stores supply lengths
 only. Check `size_missing` and `allocated_bytes_missing`.
-[Apparent and allocated bytes](totals.md#apparent-and-allocated-bytes).
+[Apparent and allocated bytes](concepts/sizes.md#apparent-and-allocated-bytes).
 
 ## `swath du /` on macOS shows more than the disk holds
 
@@ -342,9 +352,7 @@ swath list media -q -o quiet-inv
 swath: 1 entry could not be read and is missing from the output
 ```
 
-The live total marks affected lines with `!`. Verbose output (`-v`) names the entries. An inaccessible
-root gives exit 1. Vanished entries, exclusions and unreadable symlink targets do not count. Restore
-access and list afresh. Check the new report before using the totals.
+Restore access, list afresh and check the new report.
 
 <!-- example: recovered -->
 ```sh

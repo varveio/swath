@@ -98,6 +98,10 @@
       "id": "recovered-result",
       "from": "recovered",
       "stream": "stdout"
+    },
+    {
+      "id": "publish-failure",
+      "evidence": "docs/examples/testdata/evidence/large-runs/publish-failure.json"
     }
   ]
 }

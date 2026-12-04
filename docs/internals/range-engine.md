@@ -64,7 +64,7 @@ key after the page's last key `L` (after the request's start, for an empty page)
 above the scope's last key end that way, so any key or folder the run has listed past `L` proves the page
 wrong. Some S3-compatible services answer a `start-after` inside a folder with such a page while keys
 follow: MinIO, when more than about `max-keys` keys start with the folder's name followed by a byte below
-`/` ([s3.md](../sources/s3.md#s3-compatible-stores), [measurements.md](measurements.md#durable-spill);
+`/` ([s3.md](../sources/s3-endpoints.md#s3-compatible-stores), [measurements.md](measurements.md#durable-spill);
 `swath-s3check` checks it as `start-after-in-folder`).
 
 The end check (`keyrange/endcheck.go`, `Description.Unbounded`, S3's current-object and versions listings) uses that. It
@@ -262,7 +262,7 @@ nothing itself, no delimiter request is sent (`seed.requests` 0, the `seed` feat
 (`source.Prior`, in `internal/source` so the pipeline fills it without importing a provider package; `source.Seeded` takes it) is source-neutral: ordered byte-exact cut keys, each with an optional count of the keys expected
 in the interval it closes, and the scope they were taken under. Two sources fill it (`internal/inventory/prior.go`):
 - *a committed dataset directory* (SeekParquet): its cut file (`cuts.txt`, written at its commit,
-  [dataset.md](../dataset.md#the-cut-file)) when it is the dataset's own (`datasetCuts`: counted, ascending from
+  [dataset.md](../reference/cut-file.md#the-cut-file)) when it is the dataset's own (`datasetCuts`: counted, ascending from
   the first part's first key, ending at the last key, each count positive and the counts summing to the manifest's
   rows) and its cuts pass the engine's checks (`Prior.Check`), read whole as a counted cut file and planned as one
   (`invocation.prior.cuts_file` `read`; one that is not is refused with a warning, `refused` and `cuts_refused`, and
@@ -288,7 +288,7 @@ Identity, checked before listing pages (exit 2, class `refused`, `ErrPrior`; Azu
 admission requests can precede this check): a dataset's manifest must name the
 run's source kind and container (the bucket), and its scope must be the run's prefix exactly: a dataset of
 `s3://b/logs/` does not seed `s3://b` nor `s3://b/logs/2026/` (a prefix mismatch is refused, not clipped).
-The run's prefix is the one an `--include` narrowed it to ([what narrows the listing](../filters.md#what-narrows-the-listing)):
+The run's prefix is the one an `--include` narrowed it to ([what narrows the listing](../reference/filter-rules.md#what-narrows-the-listing)):
 a dataset of `s3://b --include 'logs/**'` has scope `logs/`, and a cut file taken without the include
 seeds it only if every cut carries `logs/`. The
 manifest records no endpoint or region, so those are not checked: a dataset of another store's bucket of the same

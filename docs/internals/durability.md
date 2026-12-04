@@ -267,7 +267,7 @@ rows, to a new attempt's name. An S3 completion refused with 409 is not retried 
 aborted and the part fails with `objfile.ErrConflict`); the run's resume writes the part again. A killed run's
 unfinished S3 multipart uploads are not aborted by anything in Swath (their ids die with the process), nor is
 a part still in flight when an abort was sent: the bucket's lifecycle rule for incomplete multipart uploads
-removes them ([production.md](../production.md#writing-to-a-bucket)). Azure needs no rule: a killed run's
+removes them ([production.md](../guide/write-to-a-bucket.md#writing-to-a-bucket)). Azure needs no rule: a killed run's
 staged blocks are uncommitted, never a blob, and discarded by the service a week after the last was staged.
 Block ids are fixed-width and the upload's own (a random nonce and the block's index), so two uploads of one
 name never replace each other's staged blocks. Nothing remote
@@ -315,7 +315,7 @@ rules on the dataset's prefix only for runs you have abandoned. An incomplete-up
 one (`AbortIncompleteMultipartUpload`): S3 never expires an incomplete multipart upload a killed run left, or
 one whose abort was not confirmed. Azure's uncommitted blocks expire on their own; in an Azure account with
 blob versioning, the orphans Swath deletes remain as previous versions, billed, until a lifecycle rule or a
-person deletes them ([production.md](../production.md#writing-to-a-bucket)).
+person deletes them ([production.md](../guide/write-to-a-bucket.md#writing-to-a-bucket)).
 
 **Crash points.** `TestRemoteCrashMatrix` kills a run (spill off and on) at each of `allocated`,
 `upload-chunk`, `upload-completed`, `part-closed`, `claim-receipt`, `claimed`, `journal-append`,

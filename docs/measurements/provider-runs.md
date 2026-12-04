@@ -1,6 +1,6 @@
 # Provider qualifications
 
-Which credential modes have been tested for listing, publication and resume?
+Listing, publication and resume evidence by credential mode.
 
 ## What has run against the real service
 
@@ -10,7 +10,7 @@ Swath 0.4.0 listed 1.09 billion current objects in the public S3 bucket `sentine
 
 On 2026-11-06 the pre-campaign Go build listed a private 5.1-million-object GCS bucket in-region. The JSON API runs took 29.5–32.4 s end to end and the XML API runs 34.4–39.8 s. Java on XML took 49–52 s, including 23–28 s for listing. The Go runs averaged about 16 of 64 requests in flight. The live command was not recorded. [GCS route measurements](../internals/measurements.md#gcs-route-parity)
 
-The 2026-11-08 versions record compared seven small public S3 buckets and one public GCS bucket with independent serial listings. These checks covered up to 40,000 versions, pages of 1 to 1,000 entries and interrupted and resumed runs. Larger historical listings remain unmeasured. The same record puts median S3 time per versions request at about 1.85 times that for current objects. Pages of old versions were slow to first byte, and more versions required more pages. GCS listed generations at the cost of live objects. The record omits the per-request timing series and full timing commands. [Versions record](https://github.com/varveio/swath/commit/a1177c7f071c1d45731f6cf63a22150b92f14138)
+On 2026-11-08 Swath compared seven small public S3 buckets and one public GCS bucket with independent serial listings. Checks covered up to 40,000 versions, pages of 1 to 1,000 entries and interrupted and resumed runs. Larger historical listings remain unmeasured. Median S3 versions requests took about 1.85 times as long as current-object requests. Pages of old versions were slow to first byte, and more versions required more pages. GCS listed generations at the cost of live objects. Per-request timings and full commands are unavailable. [Versions record](https://github.com/varveio/swath/commit/a1177c7f071c1d45731f6cf63a22150b92f14138)
 
 ### S3-compatible stores
 
@@ -28,10 +28,12 @@ The earlier 2026-11-27 range experiment (`f579bd64`) used empty objects. Its two
 
 On 2026-11-10 build `5803bf93` counted 1,840,967 public blobs in `azureopendatastorage/citydatacontainer` anonymously, using Arrow and 64 workers on a 4-vCPU GCP VM. On 2026-11-27 production source `67cc5a2c` listed a public hierarchical-namespace prefix from Linux arm64 with eight workers. Both normal and 20-entry pages matched all 1,041 Data Lake oracle entries, directories included. The addresses filter matched 66. Azure versions and bucket publication have fake-only coverage. SAS, Shared Key and Entra ID remain unqualified. [Flat runs](../internals/measurements.md#azure-page-size-2026-11-10) · [HNS commands and ordered comparisons](../internals/measurements.md#azure-hns-live-verification-2026-11-27)
 
+Microsoft recommends fewer than 1,000 versions per blob for listing performance. [Source](https://github.com/varveio/swath/blob/33153742c0b2d537f1c2360b32060299198d7f6c/docs/all-versions.md).
+
 ### Vercel Blob and filesystems
 
 On 2026-11-27 two independent HTTP walks of a private Vercel store in iad1 agreed on 1,041 objects (20,634 bytes). With a read-write token, the CLI ran at one and eight workers on 29 objects (411 bytes), including Parquet and live and saved totals. The live Parquet files used the draft time column. The current column was verified offline from the captured rows. Live peak concurrency was four under the since-removed four-page reservation; higher live concurrency is unmeasured. The historical deadline exited 124 after one request, without a manifest, and resume exited 2. Public stores, overwrite timestamps, folded order across cursors, live lookup and live resume remain unqualified. Vercel has neither versions listing nor dataset destinations. [Vercel build, fixtures and results](../internals/measurements.md#vercel-blob-conformance-2026-11-27)
 
 Local listings and publication ran on real filesystems. Walker benchmarks used synthetic directories. On macOS arm64, native checks on 2026-11-23 covered the System/Data firmlink boundary and a mounted HFS+ image. On Windows NTFS, measurements on 2026-11-25 found stale allocation under another hard-link name and during writes. Windows treats junctions and volume mount points as links. ReFS, FAT/exFAT and online-only OneDrive allocation remain unmeasured. [macOS checks](../internals/measurements.md#macos-volume-boundary-checks-2026-11-23) · [Windows allocation](../internals/measurements.md#space-on-disk-in-a-windows-directory-listing-2026-11-25) · [Filesystem scope](../sources/local.md)
 
-Before relying on another store, compare a representative prefix with an independent listing. [Check a store before you rely on it](../sources/s3.md#check-a-store-before-you-rely-on-it)
+Before relying on another store, compare a representative prefix with an independent listing. [Check a store before you rely on it](../sources/s3-endpoints.md#check-a-store-before-you-rely-on-it)

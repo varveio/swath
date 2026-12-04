@@ -50,7 +50,7 @@ and fragments are refused. An endpoint identifies the run and stays fixed on res
 endpoints have no request-cost estimate. If nothing has answered and every connection fails
 through the unreachable grace period (normally 30 seconds, at most half the stall timeout),
 Swath stops with exit 75, cause `unreachable`. Check the address and whether the service is running.
-[Unreachable endpoints](../troubleshooting.md#the-endpoint-cannot-be-reached).
+[Unreachable endpoints](../guide/troubleshoot-a-run.md#the-endpoint-cannot-be-reached).
 
 `--ca-bundle FILE` adds PEM certificates to system trust. For a test endpoint,
 `--no-verify-ssl` disables certificate checks. Anyone on the path could read or alter the listing.
@@ -72,7 +72,7 @@ For throttles, timeouts, transient service errors and broken connections, the cl
 to nine attempts in a retry loop. Its randomized exponential backoff starts with a 100 ms ceiling
 and grows to 5 s. A provider-supplied delay can take longer. An exhausted listing page can go back
 on the queue. Bound a run with `--stall-timeout` and `--max-duration`.
-[Watch throttling](../watch-a-run.md#throttling).
+[Watch throttling](../guide/tune-a-run.md#throttling).
 
 For provider implementation details see [S3](../internals/providers/s3.md), [GCS](../internals/providers/gcs.md),
 [Azure Blob](../internals/providers/azblob.md), [local filesystems](../internals/providers/local.md) and

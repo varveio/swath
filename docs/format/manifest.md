@@ -80,8 +80,8 @@ initial snapshot installs its manifest bytes under their digest before selecting
 `CURRENT` selects `manifest.json` again. Pruning preserves the initial and selected manifests and
 their referenced files, and removes leftover `.CURRENT.*.tmp` files in the root.
 Replacing a dataset with `--overwrite` removes `CURRENT`, `manifests/` and `patches/`.
-For the Go calls, see the [refresh](../library.md#refresh-part-of-a-saved-listing) and
-[pruning rules](../library.md#prune-a-listings-snapshots).
+For the Go calls, see the [refresh](../go/refresh-a-prefix.md#refresh-part-of-a-saved-listing) and
+[pruning rules](../go/refresh-rules.md#prune-a-listings-snapshots).
 
 ## A dataset in a bucket
 <a id="what-appears-in-the-bucket-and-when"></a>
@@ -106,5 +106,5 @@ each only if absent. An object already at either name, which no run of this data
 run warns that it did not write its own: do not seed from that object.
 
 For bucket addresses, destination credentials and the local work directory, see
-[Writing to a bucket](../production.md#writing-to-a-bucket). The
+[Writing to a bucket](../guide/write-to-a-bucket.md#writing-to-a-bucket). The
 [publication and cleanup protocol](../internals/durability.md#a-dataset-in-a-bucket) defines recovery.

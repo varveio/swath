@@ -2,11 +2,5 @@
   "generated": [
     "save-prefix",
     "inspect-prefix"
-  ],
-  "cases": [
-    {
-      "id": "publish-failure",
-      "evidence": "docs/examples/testdata/evidence/large-runs/publish-failure.json"
-    }
   ]
 }

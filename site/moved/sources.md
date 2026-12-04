@@ -7,9 +7,6 @@ prev: false
 next: false
 head:
   - - meta
-    - http-equiv: refresh
-      content: 0; url=/docs/sources/
-  - - meta
     - name: robots
       content: noindex
 ---

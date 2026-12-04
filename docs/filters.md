@@ -66,15 +66,4 @@ The listing is complete for the three recorded rules. A whole-tree answer needs 
 - <a id="regular-expressions"></a>[Choose between glob and RE2 syntax](reference/filter-rules.md#regular-expressions).
 - <a id="what-narrows-the-listing"></a>[Check whether the filters avoided work](reference/filter-rules.md#what-narrows-the-listing).
 
-## To move: docs/format/swath-metadata.md
-
-### Filtered datasets
-
-A dataset written with filters says so: its manifest's `coverage.filters` lists one object per rule, named for
-its option (`{"filter": "modified_since", "value": "2026-11-08T12:46:10.000000Z"}`: `include`, `include_regex`,
-`exclude`, `exclude_regex`, `min_size`, `max_size`, `modified_since`, `modified_until`, `storage_class`), and
-`swath show` displays them. A relative time such as `--modified-since 7d` is recorded as the time it named. An application that
-needs the whole source reads a non-empty `coverage.filters` as a partial listing ([The Swath dataset format](dataset.md#the-swath-extension)).
-`--no-dirs` and `--one-file-system` mark a local dataset the same way (`no_dirs`, `one_file_system`, each with a `null` value).
-
-The filters are part of the run's identity: `swath resume` keeps them and refuses others.
+- <a id="filtered-datasets"></a>[Read the recorded filter fields](format/swath-metadata.md#filtered-datasets).

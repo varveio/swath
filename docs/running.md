@@ -44,7 +44,7 @@ inventory: complete
 ```
 <!-- inspect-prefix:end -->
 
-A failure before listing, such as a missing bucket or access denied, can print only the cause (exit 1). If writing fails later, read the last error after the closing verdict. Restore write access and check whether the attempt can resume. [Failed publication](#failed-publication)
+A failure before listing, such as a missing bucket or access denied, can print only the cause (exit 1). If writing fails later, read the last error after the closing verdict. Restore write access and check whether the attempt can resume. [Failed publication](troubleshooting.md#a-part-could-not-be-published)
 
 ## Check it worked
 
@@ -61,20 +61,4 @@ Readers open `manifest.json` and the parts it names under `data/`. The run also 
 - <a id="stop-it-and-continue"></a><a id="stopping-and-resuming"></a>[Resume an interrupted listing](resume-and-refresh.md#resume-an-interrupted-run) after a signal or deadline.
 - <a id="list-it-again"></a><a id="overwrite-and-refresh"></a><a id="seeding-a-refresh-from-the-previous-dataset"></a>[Replace or seed a listing](guide/repeat-a-listing.md) or [schedule it](production.md).
 - <a id="sizing-a-run"></a><a id="disk"></a>[Size the disk](size-a-run.md#disk-sizing). <a id="memory"></a><a id="throttling"></a>[Tune memory and requests](guide/tune-a-run.md). <a id="cost"></a>[Estimate request cost](measurements/listing-runs.md#cost).
-- <a id="listing-every-version"></a>[List historical versions](all-versions.md). <a id="reading-the-output"></a>[Query the rows](query.md). <a id="verify-a-dataset"></a>[Verify a dataset](query.md#verify-a-dataset). <a id="known-limits"></a>[Check known limits](guide/known-limits.md).
-
-## To move: docs/troubleshooting.md
-
-### Failed publication
-
-A run that fails before listing starts, on a bucket that does not exist or access that is denied, prints one
-`swath:` line with the cause (exit 1). A run that fails later prints a `failed:` closing line first, then the
-`swath:` line; here the output directory's `data/` could not be written:
-
-<!-- example: publish-failure -->
-```text
-  failed: 5,252 objects, 383 GiB in 6.0s · 869 keys/s
-swath: encode: publish part 0: renameat .swath/parts/part-00000.parquet.claimed data/part-00000.parquet: permission denied
-```
-
-Restore write access to the dataset’s `data/` directory. Check this attempt’s `error.json` for `resumable: true` before resuming. [Recorded failure](examples/testdata/evidence/large-runs/publish-failure.txt)
+- <a id="listing-every-version"></a>[List historical versions](all-versions.md). <a id="reading-the-output"></a>[Query the rows](query.md). <a id="verify-a-dataset"></a>[Verify a dataset](guide/verify-a-copy.md#verify-a-dataset). <a id="known-limits"></a>[Check known limits](guide/known-limits.md).

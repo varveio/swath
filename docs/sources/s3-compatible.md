@@ -2,7 +2,7 @@
 
 <a id="s3-compatible-stores-what-was-checked"></a>
 
-Can a client that follows S3's rules trust the keys this endpoint returns? Read across the row for your store, then follow its name for the findings. Each row applies to one configuration and date. To use Swath with the store, see [S3-compatible stores](s3.md#s3-compatible-stores). For Swath's handling of differences, see [the S3 provider](../internals/providers/s3.md#support-and-differences).
+Can a client that follows S3's rules trust the keys this endpoint returns? Read across the row for your store, then follow its name for the findings. Each row applies to one configuration and date. To use Swath with the store, see [S3-compatible stores](s3-endpoints.md#s3-compatible-stores). For Swath's handling of differences, see [the S3 provider](../internals/providers/s3.md#support-and-differences).
 
 ## How these results are produced
 

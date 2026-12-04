@@ -37,7 +37,7 @@ containing the shell and token program.
 `--s3-listing auto` chooses folders for R2 and key ranges elsewhere. The source statistics
 record `listing` and `listing_reason`. Range listing relies on byte order and continuation
 tokens. Detectable omissions stop the run (exit 1, cause `protocol` or `omitted_keys`).
-[Diagnose a listing failure](../troubleshooting.md#the-listing-stopped-with-protocol-omitted_keys-or-folder_limit).
+[Diagnose a listing failure](../guide/troubleshoot-a-run.md#the-listing-stopped-with-protocol-omitted_keys-or-folder_limit).
 
 ## Cloudflare R2
 
@@ -61,7 +61,7 @@ that it can silently miss keys.
 Resume keeps saved parts, rereads the path to the last saved key and revisits earlier folders
 whose names admit another Unicode spelling (including `Kunden/`, `café/` and Hangul syllables).
 In a bucket where most folder names have another spelling, a resume can cost about the requests of a fresh listing.
-[R2 run conditions and resume coverage](#r2-folder-walk-and-range-runs).
+[R2 run conditions and resume coverage](../measurements/provider-runs.md#s3-compatible-stores).
 
 ## Backblaze B2
 
@@ -132,13 +132,3 @@ B2 lacks the required conditional writes. A recognized B2 destination is refused
 (exit 2). Behind a custom hostname the destination check cannot recognize B2. Save locally or
 to another store. Source `--s3-compat` does not select a destination.
 [Destination permissions and lifecycle rule](s3.md#writing-a-dataset-to-s3).
-
-## To move: docs/measurements/provider-runs.md
-
-### R2 folder walk and range runs
-
-On an R2 test bucket the folder walk matched sorted sequential listings on 21 test shapes
-(measured 2026-11-27). At 256 workers it listed 83,435 keys exactly in 3,090 requests.
-Folder-walk resume has fake-only coverage. Earlier range runs on 2026-11-27 included
-kill/resume and a real R2 destination. [Folder checks](../internals/providers/s3.md#s3-compatible-stores)
-and [range runs, commands and limits](../internals/measurements.md#cloudflare-r2-first-run-2026-11-27).

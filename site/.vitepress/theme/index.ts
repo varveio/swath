@@ -5,11 +5,12 @@
 // The fonts are the ones Varve's UI uses, self-hosted from npm: Inter for text and Geist Mono
 // for code, in place of the theme's bundled Inter.
 import { defineComponent, h } from 'vue'
-import { useData, withBase } from 'vitepress'
+import { inBrowser, useData, withBase } from 'vitepress'
 import DefaultTheme from 'vitepress/theme-without-fonts'
 import '@fontsource-variable/inter/opsz.css'
 import '@fontsource-variable/geist-mono/wght.css'
 import './custom.css'
+import { movedBookmark } from '../bookmarks.mjs'
 
 const REPO = 'https://github.com/varveio/swath/blob/main/'
 const MEASURED = REPO + 'docs/internals/measurements.md#a-public-bucket-for-the-home-page-noaa-gestofs-pds-2026-11-15'
@@ -167,7 +168,7 @@ const HomeInventory = () =>
         Terminal(INVENTORY.caption, INVENTORY.session),
         ...INVENTORY.text.map((t) => h('p', t)),
         h('p', { class: 'swath-replay-links' }, INVENTORY.links.flatMap(([text, href], i) => [
-          i ? ' · ' : '', h('a', { href, target: href === RUN_REPORT ? '_self' : undefined }, text),
+          i ? ' · ' : '', h('a', { href: href.startsWith('/') ? withBase(href) : href, target: href === RUN_REPORT ? '_self' : undefined }, text),
         ])),
       ]),
     ]),
@@ -175,6 +176,16 @@ const HomeInventory = () =>
 
 export default {
   extends: DefaultTheme,
+  enhanceApp({ router, siteData }) {
+    if (!inBrowser) return
+    const forward = () => {
+      const target = movedBookmark(window.location.href, siteData.value.base, siteData.value.themeConfig.movedBookmarks)
+      if (target) window.location.replace(target)
+    }
+    router.onAfterRouteChange = forward
+    window.addEventListener('hashchange', forward)
+    forward()
+  },
   Layout() {
     return h(DefaultTheme.Layout, null, {
       'layout-top': () => h(DevDocsBanner),

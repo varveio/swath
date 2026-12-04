@@ -20,7 +20,7 @@ with everything the run writes beside it: the file itself (a previous run's, on 
 
 TSV and JSONL rows have the dataset's columns under the dataset's names, by default `key`, then `size`,
 `last_modified` and the rest of the source's schema, in the schema's order
-([The Swath dataset format](../dataset.md#schema-registry)). Columns after `last_modified` differ between sources: read them by
+([The Swath dataset format](../format/schemas.md#schema-registry)). Columns after `last_modified` differ between sources: read them by
 name, not by position. `--columns size,key` prints only those columns, in that order. The table shows a few
 columns for people, with `key` last.
 

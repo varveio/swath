@@ -10,6 +10,8 @@ Each LF-delimited line in a Swath-produced file holds the raw key, a tab and a p
 
 Swath selects cuts from Parquet key-page ends, keeping same-key version groups together, and thins them to at most 262,144 lines and 16 MiB. The reader also bounds one line to 64 KiB including the line feed. The writer skips intermediate keys containing LF or too long for a line and carries their counts to the next cut. An unrepresentable last key prevents writing the file. Empty listings and sources without seed support (filesystems, folder walks and Azure hierarchical namespaces) have no cut file. Publication happens after the manifest. A stop or write warning can leave a valid dataset without cuts.
 
+The writer reserves 22 bytes per line for the count and separators.
+
 ## Example
 
 For a committed listing of two keys, `logs/a` and `logs/b`, inspect its local side file. This is one line with a literal tab.

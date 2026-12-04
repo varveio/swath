@@ -95,6 +95,6 @@ empty directory contributes one fetched row. This first attempt has no retained 
 ```
 
 Use the [run report](run-report.md) for committed row counts across attempts, the
-[manifest](../format/manifest.md) for publication and [Swath metadata](../dataset.md#the-swath-extension)
+[manifest](../format/manifest.md) for publication and [Swath metadata](../format/swath-metadata.md#the-swath-extension)
 for coverage. Even a committed listing can have unreadable entries. Read the coverage verdict
 before using its counts as whole-source totals. The [run diagnostics](report-diagnostics.md) retain a sampled history after the attempt ends.

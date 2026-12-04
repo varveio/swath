@@ -87,27 +87,37 @@ total	2	2	16
 
 The total is 16 B for two files and two directories. The saved rows identify the two names for the notes file, so the total counts its four bytes once. Standard error identifies the dataset and the time of the listing.
 
+<a id="noaa-prefix-example"></a>
+
+<details>
+<summary>Earlier NOAA inventory and example manifests</summary>
+
+The earlier walkthrough listed `s3://noaa-gestofs-pds/stofs_2d_glo.20230113/` anonymously in
+`us-east-1` to the local directory `inventory`. The unfiltered current-object listing observed
+5,252 objects (410754901680 bytes, displayed as 383 GiB) from 2026-11-17T11:19:09.662564Z to
+2026-11-17T11:19:10.478897Z (displayed as 0.8s). It published at 2026-11-17T11:19:10.485248Z.
+The manifest recorded complete coverage, `end_of_scope`, zero unreadable, no filters, exclusions
+or optional columns. The single `swath/s3-objects/v1` part was 124103 bytes (121 KiB).
+The first key was `stofs_2d_glo.20230113/00/rerun/stofs_2d_glo_fcst.61.nc` and the last was
+`stofs_2d_glo.20230113/stofs_2d_glo.t18z.puertori.swl.grib2`. Its SHA-256 was
+`6ccf6cd5720c9ba43b9d888d58edbf11fb966a2d9da202c6afe0d0360c4b1b46`.
+The pinned record retains the exact invocation, directory walk, summary, base64 bounds and manifest.
+[Original command and directory layout](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/dataset.md#L11-L26) ·
+[Summary and manifest](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/dataset.md#L63-L133).
+
+Two separate illustrations accompanied that manifest. A filtered listing of the same prefix used
+`--include '*.grib2' --min-size 1MiB`; the recorded rules were `include=*.grib2` and
+`min_size=1MiB`. The local whole-tree example (path shortened to `…/media`, metadata tier `stat`,
+optional column `link_target`) recorded 2015 committed object bytes. Its filesystem reported
+206900281344 total, 33451556864 free and 33434779648 available bytes at 2026-11-17T11:15:55.994952Z.
+[Original filter and local filesystem fields](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/dataset.md#L135-L154).
+
+</details>
+
 ## Next
 
 - <a id="1-find-where-the-space-went"></a>[Find where the space went](totals.md) in a live directory.
+- <a id="5-total-the-saved-inventory"></a>[Total a saved listing](guide/total-a-listing.md).
 - [Query this initial listing with DuckDB](query.md) to find the largest files in the inventory.
-- [Import a listing into Varve](https://github.com/varveio/varve/blob/main/docs/guide/import-a-listing.md) to browse it from a Varve record.
-- <a id="2-list-every-entry"></a>[Export individual entries](output.md#text-rows) as text rows.
-
-<details>
-<summary>More about saved totals</summary>
-
-<a id="5-total-the-saved-inventory"></a>
-
-## To move: docs/guide/total-a-listing.md
-
-The saved inventory gives the totals without walking the tree:
-
-<!-- example: bare-saved-total -->
-```bash
-swath du --from-dataset media-inventory
-```
-
-It prints the totals as they were when the tree was listed. Standard error gives the observation time and verdict ([`swath du`](totals.md#totals-from-a-saved-dataset)).
-
-</details>
+- [Import a listing into Varve](guide/use-with-varve.md) to browse it from a Varve record.
+- <a id="2-list-every-entry"></a>[Export individual entries](output.md) as text rows.

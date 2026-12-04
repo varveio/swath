@@ -114,7 +114,7 @@ prints the same type, also for `swath du`, `swath diag count` or a failure, and 
 ends (also for a resume refused before it runs). Its schema has one owner, "Run report" in
 [../reference/run-report.md](../reference/run-report.md) (pinned by `internal/inventory/testdata/report-schema.golden`). It is
 operational: written after the commit (a failure to write it is a warning, the dataset stands) and never part of
-the dataset, whose coverage the manifest records ([../dataset.md](../dataset.md#the-swath-extension)).
+the dataset, whose coverage the manifest records ([../dataset.md](../format/swath-metadata.md#the-swath-extension)).
 
 ## Footer stamps
 
@@ -219,7 +219,7 @@ renamed and its directory fsynced. That rename is the commit: without a manifest
 run reports follow, then the cut file; one that cannot be written is a warning, and the dataset stands. A failure or
 cancellation removes the unpublished parts and writes no manifest.
 
-**The cut file** ([dataset.md](../dataset.md#the-cut-file)). Each writer keeps its part's page ends
+**The cut file** ([dataset.md](../reference/cut-file.md#the-cut-file)). Each writer keeps its part's page ends
 (`dataset.PageEnd`: the last key of every page it hands the module, owned, and the part's rows through it,
 dropping one when the next page starts with its key), at most one key per 1,024 rows of the part being written
 (or per 4 MiB of its keys, which only a local listing's reach, and a local listing is never resumed):
@@ -262,7 +262,7 @@ out/
   .swath/                       private workspace: lock, journal, parts/ (unpublished), spill/, progress.json
 ```
 
-The manifest's fields are in [../dataset.md](../dataset.md#the-swath-extension).
+The manifest's fields are in [../dataset.md](../format/swath-metadata.md#the-swath-extension).
 
 Output safety: the source root is validated first; the output may not be the root or an ancestor of it (by path
 and by dev/inode); a non-empty output is refused unless `--overwrite`, which replaces only a previous dataset of
@@ -311,7 +311,7 @@ before anything is listed (`TestOverwriteRemovesTheCommitFirst`).
 ## Validating a dataset
 
 The user pages check a copied dataset's parts against the manifest's SHA-256 digests and read its coverage
-with `swath show` ([query.md](../query.md#verify-a-dataset)). The format, key order and pages take one of two
+with `swath show` ([query.md](../guide/verify-a-copy.md#verify-a-dataset)). The format, key order and pages take one of two
 validators, run by hand on a local copy.
 
 **SeekParquet's validator** ([the "Validating" section of its `go/README.md`](https://github.com/varveio/seekparquet)).
@@ -392,7 +392,7 @@ columns for their specific row contracts. `registry` `TestVersionRolesFollowDecl
 
 The Parquet schema name is `swath_listing` for every schema. The schema ids, their grammar
 (`swath/<row-contract>/vN`) and their row contracts (columns, types, nullability, key encoding) are in
-[../dataset.md](../dataset.md#schema-registry).
+[../dataset.md](../format/schemas.md#schema-registry).
 
 How the writer meets the key contract: `key` is a required BYTE_ARRAY with the STRING annotation only where the
 producer guarantees UTF-8 (the object stores' keys). Filesystem keys and link targets are unannotated, written

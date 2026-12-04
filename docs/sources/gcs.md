@@ -54,7 +54,7 @@ Grant `storage.objects.create`, `storage.objects.get` and `storage.objects.delet
 destination prefix. Swath deletes its proven orphans by generation. An explicit
 `--output-endpoint-url` uses the SDK's base URL form and stays fixed for the run. Unfinished
 resumable upload sessions expire on their own after a week, so no lifecycle rule is needed.
-[Bucket publication and cleanup](../production.md#writing-to-a-bucket).
+[Bucket publication and cleanup](../guide/write-to-a-bucket.md#writing-to-a-bucket).
 
 ## Limits and known differences
 
@@ -63,4 +63,4 @@ the GCS reference rate only with the default service endpoint. The private in-re
 It used the merged port before the engine changes. Public buckets have also been listed. The versions qualification covers one small public
 bucket. The 35 public S3 listings recorded on 2026-11-13 wrote their datasets to GCS using
 default credentials. [GCS run conditions](../internals/measurements.md#gcs-route-parity), [production runs](../internals/measurements.md#spill-at-billion-scale-and-a-spill-cap-too-small-2026-11-13)
-and [provider qualifications](README.md#what-has-run-against-the-real-service).
+and [provider qualifications](../measurements/provider-runs.md#what-has-run-against-the-real-service).

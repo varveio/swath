@@ -17,11 +17,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitepress'
+import { readMovedBookmarks } from './bookmarks.mjs'
 
 const SITE_DIR = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..')
 const REPO_ROOT = path.resolve(SITE_DIR, '..')
 const GITHUB = 'https://github.com/varveio/swath'
-const ORIGIN = 'https://swath.varve.io'
+const COMPANY_SITE = process.env.SWATH_COMPANY_SITE === '1'
+const BASE = COMPANY_SITE ? '/swath/' : '/'
+const ORIGIN = COMPANY_SITE ? 'https://varve.io' : 'https://swath.varve.io'
 
 // Pages under docs/ that are not user documentation: published on GitHub only.
 // A trailing slash names a directory. docs/sources.md is the old single Sources page, kept so
@@ -55,6 +58,23 @@ function isPublished(rel: string): boolean {
     fs.existsSync(path.join(REPO_ROOT, rel))
   )
 }
+
+// Both publication checks and the sidebar follow the manual manifest. Read titles
+// from the pages so a renamed guide cannot keep its old navigation label.
+const manualSidebar: { text: string; items: { text: string; link: string }[] }[] = []
+for (const row of fs.readFileSync(path.join(REPO_ROOT, 'docs/manual-pages.tsv'), 'utf8').split('\n')) {
+  if (!row || row.startsWith('#')) continue
+  const [group, , state, , file] = row.split('\t')
+  if (state !== 'published') continue
+  const title = fs.readFileSync(path.join(REPO_ROOT, 'docs', file), 'utf8').match(/^# (.+)$/m)?.[1]
+  if (!title) throw new Error(`Missing page title in ${file}`)
+  if (manualSidebar.at(-1)?.text !== group) manualSidebar.push({ text: group, items: [] })
+  manualSidebar.at(-1)!.items.push({ text: title, link: '/docs/' + file.replace(/README\.md$/, '').replace(/\.md$/, '') })
+}
+
+// Only moved bookmarks need a browser redirect. Identity routes, historical
+// media and run artifacts stay outside the client map.
+const movedBookmarks = readMovedBookmarks(fs.readFileSync(path.join(REPO_ROOT, 'docs/testdata/legacy-routes.tsv'), 'utf8'))
 
 // GitHub's heading slug: lowercase; drop everything but letters, marks, digits, `_`, `-`
 // and spaces; spaces become hyphens. Repeats get `-1`, `-2` from markdown-it-anchor, as on
@@ -198,6 +218,7 @@ function cleanPath(relativePath: string): string {
 
 export default defineConfig({
   vite: { plugins: [resolveFromSite] },
+  base: BASE,
   srcDir: '..',
   srcExclude,
   rewrites: {
@@ -217,16 +238,16 @@ export default defineConfig({
   description:
     'Parallel listing and inventory for object stores and filesystems: totals by directory or prefix, and sorted Parquet inventories you can query.',
   head: [
-    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: BASE + 'favicon.svg' }],
     ['meta', { name: 'theme-color', content: '#2B7A88' }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { property: 'og:site_name', content: 'Swath' }],
-    ['meta', { property: 'og:image', content: `${ORIGIN}/card.png` }],
+    ['meta', { property: 'og:image', content: `${ORIGIN}${BASE}card.png` }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
-    ['meta', { name: 'twitter:image', content: `${ORIGIN}/card.png` }],
+    ['meta', { name: 'twitter:image', content: `${ORIGIN}${BASE}card.png` }],
   ],
   sitemap: {
-    hostname: ORIGIN,
+    hostname: ORIGIN + BASE,
     transformItems: (items) => {
       const moved = new Set(Object.values(MOVED).map(cleanPath))
       const urlPath = (url: string) =>
@@ -246,7 +267,7 @@ export default defineConfig({
 
   transformHead({ pageData, siteData }) {
     if (pageData.isNotFound) return []
-    const url = ORIGIN + cleanPath(pageData.relativePath)
+    const url = ORIGIN + BASE.slice(0, -1) + cleanPath(pageData.relativePath)
     const home = pageData.relativePath === 'index.md'
     // The home page's social title says what swath is, as its <title> does (its titleTemplate).
     const tagline = pageData.frontmatter.titleTemplate
@@ -275,6 +296,7 @@ export default defineConfig({
     // Varve's chevron mark, in its light and dark strokes; the name beside it is the text.
     logo: { light: '/logo-light.svg', dark: '/logo-dark.svg', alt: 'Swath logo' },
     devDocsNotice: DEV_DOCS_NOTICE,
+    movedBookmarks,
     nav: [
       { text: 'Docs', link: '/docs/start-here', activeMatch: '^/docs/(?!commands/)' },
       { text: 'Commands', link: '/docs/commands/swath', activeMatch: '^/docs/commands/' },
@@ -299,75 +321,7 @@ export default defineConfig({
       message: 'Released under the Apache-2.0 license · by <a href="https://varve.io">Varve</a>',
     },
     sidebar: {
-      '/docs/': [
-        {
-          text: 'Start',
-          items: [
-            { text: 'Start here', link: '/docs/start-here' },
-            { text: 'Install', link: '/docs/install' },
-            { text: 'Your first inventory', link: '/docs/first-inventory' },
-            { text: 'Understand your results', link: '/docs/results' },
-          ],
-        },
-        {
-          text: 'Tasks',
-          items: [
-            { text: 'Find where the space went', link: '/docs/totals' },
-            { text: 'Query an inventory', link: '/docs/query' },
-            { text: 'Filter rows', link: '/docs/filters' },
-            { text: 'Run large listings', link: '/docs/running' },
-            { text: 'Size a run', link: '/docs/size-a-run' },
-            { text: 'Watch and tune a run', link: '/docs/watch-a-run' },
-            { text: 'Stop, resume and refresh', link: '/docs/resume-and-refresh' },
-            { text: 'List every version', link: '/docs/all-versions' },
-            { text: 'Run on a schedule', link: '/docs/production' },
-          ],
-        },
-        {
-          text: 'Sources',
-          items: [
-            { text: 'Choose a source', link: '/docs/sources/' },
-            { text: 'Local and mounted filesystems', link: '/docs/sources/local' },
-            { text: 'Amazon S3 and S3-compatible', link: '/docs/sources/s3' },
-            { text: 'S3-compatible stores checked', link: '/docs/sources/s3-compatible' },
-            { text: 'Check an S3 implementation', link: '/docs/sources/s3check' },
-            { text: 'Google Cloud Storage', link: '/docs/sources/gcs' },
-            { text: 'Azure Blob Storage', link: '/docs/sources/azure' },
-            { text: 'Vercel Blob', link: '/docs/sources/vercel' },
-          ],
-        },
-        {
-          text: 'Reference',
-          items: [
-            {
-              text: 'Commands',
-              collapsed: false,
-              items: [
-                { text: 'swath', link: '/docs/commands/swath' },
-                { text: 'swath list', link: '/docs/commands/swath-list' },
-                { text: 'swath du', link: '/docs/commands/swath-du' },
-                { text: 'swath show', link: '/docs/commands/swath-show' },
-                { text: 'swath resume', link: '/docs/commands/swath-resume' },
-                { text: 'swath completion', link: '/docs/commands/swath-completion' },
-              ],
-            },
-            { text: 'Dataset format', link: '/docs/dataset' },
-            { text: 'Output', link: '/docs/output' },
-            { text: 'Exit codes', link: '/docs/reference/exit-codes' },
-            { text: 'Run report', link: '/docs/reference/run-report' },
-            { text: 'Log events', link: '/docs/reference/log-events' },
-            { text: 'Go library', link: '/docs/library' },
-          ],
-        },
-        {
-          text: 'Help',
-          items: [
-            { text: 'Troubleshooting', link: '/docs/troubleshooting' },
-            { text: 'Known limits', link: '/docs/guide/known-limits' },
-            { text: 'All documentation', link: '/docs/' },
-          ],
-        },
-      ],
+      '/docs/': manualSidebar,
     },
   },
 

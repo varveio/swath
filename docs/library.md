@@ -35,17 +35,3 @@ Every package here is experimental or at version 0: its API may change in any re
 | `github.com/varveio/swath/reader/du/tree` | `Select` and `Render` for the terminal view, including custom columns. |
 
 </details>
-
-<details>
-<summary>Metadata written by a prefix refresh</summary>
-
-## To move: docs/format/swath-metadata.md
-
-- **The new manifest.** Its `extensions.swath` is the base snapshot's with `published_at` set to the call's time
-  (`Result.PublishedAt`, exactly as written), `written_by` this build, the replaced key ranges added to
-  `refreshed_ranges` (a later range replaces what it covers of an earlier one), each dated by the read that
-  restated it, `initial_manifest_sha256` naming `manifest.json`, and no `committed_object_bytes`
-  ([the `swath` extension](dataset.md#the-swath-extension)). `Result.Replaced` is the call's own ranges, as the
-  manifest records them, for a program that measures what changed.
-
-</details>

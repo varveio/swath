@@ -22,7 +22,7 @@ decision to add it later).
 | `--fetch-owner` | `--s3-fetch-owner` | renamed | – |
 | `--bearer-token-command CMD` | `--s3-bearer-token-command` (S3 client: `Authorization: Bearer`, fail closed, never recorded; a resume without it is refused with a message) | renamed | ported 2026-11-06 (owner: restore the cheap Java CLI features) |
 | `--bearer-token-refresh-interval` (45 m) | `--s3-bearer-token-refresh-interval` (45 m; one refresh in flight) | renamed | ported 2026-11-06 (owner: restore the cheap Java CLI features) |
-| Credential-chain failure fails the run | missing or unusable credentials stop listing; requests go unsigned only with `--anonymous`. See [credentials](../sources/README.md#credentials-on-every-object-store) for the Azure admission exception to `auth` | kept | 2026-11-09: the Go port's automatic anonymity for an empty chain removed, as Java |
+| Credential-chain failure fails the run | missing or unusable credentials stop listing; requests go unsigned only with `--anonymous`. See [credentials](../reference/store-connections.md#credentials-on-every-object-store) for the Azure admission exception to `auth` | kept | 2026-11-09: the Go port's automatic anonymity for an empty chain removed, as Java |
 | Source `s3://bucket[/prefix]`, path taken literally | the same; also local/mounted directories, native `gs://bucket[/prefix]` and Azure flat namespaces at `az://account/container[/prefix]` | kept | – |
 | S3 directory buckets refused before the first request | refused before any request (a name ending in `--x-s3`), exit 2, class `refused` | kept | restored 2026-11-06 (owner principle: keep what Java had for a production reason, `3ccb1a8`) |
 
@@ -37,7 +37,7 @@ decision to add it later).
 | `--modified-since DATE` | `--modified-since` | kept | ported 2026-11-06 (owner: restore the cheap Java CLI features) |
 | `--modified-until DATE` | `--modified-until` | kept | ported 2026-11-06 (owner: restore the cheap Java CLI features) |
 | `--storage-class CLASS[,CLASS]` | `--storage-class` | kept | ported 2026-11-06 (owner: restore the cheap Java CLI features) |
-| Current objects only; versions not listed | current objects by default; `--all-versions` adds S3 versions/delete markers, GCS generations or Azure Blob versions, snapshots and soft-deleted blobs | extended | implemented in Go; [current CLI](../commands/swath-list.md) and [schema registry](../dataset.md#schema-registry) |
+| Current objects only; versions not listed | current objects by default; `--all-versions` adds S3 versions/delete markers, GCS generations or Azure Blob versions, snapshots and soft-deleted blobs | extended | implemented in Go; [current CLI](../commands/swath-list.md) and [schema registry](../format/schemas.md#schema-registry) |
 
 ## Output formats and datasets
 
@@ -65,7 +65,7 @@ decision to add it later).
 | `symlink.txt` part list | none; the manifest lists the parts | removed | not ported, 2026-11-06: no value now |
 | `manifest.json` (format 1, camelCase) | `manifest.json` format 2 with `coverage`; SeekParquet with `extensions.swath.coverage` | renamed | dataset format 2, 2026-11-05; SeekParquet, 2026-11-08 |
 | `.swath-state.json` | `.swath/` workspace (`lock`, `journal`, `parts/`, `spill/`) | renamed | – |
-| Schema `swath/canonical`, 13 columns | `swath/s3-objects/v1` for current S3 objects; source- and mode-specific schemas include S3 versions and GCS generations | renamed | [current schema registry](../dataset.md#schema-registry); no reserved version columns in current-object schemas |
+| Schema `swath/canonical`, 13 columns | `swath/s3-objects/v1` for current S3 objects; source- and mode-specific schemas include S3 versions and GCS generations | renamed | [current schema registry](../format/schemas.md#schema-registry); no reserved version columns in current-object schemas |
 | Footer stamps `swath.sort.*` | standard `sorting_columns`, `swath.profile*`, `swath.index_bound_bytes`, `swath.schema_id`; then `seekparquet.*` | renamed | dataset format 2, 2026-11-05; SeekParquet, 2026-11-08 |
 | Non-empty output without ownership evidence refused; symlinked paths refused | non-empty `-o` directory refused unless `--overwrite`, which replaces only this tool's previous dataset; every write by pathname checks the output's identity | kept | – |
 | One run per output at a time | output lock; a journaled run is refused where the output's filesystem cannot sync directories | kept | – |

@@ -12,7 +12,7 @@ Use `-h` or `--help` for help and `-V` or `--version` for the installed version.
 ## Description
 
 Swath reads listing metadata (names, sizes, times, storage classes) through each object store's listing API
-or by walking a directory tree. Swath never reads or changes object or file contents. Choose a [source address](#source) and a command below.
+or by walking a directory tree. Swath never reads or changes object or file contents. Choose a <a id="source"></a>[source address](../sources/README.md#choose-a-source) and a command below.
 
 | Command | What it does |
 |---|---|
@@ -229,20 +229,3 @@ What each one means and what to do: [Exit codes](../reference/exit-codes.md).
 [`swath list`](swath-list.md), [`swath du`](swath-du.md), [`swath resume`](swath-resume.md),
 [`swath show`](swath-show.md), [`swath completion`](swath-completion.md),
 [Your first inventory](../first-inventory.md), [Output](../output.md), [Sources](../sources/README.md)
-
-## To move: docs/sources/README.md
-
-### SOURCE
-
-| Form | Source |
-|---|---|
-| `s3://BUCKET[/PREFIX]` | an Amazon S3 bucket, or an S3-compatible store with `--endpoint-url` (Cloudflare R2, Backblaze B2, MinIO: `--s3-compat`) |
-| `gs://BUCKET[/PREFIX]` | a Google Cloud Storage bucket |
-| `az://ACCOUNT/CONTAINER[/PREFIX]` | an Azure Blob Storage container; `https://ACCOUNT.blob.core.windows.net/CONTAINER[/PREFIX]` is the same source |
-| `vercel://store_ID[/PREFIX]` | a Vercel Blob store (its token in `BLOB_READ_WRITE_TOKEN`) |
-| a path | a local or mounted directory, or a single file |
-
-The scheme is matched in any case (`S3://bucket`). The prefix is a key prefix, not a directory:
-`s3://bucket/logs` lists `logs/` and `logs-old/`, `s3://bucket/logs/` only `logs/` (on an Azure hierarchical
-namespace it must name a directory, ending in `/`). Each source's URL form,
-credentials and limits are in [Sources](../sources/README.md).

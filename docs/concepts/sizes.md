@@ -12,7 +12,7 @@ A file can be 64 MiB long and occupy no data blocks. To rank downloads by the by
 
 **On disk** (`allocated_bytes`) measures the allocation the filesystem reports. Unix reports it in 512-byte units (`st_blocks`). A directory below the source contributes its own blocks to its row and its ancestors. A size or time filter leaves directory blocks out of totals. Under `--one-file-system`, a mount point's own blocks can still count even though Swath leaves out its contents.
 
-A listing by path has no row for the source directory. Its on-disk total omits that directory's blocks, which Unix `du -sB1` normally counts. A program listing a directory it holds open can record root allocation separately in `extensions.swath.root_directory.allocated_bytes` when known. See the [listing metadata](../dataset.md#the-swath-extension).
+A listing by path has no row for the source directory. Its on-disk total omits that directory's blocks, which Unix `du -sB1` normally counts. A program listing a directory it holds open can record root allocation separately in `extensions.swath.root_directory.allocated_bytes` when known. See the [listing metadata](../format/swath-metadata.md#the-swath-extension).
 
 Swath 0.4.0 led with file lengths and counted only file blocks. This build leads with on-disk space for local listings that read allocation. The tree and table show the chosen figure and sort by it with `--sort size`. The closing local summary includes the other figure. Use `-A` or `--apparent-size` for lengths. The run report records the choice in `output.totals.primary` and its reason in `output.totals.primary_reason`. [Run report](../reference/run-report.md).
 

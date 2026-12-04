@@ -76,7 +76,7 @@ keeps no journal. Unordered-directory spill is not implemented here.
 ## Token-only delimited folders
 
 `Delimited` reads a store that lists one folder at a time with delimiter `/` and continuation tokens only, and
-whose pages need not be in byte order (Cloudflare R2; [S3](../sources/s3.md#cloudflare-r2)). A provider
+whose pages need not be in byte order (Cloudflare R2; [S3](../sources/s3-endpoints.md#cloudflare-r2)). A provider
 supplies a `FolderLister`: one delimited list call from a prefix and a token ("" for the folder's first page)
 to the objects directly in the folder, as rows of its own payload, its child prefixes as the service spelled
 them, and the next token. S3's is `ListObjectsV2` with `Delimiter: "/"`, never `StartAfter`, its objects

@@ -56,7 +56,7 @@ supplied by the filesystem. [What a listing covers](../results.md#observation-ti
 Independent serial checks covered seven public S3 buckets and one GCS bucket, up to 40,000 versions.
 They included pages of 1 to 1,000 entries and interrupted and resumed runs. Larger versioned buckets
 remain unmeasured.
-[Version listing qualifications](../sources/README.md#what-has-run-against-the-real-service).
+[Version listing qualifications](../measurements/provider-runs.md#what-has-run-against-the-real-service).
 
 ## An Azure seed contains a long name
 
@@ -108,7 +108,7 @@ combined limit.
 
 For one oversized folder, list its subfolders separately if they cover the keys you need. Folder walks
 can resume a dataset run, but cannot use a seed or list historical versions.
-[Cloudflare R2](../sources/s3.md#cloudflare-r2) and
+[Cloudflare R2](../sources/s3-endpoints.md#cloudflare-r2) and
 [Vercel Blob](../sources/vercel.md#limits-and-known-differences).
 
 <a id="azure-hierarchical-namespaces"></a>
@@ -126,7 +126,7 @@ unavailable. [Azure Blob](../sources/azure.md).
 If a versions or folder-walk page ends on a 1,024-byte key, B2 refuses the next request. For current
 objects, use key ranges. Swath refuses B2 dataset destinations because B2 lacks the conditional write
 required to commit. Save locally or to another supported destination.
-[Backblaze B2](../sources/s3.md#backblaze-b2).
+[Backblaze B2](../sources/s3-endpoints.md#backblaze-b2).
 
 <a id="vercel-blob-authentication-and-service-checks"></a>
 
@@ -144,7 +144,7 @@ cursors, overwrite timestamps, live lookup and live resume remain unverified.
 
 Request pages, directory reads, encoders and the Go runtime use memory beyond `--sort-buffer`. Check
 peak resident memory on a representative prefix before sizing a larger run.
-[Size a run](../size-a-run.md#memory).
+[Size a run](tune-a-run.md#memory).
 
 <a id="estimating-a-multi-billion-object-run"></a>
 

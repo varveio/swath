@@ -37,6 +37,12 @@ links, GitHub alerts and GitHub heading anchors. The build adapts it without edi
 
 A new user page in `docs/` needs a sidebar entry in `.vitepress/config.mts`; it is published either way.
 
+For a company-site preview, set `SWATH_COMPANY_SITE=1` when building and serve the
+output under `/swath/`. Keep the company root, its `/docs/`, DNS, robots policy and
+host redirects with the company site. The standalone build still serves the Swath host.
+Both mounts use the same [bookmark ledger](../docs/testdata/legacy-routes.tsv). Readers
+without JavaScript can follow the links beside the old headings.
+
 ## Before you push
 
 ```bash

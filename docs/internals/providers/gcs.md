@@ -4,7 +4,7 @@
 
 `gs://bucket[/prefix]` uses the native JSON API for current objects, or live and noncurrent
 generations with `--all-versions`. Soft-deleted objects are outside its listing scope.
-[Shared object-store controls](../../sources/README.md#object-store-requests) cover authentication,
+[Shared object-store controls](../../reference/store-connections.md#object-store-requests) cover authentication,
 request timeout, retries and admission.
 
 An anchored literal `--include` can narrow the listing prefix. Google's own endpoint has a
@@ -102,7 +102,7 @@ group (`cli.EngineGroup`, registered once by the command); the GCS flags are pre
 **Schema** `swath/gcs-objects/v1`: the key (the object name), `size`, `last_modified` (`updated`, µs),
 `etag`, `generation`, `metageneration`, `storage_class`, `md5` and `crc32c` (base64, as listed),
 `content_type` and, last, `created_at` (`timeCreated`, µs, the logical type of `last_modified`)
-([../dataset.md](../../dataset.md#schema-registry)). Two columns share
+([../dataset.md](../../format/schemas.md#schema-registry)). Two columns share
 S3's names but not its meaning. `last_modified` is `updated`, which GCS also moves when only the object's metadata
 changes; S3's `LastModified` moves only when the object is written. `created_at` is the generation's write
 time and never changes. `etag` is the JSON API's opaque entity tag, which also changes with metadata and is not a

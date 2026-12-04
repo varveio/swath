@@ -104,7 +104,7 @@ filters the rows, and the report says why. An exclude never narrows the initial 
 
 Narrowing changes the listed scope, which a dataset given to `--seed-from` must match: a dataset of
 `az://acct/ctr --include 'logs/**'` (scope `logs/`) seeds the same command, not `az://acct/ctr` without the
-include, and the reverse is refused too ([the cut file](../dataset.md#the-cut-file)).
+include, and the reverse is refused too ([the cut file](cut-file.md#the-cut-file)).
 
 Local and mounted trees and Azure hierarchical namespaces also avoid traversing subtrees covered by recursive exclude globs, as described
 above. Their run report records the rule classification in `diagnostics.source.stats.pruning` and the directories

@@ -274,7 +274,7 @@ and all 64 workers listed pieces of it.
   lists the rest alone, one page per round trip.
 - **The store.** Swath shares one adaptive request limit across its workers. It reduces concurrency under
   sustained throttling and recovers as the answers improve
-  ([throttling](../../docs/watch-a-run.md#throttling)). In the NOAA run requests in flight averaged 52.3 of 64.
+  ([throttling](../../docs/guide/tune-a-run.md#throttling)). In the NOAA run requests in flight averaged 52.3 of 64.
 - **The output.** Rows leave through one sorted stream and the part writers, so a run that writes an
   inventory can wait on its output (next section).
 
@@ -420,7 +420,7 @@ With those counts the run lists the bucket front to back. Tiles are taken in key
 admission toward eight million rows at the output, or fewer when the disk or the sort buffer holds less; it is
 not a strict storage bound. Rows listed ahead of the output, and the spill they need, stay near that window
 instead of growing with the bucket. The splits stay adaptive: a region that grew since the previous run is
-split as on any run ([seeding a refresh](../../docs/resume-and-refresh.md#seeding-a-refresh-from-the-previous-dataset)).
+split as on any run ([seeding a refresh](../../docs/guide/repeat-a-listing.md#seeding-a-refresh-from-the-previous-dataset)).
 
 <figure class="swath-figure">
 <svg viewBox="0 0 480 128" role="img" aria-labelledby="fg-window-title fg-window-desc">

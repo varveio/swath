@@ -52,28 +52,8 @@ $ jq '.output.rows_committed' current/run.json
 ```
 <!-- current-result:end -->
 
-Both runs completed. These counts belong to this attempt. On GCS and Azure, `versions` includes `noncurrent`. On Azure every previous version, snapshot or soft-deleted row that is not latest counts as noncurrent. Inspect coverage before treating the counts as totals for the source. [Run report](reference/run-report.md)
+Both runs completed. Check the saved coverage before treating this attempt’s counts as totals for the source. [Interpret the version counters](reference/run-report.md#output).
 
 ## Next
 
-[Read version columns and physical ordering](dataset.md#keys-and-order) or [query the saved rows](query.md).
-
-## To move: docs/format/key-order.md
-
-Keys ascend. A key's rows stay consecutive. On S3, versions and delete markers interleave newest first. Equal second-resolution modification times cannot reconstruct that order. In an unfiltered complete group, only the first row may be latest. A marker there means the object was deleted. A later latest flag stops the run (exit 1, cause `protocol`, unresumable; list again). On a detected Backblaze B2 endpoint or with `--s3-compat b2`, Swath repairs the ordering and latest flags. [B2 adaptation](sources/s3.md#backblaze-b2)
-
-On GCS generations ascend. The last is live only when `deleted_at` is null and there may be no live generation. On Azure the service orders a name's versions and snapshots by time, oldest first, current blob last. A deleted versioned blob may have only previous versions. A soft-deleted blob may have only `is_deleted` rows. Read the flag on every surviving row after filtering.
-
-Part size, row cap and part interval take effect at the next distinct key. One long history can take a part past any of those thresholds, including the time interval. Part bounds stay disjoint and a resume never relists half a group.
-
-## To move: docs/format/schemas.md
-
-Text rows preserve S3 `version_id`, `is_latest`, `is_delete_marker`; GCS `generation`, `is_latest`, `deleted_at`; Azure `version_id`, `is_latest`, `snapshot`, `is_deleted`, `deleted_at`, `remaining_retention_days`. The terminal table includes version ID (empty for an Azure snapshot), latest state and, on S3, delete-marker state in wire order.
-
-## To move: docs/measurements/provider-runs.md
-
-The earlier manual reports about 1.85 times the time per request for S3 versions relative to ListObjectsV2 at the median of its measurements, and slow time to first byte for pages of old versions. It gives no command, host, dates or per-run timings for that ratio. It also cites Microsoft's recommendation of fewer than 1,000 versions per blob for listing performance. [Comparison documented on 2026-11-16](https://github.com/varveio/swath/blob/33153742c0b2d537f1c2360b32060299198d7f6c/docs/all-versions.md)
-
-## To move: docs/reference/run-report.md
-
-After filters, `output.versions` plus `output.delete_markers` accounts for the emitted S3 rows this attempt. On GCS and Azure Blob, `output.noncurrent` is included in `output.versions`. On Azure this includes previous versions, snapshots and soft-deleted rows that are not latest. `output.distinct_keys` counts the surviving names. `output.live_objects` counts the live objects among the surviving rows. A resumed attempt can commit parts containing earlier observations.
+[Read version columns and physical ordering](format/key-order.md#keys-and-order) or [query the saved rows](query.md).

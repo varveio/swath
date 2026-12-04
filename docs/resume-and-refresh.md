@@ -105,27 +105,6 @@ For an embedded command, `command.Resume` uses the same in-process queue, result
 
 ## Next
 
-- [Resolve a refused resume](troubleshooting.md#the-resume-is-refused) before attempting a replacement.
+- <a id="when-a-resume-is-refused"></a>[Resolve a refused resume](troubleshooting.md#the-resume-is-refused) before attempting a replacement.
 - <a id="a-dataset-in-a-bucket"></a>[Recover a dataset written to a bucket](guide/write-to-a-bucket.md#interrupted-then-resumed) using its work directory.
 - <a id="overwrite-and-refresh"></a><a id="start-over-with---overwrite"></a><a id="refresh-from-the-previous-dataset"></a><a id="seeding-a-refresh-from-the-previous-dataset"></a><a id="warm-start-for-repeat-listings"></a>[Start over or seed a repeat listing](guide/repeat-a-listing.md).
-
-## To move: docs/troubleshooting.md
-
-### When a resume is refused
-
-A resume refused for a changed option or setting (the first two rows) keeps the saved parts and the journal,
-and the run can still be resumed with the original settings; a refused environment is recorded in `error.json`
-(`"class": "refused"`).
-
-| What Swath says | Why | What to do |
-|---|---|---|
-| exit 2, `--NAME is fixed for the run and cannot change on resume` | the option is not one a resume may change | give only the options `swath resume --help` lists, or start over with `--overwrite` |
-| exit 2, `cannot resume: region was us-east-1, now eu-west-1 (start over with swath list --overwrite, or resume with the original settings)` | the environment or `--s3-profile` resolves another region or endpoint than the run's | restore the original environment, or start over with `--overwrite` |
-| exit 2, `nothing to resume: no interrupted run in the output directory`, or `text output ... is not resumable` | no journal: a filesystem run, an Azure hierarchical namespace, a text output, or another directory | run `swath list` again with `--overwrite`, or into a new directory |
-| exit 1, `journal version N is not supported`; exit 2, `an interrupted run written by swath 0.3`; exit 2, `this swath narrows the listing to the --include's literal prefix` (Azure Blob) | another Swath version started the run | finish it with that version, or start over with `--overwrite` |
-| exit 1, `another swath process owns this output directory` | the stopped run has not exited yet, or a wrapper was killed and `swath` under it lives on | wait for that process to exit (stop a wrapper's whole process group), then resume |
-| `"resumable": false` in `error.json` | the run cannot be continued as recorded: the bucket does not exist, it is in another region, or the service returned an invalid page (`cause` `protocol`) | fix the command, and start over with `--overwrite` |
-| exit 3, `DIR is partial: ... it cannot be resumed` | a committed dataset that left out entries it could not read is final | fix the permissions and list again with `--overwrite`, or into a new directory |
-
-The rarer refusals (a saved part or the journal changed on disk, a part that cannot be listed the same way
-again) are in [The resume is refused](troubleshooting.md#the-resume-is-refused).

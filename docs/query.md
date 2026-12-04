@@ -7,7 +7,7 @@ Find the largest regular files in a saved listing. DuckDB reads the selected Par
 
 ## Before you begin
 
-Use Bash, jq, DuckDB and a local Swath dataset from [Your first inventory](first-inventory.md). A Swath dataset has sorted Parquet parts committed by a SeekParquet manifest with a registered schema and Swath metadata. Keep the directory stable while querying it. The example uses `media-inventory` beside the source.
+Use Bash, jq, DuckDB and a local Swath dataset from [Your first inventory](first-inventory.md). Keep the directory stable while querying it. The example uses `media-inventory` beside the source.
 
 <a id="check-that-an-inventory-is-complete"></a>
 
@@ -72,7 +72,7 @@ dir,2,NULL
 file,3,20
 ```
 
-A local key is binary. Plain `decode` fails on invalid UTF-8. With `try(decode(key))` the displayed name is SQL NULL and the original bytes remain available in `key`. For an object schema, select its text key directly and omit the local `kind` predicate. Reading by column name accommodates optional fields across parts. The file sum includes both names of a hard link. [Row schemas](dataset.md#schema-registry).
+A local key is binary. Plain `decode` fails on invalid UTF-8. With `try(decode(key))` the displayed name is SQL NULL and the original bytes remain available in `key`. For an object schema, select its text key directly and omit the local `kind` predicate. Reading by column name accommodates optional fields across parts. The file sum includes both names of a hard link. [Row schemas](format/schemas.md#schema-registry).
 
 ## Check it worked
 
@@ -107,57 +107,17 @@ duckdb -csv -c "
 
 The macro leaves `\xHH` byte escapes in the text. In SQL, `contains(replace(key, '\\', ''), '\x')` detects those escapes before unescaping. Use JSONL's base64 companion for invalid UTF-8, or keep the exact binary Parquet column. [Text row formats](reference/text-rows.md).
 
+### A version ID of "null"
+
+The earlier DuckDB example saved the same public NOAA prefix anonymously in `us-east-1` with
+`--all-versions` to `versions/`. It read the first three rows in physical order. The bucket had
+no versioning. Each of the three names ending in `fcst.61.nc`, `fcst.62.nc` and `fcst.63.nc`
+had one version, with literal version ID `"null"`, latest true and delete marker false.
+[Original command, query and complete rows](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/dataset.md#L336-L362).
+
 ## Next
 
 - <a id="pandas-and-spark"></a>[Load these rows into a data frame](guide/read-in-python-or-spark.md).
+- <a id="verify-a-dataset"></a>[Verify a copied listing](guide/verify-a-copy.md).
 - [Read a refreshed listing with a snapshot-aware reader](../reader/README.md#the-inventory-view).
 - [Use a listing with Varve](guide/use-with-varve.md).
-
-## To move: docs/results.md
-
-### Inspect initial coverage in SQL
-
-`swath show DIR` prints the coverage on one line; a program reads the same from the manifest:
-
-<!-- example: coverage-sql -->
-```bash
-duckdb -c "SELECT c.complete, c.stop_reason, c.unreadable,
-                  len(c.filters) AS filters, len(c.exclusions) AS exclusions
-           FROM (SELECT extensions.swath.coverage AS c FROM read_json('inventory/manifest.json'))"
-```
-
-<!-- example: coverage-sql-rows -->
-```text
-┌──────────┬──────────────┬────────────┬─────────┬────────────┐
-│ complete │ stop_reason  │ unreadable │ filters │ exclusions │
-│ boolean  │   varchar    │   int64    │  int64  │   int64    │
-├──────────┼──────────────┼────────────┼─────────┼────────────┤
-│ true     │ end_of_scope │          0 │       0 │          0 │
-└──────────┴──────────────┴────────────┴─────────┴────────────┘
-```
-
-`complete` is true when nothing is missing: the listing reached the end of its scope (`stop_reason`
-`end_of_scope`) and read every entry (`unreadable` 0). Filters do not make it partial: an inventory is complete for
-the filters it records, so check that `filters` and `exclusions` are empty, or that you accept them. Check too that the manifest's
-`source` and `scope` are the ones you expect (`scope.kind` `whole` for the whole source), and treat a missing
-field as unknown, not as 0 ([the `swath` extension](dataset.md#the-swath-extension)). Listed ETags are not portable content hashes; check the
-provider's caveats in the [schema registry](dataset.md#schema-registry) before comparing inventories.
-
-## To move: docs/guide/verify-a-copy.md
-
-### Verify a dataset
-
-`swath show DIR` says what a dataset holds and how completely it covers its source. To check that a copied or
-moved dataset's parts are the bytes its manifest committed in the initial layout (no `CURRENT`), run this from the parent of the copied `inventory` directory, with `jq` and `sha256sum`:
-
-<!-- example: verify-initial -->
-```bash
-cd inventory
-jq -r '.parts[] | "\(.sha256)  \(.path)"' manifest.json | sha256sum -c
-```
-
-Each part prints `OK`, and the command exits 0, when every part matches; a part that differs prints `FAILED`
-and the command exits 1. A dataset with no parts (an empty listing) has nothing to check: `sha256sum` says
-`no properly formatted checksum lines found` and exits 1. Checking the format, the key order and the pages as
-well takes the contributor tools in [Validating a dataset](internals/parquet-output.md#validating-a-dataset);
-a `swath verify` command is tracked in [#391](https://github.com/varveio/swath/issues/391).

@@ -131,7 +131,7 @@ type Result struct {
 // For an object store the ranges are every key that begins with the
 // prefix; for a local root, the directory's own key and everything under
 // it, and the keys of each directory above it, which Prepare restates.
-// docs/library.md compares the two rules and lists what each refuses.
+// docs/go/refresh-rules.md compares the two rules and lists what each refuses.
 //
 // The source is listed as the command lists it, at the saved listing's
 // metadata tier and with its optional columns, and the rows are written

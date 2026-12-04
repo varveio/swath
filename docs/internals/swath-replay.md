@@ -13,7 +13,7 @@ objects only.
 
 From 0.5.0, download the binary from the `swath-tools-VERSION-OS-ARCH.tar.gz` release archive
 (`.zip` on Windows), beside `swath-s3check` and their legal files. The `swath` archive holds only the
-lister. In 0.4.0, `swath-replay` is in the `swath` archive. See [Install](../install.md#verify-the-download)
+lister. In 0.4.0, `swath-replay` is in the `swath` archive. See [Install](../guide/verify-a-download.md#verify-the-download)
 for checksums, signatures and provenance, or use the existing
 [`ghcr.io/varveio/swath-replay` image](#container-image).
 
@@ -1098,7 +1098,7 @@ The `swath-replay` target of the `Dockerfile` (at the repository root) builds an
 and its legal files (`LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` in `/licenses/`) and nothing else:
 `/opt/swath-replay/swath-replay` is the entrypoint, the process runs as `65532:65532`, and the runtime stage is
 `scratch`, so there is no shell, no package manager and no OS package in it. Releases publish it
-as `ghcr.io/varveio/swath-replay` ([install.md](../install.md#container-images)). Fixtures are never baked in:
+as `ghcr.io/varveio/swath-replay` ([install.md](../guide/run-the-container.md#container-images)). Fixtures are never baked in:
 mount one read-only and pass its container path to `--fixture`.
 
 ```bash

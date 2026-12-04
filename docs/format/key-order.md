@@ -55,7 +55,7 @@ keys. One worker reads a long history page by page, and resume starts beyond a w
 
 An S3-compatible store marking a later entry latest stops the listing (exit 1, cause `protocol`).
 That run cannot resume. List again after fixing the store or selecting the applicable
-[Backblaze B2 adaptation](../sources/s3.md#backblaze-b2). S3 rows carry the service's `is_delete_marker`
+[Backblaze B2 adaptation](../sources/s3-endpoints.md#backblaze-b2). S3 rows carry the service's `is_delete_marker`
 and `is_latest` values. On B2 Swath repairs order and clears `is_latest` for the marker's key on a
 version-ID continuation page.
 An unfiltered S3 group can have no reported latest row. A filter can also remove a key's latest version

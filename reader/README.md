@@ -166,7 +166,7 @@ versions (every current-object schema). Otherwise the schema's keys repeat (`Uni
 `swath/gcs-generations/v1` `{ID: "generation", Latest: "is_latest"}`. A row is current when it is latest and
 not a delete marker, noncurrent when neither. `swath/azure-versions/v1` declares `{ID: "version_id", Latest:
 "is_latest"}` and includes versions, snapshots and soft-deleted blobs; interpret its additional fields with the
-Azure versions schema in the [dataset profile](../docs/dataset.md#schema-registry).
+Azure versions schema in the [dataset profile](../docs/format/schemas.md#schema-registry).
 
 ## The listing contract
 

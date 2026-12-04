@@ -60,7 +60,7 @@ the displayed source minus those exclusions. The contents line omits unknown
 object bytes and clips or omits the key range on a narrow terminal. Storage gives part count,
 Parquet bytes and schema. With `-v`, it also gives the SeekParquet format and writer build.
 For machine input, read the [selected manifest](../format/manifest.md) and
-[coverage metadata](../dataset.md#the-swath-extension).
+[coverage metadata](../format/swath-metadata.md#the-swath-extension).
 
 For a bucket destination, `swath show DIR` ends with this line once cleanup finishes.
 DIR is the local work directory. If cleanup is unfinished, the line gives the resume command.

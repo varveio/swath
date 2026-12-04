@@ -4,7 +4,7 @@ Save the sizes and names under one directory, then attach that listing to a Varv
 
 ## Before you begin
 
-[Add the disk to Varve](https://github.com/varveio/varve/blob/3b5f3eca7/docs/guide/add-a-disk.md) with the slug `work`. From a directory on that filesystem, choose a readable `lab/runs/42` with one five-byte file, `out.dat`. Use a fresh sibling destination outside the source tree. The Varve server must be able to read the dataset at the supplied path. The example uses the standalone Swath binary, Bash and jq. Varve also exposes an embedded lister as `varve swath`.
+[Add the disk to Varve](https://github.com/varveio/varve/blob/main/docs/guide/add-a-disk.md) with the slug `work`. From a directory on that filesystem, choose a readable `lab/runs/42` with one five-byte file, `out.dat`. Use a fresh sibling destination outside the source tree. The Varve server must be able to read the dataset at the supplied path. The example uses the standalone Swath binary, Bash and jq. Varve also exposes an embedded lister as `varve swath`.
 
 ## 1. Save measurable rows
 
@@ -29,7 +29,7 @@ listing: complete
   coverage  nothing unreadable; filtered: one_file_system; no exclusions
 ```
 
-Keep the whole Swath dataset together. Its sorted Parquet parts and committing manifest carry the registered row schema and Swath metadata in the [SeekParquet format](../dataset.md).
+Keep the manifest and all parts of your [Swath dataset](../dataset.md) together.
 
 ## 2. Attach the listing and inspect its ID
 
@@ -46,7 +46,7 @@ varve inventory show "$id" -o json |
 
 ## Check it worked
 
-The December 4, 2026 local import with Varve `3b5f3eca7` returned this record. Your scope prefix is relative to the root of your added filesystem.
+The December 4, 2026 local import with Varve `3b5f3eca7` returned this record. Here the commands ran at the root of the added filesystem. If you start in a subdirectory, its path also appears at the start of `scope_prefix`.
 
 <!-- example: record -->
 ```json
@@ -60,10 +60,10 @@ The December 4, 2026 local import with Varve `3b5f3eca7` returned this record. Y
 }
 ```
 
-Check that the scope names your directory, ownership is external, and the counts match the file you listed. An inventory can cover a directory below the filesystem root. [Read how Varve uses inventories](https://github.com/varveio/varve/blob/3b5f3eca7/docs/concepts/inventories.md).
+Check that the scope names your directory, ownership is external, and the counts match the file you listed. An inventory can cover a directory below the filesystem root. [Read how Varve uses inventories](https://github.com/varveio/varve/blob/main/docs/concepts/inventories.md).
 
 ## Next
 
-- [Import a listing and check the result in Varve](https://github.com/varveio/varve/blob/3b5f3eca7/docs/guide/import-a-listing.md).
-- [Switch the inventory used by shared reports](https://github.com/varveio/varve/blob/3b5f3eca7/docs/guide/switch-inventories.md).
-- [Find why an inventory is not in use](https://github.com/varveio/varve/blob/3b5f3eca7/docs/guide/troubleshooting.md#not-in-use-because).
+- [Import a listing and check the result in Varve](https://github.com/varveio/varve/blob/main/docs/guide/import-a-listing.md).
+- [Switch the inventory used by shared reports](https://github.com/varveio/varve/blob/main/docs/guide/switch-inventories.md).
+- [Find why an inventory is not in use](https://github.com/varveio/varve/blob/main/docs/guide/troubleshooting.md#not-in-use-because).
