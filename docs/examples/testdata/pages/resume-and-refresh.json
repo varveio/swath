@@ -1,13 +1,10 @@
 {
-  "legacy": [
-    "text:2c74a5897d9ab0edb2061d07e5a9d5dbf5d1a99c9374e6d758fe8b0a724af016",
-    "text:a2627a992f338b257c6f993d1fa0b316ce96bc3307123cc95b92645cb8b7a3d2",
-    "text:590921e004ccb4768a5bfaeac7052d7a32a215629d653cbf6c32064b27d1f6e9",
-    "text:1e02cd8906c32f942303957f1acd1d221336f0360273802cf79e4ecef30a7c2d",
-    "text:9f62a9145d1c03ae5afa1d7e3905e7816a9d4ebb7d13d447d06f0f0d89892f4f",
-    "text:ae239107ad38a518a9170576302eb0a33b46bbacddb1d34ce59f0aa5a06b766b",
-    "text:c183818fcb620cdc7faaff14035226d9bde0cfa38361c00d0954c42ded44c910",
-    "json:67a36e6cf83fa1c1a964936b391653233a98ae5349e125928d7dadd0dcc5f0ce",
-    "text:976456189ccf2d9a5987f26bb6311bf42928846ea6af442bcf2885d656ac2472"
+  "generated": [
+    "inspect-stop",
+    "fixed-option",
+    "fixed-part-size",
+    "continue-listing",
+    "resume-result",
+    "complete-again"
   ]
 }

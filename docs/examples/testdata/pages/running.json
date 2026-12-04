@@ -1,11 +1,6 @@
 {
-  "legacy": [
-    "bash:44994252377ee73af46efc439b71fb12edcccd20ed70d7e83f8c9ea67fda9f56",
-    "text:211c382518a4c2334d1c2628f01b0e0a5b2f0f42befec00d3b8e83bf405f2969",
-    "text:bb7bf3adff58028acee7e6f45b57f538a3be1653d59b2d38216247a646bc2ff2",
-    "text:acf6651fa749316e2bbcd4f2e99f0adb0dde3def1fed7a6631ad638b7129f668",
-    "text:0a2ddca62fc052c444fbf9a2ace95a198946a49403b5d1fc6e1bfd76091bf365",
-    "bash:ac5914602978d72a5eaf708285bffa441e174ad26a5b3e60abd28156762afc6c",
-    "bash:7d5c8da67f287cfc92d28d381b08465412631defe952444d9c00b5b929af0eba"
+  "generated": [
+    "save-prefix",
+    "inspect-prefix"
   ]
 }
