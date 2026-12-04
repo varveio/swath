@@ -37,7 +37,8 @@ compatible path list. Names, sizes and times alone do not validate a backup.
 ## Text rows
 
 The `-o` name chooses the format and the compression: `NAME.tsv` or `NAME.jsonl`, optionally followed by
-`.gz` or `.zst`, in any case. A name with anything else after its `.tsv` or `.jsonl` (`rows.jsonl.zstd`,
+`.gz` or `.zst`, in any case. Local file names such as `-o x.csv`, `-o x.json`, `-o x.txt` and
+`-o x.gz` are refused (exit 2). A name with anything else after its `.tsv` or `.jsonl` (`rows.jsonl.zstd`,
 `rows.tsv.lz4`) is refused, never taken for a dataset directory; end it with `/` for a directory of that name.
 The part options (`--part-size`, `--part-interval`, `--part-max-rows`) shape a dataset and are refused with
 text rows (exit 2).

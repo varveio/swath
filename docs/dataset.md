@@ -5,9 +5,6 @@
 covered, and what each column means. Queries to start from, and how to verify a copy, are in
 <a id="query-an-inventory-with-duckdb"></a><a id="check-that-an-inventory-is-complete"></a>[Query an inventory](query.md).
 
-## What is in a dataset
-<a id="what-a-swath-dataset-is"></a>
-
 List a public prefix, then look at what the run left:
 
 ```bash
@@ -25,34 +22,10 @@ inventory/manifest.json
 inventory/run.json
 ```
 
-- **`manifest.json` is the commit.** Swath writes it last, after every part is in place. It names each part with
-  its row count, size, first and last key and SHA-256 digest. A directory without `manifest.json` holds no
-  dataset, and one with it holds exactly the parts it lists, in key order. A part on its own is a readable
-  Parquet file, but it does not show that a dataset exists, is complete or was published.
-- **`data/`** holds the parts, `part-00000.parquet` upward, at most 100,000 of them. Name order is key order:
-  every part has every column of the dataset's [schema](#schema-registry), its rows sorted by key, and each
-  part's keys come after the previous part's.
-- **`run.json`** is the [run report](reference/run-report.md): how the run went. It is written after the commit
-  and is not part of the dataset.
-- **`cuts.txt`** is the [cut file](#the-cut-file), which the next listing of the same bucket can start from. It
-  is written last, after `run.json`; a dataset of a local tree, an Azure hierarchical namespace, a folder walk
-  (S3 `--s3-listing tree`, the default on Cloudflare R2) or Vercel Blob has none.
-- **`error.json`** is what a run that did not commit leaves instead of a manifest: that run's outcome
-  ([exit codes](reference/exit-codes.md#the-outcome-of-record)). A committed dataset has none, a partial one
-  included, except beside a dataset that an `--overwrite` run failed to replace, where it is that run's outcome.
-- **`.swath/`** is the run's private workspace (its lock, journal, unpublished parts, spill and
-  `progress.json`), which `swath resume DIR` continues from. Readers ignore it.
-- **`CURRENT`, `manifests/` and `patches/`** appear when a program refreshes part of a local dataset with
-  [`refresh`](library.md#refresh-part-of-a-saved-listing). `refresh.Prepare` writes patch parts under
-  `patches/<sha256>.parquet` and immutable snapshot manifests under `manifests/<sha256>.json`, leaving
-  `manifest.json` unchanged. When `CURRENT` exists, it holds 64 lowercase hexadecimal digits and a line feed
-  (`\n`, SeekParquet SNAPSHOT-2) naming the current snapshot `manifests/<sha256>.json`, which `reader.Open`,
-  `reader.OpenDir`, `swath show` and `swath du --from-dataset` follow; a malformed `CURRENT`, missing snapshot or
-  mismatched digest is refused without falling back to `manifest.json`. Without `CURRENT`, readers open
-  `manifest.json`. `refresh.SetCurrent` updates `CURRENT` atomically (and on rollback to `manifest.json`, installs
-  its bytes at `manifests/<sha256>.json` first), `refresh.ClearCurrent` removes it, `refresh.Prune` keeps
-  `manifest.json`, `CURRENT` and the snapshot `CURRENT` names (cleaning leftover `.CURRENT.*.tmp` files), and
-  `swath list --overwrite` removes `CURRENT`, `manifests/` and `patches/` when replacing a dataset.
+## What is in a dataset
+<a id="what-a-swath-dataset-is"></a>
+
+See [Manifest and publication](format/manifest.md) for the files in a listing and how to read the selected snapshot.
 
 The dataset is a [SeekParquet](https://github.com/varveio/seekparquet) dataset
 ([format 1](https://github.com/varveio/seekparquet/blob/go/v0.4.0/spec/format-1.md)), so DuckDB, pandas, Spark or any Parquet reader reads the parts, and a SeekParquet reader can seek by key.
@@ -307,10 +280,10 @@ null, so a sum is no total.
 
 This section is for reading the parts without Swath: DuckDB, Python, Spark.
 
-- **The dataset is the parts `manifest.json` lists**, in the listed order. In a committed local directory those
-  are exactly the files under `data/`, so a glob reads them; elsewhere, read the manifest's list
-  ([Query an inventory](query.md#query-an-inventory-with-duckdb) has both queries). Columns a schema id does not
-  define may appear anywhere and are ignored.
+- Read the parts the selected manifest names ([Manifest and publication](format/manifest.md#read-the-selected-entries));
+  a glob over `data/` is correct only with no `CURRENT` and at least one part. Use this shortcut only
+  in Swath's original local layout.
+- Columns a schema id does not define may appear anywhere and are ignored.
 - **Order is unsigned byte order.** Rows ascend by `key`'s bytes compared as unsigned bytes, within each part and
   across parts in manifest order. Keys are never normalized (Unicode, case, separators). Cloud keys are the
   provider's UTF-8 bytes. A local key is the name's bytes exactly as the kernel returned them, which need not be
@@ -366,24 +339,8 @@ This section is for reading the parts without Swath: DuckDB, Python, Spark.
 
 ## A dataset in a bucket
 
-A dataset written to a bucket (`-o gs://BUCKET/PREFIX`, `s3://…` or `az://…`; how to run one is in
-[Writing to a bucket](production.md#writing-to-a-bucket)) holds the same files under `PREFIX/`. For a reader it
-differs in three ways:
-
-- **Part names are unique to a run and an attempt:** `PREFIX/data/RUN/ATTEMPT/part-NNNNN.parquet`, where RUN is
-  the run's UUID (kept across its resumes) and ATTEMPT the invocation's id. Ordinals stay dense and in key
-  order (`part-NNNNN`), but parts of one dataset may sit under several attempt directories when the run was
-  resumed. Take the parts from the manifest's `parts[].path`, never from a listing of `data/`: parts are
-  uploaded as they close, before the commit, and `data/` can also hold parts no manifest names (those of a run
-  abandoned before its commit, or an upload whose outcome the run could not learn).
-- **The manifest is created, never replaced:** until `PREFIX/manifest.json` exists the prefix holds no
-  dataset, whatever `data/` holds, and once it exists Swath never replaces it.
-- **`cuts.txt` and `run.json` are written only if absent**, after the commit, by the run that committed. An
-  object already at either name, which no run of this dataset wrote, is left as it is, and for the cut file the
-  run warns that it did not write its own: do not seed from that object.
-
-The upload, commit and cleanup protocol is in
-[Durability and resume (internals)](internals/durability.md#a-dataset-in-a-bucket).
+For part paths, the commit and side files, see [A dataset in a bucket](format/manifest.md#a-dataset-in-a-bucket).
+For the listing command, see [Writing to a bucket](production.md#writing-to-a-bucket).
 
 ## The cut file
 

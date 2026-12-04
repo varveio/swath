@@ -48,40 +48,7 @@ six fraction digits (`2026-11-15T12:00:00.137198Z`): one width, so the strings s
 
 ## Progress file
 
-While a dataset run holds its output, `DIR/.swath/progress.json` is rewritten every 2 seconds by an atomic
-rename; the progress line on the terminal samples the same snapshot. When a run that started listing ends, while
-it still holds the output, the file is written once more with its final counts and `state` `done` or `failed` (an
-attempt refused before it listed, such as a resume of an unresumable run, leaves the file as it was); a file whose `state`
-is neither, read after its run ended, is the last snapshot of a process that was killed. A supervisor watches that
-file; `DIR/run.json` follows the commit. Its counts carry the run report's names.
-
-| Field | Meaning |
-|---|---|
-| `progress_version` | 1 |
-| `attempt_id`, `run_id` | the report's `attempt.id` and `run.id` (`run_id` once the run has opened its output) |
-| `state` | `listing` (a resume's verification of its retained parts included), `draining` (the provider finished; the order stage hands on the rows it holds), `publishing` (the last part is written; the manifest is being committed), `done` (the dataset committed), `failed` |
-| `rows_fetched` | rows listed so far (a local tree's entries, directories included; with `--all-versions`, versions and delete markers) |
-| `rows_emitted`, `rows_encoded` | rows handed to the encoders, rows written into parts |
-| `parts_written` | parts published |
-| `verified_bytes` | a resume's bytes of retained parts checked so far |
-| `scanned_bytes` | a resume's bytes of reused certificates its segments have read before their cut ([ordering.md](../internals/ordering.md#segments-parts-written-in-parallel-after-listing)) |
-| `advance` | the sum of the above; rises in every phase |
-| `answered` | requests the service answered usably (a sign the service is up, not progress) |
-| `frontier` | the listing's pages: those that held an entry or ended a chain, and empty continuing pages within the first 1,024 of their run (the watchdog's liveness with `advance`) |
-| `empty_chain_pages` | empty continuing pages past the first 1,024 of their run: answered, followed, not progress |
-| `throttles`, `timeouts` | throttle failures; timeout failures, including credential waits before HTTP accounting starts |
-| `part_age_ms` | time since the last part was published (or since the start): publication age, not the age of the rows a resume would list again |
-| `mutex_wait_ns`, `max_mutex_hold_ns` | the range engine's decision mutex: summed wait, longest hold |
-| `rows_retained` | rows a resume kept from the interrupted run (not in `rows_fetched`) |
-| `object_bytes` | the sizes of the objects handed on so far, summed: the report's `output.object_bytes` so far (absent for a schema without a size column, once an object's size is unknown, and before listing starts) |
-| `http_attempts`, `retries` | HTTP attempts; retry-loop repetitions, including credential-wait failures before HTTP accounting starts ([accounting](../internals/clients.md#retry-policy-and-accounting)) |
-| `inflight`, `limit` | attempts in flight now; the adaptive limiter's current limit (0 without one) |
-| `cost_usd`, `rate_per_1k_usd` | `http_attempts` at the service's reference list rate, and that rate (absent without a known tariff, including Azure Blob and custom endpoints) |
-| `order.nodes`, `order.markers`, `order.spill_readers`, `order.spill_bytes`, `order.ahead_rows` | the order stage's live resources, each with a `peak_` twin; `ahead_rows` is rows listed and not yet handed on (in memory or spilled) |
-| `order.publish_waiters`, `order.admission_waiters`, `order.idle_workers` | the order stage's waiters now, each with a `peak_` twin: emitters waiting in publish on a full budget (a worker still listing its range), workers waiting to claim a queued range (budget and spill used), workers with nothing queued to list |
-| `order.spill_pressure_since` | when listing began to wait on a full spill cap: spill refused while workers wait on it, in publish or at admission (present only while they do, and not after listing is done; a wait that comes back within 30 s keeps its start); at 2 minutes of it the `spill_pressure` event says so ([log events](log-events.md)) |
-| `order.spill_max_bytes`, `order.spill_reserve_bytes` | the spill cap in effect (the default cap rises as it follows a disk grown under the run), and the free space spill leaves on its filesystem (0: none) |
-| `started_at`, `as_of`, `duration_ms` | timing |
+See [Progress file](progress.md) for the live sample, its fields and how to recognize the final sample.
 
 ## Run report
 
