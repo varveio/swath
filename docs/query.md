@@ -134,7 +134,8 @@ provider's caveats in the [schema registry](dataset.md#schema-registry) before c
 
 `swath show DIR` says what a dataset holds and how completely it covers its source. To check that a copied or
 moved dataset's parts are the bytes its manifest committed, run this in the directory that holds
-`manifest.json`, with `jq` and `sha256sum`:
+`manifest.json`, with `jq` and `sha256sum`. It checks the initial inventory. For a refreshed dataset, also check
+that `manifests/<sha256>.json` hashes to the digest `CURRENT` names, then check the parts that manifest lists:
 
 ```bash
 jq -r '.parts[] | "\(.sha256)  \(.path)"' manifest.json | sha256sum -c
