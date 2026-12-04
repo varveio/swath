@@ -231,11 +231,17 @@ jobs:
         if: steps.runtimes.outputs.fish == 'true'
         run: sudo apt-get update && sudo apt-get install -y fish
 
+      - name: Set up Python for the pinned pandas and PyArrow wheels
+        if: steps.runtimes.outputs.pandas == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.12'
+
       - name: Install the Python environment for declared data-frame examples
         if: steps.runtimes.outputs.pandas == 'true'
         run: |
           python3 -m venv "$RUNNER_TEMP/frame-env"
-          "$RUNNER_TEMP/frame-env/bin/pip" install pandas==2.2.3 pyarrow==18.1.0
+          "$RUNNER_TEMP/frame-env/bin/pip" install --only-binary=:all: pandas==2.2.3 pyarrow==18.1.0
           echo "$RUNNER_TEMP/frame-env/bin" >> "$GITHUB_PATH"
 
       - name: Install DuckDB for declared SQL examples

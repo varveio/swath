@@ -78,16 +78,9 @@ func s3checkSamples(t *testing.T) map[string]string {
 	}
 	dir := t.TempDir()
 	bin := filepath.Join(dir, name)
-	bash := "bash"
+	bash := docs.UnixShell(t, "bash")
 	if runtime.GOOS == "windows" {
 		bin += ".exe"
-		// Git for Windows supplies Bash beside its mingw64/libexec/git-core.
-		// A PATH lookup for bash.exe can select the WSL launcher instead.
-		core, err := exec.Command("git", "--exec-path").Output()
-		if err != nil {
-			t.Fatalf("locate Git Bash: %v", err)
-		}
-		bash = filepath.Join(strings.TrimSpace(string(core)), "..", "..", "..", "bin", "bash.exe")
 	}
 	if out, err := exec.Command("go", "build", "-buildvcs=false", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build checker: %s: %v", out, err)

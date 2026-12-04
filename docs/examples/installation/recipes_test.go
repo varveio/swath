@@ -7,8 +7,11 @@ package installation
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -136,28 +139,30 @@ func TestDocsReleaseVerification(t *testing.T) {
 	if got, want := block(t, "guide/build-from-source.md", "clone-release"), "git clone https://github.com/varveio/swath.git && cd swath && git checkout v"+channel.Version+"\n"; got != want {
 		t.Fatalf("release checkout: want %q, got %q", want, got)
 	}
-	// Use the actual native downloader against local files. Keep its public
-	// URL and filenames checked even on platforms without PowerShell.
+	// Check the public URL and filenames even on platforms without PowerShell.
 	body := block(t, page, "windows-download")
 	winArchive := "swath-" + channel.Version + "-windows-amd64.zip"
 	if !strings.HasPrefix(body, fmt.Sprintf("$Url = %q\n$Archive = %q\n", url, winArchive)) {
 		t.Fatalf("download does not select the offered Windows archive")
 	}
 	if runtime.GOOS == "windows" {
-		dir := t.TempDir()
-		server := filepath.Join(dir, "release")
-		if err := os.Mkdir(server, 0700); err != nil {
-			t.Fatal(err)
+		// Serve the files over loopback HTTP so curl needs no file:// support.
+		release, dir := t.TempDir(), t.TempDir()
+		files := map[string]string{
+			winArchive:                 "\x00\xff\r\n",
+			"SHA256SUMS":               "checksum list\n",
+			"SHA256SUMS.sigstore.json": "{}\n",
 		}
-		files := []string{winArchive, "SHA256SUMS", "SHA256SUMS.sigstore.json"}
-		for _, name := range files {
-			if err := os.WriteFile(filepath.Join(server, name), []byte(name), 0600); err != nil {
+		for name, contents := range files {
+			if err := os.WriteFile(filepath.Join(release, name), []byte(contents), 0600); err != nil {
 				t.Fatal(err)
 			}
 		}
-		run(t, dir, nil, "pwsh", "-NoProfile", "-NonInteractive", "-Command", strings.Replace(body, url, "file:///"+filepath.ToSlash(server), 1))
-		for _, name := range files {
-			if read(t, filepath.Join(dir, name)) != name {
+		server := httptest.NewServer(http.FileServer(http.Dir(release)))
+		defer server.Close()
+		run(t, dir, nil, "pwsh", "-NoProfile", "-NonInteractive", "-Command", strings.Replace(body, url, server.URL, 1))
+		for name, contents := range files {
+			if read(t, filepath.Join(dir, name)) != contents {
 				t.Fatalf("wrong downloaded bytes for %s", name)
 			}
 		}
@@ -171,7 +176,7 @@ func TestDocsWindowsInstall(t *testing.T) {
 		t.Fatal("installed directory must match the user Path under Local AppData")
 	}
 	if runtime.GOOS != "windows" {
-		return
+		return // Expand-Archive and Local AppData are exercised on the Windows runner.
 	}
 	dir := t.TempDir()
 	appData := filepath.Join(dir, "redirected app data")
@@ -201,9 +206,9 @@ func TestDocsWindowsInstall(t *testing.T) {
 // The fixture has no credentials and never starts a container or contacts S3.
 func TestDocsContainerAWSMount(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		return
+		return // The documented mounts use Unix paths and id -u/-g.
 	}
-	dir := t.TempDir()
+	dir := docs.ResolvedTempDir(t)
 	home := filepath.Join(dir, "user home")
 	const image = "fixture-image"
 	env := []string{"HOME=" + home, "image=" + image}
@@ -224,14 +229,15 @@ func TestDocsContainerAWSMount(t *testing.T) {
 
 // A checksum on a different archive must never stand in for the selected one.
 func TestDocsMissingArchive(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		return
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		return // The Unix checksum recipe selects sha256sum on Linux and shasum on macOS.
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "other.tar.gz"), []byte("different archive"), 0600); err != nil {
+	other := []byte("different archive")
+	if err := os.WriteFile(filepath.Join(dir, "other.tar.gz"), other, 0600); err != nil {
 		t.Fatal(err)
 	}
-	row := run(t, dir, nil, "sha256sum", "other.tar.gz")
+	row := fmt.Sprintf("%x  other.tar.gz\n", sha256.Sum256(other))
 	if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(row), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +291,7 @@ func TestDocsSourceBuild(t *testing.T) {
 // Import the just-built static executable into a disposable local image.
 // There is no registry lookup. The release workflow owns the published image.
 func checkContainer(t *testing.T, bin string) {
-	dir := t.TempDir()
+	dir := docs.ResolvedTempDir(t)
 	env := []string{"TZ=UTC"}
 	if err := os.MkdirAll(filepath.Join(dir, "opt/swath"), 0755); err != nil {
 		t.Fatal(err)

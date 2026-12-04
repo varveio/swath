@@ -401,7 +401,7 @@ func generatedMarker(lines []string, f manual.Fence) string {
 
 func newFixture(t *testing.T, name string) string {
 	t.Helper()
-	root := t.TempDir()
+	root := docs.ResolvedTempDir(t)
 	for _, sub := range []string{"work", "home", "tmp"} {
 		if err := os.Mkdir(filepath.Join(root, sub), 0700); err != nil {
 			t.Fatal(err)
@@ -476,8 +476,10 @@ func execute(t *testing.T, bin, dir string, f manual.Fence, ex exampleCase, valu
 	var args []string
 	switch shell {
 	case "bash":
-		args = []string{"bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", body}
-	case "sh", "zsh":
+		args = []string{docs.UnixShell(t, shell), "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", body}
+	case "sh":
+		args = []string{docs.UnixShell(t, shell), "-e", "-c", body}
+	case "zsh":
 		args = []string{shell, "-e", "-c", body}
 	case "fish":
 		args = []string{shell, "-c", body}
@@ -535,7 +537,12 @@ func execute(t *testing.T, bin, dir string, f manual.Fence, ex exampleCase, valu
 		defer input.Close()
 	}
 	if ex.Setup != "" {
-		setup := exec.CommandContext(ctx, "sh", "-ec", ex.Setup)
+		var setup *exec.Cmd
+		if shell == "pwsh" || shell == "powershell" {
+			setup = exec.CommandContext(ctx, "pwsh", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'\n"+ex.Setup)
+		} else {
+			setup = exec.CommandContext(ctx, docs.UnixShell(t, "sh"), "-ec", ex.Setup)
+		}
 		setup.Dir, setup.Env = dir, cmd.Env
 		if out, err := setup.CombinedOutput(); err != nil || len(out) != 0 {
 			t.Fatalf("%s setup: %v, output %q", ex.ID, err, out)
@@ -564,8 +571,9 @@ func execute(t *testing.T, bin, dir string, f manual.Fence, ex exampleCase, valu
 		}
 	}
 	for _, s := range []struct{ name, want, got string }{{"stdout", ex.Stdout, stdout.String()}, {"stderr", ex.Stderr, stderr.String()}} {
-		want := strings.ReplaceAll(s.want, "{{workdir}}/", dir+string(os.PathSeparator))
-		want = strings.ReplaceAll(want, "{{workdir}}", dir)
+		want := workPath.ReplaceAllStringFunc(s.want, func(path string) string {
+			return dir + filepath.FromSlash(strings.TrimPrefix(path, "{{workdir}}"))
+		})
 		got := strings.ReplaceAll(s.got, "\r\n", "\n")
 		if err := matchOutput(want, got, ex.Bindings, values); err != nil {
 			t.Fatalf("%s %s: %v\n got %q\nwant %q", ex.ID, s.name, err, got, want)
@@ -580,6 +588,10 @@ func execute(t *testing.T, bin, dir string, f manual.Fence, ex exampleCase, valu
 		}
 	}
 }
+
+// Only paths rooted at the placeholder use native separators. Keys and URLs
+// elsewhere in the same stream retain their literal slashes.
+var workPath = regexp.MustCompile(`\{\{workdir\}\}(?:/[^[:space:]]*)?`)
 
 // A receipt carries the provenance with the exact excerpt. Its identifier
 // is the repository-relative JSON path. This route never runs a live command.
