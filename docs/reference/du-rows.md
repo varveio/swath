@@ -61,7 +61,7 @@ Depth counts slash-delimited levels from the last slash in the source prefix. An
 
 The terminal table indents each level by two spaces. It rounds binary sizes to three significant digits, groups counts and prints the total last with the operand as typed. Buckets use `objects` and `prefix`, filesystems `files` and `path`. Newest times are local to the second, with a dash when absent.
 
-The archived NOAA example selected the four prefix rows for one day, by row type, then printed exact bytes and full keys. [Read the original command and results](../examples/testdata/evidence/totals/noaa-prefixes.txt).
+The archived NOAA example selected the four prefix rows for one day, by row type, then printed exact bytes and full keys (undated transcript; run date and build not recorded). [Read the original command and results](../examples/testdata/evidence/totals/noaa-prefixes.txt).
 
 ## Example
 

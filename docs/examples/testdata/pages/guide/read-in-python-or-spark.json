@@ -4,7 +4,7 @@
       "id": "inspect",
       "fixture": "empty",
       "requires": "pandas",
-      "stdout": "media-inventory: complete\n  source    {{workdir}}/media (whole tree)\n  listed    2026-12-01 10:01:02 to 10:01:03 UTC (0.1s)\n  contents  5 entries, 20 B; keys \"empty/\" .. \"photos/cover.txt\"\n  coverage  nothing unreadable; filtered: one_file_system; no exclusions\n  storage   1 part, 3.67 KiB of Parquet (schema swath/local-entries/v1)\n",
+      "stdout": "{{display}}  storage   1 part, 3.67 KiB of Parquet (schema swath/local-entries/v1)\n",
       "bindings": [
         {
           "name": "listed",
@@ -25,10 +25,21 @@
       "setup": "mkdir -p media/photos media/empty\nprintf 'front cover\\n' > media/photos/cover.txt\nprintf 'cut\\n' > media/notes.txt\nln media/notes.txt media/notes.txt.bak\ntouch -t 202612041000.00 media/photos/cover.txt media/notes.txt\nswath list media --one-file-system --metadata stat -q -o media-inventory"
     },
     {
+      "id": "coverage",
+      "from": "inspect",
+      "stream": "stdout"
+    },
+    {
+      "id": "largest-files",
+      "fixture": "continue",
+      "requires": "duckdb",
+      "exists": "largest.sql"
+    },
+    {
       "id": "frame",
       "fixture": "continue",
       "requires": "pandas",
-      "setup": "cp media-inventory/data/part-00000.parquet media-inventory/data/unlisted.parquet"
+      "setup": "cp media-inventory/data/part-00000.parquet media-inventory/data/unlisted.parquet\npart=$(jq -er '.parts | select(length == 1) | .[0].path' media-inventory/manifest.json)\nrows=$(duckdb -batch -noheader -list -cmd \"CREATE TEMP VIEW parquetFile AS SELECT * FROM read_parquet('media-inventory/$part')\" -f largest.sql)\ntest \"$rows\" = \"$(printf 'photos/cover.txt|12\\nnotes.txt|4\\nnotes.txt.bak|4')\""
     },
     {
       "id": "names",

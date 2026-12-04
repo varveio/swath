@@ -20,8 +20,13 @@ swath show media-inventory
 
 Check the source, listed interval, verdict, unreadable count, filters and exclusions. The example is complete for one filesystem. For a whole-source answer, make sure the recorded scope and restrictions match the question. Missing fields in an older manifest mean unknown. [What a listing covers](results.md).
 
+The source path starts with your current directory, shown here as a placeholder. Your listing interval will differ.
+
 <!-- example: coverage -->
 ```text
+media-inventory: complete
+  source    {{workdir}}/media (whole tree)
+  listed    2026-12-01 10:01:02 to 10:01:03 UTC (0.1s)
   contents  5 entries, 20 B; keys "empty/" .. "photos/cover.txt"
   coverage  nothing unreadable; filtered: one_file_system; no exclusions
 ```

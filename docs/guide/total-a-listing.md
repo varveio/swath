@@ -1,6 +1,6 @@
 # Total a saved listing
 
-Compare directories at different depths or apply a new filter without walking the source again. Each total reads the saved rows, even if the source has moved.
+Compare directories at different depths or apply a new filter without walking the source again. Each total reads the saved rows, even if the source has moved. For a complete listing made with this build, the totals, view and formats match a live `swath du` with the same metadata, depth, order and filters. The table labels the total with the operand you gave. Saved JSONL rows also identify the dataset.
 
 ## Before you begin
 
@@ -20,8 +20,13 @@ swath show media-inventory
 
 Check the source, observation interval, coverage verdict, exclusions and filters. A complete result may cover a deliberately limited scope. The example includes a filesystem boundary.
 
+The source path starts with your current directory, shown here as a placeholder. Your listing interval will differ.
+
 <!-- example: scope -->
 ```text
+media-inventory: complete
+  source    {{workdir}}/media (whole tree)
+  listed    2026-12-01 10:01:02 to 10:01:03 UTC (0.1s)
   contents  5 entries, 20 B; keys "empty/" .. "photos/cover.txt"
   coverage  nothing unreadable; filtered: one_file_system; no exclusions
 ```
@@ -41,7 +46,7 @@ swath du --from-dataset media-inventory media/photos -A --format jsonl |
 [1,12,true]
 ```
 
-Omit the source operand to total the whole listing. On a terminal a bare saved total draws the tree. Add `-d 1 --sort size` for the first level sorted largest first. Without `--from-dataset`, naming the dataset directory walks its Parquet files and metadata. A terminal hint gives the saved-total command there. After a live total of a million entries or more, terminal hints give the save and read commands.
+Omit the source operand to total the whole listing. On a terminal a bare saved total draws the tree. Add `-d 1 --sort size` for the first level sorted largest first. Without `--from-dataset`, naming the dataset directory walks its Parquet files and metadata. A `hint:` line on stderr gives the saved-total command there. After a live total of a million entries or more, terminal hints give the save and read commands.
 
 A file operand totals just that file. A symbolic link operand is refused (exit 2): give the path it points to. For an object store use the original bucket or container and a prefix within the saved scope. An absent prefix below the recorded source prints zeros and warns (exit 0 on a complete listing). Quiet mode suppresses that warning. A source outside the recorded scope is refused (exit 2). For a dataset listed from `/home/me/media`, the diagnostic includes `"photos": media-inventory was listed from /home/me/media; give a path below it, or no argument`.
 

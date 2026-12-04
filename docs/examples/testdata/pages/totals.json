@@ -61,6 +61,14 @@
       "stream": "stdout"
     },
     {
+      "id": "unreadable-table",
+      "evidence": "docs/examples/testdata/evidence/totals/unreadable-table.json"
+    },
+    {
+      "id": "unreadable-tree",
+      "evidence": "docs/examples/testdata/evidence/totals/unreadable-tree.json"
+    },
+    {
       "id": "denied-table",
       "fixture": "empty",
       "requires": "linux",

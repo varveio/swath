@@ -40,8 +40,13 @@ swath list media --include '*.txt' --exclude 'photos/**' --min-size 4 -q -o sele
 swath show selected
 ```
 
+The source path starts with your current directory, shown here as a placeholder. Your listing interval will differ.
+
 <!-- example: scope -->
 ```text
+selected: complete
+  source    {{workdir}}/media (whole tree)
+  listed    2026-12-01 10:01:02 to 10:01:03 UTC (0.1s)
   contents  1 entry, 4 B; keys "notes.txt" .. "notes.txt"
   coverage  nothing unreadable; filtered: include=*.txt, exclude=photos/**, min_size=4; no exclusions
 ```
@@ -69,7 +74,7 @@ A dataset written with filters says so: its manifest's `coverage.filters` lists 
 its option (`{"filter": "modified_since", "value": "2026-11-08T12:46:10.000000Z"}`: `include`, `include_regex`,
 `exclude`, `exclude_regex`, `min_size`, `max_size`, `modified_since`, `modified_until`, `storage_class`), and
 `swath show` displays them. A relative time such as `--modified-since 7d` is recorded as the time it named. An application that
-needs the whole source must account for every recorded filter before treating the result as a whole-source listing ([The Swath dataset format](dataset.md#the-swath-extension)).
+needs the whole source reads a non-empty `coverage.filters` as a partial listing ([The Swath dataset format](dataset.md#the-swath-extension)).
 `--no-dirs` and `--one-file-system` mark a local dataset the same way (`no_dirs`, `one_file_system`, each with a `null` value).
 
 The filters are part of the run's identity: `swath resume` keeps them and refuses others.

@@ -4,7 +4,7 @@
       "id": "show",
       "fixture": "empty",
       "requires": "bash",
-      "stdout": "media-inventory: complete\n  source    {{workdir}}/media (whole tree)\n  listed    2026-12-01 10:01:02 to 10:01:03 UTC (0.1s)\n{{display}}  storage   1 part, 3.67 KiB of Parquet (schema swath/local-entries/v1)\n",
+      "stdout": "{{display}}  storage   1 part, 3.67 KiB of Parquet (schema swath/local-entries/v1)\n",
       "bindings": [
         {
           "name": "listed",

@@ -7,7 +7,7 @@ varve inventory show "$id" -o json |
   "same_id": true,
   "ownership": "external",
   "in_use": false,
-  "scope_prefix": "swath-pkg-b.ZZgxWYNU/lab/runs/42",
+  "scope_prefix": "lab/runs/42",
   "files": 1,
   "bytes": 5
 }

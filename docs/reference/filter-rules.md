@@ -75,7 +75,7 @@ stderr> swath: --include-regex '(a|b)\1': want a regular expression in Go's RE2 
 stderr> See 'swath du --help'.
 ```
 
-### Metadata refusals
+## Metadata refusals
 
 The names tier cannot supply size or time bounds. A local directory has no storage classes. Both invocations exit 2 before listing. Use stat metadata for size or time and omit the class filter on a filesystem.
 
@@ -96,7 +96,7 @@ stderr> See 'swath list --help'.
 ## What narrows the listing
 
 On S3, GCS, Azure Blob and Vercel Blob, when every include has a literal prefix (an anchored glob's text up to its first wildcard, a regex's `^literal`), Swath lists only
-the longest prefix common to them. `--include 'logs/2026/0*/**'` on `s3://bucket` lists `logs/2026/0` as its prefix. Narrowing can save requests. A folder walk may still read siblings in the containing folder. A glob without a `/`, or a regex without `^literal`, turns it
+the longest prefix common to them. `--include 'logs/2026/0*/**'` on `s3://bucket` lists `logs/2026/0` as its prefix. The rows are the same; narrowing can save requests. A folder walk may still read siblings in the containing folder. A glob without a `/`, or a regex without `^literal`, turns it
 off; excludes never change it. On Azure Blob the narrowed prefix goes into the source URL beside its SAS,
 and a prefix the URL cannot carry is not narrowed: a `?` in the prefix when the URL holds a SAS, or text
 after a `?` that would read as a SAS (`--include 'a\?sig=1/**'`). Swath then lists the source as given and

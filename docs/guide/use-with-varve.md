@@ -4,11 +4,11 @@ Save the sizes and names under one directory, then attach that listing to a Varv
 
 ## Before you begin
 
-Use an added Varve filesystem named `work`. From a directory on that filesystem, choose a readable `lab/runs/42` with one five-byte file, `out.dat`. Use a fresh sibling destination outside the source tree. The Varve server must be able to read the dataset at the supplied path. The example uses the standalone Swath binary, Bash and jq. Varve also exposes an embedded lister as `varve swath`.
+[Add the disk to Varve](https://github.com/varveio/varve/blob/3b5f3eca7/docs/guide/add-a-disk.md) with the slug `work`. From a directory on that filesystem, choose a readable `lab/runs/42` with one five-byte file, `out.dat`. Use a fresh sibling destination outside the source tree. The Varve server must be able to read the dataset at the supplied path. The example uses the standalone Swath binary, Bash and jq. Varve also exposes an embedded lister as `varve swath`.
 
 ## 1. Save measurable rows
 
-Swath reads local metadata under `lab/runs/42` on this filesystem and writes it to `listing`. Anyone with access to that directory can read the names. Choose stat metadata for file lengths and allocation. Names-only rows cannot supply those measurements.
+Swath reads local metadata under `lab/runs/42` on this filesystem and writes it to `listing`. Anyone who can read `listing` can see the names. Choose stat metadata for file lengths and allocation. Names-only rows cannot supply those measurements.
 
 <!-- example: save -->
 ```bash
@@ -18,8 +18,13 @@ swath show listing
 
 Check the source path and observation interval. The verdict is `listing: complete` for the named tree and its filesystem boundary. The only measured file should appear at both ends of the key range.
 
+The source path starts with your current directory, shown here as a placeholder. Your listing interval will differ.
+
 <!-- example: coverage -->
 ```text
+listing: complete
+  source    {{workdir}}/lab/runs/42 (whole tree)
+  listed    2026-12-04 15:35:17 to 15:35:17 UTC (0.2s)
   contents  1 entry, 5 B; keys "out.dat" .. "out.dat"
   coverage  nothing unreadable; filtered: one_file_system; no exclusions
 ```
@@ -41,7 +46,7 @@ varve inventory show "$id" -o json |
 
 ## Check it worked
 
-The December 4, 2026 local import with Varve `d93afb70` returned this record. Your scope prefix is relative to the root of your added filesystem.
+The December 4, 2026 local import with Varve `3b5f3eca7` returned this record. Your scope prefix is relative to the root of your added filesystem.
 
 <!-- example: record -->
 ```json
@@ -49,16 +54,16 @@ The December 4, 2026 local import with Varve `d93afb70` returned this record. Yo
   "same_id": true,
   "ownership": "external",
   "in_use": false,
-  "scope_prefix": "swath-pkg-b.ZZgxWYNU/lab/runs/42",
+  "scope_prefix": "lab/runs/42",
   "files": 1,
   "bytes": 5
 }
 ```
 
-Check that the scope names your directory, ownership is external, and the counts match the file you listed. An inventory can cover a directory below the filesystem root. [Read how Varve uses inventories](https://varve.io/docs/concepts/inventories).
+Check that the scope names your directory, ownership is external, and the counts match the file you listed. An inventory can cover a directory below the filesystem root. [Read how Varve uses inventories](https://github.com/varveio/varve/blob/3b5f3eca7/docs/concepts/inventories.md).
 
 ## Next
 
-- [Import a listing and check the result in Varve](https://varve.io/docs/guide/import-a-listing).
-- [Switch the inventory used by shared reports](https://varve.io/docs/guide/switch-inventories).
-- [Find why an inventory is not in use](https://varve.io/docs/guide/troubleshooting#not-in-use-because).
+- [Import a listing and check the result in Varve](https://github.com/varveio/varve/blob/3b5f3eca7/docs/guide/import-a-listing.md).
+- [Switch the inventory used by shared reports](https://github.com/varveio/varve/blob/3b5f3eca7/docs/guide/switch-inventories.md).
+- [Find why an inventory is not in use](https://github.com/varveio/varve/blob/3b5f3eca7/docs/guide/troubleshooting.md#not-in-use-because).

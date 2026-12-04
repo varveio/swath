@@ -36,14 +36,6 @@ Start at the root line, then read the indented lines under it. The largest file,
 
 The view expands the largest branches that fit on your terminal. A bar shows each entry's share of the whole source. The date is the newest file modification under that entry. A line ending in `(N more)` groups the remaining children. An empty directory may have no line of its own.
 
-The tree indents children two spaces and rounds large counts to three significant digits. The root date names the local time zone (`TZ`). A folded line gives the remaining children's count, combined bytes and newest time. Swath can omit a zero-byte fold unless it contains an unreadable directory, so the displayed counts need not add up.
-
-When space on disk leads, a shared line includes the first directory's own blocks. A fold also accounts for the parent's blocks. If all children have lines of their own, their sizes can fall short of the parent by those blocks.
-
-The view keeps the header and closing totals on screen. A child below 0.5% of the total (more on a short terminal) stays folded even if there's room for another line. On narrow terminals the bar shrinks, then the share and date disappear. A long path keeps its end and loses characters in the middle. Deeply nested lines or very narrow terminals can still wrap. The line below the tree gives the unabridged count and both byte measures when available. Quiet mode omits it. Color follows `--color` and `NO_COLOR`.
-
-For a larger example, the recorded NOAA day prefix held 5,252 objects totaling 383 GiB. [Read the original 100-column, 24-line terminal transcript](examples/testdata/evidence/totals/noaa-tree.txt).
-
 <a id="how-sizes-are-counted"></a>
 <a id="apparent-and-allocated-bytes"></a>
 <a id="hard-links"></a>
@@ -96,10 +88,19 @@ An exclamation mark beside a size in the tree means a directory could not be rea
 
 [Filter before counting](filters.md) to restrict the rows included at every depth.
 
+### Read the rest of the tree
+
+The tree indents children two spaces and rounds large counts to three significant digits. The root date names the local time zone (`TZ`). A folded line gives the remaining children's count, combined bytes and newest time. Swath can omit a zero-byte fold unless it contains an unreadable directory, so the displayed counts need not add up.
+
+When space on disk leads, a shared line includes the first directory's own blocks. A fold also accounts for the parent's blocks. If all children have lines of their own, their sizes can fall short of the parent by those blocks.
+
+The view keeps the header and closing totals on screen. A child below 0.5% of the total (more on a short terminal) stays folded even if there's room for another line. On narrow terminals the bar shrinks, then the share and date disappear. A long path keeps its end and loses characters in the middle. Deeply nested lines or very narrow terminals can still wrap. The line below the tree gives the unabridged count and both byte measures when available. Quiet mode omits it. Color follows `--color` and `NO_COLOR`.
+
+For a larger example, the recorded NOAA day prefix held 5,252 objects totaling 383 GiB (undated transcript; run date and build not recorded). [Read the original 100-column, 24-line terminal transcript](examples/testdata/evidence/totals/noaa-tree.txt).
+
 ## Next
 
 - [Draw the same tree from Go](library.md#draw-the-view-as-swath-du-does) with columns of your own.
-
 - [Read the size and allocation rules](concepts/sizes.md) for directory blocks, missing values and hard links.
 - <a id="totals-from-a-saved-dataset"></a>[Total a saved listing](guide/total-a-listing.md) to compare depths without another walk.
 - [Look up the summary fields](reference/du-rows.md) for scripts that consume TSV or JSONL.
@@ -127,6 +128,43 @@ in its parent's and the total's `dirs`. Swath prints the totals of the rest, nam
 (relative to SOURCE) and exits 3 ([exit codes](reference/exit-codes.md)). In the table, a directory it could not
 read shows `-` for its size and counts, where an empty directory shows 0; in TSV and JSONL its counts and both
 figures are null.
+
+Here `media` has gained a directory `private/` that the user running `swath` cannot read (`chmod 000`); the total
+counts it among 6 directories, and its files are missing:
+
+<!-- example: unreadable-table -->
+```text
+$ swath du -d 1 media
+ on disk  files  dirs  newest (CET)         path
+ 788 KiB      2     0  2026-11-02 10:30:00  archive/
+6.12 MiB      3     2  2026-11-02 10:30:00  photos/
+       -      -     -  -                    private/
+29.6 MiB      1     0  2026-11-02 10:30:00  videos/
+36.5 MiB      6     6  2026-11-02 10:30:00  media (total)
+  36.5 MiB on disk in 6 files · 100 MiB of data
+swath: warning: unreadable entries:
+  private: permission denied
+  partial: 1 unreadable entry; 6 files, 6 directories, 36.5 MiB on disk in 0.0s
+```
+
+The view marks with `!` after the size every line whose sums leave out such a directory, at or below it, and
+says so in one line under it instead of naming them; `-v` names them:
+
+<!-- example: unreadable-tree -->
+```text
+36.5 MiB !      6   100%  ████████████████████  2026-11-02 CET  media
+...
+4.00 KiB !      0   0.0%                                          (1 more)
+  36.5 MiB on disk in 6 files · 100 MiB of data
+! 1 directory could not be read (marked ! above); -v lists them
+  partial: 1 unreadable entry; 6 files, 6 directories, 36.5 MiB on disk in 0.0s
+```
+
+Under `-q` the last line says it instead: `swath: 1 entry could not be read and is missing from the output`.
+A symbolic link whose target cannot be read, and a file removed during the walk, do not make the totals
+incomplete ([Troubleshooting](troubleshooting.md#entries-could-not-be-read)).
+
+### Reproduce the warnings on a small directory
 
 Suppose the unprivileged user running Swath can see the name `locked/` directly under `media` but lacks permission to enter it. The table prints the directory with unknown counts and a total that includes the directory itself. In ordinary mode stderr names it and the command exits 3.
 
@@ -166,8 +204,5 @@ swath du media -A -d 1 --format jsonl -q > partial.jsonl
 ```text
 swath: 1 entry could not be read and is missing from the output
 ```
-
-A symbolic link whose target cannot be read, and a file removed during the walk, do not make the totals
-incomplete ([Troubleshooting](troubleshooting.md#entries-could-not-be-read)).
 
 </details>

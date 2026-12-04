@@ -1,0 +1,8 @@
+{
+  "date": "2026-11-18",
+  "build": "Transcript preserved in Swath c495dc2d81bb634bae0788140056b175c47ca250 (source date; run date and build not recorded)",
+  "command": "swath du -d 1 media",
+  "output": " on disk  files  dirs  newest (CET)         path\n 788 KiB      2     0  2026-11-02 10:30:00  archive/\n6.12 MiB      3     2  2026-11-02 10:30:00  photos/\n       -      -     -  -                    private/\n29.6 MiB      1     0  2026-11-02 10:30:00  videos/\n36.5 MiB      6     6  2026-11-02 10:30:00  media (total)\n  36.5 MiB on disk in 6 files · 100 MiB of data\nswath: warning: unreadable entries:\n  private: permission denied\n  partial: 1 unreadable entry; 6 files, 6 directories, 36.5 MiB on disk in 0.0s\n",
+  "transcript": "docs/examples/testdata/evidence/totals/unreadable-table.txt",
+  "sha256": "afe97ba5f304bea6745ce3e2d342a9be37f7526c8bb114aa40bb2af53f770c6f"
+}

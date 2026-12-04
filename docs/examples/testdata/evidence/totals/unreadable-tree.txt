@@ -1,0 +1,6 @@
+36.5 MiB !      6   100%  ████████████████████  2026-11-02 CET  media
+...
+4.00 KiB !      0   0.0%                                          (1 more)
+  36.5 MiB on disk in 6 files · 100 MiB of data
+! 1 directory could not be read (marked ! above); -v lists them
+  partial: 1 unreadable entry; 6 files, 6 directories, 36.5 MiB on disk in 0.0s
