@@ -68,8 +68,9 @@ consistency matters:
 > Swath publishes the complete result of the live listing it performed. It is not a
 > point-in-time snapshot of a bucket that changes during the run.
 
-`_SUCCESS` means the result was completely published; it does not add transactional
-snapshot semantics.
+`manifest.json` commits the initial dataset. When present, `CURRENT` selects the snapshot manifest to read: a version of the saved listing, not a
+point-in-time snapshot of the source.
+The selected manifest records how much of the source the listing covered.
 
 ### Swath dataset and SeekParquet dataset
 

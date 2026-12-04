@@ -24,7 +24,7 @@ swath list s3://bucket/prefix/ -o inventory --max-duration 6h
   namespace is run again). There is no limit by default. Give one to every run you will not watch: it is the one stop for a
   service that keeps returning rows without the listing ever finishing.
 
-The workers (64 by default), memory and disk need no flag for a first run. For a bucket of hundreds of
+The workers, memory and disk need no flag for a first run. For a bucket of hundreds of
 millions of objects, read [Size a run](size-a-run.md) first.
 
 ## While it runs

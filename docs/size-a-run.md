@@ -129,11 +129,11 @@ useful time. It says so after 2 minutes, and `--spill-wait-timeout` stops it
 
 ## Workers
 
-**Default:** 64 for an object store, whatever the CPU count; 4 per CPU for a local directory, at most 64. An
+**Default:** 64 for S3, GCS and Azure Blob, 4 for Vercel Blob, and 4 per CPU for a local directory, at most 64. An
 object-store listing waits on the service, not the CPU. A local walk waits on the disk: more workers past a
 few per CPU only add memory and contention (raise it for a network filesystem).
 
-Start at the default, 64. When a listing at 64 takes longer than you want, the store does not throttle and the
+Start at your source's default. When a listing at 64 takes longer than you want, the store does not throttle and the
 machine has cores and memory to spare, try 256. What more workers buy depends on the machine, the store and
 the output, so measure your own run: in the runs below a count (`swath du`) kept gaining above 256 on 16 and
 32 vCPUs, while a sorted dataset, whose output sets its pace, gained less; on 32 vCPUs the 0.4.0 release

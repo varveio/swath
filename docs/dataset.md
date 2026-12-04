@@ -27,7 +27,7 @@ inventory/run.json
 
 - **`manifest.json` is the commit.** Swath writes it last, after every part is in place. It names each part with
   its row count, size, first and last key and SHA-256 digest. A directory without `manifest.json` holds no
-  dataset, and one with it holds exactly the parts it lists, in key order. A part on its own is a readable
+  dataset, and the initial dataset holds exactly the parts it lists, in key order. A part on its own is a readable
   Parquet file, but it does not show that a dataset exists, is complete or was published.
 - **`data/`** holds the parts, `part-00000.parquet` upward, at most 100,000 of them. Name order is key order:
   every part has every column of the dataset's [schema](#schema-registry), its rows sorted by key, and each
@@ -77,8 +77,8 @@ inventory: complete
   storage   1 part, 121 KiB of Parquet (schema swath/s3-objects/v1)
 ```
 
-A program reads the same facts from `manifest.json`. Everything Swath records about the listing is under
-`extensions.swath`; the other members are SeekParquet's (the format, the schema id, the key column and the
+For the initial inventory, a program reads the same facts from `manifest.json`. Everything Swath records about
+the listing is under `extensions.swath`; the other members are SeekParquet's (the format, the schema id, the key column and the
 parts):
 
 ```json
@@ -157,9 +157,9 @@ A local listing also records its metadata tier and its filesystem's space (the p
 |---|---|
 | `version` | The version of this extension: `1`. A reader that does not know the version refuses the dataset, as `swath show` and `--seed-from` do |
 | `published_at` | When the manifest was written (RFC 3339, UTC). It does not date the source's state |
-| `source.kind` | `s3`, `gcs`, `azure` or `local` |
-| `source.uri` | What was listed: `s3://bucket/prefix`, `gs://…`, `az://account/container/…`, or the absolute root path; for a directory a program held open ([library](library.md#a-directory-the-program-holds-open)), the URI the program gave, which Swath never resolved. An Azure container's name is unique only within its account, which only `source.uri` records |
-| `source.container` | The bucket, or the Azure container's name; absent for a filesystem |
+| `source.kind` | Swath writes `s3`, `gcs`, `azure`, `vercel` or `local` |
+| `source.uri` | What was listed: `s3://bucket/prefix`, `gs://…`, `az://account/container/…`, `vercel://store_ID/…`, or the absolute root path; for a directory a program held open ([library](library.md#a-directory-the-program-holds-open)), the URI the program gave, which Swath never resolved. An Azure container's name is unique only within its account, which only `source.uri` records |
+| `source.container` | The bucket name, Azure container name or Vercel store ID; absent for a filesystem |
 | `scope.kind` | `whole` (the bucket, container or tree) or `prefix` (an object store's prefix, or a held directory's prefix, which starts every key) |
 | `scope.prefix` | The prefix, with `prefix`; omitted when empty. `--seed-from` checks it against the new run's prefix |
 | `coverage.complete` | Nothing is missing: the listing reached the end of its scope and `unreadable` is 0. Filters and exclusions are recorded beside it; they do not make it false |
@@ -273,7 +273,7 @@ records `no_dirs` in `coverage.filters`):
 | Column | Type | Source |
 |---|---|---|
 | `key` | binary, required | the path relative to the root, `/`-separated, no leading `/`; a directory's ends in `/`; the name's exact bytes |
-| `size` | int64 | `st_size` (apparent bytes); a directory's row carries its own, so a byte total excludes `kind = 'dir'` (or is `swath du`'s): a plain `sum(size)` exceeds `swath du -A`'s total |
+| `size` | int64 | `st_size` (apparent bytes); a directory's row carries its own, so a total of apparent file bytes excludes `kind = 'dir'`: a plain `sum(size)` can exceed `swath du -A`'s total |
 | `last_modified` | timestamp | `st_mtime` |
 | `kind` | STRING, required | `file`, `dir`, `symlink`, `fifo`, `socket`, `char_device`, `block_device`, `unknown`; on Windows a junction or a volume mount point is a `symlink` |
 | `mode` | uint32 | `st_mode & 0o7777` (permissions, setuid, setgid, sticky) |
@@ -307,10 +307,11 @@ null, so a sum is no total.
 
 This section is for reading the parts without Swath: DuckDB, Python, Spark.
 
-- **The dataset is the parts `manifest.json` lists**, in the listed order. In a committed local directory those
-  are exactly the files under `data/`, so a glob reads them; elsewhere, read the manifest's list
-  ([Query an inventory](query.md#query-an-inventory-with-duckdb) has both queries). Columns a schema id does not
-  define may appear anywhere and are ignored.
+- **The initial dataset is the parts `manifest.json` lists**, in the listed order. In a committed local
+  directory those are exactly the files under `data/`, so a glob reads them; elsewhere, read the manifest's list
+  ([Query an inventory](query.md#query-an-inventory-with-duckdb) has both queries). When `CURRENT` selects a
+  refreshed snapshot, read the parts and row ranges its manifest lists. Columns a schema id does not define may appear
+  anywhere and are ignored.
 - **Order is unsigned byte order.** Rows ascend by `key`'s bytes compared as unsigned bytes, within each part and
   across parts in manifest order. Keys are never normalized (Unicode, case, separators). Cloud keys are the
   provider's UTF-8 bytes. A local key is the name's bytes exactly as the kernel returned them, which need not be
