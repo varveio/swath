@@ -322,3 +322,21 @@ gh attestation verify oci://ghcr.io/varveio/swath-replay@sha256:<replay-digest> 
 gh attestation verify SHA256SUMS --repo varveio/swath --cert-identity "$IDENTITY"
 gh attestation verify swath-0.4.0-linux-amd64.tar.gz --repo varveio/swath --cert-identity "$IDENTITY"
 ```
+
+### The macOS signature
+
+The pipeline signs and notarizes on Linux and has no Mac to ask, so Gatekeeper's verdict is checked by
+hand, on a Mac, for a release that changes how the darwin binaries are signed (first done for
+`v0.5.0-rc.4`). Download the archive with a browser, so that it carries the quarantine attribute, and
+extract it by opening it in Finder: `tar` in a terminal does not pass the attribute on to the files it
+extracts, and a binary without it is not checked at launch. Then, in the extracted directory:
+
+```sh
+codesign --verify --strict --verbose=2 swath       # valid on disk; satisfies its Designated Requirement
+spctl --assess --type install --verbose swath      # accepted; source=Notarized Developer ID
+xattr -p com.apple.quarantine swath                # prints a value; "No such xattr" means the next line proves nothing
+./swath --version                                  # runs with no Gatekeeper dialog
+```
+
+A notarized command-line binary cannot carry its ticket, so the first run asks Apple and needs network
+access.
