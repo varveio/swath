@@ -1,0 +1,21 @@
+{
+  "cases": [
+    {
+      "id": "links",
+      "fixture": "media",
+      "requires": "linux"
+    },
+    {
+      "id": "counts",
+      "from": "links",
+      "stream": "stdout"
+    },
+    {
+      "id": "inode-limit",
+      "fixture": "media",
+      "requires": "linux",
+      "setup": "touch media/second\nln media/second media/second-copy",
+      "exit": 1
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "cases": [
+    {
+      "id": "names",
+      "fixture": "media",
+      "requires": "linux"
+    },
+    {
+      "id": "missing",
+      "from": "names",
+      "stream": "stdout"
+    },
+    {
+      "id": "tsv",
+      "fixture": "media",
+      "requires": "linux",
+      "stdout": "{{display}}total\t0\t2\t1\t\\N\t2\t\\N\t3\t\\N\tsize\tname\tfalse\t\n"
+    },
+    {
+      "id": "header",
+      "from": "tsv",
+      "stream": "stdout"
+    }
+  ]
+}

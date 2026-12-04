@@ -59,18 +59,75 @@
       "id": "prefix-rows",
       "from": "pipe",
       "stream": "stdout"
+    },
+    {
+      "id": "denied-table",
+      "fixture": "empty",
+      "requires": "linux",
+      "setup": "mkdir -p media/locked\nchmod 000 media/locked",
+      "exit": 3,
+      "stderr": "  0 B in 0 files · 4.00 KiB on disk\nswath: warning: unreadable entries:\n  locked: permission denied\n  partial: 1 unreadable entry; 0 files, 1 directory, 0 B in 0.0s\n",
+      "bindings": [
+        {
+          "name": "alloc",
+          "type": "size",
+          "shown": "4.00 KiB"
+        },
+        {
+          "name": "elapsed",
+          "type": "elapsed",
+          "shown": "0.0s"
+        }
+      ]
+    },
+    {
+      "id": "denied-rows",
+      "from": "denied-table",
+      "stream": "stdout"
+    },
+    {
+      "id": "denied-tree",
+      "fixture": "empty",
+      "requires": "linux",
+      "setup": "mkdir -p media/locked\nchmod 000 media/locked",
+      "exit": 3,
+      "tty": [
+        100,
+        24
+      ],
+      "no_color": true,
+      "shell": "bash",
+      "stdout": "size    files  share                        path\n 0 B !      0      -                        media\n 0 B !      0      -                          (1 more)\n  0 B in 0 files · 4.00 KiB on disk\n{{display}}",
+      "bindings": [
+        {
+          "name": "alloc",
+          "type": "size",
+          "shown": "4.00 KiB"
+        },
+        {
+          "name": "elapsed",
+          "type": "elapsed",
+          "shown": "0.0s"
+        }
+      ]
+    },
+    {
+      "id": "denied-warning",
+      "from": "denied-tree",
+      "stream": "stdout"
+    },
+    {
+      "id": "denied-quiet",
+      "fixture": "empty",
+      "requires": "linux",
+      "setup": "mkdir -p media/locked\nchmod 000 media/locked",
+      "exit": 3,
+      "exists": "partial.jsonl"
+    },
+    {
+      "id": "quiet-warning",
+      "from": "denied-quiet",
+      "stream": "stderr"
     }
-  ],
-  "legacy": [
-    "text:ecbd6cbae5feccbbf75b9530a42ab71d3f2cf565a65933cd4c4c4133285c1a2e",
-    "text:38e29c497351e996c2417f16f1e4481d12f6577642434b4ebf20550f4120f41f",
-    "text:0e1d8e9595603599b61ee9c4cb01e4b37cb74102cd636371f7269148d89ef707",
-    "text:29826239af8b03c363ea2191d7ca48f4e74b11ad88661ff15b8afaab799f4d04",
-    "text:41fd96136a403208377186698c7214d7f3ef72dabd9b307b255023d3653490f4",
-    "text:aaee06f272747bc971ade51f10751b615cbd79acd01f8b60bf1824c1d9f67368",
-    "text:afe97ba5f304bea6745ce3e2d342a9be37f7526c8bb114aa40bb2af53f770c6f",
-    "text:91a0fa7452da3a2acaceb0b145ca6e8331764d799caef4862c321fa18ef0c21f",
-    "bash:03387da5d1374177b1bc7bfb1f1aecbc3867dfd46a3a4cd70c1e011b8cc4d133",
-    "text:a4dce6ea5ac444ed38afb01b303fbeafc8f683e297bc8fe528d822a6ec8cefb1"
   ]
 }

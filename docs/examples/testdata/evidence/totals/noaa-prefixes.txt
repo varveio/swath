@@ -1,0 +1,6 @@
+$ swath du -d 1 s3://noaa-gestofs-pds/stofs_2d_glo.20230113/ --anonymous --s3-region us-east-1 --format jsonl \
+    | jq -r 'select(.row_type == "prefix") | [.size, .prefix] | @tsv'
+35893517301	stofs_2d_glo.20230113/00/
+35926372104	stofs_2d_glo.20230113/06/
+35963721793	stofs_2d_glo.20230113/12/
+36012993488	stofs_2d_glo.20230113/18/
