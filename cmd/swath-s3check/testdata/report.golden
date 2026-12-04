@@ -293,6 +293,6 @@ The receipt masks the endpoint's account labels: put them back.
 
 [Swath](https://github.com/varveio/swath) is an open-source command-line tool that lists and inventories large object stores. It lists a bucket in parallel, each range from its own `start-after`, so it relies on the order and bounds S3 documents for listing.
 
-`swath-s3check` checks an S3 endpoint's listing against AWS's documentation and AWS S3's behavior; what each check asks is at https://swath.varve.io/docs/sources/s3check. Uses no Swath listing code; maintained by Swath's authors. Results for other stores are published at https://swath.varve.io/docs/sources/s3-compatible.
+`swath-s3check` checks an S3 endpoint's listing against AWS's documentation and AWS S3's behavior; what each check asks is at https://swath.varve.io/docs/sources/s3check#the-checks. Uses no Swath listing code; maintained by Swath's authors. Results for other stores are published at https://swath.varve.io/docs/sources/s3-compatible.
 
 To dispute a finding, run the check against AWS S3, the control (`swath-s3check run --endpoint https://s3.us-east-1.amazonaws.com --region us-east-1 --virtual-host --bucket BUCKET --only CHECK`): if AWS S3 answers as this store does, the check is wrong. To dispute a finding or send a correction, open an issue at https://github.com/varveio/swath/issues with the receipt, and AWS S3's if you ran it.
