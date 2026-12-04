@@ -4,7 +4,7 @@
 
 Use a live source to ask what a directory or object store holds now. Use a saved inventory to answer from the entries Swath already listed.
 
-- [Open a live source](#open-by-address) by address, or [use a directory handle](#a-local-directory) your program already holds. [Require the Go module](#require-the-library).
+- [Open a live source](#open-by-address) by address, or [use a directory handle](#a-local-directory) your program already holds. See [Require the library](#require-the-library) for module setup.
 - [Read a saved inventory](../reader/README.md#the-inventory-view) with `reader/view`. It follows the selected snapshot, including slices of older parts after a refresh, and links no cloud SDK.
 - [Page through one level](#pages) or [look up an exact key](#lookups). Use the returned [evidence](#evidence-and-errors) to tell what the source could read.
 - [Walk a whole prefix](#walks) to consume batches as they arrive. [Summarize the entries](#sum-a-walk-as-du-does) or [draw the size view](#draw-the-view-as-swath-du-does).
@@ -14,12 +14,39 @@ Use a live source to ask what a directory or object store holds now. Use a saved
 
 <a id="not-in-the-library-yet"></a>
 
-The live, command and refresh APIs are experimental. The S3 adapter selects the listing mode. Request limits apply within one process, and local walks report no observer requests. [Cloud source adapters](#cloudflare-r2-and-other-s3-compatible-stores).
+Every package here is experimental or at version 0: its API may change in any release. `s3.Open` takes no listing mode; `s3.Options.Compat` chooses it, as `--s3-listing auto` does. Request limits apply within one process, and local walks report no observer requests. See [Cloud source adapters](#cloudflare-r2-and-other-s3-compatible-stores).
 
 <details>
 <summary>Go API details and examples</summary>
 
 ## To move: docs/go/open-a-source.md
+
+Swath's listing code is also a Go library: a program can open an S3 or GCS bucket, an Azure container, a Vercel
+Blob store or a local directory and ask it, during its own run, for the next children of a prefix (a **page**), for what is at exactly
+one key (a **lookup**) or for everything under a prefix (a **walk**), with no `swath` process and no output files. A
+`Source` links neither Swath's command, its flags nor its Parquet writer. A program can also run
+the whole command line ([Run the command line](#run-the-command-line)).
+
+The library is **experimental**: it is implemented and tested, but its API may change in any release.
+
+| Package | What it holds |
+|---|---|
+| `github.com/varveio/swath/source` | `Open`, which opens a `Source` from an address through the providers the program links; `Source`, an opened live location, and its `Page`, `Lookup`, `Walk` and `Close` |
+| `github.com/varveio/swath/source/all` | nothing but imports: it links every provider `source.Open` takes an address of |
+| `github.com/varveio/swath/source/s3` | `Open`, which opens a bucket of Amazon S3 or of an S3-compatible store as a `Source` |
+| `github.com/varveio/swath/source/gcs` | `Open`, which opens a Google Cloud Storage bucket as a `Source` ([Google Cloud Storage](#google-cloud-storage)) |
+| `github.com/varveio/swath/source/azblob` | `Open`, which opens an Azure Blob Storage container as a `Source` ([Azure Blob Storage](#azure-blob-storage)) |
+| `github.com/varveio/swath/source/vercel` | `Open`, which opens a Vercel Blob store as a `Source` ([Vercel Blob](#vercel-blob)) |
+| `github.com/varveio/swath/source/local` | `Open`, which opens a directory the program opened as a `Source` ([A local directory](#a-local-directory)) |
+| `github.com/varveio/swath/refresh` | `Prepare`, which lists one directory of a saved local listing, or one key prefix of a saved bucket listing, again and writes a new snapshot of the listing with those rows replaced ([Refresh part of a saved listing](#refresh-part-of-a-saved-listing)); `Current`, `SetCurrent` and `ClearCurrent`, which read, atomically update and remove the dataset's `CURRENT` snapshot pointer; `Prune`, which removes the snapshots and parts a program no longer keeps ([Prune a listing's snapshots](#prune-a-listings-snapshots)) |
+| `github.com/varveio/swath/command` | `Main`, the whole `swath` command line as a function ([Run the command line](#run-the-command-line)); `List`, one `swath list` run from typed options ([Run a listing from Go](#run-a-listing-from-go)), of a directory the program holds open too ([A directory the program holds open](#a-directory-the-program-holds-open)) |
+| `github.com/varveio/swath/reader/listing` | the requests, results, entries, evidence and error classes ([the listing contract](../reader/README.md#the-listing-contract)) |
+| `github.com/varveio/swath/reader/du` | `New`, a `Tally` that sums a walk's entries per key prefix by du's rules ([Sum a walk as du does](#sum-a-walk-as-du-does)) |
+| `github.com/varveio/swath/reader/du/tree` | `Select` and `Render`, which choose and draw the view `swath du` shows on a terminal, with columns of the program's own ([Draw the view as `swath du` does](#draw-the-view-as-swath-du-does)) |
+
+Pages, lookups and walks answer from the location as it is during the call. To ask the same questions of a saved inventory
+instead, or for the totals under several prefixes (a summary), open it with the `reader/view` package
+([the inventory view](../reader/README.md#the-inventory-view)).
 
 ### Require the library
 
@@ -629,12 +656,13 @@ of its kind.
 | The read | a lookup of each directory above, and of the directory; then the listing of what lies below it | the listing of the prefix, by the engine `swath list` uses for the store: key ranges, or folder by folder on Cloudflare R2 and Vercel Blob, or directory by directory in an Azure hierarchical namespace, after a lookup of the directory's own row, which the listing of a directory does not hold |
 | Dated by | the whole read for the directory; each directory's own lookup for one above it | the listing |
 
-- **A listing, of any size.** A zero `Workers` uses the source's default. S3, GCS and Azure use 64 workers,
-  and Vercel Blob uses four. The listing puts rows in key order within `SortBuffer` bytes of memory (128 MiB
+- **A listing, of any size.** The listing runs in parallel (`Workers`, the source's default when 0: 64 for an
+  object store, 4 for Vercel Blob) and its rows are put in key order as a listing's are, within `SortBuffer` bytes of memory (128 MiB
   when 0; `command.ListOptions.SortBuffer` is the same budget); rows past it are spilled into the listing's directory
   (`patches/.part-*-spill.tmp/`, as a listing spills into its dataset's own) and removed when the call returns. The parts are cut at a listing's default size, so a
   small prefix is one part and a large one several; a local refresh writes the rows of the directory and of those
   above it as a small part of their own. A prefix of one page costs one list request.
+  The 64-worker default applies to S3, GCS and Azure.
 - **The listing's rows.** Each row holds what the listing's row of the same entry holds. A local directory is
   listed at the saved listing's metadata tier (`extensions.swath.collected`), a symbolic link's target as `swath
   list` reads it when the listing collected `link_target`. For an object store the rows are the provider's own,

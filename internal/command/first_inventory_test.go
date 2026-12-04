@@ -13,12 +13,14 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/varveio/swath/docs"
 )
 
-// Read the displayed fences in the tutorial or how-to. The details at the
-// foot of each page preserve material for other pages during the manual split.
+// These Unix-only tests count fences by language and use them in page order.
+// They ignore the <!-- example: ... --> markers and the parked <details>.
+// Swath runs in process; sh runs the fixture setup and the pipe's filter.
 func guideFences(t *testing.T, page, language string, count int) []string {
 	t.Helper()
 	body, err := os.ReadFile(docs.Path(t, page))
@@ -44,6 +46,15 @@ func makeGuideMedia(t *testing.T, setup string) {
 	if out, err := exec.CommandContext(t.Context(), "sh", "-ec", setup).CombinedOutput(); err != nil {
 		t.Fatalf("create media: %v\n%s", err, out)
 	}
+	zone := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = zone })
+	at := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	for _, name := range []string{"media/photos/cover.txt", "media/notes.txt"} {
+		if err := os.Chtimes(name, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // The Swath invocations in these two pages have plain, unquoted arguments.
@@ -63,7 +74,7 @@ func guideSwath(t *testing.T, line string) (string, string) {
 
 func TestDocsFirstInventory(t *testing.T) {
 	commands := guideFences(t, "first-inventory.md", "sh", 4)
-	shown := guideFences(t, "first-inventory.md", "text", 1)[0]
+	shown := guideFences(t, "first-inventory.md", "text", 2)
 	makeGuideMedia(t, commands[0])
 	t.Setenv("NO_COLOR", "1")
 	viewTerminal(t, 100, 24)
@@ -80,18 +91,26 @@ func TestDocsFirstInventory(t *testing.T) {
 	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
 	if len(lines) != 6 || lines[0] != "media-inventory: complete" ||
 		lines[1] != "  source    "+source+" (whole tree)" || !strings.HasPrefix(lines[2], "  listed    ") ||
-		strings.Join(lines[3:5], "\n")+"\n" != shown {
-		t.Fatalf("show:\n%swant the displayed lines:\n%s", out, shown)
+		strings.Join(lines[3:5], "\n")+"\n" != shown[0] {
+		t.Fatalf("show:\n%swant the displayed lines:\n%s", out, shown[0])
 	}
 	// A live walk here would either fail or read the wrong directory.
 	if err := os.Rename("media", "moved"); err != nil {
 		t.Fatal(err)
 	}
 	out, evidence := guideSwath(t, commands[3])
-	rows := strings.Split(strings.TrimSpace(out), "\n")
-	if len(rows) != 2 || !strings.HasPrefix(strings.Join(strings.Fields(rows[1]), " "), "16 B 2 2 ") ||
-		!strings.HasSuffix(rows[1], "media-inventory (total)") ||
-		!strings.Contains(evidence, "; complete; filtered: one_file_system\n") {
-		t.Fatalf("saved total: stdout %q, stderr %q", out, evidence)
+	provenance, figures, _ := strings.Cut(evidence, "\n")
+	if !strings.HasSuffix(provenance, "; complete; filtered: one_file_system") {
+		t.Fatalf("saved listing provenance: %q", provenance)
+	}
+	// File lengths and hard-link identity are fixed by the fixture. The
+	// reported allocation depends on the filesystem holding t.TempDir().
+	allocation := regexp.MustCompile(`[0-9]+(\.[0-9]+)? ([KMGT]i)?B on disk\n$`)
+	got := out + figures
+	if !allocation.MatchString(got) || !allocation.MatchString(shown[1]) {
+		t.Fatalf("missing on-disk figure in command output %q or example %q", got, shown[1])
+	}
+	if allocation.ReplaceAllString(got, "<allocation>") != allocation.ReplaceAllString(shown[1], "<allocation>") {
+		t.Fatalf("saved total:\n%swant (space on disk varies):\n%s", got, shown[1])
 	}
 }

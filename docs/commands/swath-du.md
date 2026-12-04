@@ -23,15 +23,16 @@ nothing on disk.
 Bare `swath du SOURCE` on a terminal answers "where are the bytes": a tree of the largest prefixes and objects,
 largest first, each under its parent, with its size, count, share of the total, a bar and the newest date. What
 it shows, what it folds into `(N more)` lines and how it fits the terminal are in
-[Total a source](../totals.md#the-view).
+[Find where the space went](../totals.md#the-view).
 
-How depth counts, filters and memory are in [Total a source](../totals.md#totals-per-prefix); the two byte
-figures, hard links and unreadable entries in [How sizes are counted](../totals.md#how-sizes-are-counted).
+See [Totals per prefix](../totals.md#totals-per-prefix) for depth, [Filters before counting](../totals.md#filters-before-counting)
+for filtered totals, and [Memory per prefix](../totals.md#memory-per-prefix) for prefix limits. See
+[How sizes are counted](../totals.md#how-sizes-are-counted) for the two byte figures, hard links and unreadable entries.
 
 ### Totals from a saved dataset
 
 `swath du --from-dataset DIR` prints the totals of a dataset saved by `swath list SOURCE -o DIR` instead of
-listing SOURCE again ([Total a source](../totals.md#totals-from-a-saved-dataset)).
+listing SOURCE again ([Find where the space went](../totals.md#totals-from-a-saved-dataset)).
 
 ## Options
 

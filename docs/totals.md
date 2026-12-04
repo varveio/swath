@@ -9,20 +9,19 @@ Find the largest files in a directory, then get a breakdown you can pass to anot
 Choose a directory you can read. Use its path in place of `media`. The last step uses `awk` in a shell. To follow the example, create the [media directory from Your first inventory](first-inventory.md#1-make-a-directory-to-list).
 
 <a id="1-find-where-the-space-went"></a>
-<a id="the-view"></a>
 
 ## 1. Find the largest files
 
-Each run reads the directory and its descendants again and prints the result. For a bucket or prefix, each run sends LIST requests that can incur charges for the bucket owner.
+Each run reads the directory and its descendants again and prints the result. For a bucket or prefix, each run sends LIST requests that can incur charges for the bucket owner, or for you on a requester-pays bucket.
 
-Choose `--apparent-size` to rank files by length. For a disk-space comparison, use `--allocated` on a filesystem that reports allocation.
+Choose `--apparent-size` to rank files by length. Without an option, this build ranks a local tree by space on disk (0.4.0 ranks by length); `--allocated` requires that figure for every entry.
 
 <!-- example: seed=media -->
 ```sh
 swath du --apparent-size media
 ```
 
-Here are the rows from a 100-column terminal. Your dates will reflect your files.
+Here are the rows from a 100-column terminal. Your dates and time zone will differ.
 
 ```text
 size  files  share                        newest          path
@@ -35,9 +34,7 @@ Start at the root line, then read the indented lines under it. The largest file,
 
 The view expands the largest branches that fit on your terminal. A bar shows each entry's share of the whole source. The date is the newest file modification under that entry. A line ending in `(N more)` groups the remaining children. An empty directory may have no line of its own.
 
-In builds after 0.4.0, the on-disk total includes blocks allocated to directories below the source. Swath 0.4.0 counted only file blocks. Apparent file bytes count just file lengths in both versions. [How sizes are counted](#how-sizes-are-counted).
-
-<a id="totals-per-prefix"></a>
+See [How sizes are counted](#how-sizes-are-counted).
 
 ## 2. Compare directories at one depth
 
@@ -46,11 +43,18 @@ In builds after 0.4.0, the on-disk total includes blocks allocated to directorie
 swath du --apparent-size -d 1 --sort size media
 ```
 
+```text
+size  files  dirs  newest (UTC)         path
+12 B      1     0  2026-12-04 10:00:00  photos/
+ 0 B      0     0  -                    empty/
+16 B      2     2  2026-12-04 10:00:00  media (total)
+```
+
 Read the terminal table from the top. At depth one, each directory directly under `media` gets a row. The largest comes first, and the total comes last. Depth limits the rows you see. Each directory still includes everything below it, so adding a child row to its parent counts those bytes twice.
 
 ## 3. Pipe the breakdown
 
-A pipe receives tab-separated rows with the total first and a header that names the columns. Use `awk` to select just the prefix rows. The two fields it prints are the directory path and the sum of file lengths in bytes.
+A pipe receives tab-separated rows with the total first and a header that names the columns. Use `awk` to select just the prefix rows. Field 13 is `prefix` and field 5 is `size` in the header. They give the directory path and the sum of file lengths in bytes.
 
 <!-- example: continue -->
 ```sh
@@ -66,7 +70,7 @@ empty/ 0
 
 The two directories account for 12 B. The other 4 B belong to `notes.txt` directly under `media`. It contributes to the total even though it has no directory row of its own. With a bare command in a pipe, you get just the total.
 
-An exclamation mark beside a size in the tree means a directory could not be read. Check the warning before relying on that branch or the total. [Coverage and unreadable entries](results.md#coverage-and-unreadable-entries).
+An exclamation mark beside a size in the tree means a directory could not be read. Check the warning before relying on that branch or the total. See [Coverage and unreadable entries](results.md#coverage-and-unreadable-entries).
 
 ## Next
 
@@ -75,13 +79,146 @@ An exclamation mark beside a size in the tree means a directory could not be rea
 - [Look up the summary fields](output.md#du-rows) for scripts that consume TSV or JSONL.
 
 <details>
-<summary>Size rules and saved-dataset examples</summary>
+<summary>View layout, prefix totals, filters, size rules and saved-dataset examples</summary>
+
+## To move: docs/commands/swath-du.md
+
+### The view
+
+Bare `swath du SOURCE` on a terminal shows a tree of the largest prefixes and objects, largest first, each under
+its parent. This one is a public NOAA prefix, on a terminal 100 columns wide and 24 lines high:
+
+```text
+$ TZ=UTC swath du s3://noaa-gestofs-pds/stofs_2d_glo.20230113/ --anonymous --s3-region us-east-1
+    size  objects  share                        newest          path
+ 383 GiB    5.25k   100%  ████████████████████  2023-01-14 UTC  s3://noaa-gestofs…s_2d_glo.20230113/
+33.5 GiB       11   8.8%  █▊                    2023-01-14        18/rerun/
+12.4 GiB        1   3.2%  ▋                     2023-01-14          stofs_2d_glo_fcst.64.nc
+21.1 GiB       10   5.5%  █                     2023-01-14          (10 more)
+33.5 GiB       11   8.8%  █▊                    2023-01-13        12/rerun/
+12.4 GiB        1   3.2%  ▋                     2023-01-13          stofs_2d_glo_fcst.64.nc
+21.1 GiB       10   5.5%  █                     2023-01-13          (10 more)
+33.5 GiB       11   8.7%  █▋                    2023-01-13        06/rerun/
+12.4 GiB        1   3.2%  ▋                     2023-01-13          stofs_2d_glo_fcst.64.nc
+21.0 GiB       10   5.5%  █                     2023-01-13          (10 more)
+33.4 GiB       11   8.7%  █▋                    2023-01-13        00/rerun/
+12.4 GiB        1   3.2%  ▋                     2023-01-13          stofs_2d_glo_fcst.64.nc
+21.0 GiB       10   5.5%  █                     2023-01-13          (10 more)
+23.8 GiB        1   6.2%  █▏                    2023-01-13        stofs_2d_glo.t12…fields.cwl.vel.nc
+23.8 GiB        1   6.2%  █▏                    2023-01-14        stofs_2d_glo.t18…fields.cwl.vel.nc
+23.8 GiB        1   6.2%  █▏                    2023-01-13        stofs_2d_glo.t06…fields.cwl.vel.nc
+23.8 GiB        1   6.2%  █▏                    2023-01-13        stofs_2d_glo.t00…fields.cwl.vel.nc
+11.2 GiB        1   2.9%  ▌                     2023-01-13        stofs_2d_glo.t12z.fields.cwl.nc
+ 142 GiB    5.20k  37.2%  ███████▍              2023-01-14        (5,203 more)
+  383 GiB in 5,252 objects
+```
+
+Each line is a prefix or an object, with:
+
+- **size**: the bytes under it ([How sizes are counted](#how-sizes-are-counted));
+- **objects** (`files` for a directory): how many are under it, to three significant digits (`5.25k`);
+- **share** and the bar: its part of the total;
+- **newest**: the date of the newest modification under it, in local time, the zone named on the first line
+  (`TZ` sets it);
+- **path**: SOURCE on the first line, and below it each prefix or object indented two blanks under its parent.
+
+A prefix with a single child shares its line with it (`18/rerun/`; in a directory, `videos/trip.mp4`). Under
+each parent the view lists its largest children, then one `(N more)` line for the rest: how many they are, what
+they hold together and their newest date, so the bytes of the lines under a parent add up to its bytes: on disk,
+less the directory's own blocks when every child has a line (a `(N more)` line holds them otherwise). A shared
+line gives the first prefix's bytes, its own blocks included.
+Only a `(N more)` line of 0 bytes is left out (unless it holds a directory that could not be read), so the
+counts shown under a parent need not add up: empty files and directories may not appear. A `!` after the size marks a line whose sums leave out a directory that could not be
+read ([Entries that could not be read](#entries-that-could-not-be-read)).
+
+The view fills the terminal's height from the largest down, opening the largest prefixes first, and keeps its
+heading and the line of totals on screen. An entry smaller than 0.5 % of the total (more on a short terminal)
+gets no line of its own: a long tail of small prefixes stays in its `(N more)` line, and the view can end before
+the terminal is full. On a narrow terminal the bar shrinks, then the share and the date go; a long path is cut in
+the middle, keeping its end, and a line wraps only on a very narrow terminal or under a path nested many levels
+deep. Every figure is exact, whatever the size of the source.
+
+The line under the view gives the total once, exactly, with the other figure where the source has one
+(`36.5 MiB on disk in 6 files · 100 MiB of data`); `-q` leaves it out. Color follows `--color` and `NO_COLOR`.
+
+A Go program can draw the same view from its own totals, with columns of its own
+([Draw the view as `swath du` does](library.md#draw-the-view-as-swath-du-does)).
+
+The view is for reading. In a pipe, bare `swath du` prints the total row only, as TSV, and `-d N` (`-d 0`
+included), `--sort` or `--format` prints the table or the rows of [Totals per prefix](#totals-per-prefix)
+instead. `--from-dataset` draws the same view from a saved dataset.
+
+### Memory per prefix
+
+The totals take memory for each distinct prefix, never for each object: about 150 bytes a prefix. A run that
+would hold more than `--max-prefixes` (1,000,000 by default) fails rather than print partial totals; raise it
+for a deep `-d` over a wide tree. It counts the prefixes of every depth down to `-d` and the total's own row:
+`swath du -d 1` over two prefixes holds 3, and the error's `at depth N` is that `-d`. The view does not fail there: it keeps fewer levels and says so on stderr
+(`levels below depth N are left out: more prefixes than --max-prefixes 1,000,000`).
+
+## To move: docs/reference/du-rows.md
+
+### Totals per prefix
+
+The following transcript uses the larger `media` tree from the earlier tutorial.
+
+With `-d N`, `swath du` prints the total of each prefix down to N levels below SOURCE, a parent including its
+children. On the `media` directory of [Your first inventory](first-inventory.md):
+
+```text
+$ swath du -d 1 media
+ on disk  files  dirs  newest (CET)         path
+ 788 KiB      2     0  2026-11-02 10:30:00  archive/
+6.12 MiB      3     2  2026-11-02 10:30:00  photos/
+29.6 MiB      1     0  2026-11-02 10:30:00  videos/
+36.5 MiB      6     5  2026-11-02 10:30:00  media (total)
+  36.5 MiB on disk in 6 files · 100 MiB of data
+```
+
+`-d` limits the rows, not the listing: every row and the total include everything below them. Add up rows of
+one depth only, never across depths; even then they leave out the objects directly under SOURCE. `--sort size`
+puts the largest first under each parent, and the total stays last. A directory's rows count its
+subdirectories in `dirs`, and the table indents each level two blanks under the one above. The table rounds
+sizes to three significant digits in binary units and groups the counts' digits (`5,252`); a bucket's table
+heads its columns `objects` and `prefix`, a directory's `files` and `path`.
+
+A prefix ends at a `/`. Depth counts from SOURCE's prefix up to its last `/`: `s3://b/logs/2026/` counts from
+`logs/2026/`, `s3://b/logs` from the top of the bucket. A key with fewer than N slashes counts only in the
+prefixes it has. The table's total row names SOURCE as typed (`media (total)`). `newest` is the newest
+modification among the objects counted, to the second, `-` when none had a time. With `--all-versions` every
+version is an object, and an S3 delete marker adds its prefixes but no object, bytes or time.
+
+On a terminal the rows are a table with the total last. In a pipe they are TSV with the total first
+(`--no-header` leaves out the header line), and `--format jsonl` gives JSONL. A script selects rows by their
+`row_type`:
+
+```text
+$ swath du -d 1 s3://noaa-gestofs-pds/stofs_2d_glo.20230113/ --anonymous --s3-region us-east-1 --format jsonl \
+    | jq -r 'select(.row_type == "prefix") | [.size, .prefix] | @tsv'
+35893517301	stofs_2d_glo.20230113/00/
+35926372104	stofs_2d_glo.20230113/06/
+35963721793	stofs_2d_glo.20230113/12/
+36012993488	stofs_2d_glo.20230113/18/
+```
+
+The rows' fields, their types and when they are null are in [Output](output.md#du-rows).
+
+## To move: docs/filters.md
+
+### Filters before counting
+
+The [filters](filters.md) apply before counting, to every row: in a directory to its subdirectories too, so
+`--min-size 1M` keeps the large files and drops the directories, whose own size is small. With a size or time
+filter the space on disk leaves out directories' own blocks: a directory passes such a filter by its own size and
+time, so `--max-size 4K` totals the small files, not every small directory.
 
 ## To move: docs/concepts/sizes.md
 
 ### How sizes are counted
 
 #### Apparent and allocated bytes
+
+In builds after 0.4.0, the on-disk total includes blocks allocated to directories below the source. Swath 0.4.0 counted only file blocks. Apparent file bytes count just file lengths in both versions.
 
 Every row has two byte figures. `allocated_bytes` is the space the filesystem reports for each entry, its blocks
 × 512 (`st_blocks`), shown as `on disk`. `size` is the apparent size: the length of each file as `ls -l` shows
@@ -116,9 +253,11 @@ and `primary_reason` why ([Run report](reference/run-report.md)).
 The space on disk is what the filesystem says, what `du` prints, but not the space a deletion would free:
 
 - A directory's own blocks count in its row and its parents', as `du` counts them, and its size in none.
-  A listing by path has no row for the source directory, so its own blocks are absent from those totals.
-  A listing written from a held directory can record its root's allocation separately in [listing metadata](dataset.md#the-swath-extension).
-  With `--one-file-system` a mount point's own blocks count, where `du -x` leaves the mount point out. Directories are counted in `dirs`, never as files.
+  The source directory's own blocks are in no total, so a tree's figure is below `du -sB1`'s by that one
+  directory; with `--one-file-system` a mount point's own blocks count, where `du -x` leaves the mount point
+  out. Directories are counted in `dirs`, never as files.
+  A listing by path has no row for the source directory. A listing written from a held directory can record
+  its root's allocation separately in [listing metadata](dataset.md#the-swath-extension).
 - A symbolic link counts as a file of its own length; Swath does not follow it.
 - Sparse files, compression, data stored inline in the metadata and cloud placeholder files can report less
   allocation than their length, down to zero; block rounding and preallocation can report more.

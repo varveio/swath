@@ -2,9 +2,11 @@
 
 Save a listing of a small directory, check what Swath could read, then use the saved listing to total the files. You can do all three on your machine without a cloud account.
 
-## 1. Make a directory to list
+## Before you begin
 
 Start in an empty, writable directory on a filesystem that supports hard links. Use a Linux or macOS shell, or a Linux directory in WSL on Windows. [Install Swath](install.md) for that environment.
+
+## 1. Make a directory to list
 
 Make two files and an empty directory. The last command gives the notes file a second name.
 
@@ -24,12 +26,14 @@ Stay in the parent of `media` for the rest of the steps. The two files contain 1
 
 Swath reads the entries under `media` on this filesystem. It writes their names, sizes and other metadata to a new sibling directory, `media-inventory`. Keeping the output beside `media` puts it outside the tree being listed. Anyone who can read the inventory can see those names. The source files stay in place.
 
+`--metadata stat` records sizes and hard-link identity. Swath uses this tier by default.
+
 <!-- example: continue -->
 ```sh
 swath list media --one-file-system --metadata stat -o media-inventory
 ```
 
-Wait for the closing line that starts with `complete` and counts five entries. The new directory holds sorted Parquet parts and the `manifest.json` that commits them as a Swath dataset. Keep the manifest and parts together when you copy the directory. [Swath dataset format](dataset.md).
+Wait for the closing line that starts with `complete` and counts five entries. The new directory holds sorted Parquet parts and the `manifest.json` that commits them as a Swath dataset. Keep the manifest and parts together when you copy the directory. See [Swath dataset format](dataset.md).
 
 <a id="4-look-at-what-you-saved"></a>
 
@@ -51,11 +55,9 @@ The five entries are three file names and two directories, including `empty/`. T
 
 The filesystem boundary you requested appears under `filtered`. Swath would leave out the contents of a mounted filesystem beneath `media`.
 
-If Swath cannot read a directory, it can still commit the inventory, report `partial` and exit 3. Check the reason before using its totals. [What a listing covers](results.md#coverage-and-unreadable-entries).
+If Swath cannot read a directory, it can still commit the inventory, report `partial` and exit 3. Check the reason before using its totals. See [What a listing covers](results.md#coverage-and-unreadable-entries).
 
-<a id="5-total-the-saved-inventory"></a>
-
-## Check it worked
+## 4. Total the saved listing
 
 Read the saved file lengths with `--apparent-size`. A depth of zero gives you one row for the entire inventory. This command reads the saved rows even if files have changed since you listed them.
 
@@ -64,17 +66,29 @@ Read the saved file lengths with `--apparent-size`. A depth of zero gives you on
 swath du --from-dataset media-inventory --apparent-size -d 0
 ```
 
-On a terminal, look for `16 B`, two files and two directories. The saved rows identify the two names for the notes file, so the total counts its four bytes once. Standard error identifies the dataset and the time of the listing.
+On a terminal, the last three lines look like this. The time and space on disk depend on your files and filesystem.
+
+```text
+size  files  dirs  newest (UTC)         path
+16 B      2     2  2026-12-04 10:00:00  media-inventory (total)
+  16 B in 2 files · 16.0 KiB on disk
+```
+
+## Check it worked
+
+The total is 16 B for two files and two directories. The saved rows identify the two names for the notes file, so the total counts its four bytes once. Standard error identifies the dataset and the time of the listing.
 
 ## Next
 
-- <a id="1-find-where-the-space-went"></a>[Find where the space went](totals.md#1-find-where-the-space-went) in a live directory.
+- <a id="1-find-where-the-space-went"></a>[Find where the space went](totals.md) in a live directory.
 - [Query this initial listing with DuckDB](query.md) to find the largest files in the inventory.
 - [Import a listing into Varve](https://github.com/varveio/varve/blob/main/docs/guide/import-a-listing.md) to browse it from a Varve record.
 - <a id="2-list-every-entry"></a>[Export individual entries](output.md#text-rows) as text rows.
 
 <details>
 <summary>More about saved totals</summary>
+
+<a id="5-total-the-saved-inventory"></a>
 
 ## To move: docs/guide/total-a-listing.md
 
