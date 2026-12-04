@@ -136,7 +136,7 @@ refused resumes are in [Stop, resume and refresh](../resume-and-refresh.md#stopp
 - <a id="option-sort-buffer"></a>[`--sort-buffer SIZE`](#option-sort-buffer)\
   bytes buffered for sorted output; not a total-memory limit
 
-  Rows listed ahead of the output, the output queues and the scheduler's metadata. Past it rows spill to disk; with no spill space listing waits. Request pages, directory reads, writers, compression and the Go runtime are extra, and the tail after listing holds about one more; encoders are admitted against an allowance of their own, so this sizes rows only. Default: 1/16 of the least of detected physical memory, the cgroup's limit and GOMEMLIMIT, at most 1GiB (128MiB when none is detected; the report's diagnostics.sort_buffer says which). Raise it when spill is heavy and memory is free; to use less memory lower it with --workers and --encoders.
+  Covers rows ahead of output, queues and scheduler metadata. Rows spill above this budget or wait when spill is full. Request pages, directory reads, writers, compression and the Go runtime need additional memory. Draining can take another buffer. Encoders have a separate allowance. Default: 1/16 of the lowest detected physical memory, cgroup limit or GOMEMLIMIT, capped at 1GiB (128MiB if unknown). See diagnostics.sort_buffer in the report. Raise it to reduce spill if memory permits. To reduce memory use, lower it along with --workers and --encoders.
 
 - <a id="option-spill-budget"></a>[`--spill-budget SIZE`](#option-spill-budget)\
   fixed cap on spill (default: follows the spill disk's free space)
@@ -193,7 +193,7 @@ refused resumes are in [Stop, resume and refresh](../resume-and-refresh.md#stopp
 - <a id="option-report"></a>[`--report FILE`](#option-report)\
   write the run report (JSON) to FILE, or - for stdout, at the end
 
-  Written on failure too, with the outcome and the attempt id; not for a command line that does not parse (an unknown flag, a bad value). A directory, or a name whose directory does not exist (unless list creates it as its output directory), is refused before listing; a report that cannot be written at the end fails the command (exit 1). For a local source (list, du, or a source path recorded for resume), a report that names the source itself or an existing regular file or symbolic link inside it is refused before writing (exit 2), including inside -o. Every local operand, including file:// URLs, is protected on a refused command line. An interrupted local run records no readable source, so swath resume ds --report src/item can still replace src/item. New names and non-regular streams are allowed. A streamed report also refuses regular files with multiple hard links. - is refused where stdout carries rows.
+  Records the outcome and attempt ID on success or failure after flag parsing. Supply an existing parent directory or the output directory list creates. Use - only when stdout is free of rows. Final write failure exits 1. Refuses directories (exit 2). A local source itself and existing regular files or symlinks inside it are protected, including inside -o. This covers every operand, file:// URLs and recorded resume sources. An interrupted local run lacks a recorded source, so its resume can overwrite a source file. New paths and non-regular streams are allowed. Streams to multiply linked regular files are refused.
 
 - <a id="option-verbose"></a>[`-v, --verbose`](#option-verbose)\
   a start line, progress records; -vv, -vvv: the request log

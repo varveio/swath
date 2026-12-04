@@ -1,6 +1,6 @@
 # swath list
 
-`swath list` lists every object (or entry) below SOURCE, as text rows or into a sorted Parquet dataset.
+List objects or filesystem entries as text rows or sorted Parquet.
 
 ## Synopsis
 
@@ -13,37 +13,15 @@ swath ls SOURCE [OPTIONS]
 
 ## Description
 
-Without `-o`, or with `-o -`, the rows go to stdout: a table on a terminal, TSV in a pipe (`--format` chooses
-`table`, `tsv` or `jsonl`). `-o NAME.tsv` or `-o NAME.jsonl`, optionally ending in `.gz` or `.zst`, writes
-that file, compressed as its name says. Any other `-o` name, and any name ending in `/`, is a directory that
-receives a [Swath dataset](../dataset.md): sorted Parquet parts and a `manifest.json` that commits them.
-`-o gs://BUCKET[/PREFIX]`, `-o s3://BUCKET[/PREFIX]` or `-o az://ACCOUNT/CONTAINER[/PREFIX]`, with `--work-dir DIR`,
-writes the dataset straight to Google Cloud Storage, S3 or Azure Blob Storage ([A dataset in a bucket](../dataset.md#a-dataset-in-a-bucket)): its
-parts are uploaded as they close, its manifest is created only if the prefix holds none, and `DIR` is a local
-work directory for the lock, the journal and spill, which [`swath resume DIR`](swath-resume.md) continues
-(a run of S3, GCS, flat-namespace Azure Blob or Vercel Blob; an Azure hierarchical namespace keeps no journal and is run again). The
-destination has its own credentials, region and endpoint ([Writing to a bucket](../production.md#writing-to-a-bucket)). A name ending in
-an extension Swath does not write (`.csv`, `.json`, `.txt`, a bare `.gz`, ...), `--overwrite` of a bucket
-prefix and a destination that overlaps a `gs://`, `s3://` or `az://` SOURCE are refused.
+Swath lists metadata in ascending key-byte order. SOURCE can be a [bucket or prefix, a directory,
+or a single file](swath.md#source). Store listings make billable requests.
 
-TSV and JSONL rows carry the source's columns under the dataset's names, by default `key` first, then `size`,
-`last_modified` and the rest of the source's schema; `--columns` chooses them and their order, and the table
-puts `key` last ([Output](../output.md#text-rows)). Every format and every source lists in ascending byte
-order of the key. A local tree lists its directories too (kind `dir`, the key ending
-in `/`) unless `--no-dirs`, and so does an Azure hierarchical namespace (a key ending in `/`). A local SOURCE that is a file lists as its one row, read as the same entry would be
-in a listing of its parent: at the `--metadata` tier, and a symbolic link as the link, not its target.
-
-A dataset directory must be new or empty; `--overwrite` replaces a previous Swath dataset there, and
-nothing else, keeping it readable until the new one commits ([Overwrite and
-refresh](../resume-and-refresh.md#overwrite-and-refresh)). A text file is written beside its name and renamed into place when complete, so a failed run
-leaves the previous file as it was; it always replaces the file, with or without `--overwrite`. A reader that closes stdout early (`| head`) ends the run with exit 0.
-
-Only a dataset run of S3 and S3-compatible stores (by key ranges or folder by folder), GCS, flat-namespace Azure
-Blob or Vercel Blob keeps a journal: if it is interrupted, [`swath resume`](swath-resume.md) continues it. Text
-output, local trees and Azure hierarchical namespaces are run again.
-
-The [filters](../filters.md) keep or drop rows by key, size, time and storage class. A filtered dataset says
-so in its manifest.
+With no destination or with `-o -`, stdout carries a table on a terminal and TSV in a pipe.
+Use `--format` to choose. A `.tsv` or `.jsonl` destination, optionally compressed, replaces
+the named file once the listing finishes. A directory destination receives sorted Parquet parts.
+Start with a new or empty directory, or use `--overwrite` to replace a previous Swath dataset.
+A bucket destination needs a fresh prefix and its own credentials. See
+[Choosing an output](../output.md#choosing-an-output) and [Writing to a bucket](../production.md#writing-to-a-bucket).
 
 ## Options
 
@@ -292,7 +270,7 @@ so in its manifest.
 - <a id="option-sort-buffer"></a>[`--sort-buffer SIZE`](#option-sort-buffer)\
   bytes buffered for sorted output; not a total-memory limit
 
-  Rows listed ahead of the output, the output queues and the scheduler's metadata. Past it rows spill to disk; with no spill space listing waits. Request pages, directory reads, writers, compression and the Go runtime are extra, and the tail after listing holds about one more; encoders are admitted against an allowance of their own, so this sizes rows only. Default: 1/16 of the least of detected physical memory, the cgroup's limit and GOMEMLIMIT, at most 1GiB (128MiB when none is detected; the report's diagnostics.sort_buffer says which). Raise it when spill is heavy and memory is free; to use less memory lower it with --workers and --encoders.
+  Covers rows ahead of output, queues and scheduler metadata. Rows spill above this budget or wait when spill is full. Request pages, directory reads, writers, compression and the Go runtime need additional memory. Draining can take another buffer. Encoders have a separate allowance. Default: 1/16 of the lowest detected physical memory, cgroup limit or GOMEMLIMIT, capped at 1GiB (128MiB if unknown). See diagnostics.sort_buffer in the report. Raise it to reduce spill if memory permits. To reduce memory use, lower it along with --workers and --encoders.
 
 - <a id="option-spill-budget"></a>[`--spill-budget SIZE`](#option-spill-budget)\
   fixed cap on spill (default: follows the spill disk's free space)
@@ -356,7 +334,7 @@ so in its manifest.
 - <a id="option-report"></a>[`--report FILE`](#option-report)\
   write the run report (JSON) to FILE, or - for stdout, at the end
 
-  Written on failure too, with the outcome and the attempt id; not for a command line that does not parse (an unknown flag, a bad value). A directory, or a name whose directory does not exist (unless list creates it as its output directory), is refused before listing; a report that cannot be written at the end fails the command (exit 1). For a local source (list, du, or a source path recorded for resume), a report that names the source itself or an existing regular file or symbolic link inside it is refused before writing (exit 2), including inside -o. Every local operand, including file:// URLs, is protected on a refused command line. An interrupted local run records no readable source, so swath resume ds --report src/item can still replace src/item. New names and non-regular streams are allowed. A streamed report also refuses regular files with multiple hard links. - is refused where stdout carries rows.
+  Records the outcome and attempt ID on success or failure after flag parsing. Supply an existing parent directory or the output directory list creates. Use - only when stdout is free of rows. Final write failure exits 1. Refuses directories (exit 2). A local source itself and existing regular files or symlinks inside it are protected, including inside -o. This covers every operand, file:// URLs and recorded resume sources. An interrupted local run lacks a recorded source, so its resume can overwrite a source file. New paths and non-regular streams are allowed. Streams to multiply linked regular files are refused.
 
 - <a id="option-verbose"></a>[`-v, --verbose`](#option-verbose)\
   a start line, progress records; -vv, -vvv: the request log
@@ -403,78 +381,37 @@ so in its manifest.
 
 ## Examples
 
-Show the first rows of a prefix:
+In a directory named `media` with a four-byte file named `clip` and an empty subdirectory,
+use the `ls` alias to print the file's name and size as TSV.
 
-```bash
-swath list s3://bucket/logs/ | head
+<!-- example:begin -->
+```console
+$ swath ls media -q --no-dirs --format tsv --columns key,size
+key	size
+clip	4
 ```
-
-Write a dataset with a run report beside it, stopping after six hours:
-
-```bash
-swath list s3://bucket/logs/ -o /data/logs-2026-11-10 --report /var/log/swath/attempt-1.json --max-duration 6h
-```
-
-Write every object's key and size as compressed JSONL:
-
-```bash
-swath list gs://bucket -o rows.jsonl.zst --columns key,size
-```
-
-List a public bucket without credentials:
-
-```bash
-swath list s3://noaa-gestofs-pds/stofs_2d_glo.20230113/ --anonymous
-```
-
-Keep the `.parquet` files modified in the last week of a local tree:
-
-```bash
-swath list /data --include '*.parquet' --modified-since 7d
-```
-
-List every version and delete marker:
-
-```bash
-swath list s3://bucket/logs/ --all-versions -o logs-versions
-```
+<!-- example:end -->
 
 ## Exit status
 
-0 when the listing completed, or the reader closed stdout. 1 when it failed (access denied, no such bucket),
-2 for a usage error or a refusal (a non-empty `-o` directory without `--overwrite`), 3 when the output is
-written but incomplete (entries could not be read). A dataset run of an object
-store that stops early exits 74, 75, 124, 129, 130 or 143 and can be resumed. See
-[Exit codes](../reference/exit-codes.md).
+Exit 0 means the listing completed or the reader closed stdout early. Exit 3 means Swath wrote
+a partial result. For refusals, failures and interrupted runs, see [Exit codes](../reference/exit-codes.md)
+and [Which runs can resume](../resume-and-refresh.md#a-run-that-can-be-resumed).
 
 ## Environment
 
-The provider's credential and endpoint variables ([Sources](../sources/README.md)), and those of
-[swath(1)](swath.md#environment).
+See [source credentials and endpoints](../sources/README.md) and the
+[global environment variables](swath.md#environment).
 
 ## Files
 
-A dataset directory holds:
-
-```text
-DIR/data/part-NNNNN.parquet   the parts, in key order
-DIR/manifest.json             the commit: written last; a reader starts only once it exists
-DIR/run.json                  the run report, after the commit
-DIR/cuts.txt                  the cut file, for the next listing's --seed-from, after run.json (not for a local tree)
-DIR/error.json                the outcome of an attempt that did not complete
-DIR/.swath/                   swath's workspace: the lock, the journal, spill, progress.json
-```
-
-A dataset in a bucket (`-o gs://BUCKET/PREFIX`, `-o s3://BUCKET/PREFIX` or `-o az://ACCOUNT/CONTAINER/PREFIX`, with `--work-dir DIR`) holds `PREFIX/manifest.json`,
-`PREFIX/data/RUN/ATTEMPT/part-NNNNN.parquet` and `PREFIX/run.json`; its work directory holds `DIR/.swath/` (the
-lock, the journal, spill, and `remote/`: the allocated names, the claim receipts, the candidate manifest),
-`DIR/error.json` and, once committed, `DIR/commit.json`.
-
-[The Swath dataset format](../dataset.md) describes the parts and the manifest; [Stop, resume and
-refresh](../resume-and-refresh.md#stopping-and-resuming) the workspace, and [Size a run](../size-a-run.md#disk) its disk.
+Read the [manifest](../format/manifest.md) to find the committed parts. For a bucket destination,
+`--work-dir` holds spill, the journal for a resumable run, and `.swath/remote/` with allocated names,
+claim receipts and the candidate manifest. The work directory records failure in `error.json` or a
+commit in `commit.json`. See [bucket publication and cleanup](../internals/durability.md#a-dataset-in-a-bucket).
 
 ## See also
 
-[`swath du`](swath-du.md), [`swath resume`](swath-resume.md), [`swath show`](swath-show.md),
-[Output](../output.md), [Filters](../filters.md), [Sources](../sources/README.md),
-[Run report and progress file](../reference/run-report.md)
+[Export rows](../output.md), [Filter a listing](../filters.md), [Progress file](../reference/progress.md),
+[Run report](../reference/run-report.md#run-report), [`swath du`](swath-du.md),
+[`swath resume`](swath-resume.md), [`swath show`](swath-show.md)
