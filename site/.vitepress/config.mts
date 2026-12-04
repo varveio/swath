@@ -26,7 +26,7 @@ const ORIGIN = 'https://swath.varve.io'
 // Pages under docs/ that are not user documentation: published on GitHub only.
 // A trailing slash names a directory. docs/sources.md is the old single Sources page, kept so
 // GitHub links to it still lead somewhere; on the site its address forwards (MOVED).
-const UNPUBLISHED_DOCS = ['docs/internals/', 'docs/ops/', 'docs/style.md', 'docs/sources.md']
+const UNPUBLISHED_DOCS = ['docs/internals/', 'docs/ops/', 'docs/examples/', 'docs/testdata/', 'docs/style.md', 'docs/sources.md']
 
 // Addresses that were published once, or that a reader may type, served by a short page in
 // site/moved/ that says where the content is now (and forwards, where one page replaces it).

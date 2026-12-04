@@ -1,0 +1,78 @@
+# Navigation group | kind | published or planned | model or leaf | path relative to docs/ (tab-separated)
+Start	I	published	leaf	README.md
+Start	I	published	leaf	start-here.md
+Start	H	published	leaf	install.md
+Start	T	published	model	first-inventory.md
+Start	C	published	model	results.md
+Daily use	H	published	model	totals.md
+Daily use	C	planned	leaf	concepts/sizes.md
+Daily use	H	planned	leaf	guide/total-a-listing.md
+Daily use	H	published	leaf	output.md
+Daily use	H	published	leaf	filters.md
+Daily use	H	published	leaf	query.md
+Daily use	H	planned	leaf	guide/read-in-python-or-spark.md
+Daily use	H	planned	leaf	guide/verify-a-copy.md
+Daily use	H	planned	leaf	guide/use-with-varve.md
+Sources	I	published	leaf	sources/README.md
+Sources	R	planned	leaf	reference/store-connections.md
+Sources	P	published	leaf	sources/local.md
+Sources	P	published	leaf	sources/s3.md
+Sources	P	planned	leaf	sources/s3-endpoints.md
+Sources	P	published	leaf	sources/gcs.md
+Sources	P	published	leaf	sources/azure.md
+Sources	P	published	model	sources/vercel.md
+Long runs	H	published	leaf	running.md
+Long runs	H	published	leaf	size-a-run.md
+Long runs	H	published	leaf	watch-a-run.md
+Long runs	H	planned	leaf	guide/tune-a-run.md
+Long runs	H	published	leaf	resume-and-refresh.md
+Long runs	H	planned	leaf	guide/repeat-a-listing.md
+Long runs	H	published	leaf	all-versions.md
+Long runs	H	published	leaf	production.md
+Long runs	H	planned	leaf	guide/write-to-a-bucket.md
+Help	S	published	model	troubleshooting.md
+Help	S	planned	leaf	guide/troubleshoot-a-run.md
+Help	L	planned	model	guide/known-limits.md
+Help	H	planned	leaf	guide/report-a-problem.md
+Install options	H	planned	leaf	guide/verify-a-download.md
+Install options	H	planned	leaf	guide/run-the-container.md
+Install options	H	planned	leaf	guide/build-from-source.md
+Command and output reference	G	published	leaf	commands/swath.md
+Command and output reference	G	published	model	commands/swath-list.md
+Command and output reference	G	published	leaf	commands/swath-du.md
+Command and output reference	G	published	leaf	commands/swath-resume.md
+Command and output reference	G	published	leaf	commands/swath-show.md
+Command and output reference	G	published	leaf	commands/swath-completion.md
+Command and output reference	R	planned	leaf	reference/text-rows.md
+Command and output reference	R	planned	leaf	reference/du-rows.md
+Command and output reference	R	planned	leaf	reference/filter-rules.md
+Command and output reference	R	published	leaf	reference/exit-codes.md
+Command and output reference	R	planned	model	reference/progress.md
+Command and output reference	R	published	leaf	reference/run-report.md
+Command and output reference	R	planned	leaf	reference/report-diagnostics.md
+Command and output reference	R	published	leaf	reference/log-events.md
+Dataset specification	F	published	leaf	dataset.md
+Dataset specification	F	planned	model	format/manifest.md
+Dataset specification	F	planned	leaf	format/swath-metadata.md
+Dataset specification	F	planned	leaf	format/schemas.md
+Dataset specification	F	planned	leaf	format/key-order.md
+Dataset specification	R	planned	leaf	reference/cut-file.md
+Use from Go	I	published	model	library.md
+Use from Go	H	planned	leaf	go/open-a-source.md
+Use from Go	R	planned	leaf	go/pages-and-lookups.md
+Use from Go	H	planned	leaf	go/walk-a-source.md
+Use from Go	H	planned	leaf	go/summarize-a-walk.md
+Use from Go	R	planned	leaf	go/object-stores.md
+Use from Go	R	planned	leaf	go/local-directories.md
+Use from Go	H	planned	leaf	go/refresh-a-prefix.md
+Use from Go	R	planned	leaf	go/refresh-rules.md
+Use from Go	H	planned	leaf	go/run-the-command.md
+Use from Go	H	planned	leaf	go/write-a-listing.md
+Evidence and store implementers	M	planned	model	measurements/listing-runs.md
+Evidence and store implementers	M	planned	leaf	measurements/provider-runs.md
+Evidence and store implementers	H	published	leaf	sources/s3check.md
+Evidence and store implementers	H	planned	leaf	guide/automate-s3check.md
+Evidence and store implementers	G	planned	leaf	reference/s3check.md
+Evidence and store implementers	M	published	leaf	sources/s3-compatible.md
+Evidence and store implementers	M	planned	leaf	measurements/s3-servers.md
+Evidence and store implementers	M	planned	leaf	measurements/s3-emulators.md

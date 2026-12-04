@@ -29,7 +29,7 @@ printf "go test -count=1 -v -run '%s'" "$pattern"; printf " '%s'" "${packages[@]
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 set +e
-go test -count=1 -v -run "$pattern" "${packages[@]}" | tee "$log"
+SWATH_REQUIRE_DOC_EXAMPLES=1 go test -count=1 -v -run "$pattern" "${packages[@]}" | tee "$log"
 status=${PIPESTATUS[0]}
 set -e
 if [ "$status" -ne 0 ]; then

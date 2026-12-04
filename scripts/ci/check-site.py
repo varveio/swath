@@ -666,7 +666,50 @@ def check_metadata(site: Path, pages: list[Page]) -> list[str]:
     return failures
 
 
-CHECKS = ("links", "media", "terminology", "channel", "metadata", "a11y")
+def check_manual(site: Path, pages: list[Page], repo: Path) -> list[str]:
+    """Check publication against the word/example manifest and preserve old bookmarks."""
+    docs = repo / "docs"
+    # The three redirect pages are built from site/moved/, outside the manual.
+    expected = {"docs/sources.html", "docs/commands/index.html", "docs/reference/index.html"}
+    for row in (docs / "manual-pages.tsv").read_text().splitlines():
+        if row.startswith("#"):
+            continue
+        _, _, state, _, source = row.split("\t")
+        if state == "planned" and not (docs / source).exists():
+            continue
+        path = Path("docs", source)
+        if path.name == "README.md":
+            path = path.with_name("index.md")
+        expected.add(path.with_suffix(".html").as_posix())
+    actual = {p.rel for p in pages if p.rel.startswith("docs/")}
+    failures = [f"missing manual page: {p}" for p in sorted(expected - actual)]
+    failures.extend(f"unclassified published page: {p}" for p in sorted(actual - expected))
+
+    ids = {p.rel: set(p.ids + p.names) for p in pages}
+    media, _ = load_media_manifest(site)
+    fetched = {e["path"] for e in media.get("files", [])}
+    seen = set()
+    for row in (docs / "testdata/legacy-routes.tsv").read_text().splitlines():
+        if row.startswith("#"):
+            continue
+        old, destination, _ = row.split("\t")
+        if old in seen or not destination.startswith("/swath/"):
+            failures.append(f"invalid legacy route: {row}")
+        seen.add(old)
+        url, _, fragment = old.partition("#")
+        rel = url.lstrip("/")
+        if url.endswith("/"):
+            rel += "index.html"
+        elif not Path(rel).suffix:
+            rel += ".html"
+        if rel not in ids and rel not in fetched and not (site / rel).is_file():
+            failures.append(f"missing legacy route: {old}")
+        elif fragment and fragment not in ids.get(rel, set()):
+            failures.append(f"missing legacy fragment: {old}")
+    return failures
+
+
+CHECKS = ("links", "media", "terminology", "channel", "metadata", "a11y", "manual")
 
 
 def main(argv: Iterable[str] | None = None) -> int:
@@ -704,6 +747,9 @@ def main(argv: Iterable[str] | None = None) -> int:
         results["metadata"] = check_metadata(site, pages)
     if "a11y" in selected:
         results["a11y"] = check_a11y(pages)
+
+    if "manual" in selected:
+        results["manual"] = check_manual(site, pages, repo)
 
     total = 0
     for name in CHECKS:

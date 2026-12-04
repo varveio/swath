@@ -97,11 +97,16 @@ func checksDocBlock(checks []check) (string, error) {
 		if c.costly {
 			about = append(about, "runs with `--costly`")
 		}
+		words := len(strings.Fields(strings.Join(about, " ") + " " + c.rule))
 		fmt.Fprintf(&b, "- **`%s`** (%s): %s.\n", c.id, strings.Join(about, "; "), mdText(c.rule))
 		for _, sev := range []severity{silent, stop, minor, difference} {
 			if s, ok := c.impact[sev]; ok {
+				words += 1 + len(strings.Fields(s)) // severity and its impact
 				fmt.Fprintf(&b, "  - %s: %s\n", kindOf(sev), mdText(s))
 			}
+		}
+		if words > 120 {
+			return "", fmt.Errorf("%s: %d description words including impacts, limit 120", c.id, words)
 		}
 	}
 	return b.String(), nil

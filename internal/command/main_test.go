@@ -380,6 +380,7 @@ func TestDocsCLIFlags(t *testing.T) {
 		}
 	})
 	var journal bool
+	sawReport := false
 	diagnostic := func(fl *pflag.Flag) bool { return groupOf(fl) == cli.GroupDiagnostics }
 	for _, b := range []struct {
 		path, marker string
@@ -398,10 +399,27 @@ func TestDocsCLIFlags(t *testing.T) {
 			t.Fatalf("the usage has a space before a tab (git diff --check flags it in docs/%s)", b.path)
 		}
 		if strings.HasPrefix(b.path, "commands/") {
+			for _, group := range b.list.groups {
+				for _, fl := range group.flags {
+					d := cli.Described(fl)
+					words := len(strings.Fields(d.Usage + " " + d.Long))
+					if fl.Name == "report" {
+						sawReport = true
+						if words != 171 {
+							t.Errorf("--report: %d description words, legacy allowance 171; lower it or remove it at 120", words)
+						}
+					} else if words > 120 {
+						t.Errorf("--%s: %d description words, limit 120", fl.Name, words)
+					}
+				}
+			}
 			docSection(t, b.path, b.marker, b.list.markdown())
 		} else {
 			docBlock(t, b.path, b.marker, "text", b.list.text)
 		}
+	}
+	if !sawReport {
+		t.Error("stale --report description allowance")
 	}
 }
 

@@ -1,0 +1,36 @@
+{
+  "cases": [
+    {
+      "id": "sparse",
+      "fixture": "empty"
+    },
+    {
+      "id": "terminal",
+      "fixture": "continue",
+      "tty": [
+        100,
+        30
+      ]
+    },
+    {
+      "id": "pipe",
+      "fixture": "continue"
+    },
+    {
+      "id": "binary",
+      "fixture": "continue",
+      "stdout": "key\nraw\\xff\n"
+    },
+    {
+      "id": "unreadable",
+      "fixture": "continue",
+      "exit": 3,
+      "stderr": "swath: 1 entry could not be read and is missing from the output\n",
+      "exists": "partial-inventory/manifest.json"
+    },
+    {
+      "id": "coverage",
+      "fixture": "continue"
+    }
+  ]
+}

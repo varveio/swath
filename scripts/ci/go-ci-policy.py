@@ -11,7 +11,7 @@ PLATFORM_FILE = re.compile(r'_(windows|darwin|linux|unix|arm64|amd64)(_|\.)|\.s$
 PLATFORM_PATHS = ('internal/journal/', 'internal/source/localfs/', 'source/local/',
                   'internal/parquetout/', 'internal/order/')
 PACKAGING = {'Dockerfile', '.dockerignore', 'build.sh', 'notices.sh', 'LICENSE', 'NOTICE'}
-ROOT_PROSE = {'README.md', 'CHANGELOG.md', 'AGENTS.md', 'CONTRIBUTING.md',
+ROOT_PROSE = {'CHANGELOG.md', 'AGENTS.md', 'CONTRIBUTING.md',
               'CODE_OF_CONDUCT.md', 'SECURITY.md', 'RELEASING.md', 'LICENSE.txt'}
 MODULE = 'go.mod'
 # Pages under docs/ that no Go test reads: the media, the style guide and the maintainers' pages.
@@ -59,7 +59,7 @@ def select(paths, event, *, force_full=False, unknown=False, build_tags=False, t
                                   'scripts/benchmarks/'))
               or path in {'.gitignore', '.gitattributes', '.editorconfig'}):
             pass  # go-lint checks every Markdown file's links on every event
-        elif path.startswith('docs/') and path.endswith('.md'):
+        elif path == 'README.md' or (path.startswith('docs/') and path.endswith('.md')):
             # Any other page: the tests that read pages (TestDocs*, scripts/ci/go-docs-tests.sh).
             # Other files under docs/ stay the main module's: the docs package, and data tests read.
             out['docs'] = True
