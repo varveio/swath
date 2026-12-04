@@ -32,7 +32,7 @@ Long runs	H	published	leaf	production.md
 Long runs	H	planned	leaf	guide/write-to-a-bucket.md
 Help	S	published	model	troubleshooting.md
 Help	S	planned	leaf	guide/troubleshoot-a-run.md
-Help	L	planned	model	guide/known-limits.md
+Help	L	published	model	guide/known-limits.md
 Help	H	planned	leaf	guide/report-a-problem.md
 Install options	H	planned	leaf	guide/verify-a-download.md
 Install options	H	planned	leaf	guide/run-the-container.md
@@ -47,12 +47,12 @@ Command and output reference	R	planned	leaf	reference/text-rows.md
 Command and output reference	R	planned	leaf	reference/du-rows.md
 Command and output reference	R	planned	leaf	reference/filter-rules.md
 Command and output reference	R	published	leaf	reference/exit-codes.md
-Command and output reference	R	planned	model	reference/progress.md
+Command and output reference	R	published	model	reference/progress.md
 Command and output reference	R	published	leaf	reference/run-report.md
 Command and output reference	R	planned	leaf	reference/report-diagnostics.md
 Command and output reference	R	published	leaf	reference/log-events.md
 Dataset specification	F	published	leaf	dataset.md
-Dataset specification	F	planned	model	format/manifest.md
+Dataset specification	F	published	model	format/manifest.md
 Dataset specification	F	planned	leaf	format/swath-metadata.md
 Dataset specification	F	planned	leaf	format/schemas.md
 Dataset specification	F	planned	leaf	format/key-order.md
@@ -68,7 +68,7 @@ Use from Go	H	planned	leaf	go/refresh-a-prefix.md
 Use from Go	R	planned	leaf	go/refresh-rules.md
 Use from Go	H	planned	leaf	go/run-the-command.md
 Use from Go	H	planned	leaf	go/write-a-listing.md
-Evidence and store implementers	M	planned	model	measurements/listing-runs.md
+Evidence and store implementers	M	published	model	measurements/listing-runs.md
 Evidence and store implementers	M	planned	leaf	measurements/provider-runs.md
 Evidence and store implementers	H	published	leaf	sources/s3check.md
 Evidence and store implementers	H	planned	leaf	guide/automate-s3check.md

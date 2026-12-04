@@ -8,7 +8,7 @@ Parquet inventories. Releases are published on the [releases page](https://githu
 
 - [Start here](start-here.md): pick a job, and when Swath fits.
 - [Install](install.md): release binaries and their verification, the container image, a source build.
-- [Your first inventory](first-inventory.md): total a local directory, list it, save and inspect an inventory.
+- [Your first inventory](first-inventory.md): save, inspect and total a local inventory.
 - [Understand your results](results.md): scope, sizes, coverage, observation time, live and saved results.
 
 **Use**

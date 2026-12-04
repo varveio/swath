@@ -56,9 +56,11 @@ S3 returned its bucket region (exit 1, not resumable, cause `region_redirect`). 
 
 ## Unknown flag
 
+<!-- unknown-flag:begin -->
 ```text
 swath: unknown flag --region (did you mean --s3-region?)
 ```
+<!-- unknown-flag:end -->
 
 Exit 2; nothing was changed. Use the provider prefix on options such as `--s3-region`. Check the
 command’s help for the spelling your build accepts.
@@ -66,27 +68,33 @@ command’s help for the spelling your build accepts.
 
 ## The total-only option is refused
 
+<!-- du-spelling:begin -->
 ```text
 swath: unknown flag --summarize (the total alone is the default: --depth 0)
 ```
+<!-- du-spelling:end -->
 
 Exit 2; nothing was changed. Use `--depth 0` for the total alone. In a pipe that is the default.
 [Size summary output](totals.md#totals-per-prefix).
 
 ## An option applies to another provider
 
+<!-- provider-option:begin -->
 ```text
 swath: --s3-profile applies to S3 sources, not to GCS sources
 ```
+<!-- provider-option:end -->
 
 Exit 2; nothing was changed. The source address selects the provider. Remove the option or choose one
 for that source. Check the URI scheme before changing credentials. [List options](commands/swath-list.md#options).
 
 ## The output directory is refused
 
+<!-- output-not-empty:begin -->
 ```text
 swath: inventory: output directory is not empty (use --overwrite to replace a previous dataset)
 ```
+<!-- output-not-empty:end -->
 
 Exit 2; nothing was changed. Choose a new or empty directory. To replace an existing Swath dataset,
 first inspect its source and coverage with `swath show`. Use `--overwrite` only if you intend to
@@ -96,36 +104,44 @@ discard that dataset. For a Windows file in use, see
 
 ## The directory holds other files
 
+<!-- overwrite-a-stranger:begin -->
 ```text
 swath: -o: inventory: output directory does not hold a previous swath dataset
 ```
+<!-- overwrite-a-stranger:end -->
 
 Exit 2; nothing was changed. Swath found no dataset it could replace. Keep those files and choose a
 new sibling directory. Check its path before retrying.
 
 ## The output is inside the listed directory
 
+<!-- output-inside-the-tree:begin -->
 ```text
 swath: -o: tree/inventory: output directory is not empty, and cannot replace an output inside the listed root (write the dataset to a new directory outside the listed root)
 ```
+<!-- output-inside-the-tree:end -->
 
 Exit 2; nothing was changed. The destination is already populated. Swath refuses to replace it inside
 the source, even with `--overwrite`. Check that the new destination sits outside the tree.
 
 ## The output inside the listed directory holds an interrupted run
 
+<!-- interrupted-run-inside-the-tree:begin -->
 ```text
 swath: -o: tree/inventory: output directory is not empty, and cannot replace an output inside the listed root: it holds an interrupted run (swath resume DIR continues it; a new dataset goes to a new directory outside the listed root)
 ```
+<!-- interrupted-run-inside-the-tree:end -->
 
 Exit 2; nothing was changed. Check which source the interrupted run recorded with `swath show`.
 Resume that run if you want it. To list the current tree, choose a fresh sibling destination.
 
 ## The output holds an interrupted run
 
+<!-- interrupted-run:begin -->
 ```text
 swath: inventory: output directory is not empty: it holds an interrupted run (swath resume DIR continues it; --overwrite starts over)
 ```
+<!-- interrupted-run:end -->
 
 Exit 2; nothing was changed. Inspect the recorded source and stopping reason with `swath show`.
 Resume to keep its saved work. Starting over with `--overwrite` discards that work.
@@ -154,9 +170,11 @@ neither version is installed. Resume the destination to finish installation, the
 
 ## `-o` names a format Swath does not write
 
+<!-- csv-output:begin -->
 ```text
 swath: -o x.csv: swath does not write .csv files; -o takes a dataset directory (any other name, or one ending in /), a GCS, S3 or Azure Blob prefix with --work-dir, NAME.tsv or NAME.jsonl (optionally .gz or .zst), or - for stdout
 ```
+<!-- csv-output:end -->
 
 Exit 2. Choose a supported suffix. For a spreadsheet or SQL tool, write a TSV file and check its header.
 [Text output](output.md#text-rows).
@@ -219,10 +237,12 @@ An object store supplies lengths only. Check `size_missing` and
 The `firmlinks_counted_twice` warning means the walk reached Data by both paths. A complete walk
 still exits 0. Total the Data volume and the system volume separately.
 
+<!-- macos-volumes:begin -->
 ```sh
 swath du -x /System/Volumes/Data
 swath du -x /
 ```
+<!-- macos-volumes:end -->
 
 Check that each total names the intended root.
 [macOS volume boundaries](sources/local.md#limits-and-known-differences).

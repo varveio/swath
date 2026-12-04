@@ -36,12 +36,11 @@ compatible path list. Names, sizes and times alone do not validate a backup.
 
 ## Text rows
 
-The `-o` name chooses the format and the compression: `NAME.tsv` or `NAME.jsonl`, optionally followed by
-`.gz` or `.zst`, in any case. Local file names such as `-o x.csv`, `-o x.json`, `-o x.txt` and
-`-o x.gz` are refused (exit 2). A name with anything else after its `.tsv` or `.jsonl` (`rows.jsonl.zstd`,
-`rows.tsv.lz4`) is refused, never taken for a dataset directory; end it with `/` for a directory of that name.
-The part options (`--part-size`, `--part-interval`, `--part-max-rows`) shape a dataset and are refused with
-text rows (exit 2).
+For text files use `-o NAME.tsv` or `-o NAME.jsonl`, optionally suffixed with `.gz` or `.zst`
+(case-insensitive). Local names such as `x.csv`, `x.json`, `x.txt` and `x.gz` are refused
+(exit 2). Other suffixes after `.tsv` or `.jsonl` (such as `rows.jsonl.zstd` and `rows.tsv.lz4`)
+also give exit 2. Append `/` to select a directory of that name.
+Text output refuses dataset options `--part-size`, `--part-interval` and `--part-max-rows` (exit 2).
 Without `-o`, or with `-o -`, the rows go to stdout as `--format` says: `auto` (the default)
 is the table on a terminal and TSV otherwise, or `table`, `tsv`, `jsonl`. Compress stdout with a pipe
 (`| zstd`). The file's directory must exist; the file is written beside its name and renamed into place when

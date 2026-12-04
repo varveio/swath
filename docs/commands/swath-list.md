@@ -385,13 +385,12 @@ and its own credentials. See
 In a directory named `media` with a four-byte file named `clip` and an empty subdirectory,
 use the `ls` alias to print the file's name and size as TSV.
 
-<!-- example:begin -->
+<!-- example: list-files -->
 ```console
 $ swath ls media -q --no-dirs --format tsv --columns key,size
 key	size
 clip	4
 ```
-<!-- example:end -->
 
 ## Exit status
 

@@ -1,23 +1,21 @@
 {
+  "generated": [
+    "unknown-flag",
+    "du-spelling",
+    "provider-option",
+    "output-not-empty",
+    "overwrite-a-stranger",
+    "output-inside-the-tree",
+    "interrupted-run-inside-the-tree",
+    "interrupted-run",
+    "csv-output",
+    "macos-volumes"
+  ],
   "legacy": [
-    "text:82ffc0d3d6df73826e144dc3a984559890f139a950d4b7ac77c63ed36ea1cc23",
-    "text:075fa854d8da8881405d6063310ffb2aeadeaa6a0bad802327840937570e5b48",
-    "text:4eb3b8060eabc2d2ce265a981671a3e687495f1ab071837d9f889ac1d6675601",
-    "text:24e9b7def806982d40020512c8b61be3e46a68f3427237754c6f70a6d24eefc8",
-    "text:977ab5cfbebe4b539acea969ff447a629f567b325933acd60bc70e0639a0878a",
-    "text:5d59ebe49a358b47a3de4610239b79ed814ef5a20c442f510a1a3381bed69bb9",
-    "text:fb6948a6e0a15b9e9152487fce53c967a90d7e7794939e525e581677b1f30661",
-    "text:e3213393aa844d2cfb3d1ef005fdd4618945472357511683d378f936d2fc1b11",
-    "text:bcede56b2f3522a71cc36dfccb09d4385ce1d19415867e91aa94312111cfe47d",
-    "text:b2889b109d52c71ec6a3e4641df6f46f900642e42146d4288fd6f24e5d304975",
-    "text:3629bed85023799b886e559c0bdd23cadf3bc73367972417cd437da4813b9507",
-    "text:10bb2654698895567ce41c2b624b97953a3f6e67435ddc3e3844f01d05370aac",
     "text:7ca9faac659c1497cea87eb658f7a4c2dc1ba6c791ac1d85a55276f1f8ab4181",
     "text:dedee2100f2b93cffc5054f2aeb3df5f79f5ff74ed89b5ab3f87bdcec43f29c4",
     "text:f9ad61efb07d787418199cefadb188cf1cdbb2413543cc6cbbf6bb7edb8b594b",
     "text:8411f1f24f7096469843c26021dfe4ac9452c384ae4637f9fda86c9da4ff13b5",
-    "text:b47b7c3a3f905c3d2a642bdddccb6d5d01adac91b43f0aba7d8d5a36178f57c1",
-    "bash:f315503beb36d44bb4b9f46cfe3f095edd9965a925037222646124f71d8f2757",
-    "text:afdd401be4a1a4a5a8a075f4eb285064de469098644ac4d2390b3733db33a61e"
+    "text:b47b7c3a3f905c3d2a642bdddccb6d5d01adac91b43f0aba7d8d5a36178f57c1"
   ]
 }

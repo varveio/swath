@@ -10,7 +10,7 @@ Start in an empty, writable directory on a filesystem that supports hard links. 
 
 Make two files and an empty directory. The last command gives the notes file a second name.
 
-<!-- example: seed=empty -->
+<!-- example: make-media -->
 ```sh
 mkdir -p media/photos media/empty
 printf 'front cover\n' > media/photos/cover.txt
@@ -28,7 +28,7 @@ Swath reads the entries under `media` on this filesystem. It writes their names,
 
 `--metadata stat` records sizes and hard-link identity. Swath uses this tier by default.
 
-<!-- example: continue -->
+<!-- example: save -->
 ```sh
 swath list media --one-file-system --metadata stat -o media-inventory
 ```
@@ -39,13 +39,14 @@ Wait for the closing line that starts with `complete` and counts five entries. T
 
 ## 3. Check what the listing covers
 
-<!-- example: continue -->
+<!-- example: show -->
 ```sh
 swath show media-inventory
 ```
 
 Check the first line for `media-inventory: complete`. The `source` line should name your `media` directory. The `listed` line gives the interval when Swath observed the entries. These two lines show what it found on the example filesystem.
 
+<!-- example: coverage -->
 ```text
   contents  5 entries, 20 B; keys "empty/" .. "photos/cover.txt"
   coverage  nothing unreadable; filtered: one_file_system; no exclusions
@@ -61,13 +62,14 @@ If Swath cannot read a directory, it can still commit the inventory, report `par
 
 Read the saved file lengths with `--apparent-size`. A depth of zero gives you one row for the entire inventory. This command reads the saved rows even if files have changed since you listed them.
 
-<!-- example: continue -->
+<!-- example: saved-total -->
 ```sh
 swath du --from-dataset media-inventory --apparent-size -d 0
 ```
 
 On a terminal, the last three lines look like this. The time and space on disk depend on your files and filesystem.
 
+<!-- example: total-rows -->
 ```text
 size  files  dirs  newest (UTC)         path
 16 B      2     2  2026-12-04 10:00:00  media-inventory (total)

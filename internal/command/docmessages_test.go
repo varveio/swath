@@ -24,10 +24,6 @@ func TestDocsTroubleshootingMessages(t *testing.T) {
 	t.Setenv("SWATH_CPUPROFILE", "")
 	t.Setenv("SWATH_MEMPROFILE", "")
 	t.Setenv("SWATH_MEMPROFILERATE", "")
-	doc, err := os.ReadFile(docs.Path(t, "troubleshooting.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	dir := t.TempDir()
 	t.Chdir(dir)
 	src := t.TempDir()
@@ -94,9 +90,7 @@ func TestDocsTroubleshootingMessages(t *testing.T) {
 		if c.rename[0] != "" {
 			line = strings.Replace(line, c.rename[0], c.rename[1], 1)
 		}
-		if !strings.Contains(string(doc), "\n"+line+"\n") {
-			t.Errorf("%s: docs/troubleshooting.md does not quote the message swath prints:\n%s", c.name, line)
-		}
+		docBlock(t, "troubleshooting.md", strings.ReplaceAll(c.name, " ", "-"), "text", line+"\n")
 	}
 }
 

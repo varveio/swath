@@ -74,17 +74,16 @@ Each `peak_` member is its corresponding counter's high-water mark during this i
 Suppose `media/` contains one four-byte file and one empty directory. This writes a listing to a
 new sibling directory and prints five members of its final progress sample.
 
-<!-- example-command:begin -->
+<!-- example: project -->
 ```sh
 swath list media -q -o media-inventory
 jq -S '{object_bytes, parts_written, rows_fetched, rows_retained, state}' media-inventory/.swath/progress.json
 ```
-<!-- example-command:end -->
 
 These members of the final progress sample count both entries and the bytes of the file. The
 empty directory contributes one fetched row. This first attempt has no retained rows.
 
-<!-- example-sample:begin -->
+<!-- example: fields -->
 ```json
 {
   "object_bytes": 4,
@@ -94,7 +93,6 @@ empty directory contributes one fetched row. This first attempt has no retained 
   "state": "done"
 }
 ```
-<!-- example-sample:end -->
 
 Use the [run report](run-report.md#run-report) for committed row counts across attempts, the
 [manifest](../format/manifest.md) for publication and [Swath metadata](../dataset.md#the-swath-extension)

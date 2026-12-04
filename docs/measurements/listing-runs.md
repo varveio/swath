@@ -13,6 +13,7 @@ Swath listed `s3://noaa-gestofs-pds/` in AWS us-east-1 anonymously from a shared
 Build `d8fbe439` used its defaults of 64 workers and seeding. Each run covered the
 whole bucket, one after the other.
 
+<!-- example: noaa -->
 ```sh
 swath diag list s3://noaa-gestofs-pds/ -o noaa --anonymous --s3-region us-east-1 \
   --trace noaa-gestofs-pds.trace.jsonl --report list.report.json --stats --no-progress --color never \
@@ -44,6 +45,7 @@ increased between runs, consistent with a growing bucket. GB are 10^9 bytes.
 Wall time and peak RSS came from the process timer. Disk peak was sampled every 5 s
 above the filesystem's usage before each run. [32-vCPU commands and measurements](../internals/measurements.md#a-billion-live-objects-on-the-040-release-against-032-sentinel-cogs-2026-11-17)
 
+<!-- example: sentinel-32 -->
 ```sh
 swath list s3://sentinel-cogs -o OUT --workers 1024 --report R.json --anonymous --s3-region us-west-2 \
   --max-duration 2400s --stats -v --progress-interval 30s
@@ -69,6 +71,7 @@ compared with each other.
 125 GiB of RAM and a 1,500 GB hyperdisk-balanced disk. All three runs used 2,048 workers.
 Wall time is the time from process start to exit. [64-vCPU commands and measurements](../internals/measurements.md#the-same-bucket-on-64-vcpus-at-2048-workers-sentinel-cogs-2026-11-17)
 
+<!-- example: sentinel-64 -->
 ```sh
 swath list s3://sentinel-cogs -o cogs.tsv.zst --workers 2048 --anonymous --s3-region us-west-2
 swath list s3://sentinel-cogs -o ds           --workers 2048 --anonymous --s3-region us-west-2

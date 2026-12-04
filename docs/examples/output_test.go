@@ -17,11 +17,17 @@ type binding struct {
 	Name, Type, Shown string
 }
 
+const dateTime = `[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}`
+
 var valueTypes = map[string]string{
-	"timestamp":    `[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z`,
-	"inventory-id": `inv_[a-z0-9]{20}`,
-	"elapsed":      `[0-9]+(?:\.[0-9]+)?s`,
-	"digest":       `[0-9a-f]{64}`,
+	"size":            `[0-9]+(?:\.[0-9]+)? (?:[KMGT]i)?B`,
+	"local-timestamp": dateTime,
+	"interval":        dateTime + `(?: to [0-9]{2}:[0-9]{2}:[0-9]{2}| UTC to ` + dateTime + `) UTC`,
+	"seconds-ago":     `[0-9]+ seconds ago`,
+	"timestamp":       `[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z`,
+	"inventory-id":    `inv_[a-z0-9]{20}`,
+	"elapsed":         `[0-9]+(?:\.[0-9]+)?s`,
+	"digest":          `[0-9a-f]{64}`,
 }
 
 func matchOutput(want, got string, bindings []binding, values map[string]string) error {

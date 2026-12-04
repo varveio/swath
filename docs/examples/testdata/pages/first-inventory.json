@@ -1,15 +1,95 @@
 {
+  "cases": [
+    {
+      "id": "make-media",
+      "fixture": "empty",
+      "requires": "unix"
+    },
+    {
+      "id": "save",
+      "fixture": "continue",
+      "requires": "unix",
+      "setup": "touch -t 202612041000.00 media/photos/cover.txt media/notes.txt",
+      "exists": "media-inventory/manifest.json",
+      "stderr": "  complete: 5 entries, 20 B in 0.0s → media-inventory (1 part, 3.67 KiB)\n  next: swath show media-inventory · swath du --from-dataset media-inventory\n",
+      "bindings": [
+        {
+          "name": "part-size",
+          "type": "size",
+          "shown": "3.67 KiB"
+        },
+        {
+          "name": "save-time",
+          "type": "elapsed",
+          "shown": "0.0s"
+        }
+      ]
+    },
+    {
+      "id": "show",
+      "fixture": "continue",
+      "requires": "unix",
+      "stdout": "media-inventory: complete\n  source    {{workdir}}/media (whole tree)\n  listed    2026-12-01 10:01:02 to 10:01:03 UTC (0.1s)\n{{display}}  storage   1 part, 3.67 KiB of Parquet (schema swath/local-entries/v1)\n",
+      "bindings": [
+        {
+          "name": "listed",
+          "type": "interval",
+          "shown": "2026-12-01 10:01:02 to 10:01:03 UTC"
+        },
+        {
+          "name": "listing-time",
+          "type": "elapsed",
+          "shown": "0.1s"
+        },
+        {
+          "name": "part-size",
+          "type": "size",
+          "shown": "3.67 KiB"
+        }
+      ]
+    },
+    {
+      "id": "coverage",
+      "from": "show",
+      "stream": "stdout"
+    },
+    {
+      "id": "saved-total",
+      "fixture": "continue",
+      "requires": "unix",
+      "setup": "mv media moved",
+      "tty": [
+        100,
+        24
+      ],
+      "shell": "bash",
+      "stdout": "swath: totals of the dataset media-inventory, not a live listing: {{workdir}}/media as listed 2026-12-01 10:01:03 UTC (0 seconds ago); complete; filtered: one_file_system\n{{display}}",
+      "bindings": [
+        {
+          "name": "finished",
+          "type": "local-timestamp",
+          "shown": "2026-12-01 10:01:03"
+        },
+        {
+          "name": "age",
+          "type": "seconds-ago",
+          "shown": "0 seconds ago"
+        },
+        {
+          "name": "allocated",
+          "type": "size",
+          "shown": "16.0 KiB"
+        }
+      ],
+      "no_color": true
+    },
+    {
+      "id": "total-rows",
+      "from": "saved-total",
+      "stream": "stdout"
+    }
+  ],
   "legacy": [
-    "bash:4be09736c69f7cb4f767651f3e8dd7a6088c29b0d089b0eaeab36c354e482bf6",
-    "text:fbc97ceb736664704014dd7225fad1148429a8b3de50480a5024824307c22e17",
-    "bash:2e0e2db3184e230aab8662364e39c7bdbae547f2e0af0d0854c9fbcb1ff1016d",
-    "text:84a85522679ecec98c0d068eac6e150dc770d64bee8ac7e634b02ec38928380e",
-    "bash:d45820d486fe695897129305695cf9d875c89bdf35ed374d51a7b3b1b01c2976",
-    "text:d70be1a09719adc040cfe24184202ff3dcbb917cde4ec0c03b0d9c5b28ee7c4d",
-    "bash:11df580073b5f1708b8b0ed90625a15153fd3159efd6c6efadc90985573e2126",
-    "text:7fdc9108dd689840f3173d9f600892f54b2f4b06143414d31bdc1605b14a7c19",
-    "bash:7f9cd742a480b4a9951e0a3f4407ef2822f74953814b7f69f38c5b902821c588",
-    "text:99ce17133e668c949e26a4cfc35afcea6176e6fb9aabdc159e1a0c1249c04ad8",
     "bash:7c4469770c6225d0e2d25a9874ca902c2d88f526a32355ace85b9200d3d91a39"
   ]
 }

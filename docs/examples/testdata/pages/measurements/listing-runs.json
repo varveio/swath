@@ -1,0 +1,16 @@
+{
+  "cases": [
+    {
+      "id": "noaa",
+      "evidence": "docs/examples/testdata/evidence/listing-runs/noaa.json"
+    },
+    {
+      "id": "sentinel-32",
+      "evidence": "docs/examples/testdata/evidence/listing-runs/sentinel-32.json"
+    },
+    {
+      "id": "sentinel-64",
+      "evidence": "docs/examples/testdata/evidence/listing-runs/sentinel-64.json"
+    }
+  ]
+}

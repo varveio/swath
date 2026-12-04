@@ -1,6 +1,67 @@
 {
+  "cases": [
+    {
+      "id": "tree",
+      "fixture": "empty",
+      "requires": "unix",
+      "setup": "mkdir -p media/photos media/empty\nprintf 'front cover\\n' > media/photos/cover.txt\nprintf 'cut\\n' > media/notes.txt\nln media/notes.txt media/notes.txt.bak\ntouch -t 202612041000.00 media/photos/cover.txt media/notes.txt",
+      "tty": [
+        100,
+        24
+      ],
+      "shell": "bash",
+      "stdout": "{{display}}  16 B in 2 files · 16.0 KiB on disk\n",
+      "bindings": [
+        {
+          "name": "allocated",
+          "type": "size",
+          "shown": "16.0 KiB"
+        }
+      ],
+      "no_color": true
+    },
+    {
+      "id": "tree-rows",
+      "from": "tree",
+      "stream": "stdout"
+    },
+    {
+      "id": "depth",
+      "fixture": "continue",
+      "requires": "unix",
+      "tty": [
+        100,
+        24
+      ],
+      "shell": "bash",
+      "stdout": "{{display}}  16 B in 2 files · 16.0 KiB on disk\n",
+      "bindings": [
+        {
+          "name": "allocated",
+          "type": "size",
+          "shown": "16.0 KiB"
+        }
+      ],
+      "no_color": true
+    },
+    {
+      "id": "depth-rows",
+      "from": "depth",
+      "stream": "stdout"
+    },
+    {
+      "id": "pipe",
+      "fixture": "continue",
+      "requires": "unix",
+      "shell": "bash"
+    },
+    {
+      "id": "prefix-rows",
+      "from": "pipe",
+      "stream": "stdout"
+    }
+  ],
   "legacy": [
-    "bash:4be09736c69f7cb4f767651f3e8dd7a6088c29b0d089b0eaeab36c354e482bf6",
     "text:ecbd6cbae5feccbbf75b9530a42ab71d3f2cf565a65933cd4c4c4133285c1a2e",
     "text:38e29c497351e996c2417f16f1e4481d12f6577642434b4ebf20550f4120f41f",
     "text:0e1d8e9595603599b61ee9c4cb01e4b37cb74102cd636371f7269148d89ef707",

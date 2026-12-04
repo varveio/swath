@@ -20,10 +20,9 @@ nothing on disk.
 
 ### The view
 
-Bare `swath du SOURCE` on a terminal answers "where are the bytes": a tree of the largest prefixes and objects,
-largest first, each under its parent, with its size, count, share of the total, a bar and the newest date. What
-it shows, what it folds into `(N more)` lines and how it fits the terminal are in
-[Find where the space went](../totals.md#the-view).
+`swath du SOURCE` shows the largest prefixes and objects under each parent, largest first, with size,
+count, share, a bar and newest date. See [Find where the space went](../totals.md#the-view) for
+terminal layout and folded `(N more)` lines.
 
 See [Totals per prefix](../totals.md#totals-per-prefix) for depth, [Filters before counting](../totals.md#filters-before-counting)
 for filtered totals, and [Memory per prefix](../totals.md#memory-per-prefix) for prefix limits. See

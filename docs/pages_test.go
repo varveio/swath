@@ -177,14 +177,37 @@ func TestPageLimits(t *testing.T) {
 	}
 	complete := manual.Complete(pages)
 	baseline := readAllowances(t, "testdata/manual-allowances.baseline.tsv")
-	pending := readAllowances(t, "testdata/manual-allowances.tsv")
+	pending := map[string]int{}
+	const allowanceDir = "testdata/allowances"
+	err = filepath.WalkDir(allowanceDir, func(file string, d fs.DirEntry, err error) error {
+		if file == allowanceDir && os.IsNotExist(err) {
+			return nil // last allowance retired
+		}
+		if err != nil || d.IsDir() {
+			return err
+		}
+		owner := strings.TrimPrefix(filepath.ToSlash(file), allowanceDir+"/")
+		owner = strings.TrimSuffix(owner, ".tsv") + ".md"
+		if !live[owner] || filepath.Ext(file) != ".tsv" {
+			return fmt.Errorf("orphaned page allowances %s", file)
+		}
+		for key, n := range readAllowances(t, file) {
+			page, _, _ := strings.Cut(key, " / ")
+			if owner != page {
+				return fmt.Errorf("%s: misplaced allowance %s", file, key)
+			}
+			if n > baseline[key] {
+				t.Errorf("%s: allowance %d exceeds frozen baseline %d", key, n, baseline[key])
+			}
+			pending[key] = n
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if complete && len(pending) != 0 {
 		t.Error("allowances remain after all planned pages landed")
-	}
-	for key, n := range pending {
-		if n > baseline[key] {
-			t.Errorf("%s: allowance %d exceeds frozen baseline %d", key, n, baseline[key])
-		}
 	}
 	check := func(key string, actual, limit int) {
 		was, found := pending[key]

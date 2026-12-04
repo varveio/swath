@@ -16,13 +16,14 @@ Each run reads the directory and its descendants again and prints the result. Fo
 
 Choose `--apparent-size` to rank files by length. Without an option, this build ranks a local tree by space on disk (0.4.0 ranks by length); `--allocated` requires that figure for every entry.
 
-<!-- example: seed=media -->
+<!-- example: tree -->
 ```sh
 swath du --apparent-size media
 ```
 
 Here are the rows from a 100-column terminal. Your dates and time zone will differ.
 
+<!-- example: tree-rows -->
 ```text
 size  files  share                        newest          path
 16 B      2   100%  ████████████████████  2026-12-04 UTC  media
@@ -38,11 +39,12 @@ See [How sizes are counted](#how-sizes-are-counted).
 
 ## 2. Compare directories at one depth
 
-<!-- example: continue -->
+<!-- example: depth -->
 ```sh
 swath du --apparent-size -d 1 --sort size media
 ```
 
+<!-- example: depth-rows -->
 ```text
 size  files  dirs  newest (UTC)         path
 12 B      1     0  2026-12-04 10:00:00  photos/
@@ -56,11 +58,12 @@ Read the terminal table from the top. At depth one, each directory directly unde
 
 A pipe receives tab-separated rows with the total first and a header that names the columns. Use `awk` to select just the prefix rows. Field 13 is `prefix` and field 5 is `size` in the header. They give the directory path and the sum of file lengths in bytes.
 
-<!-- example: continue -->
+<!-- example: pipe -->
 ```sh
 swath du --apparent-size -d 1 --sort size media | awk -F '\t' '$1 == "prefix" {print $13, $5}'
 ```
 
+<!-- example: prefix-rows -->
 ```text
 photos/ 12
 empty/ 0

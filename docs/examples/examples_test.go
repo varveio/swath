@@ -37,6 +37,7 @@ type exampleCase struct {
 	Fixture        string `json:"fixture,omitempty"`
 	Requires       string `json:"requires,omitempty"`
 	Shell          string `json:"shell,omitempty"`
+	Setup          string `json:"setup,omitempty"`
 	Exit           int    `json:"exit,omitempty"`
 	Stdout, Stderr string
 	Exists         string `json:"exists,omitempty"`
@@ -45,6 +46,7 @@ type exampleCase struct {
 	Example        string   `json:"example,omitempty"`
 	Carry          []string `json:"carry,omitempty"`
 	Bindings       []binding
+	NoColor        bool  `json:"no_color,omitempty"`
 	TTY            []int `json:"tty,omitempty"`
 }
 
@@ -70,6 +72,8 @@ func caseTier(t *testing.T, ex exampleCase) string {
 			t.Fatalf("%s: executable fixture needs a requires field", ex.ID)
 		}
 		return "" // portable Go example, evidence, or a producer's output
+	case "unix", "sh":
+		return ex.Requires // macOS and Linux, plus Git Bash on Windows for sh
 	case "linux", "bash", "python":
 		return "linux"
 	case "fish", "pandas", "duckdb":
@@ -156,7 +160,14 @@ func TestDocsExamples(t *testing.T) {
 	}
 	bin := binary(t, repo)
 	required := os.Getenv("SWATH_REQUIRE_DOC_EXAMPLES") == "1"
-	activeTiers := map[string]bool{"": true, runtime.GOOS: true, "go-docs": required && runtime.GOOS == "linux"}
+	unixTier := runtime.GOOS == "darwin" || runtime.GOOS == "linux"
+	activeTiers := map[string]bool{
+		"":           true,
+		runtime.GOOS: true,
+		"unix":       unixTier,
+		"sh":         unixTier || runtime.GOOS == "windows",
+		"go-docs":    required && runtime.GOOS == "linux",
+	}
 	type counts struct{ discovered, run, otherTier, evidence, generated, outputs, legacy int }
 	var total counts
 	entered := 0
@@ -210,12 +221,13 @@ func TestDocsExamples(t *testing.T) {
 				if modes != 1 {
 					t.Fatalf("%s: choose one fixture, output producer, Go example or evidence record", ex.ID)
 				}
-				if ex.Fixture == "" && (ex.Exit != 0 || ex.Stdout != "" || ex.Stderr != "" || ex.Exists != "" || ex.Shell != "" || len(ex.Bindings) > 0 || len(ex.TTY) > 0 || len(ex.Carry) > 0) {
+				if ex.Fixture == "" && (ex.Exit != 0 || ex.Stdout != "" || ex.Stderr != "" || ex.Exists != "" || ex.Shell != "" || ex.Setup != "" || ex.NoColor || len(ex.Bindings) > 0 || len(ex.TTY) > 0 || len(ex.Carry) > 0) {
 					t.Fatalf("%s: execution expectations need an executed fence", ex.ID)
 				}
 				cases[ex.ID] = ex
 			}
 			ids := make([]string, len(fences))
+			boundStreams := map[*string]bool{}
 			for i, f := range fences {
 				id := f.Marker
 				if marker := generatedMarker(lines, f); id == "" && generated[marker] {
@@ -251,19 +263,25 @@ func TestDocsExamples(t *testing.T) {
 					if producer == nil || producer.Fixture == "" || !slices.Contains(ids[:i], ex.From) {
 						t.Fatalf("%s: missing earlier producer %q", id, ex.From)
 					}
+					var want *string
 					switch ex.Stream {
 					case "stdout":
-						if producer.Stdout != "" {
-							t.Fatalf("%s: duplicate expected stdout for %s", id, ex.From)
-						}
-						producer.Stdout = f.Body
+						want = &producer.Stdout
 					case "stderr":
-						if producer.Stderr != "" {
-							t.Fatalf("%s: duplicate expected stderr for %s", id, ex.From)
-						}
-						producer.Stderr = f.Body
+						want = &producer.Stderr
 					default:
 						t.Fatalf("%s: unknown stream %q", id, ex.Stream)
+					}
+					if boundStreams[want] {
+						t.Fatalf("%s: second output fence for %s %s", id, ex.From, ex.Stream)
+					}
+					boundStreams[want] = true
+					if *want == "" {
+						*want = f.Body
+					} else if strings.Count(*want, "{{display}}") == 1 {
+						*want = strings.Replace(*want, "{{display}}", f.Body, 1)
+					} else {
+						t.Fatalf("%s: duplicate expected %s for %s", id, ex.Stream, ex.From)
 					}
 				}
 			}
@@ -288,6 +306,9 @@ func TestDocsExamples(t *testing.T) {
 				}
 				f, ex := fences[i], *cases[id]
 				target := caseTier(t, ex)
+				if ex.From != "" {
+					target = caseTier(t, *cases[ex.From])
+				}
 				switch ex.Fixture {
 				case "": // separate output, evidence or Go example
 				case "continue":
@@ -467,13 +488,17 @@ func execute(t *testing.T, bin, dir string, f manual.Fence, ex exampleCase, valu
 		if len(ex.TTY) != 2 || ex.TTY[0] <= 0 || ex.TTY[1] <= 0 || shell != "bash" {
 			t.Fatalf("%s: tty requires bash and [columns,rows]", ex.ID)
 		}
-		// util-linux script provides the terminal in the Linux docs tier.
+		// Both script implementations run the same shell with a fixed terminal.
 		script := filepath.Join(filepath.Dir(dir), "terminal.sh")
 		command := fmt.Sprintf("stty cols %d rows %d\n", ex.TTY[0], ex.TTY[1]) + body
 		if err := os.WriteFile(script, []byte(command), 0600); err != nil {
 			t.Fatal(err)
 		}
-		args = []string{"script", "-q", "-e", "-c", "bash -eo pipefail ../terminal.sh", "/dev/null"}
+		if runtime.GOOS == "darwin" {
+			args = []string{"script", "-q", "/dev/null", "bash", "-eo", "pipefail", script}
+		} else {
+			args = []string{"script", "-q", "-e", "-c", "bash -eo pipefail ../terminal.sh", "/dev/null"}
+		}
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -491,6 +516,24 @@ func execute(t *testing.T, bin, dir string, f manual.Fence, ex exampleCase, valu
 	}
 	if runtime.GOOS == "windows" {
 		cmd.Env = append(cmd.Env, "SystemRoot="+os.Getenv("SystemRoot"))
+	}
+	if ex.NoColor {
+		cmd.Env = append(cmd.Env, "NO_COLOR=1")
+	}
+	if len(ex.TTY) != 0 && runtime.GOOS == "darwin" {
+		// BSD script echoes an end-of-file keystroke when stdin is /dev/null.
+		input, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer input.Close()
+	}
+	if ex.Setup != "" {
+		setup := exec.CommandContext(ctx, "sh", "-ec", ex.Setup)
+		setup.Dir, setup.Env = dir, cmd.Env
+		if out, err := setup.CombinedOutput(); err != nil || len(out) != 0 {
+			t.Fatalf("%s setup: %v, output %q", ex.ID, err, out)
+		}
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -515,7 +558,8 @@ func execute(t *testing.T, bin, dir string, f manual.Fence, ex exampleCase, valu
 		}
 	}
 	for _, s := range []struct{ name, want, got string }{{"stdout", ex.Stdout, stdout.String()}, {"stderr", ex.Stderr, stderr.String()}} {
-		want := strings.ReplaceAll(s.want, "{{workdir}}", dir)
+		want := strings.ReplaceAll(s.want, "{{workdir}}/", dir+string(os.PathSeparator))
+		want = strings.ReplaceAll(want, "{{workdir}}", dir)
 		got := strings.ReplaceAll(s.got, "\r\n", "\n")
 		if err := matchOutput(want, got, ex.Bindings, values); err != nil {
 			t.Fatalf("%s %s: %v\n got %q\nwant %q", ex.ID, s.name, err, got, want)

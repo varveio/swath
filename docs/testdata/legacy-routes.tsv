@@ -3,7 +3,7 @@
 /docs/all-versions	/swath/docs/all-versions	-
 /docs/all-versions#list-every-version	/swath/docs/all-versions#list-every-version	List every version
 /docs/commands/	/swath/docs/commands/swath	-
-/docs/commands/#commands	/swath/docs/commands/swath#commands	Commands
+/docs/commands/#commands	/swath/docs/commands/swath#description	Commands
 /docs/commands/swath-completion	/swath/docs/commands/swath-completion	-
 /docs/commands/swath-completion#swath-completion	/swath/docs/commands/swath-completion#swath-completion	swath completion
 /docs/commands/swath-completion#synopsis	/swath/docs/commands/swath-completion#synopsis	Synopsis
@@ -194,7 +194,7 @@
 /docs/commands/swath-resume	/swath/docs/commands/swath-resume	-
 /docs/commands/swath-resume#swath-resume	/swath/docs/commands/swath-resume#swath-resume	swath resume
 /docs/commands/swath-resume#synopsis	/swath/docs/commands/swath-resume#synopsis	Synopsis
-/docs/commands/swath-resume#description	/swath/docs/resume-and-refresh#description	Description
+/docs/commands/swath-resume#description	/swath/docs/resume-and-refresh#resume-an-interrupted-run	Description
 /docs/commands/swath-resume#options	/swath/docs/commands/swath-resume#options	Options
 /docs/commands/swath-resume#output	/swath/docs/commands/swath-resume#output	Output
 /docs/commands/swath-resume#option-output-gcs-credentials-file	/swath/docs/commands/swath-resume#option-output-gcs-credentials-file	-
@@ -259,7 +259,7 @@
 /docs/commands/swath#swath	/swath/docs/commands/swath#swath	swath
 /docs/commands/swath#synopsis	/swath/docs/commands/swath#synopsis	Synopsis
 /docs/commands/swath#description	/swath/docs/commands/swath#description	Description
-/docs/commands/swath#source	/swath/docs/sources/#source	SOURCE
+/docs/commands/swath#source	/swath/docs/sources/#choose-a-source	SOURCE
 /docs/commands/swath#command-line	/swath/docs/commands/swath#command-line	Command line
 /docs/commands/swath#sizes-and-durations	/swath/docs/commands/swath#sizes-and-durations	Sizes and durations
 /docs/commands/swath#stdout-and-stderr	/swath/docs/commands/swath#stdout-and-stderr	stdout and stderr
@@ -275,9 +275,9 @@
 /docs/dataset	/swath/docs/dataset	-
 /docs/dataset#dataset-format	/swath/docs/dataset#dataset-format	Dataset format
 /docs/dataset#query-an-inventory-with-duckdb	/swath/docs/query#query-an-inventory-with-duckdb	-
-/docs/dataset#check-that-an-inventory-is-complete	/swath/docs/results#check-that-an-inventory-is-complete	-
+/docs/dataset#check-that-an-inventory-is-complete	/swath/docs/results#coverage-and-unreadable-entries	-
 /docs/dataset#what-is-in-a-dataset	/swath/docs/format/manifest#what-is-in-a-dataset	What is in a dataset
-/docs/dataset#what-a-swath-dataset-is	/swath/docs/format/manifest#what-a-swath-dataset-is	-
+/docs/dataset#what-a-swath-dataset-is	/swath/docs/format/manifest#what-is-in-a-dataset	-
 /docs/dataset#the-swath-extension	/swath/docs/format/swath-metadata#the-swath-extension	The swath extension
 /docs/dataset#schema-registry	/swath/docs/format/schemas#schema-registry	Schema registry
 /docs/dataset#keys-and-order	/swath/docs/format/key-order#keys-and-order	Keys and order
@@ -294,10 +294,10 @@
 /docs/filters#filtered-datasets	/swath/docs/format/swath-metadata#filtered-datasets	Filtered datasets
 /docs/first-inventory	/swath/docs/first-inventory	-
 /docs/first-inventory#your-first-inventory	/swath/docs/first-inventory#your-first-inventory	Your first inventory
-/docs/first-inventory#1-find-where-the-space-went	/swath/docs/totals#1-find-where-the-space-went	1. Find where the space went
-/docs/first-inventory#2-list-every-entry	/swath/docs/output#2-list-every-entry	2. List every entry
-/docs/first-inventory#3-save-an-inventory	/swath/docs/first-inventory#3-save-an-inventory	3. Save an inventory
-/docs/first-inventory#4-look-at-what-you-saved	/swath/docs/first-inventory#4-look-at-what-you-saved	4. Look at what you saved
+/docs/first-inventory#1-find-where-the-space-went	/swath/docs/totals#1-find-the-largest-files	1. Find where the space went
+/docs/first-inventory#2-list-every-entry	/swath/docs/output#text-rows	2. List every entry
+/docs/first-inventory#3-save-an-inventory	/swath/docs/first-inventory#2-save-the-names-and-sizes	3. Save an inventory
+/docs/first-inventory#4-look-at-what-you-saved	/swath/docs/first-inventory#3-check-what-the-listing-covers	4. Look at what you saved
 /docs/first-inventory#5-total-the-saved-inventory	/swath/docs/guide/total-a-listing#5-total-the-saved-inventory	5. Total the saved inventory
 /docs/first-inventory#next	/swath/docs/first-inventory#next	Next
 /docs/	/swath/docs/	-
@@ -318,9 +318,9 @@
 /docs/install#container-images	/swath/docs/guide/run-the-container#container-images	Container images
 /docs/install#build-from-source	/swath/docs/guide/build-from-source#build-from-source	Build from source
 /docs/install#platforms	/swath/docs/install#platforms	Platforms
-/docs/install#shell-completion	/swath/docs/commands/swath-completion#shell-completion	Shell completion
+/docs/install#shell-completion	/swath/docs/commands/swath-completion#examples	Shell completion
 /docs/library	/swath/docs/library	-
-/docs/library#the-go-library	/swath/docs/library#the-go-library	The Go library
+/docs/library#the-go-library	/swath/docs/library#use-swath-from-go	The Go library
 /docs/library#require-the-library	/swath/docs/go/open-a-source#require-the-library	Require the library
 /docs/library#open-by-address	/swath/docs/go/open-a-source#open-by-address	Open by address
 /docs/library#open-page-look-up-close	/swath/docs/go/open-a-source#open-page-look-up-close	Open, page, look up, close
@@ -350,7 +350,7 @@
 /docs/output#tsv	/swath/docs/reference/text-rows#tsv	TSV
 /docs/output#jsonl	/swath/docs/reference/text-rows#jsonl	JSONL
 /docs/output#the-table	/swath/docs/reference/text-rows#the-table	The table
-/docs/output#reading-text-rows-in-duckdb	/swath/docs/query#reading-text-rows-in-duckdb	Reading text rows in DuckDB
+/docs/output#reading-text-rows-in-duckdb	/swath/docs/output#reading-text-rows-in-duckdb	Reading text rows in DuckDB
 /docs/output#du-rows	/swath/docs/reference/du-rows#du-rows	du rows
 /docs/production	/swath/docs/production	-
 /docs/production#run-on-a-schedule	/swath/docs/production#run-on-a-schedule	Run on a schedule
@@ -359,12 +359,12 @@
 /docs/production#a-healthy-run-report	/swath/docs/watch-a-run#a-healthy-run-report	-
 /docs/production#three-bad-patterns	/swath/docs/guide/tune-a-run#three-bad-patterns	-
 /docs/production#warm-start-for-repeat-listings	/swath/docs/guide/repeat-a-listing#warm-start-for-repeat-listings	-
-/docs/production#resume-after-a-kill	/swath/docs/resume-and-refresh#resume-after-a-kill	-
-/docs/production#where-things-are	/swath/docs/resume-and-refresh#where-things-are	-
+/docs/production#resume-after-a-kill	/swath/docs/resume-and-refresh#resume-it	-
+/docs/production#where-things-are	/swath/docs/resume-and-refresh#a-run-that-can-be-resumed	-
 /docs/production#disk-sizing	/swath/docs/size-a-run#disk-sizing	-
 /docs/production#writing-to-a-bucket	/swath/docs/guide/write-to-a-bucket#writing-to-a-bucket	Writing to a bucket
 /docs/production#what-it-needs	/swath/docs/guide/write-to-a-bucket#what-it-needs	What it needs
-/docs/production#what-appears-in-the-bucket-and-when	/swath/docs/format/manifest#what-appears-in-the-bucket-and-when	What appears in the bucket, and when
+/docs/production#what-appears-in-the-bucket-and-when	/swath/docs/format/manifest#a-dataset-in-a-bucket	What appears in the bucket, and when
 /docs/production#interrupted-then-resumed	/swath/docs/guide/write-to-a-bucket#interrupted-then-resumed	Interrupted, then resumed
 /docs/production#on-a-preemptible-or-spot-machine	/swath/docs/guide/write-to-a-bucket#on-a-preemptible-or-spot-machine	On a preemptible or Spot machine
 /docs/production#what-is-left-behind	/swath/docs/guide/write-to-a-bucket#what-is-left-behind	What is left behind
@@ -373,7 +373,7 @@
 /docs/query#query-an-inventory	/swath/docs/query#query-an-inventory	Query an inventory
 /docs/query#query-an-inventory-with-duckdb	/swath/docs/query#query-an-inventory-with-duckdb	Query an inventory with DuckDB
 /docs/query#pandas-and-spark	/swath/docs/guide/read-in-python-or-spark#pandas-and-spark	pandas and Spark
-/docs/query#check-that-an-inventory-is-complete	/swath/docs/results#check-that-an-inventory-is-complete	Check that an inventory is complete
+/docs/query#check-that-an-inventory-is-complete	/swath/docs/results#coverage-and-unreadable-entries	Check that an inventory is complete
 /docs/query#verify-a-dataset	/swath/docs/guide/verify-a-copy#verify-a-dataset	Verify a dataset
 /docs/reference/exit-codes	/swath/docs/reference/exit-codes	-
 /docs/reference/exit-codes#exit-codes	/swath/docs/reference/exit-codes#exit-codes	Exit codes
@@ -389,7 +389,7 @@
 /docs/reference/run-report#run-report	/swath/docs/reference/run-report#run-report	Run report
 /docs/reference/run-report#diagnostics	/swath/docs/reference/report-diagnostics#diagnostics	Diagnostics
 /docs/results	/swath/docs/results	-
-/docs/results#understand-your-results	/swath/docs/results#understand-your-results	Understand your results
+/docs/results#understand-your-results	/swath/docs/results#what-a-listing-covers	Understand your results
 /docs/results#scope	/swath/docs/results#scope	Scope
 /docs/results#sizes-and-hard-links	/swath/docs/concepts/sizes#sizes-and-hard-links	Sizes and hard links
 /docs/results#coverage-and-unreadable-entries	/swath/docs/results#coverage-and-unreadable-entries	Coverage and unreadable entries
@@ -402,7 +402,7 @@
 /docs/resume-and-refresh#a-run-that-can-be-resumed	/swath/docs/resume-and-refresh#a-run-that-can-be-resumed	A run that can be resumed
 /docs/resume-and-refresh#resume-it	/swath/docs/resume-and-refresh#resume-it	Resume it
 /docs/resume-and-refresh#what-a-resume-keeps-and-lists-again	/swath/docs/resume-and-refresh#what-a-resume-keeps-and-lists-again	What a resume keeps and lists again
-/docs/resume-and-refresh#when-a-resume-is-refused	/swath/docs/troubleshooting#when-a-resume-is-refused	When a resume is refused
+/docs/resume-and-refresh#when-a-resume-is-refused	/swath/docs/troubleshooting#the-resume-is-refused	When a resume is refused
 /docs/resume-and-refresh#a-dataset-in-a-bucket	/swath/docs/guide/write-to-a-bucket#a-dataset-in-a-bucket	A dataset in a bucket
 /docs/resume-and-refresh#overwrite-and-refresh	/swath/docs/guide/repeat-a-listing#overwrite-and-refresh	-
 /docs/resume-and-refresh#start-over-with---overwrite	/swath/docs/guide/repeat-a-listing#start-over-with---overwrite	Start over with --overwrite
@@ -412,23 +412,23 @@
 /docs/running	/swath/docs/running	-
 /docs/running#run-large-listings	/swath/docs/running#run-large-listings	Run large listings
 /docs/running#the-command	/swath/docs/running#the-command	The command
-/docs/running#while-it-runs	/swath/docs/watch-a-run#while-it-runs	While it runs
+/docs/running#while-it-runs	/swath/docs/watch-a-run#is-the-run-making-progress	While it runs
 /docs/running#when-it-ends	/swath/docs/running#when-it-ends	When it ends
-/docs/running#limits-and-the-outcome-of-record	/swath/docs/reference/exit-codes#limits-and-the-outcome-of-record	-
-/docs/running#stop-it-and-continue	/swath/docs/resume-and-refresh#stop-it-and-continue	Stop it and continue
+/docs/running#limits-and-the-outcome-of-record	/swath/docs/reference/exit-codes#the-outcome-of-record	-
+/docs/running#stop-it-and-continue	/swath/docs/resume-and-refresh#resume-an-interrupted-run	Stop it and continue
 /docs/running#list-it-again	/swath/docs/guide/repeat-a-listing#list-it-again	List it again
 /docs/running#more	/swath/docs/running#more	More
-/docs/running#sizing-a-run	/swath/docs/size-a-run#sizing-a-run	-
+/docs/running#sizing-a-run	/swath/docs/size-a-run#size-a-run	-
 /docs/running#disk	/swath/docs/size-a-run#disk	-
 /docs/running#memory	/swath/docs/guide/tune-a-run#memory	-
 /docs/running#cost	/swath/docs/measurements/listing-runs#cost	-
-/docs/running#watching-a-run	/swath/docs/watch-a-run#watching-a-run	-
+/docs/running#watching-a-run	/swath/docs/watch-a-run#watch-and-tune-a-run	-
 /docs/running#throttling	/swath/docs/guide/tune-a-run#throttling	-
 /docs/running#stopping-and-resuming	/swath/docs/resume-and-refresh#stopping-and-resuming	-
 /docs/running#overwrite-and-refresh	/swath/docs/guide/repeat-a-listing#overwrite-and-refresh	-
 /docs/running#seeding-a-refresh-from-the-previous-dataset	/swath/docs/guide/repeat-a-listing#seeding-a-refresh-from-the-previous-dataset	-
-/docs/running#listing-every-version	/swath/docs/all-versions#listing-every-version	-
-/docs/running#reading-the-output	/swath/docs/query#reading-the-output	-
+/docs/running#listing-every-version	/swath/docs/all-versions#list-every-version	-
+/docs/running#reading-the-output	/swath/docs/query#query-an-inventory	-
 /docs/running#verify-a-dataset	/swath/docs/guide/verify-a-copy#verify-a-dataset	-
 /docs/running#known-limits	/swath/docs/guide/known-limits#known-limits	-
 /docs/size-a-run	/swath/docs/size-a-run	-
@@ -522,9 +522,9 @@
 /docs/sources/s3check#the-receipt-and-the-report	/swath/docs/reference/s3check#the-receipt-and-the-report	The receipt and the report
 /docs/sources/s3check#the-checks	/swath/docs/reference/s3check#the-checks	The checks
 /docs/sources/s3check#run-it-in-ci	/swath/docs/guide/automate-s3check#run-it-in-ci	Run it in CI
-/docs/sources/s3check#what-a-pass-means	/swath/docs/sources/s3-compatible#what-a-pass-means	What a pass means
+/docs/sources/s3check#what-a-pass-means	/swath/docs/sources/s3-compatible#how-these-results-are-produced	What a pass means
 /docs/sources/s3check#dispute-a-finding	/swath/docs/sources/s3check#dispute-a-finding	Dispute a finding
-/docs/sources/s3check#send-results-or-a-correction	/swath/docs/sources/s3-compatible#send-results-or-a-correction	Send results or a correction
+/docs/sources/s3check#send-results-or-a-correction	/swath/docs/sources/s3-compatible#corrections-and-retests	Send results or a correction
 /docs/sources/vercel	/swath/docs/sources/vercel	-
 /docs/sources/vercel#vercel-blob	/swath/docs/sources/vercel#vercel-blob	Vercel Blob
 /docs/sources/vercel#start-here	/swath/docs/sources/vercel#start-here	Start here
@@ -534,22 +534,22 @@
 /docs/sources/vercel#in-the-go-library	/swath/docs/go/object-stores#in-the-go-library	In the Go library
 /docs/sources/vercel#limits-and-known-differences	/swath/docs/sources/vercel#limits-and-known-differences	Limits and known differences
 /docs/sources	/swath/docs/sources/	-
-/docs/sources#sources-have-moved	/swath/docs/sources/#sources-have-moved	Sources have moved
+/docs/sources#sources-have-moved	/swath/docs/sources/#choose-a-source	Sources have moved
 /docs/start-here	/swath/docs/start-here	-
 /docs/start-here#start-here	/swath/docs/start-here#start-here	Start here
 /docs/start-here#pick-a-job	/swath/docs/start-here#pick-a-job	Pick a job
 /docs/start-here#when-swath-fits	/swath/docs/start-here#when-swath-fits	When Swath fits
 /docs/totals	/swath/docs/totals	-
-/docs/totals#total-a-source	/swath/docs/totals#total-a-source	Total a source
+/docs/totals#total-a-source	/swath/docs/totals#find-where-the-space-went	Total a source
 /docs/totals#the-view	/swath/docs/totals#the-view	The view
 /docs/totals#totals-per-prefix	/swath/docs/totals#totals-per-prefix	Totals per prefix
 /docs/totals#how-sizes-are-counted	/swath/docs/concepts/sizes#how-sizes-are-counted	How sizes are counted
 /docs/totals#apparent-and-allocated-bytes	/swath/docs/concepts/sizes#apparent-and-allocated-bytes	Apparent and allocated bytes
 /docs/totals#hard-links	/swath/docs/concepts/sizes#hard-links	Hard links
-/docs/totals#entries-that-could-not-be-read	/swath/docs/results#entries-that-could-not-be-read	Entries that could not be read
+/docs/totals#entries-that-could-not-be-read	/swath/docs/results#coverage-and-unreadable-entries	Entries that could not be read
 /docs/totals#totals-from-a-saved-dataset	/swath/docs/guide/total-a-listing#totals-from-a-saved-dataset	Totals from a saved dataset
 /docs/troubleshooting	/swath/docs/troubleshooting	-
-/docs/troubleshooting#troubleshooting	/swath/docs/troubleshooting#troubleshooting	Troubleshooting
+/docs/troubleshooting#troubleshooting	/swath/docs/troubleshooting#troubleshoot-a-listing	Troubleshooting
 /docs/troubleshooting#credentials-could-not-be-loaded	/swath/docs/troubleshooting#credentials-could-not-be-loaded	Credentials could not be loaded
 /docs/troubleshooting#access-denied	/swath/docs/troubleshooting#access-denied	Access denied
 /docs/troubleshooting#the-bucket-or-container-does-not-exist	/swath/docs/troubleshooting#the-bucket-or-container-does-not-exist	The bucket or container does not exist
@@ -575,7 +575,7 @@
 /docs/watch-a-run	/swath/docs/watch-a-run	-
 /docs/watch-a-run#watch-and-tune-a-run	/swath/docs/watch-a-run#watch-and-tune-a-run	Watch and tune a run
 /docs/watch-a-run#is-the-run-making-progress	/swath/docs/watch-a-run#is-the-run-making-progress	Is the run making progress
-/docs/watch-a-run#the-progress-file	/swath/docs/reference/progress#the-progress-file	The progress file
+/docs/watch-a-run#the-progress-file	/swath/docs/reference/progress#progress-file	The progress file
 /docs/watch-a-run#a-healthy-run-report	/swath/docs/watch-a-run#a-healthy-run-report	-
 /docs/watch-a-run#when-the-run-ends	/swath/docs/watch-a-run#when-the-run-ends	When the run ends
 /docs/watch-a-run#throttling	/swath/docs/guide/tune-a-run#throttling	Throttling

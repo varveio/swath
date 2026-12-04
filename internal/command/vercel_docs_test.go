@@ -5,13 +5,11 @@ package command
 
 import (
 	"io"
-	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/varveio/swath/docs"
 	"github.com/varveio/swath/internal/shapes"
 	"github.com/varveio/swath/internal/source/vercel"
 	"github.com/varveio/swath/internal/source/vercel/verceltest"
@@ -19,14 +17,8 @@ import (
 
 // The provider page saves only the named prefix, including real marker blobs.
 func TestDocsVercelListing(t *testing.T) {
-	page, err := os.ReadFile(docs.Path(t, "sources/vercel.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	const example = "swath list vercel://" + verceltest.Store + "/uploads/ -o inventory"
-	if !strings.Contains(string(page), "\n```sh\n"+example+"\n```\n") {
-		t.Fatalf("provider page is missing the tested command %q", example)
-	}
+	docBlock(t, "sources/vercel.md", "vercel-prefix", "sh", example+"\n")
 
 	t.Chdir(t.TempDir())
 	t.Setenv(vercel.TokenEnv, verceltest.Token)

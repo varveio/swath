@@ -405,10 +405,8 @@ func TestDocsCLIFlags(t *testing.T) {
 					words := len(strings.Fields(d.Usage + " " + d.Long))
 					if fl.Name == "report" {
 						sawReport = true
-						if words != 171 {
-							t.Errorf("--report: %d description words, legacy allowance 171; lower it or remove it at 120", words)
-						}
-					} else if words > 120 {
+					}
+					if words > 120 {
 						t.Errorf("--%s: %d description words, limit 120", fl.Name, words)
 					}
 				}
@@ -419,7 +417,7 @@ func TestDocsCLIFlags(t *testing.T) {
 		}
 	}
 	if !sawReport {
-		t.Error("stale --report description allowance")
+		t.Error("--report missing from the command option lists")
 	}
 }
 

@@ -69,22 +69,20 @@ such time under its prefix.
 Suppose `media` contains a 1 KiB photo and a five-byte text file. This run reads their metadata and
 writes the selected rows to a new sibling directory. The second command reads the saved manifest.
 
-<!-- results-commands:begin -->
+<!-- example: filter -->
 ```sh
 swath list media --min-size 1KiB -q -o media-inventory
 swath show media-inventory
 ```
-<!-- results-commands:end -->
 
 The verdict is `media-inventory: complete`. The contents and coverage lines explain why the text file
 is absent.
 
-<!-- results-coverage:begin -->
+<!-- example: coverage -->
 ```text
   contents  1 entry, 1.00 KiB; keys "photo.jpg" .. "photo.jpg"
   coverage  nothing unreadable; filtered: min_size=1KiB; no exclusions
 ```
-<!-- results-coverage:end -->
 
 ## What it does not do
 

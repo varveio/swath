@@ -1,6 +1,33 @@
 {
-  "legacy": [
-    "text:24e8d84835cea884c6261a4b6fe872d54de84f53267b0d3f6381948653cc5f58",
-    "text:b4f21592e9368c5eb0675cf256517df853d8060a2ee283f0fa5963e5235da663"
+  "cases": [
+    {
+      "id": "filter",
+      "fixture": "empty",
+      "requires": "sh",
+      "setup": "mkdir media\ndd if=/dev/zero of=media/photo.jpg bs=1024 count=1 2>/dev/null\nprintf 'note\\n' > media/notes.txt",
+      "stdout": "media-inventory: complete\n  source    {{workdir}}/media (whole tree)\n  listed    2026-12-01 10:01:02 to 10:01:03 UTC (0.1s)\n{{display}}  storage   1 part, 3.67 KiB of Parquet (schema swath/local-entries/v1)\n",
+      "bindings": [
+        {
+          "name": "listed",
+          "type": "interval",
+          "shown": "2026-12-01 10:01:02 to 10:01:03 UTC"
+        },
+        {
+          "name": "listing-time",
+          "type": "elapsed",
+          "shown": "0.1s"
+        },
+        {
+          "name": "part-size",
+          "type": "size",
+          "shown": "3.67 KiB"
+        }
+      ]
+    },
+    {
+      "id": "coverage",
+      "from": "filter",
+      "stream": "stdout"
+    }
   ]
 }

@@ -13,6 +13,9 @@ for each kind. A planned page enters discovery when its file lands. At integrati
 it published so its removal fails the check. A model needs independent reader review.
 [Manual pages](manual-pages.tsv)
 
+Use the [package writer brief](ops/dev/manual-writer-brief.md) for fixture paths,
+route aliases and requests to another owner.
+
 | Kind | Normal prose target | Upper bound | Model under `docs/` |
 | --- | --- | --- | --- |
 | I · Index | 150–200 | 300 | `library.md` |
@@ -32,7 +35,8 @@ tables, fenced blocks, comments and list markers. An entry extends from its seco
 heading to the next one and includes its subsections. Review the rendered length of
 tables, output and full option lists separately. Internals, package documentation,
 historical evidence and this guide sit outside the public word budget.
-Do not meet a limit by moving sentences into tables or overlong bullets.
+Stop cutting once the page meets its kind limit and does its job. A normal target is a
+planning estimate. Do not meet a limit by moving sentences into tables or overlong bullets.
 
 ## Page shapes
 
@@ -41,27 +45,37 @@ Do not meet a limit by moving sentences into tables or overlong bullets.
 - **Getting started.** Follow one fixture from installation to one answer. Use at most
   eight numbered actions, then *Check it worked* and *Next*.
 - **How-to.** Use an imperative title. State the outcome, then *Before you begin* if
-  prerequisites apply. Write steps as second-level headings numbered from one. End with
-  *Check it worked* and *Next*. Keep branches the reader's platform or provider requires.
+  installation, platform or filesystem requirements apply. Write steps as second-level headings numbered from one. End with
+  *Check it worked* and *Next*. Explain consequential options in their step. Use the check
+  to interpret the result the reader just saw. Keep branches the reader's platform or provider requires.
 - **Concept.** Name the idea and explain why it matters. Follow *How it works* with
-  *Example*, *What it does not do* and *Related*. Link to the procedure.
+  *Example*, *What it does not do* and *Related*. Put verdicts, field meanings and
+  observation times under *How it works*. Use one case. Describe limits that apply even
+  after success. Link to the procedure.
 - **Provider.** Give the address and smallest useful invocation. Cover authentication
   and permissions, source-specific choices, output credentials and destinations,
   limitations and a dated qualification.
 - **Format specification.** Begin with applicability and identification. Preserve required
   and optional fields, validation, compatibility, normative tables, pinned upstream
-  revision and counterexamples. Split by contract subject when needed. Every requirement must survive a split.
+  revision and counterexamples. Identify the owner of each requirement and any stricter
+  reader check. Explain which rows a manifest selects. Test shortcuts against an empty
+  listing, a sliced snapshot and an unlisted bucket part. Put Go calls with the Go task.
+  Every requirement must survive a split.
 - **Reference.** Identify the lookup and its stability or version. Group its fields or
-  operations, explain how to interpret a value, and give a small example.
+  operations, explain how to interpret a value, and give a small example. For a counter,
+  give its scope, unit and exceptions. Run the displayed projection and compare its output.
 - **Generated reference.** Keep the synopsis, description, complete grouped entries,
   examples and cross-references. Edit an option's short effect and longer constraint in
-  its definition. Keep the installed help meaningful offline. Preserve option anchors.
+  its definition. Compare shorter help against the old text and refusal tests. Keep every
+  protected operand, condition, exception, timing and exit status. Regenerate each command
+  sharing the option. Keep installed help meaningful offline and preserve option anchors.
 - **Measurement.** Name the question, identify the run, give its result, limitations and
   evidence. Check each table row against the run that produced it.
 - **Troubleshooting.** Use the symptom as the heading, quote the exact message, give
-  its cause and remedy, then one check that proves recovery.
-- **Known limits.** Give the condition, observed impact and workaround. Where evidence
-  is missing, name the gap. Link to the provider, contract or observation.
+  its exit status, cause and remedy, then one check that proves recovery. Name the command
+  that accepts the option and distinguish quiet stderr from ordinary stderr.
+- **Known limits.** Use the condition as the heading. Give the observed impact and workaround.
+  Name any evidence gap and link the owner and dated observation.
 
 Review a split when a page has two independent goals, repeats another owner's rule or
 has more than eight second-level headings (exclude *Next* in getting started). Move more
@@ -78,13 +92,15 @@ and deletes objects in its scratch buckets. Include each consequence where it af
 
 Address the reader as “you”. Start steps with a verb and name the actor. Aim for short
 paragraphs of up to three sentences. Review sentences longer than 30 words. A link ends
-a sentence or stands on its own. Keep a caveat beside the action it changes.
+a sentence. Give a standalone reference link a verb. In *Next*, name the reader’s next
+action in the link. Keep a caveat beside the action it changes.
 
 Show the smallest command that achieves the goal and the shortest output that proves
 it, normally ten lines or fewer. Use the same names across related tasks and give each
 page its own starting state. Preserve warnings, headers, ordering, row values and the
 coverage verdict. For a terminal example give its dimensions and check a pipe separately.
-A projection can select the fields a reader needs to check.
+Use a projection for the fields the reader needs. Compare terminal rows with their exact spacing and column order. If a pipeline selects a
+column by number, name its header. Identify the values that vary by machine or run.
 
 ## Swath terms
 
@@ -198,20 +214,30 @@ limits to its page under `docs/sources/`.
 For a measured result record the version and commit, UTC date, bucket or fixture, client
 machine and region, storage region and credential mode. Include the sanitized command,
 workers, output and sort mode, clock, row and request counts, bytes, and report or trace.
-Say which inputs are missing. For prices, give the dated regional tariff and request class.
+Copy the numbers, units, dates and qualifications together. Give the byte basis, when
+the clock started and stopped, and the concurrency reached. Keep last-page time, drain
+and publication beside the table. When selecting one run, identify it and give the other
+timings and any recorded difference in host load. Check later records before calling a
+run unique. Name missing inputs and unqualified cases. Verify defaults and estimate
+formulas against the implementation. Date a regional tariff from its own record and name
+the request class.
 
 Label an observed number as an observation, not a portable limit or promise.
 Tie a rate to the run that reached it. Distinguish listing time from wall time and
 publication. Label calculations and extrapolations. An empirical change needs new
 dated evidence for that combination of provider, build and mode. Keep the old observation
 addressable. A replay or a fake can demonstrate a command, refusal or cleanup procedure.
-Qualify a real service with evidence from that service.
+For a prefix example, compare the complete saved key set with the fake’s expected keys.
+Check provider refusals on both `swath list` and `swath diag list`. Qualify a real service
+with evidence from that service.
 
 ## Information ownership
 
 Give each detailed fact one owner. Elsewhere give the immediate consequence and link to
 the owner. Use the [topic ownership matrix](ops/dev/manual-rework-plan.md#who-owns-each-idea)
-when splitting an existing page. Link to its successor once the successor exists.
+when splitting an existing page. Keep version history with the rule that changed. Use the
+published title in navigation and command references. Link new readers directly to
+published guidance.
 
 | Reader's question | Owner |
 | --- | --- |
@@ -245,7 +271,9 @@ The site check compares the actual HTML pages with the manifest. Old budget exce
 carry their measured counts. Lower the count as a page shrinks and remove the exception
 as soon as it meets the limit. Preserve old headings or their explicit aliases. During
 migration, keep material awaiting its owner under a final “To move” heading naming the
-destination path.
+destination path. Keep the old bookmark on the passage it names, including parked
+passages. Leave a pointer when the definition moves. Consult the fragment ledger before
+linking to a sibling. Clear all parked sections by cutover.
 
 The docs tier runs the built command against the displayed source. Mark new fences and
 put cases in the fixture named for the page. Use the media tree for local examples and a
@@ -254,6 +282,10 @@ The [example fixture conventions](examples/testdata/README.md) give the marker, 
 evidence and execution tiers. Leave schema tables and navigation pages free of artificial
 examples. Check their registry rows and links directly.
 
-Retain generated markers and their owning tests. Review the diff when regenerating.
+Declare the runtime and the job that supplies it. Retire the old fingerprint. Say what
+the check executes and which output it compares. Retain generated markers and their
+owning tests. Review the diff when regenerating. Compare the old and new pages for each
+diagnostic, recovery command, caveat and tracking issue. Account for each at its owner
+or its named destination.
 Read a page once as its intended reader before accepting a shorter version. A preserved
 contract row, a working bookmark and an observable result each need their own check.

@@ -671,16 +671,19 @@ def check_manual(site: Path, pages: list[Page], repo: Path) -> list[str]:
     docs = repo / "docs"
     # The three redirect pages are built from site/moved/, outside the manual.
     expected = {"docs/sources.html", "docs/commands/index.html", "docs/reference/index.html"}
+    planned = set()
     for row in (docs / "manual-pages.tsv").read_text().splitlines():
         if row.startswith("#"):
             continue
         _, _, state, _, source = row.split("\t")
-        if state == "planned" and not (docs / source).exists():
-            continue
         path = Path("docs", source)
         if path.name == "README.md":
             path = path.with_name("index.md")
-        expected.add(path.with_suffix(".html").as_posix())
+        rel = path.with_suffix(".html").as_posix()
+        if state == "planned" and not (docs / source).exists():
+            planned.add(rel)
+        else:
+            expected.add(rel)
     actual = {p.rel for p in pages if p.rel.startswith("docs/")}
     failures = [f"missing manual page: {p}" for p in sorted(expected - actual)]
     failures.extend(f"unclassified published page: {p}" for p in sorted(actual - expected))
@@ -696,16 +699,19 @@ def check_manual(site: Path, pages: list[Page], repo: Path) -> list[str]:
         if old in seen or not destination.startswith("/swath/"):
             failures.append(f"invalid legacy route: {row}")
         seen.add(old)
-        url, _, fragment = old.partition("#")
-        rel = url.lstrip("/")
-        if url.endswith("/"):
-            rel += "index.html"
-        elif not Path(rel).suffix:
-            rel += ".html"
-        if rel not in ids and rel not in fetched and not (site / rel).is_file():
-            failures.append(f"missing legacy route: {old}")
-        elif fragment and fragment not in ids.get(rel, set()):
-            failures.append(f"missing legacy fragment: {old}")
+        for route, future in [(old, False), (destination.removeprefix("/swath"), True)]:
+            url, _, fragment = route.partition("#")
+            rel = url.lstrip("/")
+            if url.endswith("/"):
+                rel += "index.html"
+            elif not Path(rel).suffix:
+                rel += ".html"
+            if future and rel in planned:
+                continue
+            if rel not in ids and rel not in fetched and not (site / rel).is_file():
+                failures.append(f"missing legacy route: {route} (from {old})")
+            elif fragment and fragment not in ids.get(rel, set()):
+                failures.append(f"missing legacy fragment: {route} (from {old})")
     return failures
 
 

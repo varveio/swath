@@ -21,9 +21,11 @@ Swath gives no cost estimate.
 The command saves sorted Parquet in a new local directory, `inventory`. Anyone with
 read access there can read the listed names.
 
+<!-- vercel-prefix:begin -->
 ```sh
 swath list vercel://store_Test123/uploads/ -o inventory
 ```
+<!-- vercel-prefix:end -->
 
 Look for the `complete` verdict. Omit the prefix to list the whole store, or
 omit `-o inventory` to print rows. Supported object-store destinations use their own

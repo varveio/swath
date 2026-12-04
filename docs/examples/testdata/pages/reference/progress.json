@@ -1,0 +1,15 @@
+{
+  "cases": [
+    {
+      "id": "project",
+      "fixture": "empty",
+      "requires": "sh",
+      "setup": "mkdir -p media/empty\nprintf abcd > media/clip"
+    },
+    {
+      "id": "fields",
+      "from": "project",
+      "stream": "stdout"
+    }
+  ]
+}
