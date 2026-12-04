@@ -3,9 +3,7 @@
 <a id="troubleshooting"></a>
 
 Match the message on stderr to an entry below. A run report also records the exit code, class and
-cause. If the listing started, see [interrupted runs](#the-run-was-interrupted),
-[stalls](#the-run-stops-as-stuck-exit-75), [full disks](#the-disk-filled-exit-74) or
-[bucket destination errors](#a-dataset-in-a-bucket-fails). [Exit codes](reference/exit-codes.md).
+cause. [Exit codes](reference/exit-codes.md).
 
 ## Credentials could not be loaded
 
@@ -14,8 +12,12 @@ cause. If the listing started, see [interrupted runs](#the-run-was-interrupted),
 Swath stopped before listing with exit 1 and cause `auth`. Fix the credential source named in the
 message. For a key pair, check that the same process receives both variables.
 
-For a profile, token or credentials file, check that the listing account can load it.
+For a profile, token or credentials file, check that the listing account can load it. Renew an expired
+AWS SSO login with `aws sso login`. Check that the file named by `GOOGLE_APPLICATION_CREDENTIALS` exists.
 
+> `swath: could not obtain credentials (Entra ID, DefaultAzureCredential): DefaultAzureCredential: failed to acquire a token. For public storage use --anonymous; -v shows the details`
+
+On a host outside Azure, the listing account may have no Entra ID credential.
 If automatic credential discovery failed and the source permits public listing, select `--anonymous`
 explicitly. With `-v`, the outcome message gives the full cause. A run report stores it in
 `outcome.error`. [Source credentials](sources/README.md#credentials-on-every-object-store).
@@ -24,9 +26,10 @@ explicitly. With `-v`, the outcome message gives the full cause. A run report st
 
 > `AccessDenied`
 
-The service refused the listing (exit 1, cause `access_denied`). Check the identity's permission on the
-named bucket or container. S3 needs `s3:ListBucket` for current objects or `s3:ListBucketVersions` for
-versions.
+The service refused the listing (exit 1, cause `access_denied`).
+Swath reads no objects, so object read permission is not needed. Check the identity's permission on
+the named bucket or container. S3 needs `s3:ListBucket` for current objects or `s3:ListBucketVersions`
+for versions.
 
 GCS needs `storage.objects.list`. An Azure SAS needs list permission.
 
@@ -47,7 +50,7 @@ which address the error names. [Choose a source](sources/README.md).
 
 > `give --s3-region eu-west-1`
 
-S3 returned its bucket region. Swath stops with cause `region_redirect`. Set `--s3-region` or
+S3 returned its bucket region (exit 1, not resumable, cause `region_redirect`). Set `--s3-region` or
 `AWS_REGION` to the region in your message. Check it against the bucket's configuration.
 [Amazon S3](sources/s3.md).
 
@@ -57,8 +60,8 @@ S3 returned its bucket region. Swath stops with cause `region_redirect`. Set `--
 swath: unknown flag --region (did you mean --s3-region?)
 ```
 
-Use the provider prefix on options such as `--s3-region`. Check the command’s help for the spelling
-your build accepts.
+Exit 2; nothing was changed. Use the provider prefix on options such as `--s3-region`. Check the
+command’s help for the spelling your build accepts.
 [Options changed since 0.3.2](https://github.com/varveio/swath/releases/tag/v0.4.0).
 
 ## The total-only option is refused
@@ -67,7 +70,7 @@ your build accepts.
 swath: unknown flag --summarize (the total alone is the default: --depth 0)
 ```
 
-Use `--depth 0` for the total alone. In a pipe that is the default.
+Exit 2; nothing was changed. Use `--depth 0` for the total alone. In a pipe that is the default.
 [Size summary output](totals.md#totals-per-prefix).
 
 ## An option applies to another provider
@@ -76,8 +79,8 @@ Use `--depth 0` for the total alone. In a pipe that is the default.
 swath: --s3-profile applies to S3 sources, not to GCS sources
 ```
 
-The source address selects the provider. Remove the option or choose one for that source. Check the URI
-scheme before changing credentials. [List options](commands/swath-list.md#options).
+Exit 2; nothing was changed. The source address selects the provider. Remove the option or choose one
+for that source. Check the URI scheme before changing credentials. [List options](commands/swath-list.md#options).
 
 ## The output directory is refused
 
@@ -85,9 +88,10 @@ scheme before changing credentials. [List options](commands/swath-list.md#option
 swath: inventory: output directory is not empty (use --overwrite to replace a previous dataset)
 ```
 
-Choose a new or empty directory. To replace an existing Swath dataset, first inspect its source and
-coverage with `swath show`. Use `--overwrite` only if you intend to discard that dataset. For a Windows
-file in use, see [Windows cannot replace an open file](#windows-cannot-replace-an-open-file).
+Exit 2; nothing was changed. Choose a new or empty directory. To replace an existing Swath dataset,
+first inspect its source and coverage with `swath show`. Use `--overwrite` only if you intend to
+discard that dataset. For a Windows file in use, see
+[Windows cannot replace an open file](#windows-cannot-replace-an-open-file).
 [Replacing output](resume-and-refresh.md#start-over-with---overwrite).
 
 ## The directory holds other files
@@ -96,8 +100,8 @@ file in use, see [Windows cannot replace an open file](#windows-cannot-replace-a
 swath: -o: inventory: output directory does not hold a previous swath dataset
 ```
 
-Swath found no dataset it could replace. Keep those files and choose a new sibling directory. Check its
-path before retrying.
+Exit 2; nothing was changed. Swath found no dataset it could replace. Keep those files and choose a
+new sibling directory. Check its path before retrying.
 
 ## The output is inside the listed directory
 
@@ -105,8 +109,8 @@ path before retrying.
 swath: -o: tree/inventory: output directory is not empty, and cannot replace an output inside the listed root (write the dataset to a new directory outside the listed root)
 ```
 
-The destination is already populated. Swath refuses to replace it inside the source, even with
-`--overwrite`. Check that the new destination sits outside the tree.
+Exit 2; nothing was changed. The destination is already populated. Swath refuses to replace it inside
+the source, even with `--overwrite`. Check that the new destination sits outside the tree.
 
 ## The output inside the listed directory holds an interrupted run
 
@@ -114,8 +118,8 @@ The destination is already populated. Swath refuses to replace it inside the sou
 swath: -o: tree/inventory: output directory is not empty, and cannot replace an output inside the listed root: it holds an interrupted run (swath resume DIR continues it; a new dataset goes to a new directory outside the listed root)
 ```
 
-Check which source the interrupted run recorded with `swath show`. Resume that run if you want it. To
-list the current tree, choose a fresh sibling destination.
+Exit 2; nothing was changed. Check which source the interrupted run recorded with `swath show`.
+Resume that run if you want it. To list the current tree, choose a fresh sibling destination.
 
 ## The output holds an interrupted run
 
@@ -123,28 +127,29 @@ list the current tree, choose a fresh sibling destination.
 swath: inventory: output directory is not empty: it holds an interrupted run (swath resume DIR continues it; --overwrite starts over)
 ```
 
-Inspect the recorded source and stopping reason with `swath show`. Resume to keep its saved work.
-Starting over with `--overwrite` discards that work.
+Exit 2; nothing was changed. Inspect the recorded source and stopping reason with `swath show`.
+Resume to keep its saved work. Starting over with `--overwrite` discards that work.
 [Resume an interrupted listing](resume-and-refresh.md).
 
 ## Windows refuses a directory sync
 
 > `journaled output needs directory syncs, which the output's filesystem refused`
 
-Swath cannot safely record progress on that filesystem. Choose a local NTFS volume for the output, or
-for the work directory of a bucket destination. Check the volume behind that path. Text output is an
-option when you only need rows.
+Swath exits 1 because it cannot safely record progress on that filesystem. Choose a local NTFS volume
+for the output, or for the work directory of a bucket destination. Check the volume behind that path.
+Text output is an option when you only need rows.
 [Windows dataset destinations](guide/known-limits.md#windows-dataset-destinations).
 
 ## Windows cannot replace an open file
 
 > `another program may hold it, or a file in it, open: close that program and run again`
 
-An editor or dataset reader can hold the named file open. Close it. If an overwrite stopped during
-installation, inspect the destination with `swath show`.
+An editor or dataset reader holding the named file open can make replacement fail with exit 1.
+Close it. If an overwrite stopped during installation, inspect the destination with `swath show`.
 
-The previous dataset stays readable if rollback succeeded. With `the rollback is incomplete`, neither
-version is installed. Resume the destination to finish installation, then check the selected dataset.
+The previous dataset stays readable if rollback succeeded. Once the program is closed,
+`swath resume DIR` installs the replacement committed beside it. With `the rollback is incomplete`,
+neither version is installed. Resume the destination to finish installation, then check the selected dataset.
 [Replacing output](resume-and-refresh.md#start-over-with---overwrite).
 
 ## `-o` names a format Swath does not write
@@ -153,40 +158,57 @@ version is installed. Resume the destination to finish installation, then check 
 swath: -o x.csv: swath does not write .csv files; -o takes a dataset directory (any other name, or one ending in /), a GCS, S3 or Azure Blob prefix with --work-dir, NAME.tsv or NAME.jsonl (optionally .gz or .zst), or - for stdout
 ```
 
-Choose a supported suffix. For a spreadsheet or SQL tool, write a TSV file and check its header.
+Exit 2. Choose a supported suffix. For a spreadsheet or SQL tool, write a TSV file and check its header.
 [Text output](output.md#text-rows).
 
 ## The resume is refused
 
 > `nothing to resume: no interrupted run in the output directory`
 
-Check the directory with `swath show`. A remote destination resumes from its local work directory. A
-local listing or an Azure hierarchical listing keeps no journal. Restore access and list again if the
-dataset is already committed but partial.
+Exit 2. Check the directory with `swath show`. A remote destination resumes from its local work
+directory. A local listing or an Azure hierarchical listing keeps no journal.
 
-Omit fixed options on resume. For an identity mismatch, restore the recorded endpoint and region.
-Resupply any explicit SAS or bearer-token command.
+> `swath: inv is partial: 1 unreadable entry: it cannot be resumed; list the tree again once it can be read`
 
-Finish an older unsupported journal with the matching build. Finish an Azure run started by 0.4.0 with
-that build if the error names a changed include prefix. A 0.3 run needs a fresh listing.
+Exit 3. The partial dataset is already committed. Restore access and list again.
+
+## An option is refused on resume
+
+> `--NAME is fixed for the run and cannot change on resume`
+
+Exit 2. Omit the named option. For an identity mismatch (exit 2), restore the recorded endpoint and
+region. If an explicit SAS or bearer-token command is missing (exit 2), give it again.
+
+## Another build started the run
+
+> `this swath narrows the listing to the --include's literal prefix`
+
+Exit 2. Finish the Azure run with the 0.4.0 build that started it.
+
+> `the output directory holds an interrupted run written by swath 0.3, which cannot be resumed; --overwrite replaces it`
+
+Exit 2. A 0.3 run needs a fresh listing. For an unsupported journal version (exit 1), finish with the
+matching build.
 [Resume refusals](resume-and-refresh.md#when-a-resume-is-refused).
 
 ## Resume finds a lock or damaged state
 
 > `another swath process owns this output directory`
 
-Wait for the original process to exit, including any child still running after its wrapper stopped.
-Check the recorded outcome before retrying.
+Exit 1. Wait for the original process to exit, including any child still running after its wrapper
+stopped. Check the recorded outcome before retrying.
 
-A corrupt journal, altered part or nonresumable protocol error calls for a fresh listing. If a part in
-`.swath/suspect/` cannot be reproduced, its source range may have changed. A fresh directory preserves
-the stopped output. Removing the suspect directory instead accepts the source as it is now.
+A corrupt journal, altered part or nonresumable protocol error also gives exit 1 and calls for a
+fresh listing. If a part in `.swath/suspect/` cannot be reproduced (exit 1), its source range may
+have changed. A fresh directory preserves the stopped output. Removing the suspect directory instead
+accepts the source as it is now.
 [Recovery rules](internals/durability.md#resume).
 
 ## `swath du` shows a size of `-`
 
-A dash means the size is unknown. With names-only metadata, files lack both lengths and allocation. For
-lengths, list again with stat metadata. An object store supplies lengths only. Check `size_missing` and
+A dash means the size is unknown. A complete listing still exits 0. With names-only metadata, files
+lack both lengths and allocation. For lengths, list again without `--metadata names` (the default is `stat`).
+An object store supplies lengths only. Check `size_missing` and
 `allocated_bytes_missing` before using a total.
 [Apparent and allocated bytes](totals.md#apparent-and-allocated-bytes).
 
@@ -194,17 +216,28 @@ lengths, list again with stat metadata. An object store supplies lengths only. C
 
 > `macOS firmlinks (/Users, /Applications, ...) are the directories under /System/Volumes/Data`
 
-The `firmlinks_counted_twice` warning means the walk reached Data by both paths. Total the Data volume
-and the system volume separately, each with `-x`. Check that each total names the intended root.
+The `firmlinks_counted_twice` warning means the walk reached Data by both paths. A complete walk
+still exits 0. Total the Data volume and the system volume separately.
+
+```sh
+swath du -x /System/Volumes/Data
+swath du -x /
+```
+
+Check that each total names the intended root.
 [macOS volume boundaries](sources/local.md#limits-and-known-differences).
 
 ## Entries could not be read
 
 > `swath: 1 entry could not be read and is missing from the output`
 
-With quiet output this line accompanies exit 3. Without `-q`, stderr names up to five affected entries
-and their causes. Check access as the account that runs Swath. After restoring access, list into a new
-directory. Check the saved coverage before using its totals.
+With quiet output this line accompanies exit 3.
+
+> `swath: warning: unreadable entries:`
+
+Without `-q`, stderr names up to five affected entries and their causes. The exit status is also 3.
+Check access as the account that runs Swath. After restoring access, list into a new directory.
+Check the saved coverage before using its totals.
 [What a listing covers](results.md#coverage-and-unreadable-entries).
 
 <a id="known-limits"></a>

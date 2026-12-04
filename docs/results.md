@@ -35,8 +35,8 @@ be opened, listing fails with exit 1.
 Swath normally names up to five unreadable entries on stderr. It commits the rows it could read and
 exits 3. Opening that dataset with `swath show` succeeds and prints a partial verdict.
 
-Totals from those rows are lower bounds. A diagnostic sample stopped by `--max-keys` is also partial
-even if every sampled entry was readable.
+Totals from those rows are lower bounds. A `swath diag list` sample stopped by `--max-keys`
+(`partial: --max-keys reached`) is also partial even if every sampled entry was readable.
 
 An entry can vanish between reading its parent and opening it or checking its metadata. That leaves
 the unreadable count unchanged. The manifest’s `coverage.vanished_dirs` counts vanished directories
@@ -45,6 +45,24 @@ visited can take a whole subtree out of view.
 
 If Swath cannot read a symbolic link’s target text, the link keeps its row and adds nothing to the
 unreadable count.
+
+For a whole-source total, check the source address and scope, then look for complete coverage with
+empty filters and exclusions. In the selected manifest, `coverage.stop_reason` can be `end_of_scope`
+even when `coverage.unreadable` is positive and `coverage.complete` is false.
+The run report records the verdict in `outcome.complete` and the count in `outcome.unreadable`.
+[Run report](reference/run-report.md).
+
+When reading an older manifest, treat a missing or null coverage field as unknown. A missing
+filter list cannot establish that all rows were selected.
+[Listing metadata](dataset.md#the-swath-extension).
+
+### Observation time
+
+The `listed` line spans `coverage.listing_started_at` to `coverage.listing_finished_at`. The manifest's
+`published_at` dates publication.
+
+A row's `last_modified` comes from the entry itself. A size summary's `max_last_modified` is the newest
+such time under its prefix.
 
 ## Example
 
@@ -68,28 +86,10 @@ is absent.
 ```
 <!-- results-coverage:end -->
 
-For a whole-source total, check the source address and scope, then look for complete coverage with
-empty filters and exclusions. In the selected manifest, `coverage.stop_reason` can be `end_of_scope`
-even when `coverage.unreadable` is positive and `coverage.complete` is false.
-The run report records the verdict in `outcome.complete` and the count in `outcome.unreadable`.
-[Run report](reference/run-report.md).
-
-When reading an older manifest, treat a missing or null coverage field as unknown. A missing
-filter list cannot establish that all rows were selected.
-[Listing metadata](dataset.md#the-swath-extension).
-
 ## What it does not do
-
-<a id="observation-time"></a>
 
 A live listing observes entries over time. A file added after Swath passed its directory can be absent
 even from a complete listing.
-
-The `listed` line spans `coverage.listing_started_at` to `coverage.listing_finished_at`. The manifest's
-`published_at` dates publication.
-
-A row's `last_modified` comes from the entry itself. A size summary's `max_last_modified` is the newest
-such time under its prefix.
 
 <a id="live-and-saved-results"></a>
 
