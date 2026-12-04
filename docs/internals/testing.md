@@ -267,10 +267,14 @@ through `faultstest.Isolated`: the parent marks the group parallel and runs the 
 group alone, and the child runs the group's arms one after another, with its own fake buckets and
 uninterrupted run, as the whole matrix ran before. Go's `-parallel` limit bounds the children. The group
 passes only on the child's pass line for it, so a child that ran nothing fails it; the child's output is
-the group's log (all of it on a failure, under `-v` otherwise). The child's `-run` is the group's name
-followed by what the parent's own `-run` names below it, so `-run '^TestCrashMatrix$/^s3$/^spill=false$/^interval=false$/^rename#4$'`
-still runs one arm; a pattern with alternation, grouping or classes runs the whole group. Under `-json` the
-parent test reports about 0 s, its groups their own time.
+the group's log (all of it on a failure, under `-v` otherwise). A child still running shortly before the
+parent's timeout is killed and its output reported. A process that reaches an isolated test other than the
+one it was started for (a nested use, or `SWATH_TEST_ISOLATED` inherited from the environment) fails it.
+The child gets the parent's `-skip`, `-short`, `-failfast`, coverage directory (so `-coverprofile` counts
+the children's runs) and GOMAXPROCS. Its `-run` is the group's name followed by what the parent's own
+`-run` names below it, split into levels as Go splits it, so `-run '^TestCrashMatrix$/^s3$/^spill=false$/^interval=false$/^rename#4$'`
+still runs one arm; only a pattern with alternation at its top level runs the whole group. Under `-json`
+the parent test reports about 0 s, its groups their own time.
 
 A row either splits one package with a `-run` pattern or runs whole packages. A package split across rows
 has a remainder row that `-skip`s the union of its other rows' `-run` patterns, so the split is complete and
