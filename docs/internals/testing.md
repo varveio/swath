@@ -927,8 +927,9 @@ keyspaces, key lists and service behaviors), `shapes` (bucket shapes, below) and
 `internal/source/objhttp/faulttest` is a fault-injecting HTTP proxy for tests and benchmarks (never linked
 into the binary). In front of swath-replay or a fake bucket it answers a share of the requests in a time
 window, or a range of request numbers (what a test that must see its faults on a loaded host uses), with the throttle answer (503 `SlowDown` for S3, 429 `rateLimitExceeded` for GCS, 503 `ServerBusy` for Azure), delays them, or
-resets their connection; a rate cap throttles requests beyond N per trailing second. Request n of a run gets
-the same faults for the same seed and plan. It records a timeline (100 ms buckets: arrivals, faults, most
+resets their connection; a rate cap throttles requests beyond N per trailing second. Time counts from the
+run's first request, and requests that arrive together with it count at its start, inside a window from 0
+(`TestFirstRequestsShareTheStart`). Request n of a run gets the same faults for the same seed and plan. It records a timeline (100 ms buckets: arrivals, faults, most
 requests in flight). A request counts as in flight from its arrival until the proxy releases its answer, so a
 client that sends its next request on the previous answer is never seen with two; answers are forwarded
 whole, not streamed, and `Plan.MaxBody` bounds what is buffered: a longer upstream body is answered `502` with

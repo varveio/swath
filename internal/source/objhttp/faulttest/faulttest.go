@@ -225,7 +225,10 @@ func (p *Plan) Decide(n uint64, t time.Duration) (throttle, reset bool, delay ti
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	now := p.now()
 	p.start.CompareAndSwap(0, now.UnixNano())
-	t := now.Sub(time.Unix(0, p.start.Load()))
+	// A request that read the clock before the one that set the start
+	// arrived at the start, not before it: a negative time would fall
+	// outside every window (TestFirstRequestsShareTheStart).
+	t := max(0, now.Sub(time.Unix(0, p.start.Load())))
 	n := p.seq.Add(1) - 1
 	throttle, reset, delay := p.plan.Decide(n, t)
 
