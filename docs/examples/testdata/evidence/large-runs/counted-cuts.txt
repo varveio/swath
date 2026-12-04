@@ -1,0 +1,9 @@
+Recorded in docs/dataset.md on 2026-11-17 at c401d28f0766dfb10e244b2271e51768cd87d5b1.
+These six lines are the inventory dataset’s: their counts sum to its 5,252 rows. Executable build, host and run date unrecorded.
+
+stofs_2d_glo.20230113/stofs_2d_glo.t00z.northpacific.f051.grib2	1024
+stofs_2d_glo.20230113/stofs_2d_glo.t06z.guam.f141.grib2	1024
+stofs_2d_glo.20230113/stofs_2d_glo.t12z.conus.west.f054.grib2	1024
+stofs_2d_glo.20230113/stofs_2d_glo.t18z.alaska.f144.grib2	1024
+stofs_2d_glo.20230113/stofs_2d_glo.t18z.puertori.f050.grib2	1024
+stofs_2d_glo.20230113/stofs_2d_glo.t18z.puertori.swl.grib2	132

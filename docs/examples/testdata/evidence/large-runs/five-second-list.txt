@@ -1,0 +1,25 @@
+Recorded in docs/watch-a-run.md on 2026-11-17 at 8d5fa653e2486aea4f51a204aabb66f22b78e785.
+Anonymous whole-bucket listing; progress line at three seconds on a 150-column terminal. Executable build, host and run date unrecorded.
+
+swath list s3://noaa-gestofs-pds/ --anonymous --s3-region us-east-1 -o noaa-all --max-duration 5s
+
+  listing · 2,026,002 objects · 69.2 TiB · 3.0s elapsed · 832,641 keys/s (avg 675,334) · 0 parts · 64 in flight · 2,095 API calls
+
+jq '{state, rows_fetched, object_bytes, parts_written, part_age_ms, advance, throttles, inflight, limit}' \
+  noaa-all/.swath/progress.json
+
+{
+  "state": "listing",
+  "rows_fetched": 2026002,
+  "object_bytes": 76044354827022,
+  "parts_written": 0,
+  "part_age_ms": 3000,
+  "advance": 2078006,
+  "throttles": 0,
+  "inflight": 64,
+  "limit": 64
+}
+
+  stopped: --max-duration reached; 0 saved, 3,603,746 listed in 5.0s · 720,605 keys/s → noaa-all
+  next: swath resume noaa-all
+swath: deadline: --max-duration reached (swath resume noaa-all --max-duration 0 continues it without a deadline; a plain resume keeps the recorded one)

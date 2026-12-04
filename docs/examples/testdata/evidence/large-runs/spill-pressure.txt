@@ -1,0 +1,8 @@
+Recorded in docs/watch-a-run.md on 2026-11-17 at 8d5fa653e2486aea4f51a204aabb66f22b78e785.
+Local test server. --sort-buffer 8MiB --spill-budget 2MiB; second run added --spill-wait-timeout 10s. Full invocation unrecorded. Executable build, host and run date unrecorded.
+
+swath: spill cap too small: listing has waited on the output for 2m1s: the spill cap cannot hold the rows listed ahead of it (spill 2.00 MiB, cap 2.00 MiB, free-space reserve 1.00 GiB); the output writes 6,403 rows/s; stop the run and resume it with more disk or a larger --spill-budget (swath resume sp2 --spill-budget SIZE), or let it run: it finishes, slowly
+
+  stopped: --spill-wait-timeout reached; 0 saved, 1,022,591 listed in 12.0s · 85,195 keys/s → sp
+  next: swath resume sp
+swath: spill cap too small: listing has waited on the output for 12s: the spill cap cannot hold the rows listed ahead of it (spill 1.99 MiB, cap 2.00 MiB, free-space reserve 1.00 GiB); the output writes 43,825 rows/s; stopped by --spill-wait-timeout 10s: resume it with more disk or a larger --spill-budget (swath resume sp --spill-budget SIZE)

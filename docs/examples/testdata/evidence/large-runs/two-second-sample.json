@@ -1,0 +1,8 @@
+{
+  "date": "2026-11-17",
+  "build": "Executable build unrecorded. Documentation revision b6d000a7d39eaec404fecf9e4718ba6fd84f3449",
+  "command": "Full command unrecorded.",
+  "output": "  listing · 1,441,002 objects · 51.6 TiB · 2.0s elapsed · 969,817 keys/s (avg 720,501) · 0 parts · 63 in flight · 1,510 API calls\n",
+  "transcript": "docs/examples/testdata/evidence/large-runs/two-second-sample.txt",
+  "sha256": "2987eff03b6561bd975f12694f1c2238e8393bbc38bcc5f5fa6940d895bff4ea"
+}

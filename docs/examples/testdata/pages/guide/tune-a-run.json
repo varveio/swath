@@ -1,0 +1,32 @@
+{
+  "cases": [
+    {
+      "id": "compare",
+      "fixture": "empty",
+      "requires": "linux",
+      "setup": "mkdir -p media/photos media/empty\nprintf 'front cover\\n' > media/photos/cover.txt\nprintf 'cut\\n' > media/notes.txt\nln media/notes.txt media/notes.txt.bak",
+      "exists": "trial/manifest.json"
+    },
+    {
+      "id": "changed",
+      "from": "compare",
+      "stream": "stdout"
+    },
+    {
+      "id": "tmpfs",
+      "evidence": "docs/examples/testdata/evidence/large-runs/tmpfs.json"
+    },
+    {
+      "id": "slowdown",
+      "evidence": "docs/examples/testdata/evidence/large-runs/slowdown.json"
+    },
+    {
+      "id": "spill-pressure",
+      "evidence": "docs/examples/testdata/evidence/large-runs/spill-pressure.json"
+    }
+  ],
+  "generated": [
+    "spill-resume",
+    "spill-cap"
+  ]
+}

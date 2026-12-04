@@ -1,0 +1,4 @@
+Recorded in docs/running.md on 2026-11-17 at b6d000a7d39eaec404fecf9e4718ba6fd84f3449.
+Separate terminal sample. The price estimate was left out. Source and invocation unrecorded. Executable build, host and run date unrecorded.
+
+  listing · 1,441,002 objects · 51.6 TiB · 2.0s elapsed · 969,817 keys/s (avg 720,501) · 0 parts · 63 in flight · 1,510 API calls

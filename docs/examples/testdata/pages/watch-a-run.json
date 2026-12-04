@@ -1,19 +1,41 @@
 {
-  "legacy": [
-    "bash:bac9a8974ee02d84b56de6b83ce151dcc1e20fe1099bf07c5e55614e0c40343e",
-    "text:87772f814f5005ea9a36889457175f4d5aa0562e9d8d83ba60d2e960fc449fd8",
-    "bash:b8ea961bc259e8fa2dbf077c9c9a25c673a4e37799e27a1e0fda1d3260710a8f",
-    "json:4f37103ff2876fd427b4999520bb433b3633bc4f447de7c11193ae0d8c512a06",
-    "bash:ad76118c41ddd762539a5d1af46fdf45f890bb1fdf450068625de6a221e9dd94",
-    "text:2eaa46bd5247103f360b910086ac8e38114a79e96aae7f5b48bf7a13ccc19941",
-    "text:8cfc1e51a959457b0be5965463bf5f75b9297a303f495de8fafb33071daa5526",
-    "bash:3516ade4bf49a781e7070dc7cc6ab06dfcf5f7bd9a566fd09ee6feec4e41714a",
-    "json:aa87e0adf5dc0784d20211f830726cd1b22f0c744c35c84d8080735a29945cea",
-    "json:b1bda311f9664a0a5439d28eb11e78def42733f1cd828c1173b057768f8fdf23",
-    "text:3d006948279d05abfeeee38b5d13915c8b2be81881a518bfc11c733e741bc4eb",
-    "text:1151df3d132b2fd44d1804d34c7ed4df2ed99519727300384088907f495fe182",
-    "text:5db76a84ab6efb748aae704529dd4b30a57aa3f93ddaefd462cc2094e09b044e",
-    "text:be47972df6263262982428de97d2ddb4f0771b8a5d8759d7e151995ab7168cb8",
-    "text:16b2187a858651bb86779b082bb4c58ae2c486a9f3a4c4f2686e515d7c84db61"
+  "cases": [
+    {
+      "id": "progress",
+      "fixture": "empty",
+      "requires": "linux",
+      "setup": "mkdir -p media/photos media/empty\nprintf 'front cover\\n' > media/photos/cover.txt\nprintf 'cut\\n' > media/notes.txt\nln media/notes.txt media/notes.txt.bak\nswath list media --no-stats -o media-inventory"
+    },
+    {
+      "id": "sample",
+      "from": "progress",
+      "stream": "stdout"
+    },
+    {
+      "id": "report",
+      "fixture": "continue",
+      "requires": "linux"
+    },
+    {
+      "id": "verdict",
+      "from": "report",
+      "stream": "stdout"
+    },
+    {
+      "id": "stall",
+      "evidence": "docs/examples/testdata/evidence/large-runs/stall.json"
+    },
+    {
+      "id": "five-second-list",
+      "evidence": "docs/examples/testdata/evidence/large-runs/five-second-list.json"
+    },
+    {
+      "id": "two-second-sample",
+      "evidence": "docs/examples/testdata/evidence/large-runs/two-second-sample.json"
+    },
+    {
+      "id": "complete-prefix",
+      "evidence": "docs/examples/testdata/evidence/large-runs/complete-prefix.json"
+    }
   ]
 }

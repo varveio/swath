@@ -1,0 +1,8 @@
+{
+  "date": "2026-11-17",
+  "build": "Executable build unrecorded. Documentation revision 8d5fa653e2486aea4f51a204aabb66f22b78e785",
+  "command": "Full command unrecorded.",
+  "output": "swath: warning: rows are spilling to inv/.swath/spill, which is on tmpfs: they are held in memory (outside the peak RSS); write the output to a disk\n",
+  "transcript": "docs/examples/testdata/evidence/large-runs/tmpfs.txt",
+  "sha256": "f4874c1643e88aed496e16d97f9659ae26353367948d6a1ceacf2e652e6dacdb"
+}

@@ -1,0 +1,8 @@
+{
+  "date": "2026-11-17",
+  "build": "Executable build unrecorded. Documentation revision e8e67d6dba50f2a0f2a1ced6917443e0bdadd265",
+  "command": "swath resume noaa --max-duration 0",
+  "output": "  complete: 5,252 objects (2,033 from earlier attempts), 383 GiB in 4.0s · 795 keys/s → noaa (4 parts, 128 KiB)\n  next: swath show noaa · swath du --from-dataset noaa\n",
+  "transcript": "docs/examples/testdata/evidence/large-runs/resume-prefix.txt",
+  "sha256": "f8f7e0dd90e9f88772e01b41eb1a44c70a39b9cf9b93f1bbaa58e4ca52d21aa4"
+}

@@ -1,6 +1,12 @@
 {
-  "legacy": [
-    "bash:bf2a02a4a285432665645fe495c28dc45c3a31e3d38d54a31957c9528ea411dd",
-    "text:7e601b438c0c686ff9585cfe795f15d9847e080fb2f9cbdb6cb641b903c4d092"
+  "generated": [
+    "size-prefix",
+    "pilot-figures"
+  ],
+  "cases": [
+    {
+      "id": "sizing-pilot",
+      "evidence": "docs/examples/testdata/evidence/large-runs/sizing-pilot.json"
+    }
   ]
 }

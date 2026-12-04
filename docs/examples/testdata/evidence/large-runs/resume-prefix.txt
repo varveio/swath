@@ -1,0 +1,17 @@
+Recorded in docs/resume-and-refresh.md on 2026-11-17 at e8e67d6dba50f2a0f2a1ced6917443e0bdadd265.
+The show output dates the original attempt. Executable build and host unrecorded.
+
+$ swath list s3://noaa-gestofs-pds/stofs_2d_glo.20230113/ --anonymous --s3-region us-east-1 \
+    -o noaa --request-rate 2 --part-interval 1s --max-duration 11s
+  stopped: --max-duration reached; 2,033 saved, 2,033 listed in 11.0s · 185 keys/s → noaa (2 parts, 50.7 KiB)
+  next: swath resume noaa
+swath: deadline: --max-duration reached (swath resume noaa --max-duration 0 continues it without a deadline; a plain resume keeps the recorded one)
+
+$ swath show noaa
+noaa: interrupted run
+  started   2026-11-17 12:04:05 UTC
+  command   swath list --anonymous --s3-region=us-east-1 --output=noaa --request-rate=2 --part-interval=1s --max-duration=11s s3://noaa-gestofs-pds/stofs_2d_glo.20230113/
+  saved     2 parts, 2,033 rows; swath resume lists after "stofs_2d_glo.20230113/stofs_2d_glo.t06z.guam.f126.grib2"
+$ swath resume noaa --max-duration 0
+  complete: 5,252 objects (2,033 from earlier attempts), 383 GiB in 4.0s · 795 keys/s → noaa (4 parts, 128 KiB)
+  next: swath show noaa · swath du --from-dataset noaa

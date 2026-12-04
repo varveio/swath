@@ -1,280 +1,110 @@
-# Watch and tune a run
+# Watch a listing
 
-While a listing runs, Swath shows its progress on the terminal and in a file beside the output, and when it
-ends it says what it did. This page says which values to look at, and what to do when a run is throttled,
-short of memory or disk, or stuck. How much disk and memory to give a run before it starts is in
-[Size a run](size-a-run.md).
+<a id="watch-and-tune-a-run"></a>
 
-## Is the run making progress
+Find out whether your listing is still moving, how much work a resume can keep, and whether readers have a committed result.
 
-On a terminal Swath draws one progress line on stderr and redraws it every second. This listing of a large
-public bucket stops itself after five seconds:
+## Before you begin
 
-```bash
+A dataset run keeps its progress file in the local output directory, or in the work directory for a bucket destination. The example uses `media-inventory` from [Your first inventory](first-inventory.md) and `jq`. For a running job, open a second terminal.
+
+<a id="is-the-run-making-progress"></a>
+
+## 1. Follow the current attempt
+
+On a terminal the progress line redraws on stderr every second. Read the phase first. During `listing` the count includes rows seen this attempt. During `verifying` a resume reads saved parts and shows bytes checked. Recovered rows appear separately. Other fields show size, elapsed time, current and average rate, parts written, requests in flight, calls sent and estimated request cost where a tariff is known. A narrow terminal drops fields from the right. There is no known total for a percentage.
+
+In a log, `--progress` appends plain lines every 30 seconds. Verbose mode also appends records. Setting `--progress-interval` (minimum one second) enables progress. Quiet mode suppresses automatic progress and ordinary warnings. Use `--no-progress` to disable progress everywhere. When rows go to the same terminal, `swath list` suppresses progress and refuses forced progress. The refusal exits 2 and says `--progress: the rows go to this terminal, where a progress line would break them; redirect stdout or write -o FILE`. Direct the rows to a file or dataset. A live total clears the line before drawing its table. Automatic color honors `NO_COLOR`.
+
+<a id="the-progress-file"></a>
+
+## 2. Compare successive samples
+
+<!-- example: progress -->
+```sh
+jq -c '{state,rows_fetched,rows_retained,parts_written,object_bytes}' media-inventory/.swath/progress.json
+```
+
+<!-- example: sample -->
+```json
+{"state":"done","rows_fetched":5,"rows_retained":0,"parts_written":1,"object_bytes":20}
+```
+
+Here the first attempt finished and wrote one part. While a run is active, reopen the file for each sample and compare `attempt_id` and `as_of`. A rising `advance` means rows, retained-part verification, spill reads or writing moved. An early slow range can hold parts at zero while later rows accumulate in memory or spill. A count with `swath du` has no ordered writer to wait for.
+
+One recorded five-second anonymous whole-bucket listing of NOAA in us-east-1 illustrates this delay. Three seconds in, a 150-column terminal showed 2,026,002 objects, 69.2 TiB, 64 requests in flight and 2,095 calls. At the deadline it had listed 3,603,746 objects and saved zero rows. [Five-second run and matching progress file](examples/testdata/evidence/large-runs/five-second-list.txt) · [Separate progress sample](examples/testdata/evidence/large-runs/two-second-sample.txt)
+
+<!-- example: five-second-list -->
+```sh
 swath list s3://noaa-gestofs-pds/ --anonymous --s3-region us-east-1 -o noaa-all --max-duration 5s
 ```
 
-At three seconds, on a terminal 150 columns wide, the line read:
+In a separate two-second sample, Swath had listed 1,441,002 objects and written zero parts.
 
+<!-- example: two-second-sample -->
 ```text
-  listing · 2,026,002 objects · 69.2 TiB · 3.0s elapsed · 832,641 keys/s (avg 675,334) · 0 parts · 64 in flight · 2,095 API calls
+  listing · 1,441,002 objects · 51.6 TiB · 2.0s elapsed · 969,817 keys/s (avg 720,501) · 0 parts · 63 in flight · 1,510 API calls
 ```
 
-From the left: what the run is doing (`listing`; `verifying` while a resume checks the parts it keeps), the
-objects listed so far (a local directory's are `entries`; a resume adds `(+N recovered)`), their total size,
-the time elapsed, keys a second now and on average, the parts published, requests in flight, API calls made,
-and an estimate of their cost where the provider's list price is known (not for Azure Blob or a custom
-endpoint), which this terminal was too narrow to show: a narrow terminal drops whole fields from the right.
-There is no percentage: Swath cannot know how many objects are left.
+Repeated failed requests can raise the API-call count without advancing the listing. A rising part age alone is inconclusive. Read the [progress fields and liveness counters](reference/progress.md).
 
-A run is making progress while the objects and API calls rise. The parts can stay at 0 for a long time, as
-here: `swath list` writes its rows in key order, so the output waits until the start of the key space has been
-listed, and the rows listed ahead of it wait in memory and then on disk meanwhile
-([short of disk](#disk)). `swath du` counts without ordering and never waits so.
+<a id="when-the-run-ends"></a><a id="a-healthy-run-report"></a>
 
-Where the line appears:
+## 3. Read the closing verdict
 
-- Off a terminal (a log file, a pipe) there is no line unless you ask: `--progress` appends the same record as
-  a plain line every 30 s, and `--progress-interval 10s` sets the interval (at least 1 s) and implies
-  `--progress`. A log never receives control sequences.
-- `-q` turns the automatic line and the warnings off; `--no-progress` turns progress off everywhere.
-- While `swath list` writes rows to the same terminal there is no line, and `--progress` is refused: send the
-  rows to a file or a dataset. `swath du` draws the line while it lists and erases it before its table.
-- `--color auto|always|never` colors the line and the closing lines; `auto` honors `NO_COLOR`.
+The closing line on stderr gives the verdict, rows, bytes, elapsed time and output. From two seconds it also gives the rate. The next line suggests how to inspect or resume the result. For a stopped run, `saved` counts rows in published parts, while `listed` describes this attempt. A successful commit can include earlier attempts' rows.
 
-Read the same run's counters in another terminal (with `jq`, if you have it; any JSON reader
-will do):
+A downstream reader closing a pipe early suppresses the default closing lines. Otherwise closing lines appear for runs over 1.5 seconds, runs that write output (including an empty dataset), and incomplete runs. A refusal before listing may print only its error. Quiet mode and `--no-stats` suppress closing lines. With `--stats` you also get calls, mean and peak in flight, throttles and retries where present, the available cost estimate and peak RSS.
 
-```bash
-jq '{state, rows_fetched, object_bytes, parts_written, part_age_ms, advance, throttles, inflight, limit}' \
-  noaa-all/.swath/progress.json
+| Verdict on stderr | Exit | Next action |
+|---|---:|---|
+| `complete` | 0 | Read the saved scope and filters. |
+| `partial: N unreadable entries` | 3 | Fix access and list again for complete coverage. |
+| `stopped: --max-duration reached` | 124 | Resume within the time budget. A plain resume keeps the recorded deadline. |
+| `stopped: no progress within --stall-timeout` or `stopped: the endpoint cannot be reached` | 75 | Inspect the cause and whether the attempt is resumable. |
+| `stopped: the bucket commit is unresolved` | 75 | Keep all parts and [reconcile the commit](guide/write-to-a-bucket.md#interrupted-then-resumed). |
+| `stopped: --spill-wait-timeout reached` or `stopped: the disk is full` | 74 | Increase available space or the fixed spill cap. |
+| `interrupted`, `interrupted: SIGTERM`, `interrupted: SIGHUP` | 130, 143, 129 respectively | Resume a journaled run. |
+| `failed` | 1 | Read the last error and fix its cause. |
+| Command or output refused before listing | 2 | Correct the command or output location. |
+
+## Check it worked
+
+<!-- example: report -->
+```sh
+jq -c '{class:.outcome.class,complete:.outcome.complete,rows:.output.rows_committed}' media-inventory/run.json
 ```
 
+<!-- example: verdict -->
 ```json
-{
-  "state": "listing",
-  "rows_fetched": 2026002,
-  "object_bytes": 76044354827022,
-  "parts_written": 0,
-  "part_age_ms": 3000,
-  "advance": 2078006,
-  "throttles": 0,
-  "inflight": 64,
-  "limit": 64
-}
+{"class":"ok","complete":true,"rows":5}
 ```
 
-The directory above holds a resumable run; delete it when you are done (`rm -r noaa-all`).
+The report confirms the five rows committed. On a separate anonymous listing of `s3://noaa-gestofs-pds/stofs_2d_glo.20230113/` in us-east-1, the report recorded 5,252 rows, 32 HTTP attempts, zero throttles, peak RSS of 63,320,064 bytes and 968 ms wall time. The closing line showed 1.0 s. [Original command, progress and report projection](examples/testdata/evidence/large-runs/complete-prefix.txt)
 
-### The progress file
-
-See [Progress file](reference/progress.md) for the sample interval, field definitions and how to
-tell whether work is moving.
-
-<a id="a-healthy-run-report"></a>
-
-## When the run ends
-
-Swath prints its closing lines on stderr:
-
-```bash
-swath list s3://noaa-gestofs-pds/stofs_2d_glo.20230113/ --anonymous --s3-region us-east-1 -o stofs
-```
-
+<!-- example: complete-prefix -->
 ```text
   complete: 5,252 objects, 383 GiB in 1.0s → stofs (1 part, 121 KiB)
   next: swath show stofs · swath du --from-dataset stofs
 ```
 
-The first line is the verdict, what was listed and its size, the time (and from 2 s the rate), and the output
-written. `next:` is what to run next: `swath show` and `swath du --from-dataset` for a committed dataset,
-`swath resume DIR` for a run that can resume. The closing lines print for runs over 1.5 s, runs that write
-output (a committed dataset, even of no rows) and runs that do not complete; `--no-stats` and `-q` drop them. `--stats` prints them always and adds
-the run's statistics: the requests with the mean and peak in flight, `throttled N · retried N` when there were
-any, the cost estimate where the list price is known, and the process's peak memory
-([a sample](#throttling)).
+Check the manifest's filters, exclusions and unreadable count before using the totals. For a failed attempt, consult its external report or current `error.json`. [Read the outcome of record](reference/exit-codes.md#the-outcome-of-record)
 
-The five-second run above ended this way:
+## Next
 
-```text
-  stopped: --max-duration reached; 0 saved, 3,603,746 listed in 5.0s · 720,605 keys/s → noaa-all
-  next: swath resume noaa-all
-swath: deadline: --max-duration reached (swath resume noaa-all --max-duration 0 continues it without a deadline; a plain resume keeps the recorded one)
-```
+- <a id="throttling"></a><a id="short-of-memory-or-disk"></a><a id="memory"></a><a id="disk"></a><a id="three-flags-on-a-small-runner"></a><a id="three-bad-patterns"></a>[Tune the constrained resource](guide/tune-a-run.md) if the limiter falls, RSS approaches available memory, or spill blocks listing.
+- [Resume an interrupted listing](resume-and-refresh.md) or [interpret the final report](reference/run-report.md).
 
-`saved` is the rows in published parts, which a resume keeps; `listed` is what this run listed. The verdicts
-and what to do:
+## To move: docs/guide/troubleshoot-a-run.md
 
-| Verdict | Exit | What to do |
-|---|---|---|
-| `complete` | 0 | nothing |
-| `partial: N unreadable entries` | 3 | [Entries could not be read](troubleshooting.md#entries-could-not-be-read) |
-| `stopped: --max-duration reached` | 124 | `swath resume DIR`, or run it again |
-| `stopped: no progress within --stall-timeout` | 75 | [Is the run stuck](#is-the-run-stuck) |
-| `stopped: the endpoint cannot be reached` | 75 | [The endpoint cannot be reached](troubleshooting.md#the-endpoint-cannot-be-reached) |
-| `stopped: --spill-wait-timeout reached`, `stopped: the disk is full` | 74 | [Short of disk](#disk) |
-| `interrupted` (Ctrl-C), `interrupted: SIGTERM`, `interrupted: SIGHUP` | 130, 143, 129 | `swath resume DIR` |
-| `failed` | 1 | the error line says why: [Troubleshooting](troubleshooting.md) |
-
-A command that stops before it lists can print its error line alone, without a verdict; the exit status says
-which kind it is: 2 for a command line or an output refused before anything ran (an unknown flag, a non-empty
-`-o` directory), 1 for a failure such as a bucket that does not exist. Only a dataset run of an object store keeps the journal a resume needs; a local directory, a text file and
-`swath du` are run again. Every code is in [Exit codes](reference/exit-codes.md).
-
-**The run report.** A committed dataset has its report in `DIR/run.json`; `--report FILE` writes it for any run,
-on failure too. A few fields answer whether the run was healthy:
-
-```bash
-jq '{class: .outcome.class, complete: .outcome.complete, rows: .output.rows_committed,
-     requests: .requests.http_attempts, throttles: .requests.throttles,
-     peak_rss: .process.peak_rss_bytes, wall_ms: .timings.wall_ms}' stofs/run.json
-```
-
-```json
-{
-  "class": "ok",
-  "complete": true,
-  "rows": 5252,
-  "requests": 32,
-  "throttles": 0,
-  "peak_rss": 63320064,
-  "wall_ms": 968
-}
-```
-
-A healthy run is `ok` and `complete`, with few or no throttles and a peak memory well under the machine's. The
-fields are in [Run report and progress file](reference/run-report.md); its `diagnostics`, which explain a slow
-run in depth, are read in [Reading a run report](internals/counters.md#reading-a-run-report).
-
-## Throttling
-
-**What you see.** The service answers some requests with "slow down" (S3's 503 SlowDown, a 429): in
-`progress.json` `throttles` rises and `limit` falls below `--workers`, the rate drops, and `--stats` ends with
-`throttled N`. This run went through a local test server that answered 30 % of requests with 503 SlowDown;
-`progress.json` every 10 seconds:
-
-```json
-{"state":"listing","rows_fetched":785000,"throttles":382,"inflight":2,"limit":2,"part_age_ms":4000}
-{"state":"listing","rows_fetched":899000,"throttles":436,"inflight":1,"limit":1,"part_age_ms":8000}
-{"state":"listing","rows_fetched":1009000,"throttles":486,"inflight":1,"limit":1,"part_age_ms":14000}
-```
-
-and its closing lines with `--stats`:
-
-```text
-  complete: 2,000,000 objects, 8.18 TiB in 1m18s · 25,542 keys/s → thr (3 parts, 8.36 MiB)
-  next: swath show thr · swath du --from-dataset thr
-  3,479 API calls · in flight avg 1.55 · peak 63
-  throttled 1,062 · retried 1,062
-  peak RSS 276 MiB
-```
-
-**What it means.** Requests to S3, GCS and Azure Blob pass an adaptive limit that starts at `--workers`, falls
-when the service keeps throttling and rises again as answers come back. Occasional throttles do not lower it.
-Throttled requests are retried: they cost time, not rows.
-
-**What to do.**
-
-- A few throttles, with `limit` near `--workers`: nothing.
-- The store's request quota is shared with other clients (other jobs, several Swath runs): set
-  `--request-rate N`, requests a second for this run, below your share of it.
-- The service throttles at the default 64 workers: lower `--workers`, which is also the limit's ceiling.
-- The run crawls with `limit` at 1 or 2 for minutes: turn the adaptive limit off and set a fixed rate,
-  `--no-adaptive-limit --request-rate N`. Without the limit each worker waits on one page at a time, and
-  Swath's own probes of the key space run beside them, so more than `--workers` requests can be in flight.
-
-Requests that keep failing with the same cause (not only throttles) print a warning once they have done so
-for 10 seconds without any request answered successfully:
-[A warning repeats about failing requests](troubleshooting.md#a-warning-repeats-about-failing-requests).
-
-## Short of memory or disk
-
-<a id="three-flags-on-a-small-runner"></a>
-
-### Memory
-
-**What you see.** `peak RSS` in the `--stats` lines and `process.peak_rss_bytes` in the report. Swath sets no
-memory limit of its own: a run that outgrows the machine or the container is killed by the system.
-
-**What it means.** `--sort-buffer` (by default 1/16 of memory, at most 1 GiB; 128 MiB when no memory limit is
-found) bounds the rows a sorted run holds between listing and writing. It is not a cap on the process: pages
-in flight, the Parquet writers (admitted against their own 1/16 of memory) and the Go runtime come on top.
-Memory is the least of the physical memory, the container's limit and `GOMEMLIMIT`.
-
-**What to do.**
-
-- Peak RSS near the machine's memory: lower `--sort-buffer` together with `--workers` and `--encoders`; a
-  smaller sort buffer alone spills more rows to disk without always lowering the peak.
-- Many rows spilled (the report's `diagnostics.resources.spill.rows`, the rows written to spill, near the rows
-  listed) and memory free: raise `--sort-buffer` so more rows wait in memory.
-- On a machine of one vCPU and 1 to 2 GB, start from the defaults: on one core the sorted output is the
-  limit, so keep the default `--workers` ([workers](size-a-run.md#workers)). Peak memory has been measured
-  only on larger machines
-  ([measurements](internals/measurements.md#engine-campaign-2026-11-07-prod-key-lists-through-a-fake-at-50-ms)):
-  read the peak on a representative run first.
-- A warning that spill is in memory:
-
-  ```text
-  swath: warning: rows are spilling to inv/.swath/spill, which is on tmpfs: they are held in memory (outside the peak RSS); write the output to a disk
-  ```
-
-  The output directory (for rows on stdout, `TMPDIR`) is on a memory filesystem, a common `/tmp`: put it on a
-  disk.
-
-How much memory to plan for: [Memory](size-a-run.md#memory).
-
-<a id="three-bad-patterns"></a>
-
-### Disk
-
-**What you see.** `swath list` keeps the rows it listed ahead of its output in spill files on the output's
-filesystem (`DIR/.swath/spill/` for a dataset; beside a text file; in `TMPDIR` for rows on stdout); a large
-bucket spills almost every row once. By default spill may use half the filesystem's free space (all of it for
-a dataset in a bucket), after a reserve of at least 1 GiB. When it is full, listing slows to the pace of the output, `progress.json` shows
-`order.spill_pressure_since`, and after 2 minutes Swath says so, again every 30 minutes while it lasts. This
-run went through a local test server with a deliberately small `--sort-buffer 8MiB` and a fixed
-`--spill-budget 2MiB`, which its remedy names:
-
-```text
-swath: spill cap too small: listing has waited on the output for 2m1s: the spill cap cannot hold the rows listed ahead of it (spill 2.00 MiB, cap 2.00 MiB, free-space reserve 1.00 GiB); the output writes 6,403 rows/s; stop the run and resume it with more disk or a larger --spill-budget (swath resume sp2 --spill-budget SIZE), or let it run: it finishes, slowly
-```
-
-With the default cap the remedy reads `the cap follows the spill disk: grow the disk, or free space on it, and
-listing continues`.
-
-**What it means.** The run does not fail: left alone it finishes at the output's pace, which on a very large
-bucket can be hours or days.
-
-**What to do.**
-
-- With the default cap, grow the filesystem under the running process (a cloud disk resized and its
-  filesystem grown online) or free space on it: within seconds the cap rises and listing continues.
-- With `--spill-budget`, which is fixed, stop the run (Ctrl-C) and resume it with a larger one on a disk that
-  has the room: `swath resume DIR --spill-budget 200GiB`. A plain `swath resume DIR` keeps the recorded cap.
-- On an unattended run, `--spill-wait-timeout 30m` stops the run once listing has waited that long, exit 74,
-  resumable. The same test with `--spill-wait-timeout 10s`:
-
-  ```text
-    stopped: --spill-wait-timeout reached; 0 saved, 1,022,591 listed in 12.0s · 85,195 keys/s → sp
-    next: swath resume sp
-  swath: spill cap too small: listing has waited on the output for 12s: the spill cap cannot hold the rows listed ahead of it (spill 1.99 MiB, cap 2.00 MiB, free-space reserve 1.00 GiB); the output writes 43,825 rows/s; stopped by --spill-wait-timeout 10s: resume it with more disk or a larger --spill-budget (swath resume sp --spill-budget SIZE)
-  ```
-
-- A repeat listing of the same bucket spills far less when it starts from the previous dataset
-  ([warm start](resume-and-refresh.md#warm-start-for-repeat-listings)).
-- A part, the journal or the manifest that cannot be written because the filesystem or the quota is full
-  stops the run with `stopped: the disk is full`, exit 74: [The disk filled](troubleshooting.md#the-disk-filled-exit-74).
-  Another write failure, such as a read-only filesystem or a permission refused, is `failed`, exit 1.
-
-How much disk to plan for: [Disk sizing](size-a-run.md#disk-sizing).
-
-## Is the run stuck
+### Is the run stuck
 
 **What you see.** The objects stop rising and the rate reads 0. While every request fails, the rate gives way
 to `retrying:` and the cause. At half of `--stall-timeout` Swath warns. This run went through a local test
 server that stopped answering after a second and a half, with `--stall-timeout 1m` and
 `--progress --progress-interval 15s`:
 
+<!-- example: stall -->
 ```text
   listing · 743,000 objects · 3.04 TiB · 2.0s elapsed · 371,500 keys/s (avg 371,500) · 0 parts · 64 in flight · 887 API calls
   listing · 743,000 objects · 3.04 TiB · 18.0s elapsed · 0 keys/s (avg 41,278) · 0 parts · 64 in flight · 887 API calls
@@ -292,9 +122,11 @@ swath: stuck: no progress within the stall timeout (stuck_timeouts); every reque
 ```
 
 **What Swath does.** Rows listed or written, parts published and pages of entries answered count as
-progress; failed, throttled and hung requests do not, nor a service that answers only empty pages. After
+progress; failed, throttled and hung requests do not. A page that ends a chain counts. Of successive empty
+continuing pages, only the first 1,024 count toward progress. After
 `--stall-timeout` (10 minutes by default) without progress, Swath stops the run with exit 75 and writes every
-goroutine's stack to `DIR/.swath/stacks-stuck.txt`. The cause in the last line, in `DIR/error.json` and in the
+goroutine's stack to `DIR/.swath/stacks-stuck.txt` when it can write there. Otherwise follow the dump warning
+to the temporary file or stderr. The cause in the last line, in a dataset run’s `DIR/error.json` and in the
 report's `outcome.cause` says what kept rising: `stuck_throttle`,
 `stuck_timeouts`, `stuck_empty_chain` (the service answered only empty pages) or `stuck_no_rows`
 ([exit 75](reference/exit-codes.md)). A part published while requests hang counts too: above, the part at
@@ -313,4 +145,6 @@ report's `outcome.cause` says what kept rising: `stuck_throttle`,
 
 The objects can also keep rising while the parts stay flat and `part_age_ms` grows: one slow range at the start
 of the key space holds the output back. The run goes on listing ahead, spilling to disk, and writes its parts
-once that range answers; watch the disk ([short of disk](#disk)).
+once that range answers; watch the disk ([short of disk](guide/tune-a-run.md#disk)).
+
+[Recorded stall transcript](examples/testdata/evidence/large-runs/stall.txt)

@@ -1,140 +1,80 @@
-# Run large listings
+# Save a bucket listing
 
-This page lists a bucket of your own into a saved inventory, start to finish: the command, what it prints while
-it runs and when it ends, how to stop it, and where the result is. It assumes you have followed
-[Your first inventory](first-inventory.md) and can reach your store: its URL, credentials and permissions are on
-its [source page](sources/README.md).
+<a id="run-large-listings"></a>
 
-## The command
+Save the metadata for a bucket or one prefix to a local directory. You can inspect the result and total or query its rows after the listing account has disconnected.
 
-```bash
-swath list s3://bucket/prefix/ -o inventory --max-duration 6h
+## Before you begin
+
+Choose a source you have permission to list. The example uses two keys under `s3://bkt/logs/`. Substitute your bucket and prefix. For GCS use `gs://bucket/prefix/`, and for Azure Blob use `az://account/container/prefix/`. Find the address, credentials and permissions on [your source's page](sources/README.md).
+
+Choose a new or empty output directory on a disk with room for the Parquet parts and temporary sorting files. When listing a mounted filesystem, put the output outside the directory you list. For a large first run, [estimate the space from a pilot](size-a-run.md).
+
+<a id="the-command"></a>
+
+## 1. List the prefix with a deadline
+
+Swath reads listing metadata throughout the prefix. LIST requests can incur charges for the bucket owner, or for you if you enable requester pays. The command writes `inventory` for anyone with access to that directory. A Swath dataset contains sorted Parquet parts and a committing manifest in SeekParquet format, with a registered schema and Swath metadata. [Dataset profile](dataset.md)
+
+<!-- TestDocsBucketPages executes the bounded examples against local fixtures. -->
+<!-- save-prefix:begin -->
+```sh
+swath list s3://bkt/logs/ -o inventory --max-duration 6h
 ```
+<!-- save-prefix:end -->
 
-- `s3://bucket/prefix/` is what to list: a bucket, or a prefix in it. `gs://bucket/prefix/` and
-  `az://account/container/prefix/` work the same way.
-- `-o inventory` writes a Swath dataset, sorted Parquet parts and a `manifest.json` that commits them, to the
-  directory `inventory`. It must be new or empty: a non-empty one is refused (exit 2) unless you give
-  `--overwrite`, which replaces only a previous Swath dataset. Put it on a disk with room for the dataset and for
-  its spill, the temporary sorting data a sorted run writes there on its way
-  ([disk sizing](size-a-run.md#disk-sizing)). When you list a mounted filesystem, keep the directory outside the
-  tree you list.
-- `--max-duration 6h` stops the run if it is still going after six hours (exit 124); `swath resume` can
-  continue a dataset run of S3, GCS, flat-namespace Azure Blob or Vercel Blob (an Azure hierarchical
-  namespace is run again). There is no limit by default. Give one to every run you will not watch: it is the one stop for a
-  service that keeps returning rows without the listing ever finishing.
+Start with the provider's default worker count. The six-hour deadline bounds a service that keeps returning rows without ever finishing. The default has no deadline. At the deadline Swath exits 124. A plain resume keeps the recorded duration for the new attempt.
 
-The workers, memory and disk need no flag for a first run. For a bucket of hundreds of
-millions of objects, read [Size a run](size-a-run.md) first.
+<a id="while-it-runs"></a><a id="watching-a-run"></a>
 
-## While it runs
+On a terminal, watch the progress line on stderr. Parts can stay at zero while Swath lists keys ahead of the first part. In a log, request progress explicitly. [Watch a listing](watch-a-run.md#is-the-run-making-progress)
 
-On a terminal, Swath draws one progress line on stderr, redrawn every second:
+<a id="when-it-ends"></a>
 
-```text
-  listing · 1,441,002 objects · 51.6 TiB · 2.0s elapsed · 969,817 keys/s (avg 720,501) · 0 parts · 63 in flight · 1,510 API calls
+## 2. Inspect the committed result
+
+Read the verdict, source and coverage together. This projection reads the saved result on disk.
+
+<!-- inspect-prefix:begin -->
+```console
+$ swath show inventory | awk 'NR == 1 || $1 == "source" || $1 == "coverage"'
+inventory: complete
+  source    s3://bkt/logs/
+  coverage  nothing unreadable; no filters; no exclusions
 ```
+<!-- inspect-prefix:end -->
 
-It shows the objects listed and their bytes, the time and the rate, the Parquet parts written, then the
-requests in flight and the requests sent, and last an estimate of their cost when Swath knows the store's price
-(left out here). There is no percentage: a listing does not know its total in advance. On a large bucket
-`parts` can stay at 0 for a long time: Swath lists the whole key space at once, holds the rows that are not yet
-next in key order (on disk once its memory budget is full), and writes them out in order, much of it near the end of
-the run.
+A failure before listing, such as a missing bucket or access denied, can print only the cause (exit 1). If writing fails later, read the last error after the closing verdict. Restore write access and check whether the attempt can resume. [Failed publication](#failed-publication)
 
-When stderr is not a terminal (a log, a scheduler), add `--progress` to get the same line every 30 seconds.
-What each number means, the file `inventory/.swath/progress.json` and the signs of trouble are in
-[Watch and tune a run](watch-a-run.md).
+## Check it worked
 
-## When it ends
+Here the unfiltered listing reached the end of `logs/`. A key under a neighboring prefix belongs outside this result. A complete filtered listing covers only the recorded filters. A mounted filesystem listing can commit with unreadable entries and exit 3. Fix permissions and list again for complete coverage. [What a listing covers](results.md)
 
-The run ends with two closing lines on stderr. On a public prefix of 5,252 objects:
+<a id="limits-and-the-outcome-of-record"></a>
 
-```text
-  complete: 5,252 objects, 383 GiB in 0.9s → inventory (1 part, 121 KiB)
-  next: swath show inventory · swath du --from-dataset inventory
-```
+Readers open `manifest.json` and the parts it names under `data/`. The run also keeps its workspace under `.swath/`, normally writes `run.json`, and can write `cuts.txt` for a later listing. For a stop, consult this attempt's exit status and `error.json`. Add `--report FILE` at a fresh path outside the output directory to keep each attempt's report. [Exit status and outcome](reference/exit-codes.md#the-outcome-of-record)
 
-`complete` and exit code 0 mean the dataset is committed and covers the whole prefix. The directory now holds
-`data/` (the Parquet parts), `manifest.json`, `run.json` (the run report), `cuts.txt` (for the next listing,
-[below](#list-it-again)) and `.swath/` (the run's workspace, which readers ignore). `swath show inventory`
-prints the verdict, what was listed and when, and the coverage; [Query an inventory](query.md) reads the rows.
+<a id="more"></a>
 
-A run that stops early says why on its first closing line, and on the second what to run next:
+## Next
 
-| Closing line | Exit | What to do |
-|---|---|---|
-| `interrupted` | 129, 130, 143 | `swath resume inventory` ([below](#stop-it-and-continue)) |
-| `stopped: --max-duration reached` | 124 | `swath resume inventory`, which keeps the recorded deadline; `swath resume inventory --max-duration 0` lifts it |
-| `partial: N unreadable entries` (a mounted filesystem) | 3 | the dataset is committed without the entries that could not be read; fix their permissions and list again ([coverage](results.md#coverage-and-unreadable-entries)) |
+- <a id="stop-it-and-continue"></a><a id="stopping-and-resuming"></a>[Resume an interrupted listing](resume-and-refresh.md#resume-an-interrupted-run) after a signal or deadline.
+- <a id="list-it-again"></a><a id="overwrite-and-refresh"></a><a id="seeding-a-refresh-from-the-previous-dataset"></a>[Replace or seed a listing](guide/repeat-a-listing.md) or [schedule it](production.md).
+- <a id="sizing-a-run"></a><a id="disk"></a>[Size the disk](size-a-run.md#disk-sizing). <a id="memory"></a><a id="throttling"></a>[Tune memory and requests](guide/tune-a-run.md). <a id="cost"></a>[Estimate request cost](measurements/listing-runs.md#cost).
+- <a id="listing-every-version"></a>[List historical versions](all-versions.md). <a id="reading-the-output"></a>[Query the rows](query.md). <a id="verify-a-dataset"></a>[Verify a dataset](query.md#verify-a-dataset). <a id="known-limits"></a>[Check known limits](guide/known-limits.md).
+
+## To move: docs/troubleshooting.md
+
+### Failed publication
 
 A run that fails before listing starts, on a bucket that does not exist or access that is denied, prints one
 `swath:` line with the cause (exit 1). A run that fails later prints a `failed:` closing line first, then the
 `swath:` line; here the output directory's `data/` could not be written:
 
+<!-- example: publish-failure -->
 ```text
   failed: 5,252 objects, 383 GiB in 6.0s · 869 keys/s
 swath: encode: publish part 0: renameat .swath/parts/part-00000.parquet.claimed data/part-00000.parquet: permission denied
 ```
 
-[Troubleshooting](troubleshooting.md) has each message and its fix, and [Exit codes](reference/exit-codes.md)
-every code, the stuck run (75) and the full disk (74) among them.
-
-<a id="limits-and-the-outcome-of-record"></a>For a script, the exit code and a file in the directory are the
-outcome: `inventory/run.json` beside a committed dataset, else `inventory/error.json`, each with `class`,
-`exit_code` and `resumable`. `--report FILE` keeps a copy of each attempt's full report: give each attempt a
-new path outside the output directory ([Run report](reference/run-report.md)).
-
-## Stop it and continue
-
-Ctrl-C (SIGINT), SIGTERM, and closing the terminal (SIGHUP, unless the run is under `nohup`) stop the run
-cleanly: the parts already written stay, and `error.json` records the stop.
-
-```text
-  interrupted: 0 saved, 2,233,277 listed in 3.0s · 746,666 keys/s → inventory
-  next: swath resume inventory
-```
-
-`saved` counts the rows in written parts; rows listed but not yet saved may be listed again. To continue:
-
-```bash
-swath resume inventory
-```
-
-The resume replays the recorded command, keeps the saved parts and continues after them. `swath show inventory`
-says where a stopped run is. To start over instead, run the command again with `--overwrite`, or into a new
-directory. A run of a mounted filesystem or an Azure hierarchical namespace keeps no journal and
-cannot be resumed: run it again with `--overwrite`. What a resume keeps and when it is refused: [Stop, resume and refresh](resume-and-refresh.md).
-
-## List it again
-
-To refresh the inventory later, list into a new directory and pass the previous dataset as `--seed-from`:
-
-```bash
-swath list s3://bucket/prefix/ -o inventory-2 --seed-from inventory --max-duration 6h
-```
-
-The previous dataset must be of the same bucket and prefix (S3, GCS and flat-namespace Azure Blob; a mounted filesystem,
-an Azure hierarchical namespace, a folder walk or Vercel Blob takes none). It tells Swath how the keys are spread, so the run divides the work up front instead
-of finding it as it goes; the rows are the same
-([warm start](resume-and-refresh.md#warm-start-for-repeat-listings)). Keep the old directory until readers
-have moved to the new one. `--overwrite` replaces a dataset in place instead
-([overwrite and refresh](resume-and-refresh.md#overwrite-and-refresh)), and a nightly run under a supervisor is
-in [Run on a schedule](production.md).
-
-## More
-
-- <a id="sizing-a-run"></a><a id="disk"></a><a id="memory"></a><a id="cost"></a>[Size a run](size-a-run.md):
-  workers, disk, memory and the cost of requests.
-- <a id="watching-a-run"></a><a id="throttling"></a>[Watch and tune a run](watch-a-run.md): the progress line
-  and file, the closing lines, throttling, memory and disk, a stuck run.
-- <a id="stopping-and-resuming"></a><a id="overwrite-and-refresh"></a><a id="seeding-a-refresh-from-the-previous-dataset"></a>[Stop, resume and refresh](resume-and-refresh.md):
-  signals, `swath resume`, replacing an inventory and seeding a refresh.
-- [Run on a schedule](production.md): a nightly run under a supervisor, a dataset written to a bucket,
-  preemptible machines.
-- <a id="listing-every-version"></a>[List every version](all-versions.md): S3 versions and delete markers, GCS
-  generations, Azure Blob versions, snapshots and soft-deleted blobs.
-- <a id="reading-the-output"></a><a id="verify-a-dataset"></a>[Query an inventory](query.md): reading and
-  verifying the dataset a run writes.
-- <a id="known-limits"></a>[Known limits](troubleshooting.md#known-limits): platforms, power loss, live scans
-  and the scale measured so far.
+Restore write access to the dataset’s `data/` directory. Check this attempt’s `error.json` for `resumable: true` before resuming. [Recorded failure](examples/testdata/evidence/large-runs/publish-failure.txt)
