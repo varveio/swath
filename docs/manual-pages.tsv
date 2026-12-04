@@ -70,6 +70,7 @@ Use from Go	H	published	leaf	go/run-the-command.md
 Use from Go	H	published	leaf	go/write-a-listing.md
 Evidence and store implementers	M	published	model	measurements/listing-runs.md
 Evidence and store implementers	M	published	leaf	measurements/provider-runs.md
+Evidence and store implementers	M	published	leaf	measurements/local-runs.md
 Evidence and store implementers	H	published	leaf	sources/s3check.md
 Evidence and store implementers	H	published	leaf	guide/automate-s3check.md
 Evidence and store implementers	G	published	leaf	reference/s3check.md

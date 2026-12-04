@@ -10,7 +10,7 @@ terminal and a pipe, a binary name and a mode-000 subtree. Run these under an un
 Put an HTML comment of the form `<!-- example: save -->` immediately above a fence.
 Its ID selects a single record in the fixture's `cases` array. Use a new ID for each
 fence on the page. Every case must be used. Keep commands in the Markdown. A fixture
-provides setup and expectations.
+provides setup and expectations. Use the fixture’s `passages` array to check a restored evidence table or an exact quotation outside a fence.
 
 | Case field | Meaning |
 | --- | --- |
@@ -67,10 +67,10 @@ the old fence. An existing fence can gain a case before its page is edited by mo
 fingerprint into the case's `digest` field. The suite reports legacy fences separately.
 All published pages now use cases or generated comparisons. The harness retains the original
 fingerprint and word-allowance ledgers as migration baselines. Neither grants a current exception.
-The cutover checks reject any active legacy fence or allowance.
+The publication checks reject any active legacy fence or allowance.
 
 
-Package D owns the bucket examples in `docs/examples/bucket_pages_test.go`. `TestDocsBucketPages` runs the marked commands against isolated source and destination servers, interrupts a listing after a durable part and compares the recovered rows. The per-page JSON names the blocks. Additional per-page stream, status and endpoint expectations live in `testdata/bucket/`. These tests need store state and fault injection beyond the shell fixtures.
+`docs/examples/bucket_pages_test.go` holds the bucket examples. `TestDocsBucketPages` runs the marked commands against isolated source and destination servers, interrupts a listing after a durable part and compares the recovered rows. The per-page JSON names the blocks. Additional per-page stream, status and endpoint expectations live in `testdata/bucket/`. These tests need store state and fault injection beyond the shell fixtures.
 
 The copied-prefix case includes a valid, unlisted Parquet file. The selected manifest
 determines the total. For a sliced snapshot, use the existing refresh fixture that

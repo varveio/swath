@@ -61,4 +61,4 @@ A held-root result always has `Resumable == false`. Local listings keep no resum
 
 ## Next
 
-[Refresh a directory of this saved listing](refresh-a-prefix.md) or [stream rows from a path with ExampleList](../../command/example_test.go).
+[Refresh a directory of this saved listing](refresh-a-prefix.md) or [walk entries in batches](walk-a-source.md).

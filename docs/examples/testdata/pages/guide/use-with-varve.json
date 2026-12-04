@@ -1,10 +1,15 @@
 {
   "cases": [
     {
-      "id": "save",
+      "id": "make-file",
       "fixture": "empty",
       "requires": "bash",
-      "setup": "mkdir -p lab/runs/42\nprintf 'done\\n' >lab/runs/42/out.dat",
+      "exists": "lab/runs/42/out.dat"
+    },
+    {
+      "id": "save",
+      "fixture": "continue",
+      "requires": "bash",
       "exists": "listing/manifest.json",
       "stdout": "{{display}}  storage   1 part, 3.25 KiB of Parquet (schema swath/local-entries/v1)\n",
       "stderr": "  complete: 1 entry, 5 B in 0.3s → listing (1 part, 3.25 KiB)\n  next: swath show listing · swath du --from-dataset listing\n",

@@ -89,7 +89,7 @@ If another writer changed the selection, `errors.Is(err, refresh.ErrCurrentChang
 
 ## Check it worked
 
-The example reads `Current` again and checks it equals the candidate digest. New `reader.OpenDir` and `view.OpenDir` calls, the show command and saved-dataset totals now use that snapshot. Explicit digest reads can still open the initial and retained snapshots. A malformed pointer, missing target or mismatched digest fails the read without fallback.
+The example reads `Current` again and checks it equals the candidate digest. New `reader.Open`, `reader.OpenDir` and `view.OpenDir` calls, the show command and saved-dataset totals now use that snapshot. Explicit digest reads can still open the initial and retained snapshots. A malformed pointer, missing target or mismatched digest fails the read without fallback.
 
 ## Next
 

@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/varveio/swath/reader/du"
+	dutree "github.com/varveio/swath/reader/du/tree"
 	"github.com/varveio/swath/reader/listing"
 	"github.com/varveio/swath/source/local"
 )
@@ -71,6 +73,10 @@ func Example_summarize() {
 	ctx := context.Background()
 	media, cleanup := mediaDirectory()
 	defer cleanup()
+	stamp := time.Date(2026, 3, 20, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(filepath.Join(media, "logs", "a"), stamp, stamp); err != nil {
+		panic(err)
+	}
 	root, err := local.OpenDirectory(ctx, media)
 	if err != nil {
 		panic(err)
@@ -103,8 +109,26 @@ func Example_summarize() {
 	for _, t := range tally.Result() {
 		fmt.Printf("%q: %d file, %d apparent bytes\n", t.Prefix, t.Files, t.Size)
 	}
+	node := func(t du.Totals) dutree.Node {
+		return dutree.Node{Key: t.Prefix, Bytes: t.Size, Objects: t.Files,
+			Missing: t.SizeMissing, Newest: t.Newest, Children: 1}
+	}
+	totals := tally.Result()
+	t := &dutree.Tree{Total: node(totals[0]), Nodes: []dutree.Node{node(totals[1])}}
+	rows := dutree.Select(t, 10)
+	cost := dutree.Column{Heading: "cost/mo", Align: dutree.Right}
+	for _, r := range rows {
+		cost.Cells = append(cost.Cells, fmt.Sprintf("$%.2f", float64(r.Bytes)/(1<<30)*0.02))
+	}
+	err = dutree.Render(os.Stdout, dutree.Layout{Label: "media", Width: 80, Loc: time.UTC}, rows, cost)
+	if err != nil {
+		panic(err)
+	}
 	// Output:
 	// complete: true
 	// "": 1 file, 4 apparent bytes
 	// "logs/": 1 file, 4 apparent bytes
+	// size  objects  share              newest          cost/mo  path
+	//  4 B        1   100%  ██████████  2026-03-20 UTC    $0.00  media
+	//  4 B        1   100%  ██████████  2026-03-20        $0.00    logs/
 }

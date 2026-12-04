@@ -70,3 +70,15 @@ func TestDocsResumeExample(t *testing.T) {
 	sameParts(t, "documented resume", filepath.Join(work, "reference"), filepath.Join(work, "logs-inventory"))
 	docBlock(t, "commands/swath-resume.md", "resume-journal", "sh", "swath "+strings.Join(args, " ")+"\n")
 }
+
+func TestDocsInterruptedSummary(t *testing.T) {
+	r := inventory.Report{
+		Invocation: inventory.Invocation{Out: "inventory"},
+		Timings:    inventory.Timings{SessionMs: 2991},
+		Outcome:    inventory.Outcome{Status: inventory.StatusFailed, Class: inventory.ClassInterrupted, ExitCode: 130, Resumable: true},
+		Output:     inventory.Output{RowsFetched: 2_233_277},
+	}
+	var out bytes.Buffer
+	writeStats(&out, statsLines(&r, false, rowNouns(false, false), false), false, true)
+	docBlock(t, "resume-and-refresh.md", "interrupted-summary", "text", out.String())
+}

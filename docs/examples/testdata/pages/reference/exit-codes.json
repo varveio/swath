@@ -23,5 +23,8 @@
       "from": "outcome",
       "stream": "stdout"
     }
+  ],
+  "passages": [
+    "A crash records no outcome: no `swath: outcome` line with `-v`, no `outcome` event, no report."
   ]
 }

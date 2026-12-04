@@ -107,7 +107,7 @@ swath: warning: no progress for 30s (the run is stopped as stuck at 1m0s)
 
 A zero rate or `retrying:` can precede the warning halfway through `--stall-timeout` (default 10 minutes). Verification,
 rows, parts and advancing pages reset the clock, including the first 1,024 consecutive empty continuing
-pages per chain. [Read the progress file](../reference/progress.md).
+pages per chain. Failed, throttled and hung requests do not. [Read the progress file](../reference/progress.md).
 
 <!-- stall-outcome:begin -->
 ```text

@@ -32,7 +32,7 @@ Differs from AWS: Tigris stored a 1,025-byte key. Version and DeleteMarker eleme
 
 The community repository was archived on 2026-04-25. The pinned build returned an empty final page after a folder name while its keys remained, and after a common prefix at page size one.
 
-Differs from AWS: it refused empty, dot or dot-dot segments, names ending in a dot or two dots, and the 1,024-byte fixtures (400 `XMinioInvalidObjectName` or `XMinioInvalidResourceName`). `order-random` was judged without the 16 corpus keys MinIO refused. MinIO documents a 1,024-byte name limit and 255 per slash-separated segment (the long fixtures exceed that), and the Unix diagnostic “file access denied” for dot, dot-dot or slash path names. [Thresholds, read 2026-11-30](https://github.com/minio/docs/blob/main/source/operations/concepts/thresholds.rst)
+Differs from AWS: it refused empty, dot or dot-dot segments, names ending in a dot or two dots, and the 1,024-byte fixtures (400 `XMinioInvalidObjectName` or `XMinioInvalidResourceName`). `order-random` was judged without the 16 corpus keys MinIO refused. MinIO documents a 1,024-byte name limit and 255 for "each ``/`` separated segment of an object name". The long fixtures exceed that segment limit. Its documentation says "On Unix-like operating systems, objects with a path name of ``.``, ``..``, or ``/`` return an error of ``file access denied``." [Thresholds, read 2026-11-30](https://github.com/minio/docs/blob/main/source/operations/concepts/thresholds.rst)
 
 ### SILO
 
@@ -46,7 +46,7 @@ On 2026-11-29 checker `fca0386f` answered alike across four runs: 11, seven and 
 
 ### SeaweedFS
 
-On 4.56, `d//x` listed as `d/x`. Writing or deleting one spelling changes the other. Thirteen random keys became eleven others. The source says “NormalizeObjectKey normalizes object keys by removing duplicate slashes and converting backslashes.” The wiki documents the file/folder conflict behind 409. [Folding issue](https://github.com/seaweedfs/seaweedfs/issues/11908) · [Source, read 2026-11-30](https://github.com/seaweedfs/seaweedfs/blob/760f88e29488/weed/s3api/s3_constants/header.go) · [S3 API wiki, read 2026-11-30](https://github.com/seaweedfs/seaweedfs/wiki/Amazon-S3-API)
+On 4.56, `d//x` listed as `d/x`. Writing or deleting one spelling changes the other. Thirteen random keys became eleven others. The source says “NormalizeObjectKey normalizes object keys by removing duplicate slashes and converting backslashes.” The wiki lists "Same path for both a file and a folder" as "No" for SeaweedFS, accounting for the 409. [Folding issue](https://github.com/seaweedfs/seaweedfs/issues/11908) · [Source, read 2026-11-30](https://github.com/seaweedfs/seaweedfs/blob/760f88e29488/weed/s3api/s3_constants/header.go) · [S3 API wiki, read 2026-11-30](https://github.com/seaweedfs/seaweedfs/wiki/Amazon-S3-API)
 
 An empty 1,024-byte-key object returned 503 `ServiceUnavailable`: unjudged for `key-charset`, skipped for `long-key-bounds`. An invalid-UTF-8 prefix returned 500 `InternalError` while the check's prefix listed, skipping `prefix-invalid-utf8`. [Long keys](https://github.com/seaweedfs/seaweedfs/issues/13347) · [Invalid prefixes](https://github.com/seaweedfs/seaweedfs/issues/13348)
 

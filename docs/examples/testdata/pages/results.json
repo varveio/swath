@@ -1,27 +1,6 @@
 {
   "cases": [
     {
-      "id": "unreadable-total",
-      "fixture": "empty",
-      "requires": "linux",
-      "setup": "mkdir -p media/private\nprintf 'cut\\n' > media/notes.txt\nchmod 000 media/private",
-      "exit": 3,
-      "exists": "totals.tsv",
-      "stderr": "{{display}}  partial: 1 unreadable entry; 1 file, 1 directory, 4 B in 0.0s\n",
-      "bindings": [
-        {
-          "name": "elapsed",
-          "type": "elapsed",
-          "shown": "0.0s"
-        }
-      ]
-    },
-    {
-      "id": "unreadable-warning",
-      "from": "unreadable-total",
-      "stream": "stderr"
-    },
-    {
       "id": "filter",
       "fixture": "empty",
       "requires": "sh",
@@ -60,94 +39,6 @@
       "id": "coverage-fields",
       "from": "coverage-sql",
       "stream": "stdout"
-    },
-    {
-      "id": "unfiltered-coverage",
-      "fixture": "media",
-      "requires": "duckdb",
-      "setup": "swath list media -q -o inventory"
-    },
-    {
-      "id": "coverage-sql-rows",
-      "from": "unfiltered-coverage",
-      "stream": "stdout"
-    },
-    {
-      "id": "unreadable-table",
-      "evidence": "docs/examples/testdata/evidence/totals/unreadable-table.json"
-    },
-    {
-      "id": "unreadable-tree",
-      "evidence": "docs/examples/testdata/evidence/totals/unreadable-tree.json"
-    },
-    {
-      "id": "denied-table",
-      "fixture": "empty",
-      "requires": "linux",
-      "setup": "mkdir -p media/locked\nchmod 000 media/locked",
-      "exit": 3,
-      "stderr": "  0 B in 0 files · 4.00 KiB on disk\nswath: warning: unreadable entries:\n  locked: permission denied\n  partial: 1 unreadable entry; 0 files, 1 directory, 0 B in 0.0s\n",
-      "bindings": [
-        {
-          "name": "alloc",
-          "type": "size",
-          "shown": "4.00 KiB"
-        },
-        {
-          "name": "elapsed",
-          "type": "elapsed",
-          "shown": "0.0s"
-        }
-      ]
-    },
-    {
-      "id": "denied-rows",
-      "from": "denied-table",
-      "stream": "stdout"
-    },
-    {
-      "id": "denied-tree",
-      "fixture": "empty",
-      "requires": "linux",
-      "setup": "mkdir -p media/locked\nchmod 000 media/locked",
-      "exit": 3,
-      "tty": [
-        100,
-        24
-      ],
-      "no_color": true,
-      "shell": "bash",
-      "stdout": "size    files  share                        path\n 0 B !      0      -                        media\n 0 B !      0      -                          (1 more)\n  0 B in 0 files · 4.00 KiB on disk\n{{display}}",
-      "bindings": [
-        {
-          "name": "alloc",
-          "type": "size",
-          "shown": "4.00 KiB"
-        },
-        {
-          "name": "elapsed",
-          "type": "elapsed",
-          "shown": "0.0s"
-        }
-      ]
-    },
-    {
-      "id": "denied-warning",
-      "from": "denied-tree",
-      "stream": "stdout"
-    },
-    {
-      "id": "denied-quiet",
-      "fixture": "empty",
-      "requires": "linux",
-      "setup": "mkdir -p media/locked\nchmod 000 media/locked",
-      "exit": 3,
-      "exists": "partial.jsonl"
-    },
-    {
-      "id": "quiet-warning",
-      "from": "denied-quiet",
-      "stream": "stderr"
     }
   ]
 }

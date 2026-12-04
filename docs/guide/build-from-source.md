@@ -29,9 +29,11 @@ The following command writes or replaces the executable named `swath` in the che
 ```
 <!-- build-lister:end -->
 
+To reproduce the release version stamp from the `v0.4.0` checkout, run `SWATH_VERSION=0.4.0 ./build.sh`.
+
 Go uses `TMPDIR` for working files (normally `/tmp` on Linux). If a small temporary filesystem fills and the build reports `no space left on device`, choose an existing writable directory on a disk with a few GB free. Set `TMPDIR` to that directory and `GOCACHE` to a cache directory on the same disk, then repeat the build.
 
-One tester ran the build with both directories on disk. The recorded invocation was `TMPDIR=/path/on/disk GOCACHE=/path/on/disk/.gocache ./build.sh -o swath`. It took under 4 minutes and the cache grew to about 850 MB. The machine, date, revision and starting cache contents were not recorded in the [original build note](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/install.md#build-from-source).
+See the [recorded build time and cache size](../measurements/local-runs.md#build-cache).
 
 ## 3. Install the executable
 

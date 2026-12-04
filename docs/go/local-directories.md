@@ -41,7 +41,7 @@ A directory named `logs` answers with key `logs/`. A symbolic link at the final 
 | Condition | Page through this place | Lookup |
 | --- | --- | --- |
 | Missing name | `listing.ErrNotFound` | Absent on `ENOENT`, or `ENOTDIR` on a component known to be a nonlink. |
-| Nondirectory or symbolic link on the path | `listing.ErrNotDirectory` | A nonlink file on the way proves absence; a link on the way leaves the result unknown. |
+| Nondirectory or symbolic link on the path | `listing.ErrNotDirectory` | A nonlink file on the way proves absence; a link on the way leaves the result unknown with reason `listing.ErrNotDirectory`. |
 | Another device or volume on the way | `listing.ErrOtherDevice` | Unknown with the same reason. |
 | Access denied, overlong system name, I/O failure | `listing.ErrAuth`, `ErrUnsupported`, `ErrUnavailable` respectively | Unknown with the corresponding reason. |
 

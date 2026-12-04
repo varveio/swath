@@ -88,6 +88,8 @@ The TSV run's last listing page came at 143 s. One ordered drain of the spill in
 took 477 s, 77 % of the run. Parquet's last page came at 157 s and its tail took 73 s on
 32 segment workers. Requests in flight averaged 358 for TSV, 996 for Parquet and 1,532 for the count. [Text output drain (#633)](https://github.com/varveio/swath/issues/633)
 
+The billion-object sorted run used about 30 bytes per row of spill; 23–30 bytes per object of Parquet covered the NOAA and Sentinel COGs runs at the default part size.
+
 A count writes no dataset or spill to disk. A sorted run's memory depends on `--sort-buffer`,
 `--workers` and the encoders. These timed runs give no measurements for other bucket sizes.
 For your own bucket, measure peak RSS on a representative prefix. Sorted Parquet also
@@ -103,17 +105,68 @@ of the rows were ahead of the output. Spill peaked at 18 to 22 bytes per row, ab
 size of the Parquet output. The record gives no common elapsed time, host configuration
 or worker count for those completed listings. [Production spill measurements](../internals/measurements.md#spill-at-billion-scale-and-a-spill-cap-too-small-2026-11-13)
 
-The sizing guide also uses three measurements from fixtures. With a fake at 50 ms on
-2026-11-07, the median share of rows ahead of the output at peak over 64 lists of 20M keys
-or more was 71 % at 64 workers and [94 % at 256 workers](../internals/measurements.md#workers-one-core-and-the-study-harness-through-the-fake).
-The 53.2 bytes per row came from delta+zstd spill
-frames with `idc-open-data` keys and a synthetic payload with random MD5 ETags.
-[Sorted runs on the fake](../internals/measurements.md#engine-campaign-2026-11-07-prod-key-lists-through-a-fake-at-50-ms) · [Spill frame benchmark](../internals/measurements.md#delta-coded-spill-frames)
+[Fixture measurements](local-runs.md#workers-and-spill) give the row fractions and spill sizes used in the sizing example.
 
-The sizing guide's sample, recorded in the repository on 2026-11-17, gives
-64,380,928 bytes peak RSS, 23.62966488956588 output bytes per row and zero peak spill for 5,252 objects under
-`s3://noaa-gestofs-pds/stofs_2d_glo.20230113/`. The transcript omits the run date and build.
-[Original sample](https://github.com/varveio/swath/blob/ea5c99b22b1ca93e945df14db848925749fc2008/docs/size-a-run.md#measure-a-prefix-of-your-own) · [Measure a prefix of your own](../size-a-run.md#measure-a-prefix-of-your-own)
+## NOAA prefix and interrupted runs
+
+The [manifest, bounds and version rows](../examples/testdata/evidence/listing-runs/noaa-manifest.md) record the anonymous us-east-1 day prefix, its digest and the related local and filtered examples. The [terminal tree](../examples/testdata/evidence/totals/noaa-tree.txt) shows 5,252 objects and 383 GiB at 100 columns by 24 lines. Its run date and build are unknown.
+
+| Run | Conditions | Observation |
+|---|---|---|
+| [Sizing pilot](../examples/testdata/evidence/large-runs/sizing-pilot.txt) | Anonymous day prefix, us-east-1, archived 2026-11-17. Host, build and run date unknown. | 5,252 objects, 383 GiB, one 121 KiB part in 1.0 s. Peak RSS 64,380,928 bytes, 23.62966488956588 output bytes per row, zero peak spill. |
+| [Five-second deadline](../examples/testdata/evidence/large-runs/five-second-list.txt) | Anonymous whole bucket in us-east-1, 150-column terminal. | At three seconds: 2,026,002 objects, 69.2 TiB, 64 requests in flight and 2,095 calls. At the deadline: 3,603,746 listed, zero saved. |
+| [Two-second sample](../examples/testdata/evidence/large-runs/two-second-sample.txt) | Separate terminal sample. | 1,441,002 objects, 51.6 TiB, zero parts. |
+| [Completed prefix](../examples/testdata/evidence/large-runs/complete-prefix.txt) | Anonymous day prefix in us-east-1. | 5,252 rows, 32 HTTP attempts, zero throttles, peak RSS 63,320,064 bytes, 968 ms wall time (1.0 s displayed). |
+| [Deadline and resume](../examples/testdata/evidence/large-runs/resume-prefix.txt) | 2026-11-17 12:04:05 UTC, two requests/s, one-second part interval, 11-second deadline. | Exit 124 with 2,033 rows in two parts. After lifting the deadline: 5,252 rows including the saved rows, four parts, 128 KiB, 383 GiB of objects. |
+
+<details>
+<summary>Recorded commands and terminal output</summary>
+
+<!-- example: sizing-pilot -->
+```sh
+swath list s3://noaa-gestofs-pds/stofs_2d_glo.20230113/ -o sample --anonymous --s3-region us-east-1 \
+  --report sample.json
+jq '{peak_rss_bytes: .process.peak_rss_bytes,
+     bytes_per_row: (.output.output_bytes / .output.rows_committed),
+     spill_peak_bytes: .diagnostics.resources.spill.peak_bytes}' sample.json
+```
+
+<!-- example: five-second-list -->
+```sh
+swath list s3://noaa-gestofs-pds/ --anonymous --s3-region us-east-1 -o noaa-all --max-duration 5s
+```
+
+<!-- example: two-second-sample -->
+```text
+  listing · 1,441,002 objects · 51.6 TiB · 2.0s elapsed · 969,817 keys/s (avg 720,501) · 0 parts · 63 in flight · 1,510 API calls
+```
+
+<!-- example: complete-prefix -->
+```text
+  complete: 5,252 objects, 383 GiB in 1.0s → stofs (1 part, 121 KiB)
+  next: swath show stofs · swath du --from-dataset stofs
+```
+
+<!-- example: resume-prefix -->
+```text
+  complete: 5,252 objects (2,033 from earlier attempts), 383 GiB in 4.0s · 795 keys/s → noaa (4 parts, 128 KiB)
+  next: swath show noaa · swath du --from-dataset noaa
+```
+
+For the original 5,252-object NOAA prefix, the recorded seeded run used six counted cuts and seven requests versus 32 without a seed. See the commands, source, output, timings and report excerpt in the [recorded repeat listing](../examples/testdata/evidence/large-runs/seeded-repeat.txt).
+
+<!-- example: seeded-repeat -->
+```text
+{
+  "path": "noaa",
+  "source": "dataset",
+  "cuts": 6,
+  "counted": true,
+  "cuts_file": "read"
+}
+```
+
+</details>
 
 ## Cost
 

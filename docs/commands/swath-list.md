@@ -380,6 +380,10 @@ and its own credentials. See
 
 <!-- flags:end -->
 
+## Dataset destinations
+
+A directory destination receives the dataset; a fresh S3, GCS or Azure Blob destination prefix also needs a local `--work-dir` for spill and run metadata. Only supported dataset runs can resume. A destination whose final component ends in `.parquet` (case-insensitive) is refused unless you add a trailing separator to select a directory explicitly. This applies to local and bucket destinations and to the directory named by `swath resume`. A file or device such as `/dev/null` cannot be a dataset directory (exit 2): rows to stdout need no `-o`, and `swath du` counts without writing. [Write a dataset to a bucket](../guide/write-to-a-bucket.md#writing-to-a-bucket).
+
 ## Examples
 
 In a directory named `media` with a four-byte file named `clip` and an empty subdirectory,

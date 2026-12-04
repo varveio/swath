@@ -4,7 +4,7 @@ Compare directories at different depths or apply a new filter without walking th
 
 ## Before you begin
 
-Use a committed [Swath dataset](../dataset.md) in a local directory. Follow [Your first inventory](../first-inventory.md) to make `media-inventory` beside `media`. Start with a new destination. Saving over an existing dataset requires `--overwrite` and replaces it.
+Use a committed [Swath dataset](../dataset.md) in a local directory. Follow [Your first inventory](../first-inventory.md) to make `media-inventory` beside `media`.
 
 A dataset URL is refused by `--from-dataset` (exit 2). Copy its committed manifest and the parts it names to the same relative paths locally, or [query the initial committed parts](../query.md). For a refreshed local dataset Swath follows `CURRENT` and reads the selected row ranges.
 
@@ -85,7 +85,7 @@ stderr> swath: 1 entry could not be read when the dataset was listed: the totals
 
 Hard links count once when the dataset records their identity. Use `-l` for every name. A names-only listing records no lengths, blocks or link counts. Windows stat-tier listings from before 0.4.1 without blocks fall back to lengths when read. If filters remove every row of such a stat-tier listing, the inferred primary figure can remain `allocated_bytes` even though the live run reported `size`. See [File size and space on disk](../concepts/sizes.md).
 
-You can change depth, filters, totals options, format, header and terminal reporting (`-v`, `-q`, `--color`, `--log-format`, `--no-progress`, `--no-stats`). Relative modification times count back from the new invocation. Provider, credential, performance, limit and report options that configure a live listing are refused by name, as is `--all-versions`. Options requiring a missing column (`--allocated`, `--count-links`, `--storage-class`) are refused. An interrupted run directory is refused (exit 2) and points you to `swath show` and `swath resume`. Parts inconsistent with the schema give exit 1.
+See [saved-listing options and refusals](../commands/swath-du.md#saved-listing-options).
 
 To see the whole listing in the terminal tree, omit the depth and format options.
 

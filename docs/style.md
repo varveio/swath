@@ -8,14 +8,12 @@ that affects the rows their program returns.
 
 ## Page kinds
 
-Choose one job per page. The manifest lists the leaves in navigation order, with a model
-for each kind. Mark each manual page published. Its source, sidebar entry and fixtures share the same path. A model needs independent reader review.
+Choose one job per page. The manifest lists the leaves in navigation order, with an example for each kind. Add a published row with the navigation group, kind and Markdown path. The site builds the sidebar from these rows.
 [Manual pages](manual-pages.tsv)
 
-Use the [package writer brief](ops/dev/manual-writer-brief.md) for fixture paths,
-route aliases and requests to another owner.
+Create the page under `docs/` and its fixture at `docs/examples/testdata/pages/<page>.json`, mirroring subdirectories. For a moved page or heading, keep the old fragment beside a link and update the destination in the [route ledger](testdata/legacy-routes.tsv). Verify both addresses against the built site.
 
-| Kind | Normal prose target | Upper bound | Model under `docs/` |
+| Kind | Normal prose target | Upper bound | Example under `docs/` |
 | --- | --- | --- | --- |
 | I · Index | 150–200 | 300 | `library.md` |
 | T · Getting started | 450–600 | 1,200 | `first-inventory.md` |
@@ -233,8 +231,7 @@ with evidence from that service.
 ## Information ownership
 
 Give each detailed fact one owner. Elsewhere give the immediate consequence and link to
-the owner. Use the [topic ownership matrix](ops/dev/manual-rework-plan.md#who-owns-each-idea)
-when splitting an existing page. Keep version history with the rule that changed. Use the
+the owner. Use the table below when splitting an existing page. Keep version history with the rule that changed. Use the
 published title in navigation and command references. Link new readers directly to
 published guidance.
 
@@ -270,7 +267,7 @@ The site check compares the actual HTML pages with the manifest. Every page must
 Preserve an old bookmark beside a link to its new owner. The legacy route fixture maps
 that bookmark to its destination on the website. Link directly to the owner in new text.
 
-The docs tier runs the built command against the displayed source. Mark new fences and
+Execute every runnable example as printed. For historical output, copy the evidence verbatim and compare it with a digest-pinned receipt. For Go excerpts and generated text, compare with the executable Example or the actual producer. Mark new fences and
 put cases in the fixture named for the page. Use the media tree for local examples and a
 sibling directory for the result. Connect each separate output fence to its producer.
 The [example fixture conventions](examples/testdata/README.md) give the marker, streams,

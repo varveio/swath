@@ -79,6 +79,8 @@ The checker signs with SigV4 using the AWS SDK's default credentials chain, incl
 <a id="run"></a>
 <a id="what-it-does-to-the-buckets"></a>
 
+<a id="the-checks"></a><a id="run-it-in-ci"></a>
+
 ## 2. Run the checks
 
 Use empty buckets without Object Lock, replication or event notifications. The scratch buckets’ account can incur charges for requests and retained data. Replication can copy the fixtures, notifications can disclose the writes, and retention can prevent deletion. Keep the journal on persistent disk until cleanup succeeds. If the process dies, use the journal with the cleanup command before retiring the runner. Ctrl-C starts cleanup. A second Ctrl-C ends the process and leaves the journal for recovery.
@@ -136,6 +138,10 @@ Add `--costly` to include fixtures of 1,001 and 500 objects (about 1,500 more PU
 
 <a id="dispute-a-finding"></a>
 
+<a id="read-the-output"></a><a id="verdicts-and-severities"></a><a id="exit-status"></a><a id="the-receipt-and-the-report"></a><a id="what-a-pass-means"></a>
+
+[Look up checks, verdicts and exit status](../reference/s3check.md#the-checks) and [compare the recorded results](s3-compatible.md#how-these-results-are-produced).
+
 ## 3. Inspect the receipt
 
 Use the printed report command to read the local receipt offline. Check the selection, findings and cleanup state. Review the receipt for identifying information before sharing it. For a disputed finding, select the check by ID with `--only` and use `--keep` to leave its fixture in the bucket. Send the report's signed curl request under the **new** prefix, then run the printed cleanup command. To check the rule, repeat on two AWS scratch buckets under the same precautions. If AWS answers the same way, supply both reviewed receipts in an [issue](https://github.com/varveio/swath/issues). If the documented rule is wrong, supply the AWS page.
@@ -160,9 +166,8 @@ its report: ./swath-s3check report swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e
 
 Restore delete permissions and run the **printed** cleanup command with the same endpoint, buckets and journal. Confirm the cleanup succeeds before discarding the journal. By default it is named `swath-s3check-STAMP-RANDOM.journal` in the working directory. Use `--journal FILE` to choose another location.
 
+<a id="send-results-or-a-correction"></a>
+
 ## Next
 
-- <a id="read-the-output"></a>[Read the output](../reference/s3check.md#read-the-output) and <a id="verdicts-and-severities"></a>[interpret verdicts and severities](../reference/s3check.md#verdicts-and-severities).
-- <a id="exit-status"></a>[Look up an exit status](../reference/s3check.md#exit-status) or <a id="the-receipt-and-the-report"></a>[inspect the receipt and report](../reference/s3check.md#the-receipt-and-the-report).
-- <a id="the-checks"></a>[Find a check](../reference/s3check.md#the-checks) or <a id="run-it-in-ci"></a>[run the checker in CI](../guide/automate-s3check.md#run-it-in-ci).
-- <a id="what-a-pass-means"></a>[Interpret a pass](s3-compatible.md#how-these-results-are-produced) or <a id="send-results-or-a-correction"></a>[send results or a correction](s3-compatible.md#corrections-and-retests).
+[Run the checker in CI](../guide/automate-s3check.md#run-it-in-ci) or [send results or a correction](s3-compatible.md#corrections-and-retests).

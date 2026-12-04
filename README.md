@@ -90,7 +90,7 @@ The [field guide](https://swath.varve.io/field-guide/) follows the 2026-11-15 NO
 - [Run a large listing](docs/running.md), including stopping and resuming.
 - [Choose a source](docs/sources/README.md): Amazon S3 and S3-compatible stores, Google Cloud Storage, Azure Blob Storage, Vercel Blob, and local or mounted filesystems.
 - [Use Swath from Go](docs/library.md). The experimental `github.com/varveio/swath/source` package opens a directory or an address with the providers you import. Page, look up and walk entries within your process.
-- [Check an S3 implementation’s listing](docs/sources/s3check.md) with `swath-s3check` in the `swath-tools` archives from 0.5.0.
+- [Check an S3 implementation’s listing](docs/sources/s3check.md) with `swath-s3check` in the `swath-tools` archives from 0.5.0-rc.2.
 
 To work on Swath, read the [contributor documentation](docs/internals/README.md) and
 [CONTRIBUTING.md](CONTRIBUTING.md). [Apache-2.0](LICENSE); Swath is by [Varve](https://varve.io).

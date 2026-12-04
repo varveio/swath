@@ -1,4 +1,4 @@
-# Frozen Package 0 legacy fences (page, language:SHA-256), one row per occurrence.
+# Frozen pre-rework baseline legacy fences (page, language:SHA-256), one row per occurrence.
 all-versions.md	bash:7a6e4812a1eece13c82e6f476dee3479e8f7c6e62e7860f5c173ad3a56030cb1
 commands/swath-completion.md	bash:6afc9bda7202c564ac86a0544e7cb741e3ad4d681f89a092d93cc96b2bf8d16e
 commands/swath-completion.md	bash:114cdf8af25aa4dd9390984cbc7afa19ad8714f90d5756162a227bd4b70e1d5b

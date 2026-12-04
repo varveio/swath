@@ -249,6 +249,8 @@ stderr> swath: --part-size is fixed for the run and cannot change on resume
 stderr> See 'swath resume --help'.
 ```
 
+For an interrupted local listing, resume exits 2 and points to the saved status and restart instructions. [Example with a stopped directory](swath-show.md#examples).
+
 ## Exit status
 
 The codes of [`swath list`](swath-list.md#exit-status). 2 also when the directory holds no interrupted run, or

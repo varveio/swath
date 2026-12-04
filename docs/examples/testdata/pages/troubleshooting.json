@@ -103,5 +103,8 @@
       "id": "publish-failure",
       "evidence": "docs/examples/testdata/evidence/large-runs/publish-failure.json"
     }
+  ],
+  "passages": [
+    "cannot resume: region was us-east-1, now eu-west-1 (start over with swath list --overwrite, or resume with the original settings)"
   ]
 }

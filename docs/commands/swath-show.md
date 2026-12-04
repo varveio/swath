@@ -89,6 +89,24 @@ For an interrupted local listing the stop line can say `deadline: --max-duration
 `swath list SOURCE -o DIR --overwrite` remedy to start again. If a process died before
 recording an outcome, the stop line says `not recorded (a killed run records nothing)`.
 
+<!-- example: stopped-local -->
+```console
+$ swath show photos-inventory
+photos-inventory: interrupted run, not resumable
+  started   2026-11-15 20:04:35 UTC
+  stopped   deadline: --max-duration reached
+  resume    none: it kept no journal (a local listing keeps none)
+  next      swath list SOURCE -o photos-inventory --overwrite lists it again from the start
+```
+
+Resuming this directory exits 2.
+
+<!-- example: resume-local -->
+```console
+$ swath resume photos-inventory
+stderr> swath: nothing to resume: the interrupted run kept no journal (swath show photos-inventory prints its status)
+```
+
 To inspect a journaled run after three published parts, print its header and three part records.
 
 <!-- show-journal:begin -->

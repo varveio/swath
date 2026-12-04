@@ -1,5 +1,6 @@
 {
   "generated": [
+    "interrupted-summary",
     "inspect-stop",
     "fixed-option",
     "fixed-part-size",
@@ -7,10 +8,5 @@
     "resume-result",
     "complete-again"
   ],
-  "cases": [
-    {
-      "id": "resume-prefix",
-      "evidence": "docs/examples/testdata/evidence/large-runs/resume-prefix.json"
-    }
-  ]
+  "cases": []
 }

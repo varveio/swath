@@ -63,7 +63,7 @@
         24
       ],
       "shell": "bash",
-      "stdout": "swath: totals of the dataset media-inventory, not a live listing: {{workdir}}/media as listed 2026-12-01 10:01:03 UTC (0 seconds ago); complete; filtered: one_file_system\nsize  files  dirs  newest (UTC)         path\n16 B      2     2  2026-12-04 10:00:00  media-inventory (total)\n{{display}}",
+      "stdout": "swath: totals of the dataset media-inventory, not a live listing: {{workdir}}/media as listed 2026-12-01 10:01:03 UTC (0 seconds ago); complete; filtered: one_file_system\n{{display}}",
       "bindings": [
         {
           "name": "finished",

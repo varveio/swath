@@ -51,7 +51,7 @@ func Pages(root string) ([]Page, error) {
 		seen[p.Path] = true
 		if p.Model {
 			if models[p.Kind] {
-				return nil, fmt.Errorf("two model pages for kind %s", p.Kind)
+				return nil, fmt.Errorf("two example pages for kind %s", p.Kind)
 			}
 			models[p.Kind] = true
 		}

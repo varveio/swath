@@ -11,6 +11,33 @@
     {
       "id": "sentinel-64",
       "evidence": "docs/examples/testdata/evidence/listing-runs/sentinel-64.json"
+    },
+    {
+      "id": "sizing-pilot",
+      "evidence": "docs/examples/testdata/evidence/large-runs/sizing-pilot.json"
+    },
+    {
+      "id": "five-second-list",
+      "evidence": "docs/examples/testdata/evidence/large-runs/five-second-list.json"
+    },
+    {
+      "id": "two-second-sample",
+      "evidence": "docs/examples/testdata/evidence/large-runs/two-second-sample.json"
+    },
+    {
+      "id": "complete-prefix",
+      "evidence": "docs/examples/testdata/evidence/large-runs/complete-prefix.json"
+    },
+    {
+      "id": "resume-prefix",
+      "evidence": "docs/examples/testdata/evidence/large-runs/resume-prefix.json"
+    },
+    {
+      "id": "seeded-repeat",
+      "evidence": "docs/examples/testdata/evidence/large-runs/seeded-repeat.json"
     }
+  ],
+  "passages": [
+    "about 30 bytes per row of spill; 23–30 bytes per object"
   ]
 }

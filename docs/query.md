@@ -35,7 +35,7 @@ media-inventory: complete
 
 ## 2. Read the initial manifest's files
 
-If `CURRENT` exists, a snapshot-aware reader must resolve it and honor each selected row range. Reading whole files can bring back a removed name or count rows twice. A malformed pointer stops the read. Before the initial manifest commits, loose parts can look like a successful partial query. In a bucket the parts are under `data/RUN/ATTEMPT/`. A copied or remote dataset can hold unlisted parts from other attempts. A glob works only if it selects exactly the nonempty initial manifest’s files, with no extra parts. [Manifest and publication](format/manifest.md).
+A refreshed snapshot can select slices of a part. Read it with a snapshot-aware reader. For an initial dataset, use the files named by its committed manifest. A glob is safe only if it selects exactly the files in a nonempty initial manifest. [Manifest and publication](format/manifest.md).
 
 This Bash command checks for a pointer (including a dangling symlink), handles an empty committed listing and passes only the manifest's paths to DuckDB. The first query sorts ties by raw key. The second counts rows by kind, excluding directory lengths from the byte sum. Run it on the initial local directory you just checked.
 
@@ -80,44 +80,13 @@ The photo is 12 bytes. The two four-byte names refer to one file. SQL counts bot
 
 <a id="reading-text-rows-in-duckdb"></a>
 
-### Read a text export
+For TSV and JSONL, [read a text export with DuckDB](reference/text-rows.md#read-a-text-export).
 
-For a JSONL export, DuckDB infers column types. If every row has null in one column, the inferred type can be JSON. Specify its type when filtering. For example, read a local `rows.jsonl` export containing `key` and `size`, keeping the base64 companion so a non-UTF-8 name survives.
-
-<!-- example: jsonl -->
-```bash
-duckdb -csv -nullvalue NULL -c "
-  SELECT key, key_base64, size FROM read_json('rows.jsonl')
-  ORDER BY size DESC, key;"
-```
-
-For a `rows.tsv` export of the same columns, disable quoting, name the tab delimiter and null marker, and undo Swath's escapes after splitting fields. This query reads a two-column export even when a name contains a literal backslash or tab.
-
-<!-- example: text -->
-```bash
-duckdb -csv -c "
-  CREATE MACRO swath_unescape(s) AS
-    array_to_string(list_transform(string_split(s, '\\\\'),
-      lambda p: replace(replace(replace(p, '\t', chr(9)), '\n', chr(10)), '\r', chr(13))), '\\');
-  SELECT swath_unescape(key) AS name, size
-  FROM read_csv('rows.tsv', delim = '\t', quote = '', escape = '',
-                nullstr = '\N', header = true, types = {'key': 'VARCHAR', 'size': 'BIGINT'})
-  ORDER BY size DESC, key;"
-```
-
-The macro leaves `\xHH` byte escapes in the text. In SQL, `contains(replace(key, '\\', ''), '\x')` detects those escapes before unescaping. Use JSONL's base64 companion for invalid UTF-8, or keep the exact binary Parquet column. [Text row formats](reference/text-rows.md).
-
-### A version ID of "null"
-
-The earlier DuckDB example saved the same public NOAA prefix anonymously in `us-east-1` with
-`--all-versions` to `versions/`. It read the first three rows in physical order. The bucket had
-no versioning. Each of the three names ending in `fcst.61.nc`, `fcst.62.nc` and `fcst.63.nc`
-had one version, with literal version ID `"null"`, latest true and delete marker false.
-[Original command, query and complete rows](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/dataset.md#L336-L362).
+[Compare the version columns with the recorded NOAA rows](measurements/listing-runs.md#noaa-prefix-and-interrupted-runs).
 
 ## Next
 
 - <a id="pandas-and-spark"></a>[Load these rows into a data frame](guide/read-in-python-or-spark.md).
 - <a id="verify-a-dataset"></a>[Verify a copied listing](guide/verify-a-copy.md).
-- [Read a refreshed listing with a snapshot-aware reader](../reader/README.md#the-inventory-view).
+- [Read the selected rows of a refreshed listing](format/manifest.md).
 - [Use a listing with Varve](guide/use-with-varve.md).

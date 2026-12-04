@@ -242,11 +242,11 @@ jobs:
         if: steps.runtimes.outputs.duckdb == 'true'
         run: &install-duckdb |
           set -euo pipefail
-          curl -fsSL https://github.com/duckdb/duckdb/releases/download/v2.0.0/duckdb-cli-linux-amd64.tar.gz -o /tmp/duckdb.tar.gz
-          echo "c6507206baf7793c6013dbd82368469a45f20dc0e17a6f92f204602f652ed2bc  /tmp/duckdb.tar.gz" | sha256sum --check -
-          mkdir -p /tmp/duckdb
-          tar -xzf /tmp/duckdb.tar.gz -C /tmp/duckdb
-          sudo install /tmp/duckdb/duckdb /usr/local/bin/duckdb
+          curl -fsSL https://github.com/duckdb/duckdb/releases/download/v2.0.0/duckdb-cli-linux-amd64.tar.gz -o "$RUNNER_TEMP/duckdb.tar.gz"
+          echo "c6507206baf7793c6013dbd82368469a45f20dc0e17a6f92f204602f652ed2bc  $RUNNER_TEMP/duckdb.tar.gz" | sha256sum --check -
+          mkdir -p "$RUNNER_TEMP/duckdb"
+          tar -xzf "$RUNNER_TEMP/duckdb.tar.gz" -C "$RUNNER_TEMP/duckdb"
+          sudo install "$RUNNER_TEMP/duckdb/duckdb" /usr/local/bin/duckdb
           duckdb --version
 
       - name: Tests that read docs/ (TestDocs*)

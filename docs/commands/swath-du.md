@@ -345,6 +345,10 @@ sizes) with exit 2.
 
 <!-- flags:end -->
 
+## Saved listing options
+
+You can change depth, filters, totals options, format, header and terminal reporting (`-v`, `-q`, `--color`, `--log-format`, `--no-progress`, `--no-stats`). Relative modification times count back from the new invocation. Provider, credential, performance, limit and report options that configure a live listing are refused by name, as is `--all-versions`. Options requiring a missing column (`--allocated`, `--count-links`, `--storage-class`) are refused. An interrupted run directory is refused (exit 2) and points you to `swath show` and `swath resume`. Parts inconsistent with the schema give exit 1.
+
 ## The view
 
 On a terminal Swath opens the largest children first, at any depth, and keeps the header and
@@ -416,6 +420,89 @@ stderr> swath: totals: more than 1 distinct prefixes at depth 1 (lower --depth, 
 ```
 
 See [filters before counting](../totals.md#filters-before-counting).
+
+## Unreadable directories
+
+For example, if `media/private` cannot be opened, the other totals still go to the output file. This command writes or replaces `totals.tsv` and exits 3 in that case.
+
+<!-- example: unreadable-total -->
+```bash
+swath du --apparent-size -d 1 media > totals.tsv
+```
+
+<!-- example: unreadable-warning -->
+```text
+swath: warning: unreadable entries:
+  private: permission denied
+```
+
+In this recorded listing, the account could see the directory named `private/` but could not enter it. The total includes that directory. Its children are missing.
+
+<!-- example: unreadable-table -->
+```text
+$ swath du -d 1 media
+ on disk  files  dirs  newest (CET)         path
+ 788 KiB      2     0  2026-11-02 10:30:00  archive/
+6.12 MiB      3     2  2026-11-02 10:30:00  photos/
+       -      -     -  -                    private/
+29.6 MiB      1     0  2026-11-02 10:30:00  videos/
+36.5 MiB      6     6  2026-11-02 10:30:00  media (total)
+  36.5 MiB on disk in 6 files · 100 MiB of data
+swath: warning: unreadable entries:
+  private: permission denied
+  partial: 1 unreadable entry; 6 files, 6 directories, 36.5 MiB on disk in 0.0s
+```
+
+<!-- example: unreadable-tree -->
+```text
+36.5 MiB !      6   100%  ████████████████████  2026-11-02 CET  media
+...
+4.00 KiB !      0   0.0%                                          (1 more)
+  36.5 MiB on disk in 6 files · 100 MiB of data
+! 1 directory could not be read (marked ! above); -v lists them
+  partial: 1 unreadable entry; 6 files, 6 directories, 36.5 MiB on disk in 0.0s
+```
+
+For a smaller example, suppose `media` contains only the directory `locked/`. Run as an account that can see its name but cannot enter it. Each command exits 3.
+
+<!-- example: denied-table -->
+```bash
+swath du media -A -d 1 --format table
+```
+
+<!-- example: denied-rows -->
+```text
+size  files  dirs  newest (UTC)         path
+   -      -     -  -                    locked/
+ 0 B      0     1  -                    media (total)
+```
+
+The closing diagnostic below is from a 100-column, 24-line terminal. Use `-v` to see the names.
+
+<!-- example: denied-tree -->
+```bash
+swath du -A --color never media
+```
+
+<!-- example: denied-warning -->
+```text
+! 1 directory could not be read (marked ! above); -v lists them
+  partial: 1 unreadable entry; 0 files, 1 directory, 0 B in 0.0s
+```
+
+Verbose tree output names paths relative to the source. Quiet mode suppresses the closing summary. For several unreadable entries its warning is `swath: N entries could not be read and are missing from the output`, with the count in place of `N`.
+
+This command replaces `partial.jsonl` with the available rows. The warning goes to stderr.
+
+<!-- example: denied-quiet -->
+```bash
+swath du media -A -d 1 --format jsonl -q > partial.jsonl
+```
+
+<!-- example: quiet-warning -->
+```text
+swath: 1 entry could not be read and is missing from the output
+```
 
 ## Examples
 

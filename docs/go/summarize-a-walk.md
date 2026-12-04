@@ -6,7 +6,7 @@ Use `reader/du` to total entries you receive from a live or saved walk, then use
 
 ## 1. Choose the prefixes
 
-Pass `du.New` the root (`""`) or directory keys ending in `/`. Prefixes may nest and must be distinct. In the example, a held directory contains one four-byte file under `logs/`. Create a tally for the root and for `logs/`. A local root walk omits the root directory’s own row. Read its allocated bytes from the handle and feed a `KindDir` with an empty key if you want those blocks in the total.
+Pass `du.New` the root (`""`) or directory keys ending in `/`. Prefixes may nest and must be distinct. The [S3 example](open-a-source.md#open-by-address) gets `bucket.URL` from its local test server. This example instead opens a local directory containing one four-byte file under `logs/`. Here `root` is the handle returned by `local.OpenDirectory(ctx, media)` and `src` is the source returned by `local.Open(root)`. Keep both open until the walk finishes. Create a tally for the root and for `logs/`. A local root walk omits the root directory’s own row. Read its allocated bytes from the handle and feed a `KindDir` with an empty key if you want those blocks in the total.
 
 <!-- example: tally -->
 ```go
@@ -47,22 +47,30 @@ On a stable, acyclic traversal, `Allocated` is a lower bound even when the walk 
 
 ## 3. Draw a bounded view
 
-Build a `tree.Tree` with the total and nodes for prefixes and objects. Each node records bytes, objects, children and newest time. Make the children add up to their parent. If a hard-linked file has names in two sibling prefixes, assign its contribution to one for this display. Here `t` is that `*tree.Tree`. [Node and tally mapping](../../reader/README.md#the-du-view)
+Build a `tree.Tree` with the total and nodes for prefixes and objects. Each node records bytes, objects, children and newest time. Make the children add up to their parent. If a hard-linked file has names in two sibling prefixes, assign its contribution to one for this display. Here the root has one child directory and that directory has one file. Import `github.com/varveio/swath/reader/du/tree` as `dutree`. The tally gives both prefix totals in request order. The renderer can fold the file into its parent. [Node and tally mapping](../../reader/README.md#the-du-view)
 
-`tree.Select` chooses at most the requested number of rows. For each custom column, supply a heading, alignment and one cell per selected row, including any folded “more” row (an empty cell is allowed). In this separate rendering example, the extra column prices the bytes in each row at two cents per GiB.
+<!-- example: nodes -->
+```go
+node := func(t du.Totals) dutree.Node {
+	return dutree.Node{Key: t.Prefix, Bytes: t.Size, Objects: t.Files,
+		Missing: t.SizeMissing, Newest: t.Newest, Children: 1}
+}
+totals := tally.Result()
+t := &dutree.Tree{Total: node(totals[0]), Nodes: []dutree.Node{node(totals[1])}}
+```
+
+`tree.Select` chooses at most the requested number of rows. For each custom column, supply a heading, alignment and one cell per selected row, including any folded “more” row (an empty cell is allowed). The extra column prices the bytes in each row at two cents per GiB.
 
 <!-- example: render -->
 ```go
-rows := tree.Select(t, 10)
-
-// The program's figure per row: here 2 cents a GiB, for a fold too.
-cost := tree.Column{Heading: "cost/mo", Align: tree.Right}
+rows := dutree.Select(t, 10)
+cost := dutree.Column{Heading: "cost/mo", Align: dutree.Right}
 for _, r := range rows {
 	cost.Cells = append(cost.Cells, fmt.Sprintf("$%.2f", float64(r.Bytes)/(1<<30)*0.02))
 }
-err := tree.Render(os.Stdout, tree.Layout{Label: "s3://bucket", Width: 80, Loc: time.UTC}, rows, cost)
+err = dutree.Render(os.Stdout, dutree.Layout{Label: "media", Width: 80, Loc: time.UTC}, rows, cost)
 if err != nil {
-	log.Fatal(err)
+	panic(err)
 }
 ```
 
@@ -70,8 +78,8 @@ As the width shrinks the renderer drops the bar, share, date and then the custom
 
 ## Check it worked
 
-The local example reports complete coverage and one file of four apparent bytes for each prefix. Adding the two rows would count the same file twice. The [rendering example](../../reader/du/tree/example_test.go) checks the whole terminal view, including the cost attributed to folded children.
+The local example reports complete coverage and one file of four apparent bytes for each prefix. Adding the two rows would count the same file twice. The terminal view shows four bytes at the root and a monthly cost that rounds to $0.00.
 
 ## Next
 
-[Read a saved inventory’s summary](../../reader/README.md#the-inventory-view) or [interpret the terminal view](../totals.md).
+[Total a saved listing](../guide/total-a-listing.md) or [interpret the terminal view](../totals.md).

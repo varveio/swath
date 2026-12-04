@@ -1,0 +1,8 @@
+{
+  "passages": [
+    "\"each ``/`` separated segment of an object name\"",
+    "\"On Unix-like operating systems, objects with a path name of ``.``, ``..``, or ``/`` return an error of ``file access denied``.\"",
+    "\"Same path for both a file and a folder\" as \"No\"",
+    "NormalizeObjectKey normalizes object keys by removing duplicate slashes and converting backslashes."
+  ]
+}

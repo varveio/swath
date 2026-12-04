@@ -96,7 +96,7 @@ jobs:
     steps:
       # Requires the repository's Pages build source to be "GitHub Actions". While it is
       # still set to the gh-pages branch this step fails, which is the intended signal
-      # during cutover rather than a silent no-op.
+      # during transition rather than a silent no-op.
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1

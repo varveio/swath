@@ -4,7 +4,13 @@ Save the sizes and names under one directory, then attach that listing to a Varv
 
 ## Before you begin
 
-[Add the disk to Varve](https://github.com/varveio/varve/blob/main/docs/guide/add-a-disk.md) with the slug `work`. From a directory on that filesystem, choose a readable `lab/runs/42` with one five-byte file, `out.dat`. Use a fresh sibling destination outside the source tree. The Varve server must be able to read the dataset at the supplied path. The example uses the standalone Swath binary, Bash and jq. Varve also exposes an embedded lister as `varve swath`.
+[Add the disk to Varve](https://github.com/varveio/varve/blob/main/docs/guide/add-a-disk.md) with the slug `work`. Start at the root of `work`. Use a new or empty `lab/runs/42`, or one containing only the guide’s sample `out.dat`. The commands below create the directory if needed and write five bytes, replacing that file. Use a fresh `listing` directory outside the source tree. The Varve server must be able to read the dataset at the supplied path. The example uses the standalone Swath binary, Bash and jq. Varve also exposes an embedded lister as `varve swath`.
+
+<!-- example: make-file -->
+```bash
+mkdir -p lab/runs/42
+printf hello > lab/runs/42/out.dat
+```
 
 ## 1. Save measurable rows
 
@@ -46,7 +52,7 @@ varve inventory show "$id" -o json |
 
 ## Check it worked
 
-The December 4, 2026 local import with Varve `3b5f3eca7` returned this record. Here the commands ran at the root of the added filesystem. If you start in a subdirectory, its path also appears at the start of `scope_prefix`.
+The December 4, 2026 local import with the Varve binary identified in the [run record](../examples/testdata/evidence/use-with-varve/import.json) returned this record. Here the commands ran at the root of the added filesystem. If you start in a subdirectory, its path also appears at the start of `scope_prefix`.
 
 <!-- example: record -->
 ```json

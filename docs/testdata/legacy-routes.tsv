@@ -350,7 +350,7 @@
 /docs/output#tsv	/swath/docs/reference/text-rows#tsv	TSV
 /docs/output#jsonl	/swath/docs/reference/text-rows#jsonl	JSONL
 /docs/output#the-table	/swath/docs/reference/text-rows#the-table	The table
-/docs/output#reading-text-rows-in-duckdb	/swath/docs/output#reading-text-rows-in-duckdb	Reading text rows in DuckDB
+/docs/output#reading-text-rows-in-duckdb	/swath/docs/reference/text-rows#read-a-text-export	Reading text rows in DuckDB
 /docs/output#du-rows	/swath/docs/reference/du-rows#du-rows	du rows
 /docs/production	/swath/docs/production	-
 /docs/production#run-on-a-schedule	/swath/docs/production#run-on-a-schedule	Run on a schedule
@@ -527,8 +527,8 @@
 /docs/sources/s3check#send-results-or-a-correction	/swath/docs/sources/s3-compatible#corrections-and-retests	Send results or a correction
 /docs/sources/vercel	/swath/docs/sources/vercel	-
 /docs/sources/vercel#vercel-blob	/swath/docs/sources/vercel#vercel-blob	Vercel Blob
-/docs/sources/vercel#start-here	/swath/docs/sources/vercel#start-here	Start here
-/docs/sources/vercel#how-it-lists	/swath/docs/sources/vercel#how-it-lists	How it lists
+/docs/sources/vercel#start-here	/swath/docs/sources/vercel#the-smallest-command	Start here
+/docs/sources/vercel#how-it-lists	/swath/docs/sources/vercel#options-for-this-source	How it lists
 /docs/sources/vercel#dataset-and-metadata	/swath/docs/format/swath-metadata#dataset-and-metadata	Dataset and metadata
 /docs/sources/vercel#resume	/swath/docs/sources/vercel#resume	Resume
 /docs/sources/vercel#in-the-go-library	/swath/docs/go/object-stores#in-the-go-library	In the Go library

@@ -31,6 +31,8 @@ Rows, help, version and a report requested on standard output go to stdout. The 
 command.Exit(command.Main(context.Background(), "example-host", os.Args[1:], os.Stdout, os.Stderr))
 ```
 
+For an embedded command, `command.Resume` uses the same in-process queue, result, error types and progress callback as `command.List`. Set `Report` for this attempt, or use `"-"` for `Stdout`. [Go command package](../../command/command.go)
+
 ## Check it worked
 
 The example reads one key, `notes.txt`, with no header, and returns exit 0. Its output assertion checks the exact bytes in stdout, an empty stderr and the exit status. On Unix, `command.Exit` re-raises the signal for codes 130, 143 and 129. Other codes, and all codes on Windows, pass to `os.Exit`. [Exit codes](../reference/exit-codes.md)

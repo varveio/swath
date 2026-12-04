@@ -6,7 +6,7 @@ Start with a directory you can read. [Install Swath](install.md), then [save you
 
 - [Choose a job](start-here.md) for a live total, a row stream or a saved inventory.
 - [Find where the space went](totals.md) in a directory or bucket, or [total a saved listing](guide/total-a-listing.md#totals-from-a-saved-dataset).
-- [Choose a source](sources/README.md) and check its permissions, listing modes and destinations.
+- [Choose a source](sources/README.md) for Amazon S3 and S3-compatible stores, Google Cloud Storage, Azure Blob Storage, Vercel Blob, and local or mounted filesystems.
 - [Filter a listing](filters.md) and [export rows](output.md) for a script.
 - [Query a listing](query.md) with DuckDB or [load its rows into pandas or Spark](guide/read-in-python-or-spark.md).
 

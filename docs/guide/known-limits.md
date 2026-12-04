@@ -18,30 +18,13 @@ processes on a running kernel. Power loss and kernel crashes remain untested.
 Use local NTFS for journaled output or its work directory. Swath checks directory syncs at startup.
 ReFS or SMB may accept a sync yet lose recent part names after power loss.
 
-Windows CI covers process crashes and kills. Apart from the single-directory comparison below, Windows listing performance
-remains unmeasured. On 2026-11-30 a shared Windows amd64 VM with Go 1.26.11 listed
-one directory of 100,000 synthetic empty files on `D:`. The test created the files before timing, passed
-an open directory to `OpenDir` and timed the order stage with one worker
-and an in-memory sink. It alternated stat and links three times. Stat opened zero files (0.133, 0.077 and
-0.080 s). Links opened 100,000 (2.867, 2.845 and 2.849 s).
-[Windows durability](../internals/durability.md#the-journal) and
-[Windows measurements](../internals/measurements.md#links-tier-on-a-windows-held-directory-2026-11-30).
+Windows CI covers process crashes and kills. Listing performance has been measured only for one synthetic directory. [Windows durability](../internals/durability.md#the-journal) and [stat and links measurements](../measurements/local-runs.md#windows).
 
 <a id="macos-filesystems"></a>
 
 ## You list a directory on macOS
 
-APFS requires UTF-8 names. A listing there cannot exercise names with invalid UTF-8 bytes. macOS CI
-runs the test suite. The 2026-11-11 spill comparison includes a listing on the owner's Mac.
-On 2026-11-23, `TestDarwinVolumeWalkCost` (`fbfb8344`, Go 1.27.4, GitHub Actions `macos-latest` arm64)
-listed 500 directories each holding two five-byte files. The walk covered 1,500 entries with four workers
-and `--one-file-system`. Each arm ran three times, baseline first. Mean listing times were 5.638222 ms for
-device only and 5.349916 ms with the containing-volume check.
-This small warm-cache run on a shared runner resolves no added slowdown.
-It is not evidence of a speedup or a bound on cost for large trees or network filesystems.
-There is no systematic benchmark.
-[Local-tree measurements](../internals/measurements.md#spill-read-handles-on-local-trees-2026-11-11)
-and [macOS volume boundary checks](../internals/measurements.md#macos-volume-boundary-checks-2026-11-23).
+APFS requires UTF-8 names. A listing there cannot exercise names with invalid UTF-8 bytes. macOS CI runs the test suite. The [spill comparison](../internals/measurements.md#spill-read-handles-on-local-trees-2026-11-11) and [warm-cache volume check](../measurements/local-runs.md#macos) cover individual runs. Large trees and network filesystems lack systematic benchmarks.
 
 ## The source changes during listing
 
@@ -158,7 +141,7 @@ Counts, sorted writes and text exports have different clocks and disk needs.
 
 The 2026-11-13 production record covers 35 completed public S3 listings totaling 50.6 billion objects.
 Swath 0.4.0-rc.2 wrote sorted Parquet to GCS with default destination credentials and spill on the work
-disk. Each listing has its own result. For an estimate, measure your own prefix with the intended
+disk. They are individual runs, not a benchmark. For an estimate, measure your own prefix with the intended
 disk and output mode.
 [Benchmark scope](../internals/measurements.md#known-gaps) and
 [production runs](../internals/measurements.md#spill-at-billion-scale-and-a-spill-cap-too-small-2026-11-13).

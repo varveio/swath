@@ -27,39 +27,21 @@ type section struct {
 	words   int
 }
 
-// sections counts subheadings with their enclosing entry. Parked sections
-// keep their old bookmarks but do not spend the destination's prose budget.
-func sections(prose, page string, destinations map[string]bool, complete bool) ([]section, error) {
+// Subheadings count toward their enclosing entry.
+func sections(prose string) []section {
 	result := []section{{}}
-	parked := false
 	for _, line := range strings.Split(prose, "\n") {
 		line = strings.TrimSpace(line)
 		if h, ok := strings.CutPrefix(line, "## "); ok {
-			if dest, ok := strings.CutPrefix(h, "To move: "); ok {
-				dest = strings.TrimPrefix(strings.Trim(dest, "`"), "docs/")
-				if dest == page {
-					return nil, fmt.Errorf("To move destination is the page itself")
-				}
-				if !destinations[dest] {
-					return nil, fmt.Errorf("unknown To move destination %q", dest)
-				}
-				if complete {
-					return nil, fmt.Errorf("To move section remains after all planned pages landed")
-				}
-				parked = true
-			} else if parked {
-				return nil, fmt.Errorf("section %q follows parked content; put To move sections at the foot", h)
-			} else {
-				result = append(result, section{heading: h})
-			}
+			result = append(result, section{heading: h})
 		}
 		line = strings.TrimSpace(strings.TrimLeft(line, ">"))
-		if parked || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "|") {
+		if strings.HasPrefix(line, "#") || strings.HasPrefix(line, "|") {
 			continue
 		}
 		result[len(result)-1].words += len(strings.Fields(listMarker.ReplaceAllString(line, "")))
 	}
-	return result, nil
+	return result
 }
 
 func TestProseSections(t *testing.T) {
@@ -74,15 +56,15 @@ func TestProseSections(t *testing.T) {
 		{"~~~\ncode\n```\ncode\n~~~\nOne.", []section{{"", 1}}},
 		{"- One two\n  ```sh\n  command here\n  ```\n* Three\n1. Four five", []section{{"", 5}}},
 		{"Intro.\n<!--\n## hidden\n-->\n## First\n> - One\n### detail\nTwo\n## Second\nThree four", []section{{"", 1}, {"First", 2}, {"Second", 2}}},
-		{"One.\n## To move: docs/query.md\nTwo\n### Old heading\nThree", []section{{"", 1}}},
+		{"One.\n## Second\nTwo\n### Detail\nThree", []section{{"", 1}, {"Second", 2}}},
 	} {
 		prose, _, err := manual.Markdown(c.body)
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := sections(prose, "source.md", map[string]bool{"query.md": true}, false)
-		if err != nil || !slices.Equal(got, c.want) {
-			t.Errorf("%q: %v, %v; want %v", c.body, got, err, c.want)
+		got := sections(prose)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%q: got %v, want %v", c.body, got, c.want)
 		}
 	}
 }
@@ -153,10 +135,8 @@ func TestPageLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	live := map[string]bool{}
-	destinations := map[string]bool{}
 	for _, p := range pages {
 		live[p.Path] = p.Published
-		destinations[p.Path] = true
 	}
 	// The site publishes docs recursively. Detect an unclassified page even
 	// without Node installed; check-site also compares the actual built set.
@@ -233,10 +213,7 @@ func TestPageLimits(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", p.Path, err)
 		}
-		ss, err := sections(prose, p.Path, destinations, complete)
-		if err != nil {
-			t.Fatalf("%s: %v", p.Path, err)
-		}
+		ss := sections(prose)
 		total := 0
 		var heads []string
 		steps := 0

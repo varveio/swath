@@ -3,8 +3,7 @@
 <a id="troubleshooting"></a>
 
 Match stderr and the [exit code](reference/exit-codes.md) to a symptom. If listing started,
-[troubleshoot the run](guide/troubleshoot-a-run.md). Invalid invocations and initial output refusals
-(exit 2) leave the destination, its parts and its journal unchanged.
+[troubleshoot the run](guide/troubleshoot-a-run.md). Usage and initial output refusals (exit 2) preserve the destination.
 
 ## Credentials could not be loaded
 
@@ -261,11 +260,11 @@ See 'swath resume --help'.
 ```
 <!-- fixed-on-resume:end -->
 
-Exit 2. Use only [resume options](commands/swath-resume.md#options).
+Exit 2. Use only [resume options](commands/swath-resume.md#options), or start over with `swath list --overwrite`. The saved parts and journal are kept.
 
 > `cannot resume: region was us-east-1, now eu-west-1 (start over with swath list --overwrite, or resume with the original settings)`
 
-Restore the environment or S3 profile that selected the recorded endpoint and region. Identity mismatch
+Exit 2. Restore the environment or S3 profile that selected the recorded endpoint and region. Identity mismatch
 records `refused` in `error.json` and preserves the journal and parts. Supply `--azure-sas-token` or
 `--s3-bearer-token-command` again if used (exit 2 if missing). A source SAS can also come from
 `AZURE_STORAGE_SAS_TOKEN`. Secrets are never recorded.
@@ -290,7 +289,7 @@ discards saved work.
 Exit 1. Wait for the owner, including a surviving child. Stop the wrapper’s whole process group.
 [Check the recorded outcome](reference/exit-codes.md#the-outcome-of-record) before retrying.
 
-With `"resumable": false` in `error.json`, correct the cause and list afresh. A corrupt journal, altered part or invalid page gives exit 1. For
+With `"resumable": false` in `error.json`, correct the cause (for example a missing bucket, a bucket in another region, or an invalid page, cause `protocol`) and list afresh. A corrupt journal, altered part or invalid page gives exit 1. For
 `the journal's last record is damaged or torn and the source no longer reproduces its part`, the range may
 have changed. Resume on a machine with the original Parquet encoder path (amd64 with AVX2, or not) before
 discarding the part in `.swath/suspect/`. A fresh directory preserves evidence. Removing the suspect directory
@@ -323,9 +322,7 @@ The first total covers Data, including users’ files and installed applications
 
 ## Entries could not be read
 
-A local listing can finish with exit 3. Here the listing account cannot enter `media/locked`. A fresh
-sibling directory receives the readable rows. Ordinary stderr names up to five entries, relative to the
-source, and their causes. Elapsed time and part size vary.
+A local listing can finish with exit 3. Here the account cannot enter `media/locked`. Ordinary stderr names up to five entries relative to the source, with causes. Elapsed time and part size vary.
 
 <!-- example: unreadable -->
 ```sh

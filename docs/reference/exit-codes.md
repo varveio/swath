@@ -65,7 +65,7 @@ remote dataset or a destination overlapping the listed source also gives exit 2.
 [Match the output refusal](../troubleshooting.md#the-output-directory-is-refused).
 
 Other refusals include an S3 directory bucket, a B2 dataset destination, a hierarchical Azure prefix that
-names no directory, and options a folder walk or Azure hierarchical listing cannot serve (versions,
+names no directory, and options a folder walk, Vercel Blob or an Azure hierarchical listing cannot serve (versions,
 seeding or key ranges). Switching identity on resume preserves the journal and parts and can record a new
 `error.json` with class `refused` and `resumable` true. An initial output refusal, no interrupted run, or
 an option fixed for the run leaves the destination alone.
@@ -79,7 +79,7 @@ an option fixed for the run leaves the destination alone.
 | `stuck_timeouts` | Requests exceeded the request timeout. |
 | `stuck_empty_chain` | Empty pages continued with fresh tokens beyond the first 1,024 consecutive pages. |
 | `stuck_no_rows` | Other failing or hung requests, or a stopped pipeline. |
-| `unreachable` | Nothing ever answered and connection attempts were refused, the host was unknown or there was no route. The grace is 30 seconds, capped at half a positive stall timeout. A run with no published part removes its journal and work files and writes no `error.json`. |
+| `unreachable` | Nothing ever answered and connection attempts were refused, the host was unknown or there was no route. The grace is 30 seconds, capped at half a positive stall timeout. A run with no published part removes its journal and work files and writes no `error.json` (`resumable` false); the corrected command can run on the same `-o`. |
 
 The ordinary watchdog warns at half of `--stall-timeout` (default 10 minutes). Azure’s namespace check can
 reach a stall before listing begins.
@@ -94,7 +94,7 @@ the numerical exit code. A forced exit following a signal follows the same rule.
 Set a supervisor’s kill deadline above `--max-duration` plus 20 seconds. Swath gives a stopped run 15
 seconds to finish and allows up to five more for forced-exit reporting. SIGKILL leaves no fresh outcome. A
 Go panic or SIGQUIT can exit 2 with a stack dump and no report. A usage diagnostic can also exit 2 before
-writing a report. Use stderr and the supervisor’s signal status to distinguish them. After a kill or
+writing a report. A crash records no outcome: no `swath: outcome` line with `-v`, no `outcome` event, no report. After a kill or
 crash, inspect the saved work before resuming.
 
 ## The outcome of record

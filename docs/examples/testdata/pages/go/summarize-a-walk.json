@@ -10,7 +10,11 @@
     },
     {
       "id": "render",
-      "example": "reader/du/tree/example_test.go#Example"
+      "example": "source/local/example_test.go#Example_summarize"
+    },
+    {
+      "id": "nodes",
+      "example": "source/local/example_test.go#Example_summarize"
     }
   ]
 }

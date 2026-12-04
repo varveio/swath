@@ -71,5 +71,4 @@ URL user information and queries, including resumable-upload session secrets. Th
 credentials, private bucket and account names, object keys, paths and filter patterns. Use consistent
 substitute names so readers can still match the source and destination. Include the version, redacted
 command, observed and expected results, and the smallest evidence that distinguishes them.
-[Open a Swath issue](https://github.com/varveio/swath/issues/new) or
-[look up the files under the work directory](../internals/durability.md).
+[Open a Swath issue](https://github.com/varveio/swath/issues/new).

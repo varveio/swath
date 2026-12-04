@@ -6,6 +6,8 @@ The newest published build is Swath 0.4.0, available as a standalone binary on t
 
 ## Before you begin
 
+<a id="build-from-source"></a><a id="container-images"></a>
+
 Choose Homebrew or a release archive. Both install the lister without a cloud account. For a container or a particular source revision, see [Run the container image](guide/run-the-container.md) or [Build Swath from source](guide/build-from-source.md).
 
 ## 1. Choose an installation method
@@ -35,6 +37,8 @@ For 0.4.0, Linux and Apple silicon on macOS 15 or newer have bottles. Intel Macs
 <a id="install-a-release"></a>
 
 ### Release archive
+
+<a id="verify-the-download"></a><a id="download"></a><a id="checksum"></a><a id="signature"></a><a id="build-attestation"></a><a id="install-the-checked-archive"></a>
 
 Download the archive for your machine into an empty directory. To check the publisher and build before extracting it, follow [Verify a release download](guide/verify-a-download.md). Direct downloads need no GitHub login, GitHub CLI or cosign.
 
@@ -124,7 +128,7 @@ On Windows add `%LOCALAPPDATA%\Programs\swath` to your user Path in **Edit envir
 
 ## Check it worked
 
-Use `command -v swath` on Linux or macOS, or `Get-Command swath` in PowerShell, to check which installation your shell found. The release prints its version and full commit. The 0.4.0 tag built with the release's version stamp (`SWATH_VERSION=0.4.0 ./build.sh`) produced this line.
+Use `command -v swath` on Linux or macOS, or `Get-Command swath` in PowerShell, to check which installation your shell found. The release prints its version and full commit. For 0.4.0, check for this line.
 
 <!-- example: installed-version -->
 ```console
@@ -134,16 +138,9 @@ swath 0.4.0 (7e75c77f59c9cc31248e6d1326d9140cb8be5567)
 
 Check that both values match. Each run report records the version and revision under `build`.
 
-All three platforms can resume journaled datasets from S3, GCS and flat-namespace Azure Blob where the listing mode supports resume. The output filesystem must support directory sync. On Windows, Swath checks this at startup and refuses unsuitable output. [Known limits](guide/known-limits.md)
+<a id="shell-completion"></a>
 
 ## Next
 
 - [Save your first inventory](first-inventory.md) in a directory on your machine.
-- <a id="verify-the-download"></a><a id="download"></a>[Download the verification files](guide/verify-a-download.md#download).
-- <a id="checksum"></a>[Check the archive digest](guide/verify-a-download.md#checksum).
-- <a id="signature"></a>[Verify the publisher signature](guide/verify-a-download.md#signature).
-- <a id="build-attestation"></a>[Check the build attestation](guide/verify-a-download.md#build-attestation).
-- <a id="install-the-checked-archive"></a>[Install the checked archive](guide/verify-a-download.md#install-the-checked-archive).
-- <a id="container-images"></a>[Run the container image](guide/run-the-container.md).
-- <a id="build-from-source"></a>[Build Swath from source](guide/build-from-source.md).
-- <a id="shell-completion"></a>[Load shell completions](commands/swath-completion.md#examples).
+- [Load shell completions](commands/swath-completion.md#examples).

@@ -5,14 +5,11 @@ Swath lists the current blobs of one store. Vercel Blob is new in the 0.5.0 pre-
 Use `vercel://store_ID[/prefix]`. Copy the case-sensitive ID from the store settings,
 including `store_` and the letters and digits that follow it.
 
-## Start here
+<a id="start-here"></a>
 
-Set `BLOB_READ_WRITE_TOKEN` to the store's read-write token in your environment.
-In `vercel_blob_rw_ID_SECRET`, the ID must match the store ID without `store_`.
-A missing, malformed or mismatched token stops the run before any request (exit 1, cause `auth`).
+## The smallest command
 
-Keep the token out of arguments and URLs. A public delivery URL
-grants no listing access. The CLI supports neither anonymous access nor OIDC for Vercel Blob.
+Set `BLOB_READ_WRITE_TOKEN` for the store as described under [Authentication and permissions](#authentication-and-permissions).
 
 Replace `store_Test123` and `uploads/` with your store and prefix. Swath reads listing
 metadata and leaves the blobs untouched. Vercel may charge the store for requests.
@@ -28,10 +25,20 @@ swath list vercel://store_Test123/uploads/ -o inventory
 <!-- vercel-prefix:end -->
 
 Look for the `complete` verdict. Omit the prefix to list the whole store, or
-omit `-o inventory` to print rows. Supported object-store destinations use their own
-credentials and require a local work directory. Vercel Blob is source-only. [Dataset destinations](README.md)
+omit `-o inventory` to print rows.
 
-## How it lists
+## Authentication and permissions
+
+Set `BLOB_READ_WRITE_TOKEN` to the store's read-write token in your environment.
+In `vercel_blob_rw_ID_SECRET`, the ID must match the store ID without `store_`.
+A missing, malformed or mismatched token stops the run before any request (exit 1, cause `auth`).
+
+Keep the token out of arguments and URLs. A public delivery URL
+grants no listing access. The CLI supports neither anonymous access nor OIDC for Vercel Blob.
+
+<a id="how-it-lists"></a>
+
+## Options for this source
 
 The version-13 folded listing API returns blobs, child folder prefixes and a cursor.
 Swath reads each folder to the end, validates its entries and sorts pathnames by raw UTF-8
@@ -46,6 +53,11 @@ Start with the Vercel default of four workers. Independent folders can run concu
 but a large flat folder has one cursor chain. Many tiny folders can require far more
 requests than an expanded sequential listing. The adaptive limiter can reduce concurrency
 under throttling. Use `--request-rate` to cap requests for your quota. The shared request timeout applies.
+
+## Writing a dataset
+
+Supported object-store destinations use their own
+credentials and require a local work directory. Vercel Blob is source-only. [Dataset destinations](README.md)
 
 ## Limits and known differences
 

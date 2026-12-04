@@ -10,6 +10,19 @@
       "id": "encoded",
       "from": "escapes",
       "stream": "stdout"
+    },
+    {
+      "id": "jsonl",
+      "fixture": "empty",
+      "requires": "duckdb",
+      "setup": "mkdir media\nprintf a > 'media/slash\\name'\nprintf abc > \"media/$(printf 'with\\ttab')\"\nprintf ab > \"media/$(printf 'raw\\377')\"\nswath list media --columns key,size -q -o rows.jsonl\nswath list media --columns key,size -q -o rows.tsv",
+      "stdout": "key,key_base64,size\n\"with\ttab\",NULL,3\nNULL,cmF3/w==,2\nslash\\name,NULL,1\n"
+    },
+    {
+      "id": "text",
+      "fixture": "continue",
+      "requires": "duckdb",
+      "stdout": "name,size\n\"with\ttab\",3\nraw\\xff,2\nslash\\name,1\n"
     }
   ]
 }

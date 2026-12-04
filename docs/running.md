@@ -6,9 +6,13 @@ Save the metadata for a bucket or one prefix to a local directory. You can inspe
 
 ## Before you begin
 
-Choose a source you have permission to list. The example uses two keys under `s3://bkt/logs/`. Substitute your bucket and prefix. For GCS use `gs://bucket/prefix/`, and for Azure Blob use `az://account/container/prefix/`. Find the address, credentials and permissions on [your source's page](sources/README.md).
+<a id="listing-every-version"></a><a id="known-limits"></a>
 
-Choose a new or empty output directory on a disk with room for the Parquet parts and temporary sorting files. When listing a mounted filesystem, put the output outside the directory you list. For a large first run, [estimate the space from a pilot](size-a-run.md).
+Choose a source you have permission to list. The example uses two keys under `s3://bkt/logs/`. Substitute your bucket and prefix. For GCS use `gs://bucket/prefix/`, and for Azure Blob use `az://account/container/prefix/`. Find the address, credentials and permissions on [your source's page](sources/README.md). Check [known limits](guide/known-limits.md) if you need to [list historical versions](all-versions.md).
+
+<a id="sizing-a-run"></a><a id="disk"></a><a id="memory"></a><a id="throttling"></a><a id="cost"></a>
+
+Choose a new or empty output directory on a disk with room for the Parquet parts and temporary sorting files. When listing a mounted filesystem, put the output outside the directory you list. For a large first run, [size the disk](size-a-run.md#disk-sizing), [estimate request cost](measurements/listing-runs.md#cost) and [tune memory or requests](guide/tune-a-run.md) if the pilot hits a limit.
 
 <a id="the-command"></a>
 
@@ -23,7 +27,9 @@ swath list s3://bkt/logs/ -o inventory --max-duration 6h
 ```
 <!-- save-prefix:end -->
 
-Start with the provider's default worker count. The six-hour deadline bounds a service that keeps returning rows without ever finishing. The default has no deadline. At the deadline Swath exits 124. A plain resume keeps the recorded duration for the new attempt.
+<a id="stop-it-and-continue"></a><a id="stopping-and-resuming"></a>
+
+Start with the provider's default worker count. The six-hour deadline bounds a service that keeps returning rows without ever finishing. The default has no deadline. At the deadline Swath exits 124. [Resume an interrupted listing](resume-and-refresh.md#resume-an-interrupted-run) to continue. A plain resume keeps the recorded duration for the new attempt.
 
 <a id="while-it-runs"></a><a id="watching-a-run"></a>
 
@@ -52,13 +58,14 @@ Here the unfiltered listing reached the end of `logs/`. A key under a neighborin
 
 <a id="limits-and-the-outcome-of-record"></a>
 
-Readers open `manifest.json` and the parts it names under `data/`. The run also keeps its workspace under `.swath/`, normally writes `run.json`, and can write `cuts.txt` for a later listing. For a stop, consult this attempt's exit status and `error.json`. Add `--report FILE` at a fresh path outside the output directory to keep each attempt's report. [Exit status and outcome](reference/exit-codes.md#the-outcome-of-record)
+<a id="list-it-again"></a><a id="overwrite-and-refresh"></a><a id="seeding-a-refresh-from-the-previous-dataset"></a>
+
+Readers open `manifest.json` and the parts it names under `data/`. The run also keeps its workspace under `.swath/`, normally writes `run.json`, and can write `cuts.txt` to [seed a later listing](guide/repeat-a-listing.md). For a stop, consult this attempt's exit status and `error.json`. Add `--report FILE` at a fresh path outside the output directory to keep each attempt's report. [Exit status and outcome](reference/exit-codes.md#the-outcome-of-record)
 
 <a id="more"></a>
 
+<a id="reading-the-output"></a><a id="verify-a-dataset"></a>
+
 ## Next
 
-- <a id="stop-it-and-continue"></a><a id="stopping-and-resuming"></a>[Resume an interrupted listing](resume-and-refresh.md#resume-an-interrupted-run) after a signal or deadline.
-- <a id="list-it-again"></a><a id="overwrite-and-refresh"></a><a id="seeding-a-refresh-from-the-previous-dataset"></a>[Replace or seed a listing](guide/repeat-a-listing.md) or [schedule it](production.md).
-- <a id="sizing-a-run"></a><a id="disk"></a>[Size the disk](size-a-run.md#disk-sizing). <a id="memory"></a><a id="throttling"></a>[Tune memory and requests](guide/tune-a-run.md). <a id="cost"></a>[Estimate request cost](measurements/listing-runs.md#cost).
-- <a id="listing-every-version"></a>[List historical versions](all-versions.md). <a id="reading-the-output"></a>[Query the rows](query.md). <a id="verify-a-dataset"></a>[Verify a dataset](guide/verify-a-copy.md#verify-a-dataset). <a id="known-limits"></a>[Check known limits](guide/known-limits.md).
+[Query the rows](query.md), [verify a copy](guide/verify-a-copy.md#verify-a-dataset) or [schedule another listing](production.md).

@@ -3,10 +3,5 @@
     "size-prefix",
     "pilot-figures"
   ],
-  "cases": [
-    {
-      "id": "sizing-pilot",
-      "evidence": "docs/examples/testdata/evidence/large-runs/sizing-pilot.json"
-    }
-  ]
+  "cases": []
 }

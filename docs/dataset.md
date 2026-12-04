@@ -20,7 +20,7 @@ Parse integer fields exactly. Reject duplicate JSON member names, invalid UTF-8 
 Producer metadata belongs in a nonempty namespace under `extensions`. Swath writes the `swath` namespace.
 Generic SeekParquet readers can read a conforming dataset independently of its Swath schema or extension.
 
-The pinned format specification is format 1 at `go/v0.4.0`, which fixed draft revision 2.
+The pinned specification is `spec/format-1.md`, which defines `format_version` 0, draft revisions 1–2. The tag `go/v0.4.0` fixes revision 2.
 Revision 1 was fixed at `go/v0.2.0`. The Go dependency is pinned separately to the API release
 `github.com/varveio/seekparquet/go v0.4.0` in this checkout. See the
 [pinned specification](https://github.com/varveio/seekparquet/blob/go/v0.4.0/spec/format-1.md)

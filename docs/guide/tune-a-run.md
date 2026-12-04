@@ -14,16 +14,7 @@ Inspect `requests.throttles`, `timings.wall_ms` and `process.peak_rss_bytes` in 
 
 Cap `--request-rate` below your share of a shared quota. Lower `--workers` if the store consistently throttles there. When the limit stays at one or two for minutes, try `--no-adaptive-limit` with a fixed request rate. Key-space probes can then run alongside the workers, taking in-flight requests above the worker count. After ten seconds of repeated failures without any usable answer, look for the [request warning](troubleshoot-a-run.md#a-warning-repeats-about-failing-requests).
 
-A loopback service returning S3 SlowDown on 30 % of requests drove the limit from two to one in ten-second samples. The 2,000,000-object listing took 1m18s with 3,479 calls, 1,062 throttles and 1,062 retries. [Samples, closing statistics and conditions](../examples/testdata/evidence/large-runs/slowdown.txt)
-
-<!-- example: slowdown -->
-```text
-  complete: 2,000,000 objects, 8.18 TiB in 1m18s · 25,542 keys/s → thr (3 parts, 8.36 MiB)
-  next: swath show thr · swath du --from-dataset thr
-  3,479 API calls · in flight avg 1.55 · peak 63
-  throttled 1,062 · retried 1,062
-  peak RSS 276 MiB
-```
+[See how throttling changed the worker limit on a test server](../measurements/local-runs.md#workers-and-spill).
 
 Try more workers only when the service, CPU and memory have headroom. For a 64-worker range listing, 256 is a useful comparison. On a network filesystem, extra workers can hide latency. A busy disk, encoder or single ordered text stream may absorb none of the extra listing throughput. Use separate directories and fresh reports. Both runs below walk the same readable directory and write complete datasets.
 
@@ -39,7 +30,7 @@ jq -c '{workers:.invocation.workers,rows:.output.rows_committed,complete:.outcom
 {"workers":2,"rows":5,"complete":true}
 ```
 
-In the 2026-11-07 tests, a 50 ms fake on an n4-highcpu-16 served 64 lists of at least 20 million keys. Median count time at 256 and 512 workers was 0.31 and 0.27 of the 64-worker time. Through the study harness on an n4-highcpu-80 with 8 vCPUs and 8 GB for the subject, sorted Parquet for 143.0 million keys took 258 s at 64 workers and 170 s at 256. On the 32-vCPU live bucket that day's 64-worker count and sorted runs both exceeded 40 minutes. Its count at 1,024 took 177 s. The 0.4.0 release has no 256-worker timing for that bucket. [Fixture configurations, builds and comparisons](../internals/measurements.md#workers-one-core-and-the-study-harness-through-the-fake) · [Live comparisons](../internals/measurements.md#a-billion-live-objects-sentinel-cogs-2026-11-07)
+[Compare worker counts on the measured hosts](../measurements/local-runs.md#workers-and-spill).
 
 <a id="short-of-memory-or-disk"></a><a id="three-flags-on-a-small-runner"></a><a id="memory"></a>
 
@@ -91,12 +82,7 @@ $ jq -c '.diagnostics.resources.spill | {max_by,max_bytes}' DIR/run.json
 
 A plain resume keeps the fixed cap. Left alone the run can finish at output speed, which can take hours or days. Bound an unattended wait with `--spill-wait-timeout` (exit 74). A full disk or quota writing a part, journal or manifest also exits 74. A read-only filesystem or denied write can instead fail with exit 1. [Size the work disk](../size-a-run.md#disk-sizing)
 
-With an 8 MiB sort buffer and a 2 MiB fixed spill budget, the recorded local service test reported a 2m1s wait, 2.00 MiB spilled and a writer at 6,403 rows/s. Repeating with a ten-second spill-wait timeout stopped after 12.0 s with 0 saved and 1,022,591 listed. The remedy differs for a fixed cap and one that follows free space. [Exact warnings, timeout, resume commands and settings](../examples/testdata/evidence/large-runs/spill-pressure.txt) · [tmpfs warning](../examples/testdata/evidence/large-runs/tmpfs.txt)
-
-<!-- example: spill-pressure -->
-```text
-swath: spill cap too small: listing has waited on the output for 2m1s: the spill cap cannot hold the rows listed ahead of it (spill 2.00 MiB, cap 2.00 MiB, free-space reserve 1.00 GiB); the output writes 6,403 rows/s; stop the run and resume it with more disk or a larger --spill-budget (swath resume sp2 --spill-budget SIZE), or let it run: it finishes, slowly
-```
+[Compare the recorded spill wait with its timeout](../measurements/local-runs.md#workers-and-spill).
 
 ## Check it worked
 
@@ -104,4 +90,4 @@ Here the trial actually used two workers and committed the same five rows. Compa
 
 ## Next
 
-[Read a run report](../internals/counters.md#reading-a-run-report) for a constrained phase or [seed a repeat](repeat-a-listing.md) to reduce spill when the source distribution is known.
+[Read a run report](../reference/report-diagnostics.md) for a constrained phase or [seed a repeat](repeat-a-listing.md) to reduce spill when the source distribution is known.

@@ -4,7 +4,7 @@
 // Package legacy is the replay server's LEGACY reader: it serves the
 // sorted Parquet listings the Java tool wrote, its footer-stamped parts
 // (javaera). It exists only so the fixture tier and the Java differential
-// keep working through the cutover; it is deleted once the Go replay has
+// keep working through the transition; it is deleted once the Go replay has
 // replaced the Java replay (#352) and the fixtures are re-listed as
 // SeekParquet datasets (#353). Do not add formats or features here: a new
 // sorted listing is a SeekParquet dataset, read through the seekparquet

@@ -48,7 +48,7 @@ sent a control byte. Split at tabs (`awk -F'\t'`, `cut`), never at runs of blank
 
 ## JSONL
 
-Each line is one JSON object. Members follow the chosen column order. A missing value is JSON `null`.
+Each line is one JSON object. Strings are escaped as `jq` writes them. Members follow the chosen column order. A missing value is JSON `null`.
 
 A local tree's `key` and `link_target` are bytes, which need not be UTF-8 and then cannot be a JSON string.
 When a byte column is selected, every row has two members for it: `NAME`, the text, `null` when the bytes are not UTF-8, and
@@ -88,3 +88,30 @@ ok
 ```
 
 [Export listing rows](../output.md) to save the same columns in a file.
+
+## Read a text export
+
+For a JSONL export, DuckDB infers column types. If every row has null in one column, the inferred type can be JSON. Specify its type when filtering. For example, read a local `rows.jsonl` export containing `key` and `size`, keeping the base64 companion so a non-UTF-8 name survives.
+
+<!-- example: jsonl -->
+```bash
+duckdb -csv -nullvalue NULL -c "
+  SELECT key, key_base64, size FROM read_json('rows.jsonl')
+  ORDER BY size DESC, key;"
+```
+
+For a `rows.tsv` export of the same columns, disable quoting, name the tab delimiter and null marker, and undo Swath's escapes after splitting fields. This query reads a two-column export even when a name contains a literal backslash or tab.
+
+<!-- example: text -->
+```bash
+duckdb -csv -c "
+  CREATE MACRO swath_unescape(s) AS
+    array_to_string(list_transform(string_split(s, '\\\\'),
+      lambda p: replace(replace(replace(p, '\t', chr(9)), '\n', chr(10)), '\r', chr(13))), '\\');
+  SELECT swath_unescape(key) AS name, size
+  FROM read_csv('rows.tsv', delim = '\t', quote = '', escape = '',
+                nullstr = '\N', header = true, types = {'key': 'VARCHAR', 'size': 'BIGINT'})
+  ORDER BY size DESC, key;"
+```
+
+The macro leaves `\xHH` byte escapes in the text. In SQL, `contains(replace(key, '\\', ''), '\x')` detects those escapes before unescaping. Use JSONL's base64 companion for invalid UTF-8, or keep the exact binary Parquet column.

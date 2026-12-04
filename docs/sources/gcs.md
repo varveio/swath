@@ -1,7 +1,6 @@
 # Google Cloud Storage
 
-Use `gs://BUCKET[/PREFIX]` for current objects. Swath reads the JSON API. A string prefix of
-`logs` includes both `logs/` and `logs-old/`. Include the slash for just the first.
+Use `gs://BUCKET[/PREFIX]` for current objects. Swath reads the JSON API. Choose the [string prefix](README.md#string-prefixes) for the objects you need.
 
 ## The smallest command
 
@@ -41,7 +40,14 @@ generations. [List every version](../all-versions.md).
 For a service such as fake-gcs-server, `--endpoint-url` replaces the JSON API base,
 `https://storage.googleapis.com/storage/v1/`. Prefer the native source for GCS. Its XML API
 also works through an S3 source with endpoint `https://storage.googleapis.com` and
-`--s3-bearer-token-command 'gcloud auth print-access-token'`. [Bearer tokens](s3-endpoints.md#s3-compatible-stores).
+`--s3-bearer-token-command 'gcloud auth print-access-token'`.
+
+For this S3-compatible route, `--s3-bearer-token-command` supplies one line sent
+as `Authorization: Bearer TOKEN`, bypassing AWS credentials. It runs under `/bin/sh -c`
+(Windows: `cmd.exe /d /s /c`) and refreshes after `--s3-bearer-token-refresh-interval`
+(default 45 minutes). Failure, more than 30 seconds, empty output or multiple lines fails the
+request with cause `auth`. Pairing the command with `--s3-profile` is refused (exit 2). The published container has no shell. Use the binary or an image
+containing the shell and token program.
 
 ## Writing a dataset to GCS
 
@@ -53,7 +59,7 @@ destination credentials resolve again on resume. Give the new file path if you r
 Grant `storage.objects.create`, `storage.objects.get` and `storage.objects.delete` on the
 destination prefix. Swath deletes its proven orphans by generation. An explicit
 `--output-endpoint-url` uses the SDK's base URL form and stays fixed for the run. Unfinished
-resumable upload sessions expire on their own after a week, so no lifecycle rule is needed.
+resumable upload sessions expire on their own, so no lifecycle rule is needed.
 [Bucket publication and cleanup](../guide/write-to-a-bucket.md#writing-to-a-bucket).
 
 ## Limits and known differences

@@ -4,6 +4,24 @@ Listing, publication and resume evidence by credential mode.
 
 ## What has run against the real service
 
+Local sources have filesystem tests. Swath listing and destination tests use fakes, emulators and replayed recordings ([testing](../internals/testing.md)).
+What has also run against the service itself, as recorded in [measurements](../internals/measurements.md):
+
+| Source | Listing | Every version | A dataset written to it | Credentials |
+|---|---|---|---|---|
+| Local and mounted filesystems | real filesystems; benchmarks on synthetic trees | – | yes | – |
+| Amazon S3 | one bucket of 1.09 billion objects; 35 public buckets of 50.6 billion in all | seven small public buckets | fakes only | anonymous only |
+| [Cloudflare R2](../sources/s3-endpoints.md#cloudflare-r2) | folder by folder: exact on 21 test shapes and on 83,435 keys at 256 workers | not supported: R2 keeps no versions | one dataset of 83,435 rows | access keys |
+| [Backblaze B2](../sources/s3-endpoints.md#backblaze-b2) | 107,516 keys exact, 1,024-byte keys included | 1,115 entries over 8 keys, matching B2's native listing | refused: B2 has no conditional writes | access keys |
+| [MinIO](../sources/s3-endpoints.md#minio) | stops with `omitted_keys` where MinIO leaves keys out of a listing | stops likewise | none recorded | access keys |
+| Tigris | exact, once Swath sent the key itself in place of Tigris's text tokens and markers | the same | none recorded | access keys |
+| [Other S3-compatible stores](../sources/s3-endpoints.md#other-stores) | Ceph RGW, LocalStack, SeaweedFS, versitygw, Garage, moto and s3proxy: checked with `swath-s3check`, not listed at scale ([what was checked](../sources/s3-compatible.md)) | – | – | – |
+| Google Cloud Storage | a bucket of 5.1 million objects; public buckets | one small public bucket | yes: the datasets of the 35 S3 buckets | default credentials, anonymous |
+| Azure Blob Storage | a public container of 1.84 million blobs; a public hierarchical-namespace container of 1,041 entries, exact | fakes only | fakes only | anonymous only; SAS, Shared Key and Entra ID not run |
+| Vercel Blob | private store: 1,041 objects, compared with two independent listings; CLI and Parquet at one/eight workers on 29 edge-case objects | not supported | not supported | store read-write token |
+
+The small versioned runs and MinIO include live kill/resume checks. The R2 range tests below cover the eight clean shapes only. Other kill/resume cases use fakes and replays.
+
 ### Amazon S3 and Google Cloud Storage
 
 Swath 0.4.0 listed 1.09 billion current objects in the public S3 bucket `sentinel-cogs` anonymously on 2026-11-17. A separate production record on 2026-11-13 covers 35 completed public S3 listings totaling 50.6 billion objects, with sorted datasets written to GCS using default destination credentials. The AWS S3 destination has fake-only coverage. Credential renewal during a listing remains unqualified. [Hosts, commands, outputs and clocks](listing-runs.md)
@@ -34,6 +52,6 @@ Microsoft recommends fewer than 1,000 versions per blob for listing performance.
 
 On 2026-11-27 two independent HTTP walks of a private Vercel store in iad1 agreed on 1,041 objects (20,634 bytes). With a read-write token, the CLI ran at one and eight workers on 29 objects (411 bytes), including Parquet and live and saved totals. The live Parquet files used the draft time column. The current column was verified offline from the captured rows. Live peak concurrency was four under the since-removed four-page reservation; higher live concurrency is unmeasured. The historical deadline exited 124 after one request, without a manifest, and resume exited 2. Public stores, overwrite timestamps, folded order across cursors, live lookup and live resume remain unqualified. Vercel has neither versions listing nor dataset destinations. [Vercel build, fixtures and results](../internals/measurements.md#vercel-blob-conformance-2026-11-27)
 
-Local listings and publication ran on real filesystems. Walker benchmarks used synthetic directories. On macOS arm64, native checks on 2026-11-23 covered the System/Data firmlink boundary and a mounted HFS+ image. On Windows NTFS, measurements on 2026-11-25 found stale allocation under another hard-link name and during writes. Windows treats junctions and volume mount points as links. ReFS, FAT/exFAT and online-only OneDrive allocation remain unmeasured. [macOS checks](../internals/measurements.md#macos-volume-boundary-checks-2026-11-23) · [Windows allocation](../internals/measurements.md#space-on-disk-in-a-windows-directory-listing-2026-11-25) · [Filesystem scope](../sources/local.md)
+[Local filesystem measurements](local-runs.md#filesystems) cover directory traversal and allocation.
 
 Before relying on another store, compare a representative prefix with an independent listing. [Check a store before you rely on it](../sources/s3-endpoints.md#check-a-store-before-you-rely-on-it)

@@ -51,6 +51,7 @@ type exampleCase struct {
 }
 
 type fixtureFile struct {
+	Passages  []string      `json:"passages"` // Exact published evidence tables or quotations.
 	Cases     []exampleCase `json:"cases"`
 	Generated []string      `json:"generated"`
 	// One fingerprint per occurrence, scoped to this page. Changing the
@@ -176,8 +177,8 @@ func TestDocsExamples(t *testing.T) {
 		seenFiles[filepath.Clean(casePath)] = true
 		t.Run(name, func(t *testing.T) {
 			entered++
-			body := read(t, bodyPath)
-			lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+			body := strings.ReplaceAll(read(t, bodyPath), "\r\n", "\n")
+			lines := strings.Split(body, "\n")
 			_, fences, err := manual.Markdown(body)
 			if err != nil {
 				t.Fatal(err)
@@ -185,6 +186,11 @@ func TestDocsExamples(t *testing.T) {
 			var ff fixtureFile
 			if _, err := os.Stat(casePath); !os.IsNotExist(err) {
 				readJSON(t, casePath, &ff)
+			}
+			for _, passage := range ff.Passages {
+				if passage == "" || !strings.Contains(body, passage) {
+					t.Fatalf("missing fixture passage: %s", passage)
+				}
 			}
 			var c counts
 			c.discovered = len(fences)

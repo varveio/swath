@@ -176,10 +176,16 @@ func runBucketExamples(t *testing.T, bin, dir, page, outputURL string) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		readJSON(t, path, &expected)
 	}
+	// The interrupt closing lines come from the terminal renderer in
+	// TestDocsInterruptedSummary. The remaining blocks run in the shell.
+	commands := fixture.Generated
+	if page == "resume-and-refresh" {
+		commands = slices.DeleteFunc(slices.Clone(commands), func(id string) bool { return id == "interrupted-summary" })
+	}
 	var ran []string
 	for _, f := range fences {
 		id := generatedMarker(lines, f)
-		if !slices.Contains(fixture.Generated, id) {
+		if !slices.Contains(commands, id) {
 			continue
 		}
 		want := expected[id]
@@ -199,8 +205,8 @@ func runBucketExamples(t *testing.T, bin, dir, page, outputURL string) {
 	if len(expected) != 0 {
 		t.Fatalf("unused bucket expectations: %v", expected)
 	}
-	if len(ran) == 0 || !slices.Equal(ran, fixture.Generated) {
-		t.Fatalf("executed %v, want %v", ran, fixture.Generated)
+	if len(ran) == 0 || !slices.Equal(ran, commands) {
+		t.Fatalf("executed %v, want %v", ran, commands)
 	}
 }
 

@@ -19,7 +19,7 @@ swath list s3://bkt/logs/ -o sample --report sample.json --max-duration 30m --no
 ```
 <!-- size-prefix:end -->
 
-Read peak resident memory (RSS), output bytes per committed row and peak live spill bytes. For an empty result the ratio is undefined. Choose a nonempty prefix before extrapolating.
+Spill is temporary disk space for rows waiting to be written. Read peak resident memory (RSS), output bytes per committed row and peak live spill bytes. For an empty result the ratio is undefined. Choose a nonempty prefix before extrapolating.
 
 <!-- pilot-figures:begin -->
 ```sh
@@ -31,16 +31,7 @@ jq '{peak_rss_bytes: .process.peak_rss_bytes,
 
 Open the resulting three-field report in `sizing.json`. A small prefix can fit entirely in memory. Zero spill on the pilot tells you little about the whole bucket. Use RSS to choose memory for that configuration, and measure again if you change concurrency or the sort buffer. A count with `swath du` needs neither output parts nor spill, but still needs memory for listing and totals.
 
-In the earlier sizing pilot, 5,252 objects under `s3://noaa-gestofs-pds/stofs_2d_glo.20230113/` produced one 121 KiB part in 1.0 s. The source objects totaled 383 GiB. Peak RSS was 64,380,928 bytes, output was 23.62966488956588 bytes per row and peak spill was zero. This anonymous us-east-1 sample was recorded in the repository on 2026-11-17. The transcript gives neither build nor host. [Pilot command and report](examples/testdata/evidence/large-runs/sizing-pilot.txt)
-
-<!-- example: sizing-pilot -->
-```sh
-swath list s3://noaa-gestofs-pds/stofs_2d_glo.20230113/ -o sample --anonymous --s3-region us-east-1 \
-  --report sample.json
-jq '{peak_rss_bytes: .process.peak_rss_bytes,
-     bytes_per_row: (.output.output_bytes / .output.rows_committed),
-     spill_peak_bytes: .diagnostics.resources.spill.peak_bytes}' sample.json
-```
+[Compare your pilot with the recorded NOAA sizing run](measurements/listing-runs.md#noaa-prefix-and-interrupted-runs).
 
 <a id="disk-sizing"></a><a id="disk"></a>
 

@@ -77,8 +77,8 @@ stderr> swath: s3://out/nightly/2026-11-08/ at http://127.0.0.1:9000: the destin
 ```
 <!-- existing-manifest:end -->
 
-GCS and Cloudflare R2 have live destination evidence. The R2 record used single-part uploads below the 8 MiB multipart threshold. Amazon S3 and Azure destination procedures are covered by local fakes or emulators. [GCS production runs](../measurements/listing-runs.md#spill-across-production-runs) · [R2 destination run and verifier caveats](../internals/measurements.md#cloudflare-r2-first-run-2026-11-27)
+[Check which destinations have live publication evidence](../measurements/provider-runs.md#what-has-run-against-the-real-service).
 
 ## Next
 
-[Schedule the next generation](../production.md) or [read the remote publication and recovery protocol](../internals/durability.md#a-dataset-in-a-bucket).
+[Schedule the next generation](../production.md) or [diagnose a bucket publication failure](troubleshoot-a-run.md#a-dataset-in-a-bucket-fails).

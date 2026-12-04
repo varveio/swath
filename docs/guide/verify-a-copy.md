@@ -78,9 +78,10 @@ The checks cover the selected listing. A copy intended to retain other snapshots
 and referenced files checked as well. Digest equality establishes byte integrity. Use the coverage
 fields to decide whether the listing itself was complete.
 
+[Validate the format, key order and pages](../internals/parquet-output.md#validating-a-dataset).
+The repository's producer verifier expects an initial local writer layout. A built-in verification
+command is tracked in [issue #391](https://github.com/varveio/swath/issues/391).
+
 ## Next
 
 - [Check the source, scope and coverage](../results.md).
-- [Validate the format, key order and pages](../internals/parquet-output.md#validating-a-dataset).
-  The repository's producer verifier expects an initial local writer layout. A built-in verification
-  command is tracked in [issue #391](https://github.com/varveio/swath/issues/391).

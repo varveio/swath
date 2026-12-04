@@ -1,0 +1,12 @@
+{
+  "cases": [
+    {
+      "id": "spill-pressure",
+      "evidence": "docs/examples/testdata/evidence/large-runs/spill-pressure.json"
+    },
+    {
+      "id": "slowdown",
+      "evidence": "docs/examples/testdata/evidence/large-runs/slowdown.json"
+    }
+  ]
+}

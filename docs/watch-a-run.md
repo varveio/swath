@@ -14,7 +14,7 @@ A dataset run keeps its progress file in the local output directory, or in the w
 
 On a terminal the progress line redraws on stderr every second. Read the phase first. During `listing` the count includes rows seen this attempt. During `verifying` a resume reads saved parts and shows bytes checked. Recovered rows appear separately. Other fields show size, elapsed time, current and average rate, parts written, requests in flight, calls sent and estimated request cost where a tariff is known. A narrow terminal drops fields from the right. There is no known total for a percentage.
 
-In a log, `--progress` appends plain lines every 30 seconds. Verbose mode also appends records. Setting `--progress-interval` (minimum one second) enables progress. Quiet mode suppresses automatic progress and ordinary warnings. Use `--no-progress` to disable progress everywhere. When rows go to the same terminal, `swath list` suppresses progress and refuses forced progress. The refusal exits 2 and says `--progress: the rows go to this terminal, where a progress line would break them; redirect stdout or write -o FILE`. Direct the rows to a file or dataset. A live total clears the line before drawing its table. Automatic color honors `NO_COLOR`.
+Use `--progress` for periodic lines in a log. [Progress controls and terminal behavior](reference/progress.md#terminal-and-log-progress).
 
 <a id="the-progress-file"></a>
 
@@ -32,19 +32,7 @@ jq -c '{state,rows_fetched,rows_retained,parts_written,object_bytes}' media-inve
 
 Here the first attempt finished and wrote one part. While a run is active, reopen the file for each sample and compare `attempt_id` and `as_of`. A rising `advance` means rows, retained-part verification, spill reads or writing moved. An early slow range can hold parts at zero while later rows accumulate in memory or spill. A count with `swath du` has no ordered writer to wait for.
 
-One recorded five-second anonymous whole-bucket listing of NOAA in us-east-1 illustrates this delay. Three seconds in, a 150-column terminal showed 2,026,002 objects, 69.2 TiB, 64 requests in flight and 2,095 calls. At the deadline it had listed 3,603,746 objects and saved zero rows. [Five-second run and matching progress file](examples/testdata/evidence/large-runs/five-second-list.txt) · [Separate progress sample](examples/testdata/evidence/large-runs/two-second-sample.txt)
-
-<!-- example: five-second-list -->
-```sh
-swath list s3://noaa-gestofs-pds/ --anonymous --s3-region us-east-1 -o noaa-all --max-duration 5s
-```
-
-In a separate two-second sample, Swath had listed 1,441,002 objects and written zero parts.
-
-<!-- example: two-second-sample -->
-```text
-  listing · 1,441,002 objects · 51.6 TiB · 2.0s elapsed · 969,817 keys/s (avg 720,501) · 0 parts · 63 in flight · 1,510 API calls
-```
+[Compare two recorded NOAA progress samples](measurements/listing-runs.md#noaa-prefix-and-interrupted-runs).
 
 Repeated failed requests can raise the API-call count without advancing the listing. A rising part age alone is inconclusive. Read the [progress fields and liveness counters](reference/progress.md).
 
@@ -80,13 +68,7 @@ jq -c '{class:.outcome.class,complete:.outcome.complete,rows:.output.rows_commit
 {"class":"ok","complete":true,"rows":5}
 ```
 
-The report confirms the five rows committed. On a separate anonymous listing of `s3://noaa-gestofs-pds/stofs_2d_glo.20230113/` in us-east-1, the report recorded 5,252 rows, 32 HTTP attempts, zero throttles, peak RSS of 63,320,064 bytes and 968 ms wall time. The closing line showed 1.0 s. [Original command, progress and report projection](examples/testdata/evidence/large-runs/complete-prefix.txt)
-
-<!-- example: complete-prefix -->
-```text
-  complete: 5,252 objects, 383 GiB in 1.0s → stofs (1 part, 121 KiB)
-  next: swath show stofs · swath du --from-dataset stofs
-```
+The report confirms the five rows committed.
 
 Check the manifest's filters, exclusions and unreadable count before using the totals. For a failed attempt, consult its external report or current `error.json`. [Read the outcome of record](reference/exit-codes.md#the-outcome-of-record)
 

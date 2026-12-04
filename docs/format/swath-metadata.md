@@ -30,7 +30,7 @@ the listing was unfiltered. Individual refreshed ranges have additional requirem
 |---|---|
 | `complete` | Boolean. True when the listing reached the end of the declared scope with zero unreadable entries. Filters and exclusions are recorded beside it and do not make it false. False still describes a committed result. |
 | `stop_reason` | `end_of_scope` even if some entries were unreadable. Other strings identify why Swath cannot claim the end, e.g. `max_keys` for a diagnostic sample or `unreported` for a source without a report. |
-| `unreadable` | Integer count of missing entries. Includes local permission failures and directories replaced by symlinks or non-directories during the walk. Vanishing before stat or directory open does not count. A symlink whose target cannot be read keeps its row. |
+| `unreadable` | Integer count of missing entries. Includes local permission failures and directories replaced by symlinks or non-directories during the walk. Vanishing before stat or directory open does not count. A symlink whose target cannot be read keeps its row and adds nothing to this count. |
 | `vanished_dirs` | Integer, including zero on a local listing. Counts vanished directories and, on native Linux, vanished entries whose type could not be resolved. A subset of the report's `vanished` count. Absent in older listings and for other sources. |
 | `listing_started_at`, `listing_finished_at` | RFC 3339 timestamps bounding the original observations across resumes. On a changing source the rows reflect observations over that interval. |
 | `exclusions` | Array of strings naming omissions by design, such as a destination inside the listed tree. |
@@ -42,6 +42,28 @@ directories do not count as unreadable or make the listing incomplete. Later sna
 the initial count. Use the verdict, timestamps, source, exclusions and filters together when
 [deciding whether the listing covers your question](../results.md).
 
+<details>
+<summary>Coverage of an unfiltered initial inventory</summary>
+
+<!-- example: unfiltered-coverage -->
+```bash
+duckdb -c "SELECT c.complete, c.stop_reason, c.unreadable,
+                  len(c.filters) AS filters, len(c.exclusions) AS exclusions
+           FROM (SELECT extensions.swath.coverage AS c FROM read_json('inventory/manifest.json'))"
+```
+
+<!-- example: coverage-sql-rows -->
+```text
+┌──────────┬──────────────┬────────────┬─────────┬────────────┐
+│ complete │ stop_reason  │ unreadable │ filters │ exclusions │
+│ boolean  │   varchar    │   int64    │  int64  │   int64    │
+├──────────┼──────────────┼────────────┼─────────┼────────────┤
+│ true     │ end_of_scope │          0 │       0 │          0 │
+└──────────┴──────────────┴────────────┴─────────┴────────────┘
+```
+
+</details>
+
 ### Filtered datasets
 
 Swath records each pattern or storage class separately. The names are `include`, `include_regex`,
@@ -51,7 +73,7 @@ except that a relative time such as seven days ago becomes the absolute RFC 3339
 with six fractional digits. Resume retains these rules as part of run identity and refuses different ones.
 
 For example, this projection reads a committed initial local listing saved with the include pattern
-`song`. An application that needs all entries must take the filter into account even when the verdict is true.
+`song`. An application that needs the whole source reads a non-empty `coverage.filters` as a partial listing, even when the verdict is true.
 
 <!-- example: coverage -->
 ```sh

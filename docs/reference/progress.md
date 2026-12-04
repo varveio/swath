@@ -5,6 +5,10 @@ A dataset run writes `.swath/progress.json` in its local output directory, or in
 directory for a bucket destination. Read it to find out which phase this invocation has reached
 and whether work is moving. The current schema has `progress_version` 1.
 
+## Terminal and log progress
+
+In a log, `--progress` appends plain lines every 30 seconds. Verbose mode also appends records. Setting `--progress-interval` (minimum one second) enables progress. Quiet mode suppresses automatic progress and ordinary warnings. Use `--no-progress` to disable progress everywhere. When rows go to the same terminal, `swath list` suppresses progress and refuses forced progress. The refusal exits 2 and says `--progress: the rows go to this terminal, where a progress line would break them; redirect stdout or write -o FILE`. Direct the rows to a file or dataset. A live total clears the line before drawing its table. Automatic color honors `NO_COLOR`.
+
 ## Identify the sample
 
 Swath replaces the file by atomic rename while it owns the directory, normally every two seconds.

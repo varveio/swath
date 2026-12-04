@@ -2,7 +2,7 @@
 
 <a id="s3-compatible-stores"></a>
 
-Use `s3://BUCKET[/PREFIX]` with your store's endpoint URL, access keys and signing region.
+Use `s3://BUCKET[/PREFIX]` with your store's endpoint URL, access keys and signing region. For provider settings, see [Cloudflare R2](#cloudflare-r2), [Backblaze B2](#backblaze-b2) or [MinIO](#minio).
 Swath uses the [AWS credential chain](s3.md#authentication-and-permissions). Set `ENDPOINT` to
 the service base (for example, `http://127.0.0.1:9000` for local MinIO) and `REGION` to a region
 it accepts. Replace `bkt` with your bucket. This reads metadata under `logs/`, sends listing
@@ -21,16 +21,7 @@ profile or its `services` section is ignored. Custom endpoints default to path-s
 (`https://host/BUCKET`). Choose `--no-s3-path-style` for virtual-host addressing or
 `--s3-path-style` to use paths on AWS. Requests use SigV4 for the selected region.
 
-`HTTPS_PROXY` (or `https_proxy`) applies to HTTPS, including AWS. `HTTP_PROXY` alone
-cannot reach an HTTPS service through a required proxy. `NO_PROXY` bypasses specified hosts.
-Loopback is always direct. `AWS_CA_BUNDLE` supplies trust when `--ca-bundle` is absent.
-
-For OAuth endpoints such as GCS's XML API, `--s3-bearer-token-command` supplies one line sent
-as `Authorization: Bearer TOKEN`, bypassing AWS credentials. It runs under `/bin/sh -c`
-(Windows: `cmd.exe /d /s /c`) and refreshes after `--s3-bearer-token-refresh-interval`
-(default 45 minutes). Failure, more than 30 seconds, empty output or multiple lines fails the
-request with cause `auth`. Pairing the command with `--s3-profile` is refused (exit 2). The published container has no shell. Use the binary or an image
-containing the shell and token program.
+See [proxy and TLS settings](../reference/store-connections.md#endpoints-and-tls) and [GCS XML bearer-token authentication](gcs.md#options-for-this-source).
 
 **Listing mode.** `--s3-compat auto` recognizes R2 and B2 hostnames and otherwise selects
 `s3`. Use `r2` or `b2` behind a custom domain or proxy, or `s3` for ordinary S3 behavior.
@@ -78,7 +69,7 @@ latest flags and delete markers (measured 2026-11-27 on `us-east-005`).
 ## MinIO
 
 MinIO can end a listing early when more than about a page of keys share a folder name followed
-by a byte before `/`, such as `logs-old/…` beside `logs/`. A detected omission stops Swath with
+by a byte before `/`, such as `a-1` beside `a/`. A detected omission stops Swath with
 `omitted_keys`, identifying the request and an omitted key. [Issue #265](https://github.com/varveio/swath/issues/265).
 
 ## Other stores

@@ -58,6 +58,10 @@ Swath warns on each such run, including resume, and sets `diagnostics.source.sta
 The trust settings also apply to S3 STS and SSO and to GCS token exchange. You can change the CA bundle
 or TLS choice on resume. Use `--verify-ssl` to undo a recorded override.
 
+`HTTPS_PROXY` (or `https_proxy`) applies to HTTPS, including AWS. `HTTP_PROXY` alone
+cannot reach an HTTPS service through a required proxy. `NO_PROXY` bypasses specified hosts.
+Loopback is always direct. For S3, `AWS_CA_BUNDLE` supplies trust when `--ca-bundle` is absent.
+
 ## Object-store requests
 
 S3, GCS, Azure Blob and Vercel Blob share the request options.

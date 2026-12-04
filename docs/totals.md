@@ -88,15 +88,9 @@ An exclamation mark beside a size in the tree means a directory could not be rea
 
 [Filter before counting](filters.md) to restrict the rows included at every depth.
 
-### Read the rest of the tree
+For folded children, directory blocks and narrow terminals, see [the terminal view](commands/swath-du.md#the-view).
 
-The tree indents children two spaces and rounds large counts to three significant digits. The root date names the local time zone (`TZ`). A folded line gives the remaining children's count, combined bytes and newest time. Swath can omit a zero-byte fold unless it contains an unreadable directory, so the displayed counts need not add up.
-
-When space on disk leads, a shared line includes the first directory's own blocks. A fold also accounts for the parent's blocks. If all children have lines of their own, their sizes can fall short of the parent by those blocks.
-
-The view keeps the header and closing totals on screen. A child below 0.5% of the total (more on a short terminal) stays folded even if there's room for another line. On narrow terminals the bar shrinks, then the share and date disappear. A long path keeps its end and loses characters in the middle. Deeply nested lines or very narrow terminals can still wrap. The line below the tree gives the unabridged count and both byte measures when available. Quiet mode omits it. Color follows `--color` and `NO_COLOR`.
-
-For a larger example, the recorded NOAA day prefix held 5,252 objects totaling 383 GiB (undated transcript; run date and build not recorded). [Read the original 100-column, 24-line terminal transcript](examples/testdata/evidence/totals/noaa-tree.txt).
+[Read a recorded terminal tree for a NOAA prefix](measurements/listing-runs.md#noaa-prefix-and-interrupted-runs).
 
 ## Next
 
