@@ -57,14 +57,11 @@ func run(t *testing.T, dir string, env []string, args ...string) string {
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	cmd.Dir = dir
 	home := t.TempDir()
-	cmd.Env = []string{
-		"PATH=" + filepath.Join(runtime.GOROOT(), "bin") + string(os.PathListSeparator) + os.Getenv("PATH"),
-		"HOME=" + home, "USERPROFILE=" + home, "TMPDIR=" + home, "TEMP=" + home, "TMP=" + home,
+	cmd.Env = append(cmd.Environ(),
+		"PATH="+filepath.Join(runtime.GOROOT(), "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"HOME="+home, "USERPROFILE="+home, "TMPDIR="+home, "TEMP="+home, "TMP="+home,
 		"LC_ALL=C", "TZ=UTC", "GOTOOLCHAIN=local", "GOTELEMETRY=off", "GIT_TERMINAL_PROMPT=0",
-	}
-	if runtime.GOOS == "windows" {
-		cmd.Env = append(cmd.Env, "SystemRoot="+os.Getenv("SystemRoot"))
-	}
+	)
 	cmd.Env = append(cmd.Env, env...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -142,8 +139,12 @@ func TestDocsReleaseVerification(t *testing.T) {
 	// Check the public URL and filenames even on platforms without PowerShell.
 	body := block(t, page, "windows-download")
 	winArchive := "swath-" + channel.Version + "-windows-amd64.zip"
-	if !strings.HasPrefix(body, fmt.Sprintf("$Url = %q\n$Archive = %q\n", url, winArchive)) {
-		t.Fatalf("download does not select the offered Windows archive")
+	downloadFiles, ok := strings.CutPrefix(body, fmt.Sprintf("$Url = %q\n", url))
+	if !ok || strings.Contains(downloadFiles, url) {
+		t.Fatal("Windows download must set the release URL once in the initial $Url assignment")
+	}
+	if !strings.HasPrefix(downloadFiles, fmt.Sprintf("$Archive = %q\n", winArchive)) {
+		t.Fatal("download does not select the offered Windows archive")
 	}
 	if runtime.GOOS == "windows" {
 		// Serve the files over loopback HTTP so curl needs no file:// support.
@@ -160,7 +161,28 @@ func TestDocsReleaseVerification(t *testing.T) {
 		}
 		server := httptest.NewServer(http.FileServer(http.Dir(release)))
 		defer server.Close()
-		run(t, dir, nil, "pwsh", "-NoProfile", "-NonInteractive", "-Command", strings.Replace(body, url, server.URL, 1))
+		if !strings.HasPrefix(server.URL, "http://127.0.0.1:") {
+			t.Fatalf("expected an IPv4 loopback server, got %s", server.URL)
+		}
+		// Capture native stderr separately from the recipe's terminating error.
+		// Dot-source the loop so its URL and current filename are available in catch.
+		const setup = `
+$system32 = Join-Path $env:SystemRoot System32
+$env:Path = "$system32;$env:Path"
+$curl = (Get-Command curl.exe -ErrorAction Stop).Path
+if ($curl -ne (Join-Path $system32 curl.exe)) { throw "expected system curl.exe, resolved '$curl'" }
+try {
+  . {
+`
+		const report = `  } 2> curl.stderr
+} catch {
+  [Console]::Error.WriteLine("$curl exit code $LASTEXITCODE for $Url/$File (working directory $PWD)")
+  throw
+} finally {
+  [Console]::Error.Write([string](Get-Content -Raw curl.stderr))
+}`
+		script := setup + fmt.Sprintf("$Url = %q\n", server.URL) + downloadFiles + report
+		run(t, dir, []string{"NO_PROXY=127.0.0.1"}, "pwsh", "-NoProfile", "-NonInteractive", "-Command", script)
 		for name, contents := range files {
 			if read(t, filepath.Join(dir, name)) != contents {
 				t.Fatalf("wrong downloaded bytes for %s", name)
