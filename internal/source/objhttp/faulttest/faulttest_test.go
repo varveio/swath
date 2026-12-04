@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -187,6 +188,10 @@ func TestFirstRequestsShareTheStart(t *testing.T) {
 	}
 	srv := httptest.NewServer(p)
 	defer srv.Close()
+	// Released on every path, before srv.Close, which waits for the held
+	// handler: a failure would otherwise hang until the package's timeout.
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
 	get := func() int {
 		resp, err := http.Get(srv.URL + "/b?list-type=2")
 		if err != nil {
@@ -205,7 +210,7 @@ func TestFirstRequestsShareTheStart(t *testing.T) {
 		t.Fatal("the first request never read the clock")
 	}
 	second := get() // sets the start a millisecond after the first request's reading
-	close(resume)
+	release()
 	if a, b := <-first, second; a != http.StatusServiceUnavailable || b != http.StatusServiceUnavailable {
 		t.Fatalf("answers %d (clock read first) and %d, want both throttled by the window from the start", a, b)
 	}
