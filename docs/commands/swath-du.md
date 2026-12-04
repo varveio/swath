@@ -1,6 +1,6 @@
 # swath du
 
-`swath du` totals SOURCE's objects (a local tree's files), the space they take on disk and their lengths, and their newest time, per prefix down to a depth.
+Total objects or local files by prefix to see their count, size, newest modification time and, where available, space on disk.
 
 ## Synopsis
 
@@ -13,25 +13,14 @@ swath du --from-dataset DIR [SOURCE] [OPTIONS]
 
 ## Description
 
-`swath du` lists SOURCE and prints one total, or with `-d N` the total of each prefix down to N levels below
-SOURCE, a parent including its children, as `du` does for directories. On a terminal, without `-d`, it draws
-the largest prefixes and objects at whatever depth they are ([the view](#the-view)). It writes no rows and keeps
-nothing on disk.
+A live total reads listing metadata. An object-store total sends billable requests. In a pipe,
+the default is one TSV total. On a terminal the default is a tree. Use `-d N` for totals down
+to N levels below SOURCE, including children in each parent's total. An explicit depth
+(including zero), sort or non-auto format selects rows. Swath writes the totals to stdout.
+<a id="totals-from-a-saved-dataset"></a>
 
-### The view
-
-`swath du SOURCE` shows the largest prefixes and objects under each parent, largest first, with size,
-count, share, a bar and newest date. See [Find where the space went](../totals.md#the-view) for
-terminal layout and folded `(N more)` lines.
-
-See [Totals per prefix](../totals.md#totals-per-prefix) for depth, [Filters before counting](../totals.md#filters-before-counting)
-for filtered totals, and [Memory per prefix](../totals.md#memory-per-prefix) for prefix limits. See
-[How sizes are counted](../totals.md#how-sizes-are-counted) for the two byte figures, hard links and unreadable entries.
-
-### Totals from a saved dataset
-
-`swath du --from-dataset DIR` prints the totals of a dataset saved by `swath list SOURCE -o DIR` instead of
-listing SOURCE again ([Find where the space went](../totals.md#totals-from-a-saved-dataset)).
+With `--from-dataset DIR`, Swath reads the selected local dataset and can draw the same view
+without listing the original source. See [Totals from a saved dataset](../totals.md#totals-from-a-saved-dataset).
 
 ## Options
 
@@ -356,46 +345,83 @@ sizes) with exit 2.
 
 <!-- flags:end -->
 
+## The view
+
+On a terminal Swath opens the largest children first, at any depth, and keeps the header and
+total on screen. Each line gives bytes, file or object count (three significant digits), share
+of the total, a bar, newest modification date in local time, and path. The root names SOURCE
+and its time zone. Each child is indented two spaces.
+
+A prefix with one child can share its line, including the first prefix's own directory blocks.
+A folded `(N more)` line gives the remaining children's count, combined bytes and newest date.
+On disk it includes the parent's own blocks when present. If every child has its own line,
+their sizes sum to the parent less its own blocks. A zero-byte folded line disappears unless
+it includes an unreadable directory. Visible counts can therefore omit empty files and directories.
+A `!` after a size marks sums missing an unreadable directory.
+
+An entry below 0.5% of the total (more on a short terminal) stays folded, so the view can
+leave unused lines at the bottom. A narrow terminal shrinks the bar, then omits share and date.
+A long path is clipped in the middle. Deep paths or a very narrow terminal can wrap.
+The figures line below the tree gives the total and,
+where available, the other byte measure. Folding affects only the display. The total includes
+even the smallest entries. `TZ` sets the zone and `--color` and `NO_COLOR` control color.
+`-q` suppresses the figures line. See
+[how sizes are counted](../totals.md#how-sizes-are-counted) and
+[how to draw the view from Go](../library.md#draw-the-view-as-swath-du-does).
+
+The [archived NOAA terminal example](https://github.com/varveio/swath/blob/d8a46a856b160d9bbe8cb92e6ffc236f827e5665/docs/totals.md#the-view)
+preserves the full command and the 100-column, 24-line view in the 2026-12-04 manual.
+It listed `s3://noaa-gestofs-pds/stofs_2d_glo.20230113/` with `TZ=UTC`, `--anonymous`
+and `--s3-region us-east-1`.
+It totaled 383 GiB in 5,252 objects.
+
+### Memory per prefix
+
+Fixed-depth totals use about 150 bytes per distinct prefix including the total. Two prefixes
+at depth one need three slots. Exceeding `--max-prefixes` fails the command. Increase the cap
+for a wider or deeper tree if memory permits. The terminal view instead keeps fewer levels and
+reports `levels below depth N are left out: more prefixes than --max-prefixes 1,000,000`
+at the default limit. For fixed-depth totals, the error names the requested depth. With
+one empty subdirectory under `media`, a cap of one cannot hold both the total and the
+subdirectory. Swath exits 1 and prints no totals.
+
+<!-- example: prefix-cap -->
+```console
+$ swath du media -q -A -d 1 --max-prefixes 1
+stderr> swath: totals: more than 1 distinct prefixes at depth 1 (lower --depth, or raise --max-prefixes if memory allows: about 150 bytes a prefix)
+```
+
+See [filters before counting](../totals.md#filters-before-counting).
+
 ## Examples
 
-Total a prefix:
+In a directory with a four-byte file named `clip` and an empty subdirectory, show apparent
+bytes on a 100-column, 24-line terminal. The date depends on the file's modification time.
 
-```bash
-swath du s3://bucket/logs/
+<!-- example: tree -->
+```sh
+swath du media -q -A
 ```
 
-Total each top-level directory of a tree, largest first:
-
-```bash
-swath du -d 1 --sort size /data
+<!-- example: tree-rows -->
+```text
+size  files  share                        newest          path
+ 4 B      1   100%  ████████████████████  2026-12-04 UTC  media
+ 4 B      1   100%  ████████████████████  2026-12-04        clip
 ```
 
-Read the totals of a bucket's first two levels as JSONL:
+For a script, request one level and select the row type, prefix, files, directories and
+apparent bytes. The total includes the empty directory. Its own prefix contains no children.
 
+<!-- example: depth -->
 ```bash
-swath du gs://bucket -d 2 --format jsonl
+swath du media -q -A -d 1 --format jsonl | jq -c '[.row_type,.prefix,.objects,.dirs,.size]'
 ```
 
-Total what a local tree takes on disk, without crossing into other filesystems, and the files' lengths instead:
-
-```bash
-swath du /home --one-file-system
-swath du /home --one-file-system -A
-```
-
-Total the objects larger than 1 GiB:
-
-```bash
-swath du s3://bucket --min-size 1GiB
-```
-
-List a bucket once, then total its saved dataset at two depths, and one prefix of it deeper, without listing
-the bucket again:
-
-```bash
-swath list s3://bucket -o bucket-inventory
-swath du --from-dataset bucket-inventory -d 2 --sort size
-swath du --from-dataset bucket-inventory s3://bucket/logs/2026/ -d 3
+<!-- example: depth-rows -->
+```jsonl
+["total","",1,1,4]
+["prefix","empty/",0,0,0]
 ```
 
 ## Exit status

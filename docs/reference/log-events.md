@@ -3,13 +3,14 @@
 With `--log-format json`, Swath writes stderr as one JSON object per line and nothing else: no redrawn
 progress line, no color and no closing lines (the `outcome` event and `--report` stand for it).
 
-```bash
-swath list s3://bucket/logs/ -o logs-inventory --log-format json -v 2> swath.log
-```
-
 `--log-format` is taken by every command, anywhere on the line before `--`, and again by `swath resume`. A
 command line refused before the run starts (an unknown option, a bad value, a refused destination) still
 reports in the format it names; for a line that does not parse, that is best effort.
+
+## Event envelope
+
+The envelope has no schema version. Match the `event` name and a warning's `code` in
+scripts. A progress event carries the live sample's own `progress_version`.
 
 Each object has `ts` (RFC 3339, UTC, six fraction digits, as every time Swath writes in JSON), `level` (`debug`,
 `info`, `warn`, `error`), `event`, `attempt_id` (the report's `attempt.id`, once a run has one), `run_id` (the
@@ -17,15 +18,17 @@ report's `run.id`, once the run has opened its output: the same for a run and it
 words), then the event's fields. Wherever an event has a `cause`, it is a label from a fixed vocabulary; the
 free text is in `error`. Counts of HTTP attempts are `http_attempts`, as in the [run report](run-report.md).
 
+## Event names
+
 | Event | Level | Fields |
 |---|---|---|
 | `start` | `info` (`-v`) | `source` (as the report's `invocation.source` and the manifest's `source.uri` spell it: a local path absolute), `mode` (what the run writes: `rows` on stdout, a text `file`, a `dataset`, `totals`, or a `count`), `destination` (the path, `-` for stdout, or absent for a count) |
-| `progress` | `info` | the progress snapshot's fields, as `.swath/progress.json` has them (`state`, `rows_fetched`, `http_attempts`, `duration_ms`, ...: [Run report and progress file](run-report.md#progress-file)), but for its ids, which the envelope carries |
+| `progress` | `info` | the progress snapshot's fields, as `.swath/progress.json` has them (`state`, `rows_fetched`, `http_attempts`, `duration_ms`, ...: [Progress file](progress.md)), but for its ids, which the envelope carries |
 | `warning` | `warn` | `code` (below), then for some codes: a persistent failure's `host`, `cause` (as a `request` event's), `error` and `http_attempts`; unreadable entries' `unreadable` (their count) and `samples`; a goroutine dump's `stacks` (a run without an output directory, or with `-v`) |
 | `request` | `debug` (`-vv` failed, `-vvv` all) | `op` (the method), `host`, `path` (the listing's own query parameters, such as `prefix`, as sent; every other parameter, name and value, shown as `[redacted]`), `status` (absent without an answer), `cause` (a failed exchange's: `http_STATUS` for an answer of 400 or more; without an answer `unreachable` (the connection refused, its host not found or unroutable), `timeout` or `connection`), `error` (without an answer, the transport's), `latency_us` |
 | `retry` | `debug` (`-vv`) | `host` and `path` (the attempt's request, redacted as a `request` event's), `try` (the call's attempt, from 1), `status`, `code` (the provider's), `cause` (the failure's label, the vocabulary of the report's `outcome.cause`: `throttle`, `timeout`, `auth`, ..., `other`), `error`, `retry`, `wait_ms` |
 | `dataset` | `info` (without `-v`; not with `-q`) | `swath du --from-dataset`: the dataset the totals are read from, as the JSONL rows' `dataset` member has it ([Output](../output.md#du-rows)): `path`, `source`, `schema_id`, `listing_started_at`, `listing_finished_at`, `complete`, `stop_reason`, `unreadable`, `filters`, `exclusions` |
-| `read` | `info` (`-v`) | `swath du --from-dataset`: `rows` read under the prefix, `filtered` (dropped by the filters), `columns` read besides the key, and SeekParquet's `parts_opened`, `source_reads` and `source_bytes` |
+| `read` | `info` (`-v`) | `swath du --from-dataset`: `rows` read under the prefix, `filtered` (dropped by the filters), `columns` read besides the key, and SeekParquet's `parts_opened`, `source_reads` and `source_bytes`, plus the size measure `primary` and its `primary_reason` |
 | `spill_pressure` | `error` (not with `-qq`) | a sorted run's listing has waited on a full spill cap for 2 minutes, and every 30 minutes while it waits ([three bad patterns](../watch-a-run.md#three-bad-patterns)): `since` (when the wait began), `spill_bytes`, `spill_max_bytes`, `spill_reserve_bytes`, `output_rows_per_s` (rows handed to the output a second since the wait began or the previous event); the message's remedy is growing the disk with the default cap, which follows it, and a resume with more with a `--spill-budget` |
 | `outcome` | `info`, `error` on failure | `class`, `exit_code`, `resumable`, `cause`, and the report's `status`, `complete`, `stop_reason` and `unreadable` ([Run report](run-report.md)), so a partial output (exit 3: the output is incomplete; in a listing, entries could not be read) tells its reason without parsing `msg`. `msg` is the class on success, else the error (a credential refusal's one line, with `-v` its whole cause: [troubleshooting](../troubleshooting.md#credentials-could-not-be-loaded)) |
 
@@ -33,26 +36,34 @@ Names and messages from the source (a local path, a key, a provider's error, a d
 untrusted, and a line is never a place to forge another. In text, a control character (C0, DEL, C1), U+2028,
 U+2029, a bidirectional control and each byte that is not valid UTF-8 is written as a visible escape (`\n`,
 `\x1b`, `\xff`, `\u2028`) and every other character stays as it is; a backslash is not doubled, so a Windows
-path reads as it is. In JSON the string is exact, with those characters as `\u` escapes; bytes that are not
+path reads as it is. JSON preserves the string using escapes such as `\n` and `\u2028`. Bytes that are not
 valid UTF-8 read back as U+FFFD (the rows' `_base64` members carry the exact bytes: [Output](../output.md#jsonl)).
 
-A warning's `code` says what it warns of, whatever its words: `request_failures` (requests failing with one cause,
-none answered, for 10 seconds), `unreadable` (entries that could not be read), `no_progress` (half the stall
-timeout without progress), `stuck` (the stall timeout: the run stops), `stacks` (a goroutine dump),
-`forced_exit` (still stopping after the shutdown grace), `outcome_unrecorded` (the outcome is not in
-`error.json`), `trace_unwritten` (`--trace`), `profile_unwritten` (a development profile), `prefix_not_found` (no key
-under the source's prefix, or `swath du --from-dataset`'s), `coverage_unknown` (`swath du --from-dataset`: a
-manifest that does not say whether its listing completed), `anonymous_credentials_ignored` (`--anonymous` with credentials in the environment),
-`tls_unverified` (`--no-verify-ssl`), `namespace_unread` (Azure Blob: listed as flat), `directory_too_large` (a
-local directory left out), `firmlinks_counted_twice` (a macOS walk of `/` opened `System/Volumes/Data/`),
-`lock_unenforced`, `durable_spill_off`, `unresumable_not_marked`,
-`seed_from_cuts_refused`, `seed_from_unavailable` (a resume without its `--seed-from` prior), `encoders_limited`,
-`spill_not_removed`, `spill_in_memory` (spill on `tmpfs`), and for a committed dataset whose aftermath failed:
-`run_report_unwritten`, `cuts_unwritten`, `commit_marker_unwritten`, `aftermath_unfinished`; and
-`replaced_not_removed` (`--overwrite`: the replaced dataset's files were not removed after the new one was
-installed); `tree_listing` (the folder walk chosen on Cloudflare R2, by its endpoint or `--s3-compat r2`) and
-`range_listing_unordered` (`swath diag list --s3-listing range` on Cloudflare R2, or a resume of a run listed so:
-[S3](../sources/s3.md#cloudflare-r2)).
+## Warning codes
+
+Match the `code` field when processing a warning. Its message includes details specific to
+the current attempt.
+
+| Code | Meaning |
+|---|---|
+| `request_failures` | Requests have failed with one cause for 10 seconds without a usable answer. The warning repeats at most once a minute while this continues. |
+| `no_progress`, `stuck`, `stacks` | Half the stall timeout elapsed with no progress, the full timeout stopped the run, or a goroutine dump was captured. |
+| `unreadable`, `directory_too_large` | Entries could not be read, or a local directory exceeded the in-memory sort limit and was left out. |
+| `forced_exit`, `outcome_unrecorded` | Shutdown exceeded its grace period, or the attempt's outcome could not be recorded in `error.json`. |
+| `trace_unwritten`, `profile_unwritten` | Could not write the requested trace or development profile. |
+| `prefix_not_found`, `coverage_unknown` | No key under the live or saved prefix, or a saved manifest lacks a coverage verdict for the totals. |
+| `anonymous_credentials_ignored`, `tls_unverified` | Anonymous listing ignored credentials in the environment, or certificate verification was disabled. |
+| `namespace_unread`, `firmlinks_counted_twice` | Azure's namespace could not be established and Swath listed it as flat, or a macOS walk of `/` opened `System/Volumes/Data/`. |
+| `lock_unenforced`, `unresumable_not_marked` | The platform cannot enforce the output lock, or the journal could not record that a resume must be refused. |
+| `durable_spill_off`, `spill_not_removed`, `spill_in_memory` | Durable spill could not start (a crash requires relisting), spill cleanup failed, or spill uses a memory filesystem such as tmpfs or ramfs. |
+| `seed_from_cuts_refused`, `seed_from_unavailable` | A prior dataset's cuts were refused (Swath uses its key page index), or resume proceeds without the unavailable prior. |
+| `encoders_limited` | Requested encoders or compression jobs exceed the estimated memory or descriptor capacity. |
+| `run_report_unwritten`, `cuts_unwritten` | The dataset committed, but its run report or cut file could not be written. |
+| `commit_marker_unwritten`, `aftermath_unfinished` | The bucket dataset committed, but the local commit record, orphan cleanup or report is unfinished. |
+| `replaced_not_removed` | Overwrite installed the replacement. Files of the old dataset could not be removed. |
+| `tree_listing`, `range_listing_unordered` | R2 endpoint or compatibility mode selected the folder walk, or a diagnostic invocation (or its resume) used key ranges on unordered R2 results. See [Cloudflare R2](../sources/s3.md#cloudflare-r2). |
+
+## Delivery
 
 The verbosity options gate the events as they gate the text lines: `start` needs `-v`, `request` events `-vv`
 or `-vvv`, and progress records `-v` or `--progress`; they come every `--progress-interval` (30 seconds by
@@ -63,7 +74,25 @@ A stderr that does not drain never holds the run. Warnings and errors are kept i
 progress records and request events are dropped first. The final `outcome` event is written before the queued
 request events. What was dropped is counted in the report's `requests.log_dropped`.
 
-Each event once:
+## Example
+
+This lists a local directory into a fresh sibling and captures the JSON events in a new log
+file. Print each event name and check whether the outcome reports complete coverage.
+
+<!-- example: project -->
+```bash
+swath list media -o media-inventory --log-format json -v --no-progress 2> swath.log
+jq -c 'if .event=="outcome" then {event,class,exit_code,complete} else {event} end' swath.log
+```
+
+<!-- example: result -->
+```json
+{"event":"start"}
+{"event":"outcome","class":"ok","exit_code":0,"complete":true}
+```
+
+The following catalog shows each event once, with fixed timestamps and IDs. The events
+illustrate different invocations and outcomes.
 
 <!-- events:begin -->
 ```json

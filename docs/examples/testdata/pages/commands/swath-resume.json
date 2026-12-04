@@ -1,12 +1,23 @@
 {
-  "generated": [
-    "synopsis"
+  "cases": [
+    {
+      "id": "complete",
+      "fixture": "empty",
+      "requires": "sh",
+      "setup": "mkdir -p media/empty\nprintf abcd > media/clip\nswath list media -q -o media-inventory",
+      "shell": "sh"
+    },
+    {
+      "id": "fixed",
+      "fixture": "empty",
+      "requires": "sh",
+      "setup": "mkdir -p media/empty\nprintf abcd > media/clip\nswath list media -q -o media-inventory",
+      "shell": "sh",
+      "exit": 2
+    }
   ],
-  "legacy": [
-    "text:c44bbf22222099887663dd96556a6a10cc38361953a67484c5903dfadd5576f9",
-    "text:ca0dacd30358b69a273db30aea2a58589b0baea69490b180ad6019685b68787b",
-    "bash:895d05b399a16a73b92842a6ad53d42d136d3cfbcbd9184066070edc0eb25243",
-    "bash:ad23dccead2fbd9fdcd4142a46242570d662b0f411b27c0955f77706460793fc",
-    "bash:233a2c033f6711ae14bcf3e0d035f41b50f28a63e0800b70b295cf0ea23e5c6a"
+  "generated": [
+    "synopsis",
+    "resume-journal"
   ]
 }

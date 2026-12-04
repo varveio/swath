@@ -87,25 +87,51 @@ func TestReportSchemaGolden(t *testing.T) {
 	}
 }
 
-// TestDocsReportSchema: docs/reference/run-report.md's run report section names every field
-// of the report's schema (by its last path element).
+// TestDocsReportSchema resolves the paths in the lookup column against the
+// object named by each table. A stable field must be on the run report page
+// and a diagnostics field on the diagnostics page, even for shared leaf names.
 func TestDocsReportSchema(t *testing.T) {
-	b, err := os.ReadFile(docs.Path(t, "reference/run-report.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc := string(b)
-	i := strings.Index(doc, "<!-- report:begin -->")
-	j := strings.Index(doc, "<!-- report:end -->")
-	if i < 0 || j < i {
-		t.Fatal("docs/reference/run-report.md lacks the report markers")
-	}
-	section := doc[i:j]
-	for _, p := range reportPaths() {
-		path, _, _ := strings.Cut(p, " ")
-		parts := strings.Split(strings.ReplaceAll(path, "[]", ""), ".")
-		if leaf := parts[len(parts)-1]; !strings.Contains(section, "`"+leaf+"`") {
-			t.Errorf("report field %s is not in docs/reference/run-report.md's run report section", path)
+	for _, page := range []string{"reference/run-report.md", "reference/report-diagnostics.md"} {
+		b, err := os.ReadFile(docs.Path(t, page))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, tail, begin := strings.Cut(string(b), "<!-- report:begin -->")
+		body, _, end := strings.Cut(tail, "<!-- report:end -->")
+		if !begin || !end {
+			t.Fatalf("%s lacks the report field tables", page)
+		}
+		want := make(map[string]bool)
+		for _, entry := range reportPaths() {
+			path, _, _ := strings.Cut(entry, " ")
+			if strings.HasPrefix(path, "diagnostics.") == (page == "reference/report-diagnostics.md") {
+				want[path] = true
+			}
+		}
+		var prefix string
+		for line := range strings.Lines(body) {
+			row, ok := strings.CutPrefix(line, "| ")
+			if !ok {
+				continue
+			}
+			cell, _, _ := strings.Cut(row, " |")
+			switch {
+			case cell == "Field":
+				prefix = ""
+			case strings.HasPrefix(cell, "Field in "):
+				prefix = strings.Trim(strings.TrimPrefix(cell, "Field in "), "`") + "."
+			default:
+				for name := range strings.SplitSeq(cell, ", ") {
+					path := prefix + strings.Trim(name, "`")
+					if !want[path] {
+						t.Errorf("%s: unexpected or duplicate field %q", page, path)
+					}
+					delete(want, path)
+				}
+			}
+		}
+		for path := range want {
+			t.Errorf("%s: missing report field %q", page, path)
 		}
 	}
 }

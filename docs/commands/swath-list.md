@@ -14,7 +14,7 @@ swath ls SOURCE [OPTIONS]
 ## Description
 
 Swath lists metadata in ascending key-byte order. SOURCE can be a [bucket or prefix, a directory,
-or a single file](swath.md#source). Store listings make billable requests.
+or a single file](swath.md#source). Store listings make billable requests. Requester-pays buckets charge the requester.
 
 With no destination or with `-o -`, stdout carries a table on a terminal and TSV in a pipe.
 Use `--format` to choose. A `.tsv` or `.jsonl` destination, optionally compressed, replaces
@@ -414,5 +414,5 @@ commit in `commit.json`. See [bucket publication and cleanup](../internals/durab
 ## See also
 
 [Export rows](../output.md), [Filter a listing](../filters.md), [Progress file](../reference/progress.md),
-[Run report](../reference/run-report.md#run-report), [`swath du`](swath-du.md),
+[Run report](../reference/run-report.md), [`swath du`](swath-du.md),
 [`swath resume`](swath-resume.md), [`swath show`](swath-show.md)

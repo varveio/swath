@@ -1,17 +1,27 @@
 {
-  "generated": [
-    "synopsis"
-  ],
   "cases": [
     {
-      "id": "load-bash-completion",
-      "digest": "bash:f0b551f7d63babff4b2fb73cf2068626141d0e953a49cba04d13e75dc5f413ee",
+      "id": "load-bash",
       "fixture": "empty",
       "requires": "bash"
+    },
+    {
+      "id": "load-zsh",
+      "fixture": "empty",
+      "requires": "zsh"
+    },
+    {
+      "id": "install-fish",
+      "fixture": "empty",
+      "requires": "unix"
+    },
+    {
+      "id": "check-fish",
+      "fixture": "continue",
+      "requires": "unix"
     }
   ],
-  "legacy": [
-    "bash:6afc9bda7202c564ac86a0544e7cb741e3ad4d681f89a092d93cc96b2bf8d16e",
-    "bash:114cdf8af25aa4dd9390984cbc7afa19ad8714f90d5756162a227bd4b70e1d5b"
+  "generated": [
+    "synopsis"
   ]
 }
