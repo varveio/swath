@@ -1,0 +1,16 @@
+{
+  "cases": [
+    {
+      "id": "tally",
+      "example": "source/local/example_test.go#Example_summarize"
+    },
+    {
+      "id": "add",
+      "example": "source/local/example_test.go#Example_summarize"
+    },
+    {
+      "id": "render",
+      "example": "reader/du/tree/example_test.go#Example"
+    }
+  ]
+}

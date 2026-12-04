@@ -1,0 +1,12 @@
+{
+  "cases": [
+    {
+      "id": "page",
+      "example": "source/s3/example_test.go#Example"
+    },
+    {
+      "id": "lookup",
+      "example": "source/s3/example_test.go#Example"
+    }
+  ]
+}
