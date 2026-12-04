@@ -42,7 +42,7 @@ in AWS us-west-2 anonymously. Each configuration ran once, in a fixed order on e
 increased between runs, consistent with a growing bucket. GB are 10^9 bytes.
 
 **32 vCPUs.** The n4-highcpu-32 in GCP us-east1 had 62 GiB of RAM and a 400 GB disk.
-Wall time and peak RSS came from the process timer. Disk peak was sampled every 5 s
+The non-Spot VM used an Intel Xeon Platinum 8581C. The Go and Java arms ran between 09:54 and 10:31 UTC in the 0.3.2 container. Wall time and peak RSS came from the process timer. Disk peak was sampled every 5 s
 above the filesystem's usage before each run. [32-vCPU commands and measurements](../internals/measurements.md#a-billion-live-objects-on-the-040-release-against-032-sentinel-cogs-2026-11-17)
 
 <!-- example: sentinel-32 -->
@@ -64,7 +64,7 @@ swath du s3://sentinel-cogs -d 0 --workers 1024 --report R.json --anonymous --s3
 At 1,024 workers the last listing page came at 196 s, the tail took 87 s and publication
 6 s. At 2,048 workers the last page came at 194 s, the tail took 136 s and publication
 8 s. CPU averaged 22.8 of 32 cores at 1,024 workers and 21.1 at 2,048.
-The record does not establish why the tail took longer. The datasets were never
+Mean active requests were 685 and 1,122 respectively (peak 2,035 at 2,048 workers), and 997 of 1,024 for the count. The record does not establish why the tail took longer. The datasets were never
 compared with each other.
 
 **64 vCPUs.** Later that day a GCP Batch job ran on an n4-highcpu-64 in us-east1-b with
@@ -86,7 +86,7 @@ swath du   s3://sentinel-cogs -d 0            --workers 2048 --anonymous --s3-re
 
 The TSV run's last listing page came at 143 s. One ordered drain of the spill into the file
 took 477 s, 77 % of the run. Parquet's last page came at 157 s and its tail took 73 s on
-32 segment workers. [Text output drain (#633)](https://github.com/varveio/swath/issues/633)
+32 segment workers. Requests in flight averaged 358 for TSV, 996 for Parquet and 1,532 for the count. [Text output drain (#633)](https://github.com/varveio/swath/issues/633)
 
 A count writes no dataset or spill to disk. A sorted run's memory depends on `--sort-buffer`,
 `--workers` and the encoders. These timed runs give no measurements for other bucket sizes.
@@ -111,7 +111,7 @@ frames with `idc-open-data` keys and a synthetic payload with random MD5 ETags.
 [Sorted runs on the fake](../internals/measurements.md#engine-campaign-2026-11-07-prod-key-lists-through-a-fake-at-50-ms) · [Spill frame benchmark](../internals/measurements.md#delta-coded-spill-frames)
 
 The sizing guide's sample, recorded in the repository on 2026-11-17, gives
-23.62966488956588 output bytes per row and zero peak spill for 5,252 objects under
+64,380,928 bytes peak RSS, 23.62966488956588 output bytes per row and zero peak spill for 5,252 objects under
 `s3://noaa-gestofs-pds/stofs_2d_glo.20230113/`. The transcript omits the run date and build.
 [Original sample](https://github.com/varveio/swath/blob/ea5c99b22b1ca93e945df14db848925749fc2008/docs/size-a-run.md#measure-a-prefix-of-your-own) · [Measure a prefix of your own](../size-a-run.md#measure-a-prefix-of-your-own)
 

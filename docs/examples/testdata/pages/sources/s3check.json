@@ -1,21 +1,8 @@
 {
   "generated": [
+    "sample:run-command",
     "sample:run-start",
     "sample:run-progress",
-    "sample:cleanup-left",
-    "sample:report-excerpt",
-    "sample:expect-mismatch"
-  ],
-  "legacy": [
-    "bash:73af20ebbe2506b95e7a6adb32b2dad7abd61a8a74226b340e6abb0862211ffb",
-    "bash:230af1a985e1117e66946e7054895e45f44e907d9cb0cf15d1b7470d2987ef2f",
-    "json:cb8457b6b5f6660dca7f9ca01ebe9a591d2bf4ffe3063f2887b5b801a73a792f",
-    "bash:128b2bd3eae245abffd5f1df06b9bc26041bc4950b619b913d8ba90af7231384",
-    "bash:7bd6d6659375f3255f6ba83da99d24e8936276a81ebfb1f2bd0cff0100421819",
-    "bash:56ded7d750b44ab8012e1c9c3eaaf7b5d1f81838046e9dae70b90bc870081d26",
-    "text:ccdc620968626dc1c341028771ac1fb4ec9928f5ab1621399224d92e2aa56184",
-    "bash:1346ba63ebed8599b39edf1fc2e8499f6f8bfe69ef9c5fdfcd4e6859c35be2d4",
-    "yaml:dd8e0895330ba0a0b872222d8e5638eb06e87b7a9b42ad327fcbeeb06f178061",
-    "bash:c8b915798f518de3ac497ab83cadaa99b9ce584601d061f881dbf5b66d80d294"
+    "sample:cleanup-left"
   ]
 }

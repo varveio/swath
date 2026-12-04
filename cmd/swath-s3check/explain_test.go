@@ -117,7 +117,7 @@ func checksDocBlock(checks []check) (string, error) {
 // write it.
 func TestDocsChecksBlock(t *testing.T) {
 	const begin, end = "<!-- checks:begin -->\n", "<!-- checks:end -->"
-	path := docs.Path(t, "sources/s3check.md")
+	path := docs.Path(t, "reference/s3check.md")
 	page, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
