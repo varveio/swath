@@ -20,11 +20,11 @@ run. [Check the outcome of record](../reference/exit-codes.md#the-outcome-of-rec
 
 Here the listing account can open `media` and read one file, but cannot enter its `locked` subdirectory.
 This writes the rows Swath could read to a fresh sibling dataset. It saves an external report and exits 3.
-Capture the version from the same binary.
+Capture the version line, the first line `--version` prints, from the same binary.
 
 <!-- example: reproduce -->
 ```sh
-swath --version > swath-version.txt
+swath --version | head -n 1 > swath-version.txt
 swath list media -q -o media-inventory --report attempt-1.json
 ```
 

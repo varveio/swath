@@ -78,7 +78,7 @@ func TestScrubber(t *testing.T) {
 }
 
 // TestVersion: --version (and version) prints the build as build.sh stamps it, in the form
-// the release checks of every command (NAME X.Y.Z (COMMIT)), and the
+// the release checks of every command (NAME X.Y.Z (COMMIT)), then the website's address, and the
 // receipt and the header record the same build.
 func TestVersion(t *testing.T) {
 	oldVersion, oldRevision := buildinfo.Version, buildinfo.Revision
@@ -90,8 +90,13 @@ func TestVersion(t *testing.T) {
 		if code := run(args, &out, io.Discard); code != 0 {
 			t.Fatalf("%s exited %d", args, code)
 		}
-		if want := "swath-s3check 1.2.3 (0123456789abcdef0123456789abcdef01234567)\n"; out.String() != want {
+		if want := "swath-s3check 1.2.3 (0123456789abcdef0123456789abcdef01234567)\n" + buildinfo.Homepage + "\n"; out.String() != want {
 			t.Fatalf("%s printed %q, want %q", args, out.String(), want)
+		}
+	}
+	for _, page := range []string{pageURL, checksURL} {
+		if !strings.HasPrefix(page, buildinfo.Homepage+"/") {
+			t.Errorf("the report sends its reader to %s, which is not on the website %s", page, buildinfo.Homepage)
 		}
 	}
 	if got, want := buildVersion(), "1.2.3 (0123456789abcdef0123456789abcdef01234567)"; got != want {

@@ -12,9 +12,10 @@ hierarchical namespaces and Vercel Blob, with size summaries and sorted
 Parquet output. 0.4.0 is the latest release and the first from the Go implementation; the Java
 implementation is preserved at the tag `java-final`.
 
-Start with [`README.md`](README.md) and the [user guide](docs/start-here.md). The website,
-swath.varve.io, is a VitePress build of `docs/` and the home page in `site/`
-([`site/README.md`](site/README.md)).
+Start with [`README.md`](README.md) and the [user guide](docs/start-here.md). The public site is
+varve.io/swath. The website repository builds the manual at varve.io/swath/docs from this repo's
+`docs/`. The earlier VitePress site in [`site/`](site/README.md) still serves the field guide at
+swath.varve.io.
 
 ## Sources of truth
 
