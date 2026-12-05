@@ -123,6 +123,9 @@ jobs:
       - name: Release assets self-test
         run: ./scripts/ci/release-assets.sh --self-test
 
+      - name: Release source self-test
+        run: ./scripts/ci/verify-release-source.sh --self-test
+
       - name: Release notes base self-test
         run: python3 scripts/ci/release-notes-base.py --self-test
 
