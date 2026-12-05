@@ -265,29 +265,36 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # The darwin binaries signed with Varve's Developer ID certificate and notarized by Apple, in
-  # place, before anything is packed or checksummed: the archives, SHA256SUMS, the SBOM, the
-  # Sigstore bundles and the attestations all cover the signed bytes. A rejected notarization
-  # fails the release.
+  # The darwin and windows binaries signed in place, before anything is packed or checksummed: the
+  # archives, SHA256SUMS, the SBOM, the Sigstore bundles and the attestations all cover the signed
+  # bytes. The darwin ones with Varve's Developer ID certificate and notarized by Apple; a rejected
+  # notarization fails the release. The windows ones with Authenticode, by the certificate of Varve's
+  # Azure Artifact Signing profile, and timestamped; a signature that does not name that certificate's
+  # subject or has no timestamp fails the release.
   #
-  # This is the only job that reads the certificate and the App Store Connect key, which are
-  # secrets of the public-release environment. It builds nothing and runs nothing of the product:
-  # it takes the built binaries, checks them against the build job's digest and runs one pinned,
-  # checksum-verified tool on them. Keep it that way, and add no third-party action to it: a step
-  # of this job can read the certificate.
+  # This is the only job that reads the Apple certificate and the App Store Connect key, and the only
+  # one whose OIDC token Azure exchanges for a signing token; all are tied to the public-release
+  # environment. It builds nothing and runs nothing of the product: it takes the built binaries,
+  # checks them against the build job's digest and runs pinned, checksum-verified tools on them. Keep
+  # it that way, and add no third-party action to it: a step of this job can read the certificate.
   #
   # It runs when publish would, and only on binaries whose tests passed. With the kill-switch unset
-  # it is skipped and pack takes the binaries as built. So it is with the CODESIGN_DARWIN_ENABLED
-  # variable set to `false`: a release that cannot wait for Apple's notary service ships its darwin
-  # binaries unsigned, and pack says so. Unset, or any other value, signs.
+  # it is skipped and pack takes the binaries as built. Each platform has a switch of its own: with
+  # the CODESIGN_DARWIN_ENABLED variable set to `false` a release that cannot wait for Apple's notary
+  # service ships its darwin binaries unsigned, and with CODESIGN_WINDOWS_ENABLED set to `false` one
+  # that cannot reach Artifact Signing ships its windows binaries unsigned; the run warns of either.
+  # Unset, or any other value, signs.
   codesign:
     needs: [source, go-tests, build]
-    if: github.event.repository.visibility == 'public' && vars.PUBLIC_RELEASE_ENABLED == 'true' && vars.CODESIGN_DARWIN_ENABLED != 'false'
+    if: github.event.repository.visibility == 'public' && vars.PUBLIC_RELEASE_ENABLED == 'true' && (vars.CODESIGN_DARWIN_ENABLED != 'false' || vars.CODESIGN_WINDOWS_ENABLED != 'false')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: public-release
     permissions:
       contents: read
+      # The token Azure exchanges for one that signs with the Artifact Signing profile; its
+      # federated credential names this repository's public-release environment.
+      id-token: write
     outputs:
       binaries: ${{ steps.digest.outputs.binaries }}
     env:
@@ -315,7 +322,70 @@ jobs:
 
       # Checksum-verified before it runs: this job holds the signing certificate. Hand-bumped,
       # with the release asset's SHA-256.
+      - name: Install jsign
+        if: vars.CODESIGN_WINDOWS_ENABLED != 'false'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/jsign"
+          curl -fsSL https://github.com/ebourg/jsign/releases/download/7.6/jsign-7.6.jar -o "$RUNNER_TEMP/jsign/jsign-7.6.jar"
+          echo "6cf58aa080e7ff82656f320cff8d4a3bff30408df8766806dcba3740dd839fa5  $RUNNER_TEMP/jsign/jsign-7.6.jar" | sha256sum --check -
+          printf '#!/bin/sh\nexec java -jar %s "$@"\n' "'$RUNNER_TEMP/jsign/jsign-7.6.jar'" > "$RUNNER_TEMP/jsign/jsign"
+          chmod +x "$RUNNER_TEMP/jsign/jsign"
+          java -version
+          "$RUNNER_TEMP/jsign/jsign" --version
+
+      # The access token lives in this step's shell and the processes it starts, and nowhere else:
+      # masked before anything could print it, on no command line (curl reads its requests from
+      # standard input, jsign the token from the environment) and in no file. A failed exchange
+      # prints Azure's error code, never a response body.
+      - name: Sign the windows binaries
+        if: vars.CODESIGN_WINDOWS_ENABLED != 'false'
+        env:
+          JSIGN: ${{ runner.temp }}/jsign/jsign
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
+        run: |
+          set -euo pipefail
+          for name in AZURE_TENANT_ID AZURE_CLIENT_ID; do
+            [[ -n ${!name} ]] || { echo "::error::the public-release environment has no $name secret"; exit 1; }
+          done
+          response=$(printf 'url = "%s&audience=api%%3A%%2F%%2FAzureADTokenExchange"\nheader = "Authorization: bearer %s"\n' \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL" "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" | curl -sS --config - --write-out '\n%{http_code}') || {
+            echo "::error::requesting the job's OIDC token failed"; exit 1; }
+          [[ ${response##*$'\n'} == 200 ]] || { echo "::error::requesting the job's OIDC token answered HTTP ${response##*$'\n'}"; exit 1; }
+          assertion=$(printf '%s' "${response%$'\n'*}" | jq -r '.value // empty')
+          [[ -n $assertion ]] || { echo "::error::the OIDC token response has no token"; exit 1; }
+          echo "::add-mask::$assertion"
+          response=$(printf '%s\n' \
+            "url = \"https://login.microsoftonline.com/$AZURE_TENANT_ID/oauth2/v2.0/token\"" \
+            'data-urlencode = "grant_type=client_credentials"' \
+            "data-urlencode = \"client_id=$AZURE_CLIENT_ID\"" \
+            'data-urlencode = "scope=https://codesigning.azure.net/.default"' \
+            'data-urlencode = "client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer"' \
+            "data-urlencode = \"client_assertion=$assertion\"" | curl -sS --config - --write-out '\n%{http_code}') || {
+            echo "::error::the Azure token request failed"; exit 1; }
+          body=${response%$'\n'*}
+          if [[ ${response##*$'\n'} != 200 ]]; then
+            echo "::error::Azure refused the token exchange: HTTP ${response##*$'\n'}, $(printf '%s' "$body" | jq -r '"\(.error // "no error") \(.error_codes // [])"' 2>/dev/null || echo 'an unreadable answer')"
+            exit 1
+          fi
+          token=$(printf '%s' "$body" | jq -r '.access_token // empty')
+          [[ -n $token ]] || { echo "::error::the Azure token response has no access token"; exit 1; }
+          echo "::add-mask::$token"
+          AZURE_SIGNING_TOKEN=$token ./scripts/ci/release-assets.sh codesign-windows "$VERSION" "$RUNNER_TEMP/release-bin"
+
+      - name: Say that the windows binaries are not code-signed
+        if: vars.CODESIGN_WINDOWS_ENABLED == 'false'
+        run: |
+          echo "::warning::CODESIGN_WINDOWS_ENABLED is false: the windows binaries of $VERSION are not signed"
+
+      # Checksum-verified before it runs: this job holds the signing certificate. Hand-bumped,
+      # with the release asset's SHA-256.
       - name: Install quill
+        if: vars.CODESIGN_DARWIN_ENABLED != 'false'
         run: |
           set -euo pipefail
           curl -fsSL https://github.com/anchore/quill/releases/download/v0.7.1/quill_0.7.1_linux_amd64.tar.gz -o "$RUNNER_TEMP/quill.tar.gz"
@@ -325,6 +395,7 @@ jobs:
           "$RUNNER_TEMP/quill/quill" --version
 
       - name: Sign and notarize the darwin binaries
+        if: vars.CODESIGN_DARWIN_ENABLED != 'false'
         env:
           QUILL: ${{ runner.temp }}/quill/quill
           QUILL_SIGN_P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 }}
@@ -337,6 +408,11 @@ jobs:
           # token that lives longer than 20.
           QUILL_STATUS_TIMEOUT_SECONDS: "1020"
         run: ./scripts/ci/release-assets.sh codesign-darwin "$VERSION" "$RUNNER_TEMP/release-bin"
+
+      - name: Say that the darwin binaries are not code-signed
+        if: vars.CODESIGN_DARWIN_ENABLED == 'false'
+        run: |
+          echo "::warning::CODESIGN_DARWIN_ENABLED is false: the darwin binaries of $VERSION are not signed or notarized"
 
       - id: digest
         name: Record the digest of the code-signed binaries
@@ -382,10 +458,10 @@ jobs:
           got=$(./scripts/ci/release-assets.sh binaries-digest "$VERSION" "$RUNNER_TEMP/release-bin")
           test -n "$WANT" && test "$got" = "$WANT" || { echo "::error::downloaded binaries digest $got, want $WANT"; exit 1; }
 
-      - name: Say that the darwin binaries are not code-signed
+      - name: Say that the darwin and windows binaries are not code-signed
         if: needs.codesign.result == 'skipped'
         run: |
-          echo "::warning::codesign was skipped: the darwin binaries of $VERSION are not signed or notarized"
+          echo "::warning::codesign was skipped: the darwin and windows binaries of $VERSION are not signed"
 
       - name: Stage release assets
         run: ./scripts/ci/release-assets.sh stage "$VERSION" "$RUNNER_TEMP/release-bin" release-assets

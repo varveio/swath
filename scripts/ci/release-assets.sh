@@ -4,7 +4,8 @@
 # Requires Bash 4+ (mapfile and the shared layout's associative arrays), Python 3 and GNU tar.
 # No release-facing glob belongs here: the set is named in full, so a stray file can never be published.
 # "Signed" in the asset set's names is the Sigstore bundle beside each asset. The Apple signature
-# inside a darwin binary is the code signature (codesign-darwin).
+# inside a darwin binary and the Authenticode signature inside a windows one are the code
+# signatures (codesign-darwin, codesign-windows).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -17,13 +18,18 @@ source "$SCRIPT_DIR/release-layout.sh"
 # The commands with an image (the Dockerfile's targets); swath-s3check ships in the archives only.
 IMAGE_COMMANDS=(swath swath-replay)
 LEGAL=(LICENSE NOTICE)
+# The subject of the certificate that signs the windows binaries, in any order of its parts.
+WINDOWS_SIGNER="CN=Varve Systems Ltd, O=Varve Systems Ltd, L=Tel Aviv, C=IL"
+# Microsoft's timestamping authority for Artifact Signing. Artifact Signing's certificates live
+# three days, so a signature without a timestamp would stop validating when its certificate expires.
+WINDOWS_TSA=http://timestamp.acs.microsoft.com/
 
 usage() {
   echo "usage: $0 build <version> <binary-directory>" >&2
   echo "       $0 stage|image-context <version> <binary-or-asset-directory> <output-directory>" >&2
   echo "       $0 checksums|verify-unsigned|verify-signed|list-signable|list-release <version> <asset-directory>" >&2
   echo "       $0 list-archives <version>" >&2
-  echo "       $0 binaries-digest|codesign-darwin <version> <binary-directory>" >&2
+  echo "       $0 binaries-digest|codesign-darwin|codesign-windows <version> <binary-directory>" >&2
   echo "       $0 --self-test" >&2
   exit 2
 }
@@ -174,6 +180,67 @@ codesign_darwin() {
   done
   rm -rf -- "$logs"
   [[ $failed -eq 0 ]] || exit 1
+  assert_binaries "$binaries"
+}
+
+# subject_parts SUBJECT: the parts of a certificate subject, one per line in a fixed order.
+subject_parts() { printf '%s\n' "${1//, /$'\n'}" | LC_ALL=C sort; }
+
+# verify_authenticode JSIGN FILE COPY: FILE carries an Authenticode signature by WINDOWS_SIGNER with
+# an RFC 3161 timestamp. jsign writes the signature it extracts beside the file it reads, so it
+# reads COPY, a path outside the binary directory. Checks the certificates the signature carries,
+# not a Windows trust store's verdict.
+verify_authenticode() {
+  local jsign=$1 file=$2 copy=$3 certificates structure line expected signer=no
+  cp -- "$file" "$copy" || return 1
+  "$jsign" extract --format PEM "$copy" > /dev/null || { echo "no Authenticode signature in $file" >&2; return 1; }
+  certificates=$(openssl pkcs7 -in "$copy.sig.pem" -print_certs -noout) || return 1
+  structure=$(openssl asn1parse -in "$copy.sig.pem") || return 1
+  expected=$(subject_parts "$WINDOWS_SIGNER")
+  while IFS= read -r line; do
+    [[ $line == subject=* ]] || continue
+    line=${line#subject=}
+    [[ $(subject_parts "${line// = /=}") != "$expected" ]] || signer=yes
+  done <<< "$certificates"
+  [[ $signer == yes ]] || { echo "the signature of $file names no certificate for $WINDOWS_SIGNER" >&2; return 1; }
+  [[ $structure == *:id-smime-ct-TSTInfo* ]] || { echo "the signature of $file has no RFC 3161 timestamp" >&2; return 1; }
+}
+
+# codesign_windows: every windows command signed in place with the certificate of Varve's Azure
+# Artifact Signing profile, in one jsign run, and timestamped. jsign reads the access token from
+# the environment variable --storepass names, so the token is on no command line. Each signature is
+# read back and checked (verify_authenticode), and the binary directory holds the same files after.
+codesign_windows() {
+  local binaries=$1 jsign=${JSIGN:-jsign} name endpoint listing work target cmd i
+  local -a files=()
+  for name in AZURE_SIGNING_TOKEN AZURE_SIGNING_ENDPOINT AZURE_SIGNING_ACCOUNT AZURE_SIGNING_PROFILE; do
+    [[ -n ${!name:-} ]] || { echo "codesign-windows needs $name" >&2; exit 1; }
+  done
+  # jsign takes the endpoint's host.
+  endpoint=${AZURE_SIGNING_ENDPOINT#https://}
+  endpoint=${endpoint%/}
+  [[ $endpoint =~ ^[A-Za-z0-9.-]+$ ]] || { echo "AZURE_SIGNING_ENDPOINT is not https://HOST/" >&2; exit 1; }
+  assert_binaries "$binaries"
+  listing=$(cd "$binaries" && find . | LC_ALL=C sort)
+  for target in "${TARGETS[@]}"; do
+    [[ ${target%/*} == windows ]] || continue
+    for cmd in "${COMMANDS[@]}"; do
+      files+=("$binaries/$(platform "$target")/$cmd$(exe "$target")")
+    done
+  done
+  "$jsign" sign --storetype TRUSTEDSIGNING --keystore "$endpoint" --storepass env:AZURE_SIGNING_TOKEN \
+    --alias "$AZURE_SIGNING_ACCOUNT/$AZURE_SIGNING_PROFILE" --alg SHA-256 \
+    --tsaurl "$WINDOWS_TSA" --tsmode RFC3161 "${files[@]}"
+  work=$(mktemp -d)
+  for i in "${!files[@]}"; do
+    verify_authenticode "$jsign" "${files[$i]}" "$work/$i.exe" || { rm -rf -- "$work"; exit 1; }
+    echo "signed ${files[$i]#"$binaries"/} for $WINDOWS_SIGNER, timestamped"
+  done
+  rm -rf -- "$work"
+  [[ $(cd "$binaries" && find . | LC_ALL=C sort) == "$listing" ]] || {
+    echo "codesign-windows changed the files of $binaries" >&2
+    exit 1
+  }
   assert_binaries "$binaries"
 }
 
@@ -340,6 +407,119 @@ FAKE
   }
 }
 
+# fake_signature SCRATCH CERTIFICATE NAME [OPTION...]: SCRATCH/NAME.pem, a PKCS #7 signature over
+# nothing by SCRATCH/CERTIFICATE.crt, with openssl cms's OPTIONs.
+fake_signature() {
+  local scratch=$1 certificate=$2 name=$3
+  openssl cms -sign -nodetach -binary -signer "$scratch/$certificate.crt" -inkey "$scratch/$certificate.key" \
+    "${@:4}" -in /dev/null -outform DER | openssl pkcs7 -inform DER -outform PEM -out "$scratch/$name.pem"
+}
+
+# A stand-in for jsign that notes each run in $FAKE_JSIGN_CALLS. `sign` checks its arguments and
+# the token in the environment, then appends a mark to each file it is given; it signs nothing when
+# one of them is $FAKE_JSIGN_REJECT. `extract` puts $FAKE_JSIGN_SIGNATURE beside a marked file and
+# fails on an unmarked one, as jsign does on a file with no signature. The signatures are CMS ones
+# openssl makes: the right subject or another, with or without a timestamp token's content type.
+self_test_codesign_windows() {
+  local scratch=$1 version=$2 before after target cmd file marked name label signature rejected
+  local -a credentials=(AZURE_SIGNING_TOKEN=token AZURE_SIGNING_ENDPOINT=https://signing.example/
+    AZURE_SIGNING_ACCOUNT=account AZURE_SIGNING_PROFILE=profile)
+  cat > "$scratch/fake-jsign" <<'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "$1" >> "${FAKE_JSIGN_CALLS:-/dev/null}"
+case $1 in
+  sign)
+    want=(sign --storetype TRUSTEDSIGNING --keystore signing.example --storepass env:AZURE_SIGNING_TOKEN
+      --alias account/profile --alg SHA-256 --tsaurl http://timestamp.acs.microsoft.com/ --tsmode RFC3161)
+    [[ "${*:1:${#want[@]}}" == "${want[*]}" ]] || { echo "unexpected jsign arguments: $*" >&2; exit 2; }
+    [[ ${AZURE_SIGNING_TOKEN:-} == token ]] || { echo "no token in AZURE_SIGNING_TOKEN" >&2; exit 2; }
+    shift ${#want[@]}
+    for file; do [[ $file != "${FAKE_JSIGN_REJECT:-}" ]] || { echo "signing refused: $file" >&2; exit 1; }; done
+    for file; do printf ' authenticode' >> "$file"; done
+    ;;
+  extract)
+    [[ $# -eq 4 && $2 == --format && $3 == PEM ]] || { echo "unexpected jsign arguments: $*" >&2; exit 2; }
+    [[ $(<"$4") == *' authenticode' ]] || { echo "jsign: No signature found in $4" >&2; exit 1; }
+    cp "$FAKE_JSIGN_SIGNATURE" "$4.sig.pem"
+    ;;
+  *) echo "unexpected jsign command: $1" >&2; exit 2 ;;
+esac
+FAKE
+  chmod +x "$scratch/fake-jsign"
+  # A real certificate's subject is in this order, the reverse of WINDOWS_SIGNER's.
+  for name in "signer:/C=IL/L=Tel Aviv/O=Varve Systems Ltd/CN=Varve Systems Ltd" "other:/C=IL/O=Varve Systems Ltd/CN=Someone Else"; do
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj "${name#*:}" \
+      -keyout "$scratch/${name%%:*}.key" -out "$scratch/${name%%:*}.crt" 2>/dev/null
+  done
+  fake_signature "$scratch" signer timestamped -econtent_type id-smime-ct-TSTInfo
+  fake_signature "$scratch" signer untimestamped
+  fake_signature "$scratch" other other-signer -econtent_type id-smime-ct-TSTInfo
+
+  before=$("$0" binaries-digest "$version" "$scratch/bin")
+  for name in "${!credentials[@]}"; do
+    # -u: an inherited value of the omitted credential would otherwise stand in for it.
+    if env -u "${credentials[$name]%%=*}" JSIGN="$scratch/fake-jsign" FAKE_JSIGN_SIGNATURE="$scratch/timestamped.pem" \
+      FAKE_JSIGN_CALLS="$scratch/jsign-calls" "${credentials[@]:0:name}" "${credentials[@]:name+1}" \
+      "$0" codesign-windows "$version" "$scratch/bin" >/dev/null 2>&1; then
+      echo "self-test failed: windows binaries were code-signed without ${credentials[$name]%%=*}" >&2
+      exit 1
+    fi
+  done
+  [[ ! -e $scratch/jsign-calls ]] || {
+    echo "self-test failed: codesign-windows ran jsign without its credentials" >&2
+    exit 1
+  }
+  [[ $before == "$("$0" binaries-digest "$version" "$scratch/bin")" ]] || {
+    echo "self-test failed: a refused windows code-signing changed a binary" >&2
+    exit 1
+  }
+  # A refused signing, a signature by another subject and one with no timestamp each fail it.
+  for name in "a refused signing:timestamped:windows-amd64/swath-replay.exe" \
+    "another signer:other-signer:" "no timestamp:untimestamped:"; do
+    IFS=: read -r label signature rejected <<< "$name"
+    cp -R "$scratch/bin" "$scratch/bin-failed"
+    if env JSIGN="$scratch/fake-jsign" FAKE_JSIGN_SIGNATURE="$scratch/$signature.pem" \
+      FAKE_JSIGN_REJECT="${rejected:+$scratch/bin-failed/$rejected}" \
+      "${credentials[@]}" "$0" codesign-windows "$version" "$scratch/bin-failed" >/dev/null 2>&1; then
+      echo "self-test failed: codesign-windows passed with $label" >&2
+      exit 1
+    fi
+    rm -rf -- "$scratch/bin-failed"
+  done
+
+  find "$scratch/bin" | LC_ALL=C sort > "$scratch/bin-files"
+  env JSIGN="$scratch/fake-jsign" FAKE_JSIGN_SIGNATURE="$scratch/timestamped.pem" "${credentials[@]}" \
+    "$0" codesign-windows "$version" "$scratch/bin" >/dev/null || {
+    echo "self-test failed: codesign-windows failed" >&2
+    exit 1
+  }
+  [[ $(find "$scratch/bin" | LC_ALL=C sort) == "$(<"$scratch/bin-files")" ]] || {
+    echo "self-test failed: codesign-windows added or removed a file of the binary directory" >&2
+    exit 1
+  }
+  for target in "${TARGETS[@]}"; do
+    for cmd in "${COMMANDS[@]}"; do
+      file="$scratch/bin/$(platform "$target")/$cmd$(exe "$target")"
+      marked=no
+      [[ $(<"$file") != *' authenticode' ]] || marked=yes
+      if [[ ${target%/*} == windows && $marked == no ]]; then
+        echo "self-test failed: $cmd for $target was not Authenticode-signed" >&2
+        exit 1
+      fi
+      if [[ ${target%/*} != windows && $marked == yes ]]; then
+        echo "self-test failed: $cmd for $target was Authenticode-signed" >&2
+        exit 1
+      fi
+    done
+  done
+  after=$("$0" binaries-digest "$version" "$scratch/bin")
+  [[ $after != "$before" ]] || {
+    echo "self-test failed: the binaries digest did not change with the windows binaries" >&2
+    exit 1
+  }
+}
+
 self_test() {
   local scratch version=1.2.3 assets target cmd name
   scratch=$(mktemp -d)
@@ -378,6 +558,7 @@ self_test() {
   mv "$scratch/swath.moved" "$scratch/bin/linux-arm64/swath"
 
   self_test_codesign "$scratch" "$version"
+  self_test_codesign_windows "$scratch" "$version"
 
   SWATH_RELEASE_ROOT=$scratch "$0" stage "$version" "$scratch/bin" "$assets"
   printf sbom > "$assets/swath-${version}.spdx.json"
@@ -489,6 +670,9 @@ case "$command" in
     ;;
   codesign-darwin)
     codesign_darwin "$directory"
+    ;;
+  codesign-windows)
+    codesign_windows "$directory"
     ;;
   stage)
     stage "$version" "$directory" "$4"
