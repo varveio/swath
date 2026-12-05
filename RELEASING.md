@@ -297,7 +297,6 @@ do not repair the published candidate by hand.
        tags+=("${version%.*}" latest)
        if [[ ${version%%.*} != 0 ]]; then tags+=("${version%%.*}"); fi
      else
-       # Exact tags only for a backport below Latest.
        test "$(python3 scripts/ci/release-notes-base.py "${latest#v}" <<< "$TAG")" = "$TAG"
      fi
      for image in "$SWATH_IMAGE" "$REPLAY_IMAGE"; do
