@@ -17,7 +17,7 @@ runners are owned elsewhere and are only summarized here:
 | [`ci.yml`](../../../.github/workflows/ci.yml) | every pull request push/label change, every push to `main`, manual dispatch from any branch | the per-commit gate: Go jobs, script self-tests, the acceptance suite, `ci-gate` |
 | [`acceptance.yml`](../../../.github/workflows/acceptance.yml) | called by `ci.yml`; manual dispatch (the baseline, on the five targets) | the black-box [acceptance suite](#the-acceptance-suite) on built binaries, one leg per target |
 | [`nightly.yml`](../../../.github/workflows/nightly.yml) | 07:00 UTC on `main`; dispatch with a `jobs` selector | what is too slow, too timing-sensitive or too time-dependent for every commit |
-| [`release.yml`](../../../.github/workflows/release.yml) | a tag push | qualify the tag, build, sign and verify the assets, then publish a candidate or leave a final draft |
+| [`release.yml`](../../../.github/workflows/release.yml) | a `v*` tag push | qualify the tag, build, sign and verify the assets, then publish a candidate or leave a final draft |
 | [`site.yml`](../../../.github/workflows/site.yml) | every pull request and push; dispatch | site consistency checks over the built site, with its videos fetched from a release and verified by sha256; deploy to GitHub Pages from `main` |
 | [`cache-maintenance.yml`](../../../.github/workflows/cache-maintenance.yml) | main CI or CodeQL completion, hourly, dispatch | bound Go and CodeQL cache generations |
 | [`go-stress.yml`](../../../.github/workflows/go-stress.yml) | dispatch only | repeat one Go test or pattern N times on a chosen runner |
@@ -49,8 +49,8 @@ outside project does (`GOWORK=off` for the whole workflow, a strict `go mod tidy
 `go vet` and the race tests on the tag's SHA (not `ci.yml`'s whole matrix), builds every target's
 binaries once into the release archives, builds both images from those archived binaries, pushes
 them by digest, smokes the digests, signs and attests the assets, and verifies the draft.
-Release publishes a candidate and tags its images. For a final the owner publishes the draft,
-then applies the exact and rolling image tags to the verified digests.
+Release tags both candidate images before publishing the pre-release. For a final the owner
+publishes the draft, then tags the verified digests. Only GitHub Latest gets rolling image tags.
 [`RELEASING.md`](../../../RELEASING.md#what-gates-a-release) owns what gates a release and why.
 The build checkout fetches the release tag so Go embeds its version instead of a pseudo-version.
 Syft uses only its Go catalogers to read those binaries directly, avoiding duplicate Windows PE

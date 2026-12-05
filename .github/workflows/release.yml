@@ -2,7 +2,7 @@ name: Release
 
 on:
   push:
-    tags: ["**"]
+    tags: ["v*"]
 
 permissions:
   contents: read
@@ -625,6 +625,24 @@ jobs:
           sbom: true
           provenance: mode=max
 
+      - name: Record the release build
+        id: release-build
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+          REPLAY_DIGEST: ${{ steps.replay-image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          built=$(git rev-parse HEAD)
+          {
+            echo '### Release build'
+            echo '```'
+            echo "TAG=$GITHUB_REF_NAME"
+            echo "BUILT=$built"
+            echo "SWATH_IMAGE=ghcr.io/${GITHUB_REPOSITORY}@${DIGEST:?}"
+            echo "REPLAY_IMAGE=ghcr.io/${GITHUB_REPOSITORY}-replay@${REPLAY_DIGEST:?}"
+            echo '```'
+          } > "$RUNNER_TEMP/release-build.md"
+
       # Checksum-verified before it runs. This job can publish, sign, attest and
       # release, so an unverified third-party binary executing here would be the
       # highest-privilege foothold in the pipeline.
@@ -757,9 +775,11 @@ jobs:
           NOTES_START_TAG: ${{ needs.source.outputs.notes_start_tag }}
         run: |
           set -euo pipefail
-          release_notes=$(<docs/ops/dev/RELEASE_NOTES.md)
+          notes="$RUNNER_TEMP/release-notes.md"
+          { cat docs/ops/dev/RELEASE_NOTES.md; echo; cat "$RUNNER_TEMP/release-build.md"; } > "$notes"
+          ./scripts/ci/verify-release-notes.sh "$VERSION" "$notes"
           ARGS=(--draft --verify-tag --title "swath ${VERSION}" --generate-notes \
-                --notes "$release_notes")
+                --notes-file "$notes")
           if [[ "$KIND" == rc ]]; then
             ARGS+=(--prerelease --latest=false)
           fi
@@ -827,16 +847,10 @@ jobs:
           done <<< "$ARCHIVES"
           echo "::endgroup::"
 
-      - name: Recheck the remote tag and publish release candidates
-        env:
-          GH_TOKEN: ${{ github.token }}
-          KIND: ${{ needs.source.outputs.kind }}
+      - name: Recheck the remote tag
         run: |
           set -euo pipefail
           ./scripts/ci/verify-release-source.sh remote-tag "$GITHUB_REF_NAME" "$(git rev-parse HEAD)"
-          if [[ "$KIND" == rc ]]; then
-            gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease --latest=false
-          fi
 
       - name: Tag the verified candidate images
         if: needs.source.outputs.kind == 'rc'
@@ -852,17 +866,12 @@ jobs:
             "ghcr.io/${GITHUB_REPOSITORY}-replay@${REPLAY_DIGEST}"
           docker buildx imagetools inspect "ghcr.io/${GITHUB_REPOSITORY}-replay:${VERSION}"
 
-      - name: Report the verified commit and image digests
+      - name: Publish the release candidate
+        if: needs.source.outputs.kind == 'rc'
         env:
-          DIGEST: ${{ steps.image.outputs.digest }}
-          REPLAY_DIGEST: ${{ steps.replay-image.outputs.digest }}
-        run: |
-          {
-            echo "### Verified release"
-            echo '```'
-            echo "TAG=$GITHUB_REF_NAME"
-            echo "BUILT=$(git rev-parse HEAD)"
-            echo "SWATH_IMAGE=ghcr.io/${GITHUB_REPOSITORY}@${DIGEST}"
-            echo "REPLAY_IMAGE=ghcr.io/${GITHUB_REPOSITORY}-replay@${REPLAY_DIGEST}"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease --latest=false
+
+      - name: Report the built commit and image digests
+        if: always() && steps.release-build.outcome == 'success'
+        run: cat "$RUNNER_TEMP/release-build.md" >> "$GITHUB_STEP_SUMMARY"

@@ -133,7 +133,7 @@ refuses() {
 }
 
 self_test() {
-  local scratch release tag
+  local scratch release tag tag_object
   [[ $(tag_kind v0.10.2) == final ]] || { echo 'expected final for v0.10.2' >&2; exit 1; }
   [[ $(tag_kind v1.2.3-rc.12) == rc ]] || { echo 'expected rc for v1.2.3-rc.12' >&2; exit 1; }
   for tag in 1.2.3 v1.2 v01.2.3 v1.2.3-beta.1 v1.2.3-rc.0 v1.2.3-rc.01 v1.2.3-rc.1x v1.2.3+build; do
@@ -197,6 +197,11 @@ self_test() {
 
   git clone -q -b main "$scratch" "$scratch/client"
   (cd "$scratch/client" && verify_remote_tag v1.2.3 "$release")
+  # The annotated tag's object ID is distinct from the commit the job built.
+  tag_object=$(git -C "$scratch" rev-parse --verify 'v1.2.3^{tag}')
+  if (cd "$scratch/client" && verify_remote_tag v1.2.3 "$tag_object"); then
+    echo "annotated tag object accepted as built commit" >&2; exit 1
+  fi
   git -C "$scratch" tag -f v1.2.3 main
   (cd "$scratch/client" && verify_remote_tag v1.2.3 "$(git rev-parse HEAD)")
   if (cd "$scratch/client" && verify_remote_tag v1.2.3 "$release"); then
