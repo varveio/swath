@@ -56,12 +56,15 @@ For each `vX.Y.Z` tag, once the environment is approved:
   `scripts/ci/release-layout.sh` owns the archive-to-command table shared by staging and `notices.sh`,
   which writes one notices file per set: every linked module's license and the Go distribution's.
   The darwin binaries are signed with Varve's Developer ID certificate, hardened runtime on, and
-  notarized by Apple before they are packed (the `codesign` job, `release-assets.sh
-  codesign-darwin`), so the archives and everything below cover the signed bytes. The linux and
-  windows binaries are packed as built. With the repository variable `CODESIGN_DARWIN_ENABLED` set
-  to `false` the `codesign` job is skipped and the darwin binaries are packed as built too, with a
+  notarized by Apple, and the windows binaries are Authenticode-signed with the certificate of
+  Varve's Azure Artifact Signing profile and timestamped, before they are packed (the `codesign`
+  job, `release-assets.sh codesign-darwin` and `codesign-windows`), so the archives and everything
+  below cover the signed bytes. The linux binaries are packed as built. With the repository variable
+  `CODESIGN_DARWIN_ENABLED` set to `false` the darwin binaries are packed as built too, with a
   warning on the run: for a release that cannot wait for Apple's notary service, whose answer has
-  no deadline. Say so in that release's notes, and unset the variable afterwards;
+  no deadline. `CODESIGN_WINDOWS_ENABLED` set to `false` does the same for the windows binaries,
+  for a release that cannot reach Artifact Signing; with both `false` the `codesign` job is skipped.
+  Say so in that release's notes, and unset the variable afterwards;
 - `swath-X.Y.Z.spdx.json`, one release-wide SPDX SBOM of the modules linked into every shipped binary.
   Both archive sets share a module version and release; keeping the union preserves the check for exactly
   one main-module record per binary, using only Syft's Go catalogers. It is attested
@@ -178,14 +181,20 @@ substitute its version.
 2. Before the first publish, check the repository settings the `publish` job reads: the
    `PUBLIC_RELEASE_ENABLED` variable is `true`, `SWATH_SMOKE_BUCKET` is unset (the image
    smoke's default public prefix) or names a prefix it can list anonymously, and the
-   `public-release` environment has its reviewers and the five secrets the `codesign` job reads:
-   `APPLE_DEVELOPER_ID_P12` (the Developer ID Application certificate and its key, base64),
-   `APPLE_DEVELOPER_ID_P12_PASSWORD`, and the App Store Connect key that notarizes,
-   `APPLE_NOTARY_KEY` (the `.p8`, base64), `APPLE_NOTARY_KEY_ID` and `APPLE_NOTARY_ISSUER`.
+   `public-release` environment has its reviewers and the ten secrets the `codesign` job reads.
+   Five are Apple's: `APPLE_DEVELOPER_ID_P12` (the Developer ID Application certificate and its key,
+   base64), `APPLE_DEVELOPER_ID_P12_PASSWORD`, and the App Store Connect key that notarizes,
+   `APPLE_NOTARY_KEY` (the `.p8`, base64), `APPLE_NOTARY_KEY_ID` and `APPLE_NOTARY_ISSUER`. Five are
+   Azure's: `AZURE_TENANT_ID` and `AZURE_CLIENT_ID`, the Entra application whose federated credential
+   names this repository's `public-release` environment and which holds the Artifact Signing
+   Certificate Profile Signer role on the profile, and `AZURE_SIGNING_ENDPOINT` (the account's
+   `https://….codesigning.azure.net/` endpoint), `AZURE_SIGNING_ACCOUNT` and `AZURE_SIGNING_PROFILE`.
+   The job signs in to Azure with its own OIDC token, so no Azure secret is a credential.
 3. On a clean checkout of `main` at that commit, release as step 3 of
    [Cutting a release](#cutting-a-release) do, with the version `0.4.0-rc.1`.
 4. Approve the `public-release` environment when the `Release` run waits on it: once for
-   `codesign`, unless `CODESIGN_DARWIN_ENABLED` is `false`, and once for `publish`.
+   `codesign`, unless `CODESIGN_DARWIN_ENABLED` and `CODESIGN_WINDOWS_ENABLED` are both `false`,
+   and once for `publish`.
 5. Check that the SBOM lists the Go modules, not Java artifacts: the names include `stdlib`
    and module paths such as `github.com/aws/aws-sdk-go-v2/service/s3`, and no Maven
    coordinates.
@@ -238,8 +247,9 @@ do not repair the published candidate by hand.
    requires its successful full Go qualification,
    and checks the release notes, then runs the Go gate and builds the assets once on that
    exact tag SHA, and then waits on the protected `public-release` environment. **Approve it.**
-   The `codesign` job signs and notarizes the darwin binaries, `pack` writes the archives, the
-   SBOM and `SHA256SUMS` from them, and the run waits on the environment again. **Approve it.**
+   The `codesign` job signs and notarizes the darwin binaries and signs the windows ones, `pack`
+   writes the archives, the SBOM and `SHA256SUMS` from them, and the run waits on the environment
+   again. **Approve it.**
    The publish job then pushes both images by digest, smokes those digests, gives them
    the `X.Y.Z` tag, signs and attests everything, creates the GitHub release as a **draft**,
    runs the verification commands below against what it just published, moves the rolling
@@ -322,3 +332,39 @@ gh attestation verify oci://ghcr.io/varveio/swath-replay@sha256:<replay-digest> 
 gh attestation verify SHA256SUMS --repo varveio/swath --cert-identity "$IDENTITY"
 gh attestation verify swath-0.4.0-linux-amd64.tar.gz --repo varveio/swath --cert-identity "$IDENTITY"
 ```
+
+### The macOS signature
+
+The pipeline signs and notarizes on Linux and has no Mac to ask, so Gatekeeper's verdict is checked by
+hand, on a Mac, for a release that changes how the darwin binaries are signed (first done for
+`v0.5.0-rc.4`). Download the archive with a browser, so that it carries the quarantine attribute, and
+extract it by opening it in Finder: `tar` in a terminal does not pass the attribute on to the files it
+extracts, and a binary without it is not checked at launch. Then, in the extracted directory:
+
+```sh
+codesign --verify --strict --verbose=2 swath       # valid on disk; satisfies its Designated Requirement
+spctl --assess --type install --verbose swath      # accepted; source=Notarized Developer ID
+xattr -p com.apple.quarantine swath                # prints a value; "No such xattr" means the next line proves nothing
+./swath --version                                  # runs with no Gatekeeper dialog
+```
+
+A notarized command-line binary cannot carry its ticket, so the first run asks Apple and needs network
+access.
+
+### The Windows signature
+
+The `codesign` job checks each windows binary's signature on Linux: it names the certificate subject
+`CN=Varve Systems Ltd, O=Varve Systems Ltd, L=Tel Aviv, C=IL` and carries an RFC 3161 timestamp. That
+check only finds a certificate with this subject and a timestamp token in the signature; it does not
+verify that the certificate signed the binary or that the timestamp is valid. Whether the signature is
+valid and Windows trusts it is checked by hand, on Windows, for a release that changes how the windows binaries
+are signed. In PowerShell, in the directory extracted from the zip archive:
+
+```powershell
+Get-AuthenticodeSignature .\swath.exe | Format-List
+```
+
+`Status` is `Valid`, `SignerCertificate` has the subject above, issued by Microsoft, and
+`TimeStamperCertificate` is present. Artifact Signing's certificates last three days; the timestamp is
+what keeps the signature valid after that. A signed binary can still meet a SmartScreen warning when
+downloaded with a browser: SmartScreen's reputation for the publisher builds with downloads.

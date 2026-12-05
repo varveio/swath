@@ -32,7 +32,7 @@ Both runs in the table listed 1,548,830,863,147,448 bytes. In the home page's ru
 requests in flight averaged 52.3 of 64 and spill peaked at 618 MB.
 The last range ended at 53.1 s. Draining, publication and finalization continued for about
 7.8 s. The published trace visualization identifies the build and command. The raw trace and
-`list.report.json` are unpublished. [NOAA run record](../internals/measurements.md#a-public-bucket-for-the-home-page-noaa-gestofs-pds-2026-11-15) · [Trace from the field guide](https://varve.io/swath/runs/noaa-gestofs-pds/){target="_self"}
+`list.report.json` are unpublished. [NOAA run record](../internals/measurements.md#a-public-bucket-for-the-home-page-noaa-gestofs-pds-2026-11-15) · [Trace from the field guide](https://swath.varve.io/runs/noaa-gestofs-pds/){target="_self"}
 
 ### Sentinel COGs, 2026-11-17
 

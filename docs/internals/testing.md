@@ -260,6 +260,22 @@ limit (by default `GOMAXPROCS`) bounds concurrency. Builds stay serial, and each
 arms retain their original order and all recovery assertions. This applies both to the race shard
 and the whole non-race cross-OS suite. Tests that mutate process-global state remain sequential.
 
+The in-process crash matrices of `internal/inventory`, `TestCrashMatrix` and `TestRemoteCrashMatrix`, inject
+their crashes through the `faults` hook, which is process-wide: two of their arms cannot share a process. Each
+group of arms (a provider and its spill and part-interval mode) runs in a process of its own instead,
+through `faultstest.Isolated`: the parent marks the group parallel and runs the test binary again for that
+group alone, and the child runs the group's arms one after another, with its own fake buckets and
+uninterrupted run, as the whole matrix ran before. Go's `-parallel` limit bounds the children. The group
+passes only on the child's pass line for it, so a child that ran nothing fails it; the child's output is
+the group's log (all of it on a failure, under `-v` otherwise). A child still running shortly before the
+parent's timeout is killed and its output reported. A process that reaches an isolated test other than the
+one it was started for (a nested use, or `SWATH_TEST_ISOLATED` inherited from the environment) fails it.
+The child gets the parent's `-skip`, `-short`, `-failfast`, coverage directory (so `-coverprofile` counts
+the children's runs) and GOMAXPROCS. Its `-run` is the group's name followed by what the parent's own
+`-run` names below it, split into levels as Go splits it, so `-run '^TestCrashMatrix$/^s3$/^spill=false$/^interval=false$/^rename#4$'`
+still runs one arm; only a pattern with alternation at its top level runs the whole group. Under `-json`
+the parent test reports about 0 s, its groups their own time.
+
 A row either splits one package with a `-run` pattern or runs whole packages. A package split across rows
 has a remainder row that `-skip`s the union of its other rows' `-run` patterns, so the split is complete and
 disjoint by construction. A whole-package row names a comma-separated list of package paths and `./x/...`
@@ -523,9 +539,11 @@ build`: `build.sh` for the six targets with `SWATH_VERSION` and `SWATH_REVISION`
 the release tag, and the [license gate](#license-gate); two archive sets (`swath` and `swath-tools`) per target,
 a release-wide SBOM checked for exactly
 one main-module record at the release tag per built binary and no `UNKNOWN` versions,
-`SHA256SUMS`; the binaries by `build`, the darwin ones signed and notarized by `codesign`, which
-runs when `publish` does and after `go-tests` unless the `CODESIGN_DARWIN_ENABLED` variable is
-`false`, the rest by `pack`, each job checking the
+`SHA256SUMS`; the binaries by `build`, the darwin ones signed and notarized and the windows ones
+Authenticode-signed by `codesign`, which runs when `publish` does and after `go-tests` (the
+`CODESIGN_DARWIN_ENABLED` and `CODESIGN_WINDOWS_ENABLED` variables set to `false` skip a platform's
+signing, and both set to `false` skip `codesign`, after which `pack` and `publish` still run on the
+unsigned binaries), the rest by `pack`, each job checking the
 binaries it downloads against the digest the job before recorded), then `publish` (both
 `Dockerfile` images from the archived binaries, smoked by digest, assets and images signed, attested and
 verified), which runs only when the repository is public and the `PUBLIC_RELEASE_ENABLED` variable is `true`.
@@ -542,7 +560,7 @@ measured value, with the measurement beside it in the test, so it fails on an or
 and never on runner variance; the shape suite's bounds follow this rule. A heap bound that `-race` distorts
 runs without it, behind `SWATH_HEAP_GATES` in `go-nonrace`; lighter heap checks (`inventory` `memory_test.go`,
 the default arm of `TestWriterAdmissionCoversHeap`) run in every tier. A test that flakes is fixed in the test: a barrier or a
-deterministic assertion replaces the sleep, the spin or the ratio (#276, #291, #296, #300, #306, #309, #313, #319, #321, #325, #326, #332, #333, #607, #609, #611), not a retry or a silently
+deterministic assertion replaces the sleep, the spin or the ratio (#276, #291, #296, #300, #306, #309, #313, #319, #321, #325, #326, #332, #333, #607, #609, #611, #826), not a retry or a silently
 widened bound. The test runs of `go-race`, `go-nonrace`, `go-xos`, `go-race-nightly` and `go-stress.yml` pass an
 explicit `-timeout`, so a hang ends in a goroutine dump; `go-fixtures` and the shard check's `go test -list` do not.
 
@@ -927,8 +945,9 @@ keyspaces, key lists and service behaviors), `shapes` (bucket shapes, below) and
 `internal/source/objhttp/faulttest` is a fault-injecting HTTP proxy for tests and benchmarks (never linked
 into the binary). In front of swath-replay or a fake bucket it answers a share of the requests in a time
 window, or a range of request numbers (what a test that must see its faults on a loaded host uses), with the throttle answer (503 `SlowDown` for S3, 429 `rateLimitExceeded` for GCS, 503 `ServerBusy` for Azure), delays them, or
-resets their connection; a rate cap throttles requests beyond N per trailing second. Request n of a run gets
-the same faults for the same seed and plan. It records a timeline (100 ms buckets: arrivals, faults, most
+resets their connection; a rate cap throttles requests beyond N per trailing second. Time counts from the
+run's first request, and requests that arrive together with it count at its start, inside a window from 0
+(`TestFirstRequestsShareTheStart`). Request n of a run gets the same faults for the same seed and plan. It records a timeline (100 ms buckets: arrivals, faults, most
 requests in flight). A request counts as in flight from its arrival until the proxy releases its answer, so a
 client that sends its next request on the previous answer is never seen with two; answers are forwarded
 whole, not streamed, and `Plan.MaxBody` bounds what is buffered: a longer upstream body is answered `502` with

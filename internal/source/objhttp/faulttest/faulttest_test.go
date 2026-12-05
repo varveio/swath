@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -156,6 +157,65 @@ func TestAnsweredRequestLeavesTheCount(t *testing.T) {
 				t.Fatalf("one at a time: %+v", s)
 			}
 		})
+	}
+}
+
+// TestFirstRequestsShareTheStart: of two requests that arrive together,
+// the one that read the clock first but sets the run's start second
+// (descheduled between the two) arrives at the start, not before it: a
+// window from the start holds both. Before, it arrived at a negative
+// time, outside every window, and went through unharmed: the first
+// requests of TestSlowStartStartsNarrow, all meant to be delayed, then
+// included a fast one, and the limiter's latency valve added a permit
+// in the first 100 ms.
+func TestFirstRequestsShareTheStart(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok") }))
+	defer up.Close()
+	p, err := New(up.URL, Plan{Windows: []Window{{Fraction: 1, Fault: Throttle}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	early := time.Now()
+	read, resume := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	p.now = func() time.Time {
+		if calls.Add(1) == 1 { // the first request holds its reading until the second has set the start
+			close(read)
+			<-resume
+			return early
+		}
+		return early.Add(time.Millisecond)
+	}
+	srv := httptest.NewServer(p)
+	defer srv.Close()
+	// Released on every path, before srv.Close, which waits for the held
+	// handler: a failure would otherwise hang until the package's timeout.
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
+	get := func() int {
+		resp, err := http.Get(srv.URL + "/b?list-type=2")
+		if err != nil {
+			t.Error(err)
+			return 0
+		}
+		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return resp.StatusCode
+	}
+	first := make(chan int, 1)
+	go func() { first <- get() }()
+	select {
+	case <-read:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first request never read the clock")
+	}
+	second := get() // sets the start a millisecond after the first request's reading
+	release()
+	if a, b := <-first, second; a != http.StatusServiceUnavailable || b != http.StatusServiceUnavailable {
+		t.Fatalf("answers %d (clock read first) and %d, want both throttled by the window from the start", a, b)
+	}
+	if s, tl := p.Stats(), p.Timeline(); s.Throttled != 2 || len(tl) != 1 || tl[0].Arrived != 2 {
+		t.Fatalf("stats %+v, timeline %+v", s, tl)
 	}
 }
 
