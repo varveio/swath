@@ -407,15 +407,25 @@ func TestOpenRefusesCredentialEndpoint(t *testing.T) {
 // opened with. With user credentials (application-default login), a Store
 // opened with a context then cancelled still refreshes its token and reads;
 // cancelling a read during its token exchange cancels the exchange.
+//
+// Every token is expired when it arrives, so every request exchanges the
+// refresh token in the request, with the request's context. A token that
+// aged by the clock instead (one second, then a sleep) was refreshed in the
+// background close to expiry, with a context of the library's own: a
+// background refresh that finished late left the blocked read a valid
+// token and the blocked exchange a background one, which no cancel
+// reaches.
 func TestOpenGCSCredentialsOutliveContext(t *testing.T) {
 	isolate(t)
 	st := &store{}
 	srv := serve(t, st)
+	var authorized atomic.Int32 // requests that carried the token
 	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer tok" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		authorized.Add(1)
 		st.ServeHTTP(w, r)
 	})
 
@@ -436,13 +446,14 @@ func TestOpenGCSCredentialsOutliveContext(t *testing.T) {
 			arrived <- struct{}{}
 			<-r.Context().Done()
 			cancelled <- struct{}{}
-			return
+			// No answer: an empty 200 written once the client has gone can
+			// still reach it (the transport takes an answer that races its
+			// cancel), and the library reads it as a token response that
+			// does not parse.
+			panic(http.ErrAbortHandler)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		// Expired a second later: a request after that refreshes it before
-		// it is sent (the library refreshes a token close to expiry in the
-		// background, an expired one in the request).
-		_, _ = w.Write([]byte(`{"access_token":"tok","token_type":"Bearer","expires_in":1}`))
+		_, _ = w.Write([]byte(`{"access_token":"tok","token_type":"Bearer","expires_in":-1}`))
 	}))
 	t.Cleanup(tokens.Close)
 	tr := http.DefaultTransport.(*http.Transport).Clone()
@@ -470,24 +481,18 @@ func TestOpenGCSCredentialsOutliveContext(t *testing.T) {
 	defer s.Close()
 	cancelOpen()
 
-	for i := range 2 {
-		if i > 0 {
-			time.Sleep(1100 * time.Millisecond)
-		}
-		f, err := s.Open(context.Background(), "obj")
-		if err != nil {
-			t.Fatalf("Open %d after the opening context ended: %v", i, err)
-		}
-		got := make([]byte, 1000)
-		if _, err := f.ReadAt(got, 100); err != nil || !bytes.Equal(got, data[100:1100]) {
-			t.Fatalf("ReadAt %d after the opening context ended: %v", i, err)
-		}
+	f, err := s.Open(context.Background(), "obj")
+	if err != nil {
+		t.Fatalf("Open after the opening context ended: %v", err)
 	}
-	if n := exchanges.Load(); n < 2 {
-		t.Fatalf("%d token exchanges, want a refresh after the first", n)
+	got := make([]byte, 1000)
+	if _, err := f.ReadAt(got, 100); err != nil || !bytes.Equal(got, data[100:1100]) {
+		t.Fatalf("ReadAt after the opening context ended: %v", err)
+	}
+	if n, m := exchanges.Load(), authorized.Load(); n < 2 || n != m {
+		t.Fatalf("%d token exchanges for %d requests, want one for each, at least two", n, m)
 	}
 
-	time.Sleep(1100 * time.Millisecond)
 	block.Store(true)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

@@ -183,8 +183,21 @@ func TestAttemptsAreRequestEconomics(t *testing.T) {
 }
 
 // TestSlowStartStartsNarrow: with Admission.SlowStart the client's limiter
-// starts at 4 and doubles on the first success, so the first 100 ms hold at
-// most 8 requests in flight at the server; the ramp's counters are on.
+// starts at 4, doubles on the first success and doubles again no sooner
+// than a second later; the latency valve may add one permit, at most one
+// per 30 s. Every answer leaves the proxy 60 ms after its request arrived,
+// so the first doubling comes after the proxy's start and the second more
+// than a second after it: for the proxy's first second the requests in
+// flight at the server stay within 8 and the valve's step. The ramp's
+// counters are on.
+//
+// The valve's step is counted, not assumed absent: an attempt stalled after
+// its clock started (a process paused on a loaded host) measures far more
+// than an answer beside it, the latency freeze compares the two, and the
+// valve's first step is due at once, so the second answer can take the
+// limit to 9 within the first round trip. Holding the first 100 ms to 8
+// failed so; and under -race those 100 ms often held only the first two
+// requests, the next round trip starting after them.
 func TestSlowStartStartsNarrow(t *testing.T) {
 	keys := testKeys()
 	for i := range 8000 {
@@ -200,8 +213,16 @@ func TestSlowStartStartsNarrow(t *testing.T) {
 		t.Fatalf("%d keys, want %d", len(rows), len(keys))
 	}
 	tl, v := px.Timeline(), st.Counters.Value
-	if len(tl) == 0 || tl[0].MaxActive > 8 || v("slow_start.doubles") == 0 {
-		t.Fatalf("first 100 ms: %+v; doubles %d", tl[:min(1, len(tl))], v("slow_start.doubles"))
+	first := tl[:min(int(time.Second/faulttest.Step), len(tl))]
+	if len(first) == 0 || v("slow_start.doubles") == 0 {
+		t.Fatalf("timeline %+v; doubles %d", first, v("slow_start.doubles"))
+	}
+	bound := 8 + min(v("limiter.valve"), 1)
+	for i, b := range first {
+		if b.MaxActive > bound {
+			t.Fatalf("at %v: %d in flight, want at most %d (valve steps %d); first second %+v",
+				time.Duration(i)*faulttest.Step, b.MaxActive, bound, v("limiter.valve"), first)
+		}
 	}
 }
 
