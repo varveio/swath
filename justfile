@@ -37,6 +37,10 @@ release VERSION: (_release-guard VERSION)
         echo "This is a PRE-RELEASE: it publishes the X.Y.Z-rc.N container tags only —"
         echo "no :latest, no :X.Y — and creates a GitHub pre-release. It is a rehearsal of"
         echo "the publish path; the final tag is a separate, fresh build."
+    else
+        echo
+        echo "After the workflow succeeds, review and publish the final draft, tag the images,"
+        echo "and update Homebrew for a new Latest release. See RELEASING.md steps 5–7."
     fi
 
 # The checks a release starts with: the version's form, and a clean checkout of main

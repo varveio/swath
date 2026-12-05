@@ -72,10 +72,10 @@ if [[ ${1:-} == --self-test ]]; then
   [[ $# -eq 1 ]] || { echo "usage: $0 --self-test | <version> <notes-file>" >&2; exit 2; }
   self_test
 elif [[ $# -eq 2 ]]; then
-  [[ $1 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]] || {
-    echo "invalid release version: $1" >&2
+  if ! "$(dirname "$0")/verify-release-source.sh" kind "v$1" >/dev/null 2>&1; then
+    echo "invalid release version: $1 (expected X.Y.Z or X.Y.Z-rc.N)" >&2
     exit 2
-  }
+  fi
   verify "$1" "$2"
 else
   echo "usage: $0 --self-test | <version> <notes-file>" >&2

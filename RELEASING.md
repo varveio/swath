@@ -45,7 +45,7 @@ implementation's last release was v0.3.2; it is no longer on `main` and is prese
 
 ## What the pipeline produces
 
-For each `vX.Y.Z` tag, once the environment is approved:
+For each final or candidate tag, once the environment is approved:
 
 - two archives per target: `swath-X.Y.Z-OS-ARCH` holds `swath` alone, and
   `swath-tools-X.Y.Z-OS-ARCH` holds `swath-s3check` and `swath-replay`. Each extracts into a
@@ -89,16 +89,15 @@ For each `vX.Y.Z` tag, once the environment is approved:
 
 ## Container tags
 
-- **Stable releases** publish `ghcr.io/varveio/swath:X.Y.Z` and
-  `ghcr.io/varveio/swath-replay:X.Y.Z`, plus rolling `:X.Y`, `:X` (for major versions
-  at least 1), and `:latest` tags for each package. The rolling tags move only after both
-  images are signed, attested and verified, and name the verified digests; a release that
-  fails before then leaves them on the previous release. Release candidates publish only
-  their exact `:X.Y.Z-rc.N` version tag.
-- Nothing else publishes: `main` pushes and manual dispatch build and smoke the images without
-  pushing ([CI architecture](docs/ops/dev/CI.md#registry-and-artifacts)). To pin an exact
-  build, use the immutable digest:
-  `ghcr.io/varveio/swath@sha256:…`.
+- After the owner publishes a **final**, the owner tags the verified digests of both
+  `ghcr.io/varveio/swath` and `ghcr.io/varveio/swath-replay` with `:X.Y.Z`.
+  GitHub Latest also gets `:X.Y`, `:latest` and, from major version 1 on, `:X`. The commands are in
+  [Cutting a release](#cutting-a-release).
+- For a **candidate**, the workflow applies only `:X.Y.Z-rc.N` to each image before it
+  publishes the GitHub pre-release. To pin either image, use its digest from the release
+  body, for example `ghcr.io/varveio/swath@sha256:…`.
+- Main pushes and manual runs of CI build and smoke the images locally
+  ([CI architecture](docs/ops/dev/CI.md#registry-and-artifacts)). The Release workflow runs on `v*` tag pushes.
 - GHCR creates a newly published package as private. After the first
   `ghcr.io/varveio/swath-replay` publish, set that package's visibility to **public** and
   connect it to this repository before advertising or cutting its first release. Confirm both
@@ -106,7 +105,8 @@ For each `vX.Y.Z` tag, once the environment is approved:
 
 ## What gates a release
 
-The `source` job verifies that the root tag names the event's commit and that the commit is an
+The `source` job first rejects tag deletions and tags outside `vX.Y.Z` and `vX.Y.Z-rc.N`.
+It verifies that the root tag names the event's commit and that the commit is an
 ancestor of main, and that the commit's `go.mod` is what an outside project resolves: it carries no
 `replace`, and the repository holds no nested module under the root's path, so the tag versions
 every package main CI validated. It then independently requires a successful
@@ -155,10 +155,11 @@ the main qualification ensures their packaged images are validated before releas
 
 ## Release candidates
 
-A `vX.Y.Z-rc.N` tag runs the **entire** publish path — archives, digest push, deep
-container smoke, signing, attestation, self-verification — and differs only in what it
-names: the `X.Y.Z-rc.N` container tags alone (no `:latest`, no rolling `X.Y`) and a GitHub
-**pre-release**.
+A `vX.Y.Z-rc.N` tag builds and signs the assets, smokes the images by digest and verifies
+the assets downloaded from the GitHub draft. The workflow then fetches the tag again,
+checks that it still names the built commit, applies the candidate's exact image tags
+and publishes the draft as a **pre-release**. GitHub Latest, rolling image tags and
+Homebrew stay on the published final.
 
 Use one whenever the publish path itself has changed, and for the first release from this
 pipeline. Its purpose is that a failure costs an `rc` number instead of a version number:
@@ -190,12 +191,13 @@ substitute its version.
    Certificate Profile Signer role on the profile, and `AZURE_SIGNING_ENDPOINT` (the account's
    `https://….codesigning.azure.net/` endpoint), `AZURE_SIGNING_ACCOUNT` and `AZURE_SIGNING_PROFILE`.
    The job signs in to Azure with its own OIDC token, so no Azure secret is a credential.
-3. On a clean checkout of `main` at that commit, release as step 3 of
-   [Cutting a release](#cutting-a-release) do, with the version `0.4.0-rc.1`.
+3. On a clean checkout of `main` at that commit, run `just release 0.4.0-rc.1`, then
+   `git push origin v0.4.0-rc.1`.
 4. Approve the `public-release` environment when the `Release` run waits on it: once for
    `codesign`, unless `CODESIGN_DARWIN_ENABLED` and `CODESIGN_WINDOWS_ENABLED` are both `false`,
    and once for `publish`.
-5. Check that the SBOM lists the Go modules, not Java artifacts: the names include `stdlib`
+5. Wait for the run to finish and check that GitHub lists the candidate as a pre-release.
+   Check that the SBOM lists the Go modules, not Java artifacts: the names include `stdlib`
    and module paths such as `github.com/aws/aws-sdk-go-v2/service/s3`, and no Maven
    coordinates.
    ```sh
@@ -209,7 +211,7 @@ substitute its version.
    Check the single SPDX file for every binary, checksums and signature bundles for both sets, and
    build provenance and SBOM attestations for every archive. Confirm both images use the verified
    archives' linux bytes and corresponding notices, pass the digest smokes, and publish only candidate
-   tags. Download the draft's assets to verify them before it becomes public. Run every command under
+   tags. Run every command under
    [Verifying a release](#verifying-a-release) with `TAG=v0.4.0-rc.1`, the archive
    `swath-0.4.0-rc.1-linux-amd64.tar.gz`, and the digests from the run's summary. The pinned v0.4.0
    acceptance baseline uses its original combined archives; candidate acceptance uses CI's built binaries.
@@ -250,16 +252,72 @@ do not repair the published candidate by hand.
    The `codesign` job signs and notarizes the darwin binaries and signs the windows ones, `pack`
    writes the archives, the SBOM and `SHA256SUMS` from them, and the run waits on the environment
    again. **Approve it.**
-   The publish job then pushes both images by digest, smokes those digests, gives them
-   the `X.Y.Z` tag, signs and attests everything, creates the GitHub release as a **draft**,
-   runs the verification commands below against what it just published, moves the rolling
-   tags to the verified digests, and only then un-drafts it. If verification fails the
-   release stays a draft and the rolling tags stay on the previous release — fix and re-tag
-   rather than publishing by hand.
-5. **Final releases only:** update the Homebrew tap,
+   The `publish` job pushes both images by digest, smokes them, signs and attests the
+   assets and creates the GitHub draft. It downloads the stored assets, verifies them
+   and the image digests, and fetches the tag again to check it still names the built commit.
+   A successful final stops here. If verification fails, leave the draft unpublished.
+5. **Review and publish the final.** Wait for the `publish` job to succeed. Review the
+   notes and assets on the draft. Copy the four assignments (`TAG`, `BUILT`, `SWATH_IMAGE`
+   and `REPLAY_IMAGE`) from **Release build** in the draft body into Bash. Run each block
+   from the Swath checkout with `origin` pointing at `varveio/swath`. The notes-base selector
+   returns the current Latest tag only if its version is lower than the final being published.
+   ```bash
+   (
+     set -euo pipefail
+     : "${TAG:?}" "${BUILT:?}"
+     test "$(./scripts/ci/verify-release-source.sh kind "$TAG")" = final
+     gh release view "$TAG" --repo varveio/swath --json isDraft,isPrerelease |
+       jq -e '.isDraft == true and .isPrerelease == false'
+     latest=$(gh api repos/varveio/swath/releases/latest --jq .tag_name)
+     test "$(./scripts/ci/verify-release-source.sh kind "$latest")" = final
+     base=$(python3 scripts/ci/release-notes-base.py "${TAG#v}" <<< "$latest")
+     make_latest=false
+     if [[ $base == "$latest" ]]; then make_latest=true; fi
+     ./scripts/ci/verify-release-source.sh remote-tag "$TAG" "$BUILT"
+     gh release edit "$TAG" --repo varveio/swath --draft=false --latest="$make_latest"
+   )
+   ```
+   A backport below the current stable Latest is published with `--latest=false`.
+6. **Tag the final images.** Sign Docker in to GHCR as a maintainer with write access to
+   both packages. In a fresh Bash session, copy the four assignments from the release body
+   again. Every published final gets its exact image tags. Only GitHub Latest gets rolling tags.
+   ```bash
+   (
+     set -euo pipefail
+     : "${TAG:?}" "${BUILT:?}" "${SWATH_IMAGE:?}" "${REPLAY_IMAGE:?}"
+     test "$(./scripts/ci/verify-release-source.sh kind "$TAG")" = final
+     gh release view "$TAG" --repo varveio/swath --json isDraft,isPrerelease |
+       jq -e '.isDraft == false and .isPrerelease == false'
+     ./scripts/ci/verify-release-source.sh remote-tag "$TAG" "$BUILT"
+     latest=$(gh api repos/varveio/swath/releases/latest --jq .tag_name)
+     test "$(./scripts/ci/verify-release-source.sh kind "$latest")" = final
+     version=${TAG#v}
+     tags=("$version")
+     if [[ $TAG == "$latest" ]]; then
+       tags+=("${version%.*}" latest)
+       if [[ ${version%%.*} != 0 ]]; then tags+=("${version%%.*}"); fi
+     else
+       test "$(python3 scripts/ci/release-notes-base.py "${latest#v}" <<< "$TAG")" = "$TAG"
+     fi
+     for image in "$SWATH_IMAGE" "$REPLAY_IMAGE"; do
+       repo=${image%@*}
+       args=()
+       for tag in "${tags[@]}"; do args+=(--tag "$repo:$tag"); done
+       docker buildx imagetools create "${args[@]}" "$image"
+       for tag in "${tags[@]}"; do
+         got=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$repo:$tag")
+         test "$got" = "${image#*@}"
+       done
+     done
+   )
+   ```
+   Both images take their bytes from the digests verified in this run. If a registry
+   command fails, repeat this step with the same values.
+7. After publishing a new Latest final, update the Homebrew tap,
    [varveio/homebrew-tap](https://github.com/varveio/homebrew-tap), by hand until
    [#655](https://github.com/varveio/swath/issues/655) automates it. With Homebrew installed (macOS, or the
-   `ghcr.io/homebrew/brew` image), open the bump pull request:
+   `ghcr.io/homebrew/brew` image), substitute the published version for `0.5.0` below
+   and open the bump pull request:
    ```sh
    brew tap varveio/tap && brew trust --formula varveio/tap/swath
    HOMEBREW_GITHUB_API_TOKEN=$(gh auth token) \
@@ -300,8 +358,8 @@ module proxy keeps it; fix forward with the next version instead of moving or de
 
 ## Verifying a release
 
-These are the commands a user runs, and the same ones the publish job runs against itself
-before un-drafting (its `gh attestation verify` gives `--repo` alone). `IDENTITY` is the
+These are the commands a user runs, and the same ones the publish job runs
+against the draft (its `gh attestation verify` gives `--repo` alone). `IDENTITY` is the
 workflow that produced the release — renaming `release.yml` would change it and invalidate
 every published instruction, which is why the filename is frozen.
 
