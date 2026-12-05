@@ -354,8 +354,10 @@ access.
 ### The Windows signature
 
 The `codesign` job checks each windows binary's signature on Linux: it names the certificate subject
-`CN=Varve Systems Ltd, O=Varve Systems Ltd, L=Tel Aviv, C=IL` and carries an RFC 3161 timestamp. Whether
-Windows trusts it is checked by hand, on Windows, for a release that changes how the windows binaries
+`CN=Varve Systems Ltd, O=Varve Systems Ltd, L=Tel Aviv, C=IL` and carries an RFC 3161 timestamp. That
+check only finds a certificate with this subject and a timestamp token in the signature; it does not
+verify that the certificate signed the binary or that the timestamp is valid. Whether the signature is
+valid and Windows trusts it is checked by hand, on Windows, for a release that changes how the windows binaries
 are signed. In PowerShell, in the directory extracted from the zip archive:
 
 ```powershell

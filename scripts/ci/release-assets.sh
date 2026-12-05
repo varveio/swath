@@ -458,7 +458,8 @@ FAKE
 
   before=$("$0" binaries-digest "$version" "$scratch/bin")
   for name in "${!credentials[@]}"; do
-    if env JSIGN="$scratch/fake-jsign" FAKE_JSIGN_SIGNATURE="$scratch/timestamped.pem" \
+    # -u: an inherited value of the omitted credential would otherwise stand in for it.
+    if env -u "${credentials[$name]%%=*}" JSIGN="$scratch/fake-jsign" FAKE_JSIGN_SIGNATURE="$scratch/timestamped.pem" \
       FAKE_JSIGN_CALLS="$scratch/jsign-calls" "${credentials[@]:0:name}" "${credentials[@]:name+1}" \
       "$0" codesign-windows "$version" "$scratch/bin" >/dev/null 2>&1; then
       echo "self-test failed: windows binaries were code-signed without ${credentials[$name]%%=*}" >&2
