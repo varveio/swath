@@ -4,14 +4,14 @@
       "id": "checksum-unix",
       "fixture": "empty",
       "requires": "unix",
-      "setup": "release=swath-0.4.0-linux-amd64\nmkdir \"$release\"\ncp \"$(command -v swath)\" \"$release/swath\"\ntar -czf \"$release.tar.gz\" \"$release\"\nif [ \"$(uname -s)\" = Linux ]; then\n  sha256sum \"$release.tar.gz\"\nelse\n  shasum -a 256 \"$release.tar.gz\"\nfi > SHA256SUMS",
-      "stdout": "swath-0.4.0-linux-amd64.tar.gz: OK\n"
+      "setup": "release=swath-0.5.0-linux-amd64\nmkdir \"$release\"\ncp \"$(command -v swath)\" \"$release/swath\"\ntar -czf \"$release.tar.gz\" \"$release\"\nif [ \"$(uname -s)\" = Linux ]; then\n  sha256sum \"$release.tar.gz\"\nelse\n  shasum -a 256 \"$release.tar.gz\"\nfi > SHA256SUMS",
+      "stdout": "swath-0.5.0-linux-amd64.tar.gz: OK\n"
     },
     {
       "id": "checksum-windows",
       "fixture": "empty",
       "requires": "pwsh",
-      "setup": "$archive = \"swath-0.4.0-windows-amd64.zip\"\nCompress-Archive (Get-Command swath.exe).Source $archive\n$hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()\n\"$hash  $archive\" | Set-Content SHA256SUMS",
+      "setup": "$archive = \"swath-0.5.0-windows-amd64.zip\"\nCompress-Archive (Get-Command swath.exe).Source $archive\n$hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()\n\"$hash  $archive\" | Set-Content SHA256SUMS",
       "stdout": "OK\n"
     }
   ],

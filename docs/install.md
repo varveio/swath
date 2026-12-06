@@ -2,7 +2,7 @@
 
 <a id="install"></a>
 
-The newest published build is Swath 0.4.0, available as a standalone binary on the [releases page](https://github.com/varveio/swath/releases/tag/v0.4.0). This manual also describes the upcoming 0.5.0 release. If you used 0.3.2, both the command line and the dataset format changed in 0.4.0. [Read the migration notes](https://github.com/varveio/swath/releases/tag/v0.4.0).
+The newest published build is Swath 0.5.0, available as a standalone binary on the [releases page](https://github.com/varveio/swath/releases/tag/v0.5.0). If you used 0.3.2, both the command line and the dataset format changed in 0.4.0. [Read the migration notes](https://github.com/varveio/swath/releases/tag/v0.4.0).
 
 ## Before you begin
 
@@ -14,7 +14,7 @@ Choose Homebrew or a release archive. Both install the lister without a cloud ac
 
 ### Homebrew
 
-On macOS or Linux, install the fully qualified formula. This trusts that formula and installs the lister and completion files for bash, zsh and fish. The formula builds the release’s source with its version and commit.
+On macOS or Linux, install the fully qualified formula. This trusts that formula and installs the lister and completion files for bash, zsh and fish. The formula installs the release archive’s binary for your platform.
 
 <!-- homebrew-install:begin -->
 ```sh
@@ -32,7 +32,7 @@ brew update && brew upgrade varveio/tap/swath
 
 [Homebrew tap](https://github.com/varveio/homebrew-tap) · [Tap trust](https://docs.brew.sh/Tap-Trust)
 
-For 0.4.0, Linux and Apple silicon on macOS 15 or newer have bottles. Intel Macs and Apple silicon on macOS 14 or earlier build from source. On macOS 14, Homebrew may spend a long time building Go first. Choose the archive below to skip the build. Homebrew users can go straight to [Check it worked](#check-it-worked).
+Homebrew users can go straight to [Check it worked](#check-it-worked).
 
 <a id="install-a-release"></a>
 
@@ -46,21 +46,22 @@ Download the archive for your machine into an empty directory. To check the publ
 
 | Platform | Archive |
 |---|---|
-| Linux, x86-64 | [`swath-0.4.0-linux-amd64.tar.gz`](https://github.com/varveio/swath/releases/download/v0.4.0/swath-0.4.0-linux-amd64.tar.gz) |
-| Linux, ARM64 | [`swath-0.4.0-linux-arm64.tar.gz`](https://github.com/varveio/swath/releases/download/v0.4.0/swath-0.4.0-linux-arm64.tar.gz) |
-| macOS, Intel | [`swath-0.4.0-darwin-amd64.tar.gz`](https://github.com/varveio/swath/releases/download/v0.4.0/swath-0.4.0-darwin-amd64.tar.gz) |
-| macOS, Apple silicon | [`swath-0.4.0-darwin-arm64.tar.gz`](https://github.com/varveio/swath/releases/download/v0.4.0/swath-0.4.0-darwin-arm64.tar.gz) |
-| Windows, x86-64 | [`swath-0.4.0-windows-amd64.zip`](https://github.com/varveio/swath/releases/download/v0.4.0/swath-0.4.0-windows-amd64.zip) |
+| Linux, x86-64 | [`swath-0.5.0-linux-amd64.tar.gz`](https://github.com/varveio/swath/releases/download/v0.5.0/swath-0.5.0-linux-amd64.tar.gz) |
+| Linux, ARM64 | [`swath-0.5.0-linux-arm64.tar.gz`](https://github.com/varveio/swath/releases/download/v0.5.0/swath-0.5.0-linux-arm64.tar.gz) |
+| macOS, Intel | [`swath-0.5.0-darwin-amd64.tar.gz`](https://github.com/varveio/swath/releases/download/v0.5.0/swath-0.5.0-darwin-amd64.tar.gz) |
+| macOS, Apple silicon | [`swath-0.5.0-darwin-arm64.tar.gz`](https://github.com/varveio/swath/releases/download/v0.5.0/swath-0.5.0-darwin-arm64.tar.gz) |
+| Windows, x86-64 | [`swath-0.5.0-windows-amd64.zip`](https://github.com/varveio/swath/releases/download/v0.5.0/swath-0.5.0-windows-amd64.zip) |
+| Windows, ARM64 | [`swath-0.5.0-windows-arm64.zip`](https://github.com/varveio/swath/releases/download/v0.5.0/swath-0.5.0-windows-arm64.zip) |
 
 On Linux or macOS, use the filename for your platform from the table. This example downloads the Linux x86-64 archive.
 
 <!-- unix-download:begin -->
 ```bash
-curl -fLO https://github.com/varveio/swath/releases/download/v0.4.0/swath-0.4.0-linux-amd64.tar.gz
+curl -fLO https://github.com/varveio/swath/releases/download/v0.5.0/swath-0.5.0-linux-amd64.tar.gz
 ```
 <!-- unix-download:end -->
 
-0.4.0 includes the lister and the replay server. Starting with 0.5.0, the main archive contains the lister alone. Choose the separate `swath-tools-VERSION-OS-ARCH` archive for the [S3 checker](sources/s3check.md) or the [replay server](internals/swath-replay.md). Both archive sets include their licenses and notices. The replay server also has its own `ghcr.io/varveio/swath-replay` image. The Homebrew formula supplies neither tool, and the checker has no image.
+The archive contains the lister alone. Choose the separate `swath-tools-0.5.0-OS-ARCH` archive for the [S3 checker](sources/s3check.md) or the [replay server](internals/swath-replay.md). Both archive sets include their licenses and notices. The replay server also has its own `ghcr.io/varveio/swath-replay` image. The Homebrew formula supplies neither tool, and the checker has no image.
 
 ## 2. Install the binary from your archive
 
@@ -71,7 +72,7 @@ Work in the download directory. These steps extract the archive and copy the lis
 <!-- example: linux-install -->
 ```bash
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
-release="swath-0.4.0-linux-$arch"
+release="swath-0.5.0-linux-$arch"
 tar -xzf "$release.tar.gz" &&
 mkdir -p "$HOME/.local/bin" &&
 install -m 755 "$release/swath" "$HOME/.local/bin/swath"
@@ -82,30 +83,22 @@ install -m 755 "$release/swath" "$HOME/.local/bin/swath"
 <!-- example: mac-install -->
 ```bash
 arch=$(uname -m | sed 's/x86_64/amd64/')
-release="swath-0.4.0-darwin-$arch"
+release="swath-0.5.0-darwin-$arch"
 tar -xzf "$release.tar.gz" &&
 mkdir -p "$HOME/.local/bin" &&
 install -m 755 "$release/swath" "$HOME/.local/bin/swath"
 ```
 
-The **0.4.0** macOS release lacks an Apple Developer ID signature and notarization. Gatekeeper can refuse a browser download. After verifying that download, clear the quarantine attribute on the extracted binary and install that copy. Use the same shell and download directory as above. [macOS signing issue #420](https://github.com/varveio/swath/issues/420)
-
-<!-- example: mac-quarantine -->
-```bash
-xattr -d com.apple.quarantine "$release/swath" &&
-install -m 755 "$release/swath" "$HOME/.local/bin/swath"
-```
-
-Alternatively, download the archive with `curl -fLO` and its link above. The Homebrew installation needs no quarantine step.
+The macOS binary is signed with an Apple Developer ID and notarized. The first run of a browser download needs network access while macOS checks it with Apple.
 
 ### Windows
 
-0.4.0 supplies an x86-64 executable, which Windows on ARM runs under emulation. Starting with 0.5.0, choose the native ARM64 archive and use its matching directory name. In PowerShell, stop on any extraction or copy error.
+On Windows on ARM, choose the ARM64 archive and use its directory name. In PowerShell, stop on any extraction or copy error.
 
 <!-- windows-install:begin -->
 ```powershell
 $ErrorActionPreference = "Stop"
-$Release = "swath-0.4.0-windows-amd64"
+$Release = "swath-0.5.0-windows-amd64"
 $Bin = Join-Path $env:LOCALAPPDATA "Programs/swath"
 Expand-Archive "$Release.zip" -DestinationPath . -Force
 New-Item -ItemType Directory -Force $Bin | Out-Null
@@ -128,12 +121,13 @@ On Windows add `%LOCALAPPDATA%\Programs\swath` to your user Path in **Edit envir
 
 ## Check it worked
 
-Use `command -v swath` on Linux or macOS, or `Get-Command swath` in PowerShell, to check which installation your shell found. The release prints its version and full commit. For 0.4.0, check for this line.
+Use `command -v swath` on Linux or macOS, or `Get-Command swath` in PowerShell, to check which installation your shell found. The release prints its version, full commit and website. For 0.5.0, check for these lines.
 
 <!-- example: installed-version -->
 ```console
 $ swath --version
-swath 0.4.0 (7e75c77f59c9cc31248e6d1326d9140cb8be5567)
+swath 0.5.0 (21f6da03c83031838a4c3ab2a21a1d5280a226d4)
+https://varve.io/swath
 ```
 
 Check that both values match. Each run report records the version and revision under `build`.
