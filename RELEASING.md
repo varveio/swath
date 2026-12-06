@@ -175,11 +175,10 @@ against a real bucket, and whether the verification commands below actually work
 
 ### Release candidate checklist
 
-The steps for `v0.4.0-rc.1`, the first release from this pipeline; for a later candidate,
-substitute its version.
+The steps for `v0.6.0-rc.1`; for another candidate, substitute its version.
 
 1. Merge the release-notes pull request first: `docs/ops/dev/RELEASE_NOTES.md` titled
-   `# swath 0.4.0-rc.1`. Wait for `ci.yml` on `main` to be green at that commit, macOS legs
+   `# swath 0.6.0-rc.1`. Wait for `ci.yml` on `main` to be green at that commit, macOS legs
    included.
 2. Before the first publish, check the repository settings the `publish` job reads: the
    `PUBLIC_RELEASE_ENABLED` variable is `true`, `SWATH_SMOKE_BUCKET` is unset (the image
@@ -193,8 +192,8 @@ substitute its version.
    Certificate Profile Signer role on the profile, and `AZURE_SIGNING_ENDPOINT` (the account's
    `https://….codesigning.azure.net/` endpoint), `AZURE_SIGNING_ACCOUNT` and `AZURE_SIGNING_PROFILE`.
    The job signs in to Azure with its own OIDC token, so no Azure secret is a credential.
-3. On a clean checkout of `main` at that commit, run `just release 0.4.0-rc.1`, then
-   `git push origin v0.4.0-rc.1`.
+3. On a clean checkout of `main` at that commit, run `just release 0.6.0-rc.1`, then
+   `git push origin v0.6.0-rc.1`.
 4. Approve the `public-release` environment when the `Release` run waits on it: once for
    `codesign`, unless `CODESIGN_DARWIN_ENABLED` and `CODESIGN_WINDOWS_ENABLED` are both `false`,
    and once for `publish`.
@@ -220,10 +219,10 @@ substitute its version.
 7. Set the new `ghcr.io/varveio/swath-replay` package public and connect it to this
    repository ([Container tags](#container-tags)), then confirm both images pull
    anonymously and name the tag:
-   `docker run --rm ghcr.io/varveio/swath:0.4.0-rc.1 --version` and the same for
-   `ghcr.io/varveio/swath-replay:0.4.0-rc.1`.
+   `docker run --rm ghcr.io/varveio/swath:0.6.0-rc.1 --version` and the same for
+   `ghcr.io/varveio/swath-replay:0.6.0-rc.1`.
 
-If a step fails, fix it through a pull request and cut `v0.4.0-rc.2`, retitling the notes;
+If a step fails, fix it through a pull request and cut `v0.6.0-rc.2`, retitling the notes;
 do not repair the published candidate by hand.
 
 ## Cutting a release
@@ -317,11 +316,13 @@ do not repair the published candidate by hand.
    command fails, repeat this step with the same values.
 7. After publishing a new Latest final, update `Formula/swath.rb` in
    [varveio/homebrew-tap](https://github.com/varveio/homebrew-tap) by hand until
-   [#655](https://github.com/varveio/swath/issues/655) automates it: update the four release archive
-   URLs (`darwin_arm64`, `darwin_amd64`, `linux_arm64`, `linux_amd64`) and their SHA-256 digests
-   from the release's `SHA256SUMS`, open a pull request, wait for `brew test-bot` to pass across
-   macOS and Linux, and merge. Both `varve` and `swath` install prebuilt signed archives directly,
-   so no bottle publish step is needed. Once merged, refresh the tap and check the installed
+   [#655](https://github.com/varveio/swath/issues/655) automates it. From `0.5.0` onward
+   (`varveio/homebrew-tap#4`), `Formula/swath.rb` installs the prebuilt release archives directly
+   (`bin.install "swath"`, `prefix.install "THIRD_PARTY_NOTICES"`, and shell completions, with no
+   `depends_on "go"` or `bottle` block — matching `Formula/varve.rb`). Update the four release
+   archive URLs (`darwin_arm64`, `darwin_amd64`, `linux_arm64`, `linux_amd64`) and their SHA-256
+   digests from the release's `SHA256SUMS`, open a pull request, wait for `brew test-bot` to pass
+   across macOS and Linux, and merge. Once merged, refresh the tap and check the installed
    version:
    ```sh
    brew update && brew upgrade varveio/tap/swath && swath --version   # brew install the first time

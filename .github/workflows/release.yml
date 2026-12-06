@@ -844,6 +844,8 @@ jobs:
           gh attestation verify release-verify/SHA256SUMS --repo "$GITHUB_REPOSITORY"
           while IFS= read -r archive; do
             gh attestation verify "release-verify/$archive" --repo "$GITHUB_REPOSITORY"
+            gh attestation verify "release-verify/$archive" --repo "$GITHUB_REPOSITORY" \
+              --predicate-type https://spdx.dev/Document/v2.3
           done <<< "$ARCHIVES"
           echo "::endgroup::"
 
