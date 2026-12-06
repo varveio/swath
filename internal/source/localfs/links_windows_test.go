@@ -5,6 +5,7 @@ package localfs
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/varveio/swath/reader/listing"
 )
 
 // linksTree builds, below a new directory, a file a/f with a second name
@@ -64,8 +67,8 @@ func linksTree(t *testing.T) (string, uint32) {
 // one name after the other was made; every other entry has nlink 1 and the
 // same dev. A symbolic link and a junction are read as themselves, never
 // followed. --one-file-system stops no directory for its dev. The stat tier
-// opens no file (Handles.Files 0) and leaves nlink and dev null, and the
-// names tier opens nothing.
+// opens no file (Handles.Files 0) and leaves nlink null, but gives every
+// row the same dev, from the enumeration; the names tier opens nothing.
 func TestLinksTier(t *testing.T) {
 	root, serial := linksTree(t)
 	const grown = 10000 + 1<<20
@@ -112,9 +115,12 @@ func TestLinksTier(t *testing.T) {
 	if st.Handles.Files != 0 || st.Handles.Dirs != 3 {
 		t.Errorf("stat tier: handles %+v, want no file and 3 directories", st.Handles)
 	}
+	if len(rows) != 8 {
+		t.Fatalf("stat tier: %d rows, want 8", len(rows))
+	}
 	for _, r := range rows {
-		if r.Data.Has(HasNlink) || r.Data.Has(HasDev) {
-			t.Errorf("stat tier: %s: nlink %d dev %d (present %b)", r.Key, r.Data.Nlink, r.Data.Dev, r.Data.Present)
+		if r.Data.Has(HasNlink) || !r.Data.Has(HasDev) || r.Data.Dev != int64(serial) {
+			t.Errorf("stat tier: %s: nlink %d dev %d (present %b), want no nlink and dev %d", r.Key, r.Data.Nlink, r.Data.Dev, r.Data.Present, serial)
 		}
 	}
 	if _, st := list(t, root, Options{Fields: Names}, 4, 1<<12); st.Handles.Files != 0 || st.Handles.Dirs != 0 {
@@ -127,7 +133,8 @@ func TestLinksTier(t *testing.T) {
 }
 
 // TestLinksTierFileRoot: a file root at the links tier has its link count,
-// dev and current length too (fillRoot); at the stat tier it has neither.
+// dev and current length too (fillRoot); at the stat tier it has its dev,
+// read through the handle that reads its space on disk, and no link count.
 func TestLinksTierFileRoot(t *testing.T) {
 	root, serial := linksTree(t)
 	path := filepath.Join(root, "b", "f-link")
@@ -144,17 +151,20 @@ func TestLinksTierFileRoot(t *testing.T) {
 		t.Errorf("links tier: %+v, the handle's %d links, inode %d, %d bytes, %d allocated", d, s.NumberOfLinks, idx, s.EndOfFile, s.AllocationSize)
 	}
 	rows, _ = list(t, path, Options{}, 1, 1<<12)
-	if d := rows[0].Data; d.Has(HasNlink) || d.Has(HasDev) {
-		t.Errorf("stat tier: %+v", d)
+	if d := rows[0].Data; d.Has(HasNlink) || !d.Has(HasDev) || d.Dev != int64(serial) {
+		t.Errorf("stat tier: %+v, want no nlink and dev %d", d, serial)
 	}
 }
 
 // TestLinksTierHandleFails: an entry the links tier cannot read through a
-// handle (denied, or gone since the directory was listed), or whose handle
-// finds a directory where the listing had a file, is listed with what the
-// listing said of it, nlink and dev null (a directory's space on disk
-// too), and counted by reason, not as an error; a directory is still
-// walked, and the rest of the listing is read.
+// handle is left out, as one whose stat fails on Unix, since the tier
+// lists no row without its link count: one denied is counted as a stat
+// error and reported unread (listing.ErrAuth); one whose handle finds a
+// directory where the listing had a file is counted as changed and
+// reported unread (listing.ErrUnavailable); one gone since the directory
+// was listed has vanished, a directory with its subtree, and is neither.
+// The handle failures are counted by reason, and the rest of the listing
+// is read.
 func TestLinksTierHandleFails(t *testing.T) {
 	root := t.TempDir()
 	mk(t, root, "a/f", false)
@@ -175,42 +185,42 @@ func TestLinksTierHandleFails(t *testing.T) {
 		return readHandle(path, ask)
 	}
 	defer func() { openHandle = readHandle }()
-	rows, st := list(t, root, Options{Fields: Links, LinkTarget: true}, 2, 1<<12)
-	if st.Errors() != 0 || len(st.Samples) != 0 {
-		t.Fatalf("errors %d: %q", st.Errors(), st.Samples)
+	p, err := New(root, Options{Fields: Links, LinkTarget: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	unread := map[string]error{}
+	p.unreadTo = func(key string, reason error) {
+		mu.Lock()
+		defer mu.Unlock()
+		unread[key] = reason
+	}
+	rows, st := walk(t, p, 2, 1<<12)
+	if st.StatErrors != 1 || st.Changed != 1 || st.Vanished != 1 || st.VanishedDirs != 1 || st.Errors() != 3 || len(st.Samples) != 2 {
+		t.Errorf("stat errors %d, changed %d, vanished %d (%d directories), errors %d: %q",
+			st.StatErrors, st.Changed, st.Vanished, st.VanishedDirs, st.Errors(), st.Samples)
 	}
 	if want := map[string]int64{"permission": 1, "not_found": 1, "changed": 1}; !maps.Equal(st.Handles.Failed, want) {
 		t.Errorf("failed %v, want %v", st.Handles.Failed, want)
 	}
-	by := map[string]Entry{}
-	for _, r := range rows {
-		by[r.Key] = r.Data
+	if len(unread) != 2 || !errors.Is(unread["c"], listing.ErrAuth) || !errors.Is(unread["x"], listing.ErrUnavailable) {
+		t.Errorf("unread %v, want c (ErrAuth) and x (ErrUnavailable)", unread)
 	}
-	if len(rows) != 5 {
-		t.Fatalf("%d rows: %v", len(rows), rows)
+	if len(rows) != 1 || rows[0].Key != "y" {
+		t.Fatalf("rows %v, want y alone", rows)
 	}
-	for _, k := range []string{"c", "x"} {
-		if d := by[k]; d.Kind != KindFile || d.Size != 5 || !d.Has(HasSize|HasBlocks|HasInode) || d.Has(HasNlink) || d.Has(HasDev) {
-			t.Errorf("%s: %+v, want the listing's values, nlink and dev null", k, d)
-		}
-	}
-	if d := by["a/"]; d.Kind != KindDir || d.Has(HasBlocks) || d.Has(HasNlink) || d.Has(HasDev) {
-		t.Errorf("a/: %+v, want no space on disk, nlink or dev", d)
-	}
-	for _, k := range []string{"a/f", "y"} {
-		if d := by[k]; d.Nlink != 1 || !d.Has(HasNlink|HasDev) {
-			t.Errorf("%s: %+v, want nlink 1 and dev", k, d)
-		}
+	if d := rows[0].Data; d.Nlink != 1 || !d.Has(HasNlink|HasDev) {
+		t.Errorf("y: %+v, want nlink 1 and dev", d)
 	}
 }
 
 // TestLinksTierReplacedName: a name the enumeration gave one file's ID,
 // replaced by a hard link to another file before its handle is opened,
 // has no link count beside the first file's ID, which would make it a
-// name of that file: it keeps what the enumeration said, nlink and dev
-// null, and is counted as changed. The first file keeps a second name
-// outside the tree, so that its link count is 2 either way. The other
-// names are read as they are.
+// name of that file: it is left out and counted as changed, an error. The
+// first file keeps a second name outside the tree, so that its link count
+// is 2 either way. The other names are read as they are.
 func TestLinksTierReplacedName(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
 	f, g, h := filepath.Join(root, "f"), filepath.Join(root, "g"), filepath.Join(root, "h")
@@ -252,18 +262,15 @@ func TestLinksTierReplacedName(t *testing.T) {
 	if !replaced {
 		t.Fatal("g was not replaced")
 	}
-	if st.Errors() != 0 || !maps.Equal(st.Handles.Failed, map[string]int64{"changed": 1}) {
-		t.Fatalf("errors %d %q, failed %v, want one changed", st.Errors(), st.Samples, st.Handles.Failed)
+	if st.Changed != 1 || st.Errors() != 1 || !maps.Equal(st.Handles.Failed, map[string]int64{"changed": 1}) {
+		t.Fatalf("changed %d, errors %d %q, failed %v, want one changed", st.Changed, st.Errors(), st.Samples, st.Handles.Failed)
 	}
 	by := map[string]Entry{}
 	for _, r := range rows {
 		by[r.Key] = r.Data
 	}
-	if len(rows) != 3 {
-		t.Fatalf("%d rows: %v", len(rows), rows)
-	}
-	if d := by["g"]; d.Kind != KindFile || d.Inode != a || d.Size != 10000 || d.Has(HasNlink) || d.Has(HasDev) {
-		t.Errorf("g: inode %d size %d nlink %d (present %b), want the listing's inode %d and size 10000, nlink and dev null", d.Inode, d.Size, d.Nlink, d.Present, a)
+	if _, ok := by["g"]; ok || len(rows) != 2 {
+		t.Fatalf("%d rows: %v, want f and h", len(rows), rows)
 	}
 	for k, want := range map[string]int64{"f": a, "h": b} {
 		if d := by[k]; d.Inode != want || d.Nlink != 2 || !d.Has(HasNlink|HasDev|HasInode) {

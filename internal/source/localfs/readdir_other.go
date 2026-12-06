@@ -15,7 +15,7 @@ import (
 func readDir(f *os.File) ([]fs.DirEntry, error) { return f.ReadDir(-1) }
 
 // fillRoot: a file root's lstat has every stat column here.
-func fillRoot(string, Fields, *Entry, *Stats) {}
+func fillRoot(string, Fields, *Entry, *Stats) error { return nil }
 
 // dirBlocks: a directory's stat has its own blocks here.
 const dirBlocks = false
@@ -26,4 +26,4 @@ func fillDirBlocks(string, *Entry, *Stats) {}
 // link count (New refuses the links tier).
 const handleLinks = false
 
-func fillLinks(fs.DirEntry, string, *Entry, *Stats) {}
+func fillLinks(string, *Entry, *Stats) error { return nil }

@@ -345,6 +345,12 @@ func (p *Provider) lookupHeld(ctx context.Context, key string, liveFacts bool) (
 		return LookupResult{State: listing.LookupUnknown, Err: heldLevelError(err)}, nil
 	}
 	if p.opt.Fields == Links && !liveFacts {
+		// As a listing at the tier, which leaves out an entry whose
+		// handle read fails (fillHeldLinks): no row without its current
+		// length and space on disk.
+		if _, err := readHeldStandard(h); err != nil {
+			return LookupResult{State: listing.LookupUnknown, Err: heldLevelError(err)}, nil
+		}
 		fillHeldIdentity(info, &row.Data)
 	}
 	if row.Data.Kind != KindDir && strings.HasSuffix(key, "/") {
@@ -385,13 +391,15 @@ func (p *Provider) heldLiveChild(parent windows.Handle, listed *winEntry, kind K
 // h's file information, as a listing's row of the entry holds it: a
 // directory's length in a dataset follows the enumeration convention.
 // The live row takes its length and identity from the handle. Both use
-// the handle's allocation and classify reparse points by tag.
+// the handle's allocation and its volume's serial number as dev, as a
+// listing's row has it at every stat tier (fillSys), and classify reparse
+// points by tag.
 func heldEntryInfo(h windows.Handle, info windows.ByHandleFileInformation, e *Entry, liveFacts bool) error {
 	entry := winEntry{info: winInfo{Win32FileAttributeData: syscall.Win32FileAttributeData{
 		FileAttributes: info.FileAttributes,
 		CreationTime:   syscall.Filetime(info.CreationTime), LastAccessTime: syscall.Filetime(info.LastAccessTime),
 		LastWriteTime: syscall.Filetime(info.LastWriteTime), FileSizeHigh: info.FileSizeHigh, FileSizeLow: info.FileSizeLow,
-	}, FileID: handleFileIndex(info)}}
+	}, FileID: handleFileIndex(info), Volume: info.VolumeSerialNumber, HasVolume: true}}
 	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 		var tag struct{ attributes, tag uint32 }
 		err := windows.GetFileInformationByHandleEx(h, windows.FileAttributeTagInfo, (*byte)(unsafe.Pointer(&tag)), uint32(unsafe.Sizeof(tag)))
@@ -630,7 +638,10 @@ func (p *Provider) expandHeld(ctx context.Context, r Range, emit source.Emitter[
 			}
 			row.Data = entry
 		} else if p.opt.Fields == Links {
-			p.fillHeldLinks(parent, e, &row, st)
+			if err := p.fillHeldLinks(parent, e, &row, st); err != nil {
+				p.entryFailed(r.prefix+d.Name(), row.Key, row.Data.Kind == KindDir, st, err)
+				continue
+			}
 		} else if row.Data.Kind == KindDir {
 			fillHeldDirBlocks(p, parent, d.Name(), &row.Data)
 		} else if row.Data.Kind == KindSymlink && p.opt.LinkTarget {
@@ -654,8 +665,12 @@ func (p *Provider) expandHeld(ctx context.Context, r Range, emit source.Emitter[
 }
 
 // fillHeldLinks supplements enumeration metadata from the same entry, opened
-// relative to parent with reparse traversal disabled.
-func (p *Provider) fillHeldLinks(parent windows.Handle, listed *winEntry, row *Row, st *Stats) {
+// relative to parent with reparse traversal disabled. An entry that cannot
+// be opened (denied, gone, or pending deletion, which refuses every open)
+// or read (FileStandardInfo), or whose handle is not the listed entry
+// (errHandleChanged, another volume), is counted and returned: the caller leaves it out as one whose
+// stat failed, since the tier lists no row whose handle read failed.
+func (p *Provider) fillHeldLinks(parent windows.Handle, listed *winEntry, row *Row, st *Stats) error {
 	e := &row.Data
 	if e.Kind == KindDir {
 		st.Handles.Dirs++
@@ -667,25 +682,26 @@ func (p *Provider) fillHeldLinks(parent windows.Handle, listed *winEntry, row *R
 	h, info, err := p.openHeldListed(parent, listed)
 	if err != nil {
 		st.Handles.fail(err)
-		return
+		return err
 	}
 	defer windows.CloseHandle(h)
 
-	fillHeldIdentity(info, e)
-	standard, err := readHandleStandard(h)
+	standard, err := readHeldStandard(h)
 	if err != nil {
 		st.Handles.fail(err)
-	} else {
-		e.Blocks, e.Present = standard.alloc, e.Present|HasBlocks
-		if e.Kind != KindDir {
-			e.Size = standard.size
-		}
+		return err
+	}
+	fillHeldIdentity(info, e)
+	e.Blocks, e.Present = standard.alloc, e.Present|HasBlocks
+	if e.Kind != KindDir {
+		e.Size = standard.size
 	}
 	if e.Kind == KindSymlink && p.opt.LinkTarget {
 		if err := fillHeldLinkTarget(h, e); err != nil {
 			st.note(&st.ReadlinkErrors, row.Key, err)
 		}
 	}
+	return nil
 }
 
 // openHeldListed opens one enumerated name for attributes only and verifies
@@ -711,6 +727,11 @@ func (p *Provider) openHeldListed(parent windows.Handle, listed *winEntry) (wind
 	}
 	return h, info, nil
 }
+
+// readHeldStandard is the links tier's read of an entry's FileStandardInfo
+// through its held handle (fillHeldLinks, lookupHeld); tests replace it to
+// fail.
+var readHeldStandard = readHandleStandard
 
 func fillHeldIdentity(info windows.ByHandleFileInformation, e *Entry) {
 	e.Dev = int64(info.VolumeSerialNumber)

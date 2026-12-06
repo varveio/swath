@@ -11,10 +11,10 @@ import (
 	"syscall"
 )
 
-// statLinks: the stat tier reads no link count or device here; the file ID
-// is read where the filesystem has one, but nothing tells a hard-linked
-// file from another. The links tier reads them, through a handle per entry
-// (fillLinks).
+// statLinks: the stat tier reads no link count here; the file ID is read
+// where the filesystem has one, and dev is the volume's serial number
+// (fillSys), but nothing tells a hard-linked file from another. The links
+// tier reads the link count, through a handle per entry (fillLinks).
 const statLinks = false
 
 // statBlocks: a stat tier reads each entry's space on disk, from the
@@ -23,10 +23,15 @@ const statBlocks = true
 
 // fillSys: CreationTime is a birth time (Windows has no POSIX ctime through
 // FileInfo) and LastAccessTime is the access time. From an entry of the
-// directory enumeration (readDir), allocated_bytes is its AllocationSize
-// and inode its file ID where the filesystem gives one; Lstat's (a file
-// root, fillRoot) carries neither. uid and gid stay null, and dev and
-// nlink but at the links tier (fillLinks).
+// directory enumeration (readDir), allocated_bytes is its AllocationSize,
+// inode its file ID where the filesystem gives one, and dev the serial
+// number of the volume of the directory it is listed in, which readDir
+// reads once per directory through the handle it enumerates with: no call
+// per entry. It is the value the links tier gives (fillLinks): no entry is
+// followed, so a junction, a volume mount point or a symbolic link has the
+// volume it is stored on, never its target's. Lstat's (a file root,
+// fillRoot) carries none of the three. uid and gid stay null, and nlink but
+// at the links tier (fillLinks).
 //
 // NTFS keeps a copy of each file's length and allocation in every directory
 // entry that names it, and refreshes only the entry the file was opened
@@ -49,6 +54,9 @@ func fillSys(r *Entry, fi fs.FileInfo) {
 	r.Blocks, r.Present = w.AllocationSize, r.Present|HasBlocks
 	if w.FileID != 0 {
 		r.Inode, r.Present = w.FileID, r.Present|HasInode
+	}
+	if w.HasVolume {
+		r.Dev, r.Present = int64(w.Volume), r.Present|HasDev
 	}
 }
 

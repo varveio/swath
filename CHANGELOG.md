@@ -92,9 +92,10 @@ Notable changes per release. The human summary of the current release is in the
   number, so `swath du` counts a hard-linked file once, as on Linux and macOS, and says so (`links_once`), and a
   dataset records the tier (`collected.metadata`: `links`). It opens each entry through a handle for its
   attributes, never following a link or junction, which also makes every name's length and space on disk
-  current; it costs an open per entry, so the default `stat` tier is unchanged and opens no file. An entry it
-  cannot open, or that another file has replaced since the directory was read, is listed with the directory
-  listing's figures and null `nlink` and `dev`. Owner (`uid`) stays null. At that tier the run report's
+  current; it costs an open per entry, which the default `stat` tier does not make. An entry it cannot open or
+  read (denied, or pending deletion), or that another file has replaced since the directory was read, is left out
+  and unreadable, so `swath list` exits 3, as an entry whose stat fails on Linux and macOS; one that is gone has
+  vanished. Owner (`uid`) stays null. At that tier the run report's
   `entry_handles` counts the handles opened, by kind and failure (#364).
 - Package `github.com/varveio/swath/reader/du/tree` (experimental) draws the view `swath du` shows on a terminal,
   for a program that embeds Swath: `Select` chooses the rows from the totals the program holds (a `Tree` of
@@ -187,6 +188,12 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Changed
 
+- On Windows the default (stat) metadata tier records each row's `dev`: the serial number of the volume the entry
+  is stored on, the value `--metadata links` gives. It is read once per directory, through the handle the listing
+  enumerates with, with no call per file. A junction, volume mount point or symbolic link has its own volume's,
+  never its target's; neither tier compares it or enters such an entry, so `-x` is unchanged. `nlink` stays null
+  at the stat tier, so `swath du` still counts every name of a hard-linked file there. A refresh of a listing an
+  earlier version made at the stat tier fills `dev` only in the rows it restates; the others keep it null.
 - Release packaging: `swath-VERSION-OS-ARCH` archives now hold `swath` alone;
   `swath-tools-VERSION-OS-ARCH` archives hold `swath-s3check` and `swath-replay`. Each set carries its own
   third-party notices; both are checksummed, signed and attested with one release-wide SPDX SBOM.
