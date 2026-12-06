@@ -1726,7 +1726,11 @@ func (a *attempt) commit(s schema.Info, src registry.Source, listed time.Time) (
 	meta := manifestMeta(s, src.Locator(), sum.report, jr.listingStarted(sum.Timings.StartedAt.Time), listed)
 	meta.Coverage.Filters = append(meta.Coverage.Filters, cfg.Filter.Descriptions()...)
 	meta.Coverage.Unread, meta.Coverage.UnreadTruncated = a.unread.coverage(meta.Coverage.Unreadable, meta.Scope.Prefix, cfg.Output.Resume)
-	meta.Coverage.UnreadRecorded = a.unread.wired && !cfg.Output.Resume
+	// A resumed listing does not record its places: those an earlier
+	// attempt met are not journaled. A source that reports none has none
+	// to lose, so its resumed manifest is the uninterrupted one's.
+	_, reports := src.(source.UnreadReporter)
+	meta.Coverage.UnreadRecorded = a.unread.wired && !(cfg.Output.Resume && reports)
 	// The dataset's object bytes are the writers' counts, part by part
 	// (retained parts' from their records): each row once, however it
 	// reached its part (listed, replayed from spill, after a retry). A

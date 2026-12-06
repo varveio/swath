@@ -143,6 +143,14 @@ type Unreader interface {
 	Unread(u listing.Unread)
 }
 
+// UnreadReporter is a source whose listing reports the places it could
+// not read (Unreader). A source that is not one never leaves a place
+// unread and goes on, so a listing of it has none to record, resumed or
+// not.
+type UnreadReporter interface {
+	ReportsUnread()
+}
+
 // Fencer is an Emitter that accepts coverage fences, the declarations a
 // durable spill certifies coverage from (docs/internals/ordering.md,
 // "Durable spill"). An emitter that is not one ignores them; an adapter
