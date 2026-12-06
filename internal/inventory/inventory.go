@@ -1036,6 +1036,11 @@ func pipeline(ctx context.Context, cfg Config, sum Report, src registry.Source, 
 	env.Count = dryRun(cfg)
 	_, seeded := src.(source.Seeded)
 	a := &attempt{ctx: ctx, cfg: cfg, jr: jr, sum: sum, seeded: seeded}
+	if env.Router != nil {
+		// A dataset's manifest records where the listing could not read.
+		env.Unread = a.unread.add
+		a.unread.wired = true
+	}
 	oopt, scratch, err := orderOptions(cfg, jr, sum.Invocation.RowBudgetBytes, shared)
 	if err != nil {
 		return a.sum.failed(err)
@@ -1443,6 +1448,9 @@ type attempt struct {
 	// interrupted run, and the committed dataset's once the manifest is
 	// installed (a run without a journal has no acknowledgement).
 	retained, committed atomic.Int64
+	// unread are the places the listing could not read, for the
+	// manifest's coverage.
+	unread unreadPlaces
 }
 
 // settleText commits the text output after a successful run, or aborts
@@ -1717,6 +1725,8 @@ func (a *attempt) commit(s schema.Info, src registry.Source, listed time.Time) (
 	}
 	meta := manifestMeta(s, src.Locator(), sum.report, jr.listingStarted(sum.Timings.StartedAt.Time), listed)
 	meta.Coverage.Filters = append(meta.Coverage.Filters, cfg.Filter.Descriptions()...)
+	meta.Coverage.Unread, meta.Coverage.UnreadTruncated = a.unread.coverage(meta.Coverage.Unreadable, meta.Scope.Prefix, cfg.Output.Resume)
+	meta.Coverage.UnreadRecorded = a.unread.wired && !cfg.Output.Resume
 	// The dataset's object bytes are the writers' counts, part by part
 	// (retained parts' from their records): each row once, however it
 	// reached its part (listed, replayed from spill, after a retry). A

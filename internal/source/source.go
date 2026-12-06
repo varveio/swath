@@ -36,6 +36,13 @@ var ErrOmitted = errors.New("the service omitted keys")
 // Admission may make requests to establish whether the source is supported.
 var ErrUnsupported = errors.New("unsupported source")
 
+// ErrAboveScope marks the reason of a place a listing could not read
+// (listing.Unread) whose directory stands for one above the listing's
+// own, which it could not open on the way down: everything in its scope
+// is missing, and the directory named is not the one that failed. A
+// refresh refuses such a read.
+var ErrAboveScope = errors.New("a directory above the listing's could not be opened")
+
 // Violation marks err as a protocol violation (errors.Is ErrProtocol),
 // keeping its message and its own chain.
 func Violation(err error) error { return marked{err, ErrProtocol} }

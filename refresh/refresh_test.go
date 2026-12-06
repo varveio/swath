@@ -602,9 +602,12 @@ func TestRefuses(t *testing.T) {
 		refused(t, listTree(t, root, func(o *command.ListOptions) { o.NoDirs = true }))
 	})
 	t.Run("an exclusion inside the directory", func(t *testing.T) {
+		// Not the listing's own output, which a refresh leaves out
+		// (TestOwnOutputExclusion): an exclusion of no stated cause.
 		ds := filepath.Join(root, "f", "out")
 		listInto(t, root, ds)
 		defer rm(t, root, "f/out")
+		editManifest(t, ds, func(ext map[string]any) { delete(ext["coverage"].(map[string]any), "own_output_exclusions") })
 		refused(t, ds)
 	})
 	t.Run("not a local listing", func(t *testing.T) {
@@ -906,4 +909,64 @@ func TestSpillFollowsTheOpenedDirectory(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(opened, "manifests", res.ManifestSHA256+".json")); err != nil {
 		t.Errorf("the opened directory lacks the version: %v", err)
 	}
+}
+
+// TestRefusedPlacesRecordedTruncated: a place the reader would refuse, here
+// one that leaves out no key of its range, is recorded as the range's
+// count alone (unread_truncated), never published as a snapshot that would
+// not reopen.
+func TestRefusedPlacesRecordedTruncated(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ds := listTree(t, root)
+	base := openDataset(t, ds, initialDigest(t, ds))
+	got, err := refresh.VersionWithPlace(context.Background(), base, "a/", reader.Unread{Key: []byte("z/"), Reason: reader.UnreadIOError})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := got[len(got)-1]
+	if last.Unread != nil || !last.UnreadTruncated || last.Unreadable == nil || *last.Unreadable != 1 {
+		t.Fatalf("the walked range records %v, truncated %v, count %v; want its count alone, 1", last.Unread, last.UnreadTruncated, last.Unreadable)
+	}
+}
+
+// TestEmitPanicOnDrainer: a panic in Emit on a batch of walked entries,
+// which the order stage's drainer hands on, is the preparation's error:
+// the stage shuts down, and Prepare returns it.
+func TestEmitPanicOnDrainer(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "tree")
+	mk(t, root, "f/file")
+	ds := listTree(t, root)
+	src := openSource(t, root)
+	first := initialDigest(t, ds)
+
+	done := make(chan error, 1)
+	go func() {
+		defer func() {
+			if v := recover(); v != nil {
+				done <- fmt.Errorf("Prepare panicked: %v", v)
+			}
+		}()
+		_, err := refresh.Prepare(t.Context(), refresh.Request{Source: src, DatasetDir: ds, BaseManifestSHA256: first, Prefix: []byte("f/"),
+			Emit: func(b listing.WalkBatch) error {
+				for _, e := range b.Entries {
+					if string(e.Key) == "f/file" {
+						panic("Emit")
+					}
+				}
+				return nil
+			}})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "Emit panicked: Emit") {
+			t.Fatalf("%v; want the preparation's error, Emit's panic", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Prepare did not return after Emit panicked on the drainer")
+	}
+	assertNothingStaged(t, ds)
 }

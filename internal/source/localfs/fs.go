@@ -597,6 +597,46 @@ func unreadReason(err error) error {
 	return fmt.Errorf("%w: %w", class, err)
 }
 
+// descentError is a failure to open the directory at one level of a descent
+// from an ancestor, counted from the key base: level 1 is its first name.
+type descentError struct {
+	level int
+	err   error
+}
+
+func (e *descentError) Error() string {
+	return fmt.Sprintf("level %d below the root: %v", e.level, e.err)
+}
+
+func (e *descentError) Unwrap() error { return e.err }
+
+// placeOf is the place an open of the directory prefix that failed with
+// err stands for, and why (reason, err's class): the directory a
+// descentError's level names, which a descent from an ancestor could not
+// open, else prefix. A directory above the listing's own (the key base
+// and the prefix it was opened with) is outside its scope: the listing's
+// directory stands for it then, with reason wrapping
+// source.ErrAboveScope, so that no reader takes the listing's directory
+// for the one that failed.
+func (p *Provider) placeOf(prefix string, err, reason error) (string, error) {
+	var de *descentError
+	if !errors.As(err, &de) {
+		return prefix, reason
+	}
+	at := len(p.base)
+	for range de.level {
+		i := strings.IndexByte(prefix[at:], '/')
+		if i < 0 {
+			return prefix, reason
+		}
+		at += i + 1
+	}
+	if root := p.base + p.prefix; at < len(root) {
+		return root, fmt.Errorf("%w: %w", source.ErrAboveScope, reason)
+	}
+	return prefix[:at], reason
+}
+
 // errOtherDevice: a directory opened below the root is on another device
 // than the root's (OneFilesystem).
 var errOtherDevice = errors.New("on another device than the root")

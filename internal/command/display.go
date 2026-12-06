@@ -626,6 +626,11 @@ func showStats(t termOptions, r *inventory.Report, brokenPipe bool) bool {
 // resumableStops are the stops whose closing lines end with resume advice.
 var resumableStops = map[string]bool{"interrupted": true, "terminated": true, "deadline": true, "stuck": true, "disk_full": true}
 
+// partialRefreshVerdict is the verdict of a dataset's snapshot with a
+// partial refreshed range (reader.RefreshedRange.Partial), whatever its
+// listing's coverage.
+const partialRefreshVerdict = "partial: a refresh of part of the dataset did not read some places"
+
 // coverageVerdict is the verdict on an output's coverage, in the one
 // vocabulary a person reads a run or a dataset in (the closing block,
 // swath show, swath du --from-dataset): "complete" when nothing is

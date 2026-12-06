@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/varveio/swath/internal/live"
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/reader/listing"
 )
 
@@ -307,6 +308,11 @@ func TestWindowsHeldRootUnread(t *testing.T) {
 					(errors.Is(u.Reason, listing.ErrNotFound) || errors.Is(u.Reason, listing.ErrNotDirectory) ||
 						(tt.prefix != "missing/" && heldMissing(u.Reason)))) {
 				t.Errorf("unread = %q, %v, want %q with class %v", u.Key, u.Reason, tt.prefix, tt.reason)
+			}
+			// "file", above the scope file/deeper/, is the failing level:
+			// a refresh refuses its place rather than take file/deeper/ for it.
+			if above := errors.Is(u.Reason, source.ErrAboveScope); above != (tt.prefix == "file/deeper/") {
+				t.Errorf("unread = %q, %v: above the scope %v, want %v", u.Key, u.Reason, above, !above)
 			}
 			if tt.prefix == "missing/" && !errors.Is(u.Reason, fs.ErrNotExist) {
 				t.Errorf("unread = %q, %v, want filesystem cause %v", u.Key, u.Reason, fs.ErrNotExist)

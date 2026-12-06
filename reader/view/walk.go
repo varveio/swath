@@ -14,9 +14,12 @@ import (
 )
 
 // Walk hands emit every entry at or under req.Prefix, as package listing
-// states. With req.Workers above 1 (zero selects GOMAXPROCS) SeekParquet
-// scans shards of the range in parallel, and the walk hands their batches
-// to emit one at a time, from the goroutine that called Walk.
+// states, and then, in one batch, the places refreshed ranges record that
+// their reads could not read and that leave out keys under req.Prefix
+// (Inventory.Gaps), a place above it as req.Prefix's own. With
+// req.Workers above 1 (zero selects GOMAXPROCS) SeekParquet scans shards
+// of the range in parallel, and the walk hands their batches to emit one
+// at a time, from the goroutine that called Walk.
 //
 // A local prefix the inventory has as another kind, or below a symbolic
 // link, is ErrNotDirectory; one it lacks, ErrNotFound when it proves the
@@ -34,8 +37,11 @@ func (inv *Inventory) Walk(ctx context.Context, req listing.WalkRequest, emit fu
 	if err == nil && w.entries == 0 && inv.rows.local && len(req.Prefix) > 0 {
 		err = inv.missingDirectory(ctx, req.Prefix)
 	}
+	if err == nil {
+		err = w.unread(inv.unreadAt(req.Prefix))
+	}
 
-	res := listing.WalkSummary{Entries: w.entries, Evidence: inv.evidenceOver(req.Prefix, prefixRange(req.Prefix))}
+	res := listing.WalkSummary{Entries: w.entries, Unread: w.unreadCount, Evidence: inv.evidenceOver(req.Prefix, prefixRange(req.Prefix))}
 	switch {
 	case w.emitErr != nil:
 		return res, w.emitErr
@@ -65,8 +71,8 @@ func (inv *Inventory) checkWalk(req listing.WalkRequest, emit func(listing.WalkB
 type walker struct {
 	inv  *Inventory
 	emit func(listing.WalkBatch) error
-	// entries counts the entries handed to emit.
-	entries int64
+	// entries counts the entries handed to emit, unreadCount the Unread.
+	entries, unreadCount int64
 	// emitErr is the error emit returned.
 	emitErr error
 }
@@ -94,6 +100,19 @@ func (w *walker) hand(entries []listing.Entry) error {
 		return err
 	}
 	w.entries += int64(len(entries))
+	return nil
+}
+
+// unread gives emit a batch of places that were not read.
+func (w *walker) unread(us []listing.Unread) error {
+	if len(us) == 0 {
+		return nil
+	}
+	if err := w.emit(listing.WalkBatch{Unread: us}); err != nil {
+		w.emitErr = err
+		return err
+	}
+	w.unreadCount += int64(len(us))
 	return nil
 }
 

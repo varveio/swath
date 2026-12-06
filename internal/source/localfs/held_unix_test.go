@@ -21,6 +21,7 @@ import (
 	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/internal/order"
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/reader/listing"
 )
 
@@ -49,12 +50,16 @@ func holdDir(t *testing.T, dir string) *os.File {
 type unreads struct {
 	mu  sync.Mutex
 	got []string
+	// above: a place's reason said it stands for a directory above the
+	// listing's (source.ErrAboveScope).
+	above bool
 }
 
 func (u *unreads) add(key string, reason error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.got = append(u.got, classOf(reason)+" "+key)
+	u.above = u.above || errors.Is(reason, source.ErrAboveScope)
 }
 
 // classOf names the listing class reason matches.
@@ -189,6 +194,9 @@ func TestHeldRootNotResolvedByPath(t *testing.T) {
 			}
 			if got := countKeys(t, u.to(o), 4); len(got) != 0 || !slices.Equal(u.sorted(), []string{"not_directory lnk/sub/"}) {
 				t.Fatalf("prefix through a link: keys %q, unread %q", got, u.sorted())
+			}
+			if !u.above {
+				t.Fatalf("prefix through a link: the place's reason does not say a directory above the prefix failed")
 			}
 			if st := o.p.Stats(); st.Unsafe != 1 || len(st.Samples) != 1 || !strings.Contains(st.Samples[0], "level 1 below the root") {
 				t.Fatalf("prefix through a link: unsafe %d, samples %q", st.Unsafe, st.Samples)
@@ -457,6 +465,11 @@ func TestHeldOtherDevice(t *testing.T) {
 		o := u.to(mustOpenDirAt(t, f, prefix, Options{Fields: Stat}))
 		if keys := countKeys(t, o, 2); len(keys) != 0 || !slices.Equal(u.sorted(), []string{"other_device " + prefix}) {
 			t.Fatalf("prefix %q: keys %q, unread %q", prefix, keys, u.sorted())
+		}
+		// Below the mount point, the prefix stands for the mount point
+		// above it, which its reason says.
+		if want := prefix != mount+"/"; u.above != want {
+			t.Fatalf("prefix %q: a directory above it failed: %v, want %v", prefix, u.above, want)
 		}
 	}
 	o := mustOpenDirAt(t, f, "", Options{Fields: Stat})

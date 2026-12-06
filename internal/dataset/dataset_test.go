@@ -345,14 +345,15 @@ func TestManifestShape(t *testing.T) {
 	if err := json.Unmarshal([]byte(legacy), &m); err == nil {
 		t.Fatalf("format 2 read as %+v", m)
 	}
-	// extensions.swath without version 1 (an earlier build's, without the
-	// member; a later contract's) is refused; one without the extension
-	// reads.
+	// extensions.swath without version 1 or 2 (an earlier build's, without
+	// the member; a later contract's) is refused; one without the extension
+	// reads, and one of version 2 with a partial refreshed range reads as
+	// a partial refresh.
 	manifest := func(ext string) string {
 		return `{"format":"seekparquet","format_version":0,"draft_revision":1,"schema_id":"x/v1","key":{"column":"key","unique":true},` + ext +
 			`"parts":[{"path":"data/part-00000.parquet","rows":1,"bytes":5,"min_key_base64":"YQ==","max_key_base64":"YQ=="}]}`
 	}
-	for _, sw := range []string{`{"published_at":"2026-11-08T18:00:00Z","coverage":{"complete":true}}`, `{"version":2}`} {
+	for _, sw := range []string{`{"published_at":"2026-11-08T18:00:00Z","coverage":{"complete":true}}`, `{"version":3}`} {
 		if err := json.Unmarshal([]byte(manifest(`"extensions":{"swath":`+sw+`},`)), &m); err == nil || !strings.Contains(err.Error(), "unsupported swath metadata version") {
 			t.Fatalf("extensions.swath %s: %v, want unsupported swath metadata version", sw, err)
 		}
@@ -360,6 +361,20 @@ func TestManifestShape(t *testing.T) {
 	m = Manifest{}
 	if err := json.Unmarshal([]byte(manifest("")), &m); err != nil || !m.Current() || m.MetadataVersion != 0 || m.Parts[0].MaxKey != "a" {
 		t.Fatalf("a manifest without extensions.swath read as %+v: %v", m, err)
+	}
+	const r = `"start_key_base64":"YS8=","end_key_base64":"YTA=","listing_started_at":"2026-11-30T10:00:00Z","listing_finished_at":"2026-11-30T10:00:01Z"`
+	for sw, partial := range map[string]bool{
+		`{"version":2,"refreshed_ranges":[{` + r + `,"unread_truncated":true}]}`: true,
+		`{"version":2,"refreshed_ranges":[{` + r + `}]}`:                         false,
+		`{"version":1,"refreshed_ranges":[{` + r + `}]}`:                         false,
+	} {
+		m = Manifest{}
+		if err := json.Unmarshal([]byte(manifest(`"extensions":{"swath":`+sw+`},`)), &m); err != nil || m.PartialRefresh != partial {
+			t.Fatalf("extensions.swath %s: PartialRefresh %v, %v; want %v", sw, m.PartialRefresh, err, partial)
+		}
+	}
+	if err := json.Unmarshal([]byte(manifest(`"extensions":{"swath":{"version":1,"refreshed_ranges":[{`+r+`,"unread_truncated":true}]}},`)), &m); err == nil {
+		t.Fatal("a partial refreshed range at version 1 read")
 	}
 }
 
@@ -1498,4 +1513,53 @@ func TestOverwriteSyncsManifestRemovalBeforeCurrent(t *testing.T) {
 			t.Fatalf("retry InstallNext: err=%v, sawCurrent=%v", err, sawCurrent)
 		}
 	})
+}
+
+// TestPublishedPlacesReopen: places a reader would refuse, the root's own
+// key "" among them, are published as unread_truncated, and the dataset
+// reopens; places it reads are published as they are.
+func TestPublishedPlacesReopen(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		unread    []reader.Unread
+		truncated bool
+	}{
+		{"the root's key", []reader.Unread{{Key: []byte(""), Reason: reader.UnreadIOError}}, true},
+		{"a place", []reader.Unread{{Key: []byte("a/"), Reason: reader.UnreadIOError}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := t.TempDir()
+			touch(t, filepath.Join(out, DataDir, "x"))
+			touch(t, TempPath(out, 0))
+			cov := Coverage{StopReason: "end_of_scope", Unreadable: 1, Unread: tc.unread}
+			part := Part{Path: TempPath(out, 0), PartInfo: PartInfo{Rows: 2, Bytes: 9, MinKey: "a", MaxKey: "b\xff", SHA256: strings.Repeat("0123456789abcdef", 4)}}
+			if err := Publish(out, Meta{SchemaID: id, Source: Source{Kind: "s3", URI: "s3://b/", Container: "b"}, Scope: Scope{Kind: "whole"}, Coverage: cov}, []Part{part}, nil); err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(filepath.Join(out, ManifestName))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var m Manifest
+			if err := m.UnmarshalJSON(b); err != nil {
+				t.Fatalf("the published manifest does not reopen: %v", err)
+			}
+			if m.Coverage.UnreadTruncated != tc.truncated || (len(m.Coverage.Unread) == 0) != tc.truncated {
+				t.Fatalf("published unread %v, unread_truncated %v; want truncated %v", m.Coverage.Unread, m.Coverage.UnreadTruncated, tc.truncated)
+			}
+		})
+	}
+}
+
+// TestEncodeManifestRefusalBesidePlaces: a manifest the reader refuses for
+// another cause than its places is refused, not published without them.
+func TestEncodeManifestRefusalBesidePlaces(t *testing.T) {
+	m := Manifest{Format: seekparquet.Format, DraftRevision: int(seekparquet.DraftRevision), SchemaID: "x/v1",
+		Key: seekparquet.Key{Column: KeyColumn, Unique: true}, Scope: Scope{Kind: "whole"},
+		Coverage: Coverage{Exclusions: []string{}, Filters: []reader.Filter{}, StopReason: "end_of_scope", Unreadable: 1,
+			ListingStartedAt: jsontime.Of(time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)),
+			Unread:           []reader.Unread{{Key: []byte("a/"), Reason: reader.UnreadIOError}}}}
+	if b, err := EncodeManifest(m); err == nil {
+		t.Fatalf("published %d bytes the reader refuses", len(b))
+	}
 }

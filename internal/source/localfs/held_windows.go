@@ -189,7 +189,7 @@ func (p *Provider) resolveHeld(ctx context.Context, names []string, directory, e
 		next, err := openHeldName(h, name)
 		p.closeHeld(h)
 		if err != nil {
-			return 0, info, fmt.Errorf("level %d: %w", i+1, err)
+			return 0, info, &descentError{level: i + 1, err: err}
 		}
 		h = next
 		err = windows.GetFileInformationByHandle(h, &info)
@@ -207,7 +207,7 @@ func (p *Provider) resolveHeld(ctx context.Context, names []string, directory, e
 		}
 		if err != nil {
 			windows.CloseHandle(h)
-			return 0, info, fmt.Errorf("level %d: %w", i+1, err)
+			return 0, info, &descentError{level: i + 1, err: err}
 		}
 	}
 	return h, info, nil
@@ -593,15 +593,20 @@ func (p *Provider) expandHeld(ctx context.Context, r Range, emit source.Emitter[
 		case errors.Is(err, listing.ErrOtherDevice):
 			st.DirOpens.fail("other_device")
 			st.OtherDevice++
-			p.unread(st, r.prefix, err)
+			key, why := p.placeOf(r.prefix, err, err)
+			p.unread(st, key, why)
 			return nil
 		}
 		st.DirOpens.fail(reason)
 		st.note(counter, r.path, err)
+		// The place is the failing level's (placeOf), read from err before
+		// it is reclassified: %v drops the descentError that names it.
+		why := err
 		if heldAbsent(err) && !heldMissing(err) {
-			err = fmt.Errorf("%w: %v", listing.ErrUnavailable, err)
+			why = fmt.Errorf("%w: %v", listing.ErrUnavailable, err)
 		}
-		p.unread(st, r.prefix, err)
+		key, why := p.placeOf(r.prefix, err, why)
+		p.unread(st, key, why)
 		p.unreadableDir(r)
 		return nil
 	}

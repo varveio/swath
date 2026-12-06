@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/live"
@@ -22,7 +24,8 @@ import (
 // the held directory, at the metadata tier and with the columns the saved
 // listing records (Recorded). It lists what lies below the directory, no
 // row for the directory itself, and its Lookup reads the row at one key
-// (bind.Keyed). A saved listing whose tier the held directory cannot be
+// (bind.Keyed). It leaves out the saved listing's own output directories
+// (ownOutput), as that listing did. A saved listing whose tier the held directory cannot be
 // listed at, or whose root is another directory (sameRoot), is
 // live.ErrNotAsListed.
 func (l *Live) OpenListing(_ context.Context, prefix string, workers int, as reader.Metadata) (bind.Listing, error) {
@@ -33,6 +36,7 @@ func (l *Live) OpenListing(_ context.Context, prefix string, workers int, as rea
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", live.ErrNotAsListed, err)
 	}
+	opt.Skip = ownOutput(as.Coverage)
 	o, err := OpenDir(l.o.p.heldFile, prefix, opt)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", live.ErrNotAsListed, err)
@@ -68,4 +72,25 @@ func (l *Live) sameRoot(as reader.Metadata) error {
 		return nil
 	}
 	return errors.New("its root path names another directory than the source's")
+}
+
+// ownOutput are the directories a saved listing whose coverage is c left
+// out as its own output (own_output_exclusions, each among its
+// exclusions), by key, for a listing of it to leave out (Options.Skip):
+// the directory whose key equals one, with its subtree, as the saved
+// listing left it out. Nil when there are none.
+func ownOutput(c *reader.Coverage) map[string]bool {
+	if c == nil {
+		return nil
+	}
+	var skip map[string]bool
+	for _, x := range c.OwnOutputExclusions {
+		if strings.HasSuffix(x, "/") && slices.Contains(c.Exclusions, x) {
+			if skip == nil {
+				skip = map[string]bool{}
+			}
+			skip[x] = true
+		}
+	}
+	return skip
 }

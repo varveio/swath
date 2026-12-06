@@ -74,7 +74,13 @@ func prefixRange(prefix []byte) keyRange {
 // listing proves nothing absent but the refreshed ranges hold every key
 // that begins with scope (refreshedHolds), its Scope is scope and
 // Unlocated 0: Scope is a prefix, so an answer about a key's names alone
-// (a Lookup) narrows it only when the refresh read the whole prefix.
+// (a Lookup) narrows it only when the refresh read the whole prefix. The
+// places a partial range records are located, and leave Unlocated as it
+// is; a range whose places were too many to record makes it nil where
+// reads touch the range, and is never narrowed to. While such a range
+// lies anywhere in the scope, an answer keeps the scope only with
+// Unlocated nil, and is narrowed to scope where it would otherwise
+// prove absence there.
 func (inv *Inventory) evidenceOver(scope []byte, reads ...keyRange) listing.Evidence {
 	e := inv.evidence()
 	if len(inv.refreshed) == 0 {
@@ -96,17 +102,33 @@ func (inv *Inventory) evidenceOver(scope []byte, reads ...keyRange) listing.Evid
 		e.Started, e.Finished = clone(oldest.started), clone(oldest.finished)
 	}
 
-	if !inv.provable && inv.refreshedHolds(scope, true) {
+	if _, t := inv.gapsIn(reads); t.any() {
+		e.Unlocated = nil
+		return e
+	}
+	_, t := inv.gapsIn([]keyRange{prefixRange(scope)})
+	truncated := t.any()
+	switch {
+	case !truncated && inv.inScope(scope) && (inv.truncated || !inv.provable) && (inv.provable || inv.refreshedHolds(scope, true)):
 		e.Scope, e.Unlocated = bytes.Clone(scope), new(int64(0))
+	case inv.truncated:
+		// Places counted alone lie somewhere in the listing's scope: no
+		// count holds for it.
+		e.Unlocated = nil
 	}
 	return e
 }
 
 // proves reports whether the inventory proves absent what it has no row
 // for in a question about key: with subtree, the keys that begin with key;
-// without, key's names. The listing proves absence in its whole scope, or
-// the refreshed ranges hold the question (refreshedHolds).
+// without, key's names. No place a refreshed range's read could not read
+// leaves out a key of the question (gapsIn), and the listing proves
+// absence in its whole scope, or the refreshed ranges hold the question
+// (refreshedHolds).
 func (inv *Inventory) proves(key []byte, subtree bool) bool {
+	if located, t := inv.gapsIn(inv.question(key, subtree)); len(located) > 0 || t.any() {
+		return false
+	}
 	return inv.provable || inv.refreshedHolds(key, subtree)
 }
 
@@ -152,6 +174,32 @@ func (inv *Inventory) inRefreshed(key []byte) bool {
 // touchesListing hands consider the window of every refreshed range that
 // overlaps q, and reports whether a key of q lies outside all of them,
 // where the rows are the listing's.
+// outsideRefreshed are the parts of q that no refreshed range holds, in
+// key order.
+func (inv *Inventory) outsideRefreshed(q keyRange) []keyRange {
+	var out []keyRange
+	cur := q.start
+	first := sort.Search(len(inv.refreshed), func(i int) bool {
+		return bytes.Compare(inv.refreshed[i].EndKey, q.start) > 0
+	})
+	for i := first; i < len(inv.refreshed); i++ {
+		r := &inv.refreshed[i]
+		if q.end != nil && bytes.Compare(r.StartKey, q.end) >= 0 {
+			break
+		}
+		if bytes.Compare(r.StartKey, cur) > 0 {
+			out = append(out, keyRange{start: cur, end: r.StartKey})
+		}
+		if bytes.Compare(r.EndKey, cur) > 0 {
+			cur = r.EndKey
+		}
+	}
+	if q.end == nil || bytes.Compare(cur, q.end) < 0 {
+		out = append(out, keyRange{start: cur, end: q.end})
+	}
+	return out
+}
+
 func (inv *Inventory) touchesListing(q keyRange, consider func(window)) bool {
 	gap := false
 	cur := q.start

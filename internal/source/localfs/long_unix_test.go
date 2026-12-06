@@ -9,6 +9,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -382,12 +384,19 @@ func TestLongPathOneFilesystem(t *testing.T) {
 					t.Fatalf("a descent from the root: %v", err)
 				}
 			}
+			var unread []string
+			p.unreadTo = func(key string, _ error) { unread = append(unread, key) }
 			var x expansion
 			if err := p.Expand(context.Background(), r, &x); err != nil {
 				t.Fatal(err)
 			}
 			disposeAll(p, x.kids)
 			st := p.Stats()
+			// The place is the directory the descent could not open: the
+			// first name from the root, or the range's own from its parent.
+			if want := map[bool]string{true: r.prefix, false: names[0] + "/"}[kept]; other && !slices.Equal(unread, []string{want}) {
+				t.Fatalf("kept=%v, other device: unread %.60q, want %.60q", kept, unread, want)
+			}
 			if other {
 				if len(x.rows) != 0 || st.OtherDevice != 1 || st.Errors() != 0 || st.LongPaths.Failed["other_device"] != 1 || st.DirOpens.Failed["other_device"] != 1 {
 					t.Fatalf("kept=%v, other device: %d rows, stats %+v", kept, len(x.rows), st)
@@ -548,6 +557,29 @@ func TestLongRoot(t *testing.T) {
 	for _, r := range []string{base + "/" + strings.Repeat("y", 300), root + "/" + strings.Repeat("y", 300)} {
 		if _, err := New(r, Options{}); !errors.Is(err, unix.ENAMETOOLONG) {
 			t.Fatalf("a name of 300 bytes at %d: %v", len(r), err)
+		}
+	}
+}
+
+// A file root whose stat fails is counted and handed on as a place, by its
+// key, at every tier.
+func TestFileRootStatFailsIsAPlace(t *testing.T) {
+	for _, f := range []Fields{Names, Stat} {
+		file := filepath.Join(t.TempDir(), "f")
+		if err := os.WriteFile(file, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		p, err := New(file, Options{Fields: f})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.root = filepath.Join(file, "x") // ENOTDIR: the stat fails, not as absent
+		var places []string
+		p.unreadTo = func(key string, _ error) { places = append(places, key) }
+		var x expansion
+		var st Stats
+		if err := p.expandFile(&x, &st); err != nil || len(x.rows) != 0 || st.StatErrors != 1 || len(places) != 1 || places[0] != "x" {
+			t.Fatalf("fields %v: err=%v rows=%v stat_errors=%d places=%q", f, err, x.rows, st.StatErrors, places)
 		}
 	}
 }

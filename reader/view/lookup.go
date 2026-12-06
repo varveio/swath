@@ -17,8 +17,11 @@ import (
 // Lookup says what is at exactly key: present when the inventory has a row
 // for it; absent only where the package documentation says the inventory
 // proves it; otherwise unknown. A key at or under a local entry of unknown
-// kind is unknown with a Reason that says so. A read that fails is
-// Lookup's error.
+// kind is unknown with a Reason that says so, and one that a place a
+// refreshed range's read could not read leaves out with that place's
+// class. The place's own key is present when the inventory has its row:
+// a directory the read could not open was listed by its parent, and only
+// what lies under it is unknown. A read that fails is Lookup's error.
 func (inv *Inventory) Lookup(ctx context.Context, key []byte) (listing.LookupResult, error) {
 	if err := inv.checkKey(key); err != nil {
 		return listing.LookupResult{}, err
@@ -34,7 +37,23 @@ func (inv *Inventory) Lookup(ctx context.Context, key []byte) (listing.LookupRes
 		return listing.LookupResult{}, failed(ctx, err)
 	}
 	result.State, result.Entry, result.Reason = inv.resolve(key, found, inv.proves(key, false))
+	if result.State == listing.LookupUnknown && result.Reason == nil {
+		result.Reason = inv.gapReason(key)
+	}
 	return result, nil
+}
+
+// gapReason is the Reason of an unknown answer about key's names that a
+// place a refreshed range's read could not read explains: the class of
+// the first place that leaves out one of them; nil when none does.
+func (inv *Inventory) gapReason(key []byte) error {
+	if len(key) == 0 {
+		return nil
+	}
+	if located, _ := inv.gapsIn(inv.nameRanges(key)); len(located) > 0 {
+		return reasonClass(located[0].Reason)
+	}
+	return nil
 }
 
 // keys are the keys whose entries answer what is at key: its names and
