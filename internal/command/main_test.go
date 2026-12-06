@@ -23,6 +23,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/varveio/swath/docs"
+	"github.com/varveio/swath/internal/buildinfo"
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/filter"
@@ -308,12 +309,16 @@ func TestPrintedCommandsQuoted(t *testing.T) {
 	}
 }
 
-// TestVersion: --version, -V and swath version print the version line and
-// take no argument: one is a usage error, with nothing on stdout.
+// TestVersion: --version, -V and swath version print the version line, then
+// the website's address on a line of its own, and take no argument: one is
+// a usage error, with nothing on stdout.
 func TestVersion(t *testing.T) {
 	var b bytes.Buffer
 	if err := dispatch(context.Background(), []string{"--version"}, &b); err != nil || !strings.HasPrefix(b.String(), "swath ") {
 		t.Fatalf("%v %q", err, b.String())
+	}
+	if first, rest, _ := strings.Cut(b.String(), "\n"); first == "" || rest != buildinfo.Homepage+"\n" {
+		t.Fatalf("--version printed %q, want the version line, then %s", b.String(), buildinfo.Homepage)
 	}
 	for _, c := range []struct {
 		args []string
