@@ -98,6 +98,8 @@ install -m 755 "$release/swath" "$HOME/.local/bin/swath"
 
 Alternatively, download the archive with `curl -fLO` and its link above. The Homebrew installation needs no quarantine step.
 
+Starting with 0.5.0, the macOS binaries are signed with an Apple Developer ID and notarized, so a browser download installs without this step. Gatekeeper checks a new binary with Apple the first time it runs, so keep the Mac online for that first run.
+
 ### Windows
 
 0.4.0 supplies an x86-64 executable, which Windows on ARM runs under emulation. Starting with 0.5.0, choose the native ARM64 archive and use its matching directory name. In PowerShell, stop on any extraction or copy error.
