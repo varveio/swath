@@ -38,7 +38,7 @@ const (
 	Stat  Fields = iota // one fstatat per entry: every stat column
 	Names               // no stat: key and kind from the directory entry type
 	Statx               // one statx per entry (Linux, full mask): stat columns plus created_at
-	Links               // Windows: the stat tier plus one handle per entry, for nlink, dev and the current size and allocation (fillLinks)
+	Links               // Windows: the stat tier plus one handle per entry, for nlink and the current size and allocation (fillLinks)
 )
 
 // ParseFields maps names, stat, statx and links to Fields.
@@ -85,7 +85,7 @@ type Stats struct {
 	StatErrors       int64    `json:"stat_errors"`
 	Vanished         int64    `json:"vanished"`      // all entries gone between the parent's listing and stat or directory open
 	VanishedDirs     int64    `json:"vanished_dirs"` // subset of Vanished: directories or unresolved native Linux entries; not added again in Errors
-	Changed          int64    `json:"changed"`       // type changed between listing and stat; dropped
+	Changed          int64    `json:"changed"`       // type changed between listing and stat (Windows links tier: the name replaced); dropped
 	ReadlinkErrors   int64    `json:"readlink_errors"`
 	Skipped          int64    `json:"skipped_outputs"`             // entries left out as the run's own output (Options.Skip)
 	Unsafe           int64    `json:"unsafe_dirs"`                 // a directory replaced by a symlink before open
@@ -171,8 +171,10 @@ type Handles struct {
 	Dirs  int64 `json:"dirs"`
 	// Failed counts the reads that failed, by reason: not_found,
 	// permission, changed (a directory where the listing had a file, or
-	// the reverse, or another file ID) or other. The entry keeps what the directory listing
-	// said of it, and what only the handle gives stays null.
+	// the reverse, or another file ID) or other. At the links tier the
+	// entry is left out (fillLinks), and counted unread unless gone; a
+	// directory's own space on disk at the stat tier (fillDirBlocks), or a
+	// file root's, stays null.
 	Failed map[string]int64 `json:"failed,omitempty"`
 	// links: the listing reads at the links tier (Provider.Stats), the
 	// one whose report has them.
@@ -194,7 +196,7 @@ func (h *Handles) fail(err error) {
 	switch {
 	case errors.Is(err, errHandleChanged):
 		reason = "changed"
-	case errors.Is(err, fs.ErrNotExist):
+	case pathMissing(err):
 		reason = "not_found"
 	case errors.Is(err, fs.ErrPermission):
 		reason = "permission"
@@ -614,16 +616,61 @@ func (p *Provider) readFailed(r Range, st *Stats, err error) {
 	p.unread(st, r.prefix, unreadReason(err))
 }
 
-// statFailed counts an entry left out because its stat failed (path names
-// it), unless it vanished: an entry gone is no longer part of the tree.
-func (p *Provider) statFailed(key, path string, maybeDir bool, st *Stats, err error) {
-	if errors.Is(err, fs.ErrNotExist) {
-		st.vanish(maybeDir)
+// entryFailed leaves out the entry at key (its name below the root,
+// without a directory's trailing /; path names it), a directory if dir,
+// whose stat failed. An entry a Windows links-tier handle found replaced
+// (errHandleChanged) may now be either kind, so it is taken as both. One
+// that is the run's own output (Options.Skip) is skipped, as emit skips
+// it, and one the filters leave out by its key alone is no loss
+// (leftOut); any other is counted as statFailed counts it, and one that
+// may be a directory is reported to the run (Opened.Begin's unreadable),
+// as a directory that could not be opened is: its subtree is not read.
+func (p *Provider) entryFailed(key, path string, dir bool, st *Stats, err error) {
+	changed := errors.Is(err, errHandleChanged)
+	asFile, asDir := !dir || changed, dir || changed
+	if len(p.opt.Skip) > 0 && (!asFile || p.opt.Skip[key]) && (!asDir || p.opt.Skip[key+"/"]) {
+		st.Skipped++
 		return
 	}
-	st.note(&st.StatErrors, path, err)
-	p.unread(st, key, unreadReason(err))
+	if p.leftOut(key, dir, !changed) {
+		st.FilteredStatErrors++
+		return
+	}
+	full := key
+	if dir {
+		full += "/"
+	}
+	if p.statFailed(full, path, dir, st, err) && asDir && p.unreadable != nil {
+		p.unreadable(key + "/")
+	}
 }
+
+// statFailed counts an entry left out because its stat failed (path names
+// it), unless it vanished: an entry gone is no longer part of the tree.
+// One that a Windows links-tier handle found replaced since the directory
+// was read (errHandleChanged) counts as changed, as a type change does on
+// Linux. A missing entry is one whose error says so (pathMissing): on
+// Windows fs.ErrNotExist also matches a lost share (ERROR_BAD_NETPATH),
+// which is no vanished entry. It reports whether the entry was counted
+// unreadable (not vanished).
+func (p *Provider) statFailed(key, path string, maybeDir bool, st *Stats, err error) bool {
+	switch {
+	case pathMissing(err):
+		st.vanish(maybeDir)
+		return false
+	case errors.Is(err, errHandleChanged):
+		st.note(&st.Changed, path, err)
+	default:
+		st.note(&st.StatErrors, path, err)
+	}
+	p.unread(st, key, unreadReason(err))
+	return true
+}
+
+// errRootNotShown: an entry opened by its path was not found, and the
+// root could not be shown to be the one listed (pathRootUnchanged): a
+// lost drive or share, not a vanished entry.
+var errRootNotShown = errors.New("the root could not be shown unchanged")
 
 // vanish counts an entry no longer in the tree, without an unread or sample.
 func (s *Stats) vanish(maybeDir bool) {
@@ -692,14 +739,19 @@ func (p *Provider) expandFile(e source.Emitter[Range, Entry], st *Stats) error {
 	default:
 		if fi, err = os.Lstat(p.root); err == nil {
 			fromFileInfo(&row.Data, fi)
-			fillRoot(p.root, p.opt.Fields, &row.Data, st)
+			err = fillRoot(p.root, p.opt.Fields, &row.Data, st)
 		}
 	}
 	if tooLong(err) {
 		err = statLong(p.root, p.opt.Fields, &row.Data, st)
 	}
 	if err != nil {
+		if p.leftOut(row.Key, false, true) {
+			st.FilteredStatErrors++
+			return nil
+		}
 		st.note(&st.StatErrors, p.root, err)
+		p.unread(st, row.Key, unreadReason(err))
 		return nil
 	}
 	if row.Data.Kind == KindSymlink && p.opt.LinkTarget && p.opt.Fields != Names {
@@ -758,23 +810,19 @@ func (p *Provider) portableRows(ctx context.Context, r Range, f *os.File, ents [
 		if p.opt.Fields == Names {
 			row.Data.Kind = kindOf(d.Type())
 		} else {
-			if err := statEntry(f, d, &row.Data); err != nil {
-				if p.leftOut(row.Key, d.IsDir(), true) {
-					st.FilteredStatErrors++
-					continue
+			err := statEntry(f, d, &row.Data)
+			if err == nil && p.opt.Fields == Links {
+				err = fillLinks(path, &row.Data, st) // Windows: a handle per entry
+				if pathMissing(err) && !p.pathRootUnchanged() {
+					err = fmt.Errorf("%w: %v", errRootNotShown, err)
 				}
-				key := row.Key
-				if d.IsDir() {
-					key += "/"
-				}
-				p.statFailed(key, path, d.IsDir(), st, err)
+			}
+			if err != nil {
+				p.entryFailed(row.Key, path, d.IsDir(), st, err)
 				continue
 			}
-			switch {
-			case p.opt.Fields == Links:
-				fillLinks(d, path, &row.Data, st) // Windows: a handle per entry
-			case dirBlocks && row.Data.Kind == KindDir:
-				fillDirBlocks(path, &row.Data, st) // Windows: the enumeration gives a directory none
+			if dirBlocks && p.opt.Fields != Links && row.Data.Kind == KindDir {
+				fillDirBlocks(path, &row.Data, st) // Windows: the enumeration gives a directory none; fillLinks read it
 			}
 			if row.Data.Kind == KindSymlink && p.opt.LinkTarget {
 				if t, err := readlinkIn(f, path, name); err == nil {

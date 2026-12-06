@@ -27,8 +27,11 @@ is submitted, even if submission returns an error.
   call and class `os.File.ReadDir` uses (`GetFileInformationByHandleEx`: `FileIdBothDirectoryInfo` where the
   volume supports object IDs and opening by ID, else `FileFullDirectoryInfo`), so that each entry keeps what
   Go drops: `allocated_bytes` is its `AllocationSize`, `inode` its file ID (null with `FileFullDirectoryInfo`:
-  FAT, exFAT, some shares), beside the size, times and attributes (no call per file; no `uid`, `gid`, `nlink` or
-  `dev` but at the `links` tier, below). The enumeration gives a directory an allocation of 0 whatever its index takes, so a directory's own
+  FAT, exFAT, some shares), and `dev` the serial number of the directory's volume, which `readDir` reads once per
+  directory through the handle it enumerates with (`GetVolumeInformationByHandle`), beside the size, times and
+  attributes (no call per file; no `uid` or `gid`, and no `nlink` but at the `links` tier, below). No entry is followed, so
+  every entry of a directory, a junction, a volume mount point and a symbolic link included, has that one `dev`: the
+  volume the name is stored on, never its target's. It is the value the `links` tier gives. The enumeration gives a directory an allocation of 0 whatever its index takes, so a directory's own
   `allocated_bytes` is read through a handle that asks for attributes alone (`fillDirBlocks`, one per directory);
   a failed read leaves it null, which `swath du` counts as missing (`BlocksMayLack`, as for `statx`). The enumeration gives a
   directory a length of 0 too, which its row keeps: an entry a held root reads through a handle (a lookup, a
@@ -102,15 +105,23 @@ is submitted, even if submission returns an error.
   current length (but for a directory) and `allocated_bytes`, which replace the enumeration's, stale under a hard
   link's other names. Where the enumeration gave a file ID, `GetFileInformationByHandle` reads it from the same
   handle, so that a name replaced by another file since the directory was read is not given that file's link
-  count beside the first file's ID, which would make two files one. `dev` is the volume's serial number, which `readDir` reads with the volume's flags, once per
-  directory, and every entry there shares, since none is followed; with the file ID as `inode` it identifies a
+  count beside the first file's ID, which would make two files one. `dev` is the stat tier's, the volume's serial number, which `readDir` reads with the volume's flags, once per
+  directory, and every entry there shares, since none is followed; with the file ID as `inode` and `nlink` it identifies a
   hard-linked file (`LinksRead`), so `swath du` counts it once. The serial is 32 bits and not unique across volumes (a
   cloned disk keeps its own): a listing enters no junction or mount point, but two volumes it reaches through
   a directory the redirector serves elsewhere (a DFS link) could share one, and then a file ID on both would be
-  taken for one file. A read that fails, or that finds a directory where the
-  listing had a file or the reverse, or another file ID, keeps the enumeration's values, leaves `nlink` and `dev` null (a directory's
-  `allocated_bytes` too, as `fillDirBlocks`), lists the entry and counts no error; the totals then count it under
-  its name and claim no `links_once`. Owner (`uid`) is not read: it needs `READ_CONTROL` access, which a handle
+  taken for one file. An entry whose read fails (denied; gone; pending deletion, which its directory still
+  lists and which refuses every open, one for attributes alone included) is left out as an entry whose stat fails on
+  Linux and macOS (`entryFailed`): gone, it has vanished (a directory with its subtree), but only for
+  `ERROR_FILE_NOT_FOUND` or `ERROR_PATH_NOT_FOUND` (`pathMissing`; `ERROR_BAD_NETPATH`, a lost share, also matches
+  `fs.ErrNotExist`) and, by path, only while the root is the one listed (`pathRootUnchanged`, as `openChecked`);
+  otherwise it counts in `stat_errors` and is reported unread, a directory to the run too (`unreadable`), so the
+  listing is incomplete and `swath list` exits 3. One whose read finds a directory where the listing had a file or
+  the reverse, or another file ID (the name replaced since it was listed), is left out the same way and counts in
+  `changed`; a filter excuses it only if it excludes the key as both kinds. The run's own output (`Options.Skip`)
+  is skipped, as `emit` skips it. A file root's failed read is reported unread under its key. The tier lists no row whose own handle read failed. Where the directory's volume could not
+  be read, its entries have no `dev` and no `nlink`, and the totals count them under their names and claim no
+  `links_once`. Owner (`uid`) is not read: it needs `READ_CONTROL` access, which a handle
   for attributes does not ask, and another call per entry, and a SID does not fit the column. The report's
   `entry_handles` counts every handle opened for an entry (`files`, `dirs`) and its failures by reason
   (`failed`: `not_found`, `permission`, `changed`, `other`). It is in the report at the `links` tier only
@@ -198,7 +209,9 @@ is submitted, even if submission returns an error.
   absent. The walker opens independent enumeration handles and records its opens and failures in `dir_opens`.
   At the links tier it opens each entry relative to its enumerating directory, with the same no-follow
   flags. It checks the volume serial, directory and reparse attributes, and any file index from enumeration
-  before using the handle's volume serial, file index and link count. The same handle supplies current
+  before using the handle's volume serial, file index and link count; an entry that cannot be opened, fails the
+  check, or whose `FileStandardInfo` cannot be read is left out and reported unread, as by path, and its `Lookup`
+  at the tier is unknown. The same handle supplies current
   allocation and size and any requested reparse target. These entry reads are counted in `entry_handles`.
   Lookup at the links tier reports identity and link count from the handle it already opened.
 - **A held root's dataset** (`OpenHeld`, Linux, macOS and Windows; `command.ListOptions.Root`, through
@@ -269,7 +282,7 @@ is submitted, even if submission returns an error.
   `New` reads the root's device (refused under the `names` tier, or where the engine reads no device: the
   portable engine on a platform other than Linux, macOS and Windows), and `emit` keeps a `dir` row whose `dev`
   differs but hands on no child range for it (counter `other_device_dirs`). On Windows no device or volume is
-  compared (`otherDevice`, `volumeDev`; the `links` tier's `dev` is never compared either): a junction or a volume mount point is a `symlink` row, never walked, with or without the
+  compared (`otherDevice`, `volumeDev`; the rows' `dev`, at either stat tier, is never compared either): a junction or a volume mount point is a `symlink` row, never walked, with or without the
   option, which is accepted (`filesystem_boundary` `reparse_point`) to record the filter. A directory reparse
   point of another tag (`IO_REPARSE_TAG_DFS`, a cloud placeholder) keeps the directory bit and is walked, and a
   path the redirector sends to another server shows no boundary at all: the option does not stop either. On macOS the opened-handle volume check also stops same-device

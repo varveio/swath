@@ -19,7 +19,7 @@ cmp stdout want-files.tsv
 exec swath list t
 [!windows] cmpform stdout want-bare.tsv
 [windows] [expect:v0.4.0] cmpform stdout want-bare-windows-v040.tsv
-# #568: Windows reads the file ID and the space on disk.
+# #568: Windows reads the file ID and the space on disk. #832: and the device, the volume's serial number.
 [windows] [expect:current] cmpform stdout want-bare-windows.tsv
 
 exec swath list t --format jsonl --columns key,size,last_modified,kind --no-dirs
@@ -123,21 +123,21 @@ empty/	0	2026-01-01T00:00:00.000000Z	dir	511	\N	\N	\N	\N	\N	\N	\N	{time}	{time}	
 ünïcødé/日本語/ファイル 名.txt	800	2026-06-01T00:00:00.000000Z	file	438	\N	\N	\N	\N	\N	\N	\N	2026-06-01T00:00:00.000000Z	{time}	\N
 -- want-bare-windows.tsv --
 key	size	last_modified	kind	mode	uid	gid	nlink	inode	dev	allocated_bytes	metadata_changed_at	accessed_at	created_at	link_target
-B.txt	6	2026-01-06T00:00:00.000000Z	file	438	\N	\N	\N	{int}	\N	{pos}	\N	2026-01-06T00:00:00.000000Z	{time}	\N
-a b	20	2026-01-02T00:00:00.000000Z	file	438	\N	\N	\N	{int}	\N	{pos}	\N	2026-01-02T00:00:00.000000Z	{time}	\N
-a-b	300	2026-01-03T00:00:00.000000Z	file	438	\N	\N	\N	{int}	\N	{pos}	\N	2026-01-03T00:00:00.000000Z	{time}	\N
-a.txt	4000	2026-01-04T00:00:00.000000Z	file	438	\N	\N	\N	{int}	\N	{pos}	\N	2026-01-04T00:00:00.000000Z	{time}	\N
-a/	0	2026-01-01T00:00:00.000000Z	dir	511	\N	\N	\N	{int}	\N	{int}	\N	{time}	{time}	\N
-a/x	1	2026-03-01T00:00:00.000000Z	file	438	\N	\N	\N	{int}	\N	{pos}	\N	2026-03-01T00:00:00.000000Z	{time}	\N
-a0	50000	2026-01-05T00:00:00.000000Z	file	438	\N	\N	\N	{int}	\N	{pos}	\N	2026-01-05T00:00:00.000000Z	{time}	\N
-café crème.txt	70	2026-01-07T00:00:00.000000Z	file	438	\N	\N	\N	{int}	\N	{pos}	\N	2026-01-07T00:00:00.000000Z	{time}	\N
-deep/	0	2026-01-01T00:00:00.000000Z	dir	511	\N	\N	\N	{int}	\N	{int}	\N	{time}	{time}	\N
-deep/er/	0	2026-01-01T00:00:00.000000Z	dir	511	\N	\N	\N	{int}	\N	{int}	\N	{time}	{time}	\N
-deep/er/z.bin	0	2026-02-01T00:00:00.000000Z	file	438	\N	\N	\N	{int}	\N	{int}	\N	2026-02-01T00:00:00.000000Z	{time}	\N
-empty/	0	2026-01-01T00:00:00.000000Z	dir	511	\N	\N	\N	{int}	\N	{int}	\N	{time}	{time}	\N
-ünïcødé/	0	2026-01-01T00:00:00.000000Z	dir	511	\N	\N	\N	{int}	\N	{int}	\N	{time}	{time}	\N
-ünïcødé/日本語/	0	2026-01-01T00:00:00.000000Z	dir	511	\N	\N	\N	{int}	\N	{int}	\N	{time}	{time}	\N
-ünïcødé/日本語/ファイル 名.txt	800	2026-06-01T00:00:00.000000Z	file	438	\N	\N	\N	{int}	\N	{pos}	\N	2026-06-01T00:00:00.000000Z	{time}	\N
+B.txt	6	2026-01-06T00:00:00.000000Z	file	438	\N	\N	\N	{int}	{int}	{pos}	\N	2026-01-06T00:00:00.000000Z	{time}	\N
+a b	20	2026-01-02T00:00:00.000000Z	file	438	\N	\N	\N	{int}	{int}	{pos}	\N	2026-01-02T00:00:00.000000Z	{time}	\N
+a-b	300	2026-01-03T00:00:00.000000Z	file	438	\N	\N	\N	{int}	{int}	{pos}	\N	2026-01-03T00:00:00.000000Z	{time}	\N
+a.txt	4000	2026-01-04T00:00:00.000000Z	file	438	\N	\N	\N	{int}	{int}	{pos}	\N	2026-01-04T00:00:00.000000Z	{time}	\N
+a/	0	2026-01-01T00:00:00.000000Z	dir	511	\N	\N	\N	{int}	{int}	{int}	\N	{time}	{time}	\N
+a/x	1	2026-03-01T00:00:00.000000Z	file	438	\N	\N	\N	{int}	{int}	{pos}	\N	2026-03-01T00:00:00.000000Z	{time}	\N
+a0	50000	2026-01-05T00:00:00.000000Z	file	438	\N	\N	\N	{int}	{int}	{pos}	\N	2026-01-05T00:00:00.000000Z	{time}	\N
+café crème.txt	70	2026-01-07T00:00:00.000000Z	file	438	\N	\N	\N	{int}	{int}	{pos}	\N	2026-01-07T00:00:00.000000Z	{time}	\N
+deep/	0	2026-01-01T00:00:00.000000Z	dir	511	\N	\N	\N	{int}	{int}	{int}	\N	{time}	{time}	\N
+deep/er/	0	2026-01-01T00:00:00.000000Z	dir	511	\N	\N	\N	{int}	{int}	{int}	\N	{time}	{time}	\N
+deep/er/z.bin	0	2026-02-01T00:00:00.000000Z	file	438	\N	\N	\N	{int}	{int}	{int}	\N	2026-02-01T00:00:00.000000Z	{time}	\N
+empty/	0	2026-01-01T00:00:00.000000Z	dir	511	\N	\N	\N	{int}	{int}	{int}	\N	{time}	{time}	\N
+ünïcødé/	0	2026-01-01T00:00:00.000000Z	dir	511	\N	\N	\N	{int}	{int}	{int}	\N	{time}	{time}	\N
+ünïcødé/日本語/	0	2026-01-01T00:00:00.000000Z	dir	511	\N	\N	\N	{int}	{int}	{int}	\N	{time}	{time}	\N
+ünïcødé/日本語/ファイル 名.txt	800	2026-06-01T00:00:00.000000Z	file	438	\N	\N	\N	{int}	{int}	{pos}	\N	2026-06-01T00:00:00.000000Z	{time}	\N
 -- want-files.jsonl --
 {"key":"B.txt","key_base64":null,"size":6,"last_modified":"2026-01-06T00:00:00.000000Z","kind":"file"}
 {"key":"a b","key_base64":null,"size":20,"last_modified":"2026-01-02T00:00:00.000000Z","kind":"file"}
