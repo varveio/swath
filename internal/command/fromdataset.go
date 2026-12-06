@@ -240,6 +240,12 @@ func duFromDataset(ctx context.Context, o options, stdout io.Writer) error {
 	if prov.StopReason != nil {
 		done.StopReason = *prov.StopReason
 	}
+	if prov.partialRefresh {
+		// Before the listing's own coverage, which says nothing of it: a
+		// refresh of part of the dataset that could not read some entries
+		// leaves the totals short whatever the listing was.
+		return datasetIncomplete(done, "a refresh of part of the dataset did not read some places (unreadable, or on another device): the totals leave out what lies at or under them")
+	}
 	switch {
 	case c == nil || c.Complete == nil:
 		l.warn(warnCoverageUnknown, "the dataset's manifest does not say whether its listing completed: the totals may leave entries out")
@@ -360,6 +366,11 @@ type provenance struct {
 	Unreadable        *int64          `json:"unreadable"`
 	Filters           []reader.Filter `json:"filters"`
 	Exclusions        []string        `json:"exclusions"`
+	// partialRefresh: a refreshed range of the snapshot read could not
+	// read some of its entries (reader.RefreshedRange.Partial), which
+	// makes the totals partial whatever the listing's coverage says:
+	// Complete is false then.
+	partialRefresh bool
 }
 
 func provenanceOf(dir string, m reader.Metadata) provenance {
@@ -371,6 +382,9 @@ func provenanceOf(dir string, m reader.Metadata) provenance {
 	if c := m.Coverage; c != nil {
 		p.ListingStartedAt, p.ListingFinishedAt, p.Complete, p.StopReason, p.Unreadable = jsontime.OfPtr(c.ListingStartedAt), jsontime.OfPtr(c.ListingFinishedAt), c.Complete, c.StopReason, c.Unreadable
 		p.Filters, p.Exclusions = c.Filters, c.Exclusions
+	}
+	if slices.ContainsFunc(m.RefreshedRanges, func(r reader.RefreshedRange) bool { return r.Partial() }) {
+		p.partialRefresh, p.Complete = true, new(false)
 	}
 	return p
 }
@@ -426,9 +440,12 @@ func (l *eventLog) dataset(p provenance, now time.Time) {
 			msg += " (" + ago(age) + ")"
 		}
 	}
-	if p.Complete == nil {
+	switch {
+	case p.partialRefresh:
+		msg += "; " + partialRefreshVerdict
+	case p.Complete == nil:
 		msg += "; coverage unknown"
-	} else {
+	default:
 		stop, n := "", int64(0)
 		if p.StopReason != nil {
 			stop = *p.StopReason

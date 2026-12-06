@@ -51,7 +51,8 @@ func (s *swapAt) Expand(ctx context.Context, r Range, e source.Emitter[Range, En
 // a link in place of the directory it opens: unsafe_dirs, unreadable,
 // named in the error samples (with the level refused, from the root), the
 // directory told to the run (Opened.Begin's unreadable) and reported
-// unread, its subtree behind a symbolic link (unread).
+// unread, its subtree behind a symbolic link (unread): the directory
+// refused, which a descent from the root names by its level.
 func TestSwappedDirectoryNotFollowed(t *testing.T) {
 	listed := []string{"a/", "a/b/", "a/b/c/"}
 	whole := append(slices.Clone(listed), "a/b/c/d/", "a/b/c/d/e", "a/b/c/in")
@@ -115,7 +116,10 @@ func TestSwappedDirectoryNotFollowed(t *testing.T) {
 					}
 					return
 				}
-				if !slices.Equal(u.sorted(), []string{"not_directory a/b/c/"}) {
+				// The place is the directory refused: from the root, the
+				// level the descent could not open.
+				place := strings.Join(strings.Split("a/b/c", "/")[:c.level], "/") + "/"
+				if !slices.Equal(u.sorted(), []string{"not_directory " + place}) {
 					t.Fatalf("unread %q", u.sorted())
 				}
 				want := "a symbolic link, not followed"

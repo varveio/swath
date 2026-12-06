@@ -145,6 +145,8 @@ func datasetPrior(dir string, loc source.Locator, stream, cuts bool) (*source.Pr
 		return nil, side, fmt.Errorf("manifest: %w", err)
 	}
 	switch {
+	case m.PartialRefresh:
+		return nil, side, errors.New("manifest.json is a refreshed snapshot that did not read some places, not a listing")
 	case !m.Current():
 		return nil, side, fmt.Errorf("manifest format %s %d draft %d, want %s %d draft %d", m.Format, m.FormatVersion, m.DraftRevision,
 			seekparquet.Format, seekparquet.FormatVersion, seekparquet.DraftRevision)

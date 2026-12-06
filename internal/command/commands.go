@@ -548,7 +548,11 @@ func identityLine(id journal.Identity) string {
 // wrote it too.
 func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verbose bool) {
 	c := &m.Coverage
-	fmt.Fprintf(w, "%s: %s\n", escapeControl(name), coverageVerdict(c.Complete, c.StopReason, c.Unreadable))
+	verdict := coverageVerdict(c.Complete, c.StopReason, c.Unreadable)
+	if m.PartialRefresh {
+		verdict = partialRefreshVerdict
+	}
+	fmt.Fprintf(w, "%s: %s\n", escapeControl(name), verdict)
 	src := registry.Redact(m.Source.URI)
 	if m.Scope.Kind == "whole" {
 		whole := "bucket"

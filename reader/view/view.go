@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"slices"
 
 	seekparquet "github.com/varveio/seekparquet/go"
 
@@ -42,6 +43,29 @@ type Inventory struct {
 	// provable: the evidence proves absence inside its scope (Unlocated
 	// is 0).
 	provable bool
+	// partial: a refreshed range records places its read could not read
+	// (reader.RefreshedRange.Partial).
+	partial bool
+	// truncated: a refreshed range records its places by a count alone.
+	truncated bool
+	// listingUnread: the listing's coverage does not record, complete and
+	// consistent, that it read every entry to the end of its scope, or
+	// located each it did not (reader.Coverage.Located; Gaps.Unlocated).
+	listingUnread bool
+	// initial are the places the listing records that it could not read
+	// (reader.Coverage.Unread): they leave out the keys no refreshed
+	// range holds (gapsIn).
+	initial []reader.Unread
+	// initialMounts: the listing records its places by a count alone
+	// (reader.Coverage.UnreadTruncated) and counts none unreadable: past
+	// the bound, its places were directories on another device, which
+	// leave out keys no refreshed range holds (gapsIn); or, kept to one
+	// filesystem, it does not say it records its places
+	// (reader.Coverage.UnreadRecorded): an older listing, which recorded
+	// no place for a nested mount it did not enter.
+	initialMounts bool
+	// excluded are the listing's exclusions (Gaps.Excluded).
+	excluded []exclusion
 }
 
 // OpenDir opens the dataset in the local directory dir at its current
@@ -111,6 +135,19 @@ func Open(d *reader.Dataset) (*Inventory, error) {
 		inv.base.Started, inv.base.Finished = c.ListingStartedAt, c.ListingFinishedAt
 	}
 	inv.provable = inv.base.Unlocated != nil && *inv.base.Unlocated == 0
+	for _, r := range m.RefreshedRanges {
+		inv.partial = inv.partial || r.Partial()
+		inv.truncated = inv.truncated || r.UnreadTruncated
+	}
+	c := m.Coverage
+	read := c != nil && c.Complete != nil && *c.Complete && c.Unreadable != nil && *c.Unreadable == 0 && c.StopReason != nil && *c.StopReason == "end_of_scope"
+	inv.listingUnread = !read && !c.Located()
+	if c != nil {
+		inv.initial = c.Unread
+		inv.initialMounts = c.UnreadTruncated && c.Unreadable != nil && *c.Unreadable == 0 ||
+			!c.UnreadRecorded && slices.ContainsFunc(c.Filters, func(f reader.Filter) bool { return f.Filter == "one_file_system" })
+		inv.excluded = excludedOf(c)
+	}
 	return inv, nil
 }
 
@@ -129,9 +166,11 @@ func scopeOf(m reader.Metadata) (scope []byte, ok bool) {
 	return nil, false
 }
 
-// unlocated is the count of entries the listing may lack in its scope: its
-// unreadable entries, when it proves it reached the end of its scope with
-// no filter and no exclusion; nil otherwise.
+// unlocated is the count of entries the listing may lack in its scope
+// whose keys it does not record: its unreadable entries, or 0 when it
+// records the place of each (reader.Coverage.Located), when it proves it
+// reached the end of its scope with no filter and no exclusion; nil
+// otherwise.
 func unlocated(c *reader.Coverage) *int64 {
 	switch {
 	case c == nil || c.Complete == nil || c.StopReason == nil || c.Unreadable == nil:
@@ -142,6 +181,9 @@ func unlocated(c *reader.Coverage) *int64 {
 		return nil
 	}
 	n := *c.Unreadable
+	if c.Located() {
+		n = 0 // each is at or under a place the manifest records
+	}
 	return &n
 }
 

@@ -167,6 +167,10 @@ func (o *Opened) Begin(f *filter.Spec, unreadable func(prefix string), count boo
 	return func() { runtime.GOMAXPROCS(prev) }, nil
 }
 
+// ReportsUnread marks a local listing as one that reports the places it
+// could not read (source.UnreadReporter).
+func (o *Opened) ReportsUnread() {}
+
 // Locator records the root, the local path it is; a held root (OpenHeld)
 // has no path, and its root is its label.
 func (o *Opened) Locator() source.Locator {

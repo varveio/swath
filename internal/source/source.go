@@ -36,6 +36,13 @@ var ErrOmitted = errors.New("the service omitted keys")
 // Admission may make requests to establish whether the source is supported.
 var ErrUnsupported = errors.New("unsupported source")
 
+// ErrAboveScope marks the reason of a place a listing could not read
+// (listing.Unread) whose directory stands for one above the listing's
+// own, which it could not open on the way down: everything in its scope
+// is missing, and the directory named is not the one that failed. A
+// refresh refuses such a read.
+var ErrAboveScope = errors.New("a directory above the listing's could not be opened")
+
 // Violation marks err as a protocol violation (errors.Is ErrProtocol),
 // keeping its message and its own chain.
 func Violation(err error) error { return marked{err, ErrProtocol} }
@@ -134,6 +141,14 @@ type Disposer[R any] interface {
 // not finish, and says so.
 type Unreader interface {
 	Unread(u listing.Unread)
+}
+
+// UnreadReporter is a source whose listing reports the places it could
+// not read (Unreader). A source that is not one never leaves a place
+// unread and goes on, so a listing of it has none to record, resumed or
+// not.
+type UnreadReporter interface {
+	ReportsUnread()
 }
 
 // Fencer is an Emitter that accepts coverage fences, the declarations a
