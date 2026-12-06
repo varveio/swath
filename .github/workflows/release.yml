@@ -490,7 +490,7 @@ jobs:
           syft-version: v1.57.1
           path: ${{ runner.temp }}/release-bin
           format: spdx-json
-          output-file: release-assets/swath-${{ needs.source.outputs.version }}.spdx.json
+          output-file: release-assets/swath.spdx.json
         # Without a source name syft names the SBOM's root package after the scanned
         # directory, a path on the runner.
         env:
@@ -510,7 +510,7 @@ jobs:
             all(.packages[]; .versionInfo != "UNKNOWN") and
             ([.packages[] | select(.name == "github.com/varveio/swath")] |
              length == $binaries and length > 0 and all(.[]; .versionInfo == $version))
-          ' "release-assets/swath-${VERSION}.spdx.json" || {
+          ' "release-assets/swath.spdx.json" || {
             echo "::error::SBOM must have exactly one github.com/varveio/swath record at v$VERSION per built binary (${#binaries[@]} total), and no UNKNOWN versions"
             exit 1
           }
@@ -763,7 +763,7 @@ jobs:
         with:
           subject-path: |
             ${{ steps.archive-subjects.outputs.paths }}
-          sbom-path: release-assets/swath-${{ env.VERSION }}.spdx.json
+          sbom-path: release-assets/swath.spdx.json
 
       # Created as a DRAFT. `gh release create` publishes the release and then uploads
       # assets, so a failure mid-upload would otherwise leave a live, incomplete

@@ -41,17 +41,20 @@ validate_version() {
   }
 }
 
-# platform TARGET: the OS-ARCH directory and archive suffix of a GOOS/GOARCH target.
+# platform TARGET: the OS-ARCH binary directory name of a GOOS/GOARCH target.
 platform() { printf '%s-%s' "${1%/*}" "${1#*/}"; }
+
+# archive_platform TARGET: the OS_ARCH archive suffix of a GOOS/GOARCH target, matching varve.
+archive_platform() { printf '%s_%s' "${1%/*}" "${1#*/}"; }
 
 exe() { [[ ${1%/*} == windows ]] && printf .exe || true; }
 
 archive_name() {
-  local version=$1 target=$2 archive_set=$3
+  local _version=$1 target=$2 archive_set=$3
   if [[ ${target%/*} == windows ]]; then
-    printf '%s-%s-%s.zip' "$archive_set" "$version" "$(platform "$target")"
+    printf '%s_%s.zip' "$archive_set" "$(archive_platform "$target")"
   else
-    printf '%s-%s-%s.tar.gz' "$archive_set" "$version" "$(platform "$target")"
+    printf '%s_%s.tar.gz' "$archive_set" "$(archive_platform "$target")"
   fi
 }
 
@@ -68,7 +71,7 @@ archive_names() {
 payload_names() {
   local version=$1
   archive_names "$version"
-  printf '%s\n' "swath-${version}.spdx.json"
+  printf '%s\n' "swath.spdx.json"
 }
 
 unsigned_names() {
@@ -263,12 +266,12 @@ build() {
   "$REPO_ROOT/notices.sh" "$binaries"
 }
 
-# stage: each archive set gets a SET-VERSION-OS-ARCH/ directory holding its commands,
-# legal files and notices, owned by root and with the commands executable.
+# stage: each archive is flat (matching varve), holding its commands, legal files and notices
+# directly at the archive root, owned by root and with the commands executable.
 stage() {
   local version=$1 binaries=$2 directory=$3 root=${SWATH_RELEASE_ROOT:-$REPO_ROOT}
   local target cmd file name tree work archive_set
-  local -a commands
+  local -a commands members
   [[ ! -e $directory ]] || { echo "release asset directory already exists: $directory" >&2; exit 1; }
   assert_binaries "$binaries"
   for file in "${LEGAL[@]}"; do
@@ -279,22 +282,27 @@ stage() {
   work=$(mktemp -d)
   for target in "${TARGETS[@]}"; do
     for archive_set in "${ARCHIVE_SETS[@]}"; do
-      name="${archive_set}-${version}-$(platform "$target")"
+      name="${archive_set}_$(archive_platform "$target")"
       tree="$work/$name"
       mkdir -m 0755 "$tree"
+      members=()
       read -r -a commands <<< "${ARCHIVE_COMMANDS[$archive_set]}"
       for cmd in "${commands[@]}"; do
         install -m 0755 "$binaries/$(platform "$target")/$cmd$(exe "$target")" "$tree/"
+        members+=("$cmd$(exe "$target")")
       done
       for file in "${LEGAL[@]}"; do
         install -m 0644 "$root/$file" "$tree/"
+        members+=("$file")
       done
       install -m 0644 "$binaries/$archive_set-$NOTICES" "$tree/$NOTICES"
+      members+=("$NOTICES")
+      mapfile -t members < <(printf '%s\n' "${members[@]}" | LC_ALL=C sort)
       if [[ ${target%/*} == windows ]]; then
-        (cd "$work" && python3 -m zipfile -c "$directory/$(archive_name "$version" "$target" "$archive_set")" "$name")
+        (cd "$tree" && python3 -m zipfile -c "$directory/$(archive_name "$version" "$target" "$archive_set")" "${members[@]}")
       else
-        tar -C "$work" --sort=name --owner=0 --group=0 --numeric-owner \
-          -czf "$directory/$(archive_name "$version" "$target" "$archive_set")" "$name"
+        tar -C "$tree" --sort=name --owner=0 --group=0 --numeric-owner \
+          -czf "$directory/$(archive_name "$version" "$target" "$archive_set")" "${members[@]}"
       fi
     done
   done
@@ -304,25 +312,24 @@ stage() {
 # image-context: the images' linux commands and each archive set's notices, in the
 # Dockerfile's build-stage layout, for `build-contexts: build=DIRECTORY`.
 image_context() {
-  local version=$1 assets=$2 context=$3 target name archive_set cmd
+  local version=$1 assets=$2 context=$3 target archive_set cmd
   local -a commands
   [[ ! -e $context ]] || { echo "image context already exists: $context" >&2; exit 1; }
   for target in "${TARGETS[@]}"; do
     [[ ${target%/*} == linux ]] || continue
     mkdir -p "$context/out/$(platform "$target")"
     for archive_set in "${ARCHIVE_SETS[@]}"; do
-      name="${archive_set}-${version}-$(platform "$target")"
       read -r -a commands <<< "${ARCHIVE_COMMANDS[$archive_set]}"
       for cmd in "${commands[@]}"; do
         [[ " ${IMAGE_COMMANDS[*]} " == *" $cmd "* ]] || continue
         tar -xzf "$assets/$(archive_name "$version" "$target" "$archive_set")" \
-          -C "$context/out/$(platform "$target")" --strip-components=1 "$name/$cmd"
+          -C "$context/out/$(platform "$target")" "$cmd"
       done
     done
   done
   for archive_set in "${ARCHIVE_SETS[@]}"; do
     tar -xOzf "$assets/$(archive_name "$version" linux/amd64 "$archive_set")" \
-      "${archive_set}-${version}-$(platform linux/amd64)/$NOTICES" > "$context/out/$archive_set-$NOTICES"
+      "$NOTICES" > "$context/out/$archive_set-$NOTICES"
   done
 }
 
@@ -561,12 +568,13 @@ self_test() {
   self_test_codesign_windows "$scratch" "$version"
 
   SWATH_RELEASE_ROOT=$scratch "$0" stage "$version" "$scratch/bin" "$assets"
-  printf sbom > "$assets/swath-${version}.spdx.json"
+  printf sbom > "$assets/swath.spdx.json"
   "$0" checksums "$version" "$assets"
   "$0" verify-unsigned "$version" "$assets"
 
   # Check every archive's exact payload independently of the production command table,
-  # including executable modes on Unix and Windows and the set-specific notices.
+  # including versionless filenames, flat layout, executable modes on Unix and Windows
+  # and the set-specific notices.
   python3 - "$assets" "$version" "$0" "${TARGETS[@]}" <<'PYTEST'
 import pathlib
 import subprocess
@@ -577,7 +585,7 @@ import sys
 assets, version = pathlib.Path(sys.argv[1]), sys.argv[2]
 sets = {"swath": ["swath"], "swath-tools": ["swath-s3check", "swath-replay"]}
 expected_archives = {
-    f"{name}-{version}-{target.replace('/', '-')}{'.zip' if target.startswith('windows/') else '.tar.gz'}"
+    f"{name}_{target.replace('/', '_')}{'.zip' if target.startswith('windows/') else '.tar.gz'}"
     for target in sys.argv[4:] for name in sets
 }
 listed_archives = subprocess.check_output([sys.argv[3], "list-archives", version], text=True).splitlines()
@@ -586,27 +594,27 @@ archives = [path for path in assets.iterdir() if path.name.endswith((".tar.gz", 
 assert {path.name for path in archives} == expected_archives, "missing or unexpected archive"
 for path in sorted(archives):
     suffix = ".zip" if path.suffix == ".zip" else ".tar.gz"
-    root = path.name.removesuffix(suffix)
-    archive_set = next(name for name in sets if root.startswith(name + "-" + version))
+    stem = path.name.removesuffix(suffix)
+    archive_set = next(name for name in sets if stem.startswith(name + "_"))
     commands = [cmd + (".exe" if suffix == ".zip" else "") for cmd in sets[archive_set]]
-    expected = {root + "/"} | {root + "/" + name for name in commands + ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES"]}
+    expected = set(commands + ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES"])
     if suffix == ".zip":
         with zipfile.ZipFile(path) as archive:
             entries = archive.infolist()
             actual = [entry.filename for entry in entries]
             modes = {entry.filename: entry.external_attr >> 16 for entry in entries}
-            notices = archive.read(root + "/THIRD_PARTY_NOTICES")
+            notices = archive.read("THIRD_PARTY_NOTICES")
     else:
         with tarfile.open(path) as archive:
             entries = archive.getmembers()
             actual = [entry.name + ("/" if entry.isdir() else "") for entry in entries]
             modes = {entry.name: entry.mode for entry in entries}
             assert all(entry.uid == entry.gid == 0 for entry in entries), path
-            assert all(entry.isdir() or entry.isfile() for entry in entries), path
-            notices = archive.extractfile(root + "/THIRD_PARTY_NOTICES").read()
+            assert all(entry.isfile() for entry in entries), path
+            notices = archive.extractfile("THIRD_PARTY_NOTICES").read()
     assert set(actual) == expected and len(actual) == len(expected), f"{path.name}: unexpected payload {actual}"
     for cmd in commands:
-        assert modes[root + "/" + cmd] & 0o777 == 0o755, f"{path.name}: {cmd} is not executable"
+        assert modes[cmd] & 0o777 == 0o755, f"{path.name}: {cmd} is not executable"
     assert notices == (archive_set + " notices").encode(), f"{path.name}: wrong notices"
 PYTEST
 
@@ -635,9 +643,15 @@ PYTEST
     printf bundle > "${name}.sigstore.json"
   done < <("$0" list-signable "$version" "$assets")
   "$0" verify-signed "$version" "$assets"
-  printf unwanted > "$assets/swath-${version}-linux-386.tar.gz"
+  printf unwanted > "$assets/swath_linux_386.tar.gz"
   if "$0" verify-signed "$version" "$assets" >/dev/null 2>&1; then
     echo "self-test failed: an unexpected asset was accepted" >&2
+    exit 1
+  fi
+  rm -f -- "$assets/swath_linux_386.tar.gz"
+  printf unwanted > "$assets/swath-${version}-linux-amd64.tar.gz"
+  if "$0" verify-signed "$version" "$assets" >/dev/null 2>&1; then
+    echo "self-test failed: a legacy versioned archive name was accepted" >&2
     exit 1
   fi
   echo "release asset self-test passed"

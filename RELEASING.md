@@ -21,7 +21,7 @@ implementation's last release was v0.3.2; it is no longer on `main` and is prese
 - **The tag is the one source of truth.** The workflow reads the version from the `vX.Y.Z`
   tag and stamps it into every binary (`build.sh` links `$SWATH_VERSION` into
   `internal/buildinfo`), so `swath --version`, the run report's `build.version`, the
-  Parquet footer's `created_by`, the archive names, the image tags and the image labels
+  Parquet footer's `created_by`, the image tags and the image labels
   all carry it. There is no version file to bump. A build from a source checkout reports
   `devel`.
 - **One module, one tag.** `reader/` and `objfile/` are packages of the root module, so `v0.5.0`
@@ -47,11 +47,13 @@ implementation's last release was v0.3.2; it is no longer on `main` and is prese
 
 For each final or candidate tag, once the environment is approved:
 
-- two archives per target: `swath-X.Y.Z-OS-ARCH` holds `swath` alone, and
-  `swath-tools-X.Y.Z-OS-ARCH` holds `swath-s3check` and `swath-replay`. Each extracts into a
-  directory of the same name with `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` for its commands.
-  The targets are `linux-amd64`, `linux-arm64`, `darwin-amd64`, `darwin-arm64`, `windows-amd64` and
-  `windows-arm64`; archives are `.tar.gz`, or `.zip` with `.exe` binaries on Windows. The binaries
+- two flat, versionless archives per target (aligned with `varve`): `swath_OS_ARCH` holds `swath`
+  alone, and `swath-tools_OS_ARCH` holds `swath-s3check` and `swath-replay`. Each extracts its
+  command(s) alongside `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES` directly at the archive root.
+  The targets are `linux_amd64`, `linux_arm64`, `darwin_amd64`, `darwin_arm64`, `windows_amd64` and
+  `windows_arm64`; archives are `.tar.gz`, or `.zip` with `.exe` binaries on Windows. (Releases
+  `0.5.0` and earlier shipped versioned `swath-X.Y.Z-OS-ARCH` directories; those published tags are
+  never rewritten.) The binaries
   are static (`CGO_ENABLED=0`, `-trimpath`), built once by `scripts/ci/release-assets.sh build`.
   `scripts/ci/release-layout.sh` owns the archive-to-command table shared by staging and `notices.sh`,
   which writes one notices file per set: every linked module's license and the Go distribution's.
@@ -65,7 +67,7 @@ For each final or candidate tag, once the environment is approved:
   no deadline. `CODESIGN_WINDOWS_ENABLED` set to `false` does the same for the windows binaries,
   for a release that cannot reach Artifact Signing; with both `false` the `codesign` job is skipped.
   Say so in that release's notes, and unset the variable afterwards;
-- `swath-X.Y.Z.spdx.json`, one release-wide SPDX SBOM of the modules linked into every shipped binary.
+- `swath.spdx.json`, one release-wide SPDX SBOM of the modules linked into every shipped binary.
   Both archive sets share a module version and release; keeping the union preserves the check for exactly
   one main-module record per binary, using only Syft's Go catalogers. It is attested
   to every archive of both sets;
@@ -201,19 +203,19 @@ substitute its version.
    and module paths such as `github.com/aws/aws-sdk-go-v2/service/s3`, and no Maven
    coordinates.
    ```sh
-   gh release download v0.4.0-rc.1 --repo varveio/swath --dir rc
-   jq -r '.packages[].name' rc/swath-0.4.0-rc.1.spdx.json | sort -u
+   gh release download v0.6.0-rc.1 --repo varveio/swath --dir rc
+   jq -r '.packages[].name' rc/swath.spdx.json | sort -u
    ```
-6. Check every archive of both sets for its exact commands, executable modes and set-specific
+6. Check every archive of both sets for its exact commands, flat layout, executable modes and set-specific
    `THIRD_PARTY_NOTICES` beside the binaries. After an archive-layout change, rehearse with a new
    candidate before the final release; for example, inspect the tools archive with
-   `tar -tzf rc/swath-tools-0.5.0-rc.N-linux-amd64.tar.gz` (substitute the candidate number).
+   `tar -tzf rc/swath-tools_linux_amd64.tar.gz`.
    Check the single SPDX file for every binary, checksums and signature bundles for both sets, and
    build provenance and SBOM attestations for every archive. Confirm both images use the verified
    archives' linux bytes and corresponding notices, pass the digest smokes, and publish only candidate
    tags. Run every command under
-   [Verifying a release](#verifying-a-release) with `TAG=v0.4.0-rc.1`, the archive
-   `swath-0.4.0-rc.1-linux-amd64.tar.gz`, and the digests from the run's summary. The pinned v0.4.0
+   [Verifying a release](#verifying-a-release) with `TAG=v0.6.0-rc.1`, the archive
+   `swath_linux_amd64.tar.gz`, and the digests from the run's summary. The pinned v0.4.0
    acceptance baseline uses its original combined archives; candidate acceptance uses CI's built binaries.
 7. Set the new `ghcr.io/varveio/swath-replay` package public and connect it to this
    repository ([Container tags](#container-tags)), then confirm both images pull
@@ -313,24 +315,14 @@ do not repair the published candidate by hand.
    ```
    Both images take their bytes from the digests verified in this run. If a registry
    command fails, repeat this step with the same values.
-7. After publishing a new Latest final, update the Homebrew tap,
-   [varveio/homebrew-tap](https://github.com/varveio/homebrew-tap), by hand until
-   [#655](https://github.com/varveio/swath/issues/655) automates it. With Homebrew installed (macOS, or the
-   `ghcr.io/homebrew/brew` image), substitute the published version for `0.5.0` below
-   and open the bump pull request:
-   ```sh
-   brew tap varveio/tap && brew trust --formula varveio/tap/swath
-   HOMEBREW_GITHUB_API_TOKEN=$(gh auth token) \
-     brew bump-formula-pr --no-fork --no-browse --version=0.5.0 varveio/tap/swath
-   ```
-   It points the formula at the new tag's source archive and its checksum. When `brew test-bot`
-   is green on that pull request (it builds the bottles), publish them with its number and head SHA:
-   ```sh
-   gh workflow run publish.yml -R varveio/homebrew-tap -f pull_request=PR -f head_sha=SHA
-   gh run watch -R varveio/homebrew-tap --exit-status   # pick the "brew pr-pull" run
-   ```
-   That uploads the bottles to a tap release, pushes the formula to the tap's `main` and closes
-   the pull request. Once the run has succeeded, refresh the tap and check the installed version:
+7. After publishing a new Latest final, update `Formula/swath.rb` in
+   [varveio/homebrew-tap](https://github.com/varveio/homebrew-tap) by hand until
+   [#655](https://github.com/varveio/swath/issues/655) automates it: update the four release archive
+   URLs (`darwin_arm64`, `darwin_amd64`, `linux_arm64`, `linux_amd64`) and their SHA-256 digests
+   from the release's `SHA256SUMS`, open a pull request, wait for `brew test-bot` to pass across
+   macOS and Linux, and merge. Both `varve` and `swath` install prebuilt signed archives directly,
+   so no bottle publish step is needed. Once merged, refresh the tap and check the installed
+   version:
    ```sh
    brew update && brew upgrade varveio/tap/swath && swath --version   # brew install the first time
    ```
@@ -390,6 +382,10 @@ gh attestation verify oci://ghcr.io/varveio/swath-replay@sha256:<replay-digest> 
 gh attestation verify SHA256SUMS --repo varveio/swath --cert-identity "$IDENTITY"
 gh attestation verify swath-0.4.0-linux-amd64.tar.gz --repo varveio/swath --cert-identity "$IDENTITY"
 ```
+
+Starting with `v0.6.0`, the archive names are versionless (`swath_linux_amd64.tar.gz`,
+`swath-tools_linux_amd64.tar.gz`, `swath.spdx.json`); update the example above and the user-facing
+install pages when `site/static/data/channel.json` moves to `0.6.0`.
 
 ### The macOS signature
 
