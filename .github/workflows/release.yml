@@ -25,15 +25,29 @@ jobs:
       contents: read
       actions: read
     outputs:
-      version: ${{ steps.version.outputs.version }}
-      notes_start_tag: ${{ steps.version.outputs.notes_start_tag }}
+      version: ${{ steps.tag.outputs.version }}
+      kind: ${{ steps.tag.outputs.kind }}
+      notes_start_tag: ${{ steps.notes.outputs.notes_start_tag }}
       legs: ${{ steps.legs.outputs.legs }}
     steps:
+      - name: Reject tag deletion
+        if: github.event.deleted
+        run: |
+          echo "::error::a deleted tag cannot start a release"
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.sha }}
+
+      - id: tag
+        name: Qualify the triggering tag
+        run: |
+          set -euo pipefail
+          kind=$(./scripts/ci/verify-release-source.sh kind "$GITHUB_REF_NAME")
+          printf 'kind=%s\nversion=%s\n' "$kind" "${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
       - name: Release guard self-tests
         run: |
@@ -67,22 +81,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/verify-release-go-ci.py "$GITHUB_SHA"
 
-      # The tag is the version's one source: build.sh stamps it into every binary, and the
-      # archive names, image tags and labels all read this output. verify-release-notes.sh
-      # rejects any other shape than X.Y.Z or X.Y.Z-rc.N.
-      - id: version
-        name: Read the version from the tag and verify the human release notes
+      - id: notes
+        name: Verify the human release notes and select the generated notes base
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.tag.outputs.version }}
         run: |
           set -euo pipefail
-          version=${GITHUB_REF_NAME#v}
-          ./scripts/ci/verify-release-notes.sh "$version" docs/ops/dev/RELEASE_NOTES.md
-          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          ./scripts/ci/verify-release-notes.sh "$VERSION" docs/ops/dev/RELEASE_NOTES.md
           # Failed tags remain in Git; only published releases can be a notes base.
           notes_start_tag=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts \
             --limit 1000 --json tagName --jq '.[].tagName' |
-            python3 scripts/ci/release-notes-base.py "$version")
+            python3 scripts/ci/release-notes-base.py "$VERSION")
           printf 'notes_start_tag=%s\n' "$notes_start_tag" >> "$GITHUB_OUTPUT"
           echo "Generated notes start tag: ${notes_start_tag:-<none>}"
 
@@ -578,37 +588,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      # Classify the tag once; every downstream step reads these outputs rather than
-      # re-deriving the rule. A pre-release publishes its own immutable X.Y.Z-rc.N tag
-      # and nothing else: no `latest`, no rolling `X.Y`, and a GitHub pre-release. The
-      # rehearsal must otherwise take exactly the same path as a real release —
-      # signing, attestation, promotion, self-verification — or it rehearses nothing.
-      # `aliases` holds the rolling tags both images get once they are signed and
-      # verified; it is empty for a pre-release.
-      - id: kind
-        name: Classify the release
-        run: |
-          set -euo pipefail
-          if [[ "$VERSION" == *-rc.* ]]; then
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"
-            echo "aliases=" >> "$GITHUB_OUTPUT"
-          else
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
-            # Rolling X.Y alongside the immutable X.Y.Z.
-            aliases="${VERSION%.*} latest"
-            # Bare major only from 1.0 onward. A `0` tag would imply a stability
-            # contract 0.x explicitly disclaims, so the exception is implemented
-            # here rather than left as a comment nobody remembers at 1.0.
-            if [[ "${VERSION%%.*}" != 0 ]]; then
-              aliases="$aliases ${VERSION%%.*}"
-            fi
-            echo "aliases=$aliases" >> "$GITHUB_OUTPUT"
-          fi
-
-      # Push by DIGEST, with no tags attached yet. The tags are applied further down,
-      # only after the smoke has run against this exact digest — so `X.Y.Z` and
-      # `latest` name bytes that were actually executed, not a second build that is
-      # merely expected to be identical. See the release-pipeline design note §2.1b.
+      # Push by digest. Both images are smoked, signed and verified at these digests.
       - id: image
         name: Build and push the image by digest (untagged)
         # docker/build-push-action@v7
@@ -644,6 +624,24 @@ jobs:
             org.opencontainers.image.description=swath listing replay server
           sbom: true
           provenance: mode=max
+
+      - name: Record the release build
+        id: release-build
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+          REPLAY_DIGEST: ${{ steps.replay-image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          built=$(git rev-parse HEAD)
+          {
+            echo '### Release build'
+            echo '```'
+            echo "TAG=$GITHUB_REF_NAME"
+            echo "BUILT=$built"
+            echo "SWATH_IMAGE=ghcr.io/${GITHUB_REPOSITORY}@${DIGEST:?}"
+            echo "REPLAY_IMAGE=ghcr.io/${GITHUB_REPOSITORY}-replay@${REPLAY_DIGEST:?}"
+            echo '```'
+          } > "$RUNNER_TEMP/release-build.md"
 
       # Checksum-verified before it runs. This job can publish, sign, attest and
       # release, so an unverified third-party binary executing here would be the
@@ -688,22 +686,6 @@ jobs:
           releasesmoke/data sorted
         env:
           REPLAY_DIGEST: ${{ steps.replay-image.outputs.digest }}
-
-      # Only now does the immutable version tag exist. imagetools create copies no bytes:
-      # it points the tag at the digest that was just smoked. The rolling tags wait until
-      # that digest is signed, attested and verified, near the end of the job.
-      - name: Apply the version tag to the smoked digest
-        env:
-          DIGEST: ${{ steps.image.outputs.digest }}
-          REPLAY_DIGEST: ${{ steps.replay-image.outputs.digest }}
-        run: |
-          set -euo pipefail
-          docker buildx imagetools create --tag "ghcr.io/${GITHUB_REPOSITORY}:${VERSION}" \
-            "ghcr.io/${GITHUB_REPOSITORY}@${DIGEST}"
-          docker buildx imagetools inspect "ghcr.io/${GITHUB_REPOSITORY}:${VERSION}"
-          docker buildx imagetools create --tag "ghcr.io/${GITHUB_REPOSITORY}-replay:${VERSION}" \
-            "ghcr.io/${GITHUB_REPOSITORY}-replay@${REPLAY_DIGEST}"
-          docker buildx imagetools inspect "ghcr.io/${GITHUB_REPOSITORY}-replay:${VERSION}"
 
       - name: Install cosign
         # sigstore/cosign-installer@v4
@@ -785,19 +767,21 @@ jobs:
 
       # Created as a DRAFT. `gh release create` publishes the release and then uploads
       # assets, so a failure mid-upload would otherwise leave a live, incomplete
-      # release — and notify watchers about it. Draft first, verify, then un-draft.
+      # release — and notify watchers about it. Verify the stored assets before publication.
       - name: Create the GitHub release as a draft
         env:
           GH_TOKEN: ${{ github.token }}
-          PRERELEASE: ${{ steps.kind.outputs.prerelease }}
+          KIND: ${{ needs.source.outputs.kind }}
           NOTES_START_TAG: ${{ needs.source.outputs.notes_start_tag }}
         run: |
           set -euo pipefail
-          release_notes=$(<docs/ops/dev/RELEASE_NOTES.md)
+          notes="$RUNNER_TEMP/release-notes.md"
+          { cat docs/ops/dev/RELEASE_NOTES.md; echo; cat "$RUNNER_TEMP/release-build.md"; } > "$notes"
+          ./scripts/ci/verify-release-notes.sh "$VERSION" "$notes"
           ARGS=(--draft --verify-tag --title "swath ${VERSION}" --generate-notes \
-                --notes "$release_notes")
-          if [[ "$PRERELEASE" == "true" ]]; then
-            ARGS+=(--prerelease)
+                --notes-file "$notes")
+          if [[ "$KIND" == rc ]]; then
+            ARGS+=(--prerelease --latest=false)
           fi
           if [[ -n "$NOTES_START_TAG" ]]; then
             ARGS+=(--notes-start-tag "$NOTES_START_TAG")
@@ -811,7 +795,7 @@ jobs:
       # nobody can verify is worse than no signature, because it invites trust. This
       # is also what makes the -rc rehearsal assert something rather than merely
       # execute.
-      - name: Self-verify the published release
+      - name: Verify the stored draft assets and image digests
         env:
           ARCHIVES: ${{ steps.archive-subjects.outputs.names }}
           GH_TOKEN: ${{ github.token }}
@@ -863,44 +847,31 @@ jobs:
           done <<< "$ARCHIVES"
           echo "::endgroup::"
 
-      # The rolling tags move last, after every image is signed, attested and has passed
-      # the self-verification above: a step that fails or is cancelled earlier in this job
-      # skips this one, so `latest` never names an image a user cannot verify. They point
-      # at the verified digest itself, checked after the move. A pre-release has none.
-      - name: Move the rolling tags to the verified digests
-        if: steps.kind.outputs.aliases != ''
-        env:
-          DIGEST: ${{ steps.image.outputs.digest }}
-          REPLAY_DIGEST: ${{ steps.replay-image.outputs.digest }}
-          ALIASES: ${{ steps.kind.outputs.aliases }}
+      - name: Recheck the remote tag
         run: |
           set -euo pipefail
-          for pair in "ghcr.io/${GITHUB_REPOSITORY} ${DIGEST}" "ghcr.io/${GITHUB_REPOSITORY}-replay ${REPLAY_DIGEST}"; do
-            read -r repo digest <<< "$pair"
-            ARGS=()
-            for alias in $ALIASES; do ARGS+=(--tag "${repo}:${alias}"); done
-            docker buildx imagetools create "${ARGS[@]}" "${repo}@${digest}"
-            for alias in $ALIASES; do
-              got=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "${repo}:${alias}")
-              echo "${repo}:${alias} -> ${got}"
-              test "$got" = "$digest" || { echo "::error::${repo}:${alias} names ${got}, want the verified ${digest}"; exit 1; }
-            done
-          done
+          ./scripts/ci/verify-release-source.sh remote-tag "$GITHUB_REF_NAME" "$(git rev-parse HEAD)"
 
-      - name: Report published image digests
+      - name: Tag the verified candidate images
+        if: needs.source.outputs.kind == 'rc'
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
           REPLAY_DIGEST: ${{ steps.replay-image.outputs.digest }}
         run: |
-          {
-            echo "### Release images"
-            echo '```'
-            echo "ghcr.io/${GITHUB_REPOSITORY}@${DIGEST}"
-            echo "ghcr.io/${GITHUB_REPOSITORY}-replay@${REPLAY_DIGEST}"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          docker buildx imagetools create --tag "ghcr.io/${GITHUB_REPOSITORY}:${VERSION}" \
+            "ghcr.io/${GITHUB_REPOSITORY}@${DIGEST}"
+          docker buildx imagetools inspect "ghcr.io/${GITHUB_REPOSITORY}:${VERSION}"
+          docker buildx imagetools create --tag "ghcr.io/${GITHUB_REPOSITORY}-replay:${VERSION}" \
+            "ghcr.io/${GITHUB_REPOSITORY}-replay@${REPLAY_DIGEST}"
+          docker buildx imagetools inspect "ghcr.io/${GITHUB_REPOSITORY}-replay:${VERSION}"
 
-      - name: Publish the release
+      - name: Publish the release candidate
+        if: needs.source.outputs.kind == 'rc'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release edit "$GITHUB_REF_NAME" --draft=false
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease --latest=false
+
+      - name: Report the built commit and image digests
+        if: always() && steps.release-build.outcome == 'success'
+        run: cat "$RUNNER_TEMP/release-build.md" >> "$GITHUB_STEP_SUMMARY"

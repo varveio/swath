@@ -537,6 +537,32 @@ func (p *Provider) statInto(ctx context.Context, fd int, path string, names, key
 		r := &rows[n]
 		r.Key = keyOf(keys, e)
 		if p.opt.Fields == Names {
+			// An entry resolveUnknown could not type may be a directory: one
+			// whose lstat still fails is not read, as a failed stat at
+			// another tier is not, and is a place, not a row of no kind. One
+			// it types now is a directory keyed and sorted as a file: if it
+			// is one, it is a place too, its subtree not read, as an entry
+			// whose type changed is; anything else is a row of its kind.
+			if e.typ == unix.DT_UNKNOWN {
+				var s unix.Stat_t
+				name := nameOf(names, e)
+				err := unix.Fstatat(fd, name, &s, unix.AT_SYMLINK_NOFOLLOW)
+				switch {
+				case err == nil && kindOfMode(s.Mode) != KindDir:
+					r.Data.Kind = kindOfMode(s.Mode)
+					n++
+					continue
+				case p.leftOut(r.Key, false, false):
+					st.FilteredStatErrors++
+				case err != nil:
+					p.statFailed(r.Key, path+string(os.PathSeparator)+name, true, st, err)
+				default:
+					st.note(&st.Changed, path+string(os.PathSeparator)+name, errTypeChanged)
+					p.unread(st, r.Key, unreadReason(errTypeChanged))
+				}
+				*r = Row{}
+				continue
+			}
 			r.Data.Kind = kindOfDT(e.typ)
 			n++
 			continue

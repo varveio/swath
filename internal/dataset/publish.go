@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	seekparquet "github.com/varveio/seekparquet/go"
@@ -160,10 +161,16 @@ type Manifest struct {
 	// manifest without the extension); MarshalJSON always writes
 	// reader.MetadataVersion.
 	MetadataVersion int
-	PublishedAt     time.Time
-	Source          Source
-	Scope           Scope
-	Coverage        Coverage
+	// PartialRefresh reports that the manifest, a later snapshot a refresh
+	// wrote (reader.PartialMetadataVersion), holds a refreshed range whose
+	// read could not read some of its entries (reader.RefreshedRange
+	// .Partial): its rows are partial whatever Coverage, the listing's,
+	// says. MarshalJSON writes no refreshed range.
+	PartialRefresh bool
+	PublishedAt    time.Time
+	Source         Source
+	Scope          Scope
+	Coverage       Coverage
 	// Collected is extensions.swath.collected: the metadata tier and the
 	// optional columns the listing asked for.
 	Collected Collected
@@ -269,9 +276,21 @@ func (m Manifest) MarshalJSON() ([]byte, error) {
 }
 
 // EncodeManifest is m as publication writes it (EncodeJSON), refused when
-// it is past ManifestLimits (ErrManifestTooLarge).
+// it is past ManifestLimits (ErrManifestTooLarge). Places its coverage
+// lists that the manifest's reader would refuse (Manifest.UnmarshalJSON)
+// are dropped for unread_truncated: a listing never publishes a dataset
+// it cannot reopen for the places it recorded. One the reader still
+// refuses without them is refused, as it would be with none.
 func EncodeManifest(m Manifest) ([]byte, error) {
 	b, err := EncodeJSON(m)
+	if err == nil && m.Coverage.Unread != nil && new(Manifest).UnmarshalJSON(b) != nil {
+		m.Coverage.Unread, m.Coverage.UnreadTruncated = nil, true
+		if b, err = EncodeJSON(m); err == nil {
+			if rerr := new(Manifest).UnmarshalJSON(b); rerr != nil && int64(len(b)) <= ManifestLimits.ManifestBytes {
+				return nil, fmt.Errorf("the dataset's manifest would not read back: %w", rerr)
+			}
+		}
+	}
 	if err == nil && int64(len(b)) > ManifestLimits.ManifestBytes {
 		return nil, fmt.Errorf("%w: %d parts make %d bytes, more than the %d its readers accept (their boundary keys are long)",
 			ErrManifestTooLarge, len(m.Parts), len(b), ManifestLimits.ManifestBytes)
@@ -288,7 +307,10 @@ var ErrManifestTooLarge = errors.New("the dataset's manifest is past its limit")
 
 // UnmarshalJSON reads a SeekParquet manifest as the module parses it
 // (strictly, its version one this build reads, within ManifestLimits),
-// with extensions.swath, when present, at version reader.MetadataVersion.
+// with extensions.swath, when present, at version reader.MetadataVersion,
+// or reader.PartialMetadataVersion for a snapshot with a partial refreshed
+// range (PartialRefresh), the extension read as reader.ParseMetadata reads
+// it.
 // Any other manifest, the swath-dataset format 2 of builds from 2026-11-05
 // to 2026-11-08 included, is refused.
 func (m *Manifest) UnmarshalJSON(b []byte) error {
@@ -301,14 +323,19 @@ func (m *Manifest) UnmarshalJSON(b []byte) error {
 		if err := json.Unmarshal(raw, &x); err != nil {
 			return fmt.Errorf("manifest: extensions.%s: %w", Extension, err)
 		}
-		if x.Version != reader.MetadataVersion {
-			return fmt.Errorf("manifest: unsupported swath metadata version %d (this build reads %d)", x.Version, reader.MetadataVersion)
+		if x.Version != reader.MetadataVersion && x.Version != reader.PartialMetadataVersion {
+			return fmt.Errorf("manifest: unsupported swath metadata version %d (this build reads %d and %d)", x.Version, reader.MetadataVersion, reader.PartialMetadataVersion)
 		}
 	}
+	rm, err := reader.ParseMetadata(seekparquet.Metadata{Key: sm.Key, Version: sm.Version, SchemaID: sm.SchemaID, Parts: sm.Parts, Extensions: sm.Extensions, Manifest: b})
+	if err != nil {
+		return fmt.Errorf("manifest: %w", err)
+	}
+	partial := slices.ContainsFunc(rm.RefreshedRanges, func(r reader.RefreshedRange) bool { return r.Partial() })
 	*m = Manifest{Format: seekparquet.Format, FormatVersion: int(sm.Version.FormatVersion), DraftRevision: int(sm.Version.DraftRevision), SchemaID: sm.SchemaID,
 		Key: sm.Key, MetadataVersion: x.Version, PublishedAt: x.PublishedAt.Time, Source: x.Source, Scope: x.Scope, Coverage: x.Coverage, Collected: x.Collected,
 		CommittedObjectBytes: x.CommittedObjectBytes,
-		Filesystem:           x.Filesystem, RootDirectory: x.RootDirectory, WrittenBy: x.WrittenBy, Parts: make([]ManifestPart, len(sm.Parts))}
+		Filesystem:           x.Filesystem, RootDirectory: x.RootDirectory, WrittenBy: x.WrittenBy, PartialRefresh: partial, Parts: make([]ManifestPart, len(sm.Parts))}
 	for i, p := range sm.Parts {
 		m.Parts[i] = ManifestPart{Path: p.File.Path, PartInfo: PartInfo{Rows: p.Rows, Bytes: p.File.Bytes, MinKey: Key(p.MinKey), MaxKey: Key(p.MaxKey), SHA256: p.File.SHA256}}
 	}
@@ -356,6 +383,17 @@ type Coverage struct {
 	Filters           []reader.Filter `json:"filters"`
 	ListingStartedAt  jsontime.Time   `json:"listing_started_at"`
 	ListingFinishedAt jsontime.Time   `json:"listing_finished_at"`
+
+	// Unread are the places the listing could not read and went on past,
+	// in key order, when it located each entry Unreadable counts within
+	// the bound (reader.Coverage.Unread); UnreadTruncated says it handed
+	// on places it does not record. Neither, for a listing that handed on
+	// none.
+	Unread          []reader.Unread `json:"unread,omitempty"`
+	UnreadTruncated bool            `json:"unread_truncated,omitempty"`
+	// UnreadRecorded says the listing recorded its places as above, none
+	// included (reader.Coverage.UnreadRecorded).
+	UnreadRecorded bool `json:"unread_recorded,omitempty"`
 }
 
 // Collected is what a listing read beyond its schema's columns that every

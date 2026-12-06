@@ -18,8 +18,8 @@ workflows are in `.github/workflows/`. The one required check is `ci.yml` `ci-ga
 | Race tests: `internal/inventory`, `command` | unit and law tests, oracles, the crash, kill and durable-spill matrices, under `-race` | PR: main module selected; main, dispatch: always | ubuntu-24.04-arm | `ci.yml` `go-race (crash)`, `(durable)`, `(remote-crash)`, `(inventory-rest)`, `(cmd-kill)`, `(cmd)` |
 | Race tests: every other package | the same for the rest of the module | PR: main module selected; main, dispatch: always | ubuntu-latest | `ci.yml` `go-race (rest-replay)`, `(rest-source)`, `(rest)` |
 | Race tests, unsharded | `go test -race ./...` on amd64: the daily amd64 race coverage of `internal/inventory` and `command` on `main`, every package beside the others | nightly; dispatch `jobs=all` or `go-race-nightly` | ubuntu-latest | `nightly.yml` `go-race-nightly` |
-| Release gate | on the tag SHA: the race shards of the module, every one on amd64, each package the shards split raced whole (all its tests in one process), and the module's build and strict `go mod tidy -diff` as an outside project, `go vet` and the shard check; the six targets' builds and their exact `--version` ([RELEASING.md](../../RELEASING.md#what-gates-a-release)) | a pushed `v*` tag | ubuntu-latest | `release.yml` `go-tests (SHARD)`, `go-tests (whole-inventory)`, `(whole-command)`, `go-tests (vet)`, `build` |
-| Release image smoke | the pushed lister digest lists a public S3 prefix over HTTPS, reads the dataset back with DuckDB and resumes it as a no-op; the replay digest serves it | a pushed `v*` tag, when the repository is public and `PUBLIC_RELEASE_ENABLED` is `true` | ubuntu-latest | `release.yml` `publish` |
+| Release gate | on the tag SHA: the race shards of the module, every one on amd64, each package the shards split raced whole (all its tests in one process), and the module's build and strict `go mod tidy -diff` as an outside project, `go vet` and the shard check; the six targets' builds and their exact `--version` ([RELEASING.md](../../RELEASING.md#what-gates-a-release)) | a qualifying release tag | ubuntu-latest | `release.yml` `go-tests (SHARD)`, `go-tests (whole-inventory)`, `(whole-command)`, `go-tests (vet)`, `build` |
+| Release image smoke | the pushed lister digest lists a public S3 prefix over HTTPS, reads the dataset back with DuckDB and resumes it as a no-op; the replay digest serves it | a qualifying release tag, when the repository is public and `PUBLIC_RELEASE_ENABLED` is `true` | ubuntu-latest | `release.yml` `publish` |
 | Heap gates (`SWATH_HEAP_GATES=1`) | the writer admission covers the measured live heap | PR: main module selected; main, dispatch: always | ubuntu-latest | `ci.yml` `go-nonrace` |
 | Shape suite, per push (`TestShapes`) | 21 shapes at 200,000 keys: exact keys, byte-identical Parquet at 16 and 5 workers, tenfold bounds | PR: main module selected; main, dispatch: always | ubuntu-latest | `ci.yml` `go-nonrace` |
 | Shape suite, full (`bench/shapes`, 88 arms) | about 2M keys per shape behind the fake's service behaviors: output key for key; numbers against a baseline, annotated | nightly; dispatch `jobs=all` or `go-shapes` | ubuntu-latest | `nightly.yml` `go-shapes` |
@@ -38,7 +38,7 @@ workflows are in `.github/workflows/`. The one required check is `ci.yml` `ci-ga
 | Live buckets and benchmark sweeps | behavior and performance on real providers | manual only, never scheduled | cloud batch hosts | none ([live runs](#live-runs)) |
 | Script self-tests | the OSV image policy's self-test, the provider-conformance tools' tests and the replay benchmark runners' tests | PR, main, dispatch | ubuntu-latest | `ci.yml` `scripts` |
 | OSV scan | the Go images (`Dockerfile`): the Go version and modules linked into each binary, and the lister base's packages, against published advisories | nightly; dispatch `jobs=all` or `osv-scan` | ubuntu-latest | `nightly.yml` `osv-scan` |
-| Release guards | tag SHA and ancestry, the version's form and the release notes (`source`); the exact asset set, archives, signatures and attestations (`publish`, under the same condition as above) | tag `v*` | ubuntu-latest | `release.yml` `source`, `publish` |
+| Release guards | tag SHA and ancestry, the version's form and the release notes (`source`); the exact asset set, archives, signatures and attestations (`publish`, under the same condition as above) | tag push | ubuntu-latest | `release.yml` `source`, `publish` |
 | Site and documentation checks | VitePress build of the site, links and anchors of the built pages, `docs/style.md` terminology over `docs/**/*.md`, the channel version, accessibility | PR, main, dispatch | ubuntu-latest | `site.yml` `site-checks` |
 | CodeQL (external check) | static analysis; languages and schedule are repository settings | as the setting says (on 2026-11-08: PR, push to `main`, weekly) | GitHub-hosted | code-scanning default setup, not configured in this repository (`gh api repos/varveio/swath/code-scanning/default-setup`); not in `ci-gate` |
 | CodeRabbit (external check) | review comments | pull requests, by the installed app | CodeRabbit | not configured in this repository (no `.coderabbit.yaml`); not in `ci-gate` |
@@ -523,7 +523,8 @@ before and after the change when it fixes a flake, as #300 does.
 
 ### Release
 
-`release.yml` runs on a `v*` tag and ships this implementation: `source` (release guard self-tests, tag SHA and
+`release.yml` rejects tag deletions and tags outside `vX.Y.Z` and `vX.Y.Z-rc.N`. A qualifying tag runs
+`source` (release guard self-tests, tag SHA and
 `main` ancestry, that the commit is one module with no `replace`, full Go qualification at that SHA,
 the version read from the tag, the human release notes and the generated notes base selected from
 published, non-draft releases), then side by side `go-tests` (one leg per

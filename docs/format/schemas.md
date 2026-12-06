@@ -133,8 +133,8 @@ files and directories. Optional metadata, tags and immutability fields stay null
 | `last_modified` | timestamp | `st_mtime` |
 | `kind` | STRING, required | `file`, `dir`, `symlink`, `fifo`, `socket`, `char_device`, `block_device`, `unknown`; on Windows a junction or a volume mount point is a `symlink` |
 | `mode` | uint32 | `st_mode & 0o7777` (permissions, setuid, setgid, sticky) |
-| `uid`, `gid`, `nlink` | uint32 | `st_uid`, `st_gid`, `st_nlink`; on Windows `uid` and `gid` are null, and `nlink` is the link count at `--metadata links`, null otherwise |
-| `inode`, `dev` | uint64 | `st_ino`, `st_dev` (statx: `makedev(major, minor)`); on Windows `inode` is the file ID where the filesystem has one (NTFS, ReFS: its low 64 bits) and `dev` is the volume's 32-bit serial number at `--metadata links`, null otherwise |
+| `uid`, `gid`, `nlink` | uint32 | `st_uid`, `st_gid`, `st_nlink`; on Windows `uid` and `gid` are null, and `nlink` is the link count at `--metadata links`, null otherwise; an entry the links tier cannot open or read is left out, and counted unreadable unless it is gone |
+| `inode`, `dev` | uint64 | `st_ino`, `st_dev` (statx: `makedev(major, minor)`); on Windows `inode` is the file ID where the filesystem has one (NTFS, ReFS: its low 64 bits) and `dev` is the 32-bit serial number of the volume the entry is stored on, at the stat and links tiers (a junction, mount point or symbolic link has its own volume's, never its target's) |
 | `allocated_bytes` | int64 | `st_blocks * 512` (a sparse file can have `allocated_bytes < size`); on Windows the file's directory-listing allocation or a directory's own allocation through a handle. At the links tier a successful file handle read supplies current length and allocation |
 | `metadata_changed_at` | timestamp | `st_ctime`; null on Windows |
 | `accessed_at` | timestamp | `st_atime`, which `noatime` mounts leave stale and `relatime` (the Linux default) can update on a read when the previous access predates or equals mtime or ctime, or is over a day old |

@@ -167,7 +167,13 @@ func assertNoVersion(t *testing.T, ds string) {
 // editManifest rewrites manifest.json's extensions.swath through edit.
 func editManifest(t *testing.T, ds string, edit func(map[string]any)) {
 	t.Helper()
-	p := filepath.Join(ds, seekparquet.ManifestName)
+	editManifestAt(t, filepath.Join(ds, seekparquet.ManifestName), edit)
+}
+
+// editManifestAt rewrites the extensions.swath of the manifest at p
+// through edit, and returns the new bytes.
+func editManifestAt(t *testing.T, p string, edit func(map[string]any)) []byte {
+	t.Helper()
 	b, err := os.ReadFile(p)
 	if err != nil {
 		t.Fatal(err)
@@ -190,6 +196,7 @@ func editManifest(t *testing.T, ds string, edit func(map[string]any)) {
 	if err := os.WriteFile(p, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	return b
 }
 
 // walkRows is every entry at or under prefix in inv, described, in key

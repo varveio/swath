@@ -13,8 +13,33 @@ set -euo pipefail
 
 usage() {
   echo "usage: $0 --self-test | modules <commit>" >&2
+  echo "       $0 kind <tag> | remote-tag <tag> <built-commit>" >&2
   echo "       $0 <expected-sha> <main-ref> <ref-prefix> <vX.Y.Z>" >&2
   exit 2
+}
+
+tag_kind() {
+  local number='(0|[1-9][0-9]*)'
+  local core="^v$number\.$number\.$number"
+  if [[ $1 =~ $core$ ]]; then
+    echo final
+  elif [[ $1 =~ $core-rc\.[1-9][0-9]*$ ]]; then
+    echo rc
+  else
+    echo "invalid release tag: $1" >&2
+    return 1
+  fi
+}
+
+# Fetch by full ref so a deleted tag fails even when a local copy still exists.
+verify_remote_tag() {
+  local tag=$1 built=$2 tagged
+  git fetch --no-tags origin "refs/tags/$tag" || return 1
+  tagged=$(git rev-parse --verify 'FETCH_HEAD^{commit}') || return 1
+  [[ $tagged == "$built" ]] || {
+    echo "origin tag $tag resolves to $tagged, expected built commit $built" >&2
+    return 1
+  }
 }
 
 # The module path that the go.mod $2 at commit $1 declares.
@@ -108,7 +133,15 @@ refuses() {
 }
 
 self_test() {
-  local scratch release
+  local scratch release tag tag_object
+  [[ $(tag_kind v0.10.2) == final ]] || { echo 'expected final for v0.10.2' >&2; exit 1; }
+  [[ $(tag_kind v1.2.3-rc.12) == rc ]] || { echo 'expected rc for v1.2.3-rc.12' >&2; exit 1; }
+  for tag in 1.2.3 v1.2 v01.2.3 v1.2.3-beta.1 v1.2.3-rc.0 v1.2.3-rc.01 v1.2.3-rc.1x v1.2.3+build; do
+    if tag_kind "$tag" >/dev/null 2>&1; then
+      echo "invalid release tag accepted: $tag" >&2
+      exit 1
+    fi
+  done
   scratch=$(mktemp -d)
   SELF_TEST_SCRATCH=$scratch
   trap 'rm -rf -- "${SELF_TEST_SCRATCH:?}"' EXIT
@@ -161,10 +194,35 @@ self_test() {
   git -C "$scratch" commit -q --allow-empty -m unrelated
   git -C "$scratch" checkout -q --detach "$release"
   refuses "$scratch" "is not an ancestor of refs/heads/unrelated" "$release" refs/heads/unrelated refs/tags/ v1.2.3
+
+  git clone -q -b main "$scratch" "$scratch/client"
+  (cd "$scratch/client" && verify_remote_tag v1.2.3 "$release")
+  # The annotated tag's object ID is distinct from the commit the job built.
+  tag_object=$(git -C "$scratch" rev-parse --verify 'v1.2.3^{tag}')
+  if (cd "$scratch/client" && verify_remote_tag v1.2.3 "$tag_object"); then
+    echo "annotated tag object accepted as built commit" >&2; exit 1
+  fi
+  git -C "$scratch" tag -f v1.2.3 main
+  (cd "$scratch/client" && verify_remote_tag v1.2.3 "$(git rev-parse HEAD)")
+  if (cd "$scratch/client" && verify_remote_tag v1.2.3 "$release"); then
+    echo "moved remote tag accepted" >&2; exit 1
+  fi
+  git -C "$scratch" tag -d v1.2.3
+  if (cd "$scratch/client" && verify_remote_tag v1.2.3 "$release"); then
+    echo "deleted remote tag accepted" >&2; exit 1
+  fi
   echo "release source self-test passed"
 }
 
 case ${1:-} in
+  kind)
+    [[ $# -eq 2 ]] || usage
+    tag_kind "$2"
+    ;;
+  remote-tag)
+    [[ $# -eq 3 ]] || usage
+    verify_remote_tag "$2" "$3"
+    ;;
   --self-test)
     [[ $# -eq 1 ]] || usage
     self_test

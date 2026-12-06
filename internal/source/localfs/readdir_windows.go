@@ -244,24 +244,32 @@ func readWindowsDir(f *os.File, visit func(*winEntry) error) error {
 const handleLinks = true
 
 // fillRoot fills what a file root's Lstat leaves out (expandFile): its
-// space on disk and file ID, read through a handle (byHandle), and at the
-// links tier (f) its link count, its volume's serial number as dev, and
-// its current length. They are current, where an enumeration's may lag
+// space on disk and file ID, read through a handle (byHandle), its
+// volume's serial number as dev, and at the links tier (f) its link count
+// and its current length. They are current, where an enumeration's may lag
 // (fillSys). The file ID is taken where readDir would take one (the
-// volume's flags). A failed read leaves them null.
-func fillRoot(path string, f Fields, r *Entry, st *Stats) {
+// volume's flags). A failed read leaves them null at the stat tier, whose
+// other columns Lstat read; at the links tier it is the root's error, as a
+// failed Lstat is.
+func fillRoot(path string, f Fields, r *Entry, st *Stats) error {
 	h, err := byHandle(path, askVolume, false, st)
 	if err != nil {
-		return
+		if f == Links {
+			return err
+		}
+		return nil
 	}
 	r.Blocks, r.Present = h.alloc, r.Present|HasBlocks
 	if h.fileID != 0 {
 		r.Inode, r.Present = h.fileID, r.Present|HasInode
 	}
-	if f == Links && h.hasVolume {
-		r.Size, r.Nlink, r.Dev = h.size, h.links, int64(h.volume)
-		r.Present |= HasNlink | HasDev
+	if h.hasVolume {
+		r.Dev, r.Present = int64(h.volume), r.Present|HasDev
+		if f == Links {
+			r.Size, r.Nlink, r.Present = h.size, h.links, r.Present|HasNlink
+		}
 	}
+	return nil
 }
 
 // dirBlocks: a directory's own space on disk is read through a handle
@@ -283,23 +291,26 @@ func fillDirBlocks(path string, r *Entry, st *Stats) {
 	r.Blocks, r.Present = h.alloc, r.Present|HasBlocks
 }
 
-// fillLinks reads, at the links tier, the entry at path, which d (readDir's)
-// describes and whose row the enumeration filled, through a handle of its
-// own (byHandle): one open, one read and one close per entry, which the
-// stat tier does not make. It sets the entry's link count, and its dev to
-// its volume's serial number (readDir's, read once per directory), so that
-// its file ID (inode) and dev identify it as st_dev and st_ino do; and its
-// space on disk and, but for a directory, its length, which are current
-// where the enumeration's lag under a hard link's other names. Where the
-// enumeration gave a file ID, the handle reads it too, so that a name
-// replaced since by another file has no link count beside the other
-// file's ID. A failed read, or one that finds a directory where the
-// listing had a file or the reverse, or another file ID (the name replaced
-// since), keeps what the enumeration said, leaves nlink and dev null (a
-// directory's space on disk too, as fillDirBlocks), and is counted
-// (Handles.Failed); the entry is listed. On a volume without file IDs
-// (FAT, exFAT) inode stays null, and so nothing identifies a file there.
-func fillLinks(d fs.DirEntry, path string, r *Entry, st *Stats) {
+// fillLinks reads, at the links tier, the entry at path, whose row the
+// enumeration filled, through a handle of its own (byHandle): one open,
+// one read and one close per entry, which the stat tier does not make. It
+// sets the entry's link count, so that with its file ID (inode) and dev,
+// its volume's serial number (fillSys: readDir's, read once per
+// directory), it identifies the file as st_dev, st_ino and st_nlink do;
+// and its space on disk and, but for a directory, its length, which are
+// current where the enumeration's lag under a hard link's other names.
+// Where the enumeration gave a file ID, the handle reads it too, so that a
+// name replaced since by another file has no link count beside the other
+// file's ID. A failed read (the entry denied, gone, or pending deletion,
+// which refuses every open), or one that finds a directory where the
+// listing had a file or the reverse, or another file ID (the name
+// replaced since: errHandleChanged), is counted (Handles.Failed) and
+// returned: the caller leaves the entry out as one whose stat failed
+// (portableRows), since the tier lists no row whose handle read failed. On
+// a volume without file IDs (FAT, exFAT) inode stays null, and so nothing
+// identifies a file there; where the directory's volume could not be read
+// (no dev), nlink stays null too.
+func fillLinks(path string, r *Entry, st *Stats) error {
 	dir := r.Kind == KindDir
 	ask := askStandard
 	if r.Has(HasInode) {
@@ -311,23 +322,16 @@ func fillLinks(d fs.DirEntry, path string, r *Entry, st *Stats) {
 		st.Handles.fail(err)
 	}
 	if err != nil {
-		if dir {
-			r.Blocks, r.Present = 0, r.Present&^HasBlocks
-		}
-		return
+		return err
 	}
 	r.Blocks, r.Present = h.alloc, r.Present|HasBlocks
 	if !dir {
 		r.Size = h.size
 	}
-	fi, err := d.Info()
-	if err != nil {
-		return
+	if r.Has(HasDev) {
+		r.Nlink, r.Present = h.links, r.Present|HasNlink
 	}
-	if _, w := winData(fi); w != nil && w.HasVolume {
-		r.Nlink, r.Dev = h.links, int64(w.Volume)
-		r.Present |= HasNlink | HasDev
-	}
+	return nil
 }
 
 // handleAsk is what byHandle reads of an entry besides its

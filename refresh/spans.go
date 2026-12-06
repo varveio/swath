@@ -149,10 +149,12 @@ type window struct {
 }
 
 // datedRange is a replaced key range and the window of the read that
-// restated it.
+// restated it, and the places that read could not read: the walked
+// range's, none for a directory above it read by its lookup.
 type datedRange struct {
 	keyRange
 	window
+	gaps gaps
 }
 
 // dateRanges is ranges, each with windows[i], the window of the read

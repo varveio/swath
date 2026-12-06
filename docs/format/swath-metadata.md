@@ -7,7 +7,9 @@ to decide whether the rows answer a question about a particular source, scope an
 
 ## The `swath` extension
 
-Require the JSON integer `1` in `version`. Swath's readers, including `swath show` and `--seed-from`,
+Require the JSON integer `1` or `2` in `version`. Swath writes `2` only for a later snapshot that holds a
+[partial refreshed range](#partial-refreshed-ranges), so that a reader of version 1 alone refuses it rather than
+take the range for a complete read. Swath's readers, including `swath show` and `--seed-from`,
 refuse missing, null, non-integer and unsupported versions of a present extension.
 A dataset seed must also match the new run’s source kind, container and prefix.
 Known descriptive fields must have the right JSON types. Ignore unknown members and member order.
@@ -34,12 +36,20 @@ the listing was unfiltered. Individual refreshed ranges have additional requirem
 | `vanished_dirs` | Integer, including zero on a local listing. Counts vanished directories and, on native Linux, vanished entries whose type could not be resolved. A subset of the report's `vanished` count. Absent in older listings and for other sources. |
 | `listing_started_at`, `listing_finished_at` | RFC 3339 timestamps bounding the original observations across resumes. On a changing source the rows reflect observations over that interval. |
 | `exclusions` | Array of strings naming omissions by design, such as a destination inside the listed tree. |
-| `own_output_exclusions` | Optional subset of `exclusions` identifying the run's own output directories by root-relative listing keys ending in `/`. |
+| `own_output_exclusions` | Optional subset of `exclusions` identifying the run's own output directories by root-relative listing keys ending in `/`. Such an exclusion does not stop `unread` from locating the listing's gaps, but nothing at or under it is proven. A refresh of a prefix holding it leaves it out, both spellings of its name included, and records the ranges around it. |
 | `filters` | Array of applied rules. Each object has a `filter` name and a string or null `value`. An empty array means no filters applied. |
+| `unread` | Optional array of the places the listing could not read, in the form of a refreshed range's [`unread`](#partial-refreshed-ranges), directories on another device included. Present only when every entry `unreadable` counts lies at or under one. |
+| `unread_truncated` | `true` when the listing met places it does not record: more than 1,000, past a byte budget, not each of its unreadable entries, or one a reader refuses, such as the root's own. Never beside `unread`. With `unreadable` 0, every place was a directory on another device. |
+| `unread_recorded` | `true` when the listing records its places as `unread` or `unread_truncated`, none included. Older listings lack it; a reader treats their nested mounts as unlocated. |
 
 A committed partial listing can exit 3. A directory can move to a place the walk already passed and take its subtree with it. Vanished
 directories do not count as unreadable or make the listing incomplete. Later snapshots preserve
-the initial count. Use the verdict, timestamps, source, exclusions and filters together when
+the initial count and places.
+
+A listing that records `unread` with `stop_reason` `end_of_scope`, no filters and no exclusions proves the rest of
+its scope as a complete listing does. A key at or under a place is unknown, by the same rule as a range's place.
+Without `unread`, as in older listings and over the bound, every unreadable entry stays unlocated. These members
+need no new `version`: a reader that ignores them treats the unreadable count as unlocated. Use the verdict, timestamps, source, exclusions and filters together when
 [deciding whether the listing covers your question](../results.md).
 
 <details>
@@ -89,7 +99,7 @@ jq -c '.extensions.swath | {source: .source.kind, complete: .coverage.complete, 
 
 | Member | Meaning |
 |---|---|
-| `collected.metadata` | Local metadata tier (`names`, `stat`, `statx` or `links`). Absent for object stores. The names tier leaves stat fields null, so saved and live totals count each hard-link name. On Windows the links tier requests `nlink` and `dev`. |
+| `collected.metadata` | Local metadata tier (`names`, `stat`, `statx` or `links`). Absent for object stores. The names tier leaves stat fields null, so saved and live totals count each hard-link name. On Windows the links tier requests `nlink`. |
 | `collected.columns` | Array naming the optional columns requested. Local listings request `link_target` except at the names tier or with `--no-link-target`. S3 requests `owner_id` and `owner_display_name` with `--s3-fetch-owner`. Azure requests `metadata` with `--azure-fetch-metadata`, `tags` with `--azure-fetch-tags`, and `immutability_policy_until`, `immutability_policy_mode` and `legal_hold` with `--azure-fetch-immutability`. |
 | `committed_object_bytes` | Integer sum of object sizes over committed parts, including the retained parts of a resumed run, recorded in the run report as `output.committed_object_bytes`. A resumed dataset states the same total as an uninterrupted one. Excludes local directories and S3 delete markers. Omitted for an unknown total (no size column or a counted object with null size). Zero is a known total. |
 | `filesystem` | A local root's filesystem space at listing end. Integer `total_bytes`, `free_bytes` (includes reserved space), `available_bytes` (available to an unprivileged writer), and timestamp `measured_at`. Absent for remote or unmeasurable sources. On Windows the caller's quota can limit the total. |
@@ -121,9 +131,45 @@ time, records the current build in `written_by`, and omits `committed_object_byt
   `listing_finished_at`. Require a nonempty start, an end strictly after the start, both timestamps
   present and nonzero, and finish at or after start. Ranges may touch but must never overlap.
 
-A later read replaces the earlier range evidence wherever they overlap. A range with zero rows proves
+A later read replaces the earlier range evidence wherever they overlap. A complete range with zero rows proves
 its keys were absent during its read. Refreshing an object-store prefix covers all keys starting with
 that prefix. Refreshing a local directory `f/` covers the exact key `f` and all keys starting with
 `f/`. For each ancestor directory `p/`, the exact keys `p` and `p/` are dated by its own lookup.
 The Go result reports the publication time and the ranges replaced by that call. See the
 [refresh procedure](../go/refresh-a-prefix.md#refresh-part-of-a-saved-listing).
+
+### Partial refreshed ranges
+
+A refresh that its program let go on past places it could not read
+([`AllowUnread`](../go/refresh-rules.md#when-replacement-is-refused)) records them on its walked range. A range
+without these members is a complete read. Each is valid only in a manifest of version 2.
+
+| Member of a range | Meaning |
+|---|---|
+| `unread` | Array in decoded key order, each key once. Each object has `key_base64`, the standard base64 key of a directory the read could not open or finish, of an entry it could not stat, or of a directory on another device it did not enter, and `reason`. |
+| `unread_truncated` | `true` when the read could not read more places than a range lists (1,000, or a byte budget for the whole manifest): any key of the range may be missing. Never beside `unread`. |
+| `unreadable` | Integer count of the places that could not be read, beside `unread_truncated`. Directories on another device are not counted, so 0 means every place was one. Absent once a later refresh clipped the range, unless it was 0. |
+
+A `reason` is one of `permission_denied` (access refused), `io_error` (an I/O error, or the place changed while it
+was read), `not_directory` (a symbolic link where a directory was opened, never followed), `unsupported` (a name
+too long, or a directory too large to read), `other_device` and `other`. Read an unknown reason as `other`. Raw
+system error text is never recorded. `other_device` marks a directory on another device or volume than the root's,
+such as a nested mount. The read lists it and does not enter it. It was not unreadable, but the range proves nothing
+under it.
+
+A place leaves out its own key and everything under it, for the keys of its own range only. On a local listing,
+`a/foo/` and the entry `a/foo` both leave out `a/foo`, `a/foo/` and every key that begins with `a/foo/`, never
+`a/foobar` or `a/foo.txt`. The rest of the range is proven as a complete range's.
+
+A later refresh supersedes the places of what it walks. What it leaves of an earlier range keeps the earlier
+places that bear on the keys left, and a key restated by the lookup of a directory above the prefix proves only
+itself. So refreshing `a/b/d/` after a read that could not read `a/b/` restates `a/b/` by its lookup and proves
+`a/b/d/` whole, while `a/b/c` stays unproven. What is left of a range with `unread_truncated` keeps it.
+
+A refresh never changes the listing's `coverage`, its `unread` list included. A listing's place leaves out only keys
+that no refreshed range holds, by the same rule. So the current places are the refreshed ranges' places plus the
+listing's places, each place limited to keys outside every refreshed range. A refresh of `a/b/` supersedes a listing's
+place `a/b/`; a refresh of `a/b/d/` leaves the rest of `a/b/` unproven.
+
+For example, a refresh of `a/` that could not open `a/b/d/` writes its range with
+`"unread": [{"key_base64": "YS9iL2Qv", "reason": "permission_denied"}]` beside its keys and window.

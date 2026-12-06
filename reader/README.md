@@ -46,9 +46,10 @@ SeekParquet's `CodeNoManifest` or `CodeMissingManifest` refusal); a malformed di
 `OpenOptions.ManifestPath` or `OpenOptions.SnapshotDigest` is `seekparquet.ErrInvalidRequest`. All of them read
 the manifest alone,
 resolve its registered schema id and parse `extensions.swath`. A present extension
-must have integer `version: 1`: one without a `version`, or with any other, is a `SemanticError` of
-`KindSchema` ("unsupported swath metadata version"), and a member of the wrong JSON type one of
-`KindMetadata`. Members swath does not define are ignored, and `Metadata.Manifest` keeps the manifest as
+must have integer `version` 1, or 2 for a snapshot with a partial refreshed range (`MetadataVersion`,
+`PartialMetadataVersion`): one without a `version`, or with any other, is a `SemanticError` of
+`KindSchema` ("unsupported swath metadata version"), and a member of the wrong JSON type, or a partial range at
+version 1, one of `KindMetadata`. Members swath does not define are ignored, and `Metadata.Manifest` keeps the manifest as
 SeekParquet read it, so an informative member can be added under `version` 1. An absent extension leaves
 `Metadata.Swath` false: `Open` alone does not prove that swath wrote a dataset. Unknown schema ids are refused.
 
@@ -218,8 +219,12 @@ refreshed ranges is proven by those complete reads: a missing name there is abse
 `Unlocated` 0 only when the ranges hold every key that begins with it, since a scope is a prefix: a lookup of `f`
 proven by its names keeps the listing's scope and count (`f.txt` begins with `f`). A question reaching any other key
 keeps the listing's scope and count. The listing's own gaps stay
-unlocated: a walk hands on no `Unread`, and a summary target is `Complete` only when its question is proven and its
-key's state is known. The view checks every value it reads (a missing column, a negative size, a local kind swath
+unlocated unless its coverage records each place (`Coverage.Unread`, `Located`): then its places leave out the keys
+no refreshed range holds, as a range's do, and the rest is proven. A summary target is `Complete` only when its question is proven and its
+key's state is known. A partial refreshed range (`RefreshedRange.Unread`, or `UnreadTruncated` for places counted
+alone) proves nothing at or under a place it records, for its own keys: a lookup there is unknown with the place's
+class as its reason, a walk hands the places that bear on its prefix on as `Unread`, and `Inventory.Gaps(key,
+subtree)` lists them, and says whether the question also reads keys whose unread entries are a count alone. The view checks every value it reads (a missing column, a negative size, a local kind swath
 does not write), not every part's schema: an application admitting an inventory runs `Dataset.CheckSchema` first.
 A call that fails returns an error of one of the contract's classes with its cause wrapped: data the reader refuses
 is `ErrInvalidPage`, a refused access `ErrAuth`, and any other failure to read the dataset, a missing file of it

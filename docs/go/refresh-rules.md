@@ -17,13 +17,15 @@ A malformed request is `listing.ErrInvalidRequest`; a source that supplies no re
 
 `refresh.ErrIncompleteWalk` means the read did not prove all the replacement rows. Retry or refresh a wider prefix. A failed or unfinished listing, unread place, unreconciled row count, stat failure, unopenable or off-device directory, or a missing collected symlink target prevents a replacement. A vanished entry between enumeration and stat is omitted as in a full listing. An object-store page with exhausted retries fails the listing.
 
-`refresh.ErrIncompatibleDataset` means the saved rows cannot be reproduced or a missing key would not prove deletion. Check these conditions before starting a costly read.
+`Request.AllowUnread` saves a read that located every place it could not read. The walked range records them, and nothing at or under one is proven. A nested mount is a place with reason `other_device`. Other failures above still refuse it. `Request.AllowOtherDevice` records only off-device directories, refusing any unread place before installing. [Partial refreshed ranges](../format/swath-metadata.md#partial-refreshed-ranges)
 
-- Both sources require matching kind, recorded filters and exclusions, and recorded collected columns. An exclusion intersecting a restated key prevents refresh. When an exclusion contains U+FFFD, Swath treats every key beginning with the bytes before the first replacement character as potentially excluded. A new manifest exceeding default reader limits is refused.
+`refresh.ErrIncompatibleDataset` means the saved rows cannot be reproduced or a missing key would not prove deletion.
+
+- Both sources require matching kind, recorded filters and exclusions, and recorded collected columns. An exclusion intersecting a restated key prevents refresh; the listing's own output is left out instead, and a prefix at or under it refused. When an exclusion contains U+FFFD, Swath treats every key beginning with the bytes before the first replacement character as potentially excluded. A new manifest exceeding default reader limits is refused.
 - Local requires whole-root scope. The only allowed filter is the one-filesystem boundary. Refused metadata includes names-only everywhere, links tier outside Windows, statx outside Linux and columns unavailable from the held directory.
 - Object stores require matching provider and bucket (Azure account and container), an unfiltered current-object schema and supported collected columns. Versions, generations and soft-deleted blobs are refused. A scoped listing must contain the entire requested prefix.
 - Prior gaps or an early stop alone do not disqualify the base. A successful replacement proves only its restated ranges.
-- If the saved local URI is an absolute path naming an existing directory, the held root must be that directory. A label or a vanished path cannot establish identity. For cloud listings the endpoint is unrecorded. Ensure an emulator, proxy or compatible endpoint actually serves the original store.
+- If the saved local URI is an absolute path naming an existing directory, the held root must be that directory. A label or a vanished path cannot establish identity. Cloud endpoints are unrecorded: ensure yours serves the original store.
 
 ## How a preparation becomes durable
 
@@ -39,7 +41,7 @@ Promotion verifies the candidate belongs to the initial listing, checks allowed 
 
 `ClearCurrent` removes a matching pointer or a malformed regular pointer under the same lock and syncs the directory. Already absent succeeds. A different valid digest gives `ErrCurrentChanged`; a nonregular pointer is refused. Clearing retains every snapshot and part.
 
-Default readers follow the [selected manifest](../format/manifest.md). Explicit digest reads verify the initial manifest has neither `initial_manifest_sha256` nor `refreshed_ranges`; later manifests must match both their own digest and the initial listing’s identity. View evidence uses the oldest window among the refreshed ranges touched (even empty ones) and the original listing where it supplies any queried keys. A lookup can prove absence when the refresh covered the key’s names and required ancestors. For a base with gaps, evidence narrows to the key or prefix with `Unlocated` zero only when the ranges also cover every key beginning there. Page tokens bind the initial manifest digest and continue by key across its snapshots.
+Default readers follow the [selected manifest](../format/manifest.md). Explicit digest reads verify the initial manifest has neither `initial_manifest_sha256` nor `refreshed_ranges`; later manifests must match both their own digest and the initial listing’s identity. View evidence uses the oldest window among the refreshed ranges touched (even empty ones) and the original listing where it supplies any queried keys. A lookup can prove absence when the refresh covered the key’s names and required ancestors. For a base with gaps, evidence narrows to the key or prefix with `Unlocated` zero only when the ranges also cover every key beginning there. `view.Inventory.Gaps` lists the recorded places bearing on a question. Page tokens bind the initial manifest digest and continue by key across its snapshots.
 
 ## Prune a listing's snapshots
 

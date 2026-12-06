@@ -166,7 +166,8 @@ func (p *Provider) openRange(ctx context.Context, r Range, st *Stats) (d *dirFD,
 		st.vanish(true)
 		return nil, false, nil
 	}
-	p.unread(st, r.prefix, unreadReason(err))
+	key, why := p.placeOf(r.prefix, err, unreadReason(err))
+	p.unread(st, key, why)
 	switch {
 	case errors.Is(err, errOtherVolume):
 		st.OtherVolume++
@@ -218,7 +219,7 @@ func (p *Provider) descend(ctx context.Context, r Range) (int, error) {
 			unix.Close(dir)
 		}
 		if err != nil {
-			return -1, fmt.Errorf("level %d below the root: %w", i+1, err)
+			return -1, &descentError{level: i + 1, err: err}
 		}
 		dir = fd
 	}

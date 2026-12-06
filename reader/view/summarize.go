@@ -233,6 +233,9 @@ func (s *summary) readOwn(ctx context.Context) error {
 	for _, i := range admitted {
 		t := s.targets[i]
 		s.out[i].State, s.out[i].Self, s.out[i].Reason = s.inv.resolve(t.Key, found, s.inv.proves(t.Key, t.Subtree))
+		if s.out[i].State == listing.LookupUnknown && s.out[i].Reason == nil {
+			s.out[i].Reason = s.inv.gapReason(t.Key)
+		}
 		s.known[i] = true
 		if !t.Subtree {
 			s.set(i, s.entryTallies(s.out[i].Self))

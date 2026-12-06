@@ -42,7 +42,7 @@ cmp stdout want-types.tsv
 dataset ds 'SELECT decode(key), kind, size, epoch_us(last_modified), mode, uid, gid, nlink, inode, dev, allocated_bytes, epoch_us(metadata_changed_at), epoch_us(accessed_at), epoch_us(created_at), decode(link_target) FROM ds'
 [!windows] cmpform stdout want-rows.tsv
 [windows] [expect:v0.4.0] cmpform stdout want-rows-windows-v040.tsv
-# #568: the dataset records the file ID and the space on disk on Windows.
+# #568: the dataset records the file ID and the space on disk on Windows. #832: and the device, the volume's serial number.
 [windows] [expect:current] cmpform stdout want-rows-windows.tsv
 
 json ds/manifest.json format format_version draft_revision schema_id key extensions.swath.version
@@ -144,21 +144,21 @@ empty/	dir	0	1767225600000000	511	NULL	NULL	NULL	NULL	NULL	NULL	NULL	{int}	{int}
 ünïcødé/日本語/	dir	0	1767225600000000	511	NULL	NULL	NULL	NULL	NULL	NULL	NULL	{int}	{int}	NULL
 ünïcødé/日本語/ファイル 名.txt	file	800	1780272000000000	438	NULL	NULL	NULL	NULL	NULL	NULL	NULL	1780272000000000	{int}	NULL
 -- want-rows-windows.tsv --
-B.txt	file	6	1767657600000000	438	NULL	NULL	NULL	{int}	NULL	{pos}	NULL	1767657600000000	{int}	NULL
-a b	file	20	1767312000000000	438	NULL	NULL	NULL	{int}	NULL	{pos}	NULL	1767312000000000	{int}	NULL
-a-b	file	300	1767398400000000	438	NULL	NULL	NULL	{int}	NULL	{pos}	NULL	1767398400000000	{int}	NULL
-a.txt	file	4000	1767484800000000	438	NULL	NULL	NULL	{int}	NULL	{pos}	NULL	1767484800000000	{int}	NULL
-a/	dir	0	1767225600000000	511	NULL	NULL	NULL	{int}	NULL	{int}	NULL	{int}	{int}	NULL
-a/x	file	1	1772323200000000	438	NULL	NULL	NULL	{int}	NULL	{pos}	NULL	1772323200000000	{int}	NULL
-a0	file	50000	1767571200000000	438	NULL	NULL	NULL	{int}	NULL	{pos}	NULL	1767571200000000	{int}	NULL
-café crème.txt	file	70	1767744000000000	438	NULL	NULL	NULL	{int}	NULL	{pos}	NULL	1767744000000000	{int}	NULL
-deep/	dir	0	1767225600000000	511	NULL	NULL	NULL	{int}	NULL	{int}	NULL	{int}	{int}	NULL
-deep/er/	dir	0	1767225600000000	511	NULL	NULL	NULL	{int}	NULL	{int}	NULL	{int}	{int}	NULL
-deep/er/z.bin	file	0	1769904000000000	438	NULL	NULL	NULL	{int}	NULL	{int}	NULL	1769904000000000	{int}	NULL
-empty/	dir	0	1767225600000000	511	NULL	NULL	NULL	{int}	NULL	{int}	NULL	{int}	{int}	NULL
-ünïcødé/	dir	0	1767225600000000	511	NULL	NULL	NULL	{int}	NULL	{int}	NULL	{int}	{int}	NULL
-ünïcødé/日本語/	dir	0	1767225600000000	511	NULL	NULL	NULL	{int}	NULL	{int}	NULL	{int}	{int}	NULL
-ünïcødé/日本語/ファイル 名.txt	file	800	1780272000000000	438	NULL	NULL	NULL	{int}	NULL	{pos}	NULL	1780272000000000	{int}	NULL
+B.txt	file	6	1767657600000000	438	NULL	NULL	NULL	{int}	{int}	{pos}	NULL	1767657600000000	{int}	NULL
+a b	file	20	1767312000000000	438	NULL	NULL	NULL	{int}	{int}	{pos}	NULL	1767312000000000	{int}	NULL
+a-b	file	300	1767398400000000	438	NULL	NULL	NULL	{int}	{int}	{pos}	NULL	1767398400000000	{int}	NULL
+a.txt	file	4000	1767484800000000	438	NULL	NULL	NULL	{int}	{int}	{pos}	NULL	1767484800000000	{int}	NULL
+a/	dir	0	1767225600000000	511	NULL	NULL	NULL	{int}	{int}	{int}	NULL	{int}	{int}	NULL
+a/x	file	1	1772323200000000	438	NULL	NULL	NULL	{int}	{int}	{pos}	NULL	1772323200000000	{int}	NULL
+a0	file	50000	1767571200000000	438	NULL	NULL	NULL	{int}	{int}	{pos}	NULL	1767571200000000	{int}	NULL
+café crème.txt	file	70	1767744000000000	438	NULL	NULL	NULL	{int}	{int}	{pos}	NULL	1767744000000000	{int}	NULL
+deep/	dir	0	1767225600000000	511	NULL	NULL	NULL	{int}	{int}	{int}	NULL	{int}	{int}	NULL
+deep/er/	dir	0	1767225600000000	511	NULL	NULL	NULL	{int}	{int}	{int}	NULL	{int}	{int}	NULL
+deep/er/z.bin	file	0	1769904000000000	438	NULL	NULL	NULL	{int}	{int}	{int}	NULL	1769904000000000	{int}	NULL
+empty/	dir	0	1767225600000000	511	NULL	NULL	NULL	{int}	{int}	{int}	NULL	{int}	{int}	NULL
+ünïcødé/	dir	0	1767225600000000	511	NULL	NULL	NULL	{int}	{int}	{int}	NULL	{int}	{int}	NULL
+ünïcødé/日本語/	dir	0	1767225600000000	511	NULL	NULL	NULL	{int}	{int}	{int}	NULL	{int}	{int}	NULL
+ünïcødé/日本語/ファイル 名.txt	file	800	1780272000000000	438	NULL	NULL	NULL	{int}	{int}	{pos}	NULL	1780272000000000	{int}	NULL
 -- want-manifest-head.txt --
 "seekparquet"
 0

@@ -41,10 +41,10 @@
 // token continues by key at a later snapshot of the same dataset; each
 // page's Evidence is that of the snapshot it was read from.
 //
-// A refreshed range is a complete read of its keys, which its writer
-// records only for a read that left nothing unread, unfiltered or
-// excluded there; a range with no rows proves its keys absent, whatever
-// the listing missed elsewhere. So where the listing proves nothing
+// A refreshed range that is not partial is a complete read of its keys,
+// which its writer records only for a read that left nothing unread,
+// unfiltered or excluded there; a range with no rows proves its keys
+// absent, whatever the listing missed elsewhere. So where the listing proves nothing
 // absent, the refreshed ranges prove a question that they hold whole,
 // with the names on the way to it, whose rows the answer consults ("a"
 // and "a/b" for "a/b/c"). A Lookup of a key K, and a Summarize target
@@ -63,9 +63,22 @@
 // proves absence, when every answer keeps its Evidence's Scope and
 // Unlocated.
 //
-// An inventory's own gaps are never located: a Walk hands on no
-// listing.Unread, and a Summarize target is complete only when its
-// question is proven, as above.
+// The listing's own gaps are located when its manifest records the place
+// of each (reader.Coverage.Unread, Located): its evidence's Unlocated is
+// then 0, and its places leave out the keys no refreshed range holds, as
+// a range's places leave out its own; otherwise they are a count alone.
+// A partial refreshed range
+// (reader.RefreshedRange.Partial) locates its read's: a place it records
+// leaves out every key of the range at or under it, so a question about
+// such a key is not proven, and a Lookup or Summarize target is unknown
+// with the place's class as its Reason. The place's own key is present
+// when the inventory has its row, as a directory its parent listed does.
+// A Walk hands the places that bear on its prefix on as listing.Unread
+// after its entries. A range that records its places by a count alone
+// proves none of its keys, and leaves an answer that reads it, or keeps a
+// scope that holds it, with an unknown Unlocated. Gaps lists the places
+// for a question without reading rows. A Summarize target is complete
+// only when its question is proven, as above.
 //
 // # Keys
 //

@@ -32,6 +32,7 @@ import (
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/textout"
 	"github.com/varveio/swath/internal/totals"
+	"github.com/varveio/swath/reader/listing"
 )
 
 // A Factory opens one kind of source.
@@ -252,6 +253,10 @@ type Env struct {
 	// source could not read (a local tree's; safe for concurrent use):
 	// swath du marks its row (totals.Tally.Unreadable).
 	Unreadable func(prefix string)
+	// Unread, if set, is told each place the source could not read and
+	// went on past, from its workers at once (order.UnreadSink): a run
+	// into a dataset's parts (Router) only.
+	Unread func(listing.Unread)
 }
 
 // Sizes is the object bytes a run emitted (bind.Sizes).
@@ -335,7 +340,7 @@ func (b Bound[P]) sink(env Env, enc *parquetout.Encoder) (order.Sink[P], error) 
 			return nil, err
 		}
 		*enc = r
-		return segSink[P]{r, env.Ordered}, nil // segSink counts its own rows
+		return segSink[P]{r, env.Ordered, env.Unread}, nil // segSink counts its own rows
 	case env.Text != nil:
 		t, err := textout.NewSink(env.Text, b.b.Schema())
 		if err != nil {
@@ -350,8 +355,16 @@ func (b Bound[P]) sink(env Env, enc *parquetout.Encoder) (order.Sink[P], error) 
 // Write, and once listing is done the rest as parallel segments
 // (order.Segmenter), both counted in n when set (progress).
 type segSink[P any] struct {
-	r *parquetout.Router[P]
-	n *atomic.Int64
+	r      *parquetout.Router[P]
+	n      *atomic.Int64
+	unread func(listing.Unread) // Env.Unread
+}
+
+// Unread hands u to Env.Unread, when set.
+func (s segSink[P]) Unread(u listing.Unread) {
+	if s.unread != nil {
+		s.unread(u)
+	}
 }
 
 func (s segSink[P]) Write(ctx context.Context, segs [][]schema.Row[P]) error {

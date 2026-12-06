@@ -33,6 +33,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,7 +51,8 @@ import (
 var (
 	// ErrIncompleteWalk means the reads do not prove the prefix's whole
 	// content: the listing failed, did not reach the end of its scope,
-	// could not read an entry or went on past a place it could not read,
+	// could not read an entry or went on past a place it could not read
+	// (unless Request.AllowUnread, which records the places it located),
 	// or its row counts do not reconcile; a symbolic link's target the
 	// saved listing collected could not be read; or, for a local
 	// directory, a directory above it is absent, not a directory or could
@@ -61,7 +63,7 @@ var (
 	// soundly from this source: it is a listing of another kind of source,
 	// of another bucket or root, or of versions; its metadata tier or
 	// columns are not ones a listing of the source reads here (the names
-	// tier of a local listing among them); a filter, an exclusion or its
+	// tier of a local listing among them); a filter, an exclusion (but its own output, Prepare) or its
 	// scope means a key the refresh does not find need not be gone; or its
 	// manifest is one a reader would refuse.
 	ErrIncompatibleDataset = errors.New("refresh: the listing cannot take a refresh")
@@ -93,11 +95,41 @@ type Request struct {
 	// (command.ListOptions.SortBuffer); rows past it are spilled into
 	// DatasetDir, beside the parts being written. 0 is 128 MiB.
 	SortBuffer int64
+	// AllowUnread writes a listing that went on past places it could not
+	// read as a partial refresh, instead of refusing it with
+	// ErrIncompleteWalk: the walked range records each place's key and
+	// reason in the manifest (reader.RefreshedRange.Unread), or, past
+	// 1,000 places or the manifest's budget for them, their count alone
+	// (UnreadTruncated), and the manifest is of
+	// reader.PartialMetadataVersion. A directory on another device than
+	// the root's (a nested mount), which the listing lists and does not
+	// enter, is recorded the same way with reason
+	// reader.UnreadOtherDevice: not unreadable, but nothing under it is
+	// proven. Emit and Result.Summary see it as an Unread whose Reason
+	// matches listing.ErrOtherDevice. The listing must still reach the end
+	// of the prefix and hand on the key of every entry it counts as
+	// unreadable; a symbolic link's target it could not read, and a
+	// directory above the prefix it could not read, are refused as without
+	// it.
+	AllowUnread bool
+	// AllowOtherDevice (experimental) saves a read whose only shortfall is
+	// directories on another device than the root's (nested mounts), which
+	// the listing lists and does not enter: each is recorded as with
+	// AllowUnread (reason reader.UnreadOtherDevice; manifest of
+	// reader.PartialMetadataVersion), and nothing under it is proven. Any
+	// place the listing could not read refuses the read, with
+	// ErrIncompleteWalk before anything is installed, as with neither
+	// option. With AllowUnread it changes nothing.
+	AllowOtherDevice bool
 	// Emit, which may be nil, receives the entries read, in batches, and
 	// each place the listing could not read in a batch of its own,
-	// serially, from the goroutine that called Prepare; a batch is
-	// borrowed and valid only during the call. An error it returns stops
-	// the preparation, and is returned.
+	// serially (never two calls at once), from the goroutine that called
+	// Prepare, but for places past a bound of 1,024 that the listing met
+	// with no entries between, which come from the listing's worker that
+	// met the last of them. A batch is borrowed and valid only during the
+	// call. An error it returns stops the preparation, and is returned; a
+	// panic in it does the same, returned as an error that says what it
+	// panicked with.
 	Emit func(listing.WalkBatch) error
 }
 
@@ -118,10 +150,20 @@ type Result struct {
 	// local directory are kept.
 	Absent bool
 	// Replaced are the key ranges this call replaced, in key order, each
-	// with the window of the read that restated it, as the manifest
-	// records them. The manifest's extensions.swath.refreshed_ranges holds
-	// these and what earlier refreshes left.
+	// with the window of the read that restated it and, with AllowUnread,
+	// the places it could not read, as the manifest records them. The
+	// manifest's extensions.swath.refreshed_ranges holds these and what
+	// earlier refreshes left.
 	Replaced []reader.RefreshedRange
+	// LeftOut are the listing's own output directories under the prefix
+	// (coverage.own_output_exclusions), by key, which the read left out as
+	// the listing did: neither read nor restated, nor handed to Emit. With
+	// any, Summary is not Complete and its Evidence.Unlocated is nil, since
+	// keys under them were not read, and CompleteButLeftOut reports
+	// whether the read read every other entry under the prefix, as
+	// Summary.Complete would have without them. Experimental.
+	LeftOut            []string
+	CompleteButLeftOut bool
 }
 
 // Prepare lists req.Prefix of req.Source once and writes parts and a
@@ -145,11 +187,18 @@ type Result struct {
 //
 // A listing that does not prove the prefix's whole content, or a
 // directory above a local prefix that cannot be read, is
-// ErrIncompleteWalk. A saved listing in which a key the refresh did not
+// ErrIncompleteWalk; with req.AllowUnread, one that proves all but the
+// places it could not read and located is written, as a partial range. A saved listing in which a key the refresh did not
 // find need not be gone, or whose rows a listing of the source does not
 // reproduce (another source or bucket, versions, a filter, an exclusion,
 // a scope, a tier or column the source does not read, a manifest a reader
-// would refuse), is ErrIncompatibleDataset. A malformed request is
+// would refuse), is ErrIncompatibleDataset. The listing's own output
+// directory (own_output_exclusions) is the exception: a prefix that holds
+// it is read without it, as the listing was, and the walked range is
+// recorded as the ranges around its keys, which stay unproven and keep
+// any rows the snapshot had there; a row the read hands on there is
+// ErrIncompleteWalk; a prefix at or under it is ErrIncompatibleDataset.
+// A malformed request is
 // listing.ErrInvalidRequest, and a source no listing lists is
 // listing.ErrUnsupported. An error Emit returns stops the call and is
 // returned.
@@ -192,7 +241,7 @@ func Prepare(ctx context.Context, req Request) (Result, error) {
 	defer r.st.remove()
 
 	got, err := r.run(ctx)
-	res := Result{Summary: got.summary, Absent: got.absent}
+	res := Result{Summary: got.summary, Absent: got.absent, LeftOut: slices.Clone(r.own), CompleteButLeftOut: got.completeButOwn}
 	if err != nil {
 		return res, err
 	}
@@ -200,6 +249,8 @@ func Prepare(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return res, err
 	}
+	dated[len(dated)-1].gaps = got.gaps // the walked range, last (keyRule.replaced)
+	dated = append(dated[:len(dated)-1], leaveOut(dated[len(dated)-1], r.own, r.rule == entryKeys)...)
 	reps := make([]seekparquet.Replacement, len(got.parts))
 	for i, p := range got.parts {
 		if reps[i], err = r.st.install(p.tmp, p.Part); err != nil {
@@ -208,18 +259,14 @@ func Prepare(ctx context.Context, req Request) (Result, error) {
 	}
 
 	publishedAt := time.Now().UTC().Truncate(time.Microsecond)
-	manifest, err := newVersion(ctx, base, reps, dated, publishedAt)
+	manifest, replaced, err := newVersion(ctx, base, reps, dated, r.rule, publishedAt)
 	if err != nil {
 		return res, err
 	}
 	if res.ManifestSHA256, err = writeManifest(ctx, dir, manifest); err != nil {
 		return res, err
 	}
-	res.PublishedAt = publishedAt
-	for _, d := range dated {
-		res.Replaced = append(res.Replaced, reader.RefreshedRange{StartKey: d.Start, EndKey: d.End,
-			ListingStartedAt: d.Started.UTC().Truncate(time.Microsecond), ListingFinishedAt: d.Finished.UTC().Truncate(time.Microsecond)})
-	}
+	res.PublishedAt, res.Replaced = publishedAt, replaced
 	return res, nil
 }
 
@@ -254,7 +301,11 @@ func admit(ctx context.Context, req Request, lister live.Lister, m reader.Metada
 		return nil, nil, objfile.RedactError(err)
 	}
 	ranges := rule.replaced(prefix)
-	if err := admitCoverage(m.Coverage, l.Report().Coverage.Filters, ranges); err != nil {
+	own, err := admitCoverage(m.Coverage, l.Report().Coverage.Filters, ranges, prefix)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := admitOwnEvidence(m); err != nil {
 		return nil, nil, err
 	}
 
@@ -266,7 +317,8 @@ func admit(ctx context.Context, req Request, lister live.Lister, m reader.Metada
 	if m.Collected != nil {
 		columns = m.Collected.Columns
 	}
-	return &reading{l: l, rule: rule, prefix: prefix, budget: budget, emitter: emitter{emit: req.Emit, local: rule == entryKeys}, links: linksOf(l.Schema(), columns)}, ranges, nil
+	return &reading{l: l, rule: rule, prefix: prefix, own: own, budget: budget, allowUnread: req.AllowUnread, allowOtherDevice: req.AllowOtherDevice,
+		emitter: emitter{emit: req.Emit, local: rule == entryKeys, prefix: prefix, record: req.AllowUnread || req.AllowOtherDevice}, links: linksOf(l.Schema(), columns)}, ranges, nil
 }
 
 // check refuses a malformed request with listing.ErrInvalidRequest, before

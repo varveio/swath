@@ -40,7 +40,9 @@ type Evidence struct {
 	// a walk that returns an error, and an unknown Lookup, have nil. An
 	// inventory's is a count only when its manifest proves the listing
 	// reached the end of its scope and records no filter and no exclusion:
-	// then it is the manifest's count of unreadable entries. Anything else
+	// then it is the manifest's count of unreadable entries, or 0 when the
+	// manifest records the place of each (coverage.unread), where a
+	// question about a key at or under one is unknown. Anything else
 	// makes it nil, never a lower count: a listing that stopped early, a
 	// filter (an include pattern, a size or time bound, a local option that
 	// leaves entries out), an exclusion, or a coverage member the manifest
@@ -57,8 +59,9 @@ type Evidence struct {
 // stat. What lies at or under Key may be missing from the walk; everything
 // else in its scope that it finished was read. Not following a symbolic
 // link is policy, never an Unread. An object store's walk has none: a
-// listing error ends it. An inventory's has none either: its listing's
-// gaps are unlocated (Evidence.Unlocated).
+// listing error ends it. An inventory's has only the places a partial
+// refresh of it recorded; its listing's own gaps are unlocated
+// (Evidence.Unlocated).
 type Unread struct {
 	// Key is the directory's or entry's key.
 	Key []byte

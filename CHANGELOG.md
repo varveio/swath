@@ -7,6 +7,47 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- `refresh.Request.AllowUnread` (experimental) saves a refresh whose listing went on past places it could not
+  read, such as folders the system refuses to open, or directories on another device it did not enter, such as
+  nested mounts, instead of failing with `ErrIncompleteWalk`. The walked
+  range records each place's key and reason class (`other_device` for a mount, kept out of the `unreadable` count) in `extensions.swath.refreshed_ranges[].unread`, or past
+  1,000 places or the manifest's budget their count alone (`unread_truncated`, `unreadable`), and the manifest
+  is of `extensions.swath.version` 2, which readers of version 1 alone refuse; a manifest with no partial range
+  stays at version 1. `reader` reads both versions (`Metadata.Version`, `RefreshedRange.Unread`,
+  `UnreadTruncated`, `Unreadable`, `Partial`, `Unread.Covers`). The inventory view proves nothing at or under a
+  recorded place: a lookup there is unknown with the place's class, a walk hands the places on as `Unread`, and
+  `view.Inventory.Gaps` lists the places that bear on a key or prefix. `swath show` reads such a snapshot
+  and calls it partial, and `swath du --from-dataset` of it says partial and exits 3. `Request.AllowOtherDevice` records off-device directories alone, refusing any
+  unread place before installing anything. `Gaps.UnlocatedOtherDevice` marks a truncated range whose `unreadable`
+  is 0 (only mounts), or such a listing's own truncated places outside every refreshed range, which `Gaps.Unlocated`
+  leaves out. A place the reader would refuse is recorded as its range's count alone. Without either option a refresh is refused as before; an
+  unreadable entry not located and a missing symlink target are refused either way
+  ([partial refreshed ranges](docs/format/swath-metadata.md#partial-refreshed-ranges)).
+
+- A listing written to a dataset records where it could not read beside its count: `coverage.unread`, a key-ordered
+  list of places in the form of a refreshed range's (`other_device` for a nested mount the listing did not enter),
+  or past 1,000 places, a byte budget, a place not located or one the reader would refuse (the root's own),
+  `unread_truncated`, and `unread_recorded: true` (`Coverage.UnreadRecorded`), none included; `Located` requires it, so
+  an older listing kept to one filesystem, which recorded no nested mount, reads its keys as `Gaps.UnlocatedOtherDevice`.
+  A version 1 manifest carries it: a
+  reader that ignores it keeps the count unlocated. `reader.Coverage` reads it (`Unread`, `UnreadTruncated`,
+  `Located`, which also requires no filter but `one_file_system` and no exclusion but the listing's own output,
+  `own_output_exclusions`), and the inventory view proves the rest of the listing's scope: a key outside every place is absent as
+  in a complete listing, one at or under a place unknown with its class, `Gaps` names the places and its `Unlocated`
+  is false; `Gaps.Excluded` names the exclusions bearing on a question, which stay unproven and are not counted as
+  unreadable. A later refresh proves its own keys under a place and carries the list unchanged; older listings, and
+  listings past the bound, read as before ([coverage](docs/format/swath-metadata.md#coverage)).
+
+- `refresh.Prepare` admits a prefix that holds the listing's own output directory (`own_output_exclusions`),
+  which it refused as an exclusion it would restate. The read leaves the directory out as the listing did, by its
+  key; the walked range is recorded as the ranges around it, so its keys stay unproven, keep whatever rows the
+  snapshot had and stay in `Gaps.Excluded`. A row handed on there, at its name with or without `/`, is
+  `ErrIncompleteWalk`; a prefix at or under it, a base whose refreshed ranges hold its keys, and any other exclusion
+  a refresh would restate are `ErrIncompatibleDataset`. Such a read's `Result.Summary` is not `Complete` and its
+  `Evidence.Unlocated` is nil; `Result.LeftOut` names the directories and `Result.CompleteButLeftOut` says whether
+  every other entry was read (experimental). A count alone split around the directory keeps only a known 0 on each
+  piece.
+
 - A macOS walk of `/` warns once when it opens `System/Volumes/Data/`: firmlinks reach the Data volume
   twice, so `swath du` counts it twice. The warning names the cause and the commands to size each volume,
   and the report records `firmlinks_counted_twice`. Excluding Data or stopping at it with `-x` does not warn (#676).
@@ -92,9 +133,10 @@ Notable changes per release. The human summary of the current release is in the
   number, so `swath du` counts a hard-linked file once, as on Linux and macOS, and says so (`links_once`), and a
   dataset records the tier (`collected.metadata`: `links`). It opens each entry through a handle for its
   attributes, never following a link or junction, which also makes every name's length and space on disk
-  current; it costs an open per entry, so the default `stat` tier is unchanged and opens no file. An entry it
-  cannot open, or that another file has replaced since the directory was read, is listed with the directory
-  listing's figures and null `nlink` and `dev`. Owner (`uid`) stays null. At that tier the run report's
+  current; it costs an open per entry, which the default `stat` tier does not make. An entry it cannot open or
+  read (denied, or pending deletion), or that another file has replaced since the directory was read, is left out
+  and unreadable, so `swath list` exits 3, as an entry whose stat fails on Linux and macOS; one that is gone has
+  vanished. Owner (`uid`) stays null. At that tier the run report's
   `entry_handles` counts the handles opened, by kind and failure (#364).
 - Package `github.com/varveio/swath/reader/du/tree` (experimental) draws the view `swath du` shows on a terminal,
   for a program that embeds Swath: `Select` chooses the rows from the totals the program holds (a `Tree` of
@@ -187,6 +229,21 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Changed
 
+- On Windows the default (stat) metadata tier records each row's `dev`: the serial number of the volume the entry
+  is stored on, the value `--metadata links` gives. It is read once per directory, through the handle the listing
+  enumerates with, with no call per file. A junction, volume mount point or symbolic link has its own volume's,
+  never its target's; neither tier compares it or enters such an entry, so `-x` is unchanged. `nlink` stays null
+  at the stat tier, so `swath du` still counts every name of a hard-linked file there. A refresh of a listing an
+  earlier version made at the stat tier fills `dev` only in the rows it restates; the others keep it null.
+- A local walk that could not open a directory on its way down to one it lists, past the descriptors it keeps,
+  reports the directory it could not open as the `Unread` place, not the one below it it was going to list. A
+  directory above the walk's own prefix is still reported as the prefix, and a refresh refuses such a read.
+- `refresh.Request.Emit` holds at most 1,024 unread places for the next batch of entries: past that, the listing
+  worker that met the last one hands them to `Emit` itself, so a read that meets a great many places and lists no
+  rows no longer keeps them all. Calls still never overlap, but such a batch comes from a worker rather than the
+  goroutine that called `Prepare`, and an error `Emit` returns there ends the listing. A panic in `Emit`, on any
+  goroutine, now ends the preparation as an error does and is returned as one, rather than unwinding the order
+  stage's drainer and leaving its workers running.
 - Release packaging: `swath-VERSION-OS-ARCH` archives now hold `swath` alone;
   `swath-tools-VERSION-OS-ARCH` archives hold `swath-s3check` and `swath-replay`. Each set carries its own
   third-party notices; both are checksummed, signed and attested with one release-wide SPDX SBOM.
