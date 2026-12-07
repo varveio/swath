@@ -17,7 +17,7 @@ On 2026-11-16, build `a07cba64` totaled 477,714 objects (697 TiB) in 3.5 seconds
 
 ## Install and try
 
-[Install Swath 0.4.0](docs/install.md) with [Homebrew](docs/install.md#homebrew) or a release archive for
+[Install Swath](docs/install.md) with [Homebrew](docs/install.md#homebrew) or a release archive for
 [Linux](docs/install.md#linux), [macOS](docs/install.md#macos) or [Windows](docs/install.md#windows).
 You can also [run the container image](docs/guide/run-the-container.md) or [build a particular revision](docs/guide/build-from-source.md).
 Swath is pre-1.0. Flags and schemas can change between releases.
@@ -42,7 +42,7 @@ With Docker, `-t` gives Swath a terminal to draw the view on.
 
 <!-- docker-hero:begin -->
 ```bash
-docker run --rm -t ghcr.io/varveio/swath:0.4.0 du s3://1000genomes --anonymous --s3-region us-east-1
+docker run --rm -t ghcr.io/varveio/swath:latest du s3://1000genomes --anonymous --s3-region us-east-1
 ```
 <!-- docker-hero:end -->
 
@@ -90,7 +90,7 @@ The [field guide](https://swath.varve.io/field-guide/) follows the 2026-11-15 NO
 - [Run a large listing](docs/running.md), including stopping and resuming.
 - [Choose a source](docs/sources/README.md): Amazon S3 and S3-compatible stores, Google Cloud Storage, Azure Blob Storage, Vercel Blob, and local or mounted filesystems.
 - [Use Swath from Go](docs/library.md). The experimental `github.com/varveio/swath/source` package opens a directory or an address with the providers you import. Page, look up and walk entries within your process.
-- [Check an S3 implementation’s listing](docs/sources/s3check.md) with `swath-s3check` in the `swath-tools` archives from 0.5.0-rc.2.
+- [Check an S3 implementation’s listing](docs/sources/s3check.md) with `swath-s3check` in the `swath-tools` release archives.
 
 To work on Swath, read the [contributor documentation](docs/internals/README.md) and
 [CONTRIBUTING.md](CONTRIBUTING.md). [Apache-2.0](LICENSE); Swath is by [Varve](https://varve.io).

@@ -135,7 +135,7 @@ aws --endpoint-url "$ENDPOINT" s3api create-bucket --bucket vbkt
 aws --endpoint-url "$ENDPOINT" s3api put-bucket-versioning --bucket vbkt \
   --versioning-configuration Status=Enabled`
 	samples := map[string]string{
-		"source-install": block("sh", []string{"go install github.com/varveio/swath/cmd/swath-s3check@v0.5.0-rc.2"}),
+		"source-install": block("sh", []string{"go install github.com/varveio/swath/cmd/swath-s3check@latest"}),
 		"make-buckets":   block("sh", []string{buckets}),
 		"iam-policy":     block("json", []string{strings.TrimSuffix(string(policy), "\n")}),
 		"run-command":    block("sh", []string{command}),

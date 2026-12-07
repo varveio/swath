@@ -10,11 +10,13 @@ Install Git and Go. Check the revision’s `go.mod` for its minimum and preferre
 
 ## 1. Choose the revision
 
-Clone the [Swath repository](https://github.com/varveio/swath) and enter its top-level directory. Check out the desired tag or commit. To build the offered release, select the tag `v0.4.0`. Start from a clean checkout if you need to reproduce a revision.
+Clone the [Swath repository](https://github.com/varveio/swath) and enter its top-level directory. Check out the desired tag or commit. The commands below select the newest release tag. Start from a clean checkout if you need to reproduce a revision.
 
 <!-- clone-release:begin -->
 ```sh
-git clone https://github.com/varveio/swath.git && cd swath && git checkout v0.4.0
+git clone https://github.com/varveio/swath.git && cd swath
+tag=$(git tag --list 'v*' --sort=-version:refname | grep -v -- -rc | head -n 1)
+git checkout "$tag"
 ```
 <!-- clone-release:end -->
 
@@ -29,7 +31,7 @@ The following command writes or replaces the executable named `swath` in the che
 ```
 <!-- build-lister:end -->
 
-To reproduce the release version stamp from the `v0.4.0` checkout, run `SWATH_VERSION=0.4.0 ./build.sh`.
+To reproduce the release version stamp from that checkout, run `SWATH_VERSION=${tag#v} ./build.sh`.
 
 Go uses `TMPDIR` for working files (normally `/tmp` on Linux). If a small temporary filesystem fills and the build reports `no space left on device`, choose an existing writable directory on a disk with a few GB free. Set `TMPDIR` to that directory and `GOCACHE` to a cache directory on the same disk, then repeat the build.
 
@@ -44,7 +46,7 @@ On Linux and macOS this copies the lister into your personal binary directory, r
 mkdir -p "$HOME/.local/bin" && install -m 755 swath "$HOME/.local/bin/swath"
 ```
 
-For module releases after 0.4.0, Go also supports installing `github.com/varveio/swath/cmd/swath@VERSION` with `go install`. Substitute the exact tag including its leading `v`. Build 0.4.0 from its checkout because its module replaces `reader` and `objfile` with local paths, which the versioned install refuses. [Module versioning](../../RELEASING.md#versioning)
+Go can also install the latest release with `go install github.com/varveio/swath/cmd/swath@latest`. For another release, replace `latest` with its exact tag, including the leading `v`. [Module versioning](../../RELEASING.md#versioning)
 
 ## Check it worked
 

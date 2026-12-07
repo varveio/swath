@@ -9,13 +9,13 @@ Use two disposable buckets to find out whether a client can trust the keys, orde
 
 ## Before you begin
 
-The checker first shipped in the 0.5.0-rc.2 tools archive. Choose `swath-tools-VERSION-OS-ARCH.tar.gz` on Linux or macOS, or `swath-tools-VERSION-windows-ARCH.zip` on Windows. Stable 0.4.0 predates the checker. Extract the verified tarball on Linux or macOS, or the ZIP containing `swath-s3check.exe` on Windows. It also carries `swath-replay`, `LICENSE`, `NOTICE` and third-party notices. There is no checker image. [Install a release](../install.md#install-a-release) · [Verify the download](../guide/verify-a-download.md#verify-the-download)
+The checker ships in the release’s tools archive. Choose `swath-tools_OS_ARCH.tar.gz` on Linux or macOS, or `swath-tools_windows_ARCH.zip` on Windows. Extract the verified tarball on Linux or macOS, or the ZIP containing `swath-s3check.exe` on Windows. It also carries `swath-replay`, `LICENSE`, `NOTICE` and third-party notices. There is no checker image. [Install a release](../install.md#install-a-release) · [Verify the download](../guide/verify-a-download.md#verify-the-download)
 
-For a source install, choose the module tag you want. Go installs the checker in `GOBIN` (by default, `bin` under `GOPATH`). Use that binary’s path in the commands below.
+For a source install, Go installs the latest release. Replace `latest` with a tag to choose another. Go installs the checker in `GOBIN` (by default, `bin` under `GOPATH`). Use that binary’s path in the commands below.
 
 <!-- sample:source-install:begin -->
 ```sh
-go install github.com/varveio/swath/cmd/swath-s3check@v0.5.0-rc.2
+go install github.com/varveio/swath/cmd/swath-s3check@latest
 ```
 <!-- sample:source-install:end -->
 

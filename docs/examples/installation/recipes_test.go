@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package installation checks the install pages' release and build examples that
-// need the checkout, a versioned workflow identity or the docs job's Docker engine.
+// need the checkout, the release workflow identity or the docs job's Docker engine.
 package installation
 
 import (
@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -73,16 +74,34 @@ func run(t *testing.T, dir string, env []string, args ...string) string {
 	return string(b)
 }
 
+// The pages download the latest release, so they name no version. A signature
+// must still come from the release workflow run for a final release tag.
+const (
+	latest          = "https://github.com/varveio/swath/releases/latest/download"
+	latestImage     = "ghcr.io/varveio/swath:latest"
+	releaseIdentity = `^https://github\.com/varveio/swath/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$`
+)
+
 func TestDocsReleaseVerification(t *testing.T) {
 	repo := filepath.Dir(docs.Path(t, "."))
-	var channel struct{ Version string }
-	if err := json.Unmarshal([]byte(read(t, filepath.Join(repo, "site/static/data/channel.json"))), &channel); err != nil {
-		t.Fatal(err)
+	identity := regexp.MustCompile(releaseIdentity)
+	for name, want := range map[string]bool{
+		"https://github.com/varveio/swath/.github/workflows/release.yml@refs/tags/v0.6.0":      true,
+		"https://github.com/varveio/swath/.github/workflows/release.yml@refs/tags/v12.3.45":    true,
+		"https://github.com/varveio/swath/.github/workflows/release.yml@refs/tags/v0.6.0-rc.1": false,
+		"https://github.com/varveio/swath/.github/workflows/release.yml@refs/heads/main":       false,
+		"https://github.com/varveio/swath/.github/workflows/ci.yml@refs/tags/v0.6.0":           false,
+		"https://github.com/varveio/swathx/.github/workflows/release.yml@refs/tags/v0.6.0":     false,
+		"https://github.com/varveio/swath/.github/workflows/release.yml@refs/tags/v0.6.0/x":    false,
+	} {
+		if identity.MatchString(name) != want {
+			t.Fatalf("release identity %s: want match %v", name, want)
+		}
 	}
-	// Expand the release maintainer's tested commands for the selected channel.
+	// Expand the release maintainer's tested commands with the latest-release identity.
 	// Flatten shell continuations so the same command also works in PowerShell.
 	recipe := strings.ReplaceAll(read(t, filepath.Join(repo, "RELEASING.md")), " \\\n  ", " ")
-	for _, line := range []string{"TAG=v" + channel.Version, `IDENTITY="https://github.com/varveio/swath/.github/workflows/release.yml@refs/tags/${TAG}"`, "ISSUER=https://token.actions.githubusercontent.com"} {
+	for _, line := range []string{`IDENTITY="https://github.com/varveio/swath/.github/workflows/release.yml@refs/tags/${TAG}"`, "ISSUER=https://token.actions.githubusercontent.com"} {
 		if !strings.Contains(recipe, "\n"+line+"\n") {
 			t.Fatalf("release recipe no longer defines %s", line)
 		}
@@ -98,23 +117,28 @@ func TestDocsReleaseVerification(t *testing.T) {
 	}
 
 	const page = "guide/verify-a-download.md"
-	identity := "https://github.com/varveio/swath/.github/workflows/release.yml@refs/tags/v" + channel.Version
-	archive := "swath-" + channel.Version + "-linux-amd64.tar.gz"
-	for marker, prefix := range map[string]string{
-		"release-signature": "cosign verify-blob ", "release-attestation": "gh attestation verify " + archive + " ",
+	const archive = "swath_linux_amd64.tar.gz"
+	quoted := "'" + releaseIdentity + "'"
+	// The recipe's checksum-list attestation stands in for the archive's.
+	for marker, tc := range map[string]struct{ prefix, flag, regex, subject string }{
+		"release-signature":   {"cosign verify-blob ", "--certificate-identity", "--certificate-identity-regexp", ""},
+		"release-attestation": {"gh attestation verify SHA256SUMS ", "--cert-identity", "--cert-identity-regex", " SHA256SUMS "},
 	} {
-		_, tail, ok := strings.Cut(recipe, "\n"+prefix)
+		_, tail, ok := strings.Cut(recipe, "\n"+tc.prefix)
 		if !ok {
-			t.Fatalf("missing release recipe %q", prefix)
+			t.Fatalf("missing release recipe %q", tc.prefix)
 		}
 		line, _, _ := strings.Cut(tail, "\n")
-		want := strings.NewReplacer(`"$IDENTITY"`, identity, `"$ISSUER"`, "https://token.actions.githubusercontent.com", archive, `"$archive"`).Replace(prefix+line) + "\n"
+		want := strings.NewReplacer(tc.flag+` "$IDENTITY"`, tc.regex+" "+quoted, `"$ISSUER"`, "https://token.actions.githubusercontent.com").Replace(tc.prefix+line) + "\n"
+		if tc.subject != "" {
+			want = strings.Replace(want, tc.subject, ` "$archive" `, 1)
+		}
 		if got := block(t, page, marker); got != want {
 			t.Fatalf("%s: want release command\n%s\ngot\n%s", marker, want, got)
 		}
 	}
 
-	url := "https://github.com/varveio/swath/releases/download/v" + channel.Version
+	url := latest
 	download := "curl -fLO " + url + "/"
 	for _, tc := range []struct{ page, want string }{
 		{"install.md", download + archive + "\n"},
@@ -125,7 +149,7 @@ func TestDocsReleaseVerification(t *testing.T) {
 		}
 	}
 
-	image := "ghcr.io/varveio/swath:" + channel.Version
+	image := latestImage
 	if got, want := block(t, "guide/run-the-container.md", "container-pull"), "docker pull "+image+"\n"; got != want {
 		t.Fatalf("image pull: want %q, got %q", want, got)
 	}
@@ -134,12 +158,18 @@ func TestDocsReleaseVerification(t *testing.T) {
 	if got, want := block(t, readme, "docker-hero"), "docker run --rm -t "+image+" "+hero; got != want {
 		t.Fatalf("Docker hero command: want %q, got %q", want, got)
 	}
-	if got, want := block(t, "guide/build-from-source.md", "clone-release"), "git clone https://github.com/varveio/swath.git && cd swath && git checkout v"+channel.Version+"\n"; got != want {
-		t.Fatalf("release checkout: want %q, got %q", want, got)
+	const clone = "git clone https://github.com/varveio/swath.git && cd swath\n" +
+		"tag=$(git tag --list 'v*' --sort=-version:refname | grep -v -- -rc | head -n 1)\n" +
+		"git checkout \"$tag\"\n"
+	if got := block(t, "guide/build-from-source.md", "clone-release"); got != clone {
+		t.Fatalf("release checkout: want %q, got %q", clone, got)
+	}
+	if got, want := block(t, "install.md", "installed-version"), "swath --version\n"; got != want {
+		t.Fatalf("installed version: want %q, got %q", want, got)
 	}
 	// Check the public URL and filenames even on platforms without PowerShell.
 	body := block(t, page, "windows-download")
-	winArchive := "swath-" + channel.Version + "-windows-amd64.zip"
+	const winArchive = "swath_windows_amd64.zip"
 	downloadFiles, ok := strings.CutPrefix(body, fmt.Sprintf("$Url = %q\n", url))
 	if !ok || strings.Contains(downloadFiles, url) {
 		t.Fatal("Windows download must set the release URL once in the initial $Url assignment")
@@ -204,19 +234,17 @@ func TestDocsWindowsInstall(t *testing.T) {
 	dir := t.TempDir()
 	appData := filepath.Join(dir, "redirected app data")
 	env := []string{"LOCALAPPDATA=" + appData}
-	const release = "swath-0.4.0-windows-amd64"
-	if err := os.Mkdir(filepath.Join(dir, release), 0700); err != nil {
-		t.Fatal(err)
-	}
-	exe := filepath.Join(dir, release, "swath.exe")
+	// The flat archive holds swath.exe at its root, named for this runner's architecture.
+	archive := "swath_windows_" + runtime.GOARCH + ".zip"
+	exe := filepath.Join(dir, "swath.exe")
 	build := exec.CommandContext(t.Context(), "go", "build", "-o", exe, "./cmd/swath")
 	build.Dir = filepath.Dir(docs.Path(t, "."))
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build archive fixture: %v: %s", err, out)
 	}
 	contents := read(t, exe)
-	run(t, dir, env, "pwsh", "-NoProfile", "-Command", "$ErrorActionPreference='Stop'; Compress-Archive "+release+" "+release+".zip")
-	if err := os.RemoveAll(filepath.Join(dir, release)); err != nil {
+	run(t, dir, env, "pwsh", "-NoProfile", "-Command", "$ErrorActionPreference='Stop'; Compress-Archive swath.exe "+archive)
+	if err := os.Remove(exe); err != nil {
 		t.Fatal(err)
 	}
 	run(t, dir, env, "pwsh", "-NoProfile", "-Command", body)
@@ -324,7 +352,7 @@ func checkContainer(t *testing.T, bin string) {
 		`tar cf - opt | docker image import --change 'ENTRYPOINT ["/opt/swath/swath"]' --change 'USER 65532:65532' -`))
 	defer run(t, dir, env, "docker", "image", "rm", id)
 	const page = "guide/run-the-container.md"
-	const releaseImage = "ghcr.io/varveio/swath:0.4.0"
+	const releaseImage = latestImage
 	pin := block(t, page, "container-pin")
 	if strings.Count(pin, releaseImage) != 1 {
 		t.Fatalf("image selection must name %s", releaseImage)

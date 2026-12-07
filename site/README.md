@@ -55,8 +55,7 @@ The same three commands run in CI and gate the deploy. The build fails on a dead
 checks then verify, over the built tree, that site-local links, assets and fragments resolve; that links into
 this repository name files and headings that exist on `main`; that no contributor page is published; that
 the public spelling and naming rules in [`docs/style.md`](../docs/style.md) hold across the site and the
-current documentation; that the version the home page offers matches `data/channel.json` and every container
-image tag on the site; and a small set of accessibility smoke tests.
+current documentation; that every container image tag on the site is `latest`; and a small set of accessibility smoke tests.
 
 To work on the pages with live reload, run `npm ci && npx vitepress dev` in this directory.
 
@@ -140,11 +139,9 @@ the file lands in the site and what the page references) and run
 
 ## Releasing a new version
 
-`static/data/channel.json` names the version the site offers: `{"channel": "release", "version": "X.Y.Z"}`
-while the documentation describes a release, `{"channel": "main", "version": "X.Y.Z-rc.N"}` while it describes
-`main` ahead of one. Update it together with the "The newest published build is Swath X, ..." sentence on the
-home page and in `docs/install.md`, the image tags in `docs/install.md` and the release's heading in
-[`CHANGELOG.md`](../CHANGELOG.md). The channel check requires that sentence on both pages and fails while any
-of them disagree, and on the release channel it also fails unless the version is the newest released version
-in the changelog. On the main channel every page must carry the development-docs notice: set
+A release needs no page edit. The pages name no release version: their links download the fixed archive
+names from `releases/latest/download`, and the container examples use `ghcr.io/varveio/swath:latest`.
+`static/data/channel.json` holds only the channel: `{"channel": "release"}` while the documentation describes
+the latest release, `{"channel": "main"}` while it describes `main` ahead of one. The channel check fails on
+an image tag other than `latest`. On the main channel every page must carry the development-docs notice: set
 `DEV_DOCS_NOTICE` in `.vitepress/config.mts` to its text then, and back to `false` once the release is out.
