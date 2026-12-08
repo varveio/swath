@@ -231,7 +231,9 @@ do not repair the published candidate by hand.
    [`docs/ops/dev/RELEASE_NOTES.md`](docs/ops/dev/RELEASE_NOTES.md): replace the version
    in its title, fill all three sections, and commit it through a pull request. Lead with
    what users will notice, then the evidence for the release and its honest limits. The
-   release recipes and workflow reject an untouched or incomplete template.
+   release recipes and workflow reject an untouched or incomplete template. In the same
+   pull request, rename `## Unreleased` in [`CHANGELOG.md`](CHANGELOG.md) to the version,
+   as `## X.Y.Z`, and start an empty `## Unreleased` above it.
 2. Make sure `main` is green and you are on a clean checkout of `main` at the commit you
    want to release, with that commit already on `origin/main`.
 3. Tag the release and push the tag, which starts the release pipeline:
