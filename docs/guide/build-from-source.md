@@ -10,11 +10,11 @@ Install Git and Go. Check the revision’s `go.mod` for its minimum and preferre
 
 ## 1. Choose the revision
 
-Clone the [Swath repository](https://github.com/varveio/swath) and enter its top-level directory. Check out the desired tag or commit. To build the offered release, select the tag `v0.4.0`. Start from a clean checkout if you need to reproduce a revision.
+Clone the [Swath repository](https://github.com/varveio/swath) and enter its top-level directory. Check out the desired tag or commit. To build the offered release, select the tag `v0.5.0`. Start from a clean checkout if you need to reproduce a revision.
 
 <!-- clone-release:begin -->
 ```sh
-git clone https://github.com/varveio/swath.git && cd swath && git checkout v0.4.0
+git clone https://github.com/varveio/swath.git && cd swath && git checkout v0.5.0
 ```
 <!-- clone-release:end -->
 
@@ -29,7 +29,7 @@ The following command writes or replaces the executable named `swath` in the che
 ```
 <!-- build-lister:end -->
 
-To reproduce the release version stamp from the `v0.4.0` checkout, run `SWATH_VERSION=0.4.0 ./build.sh`.
+To reproduce the release version stamp from the `v0.5.0` checkout, run `SWATH_VERSION=0.5.0 ./build.sh`.
 
 Go uses `TMPDIR` for working files (normally `/tmp` on Linux). If a small temporary filesystem fills and the build reports `no space left on device`, choose an existing writable directory on a disk with a few GB free. Set `TMPDIR` to that directory and `GOCACHE` to a cache directory on the same disk, then repeat the build.
 

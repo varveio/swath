@@ -3,7 +3,7 @@
 Notable changes per release. The human summary of the current release is in the
 [release notes](docs/ops/dev/RELEASE_NOTES.md).
 
-## Unreleased
+## 0.5.0
 
 ### Added
 
