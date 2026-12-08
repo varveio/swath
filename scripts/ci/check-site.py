@@ -18,8 +18,8 @@ Six checks, each independently runnable with `--only`:
                referenced by a page, and, when present in the checked tree, intact
   terminology  the public spelling and naming rules in docs/style.md, over the site
                and the current documentation -- not over code or dated evidence notes
-  channel      the version the home page offers matches the channel record (and, on the
-               release channel, the newest released version), image tags name it, and
+  channel      the channel record names a channel, container image tags are `latest` (the
+               pages name no release version, so a release needs no page edit), and
                while the record names the main channel every page but a run report
                carries the development-docs notice
   metadata     every page has a distinct title, a description and, but for a run report,
@@ -163,16 +163,12 @@ A11Y_CLIENT_RENDERED = {"404.html"}
 # --------------------------------------------------------------------------------------
 # Release-channel rules
 # --------------------------------------------------------------------------------------
-# Sentences in which a page declares which Swath it offers: "The newest published build is
-# Swath X, ...", beside the note that the pages describe the upcoming release. Every one of them,
-# on every page, must name the version in data/channel.json (source: site/static/data/channel.json),
-# as must every container image tag, so the home page and the install page cannot drift apart.
-VERSION_DECLARATIONS = [
-    re.compile(r"The newest published build is Swath ([\w.+-]+?),(?=\s)"),
-]
-
-# The pages that must always carry one, so the declaration cannot simply be deleted.
-VERSION_DECLARATION_REQUIRED_ON = ("index.html", "docs/install.html")
+# The pages offer the latest release and name no release version, so a release needs no page
+# edit. data/channel.json (source: site/static/data/channel.json) says only whether the pages
+# describe the latest release or main ahead of one. A container image in an example uses the
+# `latest` tag, which moves with each final release; a page that pins a run uses the image ID or
+# digest it resolved, as the container guide does.
+IMAGE_TAG = "latest"
 
 # Run reports: pages tools/explainer renders from one run's trace, served from site/static/runs/ as
 # generated. They carry their own title, description, landmark and skip link, but not what only the
@@ -550,42 +546,17 @@ def check_terminology(repo: Path, pages: list[Page]) -> list[str]:
     return failures
 
 
-def newest_released_version(repo: Path) -> str | None:
-    for line in (repo / "CHANGELOG.md").read_text(encoding="utf-8").splitlines():
-        m = re.match(r"^##\s+(\d+\.\d+\.\d+(?:-[\w.]+)?)\b", line)
-        if m:
-            return m.group(1)
-    return None
-
-
-def check_channel(site: Path, pages: list[Page], repo: Path) -> list[str]:
+def check_channel(site: Path, pages: list[Page]) -> list[str]:
     failures: list[str] = []
     record = site / "data" / "channel.json"
     if not record.exists():
-        return [f"{record} is missing: the site must declare its channel and version"]
+        return [f"{record} is missing: the site must declare its channel"]
     channel = json.loads(record.read_text(encoding="utf-8"))
     name = channel.get("channel")
-    version = channel.get("version")
     if name not in ("release", "main"):
         failures.append(f"data/channel.json: channel {name!r} must be 'release' or 'main'")
-    if not isinstance(version, str) or not version:
-        return failures + ["data/channel.json: version must be a non-empty string"]
-
-    present = {p.rel for p in pages}
-    missing = [rel for rel in VERSION_DECLARATION_REQUIRED_ON if rel not in present]
-    if missing:
-        return failures + [f"{rel} is missing from the site tree" for rel in missing]
-
-    for page in pages:
-        declared = [m for pattern in VERSION_DECLARATIONS
-                    for m in pattern.findall(page.visible)]
-        if page.rel in VERSION_DECLARATION_REQUIRED_ON and not declared:
-            failures.append(
-                f"{page.rel}: no line declaring which swath version the site documents")
-        for shown in declared:
-            if shown != version:
-                failures.append(
-                    f"{page.rel}: declares swath {shown} but data/channel.json says {version}")
+    if set(channel) != {"channel"}:
+        failures.append("data/channel.json: holds only the channel; the pages name no release version")
 
     # While the site documents main ahead of a release, every page says so
     # (DEV_DOCS_NOTICE in site/.vitepress/config.mts).
@@ -596,27 +567,13 @@ def check_channel(site: Path, pages: list[Page], repo: Path) -> list[str]:
                 failures.append(f"{page.rel}: no development-docs notice, but data/channel.json "
                                 f"names the main channel")
 
-    if name == "release":
-        released = newest_released_version(repo)
-        if released is None:
-            failures.append("CHANGELOG.md: no released version heading to compare against")
-        elif released != version:
-            failures.append(
-                f"data/channel.json: release channel pinned to {version} but the newest "
-                f"release in CHANGELOG.md is {released}")
-        if "-SNAPSHOT" in version or "-rc." in version:
-            failures.append(
-                f"data/channel.json: {version} is not a release version for a release channel")
-
-    # Runnable container examples must name the version the site offers, never a tag that
-    # moves under the reader.
+    # A version tag in an example would go stale with the next release.
     tag_pattern = re.compile(r"ghcr\.io/varveio/swath(?:-replay)?:([\w.\-]+)")
     for page in pages:
-        for tag in set(tag_pattern.findall(page.text)):
-            if tag != version:
+        for tag in sorted(set(tag_pattern.findall(page.text))):
+            if tag != IMAGE_TAG:
                 failures.append(
-                    f"{page.rel}: image tag ghcr.io/varveio/swath:{tag} does not match the "
-                    f"version {version} in data/channel.json")
+                    f"{page.rel}: image tag {tag!r} names a release; use :{IMAGE_TAG}")
     return failures
 
 
@@ -773,7 +730,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     if "terminology" in selected:
         results["terminology"] = check_terminology(repo, pages)
     if "channel" in selected:
-        results["channel"] = check_channel(site, pages, repo)
+        results["channel"] = check_channel(site, pages)
     if "metadata" in selected:
         results["metadata"] = check_metadata(site, pages)
     if "a11y" in selected:

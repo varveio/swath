@@ -4,40 +4,27 @@
       "id": "linux-install",
       "fixture": "empty",
       "requires": "linux",
-      "setup": "arch=$(uname -m | sed \"s/x86_64/amd64/; s/aarch64/arm64/\")\nrelease=\"swath-0.4.0-linux-$arch\"\nmkdir -p \"stage/$release\"\ncp \"$(command -v swath)\" \"stage/$release/swath\"\ntar -C stage -czf \"$release.tar.gz\" \"$release\"\nln -s \"$HOME/.local\" installed",
+      "setup": "arch=$(uname -m | sed \"s/x86_64/amd64/; s/aarch64/arm64/\")\ncp \"$(command -v swath)\" swath\nprintf \"license\\n\" > LICENSE\ntar -czf \"swath_linux_$arch.tar.gz\" LICENSE swath\nrm LICENSE swath\nln -s \"$HOME/.local\" installed",
       "exists": "installed/bin/swath"
     },
     {
       "id": "mac-install",
       "fixture": "empty",
       "requires": "darwin",
-      "setup": "arch=$(uname -m | sed \"s/x86_64/amd64/; s/aarch64/arm64/\")\nrelease=\"swath-0.4.0-darwin-$arch\"\nmkdir -p \"stage/$release\"\ncp \"$(command -v swath)\" \"stage/$release/swath\"\ntar -C stage -czf \"$release.tar.gz\" \"$release\"\nln -s \"$HOME/.local\" installed",
-      "exists": "installed/bin/swath",
-      "carry": [
-        "release"
-      ]
-    },
-    {
-      "id": "mac-quarantine",
-      "fixture": "continue",
-      "requires": "darwin",
-      "setup": "arch=$(uname -m | sed s/x86_64/amd64/)\nxattr -w com.apple.quarantine \"0081;00000000;Fixture;\" \"swath-0.4.0-darwin-$arch/swath\"",
+      "setup": "arch=$(uname -m | sed \"s/x86_64/amd64/; s/aarch64/arm64/\")\ncp \"$(command -v swath)\" swath\nprintf \"license\\n\" > LICENSE\ntar -czf \"swath_darwin_$arch.tar.gz\" LICENSE swath\nrm LICENSE swath\nln -s \"$HOME/.local\" installed",
       "exists": "installed/bin/swath"
     },
     {
       "id": "path",
       "fixture": "empty",
       "requires": "unix"
-    },
-    {
-      "id": "installed-version",
-      "evidence": "docs/examples/testdata/evidence/install/version.json"
     }
   ],
   "generated": [
     "homebrew-install",
     "homebrew-upgrade",
     "unix-download",
-    "windows-install"
+    "windows-install",
+    "installed-version"
   ]
 }
