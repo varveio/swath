@@ -31,7 +31,9 @@ import (
 // normalisation, child elements of a scalar skipped, the last occurrence of
 // a scalar winning. The fuzz tests hold it to encoding/xml: whenever
 // encoding/xml accepts a document this parser returns the same page. It is
-// more lenient on malformed input (it does not validate UTF-8 or names).
+// more lenient on malformed input (it does not validate UTF-8 or names),
+// and stricter on one shape: elements it skips nested more than maxDepth
+// deep, which encoding/xml skips at any depth, are errTooDeep.
 
 type span struct{ off, n uint32 }
 
@@ -59,12 +61,22 @@ type parser struct {
 
 	// ListObjectVersions only.
 	nextKey, nextVID span
+
+	depth int // elements skip is inside; an error ends the parse with it
 }
 
 const (
 	tEnd = iota + 1
 	tStart
 )
+
+// maxDepth bounds how deep skip descends into elements the parser does not
+// read. S3's documents nest four deep; a body that nests without end must
+// not grow the stack with it.
+const maxDepth = 256
+
+// errTooDeep: elements nested more than maxDepth deep (objhttp.ErrSyntax).
+var errTooDeep = fmt.Errorf("elements nested more than %d deep", maxDepth)
 
 func syntax(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", objhttp.ErrSyntax, fmt.Sprintf(format, a...))
@@ -767,10 +779,13 @@ func (p *parser) tag() (kind int, name []byte, empty bool, err error) {
 // nameEnd is the bytes that end a tag's name: XML space, '>' and '/'.
 var nameEnd = [256]bool{' ': true, '\t': true, '\n': true, '\r': true, '>': true, '/': true}
 
-// skip skips the rest of element name.
+// skip skips the rest of element name, as deep as maxDepth.
 func (p *parser) skip(name []byte, empty bool) error {
 	if empty {
 		return nil
+	}
+	if p.depth++; p.depth > maxDepth {
+		return fmt.Errorf("%w: %w in <%s>", objhttp.ErrSyntax, errTooDeep, name)
 	}
 	for {
 		k, n, e, err := p.next()
@@ -778,6 +793,7 @@ func (p *parser) skip(name []byte, empty bool) error {
 			return err
 		}
 		if k == tEnd {
+			p.depth--
 			return p.closes(name, n)
 		}
 		if err := p.skip(n, e); err != nil {

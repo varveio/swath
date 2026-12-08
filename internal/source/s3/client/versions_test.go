@@ -146,12 +146,12 @@ func referenceVersions(body []byte) (*VersionPage, error) {
 }
 
 // agreeVersions: whenever encoding/xml accepts a versions document, the
-// scanner returns the same page.
+// scanner returns the same page, unless it nests too deep (tooDeep).
 func agreeVersions(t *testing.T, body []byte) {
 	t.Helper()
 	want, werr := referenceVersions(body)
 	got, gerr := parseVersions(body)
-	if werr != nil {
+	if werr != nil || tooDeep(gerr, body) {
 		return
 	}
 	if gerr != nil {
