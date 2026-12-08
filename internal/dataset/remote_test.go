@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/gcs"
 	"github.com/varveio/swath/objfile/gcs/gcsfake"
@@ -287,6 +288,51 @@ func TestAllocations(t *testing.T) {
 	tear("bogus\n")
 	if _, err := ReadAllocations(ws); err == nil {
 		t.Fatal("a damaged line was accepted")
+	}
+}
+
+// TestAllocationsStopAfterFailure: an append whose write tore or whose sync
+// failed leaves the log refusing every later line, so the torn line stays
+// the tail cut on reopen. A line after it joined the torn one into a
+// damaged line, and the log could not be read.
+func TestAllocationsStopAfterFailure(t *testing.T) {
+	injected := errors.New("injected I/O error")
+	for _, op := range []string{"write", "sync"} {
+		t.Run(op, func(t *testing.T) {
+			ws := workspace(t)
+			a, err := OpenAllocations(ws)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			if err := a.Allocate("data/r/a/part-00000.parquet"); err != nil {
+				t.Fatal(err)
+			}
+			fail := true
+			defer faults.SetIO(func(o, name string, _ []byte) (int, error) {
+				if o == op && filepath.Base(name) == AllocatedName && fail {
+					fail = false
+					return 5, injected
+				}
+				return 0, nil
+			})()
+			if err := a.Allocate("data/r/a/part-00001.parquet"); !errors.Is(err, injected) {
+				t.Fatalf("the failing append: %v", err)
+			}
+			failed, _ := readIn(ws, AllocatedRel)
+			if err := a.Created("data/r/a/part-00000.parquet", "7"); !errors.Is(err, injected) {
+				t.Fatalf("an append after it: %v", err)
+			}
+			// The failed line stays the tail: torn (write), or whole but
+			// never acknowledged (sync, its bytes in the page cache).
+			if b, _ := readIn(ws, AllocatedRel); !bytes.Equal(b, failed) {
+				t.Fatalf("%d bytes written after the failure", len(b)-len(failed))
+			}
+			l, err := ReadAllocations(ws)
+			if err != nil || len(l.Created) != 0 {
+				t.Fatalf("after the failure: %+v %v", l, err)
+			}
+		})
 	}
 }
 
