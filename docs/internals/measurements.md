@@ -75,8 +75,19 @@ expectations file. The published page cites this run.
 (run 47085209111, the receipt started at 10:21 UTC and recording `devel` with that commit's hash), in
 `chrislusf/seaweedfs@sha256:01e431db…` (4.56, `604d39101`): conforms 22, deviates 2 (both silent: `key-charset`,
 `order-random`), skipped 2 (`prefix-invalid-utf8`, `long-key-bounds`), 1,996 check requests (1,770 PUTs), everything
-deleted; the same outcomes as 4.55 on 2026-11-30, and those of its expectations file. The published page cites this
-run.
+deleted; the same outcomes as 4.55 on 2026-11-30, and those of its expectations file.
+
+**SILO `RELEASE.2026-12-07T07-00-00Z`, 2026-12-08.** Ran in `s3check-local.yml` (run 48014254283, 07:52 UTC,
+`devel (62e49f53)`), in `pgsty/silo@sha256:03a0c8c4…`: conforms 23, deviates 1 (silent: `order-random`), differs 1
+(`key-charset`), skipped 1 (`long-key-bounds`), 1,950 check requests (1,734 PUTs), 7 preflight, 3,424 cleanup,
+everything deleted. Both `start-after-in-folder` (`pgsty/silo#363`) and `delimiter-paginated` (`pgsty/silo#373`)
+moved from `deviates silent` to `conforms`. The published page cites this run.
+
+**SeaweedFS 4.57, 2026-12-08.** Ran in `s3check-local.yml` (run 48014090673, 07:51 UTC, `devel (62e49f53)`), in
+`chrislusf/seaweedfs@sha256:ac75168c…`: conforms 23, deviates 2 (both silent: `key-charset`, `order-random`),
+skipped 1 (`long-key-bounds`), 1,950 check requests (1,734 PUTs), 7 preflight, 3,451 cleanup, everything deleted.
+`prefix-invalid-utf8` (`seaweedfs#13348`) moved from `skipped` (500) to `conforms`, and 1,024-byte keys now return
+400 `KeyTooLongError` instead of 503 (`seaweedfs#13347`). The published page cites this run.
 
 ## S3-compatible store conformance (`swath-s3check`, 2026-11-29)
 

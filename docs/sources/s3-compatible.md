@@ -22,8 +22,8 @@ The raw receipts are outside this repository. See the [dated counts and previous
 | Cloudflare R2 | 2026-11-30 18:18 | `0.5.0-rc.1.0.20261130181024-236af7b952b8` | not disclosed | an account endpoint, region `auto`; one bucket (no versioning) |
 | Tigris | 2026-11-30 17:59 | `0.5.0-rc.1.0.20261130174332-ea8aac278523` | not disclosed | `t3.storage.dev`, region `auto`; a scratch bucket, and one with versioning on |
 | MinIO | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | `cgr.dev/chainguard/minio@sha256:869ca3178831…` | scratch and versioned buckets |
-| SILO | 2026-12-03 09:02 | `devel (3ad00cc402a9)` | `RELEASE.2026-11-12T00-00-00Z`, `pgsty/silo@sha256:c20d112390b9…` | scratch and versioned buckets |
-| SeaweedFS | 2026-12-03 10:21 | `devel (989f3822e25d)` | 4.56, `chrislusf/seaweedfs@sha256:01e431db4f26…` | the default filer store; scratch and versioned buckets |
+| SILO | 2026-12-08 07:52 | `devel (62e49f531ba9)` | `RELEASE.2026-12-07T07-00-00Z`, `pgsty/silo@sha256:03a0c8c46c8d…` | scratch and versioned buckets |
+| SeaweedFS | 2026-12-08 07:51 | `devel (62e49f531ba9)` | 4.57, `chrislusf/seaweedfs@sha256:ac75168c58bd…` | the default filer store; scratch and versioned buckets |
 | versitygw | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | 1.11.0, `versity/versitygw@sha256:8319a530d08d…` | the POSIX backend; scratch and versioned buckets |
 | Garage | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | 2.1.0, `dxflrs/garage@sha256:4c9b34c113e6…` | SQLite metadata, one node; one bucket (no versioning) |
 | LocalStack 4.14.0 | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | `localstack/localstack@sha256:3ebc37595918…` | the last tag that starts without an auth token; scratch and versioned buckets |
@@ -42,11 +42,9 @@ workflow on `main`, on GitHub's `ubuntu-latest` runners, with the build that wor
 `5fa9d1c4bc39f1bb0095f0a886b0da62a648924f` (`devel` and that hash); each image is the one
 `scripts/ci/s3check-local.sh` pins, and every outcome matched the store's expectations file in
 `scripts/ci/s3check-expect/`. Ceph RGW ran a build of the same commit, from an arm64 Linux host that ran the image
-(amd64) under emulation. SILO ran later, alone, in a run of the same workflow on `main`, with its build of the commit
-`3ad00cc402a9c1c7510e9e7e805ffbfdf74b4a68`, which adds SILO to the workflow and changes no check; its outcomes
-matched its expectations file too. SeaweedFS ran alone in the same way when its pin moved to 4.56, with the build of
-the commit `989f3822e25d5d238ab0a7b4ffad0298e518818a`, which changes only that pin and the header of its expectations
-file; its outcomes are those of 4.55 and of its expectations file.
+(amd64) under emulation. SILO (`RELEASE.2026-12-07T07-00-00Z`) and SeaweedFS (`4.57`) ran individually in
+`s3check-local.yml` on 2026-12-08 with commit `62e49f53` (changing only those two image pins; no checker changes),
+verifying upstream fixes for `pgsty/silo#363`, `pgsty/silo#373`, `seaweedfs#13347` and `seaweedfs#13348`.
 
 <!-- provenance:end -->
 
@@ -75,9 +73,9 @@ it, another listing of the check, whose tokens did not repeat, left them out.
 | <a id="cloudflare-r2"></a>[Cloudflare R2](../measurements/s3-servers.md#cloudflare-r2) | a prefix matches keys by their NFC form (silent); 2 spellings of `Å` and 4 random-corpus keys missing (silent); not byte order: `a.jpg` after `a.jpg.orig`, keys sorted by their NFC form (stop) | keys at or before the bound returned (stop) | ✓ | a prefix matches folders by their NFC form, and a folder of two spellings is listed once (silent); keys, common prefixes and a folder's marker not in byte order (stop); one listing answers 500 (not judged) | not run: no versioning | `If-Match` on a missing key is 412, not 404 (stop) |
 | <a id="tigris"></a>[Tigris](../measurements/s3-servers.md#tigris) | ✓ | ✓ | at `max-keys` 2, with and without a delimiter, keys missing (silent); a continuation token already followed, and a key sent twice (stop); `max-keys` 1500 answers 1,001 keys (minor) | at `max-keys` 1, a folder's marker answered alone and marked final, its keys missing (silent) | at `max-keys` 3 and 1, entries missing (silent) | ✓ |
 | <a id="minio"></a>[MinIO](../measurements/s3-servers.md#minio) | 2 random-corpus keys missing (silent) | start-after a folder's name: an empty page marked final, the folder's keys missing (silent); `long-key-bounds` skipped: 1,024-byte keys refused | ✓ | at `max-keys` 1, the page after a common prefix empty and final, 6 entries missing; a folder with its marker, 2 keys missing (silent) | ✓ | ✓ |
-| <a id="silo"></a>[SILO](../measurements/s3-servers.md#silo) | 2 random-corpus keys missing (silent) | start-after a folder's name: an empty page marked final, the folder's keys missing (silent); `long-key-bounds` skipped: 1,024-byte keys refused | ✓ | at `max-keys` 1, the page after a common prefix empty and final, 6 entries missing; a folder with its marker, 2 keys missing (silent) | ✓ | ✓ |
+| <a id="silo"></a>[SILO](../measurements/s3-servers.md#silo) | 2 random-corpus keys missing (silent) | `long-key-bounds` skipped: 1,024-byte keys refused | ✓ | ✓ | ✓ | ✓ |
 | <a id="ceph-rgw"></a>[Ceph RGW](../measurements/s3-servers.md#ceph-rgw), RADOS | an invalid-UTF-8 prefix echoed raw, not XML (stop) | ✓ | tokens holding control characters, not XML (stop) | ✓ | the echoed `KeyMarker` unencoded, not XML (stop) | `If-Match` with the quoted ETag, and on a missing key, is 412 (stop) |
-| <a id="seaweedfs"></a>[SeaweedFS](../measurements/s3-servers.md#seaweedfs) 4.56 | `d//x` listed as `d/x`, and 13 random-corpus keys as 11 others (silent); a 1,024-byte key answers 503 (not judged); `prefix-invalid-utf8` skipped: an invalid-UTF-8 prefix answers 500 (not judged) | `long-key-bounds` skipped: 1,024-byte keys answer 503 | ✓ | ✓ | ✓ | ✓ |
+| <a id="seaweedfs"></a>[SeaweedFS](../measurements/s3-servers.md#seaweedfs) 4.57 | `d//x` listed as `d/x`, and 13 random-corpus keys as 11 others (silent) | `long-key-bounds` skipped: 1,024-byte keys refused | ✓ | ✓ | ✓ | ✓ |
 | <a id="versitygw"></a>[versitygw](../measurements/s3-servers.md#versitygw) 1.11.0 | `d//x` listed as `d/x`, and 13 random-corpus keys as 11 others (silent); a key holding NUL answers 500 (not judged) | `long-key-bounds` skipped: 1,024-byte keys refused | at `max-keys` 2, with and without a delimiter, keys missing (silent); a continuation token already followed, and a key sent twice (stop) | ✓ | a key holding a control character listed with U+FFFD in its place: its entries missing, others listed (silent) | ✓ |
 | <a id="garage"></a>[Garage](../measurements/s3-servers.md#garage) 2.1.0 | ✓ | ✓ | ✓ | start-after `g/` and `g/1` return the folder `g/` (stop) | not run: no versioning | `If-None-Match: *` on an existing key, and `If-Match` with a wrong ETag or on a missing key, write (silent) |
 
