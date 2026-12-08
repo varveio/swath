@@ -127,7 +127,9 @@ before the claim was asked again.
     recorded at all. The greatest witness is never lowered, so a deleted one never stands for a claim. A witness
     found gone spends one of the three tries, and one found gone at the last is replaced and checked once more,
     so the omission may come after fewer than three requests asked again, never after more
-    (`TestEndCheckWitnessGoneAfterLastAsk`);
+    (`TestEndCheckWitnessGoneAfterLastAsk`). A replacement found gone too means keys are deleted at the scope's
+    end as fast as they are asked about: they are not chased, and the chain goes on after `L` as when keys follow
+    (`end_check.raced_gone_followed`, `TestEndCheckWitnessesKeepVanishing`);
   - the claim, by `start-after=L` (after `L`'s longest accepted prefix, keys up to `L` dropped, when the
     provider refuses `L` as a bound; those pages must ascend and their tokens progress): keys after `L` now,
     the page is not final (`end_check.raced_new_keys`). Only keys from before the run, or a page of later keys

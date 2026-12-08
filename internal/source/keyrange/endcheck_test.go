@@ -180,6 +180,43 @@ func TestEndCheckWitnessGoneAfterLastAsk(t *testing.T) {
 	}
 }
 
+// Every witness is deleted by the time it is asked about, while the
+// ladder keeps finding a newer key past the claim: deletes at the scope's
+// end. The check stops chasing them after the tries it has and the chain
+// goes on after the claim, within a bound of requests (it once asked
+// again without end, waiting up to the requeue backoff between).
+func TestEndCheckWitnessesKeepVanishing(t *testing.T) {
+	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	var mu sync.Mutex
+	requests, next := 0, 0
+	fetch := func(_ context.Context, q *Query) (*Page[Object], error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if requests++; requests > 100 {
+			return nil, errRequestCap
+		}
+		if q.Prefix != "" {
+			return &Page[Object]{}, nil // the witness's own prefix, and the ladder's folder steps: gone
+		}
+		next++
+		return &Page[Object]{Rows: []Row{{Key: fmt.Sprintf("b/%03d", next)}}}, nil
+	}
+	p, err := New(Options{Workers: 1}, Description[Object]{Target: "test", Listing: Listing, Unbounded: true}, fetch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.witness(&Page[Object]{Rows: []Row{{Key: "b/000"}}})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second) // a looping check fails, not hangs
+	defer cancel()
+	v, l, err := p.checkEnd(ctx, &Query{After: "a/1", Max: 5}, &Page[Object]{}, chainEnd[Object]{c: "a/1", g: &groups[Object]{}, emitted: "a/1"})
+	st := p.Stats()
+	if err != nil || v != follow || l != "a/1" || st.Get(cEndRacedGone) != endTries+2 || st.Get(cEndRacedGoneFollowed) != 1 ||
+		st.Get(cEndWitnessChecks) != endTries+2 || st.Get(cEndOmitted) != 0 {
+		t.Fatalf("verdict %v after %q err %v after %d requests: gone %d followed %d witness checks %d omitted %d; want follow after %d witnesses gone",
+			v, l, err, requests, st.Get(cEndRacedGone), st.Get(cEndRacedGoneFollowed), st.Get(cEndWitnessChecks), st.Get(cEndOmitted), endTries+2)
+	}
+}
+
 // On a store that answers correctly the check finds nothing to contradict:
 // the same keys, no contradiction and no request asked again, across the
 // keyspaces, worker counts, short pages, the seed and structure probes. Its

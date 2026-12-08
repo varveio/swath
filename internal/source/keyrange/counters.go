@@ -183,6 +183,7 @@ const (
 	cEndAskedAgain
 	cEndRacedNew
 	cEndRacedGone
+	cEndRacedGoneFollowed
 	cEndOmitted
 	cEndLadders
 	cEndLadderRequests
@@ -385,6 +386,7 @@ var Counters = table([numCounters]counters.Def{
 	cEndAskedAgain:                d("end_check.asked_again", counters.Count, "requests", "contradicted pages asked again after their last key (also counted in requests)", "end_check"),
 	cEndRacedNew:                  d("end_check.raced_new_keys", counters.Count, "pages", "contradicted pages asked again that listed keys after them: written meanwhile, or a service whose listing lags; the page was not final and the chain went on after it", "end_check"),
 	cEndRacedGone:                 d("end_check.raced_gone", counters.Count, "pages", "contradicting keys or folders that no longer existed when asked (deleted meanwhile): the claim went to a ladder for another witness or its confirmation", "end_check"),
+	cEndRacedGoneFollowed:         d("end_check.raced_gone_followed", counters.Count, "claims", fmt.Sprintf("claims whose witness checks ran out: each witness found gone spends one of the %d tries and the ladder finds another, and the one checked after the last was gone too (keys deleted at the scope's end as fast as they were asked about): not chased, the chain went on after the claim", endTries), "end_check"),
 	cEndOmitted:                   d("end_check.omitted", counters.Count, "pages", fmt.Sprintf("pages still contradicted after being asked again %d times: the service omitted keys and the run failed (cause omitted_keys)", endTries), "end_check"),
 	cEndLadders:                   d("end_check.ladders", counters.Count, "claims", "claims nothing the run had seen contradicted, confirmed by asking whether any key follows them (one round trip of max-keys 1 requests, one per folder level and two per level above)", "end_check"),
 	cEndLadderRequests:            d("end_check.ladder_requests", counters.Count, "requests", "the ladders' requests (also counted in requests)", "end_check"),
