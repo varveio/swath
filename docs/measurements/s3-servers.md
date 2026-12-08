@@ -36,7 +36,7 @@ Differs from AWS: it refused empty, dot or dot-dot segments, names ending in a d
 
 ### SILO
 
-`RELEASE.2026-12-07T07-00-00Z` fixed `start-after-in-folder` ([#363](https://github.com/pgsty/silo/issues/363)) and `delimiter-paginated` ([#373](https://github.com/pgsty/silo/issues/373)): 23 of 26 checks conform. Only MinIO's key-name limits remain (`.`/`..`/empty segments, 1,024-byte keys, `a/x` beside `a`). Earlier `RELEASE.2026-11-12T00-00-00Z` matched MinIO.
+`RELEASE.2026-12-07T07-00-00Z` fixed `start-after-in-folder` ([#363](https://github.com/pgsty/silo/issues/363)) and `delimiter-paginated` ([#373](https://github.com/pgsty/silo/issues/373)): 23 of 26 checks conform. Accepted keys under an object name (`a/x`, `ﬁÅ0/x`) are still silently omitted; MinIO's key-name refusals (`.`/`..`/empty segments, 1,024-byte keys) also remain. Earlier `RELEASE.2026-11-12T00-00-00Z` matched MinIO.
 
 ### Ceph RGW
 
@@ -48,7 +48,7 @@ On 2026-11-29 checker `fca0386f` answered alike across four runs: 11, seven and 
 
 On 4.57, `prefix-invalid-utf8` conforms ([#13348](https://github.com/seaweedfs/seaweedfs/issues/13348)) and 1,024-byte keys return 400 `KeyTooLongError` ([#13347](https://github.com/seaweedfs/seaweedfs/issues/13347)): 23 of 26 conform.
 
-`d//x` still folds to `d/x` (13 random keys become 11). Source: “NormalizeObjectKey normalizes object keys by removing duplicate slashes and converting backslashes.” Wiki: "Same path for both a file and a folder" as "No" (409). [Folding issue](https://github.com/seaweedfs/seaweedfs/issues/11908) · [Source, read 2026-11-30](https://github.com/seaweedfs/seaweedfs/blob/760f88e29488/weed/s3api/s3_constants/header.go) · [S3 API wiki, read 2026-11-30](https://github.com/seaweedfs/seaweedfs/wiki/Amazon-S3-API)
+`d//x` still lists as `d/x`, and 13 random keys (leading `/`) become 11 others. Source: “NormalizeObjectKey normalizes object keys by removing duplicate slashes and converting backslashes.” Wiki: "Same path for both a file and a folder" as "No" (409). [Folding issue](https://github.com/seaweedfs/seaweedfs/issues/11908) · [Source, read 2026-11-30](https://github.com/seaweedfs/seaweedfs/blob/760f88e29488/weed/s3api/s3_constants/header.go) · [S3 API wiki, read 2026-11-30](https://github.com/seaweedfs/seaweedfs/wiki/Amazon-S3-API)
 
 Differs from AWS: `.`/`..` segments (400 `InvalidRequest`) and 1,024-byte keys (400 `KeyTooLongError`, skipping `long-key-bounds`); five refused random keys excluded.
 
