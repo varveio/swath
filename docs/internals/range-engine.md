@@ -464,7 +464,10 @@ later split decision, if the result has arrived, a bounded range pivots on the m
 `(c, hi)`, or the furthest when that level's page was full; the policy's pivot is used otherwise. A split never
 waits for a probe (`structure.late` counts decisions taken while one was in flight). A probe still in flight
 when its range's `Expand` returns is canceled. Children inherit the boundaries inside their bounds, so one
-probe serves several generations of splits, and they inherit the count of consecutive probes that found no
+probe serves several generations of splits. A full page's folders are complete up to its furthest boundary: a
+lower child whose pivot lies there or before holds every folder of its range and pivots on their median
+(`structure.lower_complete`, `TestCappedSampleLowerChildHalves`); the upper child, and a lower child whose
+pivot lies past the sample (a policy pivot on the open frontier), keep taking the furthest. Children also inherit the count of consecutive probes that found no
 folder at any level: eight in a row along a range's ancestry stop probing there and below
 (`structure.suppressed`; `structure.suppressed_inherited` when the eight were all an ancestor's), so a flat
 keyspace pays at most eight probes along any chain.

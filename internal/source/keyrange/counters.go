@@ -150,6 +150,7 @@ const (
 	cStructureZero
 	cStructureNoBoundary
 	cStructureCapped
+	cStructureLowerComplete
 	cStructureSuppressed
 	cStructureLate
 	cStructureSentFrontier
@@ -351,6 +352,7 @@ var Counters = table([numCounters]counters.Def{
 	cStructureZero:                d("structure.zero_fanout", counters.Count, "probes", "probes that found no folder at any level", "structure"),
 	cStructureNoBoundary:          d("structure.no_boundary", counters.Count, "probes", "probes whose folders all lay outside the range", "structure"),
 	cStructureCapped:              d("structure.capped", counters.Count, "probes", "probes whose chosen level filled its page (the furthest folder is the pivot)", "structure"),
+	cStructureLowerComplete:       d("structure.lower_complete", counters.Count, "splits", "splits of a range holding a capped sample at or before its furthest folder: the lower child holds every folder of its range and pivots on their median", "structure"),
 	cStructureSuppressed:          d("structure.suppressed", counters.Count, "decisions", "probes not sent: 8 in a row found no folder along this range's ancestry", "structure"),
 	cStructureLate:                d("structure.late", counters.Count, "decisions", "split decisions taken while the range's probe was still in flight", "structure"),
 	cStructureSentFrontier:        d("structure.sent.frontier", counters.Count, "probes", "probes sent by the open frontier (the scope root and the two folders above the cursor's own)", "structure"),

@@ -382,6 +382,7 @@ Discarded speculative work is `overfetch_keys` and `child_empty.*` below.
 | `structure.zero_fanout` | count | probes | structure | probes that found no folder at any level |
 | `structure.no_boundary` | count | probes | structure | probes whose folders all lay outside the range |
 | `structure.capped` | count | probes | structure | probes whose chosen level filled its page (the furthest folder is the pivot) |
+| `structure.lower_complete` | count | splits | structure | splits of a range holding a capped sample at or before its furthest folder: the lower child holds every folder of its range and pivots on their median |
 | `structure.suppressed` | count | decisions | structure | probes not sent: 8 in a row found no folder along this range's ancestry |
 | `structure.late` | count | decisions | structure | split decisions taken while the range's probe was still in flight |
 | `structure.sent.frontier` | count | probes | structure | probes sent by the open frontier (the scope root and the two folders above the cursor's own) |
