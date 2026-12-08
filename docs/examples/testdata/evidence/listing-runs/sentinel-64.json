@@ -4,5 +4,5 @@
   "command": "swath list s3://sentinel-cogs -o cogs.tsv.zst --workers 2048 --anonymous --s3-region us-west-2\nswath list s3://sentinel-cogs -o ds           --workers 2048 --anonymous --s3-region us-west-2\nswath du   s3://sentinel-cogs -d 0            --workers 2048 --anonymous --s3-region us-west-2",
   "output": "| Arm | Exit | Wall s | Objects | HTTP attempts | Retries / throttles | Last listing page s | Tail s | Peak RSS | CPU s | Spill peak | Disk peak | Output |\n|---|---|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---|\n| zstd TSV file | 0 | 621 | 1,091,779,640 | 1,128,531 | 0 / 0 | 143 | 477 | 7.6 GB | 9,439 | 32.5 GB | 37.6 GB | one file, 37.6 GB |\n| **sorted Parquet dataset** | 0 | **238** | 1,091,787,122 | 1,129,194 | 0 / 0 | 157 | 73 | 7.0 GB | 7,844 | 32.5 GB | 65.2 GB | 495 parts, 32.7 GB |\n| count (`du -d 0`) | 0 | **169** | 1,091,789,417 | 1,132,168 | 0 / 0 | – | – | 2.7 GB | 5,470 | – | – | – |\n",
   "transcript": "docs/internals/measurements.md",
-  "sha256": "332238bb9d0be9e46e41a43d030f490d5fdea8b66e29319c871aa16ff7a1107a"
+  "sha256": "de3a9f4e18c1cfc552bbc7d07eab64860add4402c32714bb7036a5f3240aab1f"
 }
