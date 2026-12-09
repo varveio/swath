@@ -707,7 +707,10 @@ against `bench/s3fake`.
   that the command's error then names `--anonymous` (S3 refused at construction, Azure at its first request).
 - **Page parser vs encoding/xml:** `FuzzParseList` (arbitrary documents) and `FuzzParseFields` (valid
   documents from fuzzed values) require that whenever encoding/xml accepts a document, the scanner returns the
-  same page. `TestEveryTruncationFails` holds that no proper prefix of a page parses, so a cut body is never
+  same page, with one exception: elements the scanner skips nested more than `maxDepth` (256) deep are a syntax
+  error (`errTooDeep`), where encoding/xml skips them at any depth. The oracles accept that refusal only when the
+  document does nest that deep, counted by the scanner's own tokenizer; `TestSkipDepth` holds that a skipped
+  element nests `maxDepth` deep and that a deeper body, however deep, fails at `maxDepth`. `TestEveryTruncationFails` holds that no proper prefix of a page parses, so a cut body is never
   taken for a shorter page; the shared contract (`TestRetryContract`) that such a body is retried and counted. The
   scanner reads the whole body before parsing, so network chunk boundaries never fall inside a token.
   `TestScannerMatchesOld` and `FuzzScannerMatchesOld` hold the scanner to the one it replaced on 2026-11-11 (kept
@@ -715,7 +718,8 @@ against `bench/s3fake`.
   code: it decodes the versions key marker and refuses a bad escape itself, and shares with the new scanner only the
   page types and the syntax error's constructor): on every fixture (the saved fuzz inputs decoded to the documents they hold,
   `TestCorpusSeedDecoded`), every prefix of the short ones, 50,000 generated documents and their truncations and
-  byte edits, both as a ListBucketResult and as a ListVersionsResult, the same page or the same error text. The
+  byte edits, both as a ListBucketResult and as a ListVersionsResult, the same page or the same error text, except
+  `errTooDeep` on a document that nests that deep, whatever the old scanner made of the rest of it. The
   generator writes by element role: an entry's fields are its direct children and the adversarial text goes into
   the scalars the scanner reads (Key, ETag, Prefix, the markers, owner fields, numbers, times, booleans), with
   child elements inside a scalar, empty elements, attributes, namespaces, unknown elements and missing or

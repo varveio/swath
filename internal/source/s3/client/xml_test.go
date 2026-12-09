@@ -94,12 +94,13 @@ func reference(body []byte) (*Page, error) {
 func parse(body []byte) (*Page, error) { return new(parser).parseList(body) }
 
 // agree checks the property the scanner promises: whenever encoding/xml
-// accepts the document, the scanner returns the same page.
+// accepts the document, the scanner returns the same page, unless it nests
+// too deep (tooDeep).
 func agree(t *testing.T, body []byte) {
 	t.Helper()
 	want, werr := reference(body)
 	got, gerr := parse(body)
-	if werr != nil {
+	if werr != nil || tooDeep(gerr, body) {
 		return
 	}
 	if gerr != nil {
@@ -210,9 +211,71 @@ func sameData(a, b string) bool {
 	return len(a) == len(b) && len(a) > 0 && unsafeData(a) == unsafeData(b)
 }
 
+// tooDeep: the scanner's one refusal of a document its oracles accept,
+// elements nested more than maxDepth deep (errTooDeep), checked against the
+// document's own depth. The scanner's tokenizer counts it: encoding/xml
+// stops at names and bytes the scanner does not check, and the old scanner
+// at a fault past the depth.
+func tooDeep(err error, body []byte) bool {
+	if !errors.Is(err, errTooDeep) {
+		return false
+	}
+	p := new(parser)
+	p.reset(body, false)
+	for depth := 0; depth <= maxDepth; {
+		k, _, empty, err := p.next()
+		switch {
+		case err != nil:
+			return false
+		case k == tEnd:
+			depth--
+		case !empty:
+			depth++
+		}
+	}
+	return true
+}
+
+// nested is a ListBucketResult whose entry holds an element the scanner
+// skips, with elements nested n deep counting it.
+func nested(n int) []byte {
+	return []byte("<ListBucketResult><Contents><Key>k</Key><X>" + strings.Repeat("<a>", n-1) + "1" +
+		strings.Repeat("</a>", n-1) + "</X></Contents></ListBucketResult>")
+}
+
+// TestSkipDepth: a skipped element nests as deep as maxDepth, and deeper
+// is a syntax error found at maxDepth, the stack bounded however deep the
+// body goes; S3's documents nest four deep.
+func TestSkipDepth(t *testing.T) {
+	pg, err := parse(nested(maxDepth))
+	if err != nil || len(pg.Contents) != 1 || pg.Contents[0].Key != "k" {
+		t.Fatalf("nested %d deep: %+v %v", maxDepth, pg, err)
+	}
+	agree(t, nested(maxDepth))
+	for _, n := range []int{maxDepth + 1, 1 << 20} {
+		if _, err := parse(nested(n)); !errors.Is(err, objhttp.ErrSyntax) || !errors.Is(err, errTooDeep) {
+			t.Fatalf("nested %d deep: %v, want a syntax error: %v", n, err, errTooDeep)
+		}
+		if !tooDeep(errTooDeep, nested(n)) {
+			t.Fatalf("nested %d deep is not deeper than %d", n, maxDepth)
+		}
+	}
+	if _, err := parseVersions([]byte("<ListVersionsResult><X>" + strings.Repeat("<a>", maxDepth) + "</X></ListVersionsResult>")); !errors.Is(err, errTooDeep) {
+		t.Fatalf("versions nested %d deep: %v", maxDepth+1, err)
+	}
+	p := new(parser)
+	if _, err := p.parseList(nested(maxDepth + 1)); err == nil {
+		t.Fatal("no error")
+	}
+	if _, err := p.parseList(nested(maxDepth)); err != nil {
+		t.Fatalf("a parser reused after errTooDeep: %v", err)
+	}
+}
+
 // FuzzParseList holds the scanner to encoding/xml on arbitrary documents.
 func FuzzParseList(f *testing.F) {
 	f.Add([]byte(sample))
+	f.Add(nested(maxDepth + 1))
 	f.Add([]byte(`<ListBucketResult><Contents><Key>a&#x20;<![CDATA[b]]></Key></Contents></ListBucketResult>`))
 	f.Add([]byte("<ListBucketResult><EncodingType>url</EncodingType><CommonPrefixes><Prefix>a%2F+</Prefix></CommonPrefixes></ListBucketResult>"))
 	f.Fuzz(func(t *testing.T, body []byte) {

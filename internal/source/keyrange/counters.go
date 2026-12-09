@@ -150,6 +150,7 @@ const (
 	cStructureZero
 	cStructureNoBoundary
 	cStructureCapped
+	cStructureLowerComplete
 	cStructureSuppressed
 	cStructureLate
 	cStructureSentFrontier
@@ -182,6 +183,7 @@ const (
 	cEndAskedAgain
 	cEndRacedNew
 	cEndRacedGone
+	cEndRacedGoneFollowed
 	cEndOmitted
 	cEndLadders
 	cEndLadderRequests
@@ -351,6 +353,7 @@ var Counters = table([numCounters]counters.Def{
 	cStructureZero:                d("structure.zero_fanout", counters.Count, "probes", "probes that found no folder at any level", "structure"),
 	cStructureNoBoundary:          d("structure.no_boundary", counters.Count, "probes", "probes whose folders all lay outside the range", "structure"),
 	cStructureCapped:              d("structure.capped", counters.Count, "probes", "probes whose chosen level filled its page (the furthest folder is the pivot)", "structure"),
+	cStructureLowerComplete:       d("structure.lower_complete", counters.Count, "splits", "splits of a range holding a capped sample at or before its furthest folder: the lower child holds every folder of its range and pivots on their median", "structure"),
 	cStructureSuppressed:          d("structure.suppressed", counters.Count, "decisions", "probes not sent: 8 in a row found no folder along this range's ancestry", "structure"),
 	cStructureLate:                d("structure.late", counters.Count, "decisions", "split decisions taken while the range's probe was still in flight", "structure"),
 	cStructureSentFrontier:        d("structure.sent.frontier", counters.Count, "probes", "probes sent by the open frontier (the scope root and the two folders above the cursor's own)", "structure"),
@@ -383,6 +386,7 @@ var Counters = table([numCounters]counters.Def{
 	cEndAskedAgain:                d("end_check.asked_again", counters.Count, "requests", "contradicted pages asked again after their last key (also counted in requests)", "end_check"),
 	cEndRacedNew:                  d("end_check.raced_new_keys", counters.Count, "pages", "contradicted pages asked again that listed keys after them: written meanwhile, or a service whose listing lags; the page was not final and the chain went on after it", "end_check"),
 	cEndRacedGone:                 d("end_check.raced_gone", counters.Count, "pages", "contradicting keys or folders that no longer existed when asked (deleted meanwhile): the claim went to a ladder for another witness or its confirmation", "end_check"),
+	cEndRacedGoneFollowed:         d("end_check.raced_gone_followed", counters.Count, "claims", fmt.Sprintf("claims whose witness checks ran out: each witness found gone spends one of the %d tries and the ladder finds another, and the one checked after the last was gone too (keys deleted at the scope's end as fast as they were asked about): not chased, the chain went on after the claim", endTries), "end_check"),
 	cEndOmitted:                   d("end_check.omitted", counters.Count, "pages", fmt.Sprintf("pages still contradicted after being asked again %d times: the service omitted keys and the run failed (cause omitted_keys)", endTries), "end_check"),
 	cEndLadders:                   d("end_check.ladders", counters.Count, "claims", "claims nothing the run had seen contradicted, confirmed by asking whether any key follows them (one round trip of max-keys 1 requests, one per folder level and two per level above)", "end_check"),
 	cEndLadderRequests:            d("end_check.ladder_requests", counters.Count, "requests", "the ladders' requests (also counted in requests)", "end_check"),

@@ -127,7 +127,9 @@ before the claim was asked again.
     recorded at all. The greatest witness is never lowered, so a deleted one never stands for a claim. A witness
     found gone spends one of the three tries, and one found gone at the last is replaced and checked once more,
     so the omission may come after fewer than three requests asked again, never after more
-    (`TestEndCheckWitnessGoneAfterLastAsk`);
+    (`TestEndCheckWitnessGoneAfterLastAsk`). A replacement found gone too means keys are deleted at the scope's
+    end as fast as they are asked about: they are not chased, and the chain goes on after `L` as when keys follow
+    (`end_check.raced_gone_followed`, `TestEndCheckWitnessesKeepVanishing`);
   - the claim, by `start-after=L` (after `L`'s longest accepted prefix, keys up to `L` dropped, when the
     provider refuses `L` as a bound; those pages must ascend and their tokens progress): keys after `L` now,
     the page is not final (`end_check.raced_new_keys`). Only keys from before the run, or a page of later keys
@@ -464,7 +466,10 @@ later split decision, if the result has arrived, a bounded range pivots on the m
 `(c, hi)`, or the furthest when that level's page was full; the policy's pivot is used otherwise. A split never
 waits for a probe (`structure.late` counts decisions taken while one was in flight). A probe still in flight
 when its range's `Expand` returns is canceled. Children inherit the boundaries inside their bounds, so one
-probe serves several generations of splits, and they inherit the count of consecutive probes that found no
+probe serves several generations of splits. A full page's folders are complete up to its furthest boundary: a
+lower child whose pivot lies there or before holds every folder of its range and pivots on their median
+(`structure.lower_complete`, `TestCappedSampleLowerChildHalves`); the upper child, and a lower child whose
+pivot lies past the sample (a policy pivot on the open frontier), keep taking the furthest. Children also inherit the count of consecutive probes that found no
 folder at any level: eight in a row along a range's ancestry stop probing there and below
 (`structure.suppressed`; `structure.suppressed_inherited` when the eight were all an ancestor's), so a flat
 keyspace pays at most eight probes along any chain.

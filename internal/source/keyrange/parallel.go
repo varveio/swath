@@ -1299,8 +1299,18 @@ func (p *Engine[P]) commit(st *running, r Range, c string, pv pivot) (lower, upp
 	if r.tile > 0 {
 		p.tileRanges(r.tile, 0, 2) // the children; the parent ends after
 	}
+	// A capped sample is complete up to its furthest boundary: a lower
+	// child [c, m) that ends there holds every folder of its range and
+	// halves on them. Folders lie past the sample, so the upper child keeps
+	// the cap, and so does a lower child whose pivot lies past it (a policy
+	// pivot on the open frontier).
+	lowerCapped := st.sb.capped
+	if n := len(st.sb.bounds); lowerCapped && n > 0 && m <= st.sb.bounds[n-1] {
+		lowerCapped = false
+		p.c.Inc(cStructureLowerComplete)
+	}
 	lower = Range{lo: c, hi: m, scope: r.scope, scoped: r.scoped, id: p.ids.Add(1), born: fromLower, depth: depth, pivot: pv.src, hiSrc: pv.src, tile: r.tile,
-		handout: r.open || r.handout, sb: structure{bounds: within(st.sb.bounds, c, m), capped: st.sb.capped}, zeroes: st.zeroes, ranOut: r.ranOut}
+		handout: r.open || r.handout, sb: structure{bounds: within(st.sb.bounds, c, m), capped: lowerCapped}, zeroes: st.zeroes, ranOut: r.ranOut}
 	upper = Range{lo: m, hi: r.hi, open: r.open, scope: r.scope, scoped: r.scoped, id: p.ids.Add(1), born: fromUpper, depth: depth, pivot: pv.src, hiSrc: r.hiSrc, tile: r.tile,
 		handout: r.handout, sb: structure{bounds: within(st.sb.bounds, m, r.hi), capped: st.sb.capped},
 		gen: min(r.gen+1, gallopMaxGen), anchor: pv.chain, zeroes: st.zeroes,

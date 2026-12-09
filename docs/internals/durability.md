@@ -533,8 +533,13 @@ Transient oddities are not violations and keep their handling: an unparsed body 
 retried, unsorted common prefixes are normalized, empty continuing pages are followed.
 
 Only an append that never completed is a torn tail, and only at the end: fewer bytes than the last frame's
-length says, or a whole last frame with a bad checksum whose payload ends in a zero byte (bytes that never
-reached the disk read as zeros; a payload is JSON and ends in `}`). A reopen truncates it. A record cut short
+length says, a whole last frame with a bad checksum whose payload ends in a zero byte (bytes that never
+reached the disk read as zeros; a payload is JSON and ends in `}`), or zeros from a frame's start to the end of
+the file, as many as one append writes, the frame limit and its 8-byte header at most (a file system that grows
+the file before its data reaches the disk, as ext4 `data=writeback` and XFS may, leaves them; each append syncs
+before the next; no frame has a zero length and checksum; `TestZeroFilledTail`). A reopen truncates it. After an append fails (its write or its sync), the journal takes
+no other frame, so its torn bytes stay the tail a resume reads past rather than become damage with a frame
+after it; the allocation log does the same (`TestNoAppendAfterFailure`, `TestAllocationsStopAfterFailure`). A record cut short
 this way after its sync is indistinguishable from a torn append unless its part was renamed (below), and a
 record lost whole, the journal ending exactly at the frame before it, is indistinguishable from an append that
 never began. So neither a torn tail nor a clean end is taken as proof that nothing depends on the next
@@ -560,7 +565,7 @@ an unchanged source, when the part has dictionary pages the two paths encode dif
 ([parquet-output.md](parquet-output.md#byte-identity)); resuming on a machine of the original path reproduces it.
 The operator decides: `--overwrite` starts over, and removing `.swath/suspect/` accepts the current source.
 Everything else is corruption (`ErrCorrupt`), and the resume refuses before deleting or renaming
-anything: a bad checksum with data after it; a whole last frame with a bad checksum whose last byte is not
+anything: zeros with a nonzero byte after them, or more of them than one append writes; a bad checksum with data after it; a whole last frame with a bad checksum whose last byte is not
 zero, `}` or any other (an acknowledged record damaged since, its closing byte included: its part may be
 durable only in `.swath/parts/`, which nothing else names); a length over the frame limit; a length that
 overruns the file over bytes that hold a whole frame under a smaller length (the checksum covers the length,
