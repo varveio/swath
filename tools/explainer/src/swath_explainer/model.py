@@ -251,7 +251,7 @@ def build_model(events, skipped, title, anonymize):
     tidy = [s["keys"] for s in by_mass[1:] if s["keys"] > 0]
     median = sorted(tidy)[len(tidy) // 2] if tidy else 0
 
-    # Lineage colour slots: the heaviest few get their own, everything else shares one.
+    # Lineage color slots: the heaviest few get their own, everything else shares one.
     palette_ids = [s["id"] for s in by_mass[:5]]
     lineage_slot = {nid: i for i, nid in enumerate(palette_ids)}
 

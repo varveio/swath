@@ -166,7 +166,7 @@ func (l *eventLog) print(level, event, msg string, fields any) {
 }
 
 // line is an event as one JSON object: ts, level, event, attempt_id,
-// run_id, msg, then the members of fields (a struct or map marshalled as
+// run_id, msg, then the members of fields (a struct or map marshaled as
 // an object).
 func (l *eventLog) line(level, event, msg string, fields any) string {
 	str := func(b []byte, k, v string) []byte {

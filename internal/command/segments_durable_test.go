@@ -97,7 +97,7 @@ func newFrontierGate(signal string) *frontierGate {
 }
 
 // watch opens the gate once the frontier is held and the run has
-// signalled; after two minutes it marks the gate late and opens it so
+// signaled; after two minutes it marks the gate late and opens it so
 // the run ends (the test fails on late).
 func (g *frontierGate) watch() {
 	defer close(g.release)

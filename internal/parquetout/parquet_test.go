@@ -159,7 +159,7 @@ func TestRouterIsDeterministicAcrossEncoders(t *testing.T) {
 
 // TestRouterAdmitIsByteIdentical: encoders admitted mid-run (as once
 // listing has ended) change neither the parts' boundaries nor their bytes,
-// and the router honours its raised count. Its shared codec makes no more
+// and the router honors its raised count. Its shared codec makes no more
 // zstd states than encoders admitted: before Admit, with MaxEncoders above
 // Encoders, at most Encoders; after, at most MaxEncoders. Whether a run
 // needs more than one state depends on how many compressions overlap (none

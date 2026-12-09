@@ -163,7 +163,7 @@ func TestWorkedExamples(t *testing.T) {
 			[]string{"a" + E, "a" + S}, 4},
 	} {
 		t.Run(fmt.Sprint("row", i+1), func(t *testing.T) {
-			if got := decompose(normalise(row.q.Prefix, row.q.After, row.q.Through, row.q.Bounded), row.q.Through); !slices.EqualFunc(got, row.spans, sameBounds) {
+			if got := decompose(normalize(row.q.Prefix, row.q.After, row.q.Through, row.q.Bounded), row.q.Through); !slices.EqualFunc(got, row.spans, sameBounds) {
 				t.Errorf("spans %s, want %s", spanStrings(got), spanStrings(row.spans))
 			}
 			st := azblobtest.NewStore(row.keys)
@@ -463,7 +463,7 @@ func TestMaximumLengthBounds(t *testing.T) {
 	through := "a" + S + strings.Repeat(E+S, 340) + E // 1 + 2 + 340 × 3 + 1
 	keys := []string{"a" + E, "a" + E1, "a" + S, "a" + S + E, "b"}
 	q := bounded("", after, through)
-	spans := len(decompose(normalise(q.Prefix, q.After, q.Through, q.Bounded), q.Through))
+	spans := len(decompose(normalize(q.Prefix, q.After, q.Through, q.Bounded), q.Through))
 	if spans < 1000 || spans > stackBound(after, through) {
 		t.Fatalf("%d spans", spans)
 	}
@@ -537,7 +537,7 @@ func TestSuccessorSeeksSentAsIs(t *testing.T) {
 func TestStackBoundAtMaximumBounds(t *testing.T) {
 	after, through := strings.Repeat(E, 1024), S+strings.Repeat(E, 1022)
 	q := bounded("", after, through)
-	spans := len(decompose(normalise(q.Prefix, q.After, q.Through, q.Bounded), q.Through))
+	spans := len(decompose(normalize(q.Prefix, q.After, q.Through, q.Bounded), q.Through))
 	if spans != 3070 || spans > 3*(units(after)+units(through))+1 {
 		t.Fatalf("%d spans", spans)
 	}

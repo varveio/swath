@@ -4,7 +4,7 @@
 // Command scalefake serves a keyspace (package internal/source/scalefake)
 // as an S3 and GCS endpoint for runs of the binary: a lazy synthetic one,
 // nothing materialized, so 1B keys need no disk, or a sorted key file
-// (-key-file, one key per line). The service behaviours are off unless
+// (-key-file, one key per line). The service behaviors are off unless
 // asked for: every listing request then waits -latency.
 //
 //	go run ./bench/scalefake -addr 127.0.0.1:19500 -keys 1000000000 -fanout 32,32,32,8 -skew 1

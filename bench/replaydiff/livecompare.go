@@ -810,12 +810,12 @@ func gcsFullProjection(query string) bool {
 
 // --- Documented differences ----------------------------------------------
 
-// judgement is one request and the two answers the live comparators
+// judgment is one request and the two answers the live comparators
 // held to each other, with what is known of how the request was formed:
 // what a documented difference is matched against. The live modes judge
 // the provider's answer as it arrives; the capture mode judges the one a
 // recording holds, by the same rules.
-type judgement struct {
+type judgment struct {
 	protocol, bucket string
 	caseID           string // the matrix case, when known
 	query            string // the query the provider was sent
@@ -851,7 +851,7 @@ type judgement struct {
 // The rules after the pins key on the request and the answers alone; the
 // mutation the decoded-byte rule reads is, in a recording, an annotation
 // the replay has verified against the captured token.
-func documentedDifference(j judgement, pins map[string]pin) string {
+func documentedDifference(j judgment, pins map[string]pin) string {
 	if j.df.OK {
 		return ""
 	}
@@ -956,7 +956,7 @@ const (
 
 // admits reports whether j is the pinned mismatch for a request of the
 // pin's shape answered as the evidence's provider answered it.
-func (p pin) admits(j judgement) bool {
+func (p pin) admits(j judgment) bool {
 	if j.df.Detail != p.mismatch || j.ref.Status != p.refStatus || j.mutation != p.mutation {
 		return false
 	}

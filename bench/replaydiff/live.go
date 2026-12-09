@@ -383,18 +383,18 @@ func (lr *liveRun) exchange(c liveCase) {
 	if note.token == tokenVerbatim {
 		origin = originVerbatim
 	}
-	lr.finish(&res, lr.judgement(c, "", "", "", origin, a, b, df), err)
+	lr.finish(&res, lr.judgment(c, "", "", "", origin, a, b, df), err)
 }
 
-// judgement is what the documented differences are matched against.
-func (lr *liveRun) judgement(c liveCase, mutation, refTok, gotTok string, origin tokenOrigin, a, b *response, df diff) judgement {
-	return judgement{protocol: lr.protocol, bucket: lr.d.o.bucket, caseID: c.id, query: c.query, mutation: mutation, origin: origin,
+// judgment is what the documented differences are matched against.
+func (lr *liveRun) judgment(c liveCase, mutation, refTok, gotTok string, origin tokenOrigin, a, b *response, df diff) judgment {
+	return judgment{protocol: lr.protocol, bucket: lr.d.o.bucket, caseID: c.id, query: c.query, mutation: mutation, origin: origin,
 		refTok: refTok, gotTok: gotTok, ref: a, got: b, df: df}
 }
 
 // finish records a case's verdict: a documented difference
 // (documentedDifference) is listed apart, outside the verdict counts.
-func (lr *liveRun) finish(res *result, j judgement, err error) {
+func (lr *liveRun) finish(res *result, j judgment, err error) {
 	df := j.df
 	if err == nil {
 		if why := documentedDifference(j, lr.pins); why != "" {
@@ -564,7 +564,7 @@ func (lr *liveRun) walk(c liveCase) {
 			if refTok == "" {
 				origin = originNone
 			}
-			if why := documentedDifference(lr.judgement(c, "", refTok, gotTok, origin, a, b, df), lr.pins); why != "" {
+			if why := documentedDifference(lr.judgment(c, "", refTok, gotTok, origin, a, b, df), lr.pins); why != "" {
 				documented = why
 				lr.d.noteDocumented(res.Name, fmt.Sprintf("page %d: %s", res.Pages, why), df)
 				break
@@ -635,7 +635,7 @@ func (lr *liveRun) token(c liveCase) {
 	case mutation != "":
 		origin = originMutated
 	}
-	lr.finish(&res, lr.judgement(c, mutation, toks[0], toks[1], origin, a, b, df), err)
+	lr.finish(&res, lr.judgment(c, mutation, toks[0], toks[1], origin, a, b, df), err)
 }
 
 // mutateToken is the campaign's token alteration (matrix.py

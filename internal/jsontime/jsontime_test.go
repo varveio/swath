@@ -33,7 +33,7 @@ func TestFormat(t *testing.T) {
 			t.Fatal(err)
 		}
 		if want := `{"at":"` + c.want + `"}`; string(b) != want {
-			t.Errorf("marshalled %s, want %s", b, want)
+			t.Errorf("marshaled %s, want %s", b, want)
 		}
 		var back struct {
 			At Time `json:"at"`

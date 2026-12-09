@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # usage: gen_fixture_1m.py OUT.parquet  (then: swath-replay sort-fixture --capture DIR --output DIR)
-# Synthetic 1M-key S3 fixture for the 4a differential (labelled synthetic; this file is its generator config).
+# Synthetic 1M-key S3 fixture for the 4a differential (labeled synthetic; this file is its generator config).
 import duckdb, sys
 out = sys.argv[1]
 con = duckdb.connect()

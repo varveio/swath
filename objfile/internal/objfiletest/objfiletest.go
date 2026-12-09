@@ -1,7 +1,7 @@
 // Copyright 2026 Varve Systems Ltd
 // SPDX-License-Identifier: Apache-2.0
 
-// Package objfiletest is the behaviour every store's Opener is tested for,
+// Package objfiletest is the behavior every store's Opener is tested for,
 // run against an in-process fake of the store's HTTP API.
 package objfiletest
 

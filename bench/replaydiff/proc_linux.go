@@ -26,7 +26,7 @@ import (
 // nobody. The leader's exit is observed without reaping it
 // (waitid(WNOWAIT); where that call is refused, by its /proc state), and
 // only this code reaps it. Should the leader be reaped elsewhere (ECHILD),
-// ownership is lost and the group is never signalled by its id again.
+// ownership is lost and the group is never signaled by its id again.
 //
 // Cleanup quiesces the group before trusting an empty scan: it always
 // ends with SIGKILL to the whole group while the leader still reserves

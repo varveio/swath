@@ -129,7 +129,7 @@ function rewriteOutsideLinks(md: any) {
 }
 
 // Each table cell carries its column's header as data-label, so a narrow screen can show a row
-// as a stack of labelled cells (custom.css) instead of squeezing every column.
+// as a stack of labeled cells (custom.css) instead of squeezing every column.
 function labelTableCells(md: any) {
   md.core.ruler.push('swath_table_labels', (state: any) => {
     let headers: string[] = []

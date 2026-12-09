@@ -48,7 +48,7 @@ func suite() []arm {
 		f.PageCap = 100
 		a = append(a, arm{name: "pagecap100." + s, shape: s, workers: 64, fake: f})
 	}
-	// Service behaviours on the reference shape at 10, 50 and 200 ms: a
+	// Service behaviors on the reference shape at 10, 50 and 200 ms: a
 	// jittered latency (uniform over [d/2, 10d]), 1 % and 5 % of requests
 	// throttled (with and without the limiter), a request-rate cap, a slow
 	// prefix at 10d (half the keys, or one folder of 200), slow

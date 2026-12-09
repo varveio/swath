@@ -71,7 +71,7 @@ type Object struct {
 	MD5         *string
 }
 
-// Projection selects the columns a read materialises. The owner columns are
+// Projection selects the columns a read materializes. The owner columns are
 // only needed for fetch-owner listings, so a read without Owner skips
 // decoding them and leaves OwnerID and OwnerDisplayName nil.
 type Projection struct {

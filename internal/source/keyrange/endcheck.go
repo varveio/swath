@@ -56,7 +56,7 @@ import (
 // omission: the run fails, resumable (source.ErrOmitted), with nothing past
 // the range's last fence declared.
 //
-// A claim with no witness past it (the scope's last range; neighbours that
+// A claim with no witness past it (the scope's last range; neighbors that
 // all lie with no folder seen between them, as --no-seed or one worker can
 // leave them) is confirmed by the ladder (confirm): requests, one round
 // trip, that ask whether any key follows L in shapes those services answer

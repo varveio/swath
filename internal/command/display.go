@@ -26,7 +26,7 @@ import (
 // The terminal surface on stderr, as Java swath's: a live progress record
 // (redrawn in place on a terminal, appended as lines elsewhere), the
 // closing lines (with --stats the run's statistics), verbosity (-v, -q)
-// and colour.
+// and color.
 // Everything here renders the snapshot the progress file is written from,
 // or the final report: nothing reads the listing workers' state.
 
@@ -199,7 +199,7 @@ func colorEnabled(mode string, env func(string) (string, bool), tty bool) bool {
 	return tty
 }
 
-// palette styles text when colour is on.
+// palette styles text when color is on.
 type palette bool
 
 func (p palette) style(code, s string) string {
@@ -257,7 +257,7 @@ func plural[N int | int64](n N, one, many string) string {
 	return many
 }
 
-// costText is Java's labelled estimate.
+// costText is Java's labeled estimate.
 func costText(usd, ratePer1k float64) string {
 	a := fmt.Sprintf("~$%.3f", usd)
 	if usd < 0.001 {
@@ -927,7 +927,7 @@ type termUI struct {
 // startTerminal resolves the terminal preferences for a run and starts its
 // progress display; -v prints a start line, saying where the rows go (to).
 // rows says stdout is a terminal that carries the run's rows
-// (progressPrefs). Under --log-format json nothing is redrawn or coloured:
+// (progressPrefs). Under --log-format json nothing is redrawn or colored:
 // progress records are appended events.
 func startTerminal(t termOptions, att *inventory.Attempt, start startFields, dataset bool, noun nouns, rows bool, failing func(time.Time) string) *termUI {
 	tty, width := stderrTerminal()

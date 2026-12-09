@@ -41,7 +41,7 @@ type RenewableCredentials interface {
 // config.LoadDefaultConfig returns) is invalidated first, and should have
 // no expiry window of its own.
 //
-// What it does not change, the SDK's behaviour as before: beneath such a
+// What it does not change, the SDK's behavior as before: beneath such a
 // cache the source runs on the cache's own goroutine, so its panic ends
 // the process, and a source that ignores its context keeps that fetch,
 // which later fetches join, running past fetchTimeout. Instance-role

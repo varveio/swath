@@ -96,7 +96,7 @@ func (f failingCredential) GetToken(context.Context, policy.TokenRequestOptions)
 // objhttp.ExhaustedError and counts as a throttle or a timeout where it is one.
 // The error code decides before the status: AuthenticationFailed is a 403,
 // ServerBusy a 503, OperationTimedOut a 500. Generic transport, timeout,
-// exhaustion and cancellation behaviour is objhttptest.Contract's
+// exhaustion and cancellation behavior is objhttptest.Contract's
 // (TestRetryContract); the 200 bodies that are not pages, and redirects,
 // are TestScriptedAnswers'.
 func TestClassify(t *testing.T) {

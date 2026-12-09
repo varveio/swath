@@ -8,7 +8,7 @@ Trees (under --base, default $BENCH_DATA):
   deep       500,000 empty files: a fan-out-4 directory tree of depth 8 whose first
              12,500 leaves (enumeration order) each hold 40 files. A full 4^8 tree
              would have 65,536 leaves, which cannot hold ~40 files/leaf at 500k files,
-             so only the leaves needed are materialised (ancestors created on demand).
+             so only the leaves needed are materialized (ancestors created on demand).
   realistic  ~1,000,000 files: project-like trees (src/, nested node_modules/, .git/objects/),
              dated Hive-style data partitions, and a home-like documents area with spaces,
              non-ASCII (valid UTF-8) names and a few symlinks. Files are sparse

@@ -28,7 +28,7 @@ import (
 // encoding/xml's semantics for what S3 sends: element local names,
 // character data with the five predefined entities and character
 // references, CDATA, comments and processing instructions, \r\n
-// normalisation, child elements of a scalar skipped, the last occurrence of
+// normalization, child elements of a scalar skipped, the last occurrence of
 // a scalar winning. The fuzz tests hold it to encoding/xml: whenever
 // encoding/xml accepts a document this parser returns the same page. It is
 // more lenient on malformed input (it does not validate UTF-8 or names),
@@ -803,7 +803,7 @@ func (p *parser) skip(name []byte, empty bool) error {
 }
 
 // scalar returns the character data of element name: entities decoded,
-// CDATA included, comments and child elements skipped, \r\n normalised.
+// CDATA included, comments and child elements skipped, \r\n normalized.
 // The result is valid until the next call.
 func (p *parser) scalar(name []byte, empty bool) ([]byte, error) {
 	if empty {
@@ -846,7 +846,7 @@ func (p *parser) scalar(name []byte, empty bool) ([]byte, error) {
 			if k < 0 {
 				return nil, syntax("unterminated CDATA")
 			}
-			p.tmp = appendNormalised(p.tmp, rest[9:9+k])
+			p.tmp = appendNormalized(p.tmp, rest[9:9+k])
 			p.i += 9 + k + 3
 			continue
 		}
@@ -873,7 +873,7 @@ func (p *parser) scalar(name []byte, empty bool) ([]byte, error) {
 }
 
 // appendText appends character data with entities decoded and line endings
-// normalised (encoding/xml's text()).
+// normalized (encoding/xml's text()).
 func appendText(dst, t []byte) ([]byte, error) {
 	if bytes.IndexByte(t, ']') >= 0 && bytes.Contains(t, []byte("]]>")) {
 		return nil, syntax("unescaped ]]> in character data")
@@ -881,9 +881,9 @@ func appendText(dst, t []byte) ([]byte, error) {
 	for len(t) > 0 {
 		a := bytes.IndexByte(t, '&')
 		if a < 0 {
-			return appendNormalised(dst, t), nil
+			return appendNormalized(dst, t), nil
 		}
-		dst = appendNormalised(dst, t[:a])
+		dst = appendNormalized(dst, t[:a])
 		t = t[a:]
 		semi := bytes.IndexByte(t, ';')
 		if semi < 0 {
@@ -931,8 +931,8 @@ func entity(name []byte) (byte, bool) {
 	return 0, false
 }
 
-// appendNormalised turns \r\n and lone \r into \n.
-func appendNormalised(dst, t []byte) []byte {
+// appendNormalized turns \r\n and lone \r into \n.
+func appendNormalized(dst, t []byte) []byte {
 	for {
 		r := bytes.IndexByte(t, '\r')
 		if r < 0 {

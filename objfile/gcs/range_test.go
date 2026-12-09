@@ -160,7 +160,7 @@ func cut(w http.ResponseWriter, data []byte, start, end, part int) {
 	panic(http.ErrAbortHandler)
 }
 
-// wholeServer serves one object, "obj" at generation 7, gzip-labelled: a
+// wholeServer serves one object, "obj" at generation 7, gzip-labeled: a
 // read of the whole object is answered by whole (with the attempt number);
 // a ranged read, closed or to the end, by a 206 of that range.
 func wholeServer(t *testing.T, data []byte, whole func(w http.ResponseWriter, r *http.Request, attempt int32)) string {
@@ -210,7 +210,7 @@ func wholeClientOver(t *testing.T, url string, guard bool, base http.RoundTrippe
 	return client
 }
 
-// TestReadObjectCut: a whole-object read of a gzip-labelled object whose
+// TestReadObjectCut: a whole-object read of a gzip-labeled object whose
 // body is cut at a quarter reads the object at its generation, resuming the
 // rest via objfile's checked ranged read for both plain and guarded clients.
 func TestReadObjectCut(t *testing.T) {

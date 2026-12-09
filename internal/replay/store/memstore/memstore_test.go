@@ -22,7 +22,7 @@ func keys(objs []store.Object) string {
 	return strings.Join(s, ",")
 }
 
-func TestRowsHonoursBoundsAndLimit(t *testing.T) {
+func TestRowsHonorsBoundsAndLimit(t *testing.T) {
 	s := Keys(Options{}, "c", "a", "b", "d", "e")
 	ctx := context.Background()
 	for _, c := range []struct {

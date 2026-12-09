@@ -187,7 +187,7 @@ func TestVersionsCaptureParses(t *testing.T) {
 }
 
 // TestTimeDeleted: timeDeleted is RFC 3339 read as microseconds
-// (sub-microsecond digits truncated, offsets honoured), absent is 0, and
+// (sub-microsecond digits truncated, offsets honored), absent is 0, and
 // a malformed one fails the attempt like any other field.
 func TestTimeDeleted(t *testing.T) {
 	for in, want := range map[string]int64{

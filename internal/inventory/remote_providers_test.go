@@ -121,7 +121,7 @@ func newDestination(t *testing.T, p provider, wrap func(http.Handler) http.Handl
 func (d *destination) output(prefix string) *RemoteOutput { return d.p.output(d.url, prefix) }
 
 // gcs is the GCS fake under d (nil for another provider's), for the tests
-// of GCS behaviour.
+// of GCS behavior.
 func (d *destination) gcs() *gcsfake.Server {
 	f, _ := d.bucketFake.(gcsFake)
 	return f.Server

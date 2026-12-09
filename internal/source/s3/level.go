@@ -143,7 +143,7 @@ func serveSorted(entries []listing.Entry, last []byte, max int) (*live.Level, er
 	return lvl, nil
 }
 
-// firstDescent is the first two neighbouring entries whose keys descend,
+// firstDescent is the first two neighboring entries whose keys descend,
 // or nil. A key listed twice is no descent: it is served twice, which the
 // source's page check refuses.
 func firstDescent(entries []listing.Entry) [][]byte {

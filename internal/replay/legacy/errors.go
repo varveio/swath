@@ -14,7 +14,7 @@ import (
 // established fallback vocabulary; the others name a schema or a missing
 // page index the reader cannot serve.
 const (
-	// ReasonNoStamp: a part carries no recognised sortedness stamp, or there
+	// ReasonNoStamp: a part carries no recognized sortedness stamp, or there
 	// are no parts.
 	ReasonNoStamp = "no_stamp"
 	// ReasonUnsupportedMode: a part is stamped with a mode other than

@@ -21,7 +21,7 @@ var Points = []string{"response-read", "split", "range-done", "encoding", "part-
 // SegmentPoints are the crash points inside the segment-parallel tail
 // (order's segments, reached only when they engage): the segments planned
 // and committed, none opened yet; a segment's part published (its
-// neighbours still open); every segment's rows handed on and the last
+// neighbors still open); every segment's rows handed on and the last
 // part held, before the router's Close.
 var SegmentPoints = []string{"segments-begun", "segment-published", "segments-written"}
 
