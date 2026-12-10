@@ -3,7 +3,7 @@
 
 // Package scalefake serves a keyspace over the S3 ListObjectsV2 and GCS
 // objects.list wire shapes, for tests, scale runs and long measured runs,
-// with optional service behaviours (latency, jitter, throttling, a rate cap,
+// with optional service behaviors (latency, jitter, throttling, a rate cap,
 // slow prefixes, slow continuations, capped pages: Options). The keyspace
 // is either generated lazily from a Shape (New: up to billions of keys,
 // nothing materialized: key i is computed from the seed and the shape in

@@ -587,7 +587,7 @@ func TestLadder(t *testing.T) {
 }
 
 // Whatever the tiling, an omitting store never ends a run with keys
-// missing and no error: random splits with the seed off (neighbours that
+// missing and no error: random splits with the seed off (neighbors that
 // all lie), one worker (the lying tile is the last), several scopes.
 func TestEndCheckNeverShortOnOmittingStore(t *testing.T) {
 	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()

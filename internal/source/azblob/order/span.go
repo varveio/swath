@@ -193,7 +193,7 @@ func rewrite(s span, floor int) []span {
 	return []span{{lo: n, loInc: true, hi: s.hi}}
 }
 
-// bounds are a query's scope normalised to the prefix window (§3.0).
+// bounds are a query's scope normalized to the prefix window (§3.0).
 type bounds struct {
 	prefix string
 	lo     string
@@ -202,7 +202,7 @@ type bounds struct {
 	empty  bool
 }
 
-func normalise(prefix, after, through string, bounded bool) bounds {
+func normalize(prefix, after, through string, bounded bool) bounds {
 	b := bounds{prefix: prefix, lo: after}
 	switch {
 	case after < prefix:

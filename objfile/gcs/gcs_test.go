@@ -64,7 +64,7 @@ func clientOfOpts(t testing.TB, wrap func(http.Handler) http.Handler, tr http.Ro
 	return f, c
 }
 
-// TestOpener runs the behaviour suite on a plain client and on one with
+// TestOpener runs the behavior suite on a plain client and on one with
 // the validating transport remote.Open installs.
 func TestOpener(t *testing.T) {
 	for _, c := range []struct {

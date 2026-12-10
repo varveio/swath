@@ -87,7 +87,7 @@ func TestRenderListElementsAndOrder(t *testing.T) {
 
 // Unencoded values are text: XML metacharacters escaped (including '\”
 // as &apos;), malformed UTF-8 replaced, a null time the epoch's
-// neighbourhood rounded toward the earlier millisecond, extreme numbers
+// neighborhood rounded toward the earlier millisecond, extreme numbers
 // as they are.
 func TestRenderAdversarialUnencodedValues(t *testing.T) {
 	size := int64(math.MinInt64)

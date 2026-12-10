@@ -5,7 +5,7 @@
 // and measured on: deterministic key lists (the same keys for the same
 // shape and scale, on every machine) that are hard for the engine in one
 // way each, and runs one listing of a shape through the in-process fake
-// (package scalefake) with the fake's service behaviours (Run). The
+// (package scalefake) with the fake's service behaviors (Run). The
 // default-tier tests list every shape at a small scale; the nightly tier
 // (bench/shapes) lists them at full scale and compares the numbers with a
 // committed baseline. Test and bench support only: nothing in the tool

@@ -409,7 +409,7 @@ type Provider struct {
 	mu        sync.Mutex
 	stats     Stats
 	// warn tells the user of provider warnings (Open's warn); nil
-	// outside a run. warnMu serialises the workers' calls.
+	// outside a run. warnMu serializes the workers' calls.
 	warn            func(code, msg string)
 	warnMu          sync.Mutex
 	firmlinksWarned sync.Once // the Data-volume warning, once per walk

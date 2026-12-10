@@ -32,7 +32,7 @@ import (
 
 // swath du --from-dataset DIR [SOURCE] totals a committed dataset's rows
 // instead of listing a source: the same tally, filters and rendering as a
-// live swath du (registry.DatasetTotals), labelled as saved data on stderr
+// live swath du (registry.DatasetTotals), labeled as saved data on stderr
 // and in JSONL rows.
 
 // datasetFlags are the flags swath du takes with --from-dataset: the

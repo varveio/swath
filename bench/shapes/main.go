@@ -3,7 +3,7 @@
 
 // Command shapes runs the nightly shape suite: every bucket shape (package
 // internal/shapes) at full scale behind the in-process fake with its
-// service behaviours (arms.go), and writes one JSON summary. With
+// service behaviors (arms.go), and writes one JSON summary. With
 // -baseline it compares the summary with a committed one and reports every
 // number that moved by more than -tolerance as a GitHub annotation (and a
 // table in $GITHUB_STEP_SUMMARY). Only a wrong listing (rows that are not

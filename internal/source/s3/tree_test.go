@@ -586,7 +586,7 @@ func TestTreeRefusals(t *testing.T) {
 }
 
 // TestListingSelection: which listing each choice opens, why, and what it
-// tells the user; R2 is recognised by its parsed host name alone. R2 by
+// tells the user; R2 is recognized by its parsed host name alone. R2 by
 // key ranges is refused unless RangeOnR2 asks for it (swath diag).
 func TestListingSelection(t *testing.T) {
 	s3test.NoCredentials(t)

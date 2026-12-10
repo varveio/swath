@@ -413,7 +413,7 @@ func TestReadPins(t *testing.T) {
 	} {
 		before := len(lr.d.rep.Residuals)
 		res := result{Name: c.name}
-		lr.finish(&res, judgement{protocol: "gcs", caseID: c.caseID, query: c.query, ref: c.ref, got: c.got, df: diff{Detail: c.detail}}, nil)
+		lr.finish(&res, judgment{protocol: "gcs", caseID: c.caseID, query: c.query, ref: c.ref, got: c.got, df: diff{Detail: c.detail}}, nil)
 		if documented := len(lr.d.rep.Residuals) > before; documented != c.documented {
 			t.Errorf("%s: documented %v", c.name, documented)
 		}
@@ -542,7 +542,7 @@ func TestDocumentedDifferences(t *testing.T) {
 		if df.OK {
 			t.Fatalf("%s: the answers agree", c.name)
 		}
-		why := documentedDifference(judgement{protocol: c.protocol, bucket: "bkt", query: c.query, mutation: c.mutation,
+		why := documentedDifference(judgment{protocol: c.protocol, bucket: "bkt", query: c.query, mutation: c.mutation,
 			ref: c.ref, got: c.got, df: df}, nil)
 		if c.want == "" && why != "" || !strings.HasPrefix(why, c.want) {
 			t.Errorf("%s: %q (%s)", c.name, why, df.Detail)

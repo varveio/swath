@@ -35,8 +35,8 @@ func snap() inventory.ProgressSnapshot {
 
 // TestProgressRecord: the listing record (phase, rows with the recovered
 // ones apart, bytes so far, elapsed, live and average rates, the parts of
-// a dataset, then in flight, API calls and the labelled estimate), its
-// trailing fields dropped whole to fit a terminal, and colour only when
+// a dataset, then in flight, API calls and the labeled estimate), its
+// trailing fields dropped whole to fit a terminal, and color only when
 // asked. The rate takes the rows' noun; a run without a dataset shows no
 // parts, a source without requests no request fields; while every request
 // fails the cause retried takes the rate's place.
@@ -62,7 +62,7 @@ func TestProgressRecord(t *testing.T) {
 		t.Fatalf("too narrow for the phase: %q", got)
 	}
 	if c := frame(parts, 0, true); !strings.Contains(c, "\x1b[36m1,234,567 objects") || !strings.Contains(c, "\x1b[2m") {
-		t.Fatalf("coloured frame %q", c)
+		t.Fatalf("colored frame %q", c)
 	}
 	if p := progressParts(snap(), time.Second, 0, store, true, "connection refused"); p[2] != "1.0s elapsed" || p[3] != "retrying: connection refused" {
 		t.Fatalf("failing record %q", p)
@@ -319,7 +319,7 @@ func TestEmptyDatasetClosingLines(t *testing.T) {
 }
 
 // TestReportContinuity: a run's report carries requests.http_attempts
-// (every HTTP attempt) with the labelled estimate only on a known tariff,
+// (every HTTP attempt) with the labeled estimate only on a known tariff,
 // diagnostics.efficiency, session_ms, args_hash (the same for the same
 // identity, another for another prefix) and the run's id; --stats prints
 // the block on stderr, the summary line stays on stdout, and progress.json

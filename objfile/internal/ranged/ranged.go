@@ -430,7 +430,7 @@ func (f *file) establish1(ctx context.Context, obs objfile.Observer, off, n int6
 		finish = func(error) {} // ownership passes to readOnce
 		return res.Body, done, false, nil
 	}
-	// The size was given, not learnt: a response that does not state the
+	// The size was given, not learned: a response that does not state the
 	// total cannot prove it. It is let go (it holds a connection the
 	// metadata request may need), the store is asked, and the range is
 	// requested again of the version proved.

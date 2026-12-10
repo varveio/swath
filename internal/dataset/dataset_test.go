@@ -667,7 +667,7 @@ func TestObjectBytes(t *testing.T) {
 }
 
 // TestInterruptedV03Run: a directory an interrupted 0.3 run left is
-// recognised by its own marks; --overwrite replaces it (state file,
+// recognized by its own marks; --overwrite replaces it (state file,
 // checkpoint, _staging, data), while a directory with only a generic
 // _staging/ and data/ (no mark of 0.3's) is not swath's and is refused untouched.
 func TestInterruptedV03Run(t *testing.T) {
@@ -678,7 +678,7 @@ func TestInterruptedV03Run(t *testing.T) {
 			touch(t, filepath.Join(out, m))
 		}
 		if !InterruptedV03(out) {
-			t.Fatalf("%v: not recognised", marks)
+			t.Fatalf("%v: not recognized", marks)
 		}
 		if Resumable(out) {
 			t.Fatalf("%v: resumable", marks)
@@ -698,7 +698,7 @@ func TestInterruptedV03Run(t *testing.T) {
 			touch(t, filepath.Join(out, m))
 		}
 		if InterruptedV03(out) {
-			t.Fatalf("%v: a _staging/ without a mark of 0.3 is recognised", marks)
+			t.Fatalf("%v: a _staging/ without a mark of 0.3 is recognized", marks)
 		}
 		if err := Prepare(out, "", schemaID, true); !errors.Is(err, ErrNotDataset) {
 			t.Fatalf("%v: %v, want ErrNotDataset", marks, err)

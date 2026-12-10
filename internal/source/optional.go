@@ -77,7 +77,7 @@ type Traced interface {
 	TraceTo(w *runtrace.Writer)
 }
 
-// Capable sources say which optional behaviours this instance supports;
+// Capable sources say which optional behaviors this instance supports;
 // an instance may decline what its type implements.
 type Capable interface {
 	Capabilities() Capabilities
@@ -270,7 +270,7 @@ func Collect(columns []string, groups ...ColumnGroup) error {
 // Report is a provider's account of a listing.
 type Report struct {
 	Name   string // the summary key its Stats go under ("s3", "listing")
-	Stats  any    // marshalled as JSON
+	Stats  any    // marshaled as JSON
 	Brief  string // one line of text for the plain-text summary
 	Fields string // the metadata tier collected, if the provider has tiers
 	// Collected names the optional columns the run asked for and the

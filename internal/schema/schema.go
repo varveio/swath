@@ -186,7 +186,7 @@ type Codec[P any] interface {
 
 // DeltaCodec is a Codec that can also encode a payload against the
 // previous row's, for spill's delta frames (rows sorted by key, whose
-// neighbours share times, classes and owners). prev is the previous row's
+// neighbors share times, classes and owners). prev is the previous row's
 // payload in the same frame, or a zero P for a frame's first row: the
 // state is the two arguments, never the codec, so one codec serves every
 // frame and goroutine at once. DecodeDelta's strings may be prev's (a

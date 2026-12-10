@@ -85,7 +85,7 @@ func DatasetTotals(ctx context.Context, d *reader.Dataset, prefix string, relati
 	// The accessors read an absent column as null, which the schema allows
 	// only where a part may lack it: every part's columns are checked
 	// against the spec first, so a dataset that breaks it is refused, never
-	// totalled (a part without kind would count its directories as files).
+	// totaled (a part without kind would count its directories as files).
 	if err := d.CheckSchema(ctx); err != nil {
 		return read, fmt.Errorf("the dataset does not hold schema %s as swath writes it: %w", id, err)
 	}

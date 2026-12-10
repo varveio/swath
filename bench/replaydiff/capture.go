@@ -706,7 +706,7 @@ func replayCapture(d *driver, protocol string, meta gcsMetadata, items iter.Seq[
 		} else {
 			failed(x.Seq) // the Go server issued no token where the provider did
 		}
-		if why := documentedDifference(judgement{protocol: protocol, bucket: d.o.bucket, caseID: note.caseID,
+		if why := documentedDifference(judgment{protocol: protocol, bucket: d.o.bucket, caseID: note.caseID,
 			query: rest, mutation: mutation, refTok: refTok, gotTok: gotTok, origin: origin, ref: ref, got: b, df: df}, d.pins); why != "" {
 			d.noteDocumented(name, why, df)
 			continue

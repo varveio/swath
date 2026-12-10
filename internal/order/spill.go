@@ -1353,7 +1353,7 @@ func (h *sizeHist) add(n int64) {
 	}
 }
 
-// SizeQuantiles summarise a size distribution: P50, P90 and P99 are the
+// SizeQuantiles summarize a size distribution: P50, P90 and P99 are the
 // upper bounds of the power-of-two buckets holding those quantiles (a
 // quantile is at most its bound and more than half of it); Max is exact.
 type SizeQuantiles struct {

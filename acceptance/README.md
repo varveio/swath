@@ -5,7 +5,7 @@ import or build the code: it is a module of its own (`varve.io/swath-acceptance`
 requirement on `github.com/varveio/swath`. The listings, totals and dataset rows a scenario expects come from
 how it builds its input (a file tree, a key list served by `swath-replay`, a dataset written by 0.4.0), and
 datasets are read by DuckDB, not by swath. A few checks compare swath with itself on purpose, where agreement
-is the behaviour under test: the command aliases (`swath version` and `-V` print what `--version` prints, bare `swath`
+is the behavior under test: the command aliases (`swath version` and `-V` print what `--version` prints, bare `swath`
 what `-h` prints, `swath help list` what `list --help` prints) and the resumed run, whose parts must equal those of a run never stopped.
 That a resume lists after the last saved key is witnessed by the replay server, which logs every request it answers:
 no request of the resume without a continuation token starts below the last key of the parts the stopped run left in
@@ -16,14 +16,14 @@ token points), and the log cannot say which spilled ranges a resume read back ra
 
 Any change under `acceptance/`, an addition as much as an edit or a deletion, needs the owner's say and the
 `acceptance-change` label, which only the owner applies. A pull request that changes it lists each scenario it
-changes with the reason. The suite exists to notice when swath's behaviour changes; editing it in the same
+changes with the reason. The suite exists to notice when swath's behavior changes; editing it in the same
 change that changes swath defeats that.
 
 ### Writing a scenario
 
 Write it for a person to read:
 
-- **One behaviour per file,** named for it, with its family as a prefix (`local-links`, `interface-mistakes`).
+- **One behavior per file,** named for it, with its family as a prefix (`local-links`, `interface-mistakes`).
   A failing name then says what broke.
 - **Short.** Open with one or two plain sentences, and comment only what the commands cannot say: what the
   fixture holds, why a platform differs, which pull request changed an expectation.
@@ -32,7 +32,7 @@ Write it for a person to read:
 - **Whole output.** Compare with `cmp` or `cmpform` against a want file at the file's foot, and a short
   message with one `stderr '\A…\z'` pattern. Keep a line pattern only where one line matters among many.
 - **Timing intact.** In scenarios that stop, signal, kill or close a pipe, the server's ceilings, the waits
-  and the order are the behaviour under test.
+  and the order are the behavior under test.
 - **Expected values from the input.** They follow from how the scenario built its tree, key list or
   dataset, never from asking swath; there is no update flag.
 
@@ -51,7 +51,7 @@ twice for a commit, with the v0.4.0 `swath-replay` and then with the commit's ow
 |---|---|
 | `SWATH_BIN` | absolute path to the `swath` executable under test |
 | `SWATH_REPLAY_BIN` | absolute path to the `swath-replay` executable that serves the object-store scenarios |
-| `SWATH_EXPECT` | `v0.4.0` or `current`: which side of a changed behaviour to expect (below) |
+| `SWATH_EXPECT` | `v0.4.0` or `current`: which side of a changed behavior to expect (below) |
 | `duckdb` on `PATH` | the DuckDB CLI, which reads the datasets |
 
 A missing or wrong input fails the run with a message naming it; nothing is skipped. The binaries must answer
@@ -135,7 +135,7 @@ Windows), and `TZ` is `UTC`.
 
 ## Expectations by version
 
-A line without an `[expect:…]` condition must hold for every build. Where `main` changed behaviour on purpose
+A line without an `[expect:…]` condition must hold for every build. Where `main` changed behavior on purpose
 after 0.4.0, the script keeps both expectations next to each other, the 0.4.0 one under `[expect:v0.4.0]` and the
 current one under `[expect:current]` with a comment naming the pull request that changed it. The pipeline says
 which side to check through `SWATH_EXPECT`: `v0.4.0` for the published 0.4.0 binaries, `current` for a build of

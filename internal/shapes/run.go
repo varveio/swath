@@ -36,7 +36,7 @@ type Arm struct {
 	Shape   string
 	Scale   int // the shape's scale (Shape.Keys)
 	Workers int
-	// Fake is the service: its latency and behaviours. Its Bucket is
+	// Fake is the service: its latency and behaviors. Its Bucket is
 	// ignored.
 	Fake scalefake.Options
 	// Flags are the S3 provider's and the engine's flags, as on the

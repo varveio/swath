@@ -57,7 +57,7 @@ func TestOversizedContentTypeStaysBounded(t *testing.T) {
 // types holding U+FFFE or U+FFFF, valid UTF-8 that XML 1.0's Char
 // production excludes (the surrogates it also excludes cannot occur in
 // valid UTF-8), and requires the body to parse with encoding/xml and carry
-// the placeholder; the neighbours XML allows (U+FFFD, U+10000, U+E000,
+// the placeholder; the neighbors XML allows (U+FFFD, U+10000, U+E000,
 // U+D7FF) are kept. Before, the two were written as they are and the body
 // did not parse.
 func TestContentTypeOutsideXMLTakesThePlaceholder(t *testing.T) {

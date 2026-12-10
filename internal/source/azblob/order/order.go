@@ -253,7 +253,7 @@ func (a *Adapter) Fetch(ctx context.Context, q *keyrange.Query) (*Page, error) {
 	if q.Token == "" {
 		c = &chain{prefix: q.Prefix, delimiter: q.Delimiter, after: q.After, through: q.Through, bounded: q.Bounded,
 			include: include(a.Include, q), limit: stackBound(q.After, q.Through)}
-		spans := decompose(normalise(q.Prefix, q.After, q.Through, q.Bounded), q.Through)
+		spans := decompose(normalize(q.Prefix, q.After, q.Through, q.Bounded), q.Through)
 		for i := len(spans) - 1; i >= 0; i-- {
 			c.stack = append(c.stack, a.newSpan(c, spans[i]))
 		}

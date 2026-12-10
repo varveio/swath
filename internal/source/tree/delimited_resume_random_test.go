@@ -100,7 +100,7 @@ func advKeys(r *rand.Rand) []string {
 			k = "a"
 		}
 		set[k] = true
-		// Seed the pathological neighbours of folders: "x" and "x/" and
+		// Seed the pathological neighbors of folders: "x" and "x/" and
 		// siblings that sort between a prefix and its children.
 		if i := strings.LastIndexByte(k, '/'); i >= 0 && r.IntN(3) == 0 {
 			d := k[:i]

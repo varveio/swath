@@ -114,7 +114,7 @@ func TestForcedExitCode(t *testing.T) {
 			}
 			done := make(chan error, 1)
 			go func() { done <- cmd.Wait() }()
-			// Signalled once the sync hangs: before, a fixed second could
+			// Signaled once the sync hangs: before, a fixed second could
 			// signal a slow start before it, and the run stopped gracefully.
 			for deadline := time.Now().Add(30 * time.Second); !strings.Contains(stderr.String(), hangMarker(hang)) && time.Now().Before(deadline); {
 				time.Sleep(5 * time.Millisecond)

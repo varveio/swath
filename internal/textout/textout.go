@@ -91,7 +91,7 @@ const JobBytes = 16 << 20
 
 // zstdWindow is the zstd window. Parallel jobs are sized at four windows
 // and each encoder keeps two, so the 8 MiB default would cost about
-// 110 MiB a job; on sorted listings matches are between neighbouring
+// 110 MiB a job; on sorted listings matches are between neighboring
 // keys, and a 1 MiB window measured the same ratio (4.42 against 4.42 on
 // a 400 MB TSV with per-object ETags) and the same speed. A decoder needs
 // less memory too.

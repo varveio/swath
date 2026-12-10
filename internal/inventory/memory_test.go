@@ -59,7 +59,7 @@ func liveHeap() int64 {
 	return int64(s[0].Value.Uint64())
 }
 
-// TestRetainedBoundsDoNotPinPages (synthetic, labelled: memShape, the
+// TestRetainedBoundsDoNotPinPages (synthetic, labeled: memShape, the
 // first 3,000 keys' requests delayed 3 s and the rest 1 ms, 32 workers,
 // a 4 MiB row budget, ordered text output, spill on): while the first range
 // is held up, every other range lists, splits and finishes ahead of the

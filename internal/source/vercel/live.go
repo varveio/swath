@@ -187,7 +187,7 @@ func (l *Live) List(ctx context.Context, prefix []byte, token string, max int) (
 	return serveChain(prefix, cur, out.NextCursor, children, max)
 }
 
-// firstDescent is the first two neighbouring entries whose keys descend,
+// firstDescent is the first two neighboring entries whose keys descend,
 // or nil. A key listed twice is no descent: serveChain refuses it.
 func firstDescent(entries []listing.Entry) [][]byte {
 	for i := 1; i < len(entries); i++ {

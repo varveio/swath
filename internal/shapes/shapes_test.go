@@ -39,7 +39,7 @@ func TestKeysAreDeterministic(t *testing.T) {
 	}
 }
 
-// TestShapes (synthetic, labelled: every shape at about 200,000 keys, a
+// TestShapes (synthetic, labeled: every shape at about 200,000 keys, a
 // 5 ms fake, the command's engine defaults) lists each shape to Parquet
 // twice, at 16 and at 5 workers. Both datasets hold exactly the shape's
 // keys and their parts are byte-identical. The 16-worker run is held to
