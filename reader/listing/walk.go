@@ -29,9 +29,10 @@ type WalkRequest struct {
 	// call that received it returns, and batches still come in no order.
 	// After a call returns an error the walk stops calling emit, though
 	// calls already under way, or starting at that moment, still run, and
-	// Walk returns the first error unchanged. A panic in emit is then on a goroutine of the walk, which
-	// the caller of Walk cannot recover. An inventory's parallel walk does
-	// so; a live source and a walk of one worker ignore it.
+	// Walk returns the first error unchanged. A panic in emit is then on a
+	// goroutine of the walk, which the caller of Walk cannot recover. An
+	// inventory's parallel walk does so; a live source and a walk of one
+	// worker ignore it.
 	ConcurrentEmit bool
 }
 

@@ -294,19 +294,26 @@ func TestWalkConcurrentEmit(t *testing.T) {
 }
 
 // TestWalkConcurrentEmitError: an error from one of several concurrent
-// emits comes back unchanged.
+// emits comes back unchanged, with a summary of what emit accepted, and
+// no call comes after Walk returns.
 func TestWalkConcurrentEmitError(t *testing.T) {
 	inv, _ := manyParts(t)
 	stop := errors.New("stop here")
-	var calls atomic.Int32
-	_, err := inv.Walk(context.Background(), listing.WalkRequest{Workers: 8, ConcurrentEmit: true}, func(listing.WalkBatch) error {
+	var calls, accepted atomic.Int64
+	var returned atomic.Bool
+	s, err := inv.Walk(context.Background(), listing.WalkRequest{Workers: 8, ConcurrentEmit: true}, func(b listing.WalkBatch) error {
+		if returned.Load() {
+			t.Error("emit called after Walk returned")
+		}
 		if calls.Add(1) == 3 {
 			return stop
 		}
+		accepted.Add(int64(len(b.Entries)))
 		return nil
 	})
-	if err != stop || calls.Load() < 3 {
-		t.Fatalf("%v after %d calls, want %v", err, calls.Load(), stop)
+	returned.Store(true)
+	if err != stop || calls.Load() < 3 || s.Complete || s.Entries != accepted.Load() {
+		t.Fatalf("%v after %d calls, summary %+v with %d accepted; want %v, incomplete, the accepted entries", err, calls.Load(), s, accepted.Load(), stop)
 	}
 }
 

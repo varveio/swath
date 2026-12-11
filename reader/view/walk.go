@@ -122,7 +122,7 @@ func (w *walker) hand(entries []listing.Entry) error {
 		if w.emitErr == nil {
 			w.emitErr = err
 		}
-		return err
+		return w.emitErr
 	}
 	w.entries += int64(len(entries))
 	return w.emitErr
