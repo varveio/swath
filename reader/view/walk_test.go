@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,16 +26,19 @@ type walked struct {
 }
 
 // walk runs req on inv, keeping copies of what it hands emit, and checks
-// that emit is never called concurrently.
+// that emit is never called concurrently unless req allows it.
 func walk(t *testing.T, inv *Inventory, req listing.WalkRequest) (walked, listing.WalkSummary, error) {
 	t.Helper()
 	var w walked
 	var inEmit atomic.Int32
+	var mu sync.Mutex
 	s, err := inv.Walk(context.Background(), req, func(b listing.WalkBatch) error {
-		if inEmit.Add(1) != 1 {
+		if inEmit.Add(1) != 1 && !req.ConcurrentEmit {
 			t.Error("emit called concurrently")
 		}
 		defer inEmit.Add(-1)
+		mu.Lock()
+		defer mu.Unlock()
 		for i := range b.Entries {
 			w.entries = append(w.entries, *cloneEntry(&b.Entries[i]))
 		}
@@ -86,6 +90,8 @@ func TestWalkEveryEntryOnce(t *testing.T) {
 				for _, req := range []listing.WalkRequest{
 					{Prefix: []byte(prefix), Workers: 1},
 					{Prefix: []byte(prefix), Workers: 4},
+					{Prefix: []byte(prefix), Workers: 4, ConcurrentEmit: true},
+					{Prefix: []byte(prefix), Workers: 1, ConcurrentEmit: true},
 				} {
 					w, s, err := walk(t, inv, req)
 					if err != nil {
@@ -170,15 +176,15 @@ func TestWalkScopeAndDirectories(t *testing.T) {
 // the summary counts what it handed on and says it did not finish.
 func TestWalkCancelled(t *testing.T) {
 	inv := open(t, write(t, fixture{id: reader.S3ObjectsV1, rows: objects()}))
-	for _, req := range []listing.WalkRequest{{Workers: 1}, {Workers: 4}} {
+	for _, req := range []listing.WalkRequest{{Workers: 1}, {Workers: 4}, {Workers: 4, ConcurrentEmit: true}} {
 		ctx, cancel := context.WithCancel(context.Background())
-		handed := int64(0)
+		var handed atomic.Int64
 		s, err := inv.Walk(ctx, req, func(b listing.WalkBatch) error {
-			handed += int64(len(b.Entries))
+			handed.Add(int64(len(b.Entries)))
 			cancel()
 			return nil
 		})
-		if !errors.Is(err, context.Canceled) || s.Complete || s.Entries != handed || handed == 0 {
+		if handed := handed.Load(); !errors.Is(err, context.Canceled) || s.Complete || s.Entries != handed || handed == 0 {
 			t.Errorf("%+v: %+v, %v; want the context's error, unfinished, %d entries", req, s, err, handed)
 		}
 		cancel()
@@ -222,7 +228,7 @@ func TestWalkAllocations(t *testing.T) {
 			links: ptr[uint32](1), inode: ptr(uint64(i)), dev: ptr[uint64](64)}
 	}
 	inv := open(t, write(t, fixture{id: reader.LocalV1, rows: rs, pageRows: 1024, partBytes: 1 << 20}))
-	for _, req := range []listing.WalkRequest{{Workers: 1}, {Workers: 4}} {
+	for _, req := range []listing.WalkRequest{{Workers: 1}, {Workers: 4}, {Workers: 4, ConcurrentEmit: true}} {
 		allocs := testing.AllocsPerRun(5, func() {
 			if _, err := inv.Walk(context.Background(), req, func(listing.WalkBatch) error { return nil }); err != nil {
 				t.Fatal(err)
@@ -231,5 +237,93 @@ func TestWalkAllocations(t *testing.T) {
 		if perEntry := allocs / float64(len(rs)); perEntry > 1 {
 			t.Errorf("%+v: %.2f allocations an entry, want at most 1", req, perEntry)
 		}
+	}
+}
+
+// manyParts is a dataset of 5000 keys in many small parts, so that a
+// parallel walk has several shards.
+func manyParts(t *testing.T) (*Inventory, []rec) {
+	t.Helper()
+	rs := make([]rec, 5000)
+	for i := range rs {
+		rs[i] = rec{key: fmt.Sprintf("k/%06d", i), size: ptr(int64(i))}
+	}
+	return open(t, write(t, fixture{id: reader.S3ObjectsV1, rows: rs, pageRows: 64, partBytes: 16 << 10})), rs
+}
+
+// TestWalkConcurrentEmit: with ConcurrentEmit a parallel walk calls emit
+// from several workers at once, and hands every key once. The first two
+// calls hold each other until both are inside emit; the walk fails the
+// test if a second call never comes while the first is held.
+func TestWalkConcurrentEmit(t *testing.T) {
+	inv, rs := manyParts(t)
+	both := make(chan struct{})
+	var arrived atomic.Int32
+	var mu sync.Mutex
+	seen := map[string]int{}
+	s, err := inv.Walk(context.Background(), listing.WalkRequest{Workers: 8, ConcurrentEmit: true}, func(b listing.WalkBatch) error {
+		switch arrived.Add(1) {
+		case 1:
+			select {
+			case <-both:
+			case <-time.After(10 * time.Second):
+				t.Error("no second emit started while the first was held: emit is not concurrent")
+			}
+		case 2:
+			close(both)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		for _, e := range b.Entries {
+			seen[string(e.Key)]++
+		}
+		return nil
+	})
+	if err != nil || !s.Complete || s.Entries != int64(len(rs)) {
+		t.Fatalf("walk: %+v, %v; want %d entries, complete", s, err, len(rs))
+	}
+	if len(seen) != len(rs) {
+		t.Fatalf("%d keys, want %d", len(seen), len(rs))
+	}
+	for k, n := range seen {
+		if n != 1 {
+			t.Fatalf("%q handed %d times", k, n)
+		}
+	}
+}
+
+// TestWalkConcurrentEmitError: an error from one of several concurrent
+// emits comes back unchanged.
+func TestWalkConcurrentEmitError(t *testing.T) {
+	inv, _ := manyParts(t)
+	stop := errors.New("stop here")
+	var calls atomic.Int32
+	_, err := inv.Walk(context.Background(), listing.WalkRequest{Workers: 8, ConcurrentEmit: true}, func(listing.WalkBatch) error {
+		if calls.Add(1) == 3 {
+			return stop
+		}
+		return nil
+	})
+	if err != stop || calls.Load() < 3 {
+		t.Fatalf("%v after %d calls, want %v", err, calls.Load(), stop)
+	}
+}
+
+// TestHandAfterEmitError: once emit has returned an error, a batch handed
+// on afterwards, as another worker of a walk of concurrent emits does, does
+// not reach emit and gets that error.
+func TestHandAfterEmitError(t *testing.T) {
+	stop := errors.New("stop here")
+	calls := 0
+	w := &walker{emit: func(listing.WalkBatch) error {
+		calls++
+		return stop
+	}}
+	batch := []listing.Entry{{Key: []byte("k")}}
+	if err := w.hand(batch); err != stop {
+		t.Fatalf("first hand: %v", err)
+	}
+	if err := w.hand(batch); err != stop || calls != 1 || w.entries != 0 {
+		t.Fatalf("second hand: %v after %d calls, %d entries; want %v after 1 call", err, calls, w.entries, stop)
 	}
 }

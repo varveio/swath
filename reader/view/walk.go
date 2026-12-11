@@ -19,7 +19,9 @@ import (
 // (Inventory.Gaps), a place above it as req.Prefix's own. With
 // req.Workers above 1 (zero selects GOMAXPROCS) SeekParquet scans shards
 // of the range in parallel, and the walk hands their batches to emit one
-// at a time, from the goroutine that called Walk.
+// at a time, from the goroutine that called Walk; with req.ConcurrentEmit
+// as well, each shard's worker hands its own batches to emit, several at
+// once.
 //
 // A local prefix the inventory has as another kind, or below a symbolic
 // link, is ErrNotDirectory; one it lacks, ErrNotFound when it proves the
@@ -71,9 +73,12 @@ func (inv *Inventory) checkWalk(req listing.WalkRequest, emit func(listing.WalkB
 type walker struct {
 	inv  *Inventory
 	emit func(listing.WalkBatch) error
+	// mu guards entries and emitErr, which hand updates from each shard's
+	// worker in a walk of concurrent emits.
+	mu sync.Mutex
 	// entries counts the entries handed to emit, unreadCount the Unread.
 	entries, unreadCount int64
-	// emitErr is the error emit returned.
+	// emitErr is the first error emit returned.
 	emitErr error
 }
 
@@ -84,19 +89,35 @@ func (w *walker) run(ctx context.Context, req listing.WalkRequest) error {
 	if workers == 0 {
 		workers = runtime.GOMAXPROCS(0)
 	}
+	if workers > 1 && req.ConcurrentEmit {
+		return w.concurrent(ctx, req.Prefix, workers)
+	}
 	if workers > 1 {
 		return w.parallel(ctx, req.Prefix, workers)
 	}
 	return w.scan(ctx, req.Prefix)
 }
 
-// hand gives emit a batch of entries.
+// hand gives emit a batch of entries, unless emit has already failed: in a
+// walk of concurrent emits no call starts after one returned an error.
 func (w *walker) hand(entries []listing.Entry) error {
 	if len(entries) == 0 {
 		return nil
 	}
-	if err := w.emit(listing.WalkBatch{Entries: entries}); err != nil {
-		w.emitErr = err
+	w.mu.Lock()
+	failed := w.emitErr
+	w.mu.Unlock()
+	if failed != nil {
+		return failed
+	}
+
+	err := w.emit(listing.WalkBatch{Entries: entries})
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err != nil {
+		if w.emitErr == nil {
+			w.emitErr = err
+		}
 		return err
 	}
 	w.entries += int64(len(entries))
@@ -175,4 +196,33 @@ func (w *walker) parallel(ctx context.Context, prefix []byte, workers int) error
 		h.done <- failed
 	}
 	return <-scanned
+}
+
+// concurrent hands emit the rows under prefix from the workers that scan
+// them: each worker decodes its batch and hands it to emit itself, so emit
+// runs on several goroutines at once and a batch needs no handoff to stay
+// valid until emit returns. SeekParquet joins its workers before
+// ScanParallel returns, so nothing is emitted after Walk returns.
+func (w *walker) concurrent(ctx context.Context, prefix []byte, workers int) error {
+	plan, err := w.inv.sp.Plan(ctx, []seekparquet.Selection{{Span: seekparquet.PrefixSpan(prefix)}}, w.inv.rows.columns, nil)
+	if err != nil {
+		return err
+	}
+
+	type buffer struct {
+		d       decoder
+		entries []listing.Entry
+	}
+	buffers := sync.Pool{New: func() any {
+		return &buffer{d: decoder{rows: w.inv.rows, slab: &slab{}}}
+	}}
+	return plan.ScanParallel(ctx, workers, nil, func(b *seekparquet.Batch) error {
+		buf := buffers.Get().(*buffer)
+		defer buffers.Put(buf)
+		var err error
+		if buf.entries, err = buf.d.batchEntries(b, buf.entries); err != nil {
+			return err
+		}
+		return w.hand(buf.entries)
+	})
 }

@@ -22,10 +22,19 @@ type WalkRequest struct {
 	// whose context carries its own deadline. A local walk has no retries
 	// and ignores it.
 	RequeueExhausted bool
+	// ConcurrentEmit says emit is safe for concurrent use: a backend that
+	// scans in parallel may call it from its scanning goroutines, several
+	// at a time, so that a caller can do its work on each batch in place
+	// instead of copying it out. Each batch is still valid only until the
+	// call that received it returns, and batches still come in no order.
+	// An inventory's parallel walk does so; a live source and a walk of one
+	// worker ignore it.
+	ConcurrentEmit bool
 }
 
 // WalkBatch is one delivery of a walk to its emit callback. A backend
-// calls emit from one goroutine, one batch at a time, in no order. A batch
+// calls emit from one goroutine, one batch at a time, in no order, unless
+// the request sets ConcurrentEmit. A batch
 // and every slice and value it reaches belong to the backend and are valid
 // only until emit returns: copy what you keep. A slow emit blocks the
 // walk's workers once the backend's queue is full; that is the walk's
