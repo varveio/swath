@@ -36,10 +36,12 @@ func (inv *Inventory) Walk(ctx context.Context, req listing.WalkRequest, emit fu
 
 	w := walker{inv: inv, emit: emit}
 	err := w.run(ctx, req)
-	if err == nil && w.entries == 0 && inv.rows.local && len(req.Prefix) > 0 {
+	// A scan can end without error after emit failed: SeekParquet takes
+	// emit's seekparquet.Stop for the end of its scan.
+	if err == nil && w.emitErr == nil && w.entries == 0 && inv.rows.local && len(req.Prefix) > 0 {
 		err = inv.missingDirectory(ctx, req.Prefix)
 	}
-	if err == nil {
+	if err == nil && w.emitErr == nil {
 		err = w.unread(inv.unreadAt(req.Prefix))
 	}
 
@@ -98,8 +100,10 @@ func (w *walker) run(ctx context.Context, req listing.WalkRequest) error {
 	return w.scan(ctx, req.Prefix)
 }
 
-// hand gives emit a batch of entries, unless emit has already failed: in a
-// walk of concurrent emits no call starts after one returned an error.
+// hand gives emit a batch of entries, unless emit has already failed, and
+// returns emit's first error: in a walk of concurrent emits, a worker
+// whose own call succeeded stops once another's has failed. Calls already
+// past the check may still run when one fails.
 func (w *walker) hand(entries []listing.Entry) error {
 	if len(entries) == 0 {
 		return nil
@@ -121,7 +125,7 @@ func (w *walker) hand(entries []listing.Entry) error {
 		return err
 	}
 	w.entries += int64(len(entries))
-	return nil
+	return w.emitErr
 }
 
 // unread gives emit a batch of places that were not read.

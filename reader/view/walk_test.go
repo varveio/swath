@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	seekparquet "github.com/varveio/seekparquet/go"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 )
@@ -33,7 +34,7 @@ func walk(t *testing.T, inv *Inventory, req listing.WalkRequest) (walked, listin
 	var inEmit atomic.Int32
 	var mu sync.Mutex
 	s, err := inv.Walk(context.Background(), req, func(b listing.WalkBatch) error {
-		if inEmit.Add(1) != 1 && !req.ConcurrentEmit {
+		if inEmit.Add(1) != 1 && (!req.ConcurrentEmit || req.Workers == 1) {
 			t.Error("emit called concurrently")
 		}
 		defer inEmit.Add(-1)
@@ -325,5 +326,51 @@ func TestHandAfterEmitError(t *testing.T) {
 	}
 	if err := w.hand(batch); err != stop || calls != 1 || w.entries != 0 {
 		t.Fatalf("second hand: %v after %d calls, %d entries; want %v after 1 call", err, calls, w.entries, stop)
+	}
+}
+
+// TestWalkNothingAfterEmitStops: an emit that returns seekparquet.Stop,
+// which SeekParquet takes for the end of its scan, still stops the walk:
+// Walk returns it, and the walk hands on none of its unread places after.
+func TestWalkNothingAfterEmitStops(t *testing.T) {
+	ext := coverage(extension(reader.S3ObjectsV1), map[string]any{
+		"complete": false, "unreadable": 1, "unread_recorded": true,
+		"unread": []map[string]any{{"key_base64": []byte("bulk/"), "reason": "io_error"}},
+	})
+	inv := open(t, write(t, fixture{id: reader.S3ObjectsV1, rows: objects(), ext: ext}))
+	if w, _, err := walk(t, inv, listing.WalkRequest{Workers: 1}); err != nil || len(w.unread) != 1 {
+		t.Fatalf("a whole walk: %d unread, %v; want 1", len(w.unread), err)
+	}
+
+	for _, req := range []listing.WalkRequest{
+		{Workers: 1},
+		{Workers: 4},
+		{Workers: 4, ConcurrentEmit: true},
+	} {
+		var unread atomic.Int32
+		s, err := inv.Walk(context.Background(), req, func(b listing.WalkBatch) error {
+			unread.Add(int32(len(b.Unread)))
+			return seekparquet.Stop
+		})
+		if err != seekparquet.Stop || unread.Load() != 0 || s.Unread != 0 || s.Complete {
+			t.Errorf("walk %+v: %v, %d unread handed on, summary %+v; want seekparquet.Stop and none", req, err, unread.Load(), s)
+		}
+	}
+}
+
+// TestHandAfterAnotherFails: a worker whose own emit succeeded while
+// another's failed counts its batch and returns the other's error, so it
+// stops scanning.
+func TestHandAfterAnotherFails(t *testing.T) {
+	stop := errors.New("stop here")
+	w := &walker{}
+	w.emit = func(listing.WalkBatch) error {
+		w.mu.Lock()
+		w.emitErr = stop // another worker's call failed meanwhile
+		w.mu.Unlock()
+		return nil
+	}
+	if err := w.hand([]listing.Entry{{Key: []byte("k")}}); err != stop || w.entries != 1 {
+		t.Fatalf("hand: %v with %d entries; want %v with 1", err, w.entries, stop)
 	}
 }
