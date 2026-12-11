@@ -101,6 +101,11 @@ func TestRequiredObjectModified(t *testing.T) {
 			t.Errorf("%s returned %v for a null required last_modified", check.op, check.err)
 		}
 	}
+	// A summary that omits Newest reads no last_modified, so it finds no fault.
+	sums, _, err := inv.Summarize(ctx, []listing.Target{{Subtree: true}}, listing.SummaryOptions{OmitNewest: true})
+	if err != nil || sums[0].Entries != 1 || sums[0].Newest != nil {
+		t.Errorf("summary omitting Newest: %+v, %v", sums, err)
+	}
 }
 
 // Pin the common view's projection for each public schema: schema changes

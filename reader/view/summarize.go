@@ -30,7 +30,7 @@ func (inv *Inventory) Summarize(ctx context.Context, targets []listing.Target, o
 		return nil, listing.Evidence{}, err
 	}
 
-	s := newSummary(inv, sel, opts.Split, targets)
+	s := newSummary(inv, sel, opts, targets)
 	s.outside()
 	if err := s.locate(ctx); err != nil {
 		return nil, listing.Evidence{}, failed(ctx, err)
@@ -111,7 +111,8 @@ func checkBounds(bounds []int64) error {
 type summary struct {
 	inv     *Inventory
 	sel     selection
-	split   listing.Split
+	opts    listing.SummaryOptions
+	split   listing.Split // opts.Split
 	targets []listing.Target
 	out     []listing.TargetSummary
 
@@ -126,12 +127,13 @@ type summary struct {
 	done  []bool
 }
 
-func newSummary(inv *Inventory, sel selection, split listing.Split, targets []listing.Target) *summary {
+func newSummary(inv *Inventory, sel selection, opts listing.SummaryOptions, targets []listing.Target) *summary {
 	n := len(targets)
 	return &summary{
 		inv:     inv,
 		sel:     sel,
-		split:   split,
+		opts:    opts,
+		split:   opts.Split,
 		targets: targets,
 		out:     make([]listing.TargetSummary, n),
 		own:     make([][]seekparquet.RowSpan, n),
@@ -274,7 +276,7 @@ func (s *summary) count(ctx context.Context) error {
 		return nil
 	}
 
-	folded, err := s.inv.fold(ctx, spans, s.sel, s.split)
+	folded, err := s.inv.fold(ctx, spans, s.sel, s.opts)
 	if err != nil {
 		return err
 	}
@@ -289,7 +291,11 @@ func (s *summary) count(ctx context.Context) error {
 func (s *summary) entryTallies(e *listing.Entry) tallies {
 	var ts tallies
 	if e != nil && s.sel.counts(e.Kind) {
-		ts.add(itemOf(e, s.split), s.split.SizeBounds)
+		it := itemOf(e, s.split)
+		if s.opts.OmitNewest {
+			it.modified = optional{}
+		}
+		ts.add(it, s.split.SizeBounds)
 	}
 	return ts
 }

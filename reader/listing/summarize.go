@@ -26,6 +26,10 @@ type SummaryOptions struct {
 	Kinds []Kind
 	// Split also divides each target's totals into groups.
 	Split Split
+	// OmitNewest leaves every Newest nil, in Totals and in Groups, and
+	// reads no counted entry's LastModified to find it: a caller that
+	// does not use Newest saves reading that column.
+	OmitNewest bool
 }
 
 // Split names the properties that divide a target's counted entries into
