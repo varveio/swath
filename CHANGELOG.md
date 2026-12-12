@@ -3,6 +3,14 @@
 Notable changes per release. The human summary of the current release is in the
 [release notes](docs/ops/dev/RELEASE_NOTES.md).
 
+## Unreleased
+
+### Added
+
+- `listing.SummaryOptions.OmitNewest` (experimental) leaves every `Newest` nil, and an inventory's `Summarize`
+  counts a target's entries without reading `LastModified`, one column fewer; a target's own entry (`Self`) is still
+  read whole.
+
 ## 0.5.0
 
 ### Added

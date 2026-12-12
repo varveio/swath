@@ -87,6 +87,46 @@ func TestSummarizeMatchesTheRecords(t *testing.T) {
 	}
 }
 
+// A summary that omits Newest is the one that does not, with every Newest
+// nil, for object and local inventories, with and without a split.
+func TestSummarizeOmitNewest(t *testing.T) {
+	for _, c := range []struct {
+		id   reader.SchemaID
+		rows []rec
+	}{{reader.S3ObjectsV1, objects()}, {reader.LocalV1, tree()}} {
+		isLocal := c.id == reader.LocalV1
+		inv := open(t, write(t, fixture{id: c.id, rows: c.rows}))
+		var targets []listing.Target
+		for _, p := range scopes(c.rows, isLocal) {
+			targets = append(targets, listing.Target{Key: []byte(p), Subtree: true})
+		}
+		for _, r := range c.rows {
+			targets = append(targets, listing.Target{Key: []byte(r.key)})
+		}
+		for _, split := range []listing.Split{{}, {StorageClass: true, SizeBounds: []int64{2, 100}}} {
+			want, wantEvidence, err := inv.Summarize(t.Context(), targets, listing.SummaryOptions{Split: split})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dated := false
+			for i := range want {
+				dated = dated || want[i].Newest != nil
+				want[i].Newest = nil
+				for j := range want[i].Groups {
+					want[i].Groups[j].Newest = nil
+				}
+			}
+			if !dated {
+				t.Fatalf("%s: no target has a Newest to omit", c.id)
+			}
+			got, evidence, err := inv.Summarize(t.Context(), targets, listing.SummaryOptions{Split: split, OmitNewest: true})
+			if err != nil || !reflect.DeepEqual(got, want) || !reflect.DeepEqual(evidence, wantEvidence) {
+				t.Fatalf("%s %+v: omitting Newest gave %+v, %v; want %+v", c.id, split, got, err, want)
+			}
+		}
+	}
+}
+
 func TestSummarizeTargetEvidenceUnrefreshed(t *testing.T) {
 	inv := open(t, write(t, fixture{id: reader.S3ObjectsV1, rows: objects()}))
 	targets := []listing.Target{

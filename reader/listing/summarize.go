@@ -26,6 +26,12 @@ type SummaryOptions struct {
 	Kinds []Kind
 	// Split also divides each target's totals into groups.
 	Split Split
+	// OmitNewest leaves every Newest nil, in Totals and in Groups, and
+	// the count of a target's entries reads no LastModified to find it:
+	// a caller that does not use Newest saves reading that column. A
+	// target's own entry, its Self, is still read whole, LastModified
+	// included.
+	OmitNewest bool
 }
 
 // Split names the properties that divide a target's counted entries into
@@ -92,7 +98,7 @@ type Totals struct {
 	// KnownAllocatedBytes nil.
 	AllocatedOverflow bool
 	// Newest is the latest of their LastModified; nil when one has none,
-	// or when none is counted.
+	// when none is counted, or under SummaryOptions.OmitNewest.
 	Newest *time.Time
 }
 
