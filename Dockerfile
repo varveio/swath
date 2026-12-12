@@ -39,10 +39,10 @@
 # names a module mirror where proxy.golang.org is not reachable (go.sum still verifies every
 # module).
 #
-# The builder's Go is the `toolchain` line of go.mod (go1.27.4), digest-pinned, so the image
+# The builder's Go is the `toolchain` line of go.mod (go1.27.5), digest-pinned, so the image
 # and CI compile with the same release: actions/setup-go reads that line from go-version-file.
 # Raise both together. GOTOOLCHAIN=local keeps the builder from downloading another.
-FROM --platform=$BUILDPLATFORM golang:1.27.4@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS build
 ENV GOTOOLCHAIN=local
 WORKDIR /src
 

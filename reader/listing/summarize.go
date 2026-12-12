@@ -28,9 +28,10 @@ type SummaryOptions struct {
 	Split Split
 	// OmitNewest leaves every Newest nil, in Totals and in Groups, and
 	// the count of a target's entries reads no LastModified to find it:
-	// a caller that does not use Newest saves reading that column. A
-	// target's own entry, its Self, is still read whole, LastModified
-	// included.
+	// a caller that does not use Newest saves reading that column, and
+	// a fault in the column, which a read of it refuses, then goes
+	// unseen. A target's own entry, its Self, is still read whole,
+	// LastModified included.
 	OmitNewest bool
 }
 
