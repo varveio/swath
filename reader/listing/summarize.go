@@ -36,10 +36,10 @@ type SummaryOptions struct {
 	// CountFolderMarkers fills every FolderMarkers, in Totals and in
 	// Groups. An object inventory's count of a target's entries then also
 	// reads its keys as values: it decodes every page of keys under its
-	// subtree targets a second time, besides the check of their order
-	// that it makes in any case, and looks at the key of each entry of
-	// size 0. Keys are most often a listing's widest column, so the
-	// option is off by default. A local inventory, which has no folder
+	// subtree targets, also where earlier reads of the open inventory
+	// checked their order and the count would read none, and looks at
+	// the key of each entry of size 0. Keys are most often a listing's
+	// widest column, so the option is off by default. A local inventory, which has no folder
 	// marker, reads nothing more.
 	CountFolderMarkers bool
 }

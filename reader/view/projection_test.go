@@ -181,10 +181,10 @@ func TestFoldProjectionOmitsNewest(t *testing.T) {
 	}
 }
 
-// TestFoldFolderMarkersReads: on a dataset an earlier fold has read, a
-// fold that counts folder markers decodes the key pages it decodes to
-// check the keys' order, and each once more as the key column's values,
-// with no more bytes read from storage.
+// TestFoldFolderMarkersReads: on a dataset whose keys an earlier fold has
+// checked, a fold decodes no key page to check their order. One that
+// counts folder markers decodes each key page as the key column's values,
+// and one that does not reads none of them.
 func TestFoldFolderMarkersReads(t *testing.T) {
 	inv := open(t, write(t, fixture{id: reader.S3ObjectsV1, rows: markerObjects(), groupRows: 32}))
 	ctx := t.Context()
@@ -201,10 +201,11 @@ func TestFoldFolderMarkersReads(t *testing.T) {
 		}
 		return st
 	}
-	_ = stats(listing.SummaryOptions{})
+	cold := stats(listing.SummaryOptions{})
 	off, on := stats(listing.SummaryOptions{}), stats(listing.SummaryOptions{CountFolderMarkers: true})
-	if on.KeyPagesDecoded != off.KeyPagesDecoded || on.ValuePagesDecoded != off.ValuePagesDecoded+off.KeyPagesDecoded || on.SourceBytes != off.SourceBytes {
-		t.Errorf("counting folder markers decoded %d key pages and %d value pages, read %d bytes; without, %d, %d and %d",
-			on.KeyPagesDecoded, on.ValuePagesDecoded, on.SourceBytes, off.KeyPagesDecoded, off.ValuePagesDecoded, off.SourceBytes)
+	if cold.KeyPagesDecoded == 0 || off.KeyPagesDecoded != 0 || on.KeyPagesDecoded != 0 ||
+		on.ValuePagesDecoded != off.ValuePagesDecoded+cold.KeyPagesDecoded || on.SourceBytes <= off.SourceBytes {
+		t.Errorf("counting folder markers decoded %d key pages and %d value pages, read %d bytes; without, %d, %d and %d; the first fold decoded %d key pages",
+			on.KeyPagesDecoded, on.ValuePagesDecoded, on.SourceBytes, off.KeyPagesDecoded, off.ValuePagesDecoded, off.SourceBytes, cold.KeyPagesDecoded)
 	}
 }

@@ -21,7 +21,8 @@ Notable changes per release. The human summary of the current release is in the
   tools write to make a folder appear, whose key ends in `/` and whose size is 0 (an entry with no size is none). A
   target's own entry is among them when it is one, as it is among its entries. A local inventory's keys that end in
   `/` are directories, so its count is 0. An object inventory's `Summarize` then decodes the keys under its subtree
-  targets a second time, as values, besides checking their order, so the option is off by default.
+  targets as values, also where earlier reads checked their order and it would read none, so the option is off by
+  default.
 - `view.Inventory.Scan` (package `reader/view`, experimental) returns the next entries at or under a prefix of an
   inventory, flat and in the dataset's key order (unsigned byte order of the raw keys), for a caller that pages
   through every entry under a prefix without keeping state: `listing.ScanRequest` takes the prefix, `After` (the key
@@ -34,6 +35,9 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Changed
 
+- Reads through SeekParquet `go/v0.5.0`: a key page's rows are scanned together, a value takes 8 bytes instead
+  of 24 once decoded, and a fold whose keys earlier reads of the open inventory checked decodes no key page, so
+  a repeated `Summarize` of an open inventory reads its values alone.
 - Built with Go 1.27.5 and `golang.org/x/net` 0.64.0, which fix GO-2026-7037, GO-2026-7038, GO-2026-7039,
   GO-2026-7049, GO-2026-7051 and GO-2026-7052 (excessive allocation or CPU in `net/http` media type, multipart
   and IDNA handling).
