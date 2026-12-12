@@ -5,11 +5,34 @@ Notable changes per release. The human summary of the current release is in the
 
 ## Unreleased
 
+### Added
+
+- `listing.WalkRequest.ConcurrentEmit` (experimental) lets an inventory's parallel walk call `emit` from its scanning workers,
+  several at a time, so a caller can work on each batch in place instead of copying it out on one goroutine. Each
+  batch is still valid only until its call returns, and batches still come in no order. After a call returns an
+  error the walk stops calling `emit`, though calls already under way, or starting at that moment, still run, and
+  `Walk` returns the first error unchanged. A panic in `emit` is on a goroutine of the walk, where the caller cannot recover it. A live source and
+  a walk of one worker ignore it.
+- `listing.SummaryOptions.OmitNewest` (experimental) leaves every `Newest` nil, and an inventory's `Summarize`
+  counts a target's entries without reading `LastModified`, one column fewer, so a fault in that column goes
+  unseen; a target's own entry (`Self`) is still read whole.
+- `view.Inventory.Scan` (package `reader/view`, experimental) returns the next entries at or under a prefix of an
+  inventory, flat and in the dataset's key order (unsigned byte order of the raw keys), for a caller that pages
+  through every entry under a prefix without keeping state: `listing.ScanRequest` takes the prefix, `After` (the key
+  to start after; a page's `Next` continues the scan) and `Limit`; `AfterSubtree` starts past every key that begins
+  with `After`, to skip a directory or prefix and everything under it. Each page is one seek to its start and
+  `Limit` rows and one more, however far into the prefix it starts. `listing.ScanPage` carries the entries, the
+  caller's to keep, `Next`, empty on the last page, the places a walk of the prefix would hand on as `Unread` on that
+  last page, and the page's `Evidence`. Scope, missing local directories and errors are answered as `Page` answers
+  them; an `After` that does not begin with the prefix is `ErrInvalidRequest`. `Walk` and `Page` are unchanged.
+
 ### Changed
 
 - Built with Go 1.27.5 and `golang.org/x/net` 0.64.0, which fix GO-2026-7037, GO-2026-7038, GO-2026-7039,
   GO-2026-7049, GO-2026-7051 and GO-2026-7052 (excessive allocation or CPU in `net/http` media type, multipart
   and IDNA handling).
+- An inventory's `Summarize` counts a row in the group of the row before it without comparing storage-class names
+  when the two rows hold the same class bytes, and places a size among a few bounds by counting them.
 
 ## 0.5.0
 

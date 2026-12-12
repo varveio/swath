@@ -70,3 +70,40 @@ func Example() {
 	// present 2025/summer/ | absent as of 2026-11-12
 	// 2025/: 2 files, 2000 bytes, newest true
 }
+
+// Page through every file under the root in key order, three entries a
+// page, each resuming after the last, and skip the directory 2026/ and
+// everything under it with one seek.
+func ExampleInventory_Scan() {
+	ctx := context.Background()
+	inv, err := view.OpenDir(ctx, "../testdata/photos")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer inv.Close()
+
+	req := listing.ScanRequest{Limit: 3}
+	for {
+		page, err := inv.Scan(ctx, req)
+		if err != nil {
+			log.Fatal(err)
+		}
+		req.After, req.AfterSubtree = page.Next, false
+		for _, e := range page.Entries {
+			if e.Kind == listing.KindDir && string(e.Key) == "2026/" {
+				req.After, req.AfterSubtree = e.Key, true
+				break
+			}
+			if e.Kind == listing.KindFile {
+				fmt.Println(string(e.Key), *e.Size)
+			}
+		}
+		if len(req.After) == 0 {
+			break
+		}
+	}
+	// Output:
+	// 2025/summer/beach.jpg 1200
+	// 2025/summer/hike.jpg 800
+	// notes.txt 6
+}
