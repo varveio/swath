@@ -21,7 +21,8 @@ Notable changes per release. The human summary of the current release is in the
   tools write to make a folder appear, whose key ends in `/` and whose size is 0 (an entry with no size is none). A
   target's own entry is among them when it is one, as it is among its entries. A local inventory's keys that end in
   `/` are directories, so its count is 0. An object inventory's `Summarize` then decodes the keys under its subtree
-  targets a second time, as values, besides checking their order, so the option is off by default.
+  targets as values, also where earlier reads checked their order and it would read none, so the option is off by
+  default.
 - `view.Inventory.Scan` (package `reader/view`, experimental) returns the next entries at or under a prefix of an
   inventory, flat and in the dataset's key order (unsigned byte order of the raw keys), for a caller that pages
   through every entry under a prefix without keeping state: `listing.ScanRequest` takes the prefix, `After` (the key
