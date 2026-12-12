@@ -3,6 +3,14 @@
 Notable changes per release. The human summary of the current release is in the
 [release notes](docs/ops/dev/RELEASE_NOTES.md).
 
+## Unreleased
+
+### Changed
+
+- Built with Go 1.27.5 and `golang.org/x/net` 0.64.0, which fix GO-2026-7037, GO-2026-7038, GO-2026-7039,
+  GO-2026-7049, GO-2026-7051 and GO-2026-7052 (excessive allocation or CPU in `net/http` media type, multipart
+  and IDNA handling).
+
 ## 0.5.0
 
 ### Added
