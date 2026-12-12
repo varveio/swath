@@ -98,7 +98,7 @@ type Totals struct {
 	// KnownAllocatedBytes nil.
 	AllocatedOverflow bool
 	// Newest is the latest of their LastModified; nil when one has none,
-	// or when none is counted.
+	// when none is counted, or under SummaryOptions.OmitNewest.
 	Newest *time.Time
 }
 

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"testing"
 
+	seekparquet "github.com/varveio/seekparquet/go"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 )
@@ -150,6 +151,28 @@ func TestRegisteredObjectProjections(t *testing.T) {
 		expected, ok := want[id]
 		if got := shapeOf(spec); !ok || !reflect.DeepEqual(got, expected) {
 			t.Errorf("%s: projection %+v, want %+v (known %t)", id, got, expected, ok)
+		}
+	}
+}
+
+// A fold that omits Newest projects no last_modified, and the columns
+// after it keep their slots.
+func TestFoldProjectionOmitsNewest(t *testing.T) {
+	object := rowShape{columns: []string{"size", "last_modified", "storage_class"}, modified: 1, class: 2}
+	for _, test := range []struct {
+		name string
+		fold seekparquet.Fold[tallies]
+		want []string
+	}{
+		{"object", objectFold(object, listing.SummaryOptions{}), []string{"size", "last_modified"}},
+		{"object omitting Newest", objectFold(object, listing.SummaryOptions{OmitNewest: true}), []string{"size"}},
+		{"object by class", objectFold(object, listing.SummaryOptions{Split: listing.Split{StorageClass: true}}), []string{"size", "last_modified", "storage_class"}},
+		{"object by class omitting Newest", objectFold(object, listing.SummaryOptions{OmitNewest: true, Split: listing.Split{StorageClass: true}}), []string{"size", "storage_class"}},
+		{"local", localFold(selection{}, listing.SummaryOptions{}), []string{"size", "allocated_bytes", "kind", "last_modified"}},
+		{"local omitting Newest", localFold(selection{}, listing.SummaryOptions{OmitNewest: true}), []string{"size", "allocated_bytes", "kind"}},
+	} {
+		if !reflect.DeepEqual(test.fold.Columns, test.want) {
+			t.Errorf("%s: columns %q, want %q", test.name, test.fold.Columns, test.want)
 		}
 	}
 }

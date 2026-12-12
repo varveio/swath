@@ -154,12 +154,11 @@ func localFold(sel selection, opts listing.SummaryOptions) seekparquet.Fold[tall
 			kind := b.Column(foldLocalKind)
 			size := b.Column(foldLocalSize)
 			allocated := b.Column(foldLocalAllocated)
-			var modified *seekparquet.ColumnView
+			var modified seekparquet.ColumnView
 			if !opts.OmitNewest {
-				column := b.Column(foldLocalModified)
-				modified = &column
+				modified = b.Column(foldLocalModified)
 			}
-			if err := checkLocal(kind, size, allocated, modified); err != nil {
+			if err := checkLocal(kind, size, allocated, modified, !opts.OmitNewest); err != nil {
 				return err
 			}
 
@@ -168,8 +167,8 @@ func localFold(sel selection, opts listing.SummaryOptions) seekparquet.Fold[tall
 					continue
 				}
 				it := item{size: int64Of(size, i), allocated: int64Of(allocated, i)}
-				if modified != nil {
-					it.modified = int64Of(*modified, i)
+				if !opts.OmitNewest {
+					it.modified = int64Of(modified, i)
 				}
 				acc.add(it, opts.Split.SizeBounds)
 			}
@@ -181,13 +180,13 @@ func localFold(sel selection, opts listing.SummaryOptions) seekparquet.Fold[tall
 
 // checkLocal refuses a batch of local rows the view would refuse as
 // entries: a column absent or of another type, a kind swath does not
-// write, a negative size. modified is nil when the fold does not read it.
-func checkLocal(kind, size, allocated seekparquet.ColumnView, modified *seekparquet.ColumnView) error {
+// write, a negative size. It checks modified only when the fold reads it.
+func checkLocal(kind, size, allocated, modified seekparquet.ColumnView, dated bool) error {
 	if err := present(kind, "kind", seekparquet.KindByteArray); err != nil {
 		return err
 	}
-	if modified != nil {
-		if err := present(*modified, "last_modified", seekparquet.KindInt64); err != nil {
+	if dated {
+		if err := present(modified, "last_modified", seekparquet.KindInt64); err != nil {
 			return err
 		}
 	}
