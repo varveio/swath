@@ -192,7 +192,7 @@ inventory, which `Close` closes; `view.Open(d)` takes a `Dataset` the caller ope
 refuse a dataset of versions, whose keys repeat, and one whose manifest records no scope, with
 `listing.ErrUnsupported`. `Page` is SeekParquet's delimited `List`, with opaque tokens bound to the manifest
 digest (that of the dataset's `manifest.json`, `initial_manifest_sha256`, on a later snapshot, so a token continues
-by key from one snapshot to a later one) and the prefix; `Lookup` reads the key's row; `Walk` is a range scan, in parallel shards unless `Workers` is 1;
+by key from one snapshot to a later one) and the prefix; `Lookup` reads the key's row; `Walk` is a range scan, in parallel shards unless `Workers` is 1, handing each shard's batches to `emit` from its own worker when the request sets `ConcurrentEmit`;
 `Summarize` reads the entries at its targets' keys, then counts its subtree targets' rows in one
 `FoldRows` call, checking their key order: to size a page's child folders, summarize its `KindDir` and
 `KindPrefix` entries as subtree targets. With `SummaryOptions.Split` it also gives each target's `Groups`: its
