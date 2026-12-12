@@ -1,6 +1,6 @@
-# SeaweedFS 4.56, the image scripts/ci/s3check-local.sh pins (chrislusf/seaweedfs@sha256:01e431db...),
-# as a local run of the script found it on 2026-12-03 (the same outcomes as 4.55 on 2026-11-30).
-key-charset            deviates silent  # // folded; refuses . and .. segments; a 1,024-byte key answers 503
-prefix-invalid-utf8    skipped          # an invalid-UTF-8 prefix answers 500: not judged
-long-key-bounds        skipped          # a 1,024-byte key answers 503
+# SeaweedFS 4.57, the image scripts/ci/s3check-local.sh pins (chrislusf/seaweedfs@sha256:ac75168c...),
+# as s3check-local.yml found it on 2026-12-08.
+# prefix-invalid-utf8 now conforms (seaweedfs#13348), and 1,024-byte keys return 400 KeyTooLongError instead of 503 (seaweedfs#13347).
+key-charset            deviates silent  # // folded; refuses . and .. segments and 1,024-byte keys (400 KeyTooLongError)
+long-key-bounds        skipped          # the store refuses 1,024-byte keys (400 KeyTooLongError)
 order-random           deviates silent  # // folded: keys of the corpus listed as others

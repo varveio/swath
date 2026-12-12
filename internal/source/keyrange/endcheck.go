@@ -56,7 +56,7 @@ import (
 // omission: the run fails, resumable (source.ErrOmitted), with nothing past
 // the range's last fence declared.
 //
-// A claim with no witness past it (the scope's last range; neighbours that
+// A claim with no witness past it (the scope's last range; neighbors that
 // all lie with no folder seen between them, as --no-seed or one worker can
 // leave them) is confirmed by the ladder (confirm): requests, one round
 // trip, that ask whether any key follows L in shapes those services answer
@@ -285,10 +285,18 @@ func (p *Engine[P]) askAgain(ctx context.Context, in *Query, l, w string, folder
 			if w, err = p.confirm(ctx, l); err != nil || w == "" {
 				return ends, err
 			}
+			if try > endTries {
+				// Witnesses keep vanishing as they are asked about while
+				// the ladder keeps finding keys past l: deletes at the
+				// scope's end, not chased. Keys follow l: the chain lists
+				// on after it.
+				p.c.Inc(cEndRacedGoneFollowed)
+				return follow, nil
+			}
 			folder = false
 			continue
 		}
-		if try >= endTries { // a witness found gone at endTries is replaced past it
+		if try >= endTries { // a witness found gone at endTries is replaced and asked once more
 			p.c.Inc(cEndOmitted)
 			kind := "key"
 			if folder {

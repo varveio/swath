@@ -147,3 +147,53 @@ func TestDetach(t *testing.T) {
 		}
 	}
 }
+
+// TestCappedSampleLowerChildHalves: a capped sample is complete up to its
+// furthest boundary, so a split there or before it leaves a lower child
+// that holds every folder of its range and halves on them (the median),
+// while the upper child keeps the cap: folders lie past the sample. A lower
+// child that kept the cap took the furthest boundary again and peeled one
+// folder per split. A pivot past the sample (a policy pivot on the open
+// frontier) leaves the lower child capped: unsampled folders lie in it.
+func TestCappedSampleLowerChildHalves(t *testing.T) {
+	p, err := newTest(newSorted(nil, false, 1), Options{Workers: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb := structure{bounds: []string{"b/", "c/", "d/", "e/", "f/", "g/"}, capped: true}
+	st, r := &running{id: 1, sb: sb}, Range{lo: "a/", hi: "z/", id: 1}
+	m, ok := boundary(st.sb, "a/x", r.hi)
+	if !ok || m != "g/" {
+		t.Fatalf("capped pivot %q %v, want the furthest g/", m, ok)
+	}
+	lower, upper := p.commit(st, r, "a/x", pivot{m: m, src: srcStructure})
+	if lower.sb.capped || !upper.sb.capped {
+		t.Fatalf("capped: lower %v (want false), upper %v (want true)", lower.sb.capped, upper.sb.capped)
+	}
+	if got, _ := boundary(lower.sb, "a/x", lower.hi); got != "d/" {
+		t.Fatalf("lower child pivots on %q, want the median d/ of b/..f/", got)
+	}
+	// A pivot inside the sample: the upper child's boundaries still end
+	// where the probe page did.
+	_, upper = p.commit(st, r, "a/x", pivot{m: "d/", src: srcDensity})
+	if !upper.sb.capped || !slices.Equal(upper.sb.bounds, []string{"e/", "f/", "g/"}) {
+		t.Fatalf("upper %+v", upper.sb)
+	}
+	if n := p.c.Load(cStructureLowerComplete); n != 2 {
+		t.Fatalf("structure.lower_complete %d, want 2", n)
+	}
+	// A policy pivot on the open frontier past the furthest boundary: the
+	// lower child [a/x, k/) holds folders between g/ and k/ the sample did
+	// not reach, so it keeps the cap and takes its furthest boundary.
+	open := Range{lo: "a/", open: true, id: 2}
+	lower, upper = p.commit(st, open, "a/x", pivot{m: "k/", src: srcDensity})
+	if !lower.sb.capped || !upper.sb.capped || !slices.Equal(lower.sb.bounds, sb.bounds) {
+		t.Fatalf("pivot past the sample: lower %+v, upper %+v; want both capped", lower.sb, upper.sb)
+	}
+	if got, _ := boundary(lower.sb, "a/x", lower.hi); got != "g/" {
+		t.Fatalf("lower child past the sample pivots on %q, want the furthest g/", got)
+	}
+	if n := p.c.Load(cStructureLowerComplete); n != 2 {
+		t.Fatalf("structure.lower_complete %d after a pivot past the sample, want 2", n)
+	}
+}

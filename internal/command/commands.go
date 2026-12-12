@@ -631,7 +631,7 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 // and two blanks.
 const labelWidth = "contents  "
 
-// label prints one labelled line of a summary.
+// label prints one labeled line of a summary.
 func label(w io.Writer, name, text string) {
 	fmt.Fprintf(w, "%s%-*s%s\n", indent, len(labelWidth), name, text)
 }

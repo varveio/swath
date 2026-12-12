@@ -112,7 +112,7 @@ type extrapolateCase struct {
 
 // genExtrapolate draws pages over small random alphabets ('%', unsafe and
 // non-ASCII bytes among them, rarely), sorted or not, with cursors and
-// bounds from the page, its neighbourhood or nothing, and strides from 1
+// bounds from the page, its neighborhood or nothing, and strides from 1
 // to 2^40.
 func genExtrapolate(r *rand.Rand) extrapolateCase {
 	alpha := []byte("ab%0189/-_.=~ AZz{}")

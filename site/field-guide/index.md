@@ -335,7 +335,7 @@ front of the walk, the frontier.
   <text class="sm label" x="478" y="194" text-anchor="end">listed ahead: waits in memory,</text>
   <text class="sm label" x="478" y="210" text-anchor="end">then on disk</text>
 </svg>
-<figcaption>Grey is listed and already in the stream, solid is listed and waiting, outlined is not listed yet.
+<figcaption>Gray is listed and already in the stream, solid is listed and waiting, outlined is not listed yet.
 A range that split keeps only what it listed; its children list the rest.</figcaption>
 </figure>
 

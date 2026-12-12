@@ -46,9 +46,9 @@ the same VM, which wrote nothing, took 169 seconds ([how many workers to use](..
 
 ## Download
 
-The newest published build is Swath 0.4.0, on the [releases page](https://github.com/varveio/swath/releases).
+The newest published build is Swath 0.5.0, on the [releases page](https://github.com/varveio/swath/releases).
 Download the archive for your platform and put `swath` on your `PATH`, or run the container image
-`ghcr.io/varveio/swath:0.4.0`. [Install](../docs/install.md) has the steps.
+`ghcr.io/varveio/swath:0.5.0`. [Install](../docs/install.md) has the steps.
 
 ## Try a public bucket
 

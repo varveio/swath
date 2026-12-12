@@ -49,15 +49,13 @@ case $store in
   minio)
     target=MinIO image=cgr.dev/chainguard/minio@sha256:869ca3178831d9f521ea02258a0f0d4fbc1e9f84302e707514e1f861b860865d
     port=9000 ;;
-  # SILO, the community MinIO fork formerly pgsty/minio, RELEASE.2026-11-12T00-00-00Z (44e848f).
+  # SILO, the community MinIO fork formerly pgsty/minio, RELEASE.2026-12-07T07-00-00Z.
   silo)
-    target="SILO RELEASE.2026-11-12T00-00-00Z" image=pgsty/silo@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329
+    target="SILO RELEASE.2026-12-07T07-00-00Z" image=pgsty/silo@sha256:03a0c8c46c8d171499b7a7765aaea4e868b1efa6c2706b792f863ceffcf3a293
     port=9000 ;;
-  # 4.56, the default filer store. A 1,024-byte key answers 503 however long the
-  # checker backs off (refused: long-key-bounds is skipped; key-charset names it not judged), and
-  # an invalid-UTF-8 prefix 500 (prefix-invalid-utf8 skipped, not judged).
+  # 4.57, the default filer store.
   seaweedfs)
-    target="SeaweedFS 4.56" image=chrislusf/seaweedfs@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d
+    target="SeaweedFS 4.57" image=chrislusf/seaweedfs@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f
     port=8333 ;;
   # 1.11.0 (e42ae7ab), the POSIX backend. A 1,024-byte key answers 400 KeyTooLongError (refused:
   # long-key-bounds is skipped), and a key holding NUL 500 (key-charset names it not judged).

@@ -9,7 +9,7 @@ swath is a command-line tool for parallel listing and inventory of large object 
 and filesystems. The Go implementation on `main` supports local and mounted
 filesystems, S3 and S3-compatible stores (Cloudflare R2, Backblaze B2, MinIO), GCS, Azure Blob flat and
 hierarchical namespaces and Vercel Blob, with size summaries and sorted
-Parquet output. 0.4.0 is the latest release and the first from the Go implementation; the Java
+Parquet output. 0.5.0 is the latest release; 0.4.0 was the first from the Go implementation; the Java
 implementation is preserved at the tag `java-final`.
 
 Start with [`README.md`](README.md) and the [user guide](docs/start-here.md). The public site is

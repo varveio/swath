@@ -554,7 +554,7 @@ go build -o /tmp/replaydiff ./bench/replaydiff
 ```
 
 The S3 endpoint is path-style (`https://s3.REGION.amazonaws.com`) or virtual-host
-(`https://BUCKET.s3.REGION.amazonaws.com`). Outbound requests honour `HTTPS_PROXY`; no `Accept-Encoding` is sent.
+(`https://BUCKET.s3.REGION.amazonaws.com`). Outbound requests honor `HTTPS_PROXY`; no `Accept-Encoding` is sent.
 
 **Requests.** The provider conformance matrix of `scripts/provider-conformance` (97 S3 and 110 GCS cases, the
 cases the native evidence was captured with), each bound to names under the scope that keep the corpus name's
@@ -712,7 +712,7 @@ refused), `gcs-05e` to `gcs-05i` (malformed escapes, invalid UTF-8 and duplicate
 serves them), `gcs-06a`, `06b`, `06l`, `06m` (`maxResults` 0, leading zeros and duplicates refused), `gcs-06e`
 (live GCS returns 1,001 items for `maxResults=1001`; the replay caps at 1,000), `gcs-06f`, `06g`, `06i`, `06j`, `06k`,
 `06n`, `11c` (error reason `invalid` where live says `invalidParameter`), `gcs-07i`, `07k`, `07l`, `07o`, `07t`, `07u`
-(a token sent with another scope: refused by the replay, honoured by GCS), `gcs-07r`, `07s` (an altered token: GCS
+(a token sent with another scope: refused by the replay, honored by GCS), `gcs-07r`, `07s` (an altered token: GCS
 refuses it, the replay decodes it), `gcs-11e`, `11f`, `11g`, `11i` (`fields`, `versions`, `matchGlob`,
 `includeFoldersAsPrefixes` refused). The differences the evidence does not pin:
 

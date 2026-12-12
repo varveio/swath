@@ -121,7 +121,7 @@ func startServer(ctx context.Context, name, bin string, args []string, logPath s
 // the launcher has already exited (see group.stop: SIGTERM, ten seconds'
 // grace, SIGKILL, then the group is retired). It is serialized and safe to
 // call any number of times: once the group is retired it is never
-// signalled again.
+// signaled again.
 func (s *process) stop() {
 	if s == nil || s.group == nil {
 		return

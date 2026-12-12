@@ -18,7 +18,7 @@ import (
 // LastModified are the replay wire contract, and the encoding-type=url
 // grammar (output.AppendPercentEncoded), the control characters as
 // &#xN; references (output.XMLEntity), Owner's place in Contents and the
-// error document (AppendError) are live S3's. encoding/xml's marshaller produces none of
+// error document (AppendError) are live S3's. encoding/xml's marshaler produces none of
 // them (it escapes '"' as &#34;, TAB, LF and CR as references, and writes
 // other control characters as U+FFFD). TestRenderListGolden pins the
 // bytes.

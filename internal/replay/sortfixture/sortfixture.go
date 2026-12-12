@@ -95,7 +95,7 @@ type Options struct {
 	PartSize int64
 }
 
-// Stats summarises a run.
+// Stats summarizes a run.
 type Stats struct {
 	CaptureRows int64 // rows read
 	Objects     int64 // OBJECT rows written

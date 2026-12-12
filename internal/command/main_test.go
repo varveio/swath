@@ -74,7 +74,7 @@ func TestRun(t *testing.T) {
 }
 
 // TestShowDataset: swath show prints a committed dataset's verdict first,
-// then labelled lines in reading order (source, listed, contents with
+// then labeled lines in reading order (source, listed, contents with
 // counts grouped, coverage, storage last), and clips a long key range to
 // the width given. The storage line names the schema; -v adds the
 // SeekParquet format id before it and the writing build after it, and

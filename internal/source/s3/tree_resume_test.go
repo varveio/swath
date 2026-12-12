@@ -57,7 +57,7 @@ func walkR2(t *testing.T, u, root string, page, workers int, restart bool, after
 // and groups its own way (markers, empty segments, a decomposed folder, a
 // deep chain), under a source prefix that does not end in '/' too, at
 // pages of 1, 2 and 1,000 keys, K the first and last keys, their
-// neighbours, six keys between and folder markers (for a shape at pages of
+// neighbors, six keys between and folder markers (for a shape at pages of
 // 1 and 2 keys, three keys). A restarted walk
 // sends no start-after and lists no folder wholly before K: each
 // request's prefix is one K starts with (K's path, read again) or sorts

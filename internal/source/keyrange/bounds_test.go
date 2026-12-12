@@ -19,7 +19,7 @@ import (
 
 // inclusive is a fake listing with either start convention: inclusive
 // (keys >= After) unless exclusive is set (keys > After); with bounded, it
-// honours an exclusive end bound (keys < end) when ExclusiveEnd accepts
+// honors an exclusive end bound (keys < end) when ExclusiveEnd accepts
 // one under acceptEnd. refuse names bounds it answers with a 400. It
 // records every bound it was sent.
 type inclusive struct {
@@ -149,7 +149,7 @@ func TestBoundsAtExactKeys(t *testing.T) {
 // TestInclusiveProviderMatchesKeyspace: the whole engine (seed,
 // structure probes, random and demand splits) over an inclusive-start,
 // end-bounded fake lists every keyspace exactly, and a provider veto on
-// bounds is honoured: no vetoed string is ever sent as a bound.
+// bounds is honored: no vetoed string is ever sent as a bound.
 func TestInclusiveProviderMatchesKeyspace(t *testing.T) {
 	veto := func(s string) bool { return !strings.Contains(s, "5") }
 	spaces := keyspaces()

@@ -59,7 +59,7 @@ func liveHeap() int64 {
 	return int64(s[0].Value.Uint64())
 }
 
-// TestRetainedBoundsDoNotPinPages (synthetic, labelled: memShape, the
+// TestRetainedBoundsDoNotPinPages (synthetic, labeled: memShape, the
 // first 3,000 keys' requests delayed 3 s and the rest 1 ms, 32 workers,
 // a 4 MiB row budget, ordered text output, spill on): while the first range
 // is held up, every other range lists, splits and finishes ahead of the
@@ -199,7 +199,9 @@ func TestCountOnlyHoldsNothing(t *testing.T) {
 	if res.PeakBufferedBytes != 0 || res.PeakAheadRows != 0 || res.MaxFrontierStuckNs != 0 || res.PeakMarkers != 0 || res.PeakNodes == 0 {
 		t.Fatalf("a dry run reports order-stage use: %+v", res)
 	}
-	if grew := res.PeakHeapLiveBytes - base; grew > workers*2*512<<10+8<<20 {
+	// Pages in flight, and the race detector's share. A count that held
+	// its rows would grow by 136 to 175 MiB.
+	if grew := res.PeakHeapLiveBytes - base; grew > workers*2*512<<10+8<<20+raceHeapBytes {
 		t.Fatalf("peak live heap grew by %d MiB holding only pages in flight", grew>>20)
 	}
 }

@@ -144,7 +144,7 @@ func TestExitCodes(t *testing.T) {
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
-			// Signalled once it lists into its journaled output, and once its
+			// Signaled once it lists into its journaled output, and once its
 			// trace holds an event past run_start: before, a fixed 700 ms
 			// could end a slow start before the process owned its output (no
 			// error.json) or traced anything.

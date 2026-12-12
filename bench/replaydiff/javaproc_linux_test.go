@@ -241,7 +241,7 @@ func TestGroupCleanupOwnsItsIDAndRunsOnce(t *testing.T) {
 // /proc without reaping, so a one-shot command at its deadline is killed
 // and returns at once instead of running its hour; where the leader was
 // reaped elsewhere (ECHILD) ownership is lost and the group's id is never
-// signalled.
+// signaled.
 func TestObserverFailures(t *testing.T) {
 	orig := observeExit
 	t.Cleanup(func() { observeExit = orig })
@@ -259,7 +259,7 @@ func TestObserverFailures(t *testing.T) {
 	child := childOf(t, out)
 	gone(t, child, child)
 	if signals.Load() == 0 {
-		t.Error("the group was never signalled")
+		t.Error("the group was never signaled")
 	}
 
 	observeExit = func(int) error { return unix.ECHILD }

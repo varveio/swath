@@ -96,7 +96,7 @@ func init() {
 		}})
 }
 
-// TestDelayedFrontierPlateaus (synthetic, labelled: generator
+// TestDelayedFrontierPlateaus (synthetic, labeled: generator
 // frontierTree{siblings: 200, fanout: 10, rows: 100, delay: 1 s}, 2,201
 // ranges and 220,000 rows; the smallest row budget, 128 KiB;
 // one real encoder; spill on; byte accounting as in the command): hundreds

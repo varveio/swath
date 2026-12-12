@@ -123,7 +123,7 @@ func (e *expectations) judge(r *result) (counts bool, want expectation, change s
 }
 
 // compare is a line for each check of results that does not answer as
-// expected, labelled with how it changed: none when every one does.
+// expected, labeled with how it changed: none when every one does.
 // Checks that did not run are not compared.
 func (e *expectations) compare(results []*result) []string {
 	var out []string

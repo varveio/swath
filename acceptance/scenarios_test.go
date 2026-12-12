@@ -29,8 +29,8 @@ import (
 	"github.com/rogpeppe/go-internal/testscript"
 )
 
-// expectations are the values SWATH_EXPECT may take: the behaviour of the
-// v0.4.0 release, or the behaviour of the current main branch.
+// expectations are the values SWATH_EXPECT may take: the behavior of the
+// v0.4.0 release, or the behavior of the current main branch.
 var expectations = []string{"v0.4.0", "current"}
 
 // replayStartup bounds the wait for swath-replay's startup line.

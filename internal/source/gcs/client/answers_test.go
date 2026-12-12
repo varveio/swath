@@ -116,7 +116,7 @@ func TestAnswers(t *testing.T) {
 		{"403 rateLimitExceeded", jsonError(403, 403, "rateLimitExceeded"), objhttp.ClassThrottle, retried, nil, &answer{403, "rateLimitExceeded", "m"}},
 		// A listing's 404 notFound is a missing bucket (a missing prefix
 		// lists empty); a 404 without that reason (a wrong endpoint path, a
-		// proxy) is not labelled.
+		// proxy) is not labeled.
 		{"404", jsonError(404, 404, "notFound"), objhttp.ClassNotFound, final, nil, &answer{404, "notFound", "m"}},
 		{"404 no reason", body(404, `{"error":{"code":404,"message":"no route"}}`), objhttp.ClassOther, final, nil, &answer{404, "", "no route"}},
 		{"404 not JSON", body(404, `Not Found`), objhttp.ClassOther, final, nil, &answer{404, "", "Not Found for /storage/v1/b/b/o"}},

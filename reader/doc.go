@@ -32,7 +32,7 @@
 //
 // The subpackage listing holds the contract of the questions swath answers
 // from a live source or an inventory: Page, Lookup and Walk, and an
-// inventory's Summarize. The subpackage view answers them from an opened
+// inventory's Scan and Summarize. The subpackage view answers them from an opened
 // Dataset.
 //
 // The swath dataset profile is documented in docs/dataset.md in the repository.

@@ -204,7 +204,7 @@ func TestDocsWindowsInstall(t *testing.T) {
 	dir := t.TempDir()
 	appData := filepath.Join(dir, "redirected app data")
 	env := []string{"LOCALAPPDATA=" + appData}
-	const release = "swath-0.4.0-windows-amd64"
+	const release = "swath-0.5.0-windows-amd64"
 	if err := os.Mkdir(filepath.Join(dir, release), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func checkContainer(t *testing.T, bin string) {
 		`tar cf - opt | docker image import --change 'ENTRYPOINT ["/opt/swath/swath"]' --change 'USER 65532:65532' -`))
 	defer run(t, dir, env, "docker", "image", "rm", id)
 	const page = "guide/run-the-container.md"
-	const releaseImage = "ghcr.io/varveio/swath:0.4.0"
+	const releaseImage = "ghcr.io/varveio/swath:0.5.0"
 	pin := block(t, page, "container-pin")
 	if strings.Count(pin, releaseImage) != 1 {
 		t.Fatalf("image selection must name %s", releaseImage)

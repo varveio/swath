@@ -524,7 +524,7 @@ func TestTimes(t *testing.T) {
 	if a, b := us(t, "2026-01-01T12:00:00-05:00"), us(t, "2026-01-01T12:00"); a != b {
 		t.Errorf("offset %d, local %d", a, b)
 	}
-	// A space may stand for the T; Z or an offset is honoured as given.
+	// A space may stand for the T; Z or an offset is honored as given.
 	for _, in := range []string{"2026-01-01 10:00", "2026-01-01 10:00:00", "2026-01-01  10:00:00.000", "2026-01-01 15:00:00Z", "2026-01-01T15:00:00Z", "2026-01-01 16:00:00+01:00"} {
 		if got := us(t, in); got != us(t, "2026-01-01T10:00") {
 			t.Errorf("%q: %d", in, got)

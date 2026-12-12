@@ -508,7 +508,7 @@ func (r *parquetRows) ReadRows(out []parquet.Row) (int, error) {
 
 // TestDuFromDatasetRefusesBrokenSchema: a committed dataset whose parts
 // break its schema id's columns (a local tree's without kind, so a
-// directory would count as a file) is refused before any row is totalled:
+// directory would count as a file) is refused before any row is totaled:
 // exit 1, the column named, nothing on stdout.
 func TestDuFromDatasetRefusesBrokenSchema(t *testing.T) {
 	captureStderr(t)

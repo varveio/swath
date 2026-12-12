@@ -28,10 +28,12 @@ import (
 // encoding/xml's semantics for what S3 sends: element local names,
 // character data with the five predefined entities and character
 // references, CDATA, comments and processing instructions, \r\n
-// normalisation, child elements of a scalar skipped, the last occurrence of
+// normalization, child elements of a scalar skipped, the last occurrence of
 // a scalar winning. The fuzz tests hold it to encoding/xml: whenever
 // encoding/xml accepts a document this parser returns the same page. It is
-// more lenient on malformed input (it does not validate UTF-8 or names).
+// more lenient on malformed input (it does not validate UTF-8 or names),
+// and stricter on one shape: elements it skips nested more than maxDepth
+// deep, which encoding/xml skips at any depth, are errTooDeep.
 
 type span struct{ off, n uint32 }
 
@@ -59,12 +61,22 @@ type parser struct {
 
 	// ListObjectVersions only.
 	nextKey, nextVID span
+
+	depth int // elements skip is inside; an error ends the parse with it
 }
 
 const (
 	tEnd = iota + 1
 	tStart
 )
+
+// maxDepth bounds how deep skip descends into elements the parser does not
+// read. S3's documents nest four deep; a body that nests without end must
+// not grow the stack with it.
+const maxDepth = 256
+
+// errTooDeep: elements nested more than maxDepth deep (objhttp.ErrSyntax).
+var errTooDeep = fmt.Errorf("elements nested more than %d deep", maxDepth)
 
 func syntax(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", objhttp.ErrSyntax, fmt.Sprintf(format, a...))
@@ -767,10 +779,13 @@ func (p *parser) tag() (kind int, name []byte, empty bool, err error) {
 // nameEnd is the bytes that end a tag's name: XML space, '>' and '/'.
 var nameEnd = [256]bool{' ': true, '\t': true, '\n': true, '\r': true, '>': true, '/': true}
 
-// skip skips the rest of element name.
+// skip skips the rest of element name, as deep as maxDepth.
 func (p *parser) skip(name []byte, empty bool) error {
 	if empty {
 		return nil
+	}
+	if p.depth++; p.depth > maxDepth {
+		return fmt.Errorf("%w: %w in <%s>", objhttp.ErrSyntax, errTooDeep, name)
 	}
 	for {
 		k, n, e, err := p.next()
@@ -778,6 +793,7 @@ func (p *parser) skip(name []byte, empty bool) error {
 			return err
 		}
 		if k == tEnd {
+			p.depth--
 			return p.closes(name, n)
 		}
 		if err := p.skip(n, e); err != nil {
@@ -787,7 +803,7 @@ func (p *parser) skip(name []byte, empty bool) error {
 }
 
 // scalar returns the character data of element name: entities decoded,
-// CDATA included, comments and child elements skipped, \r\n normalised.
+// CDATA included, comments and child elements skipped, \r\n normalized.
 // The result is valid until the next call.
 func (p *parser) scalar(name []byte, empty bool) ([]byte, error) {
 	if empty {
@@ -830,7 +846,7 @@ func (p *parser) scalar(name []byte, empty bool) ([]byte, error) {
 			if k < 0 {
 				return nil, syntax("unterminated CDATA")
 			}
-			p.tmp = appendNormalised(p.tmp, rest[9:9+k])
+			p.tmp = appendNormalized(p.tmp, rest[9:9+k])
 			p.i += 9 + k + 3
 			continue
 		}
@@ -857,7 +873,7 @@ func (p *parser) scalar(name []byte, empty bool) ([]byte, error) {
 }
 
 // appendText appends character data with entities decoded and line endings
-// normalised (encoding/xml's text()).
+// normalized (encoding/xml's text()).
 func appendText(dst, t []byte) ([]byte, error) {
 	if bytes.IndexByte(t, ']') >= 0 && bytes.Contains(t, []byte("]]>")) {
 		return nil, syntax("unescaped ]]> in character data")
@@ -865,9 +881,9 @@ func appendText(dst, t []byte) ([]byte, error) {
 	for len(t) > 0 {
 		a := bytes.IndexByte(t, '&')
 		if a < 0 {
-			return appendNormalised(dst, t), nil
+			return appendNormalized(dst, t), nil
 		}
-		dst = appendNormalised(dst, t[:a])
+		dst = appendNormalized(dst, t[:a])
 		t = t[a:]
 		semi := bytes.IndexByte(t, ';')
 		if semi < 0 {
@@ -915,8 +931,8 @@ func entity(name []byte) (byte, bool) {
 	return 0, false
 }
 
-// appendNormalised turns \r\n and lone \r into \n.
-func appendNormalised(dst, t []byte) []byte {
+// appendNormalized turns \r\n and lone \r into \n.
+func appendNormalized(dst, t []byte) []byte {
 	for {
 		r := bytes.IndexByte(t, '\r')
 		if r < 0 {

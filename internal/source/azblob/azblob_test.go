@@ -97,7 +97,7 @@ func replayOptions(r *azblobtest.Replay) Options {
 
 // TestListReplay: the provider lists the replay's Azure route exactly, in
 // byte order, every field as the replay serves it (size i and Last-Modified
-// i seconds after 2026-01-01 for the i-th key; the route's synthesised
+// i seconds after 2026-01-01 for the i-th key; the route's synthesized
 // ETag, type, tier and content type), sequentially and with 64 workers,
 // with the seed and structure probes (delimiter listings) engaged, at page
 // sizes 1, 2, 7 and 5,000; the default page is 1,000. Where s3 is set, the
@@ -343,7 +343,7 @@ func (s *sortedAPI) List(_ context.Context, in *client.ListInput) (*client.ListO
 
 // TestSynthesizedPivotListed: the engine's pivot alphabet includes every
 // scalar from U+E000 up, so over keys that all sit below U+E000 (lead byte
-// ED) its frontier splits synthesise bounds at U+E000 and above, which
+// ED) its frontier splits synthesize bounds at U+E000 and above, which
 // the staged refusal used to refuse. Through the adapter they are sent as
 // they are and the run completes with exact output.
 func TestSynthesizedPivotListed(t *testing.T) {
@@ -358,7 +358,7 @@ func TestSynthesizedPivotListed(t *testing.T) {
 		t.Fatalf("%d keys, want %d", len(got), len(keys))
 	}
 	if !slices.ContainsFunc(f.from, highByte) {
-		t.Fatal("no synthesised bound at U+E000 and above was sent")
+		t.Fatal("no synthesized bound at U+E000 and above was sent")
 	}
 }
 

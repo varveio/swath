@@ -11,12 +11,12 @@ import (
 	"time"
 )
 
-// TestBehaviourDelays: each request's wait is its page's slow prefix
+// TestBehaviorDelays: each request's wait is its page's slow prefix
 // (the longest matching the key it starts at; its bound past the last
 // key) or the latency, the first request's FirstLatency instead, plus the
 // token or start latency, plus a jitter that is the same for the same
 // request number and seed.
-func TestBehaviourDelays(t *testing.T) {
+func TestBehaviorDelays(t *testing.T) {
 	k, err := FromKeys([]string{"a/1", "d/000/1", "d/000/2", "d/1/1", "e"})
 	if err != nil {
 		t.Fatal(err)
@@ -61,11 +61,11 @@ func TestBehaviourDelays(t *testing.T) {
 	}
 }
 
-// TestBehaviourAnswers: a page cap shortens pages whatever max-keys asks;
+// TestBehaviorAnswers: a page cap shortens pages whatever max-keys asks;
 // a rate cap, on a driven clock, answers the request past its burst with
 // SlowDown at once, counts it, and admits again once the bucket refills; the 503 fraction is drawn per request number, so two servers
 // with one seed fail the same requests.
-func TestBehaviourAnswers(t *testing.T) {
+func TestBehaviorAnswers(t *testing.T) {
 	keys := make([]string, 50)
 	for i := range keys {
 		keys[i] = string(rune('A'+i/26)) + string(rune('a'+i%26))

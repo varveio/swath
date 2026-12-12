@@ -231,7 +231,9 @@ do not repair the published candidate by hand.
    [`docs/ops/dev/RELEASE_NOTES.md`](docs/ops/dev/RELEASE_NOTES.md): replace the version
    in its title, fill all three sections, and commit it through a pull request. Lead with
    what users will notice, then the evidence for the release and its honest limits. The
-   release recipes and workflow reject an untouched or incomplete template.
+   release recipes and workflow reject an untouched or incomplete template. In the same
+   pull request, rename `## Unreleased` in [`CHANGELOG.md`](CHANGELOG.md) to the version,
+   as `## X.Y.Z`, and start an empty `## Unreleased` above it.
 2. Make sure `main` is green and you are on a clean checkout of `main` at the commit you
    want to release, with that commit already on `origin/main`.
 3. Tag the release and push the tag, which starts the release pipeline:
@@ -360,7 +362,7 @@ The image signatures are stored in the Sigstore bundle format, which cosign read
 cosign 2.x verifies the `SHA256SUMS` bundle but reports no signatures on the images.
 
 ```sh
-TAG=v0.4.0
+TAG=v0.5.0
 IDENTITY="https://github.com/varveio/swath/.github/workflows/release.yml@refs/tags/${TAG}"
 ISSUER=https://token.actions.githubusercontent.com
 
@@ -381,7 +383,7 @@ cosign verify --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISS
 gh attestation verify oci://ghcr.io/varveio/swath@sha256:<digest> --repo varveio/swath --cert-identity "$IDENTITY"
 gh attestation verify oci://ghcr.io/varveio/swath-replay@sha256:<replay-digest> --repo varveio/swath --cert-identity "$IDENTITY"
 gh attestation verify SHA256SUMS --repo varveio/swath --cert-identity "$IDENTITY"
-gh attestation verify swath-0.4.0-linux-amd64.tar.gz --repo varveio/swath --cert-identity "$IDENTITY"
+gh attestation verify swath-0.5.0-linux-amd64.tar.gz --repo varveio/swath --cert-identity "$IDENTITY"
 ```
 
 Starting with `v0.6.0`, the archive names are versionless (`swath_linux_amd64.tar.gz`,

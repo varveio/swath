@@ -10,11 +10,11 @@ Use a Linux container engine on AMD64 or ARM64 and a POSIX shell. Have a readabl
 
 ## 1. Choose the image
 
-The release image `ghcr.io/varveio/swath:0.4.0` contains the archived Linux binary for each architecture. Pull that release with Docker.
+The release image `ghcr.io/varveio/swath:0.5.0` contains the archived Linux binary for each architecture. Pull that release with Docker.
 
 <!-- container-pull:begin -->
 ```bash
-docker pull ghcr.io/varveio/swath:0.4.0
+docker pull ghcr.io/varveio/swath:0.5.0
 ```
 <!-- container-pull:end -->
 
@@ -22,15 +22,15 @@ In the shell where you will run the listing, capture its immutable local image I
 
 <!-- container-pin:begin -->
 ```bash
-image=$(docker image inspect --format '{{.Id}}' ghcr.io/varveio/swath:0.4.0)
+image=$(docker image inspect --format '{{.Id}}' ghcr.io/varveio/swath:0.5.0)
 ```
 <!-- container-pin:end -->
 
-To repeat the job on another host, keep the registry digest Docker prints when pulling. Use `ghcr.io/varveio/swath@` followed by the full `sha256:…` digest there. The `0.4` and `latest` tags can move with a final release. [Verify the image signature and provenance](../../RELEASING.md#verifying-a-release).
+To repeat the job on another host, keep the registry digest Docker prints when pulling. Use `ghcr.io/varveio/swath@` followed by the full `sha256:…` digest there. The `0.5` and `latest` tags can move with a final release. [Verify the image signature and provenance](../../RELEASING.md#verifying-a-release).
 
 ## 2. Mount the source and save the listing
 
-The 0.4.0 image runs `/opt/swath/swath` as user and group 65532. Pre-create a sibling output directory you own and run the container with your UID and GID so it can write there. Otherwise a directory Docker creates for a mount can belong to root.
+The 0.5.0 image runs `/opt/swath/swath` as user and group 65532. Pre-create a sibling output directory you own and run the container with your UID and GID so it can write there. Otherwise a directory Docker creates for a mount can belong to root.
 
 Mount the source read-only and the destination writable. This reads listing metadata under `media` and writes `out/media-inventory`. Anyone who can read that directory can see the saved names. Start with a fresh destination.
 

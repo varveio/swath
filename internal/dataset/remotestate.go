@@ -163,10 +163,11 @@ func readIn(r *os.Root, rel string) ([]byte, error) {
 // recovery knows every name the run may have written, without listing the
 // bucket. A line is acknowledged once synced; a torn last line is
 // truncated (and synced) when the log is opened, before anything is
-// appended.
+// appended. After an append fails, the log takes no other.
 type Allocations struct {
-	mu sync.Mutex
-	f  *os.File
+	mu     sync.Mutex
+	f      *os.File
+	failed error // an append failed: no line follows it
 }
 
 // OpenAllocations opens the allocation log of the work directory r for
@@ -218,10 +219,17 @@ func OpenAllocations(r *os.Root) (*Allocations, error) {
 func (a *Allocations) append(line string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if _, err := faults.Write(a.f, []byte(line)); err != nil {
-		return fmt.Errorf("allocation log: %w", err)
+	if a.failed != nil {
+		return fmt.Errorf("allocation log: an earlier append failed: %w", a.failed)
 	}
-	if err := faults.Sync(a.f); err != nil {
+	_, err := faults.Write(a.f, []byte(line))
+	if err == nil {
+		err = faults.Sync(a.f)
+	}
+	if err != nil {
+		// The line may be torn on disk, or lost with the pages a failed sync
+		// dropped: a line after it would join a torn one into a damaged line.
+		a.failed = err
 		return fmt.Errorf("allocation log: %w", err)
 	}
 	return nil
