@@ -33,6 +33,15 @@ type SummaryOptions struct {
 	// unseen. A target's own entry, its Self, is still read whole,
 	// LastModified included.
 	OmitNewest bool
+	// CountFolderMarkers fills every FolderMarkers, in Totals and in
+	// Groups. An object inventory's count of a target's entries then also
+	// reads its keys as values: it decodes every page of keys under its
+	// subtree targets a second time, besides the check of their order
+	// that it makes in any case, and looks at the key of each entry of
+	// size 0. Keys are most often a listing's widest column, so the
+	// option is off by default. A local inventory, which has no folder
+	// marker, reads nothing more.
+	CountFolderMarkers bool
 }
 
 // Split names the properties that divide a target's counted entries into
@@ -101,6 +110,14 @@ type Totals struct {
 	// Newest is the latest of their LastModified; nil when one has none,
 	// when none is counted, or under SummaryOptions.OmitNewest.
 	Newest *time.Time
+	// FolderMarkers is the number of counted entries that are folder
+	// markers, the empty objects that object-store tools write to make a
+	// folder appear: objects (KindObject) whose key ends in "/" and whose
+	// Size is 0. An entry without a Size is none. A target's own entry,
+	// at exactly its Key, is counted here when it is one, as it is in
+	// Entries. A local inventory's keys that end in "/" are directories,
+	// so its count is 0. Zero unless SummaryOptions.CountFolderMarkers.
+	FolderMarkers int64
 }
 
 // TargetSummary is one target's answer. It says what the target's key
@@ -127,8 +144,9 @@ type TargetSummary struct {
 	// The groups recombine to Totals: their entries add; their bytes and
 	// allocated bytes add, nil when any group's is nil or the sum
 	// overflows; their known sums and missing counts add, and a known sum
-	// overflows when any group's does or their sum does; and the newest
-	// change is the latest of theirs, nil when any group's is nil.
+	// overflows when any group's does or their sum does; their folder
+	// markers add; and the newest change is the latest of theirs, nil when
+	// any group's is nil.
 	Groups []Group
 	// Complete says every entry at or under the target was read: its own
 	// entry's state is known (the root's, which is no entry, excepted) and

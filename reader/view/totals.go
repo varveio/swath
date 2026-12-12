@@ -83,16 +83,19 @@ func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel
 
 // objectFold counts an object inventory's rows, checking every row as the
 // view checks an entry. Its rows have no space on disk. It projects size,
-// and last_modified and storage_class when the schema has them and the
-// options use them.
+// last_modified and storage_class when the schema has them and the
+// options use them, and the key when the options count folder markers.
 func objectFold(rows rowShape, opts listing.SummaryOptions) seekparquet.Fold[tallies] {
 	columns := []string{"size"}
-	modifiedSlot, classSlot := -1, -1
+	modifiedSlot, classSlot, keySlot := -1, -1, -1
 	if rows.modified >= 0 && !opts.OmitNewest {
 		modifiedSlot, columns = len(columns), append(columns, rows.columns[rows.modified])
 	}
 	if rows.class >= 0 && opts.Split.StorageClass {
 		classSlot, columns = len(columns), append(columns, rows.columns[rows.class])
+	}
+	if opts.CountFolderMarkers {
+		keySlot, columns = len(columns), append(columns, "key")
 	}
 	bounds := opts.Split.SizeBounds
 	return seekparquet.Fold[tallies]{Columns: columns,
@@ -101,7 +104,7 @@ func objectFold(rows rowShape, opts listing.SummaryOptions) seekparquet.Fold[tal
 			if err := sizes(size, "size"); err != nil {
 				return err
 			}
-			var modified, class seekparquet.ColumnView
+			var modified, class, key seekparquet.ColumnView
 			if modifiedSlot >= 0 {
 				modified = b.Column(modifiedSlot)
 				if err := present(modified, "last_modified", seekparquet.KindInt64); err != nil {
@@ -111,6 +114,12 @@ func objectFold(rows rowShape, opts listing.SummaryOptions) seekparquet.Fold[tal
 			if classSlot >= 0 {
 				class = b.Column(classSlot)
 				if err := present(class, "storage_class", seekparquet.KindByteArray); err != nil {
+					return err
+				}
+			}
+			if keySlot >= 0 {
+				key = b.Column(keySlot)
+				if err := present(key, "key", seekparquet.KindByteArray); err != nil {
 					return err
 				}
 			}
@@ -128,6 +137,9 @@ func objectFold(rows rowShape, opts listing.SummaryOptions) seekparquet.Fold[tal
 				}
 				if classSlot >= 0 && !class.IsNull(i) {
 					it.class, it.classed = class.Bytes(i), true
+				}
+				if keySlot >= 0 {
+					it.marker = folderMarker(key.Bytes(i), it.size)
 				}
 				at.add(acc, &it, bounds)
 			}

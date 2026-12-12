@@ -20,8 +20,10 @@ import (
 
 // TestSummarizeSplitMatchesTheRecords summarizes every prefix as a
 // subtree and every key as an exact target, overlapping and repeated, with
-// each split, and checks each target's groups against the records alone,
-// and that they recombine to its totals.
+// each split, with and without counting folder markers, and checks each
+// target's groups against the records alone, their folder markers against
+// those a walk hands on, and that they recombine to its totals. Its
+// datasets end a row group every 32 rows.
 func TestSummarizeSplitMatchesTheRecords(t *testing.T) {
 	splits := []listing.Split{
 		{},
@@ -40,9 +42,12 @@ func TestSummarizeSplitMatchesTheRecords(t *testing.T) {
 		{reader.LocalV1, tree(), nil},
 		{reader.LocalV1, tree(), []listing.Kind{listing.KindFile, listing.KindDir}},
 		{reader.LocalV1, namesOnly(tree()), nil},
+		{reader.S3ObjectsV1, markerObjects(), nil},
+		{reader.LocalV1, markerTree(), []listing.Kind{listing.KindFile, listing.KindDir}},
 	} {
 		isLocal := c.id == reader.LocalV1
-		inv := open(t, write(t, fixture{id: c.id, rows: c.rows}))
+		inv := open(t, write(t, fixture{id: c.id, rows: c.rows, groupRows: 32}))
+		markers := folderMarkers(t, inv, c.rows)
 		var targets []listing.Target
 		for _, p := range scopes(c.rows, isLocal) {
 			targets = append(targets, listing.Target{Key: []byte(p), Subtree: true})
@@ -52,8 +57,8 @@ func TestSummarizeSplitMatchesTheRecords(t *testing.T) {
 		}
 		targets = append(targets, targets[0], targets[len(targets)-1], listing.Target{Key: []byte("missing/"), Subtree: true})
 
-		for _, split := range splits {
-			opts := listing.SummaryOptions{Kinds: c.kinds, Split: split}
+		for _, opts := range markersAndNot(listing.SummaryOptions{Kinds: c.kinds}, splits) {
+			split := opts.Split
 			sums, _, err := inv.Summarize(context.Background(), targets, opts)
 			if err != nil || len(sums) != len(targets) {
 				t.Fatalf("%s %+v: %d summaries, %v", c.id, split, len(sums), err)
@@ -65,6 +70,17 @@ func TestSummarizeSplitMatchesTheRecords(t *testing.T) {
 					keep = func(r rec) bool { return strings.HasPrefix(r.key, key) }
 				}
 				want := groupsOf(c.rows, isLocal, c.kinds, keep, split)
+				all := totalsOf(c.rows, isLocal, c.kinds, keep)
+				if opts.CountFolderMarkers {
+					marked := groupsOf(markers, isLocal, c.kinds, keep, split)
+					for j := range want {
+						k := slices.IndexFunc(marked, func(g listing.Group) bool { return sameGroupKey(g, want[j]) })
+						if k >= 0 {
+							want[j].FolderMarkers = marked[k].Entries
+						}
+					}
+					all.FolderMarkers = totalsOf(markers, isLocal, c.kinds, keep).Entries
+				}
 				got := sums[i]
 				if !sameGroups(got.Groups, want) {
 					t.Fatalf("%s %+v: %q subtree %t: groups %s, want %s", c.id, split, key, target.Subtree, showGroups(got.Groups), showGroups(want))
@@ -73,7 +89,7 @@ func TestSummarizeSplitMatchesTheRecords(t *testing.T) {
 				if divided && !sameTotals(got.Totals, recombine(got.Groups)) {
 					t.Fatalf("%s %+v: %q: totals %s, groups %s", c.id, split, key, showTotals(got.Totals), showGroups(got.Groups))
 				}
-				if all := totalsOf(c.rows, isLocal, c.kinds, keep); !sameTotals(got.Totals, all) {
+				if !sameTotals(got.Totals, all) {
 					t.Fatalf("%s %+v: %q: totals %s, want %s", c.id, split, key, showTotals(got.Totals), showTotals(all))
 				}
 			}
@@ -243,9 +259,9 @@ func groupsOf(rs []rec, isLocal bool, kinds []listing.Kind, keep func(rec) bool,
 	return out
 }
 
-// recombine is the totals of groups by the contract's rules: entries add,
-// a sum is nil when a group's is or it overflows, and the newest is the
-// latest, nil when a group's is.
+// recombine is the totals of groups by the contract's rules: entries and
+// folder markers add, a sum is nil when a group's is or it overflows, and
+// the newest is the latest, nil when a group's is.
 func recombine(groups []listing.Group) listing.Totals {
 	t := listing.Totals{Bytes: new(int64), AllocatedBytes: new(int64)}
 	add := func(sum **int64, v *int64) {
@@ -257,6 +273,7 @@ func recombine(groups []listing.Group) listing.Totals {
 	}
 	for i, g := range groups {
 		t.Entries += g.Entries
+		t.FolderMarkers += g.FolderMarkers
 		add(&t.Bytes, g.Bytes)
 		add(&t.AllocatedBytes, g.AllocatedBytes)
 		switch {
@@ -269,10 +286,30 @@ func recombine(groups []listing.Group) listing.Totals {
 	return t
 }
 
+// markersAndNot are opts with each split, without and with counting
+// folder markers.
+func markersAndNot(opts listing.SummaryOptions, splits []listing.Split) []listing.SummaryOptions {
+	var out []listing.SummaryOptions
+	for _, split := range splits {
+		for _, count := range []bool{false, true} {
+			o := opts
+			o.Split, o.CountFolderMarkers = split, count
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// sameGroupKey reports whether a and b are the same group: of the same
+// storage class and size band.
+func sameGroupKey(a, b listing.Group) bool {
+	sameClass := a.StorageClass == nil && b.StorageClass == nil || a.StorageClass != nil && b.StorageClass != nil && *a.StorageClass == *b.StorageClass
+	return sameClass && a.SizeBand == b.SizeBand
+}
+
 func sameGroups(a, b []listing.Group) bool {
 	return slices.EqualFunc(a, b, func(x, y listing.Group) bool {
-		sameClass := x.StorageClass == nil && y.StorageClass == nil || x.StorageClass != nil && y.StorageClass != nil && *x.StorageClass == *y.StorageClass
-		return sameClass && x.SizeBand == y.SizeBand && sameTotals(x.Totals, y.Totals)
+		return sameGroupKey(x, y) && sameTotals(x.Totals, y.Totals)
 	}) && (a == nil) == (b == nil)
 }
 
