@@ -1,0 +1,229 @@
+{
+  "hadoop_version": "3.4.3",
+  "image": "apache/hadoop@sha256:127774dadab40ce84df7ac668a7a8c99945688b3fe336f1388f4477ca33e1529",
+  "variant": "plain",
+  "datanodes": 1,
+  "settings": {},
+  "wide_files": 500,
+  "fsimage_name": "fsimage_0000000000000001478",
+  "fsimage_txid": 1478,
+  "seen_txid": 1479,
+  "fsimage_sha256": "ee2122521c1dd860532acd7cf1fa0ac5eb4257494867c20ee095f68f798bb07d",
+  "fsimage_codec": "",
+  "fsimage_sections": {
+    "magic": "HDFSIMG1",
+    "ondisk_version": 1,
+    "layout_version": -67,
+    "codec": "",
+    "sections": [
+      {
+        "name": "NS_INFO",
+        "length": 35,
+        "offset": 8
+      },
+      {
+        "name": "ERASURE_CODING",
+        "length": 31,
+        "offset": 43
+      },
+      {
+        "name": "INODE",
+        "length": 34777,
+        "offset": 74
+      },
+      {
+        "name": "INODE_DIR",
+        "length": 2467,
+        "offset": 34851
+      },
+      {
+        "name": "FILES_UNDERCONSTRUCTION",
+        "length": 44,
+        "offset": 37318
+      },
+      {
+        "name": "SNAPSHOT",
+        "length": 178,
+        "offset": 37362
+      },
+      {
+        "name": "SNAPSHOT_DIFF",
+        "length": 955,
+        "offset": 37540
+      },
+      {
+        "name": "INODE_REFERENCE",
+        "length": 166,
+        "offset": 38495
+      },
+      {
+        "name": "SECRET_MANAGER",
+        "length": 9,
+        "offset": 38661
+      },
+      {
+        "name": "CACHE_MANAGER",
+        "length": 7,
+        "offset": 38670
+      },
+      {
+        "name": "STRING_TABLE",
+        "length": 226,
+        "offset": 38677
+      }
+    ]
+  },
+  "fsimage_mtime_ms": 1797074240434,
+  "fetchimage_matches": true,
+  "last_written_txid_before": 1479,
+  "last_written_txid_after": 1479,
+  "fetch_completed_at": "2026-12-12T11:17:26.038Z",
+  "accesstime_precision_ms": 3600000,
+  "counts": {
+    "files": 597,
+    "dirs": 66,
+    "symlinks": 3,
+    "total_length": 5029230
+  },
+  "open_files": [
+    {
+      "path": "/uc/open.log",
+      "written_bytes": 1572864,
+      "live_length": 1048576,
+      "oiv_length": 1048576,
+      "oiv_blocks": 2
+    },
+    {
+      "path": "/uc/open-small.log",
+      "written_bytes": 100000,
+      "live_length": 0,
+      "oiv_length": 0,
+      "oiv_blocks": 1
+    }
+  ],
+  "rejected_names": {
+    "colon": "InvalidPathException: Invalid path name Invalid file name: /rejects/c:olon",
+    "dot-component": "InvalidPathException: Invalid path name Invalid file name: /rejects/dot/./y",
+    "dotdot-component": "InvalidPathException: Invalid path name Invalid file name: /rejects/dotdot/../y",
+    ".snapshot": "HadoopIllegalArgumentException: \".snapshot\" is a reserved name.",
+    ".reserved": "HadoopIllegalArgumentException: File name \".reserved\" is reserved and cannot be created. If this is during upgrade change the name of the existing file or directory to another name before upgrading to the new release.",
+    "double-slash": "InvalidPathException: Invalid path name Invalid file name: /rejects//ds",
+    "invalid-utf8": "accepted as /rejects/bad\\ufffd (EF BF BD): the bytes FF were replaced",
+    "setgid-chmod-webhdfs": "IllegalArgumentException: Invalid value for webhdfs parameter \"permission\": Invalid parameter range: permission = 2775 > 1777",
+    "setgid-chmod-cli": "hdfs dfs -chmod 2775 /perm/carol: -chmod: chmod : mode '2775' does not match the expected pattern.",
+    "symlink-relative-target": "IllegalArgumentException: Invalid value for webhdfs parameter \"destination\": Invalid parameter value: destination = \"../data/small.txt\" is not an absolute path."
+  },
+  "cases": {
+    "empty-dirs": {
+      "status": "done",
+      "paths": [
+        "/empty",
+        "/empty-parent/empty-child",
+        "/empty-parent/empty-child/leaf"
+      ],
+      "expect": "all three directories are listed, with no children"
+    },
+    "deep": {
+      "status": "done",
+      "paths": [
+        "/deep/d01/.../d35/leaf.txt"
+      ],
+      "expect": "35 nested directories and a 10-byte file at the bottom"
+    },
+    "wide": {
+      "status": "done",
+      "paths": [
+        "/wide/f00001 ... /wide/f00500"
+      ],
+      "expect": "500 zero-length files in one directory"
+    },
+    "names": {
+      "status": "done",
+      "paths": [
+        "/names/..."
+      ],
+      "expect": "every name is listed exactly as created; a and part are directories, a-b a.b a0 part-001 part.txt are files"
+    },
+    "data": {
+      "status": "done",
+      "paths": [
+        "/data/small.txt",
+        "/data/multi.bin",
+        "/data/exact-block.bin",
+        "/data/bs4k.bin"
+      ],
+      "expect": "multi.bin is 2621440 bytes in 3 blocks, exact-block.bin 1048576, bs4k.bin 10000 in 3 blocks of 4096"
+    },
+    "replication": {
+      "status": "done",
+      "paths": [
+        "/data/rep1.txt",
+        "/data/rep2.txt",
+        "/data/rep3.txt",
+        "/data/setrep.txt"
+      ],
+      "expect": "replication 1, 2, 3 and 2 (set after creation)"
+    },
+    "permissions": {
+      "status": "done",
+      "paths": [
+        "/perm/alice",
+        "/perm/bob",
+        "/perm/carol",
+        "/perm/tmp",
+        "/perm/bob/secret.txt",
+        "/perm/carol/shared.txt"
+      ],
+      "expect": "alice:eng 750, bob:ops 700, carol:eng 775 (setgid cannot be set), /perm/tmp 1777 (sticky), secret.txt mode 0, shared.txt 777, odd-owner.txt owner svc.user@EXAMPLE"
+    },
+    "quotas": {
+      "status": "done",
+      "paths": [
+        "/quota/ns",
+        "/quota/space"
+      ],
+      "expect": "listed as ordinary directories; quotas change neither lengths nor counts"
+    },
+    "acl-xattr": {
+      "status": "done",
+      "paths": [
+        "/acl",
+        "/acl/with-acl.txt",
+        "/acl/inherits.txt"
+      ],
+      "expect": "listed as ordinary entries; the ACL changes only the permission's group bits and the acl flag"
+    },
+    "times": {
+      "status": "done",
+      "paths": [
+        "/times/*"
+      ],
+      "expect": "mtime/atime exactly as set, in epoch milliseconds (e.g. subminute 1700000000123 / 1700000059987)"
+    },
+    "snapshots": {
+      "status": "done",
+      "paths": [
+        "/snap/dir/deleted.txt",
+        "/snap/renamed-before.txt",
+        "/snap/moved-out.txt",
+        "/snap/dirold",
+        "/snap/modified.txt",
+        "/snap/ren-del.txt",
+        "/snap/gone-dir",
+        "/snap/dir/xdir-mover.txt",
+        "/snap2/only-in-s1.txt",
+        "/snap2/in-both.txt"
+      ],
+      "expect": "live: deleted.txt, renamed-before.txt, dirold/**, ren-del*.txt, gone-dir/**, xdir-mover.txt and only-in-s1.txt are absent; renamed-after.txt, /outside/moved-out.txt, dirnew/{c1.txt,sub/c2.txt}, dir2/xdir-moved.txt, in-both-renamed.txt exist once; modified.txt is 300 bytes"
+    },
+    "symlinks": {
+      "status": "done",
+      "paths": [
+        "/link/to-file",
+        "/link/to-dir",
+        "/link/dangling"
+      ],
+      "expect": "3 SYMLINK entries; targets are strings and are never followed (to-dir does not list /deep's children)"
+    }
+  }
+}
