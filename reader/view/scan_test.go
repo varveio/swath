@@ -451,3 +451,17 @@ func TestScanSeeksToItsStart(t *testing.T) {
 		t.Fatalf("a late page reads %d bytes of a %d-byte part, the first page %d", lateBytes, info.Size(), early)
 	}
 }
+
+// TestScanCanceled scans with a canceled context a span that selects no
+// row, which reads nothing: the scan still answers the cancellation.
+func TestScanCanceled(t *testing.T) {
+	rs := []rec{{key: "a/", kind: "dir"}, {key: "a/x", kind: "file", size: ptr[int64](1)}}
+	inv := open(t, write(t, fixture{id: reader.S3ObjectsV1, rows: rs[1:]}))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err := inv.Scan(ctx, listing.ScanRequest{Prefix: []byte("a/"), After: []byte("a/"), AfterSubtree: true, Limit: 1})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("scan with a canceled context: %v, want %v", err, context.Canceled)
+	}
+}

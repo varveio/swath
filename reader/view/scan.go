@@ -18,8 +18,9 @@ import (
 // start, the first key after req.After (after every key that begins with
 // it, with req.AfterSubtree), and reads from there req.Limit rows and one
 // more, never a row before its start, so a page late in a large prefix
-// costs what the first one does. The page and its entries belong to the
-// caller.
+// costs what the first one does. A page that finds no entry in a local
+// directory also looks the directory up, to tell an empty one from one
+// that is gone. The page and its entries belong to the caller.
 //
 // A prefix outside the inventory's scope is ErrOutOfScope. A local
 // directory the inventory has as another kind, or below a symbolic link,
@@ -77,6 +78,11 @@ func (inv *Inventory) Scan(ctx context.Context, req listing.ScanRequest) (listin
 	}
 	if page.Next == nil {
 		page.Unread = inv.unreadAt(req.Prefix)
+	}
+	// A span that selects nothing reads nothing, and so meets no canceled
+	// context on the way.
+	if err := ctx.Err(); err != nil {
+		return listing.ScanPage{}, err
 	}
 	return page, nil
 }

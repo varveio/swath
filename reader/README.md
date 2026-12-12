@@ -196,7 +196,7 @@ digest (that of the dataset's `manifest.json`, `initial_manifest_sha256`, on a l
 by key from one snapshot to a later one) and the prefix; `Lookup` reads the key's row; `Walk` is a range scan, in parallel shards unless `Workers` is 1;
 `Scan` is a page of that walk in the dataset's key order, unsigned byte order of the raw keys: SeekParquet's `Rows`
 over the prefix's span from the first key after `After`, or past every key that begins with it with `AfterSubtree`,
-so that a page costs one seek and `Limit` rows and one more however far into the prefix it starts. Its `Next` is the
+so that a page costs one seek and `Limit` rows and one more however far into the prefix it starts (a page that finds no entry in a local directory also looks the directory up). Its `Next` is the
 key to continue after, empty on the last page, which also carries the places a walk would hand on as `Unread`; a
 caller skips a subtree, such as a nested mount's directory, by scanning after its key with `AfterSubtree`;
 `Summarize` reads the entries at its targets' keys, then counts its subtree targets' rows in one
