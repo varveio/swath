@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package view answers the questions of package listing (Page, Lookup,
-// Walk and Summarize) from one opened swath dataset: an inventory. It plans
-// and checks the questions, and SeekParquet executes them (Dataset.List,
-// Plan, Scan and FoldRows); it reads a row's columns into the
+// Walk, Scan and Summarize) from one opened swath dataset: an inventory. It
+// plans and checks the questions, and SeekParquet executes them
+// (Dataset.List, Rows, Plan, Scan and FoldRows); it reads a row's columns into the
 // common listing.Entry, with nil for every value the row does not hold.
 // OpenDir opens a dataset directory at its current snapshot (following
 // CURRENT, as reader.OpenDir does) in one call; Open takes a
@@ -33,7 +33,7 @@
 // window among the listing's, when the answer reads a key outside every
 // refreshed range, and those of the refreshed ranges it reads, a range
 // with no rows included: a Lookup reads its key's names ("a" and "a/"), a
-// Page or Walk its prefix's keys, a Summarize each target's names and
+// Page, Walk or Scan its prefix's keys, a Summarize each target's names and
 // subtree. Each TargetSummary's Evidence covers its target's reads; the
 // call's Evidence covers every target's reads. An unknown time is older
 // than any. Page tokens are bound to the
@@ -49,13 +49,13 @@
 // with the names on the way to it, whose rows the answer consults ("a"
 // and "a/b" for "a/b/c"). A Lookup of a key K, and a Summarize target
 // that is not a subtree, ask about K's names alone: "f" and "f/" for "f",
-// both of which a refresh of "f/" restates, and not "f.txt". A Page or
-// Walk of a prefix K, a subtree target K, and the Summarize's Evidence,
+// both of which a refresh of "f/" restates, and not "f.txt". A Page,
+// Walk or Scan of a prefix K, a subtree target K, and the Summarize's Evidence,
 // for K the longest common prefix of the targets' keys, ask about every
 // key that begins with K. Such a question is proven: a missing name or
 // directory is absent or ErrNotFound, and a walk or target complete. Its
 // Evidence has Scope K and Unlocated 0 when the refreshed ranges hold
-// every key that begins with K, as for a Page, Walk or subtree; a Lookup
+// every key that begins with K, as for a Page, Walk, Scan or subtree; a Lookup
 // of "f" proven by its names alone keeps the listing's Scope and
 // Unlocated, since Scope is a prefix and "f.txt" begins with "f", and is
 // dated by the refresh. A question that reaches a key outside them keeps
@@ -74,7 +74,7 @@
 // with the place's class as its Reason. The place's own key is present
 // when the inventory has its row, as a directory its parent listed does.
 // A Walk hands the places that bear on its prefix on as listing.Unread
-// after its entries. A range that records its places by a count alone
+// after its entries, and a Scan on the page that ends it. A range that records its places by a count alone
 // proves none of its keys, and leaves an answer that reads it, or keeps a
 // scope that holds it, with an unknown Unlocated. Gaps lists the places
 // for a question without reading rows. A Summarize target is complete

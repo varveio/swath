@@ -16,6 +16,15 @@ Notable changes per release. The human summary of the current release is in the
 - `listing.SummaryOptions.OmitNewest` (experimental) leaves every `Newest` nil, and an inventory's `Summarize`
   counts a target's entries without reading `LastModified`, one column fewer, so a fault in that column goes
   unseen; a target's own entry (`Self`) is still read whole.
+- `view.Inventory.Scan` (package `reader/view`, experimental) returns the next entries at or under a prefix of an
+  inventory, flat and in the dataset's key order (unsigned byte order of the raw keys), for a caller that pages
+  through every entry under a prefix without keeping state: `listing.ScanRequest` takes the prefix, `After` (the key
+  to start after; a page's `Next` continues the scan) and `Limit`; `AfterSubtree` starts past every key that begins
+  with `After`, to skip a directory or prefix and everything under it. Each page is one seek to its start and
+  `Limit` rows and one more, however far into the prefix it starts. `listing.ScanPage` carries the entries, the
+  caller's to keep, `Next`, empty on the last page, the places a walk of the prefix would hand on as `Unread` on that
+  last page, and the page's `Evidence`. Scope, missing local directories and errors are answered as `Page` answers
+  them; an `After` that does not begin with the prefix is `ErrInvalidRequest`. `Walk` and `Page` are unchanged.
 
 ### Changed
 

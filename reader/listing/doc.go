@@ -12,13 +12,14 @@
 //
 // # The questions
 //
-// Both backends have the first three methods; only an inventory has
-// Summarize. The package declares no interface for them: a consumer
+// Both backends have the first three methods; only an inventory has Scan
+// and Summarize. The package declares no interface for them: a consumer
 // declares the one it needs.
 //
 //	Page(ctx context.Context, req PageRequest) (Page, error)
 //	Lookup(ctx context.Context, key []byte) (LookupResult, error)
 //	Walk(ctx context.Context, req WalkRequest, emit func(WalkBatch) error) (WalkSummary, error)
+//	Scan(ctx context.Context, req ScanRequest) (ScanPage, error)
 //	Summarize(ctx context.Context, targets []Target, opts SummaryOptions) ([]TargetSummary, Evidence, error)
 //
 // Page returns the next children of a prefix, one level deep, sorted and
@@ -39,6 +40,12 @@
 // instead when entries a store handed on had already failed the walk's own
 // check. A live walk spills nothing to disk and retains no key, nor any
 // Unread, after it hands it on.
+//
+// Scan returns a page of the entries a Walk of a prefix hands on, flat
+// and in key order, after a key: the next Limit entries, and the key to
+// continue after. A caller pages through a prefix with no state but that
+// key, and skips a subtree by starting after every key that begins with
+// it (ScanRequest.AfterSubtree).
 //
 // Summarize counts an inventory's entries at or under each of several
 // targets and sums their sizes, space on disk and newest change, one
@@ -94,7 +101,7 @@
 //
 // # Ownership
 //
-// A call reads its request and does not keep it. The results of Page, Lookup
-// and Summarize belong to the caller. A WalkBatch, and every slice and value
+// A call reads its request and does not keep it. The results of Page, Lookup,
+// Scan and Summarize belong to the caller. A WalkBatch, and every slice and value
 // it reaches, belongs to the backend and is valid only until emit returns.
 package listing
