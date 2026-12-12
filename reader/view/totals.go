@@ -58,10 +58,12 @@ var errUnknownTotal = wrap(listing.ErrUnsupported, "an aggregation left a total 
 // fold counts the rows of the selection's kinds in each span into their
 // groups, in one fold that reads every value it needs and checks the
 // order of every key it counts.
-func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel selection, split listing.Split) ([]tallies, error) {
-	f := objectFold(inv.rows, split)
+func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel selection, opts listing.SummaryOptions) ([]tallies, error) {
+	var f seekparquet.Fold[tallies]
 	if inv.rows.local {
-		f = localFold(sel, split)
+		f = localFold(sel, opts)
+	} else {
+		f = objectFold(inv.rows, opts)
 	}
 	opt := seekparquet.FoldOptions{Workers: runtime.GOMAXPROCS(0), CheckKeys: true}
 	results, err := seekparquet.FoldRows(ctx, inv.sp, spans, f, opt, nil)
@@ -79,23 +81,20 @@ func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel
 	return out, nil
 }
 
-// The slots of the local fold projection.
-const (
-	foldLocalSize = iota
-	foldLocalModified
-	foldLocalAllocated
-	foldLocalKind
-)
-
 // objectFold counts an object inventory's rows, checking every row as the
-// view checks an entry. Its rows have no space on disk.
-func objectFold(rows rowShape, split listing.Split) seekparquet.Fold[tallies] {
-	columns := rows.columns
-	classSlot := rows.class
-	if !split.StorageClass && classSlot >= 0 {
-		columns = columns[:classSlot:classSlot] // class is the last projected object column
-		classSlot = -1
+// view checks an entry. Its rows have no space on disk. It projects size,
+// and last_modified and storage_class when the schema has them and the
+// options use them.
+func objectFold(rows rowShape, opts listing.SummaryOptions) seekparquet.Fold[tallies] {
+	columns := []string{"size"}
+	modifiedSlot, classSlot := -1, -1
+	if rows.modified >= 0 && !opts.OmitNewest {
+		modifiedSlot, columns = len(columns), append(columns, rows.columns[rows.modified])
 	}
+	if rows.class >= 0 && opts.Split.StorageClass {
+		classSlot, columns = len(columns), append(columns, rows.columns[rows.class])
+	}
+	bounds := opts.Split.SizeBounds
 	return seekparquet.Fold[tallies]{Columns: columns,
 		Add: func(acc *tallies, b *seekparquet.ValueBatch) error {
 			size := b.Column(slotSize)
@@ -103,8 +102,8 @@ func objectFold(rows rowShape, split listing.Split) seekparquet.Fold[tallies] {
 				return err
 			}
 			var modified, class seekparquet.ColumnView
-			if rows.modified >= 0 {
-				modified = b.Column(rows.modified)
+			if modifiedSlot >= 0 {
+				modified = b.Column(modifiedSlot)
 				if err := present(modified, "last_modified", seekparquet.KindInt64); err != nil {
 					return err
 				}
@@ -120,7 +119,7 @@ func objectFold(rows rowShape, split listing.Split) seekparquet.Fold[tallies] {
 					return &reader.SemanticError{Kind: reader.KindRow, Column: "size", Err: errors.New("null in a required column")}
 				}
 				it := item{size: int64Of(size, i)}
-				if rows.modified >= 0 {
+				if modifiedSlot >= 0 {
 					it.modified = int64Of(modified, i)
 					if rows.modifiedRequired && !it.modified.ok {
 						return &reader.SemanticError{Kind: reader.KindRow, Column: "last_modified", Err: errors.New("null in a required column")}
@@ -129,7 +128,7 @@ func objectFold(rows rowShape, split listing.Split) seekparquet.Fold[tallies] {
 				if classSlot >= 0 && !class.IsNull(i) {
 					it.class, it.classed = class.Bytes(i), true
 				}
-				acc.add(it, split.SizeBounds)
+				acc.add(it, bounds)
 			}
 			return nil
 		}, Merge: merge}
@@ -137,16 +136,29 @@ func objectFold(rows rowShape, split listing.Split) seekparquet.Fold[tallies] {
 
 // localFold counts a local inventory's rows of the selection's kinds,
 // checking every row as the view checks an entry. Its rows have no
-// storage class.
-func localFold(sel selection, split listing.Split) seekparquet.Fold[tallies] {
+// storage class. It projects last_modified unless the options omit Newest.
+func localFold(sel selection, opts listing.SummaryOptions) seekparquet.Fold[tallies] {
+	const (
+		foldLocalSize = iota
+		foldLocalAllocated
+		foldLocalKind
+		foldLocalModified
+	)
+	columns := []string{"size", "allocated_bytes", "kind"}
+	if !opts.OmitNewest {
+		columns = append(columns, "last_modified")
+	}
 	return seekparquet.Fold[tallies]{
-		Columns: []string{"size", "last_modified", "allocated_bytes", "kind"},
+		Columns: columns,
 		Add: func(acc *tallies, b *seekparquet.ValueBatch) error {
 			kind := b.Column(foldLocalKind)
 			size := b.Column(foldLocalSize)
 			allocated := b.Column(foldLocalAllocated)
-			modified := b.Column(foldLocalModified)
-			if err := checkLocal(kind, size, allocated, modified); err != nil {
+			var modified seekparquet.ColumnView
+			if !opts.OmitNewest {
+				modified = b.Column(foldLocalModified)
+			}
+			if err := checkLocal(kind, size, allocated, modified, !opts.OmitNewest); err != nil {
 				return err
 			}
 
@@ -154,8 +166,11 @@ func localFold(sel selection, split listing.Split) seekparquet.Fold[tallies] {
 				if !sel.counts(localKinds[string(kind.Bytes(i))]) {
 					continue
 				}
-				it := item{size: int64Of(size, i), allocated: int64Of(allocated, i), modified: int64Of(modified, i)}
-				acc.add(it, split.SizeBounds)
+				it := item{size: int64Of(size, i), allocated: int64Of(allocated, i)}
+				if !opts.OmitNewest {
+					it.modified = int64Of(modified, i)
+				}
+				acc.add(it, opts.Split.SizeBounds)
 			}
 			return nil
 		},
@@ -165,13 +180,15 @@ func localFold(sel selection, split listing.Split) seekparquet.Fold[tallies] {
 
 // checkLocal refuses a batch of local rows the view would refuse as
 // entries: a column absent or of another type, a kind swath does not
-// write, a negative size.
-func checkLocal(kind, size, allocated, modified seekparquet.ColumnView) error {
+// write, a negative size. It checks modified only when the fold reads it.
+func checkLocal(kind, size, allocated, modified seekparquet.ColumnView, dated bool) error {
 	if err := present(kind, "kind", seekparquet.KindByteArray); err != nil {
 		return err
 	}
-	if err := present(modified, "last_modified", seekparquet.KindInt64); err != nil {
-		return err
+	if dated {
+		if err := present(modified, "last_modified", seekparquet.KindInt64); err != nil {
+			return err
+		}
 	}
 	for i := range kind.Len() {
 		if _, ok := localKinds[string(kind.Bytes(i))]; kind.IsNull(i) || !ok {
