@@ -106,14 +106,19 @@ type Limits struct {
 	RecordBytes int
 	// SectionBytes bounds the decoded (decompressed) bytes of one section.
 	SectionBytes int64
+	// StringTableBytes, if positive, bounds the decoded bytes of
+	// STRING_TABLE in place of SectionBytes: Strings holds the table in
+	// memory.
+	StringTableBytes int64
 }
 
 // DefaultLimits is what Open applies.
 var DefaultLimits = Limits{
-	SummaryBytes: 1 << 20,
-	Sections:     1 << 16,
-	RecordBytes:  64 << 20,
-	SectionBytes: 1 << 40,
+	SummaryBytes:     1 << 20,
+	Sections:         1 << 16,
+	RecordBytes:      64 << 20,
+	SectionBytes:     1 << 40,
+	StringTableBytes: 64 << 20,
 }
 
 // Section is one FileSummary entry: a byte range of the file.
@@ -163,7 +168,8 @@ func Open(r io.ReaderAt, size int64) (*Image, error) {
 	return OpenLimits(r, size, DefaultLimits)
 }
 
-// OpenLimits is Open with explicit limits.
+// OpenLimits is Open with explicit limits. Every limit but StringTableBytes
+// must be positive.
 //
 // It checks the magic, the trailing summary length, the delimited FileSummary
 // (ondiskVersion 1, an accepted layout version and codec), and every section
@@ -171,23 +177,23 @@ func Open(r io.ReaderAt, size int64) (*Image, error) {
 // two top-level sections overlapping, no name repeated, and each sub-section
 // list contiguous, in order and covering its parent exactly.
 func OpenLimits(r io.ReaderAt, size int64, l Limits) (*Image, error) {
-	if l.SummaryBytes <= 0 || l.Sections <= 0 || l.RecordBytes <= 0 || l.SectionBytes <= 0 {
-		return nil, fmt.Errorf("fsimage: every limit must be positive")
+	if l.SummaryBytes <= 0 || l.Sections <= 0 || l.RecordBytes <= 0 || l.SectionBytes <= 0 || l.StringTableBytes < 0 {
+		return nil, fmt.Errorf("fsimage: limits must be positive (StringTableBytes zero or positive)")
 	}
 	const trailer = 4
 	if size < int64(len(Magic))+trailer+1 {
 		return nil, formatErr("file of %d bytes is too short", size)
 	}
 	var head [len(Magic)]byte
-	if err := readAt(r, head[:], 0); err != nil {
-		return nil, fmt.Errorf("fsimage: read magic: %w", err)
+	if err := readAt(r, head[:], 0, "magic"); err != nil {
+		return nil, err
 	}
 	if string(head[:]) != Magic {
 		return nil, formatErr("missing %s magic", Magic)
 	}
 	var tail [trailer]byte
-	if err := readAt(r, tail[:], size-trailer); err != nil {
-		return nil, fmt.Errorf("fsimage: read summary length: %w", err)
+	if err := readAt(r, tail[:], size-trailer, "summary length"); err != nil {
+		return nil, err
 	}
 	n := int64(int32(binary.BigEndian.Uint32(tail[:])))
 	if n <= 0 || n > size-trailer-int64(len(Magic)) {
@@ -198,8 +204,8 @@ func OpenLimits(r io.ReaderAt, size int64, l Limits) (*Image, error) {
 	}
 	sumStart := size - trailer - n
 	buf := make([]byte, n)
-	if err := readAt(r, buf, sumStart); err != nil {
-		return nil, fmt.Errorf("fsimage: read summary: %w", err)
+	if err := readAt(r, buf, sumStart, "summary"); err != nil {
+		return nil, err
 	}
 	msg, k := protowire.ConsumeBytes(buf)
 	if k < 0 || k != len(buf) {
@@ -215,17 +221,18 @@ func OpenLimits(r io.ReaderAt, size int64, l Limits) (*Image, error) {
 	return im, nil
 }
 
-// readAt fills p from off. A ReaderAt may report io.EOF with a full read at
-// the end of its input; a short read is a truncated file.
-func readAt(r io.ReaderAt, p []byte, off int64) error {
+// readAt fills p from off with the part of the file named what. A ReaderAt
+// may report io.EOF with a full read at the end of its input; a short read
+// is a truncated file.
+func readAt(r io.ReaderAt, p []byte, off int64, what string) error {
 	n, err := r.ReadAt(p, off)
-	if n == len(p) {
+	switch {
+	case n == len(p):
 		return nil
+	case err == nil, err == io.EOF, err == io.ErrUnexpectedEOF:
+		return formatErr("read %s: file shorter than its stated size", what)
 	}
-	if err == io.EOF || err == nil {
-		return formatErr("file shorter than its stated size")
-	}
-	return err
+	return fmt.Errorf("fsimage: read %s: %w", what, err)
 }
 
 func (im *Image) decodeSummary(b []byte) error {

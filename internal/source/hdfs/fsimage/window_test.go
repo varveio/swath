@@ -188,7 +188,7 @@ func TestFrames(t *testing.T) {
 					if small > 0 {
 						t.Errorf("a batch of %d bytes, under budget, was not the window's last", small)
 					}
-					if f.Bytes() < budget {
+					if f.Bytes()+8*f.Len() < budget {
 						small = f.Bytes()
 					}
 					count += uint64(f.Len())
@@ -312,4 +312,25 @@ func TestSyntheticScale(t *testing.T) {
 		t.Errorf("decoded %d inodes and %d edges", got.Load(), edges)
 	}
 	t.Logf("decoded %d windows and the directory section in %v", len(im.INodeSubsections()), time.Since(start).Round(time.Millisecond))
+}
+
+// TestFramesCountRecordOffsets: a batch's budget counts each record's
+// offset, so a run of empty records cannot grow one batch without bound.
+func TestFramesCountRecordOffsets(t *testing.T) {
+	img := fsimagetest.Sample(fsimagetest.Options{Codec: fsimagetest.Zlib})
+	b := rewrite(t, img, "INODE_DIR", func([]byte) []byte { return zlibSection(make([]byte, 100000)) })
+	im := mustOpen(t, b)
+	dir, _ := im.Section(fsimage.SectionINodeDir)
+	const budget = 4096
+	n := 0
+	must(t, im.Frames(context.Background(), dir, budget, func(f *fsimage.Frames) error {
+		if f.Len() > budget/8 {
+			t.Fatalf("a batch of %d empty records", f.Len())
+		}
+		n += f.Len()
+		return nil
+	}))
+	if n != 100000 {
+		t.Errorf("framed %d records", n)
+	}
 }

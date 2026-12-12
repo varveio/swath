@@ -265,7 +265,25 @@ func TestOpenReaderAtEOF(t *testing.T) {
 	must(t, drain(im))
 	// A file shorter than the size the caller states.
 	_, err = fsimage.Open(eofAt{b[:len(b)-10]}, int64(len(b)))
+	wantErr(t, err, fsimage.ErrFormat, "read summary length: file shorter than its stated size")
+	if strings.Count(err.Error(), "fsimage:") != 1 {
+		t.Errorf("error %q repeats its prefix", err)
+	}
+	// A ReaderAt may report a short read as io.ErrUnexpectedEOF.
+	_, err = fsimage.Open(unexpectedEOFAt{b[:len(b)-10]}, int64(len(b)))
 	wantErr(t, err, fsimage.ErrFormat, "shorter than its stated size")
+}
+
+// unexpectedEOFAt is a ReaderAt that reports a short read as
+// io.ErrUnexpectedEOF.
+type unexpectedEOFAt struct{ b []byte }
+
+func (r unexpectedEOFAt) ReadAt(p []byte, off int64) (int, error) {
+	n, err := eofAt(r).ReadAt(p, off)
+	if n < len(p) {
+		err = io.ErrUnexpectedEOF
+	}
+	return n, err
 }
 
 func TestOpenLimits(t *testing.T) {

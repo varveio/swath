@@ -8,6 +8,7 @@ import (
 	"compress/zlib"
 	"context"
 	"errors"
+	"io"
 	"runtime"
 	"slices"
 	"strings"
@@ -229,4 +230,105 @@ func TestErrorsHideContent(t *testing.T) {
 			t.Errorf("unexpected class: %v", err)
 		}
 	}
+}
+
+// shortAt is a ReaderAt whose input ends early at cut, except that the
+// summary from tail on still reads, as a file shrunk under its caller
+// might.
+type shortAt struct {
+	b         []byte
+	cut, tail int64
+}
+
+func (r shortAt) ReadAt(p []byte, off int64) (int, error) {
+	if off >= r.tail {
+		return copy(p, r.b[off:]), nil
+	}
+	if off >= r.cut {
+		return 0, io.EOF
+	}
+	n := copy(p, r.b[off:min(r.cut, off+int64(len(p)))])
+	if n < len(p) {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+// TestShortReaderAtAtRecordBoundary: an uncompressed window whose reads
+// end early, exactly at a record boundary, is truncated, not complete.
+func TestShortReaderAtAtRecordBoundary(t *testing.T) {
+	img := fsimagetest.Sample(fsimagetest.Options{})
+	b, sum := img.MustBuild()
+	dir := sum.Find("INODE_DIR")
+	first := fsimagetest.AppendDelimited(nil, fsimagetest.AppendDirEntry(nil, &img.Dirs[0]))
+	r := shortAt{b: b, cut: int64(dir.Offset) + int64(len(first)), tail: int64(summaryAt(b))}
+	im, err := fsimage.Open(r, int64(len(b)))
+	must(t, err)
+	n := 0
+	err = im.Directories(context.Background(), func(*fsimage.DirEntry) error { n++; return nil })
+	wantErr(t, err, fsimage.ErrFormat, "INODE_DIR", "truncated")
+	if n != 1 {
+		t.Errorf("%d entries before the cut, want 1", n)
+	}
+}
+
+// TestSectionLimitBeforeDelivery: a record that would take a compressed
+// section past the section byte limit is never handed to the callback.
+func TestSectionLimitBeforeDelivery(t *testing.T) {
+	img := fsimagetest.Sample(fsimagetest.Options{Codec: fsimagetest.Zlib})
+	b, _ := img.MustBuild()
+	l := fsimage.DefaultLimits
+	l.SectionBytes = int64(len(fsimagetest.AppendDelimited(nil, fsimagetest.AppendINodeSectionHeader(nil, 16394, 10))) +
+		len(fsimagetest.AppendDelimited(nil, fsimagetest.AppendINode(nil, &img.INodes[0]))))
+	im, err := fsimage.OpenLimits(bytes.NewReader(b), int64(len(b)), l)
+	must(t, err)
+	n := 0
+	err = im.INodes(context.Background(), func(*fsimage.INode) error { n++; return nil })
+	wantErr(t, err, fsimage.ErrLimit, "section byte limit")
+	if n != 1 {
+		t.Errorf("%d inodes delivered within a limit that holds 1", n)
+	}
+}
+
+// TestCancelBetweenLargeRecords: cancellation is noticed after a megabyte
+// of records, not only after a count of them.
+func TestCancelBetweenLargeRecords(t *testing.T) {
+	img := fsimagetest.Sample(fsimagetest.Options{})
+	img.Dirs = nil
+	for p := range uint64(3) {
+		img.Dirs = append(img.Dirs, fsimagetest.DirEntry{Parent: p + 1, Children: make([]uint64, 1<<20)})
+	}
+	b, _ := img.MustBuild()
+	im := mustOpen(t, b)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	n := 0
+	err := im.Directories(ctx, func(*fsimage.DirEntry) error { n++; cancel(); return nil })
+	if !errors.Is(err, context.Canceled) || n != 1 {
+		t.Errorf("got %v after %d entries, want context.Canceled after 1", err, n)
+	}
+	n = 0
+	ctx, cancel = context.WithCancel(context.Background())
+	dir, _ := im.Section(fsimage.SectionINodeDir)
+	err = im.Frames(ctx, dir, 1, func(*fsimage.Frames) error { n++; cancel(); return nil })
+	if !errors.Is(err, context.Canceled) || n != 1 {
+		t.Errorf("Frames: got %v after %d batches, want context.Canceled after 1", err, n)
+	}
+}
+
+// TestWindowHeaderChecked: a window holding the INODE start checks the
+// INodeSection header it skips.
+func TestWindowHeaderChecked(t *testing.T) {
+	img := fsimagetest.Sample(fsimagetest.Options{})
+	b := rewrite(t, img, "INODE", func(d []byte) []byte {
+		for i := 1; i <= int(d[0]); i++ {
+			d[i] = 0xff // keep the length, break the message
+		}
+		return d
+	})
+	im := mustOpen(t, b)
+	s, _ := im.Section(fsimage.SectionINode)
+	ctx := context.Background()
+	wantErr(t, im.INodesIn(ctx, s, func(*fsimage.INode) error { return nil }), fsimage.ErrFormat, "INodeSection")
+	wantErr(t, im.Frames(ctx, s, 1<<10, func(*fsimage.Frames) error { return nil }), fsimage.ErrFormat, "INodeSection")
 }

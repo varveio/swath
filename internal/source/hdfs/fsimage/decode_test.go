@@ -4,6 +4,7 @@
 package fsimage_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -215,7 +216,10 @@ func TestDecodeINodeRejects(t *testing.T) {
 		{"length past end", rec(vf(1, 1), vf(2, 1), []byte{0x1a, 0x05, 'a'}), "truncated length-delimited"},
 		{"length overflows", rec(vf(1, 1), vf(2, 1), []byte{0x1a, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01}), "truncated length-delimited"},
 		{"field number zero", rec([]byte{0x00, 0x01}), "bad field tag"},
-		{"lone end group", rec(vf(1, 1), vf(2, 1), bf(4, nil), protowire.AppendTag(nil, 9, protowire.EndGroupType)), "bad unknown field"},
+		{"lone end group", rec(vf(1, 1), vf(2, 1), bf(4, nil), protowire.AppendTag(nil, 9, protowire.EndGroupType)), "INode field 9: unexpected wire type 4"},
+		// fsimage.proto has no groups: a group is damage, even a well-formed one.
+		{"group", rec(vf(1, 1), vf(2, 1), bf(4, nil), protowire.AppendTag(nil, 9, protowire.StartGroupType), vf(1, 1),
+			protowire.AppendTag(nil, 9, protowire.EndGroupType)), "INode field 9: unexpected wire type 3"},
 		{"reserved wire type", rec(vf(1, 1), vf(2, 1), []byte{0x4e}), "bad"},
 		{"truncated fixed64", rec(vf(1, 3), vf(2, 1), bf(6, []byte{0x09, 1, 2})), "truncated fixed64"},
 	} {
@@ -228,14 +232,19 @@ func TestDecodeINodeRejects(t *testing.T) {
 
 func TestDecodeINodeSkipsUnknown(t *testing.T) {
 	unknown := slices.Concat(vf(99, 5), bf(100, []byte("x")), ff(101, 1),
-		protowire.AppendFixed32(protowire.AppendTag(nil, 102, protowire.Fixed32Type), 1),
-		protowire.AppendTag(nil, 103, protowire.StartGroupType), vf(1, 1), protowire.AppendTag(nil, 103, protowire.EndGroupType))
+		protowire.AppendFixed32(protowire.AppendTag(nil, 102, protowire.Fixed32Type), 1))
 	r := rec(unknown, vf(1, 1), vf(2, 16400), unknown, bf(3, []byte("n")),
 		bf(4, rec(unknown, vf(2, 77), bf(6, rec(unknown, vf(1, 1), vf(2, 1), vf(3, 10))), unknown)), unknown)
 	var n fsimage.INode
 	must(t, fsimage.DecodeINode(r, &n))
 	if n.ID != 16400 || n.ModTime != 77 || n.Length != 10 || n.Blocks != 1 || string(n.Name) != "n" {
 		t.Errorf("got %+v", n)
+	}
+	// Absent quotas are 0, the proto default Hadoop's loader reads
+	// (fsimage.proto declares no default of -1).
+	must(t, fsimage.DecodeINode(rec(vf(1, 2), vf(2, 16400), bf(5, vf(1, 7))), &n))
+	if n.NSQuota != 0 || n.DSQuota != 0 || n.ModTime != 7 {
+		t.Errorf("directory without quotas: %+v", n)
 	}
 	// Repeated sub-messages merge, as protobuf parsers do.
 	r = rec(vf(1, 1), vf(2, 1), bf(4, bf(6, block(1, 1, 3))), bf(4, bf(6, block(2, 1, 4))))
@@ -352,5 +361,41 @@ func TestCallbackErrorAndCancel(t *testing.T) {
 		if err := run(); !errors.Is(err, context.Canceled) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// TestViewsAreCapped: a name or target view ends its capacity at its own
+// end, so appending to it cannot overwrite the rest of the record.
+func TestViewsAreCapped(t *testing.T) {
+	r := rec(vf(1, 3), vf(2, 16400), bf(3, []byte("link")), bf(6, rec(bf(2, []byte("target")), vf(3, 1))))
+	var n fsimage.INode
+	must(t, fsimage.DecodeINode(r, &n))
+	var ref fsimage.Reference
+	must(t, fsimage.DecodeReference(rec(vf(1, 16400), bf(2, []byte("old")), vf(4, 1)), &ref))
+	for name, v := range map[string][]byte{"name": n.Name, "target": n.Target, "reference name": ref.Name} {
+		if cap(v) != len(v) {
+			t.Errorf("%s %q has capacity %d", name, v, cap(v))
+		}
+	}
+}
+
+// TestStringTableLimit: Strings holds the table in memory, so its own
+// limit bounds it below the section byte limit; zero leaves only the
+// section byte limit.
+func TestStringTableLimit(t *testing.T) {
+	b, _ := fsimagetest.Sample(fsimagetest.Options{Codec: fsimagetest.Zlib}).MustBuild()
+	strs := func(edit func(*fsimage.Limits)) error {
+		l := fsimage.DefaultLimits
+		edit(&l)
+		im, err := fsimage.OpenLimits(bytes.NewReader(b), int64(len(b)), l)
+		must(t, err)
+		_, err = im.Strings()
+		return err
+	}
+	wantErr(t, strs(func(l *fsimage.Limits) { l.StringTableBytes = 16 }), fsimage.ErrLimit, "STRING_TABLE", "string table byte limit")
+	must(t, strs(func(l *fsimage.Limits) { l.StringTableBytes = 0 }))
+	wantErr(t, strs(func(l *fsimage.Limits) { l.StringTableBytes, l.SectionBytes = 0, 16 }), fsimage.ErrLimit, "section byte limit")
+	if fsimage.DefaultLimits.StringTableBytes <= 0 || fsimage.DefaultLimits.StringTableBytes >= fsimage.DefaultLimits.SectionBytes {
+		t.Errorf("DefaultLimits.StringTableBytes %d", fsimage.DefaultLimits.StringTableBytes)
 	}
 }

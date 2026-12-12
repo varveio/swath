@@ -97,7 +97,8 @@ type INode struct {
 	StoragePolicyID uint32
 
 	// NSQuota and DSQuota are a directory's namespace and storage space
-	// quotas; Hadoop writes -1 for none.
+	// quotas. Hadoop always writes both, -1 for none; an absent one is 0,
+	// as Hadoop's loader reads it.
 	NSQuota       int64
 	DSQuota       int64
 	HasTypeQuotas bool
@@ -346,12 +347,12 @@ func decodeSymlink(b []byte, n *INode) error {
 // INodeSectionHeader decodes the INodeSection message that opens INODE.
 // numInodes is what Hadoop counted in its inode map, root included.
 func (im *Image) INodeSectionHeader() (lastInodeID, numInodes uint64, err error) {
-	rec, st, err := im.first(SectionINode)
+	st, err := im.open(im.top[SectionINode])
 	if err != nil {
 		return 0, 0, err
 	}
-	st.close()
-	return decodeINodeHeader(rec)
+	defer st.close()
+	return st.inodeHeader()
 }
 
 func decodeINodeHeader(b []byte) (last, num uint64, err error) {
@@ -384,12 +385,16 @@ func decodeINodeHeader(b []byte) (last, num uint64, err error) {
 // checks the count against the header's numInodes. fn's INode is reused:
 // see INode for what stays valid. It stops at the first error.
 func (im *Image) INodes(ctx context.Context, fn func(*INode) error) error {
-	s := im.top[SectionINode]
-	_, want, err := im.INodeSectionHeader()
+	st, err := im.open(im.top[SectionINode])
 	if err != nil {
 		return err
 	}
-	got, err := im.inodesIn(ctx, s, true, fn)
+	defer st.close()
+	_, want, err := st.inodeHeader()
+	if err != nil {
+		return err
+	}
+	got, err := inodes(ctx, st, fn)
 	if err != nil {
 		return err
 	}
@@ -401,23 +406,34 @@ func (im *Image) INodes(ctx context.Context, fn func(*INode) error) error {
 
 // INodesIn decodes the inodes of one window: the INODE section or one of
 // INodeSubsections. Windows are independent and may be decoded
-// concurrently; the window holding the section start skips the header. The
-// caller checks the windows' total against INodeSectionHeader.
+// concurrently; the window holding the section start checks and skips the
+// header. The caller checks the windows' total against INodeSectionHeader.
 func (im *Image) INodesIn(ctx context.Context, s Section, fn func(*INode) error) error {
 	first, err := im.window(SectionINode, s)
 	if err != nil {
 		return err
 	}
-	_, err = im.inodesIn(ctx, s, first, fn)
+	st, err := im.open(s)
+	if err != nil {
+		return err
+	}
+	defer st.close()
+	if first {
+		if _, _, err := st.inodeHeader(); err != nil {
+			return err
+		}
+	}
+	_, err = inodes(ctx, st, fn)
 	return err
 }
 
-func (im *Image) inodesIn(ctx context.Context, s Section, header bool, fn func(*INode) error) (uint64, error) {
+// inodes decodes the remaining records of st as inodes and counts them.
+func inodes(ctx context.Context, st *stream, fn func(*INode) error) (uint64, error) {
 	var n INode
 	var count uint64
-	err := im.records(ctx, s, header, func(rec []byte, i uint64) error {
+	err := st.records(ctx, func(rec []byte, i uint64) error {
 		if err := DecodeINode(rec, &n); err != nil {
-			return &recordErr{section: s.Name, index: i, err: err}
+			return &recordErr{section: st.name, index: i, err: err}
 		}
 		count++
 		return fn(&n)

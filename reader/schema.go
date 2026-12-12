@@ -22,6 +22,7 @@ const (
 	AzureVersionsV1  SchemaID = "swath/azure-versions/v1"  // Azure Blob versions, snapshots and soft-deleted blobs (--all-versions)
 	VercelObjectsV1  SchemaID = "swath/vercel-objects/v1"  // Vercel Blob current objects
 	LocalV1          SchemaID = "swath/local-entries/v1"   // a filesystem tree
+	HDFSEntriesV1    SchemaID = "swath/hdfs-entries/v1"    // an HDFS namespace, from a NameNode checkpoint
 )
 
 // ColumnType is a column's physical and logical Parquet type.
@@ -237,6 +238,24 @@ var schemas = map[SchemaID]SchemaSpec{
 		{Name: "metadata_changed_at", Type: TypeTimestampMicros},
 		{Name: "accessed_at", Type: TypeTimestampMicros},
 		{Name: "created_at", Type: TypeTimestampMicros},
+		{Name: "link_target", Type: TypeBinary},
+	}},
+	// Names are bytes. size is a file's logical length (null for a
+	// directory); mode is the permission bits with the sticky bit;
+	// replication is null for directories, symlinks and erasure-coded
+	// files; accessed_at is null where HDFS recorded none; inode is the
+	// HDFS file id.
+	HDFSEntriesV1: {ID: HDFSEntriesV1, Key: binaryKey, UniqueKeys: true, Columns: []ColumnSpec{
+		{Name: "size", Type: TypeInt64},
+		{Name: "last_modified", Type: TypeTimestampMicros, Required: true},
+		{Name: "kind", Type: TypeString, Required: true},
+		{Name: "mode", Type: TypeUint32, Required: true},
+		{Name: "owner", Type: TypeString},
+		{Name: "group", Type: TypeString},
+		{Name: "replication", Type: TypeUint32},
+		{Name: "block_count", Type: TypeInt64},
+		{Name: "accessed_at", Type: TypeTimestampMicros},
+		{Name: "inode", Type: TypeUint64, Required: true},
 		{Name: "link_target", Type: TypeBinary},
 	}},
 }

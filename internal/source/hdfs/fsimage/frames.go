@@ -6,7 +6,6 @@ package fsimage
 import (
 	"context"
 	"fmt"
-	"io"
 )
 
 // Frames is a batch of whole records framed from one section window, for
@@ -34,12 +33,16 @@ func (f *Frames) Record(i int) []byte {
 	return f.data[start:f.ends[i]:f.ends[i]]
 }
 
+// offsetBytes is what a batch's budget counts for each record's offset.
+const offsetBytes = 8
+
 // Frames frames the records of window s (INODE, INODE_DIR, INODE_REFERENCE
-// or one of the INODE or INODE_DIR sub-sections; the INODE header skipped)
-// sequentially and calls fn with batches of whole records of about budget
-// bytes each, a single record over budget forming its own batch. It never
-// splits a record. Framing is serial, as inflating a compressed section
-// must be; decoding the batches can proceed in parallel.
+// or one of the INODE or INODE_DIR sub-sections; the INODE header checked
+// and skipped) sequentially and calls fn with batches of whole records. A
+// batch is passed on once it holds budget bytes, counting each record's
+// bytes and eight more for its offset, so it exceeds budget by less than its
+// last record. It never splits a record. Framing is serial, as inflating a
+// compressed section must be; decoding the batches can proceed in parallel.
 func (im *Image) Frames(ctx context.Context, s Section, budget int, fn func(*Frames) error) error {
 	var header bool
 	switch s.Name {
@@ -69,40 +72,26 @@ func (im *Image) Frames(ctx context.Context, s Section, budget int, fn func(*Fra
 	}
 	defer st.close()
 	if header {
-		if _, err := st.next(nil); err != nil {
-			if err == io.EOF {
-				return formatErr("section %s: missing header", s.Name)
-			}
+		if _, _, err := st.inodeHeader(); err != nil {
 			return err
 		}
 	}
 	f := &Frames{}
-	for i := uint64(0); ; i++ {
-		if i%checkEvery == 0 {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-		}
+	err = st.records(ctx, func(rec []byte, i uint64) error {
 		if f.data == nil {
 			f.data = make([]byte, 0, min(budget, growStep))
 		}
-		f.data, err = st.next(f.data)
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return &recordErr{section: s.Name, index: i, err: err}
-		}
+		f.data = append(f.data, rec...)
 		f.ends = append(f.ends, len(f.data))
-		if len(f.data) >= budget {
-			if err := fn(f); err != nil {
-				return err
-			}
-			f = &Frames{First: i + 1}
+		if len(f.data)+offsetBytes*len(f.ends) < budget {
+			return nil
 		}
+		full := f
+		f = &Frames{First: i + 1}
+		return fn(full)
+	})
+	if err != nil || len(f.ends) == 0 {
+		return err
 	}
-	if len(f.ends) > 0 {
-		return fn(f)
-	}
-	return nil
+	return fn(f)
 }

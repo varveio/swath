@@ -68,11 +68,16 @@ func consumeBytes(m string, num protowire.Number, typ protowire.Type, b []byte) 
 	if n < 0 {
 		return nil, 0, formatErr("%s field %d: truncated length-delimited value", m, num)
 	}
-	return v, n, nil
+	// Capped, so that appending to the value cannot overwrite the record.
+	return v[:len(v):len(v)], n, nil
 }
 
-// skip consumes the value of a field the schema does not name.
+// skip consumes the value of a field the schema does not name. The schema
+// has no groups, so a group is damage, not an unknown field.
 func skip(m string, num protowire.Number, typ protowire.Type, b []byte) (int, error) {
+	if typ == protowire.StartGroupType || typ == protowire.EndGroupType {
+		return 0, wireErr(m, num, typ)
+	}
 	n := protowire.ConsumeFieldValue(num, typ, b)
 	if n < 0 {
 		return 0, formatErr("%s field %d: bad unknown field", m, num)

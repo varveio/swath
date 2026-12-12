@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 )
 
 const (
@@ -21,48 +22,46 @@ const (
 	// growStep bounds how far a record buffer grows ahead of the bytes
 	// actually read, so a hostile length cannot force a large allocation.
 	growStep = 1 << 20
-	// checkEvery is how many records pass between context checks.
-	checkEvery = 1024
+	// checkBytes is how many record bytes pass between context checks;
+	// each record also counts recordCost, so small records are checked
+	// about every thousand.
+	checkBytes = 1 << 20
+	recordCost = 1 << 10
 )
 
 // stream reads the delimited records of one section window.
 type stream struct {
-	name  string
-	raw   *bufio.Reader // the window's stored bytes
-	dec   *bufio.Reader // the decoded bytes (raw when uncompressed)
-	left  int64         // bytes of an uncompressed window not yet consumed
-	codec codecKind
-	inf   io.ReadCloser
+	name string
+	raw  *bufio.Reader // the window's stored bytes
+	dec  *bufio.Reader // the decoded bytes (raw when uncompressed)
+	inf  io.ReadCloser // the inflater; nil when uncompressed
+	// left is what the window may still yield: its stored bytes not yet
+	// consumed when uncompressed, else what remains of its decoded byte
+	// limit, named by limit.
+	left  int64
+	limit string
 	max   int // record limit
 }
 
-// limitReader fails once more than left decoded bytes are read.
-type limitReader struct {
-	r    io.Reader
-	left int64
-}
-
-func (l *limitReader) Read(p []byte) (int, error) {
-	n, err := l.r.Read(p)
-	l.left -= int64(n)
-	if l.left < 0 {
-		return n, limitErr("section decodes to more than the section byte limit")
-	}
-	return n, err
-}
-
+// open opens window s. A STRING_TABLE, which Strings holds in memory, is
+// bounded by Limits.StringTableBytes when set; any other section by
+// Limits.SectionBytes.
 func (im *Image) open(s Section) (*stream, error) {
 	st := &stream{
 		name:  s.Name,
 		raw:   bufio.NewReaderSize(io.NewSectionReader(im.r, s.Offset, s.Length), int(min(s.Length, readBuffer))),
-		codec: im.codec,
+		left:  im.limits.SectionBytes,
+		limit: "section byte limit",
 		max:   im.limits.RecordBytes,
-		left:  s.Length,
+	}
+	if s.Name == SectionStringTable && im.limits.StringTableBytes > 0 {
+		st.left, st.limit = im.limits.StringTableBytes, "string table byte limit"
 	}
 	if im.codec == codecNone {
-		if s.Length > im.limits.SectionBytes {
-			return nil, limitErr("section %s of %d bytes exceeds the section byte limit", s.Name, s.Length)
+		if s.Length > st.left {
+			return nil, limitErr("section %s of %d bytes exceeds the %s", s.Name, s.Length, st.limit)
 		}
+		st.left = s.Length
 		st.dec = st.raw
 		return st, nil
 	}
@@ -80,7 +79,7 @@ func (im *Image) open(s Section) (*stream, error) {
 	if err != nil {
 		return nil, st.readErr(err)
 	}
-	st.dec = bufio.NewReaderSize(&limitReader{r: st.inf, left: im.limits.SectionBytes}, inflateBuffer)
+	st.dec = bufio.NewReaderSize(st.inf, inflateBuffer)
 	return st, nil
 }
 
@@ -91,13 +90,12 @@ func (st *stream) close() {
 }
 
 // readErr classifies an error from reading the window. A short read or a
-// codec failure is format damage; a limit error passes through, and so does
-// any other error, which is the ReaderAt's own.
+// codec failure is format damage; any other error is the ReaderAt's own and
+// passes through.
 func (st *stream) readErr(err error) error {
 	var corrupt flate.CorruptInputError
+	var internal flate.InternalError
 	switch {
-	case errors.Is(err, ErrLimit):
-		return err
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		return formatErr("section %s: truncated", st.name)
 	case errors.Is(err, zlib.ErrChecksum), errors.Is(err, gzip.ErrChecksum):
@@ -106,13 +104,14 @@ func (st *stream) readErr(err error) error {
 		return formatErr("section %s: bad compressed stream header", st.name)
 	case errors.As(err, &corrupt):
 		return formatErr("section %s: corrupt compressed stream at decoded byte %d", st.name, int64(corrupt))
+	case errors.As(err, &internal):
+		return formatErr("section %s: corrupt compressed stream", st.name)
 	}
 	return err
 }
 
-// next appends the next record's message bytes to dst. At a clean end of the
-// window it returns io.EOF, after checking that nothing follows the codec
-// stream.
+// next appends the next record's message bytes to dst. At the end of the
+// window it returns io.EOF if end finds the window complete.
 func (st *stream) next(dst []byte) ([]byte, error) {
 	var x uint64
 	var i int
@@ -137,16 +136,17 @@ func (st *stream) next(dst []byte) ([]byte, error) {
 		return dst, limitErr("section %s: record of %d bytes exceeds the %d-byte record limit", st.name, x, st.max)
 	}
 	n := int(x)
-	if st.codec == codecNone {
-		st.left -= int64(i)
-		if int64(n) > st.left {
+	st.left -= int64(i)
+	if int64(n) > st.left {
+		if st.inf == nil {
 			return dst, formatErr("section %s: record of %d bytes overruns the section", st.name, n)
 		}
-		st.left -= int64(n)
+		return dst, limitErr("section %s decodes to more than the %s", st.name, st.limit)
 	}
+	st.left -= int64(n)
 	for got := 0; got < n; {
 		want := min(n-got, growStep)
-		dst = grow(dst, want)
+		dst = slices.Grow(dst, want)
 		k, err := io.ReadFull(st.dec, dst[len(dst):len(dst)+want])
 		dst = dst[:len(dst)+k]
 		got += k
@@ -157,18 +157,13 @@ func (st *stream) next(dst []byte) ([]byte, error) {
 	return dst, nil
 }
 
-func grow(b []byte, n int) []byte {
-	if cap(b)-len(b) >= n {
-		return b
-	}
-	nb := make([]byte, len(b), len(b)+max(n, len(b)))
-	copy(nb, b)
-	return nb
-}
-
-// end checks the codec stream is complete and the window holds nothing more.
+// end checks the window is complete: an uncompressed one consumed to its
+// last byte, a compressed one's codec stream ended with nothing after it.
 func (st *stream) end() error {
-	if st.codec == codecNone {
+	if st.inf == nil {
+		if st.left != 0 {
+			return formatErr("section %s: truncated", st.name)
+		}
 		return io.EOF
 	}
 	if _, err := st.raw.ReadByte(); err != io.EOF {
@@ -180,40 +175,42 @@ func (st *stream) end() error {
 	return io.EOF
 }
 
-// records calls fn with each record of window s, after skipping a leading
-// header record when header is set. The bytes passed to fn are valid only
-// during the call.
-func (im *Image) records(ctx context.Context, s Section, header bool, fn func(rec []byte, i uint64) error) error {
-	st, err := im.open(s)
+// inodeHeader reads the INodeSection header that opens INODE.
+func (st *stream) inodeHeader() (last, num uint64, err error) {
+	rec, err := st.next(nil)
+	if err == io.EOF {
+		return 0, 0, formatErr("section %s: missing header", st.name)
+	}
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
-	defer st.close()
+	return decodeINodeHeader(rec)
+}
+
+// records calls fn with each remaining record of the window. The bytes
+// passed to fn are valid only during the call.
+func (st *stream) records(ctx context.Context, fn func(rec []byte, i uint64) error) error {
 	var buf []byte
-	if header {
-		if buf, err = st.next(buf); err != nil {
-			if err == io.EOF {
-				return formatErr("section %s: missing header", s.Name)
-			}
-			return err
-		}
-	}
+	var err error
+	since := checkBytes
 	for i := uint64(0); ; i++ {
-		if i%checkEvery == 0 {
+		if since >= checkBytes {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			since = 0
 		}
 		buf, err = st.next(buf[:0])
 		if err == io.EOF {
 			return nil
 		}
 		if err != nil {
-			return &recordErr{section: s.Name, index: i, err: err}
+			return &recordErr{section: st.name, index: i, err: err}
 		}
 		if err := fn(buf, i); err != nil {
 			return err
 		}
+		since += len(buf) + recordCost
 	}
 }
 

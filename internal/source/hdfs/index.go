@@ -1,0 +1,536 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package hdfs
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/hdfs/fsimage"
+)
+
+// node is one inode of the index, 64 bytes.
+type node struct {
+	id     uint64
+	perm   fsimage.Permission
+	mtime  int64 // milliseconds since the Unix epoch
+	atime  int64
+	length int64
+	// str is the offset in index.arena of the name and, for a symlink, the
+	// target after it, each prefixed by its uvarint length.
+	str    uint64
+	kids   uint32 // a directory's first child in index.kids
+	nkids  uint32
+	blocks uint32 // a record holds fewer than 2^32 blocks (fsimage.Limits.RecordBytes)
+	repl   uint16 // Hadoop keeps replication in 11 bits
+	typ    fsimage.Type
+	flags  flag
+}
+
+type flag uint8
+
+const (
+	underConstruction flag = 1 << iota
+	striped
+	listed  // a child in some DirEntry
+	entered // the parent of a DirEntry
+)
+
+// index is an image's namespace, immutable once built: the inodes in file
+// order, every directory's children as one contiguous span of kids in key
+// order, and the names in one arena. It holds no pointer per inode and
+// nothing proportional to the highest inode ID.
+type index struct {
+	nodes []node
+	kids  []uint32
+	arena []byte
+	root  uint32 // the position of fsimage.RootID
+	stats IndexStats
+}
+
+// IndexStats describe the building of an index.
+type IndexStats struct {
+	INodeDecode Decode `json:"inode_decode"`
+	DirDecode   Decode `json:"dir_decode"`
+	INodes      int64  `json:"inodes"`
+	References  int64  `json:"references"`          // INODE_REFERENCE entries
+	Resolved    int64  `json:"references_resolved"` // directory children reached through a reference
+	Bytes       int64  `json:"bytes"`               // the index's memory: inodes, child spans and arena
+	SortIDsMs   int64  `json:"sort_ids_ms"`
+	LinkMs      int64  `json:"link_ms"`  // attaching the children to their directories
+	OrderMs     int64  `json:"order_ms"` // sorting and checking each directory's children
+}
+
+// violation fails the run on an image whose namespace is not a tree of
+// valid names. Messages name inode IDs, never names.
+func violation(format string, args ...any) error {
+	return source.Violation(fmt.Errorf("hdfs: "+format, args...))
+}
+
+// idPos maps an inode ID to its position in index.nodes, while building.
+type idPos struct {
+	id  uint64
+	pos uint32
+}
+
+// builder holds what building an index needs beside the index.
+type builder struct {
+	im      *fsimage.Image
+	workers int
+	t       tuning
+	ix      *index
+	ids     []idPos  // by ID
+	refs    []uint64 // each reference's referred ID; 0 for a WithName reference
+}
+
+// build decodes im into an index on up to workers goroutines.
+func build(ctx context.Context, im *fsimage.Image, workers int, t tuning) (*index, error) {
+	b := &builder{im: im, workers: max(workers, 1), t: t, ix: &index{}}
+	if err := b.inodes(ctx); err != nil {
+		return nil, err
+	}
+	if err := b.references(ctx); err != nil {
+		return nil, err
+	}
+	if err := b.dirs(ctx); err != nil {
+		return nil, err
+	}
+	if err := b.order(ctx); err != nil {
+		return nil, err
+	}
+	ix := b.ix
+	ix.stats.Bytes = int64(len(ix.nodes))*int64(unsafe.Sizeof(node{})) + int64(len(ix.kids))*4 + int64(len(ix.arena))
+	return ix, nil
+}
+
+// inodeChunk is the inodes of one unit, its arena offsets its own.
+type inodeChunk struct {
+	nodes []node
+	arena []byte
+}
+
+func (c *inodeChunk) add(n *fsimage.INode) error {
+	if math.MinInt64/1000 > min(n.ModTime, n.AccessTime) || max(n.ModTime, n.AccessTime) > math.MaxInt64/1000 {
+		return violation("inode %d: a time outside the range of microseconds", n.ID)
+	}
+	if n.Replication > math.MaxUint16 {
+		return violation("inode %d: replication %d", n.ID, n.Replication)
+	}
+	x := node{id: n.ID, perm: n.Perm, mtime: n.ModTime, atime: n.AccessTime, length: n.Length,
+		str: uint64(len(c.arena)), blocks: uint32(n.Blocks), repl: uint16(n.Replication), typ: n.Type}
+	if n.UnderConstruction {
+		x.flags |= underConstruction
+	}
+	if n.BlockType == fsimage.Striped {
+		x.flags |= striped
+	}
+	c.arena = binary.AppendUvarint(c.arena, uint64(len(n.Name)))
+	c.arena = append(c.arena, n.Name...)
+	if n.Type == fsimage.TypeSymlink {
+		c.arena = binary.AppendUvarint(c.arena, uint64(len(n.Target)))
+		c.arena = append(c.arena, n.Target...)
+	}
+	c.nodes = append(c.nodes, x)
+	return nil
+}
+
+// inodes decodes INODE into the index's nodes and arena, then sorts their
+// IDs, refusing a repeated one.
+func (b *builder) inodes(ctx context.Context) error {
+	sec, _ := b.im.Section(fsimage.SectionINode)
+	windows := b.im.INodeSubsections()
+	d := &b.ix.stats.INodeDecode
+	*d = plan(sec, windows, b.workers, b.im.Summary().Codec != "", b.t)
+	chunks, err := decodeSection(ctx, b.im, sec, windows, b.workers, b.t, d, func(ctx context.Context, u unit) (inodeChunk, error) {
+		var c inodeChunk
+		if u.frames == nil {
+			return c, b.im.INodesIn(ctx, u.window, c.add)
+		}
+		var n fsimage.INode
+		for i := range u.frames.Len() {
+			if err := fsimage.DecodeINode(u.frames.Record(i), &n); err != nil {
+				return c, fmt.Errorf("fsimage: INODE record %d: %w", u.frames.First+uint64(i), err)
+			}
+			if err := c.add(&n); err != nil {
+				return c, err
+			}
+		}
+		return c, nil
+	})
+	if err != nil {
+		return err
+	}
+	var count, bytes int
+	for i := range chunks {
+		count += len(chunks[i].nodes)
+		bytes += len(chunks[i].arena)
+	}
+	_, want, err := b.im.INodeSectionHeader()
+	if err != nil {
+		return err
+	}
+	if uint64(count) != want {
+		return violation("INODE holds %d inodes; its header says %d", count, want)
+	}
+	if count > math.MaxUint32 {
+		return source.Unsupported(fmt.Errorf("hdfs: %d inodes: at most %d are supported", count, uint32(math.MaxUint32)))
+	}
+	d.Records = int64(count)
+	ix := b.ix
+	ix.nodes, ix.arena = make([]node, 0, count), make([]byte, 0, bytes)
+	for i := range chunks {
+		base := uint64(len(ix.arena))
+		for _, n := range chunks[i].nodes {
+			n.str += base
+			ix.nodes = append(ix.nodes, n)
+		}
+		ix.arena = append(ix.arena, chunks[i].arena...)
+		chunks[i] = inodeChunk{}
+	}
+	ix.stats.INodes = int64(count)
+
+	start := time.Now()
+	b.ids = make([]idPos, count)
+	for i := range ix.nodes {
+		b.ids[i] = idPos{ix.nodes[i].id, uint32(i)}
+	}
+	slices.SortFunc(b.ids, func(x, y idPos) int { return cmp.Compare(x.id, y.id) })
+	for i := 1; i < len(b.ids); i++ {
+		if b.ids[i].id == b.ids[i-1].id {
+			return violation("inode ID %d appears twice", b.ids[i].id)
+		}
+	}
+	ix.stats.SortIDsMs = time.Since(start).Milliseconds()
+	root, ok := b.pos(fsimage.RootID)
+	if !ok || ix.nodes[root].typ != fsimage.TypeDirectory {
+		return violation("the image has no root directory (inode %d)", fsimage.RootID)
+	}
+	ix.root = root
+	return nil
+}
+
+// pos is the position of inode id.
+func (b *builder) pos(id uint64) (uint32, bool) {
+	i, ok := slices.BinarySearchFunc(b.ids, id, func(x idPos, id uint64) int { return cmp.Compare(x.id, id) })
+	if !ok {
+		return 0, false
+	}
+	return b.ids[i].pos, true
+}
+
+// references decodes INODE_REFERENCE: a DstReference stands for a child
+// renamed under a snapshot, a WithName reference for its old name, which
+// only snapshot diffs name.
+func (b *builder) references(ctx context.Context) error {
+	err := b.im.References(ctx, func(_ uint32, r *fsimage.Reference) error {
+		id := r.ReferredID
+		if !r.HasDstSnapshot {
+			id = 0
+		} else if _, ok := b.pos(id); !ok {
+			return violation("a reference refers to inode %d, which the image does not hold", id)
+		}
+		b.refs = append(b.refs, id)
+		return nil
+	})
+	b.ix.stats.References = int64(len(b.refs))
+	return err
+}
+
+// dirChunk is the directory entries of one unit: each parent with the
+// number of its children, which follow one another in kids.
+type dirChunk struct {
+	dirs     []dirSpan
+	kids     []uint32
+	resolved int64
+}
+
+type dirSpan struct{ parent, n uint32 }
+
+func (b *builder) addDir(c *dirChunk, e *fsimage.DirEntry) error {
+	p, ok := b.pos(e.Parent)
+	if !ok {
+		return violation("a directory entry names parent %d, which the image does not hold", e.Parent)
+	}
+	if t := b.ix.nodes[p].typ; t != fsimage.TypeDirectory {
+		return violation("inode %d, a %s, has children", e.Parent, t)
+	}
+	for _, id := range e.Children {
+		k, ok := b.pos(id)
+		if !ok {
+			return violation("directory %d names child %d, which the image does not hold", e.Parent, id)
+		}
+		c.kids = append(c.kids, k)
+	}
+	for _, r := range e.RefChildren {
+		if int(r) >= len(b.refs) {
+			return violation("directory %d names reference %d of %d", e.Parent, r, len(b.refs))
+		}
+		if b.refs[r] == 0 {
+			return violation("directory %d names reference %d, which is no rename destination", e.Parent, r)
+		}
+		k, _ := b.pos(b.refs[r])
+		c.kids = append(c.kids, k)
+	}
+	c.resolved += int64(len(e.RefChildren))
+	c.dirs = append(c.dirs, dirSpan{p, uint32(len(e.Children) + len(e.RefChildren))})
+	return nil
+}
+
+// dirs decodes INODE_DIR and attaches each directory's children to it,
+// refusing a directory with two entries and an inode listed twice or
+// as the root's ancestor.
+func (b *builder) dirs(ctx context.Context) error {
+	sec, _ := b.im.Section(fsimage.SectionINodeDir)
+	windows := b.im.DirSubsections()
+	d := &b.ix.stats.DirDecode
+	*d = plan(sec, windows, b.workers, b.im.Summary().Codec != "", b.t)
+	chunks, err := decodeSection(ctx, b.im, sec, windows, b.workers, b.t, d, func(ctx context.Context, u unit) (dirChunk, error) {
+		var c dirChunk
+		if u.frames == nil {
+			return c, b.im.DirectoriesIn(ctx, u.window, func(e *fsimage.DirEntry) error { return b.addDir(&c, e) })
+		}
+		var e fsimage.DirEntry
+		for i := range u.frames.Len() {
+			if err := fsimage.DecodeDirEntry(u.frames.Record(i), &e); err != nil {
+				return c, fmt.Errorf("fsimage: INODE_DIR record %d: %w", u.frames.First+uint64(i), err)
+			}
+			if err := b.addDir(&c, &e); err != nil {
+				return c, err
+			}
+		}
+		return c, nil
+	})
+	if err != nil {
+		return err
+	}
+	start := time.Now()
+	ix := b.ix
+	var total int
+	for i := range chunks {
+		total += len(chunks[i].kids)
+		d.Records += int64(len(chunks[i].dirs))
+		ix.stats.Resolved += chunks[i].resolved
+	}
+	ix.kids = make([]uint32, 0, total)
+	for i := range chunks {
+		at := 0
+		for _, s := range chunks[i].dirs {
+			p := &ix.nodes[s.parent]
+			if p.flags&entered != 0 {
+				return violation("directory %d has two entries", p.id)
+			}
+			p.flags |= entered
+			p.kids, p.nkids = uint32(len(ix.kids)), s.n
+			for _, k := range chunks[i].kids[at : at+int(s.n)] {
+				c := &ix.nodes[k]
+				switch {
+				case k == ix.root:
+					return violation("the root is a child of directory %d", p.id)
+				case c.flags&listed != 0:
+					return violation("inode %d is listed under two directories", c.id)
+				}
+				c.flags |= listed
+				ix.kids = append(ix.kids, k)
+			}
+			at += int(s.n)
+		}
+		chunks[i] = dirChunk{}
+	}
+	b.ids, b.refs = nil, nil
+	ix.stats.LinkMs = time.Since(start).Milliseconds()
+	return nil
+}
+
+// order sorts every directory's children by key, checking their names.
+// Each inode is listed at most once, so a child is checked once.
+func (b *builder) order(ctx context.Context) error {
+	start := time.Now()
+	ix := b.ix
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(b.workers)
+	// Directories are handed out in runs of about this many children.
+	const run = 1 << 16
+	for hi := 0; hi < len(ix.nodes); {
+		lo, n := hi, 0
+		for hi < len(ix.nodes) && n < run {
+			n += int(ix.nodes[hi].nkids)
+			hi++
+		}
+		end := hi
+		g.Go(func() error {
+			for i := lo; i < end; i++ {
+				if ix.nodes[i].nkids == 0 {
+					continue
+				}
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := ix.sortDir(&ix.nodes[i]); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	err := g.Wait()
+	ix.stats.OrderMs = time.Since(start).Milliseconds()
+	return err
+}
+
+// sortDir sorts directory d's children by key and refuses an invalid or
+// repeated name. A file and a directory of one name have different keys
+// (x, x/) that need not be adjacent, so each directory's name is looked up
+// as a file's too.
+func (ix *index) sortDir(d *node) error {
+	span := ix.kids[d.kids : d.kids+d.nkids]
+	for _, k := range span {
+		name := ix.name(&ix.nodes[k])
+		if len(name) == 0 || bytes.IndexByte(name, '/') >= 0 || bytes.IndexByte(name, 0) >= 0 || string(name) == "." || string(name) == ".." {
+			return violation("inode %d in directory %d: an empty name, a name holding '/' or NUL, or . or ..", ix.nodes[k].id, d.id)
+		}
+	}
+	slices.SortFunc(span, func(x, y uint32) int { return ix.compare(x, y) })
+	for i, k := range span {
+		c := &ix.nodes[k]
+		dup := i > 0 && ix.compare(span[i-1], k) == 0
+		if !dup && c.typ == fsimage.TypeDirectory {
+			_, dup = ix.find(span, ix.name(c), false)
+		}
+		if dup {
+			return violation("directory %d holds two children of the name of inode %d", d.id, c.id)
+		}
+	}
+	return nil
+}
+
+// name is n's name.
+func (ix *index) name(n *node) []byte {
+	l, k := binary.Uvarint(ix.arena[n.str:])
+	return ix.arena[n.str+uint64(k) : n.str+uint64(k)+l]
+}
+
+// target is symlink n's target.
+func (ix *index) target(n *node) []byte {
+	l, k := binary.Uvarint(ix.arena[n.str:])
+	at := n.str + uint64(k) + l
+	l, k = binary.Uvarint(ix.arena[at:])
+	return ix.arena[at+uint64(k) : at+uint64(k)+l]
+}
+
+// compare orders the inodes at positions x and y by key: name, and "/"
+// after a directory's.
+func (ix *index) compare(x, y uint32) int {
+	a, b := &ix.nodes[x], &ix.nodes[y]
+	return compareKey(ix.name(a), a.typ == fsimage.TypeDirectory, ix.name(b), b.typ == fsimage.TypeDirectory)
+}
+
+// compareKey compares the keys name+"/" (dir) or name in unsigned byte
+// order: a-b < a.b < a/ < a0.
+func compareKey(a []byte, adir bool, b []byte, bdir bool) int {
+	n := min(len(a), len(b))
+	if c := bytes.Compare(a[:n], b[:n]); c != 0 {
+		return c
+	}
+	// One name is a prefix of the other: compare what follows it.
+	return cmp.Compare(keyByte(a, n, adir), keyByte(b, n, bdir))
+}
+
+// keyByte is the byte at i of the key of name, -1 past its end.
+func keyByte(name []byte, i int, dir bool) int {
+	switch {
+	case i < len(name):
+		return int(name[i])
+	case i == len(name) && dir:
+		return '/'
+	}
+	return -1
+}
+
+// find looks name up among the sorted children span, as a directory's
+// (dir) or as another entry's.
+func (ix *index) find(span []uint32, name []byte, dir bool) (uint32, bool) {
+	i, ok := slices.BinarySearchFunc(span, name, func(k uint32, name []byte) int {
+		n := &ix.nodes[k]
+		return compareKey(ix.name(n), n.typ == fsimage.TypeDirectory, name, dir)
+	})
+	if !ok {
+		return 0, false
+	}
+	return span[i], true
+}
+
+// children is directory d's children, in key order.
+func (ix *index) children(d *node) []uint32 { return ix.kids[d.kids : d.kids+d.nkids] }
+
+// errNoDir refuses a root path that names no directory of the image.
+var errNoDir = errors.New("names no directory of the image")
+
+// lookup returns the directory whose key is prefix ("" for the root,
+// "a/b/" below it).
+func (ix *index) lookup(prefix string) (uint32, error) {
+	at := ix.root
+	for rest := prefix; rest != ""; {
+		name, after, _ := bytes.Cut([]byte(rest), []byte("/"))
+		k, ok := ix.find(ix.children(&ix.nodes[at]), name, true)
+		if !ok {
+			return 0, errNoDir
+		}
+		at, rest = k, string(after)
+	}
+	return at, nil
+}
+
+// Tally counts a subtree's inodes below its directory.
+type Tally struct {
+	Files             int64 `json:"files"`
+	Dirs              int64 `json:"dirs"`
+	Symlinks          int64 `json:"symlinks"`
+	UnderConstruction int64 `json:"under_construction"`
+	Striped           int64 `json:"striped"`
+	WidestDir         int64 `json:"widest_dir"` // the most children of one directory, the top one's included
+}
+
+// Entries is the number of rows the subtree lists.
+func (t Tally) Entries() int64 { return t.Files + t.Dirs + t.Symlinks }
+
+// tally counts the subtree below directory at.
+func (ix *index) tally(at uint32) Tally {
+	var t Tally
+	stack := []uint32{at}
+	for len(stack) > 0 {
+		d := &ix.nodes[stack[len(stack)-1]]
+		stack = stack[:len(stack)-1]
+		t.WidestDir = max(t.WidestDir, int64(d.nkids))
+		for _, k := range ix.children(d) {
+			n := &ix.nodes[k]
+			switch n.typ {
+			case fsimage.TypeDirectory:
+				t.Dirs++
+				stack = append(stack, k)
+			case fsimage.TypeSymlink:
+				t.Symlinks++
+			default:
+				t.Files++
+				if n.flags&underConstruction != 0 {
+					t.UnderConstruction++
+				}
+				if n.flags&striped != 0 {
+					t.Striped++
+				}
+			}
+		}
+	}
+	return t
+}

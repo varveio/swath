@@ -76,8 +76,13 @@ func (im *Image) DirectoriesIn(ctx context.Context, s Section, fn func(*DirEntry
 	if _, err := im.window(SectionINodeDir, s); err != nil {
 		return err
 	}
+	st, err := im.open(s)
+	if err != nil {
+		return err
+	}
+	defer st.close()
 	var e DirEntry
-	return im.records(ctx, s, false, func(rec []byte, i uint64) error {
+	return st.records(ctx, func(rec []byte, i uint64) error {
 		if err := DecodeDirEntry(rec, &e); err != nil {
 			return &recordErr{section: s.Name, index: i, err: err}
 		}
@@ -143,8 +148,13 @@ func (im *Image) References(ctx context.Context, fn func(index uint32, r *Refere
 	if !ok {
 		return nil
 	}
+	st, err := im.open(s)
+	if err != nil {
+		return err
+	}
+	defer st.close()
 	var r Reference
-	return im.records(ctx, s, false, func(rec []byte, i uint64) error {
+	return st.records(ctx, func(rec []byte, i uint64) error {
 		if i > math.MaxUint32 {
 			return formatErr("INODE_REFERENCE holds more than 2^32 entries")
 		}
