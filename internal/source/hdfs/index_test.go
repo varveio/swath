@@ -1,0 +1,497 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package hdfs
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/hdfs/fsimage"
+	ft "github.com/varveio/swath/internal/source/hdfs/fsimage/fsimagetest"
+)
+
+// openImage writes img and opens it at root with workers decoding and t's
+// tuning.
+func openImage(t testing.TB, img *ft.Image, root string, workers int, tu tuning) (*Opened, error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "fsimage")
+	if _, err := img.WriteFile(path); err != nil {
+		t.Fatal(err)
+	}
+	return open(context.Background(), root, Options{Image: path, Workers: workers}, tu)
+}
+
+func mustOpen(t testing.TB, img *ft.Image, workers int, tu tuning) *Opened {
+	t.Helper()
+	o, err := openImage(t, img, "hdfs://ns", workers, tu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o
+}
+
+// keys is rows' keys.
+func keys(rows []schema.Row[Entry]) []string {
+	out := make([]string, len(rows))
+	for i := range rows {
+		out[i] = rows[i].Key
+	}
+	return out
+}
+
+// TestSample lists fsimagetest.Sample: every inode type, a multi-block
+// file, an open file, an erasure-coded file, a name of invalid UTF-8, a
+// rename reference (listed under the referred inode's own name) and a
+// snapshot-only inode (not listed).
+func TestSample(t *testing.T) {
+	o := mustOpen(t, ft.Sample(ft.Options{}), 1, defaults)
+	rows := list(t, context.Background(), o)
+	b := "b\xff%41\x01/"
+	if got, want := keys(rows), []string{"a/", "a/f1", "a/link", "a/renamed", b, b + "ec", b + "uc", "e/"}; !slices.Equal(got, want) {
+		t.Fatalf("keys %+q, want %+q", got, want)
+	}
+	const t0 = 1700000000000 * 1000
+	for i, want := range []string{
+		"dir size=null mtime=1 atime=null mode=755 owner=hdfs group=supergroup repl=null blocks=null inode=16386 link=null",
+		"file size=268436746 mtime=2 atime=3 mode=644 owner=hdfs group=supergroup repl=3 blocks=3 inode=16387 link=null",
+		"symlink size=0 mtime=4 atime=5 mode=777 owner=hdfs group=supergroup repl=null blocks=null inode=16388 link=../a/f1",
+		"file size=0 mtime=9 atime=9 mode=644 owner=hdfs group=supergroup repl=2 blocks=0 inode=16392 link=null",
+		"dir size=null mtime=6 atime=null mode=1777 owner=hdfs group=supergroup repl=null blocks=null inode=16389 link=null",
+		"file size=393216 mtime=8 atime=8 mode=640 owner=hdfs group=supergroup repl=null blocks=1 inode=16391 link=null",
+		"file size=7 mtime=7 atime=7 mode=600 owner=hdfs group=supergroup repl=1 blocks=1 inode=16390 link=null",
+		"dir size=null mtime=11 atime=null mode=700 owner=hdfs group=supergroup repl=null blocks=null inode=16394 link=null",
+	} {
+		if got := describe(&rows[i].Data, t0); got != want {
+			t.Errorf("%+q: %s\nwant %s", rows[i].Key, got, want)
+		}
+	}
+	st := o.Report().Stats.(*Stats)
+	if st.Namespace != (Tally{Files: 4, Dirs: 3, Symlinks: 1, UnderConstruction: 1, Striped: 1, WidestDir: 3}) || st.Unreachable != 1 ||
+		st.Index.References != 2 || st.Index.Resolved != 1 || st.Image.TransactionID != 4242 || st.Image.NamespaceID != 123456789 {
+		t.Fatalf("stats %+v", st)
+	}
+}
+
+// describe renders e with times relative to t0 in milliseconds.
+func describe(e *Entry, t0 int64) string {
+	opt := func(p Presence, v any) string {
+		if !e.Has(p) {
+			return "null"
+		}
+		return fmt.Sprint(v)
+	}
+	return fmt.Sprintf("%s size=%s mtime=%d atime=%s mode=%o owner=%s group=%s repl=%s blocks=%s inode=%d link=%s", e.Kind,
+		opt(HasSize, e.Size), (e.Mtime-t0)/1000, opt(HasAtime, (e.Atime-t0)/1000), e.Mode, opt(HasOwner, e.Owner), opt(HasGroup, e.Group),
+		opt(HasReplication, e.Repl), opt(HasBlocks, e.Blocks), e.Inode, opt(HasLink, e.LinkTarget))
+}
+
+// TestCompareKey: the key order, a directory's name taking a trailing
+// "/", in unsigned bytes.
+func TestCompareKey(t *testing.T) {
+	type name struct {
+		s   string
+		dir bool
+	}
+	sorted := []name{{"a-b", false}, {"a.b", false}, {"a", true}, {"a0", false}, {"part", false}, {"part-001", false}, {"part.txt", false},
+		{"part", true}, {"z", false}, {"é", false}, {"日本", false}, {"", false}, {"ｘ", false},
+		{"�", false}, {"\U0001f600", false}, {"\xff", true}}
+	for i := range sorted {
+		for j := range sorted {
+			a, b := sorted[i], sorted[j]
+			if got, want := compareKey([]byte(a.s), a.dir, []byte(b.s), b.dir), cmpInt(i, j); got != want {
+				t.Errorf("compareKey(%+q dir=%t, %+q dir=%t) = %d, want %d", a.s, a.dir, b.s, b.dir, got, want)
+			}
+		}
+	}
+}
+
+func cmpInt(a, b int) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
+}
+
+// sample is a small valid namespace the validation cases break: the root
+// with a directory sec-d holding files sec-f and sec-g; no error may carry
+// "sec-".
+func sample() *ft.Image {
+	p := ft.Perm(1, 1, 0o755)
+	return &ft.Image{
+		Options: ft.Options{StringMaskBits: ft.MaskBits, Strings: []ft.String{{ID: ft.Key(ft.UserOrdinal, 1), Str: "u"}, {ID: ft.Key(ft.GroupOrdinal, 1), Str: "g"}}},
+		INodes: []ft.INode{
+			{ID: ft.RootID, Type: ft.Directory, Perm: p},
+			{ID: 20, Type: ft.Directory, Name: []byte("sec-d"), Perm: p},
+			{ID: 30, Type: ft.File, Name: []byte("sec-f"), Perm: p, Replication: 1},
+			{ID: 40, Type: ft.File, Name: []byte("sec-g"), Perm: p, Replication: 1},
+		},
+		Dirs: []ft.DirEntry{{Parent: ft.RootID, Children: []uint64{20}}, {Parent: 20, Children: []uint64{30, 40}}},
+		Refs: []ft.Reference{{ReferredID: 40, HasDst: true, DstSnapshotID: 1}, {ReferredID: 40, Name: []byte("old"), LastSnapshotID: 1}},
+	}
+}
+
+// TestValidation: each way an image's namespace can fail to be a tree of
+// valid names fails the run as a protocol violation, before any row.
+func TestValidation(t *testing.T) {
+	if _, err := openImage(t, sample(), "hdfs://ns", 1, defaults); err != nil {
+		t.Fatalf("the valid sample: %v", err)
+	}
+	name := func(n []byte) func(*ft.Image) { return func(img *ft.Image) { img.INodes[2].Name = n } }
+	for _, c := range []struct {
+		name, want string
+		edit       func(*ft.Image)
+	}{
+		{"duplicate inode ID", "appears twice", func(img *ft.Image) { img.INodes[3].ID = 30 }},
+		{"no root", "no root directory", func(img *ft.Image) { img.INodes[0].ID = 10 }},
+		{"root a file", "no root directory", func(img *ft.Image) { img.INodes[0].Type = ft.File }},
+		{"count unlike the header", "its header says", func(img *ft.Image) { img.NumINodes = 5 }},
+		{"two entries of one parent", "two entries", func(img *ft.Image) { img.Dirs = append(img.Dirs, ft.DirEntry{Parent: 20, Children: []uint64{40}}) }},
+		{"missing parent", "parent 99", func(img *ft.Image) { img.Dirs[1].Parent = 99 }},
+		{"missing child", "child 99", func(img *ft.Image) { img.Dirs[1].Children[0] = 99 }},
+		{"missing referred inode", "refers to inode 99", func(img *ft.Image) { img.Refs[0].ReferredID = 99 }},
+		{"reference out of range", "reference 2 of 2", func(img *ft.Image) { img.Dirs[1].RefChildren = []uint32{2} }},
+		{"live WithName reference", "no rename destination", func(img *ft.Image) {
+			img.Dirs[1].Children, img.Dirs[1].RefChildren = []uint64{30}, []uint32{1}
+		}},
+		{"listed under two directories", "listed under two", func(img *ft.Image) { img.Dirs[0].Children = []uint64{20, 30} }},
+		{"listed twice through a reference", "listed under two", func(img *ft.Image) { img.Dirs[1].RefChildren = []uint32{0} }},
+		{"root as a child", "root is a child", func(img *ft.Image) { img.Dirs[1].Children = append(img.Dirs[1].Children, ft.RootID) }},
+		{"a file with children", "a FILE, has children", func(img *ft.Image) { img.Dirs[1].Parent = 30; img.Dirs[1].Children = []uint64{40} }},
+		{"empty name", "an empty name", name(nil)},
+		{"name with a slash", "an empty name", name([]byte("a/b"))},
+		{"name with NUL", "an empty name", name([]byte("a\x00"))},
+		{"name .", "an empty name", name([]byte("."))},
+		{"name ..", "an empty name", name([]byte(".."))},
+		{"two files of one name", "two children of the name", func(img *ft.Image) { img.INodes[3].Name = []byte("sec-f") }},
+		{"a file and a directory of one name", "two children of the name", func(img *ft.Image) {
+			// sec-f-x sorts between the file sec-f and the directory sec-f/.
+			img.INodes = append(img.INodes, ft.INode{ID: 50, Type: ft.Directory, Name: []byte("sec-f"), Perm: img.INodes[1].Perm})
+			img.INodes[3].Name = []byte("sec-f-x")
+			img.Dirs[1].Children = append(img.Dirs[1].Children, 50)
+		}},
+		{"replication over 16 bits", "replication", func(img *ft.Image) { img.INodes[2].Replication = 1 << 16 }},
+		{"time beyond microseconds", "outside the range", func(img *ft.Image) { img.INodes[2].ModTime = 1 << 62 }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			img := sample()
+			c.edit(img)
+			_, err := openImage(t, img, "hdfs://ns", 1, defaults)
+			if !errors.Is(err, source.ErrProtocol) || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("%v, want a protocol violation saying %q", err, c.want)
+			}
+			if strings.Contains(err.Error(), "sec-") {
+				t.Fatalf("%v: carries a name", err)
+			}
+		})
+	}
+}
+
+// TestOwnerNotUTF8: an owner name that is not UTF-8 fails the listing
+// when its row is made; an id the string table lacks is null, counted.
+func TestOwnerNotUTF8(t *testing.T) {
+	img := sample()
+	img.Strings[0].Str = "\xff"
+	o := mustOpen(t, img, 1, defaults)
+	err := o.walk.Expand(context.Background(), o.walk.Root(), &emitter{ctx: context.Background(), o: o})
+	if !errors.Is(err, source.ErrProtocol) || !strings.Contains(err.Error(), "not UTF-8") {
+		t.Fatalf("%v", err)
+	}
+	img = sample()
+	img.Strings = img.Strings[1:]
+	o = mustOpen(t, img, 1, defaults)
+	rows := list(t, context.Background(), o)
+	if rows[0].Data.Has(HasOwner) || !rows[0].Data.Has(HasGroup) || o.Report().Stats.(*Stats).Unresolved != 3 {
+		t.Fatalf("row %+v, stats %+v", rows[0], o.Report().Stats)
+	}
+}
+
+// TestUnsupportedImage: a codec the decoder does not read is a refusal
+// (source.ErrUnsupported), which the command reports with exit 2.
+func TestUnsupportedImage(t *testing.T) {
+	img := sample()
+	img.EditSummary = func(s *ft.Summary) { s.Codec = "org.apache.hadoop.io.compress.SnappyCodec" }
+	_, err := openImage(t, img, "hdfs://ns", 1, defaults)
+	if !errors.Is(err, source.ErrUnsupported) || !errors.Is(err, fsimage.ErrUnsupported) || !strings.Contains(err.Error(), "dfs.image.compress=false") {
+		t.Fatalf("%v", err)
+	}
+}
+
+// segments records the segments a walk hands out.
+type segments struct {
+	emitter
+	spans []span
+}
+
+func (s *segments) Child(r rng) error {
+	if r.InSeg {
+		s.spans = append(s.spans, r.Seg)
+	}
+	return s.o.walk.Expand(s.ctx, r, s)
+}
+
+// TestWideDirectory: a directory wider than the chunk is its first chunk
+// and segments that tile the rest, each at most a chunk, in order, with no
+// gap or overlap; the rows are the directory's children in key order.
+func TestWideDirectory(t *testing.T) {
+	for _, width := range []int{1, 6, 7, 8, 20, 21} {
+		img := &ft.Image{INodes: []ft.INode{{ID: ft.RootID, Type: ft.Directory}}, Dirs: []ft.DirEntry{{Parent: ft.RootID}}}
+		var want []string
+		for i := range width {
+			id := ft.RootID + 1 + uint64(i)
+			n := ft.INode{ID: id, Type: ft.File, Name: fmt.Appendf(nil, "f%03d", (i*11)%width)}
+			if i%3 == 0 {
+				n.Type = ft.Directory
+			}
+			img.INodes = append(img.INodes, n)
+			img.Dirs[0].Children = append(img.Dirs[0].Children, id)
+			want = append(want, string(n.Name)+map[bool]string{true: "/"}[n.Type == ft.Directory])
+		}
+		slices.Sort(want)
+		const chunk = 7
+		o := mustOpen(t, img, 1, tuning{serialBytes: 1 << 20, frameBytes: 1 << 20, chunk: chunk})
+		s := &segments{emitter: emitter{ctx: context.Background(), o: o}}
+		if err := o.walk.Expand(s.ctx, o.walk.Root(), s); err != nil {
+			t.Fatal(err)
+		}
+		if got := keys(s.rows); !slices.Equal(got, want) {
+			t.Fatalf("width %d: %q, want %q", width, got, want)
+		}
+		at := uint32(min(width, chunk))
+		for _, sp := range s.spans {
+			if sp.lo != at || sp.hi <= sp.lo || sp.hi-sp.lo > chunk {
+				t.Fatalf("width %d: segments %v", width, s.spans)
+			}
+			at = sp.hi
+		}
+		if at != uint32(width) || len(s.spans) != (width-1)/chunk {
+			t.Fatalf("width %d: segments %v end at %d", width, s.spans, at)
+		}
+	}
+}
+
+// TestDeepChain: a chain of 3,000 directories, each the only child of the
+// last, is listed in order to its end.
+func TestDeepChain(t *testing.T) {
+	var buf bytes.Buffer
+	if _, err := ft.WriteSynthetic(&buf, ft.Synthetic{INodes: 3000, FanOut: 1, Width: 0, IDStride: 1 << 30}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "fsimage")
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o, err := Open(context.Background(), "hdfs://ns", Options{Image: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := list(t, context.Background(), o)
+	if len(rows) != 2999 || strings.Count(rows[len(rows)-1].Key, "/") != 2999 || !slices.IsSortedFunc(rows, func(a, b schema.Row[Entry]) int { return strings.Compare(a.Key, b.Key) }) {
+		t.Fatalf("%d rows, the last %d deep", len(rows), strings.Count(rows[len(rows)-1].Key, "/"))
+	}
+}
+
+// TestCancel: a walk canceled midway returns the context's error at the
+// next directory or chunk, and an open canceled before it starts decodes
+// nothing.
+func TestCancel(t *testing.T) {
+	var buf bytes.Buffer
+	if _, err := ft.WriteSynthetic(&buf, ft.Synthetic{INodes: 5000, FanOut: 3, Width: 20}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "fsimage")
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Open(ctx, "hdfs://ns", Options{Image: path}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("open: %v", err)
+	}
+	o, err := Open(context.Background(), "hdfs://ns", Options{Image: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel = context.WithCancel(context.Background())
+	e := &cancelAt{emitter: emitter{ctx: ctx, o: o}, after: 100, cancel: cancel}
+	if err := o.walk.Expand(ctx, o.walk.Root(), e); !errors.Is(err, context.Canceled) {
+		t.Fatalf("walk: %v", err)
+	}
+	if n := len(e.rows); n < 100 || n > 100+defaults.chunk {
+		t.Fatalf("%d rows after the cancel at 100", n)
+	}
+}
+
+// cancelAt cancels once it holds after rows.
+type cancelAt struct {
+	emitter
+	after  int
+	cancel func()
+}
+
+func (c *cancelAt) Rows(rows []schema.Row[Entry]) error {
+	c.rows = append(c.rows, rows...)
+	if len(c.rows) >= c.after {
+		c.cancel()
+	}
+	return nil
+}
+
+func (c *cancelAt) Child(r rng) error { return c.o.walk.Expand(c.ctx, r, c) }
+
+// model is a random namespace and the rows a listing of it must hold.
+type model struct {
+	img  *ft.Image
+	want []string // "key kind inode", sorted by key bytes
+}
+
+// randomModel draws a namespace: random sparse IDs, names of bytes that
+// stress the key order, every inode type, renamed children reached
+// through DstReferences, WithName references, snapshot-only inodes (in no
+// directory, and a whole unreachable directory), inodes, entries and
+// children in random order.
+func randomModel(r *rand.Rand) model {
+	type inode struct {
+		ft.INode
+		path string
+	}
+	alphabet := []byte{'a', 'b', '-', '.', '0', ' ', 0xc3, 0xa9, 0xff, 0x7f}
+	ids := map[uint64]bool{ft.RootID: true}
+	newID := func() uint64 {
+		for {
+			id := ft.RootID + 1 + r.Uint64N(1<<40)
+			if !ids[id] {
+				ids[id] = true
+				return id
+			}
+		}
+	}
+	nodes := []inode{{INode: ft.INode{ID: ft.RootID, Type: ft.Directory}}}
+	kids := map[int][]int{}  // parent index → child indices
+	names := map[int]map[string]bool{0: {}}
+	dirs := []int{0}
+	n := 1 + r.IntN(400)
+	for range n {
+		p := dirs[r.IntN(len(dirs))]
+		var name []byte
+		for name == nil || names[p][string(name)] || string(name) == "." || string(name) == ".." {
+			name = name[:0]
+			for range 1 + r.IntN(3) {
+				name = append(name, alphabet[r.IntN(len(alphabet))])
+			}
+		}
+		names[p][string(name)] = true
+		x := inode{INode: ft.INode{ID: newID(), Name: slices.Clone(name), Type: ft.File, Perm: ft.Perm(1, 1, 0o644),
+			ModTime: r.Int64N(1 << 41), Replication: uint32(r.IntN(4))}}
+		switch k := r.IntN(10); {
+		case k < 3:
+			x.Type = ft.Directory
+		case k == 3:
+			x.Type, x.Target = ft.Symlink, []byte("/t")
+		}
+		x.path = nodes[p].path + string(name)
+		if x.Type == ft.Directory {
+			x.path += "/"
+			names[len(nodes)] = map[string]bool{}
+			dirs = append(dirs, len(nodes))
+		}
+		kids[p] = append(kids[p], len(nodes))
+		nodes = append(nodes, x)
+	}
+	m := model{img: &ft.Image{}}
+	for _, x := range nodes[1:] {
+		kind := map[ft.Type]string{ft.File: "file", ft.Directory: "dir", ft.Symlink: "symlink"}[x.Type]
+		m.want = append(m.want, fmt.Sprintf("%s %s %d", x.path, kind, x.ID))
+	}
+	slices.SortFunc(m.want, func(a, b string) int {
+		return bytes.Compare([]byte(a[:strings.LastIndexByte(a[:strings.LastIndexByte(a, ' ')], ' ')]), []byte(b[:strings.LastIndexByte(b[:strings.LastIndexByte(b, ' ')], ' ')]))
+	})
+	// Snapshot-only inodes: files in no directory, and a directory with a
+	// child whose own entry the root never reaches.
+	for range r.IntN(5) {
+		nodes = append(nodes, inode{INode: ft.INode{ID: newID(), Type: ft.File, Name: []byte("gone")}})
+	}
+	if r.IntN(2) == 0 {
+		d := len(nodes)
+		nodes = append(nodes, inode{INode: ft.INode{ID: newID(), Type: ft.Directory, Name: []byte("gone-dir")}},
+			inode{INode: ft.INode{ID: newID(), Type: ft.File, Name: []byte("x")}})
+		kids[d] = []int{d + 1}
+	}
+	for _, i := range r.Perm(len(nodes)) {
+		m.img.INodes = append(m.img.INodes, nodes[i].INode)
+	}
+	for range r.IntN(3) {
+		m.img.Refs = append(m.img.Refs, ft.Reference{ReferredID: nodes[r.IntN(len(nodes))].ID, Name: []byte("old"), LastSnapshotID: 1})
+	}
+	for p, ks := range kids {
+		e := ft.DirEntry{Parent: nodes[p].ID, Unpacked: r.IntN(2) == 0}
+		for _, i := range r.Perm(len(ks)) {
+			if r.IntN(8) == 0 {
+				e.RefChildren = append(e.RefChildren, uint32(len(m.img.Refs)))
+				m.img.Refs = append(m.img.Refs, ft.Reference{ReferredID: nodes[ks[i]].ID, HasDst: true, DstSnapshotID: 1})
+			} else {
+				e.Children = append(e.Children, nodes[ks[i]].ID)
+			}
+		}
+		m.img.Dirs = append(m.img.Dirs, e)
+	}
+	r.Shuffle(len(m.img.Dirs), func(i, j int) { m.img.Dirs[i], m.img.Dirs[j] = m.img.Dirs[j], m.img.Dirs[i] })
+	return m
+}
+
+// TestRandomNamespaces: random namespaces list exactly the rows of a naive
+// reference (each live path keyed, all keys sorted by bytes), and the
+// serial, framed, sub-sectioned and compressed decodes build identical
+// indexes.
+func TestRandomNamespaces(t *testing.T) {
+	small := tuning{frameBytes: 64, chunk: 5}
+	for seed := range uint64(60) {
+		r := rand.New(rand.NewPCG(seed, 854))
+		m := randomModel(r)
+		var first *index
+		for _, c := range []struct {
+			mode    string
+			o       ft.Options
+			workers int
+			t       tuning
+		}{
+			{ModeSerial, ft.Options{}, 1, defaults},
+			{ModeFrames, ft.Options{}, 4, small},
+			{ModeSubsections, ft.Options{SubSection: 1 + r.IntN(40)}, 3, small},
+			{ModeFrames, ft.Options{Codec: ft.Zlib}, 2, small},
+		} {
+			m.img.Options = c.o
+			o := mustOpen(t, m.img, c.workers, c.t)
+			got := list(t, context.Background(), o)
+			lines := make([]string, len(got))
+			for i := range got {
+				lines[i] = fmt.Sprintf("%s %s %d", got[i].Key, got[i].Data.Kind, got[i].Data.Inode)
+			}
+			if !slices.Equal(lines, m.want) {
+				t.Fatalf("seed %d %s: listed\n%q\nwant\n%q", seed, c.mode, lines, m.want)
+			}
+			ix := o.r.ix
+			if mode := ix.stats.INodeDecode.Mode; mode != c.mode && !(c.mode == ModeSubsections && len(m.img.INodes) <= c.o.SubSection) {
+				t.Fatalf("seed %d: decoded %s, want %s", seed, mode, c.mode)
+			}
+			if first == nil {
+				first = ix
+			} else if !slices.Equal(ix.nodes, first.nodes) || !slices.Equal(ix.kids, first.kids) || !bytes.Equal(ix.arena, first.arena) {
+				t.Fatalf("seed %d: the %s index differs from the serial one", seed, c.mode)
+			}
+		}
+	}
+}

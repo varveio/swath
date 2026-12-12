@@ -178,7 +178,7 @@ func Open(r io.ReaderAt, size int64) (*Image, error) {
 // list contiguous, in order and covering its parent exactly.
 func OpenLimits(r io.ReaderAt, size int64, l Limits) (*Image, error) {
 	if l.SummaryBytes <= 0 || l.Sections <= 0 || l.RecordBytes <= 0 || l.SectionBytes <= 0 || l.StringTableBytes < 0 {
-		return nil, fmt.Errorf("fsimage: limits must be positive (StringTableBytes zero or positive)")
+		return nil, fmt.Errorf("fsimage: limits must be positive")
 	}
 	const trailer = 4
 	if size < int64(len(Magic))+trailer+1 {

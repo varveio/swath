@@ -19,7 +19,8 @@
 //
 // With -decode it writes nothing: it decodes an image (any Hadoop fsimage)
 // with package fsimage, serially and, where the image has INODE_SUB
-// windows, one goroutine per window, and prints the counts and times.
+// windows, one goroutine per window, and prints the section table, the
+// counts and the times.
 //
 //	go run ./bench/hdfsimage -shape warehouse -scale 10000000 -out wh.fsimage -oracle wh.oracle
 //	go run ./bench/hdfsimage -keys bucket.keys -codec zlib -out bucket.fsimage
@@ -172,19 +173,26 @@ func write(keys iter.Seq[string], o fsimagetest.Options, out, oracle string) (wr
 
 // decoded is what decode prints. Dirs excludes the root.
 type decoded struct {
-	Codec       string  `json:"codec"`
-	Sections    int     `json:"sections"`
-	INodeSub    int     `json:"inode_sub"`
-	INodeDirSub int     `json:"inode_dir_sub"`
-	INodes      int     `json:"inodes"`
-	Dirs        int     `json:"dirs"`
-	Files       int     `json:"files"`
-	Blocks      int     `json:"blocks"`
-	Length      int64   `json:"length"`
-	Children    int     `json:"children"`
-	Serial      float64 `json:"inodes_serial_s"`
-	Windows     float64 `json:"inodes_windows_s,omitempty"`
-	DirSerial   float64 `json:"dirs_serial_s"`
+	Codec       string    `json:"codec"`
+	Sections    []section `json:"sections"`
+	INodeSub    int       `json:"inode_sub"`
+	INodeDirSub int       `json:"inode_dir_sub"`
+	INodes      int       `json:"inodes"`
+	Dirs        int       `json:"dirs"`
+	Files       int       `json:"files"`
+	Blocks      int       `json:"blocks"`
+	Length      int64     `json:"length"`
+	Children    int       `json:"children"`
+	Serial      float64   `json:"inodes_serial_s"`
+	Windows     float64   `json:"inodes_windows_s,omitempty"`
+	DirSerial   float64   `json:"dirs_serial_s"`
+}
+
+// section is one FileSummary entry.
+type section struct {
+	Name   string `json:"name"`
+	Offset int64  `json:"offset"`
+	Length int64  `json:"length"`
 }
 
 // counts tallies inodes.
@@ -222,8 +230,9 @@ func decode(path string) (decoded, error) {
 	}
 	ctx := context.Background()
 	sum := im.Summary()
-	d := decoded{Codec: sum.Codec, Sections: len(sum.Sections)}
+	d := decoded{Codec: sum.Codec}
 	for _, s := range sum.Sections {
+		d.Sections = append(d.Sections, section{s.Name, s.Offset, s.Length})
 		switch s.Name {
 		case fsimage.SectionINodeSub:
 			d.INodeSub++
