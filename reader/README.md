@@ -174,9 +174,10 @@ Azure versions schema in the [dataset profile](../docs/format/schemas.md#schema-
 The package [`github.com/varveio/swath/reader/listing`](listing/doc.go) holds the contract of the questions swath
 answers about a listed location, from a live source (package `github.com/varveio/swath/source` in the root
 module, [the Go library](../docs/library.md)) or from an opened inventory: Page (the next children of a
-prefix), Lookup (what is at exactly one key) and Walk (every entry under a prefix), and an inventory's Summarize
-(count, bytes, space on disk and newest change under each of several targets, and, asked for a `Split`, the same
-totals for each storage class or size band). It defines their requests and results, the
+prefix), Lookup (what is at exactly one key) and Walk (every entry under a prefix), and an inventory's Scan (the
+next entries under a prefix, flat and in key order, after a key) and Summarize (count, bytes, space on disk and
+newest change under each of several targets, and, asked for a `Split`, the same totals for each storage class or
+size band). It defines their requests and results, the
 common `Entry`, the `Evidence` every answer carries (its acquisition interval, scope and unlocated gaps), the
 `Unread` places a live walk could not read, and the error classes. No call has a time limit of its own: a context
 deadline bounds it.
@@ -193,6 +194,11 @@ refuse a dataset of versions, whose keys repeat, and one whose manifest records 
 `listing.ErrUnsupported`. `Page` is SeekParquet's delimited `List`, with opaque tokens bound to the manifest
 digest (that of the dataset's `manifest.json`, `initial_manifest_sha256`, on a later snapshot, so a token continues
 by key from one snapshot to a later one) and the prefix; `Lookup` reads the key's row; `Walk` is a range scan, in parallel shards unless `Workers` is 1;
+`Scan` is a page of that walk in the dataset's key order, unsigned byte order of the raw keys: SeekParquet's `Rows`
+over the prefix's span from the first key after `After`, or past every key that begins with it with `AfterSubtree`,
+so that a page costs one seek and `Limit` rows and one more however far into the prefix it starts. Its `Next` is the
+key to continue after, empty on the last page, which also carries the places a walk would hand on as `Unread`; a
+caller skips a subtree, such as a nested mount's directory, by scanning after its key with `AfterSubtree`;
 `Summarize` reads the entries at its targets' keys, then counts its subtree targets' rows in one
 `FoldRows` call, checking their key order: to size a page's child folders, summarize its `KindDir` and
 `KindPrefix` entries as subtree targets. With `SummaryOptions.Split` it also gives each target's `Groups`: its
@@ -230,7 +236,7 @@ A call that fails returns an error of one of the contract's classes with its cau
 is `ErrInvalidPage`, a refused access `ErrAuth`, and any other failure to read the dataset, a missing file of it
 included, `ErrUnavailable`. A context's error is returned as it is and matches no class; an error returned by a
 walk's own callback is returned as it is, so it need not match one.
-[view/example_test.go](view/example_test.go) pages, looks up and summarizes the photos dataset.
+[view/example_test.go](view/example_test.go) pages, looks up, summarizes and scans the photos dataset.
 
 ## The du tally
 

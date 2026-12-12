@@ -147,7 +147,7 @@ dataset, hands on its metadata, checks its schema, and exposes the underlying Se
 and the standard library only; [../../reader/README.md](../../reader/README.md)), with four experimental packages:
 `reader/du`, a du-style tally of listing entries per key prefix, `reader/du/tree`, the view `swath du` draws (its rows chosen and written, over the standard library and
 `golang.org/x/text`'s width tables only), `reader/listing`, the contract of the questions (Page, Lookup, Walk, and an
-inventory's Summarize) as types over the standard library only, and `reader/view`, which answers them from an opened dataset through SeekParquet and `objfile` (a dataset in an object
+inventory's Scan and Summarize) as types over the standard library only, and `reader/view`, which answers them from an opened dataset through SeekParquet and `objfile` (a dataset in an object
 store opened as files read by byte range, pinned across opens and process restarts, by URI with default
 credentials through `objfile/remote`, and its create-only write side; [../../objfile/README.md](../../objfile/README.md)). Both
 are packages of the one module, `github.com/varveio/swath`, whose `go.mod` carries no `replace`, so the module
