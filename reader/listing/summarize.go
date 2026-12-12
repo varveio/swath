@@ -27,8 +27,10 @@ type SummaryOptions struct {
 	// Split also divides each target's totals into groups.
 	Split Split
 	// OmitNewest leaves every Newest nil, in Totals and in Groups, and
-	// reads no counted entry's LastModified to find it: a caller that
-	// does not use Newest saves reading that column.
+	// the count of a target's entries reads no LastModified to find it:
+	// a caller that does not use Newest saves reading that column. A
+	// target's own entry, its Self, is still read whole, LastModified
+	// included.
 	OmitNewest bool
 }
 

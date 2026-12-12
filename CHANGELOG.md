@@ -7,8 +7,9 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
-- `listing.SummaryOptions.OmitNewest` (experimental) leaves every `Newest` nil and reads no counted entry's
-  `LastModified`: an inventory's `Summarize` then projects one column fewer. On a 2,090,333-object listing,
+- `listing.SummaryOptions.OmitNewest` (experimental) leaves every `Newest` nil, and an inventory's `Summarize`
+  counts a target's entries without reading `LastModified`, one column fewer; a target's own entry (`Self`) is still
+  read whole. On a 2,090,333-object listing,
   summarizing its 23 top-level folders took 128 ms instead of 161 on one core.
 
 ## 0.5.0

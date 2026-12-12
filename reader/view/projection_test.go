@@ -101,10 +101,36 @@ func TestRequiredObjectModified(t *testing.T) {
 			t.Errorf("%s returned %v for a null required last_modified", check.op, check.err)
 		}
 	}
-	// A summary that omits Newest reads no last_modified, so it finds no fault.
+	// A summary that omits Newest counts without last_modified, so it
+	// finds no fault; the target's own entry is read whole, and does.
 	sums, _, err := inv.Summarize(ctx, []listing.Target{{Subtree: true}}, listing.SummaryOptions{OmitNewest: true})
 	if err != nil || sums[0].Entries != 1 || sums[0].Newest != nil {
 		t.Errorf("summary omitting Newest: %+v, %v", sums, err)
+	}
+	_, _, err = inv.Summarize(ctx, []listing.Target{{Key: key}}, listing.SummaryOptions{OmitNewest: true})
+	var fault *reader.SemanticError
+	if !errors.As(err, &fault) || fault.Column != "last_modified" {
+		t.Errorf("summary omitting Newest of the entry itself: %v, want its null required last_modified", err)
+	}
+}
+
+// A summary refuses a batch's negative size before a null in a required
+// column, whichever row comes first, with or without Newest.
+func TestSummaryRefusesNegativeSizeFirst(t *testing.T) {
+	inv := open(t, write(t, fixture{id: reader.S3ObjectsV1, rows: []rec{{key: "a"}, {key: "b", size: ptr[int64](-1)}}}))
+	spec, _ := reader.Schema(reader.S3ObjectsV1)
+	for i := range spec.Columns {
+		if spec.Columns[i].Name == "size" {
+			spec.Columns[i].Required = true
+		}
+	}
+	inv.rows = shapeOf(spec)
+	for _, omit := range []bool{false, true} {
+		_, _, err := inv.Summarize(t.Context(), []listing.Target{{Subtree: true}}, listing.SummaryOptions{OmitNewest: omit})
+		var fault *reader.SemanticError
+		if !errors.As(err, &fault) || fault.Column != "size" || fault.Err == nil || fault.Err.Error() != "negative" {
+			t.Errorf("OmitNewest %t: %v, want the negative size", omit, err)
+		}
 	}
 }
 

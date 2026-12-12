@@ -59,9 +59,11 @@ var errUnknownTotal = wrap(listing.ErrUnsupported, "an aggregation left a total 
 // groups, in one fold that reads every value it needs and checks the
 // order of every key it counts.
 func (inv *Inventory) fold(ctx context.Context, spans []seekparquet.RowSpan, sel selection, opts listing.SummaryOptions) ([]tallies, error) {
-	f := objectFold(inv.rows, opts)
+	var f seekparquet.Fold[tallies]
 	if inv.rows.local {
 		f = localFold(sel, opts)
+	} else {
+		f = objectFold(inv.rows, opts)
 	}
 	opt := seekparquet.FoldOptions{Workers: runtime.GOMAXPROCS(0), CheckKeys: true}
 	results, err := seekparquet.FoldRows(ctx, inv.sp, spans, f, opt, nil)
@@ -96,7 +98,7 @@ func objectFold(rows rowShape, opts listing.SummaryOptions) seekparquet.Fold[tal
 	return seekparquet.Fold[tallies]{Columns: columns,
 		Add: func(acc *tallies, b *seekparquet.ValueBatch) error {
 			size := b.Column(slotSize)
-			if err := present(size, "size", seekparquet.KindInt64); err != nil {
+			if err := sizes(size, "size"); err != nil {
 				return err
 			}
 			var modified, class seekparquet.ColumnView
@@ -113,19 +115,14 @@ func objectFold(rows rowShape, opts listing.SummaryOptions) seekparquet.Fold[tal
 				}
 			}
 			for i := range b.Len() {
-				var it item
-				switch {
-				case !size.IsNull(i):
-					if it.size = (optional{v: size.Int64(i), ok: true}); it.size.v < 0 {
-						return errNegative("size")
-					}
-				case rows.sizeRequired:
-					return errRequiredNull("size")
+				if rows.sizeRequired && size.IsNull(i) {
+					return &reader.SemanticError{Kind: reader.KindRow, Column: "size", Err: errors.New("null in a required column")}
 				}
+				it := item{size: int64Of(size, i)}
 				if modifiedSlot >= 0 {
 					it.modified = int64Of(modified, i)
 					if rows.modifiedRequired && !it.modified.ok {
-						return errRequiredNull("last_modified")
+						return &reader.SemanticError{Kind: reader.KindRow, Column: "last_modified", Err: errors.New("null in a required column")}
 					}
 				}
 				if classSlot >= 0 && !class.IsNull(i) {
@@ -157,14 +154,12 @@ func localFold(sel selection, opts listing.SummaryOptions) seekparquet.Fold[tall
 			kind := b.Column(foldLocalKind)
 			size := b.Column(foldLocalSize)
 			allocated := b.Column(foldLocalAllocated)
-			var modified seekparquet.ColumnView
+			var modified *seekparquet.ColumnView
 			if !opts.OmitNewest {
-				modified = b.Column(foldLocalModified)
-				if err := present(modified, "last_modified", seekparquet.KindInt64); err != nil {
-					return err
-				}
+				column := b.Column(foldLocalModified)
+				modified = &column
 			}
-			if err := checkLocal(kind, size, allocated); err != nil {
+			if err := checkLocal(kind, size, allocated, modified); err != nil {
 				return err
 			}
 
@@ -173,8 +168,8 @@ func localFold(sel selection, opts listing.SummaryOptions) seekparquet.Fold[tall
 					continue
 				}
 				it := item{size: int64Of(size, i), allocated: int64Of(allocated, i)}
-				if !opts.OmitNewest {
-					it.modified = int64Of(modified, i)
+				if modified != nil {
+					it.modified = int64Of(*modified, i)
 				}
 				acc.add(it, opts.Split.SizeBounds)
 			}
@@ -186,10 +181,15 @@ func localFold(sel selection, opts listing.SummaryOptions) seekparquet.Fold[tall
 
 // checkLocal refuses a batch of local rows the view would refuse as
 // entries: a column absent or of another type, a kind swath does not
-// write, a negative size.
-func checkLocal(kind, size, allocated seekparquet.ColumnView) error {
+// write, a negative size. modified is nil when the fold does not read it.
+func checkLocal(kind, size, allocated seekparquet.ColumnView, modified *seekparquet.ColumnView) error {
 	if err := present(kind, "kind", seekparquet.KindByteArray); err != nil {
 		return err
+	}
+	if modified != nil {
+		if err := present(*modified, "last_modified", seekparquet.KindInt64); err != nil {
+			return err
+		}
 	}
 	for i := range kind.Len() {
 		if _, ok := localKinds[string(kind.Bytes(i))]; kind.IsNull(i) || !ok {
@@ -200,16 +200,6 @@ func checkLocal(kind, size, allocated seekparquet.ColumnView) error {
 		return err
 	}
 	return sizes(allocated, "allocated_bytes")
-}
-
-// errNegative refuses a negative byte count in column.
-func errNegative(column string) error {
-	return &reader.SemanticError{Kind: reader.KindRow, Column: column, Err: errors.New("negative")}
-}
-
-// errRequiredNull refuses a null in a required column.
-func errRequiredNull(column string) error {
-	return &reader.SemanticError{Kind: reader.KindRow, Column: column, Err: errors.New("null in a required column")}
 }
 
 // int64Of is row i's value of a checked int64 column, absent for a null.
@@ -244,7 +234,7 @@ func sizes(c seekparquet.ColumnView, name string) error {
 	}
 	for i := range c.Len() {
 		if !c.IsNull(i) && c.Int64(i) < 0 {
-			return errNegative(name)
+			return &reader.SemanticError{Kind: reader.KindRow, Column: name, Err: errors.New("negative")}
 		}
 	}
 	return nil
