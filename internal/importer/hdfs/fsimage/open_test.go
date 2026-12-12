@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/varveio/swath/internal/source/hdfs/fsimage"
-	"github.com/varveio/swath/internal/source/hdfs/fsimage/fsimagetest"
+	"github.com/varveio/swath/internal/importer/hdfs/fsimage"
+	"github.com/varveio/swath/internal/importer/hdfs/fsimage/fsimagetest"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 

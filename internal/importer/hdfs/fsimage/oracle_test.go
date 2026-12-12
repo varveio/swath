@@ -16,8 +16,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/varveio/swath/internal/source/hdfs/fsimage"
-	"github.com/varveio/swath/internal/source/hdfs/fsimage/fsimagetest"
+	"github.com/varveio/swath/internal/importer/hdfs/fsimage"
+	"github.com/varveio/swath/internal/importer/hdfs/fsimage/fsimagetest"
 )
 
 // FixturesEnv names a directory of extra images to check against Hadoop:

@@ -4,7 +4,7 @@
 // Package hdfstest reads the oracle of the HDFS fixtures (test support;
 // nothing in the tool imports it): a variant directory written by
 // scripts/ci/hdfs-local.sh, whose live-listing.jsonl is a WebHDFS walk of
-// the namespace its fsimage holds (internal/source/hdfs/testdata). Want
+// the namespace its fsimage holds (internal/importer/hdfs/testdata). Want
 // turns it into the rows a listing of that image must hold, in key order.
 package hdfstest
 

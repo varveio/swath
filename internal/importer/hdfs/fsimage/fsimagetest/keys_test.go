@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	"github.com/varveio/swath/internal/shapes"
-	"github.com/varveio/swath/internal/source/hdfs/fsimage"
-	"github.com/varveio/swath/internal/source/hdfs/fsimage/fsimagetest"
+	"github.com/varveio/swath/internal/importer/hdfs/fsimage"
+	"github.com/varveio/swath/internal/importer/hdfs/fsimage/fsimagetest"
 )
 
 // listing decodes an image into one line per inode but the root, "path

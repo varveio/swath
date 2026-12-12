@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/varveio/swath/internal/source/hdfs/fsimage"
-	"github.com/varveio/swath/internal/source/hdfs/fsimage/fsimagetest"
+	"github.com/varveio/swath/internal/importer/hdfs/fsimage"
+	"github.com/varveio/swath/internal/importer/hdfs/fsimage/fsimagetest"
 )
 
 func synthetic(t testing.TB, s fsimagetest.Synthetic) ([]byte, fsimagetest.SyntheticStats) {

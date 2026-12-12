@@ -41,8 +41,8 @@ import (
 	"time"
 
 	"github.com/varveio/swath/internal/shapes"
-	"github.com/varveio/swath/internal/source/hdfs/fsimage"
-	"github.com/varveio/swath/internal/source/hdfs/fsimage/fsimagetest"
+	"github.com/varveio/swath/internal/importer/hdfs/fsimage"
+	"github.com/varveio/swath/internal/importer/hdfs/fsimage/fsimagetest"
 	"github.com/varveio/swath/internal/source/scalefake"
 )
 

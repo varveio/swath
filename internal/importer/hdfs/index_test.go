@@ -15,26 +15,26 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/varveio/swath/internal/importer/hdfs/fsimage"
+	ft "github.com/varveio/swath/internal/importer/hdfs/fsimage/fsimagetest"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
-	"github.com/varveio/swath/internal/source/hdfs/fsimage"
-	ft "github.com/varveio/swath/internal/source/hdfs/fsimage/fsimagetest"
+	"github.com/varveio/swath/internal/source/hdfs"
 )
 
-// openImage writes img and opens it at root with workers decoding and t's
-// tuning.
-func openImage(t testing.TB, img *ft.Image, root string, workers int, tu tuning) (*Opened, error) {
+// openImage writes img and loads it with workers decoding and t's tuning.
+func openImage(t testing.TB, img *ft.Image, workers int, tu tuning) (*namespace, error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "fsimage")
 	if _, err := img.WriteFile(path); err != nil {
 		t.Fatal(err)
 	}
-	return open(context.Background(), root, Options{Image: path, Workers: workers}, tu)
+	return load(context.Background(), Options{Image: path, Nameservice: "ns", Workers: workers}, tu)
 }
 
-func mustOpen(t testing.TB, img *ft.Image, workers int, tu tuning) *Opened {
+func mustOpen(t testing.TB, img *ft.Image, workers int, tu tuning) *namespace {
 	t.Helper()
-	o, err := openImage(t, img, "hdfs://ns", workers, tu)
+	o, err := openImage(t, img, workers, tu)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func mustOpen(t testing.TB, img *ft.Image, workers int, tu tuning) *Opened {
 }
 
 // keys is rows' keys.
-func keys(rows []schema.Row[Entry]) []string {
+func keys(rows []schema.Row[hdfs.Entry]) []string {
 	out := make([]string, len(rows))
 	for i := range rows {
 		out[i] = rows[i].Key
@@ -76,24 +76,24 @@ func TestSample(t *testing.T) {
 			t.Errorf("%+q: %s\nwant %s", rows[i].Key, got, want)
 		}
 	}
-	st := o.Report().Stats.(*Stats)
+	st, complete := o.report()
 	if st.Namespace != (Tally{Files: 4, Dirs: 3, Symlinks: 1, UnderConstruction: 1, Striped: 1, WidestDir: 3}) || st.Unreachable != 1 ||
-		st.Index.References != 2 || st.Index.Resolved != 1 || st.Image.TransactionID != 4242 || st.Image.NamespaceID != 123456789 {
-		t.Fatalf("stats %+v", st)
+		st.Index.References != 2 || st.Index.Resolved != 1 || !complete || o.origin.TransactionID != 4242 || o.origin.NamespaceID != 123456789 {
+		t.Fatalf("stats %+v, origin %+v", st, o.origin)
 	}
 }
 
 // describe renders e with times relative to t0 in milliseconds.
-func describe(e *Entry, t0 int64) string {
-	opt := func(p Presence, v any) string {
+func describe(e *hdfs.Entry, t0 int64) string {
+	opt := func(p hdfs.Presence, v any) string {
 		if !e.Has(p) {
 			return "null"
 		}
 		return fmt.Sprint(v)
 	}
 	return fmt.Sprintf("%s size=%s mtime=%d atime=%s mode=%o owner=%s group=%s repl=%s blocks=%s inode=%d link=%s", e.Kind,
-		opt(HasSize, e.Size), (e.Mtime-t0)/1000, opt(HasAtime, (e.Atime-t0)/1000), e.Mode, opt(HasOwner, e.Owner), opt(HasGroup, e.Group),
-		opt(HasReplication, e.Repl), opt(HasBlocks, e.Blocks), e.Inode, opt(HasLink, e.LinkTarget))
+		opt(hdfs.HasSize, e.Size), (e.Mtime-t0)/1000, opt(hdfs.HasAtime, (e.Atime-t0)/1000), e.Mode, opt(hdfs.HasOwner, e.Owner), opt(hdfs.HasGroup, e.Group),
+		opt(hdfs.HasReplication, e.Repl), opt(hdfs.HasBlocks, e.Blocks), e.Inode, opt(hdfs.HasLink, e.LinkTarget))
 }
 
 // TestCompareKey: the key order, a directory's name taking a trailing
@@ -147,7 +147,7 @@ func sample() *ft.Image {
 // TestValidation: each way an image's namespace can fail to be a tree of
 // valid names fails the run as a protocol violation, before any row.
 func TestValidation(t *testing.T) {
-	if _, err := openImage(t, sample(), "hdfs://ns", 1, defaults); err != nil {
+	if _, err := openImage(t, sample(), 1, defaults); err != nil {
 		t.Fatalf("the valid sample: %v", err)
 	}
 	name := func(n []byte) func(*ft.Image) { return func(img *ft.Image) { img.INodes[2].Name = n } }
@@ -189,7 +189,7 @@ func TestValidation(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			img := sample()
 			c.edit(img)
-			_, err := openImage(t, img, "hdfs://ns", 1, defaults)
+			_, err := openImage(t, img, 1, defaults)
 			if !errors.Is(err, source.ErrProtocol) || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("%v, want a protocol violation saying %q", err, c.want)
 			}
@@ -214,8 +214,8 @@ func TestOwnerNotUTF8(t *testing.T) {
 	img.Strings = img.Strings[1:]
 	o = mustOpen(t, img, 1, defaults)
 	rows := list(t, context.Background(), o)
-	if rows[0].Data.Has(HasOwner) || !rows[0].Data.Has(HasGroup) || o.Report().Stats.(*Stats).Unresolved != 3 {
-		t.Fatalf("row %+v, stats %+v", rows[0], o.Report().Stats)
+	if rows[0].Data.Has(hdfs.HasOwner) || !rows[0].Data.Has(hdfs.HasGroup) || o.r.unresolved.Load() != 3 {
+		t.Fatalf("row %+v, %d unresolved", rows[0], o.r.unresolved.Load())
 	}
 }
 
@@ -224,7 +224,7 @@ func TestOwnerNotUTF8(t *testing.T) {
 func TestUnsupportedImage(t *testing.T) {
 	img := sample()
 	img.EditSummary = func(s *ft.Summary) { s.Codec = "org.apache.hadoop.io.compress.SnappyCodec" }
-	_, err := openImage(t, img, "hdfs://ns", 1, defaults)
+	_, err := openImage(t, img, 1, defaults)
 	if !errors.Is(err, source.ErrUnsupported) || !errors.Is(err, fsimage.ErrUnsupported) || !strings.Contains(err.Error(), "dfs.image.compress=false") {
 		t.Fatalf("%v", err)
 	}
@@ -294,12 +294,12 @@ func TestDeepChain(t *testing.T) {
 	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	o, err := Open(context.Background(), "hdfs://ns", Options{Image: path})
+	o, err := load(context.Background(), Options{Image: path, Nameservice: "ns"}, defaults)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rows := list(t, context.Background(), o)
-	if len(rows) != 2999 || strings.Count(rows[len(rows)-1].Key, "/") != 2999 || !slices.IsSortedFunc(rows, func(a, b schema.Row[Entry]) int { return strings.Compare(a.Key, b.Key) }) {
+	if len(rows) != 2999 || strings.Count(rows[len(rows)-1].Key, "/") != 2999 || !slices.IsSortedFunc(rows, func(a, b schema.Row[hdfs.Entry]) int { return strings.Compare(a.Key, b.Key) }) {
 		t.Fatalf("%d rows, the last %d deep", len(rows), strings.Count(rows[len(rows)-1].Key, "/"))
 	}
 }
@@ -318,10 +318,10 @@ func TestCancel(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := Open(ctx, "hdfs://ns", Options{Image: path}); !errors.Is(err, context.Canceled) {
+	if _, err := load(ctx, Options{Image: path, Nameservice: "ns"}, defaults); !errors.Is(err, context.Canceled) {
 		t.Fatalf("open: %v", err)
 	}
-	o, err := Open(context.Background(), "hdfs://ns", Options{Image: path})
+	o, err := load(context.Background(), Options{Image: path, Nameservice: "ns"}, defaults)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +342,7 @@ type cancelAt struct {
 	cancel func()
 }
 
-func (c *cancelAt) Rows(rows []schema.Row[Entry]) error {
+func (c *cancelAt) Rows(rows []schema.Row[hdfs.Entry]) error {
 	c.rows = append(c.rows, rows...)
 	if len(c.rows) >= c.after {
 		c.cancel()
@@ -380,7 +380,7 @@ func randomModel(r *rand.Rand) model {
 		}
 	}
 	nodes := []inode{{INode: ft.INode{ID: ft.RootID, Type: ft.Directory}}}
-	kids := map[int][]int{}  // parent index → child indices
+	kids := map[int][]int{} // parent index → child indices
 	names := map[int]map[string]bool{0: {}}
 	dirs := []int{0}
 	n := 1 + r.IntN(400)

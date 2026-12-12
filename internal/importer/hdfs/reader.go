@@ -8,8 +8,9 @@ import (
 	"sync/atomic"
 	"unicode/utf8"
 
+	"github.com/varveio/swath/internal/importer/hdfs/fsimage"
 	"github.com/varveio/swath/internal/schema"
-	"github.com/varveio/swath/internal/source/hdfs/fsimage"
+	"github.com/varveio/swath/internal/source/hdfs"
 	"github.com/varveio/swath/internal/source/tree"
 )
 
@@ -34,7 +35,7 @@ type rng = tree.Range[uint32, span]
 // chunk as a segment, which the order stage reads in parallel and splices
 // in place. Directories descend; files and symlinks are leaves (a symlink
 // is never followed).
-func (r *lister) Read(ctx context.Context, rg rng, out *tree.Out[uint32, span, Entry]) error {
+func (r *lister) Read(ctx context.Context, rg rng, out *tree.Out[uint32, span, hdfs.Entry]) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -60,7 +61,7 @@ func (r *lister) Read(ctx context.Context, rg rng, out *tree.Out[uint32, span, E
 
 // emit hands the inodes at positions kids, children of the directory
 // keyed prefix, to out as rows. Their keys share one allocation.
-func (r *lister) emit(prefix string, kids []uint32, out *tree.Out[uint32, span, Entry]) error {
+func (r *lister) emit(prefix string, kids []uint32, out *tree.Out[uint32, span, hdfs.Entry]) error {
 	n := 0
 	for _, k := range kids {
 		n += len(prefix) + len(r.ix.name(&r.ix.nodes[k])) + 1
@@ -76,7 +77,7 @@ func (r *lister) emit(prefix string, kids []uint32, out *tree.Out[uint32, span, 
 		ends[i] = len(buf)
 	}
 	keys := string(buf)
-	rows := make([]schema.Row[Entry], len(kids))
+	rows := make([]schema.Row[hdfs.Entry], len(kids))
 	at := 0
 	for i, k := range kids {
 		rows[i].Key = keys[at:ends[i]]
@@ -86,7 +87,7 @@ func (r *lister) emit(prefix string, kids []uint32, out *tree.Out[uint32, span, 
 		}
 	}
 	i := 0
-	err := out.Rows(rows, func(*schema.Row[Entry]) (uint32, tree.Walk) {
+	err := out.Rows(rows, func(*schema.Row[hdfs.Entry]) (uint32, tree.Walk) {
 		k := kids[i]
 		i++
 		if r.ix.nodes[k].typ == fsimage.TypeDirectory {
@@ -101,34 +102,34 @@ func (r *lister) emit(prefix string, kids []uint32, out *tree.Out[uint32, span, 
 }
 
 // entry fills e from inode n.
-func (r *lister) entry(n *node, e *Entry) error {
-	*e = Entry{Mtime: n.mtime * 1000, Inode: int64(n.id), Mode: uint32(n.perm.Mode()), Present: HasSize}
+func (r *lister) entry(n *node, e *hdfs.Entry) error {
+	*e = hdfs.Entry{Mtime: n.mtime * 1000, Inode: int64(n.id), Mode: uint32(n.perm.Mode()), Present: hdfs.HasSize}
 	switch n.typ {
 	case fsimage.TypeDirectory:
-		e.Kind, e.Present = KindDir, 0
+		e.Kind, e.Present = hdfs.KindDir, 0
 	case fsimage.TypeSymlink:
-		e.Kind, e.LinkTarget = KindSymlink, string(r.ix.target(n))
-		e.Present |= HasLink
+		e.Kind, e.LinkTarget = hdfs.KindSymlink, string(r.ix.target(n))
+		e.Present |= hdfs.HasLink
 	default:
-		e.Kind, e.Size, e.Blocks = KindFile, n.length, int64(n.blocks)
-		e.Present |= HasBlocks
+		e.Kind, e.Size, e.Blocks = hdfs.KindFile, n.length, int64(n.blocks)
+		e.Present |= hdfs.HasBlocks
 		if n.flags&striped == 0 {
 			e.Repl = uint32(n.repl)
-			e.Present |= HasReplication
+			e.Present |= hdfs.HasReplication
 		}
 	}
 	if n.typ != fsimage.TypeDirectory && n.atime != 0 {
 		e.Atime = n.atime * 1000
-		e.Present |= HasAtime
+		e.Present |= hdfs.HasAtime
 	}
 	var ok bool
 	if e.Owner, ok = r.strings.User(n.perm.User()); ok {
-		e.Present |= HasOwner
+		e.Present |= hdfs.HasOwner
 	} else if n.perm.User() != 0 {
 		r.unresolved.Add(1)
 	}
 	if e.Group, ok = r.strings.Group(n.perm.Group()); ok {
-		e.Present |= HasGroup
+		e.Present |= hdfs.HasGroup
 	} else if n.perm.Group() != 0 {
 		r.unresolved.Add(1)
 	}

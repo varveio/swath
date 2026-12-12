@@ -17,8 +17,8 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/varveio/swath/internal/importer/hdfs/fsimage"
 	"github.com/varveio/swath/internal/source"
-	"github.com/varveio/swath/internal/source/hdfs/fsimage"
 )
 
 // node is one inode of the index, 64 bytes.

@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/varveio/swath/internal/source/hdfs/fsimage"
+	"github.com/varveio/swath/internal/importer/hdfs/fsimage"
 )
 
 // The decode modes of a section (Decode.Mode) and the reasons for them.
