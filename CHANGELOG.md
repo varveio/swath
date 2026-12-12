@@ -34,6 +34,9 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Changed
 
+- Reads through SeekParquet `go/v0.5.0`: a key page's rows are scanned together, a value takes 8 bytes instead
+  of 24 once decoded, and a fold whose keys earlier reads of the open inventory checked decodes no key page, so
+  a repeated `Summarize` of an open inventory reads its values alone.
 - Built with Go 1.27.5 and `golang.org/x/net` 0.64.0, which fix GO-2026-7037, GO-2026-7038, GO-2026-7039,
   GO-2026-7049, GO-2026-7051 and GO-2026-7052 (excessive allocation or CPU in `net/http` media type, multipart
   and IDNA handling).
