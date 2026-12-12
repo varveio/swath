@@ -7,7 +7,7 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
-- `listing.WalkRequest.ConcurrentEmit` lets an inventory's parallel walk call `emit` from its scanning workers,
+- `listing.WalkRequest.ConcurrentEmit` (experimental) lets an inventory's parallel walk call `emit` from its scanning workers,
   several at a time, so a caller can work on each batch in place instead of copying it out on one goroutine. Each
   batch is still valid only until its call returns, and batches still come in no order. After a call returns an
   error the walk stops calling `emit`, though calls already under way, or starting at that moment, still run, and
