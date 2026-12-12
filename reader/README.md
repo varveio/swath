@@ -207,6 +207,8 @@ which recombine to the target's totals. A byte total is nil when a counted entry
 overflows; beside it, `KnownBytes` and `KnownAllocatedBytes` add the values the entries have, `SizeMissing` and
 `AllocatedMissing` count the entries without one, and `BytesOverflow` and `AllocatedOverflow` tell an overflow from a
 missing value. `SummaryOptions.OmitNewest` leaves every `Newest` nil, and the fold then reads no modification time.
+`SummaryOptions.CountFolderMarkers` also counts, in `FolderMarkers`, the counted objects whose key ends in `/` and
+whose size is 0, which the fold then reads the keys' values to find; a local inventory has none.
 A local inventory has no storage class. A walk or summary sets no limit: a caller stops it by cancelling
 its context. An object store's prefix may be any key prefix; a local one is empty or a
 directory key, and a local inventory has no row for its root.
