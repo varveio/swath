@@ -5,6 +5,8 @@ Notable changes per release. The human summary of the current release is in the
 
 ## Unreleased
 
+## 0.6.0
+
 ### Added
 
 - `listing.WalkRequest.ConcurrentEmit` (experimental) lets an inventory's parallel walk call `emit` from its scanning workers,
