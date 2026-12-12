@@ -20,14 +20,16 @@ type optional struct {
 }
 
 // item is one counted entry as a summary groups it: its storage class
-// when the split asks for one, and its size, space on disk and last
-// change in microseconds.
+// when the split asks for one, its size, space on disk and last change in
+// microseconds, and whether it is a folder marker when the summary counts
+// them.
 type item struct {
 	class     []byte
 	classed   bool
 	size      optional
 	allocated optional
 	modified  optional
+	marker    bool
 }
 
 // itemOf is the item of an entry, its class taken only when the split
@@ -137,6 +139,7 @@ type tally struct {
 	entries   int64
 	bytes     sum
 	allocated sum
+	markers   int64
 	// newest is the latest change in microseconds; undated says a counted
 	// entry has none, which leaves the group's Newest nil.
 	newest  int64
@@ -152,6 +155,9 @@ func (t *tally) add(it *item) {
 	t.entries++
 	t.bytes.add(it.size)
 	t.allocated.add(it.allocated)
+	if it.marker {
+		t.markers++
+	}
 	switch {
 	case !it.modified.ok:
 		t.undated = true
@@ -164,6 +170,7 @@ func (t *tally) merge(from *tally) {
 	t.entries += from.entries
 	t.bytes.merge(from.bytes)
 	t.allocated.merge(from.allocated)
+	t.markers += from.markers
 	t.undated = t.undated || from.undated
 	t.newest = max(t.newest, from.newest)
 }
@@ -272,6 +279,7 @@ func group(t *tally) listing.Group {
 	g.Entries = t.entries
 	g.Bytes, g.KnownBytes, g.SizeMissing, g.BytesOverflow = t.bytes.totals(t.entries)
 	g.AllocatedBytes, g.KnownAllocatedBytes, g.AllocatedMissing, g.AllocatedOverflow = t.allocated.totals(t.entries)
+	g.FolderMarkers = t.markers
 	if !t.undated {
 		g.Newest = new(time.UnixMicro(t.newest).UTC())
 	}
@@ -302,6 +310,7 @@ func recombined(groups []listing.Group) listing.Totals {
 	var t listing.Totals
 	for i, g := range groups {
 		t.Entries += g.Entries
+		t.FolderMarkers += g.FolderMarkers
 		bytes.merge(sumOf(g.KnownBytes, g.SizeMissing, g.BytesOverflow))
 		allocated.merge(sumOf(g.KnownAllocatedBytes, g.AllocatedMissing, g.AllocatedOverflow))
 		switch {

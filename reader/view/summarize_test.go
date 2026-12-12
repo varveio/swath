@@ -7,10 +7,14 @@ import (
 	"context"
 	"errors"
 	"math"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/parquet-go/parquet-go"
 
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
@@ -18,8 +22,10 @@ import (
 
 // TestSummarizeMatchesTheRecords summarizes every prefix as a subtree and
 // every key as an exact target, overlapping, in one call per kind
-// selection, and checks each against the records alone: what is at the
-// key, and the counted entries' totals.
+// selection, with and without counting folder markers, and checks each
+// against the records alone: what is at the key, and the counted entries'
+// totals, whose folder markers are those a walk hands on. Its datasets
+// end a row group every 32 rows.
 func TestSummarizeMatchesTheRecords(t *testing.T) {
 	all := []listing.Kind(nil)
 	for _, c := range []struct {
@@ -33,9 +39,12 @@ func TestSummarizeMatchesTheRecords(t *testing.T) {
 		{reader.AzureObjectsV1, objects(), [][]listing.Kind{all}},
 		{reader.LocalV1, tree(), [][]listing.Kind{all, {listing.KindFile}, {listing.KindDir, listing.KindSymlink}, {listing.KindOther}, {listing.KindUnknown}, {listing.KindPrefix}}},
 		{reader.LocalV1, namesOnly(tree()), [][]listing.Kind{all, {listing.KindFile}}},
+		{reader.S3ObjectsV1, markerObjects(), [][]listing.Kind{all, {listing.KindFile}}},
+		{reader.LocalV1, markerTree(), [][]listing.Kind{all, {listing.KindDir}}},
 	} {
 		isLocal := c.id == reader.LocalV1
-		inv := open(t, write(t, fixture{id: c.id, rows: c.rows}))
+		inv := open(t, write(t, fixture{id: c.id, rows: c.rows, groupRows: 32}))
+		markers := folderMarkers(t, inv, c.rows)
 		byKey := map[string]rec{}
 		var targets []listing.Target
 		for _, p := range scopes(c.rows, isLocal) {
@@ -47,10 +56,11 @@ func TestSummarizeMatchesTheRecords(t *testing.T) {
 		}
 		targets = append(targets, listing.Target{Key: []byte("missing")}, listing.Target{Key: []byte("d")}, listing.Target{Key: []byte("missing/"), Subtree: true})
 
-		for _, kinds := range c.kinds {
-			sums, e, err := inv.Summarize(context.Background(), targets, listing.SummaryOptions{Kinds: kinds})
+		for _, opts := range kindsAndMarkers(c.kinds) {
+			kinds := opts.Kinds
+			sums, e, err := inv.Summarize(context.Background(), targets, opts)
 			if err != nil || len(sums) != len(targets) {
-				t.Fatalf("%s %v: %d summaries, %+v, %v", c.id, kinds, len(sums), e, err)
+				t.Fatalf("%s %+v: %d summaries, %+v, %v", c.id, opts, len(sums), e, err)
 			}
 			for i, target := range targets {
 				s, key := sums[i], string(target.Key)
@@ -79,12 +89,26 @@ func TestSummarizeMatchesTheRecords(t *testing.T) {
 				if target.Subtree {
 					keep = func(r rec) bool { return strings.HasPrefix(r.key, key) }
 				}
-				if want := totalsOf(c.rows, isLocal, kinds, keep); !sameTotals(s.Totals, want) || !s.Complete {
-					t.Fatalf("%s %v: %q subtree %t = %s, complete %t; want %s", c.id, kinds, key, target.Subtree, showTotals(s.Totals), s.Complete, showTotals(want))
+				want := totalsOf(c.rows, isLocal, kinds, keep)
+				if opts.CountFolderMarkers {
+					want.FolderMarkers = totalsOf(markers, isLocal, kinds, keep).Entries
+				}
+				if !sameTotals(s.Totals, want) || !s.Complete {
+					t.Fatalf("%s %+v: %q subtree %t = %s, complete %t; want %s", c.id, opts, key, target.Subtree, showTotals(s.Totals), s.Complete, showTotals(want))
 				}
 			}
 		}
 	}
+}
+
+// kindsAndMarkers are the options of each kind selection, without and
+// with counting folder markers.
+func kindsAndMarkers(kinds [][]listing.Kind) []listing.SummaryOptions {
+	var out []listing.SummaryOptions
+	for _, k := range kinds {
+		out = append(out, listing.SummaryOptions{Kinds: k}, listing.SummaryOptions{Kinds: k, CountFolderMarkers: true})
+	}
+	return out
 }
 
 // A summary that omits Newest is the one that does not, with every Newest
@@ -125,6 +149,89 @@ func TestSummarizeOmitNewest(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestSummarizeFolderMarkers: counting folder markers changes nothing but
+// FolderMarkers, in Totals and in Groups. They count the empty objects
+// whose keys end in "/", a subtree's own key among them, at any depth and
+// in every part and row group; not an empty object whose key does not end
+// in "/", nor one whose key does that is not empty or has no size; and
+// none in a local inventory, whose keys that end in "/" are directories,
+// an empty one included.
+func TestSummarizeFolderMarkers(t *testing.T) {
+	sub := func(key string) listing.Target { return listing.Target{Key: []byte(key), Subtree: true} }
+	exact := func(key string) listing.Target { return listing.Target{Key: []byte(key)} }
+	for _, c := range []struct {
+		id      reader.SchemaID
+		rows    []rec
+		kinds   []listing.Kind
+		targets []listing.Target
+		markers []int64
+	}{
+		{reader.S3ObjectsV1, markerObjects(), nil,
+			[]listing.Target{sub(""), sub("a/"), exact("a/"), sub("a/c/"), sub("bulk/"), sub("wide/"), exact("nulls/"), exact("a/_SUCCESS"), exact("a/full/"), exact("a/nosize/")},
+			[]int64{32, 3, 1, 2, 15, 11, 1, 0, 0, 0}},
+		{reader.LocalV1, markerTree(), []listing.Kind{listing.KindFile, listing.KindDir},
+			[]listing.Target{sub(""), sub("empty/"), exact("empty/"), sub("d/")},
+			[]int64{0, 0, 0, 0}},
+	} {
+		dir := write(t, fixture{id: c.id, rows: c.rows, groupRows: 32})
+		if parts, groups := shape(t, dir); c.id != reader.LocalV1 && (parts < 2 || groups <= parts) {
+			t.Fatalf("%s: %d parts, %d row groups: the fixture needs several of each", c.id, parts, groups)
+		}
+		inv := open(t, dir)
+		for _, split := range []listing.Split{{}, {StorageClass: true, SizeBounds: []int64{1, 10}}} {
+			opts := listing.SummaryOptions{Kinds: c.kinds, Split: split}
+			off, offEvidence, err := inv.Summarize(t.Context(), c.targets, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opts.CountFolderMarkers = true
+			on, onEvidence, err := inv.Summarize(t.Context(), c.targets, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range on {
+				if on[i].FolderMarkers != c.markers[i] || on[i].Entries == 0 {
+					t.Errorf("%s %+v: %q subtree %t: %s, want %d folder markers", c.id, split, c.targets[i].Key, c.targets[i].Subtree, showTotals(on[i].Totals), c.markers[i])
+				}
+				on[i].FolderMarkers = 0
+				for j := range on[i].Groups {
+					on[i].Groups[j].FolderMarkers = 0
+				}
+			}
+			if !reflect.DeepEqual(on, off) || !reflect.DeepEqual(onEvidence, offEvidence) {
+				t.Errorf("%s %+v: counting folder markers changed more than their counts:\n%+v\n%+v", c.id, split, on, off)
+			}
+		}
+	}
+}
+
+// shape is the number of parts of the dataset at dir and of their row
+// groups.
+func shape(t *testing.T, dir string) (parts, groups int) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "data", "*.parquet"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range files {
+		f, err := os.Open(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pf, err := parquet.OpenFile(f, info.Size())
+		if err != nil {
+			t.Fatal(err)
+		}
+		groups += len(pf.RowGroups())
+		_ = f.Close()
+	}
+	return len(files), groups
 }
 
 func TestSummarizeTargetEvidenceUnrefreshed(t *testing.T) {
