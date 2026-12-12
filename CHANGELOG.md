@@ -14,8 +14,8 @@ Notable changes per release. The human summary of the current release is in the
   `Walk` returns the first error unchanged. A panic in `emit` is on a goroutine of the walk, where the caller cannot recover it. A live source and
   a walk of one worker ignore it.
 - `listing.SummaryOptions.OmitNewest` (experimental) leaves every `Newest` nil, and an inventory's `Summarize`
-  counts a target's entries without reading `LastModified`, one column fewer; a target's own entry (`Self`) is still
-  read whole.
+  counts a target's entries without reading `LastModified`, one column fewer, so a fault in that column goes
+  unseen; a target's own entry (`Self`) is still read whole.
 
 ### Changed
 
