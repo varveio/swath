@@ -44,6 +44,42 @@ Notable changes per release. The human summary of the current release is in the
 - An inventory's `Summarize` counts a row in the group of the row before it without comparing storage-class names
   when the two rows hold the same class bytes, and places a size among a few bounds by counting them.
 
+### Fixed
+
+- A resume no longer refuses a run whose journal ends in zeros. A file system that grows a file before its data
+  reaches the disk (ext4 `data=writeback`, XFS) leaves a crashed append as zeros past the last whole frame, which
+  the journal read as a frame of length 0 with a bad checksum and data after it: `ErrCorrupt`, and the resume
+  refused. No frame has a zero length and checksum, so zeros from a frame's start to the end of the file are now a
+  torn tail, cut on reopen, as many as one append writes (the frame limit and its 8-byte header at most). More
+  zeros than that, or a nonzero byte after them, is still `ErrCorrupt`. A journal or allocation log whose append
+  failed (a torn write, a failed sync) refuses every later append, wrapping the first error, so its torn bytes stay
+  the tail a resume reads past rather than become damage with a frame after it (#846).
+- The end check of an S3 listing no longer asks without end when the keys at a scope's end are deleted as fast as
+  it asks about them, waiting up to the requeue backoff between. A witness found gone at the last try is still
+  replaced and asked about once more; a replacement found gone too is not chased, and the chain lists on after the
+  claim, as when keys follow (`end_check.raced_gone_followed`) (#846).
+- An S3 listing answer whose elements, of those the scanner skips, nest more than 256 deep is a syntax error
+  (`objhttp.ErrSyntax`), retried as another unparsable page is. The scanner descended once per nested element, so a
+  body that nested without end grew the stack to a fatal stack overflow; S3's documents nest four deep (#846).
+- A listing by key ranges halves a capped sample's lower child on its folders. Where a structure probe's page
+  filled, a split takes the sample's furthest boundary; below it the sample is complete, yet the lower child kept
+  the cap, took its own furthest boundary again and peeled one folder per split. A lower child whose pivot lies at
+  or before the furthest boundary now pivots on its folders' median (`structure.lower_complete`); the upper child
+  keeps the cap, and so does a lower child whose pivot lies past the sample (#846).
+- An inventory's `Walk` (package `reader/view`) whose `emit` returns `seekparquet.Stop` stops. SeekParquet takes a
+  callback's `Stop` for the end of its scan, so the walk went on to check the prefix and to hand `emit` its unread
+  places, with one worker or several. `Walk` now does neither once `emit` has failed, and returns the error `emit`
+  returned (#851).
+
+### Release
+
+- Release archives are named without the version, and their files sit at the archive root: `swath_OS_ARCH` holds
+  `swath` and `swath-tools_OS_ARCH` holds `swath-s3check` and `swath-replay`, each beside `LICENSE`, `NOTICE` and
+  its `THIRD_PARTY_NOTICES` (`.tar.gz`, or `.zip` on Windows), where 0.5.0 shipped
+  `swath-0.5.0-OS-ARCH` and `swath-tools-0.5.0-OS-ARCH` archives holding a directory of that name. The release-wide
+  SBOM is `swath.spdx.json`, not `swath-X.Y.Z.spdx.json`. Published releases keep their names
+  ([RELEASING.md](RELEASING.md#what-the-pipeline-produces)) (#837).
+
 ## 0.5.0
 
 ### Added
