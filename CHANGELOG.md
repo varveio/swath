@@ -11,6 +11,11 @@ Notable changes per release. The human summary of the current release is in the
   counts a target's entries without reading `LastModified`, one column fewer; a target's own entry (`Self`) is still
   read whole.
 
+### Changed
+
+- An inventory's `Summarize` counts a row in the group of the row before it without comparing storage-class names
+  when the two rows hold the same class bytes, and places a size among a few bounds by counting them.
+
 ## 0.5.0
 
 ### Added

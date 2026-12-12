@@ -6,6 +6,7 @@ package view
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -200,7 +201,7 @@ func TestSummarizeKnownPartsMatchTheRecords(t *testing.T) {
 	mixed[3].size, mixed[5].alloc, mixed[12].size = nil, nil, ptr[int64](0)
 	sparse := objects()
 	sparse[2].size, sparse[4].size = nil, nil
-	splits := []listing.Split{{}, {StorageClass: true}, {StorageClass: true, SizeBounds: []int64{1, 10, 100}}}
+	splits := []listing.Split{{}, {StorageClass: true}, {StorageClass: true, SizeBounds: []int64{1, 10, 100}}, {SizeBounds: []int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}}}
 	for _, c := range []struct {
 		id    reader.SchemaID
 		rows  []rec
@@ -280,5 +281,27 @@ func TestSummarizeKnownPartsMatchTheRecords(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Neighboring rows of classes whose names are as long as each other fall
+// in their own groups, as a fold counts them row after row.
+func TestSummarizeAlternatingClasses(t *testing.T) {
+	var rows []rec
+	for i := range 8 {
+		class := []string{"COLD", "WARM", "WARM", "COLD"}[i%4]
+		rows = append(rows, rec{key: fmt.Sprintf("a/%d", i), size: ptr(int64(i * i)), class: ptr(class)})
+	}
+	inv := open(t, write(t, fixture{id: reader.S3ObjectsV1, rows: rows}))
+	sums, _, err := inv.Summarize(context.Background(), []listing.Target{{Key: []byte("a/"), Subtree: true}}, listing.SummaryOptions{Split: listing.Split{StorageClass: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, g := range sums[0].Groups {
+		got[*g.StorageClass] = sizeKnown(g.Totals).known
+	}
+	if want := map[string]string{"COLD": "74", "WARM": "66"}; !maps.Equal(got, want) {
+		t.Fatalf("groups %v, want %v", got, want)
 	}
 }
