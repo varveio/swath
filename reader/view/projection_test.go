@@ -156,7 +156,8 @@ func TestRegisteredObjectProjections(t *testing.T) {
 }
 
 // A fold that omits Newest projects no last_modified, and the columns
-// after it keep their slots.
+// after it keep their slots. One that counts folder markers projects the
+// key last, in an object inventory alone.
 func TestFoldProjectionOmitsNewest(t *testing.T) {
 	object := rowShape{columns: []string{"size", "last_modified", "storage_class"}, modified: 1, class: 2}
 	for _, test := range []struct {
@@ -168,11 +169,42 @@ func TestFoldProjectionOmitsNewest(t *testing.T) {
 		{"object omitting Newest", objectFold(object, listing.SummaryOptions{OmitNewest: true}), []string{"size"}},
 		{"object by class", objectFold(object, listing.SummaryOptions{Split: listing.Split{StorageClass: true}}), []string{"size", "last_modified", "storage_class"}},
 		{"object by class omitting Newest", objectFold(object, listing.SummaryOptions{OmitNewest: true, Split: listing.Split{StorageClass: true}}), []string{"size", "storage_class"}},
+		{"object counting folder markers", objectFold(object, listing.SummaryOptions{CountFolderMarkers: true}), []string{"size", "last_modified", "key"}},
+		{"object by class counting folder markers", objectFold(object, listing.SummaryOptions{CountFolderMarkers: true, Split: listing.Split{StorageClass: true}}), []string{"size", "last_modified", "storage_class", "key"}},
 		{"local", localFold(selection{}, listing.SummaryOptions{}), []string{"size", "allocated_bytes", "kind", "last_modified"}},
 		{"local omitting Newest", localFold(selection{}, listing.SummaryOptions{OmitNewest: true}), []string{"size", "allocated_bytes", "kind"}},
+		{"local counting folder markers", localFold(selection{}, listing.SummaryOptions{CountFolderMarkers: true}), []string{"size", "allocated_bytes", "kind", "last_modified"}},
 	} {
 		if !reflect.DeepEqual(test.fold.Columns, test.want) {
 			t.Errorf("%s: columns %q, want %q", test.name, test.fold.Columns, test.want)
 		}
+	}
+}
+
+// TestFoldFolderMarkersReads: on a dataset an earlier fold has read, a
+// fold that counts folder markers decodes the key pages it decodes to
+// check the keys' order, and each once more as the key column's values,
+// with no more bytes read from storage.
+func TestFoldFolderMarkersReads(t *testing.T) {
+	inv := open(t, write(t, fixture{id: reader.S3ObjectsV1, rows: markerObjects(), groupRows: 32}))
+	ctx := t.Context()
+	plan, err := inv.sp.Plan(ctx, []seekparquet.Selection{{Span: seekparquet.PrefixSpan(nil)}}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spans := plan.InputRowSpans()
+	stats := func(opts listing.SummaryOptions) seekparquet.ReadStats {
+		var st seekparquet.ReadStats
+		_, err := seekparquet.FoldRows(ctx, inv.sp, spans, objectFold(inv.rows, opts), seekparquet.FoldOptions{Workers: 1, CheckKeys: true}, &st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	_ = stats(listing.SummaryOptions{})
+	off, on := stats(listing.SummaryOptions{}), stats(listing.SummaryOptions{CountFolderMarkers: true})
+	if on.KeyPagesDecoded != off.KeyPagesDecoded || on.ValuePagesDecoded != off.ValuePagesDecoded+off.KeyPagesDecoded || on.SourceBytes != off.SourceBytes {
+		t.Errorf("counting folder markers decoded %d key pages and %d value pages, read %d bytes; without, %d, %d and %d",
+			on.KeyPagesDecoded, on.ValuePagesDecoded, on.SourceBytes, off.KeyPagesDecoded, off.ValuePagesDecoded, off.SourceBytes)
 	}
 }

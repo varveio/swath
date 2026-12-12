@@ -295,9 +295,18 @@ func (s *summary) entryTallies(e *listing.Entry) tallies {
 		if s.opts.OmitNewest {
 			it.modified = optional{}
 		}
+		if s.opts.CountFolderMarkers {
+			it.marker = e.Kind == listing.KindObject && folderMarker(e.Key, it.size)
+		}
 		ts.add(it, s.split.SizeBounds)
 	}
 	return ts
+}
+
+// folderMarker reports whether an object of key and size is a folder
+// marker: its size is 0, not unknown, and its key ends in "/".
+func folderMarker(key []byte, size optional) bool {
+	return size.ok && size.v == 0 && len(key) > 0 && key[len(key)-1] == '/'
 }
 
 // set sets target i's totals and groups from its tallies.

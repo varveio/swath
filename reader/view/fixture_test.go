@@ -429,7 +429,8 @@ func totalsOf(rs []rec, isLocal bool, kinds []listing.Kind, keep func(rec) bool)
 func sameTotals(a, b listing.Totals) bool {
 	eq := func(x, y *int64) bool { return x == nil && y == nil || x != nil && y != nil && *x == *y }
 	sameTime := a.Newest == nil && b.Newest == nil || a.Newest != nil && b.Newest != nil && a.Newest.Equal(*b.Newest)
-	return a.Entries == b.Entries && eq(a.Bytes, b.Bytes) && eq(a.AllocatedBytes, b.AllocatedBytes) && sameTime
+	return a.Entries == b.Entries && eq(a.Bytes, b.Bytes) && eq(a.AllocatedBytes, b.AllocatedBytes) && sameTime &&
+		a.FolderMarkers == b.FolderMarkers
 }
 
 func showTotals(t listing.Totals) string {
@@ -443,7 +444,7 @@ func showTotals(t listing.Totals) string {
 	if t.Newest != nil {
 		newest = t.Newest.Format(time.RFC3339Nano)
 	}
-	return fmt.Sprintf("{%d entries, %s bytes, %s allocated, newest %s}", t.Entries, show(t.Bytes), show(t.AllocatedBytes), newest)
+	return fmt.Sprintf("{%d entries, %s bytes, %s allocated, newest %s, %d folder markers}", t.Entries, show(t.Bytes), show(t.AllocatedBytes), newest, t.FolderMarkers)
 }
 
 // sameEntry reports whether e is r's entry.
@@ -460,6 +461,67 @@ func sameEntry(e listing.Entry, r rec, isLocal bool) bool {
 	return ok && eq64(e.AllocatedBytes, r.alloc) && e.StorageClass == nil &&
 		deref(e.Inode) == deref(r.inode) && deref(e.Device) == deref(r.dev) && deref(e.Links) == deref(r.links) &&
 		(e.Inode == nil) == (r.inode == nil)
+}
+
+// markerObjects are objects() with more folder markers, the empty objects
+// whose keys end in "/" ("a/" is one): nested at several depths, among
+// the rows of the bulk and wide prefixes, enough rows for two parts, and
+// with no time or class; and keys that are no marker: an empty object
+// whose key does not end in "/", and keys that end in "/" of an object
+// that is not empty or has no size.
+func markerObjects() []rec {
+	rs := objects()
+	empty := func(key string) rec {
+		return rec{key: key, size: ptr[int64](0), modified: ptr(base), class: ptr("STANDARD")}
+	}
+	rs = append(rs,
+		empty("a/c/"), empty("a/c/e/"), empty("deep/one/"), empty("deep/one/two/"),
+		rec{key: "nulls/", size: ptr[int64](0)},
+		empty("a/_SUCCESS"),
+		rec{key: "a/full/", size: ptr[int64](7), modified: ptr(base), class: ptr("STANDARD")},
+		rec{key: "a/nosize/", modified: ptr(base)},
+	)
+	for i := 0; i < 300; i += 20 {
+		rs = append(rs, empty(fmt.Sprintf("bulk/%05d/", i)))
+	}
+	for i := range 1100 {
+		rs = append(rs, rec{key: fmt.Sprintf("wide/%05d", i), size: ptr(int64(i)), modified: ptr(base), class: ptr("STANDARD")})
+		if i%100 == 0 {
+			rs = append(rs, empty(fmt.Sprintf("wide/%05d/", i)))
+		}
+	}
+	slices.SortFunc(rs, func(a, b rec) int { return strings.Compare(a.key, b.key) })
+	return rs
+}
+
+// markerTree is tree() with an empty directory of size 0: a counted entry
+// whose key ends in "/" and whose size is 0, yet no folder marker.
+func markerTree() []rec {
+	rs := tree()
+	for i := range rs {
+		if rs[i].key == "empty/" {
+			rs[i].size = ptr[int64](0)
+		}
+	}
+	return rs
+}
+
+// folderMarkers keeps the records that a walk of the whole inventory
+// hands on as folder markers, by the definition alone: objects whose key
+// ends in "/" and whose size is 0.
+func folderMarkers(t *testing.T, inv *Inventory, rs []rec) []rec {
+	t.Helper()
+	w, _, err := walk(t, inv, listing.WalkRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked := map[string]bool{}
+	for _, e := range w.entries {
+		if e.Kind == listing.KindObject && e.Size != nil && *e.Size == 0 && bytes.HasSuffix(e.Key, []byte("/")) {
+			marked[string(e.Key)] = true
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(rs), func(r rec) bool { return !marked[r.key] })
 }
 
 // vercelObjects carries modification times with no storage classes.
