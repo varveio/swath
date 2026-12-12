@@ -193,7 +193,7 @@ inventory, which `Close` closes; `view.Open(d)` takes a `Dataset` the caller ope
 refuse a dataset of versions, whose keys repeat, and one whose manifest records no scope, with
 `listing.ErrUnsupported`. `Page` is SeekParquet's delimited `List`, with opaque tokens bound to the manifest
 digest (that of the dataset's `manifest.json`, `initial_manifest_sha256`, on a later snapshot, so a token continues
-by key from one snapshot to a later one) and the prefix; `Lookup` reads the key's row; `Walk` is a range scan, in parallel shards unless `Workers` is 1;
+by key from one snapshot to a later one) and the prefix; `Lookup` reads the key's row; `Walk` is a range scan, in parallel shards unless `Workers` is 1, handing each shard's batches to `emit` from its own worker when the request sets `ConcurrentEmit`;
 `Scan` is a page of that walk in the dataset's key order, unsigned byte order of the raw keys: SeekParquet's `Rows`
 over the prefix's span from the first key after `After`, or past every key that begins with it with `AfterSubtree`,
 so that a page costs one seek and `Limit` rows and one more however far into the prefix it starts (a page that finds no entry in a local directory also looks the directory up). Its `Next` is the
@@ -206,7 +206,8 @@ totals by storage class, by size band (how many entries and bytes lie in each ba
 which recombine to the target's totals. A byte total is nil when a counted entry lacks its value or the sum
 overflows; beside it, `KnownBytes` and `KnownAllocatedBytes` add the values the entries have, `SizeMissing` and
 `AllocatedMissing` count the entries without one, and `BytesOverflow` and `AllocatedOverflow` tell an overflow from a
-missing value. A local inventory has no storage class. A walk or summary sets no limit: a caller stops it by cancelling
+missing value. `SummaryOptions.OmitNewest` leaves every `Newest` nil, and the fold then reads no modification time.
+A local inventory has no storage class. A walk or summary sets no limit: a caller stops it by cancelling
 its context. An object store's prefix may be any key prefix; a local one is empty or a
 directory key, and a local inventory has no row for its root.
 
