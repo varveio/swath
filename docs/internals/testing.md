@@ -34,6 +34,7 @@ workflows are in `.github/workflows/`. The one required check is `ci.yml` `ci-ga
 | Stress repeats | one test or pattern repeated N times on a chosen OS, race setting and `GOMAXPROCS` | dispatch only | input: ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest | `go-stress.yml` `stress` |
 | S3 listing contract, local stores | `swath-s3check run --costly --junit` (a versioned bucket where the store versions) against MinIO, SILO, SeaweedFS, versitygw, LocalStack 3.8 and 4.14.0, moto, s3proxy and Garage in Docker, images pinned by digest (`scripts/ci/s3check-local.sh`), with `--expect` and the store's expectations file (`scripts/ci/s3check-expect/STORE.expect`) where it has one: a job fails when a check's outcome differs from its expectation (exit 1), on a check that could not finish or a cleanup not finished (exit 2), or a store not set up (3); a store without an expectations file passes on 0 or 1 | a pull request that changes the checker, the script, the expectations or the workflow (every store); dispatch (`stores`: all or one) | ubuntu-latest | `s3check-local.yml` `s3check (STORE)` |
 | GCS emulator checks | `SWATH_GCS_EMULATOR=http://127.0.0.1:4443 go test -race -v -run 'TestGCSEmulator' ./objfile/gcs ./objfile/remote ./internal/source/gcs/client` against `fsouza/fake-gcs-server` (pinned by digest) in Docker: metadata, `alt=media` reads, `CreateOnly` multipart and resumable uploads, conditional deletes, `STORAGE_EMULATOR_HOST` routing, and listing | pull requests and `main` pushes changing `objfile/gcs/`, `objfile/remote/`, `objfile/internal/ranged/`, `internal/source/gcs/`, or the workflow; dispatch | ubuntu-latest | `gcs-emulator.yml` `fake-gcs-server` |
+| HDFS emulator checks | `SWATH_HDFS_EMULATOR=DIR go test -race -v -run 'TestHDFSEmulator' ./internal/source/hdfs/... ./internal/cli` on the fixtures `scripts/ci/hdfs-local.sh DIR` writes from a throwaway Hadoop 3.4.3 in Docker (pinned by digest, linux/amd64 only): for the plain, compressed, parallel and erasure-coded NameNode variants, the fsimage, its `hdfs oiv` output and the live NameNode's WebHDFS listing at the same quiesced state; the step fails when no `TestHDFSEmulator` test passed | pull requests and `main` pushes changing `internal/source/hdfs/`, `internal/cli/hdfs*.go`, `scripts/ci/hdfs-local.sh`, or the workflow; dispatch | ubuntu-latest | `hdfs-emulator.yml` `hdfs-emulator` |
 | Opt-in Go tiers | full-scale laws, fuzzing, replay load, the durable spill campaign, `verify.py`, the replay oracle against Java | manual only | a contributor's or a benchmark host | none ([opt-in tiers](#opt-in-tiers)) |
 | Live buckets and benchmark sweeps | behavior and performance on real providers | manual only, never scheduled | cloud batch hosts | none ([live runs](#live-runs)) |
 | Script self-tests | the OSV image policy's self-test, the provider-conformance tools' tests and the replay benchmark runners' tests | PR, main, dispatch | ubuntu-latest | `ci.yml` `scripts` |
@@ -596,7 +597,7 @@ Each test's arms are in the [invariant table](#invariant-tests) and the [§6 cov
 ## Opt-in tiers
 
 Each gate is an environment variable a test reads; without it the test runs a smaller arm or skips. CI sets
-only the two named.
+only the three with a workflow or job in the last column.
 
 | Gate | Enables | Where | CI |
 |---|---|---|---|
@@ -606,6 +607,7 @@ only the two named.
 | `SWATH_REPLAY_LOAD=1` | the replay server's load tests (`TestLoad*`) | `internal/replay/server` | never |
 | `SWATH_REPLAY_JAVA=PATH` | the differential tests against the Java replay server | `bench/replaydiff` | never |
 | `SWATH_MINIO_ENDPOINT`, `SWATH_CORPUS_ENDPOINT` | the durable spill campaign | `command` | never |
+| `SWATH_HDFS_EMULATOR=DIR` | the `TestHDFSEmulator` tests, on the fixture directory `scripts/ci/hdfs-local.sh DIR` writes (one subdirectory a variant) | `internal/source/hdfs`, `internal/cli` | `hdfs-emulator.yml` |
 | `SWATH_GROWTH=1` | the 10,000-part arm of `TestPartCountGrowth` | `internal/inventory` | never |
 | `SWATH_VERIFY_DIR=DIR` | `TestVerifyThroughput` | `internal/inventory` | never |
 | `SWATH_WINDOWS_MEASURE=1` | `TestMeasureAllocationSize`, which logs what a Windows directory listing says of each file's space on disk against a call per file ([measurements](measurements.md#space-on-disk-in-a-windows-directory-listing-2026-11-25)); Windows | `internal/source/localfs` | never |

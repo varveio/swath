@@ -1,0 +1,57 @@
+name: HDFS emulator checks
+
+# Exercises Swath's offline HDFS provider (internal/source/hdfs, internal/cli/hdfs.go) against
+# fixtures from a real, throwaway Hadoop 3.4.3 in Docker (scripts/ci/hdfs-local.sh, the image pinned
+# by digest, linux/amd64 only): for each of four NameNode variants (plain, compressed, parallel,
+# erasure coding) the fsimage, its hdfs oiv output and the live NameNode's WebHDFS listing taken at
+# the same quiesced state. The TestHDFSEmulator tests read those fixtures from the directory
+# SWATH_HDFS_EMULATOR names and skip without it, so the step fails when none of them passed.
+
+on:
+  pull_request:
+    paths:
+      - internal/source/hdfs/**
+      - internal/cli/hdfs*.go
+      - scripts/ci/hdfs-local.sh
+      - .github/workflows/hdfs-emulator.yml
+  push:
+    branches: [main]
+    paths:
+      - internal/source/hdfs/**
+      - internal/cli/hdfs*.go
+      - scripts/ci/hdfs-local.sh
+      - .github/workflows/hdfs-emulator.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hdfs-emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hdfs-emulator:
+    name: Hadoop 3.4.3
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go (version from go.mod)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Write the fixtures from a Hadoop cluster
+        run: ./scripts/ci/hdfs-local.sh "$RUNNER_TEMP/hdfs"
+
+      - name: Run HDFS emulator tests against the fixtures
+        run: |
+          set -euo pipefail
+          SWATH_HDFS_EMULATOR="$RUNNER_TEMP/hdfs" go test -race -v -run 'TestHDFSEmulator' ./internal/source/hdfs/... ./internal/cli | tee "$RUNNER_TEMP/hdfs-test.out"
+          # A test that skips, or a pattern that matches nothing, exits 0.
+          grep -q '^--- PASS: TestHDFSEmulator' "$RUNNER_TEMP/hdfs-test.out" || { echo "::error::no TestHDFSEmulator test passed: all skipped or none matched"; exit 1; }
