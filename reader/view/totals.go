@@ -114,6 +114,7 @@ func objectFold(rows rowShape, opts listing.SummaryOptions) seekparquet.Fold[tal
 					return err
 				}
 			}
+			var at cursor
 			for i := range b.Len() {
 				if rows.sizeRequired && size.IsNull(i) {
 					return &reader.SemanticError{Kind: reader.KindRow, Column: "size", Err: errors.New("null in a required column")}
@@ -128,7 +129,7 @@ func objectFold(rows rowShape, opts listing.SummaryOptions) seekparquet.Fold[tal
 				if classSlot >= 0 && !class.IsNull(i) {
 					it.class, it.classed = class.Bytes(i), true
 				}
-				acc.add(it, bounds)
+				at.add(acc, &it, bounds)
 			}
 			return nil
 		}, Merge: merge}
@@ -162,6 +163,7 @@ func localFold(sel selection, opts listing.SummaryOptions) seekparquet.Fold[tall
 				return err
 			}
 
+			var at cursor
 			for i := range b.Len() {
 				if !sel.counts(localKinds[string(kind.Bytes(i))]) {
 					continue
@@ -170,7 +172,7 @@ func localFold(sel selection, opts listing.SummaryOptions) seekparquet.Fold[tall
 				if !opts.OmitNewest {
 					it.modified = int64Of(modified, i)
 				}
-				acc.add(it, opts.Split.SizeBounds)
+				at.add(acc, &it, opts.Split.SizeBounds)
 			}
 			return nil
 		},

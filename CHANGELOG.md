@@ -7,7 +7,7 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
-- `listing.WalkRequest.ConcurrentEmit` lets an inventory's parallel walk call `emit` from its scanning workers,
+- `listing.WalkRequest.ConcurrentEmit` (experimental) lets an inventory's parallel walk call `emit` from its scanning workers,
   several at a time, so a caller can work on each batch in place instead of copying it out on one goroutine. Each
   batch is still valid only until its call returns, and batches still come in no order. After a call returns an
   error the walk stops calling `emit`, though calls already under way, or starting at that moment, still run, and
@@ -22,6 +22,8 @@ Notable changes per release. The human summary of the current release is in the
 - Built with Go 1.27.5 and `golang.org/x/net` 0.64.0, which fix GO-2026-7037, GO-2026-7038, GO-2026-7039,
   GO-2026-7049, GO-2026-7051 and GO-2026-7052 (excessive allocation or CPU in `net/http` media type, multipart
   and IDNA handling).
+- An inventory's `Summarize` counts a row in the group of the row before it without comparing storage-class names
+  when the two rows hold the same class bytes, and places a size among a few bounds by counting them.
 
 ## 0.5.0
 
