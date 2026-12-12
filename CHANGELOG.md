@@ -14,6 +14,12 @@ Notable changes per release. The human summary of the current release is in the
   `Walk` returns the first error unchanged. A panic in `emit` is on a goroutine of the walk, where the caller cannot recover it. A live source and
   a walk of one worker ignore it.
 
+### Changed
+
+- Built with Go 1.27.5 and `golang.org/x/net` 0.64.0, which fix GO-2026-7037, GO-2026-7038, GO-2026-7039,
+  GO-2026-7049, GO-2026-7051 and GO-2026-7052 (excessive allocation or CPU in `net/http` media type, multipart
+  and IDNA handling).
+
 ## 0.5.0
 
 ### Added
