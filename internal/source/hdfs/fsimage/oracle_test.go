@@ -174,10 +174,17 @@ func must(t *testing.T, err error) {
 	}
 }
 
-// oivString renders raw bytes as OIV does: ByteString.toStringUtf8 (an
-// invalid byte becomes U+FFFD) and XMLUtils.mangleXmlString (control
-// characters, U+FFFE, U+FFFF and the backslash become \XXXX;).
+// oivString renders raw bytes as OIV's XML reads back: ByteString.toStringUtf8
+// (an invalid byte becomes U+FFFD), XMLUtils.mangleXmlString (control
+// characters but tab, LF and CR, U+FFFE, U+FFFF and the backslash become
+// \XXXX;), and the XML parser's end-of-line handling (CR LF and a lone CR
+// read as LF).
 func oivString(b []byte) string {
+	s := oivMangle(b)
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
+}
+
+func oivMangle(b []byte) string {
 	var s strings.Builder
 	for len(b) > 0 {
 		r, n := utf8.DecodeRune(b)
