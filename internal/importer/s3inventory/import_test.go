@@ -526,11 +526,11 @@ func TestStreamWidespread(t *testing.T) {
 		t.Fatal("the failed stream committed")
 	}
 	bin := needDuckDB(t)
-	out, rep, err := importInto(t, src, Options{DuckDB: bin, Ranges: 4})
+	out, rep, err := importInto(t, src, Options{DuckDB: bin})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.ModeUsed != ModeRange || rep.Fallback == "" || rep.Range == nil || rep.Range.Ranges != 4 {
+	if rep.ModeUsed != ModeRange || rep.Fallback == "" || rep.Range == nil || rep.Range.Splitters == 0 || rep.Range.Ranges != rep.Range.Splitters+1 {
 		t.Fatalf("report %+v", rep)
 	}
 	if got := keysOf(scan(t, out)); !slices.Equal(got, keys) {
@@ -559,7 +559,7 @@ func needDuckDB(t *testing.T) string {
 	return bin
 }
 
-// TestModes: range and direct give the stream mode's dataset, row for row,
+// TestModes: the range mode gives the auto mode's dataset, row for row,
 // for versions too.
 func TestModes(t *testing.T) {
 	bin := needDuckDB(t)
@@ -588,8 +588,8 @@ func TestModes(t *testing.T) {
 	}
 	for _, versions := range []bool{false, true} {
 		var want []string
-		for _, mode := range []string{ModeAuto, ModeRange, ModeDirect} {
-			out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: bin, AllVersions: versions, Ranges: 3})
+		for _, mode := range []string{ModeAuto, ModeRange} {
+			out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: bin, AllVersions: versions})
 			if err != nil {
 				t.Fatalf("%s (versions %v): %v", mode, versions, err)
 			}
@@ -619,11 +619,13 @@ func TestSeedFrom(t *testing.T) {
 	if rep.Cuts != "written" {
 		t.Fatalf("cuts %s", rep.Cuts)
 	}
-	out, rep, err := importInto(t, src, Options{Mode: ModeRange, DuckDB: bin, SeedFrom: first, Ranges: 4})
+	out, rep, err := importInto(t, src, Options{Mode: ModeRange, DuckDB: bin, SeedFrom: first})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Range.SplitterSource != "seed" || rep.Range.SeedCutsFile != "read" || rep.Range.Splitters != 3 {
+	// The seed has 7 cuts, fewer than the ranges an import cuts: each is a
+	// splitter but its last, the dataset's last key.
+	if rep.Range.SplitterSource != "seed" || rep.Range.SeedCutsFile != "read" || rep.Range.Splitters != 6 {
 		t.Fatalf("range %+v", rep.Range)
 	}
 	if got := keysOf(scan(t, out)); !slices.Equal(got, keys) {
@@ -669,12 +671,12 @@ func TestSortOverlapsEncoding(t *testing.T) {
 		}
 		return nil
 	})()
-	out, rep, err := importInto(t, src, Options{Mode: ModeRange, DuckDB: bin, Ranges: 4, Common: importer.Common{Destination: importer.Destination{Scratch: scratch}, Workers: 2}})
+	out, rep, err := importInto(t, src, Options{Mode: ModeRange, DuckDB: bin, Common: importer.Common{Destination: importer.Destination{Scratch: scratch}, Workers: 2}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Range.Ranges != 4 || rep.Range.SortJobs != 1 || sorts != 4 {
-		t.Fatalf("range %+v, %d sorts; want 4 ranges sorted by one job", rep.Range, sorts)
+	if rep.Range.Ranges < 2 || rep.Range.SortJobs != 1 || sorts != rep.Range.Ranges {
+		t.Fatalf("range %+v, %d sorts; want its ranges sorted by one job, one after another", rep.Range, sorts)
 	}
 	if len(problems) > 0 {
 		t.Fatal(strings.Join(problems, "\n"))
@@ -870,8 +872,8 @@ func TestEmptyInventory(t *testing.T) {
 	src := writeInventory(t, t.TempDir(), currentCols)
 	for _, mode := range Modes {
 		t.Run(mode, func(t *testing.T) {
-			// A duckdb that is not there: the range and direct modes
-			// have nothing to sort.
+			// A duckdb that is not there: the range mode has nothing
+			// to sort.
 			out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: filepath.Join(t.TempDir(), "no-duckdb")})
 			if err != nil {
 				t.Fatal(err)

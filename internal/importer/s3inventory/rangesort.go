@@ -29,9 +29,10 @@ import (
 // quantiles), one streaming pass routes every row to its range's files,
 // and the ranges are sorted at once, a few duckdb processes at a time,
 // each into an LZ4 Parquet file the encoders read back as it lands. A range
-// holds every row of a key, so a key's versions are never split. The
-// direct path is one range sorted from the inventory itself: no routing
-// pass. (importer.Duck.Partition names a range's files by bucket_id.)
+// holds every row of a key, so a key's versions are never split. With no
+// splitter (no row sampled, or a seed with no rows) the inventory itself is
+// the one range: no routing pass. (importer.Duck.Partition names a range's
+// files by bucket_id.)
 
 // duckBudget is the memory the duckdb processes of an import are given in
 // all, shared by those running at once; past it they spill to the scratch
@@ -42,11 +43,12 @@ const duckBudget = 4 << 30
 // files the routing pass holds open.
 const maxRanges = 256
 
-// RangeStats account the range and direct paths.
+// RangeStats account the range path.
 type RangeStats struct {
 	Ranges int `json:"ranges"`
 	// Splitters is the range boundaries used, from SplitterSource:
-	// "seed" (--seed-from's cuts), "sample" (a 1% sample), or "none".
+	// "seed" (--seed-from's cuts), "sample" (a 1% sample), or "none" (the
+	// import failed before they were chosen).
 	Splitters      int    `json:"splitters"`
 	SplitterSource string `json:"splitter_source"`
 	SeedCutsFile   string `json:"seed_cuts_file,omitempty"` // read, absent or refused
@@ -63,9 +65,8 @@ type RangeStats struct {
 	SortMs     int64 `json:"sort_encode_ms"`
 }
 
-// sortByRange converts the inventory by the range path (direct: one
-// range, no routing pass).
-func (im *job) sortByRange(ctx context.Context, direct bool) ([]*run, *RangeStats, error) {
+// sortByRange converts the inventory by the range path.
+func (im *job) sortByRange(ctx context.Context) ([]*run, *RangeStats, error) {
 	st := &RangeStats{SplitterSource: "none"}
 	d, err := im.duckdb(ctx)
 	if err != nil {
@@ -86,22 +87,18 @@ func (im *job) sortByRange(ctx context.Context, direct bool) ([]*run, *RangeStat
 
 	var splitters []string
 	t := time.Now()
-	if !direct {
-		n := im.rangeCount()
-		switch {
-		case n <= 1:
-		case im.opt.SeedFrom != "":
-			cuts, file, err := inventory.DatasetCuts(im.opt.SeedFrom, source.Locator{Kind: "s3", Root: "s3://" + im.inv.Bucket, Container: im.inv.Bucket})
-			if err != nil {
-				return nil, st, fmt.Errorf("--seed-from %s: %w", registry.RedactPlace(im.opt.SeedFrom), err)
-			}
-			splitters, st.SplitterSource, st.SeedCutsFile = importer.SeedSplitters(cuts, n), "seed", file
-		default:
-			if splitters, err = d.Sample(ctx, whole, src, n); err != nil {
-				return nil, st, err
-			}
-			st.SplitterSource = "sample"
+	n := im.rangeCount()
+	if im.opt.SeedFrom != "" {
+		cuts, file, err := inventory.DatasetCuts(im.opt.SeedFrom, source.Locator{Kind: "s3", Root: "s3://" + im.inv.Bucket, Container: im.inv.Bucket})
+		if err != nil {
+			return nil, st, fmt.Errorf("--seed-from %s: %w", registry.RedactPlace(im.opt.SeedFrom), err)
 		}
+		splitters, st.SplitterSource, st.SeedCutsFile = importer.SeedSplitters(cuts, n), "seed", file
+	} else {
+		if splitters, err = d.Sample(ctx, whole, src, n); err != nil {
+			return nil, st, err
+		}
+		st.SplitterSource = "sample"
 	}
 	st.SplitMs = time.Since(t).Milliseconds()
 	st.Splitters, st.Ranges = len(splitters), len(splitters)+1
@@ -275,12 +272,9 @@ func nonEmpty(runs []*run) []*run {
 	return out
 }
 
-// rangeCount is --ranges, or by the inventory's size: one per 256 MiB of
-// input, at least 16, at most maxRanges.
+// rangeCount is the key ranges, by the inventory's size: one per 256 MiB
+// of input, at least 16, at most maxRanges.
 func (im *job) rangeCount() int {
-	if n := im.opt.Ranges; n > 0 {
-		return min(n, maxRanges)
-	}
 	return min(maxRanges, max(16, int(im.inv.Bytes()>>28)+1))
 }
 

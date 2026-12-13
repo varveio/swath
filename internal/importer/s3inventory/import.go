@@ -42,11 +42,10 @@ const (
 	ModeAuto   = "auto"
 	ModeStream = "stream"
 	ModeRange  = "range"
-	ModeDirect = "direct"
 )
 
 // Modes are the modes Options.Mode takes.
-var Modes = []string{ModeAuto, ModeStream, ModeRange, ModeDirect}
+var Modes = []string{ModeAuto, ModeStream, ModeRange}
 
 // Options configure an import: the shared ones (importer.Common: the
 // output, the dataset's scope, workers, part size, progress) and the
@@ -60,7 +59,6 @@ type Options struct {
 	AllVersions bool
 	Mode        string // ModeAuto when ""
 	SeedFrom    string // a prior dataset of the bucket: the range path's splitters
-	Ranges      int    // the range path's key ranges (0: by input size)
 	DuckDB      string // the duckdb command (default "duckdb" on PATH)
 	Read        SourceOptions
 }
@@ -201,9 +199,9 @@ func (opt *Options) check() error {
 	switch {
 	case !isMode(opt.Mode):
 		return fmt.Errorf("--mode %q: want one of %s", opt.Mode, strings.Join(Modes, ", "))
-	case opt.Workers < 0, opt.PartSize < 0, opt.Ranges < 0:
-		return errors.New("--workers, --part-size and --ranges cannot be negative")
-	case opt.SeedFrom != "" && opt.Mode != ModeRange && opt.Mode != ModeAuto:
+	case opt.Workers < 0, opt.PartSize < 0:
+		return errors.New("--workers and --part-size cannot be negative")
+	case opt.SeedFrom != "" && opt.Mode == ModeStream:
 		return fmt.Errorf("--seed-from: --mode %s does not route by range", opt.Mode)
 	case opt.Read.Anonymous && opt.Read.Profile != "":
 		return source.AnonymousConflict("--s3-profile")
@@ -261,7 +259,7 @@ func (im *job) convert(ctx context.Context) ([]*run, error) {
 		mode = ModeRange
 	}
 	im.rep.ModeUsed = mode
-	runs, st, err := im.sortByRange(ctx, mode == ModeDirect)
+	runs, st, err := im.sortByRange(ctx)
 	im.rep.Range = st
 	return runs, err
 }

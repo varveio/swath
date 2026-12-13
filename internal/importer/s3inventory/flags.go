@@ -28,7 +28,7 @@ var Kind = importer.Kind{
 		About:   "Convert an AWS S3 Inventory report into a sorted Parquet dataset of the bucket, as a listing writes it, without listing the bucket. SOURCE is the report's manifest.json (or its directory), local or s3://BUCKET/PATH; OUT a dataset directory or a bucket prefix.",
 		Detail: "The report (CSV, Parquet or ORC) becomes the bucket's current objects (s3-objects/v1), or every version with --all-versions (s3-versions/v1), " +
 			"with the inventory's own fields (replication, encryption, object lock, tiering) as extra columns. " +
-			"The stream mode reads every file at once and repairs order locally; the range and direct modes sort with the duckdb command line (ORC always needs it, with its orc extension). " +
+			"The stream mode reads every file at once and repairs order locally; the range mode sorts with the duckdb command line (ORC always needs it, with its orc extension). " +
 			"The manifest records the report it was made from, not a listing time.",
 		Prefix: "A key prefix (logs/): the dataset holds the report's keys that start with it, and the manifest records it as the scope. Every entry is checked, also one outside it.",
 		Examples: []string{
@@ -60,13 +60,11 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 	cli.Define(f, cli.Flag{Name: "mode", Value: cli.Text(&o.Mode), Metavar: strings.Join(Modes, "|"), Default: ModeAuto, Group: g,
 		Usage: "how rows are put in order: auto streams, and sorts by range when it must",
 		Long: "stream reads every file at once and repairs local disorder (a file out of order, files overlapping at a seam); it fails where disorder is widespread, which auto then sorts by range. " +
-			"range sorts with duckdb in key ranges, direct in one sort. ORC is read through duckdb in every mode."})
+			"range sorts with duckdb in key ranges. ORC is read through duckdb in every mode."})
 	cli.Define(f, cli.Flag{Name: "seed-from", Value: cli.Text(&o.SeedFrom), Metavar: "PATH", Group: g,
 		Usage: "the range mode's key ranges from a dataset of the bucket (its cuts.txt), not a sample"})
-	cli.Define(f, cli.Flag{Name: "ranges", Value: cli.Count(&o.Ranges, 1), Metavar: "N", Group: g,
-		Usage: "the range mode's key ranges (default: by the report's size, at least 16)"})
 	cli.Define(f, cli.Flag{Name: "duckdb", Value: cli.Text(&o.DuckDB), Metavar: "COMMAND", Default: "duckdb", Group: g,
-		Usage: "the duckdb command line (1.5 or later) the range, direct and ORC paths run"})
+		Usage: "the duckdb command line (1.5 or later) the range and ORC paths run"})
 	return func(ctx context.Context, source string, c importer.Common) (importer.Report, error) {
 		o.Source, o.Common = source, c
 		return Run(ctx, o)

@@ -4,9 +4,9 @@
 // Package importer holds what swath import needs whatever the kind of
 // SOURCE it converts into a Swath dataset: the Kind every kind of SOURCE
 // is described by, the flags all kinds share (Common), publication, the
-// duckdb command line runner the range and direct paths sort with, the
-// stream path's overlap rules, the splitters a prior dataset's cuts give,
-// and the errors and report fields every kind shares.
+// duckdb command line runner the range path sorts with, the stream path's
+// overlap rules, the splitters a prior dataset's cuts give, and the errors
+// and report fields every kind shares.
 //
 // Each kind is a package below, named as its command word without the
 // hyphen (internal/importer/s3inventory: swath import s3-inventory), that

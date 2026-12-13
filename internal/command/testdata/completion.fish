@@ -155,10 +155,9 @@ complete -c swath -n '__swath_cmd "resume"' -l verify-ssl -d 'undo a recorded --
 complete -c swath -n '__swath_cmd "resume"' -l adaptive-limit -d 'undo a recorded --no-adaptive-limit'
 complete -c swath -n '__swath_cmd "resume"' -l no-adaptive-limit-slow-start -d 'undo a recorded --adaptive-limit-slow-start'
 complete -c swath -n '__swath_cmd "show"' -l journal -d 'dump the journal\'s header and records as JSON lines'
-complete -c swath -n '__swath_cmd "import s3-inventory"' -l duckdb -x -d 'the duckdb command line (1.5 or later) the range, direct and ORC paths run'
-complete -c swath -n '__swath_cmd "import s3-inventory"' -l mode -x -a 'auto stream range direct' -d 'how rows are put in order: auto streams, and sorts by range when it must'
+complete -c swath -n '__swath_cmd "import s3-inventory"' -l duckdb -x -d 'the duckdb command line (1.5 or later) the range and ORC paths run'
+complete -c swath -n '__swath_cmd "import s3-inventory"' -l mode -x -a 'auto stream range' -d 'how rows are put in order: auto streams, and sorts by range when it must'
 complete -c swath -n '__swath_cmd "import s3-inventory"' -l prefix -x -d 'only the keys under PREFIX (default: everything the source holds)'
-complete -c swath -n '__swath_cmd "import s3-inventory"' -l ranges -x -d 'the range mode\'s key ranges (default: by the report\'s size, at least 16)'
 complete -c swath -n '__swath_cmd "import s3-inventory"' -l scratch -r -a '(__fish_complete_directories)' -d 'where temporary files go (default: in the output\'s workspace, or the system\'s for a bucket -o)'
 
 complete -c swath -n '__swath_cmd "list"' -a 'az:// gs:// s3:// vercel://'

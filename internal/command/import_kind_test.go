@@ -100,6 +100,8 @@ func TestImportKindUsage(t *testing.T) {
 		want string
 	}{
 		{"s3-inventory", []string{src, "--mode", "bogus"}, `--mode "bogus"`},
+		{"s3-inventory", []string{src, "--mode", "direct"}, `--mode "direct"`},
+		{"s3-inventory", []string{src, "--ranges", "4"}, "--ranges"},
 		{"s3-inventory", []string{src, "--mode", "stream", "--seed-from", src}, "--seed-from"},
 		{"s3-inventory", []string{"s3://inv/manifest.json", "--anonymous", "--s3-profile", "p"}, "--anonymous excludes --s3-profile"},
 		{"s3-inventory", []string{"gs://inv/manifest.json"}, "gs://inv/manifest.json"},
@@ -178,8 +180,9 @@ func TestImportHelpGroups(t *testing.T) {
 	}
 }
 
-// TestImportRanges: --ranges cuts the range mode's key ranges, which the
-// report counts as range.ranges; no member says buckets for them.
+// TestImportRanges: the report counts the range mode's key ranges as
+// range.ranges, one more than its splitters; no member says buckets for
+// them.
 func TestImportRanges(t *testing.T) {
 	bin := os.Getenv("SWATH_TEST_DUCKDB")
 	if bin == "" {
@@ -199,7 +202,7 @@ func TestImportRanges(t *testing.T) {
 	src := csvInventory(t, lines...)
 	var stdout bytes.Buffer
 	err := dispatch(context.Background(), []string{"import", "s3-inventory", src, "-o", filepath.Join(t.TempDir(), "ds"), "-q", "--duckdb", bin,
-		"--mode", "range", "--ranges", "2", "--report", "-"}, &stdout)
+		"--mode", "range", "--report", "-"}, &stdout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,8 +212,9 @@ func TestImportRanges(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := rep.Range["buckets"]; ok || rep.Range["ranges"] != float64(2) {
-		t.Fatalf("range %v, want 2 ranges", rep.Range)
+	splitters, _ := rep.Range["splitters"].(float64)
+	if _, ok := rep.Range["buckets"]; ok || splitters == 0 || rep.Range["ranges"] != splitters+1 {
+		t.Fatalf("range %v, want its splitters' ranges", rep.Range)
 	}
 }
 

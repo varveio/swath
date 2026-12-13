@@ -408,10 +408,10 @@ _swath_import_s3-inventory() {
         '--all-versions[every version and delete marker (s3-versions/v1), not the current objects]' \
         '--anonymous[read an s3:// SOURCE unsigned (a public bucket)]' \
         '--color=[color progress, closing lines, the help and du'\''s view]:value:(auto always never)' \
-        '--duckdb=[the duckdb command line (1.5 or later) the range, direct and ORC paths run]:COMMAND: ' \
+        '--duckdb=[the duckdb command line (1.5 or later) the range and ORC paths run]:COMMAND: ' \
         '--endpoint-url=[an S3-compatible endpoint for an s3:// SOURCE (path-style)]:URL: ' \
         '--log-format=[stderr as text, or json: one JSON object per line]:value:(text json)' \
-        '--mode=[how rows are put in order: auto streams, and sorts by range when it must]:value:(auto stream range direct)' \
+        '--mode=[how rows are put in order: auto streams, and sorts by range when it must]:value:(auto stream range)' \
         '(-o --output)'{-o+,--output=}'[the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)]:PATH:_files' \
         '--output-azure-sas-token=[a shared access signature for an Azure -o]:TOKEN: ' \
         '--output-endpoint-url=[the endpoint of a bucket -o (default: the provider'\''s)]:URL: ' \
@@ -422,7 +422,6 @@ _swath_import_s3-inventory() {
         '--part-size=[the encoded size a part is cut at]:SIZE: ' \
         '--prefix=[only the keys under PREFIX (default: everything the source holds)]:PREFIX: ' \
         '(-q --quiet)'{-q,--quiet}'[no warnings, no automatic progress or closing lines (-qq: no errors)]' \
-        '--ranges=[the range mode'\''s key ranges (default: by the report'\''s size, at least 16)]:N: ' \
         '--report=[write the import'\''s JSON report to FILE (- for stdout)]:FILE:_files' \
         '--s3-profile=[the shared config profile to take credentials and region from]:NAME: ' \
         '--s3-region=[the region of an s3:// SOURCE'\''s bucket]:NAME: ' \

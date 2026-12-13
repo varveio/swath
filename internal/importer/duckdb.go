@@ -19,8 +19,8 @@ import (
 	"time"
 )
 
-// ErrDuckDB marks a step that needs the duckdb command line (a range or
-// direct sort, an ORC inventory) when it cannot run: missing, too old, or
+// ErrDuckDB marks a step that needs the duckdb command line (a range
+// sort, an ORC inventory) when it cannot run: missing, too old, or
 // without the ORC extension.
 var ErrDuckDB = errors.New("duckdb")
 
