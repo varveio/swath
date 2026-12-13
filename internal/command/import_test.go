@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -183,7 +184,7 @@ func TestImportKindRequired(t *testing.T) {
 		{[]string{"import"}, "swath import takes a kind: s3-inventory"},
 		{[]string{"import", "-o", out, "s3-inventory", src}, "swath import takes a kind: s3-inventory"},
 		{[]string{"import", "s3_inventory", src, "-o", out}, `unknown kind "s3_inventory": swath import takes s3-inventory`},
-		{[]string{"import", src, "-o", out}, `unknown kind "` + src + `": swath import takes s3-inventory`},
+		{[]string{"import", src, "-o", out}, fmt.Sprintf("unknown kind %q: swath import takes s3-inventory", src)},
 		{[]string{"import", "s3://user:secret@bkt/manifest.json", "-o", out}, "swath import takes s3-inventory"},
 	} {
 		err := dispatch(context.Background(), c.args, &bytes.Buffer{})
