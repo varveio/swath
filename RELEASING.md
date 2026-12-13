@@ -362,7 +362,7 @@ The image signatures are stored in the Sigstore bundle format, which cosign read
 cosign 2.x verifies the `SHA256SUMS` bundle but reports no signatures on the images.
 
 ```sh
-TAG=v0.5.0
+TAG=v0.6.0
 IDENTITY="https://github.com/varveio/swath/.github/workflows/release.yml@refs/tags/${TAG}"
 ISSUER=https://token.actions.githubusercontent.com
 
@@ -383,12 +383,8 @@ cosign verify --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISS
 gh attestation verify oci://ghcr.io/varveio/swath@sha256:<digest> --repo varveio/swath --cert-identity "$IDENTITY"
 gh attestation verify oci://ghcr.io/varveio/swath-replay@sha256:<replay-digest> --repo varveio/swath --cert-identity "$IDENTITY"
 gh attestation verify SHA256SUMS --repo varveio/swath --cert-identity "$IDENTITY"
-gh attestation verify swath-0.5.0-linux-amd64.tar.gz --repo varveio/swath --cert-identity "$IDENTITY"
+gh attestation verify swath_linux_amd64.tar.gz --repo varveio/swath --cert-identity "$IDENTITY"
 ```
-
-Starting with `v0.6.0`, the archive names are versionless (`swath_linux_amd64.tar.gz`,
-`swath-tools_linux_amd64.tar.gz`, `swath.spdx.json`); update the example above and the user-facing
-install pages when `site/static/data/channel.json` moves to `0.6.0`.
 
 ### The macOS signature
 
