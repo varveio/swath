@@ -178,6 +178,10 @@ func (im *job) sortFile(ctx context.Context, i, encoders int) (*run, error) {
 	}
 	var all []Row
 	for {
+		if ctx.Err() != nil {
+			_ = rd.Close()
+			return nil, context.Cause(ctx)
+		}
 		rows, err := rd.Read()
 		if errors.Is(err, io.EOF) {
 			break

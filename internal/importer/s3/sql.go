@@ -71,11 +71,13 @@ func sourceSQL(inv *Inventory, files []string, gzipped bool, current *rules) str
 					c, importer.Refuse("'percent-encoding in key ' || "+c), importer.Refuse("'key is not UTF-8: ' || "+c))
 			}
 		case csv && k != kindString:
+			// Its shape, and a value of its type: 2023-02-30 has a time's
+			// shape, a number past int64 an integer's.
 			t := csvTypes[k]
+			ok := fmt.Sprintf("%s AND TRY_CAST(%s AS %s) IS NOT NULL", fmt.Sprintf(t.shape, c), c, t.typ)
 			e = fmt.Sprintf("CASE WHEN NULLIF(%[1]s, '') IS NULL THEN NULL WHEN %[2]s THEN CAST(%[1]s AS %[3]s) ELSE %[4]s END",
-				c, fmt.Sprintf(t.shape, c), t.typ, refuseValue(name, c))
-			malformed = append(malformed, fmt.Sprintf("WHEN NULLIF(%[1]s, '') IS NOT NULL AND NOT (%[2]s AND TRY_CAST(%[1]s AS %[3]s) IS NOT NULL) THEN %[4]s",
-				c, fmt.Sprintf(t.shape, c), t.typ, refuseValue(name, c)))
+				c, ok, t.typ, refuseValue(name, c))
+			malformed = append(malformed, fmt.Sprintf("WHEN NULLIF(%s, '') IS NOT NULL AND NOT (%s) THEN %s", c, ok, refuseValue(name, c)))
 		case k == kindTime: // a TIMESTAMP, read as it is: a cast would apply the session's time zone
 			e = c
 		case k == kindInt, k == kindBool:

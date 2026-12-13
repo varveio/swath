@@ -16,6 +16,7 @@
 package s3
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -30,6 +31,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
@@ -182,9 +185,9 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		rep.ExtraColumns = append(rep.ExtraColumns, c.Name)
 	}
 	if opt.Remote != nil {
-		return rep, im.toBucket(ctx, rs, start)
+		return rep, im.toBucket(ctx, rs)
 	}
-	return rep, im.toDir(ctx, rs, start)
+	return rep, im.toDir(ctx, rs)
 }
 
 func isMode(m string) bool {
@@ -348,7 +351,7 @@ func (im *job) stage(ctx context.Context, rs *remoteSource) error {
 // its output (its lock, Prepare's refusals); a replacement is built in
 // the directory's next dataset (dataset.NextDir) and installed by its
 // commit, so the dataset it replaces stays readable until then.
-func (im *job) toDir(ctx context.Context, rs *remoteSource, start time.Time) error {
+func (im *job) toDir(ctx context.Context, rs *remoteSource) error {
 	out := im.opt.Out
 	if _, err := dataset.Usable(out, "", im.schema.ID, im.opt.Overwrite); err != nil {
 		return fmt.Errorf("-o: %w", err)
@@ -373,7 +376,9 @@ func (im *job) toDir(ctx context.Context, rs *remoteSource, start time.Time) err
 			target, replacing = dataset.NextDir(out), true
 		}
 	}
-	if err := dataset.Prepare(target, "", im.schema.ID, false); err != nil {
+	// Not replacing a dataset, --overwrite still replaces what an
+	// interrupted run left in out.
+	if err := dataset.Prepare(target, "", im.schema.ID, im.opt.Overwrite && !replacing); err != nil {
 		return fmt.Errorf("-o: %w", err)
 	}
 	defer func() {
@@ -448,7 +453,7 @@ func (im *job) writeCuts(b []byte, err error, put func([]byte) error) string {
 // (dataset.PublishRemote); what this run uploaded is deleted when it does
 // not commit: after a lost race, all but what the winner's manifest names;
 // after a commit that may stand (dataset.ErrCommitUnresolved), nothing.
-func (im *job) toBucket(ctx context.Context, rs *remoteSource, start time.Time) error {
+func (im *job) toBucket(ctx context.Context, rs *remoteSource) error {
 	d, stats, closeFn, err := inventory.OpenRemote(ctx, im.opt.Remote)
 	if err != nil {
 		return fmt.Errorf("-o %s: %w", im.rep.Output, err)
@@ -507,12 +512,15 @@ func (im *job) toBucket(ctx context.Context, rs *remoteSource, start time.Time) 
 		if committed {
 			return
 		}
-		// Not committed, never to be: the parts this run created go.
+		// Not committed, never to be: the parts this run created go,
+		// within the destination's FinalizeTimeout, as a listing's do.
 		if l, err := dataset.ReadAllocations(root); err == nil {
-			dataset.DeleteOwned(context.WithoutCancel(ctx), d, l, keep)
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cmp.Or(im.opt.Remote.FinalizeTimeout, inventory.DefaultFinalizeTimeout))
+			defer cancel()
+			dataset.DeleteOwned(cctx, d, l, keep)
 		}
 	}()
-	rp := &dataset.RemoteParts{Ctx: ctx, Remote: d, Run: randomID(), Attempt: randomID()[:8], Alloc: alloc, Stats: stats}
+	rp := &dataset.RemoteParts{Remote: d, Run: randomID(), Attempt: randomID()[:8], Alloc: alloc, Stats: stats}
 	uploaded, err := upload(ctx, rp, parts, min(8, im.workers))
 	if err != nil {
 		return err
@@ -538,27 +546,25 @@ func (im *job) toBucket(ctx context.Context, rs *remoteSource, start time.Time) 
 }
 
 // upload uploads the local parts as the dataset's parts (part i under its
-// run's name for ordinal i), parallel at once.
+// run's name for ordinal i), parallel at once, with rp.Ctx the uploads'
+// context: the first to fail cancels the others, and its error is
+// upload's.
 func upload(ctx context.Context, rp *dataset.RemoteParts, parts []dataset.Part, parallel int) ([]dataset.Part, error) {
 	out := make([]dataset.Part, len(parts))
-	errs := make([]error, len(parts))
-	sem := make(chan struct{}, max(1, parallel))
-	var wg sync.WaitGroup
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(max(1, parallel))
+	rp.Ctx = gctx
 	for i, p := range parts {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			if ctx.Err() != nil {
-				errs[i] = context.Cause(ctx)
-				return
+		g.Go(func() error {
+			if gctx.Err() != nil {
+				return context.Cause(gctx)
 			}
-			out[i], errs[i] = uploadPart(rp, i, p)
-		}()
+			var err error
+			out[i], err = uploadPart(rp, i, p)
+			return err
+		})
 	}
-	wg.Wait()
-	return out, errors.Join(errs...)
+	return out, g.Wait()
 }
 
 func uploadPart(rp *dataset.RemoteParts, i int, p dataset.Part) (dataset.Part, error) {

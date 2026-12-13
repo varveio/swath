@@ -421,10 +421,10 @@ _swath_import() {
         '(-q --quiet)'{-q,--quiet}'[no warnings, no automatic progress or closing lines (-qq: no errors)]' \
         '--report=[write the import'\''s JSON report to FILE (- for stdout)]:FILE:_files' \
         '--s3-region=[the region of an s3:// SOURCE'\''s bucket (default: us-east-1)]:NAME: ' \
-        '--scratch=[where staged files and sort spill go (default: in the output'\''s workspace)]:DIR:_files -/' \
+        '--scratch=[where staged files and sort spill go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
         '--seed-from=[the range mode'\''s key ranges from a dataset of the bucket (its cuts.txt), not a sample]:PATH:_files' \
         '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
-        '(-j --workers)'{-j+,--workers=}'[files read, runs encoded and duckdb threads at once]:N: ' \
+        '(-j --workers)'{-j+,--workers=}'[files read, runs encoded and duckdb threads at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_source'
 }

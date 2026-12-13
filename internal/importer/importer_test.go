@@ -22,7 +22,7 @@ func TestOverlapping(t *testing.T) {
 	}{
 		{nil, nil},
 		{[]span{{"a", "b"}, {"c", "d"}}, nil},
-		{[]span{{"a", "c"}, {"c", "d"}}, [][]int{{0, 1}}},                            // touching: they share c
+		{[]span{{"a", "c"}, {"c", "d"}}, [][]int{{0, 1}}},                              // touching: they share c
 		{[]span{{"a", "z"}, {"b", "c"}, {"d", "e"}, {"zz", "zz"}}, [][]int{{0, 1, 2}}}, // a's z holds the group open
 		{[]span{{"a", "b"}, {"a", "c"}, {"d", "e"}, {"e", "f"}}, [][]int{{0, 1}, {2, 3}}},
 	} {

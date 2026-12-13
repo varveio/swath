@@ -49,11 +49,14 @@ func FindDuckDB(ctx context.Context, bin string) (*Duck, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s not found (install DuckDB %d.%d or later, or give --duckdb PATH): %v", ErrDuckDB, bin, minDuckDB[0], minDuckDB[1], err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	vctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, path, "--version")
+	cmd := exec.CommandContext(vctx, path, "--version")
 	procGroup(cmd)
 	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, context.Cause(ctx)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s --version: %v", ErrDuckDB, path, err)
 	}
@@ -146,8 +149,12 @@ var refused = ErrMalformed.Error() + ": "
 
 // Refuse is an SQL expression that fails the statement with what (an SQL
 // string expression): an inventory entry that cannot be imported, which
-// Run returns as ErrMalformed.
-func Refuse(what string) string { return "error(" + Quote(refused) + " || " + what + ")" }
+// Run returns as ErrMalformed. refused is built by concatenation, never
+// written whole in the SQL, so duckdb quoting the statement in another
+// error does not read as a check that failed.
+func Refuse(what string) string {
+	return "error(" + Quote(refused[:1]) + " || " + Quote(refused[1:]) + " || " + what + ")"
+}
 
 // capped keeps the first max bytes written to it.
 type capped struct {
@@ -166,6 +173,9 @@ func (c *capped) Write(p []byte) (int, error) {
 // it is not installed.
 func (d *Duck) CheckORC(ctx context.Context) error {
 	if _, err := d.Run(ctx, Session{Threads: 1, Memory: 256 << 20}, "LOAD orc;\nSELECT 1;\n"); err != nil {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
 		return fmt.Errorf("%w: an ORC inventory needs DuckDB's orc extension (%s -c \"INSTALL orc FROM community\"): %v", ErrDuckDB, d.Path, err)
 	}
 	d.orc = true
@@ -325,7 +335,7 @@ func (d *Duck) Partition(ctx context.Context, s Session, src string, splitters [
 	}
 	byBucket := map[int][]Copied{}
 	for _, c := range stats {
-		b, ok := bucketOf(c.Path)
+		b, ok := bucketOf(dir, c.Path)
 		if !ok {
 			return nil, fmt.Errorf("%w: partition wrote %s, outside any bucket", ErrDuckDB, c.Path)
 		}
@@ -334,34 +344,26 @@ func (d *Duck) Partition(ctx context.Context, s Session, src string, splitters [
 	return byBucket, nil
 }
 
-func bucketOf(path string) (int, bool) {
-	for _, seg := range strings.Split(filepath.ToSlash(path), "/") {
-		if v, ok := strings.CutPrefix(seg, "bucket_id="); ok {
-			n, err := strconv.Atoi(v)
-			return n, err == nil
-		}
+// bucketOf is the bucket of a file Partition wrote under dir: the
+// bucket_id=N directory directly below dir.
+func bucketOf(dir, path string) (int, bool) {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return 0, false
 	}
-	return 0, false
+	seg, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+	v, ok := strings.CutPrefix(seg, "bucket_id=")
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.Atoi(v)
+	return n, err == nil
 }
 
 // SortTo writes src's rows sorted by key bytes to the Parquet file out
 // (LZ4, read straight back by the encoder) and returns the rows written.
 func (d *Duck) SortTo(ctx context.Context, s Session, src, out string) (int64, error) {
-	s.Ordered = true
-	sql := fmt.Sprintf("COPY (SELECT * FROM (%s) ORDER BY %s) TO %s (FORMAT parquet, COMPRESSION lz4, ROW_GROUP_SIZE 65536, RETURN_STATS);\n", src, KeyBytes, Quote(out))
-	o, err := d.Run(ctx, s, sql)
-	if err != nil {
-		return 0, err
-	}
-	stats, err := parseStats(o)
-	if err != nil {
-		return 0, err
-	}
-	var n int64
-	for _, c := range stats {
-		n += c.Rows
-	}
-	return n, nil
+	return d.Transcode(ctx, s, fmt.Sprintf("SELECT * FROM (%s) ORDER BY %s", src, KeyBytes), out)
 }
 
 // Transcode writes src's rows, in their order, to the Parquet file out

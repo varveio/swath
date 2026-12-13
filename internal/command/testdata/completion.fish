@@ -158,7 +158,7 @@ complete -c swath -n '__swath_cmd "import"' -l buckets -x -d 'the range mode\'s 
 complete -c swath -n '__swath_cmd "import"' -l duckdb -x -d 'the duckdb command line (1.5 or later) the range, direct and ORC paths run'
 complete -c swath -n '__swath_cmd "import"' -l mode -x -a 'auto stream range direct' -d 'how rows are put in order: auto streams, and sorts by range when it must'
 complete -c swath -n '__swath_cmd "import"' -l prefix -x -d 'the report configuration\'s prefix filter: the dataset\'s scope'
-complete -c swath -n '__swath_cmd "import"' -l scratch -r -a '(__fish_complete_directories)' -d 'where staged files and sort spill go (default: in the output\'s workspace)'
+complete -c swath -n '__swath_cmd "import"' -l scratch -r -a '(__fish_complete_directories)' -d 'where staged files and sort spill go (default: in the output\'s workspace, or the system\'s for a bucket -o)'
 
 complete -c swath -n '__swath_cmd "list"' -a 'az:// gs:// s3:// vercel://'
 complete -c swath -n '__swath_cmd "list"' -F

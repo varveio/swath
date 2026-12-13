@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/registry"
@@ -89,7 +90,7 @@ func (im *job) sortByRange(ctx context.Context, direct bool) ([]*run, *RangeStat
 		switch {
 		case n <= 1:
 		case im.opt.SeedFrom != "":
-			cuts, file, err := inventory.DatasetCuts(im.opt.SeedFrom, source.Locator{Kind: "s3", Container: im.inv.Bucket})
+			cuts, file, err := inventory.DatasetCuts(im.opt.SeedFrom, source.Locator{Kind: "s3", Root: "s3://" + im.inv.Bucket, Container: im.inv.Bucket})
 			if err != nil {
 				return nil, st, fmt.Errorf("--seed-from %s: %w", registry.RedactPlace(im.opt.SeedFrom), err)
 			}
@@ -106,13 +107,14 @@ func (im *job) sortByRange(ctx context.Context, direct bool) ([]*run, *RangeStat
 
 	// The buckets' sources: their spool files, or the inventory itself.
 	type bucket struct {
-		id  int
-		src string
+		id    int
+		src   string
+		spool []string // the bucket's spool files, removed once it is sorted
 	}
 	var buckets []bucket
 	spool := filepath.Join(im.scratch, "spool")
 	if len(splitters) == 0 {
-		buckets = []bucket{{0, src}}
+		buckets = []bucket{{src: src}}
 	} else {
 		t := time.Now()
 		byBucket, err := d.Partition(ctx, whole, src, splitters, spool)
@@ -128,7 +130,7 @@ func (im *job) sortByRange(ctx context.Context, direct bool) ([]*run, *RangeStat
 				ps = append(ps, c.Path)
 			}
 			// PARTITION_BY leaves bucket_id out of the files.
-			buckets = append(buckets, bucket{id, fmt.Sprintf("SELECT * FROM read_parquet(%s, hive_partitioning=false)", importer.List(ps))})
+			buckets = append(buckets, bucket{id, fmt.Sprintf("SELECT * FROM read_parquet(%s, hive_partitioning=false)", importer.List(ps)), ps})
 		}
 		sort.Slice(buckets, func(a, b int) bool { return buckets[a].id < buckets[b].id })
 	}
@@ -138,7 +140,8 @@ func (im *job) sortByRange(ctx context.Context, direct bool) ([]*run, *RangeStat
 	}
 
 	// Sort jobs at once, each with its share of threads and memory; the
-	// encoders read each sorted bucket back as it lands.
+	// encoders read each sorted bucket back as it lands, while the next
+	// buckets sort.
 	jobs := max(1, min(len(buckets), 4, im.workers/2))
 	if len(buckets) == 1 {
 		jobs = 1
@@ -156,21 +159,29 @@ func (im *job) sortByRange(ctx context.Context, direct bool) ([]*run, *RangeStat
 	g, gctx := errgroup.WithContext(ctx)
 	sorts, sctx := errgroup.WithContext(gctx)
 	sorts.SetLimit(jobs)
-	for _, b := range buckets {
-		sorts.Go(func() error {
-			out := filepath.Join(im.scratch, fmt.Sprintf("sorted-%04d.parquet", b.id))
-			s := each
-			s.TempName = fmt.Sprintf("sort-%04d", b.id)
-			n, err := d.SortTo(sctx, s, b.src, out)
-			if err != nil {
-				return fmt.Errorf("sort bucket %d: %w", b.id, err)
-			}
-			sortedRows.Add(n)
-			ready <- sorted{out, n}
-			return nil
-		})
-	}
+	// sorts.Go waits for a free job: the buckets are handed to the sorts
+	// from a goroutine of their own, so the encoders below start now.
 	g.Go(func() error {
+		for _, b := range buckets {
+			sorts.Go(func() error {
+				if err := faults.At("import-sort"); err != nil {
+					return err
+				}
+				out := filepath.Join(im.scratch, fmt.Sprintf("sorted-%04d.parquet", b.id))
+				s := each
+				s.TempName = fmt.Sprintf("sort-%04d", b.id)
+				n, err := d.SortTo(sctx, s, b.src, out)
+				if err != nil {
+					return fmt.Errorf("sort bucket %d: %w", b.id, err)
+				}
+				for _, f := range b.spool {
+					_ = os.Remove(f)
+				}
+				sortedRows.Add(n)
+				ready <- sorted{out, n}
+				return nil
+			})
+		}
 		err := sorts.Wait()
 		close(ready)
 		return err
@@ -186,7 +197,12 @@ func (im *job) sortByRange(ctx context.Context, direct bool) ([]*run, *RangeStat
 					return err
 				}
 				if n != s.rows {
+					_ = os.RemoveAll(r.dir)
 					return &dataset.InvariantError{Reason: fmt.Sprintf("duckdb sorted %d rows into %s, %d were read back", s.rows, filepath.Base(s.path), n)}
+				}
+				if err := faults.At("import-encoded"); err != nil {
+					_ = os.RemoveAll(r.dir)
+					return err
 				}
 				readRows.Add(n)
 				results <- r
@@ -233,9 +249,9 @@ func (im *job) encodeSorted(ctx context.Context, path string, encoders int) (*ru
 	if err := drain(ctx, rd, k); err != nil {
 		k.abort()
 		var oe *importer.OrderError
-		if errors.As(err, &oe) {
+		if errors.As(err, &oe) && !oe.Repeat {
 			// duckdb sorted by encode(key): a descent here is a sort that
-			// did not hold, never repaired.
+			// did not hold, never repaired. A key repeated is the input's.
 			return nil, 0, &dataset.InvariantError{Reason: "a sorted bucket is out of order: " + err.Error()}
 		}
 		return nil, 0, err

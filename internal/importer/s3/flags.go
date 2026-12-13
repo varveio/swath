@@ -5,7 +5,6 @@ package s3
 
 import (
 	"errors"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -97,8 +96,8 @@ func Define(f *pflag.FlagSet, o *Flags) {
 			"range sorts with duckdb in key ranges, direct in one sort. ORC is read through duckdb in every mode."})
 	cli.Define(f, cli.Flag{Name: "seed-from", Value: cli.Text(&o.SeedFrom), Metavar: "PATH", Group: g,
 		Usage: "the range mode's key ranges from a dataset of the bucket (its cuts.txt), not a sample"})
-	cli.Define(f, cli.Flag{Name: "workers", Short: "j", Value: cli.Count(&o.Workers, 1), Metavar: "N", Default: strconv.Itoa(runtime.GOMAXPROCS(0)), Group: g,
-		Usage: "files read, runs encoded and duckdb threads at once"})
+	cli.Define(f, cli.Flag{Name: "workers", Short: "j", Value: cli.Count(&o.Workers, 1), Metavar: "N", Group: g,
+		Usage: "files read, runs encoded and duckdb threads at once (default: one per CPU)"})
 	cli.Define(f, cli.Flag{Name: "part-size", Value: &o.partSize, Metavar: "SIZE", Default: strconv.Itoa(parquetout.DefaultPartSize>>20) + "MiB", Group: g,
 		Usage: "the encoded size a part is cut at"})
 	cli.Define(f, cli.Flag{Name: "buckets", Value: cli.Count(&o.Buckets, 1), Metavar: "N", Group: g,
@@ -106,7 +105,7 @@ func Define(f *pflag.FlagSet, o *Flags) {
 	cli.Define(f, cli.Flag{Name: "duckdb", Value: cli.Text(&o.DuckDB), Metavar: "COMMAND", Default: "duckdb", Group: g,
 		Usage: "the duckdb command line (1.5 or later) the range, direct and ORC paths run"})
 	cli.Define(f, cli.Flag{Name: "scratch", Value: cli.Text(&o.Scratch), Metavar: "DIR", Group: g,
-		Usage: "where staged files and sort spill go (default: in the output's workspace)"})
+		Usage: "where staged files and sort spill go (default: in the output's workspace, or the system's for a bucket -o)"})
 
 	cli.Define(f, cli.Flag{Name: "report", Value: cli.Text(&o.Report), Metavar: "FILE", Group: cli.GroupReporting,
 		Usage: "write the import's JSON report to FILE (- for stdout)"})

@@ -76,13 +76,12 @@ const (
 )
 
 // fieldSpec is an inventory field: its canonical input name, the names a
-// file may give it (compacted: lowercase without '_' or ' '), its kind,
-// and for an extra its output column's name.
+// file may give it (compacted: lowercase without '_' or ' '), and its
+// kind.
 type fieldSpec struct {
 	name    string
 	aliases []string
 	kind    fieldKind
-	extra   string // the output column of an extra; "" for the schema's own and the dropped
 }
 
 var fields = [nFields]fieldSpec{
@@ -95,17 +94,16 @@ var fields = [nFields]fieldSpec{
 	fLastModified:      {name: "last_modified_date", aliases: []string{"lastmodifieddate", "lastmodified"}, kind: kindTime},
 	fETag:              {name: "e_tag", aliases: []string{"etag"}},
 	fStorageClass:      {name: "storage_class", aliases: []string{"storageclass"}},
-	fMultipart:         {name: "is_multipart_uploaded", aliases: []string{"ismultipartuploaded"}, kind: kindBool, extra: "is_multipart_uploaded"},
-	fReplication:       {name: "replication_status", aliases: []string{"replicationstatus"}, extra: "replication_status"},
-	fEncryption:        {name: "encryption_status", aliases: []string{"encryptionstatus"}, extra: "encryption_status"},
-	fRetainUntil:       {name: "object_lock_retain_until_date", aliases: []string{"objectlockretainuntildate"}, kind: kindTime, extra: "object_lock_retain_until_date"},
-	fLockMode:          {name: "object_lock_mode", aliases: []string{"objectlockmode"}, extra: "object_lock_mode"},
-	fLegalHold:         {name: "object_lock_legal_hold_status", aliases: []string{"objectlocklegalholdstatus"}, extra: "object_lock_legal_hold_status"},
-	fTiering:           {name: "intelligent_tiering_access_tier", aliases: []string{"intelligenttieringaccesstier"}, extra: "intelligent_tiering_access_tier"},
-	fBucketKey:         {name: "bucket_key_status", aliases: []string{"bucketkeystatus"}, extra: "bucket_key_status"},
+	fMultipart:         {name: "is_multipart_uploaded", aliases: []string{"ismultipartuploaded"}, kind: kindBool},
+	fReplication:       {name: "replication_status", aliases: []string{"replicationstatus"}},
+	fEncryption:        {name: "encryption_status", aliases: []string{"encryptionstatus"}},
+	fRetainUntil:       {name: "object_lock_retain_until_date", aliases: []string{"objectlockretainuntildate"}, kind: kindTime},
+	fLockMode:          {name: "object_lock_mode", aliases: []string{"objectlockmode"}},
+	fLegalHold:         {name: "object_lock_legal_hold_status", aliases: []string{"objectlocklegalholdstatus"}},
+	fTiering:           {name: "intelligent_tiering_access_tier", aliases: []string{"intelligenttieringaccesstier"}},
+	fBucketKey:         {name: "bucket_key_status", aliases: []string{"bucketkeystatus"}},
 	fChecksumAlgorithm: {name: "checksum_algorithm", aliases: []string{"checksumalgorithm"}},
-	fTieringRefDate: {name: "intelligent_tiering_reference_date", aliases: []string{"intelligenttieringreferencedate"}, kind: kindTime,
-		extra: "intelligent_tiering_reference_date"},
+	fTieringRefDate:    {name: "intelligent_tiering_reference_date", aliases: []string{"intelligenttieringreferencedate"}, kind: kindTime},
 }
 
 // compact is a column name as fieldOf compares it.
@@ -231,12 +229,5 @@ func compareVersions(a, b *Object) int {
 	case a.Mtime != b.Mtime:
 		return -cmp.Compare(a.Mtime, b.Mtime)
 	}
-	switch {
-	case (a.VersionID == "") != (b.VersionID == ""):
-		if a.VersionID == "" {
-			return -1
-		}
-		return 1
-	}
-	return strings.Compare(a.VersionID, b.VersionID)
+	return strings.Compare(a.VersionID, b.VersionID) // null ("") first
 }

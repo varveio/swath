@@ -29,6 +29,7 @@ import (
 	seekparquet "github.com/varveio/seekparquet/go"
 
 	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/objfile/s3/s3fake"
@@ -537,18 +538,23 @@ func TestStreamWidespread(t *testing.T) {
 	}
 }
 
-// needDuckDB is the duckdb command line the range tests run, or skips.
+// needDuckDB is the duckdb command line the range tests run, or skips
+// without one. When SWATH_TEST_DUCKDB names it, as CI does, one that is
+// missing or does not run fails the test instead.
 func needDuckDB(t *testing.T) string {
 	t.Helper()
 	bin := os.Getenv("SWATH_TEST_DUCKDB")
-	if bin == "" {
+	skip := t.Skipf
+	if bin != "" {
+		skip = t.Fatalf // named (CI names it): required
+	} else {
 		bin = "duckdb"
 	}
 	if _, err := exec.LookPath(bin); err != nil {
-		t.Skipf("no duckdb command line (%v); set SWATH_TEST_DUCKDB", err)
+		skip("no duckdb command line (%v); set SWATH_TEST_DUCKDB", err)
 	}
 	if _, err := importer.FindDuckDB(context.Background(), bin); err != nil {
-		t.Skipf("duckdb: %v", err)
+		skip("duckdb: %v", err)
 	}
 	return bin
 }
@@ -622,6 +628,59 @@ func TestSeedFrom(t *testing.T) {
 	}
 	if got := keysOf(scan(t, out)); !slices.Equal(got, keys) {
 		t.Fatal("the seeded import's keys differ")
+	}
+}
+
+// TestSortOverlapsEncoding: the range path encodes each sorted bucket
+// while the next one sorts. With one sort job, each sort is held at its
+// start until the bucket before it is encoded: the hold engages only if
+// the encoders run beside the sorts, and then no sorted file waits on
+// scratch (the peak is the one file being sorted) and the sorted bucket's
+// spool files are gone.
+func TestSortOverlapsEncoding(t *testing.T) {
+	bin := needDuckDB(t)
+	src, keys := interleaved(t, 3, 2000)
+	scratch := t.TempDir()
+	encoded := make(chan struct{}, maxBuckets)
+	var sorts int // the sorts started, one after another (one sort job)
+	var problems []string
+	defer faults.Set(func(p string) error {
+		switch p {
+		case "import-encoded":
+			encoded <- struct{}{}
+		case "import-sort":
+			sorts++
+			if sorts == 1 {
+				return nil
+			}
+			select {
+			case <-encoded:
+			case <-time.After(30 * time.Second):
+				problems = append(problems, fmt.Sprintf("sort %d started before bucket %d was encoded", sorts, sorts-2))
+				return nil
+			}
+			work := filepath.Join(scratch, "swath-import-*")
+			if m, _ := filepath.Glob(filepath.Join(work, "sorted-*.parquet")); len(m) > 0 {
+				problems = append(problems, fmt.Sprintf("sort %d: sorted files wait on scratch: %q", sorts, m))
+			}
+			if m, _ := filepath.Glob(filepath.Join(work, "spool", fmt.Sprintf("bucket_id=%d", sorts-2), "*")); len(m) > 0 {
+				problems = append(problems, fmt.Sprintf("sort %d: bucket %d is sorted, its spool files are left: %q", sorts, sorts-2, m))
+			}
+		}
+		return nil
+	})()
+	out, rep, err := importInto(t, src, Options{Mode: ModeRange, DuckDB: bin, Buckets: 4, Workers: 2, Scratch: scratch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Range.Buckets != 4 || rep.Range.SortJobs != 1 || sorts != 4 {
+		t.Fatalf("range %+v, %d sorts; want 4 buckets sorted by one job", rep.Range, sorts)
+	}
+	if len(problems) > 0 {
+		t.Fatal(strings.Join(problems, "\n"))
+	}
+	if got := keysOf(scan(t, out)); !slices.Equal(got, keys) {
+		t.Fatal("the keys differ")
 	}
 }
 
@@ -715,6 +774,35 @@ func TestOverwrite(t *testing.T) {
 	}
 	if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"new"}) || !rep.Replaced {
 		t.Fatalf("after --overwrite: %q, replaced %v", got, rep.Replaced)
+	}
+	noScratch(t, out)
+}
+
+// TestOverwriteInterrupted: --overwrite replaces what an interrupted
+// import left (no manifest: its data directory, lock and runs), which an
+// import without it refuses.
+func TestOverwriteInterrupted(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out")
+	run := filepath.Join(out, dataset.Workspace, dataset.PartsDir, "import", "r000001")
+	for _, d := range []string{filepath.Join(out, dataset.DataDir), run} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{filepath.Join(out, dataset.Workspace, "lock"), filepath.Join(run, "part-00000.parquet")} {
+		if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	src := writeInventory(t, t.TempDir(), currentCols, []string{cur("new", 1)})
+	if _, _, err := importInto(t, src, Options{Out: out}); err == nil {
+		t.Fatal("an import over an interrupted one without --overwrite")
+	}
+	if _, _, err := importInto(t, src, Options{Out: out, Overwrite: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"new"}) {
+		t.Fatalf("keys %q", got)
 	}
 	noScratch(t, out)
 }

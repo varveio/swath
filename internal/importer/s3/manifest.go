@@ -385,7 +385,7 @@ func (rs *remoteSource) stageOne(ctx context.Context, f *File) error {
 	}
 	h := md5.New()
 	r := io.NewSectionReader(obj.WithContext(ctx), 0, obj.Size())
-	_, err = io.CopyBuffer(io.MultiWriter(out, h), r, make([]byte, stageChunk))
+	_, err = io.CopyBuffer(io.MultiWriter(out, h), r, make([]byte, max(1, min(stageChunk, obj.Size()))))
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}

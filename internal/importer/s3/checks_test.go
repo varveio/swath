@@ -54,13 +54,23 @@ func verFields(key string) []string {
 // and the two duckdb SELECTs (direct; range, routed by a sample).
 var sortModes = []string{ModeStream, ModeDirect, ModeRange}
 
+// duckdbFor is the duckdb command line a mode's subtest runs: none for
+// the stream mode, which reads CSV and Parquet natively; any other skips
+// without one (needDuckDB).
+func duckdbFor(t *testing.T, mode string) string {
+	t.Helper()
+	if mode == ModeStream {
+		return ""
+	}
+	return needDuckDB(t)
+}
+
 // TestEntriesChecked: a current-objects import refuses a malformed entry
 // in every mode, also one it would leave out (not latest, or a delete
 // marker), which the duckdb modes drop in SQL before the Go side sees it;
 // a CSV value is read as the Go reader reads it (no 1.5 for 2, no t for
 // true, no time without its offset).
 func TestEntriesChecked(t *testing.T) {
-	bin := needDuckDB(t)
 	set := func(i int, v string) func([]string) { return func(f []string) { f[i] = v } }
 	for _, c := range []struct {
 		name   string
@@ -103,13 +113,15 @@ func TestEntriesChecked(t *testing.T) {
 			}
 			src := writeInventory(t, t.TempDir(), versionsCols, []string{csvLine(good...), csvLine(bad...)})
 			for _, mode := range sortModes {
-				out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: bin, Buckets: 2, Prefix: c.prefix})
-				if !errors.Is(err, importer.ErrMalformed) {
-					t.Errorf("%s: %v; want importer.ErrMalformed", mode, err)
-				}
-				if dataset.Committed(out) {
-					t.Errorf("%s: a failed import committed a dataset", mode)
-				}
+				t.Run(mode, func(t *testing.T) {
+					out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), Buckets: 2, Prefix: c.prefix})
+					if !errors.Is(err, importer.ErrMalformed) {
+						t.Errorf("%v; want importer.ErrMalformed", err)
+					}
+					if dataset.Committed(out) {
+						t.Error("a failed import committed a dataset")
+					}
+				})
 			}
 		})
 	}
@@ -124,12 +136,60 @@ func TestEntriesChecked(t *testing.T) {
 	}
 	src := writeInventory(t, t.TempDir(), versionsCols, lines)
 	for _, mode := range sortModes {
-		out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: bin, Buckets: 2})
-		if err != nil {
-			t.Fatalf("%s: %v", mode, err)
+		t.Run("left out/"+mode, func(t *testing.T) {
+			out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), Buckets: 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"a", "c"}) || rep.Rows != 2 {
+				t.Fatalf("keys %q, %d rows", got, rep.Rows)
+			}
+		})
+	}
+}
+
+// TestKeptValueChecked: a value that has a number's or a time's shape but
+// is none (past int64, February 30th) is refused as malformed in an entry
+// an import keeps, current objects and every version, in every mode.
+func TestKeptValueChecked(t *testing.T) {
+	set := func(i int, v string) func([]string) { return func(f []string) { f[i] = v } }
+	for name, bad := range map[string]func([]string){
+		"size past int64":       set(vSize, "99999999999999999999"),
+		"time of February 30th": set(vTime, "2023-02-30T00:00:00Z"),
+	} {
+		e := verFields("b")
+		e[vLatest] = "true"
+		bad(e)
+		src := writeInventory(t, t.TempDir(), versionsCols, []string{ver("a", "v1", true, false, 1, 1), csvLine(e...)})
+		for _, versions := range []bool{false, true} {
+			for _, mode := range sortModes {
+				t.Run(fmt.Sprintf("%s/versions=%v/%s", name, versions, mode), func(t *testing.T) {
+					out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), AllVersions: versions, Buckets: 2})
+					if !errors.Is(err, importer.ErrMalformed) || errors.Is(err, importer.ErrDuckDB) || dataset.Committed(out) {
+						t.Errorf("%v (committed %v); want importer.ErrMalformed", err, dataset.Committed(out))
+					}
+				})
+			}
 		}
-		if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"a", "c"}) || rep.Rows != 2 {
-			t.Fatalf("%s: keys %q, %d rows", mode, got, rep.Rows)
+	}
+}
+
+// TestRepeatedKey: a key listed twice in a current-objects inventory, CSV
+// or Parquet, is the input's defect in every mode: an
+// importer.OrderError that it repeats, not a broken invariant.
+func TestRepeatedKey(t *testing.T) {
+	csvSrc := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("b", 1), cur("b", 2), cur("c", 1)})
+	pqSrc := writeParquetInventory(t, t.TempDir(), []string{"a", "b", "b", "c"})
+	for name, src := range map[string]string{"CSV": csvSrc, "Parquet": pqSrc} {
+		for _, mode := range Modes {
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), Buckets: 2})
+				var oe *importer.OrderError
+				var ie *dataset.InvariantError
+				if !errors.As(err, &oe) || !oe.Repeat || oe.Key != "b" || errors.As(err, &ie) || dataset.Committed(out) {
+					t.Errorf("%v (committed %v); want an importer.OrderError that b repeats", err, dataset.Committed(out))
+				}
+			})
 		}
 	}
 }
@@ -188,7 +248,6 @@ func writeParquetVersions(t *testing.T, rows ...pqVersion) string {
 // entry left out that is another bucket's or has an empty key, fail a
 // current-objects import in every mode.
 func TestParquetEntriesChecked(t *testing.T) {
-	bin := needDuckDB(t)
 	good := pqVer("a")
 	good.IsLatest = ptr(true)
 	for name, bad := range map[string]func(*pqVersion){
@@ -204,10 +263,12 @@ func TestParquetEntriesChecked(t *testing.T) {
 			bad(&e)
 			src := writeParquetVersions(t, good, e)
 			for _, mode := range sortModes {
-				out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: bin, Buckets: 2})
-				if !errors.Is(err, importer.ErrMalformed) || dataset.Committed(out) {
-					t.Errorf("%s: %v (committed %v); want importer.ErrMalformed", mode, err, dataset.Committed(out))
-				}
+				t.Run(mode, func(t *testing.T) {
+					out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), Buckets: 2})
+					if !errors.Is(err, importer.ErrMalformed) || dataset.Committed(out) {
+						t.Errorf("%v (committed %v); want importer.ErrMalformed", err, dataset.Committed(out))
+					}
+				})
 			}
 		})
 	}
@@ -218,7 +279,6 @@ func TestParquetEntriesChecked(t *testing.T) {
 // in every mode: streamed, sorted whole, routed by a sample, and routed by
 // a prior dataset's cuts, where no bucket receives a row.
 func TestNoEntryKept(t *testing.T) {
-	bin := needDuckDB(t)
 	seedSrc, _ := interleaved(t, 1, 3000)
 	seed, rep, err := importInto(t, seedSrc, Options{Mode: ModeStream, PartSize: 4 << 10})
 	if err != nil || rep.Cuts != "written" {
@@ -241,7 +301,7 @@ func TestNoEntryKept(t *testing.T) {
 		{"range seeded", Options{Mode: ModeRange, Buckets: 4, SeedFrom: seed}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			c.opt.DuckDB = bin
+			c.opt.DuckDB = duckdbFor(t, c.opt.Mode)
 			out, rep, err := importInto(t, src, c.opt)
 			if err != nil {
 				t.Fatal(err)
@@ -270,7 +330,6 @@ func TestNoEntryKept(t *testing.T) {
 // TestTieringReferenceDate: IntelligentTieringReferenceDate is an extra
 // column of microseconds, from CSV and Parquet, streamed and sorted.
 func TestTieringReferenceDate(t *testing.T) {
-	bin := needDuckDB(t)
 	when := time.Date(2026, 10, 1, 12, 30, 0, 250_000_000, time.UTC)
 	csvSrc := writeInventory(t, t.TempDir(), currentCols+", IntelligentTieringReferenceDate", []string{
 		csvLine(testBucket, "a", "1", "2026-11-30T10:00:00.000Z", "e", "INTELLIGENT_TIERING", "2026-10-01T12:30:00.250Z"),
@@ -283,18 +342,20 @@ func TestTieringReferenceDate(t *testing.T) {
 	pqSrc := writeParquetVersions(t, pa, pb)
 	for name, src := range map[string]string{"CSV": csvSrc, "Parquet": pqSrc} {
 		for _, mode := range []string{ModeStream, ModeRange} {
-			out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: bin, Buckets: 2})
-			if err != nil {
-				t.Fatalf("%s %s: %v", name, mode, err)
-			}
-			if !slices.Contains(rep.ExtraColumns, "intelligent_tiering_reference_date") {
-				t.Fatalf("%s %s: extra columns %q", name, mode, rep.ExtraColumns)
-			}
-			rows := scan(t, out, "intelligent_tiering_reference_date")
-			if len(rows) != 2 || rows[0].values["intelligent_tiering_reference_date"].Int64() != when.UnixMicro() ||
-				!rows[1].values["intelligent_tiering_reference_date"].IsNull() {
-				t.Fatalf("%s %s: %v", name, mode, rows)
-			}
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), Buckets: 2})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Contains(rep.ExtraColumns, "intelligent_tiering_reference_date") {
+					t.Fatalf("extra columns %q", rep.ExtraColumns)
+				}
+				rows := scan(t, out, "intelligent_tiering_reference_date")
+				if len(rows) != 2 || rows[0].values["intelligent_tiering_reference_date"].Int64() != when.UnixMicro() ||
+					!rows[1].values["intelligent_tiering_reference_date"].IsNull() {
+					t.Fatalf("%v", rows)
+				}
+			})
 		}
 	}
 }

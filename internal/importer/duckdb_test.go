@@ -15,18 +15,23 @@ import (
 	"testing"
 )
 
-// needDuckDB is the duckdb command line a test runs, or skips.
+// needDuckDB is the duckdb command line a test runs, or skips without
+// one. When SWATH_TEST_DUCKDB names it, as CI does, one that is missing
+// or does not run fails the test instead.
 func needDuckDB(t *testing.T) string {
 	t.Helper()
 	bin := os.Getenv("SWATH_TEST_DUCKDB")
-	if bin == "" {
+	skip := t.Skipf
+	if bin != "" {
+		skip = t.Fatalf // named (CI names it): required
+	} else {
 		bin = "duckdb"
 	}
 	if _, err := exec.LookPath(bin); err != nil {
-		t.Skipf("no duckdb command line (%v); set SWATH_TEST_DUCKDB", err)
+		skip("no duckdb command line (%v); set SWATH_TEST_DUCKDB", err)
 	}
 	if _, err := FindDuckDB(context.Background(), bin); err != nil {
-		t.Skipf("duckdb: %v", err)
+		skip("duckdb: %v", err)
 	}
 	return bin
 }
@@ -186,5 +191,53 @@ func TestRefuse(t *testing.T) {
 	}
 	if _, err := d.Run(ctx, s, "SELECT nope;\n"); !errors.Is(err, ErrDuckDB) || errors.Is(err, ErrMalformed) {
 		t.Fatalf("%v; want ErrDuckDB", err)
+	}
+	// duckdb quotes the statement around a binder error: a Refuse there is
+	// SQL text, not a check that failed.
+	_, err = d.Run(ctx, s, "SELECT CASE WHEN k = 'x' THEN "+Refuse("'key ' || k")+" ELSE nope END FROM (VALUES ('a')) t(k);\n")
+	if !errors.Is(err, ErrDuckDB) || errors.Is(err, ErrMalformed) {
+		t.Fatalf("%v; want ErrDuckDB", err)
+	}
+}
+
+// TestPartitionUnderBucketDir: the buckets are read from the directories
+// Partition writes, not from a directory above it named like one.
+func TestPartitionUnderBucketDir(t *testing.T) {
+	bin := needDuckDB(t)
+	ctx := context.Background()
+	d, err := FindDuckDB(ctx, bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Temp = t.TempDir()
+	s := Session{Threads: 1, Memory: MinMemory}
+	src := "SELECT key FROM (VALUES ('c'), ('a'), ('d'), ('b')) t(key)"
+	for _, above := range []string{"bucket_id=0", "bucket_id=x"} {
+		dir := filepath.Join(t.TempDir(), above)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		byBucket, err := d.Partition(ctx, s, src, []string{"b"}, filepath.Join(dir, "spool"))
+		if err != nil || len(byBucket) != 2 || byBucket[0][0].Rows != 2 || byBucket[1][0].Rows != 2 {
+			t.Errorf("under %s: %+v, %v; want buckets 0 and 1 of 2 rows", above, byBucket, err)
+		}
+	}
+}
+
+// TestDuckDBCancelled: a cancelled context is the context's error, not a
+// duckdb that cannot run.
+func TestDuckDBCancelled(t *testing.T) {
+	bin := needDuckDB(t)
+	d, err := FindDuckDB(context.Background(), bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := FindDuckDB(ctx, bin); !errors.Is(err, context.Canceled) || errors.Is(err, ErrDuckDB) {
+		t.Errorf("FindDuckDB: %v; want context.Canceled", err)
+	}
+	if err := d.CheckORC(ctx); !errors.Is(err, context.Canceled) || errors.Is(err, ErrDuckDB) {
+		t.Errorf("CheckORC: %v; want context.Canceled", err)
 	}
 }

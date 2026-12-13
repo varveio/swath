@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/inventory"
@@ -85,6 +87,13 @@ func TestRedacted(t *testing.T) {
 // fake bucket served by h (which hands what it does not answer to dst).
 func remoteImport(t *testing.T, h http.Handler) (*Report, error) {
 	t.Helper()
+	return remoteRun(context.Background(), t, h, func(*Options) {})
+}
+
+// remoteRun is remoteImport's import, run with ctx, its options changed
+// by edit.
+func remoteRun(ctx context.Context, t *testing.T, h http.Handler, edit func(*Options)) (*Report, error) {
+	t.Helper()
 	t.Setenv("AWS_ACCESS_KEY_ID", "test")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
 	t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "none"))
@@ -92,8 +101,121 @@ func remoteImport(t *testing.T, h http.Handler) (*Report, error) {
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	src := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("b", 2)}, []string{cur("c", 3)})
-	return Run(context.Background(), Options{Source: src, Out: "s3://out/ds", Workers: 2, PartSize: 1,
-		Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: srv.URL, Region: "us-east-1"}})
+	o := Options{Source: src, Out: "s3://out/ds", Workers: 2, PartSize: 1,
+		Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: srv.URL, Region: "us-east-1"}}
+	edit(&o)
+	return Run(ctx, o)
+}
+
+// isPart reports whether r uploads a part.
+func isPart(r *http.Request) bool {
+	return r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/out/ds/"+dataset.DataDir+"/")
+}
+
+// within runs f and fails the test when it has not returned in a minute:
+// f is held at a point only the behavior under test releases.
+func within(t *testing.T, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f()
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Minute):
+		t.Fatal("still held after a minute")
+	}
+}
+
+// TestUploadFailureCancels: a part's upload that fails cancels the others
+// in flight, and its error is the import's. The failing upload answers
+// once a second one is in flight, which is held until it is cancelled.
+func TestUploadFailureCancels(t *testing.T) {
+	dst := s3fake.New("out")
+	second := make(chan struct{})
+	cancelled := make(chan struct{}) // the held upload's request ended
+	release := make(chan struct{})   // closed when the test ends: nothing is held past it
+	defer close(release)
+	var parts atomic.Int32
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isPart(r) {
+			switch parts.Add(1) {
+			case 1:
+				select {
+				case <-second:
+				case <-release:
+				}
+				w.WriteHeader(http.StatusForbidden)
+				return
+			case 2:
+				// Read whole, so the server watches the connection and
+				// ends the request's context when the client goes.
+				_, _ = io.Copy(io.Discard, r.Body)
+				close(second)
+				select {
+				case <-r.Context().Done():
+					close(cancelled)
+				case <-release:
+				}
+				return
+			}
+		}
+		dst.ServeHTTP(w, r)
+	})
+	var err error
+	within(t, func() { _, err = remoteImport(t, h) })
+	if err == nil || errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "StatusCode: 403") {
+		t.Fatalf("%v; want the 403", err)
+	}
+	// The import returned: the held upload's request ended, which only
+	// its cancellation does. The server sees it a moment later.
+	within(t, func() { <-cancelled })
+}
+
+// TestCleanupBounded: the cleanup of a cancelled import's parts is
+// bounded by the destination's FinalizeTimeout. The import is cancelled
+// as its second part uploads, the first created; every request after
+// that is held until its context ends.
+func TestCleanupBounded(t *testing.T) {
+	dst := s3fake.New("out")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	release := make(chan struct{})
+	defer close(release)
+	var parts, held atomic.Int32
+	var stopped atomic.Bool
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isPart(r) && parts.Add(1) == 2 {
+			cancel()
+			stopped.Store(true)
+		}
+		if stopped.Load() {
+			held.Add(1)
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+			return
+		}
+		dst.ServeHTTP(w, r)
+	})
+	var err error
+	within(t, func() {
+		_, err = remoteRun(ctx, t, h, func(o *Options) { o.Workers, o.Remote.FinalizeTimeout = 1, 100*time.Millisecond })
+	})
+	if !errors.Is(err, context.Canceled) || held.Load() < 2 {
+		t.Fatalf("%v, %d requests held; want context.Canceled, the upload and the cleanup held", err, held.Load())
+	}
+	var left int
+	for _, n := range dst.Names() {
+		if strings.HasPrefix(n, "ds/"+dataset.DataDir+"/") {
+			left++
+		}
+	}
+	if left != 1 {
+		t.Fatalf("%d parts left (%q); want the first, its delete held", left, dst.Names())
+	}
 }
 
 // TestLostRace: when another run's manifest lands first, this run's parts
