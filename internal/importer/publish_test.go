@@ -152,3 +152,27 @@ func TestScratchDir(t *testing.T) {
 		}
 	}
 }
+
+// TestCleanupOwned: an import that fails after its output directory was
+// replaced (moved away, another run's directory in its place) removes
+// nothing from the replacement: its parts are not this run's.
+func TestCleanupOwned(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out")
+	theirs := filepath.Join(out, dataset.Workspace, dataset.PartsDir, "other", "part-00000.parquet")
+	boom := errors.New("boom")
+	_, err := Publish(context.Background(), Destination{Out: out}, "swath/s3-objects/v1", func(context.Context, string, string) ([]dataset.Part, dataset.Meta, error) {
+		if err := os.Rename(out, out+".moved"); err != nil {
+			return nil, dataset.Meta{}, err
+		}
+		if err := os.MkdirAll(filepath.Dir(theirs), 0o755); err != nil {
+			return nil, dataset.Meta{}, err
+		}
+		return nil, dataset.Meta{}, errors.Join(boom, os.WriteFile(theirs, []byte("x"), 0o644))
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("%v; want the producer's error", err)
+	}
+	if _, err := os.Stat(theirs); err != nil {
+		t.Fatalf("the replacement's part was removed: %v", err)
+	}
+}

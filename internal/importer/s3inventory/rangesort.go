@@ -316,7 +316,19 @@ func (im *job) openInput(ctx context.Context, i int) (rowReader, error) {
 	case FormatCSV:
 		return openCSV(f.Path, im.inv, &im.rules)
 	case FormatParquet:
-		return openParquet(f.Path, parquetInventory, &im.rules)
+		rd, err := openParquet(f.Path, parquetInventory, &im.rules)
+		if err != nil {
+			return nil, err
+		}
+		// A column the manifest's schema has and the file lacks is
+		// refused, as the SQL path refuses it, not read as nulls.
+		for fi, declared := range im.inv.present {
+			if declared && !rd.seen[fi] {
+				_ = rd.Close()
+				return nil, fmt.Errorf("%s: no %s column, which the manifest's schema has", f.Path, fields[fi].name)
+			}
+		}
+		return rd, nil
 	}
 	d, err := im.duckdb(ctx)
 	if err != nil {

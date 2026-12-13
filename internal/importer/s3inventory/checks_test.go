@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,6 +23,8 @@ import (
 
 	"github.com/parquet-go/parquet-go"
 	"github.com/parquet-go/parquet-go/deprecated"
+	"github.com/parquet-go/parquet-go/encoding/thrift"
+	"github.com/parquet-go/parquet-go/format"
 	seekparquet "github.com/varveio/seekparquet/go"
 
 	"github.com/varveio/swath/internal/dataset"
@@ -94,9 +97,15 @@ func TestEntriesChecked(t *testing.T) {
 		{name: "size 1.5", bad: []func([]string){set(vSize, "1.5")}},
 		{name: "size 1.5 of a kept entry", bad: []func([]string){set(vKey, "z"), set(vLatest, "true"), set(vSize, "1.5")}},
 		{name: "size past int64", bad: []func([]string){set(vSize, "9223372036854775808")}},
+		{name: "size -1", bad: []func([]string){set(vSize, "-1")}},
+		{name: "size -1 of a kept entry", bad: []func([]string){set(vKey, "z"), set(vLatest, "true"), set(vSize, "-1")}},
 		{name: "time not a time", bad: []func([]string){set(vTime, "notadate")}},
 		{name: "time without its offset", bad: []func([]string){set(vTime, "2026-11-30T10:00:00")}},
 		{name: "time of February 30th", bad: []func([]string){set(vTime, "2026-02-30T10:00:00Z")}},
+		{name: "time offset +99:00", bad: []func([]string){set(vTime, "2026-11-30T10:00:00+99:00")}},
+		{name: "time offset +24:00", bad: []func([]string){set(vTime, "2026-11-30T10:00:00+24:00")}},
+		{name: "time offset +01:60", bad: []func([]string){set(vTime, "2026-11-30T10:00:00+01:60")}},
+		{name: "time offset +99:00 of a kept entry", bad: []func([]string){set(vKey, "z"), set(vLatest, "true"), set(vTime, "2026-11-30T10:00:00+99:00")}},
 		{name: "retain-until not a time", bad: []func([]string){set(vRetain, "x")}},
 		{name: "size not a number of a delete marker", marker: true, bad: []func([]string){set(vSize, "x")}},
 	} {
@@ -128,11 +137,16 @@ func TestEntriesChecked(t *testing.T) {
 	}
 	// The entries left out that are well formed are left out, in every
 	// mode alike: an old version, a deleted key's delete marker and its
-	// old version.
+	// old version. A time's offset, from -23:59 to +23:59, is taken in an
+	// entry kept or left out.
 	var lines []string
-	for _, f := range [][]string{{"a", "v2", "true", "false"}, {"a", "v1", "false", "false"}, {"b", "dm", "true", "true"}, {"b", "v0", "false", "false"}, {"c", "null", "true", "false"}} {
+	for _, f := range [][]string{{"a", "v2", "true", "false"}, {"a", "v1", "false", "false", "2026-11-30T10:00:00-23:59"}, {"b", "dm", "true", "true"},
+		{"b", "v0", "false", "false", "2026-11-30T10:00:00+23:59"}, {"c", "null", "true", "false", "2026-11-30T11:00:00+01:00"}} {
 		e := verFields(f[0])
 		e[vID], e[vLatest], e[vMarker] = f[1], f[2], f[3]
+		if len(f) > 4 {
+			e[vTime] = f[4]
+		}
 		lines = append(lines, csvLine(e...))
 	}
 	src := writeInventory(t, t.TempDir(), versionsCols, lines)
@@ -142,8 +156,12 @@ func TestEntriesChecked(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"a", "c"}) || rep.Rows != 2 {
+			rows := scan(t, out, "last_modified")
+			if got := keysOf(rows); !slices.Equal(got, []string{"a", "c"}) || rep.Rows != 2 {
 				t.Fatalf("keys %q, %d rows", got, rep.Rows)
+			}
+			if got, want := rows[1].values["last_modified"].Int64(), time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC).UnixMicro(); got != want {
+				t.Fatalf("c's last_modified %d, want %d (11:00+01:00)", got, want)
 			}
 		})
 	}
@@ -156,7 +174,9 @@ func TestKeptValueChecked(t *testing.T) {
 	set := func(i int, v string) func([]string) { return func(f []string) { f[i] = v } }
 	for name, bad := range map[string]func([]string){
 		"size past int64":       set(vSize, "99999999999999999999"),
+		"size -1":               set(vSize, "-1"),
 		"time of February 30th": set(vTime, "2023-02-30T00:00:00Z"),
+		"time offset +99:00":    set(vTime, "2023-02-01T00:00:00+99:00"),
 	} {
 		e := verFields("b")
 		e[vLatest] = "true"
@@ -219,15 +239,17 @@ func pqVer(key string) pqVersion {
 	return pqVersion{Bucket: testBucket, Key: key, VersionID: "v1", IsLatest: ptr(false), IsMarker: ptr(false), Size: ptr(int64(1)), LastModified: ptr(int64(1764496800123))}
 }
 
-// writeParquetVersions writes a one-file Parquet inventory of rows.
-func writeParquetVersions(t *testing.T, rows ...pqVersion) string {
+// writeParquetVersions writes a one-file Parquet inventory of rows (of
+// pqVersion, or of a struct that lacks some of its columns), its manifest
+// pqVersionSchema's.
+func writeParquetVersions[T any](t *testing.T, rows ...T) string {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "data"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	var b bytes.Buffer
-	w := parquet.NewGenericWriter[pqVersion](&b)
+	w := parquet.NewGenericWriter[T](&b)
 	if _, err := w.Write(rows); err != nil {
 		t.Fatal(err)
 	}
@@ -380,12 +402,18 @@ func (f *failAfter) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// TestCSVQuoting: a doubled quote in a quoted field is one quote; a quote
-// in a field that is not quoted is refused; a quoted field the file ends
-// in is malformed, while a read that fails inside one is that failure.
+// TestCSVQuoting: a doubled quote in a quoted field is one quote, also in
+// a field over several lines; a quote in a field that is not quoted is
+// refused; a quoted field the file ends in is malformed, while a read that
+// fails inside one is that failure.
 func TestCSVQuoting(t *testing.T) {
 	c := csvOf(strings.NewReader(`"bucket","ab""cd",1` + "\n"))
 	if err := c.record(); err != nil || len(c.fields) != 3 || string(c.fields[1]) != `ab"cd` || string(c.fields[2]) != "1" {
+		t.Fatalf("%q, %v", c.fields, err)
+	}
+	// Over lines: the search for the closing quote resumes on each.
+	c = csvOf(strings.NewReader("\"bucket\",\"a\nb\"\"c\n\nd\",1\n"))
+	if err := c.record(); err != nil || len(c.fields) != 3 || string(c.fields[1]) != "a\nb\"c\n\nd" || string(c.fields[2]) != "1" {
 		t.Fatalf("%q, %v", c.fields, err)
 	}
 	for _, line := range []string{`bucket,ab"cd,1`, `bucket,1,ab"cd`, `"bucket",x"`} {
@@ -619,5 +647,102 @@ func TestPrefixFilters(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// TestReadBounded: a Read takes at most batchRows entries, kept or not,
+// so the cancellation check between Reads (drain) runs also while
+// --prefix leaves every entry out: CSV and Parquet alike.
+func TestReadBounded(t *testing.T) {
+	keys := make([]string, 2*batchRows+1)
+	lines := make([]string, len(keys))
+	for i := range keys {
+		keys[i] = fmt.Sprintf("z/%06d", i)
+		lines[i] = cur(keys[i], 1)
+	}
+	r := &rules{bucket: testBucket, prefix: "p/"}
+	for _, src := range []string{writeInventory(t, t.TempDir(), currentCols, lines), writeParquetInventory(t, t.TempDir(), keys)} {
+		inv, _, err := Load(context.Background(), src, SourceOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		im := &job{inv: inv, rules: *r}
+		rd, err := im.openInput(context.Background(), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reads := 0
+		for {
+			rows, err := rd.Read()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil || len(rows) != 0 {
+				t.Fatalf("%s: %d rows, %v", inv.Format, len(rows), err)
+			}
+			reads++
+		}
+		_ = rd.Close()
+		if reads != 2 { // two of batchRows entries; the third finds the last and the end
+			t.Errorf("%s: %d entries in %d Reads before the end, want 2 (at most %d entries each)", inv.Format, len(keys), reads, batchRows)
+		}
+	}
+}
+
+// TestParquetFlagsDeclared: a Parquet file without a version flag its
+// manifest declares fails the import in every mode, also where its rows
+// would pass as current objects (a latest version, no marker column to
+// say it is a delete marker). A report without the flags is read without
+// them (TestImportParquet).
+func TestParquetFlagsDeclared(t *testing.T) {
+	type noMarker struct {
+		Bucket    string `parquet:"bucket"`
+		Key       string `parquet:"key"`
+		VersionID string `parquet:"version_id"`
+		IsLatest  *bool  `parquet:"is_latest,optional"`
+	}
+	src := writeParquetVersions(t, noMarker{testBucket, "a", "v1", ptr(true)})
+	for _, mode := range sortModes {
+		t.Run(mode, func(t *testing.T) {
+			out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), Ranges: 2})
+			if err == nil || dataset.Committed(out) {
+				t.Errorf("%v (committed %v); want the missing is_delete_marker refused", err, dataset.Committed(out))
+			}
+		})
+	}
+}
+
+// TestParquetShortFile: a Parquet file whose pages hold fewer rows than
+// its footer says fails the import in every mode (duckdb refuses it too):
+// its last row is not taken for its end. The file's one row group of one row
+// is declared to hold two.
+func TestParquetShortFile(t *testing.T) {
+	src := writeParquetInventory(t, t.TempDir(), []string{"a"})
+	path := filepath.Join(src, "data", "f000.parquet")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := len(b) - 8 - int(binary.LittleEndian.Uint32(b[len(b)-8:]))
+	var md format.FileMetaData
+	if err := thrift.Unmarshal(new(thrift.CompactProtocol), b[n:len(b)-8], &md); err != nil {
+		t.Fatal(err)
+	}
+	md.NumRows, md.RowGroups[0].NumRows = 2, 2
+	footer, err := thrift.Marshal(new(thrift.CompactProtocol), &md)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = append(append(b[:n:n], footer...), binary.LittleEndian.AppendUint32(nil, uint32(len(footer)))...)
+	if err := os.WriteFile(path, append(b, "PAR1"...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range sortModes {
+		t.Run(mode, func(t *testing.T) {
+			out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), Ranges: 2})
+			if err == nil || dataset.Committed(out) || mode == ModeStream && !strings.Contains(err.Error(), "f000.parquet") {
+				t.Errorf("%v (committed %v, %d rows); want the short file refused (named, when read natively)", err, dataset.Committed(out), rep.Rows)
+			}
+		})
 	}
 }

@@ -18,12 +18,14 @@ import (
 	"github.com/varveio/swath/internal/importer"
 )
 
-// batchRows is the rows a reader returns at once, and the rows of a batch
-// the encoders are handed.
+// batchRows is the entries a reader reads at once, and the rows of a
+// batch the encoders are handed.
 const batchRows = 4096
 
 // rowReader reads one input's kept rows in input order. Each Read returns
-// rows of its own: their strings view memory the reader never reuses.
+// the kept rows of at most batchRows entries, none when it keeps none of
+// them, so its caller can stop between Reads; the rows are its own: their
+// strings view memory the reader never reuses.
 type rowReader interface {
 	Read() ([]Row, error) // io.EOF after the last
 	Close() error
@@ -114,7 +116,9 @@ func (c *csvReader) record() error {
 			for {
 				k := bytes.IndexByte(c.buf[j:], '"')
 				if k < 0 {
-					// A quoted line feed: the field goes on in the next line.
+					// A quoted line feed: the field goes on in the next
+					// line, where the search resumes.
+					j = len(c.buf)
 					c.buf = append(c.buf, '\n')
 					if err := c.readLine(); errors.Is(err, io.EOF) {
 						return fmt.Errorf("%w: %s: line %d: a quoted field is not closed", importer.ErrMalformed, c.name, start)
@@ -164,7 +168,7 @@ func (c *csvReader) record() error {
 func (c *csvReader) Read() ([]Row, error) {
 	rows := make([]Row, 0, batchRows)
 	var ar arena
-	for len(rows) < batchRows {
+	for range batchRows {
 		if err := c.record(); err == io.EOF {
 			if len(rows) == 0 {
 				return nil, io.EOF

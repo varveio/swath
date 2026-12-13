@@ -103,6 +103,8 @@ func TestImportKindUsage(t *testing.T) {
 		{"s3-inventory", []string{src, "--mode", "stream", "--seed-from", src}, "--seed-from"},
 		{"s3-inventory", []string{"s3://inv/manifest.json", "--anonymous", "--s3-profile", "p"}, "--anonymous excludes --s3-profile"},
 		{"s3-inventory", []string{"gs://inv/manifest.json"}, "gs://inv/manifest.json"},
+		// An endpoint that refuses: were it read, the import would fail at once, not as a usage error.
+		{"s3-inventory", []string{"s3://bad bucket/manifest.json", "--anonymous", "--endpoint-url", "http://127.0.0.1:1"}, "not a bucket name"},
 	} {
 		out := filepath.Join(t.TempDir(), "ds")
 		report := filepath.Join(t.TempDir(), "r.json")

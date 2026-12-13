@@ -135,7 +135,23 @@ func TestImportReportSidePath(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(other, "r.json")); !os.IsNotExist(err) {
 		t.Fatalf("a report was written inside another dataset: %v", err)
 	}
-	for _, report := range []string{"-", filepath.Join(base, "r.json"), filepath.Join(out, "r.json")} {
+	// Nor the local SOURCE, nor an existing file inside a SOURCE directory.
+	inv := filepath.Join(src, "manifest.json")
+	original, err := os.ReadFile(inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ source, report string }{{src, inv}, {src, filepath.Join(src, "data", "f.csv.gz")}, {inv, inv}} {
+		var u usageError
+		err := dispatch(context.Background(), []string{"import", "s3-inventory", c.source, "-o", out, "--overwrite", "-q", "--report", c.report}, &bytes.Buffer{})
+		if !errors.As(err, &u) || !strings.Contains(err.Error(), "local source") {
+			t.Errorf("SOURCE %s, --report %s: %v, want a usage error", c.source, c.report, err)
+		}
+	}
+	if b, err := os.ReadFile(inv); err != nil || !bytes.Equal(b, original) {
+		t.Fatalf("a refused --report changed the inventory: %v\n%s", err, b)
+	}
+	for _, report := range []string{"-", filepath.Join(base, "r.json"), filepath.Join(out, "r.json"), filepath.Join(src, "r.json")} {
 		var stdout bytes.Buffer
 		if err := dispatch(context.Background(), []string{"import", "s3-inventory", src, "-o", out, "--overwrite", "-q", "--report", report}, &stdout); err != nil {
 			t.Fatalf("--report %s: %v", report, err)

@@ -145,8 +145,10 @@ func runImport(ctx context.Context, k importer.Kind, args []string, stdout io.Wr
 	if c.Report != "" && c.Report != "-" { // - is stdout
 		// As swath list's --report (checkSidePaths): never a file of the
 		// local output (written after its commit, it would replace it),
-		// nor inside another dataset; a bucket -o has no local output.
+		// nor inside another dataset, nor the local SOURCE or an existing
+		// file inside it; a bucket -o has no local output.
 		side := options{}
+		side.protectLocalOperands(p.operands)
 		if c.Remote == nil {
 			side.out = c.Out
 		}
@@ -178,7 +180,8 @@ func runImport(ctx context.Context, k importer.Kind, args []string, stdout io.Wr
 	return nil
 }
 
-// writeImportReport writes the report to path, or stdout for -.
+// writeImportReport writes the report to path, or stdout for -; a
+// stream (streamed) is written in place, as swath list's report is.
 func writeImportReport(path string, r importer.Envelope, stdout io.Writer) error {
 	switch path {
 	case "":
@@ -188,7 +191,11 @@ func writeImportReport(path string, r importer.Envelope, stdout io.Writer) error
 		enc.SetIndent("", "  ")
 		return enc.Encode(r)
 	}
-	if err := dataset.ReplaceJSON(path, r, dataset.Durable); err != nil {
+	write := func() error { return dataset.ReplaceJSON(path, r, dataset.Durable) }
+	if streamed(path) {
+		write = func() error { return writeStream(path, r) }
+	}
+	if err := write(); err != nil {
 		return fmt.Errorf("the report is not written to %s: %w", path, err)
 	}
 	return nil

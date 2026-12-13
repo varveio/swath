@@ -305,7 +305,7 @@ func streamed(path string) bool {
 
 // writeStream writes r to path, opened as it is, in ReplaceJSON's
 // encoding.
-func writeStream(path string, r inventory.Report) error {
+func writeStream(path string, r any) error {
 	b, err := dataset.EncodeJSON(r)
 	if err != nil {
 		return err

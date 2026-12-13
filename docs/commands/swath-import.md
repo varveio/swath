@@ -103,9 +103,11 @@ malformed command line, or one the kind refuses (its own flags missing, conflict
 a form it does not read). A usage error writes no report.
 
 An import that fails before it commits leaves no dataset at the destination: what it staged, spooled or
-encoded is removed, and a dataset it was to replace is left as it was. The `--report` file is written last,
-after the commit, and also when the import fails (a usage error aside). So a failed import can still write its report, and a
-report that cannot be written exits 1 though the dataset is committed.
+encoded is removed, and a dataset it was to replace is left as it was. One that fails while it moves its parts
+into a new local dataset's `data/` can leave them there: the output is then an interrupted import's, which
+only `--overwrite` replaces. The `--report` file is written last, after the commit, and also when the import
+fails (a usage error aside). So a failed import can still write its report, and a report that cannot be
+written exits 1 though the dataset is committed.
 
 ## See also
 

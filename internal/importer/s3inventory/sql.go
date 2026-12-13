@@ -122,7 +122,7 @@ func sourceSQL(inv *Inventory, files []string, gzipped bool, r *rules) string {
 // dropped is the filter of an import that leaves entries out: true for an
 // entry keep holds for; false for any other, once it passes what the Go
 // reader and rules.apply check (in their order: its values, its key, its
-// bucket, its flags), refused when it does not. A CASE tries a row's WHENs
+// bucket, its size, its flags), refused when it does not. A CASE tries a row's WHENs
 // in order and the first that holds decides: an entry kept is decided by
 // the first (and checked downstream), every other is checked by the rest.
 func dropped(at [nFields]string, malformed []string, keep string, r *rules) string {
@@ -137,6 +137,9 @@ func dropped(at [nFields]string, malformed []string, keep string, r *rules) stri
 		fmt.Sprintf("WHEN strlen(%s) > %d THEN %s", key, MaxKeyBytes, what(fmt.Sprintf(": over %d bytes", MaxKeyBytes))))
 	if b := at[fBucket]; b != "" && r.bucket != "" {
 		w = append(w, fmt.Sprintf("WHEN %s <> %s THEN %s", b, importer.Quote(r.bucket), what(" is listed in another bucket than the inventory's")))
+	}
+	if s := at[fSize]; s != "" {
+		w = append(w, fmt.Sprintf("WHEN %s < 0 THEN %s", s, what(": a negative size")))
 	}
 	if l := at[fIsLatest]; l != "" {
 		w = append(w, fmt.Sprintf("WHEN %s IS NULL THEN %s", l, what(": is_latest is null")))
@@ -154,7 +157,7 @@ func dropped(at [nFields]string, malformed []string, keep string, r *rules) stri
 // true, or a time without its offset in the session's time zone.
 var csvTypes = map[fieldKind]struct{ shape, typ string }{
 	kindInt:  {`regexp_full_match(%s, '[+-]?[0-9]+')`, "BIGINT"},
-	kindTime: {`regexp_full_match(%s, '[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})')`, "TIMESTAMPTZ"},
+	kindTime: {`regexp_full_match(%s, '[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])')`, "TIMESTAMPTZ"},
 	kindBool: {`lower(%s) IN ('true', 'false')`, "BOOLEAN"},
 }
 

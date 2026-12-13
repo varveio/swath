@@ -4,6 +4,7 @@
 package s3inventory
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -110,6 +111,11 @@ func parseTime(b []byte) (int64, error) {
 		return us, nil
 	}
 	t, err := time.Parse(time.RFC3339Nano, string(b))
+	if off := b[max(0, len(b)-5):]; err == nil && b[len(b)-1] != 'Z' && (string(off[:2]) > "23" || string(off[3:]) > "59") {
+		// time.Parse takes an offset's hour 24 and minute 60; RFC 3339,
+		// and so the SQL path (csvTypes), does not.
+		err = errors.New("time zone offset out of range")
+	}
 	if err != nil {
 		return 0, fmt.Errorf("%w: time %.40q: %v", importer.ErrMalformed, b, err)
 	}
@@ -218,6 +224,9 @@ func (r *rules) normalize(e *entry, verbatim bool) (bool, error) {
 		return false, fmt.Errorf("%w: key %.64q is listed in bucket %q, the inventory's is %q", importer.ErrMalformed, e.row.Key, e.bucket, r.bucket)
 	}
 	o := &e.row.Data
+	if o.HasSize && o.Size < 0 {
+		return false, fmt.Errorf("%w: key %.64q: size %d", importer.ErrMalformed, e.row.Key, o.Size)
+	}
 	if !r.versions {
 		switch {
 		case e.hasLatestCol && e.latestNull:

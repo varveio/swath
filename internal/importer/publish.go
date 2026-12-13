@@ -100,6 +100,14 @@ func scratchDir(d Destination, def string) (string, error) {
 func toDir(ctx context.Context, d Destination, schemaID string, produce Produce) (Published, error) {
 	var pub Published
 	out := d.Out
+	if d.Overwrite && dataset.InstallPending(out) {
+		// An installation a crash cut short is finished first, as a
+		// listing's --overwrite finishes it: out may hold no dataset till
+		// then.
+		if err := inventory.InstallReplacement(out); err != nil {
+			return pub, err
+		}
+	}
 	if _, err := dataset.Usable(out, "", schemaID, d.Overwrite); err != nil {
 		return pub, fmt.Errorf("-o: %w", err)
 	}
@@ -129,6 +137,9 @@ func toDir(ctx context.Context, d Destination, schemaID string, produce Produce)
 		return pub, fmt.Errorf("-o: %w", err)
 	}
 	defer func() {
+		if lock.Verify() != nil {
+			return // out was replaced: what is there now is not this run's
+		}
 		dataset.Cleanup(target)
 		if replacing {
 			_ = dataset.RemoveNext(out)
@@ -141,6 +152,9 @@ func toDir(ctx context.Context, d Destination, schemaID string, produce Produce)
 	defer os.RemoveAll(scratch)
 	parts, meta, err := produce(ctx, filepath.Join(target, dataset.Workspace, dataset.PartsDir, "import"), scratch)
 	if err != nil {
+		return pub, err
+	}
+	if err := context.Cause(ctx); err != nil { // cancelled: nothing commits
 		return pub, err
 	}
 	if err := checkParts(parts); err != nil {
@@ -218,6 +232,9 @@ func toBucket(ctx context.Context, d Destination, produce Produce) (Published, e
 	if err != nil {
 		return pub, err
 	}
+	if err := context.Cause(ctx); err != nil { // cancelled: nothing commits
+		return pub, err
+	}
 	if err := checkParts(parts); err != nil {
 		return pub, err
 	}
@@ -242,7 +259,11 @@ func toBucket(ctx context.Context, d Destination, produce Produce) (Published, e
 	if err != nil {
 		return pub, err
 	}
-	if _, err := dataset.PublishRemote(ctx, root, rem, meta, uploaded, nil, nil); err != nil {
+	// The commit, once begun, is bounded by the destination's
+	// CommitTimeout, not cut short by a cancellation, as a listing's is.
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cmp.Or(d.Remote.CommitTimeout, inventory.DefaultCommitTimeout))
+	defer cancel()
+	if _, err := dataset.PublishRemote(cctx, root, rem, meta, uploaded, nil, nil); err != nil {
 		var lost *dataset.LostRaceError
 		switch {
 		case errors.As(err, &lost):

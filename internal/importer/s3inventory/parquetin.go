@@ -37,18 +37,18 @@ const (
 // parquetReader reads a Parquet file's rows, its columns matched to the
 // inventory's fields by name (fieldOf); other columns are ignored.
 type parquetReader struct {
-	name   string
-	f      *os.File
-	r      *parquet.Reader
-	mode   parquetMode
-	rules  *rules
-	field  []int                                // by column index: the field, or -1
-	conv   []func(parquet.Value) (int64, error) // by column index: a time's microseconds
-	latest bool                                 // an is_latest column
-	marker bool                                 // an is_delete_marker column
-	buf    []parquet.Row
-	at, n  int
-	row    int64
+	name  string
+	f     *os.File
+	r     *parquet.Reader
+	mode  parquetMode
+	rules *rules
+	field []int                                // by column index: the field, or -1
+	conv  []func(parquet.Value) (int64, error) // by column index: a time's microseconds
+	seen  [nFields]bool                        // the fields it has a column of
+	buf   []parquet.Row
+	at, n int
+	row   int64 // the rows read
+	rows  int64 // the rows its footer declares
 }
 
 func openParquet(path string, mode parquetMode, r *rules) (*parquetReader, error) {
@@ -66,7 +66,7 @@ func openParquet(path string, mode parquetMode, r *rules) (*parquetReader, error
 		_ = f.Close()
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	p := &parquetReader{name: path, f: f, mode: mode, rules: r, buf: make([]parquet.Row, 256)}
+	p := &parquetReader{name: path, f: f, mode: mode, rules: r, buf: make([]parquet.Row, 256), rows: pf.NumRows()}
 	cols := pf.Schema().Columns()
 	p.field = make([]int, len(cols))
 	p.conv = make([]func(parquet.Value) (int64, error), len(cols))
@@ -101,8 +101,7 @@ func openParquet(path string, mode parquetMode, r *rules) (*parquetReader, error
 		_ = f.Close()
 		return nil, fmt.Errorf("%s: no key column", p.name)
 	}
-	p.latest, p.marker = seen[fIsLatest], seen[fIsDeleteMarker]
-	p.r = parquet.NewReader(pf)
+	p.seen, p.r = seen, parquet.NewReader(pf)
 	return p, nil
 }
 
@@ -208,12 +207,15 @@ func (p *parquetReader) Close() error { return errors.Join(p.r.Close(), p.f.Clos
 func (p *parquetReader) Read() ([]Row, error) {
 	rows := make([]Row, 0, batchRows)
 	var ar arena
-	for len(rows) < batchRows {
+	for read := 0; read < batchRows; {
 		if p.at == p.n {
 			n, err := p.r.ReadRows(p.buf)
 			p.at, p.n = 0, n
 			if n == 0 {
 				if err == nil || errors.Is(err, io.EOF) {
+					if p.row != p.rows { // pages that end early: not the file's end
+						return nil, fmt.Errorf("%w: %s: %d rows, its footer declares %d", importer.ErrMalformed, p.name, p.row, p.rows)
+					}
 					if len(rows) == 0 {
 						return nil, io.EOF
 					}
@@ -222,9 +224,10 @@ func (p *parquetReader) Read() ([]Row, error) {
 				return nil, fmt.Errorf("%s: %w", p.name, err)
 			}
 		}
-		for ; p.at < p.n && len(rows) < batchRows; p.at++ {
+		for ; p.at < p.n && read < batchRows; p.at++ {
+			read++
 			p.row++
-			e := entry{hasLatestCol: p.latest, hasMarkerCol: p.marker, latestNull: true, markerNull: true}
+			e := entry{hasLatestCol: p.seen[fIsLatest], hasMarkerCol: p.seen[fIsDeleteMarker], latestNull: true, markerNull: true}
 			if err := p.fill(&e, p.buf[p.at], &ar); err != nil {
 				return nil, fmt.Errorf("%s: row %d: %w", p.name, p.row, err)
 			}

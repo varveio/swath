@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/objfile"
@@ -303,4 +304,91 @@ func TestCommitUnresolved(t *testing.T) {
 	if parts < 2 {
 		t.Fatalf("%d parts left of the run (%q): an unresolved commit's parts were deleted", parts, dst.Names())
 	}
+}
+
+// TestCommitTimeout: the manifest's creation is bounded by the
+// destination's CommitTimeout. The creation and its read-back are held
+// until their requests end, which only the bound does; the commit is then
+// unresolved and its parts stay.
+func TestCommitTimeout(t *testing.T) {
+	dst := s3fake.New("out")
+	release := make(chan struct{})
+	defer close(release)
+	var uploaded atomic.Bool
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isPart(r) {
+			uploaded.Store(true)
+		}
+		if r.URL.Path == "/out/ds/"+dataset.ManifestName && uploaded.Load() { // not the check for a dataset there before
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+			return
+		}
+		dst.ServeHTTP(w, r)
+	})
+	var err error
+	within(t, func() {
+		_, err = remoteRun(context.Background(), t, h, func(o *Options) { o.Remote.CommitTimeout = 100 * time.Millisecond })
+	})
+	if !errors.Is(err, dataset.ErrCommitUnresolved) {
+		t.Fatalf("%v; want dataset.ErrCommitUnresolved", err)
+	}
+}
+
+// TestCancelledNotCommitted: an import cancelled before its commit
+// commits nothing, even with nothing to convert (an empty bucket's
+// report): a dataset it was to replace stays, and a fresh output gets no
+// manifest.
+func TestCancelledNotCommitted(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out")
+	if _, _, err := importInto(t, writeInventory(t, t.TempDir(), currentCols, []string{cur("old", 1)}), Options{Common: importer.Common{Destination: importer.Destination{Out: out}}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	empty := writeInventory(t, t.TempDir(), currentCols)
+	fresh := filepath.Join(t.TempDir(), "fresh")
+	for _, d := range []importer.Destination{{Out: out, Overwrite: true}, {Out: fresh}} {
+		if _, err := Run(ctx, Options{Source: empty, Common: importer.Common{Destination: d}}); !errors.Is(err, context.Canceled) {
+			t.Errorf("-o %s: %v; want context.Canceled", d.Out, err)
+		}
+	}
+	if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"old"}) {
+		t.Fatalf("the cancelled import replaced the dataset: %q", got)
+	}
+	if dataset.Committed(fresh) {
+		t.Fatal("the cancelled import committed a dataset")
+	}
+}
+
+// TestOverwritePendingInstallation: an --overwrite whose installation was
+// cut short after the replaced dataset was retired (out holds no dataset,
+// the replacement is pending) is finished by the next --overwrite, which
+// then replaces it in turn.
+func TestOverwritePendingInstallation(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out")
+	over := Options{Common: importer.Common{Destination: importer.Destination{Out: out, Overwrite: true}}}
+	if _, _, err := importInto(t, writeInventory(t, t.TempDir(), currentCols, []string{cur("old", 1)}), Options{Common: importer.Common{Destination: importer.Destination{Out: out}}}); err != nil {
+		t.Fatal(err)
+	}
+	restore := faults.Set(func(p string) error {
+		if p == "install-retired" {
+			return faults.ErrCrash
+		}
+		return nil
+	})
+	_, _, err := importInto(t, writeInventory(t, t.TempDir(), currentCols, []string{cur("mid", 1)}), over)
+	restore()
+	if !errors.Is(err, faults.ErrCrash) || dataset.Committed(out) || !dataset.InstallPending(out) {
+		t.Fatalf("the cut-short installation: %v (committed %v, pending %v)", err, dataset.Committed(out), dataset.InstallPending(out))
+	}
+	if _, _, err := importInto(t, writeInventory(t, t.TempDir(), currentCols, []string{cur("new", 1)}), over); err != nil {
+		t.Fatal(err)
+	}
+	if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"new"}) {
+		t.Fatalf("keys %q", got)
+	}
+	noScratch(t, out)
 }
