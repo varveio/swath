@@ -4,15 +4,15 @@
       "id": "require",
       "fixture": "empty",
       "requires": "linux",
-      "setup": "go env -w GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local\nmkdir swath\nprintf 'module github.com/varveio/swath\\ngo 1.25\\n' > swath/go.mod\nprintf 'module example.org/app\\ngo 1.25\\nreplace github.com/varveio/swath v0.5.0-rc.3 => ./swath\\n' > go.mod",
-      "stderr": "go: added github.com/varveio/swath v0.5.0-rc.3\n"
+      "setup": "go env -w GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local\nmkdir swath\nprintf 'module github.com/varveio/swath\\ngo 1.25\\n' > swath/go.mod\nprintf 'module example.org/app\\ngo 1.25\\nreplace github.com/varveio/swath v0.6.0 => ./swath\\n' > go.mod",
+      "stderr": "go: added github.com/varveio/swath v0.6.0\n"
     },
     {
       "id": "migrate",
       "fixture": "empty",
       "requires": "linux",
-      "setup": "go env -w GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local\nmkdir swath\nprintf 'module github.com/varveio/swath\\ngo 1.25\\n' > swath/go.mod\nprintf 'module example.org/app\\ngo 1.25\\nreplace github.com/varveio/swath v0.5.0-rc.3 => ./swath\\n' > go.mod\nfor pkg in reader objfile; do\n  mkdir -p \"old/$pkg\" \"swath/$pkg\"\n  printf 'module github.com/varveio/swath/%s\\ngo 1.25\\n' \"$pkg\" > \"old/$pkg/go.mod\"\n  printf 'package %s\\n' \"$pkg\" > \"swath/$pkg/pkg.go\"\n  cp \"swath/$pkg/pkg.go\" \"old/$pkg/pkg.go\"\n  go mod edit \"-require=github.com/varveio/swath/$pkg@v0.5.0-rc.1\" \"-replace=github.com/varveio/swath/$pkg=./old/$pkg\"\ndone\nprintf 'package app\\nimport _ \"github.com/varveio/swath/reader\"\\nimport _ \"github.com/varveio/swath/objfile\"\\n' > app.go",
-      "stderr": "go: added github.com/varveio/swath v0.5.0-rc.3\ngo: removed github.com/varveio/swath/objfile v0.5.0-rc.1\ngo: removed github.com/varveio/swath/reader v0.5.0-rc.1\n"
+      "setup": "go env -w GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local\nmkdir swath\nprintf 'module github.com/varveio/swath\\ngo 1.25\\n' > swath/go.mod\nprintf 'module example.org/app\\ngo 1.25\\nreplace github.com/varveio/swath v0.6.0 => ./swath\\n' > go.mod\nfor pkg in reader objfile; do\n  mkdir -p \"old/$pkg\" \"swath/$pkg\"\n  printf 'module github.com/varveio/swath/%s\\ngo 1.25\\n' \"$pkg\" > \"old/$pkg/go.mod\"\n  printf 'package %s\\n' \"$pkg\" > \"swath/$pkg/pkg.go\"\n  cp \"swath/$pkg/pkg.go\" \"old/$pkg/pkg.go\"\n  go mod edit \"-require=github.com/varveio/swath/$pkg@v0.5.0-rc.1\" \"-replace=github.com/varveio/swath/$pkg=./old/$pkg\"\ndone\nprintf 'package app\\nimport _ \"github.com/varveio/swath/reader\"\\nimport _ \"github.com/varveio/swath/objfile\"\\n' > app.go",
+      "stderr": "go: added github.com/varveio/swath v0.6.0\ngo: removed github.com/varveio/swath/objfile v0.5.0-rc.1\ngo: removed github.com/varveio/swath/reader v0.5.0-rc.1\n"
     },
     {
       "id": "open",

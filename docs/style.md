@@ -237,7 +237,7 @@ published guidance.
 
 | Reader's question | Owner |
 | --- | --- |
-| Does Swath fit my job, and which version can I install? | Root README for fit and release status, install guide for the binary, site channel record for the offered version |
+| Does Swath fit my job, and which version can I install? | Root README for fit and release status, install guide for the binary, the releases page for the latest version |
 | What did my first listing cover? | First inventory for the procedure, results for scope, exclusions, filters and observation time, format metadata for the wire fields |
 | How do I interpret sizes and rows? | Totals for the view, sizes concept for allocation and hard links, output and filters for the task, row and matching references for scripting |
 | Which source can I list? | Sources index for choosing, shared connection reference for common settings, each provider for permissions, destination and limits |

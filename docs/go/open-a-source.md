@@ -6,18 +6,18 @@ Use the experimental `source` package to read one location while your program ru
 
 ## 1. Require the library
 
-In your program’s Go module, require `github.com/varveio/swath` at a revision that exports the operations you need. The four packages `reader`, `objfile`, `source` and `command` now belong to that module. Go builds the packages your program imports. This example uses `v0.5.0-rc.3`.
+In your program’s Go module, require `github.com/varveio/swath` at a revision that exports the operations you need. The four packages `reader`, `objfile`, `source` and `command` now belong to that module. Go builds the packages your program imports. This example selects the latest release.
 
 <!-- example: require -->
 ```sh
-go get github.com/varveio/swath@v0.5.0-rc.3
+go get github.com/varveio/swath@latest
 ```
 
-In 0.4.0 and 0.5.0-rc.1, `reader` and `objfile` had separate module versions. An ambiguous import during migration means Go found the package in two modules. To upgrade and remove both old requirements in one step, run this command with your chosen root version. [Module versioning](../../RELEASING.md#versioning)
+In 0.4.0 and 0.5.0-rc.1, `reader` and `objfile` had separate module versions. An ambiguous import during migration means Go found the package in two modules. To upgrade and remove both old requirements in one step, run this command. [Module versioning](../../RELEASING.md#versioning)
 
 <!-- example: migrate -->
 ```sh
-go get github.com/varveio/swath@v0.5.0-rc.3 github.com/varveio/swath/reader@none github.com/varveio/swath/objfile@none
+go get github.com/varveio/swath@latest github.com/varveio/swath/reader@none github.com/varveio/swath/objfile@none
 ```
 
 <a id="open-by-address"></a>

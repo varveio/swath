@@ -1,7 +1,6 @@
 # Vercel Blob
 
-Swath lists the current blobs of one store. Vercel Blob is new in the 0.5.0 pre-releases
-(0.5.0-rc.3 is the latest). Swath 0.4.0, the latest stable release, does not include it.
+Swath lists the current blobs of one store. Vercel Blob support first shipped in 0.5.0.
 Use `vercel://store_ID[/prefix]`. Copy the case-sensitive ID from the store settings,
 including `store_` and the letters and digits that follow it.
 
