@@ -1,7 +1,7 @@
 // Copyright 2026 Varve Systems Ltd
 // SPDX-License-Identifier: Apache-2.0
 
-package s3
+package s3inventory
 
 import (
 	"fmt"
@@ -189,10 +189,11 @@ type entry struct {
 }
 
 // rules are what an entry must satisfy, and how it is normalized, for the
-// dataset: its bucket the inventory's, its key under the declared prefix,
-// its flags not null where the inventory has them, a current-objects
-// import keeping only latest non-delete-marker entries, a versions import
-// requiring both flags and nulling a delete marker's size. Verbatim rows
+// dataset: its bucket the inventory's, its flags not null where the
+// inventory has them, a current-objects import keeping only latest
+// non-delete-marker entries, a versions import requiring both flags and
+// nulling a delete marker's size, and only keys under the prefix (--prefix)
+// kept. Every entry is checked, also one outside the prefix. Verbatim rows
 // (a dataset part's, read back) are only checked.
 type rules struct {
 	bucket   string
@@ -200,16 +201,21 @@ type rules struct {
 	versions bool
 }
 
-// apply normalizes e in place and reports whether it is kept.
+// apply normalizes e in place and reports whether it is kept: checked as
+// every entry is, then left out when its key is not under the prefix.
 func (r *rules) apply(e *entry, verbatim bool) (bool, error) {
+	keep, err := r.normalize(e, verbatim)
+	return keep && strings.HasPrefix(e.row.Key, r.prefix), err
+}
+
+// normalize checks e and normalizes it in place, the prefix aside, and
+// reports whether it is kept.
+func (r *rules) normalize(e *entry, verbatim bool) (bool, error) {
 	if err := checkKey(unsafe.Slice(unsafe.StringData(e.row.Key), len(e.row.Key))); err != nil {
 		return false, err
 	}
 	if !verbatim && e.bucket != "" && r.bucket != "" && e.bucket != r.bucket {
 		return false, fmt.Errorf("%w: key %.64q is listed in bucket %q, the inventory's is %q", importer.ErrMalformed, e.row.Key, e.bucket, r.bucket)
-	}
-	if r.prefix != "" && !strings.HasPrefix(e.row.Key, r.prefix) {
-		return false, fmt.Errorf("%w: key %.64q is outside the inventory's prefix %q", importer.ErrMalformed, e.row.Key, r.prefix)
 	}
 	o := &e.row.Data
 	if !r.versions {

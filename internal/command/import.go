@@ -9,34 +9,121 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/spf13/pflag"
 
+	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/dataset"
-	s3inv "github.com/varveio/swath/internal/importer/s3"
+	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/s3inventory"
 	"github.com/varveio/swath/internal/registry"
 )
 
-// importHelp is swath import's help text before its flags: the import
-// package's own (it names the store it reads).
-var importHelp = commandHelp{usage: s3inv.Usage, about: s3inv.About, detail: s3inv.Detail, examples: s3inv.Examples}
+// importKinds are swath import's kinds, in the order its help lists
+// them: swath import KIND SOURCE runs the kind whose Name is KIND.
+var importKinds = []importer.Kind{s3inventory.Kind}
 
-// runImport is swath import.
-func runImport(ctx context.Context, args []string, stdout io.Writer) error {
+// importHelp is swath import's own help text before its kinds.
+var importHelp = commandHelp{usage: []string{"import KIND SOURCE -o OUT [OPTIONS]"},
+	about: "Convert a store's own record of its keys into a sorted Parquet dataset, as a listing writes it, without listing the store. " +
+		"KIND says what SOURCE is; OUT is a dataset directory or a bucket prefix.",
+	detail: "The manifest records what the dataset was made from, not a listing time. Every kind takes the options below; swath import KIND --help lists its own."}
+
+// importKindNames is the kinds' names, for messages: "a, b or c".
+func importKindNames() string {
+	names := make([]string, len(importKinds))
+	for i, k := range importKinds {
+		names[i] = k.Name
+	}
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
+}
+
+// importKind is the kind word names: a usage error naming the kinds when
+// word is none of them ("" when none is given, or a flag in its place).
+func importKind(word string) (importer.Kind, error) {
+	if i := slices.IndexFunc(importKinds, func(k importer.Kind) bool { return k.Name == word }); i >= 0 {
+		return importKinds[i], nil
+	}
+	err := errors.New("swath import takes a kind: " + importKindNames())
+	if word != "" && !strings.HasPrefix(word, "-") {
+		err = fmt.Errorf("unknown kind %q: swath import takes %s", registry.Redact(word), importKindNames())
+	}
+	return importer.Kind{}, seeHelp{usageError{err}, "import"}
+}
+
+// importUsage prints swath import's own help: the kinds, and the flags
+// every kind takes.
+func importUsage(w io.Writer, s helpStyle) {
+	var b strings.Builder
+	importHelp.write(&b, s)
+	s.heading(&b, "Kinds")
+	width := 0
+	for _, k := range importKinds {
+		width = max(width, len(k.Name))
+	}
+	for _, k := range importKinds {
+		b.WriteString("  " + s.strong(k.Name) + strings.Repeat(" ", width+2-len(k.Name)) + k.Summary + "\n")
+	}
 	f := pflag.NewFlagSet("import", pflag.ContinueOnError)
+	f.SortFlags = false
+	importer.DefineCommon(f, &importer.Common{}, "")
+	var t termOptions
+	t.registerGlobal(f)
+	writeGroups(&b, f, s, func(*pflag.Flag) bool { return true })
+	b.WriteString("\nSee 'swath import KIND --help'.\n")
+	fmt.Fprint(w, b.String())
+}
+
+// kindHelp is swath import KIND's help text before its flags.
+func kindHelp(k importer.Kind) commandHelp {
+	return commandHelp{usage: []string{"import " + k.Name + " " + k.Help.Operand + " -o OUT [OPTIONS]"},
+		about: k.Help.About, detail: k.Help.Detail, examples: k.Help.Examples}
+}
+
+// kindFlags defines the shared flags and k's own on f: k's run. A flag of
+// k's without a help group of its own is shown in k's (importer.Help.Group),
+// as a provider's flags are in swath list's help (registerProviders).
+func kindFlags(f *pflag.FlagSet, c *importer.Common, k importer.Kind) importer.RunFunc {
+	importer.DefineCommon(f, c, k.Help.Prefix)
+	own := pflag.NewFlagSet(k.Name, pflag.ContinueOnError)
+	own.SortFlags = false
+	run := k.Define(own)
+	own.VisitAll(func(fl *pflag.Flag) {
+		cli.SetGroup(fl, k.Help.Group)
+		f.AddFlag(fl)
+	})
+	return run
+}
+
+// runImport is swath import KIND, args what follows KIND. A usage error,
+// the kind's own included (importer.UsageError), sees the kind's help and
+// writes no report.
+func runImport(ctx context.Context, k importer.Kind, args []string, stdout io.Writer) (err error) {
+	cmd := "import " + k.Name
+	defer func() {
+		var u usageError
+		if sh := (seeHelp{}); errors.As(err, &u) && !errors.As(err, &sh) {
+			err = seeHelp{err, cmd}
+		}
+	}()
+	f := pflag.NewFlagSet(cmd, pflag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	f.SortFlags = false
-	var o s3inv.Flags
+	var c importer.Common
 	var t termOptions
-	s3inv.Define(f, &o)
+	run := kindFlags(f, &c, k)
 	t.registerGlobal(f)
-	p, err := parseFlags(f, "import", args, nil)
+	p, err := parseFlags(f, cmd, args, nil)
 	setLog(t, "")
 	if errors.Is(err, pflag.ErrHelp) {
 		s := styleFor(stdout, t.color, p.longHelp)
 		var b strings.Builder
-		importHelp.write(&b, s)
+		kindHelp(k).write(&b, s)
 		writeGroups(&b, f, s, func(*pflag.Flag) bool { return true })
 		fmt.Fprint(stdout, b.String())
 		return err
@@ -45,57 +132,54 @@ func runImport(ctx context.Context, args []string, stdout io.Writer) error {
 	case err != nil:
 		return err
 	case len(p.operands) != 1:
-		return seeHelp{usageError{errors.New("swath import takes one SOURCE, a manifest.json or its directory")}, "import"}
-	case o.Out == "":
-		return seeHelp{usageError{errors.New("swath import needs -o OUT, a dataset directory or a bucket prefix")}, "import"}
+		return seeHelp{usageError{fmt.Errorf("swath %s takes one %s", cmd, k.Help.Operand)}, cmd}
+	case c.Out == "":
+		return seeHelp{usageError{fmt.Errorf("swath %s needs -o OUT, a dataset directory or a bucket prefix", cmd)}, cmd}
 	}
 	if err := t.validate(); err != nil {
 		return usageError{err}
 	}
-	o.Source = p.operands[0]
-	opt, err := o.Resolve()
-	if err != nil {
-		return usageError{fmt.Errorf("-o %s: %w", registry.Redact(o.Out), err)}
+	if err := c.Resolve(); err != nil {
+		return usageError{fmt.Errorf("-o %s: %w", registry.Redact(c.Out), err)}
 	}
-	if o.Report != "" && o.Report != "-" { // - is stdout
+	if c.Report != "" && c.Report != "-" { // - is stdout
 		// As swath list's --report (checkSidePaths): never a file of the
 		// local output (written after its commit, it would replace it),
 		// nor inside another dataset; a bucket -o has no local output.
 		side := options{}
-		if opt.Remote == nil {
-			side.out = opt.Out
+		if c.Remote == nil {
+			side.out = c.Out
 		}
-		dest, err := checkSideFile(side, o.Report, false)
+		dest, err := checkSideFile(side, c.Report, false)
 		if err != nil {
-			return usageError{fmt.Errorf("--report %s: %w", o.Report, err)}
+			return usageError{fmt.Errorf("--report %s: %w", c.Report, err)}
 		}
-		o.Report = dest
+		c.Report = dest
 	}
-	opt.Log = func(msg string) { elog().event(lvInfo, evProgress, msg, struct{}{}) }
-	rep, runErr := s3inv.Run(ctx, opt)
-	if rerr := writeImportReport(o.Report, rep, stdout); rerr != nil {
+	c.Log = func(msg string) { elog().event(lvInfo, evProgress, msg, struct{}{}) }
+	rep, runErr := run(ctx, p.operands[0], c)
+	if ue := (importer.UsageError{}); errors.As(runErr, &ue) {
+		return usageError{runErr}
+	}
+	if rerr := writeImportReport(c.Report, importer.Envelope{Kind: k.Name, Report: rep}, stdout); rerr != nil {
 		return errors.Join(runErr, rerr)
 	}
 	if runErr != nil {
 		return runErr
 	}
 	if l := elog(); l.quiet == 0 {
-		msg := fmt.Sprintf("imported %d rows into %s: %d parts, %d bytes (%s mode%s) in %.1fs", rep.Rows, registry.Redact(o.Out), rep.Parts, rep.ParquetBytes,
-			rep.ModeUsed, fallbackNote(rep.Fallback), float64(rep.Timings.WallMs)/1000)
-		l.print(lvInfo, evOutcome, msg, struct{}{})
+		s := rep.Summary()
+		msg := fmt.Sprintf("imported %d rows into %s: %d parts, %d bytes", s.Rows, registry.Redact(c.Out), s.Parts, s.ParquetBytes)
+		if s.Note != "" {
+			msg += " (" + s.Note + ")"
+		}
+		l.print(lvInfo, evOutcome, msg+fmt.Sprintf(" in %.1fs", float64(s.WallMs)/1000), struct{}{})
 	}
 	return nil
 }
 
-func fallbackNote(reason string) string {
-	if reason == "" {
-		return ""
-	}
-	return ", after the stream mode: " + reason
-}
-
 // writeImportReport writes the report to path, or stdout for -.
-func writeImportReport(path string, r *s3inv.Report, stdout io.Writer) error {
+func writeImportReport(path string, r importer.Envelope, stdout io.Writer) error {
 	switch path {
 	case "":
 		return nil

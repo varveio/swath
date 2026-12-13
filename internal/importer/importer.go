@@ -1,12 +1,18 @@
 // Copyright 2026 Varve Systems Ltd
 // SPDX-License-Identifier: Apache-2.0
 
-// Package importer holds what converting a store's own inventory report
-// into a Swath dataset needs whatever the store: the duckdb command line
-// runner the range and direct paths sort with, the stream path's overlap
-// rules, the splitters a prior dataset's cuts give, and the errors and
-// report fields every importer shares. A store's importer is its
-// directory below (internal/importer/s3: S3 Inventory).
+// Package importer holds what swath import needs whatever the kind of
+// SOURCE it converts into a Swath dataset: the Kind every kind of SOURCE
+// is described by, the flags all kinds share (Common), publication, the
+// duckdb command line runner the range and direct paths sort with, the
+// stream path's overlap rules, the splitters a prior dataset's cuts give,
+// and the errors and report fields every kind shares.
+//
+// Each kind is a package below, named as its command word without the
+// hyphen (internal/importer/s3inventory: swath import s3-inventory), that
+// exports its Kind. Adding a kind is one new package and one entry in
+// the list of kinds in internal/command/import.go; nothing registers
+// itself.
 package importer
 
 import (
@@ -86,10 +92,14 @@ func Overlapping[R any](runs []R, span func(R) (lo, hi string)) [][]int {
 
 // SeedSplitters are n-1 splitters of about equal rows from a prior
 // dataset's counted cuts: the first cut at or past each n-th of its rows.
+// Cuts of no rows give none.
 func SeedSplitters(cuts []source.Cut, n int) []string {
 	var total int64
 	for _, c := range cuts {
 		total += c.Rows
+	}
+	if n <= 1 || total == 0 {
+		return nil
 	}
 	var out []string
 	var cum int64
@@ -104,7 +114,7 @@ func SeedSplitters(cuts []source.Cut, n int) []string {
 		}
 	}
 	// The last cut is the prior dataset's last key: a splitter there
-	// would leave the last bucket only the keys past it.
+	// would leave the last range only the keys past it.
 	if len(out) > 0 && len(cuts) > 0 && out[len(out)-1] == cuts[len(cuts)-1].Key {
 		out = out[:len(out)-1]
 	}

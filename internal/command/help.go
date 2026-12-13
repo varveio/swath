@@ -161,12 +161,17 @@ func column(flags []*pflag.Flag) int {
 }
 
 // groupOrder is the help's groups in order: the totals (swath du's), then
-// output and filters, the object stores', each provider's (registry.
-// Factory.Title: the object stores by scheme descending, so S3, GCS and
-// Azure Blob, and the local tree last), then performance, limits,
-// reporting and the diagnostics.
+// output, each swath import kind's own (importer.Help.Group) and the
+// options of its bucket -o, filters, the object stores', each provider's
+// (registry.Factory.Title: the object stores by scheme descending, so S3,
+// GCS and Azure Blob, and the local tree last), then performance, limits,
+// reporting and the diagnostics. A command shows the groups of its flags.
 func groupOrder() []string {
-	order := []string{cli.GroupTotals, cli.GroupOutput, cli.GroupFilters, cli.GroupStores}
+	order := []string{cli.GroupTotals, cli.GroupOutput}
+	for _, k := range importKinds {
+		order = append(order, k.Help.Group)
+	}
+	order = append(order, cli.GroupOutputStore, cli.GroupFilters, cli.GroupStores)
 	fs := registry.Factories()
 	for i := len(fs) - 1; i >= 0; i-- {
 		order = append(order, fs[i].Title)

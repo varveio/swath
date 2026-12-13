@@ -1,7 +1,7 @@
 // Copyright 2026 Varve Systems Ltd
 // SPDX-License-Identifier: Apache-2.0
 
-package s3
+package s3inventory
 
 import (
 	"context"
@@ -188,11 +188,12 @@ func schemaColumns(format, s string) ([]string, error) {
 	return cols, nil
 }
 
-// SourceOptions read an inventory in S3: the bucket's region, an
-// S3-compatible endpoint (path-style), and anonymous requests for a
-// public bucket.
+// SourceOptions read an inventory in S3: the bucket's region, the shared
+// config profile, an S3-compatible endpoint (path-style), and anonymous
+// requests for a public bucket.
 type SourceOptions struct {
 	Region    string
+	Profile   string // the shared config profile the credentials (and, without Region, the region) come from
 	Endpoint  string
 	Anonymous bool
 }
@@ -255,6 +256,9 @@ func openRemoteSource(ctx context.Context, bucket string, o SourceOptions) (*rem
 	var opts []func(*config.LoadOptions) error
 	if o.Region != "" {
 		opts = append(opts, config.WithRegion(o.Region))
+	}
+	if o.Profile != "" {
+		opts = append(opts, config.WithSharedConfigProfile(o.Profile))
 	}
 	if o.Anonymous {
 		opts = append(opts, config.WithCredentialsProvider(aws.AnonymousCredentials{}))

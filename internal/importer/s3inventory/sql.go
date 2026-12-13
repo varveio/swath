@@ -1,7 +1,7 @@
 // Copyright 2026 Varve Systems Ltd
 // SPDX-License-Identifier: Apache-2.0
 
-package s3
+package s3inventory
 
 import (
 	"fmt"
@@ -19,12 +19,13 @@ import (
 // (csvTypes): any other is refused. The Go side (rules) checks again every
 // row the SELECT returns.
 //
-// current, when not nil, is a current-objects import's rules: the SELECT
-// keeps only latest entries that are not delete markers. An entry it drops
+// r, when not nil, is the import's rules: the SELECT keeps only the
+// entries they keep, a current-objects import's latest entries that are
+// not delete markers, and the keys under the prefix. An entry it drops
 // never reaches the Go side, so it is checked here as the Go reader and
 // rules.apply would check it (dropped); an entry it keeps is checked as it
 // is written (its values' casts) and read back.
-func sourceSQL(inv *Inventory, files []string, gzipped bool, current *rules) string {
+func sourceSQL(inv *Inventory, files []string, gzipped bool, r *rules) string {
 	var from string
 	col := func(i int) string { return importer.Ident(inv.Columns[i]) }
 	switch inv.Format {
@@ -98,24 +99,34 @@ func sourceSQL(inv *Inventory, files []string, gzipped bool, current *rules) str
 		exprs = append(exprs, e+" AS "+importer.Ident(name))
 	}
 	sql := "SELECT " + strings.Join(exprs, ", ") + " FROM " + from
-	if current == nil || current.versions || !inv.present[fIsLatest] {
+	if r == nil {
 		return sql
 	}
-	return sql + " WHERE " + dropped(at, malformed, current)
+	var keep []string
+	if !r.versions && inv.present[fIsLatest] {
+		k := at[fIsLatest]
+		if m := at[fIsDeleteMarker]; m != "" {
+			k += " AND NOT " + m
+		}
+		keep = append(keep, k)
+	}
+	if p := r.prefix; p != "" {
+		keep = append(keep, fmt.Sprintf("encode(%s)[1:%d] = %s", at[fKey], len(p), importer.Blob(p)))
+	}
+	if len(keep) == 0 {
+		return sql
+	}
+	return sql + " WHERE " + dropped(at, malformed, "("+strings.Join(keep, ") AND (")+")", r)
 }
 
-// dropped is a current-objects import's filter: true for a latest entry
-// that is not a delete marker; false for any other, once it passes what
-// the Go reader and rules.apply check (in their order: its values, its
-// key, its bucket, the prefix, its flags), refused when it does not. A
-// CASE tries a row's WHENs in order and the first that holds decides: an
-// entry kept is decided by the first (and checked downstream), every
-// other is checked by the rest.
-func dropped(at [nFields]string, malformed []string, r *rules) string {
-	key, keep := at[fKey], at[fIsLatest]
-	if m := at[fIsDeleteMarker]; m != "" {
-		keep += " AND NOT " + m
-	}
+// dropped is the filter of an import that leaves entries out: true for an
+// entry keep holds for; false for any other, once it passes what the Go
+// reader and rules.apply check (in their order: its values, its key, its
+// bucket, its flags), refused when it does not. A CASE tries a row's WHENs
+// in order and the first that holds decides: an entry kept is decided by
+// the first (and checked downstream), every other is checked by the rest.
+func dropped(at [nFields]string, malformed []string, keep string, r *rules) string {
+	key := at[fKey]
 	what := func(s string) string {
 		return importer.Refuse(fmt.Sprintf("'key ' || left(%s, 64) || %s", key, importer.Quote(s)))
 	}
@@ -127,10 +138,9 @@ func dropped(at [nFields]string, malformed []string, r *rules) string {
 	if b := at[fBucket]; b != "" && r.bucket != "" {
 		w = append(w, fmt.Sprintf("WHEN %s <> %s THEN %s", b, importer.Quote(r.bucket), what(" is listed in another bucket than the inventory's")))
 	}
-	if p := r.prefix; p != "" {
-		w = append(w, fmt.Sprintf("WHEN encode(%s)[1:%d] <> %s THEN %s", key, len(p), importer.Blob(p), what(" is outside the inventory's prefix")))
+	if l := at[fIsLatest]; l != "" {
+		w = append(w, fmt.Sprintf("WHEN %s IS NULL THEN %s", l, what(": is_latest is null")))
 	}
-	w = append(w, fmt.Sprintf("WHEN %s IS NULL THEN %s", at[fIsLatest], what(": is_latest is null")))
 	if m := at[fIsDeleteMarker]; m != "" {
 		w = append(w, fmt.Sprintf("WHEN %s IS NULL THEN %s", m, what(": is_delete_marker is null")))
 	}

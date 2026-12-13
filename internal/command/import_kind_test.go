@@ -1,0 +1,303 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package command
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/spf13/pflag"
+
+	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/objfile/s3/s3fake"
+)
+
+// fakeReport is fakeKind's report.
+type fakeReport struct {
+	Source string `json:"source"`
+}
+
+func (r *fakeReport) Summary() importer.Summary { return importer.Summary{} }
+
+// withFakeKind adds a kind named fake, whose SOURCE is no file, to
+// importKinds for the test: its run records the SOURCE it is given and
+// returns run's report and error.
+func withFakeKind(t *testing.T, run func(source string) (importer.Report, error)) *string {
+	t.Helper()
+	var got string
+	k := importer.Kind{Name: "fake", Summary: "a test kind", Help: importer.Help{Operand: "ARN", About: "A test kind."},
+		Define: func(*pflag.FlagSet) importer.RunFunc {
+			return func(_ context.Context, source string, _ importer.Common) (importer.Report, error) {
+				got = source
+				return run(source)
+			}
+		}}
+	saved := importKinds
+	importKinds = append(slices.Clone(importKinds), k)
+	t.Cleanup(func() { importKinds = saved })
+	return &got
+}
+
+// TestImportSourceNotAFile: the command leaves SOURCE to the kind, which
+// may name something other than a file (an ARN), and hands it on as
+// given.
+func TestImportSourceNotAFile(t *testing.T) {
+	captureStderr(t)
+	got := withFakeKind(t, func(source string) (importer.Report, error) { return &fakeReport{Source: source}, nil })
+	const arn = "arn:aws:s3tables:us-east-1:123456789012:bucket/b/table/t"
+	if err := dispatch(context.Background(), []string{"import", "fake", arn, "-o", filepath.Join(t.TempDir(), "ds"), "-q"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if *got != arn {
+		t.Fatalf("the kind ran with %q, want %q", *got, arn)
+	}
+}
+
+// TestImportNilReport: a run that fails with no report writes the
+// envelope's kind alone, and its error is the run's, with no complaint
+// about the report.
+func TestImportNilReport(t *testing.T) {
+	captureStderr(t)
+	boom := errors.New("boom")
+	for name, rep := range map[string]importer.Report{"nil": nil, "typed nil": (*fakeReport)(nil)} {
+		t.Run(name, func(t *testing.T) {
+			withFakeKind(t, func(string) (importer.Report, error) { return rep, boom })
+			report := filepath.Join(t.TempDir(), "r.json")
+			err := dispatch(context.Background(), []string{"import", "fake", "x", "-o", filepath.Join(t.TempDir(), "ds"), "--report", report}, &bytes.Buffer{})
+			if err == nil || err.Error() != "boom" {
+				t.Fatalf("%v, want the run's error alone", err)
+			}
+			var m map[string]any
+			if b, rerr := os.ReadFile(report); rerr != nil || json.Unmarshal(b, &m) != nil || len(m) != 1 || m["kind"] != "fake" {
+				t.Fatalf("report %v (%v), want the kind alone", m, rerr)
+			}
+		})
+	}
+}
+
+// TestImportKindUsage: a kind's refusal of its own flags (missing,
+// conflicting, malformed) or of its operand's form is a usage error that
+// sees the kind's help, written to no report.
+func TestImportKindUsage(t *testing.T) {
+	captureStderr(t)
+	src := csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)
+	for _, c := range []struct {
+		kind string
+		args []string
+		want string
+	}{
+		{"s3-inventory", []string{src, "--mode", "bogus"}, `--mode "bogus"`},
+		{"s3-inventory", []string{src, "--mode", "stream", "--seed-from", src}, "--seed-from"},
+		{"s3-inventory", []string{"s3://inv/manifest.json", "--anonymous", "--s3-profile", "p"}, "--anonymous excludes --s3-profile"},
+		{"s3-inventory", []string{"gs://inv/manifest.json"}, "gs://inv/manifest.json"},
+	} {
+		out := filepath.Join(t.TempDir(), "ds")
+		report := filepath.Join(t.TempDir(), "r.json")
+		err := dispatch(context.Background(), append([]string{"import", c.kind, "-o", out, "--report", report}, c.args...), &bytes.Buffer{})
+		var u usageError
+		var see seeHelp
+		if !errors.As(err, &u) || !errors.As(err, &see) || see.see() != "See 'swath import "+c.kind+" --help'." || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s %q: %v, want a usage error saying %q, seeing swath import %s --help", c.kind, c.args, err, c.want, c.kind)
+		}
+		if _, err := os.Stat(report); !os.IsNotExist(err) {
+			t.Errorf("%s %q: a report was written (%v)", c.kind, c.args, err)
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) {
+			t.Errorf("%s %q: left %s", c.kind, c.args, out)
+		}
+	}
+}
+
+// helpSections are a help's flag groups: each heading and the long flags
+// under it, in order.
+func helpSections(help string) (titles []string, flags map[string][]string) {
+	flags = map[string][]string{}
+	title := ""
+	for _, l := range strings.Split(help, "\n") {
+		if l != "" && !strings.HasPrefix(l, " ") && strings.HasSuffix(l, ":") {
+			title = strings.TrimSuffix(l, ":")
+			titles = append(titles, title)
+			continue
+		}
+		flags[title] = append(flags[title], helpFlags(l)...)
+	}
+	return titles, flags
+}
+
+// TestImportHelpGroups: Output holds -o, --overwrite and --prefix; a
+// kind's own flags (but its tuning) follow in a group of its own; the
+// options of a bucket -o in Output store after it, then Performance and
+// Reporting.
+func TestImportHelpGroups(t *testing.T) {
+	titles := map[string]string{"s3-inventory": "S3 Inventory"}
+	check := func(args []string, own string) {
+		t.Helper()
+		var b bytes.Buffer
+		if err := dispatch(context.Background(), args, &b); !errors.Is(err, pflag.ErrHelp) {
+			t.Fatalf("%q: %v", args, err)
+		}
+		got, flags := helpSections(b.String())
+		got = slices.DeleteFunc(got, func(s string) bool { return s == "Examples" || s == "Kinds" })
+		want := []string{"Output", "Output store", "Performance", "Reporting"}
+		if own != "" {
+			want = slices.Insert(want, 1, own)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%q: groups %q, want %q", args, got, want)
+		}
+		if f := flags["Output"]; !slices.Equal(f, []string{"output", "overwrite", "prefix"}) {
+			t.Errorf("%q: Output holds %q", args, f)
+		}
+		for _, f := range flags["Output store"] {
+			if !strings.HasPrefix(f, "output-") {
+				t.Errorf("%q: Output store holds --%s", args, f)
+			}
+		}
+		if len(flags["Output store"]) == 0 {
+			t.Errorf("%q: Output store is empty", args)
+		}
+	}
+	check([]string{"import", "--help"}, "")
+	for _, k := range importKinds {
+		check([]string{"import", k.Name, "--help"}, titles[k.Name])
+	}
+}
+
+// TestImportRanges: --ranges cuts the range mode's key ranges, which the
+// report counts as range.ranges; no member says buckets for them.
+func TestImportRanges(t *testing.T) {
+	bin := os.Getenv("SWATH_TEST_DUCKDB")
+	if bin == "" {
+		bin = "duckdb"
+	}
+	if _, err := exec.LookPath(bin); err != nil {
+		if os.Getenv("SWATH_TEST_DUCKDB") != "" {
+			t.Fatal(err)
+		}
+		t.Skipf("no duckdb command line (%v); set SWATH_TEST_DUCKDB", err)
+	}
+	captureStderr(t)
+	var lines []string
+	for _, k := range []string{"d", "a", "c", "b", "f", "e"} {
+		lines = append(lines, `"bkt","`+k+`","1","2026-11-30T10:00:00.000Z"`)
+	}
+	src := csvInventory(t, lines...)
+	var stdout bytes.Buffer
+	err := dispatch(context.Background(), []string{"import", "s3-inventory", src, "-o", filepath.Join(t.TempDir(), "ds"), "-q", "--duckdb", bin,
+		"--mode", "range", "--ranges", "2", "--report", "-"}, &stdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rep struct {
+		Range map[string]any `json:"range"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := rep.Range["buckets"]; ok || rep.Range["ranges"] != float64(2) {
+		t.Fatalf("range %v, want 2 ranges", rep.Range)
+	}
+}
+
+// TestImportS3Profile: --s3-profile names the shared config profile an
+// s3:// SOURCE is read with: its credentials, and its region.
+func TestImportS3Profile(t *testing.T) {
+	captureStderr(t)
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config")
+	if err := os.WriteFile(cfg, []byte("[profile inv]\naws_access_key_id = PROFILEKEY\naws_secret_access_key = secret\nregion = eu-west-3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AWS_CONFIG_FILE", cfg)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "none"))
+	t.Setenv("AWS_ACCESS_KEY_ID", "ENVKEY")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "envsecret")
+	t.Setenv("AWS_PROFILE", "")
+	t.Setenv("AWS_REGION", "")
+	t.Setenv("AWS_DEFAULT_REGION", "")
+	local := csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)
+	inv := s3fake.New("inv")
+	for name, key := range map[string]string{"manifest.json": "cfg/manifest.json", "data/f.csv.gz": "inv/data/f.csv.gz"} {
+		b, err := os.ReadFile(filepath.Join(local, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		inv.Put(key, b)
+	}
+	var mu sync.Mutex
+	var auth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		auth = append(auth, r.Header.Get("Authorization"))
+		mu.Unlock()
+		inv.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	out := filepath.Join(t.TempDir(), "ds")
+	if err := dispatch(context.Background(), []string{"import", "s3-inventory", "s3://inv/cfg/manifest.json", "--endpoint-url", srv.URL, "--s3-profile", "inv", "-o", out, "-q"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(auth) == 0 {
+		t.Fatal("no request")
+	}
+	for _, a := range auth {
+		if !strings.Contains(a, "Credential=PROFILEKEY/") || !strings.Contains(a, "/eu-west-3/s3/") {
+			t.Errorf("a request signed %q, want the profile's key and region", a)
+		}
+	}
+}
+
+// TestImportReportEnvelope: each kind's report, as a failed run returns
+// it, marshals inside the Envelope as an object with exactly one "kind",
+// the kind's Name.
+func TestImportReportEnvelope(t *testing.T) {
+	for _, k := range importKinds {
+		f := pflag.NewFlagSet(k.Name, pflag.ContinueOnError)
+		run := kindFlags(f, &importer.Common{}, k)
+		c := importer.Common{Destination: importer.Destination{Out: filepath.Join(t.TempDir(), "ds")}}
+		rep, err := run(context.Background(), filepath.Join(t.TempDir(), "missing"), c)
+		if err == nil || rep == nil {
+			t.Fatalf("%s: report %v, error %v: want a failed run's report", k.Name, rep, err)
+		}
+		b, err := json.Marshal(importer.Envelope{Kind: k.Name, Report: rep})
+		if err != nil {
+			t.Fatalf("%s: %v", k.Name, err)
+		}
+		dec := json.NewDecoder(bytes.NewReader(b))
+		if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+			t.Fatalf("%s: %s is not an object", k.Name, b)
+		}
+		var kinds []any
+		for dec.More() {
+			name, err := dec.Token()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var v any
+			if err := dec.Decode(&v); err != nil {
+				t.Fatal(err)
+			}
+			if name == "kind" {
+				kinds = append(kinds, v)
+			}
+		}
+		if len(kinds) != 1 || kinds[0] != k.Name {
+			t.Errorf("%s: kind members %v in %s, want one, %q", k.Name, kinds, b, k.Name)
+		}
+	}
+}

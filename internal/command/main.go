@@ -365,9 +365,10 @@ var errText = errors.New("text output (table, tsv, jsonl) is not resumable: it k
 // usageError is a malformed command line.
 type usageError struct{ error }
 
-// dispatch runs one command: list (ls), du, resume, show, diag list or
-// diag count, help or version. The global flags (globalFlags) may come
-// before the command word; they are handed to the command after it.
+// dispatch runs one command: list (ls), du, resume, show, import KIND,
+// diag list or diag count, help or version. The global flags
+// (globalFlags) may come before the command word; they are handed to the
+// command after it.
 func dispatch(ctx context.Context, args []string, stdout io.Writer) error {
 	g := pflag.NewFlagSet("swath", pflag.ContinueOnError)
 	g.SetInterspersed(false)
@@ -435,7 +436,19 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer) error {
 	case "show":
 		return show(with(rest), stdout)
 	case "import":
-		return runImport(ctx, with(rest), stdout)
+		word := ""
+		if len(rest) > 0 {
+			word = rest[0]
+		}
+		if word == "-h" || word == "--help" {
+			importUsage(stdout, styleFor(stdout, t.color, word == "--help"))
+			return pflag.ErrHelp
+		}
+		k, err := importKind(word)
+		if err != nil {
+			return err
+		}
+		return runImport(ctx, k, with(rest[1:]), stdout)
 	case "completion":
 		return completion(with(rest), stdout)
 	case "version":

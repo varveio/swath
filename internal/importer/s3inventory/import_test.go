@@ -1,7 +1,7 @@
 // Copyright 2026 Varve Systems Ltd
 // SPDX-License-Identifier: Apache-2.0
 
-package s3
+package s3inventory
 
 import (
 	"bytes"
@@ -365,7 +365,7 @@ func TestImportCurrent(t *testing.T) {
 	switch {
 	case cov["complete"] != true, cov["stop_reason"] != "end_of_scope", cov["listing_started_at"] != nil, cov["listing_finished_at"] != nil:
 		t.Fatalf("coverage %v", cov)
-	case origin["kind"] != "s3_inventory", origin["format"] != "CSV", origin["source_files"] != float64(1), origin["creation_timestamp"] != "2025-11-30T10:00:00Z":
+	case origin["kind"] != "s3-inventory", origin["format"] != "CSV", origin["source_files"] != float64(1), origin["creation_timestamp"] != "2025-11-30T10:00:00Z":
 		t.Fatalf("origin %v", origin)
 	case x["source"].(map[string]any)["uri"] != "s3://"+testBucket, x["committed_object_bytes"] != float64(10):
 		t.Fatalf("manifest %v", x)
@@ -388,7 +388,7 @@ func TestImportVersions(t *testing.T) {
 	}
 	lines = append(lines, ver("z", "dz", true, true, 0, 1))
 	src := writeInventory(t, t.TempDir(), versionsCols, lines)
-	out, rep, err := importInto(t, src, Options{AllVersions: true, PartSize: 1})
+	out, rep, err := importInto(t, src, Options{AllVersions: true, Common: importer.Common{PartSize: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -526,11 +526,11 @@ func TestStreamWidespread(t *testing.T) {
 		t.Fatal("the failed stream committed")
 	}
 	bin := needDuckDB(t)
-	out, rep, err := importInto(t, src, Options{DuckDB: bin, Buckets: 4})
+	out, rep, err := importInto(t, src, Options{DuckDB: bin, Ranges: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.ModeUsed != ModeRange || rep.Fallback == "" || rep.Range == nil || rep.Range.Buckets != 4 {
+	if rep.ModeUsed != ModeRange || rep.Fallback == "" || rep.Range == nil || rep.Range.Ranges != 4 {
 		t.Fatalf("report %+v", rep)
 	}
 	if got := keysOf(scan(t, out)); !slices.Equal(got, keys) {
@@ -589,7 +589,7 @@ func TestModes(t *testing.T) {
 	for _, versions := range []bool{false, true} {
 		var want []string
 		for _, mode := range []string{ModeAuto, ModeRange, ModeDirect} {
-			out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: bin, AllVersions: versions, Buckets: 3})
+			out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: bin, AllVersions: versions, Ranges: 3})
 			if err != nil {
 				t.Fatalf("%s (versions %v): %v", mode, versions, err)
 			}
@@ -612,14 +612,14 @@ func TestModes(t *testing.T) {
 func TestSeedFrom(t *testing.T) {
 	bin := needDuckDB(t)
 	src, keys := interleaved(t, 3, 2000)
-	first, rep, err := importInto(t, src, Options{Mode: ModeStream, PartSize: 4 << 10})
+	first, rep, err := importInto(t, src, Options{Mode: ModeStream, Common: importer.Common{PartSize: 4 << 10}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if rep.Cuts != "written" {
 		t.Fatalf("cuts %s", rep.Cuts)
 	}
-	out, rep, err := importInto(t, src, Options{Mode: ModeRange, DuckDB: bin, SeedFrom: first, Buckets: 4})
+	out, rep, err := importInto(t, src, Options{Mode: ModeRange, DuckDB: bin, SeedFrom: first, Ranges: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -631,17 +631,17 @@ func TestSeedFrom(t *testing.T) {
 	}
 }
 
-// TestSortOverlapsEncoding: the range path encodes each sorted bucket
+// TestSortOverlapsEncoding: the range path encodes each sorted range
 // while the next one sorts. With one sort job, each sort is held at its
-// start until the bucket before it is encoded: the hold engages only if
+// start until the range before it is encoded: the hold engages only if
 // the encoders run beside the sorts, and then no sorted file waits on
-// scratch (the peak is the one file being sorted) and the sorted bucket's
+// scratch (the peak is the one file being sorted) and the sorted range's
 // spool files are gone.
 func TestSortOverlapsEncoding(t *testing.T) {
 	bin := needDuckDB(t)
 	src, keys := interleaved(t, 3, 2000)
 	scratch := t.TempDir()
-	encoded := make(chan struct{}, maxBuckets)
+	encoded := make(chan struct{}, maxRanges)
 	var sorts int // the sorts started, one after another (one sort job)
 	var problems []string
 	defer faults.Set(func(p string) error {
@@ -656,7 +656,7 @@ func TestSortOverlapsEncoding(t *testing.T) {
 			select {
 			case <-encoded:
 			case <-time.After(30 * time.Second):
-				problems = append(problems, fmt.Sprintf("sort %d started before bucket %d was encoded", sorts, sorts-2))
+				problems = append(problems, fmt.Sprintf("sort %d started before range %d was encoded", sorts, sorts-2))
 				return nil
 			}
 			work := filepath.Join(scratch, "swath-import-*")
@@ -664,17 +664,17 @@ func TestSortOverlapsEncoding(t *testing.T) {
 				problems = append(problems, fmt.Sprintf("sort %d: sorted files wait on scratch: %q", sorts, m))
 			}
 			if m, _ := filepath.Glob(filepath.Join(work, "spool", fmt.Sprintf("bucket_id=%d", sorts-2), "*")); len(m) > 0 {
-				problems = append(problems, fmt.Sprintf("sort %d: bucket %d is sorted, its spool files are left: %q", sorts, sorts-2, m))
+				problems = append(problems, fmt.Sprintf("sort %d: range %d is sorted, its spool files are left: %q", sorts, sorts-2, m))
 			}
 		}
 		return nil
 	})()
-	out, rep, err := importInto(t, src, Options{Mode: ModeRange, DuckDB: bin, Buckets: 4, Workers: 2, Scratch: scratch})
+	out, rep, err := importInto(t, src, Options{Mode: ModeRange, DuckDB: bin, Ranges: 4, Common: importer.Common{Destination: importer.Destination{Scratch: scratch}, Workers: 2}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Range.Buckets != 4 || rep.Range.SortJobs != 1 || sorts != 4 {
-		t.Fatalf("range %+v, %d sorts; want 4 buckets sorted by one job", rep.Range, sorts)
+	if rep.Range.Ranges != 4 || rep.Range.SortJobs != 1 || sorts != 4 {
+		t.Fatalf("range %+v, %d sorts; want 4 ranges sorted by one job", rep.Range, sorts)
 	}
 	if len(problems) > 0 {
 		t.Fatal(strings.Join(problems, "\n"))
@@ -758,17 +758,17 @@ func TestImportParquet(t *testing.T) {
 // --overwrite, and replaces it with.
 func TestOverwrite(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "out")
-	if _, _, err := importInto(t, writeInventory(t, t.TempDir(), currentCols, []string{cur("old", 1)}), Options{Out: out}); err != nil {
+	if _, _, err := importInto(t, writeInventory(t, t.TempDir(), currentCols, []string{cur("old", 1)}), Options{Common: importer.Common{Destination: importer.Destination{Out: out}}}); err != nil {
 		t.Fatal(err)
 	}
 	src := writeInventory(t, t.TempDir(), currentCols, []string{cur("new", 1)})
-	if _, _, err := importInto(t, src, Options{Out: out}); err == nil {
+	if _, _, err := importInto(t, src, Options{Common: importer.Common{Destination: importer.Destination{Out: out}}}); err == nil {
 		t.Fatal("an import over a dataset without --overwrite")
 	}
 	if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"old"}) {
 		t.Fatalf("the refused import changed the dataset: %q", got)
 	}
-	_, rep, err := importInto(t, src, Options{Out: out, Overwrite: true})
+	_, rep, err := importInto(t, src, Options{Common: importer.Common{Destination: importer.Destination{Out: out, Overwrite: true}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -795,10 +795,10 @@ func TestOverwriteInterrupted(t *testing.T) {
 		}
 	}
 	src := writeInventory(t, t.TempDir(), currentCols, []string{cur("new", 1)})
-	if _, _, err := importInto(t, src, Options{Out: out}); err == nil {
+	if _, _, err := importInto(t, src, Options{Common: importer.Common{Destination: importer.Destination{Out: out}}}); err == nil {
 		t.Fatal("an import over an interrupted one without --overwrite")
 	}
-	if _, _, err := importInto(t, src, Options{Out: out, Overwrite: true}); err != nil {
+	if _, _, err := importInto(t, src, Options{Common: importer.Common{Destination: importer.Destination{Out: out, Overwrite: true}}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"new"}) {
@@ -835,8 +835,8 @@ func TestS3(t *testing.T) {
 	dsrv := httptest.NewServer(dst)
 	defer dsrv.Close()
 	read := SourceOptions{Endpoint: isrv.URL, Region: "us-east-1", Anonymous: true}
-	o := Options{Source: "s3://inv/inv/" + testBucket + "/cfg/2026-12-01T01-00Z/", Out: "s3://out/ds", Read: read, Workers: 2,
-		Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: dsrv.URL, Region: "us-east-1"}}
+	o := Options{Source: "s3://inv/inv/" + testBucket + "/cfg/2026-12-01T01-00Z/", Read: read, Common: importer.Common{Workers: 2,
+		Destination: importer.Destination{Out: "s3://out/ds", Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: dsrv.URL, Region: "us-east-1"}}}}
 	rep, err := Run(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)

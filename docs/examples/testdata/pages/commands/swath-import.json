@@ -1,7 +1,6 @@
 {
   "generated": [
     "synopsis",
-    "import-report",
-    "import-s3"
+    "import-kinds"
   ]
 }

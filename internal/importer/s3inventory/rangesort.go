@@ -1,7 +1,7 @@
 // Copyright 2026 Varve Systems Ltd
 // SPDX-License-Identifier: Apache-2.0
 
-package s3
+package s3inventory
 
 import (
 	"context"
@@ -25,26 +25,27 @@ import (
 )
 
 // The range path sorts with the duckdb command line. The keys are cut into
-// buckets at splitters (a prior dataset's cuts, or a sample's quantiles),
-// one streaming pass routes every row to its bucket's files, and the
-// buckets are sorted at once, a few duckdb processes at a time, each into
-// an LZ4 Parquet file the encoders read back as it lands. A bucket holds
-// every row of a key, so a key's versions are never split. The direct path
-// is one bucket sorted from the inventory itself: no routing pass.
+// key ranges at splitters (a prior dataset's cuts, or a sample's
+// quantiles), one streaming pass routes every row to its range's files,
+// and the ranges are sorted at once, a few duckdb processes at a time,
+// each into an LZ4 Parquet file the encoders read back as it lands. A range
+// holds every row of a key, so a key's versions are never split. The
+// direct path is one range sorted from the inventory itself: no routing
+// pass. (importer.Duck.Partition names a range's files by bucket_id.)
 
 // duckBudget is the memory the duckdb processes of an import are given in
 // all, shared by those running at once; past it they spill to the scratch
 // directory.
 const duckBudget = 4 << 30
 
-// maxBuckets bounds the buckets: the routing expression's depth and the
+// maxRanges bounds the key ranges: the routing expression's depth and the
 // files the routing pass holds open.
-const maxBuckets = 256
+const maxRanges = 256
 
 // RangeStats account the range and direct paths.
 type RangeStats struct {
-	Buckets int `json:"buckets"`
-	// Splitters is the bucket boundaries used, from SplitterSource:
+	Ranges int `json:"ranges"`
+	// Splitters is the range boundaries used, from SplitterSource:
 	// "seed" (--seed-from's cuts), "sample" (a 1% sample), or "none".
 	Splitters      int    `json:"splitters"`
 	SplitterSource string `json:"splitter_source"`
@@ -63,7 +64,7 @@ type RangeStats struct {
 }
 
 // sortByRange converts the inventory by the range path (direct: one
-// bucket, no routing pass).
+// range, no routing pass).
 func (im *job) sortByRange(ctx context.Context, direct bool) ([]*run, *RangeStats, error) {
 	st := &RangeStats{SplitterSource: "none"}
 	d, err := im.duckdb(ctx)
@@ -86,7 +87,7 @@ func (im *job) sortByRange(ctx context.Context, direct bool) ([]*run, *RangeStat
 	var splitters []string
 	t := time.Now()
 	if !direct {
-		n := im.buckets()
+		n := im.rangeCount()
 		switch {
 		case n <= 1:
 		case im.opt.SeedFrom != "":
@@ -103,26 +104,26 @@ func (im *job) sortByRange(ctx context.Context, direct bool) ([]*run, *RangeStat
 		}
 	}
 	st.SplitMs = time.Since(t).Milliseconds()
-	st.Splitters, st.Buckets = len(splitters), len(splitters)+1
+	st.Splitters, st.Ranges = len(splitters), len(splitters)+1
 
-	// The buckets' sources: their spool files, or the inventory itself.
-	type bucket struct {
+	// The ranges' sources: their spool files, or the inventory itself.
+	type keyRange struct {
 		id    int
 		src   string
-		spool []string // the bucket's spool files, removed once it is sorted
+		spool []string // the range's spool files, removed once it is sorted
 	}
-	var buckets []bucket
+	var ranges []keyRange
 	spool := filepath.Join(im.scratch, "spool")
 	if len(splitters) == 0 {
-		buckets = []bucket{{src: src}}
+		ranges = []keyRange{{src: src}}
 	} else {
 		t := time.Now()
-		byBucket, err := d.Partition(ctx, whole, src, splitters, spool)
+		byRange, err := d.Partition(ctx, whole, src, splitters, spool)
 		if err != nil {
 			return nil, st, err
 		}
 		st.RouteMs = time.Since(t).Milliseconds()
-		for id, files := range byBucket {
+		for id, files := range byRange {
 			var ps []string
 			for _, c := range files {
 				st.RowsRouted += c.Rows
@@ -130,20 +131,20 @@ func (im *job) sortByRange(ctx context.Context, direct bool) ([]*run, *RangeStat
 				ps = append(ps, c.Path)
 			}
 			// PARTITION_BY leaves bucket_id out of the files.
-			buckets = append(buckets, bucket{id, fmt.Sprintf("SELECT * FROM read_parquet(%s, hive_partitioning=false)", importer.List(ps)), ps})
+			ranges = append(ranges, keyRange{id, fmt.Sprintf("SELECT * FROM read_parquet(%s, hive_partitioning=false)", importer.List(ps)), ps})
 		}
-		sort.Slice(buckets, func(a, b int) bool { return buckets[a].id < buckets[b].id })
+		sort.Slice(ranges, func(a, b int) bool { return ranges[a].id < ranges[b].id })
 	}
 	defer os.RemoveAll(spool)
-	if len(buckets) == 0 { // no row routed: every entry dropped (current objects), an empty dataset
+	if len(ranges) == 0 { // no row routed: every entry dropped (current objects), an empty dataset
 		return nil, st, nil
 	}
 
 	// Sort jobs at once, each with its share of threads and memory; the
-	// encoders read each sorted bucket back as it lands, while the next
-	// buckets sort.
-	jobs := max(1, min(len(buckets), 4, im.workers/2))
-	if len(buckets) == 1 {
+	// encoders read each sorted range back as it lands, while the next
+	// ranges sort.
+	jobs := max(1, min(len(ranges), 4, im.workers/2))
+	if len(ranges) == 1 {
 		jobs = 1
 	}
 	st.SortJobs = jobs
@@ -153,16 +154,16 @@ func (im *job) sortByRange(ctx context.Context, direct bool) ([]*run, *RangeStat
 		path string
 		rows int64
 	}
-	ready := make(chan sorted, len(buckets))
-	runs := make([]*run, 0, len(buckets))
+	ready := make(chan sorted, len(ranges))
+	runs := make([]*run, 0, len(ranges))
 	var sortedRows, readRows atomic.Int64
 	g, gctx := errgroup.WithContext(ctx)
 	sorts, sctx := errgroup.WithContext(gctx)
 	sorts.SetLimit(jobs)
-	// sorts.Go waits for a free job: the buckets are handed to the sorts
+	// sorts.Go waits for a free job: the ranges are handed to the sorts
 	// from a goroutine of their own, so the encoders below start now.
 	g.Go(func() error {
-		for _, b := range buckets {
+		for _, b := range ranges {
 			sorts.Go(func() error {
 				if err := faults.At("import-sort"); err != nil {
 					return err
@@ -172,7 +173,7 @@ func (im *job) sortByRange(ctx context.Context, direct bool) ([]*run, *RangeStat
 				s.TempName = fmt.Sprintf("sort-%04d", b.id)
 				n, err := d.SortTo(sctx, s, b.src, out)
 				if err != nil {
-					return fmt.Errorf("sort bucket %d: %w", b.id, err)
+					return fmt.Errorf("sort range %d: %w", b.id, err)
 				}
 				for _, f := range b.spool {
 					_ = os.Remove(f)
@@ -186,9 +187,9 @@ func (im *job) sortByRange(ctx context.Context, direct bool) ([]*run, *RangeStat
 		close(ready)
 		return err
 	})
-	results := make(chan *run, len(buckets))
-	encoders := max(1, im.workers/len(buckets))
-	for range max(1, min(im.workers, len(buckets))) {
+	results := make(chan *run, len(ranges))
+	encoders := max(1, im.workers/len(ranges))
+	for range max(1, min(im.workers, len(ranges))) {
 		g.Go(func() error {
 			for s := range ready {
 				r, n, err := im.encodeSorted(gctx, s.path, encoders)
@@ -234,7 +235,7 @@ func (im *job) sortByRange(ctx context.Context, direct bool) ([]*run, *RangeStat
 	return runs, st, nil
 }
 
-// encodeSorted encodes a sorted bucket into a run; n is the rows read
+// encodeSorted encodes a sorted range into a run; n is the rows read
 // (before the rules drop any).
 func (im *job) encodeSorted(ctx context.Context, path string, encoders int) (*run, int64, error) {
 	rd, err := openParquet(path, parquetStaged, &im.rules)
@@ -252,7 +253,7 @@ func (im *job) encodeSorted(ctx context.Context, path string, encoders int) (*ru
 		if errors.As(err, &oe) && !oe.Repeat {
 			// duckdb sorted by encode(key): a descent here is a sort that
 			// did not hold, never repaired. A key repeated is the input's.
-			return nil, 0, &dataset.InvariantError{Reason: "a sorted bucket is out of order: " + err.Error()}
+			return nil, 0, &dataset.InvariantError{Reason: "a sorted range is out of order: " + err.Error()}
 		}
 		return nil, 0, err
 	}
@@ -260,7 +261,7 @@ func (im *job) encodeSorted(ctx context.Context, path string, encoders int) (*ru
 	return r, rd.row, err
 }
 
-// nonEmpty drops runs with no parts (a bucket whose rows the rules all
+// nonEmpty drops runs with no parts (a range whose rows the rules all
 // dropped), removing their directories.
 func nonEmpty(runs []*run) []*run {
 	out := runs[:0]
@@ -274,13 +275,13 @@ func nonEmpty(runs []*run) []*run {
 	return out
 }
 
-// buckets is --buckets, or by the inventory's size: one per 256 MiB of
-// input, at least 16, at most maxBuckets.
-func (im *job) buckets() int {
-	if n := im.opt.Buckets; n > 0 {
-		return min(n, maxBuckets)
+// rangeCount is --ranges, or by the inventory's size: one per 256 MiB of
+// input, at least 16, at most maxRanges.
+func (im *job) rangeCount() int {
+	if n := im.opt.Ranges; n > 0 {
+		return min(n, maxRanges)
 	}
-	return min(maxBuckets, max(16, int(im.inv.Bytes()>>28)+1))
+	return min(maxRanges, max(16, int(im.inv.Bytes()>>28)+1))
 }
 
 // duckdb finds the duckdb command line once, safe for concurrent callers

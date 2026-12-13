@@ -1,7 +1,7 @@
 // Copyright 2026 Varve Systems Ltd
 // SPDX-License-Identifier: Apache-2.0
 
-package s3
+package s3inventory
 
 import (
 	"context"
@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/s3/s3fake"
@@ -61,10 +62,10 @@ func TestLocalManifestLimit(t *testing.T) {
 func TestRedacted(t *testing.T) {
 	local := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1)})
 	for _, o := range []Options{
-		{Source: "s3://user:secret@bucket/manifest.json", Out: filepath.Join(t.TempDir(), "out")},
-		{Source: "s3://user:secret@bucket/daily/", Out: filepath.Join(t.TempDir(), "out")},
-		{Source: local, Out: "az://acct/c/out?sv=1&sig=secret", Remote: &inventory.RemoteOutput{Location: "az://acct/c/out?sv=1&sig=secret"}},
-		{Source: local, Out: "s3://user:secret@out/ds", Remote: &inventory.RemoteOutput{Location: "s3://user:secret@out/ds"}},
+		{Source: "s3://user:secret@bucket/manifest.json", Common: importer.Common{Destination: importer.Destination{Out: filepath.Join(t.TempDir(), "out")}}},
+		{Source: "s3://user:secret@bucket/daily/", Common: importer.Common{Destination: importer.Destination{Out: filepath.Join(t.TempDir(), "out")}}},
+		{Source: local, Common: importer.Common{Destination: importer.Destination{Out: "az://acct/c/out?sv=1&sig=secret", Remote: &inventory.RemoteOutput{Location: "az://acct/c/out?sv=1&sig=secret"}}}},
+		{Source: local, Common: importer.Common{Destination: importer.Destination{Out: "s3://user:secret@out/ds", Remote: &inventory.RemoteOutput{Location: "s3://user:secret@out/ds"}}}},
 	} {
 		rep, err := Run(context.Background(), o)
 		if err == nil {
@@ -101,8 +102,8 @@ func remoteRun(ctx context.Context, t *testing.T, h http.Handler, edit func(*Opt
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	src := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("b", 2)}, []string{cur("c", 3)})
-	o := Options{Source: src, Out: "s3://out/ds", Workers: 2, PartSize: 1,
-		Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: srv.URL, Region: "us-east-1"}}
+	o := Options{Source: src, Common: importer.Common{Workers: 2, PartSize: 1,
+		Destination: importer.Destination{Out: "s3://out/ds", Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: srv.URL, Region: "us-east-1"}}}}
 	edit(&o)
 	return Run(ctx, o)
 }

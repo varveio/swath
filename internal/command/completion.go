@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/varveio/swath/internal/cli"
-	s3inv "github.com/varveio/swath/internal/importer/s3"
+	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/registry"
 )
 
@@ -59,7 +59,8 @@ func (f compFlag) words() string { return strings.Join(f.choices, " ") }
 // What follows a context's flags.
 const (
 	operandNone   = ""
-	operandSource = "source"
+	operandSource = "source" // a file, or a URL of the context's schemes
+	operandFile   = "file"
 	operandDir    = "dir"
 )
 
@@ -69,6 +70,7 @@ type compContext struct {
 	key     string // as typed: "list", "diag count"; "" for swath itself
 	flags   []compFlag
 	operand string
+	schemes []string // the URL prefixes a source operand completes to: "s3://"
 }
 
 // valued are the flags of c that take a value.
@@ -108,7 +110,7 @@ var (
 // completionContexts reads the flag table: the root's flags, those each
 // list command takes (swath diag list: swath list's and the diagnostic
 // ones), swath resume's (the other spellings that undo a recorded switch
-// included), swath show's and swath import's.
+// included), swath show's and each swath import KIND's.
 func completionContexts() []compContext {
 	var all []*pflag.Flag
 	newFlags(&options{}, true).VisitAll(func(fl *pflag.Flag) {
@@ -129,19 +131,27 @@ func completionContexts() []compContext {
 	root := collect(global)
 	ctxs := []compContext{{flags: append(root, versionFlag)}}
 	for _, cmd := range []command{{}, {count: true, du: true}, {diag: true}, {diag: true, count: true}} {
-		ctxs = append(ctxs, compContext{key: cmd.name(), operand: operandSource,
+		ctxs = append(ctxs, compContext{key: cmd.name(), operand: operandSource, schemes: completionSchemes(),
 			flags: collect(func(fl *pflag.Flag) bool { return shown(fl, cmd) || cmd.diag && shown(fl, command{}) })})
 	}
-	return append(ctxs,
+	ctxs = append(ctxs,
 		compContext{key: "resume", operand: operandDir, flags: collect(func(fl *pflag.Flag) bool { return mayChange(fl.Name) })},
-		compContext{key: "show", operand: operandDir, flags: append(collect(global), compFlag{long: "journal", usage: "dump the journal's header and records as JSON lines"})},
-		compContext{key: "import", operand: operandSource, flags: importCompletion()})
+		compContext{key: "show", operand: operandDir, flags: append(collect(global), compFlag{long: "journal", usage: "dump the journal's header and records as JSON lines"})})
+	for _, k := range importKinds {
+		c := compContext{key: "import " + k.Name, operand: operandFile, flags: importCompletion(k)}
+		for _, scheme := range k.Schemes {
+			c.operand, c.schemes = operandSource, append(c.schemes, scheme+"://")
+		}
+		sort.Strings(c.schemes)
+		ctxs = append(ctxs, c)
+	}
+	return ctxs
 }
 
-// importCompletion is swath import's flags, read from its flag table.
-func importCompletion() []compFlag {
-	f := pflag.NewFlagSet("import", pflag.ContinueOnError)
-	s3inv.Define(f, &s3inv.Flags{})
+// importCompletion is swath import KIND's flags, read from its flag table.
+func importCompletion(k importer.Kind) []compFlag {
+	f := pflag.NewFlagSet("import "+k.Name, pflag.ContinueOnError)
+	kindFlags(f, &importer.Common{}, k)
 	var t termOptions
 	t.registerGlobal(f)
 	var out []compFlag
@@ -151,6 +161,22 @@ func importCompletion() []compFlag {
 		}
 	})
 	return append(out, helpFlag)
+}
+
+// compNested is a command whose first operand is a word of its own: diag
+// (list, count) and import (its kinds).
+type compNested struct {
+	word string
+	subs []string
+}
+
+// completionNested are the nested commands, as their help lists them.
+func completionNested() []compNested {
+	kinds := make([]string, len(importKinds))
+	for i, k := range importKinds {
+		kinds[i] = k.Name
+	}
+	return []compNested{{"diag", []string{"list", "count"}}, {"import", kinds}}
 }
 
 // compCommand is a command word with its one-line description.
@@ -245,6 +271,27 @@ func operandKeys(ctxs []compContext, kind string) string {
 	return strings.Join(k, "|")
 }
 
+// sourceGroups are the source contexts by the schemes they complete to,
+// in their first context's order: each group's schemes and its keys as
+// operandKeys gives them.
+func sourceGroups(ctxs []compContext) (schemes []string, keys []string) {
+	for _, c := range ctxs {
+		if c.operand != operandSource {
+			continue
+		}
+		s := strings.Join(c.schemes, " ")
+		i := slices.Index(schemes, s)
+		if i < 0 {
+			schemes, keys = append(schemes, s), append(keys, "")
+			i = len(schemes) - 1
+		} else {
+			keys[i] += "|"
+		}
+		keys[i] += "'" + c.key + "'"
+	}
+	return schemes, keys
+}
+
 // ---- bash
 
 func bashScript(b *strings.Builder, ctxs []compContext) {
@@ -295,8 +342,12 @@ func bashScript(b *strings.Builder, ctxs []compContext) {
 		fmt.Fprintf(b, "        %s)\n            ((i++))\n            [[ ${COMP_WORDS[i]} == = ]] && ((i++))\n            continue;;\n", strings.Join(names, "|"))
 	}
 	b.WriteString("        -*) continue;;\n        esac\n")
-	b.WriteString("        if [[ -z $cmd ]]; then\n            cmd=$w\n            [[ $cmd == diag ]] || break\n        else\n            sub=$w\n            break\n        fi\n    done\n")
-	b.WriteString("    [[ $cmd == ls ]] && cmd=list\n    [[ $cmd == diag && -n $sub ]] && cmd=\"diag $sub\"\n\n")
+	var nested []string
+	for _, n := range completionNested() {
+		nested = append(nested, "$cmd == "+n.word)
+	}
+	fmt.Fprintf(b, "        if [[ -z $cmd ]]; then\n            cmd=$w\n            [[ %s ]] || break\n        else\n            sub=$w\n            break\n        fi\n    done\n", strings.Join(nested, " || "))
+	b.WriteString("    [[ $cmd == ls ]] && cmd=list\n    [[ -n $sub ]] && cmd=\"$cmd $sub\"\n\n")
 
 	b.WriteString("    if [[ -n $flag ]]; then\n        kind=$(_swath_kind \"$flag\")\n        case ${kind%% *} in\n")
 	b.WriteString("        enum) COMPREPLY=($(compgen -W \"${kind#enum }\" -- \"$cur\"));;\n")
@@ -309,10 +360,18 @@ func bashScript(b *strings.Builder, ctxs []compContext) {
 	b.WriteString("    case $cmd in\n")
 	fmt.Fprintf(b, "    '') COMPREPLY=($(compgen -W '%s' -- \"$cur\"));;\n", commands)
 	fmt.Fprintf(b, "    help) COMPREPLY=($(compgen -W '%s' -- \"$cur\"));;\n", commands)
-	b.WriteString("    diag) COMPREPLY=($(compgen -W 'list count' -- \"$cur\"));;\n")
+	for _, n := range completionNested() {
+		fmt.Fprintf(b, "    %s) COMPREPLY=($(compgen -W '%s' -- \"$cur\"));;\n", n.word, strings.Join(n.subs, " "))
+	}
 	fmt.Fprintf(b, "    completion) COMPREPLY=($(compgen -W '%s' -- \"$cur\"));;\n", strings.Join(completionShells, " "))
-	fmt.Fprintf(b, "    %s)\n        COMPREPLY=($(compgen -W '%s' -- \"$cur\") $(compgen -f -- \"$cur\"))\n", operandKeys(ctxs, operandSource), strings.Join(completionSchemes(), " "))
-	b.WriteString("        compopt -o filenames 2>/dev/null\n        [[ ${#COMPREPLY[@]} -eq 1 && ${COMPREPLY[0]} == *:// ]] && compopt -o nospace 2>/dev/null;;\n")
+	schemes, keys := sourceGroups(ctxs)
+	for i := range schemes {
+		fmt.Fprintf(b, "    %s)\n        COMPREPLY=($(compgen -W '%s' -- \"$cur\") $(compgen -f -- \"$cur\"))\n", keys[i], schemes[i])
+		b.WriteString("        compopt -o filenames 2>/dev/null\n        [[ ${#COMPREPLY[@]} -eq 1 && ${COMPREPLY[0]} == *:// ]] && compopt -o nospace 2>/dev/null;;\n")
+	}
+	if k := operandKeys(ctxs, operandFile); k != "" {
+		fmt.Fprintf(b, "    %s) COMPREPLY=($(compgen -f -- \"$cur\")); compopt -o filenames 2>/dev/null;;\n", k)
+	}
 	fmt.Fprintf(b, "    %s) COMPREPLY=($(compgen -d -- \"$cur\")); compopt -o filenames 2>/dev/null;;\n", operandKeys(ctxs, operandDir))
 	b.WriteString("    esac\n}\n\ncomplete -F _swath swath\n")
 }
@@ -359,18 +418,33 @@ func zshScript(b *strings.Builder, ctxs []compContext) {
 	b.WriteString("#compdef swath\n# zsh completion for swath; generated by swath completion zsh\n\n")
 	fmt.Fprintf(b, "_swath_source() {\n    _alternative 'schemes:scheme:compadd -S \"\" -- %s' 'files:file:_files'\n}\n\n", strings.Join(completionSchemes(), " "))
 	for _, c := range ctxs[1:] {
+		if c.operand == operandSource && !slices.Equal(c.schemes, completionSchemes()) {
+			fmt.Fprintf(b, "%s_source() {\n    _alternative 'schemes:scheme:compadd -S \"\" -- %s' 'files:file:_files'\n}\n\n", zshFuncName(c.key), strings.Join(c.schemes, " "))
+		}
 		fmt.Fprintf(b, "%s() {\n    _arguments \\\n", zshFuncName(c.key))
 		for _, f := range c.flags {
 			fmt.Fprintf(b, "        %s \\\n", zshSpec(f))
 		}
-		if c.operand == operandSource {
+		switch {
+		case c.operand == operandSource && slices.Equal(c.schemes, completionSchemes()):
 			b.WriteString("        '1:source:_swath_source'\n")
-		} else {
+		case c.operand == operandSource:
+			b.WriteString("        '1:source:" + zshFuncName(c.key) + "_source'\n")
+		case c.operand == operandFile:
+			b.WriteString("        '1:file:_files'\n")
+		default:
 			b.WriteString("        '1:directory:_files -/'\n")
 		}
 		b.WriteString("}\n\n")
 	}
-	b.WriteString("_swath_diag() {\n    local context state state_descr line\n    typeset -A opt_args\n    _arguments -C \\\n        '(-h --help)'{-h,--help}'[print help]' \\\n        '1:command:(list count)' \\\n        '*::arg:->args'\n    case $line[1] in\n    list) _swath_diag_list;;\n    count) _swath_diag_count;;\n    esac\n}\n\n")
+	for _, n := range completionNested() {
+		fmt.Fprintf(b, "%s() {\n    local context state state_descr line\n    typeset -A opt_args\n    _arguments -C \\\n        '(-h --help)'{-h,--help}'[print help]' \\\n        '1:command:(%s)' \\\n        '*::arg:->args'\n    case $line[1] in\n",
+			zshFuncName(n.word), strings.Join(n.subs, " "))
+		for _, sub := range n.subs {
+			fmt.Fprintf(b, "    %s) %s;;\n", sub, zshFuncName(n.word+" "+sub))
+		}
+		b.WriteString("    esac\n}\n\n")
+	}
 	b.WriteString("_swath() {\n    local context state state_descr line\n    typeset -A opt_args\n    _arguments -C \\\n")
 	for _, f := range ctxs[0].flags {
 		fmt.Fprintf(b, "        %s \\\n", zshSpec(f))
@@ -380,7 +454,10 @@ func zshScript(b *strings.Builder, ctxs []compContext) {
 		fmt.Fprintf(b, "            %s\n", zshQuote(strings.ReplaceAll(c.word, ":", `\:`)+":"+strings.ReplaceAll(c.about, ":", `\:`)))
 	}
 	b.WriteString("        )\n        _describe -t commands command commands;;\n    args)\n        case $line[1] in\n")
-	b.WriteString("        list|ls) _swath_list;;\n        du) _swath_du;;\n        resume) _swath_resume;;\n        show) _swath_show;;\n        diag) _swath_diag;;\n")
+	b.WriteString("        list|ls) _swath_list;;\n        du) _swath_du;;\n        resume) _swath_resume;;\n        show) _swath_show;;\n")
+	for _, n := range completionNested() {
+		fmt.Fprintf(b, "        %s) %s;;\n", n.word, zshFuncName(n.word))
+	}
 	fmt.Fprintf(b, "        help) _arguments '1:command:(%s)';;\n", commandWordsOf(commands))
 	fmt.Fprintf(b, "        completion) _arguments '1:shell:(%s)';;\n", strings.Join(completionShells, " "))
 	b.WriteString("        esac;;\n    esac\n}\n\n")
@@ -409,7 +486,11 @@ func fishScript(b *strings.Builder, ctxs []compContext) {
 		fmt.Fprintf(b, "            case %s\n                set skip 1\n", strings.Join(names, " "))
 	}
 	b.WriteString("            case '-*'\n            case '*'\n                set -a words $t\n        end\n    end\n")
-	b.WriteString("    switch \"$words[1]\"\n        case ls\n            echo list\n        case diag\n            string join ' ' -- $words[1] $words[2]\n        case '*'\n            echo $words[1]\n    end\nend\n\n")
+	var nestedWords []string
+	for _, n := range completionNested() {
+		nestedWords = append(nestedWords, n.word)
+	}
+	fmt.Fprintf(b, "    switch \"$words[1]\"\n        case ls\n            echo list\n        case %s\n            string join ' ' -- $words[1] $words[2]\n        case '*'\n            echo $words[1]\n    end\nend\n\n", strings.Join(nestedWords, " "))
 	b.WriteString("function __swath_cmd\n    set -l key (__swath_key)\n    contains -- \"$key\" $argv\nend\n\n")
 	b.WriteString("complete -c swath -f\n\n")
 
@@ -417,7 +498,9 @@ func fishScript(b *strings.Builder, ctxs []compContext) {
 		fmt.Fprintf(b, "complete -c swath -n '__swath_cmd \"\"' -a %s -d %s\n", fishQuote(c.word), fishQuote(c.about))
 	}
 	b.WriteString("complete -c swath -n '__swath_cmd \"help\"' -a " + fishQuote(commandWordsOf(commands)) + "\n")
-	b.WriteString("complete -c swath -n '__swath_cmd \"diag\"' -a 'list count'\n")
+	for _, n := range completionNested() {
+		fmt.Fprintf(b, "complete -c swath -n '__swath_cmd %s' -a %s\n", fishKey(n.word), fishQuote(strings.Join(n.subs, " ")))
+	}
 	b.WriteString("complete -c swath -n '__swath_cmd \"completion\"' -a " + fishQuote(strings.Join(completionShells, " ")) + "\n\n")
 
 	// A flag is declared once, for the commands that take it.
@@ -455,10 +538,10 @@ func fishScript(b *strings.Builder, ctxs []compContext) {
 	b.WriteString("\n")
 	for _, c := range ctxs {
 		if c.operand == operandSource {
-			fmt.Fprintf(b, "complete -c swath -n '__swath_cmd %s' -a %s\n", fishKey(c.key), fishQuote(strings.Join(completionSchemes(), " ")))
+			fmt.Fprintf(b, "complete -c swath -n '__swath_cmd %s' -a %s\n", fishKey(c.key), fishQuote(strings.Join(c.schemes, " ")))
 		}
 		switch c.operand {
-		case operandSource:
+		case operandSource, operandFile:
 			fmt.Fprintf(b, "complete -c swath -n '__swath_cmd %s' -F\n", fishKey(c.key))
 		case operandDir:
 			fmt.Fprintf(b, "complete -c swath -n '__swath_cmd %s' -a '(__fish_complete_directories)'\n", fishKey(c.key))

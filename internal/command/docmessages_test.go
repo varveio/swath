@@ -341,4 +341,17 @@ func TestDocsCLIPages(t *testing.T) {
 		}
 		docBlock(t, "commands/"+page, "synopsis", "text", b.String())
 	}
+	// Each kind of swath import has its own page, which the import page's
+	// table of kinds links.
+	overview, err := os.ReadFile(docs.Path(t, "commands/swath-import.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range importKinds {
+		page := "swath-import-" + k.Name + ".md"
+		if !strings.Contains(string(overview), "[`swath import "+k.Name+"`]("+page+")") {
+			t.Errorf("docs/commands/swath-import.md does not link %s", page)
+		}
+		docBlock(t, "commands/"+page, "synopsis", "text", "swath "+kindHelp(k).usage[0]+"\n")
+	}
 }

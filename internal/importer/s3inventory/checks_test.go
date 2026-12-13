@@ -1,7 +1,7 @@
 // Copyright 2026 Varve Systems Ltd
 // SPDX-License-Identifier: Apache-2.0
 
-package s3
+package s3inventory
 
 import (
 	"bufio"
@@ -67,19 +67,18 @@ func duckdbFor(t *testing.T, mode string) string {
 
 // TestEntriesChecked: a current-objects import refuses a malformed entry
 // in every mode, also one it would leave out (not latest, or a delete
-// marker), which the duckdb modes drop in SQL before the Go side sees it;
-// a CSV value is read as the Go reader reads it (no 1.5 for 2, no t for
-// true, no time without its offset).
+// marker, or outside --prefix), which the duckdb modes drop in SQL before
+// the Go side sees it; a CSV value is read as the Go reader reads it (no
+// 1.5 for 2, no t for true, no time without its offset). With the prefix
+// p/, every bad entry is outside it.
 func TestEntriesChecked(t *testing.T) {
 	set := func(i int, v string) func([]string) { return func(f []string) { f[i] = v } }
 	for _, c := range []struct {
 		name   string
-		prefix string
 		bad    []func([]string) // applied to a dropped entry (not latest)
 		marker bool             // the bad entry is a latest delete marker instead
 	}{
 		{name: "another bucket", bad: []func([]string){set(vBucket, "other")}},
-		{name: "outside the prefix", prefix: "p/", bad: []func([]string){set(vKey, "q/x")}},
 		{name: "empty key", bad: []func([]string){set(vKey, "")}},
 		{name: "1025-byte key", bad: []func([]string){set(vKey, strings.Repeat("k", MaxKeyBytes+1))}},
 		{name: "malformed escape", bad: []func([]string){set(vKey, "a%GG")}},
@@ -101,29 +100,31 @@ func TestEntriesChecked(t *testing.T) {
 		{name: "retain-until not a time", bad: []func([]string){set(vRetain, "x")}},
 		{name: "size not a number of a delete marker", marker: true, bad: []func([]string){set(vSize, "x")}},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			good := verFields(c.prefix + "a")
-			good[vLatest] = "true"
-			bad := verFields(c.prefix + "b")
-			if c.marker {
-				bad[vLatest], bad[vMarker] = "true", "true"
-			}
-			for _, f := range c.bad {
-				f(bad)
-			}
-			src := writeInventory(t, t.TempDir(), versionsCols, []string{csvLine(good...), csvLine(bad...)})
-			for _, mode := range sortModes {
-				t.Run(mode, func(t *testing.T) {
-					out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), Buckets: 2, Prefix: c.prefix})
-					if !errors.Is(err, importer.ErrMalformed) {
-						t.Errorf("%v; want importer.ErrMalformed", err)
-					}
-					if dataset.Committed(out) {
-						t.Error("a failed import committed a dataset")
-					}
-				})
-			}
-		})
+		for _, prefix := range []string{"", "p/"} {
+			t.Run(c.name+"/prefix="+prefix, func(t *testing.T) {
+				good := verFields(prefix + "a")
+				good[vLatest] = "true"
+				bad := verFields("b")
+				if c.marker {
+					bad[vLatest], bad[vMarker] = "true", "true"
+				}
+				for _, f := range c.bad {
+					f(bad)
+				}
+				src := writeInventory(t, t.TempDir(), versionsCols, []string{csvLine(good...), csvLine(bad...)})
+				for _, mode := range sortModes {
+					t.Run(mode, func(t *testing.T) {
+						out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), Ranges: 2, Common: importer.Common{Prefix: prefix}})
+						if !errors.Is(err, importer.ErrMalformed) {
+							t.Errorf("%v; want importer.ErrMalformed", err)
+						}
+						if dataset.Committed(out) {
+							t.Error("a failed import committed a dataset")
+						}
+					})
+				}
+			})
+		}
 	}
 	// The entries left out that are well formed are left out, in every
 	// mode alike: an old version, a deleted key's delete marker and its
@@ -137,7 +138,7 @@ func TestEntriesChecked(t *testing.T) {
 	src := writeInventory(t, t.TempDir(), versionsCols, lines)
 	for _, mode := range sortModes {
 		t.Run("left out/"+mode, func(t *testing.T) {
-			out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), Buckets: 2})
+			out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), Ranges: 2})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -164,7 +165,7 @@ func TestKeptValueChecked(t *testing.T) {
 		for _, versions := range []bool{false, true} {
 			for _, mode := range sortModes {
 				t.Run(fmt.Sprintf("%s/versions=%v/%s", name, versions, mode), func(t *testing.T) {
-					out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), AllVersions: versions, Buckets: 2})
+					out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), AllVersions: versions, Ranges: 2})
 					if !errors.Is(err, importer.ErrMalformed) || errors.Is(err, importer.ErrDuckDB) || dataset.Committed(out) {
 						t.Errorf("%v (committed %v); want importer.ErrMalformed", err, dataset.Committed(out))
 					}
@@ -183,7 +184,7 @@ func TestRepeatedKey(t *testing.T) {
 	for name, src := range map[string]string{"CSV": csvSrc, "Parquet": pqSrc} {
 		for _, mode := range Modes {
 			t.Run(name+"/"+mode, func(t *testing.T) {
-				out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), Buckets: 2})
+				out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), Ranges: 2})
 				var oe *importer.OrderError
 				var ie *dataset.InvariantError
 				if !errors.As(err, &oe) || !oe.Repeat || oe.Key != "b" || errors.As(err, &ie) || dataset.Committed(out) {
@@ -264,7 +265,7 @@ func TestParquetEntriesChecked(t *testing.T) {
 			src := writeParquetVersions(t, good, e)
 			for _, mode := range sortModes {
 				t.Run(mode, func(t *testing.T) {
-					out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), Buckets: 2})
+					out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), Ranges: 2})
 					if !errors.Is(err, importer.ErrMalformed) || dataset.Committed(out) {
 						t.Errorf("%v (committed %v); want importer.ErrMalformed", err, dataset.Committed(out))
 					}
@@ -277,10 +278,10 @@ func TestParquetEntriesChecked(t *testing.T) {
 // TestNoEntryKept: an inventory whose every entry is left out (old
 // versions and delete markers) publishes an empty dataset, valid in full,
 // in every mode: streamed, sorted whole, routed by a sample, and routed by
-// a prior dataset's cuts, where no bucket receives a row.
+// a prior dataset's cuts, where no range receives a row.
 func TestNoEntryKept(t *testing.T) {
 	seedSrc, _ := interleaved(t, 1, 3000)
-	seed, rep, err := importInto(t, seedSrc, Options{Mode: ModeStream, PartSize: 4 << 10})
+	seed, rep, err := importInto(t, seedSrc, Options{Mode: ModeStream, Common: importer.Common{PartSize: 4 << 10}})
 	if err != nil || rep.Cuts != "written" {
 		t.Fatalf("seed: %v, cuts %s", err, rep.Cuts)
 	}
@@ -297,8 +298,8 @@ func TestNoEntryKept(t *testing.T) {
 	}{
 		{"stream", Options{Mode: ModeStream}},
 		{"direct", Options{Mode: ModeDirect}},
-		{"range", Options{Mode: ModeRange, Buckets: 4}},
-		{"range seeded", Options{Mode: ModeRange, Buckets: 4, SeedFrom: seed}},
+		{"range", Options{Mode: ModeRange, Ranges: 4}},
+		{"range seeded", Options{Mode: ModeRange, Ranges: 4, SeedFrom: seed}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.opt.DuckDB = duckdbFor(t, c.opt.Mode)
@@ -343,7 +344,7 @@ func TestTieringReferenceDate(t *testing.T) {
 	for name, src := range map[string]string{"CSV": csvSrc, "Parquet": pqSrc} {
 		for _, mode := range []string{ModeStream, ModeRange} {
 			t.Run(name+"/"+mode, func(t *testing.T) {
-				out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), Buckets: 2})
+				out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), Ranges: 2})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -560,5 +561,63 @@ func TestORCTranscodeKeepsEveryEntry(t *testing.T) {
 	s := im.orcSession()
 	if want := fmt.Sprintf("SET threads=%d;\nSET memory_limit='%dMB';", s.Threads, s.Memory>>20); !strings.Contains(sql[strings.LastIndex(sql[:i], "SET threads"):], want) {
 		t.Fatalf("the transcode's session is not %q: %s", want, sql)
+	}
+}
+
+// TestPrefixFilters: --prefix restricts the dataset to the keys under it
+// and records it as the scope, in every mode, from CSV and Parquet, for
+// current objects and every version: an entry outside it is left out
+// (after the checks every entry gets: TestEntriesChecked). p and pa sort
+// around p/ and are outside it; the files are split so that the stream
+// mode's runs hold keys outside it too.
+func TestPrefixFilters(t *testing.T) {
+	keys := []string{"a", "p", "p/", "p/a", "p/b/c", "pa", "q/x"}
+	want := []string{"p/", "p/a", "p/b/c"}
+	var curLines, verLines []string
+	var pqVers []pqVersion
+	for _, k := range keys {
+		curLines = append(curLines, cur(k, 1))
+		verLines = append(verLines, ver(k, "v2", true, false, 1, 1), ver(k, "v1", false, false, 1, 0))
+		latest := pqVer(k)
+		latest.VersionID, latest.IsLatest = "v2", ptr(true)
+		pqVers = append(pqVers, latest, pqVer(k))
+	}
+	for _, c := range []struct {
+		name     string
+		src      string
+		versions bool // a report of every version
+	}{
+		{"CSV", writeInventory(t, t.TempDir(), currentCols, curLines[:3], curLines[3:]), false},
+		{"CSV versions", writeInventory(t, t.TempDir(), versionsCols, verLines[:5], verLines[5:]), true},
+		{"Parquet", writeParquetInventory(t, t.TempDir(), keys[:3], keys[3:]), false},
+		{"Parquet versions", writeParquetVersions(t, pqVers...), true},
+	} {
+		for _, all := range []bool{false, true} {
+			if all && !c.versions {
+				continue
+			}
+			for _, mode := range sortModes {
+				t.Run(fmt.Sprintf("%s/all-versions=%v/%s", c.name, all, mode), func(t *testing.T) {
+					out, rep, err := importInto(t, c.src, Options{Mode: mode, DuckDB: duckdbFor(t, mode), Ranges: 2, AllVersions: all, Common: importer.Common{Prefix: "p/"}})
+					if err != nil {
+						t.Fatal(err)
+					}
+					rows, wantRows := keysOf(scan(t, out)), int64(len(want))
+					if all {
+						wantRows *= 2
+					}
+					if got := slices.Compact(slices.Clone(rows)); !slices.Equal(got, want) || rep.Rows != wantRows || int64(len(rows)) != wantRows {
+						t.Fatalf("keys %q, %d rows reported; want %q, %d rows", rows, rep.Rows, want, wantRows)
+					}
+					x := readManifest(t, out)["extensions"].(map[string]any)["swath"].(map[string]any)
+					if scope := x["scope"].(map[string]any); scope["kind"] != "prefix" || scope["prefix"] != "p/" {
+						t.Errorf("scope %v", scope)
+					}
+					if uri := x["source"].(map[string]any)["uri"]; uri != "s3://"+testBucket+"/p/" {
+						t.Errorf("source %v", uri)
+					}
+				})
+			}
+		}
 	}
 }
