@@ -1,7 +1,6 @@
-# SILO RELEASE.2026-11-12T00-00-00Z (44e848f), the image scripts/ci/s3check-local.sh pins
-# (pgsty/silo@sha256:c20d1123...), as a local run of the script found it on 2026-12-03.
+# SILO RELEASE.2026-12-07T07-00-00Z, the image scripts/ci/s3check-local.sh pins
+# (pgsty/silo@sha256:03a0c8c4...), as s3check-local.yml found it on 2026-12-08.
+# Both start-after-in-folder (pgsty/silo#363) and delimiter-paginated (pgsty/silo#373) now conform.
 key-charset            differs          # refuses empty, . and .. segments and 1,024-byte keys
-start-after-in-folder  deviates silent  # a start-after inside a folder: a page marked final while keys remain (pgsty/silo#363)
-delimiter-paginated    deviates silent  # at max-keys 1 the page after a common prefix is empty and final; a folder marker ends a page as final
-long-key-bounds        skipped          # the store refuses 1,024-byte keys
-order-random           deviates silent  # a key under a name that is also an object (ﬁÅ0/x beside ﬁÅ0) is not listed
+long-key-bounds        skipped          # the store refuses 1,024-byte keys (400 XMinioInvalidObjectName)
+order-random           deviates silent  # a key under a name that is also an object (a/x, ﬁÅ0/x) is not listed

@@ -74,7 +74,7 @@ func (objectCodec) Decode(d *schema.Decoder, o *Object) {
 // The delta encoding of an Object against the previous row's (spill's delta
 // frames): a flags byte, the size as a signed varint (as in Append), the
 // time as a signed varint of its difference from the previous time (zigzag:
-// neighbours' times cluster, so the difference is small either way) or,
+// neighbors' times cluster, so the difference is small either way) or,
 // when the difference overflows, the time itself; the ETag; then each other
 // string unless it repeats the previous row's.
 const (

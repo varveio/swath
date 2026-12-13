@@ -106,7 +106,7 @@ func TestBadTokenIsRejectedEvenWithAStartAfter(t *testing.T) {
 	}
 }
 
-// The token wins over a start-after on either side of it: honouring a later
+// The token wins over a start-after on either side of it: honoring a later
 // one would drop a/3, an earlier one would repeat a/2.
 func TestTokenTakesPrecedenceOverStartAfter(t *testing.T) {
 	p := pager("a/1", "a/2", "a/3", "a/4")

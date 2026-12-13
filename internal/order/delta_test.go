@@ -81,7 +81,7 @@ func hexOf(r *rand.Rand, digits string) string {
 }
 
 // times stress the zigzag difference: both signs, the int64 extremes
-// (whose difference overflows) and clustered neighbours.
+// (whose difference overflows) and clustered neighbors.
 func timeOf(r *rand.Rand, prev int64) int64 {
 	switch r.IntN(6) {
 	case 0:
@@ -168,7 +168,7 @@ func roundTrip[P any](t *testing.T, s *schema.Schema[P], gen func(*rand.Rand, *P
 // TestDeltaFramesRoundTrip: every producer's rows survive every frame
 // format exactly (S3 through its contextual codec, GCS and localfs through
 // the stateless fallback), with arbitrary byte keys, empty keys, keys that
-// prefix their neighbours either way, null (empty or absent) fields,
+// prefix their neighbors either way, null (empty or absent) fields,
 // uppercase, quoted, short and multipart ETags, and times whose difference
 // crosses zero or overflows.
 func TestDeltaFramesRoundTrip(t *testing.T) {

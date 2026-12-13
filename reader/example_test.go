@@ -34,7 +34,7 @@ func wholeSource(m reader.Metadata, want string) bool {
 
 // Open a dataset, decide from its metadata whether it holds the whole
 // source the application expects, check its parts against the schema, and
-// read every entry. The judgement is the application's: the reader hands
+// read every entry. The judgment is the application's: the reader hands
 // the metadata on.
 func Example() {
 	ctx := context.Background()

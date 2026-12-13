@@ -33,10 +33,10 @@ const (
 	StampFileIndex     = "swath.sort.file_index"
 	StampFileFinal     = "swath.sort.file_final"
 
-	// Order is the only recognised sort order: a future writer's order
+	// Order is the only recognized sort order: a future writer's order
 	// must not be trusted by this reader.
 	Order = "key_bytes_unsigned,version_id_null_first,row_type_rank"
-	// ModeObjects is the current-objects mode; ModeVersions is recognised
+	// ModeObjects is the current-objects mode; ModeVersions is recognized
 	// but not servable.
 	ModeObjects  = "objects"
 	ModeVersions = "versions"
@@ -85,7 +85,7 @@ func (s Stamp) String() string {
 }
 
 // ReadStamp returns a part's stamp, or false unless the footer carries a
-// recognised order, a known mode and a parseable format version.
+// recognized order, a known mode and a parseable format version.
 func ReadStamp(file *parquet.File) (Stamp, bool) {
 	order, _ := file.Lookup(StampOrder)
 	if order != Order {
@@ -197,7 +197,7 @@ type Fixture struct {
 }
 
 // Open resolves path (one part, or a directory's direct *.parquet
-// children), checks in order that every part carries a recognised stamp of
+// children), checks in order that every part carries a recognized stamp of
 // the objects mode and known format version, that the parts are complete,
 // and that every non-empty row group holds only OBJECT rows with first keys
 // strictly ascending across the set, and opens it with the column type
@@ -244,7 +244,7 @@ func Open(ctx context.Context, path string, expect []legacy.Column, files *legac
 		stamp, stamped := ReadStamp(footer)
 		switch {
 		case !stamped:
-			return nil, legacy.Refuse(legacy.ReasonNoStamp, "%s carries no recognised sortedness stamp", name)
+			return nil, legacy.Refuse(legacy.ReasonNoStamp, "%s carries no recognized sortedness stamp", name)
 		case stamp.Mode != ModeObjects:
 			return nil, legacy.Refuse(legacy.ReasonUnsupportedMode, "%s is stamped mode=%s, not objects", name, stamp.Mode)
 		case stamp.FormatVersion != FormatVersion:

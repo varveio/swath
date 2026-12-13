@@ -27,7 +27,7 @@ import (
 )
 
 // evidenceArchive is the published evidence of the October 2026 live
-// campaign (sanitised captures of real Azure responses), read in memory.
+// campaign (sanitized captures of real Azure responses), read in memory.
 const evidenceArchive = "../../../../docs/replay-provider-evidence.tar.gz"
 
 type captureExchange struct {

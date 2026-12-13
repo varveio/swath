@@ -357,7 +357,7 @@ func resumeRun(t *testing.T, keys []string, after string, seed int64) ([]string,
 // synthesizes nothing unsafe (I12): past the scalars it shares with the
 // cursor it is Safe, so a '%' in it was copied from the cursor (a real
 // key's). The seed corpus is the fixture and hostile keyspaces'
-// neighbouring keys.
+// neighboring keys.
 func FuzzPropose(f *testing.F) {
 	spaces := keyspaces()
 	for k, v := range hostile() {

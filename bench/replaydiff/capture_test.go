@@ -856,7 +856,7 @@ func TestCaptureTokenFromNamedWalk(t *testing.T) {
 // the evidence's provider answered. Over the Go server, the pinned
 // includeTrailingDelimiter=true question refused against a captured 200
 // is documented, and so is the pinned reason pair of a refused
-// projection; an unrelated request labelled gcs-03p whose refusal gives
+// projection; an unrelated request labeled gcs-03p whose refusal gives
 // the same message fails.
 func TestPinsBindTheRecordedRequest(t *testing.T) {
 	pins, err := readPins(writeEvidence(t, "gcs", "probe/r1/", map[string]evidenceCapture{
@@ -897,7 +897,7 @@ func TestPinsBindTheRecordedRequest(t *testing.T) {
 
 // TestSourcedPinNeedsAnIssuedToken: a pin for a case that sends a token
 // its source walk issued applies only where the replay mapped such a
-// token. A mid-walk exchange labelled gcs-07i and annotated verbatim
+// token. A mid-walk exchange labeled gcs-07i and annotated verbatim
 // sends the provider's unmapped token to the Go server, which refuses
 // it: the pinned 200 -> 400 must not document that (it would hide the
 // missing issuer), so the exchange fails. The same pin documents the

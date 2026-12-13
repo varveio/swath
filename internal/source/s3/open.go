@@ -194,7 +194,7 @@ func endpointCanonical(endpoint string, pathStyle bool) string {
 // Capabilities: S3 has no rank oracle and start-after is a fabricable
 // seek, so the range engine applies; -sequential lists one token chain. A
 // run with an object-count cap (-max-keys) cannot resume: the cap counts
-// the objects one process listed, and a resume could neither honour it
+// the objects one process listed, and a resume could neither honor it
 // nor tell a capped final part from a complete one. Such a run keeps no
 // journal, and a resume of one is refused; so does a run through a
 // supplied client that does not name its route (Routed).

@@ -23,7 +23,7 @@ func (e *Error) Failure() objhttp.Failure {
 			// missing bucket (a missing prefix lists empty); objects.get
 			// answers it for a missing object or bucket alike, which a
 			// lookup tells apart with buckets.get. A 404 without that
-			// reason (a wrong endpoint path) is not labelled.
+			// reason (a wrong endpoint path) is not labeled.
 			if e.Reason == "notFound" {
 				f.Class = objhttp.ClassNotFound
 			}

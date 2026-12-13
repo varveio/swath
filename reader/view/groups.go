@@ -20,14 +20,16 @@ type optional struct {
 }
 
 // item is one counted entry as a summary groups it: its storage class
-// when the split asks for one, and its size, space on disk and last
-// change in microseconds.
+// when the split asks for one, its size, space on disk and last change in
+// microseconds, and whether it is a folder marker when the summary counts
+// them.
 type item struct {
 	class     []byte
 	classed   bool
 	size      optional
 	allocated optional
 	modified  optional
+	marker    bool
 }
 
 // itemOf is the item of an entry, its class taken only when the split
@@ -59,9 +61,15 @@ func band(size optional, bounds []int64) int {
 		return 0
 	case !size.ok:
 		return -1
+	case len(bounds) > 8:
+		n, found := slices.BinarySearch(bounds, size.v)
+		if found {
+			n++
+		}
+		return n
 	}
-	n, found := slices.BinarySearch(bounds, size.v)
-	if found {
+	n := 0 // a few bounds, ascending: counted faster than searched
+	for n < len(bounds) && bounds[n] <= size.v {
 		n++
 	}
 	return n
@@ -131,6 +139,7 @@ type tally struct {
 	entries   int64
 	bytes     sum
 	allocated sum
+	markers   int64
 	// newest is the latest change in microseconds; undated says a counted
 	// entry has none, which leaves the group's Newest nil.
 	newest  int64
@@ -142,10 +151,13 @@ func (t *tally) is(it item, band int) bool {
 	return t.key.band == band && t.key.classed == it.classed && t.key.class == string(it.class)
 }
 
-func (t *tally) add(it item) {
+func (t *tally) add(it *item) {
 	t.entries++
 	t.bytes.add(it.size)
 	t.allocated.add(it.allocated)
+	if it.marker {
+		t.markers++
+	}
 	switch {
 	case !it.modified.ok:
 		t.undated = true
@@ -158,6 +170,7 @@ func (t *tally) merge(from *tally) {
 	t.entries += from.entries
 	t.bytes.merge(from.bytes)
 	t.allocated.merge(from.allocated)
+	t.markers += from.markers
 	t.undated = t.undated || from.undated
 	t.newest = max(t.newest, from.newest)
 }
@@ -173,23 +186,53 @@ type tallies struct {
 
 // add counts it in its group, which it starts if none has it.
 func (ts *tallies) add(it item, bounds []int64) {
-	b := band(it.size, bounds)
-	if ts.last < len(ts.list) && ts.list[ts.last].is(it, b) {
-		ts.list[ts.last].add(it)
-		return
+	ts.group(it, band(it.size, bounds)).add(&it)
+}
+
+// group returns the group of it, in band, which it starts if none has
+// it. The pointer is valid until the next call.
+func (ts *tallies) group(it item, band int) *tally {
+	if ts.last < len(ts.list) && ts.list[ts.last].is(it, band) {
+		return &ts.list[ts.last]
 	}
 	for i := range ts.list {
-		if ts.list[i].is(it, b) {
+		if ts.list[i].is(it, band) {
 			ts.last = i
-			ts.list[i].add(it)
-			return
+			return &ts.list[i]
 		}
 	}
-
-	t := tally{key: groupKey{class: string(it.class), classed: it.classed, band: b}, newest: math.MinInt64}
-	t.add(it)
-	ts.list = append(ts.list, t)
+	ts.list = append(ts.list, tally{key: groupKey{class: string(it.class), classed: it.classed, band: band}, newest: math.MinInt64})
 	ts.last = len(ts.list) - 1
+	return &ts.list[ts.last]
+}
+
+// cursor counts the items of one batch: it keeps the group the previous
+// item fell in, and that item's class bytes, borrowed from the batch. The
+// next item of the same band whose class bytes are the same, or equal,
+// most often the next row's, falls in that group too, found without
+// comparing it with the groups' names.
+type cursor struct {
+	t       *tally
+	band    int
+	class   []byte
+	classed bool
+}
+
+// add counts it in ts, in its group.
+func (c *cursor) add(ts *tallies, it *item, bounds []int64) {
+	b := band(it.size, bounds)
+	if c.t == nil || b != c.band || it.classed != c.classed || !sameBytes(it.class, c.class) {
+		c.t = ts.group(*it, b)
+		c.band, c.class, c.classed = b, it.class, it.classed
+	}
+	c.t.add(it)
+}
+
+// sameBytes reports whether a and b hold equal bytes, without comparing
+// them when they are the same bytes: a dictionary-encoded column's values
+// are.
+func sameBytes(a, b []byte) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0] || string(a) == string(b))
 }
 
 // merge adds from's groups to into's. It copies them, and leaves from
@@ -236,6 +279,7 @@ func group(t *tally) listing.Group {
 	g.Entries = t.entries
 	g.Bytes, g.KnownBytes, g.SizeMissing, g.BytesOverflow = t.bytes.totals(t.entries)
 	g.AllocatedBytes, g.KnownAllocatedBytes, g.AllocatedMissing, g.AllocatedOverflow = t.allocated.totals(t.entries)
+	g.FolderMarkers = t.markers
 	if !t.undated {
 		g.Newest = new(time.UnixMicro(t.newest).UTC())
 	}
@@ -266,6 +310,7 @@ func recombined(groups []listing.Group) listing.Totals {
 	var t listing.Totals
 	for i, g := range groups {
 		t.Entries += g.Entries
+		t.FolderMarkers += g.FolderMarkers
 		bytes.merge(sumOf(g.KnownBytes, g.SizeMissing, g.BytesOverflow))
 		allocated.merge(sumOf(g.KnownAllocatedBytes, g.AllocatedMissing, g.AllocatedOverflow))
 		switch {

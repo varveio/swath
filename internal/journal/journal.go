@@ -18,7 +18,8 @@
 // payload (JSON). The first frame is the header (run identity). A torn
 // tail (a crash mid-append) ends the journal at the last whole frame; such
 // a frame was never acknowledged, so nothing depends on it. Damage that
-// cannot be told from a torn tail is refused (see decode).
+// cannot be told from a torn tail is refused (see decode). After an append
+// fails, the journal takes no other: its bytes may be torn on disk.
 package journal
 
 import (
@@ -167,6 +168,7 @@ type Journal struct {
 	n      int     // records in the journal
 	last   *Record // the last of them, nil for none
 	sealed bool    // marked unresumable: no record follows
+	failed error   // an append failed: no frame follows it
 	uuid   string  // the header's run UUID
 }
 
@@ -408,6 +410,9 @@ func (j *Journal) append(v any) error {
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if j.failed != nil {
+		return fmt.Errorf("journal: an earlier append failed: %w", j.failed)
+	}
 	var hdr [8]byte
 	binary.LittleEndian.PutUint32(hdr[:4], uint32(len(payload)))
 	binary.LittleEndian.PutUint32(hdr[4:], frameCRC(hdr[:4], payload))
@@ -422,6 +427,10 @@ func (j *Journal) append(v any) error {
 		err = faults.Sync(j.f)
 	}
 	if err != nil {
+		// The frame may be torn on disk, or lost with the pages a failed
+		// sync dropped: a frame after it would turn a torn tail, which a
+		// resume reads past, into corruption.
+		j.failed = err
 		return fmt.Errorf("journal: %w", err)
 	}
 	return nil
@@ -570,15 +579,19 @@ const maxLengthProbe = 64 << 10
 
 // decode reads frames to the end. Only an append that never completed is a
 // torn tail, and it can only be the last frame: fewer bytes than its length
-// field says, or a whole frame whose payload ends in bytes that never
-// reached the disk, which read as zeros (a payload is JSON and ends in '}').
-// Everything else is corruption (ErrCorrupt): a bad checksum with data after
-// it, a whole last frame with a bad checksum whose last byte was written (a
-// '}' or any other nonzero byte: an acknowledged record damaged since, its
-// closing byte included; its part may be durable in .swath/parts and
-// nothing else names it), a length field over the frame limit, or one that
-// overruns the file when the bytes there hold a whole frame under a smaller
-// length.
+// field says, a whole frame whose payload ends in bytes that never reached
+// the disk, which read as zeros (a payload is JSON and ends in '}'), or
+// zeros from a frame's start to the end of the file, as many as one append
+// writes, 8+maxFrame at most (a file system that grows a file before its
+// data reaches the disk; no frame has a zero length and checksum). Everything
+// else is corruption (ErrCorrupt): zeros with a nonzero byte after them or
+// more of them than one append writes (each syncs before the next), a bad
+// checksum with data after it, a whole last frame with a bad checksum whose
+// last byte was written (a '}' or any other nonzero byte: an acknowledged
+// record damaged since, its closing byte included; its part may be durable
+// in .swath/parts and nothing else names it), a length field over the frame
+// limit, or one that overruns the file when the bytes there hold a whole
+// frame under a smaller length.
 func decode(r io.Reader) (*State, error) {
 	st := &State{}
 	var hdr [8]byte
@@ -600,6 +613,18 @@ func decode(r io.Reader) (*State, error) {
 		}
 		if err != nil {
 			return torn(int64(n))
+		}
+		if hdr == [8]byte{} {
+			rest, clean, err := zeros(io.LimitReader(r, maxFrame+1))
+			switch {
+			case err != nil:
+				return nil, fmt.Errorf("journal: %w", err)
+			case !clean:
+				return nil, fmt.Errorf("%w: frame %d starts zero bytes that data follows", ErrCorrupt, len(st.Records)+1)
+			case rest > maxFrame:
+				return nil, fmt.Errorf("%w: frame %d starts more zero bytes than one append writes (%d)", ErrCorrupt, len(st.Records)+1, 8+maxFrame)
+			}
+			return torn(8 + rest)
 		}
 		size, sum := binary.LittleEndian.Uint32(hdr[:4]), binary.LittleEndian.Uint32(hdr[4:])
 		if size > maxFrame {
@@ -657,6 +682,27 @@ func decode(r io.Reader) (*State, error) {
 			return nil, fmt.Errorf("%w: %w", ErrCorrupt, err)
 		}
 		st.Records = append(st.Records, rec)
+	}
+}
+
+// zeros reads r to its end: how many bytes it held, and whether all were
+// zero (it stops at the first that is not).
+func zeros(r io.Reader) (n int64, clean bool, err error) {
+	var buf [4096]byte
+	for {
+		m, err := r.Read(buf[:])
+		for _, c := range buf[:m] {
+			if c != 0 {
+				return n, false, nil
+			}
+		}
+		n += int64(m)
+		if err == io.EOF {
+			return n, true, nil
+		}
+		if err != nil {
+			return n, false, err
+		}
 	}
 }
 

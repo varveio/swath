@@ -87,6 +87,8 @@ mkdir -p "$HOME/.local/bin" &&
 install -m 755 swath "$HOME/.local/bin/swath"
 ```
 
+The macOS binary is signed with an Apple Developer ID and notarized. The first run of a browser download needs network access while macOS checks it with Apple.
+
 ### Windows
 
 The commands select the ARM64 archive on Windows on ARM and the x86-64 archive otherwise. In PowerShell, stop on any extraction or copy error.

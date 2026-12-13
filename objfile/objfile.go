@@ -191,7 +191,7 @@ var ErrObjectChanged = errors.New("objfile: object changed since it was opened")
 // CheckPath reports whether name is a path a Root may open: segments
 // separated by "/", each non-empty and neither "." nor "..", without "\" or
 // a control character, and no leading "/" (SeekParquet's PART-1). Paths are
-// literal: nothing is decoded or normalised.
+// literal: nothing is decoded or normalized.
 func CheckPath(name string) error {
 	invalid := func(why string) error {
 		return &fs.PathError{Op: "open", Path: name, Err: fmt.Errorf("%w: %s", fs.ErrInvalid, why)}

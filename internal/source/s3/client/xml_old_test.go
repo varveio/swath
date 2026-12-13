@@ -717,7 +717,7 @@ func (p *oldParser) skip(name []byte, empty bool) error {
 }
 
 // scalar returns the character data of element name: oldEntities decoded,
-// CDATA included, comments and child elements skipped, \r\n normalised.
+// CDATA included, comments and child elements skipped, \r\n normalized.
 // The result is valid until the next call.
 func (p *oldParser) scalar(name []byte, empty bool) ([]byte, error) {
 	if empty {
@@ -752,7 +752,7 @@ func (p *oldParser) scalar(name []byte, empty bool) ([]byte, error) {
 			if k < 0 {
 				return nil, syntax("unterminated CDATA")
 			}
-			p.tmp = oldAppendNormalised(p.tmp, rest[9:9+k])
+			p.tmp = oldAppendNormalized(p.tmp, rest[9:9+k])
 			p.i += 9 + k + 3
 			continue
 		}
@@ -779,7 +779,7 @@ func (p *oldParser) scalar(name []byte, empty bool) ([]byte, error) {
 }
 
 // oldAppendText appends character data with oldEntities decoded and line endings
-// normalised (encoding/xml's text()).
+// normalized (encoding/xml's text()).
 func oldAppendText(dst, t []byte) ([]byte, error) {
 	if bytes.Contains(t, []byte("]]>")) {
 		return nil, syntax("unescaped ]]> in character data")
@@ -787,9 +787,9 @@ func oldAppendText(dst, t []byte) ([]byte, error) {
 	for len(t) > 0 {
 		a := bytes.IndexByte(t, '&')
 		if a < 0 {
-			return oldAppendNormalised(dst, t), nil
+			return oldAppendNormalized(dst, t), nil
 		}
-		dst = oldAppendNormalised(dst, t[:a])
+		dst = oldAppendNormalized(dst, t[:a])
 		t = t[a:]
 		semi := bytes.IndexByte(t, ';')
 		if semi < 0 {
@@ -821,8 +821,8 @@ func oldAppendText(dst, t []byte) ([]byte, error) {
 
 var oldEntities = map[string]byte{"lt": '<', "gt": '>', "amp": '&', "apos": '\'', "quot": '"'}
 
-// oldAppendNormalised turns \r\n and lone \r into \n.
-func oldAppendNormalised(dst, t []byte) []byte {
+// oldAppendNormalized turns \r\n and lone \r into \n.
+func oldAppendNormalized(dst, t []byte) []byte {
 	for {
 		r := bytes.IndexByte(t, '\r')
 		if r < 0 {

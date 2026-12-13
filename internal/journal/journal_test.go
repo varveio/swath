@@ -4,6 +4,7 @@
 package journal
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/faults"
 )
 
 func TestCheck(t *testing.T) {
@@ -119,6 +121,135 @@ func TestJournalRoundTripAndTornTail(t *testing.T) {
 	os.WriteFile(Path(out), long, 0o644)
 	if _, err = Read(out); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("overrunning length of the last frame: %v", err)
+	}
+}
+
+// TestZeroFilledTail: a file system that grows a file before its data
+// reaches the disk (ext4 data=writeback, XFS) leaves a crashed append as
+// zeros, a block or more of them past the last whole frame: a torn tail,
+// cut on reopen, where it used to be ErrCorrupt and block the resume. A
+// nonzero byte anywhere after the zeros is still corruption, and so are
+// zeros with whole frames after them.
+func TestZeroFilledTail(t *testing.T) {
+	out := t.TempDir()
+	j, err := Create(out, Identity{Tool: "swath"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if err := j.Append(rec(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	j.Close()
+	b, _ := os.ReadFile(Path(out))
+	hl := 8 + int(binary.LittleEndian.Uint32(b[:4]))
+	for _, n := range []int{9, 4096, 3*4096 + 17} {
+		os.WriteFile(Path(out), append(bytes.Clone(b), make([]byte, n)...), 0o644)
+		st, err := Read(out)
+		if err != nil || len(st.Records) != 3 || st.TornBytes != int64(n) {
+			t.Fatalf("%d zero bytes after the last frame: %+v %v", n, st, err)
+		}
+	}
+	j, err = Reopen(out, st(t, out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Append(rec(3)); err != nil {
+		t.Fatal(err)
+	}
+	j.Close()
+	if st, err := Read(out); err != nil || len(st.Records) != 4 || st.TornBytes != 0 {
+		t.Fatalf("appended after the cut: %+v %v", st, err)
+	}
+	for name, body := range map[string][]byte{
+		"a nonzero last byte":         append(append(bytes.Clone(b), make([]byte, 4096)...), 1),
+		"a nonzero byte in the zeros": append(append(append(bytes.Clone(b), make([]byte, 4000)...), 1), make([]byte, 100)...),
+		"whole frames after zeros":    append(append(bytes.Clone(b[:hl]), make([]byte, 4096)...), b[hl:]...),
+	} {
+		os.WriteFile(Path(out), body, 0o644)
+		if _, err := Read(out); !errors.Is(err, ErrCorrupt) {
+			t.Fatalf("%s: %v, want ErrCorrupt", name, err)
+		}
+	}
+	// One append writes 8+maxFrame bytes at most and syncs before the next:
+	// that many zeros are its torn tail, one more is not.
+	for _, n := range []int{8 + maxFrame, 8 + maxFrame + 1} {
+		os.WriteFile(Path(out), b, 0o644)
+		if err := os.Truncate(Path(out), int64(len(b)+n)); err != nil {
+			t.Fatal(err)
+		}
+		st, err := Read(out)
+		if n > 8+maxFrame {
+			if !errors.Is(err, ErrCorrupt) {
+				t.Fatalf("%d zero bytes, past one append: %v, want ErrCorrupt", n, err)
+			}
+		} else if err != nil || len(st.Records) != 3 || st.TornBytes != int64(n) {
+			t.Fatalf("%d zero bytes, one append's most: %+v %v", n, st, err)
+		}
+	}
+	// Zeros from the start: the header never reached the disk.
+	os.WriteFile(Path(out), make([]byte, 4096), 0o644)
+	if _, err := Read(out); !errors.Is(err, ErrNoJournal) {
+		t.Fatalf("a zero-filled journal, no parts: %v", err)
+	}
+}
+
+// st is Read(out), which must succeed.
+func st(t *testing.T, out string) *State {
+	t.Helper()
+	s, err := Read(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// TestNoAppendAfterFailure: an append whose write tore or whose sync failed
+// leaves the journal refusing every later frame, record or unresumable
+// mark, so the torn bytes stay the tail a resume reads past. A frame after
+// them made the journal corrupt.
+func TestNoAppendAfterFailure(t *testing.T) {
+	injected := errors.New("injected I/O error")
+	for _, op := range []string{"write", "sync"} {
+		t.Run(op, func(t *testing.T) {
+			out := t.TempDir()
+			j, err := Create(out, Identity{Tool: "swath"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer j.Close()
+			if err := j.Append(rec(0)); err != nil {
+				t.Fatal(err)
+			}
+			fail := true
+			defer faults.SetIO(func(o, name string, _ []byte) (int, error) {
+				if o == op && name == Path(out) && fail {
+					fail = false
+					return 5, injected
+				}
+				return 0, nil
+			})()
+			if err := j.Append(rec(1)); !errors.Is(err, injected) {
+				t.Fatalf("the failing append: %v", err)
+			}
+			failed, _ := os.ReadFile(Path(out))
+			if err := j.Append(rec(1)); !errors.Is(err, injected) {
+				t.Fatalf("an append after it: %v", err)
+			}
+			if err := j.MarkUnresumable("protocol", "x"); !errors.Is(err, injected) {
+				t.Fatalf("the unresumable mark after it: %v", err)
+			}
+			// The failed frame stays the tail: torn (write), or whole but
+			// never acknowledged (sync, its bytes in the page cache).
+			if b, _ := os.ReadFile(Path(out)); !bytes.Equal(b, failed) {
+				t.Fatalf("%d bytes written after the failure", len(b)-len(failed))
+			}
+			s, err := Read(out)
+			if err != nil || len(s.Records) < 1 || s.Unresumable != nil {
+				t.Fatalf("after the failure: %+v %v", s, err)
+			}
+		})
 	}
 }
 

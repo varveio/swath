@@ -262,7 +262,7 @@ type campaignRunner struct {
 // child must kill itself there: SIGKILLed, with the hook's acknowledgment
 // (killMarker, naming this attempt's random id and the point) as a whole
 // stderr line. With keys, the harness's key-count killer must have
-// signalled the child and the child died of SIGKILL. A schedule with both
+// signaled the child and the child died of SIGKILL. A schedule with both
 // is refused. Otherwise the run must succeed, and its report is returned.
 // A run the watchdog ended fails in every case: its SIGKILL is not the
 // requested fault.

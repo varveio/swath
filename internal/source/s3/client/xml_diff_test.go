@@ -4,6 +4,7 @@
 package client
 
 import (
+	"bytes"
 	"errors"
 	"math/rand/v2"
 	"os"
@@ -32,6 +33,7 @@ func sameAsOld(t *testing.T, body []byte) {
 func same[T any](t *testing.T, kind string, body []byte, got, want *T, gerr, werr error) {
 	t.Helper()
 	switch {
+	case tooDeep(gerr, body): // the one refusal the old scanner lacked, whatever follows it
 	case (gerr == nil) != (werr == nil):
 		t.Fatalf("%s: error %v, was %v\n%q", kind, gerr, werr, body)
 	case gerr != nil:
@@ -90,7 +92,10 @@ func diffSeeds(t testing.TB) [][]byte {
 	} {
 		seeds = append(seeds, wrap(s))
 	}
-	return seeds
+	// Nested deeper than maxDepth: errTooDeep before the old scanner's own
+	// error in every prefix, and before a name encoding/xml refuses.
+	deep := nested(maxDepth + 1)
+	return append(seeds, deep, bytes.Replace(deep, []byte("<a>"), []byte("<1>"), 1))
 }
 
 // corpusBytes decodes a saved input of a fuzz target that takes one

@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// Options configure a Server. Every service behaviour is off at its zero
+// Options configure a Server. Every service behavior is off at its zero
 // value: each listing request then waits Latency and is answered.
 type Options struct {
 	Bucket string // the one bucket served; default "bkt"
@@ -210,7 +210,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// admit applies the service behaviours to listing request seq before it is
+// admit applies the service behaviors to listing request seq before it is
 // answered: the rate cap (a throttle answer at once), then the delay.
 // false: the request has been answered or was cancelled while it waited
 // (status 0: dropped).

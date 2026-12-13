@@ -296,7 +296,7 @@ html:has(.swath-dev-banner) {
 }
 
 /* Wide tables scroll sideways. On a narrow screen each row becomes a stack of cells, each
-   labelled with its column's header (data-label, set at build time). */
+   labeled with its column's header (data-label, set at build time). */
 .vp-doc table {
   display: block;
   overflow-x: auto;

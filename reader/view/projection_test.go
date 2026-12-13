@@ -11,6 +11,7 @@ import (
 	"slices"
 	"testing"
 
+	seekparquet "github.com/varveio/seekparquet/go"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
 )
@@ -101,6 +102,37 @@ func TestRequiredObjectModified(t *testing.T) {
 			t.Errorf("%s returned %v for a null required last_modified", check.op, check.err)
 		}
 	}
+	// A summary that omits Newest counts without last_modified, so it
+	// finds no fault; the target's own entry is read whole, and does.
+	sums, _, err := inv.Summarize(ctx, []listing.Target{{Subtree: true}}, listing.SummaryOptions{OmitNewest: true})
+	if err != nil || sums[0].Entries != 1 || sums[0].Newest != nil {
+		t.Errorf("summary omitting Newest: %+v, %v", sums, err)
+	}
+	_, _, err = inv.Summarize(ctx, []listing.Target{{Key: key}}, listing.SummaryOptions{OmitNewest: true})
+	var fault *reader.SemanticError
+	if !errors.As(err, &fault) || fault.Column != "last_modified" {
+		t.Errorf("summary omitting Newest of the entry itself: %v, want its null required last_modified", err)
+	}
+}
+
+// A summary refuses a batch's negative size before a null in a required
+// column, whichever row comes first, with or without Newest.
+func TestSummaryRefusesNegativeSizeFirst(t *testing.T) {
+	inv := open(t, write(t, fixture{id: reader.S3ObjectsV1, rows: []rec{{key: "a"}, {key: "b", size: ptr[int64](-1)}}}))
+	spec, _ := reader.Schema(reader.S3ObjectsV1)
+	for i := range spec.Columns {
+		if spec.Columns[i].Name == "size" {
+			spec.Columns[i].Required = true
+		}
+	}
+	inv.rows = shapeOf(spec)
+	for _, omit := range []bool{false, true} {
+		_, _, err := inv.Summarize(t.Context(), []listing.Target{{Subtree: true}}, listing.SummaryOptions{OmitNewest: omit})
+		var fault *reader.SemanticError
+		if !errors.As(err, &fault) || fault.Column != "size" || fault.Err == nil || fault.Err.Error() != "negative" {
+			t.Errorf("OmitNewest %t: %v, want the negative size", omit, err)
+		}
+	}
 }
 
 // Pin the common view's projection for each public schema: schema changes
@@ -120,5 +152,60 @@ func TestRegisteredObjectProjections(t *testing.T) {
 		if got := shapeOf(spec); !ok || !reflect.DeepEqual(got, expected) {
 			t.Errorf("%s: projection %+v, want %+v (known %t)", id, got, expected, ok)
 		}
+	}
+}
+
+// A fold that omits Newest projects no last_modified, and the columns
+// after it keep their slots. One that counts folder markers projects the
+// key last, in an object inventory alone.
+func TestFoldProjectionOmitsNewest(t *testing.T) {
+	object := rowShape{columns: []string{"size", "last_modified", "storage_class"}, modified: 1, class: 2}
+	for _, test := range []struct {
+		name string
+		fold seekparquet.Fold[tallies]
+		want []string
+	}{
+		{"object", objectFold(object, listing.SummaryOptions{}), []string{"size", "last_modified"}},
+		{"object omitting Newest", objectFold(object, listing.SummaryOptions{OmitNewest: true}), []string{"size"}},
+		{"object by class", objectFold(object, listing.SummaryOptions{Split: listing.Split{StorageClass: true}}), []string{"size", "last_modified", "storage_class"}},
+		{"object by class omitting Newest", objectFold(object, listing.SummaryOptions{OmitNewest: true, Split: listing.Split{StorageClass: true}}), []string{"size", "storage_class"}},
+		{"object counting folder markers", objectFold(object, listing.SummaryOptions{CountFolderMarkers: true}), []string{"size", "last_modified", "key"}},
+		{"object by class counting folder markers", objectFold(object, listing.SummaryOptions{CountFolderMarkers: true, Split: listing.Split{StorageClass: true}}), []string{"size", "last_modified", "storage_class", "key"}},
+		{"local", localFold(selection{}, listing.SummaryOptions{}), []string{"size", "allocated_bytes", "kind", "last_modified"}},
+		{"local omitting Newest", localFold(selection{}, listing.SummaryOptions{OmitNewest: true}), []string{"size", "allocated_bytes", "kind"}},
+		{"local counting folder markers", localFold(selection{}, listing.SummaryOptions{CountFolderMarkers: true}), []string{"size", "allocated_bytes", "kind", "last_modified"}},
+	} {
+		if !reflect.DeepEqual(test.fold.Columns, test.want) {
+			t.Errorf("%s: columns %q, want %q", test.name, test.fold.Columns, test.want)
+		}
+	}
+}
+
+// TestFoldFolderMarkersReads: on a dataset whose keys an earlier fold has
+// checked, a fold decodes no key page to check their order. One that
+// counts folder markers decodes each key page as the key column's values,
+// and one that does not reads none of them.
+func TestFoldFolderMarkersReads(t *testing.T) {
+	inv := open(t, write(t, fixture{id: reader.S3ObjectsV1, rows: markerObjects(), groupRows: 32}))
+	ctx := t.Context()
+	plan, err := inv.sp.Plan(ctx, []seekparquet.Selection{{Span: seekparquet.PrefixSpan(nil)}}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spans := plan.InputRowSpans()
+	stats := func(opts listing.SummaryOptions) seekparquet.ReadStats {
+		var st seekparquet.ReadStats
+		_, err := seekparquet.FoldRows(ctx, inv.sp, spans, objectFold(inv.rows, opts), seekparquet.FoldOptions{Workers: 1, CheckKeys: true}, &st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	cold := stats(listing.SummaryOptions{})
+	off, on := stats(listing.SummaryOptions{}), stats(listing.SummaryOptions{CountFolderMarkers: true})
+	if cold.KeyPagesDecoded == 0 || off.KeyPagesDecoded != 0 || on.KeyPagesDecoded != 0 ||
+		on.ValuePagesDecoded != off.ValuePagesDecoded+cold.KeyPagesDecoded || on.SourceBytes <= off.SourceBytes {
+		t.Errorf("counting folder markers decoded %d key pages and %d value pages, read %d bytes; without, %d, %d and %d; the first fold decoded %d key pages",
+			on.KeyPagesDecoded, on.ValuePagesDecoded, on.SourceBytes, off.KeyPagesDecoded, off.ValuePagesDecoded, off.SourceBytes, cold.KeyPagesDecoded)
 	}
 }

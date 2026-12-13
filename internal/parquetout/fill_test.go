@@ -67,7 +67,7 @@ func referenceFill[P any](s *schema.Schema[P], rows []schema.Row[P], column int)
 // TestFillMatchesReference: every column of S3 pages fills to the values
 // the reference builds one by one (kind, bytes, levels, column), with
 // repeated strings, runs of them, nulls, present empty strings and
-// distinct neighbours.
+// distinct neighbors.
 func TestFillMatchesReference(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
 	pick := func(vs ...string) string { return strings.Clone(vs[r.IntN(len(vs))]) }

@@ -66,7 +66,7 @@ HTTP status, the first reason, and a safe cause. A 403 with `rateLimitExceeded` 
 `userRateLimitExceeded` is a throttle; another 403 is a terminal permission refusal. A token endpoint
 outage or timeout remains transient, independently of report labels. Diagnostics retain `auth`,
 `access_denied`, `not_found` (a 404 with reason `notFound`: objects.list and buckets.get answer it only for a
-missing bucket, a missing prefix listing empty; a 404 without that reason is unlabelled), `throttle`,
+missing bucket, a missing prefix listing empty; a 404 without that reason is unlabeled), `throttle`,
 `timeout`, `parse` and `unsupported`
 ([Run report](../../reference/run-report.md)); other errors keep status/reason without a separate label.
 A 200 outside the objects.list envelope is a retried parse failure, never an empty final page

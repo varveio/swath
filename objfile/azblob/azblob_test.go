@@ -159,6 +159,6 @@ func TestReadObjectStoredGzip(t *testing.T) {
 	f.Put("obj", stored)
 	b, _, err := azblob.New(client, containerName).(objfile.ObjectReader).ReadObject(context.Background(), "obj", 1<<20)
 	if err != nil || !bytes.Equal(b, stored) {
-		t.Fatalf("ReadObject of a gzip-labelled blob = %d bytes, %v; want the %d stored", len(b), err, len(stored))
+		t.Fatalf("ReadObject of a gzip-labeled blob = %d bytes, %v; want the %d stored", len(b), err, len(stored))
 	}
 }

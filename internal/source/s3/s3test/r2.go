@@ -50,7 +50,7 @@ func R2SortKey(key string) string { return norm.NFC.String(key) + ":7e" }
 //   - encoding-type=url encodes keys and prefixes.
 //
 // The hang measured on a delimited listing whose prefix is the NFC
-// spelling of a decomposed folder is not modelled. Serve it with Serve.
+// spelling of a decomposed folder is not modeled. Serve it with Serve.
 type R2 struct {
 	// Hook, if set, runs before each listing is answered, with the
 	// request: a test holds a request here (a barrier).

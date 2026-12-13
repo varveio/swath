@@ -159,10 +159,10 @@ type Requests struct {
 
 // Cost is the estimated price of an invocation's HTTP attempts
 // (Requests.HTTPAttempts), where the service's reference tariff is known,
-// labelled with its basis.
+// labeled with its basis.
 type Cost struct {
 	// CostUSD is requests.http_attempts at Basis's rate; null without a
-	// known tariff (an S3-compatible endpoint): an unlabelled AWS figure
+	// known tariff (an S3-compatible endpoint): an unlabeled AWS figure
 	// would mislead.
 	CostUSD *float64   `json:"cost_usd"`
 	Basis   *CostBasis `json:"basis"`

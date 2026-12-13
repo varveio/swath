@@ -146,7 +146,7 @@ opening it as a file, since headless Chromium blocks `file://` navigation.
 - **`strip`** — the algorithm as it happens. The keyspace is cut into seed ranges, all of them
   drain in parallel with each bar filling to its worker's cursor, then splitting subdivides
   whatever is left: a range stops at its cursor and the rest becomes two ranges that idle workers
-  take. Seed cut points are drawn as fence posts, the heaviest guess is labelled with its real
+  take. Seed cut points are drawn as fence posts, the heaviest guess is labeled with its real
   bounds, and prefix families are named over the span their objects occupy. It is paced for a run
   of minutes; a run of a second or two plays its whole timeline in the opening scenes. This is
   the one to share.
