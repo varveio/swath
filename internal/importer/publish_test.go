@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -162,6 +163,9 @@ func TestCleanupOwned(t *testing.T) {
 	boom := errors.New("boom")
 	_, err := Publish(context.Background(), Destination{Out: out}, "swath/s3-objects/v1", func(context.Context, string, string) ([]dataset.Part, dataset.Meta, error) {
 		if err := os.Rename(out, out+".moved"); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("Windows prevents renaming an open output directory: %v", err)
+			}
 			return nil, dataset.Meta{}, err
 		}
 		if err := os.MkdirAll(filepath.Dir(theirs), 0o755); err != nil {

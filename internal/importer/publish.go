@@ -232,9 +232,6 @@ func toBucket(ctx context.Context, d Destination, produce Produce) (Published, e
 	if err != nil {
 		return pub, err
 	}
-	if err := context.Cause(ctx); err != nil { // cancelled: nothing commits
-		return pub, err
-	}
 	if err := checkParts(parts); err != nil {
 		return pub, err
 	}
@@ -257,6 +254,9 @@ func toBucket(ctx context.Context, d Destination, produce Produce) (Published, e
 	rp := dataset.RemoteParts{Remote: rem, Run: randomID(), Attempt: randomID()[:8], Alloc: alloc, Stats: stats}
 	uploaded, err := upload(ctx, rp, parts, d.Uploads)
 	if err != nil {
+		return pub, err
+	}
+	if err := context.Cause(ctx); err != nil { // cancelled: nothing commits
 		return pub, err
 	}
 	// The commit, once begun, is bounded by the destination's
