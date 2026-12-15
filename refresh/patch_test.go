@@ -17,6 +17,7 @@ import (
 
 	seekparquet "github.com/varveio/seekparquet/go"
 
+	"github.com/varveio/swath/command"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/refresh"
 	"github.com/varveio/swath/source"
@@ -64,11 +65,17 @@ func readPatch(t *testing.T, src *source.Source, ds, base, prefix string) (refre
 func patched(t *testing.T, src *source.Source, ds, base, prefix string) refresh.Result {
 	t.Helper()
 	p, dir := readPatch(t, src, ds, base, prefix)
-	res, err := refresh.ApplyPatch(context.Background(), refresh.ApplyRequest{DatasetDir: ds, BaseManifestSHA256: base, Patch: p, PatchDir: dir})
+	res, err := refresh.ApplyPatch(context.Background(), applyRequest(ds, base, p, dir))
 	if err != nil {
 		t.Fatalf("ApplyPatch %s: %v", prefix, err)
 	}
 	return res
+}
+
+// applyRequest asks ApplyPatch to apply p, its parts in dir, to the
+// version base of the listing in ds.
+func applyRequest(ds, base string, p refresh.Patch, dir string) refresh.ApplyRequest {
+	return refresh.ApplyRequest{DatasetDir: ds, BaseManifestSHA256: base, Patch: p, PatchDir: dir}
 }
 
 // TestPatchMatchesPrepare: a refresh made in two halves, the patch carried
@@ -235,11 +242,43 @@ func TestApplyPatchRefuses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p, dir := readPatch(t, src, ds, first, "f/")
 			tc.tamper(t, &p, dir)
-			_, err := refresh.ApplyPatch(context.Background(), refresh.ApplyRequest{DatasetDir: ds, BaseManifestSHA256: first, Patch: p, PatchDir: dir})
+			_, err := refresh.ApplyPatch(context.Background(), applyRequest(ds, first, p, dir))
 			if !errors.Is(err, refresh.ErrInvalidPatch) {
 				t.Fatalf("ApplyPatch: %v, want ErrInvalidPatch", err)
 			}
 			assertNoVersion(t, ds)
+		})
+	}
+}
+
+// TestApplyPatchRefusesFilteredListing: a patch applied to a listing a
+// filter left keys out of is ErrIncompatibleDataset, as Prepare refuses a
+// refresh of it: a read where the source is would refuse it too, and its
+// rows would replace keys the listing never held. Nothing is written.
+func TestApplyPatchRefusesFilteredListing(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "tree")
+	mk(t, root, baseTree...)
+	whole := listTree(t, root)
+	src := openSource(t, root)
+	p, dir := readPatch(t, src, whole, initialDigest(t, whole), "f/")
+
+	for _, tc := range []struct {
+		name string
+		opt  func(*command.ListOptions)
+	}{
+		{"--exclude", func(o *command.ListOptions) { o.Exclude = []string{"*.txt"} }},
+		{"--no-dirs", func(o *command.ListOptions) { o.NoDirs = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ds := listTree(t, root, tc.opt)
+			first := initialDigest(t, ds)
+			p := p
+			p.BaseManifestSHA256 = first
+			_, err := refresh.ApplyPatch(context.Background(), applyRequest(ds, first, p, dir))
+			if !errors.Is(err, refresh.ErrIncompatibleDataset) {
+				t.Fatalf("ApplyPatch: %v, want ErrIncompatibleDataset", err)
+			}
+			assertNothingStaged(t, ds)
 		})
 	}
 }

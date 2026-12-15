@@ -198,8 +198,8 @@ type ApplyRequest struct {
 //
 // The patch is taken as data that need not come from ReadPatch: it must
 // be for that snapshot and admitted against it as Prepare admits a
-// request, but for the filters the source's listing applies, which only
-// a listing of the source shows; its ranges must be exactly those a read
+// request, for the filters a listing of the source applies of itself; its
+// ranges must be exactly those a read
 // of its prefix replaces in the listing, by its key rule and around the
 // listing's own output (Result.Replaced), each dated forwards and
 // recording places only where its read walked and within the range; and
@@ -260,29 +260,26 @@ func (r *ApplyRequest) check() error {
 
 // admitPatch is pt as the second half of a refresh takes it (patch),
 // admitted against m, the metadata of the snapshot it builds on: its
-// prefix as admit admits a request's, but for the filters a listing of the
-// source applies (admitFilters); its ranges exactly the key ranges a read
-// of the prefix replaces, around the listing's own output (leaveOut),
-// each dated forwards, a directory above a local prefix with no place;
-// and what the read reports.
+// prefix as admit admits a request's (admitPrefix), its listing's
+// coverage for the filters a listing of the source applies of itself
+// (admitRanges, keyRule.filters); its ranges exactly the key ranges a
+// read of the prefix replaces, around the listing's own output
+// (leaveOut), each dated forwards, a directory above a local prefix with
+// no place; and what the read reports.
 func admitPatch(pt Patch, m reader.Metadata) (patch, error) {
 	prefix := string(pt.Prefix)
-	rule, err := ruleOf(m.SchemaID)
-	if err != nil {
-		return patch{}, err
+	if len(prefix) == 0 || strings.IndexByte(prefix, 0) >= 0 {
+		return patch{}, fmt.Errorf("%w: its prefix is empty or holds a NUL byte", ErrInvalidPatch)
 	}
-	if err := rule.checkPrefix(prefix); err != nil || len(prefix) == 0 || strings.IndexByte(prefix, 0) >= 0 {
+	rule, err := admitPrefix(m, prefix)
+	if errors.Is(err, listing.ErrInvalidRequest) {
 		return patch{}, fmt.Errorf("%w: its prefix is not one of the listing's key rule", ErrInvalidPatch)
 	}
-	if err := rule.admitScope(m.Scope, prefix); err != nil {
-		return patch{}, err
-	}
-	ranges := rule.replaced(prefix)
-	own, err := admitExclusions(m.Coverage, ranges, prefix)
 	if err != nil {
 		return patch{}, err
 	}
-	if err := admitOwnEvidence(m); err != nil {
+	ranges, own, err := admitRanges(m, rule, prefix, rule.filters())
+	if err != nil {
 		return patch{}, err
 	}
 

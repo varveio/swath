@@ -345,22 +345,16 @@ func applyPatch(ctx context.Context, dir *dataset.Dir, base *reader.Dataset, p p
 
 // admit refuses a request the saved listing (m) cannot take, before
 // anything is listed, and returns the read of its prefix and the key
-// ranges the read replaces. The prefix must have the form of the
-// listing's key rule (listing.ErrInvalidRequest). The listing's scope
-// must hold it, the source's lister must open a listing of it as the
-// saved one was listed (live.ErrNotAsListed), and the listing's filters
-// and exclusions must leave the ranges whole (admitCoverage); otherwise
-// the request is ErrIncompatibleDataset.
+// ranges the read replaces. The prefix must be one the listing's key rule
+// and scope admit (admitPrefix), the source's lister must open a listing
+// of it as the saved one was listed (live.ErrNotAsListed, which is
+// ErrIncompatibleDataset), and the listing's filters and exclusions must
+// leave the ranges whole for the filters that listing applies
+// (admitRanges).
 func admit(ctx context.Context, lr listingRequest, lister live.Lister, m reader.Metadata) (*reading, []keyRange, error) {
 	prefix := string(lr.prefix)
-	rule, err := ruleOf(m.SchemaID)
+	rule, err := admitPrefix(m, prefix)
 	if err != nil {
-		return nil, nil, err
-	}
-	if err := rule.checkPrefix(prefix); err != nil {
-		return nil, nil, err
-	}
-	if err := rule.admitScope(m.Scope, prefix); err != nil {
 		return nil, nil, err
 	}
 
@@ -373,12 +367,8 @@ func admit(ctx context.Context, lr listingRequest, lister live.Lister, m reader.
 	case err != nil:
 		return nil, nil, objfile.RedactError(err)
 	}
-	ranges := rule.replaced(prefix)
-	own, err := admitCoverage(m.Coverage, l.Report().Coverage.Filters, ranges, prefix)
+	ranges, own, err := admitRanges(m, rule, prefix, l.Report().Coverage.Filters)
 	if err != nil {
-		return nil, nil, err
-	}
-	if err := admitOwnEvidence(m); err != nil {
 		return nil, nil, err
 	}
 
@@ -392,6 +382,42 @@ func admit(ctx context.Context, lr listingRequest, lister live.Lister, m reader.
 	}
 	return &reading{l: l, rule: rule, prefix: prefix, own: own, budget: budget, allowUnread: lr.allowUnread, allowOtherDevice: lr.allowOtherDevice,
 		emitter: emitter{emit: lr.emit, local: rule == entryKeys, prefix: prefix, record: lr.allowUnread || lr.allowOtherDevice}, links: linksOf(l.Schema(), columns)}, ranges, nil
+}
+
+// admitPrefix is the key rule of the saved listing whose metadata is m,
+// for a read of prefix: the prefix must have the form of the rule
+// (listing.ErrInvalidRequest), and the listing's scope must hold it
+// (ErrIncompatibleDataset).
+func admitPrefix(m reader.Metadata, prefix string) (keyRule, error) {
+	rule, err := ruleOf(m.SchemaID)
+	if err != nil {
+		return 0, err
+	}
+	if err := rule.checkPrefix(prefix); err != nil {
+		return 0, err
+	}
+	if err := rule.admitScope(m.Scope, prefix); err != nil {
+		return 0, err
+	}
+	return rule, nil
+}
+
+// admitRanges are the key ranges a read of prefix replaces in the saved
+// listing whose metadata is m, by its rule, and the listing's own output
+// directories the read leaves out, for a read whose listing applies the
+// filters applied: refused, as ErrIncompatibleDataset, when the listing's
+// filters and exclusions do not leave the ranges whole (admitCoverage) or
+// its refreshed ranges hold keys of its own output (admitOwnEvidence).
+func admitRanges(m reader.Metadata, rule keyRule, prefix string, applied []reader.Filter) ([]keyRange, []string, error) {
+	ranges := rule.replaced(prefix)
+	own, err := admitCoverage(m.Coverage, applied, ranges, prefix)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := admitOwnEvidence(m); err != nil {
+		return nil, nil, err
+	}
+	return ranges, own, nil
 }
 
 // check refuses a malformed request with listing.ErrInvalidRequest, before
