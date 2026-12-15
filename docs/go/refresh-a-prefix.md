@@ -55,6 +55,12 @@ A read that cannot read a place under the prefix fails with `refresh.ErrIncomple
 
 For counts or other work from this read, supply `Emit`. It receives serial borrowed batches, the local prefix directory’s own entry first when present, and unread places in their own batches. Calls never overlap, but a long run of unread places with no entries between can arrive from a listing worker rather than your goroutine. An error you return stops preparation. Local modification times in these entries use the parts’ microsecond precision. Inspect `Result.Summary` for accepted entries, unread places and the whole read window. `Absent` reports proven absence, `Replaced` gives this call’s ranges and read windows, and `PublishedAt` is the timestamp in the new manifest.
 
+### Read on one machine, write on another
+
+When the source is read on a machine other than the one that keeps the listing, split `Prepare` in two. `ReadPatch` runs where the source is: it takes the base snapshot's manifest bytes in place of the dataset directory, admits and lists the prefix as `Prepare` does, and writes the parts of its rows into a directory of your choice under `patches/`. It returns a `Patch`, plain data you can encode as JSON, that names those parts by their SHA-256 and records the ranges they replace. Carry the patch and its files to the listing's machine, then call `ApplyPatch` there with the dataset directory, the base digest and the directory that holds the files. It writes the same snapshot `Prepare` would and returns the same `Result`.
+
+`ApplyPatch` treats the patch as untrusted. A patch for another snapshot, ranges that a read of its prefix does not replace, a range dated backwards, a part missing, named twice or with other bytes than its digest, and parts whose rows fall outside the ranges are refused with `refresh.ErrInvalidPatch`, and no snapshot is written. It copies each part into the dataset directory and checks the digest of the bytes it copied. It cannot check the filters a listing of the source applies, so the reading side makes that check.
+
 ## 3. Verify the candidate
 
 Open the candidate explicitly by the returned digest. Check its schemas and create an inventory view to read the rows selected by the manifest. The view borrows the dataset: keep it open through your last read.

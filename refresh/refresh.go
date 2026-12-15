@@ -10,7 +10,9 @@
 // key rule of its kind. No file of the listing changes; the new snapshot is
 // a manifest under the listing's directory, which stays a local directory,
 // named by its SHA-256, which reader.OpenDirSnapshot opens and SetCurrent
-// can make current for reader.OpenDir.
+// can make current for reader.OpenDir. Where the source is read on another
+// machine than the one that keeps the listing, ReadPatch there and
+// ApplyPatch here make the same snapshot in two halves.
 //
 // A refresh is a listing of the prefix: the source is listed as swath's
 // command lists it, in parallel and in key order, by the engine the
