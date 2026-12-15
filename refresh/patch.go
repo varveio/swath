@@ -11,7 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,6 +23,7 @@ import (
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
+	"github.com/varveio/swath/reader/view"
 	"github.com/varveio/swath/source"
 )
 
@@ -188,6 +191,12 @@ type ApplyRequest struct {
 	// PatchDir is the directory that holds the patch's files, at the
 	// paths Patch.Parts gives: PatchRequest.Dir, or a copy of it.
 	PatchDir string
+	// Limits bound what the snapshot built on and the patch's parts may
+	// make the reader use, as seekparquet.OpenOptions.Limits bound it:
+	// zero members are reader.OpenSnapshot's defaults. The snapshot must
+	// be one they read: a limit met is taken for the patch's, and is
+	// ErrInvalidPatch.
+	Limits seekparquet.Limits
 	// NotBefore and NotAfter are when the read can have been made, by the
 	// clock of this machine: no earlier than the base manifest was handed
 	// to the reader, no later than the patch came back. Each range's
@@ -210,13 +219,17 @@ type ApplyRequest struct {
 // listing, by its key rule and around the listing's own output
 // (Result.Replaced), each dated forwards and recording places only where
 // its read walked, each place as a reader takes it in a manifest
-// (reader.RefreshedRange.Check); and each part must be a regular file at patches/<sha256>.parquet under
-// req.PatchDir whose bytes have that SHA-256, named once, its rows in the
-// ranges in key order as ReplaceSpans checks them. A patch that is not is
-// ErrInvalidPatch, as is a part that is not a valid part of the listing's
-// schema. Each part is copied into the listing's directory, its digest
-// checked against the bytes copied, before it is named; req.PatchDir is
-// only read.
+// (reader.RefreshedRange.Check); and each part must be a regular file at
+// patches/<sha256>.parquet under req.PatchDir whose bytes have that
+// SHA-256, named once, with rows, a part of the listing's schema whose
+// every page decodes within req.Limits, its rows in the ranges in key
+// order, each a row a reader of the listing reads. A patch that is not is
+// ErrInvalidPatch, or ErrIncompatibleDataset where Prepare refuses the
+// listing so. Each part is copied into a temporary file of the listing's
+// directory, its digest checked against the bytes copied, and read there
+// in full; only a patch that passes has its parts named and installed,
+// and a refused one leaves no file in the directory. req.PatchDir is only
+// read.
 //
 // Each range's window is recorded within req.NotBefore and req.NotAfter.
 // What the read reports of itself (Result.Summary, Absent and
@@ -231,7 +244,10 @@ func ApplyPatch(ctx context.Context, req ApplyRequest) (Result, error) {
 		return Result{}, fmt.Errorf("refresh: the dataset directory: %w", err)
 	}
 	defer dir.Close()
-	base, err := reader.OpenSnapshot(ctx, dir.Source(), req.BaseManifestSHA256, seekparquet.OpenOptions{})
+	st := newStaging(dir, req.DatasetDir)
+	defer st.remove()
+	src := &stagedSource{Source: dir.Source(), staged: map[string]string{}}
+	base, err := reader.OpenSnapshot(ctx, src, req.BaseManifestSHA256, seekparquet.OpenOptions{Limits: req.Limits})
 	if err != nil {
 		return Result{}, fmt.Errorf("refresh: the base snapshot: %w", err)
 	}
@@ -242,13 +258,20 @@ func ApplyPatch(ctx context.Context, req ApplyRequest) (Result, error) {
 		return Result{}, err
 	}
 	res := p.result()
-	if p.reps, err = ingest(ctx, dir, req.DatasetDir, req.PatchDir, req.Patch.Parts); err != nil {
+	if p.reps, err = st.ingest(ctx, src, req.PatchDir, req.Patch.Parts); err != nil {
 		return res, err
 	}
+	p.install = func(ctx context.Context, manifest []byte) error {
+		if err := src.check(ctx, manifest, req.Limits); err != nil {
+			return err
+		}
+		return src.install(st)
+	}
 	res, err = applyPatch(ctx, dir, base, p, res)
-	if err != nil && (errors.Is(err, listing.ErrInvalidRequest) || seekparquet.RefusalCodeOf(err) != "") {
-		// The parts or their order: the patch's, never the listing's,
-		// which its snapshot was opened from.
+	if err != nil && !errors.Is(err, ErrInvalidPatch) && (errors.Is(err, listing.ErrInvalidRequest) || errors.Is(err, seekparquet.ErrLimitExceeded) || seekparquet.RefusalCodeOf(err) != "") {
+		// The parts, their order or their size: the patch's, never the
+		// listing's, which its snapshot was opened from within the
+		// limits.
 		err = fmt.Errorf("%w: %w", ErrInvalidPatch, err)
 	}
 	return res, err
@@ -343,38 +366,34 @@ func datedOf(r reader.RefreshedRange) datedRange {
 	return out
 }
 
-// ingest copies each of parts from the directory at from into the
-// listing's directory d, opened at at, as a staging writes a part
-// (staging): into a temporary file of its own in patches/, through which
-// the bytes are hashed and synced, then installed under the name the
-// SHA-256 of those bytes gives, which must be the part's. It returns them
-// as a manifest's replacement files, in their order.
-func ingest(ctx context.Context, d *dataset.Dir, at, from string, parts []PatchPart) ([]seekparquet.Replacement, error) {
-	src, err := dataset.OpenDir(from)
+// ingest copies each of parts from the directory at from into a temporary
+// file of the staging's own (staging.copy), its digest checked, and stages
+// it in src at the name it is to be installed under: what the manifest
+// names, which src reads from the temporary file until it is installed
+// (stagedSource.install). It returns them as a manifest's replacement
+// files, in their order.
+func (st *staging) ingest(ctx context.Context, src *stagedSource, from string, parts []PatchPart) ([]seekparquet.Replacement, error) {
+	in, err := dataset.OpenDir(from)
 	if err != nil {
 		return nil, fmt.Errorf("refresh: the patch directory: %w", err)
 	}
-	defer src.Close()
-	st := newStaging(d, at)
-	defer st.remove()
+	defer in.Close()
 
 	reps := make([]seekparquet.Replacement, len(parts))
-	seen := map[string]bool{}
 	for i, part := range parts {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if !isDigest(part.SHA256) || part.Path != path.Join(partDir, part.SHA256+".parquet") || seen[part.Path] {
+		_, seen := src.staged[part.Path]
+		if !isDigest(part.SHA256) || part.Path != path.Join(partDir, part.SHA256+".parquet") || seen {
 			return nil, fmt.Errorf("%w: its part %d is not named patches/<sha256>.parquet once", ErrInvalidPatch, i)
 		}
-		seen[part.Path] = true
-		tmp, err := st.copy(ctx, src.Source(), part.Path, part.SHA256)
+		tmp, err := st.copy(ctx, in.Source(), part.Path, part.SHA256)
 		if err != nil {
 			return nil, err
 		}
-		if reps[i], err = st.install(tmp, dataset.Part{PartInfo: dataset.PartInfo{SHA256: part.SHA256}}); err != nil {
-			return nil, err
-		}
+		src.staged[part.Path] = tmp
+		reps[i] = seekparquet.Replacement{Path: part.Path, SHA256: part.SHA256}
 	}
 	return reps, nil
 }
@@ -407,3 +426,130 @@ func (st *staging) copy(ctx context.Context, src seekparquet.Source, name, sum s
 	}
 	return tmp, nil
 }
+
+// stagedSource is a listing's directory as a seekparquet.Source in which
+// a patch's parts, copied into temporary files and not yet installed, are
+// read at the names they are to be installed under, and the manifest of
+// the parts alone (stagedSource.check) is read at checkManifest.
+type stagedSource struct {
+	seekparquet.Source
+
+	// staged is the temporary file in patches/ of each part, by the path
+	// the manifest names it at.
+	staged map[string]string
+	// manifest is the manifest at checkManifest, nil until check.
+	manifest []byte
+}
+
+// checkManifest is where a stagedSource serves the manifest of the parts
+// it stages, which no listing's directory holds.
+const checkManifest = manifestDir + "/staged-parts.json"
+
+// Open opens a staged part from its temporary file, the manifest of the
+// staged parts from memory, and any other name from the directory.
+func (s *stagedSource) Open(ctx context.Context, name string) (seekparquet.SourceFile, error) {
+	if tmp, ok := s.staged[name]; ok {
+		return s.Source.Open(ctx, path.Join(partDir, tmp))
+	}
+	if name == checkManifest && s.manifest != nil {
+		return memoryFile{bytes.NewReader(s.manifest)}, nil
+	}
+	return s.Source.Open(ctx, name)
+}
+
+// check reads the staged parts as the snapshot whose manifest is b names
+// them, in full, within limits, as the reader of a listing reads them: the
+// manifest of their entries alone is opened (reader.Open), its parts
+// checked against the listing's schema (reader.Dataset.CheckSchema) and
+// validated in full (seekparquet.Validate, LevelFull: every key in order
+// within its entry's bounds, which ReplaceSpans read in the ranges, and
+// every page of every column decoded), and every row read as a listing's
+// row (view.Inventory.Walk). A part b does not name has no rows. A part
+// any of that refuses, or that passes limits, is ErrInvalidPatch.
+func (s *stagedSource) check(ctx context.Context, b []byte, limits seekparquet.Limits) error {
+	if len(s.staged) == 0 {
+		return nil
+	}
+	m, err := seekparquet.ParseManifest(b, manifestLimits)
+	if err != nil {
+		return fmt.Errorf("refresh: %w", err)
+	}
+	named := map[string]bool{}
+	m.Parts = slices.DeleteFunc(m.Parts, func(e seekparquet.PartEntry) bool {
+		_, staged := s.staged[e.File.Path]
+		named[e.File.Path] = named[e.File.Path] || staged
+		return !staged
+	})
+	for name := range s.staged {
+		if !named[name] {
+			return fmt.Errorf("%w: its part %s has no rows", ErrInvalidPatch, name)
+		}
+	}
+	if s.manifest, err = seekparquet.MarshalManifest(m); err != nil {
+		return fmt.Errorf("refresh: %w", err)
+	}
+
+	opt := seekparquet.OpenOptions{Limits: limits, ManifestPath: checkManifest}
+	d, err := reader.Open(ctx, s, opt)
+	if err != nil {
+		return invalidPart(ctx, err)
+	}
+	defer d.Close()
+	if err := d.CheckSchema(ctx); err != nil {
+		return invalidPart(ctx, err)
+	}
+	report, err := seekparquet.Validate(ctx, s, seekparquet.ValidateOptions{Level: seekparquet.LevelFull, Limits: opt.Limits, ManifestPath: checkManifest})
+	if err != nil {
+		return invalidPart(ctx, err)
+	}
+	for _, level := range report.Levels {
+		switch {
+		case level.Result == seekparquet.ResultFailed:
+			return fmt.Errorf("%w: %w", ErrInvalidPatch, level.Failure)
+		case level.Result == seekparquet.ResultIncomplete && level.Err != nil:
+			return invalidPart(ctx, level.Err)
+		case level.Result == seekparquet.ResultIncomplete:
+			return fmt.Errorf("%w: its parts: %s", ErrInvalidPatch, level.Reason)
+		}
+	}
+	inv, err := view.Open(d)
+	if err != nil {
+		return invalidPart(ctx, err)
+	}
+	var prefix []byte
+	if scope := d.Metadata().Scope; scope != nil && scope.Prefix != nil {
+		prefix = []byte(*scope.Prefix)
+	}
+	_, err = inv.Walk(ctx, listing.WalkRequest{Prefix: prefix}, func(listing.WalkBatch) error { return nil })
+	if err != nil && !errors.Is(err, listing.ErrNotFound) {
+		return invalidPart(ctx, err)
+	}
+	return nil
+}
+
+// invalidPart is err, met reading a staged part, as ErrInvalidPatch: the
+// part's fault, unless ctx ended or the system failed to read the file.
+func invalidPart(ctx context.Context, err error) error {
+	var pathErr *fs.PathError
+	if ctx.Err() != nil || errors.As(err, &pathErr) {
+		return err
+	}
+	return fmt.Errorf("%w: its parts: %w", ErrInvalidPatch, err)
+}
+
+// install installs each staged part under its name (staging.install),
+// which src then reads from there.
+func (s *stagedSource) install(st *staging) error {
+	for name, tmp := range s.staged {
+		if _, err := st.install(tmp, dataset.Part{PartInfo: dataset.PartInfo{SHA256: strings.TrimSuffix(path.Base(name), ".parquet")}}); err != nil {
+			return err
+		}
+		delete(s.staged, name)
+	}
+	return nil
+}
+
+// memoryFile is bytes in memory as a seekparquet.SourceFile.
+type memoryFile struct{ *bytes.Reader }
+
+func (memoryFile) Close() error { return nil }

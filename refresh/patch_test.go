@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,7 +180,8 @@ func TestPatchBucketMatchesFreshListing(t *testing.T) {
 // bytes are not its digest's, named twice or missing, with ranges a read
 // of its prefix does not replace, dated backwards or recording a place
 // above the prefix, or with rows of another prefix, is ErrInvalidPatch,
-// and leaves no version and no temporary file in the listing's directory.
+// and leaves no file in the listing's directory: no version, no part and
+// no temporary file.
 func TestApplyPatchRefuses(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "tree")
 	mk(t, root, baseTree...)
@@ -272,7 +274,7 @@ func TestApplyPatchRefuses(t *testing.T) {
 			if !errors.Is(err, refresh.ErrInvalidPatch) {
 				t.Fatalf("ApplyPatch: %v, want ErrInvalidPatch", err)
 			}
-			assertNoVersion(t, ds)
+			assertNothingStaged(t, ds)
 		})
 	}
 }
@@ -349,6 +351,30 @@ func TestApplyPatchBoundsWindows(t *testing.T) {
 			t.Errorf("the range [%q, %q) is dated %s to %s, outside %s to %s", r.StartKey, r.EndKey, r.ListingStartedAt, r.ListingFinishedAt, req.NotBefore, req.NotAfter)
 		}
 	}
+}
+
+// TestApplyPatchLimits: a patch with a part the request's limits do not
+// let the reader read, though they read the listing, is ErrInvalidPatch,
+// and nothing of it is written.
+func TestApplyPatchLimits(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "tree")
+	mk(t, root, baseTree...)
+	ds := listTree(t, root)
+	first := initialDigest(t, ds)
+	for i := range 200 {
+		mk(t, root, fmt.Sprintf("f/n%03d", i))
+	}
+	p, dir := readPatch(t, openSource(t, root), ds, first, "f/")
+
+	// The listing's pages hold at most 3 values (listTree), the patch's
+	// part a page of 200.
+	req := applyRequest(ds, first, p, dir)
+	req.Limits = seekparquet.Limits{PageValues: 100}
+	_, err := refresh.ApplyPatch(context.Background(), req)
+	if !errors.Is(err, refresh.ErrInvalidPatch) {
+		t.Fatalf("ApplyPatch past its limits: %v, want ErrInvalidPatch", err)
+	}
+	assertNothingStaged(t, ds)
 }
 
 // copyFile copies the file at from to a new file at to.
