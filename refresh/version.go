@@ -43,13 +43,35 @@ import (
 // admitted: a complete listing's rows are its prefix's whole content,
 // whatever the saved listing held there.
 func admitCoverage(c *reader.Coverage, applied []reader.Filter, ranges []keyRange, prefix string) (own []string, err error) {
+	if err := admitFilters(c, applied); err != nil {
+		return nil, err
+	}
+	return admitExclusions(c, ranges, prefix)
+}
+
+// admitFilters is admitCoverage's refusal of a listing that does not
+// state its filters and exclusions, or is filtered by a filter that is
+// not among applied: what a listing of the source must show, which a
+// patch carried from it no longer can (ApplyPatch).
+func admitFilters(c *reader.Coverage, applied []reader.Filter) error {
 	if c == nil || c.Filters == nil || c.Exclusions == nil {
-		return nil, fmt.Errorf("%w: the manifest does not state the listing's filters and exclusions", ErrIncompatibleDataset)
+		return fmt.Errorf("%w: the manifest does not state the listing's filters and exclusions", ErrIncompatibleDataset)
 	}
 	for _, f := range c.Filters {
 		if !slices.ContainsFunc(applied, func(a reader.Filter) bool { return a.String() == f.String() }) {
-			return nil, fmt.Errorf("%w: the listing is filtered (%s)", ErrIncompatibleDataset, f)
+			return fmt.Errorf("%w: the listing is filtered (%s)", ErrIncompatibleDataset, f)
 		}
+	}
+	return nil
+}
+
+// admitExclusions is admitCoverage's refusal of a listing with an
+// exclusion whose keys meet ranges, and its account of the listing's own
+// output directories the read leaves out: what the saved listing alone
+// decides, which ApplyPatch decides again where the listing is.
+func admitExclusions(c *reader.Coverage, ranges []keyRange, prefix string) (own []string, err error) {
+	if c == nil || c.Filters == nil || c.Exclusions == nil {
+		return nil, fmt.Errorf("%w: the manifest does not state the listing's filters and exclusions", ErrIncompatibleDataset)
 	}
 	for _, x := range c.Exclusions {
 		if ownOutput(c, x) {
@@ -372,15 +394,9 @@ func mergeRefreshed(old []reader.RefreshedRange, ranges []datedRange, local bool
 		}
 	}
 	for _, r := range ranges {
-		added := refreshedRange{StartKey: r.Start, EndKey: r.End, ListingStartedAt: jsontime.Of(r.Started), ListingFinishedAt: jsontime.Of(r.Finished),
-			Unread: r.gaps.list, added: true}
-		if r.gaps.truncated {
-			added.Unread, added.UnreadTruncated, added.Unreadable = nil, true, &r.gaps.count
-			if r.gaps.countUnknown {
-				added.Unreadable = nil
-			}
-		}
-		out = append(out, added)
+		rec := r.recorded()
+		out = append(out, refreshedRange{StartKey: rec.StartKey, EndKey: rec.EndKey, ListingStartedAt: jsontime.Of(rec.ListingStartedAt), ListingFinishedAt: jsontime.Of(rec.ListingFinishedAt),
+			Unread: rec.Unread, UnreadTruncated: rec.UnreadTruncated, Unreadable: rec.Unreadable, added: true})
 	}
 	slices.SortFunc(out, func(a, b refreshedRange) int { return bytes.Compare(a.StartKey, b.StartKey) })
 
@@ -392,6 +408,22 @@ func mergeRefreshed(old []reader.RefreshedRange, ranges []datedRange, local bool
 			if len(out[i].Unread) > 0 && (all || out[i].added) {
 				out[i].truncate()
 			}
+		}
+	}
+	return out
+}
+
+// recorded is r as a snapshot records a range a refresh replaced
+// (reader.RefreshedRange): its keys, its read's window, and the places
+// its read could not read, or past the bound their count, unknown when it
+// is a piece of a read whose count it cannot tell (gaps.countUnknown).
+func (r datedRange) recorded() reader.RefreshedRange {
+	out := reader.RefreshedRange{StartKey: r.Start, EndKey: r.End, ListingStartedAt: r.Started, ListingFinishedAt: r.Finished, Unread: r.gaps.list}
+	if r.gaps.truncated {
+		count := r.gaps.count
+		out.Unread, out.UnreadTruncated, out.Unreadable = nil, true, &count
+		if r.gaps.countUnknown {
+			out.Unreadable = nil
 		}
 	}
 	return out

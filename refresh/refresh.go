@@ -217,9 +217,9 @@ func Prepare(ctx context.Context, req Request) (Result, error) {
 	if err := req.check(); err != nil {
 		return Result{}, err
 	}
-	lister, ok := (*live.Source)(req.Source).Store().(live.Lister)
-	if !ok {
-		return Result{}, fmt.Errorf("%w: a refresh of this kind of source", listing.ErrUnsupported)
+	lister, err := listerOf(req.Source)
+	if err != nil {
+		return Result{}, err
 	}
 
 	dir, err := dataset.OpenDir(req.DatasetDir)
@@ -233,33 +233,104 @@ func Prepare(ctx context.Context, req Request) (Result, error) {
 	}
 	defer base.Close()
 
-	r, ranges, err := admit(ctx, req, lister, base.Metadata())
+	// The first half (readPatch, which ReadPatch runs where the source
+	// is) writes the parts straight into the listing's directory; the
+	// second (applyPatch, which ApplyPatch runs where the listing is)
+	// names them in the new snapshot.
+	p, err := readPatch(ctx, req.listingRequest(), lister, base.Metadata(), dir, req.DatasetDir)
+	res := p.result()
 	if err != nil {
-		return Result{}, err
+		return res, err
 	}
-	r.st = newStaging(dir, req.DatasetDir)
+	return applyPatch(ctx, dir, base, p, res)
+}
+
+// listerOf is the source's lister of a prefix: every source a listing
+// lists has one, and any other is listing.ErrUnsupported.
+func listerOf(src *source.Source) (live.Lister, error) {
+	lister, ok := (*live.Source)(src).Store().(live.Lister)
+	if !ok {
+		return nil, fmt.Errorf("%w: a refresh of this kind of source", listing.ErrUnsupported)
+	}
+	return lister, nil
+}
+
+// listingRequest is what a read of a prefix takes of a request, whether
+// Prepare's or ReadPatch's.
+type listingRequest struct {
+	prefix           []byte
+	workers          int
+	sortBuffer       int64
+	allowUnread      bool
+	allowOtherDevice bool
+	emit             func(listing.WalkBatch) error
+}
+
+// listingRequest is what req asks of its read.
+func (req *Request) listingRequest() listingRequest {
+	return listingRequest{prefix: req.Prefix, workers: req.Workers, sortBuffer: req.SortBuffer, allowUnread: req.AllowUnread, allowOtherDevice: req.AllowOtherDevice, emit: req.Emit}
+}
+
+// patch is the first half of a refresh, as its second takes it: the key
+// ranges the read replaces, by the listing's key rule, each dated and
+// with the places its read could not read, in the order and the pieces
+// the new snapshot records them (leaveOut), and the parts of the rows
+// read, installed in key order; and what the call returns of the read.
+type patch struct {
+	rule  keyRule
+	dated []datedRange
+	reps  []seekparquet.Replacement
+
+	summary        listing.WalkSummary
+	absent         bool
+	own            []string
+	completeButOwn bool
+}
+
+// result is what a call returns of p before the new snapshot is written.
+func (p patch) result() Result {
+	return Result{Summary: p.summary, Absent: p.absent, LeftOut: slices.Clone(p.own), CompleteButLeftOut: p.completeButOwn}
+}
+
+// readPatch lists lr's prefix of the source through lister, admitted
+// against m, the metadata of the snapshot to build on, and installs the
+// parts of the rows read in dir, opened at path, under patches/ (staging:
+// its temporary files and spill there, removed when it returns). On
+// failure the patch holds what the read returns so far (patch.result).
+func readPatch(ctx context.Context, lr listingRequest, lister live.Lister, m reader.Metadata, dir *dataset.Dir, path string) (patch, error) {
+	r, ranges, err := admit(ctx, lr, lister, m)
+	if err != nil {
+		return patch{}, err
+	}
+	r.st = newStaging(dir, path)
 	defer r.st.remove()
 
 	got, err := r.run(ctx)
-	res := Result{Summary: got.summary, Absent: got.absent, LeftOut: slices.Clone(r.own), CompleteButLeftOut: got.completeButOwn}
+	p := patch{rule: r.rule, summary: got.summary, absent: got.absent, own: r.own, completeButOwn: got.completeButOwn}
 	if err != nil {
-		return res, err
+		return p, err
 	}
 	dated, err := dateRanges(ranges, got.windows)
 	if err != nil {
-		return res, err
+		return p, err
 	}
 	dated[len(dated)-1].gaps = got.gaps // the walked range, last (keyRule.replaced)
-	dated = append(dated[:len(dated)-1], leaveOut(dated[len(dated)-1], r.own, r.rule == entryKeys)...)
-	reps := make([]seekparquet.Replacement, len(got.parts))
-	for i, p := range got.parts {
-		if reps[i], err = r.st.install(p.tmp, p.Part); err != nil {
-			return res, err
+	p.dated = append(dated[:len(dated)-1], leaveOut(dated[len(dated)-1], r.own, r.rule == entryKeys)...)
+	p.reps = make([]seekparquet.Replacement, len(got.parts))
+	for i, part := range got.parts {
+		if p.reps[i], err = r.st.install(part.tmp, part.Part); err != nil {
+			return p, err
 		}
 	}
+	return p, nil
+}
 
+// applyPatch writes the snapshot of base in which p's parts, installed in
+// dir, replace the rows of p's ranges, and returns res with its digest,
+// publication time and the ranges it replaced.
+func applyPatch(ctx context.Context, dir *dataset.Dir, base *reader.Dataset, p patch, res Result) (Result, error) {
 	publishedAt := time.Now().UTC().Truncate(time.Microsecond)
-	manifest, replaced, err := newVersion(ctx, base, reps, dated, r.rule, publishedAt)
+	manifest, replaced, err := newVersion(ctx, base, p.reps, p.dated, p.rule, publishedAt)
 	if err != nil {
 		return res, err
 	}
@@ -278,8 +349,8 @@ func Prepare(ctx context.Context, req Request) (Result, error) {
 // saved one was listed (live.ErrNotAsListed), and the listing's filters
 // and exclusions must leave the ranges whole (admitCoverage); otherwise
 // the request is ErrIncompatibleDataset.
-func admit(ctx context.Context, req Request, lister live.Lister, m reader.Metadata) (*reading, []keyRange, error) {
-	prefix := string(req.Prefix)
+func admit(ctx context.Context, lr listingRequest, lister live.Lister, m reader.Metadata) (*reading, []keyRange, error) {
+	prefix := string(lr.prefix)
 	rule, err := ruleOf(m.SchemaID)
 	if err != nil {
 		return nil, nil, err
@@ -291,7 +362,7 @@ func admit(ctx context.Context, req Request, lister live.Lister, m reader.Metada
 		return nil, nil, err
 	}
 
-	l, err := lister.OpenListing(ctx, prefix, req.Workers, m)
+	l, err := lister.OpenListing(ctx, prefix, lr.workers, m)
 	switch {
 	case ctx.Err() != nil:
 		return nil, nil, ctx.Err()
@@ -309,7 +380,7 @@ func admit(ctx context.Context, req Request, lister live.Lister, m reader.Metada
 		return nil, nil, err
 	}
 
-	budget := req.SortBuffer
+	budget := lr.sortBuffer
 	if budget == 0 {
 		budget = order.DefaultBudget
 	}
@@ -317,8 +388,8 @@ func admit(ctx context.Context, req Request, lister live.Lister, m reader.Metada
 	if m.Collected != nil {
 		columns = m.Collected.Columns
 	}
-	return &reading{l: l, rule: rule, prefix: prefix, own: own, budget: budget, allowUnread: req.AllowUnread, allowOtherDevice: req.AllowOtherDevice,
-		emitter: emitter{emit: req.Emit, local: rule == entryKeys, prefix: prefix, record: req.AllowUnread || req.AllowOtherDevice}, links: linksOf(l.Schema(), columns)}, ranges, nil
+	return &reading{l: l, rule: rule, prefix: prefix, own: own, budget: budget, allowUnread: lr.allowUnread, allowOtherDevice: lr.allowOtherDevice,
+		emitter: emitter{emit: lr.emit, local: rule == entryKeys, prefix: prefix, record: lr.allowUnread || lr.allowOtherDevice}, links: linksOf(l.Schema(), columns)}, ranges, nil
 }
 
 // check refuses a malformed request with listing.ErrInvalidRequest, before
@@ -331,11 +402,19 @@ func (r *Request) check() error {
 		return fmt.Errorf("%w: no dataset directory", listing.ErrInvalidRequest)
 	case !isDigest(r.BaseManifestSHA256):
 		return fmt.Errorf("%w: the base snapshot is named by 64 lowercase hex digits", listing.ErrInvalidRequest)
-	case len(r.Prefix) == 0:
+	}
+	return r.listingRequest().check()
+}
+
+// check refuses, with listing.ErrInvalidRequest, an empty prefix, one
+// that holds a NUL byte, and a negative Workers or SortBuffer.
+func (lr listingRequest) check() error {
+	switch {
+	case len(lr.prefix) == 0:
 		return fmt.Errorf("%w: the prefix is empty", listing.ErrInvalidRequest)
-	case strings.IndexByte(string(r.Prefix), 0) >= 0:
+	case strings.IndexByte(string(lr.prefix), 0) >= 0:
 		return fmt.Errorf("%w: the prefix holds a NUL byte", listing.ErrInvalidRequest)
-	case r.Workers < 0 || r.SortBuffer < 0:
+	case lr.workers < 0 || lr.sortBuffer < 0:
 		return fmt.Errorf("%w: a negative Workers or SortBuffer", listing.ErrInvalidRequest)
 	}
 	return nil
