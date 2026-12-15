@@ -19,6 +19,7 @@ import (
 
 	"github.com/varveio/swath/command"
 	"github.com/varveio/swath/reader"
+	"github.com/varveio/swath/reader/listing"
 	"github.com/varveio/swath/refresh"
 	"github.com/varveio/swath/source"
 )
@@ -75,7 +76,8 @@ func patched(t *testing.T, src *source.Source, ds, base, prefix string) refresh.
 // applyRequest asks ApplyPatch to apply p, its parts in dir, to the
 // version base of the listing in ds.
 func applyRequest(ds, base string, p refresh.Patch, dir string) refresh.ApplyRequest {
-	return refresh.ApplyRequest{DatasetDir: ds, BaseManifestSHA256: base, Patch: p, PatchDir: dir}
+	now := time.Now()
+	return refresh.ApplyRequest{DatasetDir: ds, BaseManifestSHA256: base, Patch: p, PatchDir: dir, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Minute)}
 }
 
 // TestPatchMatchesPrepare: a refresh made in two halves, the patch carried
@@ -232,6 +234,30 @@ func TestApplyPatchRefuses(t *testing.T) {
 		{"a place recorded where the read did not walk", func(t *testing.T, p *refresh.Patch, _ string) {
 			p.Ranges[0].Unread = []reader.Unread{{Key: p.Ranges[0].StartKey, Reason: reader.UnreadIOError}}
 		}},
+		{"a place outside its range", func(t *testing.T, p *refresh.Patch, _ string) {
+			walked(p).Unread = []reader.Unread{{Key: []byte("zz"), Reason: reader.UnreadIOError}}
+		}},
+		{"a place without a key", func(t *testing.T, p *refresh.Patch, _ string) {
+			walked(p).Unread = []reader.Unread{{Reason: reader.UnreadIOError}}
+		}},
+		{"places out of key order", func(t *testing.T, p *refresh.Patch, _ string) {
+			walked(p).Unread = []reader.Unread{{Key: []byte("f/x"), Reason: reader.UnreadIOError}, {Key: []byte("f/sub/"), Reason: reader.UnreadIOError}}
+		}},
+		{"a place twice", func(t *testing.T, p *refresh.Patch, _ string) {
+			walked(p).Unread = []reader.Unread{{Key: []byte("f/x"), Reason: reader.UnreadIOError}, {Key: []byte("f/x"), Reason: reader.UnreadIOError}}
+		}},
+		{"places beside unread_truncated", func(t *testing.T, p *refresh.Patch, _ string) {
+			r := walked(p)
+			r.Unread, r.UnreadTruncated = []reader.Unread{{Key: []byte("f/x"), Reason: reader.UnreadIOError}}, true
+		}},
+		{"a negative count of places", func(t *testing.T, p *refresh.Patch, _ string) {
+			r, n := walked(p), int64(-1)
+			r.UnreadTruncated, r.Unreadable = true, &n
+		}},
+		{"a count of places without unread_truncated", func(t *testing.T, p *refresh.Patch, _ string) {
+			n := int64(0)
+			walked(p).Unreadable = &n
+		}},
 		{"rows of another prefix", func(t *testing.T, p *refresh.Patch, dir string) {
 			for _, part := range other.Parts {
 				copyFile(t, filepath.Join(otherDir, filepath.FromSlash(part.Path)), filepath.Join(dir, filepath.FromSlash(part.Path)))
@@ -249,6 +275,11 @@ func TestApplyPatchRefuses(t *testing.T) {
 			assertNoVersion(t, ds)
 		})
 	}
+}
+
+// walked is the last range of p, the walked range's.
+func walked(p *refresh.Patch) *reader.RefreshedRange {
+	return &p.Ranges[len(p.Ranges)-1]
 }
 
 // TestApplyPatchRefusesFilteredListing: a patch applied to a listing a
@@ -280,6 +311,43 @@ func TestApplyPatchRefusesFilteredListing(t *testing.T) {
 			}
 			assertNothingStaged(t, ds)
 		})
+	}
+}
+
+// TestApplyPatchBoundsWindows: the window of each range a patch replaces
+// is recorded within the bounds the request gives, by the clock of the
+// machine that applies it, however the patch dates it; and a request
+// without them is listing.ErrInvalidRequest.
+func TestApplyPatchBoundsWindows(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "tree")
+	mk(t, root, baseTree...)
+	ds := listTree(t, root)
+	first := initialDigest(t, ds)
+	mk(t, root, "a/b/new")
+	src := openSource(t, root)
+
+	p, dir := readPatch(t, src, ds, first, "a/b/")
+	past, future := time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := range p.Ranges {
+		p.Ranges[i].ListingStartedAt, p.Ranges[i].ListingFinishedAt = past, future
+	}
+
+	req := applyRequest(ds, first, p, dir)
+	req.NotBefore, req.NotAfter = time.Time{}, time.Time{}
+	if _, err := refresh.ApplyPatch(context.Background(), req); !errors.Is(err, listing.ErrInvalidRequest) {
+		t.Fatalf("ApplyPatch without bounds: %v, want listing.ErrInvalidRequest", err)
+	}
+
+	req = applyRequest(ds, first, p, dir)
+	res, err := refresh.ApplyPatch(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded := openDataset(t, ds, res.ManifestSHA256).Metadata().RefreshedRanges
+	for _, r := range append(res.Replaced, recorded...) {
+		if r.ListingStartedAt.Before(req.NotBefore.Truncate(time.Microsecond)) || r.ListingFinishedAt.After(req.NotAfter) {
+			t.Errorf("the range [%q, %q) is dated %s to %s, outside %s to %s", r.StartKey, r.EndKey, r.ListingStartedAt, r.ListingFinishedAt, req.NotBefore, req.NotAfter)
+		}
 	}
 }
 

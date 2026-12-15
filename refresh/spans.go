@@ -160,6 +160,21 @@ type window struct {
 	Started, Finished time.Time
 }
 
+// within is w moved within b: each of its times no earlier than b's start
+// and no later than its end.
+func (w window) within(b window) window {
+	clamp := func(t time.Time) time.Time {
+		switch {
+		case t.Before(b.Started):
+			return b.Started
+		case t.After(b.Finished):
+			return b.Finished
+		}
+		return t
+	}
+	return window{Started: clamp(w.Started), Finished: clamp(w.Finished)}
+}
+
 // datedRange is a replaced key range and the window of the read that
 // restated it, and the places that read could not read: the walked
 // range's, none for a directory above it read by its lookup.

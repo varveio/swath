@@ -13,6 +13,7 @@ import (
 	"io"
 	"path"
 	"strings"
+	"time"
 
 	seekparquet "github.com/varveio/seekparquet/go"
 
@@ -187,6 +188,12 @@ type ApplyRequest struct {
 	// PatchDir is the directory that holds the patch's files, at the
 	// paths Patch.Parts gives: PatchRequest.Dir, or a copy of it.
 	PatchDir string
+	// NotBefore and NotAfter are when the read can have been made, by the
+	// clock of this machine: no earlier than the base manifest was handed
+	// to the reader, no later than the patch came back. Each range's
+	// window is recorded within them, whatever the patch dates it. Both
+	// are required, NotAfter not before NotBefore.
+	NotBefore, NotAfter time.Time
 }
 
 // ApplyPatch writes the snapshot of the listing at req.DatasetDir that
@@ -199,17 +206,21 @@ type ApplyRequest struct {
 // The patch is taken as data that need not come from ReadPatch: it must
 // be for that snapshot and admitted against it as Prepare admits a
 // request, for the filters a listing of the source applies of itself; its
-// ranges must be exactly those a read
-// of its prefix replaces in the listing, by its key rule and around the
-// listing's own output (Result.Replaced), each dated forwards and
-// recording places only where its read walked and within the range; and
-// each part must be a regular file at patches/<sha256>.parquet under
+// ranges must be exactly those a read of its prefix replaces in the
+// listing, by its key rule and around the listing's own output
+// (Result.Replaced), each dated forwards and recording places only where
+// its read walked, each place as a reader takes it in a manifest
+// (reader.RefreshedRange.Check); and each part must be a regular file at patches/<sha256>.parquet under
 // req.PatchDir whose bytes have that SHA-256, named once, its rows in the
 // ranges in key order as ReplaceSpans checks them. A patch that is not is
 // ErrInvalidPatch, as is a part that is not a valid part of the listing's
 // schema. Each part is copied into the listing's directory, its digest
 // checked against the bytes copied, before it is named; req.PatchDir is
 // only read.
+//
+// Each range's window is recorded within req.NotBefore and req.NotAfter.
+// What the read reports of itself (Result.Summary, Absent and
+// CompleteButLeftOut) is returned as the patch states it, unchecked.
 func ApplyPatch(ctx context.Context, req ApplyRequest) (Result, error) {
 	if err := req.check(); err != nil {
 		return Result{}, err
@@ -226,7 +237,7 @@ func ApplyPatch(ctx context.Context, req ApplyRequest) (Result, error) {
 	}
 	defer base.Close()
 
-	p, err := admitPatch(req.Patch, base.Metadata())
+	p, err := admitPatch(req.Patch, base.Metadata(), window{Started: req.NotBefore, Finished: req.NotAfter})
 	if err != nil {
 		return Result{}, err
 	}
@@ -252,6 +263,8 @@ func (r *ApplyRequest) check() error {
 		return fmt.Errorf("%w: no patch directory", listing.ErrInvalidRequest)
 	case !isDigest(r.BaseManifestSHA256):
 		return fmt.Errorf("%w: the base snapshot is named by 64 lowercase hex digits", listing.ErrInvalidRequest)
+	case r.NotBefore.IsZero() || r.NotAfter.IsZero() || r.NotAfter.Before(r.NotBefore):
+		return fmt.Errorf("%w: no window for the read, NotBefore to NotAfter", listing.ErrInvalidRequest)
 	case r.Patch.BaseManifestSHA256 != r.BaseManifestSHA256:
 		return fmt.Errorf("%w: it is for another snapshot", ErrInvalidPatch)
 	}
@@ -264,9 +277,11 @@ func (r *ApplyRequest) check() error {
 // coverage for the filters a listing of the source applies of itself
 // (admitRanges, keyRule.filters); its ranges exactly the key ranges a
 // read of the prefix replaces, around the listing's own output
-// (leaveOut), each dated forwards, a directory above a local prefix with
-// no place; and what the read reports.
-func admitPatch(pt Patch, m reader.Metadata) (patch, error) {
+// (leaveOut), each one a reader takes (reader.RefreshedRange.Check),
+// dated forwards, a directory above a local prefix with no place, and
+// its window moved within bounds (window.within); and what the read
+// reports.
+func admitPatch(pt Patch, m reader.Metadata, bounds window) (patch, error) {
 	prefix := string(pt.Prefix)
 	if len(prefix) == 0 || strings.IndexByte(prefix, 0) >= 0 {
 		return patch{}, fmt.Errorf("%w: its prefix is empty or holds a NUL byte", ErrInvalidPatch)
@@ -290,16 +305,17 @@ func admitPatch(pt Patch, m reader.Metadata) (patch, error) {
 	p := patch{rule: rule, summary: pt.Summary, absent: pt.Absent, own: own, completeButOwn: pt.CompleteButLeftOut, dated: make([]datedRange, len(want))}
 	walked := len(ranges) - 1 // the ranges from this one on are the walked range's pieces
 	for i, r := range pt.Ranges {
-		switch d := datedOf(r); {
+		d := datedOf(r)
+		switch err := r.Check(rule == entryKeys); {
 		case !bytes.Equal(d.Start, want[i].Start) || !bytes.Equal(d.End, want[i].End):
 			return patch{}, fmt.Errorf("%w: its range %d is not one a read of its prefix replaces", ErrInvalidPatch, i)
-		case d.Started.IsZero() || d.Finished.Round(0).Before(d.Started.Round(0)):
-			return patch{}, fmt.Errorf("%w: its range %d is not dated forwards", ErrInvalidPatch, i)
+		case err != nil:
+			return patch{}, fmt.Errorf("%w: its range %d: %w", ErrInvalidPatch, i, err)
 		case i < walked && r.Partial():
 			return patch{}, fmt.Errorf("%w: its range %d, a directory above the prefix, records a place", ErrInvalidPatch, i)
-		default:
-			p.dated[i] = d
 		}
+		d.window = d.window.within(bounds)
+		p.dated[i] = d
 	}
 	return p, nil
 }
