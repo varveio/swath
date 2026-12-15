@@ -458,18 +458,12 @@ func ParseMetadata(m seekparquet.Metadata) (Metadata, error) {
 // complete reads; and an initial digest that is not lowercase hex SHA-256.
 func checkRefreshed(ranges []RefreshedRange, initial *string, version int, local bool) error {
 	for i, r := range ranges {
-		if err := checkUnread(r, local); err != nil {
+		if err := r.Check(local); err != nil {
 			return fmt.Errorf("refreshed range %d: %w", i, err)
 		}
 		switch {
 		case r.Partial() && version < PartialMetadataVersion:
 			return fmt.Errorf("refreshed range %d is partial in a manifest of version %d", i, version)
-		case len(r.StartKey) == 0 || r.EndKey == nil || r.ListingStartedAt.IsZero() || r.ListingFinishedAt.IsZero():
-			return fmt.Errorf("refreshed range %d lacks a key or a time", i)
-		case bytes.Compare(r.StartKey, r.EndKey) >= 0:
-			return fmt.Errorf("refreshed range %d does not end after its start", i)
-		case r.ListingFinishedAt.Before(r.ListingStartedAt):
-			return fmt.Errorf("refreshed range %d finished before it started", i)
 		case i > 0 && bytes.Compare(ranges[i-1].EndKey, r.StartKey) > 0:
 			return fmt.Errorf("refreshed range %d is not after range %d", i, i-1)
 		}
@@ -512,6 +506,27 @@ func checkCoverageUnread(c *Coverage, scope *Scope) error {
 		}
 	}
 	return nil
+}
+
+// Check refuses, on its own, a refreshed range that ParseMetadata
+// refuses in a manifest of a listing whose keys are of a local tree's form
+// (local) or not: one without both keys and both times, empty or
+// reversed, whose window ends before it starts, or whose places do not
+// locate a gap (a place without a key or a reason, places out of key
+// order or repeated, places beside UnreadTruncated, a place that leaves
+// out no key of the range, a count without UnreadTruncated or a negative
+// one). What it says of ranges together, and of the manifest's version,
+// only ParseMetadata checks.
+func (r RefreshedRange) Check(local bool) error {
+	switch {
+	case len(r.StartKey) == 0 || r.EndKey == nil || r.ListingStartedAt.IsZero() || r.ListingFinishedAt.IsZero():
+		return errors.New("it lacks a key or a time")
+	case bytes.Compare(r.StartKey, r.EndKey) >= 0:
+		return errors.New("it does not end after its start")
+	case r.ListingFinishedAt.Before(r.ListingStartedAt):
+		return errors.New("it finished before it started")
+	}
+	return checkUnread(r, local)
 }
 
 // checkUnread refuses the unread places of r that do not locate a gap,
