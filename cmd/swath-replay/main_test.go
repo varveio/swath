@@ -315,3 +315,47 @@ func TestFailedStartClosesTheStoreAndKeepsItsError(t *testing.T) {
 		t.Errorf("configuration failure: %v, %d closes, log %q", err, st.closes, log.String())
 	}
 }
+
+// TestHeadObjectLatencyMustBeStated: with --inject-latency, --head-object
+// needs the profile to name head_object (0ms states none), since no
+// capture gives HEAD a deadline; a head_object delay without
+// --head-object is refused too. Both are usage errors before the fixture
+// opens; a profile that states it gets as far as the (missing) fixture.
+func TestHeadObjectLatencyMustBeStated(t *testing.T) {
+	base := []string{"serve", "--fixture", filepath.Join(t.TempDir(), "none"), "--bucket", "b"}
+	for _, c := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"--head-object", "--inject-latency", "worker_page=5ms"}, 2, "needs a head_object deadline"},
+		{[]string{"--head-object", "--inject-latency", "prod-commoncrawl"}, 2, "needs a head_object deadline"},
+		{[]string{"--inject-latency", "worker_page=5ms,head_object=5ms"}, 2, "needs --head-object"},
+		{[]string{"--head-object", "--inject-latency", "worker_page=5ms,head_object=0ms"}, 1, ""},
+		{[]string{"--head-object"}, 1, ""},
+	} {
+		_, stderr, code := subcommand(t, append(append([]string{}, base...), c.args...)...)
+		if code != c.code || !strings.Contains(stderr, c.want) {
+			t.Errorf("%q: exit %d: %s", c.args, code, stderr)
+		}
+	}
+}
+
+// TestHeadObjectNeedsTheS3Route: --head-object answers HEAD on the S3
+// route, so a server without it in --protocols is refused before the
+// fixture opens; with s3 among them it is accepted.
+func TestHeadObjectNeedsTheS3Route(t *testing.T) {
+	for _, c := range []struct {
+		protocols string
+		refused   bool
+	}{{"gcs", true}, {"azure", true}, {"gcs,azure", true}, {"s3", false}, {"s3,gcs", false}} {
+		f, err := parseServe([]string{"--fixture", "f", "--bucket", "bucket", "--protocols", c.protocols, "--head-object"}, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := f.config()
+		if c.refused != (err != nil && strings.Contains(err.Error(), "--head-object")) || !c.refused && !cfg.HeadObject {
+			t.Errorf("--protocols %s: %v", c.protocols, err)
+		}
+	}
+}

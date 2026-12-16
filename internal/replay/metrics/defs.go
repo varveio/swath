@@ -34,6 +34,15 @@ var (
 	// target; InjectOverrunMs records by how much.
 	InjectOverrun   = Def{Name: "swath.replay.inject.overrun", Kind: Counter, Tags: []string{"shape"}}
 	InjectOverrunMs = Def{Name: "swath.replay.inject.overrun.ms", Kind: Distribution, Tags: []string{"shape"}}
+	// HeadRequests counts the HEADs a server that serves them
+	// (--head-object) answered found or not found, by what the HEAD named
+	// (object, bucket) and the result; a HEAD of another bucket is a bucket
+	// not_found. Failed and interrupted HEADs are not counted in it.
+	// HeadDelay is the injected delay an object HEAD waited, which
+	// request.stage.latency{stage=delay}, a listing page's, never counts.
+	// Both absent without --head-object.
+	HeadRequests = Def{Name: "swath.replay.head.requests", Kind: Counter, Tags: []string{"target", "result"}}
+	HeadDelay    = Def{Name: "swath.replay.head.delay", Kind: Timer}
 	// ProtocolHTTPRequests counts answers by protocol and status class.
 	ProtocolHTTPRequests = Def{Name: "swath.replay.protocol.http.requests", Kind: Counter, Tags: []string{"protocol", "status_class"}}
 	// ProtocolObjects, ProtocolPrefixes and ProtocolEncodedBytes count
