@@ -430,7 +430,7 @@ func (st *staging) ingest(ctx context.Context, src *stagedSource, from string, p
 // copy writes the file at name in src into the staging's next temporary
 // file, synced, and returns that file's name: refused, as ErrInvalidPatch,
 // when src has no regular file there or its bytes do not have the SHA-256
-// sum.
+// sum, before the file is synced. It stops once ctx ends.
 func (st *staging) copy(ctx context.Context, src seekparquet.Source, name, sum string) (string, error) {
 	in, err := src.Open(ctx, name)
 	switch {
@@ -446,17 +446,31 @@ func (st *staging) copy(ctx context.Context, src seekparquet.Source, name, sum s
 		return "", err
 	}
 	h := sha256.New()
-	_, err = io.Copy(io.MultiWriter(out, h), io.NewSectionReader(in, 0, in.Size()))
-	if err == nil {
+	_, err = io.Copy(io.MultiWriter(out, h), ctxReader{ctx, io.NewSectionReader(in, 0, in.Size())})
+	got := hex.EncodeToString(h.Sum(nil))
+	if err == nil && got == sum {
 		err = faults.Sync(out)
 	}
 	if err = errors.Join(err, out.Close()); err != nil {
 		return "", fmt.Errorf("refresh: %w", err)
 	}
-	if got := hex.EncodeToString(h.Sum(nil)); got != sum {
+	if got != sum {
 		return "", fmt.Errorf("%w: its part %s holds other bytes (sha256 %s)", ErrInvalidPatch, name, got)
 	}
 	return tmp, nil
+}
+
+// ctxReader is r, whose reads fail once ctx ends.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // stagedSource is a listing's directory as a seekparquet.Source in which
