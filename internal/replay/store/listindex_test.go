@@ -325,3 +325,117 @@ func TestFixtureListingsReadNoPageAhead(t *testing.T) {
 		t.Fatalf("pages read ahead: %d served, %d with the default policy (want 0 and some)", servedStats.ReadAheadReads, remoteStats.ReadAheadReads)
 	}
 }
+
+// TestListIndexDensePages: over a tree of many small directories, where
+// every key page holds more directory changes than the default indexes,
+// the default index declines the skips across those pages (dense_page)
+// and decodes them; with MaxChangesPerPage raised it indexes them and
+// skips every common prefix through the index. The entries are the same
+// as without an index either way, and the raised build retains more.
+func TestListIndexDensePages(t *testing.T) {
+	var rows []wideRow
+	for d := range 40 {
+		for s := range 50 {
+			for i := range 3 {
+				rows = append(rows, wideRow{Key: fmt.Sprintf("p%02d/s%03d/obj%d", d, s, i), Size: int64(i)})
+			}
+		}
+	}
+	dir := writeSeek(t, "swath-replay/objects/v1", 50, partOf(rows))
+	open := func(li ListIndex) *Sorted {
+		st, _, err := Open(context.Background(), dir, Options{Readers: 1, ListIndex: li})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		return st.(*Sorted)
+	}
+	off, dflt, dense := open(ListIndex{Off: true}), open(ListIndex{}), open(ListIndex{MaxChangesPerPage: 1000})
+	if b := dflt.ListIndex(); b.MaxChangesPerPage != DefaultListIndexMaxChangesPerPage || !b.Stats.HasIndex {
+		t.Fatalf("default build %+v", b)
+	}
+	if b, d := dense.ListIndex(), dflt.ListIndex(); b.MaxChangesPerPage != 1000 || b.Stats.Entries <= d.Stats.Entries || b.Stats.Bytes <= d.Stats.Bytes {
+		t.Fatalf("raised build %+v, default %+v", b, d)
+	}
+	total := func(stats []RollupStats) (skips, dense int64) {
+		for _, st := range stats {
+			skips += st.ListIndex.Skips
+			dense += st.ListIndex.DensePage
+		}
+		return skips, dense
+	}
+	for _, prefix := range []string{"", "p07/", "p3"} {
+		want, _ := rollupWalk(t, off, prefix, 100)
+		got, stats := rollupWalk(t, dflt, prefix, 100)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("prefix %q: the default index's entries differ from none", prefix)
+		}
+		if _, declined := total(stats); prefix == "p07/" && declined == 0 {
+			t.Errorf("prefix %q: the default index declined no dense page", prefix)
+		}
+		got, stats = rollupWalk(t, dense, prefix, 100)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("prefix %q: the raised index's entries differ from none", prefix)
+		}
+		if skips, declined := total(stats); declined != 0 || prefix == "p07/" && skips < 49 {
+			t.Errorf("prefix %q: raised index skipped %d, declined %d dense pages", prefix, skips, declined)
+		}
+	}
+}
+
+// TestListIndexBudgetExhausted: a build that runs out of budget stops at
+// the first row group that does not fit. With nothing admitted it retains
+// nothing (has_index false), counts as skipped only the groups of the
+// batch it stopped in, and its listings count no declines at all; with
+// some admitted, the listings skip through the indexed groups and count a
+// missing_group decline where they cross an omitted one. The entries are
+// those of a store without an index either way.
+func TestListIndexBudgetExhausted(t *testing.T) {
+	dir := writeWide(t, 300, 400) // two parts of one row group each
+	open := func(li ListIndex) (*Sorted, Metadata) {
+		st, meta, err := Open(context.Background(), dir, Options{Readers: 1, ListIndex: li})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		return st.(*Sorted), meta
+	}
+	off, meta := open(ListIndex{Off: true})
+	if meta.RowGroups != 2 {
+		t.Fatalf("fixture has %d row groups, the test wants 2", meta.RowGroups)
+	}
+	want, _ := rollupWalk(t, off, "", 100)
+	for _, c := range []struct {
+		name             string
+		maxBytes         int64
+		indexed, skipped int64
+	}{
+		// The first group does not fit: the build stops there, and the
+		// second group is neither indexed nor counted.
+		{"empty", 300, 0, 1},
+		{"partial", 20_000, 1, 1},
+	} {
+		s, _ := open(ListIndex{MaxBytes: c.maxBytes, Workers: 1, MaxChangesPerPage: 1000})
+		b := s.ListIndex()
+		if b.State != ListIndexBuilt || !b.Stats.BudgetExhausted || b.Stats.GroupsIndexed != c.indexed || b.Stats.HasIndex != (c.indexed > 0) ||
+			b.Stats.GroupsSkipped != c.skipped || (c.indexed == 0) != (b.Stats.Bytes == 0) {
+			t.Fatalf("%s: build %+v", c.name, b)
+		}
+		got, stats := rollupWalk(t, s, "", 100)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: entries differ from a store without an index", c.name)
+		}
+		var skips, missing, other int64
+		for _, st := range stats {
+			skips += st.ListIndex.Skips
+			missing += st.ListIndex.MissingGroup
+			other += st.ListIndex.DensePage + st.ListIndex.UnsafeRun
+		}
+		switch {
+		case c.indexed == 0 && (skips != 0 || missing != 0 || other != 0):
+			t.Errorf("%s: skips %d, missing_group %d, other declines %d; want none", c.name, skips, missing, other)
+		case c.indexed > 0 && (skips == 0 || missing == 0):
+			t.Errorf("%s: skips %d, missing_group %d; want some of each", c.name, skips, missing)
+		}
+	}
+}
