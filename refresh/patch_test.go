@@ -198,6 +198,9 @@ func TestApplyPatchRefusesFilteredListing(t *testing.T) {
 				t.Fatalf("ApplyPatch: %v, want ErrIncompatibleDataset", err)
 			}
 			assertNothingStaged(t, ds)
+			if err := refresh.CheckPatchBase(baseManifest(t, ds, first), p.Prefix); !errors.Is(err, refresh.ErrIncompatibleDataset) {
+				t.Fatalf("CheckPatchBase: %v, want ErrIncompatibleDataset", err)
+			}
 		})
 	}
 }
@@ -376,6 +379,34 @@ func TestReadPatchRefuses(t *testing.T) {
 				t.Fatalf("the patch directory holds %v (%v), want nothing", entries, err)
 			}
 		})
+	}
+}
+
+// TestCheckPatchBase admits a snapshot a patch of a read of its prefix is
+// applied to, and refuses one ApplyPatch refuses every such patch of: one
+// whose listing excluded a key the read would restate. A prefix ReadPatch
+// refuses is refused as it refuses it.
+func TestCheckPatchBase(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "tree")
+	mk(t, root, baseTree...)
+	ds := listTree(t, root)
+	first := initialDigest(t, ds)
+	p, _, dir := readPatch(t, openSource(t, root), ds, first, "f/")
+	if err := refresh.CheckPatchBase(baseManifest(t, ds, first), p.Prefix); err != nil {
+		t.Fatalf("CheckPatchBase: %v, want nil", err)
+	}
+	if err := refresh.CheckPatchBase(baseManifest(t, ds, first), []byte(strings.Repeat("d/", reader.ManifestKeyBytes/2+1))); !errors.Is(err, listing.ErrInvalidRequest) {
+		t.Fatalf("CheckPatchBase of a long prefix: %v, want listing.ErrInvalidRequest", err)
+	}
+
+	editSwath(t, ds, func(swath map[string]any) { swath["coverage"].(map[string]any)["exclusions"] = []string{"f/g/"} })
+	excluded := initialDigest(t, ds)
+	p.BaseManifestSHA256 = excluded
+	if _, err := refresh.ApplyPatch(context.Background(), applyRequest(ds, excluded, p, dir)); !errors.Is(err, refresh.ErrIncompatibleDataset) {
+		t.Fatalf("ApplyPatch: %v, want ErrIncompatibleDataset", err)
+	}
+	if err := refresh.CheckPatchBase(baseManifest(t, ds, excluded), p.Prefix); !errors.Is(err, refresh.ErrIncompatibleDataset) {
+		t.Fatalf("CheckPatchBase: %v, want ErrIncompatibleDataset", err)
 	}
 }
 

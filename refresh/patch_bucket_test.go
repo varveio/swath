@@ -143,6 +143,9 @@ func TestApplyPatchRefusesVersions(t *testing.T) {
 		t.Fatalf("ApplyPatch to a listing of versions: %v, want ErrIncompatibleDataset", err)
 	}
 	assertNothingStaged(t, ds)
+	if err := refresh.CheckPatchBase(baseManifest(t, ds, versions), patch.Prefix); !errors.Is(err, refresh.ErrIncompatibleDataset) {
+		t.Fatalf("CheckPatchBase of a listing of versions: %v, want ErrIncompatibleDataset", err)
+	}
 }
 
 // TestApplyPatchBoundsPrefix: a patch whose prefix is longer than a key a
@@ -208,7 +211,7 @@ func TestApplyPatchRefusesUnrecordedColumns(t *testing.T) {
 			if err := os.CopyFS(ds, os.DirFS(tc.ds)); err != nil {
 				t.Fatal(err)
 			}
-			editCollected(t, ds, tc.collected)
+			editSwath(t, ds, func(swath map[string]any) { tc.collected(swath["collected"].(map[string]any)) })
 			edited := initialDigest(t, ds)
 			if _, err := reader.OpenDirSnapshot(context.Background(), ds, edited, seekparquet.OpenOptions{}); err != nil {
 				t.Fatalf("the edited listing does not open: %v", err)
@@ -219,13 +222,15 @@ func TestApplyPatchRefusesUnrecordedColumns(t *testing.T) {
 				t.Fatalf("ApplyPatch: %v, want ErrIncompatibleDataset", err)
 			}
 			assertNothingStaged(t, ds)
+			if err := refresh.CheckPatchBase(baseManifest(t, ds, edited), p.Prefix); !errors.Is(err, refresh.ErrIncompatibleDataset) {
+				t.Fatalf("CheckPatchBase: %v, want ErrIncompatibleDataset", err)
+			}
 		})
 	}
 }
 
-// editCollected changes extensions.swath.collected of the manifest.json of
-// ds by edit.
-func editCollected(t *testing.T, ds string, edit func(map[string]any)) {
+// editSwath changes extensions.swath of the manifest.json of ds by edit.
+func editSwath(t *testing.T, ds string, edit func(map[string]any)) {
 	t.Helper()
 	path := filepath.Join(ds, seekparquet.ManifestName)
 	raw, err := os.ReadFile(path)
@@ -240,7 +245,7 @@ func editCollected(t *testing.T, ds string, edit func(map[string]any)) {
 	if err := json.Unmarshal(m.Extensions, &ext); err != nil {
 		t.Fatal(err)
 	}
-	edit(ext["swath"]["collected"].(map[string]any))
+	edit(ext["swath"])
 	if m.Extensions, err = json.Marshal(ext); err != nil {
 		t.Fatal(err)
 	}

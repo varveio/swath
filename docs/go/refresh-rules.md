@@ -29,7 +29,7 @@ A malformed request is `listing.ErrInvalidRequest`; a source that supplies no re
 - Prior gaps or an early stop alone do not disqualify the base. A successful replacement proves only its restated ranges.
 - If the saved local URI is an absolute path naming an existing directory, the held root must be that directory. A label or a vanished path cannot establish identity. Cloud endpoints are unrecorded: ensure yours serves the original store.
 
-`ReadPatch` refuses what `Prepare` refuses. It also refuses a prefix longer than 4,096 bytes (`reader.ManifestKeyBytes`) with `listing.ErrInvalidRequest`, since `ApplyPatch` takes none. `ApplyPatch` refuses with `refresh.ErrIncompatibleDataset` each listing above that its manifest shows a read would refuse, such as versions, unrecorded collected columns, the names tier or a filter beyond one-filesystem.
+`ReadPatch` refuses what `Prepare` refuses. It also refuses a prefix longer than 4,096 bytes (`reader.ManifestKeyBytes`) with `listing.ErrInvalidRequest`, since `ApplyPatch` takes none. `ApplyPatch` refuses with `refresh.ErrIncompatibleDataset` each listing above that its manifest shows a read would refuse, such as versions, unrecorded collected columns, the names tier or a filter beyond one-filesystem. `CheckPatchBase` makes those refusals of a base and prefix before anything is read.
 
 `refresh.ErrInvalidPatch` means a patch is not one `ReadPatch` wrote for that base. `ApplyPatch` takes the patch and its files as untrusted. It refuses other ranges, a range dated backwards or recording places a reader refuses, and a part missing, named twice or not its digest's bytes.
 

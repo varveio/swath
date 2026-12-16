@@ -310,16 +310,13 @@ func (r *ApplyPatchRequest) check() error {
 
 // admitPatch is pt as the second half of a refresh takes it (patch),
 // admitted against m, the metadata of the snapshot it builds on, which it
-// must be for: its prefix as admit admits a request's (admitPrefix), no
-// longer than reader.ManifestKeyBytes; the listing one a read of current
-// objects replaces, with the columns it collected recorded, at a stat
-// tier for a local tree and at none for an object store; its listing's
-// coverage for the filters a listing of the source applies of itself
-// (admitRanges, keyRule.filters); its ranges exactly the key ranges
-// a read of the prefix replaces, around the listing's own output
-// (aroundOwn), each one a reader takes (reader.RefreshedRange.Check),
-// dated forwards, a directory above a local prefix with no place, and its
-// window moved within bounds (window.within).
+// must be for: its prefix no longer than reader.ManifestKeyBytes and,
+// with the snapshot, admitted as a base (admitBase); its ranges exactly
+// the key ranges a read of the prefix replaces, around the listing's own
+// output (aroundOwn), each one a reader takes
+// (reader.RefreshedRange.Check), dated forwards, a directory above a
+// local prefix with no place, and its window moved within bounds
+// (window.within).
 func admitPatch(pt Patch, m reader.Metadata, bounds window) (patch, error) {
 	if pt.BaseManifestSHA256 != m.Manifest.ManifestSHA256 {
 		return patch{}, fmt.Errorf("%w: it is for another snapshot", ErrInvalidPatch)
@@ -327,32 +324,10 @@ func admitPatch(pt Patch, m reader.Metadata, bounds window) (patch, error) {
 	if err := (listingRequest{prefix: pt.Prefix}).checkPatch(); err != nil {
 		return patch{}, fmt.Errorf("%w: %v", ErrInvalidPatch, err)
 	}
-	prefix := string(pt.Prefix)
-	rule, err := admitPrefix(m, prefix)
+	rule, ranges, own, err := admitBase(m, string(pt.Prefix))
 	if errors.Is(err, listing.ErrInvalidRequest) {
 		return patch{}, fmt.Errorf("%w: its prefix is not one of the listing's key rule", ErrInvalidPatch)
 	}
-	if err != nil {
-		return patch{}, err
-	}
-	// What a read where the source is refuses on any machine
-	// (live.ErrNotAsListed), read here from the listing's metadata: a
-	// listing of versions; one that records no list of the columns it
-	// collected; an object store's that records a metadata tier; and a
-	// local one at no stat tier, since a held root is read at one.
-	spec, _ := reader.Schema(m.SchemaID)
-	c := m.Collected
-	switch {
-	case !spec.UniqueKeys:
-		return patch{}, fmt.Errorf("%w: a listing of versions", ErrIncompatibleDataset)
-	case c == nil || c.Columns == nil:
-		return patch{}, fmt.Errorf("%w: its manifest records no list of collected columns", ErrIncompatibleDataset)
-	case rule != entryKeys && c.Metadata != nil:
-		return patch{}, fmt.Errorf("%w: an object store's listing records a metadata tier", ErrIncompatibleDataset)
-	case rule == entryKeys && (c.Metadata == nil || !slices.Contains([]string{"stat", "statx", "links"}, *c.Metadata)):
-		return patch{}, fmt.Errorf("%w: a local listing at no stat tier", ErrIncompatibleDataset)
-	}
-	ranges, own, err := admitRanges(m, rule, prefix, rule.filters())
 	if err != nil {
 		return patch{}, err
 	}
@@ -377,6 +352,58 @@ func admitPatch(pt Patch, m reader.Metadata, bounds window) (patch, error) {
 		p.ranges[i] = r
 	}
 	return p, nil
+}
+
+// CheckPatchBase refuses, before anything is read, the snapshot whose
+// manifest is baseManifest as ApplyPatch refuses every patch of a read of
+// prefix built on it, and ReadPatch such a read: a prefix no patch has, or
+// not of the listing's key rule, is listing.ErrInvalidRequest, and a
+// snapshot that cannot take the read is ErrIncompatibleDataset. A snapshot
+// it admits may still be refused by the read, when the source is not
+// listed as the snapshot was.
+func CheckPatchBase(baseManifest, prefix []byte) error {
+	if err := (listingRequest{prefix: prefix}).checkPatch(); err != nil {
+		return err
+	}
+	m, err := baseMetadata(baseManifest)
+	if err != nil {
+		return err
+	}
+	_, _, _, err = admitBase(m, string(prefix))
+	return err
+}
+
+// admitBase is the key rule of m, the metadata of a snapshot a patch of a
+// read of prefix builds on, and the ranges and own output that read
+// replaces (admitRanges), for the filters a listing of the source applies
+// of itself (keyRule.filters): the prefix as admit admits a request's
+// (admitPrefix), and the listing one a read of current objects replaces,
+// with the columns it collected recorded, at a stat tier for a local tree
+// and at none for an object store.
+func admitBase(m reader.Metadata, prefix string) (keyRule, []keyRange, []string, error) {
+	rule, err := admitPrefix(m, prefix)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	// What a read where the source is refuses on any machine
+	// (live.ErrNotAsListed), read here from the listing's metadata: a
+	// listing of versions; one that records no list of the columns it
+	// collected; an object store's that records a metadata tier; and a
+	// local one at no stat tier, since a held root is read at one.
+	spec, _ := reader.Schema(m.SchemaID)
+	c := m.Collected
+	switch {
+	case !spec.UniqueKeys:
+		return 0, nil, nil, fmt.Errorf("%w: a listing of versions", ErrIncompatibleDataset)
+	case c == nil || c.Columns == nil:
+		return 0, nil, nil, fmt.Errorf("%w: its manifest records no list of collected columns", ErrIncompatibleDataset)
+	case rule != entryKeys && c.Metadata != nil:
+		return 0, nil, nil, fmt.Errorf("%w: an object store's listing records a metadata tier", ErrIncompatibleDataset)
+	case rule == entryKeys && (c.Metadata == nil || !slices.Contains([]string{"stat", "statx", "links"}, *c.Metadata)):
+		return 0, nil, nil, fmt.Errorf("%w: a local listing at no stat tier", ErrIncompatibleDataset)
+	}
+	ranges, own, err := admitRanges(m, rule, prefix, rule.filters())
+	return rule, ranges, own, err
 }
 
 // ingest copies each of parts from the directory at from into a temporary

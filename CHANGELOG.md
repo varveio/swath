@@ -15,6 +15,7 @@ Notable changes per release. The human summary of the current release is in the
   listing's filters, every part read in full and the new manifest within `ApplyPatchRequest.Limits`, before any part is
   installed, so that a refused patch leaves no file. It records each range's window within
   `ApplyPatchRequest.NotBefore` and `NotAfter`, by its own clock. `Prepare` is the two halves run in one process.
+  `refresh.CheckPatchBase` refuses, before anything is read, a base snapshot `ApplyPatch` would refuse every patch of.
 - `reader.RefreshedRange.Check` refuses, on its own, a refreshed range a manifest may not record.
 - `listing.WalkRequest.ConcurrentEmit` (experimental) lets an inventory's parallel walk call `emit` from its scanning workers,
   several at a time, so a caller can work on each batch in place instead of copying it out on one goroutine. Each
