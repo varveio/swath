@@ -5,6 +5,7 @@ package hdfs
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"unique"
 
@@ -21,6 +22,10 @@ import (
 // group names repeat across a namespace, so each is held once (unique).
 func entryOf(prefix string, st *webhdfs.FileStatus) (schema.Row[Entry], error) {
 	key := prefix + st.PathSuffix
+	if st.Length < 0 || st.Replication < 0 ||
+		min(st.ModificationTime, st.AccessTime) < math.MinInt64/1000 || max(st.ModificationTime, st.AccessTime) > math.MaxInt64/1000 {
+		return schema.Row[Entry]{}, source.Violation(fmt.Errorf("hdfs: %+q has a negative length or replication, or a time outside the range of microseconds", key))
+	}
 	mode, err := strconv.ParseUint(st.Permission, 8, 16)
 	if err != nil {
 		return schema.Row[Entry]{}, source.Violation(fmt.Errorf("hdfs: %+q has permission %q", key, st.Permission))

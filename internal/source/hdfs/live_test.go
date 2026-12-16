@@ -319,7 +319,7 @@ func TestLiveFolderRowBytes(t *testing.T) {
 // which would key a row outside its directory or twice.
 func TestHostilePages(t *testing.T) {
 	page := func(remaining int, names ...string) string {
-		var sts []webhdfs.FileStatus
+		sts := []webhdfs.FileStatus{}
 		for i, n := range names {
 			st := webhdfstest.Dir()
 			st.PathSuffix, st.FileID = n, int64(100+i)

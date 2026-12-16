@@ -170,6 +170,14 @@ func TestUncompressedFraming(t *testing.T) {
 		{"length overflows", "INODE", func(d []byte) []byte {
 			return append(d, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f)
 		}, "record length overflows"},
+		// Protobuf frames a message with a non-negative int32 length.
+		{"length over 31 bits", "INODE", func(d []byte) []byte {
+			return append(d, 0x80, 0x80, 0x80, 0x80, 0x08)
+		}, "record length overflows"},
+		// Past the section and the record limit both: the section decides.
+		{"record overruns section and limit", "INODE_DIR", func(d []byte) []byte {
+			return append(d, 0x80, 0x80, 0x80, 0x40)
+		}, "record of 134217728 bytes overruns the section"},
 		{"record past the header's count", "INODE", func(d []byte) []byte { return append(d, 2, 0xff, 0xff) }, "more than the 10 inodes"},
 		{"garbage record", "INODE_DIR", func(d []byte) []byte { return append(d, 2, 0xff, 0xff) }, "INODE_DIR record"},
 	} {

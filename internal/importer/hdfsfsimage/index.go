@@ -51,8 +51,9 @@ const (
 
 // index is an image's namespace, immutable once built: the inodes in file
 // order, every directory's children as one contiguous span of kids in key
-// order, and the names in one arena. It holds no pointer per inode and
-// nothing proportional to the highest inode ID.
+// order, and the names in one arena. It holds no pointer per inode, which
+// the collector would scan, and nothing proportional to the highest
+// inode ID.
 type index struct {
 	nodes []node
 	kids  []uint32
@@ -82,25 +83,32 @@ func violation(format string, args ...any) error {
 }
 
 // idPos maps an inode ID to its position in index.nodes, while building.
+// A sorted slice of them, not a map: at 10M inodes 152 MiB against a
+// map's 212, and the sort finds a repeated ID.
 type idPos struct {
 	id  uint64
 	pos uint32
 }
 
+// dstRef is a DstReference: its index in INODE_REFERENCE and the
+// position of the inode it refers to.
+type dstRef struct{ index, pos uint32 }
+
 // builder holds what building an index needs beside the index.
 type builder struct {
-	im      *fsimage.Image
-	workers int
-	t       tuning
-	ix      *index
-	ids     []idPos      // by ID
-	refs    []uint32     // each reference's referred inode's position; noRef for a WithName reference
-	listed  atomic.Int64 // the children the directory entries decoded so far name
+	im         *fsimage.Image
+	workers    int
+	frameBytes int
+	ix         *index
+	ids        []idPos      // by ID
+	dsts       []dstRef     // by index
+	listed     atomic.Int64 // the children the directory entries decoded so far name
 }
 
-// build decodes im into an index on up to workers goroutines.
-func build(ctx context.Context, im *fsimage.Image, workers int, t tuning) (*index, error) {
-	b := &builder{im: im, workers: max(workers, 1), t: t, ix: &index{}}
+// build decodes im into an index on up to workers goroutines, framing
+// batches of about frameBytes.
+func build(ctx context.Context, im *fsimage.Image, workers, frameBytes int) (*index, error) {
+	b := &builder{im: im, workers: max(workers, 1), frameBytes: frameBytes, ix: &index{}}
 	if err := b.inodes(ctx); err != nil {
 		return nil, err
 	}
@@ -160,7 +168,7 @@ func (b *builder) inodes(ctx context.Context) error {
 		return source.Unsupported(fmt.Errorf("%d inodes: at most %d are supported", h.Count, uint32(math.MaxUint32)))
 	}
 	start := time.Now()
-	chunks, err := decodeSection(ctx, b.im, fsimage.SectionINode, b.workers, b.t, func(f *fsimage.Frames) (inodeChunk, error) {
+	chunks, err := decodeSection(ctx, b.im, fsimage.SectionINode, b.workers, b.frameBytes, func(f *fsimage.Frames) (inodeChunk, error) {
 		var c inodeChunk
 		var n fsimage.INode
 		for i := range f.Len() {
@@ -178,9 +186,9 @@ func (b *builder) inodes(ctx context.Context) error {
 		return err
 	}
 	var count, size int
-	for i := range chunks {
-		count += len(chunks[i].nodes)
-		size += len(chunks[i].arena)
+	for _, c := range chunks {
+		count += len(c.nodes)
+		size += len(c.arena)
 	}
 	// fsimage held the records to h.Count.
 	ix := b.ix
@@ -192,7 +200,7 @@ func (b *builder) inodes(ctx context.Context) error {
 			ix.nodes = append(ix.nodes, n)
 		}
 		ix.arena = append(ix.arena, chunks[i].arena...)
-		chunks[i] = inodeChunk{}
+		chunks[i] = nil
 	}
 	ix.stats.INodes = int64(count)
 
@@ -225,27 +233,27 @@ func (b *builder) pos(id uint64) (uint32, bool) {
 	return b.ids[i].pos, true
 }
 
-// noRef marks a WithName reference in builder.refs: no position, as an
-// index holds fewer than 2^32 inodes.
-const noRef = math.MaxUint32
-
 // references decodes INODE_REFERENCE: a DstReference stands for a child
 // renamed under a snapshot, a WithName reference for its old name, which
-// only snapshot diffs name.
+// only snapshot diffs name and which is counted, not held. An inode has
+// one DstReference at most (its WithCount's): more than inodes are
+// refused before they are held.
 func (b *builder) references(ctx context.Context) error {
-	err := b.im.References(ctx, func(_ uint32, r *fsimage.Reference) error {
-		pos := uint32(noRef)
-		if r.HasDstSnapshot {
-			var ok bool
-			if pos, ok = b.pos(r.ReferredID); !ok {
-				return violation("a reference refers to inode %d, which the image does not hold", r.ReferredID)
-			}
+	return b.im.References(ctx, func(i uint32, r *fsimage.Reference) error {
+		b.ix.stats.References++
+		if !r.HasDstSnapshot {
+			return nil
 		}
-		b.refs = append(b.refs, pos)
+		pos, ok := b.pos(r.ReferredID)
+		if !ok {
+			return violation("a reference refers to inode %d, which the image does not hold", r.ReferredID)
+		}
+		if len(b.dsts) == len(b.ix.nodes) {
+			return violation("INODE_REFERENCE holds more rename destinations than the image holds inodes")
+		}
+		b.dsts = append(b.dsts, dstRef{i, pos})
 		return nil
 	})
-	b.ix.stats.References = int64(len(b.refs))
-	return err
 }
 
 // dirChunk is the directory entries of one frame batch: each parent with the
@@ -280,13 +288,14 @@ func (b *builder) addDir(c *dirChunk, e *fsimage.DirEntry) error {
 		c.kids = append(c.kids, k)
 	}
 	for _, r := range e.RefChildren {
-		if uint(r) >= uint(len(b.refs)) {
-			return violation("directory %d names reference %d of %d", e.Parent, r, len(b.refs))
+		if int64(r) >= b.ix.stats.References {
+			return violation("directory %d names reference %d of %d", e.Parent, r, b.ix.stats.References)
 		}
-		if b.refs[r] == noRef {
+		i, ok := slices.BinarySearchFunc(b.dsts, r, func(d dstRef, r uint32) int { return cmp.Compare(d.index, r) })
+		if !ok {
 			return violation("directory %d names reference %d, which is no rename destination", e.Parent, r)
 		}
-		c.kids = append(c.kids, b.refs[r])
+		c.kids = append(c.kids, b.dsts[i].pos)
 	}
 	c.resolved += int64(len(e.RefChildren))
 	c.dirs = append(c.dirs, dirSpan{p, uint32(n)})
@@ -298,7 +307,7 @@ func (b *builder) addDir(c *dirChunk, e *fsimage.DirEntry) error {
 // as the root's ancestor.
 func (b *builder) dirs(ctx context.Context) error {
 	start := time.Now()
-	chunks, err := decodeSection(ctx, b.im, fsimage.SectionINodeDir, b.workers, b.t, func(f *fsimage.Frames) (dirChunk, error) {
+	chunks, err := decodeSection(ctx, b.im, fsimage.SectionINodeDir, b.workers, b.frameBytes, func(f *fsimage.Frames) (dirChunk, error) {
 		// A directory has one entry at most (refused below if two): more
 		// entries than inodes are refused before they are held.
 		if f.First+uint64(f.Len()) > uint64(len(b.ix.nodes)) {
@@ -323,9 +332,9 @@ func (b *builder) dirs(ctx context.Context) error {
 	start = time.Now()
 	ix := b.ix
 	var total int
-	for i := range chunks {
-		total += len(chunks[i].kids)
-		ix.stats.Resolved += chunks[i].resolved
+	for _, c := range chunks {
+		total += len(c.kids)
+		ix.stats.Resolved += c.resolved
 	}
 	ix.kids = make([]uint32, 0, total)
 	for i := range chunks {
@@ -350,9 +359,9 @@ func (b *builder) dirs(ctx context.Context) error {
 			}
 			at += int(s.n)
 		}
-		chunks[i] = dirChunk{}
+		chunks[i] = nil
 	}
-	b.ids, b.refs = nil, nil
+	b.ids, b.dsts = nil, nil
 	ix.stats.LinkMs = time.Since(start).Milliseconds()
 	return nil
 }

@@ -197,7 +197,8 @@ func decodeFile(b []byte, n *INode) error {
 	if hasPolicy != (blockType == 1) {
 		return formatErr("%s: erasure coding policy present=%t with block type %d", m, hasPolicy, blockType)
 	}
-	if n.Striped = hasPolicy; n.Striped {
+	n.Striped = hasPolicy
+	if n.Striped {
 		n.Replication = 0 // as Hadoop's loader, which reads none for a striped file
 	}
 	return nil
@@ -358,38 +359,11 @@ func decodeINodeHeader(b []byte) (INodeHeader, error) {
 // checks the count against the header's numInodes. fn's INode is reused:
 // see INode for what stays valid. It stops at the first error.
 func (im *Image) INodes(ctx context.Context, fn func(*INode) error) error {
-	st, err := im.open(im.top[SectionINode])
-	if err != nil {
-		return err
-	}
-	defer st.close()
-	h, err := st.inodeHeader()
-	if err != nil {
-		return err
-	}
 	var n INode
-	var got uint64
-	err = st.records(ctx, func(rec []byte, i uint64) error {
-		if i >= h.Count {
-			return tooManyINodes(h.Count)
-		}
+	return im.eachRecord(ctx, SectionINode, func(rec []byte, i uint64) error {
 		if err := DecodeINode(rec, &n); err != nil {
-			return &recordErr{section: st.name, index: i, err: err}
+			return &recordErr{section: SectionINode, index: i, err: err}
 		}
-		got++
 		return fn(&n)
 	})
-	if err != nil {
-		return err
-	}
-	if got != h.Count {
-		return formatErr("INODE holds %d inodes; its header says %d", got, h.Count)
-	}
-	return nil
-}
-
-// tooManyINodes refuses an INODE record past the count its header gives,
-// before it is held.
-func tooManyINodes(count uint64) error {
-	return formatErr("INODE holds more than the %d inodes its header says", count)
 }

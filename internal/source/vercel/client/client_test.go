@@ -242,7 +242,7 @@ func TestRetryAfter(t *testing.T) {
 		{now.Add(30 * time.Second).Format(http.TimeFormat), 5 * time.Second},
 		{now.Add(-time.Second).Format(http.TimeFormat), 0},
 	} {
-		if got := retryAfter(tc.header, now, 5*time.Second); got != tc.want {
+		if got := objhttp.RetryAfter(tc.header, now, 5*time.Second); got != tc.want {
 			t.Errorf("Retry-After %q: got %v, want %v", tc.header, got, tc.want)
 		}
 	}

@@ -71,11 +71,7 @@ func (o *hdfsFlagged) options() (hdfs.Options, error) {
 		opt.Admission = o.common.Admission
 	}
 	if o.flags != nil {
-		for _, name := range []string{AllVersionsFlag, "no-seed", "structure", "slow-split", "sequential", "max-keys", TraceFlag, "seed-from", "seed-from-tile-pages", "seed-from-window-rows"} {
-			if f := o.flags.Lookup(name); f != nil && f.Changed {
-				return opt, source.Unsupported(fmt.Errorf("--%s is unsupported for HDFS's directory walk", name))
-			}
-		}
+		return opt, refuseRangeFlags(o.flags, "HDFS's directory walk")
 	}
 	return opt, nil
 }

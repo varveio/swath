@@ -294,7 +294,7 @@ func (d *Delimited[P]) Read(ctx context.Context, r FolderRange, out *Out[struct{
 	if d.restarted {
 		entries = d.resume(r.Prefix, entries)
 	}
-	if err := emit(out, entries); err != nil {
+	if err := emit(out, r.Prefix, entries); err != nil {
 		return err
 	}
 	d.inc(cFoldersCompleted)
@@ -641,26 +641,23 @@ func stem(r string) string {
 	return n[:end]
 }
 
-// emit hands a sorted folder on: runs of rows, objects as Leaf and
-// directories as Descend (the row, then its subtree), and each child
-// folder without a row spliced in at its key.
-func emit[P any](out *Out[struct{}, struct{}, P], entries []entry[P]) error {
-	rows := make([]schema.Row[P], 0, len(entries))
-	walks := make([]Walk, 0, len(entries))
-	next := 0 // Out.Rows asks walk about each row once, in order
-	walk := func(*schema.Row[P]) (struct{}, Walk) {
-		next++
-		return struct{}{}, walks[next-1]
+// emit hands the sorted folder prefix on: runs of rows, objects as Leaf
+// and directories as Descend (the row, then its subtree), and each child
+// folder without a row spliced in at its key. A directory's key goes on
+// past prefix to a '/', which no object's does (page).
+func emit[P any](out *Out[struct{}, struct{}, P], prefix string, entries []entry[P]) error {
+	walk := func(r *schema.Row[P]) (struct{}, Walk) {
+		if len(r.Key) > len(prefix) && strings.HasSuffix(r.Key, "/") {
+			return struct{}{}, Descend
+		}
+		return struct{}{}, Leaf
 	}
+	rows := make([]schema.Row[P], 0, len(entries))
 	start := 0
 	for i := range entries {
 		e := &entries[i]
 		if !e.folder || e.dir {
-			w := Leaf
-			if e.dir {
-				w = Descend
-			}
-			rows, walks = append(rows, e.row), append(walks, w)
+			rows = append(rows, e.row)
 			continue
 		}
 		if len(rows) > start {

@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/varveio/swath/internal/bind"
-	"github.com/varveio/swath/internal/counters"
 	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
@@ -182,7 +181,7 @@ func (l *Live) OpenListing(ctx context.Context, prefix string, workers int, as r
 		return nil, err
 	}
 	workers = cmp.Or(workers, DefaultWorkers())
-	o, err := build(l.client, counters.New(reportCounters), l.nameservice, prefix,
+	o, err := build(l.client, l.nameservice, prefix,
 		Options{FailExhausted: true, FolderBytes: l.folderBytes, StagingBytes: l.stagingBytes}, probed, ns)
 	if err != nil {
 		return nil, err

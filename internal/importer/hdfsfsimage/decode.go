@@ -5,7 +5,6 @@ package hdfsfsimage
 
 import (
 	"context"
-	"sync"
 
 	"golang.org/x/sync/errgroup"
 
@@ -20,34 +19,27 @@ type tuning struct {
 
 var defaults = tuning{frameBytes: 4 << 20, chunk: 2048}
 
-// decodeSection frames section name (fsimage.Image.Frames) and decodes the
-// batches with dec on up to workers goroutines beside the framer. The
-// chunks come back in file order. It stops at the first error.
-func decodeSection[C any](ctx context.Context, im *fsimage.Image, name string, workers int, t tuning, dec func(*fsimage.Frames) (C, error)) ([]C, error) {
-	var (
-		mu  sync.Mutex
-		out []C
-	)
-	g, ctx := errgroup.WithContext(ctx)
-	g.SetLimit(workers + 1) // the framer and the workers
-	g.Go(func() error {
-		return im.Frames(ctx, name, t.frameBytes, func(f *fsimage.Frames) error {
-			mu.Lock()
-			i := len(out)
-			out = append(out, *new(C))
-			mu.Unlock()
-			// Blocks while every worker is busy: at most workers batches
-			// are framed ahead of the decoding.
-			g.Go(func() error {
-				c, err := dec(f)
-				mu.Lock()
-				out[i] = c
-				mu.Unlock()
-				return err
-			})
-			return ctx.Err()
+// decodeSection frames section name (fsimage.Image.Frames) in batches of
+// about frameBytes and decodes them with dec on up to workers goroutines
+// beside the framer. The chunks come back in file order. It stops at the
+// first error.
+func decodeSection[C any](ctx context.Context, im *fsimage.Image, name string, workers, frameBytes int, dec func(*fsimage.Frames) (C, error)) ([]*C, error) {
+	var out []*C
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(workers)
+	ferr := im.Frames(gctx, name, frameBytes, func(f *fsimage.Frames) error {
+		c := new(C)
+		out = append(out, c)
+		// Blocks while every worker is busy: at most workers batches are
+		// framed ahead of the decoding.
+		g.Go(func() (err error) {
+			*c, err = dec(f)
+			return err
 		})
+		return gctx.Err()
 	})
-	err := g.Wait()
-	return out, err
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	return out, ferr
 }

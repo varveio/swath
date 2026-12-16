@@ -136,20 +136,11 @@ type Summary struct {
 	Sections []Section
 }
 
-type codecKind uint8
-
-const (
-	codecNone codecKind = iota
-	codecZlib
-	codecGzip
-)
-
 // Image is an opened, validated fsimage.
 type Image struct {
 	r       io.ReaderAt
 	limits  limits
 	summary Summary
-	codec   codecKind
 	// top holds each top-level section by name.
 	top map[string]Section
 }
@@ -271,14 +262,7 @@ func (im *Image) decodeSummary(b []byte) error {
 		return unsupportedErr("layout version %d (accepted %d to %d, Hadoop 2.7 to 3.4)",
 			s.LayoutVersion, oldestLayoutVersion, newestLayoutVersion)
 	}
-	switch s.Codec {
-	case "":
-		im.codec = codecNone
-	case CodecDefault:
-		im.codec = codecZlib
-	case CodecGzip:
-		im.codec = codecGzip
-	default:
+	if s.Codec != "" && s.Codec != CodecDefault && s.Codec != CodecGzip {
 		return unsupportedErr("codec %s (accepted: none, %s, %s); re-save the image uncompressed with dfs.image.compress=false or convert it with hdfs oiv",
 			quoteName(s.Codec), CodecDefault, CodecGzip)
 	}

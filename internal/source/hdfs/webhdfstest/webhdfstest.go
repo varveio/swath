@@ -302,7 +302,7 @@ func (nn *NameNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // page is the LISTSTATUS_BATCH page of n after startAfter: a file's own
 // status, or at most LsLimit children.
 func (ns *Namespace) page(n *inode, startAfter string) map[string]any {
-	var sts []webhdfs.FileStatus
+	sts := []webhdfs.FileStatus{} // as a NameNode writes no entries: []
 	if n.kids == nil {
 		sts = append(sts, n.st)
 	}

@@ -137,6 +137,17 @@ func engineFlags(f *pflag.FlagSet, diag bool) *keyrange.Common {
 	return c
 }
 
+// refuseRangeFlags refuses, as unsupported, a range engine flag set on fs
+// that a provider listing by a folder walk (walk names it) does not read.
+func refuseRangeFlags(fs *pflag.FlagSet, walk string) error {
+	for _, name := range []string{AllVersionsFlag, "no-seed", "structure", "slow-split", "sequential", "max-keys", TraceFlag, "seed-from", "seed-from-tile-pages", "seed-from-window-rows"} {
+		if f := fs.Lookup(name); f != nil && f.Changed {
+			return source.Unsupported(fmt.Errorf("--%s is unsupported for %s", name, walk))
+		}
+	}
+	return nil
+}
+
 type rateFlag float64
 
 func (r *rateFlag) String() string {

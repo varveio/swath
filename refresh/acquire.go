@@ -549,8 +549,9 @@ func (e *emitter) entriesOf(entries []listing.Entry) error {
 	if err := e.deliver(); err != nil {
 		return err
 	}
-	// Local live reads retain sub-microsecond timestamps. Emit uses
-	// the precision of the parts written by the same refresh.
+	// A tree's live reads (a local one's) may retain sub-microsecond
+	// timestamps. Emit uses the precision of the parts written by the
+	// same refresh.
 	if e.tree && e.emit != nil {
 		for i := range entries {
 			mtime := entries[i].LastModified

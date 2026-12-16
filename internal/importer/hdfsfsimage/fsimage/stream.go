@@ -50,7 +50,7 @@ func (im *Image) open(s Section) (*stream, error) {
 	if s.Name == SectionStringTable {
 		st.left = im.limits.StringTableBytes
 	}
-	if im.codec == codecNone {
+	if im.summary.Codec == "" {
 		if s.Length > st.left {
 			return nil, limitErr("section %s of %d bytes exceeds the string table byte limit", s.Name, s.Length)
 		}
@@ -59,10 +59,10 @@ func (im *Image) open(s Section) (*stream, error) {
 		return st, nil
 	}
 	var err error
-	switch im.codec {
-	case codecZlib:
+	switch im.summary.Codec {
+	case CodecDefault:
 		st.inf, err = zlib.NewReader(st.raw)
-	case codecGzip:
+	case CodecGzip:
 		var g *gzip.Reader
 		if g, err = gzip.NewReader(st.raw); err == nil {
 			g.Multistream(false)
@@ -106,7 +106,8 @@ func (st *stream) readErr(err error) error {
 // next appends the next record's message bytes to dst. At the end of the
 // section it returns io.EOF if end finds the section complete.
 func (st *stream) next(dst []byte) ([]byte, error) {
-	var x uint64
+	// A record's length is a non-negative int32 varint: five bytes at most.
+	var x uint32
 	var i int
 	for ; ; i++ {
 		c, err := st.dec.ReadByte()
@@ -116,24 +117,24 @@ func (st *stream) next(dst []byte) ([]byte, error) {
 			}
 			return dst, st.readErr(err)
 		}
-		if i == 9 && c > 1 {
+		if i == 4 && c > 7 {
 			return dst, formatErr("section %s: record length overflows", st.name)
 		}
-		x |= uint64(c&0x7f) << (7 * i)
+		x |= uint32(c&0x7f) << (7 * i)
 		if c < 0x80 {
 			i++
 			break
 		}
 	}
-	if x > uint64(st.max) {
-		return dst, limitErr("section %s: record of %d bytes exceeds the %d-byte record limit", st.name, x, st.max)
-	}
 	n := int(x)
 	st.left -= int64(i)
+	if st.inf == nil && int64(n) > st.left {
+		return dst, formatErr("section %s: record of %d bytes overruns the section", st.name, n)
+	}
+	if n > st.max {
+		return dst, limitErr("section %s: record of %d bytes exceeds the %d-byte record limit", st.name, n, st.max)
+	}
 	if int64(n) > st.left {
-		if st.inf == nil {
-			return dst, formatErr("section %s: record of %d bytes overruns the section", st.name, n)
-		}
 		return dst, limitErr("section %s decodes to more than the string table byte limit", st.name)
 	}
 	st.left -= int64(n)
@@ -171,19 +172,11 @@ func (st *stream) end() error {
 // records calls fn with each remaining record of the section. The bytes
 // passed to fn are valid only during the call.
 func (st *stream) records(ctx context.Context, fn func(rec []byte, i uint64) error) error {
-	// checkBytes is how many record bytes pass between context checks;
-	// each record also counts recordCost, so small records are checked
-	// about every thousand.
-	const checkBytes, recordCost = 1 << 20, 1 << 10
 	var buf []byte
 	var err error
-	since := checkBytes
 	for i := uint64(0); ; i++ {
-		if since >= checkBytes {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			since = 0
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		buf, err = st.next(buf[:0])
 		if err == io.EOF {
@@ -195,8 +188,40 @@ func (st *stream) records(ctx context.Context, fn func(rec []byte, i uint64) err
 		if err := fn(buf, i); err != nil {
 			return err
 		}
-		since += len(buf) + recordCost
 	}
+}
+
+// eachRecord calls fn with each record of section name. INODE's header is
+// read first and its records are held to the header's count, one past it
+// refused before fn sees it.
+func (im *Image) eachRecord(ctx context.Context, name string, fn func(rec []byte, i uint64) error) error {
+	st, err := im.open(im.top[name])
+	if err != nil {
+		return err
+	}
+	defer st.close()
+	if name != SectionINode {
+		return st.records(ctx, fn)
+	}
+	h, err := st.inodeHeader()
+	if err != nil {
+		return err
+	}
+	var got uint64
+	err = st.records(ctx, func(rec []byte, i uint64) error {
+		if i >= h.Count {
+			return formatErr("INODE holds more than the %d inodes its header says", h.Count)
+		}
+		got = i + 1
+		return fn(rec, i)
+	})
+	if err != nil {
+		return err
+	}
+	if got != h.Count {
+		return formatErr("INODE holds %d inodes; its header says %d", got, h.Count)
+	}
+	return nil
 }
 
 // first opens section name and reads its first record. The caller closes

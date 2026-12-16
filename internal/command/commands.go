@@ -639,7 +639,7 @@ func originText(raw json.RawMessage) string {
 	var o struct {
 		Kind          string    `json:"kind"`
 		Created       time.Time `json:"creation_timestamp"`
-		TransactionID uint64    `json:"transaction_id"`
+		TransactionID *uint64   `json:"transaction_id"`
 	}
 	_ = json.Unmarshal(raw, &o) // what is unreadable is left out
 	switch o.Kind {
@@ -649,7 +649,10 @@ func originText(raw json.RawMessage) string {
 		}
 		return "an S3 Inventory report begun " + localTime(o.Created)
 	case reader.OriginHDFSImage:
-		return fmt.Sprintf("an HDFS image at transaction %d", o.TransactionID)
+		if o.TransactionID == nil {
+			return "an HDFS image"
+		}
+		return fmt.Sprintf("an HDFS image at transaction %d", *o.TransactionID)
 	}
 	return "a source of kind " + strconv.Quote(o.Kind)
 }

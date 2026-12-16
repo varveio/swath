@@ -105,8 +105,6 @@ func (c *Client) StoreCounters(set *counters.Set, first counters.ID) {
 	}
 }
 
-func (c *Client) PoolSize() int { return len(c.http) }
-
 // User is the user.name requests carry, "" for none.
 func (c *Client) User() string { return c.user }
 
@@ -127,20 +125,21 @@ func (c *Client) ListBatch(ctx context.Context, dir, startAfter string) (Batch, 
 	}
 	return read(ctx, c, dir, q, func(body []byte) (Batch, bool) {
 		var l struct {
-			DirectoryListing *struct {
+			DirectoryListing struct {
 				PartialListing struct {
 					FileStatuses struct {
 						FileStatus []FileStatus `json:"FileStatus"`
 					} `json:"FileStatuses"`
 				} `json:"partialListing"`
-				RemainingEntries int64 `json:"remainingEntries"`
+				RemainingEntries *int64 `json:"remainingEntries"`
 			} `json:"DirectoryListing"`
 		}
-		if json.Unmarshal(body, &l) != nil || l.DirectoryListing == nil {
+		// A page names its entries, [] for none, and how many remain.
+		d := &l.DirectoryListing
+		if json.Unmarshal(body, &l) != nil || d.PartialListing.FileStatuses.FileStatus == nil || d.RemainingEntries == nil || *d.RemainingEntries < 0 {
 			return Batch{}, false
 		}
-		d := l.DirectoryListing
-		return Batch{Statuses: d.PartialListing.FileStatuses.FileStatus, Remaining: d.RemainingEntries}, true
+		return Batch{Statuses: d.PartialListing.FileStatuses.FileStatus, Remaining: *d.RemainingEntries}, true
 	})
 }
 

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/varveio/swath/internal/counters"
 	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/schema"
@@ -46,7 +45,7 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 		}
 	}
 	workers := cmp.Or(w.Workers, DefaultWorkers())
-	o, err := build(l.client, counters.New(reportCounters), l.nameservice, prefix,
+	o, err := build(l.client, l.nameservice, prefix,
 		Options{FailExhausted: !w.RequeueExhausted, FolderBytes: l.folderBytes, StagingBytes: l.stagingBytes}, nil, nil)
 	if err != nil {
 		return err

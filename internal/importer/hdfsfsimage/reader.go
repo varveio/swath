@@ -5,11 +5,13 @@ package hdfsfsimage
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync/atomic"
 
 	"github.com/varveio/swath/internal/importer/hdfsfsimage/fsimage"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/hdfs"
 	"github.com/varveio/swath/internal/source/tree"
 )
@@ -59,11 +61,21 @@ func (r *lister) Read(ctx context.Context, rg dirRange, out *tree.Out[uint32, sp
 }
 
 // emit hands the inodes at positions kids, children of the directory
-// keyed prefix, to out as rows. Their keys share one allocation.
+// keyed prefix, to out as rows. Their keys share one allocation. A key
+// longer than any HDFS path (hdfs.MaxPath), which a rename of an ancestor
+// can leave, is refused: that bounds the allocation and the tree's depth.
 func (r *lister) emit(prefix string, kids []uint32, out *tree.Out[uint32, span, hdfs.Entry]) error {
 	n := 0
 	for _, k := range kids {
-		n += len(prefix) + len(r.ix.name(&r.ix.nodes[k])) + 1
+		x := &r.ix.nodes[k]
+		l := len(prefix) + len(r.ix.name(x))
+		if x.typ == fsimage.TypeDirectory {
+			l++
+		}
+		if l > hdfs.MaxPath {
+			return source.Unsupported(fmt.Errorf("hdfs: inode %d: a key of %d bytes, longer than any HDFS path (%d)", x.id, l, hdfs.MaxPath))
+		}
+		n += l
 	}
 	var b strings.Builder
 	b.Grow(n)

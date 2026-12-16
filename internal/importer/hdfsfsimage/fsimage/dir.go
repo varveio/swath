@@ -66,15 +66,10 @@ func DecodeDirEntry(rec []byte, e *DirEntry) error {
 // Directories decodes every DirEntry in INODE_DIR in file order. fn's entry
 // is reused; see DirEntry. It stops at the first error.
 func (im *Image) Directories(ctx context.Context, fn func(*DirEntry) error) error {
-	st, err := im.open(im.top[SectionINodeDir])
-	if err != nil {
-		return err
-	}
-	defer st.close()
 	var e DirEntry
-	return st.records(ctx, func(rec []byte, i uint64) error {
+	return im.eachRecord(ctx, SectionINodeDir, func(rec []byte, i uint64) error {
 		if err := DecodeDirEntry(rec, &e); err != nil {
-			return &recordErr{section: st.name, index: i, err: err}
+			return &recordErr{section: SectionINodeDir, index: i, err: err}
 		}
 		return fn(&e)
 	})
@@ -127,22 +122,16 @@ func decodeReference(rec []byte, r *Reference) error {
 // position, the value DirEntry.RefChildren and snapshot diffs use. An image
 // without the section has no references. fn's Reference is reused.
 func (im *Image) References(ctx context.Context, fn func(index uint32, r *Reference) error) error {
-	s, ok := im.top[SectionINodeReference]
-	if !ok {
+	if _, ok := im.top[SectionINodeReference]; !ok {
 		return nil
 	}
-	st, err := im.open(s)
-	if err != nil {
-		return err
-	}
-	defer st.close()
 	var r Reference
-	return st.records(ctx, func(rec []byte, i uint64) error {
+	return im.eachRecord(ctx, SectionINodeReference, func(rec []byte, i uint64) error {
 		if i > math.MaxUint32 {
 			return formatErr("INODE_REFERENCE holds more than 2^32 entries")
 		}
 		if err := decodeReference(rec, &r); err != nil {
-			return &recordErr{section: s.Name, index: i, err: err}
+			return &recordErr{section: SectionINodeReference, index: i, err: err}
 		}
 		return fn(uint32(i), &r)
 	})

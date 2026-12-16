@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/varveio/swath/internal/bind"
 	"github.com/varveio/swath/internal/order"
@@ -269,6 +270,16 @@ func TestOpenRefusals(t *testing.T) {
 	ns.NameNode(1).BlockPool = "BP-other"
 	if _, _, err := list(t, ns, "hdfs://emu", "", Options{}); !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), "different namespaces") {
 		t.Errorf("two block pools: %v", err)
+	}
+}
+
+// TestNameNodeAddressRedacted: a refused NameNode address is quoted
+// without its user information or query, which may hold a secret.
+func TestNameNodeAddressRedacted(t *testing.T) {
+	for _, a := range []string{"https://alice:secret@nn1.example.com:9871", "https://nn1.example.com:9871/?token=secret", "http://alice:secret@nn1:port"} {
+		if _, err := ParseNameNodes([]string{a}); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: %v", a, err)
+		}
 	}
 }
 
@@ -539,6 +550,34 @@ func TestOpenCanceled(t *testing.T) {
 	_, err := Open(ctx, "hdfs://emu", Options{NameNodes: ns.URLs(), HTTPClient: ns.Client(), Warn: func(code, _ string) { warned = append(warned, code) }})
 	if !errors.Is(err, context.Canceled) || len(warned) != 0 {
 		t.Fatalf("%v, warned %q", err, warned)
+	}
+}
+
+// TestIncompletePage: an answer that does not name a page's entries ([]
+// for none) and how many remain, or says fewer than none remain, is no
+// page: the walk fails rather than end the directory there.
+func TestIncompletePage(t *testing.T) {
+	for _, body := range []string{
+		`{"DirectoryListing":{}}`,
+		`{"DirectoryListing":{"partialListing":{"FileStatuses":{"FileStatus":null}},"remainingEntries":0}}`,
+		`{"DirectoryListing":{"partialListing":{"FileStatuses":{"FileStatus":[]}}}}`,
+		`{"DirectoryListing":{"partialListing":{"FileStatuses":{"FileStatus":[{"pathSuffix":"a","type":"FILE","permission":"644"}]}},"remainingEntries":-1}}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ns := webhdfstest.New(t, 1)
+				ns.Put("/d/x", webhdfstest.File(1))
+				ns.Fault = func(r webhdfstest.Request) *webhdfstest.Answer {
+					if r.Op == "LISTSTATUS_BATCH" && r.Path == "/d" {
+						return &webhdfstest.Answer{Status: http.StatusOK, Body: body}
+					}
+					return nil
+				}
+				if _, rows, err := list(t, ns, "hdfs://emu", "", Options{Workers: 1}); !errors.Is(err, objhttp.ErrSyntax) {
+					t.Errorf("%q, %v", keys(rows), err)
+				}
+			})
+		})
 	}
 }
 

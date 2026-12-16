@@ -24,6 +24,7 @@ import (
 	"github.com/varveio/swath/internal/source/hdfs/webhdfs"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/tree"
+	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/reader/listing"
 )
 
@@ -155,7 +156,7 @@ func Open(ctx context.Context, root string, opt Options) (*Opened, error) {
 	if err := isDir(ctx, c, root, prefix); err != nil {
 		return nil, err
 	}
-	return build(c, counters.New(reportCounters), ns, prefix, opt, probed, namespace)
+	return build(c, ns, prefix, opt, probed, namespace)
 }
 
 // connect builds the client of opt's NameNodes.
@@ -177,7 +178,8 @@ func connect(opt Options) (*webhdfs.Client, error) {
 // NameNodes answered probed and serve namespace. A listing over a Live's
 // client (OpenListing, Walk) passes only opt's bounds and FailExhausted,
 // so it reports no admission feature and no unverified TLS.
-func build(c *webhdfs.Client, set *counters.Set, ns, prefix string, opt Options, probed []webhdfs.NameNode, namespace *source.HDFSNamespace) (*Opened, error) {
+func build(c *webhdfs.Client, ns, prefix string, opt Options, probed []webhdfs.NameNode, namespace *source.HDFSNamespace) (*Opened, error) {
+	set := counters.New(reportCounters)
 	folders := tree.NewDelimited(folderLister{c, set}, tree.DelimitedOptions[Entry]{
 		Select: prefix, ExactPrefixes: true, Bytes: entryHeap,
 		FolderBytes: cmp.Or(opt.FolderBytes, DefaultFolderBytes), StagingBytes: cmp.Or(opt.StagingBytes, DefaultStagingBytes),
@@ -210,7 +212,7 @@ func ParseNameNodes(addrs []string) ([]*url.URL, error) {
 		u, err := url.Parse(a)
 		if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" || u.Port() == "" ||
 			u.User != nil || strings.TrimSuffix(u.Path, "/") != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-			return nil, fmt.Errorf("hdfs: NameNode address %q: want http(s)://HOST:PORT, the NameNode's HTTP address", a)
+			return nil, fmt.Errorf("hdfs: NameNode address %q: want http(s)://HOST:PORT, the NameNode's HTTP address", objfile.RedactText(a))
 		}
 		u = &url.URL{Scheme: u.Scheme, Host: u.Host}
 		if seen[u.String()] {

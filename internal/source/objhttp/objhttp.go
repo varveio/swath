@@ -20,7 +20,9 @@ import (
 	"math/bits"
 	"math/rand/v2"
 	"net"
+	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -106,6 +108,25 @@ func Timeout(actx, ctx context.Context, limit time.Duration, err error) error {
 		return fmt.Errorf("%w after %s: %w", ErrTimeout, limit, err)
 	}
 	return err
+}
+
+// RetryAfter is a Retry-After value (seconds or an HTTP date) as a wait,
+// at most limit: the Failure.Wait of an answer that carries one.
+func RetryAfter(value string, now time.Time, limit time.Duration) time.Duration {
+	value = strings.TrimSpace(value)
+	if value != "" && strings.Trim(value, "0123456789") == "" {
+		// Digits only, so not negative; a value past int64 is past any limit.
+		seconds, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || seconds > int64(limit/time.Second) {
+			return limit
+		}
+		return time.Duration(seconds) * time.Second
+	}
+	when, err := http.ParseTime(value)
+	if err != nil {
+		return 0
+	}
+	return min(max(0, when.Sub(now)), limit)
 }
 
 // Transport reports a connection failure worth repeating (not a

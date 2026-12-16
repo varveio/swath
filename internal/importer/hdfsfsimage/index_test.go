@@ -12,6 +12,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -172,6 +173,11 @@ func TestValidation(t *testing.T) {
 				img.Dirs = append(img.Dirs, ft.DirEntry{Parent: ft.RootID})
 			}
 		}},
+		{"more rename destinations than inodes", "more rename destinations than", func(img *ft.Image) {
+			for range 4 {
+				img.Refs = append(img.Refs, ft.Reference{ReferredID: 40, HasDst: true, DstSnapshotID: 1})
+			}
+		}},
 		{"more children than inodes", "more children than", func(img *ft.Image) { img.Dirs[0].Children = []uint64{20, 30, 30, 30} }},
 		{"live WithName reference", "no rename destination", func(img *ft.Image) {
 			img.Dirs[1].Children, img.Dirs[1].RefChildren = []uint64{30}, []uint32{1}
@@ -209,6 +215,32 @@ func TestValidation(t *testing.T) {
 				t.Fatalf("%v: hdfs: %d times", err, n)
 			}
 		})
+	}
+}
+
+// TestWithNameNotHeld: a WithName reference, which only snapshot diffs
+// name, costs the index nothing, however many an image holds.
+func TestWithNameNotHeld(t *testing.T) {
+	allocated := func(refs int) uint64 {
+		img := sample()
+		img.Codec = ft.Gzip
+		for range refs {
+			img.Refs = append(img.Refs, ft.Reference{ReferredID: 40, LastSnapshotID: 1})
+		}
+		path := filepath.Join(t.TempDir(), "fsimage")
+		if _, err := img.WriteFile(path); err != nil {
+			t.Fatal(err)
+		}
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		if _, err := load(context.Background(), Options{Image: path, Nameservice: "ns", Common: importer.Common{Workers: 1}}, defaults); err != nil {
+			t.Fatal(err)
+		}
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	if few, many := allocated(0), allocated(1<<20); many > few+1<<20 {
+		t.Fatalf("a million WithName references allocated %d bytes, none %d", many, few)
 	}
 }
 
@@ -338,6 +370,41 @@ func TestDeepChain(t *testing.T) {
 	rows := list(t, context.Background(), o)
 	if len(rows) != 2999 || strings.Count(rows[len(rows)-1].Key, "/") != 2999 || !slices.IsSortedFunc(rows, func(a, b schema.Row[hdfs.Entry]) int { return strings.Compare(a.Key, b.Key) }) {
 		t.Fatalf("%d rows, the last %d deep", len(rows), strings.Count(rows[len(rows)-1].Key, "/"))
+	}
+}
+
+// TestLongKey: a key as long as the longest HDFS path (hdfs.MaxPath) is
+// imported; a longer one, which a rename of an ancestor can leave in a
+// namespace, refuses the import.
+func TestLongKey(t *testing.T) {
+	// chain is directories of 999-byte names, each the only child of the
+	// last, the deepest keyed hdfs.MaxPath bytes; leaf adds a file in it.
+	chain := func(leaf bool) *ft.Image {
+		img := &ft.Image{INodes: []ft.INode{{ID: ft.RootID, Type: ft.Directory}}}
+		parent := uint64(ft.RootID)
+		for i := range hdfs.MaxPath / 1000 {
+			id := ft.RootID + 1 + uint64(i)
+			img.INodes = append(img.INodes, ft.INode{ID: id, Type: ft.Directory, Name: bytes.Repeat([]byte{'a'}, 999)})
+			img.Dirs = append(img.Dirs, ft.DirEntry{Parent: parent, Children: []uint64{id}})
+			parent = id
+		}
+		if leaf {
+			img.INodes = append(img.INodes, ft.INode{ID: parent + 1, Type: ft.File, Name: []byte("f"), Replication: 1})
+			img.Dirs = append(img.Dirs, ft.DirEntry{Parent: parent, Children: []uint64{parent + 1}})
+		}
+		return img
+	}
+	rows := list(t, context.Background(), mustOpen(t, chain(false), 1, defaults))
+	if k := rows[len(rows)-1].Key; len(k) != hdfs.MaxPath {
+		t.Fatalf("the deepest key is %d bytes, want %d", len(k), hdfs.MaxPath)
+	}
+	image := filepath.Join(t.TempDir(), "fsimage")
+	if _, err := chain(true).WriteFile(image); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := Run(context.Background(), Options{Image: image, Nameservice: "ns", Common: importer.Common{Destination: importer.Destination{Out: filepath.Join(t.TempDir(), "ds")}}})
+	if !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), "longer than any HDFS path") || rep.Rows != 0 {
+		t.Fatalf("%v, report %+v: want a key past hdfs.MaxPath refused", err, rep)
 	}
 }
 

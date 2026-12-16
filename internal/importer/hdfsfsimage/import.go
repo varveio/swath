@@ -79,9 +79,6 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 			return rep, fmt.Errorf("-o: %w", err)
 		}
 	}
-	if _, err := os.Stat(opt.Image); err != nil {
-		return rep, fmt.Errorf("IMAGE: %w", err)
-	}
 	ns, err := load(ctx, opt, defaults)
 	if err != nil {
 		return rep, err
@@ -90,9 +87,10 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	if opt.Uploads <= 0 {
 		opt.Uploads = min(8, opt.Workers)
 	}
-	var walk Walk
+	var walk *Walk
 	pub, err := importer.Publish(ctx, opt.Destination, hdfs.Schema.ID, func(ctx context.Context, work, _ string) ([]dataset.Part, dataset.Meta, error) {
-		parts, err := ns.encode(ctx, work, opt.Workers, opt.PartSize, &walk)
+		walk = &Walk{}
+		parts, err := ns.encode(ctx, work, opt.Workers, opt.PartSize, walk)
 		if err != nil {
 			return nil, dataset.Meta{}, err
 		}
@@ -100,9 +98,12 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		return parts, meta, err
 	})
 	st := ns.report()
-	st.Walk = &walk
+	st.Walk = walk
 	rep.HDFS = &st
-	rep.Timings.ConvertMs = st.OpenMs + walk.Ms
+	rep.Timings.ConvertMs = st.OpenMs
+	if walk != nil {
+		rep.Timings.ConvertMs += walk.Ms
+	}
 	if err != nil {
 		return rep, err
 	}

@@ -20,6 +20,7 @@ import (
 	"github.com/varveio/swath/internal/importer"
 	ft "github.com/varveio/swath/internal/importer/hdfsfsimage/fsimage/fsimagetest"
 	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/objfile/s3/s3fake"
 )
 
@@ -100,6 +101,25 @@ func TestRunChecksOutputFirst(t *testing.T) {
 	rep, err := Run(context.Background(), Options{Image: filepath.Join(t.TempDir(), "nonexistent"), Nameservice: "ns", Common: importer.Common{Destination: importer.Destination{Out: out}}})
 	if !errors.Is(err, dataset.ErrNotEmpty) || rep.Origin != nil {
 		t.Fatalf("%v, report %+v: want -o refused before the image is read", err, rep)
+	}
+}
+
+// TestRunWalkOnceBegun: an import whose publication fails before the
+// walk, its output locked by another run, reports no walk.
+func TestRunWalkOnceBegun(t *testing.T) {
+	image := filepath.Join(t.TempDir(), "fsimage")
+	if _, err := ft.Sample(ft.Options{}).WriteFile(image); err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	lock, err := journal.TakeLock(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	rep, err := Run(context.Background(), Options{Image: image, Nameservice: "ns", Common: importer.Common{Destination: importer.Destination{Out: out}}})
+	if err == nil || rep.HDFS == nil || rep.HDFS.Walk != nil {
+		t.Fatalf("%v, stats %+v: want the lock refused and no walk reported", err, rep.HDFS)
 	}
 }
 

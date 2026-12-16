@@ -151,7 +151,11 @@ func load(ctx context.Context, opt Options, t tuning) (*namespace, error) {
 	}
 	start := time.Now()
 	// Only a regular file is opened: an open of a FIFO would block.
-	if fi, err := os.Stat(opt.Image); err == nil && !fi.Mode().IsRegular() {
+	fi, err := os.Stat(opt.Image)
+	if err != nil {
+		return nil, fmt.Errorf("IMAGE: %w", err)
+	}
+	if !fi.Mode().IsRegular() {
 		return nil, source.Unsupported(fmt.Errorf("hdfs: %s is not a regular file", opt.Image))
 	}
 	f, err := os.Open(opt.Image)
@@ -159,7 +163,7 @@ func load(ctx context.Context, opt Options, t tuning) (*namespace, error) {
 		return nil, err
 	}
 	defer f.Close()
-	fi, err := f.Stat()
+	fi, err = f.Stat()
 	if err != nil {
 		return nil, err
 	}
@@ -266,7 +270,7 @@ func (ns *namespace) decode(ctx context.Context, r io.ReaderAt, size int64, opt 
 	if err != nil {
 		return fail(err)
 	}
-	ix, err := build(ctx, im, opt.Workers, t)
+	ix, err := build(ctx, im, opt.Workers, t.frameBytes)
 	if err != nil {
 		return fail(err)
 	}

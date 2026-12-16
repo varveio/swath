@@ -46,25 +46,9 @@ func (im *Image) Frames(ctx context.Context, name string, budget int, fn func(*F
 	if budget <= 0 {
 		return fmt.Errorf("fsimage: frame budget must be positive")
 	}
-	st, err := im.open(im.top[name])
-	if err != nil {
-		return err
-	}
-	defer st.close()
-	var count uint64 // INODE's records, per its header
-	if name == SectionINode {
-		h, err := st.inodeHeader()
-		if err != nil {
-			return err
-		}
-		count = h.Count
-	}
 	const offsetBytes = 8 // what a batch's budget counts for each record's offset
 	f := &Frames{}
-	err = st.records(ctx, func(rec []byte, i uint64) error {
-		if name == SectionINode && i >= count {
-			return tooManyINodes(count)
-		}
+	err := im.eachRecord(ctx, name, func(rec []byte, i uint64) error {
 		if f.data == nil {
 			f.data = make([]byte, 0, min(budget, growStep))
 		}
@@ -79,9 +63,6 @@ func (im *Image) Frames(ctx context.Context, name string, budget int, fn func(*F
 	})
 	if err != nil {
 		return err
-	}
-	if got := f.First + uint64(len(f.ends)); name == SectionINode && got != count {
-		return formatErr("INODE holds %d inodes; its header says %d", got, count)
 	}
 	if len(f.ends) == 0 {
 		return nil

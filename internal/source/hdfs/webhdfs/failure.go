@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -88,7 +87,7 @@ func responseFailure(resp *http.Response, body []byte, timeout time.Duration) er
 	switch {
 	case f.Status == http.StatusTooManyRequests || f.Status == http.StatusServiceUnavailable:
 		f.Throttle, f.Transient = true, true
-		f.Wait = retryAfter(resp.Header.Get("Retry-After"), time.Now(), timeout)
+		f.Wait = objhttp.RetryAfter(resp.Header.Get("Retry-After"), time.Now(), timeout)
 	case f.Status >= 500:
 		f.Transient = true
 	case ex.Exception == standbyException, ex.Exception == observerRetryException, ex.Exception == retriableException:
@@ -103,23 +102,4 @@ func responseFailure(resp *http.Response, body []byte, timeout time.Duration) er
 		f.Class = objhttp.ClassUnsupported
 	}
 	return &answer{failure: f, message: ex.Message}
-}
-
-// retryAfter is a Retry-After value (seconds or an HTTP date) as a wait,
-// at most limit.
-func retryAfter(value string, now time.Time, limit time.Duration) time.Duration {
-	value = strings.TrimSpace(value)
-	if value != "" && strings.Trim(value, "0123456789") == "" {
-		// Digits only, so not negative; a value past int64 is past any limit.
-		seconds, err := strconv.ParseInt(value, 10, 64)
-		if err != nil || seconds > int64(limit/time.Second) {
-			return limit
-		}
-		return time.Duration(seconds) * time.Second
-	}
-	when, err := http.ParseTime(value)
-	if err != nil {
-		return 0
-	}
-	return min(max(0, when.Sub(now)), limit)
 }

@@ -5,6 +5,7 @@ package hdfs
 
 import (
 	"errors"
+	"math"
 	"testing"
 
 	"github.com/varveio/swath/internal/source"
@@ -52,7 +53,14 @@ func TestEntryOf(t *testing.T) {
 			t.Errorf("%s: %+q %t %+v, %v\nwant %+q %t %+v", c.name, row.Key, dir, row.Data, err, c.key, c.dir, c.want)
 		}
 	}
-	for _, st := range []webhdfs.FileStatus{with(func(s *webhdfs.FileStatus) { s.Type = "FIFO" }), with(func(s *webhdfs.FileStatus) { s.Type, s.Permission = webhdfs.TypeFile, "rwx" })} {
+	for _, st := range []webhdfs.FileStatus{
+		with(func(s *webhdfs.FileStatus) { s.Type = "FIFO" }),
+		with(func(s *webhdfs.FileStatus) { s.Type, s.Permission = webhdfs.TypeFile, "rwx" }),
+		with(func(s *webhdfs.FileStatus) { s.Type, s.Length = webhdfs.TypeFile, -1 }),
+		with(func(s *webhdfs.FileStatus) { s.Type, s.Replication = webhdfs.TypeFile, -1 }),
+		with(func(s *webhdfs.FileStatus) { s.Type, s.ModificationTime = webhdfs.TypeDirectory, math.MaxInt64/1000+1 }),
+		with(func(s *webhdfs.FileStatus) { s.Type, s.AccessTime = webhdfs.TypeFile, math.MinInt64/1000-1 }),
+	} {
 		if _, err := entryOf("p/", &st); !errors.Is(err, source.ErrProtocol) {
 			t.Errorf("%+v: %v", st, err)
 		}
