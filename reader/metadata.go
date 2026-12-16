@@ -517,16 +517,16 @@ func checkCoverageUnread(c *Coverage, scope *Scope) error {
 // out no key of the range, a count without UnreadTruncated or a negative
 // one). What it says of ranges together, and of the manifest's version,
 // only ParseMetadata checks.
-func (r RefreshedRange) Check(local bool) error {
+func (r *RefreshedRange) Check(local bool) error {
 	switch {
 	case len(r.StartKey) == 0 || r.EndKey == nil || r.ListingStartedAt.IsZero() || r.ListingFinishedAt.IsZero():
-		return errors.New("it lacks a key or a time")
+		return errors.New("a key or a time missing")
 	case bytes.Compare(r.StartKey, r.EndKey) >= 0:
-		return errors.New("it does not end after its start")
+		return errors.New("the end key not after the start key")
 	case r.ListingFinishedAt.Before(r.ListingStartedAt):
-		return errors.New("it finished before it started")
+		return errors.New("finished before it started")
 	}
-	return checkUnread(r, local)
+	return checkUnread(*r, local)
 }
 
 // checkUnread refuses the unread places of r that do not locate a gap,
