@@ -306,12 +306,13 @@ func (s *slab) time(v time.Time) *time.Time {
 	return &s.times[len(s.times)-1]
 }
 
-// maxClasses bounds the storage classes a slab keeps a copy of: a
-// listing has few, and a part from elsewhere may have one per row.
-const maxClasses = 64
+// maxClasses and maxClassBytes bound the storage classes a slab keeps a
+// copy of: a listing has few, each a short name, and a part from
+// elsewhere may have one per row, each as long as a page.
+const maxClasses, maxClassBytes = 64, 64
 
 // string returns b as a string; a slab keeps one copy of each of the
-// first maxClasses storage classes it meets.
+// first maxClasses storage classes it meets of at most maxClassBytes.
 func (s *slab) string(b []byte) *string {
 	if s == nil {
 		v := string(b)
@@ -324,7 +325,7 @@ func (s *slab) string(b []byte) *string {
 		s.classes = map[string]*string{}
 	}
 	v := string(b)
-	if len(s.classes) < maxClasses {
+	if len(s.classes) < maxClasses && len(v) <= maxClassBytes {
 		s.classes[v] = &v
 	}
 	return &v

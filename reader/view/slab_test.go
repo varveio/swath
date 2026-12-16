@@ -5,6 +5,7 @@ package view
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -25,5 +26,21 @@ func TestSlabClassesBounded(t *testing.T) {
 	}
 	if a, b := s.string([]byte("class-0")), s.string([]byte("class-0")); a != b {
 		t.Fatal("a class kept is copied again")
+	}
+}
+
+// TestSlabClassesShort: a slab keeps no copy of a long storage class, so
+// that the classes it keeps hold a few KiB whatever the pages of a part
+// from elsewhere hold.
+func TestSlabClassesShort(t *testing.T) {
+	var s slab
+	for i := range maxClasses {
+		v := fmt.Sprintf("%d-%s", i, strings.Repeat("x", 1<<20))
+		if got := s.string([]byte(v)); *got != v {
+			t.Fatalf("string of %d bytes = %d bytes", len(v), len(*got))
+		}
+	}
+	if len(s.classes) > 0 {
+		t.Fatalf("the slab keeps %d classes of 1 MiB", len(s.classes))
 	}
 }

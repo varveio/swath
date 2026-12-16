@@ -57,7 +57,7 @@ Notable changes per release. The human summary of the current release is in the
 
 - A walk of an inventory (package `reader/view`) kept one copy of each storage class it met, for the whole walk: a
   dataset whose every row has another class, as one from an untrusted writer may, grew it by a string a row. It now
-  keeps the first 64.
+  keeps the first 64 of at most 64 bytes each.
 - A resume no longer refuses a run whose journal ends in zeros. A file system that grows a file before its data
   reaches the disk (ext4 `data=writeback`, XFS) leaves a crashed append as zeros past the last whole frame, which
   the journal read as a frame of length 0 with a bad checksum and data after it: `ErrCorrupt`, and the resume

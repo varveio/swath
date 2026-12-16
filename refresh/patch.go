@@ -478,9 +478,9 @@ func (s *stagedSource) Open(ctx context.Context, name string) (seekparquet.Sourc
 // (reader.Dataset.CheckSchema) and validated in full (seekparquet.Validate,
 // LevelFull: every key in order within its entry's bounds, which
 // ReplaceSpans read in the ranges, and every page of every column
-// decoded), and every row read as a listing's row (view.Inventory.Walk).
-// A part b does not name has no rows. A part any of that refuses, or that
-// passes limits, is ErrInvalidPatch.
+// decoded), and every row read as a listing's row (view.Inventory.Walk),
+// by one worker, as limits bound one. A part b does not name has no rows.
+// A part any of that refuses, or that passes limits, is ErrInvalidPatch.
 func (s *stagedSource) check(ctx context.Context, b []byte, limits seekparquet.Limits) error {
 	m, err := seekparquet.ParseManifest(b, limits)
 	if err != nil {
@@ -535,7 +535,7 @@ func (s *stagedSource) check(ctx context.Context, b []byte, limits seekparquet.L
 	if scope := d.Metadata().Scope; scope != nil && scope.Kind != nil && *scope.Kind == "prefix" && scope.Prefix != nil {
 		prefix = []byte(*scope.Prefix)
 	}
-	_, err = inv.Walk(ctx, listing.WalkRequest{Prefix: prefix, ConcurrentEmit: true}, func(listing.WalkBatch) error { return nil })
+	_, err = inv.Walk(ctx, listing.WalkRequest{Prefix: prefix, Workers: 1}, func(listing.WalkBatch) error { return nil })
 	if err != nil {
 		return invalidPart(ctx, err)
 	}
