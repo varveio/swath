@@ -155,6 +155,7 @@ func TestBashCompletes(t *testing.T) {
 		{[]string{"swath", "import", "s3-inventory", "--hdfs"}, nil, []string{"--hdfs-nameservice"}},
 		{[]string{"swath", "import", "hdfs-fsimage", "--hdfs-n"}, []string{"--hdfs-nameservice"}, nil},
 		{[]string{"swath", "import", "hdfs-fsimage", "--mo"}, nil, []string{"--mode"}},
+		{[]string{"swath", "-q", "import", "s3-inventory", "./inv", "--out"}, []string{"--output", "--output-s3-region"}, nil},
 		{[]string{"swath", "-q", "import", "hdfs-fsimage", "./img", "--out"}, []string{"--output", "--output-s3-region"}, nil},
 	} {
 		var quoted []string

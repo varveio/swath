@@ -207,6 +207,14 @@ func TestDelimitedValidation(t *testing.T) {
 				p.Objects = append(p.Objects, schema.Row[int64]{Key: "a/d/y"})
 			}
 		}},
+		// A child folder's marker sent as an object of its parent, not
+		// rolled into the common prefix: emit walks a row whose key goes
+		// on to a '/' as a directory (FolderPage.Dirs), so none may pass.
+		{"child marker as object", "tree.violations.delimiter", func(prefix string, _ int, p *FolderPage[int64]) {
+			if prefix == "a/" {
+				p.Objects = append(p.Objects, schema.Row[int64]{Key: "a/q/"})
+			}
+		}},
 		{"two segments", "tree.violations.delimiter", func(prefix string, _ int, p *FolderPage[int64]) {
 			if prefix == "" {
 				p.Folders = append(p.Folders, "a/d/")

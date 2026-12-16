@@ -237,8 +237,10 @@ func (c *Client) get(ctx context.Context, nn *url.URL, target string) ([]byte, e
 	resp, err := h.Do(req)
 	done()
 	if err != nil {
-		if _, ok := errors.AsType[*objhttp.TooLargeError](err); ok {
-			err = fmt.Errorf("%w: lower the NameNode's dfs.ls.limit", err)
+		if tl, ok := errors.AsType[*objhttp.TooLargeError](err); ok {
+			// Inside the GuardError, whose cause objhttp.Normalize keeps
+			// (objhttp.Cause): the advice reaches the run's error.
+			err = &objhttp.GuardError{Err: fmt.Errorf("%w: lower the NameNode's dfs.ls.limit", tl)}
 		}
 		return nil, objhttp.Timeout(actx, ctx, c.timeout, err)
 	}

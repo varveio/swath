@@ -53,11 +53,11 @@ func (r keyRule) checkPrefix(prefix string) error {
 	}
 	dir, ok := strings.CutSuffix(prefix, "/")
 	if !ok {
-		return fmt.Errorf("%w: a tree's prefix is a directory's key, ending in /", listing.ErrInvalidRequest)
+		return fmt.Errorf("%w: the prefix is a directory's key, ending in /", listing.ErrInvalidRequest)
 	}
 	for name := range strings.SplitSeq(dir, "/") {
 		if name == "" || name == "." || name == ".." {
-			return fmt.Errorf("%w: a tree's prefix has a name that is empty, . or ..", listing.ErrInvalidRequest)
+			return fmt.Errorf("%w: the prefix has a name that is empty, . or ..", listing.ErrInvalidRequest)
 		}
 	}
 	return nil
