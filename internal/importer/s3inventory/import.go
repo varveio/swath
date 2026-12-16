@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -165,7 +166,11 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	im.schema = newSchema(opt.AllVersions, inv.present)
 	rep.SchemaID = im.schema.ID
 	rep.ExtraColumns = []string{}
-	for _, c := range im.schema.Columns[len(im.schema.Columns)-extras(im.schema):] {
+	base := objectsSchema
+	if opt.AllVersions {
+		base = versionsSchema
+	}
+	for _, c := range im.schema.Columns[len(base.Columns):] {
 		rep.ExtraColumns = append(rep.ExtraColumns, c.Name)
 	}
 	dest.Uploads = min(8, im.workers)
@@ -197,7 +202,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 // the kind does not read, before anything is read.
 func (opt *Options) check() error {
 	switch {
-	case !isMode(opt.Mode):
+	case !slices.Contains(Modes, opt.Mode):
 		return fmt.Errorf("--mode %q: want one of %s", opt.Mode, strings.Join(Modes, ", "))
 	case opt.Workers < 0, opt.PartSize < 0:
 		return errors.New("--workers and --part-size cannot be negative")
@@ -210,26 +215,10 @@ func (opt *Options) check() error {
 		return err
 	case strings.Contains(opt.Source, "://"):
 		return fmt.Errorf("SOURCE %s: want a local path or s3://BUCKET/PATH", registry.RedactPlace(opt.Source))
+	case opt.Read != SourceOptions{}:
+		return errors.New("--anonymous, --s3-region, --s3-profile and --endpoint-url are for an s3:// SOURCE")
 	}
 	return nil
-}
-
-func isMode(m string) bool {
-	for _, x := range Modes {
-		if m == x {
-			return true
-		}
-	}
-	return false
-}
-
-// extras is how many of s's columns are extras.
-func extras(s *schema.Schema[Object]) int {
-	base := len(objectsSchema.Columns)
-	if s.Groups {
-		base = len(versionsSchema.Columns)
-	}
-	return len(s.Columns) - base
 }
 
 // convert runs the mode asked for: auto streams and, when streaming cannot

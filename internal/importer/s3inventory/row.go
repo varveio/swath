@@ -128,20 +128,17 @@ func fieldOf(name string) int {
 // extraColumns are the extra output columns, in their order after the
 // schema's: each a field the inventory may hold that Swath's S3 schemas
 // have no column for.
-var extraColumns = func() []schema.Column[Object] {
-	str := func(get func(*Object) string) func(*Object) (string, bool) { return schema.NonEmpty(get) }
-	return []schema.Column[Object]{
-		{Spec: schema.Spec{Name: "is_multipart_uploaded", Type: schema.Bool}, Bool: func(o *Object) (bool, bool) { return o.Multipart, o.HasMultipart }},
-		{Spec: schema.Spec{Name: "replication_status", Type: schema.String}, Str: str(func(o *Object) string { return o.Replication })},
-		{Spec: schema.Spec{Name: "encryption_status", Type: schema.String}, Str: str(func(o *Object) string { return o.Encryption })},
-		{Spec: schema.Spec{Name: "object_lock_retain_until_date", Type: schema.TimestampMicros}, Int: func(o *Object) (int64, bool) { return o.RetainUntil, o.HasRetainUntil }},
-		{Spec: schema.Spec{Name: "object_lock_mode", Type: schema.String}, Str: str(func(o *Object) string { return o.LockMode })},
-		{Spec: schema.Spec{Name: "object_lock_legal_hold_status", Type: schema.String}, Str: str(func(o *Object) string { return o.LegalHold })},
-		{Spec: schema.Spec{Name: "intelligent_tiering_access_tier", Type: schema.String}, Str: str(func(o *Object) string { return o.TieringTier })},
-		{Spec: schema.Spec{Name: "bucket_key_status", Type: schema.String}, Str: str(func(o *Object) string { return o.BucketKeyState })},
-		{Spec: schema.Spec{Name: "intelligent_tiering_reference_date", Type: schema.TimestampMicros}, Int: func(o *Object) (int64, bool) { return o.TieringRefDate, o.HasTieringRefDate }},
-	}
-}()
+var extraColumns = []schema.Column[Object]{
+	{Spec: schema.Spec{Name: "is_multipart_uploaded", Type: schema.Bool}, Bool: func(o *Object) (bool, bool) { return o.Multipart, o.HasMultipart }},
+	{Spec: schema.Spec{Name: "replication_status", Type: schema.String}, Str: schema.NonEmpty(func(o *Object) string { return o.Replication })},
+	{Spec: schema.Spec{Name: "encryption_status", Type: schema.String}, Str: schema.NonEmpty(func(o *Object) string { return o.Encryption })},
+	{Spec: schema.Spec{Name: "object_lock_retain_until_date", Type: schema.TimestampMicros}, Int: func(o *Object) (int64, bool) { return o.RetainUntil, o.HasRetainUntil }},
+	{Spec: schema.Spec{Name: "object_lock_mode", Type: schema.String}, Str: schema.NonEmpty(func(o *Object) string { return o.LockMode })},
+	{Spec: schema.Spec{Name: "object_lock_legal_hold_status", Type: schema.String}, Str: schema.NonEmpty(func(o *Object) string { return o.LegalHold })},
+	{Spec: schema.Spec{Name: "intelligent_tiering_access_tier", Type: schema.String}, Str: schema.NonEmpty(func(o *Object) string { return o.TieringTier })},
+	{Spec: schema.Spec{Name: "bucket_key_status", Type: schema.String}, Str: schema.NonEmpty(func(o *Object) string { return o.BucketKeyState })},
+	{Spec: schema.Spec{Name: "intelligent_tiering_reference_date", Type: schema.TimestampMicros}, Int: func(o *Object) (int64, bool) { return o.TieringRefDate, o.HasTieringRefDate }},
+}
 
 // objectColumns are the s3-objects/v1 columns' accessors, in the spec's
 // order; versionColumns the s3-versions/v1 ones (a delete marker's size is

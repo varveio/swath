@@ -39,17 +39,24 @@ func sourceSQL(inv *Inventory, files []string, gzipped bool, r *rules) string {
 		if gzipped {
 			comp = "gzip"
 		}
-		from = fmt.Sprintf("read_csv(%s, header=false, delim=',', quote='\"', escape='\"', auto_detect=false, columns={%s}, compression='%s')",
-			importer.List(files), strings.Join(types, ", "), comp)
+		from = fmt.Sprintf("read_csv(%s, header=false, delim=',', quote='\"', escape='\"', auto_detect=false, columns={%s}, compression='%s', max_line_size=%d)",
+			importer.List(files), strings.Join(types, ", "), comp, maxRecordBytes)
 	case FormatParquet:
 		from = fmt.Sprintf("read_parquet(%s)", importer.List(files))
 	case FormatORC:
-		// read_orc takes one path: a glob reads one file only.
+		// read_orc takes one path: a glob reads one file only. Each file
+		// is read for the manifest's columns, a file without one refused.
+		var cols []string
+		for i, f := range inv.fieldAt {
+			if f >= 0 {
+				cols = append(cols, col(i))
+			}
+		}
 		var parts []string
 		for _, f := range files {
-			parts = append(parts, "SELECT * FROM read_orc("+importer.Quote(f)+")")
+			parts = append(parts, "SELECT "+strings.Join(cols, ", ")+" FROM read_orc("+importer.Quote(f)+")")
 		}
-		from = "(" + strings.Join(parts, " UNION ALL BY NAME ") + ")"
+		from = "(" + strings.Join(parts, " UNION ALL ") + ")"
 	}
 	csv := inv.Format == FormatCSV
 	var exprs []string
@@ -79,10 +86,10 @@ func sourceSQL(inv *Inventory, files []string, gzipped bool, r *rules) string {
 			e = fmt.Sprintf("CASE WHEN NULLIF(%[1]s, '') IS NULL THEN NULL WHEN %[2]s THEN CAST(%[1]s AS %[3]s) ELSE %[4]s END",
 				c, ok, t.typ, refuseValue(name, c))
 			malformed = append(malformed, fmt.Sprintf("WHEN NULLIF(%s, '') IS NOT NULL AND NOT (%s) THEN %s", c, ok, refuseValue(name, c)))
-		case k == kindTime: // a TIMESTAMP, read as it is: a cast would apply the session's time zone
+		case k != kindString:
+			// Read as it is, as the Go reader reads it: a cast would read
+			// 1.5 as 2, or a TIMESTAMP in the session's time zone.
 			e = c
-		case k == kindInt, k == kindBool:
-			e = fmt.Sprintf("CAST(%s AS %s)", c, csvTypes[k].typ)
 		}
 		at[f] = "(" + e + ")"
 		switch f {

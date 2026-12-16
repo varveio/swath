@@ -22,6 +22,11 @@ import (
 // batch the encoders are handed.
 const batchRows = 4096
 
+// maxRecordBytes bounds a CSV record (its quoted line endings counted, its
+// last not), in both paths (read_csv's max_line_size): far past any
+// entry's, a key of MaxKeyBytes percent-encoded being three times as long.
+const maxRecordBytes = 1 << 20
+
 // rowReader reads one input's kept rows in input order. Each Read returns
 // the kept rows of at most batchRows entries, none when it keeps none of
 // them, so its caller can stop between Reads; the rows are its own: their
@@ -44,6 +49,7 @@ type csvReader struct {
 	rules  *rules
 	line   int64
 	buf    []byte   // the record's line(s)
+	cr     bool     // the last line read ended in \r\n
 	fields [][]byte // the record's fields, viewing buf (or an unescaped copy)
 	dec    []byte   // the decoded key
 }
@@ -74,14 +80,17 @@ func (c *csvReader) Close() error {
 }
 
 // readLine appends the next line, without its line ending, to c.buf;
-// io.EOF when none is left.
+// io.EOF when none is left. A record over maxRecordBytes is malformed.
 func (c *csvReader) readLine() error {
 	start := len(c.buf)
 	for {
 		b, err := c.br.ReadSlice('\n')
 		c.buf = append(c.buf, b...)
 		if errors.Is(err, bufio.ErrBufferFull) {
-			continue
+			if len(c.buf) <= maxRecordBytes+1 { // +1: a \r of the line ending
+				continue
+			}
+			break // the line goes on past maxRecordBytes: refused below
 		}
 		if err == io.EOF && len(c.buf) > start {
 			err = nil // a last line without a line feed
@@ -91,9 +100,14 @@ func (c *csvReader) readLine() error {
 		}
 		break
 	}
-	c.line++
 	c.buf = bytes.TrimSuffix(c.buf, []byte{'\n'})
+	n := len(c.buf)
 	c.buf = bytes.TrimSuffix(c.buf, []byte{'\r'})
+	if len(c.buf) > maxRecordBytes {
+		return fmt.Errorf("%w: a record over %d bytes", importer.ErrMalformed, maxRecordBytes)
+	}
+	c.line++
+	c.cr = len(c.buf) < n
 	return nil
 }
 
@@ -101,8 +115,10 @@ func (c *csvReader) readLine() error {
 func (c *csvReader) record() error {
 	c.buf, c.fields = c.buf[:0], c.fields[:0]
 	for {
-		if err := c.readLine(); err != nil {
+		if err := c.readLine(); errors.Is(err, io.EOF) {
 			return err
+		} else if err != nil {
+			return fmt.Errorf("%s: line %d: %w", c.name, c.line+1, err)
 		}
 		if len(c.buf) > 0 {
 			break
@@ -116,9 +132,12 @@ func (c *csvReader) record() error {
 			for {
 				k := bytes.IndexByte(c.buf[j:], '"')
 				if k < 0 {
-					// A quoted line feed: the field goes on in the next
-					// line, where the search resumes.
+					// A quoted line ending, kept: the field goes on in
+					// the next line, where the search resumes.
 					j = len(c.buf)
+					if c.cr {
+						c.buf = append(c.buf, '\r')
+					}
 					c.buf = append(c.buf, '\n')
 					if err := c.readLine(); errors.Is(err, io.EOF) {
 						return fmt.Errorf("%w: %s: line %d: a quoted field is not closed", importer.ErrMalformed, c.name, start)

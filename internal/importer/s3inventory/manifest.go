@@ -12,18 +12,17 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/objfile"
@@ -290,7 +289,9 @@ func openRemoteSource(ctx context.Context, bucket string, o SourceOptions) (*rem
 // holding one, or an s3:// URI of a manifest.json or of the prefix holding
 // it. A local manifest's data files are found beside it (data/NAME, NAME,
 // or ../data/NAME, as S3 Inventory lays out a report's date folder and its
-// data folder); a remote one's are staged by Stage.
+// data folder); a remote one's are staged by Stage. NAME is the file key's
+// last element, by the platform's separators (on Windows a \ too), so no
+// key names a file outside those directories.
 func Load(ctx context.Context, src string, o SourceOptions) (*Inventory, *remoteSource, error) {
 	if isS3(src) {
 		bucket, key, err := splitS3(src)
@@ -326,7 +327,7 @@ func Load(ctx context.Context, src string, o SourceOptions) (*Inventory, *remote
 	}
 	dir := filepath.Dir(p)
 	for i := range inv.Files {
-		base := path.Base(inv.Files[i].Key)
+		base := filepath.Base(inv.Files[i].Key)
 		tried := []string{filepath.Join(dir, "data", base), filepath.Join(dir, base), filepath.Join(dir, "..", "data", base)}
 		for _, c := range tried {
 			if fi, err := os.Stat(c); err == nil && fi.Mode().IsRegular() {
@@ -346,36 +347,22 @@ const stageChunk = 8 << 20
 
 // Stage copies the inventory's data files from S3 into dir, at most
 // parallel at once, each checked against the manifest's size and MD5, and
-// sets their Path.
+// sets their Path (dir/N-NAME, NAME as Load takes it). The first failure
+// stops the rest.
 func (rs *remoteSource) Stage(ctx context.Context, inv *Inventory, dir string, parallel int) error {
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	sem := make(chan struct{}, max(1, parallel))
-	var wg sync.WaitGroup
-	var once sync.Once
-	var first error
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(max(1, parallel))
 	for i := range inv.Files {
 		f := &inv.Files[i]
-		f.Path = filepath.Join(dir, fmt.Sprintf("%06d-%s", i, path.Base(f.Key)))
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-			case <-ctx.Done():
-				return
+		f.Path = filepath.Join(dir, fmt.Sprintf("%06d-%s", i, filepath.Base(f.Key)))
+		g.Go(func() error {
+			if ctx.Err() != nil {
+				return context.Cause(ctx)
 			}
-			defer func() { <-sem }()
-			if err := rs.stageOne(ctx, f); err != nil {
-				once.Do(func() { first = err; cancel(err) })
-			}
-		}()
+			return rs.stageOne(ctx, f)
+		})
 	}
-	wg.Wait()
-	if first != nil {
-		return first
-	}
-	return context.Cause(ctx)
+	return g.Wait()
 }
 
 func (rs *remoteSource) stageOne(ctx context.Context, f *File) error {

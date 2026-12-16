@@ -138,7 +138,6 @@ type run struct {
 	dir      string
 	min, max string
 	rows     int64
-	files    []int // the input files it holds, by index
 }
 
 // sink encodes one sorted run into parts through its own router: the

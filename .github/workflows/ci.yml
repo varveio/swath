@@ -303,6 +303,12 @@ jobs:
         if: needs.changes.outputs.go == 'true' && matrix.shard == 'rest'
         run: *install-duckdb
 
+      # ORC inventories are read by DuckDB's orc extension, a community extension DuckDB downloads
+      # and verifies by signature; with it installed the ORC tests fail instead of skipping too.
+      - name: Install DuckDB's orc extension for the importer tests
+        if: needs.changes.outputs.go == 'true' && matrix.shard == 'rest'
+        run: duckdb -c 'INSTALL orc FROM community; LOAD orc;'
+
       - name: go test -race (shard ${{ matrix.shard }})
         if: needs.changes.outputs.go == 'true'
         env:

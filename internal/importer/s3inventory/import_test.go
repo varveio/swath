@@ -32,6 +32,7 @@ import (
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/s3/s3fake"
 	"github.com/varveio/swath/reader"
 )
@@ -756,6 +757,126 @@ func TestImportParquet(t *testing.T) {
 	}
 }
 
+// needORC is needDuckDB's command line, its orc extension loaded: an ORC
+// inventory is read through it in every mode. Without the extension the
+// test skips, or fails where SWATH_TEST_DUCKDB names the command line.
+func needORC(t *testing.T) string {
+	t.Helper()
+	bin := needDuckDB(t)
+	d, err := importer.FindDuckDB(context.Background(), bin)
+	if err == nil {
+		err = d.CheckORC(context.Background())
+	}
+	if err != nil {
+		if os.Getenv("SWATH_TEST_DUCKDB") != "" {
+			t.Fatalf("duckdb's orc extension: %v", err) // named (CI names it): required
+		}
+		t.Skipf("duckdb's orc extension: %v", err)
+	}
+	return bin
+}
+
+// orcSchema is the ORC inventories' fileSchema, as S3 Inventory writes it.
+const orcSchema = "struct<bucket:string,key:string,version_id:string,is_latest:boolean,is_delete_marker:boolean,size:bigint," +
+	"last_modified_date:timestamp,e_tag:string,storage_class:string>"
+
+// orcInventory is an ORC inventory of testdata/orc's files, as named: a
+// manifest in a new directory, the files in its data/.
+//
+// DuckDB cannot write ORC; the files were written with pyarrow 26.0.1:
+//
+//	import datetime, pyarrow as pa, pyarrow.orc as orc
+//	t = datetime.datetime(2026, 11, 30, 10, 0, 0, 123000)
+//	cols = ["bucket", "key", "version_id", "is_latest", "is_delete_marker", "size", "last_modified_date", "e_tag", "storage_class"]
+//	def write(name, *rows, drop=()):
+//	    rows = [dict(zip(cols, ("src-bucket",) + r + (t,) + e)) for r, e in rows]
+//	    orc.write_table(pa.Table.from_pylist(rows).drop_columns(list(drop)), name)
+//	write("f000.orc", (("a", "v1", True, False, 1), ('"ea"', "STANDARD")), (("b", "v2", True, False, 2), ('"eb2"', "STANDARD")), (("b", "v1", False, False, 3), ('"eb1"', "GLACIER")))
+//	write("f001.orc", (("c", "v1", True, False, 4), ('"ec"', "STANDARD")), (("d", "v2", True, True, None), (None, None)), (("d", "v1", False, False, 5), ('"ed"', "STANDARD")))
+//	write("nosize.orc", (("e", "v1", True, False, 6), ('"ee"', "STANDARD")), drop=["size"])
+func orcInventory(t *testing.T, files ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var list []map[string]any
+	for _, name := range files {
+		b, err := os.ReadFile(filepath.Join("testdata", "orc", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "data", name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		list = append(list, map[string]any{"key": "inv/data/" + name, "size": len(b)})
+	}
+	m, _ := json.Marshal(map[string]any{"sourceBucket": testBucket, "fileFormat": "ORC", "fileSchema": orcSchema, "files": list})
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), m, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// TestImportORC: an ORC inventory is read through duckdb in every mode,
+// its current objects (an old version and a deleted key's entries left
+// out) or every version, its times microseconds, its ETags unquoted.
+func TestImportORC(t *testing.T) {
+	bin := needORC(t)
+	src := orcInventory(t, "f000.orc", "f001.orc")
+	for _, c := range []struct {
+		versions bool
+		want     []string
+	}{
+		{false, []string{"a 1 ea", "b 2 eb2", "c 4 ec"}},
+		{true, []string{"a v1 1 ea", "b v2 2 eb2", "b v1 3 eb1", "c v1 4 ec", "d v2 null null", "d v1 5 ed"}},
+	} {
+		for _, mode := range sortModes {
+			t.Run(fmt.Sprintf("%s/versions=%v", mode, c.versions), func(t *testing.T) {
+				out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: bin, AllVersions: c.versions})
+				if err != nil {
+					t.Fatal(err)
+				}
+				cols := []string{"size", "last_modified", "etag"}
+				if c.versions {
+					cols = append(cols, "version_id")
+				}
+				var got []string
+				for _, r := range scan(t, out, cols...) {
+					v := r.values
+					s := []any{r.key, v["size"], v["etag"]}
+					if c.versions {
+						s = slices.Insert(s, 1, any(v["version_id"]))
+					}
+					got = append(got, strings.TrimSpace(fmt.Sprintln(s...)))
+					if mt := v["last_modified"].Int64(); mt != time.Date(2026, 11, 30, 10, 0, 0, 123_000_000, time.UTC).UnixMicro() {
+						t.Errorf("%s: last_modified %d", r.key, mt)
+					}
+				}
+				if !slices.Equal(got, c.want) || rep.ModeUsed != mode {
+					t.Fatalf("rows %q, mode %s; want %q", got, rep.ModeUsed, c.want)
+				}
+				noScratch(t, out)
+			})
+		}
+	}
+}
+
+// TestORCColumnsDeclared: an ORC file without a column its manifest
+// names fails the import in every mode, also when another file has it.
+func TestORCColumnsDeclared(t *testing.T) {
+	bin := needORC(t)
+	src := orcInventory(t, "f000.orc", "nosize.orc")
+	for _, mode := range sortModes {
+		t.Run(mode, func(t *testing.T) {
+			out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: bin})
+			if err == nil || dataset.Committed(out) {
+				t.Errorf("%v (committed %v, %d rows); want nosize.orc refused", err, dataset.Committed(out), rep.Rows)
+			}
+		})
+	}
+}
+
 // TestOverwrite: a second import into a dataset is refused without
 // --overwrite, and replaces it with.
 func TestOverwrite(t *testing.T) {
@@ -861,6 +982,76 @@ func TestS3(t *testing.T) {
 	o.Remote.Location, o.Out = "s3://out/ds2", "s3://out/ds2"
 	if _, err := Run(context.Background(), o); err == nil {
 		t.Fatal("a corrupt staged file was imported")
+	}
+}
+
+// heldOpener holds each Open until release is closed, then fails it.
+type heldOpener struct {
+	objfile.Opener
+	opened  chan struct{}
+	release chan struct{}
+}
+
+func (h heldOpener) Open(context.Context, string) (objfile.Object, error) {
+	h.opened <- struct{}{}
+	<-h.release
+	return nil, errors.New("gone")
+}
+
+// TestStageBounded: staging runs at most its parallel files at once, and
+// as many goroutines, however many files the report lists.
+func TestStageBounded(t *testing.T) {
+	const files, parallel = 1000, 4
+	inv := &Inventory{Files: make([]File, files)}
+	for i := range inv.Files {
+		inv.Files[i].Key = fmt.Sprintf("inv/data/f%04d.csv.gz", i)
+	}
+	h := heldOpener{opened: make(chan struct{}, files), release: make(chan struct{})}
+	rs := &remoteSource{bucket: "inv", opener: h}
+	before := runtime.NumGoroutine()
+	done := make(chan error, 1)
+	go func() { done <- rs.Stage(context.Background(), inv, t.TempDir(), parallel) }()
+	for range parallel {
+		<-h.opened
+	}
+	n := runtime.NumGoroutine() - before
+	close(h.release)
+	if err := <-done; err == nil {
+		t.Fatal("staging succeeded; every Open failed")
+	}
+	if n > parallel+8 {
+		t.Fatalf("%d goroutines while %d files stage; want about %d", n, parallel, parallel)
+	}
+}
+
+// TestLocalNames: a data file's local name is its key's last element on
+// every platform: a key whose last element holds a Windows separator and
+// .. (S3 allows both) neither finds a file outside the manifest's
+// directory nor stages one outside the staging directory.
+func TestLocalNames(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "report")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "outside.csv.gz"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	key := `inv/data/x\..\..\..\outside.csv.gz`
+	m, _ := json.Marshal(map[string]any{"sourceBucket": testBucket, "fileFormat": "CSV", "fileSchema": currentCols, "files": []map[string]any{{"key": key}}})
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), m, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if inv, _, err := Load(context.Background(), dir, SourceOptions{}); err == nil {
+		t.Fatalf("Load read %s for %s", inv.Files[0].Path, key)
+	}
+	staged := t.TempDir()
+	inv := &Inventory{Files: []File{{Key: key}}}
+	h := heldOpener{opened: make(chan struct{}, 1), release: make(chan struct{})}
+	close(h.release)
+	_ = (&remoteSource{bucket: "inv", opener: h}).Stage(context.Background(), inv, staged, 1)
+	if filepath.Dir(inv.Files[0].Path) != staged {
+		t.Fatalf("%s stages to %s, outside %s", key, inv.Files[0].Path, staged)
 	}
 }
 

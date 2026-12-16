@@ -91,6 +91,7 @@ func TestEntriesChecked(t *testing.T) {
 		{name: "null is_delete_marker of a latest entry", bad: []func([]string){set(vLatest, "true"), set(vMarker, "")}},
 		{name: "is_latest t", bad: []func([]string){set(vLatest, "t")}},
 		{name: "is_latest t of a kept entry", bad: []func([]string){set(vKey, "z"), set(vLatest, "t")}},
+		{name: "is_latest with a long s", bad: []func([]string){set(vLatest, "falſe")}},
 		{name: "is_delete_marker 0", bad: []func([]string){set(vMarker, "0")}},
 		{name: "multipart yes", bad: []func([]string){set(vMultipart, "yes")}},
 		{name: "size not a number", bad: []func([]string){set(vSize, "notanumber")}},
@@ -102,6 +103,7 @@ func TestEntriesChecked(t *testing.T) {
 		{name: "time not a time", bad: []func([]string){set(vTime, "notadate")}},
 		{name: "time without its offset", bad: []func([]string){set(vTime, "2026-11-30T10:00:00")}},
 		{name: "time of February 30th", bad: []func([]string){set(vTime, "2026-02-30T10:00:00Z")}},
+		{name: "time with a decimal comma", bad: []func([]string){set(vTime, "2026-11-30T10:00:00,5Z")}},
 		{name: "time offset +99:00", bad: []func([]string){set(vTime, "2026-11-30T10:00:00+99:00")}},
 		{name: "time offset +24:00", bad: []func([]string){set(vTime, "2026-11-30T10:00:00+24:00")}},
 		{name: "time offset +01:60", bad: []func([]string){set(vTime, "2026-11-30T10:00:00+01:60")}},
@@ -419,6 +421,11 @@ func TestCSVQuoting(t *testing.T) {
 	if err := c.record(); err != nil || len(c.fields) != 3 || string(c.fields[1]) != "a\nb\"c\n\nd" || string(c.fields[2]) != "1" {
 		t.Fatalf("%q, %v", c.fields, err)
 	}
+	// A quoted line ending is the field's as the file has it, \r\n too (as duckdb reads it).
+	c = csvOf(strings.NewReader("\"bucket\",\"a\r\nb\",1\r\n"))
+	if err := c.record(); err != nil || len(c.fields) != 3 || string(c.fields[1]) != "a\r\nb" || string(c.fields[2]) != "1" {
+		t.Fatalf("%q, %v", c.fields, err)
+	}
 	for _, line := range []string{`bucket,ab"cd,1`, `bucket,1,ab"cd`, `"bucket",x"`} {
 		if err := csvOf(strings.NewReader(line + "\n")).record(); !errors.Is(err, importer.ErrMalformed) {
 			t.Errorf("%s: %v; want importer.ErrMalformed", line, err)
@@ -431,6 +438,27 @@ func TestCSVQuoting(t *testing.T) {
 	err := csvOf(&failAfter{strings.NewReader("\"bucket\",\"a\nb"), broken}).record()
 	if !errors.Is(err, broken) || errors.Is(err, importer.ErrMalformed) || !strings.Contains(err.Error(), "f.csv: line 1") {
 		t.Fatalf("a read failing in a quoted field: %v; want it, not importer.ErrMalformed", err)
+	}
+}
+
+// TestLongRecord: a CSV record over maxRecordBytes fails the import in
+// every mode, whole on one line or quoted over many, and the Go reader
+// holds no more of it than that.
+func TestLongRecord(t *testing.T) {
+	for name, class := range map[string]string{"one line": strings.Repeat("S", maxRecordBytes), "quoted lines": strings.Repeat("S\n", maxRecordBytes/2)} {
+		src := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), csvLine(testBucket, "b", "1", "2026-11-30T10:00:00.000Z", "e", class)})
+		for _, mode := range sortModes {
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode)})
+				if err == nil || dataset.Committed(out) || mode == ModeStream && !errors.Is(err, importer.ErrMalformed) {
+					t.Errorf("%v (committed %v); want the record refused (importer.ErrMalformed, when read natively)", err, dataset.Committed(out))
+				}
+			})
+		}
+	}
+	c := csvOf(strings.NewReader(`"bucket","` + strings.Repeat("S", 4*maxRecordBytes)))
+	if err := c.record(); !errors.Is(err, importer.ErrMalformed) || cap(c.buf) > 2*maxRecordBytes {
+		t.Fatalf("%v, %d bytes held; want importer.ErrMalformed, the record not read whole", err, cap(c.buf))
 	}
 }
 
@@ -470,7 +498,7 @@ func TestDuplicateVersionApart(t *testing.T) {
 
 // TestParquetTimeRange: a millisecond time, or an INT96 one, past int64
 // microseconds is refused, not wrapped; a time before or after 1970 is
-// read exactly.
+// read exactly, a nanosecond one to the microsecond at or before it.
 func TestParquetTimeRange(t *testing.T) {
 	conv, err := timeConversion(parquet.Timestamp(parquet.Millisecond).Type(), false)
 	if err != nil {
@@ -484,6 +512,15 @@ func TestParquetTimeRange(t *testing.T) {
 	for _, ms := range []int64{math.MaxInt64/1000 + 1, math.MinInt64/1000 - 1, math.MaxInt64, math.MinInt64} {
 		if got, err := conv(parquet.Int64Value(ms)); !errors.Is(err, importer.ErrMalformed) {
 			t.Errorf("%d ms: %d, %v; want importer.ErrMalformed", ms, got, err)
+		}
+	}
+	ns, err := timeConversion(parquet.Timestamp(parquet.Nanosecond).Type(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n, want := range map[int64]int64{-1500: -2, -1: -1, -1000: -1, 1999: 1, math.MaxInt64: math.MaxInt64 / 1000, math.MinInt64: math.MinInt64/1000 - 1} {
+		if got, err := ns(parquet.Int64Value(n)); err != nil || got != want {
+			t.Errorf("%d ns: %d, %v; want %d", n, got, err, want)
 		}
 	}
 	int96 := func(julianDay uint32, nanos uint64) deprecated.Int96 {
@@ -553,7 +590,9 @@ func TestORCSession(t *testing.T) {
 
 // TestORCTranscodeKeepsEveryEntry: an ORC file is transcoded whole, every
 // entry for the Go side to check and filter, in the session orcSession
-// gives. A fake duckdb records the SQL it is given.
+// gives, spilling to a directory of its own (the stream workers transcode
+// at once, and duckdb before 2.0 corrupts the spill files of another
+// process in its directory). A fake duckdb records the SQL it is given.
 func TestORCTranscodeKeepsEveryEntry(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake duckdb is a shell script")
@@ -571,10 +610,12 @@ func TestORCTranscodeKeepsEveryEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inv.Files[0].Path = filepath.Join(dir, "a.orc")
+	inv.Files[0].Path, inv.Files[1].Path = filepath.Join(dir, "a.orc"), filepath.Join(dir, "b.orc")
 	im := &job{opt: Options{DuckDB: bin}, inv: inv, rules: rules{bucket: testBucket}, scratch: scratch, rep: &Report{}, workers: 6}
-	if _, err := im.openInput(context.Background(), 0); err == nil {
-		t.Fatal("the fake duckdb wrote no file, yet it was opened")
+	for i := range inv.Files {
+		if _, err := im.openInput(context.Background(), i); err == nil {
+			t.Fatal("the fake duckdb wrote no file, yet it was opened")
+		}
 	}
 	b, err := os.ReadFile(stdin)
 	if err != nil {
@@ -592,6 +633,17 @@ func TestORCTranscodeKeepsEveryEntry(t *testing.T) {
 	s := im.orcSession()
 	if want := fmt.Sprintf("SET threads=%d;\nSET memory_limit='%dMB';", s.Threads, s.Memory>>20); !strings.Contains(sql[strings.LastIndex(sql[:i], "SET threads"):], want) {
 		t.Fatalf("the transcode's session is not %q: %s", want, sql)
+	}
+	var spill []string
+	for _, session := range strings.Split(sql, "SET threads=")[1:] {
+		if strings.Contains(session, "COPY") {
+			_, d, _ := strings.Cut(session, "SET temp_directory=")
+			d, _, _ = strings.Cut(d, ";")
+			spill = append(spill, d)
+		}
+	}
+	if len(spill) != 2 || spill[0] == spill[1] {
+		t.Fatalf("the transcodes spill to %q; want a directory each", spill)
 	}
 }
 
@@ -710,6 +762,93 @@ func TestParquetFlagsDeclared(t *testing.T) {
 			out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode)})
 			if err == nil || dataset.Committed(out) {
 				t.Errorf("%v (committed %v); want the missing is_delete_marker refused", err, dataset.Committed(out))
+			}
+		})
+	}
+}
+
+// TestParquetTypesChecked: a Parquet column of another type than its
+// field's (a size of DOUBLE, a flag of VARCHAR or INT32) fails the import
+// in every mode, as the Go reader refuses it: it is never cast.
+func TestParquetTypesChecked(t *testing.T) {
+	type doubleSize struct {
+		Bucket   string  `parquet:"bucket"`
+		Key      string  `parquet:"key"`
+		IsLatest bool    `parquet:"is_latest"`
+		IsMarker bool    `parquet:"is_delete_marker"`
+		Size     float64 `parquet:"size"`
+	}
+	type textFlag struct {
+		Bucket   string `parquet:"bucket"`
+		Key      string `parquet:"key"`
+		IsLatest string `parquet:"is_latest"`
+		IsMarker bool   `parquet:"is_delete_marker"`
+	}
+	type intFlag struct {
+		Bucket   string `parquet:"bucket"`
+		Key      string `parquet:"key"`
+		IsLatest int32  `parquet:"is_latest"`
+		IsMarker bool   `parquet:"is_delete_marker"`
+	}
+	const flags = "message s3.inventory { required binary bucket (STRING); required binary key (STRING); required boolean is_latest; required boolean is_delete_marker; "
+	for _, c := range []struct {
+		name, schema, src string
+	}{
+		{"size 1.5", flags + "required int64 size; }", writeParquetVersions(t, doubleSize{testBucket, "a", true, false, 1.5})},
+		{"is_latest true", flags + "}", writeParquetVersions(t, textFlag{testBucket, "a", "true", false})},
+		{"is_latest 1", flags + "}", writeParquetVersions(t, intFlag{testBucket, "a", 1, false})},
+	} {
+		setFileSchema(t, c.src, c.schema)
+		for _, mode := range sortModes {
+			t.Run(c.name+"/"+mode, func(t *testing.T) {
+				out, rep, err := importInto(t, c.src, Options{Mode: mode, DuckDB: duckdbFor(t, mode)})
+				if err == nil || dataset.Committed(out) {
+					t.Errorf("%v (committed %v, %d rows); want the column's type refused", err, dataset.Committed(out), rep.Rows)
+				}
+			})
+		}
+	}
+}
+
+// setFileSchema replaces the fileSchema of the manifest in dir.
+func setFileSchema(t *testing.T, dir, schema string) {
+	t.Helper()
+	m := filepath.Join(dir, "manifest.json")
+	var man map[string]any
+	if raw, err := os.ReadFile(m); err != nil || json.Unmarshal(raw, &man) != nil {
+		t.Fatalf("%s: %v", m, err)
+	}
+	man["fileSchema"] = schema
+	raw, err := json.Marshal(man)
+	if err == nil {
+		err = os.WriteFile(m, raw, 0o644)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestParquetUndeclaredColumn: a Parquet file's column that its manifest
+// does not name is not read, in every mode, as the SQL path reads only the
+// manifest's: here is_latest, so no entry is left out as an old version,
+// and last_modified_date, so no time is read.
+func TestParquetUndeclaredColumn(t *testing.T) {
+	a, b := pqVer("a"), pqVer("b")
+	a.IsLatest = ptr(true)
+	src := writeParquetVersions(t, a, b)
+	setFileSchema(t, src, "message s3.inventory { required binary bucket (STRING); required binary key (STRING); optional int64 size; }")
+	for _, mode := range sortModes {
+		t.Run(mode, func(t *testing.T) {
+			out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows := scan(t, out, "size", "last_modified")
+			if got := keysOf(rows); !slices.Equal(got, []string{"a", "b"}) {
+				t.Fatalf("keys %q; want a and b", got)
+			}
+			if b := rows[1].values; b["size"].Int64() != 1 || !b["last_modified"].IsNull() {
+				t.Fatalf("b: %v; want its size 1 and no time", b)
 			}
 		})
 	}

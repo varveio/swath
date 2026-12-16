@@ -4,7 +4,6 @@
 package s3inventory
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -83,13 +82,13 @@ func unhex(s []byte, i int) int {
 
 // checkKey refuses a key a dataset cannot hold: empty (KEY-2), not UTF-8
 // (KEY-6), or over MaxKeyBytes.
-func checkKey(k []byte) error {
+func checkKey(k string) error {
 	switch {
 	case len(k) == 0:
 		return fmt.Errorf("%w: empty key", importer.ErrMalformed)
 	case len(k) > MaxKeyBytes:
 		return fmt.Errorf("%w: key of %d bytes (S3's limit is %d): %.64q", importer.ErrMalformed, len(k), MaxKeyBytes, k)
-	case !utf8.Valid(k):
+	case !utf8.ValidString(k):
 		return fmt.Errorf("%w: key is not UTF-8: %.64q", importer.ErrMalformed, k)
 	}
 	return nil
@@ -103,28 +102,20 @@ func stripQuotes(s []byte) []byte {
 	return s
 }
 
-// parseTime reads an inventory time (RFC 3339, as CSV spells it:
-// 2023-12-05T00:52:45.000Z) as UTC epoch microseconds, truncating below a
-// microsecond. The common form is read without allocating.
+// parseTime reads an inventory time, as S3 writes it (RFC 3339:
+// 2023-12-05T00:52:45.000Z, or with an offset of at most 23:59), as UTC
+// epoch microseconds, truncating below a microsecond, without allocating.
+// Any other text is refused, as the SQL path (csvTypes) refuses it.
 func parseTime(b []byte) (int64, error) {
-	if us, ok := fastTime(b); ok {
+	if us, ok := rfc3339(b); ok {
 		return us, nil
 	}
-	t, err := time.Parse(time.RFC3339Nano, string(b))
-	if off := b[max(0, len(b)-5):]; err == nil && b[len(b)-1] != 'Z' && (string(off[:2]) > "23" || string(off[3:]) > "59") {
-		// time.Parse takes an offset's hour 24 and minute 60; RFC 3339,
-		// and so the SQL path (csvTypes), does not.
-		err = errors.New("time zone offset out of range")
-	}
-	if err != nil {
-		return 0, fmt.Errorf("%w: time %.40q: %v", importer.ErrMalformed, b, err)
-	}
-	return t.Unix()*1_000_000 + int64(t.Nanosecond())/1000, nil
+	return 0, fmt.Errorf("%w: time %.40q is not RFC 3339", importer.ErrMalformed, b)
 }
 
-// fastTime parses YYYY-MM-DDTHH:MM:SS[.fraction]Z.
-func fastTime(b []byte) (int64, bool) {
-	if len(b) < 20 || b[4] != '-' || b[7] != '-' || b[10] != 'T' || b[13] != ':' || b[16] != ':' || b[len(b)-1] != 'Z' {
+// rfc3339 parses YYYY-MM-DDTHH:MM:SS[.fraction](Z|+HH:MM|-HH:MM).
+func rfc3339(b []byte) (int64, bool) {
+	if len(b) < 20 || b[4] != '-' || b[7] != '-' || b[10] != 'T' || b[13] != ':' || b[16] != ':' {
 		return 0, false
 	}
 	num := func(s []byte) (int, bool) {
@@ -137,6 +128,21 @@ func fastTime(b []byte) (int64, bool) {
 		}
 		return n, true
 	}
+	end, off := len(b)-1, 0 // the zone's start; its offset east of UTC in seconds
+	if b[end] != 'Z' {
+		end = len(b) - 6
+		if end < 19 || b[end] != '+' && b[end] != '-' || b[end+3] != ':' {
+			return 0, false
+		}
+		oh, ok1 := num(b[end+1 : end+3])
+		om, ok2 := num(b[end+4:])
+		if !ok1 || !ok2 || oh > 23 || om > 59 {
+			return 0, false
+		}
+		if off = (oh*60 + om) * 60; b[end] == '-' {
+			off = -off
+		}
+	}
 	y, ok1 := num(b[0:4])
 	mo, ok2 := num(b[5:7])
 	d, ok3 := num(b[8:10])
@@ -146,7 +152,7 @@ func fastTime(b []byte) (int64, bool) {
 	if !(ok1 && ok2 && ok3 && ok4 && ok5 && ok6) || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 59 {
 		return 0, false
 	}
-	frac := b[19 : len(b)-1]
+	frac := b[19:end]
 	us := 0
 	if len(frac) > 0 {
 		if frac[0] != '.' || len(frac) < 2 {
@@ -169,15 +175,17 @@ func fastTime(b []byte) (int64, bool) {
 	if t.Day() != d { // February 30th and the like
 		return 0, false
 	}
-	return t.Unix()*1_000_000 + int64(us), true
+	return (t.Unix()-int64(off))*1_000_000 + int64(us), true
 }
 
-// parseBool reads an inventory flag: true or false, any case.
+// parseBool reads an inventory flag: true or false, its letters in any
+// case, ASCII only (as SQL's lower reads them: EqualFold alone would take
+// the long s, U+017F, for an s).
 func parseBool(b []byte) (bool, error) {
 	switch {
-	case strings.EqualFold(string(b), "true"):
+	case len(b) == len("true") && strings.EqualFold(string(b), "true"):
 		return true, nil
-	case strings.EqualFold(string(b), "false"):
+	case len(b) == len("false") && strings.EqualFold(string(b), "false"):
 		return false, nil
 	}
 	return false, fmt.Errorf("%w: flag %.20q is neither true nor false", importer.ErrMalformed, b)
@@ -217,7 +225,7 @@ func (r *rules) apply(e *entry, verbatim bool) (bool, error) {
 // normalize checks e and normalizes it in place, the prefix aside, and
 // reports whether it is kept.
 func (r *rules) normalize(e *entry, verbatim bool) (bool, error) {
-	if err := checkKey(unsafe.Slice(unsafe.StringData(e.row.Key), len(e.row.Key))); err != nil {
+	if err := checkKey(e.row.Key); err != nil {
 		return false, err
 	}
 	if !verbatim && e.bucket != "" && r.bucket != "" && e.bucket != r.bucket {

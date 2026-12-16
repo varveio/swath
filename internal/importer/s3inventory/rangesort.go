@@ -4,13 +4,14 @@
 package s3inventory
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -130,7 +131,7 @@ func (im *job) sortByRange(ctx context.Context) ([]*run, *RangeStats, error) {
 			// PARTITION_BY leaves bucket_id out of the files.
 			ranges = append(ranges, keyRange{id, fmt.Sprintf("SELECT * FROM read_parquet(%s, hive_partitioning=false)", importer.List(ps)), ps})
 		}
-		sort.Slice(ranges, func(a, b int) bool { return ranges[a].id < ranges[b].id })
+		slices.SortFunc(ranges, func(a, b keyRange) int { return cmp.Compare(a.id, b.id) })
 	}
 	defer os.RemoveAll(spool)
 	if len(ranges) == 0 { // no row routed: every entry dropped (current objects), an empty dataset
@@ -141,9 +142,6 @@ func (im *job) sortByRange(ctx context.Context) ([]*run, *RangeStats, error) {
 	// encoders read each sorted range back as it lands, while the next
 	// ranges sort.
 	jobs := max(1, min(len(ranges), 4, im.workers/2))
-	if len(ranges) == 1 {
-		jobs = 1
-	}
 	st.SortJobs = jobs
 	each := importer.Session{Threads: max(1, im.workers/jobs), Memory: duckBudget / int64(jobs)}
 	t = time.Now()
@@ -314,8 +312,14 @@ func (im *job) openInput(ctx context.Context, i int) (rowReader, error) {
 		if err != nil {
 			return nil, err
 		}
-		// A column the manifest's schema has and the file lacks is
-		// refused, as the SQL path refuses it, not read as nulls.
+		// The manifest's schema names the columns read, as it names the
+		// SQL path's: one the file has and it lacks is not read, and one
+		// it has and the file lacks is refused, not read as nulls.
+		for c, fi := range rd.field {
+			if fi >= 0 && !im.inv.present[fi] {
+				rd.field[c], rd.seen[fi] = -1, false
+			}
+		}
 		for fi, declared := range im.inv.present {
 			if declared && !rd.seen[fi] {
 				_ = rd.Close()
@@ -328,10 +332,16 @@ func (im *job) openInput(ctx context.Context, i int) (rowReader, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := filepath.Join(im.scratch, fmt.Sprintf("orc-%06d-%d.parquet", i, im.seq.Add(1)))
+	name := fmt.Sprintf("orc-%06d-%d", i, im.seq.Add(1))
+	out := filepath.Join(im.scratch, name+".parquet")
+	// Its own spill directory: the workers transcode at once, and duckdb
+	// before 2.0 corrupts the spill files of another process in its
+	// directory.
+	s := im.orcSession()
+	s.TempName = name
 	// Every entry, none dropped in SQL: the Go side checks and filters
 	// each, and counts them against the rows written.
-	n, err := d.Transcode(ctx, im.orcSession(), sourceSQL(im.inv, []string{f.Path}, false, nil), out)
+	n, err := d.Transcode(ctx, s, sourceSQL(im.inv, []string{f.Path}, false, nil), out)
 	if err != nil {
 		_ = os.Remove(out)
 		return nil, err

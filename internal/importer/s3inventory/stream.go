@@ -98,13 +98,7 @@ func (im *job) stream(ctx context.Context) ([]*run, *StreamStats, error) {
 		drop()
 		return nil, st, err
 	}
-	runs = slices.DeleteFunc(runs, func(r *run) bool {
-		if r != nil && len(r.parts) == 0 {
-			_ = os.RemoveAll(r.dir)
-			return true
-		}
-		return r == nil
-	})
+	runs = nonEmpty(runs)
 	sortRuns(runs)
 	clusters := importer.Overlapping(runs, span)
 	var merged int
@@ -155,12 +149,7 @@ func (im *job) streamFile(ctx context.Context, i, encoders int) (*run, error) {
 		k.abort()
 		return nil, err
 	}
-	r, err := k.close()
-	if err != nil {
-		return nil, err
-	}
-	r.files = []int{i}
-	return r, nil
+	return k.close()
 }
 
 // sortFile reads file i whole, sorts it in memory and encodes it: one
@@ -210,12 +199,7 @@ func (im *job) sortFile(ctx context.Context, i, encoders int) (*run, error) {
 			return nil, err
 		}
 	}
-	r, err := k.close()
-	if err != nil {
-		return nil, err
-	}
-	r.files = []int{i}
-	return r, nil
+	return k.close()
 }
 
 // mergeClusters merges each cluster's runs into one and returns every run
@@ -269,14 +253,12 @@ func (im *job) mergeClusters(ctx context.Context, runs []*run, clusters [][]int)
 func (im *job) merge(ctx context.Context, in []*run, encoders int) (*run, error) {
 	m := &mergeReader{}
 	defer m.Close()
-	var files []int
 	for _, r := range in {
 		pr := &partsReader{rules: &im.rules}
 		for _, p := range r.parts {
 			pr.paths = append(pr.paths, p.Path)
 		}
 		m.in = append(m.in, &mergeInput{rd: pr, at: len(m.in)})
-		files = append(files, r.files...)
 	}
 	k, err := newSink(ctx, im.runDir(), im.schema, im.partSize, encoders)
 	if err != nil {
@@ -286,13 +268,7 @@ func (im *job) merge(ctx context.Context, in []*run, encoders int) (*run, error)
 		k.abort()
 		return nil, err
 	}
-	r, err := k.close()
-	if err != nil {
-		return nil, err
-	}
-	slices.Sort(files)
-	r.files = files
-	return r, nil
+	return k.close()
 }
 
 // partsReader reads a run's parts in order, verbatim.
@@ -426,12 +402,12 @@ func (m *mergeReader) Close() error {
 // file's statistics do not give it. It reads footers only.
 func footerOverlaps(inv *Inventory) (int, bool) {
 	var runs []*run
-	for i, f := range inv.Files {
+	for _, f := range inv.Files {
 		lo, hi, ok := footerRange(f.Path)
 		if !ok {
 			return 0, false
 		}
-		runs = append(runs, &run{min: lo, max: hi, files: []int{i}})
+		runs = append(runs, &run{min: lo, max: hi})
 	}
 	sortRuns(runs)
 	n := 0

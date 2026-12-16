@@ -38,13 +38,15 @@ that check the schema ignore them. Its other columns are dropped and named in th
 - A current-objects import keeps each key's latest version unless it is a delete marker. A report of all
   versions is needed for `--all-versions`; a version or delete-marker entry without its flags fails it. In
   either mode, an empty `IsLatest` or `IsDeleteMarker` in a report that has the field fails the import, as
-  does a Parquet file without a field its manifest names.
+  does a Parquet or ORC file without a field its manifest names, or with a field of another type (a size
+  that is not an integer, a flag that is not a boolean). A column the manifest does not name is not read.
 - `--prefix PREFIX` keeps only the keys that start with PREFIX, in every mode, and the manifest records it as
   the scope. A report configured with a prefix filter holds only its keys, but its `manifest.json` does not
   say so: give the filter as `--prefix` for the dataset to record it.
 - Every entry is checked, also one a current-objects import or `--prefix` leaves out, in every mode. A size
   cannot be negative. A CSV report's values must be as S3 writes them: a size in digits within a 64-bit
-  integer, a valid time in RFC 3339 with its offset (at most 23:59), a flag `true` or `false`.
+  integer, a valid time in RFC 3339 with its offset (at most 23:59), a flag `true` or `false`. A CSV record
+  over 1 MiB (a line, or the lines of a quoted field) fails the import.
 - Keys in a CSV report are percent-decoded once (a literal `+` stays `+`); a malformed escape, a key that is
   not UTF-8, an empty key or one over 1,024 bytes fails the import, as does an entry of another bucket. A key
   listed twice (or a version twice) fails it too: the import never chooses between two entries.
