@@ -5,8 +5,6 @@ package s3inventory
 
 import (
 	"fmt"
-	"io"
-	"os"
 	"strings"
 
 	"github.com/varveio/swath/internal/importer"
@@ -67,7 +65,8 @@ func sourceSQL(inv *Inventory, files []string, gzipped bool, r *rules) string {
 			continue
 		}
 		c := col(i)
-		e, name := "NULLIF("+c+", '')", fields[f].name
+		var e string
+		name := fields[f].name
 		switch k := fields[f].kind; {
 		case f == fKey:
 			name, e = "key", c
@@ -90,13 +89,13 @@ func sourceSQL(inv *Inventory, files []string, gzipped bool, r *rules) string {
 			// Read as it is, as the Go reader reads it: a cast would read
 			// 1.5 as 2, or a TIMESTAMP in the session's time zone.
 			e = c
+		default:
+			e = "NULLIF(" + c + ", '')"
 		}
 		at[f] = "(" + e + ")"
 		switch f {
 		case fLastModified:
 			name = "last_modified"
-		case fSize:
-			name = "size"
 		case fETag:
 			name = "etag"
 		}
@@ -171,18 +170,4 @@ var csvTypes = map[fieldKind]struct{ shape, typ string }{
 // refuseValue refuses column c's value for field name.
 func refuseValue(name, c string) string {
 	return importer.Refuse(importer.Quote(name+" ") + " || " + c)
-}
-
-// gzipped reports whether path starts with the gzip magic.
-func gzipped(path string) (bool, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return false, err
-	}
-	defer f.Close()
-	var m [2]byte
-	if _, err := io.ReadFull(f, m[:]); err != nil {
-		return false, nil
-	}
-	return m[0] == 0x1f && m[1] == 0x8b, nil
 }

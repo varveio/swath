@@ -41,7 +41,7 @@ func needDuckDB(t *testing.T) string {
 // bytes included, written as hex BLOB literals.
 func TestRouteExpr(t *testing.T) {
 	splitters := []string{"\x00", "A", "a'b", "é", "\xff"}
-	e := RouteExpr(splitters)
+	e := routeExpr(splitters)
 	for _, s := range []string{"encode(key) <", `'\x00'::BLOB`, `'\x41'::BLOB`, `'\x61\x27\x62'::BLOB`, `'\xC3\xA9'::BLOB`, `'\xFF'::BLOB`} {
 		if !strings.Contains(strings.ToUpper(e), strings.ToUpper(s)) {
 			t.Fatalf("%s lacks %s", e, s)
@@ -163,7 +163,7 @@ func TestCopyNoRows(t *testing.T) {
 	d.Temp = filepath.Join(dir, "duckdb")
 	s := Session{Threads: 1, Memory: MinMemory}
 	src := "SELECT key FROM (VALUES ('a')) t(key) WHERE false"
-	if byBucket, err := d.Partition(ctx, s, src, []string{"m"}, filepath.Join(dir, "spool")); err != nil || len(byBucket) != 0 {
+	if byBucket, err := d.Partition(ctx, s, src, []string{"m"}, filepath.Join(dir, "spool")); err != nil || slices.ContainsFunc(byBucket, func(f []Copied) bool { return len(f) > 0 }) {
 		t.Fatalf("Partition: %+v, %v", byBucket, err)
 	}
 	if n, err := d.SortTo(ctx, s, src, filepath.Join(dir, "sorted.parquet")); err != nil || n != 0 {

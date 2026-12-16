@@ -11,35 +11,22 @@ import (
 	"io"
 	"os"
 	"strconv"
-	"unsafe"
 
 	"github.com/klauspost/compress/gzip"
 
 	"github.com/varveio/swath/internal/importer"
 )
 
-// batchRows is the entries a reader reads at once, and the rows of a
-// batch the encoders are handed.
-const batchRows = 4096
-
 // maxRecordBytes bounds a CSV record (its quoted line endings counted, its
 // last not), in both paths (read_csv's max_line_size): far past any
 // entry's, a key of MaxKeyBytes percent-encoded being three times as long.
 const maxRecordBytes = 1 << 20
 
-// rowReader reads one input's kept rows in input order. Each Read returns
-// the kept rows of at most batchRows entries, none when it keeps none of
-// them, so its caller can stop between Reads; the rows are its own: their
-// strings view memory the reader never reuses.
-type rowReader interface {
-	Read() ([]Row, error) // io.EOF after the last
-	Close() error
-}
-
 // csvReader reads an S3 Inventory CSV file, gzipped or not: one entry a
 // line, every field in double quotes (RFC 4180, so a quote is doubled),
 // in the manifest's column order. Keys are percent-encoded (RFC 3986) and
-// decoded once (percentDecode).
+// decoded once (percentDecode). Not encoding/csv: it reads a quoted \r\n
+// as \n, where the SQL path's read_csv keeps it.
 type csvReader struct {
 	name   string
 	f      *os.File
@@ -55,21 +42,41 @@ type csvReader struct {
 }
 
 func openCSV(path string, inv *Inventory, r *rules) (*csvReader, error) {
+	gz, err := gzipped(path)
+	if err != nil {
+		return nil, err
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	c := &csvReader{name: path, f: f, inv: inv, rules: r}
-	br := bufio.NewReaderSize(f, 1<<20)
-	if magic, _ := br.Peek(2); len(magic) == 2 && magic[0] == 0x1f && magic[1] == 0x8b {
-		if c.gz, err = gzip.NewReader(br); err != nil {
+	var in io.Reader = f
+	if gz {
+		if c.gz, err = gzip.NewReader(f); err != nil {
 			_ = f.Close()
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
-		br = bufio.NewReaderSize(c.gz, 1<<20)
+		in = c.gz
 	}
-	c.br = br
+	c.br = bufio.NewReaderSize(in, 1<<20)
 	return c, nil
+}
+
+// gzipped reports whether path starts with the gzip magic.
+func gzipped(path string) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	var m [2]byte
+	if _, err := io.ReadFull(f, m[:]); errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return m == [2]byte{0x1f, 0x8b}, nil
 }
 
 func (c *csvReader) Close() error {
@@ -199,11 +206,11 @@ func (c *csvReader) Read() ([]Row, error) {
 		if len(c.fields) != len(c.inv.fieldAt) {
 			return nil, fmt.Errorf("%w: %s: line %d: %d fields, the manifest's schema has %d", importer.ErrMalformed, c.name, c.line, len(c.fields), len(c.inv.fieldAt))
 		}
-		e := entry{hasLatestCol: c.inv.present[fIsLatest], hasMarkerCol: c.inv.present[fIsDeleteMarker], latestNull: true, markerNull: true}
+		e := entry{hasLatestCol: c.inv.present[fIsLatest], hasMarkerCol: c.inv.present[fIsDeleteMarker]}
 		if err := c.fill(&e, &ar); err != nil {
 			return nil, fmt.Errorf("%s: line %d: %w", c.name, c.line, err)
 		}
-		keep, err := c.rules.apply(&e, false)
+		keep, err := c.rules.apply(&e)
 		if err != nil {
 			return nil, fmt.Errorf("%s: line %d: %w", c.name, c.line, err)
 		}
@@ -213,9 +220,6 @@ func (c *csvReader) Read() ([]Row, error) {
 	}
 	return rows, nil
 }
-
-// view is b as a string without a copy, valid while b is.
-func view(b []byte) string { return unsafe.String(unsafe.SliceData(b), len(b)) }
 
 // fill sets e from the record's fields.
 func (c *csvReader) fill(e *entry, ar *arena) error {
@@ -227,17 +231,17 @@ func (c *csvReader) fill(e *entry, ar *arena) error {
 		}
 		switch f {
 		case fKey:
-			k, err := percentDecode(c.dec, v)
-			if err != nil {
-				return err
+			if bytes.IndexByte(v, '%') >= 0 {
+				var err error
+				if c.dec, err = percentDecode(c.dec, v); err != nil {
+					return err
+				}
+				v = c.dec
 			}
-			if len(k) > 0 && &k[0] != &v[0] {
-				c.dec = k
-			}
-			e.row.Key = ar.str(k)
+			e.row.Key = ar.str(v)
 			continue
 		case fBucket:
-			e.bucket = view(v) // compared at once, never kept
+			e.bucket = v // compared at once, never kept
 			continue
 		case fETag:
 			o.ETag = ar.str(stripQuotes(v))
@@ -252,15 +256,15 @@ func (c *csvReader) fill(e *entry, ar *arena) error {
 			o.VersionID = ar.str(v)
 		case fIsLatest:
 			o.IsLatest, err = parseBool(v)
-			e.latestNull = err != nil
+			e.hasLatest = err == nil
 		case fIsDeleteMarker:
 			o.DeleteMarker, err = parseBool(v)
-			e.markerNull = err != nil
+			e.hasMarker = err == nil
 		case fMultipart:
 			o.Multipart, err = parseBool(v)
 			o.HasMultipart = err == nil
 		case fSize:
-			o.Size, err = strconv.ParseInt(view(v), 10, 64)
+			o.Size, err = strconv.ParseInt(string(v), 10, 64)
 			if err != nil {
 				err = fmt.Errorf("%w: size %.24q", importer.ErrMalformed, v)
 			}

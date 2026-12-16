@@ -53,7 +53,7 @@ func TestLocalManifestLimit(t *testing.T) {
 	if err := os.Truncate(p, maxManifestBytes+1); err != nil { // sparse
 		t.Fatal(err)
 	}
-	if _, _, err := Load(context.Background(), p, SourceOptions{}); !errors.Is(err, objfile.ErrTooLarge) {
+	if _, _, err := load(context.Background(), p, SourceOptions{}); !errors.Is(err, objfile.ErrTooLarge) {
 		t.Fatalf("%v; want objfile.ErrTooLarge", err)
 	}
 }

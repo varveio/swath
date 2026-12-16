@@ -132,9 +132,9 @@ func runImport(ctx context.Context, k importer.Kind, args []string, stdout io.Wr
 	case err != nil:
 		return err
 	case len(p.operands) != 1:
-		return seeHelp{usageError{fmt.Errorf("swath %s takes one %s", cmd, k.Help.Operand)}, cmd}
+		return usageError{fmt.Errorf("swath %s takes one %s", cmd, k.Help.Operand)}
 	case c.Out == "":
-		return seeHelp{usageError{fmt.Errorf("swath %s needs -o OUT, a dataset directory or a bucket prefix", cmd)}, cmd}
+		return usageError{fmt.Errorf("swath %s needs -o OUT, a dataset directory or a bucket prefix", cmd)}
 	}
 	if err := t.validate(); err != nil {
 		return usageError{err}

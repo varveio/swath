@@ -4,6 +4,7 @@
 package s3inventory
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -140,6 +141,30 @@ type run struct {
 	rows     int64
 }
 
+// sortRuns orders runs by their first keys.
+func sortRuns(runs []*run) {
+	slices.SortFunc(runs, func(a, b *run) int { return cmp.Or(strings.Compare(a.min, b.min), strings.Compare(a.max, b.max)) })
+}
+
+// nonEmpty drops runs with no parts (a range whose rows the rules all
+// dropped), removing their directories.
+func nonEmpty(runs []*run) []*run {
+	out := runs[:0]
+	for _, r := range runs {
+		if len(r.parts) == 0 {
+			_ = os.RemoveAll(r.dir)
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// runDir is a new run's directory.
+func (im *job) runDir() string {
+	return filepath.Join(im.work, fmt.Sprintf("r%06d", im.seq.Add(1)))
+}
+
 // sink encodes one sorted run into parts through its own router: the
 // parts go to dir, named as the router numbers them, and are renamed into
 // the dataset once every run is placed.
@@ -198,21 +223,27 @@ func (k *sink) abort() {
 	_ = os.RemoveAll(k.dir)
 }
 
-// drain reads every row of rd into k.
-func drain(ctx context.Context, rd rowReader, k *sink) error {
+// encode reads every row of rd, in order, into a new run.
+func (im *job) encode(ctx context.Context, rd rowReader, encoders int) (*run, error) {
+	k, err := newSink(ctx, im.runDir(), im.schema, im.partSize, encoders)
+	if err != nil {
+		return nil, err
+	}
 	for {
-		if err := ctx.Err(); err != nil {
-			return context.Cause(ctx)
+		if ctx.Err() != nil {
+			k.abort()
+			return nil, context.Cause(ctx)
 		}
 		rows, err := rd.Read()
-		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			return err
+		if errors.Is(err, io.EOF) {
+			return k.close()
 		}
-		if err := k.write(rows); err != nil {
-			return err
+		if err == nil {
+			err = k.write(rows)
+		}
+		if err != nil {
+			k.abort()
+			return nil, err
 		}
 	}
 }

@@ -4,7 +4,6 @@
 package s3inventory
 
 import (
-	"cmp"
 	"container/heap"
 	"context"
 	"errors"
@@ -13,12 +12,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
-	"sync"
+	"sync/atomic"
 
 	"github.com/parquet-go/parquet-go"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 )
 
@@ -50,8 +49,9 @@ type StreamStats struct {
 	FooterOverlaps int `json:"footer_overlaps"`
 }
 
-// stream converts every file by the stream path.
-func (im *job) stream(ctx context.Context) ([]*run, *StreamStats, error) {
+// stream converts every file by the stream path. The runs are removed
+// when it fails: auto mode then sorts by range in the same work directory.
+func (im *job) stream(ctx context.Context) (_ []*run, _ *StreamStats, err error) {
 	st := &StreamStats{Files: len(im.inv.Files), FooterOverlaps: -1}
 	if im.inv.Format == FormatParquet {
 		if n, ok := footerOverlaps(im.inv); ok {
@@ -62,7 +62,16 @@ func (im *job) stream(ctx context.Context) ([]*run, *StreamStats, error) {
 		}
 	}
 	runs := make([]*run, len(im.inv.Files))
-	var mu sync.Mutex
+	defer func() {
+		if err != nil {
+			for _, r := range runs {
+				if r != nil {
+					_ = os.RemoveAll(r.dir)
+				}
+			}
+		}
+	}()
+	var inMemory atomic.Int64
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(im.workers)
 	encoders := max(1, im.workers/len(im.inv.Files))
@@ -74,9 +83,7 @@ func (im *job) stream(ctx context.Context) ([]*run, *StreamStats, error) {
 				im.logf("stream: %s: %v; sorting it in memory", im.inv.Files[i].Key, err)
 				r, err = im.sortFile(gctx, i, encoders)
 				if err == nil {
-					mu.Lock()
-					st.SortedInMemory++
-					mu.Unlock()
+					inMemory.Add(1)
 				}
 			}
 			if err != nil {
@@ -86,16 +93,9 @@ func (im *job) stream(ctx context.Context) ([]*run, *StreamStats, error) {
 			return nil
 		})
 	}
-	err := g.Wait()
-	drop := func() {
-		for _, r := range runs {
-			if r != nil {
-				_ = os.RemoveAll(r.dir)
-			}
-		}
-	}
+	err = g.Wait()
+	st.SortedInMemory = int(inMemory.Load())
 	if err != nil {
-		drop()
 		return nil, st, err
 	}
 	runs = nonEmpty(runs)
@@ -105,19 +105,16 @@ func (im *job) stream(ctx context.Context) ([]*run, *StreamStats, error) {
 	for _, c := range clusters {
 		merged += len(c)
 		if len(c) > importer.MaxClusterRuns {
-			drop()
 			return nil, st, &importer.FallbackError{Reason: fmt.Sprintf("%d runs overlap one another (at most %d are merged)", len(c), importer.MaxClusterRuns)}
 		}
 	}
 	if importer.Widespread(merged, len(runs)) {
-		drop()
 		return nil, st, &importer.FallbackError{Reason: fmt.Sprintf("%d of %d runs overlap", merged, len(runs))}
 	}
 	st.Clusters, st.MergedRuns = len(clusters), merged
 	if len(clusters) > 0 {
 		out, err := im.mergeClusters(ctx, runs, clusters)
 		if err != nil {
-			drop()
 			return nil, st, err
 		}
 		runs = out
@@ -129,11 +126,6 @@ func (im *job) stream(ctx context.Context) ([]*run, *StreamStats, error) {
 // span is a run's key range, for importer.Overlapping.
 func span(r *run) (lo, hi string) { return r.min, r.max }
 
-// sortRuns orders runs by their first keys.
-func sortRuns(runs []*run) {
-	slices.SortFunc(runs, func(a, b *run) int { return cmp.Or(strings.Compare(a.min, b.min), strings.Compare(a.max, b.max)) })
-}
-
 // streamFile reads file i in order into a run of its own.
 func (im *job) streamFile(ctx context.Context, i, encoders int) (*run, error) {
 	rd, err := im.openInput(ctx, i)
@@ -141,15 +133,82 @@ func (im *job) streamFile(ctx context.Context, i, encoders int) (*run, error) {
 		return nil, err
 	}
 	defer rd.Close()
-	k, err := newSink(ctx, im.runDir(), im.schema, im.partSize, encoders)
+	return im.encode(ctx, rd, encoders)
+}
+
+// openInput opens input file i: CSV and Parquet natively, ORC through
+// duckdb (written in its order to a staged Parquet file, its row count
+// checked on reading back).
+func (im *job) openInput(ctx context.Context, i int) (rowReader, error) {
+	f := im.inv.Files[i]
+	switch im.inv.Format {
+	case FormatCSV:
+		return openCSV(f.Path, im.inv, &im.rules)
+	case FormatParquet:
+		return openParquet(f.Path, parquetInventory, &im.rules, &im.inv.present)
+	case FormatORC:
+		return im.openORC(ctx, i)
+	}
+	return nil, fmt.Errorf("%s: format %s", f.Path, im.inv.Format)
+}
+
+// openORC transcodes ORC input file i through duckdb to a staged Parquet
+// file and opens it.
+func (im *job) openORC(ctx context.Context, i int) (rowReader, error) {
+	d, err := im.duckdb(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if err := drain(ctx, rd, k); err != nil {
-		k.abort()
+	name := fmt.Sprintf("orc-%06d-%d", i, im.seq.Add(1))
+	out := filepath.Join(im.scratch, name+".parquet")
+	// Its own spill directory: the workers transcode at once, and duckdb
+	// before 2.0 corrupts the spill files of another process in its
+	// directory.
+	s := im.orcSession()
+	s.TempName = name
+	// Every entry, none dropped in SQL: the Go side checks and filters
+	// each, and counts them against the rows written.
+	n, err := d.Transcode(ctx, s, sourceSQL(im.inv, []string{im.inv.Files[i].Path}, false, nil), out)
+	if err != nil {
+		_ = os.Remove(out)
 		return nil, err
 	}
-	return k.close()
+	rd, err := openParquet(out, parquetStaged, &im.rules, nil)
+	if err != nil {
+		_ = os.Remove(out)
+		return nil, err
+	}
+	return &stagedReader{parquetReader: rd, path: out, want: n}, nil
+}
+
+// orcSession is an ORC file's transcode: the stream path's workers read
+// up to one file each at once, so each takes its share of the workers'
+// threads and of duckBudget.
+func (im *job) orcSession() importer.Session {
+	par := max(1, min(im.workers, len(im.inv.Files)))
+	return importer.Session{Threads: max(1, im.workers/par), Memory: max(importer.MinMemory, duckBudget/int64(par))}
+}
+
+// stagedReader is a staged file's reader: it checks the rows read are
+// the rows duckdb wrote, and removes the file when closed.
+type stagedReader struct {
+	*parquetReader
+	path string
+	want int64
+}
+
+func (s *stagedReader) Read() ([]Row, error) {
+	rows, err := s.parquetReader.Read()
+	if errors.Is(err, io.EOF) && s.row != s.want {
+		return nil, &dataset.InvariantError{Reason: fmt.Sprintf("duckdb wrote %d rows to %s, %d were read back", s.want, s.path, s.row)}
+	}
+	return rows, err
+}
+
+func (s *stagedReader) Close() error {
+	err := s.parquetReader.Close()
+	_ = os.Remove(s.path)
+	return err
 }
 
 // sortFile reads file i whole, sorts it in memory and encodes it: one
@@ -260,15 +319,7 @@ func (im *job) merge(ctx context.Context, in []*run, encoders int) (*run, error)
 		}
 		m.in = append(m.in, &mergeInput{rd: pr, at: len(m.in)})
 	}
-	k, err := newSink(ctx, im.runDir(), im.schema, im.partSize, encoders)
-	if err != nil {
-		return nil, err
-	}
-	if err := drain(ctx, m, k); err != nil {
-		k.abort()
-		return nil, err
-	}
-	return k.close()
+	return im.encode(ctx, m, encoders)
 }
 
 // partsReader reads a run's parts in order, verbatim.
@@ -284,7 +335,7 @@ func (p *partsReader) Read() ([]Row, error) {
 			if len(p.paths) == 0 {
 				return nil, io.EOF
 			}
-			r, err := openParquet(p.paths[0], parquetPart, p.rules)
+			r, err := openParquet(p.paths[0], parquetPart, p.rules, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -452,9 +503,4 @@ func footerRange(path string) (lo, hi string, ok bool) {
 		first = false
 	}
 	return lo, hi, !first
-}
-
-// runDir is a new run's directory.
-func (im *job) runDir() string {
-	return filepath.Join(im.work, fmt.Sprintf("r%06d", im.seq.Add(1)))
 }

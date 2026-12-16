@@ -45,8 +45,8 @@ const (
 	ModeRange  = "range"
 )
 
-// Modes are the modes Options.Mode takes.
-var Modes = []string{ModeAuto, ModeStream, ModeRange}
+// modes are the modes Options.Mode takes.
+var modes = []string{ModeAuto, ModeStream, ModeRange}
 
 // Options configure an import: the shared ones (importer.Common: the
 // output, the dataset's scope, workers, part size, progress) and the
@@ -120,6 +120,10 @@ func (im *job) logf(format string, a ...any) {
 	im.opt.Log(fmt.Sprintf(format, a...))
 }
 
+// errNoVersions refuses --all-versions of an inventory of current
+// versions only.
+var errNoVersions = errors.New("--all-versions needs an inventory of all versions (version_id, is_latest and is_delete_marker columns)")
+
 // Run imports opt.Source into opt.Out. The report accounts as far as the
 // import got, also when it fails.
 func Run(ctx context.Context, opt Options) (*Report, error) {
@@ -149,12 +153,16 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	if im.partSize == 0 {
 		im.partSize = parquetout.DefaultPartSize
 	}
-	inv, rs, err := Load(ctx, opt.Source, opt.Read)
+	inv, rs, err := load(ctx, opt.Source, opt.Read)
 	if err != nil {
 		return rep, err
 	}
 	im.inv = inv
-	rep.Manifest, rep.Format, rep.Bucket, rep.Files, rep.InputBytes = inv.Manifest, inv.Format, inv.Bucket, len(inv.Files), inv.Bytes()
+	rep.Manifest = inv.Manifest
+	rep.Format = inv.Format
+	rep.Bucket = inv.Bucket
+	rep.Files = len(inv.Files)
+	rep.InputBytes = inv.Bytes()
 	if !inv.Created.IsZero() {
 		rep.InventoryTaken = inv.Created.Format(time.RFC3339Nano)
 	}
@@ -193,8 +201,13 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	if err != nil {
 		return rep, err
 	}
-	rep.Replaced, rep.Rows, rep.Parts, rep.ParquetBytes, rep.ObjectBytes = pub.Replaced, pub.Rows, pub.Parts, pub.ParquetBytes, pub.ObjectBytes
-	rep.Cuts, rep.Timings.PublishMs = pub.Cuts, pub.PublishMs
+	rep.Replaced = pub.Replaced
+	rep.Rows = pub.Rows
+	rep.Parts = pub.Parts
+	rep.ParquetBytes = pub.ParquetBytes
+	rep.ObjectBytes = pub.ObjectBytes
+	rep.Cuts = pub.Cuts
+	rep.Timings.PublishMs = pub.PublishMs
 	return rep, nil
 }
 
@@ -202,8 +215,8 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 // the kind does not read, before anything is read.
 func (opt *Options) check() error {
 	switch {
-	case !slices.Contains(Modes, opt.Mode):
-		return fmt.Errorf("--mode %q: want one of %s", opt.Mode, strings.Join(Modes, ", "))
+	case !slices.Contains(modes, opt.Mode):
+		return fmt.Errorf("--mode %q: want one of %s", opt.Mode, strings.Join(modes, ", "))
 	case opt.Workers < 0, opt.PartSize < 0:
 		return errors.New("--workers and --part-size cannot be negative")
 	case opt.SeedFrom != "" && opt.Mode == ModeStream:
@@ -219,6 +232,29 @@ func (opt *Options) check() error {
 		return errors.New("--anonymous, --s3-region, --s3-profile and --endpoint-url are for an s3:// SOURCE")
 	}
 	return nil
+}
+
+// duckdb finds the duckdb command line once, safe for concurrent callers
+// (e.g. parallel ORC workers in stream mode).
+func (im *job) duckdb(ctx context.Context) (*importer.Duck, error) {
+	im.duckMu.Lock()
+	defer im.duckMu.Unlock()
+	if im.duck != nil {
+		return im.duck, nil
+	}
+	d, err := importer.FindDuckDB(ctx, im.opt.DuckDB)
+	if err != nil {
+		return nil, err
+	}
+	d.Temp = filepath.Join(im.scratch, "duckdb")
+	if im.inv.Format == FormatORC {
+		if err := d.CheckORC(ctx); err != nil {
+			return nil, err
+		}
+	}
+	im.duck = d
+	im.rep.DuckDB = &importer.DuckDBInfo{Path: d.Path, Version: d.Version}
+	return d, nil
 }
 
 // convert runs the mode asked for: auto streams and, when streaming cannot
@@ -308,5 +344,5 @@ func (im *job) stage(ctx context.Context, rs *remoteSource) error {
 		return err
 	}
 	im.logf("staging %d files (%d bytes) from s3://%s", len(im.inv.Files), im.inv.Bytes(), rs.bucket)
-	return rs.Stage(ctx, im.inv, dir, min(16, max(4, im.workers)))
+	return rs.stage(ctx, im.inv, dir, min(16, max(4, im.workers)))
 }

@@ -57,7 +57,7 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 		Usage: "an S3-compatible endpoint for an s3:// SOURCE (path-style)"})
 
 	g := cli.GroupPerformance
-	cli.Define(f, cli.Flag{Name: "mode", Value: cli.Text(&o.Mode), Metavar: strings.Join(Modes, "|"), Default: ModeAuto, Group: g,
+	cli.Define(f, cli.Flag{Name: "mode", Value: cli.Text(&o.Mode), Metavar: strings.Join(modes, "|"), Default: ModeAuto, Group: g,
 		Usage: "how rows are put in order: auto streams, and sorts by range when it must",
 		Long: "stream reads every file at once and repairs local disorder (a file out of order, files overlapping at a seam); it fails where disorder is widespread, which auto then sorts by range. " +
 			"range sorts with duckdb in key ranges. ORC is read through duckdb in every mode."})

@@ -38,17 +38,10 @@ func (a *arena) str(b []byte) string {
 // percentDecode decodes an S3 Inventory CSV key once: RFC 3986
 // percent-decoding, so %2B is '+' and a literal '+' stays '+' (it is not a
 // form's space). A '%' not followed by two hex digits is refused. dst is
-// reused for the result; s itself is returned when it holds no '%'.
+// reused for the result.
 func percentDecode(dst, s []byte) ([]byte, error) {
-	i := 0
-	for i < len(s) && s[i] != '%' {
-		i++
-	}
-	if i == len(s) {
-		return s, nil
-	}
-	dst = append(dst[:0], s[:i]...)
-	for ; i < len(s); i++ {
+	dst = dst[:0]
+	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if c != '%' {
 			dst = append(dst, c)
@@ -105,7 +98,8 @@ func stripQuotes(s []byte) []byte {
 // parseTime reads an inventory time, as S3 writes it (RFC 3339:
 // 2023-12-05T00:52:45.000Z, or with an offset of at most 23:59), as UTC
 // epoch microseconds, truncating below a microsecond, without allocating.
-// Any other text is refused, as the SQL path (csvTypes) refuses it.
+// Any other text is refused, as the SQL path (csvTypes) refuses it. Not
+// time.Parse: it also reads a decimal comma (00:52:45,000Z).
 func parseTime(b []byte) (int64, error) {
 	if us, ok := rfc3339(b); ok {
 		return us, nil
@@ -192,12 +186,12 @@ func parseBool(b []byte) (bool, error) {
 }
 
 // entry is one inventory entry as read, before the rules (rules.apply):
-// its row, its bucket, and whether its flags were null.
+// its row, its bucket, and whether its flags were read (not null).
 type entry struct {
 	row          Row
-	bucket       string
-	latestNull   bool
-	markerNull   bool
+	bucket       []byte
+	hasLatest    bool
+	hasMarker    bool
 	hasLatestCol bool
 	hasMarkerCol bool
 }
@@ -207,28 +201,21 @@ type entry struct {
 // inventory has them, a current-objects import keeping only latest
 // non-delete-marker entries, a versions import requiring both flags and
 // nulling a delete marker's size, and only keys under the prefix (--prefix)
-// kept. Every entry is checked, also one outside the prefix. Verbatim rows
-// (a dataset part's, read back) are only checked.
+// kept. Every entry is checked, also one outside the prefix.
 type rules struct {
 	bucket   string
 	prefix   string
 	versions bool
 }
 
-// apply normalizes e in place and reports whether it is kept: checked as
-// every entry is, then left out when its key is not under the prefix.
-func (r *rules) apply(e *entry, verbatim bool) (bool, error) {
-	keep, err := r.normalize(e, verbatim)
-	return keep && strings.HasPrefix(e.row.Key, r.prefix), err
-}
-
-// normalize checks e and normalizes it in place, the prefix aside, and
-// reports whether it is kept.
-func (r *rules) normalize(e *entry, verbatim bool) (bool, error) {
+// apply checks e, normalizes it in place and reports whether it is kept:
+// checked as every entry is, then left out when its key is not under the
+// prefix.
+func (r *rules) apply(e *entry) (bool, error) {
 	if err := checkKey(e.row.Key); err != nil {
 		return false, err
 	}
-	if !verbatim && e.bucket != "" && r.bucket != "" && e.bucket != r.bucket {
+	if len(e.bucket) > 0 && r.bucket != "" && string(e.bucket) != r.bucket {
 		return false, fmt.Errorf("%w: key %.64q is listed in bucket %q, the inventory's is %q", importer.ErrMalformed, e.row.Key, e.bucket, r.bucket)
 	}
 	o := &e.row.Data
@@ -237,24 +224,24 @@ func (r *rules) normalize(e *entry, verbatim bool) (bool, error) {
 	}
 	if !r.versions {
 		switch {
-		case e.hasLatestCol && e.latestNull:
+		case e.hasLatestCol && !e.hasLatest:
 			return false, fmt.Errorf("%w: key %.64q: is_latest is null", importer.ErrMalformed, e.row.Key)
-		case e.hasMarkerCol && e.markerNull:
+		case e.hasMarkerCol && !e.hasMarker:
 			return false, fmt.Errorf("%w: key %.64q: is_delete_marker is null", importer.ErrMalformed, e.row.Key)
 		case e.hasLatestCol && !o.IsLatest, e.hasMarkerCol && o.DeleteMarker:
 			return false, nil
 		}
 		o.VersionID, o.IsLatest, o.DeleteMarker = "", false, false
-		return true, nil
+		return strings.HasPrefix(e.row.Key, r.prefix), nil
 	}
 	switch {
-	case !e.hasLatestCol || e.latestNull:
+	case !e.hasLatest:
 		return false, fmt.Errorf("%w: key %.64q: is_latest is null", importer.ErrMalformed, e.row.Key)
-	case !e.hasMarkerCol || e.markerNull:
+	case !e.hasMarker:
 		return false, fmt.Errorf("%w: key %.64q: is_delete_marker is null", importer.ErrMalformed, e.row.Key)
 	}
 	if o.DeleteMarker {
 		o.Size, o.HasSize = 0, false // a delete marker has no size, whatever the inventory says
 	}
-	return true, nil
+	return strings.HasPrefix(e.row.Key, r.prefix), nil
 }

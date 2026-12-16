@@ -204,7 +204,7 @@ func TestRepeatedKey(t *testing.T) {
 	csvSrc := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("b", 1), cur("b", 2), cur("c", 1)})
 	pqSrc := writeParquetInventory(t, t.TempDir(), []string{"a", "b", "b", "c"})
 	for name, src := range map[string]string{"CSV": csvSrc, "Parquet": pqSrc} {
-		for _, mode := range Modes {
+		for _, mode := range modes {
 			t.Run(name+"/"+mode, func(t *testing.T) {
 				out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode)})
 				var oe *importer.OrderError
@@ -500,26 +500,26 @@ func TestDuplicateVersionApart(t *testing.T) {
 // microseconds is refused, not wrapped; a time before or after 1970 is
 // read exactly, a nanosecond one to the microsecond at or before it.
 func TestParquetTimeRange(t *testing.T) {
-	conv, err := timeConversion(parquet.Timestamp(parquet.Millisecond).Type(), false)
+	conv, err := timeUnitOf(parquet.Timestamp(parquet.Millisecond).Type(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for ms, want := range map[int64]int64{-1500: -1_500_000, 1764496800123: 1764496800123000, math.MaxInt64 / 1000: math.MaxInt64 / 1000 * 1000} {
-		if got, err := conv(parquet.Int64Value(ms)); err != nil || got != want {
+		if got, err := conv.micros(parquet.Int64Value(ms)); err != nil || got != want {
 			t.Errorf("%d ms: %d, %v; want %d", ms, got, err, want)
 		}
 	}
 	for _, ms := range []int64{math.MaxInt64/1000 + 1, math.MinInt64/1000 - 1, math.MaxInt64, math.MinInt64} {
-		if got, err := conv(parquet.Int64Value(ms)); !errors.Is(err, importer.ErrMalformed) {
+		if got, err := conv.micros(parquet.Int64Value(ms)); !errors.Is(err, importer.ErrMalformed) {
 			t.Errorf("%d ms: %d, %v; want importer.ErrMalformed", ms, got, err)
 		}
 	}
-	ns, err := timeConversion(parquet.Timestamp(parquet.Nanosecond).Type(), false)
+	ns, err := timeUnitOf(parquet.Timestamp(parquet.Nanosecond).Type(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for n, want := range map[int64]int64{-1500: -2, -1: -1, -1000: -1, 1999: 1, math.MaxInt64: math.MaxInt64 / 1000, math.MinInt64: math.MinInt64/1000 - 1} {
-		if got, err := ns(parquet.Int64Value(n)); err != nil || got != want {
+		if got, err := ns.micros(parquet.Int64Value(n)); err != nil || got != want {
 			t.Errorf("%d ns: %d, %v; want %d", n, got, err, want)
 		}
 	}
@@ -717,7 +717,7 @@ func TestReadBounded(t *testing.T) {
 	}
 	r := &rules{bucket: testBucket, prefix: "p/"}
 	for _, src := range []string{writeInventory(t, t.TempDir(), currentCols, lines), writeParquetInventory(t, t.TempDir(), keys)} {
-		inv, _, err := Load(context.Background(), src, SourceOptions{})
+		inv, _, err := load(context.Background(), src, SourceOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}

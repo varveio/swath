@@ -8,7 +8,6 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -62,7 +61,7 @@ type File struct {
 	Size int64  // as the manifest gives it (0 when absent)
 	MD5  string // MD5checksum, lowercase hex ("" when absent)
 	// Path is the local file read: found beside a local manifest, or
-	// staged from S3 (Stage).
+	// staged from S3 (remoteSource.stage).
 	Path string
 }
 
@@ -285,14 +284,14 @@ func openRemoteSource(ctx context.Context, bucket string, o SourceOptions) (*rem
 	return &remoteSource{bucket: bucket, opener: objs3.New(client, bucket)}, nil
 }
 
-// Load reads the manifest src names: a local manifest.json, a directory
+// load reads the manifest src names: a local manifest.json, a directory
 // holding one, or an s3:// URI of a manifest.json or of the prefix holding
 // it. A local manifest's data files are found beside it (data/NAME, NAME,
 // or ../data/NAME, as S3 Inventory lays out a report's date folder and its
-// data folder); a remote one's are staged by Stage. NAME is the file key's
+// data folder); a remote one's are staged by remoteSource.stage. NAME is the file key's
 // last element, by the platform's separators (on Windows a \ too), so no
 // key names a file outside those directories.
-func Load(ctx context.Context, src string, o SourceOptions) (*Inventory, *remoteSource, error) {
+func load(ctx context.Context, src string, o SourceOptions) (*Inventory, *remoteSource, error) {
 	if isS3(src) {
 		bucket, key, err := splitS3(src)
 		if err != nil {
@@ -345,11 +344,11 @@ func Load(ctx context.Context, src string, o SourceOptions) (*Inventory, *remote
 // stageChunk is the bytes of one ranged read when staging a file.
 const stageChunk = 8 << 20
 
-// Stage copies the inventory's data files from S3 into dir, at most
+// stage copies the inventory's data files from S3 into dir, at most
 // parallel at once, each checked against the manifest's size and MD5, and
-// sets their Path (dir/N-NAME, NAME as Load takes it). The first failure
+// sets their Path (dir/N-NAME, NAME as load takes it). The first failure
 // stops the rest.
-func (rs *remoteSource) Stage(ctx context.Context, inv *Inventory, dir string, parallel int) error {
+func (rs *remoteSource) stage(ctx context.Context, inv *Inventory, dir string, parallel int) error {
 	g, ctx := errgroup.WithContext(ctx)
 	g.SetLimit(max(1, parallel))
 	for i := range inv.Files {
@@ -392,7 +391,3 @@ func (rs *remoteSource) stageOne(ctx context.Context, f *File) error {
 	}
 	return nil
 }
-
-// errNoVersions refuses --all-versions of an inventory of current
-// versions only.
-var errNoVersions = errors.New("--all-versions needs an inventory of all versions (version_id, is_latest and is_delete_marker columns)")

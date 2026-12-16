@@ -1010,7 +1010,7 @@ func TestStageBounded(t *testing.T) {
 	rs := &remoteSource{bucket: "inv", opener: h}
 	before := runtime.NumGoroutine()
 	done := make(chan error, 1)
-	go func() { done <- rs.Stage(context.Background(), inv, t.TempDir(), parallel) }()
+	go func() { done <- rs.stage(context.Background(), inv, t.TempDir(), parallel) }()
 	for range parallel {
 		<-h.opened
 	}
@@ -1042,14 +1042,14 @@ func TestLocalNames(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), m, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if inv, _, err := Load(context.Background(), dir, SourceOptions{}); err == nil {
-		t.Fatalf("Load read %s for %s", inv.Files[0].Path, key)
+	if inv, _, err := load(context.Background(), dir, SourceOptions{}); err == nil {
+		t.Fatalf("load read %s for %s", inv.Files[0].Path, key)
 	}
 	staged := t.TempDir()
 	inv := &Inventory{Files: []File{{Key: key}}}
 	h := heldOpener{opened: make(chan struct{}, 1), release: make(chan struct{})}
 	close(h.release)
-	_ = (&remoteSource{bucket: "inv", opener: h}).Stage(context.Background(), inv, staged, 1)
+	_ = (&remoteSource{bucket: "inv", opener: h}).stage(context.Background(), inv, staged, 1)
 	if filepath.Dir(inv.Files[0].Path) != staged {
 		t.Fatalf("%s stages to %s, outside %s", key, inv.Files[0].Path, staged)
 	}
@@ -1061,7 +1061,7 @@ func TestLocalNames(t *testing.T) {
 // refused.
 func TestEmptyInventory(t *testing.T) {
 	src := writeInventory(t, t.TempDir(), currentCols)
-	for _, mode := range Modes {
+	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
 			// A duckdb that is not there: the range mode has nothing
 			// to sort.

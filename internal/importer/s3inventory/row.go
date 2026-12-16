@@ -40,6 +40,19 @@ type Object struct {
 // Row is one imported entry.
 type Row = schema.Row[Object]
 
+// batchRows is the entries a reader reads at once, and the rows of a
+// batch the encoders are handed.
+const batchRows = 4096
+
+// rowReader reads one input's kept rows in input order. Each Read returns
+// the kept rows of at most batchRows entries, none when it keeps none of
+// them, so its caller can stop between Reads; the rows are its own: their
+// strings view memory the reader never reuses.
+type rowReader interface {
+	Read() ([]Row, error) // io.EOF after the last
+	Close() error
+}
+
 // The inventory's fields, by the canonical (snake_case) names S3 Inventory
 // gives them in Parquet and ORC; CSV spells them in CamelCase (fieldOf).
 const (
@@ -75,52 +88,60 @@ const (
 	kindBool
 )
 
-// fieldSpec is an inventory field: its canonical input name, the names a
-// file may give it (compacted: lowercase without '_' or ' '), and its
-// kind.
+// fieldSpec is an inventory field: its canonical input name and its kind.
 type fieldSpec struct {
-	name    string
-	aliases []string
-	kind    fieldKind
+	name string
+	kind fieldKind
 }
 
 var fields = [nFields]fieldSpec{
-	fBucket:            {name: "bucket", aliases: []string{"bucket"}},
-	fKey:               {name: "key", aliases: []string{"key"}},
-	fVersionID:         {name: "version_id", aliases: []string{"versionid"}},
-	fIsLatest:          {name: "is_latest", aliases: []string{"islatest"}, kind: kindBool},
-	fIsDeleteMarker:    {name: "is_delete_marker", aliases: []string{"isdeletemarker"}, kind: kindBool},
-	fSize:              {name: "size", aliases: []string{"size"}, kind: kindInt},
-	fLastModified:      {name: "last_modified_date", aliases: []string{"lastmodifieddate", "lastmodified"}, kind: kindTime},
-	fETag:              {name: "e_tag", aliases: []string{"etag"}},
-	fStorageClass:      {name: "storage_class", aliases: []string{"storageclass"}},
-	fMultipart:         {name: "is_multipart_uploaded", aliases: []string{"ismultipartuploaded"}, kind: kindBool},
-	fReplication:       {name: "replication_status", aliases: []string{"replicationstatus"}},
-	fEncryption:        {name: "encryption_status", aliases: []string{"encryptionstatus"}},
-	fRetainUntil:       {name: "object_lock_retain_until_date", aliases: []string{"objectlockretainuntildate"}, kind: kindTime},
-	fLockMode:          {name: "object_lock_mode", aliases: []string{"objectlockmode"}},
-	fLegalHold:         {name: "object_lock_legal_hold_status", aliases: []string{"objectlocklegalholdstatus"}},
-	fTiering:           {name: "intelligent_tiering_access_tier", aliases: []string{"intelligenttieringaccesstier"}},
-	fBucketKey:         {name: "bucket_key_status", aliases: []string{"bucketkeystatus"}},
-	fChecksumAlgorithm: {name: "checksum_algorithm", aliases: []string{"checksumalgorithm"}},
-	fTieringRefDate:    {name: "intelligent_tiering_reference_date", aliases: []string{"intelligenttieringreferencedate"}, kind: kindTime},
+	fBucket:            {name: "bucket"},
+	fKey:               {name: "key"},
+	fVersionID:         {name: "version_id"},
+	fIsLatest:          {name: "is_latest", kind: kindBool},
+	fIsDeleteMarker:    {name: "is_delete_marker", kind: kindBool},
+	fSize:              {name: "size", kind: kindInt},
+	fLastModified:      {name: "last_modified_date", kind: kindTime},
+	fETag:              {name: "e_tag"},
+	fStorageClass:      {name: "storage_class"},
+	fMultipart:         {name: "is_multipart_uploaded", kind: kindBool},
+	fReplication:       {name: "replication_status"},
+	fEncryption:        {name: "encryption_status"},
+	fRetainUntil:       {name: "object_lock_retain_until_date", kind: kindTime},
+	fLockMode:          {name: "object_lock_mode"},
+	fLegalHold:         {name: "object_lock_legal_hold_status"},
+	fTiering:           {name: "intelligent_tiering_access_tier"},
+	fBucketKey:         {name: "bucket_key_status"},
+	fChecksumAlgorithm: {name: "checksum_algorithm"},
+	fTieringRefDate:    {name: "intelligent_tiering_reference_date", kind: kindTime},
 }
 
-// compact is a column name as fieldOf compares it.
+// compact is a column name as fieldOf compares it: lowercase without
+// '_', ' ' or '-'.
 func compact(name string) string {
-	return strings.NewReplacer("_", "", " ", "", "-", "").Replace(strings.ToLower(strings.TrimSpace(name)))
+	return compactor.Replace(strings.ToLower(strings.TrimSpace(name)))
 }
+
+var compactor = strings.NewReplacer("_", "", " ", "", "-", "")
+
+// fieldByName is each field by its compacted names: its canonical name's,
+// and for last_modified_date the output column's (last_modified; the
+// others' output columns compact as their fields' names do).
+var fieldByName = func() map[string]int {
+	m := map[string]int{compact("last_modified"): fLastModified}
+	for i, f := range fields {
+		m[compact(f.name)] = i
+	}
+	return m
+}()
 
 // fieldOf is the field a column name names: an inventory's (snake_case in
 // Parquet and ORC, CamelCase in CSV: LastModifiedDate, ETag) or an output
 // column's (last_modified, etag), which a dataset part and the DuckDB
 // runner's staged files carry. -1 for any other column, which is dropped.
 func fieldOf(name string) int {
-	c := compact(name)
-	for i, f := range fields {
-		if slices.Contains(f.aliases, c) {
-			return i
-		}
+	if i, ok := fieldByName[compact(name)]; ok {
+		return i
 	}
 	return -1
 }

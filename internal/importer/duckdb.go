@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,7 +48,7 @@ func FindDuckDB(ctx context.Context, bin string) (*Duck, error) {
 	}
 	path, err := exec.LookPath(bin)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s not found (install DuckDB %d.%d or later, or give --duckdb PATH): %v", ErrDuckDB, bin, minDuckDB[0], minDuckDB[1], err)
+		return nil, fmt.Errorf("%w: %s not found (install DuckDB %d.%d or later, or give --duckdb PATH): %w", ErrDuckDB, bin, minDuckDB[0], minDuckDB[1], err)
 	}
 	vctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -58,7 +59,7 @@ func FindDuckDB(ctx context.Context, bin string) (*Duck, error) {
 		return nil, context.Cause(ctx)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s --version: %v", ErrDuckDB, path, err)
+		return nil, fmt.Errorf("%w: %s --version: %w", ErrDuckDB, path, err)
 	}
 	m := versionRE.FindStringSubmatch(string(out))
 	if m == nil {
@@ -138,7 +139,7 @@ func (d *Duck) Run(ctx context.Context, s Session, sql string) ([]byte, error) {
 			what, _, _ = strings.Cut(what, "\n")
 			return nil, fmt.Errorf("%w: %s", ErrMalformed, what)
 		}
-		return nil, fmt.Errorf("%w: %v: %s", ErrDuckDB, err, msg)
+		return nil, fmt.Errorf("%w: %w: %s", ErrDuckDB, err, msg)
 	}
 	return stdout.Bytes(), nil
 }
@@ -176,7 +177,7 @@ func (d *Duck) CheckORC(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
 		}
-		return fmt.Errorf("%w: an ORC inventory needs DuckDB's orc extension (%s -c \"INSTALL orc FROM community\"): %v", ErrDuckDB, d.Path, err)
+		return fmt.Errorf("an ORC inventory needs DuckDB's orc extension (%s -c \"INSTALL orc FROM community\"): %w", d.Path, err)
 	}
 	d.orc = true
 	return nil
@@ -207,11 +208,11 @@ func Blob(b string) string {
 // escapes in the key's text, and COLLATE BINARY does not parse.
 const KeyBytes = "encode(key)"
 
-// RouteExpr is a bucket number for each row: bucket i holds the keys in
+// routeExpr is a bucket number for each row: bucket i holds the keys in
 // (splitters[i-1], splitters[i]], the last those after the last splitter.
 // It is a binary search of CASE WHENs, evaluated row by row as the rows
 // stream (a join on the splitters would sort them).
-func RouteExpr(splitters []string) string {
+func routeExpr(splitters []string) string {
 	var rec func(lo, hi int) string
 	rec = func(lo, hi int) string {
 		if lo == hi {
@@ -253,22 +254,16 @@ func parseStats(out []byte) ([]Copied, error) {
 	r.FieldsPerRecord = -1
 	recs, err := r.ReadAll()
 	if err != nil {
-		return nil, fmt.Errorf("%w: COPY statistics: %v", ErrDuckDB, err)
+		return nil, fmt.Errorf("%w: COPY statistics: %w", ErrDuckDB, err)
 	}
 	if len(recs) == 0 {
 		return nil, fmt.Errorf("%w: COPY printed no statistics", ErrDuckDB)
 	}
-	at := map[string]int{}
-	for i, h := range recs[0] {
-		at[h] = i
-	}
 	var idx [3]int
 	for i, c := range statsColumns {
-		j, ok := at[c]
-		if !ok {
+		if idx[i] = slices.Index(recs[0], c); idx[i] < 0 {
 			return nil, fmt.Errorf("%w: COPY statistics without %s: %q", ErrDuckDB, c, recs[0])
 		}
-		idx[i] = j
 	}
 	fi, ci, bi := idx[0], idx[1], idx[2]
 	copied := []Copied{}
@@ -279,7 +274,7 @@ func parseStats(out []byte) ([]Copied, error) {
 		n, err1 := strconv.ParseInt(rec[ci], 10, 64)
 		b, err2 := strconv.ParseInt(rec[bi], 10, 64)
 		if err := errors.Join(err1, err2); err != nil {
-			return nil, fmt.Errorf("%w: COPY statistics: record %d: %v", ErrDuckDB, i+1, err)
+			return nil, fmt.Errorf("%w: COPY statistics: record %d: %w", ErrDuckDB, i+1, err)
 		}
 		copied = append(copied, Copied{Path: rec[fi], Rows: n, Bytes: b})
 	}
@@ -302,7 +297,7 @@ func (d *Duck) Sample(ctx context.Context, s Session, src string, n int) ([]stri
 	}
 	recs, err := csv.NewReader(bytes.NewReader(out)).ReadAll()
 	if err != nil {
-		return nil, fmt.Errorf("%w: sample: %v", ErrDuckDB, err)
+		return nil, fmt.Errorf("%w: sample: %w", ErrDuckDB, err)
 	}
 	var keys []string
 	for i, rec := range recs {
@@ -311,7 +306,7 @@ func (d *Duck) Sample(ctx context.Context, s Session, src string, n int) ([]stri
 		}
 		k, err := hex.DecodeString(rec[0])
 		if err != nil {
-			return nil, fmt.Errorf("%w: sample: %v", ErrDuckDB, err)
+			return nil, fmt.Errorf("%w: sample: %w", ErrDuckDB, err)
 		}
 		if len(keys) == 0 || string(k) > keys[len(keys)-1] {
 			keys = append(keys, string(k))
@@ -321,10 +316,11 @@ func (d *Duck) Sample(ctx context.Context, s Session, src string, n int) ([]stri
 }
 
 // Partition routes src's rows into buckets by splitters, each bucket's
-// files under dir/bucket_id=N.
-func (d *Duck) Partition(ctx context.Context, s Session, src string, splitters []string, dir string) (map[int][]Copied, error) {
+// files under dir/bucket_id=N, and returns each bucket's files, by its
+// number (none for a bucket of no rows).
+func (d *Duck) Partition(ctx context.Context, s Session, src string, splitters []string, dir string) ([][]Copied, error) {
 	sql := fmt.Sprintf("COPY (SELECT *, %s AS bucket_id FROM (%s)) TO %s (FORMAT parquet, PARTITION_BY (bucket_id), COMPRESSION zstd, COMPRESSION_LEVEL 1, ROW_GROUP_SIZE 100000, OVERWRITE_OR_IGNORE, RETURN_STATS);\n",
-		RouteExpr(splitters), src, Quote(dir))
+		routeExpr(splitters), src, Quote(dir))
 	out, err := d.Run(ctx, s, sql)
 	if err != nil {
 		return nil, err
@@ -333,10 +329,10 @@ func (d *Duck) Partition(ctx context.Context, s Session, src string, splitters [
 	if err != nil {
 		return nil, err
 	}
-	byBucket := map[int][]Copied{}
+	byBucket := make([][]Copied, len(splitters)+1)
 	for _, c := range stats {
 		b, ok := bucketOf(dir, c.Path)
-		if !ok {
+		if !ok || b < 0 || b >= len(byBucket) {
 			return nil, fmt.Errorf("%w: partition wrote %s, outside any bucket", ErrDuckDB, c.Path)
 		}
 		byBucket[b] = append(byBucket[b], c)
