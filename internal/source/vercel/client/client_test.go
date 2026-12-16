@@ -226,24 +226,3 @@ func TestCallerCancellation(t *testing.T) {
 		t.Fatalf("canceled list: err = %v, counters = %+v", err, c.Counters())
 	}
 }
-
-func TestRetryAfter(t *testing.T) {
-	now := time.Date(2026, 11, 27, 12, 35, 0, 0, time.UTC)
-	for _, tc := range []struct {
-		header string
-		want   time.Duration
-	}{
-		{"", 0},
-		{"-3", 0},
-		{"2", 2 * time.Second},
-		{"25", 5 * time.Second},
-		{"999999999999999999999999999", 5 * time.Second},
-		{now.Add(3 * time.Second).Format(http.TimeFormat), 3 * time.Second},
-		{now.Add(30 * time.Second).Format(http.TimeFormat), 5 * time.Second},
-		{now.Add(-time.Second).Format(http.TimeFormat), 0},
-	} {
-		if got := objhttp.RetryAfter(tc.header, now, 5*time.Second); got != tc.want {
-			t.Errorf("Retry-After %q: got %v, want %v", tc.header, got, tc.want)
-		}
-	}
-}

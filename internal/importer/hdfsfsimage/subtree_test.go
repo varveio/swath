@@ -40,7 +40,8 @@ func TestRandomPrefixes(t *testing.T) {
 		}
 		// Five directories a namespace, the deepest among them.
 		r.Shuffle(len(dirs), func(i, j int) { dirs[i], dirs[j] = dirs[j], dirs[i] })
-		if deepest := slices.MaxFunc(append([]string{""}, dirs...), func(a, b string) int { return strings.Count(a, "/") - strings.Count(b, "/") }); deepest != "" {
+		if len(dirs) > 0 {
+			deepest := slices.MaxFunc(dirs, func(a, b string) int { return strings.Count(a, "/") - strings.Count(b, "/") })
 			dirs = append(dirs[:min(len(dirs), 4)], deepest)
 		}
 		for _, d := range dirs {

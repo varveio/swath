@@ -180,7 +180,7 @@ func TestValidation(t *testing.T) {
 		}},
 		{"more children than inodes", "more children than", func(img *ft.Image) { img.Dirs[0].Children = []uint64{20, 30, 30, 30} }},
 		{"a record of more children than inodes", "more than 4 children", func(img *ft.Image) { img.Dirs[0].Children = []uint64{20, 30, 30, 30, 30} }},
-		{"a record of more reference children than references", "more than 2 reference children", func(img *ft.Image) { img.Dirs[1].RefChildren = []uint32{0, 0, 0} }},
+		{"a record of more reference children than rename destinations", "more than 1 reference children", func(img *ft.Image) { img.Dirs[1].RefChildren = []uint32{0, 0, 0} }},
 		{"live WithName reference", "no rename destination", func(img *ft.Image) {
 			img.Dirs[1].Children, img.Dirs[1].RefChildren = []uint64{30}, []uint32{1}
 		}},

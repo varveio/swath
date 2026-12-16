@@ -306,10 +306,11 @@ func (b *builder) addDir(c *dirChunk, e *fsimage.DirEntry) error {
 // refusing a directory with two entries and an inode listed twice or
 // as the root's ancestor.
 func (b *builder) dirs(ctx context.Context) error {
-	// A record lists each inode once at most and each reference once at
-	// most: the decoded INODE and INODE_REFERENCE bound what it may hold,
-	// before it is held.
-	maxChildren, maxRefs := len(b.ix.nodes), int(min(b.ix.stats.References, math.MaxInt))
+	// A record lists each inode once at most and each rename destination
+	// once at most (a WithName reference is no child, and they are not
+	// counted against the inodes): what was decoded bounds what a record
+	// may hold, before it is held.
+	maxChildren, maxRefs := len(b.ix.nodes), len(b.dsts)
 	start := time.Now()
 	chunks, err := decodeSection(ctx, b.im, fsimage.SectionINodeDir, b.workers, b.frameBytes, func(f *fsimage.Frames) (dirChunk, error) {
 		// A directory has one entry at most (refused below if two): more

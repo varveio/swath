@@ -4,6 +4,7 @@
 package hdfsfsimage
 
 import (
+	"cmp"
 	"context"
 
 	"golang.org/x/sync/errgroup"
@@ -30,16 +31,16 @@ func decodeSection[C any](ctx context.Context, im *fsimage.Image, name string, w
 	ferr := im.Frames(gctx, name, frameBytes, func(f *fsimage.Frames) error {
 		c := new(C)
 		out = append(out, c)
-		// Blocks while every worker is busy: at most workers batches are
-		// framed ahead of the decoding.
+		// Blocks while every worker is busy: one batch at most is framed
+		// ahead of those being decoded.
 		g.Go(func() (err error) {
 			*c, err = dec(f)
 			return err
 		})
 		return gctx.Err()
 	})
-	if err := g.Wait(); err != nil {
+	if err := cmp.Or(g.Wait(), ferr); err != nil {
 		return nil, err
 	}
-	return out, ferr
+	return out, nil
 }
