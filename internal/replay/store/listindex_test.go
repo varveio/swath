@@ -269,3 +269,59 @@ func TestListIndexBuildStorageFailureAndCancellation(t *testing.T) {
 		}
 	}
 }
+
+// TestFixtureListingsReadNoPageAhead: the store opens a SeekParquet
+// fixture without speculation (localReads), so a delimited listing reads
+// no key page ahead of its scan; the same listing over the same files
+// opened with the module's default policy, which treats the Source as
+// remote, reads pages ahead, and both answer alike.
+func TestFixtureListingsReadNoPageAhead(t *testing.T) {
+	dir := writeWide(t, 300, 400)
+	st, _, err := Open(context.Background(), dir, Options{Readers: 1, ListIndex: ListIndex{Off: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	served := st.(*Sorted).reader.(*seekReader).d
+
+	files := legacy.NewFileCache(16)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	src := &cachedSource{root: root, dir: dir, files: files, opened: map[string]*legacy.CachedFile{}}
+	remote, err := seekparquet.OpenDataset(context.Background(), src, seekparquet.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = remote.Close() })
+
+	list := seekparquet.ListQuery{Delimiter: '/', Limit: 1000}
+	var servedStats, remoteStats seekparquet.ReadStats
+	got, err := served.List(context.Background(), list, &servedStats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := remote.List(context.Background(), list, &remoteStats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := func(entries []seekparquet.ListEntry) []string {
+		var out []string
+		for _, e := range entries {
+			if e.Row != nil {
+				out = append(out, string(e.Row.Key))
+			} else {
+				out = append(out, string(e.CommonPrefix))
+			}
+		}
+		return out
+	}
+	if len(got) != 320 || !slices.Equal(names(got), names(want)) {
+		t.Fatalf("listing: %d entries, the default policy's %d", len(got), len(want))
+	}
+	if servedStats.ReadAheadReads != 0 || remoteStats.ReadAheadReads == 0 {
+		t.Fatalf("pages read ahead: %d served, %d with the default policy (want 0 and some)", servedStats.ReadAheadReads, remoteStats.ReadAheadReads)
+	}
+}

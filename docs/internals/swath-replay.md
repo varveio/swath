@@ -116,6 +116,14 @@ swath_replay list_index state=built max_bytes=67108864 workers=4 groups_indexed=
 
 [measurements.md](measurements.md#listing-index-on-a-wide-prefix-2026-11-10) has its effect on a wide prefix.
 
+A fixture is read as local files: the store opens the dataset without the module's speculative reads (it
+reads every other Source as remote storage and fetches a listing's next key pages ahead of the scan), so a
+key page is read when it is decoded. One consequence differs from releases up to 0.6.0: there, a failed
+read-ahead was discarded and the bytes read again when the listing needed them, so a read error that did not
+recur was absorbed; now a fixture read error fails the request it occurs in, `500 InternalError` (`internal`),
+and the next request reads again (`store` `TestAFixtureReadErrorFailsItsRequest`). A persistent read error
+fails the request either way.
+
 When both ports are bound the server prints one line to stderr, `key=value` pairs in a fixed order:
 
 ```text
