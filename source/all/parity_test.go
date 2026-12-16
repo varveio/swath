@@ -47,10 +47,12 @@ func TestLiveParity(t *testing.T) {
 	// Vercel takes its token from the environment and checks it against
 	// the address's store ID ("parity") before any request.
 	t.Setenv("BLOB_READ_WRITE_TOKEN", "vercel_blob_rw_parity_secret")
-	// Opening sends nothing; any request still stays on this machine.
+	// Opening sends nothing but HDFS's role requests; any request stays on
+	// this machine.
 	store := httptest.NewServer(http.NotFoundHandler())
 	defer store.Close()
-	opts := source.Options{Endpoint: store.URL, Region: "us-east-1", PathStyle: true, Anonymous: true}
+	// An HDFS source asks its NameNodes' roles when it opens.
+	opts := source.Options{Endpoint: store.URL, Region: "us-east-1", PathStyle: true, Anonymous: true, HDFSNameNodes: []string{store.URL}}
 
 	var commandSchemes []string
 	for _, f := range registry.Factories() {

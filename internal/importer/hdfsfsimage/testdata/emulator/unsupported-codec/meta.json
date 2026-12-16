@@ -1,0 +1,13 @@
+{
+  "hadoop_version": "3.4.3",
+  "image": "apache/hadoop@sha256:127774dadab40ce84df7ac668a7a8c99945688b3fe336f1388f4477ca33e1529",
+  "variant": "unsupported-codec",
+  "expect": "unsupported_codec",
+  "settings": {
+    "dfs.image.compress": "true",
+    "dfs.image.compression.codec": "org.apache.hadoop.io.compress.SnappyCodec"
+  },
+  "wide_files": 500,
+  "fsimage_name": "fsimage_0000000000000000003",
+  "open_files": []
+}

@@ -31,7 +31,7 @@ type OrderStats = order.Stats
 func VersionWithPlace(ctx context.Context, base *reader.Dataset, prefix string, u reader.Unread) ([]reader.RefreshedRange, error) {
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	var dated []datedRange
-	for _, kr := range entryKeys.replaced(prefix) {
+	for _, kr := range entryKeys.replaced("", prefix) {
 		dated = append(dated, datedRange{keyRange: kr, window: window{at, at}})
 	}
 	dated[len(dated)-1].gaps = gaps{list: []reader.Unread{u}, count: 1}

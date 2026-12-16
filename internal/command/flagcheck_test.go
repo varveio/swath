@@ -73,7 +73,7 @@ func TestForeignProviderFlagsRefused(t *testing.T) {
 	// The flag set knows each provider flag's owners.
 	var o options
 	newFlags(&o, false)
-	for name, want := range map[string]string{"anonymous": "az,gs,s3,vercel", "endpoint-url": "az,gs,s3,vercel", "request-timeout": "az,gs,s3,vercel", "s3-profile": "s3", "gcs-credentials-file": "gs", "azure-sas-token": "az", "request-rate": "az,gs,s3,vercel"} {
+	for name, want := range map[string]string{"anonymous": "az,gs,hdfs,s3,vercel", "endpoint-url": "az,gs,hdfs,s3,vercel", "request-timeout": "az,gs,hdfs,s3,vercel", "s3-profile": "s3", "gcs-credentials-file": "gs", "azure-sas-token": "az", "request-rate": "az,gs,hdfs,s3,vercel"} {
 		if got := strings.Join(o.owners[name], ","); got != want {
 			t.Errorf("owners of --%s: %q, want %q", name, got, want)
 		}

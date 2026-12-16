@@ -11,6 +11,7 @@ const (
 	WarnAnonymous            = "anonymous_credentials_ignored" // --anonymous ignores credentials the environment holds
 	WarnTLSUnverified        = "tls_unverified"                // --no-verify-ssl
 	WarnFlatAssumed          = "namespace_unread"              // Azure Blob: the account's namespace could not be read; listed as flat
+	WarnNameNodesUnread      = "namenodes_unread"              // HDFS: no NameNode said its role and namespace; listed without them
 	WarnDirectoryTooLarge    = "directory_too_large"           // a local directory past what a listing sorts in memory, left out
 	WarnFirmlinksTwice       = "firmlinks_counted_twice"       // a macOS walk of / entered the Data volume through its second path
 	WarnLockUnenforced       = "lock_unenforced"               // the output lock is not enforced on this platform
@@ -31,7 +32,7 @@ const (
 )
 
 // WarningCodes are the codes above, for the documentation's check.
-var WarningCodes = []string{WarnAnonymous, WarnTLSUnverified, WarnFlatAssumed, WarnDirectoryTooLarge, WarnFirmlinksTwice, WarnLockUnenforced,
+var WarningCodes = []string{WarnAnonymous, WarnTLSUnverified, WarnFlatAssumed, WarnNameNodesUnread, WarnDirectoryTooLarge, WarnFirmlinksTwice, WarnLockUnenforced,
 	WarnDurableSpillOff, WarnUnresumableNotMarked, WarnSeedFromCuts, WarnSeedFromUnavailable, WarnEncodersLimited,
 	WarnSpillNotRemoved, WarnSpillInMemory, WarnRunReportUnwritten, WarnCutsUnwritten, WarnCommitMarker, WarnAftermath,
 	WarnReplacedNotRemoved, WarnTreeListing, WarnUnorderedRange}

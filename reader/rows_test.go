@@ -179,3 +179,28 @@ func TestDecodeVercelObject(t *testing.T) {
 		t.Fatalf("null etag: %+v %v", v, err)
 	}
 }
+
+func TestDecodeHDFSEntry(t *testing.T) {
+	values := map[string]seekparquet.Value{
+		"size": seekparquet.Int64Value(7), "last_modified": seekparquet.Int64Value(1234567), "kind": seekparquet.ByteArrayValue([]byte("file")),
+		"mode": seekparquet.Int32Value(0o1644), "owner": seekparquet.ByteArrayValue([]byte("hdfs")), "replication": seekparquet.Int32Value(3),
+		"block_count": seekparquet.Int64Value(1), "accessed_at": seekparquet.Int64Value(-1), "inode": seekparquet.Int64Value(-1),
+	}
+	e, err := DecodeHDFSEntry(row(t, HDFSEntriesV1, "a\xff/f", 0, values))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(e.Key) != "a\xff/f" || *e.Size != 7 || e.LastModified.UnixMicro() != 1234567 || e.Kind != "file" || e.Mode != 0o1644 ||
+		*e.Owner != "hdfs" || e.Group != nil || *e.Replication != 3 || *e.BlockCount != 1 || e.AccessedAt.UnixMicro() != -1 ||
+		e.Inode != 1<<64-1 || e.LinkTarget != nil {
+		t.Fatalf("decoded %+v", e)
+	}
+	for _, name := range []string{"last_modified", "kind", "mode", "inode"} {
+		saved := values[name]
+		values[name] = seekparquet.NullValue()
+		if _, err := DecodeHDFSEntry(row(t, HDFSEntriesV1, "a", 0, values)); !errors.Is(err, ErrRow) {
+			t.Fatalf("null %s: %v", name, err)
+		}
+		values[name] = saved
+	}
+}

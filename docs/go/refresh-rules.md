@@ -4,14 +4,14 @@ Use these rules when replacing rows or retiring snapshots in a local dataset. Th
 
 ## Which keys change
 
-| | Local directory `a/b/` | Object-store prefix |
+| | Local or HDFS directory `a/b/` | Object-store prefix |
 | --- | --- | --- |
-| Request | Directory below the root, ending in slash, with no empty, dot or dot-dot name. | Nonempty UTF-8 key prefix, including partial names. Azure hierarchical namespaces require a directory key ending in slash. |
+| Request | Directory below the root, ending in slash, with no empty, dot or dot-dot name. [HDFS](../sources/hdfs.md#refresh): inside the listing's directory. | Nonempty UTF-8 key prefix, including partial names. Azure hierarchical namespaces require a directory key ending in slash. |
 | Replaced | Exact key `a/b`, all keys starting with `a/b/`, plus exact keys `a` and `a/`. Restate both spellings for every ancestor below the root. Keep intervening names such as `a/b.txt`. | Every key beginning with the prefix, including the exact key. No ancestor, and no slashless spelling of a slash-ending prefix. |
 | Absent | Proved missing at the requested directory name. Leave its range empty and restate the ancestors. | No matching key. On hierarchical Azure, a present empty directory has its own object row and is present. |
 | Read windows | Look up each ancestor and the directory, then list its contents. Date each ancestor by its lookup and the requested directory by the whole read. | Date the range by the listing. On hierarchical Azure, look up the directory’s own row because the directory listing omits it. |
 
-A malformed request is `listing.ErrInvalidRequest`; a source that supplies no refresh lister is `listing.ErrUnsupported`. Each ancestor lookup starts from the held root, stays on its device and never follows symlinks. Each directory on that path is opened by name from its parent. An absent, nondirectory or unreachable ancestor, or a file or symlink at the prefix, fails with `refresh.ErrIncompleteWalk` before listing. Retry the read or choose a wider prefix if an ancestor disappeared. The listing reopens the directory from the root, so a replacement between lookup and listing can change what is read. On APFS and NTFS an alternate case or normalization spelling at the prefix can yield `Absent`, and at an ancestor it fails. See [stored names and platform limits](local-directories.md#look-up-one-entry).
+A malformed request is `listing.ErrInvalidRequest`; a source that supplies no refresh lister is `listing.ErrUnsupported`. Each local ancestor lookup starts from the held root, stays on its device and never follows symlinks. Each directory on that path is opened by name from its parent. An absent, nondirectory or unreachable ancestor, or a file or symlink at the prefix, fails with `refresh.ErrIncompleteWalk` before listing. Retry the read or choose a wider prefix if an ancestor disappeared. The listing reopens the directory from the root, so a replacement between lookup and listing can change what is read. On APFS and NTFS an alternate case or normalization spelling at the prefix can yield `Absent`, and at an ancestor it fails. See [stored names and platform limits](local-directories.md#look-up-one-entry).
 
 ## When replacement is refused
 

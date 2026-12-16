@@ -145,6 +145,7 @@ func TestRegisteredObjectProjections(t *testing.T) {
 		reader.AzureObjectsV1: object, reader.AzureVersionsV1: object,
 		reader.VercelObjectsV1: {columns: []string{"size", "last_modified"}, modified: 1, class: -1, sizeRequired: true, modifiedRequired: true},
 		reader.LocalV1:         {local: true, columns: []string{"size", "last_modified", "kind", "nlink", "inode", "dev", "allocated_bytes", "link_target"}, modified: 1, class: -1},
+		reader.HDFSEntriesV1:   {columns: []string{"size", "last_modified"}, modified: 1, class: -1, modifiedRequired: true},
 	}
 	for _, id := range reader.SchemaIDs() {
 		spec, _ := reader.Schema(id)

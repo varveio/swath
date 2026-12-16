@@ -82,6 +82,18 @@ See [Resume an interrupted run](../resume-and-refresh.md#resume-an-interrupted-r
 - <a id="option-s3-bearer-token-refresh-interval"></a>[`--s3-bearer-token-refresh-interval DURATION`](#option-s3-bearer-token-refresh-interval)\
   run --s3-bearer-token-command again after this long (default `45m`)
 
+### HDFS
+
+- <a id="option-hdfs-namenode"></a>[`--hdfs-namenode URL`](#option-hdfs-namenode)\
+  a NameNode's HTTP address, http(s)://HOST:PORT (repeatable)
+
+  Give every NameNode of an HA nameservice, in any role: Swath asks each its role and reads from the active one, moving to the next when it answers that it is a standby. To read from an observer, give its address alone. The nameservice in the source is a label for the dataset; Swath never resolves it.
+
+- <a id="option-hdfs-user"></a>[`--hdfs-user NAME`](#option-hdfs-user)\
+  the user to list as (simple authentication)
+
+  Default: HADOOP_USER_NAME, else the user running Swath, as the hadoop command does. Kerberos (SPNEGO) is not supported yet.
+
 ### GCS
 
 - <a id="option-gcs-credentials-file"></a>[`--gcs-credentials-file FILE`](#option-gcs-credentials-file)\

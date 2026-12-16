@@ -20,8 +20,8 @@ import (
 )
 
 // ListOptions is one run of swath list. Source is the SOURCE the command
-// takes: a local directory or file, or an s3://, gs://, az:// or vercel://
-// address. Root is a local directory the caller holds open, listed
+// takes: a local directory or file, or an s3://, gs://, az://, vercel:// or
+// hdfs:// address. Root is a local directory the caller holds open, listed
 // instead: exactly one of Source and Root is given, or the run is refused
 // (ErrUsage).
 // Every other field but Root, Stdout, Stderr and Progress is the swath list flag
@@ -128,6 +128,10 @@ type ListOptions struct {
 	// Google Cloud Storage.
 	GCSCredentialsFile string `flag:"gcs-credentials-file"`
 	GCSBillingProject  string `flag:"gcs-billing-project"`
+
+	// HDFS.
+	HDFSNameNode []string `flag:"hdfs-namenode"`
+	HDFSUser     string   `flag:"hdfs-user"`
 
 	// S3.
 	S3Region                     string        `flag:"s3-region"`

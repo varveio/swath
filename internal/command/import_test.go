@@ -197,11 +197,11 @@ func TestImportKindRequired(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"import"}, "swath import takes a kind: s3-inventory"},
-		{[]string{"import", "-o", out, "s3-inventory", src}, "swath import takes a kind: s3-inventory"},
-		{[]string{"import", "s3_inventory", src, "-o", out}, `unknown kind "s3_inventory": swath import takes s3-inventory`},
-		{[]string{"import", src, "-o", out}, fmt.Sprintf("unknown kind %q: swath import takes s3-inventory", src)},
-		{[]string{"import", "s3://user:secret@bkt/manifest.json", "-o", out}, "swath import takes s3-inventory"},
+		{[]string{"import"}, "swath import takes a kind: s3-inventory or hdfs-fsimage"},
+		{[]string{"import", "-o", out, "s3-inventory", src}, "swath import takes a kind: s3-inventory or hdfs-fsimage"},
+		{[]string{"import", "s3_inventory", src, "-o", out}, `unknown kind "s3_inventory": swath import takes s3-inventory or hdfs-fsimage`},
+		{[]string{"import", src, "-o", out}, fmt.Sprintf("unknown kind %q: swath import takes s3-inventory or hdfs-fsimage", src)},
+		{[]string{"import", "s3://user:secret@bkt/manifest.json", "-o", out}, "swath import takes s3-inventory or hdfs-fsimage"},
 	} {
 		err := dispatch(context.Background(), c.args, &bytes.Buffer{})
 		var u usageError
@@ -220,36 +220,21 @@ func TestImportKindRequired(t *testing.T) {
 
 // TestImportWrongKindFlag: a kind takes the shared flags and its own, so
 // another kind's flag is an unknown flag, refused before anything runs.
-// The other kind is a test kind with a flag of its own beside each real
-// kind.
 func TestImportWrongKindFlag(t *testing.T) {
 	captureStderr(t)
 	src := csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)
+	image := filepath.Join(hdfsFixtures, "emulator", "plain", "fsimage")
 	out := filepath.Join(t.TempDir(), "ds")
-	other := importer.Kind{Name: "other", Summary: "a test kind", Help: importer.Help{Operand: "SOURCE", About: "A test kind."},
-		Define: func(f *pflag.FlagSet) importer.RunFunc {
-			f.String("other-only", "", "a flag of the test kind's own")
-			return func(context.Context, string, importer.Common) (importer.Report, error) {
-				t.Error("the test kind ran")
-				return nil, nil
-			}
-		}}
-	saved := importKinds
-	importKinds = append(slices.Clone(importKinds), other)
-	t.Cleanup(func() { importKinds = saved })
-	var cases [][]string
-	for _, k := range saved {
-		cases = append(cases, []string{"import", k.Name, src, "-o", out, "--other-only", "x"})
-	}
-	cases = append(cases,
-		[]string{"import", "other", src, "-o", out, "--mode", "range"},
-		[]string{"import", "other", src, "-o", out, "--all-versions"})
-	for _, args := range cases {
+	for _, args := range [][]string{
+		{"import", "s3-inventory", src, "-o", out, "--hdfs-nameservice", "ns"},
+		{"import", "hdfs-fsimage", image, "-o", out, "--hdfs-nameservice", "ns", "--mode", "range"},
+		{"import", "hdfs-fsimage", image, "-o", out, "--hdfs-nameservice", "ns", "--all-versions"},
+	} {
 		err := dispatch(context.Background(), args, &bytes.Buffer{})
 		var u usageError
 		var see seeHelp
 		flag := args[len(args)-1]
-		if flag == "range" || flag == "x" {
+		if flag == "range" || flag == "ns" {
 			flag = args[len(args)-2]
 		}
 		if !errors.As(err, &u) || !errors.As(err, &see) || see.cmd != "import "+args[1] || !strings.HasPrefix(err.Error(), "unknown flag "+flag) {
@@ -305,7 +290,7 @@ func TestImportHelp(t *testing.T) {
 		if !strings.HasPrefix(h, "Usage: swath import KIND SOURCE -o OUT [OPTIONS]\n") {
 			t.Errorf("%q: usage\n%s", args, h)
 		}
-		if !strings.Contains(h, "\nKinds:\n  s3-inventory  an AWS S3 Inventory report (CSV, Parquet or ORC)\n") {
+		if !strings.Contains(h, "\nKinds:\n  s3-inventory  an AWS S3 Inventory report (CSV, Parquet or ORC)\n  hdfs-fsimage  an HDFS NameNode image (fsimage) on local disk\n") {
 			t.Errorf("%q: the kinds are not listed\n%s", args, h)
 		}
 		if got := slices.Sorted(slices.Values(helpFlags(h))); !slices.Equal(got, shared) {
@@ -342,15 +327,16 @@ func TestImportKinds(t *testing.T) {
 	for _, k := range importKinds {
 		names = append(names, k.Name)
 	}
-	if want := []string{"s3-inventory"}; !slices.Equal(names, want) {
+	if want := []string{"s3-inventory", "hdfs-fsimage"}; !slices.Equal(names, want) {
 		t.Fatalf("kinds %q, want %q", names, want)
 	}
-	if reader.OriginS3Inventory != "s3-inventory" {
-		t.Fatalf("reader's origin kind %q", reader.OriginS3Inventory)
+	if reader.OriginS3Inventory != "s3-inventory" || reader.OriginHDFSImage != "hdfs-fsimage" {
+		t.Fatalf("reader's origin kinds %q, %q", reader.OriginS3Inventory, reader.OriginHDFSImage)
 	}
 	captureStderr(t)
 	sources := map[string][]string{
 		"s3-inventory": {csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)},
+		"hdfs-fsimage": {filepath.Join(hdfsFixtures, "emulator", "plain", "fsimage"), "--hdfs-nameservice", "emu"},
 	}
 	for _, k := range importKinds {
 		out := filepath.Join(t.TempDir(), "ds")

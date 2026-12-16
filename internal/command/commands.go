@@ -26,6 +26,7 @@ import (
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/shellword"
+	"github.com/varveio/swath/internal/source/hdfs"
 	"github.com/varveio/swath/internal/textout"
 	"github.com/varveio/swath/reader"
 )
@@ -561,6 +562,8 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 			whole = "tree"
 		case "azure":
 			whole = "container"
+		case hdfs.SourceKind:
+			whole = "namespace"
 		}
 		src += " (whole " + whole + ")"
 	}
@@ -571,7 +574,7 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 		label(w, "imported", "from "+originText(m.Origin))
 	}
 	spec, _ := reader.Schema(reader.SchemaID(m.SchemaID))
-	n := rowNouns(m.Source.Kind == "local", spec.Versions.ID != "")
+	n := rowNouns(m.Source.Kind == "local" || m.Source.Kind == hdfs.SourceKind, spec.Versions.ID != "")
 	t := m.Totals()
 	contents := n.of(t.Rows)
 	if b := t.CommittedObjectBytes; b != nil {
@@ -630,11 +633,13 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 }
 
 // originText is what an imported dataset was made from, dated as well as
-// its origin allows: an S3 Inventory report by when S3 began it.
+// its origin allows: an S3 Inventory report by when S3 began it, an HDFS
+// image by its transaction.
 func originText(raw json.RawMessage) string {
 	var o struct {
-		Kind    string    `json:"kind"`
-		Created time.Time `json:"creation_timestamp"`
+		Kind          string    `json:"kind"`
+		Created       time.Time `json:"creation_timestamp"`
+		TransactionID *uint64   `json:"transaction_id"`
 	}
 	_ = json.Unmarshal(raw, &o) // what is unreadable is left out
 	switch o.Kind {
@@ -643,6 +648,11 @@ func originText(raw json.RawMessage) string {
 			return "an S3 Inventory report"
 		}
 		return "an S3 Inventory report begun " + localTime(o.Created)
+	case reader.OriginHDFSImage:
+		if o.TransactionID == nil {
+			return "an HDFS image"
+		}
+		return fmt.Sprintf("an HDFS image at transaction %d", *o.TransactionID)
 	}
 	return "a source of kind " + strconv.Quote(o.Kind)
 }

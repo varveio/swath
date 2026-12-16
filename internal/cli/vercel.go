@@ -57,11 +57,7 @@ func (o *vercelFlagged) options() (vercel.Options, error) {
 		opt.Admission, opt.PageSize = o.common.Admission, o.common.Policy.PageSize
 	}
 	if o.flags != nil {
-		for _, name := range []string{AllVersionsFlag, "no-seed", "structure", "slow-split", "sequential", "max-keys", TraceFlag, "seed-from", "seed-from-tile-pages", "seed-from-window-rows"} {
-			if f := o.flags.Lookup(name); f != nil && f.Changed {
-				return opt, source.Unsupported(fmt.Errorf("--%s is unsupported for Vercel Blob's current-object folder walk", name))
-			}
-		}
+		return opt, refuseRangeFlags(o.flags, "Vercel Blob's current-object folder walk")
 	}
 	return opt, nil
 }

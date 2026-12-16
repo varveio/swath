@@ -21,6 +21,7 @@ key's encoding and uniqueness, and the meaning of a row.
 | `swath/azure-versions/v1` | an Azure Blob version, snapshot, soft-deleted blob or current blob (`--all-versions`) | UTF-8 | no: one row per entry | 3,072 bytes |
 | `swath/vercel-objects/v1` | a current Vercel Blob object | UTF-8 | yes | no schema bound |
 | `swath/local-entries/v1` | a filesystem entry below the root, directories included | arbitrary bytes (unannotated `BYTE_ARRAY`) | yes | none |
+| `swath/hdfs-entries/v1` | an HDFS inode below the namespace root, directories included ([`swath import hdfs-fsimage`](../commands/swath-import-hdfs-fsimage.md)) | arbitrary bytes | yes | none |
 
 Each `key` is required. Other columns are nullable unless marked required. Every part must contain
 every declared column as a top-level, non-repeated field. Look up columns by name and ignore unknown
@@ -152,3 +153,25 @@ See [File sizes and hard links](../concepts/sizes.md#how-sizes-are-counted).
 A null size or time is unknown. A sum that skips unknown sizes gives a lower bound. If all sizes
 are null, as with the names tier, SQL returns null. Count missing values alongside an aggregate, as
 Swath does with `size_missing`. A maximum skips missing dates too.
+
+## HDFS entries
+
+**`swath/hdfs-entries/v1`** stores one row per inode an HDFS NameNode image holds below the namespace root,
+directories included. [`swath import hdfs-fsimage`](../commands/swath-import-hdfs-fsimage.md) writes it; the image is
+the namespace as one checkpoint recorded it, and the manifest's `origin` says which.
+
+| Column | Type | Source |
+|---|---|---|
+| `key` | binary, required | the path relative to the namespace root, `/`-separated with no leading `/`; a directory's ends in `/`; the names' bytes as the image holds them |
+| `size` | int64 | a file's length (its blocks' lengths summed), 0 for a symlink, null for a directory |
+| `last_modified` | timestamp, required | the inode's modification time, to the millisecond |
+| `kind` | STRING, required | `file`, `dir` or `symlink` |
+| `mode` | uint32, required | the permission bits, the sticky bit included |
+| `owner`, `group` | STRING | the names the image's string table holds; null where it holds none |
+| `replication` | uint32 | a file's replication factor; null for a directory, a symlink and an erasure-coded file |
+| `block_count` | int64 | a file's blocks (an erasure-coded file's block groups); null for a directory and a symlink |
+| `accessed_at` | timestamp | the access time HDFS recorded, to the millisecond; null for a directory and where it recorded none. HDFS updates it at most once per `dfs.namenode.accesstime.precision` (an hour by default) and never when that is 0 |
+| `inode` | uint64, required | the HDFS file ID |
+| `link_target` | binary | a symlink's target, exact bytes; null otherwise |
+
+Sizes are logical bytes; the rows do not record the space files take on DataNodes.

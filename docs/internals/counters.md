@@ -542,6 +542,7 @@ the run (`protocol`), so a report shows at most one of them; `tree.limit.*` are 
 | `tree.requeues` | count | pages |  | pages asked again, after a backoff, once the HTTP client's retries were exhausted on a transient failure |
 | `tree.objects` | count | objects |  | objects listed, the scope's and those of the start folder outside it |
 | `tree.prefixes` | count | folders |  | child folders (common prefixes) listed |
+| `tree.dirs` | count | dirs |  | child directories with rows of their own listed (FolderPage.Dirs): each row emitted, then its subtree walked |
 | `tree.markers` | count | objects |  | objects whose key is their folder's own prefix (folder markers), emitted as rows in that folder |
 | `tree.empty_segments` | count | folders |  | child folders whose last segment is empty (a//), walked as any other |
 | `tree.non_nfc_names` | count | entries |  | entries whose name below the folder is not in Unicode NFC: where a store that matches names in NFC can merge two spellings of one folder |
@@ -568,6 +569,27 @@ the run (`protocol`), so a report shows at most one of them; `tree.limit.*` are 
 | `tree.resume_skipped_objects` | count | objects |  | objects listed again by a resumed run at or before its last published key: left out |
 | `tree.page_size_floor` | max | entries |  | the max-keys each folder's page asked for in place of a smaller --page-size (at max-keys 1 Tigris and MinIO end a delimited listing early, marked final); 0: not engaged |
 <!-- s3-tree:end -->
+
+## HDFS provider (`internal/source/hdfs`)
+
+The WebHDFS walk's table is the HTTP client's counters and the delimited reader's, as in the S3 folder walk's
+table above (with `tree.dirs` counting directories, which have rows), then the WebHDFS client's
+(`webhdfs.Counters`; for a refresh, like the HTTP client's, since the live source opened) and the listing's own. Each request is one NameNode RPC: `attempts` is the listing's cost
+to the NameNode, `tree.pages` its `LISTSTATUS_BATCH` share. `diagnostics.source.stats` also records the user
+and each NameNode as it answered its `/jmx` page when the listing opened (address, role, cluster and block pool
+IDs, version, or the error).
+
+<!-- hdfs:begin -->
+| Key | Kind | Unit | Feature | Meaning |
+|---|---|---|---|---|
+| `hdfs.standby_answers` | count | requests |  | attempts answered StandbyException: the NameNode asked is not the active one, and the request is asked again of the next |
+| `hdfs.failovers` | count | switches |  | reads moved to the next NameNode after a standby answer or a failed connection |
+| `hdfs.retriable_answers` | count | requests |  | attempts answered RetriableException (a busy or starting NameNode): asked again after a backoff, without a limiter cut |
+| `hdfs.vanished_dirs` | count | dirs |  | directories gone (404) when their first or a later page was asked: their rows already read stand, the rest is not listed (a listing as of each read) |
+| `hdfs.replaced_dirs` | count | dirs |  | directories replaced by a file when their first or a later page was asked: treated as gone |
+| `hdfs.replacement_char_checks` | count | requests |  | names holding U+FFFD, which WebHDFS also writes for bytes that are not UTF-8, checked by a GETFILESTATUS of the name: one that is not the listed inode stops the run, unsupported |
+| `hdfs.violations.order` | count | pages |  | a page whose names do not follow each other, and its startAfter, in the NameNode's order (their bytes, signed): the run stops, protocol |
+<!-- hdfs:end -->
 
 Every object-store attempt is normalized once into an error carrying transient, throttle and timeout
 signals, HTTP status, provider code or reason, and a safe cause. Admission feedback, retries and these

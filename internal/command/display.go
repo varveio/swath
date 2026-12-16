@@ -298,15 +298,15 @@ func frame(parts []string, width int, p palette) string {
 	return b.String()
 }
 
-// nouns are what the terminal calls a source's rows and their rate: a
-// local tree's are entries (its files, directories and other kinds), an
-// object store's objects, listed in keys a second; with --all-versions an
+// nouns are what the terminal calls a source's rows and their rate: those
+// of a tree (a local one, an HDFS namespace) are entries (its files,
+// directories and other kinds), an object store's objects, listed in keys a second; with --all-versions an
 // object store's are rows (versions and delete markers).
 type nouns struct{ row, rows, rate string }
 
-func rowNouns(local, versions bool) nouns {
+func rowNouns(tree, versions bool) nouns {
 	switch {
-	case local:
+	case tree:
 		return nouns{"entry", "entries", "entries/s"}
 	case versions:
 		return nouns{"row", "rows", "rows/s"}

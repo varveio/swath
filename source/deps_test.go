@@ -226,6 +226,33 @@ func TestVercelImports(t *testing.T) {
 	}
 }
 
+// TestHDFSImports: the hdfs package links none of the command, no cloud
+// SDK and no other provider; the s3 package does not link it.
+func TestHDFSImports(t *testing.T) {
+	d := deps(t, src+"/hdfs")
+	for _, c := range command {
+		if _, ok := d[c]; ok {
+			t.Errorf("%s/hdfs links %s", src, c)
+		}
+	}
+	others := []string{mod + "/internal/source/s3", mod + "/internal/source/gcs", mod + "/internal/source/azblob", mod + "/internal/source/vercel", mod + "/internal/source/localfs", mod + "/internal/importer"}
+	for path := range d {
+		if slices.ContainsFunc(sdks, func(sdk string) bool { return strings.HasPrefix(path, sdk) }) ||
+			slices.ContainsFunc(others, func(p string) bool { return strings.HasPrefix(path, p) }) {
+			t.Errorf("%s/hdfs links %s", src, path)
+		}
+	}
+	// The walk sees what it looks for where it is linked (not vacuous).
+	if _, ok := d[mod+"/internal/source/hdfs/webhdfs"]; !ok {
+		t.Error("the walk does not see the WebHDFS client in the hdfs package")
+	}
+	for path := range deps(t, src+"/s3") {
+		if strings.HasPrefix(path, mod+"/internal/source/hdfs") {
+			t.Errorf("%s/s3 links %s", src, path)
+		}
+	}
+}
+
 // TestLocalImports: the local source links none of the command (no flags,
 // registry, run pipeline or writer), no cloud SDK, and parquet-go only
 // through SeekParquet's reader, which the local schema reaches.
@@ -258,7 +285,7 @@ func TestLocalImports(t *testing.T) {
 // TestAddressableImports: the providers source.Open reaches are the ones a
 // program imports. A program of source and source/s3 links no Google or
 // Azure SDK (the s3 package imports source); source/all links all three
-// SDKs and the Vercel client, and none of the command.
+// SDKs, the Vercel client and the WebHDFS client, and none of the command.
 func TestAddressableImports(t *testing.T) {
 	for path := range deps(t, src+"/s3") {
 		if slices.ContainsFunc([]string{"cloud.google.com/", "google.golang.org/api/", "github.com/Azure/"}, func(p string) bool { return strings.HasPrefix(path, p) }) {
@@ -268,7 +295,7 @@ func TestAddressableImports(t *testing.T) {
 
 	all := deps(t, src+"/all")
 	for _, pkg := range []string{"github.com/aws/aws-sdk-go-v2/service/s3", mod + "/internal/source/gcs/client", "github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container",
-		mod + "/internal/source/vercel/client"} {
+		mod + "/internal/source/vercel/client", mod + "/internal/source/hdfs/webhdfs"} {
 		if _, ok := all[pkg]; !ok {
 			t.Errorf("%s/all does not link %s", src, pkg)
 		}

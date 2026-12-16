@@ -72,6 +72,7 @@ type reading struct {
 	l      bind.Listing
 	rule   keyRule
 	prefix string
+	scope  string // the tree's directory the listing is of (admitScope)
 	// own are the listing's own output directories the walked range holds
 	// (admitCoverage), which the read leaves out (leaveOut, checked).
 	own     []string
@@ -144,7 +145,7 @@ func (r *reading) run(ctx context.Context) (read, error) {
 	out.gaps = r.emitter.gaps
 	out.gaps.sort()
 	whole := window{started, finished}
-	out.windows = append(out.windows, slices.Repeat([]window{whole}, len(r.rule.replaced(r.prefix))-len(out.windows))...)
+	out.windows = append(out.windows, slices.Repeat([]window{whole}, len(r.rule.replaced(r.scope, r.prefix))-len(out.windows))...)
 	return out, nil
 }
 
@@ -164,7 +165,7 @@ func (r *reading) lookups(ctx context.Context) (read, []schema.Row[schema.Ref], 
 	}
 	dirs := []string{r.prefix}
 	if r.rule == entryKeys {
-		dirs = append(above(r.prefix), r.prefix)
+		dirs = append(above(r.scope, r.prefix), r.prefix)
 	}
 
 	var rows []schema.Row[schema.Ref]
@@ -450,8 +451,10 @@ func (c *linkCheck) missing(row *schema.Row[schema.Ref]) bool {
 // prepares; places the listing could not read from it too, but for a
 // full batch of them, which the worker that filled it hands on.
 type emitter struct {
-	emit  func(listing.WalkBatch) error // nil: none
-	local bool
+	emit func(listing.WalkBatch) error // nil: none
+	// tree says the rows are a tree's (reader.SchemaSpec.Tree), whose
+	// live reads may carry times finer than the parts' microseconds.
+	tree bool
 	// prefix is the read's.
 	prefix string
 	// record says to keep the places handed on in gaps.
@@ -546,9 +549,10 @@ func (e *emitter) entriesOf(entries []listing.Entry) error {
 	if err := e.deliver(); err != nil {
 		return err
 	}
-	// Local live reads retain sub-microsecond timestamps. Emit uses
-	// the precision of the parts written by the same refresh.
-	if e.local && e.emit != nil {
+	// A tree's live reads (a local one's) may retain sub-microsecond
+	// timestamps. Emit uses the precision of the parts written by the
+	// same refresh.
+	if e.tree && e.emit != nil {
 		for i := range entries {
 			mtime := entries[i].LastModified
 			if mtime != nil && mtime.Nanosecond()%1000 != 0 {

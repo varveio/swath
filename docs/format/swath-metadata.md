@@ -21,11 +21,22 @@ the listing was unfiltered. Individual refreshed ranges have additional requirem
 |---|---|
 | `published_at` | RFC 3339 UTC timestamp when Swath wrote this manifest. Use the coverage or refreshed-range interval to date observations. |
 | `written_by` | Object with `tool` (`swath`), `version` (release `X.Y.Z` or `X.Y.Z-rc.N`, source build `devel` or a Go pseudo-version), and `revision` (build commit, suffixed `-dirty` when modified, omitted when unknown). Absent in 0.4.0 and earlier. |
-| `source.kind` | String. Current writers emit `s3`, `gcs`, `azure`, `vercel` and `local`. Readers identify the row contract by schema ID. |
+| `source.kind` | String. Current writers emit `s3`, `gcs`, `azure`, `vercel`, `local` and `hdfs` (an imported HDFS image: `source.uri` `hdfs://NAMESERVICE`, the name `--hdfs-nameservice` gave, also in `source.container`). Readers identify the row contract by schema ID. |
 | `source.uri` | Listed address (`s3://bucket/prefix`, `gs://…`, `az://account/container/…`, `vercel://store_ID/…` or an absolute local root). For a held directory, Swath records the URI supplied by the program without resolving it. Only the URI identifies the Azure account. |
-| `source.container` | Bucket name, Azure container name or Vercel store ID. Absent for a filesystem. |
-| `scope.kind`, `scope.prefix` | `whole` for the entire named bucket, container, store or directory, or `prefix` with the prefix that starts every key. A held directory can have a prefix. Swath omits the empty prefix. Dataset seeding checks the prefix against the new listing. |
-| `origin` | Only in a dataset no listing made: what it was made from. Its `kind` is the [`swath import`](../commands/swath-import.md#kinds) KIND that made it. [`swath import s3-inventory`](../commands/swath-import-s3-inventory.md) writes `kind` `s3-inventory`, the report's `format` (`CSV`, `PARQUET` or `ORC`), its `manifest` (the path or `s3://` URI read), its `creation_timestamp` (RFC 3339, UTC: when S3 began the report, which dates its entries only loosely) and `source_files`, the data files read. |
+| `source.container` | Bucket name, Azure container name, Vercel store ID or HDFS nameservice. Absent for a filesystem. |
+| `scope.kind`, `scope.prefix` | `whole` for the entire named bucket, container, store, HDFS namespace or directory, or `prefix` with the prefix that starts every key. A held directory can have a prefix. Swath omits the empty prefix. Dataset seeding checks the prefix against the new listing. |
+| `origin` | Only in a dataset no listing made: what it was made from. Its `kind` is the [`swath import`](../commands/swath-import.md#kinds) KIND that made it. [`swath import s3-inventory`](../commands/swath-import-s3-inventory.md) writes `kind` `s3-inventory`, the report's `format` (`CSV`, `PARQUET` or `ORC`), its `manifest` (the path or `s3://` URI read), its `creation_timestamp` (RFC 3339, UTC: when S3 began the report, which dates its entries only loosely) and `source_files`, the data files read. See the next table for `hdfs-fsimage`. |
+
+An HDFS image's `origin` ([`swath import hdfs-fsimage`](../commands/swath-import-hdfs-fsimage.md)) has `kind` `hdfs-fsimage` and these members:
+
+| Member under `origin` | Meaning |
+|---|---|
+| `image`, `image_bytes`, `image_sha256` | The image file's base name, size and lowercase hex SHA-256. |
+| `layout_version`, `codec` | The image's layout version (negative, as Hadoop numbers it) and its compression codec class; `codec` is absent for an uncompressed image. |
+| `namespace_id`, `transaction_id` | The namespace's ID and the last transaction the image includes. A transaction ID orders images of one namespace only: compare it only where `namespace_id` (and `cluster_id`, when present) match. |
+| `cluster_id`, `blockpool_id` | From the VERSION file `--hdfs-version-file` named; absent without one. Without a VERSION file, `--hdfs-blockpool-id` can give `blockpool_id`: the operator's word, not checked against the image. |
+
+An image records no time, so this origin has none.
 
 ### Coverage
 
@@ -34,7 +45,7 @@ the listing was unfiltered. Individual refreshed ranges have additional requirem
 | `complete` | Boolean. True when the listing reached the end of the declared scope with zero unreadable entries. Filters and exclusions are recorded beside it and do not make it false. False still describes a committed result. |
 | `stop_reason` | `end_of_scope` even if some entries were unreadable. Other strings identify why Swath cannot claim the end, e.g. `max_keys` for a diagnostic sample or `unreported` for a source without a report. |
 | `unreadable` | Integer count of missing entries. Includes local permission failures and directories replaced by symlinks or non-directories during the walk. Vanishing before stat or directory open does not count. A symlink whose target cannot be read keeps its row and adds nothing to this count. |
-| `vanished_dirs` | Integer, including zero on a local listing. Counts vanished directories and, on native Linux, vanished entries whose type could not be resolved. A subset of the report's `vanished` count. Absent in older listings and for other sources. |
+| `vanished_dirs` | Integer, including zero on a local or live HDFS listing. Counts vanished directories and, on native Linux, vanished entries whose type could not be resolved; on HDFS, directories deleted or replaced by a file before Swath read them. On a local listing, a subset of the report's `vanished` count. Absent in older listings and for other sources. |
 | `listing_started_at`, `listing_finished_at` | RFC 3339 timestamps bounding the original observations across resumes. On a changing source the rows reflect observations over that interval. Absent in a dataset no listing made ([`swath import`](../commands/swath-import.md)), whose `origin` says what it was made from. |
 | `exclusions` | Array of strings naming omissions by design, such as a destination inside the listed tree. |
 | `own_output_exclusions` | Optional subset of `exclusions` identifying the run's own output directories by root-relative listing keys ending in `/`. Such an exclusion does not stop `unread` from locating the listing's gaps, but nothing at or under it is proven. A refresh of a prefix holding it leaves it out, both spellings of its name included, and records the ranges around it. |
@@ -105,6 +116,7 @@ jq -c '.extensions.swath | {source: .source.kind, complete: .coverage.complete, 
 | `committed_object_bytes` | Integer sum of object sizes over committed parts, including the retained parts of a resumed run, recorded in the run report as `output.committed_object_bytes`. A resumed dataset states the same total as an uninterrupted one. Excludes local directories and S3 delete markers. Omitted for an unknown total (no size column or a counted object with null size). Zero is a known total. |
 | `filesystem` | A local root's filesystem space at listing end. Integer `total_bytes`, `free_bytes` (includes reserved space), `available_bytes` (available to an unprivileged writer), and timestamp `measured_at`. Absent for remote or unmeasurable sources. On Windows the caller's quota can limit the total. |
 | `root_directory` | A held local root's own `dev` (unsigned device ID) and `allocated_bytes` (allocation in bytes), read at listing end through the held directory. Each is absent when unknown. Zero allocation is meaningful. The member is absent for path-based listings, remote sources, older manifests and platforms that supply neither fact. |
+| `hdfs_namespace` | The HDFS namespace a live listing read, as its NameNodes' `/jmx` said when it opened: `blockpool_id`, which names the namespace whatever addresses reach it, and `cluster_id`, for people (a refresh compares the block pool alone). Absent when no NameNode answered, and for an import, whose `origin` holds its identifiers. |
 
 For an opt-in column, a null in a requested field means there was no value for that row. A field
 the run did not request can also be null. Use the [row schema](schemas.md) for inherently nullable fields.
@@ -122,7 +134,7 @@ Vercel listings record `source.kind` `vercel` and the store ID in `source.contai
 
 A later snapshot prepared by Swath copies the base extension, sets `published_at` to the preparation
 time, records the current build in `written_by`, and omits `committed_object_bytes`. It preserves
-`filesystem`, `root_directory`, `origin` and the original coverage. Two members describe the change:
+`filesystem`, `root_directory`, `hdfs_namespace`, `origin` and the original coverage. Two members describe the change:
 
 - `initial_manifest_sha256` is the SHA-256 of the original `manifest.json` bytes, as 64 lowercase hex
   digits. Every later prepared snapshot retains it. Swath's explicit snapshot reader also verifies
@@ -136,6 +148,8 @@ A later read replaces the earlier range evidence wherever they overlap. A comple
 its keys were absent during its read. Refreshing an object-store prefix covers all keys starting with
 that prefix. Refreshing a local directory `f/` covers the exact key `f` and all keys starting with
 `f/`. For each ancestor directory `p/`, the exact keys `p` and `p/` are dated by its own lookup.
+An HDFS listing refreshes as a local one does; in one of a directory `d/`, the ancestors are those below `d/`.
+Its refreshed ranges hold rows a live listing wrote, whose `block_count` is null, in a dataset an import may have made.
 The Go result reports the publication time and the ranges replaced by that call. See the
 [refresh procedure](../go/refresh-a-prefix.md#refresh-part-of-a-saved-listing).
 

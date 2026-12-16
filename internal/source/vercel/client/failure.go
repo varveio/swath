@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/varveio/swath/internal/source/objhttp"
@@ -49,7 +47,7 @@ func responseFailure(resp *http.Response, timeout time.Duration) error {
 	f.Timeout = !f.Throttle && f.Status == http.StatusRequestTimeout
 	f.Transient = f.Throttle || f.Timeout || f.Status >= 500
 	if f.Transient {
-		f.Wait = retryAfter(resp.Header.Get("Retry-After"), time.Now(), timeout)
+		f.Wait = objhttp.RetryAfter(resp.Header.Get("Retry-After"), time.Now(), timeout)
 	} else {
 		switch {
 		case f.Status == http.StatusUnauthorized:
@@ -61,21 +59,4 @@ func responseFailure(resp *http.Response, timeout time.Duration) error {
 		}
 	}
 	return answer{f}
-}
-
-func retryAfter(value string, now time.Time, cap time.Duration) time.Duration {
-	value = strings.TrimSpace(value)
-	if value != "" && strings.Trim(value, "0123456789") == "" {
-		// Digits only, so not negative; a value past int64 is past any cap.
-		seconds, err := strconv.ParseInt(value, 10, 64)
-		if err != nil || seconds > int64(cap/time.Second) {
-			return cap
-		}
-		return time.Duration(seconds) * time.Second
-	}
-	when, err := http.ParseTime(value)
-	if err != nil {
-		return 0
-	}
-	return min(max(0, when.Sub(now)), cap)
 }

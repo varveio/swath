@@ -1,0 +1,94 @@
+name: HDFS emulator checks
+
+# Exercises Swath's importer of HDFS NameNode images (internal/importer/hdfsfsimage) against
+# fixtures from a real, throwaway Hadoop 3.4.3 in Docker (scripts/ci/hdfs-local.sh, the image pinned
+# by digest, linux/amd64 only): for each of four NameNode variants (plain, compressed, parallel,
+# erasure coding) the fsimage, its hdfs oiv output and the live NameNode's WebHDFS listing taken at
+# the same quiesced state. The TestHDFSEmulator tests read those fixtures from the directory
+# SWATH_HDFS_EMULATOR names and skip without it, so the step fails when none of them passed.
+# TestHDFSEmulatorImport (internal/command) runs swath import on each variant end to end.
+# TestHDFSEmulatorLive (internal/command) runs while each variant's NameNode is still up and
+# quiesced (the script's HDFS_LIVE_HOOK): swath list over WebHDFS must give the import's rows,
+# every column but blocks, for the whole namespace and a directory. TestHDFSEmulatorRefresh then
+# refreshes deep/ of an import through the NameNode; once the hook has taken the NameNode out of
+# safemode, it runs again and changes the namespace, its last step.
+
+on:
+  pull_request:
+    paths:
+      - internal/importer/**
+      - internal/command/import*.go
+      - internal/source/hdfs/**
+      - internal/source/tree/delimited.go
+      - internal/cli/hdfs.go
+      - internal/command/list_hdfs_test.go
+      - source/hdfs/**
+      - refresh/**
+      - scripts/ci/hdfs-local.sh
+      - scripts/ci/hdfs-local.py
+      - .github/workflows/hdfs-emulator.yml
+  push:
+    branches: [main]
+    paths:
+      - internal/importer/**
+      - internal/command/import*.go
+      - internal/source/hdfs/**
+      - internal/source/tree/delimited.go
+      - internal/cli/hdfs.go
+      - internal/command/list_hdfs_test.go
+      - source/hdfs/**
+      - refresh/**
+      - scripts/ci/hdfs-local.sh
+      - scripts/ci/hdfs-local.py
+      - .github/workflows/hdfs-emulator.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hdfs-emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hdfs-emulator:
+    name: Hadoop 3.4.3
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go (version from go.mod)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Write the fixtures from a Hadoop cluster, listing each live
+        run: |
+          set -euo pipefail
+          hook=$RUNNER_TEMP/hdfs-live-hook
+          # Called with OUTDIR/VARIANT, the NameNode's HTTP address and its container.
+          cat > "$hook" <<'HOOK'
+          #!/bin/bash
+          set -euo pipefail
+          SWATH_HDFS_EMULATOR=$(dirname "$1")
+          export SWATH_HDFS_EMULATOR SWATH_HDFS_WEBHDFS=$2
+          go test -race -count=1 -v -run '^TestHDFSEmulator(Live|Refresh)$' ./internal/command | tee -a "$RUNNER_TEMP/hdfs-live.out"
+          docker exec "$3" hdfs dfsadmin -safemode leave
+          SWATH_HDFS_WRITABLE=1 go test -race -count=1 -v -run '^TestHDFSEmulatorRefresh$' ./internal/command | tee -a "$RUNNER_TEMP/hdfs-live.out"
+          HOOK
+          chmod +x "$hook"
+          HDFS_LIVE_HOOK=$hook ./scripts/ci/hdfs-local.sh "$RUNNER_TEMP/hdfs"
+          # Per listing variant (plain, compressed, parallel, ec): one live comparison, two refreshes.
+          [[ $(grep -c '^--- PASS: TestHDFSEmulatorLive' "$RUNNER_TEMP/hdfs-live.out") == 4 ]] || { echo "::error::TestHDFSEmulatorLive did not pass for every variant"; exit 1; }
+          [[ $(grep -c '^--- PASS: TestHDFSEmulatorRefresh' "$RUNNER_TEMP/hdfs-live.out") == 8 ]] || { echo "::error::TestHDFSEmulatorRefresh did not pass for every variant"; exit 1; }
+
+      - name: Run HDFS emulator tests against the fixtures
+        run: |
+          set -euo pipefail
+          SWATH_HDFS_EMULATOR="$RUNNER_TEMP/hdfs" go test -race -v -run 'TestHDFSEmulator' ./internal/importer/hdfsfsimage/... ./internal/command | tee "$RUNNER_TEMP/hdfs-test.out"
+          # A test that skips, or a pattern that matches nothing, exits 0.
+          grep -q '^--- PASS: TestHDFSEmulator' "$RUNNER_TEMP/hdfs-test.out" || { echo "::error::no TestHDFSEmulator test passed: all skipped or none matched"; exit 1; }

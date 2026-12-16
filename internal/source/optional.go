@@ -290,6 +290,18 @@ type Report struct {
 	// root opened by its path, and when no fact could be read. It goes
 	// into the manifest.
 	RootDirectory *RootDirectory
+	// HDFSNamespace is the HDFS namespace a live listing read; nil for
+	// another source, and when no NameNode said. It goes into the
+	// manifest.
+	HDFSNamespace *HDFSNamespace
+}
+
+// HDFSNamespace is an HDFS namespace as its NameNodes described it when a
+// listing opened: its block pool names it; its cluster is recorded for
+// people.
+type HDFSNamespace struct {
+	ClusterID   string
+	BlockPoolID string
 }
 
 // RootDirectory is the facts of a listed root directory itself, each nil
@@ -317,7 +329,7 @@ type Coverage struct {
 	Exclusions          []string        // left out by design (an output directory inside a listed tree)
 	OwnOutputExclusions []string        // excluded keys of the run’s own output directories
 	Unreadable          int64           // entries missing from the listing because they could not be read
-	VanishedDirs        *int64          // local only: vanished directories or entries whose type was unknown
+	VanishedDirs        *int64          // local and HDFS only: vanished directories, or (local) entries whose type was unknown
 	Complete            bool            // the listing reached the end of its scope and read every entry (Unreadable 0)
 	StopReason          string          // StopEndOfScope, or why it stopped early (StopMaxKeys)
 }

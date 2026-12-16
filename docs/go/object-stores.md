@@ -56,3 +56,9 @@ Use `vercel.Open` with the case-sensitive store ID (`store_` followed by letters
 Pages request 1,000 entries so every cursor uses its original limit. A folded level fitting one answer can be sorted into byte order and reread. Longer levels continue in service order until a byte-order violation gives `listing.ErrUnsupported`. Lookup lists with the key as prefix until the exact blob appears or all answers are exhausted. Folders and longer names do not prove presence. A rejected token or missing store yields unknown with `ErrAuth` or `ErrNotFound`.
 
 Walks and refreshes use the folder walk with four workers by default and the same 64/256 MiB staging limits as R2. A walk over the limit returns `listing.ErrUnsupported`. Observers see pages, lookups and walks as list requests. Folded page order across cursors, non-slash-ending folded page prefixes and live lookups have only fake coverage. [Private-store CLI qualification and limits](../sources/vercel.md#service-evidence)
+
+## HDFS
+
+Use `hdfs.Open` with the nameservice and every NameNode's HTTP address in `Options.NameNodes`, or `source.Open` with `hdfs://NAMESERVICE` and `source.Options.HDFSNameNodes`. NameNodes of two namespaces are `listing.ErrUnsupported`. Requests carry `user.name` (`Options.User`, else `HADOOP_USER_NAME`). [HDFS example](../../source/hdfs/example_test.go) · [HDFS adapter](../../source/hdfs/hdfs.go)
+
+Keys are paths from the namespace root. A page's prefix is a directory's key (or empty); the page reads that directory whole and sorts it, and past 256 MiB is `listing.ErrUnsupported`. A missing directory is `listing.ErrNotFound`, a file `listing.ErrNotDirectory`. A lookup is one `GETFILESTATUS`; `a/b/` matches a directory only. Walks emit the prefix's entry first. [Refresh one directory](../sources/hdfs.md#refresh)

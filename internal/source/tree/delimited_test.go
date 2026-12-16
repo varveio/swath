@@ -20,10 +20,13 @@ import (
 // memLister answers delimited listings of keys with S3's grouping, every
 // folder's entries in reverse byte order (the reader may not rely on the
 // service's order), size entries a page. edit, if set, may rewrite a page
-// before it is returned.
+// before it is returned. dirs, if set, answers every child folder as a
+// directory with a row of its own (FolderPage.Dirs), as a filesystem does,
+// and leaves out a folder's own key: its row is its parent's.
 type memLister struct {
 	keys     []string
 	size     int
+	dirs     bool
 	calls    int
 	prefixes []string // every request's prefix
 	edit     func(prefix string, page int, p *FolderPage[int64])
@@ -36,7 +39,7 @@ func (m *memLister) ListFolder(_ context.Context, prefix, token string) (*Folder
 	seen := map[string]bool{}
 	for _, k := range m.keys {
 		rest, ok := strings.CutPrefix(k, prefix)
-		if !ok {
+		if !ok || m.dirs && rest == "" {
 			continue
 		}
 		if i := strings.IndexByte(rest, '/'); i >= 0 {
@@ -56,7 +59,9 @@ func (m *memLister) ListFolder(_ context.Context, prefix, token string) (*Folder
 	end := min(len(names), at+m.size)
 	p := &FolderPage[int64]{}
 	for _, n := range names[at:end] {
-		if f, ok := strings.CutSuffix(n, "\x00"); ok {
+		if f, ok := strings.CutSuffix(n, "\x00"); ok && m.dirs {
+			p.Dirs = append(p.Dirs, schema.Row[int64]{Key: f, Data: int64(len(f))})
+		} else if ok {
 			p.Folders = append(p.Folders, f)
 		} else {
 			p.Objects = append(p.Objects, schema.Row[int64]{Key: n, Data: int64(len(n))})
@@ -202,6 +207,14 @@ func TestDelimitedValidation(t *testing.T) {
 				p.Objects = append(p.Objects, schema.Row[int64]{Key: "a/d/y"})
 			}
 		}},
+		// A child folder's marker sent as an object of its parent, not
+		// rolled into the common prefix: emit walks a row whose key goes
+		// on to a '/' as a directory (FolderPage.Dirs), so none may pass.
+		{"child marker as object", "tree.violations.delimiter", func(prefix string, _ int, p *FolderPage[int64]) {
+			if prefix == "a/" {
+				p.Objects = append(p.Objects, schema.Row[int64]{Key: "a/q/"})
+			}
+		}},
 		{"two segments", "tree.violations.delimiter", func(prefix string, _ int, p *FolderPage[int64]) {
 			if prefix == "" {
 				p.Folders = append(p.Folders, "a/d/")
@@ -291,7 +304,7 @@ func TestDelimitedBudget(t *testing.T) {
 	}
 	keys = append(keys, "small/a")
 	slices.Sort(keys)
-	per := int64(len("big/0000")) + entryBytes[int64]()
+	per := int64(len("big/0000")) + EntryBytes[int64]()
 	for _, tc := range []struct {
 		name    string
 		opt     DelimitedOptions[int64]

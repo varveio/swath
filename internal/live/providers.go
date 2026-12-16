@@ -26,6 +26,8 @@ type Options struct {
 	RequestRate     float64
 	AzureRefuseHNS  bool
 	S3Compat        string
+	HDFSNameNodes   []string
+	HDFSUser        string
 }
 
 // Opener opens the location an address names after its scheme's "://":

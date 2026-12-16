@@ -82,7 +82,7 @@ it did not name or a value of another type: a programming error, not a dropped f
 owned by those providers, so it is accepted for any of their roots and refused for any other (a local tree).
 A group declares its own `Operational` flags and `URLs` (flags whose value a recorded command line
 redacts when it carries user information, `registry.RedactArgv`) once, not per provider. Two groups exist.
-The store group (`cli.StoreGroup`, value `*source.Store`), named by S3, GCS, Azure Blob and Vercel Blob (which refuses
+The store group (`cli.StoreGroup`, value `*source.Store`), named by S3, GCS, Azure Blob, Vercel Blob and HDFS (the last two refuse
 `--endpoint-url` and `--anonymous`), supplies `--endpoint-url`
 (the provider's own service replaced; part of each provider's resume identity, `endpoint` with its canonical
 route), `--request-timeout` and `--anonymous` (the only way a request goes unauthenticated); the
@@ -163,7 +163,8 @@ resumable off the range engine: `s3.OpenedTree` is a view of its own, with the l
 ([its restart](tree-sources.md#resume-of-a-delimited-walk)), and none of the range engine's others.
 
 Vercel Blob uses the shared token-only folder reader through its own native HTTP client and schema.
-Its provider declares exact prefix matching; it has no range-engine path.
+Its provider declares exact prefix matching; it has no range-engine path. HDFS does the same over WebHDFS,
+its directories rows of their own ([HDFS](providers/hdfs.md)).
 
 ## Adding a provider
 
@@ -181,7 +182,7 @@ with compile-time interface assertions for each row type. The provider exports t
 `ParseURL`, `KeyPrefix` and `WithPrefix`. It imports no flag package, registry or writer, and does not
 register itself (`cli` `TestProviderImportBoundary`).
 
-Its file in `internal/cli` (`s3.go`, `gcs.go`, `azblob.go`, `localfs.go`, `vercel.go`) registers the factory described above
+Its file in `internal/cli` (`s3.go`, `gcs.go`, `azblob.go`, `localfs.go`, `vercel.go`, `hdfs.go`) registers the factory described above
 from `cli`'s `init`: it writes the provider's flag declarations; turns the parsed flags, the shared group
 values and the environment variables they stand for into the provider's options, refusing conflicting
 ones; dispatches `Open` on them; and returns the source a run takes, a struct embedding

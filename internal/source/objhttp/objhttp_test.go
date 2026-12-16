@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"reflect"
 	"strings"
@@ -295,5 +296,28 @@ func TestTextConnectionReset(t *testing.T) {
 	}
 	if Transport(errors.New("unrelated failure")) {
 		t.Fatal("unrelated text is transport")
+	}
+}
+
+// TestRetryAfter: seconds or an HTTP date, never negative, at most the
+// limit; a number past int64 is the limit.
+func TestRetryAfter(t *testing.T) {
+	now := time.Date(2026, 11, 27, 12, 35, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		header string
+		want   time.Duration
+	}{
+		{"", 0},
+		{"-3", 0},
+		{"2", 2 * time.Second},
+		{"25", 5 * time.Second},
+		{"999999999999999999999999999", 5 * time.Second},
+		{now.Add(3 * time.Second).Format(http.TimeFormat), 3 * time.Second},
+		{now.Add(30 * time.Second).Format(http.TimeFormat), 5 * time.Second},
+		{now.Add(-time.Second).Format(http.TimeFormat), 0},
+	} {
+		if got := RetryAfter(tc.header, now, 5*time.Second); got != tc.want {
+			t.Errorf("Retry-After %q: got %v, want %v", tc.header, got, tc.want)
+		}
 	}
 }

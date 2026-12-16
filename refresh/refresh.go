@@ -73,8 +73,8 @@ var (
 // in.
 type Request struct {
 	// Source is the listing's source: its root as source/local.Open opened
-	// it, or its bucket or container as source/s3, source/gcs or
-	// source/azblob opened it.
+	// it, its bucket or container as source/s3, source/gcs or
+	// source/azblob opened it, or its namespace as source/hdfs did.
 	Source *source.Source
 	// DatasetDir is the saved listing's directory.
 	DatasetDir string
@@ -82,7 +82,8 @@ type Request struct {
 	// reader.OpenDirSnapshot takes it: 64 lowercase hex digits.
 	BaseManifestSHA256 string
 	// Prefix is what to list again. For a local source it is a
-	// directory's key below the root, ending in "/": "a/b/". For an object
+	// directory's key below the root, ending in "/": "a/b/"; for HDFS
+	// likewise, below the directory the dataset lists. For an object
 	// store it is any non-empty key prefix, UTF-8: "logs/2026-11", or
 	// "logs/" for a folder; it need not end at a "/". An Azure account
 	// with a hierarchical namespace lists directories: its prefix ends in
@@ -287,7 +288,8 @@ func admit(ctx context.Context, req Request, lister live.Lister, m reader.Metada
 	if err := rule.checkPrefix(prefix); err != nil {
 		return nil, nil, err
 	}
-	if err := rule.admitScope(m.Scope, prefix); err != nil {
+	scope, err := rule.admitScope(m.SchemaID, m.Scope, prefix)
+	if err != nil {
 		return nil, nil, err
 	}
 
@@ -300,7 +302,7 @@ func admit(ctx context.Context, req Request, lister live.Lister, m reader.Metada
 	case err != nil:
 		return nil, nil, objfile.RedactError(err)
 	}
-	ranges := rule.replaced(prefix)
+	ranges := rule.replaced(scope, prefix)
 	own, err := admitCoverage(m.Coverage, l.Report().Coverage.Filters, ranges, prefix)
 	if err != nil {
 		return nil, nil, err
@@ -317,8 +319,8 @@ func admit(ctx context.Context, req Request, lister live.Lister, m reader.Metada
 	if m.Collected != nil {
 		columns = m.Collected.Columns
 	}
-	return &reading{l: l, rule: rule, prefix: prefix, own: own, budget: budget, allowUnread: req.AllowUnread, allowOtherDevice: req.AllowOtherDevice,
-		emitter: emitter{emit: req.Emit, local: rule == entryKeys, prefix: prefix, record: req.AllowUnread || req.AllowOtherDevice}, links: linksOf(l.Schema(), columns)}, ranges, nil
+	return &reading{l: l, rule: rule, prefix: prefix, scope: scope, own: own, budget: budget, allowUnread: req.AllowUnread, allowOtherDevice: req.AllowOtherDevice,
+		emitter: emitter{emit: req.Emit, tree: rule == entryKeys, prefix: prefix, record: req.AllowUnread || req.AllowOtherDevice}, links: linksOf(l.Schema(), columns)}, ranges, nil
 }
 
 // check refuses a malformed request with listing.ErrInvalidRequest, before

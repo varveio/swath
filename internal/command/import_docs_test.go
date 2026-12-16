@@ -65,6 +65,36 @@ func TestDocsImportS3(t *testing.T) {
 			"swath list s3://logs --seed-from bucket-inventory -o logs-listing\n")
 }
 
+// The kind page's HDFS example imports a checked-in image: every file and
+// directory of the namespace is a row, a directory's key ending in '/'.
+func TestDocsImportHDFS(t *testing.T) {
+	const example = "swath import hdfs-fsimage ./fsimage_0000000000000004242 -o warehouse --hdfs-nameservice analytics --hdfs-version-file ./VERSION"
+	docBlock(t, "commands/swath-import-hdfs-fsimage.md", "import-hdfs", "sh", example+"\n")
+
+	image, err := filepath.Abs(filepath.Join(hdfsFixtures, "emulator", "plain"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	for from, to := range map[string]string{"fsimage": "fsimage_0000000000000004242", "VERSION": "VERSION"} {
+		b, err := os.ReadFile(filepath.Join(image, from))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(to, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	docImport(t, example)
+	keys, err := shapes.DatasetKeys("warehouse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(keys, "names/a/") {
+		t.Fatalf("saved keys %q lack the directory names/a/", keys)
+	}
+}
+
 // The overview's examples are each kind's first, as its help shows them,
 // in the kinds' order; the kind pages run them.
 func TestDocsImportKinds(t *testing.T) {

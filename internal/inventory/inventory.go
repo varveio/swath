@@ -992,6 +992,9 @@ func manifestMeta(s schema.Info, loc source.Locator, rep *source.Report, started
 	if r := rep.RootDirectory; r != nil {
 		m.RootDirectory = &dataset.RootDirectory{Dev: r.Device, AllocatedBytes: r.AllocatedBytes}
 	}
+	if n := rep.HDFSNamespace; n != nil {
+		m.HDFSNamespace = &dataset.HDFSNamespace{ClusterID: n.ClusterID, BlockPoolID: n.BlockPoolID}
+	}
 	c := rep.Coverage
 	if c.Prefix != "" {
 		m.Scope = dataset.Scope{Kind: "prefix", Prefix: c.Prefix}

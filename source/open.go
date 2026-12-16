@@ -44,11 +44,11 @@ type Options struct {
 	// requester-pays bucket needs. Read by gcs.
 	UserProject string
 	// MaxRequests bounds the requests in flight at once, through an
-	// adaptive limiter. Zero sets no bound. Read by s3, gcs, azblob and
-	// vercel.
+	// adaptive limiter. Zero sets no bound. Read by s3, gcs, azblob,
+	// vercel and hdfs.
 	MaxRequests int
 	// RequestRate caps the requests sent per second, retries included.
-	// Zero sets no cap. Read by s3, gcs, azblob and vercel.
+	// Zero sets no cap. Read by s3, gcs, azblob, vercel and hdfs.
 	RequestRate float64
 	// AzureRefuseHNS makes a walk refuse an account whose namespace is
 	// hierarchical, or cannot be established, with v0.5.0-rc.1's
@@ -59,6 +59,13 @@ type Options struct {
 	// zero value), s3, r2 or b2. Read by s3, as its Compat, which says
 	// what each means: r2 lists Cloudflare R2 behind another host name.
 	S3Compat string
+	// HDFSNameNodes are the HTTP addresses of every NameNode of an HDFS
+	// nameservice, http(s)://host:port; an hdfs:// address needs them.
+	// Read by hdfs, as its NameNodes.
+	HDFSNameNodes []string
+	// HDFSUser is the user HDFS requests are made as. Read by hdfs, as
+	// its User.
+	HDFSUser string
 }
 
 // addressable are the address schemes swath knows: the package under
@@ -72,13 +79,16 @@ var addressable = map[string]struct {
 	"gs":     {"gcs", 1},
 	"az":     {"azblob", 2},
 	"vercel": {"vercel", 1},
+	"hdfs":   {"hdfs", 1},
 }
 
 // Open opens the location address names as a live source: s3://BUCKET,
-// gs://BUCKET, az://ACCOUNT/CONTAINER or vercel://store_ID, with at most
-// one trailing slash. A Vercel Blob store's token comes from
-// BLOB_READ_WRITE_TOKEN; the vercel package's Open also takes one.
-// An address names a bucket or container only: a key prefix goes in each
+// gs://BUCKET, az://ACCOUNT/CONTAINER, vercel://store_ID or
+// hdfs://NAMESERVICE, with at most one trailing slash. A Vercel Blob
+// store's token comes from BLOB_READ_WRITE_TOKEN; the vercel package's
+// Open also takes one. An HDFS nameservice's NameNodes come from
+// opts.HDFSNameNodes.
+// An address names a bucket, container or namespace only: a key prefix goes in each
 // request, and an address with one is listing.ErrInvalidRequest, as is an
 // address of a scheme swath does not know, with an empty name, or with a
 // query, fragment or user information in its authority.
@@ -124,7 +134,7 @@ func resolve(address string) (string, live.Provider, error) {
 		return "", live.Provider{}, fmt.Errorf("%w: user information in the address authority is forbidden", listing.ErrInvalidRequest)
 	}
 	if !ok || !known || len(parts) != p.segments || slices.Contains(parts, "") || strings.ContainsAny(location, "?#\x00") {
-		return "", live.Provider{}, objfile.RedactError(fmt.Errorf("%w: address %q: not s3://BUCKET, gs://BUCKET, az://ACCOUNT/CONTAINER or vercel://store_ID (a key prefix goes in each request)", listing.ErrInvalidRequest, address))
+		return "", live.Provider{}, objfile.RedactError(fmt.Errorf("%w: address %q: not s3://BUCKET, gs://BUCKET, az://ACCOUNT/CONTAINER, vercel://store_ID or hdfs://NAMESERVICE (a key prefix goes in each request)", listing.ErrInvalidRequest, address))
 	}
 
 	provider, ok := live.Lookup(scheme)

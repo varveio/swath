@@ -54,6 +54,7 @@ the current attempt.
 | `prefix_not_found`, `coverage_unknown` | No key under the live or saved prefix, or a saved manifest lacks a coverage verdict for the totals. |
 | `anonymous_credentials_ignored`, `tls_unverified` | Anonymous listing ignored credentials in the environment, or certificate verification was disabled. |
 | `namespace_unread`, `firmlinks_counted_twice` | Azure's namespace could not be established and Swath listed it as flat, or a macOS walk of `/` opened `System/Volumes/Data/`. |
+| `namenodes_unread` | No HDFS NameNode answered its JMX page with its role and block pool; Swath listed through WebHDFS without them. See [HDFS](../sources/hdfs.md#live-listing). |
 | `lock_unenforced`, `unresumable_not_marked` | The platform cannot enforce the output lock, or the journal could not record that a resume must be refused. |
 | `durable_spill_off`, `spill_not_removed`, `spill_in_memory` | Durable spill could not start (a crash requires relisting), spill cleanup failed, or spill uses a memory filesystem such as tmpfs or ramfs. |
 | `seed_from_cuts_refused`, `seed_from_unavailable` | A prior dataset's cuts were refused (Swath uses its key page index), or resume proceeds without the unavailable prior. |

@@ -21,27 +21,28 @@ const (
 	// objectKeys: an object store's keys, flat. A prefix names every key
 	// that begins with it.
 	objectKeys keyRule = iota
-	// entryKeys: a local tree's keys, in which a directory has a row of
-	// its own, keyed with a trailing "/", and a file's key ends without
-	// one. A prefix is a directory's key.
+	// entryKeys: a tree's keys (reader.SchemaSpec.Tree), in which a
+	// directory has a row of its own, keyed with a trailing "/", and a
+	// file's key ends without one. A prefix is a directory's key.
 	entryKeys
 )
 
 // ruleOf is the key rule of the listings of schema id. A schema this
 // build does not know is ErrIncompatibleDataset.
 func ruleOf(id reader.SchemaID) (keyRule, error) {
-	if id == reader.LocalV1 {
-		return entryKeys, nil
-	}
-	if _, ok := reader.Schema(id); !ok {
+	spec, ok := reader.Schema(id)
+	switch {
+	case !ok:
 		return 0, fmt.Errorf("%w: the listing's schema is %s, which this build does not know", ErrIncompatibleDataset, id)
+	case spec.Tree:
+		return entryKeys, nil
 	}
 	return objectKeys, nil
 }
 
 // checkPrefix refuses, with listing.ErrInvalidRequest, a prefix of the
 // wrong form for the rule: an object store's must be UTF-8, as every
-// object key is; a local one a directory's key below the root ("a/b/"),
+// object key is; a tree's a directory's key below the root ("a/b/"),
 // whose names are not empty, "." or "..".
 func (r keyRule) checkPrefix(prefix string) error {
 	if r == objectKeys {
@@ -52,60 +53,75 @@ func (r keyRule) checkPrefix(prefix string) error {
 	}
 	dir, ok := strings.CutSuffix(prefix, "/")
 	if !ok {
-		return fmt.Errorf("%w: a local prefix is a directory's key, ending in /", listing.ErrInvalidRequest)
+		return fmt.Errorf("%w: the prefix is a directory's key, ending in /", listing.ErrInvalidRequest)
 	}
 	for name := range strings.SplitSeq(dir, "/") {
 		if name == "" || name == "." || name == ".." {
-			return fmt.Errorf("%w: a local prefix has a name that is empty, . or ..", listing.ErrInvalidRequest)
+			return fmt.Errorf("%w: the prefix has a name that is empty, . or ..", listing.ErrInvalidRequest)
 		}
 	}
 	return nil
 }
 
-// admitScope refuses, with ErrIncompatibleDataset, a listing whose scope
-// s a listing of prefix does not restate rows of. An object listing's
-// scope must hold every key that begins with prefix: the whole bucket
-// does, and a listing of the prefix "p" holds a prefix that begins with
-// "p". A local listing must be of its whole root: one of part of a root
-// keys its rows by more than the path below the source.
-func (r keyRule) admitScope(s *reader.Scope, prefix string) error {
+// admitScope refuses, with ErrIncompatibleDataset, a listing of schema id
+// whose scope s a listing of prefix does not restate rows of, and returns
+// the key of the directory a tree's listing is of ("" for the root),
+// below which a listing of prefix restates directories (replaced).
+//
+// An object listing's scope must hold every key that begins with prefix:
+// the whole bucket does, and a listing of the prefix "p" holds a prefix
+// that begins with "p". A tree's listing must be of its whole root or of
+// a directory above prefix: it holds the directory's subtree, keyed from
+// the root, without the directory's own row. A local listing must be of
+// its whole root: one of a held directory keys its rows by a base the
+// manifest does not tell from the directory's key (localfs.OpenHeld).
+func (r keyRule) admitScope(id reader.SchemaID, s *reader.Scope, prefix string) (string, error) {
 	switch {
 	case s == nil || s.Kind == nil:
-		return fmt.Errorf("%w: the manifest records no scope", ErrIncompatibleDataset)
+		return "", fmt.Errorf("%w: the manifest records no scope", ErrIncompatibleDataset)
 	case *s.Kind == "whole":
-		return nil
-	case r == objectKeys && *s.Kind == "prefix" && (s.Prefix == nil || strings.HasPrefix(prefix, *s.Prefix)):
-		return nil
-	case r == entryKeys:
-		return fmt.Errorf("%w: the listing's scope is not the whole root", ErrIncompatibleDataset)
+		return "", nil
+	case id == reader.LocalV1:
+		return "", fmt.Errorf("%w: the listing's scope is not the whole root", ErrIncompatibleDataset)
+	case *s.Kind != "prefix":
+		return "", fmt.Errorf("%w: the manifest records a scope of kind %q", ErrIncompatibleDataset, *s.Kind)
+	case r == objectKeys && (s.Prefix == nil || strings.HasPrefix(prefix, *s.Prefix)):
+		return "", nil
+	case r == entryKeys && s.Prefix != nil && prefix == *s.Prefix:
+		return "", fmt.Errorf("%w: a listing of a directory takes a refresh below the directory, not of it", ErrIncompatibleDataset)
+	case r == entryKeys && s.Prefix != nil && r.checkPrefix(*s.Prefix) == nil && strings.HasPrefix(prefix, *s.Prefix):
+		return *s.Prefix, nil
 	}
-	return fmt.Errorf("%w: the listing's scope does not hold the prefix", ErrIncompatibleDataset)
+	return "", fmt.Errorf("%w: the listing's scope does not hold the prefix", ErrIncompatibleDataset)
 }
 
-// replaced are the key ranges a listing of prefix restates, in key order.
+// replaced are the key ranges a listing of prefix restates, in key order,
+// in a listing of the tree's directory scope ("" for the root;
+// admitScope).
 //
 // Object keys: every key that begins with the prefix, one range.
 //
-// Entry keys, prefix "a/b/": for each directory above it (above), the key
-// of a file of its name and its own ("a", "a/"); then the key of a file
-// of the directory's name ("a/b") and every key that begins with the
-// prefix, the directory's own among them.
-func (r keyRule) replaced(prefix string) []keyRange {
+// Entry keys, prefix "a/b/": for each directory above it and below the
+// scope (above), the key of a file of its name and its own ("a", "a/");
+// then the key of a file of the directory's name ("a/b") and every key
+// that begins with the prefix, the directory's own among them.
+func (r keyRule) replaced(scope, prefix string) []keyRange {
 	if r == objectKeys {
 		return []keyRange{prefixRange(prefix)}
 	}
 	var out []keyRange
-	for _, a := range above(prefix) {
+	for _, a := range above(scope, prefix) {
 		out = append(out, exactRange(a[:len(a)-1]), exactRange(a))
 	}
 	return append(out, exactRange(prefix[:len(prefix)-1]), prefixRange(prefix))
 }
 
 // above are the keys of the directories strictly above the directory
-// prefix and below the root, in key order: "a/" and "a/b/" for "a/b/c/".
-func above(prefix string) []string {
+// prefix and strictly below the directory scope ("" for the root), in key
+// order: "a/" and "a/b/" for "a/b/c/" below the root, "a/b/" below "a/".
+func above(scope, prefix string) []string {
 	var out []string
-	for i := range len(prefix) - 1 {
+	for i := len(scope); i < len(prefix)-1; i++ {
 		if prefix[i] == '/' {
 			out = append(out, prefix[:i+1])
 		}
