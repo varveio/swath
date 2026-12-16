@@ -3,6 +3,16 @@
 Notable changes per release. The human summary of the current release is in the
 [release notes](docs/ops/dev/RELEASE_NOTES.md).
 
+## Unreleased
+
+### Added
+
+- `swath import s3-inventory` (experimental) converts an AWS S3 Inventory report (its `manifest.json`, local or
+  `s3://`, with CSV, Parquet or ORC files) into the Swath dataset a listing of the bucket would write, without
+  listing the bucket: the current objects, or with `--all-versions` every version and delete marker, sorted by key,
+  and, when it can, a `cuts.txt` that `swath list --seed-from` takes. The manifest records the report under `origin` and no
+  listing time (#789).
+
 ## 0.6.0
 
 ### Added
