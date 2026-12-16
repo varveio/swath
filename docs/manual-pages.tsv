@@ -66,6 +66,7 @@ Use from Go	R	published	leaf	go/object-stores.md
 Use from Go	R	published	leaf	go/local-directories.md
 Use from Go	H	published	leaf	go/refresh-a-prefix.md
 Use from Go	R	published	leaf	go/refresh-rules.md
+Use from Go	R	published	leaf	go/snapshot-rules.md
 Use from Go	H	published	leaf	go/run-the-command.md
 Use from Go	H	published	leaf	go/write-a-listing.md
 Evidence and store implementers	M	published	model	measurements/listing-runs.md

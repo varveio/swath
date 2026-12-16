@@ -105,4 +105,4 @@ The example reads `Current` again and checks it equals the candidate digest. New
 
 ## Next
 
-[Check the replacement ranges, roll back or prune unneeded snapshots](refresh-rules.md).
+[Roll back or prune unneeded snapshots](snapshot-rules.md).
