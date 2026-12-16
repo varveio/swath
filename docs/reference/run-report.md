@@ -34,7 +34,11 @@ file is refused. Failure to write the final report exits 1. See [side path check
 Version 1 covers the stable core. A change to its contract requires a new version.
 [Run diagnostics](report-diagnostics.md) follow the implementation and can change in any release.
 Durations use integer units named in the field. Times use UTC RFC 3339 with six fractional
-digits, including in the manifest, journal, progress and log events. The strings sort as the times do.
+digits, including in the manifest, journal, progress and log events, and the strings sort as the times do,
+for UTC years 0000 to 9999. Swath's own clock stays within them; a time from the source,
+`output.totals.max_last_modified`, outside them is written as `-0001-…` or `10000-…`. An S3 Inventory
+import's `origin.creation_timestamp` keeps the report's milliseconds with trailing zeros dropped, so it need
+not sort as a string.
 Distinguish an absent
 measurement from a measured zero. A `peak_` is a high-water mark. A `max_` can be a
 configured cap or the largest observed value, depending on the field.
