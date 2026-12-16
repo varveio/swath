@@ -61,7 +61,7 @@ When another machine reads the source, split `Prepare` in two. Hand the base sna
 
 `ApplyPatch` treats the patch and its files as untrusted. It refuses with `refresh.ErrInvalidPatch` any patch `ReadPatch` could not have written for that base. That covers other ranges, a range dated backwards, places a reader refuses, and a part missing, named twice or not its digest's bytes.
 
-Each part must read in full within `ApplyPatchRequest.Limits` as one of the listing's schema, its rows in the ranges in key order and each one a reader accepts. The new manifest keeps to those limits too. A listing filtered beyond what its kind applies of itself is `refresh.ErrIncompatibleDataset`, as with `Prepare`.
+Each part must read in full within `ApplyPatchRequest.Limits` as one of the listing's schema, its rows in the ranges in key order and each one a reader accepts. The new manifest keeps to those limits too. A listing of versions, a local one at the names tier, or one filtered beyond what its kind applies of itself is `refresh.ErrIncompatibleDataset`, as with `Prepare`.
 
 Parts are checked in temporary files of the dataset directory, so a refused patch writes no snapshot and leaves no file. Each range's read window is recorded within `NotBefore` and `NotAfter`. Only `ReadPatch` returns the read's report (`Summary`, `Absent`, `CompleteButLeftOut`). Bound the JSON you accept from another machine.
 

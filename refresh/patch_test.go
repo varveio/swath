@@ -169,9 +169,10 @@ func walked(p *refresh.Patch) *reader.RefreshedRange {
 }
 
 // TestApplyPatchRefusesFilteredListing: a patch applied to a listing a
-// filter left keys out of is ErrIncompatibleDataset, as Prepare refuses a
-// refresh of it: a read where the source is would refuse it too, and its
-// rows would replace keys the listing never held. Nothing is written.
+// filter left keys out of, or one at the names tier, is
+// ErrIncompatibleDataset, as Prepare refuses a refresh of it: a read where
+// the source is would refuse it too, and its rows would replace keys the
+// listing never held, or rows of another tier. Nothing is written.
 func TestApplyPatchRefusesFilteredListing(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "tree")
 	mk(t, root, baseTree...)
@@ -185,6 +186,7 @@ func TestApplyPatchRefusesFilteredListing(t *testing.T) {
 	}{
 		{"--exclude", func(o *command.ListOptions) { o.Exclude = []string{"*.txt"} }},
 		{"--no-dirs", func(o *command.ListOptions) { o.NoDirs = true }},
+		{"the names tier", func(o *command.ListOptions) { o.Metadata = "names" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ds := listTree(t, root, tc.opt)

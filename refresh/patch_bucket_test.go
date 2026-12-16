@@ -6,13 +6,17 @@ package refresh_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	seekparquet "github.com/varveio/seekparquet/go"
 
+	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/refresh"
 	"github.com/varveio/swath/source"
 )
@@ -114,5 +118,53 @@ func TestPatchBucketMatchesFreshListing(t *testing.T) {
 			want := objectReads(t, openVersion(t, fresh, initialDigest(t, fresh)), keys, probePrefixes)
 			compareReads(t, "the patched version", objectReads(t, openVersion(t, ds, res.ManifestSHA256), keys, probePrefixes), want)
 		})
+	}
+}
+
+// TestApplyPatchRefusesVersions: a patch applied to a listing of versions
+// is ErrIncompatibleDataset, as Prepare refuses a refresh of it, though it
+// has no part whose rows a reader of the listing would refuse: a read of
+// current objects proves no version absent. Nothing is written.
+func TestApplyPatchRefusesVersions(t *testing.T) {
+	noCredentials(t)
+	p := providers[0]
+	s, changed := baseState(), baseState()
+	changed.del(t, "gone/1", "gone/2")
+	b := serveBucket(t, s)
+	ds := listBucket(t, p, b)
+	first := initialDigest(t, ds)
+	b.set(t, changed)
+	patch, _, dir := readPatch(t, openBucket(t, p, b), ds, first, "gone/")
+
+	editSchemaID(t, ds, string(reader.S3VersionsV1))
+	versions := initialDigest(t, ds)
+	patch.BaseManifestSHA256 = versions
+	if _, err := refresh.ApplyPatch(context.Background(), applyRequest(ds, versions, patch, dir)); !errors.Is(err, refresh.ErrIncompatibleDataset) {
+		t.Fatalf("ApplyPatch to a listing of versions: %v, want ErrIncompatibleDataset", err)
+	}
+	assertNothingStaged(t, ds)
+}
+
+// TestApplyPatchBoundsPrefix: a patch whose prefix is longer than a key a
+// manifest holds (reader.ManifestKeyBytes) is ErrInvalidPatch before the
+// ranges its prefix replaces are made: for a local tree, a key of every
+// directory above it, whose bytes grow as the square of its depth.
+func TestApplyPatchBoundsPrefix(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "tree")
+	mk(t, root, baseTree...)
+	ds := listTree(t, root)
+	first := initialDigest(t, ds)
+	p, _, dir := readPatch(t, openSource(t, root), ds, first, "f/")
+
+	p.Prefix = []byte(strings.Repeat("d/", 5000))
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := refresh.ApplyPatch(context.Background(), applyRequest(ds, first, p, dir))
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, refresh.ErrInvalidPatch) {
+		t.Fatalf("ApplyPatch: %v, want ErrInvalidPatch", err)
+	}
+	if n := after.TotalAlloc - before.TotalAlloc; n > 16<<20 {
+		t.Fatalf("ApplyPatch allocated %d bytes to refuse the prefix", n)
 	}
 }

@@ -191,8 +191,9 @@ type ApplyPatchRequest struct {
 	// Limits bound what the snapshot built on, the patch's parts and the
 	// new snapshot's manifest may make the reader use, as
 	// seekparquet.OpenOptions.Limits bound it: zero members are
-	// reader.OpenSnapshot's defaults. The snapshot must be one they read:
-	// a limit met is taken for the patch's, and is ErrInvalidPatch.
+	// reader.OpenSnapshot's defaults. The snapshot built on must open
+	// within them, or ApplyPatch returns OpenSnapshot's error; a limit met
+	// after it opens is taken for the patch's, and is ErrInvalidPatch.
 	Limits seekparquet.Limits
 	// NotBefore and NotAfter are when the read can have been made, by the
 	// clock of this machine: no earlier than the base manifest was handed
@@ -213,8 +214,9 @@ type ApplyPatchRequest struct {
 //
 // The patch is taken as data that need not come from ReadPatch: it must
 // be for that snapshot and admitted against it as Prepare admits a
-// request, for the filters a listing of the source applies of itself; its
-// ranges must be exactly those a read of its prefix replaces in the
+// request, for the filters, tier and schema a listing of the source
+// reads on any machine; its prefix no longer than a manifest's key
+// (reader.ManifestKeyBytes); its ranges must be exactly those a read of its prefix replaces in the
 // listing, by its key rule and around the listing's own output
 // (Result.Replaced), each dated forwards and recording places only where
 // its read walked, each place as a reader takes it in a manifest
@@ -225,11 +227,11 @@ type ApplyPatchRequest struct {
 // order, each a row a reader of the listing reads. A patch that is not is
 // ErrInvalidPatch, or ErrIncompatibleDataset where Prepare refuses the
 // listing so. Each part is copied into a temporary file of the listing's
-// directory, its digest checked against the bytes copied, and read there
-// in full; only a patch that passes has its parts named and installed,
-// and a refused one leaves no file in the directory. req.PatchDir is only
-// read. Each range's window is recorded within req.NotBefore and
-// req.NotAfter.
+// directory, which needs room for them all, its digest checked against
+// the bytes copied, and read there in full; only a patch that passes has
+// its parts named and installed, and a refused one leaves no file in the
+// directory. req.PatchDir is only read. Each range's window is recorded
+// within req.NotBefore and req.NotAfter.
 func ApplyPatch(ctx context.Context, req ApplyPatchRequest) (Result, error) {
 	if err := req.check(); err != nil {
 		return Result{}, err
@@ -299,9 +301,11 @@ func (r *ApplyPatchRequest) check() error {
 
 // admitPatch is pt as the second half of a refresh takes it (patch),
 // admitted against m, the metadata of the snapshot it builds on, which it
-// must be for: its prefix as admit admits a request's (admitPrefix), its
-// listing's coverage for the filters a listing of the source applies of
-// itself (admitRanges, keyRule.filters); its ranges exactly the key ranges
+// must be for: its prefix as admit admits a request's (admitPrefix), no
+// longer than reader.ManifestKeyBytes; the listing one a read of current
+// objects, at a stat tier for a local tree, replaces; its listing's
+// coverage for the filters a listing of the source applies of itself
+// (admitRanges, keyRule.filters); its ranges exactly the key ranges
 // a read of the prefix replaces, around the listing's own output
 // (aroundOwn), each one a reader takes (reader.RefreshedRange.Check),
 // dated forwards, a directory above a local prefix with no place, and its
@@ -310,9 +314,11 @@ func admitPatch(pt Patch, m reader.Metadata, bounds window) (patch, error) {
 	if pt.BaseManifestSHA256 != m.Manifest.ManifestSHA256 {
 		return patch{}, fmt.Errorf("%w: it is for another snapshot", ErrInvalidPatch)
 	}
+	// A prefix no longer than a manifest's keys: for a local tree, the
+	// ranges it replaces hold a key of each directory above it.
 	prefix := string(pt.Prefix)
-	if len(prefix) == 0 || strings.IndexByte(prefix, 0) >= 0 {
-		return patch{}, fmt.Errorf("%w: its prefix is empty or holds a NUL byte", ErrInvalidPatch)
+	if len(prefix) == 0 || len(prefix) > reader.ManifestKeyBytes || strings.IndexByte(prefix, 0) >= 0 {
+		return patch{}, fmt.Errorf("%w: its prefix is empty, longer than a manifest's key or holds a NUL byte", ErrInvalidPatch)
 	}
 	rule, err := admitPrefix(m, prefix)
 	if errors.Is(err, listing.ErrInvalidRequest) {
@@ -320,6 +326,16 @@ func admitPatch(pt Patch, m reader.Metadata, bounds window) (patch, error) {
 	}
 	if err != nil {
 		return patch{}, err
+	}
+	// What a read where the source is refuses on any machine
+	// (live.ErrNotAsListed), read here from the listing's metadata: a
+	// listing of versions, and a local one at the names tier, since a
+	// held root is read at a stat tier.
+	switch {
+	case m.SchemaID == reader.S3VersionsV1 || m.SchemaID == reader.GCSGenerationsV1 || m.SchemaID == reader.AzureVersionsV1:
+		return patch{}, fmt.Errorf("%w: a listing of versions", ErrIncompatibleDataset)
+	case rule == entryKeys && (m.Collected == nil || m.Collected.Metadata == nil || *m.Collected.Metadata == "names"):
+		return patch{}, fmt.Errorf("%w: a local listing at the names tier", ErrIncompatibleDataset)
 	}
 	ranges, own, err := admitRanges(m, rule, prefix, rule.filters())
 	if err != nil {
