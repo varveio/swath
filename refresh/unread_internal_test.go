@@ -184,7 +184,7 @@ func TestMergeKeepsPlaces(t *testing.T) {
 	}
 	dated := func(prefix string, g gaps) []datedRange {
 		var out []datedRange
-		for _, kr := range entryKeys.replaced(prefix) {
+		for _, kr := range entryKeys.replaced("", prefix) {
 			out = append(out, datedRange{keyRange: kr, window: window{at.Add(time.Hour), at.Add(time.Hour)}})
 		}
 		out[len(out)-1].gaps = g
@@ -238,7 +238,7 @@ func TestOtherDevicePlaceKept(t *testing.T) {
 		Unread: []reader.Unread{{Key: []byte("a/m/"), Reason: reader.UnreadOtherDevice}}}}
 	dated := func(prefix string, g gaps) []datedRange {
 		var out []datedRange
-		for _, kr := range entryKeys.replaced(prefix) {
+		for _, kr := range entryKeys.replaced("", prefix) {
 			out = append(out, datedRange{keyRange: kr, window: window{at.Add(time.Hour), at.Add(time.Hour)}})
 		}
 		out[len(out)-1].gaps = g
@@ -442,7 +442,7 @@ func TestClippedTruncatedCount(t *testing.T) {
 		old := []reader.RefreshedRange{{StartKey: []byte("a/"), EndKey: []byte("a0"), ListingStartedAt: at, ListingFinishedAt: at,
 			UnreadTruncated: true, Unreadable: new(n)}}
 		var ranges []datedRange
-		for _, kr := range entryKeys.replaced("a/x/") {
+		for _, kr := range entryKeys.replaced("", "a/x/") {
 			ranges = append(ranges, datedRange{keyRange: kr, window: window{at.Add(time.Hour), at.Add(time.Hour)}})
 		}
 		var got []string

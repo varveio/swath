@@ -79,5 +79,5 @@ on the queue. Bound a run with `--stall-timeout` and `--max-duration`.
 [Watch throttling](../guide/tune-a-run.md#throttling).
 
 For provider implementation details see [S3](../internals/providers/s3.md), [GCS](../internals/providers/gcs.md),
-[Azure Blob](../internals/providers/azblob.md), [local filesystems](../internals/providers/local.md) and
-the [folder and directory walks](../internals/tree-sources.md).
+[Azure Blob](../internals/providers/azblob.md), [local filesystems](../internals/providers/local.md),
+[HDFS](../internals/providers/hdfs.md) and the [folder and directory walks](../internals/tree-sources.md).

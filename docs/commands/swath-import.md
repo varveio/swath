@@ -1,7 +1,7 @@
 # swath import
 
-`swath import` converts a store's own record of its keys, such as an AWS S3 Inventory report, into a Swath
-dataset, without listing the store. Experimental.
+`swath import` converts a store's own record of its keys, such as an AWS S3 Inventory report or an HDFS
+NameNode image, into a Swath dataset, without listing the store. Experimental.
 
 ## Synopsis
 
@@ -27,6 +27,7 @@ file names the KIND in its `kind` member too.
 | KIND | SOURCE | Reference |
 |---|---|---|
 | `s3-inventory` | an AWS S3 Inventory report's `manifest.json` or its directory, local or `s3://BUCKET/PATH` | [`swath import s3-inventory`](swath-import-s3-inventory.md) |
+| `hdfs-fsimage` | an HDFS NameNode image (fsimage) on local disk | [`swath import hdfs-fsimage`](swath-import-hdfs-fsimage.md) |
 
 ## Destinations
 
@@ -88,11 +89,12 @@ Every kind takes these; each kind's page lists them with its own.
 
 ## Examples
 
-An S3 Inventory report on local disk:
+An S3 Inventory report on local disk, and an HDFS image with the VERSION file of its storage directory:
 
 <!-- import-kinds:begin -->
 ```sh
 swath import s3-inventory ./inventory/manifest.json -o bucket-inventory
+swath import hdfs-fsimage ./fsimage_0000000000000004242 -o warehouse --hdfs-nameservice analytics --hdfs-version-file ./VERSION
 ```
 <!-- import-kinds:end -->
 
@@ -111,5 +113,5 @@ written exits 1 though the dataset is committed.
 
 ## See also
 
-[`swath import s3-inventory`](swath-import-s3-inventory.md),
+[`swath import s3-inventory`](swath-import-s3-inventory.md), [`swath import hdfs-fsimage`](swath-import-hdfs-fsimage.md),
 [`swath list`](swath-list.md), [`swath show`](swath-show.md), [The Swath dataset format](../dataset.md)

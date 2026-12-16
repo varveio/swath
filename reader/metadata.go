@@ -73,6 +73,11 @@ type Metadata struct {
 	// source, a root listed by its path, a manifest written before
 	// listings recorded it, and when no fact could be read.
 	RootDirectory *RootDirectory `json:",omitempty"`
+	// HDFSNamespace is extensions.swath.hdfs_namespace: the HDFS namespace
+	// a live listing read, as its NameNodes said when the listing opened.
+	// Nil for another source, an import (its Origin says), and when no
+	// NameNode said.
+	HDFSNamespace *HDFSNamespace `json:",omitempty"`
 	// WrittenBy is extensions.swath.written_by: the swath build that wrote
 	// the manifest. Nil for a manifest written before builds recorded it.
 	WrittenBy *WrittenBy
@@ -250,9 +255,16 @@ type RootDirectory struct {
 	AllocatedBytes *int64 `json:"allocated_bytes"`
 }
 
+// HDFSNamespace is an HDFS namespace a live listing read: its block pool
+// names it, and so its cluster.
+type HDFSNamespace struct {
+	ClusterID   *string `json:"cluster_id"`
+	BlockPoolID *string `json:"blockpool_id"`
+}
+
 // SourceInfo is what was listed.
 type SourceInfo struct {
-	Kind      *string `json:"kind"`      // "s3", "gcs", "azure", "vercel", "local"
+	Kind      *string `json:"kind"`      // "s3", "gcs", "azure", "vercel", "local", "hdfs"
 	URI       *string `json:"uri"`       // s3://bucket/prefix, gs://…, az://account/container/…, or the absolute root path
 	Container *string `json:"container"` // the bucket or container name; absent for a filesystem
 }
@@ -431,6 +443,7 @@ func ParseMetadata(m seekparquet.Metadata) (Metadata, error) {
 		Filesystem            *FilesystemSpace `json:"filesystem"`
 		WrittenBy             *WrittenBy       `json:"written_by"`
 		RootDirectory         *RootDirectory   `json:"root_directory"`
+		HDFSNamespace         *HDFSNamespace   `json:"hdfs_namespace"`
 		RefreshedRanges       []RefreshedRange `json:"refreshed_ranges"`
 		InitialManifestSHA256 *string          `json:"initial_manifest_sha256"`
 		Origin                json.RawMessage  `json:"origin"`
@@ -448,13 +461,13 @@ func ParseMetadata(m seekparquet.Metadata) (Metadata, error) {
 	out.Swath, out.Version, out.PublishedAt, out.Source, out.Scope, out.Coverage, out.CommittedObjectBytes = true, version, x.PublishedAt, x.Source, x.Scope, x.Coverage, x.CommittedObjectBytes
 	out.Collected, out.Filesystem, out.WrittenBy = x.Collected, x.Filesystem, x.WrittenBy
 	out.RefreshedRanges, out.InitialManifestSHA256 = x.RefreshedRanges, x.InitialManifestSHA256
-	out.RootDirectory = x.RootDirectory
+	out.RootDirectory, out.HDFSNamespace = x.RootDirectory, x.HDFSNamespace
 	out.Origin = x.Origin
 	return out, nil
 }
 
 // OriginKind is the kind of what the dataset was imported from:
-// OriginS3Inventory or a kind this reader does not know.
+// OriginS3Inventory, OriginHDFSImage or a kind this reader does not know.
 // Empty for a dataset a listing made, and for an origin without a kind.
 func (m Metadata) OriginKind() string {
 	var o struct {
@@ -470,6 +483,7 @@ func (m Metadata) OriginKind() string {
 // (swath import s3-inventory), which the importer takes from here.
 const (
 	OriginS3Inventory = "s3-inventory"
+	OriginHDFSImage   = "hdfs-fsimage"
 )
 
 // checkRefreshed refuses refreshed ranges a reader cannot date answers

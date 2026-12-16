@@ -58,6 +58,7 @@ import (
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/runtrace"
+	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/localfs"
 	"github.com/varveio/swath/internal/textout"
@@ -1179,11 +1180,12 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 			settled = true
 		}
 	}
-	// The empty scheme is a local path. stdout carries rows to a reader on
-	// the same screen while swath list's text goes there; swath du's table
-	// comes after its listing, when the live line is gone.
-	n := rowNouns(pf.Scheme == "", o.versions())
-	shown, path := registry.Redact(root), pf.Scheme == ""
+	// stdout carries rows to a reader on the same screen while swath list's
+	// text goes there; swath du's table comes after its listing, when the
+	// live line is gone. A schema whose rows include directories counts
+	// entries, not objects.
+	n := rowNouns(pf.Schemas[0].Containers != (schema.Match{}), o.versions())
+	shown, path := registry.Redact(root), pf.Scheme == "" // the empty scheme is a local path
 	if cmd.held() != nil {
 		shown, path = registry.Redact(given), false
 	}

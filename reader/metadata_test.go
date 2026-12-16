@@ -58,8 +58,8 @@ func TestParseMetadata(t *testing.T) {
 	if m.Origin != nil || m.OriginKind() != "" {
 		t.Fatalf("a listing has origin %s", m.Origin)
 	}
-	imported, err := ParseMetadata(manifestWith(`{"swath": {"version": 1, "origin": {"kind": "s3-inventory", "format": "CSV"}}}`))
-	if err != nil || imported.OriginKind() != OriginS3Inventory || string(imported.Origin) != `{"kind": "s3-inventory", "format": "CSV"}` {
+	imported, err := ParseMetadata(manifestWith(`{"swath": {"version": 1, "origin": {"kind": "hdfs-fsimage", "transaction_id": 42}}}`))
+	if err != nil || imported.OriginKind() != OriginHDFSImage || string(imported.Origin) != `{"kind": "hdfs-fsimage", "transaction_id": 42}` {
 		t.Fatalf("origin %s (%q), %v", imported.Origin, imported.OriginKind(), err)
 	}
 

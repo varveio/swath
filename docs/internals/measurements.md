@@ -3347,3 +3347,63 @@ table. Full platform runs retain it. No test cases or race shards were removed.
 These are individual hosted observations, not a cold-cache benchmark or a measured speedup for the
 new scope policy. Skipping unaffected nested modules likewise saves work and queue capacity; their
 short jobs were not usually the critical path. The provider shard's variability can still dominate.
+
+## HDFS image import
+
+Measured 2026-12-12 with `SWATH_HDFS_SCALE=PATH go test -run TestHDFSScale -v ./internal/importer/hdfsfsimage/`
+on a 4-vCPU Intel Xeon (2.3 GHz) VM with 15 GiB of memory and local disk: one `Run` a worker count
+into a local dataset at the default 64 MiB part size, full Parquet included, each image started with
+the one-minute load average under 1.5. The namespaces are synthetic: `bench/hdfsimage -shape
+warehouse` (date-partitioned tables, files of 1 to 3 blocks) at 9,884,716 inodes and 1,042,412, and
+`-shape highbytes` (long names with non-ASCII bytes) at 750,227. The "Hadoop" images are those Hadoop
+3.4.3 itself saved (`saveNamespace`) after loading ours (`bench/hdfs_scale.sh`): plain, compressed
+(`DefaultCodec`) and parallel (with `INODE_SUB` and `INODE_DIR_SUB` entries). The decoder has one mode
+whatever the image: one goroutine frames a section into byte-budgeted batches of whole records and
+`-j` goroutines decode them (one at `-j 1`, beside the framer); sub-section entries are bounds-checked
+and otherwise ignored. Peak RSS is the process's `VmHWM`, reset before each run (`clear_refs` 5,
+after `debug.FreeOSMemory`).
+
+| Image | Image bytes | Workers | Open (of it, inode decoding) | Walk and encode | Wall | Peak RSS |
+|---|---|---|---|---|---|---|
+| ours, warehouse 9.9M | 1,006 MB | 1 | 5.4 s (3.0 s) | 7.2 s | 12.6 s | 3.1 GiB |
+| | | 2 | 3.3 s (1.7 s) | 6.2 s | 9.5 s | 3.1 GiB |
+| | | 4 | 3.2 s (1.8 s) | 4.9 s | 8.2 s | 3.7 GiB |
+| Hadoop plain 9.9M | 1,006 MB | 1 | 6.0 s (3.1 s) | 7.2 s | 13.2 s | 3.7 GiB |
+| | | 2 | 3.6 s (1.7 s) | 5.9 s | 9.6 s | 3.1 GiB |
+| | | 4 | 4.1 s (2.0 s) | 5.3 s | 9.4 s | 3.1 GiB |
+| Hadoop compressed 9.9M | 292 MB | 1 | 8.0 s (5.1 s) | 7.7 s | 15.7 s | 3.1 GiB |
+| | | 2 | 7.5 s (5.2 s) | 7.3 s | 14.8 s | 3.1 GiB |
+| | | 4 | 7.3 s (5.3 s) | 5.8 s | 13.1 s | 3.7 GiB |
+| Hadoop parallel 9.9M | 1,006 MB | 1 | 6.0 s (3.4 s) | 7.7 s | 13.8 s | 3.1 GiB |
+| | | 2 | 4.3 s (2.1 s) | 6.2 s | 10.6 s | 3.1 GiB |
+| | | 4 | 3.7 s (2.0 s) | 6.2 s | 9.9 s | 3.1 GiB |
+| Hadoop parallel 1.0M (our sub-sections) | 103 MB | 1 | 0.8 s (0.5 s) | 0.9 s | 1.7 s | 425 MiB |
+| | | 4 | 0.5 s (0.3 s) | 0.6 s | 1.1 s | 383 MiB |
+| ours, highbytes 0.75M | 66 MB | 1 | 0.6 s (0.3 s) | 0.6 s | 1.2 s | 261 MiB |
+| | | 4 | 0.4 s (0.2 s) | 0.5 s | 0.8 s | 281 MiB |
+
+Every 9.9M run wrote 9,884,715 rows (the root has none) in 3 parts, 200,119,384 Parquet bytes, from
+an index of 1,006,953,905 bytes, 102 bytes an inode; the image is hashed (SHA-256) beside decoding,
+in 0.2 to 1.7 s that the open's time does not add to. Publication takes under 15 ms.
+
+- **Memory** is the index plus the decoded image's transient buffers: about 330 bytes an inode at
+  peak, so a 100M-inode namespace needs about 33 GiB. The peak does not grow with workers: the
+  frames are byte-budgeted. The reset is approximate (a 3.7 GiB peak beside 3.1 GiB ones for the
+  same image is memory an earlier run's heap still held).
+- **Decoding** an uncompressed image takes 3.0 to 3.4 s of inode decoding at 1 worker and 1.7 to
+  2.1 s at 2 or 4, where the one framer reading the section is the limit. Sub-sections would not
+  help: the parallel image decodes like the plain one. A compressed image does not scale (5.1 to
+  5.3 s at every count): the framer inflates the single zlib stream and the workers wait on it.
+  Hadoop writes sub-sections only for an uncompressed image, so nothing splits that stream; fixing
+  it would need a parallel inflater, which is not small.
+- **Against the code with sub-section decoding** (`e5b5143`), alternated with this code on the same
+  VM, three rounds each, each run started at a one-minute load under 1.0 (medians of wall time at
+  1, 2 and 4 workers): plain 18.4, 10.6, 10.3 s before and 14.1, 11.9, 10.8 s after; parallel 18.6,
+  12.3, 9.6 s before and 13.5, 11.5, 9.2 s after. Runs of one binary spread by up to 2.2 s at 2
+  and 4 workers, so those differences are noise; at 1 worker the framed decode is 4 to 5 s faster
+  (inode decoding 3.1 to 3.3 s against 7.7 to 8.5 s), because framing and decoding overlap.
+- **Walk and encode** improves less than decoding (7.2 to 7.7 s at 1 worker, 4.9 to 6.2 s at 4): the
+  walk feeds one ordered stream into one part router, and the report's `encoder_wait_ms` (4.1 to
+  7.0 s of each) shows the walk waiting for the part being encoded. A part is cut only when full,
+  so a 64 MiB part is encoded by one encoder at a time; a smaller `--part-size` would overlap more
+  encoders.

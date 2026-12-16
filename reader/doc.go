@@ -24,11 +24,12 @@
 // Schema and SchemaIDs expose the producer registry. Project a schema spec's
 // ColumnNames to decode owning SeekParquet rows with DecodeS3Object,
 // DecodeS3Version, DecodeGCSObject, DecodeGCSGeneration, DecodeAzureObject,
-// DecodeAzureVersion or DecodeLocalEntry. Nullable fields remain nil; required
-// nulls and malformed column values return SemanticError. Application rules such
-// as size/time acceptance, filesystem kind filtering and class mapping stay with
-// the caller. Position preserves the key and equal-key offset for continuation.
-// IsRefusal recognizes swath semantic errors and SeekParquet data refusals.
+// DecodeAzureVersion, DecodeLocalEntry or DecodeHDFSEntry. Nullable fields
+// remain nil; required nulls and malformed column values return
+// SemanticError. Application rules such as size/time acceptance, filesystem
+// kind filtering and class mapping stay with the caller. Position preserves
+// the key and equal-key offset for continuation. IsRefusal recognizes swath
+// semantic errors and SeekParquet data refusals.
 //
 // The subpackage listing holds the contract of the questions swath answers
 // from a live source or an inventory: Page, Lookup and Walk, and an

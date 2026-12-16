@@ -8,7 +8,7 @@ How Swath works, what it promises and how that is tested and measured. The user'
 3. [ordering.md](ordering.md): the order stage, its budget, waits and spill.
 4. [providers.md](providers.md): the provider contract, registry and capabilities, with a page per provider
    ([S3](providers/s3.md), [GCS](providers/gcs.md), [Azure Blob](providers/azblob.md),
-   [local trees](providers/local.md); Vercel Blob in [providers.md](providers.md) itself) and
+   [local trees](providers/local.md), [HDFS](providers/hdfs.md); Vercel Blob in [providers.md](providers.md) itself) and
    [tree-sources.md](tree-sources.md) for the folder and directory walks; [clients.md](clients.md) for the list clients, request admission and
    retries; [range-engine.md](range-engine.md) for the range engine.
 5. [parquet-output.md](parquet-output.md): schemas, parts and the writer.

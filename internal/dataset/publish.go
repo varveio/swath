@@ -185,6 +185,9 @@ type Manifest struct {
 	// RootDirectory is extensions.swath.root_directory: the facts of a
 	// local source's root directory itself; nil when not read.
 	RootDirectory *RootDirectory
+	// HDFSNamespace is extensions.swath.hdfs_namespace: the HDFS namespace
+	// a live listing read; nil for another source, and when unknown.
+	HDFSNamespace *HDFSNamespace
 	// WrittenBy is extensions.swath.written_by: the build that wrote the
 	// manifest; zero for a manifest written before builds recorded it.
 	WrittenBy buildinfo.Build
@@ -259,6 +262,7 @@ type swathExtension struct {
 	CommittedObjectBytes *int64           `json:"committed_object_bytes,omitempty"`
 	Filesystem           *FilesystemSpace `json:"filesystem,omitempty"`
 	RootDirectory        *RootDirectory   `json:"root_directory,omitempty"`
+	HDFSNamespace        *HDFSNamespace   `json:"hdfs_namespace,omitempty"`
 	WrittenBy            buildinfo.Build  `json:"written_by,omitzero"`
 	Origin               json.RawMessage  `json:"origin,omitempty"`
 }
@@ -266,7 +270,7 @@ type swathExtension struct {
 // MarshalJSON writes m in the SeekParquet form.
 func (m Manifest) MarshalJSON() ([]byte, error) {
 	x := swathExtension{Version: reader.MetadataVersion, PublishedAt: jsontime.Of(m.PublishedAt), Source: m.Source, Scope: m.Scope, Coverage: m.Coverage,
-		Collected: m.Collected, CommittedObjectBytes: m.CommittedObjectBytes, Filesystem: m.Filesystem, RootDirectory: m.RootDirectory, WrittenBy: m.WrittenBy, Origin: m.Origin}
+		Collected: m.Collected, CommittedObjectBytes: m.CommittedObjectBytes, Filesystem: m.Filesystem, RootDirectory: m.RootDirectory, HDFSNamespace: m.HDFSNamespace, WrittenBy: m.WrittenBy, Origin: m.Origin}
 	if x.Collected.Columns == nil {
 		x.Collected.Columns = []string{}
 	}
@@ -340,7 +344,7 @@ func (m *Manifest) UnmarshalJSON(b []byte) error {
 	*m = Manifest{Format: seekparquet.Format, FormatVersion: int(sm.Version.FormatVersion), DraftRevision: int(sm.Version.DraftRevision), SchemaID: sm.SchemaID,
 		Key: sm.Key, MetadataVersion: x.Version, PublishedAt: x.PublishedAt.Time, Source: x.Source, Scope: x.Scope, Coverage: x.Coverage, Collected: x.Collected,
 		CommittedObjectBytes: x.CommittedObjectBytes,
-		Filesystem:           x.Filesystem, RootDirectory: x.RootDirectory, WrittenBy: x.WrittenBy, Origin: x.Origin, PartialRefresh: partial, Parts: make([]ManifestPart, len(sm.Parts))}
+		Filesystem:           x.Filesystem, RootDirectory: x.RootDirectory, HDFSNamespace: x.HDFSNamespace, WrittenBy: x.WrittenBy, Origin: x.Origin, PartialRefresh: partial, Parts: make([]ManifestPart, len(sm.Parts))}
 	for i, p := range sm.Parts {
 		m.Parts[i] = ManifestPart{Path: p.File.Path, PartInfo: PartInfo{Rows: p.Rows, Bytes: p.File.Bytes, MinKey: Key(p.MinKey), MaxKey: Key(p.MaxKey), SHA256: p.File.SHA256}}
 	}
@@ -435,6 +439,13 @@ type RootDirectory struct {
 	AllocatedBytes *int64  `json:"allocated_bytes,omitempty"`
 }
 
+// HDFSNamespace is the HDFS namespace a live listing read, as its
+// NameNodes said when the listing opened (source.HDFSNamespace).
+type HDFSNamespace struct {
+	ClusterID   string `json:"cluster_id"`
+	BlockPoolID string `json:"blockpool_id"`
+}
+
 // ManifestPart is one part in the manifest: its path, relative to the
 // dataset root, and its PartInfo (keys exact, never truncated, base64).
 type ManifestPart struct {
@@ -461,6 +472,9 @@ type Meta struct {
 	// RootDirectory is the local root directory's own facts (nil: none
 	// read, and the manifest leaves the member out).
 	RootDirectory *RootDirectory
+	// HDFSNamespace is the HDFS namespace a live listing read (nil: none,
+	// and the manifest leaves the member out).
+	HDFSNamespace *HDFSNamespace
 	// Origin is the manifest's extensions.swath.origin (Manifest.Origin).
 	Origin json.RawMessage
 }

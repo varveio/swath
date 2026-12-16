@@ -94,6 +94,7 @@ func TestImportNilReport(t *testing.T) {
 func TestImportKindUsage(t *testing.T) {
 	captureStderr(t)
 	src := csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)
+	image := filepath.Join(hdfsFixtures, "emulator", "plain", "fsimage")
 	for _, c := range []struct {
 		kind string
 		args []string
@@ -108,6 +109,12 @@ func TestImportKindUsage(t *testing.T) {
 		{"s3-inventory", []string{"gs://inv/manifest.json"}, "gs://inv/manifest.json"},
 		// An endpoint that refuses: were it read, the import would fail at once, not as a usage error.
 		{"s3-inventory", []string{"s3://bad bucket/manifest.json", "--anonymous", "--endpoint-url", "http://127.0.0.1:1"}, "not a bucket name"},
+		{"hdfs-fsimage", []string{image}, "--hdfs-nameservice NAME is required"},
+		{"hdfs-fsimage", []string{image, "--hdfs-nameservice", "n s"}, "nameservice"},
+		{"hdfs-fsimage", []string{image, "--hdfs-nameservice", "ns", "--hdfs-version-file", image, "--hdfs-blockpool-id", "BP-1-127.0.0.1-1"}, "give one"},
+		{"hdfs-fsimage", []string{image, "--hdfs-nameservice", "ns", "--hdfs-blockpool-id", "nope"}, "block pool ID"},
+		{"hdfs-fsimage", []string{image, "--hdfs-nameservice", "ns", "--prefix", "a/b"}, "want a key ending in /"},
+		{"hdfs-fsimage", []string{"s3://bkt/fsimage", "--hdfs-nameservice", "ns"}, "the image is a file on local disk, not a URL"},
 	} {
 		out := filepath.Join(t.TempDir(), "ds")
 		report := filepath.Join(t.TempDir(), "r.json")
@@ -147,7 +154,7 @@ func helpSections(help string) (titles []string, flags map[string][]string) {
 // options of a bucket -o in Output store after it, then Performance and
 // Reporting.
 func TestImportHelpGroups(t *testing.T) {
-	titles := map[string]string{"s3-inventory": "S3 Inventory"}
+	titles := map[string]string{"s3-inventory": "S3 Inventory", "hdfs-fsimage": "HDFS image"}
 	check := func(args []string, own string) {
 		t.Helper()
 		var b bytes.Buffer

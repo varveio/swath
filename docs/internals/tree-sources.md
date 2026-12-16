@@ -1,8 +1,8 @@
 # Tree sources (`internal/source/tree`)
 
 The tree core shares ordered child splicing between local filesystems, Azure hierarchical namespaces
-(HNS), S3's folder walk and Vercel Blob. Azure uses `Walker` and its seekable-directory reader, `Ordered`. S3's
-`--s3-listing tree` and Vercel Blob use `Walker` and the token-only reader, `Delimited`. localfs uses `EmitRows` with its
+(HNS), S3's folder walk, Vercel Blob and HDFS's WebHDFS walk. Azure uses `Walker` and its seekable-directory reader, `Ordered`. S3's
+`--s3-listing tree`, Vercel Blob and HDFS use `Walker` and the token-only reader, `Delimited`. localfs uses `EmitRows` with its
 own ranges, retaining descriptor ownership, unread-entry reporting, platform readers and count paths.
 
 ## Ordering and ownership
@@ -81,7 +81,17 @@ supplies a `FolderLister`: one delimited list call from a prefix and a token (""
 to the objects directly in the folder, as rows of its own payload, its child prefixes as the service spelled
 them, and the next token. S3's is `ListObjectsV2` with `Delimiter: "/"`, never `StartAfter`, its objects
 mapped by the range listing's `rows`. Vercel uses folded list responses and maps `pathname` to the
-key and `uploadedAt` to `last_modified`, the current blob's reported upload time.
+key and `uploadedAt` to `last_modified`, the current blob's reported upload time. HDFS uses `LISTSTATUS_BATCH`,
+whose token is the last name of the page (`startAfter`).
+
+**Directories with rows.** A store whose folders are entries of their own (HDFS directories, with owner,
+mode and times) returns each child folder as a row in `FolderPage.Dirs`, keyed by its prefix, instead of in
+`Folders`. A dir is checked as a child prefix is (the folder's prefix, one segment, one `/`; not the folder;
+not listed twice, as a dir or a prefix), charged as an object row is, counted by `tree.dirs`, and emitted as a
+`Descend`: its row, then its subtree, where a prefix is a bare `Folder`. The folder's own row is its parent's
+dir, never its own marker, so the scope's root has none. A dir sorts as its prefix does, so `a/` comes after
+`a-b` and `a.b` and before `a0`, and an object `a` beside a dir `a/` is two keys. Providers without folder
+rows leave `Dirs` empty and are unchanged.
 
 A range is a folder (`FolderRange`). `Read` lists it whole, follows tokens only, and checks every page before
 anything is emitted; a violation stops the run (`protocol`) rather than drop a row:
@@ -195,6 +205,13 @@ read whole, checked, scoped and sorted:
   subtree that passes is emitted;
 - a child folder after `K` is wholly after it by the same argument, and is walked as on a first run.
 
+A dir (`FolderPage.Dirs`) follows the same rules by its prefix, and its row by its key: the dir whose prefix
+`K` starts with is at or before `K` (its key is a prefix of `K`) and was emitted, so its subtree is read
+again without its row; a dir wholly before `K` is dropped with its row; a dir after `K` is emitted with its row.
+The walk stays `tree.folders_completed` = 1 + `Folders` + `Dirs` when it reaches the end
+(`TestDelimitedDirsRestart`: every cut of a tree with dirs, objects and prefixes colliding, resumed, emits
+exactly the uninterrupted walk's tail).
+
 Only a folder whose prefix `K` starts with can hold an entry at or before `K`, so the folders read again are
 the ones on `K`'s path, one for each `/` of `K` below the walk's root, and the root, and the subtrees before
 `K` read to be checked: none in a bucket whose folder names before `K` are spelled once. Their cost is the
@@ -204,10 +221,10 @@ resumed walk sends continuation tokens only, and relies on the store's order no 
 validation applies to a folder read again, an entry at or before `K` included, and so do the staging bounds:
 `K`'s ancestors are held whole, as they were.
 
-Both `Delimited` walks resume: `s3.OpenedTree` and `vercel.Opened` implement `source.Resumable` by
+The `Delimited` walks resume: `s3.OpenedTree`, `vercel.Opened` and `hdfs.Opened` implement `source.Resumable` by
 `Delimited.Restart` and declare `Capabilities.Resume`, and their `Ended` makes a resume whose last part is
-saved (`registry.Env.Empty`) list nothing and report its coverage complete. Vercel matches prefixes by their
-raw bytes (`ExactPrefixes`), so its resume reads no folder wholly before `K` to check it.
+saved (`registry.Env.Empty`) list nothing and report its coverage complete. Vercel and HDFS match prefixes by their
+raw bytes (`ExactPrefixes`), so their resumes read no folder wholly before `K` to check it.
 
 The resumed walk emits what a first walk would emit after `K` provided each folder still answers as it did.
 A bucket that changed is listed as it is now, as on the range engine: a key added before `K` is not in the
@@ -218,8 +235,8 @@ does; that is a change to the key, not a loss.
 What it does not have: durable spill (no coverage fences, so a resume lists every key after `K` again, also
 those an interrupted run had spilled), and a resume for the other readers. `Ordered` (Azure HNS) cuts
 directories into segments at seeks and would restart differently. Tests: `TestDelimitedRestart`,
-`TestDelimitedRestartRequests`, `TestDelimitedRestartValidates` (`source/tree`), `TestTreeRestartOnR2`
-(`source/s3`), `TestRestart`, `TestEnded` (`source/vercel`), `TestTreeDatasetResumes`,
+`TestDelimitedRestartRequests`, `TestDelimitedRestartValidates`, `TestDelimitedDirsRestart` (`source/tree`), `TestTreeRestartOnR2`
+(`source/s3`), `TestRestart`, `TestEnded` (`source/vercel`), `TestRestart` (`source/hdfs`), `TestTreeDatasetResumes`,
 `TestTreeResumeFollowsJournal`, `TestVercelDatasetResumes` (`cli`),
 `TestTreeRunInterruptedResumes`, `TestVercelRunInterruptedResumes` (`command`). The crash matrices of `inventory` and `command`
 ([testing](testing.md)) do not run the folder walk.

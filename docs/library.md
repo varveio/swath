@@ -14,7 +14,7 @@ Use a live source to ask what a directory or object store holds now. Use a saved
 
 <a id="not-in-the-library-yet"></a>
 
-Every package here is experimental or at version 0: its API may change in any release. `s3.Open` takes no listing mode; `s3.Options.Compat` chooses it, as `--s3-listing auto` does. Request limits apply within one process, and local walks report no observer requests. See the adapters for <a id="cloudflare-r2-and-other-s3-compatible-stores"></a>[S3-compatible stores](go/object-stores.md#cloudflare-r2-and-other-s3-compatible-stores), <a id="google-cloud-storage"></a>[GCS](go/object-stores.md#google-cloud-storage), <a id="azure-blob-storage"></a>[Azure](go/object-stores.md#azure-blob-storage) and <a id="vercel-blob"></a>[Vercel](go/object-stores.md#vercel-blob).
+Every package here is experimental or at version 0: its API may change in any release. `s3.Open` takes no listing mode; `s3.Options.Compat` chooses it, as `--s3-listing auto` does. Request limits apply within one process, and local walks report no observer requests. See the adapters for <a id="cloudflare-r2-and-other-s3-compatible-stores"></a>[S3-compatible stores](go/object-stores.md#cloudflare-r2-and-other-s3-compatible-stores), <a id="google-cloud-storage"></a>[GCS](go/object-stores.md#google-cloud-storage), <a id="azure-blob-storage"></a>[Azure](go/object-stores.md#azure-blob-storage), <a id="vercel-blob"></a>[Vercel](go/object-stores.md#vercel-blob) and <a id="hdfs"></a>[HDFS](go/object-stores.md#hdfs).
 
 <details>
 <summary>Package paths and entry points</summary>
@@ -27,6 +27,7 @@ Every package here is experimental or at version 0: its API may change in any re
 | `github.com/varveio/swath/source/gcs` | `Open` a Google Cloud Storage bucket. |
 | `github.com/varveio/swath/source/azblob` | `Open` an Azure Blob Storage container. |
 | `github.com/varveio/swath/source/vercel` | `Open` a Vercel Blob store. |
+| `github.com/varveio/swath/source/hdfs` | `Open` an HDFS namespace through its NameNodes' WebHDFS API. |
 | `github.com/varveio/swath/source/local` | `Open` a directory your program holds. |
 | `github.com/varveio/swath/refresh` | `Prepare` a snapshot, read or change its selection with `Current`, `SetCurrent` and `ClearCurrent`, and `Prune` retired snapshots. |
 | `github.com/varveio/swath/command` | `Main` for the command line or `List` for a typed listing, including a held directory. |

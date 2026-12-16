@@ -39,7 +39,7 @@ if err != nil {
 defer src.Close()
 ```
 
-Use `s3://BUCKET`, `gs://BUCKET`, `az://ACCOUNT/CONTAINER` or `vercel://store_ID`, optionally with one trailing slash. Supply the key prefix in each request. An unknown scheme, extra path component, missing name, NUL, query, fragment or user information in the authority returns `listing.ErrInvalidRequest`. A known provider missing from the build returns `listing.ErrUnsupported` and names the import to add. A local directory uses [a handle your program owns](local-directories.md).
+Use `s3://BUCKET`, `gs://BUCKET`, `az://ACCOUNT/CONTAINER`, `vercel://store_ID` or `hdfs://NAMESERVICE` (with `Options.HDFSNameNodes`), optionally with one trailing slash. Supply the key prefix in each request. An unknown scheme, extra path component, missing name, NUL, query, fragment or user information in the authority returns `listing.ErrInvalidRequest`. A known provider missing from the build returns `listing.ErrUnsupported` and names the import to add. A local directory uses [a handle your program owns](local-directories.md).
 
 ## 3. Check the destination
 
@@ -52,6 +52,7 @@ After opening, `src.Describe(ctx)` returns the request URL and available placeme
 | S3 | [HeadBucket](https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadBucket.html) supplies the `x-amz-bucket-region` header, even on a temporary or permanent redirect without following it. General-purpose buckets require list permission. Placement kind and extra locations stay empty. |
 | GCS | With `storage.buckets.get`, reads location, placement kind and custom dual-region members. |
 | Azure / Vercel | Blob service destination / fixed Vercel list endpoint. Neither provides location. |
+| HDFS | The first NameNode's address. No location. |
 | Local | Empty description. |
 
 Match placement errors with `errors.Is`: missing bucket, denied access and other failures map to `listing.ErrNotFound`, `ErrAuth` and `ErrUnavailable`. Cancellation returns the context error. For S3 and GCS, `source.PlacementFailureDetails` unwraps the class, transient flag and HTTP status (0 without an answer). It returns false for other errors, including cancellation. The observer also receives the failure class and available status. [Source contract](../../source/source.go)

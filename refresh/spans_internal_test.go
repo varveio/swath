@@ -21,7 +21,7 @@ import (
 )
 
 // TestReplaced: the key ranges a prefix names under each key rule. An
-// object prefix names every key that begins with it; a local directory
+// object prefix names every key that begins with it; a tree's directory
 // names its file key and its subtree, and both keys of each directory
 // above it. A prefix of the wrong form for the rule is
 // listing.ErrInvalidRequest, and a schema this build does not know
@@ -45,6 +45,7 @@ func TestReplaced(t *testing.T) {
 		{reader.LocalV1, "f/", []string{`"f"-"f\x00"`, `"f/"-"f0"`}},
 		{reader.LocalV1, "a/b/c/", []string{`"a"-"a\x00"`, `"a/"-"a/\x00"`, `"a/b"-"a/b\x00"`, `"a/b/"-"a/b/\x00"`, `"a/b/c"-"a/b/c\x00"`, `"a/b/c/"-"a/b/c0"`}},
 		{reader.LocalV1, "\xff/", []string{`"\xff"-"\xff\x00"`, `"\xff/"-"\xff0"`}},
+		{reader.HDFSEntriesV1, "a/b/", []string{`"a"-"a\x00"`, `"a/"-"a/\x00"`, `"a/b"-"a/b\x00"`, `"a/b/"-"a/b0"`}},
 	} {
 		rule, err := ruleOf(tc.id)
 		if err == nil {
@@ -54,7 +55,7 @@ func TestReplaced(t *testing.T) {
 			t.Errorf("%s %q: %v", tc.id, tc.prefix, err)
 			continue
 		}
-		if got := keys(rule.replaced(tc.prefix)); !slices.Equal(got, tc.want) {
+		if got := keys(rule.replaced("", tc.prefix)); !slices.Equal(got, tc.want) {
 			t.Errorf("%s %q: %q, want %q", tc.id, tc.prefix, got, tc.want)
 		}
 	}
@@ -69,6 +70,7 @@ func TestReplaced(t *testing.T) {
 		{reader.LocalV1, "a//b/"},
 		{reader.LocalV1, "a/../b/"},
 		{reader.LocalV1, "./"},
+		{reader.HDFSEntriesV1, "a"},
 	} {
 		rule, err := ruleOf(tc.id)
 		if err != nil {
@@ -155,5 +157,57 @@ func TestKeyedEmptyDirectoryIsPresent(t *testing.T) {
 	if got.absent || len(got.parts) != 1 || got.parts[0].Rows != 1 || got.summary.Entries != 1 || len(got.windows) != 1 {
 		t.Fatalf("an empty directory that is there: absent %v, %d parts, %d entries, %d windows; want its own row written and it present",
 			got.absent, len(got.parts), got.summary.Entries, len(got.windows))
+	}
+}
+
+// TestAdmitScope: a tree's listing of a directory admits a refresh of a
+// directory below it, and replaces no key at or above its own; a local
+// listing must be of the whole root, whatever its scope; an object
+// listing of a prefix admits any prefix that begins with it.
+func TestAdmitScope(t *testing.T) {
+	str := func(s string) *string { return &s }
+	whole, of := &reader.Scope{Kind: str("whole")}, func(p string) *reader.Scope { return &reader.Scope{Kind: str("prefix"), Prefix: &p} }
+	for _, tc := range []struct {
+		id       reader.SchemaID
+		scope    *reader.Scope
+		prefix   string
+		root     string   // admitted, the directory below which ranges are restated
+		replaced []string // their starts
+	}{
+		{reader.HDFSEntriesV1, whole, "a/b/", "", []string{"a", "a/", "a/b", "a/b/"}},
+		{reader.HDFSEntriesV1, of("a/"), "a/b/", "a/", []string{"a/b", "a/b/"}},
+		{reader.HDFSEntriesV1, of("a/"), "a/b/c/", "a/", []string{"a/b", "a/b/", "a/b/c", "a/b/c/"}},
+		{reader.LocalV1, whole, "a/b/", "", []string{"a", "a/", "a/b", "a/b/"}},
+		{reader.S3ObjectsV1, of("a/"), "a/b", "", []string{"a/b"}},
+	} {
+		rule, _ := ruleOf(tc.id)
+		root, err := rule.admitScope(tc.id, tc.scope, tc.prefix)
+		var starts []string
+		for _, r := range rule.replaced(root, tc.prefix) {
+			starts = append(starts, string(r.Start))
+		}
+		if err != nil || root != tc.root || !slices.Equal(starts, tc.replaced) {
+			t.Errorf("%s %+v %q: %q, %q, %v; want %q, %q", tc.id, tc.scope, tc.prefix, root, starts, err, tc.root, tc.replaced)
+		}
+	}
+	for _, tc := range []struct {
+		id     reader.SchemaID
+		scope  *reader.Scope
+		prefix string
+	}{
+		{reader.LocalV1, of("a/"), "a/b/"},
+		{reader.LocalV1, of(""), "a/"},
+		{reader.HDFSEntriesV1, of("a/"), "a/"},
+		{reader.HDFSEntriesV1, of("a/"), "ab/"},
+		{reader.HDFSEntriesV1, of("a"), "a/b/"},
+		{reader.HDFSEntriesV1, of(""), "a/"},
+		{reader.HDFSEntriesV1, &reader.Scope{Kind: str("other")}, "a/"},
+		{reader.HDFSEntriesV1, nil, "a/"},
+		{reader.S3ObjectsV1, of("a/"), "b"},
+	} {
+		rule, _ := ruleOf(tc.id)
+		if _, err := rule.admitScope(tc.id, tc.scope, tc.prefix); !errors.Is(err, ErrIncompatibleDataset) {
+			t.Errorf("%s %+v %q: %v, want ErrIncompatibleDataset", tc.id, tc.scope, tc.prefix, err)
+		}
 	}
 }

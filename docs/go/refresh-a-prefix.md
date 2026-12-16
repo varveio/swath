@@ -6,7 +6,7 @@ Replace the rows for one directory or key prefix and check the new snapshot befo
 
 ## Before you begin
 
-Use an eligible saved listing on a **local filesystem that supports hard links**, including NTFS. The experimental `refresh` package works on Linux, macOS and Windows. Its source can be a held local directory, an S3 or S3-compatible bucket, a GCS bucket, an Azure container or a Vercel Blob store. Open the same source the listing describes. A root label or custom object-store endpoint may leave identity checks to you. [Eligibility and caller obligations](refresh-rules.md)
+Use an eligible saved listing on a **local filesystem that supports hard links**, including NTFS. The experimental `refresh` package works on Linux, macOS and Windows. Its source can be a held local directory, an S3 or S3-compatible bucket, a GCS bucket, an Azure container, a Vercel Blob store or an HDFS namespace. Open the same source the listing describes. A root label or custom object-store endpoint may leave identity checks to you. [Eligibility and caller obligations](refresh-rules.md)
 
 The example starts with `logs/old` and `notes.txt` in a local directory. Its [complete program](../../refresh/example_test.go) saves a stat listing to a sibling directory, then renames `logs/old` to `logs/new` in the source. Readers can keep using the saved listing while you prepare the change.
 
@@ -49,7 +49,7 @@ if err != nil {
 
 Swath reproduces the saved metadata tier and collected columns. A local listing that collected `link_target` reads symlink targets again. S3 can reproduce `owner_id` and `owner_display_name` collected with `--s3-fetch-owner`; Azure can reproduce its optional `metadata`, `tags` and immutability columns. Windows can report a directory’s earlier modification time immediately after a change because NTFS updates its entry in the parent when a handle closes.
 
-Set `Workers` for parallel listing or keep zero for the source default (64 on S3, GCS and Azure, four on Vercel). A flat bucket prefix of one page can take one list request. Azure namespace checks and directory lookups can add requests. R2 and Vercel list folder by folder. `SortBuffer` bounds in-memory row sorting in bytes, default 128 MiB, as for `command.ListOptions.SortBuffer`. Excess rows spill under `patches/.part-*-spill.tmp/`. Parts use the listing’s default cut size. A large replacement can span several parts. Local directory and ancestor rows are written as a separate small part.
+Set `Workers` for parallel listing or keep zero for the source default (64 on S3, GCS and Azure, four on Vercel and HDFS). A flat bucket prefix of one page can take one list request. Azure namespace checks and directory lookups can add requests. R2, Vercel and HDFS list folder by folder. `SortBuffer` bounds in-memory row sorting in bytes, default 128 MiB, as for `command.ListOptions.SortBuffer`. Excess rows spill under `patches/.part-*-spill.tmp/`. Parts use the listing’s default cut size. A large replacement can span several parts. Local directory and ancestor rows are written as a separate small part.
 
 A read that cannot read a place under the prefix fails with `refresh.ErrIncompleteWalk` unless you set `AllowUnread`, which saves the read and records the places it missed. [When replacement is refused](refresh-rules.md#when-replacement-is-refused)
 

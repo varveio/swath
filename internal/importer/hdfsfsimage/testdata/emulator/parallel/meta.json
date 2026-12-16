@@ -1,0 +1,120 @@
+{
+  "hadoop_version": "3.4.3",
+  "image": "apache/hadoop@sha256:127774dadab40ce84df7ac668a7a8c99945688b3fe336f1388f4477ca33e1529",
+  "variant": "parallel",
+  "expect": "listing",
+  "settings": {
+    "dfs.image.parallel.load": "true",
+    "dfs.image.parallel.target.sections": "6",
+    "dfs.image.parallel.inode.threshold": "10",
+    "dfs.image.parallel.threads": "2"
+  },
+  "wide_files": 500,
+  "fsimage_name": "fsimage_0000000000000001870",
+  "open_files": [
+    {
+      "path": "/uc/open.log",
+      "oiv_blocks": 2
+    },
+    {
+      "path": "/uc/open-small.log",
+      "oiv_blocks": 1
+    },
+    {
+      "path": "/uc/append-open.log",
+      "oiv_blocks": 1
+    },
+    {
+      "path": "/snapuc/open-snap.log",
+      "oiv_blocks": 1
+    },
+    {
+      "path": "/uc/renamed-open.log",
+      "oiv_blocks": 1
+    },
+    {
+      "path": "/uc/dir-renamed/open-in-dir.log",
+      "oiv_blocks": 1
+    }
+  ],
+  "cases": {
+    "empty-dirs": {
+      "status": "done"
+    },
+    "deep": {
+      "status": "done"
+    },
+    "wide": {
+      "status": "done"
+    },
+    "names": {
+      "status": "done"
+    },
+    "name-dirs": {
+      "status": "done"
+    },
+    "long-names": {
+      "status": "done"
+    },
+    "data": {
+      "status": "done"
+    },
+    "replication": {
+      "status": "done"
+    },
+    "permissions": {
+      "status": "done"
+    },
+    "quotas": {
+      "status": "done"
+    },
+    "acl-xattr": {
+      "status": "done"
+    },
+    "times": {
+      "status": "done"
+    },
+    "snapshots": {
+      "status": "done"
+    },
+    "snap-chain": {
+      "status": "done"
+    },
+    "snap-moves": {
+      "status": "done"
+    },
+    "snap-type-reuse": {
+      "status": "done"
+    },
+    "snap-symlinks": {
+      "status": "done"
+    },
+    "snap-deep": {
+      "status": "done"
+    },
+    "symlinks": {
+      "status": "done"
+    },
+    "truncate": {
+      "status": "done"
+    },
+    "concat": {
+      "status": "done"
+    },
+    "under-construction": {
+      "status": "done"
+    }
+  },
+  "rejected_names": {
+    "colon": "InvalidPathException: Invalid path name Invalid file name: /rejects/c:olon",
+    "dot-component": "InvalidPathException: Invalid path name Invalid file name: /rejects/dot/./y",
+    "dotdot-component": "InvalidPathException: Invalid path name Invalid file name: /rejects/dotdot/../y",
+    ".snapshot": "HadoopIllegalArgumentException: \".snapshot\" is a reserved name.",
+    ".reserved": "HadoopIllegalArgumentException: File name \".reserved\" is reserved and cannot be created. If this is during upgrade change the name of the existing file or directory to another name before upgrading to the new release.",
+    "double-slash": "InvalidPathException: Invalid path name Invalid file name: /rejects//ds",
+    "invalid-utf8": "accepted as /rejects/bad\\ufffd (EF BF BD): the bytes FF were replaced",
+    "setgid-chmod-webhdfs": "IllegalArgumentException: Invalid value for webhdfs parameter \"permission\": Invalid parameter range: permission = 2775 > 1777",
+    "setgid-chmod-cli": "hdfs dfs -chmod 2775 /perm/carol: -chmod: chmod : mode '2775' does not match the expected pattern.",
+    "symlink-relative-target": "IllegalArgumentException: Invalid value for webhdfs parameter \"destination\": Invalid parameter value: destination = \"../data/small.txt\" is not an absolute path."
+  }
+}
