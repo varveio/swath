@@ -95,16 +95,18 @@ func TestListIndexMetersEndToEnd(t *testing.T) {
 		indexed := meterValue(p, metrics.DelimiterIndexBuildGroups.Name, map[string]string{"outcome": "indexed"})
 		entries := meterValue(p, metrics.DelimiterIndexEntries.Name, nil)
 		budget := meterValue(p, metrics.DelimiterIndexMaxBytes.Name, nil)
+		density := meterValue(p, metrics.DelimiterIndexMaxChanges.Name, nil)
 		declines := meterValue(p, metrics.DelimiterIndexDeclines.Name, map[string]string{"reason": "missing_group"})
 		if off {
-			if skips != 0 || indexed != 0 || entries != 0 || budget != 0 {
-				t.Errorf("index off: skips %v, groups indexed %v, entries %v, budget %v", skips, indexed, entries, budget)
+			if skips != 0 || indexed != 0 || entries != 0 || budget != 0 || density != 0 {
+				t.Errorf("index off: skips %v, groups indexed %v, entries %v, budget %v, max changes %v", skips, indexed, entries, budget, density)
 			}
 			continue
 		}
-		if skips < 39 || indexed < 1 || entries < 1 || budget != float64(store.DefaultListIndexMaxBytes) || declines != 0 {
-			t.Errorf("index on: skips %v, groups indexed %v, entries %v, budget %v, missing_group declines %v",
-				skips, indexed, entries, budget, declines)
+		if skips < 39 || indexed < 1 || entries < 1 || budget != float64(store.DefaultListIndexMaxBytes) ||
+			density != store.DefaultListIndexMaxChangesPerPage || declines != 0 {
+			t.Errorf("index on: skips %v, groups indexed %v, entries %v, budget %v, max changes %v, missing_group declines %v",
+				skips, indexed, entries, budget, density, declines)
 		}
 	}
 	if bodies[0] != bodies[1] {

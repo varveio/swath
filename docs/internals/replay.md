@@ -42,8 +42,9 @@ resume point (the client already has it), while a route whose inclusive start of
 (GCS) passes false.
 
 Over a SeekParquet dataset, `store.Open` builds the module's list boundary index (`Dataset.BuildListIndex`)
-after `Verify` and before it returns, with `Options.ListIndex` (on by default; `MaxBytes` and `Workers`, zero
-for `DefaultListIndexMaxBytes` and `DefaultListIndexWorkers`). The module then answers a `/` listing's prefix
+after `Verify` and before it returns, with `Options.ListIndex` (on by default; `MaxBytes`, `Workers` and
+`MaxChangesPerPage`, zero for `DefaultListIndexMaxBytes`, `DefaultListIndexWorkers` and
+`DefaultListIndexMaxChangesPerPage`). The module then answers a `/` listing's prefix
 skips from the index where it covers the row group and page, so `RollupRead` needs no change: the entries are
 the module's either way (`store` `TestListIndexRollupsMatchAndSkipKeyPages` compares paged rollups with the
 index on and off over directories spanning several key pages, and bounds the key pages a page decodes). A build
@@ -240,7 +241,7 @@ registers at startup are created when the server starts, so a scrape tells a zer
   read-time refusal (`serving.refused`). The fixture open's duration and routing entries come from the command
   (`Config.IndexLoad`, `Config.IndexEntries`; the list index build's time is taken out of `IndexLoad`), and the
   list index build's stats from `Sorted.ListIndex()` (`delimiter.index.build.*`, `.entries`, `.bytes`,
-  `.max_bytes`, `.budget_exhausted`).
+  `.max_bytes`, `.max_changes_per_page`, `.budget_exhausted`).
 - **Spans.** `http.request.latency` ends where the write begins, and only a page records the `write` stage, as on
   the Java server, whose request meter stops when the response is handed to the write
   (`TestRequestMeterSpans`, `TestAzureErrorHasNoWriteStage`). A page's reads run under a context that a client
