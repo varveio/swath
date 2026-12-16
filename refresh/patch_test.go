@@ -340,7 +340,8 @@ func placesOf(ranges []reader.RefreshedRange) []string {
 }
 
 // TestReadPatchRefuses: a request without a source, a patch directory, a
-// base manifest or a prefix is listing.ErrInvalidRequest, and one whose
+// base manifest or a prefix, or with a prefix longer than ApplyPatch
+// takes, is listing.ErrInvalidRequest, and one whose
 // base manifest a reader would not read is ErrIncompatibleDataset; nothing
 // is written into the patch directory.
 func TestReadPatchRefuses(t *testing.T) {
@@ -359,6 +360,9 @@ func TestReadPatchRefuses(t *testing.T) {
 		{"no patch directory", func(r *refresh.ReadPatchRequest) { r.PatchDir = "" }, listing.ErrInvalidRequest},
 		{"no base manifest", func(r *refresh.ReadPatchRequest) { r.BaseManifest = nil }, listing.ErrInvalidRequest},
 		{"no prefix", func(r *refresh.ReadPatchRequest) { r.Prefix = nil }, listing.ErrInvalidRequest},
+		{"a prefix longer than a manifest's key", func(r *refresh.ReadPatchRequest) {
+			r.Prefix = []byte(strings.Repeat("d/", reader.ManifestKeyBytes/2+1))
+		}, listing.ErrInvalidRequest},
 		{"a base manifest that is not one", func(r *refresh.ReadPatchRequest) { r.BaseManifest = []byte("{}") }, refresh.ErrIncompatibleDataset},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

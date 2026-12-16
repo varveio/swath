@@ -14,7 +14,6 @@ import (
 	"io/fs"
 	"path"
 	"slices"
-	"strings"
 	"time"
 
 	seekparquet "github.com/varveio/seekparquet/go"
@@ -102,10 +101,12 @@ type PatchPart struct {
 // req.BaseManifest. It returns the patch, and what the read reports of
 // itself as Prepare returns it (Result's Summary, Absent, LeftOut and
 // CompleteButLeftOut; the ranges are Patch.Ranges, and no snapshot is
-// named). It refuses what Prepare refuses, with the same errors, and
-// leaves in req.PatchDir the parts a successful call names and, as Prepare
-// does in a listing's directory, nothing else of its own; the caller
-// removes them when the patch is not applied. A manifest that a reader at
+// named). It refuses what Prepare refuses, with the same errors, and a
+// prefix longer than reader.ManifestKeyBytes, which no patch has, with
+// listing.ErrInvalidRequest. It leaves in req.PatchDir the parts a
+// successful call names and, as Prepare does in a listing's directory,
+// nothing else of its own; the caller removes them when the patch is not
+// applied. A manifest that a reader at
 // its default limits would not read is ErrIncompatibleDataset.
 func ReadPatch(ctx context.Context, req ReadPatchRequest) (Patch, Result, error) {
 	if err := req.check(); err != nil {
@@ -140,7 +141,7 @@ func ReadPatch(ctx context.Context, req ReadPatchRequest) (Patch, Result, error)
 }
 
 // check refuses a malformed request with listing.ErrInvalidRequest, as
-// Request.check does.
+// Request.check does, and a prefix no patch has (listingRequest.checkPatch).
 func (r *ReadPatchRequest) check() error {
 	switch {
 	case r.Source == nil:
@@ -150,7 +151,18 @@ func (r *ReadPatchRequest) check() error {
 	case len(r.BaseManifest) == 0:
 		return fmt.Errorf("%w: no base manifest", listing.ErrInvalidRequest)
 	}
-	return r.listingRequest().check()
+	return r.listingRequest().checkPatch()
+}
+
+// checkPatch is check, for a read whose patch ApplyPatch takes: its prefix
+// no longer than a manifest's key (reader.ManifestKeyBytes) too, since for
+// a local tree the ranges it replaces hold a key of each directory above
+// it, whose bytes grow as the square of its depth.
+func (lr listingRequest) checkPatch() error {
+	if len(lr.prefix) > reader.ManifestKeyBytes {
+		return fmt.Errorf("%w: the prefix is longer than a manifest's key (%d bytes)", listing.ErrInvalidRequest, reader.ManifestKeyBytes)
+	}
+	return lr.check()
 }
 
 // listingRequest is what req asks of its read.
@@ -315,12 +327,10 @@ func admitPatch(pt Patch, m reader.Metadata, bounds window) (patch, error) {
 	if pt.BaseManifestSHA256 != m.Manifest.ManifestSHA256 {
 		return patch{}, fmt.Errorf("%w: it is for another snapshot", ErrInvalidPatch)
 	}
-	// A prefix no longer than a manifest's keys: for a local tree, the
-	// ranges it replaces hold a key of each directory above it.
-	prefix := string(pt.Prefix)
-	if len(prefix) == 0 || len(prefix) > reader.ManifestKeyBytes || strings.IndexByte(prefix, 0) >= 0 {
-		return patch{}, fmt.Errorf("%w: its prefix is empty, longer than a manifest's key or holds a NUL byte", ErrInvalidPatch)
+	if err := (listingRequest{prefix: pt.Prefix}).checkPatch(); err != nil {
+		return patch{}, fmt.Errorf("%w: %v", ErrInvalidPatch, err)
 	}
+	prefix := string(pt.Prefix)
 	rule, err := admitPrefix(m, prefix)
 	if errors.Is(err, listing.ErrInvalidRequest) {
 		return patch{}, fmt.Errorf("%w: its prefix is not one of the listing's key rule", ErrInvalidPatch)
