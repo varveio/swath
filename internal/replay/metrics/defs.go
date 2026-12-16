@@ -108,8 +108,9 @@ var (
 	// rollups skipped through it and the skips it declined by reason
 	// (missing_group, dense_page, unsafe_run); and its build at open, row
 	// groups by outcome (indexed, skipped, failed), key pages decoded,
-	// entries and bytes retained, the byte budget, whether the budget ran
-	// out (1) and the build's duration. Zero when no build was attempted. A
+	// entries and bytes retained, the byte budget, the most directory
+	// changes an indexed key page may hold, whether the budget ran out (1)
+	// and the build's duration. Zero when no build was attempted. A
 	// failed or empty build still reports its attempted work and budget;
 	// retained entries and bytes are zero.
 	DelimiterIndexSkips           = Def{Name: "swath.replay.delimiter.index.skips", Kind: Counter}
@@ -119,6 +120,7 @@ var (
 	DelimiterIndexEntries         = Def{Name: "swath.replay.delimiter.index.entries", Kind: Gauge}
 	DelimiterIndexBytes           = Def{Name: "swath.replay.delimiter.index.bytes", Kind: Gauge}
 	DelimiterIndexMaxBytes        = Def{Name: "swath.replay.delimiter.index.max_bytes", Kind: Gauge}
+	DelimiterIndexMaxChanges      = Def{Name: "swath.replay.delimiter.index.max_changes_per_page", Kind: Gauge}
 	DelimiterIndexBudgetExhausted = Def{Name: "swath.replay.delimiter.index.budget_exhausted", Kind: Gauge}
 	DelimiterIndexBuildLatency    = Def{Name: "swath.replay.delimiter.index.build.latency", Kind: Timer, NoPercentiles: true}
 	// The descriptor cache every part is read through: files opened
