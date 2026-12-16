@@ -77,7 +77,7 @@ about 15 minutes with a cold compile, the unsharded run's `internal/inventory` a
 tests have grown since. A whole-package leg therefore has a 40-minute `go test` timeout in a
 60-minute job, against a shard's 20 in 40.
 
-[`dependabot.yml`](../../../.github/dependabot.yml) keeps the pinned actions (in the workflows and the composite actions under `.github/actions/`), Docker base images (`Dockerfile`) and the Go module current, with one weekly pull request per configured group. The acceptance suite's module is an entry of its own, so its update arrives alone and the label it needs ([the acceptance suite](#the-acceptance-suite)) never holds up the root module's. The Actions and Docker groups take every update, majors included; the Go module groups take only minor and patch updates, so a Go module's major update arrives in a pull request of its own. The Azure SDK modules (`github.com/Azure/azure-sdk-for-go/*`) form a group of their own, out of the catch-all one: their minor releases change the requests Swath sends, so each is reviewed alone. Each provider client in the root module (S3, GCS and Azure) holds the requests it sends to a wire snapshot (`TestWireSnapshot`, [clients](../../internals/clients.md#wire-snapshots)), so an AWS SDK or Google API update in the catch-all group that changes a request fails that test and is reviewed against the snapshot as well. It does not raise the `toolchain` line of `go.mod`, so the golang image digest in the `Dockerfile` and that line move together by hand. Tools downloaded by version are hand-bumped as well, each with the release asset's SHA-256 where the download is direct: the DuckDB CLI in the `ci.yml` jobs that read Parquet back, in `acceptance.yml` (one asset per target) and in `release.yml` `publish`, OSV-Scanner in `scripts/ci/osv-scan.sh`, quill and jsign in `release.yml` `codesign`, Syft as the `syft-version` input of `anchore/sbom-action` in `release.yml`, go-licenses in `notices.sh`, and Buildx and the BuildKit image (`version` and `driver-opts` of `docker/setup-buildx-action` in `release.yml`, the image by digest).
+[`dependabot.yml`](../../../.github/dependabot.yml) keeps the pinned actions (in the workflows and the composite actions under `.github/actions/`), Docker base images (`Dockerfile`) and the Go module current, with one weekly pull request per configured group. The acceptance suite's module is an entry of its own, so its update arrives alone and the label it needs ([the acceptance suite](#the-acceptance-suite)) never holds up the root module's. The Actions and Docker groups take every update, majors included; the Go module groups take only minor and patch updates, so a Go module's major update arrives in a pull request of its own. The Azure SDK modules (`github.com/Azure/azure-sdk-for-go/*`) form a group of their own, out of the catch-all one: their minor releases change the requests Swath sends, so each is reviewed alone. Each provider client in the root module (S3, GCS and Azure) holds the requests it sends to a wire snapshot (`TestWireSnapshot`, [clients](../../internals/clients.md#wire-snapshots)), so an AWS SDK or Google API update in the catch-all group that changes a request fails that test and is reviewed against the snapshot as well. It does not raise the `toolchain` line of `go.mod`, so the golang image digest in the `Dockerfile` and that line move together by hand. Tools downloaded by version are hand-bumped as well, each with the release asset's SHA-256 where the download is direct: the DuckDB CLI in the `ci.yml` jobs that read Parquet back or run the importer tests, in `acceptance.yml` (one asset per target) and in `release.yml` `publish`, OSV-Scanner in `scripts/ci/osv-scan.sh`, quill and jsign in `release.yml` `codesign`, Syft as the `syft-version` input of `anchore/sbom-action` in `release.yml`, go-licenses in `notices.sh`, and Buildx and the BuildKit image (`version` and `driver-opts` of `docker/setup-buildx-action` in `release.yml`, the image by digest).
 
 ## Registry and artifacts
 
@@ -281,6 +281,16 @@ results as `(cached)` instead of racing them, and with a per-package `-timeout` 
 limit so a hang ends in Go's goroutine dump rather than a killed runner. The `go test -json` stream
 is kept as the `go-race-SHARD` artifact for flakes and rebalancing, and the step prints the exact
 command to rerun the shard locally.
+
+The importer tests (`internal/importer/...`) sort with the DuckDB CLI and skip without one, so the
+`rest` leg, which holds them, installs the pinned DuckDB first (the same checksum-verified step as
+`go-docs` and the image smoke: one download of the CLI archive and a `--version` check) and sets
+`SWATH_TEST_DUCKDB=duckdb`. A test that is given `SWATH_TEST_DUCKDB` fails, rather than skips, when
+that DuckDB is missing or does not run, so the leg cannot pass with them skipped. The leg also installs
+DuckDB's `orc` community extension, which reads ORC inventories, and the ORC tests are required the same
+way. The other legs, the
+cross-OS legs, `go-race-nightly` and the release's race run have no DuckDB, and those tests skip
+there.
 
 ### Cross-OS
 

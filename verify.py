@@ -136,7 +136,10 @@ def main(out, reference=None):
     check(ext.get("source", {}).get("kind") == source_kinds.get(sid, "local"),
           "source kind agrees with schema id")
     report = "run.json"
-    check(os.path.exists(os.path.join(out, report)), f"{report} present (operational report)")
+    if "origin" in ext:  # swath import writes no run report; its --report is the caller's
+        check(not ext.get("coverage", {}).get("listing_started_at"), "an imported dataset (origin) has no listing time")
+    else:
+        check(os.path.exists(os.path.join(out, report)), f"{report} present (operational report)")
     files = [f["path"] for f in m["parts"]]
     paths = [os.path.join(out, k) for k in files]
     on_disk = sorted("data/" + p for p in os.listdir(os.path.join(out, "data")))

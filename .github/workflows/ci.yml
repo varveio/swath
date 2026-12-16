@@ -297,10 +297,23 @@ jobs:
         with:
           key: ${{ matrix.cache }}
 
+      # The importer tests (./internal/importer/..., in the rest shard) sort with the DuckDB CLI.
+      # SWATH_TEST_DUCKDB names it, so a DuckDB missing there fails them instead of skipping.
+      - name: Install DuckDB for the importer tests
+        if: needs.changes.outputs.go == 'true' && matrix.shard == 'rest'
+        run: *install-duckdb
+
+      # ORC inventories are read by DuckDB's orc extension, a community extension DuckDB downloads
+      # and verifies by signature; with it installed the ORC tests fail instead of skipping too.
+      - name: Install DuckDB's orc extension for the importer tests
+        if: needs.changes.outputs.go == 'true' && matrix.shard == 'rest'
+        run: duckdb -c 'INSTALL orc FROM community; LOAD orc;'
+
       - name: go test -race (shard ${{ matrix.shard }})
         if: needs.changes.outputs.go == 'true'
         env:
           SHARD: ${{ matrix.shard }}
+          SWATH_TEST_DUCKDB: ${{ matrix.shard == 'rest' && 'duckdb' || '' }}
         run: |
           set -euo pipefail
           # Captured first, so a failing script fails the step instead of running no arguments.

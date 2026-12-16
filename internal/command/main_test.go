@@ -27,6 +27,7 @@ import (
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/filter"
+	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/journal"
 	"github.com/varveio/swath/internal/jsontime"
@@ -149,6 +150,24 @@ func TestShowVanishedDirectories(t *testing.T) {
 	writeSummary(&out, "ds", &m, 0, false)
 	if !strings.Contains(out.String(), "\n  coverage  nothing unreadable; 1 directory vanished; no filters; no exclusions\n") {
 		t.Fatalf("show coverage: %s", out.String())
+	}
+}
+
+// TestShowImported: an imported dataset's summary says what it came from
+// in place of the listing interval, dated as its origin allows.
+func TestShowImported(t *testing.T) {
+	at := time.Date(2026, 12, 1, 3, 4, 5, 0, time.UTC)
+	for origin, want := range map[string]string{
+		`{"kind": "s3-inventory", "creation_timestamp": "2026-12-01T03:04:05Z"}`: "an S3 Inventory report begun " + localTime(at),
+		`{"kind": "s3-inventory"}`: "an S3 Inventory report",
+		`{"kind": "tape"}`:         `a source of kind "tape"`,
+	} {
+		m := dataset.Manifest{Coverage: dataset.Coverage{Complete: true}, Origin: json.RawMessage(origin)}
+		var out bytes.Buffer
+		writeSummary(&out, "ds", &m, 0, false)
+		if !strings.Contains(out.String(), "\n  imported  from "+want+"\n") {
+			t.Errorf("%s: %s", origin, out.String())
+		}
 	}
 }
 
@@ -386,22 +405,38 @@ func TestDocsCLIFlags(t *testing.T) {
 			global = append(global, fl)
 		}
 	})
+	// importList is the import options define adds, by group.
+	importList := func(define func(*pflag.FlagSet)) optionList {
+		f := pflag.NewFlagSet("import", pflag.ContinueOnError)
+		define(f)
+		all := func(*pflag.Flag) bool { return true }
+		gs, _ := groupFlags(f, all)
+		var b strings.Builder
+		writeGroups(&b, f, docStyle, all)
+		return optionList{gs, strings.TrimPrefix(b.String(), "\n")}
+	}
 	var journal bool
 	sawReport := false
 	diagnostic := func(fl *pflag.Flag) bool { return groupOf(fl) == cli.GroupDiagnostics }
-	for _, b := range []struct {
+	type block struct {
 		path, marker string
 		list         optionList
-	}{
+	}
+	blocks := []block{
 		{"commands/swath.md", "flags", flat(global)},
 		{"commands/swath-list.md", "flags", grouped(false, func(fl *pflag.Flag) bool { return shown(fl, command{}) })},
 		{"commands/swath-du.md", "flags", grouped(false, func(fl *pflag.Flag) bool { return shown(fl, command{count: true, du: true}) })},
 		{"commands/swath-resume.md", "flags", grouped(true, func(fl *pflag.Flag) bool { return mayChange(fl.Name) && !diagnostic(fl) })},
 		{"commands/swath-show.md", "flags", flat(showFlags(pflag.NewFlagSet("show", pflag.ContinueOnError), &journal))},
+		{"commands/swath-import.md", "flags", importList(func(f *pflag.FlagSet) { importer.DefineCommon(f, &importer.Common{}, "") })},
 		{"internals/diagnostics.md", "diag-list", grouped(true, func(fl *pflag.Flag) bool { return shown(fl, command{diag: true}) })},
 		{"internals/diagnostics.md", "diag-count", grouped(true, func(fl *pflag.Flag) bool { return shown(fl, command{diag: true, count: true}) && diagnostic(fl) })},
 		{"internals/diagnostics.md", "diag-resume", grouped(true, func(fl *pflag.Flag) bool { return mayChange(fl.Name) && diagnostic(fl) })},
-	} {
+	}
+	for _, k := range importKinds {
+		blocks = append(blocks, block{"commands/swath-import-" + k.Name + ".md", "flags", importList(func(f *pflag.FlagSet) { kindFlags(f, &importer.Common{}, k) })})
+	}
+	for _, b := range blocks {
 		if strings.Contains(b.list.text, " \t") {
 			t.Fatalf("the usage has a space before a tab (git diff --check flags it in docs/%s)", b.path)
 		}
