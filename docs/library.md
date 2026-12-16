@@ -28,7 +28,7 @@ Every package here is experimental or at version 0: its API may change in any re
 | `github.com/varveio/swath/source/azblob` | `Open` an Azure Blob Storage container. |
 | `github.com/varveio/swath/source/vercel` | `Open` a Vercel Blob store. |
 | `github.com/varveio/swath/source/local` | `Open` a directory your program holds. |
-| `github.com/varveio/swath/refresh` | `Prepare` a snapshot, read or change its selection with `Current`, `SetCurrent` and `ClearCurrent`, and `Prune` retired snapshots. |
+| `github.com/varveio/swath/refresh` | `Prepare` a snapshot, or make it in two halves on two machines with `ReadPatch` and `ApplyPatch`, read or change its selection with `Current`, `SetCurrent` and `ClearCurrent`, and `Prune` retired snapshots. |
 | `github.com/varveio/swath/command` | `Main` for the command line or `List` for a typed listing, including a held directory. |
 | `github.com/varveio/swath/reader/listing` | Page, lookup and walk requests, results, entries, evidence and error classes. |
 | `github.com/varveio/swath/reader/du` | `New` to tally a walk by prefix. |

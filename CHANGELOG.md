@@ -9,11 +9,12 @@ Notable changes per release. The human summary of the current release is in the
 
 - `refresh.ReadPatch` and `refresh.ApplyPatch` (experimental) make the snapshot `refresh.Prepare` makes in two halves, for a
   source read on another machine than the one that keeps the listing: `ReadPatch` lists the prefix against the base
-  snapshot's manifest and writes the parts of its rows into a directory of its own, and returns a `Patch` that
-  encodes as JSON; `ApplyPatch` checks the patch and its files as untrusted input (`refresh.ErrInvalidPatch`): its
-  ranges and their places, the listing's filters, and every part read in full within `ApplyRequest.Limits` before any
-  is installed, so that a refused patch leaves no file. It records each range's window within `ApplyRequest.NotBefore`
-  and `NotAfter`, by its own clock. `Prepare` is the two halves run in one process.
+  snapshot's manifest, writes the parts of its rows into a directory of its own, and returns a `Patch` that encodes as
+  JSON (the base's digest, the prefix, the parts and the ranges they replace) beside the read's report; `ApplyPatch`
+  checks the patch and its files as untrusted input (`refresh.ErrInvalidPatch`): its ranges and their places, the
+  listing's filters, every part read in full and the new manifest within `ApplyPatchRequest.Limits`, before any part is
+  installed, so that a refused patch leaves no file. It records each range's window within
+  `ApplyPatchRequest.NotBefore` and `NotAfter`, by its own clock. `Prepare` is the two halves run in one process.
 - `reader.RefreshedRange.Check` refuses, on its own, a refreshed range a manifest may not record.
 - `listing.WalkRequest.ConcurrentEmit` (experimental) lets an inventory's parallel walk call `emit` from its scanning workers,
   several at a time, so a caller can work on each batch in place instead of copying it out on one goroutine. Each
@@ -54,6 +55,9 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- A walk of an inventory (package `reader/view`) kept one copy of each storage class it met, for the whole walk: a
+  dataset whose every row has another class, as one from an untrusted writer may, grew it by a string a row. It now
+  keeps the first 64.
 - A resume no longer refuses a run whose journal ends in zeros. A file system that grows a file before its data
   reaches the disk (ext4 `data=writeback`, XFS) leaves a crashed append as zeros past the last whole frame, which
   the journal read as a frame of length 0 with a bad checksum and data after it: `ErrCorrupt`, and the resume
