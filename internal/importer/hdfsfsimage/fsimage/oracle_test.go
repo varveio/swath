@@ -9,6 +9,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -224,7 +225,7 @@ func decodeLikeOIV(t *testing.T, im *fsimage.Image) *oiv {
 		o.inodes = append(o.inodes, b.String())
 		return nil
 	}))
-	must(t, im.Directories(ctx, func(e *fsimage.DirEntry) error {
+	must(t, im.Directories(ctx, math.MaxInt, math.MaxInt, func(e *fsimage.DirEntry) error {
 		o.dirs = append(o.dirs, fmt.Sprintf("%d %v %v", e.Parent, e.Children, e.RefChildren))
 		return nil
 	}))
@@ -296,7 +297,7 @@ func reachable(t *testing.T, im *fsimage.Image) map[fsimage.Type]int {
 		return nil
 	}))
 	kids := map[uint64][]uint64{}
-	must(t, im.Directories(ctx, func(e *fsimage.DirEntry) error {
+	must(t, im.Directories(ctx, math.MaxInt, math.MaxInt, func(e *fsimage.DirEntry) error {
 		if _, dup := kids[e.Parent]; dup {
 			t.Fatalf("directory %d has two entries", e.Parent)
 		}

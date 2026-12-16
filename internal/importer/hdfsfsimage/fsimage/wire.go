@@ -88,8 +88,8 @@ func skip(m string, num protowire.Number, typ protowire.Type, b []byte) (int, er
 // consumeRepeatedVarint decodes one occurrence of a repeated varint field,
 // packed (one length-delimited run) or unpacked (one varint); protobuf
 // readers must accept both. Each value is checked against max and passed to
-// add.
-func consumeRepeatedVarint(m string, num protowire.Number, typ protowire.Type, b []byte, max uint64, add func(uint64)) (int, error) {
+// add; an error from add stops the decoding there.
+func consumeRepeatedVarint(m string, num protowire.Number, typ protowire.Type, b []byte, max uint64, add func(uint64) error) (int, error) {
 	switch typ {
 	case protowire.VarintType:
 		v, n := protowire.ConsumeVarint(b)
@@ -99,7 +99,9 @@ func consumeRepeatedVarint(m string, num protowire.Number, typ protowire.Type, b
 		if v > max {
 			return 0, formatErr("%s field %d: value out of range", m, num)
 		}
-		add(v)
+		if err := add(v); err != nil {
+			return 0, err
+		}
 		return n, nil
 	case protowire.BytesType:
 		run, n := protowire.ConsumeBytes(b)
@@ -114,7 +116,9 @@ func consumeRepeatedVarint(m string, num protowire.Number, typ protowire.Type, b
 			if v > max {
 				return 0, formatErr("%s field %d: value out of range", m, num)
 			}
-			add(v)
+			if err := add(v); err != nil {
+				return 0, err
+			}
 			run = run[k:]
 		}
 		return n, nil

@@ -537,6 +537,27 @@ func TestNotUTF8Order(t *testing.T) {
 	}
 }
 
+// TestLongKey: a key of MaxKey bytes, deeper than any path HDFS creates,
+// which a rename of an ancestor can leave, is listed; a longer one fails
+// the walk, unsupported, naming its inode and length, not the key.
+func TestLongKey(t *testing.T) {
+	ns := webhdfstest.New(t, 1)
+	dir := strings.Repeat("/"+strings.Repeat("a", 1023), MaxKey/1024)
+	ns.Put(dir, webhdfstest.Dir())
+	_, rows, err := list(t, ns, "hdfs://emu", "", Options{Workers: 1})
+	if err != nil || len(rows) != MaxKey/1024 || len(rows[len(rows)-1].Key) != MaxKey {
+		t.Fatalf("%d rows, %v", len(rows), err)
+	}
+	f := webhdfstest.File(1)
+	f.FileID = 99999
+	ns.Put(dir+"/f", f)
+	_, _, err = list(t, ns, "hdfs://emu", "", Options{Workers: 1})
+	want := fmt.Sprintf("inode 99999: a key of %d bytes", MaxKey+1)
+	if !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "aaa") {
+		t.Fatalf("%v: want a key past MaxKey refused, saying %q", err, want)
+	}
+}
+
 // TestOpenCanceled: a stop while the NameNodes are asked their roles ends
 // Open with it, and warns of nothing.
 func TestOpenCanceled(t *testing.T) {

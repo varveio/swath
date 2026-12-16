@@ -20,7 +20,17 @@ import (
 // not report: null. Mode is the permission bits and the sticky bit
 // (Hadoop 2 set an ACL bit above them in WebHDFS's permission). Owner and
 // group names repeat across a namespace, so each is held once (unique).
+// A key longer than MaxKey is refused before it is built: else only a
+// folder's bound (FolderBytes, after the key is built) would bound the
+// keys of a deep tree.
 func entryOf(prefix string, st *webhdfs.FileStatus) (schema.Row[Entry], error) {
+	l := len(prefix) + len(st.PathSuffix)
+	if st.Type == webhdfs.TypeDirectory {
+		l++
+	}
+	if l > MaxKey {
+		return schema.Row[Entry]{}, source.Unsupported(fmt.Errorf("hdfs: inode %d: a key of %d bytes, over the %d a key may be", st.FileID, l, MaxKey))
+	}
 	key := prefix + st.PathSuffix
 	if st.Length < 0 || st.Replication < 0 ||
 		min(st.ModificationTime, st.AccessTime) < math.MinInt64/1000 || max(st.ModificationTime, st.AccessTime) > math.MaxInt64/1000 {

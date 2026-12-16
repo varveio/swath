@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -104,7 +105,7 @@ func TestFrames(t *testing.T) {
 			var e fsimage.DirEntry
 			must(t, im.Frames(ctx, fsimage.SectionINodeDir, budget, func(f *fsimage.Frames) error {
 				for i := range f.Len() {
-					must(t, fsimage.DecodeDirEntry(f.Record(i), &e))
+					must(t, fsimage.DecodeDirEntry(f.Record(i), &e, math.MaxInt, math.MaxInt))
 					edges += len(e.Children)
 				}
 				return nil

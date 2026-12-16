@@ -24,7 +24,11 @@ type DirEntry struct {
 
 // DecodeDirEntry decodes one DirEntry message into e, reusing e's slices.
 // Both packed and unpacked encodings of the repeated fields are accepted.
-func DecodeDirEntry(rec []byte, e *DirEntry) error {
+// A record of more than maxChildren children or maxRefChildren reference
+// children is refused (ErrLimit) at the first one past the bound: a packed
+// run of one-byte varints would otherwise take 8 bytes a child (4 a
+// reference) for each byte of the record.
+func DecodeDirEntry(rec []byte, e *DirEntry, maxChildren, maxRefChildren int) error {
 	const m = "DirEntry"
 	e.Parent = 0
 	e.Children = e.Children[:0]
@@ -42,12 +46,20 @@ func DecodeDirEntry(rec []byte, e *DirEntry) error {
 			e.Parent, k, err = consumeVarint(m, num, typ, b)
 			haveParent = true
 		case 2:
-			k, err = consumeRepeatedVarint(m, num, typ, b, math.MaxUint64, func(v uint64) {
+			k, err = consumeRepeatedVarint(m, num, typ, b, math.MaxUint64, func(v uint64) error {
+				if len(e.Children) >= maxChildren {
+					return limitErr("%s holds more than %d children", m, maxChildren)
+				}
 				e.Children = append(e.Children, v)
+				return nil
 			})
 		case 3:
-			k, err = consumeRepeatedVarint(m, num, typ, b, math.MaxUint32, func(v uint64) {
+			k, err = consumeRepeatedVarint(m, num, typ, b, math.MaxUint32, func(v uint64) error {
+				if len(e.RefChildren) >= maxRefChildren {
+					return limitErr("%s holds more than %d reference children", m, maxRefChildren)
+				}
 				e.RefChildren = append(e.RefChildren, uint32(v))
+				return nil
 			})
 		default:
 			k, err = skip(m, num, typ, b)
@@ -63,12 +75,13 @@ func DecodeDirEntry(rec []byte, e *DirEntry) error {
 	return nil
 }
 
-// Directories decodes every DirEntry in INODE_DIR in file order. fn's entry
-// is reused; see DirEntry. It stops at the first error.
-func (im *Image) Directories(ctx context.Context, fn func(*DirEntry) error) error {
+// Directories decodes every DirEntry in INODE_DIR in file order, each
+// bounded as DecodeDirEntry bounds it. fn's entry is reused; see DirEntry.
+// It stops at the first error.
+func (im *Image) Directories(ctx context.Context, maxChildren, maxRefChildren int, fn func(*DirEntry) error) error {
 	var e DirEntry
 	return im.eachRecord(ctx, SectionINodeDir, func(rec []byte, i uint64) error {
-		if err := DecodeDirEntry(rec, &e); err != nil {
+		if err := DecodeDirEntry(rec, &e, maxChildren, maxRefChildren); err != nil {
 			return &recordErr{section: SectionINodeDir, index: i, err: err}
 		}
 		return fn(&e)

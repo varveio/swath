@@ -31,8 +31,9 @@ snapshot keeps is not imported; a renamed inode a snapshot also keeps is importe
 - An image Hadoop's decoder would reject, or one whose namespace is not a tree of valid names, fails the
   import before anything is published. An image Swath does not read (a codec other than Hadoop's default
   or gzip codec, a layout from before Hadoop 2.7 or after 3.4) is refused, saying what to change. So is a
-  key longer than any HDFS path (24,000 bytes: HDFS's 8,000 characters, three bytes each), which renaming
-  a directory can leave below it.
+  key longer than 64 KiB (65,536 bytes). HDFS refuses to create a path longer than 8,000 characters,
+  but renaming a directory can leave longer ones below it; the cap leaves room for those and bounds the
+  memory a key takes.
 
 ## Options
 

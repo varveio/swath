@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -39,7 +40,7 @@ func listing(t *testing.T, b []byte) []string {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := im.Directories(ctx, func(e *fsimage.DirEntry) error {
+	if err := im.Directories(ctx, math.MaxInt, math.MaxInt, func(e *fsimage.DirEntry) error {
 		for i, c := range e.Children {
 			nodes[c].parent = e.Parent
 			if i > 0 && signed(nodes[e.Children[i-1]].name) >= signed(nodes[c].name) {

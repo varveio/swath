@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"runtime"
 	"slices"
 	"strings"
@@ -24,7 +25,7 @@ func drain(im *fsimage.Image) error {
 	if err := im.INodes(ctx, func(*fsimage.INode) error { return nil }); err != nil {
 		return err
 	}
-	if err := im.Directories(ctx, func(*fsimage.DirEntry) error { return nil }); err != nil {
+	if err := im.Directories(ctx, math.MaxInt, math.MaxInt, func(*fsimage.DirEntry) error { return nil }); err != nil {
 		return err
 	}
 	if err := im.References(ctx, func(uint32, *fsimage.Reference) error { return nil }); err != nil {
@@ -274,7 +275,7 @@ func TestShortReaderAtAtRecordBoundary(t *testing.T) {
 	im, err := fsimage.Open(r, int64(len(b)))
 	must(t, err)
 	n := 0
-	err = im.Directories(context.Background(), func(*fsimage.DirEntry) error { n++; return nil })
+	err = im.Directories(context.Background(), math.MaxInt, math.MaxInt, func(*fsimage.DirEntry) error { n++; return nil })
 	wantErr(t, err, fsimage.ErrFormat, "INODE_DIR", "truncated")
 	if n != 1 {
 		t.Errorf("%d entries before the cut, want 1", n)
@@ -294,7 +295,7 @@ func TestCancelBetweenLargeRecords(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	n := 0
-	err := im.Directories(ctx, func(*fsimage.DirEntry) error { n++; cancel(); return nil })
+	err := im.Directories(ctx, math.MaxInt, math.MaxInt, func(*fsimage.DirEntry) error { n++; cancel(); return nil })
 	if !errors.Is(err, context.Canceled) || n != 1 {
 		t.Errorf("got %v after %d entries, want context.Canceled after 1", err, n)
 	}

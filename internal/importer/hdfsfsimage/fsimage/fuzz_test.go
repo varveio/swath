@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -61,7 +62,7 @@ func FuzzOpen(f *testing.F) {
 		if err == nil && n != num {
 			t.Fatalf("INodes accepted %d inodes against a header of %d", n, num)
 		}
-		checkClass(t, im.Directories(ctx, func(*fsimage.DirEntry) error { return nil }))
+		checkClass(t, im.Directories(ctx, math.MaxInt, math.MaxInt, func(*fsimage.DirEntry) error { return nil }))
 		checkClass(t, im.References(ctx, func(uint32, *fsimage.Reference) error { return nil }))
 		checkClass(t, im.Frames(ctx, fsimage.SectionINode, 512, func(fr *fsimage.Frames) error {
 			var x fsimage.INode
@@ -129,27 +130,47 @@ func sameINode(a, b *fsimage.INode) bool {
 	return reflect.DeepEqual(x, y)
 }
 
+// FuzzDirEntry decodes a record within bounds of up to maxChildren
+// children and maxRefs reference children: a record the unbounded decoder
+// refuses is refused, and one it accepts is accepted alike within bounds
+// its counts meet, else refused as past one (ErrLimit).
 func FuzzDirEntry(f *testing.F) {
 	for _, e := range fsimagetest.Sample(fsimagetest.Options{}).Dirs {
-		f.Add(fsimagetest.AppendDirEntry(nil, &e))
-		e.Unpacked = true
-		f.Add(fsimagetest.AppendDirEntry(nil, &e))
+		for _, unpacked := range []bool{false, true} {
+			e.Unpacked = unpacked
+			b := fsimagetest.AppendDirEntry(nil, &e)
+			f.Add(b, uint16(len(e.Children)), uint16(len(e.RefChildren)))
+			f.Add(b, uint16(max(len(e.Children)-1, 0)), uint16(len(e.RefChildren)))
+		}
 	}
-	f.Add([]byte{0x08, 0x01, 0x12, 0x02, 0x80, 0x01, 0x18, 0x05})
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Add([]byte{0x08, 0x01, 0x12, 0x02, 0x80, 0x01, 0x18, 0x05}, uint16(1), uint16(0))
+	f.Fuzz(func(t *testing.T, data []byte, maxChildren, maxRefs uint16) {
 		var e fsimage.DirEntry
-		if err := fsimage.DecodeDirEntry(data, &e); err != nil {
+		if err := fsimage.DecodeDirEntry(data, &e, math.MaxInt, math.MaxInt); err != nil {
 			checkClass(t, err)
+			if fsimage.DecodeDirEntry(data, &fsimage.DirEntry{}, int(maxChildren), int(maxRefs)) == nil {
+				t.Fatalf("accepted within bounds what is refused without: %v", err)
+			}
 			return
 		}
 		if len(e.Children)+len(e.RefChildren) > len(data) {
 			t.Fatalf("%d values from %d bytes", len(e.Children)+len(e.RefChildren), len(data))
 		}
+		var bounded fsimage.DirEntry
+		err := fsimage.DecodeDirEntry(data, &bounded, int(maxChildren), int(maxRefs))
+		switch within := len(e.Children) <= int(maxChildren) && len(e.RefChildren) <= int(maxRefs); {
+		case within && err != nil:
+			t.Fatalf("%d and %d values within bounds %d and %d: %v", len(e.Children), len(e.RefChildren), maxChildren, maxRefs, err)
+		case !within && !errors.Is(err, fsimage.ErrLimit):
+			t.Fatalf("%d and %d values past bounds %d and %d: %v", len(e.Children), len(e.RefChildren), maxChildren, maxRefs, err)
+		case within && (bounded.Parent != e.Parent || !slices.Equal(bounded.Children, e.Children) || !slices.Equal(bounded.RefChildren, e.RefChildren)):
+			t.Fatal("the bounded decoding differs")
+		}
 		// Re-encoding packed and unpacked decodes to the same entry.
 		for _, unpacked := range []bool{false, true} {
 			b := fsimagetest.AppendDirEntry(nil, &fsimagetest.DirEntry{Parent: e.Parent, Children: e.Children, RefChildren: e.RefChildren, Unpacked: unpacked})
 			var again fsimage.DirEntry
-			if err := fsimage.DecodeDirEntry(b, &again); err != nil {
+			if err := fsimage.DecodeDirEntry(b, &again, len(e.Children), len(e.RefChildren)); err != nil {
 				t.Fatal(err)
 			}
 			if again.Parent != e.Parent || !slices.Equal(again.Children, e.Children) || !slices.Equal(again.RefChildren, e.RefChildren) {
@@ -203,7 +224,7 @@ func FuzzSectionPayload(f *testing.F) {
 		}
 		ctx := context.Background()
 		checkClass(t, im.INodes(ctx, func(*fsimage.INode) error { return nil }))
-		checkClass(t, im.Directories(ctx, func(*fsimage.DirEntry) error { return nil }))
+		checkClass(t, im.Directories(ctx, math.MaxInt, math.MaxInt, func(*fsimage.DirEntry) error { return nil }))
 		checkClass(t, im.References(ctx, func(uint32, *fsimage.Reference) error { return nil }))
 		_, err = im.Strings(context.Background())
 		checkClass(t, err)

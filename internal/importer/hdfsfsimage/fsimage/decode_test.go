@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -277,13 +278,13 @@ func TestDirEntryPackedAndUnpacked(t *testing.T) {
 		vf(2, kids[3]), vf(3, uint64(refs[0])), bf(3, rec(protowire.AppendVarint(nil, uint64(refs[1])), protowire.AppendVarint(nil, uint64(refs[2])))))
 	var e fsimage.DirEntry
 	for name, r := range map[string][]byte{"packed": packed, "unpacked": unpacked, "mixed": mixed} {
-		must(t, fsimage.DecodeDirEntry(r, &e))
+		must(t, fsimage.DecodeDirEntry(r, &e, len(kids), len(refs)))
 		if e.Parent != 16385 || !slices.Equal(e.Children, kids) || !slices.Equal(e.RefChildren, refs) {
 			t.Errorf("%s: got %d %v %v", name, e.Parent, e.Children, e.RefChildren)
 		}
 	}
 	// The slices are reused: a smaller entry leaves no stale values.
-	must(t, fsimage.DecodeDirEntry(rec(vf(1, 5)), &e))
+	must(t, fsimage.DecodeDirEntry(rec(vf(1, 5)), &e, math.MaxInt, math.MaxInt))
 	if len(e.Children) != 0 || len(e.RefChildren) != 0 {
 		t.Errorf("stale children %v %v", e.Children, e.RefChildren)
 	}
@@ -301,8 +302,46 @@ func TestDirEntryPackedAndUnpacked(t *testing.T) {
 		{"run past end", rec(vf(1, 1), []byte{0x12, 0x04, 0x01}), "truncated packed run"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			wantErr(t, fsimage.DecodeDirEntry(c.rec, &e), fsimage.ErrFormat, c.frag)
+			wantErr(t, fsimage.DecodeDirEntry(c.rec, &e, math.MaxInt, math.MaxInt), fsimage.ErrFormat, c.frag)
 		})
+	}
+}
+
+// TestDirEntryBounds: a record of more children or reference children
+// than its bounds, packed or unpacked, is refused at the first value past
+// the bound, having allocated for no more than the bound. A record of many
+// bytes but few values decodes.
+func TestDirEntryBounds(t *testing.T) {
+	const n, bound = 1 << 20, 10
+	for _, field := range []protowire.Number{2, 3} {
+		packed := bf(field, bytes.Repeat([]byte{1}, n))
+		unpacked := bytes.Repeat(vf(field, 1), n)
+		for name, r := range map[string][]byte{"packed": packed, "unpacked": unpacked} {
+			t.Run(fmt.Sprintf("field %d %s", field, name), func(t *testing.T) {
+				r := rec(vf(1, 16385), r)
+				var e fsimage.DirEntry
+				var before, after runtime.MemStats
+				runtime.ReadMemStats(&before)
+				err := fsimage.DecodeDirEntry(r, &e, bound, bound)
+				runtime.ReadMemStats(&after)
+				if got := after.TotalAlloc - before.TotalAlloc; got > 4<<10 {
+					t.Errorf("allocated %d bytes for a bound of %d values", got, bound)
+				}
+				wantErr(t, err, fsimage.ErrLimit, fmt.Sprintf("more than %d", bound))
+			})
+		}
+	}
+	// Each value takes ten bytes: 30 bytes, three of each.
+	kids, refs := []uint64{1 << 63, 1<<64 - 1, 1 << 62}, []uint32{1<<32 - 1, 1 << 31, 1 << 28}
+	for _, unpacked := range []bool{false, true} {
+		r := fsimagetest.AppendDirEntry(nil, &fsimagetest.DirEntry{Parent: 16385, Children: kids, RefChildren: refs, Unpacked: unpacked})
+		var e fsimage.DirEntry
+		must(t, fsimage.DecodeDirEntry(r, &e, len(kids), len(refs)))
+		if !slices.Equal(e.Children, kids) || !slices.Equal(e.RefChildren, refs) {
+			t.Errorf("unpacked=%t: got %v %v", unpacked, e.Children, e.RefChildren)
+		}
+		wantErr(t, fsimage.DecodeDirEntry(r, &e, len(kids)-1, len(refs)), fsimage.ErrLimit, "more than 2 children")
+		wantErr(t, fsimage.DecodeDirEntry(r, &e, len(kids), len(refs)-1), fsimage.ErrLimit, "more than 2 reference children")
 	}
 }
 
@@ -312,7 +351,7 @@ func TestDirectoriesAndReferences(t *testing.T) {
 	b, _ := img.MustBuild()
 	im := mustOpen(t, b)
 	var dirs []string
-	must(t, im.Directories(context.Background(), func(e *fsimage.DirEntry) error {
+	must(t, im.Directories(context.Background(), math.MaxInt, math.MaxInt, func(e *fsimage.DirEntry) error {
 		dirs = append(dirs, fmtDir(e))
 		return nil
 	}))
@@ -362,9 +401,11 @@ func TestCallbackErrorAndCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	for name, run := range map[string]func() error{
-		"inodes":      func() error { return im.INodes(ctx, func(*fsimage.INode) error { return nil }) },
-		"directories": func() error { return im.Directories(ctx, func(*fsimage.DirEntry) error { return nil }) },
-		"references":  func() error { return im.References(ctx, func(uint32, *fsimage.Reference) error { return nil }) },
+		"inodes": func() error { return im.INodes(ctx, func(*fsimage.INode) error { return nil }) },
+		"directories": func() error {
+			return im.Directories(ctx, math.MaxInt, math.MaxInt, func(*fsimage.DirEntry) error { return nil })
+		},
+		"references": func() error { return im.References(ctx, func(uint32, *fsimage.Reference) error { return nil }) },
 	} {
 		if err := run(); !errors.Is(err, context.Canceled) {
 			t.Errorf("%s: %v", name, err)

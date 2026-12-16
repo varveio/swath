@@ -79,6 +79,7 @@ length the NameNode reports.
   up to 256 MiB of entries and names, and the directories being read 512 MiB together.
   Exceeding either stops the run with `folder_limit`; it never reports a truncated
   inventory as complete. A page larger than 32 MiB stops the run: lower `dfs.ls.limit`.
+- A key longer than 64 KiB, which renaming a directory can leave, stops the run (`unsupported`).
 - WebHDFS writes names as JSON strings. A name that is not valid UTF-8 reaches Swath with
   U+FFFD in place of its bytes. Swath checks every name holding U+FFFD with a `GETFILESTATUS`;
   a name that does not lead back to the listed inode stops the run (`unsupported`). Import an

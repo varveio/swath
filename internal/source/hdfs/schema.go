@@ -80,19 +80,27 @@ var Schema = schema.Bind(reader.HDFSEntriesV1, schema.Schema[Entry]{
 		{Int: func(e *Entry) (int64, bool) { return e.Blocks, e.Has(HasBlocks) }},
 		{Int: func(e *Entry) (int64, bool) { return e.Atime, e.Has(HasAtime) }},
 		{Int: func(e *Entry) (int64, bool) { return e.Inode, true }},
-		{Spec: schema.Spec{MaxBytes: MaxPath}, Str: func(e *Entry) (string, bool) { return e.LinkTarget, e.Has(HasLink) }},
+		{Spec: schema.Spec{MaxBytes: maxPath}, Str: func(e *Entry) (string, bool) { return e.LinkTarget, e.Has(HasLink) }},
 	},
 	Bytes: entryBytes,
 	Heap:  entryHeap,
 	Codec: entryCodec{},
 })
 
-// MaxPath is the UTF-8 length of the longest path HDFS accepts:
+// maxPath is the UTF-8 length of the longest path HDFS accepts:
 // HdfsServerConstants.MAX_PATH_LENGTH, 8000 Java chars (UTF-16 code
 // units), each at most 3 bytes in UTF-8. The NameNode checks a symlink's
 // own path against it, not its target: a target longer than any HDFS path
 // fails the run.
-const MaxPath = 3 * 8000
+const maxPath = 3 * 8000
+
+// MaxKey is the longest key a listing or an import writes, 64 KiB: a
+// longer one fails the run. The NameNode checks maxPath when a path is
+// created but not when an ancestor is renamed, so a namespace can hold
+// longer paths; the cap leaves headroom for renamed subtrees while it
+// bounds the memory a key takes and the first and last keys a part's
+// index records.
+const MaxKey = 64 << 10
 
 func entryHeap(e *Entry) int64 { return int64(len(e.Owner) + len(e.Group) + len(e.LinkTarget)) }
 

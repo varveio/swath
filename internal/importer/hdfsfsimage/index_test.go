@@ -179,11 +179,14 @@ func TestValidation(t *testing.T) {
 			}
 		}},
 		{"more children than inodes", "more children than", func(img *ft.Image) { img.Dirs[0].Children = []uint64{20, 30, 30, 30} }},
+		{"a record of more children than inodes", "more than 4 children", func(img *ft.Image) { img.Dirs[0].Children = []uint64{20, 30, 30, 30, 30} }},
+		{"a record of more reference children than references", "more than 2 reference children", func(img *ft.Image) { img.Dirs[1].RefChildren = []uint32{0, 0, 0} }},
 		{"live WithName reference", "no rename destination", func(img *ft.Image) {
 			img.Dirs[1].Children, img.Dirs[1].RefChildren = []uint64{30}, []uint32{1}
 		}},
 		{"listed under two directories", "listed under two", func(img *ft.Image) { img.Dirs[0].Children = []uint64{20, 30} }},
 		{"listed twice through a reference", "listed under two", func(img *ft.Image) { img.Dirs[1].RefChildren = []uint32{0} }},
+		{"a cycle the root reaches", "listed under two", func(img *ft.Image) { img.Dirs[1].Children = append(img.Dirs[1].Children, 20) }},
 		{"root as a child", "root is a child", func(img *ft.Image) { img.Dirs[1].Children = append(img.Dirs[1].Children, ft.RootID) }},
 		{"a file with children", "a FILE, has children", func(img *ft.Image) { img.Dirs[1].Parent = 30; img.Dirs[1].Children = []uint64{40} }},
 		{"empty name", "an empty name", name(nil)},
@@ -373,18 +376,19 @@ func TestDeepChain(t *testing.T) {
 	}
 }
 
-// TestLongKey: a key as long as the longest HDFS path (hdfs.MaxPath) is
-// imported; a longer one, which a rename of an ancestor can leave in a
-// namespace, refuses the import.
+// TestLongKey: a key of hdfs.MaxKey bytes, longer than any path HDFS
+// creates, which a rename of an ancestor can leave in a namespace, is
+// imported; a longer one refuses the import, naming its inode and length,
+// not the key.
 func TestLongKey(t *testing.T) {
-	// chain is directories of 999-byte names, each the only child of the
-	// last, the deepest keyed hdfs.MaxPath bytes; leaf adds a file in it.
+	// chain is directories of 1,023-byte names, each the only child of the
+	// last, the deepest keyed hdfs.MaxKey bytes; leaf adds a file in it.
 	chain := func(leaf bool) *ft.Image {
 		img := &ft.Image{INodes: []ft.INode{{ID: ft.RootID, Type: ft.Directory}}}
 		parent := uint64(ft.RootID)
-		for i := range hdfs.MaxPath / 1000 {
+		for i := range hdfs.MaxKey / 1024 {
 			id := ft.RootID + 1 + uint64(i)
-			img.INodes = append(img.INodes, ft.INode{ID: id, Type: ft.Directory, Name: bytes.Repeat([]byte{'a'}, 999)})
+			img.INodes = append(img.INodes, ft.INode{ID: id, Type: ft.Directory, Name: bytes.Repeat([]byte{'a'}, 1023)})
 			img.Dirs = append(img.Dirs, ft.DirEntry{Parent: parent, Children: []uint64{id}})
 			parent = id
 		}
@@ -395,16 +399,18 @@ func TestLongKey(t *testing.T) {
 		return img
 	}
 	rows := list(t, context.Background(), mustOpen(t, chain(false), 1, defaults))
-	if k := rows[len(rows)-1].Key; len(k) != hdfs.MaxPath {
-		t.Fatalf("the deepest key is %d bytes, want %d", len(k), hdfs.MaxPath)
+	if k := rows[len(rows)-1].Key; len(k) != hdfs.MaxKey {
+		t.Fatalf("the deepest key is %d bytes, want %d", len(k), hdfs.MaxKey)
 	}
+	img := chain(true)
 	image := filepath.Join(t.TempDir(), "fsimage")
-	if _, err := chain(true).WriteFile(image); err != nil {
+	if _, err := img.WriteFile(image); err != nil {
 		t.Fatal(err)
 	}
 	rep, err := Run(context.Background(), Options{Image: image, Nameservice: "ns", Common: importer.Common{Destination: importer.Destination{Out: filepath.Join(t.TempDir(), "ds")}}})
-	if !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), "longer than any HDFS path") || rep.Rows != 0 {
-		t.Fatalf("%v, report %+v: want a key past hdfs.MaxPath refused", err, rep)
+	want := fmt.Sprintf("inode %d: a key of %d bytes", img.INodes[len(img.INodes)-1].ID, hdfs.MaxKey+1)
+	if !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "aaa") || rep.Rows != 0 {
+		t.Fatalf("%v, report %+v: want a key past hdfs.MaxKey refused, saying %q", err, rep, want)
 	}
 }
 

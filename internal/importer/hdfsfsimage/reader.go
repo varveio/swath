@@ -62,8 +62,8 @@ func (r *lister) Read(ctx context.Context, rg dirRange, out *tree.Out[uint32, sp
 
 // emit hands the inodes at positions kids, children of the directory
 // keyed prefix, to out as rows. Their keys share one allocation. A key
-// longer than any HDFS path (hdfs.MaxPath), which a rename of an ancestor
-// can leave, is refused: that bounds the allocation and the tree's depth.
+// longer than hdfs.MaxKey is refused: that bounds the allocation and the
+// tree's depth.
 func (r *lister) emit(prefix string, kids []uint32, out *tree.Out[uint32, span, hdfs.Entry]) error {
 	n := 0
 	for _, k := range kids {
@@ -72,8 +72,8 @@ func (r *lister) emit(prefix string, kids []uint32, out *tree.Out[uint32, span, 
 		if x.typ == fsimage.TypeDirectory {
 			l++
 		}
-		if l > hdfs.MaxPath {
-			return source.Unsupported(fmt.Errorf("hdfs: inode %d: a key of %d bytes, longer than any HDFS path (%d)", x.id, l, hdfs.MaxPath))
+		if l > hdfs.MaxKey {
+			return source.Unsupported(fmt.Errorf("hdfs: inode %d: a key of %d bytes, over the %d a key may be", x.id, l, hdfs.MaxKey))
 		}
 		n += l
 	}
