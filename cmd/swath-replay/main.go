@@ -150,7 +150,7 @@ type serveFlags struct {
 	maxResponseBytes                                               int
 	responseBufferBudget, slowRequestLogMs, listIndexMaxBytes      int64
 	latencyJitter, latencyScale                                    float64
-	azureHNS, listIndex                                            bool
+	azureHNS, listIndex, headObject                                bool
 }
 
 // slowLogEnv sets the slow-request log threshold when --slow-request-log-ms
@@ -169,6 +169,7 @@ func parseServe(args []string, stderr io.Writer) (*serveFlags, error) {
 	fs.StringVar(&f.azureAccount, "azure-account", "", "Azure account path segment (default replay; needs azure in --protocols)")
 	fs.BoolVar(&f.azureHNS, "azure-hns", false, "answer Azure Get Account Information as a hierarchical-namespace account (needs azure in --protocols)")
 	fs.StringVar(&f.advertisedHost, "advertised-host", "", "host to advertise in native response URLs (the Azure ServiceEndpoint)")
+	fs.BoolVar(&f.headObject, "head-object", false, "answer HEAD on the S3 route: HeadObject from the fixture and HeadBucket; with --inject-latency the profile must name head_object")
 	fs.StringVar(&f.servingMode, "serving-mode", "sorted", "how to serve the fixture: sorted")
 	fs.IntVar(&f.parquetConnections, "parquet-connections", 0, "concurrent fixture page decodes; 0 is max(8, min(32, GOMAXPROCS))")
 	fs.IntVar(&f.prefetchWindowRows, "prefetch-window-rows", store.DefaultPrefetchWindowRows, "rows a walk's window cache fill ramps to; 0 turns the window cache off")
@@ -232,6 +233,14 @@ func serve(args []string, stderr io.Writer) error {
 		return usageError{err}
 	}
 	cfg.Latency = profile
+	switch {
+	case f.headObject && profile != nil && !profile.Names(latency.HeadObject):
+		// The captures that give the listing shapes their deadlines hold
+		// no HEAD timing: the operator states one, or 0ms for none.
+		return usageError{errors.New("--head-object with --inject-latency needs a head_object deadline in the profile (head_object=0ms for none)")}
+	case !f.headObject && profile.Names(latency.HeadObject):
+		return usageError{errors.New("a head_object latency needs --head-object")}
+	}
 
 	readers := f.parquetConnections
 	if readers <= 0 {
@@ -402,6 +411,10 @@ func (f *serveFlags) config() (server.Config, error) {
 		return cfg, err
 	}
 	cfg.Protocols, cfg.AzureAccount, cfg.AdvertisedHost, cfg.AzureHNS = protocols, f.azureAccount, f.advertisedHost, f.azureHNS
+	if f.headObject && !slices.Contains(protocols, server.ProtocolS3) {
+		return cfg, errors.New("--head-object answers HEAD on the S3 route: it needs s3 in --protocols")
+	}
+	cfg.HeadObject = f.headObject
 	if f.azureAccount == "" && slices.Contains(protocols, server.ProtocolAzure) {
 		cfg.AzureAccount = server.DefaultAzureAccount
 	}
@@ -527,8 +540,17 @@ func validAdvertisedHost(v string) bool {
 
 // startupLine is the line a launcher waits for: the bound endpoints and the
 // resolved serving configuration, in the replay wire contract's key=value
-// shape.
+// shape. head_object=on ends it when the server answers HEAD; without
+// --head-object the line is the contract's.
 func startupLine(f *serveFlags, srv *server.Server, cfg server.Config, readers int) string {
+	line := startupFields(f, srv, cfg, readers)
+	if cfg.HeadObject {
+		line += " head_object=on"
+	}
+	return line
+}
+
+func startupFields(f *serveFlags, srv *server.Server, cfg server.Config, readers int) string {
 	inject := "off"
 	if cfg.Latency != nil {
 		inject = f.injectLatency

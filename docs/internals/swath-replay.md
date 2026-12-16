@@ -1,7 +1,7 @@
 # swath-replay (Go)
 
-`swath-replay` serves a recorded listing back through the S3 `ListObjectsV2` API, so a lister can be tested
-and benchmarked against a real bucket's shape without the bucket; with `--protocols` it also serves the Cloud
+`swath-replay` serves a recorded listing back through the S3 `ListObjectsV2` API (and, with `--head-object`,
+`HeadObject`), so a lister can be tested and benchmarked against a real bucket's shape without the bucket; with `--protocols` it also serves the Cloud
 Storage JSON API's `objects.list` and Azure Blob's flat `List Blobs` from the same recording. It is a
 contributor tool, built from the same module as `swath`, a separate binary (`cmd/swath-replay`).
 [replay.md](replay.md) says how it is built and which tests hold its answers;
@@ -92,6 +92,7 @@ word.
 | `--azure-account` | `replay` | the Azure route's account path segment (3 to 24 lower-case letters and digits); refused without `azure` |
 | `--azure-hns` | off | Get Account Information reports a hierarchical-namespace account (`x-ms-is-hns-enabled: true`) instead of a flat one; refused without `azure` |
 | `--advertised-host` | `--host` | the host the Azure `ServiceEndpoint` and `native_endpoints` name; required for a wildcard bind with `azure` |
+| `--head-object` | off | answer `HEAD` on the S3 route: HeadObject from the fixture and HeadBucket ([below](#head-requests)); needs `s3` in `--protocols`, and with `--inject-latency` a profile that names `head_object`. Off, a `HEAD` is `405`, as in earlier releases |
 
 The durations take `500ms`, `10s` or ISO-8601 (`PT10S`). A bad value is a usage error (exit 2) naming the
 flag; a fixture that cannot be opened exits 1.
@@ -224,7 +225,8 @@ ignored; an escaped spelling is another bucket). Keys are bytes in unsigned byte
   negative `max-keys` `maxKeys` and a `start-after` `key-marker`. `404 NoSuchBucket` carries `BucketName` (the
   path's first segment, percent-decoded; none for the root). `405 MethodNotAllowed` (anything but GET) carries
   `Method` and `ResourceType` `BUCKET`, with S3's message "The specified method is not allowed against this
-  resource."; live S3 itself answers an anonymous POST, PUT or DELETE with other codes. Error text is escaped
+  resource."; live S3 itself answers an anonymous POST, PUT or DELETE with other codes. Without `--head-object`
+  a `HEAD` is this `405` too, its body omitted. Error text is escaped
   as S3 escapes it: `&`, `<` and `>` as entities, quotation marks and apostrophes as they are, a C0 control
   character other than TAB, LF and CR as a decimal reference (`&#0;`, `&#1;`). The `list-type` refusal is the
   replay's own (S3 serves ListObjects V1) in that form: `ArgumentName` `list-type` and the value when present.
@@ -258,6 +260,46 @@ has no room for that. The response is then rendered into chunks sized from the p
 charged before it is allocated; rendering stops at the first byte past `--max-response-bytes`
 (`response_too_large`) or past the budget. The unused reservation goes back before any injected delay, and the
 chunks are held until the response is written.
+
+### HEAD requests
+
+`--head-object` is for listers that ask about single objects while they list: one sends `HeadObject` on each
+key it splits a range at, another after an empty page under a prefix. It is off by default, so a server
+started as before answers every request as before (`HEAD` included, `405`), and its startup line and metrics
+payload are unchanged; on, the startup line ends with `head_object=on` and the payload's `serving` holds
+`"head_object":true`. On:
+
+- `HEAD /{bucket}/{key}` answers from the fixture's row for the key, exactly: `200` with the fields the S3
+  route lists for the item, as the S3 rows of
+  [Item fields by route and recording schema](#item-fields-by-route-and-recording-schema) give them:
+  `Content-Length` from `Size`, `ETag` from `ETag` in quotation marks (for an S3-shaped recording, none when the
+  fixture's ETag is null), `Last-Modified` from `LastModified` in HTTP form to the second, and
+  `x-amz-storage-class` from `StorageClass` when there is one other than `STANDARD`; and `Accept-Ranges: bytes`.
+  It sends no `Content-Type`. The key is the path after the bucket's slash, percent-decoded. A key the fixture
+  does not hold, a directory prefix of keys included, is `404 NoSuchKey` with no body.
+- Not read: the query (`versionId`, `partNumber` and the rest; the replay holds one version of each object and
+  no parts), `Range`, and the conditional headers (`If-Match`, `If-None-Match`, `If-Modified-Since`,
+  `If-Unmodified-Since`). Where S3 would answer `206`, `304`, `412` or `416`, the replay answers the object's
+  `200` (`server` `TestHeadObjectIgnoresRangesConditionsAndVersions`).
+- Not addressable: a key whose path needs an encoded `/`, `%`, control character or `\`, or holds an empty
+  segment (`a//b`): such a target is refused with `400` before the route, as for every request, though S3
+  serves it.
+- `HEAD /{bucket}` (or `/{bucket}/`, whatever the query) is HeadBucket: `200`, no body, `Content-Type:
+  application/xml`. No `x-amz-bucket-region` is sent: the replay knows no region. Another bucket is
+  `404 NoSuchBucket` with no body, as for a listing.
+- A `HEAD` takes an execution slot as a listing does, but no response permit or budget: its answer has no
+  body. The object is a bounded point lookup in the fixture (a seek to the key and a read of at most one row
+  with its values), made outside the window cache, so a burst of `HEAD`s neither fills windows nor evicts a
+  walk's.
+- An object `HEAD` is a request shape of its own, `head_object`: its own cost is in
+  `request.latency{shape=head_object}`, its overruns in `inject.overrun{shape=head_object}` and the delay it
+  waited in `head.delay`. It is not counted in the listing shapes' `request.latency`, in `protocol.objects`,
+  `.prefixes` or `.encoded.bytes`, or in `request.stage.latency`. Its fixture read is counted in the store's
+  meters, as every read is. `head.requests{target,result}` counts the `HEAD`s answered found or not found;
+  failed and interrupted `HEAD`s are not counted in it. With `--inject-latency` the profile
+  must name `head_object` (below): the captures that give the listing shapes their deadlines hold no `HEAD`
+  timing, so the server does not choose one, neither a listing shape's nor none, and starting without it is a
+  usage error; `head_object=0ms` states that a `HEAD` gets no delay. HeadBucket takes no delay.
 
 ## The window cache
 
@@ -420,7 +462,9 @@ swath-replay serve ... --inject-latency prod-commoncrawl --latency-scale 50
 ```
 
 A request with a delimiter is a `structure_probe`, a delimiter-free request with `max-keys` at most 1 a
-`pivot_probe`, anything else a `worker_page` (aliases `structure`, `pivot`, `page`). A delay is `223ms`, `6.9s`
+`pivot_probe`, anything else a `worker_page` (aliases `structure`, `pivot`, `page`); a `HEAD` of an object
+served with `--head-object` is a `head_object` (alias `head`), which a profile must name when that flag is on
+and may not name without it. A delay is `223ms`, `6.9s`
 or a bare millisecond count; `+55ms/cp` (structure probes only) adds a term per common prefix returned. An
 unlisted shape gets none. The number before `ms` or `s` is a decimal or hexadecimal floating-point number with
 an optional `d` or `f` suffix (`1.5e3ms`, `2dms`, `0x1p0s`), the replay wire contract's grammar (`latency`
@@ -483,7 +527,8 @@ meters: read the process from `/proc` and its limits from `/runtime-attestation`
 | Meter | Published | Meaning |
 |---|---|---|
 | `http.requests`, `http.errors`, `http.request.latency` | from startup | every answer on the serving port; `errors` the 5xx. The latency runs from arrival to the start of the write. The bench scripts sum `http.requests` `count` |
-| `request.latency{shape}` | from startup | the S3 route's own cost per shape (`worker_page`, `pivot_probe`, `structure_probe`), injected delay excluded |
+| `request.latency{shape}` | from startup | the S3 route's own cost per shape (`worker_page`, `pivot_probe`, `structure_probe`, and with `--head-object` `head_object`), injected delay excluded |
+| `head.requests{target,result}`, `head.delay` | from startup with `--head-object`, absent without | the `HEAD`s answered found or not found ([HEAD requests](#head-requests)): `target` `object` or `bucket`, `result` `found` or `not_found` (a `HEAD` of another bucket is a `bucket` `not_found`; failed and interrupted `HEAD`s are not counted); and the injected delay object `HEAD`s waited |
 | `request.stage.latency{protocol,stage}` | on first use | `page`, `render`, `delay`, `write` of a page; an error answer has no write stage |
 | `fixture.list.latency`, `serving.path{mode}` | from startup | one S3 pager operation |
 | `serving.refused{reason}` | on first use | `row_group_disorder` (a Java-era fixture) or `key_order` (a SeekParquet dataset), counted for every read that finds it, a range read or a rollup |
