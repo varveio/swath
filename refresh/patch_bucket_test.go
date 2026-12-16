@@ -213,8 +213,12 @@ func TestApplyPatchRefusesUnrecordedColumns(t *testing.T) {
 			}
 			editSwath(t, ds, func(swath map[string]any) { tc.collected(swath["collected"].(map[string]any)) })
 			edited := initialDigest(t, ds)
-			if _, err := reader.OpenDirSnapshot(context.Background(), ds, edited, seekparquet.OpenOptions{}); err != nil {
+			opened, err := reader.OpenDirSnapshot(context.Background(), ds, edited, seekparquet.OpenOptions{})
+			if err != nil {
 				t.Fatalf("the edited listing does not open: %v", err)
+			}
+			if err := opened.Close(); err != nil {
+				t.Fatal(err)
 			}
 			p := tc.patch
 			p.BaseManifestSHA256 = edited
