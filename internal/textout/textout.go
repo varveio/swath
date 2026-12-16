@@ -348,7 +348,8 @@ func (o *Out) Abort() {
 
 // appendTime appends epoch microseconds as RFC 3339 in UTC with six
 // fraction digits (2026-01-02T03:04:05.000000Z): every time column's form
-// in TSV and JSONL, rows' and totals'.
+// in TSV and JSONL, rows' and totals'. A UTC year outside 0000–9999 is
+// written as time.Format writes it (-0001, 10000), which is not RFC 3339.
 func appendTime(dst []byte, micros int64) []byte {
 	return time.UnixMicro(micros).UTC().AppendFormat(dst, "2006-01-02T15:04:05.000000Z07:00")
 }

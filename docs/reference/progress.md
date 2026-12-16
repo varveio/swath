@@ -37,7 +37,7 @@ state. A killed process leaves its last `listing`, `draining` or `publishing` sa
 | `parts_written`, `part_age_ms` | Parts published, and milliseconds since the last publication or since the start if none has published. |
 | `rows_retained` | Rows kept from an earlier attempt on resume, excluded from `rows_fetched`. |
 | `object_bytes` | Sum of object sizes accepted by the ordering stage so far, as in the report's `output.object_bytes`. Absent before listing, for a schema without sizes, or once an object has unknown size. |
-| `verified_bytes`, `scanned_bytes` | Bytes of retained parts checked on resume, and bytes of reused ordering certificates read before the segment's cut. |
+| `verified_bytes`, `scanned_bytes` | Bytes of parts read to check them on resume (retained parts, and a claimed part whose journal record did not survive, measured so the resume can check that it reproduces it), and bytes of reused ordering certificates read before the segment's cut. |
 | `advance` | Sum of `rows_fetched`, `rows_emitted`, `rows_encoded`, `parts_written`, `verified_bytes` and `scanned_bytes`. A rise means work moved in at least one phase. |
 | `answered` | Requests that received usable answers, including empty pages. |
 | `frontier`, `empty_chain_pages` | The frontier counts pages with entries, pages ending a chain and the first 1,024 consecutive empty continuing pages in a chain. Further empty continuing pages count in `empty_chain_pages` and still receive follow-up requests. |
