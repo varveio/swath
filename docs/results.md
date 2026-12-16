@@ -93,6 +93,9 @@ true,end_of_scope,0,1,0
 A live listing observes entries over time. A file added after Swath passed its directory can be absent
 even from a complete listing.
 
+A listing's `complete` verdict records how the listing ended, not a recount of the source. Swath checks
+what the source returns, such as its order and scope, but cannot see an entry the source never returned.
+
 <a id="live-and-saved-results"></a>
 
 Reading a saved dataset leaves the source untouched and does not discover later changes. A new live
