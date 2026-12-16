@@ -135,7 +135,8 @@ type Request struct {
 	Emit func(listing.WalkBatch) error
 }
 
-// Result is a snapshot Prepare wrote.
+// Result is a snapshot Prepare or ApplyPatch wrote, or the read ReadPatch
+// made for one.
 type Result struct {
 	// ManifestSHA256 names the new snapshot: the SHA-256 of its manifest's
 	// bytes, which reader.OpenDirSnapshot takes.

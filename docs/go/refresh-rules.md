@@ -29,8 +29,16 @@ A malformed request is `listing.ErrInvalidRequest`; a source that supplies no re
 - Prior gaps or an early stop alone do not disqualify the base. A successful replacement proves only its restated ranges.
 - If the saved local URI is an absolute path naming an existing directory, the held root must be that directory. A label or a vanished path cannot establish identity. Cloud endpoints are unrecorded: ensure yours serves the original store.
 
+`ReadPatch` refuses what `Prepare` refuses. It also refuses a prefix longer than 4,096 bytes (`reader.ManifestKeyBytes`) with `listing.ErrInvalidRequest`, since `ApplyPatch` takes none. `ApplyPatch` refuses with `refresh.ErrIncompatibleDataset` each listing above that its manifest shows a read would refuse, such as versions, unrecorded collected columns, the names tier or a filter beyond one-filesystem.
+
+`refresh.ErrInvalidPatch` means a patch is not one `ReadPatch` wrote for that base. `ApplyPatch` takes the patch and its files as untrusted. It refuses other ranges, a range dated backwards or recording places a reader refuses, and a part missing, named twice or not its digest's bytes.
+
+Each part must read in full within `ApplyPatchRequest.Limits` as the listing's schema, its rows in the ranges in key order and each one a reader accepts. The new manifest keeps to those limits too. Each range's read window is recorded within `NotBefore` and `NotAfter`. [ApplyPatch contract](../../refresh/patch.go)
+
 ## How a preparation becomes durable
 
 Operations use the opened dataset directory. Spill uses the resolved path, checked against that directory before use. Renaming the directory cannot redirect writes and can fail a preparation before listing or on spill. Windows prevents rename while the directory is held. Symlink or junction substitutions for `manifests` or `patches` are refused.
+
+`ApplyPatch` first copies a patch's parts into temporary files of the dataset directory, which needs room for them all, and checks them there. It installs them only once all pass, so a refused patch leaves no file.
 
 Parts at `patches/<sha256>.parquet` and manifests at `manifests/<sha256>.json` are named by their bytes. Swath syncs a temporary file, hard-links it without replacement and syncs the directory (flushes it on Windows), parts before manifest. An existing regular file with identical bytes is synced and reused. The dataset directory is synced as well. A conflicting file fails with `fs.ErrExist`. Two concurrent preparations both succeed and may share parts. Failed calls clean up their own temporary files and spill but can leave installed, unreferenced parts. A failed sync after linking a manifest can leave the complete manifest visible. A crash can leave temporary files and spill.
