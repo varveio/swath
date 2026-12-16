@@ -35,6 +35,6 @@ func VersionWithPlace(ctx context.Context, base *reader.Dataset, prefix string, 
 		dated = append(dated, datedRange{keyRange: kr, window: window{at, at}})
 	}
 	dated[len(dated)-1].gaps = gaps{list: []reader.Unread{u}, count: 1}
-	_, replaced, err := newVersion(ctx, base, nil, dated, entryKeys, at)
+	_, _, replaced, err := newVersion(ctx, base, nil, dated, entryKeys, at)
 	return replaced, err
 }

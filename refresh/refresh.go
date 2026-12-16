@@ -284,9 +284,10 @@ type patch struct {
 	reps  []seekparquet.Replacement
 
 	// install, when not nil, installs parts staged but not yet installed,
-	// once the manifest of the new snapshot names them, refusing them as
-	// it checks them (ApplyPatch); nil when the read installed its own.
-	install func(ctx context.Context, manifest []byte) error
+	// once the manifest of the new snapshot, m as bytes, names them,
+	// refusing them as it checks them (ApplyPatch); nil when the read
+	// installed its own.
+	install func(ctx context.Context, m seekparquet.Manifest, manifest []byte) error
 
 	summary        listing.WalkSummary
 	absent         bool
@@ -338,12 +339,12 @@ func readPatch(ctx context.Context, lr listingRequest, lister live.Lister, m rea
 // ranges it replaced.
 func applyPatch(ctx context.Context, dir *dataset.Dir, base *reader.Dataset, p patch, res Result) (Result, error) {
 	publishedAt := time.Now().UTC().Truncate(time.Microsecond)
-	manifest, replaced, err := newVersion(ctx, base, p.reps, p.dated, p.rule, publishedAt)
+	m, manifest, replaced, err := newVersion(ctx, base, p.reps, p.dated, p.rule, publishedAt)
 	if err != nil {
 		return res, err
 	}
 	if p.install != nil {
-		if err := p.install(ctx, manifest); err != nil {
+		if err := p.install(ctx, m, manifest); err != nil {
 			return res, err
 		}
 	}

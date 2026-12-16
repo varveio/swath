@@ -172,23 +172,24 @@ func aroundOwn(r keyRange, own []string) []keyRange {
 }
 
 // newVersion is the manifest of the snapshot of base in which the rows of
-// reps, part files in key order, replace the rows of ranges, as bytes:
-// base's manifest with the ranges' rows replaced and its extensions.swath
-// changed as Prepare states, and ranges as it records them (Result.Replaced).
+// reps, part files in key order, replace the rows of ranges, and its
+// bytes: base's manifest with the ranges' rows replaced and its
+// extensions.swath changed as Prepare states, and ranges as it records
+// them (Result.Replaced).
 // A manifest a reader would refuse at its default limits is
 // ErrIncompatibleDataset; its extensions.swath is read back as a reader
 // reads it (reader.ParseMetadata) before it is returned.
-func newVersion(ctx context.Context, base *reader.Dataset, reps []seekparquet.Replacement, ranges []datedRange, rule keyRule, publishedAt time.Time) ([]byte, []reader.RefreshedRange, error) {
+func newVersion(ctx context.Context, base *reader.Dataset, reps []seekparquet.Replacement, ranges []datedRange, rule keyRule, publishedAt time.Time) (seekparquet.Manifest, []byte, []reader.RefreshedRange, error) {
 	spans := make([]seekparquet.Span, len(ranges))
 	for i, r := range ranges {
 		spans[i] = seekparquet.Span{Start: r.Start, End: r.End}
 	}
 	m, err := base.SeekParquet().ReplaceSpans(ctx, spans, reps, nil)
 	if errors.Is(err, seekparquet.ErrInvalidRequest) {
-		return nil, nil, fmt.Errorf("%w: %w", listing.ErrInvalidRequest, err)
+		return seekparquet.Manifest{}, nil, nil, fmt.Errorf("%w: %w", listing.ErrInvalidRequest, err)
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("refresh: %w", err)
+		return seekparquet.Manifest{}, nil, nil, fmt.Errorf("refresh: %w", err)
 	}
 
 	// The listing's own places (coverage.unread) take their share of the
@@ -204,7 +205,7 @@ func newVersion(ctx context.Context, base *reader.Dataset, reps []seekparquet.Re
 	var b []byte
 	for {
 		if m.Extensions, err = refreshedExtensions(base.Metadata(), ext, merged, publishedAt); err != nil {
-			return nil, nil, err
+			return seekparquet.Manifest{}, nil, nil, err
 		}
 		if b, err = readBack(m); err == nil {
 			break
@@ -220,7 +221,7 @@ func newVersion(ctx context.Context, base *reader.Dataset, reps []seekparquet.Re
 			}
 		}
 		if !listed {
-			return nil, nil, err
+			return seekparquet.Manifest{}, nil, nil, err
 		}
 	}
 
@@ -232,7 +233,7 @@ func newVersion(ctx context.Context, base *reader.Dataset, reps []seekparquet.Re
 				Unread: r.Unread, UnreadTruncated: r.UnreadTruncated, Unreadable: r.Unreadable})
 		}
 	}
-	return b, replaced, nil
+	return m, b, replaced, nil
 }
 
 // manifestLimits are the limits a reader opens a snapshot with by default

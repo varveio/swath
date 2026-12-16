@@ -278,15 +278,15 @@ func ApplyPatch(ctx context.Context, req ApplyPatchRequest) (Result, error) {
 	if p.reps, err = st.ingest(ctx, src, req.PatchDir, req.Patch.Parts); err != nil {
 		return res, err
 	}
-	p.install = func(ctx context.Context, manifest []byte) error {
-		if err := src.check(ctx, manifest, limits); err != nil {
+	p.install = func(ctx context.Context, m seekparquet.Manifest, manifest []byte) error {
+		if err := src.check(ctx, m, len(manifest), limits); err != nil {
 			return err
 		}
 		return src.install(st, p.reps)
 	}
 	res, err = applyPatch(ctx, dir, base, p, res)
 	var unsupported *seekparquet.UnsupportedError
-	if err != nil && !errors.Is(err, ErrInvalidPatch) && (errors.Is(err, listing.ErrInvalidRequest) || errors.Is(err, seekparquet.ErrLimitExceeded) ||
+	if err != nil && !errors.Is(err, ErrInvalidPatch) && !errors.Is(err, ErrIncompatibleDataset) && (errors.Is(err, listing.ErrInvalidRequest) || errors.Is(err, seekparquet.ErrLimitExceeded) ||
 		seekparquet.RefusalCodeOf(err) != "" || errors.As(err, &unsupported)) {
 		// The parts, their order or their size: the patch's, never the
 		// listing's, which its snapshot was opened from within the
@@ -489,35 +489,41 @@ func (s *stagedSource) Open(ctx context.Context, name string) (seekparquet.Sourc
 	return s.Source.Open(ctx, name)
 }
 
-// check reads the new snapshot's manifest b within limits, and the staged
-// parts as it names them, in full, within limits, as the reader of a
-// listing reads them: the manifest of their entries alone is opened
+// check holds the new snapshot's manifest m, of size bytes, to limits,
+// and reads the staged parts as it names them, in full, within limits, as
+// the reader of a listing reads them: the manifest of their entries alone is opened
 // (reader.Open), its parts checked against the listing's schema
 // (reader.Dataset.CheckSchema) and validated in full (seekparquet.Validate,
 // LevelFull: every key in order within its entry's bounds, which
 // ReplaceSpans read in the ranges, and every page of every column
 // decoded), and every row read as a listing's row (view.Inventory.Walk),
-// by one worker, as limits bound one. A part b does not name has no rows.
+// by one worker, as limits bound one. A part m does not name has no rows.
 // A part any of that refuses, or that passes limits, is ErrInvalidPatch.
-func (s *stagedSource) check(ctx context.Context, b []byte, limits seekparquet.Limits) error {
-	m, err := seekparquet.ParseManifest(b, limits)
-	if err != nil {
-		return fmt.Errorf("refresh: the new snapshot's manifest: %w", err)
-	}
-	if len(s.staged) == 0 {
+func (s *stagedSource) check(ctx context.Context, m seekparquet.Manifest, size int, limits seekparquet.Limits) error {
+	const where = "the new snapshot's manifest"
+	switch {
+	case int64(size) > limits.ManifestBytes:
+		return &seekparquet.LimitError{Limit: seekparquet.LimitManifestBytes, Value: int64(size), Max: limits.ManifestBytes, Detail: where}
+	case limits.Parts > 0 && len(m.Parts) > limits.Parts:
+		return &seekparquet.LimitError{Limit: seekparquet.LimitParts, Value: int64(len(m.Parts)), Max: int64(limits.Parts), Detail: where}
+	case len(s.staged) == 0:
 		return nil
 	}
+	var staged []seekparquet.PartEntry
 	named := map[string]bool{}
-	m.Parts = slices.DeleteFunc(m.Parts, func(e seekparquet.PartEntry) bool {
-		_, staged := s.staged[e.File.Path]
-		named[e.File.Path] = named[e.File.Path] || staged
-		return !staged
-	})
+	for _, e := range m.Parts {
+		if _, ok := s.staged[e.File.Path]; ok {
+			staged = append(staged, e)
+			named[e.File.Path] = true
+		}
+	}
 	for name := range s.staged {
 		if !named[name] {
 			return fmt.Errorf("%w: its part %s has no rows", ErrInvalidPatch, name)
 		}
 	}
+	m.Parts = staged
+	var err error
 	if s.manifest, err = seekparquet.MarshalManifest(m); err != nil {
 		return fmt.Errorf("refresh: %w", err)
 	}
