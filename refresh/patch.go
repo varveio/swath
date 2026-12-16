@@ -130,10 +130,7 @@ func ReadPatch(ctx context.Context, req ReadPatchRequest) (Patch, Result, error)
 	if err != nil {
 		return Patch{}, p.result(), err
 	}
-	out := Patch{BaseManifestSHA256: m.Manifest.ManifestSHA256, Prefix: bytes.Clone(req.Prefix)}
-	for _, r := range p.dated {
-		out.Ranges = append(out.Ranges, r.recorded())
-	}
+	out := Patch{BaseManifestSHA256: m.Manifest.ManifestSHA256, Prefix: bytes.Clone(req.Prefix), Ranges: p.ranges}
 	for _, rep := range p.reps {
 		out.Parts = append(out.Parts, PatchPart{Path: rep.Path, SHA256: rep.SHA256})
 	}
@@ -365,7 +362,7 @@ func admitPatch(pt Patch, m reader.Metadata, bounds window) (patch, error) {
 	if len(pt.Ranges) != len(want) {
 		return patch{}, fmt.Errorf("%w: it replaces %d ranges, and a read of its prefix replaces %d", ErrInvalidPatch, len(pt.Ranges), len(want))
 	}
-	p := patch{rule: rule, own: own, dated: make([]datedRange, len(want))}
+	p := patch{rule: rule, own: own, ranges: make([]reader.RefreshedRange, len(want))}
 	for i, r := range pt.Ranges {
 		switch err := r.Check(rule == entryKeys); {
 		case !bytes.Equal(r.StartKey, want[i].Start) || !bytes.Equal(r.EndKey, want[i].End):
@@ -375,24 +372,11 @@ func admitPatch(pt Patch, m reader.Metadata, bounds window) (patch, error) {
 		case i < walked && r.Partial():
 			return patch{}, fmt.Errorf("%w: its range %d, a directory above the prefix, records a place", ErrInvalidPatch, i)
 		}
-		p.dated[i] = datedOf(r)
-		p.dated[i].window = p.dated[i].window.within(bounds)
+		w := window{Started: r.ListingStartedAt, Finished: r.ListingFinishedAt}.within(bounds)
+		r.ListingStartedAt, r.ListingFinishedAt = w.Started, w.Finished
+		p.ranges[i] = r
 	}
 	return p, nil
-}
-
-// datedOf is the dated range r records (recorded).
-func datedOf(r reader.RefreshedRange) datedRange {
-	out := datedRange{keyRange: keyRange{Start: r.StartKey, End: r.EndKey}, window: window{Started: r.ListingStartedAt, Finished: r.ListingFinishedAt},
-		gaps: gaps{list: r.Unread, truncated: r.UnreadTruncated}}
-	if r.UnreadTruncated {
-		if r.Unreadable != nil {
-			out.gaps.count = *r.Unreadable
-		} else {
-			out.gaps.countUnknown = true
-		}
-	}
-	return out
 }
 
 // ingest copies each of parts from the directory at from into a temporary

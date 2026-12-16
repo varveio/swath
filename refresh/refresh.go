@@ -276,12 +276,13 @@ func (req *Request) listingRequest() listingRequest {
 // patch is the first half of a refresh, as its second takes it: the key
 // ranges the read replaces, by the listing's key rule, each dated and
 // with the places its read could not read, in the order and the pieces
-// the new snapshot records them (leaveOut), and the parts of the rows
-// read, installed in key order; and what the call returns of the read.
+// the new snapshot records them (leaveOut, datedRange.recorded), and the
+// parts of the rows read, installed in key order; and what the call
+// returns of the read.
 type patch struct {
-	rule  keyRule
-	dated []datedRange
-	reps  []seekparquet.Replacement
+	rule   keyRule
+	ranges []reader.RefreshedRange
+	reps   []seekparquet.Replacement
 
 	// install, when not nil, installs parts staged but not yet installed,
 	// once the manifest of the new snapshot, m as bytes, names them,
@@ -323,7 +324,9 @@ func readPatch(ctx context.Context, lr listingRequest, lister live.Lister, m rea
 		return p, err
 	}
 	dated[len(dated)-1].gaps = got.gaps // the walked range, last (keyRule.replaced)
-	p.dated = append(dated[:len(dated)-1], leaveOut(dated[len(dated)-1], r.own, r.rule == entryKeys)...)
+	for _, d := range append(dated[:len(dated)-1], leaveOut(dated[len(dated)-1], r.own, r.rule == entryKeys)...) {
+		p.ranges = append(p.ranges, d.recorded())
+	}
 	p.reps = make([]seekparquet.Replacement, len(got.parts))
 	for i, part := range got.parts {
 		if p.reps[i], err = r.st.install(part.tmp, part.SHA256); err != nil {
@@ -339,7 +342,7 @@ func readPatch(ctx context.Context, lr listingRequest, lister live.Lister, m rea
 // ranges it replaced.
 func applyPatch(ctx context.Context, dir *dataset.Dir, base *reader.Dataset, p patch, res Result) (Result, error) {
 	publishedAt := time.Now().UTC().Truncate(time.Microsecond)
-	m, manifest, replaced, err := newVersion(ctx, base, p.reps, p.dated, p.rule, publishedAt)
+	m, manifest, replaced, err := newVersion(ctx, base, p.reps, p.ranges, p.rule, publishedAt)
 	if err != nil {
 		return res, err
 	}

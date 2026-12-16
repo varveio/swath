@@ -182,12 +182,16 @@ func TestMergeKeepsPlaces(t *testing.T) {
 		}
 		return s
 	}
-	dated := func(prefix string, g gaps) []datedRange {
-		var out []datedRange
-		for _, kr := range entryKeys.replaced(prefix) {
-			out = append(out, datedRange{keyRange: kr, window: window{at.Add(time.Hour), at.Add(time.Hour)}})
+	dated := func(prefix string, g gaps) []reader.RefreshedRange {
+		var out []reader.RefreshedRange
+		ranges := entryKeys.replaced(prefix)
+		for i, kr := range ranges {
+			d := datedRange{keyRange: kr, window: window{at.Add(time.Hour), at.Add(time.Hour)}}
+			if i == len(ranges)-1 {
+				d.gaps = g
+			}
+			out = append(out, d.recorded())
 		}
-		out[len(out)-1].gaps = g
 		return out
 	}
 
@@ -236,12 +240,16 @@ func TestOtherDevicePlaceKept(t *testing.T) {
 	initial := strings.Repeat("ab", 32)
 	old := []reader.RefreshedRange{{StartKey: []byte("a/"), EndKey: []byte("a0"), ListingStartedAt: at, ListingFinishedAt: at,
 		Unread: []reader.Unread{{Key: []byte("a/m/"), Reason: reader.UnreadOtherDevice}}}}
-	dated := func(prefix string, g gaps) []datedRange {
-		var out []datedRange
-		for _, kr := range entryKeys.replaced(prefix) {
-			out = append(out, datedRange{keyRange: kr, window: window{at.Add(time.Hour), at.Add(time.Hour)}})
+	dated := func(prefix string, g gaps) []reader.RefreshedRange {
+		var out []reader.RefreshedRange
+		ranges := entryKeys.replaced(prefix)
+		for i, kr := range ranges {
+			d := datedRange{keyRange: kr, window: window{at.Add(time.Hour), at.Add(time.Hour)}}
+			if i == len(ranges)-1 {
+				d.gaps = g
+			}
+			out = append(out, d.recorded())
 		}
-		out[len(out)-1].gaps = g
 		return out
 	}
 	version := func(merged []refreshedRange) int {
@@ -441,9 +449,9 @@ func TestClippedTruncatedCount(t *testing.T) {
 	for _, n := range []int64{0, 3} {
 		old := []reader.RefreshedRange{{StartKey: []byte("a/"), EndKey: []byte("a0"), ListingStartedAt: at, ListingFinishedAt: at,
 			UnreadTruncated: true, Unreadable: new(n)}}
-		var ranges []datedRange
+		var ranges []reader.RefreshedRange
 		for _, kr := range entryKeys.replaced("a/x/") {
-			ranges = append(ranges, datedRange{keyRange: kr, window: window{at.Add(time.Hour), at.Add(time.Hour)}})
+			ranges = append(ranges, datedRange{keyRange: kr, window: window{at.Add(time.Hour), at.Add(time.Hour)}}.recorded())
 		}
 		var got []string
 		for _, r := range mergeRefreshed(old, ranges, true, maxUnreadBytes) {

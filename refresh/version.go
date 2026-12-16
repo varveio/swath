@@ -179,10 +179,10 @@ func aroundOwn(r keyRange, own []string) []keyRange {
 // A manifest a reader would refuse at its default limits is
 // ErrIncompatibleDataset; its extensions.swath is read back as a reader
 // reads it (reader.ParseMetadata) before it is returned.
-func newVersion(ctx context.Context, base *reader.Dataset, reps []seekparquet.Replacement, ranges []datedRange, rule keyRule, publishedAt time.Time) (seekparquet.Manifest, []byte, []reader.RefreshedRange, error) {
+func newVersion(ctx context.Context, base *reader.Dataset, reps []seekparquet.Replacement, ranges []reader.RefreshedRange, rule keyRule, publishedAt time.Time) (seekparquet.Manifest, []byte, []reader.RefreshedRange, error) {
 	spans := make([]seekparquet.Span, len(ranges))
 	for i, r := range ranges {
-		spans[i] = seekparquet.Span{Start: r.Start, End: r.End}
+		spans[i] = seekparquet.Span{Start: r.StartKey, End: r.EndKey}
 	}
 	m, err := base.SeekParquet().ReplaceSpans(ctx, spans, reps, nil)
 	if errors.Is(err, seekparquet.ErrInvalidRequest) {
@@ -354,13 +354,13 @@ func refreshedExtensions(m reader.Metadata, ext json.RawMessage, ranges []refres
 // records the places its read could not read. Past budget bytes of
 // places listed (maxUnreadBytes less the listing's own), the walked range
 // records their count alone, and then, if still past it, every range does.
-func mergeRefreshed(old []reader.RefreshedRange, ranges []datedRange, local bool, budget int) []refreshedRange {
+func mergeRefreshed(old []reader.RefreshedRange, ranges []reader.RefreshedRange, local bool, budget int) []refreshedRange {
 	var out []refreshedRange
 	for _, o := range old {
 		whole := keyRange{Start: o.StartKey, End: o.EndKey}
 		pieces := []keyRange{whole}
 		for _, r := range ranges {
-			pieces = subtract(pieces, r.keyRange)
+			pieces = subtract(pieces, keyRange{Start: r.StartKey, End: r.EndKey})
 		}
 		clipped := len(pieces) != 1 || !bytes.Equal(pieces[0].Start, whole.Start) || !bytes.Equal(pieces[0].End, whole.End)
 		for _, p := range pieces {
@@ -380,9 +380,8 @@ func mergeRefreshed(old []reader.RefreshedRange, ranges []datedRange, local bool
 		}
 	}
 	for _, r := range ranges {
-		rec := r.recorded()
-		out = append(out, refreshedRange{StartKey: rec.StartKey, EndKey: rec.EndKey, ListingStartedAt: jsontime.Of(rec.ListingStartedAt), ListingFinishedAt: jsontime.Of(rec.ListingFinishedAt),
-			Unread: rec.Unread, UnreadTruncated: rec.UnreadTruncated, Unreadable: rec.Unreadable, added: true})
+		out = append(out, refreshedRange{StartKey: r.StartKey, EndKey: r.EndKey, ListingStartedAt: jsontime.Of(r.ListingStartedAt), ListingFinishedAt: jsontime.Of(r.ListingFinishedAt),
+			Unread: r.Unread, UnreadTruncated: r.UnreadTruncated, Unreadable: r.Unreadable, added: true})
 	}
 	slices.SortFunc(out, func(a, b refreshedRange) int { return bytes.Compare(a.StartKey, b.StartKey) })
 
