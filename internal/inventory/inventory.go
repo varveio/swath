@@ -1176,9 +1176,11 @@ func pipeline(ctx context.Context, cfg Config, sum Report, src registry.Source, 
 	if err != nil {
 		return a.fail(err)
 	}
-	// Reconciliation, hop by hop, before anything is published: rows the
-	// provider emitted, the order stage received and handed on (equal by
-	// order.Run's own check), and the router routed; the router's gate
+	// Reconciliation, hop by hop, before the manifest is installed (a text
+	// file is already committed by settleText, and a journaled run's parts
+	// may already be in data/): rows the provider emitted, the order stage
+	// received and handed on (equal by order.Run's own check), and the
+	// router routed; the router's gate
 	// then checks rows written against rows routed. A row lost anywhere
 	// upstream of the writer shows as a mismatch, never as a smaller
 	// dataset. (A resume reconciles its own attempt; retained parts were
