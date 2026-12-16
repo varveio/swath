@@ -303,7 +303,8 @@ func (r *ApplyPatchRequest) check() error {
 // admitted against m, the metadata of the snapshot it builds on, which it
 // must be for: its prefix as admit admits a request's (admitPrefix), no
 // longer than reader.ManifestKeyBytes; the listing one a read of current
-// objects, at a stat tier for a local tree, replaces; its listing's
+// objects replaces, with the columns it collected recorded, at a stat
+// tier for a local tree and at none for an object store; its listing's
 // coverage for the filters a listing of the source applies of itself
 // (admitRanges, keyRule.filters); its ranges exactly the key ranges
 // a read of the prefix replaces, around the listing's own output
@@ -329,13 +330,20 @@ func admitPatch(pt Patch, m reader.Metadata, bounds window) (patch, error) {
 	}
 	// What a read where the source is refuses on any machine
 	// (live.ErrNotAsListed), read here from the listing's metadata: a
-	// listing of versions, and a local one at the names tier, since a
-	// held root is read at a stat tier.
+	// listing of versions; one that records no list of the columns it
+	// collected; an object store's that records a metadata tier; and a
+	// local one at no stat tier, since a held root is read at one.
+	spec, _ := reader.Schema(m.SchemaID)
+	c := m.Collected
 	switch {
-	case m.SchemaID == reader.S3VersionsV1 || m.SchemaID == reader.GCSGenerationsV1 || m.SchemaID == reader.AzureVersionsV1:
+	case !spec.UniqueKeys:
 		return patch{}, fmt.Errorf("%w: a listing of versions", ErrIncompatibleDataset)
-	case rule == entryKeys && (m.Collected == nil || m.Collected.Metadata == nil || *m.Collected.Metadata == "names"):
-		return patch{}, fmt.Errorf("%w: a local listing at the names tier", ErrIncompatibleDataset)
+	case c == nil || c.Columns == nil:
+		return patch{}, fmt.Errorf("%w: its manifest records no list of collected columns", ErrIncompatibleDataset)
+	case rule != entryKeys && c.Metadata != nil:
+		return patch{}, fmt.Errorf("%w: an object store's listing records a metadata tier", ErrIncompatibleDataset)
+	case rule == entryKeys && (c.Metadata == nil || !slices.Contains([]string{"stat", "statx", "links"}, *c.Metadata)):
+		return patch{}, fmt.Errorf("%w: a local listing at no stat tier", ErrIncompatibleDataset)
 	}
 	ranges, own, err := admitRanges(m, rule, prefix, rule.filters())
 	if err != nil {

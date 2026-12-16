@@ -168,3 +168,86 @@ func TestApplyPatchBoundsPrefix(t *testing.T) {
 		t.Fatalf("ApplyPatch allocated %d bytes to refuse the prefix", n)
 	}
 }
+
+// TestApplyPatchRefusesUnrecordedColumns: a patch applied to a listing
+// whose manifest does not record what it collected as a read where the
+// source is reads it (live.ErrNotAsListed), on any machine, is
+// ErrIncompatibleDataset, as Prepare refuses a refresh of it: an object
+// store's listing with no list of columns or with a metadata tier, a
+// local one with no list of columns or a tier no reader reads. Its rows
+// could lack columns the listing holds. Nothing is written.
+func TestApplyPatchRefusesUnrecordedColumns(t *testing.T) {
+	noCredentials(t)
+	p := providers[0]
+	s, changed := baseState(), baseState()
+	changed.del(t, "gone/1", "gone/2")
+	b := serveBucket(t, s)
+	bucket := listBucket(t, p, b)
+	b.set(t, changed)
+	bucketPatch, _, bucketDir := readPatch(t, openBucket(t, p, b), bucket, initialDigest(t, bucket), "gone/")
+
+	root := filepath.Join(t.TempDir(), "tree")
+	mk(t, root, baseTree...)
+	tree := listTree(t, root)
+	treePatch, _, treeDir := readPatch(t, openSource(t, root), tree, initialDigest(t, tree), "f/")
+
+	for _, tc := range []struct {
+		name      string
+		ds        string
+		patch     refresh.Patch
+		dir       string
+		collected func(map[string]any)
+	}{
+		{"an object store's, no list of columns", bucket, bucketPatch, bucketDir, func(c map[string]any) { delete(c, "columns") }},
+		{"an object store's, a metadata tier", bucket, bucketPatch, bucketDir, func(c map[string]any) { c["metadata"] = "stat" }},
+		{"a local one's, no list of columns", tree, treePatch, treeDir, func(c map[string]any) { delete(c, "columns") }},
+		{"a local one's, a tier no reader reads", tree, treePatch, treeDir, func(c map[string]any) { c["metadata"] = "all" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ds := filepath.Join(t.TempDir(), "ds")
+			if err := os.CopyFS(ds, os.DirFS(tc.ds)); err != nil {
+				t.Fatal(err)
+			}
+			editCollected(t, ds, tc.collected)
+			edited := initialDigest(t, ds)
+			if _, err := reader.OpenDirSnapshot(context.Background(), ds, edited, seekparquet.OpenOptions{}); err != nil {
+				t.Fatalf("the edited listing does not open: %v", err)
+			}
+			p := tc.patch
+			p.BaseManifestSHA256 = edited
+			if _, err := refresh.ApplyPatch(context.Background(), applyRequest(ds, edited, p, tc.dir)); !errors.Is(err, refresh.ErrIncompatibleDataset) {
+				t.Fatalf("ApplyPatch: %v, want ErrIncompatibleDataset", err)
+			}
+			assertNothingStaged(t, ds)
+		})
+	}
+}
+
+// editCollected changes extensions.swath.collected of the manifest.json of
+// ds by edit.
+func editCollected(t *testing.T, ds string, edit func(map[string]any)) {
+	t.Helper()
+	path := filepath.Join(ds, seekparquet.ManifestName)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := seekparquet.ParseManifest(raw, seekparquet.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ext map[string]map[string]any
+	if err := json.Unmarshal(m.Extensions, &ext); err != nil {
+		t.Fatal(err)
+	}
+	edit(ext["swath"]["collected"].(map[string]any))
+	if m.Extensions, err = json.Marshal(ext); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err = seekparquet.MarshalManifest(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
