@@ -128,12 +128,7 @@ func ownOutput(c *reader.Coverage, x string) bool {
 // alone, of 0 when the read's is, else of no number, and so does every
 // piece when a place leaves out a key of none.
 func leaveOut(d datedRange, own []string, local bool) []datedRange {
-	pieces := []keyRange{d.keyRange}
-	for _, x := range own {
-		for _, o := range ownRanges(x) {
-			pieces = subtract(pieces, o)
-		}
-	}
+	pieces := aroundOwn(d.keyRange, own)
 	if len(pieces) == 1 && bytes.Equal(pieces[0].Start, d.Start) && bytes.Equal(pieces[0].End, d.End) {
 		return []datedRange{d}
 	}
@@ -162,6 +157,18 @@ func leaveOut(d datedRange, own []string, local bool) []datedRange {
 		}
 	}
 	return out
+}
+
+// aroundOwn are the pieces of r outside the key ranges of the listing's
+// own output directories own, in key order: r alone when it holds none.
+func aroundOwn(r keyRange, own []string) []keyRange {
+	pieces := []keyRange{r}
+	for _, x := range own {
+		for _, o := range ownRanges(x) {
+			pieces = subtract(pieces, o)
+		}
+	}
+	return pieces
 }
 
 // newVersion is the manifest of the snapshot of base in which the rows of

@@ -325,7 +325,7 @@ func readPatch(ctx context.Context, lr listingRequest, lister live.Lister, m rea
 	p.dated = append(dated[:len(dated)-1], leaveOut(dated[len(dated)-1], r.own, r.rule == entryKeys)...)
 	p.reps = make([]seekparquet.Replacement, len(got.parts))
 	for i, part := range got.parts {
-		if p.reps[i], err = r.st.install(part.tmp, part.Part); err != nil {
+		if p.reps[i], err = r.st.install(part.tmp, part.SHA256); err != nil {
 			return p, err
 		}
 	}

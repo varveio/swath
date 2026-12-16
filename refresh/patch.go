@@ -42,9 +42,9 @@ import (
 // do not lie in the ranges in key order. Nothing is written for it.
 var ErrInvalidPatch = errors.New("refresh: the patch is not a read of its prefix for this snapshot")
 
-// PatchRequest names a prefix to list again, for a saved listing that may
-// be on another machine, and the directory to write the patch into.
-type PatchRequest struct {
+// ReadPatchRequest names a prefix to list again, for a saved listing that
+// may be on another machine, and the directory to write the patch into.
+type ReadPatchRequest struct {
 	// Source is the listing's source, as for Prepare (Request.Source).
 	Source *source.Source
 	// BaseManifest is the manifest of the snapshot the patch is for, as
@@ -52,12 +52,12 @@ type PatchRequest struct {
 	// request against the snapshot it builds on, and records its SHA-256
 	// (Patch.BaseManifestSHA256). No part of the listing is read.
 	BaseManifest []byte
-	// Dir is an existing directory to write the patch's parts into, under
-	// patches/, each named by the SHA-256 of its bytes as Prepare names
-	// those it writes into a listing's directory; rows past SortBuffer
-	// spill there too. The listing's own directory serves, and so does
-	// any other on a filesystem that has hard links.
-	Dir string
+	// PatchDir is an existing directory to write the patch's parts into,
+	// under patches/, each named by the SHA-256 of its bytes as Prepare
+	// names those it writes into a listing's directory; rows past
+	// SortBuffer spill there too. The listing's own directory serves, and
+	// so does any other on a filesystem that has hard links.
+	PatchDir string
 	// Prefix, Workers, SortBuffer, AllowUnread, AllowOtherDevice and Emit
 	// are as for Prepare.
 	Prefix           []byte
@@ -69,15 +69,17 @@ type PatchRequest struct {
 }
 
 // Patch is a read of a prefix ReadPatch wrote, for ApplyPatch to name in
-// a new snapshot of the listing: the files of its rows, the key ranges
-// they replace with the window of the read and the places it could not
-// read, and what the read reports. It is plain data, which encoding/json
-// carries from one machine to another with the files it names.
+// a new snapshot of the listing: the files of its rows and the key ranges
+// they replace, each with the window of the read and the places it could
+// not read. It is plain data, which encoding/json carries from one machine
+// to another with the files it names; its shape is experimental, as the
+// package is. A caller that decodes one from another machine bounds the
+// bytes it reads.
 type Patch struct {
 	// BaseManifestSHA256 names the snapshot the patch is for: the SHA-256
-	// of PatchRequest.BaseManifest, 64 lowercase hex digits.
+	// of ReadPatchRequest.BaseManifest, 64 lowercase hex digits.
 	BaseManifestSHA256 string `json:"base_manifest_sha256"`
-	// Prefix is the prefix read (PatchRequest.Prefix).
+	// Prefix is the prefix read (ReadPatchRequest.Prefix).
 	Prefix []byte `json:"prefix_base64"`
 	// Parts are the files of the rows read, in key order, each under the
 	// directory the patch was written into.
@@ -85,70 +87,65 @@ type Patch struct {
 	// Ranges are the key ranges the patch replaces, in key order, as the
 	// new snapshot records them (Result.Replaced).
 	Ranges []reader.RefreshedRange `json:"ranges"`
-	// Summary, Absent, LeftOut and CompleteButLeftOut are the read's, as
-	// Prepare returns them (Result).
-	Summary            listing.WalkSummary `json:"summary"`
-	Absent             bool                `json:"absent,omitempty"`
-	LeftOut            []string            `json:"left_out,omitempty"`
-	CompleteButLeftOut bool                `json:"complete_but_left_out,omitempty"`
 }
 
-// PatchPart is one file of a patch: "patches/<sha256>.parquet", named by
-// the SHA-256 of its bytes.
+// PatchPart is one file of a patch: Path is "patches/<sha256>.parquet",
+// named by SHA256, the SHA-256 of its bytes.
 type PatchPart struct {
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
 }
 
 // ReadPatch lists req.Prefix of req.Source once, as Prepare does, and
-// writes the parts of the rows read into req.Dir: the first half of
+// writes the parts of the rows read into req.PatchDir: the first half of
 // Prepare, admitted against the snapshot whose manifest is
-// req.BaseManifest. It refuses what Prepare refuses, with the same
-// errors, and leaves in req.Dir the parts a successful call names and,
-// as Prepare does in a listing's directory, nothing else of its own;
-// the caller removes them when the patch is not applied. A manifest that
-// a reader at its default limits would not read is ErrIncompatibleDataset.
-func ReadPatch(ctx context.Context, req PatchRequest) (Patch, error) {
+// req.BaseManifest. It returns the patch, and what the read reports of
+// itself as Prepare returns it (Result's Summary, Absent, LeftOut and
+// CompleteButLeftOut; the ranges are Patch.Ranges, and no snapshot is
+// named). It refuses what Prepare refuses, with the same errors, and
+// leaves in req.PatchDir the parts a successful call names and, as Prepare
+// does in a listing's directory, nothing else of its own; the caller
+// removes them when the patch is not applied. A manifest that a reader at
+// its default limits would not read is ErrIncompatibleDataset.
+func ReadPatch(ctx context.Context, req ReadPatchRequest) (Patch, Result, error) {
 	if err := req.check(); err != nil {
-		return Patch{}, err
+		return Patch{}, Result{}, err
 	}
 	lister, err := listerOf(req.Source)
 	if err != nil {
-		return Patch{}, err
+		return Patch{}, Result{}, err
 	}
 	m, err := baseMetadata(req.BaseManifest)
 	if err != nil {
-		return Patch{}, err
+		return Patch{}, Result{}, err
 	}
 
-	dir, err := dataset.OpenDir(req.Dir)
+	dir, err := dataset.OpenDir(req.PatchDir)
 	if err != nil {
-		return Patch{}, fmt.Errorf("refresh: the patch directory: %w", err)
+		return Patch{}, Result{}, fmt.Errorf("refresh: the patch directory: %w", err)
 	}
 	defer dir.Close()
-	p, err := readPatch(ctx, req.listingRequest(), lister, m, dir, req.Dir)
-	res := p.result()
-	out := Patch{BaseManifestSHA256: m.Manifest.ManifestSHA256, Prefix: bytes.Clone(req.Prefix), Summary: res.Summary, Absent: res.Absent, LeftOut: res.LeftOut,
-		CompleteButLeftOut: res.CompleteButLeftOut}
+	p, err := readPatch(ctx, req.listingRequest(), lister, m, dir, req.PatchDir)
 	if err != nil {
-		return out, err
+		return Patch{}, p.result(), err
 	}
+	out := Patch{BaseManifestSHA256: m.Manifest.ManifestSHA256, Prefix: bytes.Clone(req.Prefix)}
 	for _, r := range p.dated {
 		out.Ranges = append(out.Ranges, r.recorded())
 	}
 	for _, rep := range p.reps {
 		out.Parts = append(out.Parts, PatchPart{Path: rep.Path, SHA256: rep.SHA256})
 	}
-	return out, nil
+	return out, p.result(), nil
 }
 
 // check refuses a malformed request with listing.ErrInvalidRequest, as
 // Request.check does.
-func (r *PatchRequest) check() error {
+func (r *ReadPatchRequest) check() error {
 	switch {
 	case r.Source == nil:
 		return fmt.Errorf("%w: no source", listing.ErrInvalidRequest)
-	case r.Dir == "":
+	case r.PatchDir == "":
 		return fmt.Errorf("%w: no patch directory", listing.ErrInvalidRequest)
 	case len(r.BaseManifest) == 0:
 		return fmt.Errorf("%w: no base manifest", listing.ErrInvalidRequest)
@@ -157,7 +154,7 @@ func (r *PatchRequest) check() error {
 }
 
 // listingRequest is what req asks of its read.
-func (r *PatchRequest) listingRequest() listingRequest {
+func (r *ReadPatchRequest) listingRequest() listingRequest {
 	return listingRequest{prefix: r.Prefix, workers: r.Workers, sortBuffer: r.SortBuffer, allowUnread: r.AllowUnread, allowOtherDevice: r.AllowOtherDevice, emit: r.Emit}
 }
 
@@ -178,24 +175,24 @@ func baseMetadata(b []byte) (reader.Metadata, error) {
 	return m, nil
 }
 
-// ApplyRequest names a patch to apply and the saved listing to apply it
-// to.
-type ApplyRequest struct {
+// ApplyPatchRequest names a patch to apply and the saved listing to apply
+// it to.
+type ApplyPatchRequest struct {
 	// DatasetDir is the saved listing's directory, as for Prepare.
 	DatasetDir string
 	// BaseManifestSHA256 names the snapshot to build on, as for Prepare:
-	// the one the patch is for.
+	// the one the patch must be for.
 	BaseManifestSHA256 string
 	// Patch is what ReadPatch returned, from wherever it ran.
 	Patch Patch
 	// PatchDir is the directory that holds the patch's files, at the
-	// paths Patch.Parts gives: PatchRequest.Dir, or a copy of it.
+	// paths Patch.Parts gives: ReadPatchRequest.PatchDir, or a copy of it.
 	PatchDir string
-	// Limits bound what the snapshot built on and the patch's parts may
-	// make the reader use, as seekparquet.OpenOptions.Limits bound it:
-	// zero members are reader.OpenSnapshot's defaults. The snapshot must
-	// be one they read: a limit met is taken for the patch's, and is
-	// ErrInvalidPatch.
+	// Limits bound what the snapshot built on, the patch's parts and the
+	// new snapshot's manifest may make the reader use, as
+	// seekparquet.OpenOptions.Limits bound it: zero members are
+	// reader.OpenSnapshot's defaults. The snapshot must be one they read:
+	// a limit met is taken for the patch's, and is ErrInvalidPatch.
 	Limits seekparquet.Limits
 	// NotBefore and NotAfter are when the read can have been made, by the
 	// clock of this machine: no earlier than the base manifest was handed
@@ -208,9 +205,11 @@ type ApplyRequest struct {
 // ApplyPatch writes the snapshot of the listing at req.DatasetDir that
 // req.Patch makes of the snapshot req.BaseManifestSHA256 names: the second
 // half of Prepare, which names the patch's parts in a complete manifest
-// beside the parts of the snapshot it builds on, and returns what Prepare
-// returns. The new snapshot, its manifest and its parts are written,
-// durable, named and refused as Prepare writes, names and refuses them.
+// beside the parts of the snapshot it builds on. It returns what Prepare
+// returns, less what the read reports of itself, which only ReadPatch
+// returns: Result.Summary, Absent and CompleteButLeftOut are zero. The
+// new snapshot, its manifest and its parts are written, durable, named
+// and refused as Prepare writes, names and refuses them.
 //
 // The patch is taken as data that need not come from ReadPatch: it must
 // be for that snapshot and admitted against it as Prepare admits a
@@ -229,14 +228,18 @@ type ApplyRequest struct {
 // directory, its digest checked against the bytes copied, and read there
 // in full; only a patch that passes has its parts named and installed,
 // and a refused one leaves no file in the directory. req.PatchDir is only
-// read.
-//
-// Each range's window is recorded within req.NotBefore and req.NotAfter.
-// What the read reports of itself (Result.Summary, Absent and
-// CompleteButLeftOut) is returned as the patch states it, unchecked.
-func ApplyPatch(ctx context.Context, req ApplyRequest) (Result, error) {
+// read. Each range's window is recorded within req.NotBefore and
+// req.NotAfter.
+func ApplyPatch(ctx context.Context, req ApplyPatchRequest) (Result, error) {
 	if err := req.check(); err != nil {
 		return Result{}, err
+	}
+	// The patch's times have no monotonic reading: the bounds are
+	// compared with them by the wall clock alone.
+	bounds := window{Started: req.NotBefore.Round(0), Finished: req.NotAfter.Round(0)}
+	limits := req.Limits
+	if limits.ManifestBytes == 0 {
+		limits.ManifestBytes = manifestLimits.ManifestBytes
 	}
 
 	dir, err := dataset.OpenDir(req.DatasetDir)
@@ -247,13 +250,13 @@ func ApplyPatch(ctx context.Context, req ApplyRequest) (Result, error) {
 	st := newStaging(dir, req.DatasetDir)
 	defer st.remove()
 	src := &stagedSource{Source: dir.Source(), staged: map[string]string{}}
-	base, err := reader.OpenSnapshot(ctx, src, req.BaseManifestSHA256, seekparquet.OpenOptions{Limits: req.Limits})
+	base, err := reader.OpenSnapshot(ctx, src, req.BaseManifestSHA256, seekparquet.OpenOptions{Limits: limits})
 	if err != nil {
 		return Result{}, fmt.Errorf("refresh: the base snapshot: %w", err)
 	}
 	defer base.Close()
 
-	p, err := admitPatch(req.Patch, base.Metadata(), window{Started: req.NotBefore, Finished: req.NotAfter})
+	p, err := admitPatch(req.Patch, base.Metadata(), bounds)
 	if err != nil {
 		return Result{}, err
 	}
@@ -262,13 +265,15 @@ func ApplyPatch(ctx context.Context, req ApplyRequest) (Result, error) {
 		return res, err
 	}
 	p.install = func(ctx context.Context, manifest []byte) error {
-		if err := src.check(ctx, manifest, req.Limits); err != nil {
+		if err := src.check(ctx, manifest, limits); err != nil {
 			return err
 		}
-		return src.install(st)
+		return src.install(st, p.reps)
 	}
 	res, err = applyPatch(ctx, dir, base, p, res)
-	if err != nil && !errors.Is(err, ErrInvalidPatch) && (errors.Is(err, listing.ErrInvalidRequest) || errors.Is(err, seekparquet.ErrLimitExceeded) || seekparquet.RefusalCodeOf(err) != "") {
+	var unsupported *seekparquet.UnsupportedError
+	if err != nil && !errors.Is(err, ErrInvalidPatch) && (errors.Is(err, listing.ErrInvalidRequest) || errors.Is(err, seekparquet.ErrLimitExceeded) ||
+		seekparquet.RefusalCodeOf(err) != "" || errors.As(err, &unsupported)) {
 		// The parts, their order or their size: the patch's, never the
 		// listing's, which its snapshot was opened from within the
 		// limits.
@@ -278,7 +283,7 @@ func ApplyPatch(ctx context.Context, req ApplyRequest) (Result, error) {
 }
 
 // check refuses a malformed request with listing.ErrInvalidRequest.
-func (r *ApplyRequest) check() error {
+func (r *ApplyPatchRequest) check() error {
 	switch {
 	case r.DatasetDir == "":
 		return fmt.Errorf("%w: no dataset directory", listing.ErrInvalidRequest)
@@ -286,25 +291,25 @@ func (r *ApplyRequest) check() error {
 		return fmt.Errorf("%w: no patch directory", listing.ErrInvalidRequest)
 	case !isDigest(r.BaseManifestSHA256):
 		return fmt.Errorf("%w: the base snapshot is named by 64 lowercase hex digits", listing.ErrInvalidRequest)
-	case r.NotBefore.IsZero() || r.NotAfter.IsZero() || r.NotAfter.Before(r.NotBefore):
+	case r.NotBefore.IsZero() || r.NotAfter.IsZero() || r.NotAfter.Round(0).Before(r.NotBefore.Round(0)):
 		return fmt.Errorf("%w: no window for the read, NotBefore to NotAfter", listing.ErrInvalidRequest)
-	case r.Patch.BaseManifestSHA256 != r.BaseManifestSHA256:
-		return fmt.Errorf("%w: it is for another snapshot", ErrInvalidPatch)
 	}
 	return nil
 }
 
 // admitPatch is pt as the second half of a refresh takes it (patch),
-// admitted against m, the metadata of the snapshot it builds on: its
-// prefix as admit admits a request's (admitPrefix), its listing's
-// coverage for the filters a listing of the source applies of itself
-// (admitRanges, keyRule.filters); its ranges exactly the key ranges a
-// read of the prefix replaces, around the listing's own output
-// (leaveOut), each one a reader takes (reader.RefreshedRange.Check),
-// dated forwards, a directory above a local prefix with no place, and
-// its window moved within bounds (window.within); and what the read
-// reports.
+// admitted against m, the metadata of the snapshot it builds on, which it
+// must be for: its prefix as admit admits a request's (admitPrefix), its
+// listing's coverage for the filters a listing of the source applies of
+// itself (admitRanges, keyRule.filters); its ranges exactly the key ranges
+// a read of the prefix replaces, around the listing's own output
+// (aroundOwn), each one a reader takes (reader.RefreshedRange.Check),
+// dated forwards, a directory above a local prefix with no place, and its
+// window moved within bounds (window.within).
 func admitPatch(pt Patch, m reader.Metadata, bounds window) (patch, error) {
+	if pt.BaseManifestSHA256 != m.Manifest.ManifestSHA256 {
+		return patch{}, fmt.Errorf("%w: it is for another snapshot", ErrInvalidPatch)
+	}
 	prefix := string(pt.Prefix)
 	if len(prefix) == 0 || strings.IndexByte(prefix, 0) >= 0 {
 		return patch{}, fmt.Errorf("%w: its prefix is empty or holds a NUL byte", ErrInvalidPatch)
@@ -321,35 +326,25 @@ func admitPatch(pt Patch, m reader.Metadata, bounds window) (patch, error) {
 		return patch{}, err
 	}
 
-	want := append(ranges[:len(ranges)-1:len(ranges)-1], keysOf(leaveOut(datedRange{keyRange: ranges[len(ranges)-1]}, own, rule == entryKeys))...)
+	walked := len(ranges) - 1 // the ranges from this one on are the walked range's pieces
+	want := append(ranges[:walked:walked], aroundOwn(ranges[walked], own)...)
 	if len(pt.Ranges) != len(want) {
 		return patch{}, fmt.Errorf("%w: it replaces %d ranges, and a read of its prefix replaces %d", ErrInvalidPatch, len(pt.Ranges), len(want))
 	}
-	p := patch{rule: rule, summary: pt.Summary, absent: pt.Absent, own: own, completeButOwn: pt.CompleteButLeftOut, dated: make([]datedRange, len(want))}
-	walked := len(ranges) - 1 // the ranges from this one on are the walked range's pieces
+	p := patch{rule: rule, own: own, dated: make([]datedRange, len(want))}
 	for i, r := range pt.Ranges {
-		d := datedOf(r)
 		switch err := r.Check(rule == entryKeys); {
-		case !bytes.Equal(d.Start, want[i].Start) || !bytes.Equal(d.End, want[i].End):
+		case !bytes.Equal(r.StartKey, want[i].Start) || !bytes.Equal(r.EndKey, want[i].End):
 			return patch{}, fmt.Errorf("%w: its range %d is not one a read of its prefix replaces", ErrInvalidPatch, i)
 		case err != nil:
 			return patch{}, fmt.Errorf("%w: its range %d: %w", ErrInvalidPatch, i, err)
 		case i < walked && r.Partial():
 			return patch{}, fmt.Errorf("%w: its range %d, a directory above the prefix, records a place", ErrInvalidPatch, i)
 		}
-		d.window = d.window.within(bounds)
-		p.dated[i] = d
+		p.dated[i] = datedOf(r)
+		p.dated[i].window = p.dated[i].window.within(bounds)
 	}
 	return p, nil
-}
-
-// keysOf are the key ranges of rs.
-func keysOf(rs []datedRange) []keyRange {
-	out := make([]keyRange, len(rs))
-	for i, r := range rs {
-		out[i] = r.keyRange
-	}
-	return out
 }
 
 // datedOf is the dated range r records (recorded).
@@ -404,7 +399,10 @@ func (st *staging) ingest(ctx context.Context, src *stagedSource, from string, p
 // sum.
 func (st *staging) copy(ctx context.Context, src seekparquet.Source, name, sum string) (string, error) {
 	in, err := src.Open(ctx, name)
-	if err != nil {
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return "", ctx.Err()
+	case err != nil:
 		return "", fmt.Errorf("%w: its part %s: %w", ErrInvalidPatch, name, err)
 	}
 	defer in.Close()
@@ -457,22 +455,23 @@ func (s *stagedSource) Open(ctx context.Context, name string) (seekparquet.Sourc
 	return s.Source.Open(ctx, name)
 }
 
-// check reads the staged parts as the snapshot whose manifest is b names
-// them, in full, within limits, as the reader of a listing reads them: the
-// manifest of their entries alone is opened (reader.Open), its parts
-// checked against the listing's schema (reader.Dataset.CheckSchema) and
-// validated in full (seekparquet.Validate, LevelFull: every key in order
-// within its entry's bounds, which ReplaceSpans read in the ranges, and
-// every page of every column decoded), and every row read as a listing's
-// row (view.Inventory.Walk). A part b does not name has no rows. A part
-// any of that refuses, or that passes limits, is ErrInvalidPatch.
+// check reads the new snapshot's manifest b within limits, and the staged
+// parts as it names them, in full, within limits, as the reader of a
+// listing reads them: the manifest of their entries alone is opened
+// (reader.Open), its parts checked against the listing's schema
+// (reader.Dataset.CheckSchema) and validated in full (seekparquet.Validate,
+// LevelFull: every key in order within its entry's bounds, which
+// ReplaceSpans read in the ranges, and every page of every column
+// decoded), and every row read as a listing's row (view.Inventory.Walk).
+// A part b does not name has no rows. A part any of that refuses, or that
+// passes limits, is ErrInvalidPatch.
 func (s *stagedSource) check(ctx context.Context, b []byte, limits seekparquet.Limits) error {
+	m, err := seekparquet.ParseManifest(b, limits)
+	if err != nil {
+		return fmt.Errorf("refresh: the new snapshot's manifest: %w", err)
+	}
 	if len(s.staged) == 0 {
 		return nil
-	}
-	m, err := seekparquet.ParseManifest(b, manifestLimits)
-	if err != nil {
-		return fmt.Errorf("refresh: %w", err)
 	}
 	named := map[string]bool{}
 	m.Parts = slices.DeleteFunc(m.Parts, func(e seekparquet.PartEntry) bool {
@@ -517,11 +516,11 @@ func (s *stagedSource) check(ctx context.Context, b []byte, limits seekparquet.L
 		return invalidPart(ctx, err)
 	}
 	var prefix []byte
-	if scope := d.Metadata().Scope; scope != nil && scope.Prefix != nil {
+	if scope := d.Metadata().Scope; scope != nil && scope.Kind != nil && *scope.Kind == "prefix" && scope.Prefix != nil {
 		prefix = []byte(*scope.Prefix)
 	}
-	_, err = inv.Walk(ctx, listing.WalkRequest{Prefix: prefix}, func(listing.WalkBatch) error { return nil })
-	if err != nil && !errors.Is(err, listing.ErrNotFound) {
+	_, err = inv.Walk(ctx, listing.WalkRequest{Prefix: prefix, ConcurrentEmit: true}, func(listing.WalkBatch) error { return nil })
+	if err != nil {
 		return invalidPart(ctx, err)
 	}
 	return nil
@@ -537,14 +536,14 @@ func invalidPart(ctx context.Context, err error) error {
 	return fmt.Errorf("%w: its parts: %w", ErrInvalidPatch, err)
 }
 
-// install installs each staged part under its name (staging.install),
-// which src then reads from there.
-func (s *stagedSource) install(st *staging) error {
-	for name, tmp := range s.staged {
-		if _, err := st.install(tmp, dataset.Part{PartInfo: dataset.PartInfo{SHA256: strings.TrimSuffix(path.Base(name), ".parquet")}}); err != nil {
+// install installs the staged part of each of reps, in their order, under
+// its name (staging.install), which src then reads from there.
+func (s *stagedSource) install(st *staging, reps []seekparquet.Replacement) error {
+	for _, r := range reps {
+		if _, err := st.install(s.staged[r.Path], r.SHA256); err != nil {
 			return err
 		}
-		delete(s.staged, name)
+		delete(s.staged, r.Path)
 	}
 	return nil
 }
