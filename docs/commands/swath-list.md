@@ -13,7 +13,7 @@ swath ls SOURCE [OPTIONS]
 
 ## Description
 
-Swath lists metadata in ascending key-byte order. SOURCE can be a [bucket or prefix, a directory,
+Swath lists metadata in ascending key-byte order, unless [`--no-sort`](#option-no-sort). SOURCE can be a [bucket or prefix, a directory,
 or a single file](../sources/README.md#choose-a-source). Store listings make billable requests. Requester-pays buckets charge the requester.
 
 With no destination or with `-o -`, stdout carries a table on a terminal and TSV in a pipe.
@@ -46,6 +46,11 @@ and its own credentials. See
   TSV and JSONL: these columns, in order (repeatable)
 
   By the dataset's column names; a name the source's schema lacks is refused, listing its columns. Not with the table or a dataset; on a terminal the rows are then TSV.
+
+- <a id="option-no-sort"></a>[`--no-sort`](#option-no-sort)\
+  text rows: write each as it is listed, in no order
+
+  No row is held to be sorted: memory follows the pages being listed, not the listing's size. The order changes from run to run, and a key's versions need not be adjacent. Not with a dataset, whose parts are sorted, or with the options of the sort (--sort-buffer, --spill-budget, --spill-wait-timeout).
 
 - <a id="option-overwrite"></a>[`--overwrite`](#option-overwrite)\
   replace a previous dataset in -o

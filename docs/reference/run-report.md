@@ -99,7 +99,7 @@ from the manifest without emitting or retaining any rows in this invocation.
 
 | Field in `output` | Meaning |
 |---|---|
-| `rows_fetched`, `rows_filtered`, `rows_emitted` | Rows this attempt listed, dropped by filters and handed on in order (counted for totals and diagnostic counts). |
+| `rows_fetched`, `rows_filtered`, `rows_emitted` | Rows this attempt listed, dropped by filters and handed on in order (counted, in no order, for totals, diagnostic counts and `--no-sort` text). |
 | `rows_retained`, `rows_durable`, `rows_committed` | Rows kept from earlier attempts, rows in journaled or committed parts, and rows in the committed dataset. |
 | `parts_written`, `parts_retained`, `output_bytes` | Newly written and retained parts, and the dataset's part bytes. |
 | `replaced` | True if `--overwrite` installed a new dataset in place of the old, which remained readable until commit. Absent otherwise. |

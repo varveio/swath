@@ -5,6 +5,16 @@ Notable changes per release. The human summary of the current release is in the
 
 ## Unreleased
 
+### Added
+
+- `swath list --no-sort` (and `swath diag list --no-sort`) writes text rows as the listing hands them on, in no
+  order, to stdout or to a `.tsv` or `.jsonl` file, compressed or not: no row is held to be sorted, so memory
+  follows the pages being listed rather than the listing's size, and nothing spills. Each row is written once and
+  whole; the order is unspecified and changes between runs, and with `--all-versions` a key's versions need not be
+  adjacent. Only sorted output checks the whole stream for a key listed twice. A dataset, whose parts are sorted,
+  refuses it, as do `--sort-buffer`, `--spill-budget`, `--spill-wait-timeout` and `swath diag list`'s spill options
+  (exit 2). The report's `features.order` is false and `diagnostics.text.formatters` names the listing's workers.
+
 ### Fixed
 
 - A text file (`-o NAME.tsv`, `.jsonl`, compressed or not) is no longer installed when the run's row counts do not

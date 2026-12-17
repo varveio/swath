@@ -70,10 +70,10 @@ is submitted, even if submission returns an error.
   nilfs2 wants fewer (#365).
 - **A count runs with more processors.** A stat or a directory read that waits on the disk holds its Go
   processor until the scheduler hands it off, so one processor per CPU leaves CPUs idle on a cold tree. A count
-  (`swath du`, `swath diag count`) raises GOMAXPROCS for the run, at most `--workers`, and restores it
+  (`swath du`, `swath diag count`, and text rows with `--no-sort`, which list as one) raises GOMAXPROCS for the run, at most `--workers`, and restores it
   (`count_procs` in the report): to 4 per CPU at the `stat` and `statx` tiers, to 2 per CPU at the `names`
   tier, where more processors only add contention when the tree is warm. A count has no encoders, reorder
-  storage or readahead to resize; runs that write output keep GOMAXPROCS as it is.
+  storage or readahead to resize; runs that order their rows keep GOMAXPROCS as it is.
 - **NFS: attributes with the names.** The Linux NFS client fetches attributes with a directory's names
   (READDIRPLUS) on its first read, and on a later read only if more than 8 of its entries were looked up since
   the previous one (`nfs_use_readdirplus` in `fs/nfs/dir.c`). A directory read whole before any stat would cost
@@ -83,7 +83,7 @@ is submitted, even if submission returns an error.
   client: 199,722 LOOKUPs to none, 5.85 s to 2.42 s ([measurements](../measurements.md)). The heuristic is
   the kernel's and can change; the client's first reads are short (19, then 5 entries) and are not hinted, as
   hinting after them measured worse (3,277 LOOKUPs).
-- **A count does not sort, nor hold a directory.** Nothing consumes a count's order, so both engines skip each
+- **A count does not sort, nor hold a directory.** Nothing consumes a count's order (nor `--no-sort` text's), so both engines skip each
   directory's sort (`unsorted_dirs` in the report) and the count runs with `order.Options.Unordered`
   (`TestUnsortedCountEqualsSortedListing`). getdents engine, warm, 4 vCPU, paired: ~1M entries −10.6 % at the
   `names` tier and −5.5 % at `stat`; a 200,000-entry directory −19.7 % ([measurements](../measurements.md)).

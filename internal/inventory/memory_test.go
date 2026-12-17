@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/metrics"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -203,5 +205,73 @@ func TestCountOnlyHoldsNothing(t *testing.T) {
 	// its rows would grow by 136 to 175 MiB.
 	if grew := res.PeakHeapLiveBytes - base; grew > workers*2*512<<10+8<<20+raceHeapBytes {
 		t.Fatalf("peak live heap grew by %d MiB holding only pages in flight", grew>>20)
+	}
+}
+
+// TestUnorderedTextHoldsNothing: unordered text (--no-sort) over the same
+// held-up frontier writes every key to its file while the first range is
+// still listing. Like a dry run it holds no row: no file ever appears under
+// TMPDIR (no spill scratch), the report's spill is absent, its order-stage
+// peaks zero and features.order false, and the live heap stays at the
+// pages in flight and the batches being formatted, where an ordered text
+// run holds the rows ahead of its frontier (TestRetainedBoundsDoNotPinPages
+// spills them). The file holds each key of the keyspace once.
+func TestUnorderedTextHoldsNothing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a 400,000-key listing")
+	}
+	s3test.NoCredentials(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	ks, err := scalefake.New(memShape)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(slowFirst(scalefake.NewServer(ks, scalefake.Options{}), ks.Key(3000), time.Second, time.Millisecond))
+	t.Cleanup(srv.Close)
+	const workers = 32
+	out := filepath.Join(t.TempDir(), "keys.tsv")
+	runtime.GC()
+	base := liveHeap()
+	sum, err := Run(context.Background(), Config{
+		Source: SourceConfig{URI: "s3://bkt", Options: &S3Config{Endpoint: srv.URL, PathStyle: true, Anonymous: true}},
+		Output: OutputConfig{Text: &textout.Config{Path: out, Format: textout.TSV, Columns: []string{textout.KeyColumn}, NoHeader: true, Unordered: true}},
+		Limits: Limits{Workers: workers, RowBudget: MinRowBudget}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if es, err := os.ReadDir(tmp); err != nil || len(es) != 0 {
+		t.Fatalf("TMPDIR holds %v (%v)", es, err)
+	}
+	res := sum.Resources
+	t.Logf("synthetic: %d rows; peak live heap +%d MiB; peak nodes %d; %d formatters", sum.Output.RowsEmitted, (res.PeakHeapLiveBytes-base)>>20, res.PeakNodes, sum.Text.Formatters)
+	if sum.Outcome.Status != StatusWritten || sum.Output.RowsEmitted != memShape.Keys || sum.Output.Text.Rows != memShape.Keys || sum.Text.Formatters != workers {
+		t.Fatalf("%s: %d rows of %d, %d written, %d formatters", sum.Outcome.Status, sum.Output.RowsEmitted, memShape.Keys, sum.Output.Text.Rows, sum.Text.Formatters)
+	}
+	if res.Spill != nil || res.Features["spill"] || res.Features["order"] || res.Drain != nil {
+		t.Fatalf("unordered text spilled or ordered: spill %+v, features %v", res.Spill, res.Features)
+	}
+	if res.PeakBufferedBytes != 0 || res.PeakAheadRows != 0 || res.MaxFrontierStuckNs != 0 || res.PeakMarkers != 0 || res.PeakNodes == 0 {
+		t.Fatalf("unordered text reports order-stage use: %+v", res)
+	}
+	// Pages in flight and a formatted batch per worker, and the race
+	// detector's share. Holding the rows ahead of the frontier would grow
+	// it by over 100 MiB.
+	if grew := res.PeakHeapLiveBytes - base; grew > workers*3*512<<10+8<<20+raceHeapBytes {
+		t.Fatalf("peak live heap grew by %d MiB holding only pages in flight", grew>>20)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	slices.Sort(got)
+	for i, k := range got {
+		if int64(i) >= memShape.Keys || k != ks.Key(int64(i)) {
+			t.Fatalf("line %d of the sorted file is %q, want %q", i, k, ks.Key(min(int64(i), memShape.Keys-1)))
+		}
+	}
+	if int64(len(got)) != memShape.Keys {
+		t.Fatalf("%d lines, want %d", len(got), memShape.Keys)
 	}
 }

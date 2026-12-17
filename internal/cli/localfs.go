@@ -158,9 +158,9 @@ type localSource struct {
 }
 
 // Run lists the tree once the view has begun the listing with the run's
-// filters, its unreadable directories' observer and, for a count, the
-// unordered listing and the processors a count runs with
-// (localfs.Opened.Begin), which it ends when the listing returns.
+// filters, its unreadable directories' observer and, for a count (a dry
+// run or unordered text), the unordered listing and the processors a count
+// runs with (localfs.Opened.Begin), which it ends when the listing returns.
 func (s *localSource) Run(ctx context.Context, env registry.Env) (order.Stats, parquetout.Encoder, error) {
 	end, err := s.Begin(env.Filter, env.Unreadable, env.Count, &env.Order)
 	if err != nil {

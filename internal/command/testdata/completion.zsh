@@ -11,6 +11,7 @@ _swath_list() {
         '--format=[on stdout: auto is the table on a terminal, TSV otherwise]:value:(auto table tsv jsonl)' \
         '--no-header[TSV: leave out the header line of column names]' \
         '--columns=[TSV and JSONL: these columns, in order (repeatable)]:NAME[,NAME...]: ' \
+        '--no-sort[text rows: write each as it is listed, in no order]' \
         '--overwrite[replace a previous dataset in -o]' \
         '--work-dir=[with a bucket -o: the local work directory (lock, journal, spill)]:DIR:_files -/' \
         '--output-gcs-credentials-file=[credentials for a GCS -o (default: Application Default Credentials)]:FILE:_files' \
@@ -161,6 +162,7 @@ _swath_diag_list() {
         '--format=[on stdout: auto is the table on a terminal, TSV otherwise]:value:(auto table tsv jsonl)' \
         '--no-header[TSV: leave out the header line of column names]' \
         '--columns=[TSV and JSONL: these columns, in order (repeatable)]:NAME[,NAME...]: ' \
+        '--no-sort[text rows: write each as it is listed, in no order]' \
         '--overwrite[replace a previous dataset in -o]' \
         '--work-dir=[with a bucket -o: the local work directory (lock, journal, spill)]:DIR:_files -/' \
         '--output-gcs-credentials-file=[credentials for a GCS -o (default: Application Default Credentials)]:FILE:_files' \
@@ -255,6 +257,7 @@ _swath_diag_count() {
         '--format=[on stdout: auto is the table on a terminal, TSV otherwise]:value:(auto table tsv jsonl)' \
         '--no-header[TSV: leave out the header line of column names]' \
         '--columns=[TSV and JSONL: these columns, in order (repeatable)]:NAME[,NAME...]: ' \
+        '--no-sort[text rows: write each as it is listed, in no order]' \
         '--overwrite[replace a previous dataset in -o]' \
         '--work-dir=[with a bucket -o: the local work directory (lock, journal, spill)]:DIR:_files -/' \
         '--output-gcs-credentials-file=[credentials for a GCS -o (default: Application Default Credentials)]:FILE:_files' \

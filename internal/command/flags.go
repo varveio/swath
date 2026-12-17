@@ -37,6 +37,10 @@ var writing = []string{cmdList, cmdDiagList}
 // partFlags shape a dataset's Parquet parts: text output refuses them.
 var partFlags = []string{"part-size", "part-interval", "part-max-rows"}
 
+// sortFlags shape the sort, its buffer and its spill: --no-sort refuses
+// them (the diagnostic ones are defined for swath diag list only).
+var sortFlags = []string{"sort-buffer", "spill-budget", "spill-wait-timeout", "no-spill", "spill-reserve", "spill-plain", "no-spill-compress"}
+
 // appendTo is a repeatable flag's value: each value given is added to *p.
 func appendTo(p *[]string) pflag.Value {
 	return cli.Func(func(v string) error { *p = append(*p, v); return nil })
@@ -115,6 +119,10 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 		Usage: "TSV and JSONL: these columns, in order (repeatable)",
 		Long:  "By the dataset's column names; a name the source's schema lacks is refused, listing its columns. Not with the table or a dataset; on a terminal the rows are then TSV.",
 		Value: cli.Func(names(&o.columns))})
+	def(cli.Flag{Name: "no-sort", Familiar: []string{"unsorted"}, Value: cli.Switch(&o.noSort), Group: cli.GroupOutput, Commands: writing,
+		Usage: "text rows: write each as it is listed, in no order",
+		Long: "No row is held to be sorted: memory follows the pages being listed, not the listing's size. The order changes from run to run, and a key's versions need not be adjacent. " +
+			"Not with a dataset, whose parts are sorted, or with the options of the sort (--sort-buffer, --spill-budget, --spill-wait-timeout)."})
 	def(cli.Flag{Name: "overwrite", Familiar: []string{"force", "restart"}, Value: cli.Switch(&o.overwrite), Group: cli.GroupOutput, Commands: writing,
 		Usage: "replace a previous dataset in -o"})
 	def(cli.Flag{Name: "work-dir", Value: cli.Text(&o.workDir), Metavar: "DIR", Group: cli.GroupOutput, Commands: writing,

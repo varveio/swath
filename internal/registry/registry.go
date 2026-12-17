@@ -228,8 +228,10 @@ type Env struct {
 	Order order.Options
 	// Router, if set, routes the rows into parts; nil discards them.
 	Router *parquetout.Options
-	// Count counts the rows without ordering them (order.Count): a dry
-	// run, whose rows nothing consumes; Router and Text must be nil.
+	// Count lists the rows without ordering them (order.Count): a dry run,
+	// whose rows nothing consumes, or unordered text (Text with
+	// textout.Config.Unordered), which writes them as they come; Router
+	// must be nil.
 	Count bool
 	// Empty lists nothing: a resume whose final part is durable.
 	Empty bool
@@ -291,9 +293,10 @@ func Bind[R, P any](p source.Provider[R, P], s *schema.Schema[P]) Bound[P] {
 func (b Bound[P]) Schema() schema.Info { return b.b.Schema().Info }
 
 // Run implements Source.Run with the provider's row type: a count
-// (env.Count) lists unordered into no sink, any other run through the order
-// stage into the sink env names, which is made once env has been checked
-// against the schema.
+// (env.Count) lists unordered into the text stream env names (env.Text,
+// unordered) or no sink, any other run through the order stage into the
+// sink env names, which is made once env has been checked against the
+// schema.
 func (b Bound[P]) Run(ctx context.Context, env Env) (order.Stats, parquetout.Encoder, error) {
 	var enc parquetout.Encoder
 	opt := env.Order
@@ -318,7 +321,15 @@ func (b Bound[P]) Run(ctx context.Context, env Env) (order.Stats, parquetout.Enc
 	}
 
 	if env.Count {
-		st, err := l.Count(ctx, nil)
+		var sink order.Sink[P]
+		if env.Text != nil {
+			t, err := textout.NewSink(env.Text, b.b.Schema())
+			if err != nil {
+				return order.Stats{}, nil, err
+			}
+			sink = t // the count counts its rows in env.Ordered
+		}
+		st, err := l.Count(ctx, sink)
 		return st, nil, err
 	}
 	sink, err := b.sink(env, &enc)

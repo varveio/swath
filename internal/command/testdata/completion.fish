@@ -60,6 +60,7 @@ complete -c swath -n '__swath_cmd "list" "diag list" "diag count" "import s3-inv
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l format -x -a 'auto table tsv jsonl' -d 'on stdout: auto is the table on a terminal, TSV otherwise'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l no-header -d 'TSV: leave out the header line of column names'
 complete -c swath -n '__swath_cmd "list" "diag list" "diag count"' -l columns -x -d 'TSV and JSONL: these columns, in order (repeatable)'
+complete -c swath -n '__swath_cmd "list" "diag list" "diag count"' -l no-sort -d 'text rows: write each as it is listed, in no order'
 complete -c swath -n '__swath_cmd "list" "diag list" "diag count" "import s3-inventory"' -l overwrite -d 'replace a previous dataset in -o'
 complete -c swath -n '__swath_cmd "list" "diag list" "diag count"' -l work-dir -r -a '(__fish_complete_directories)' -d 'with a bucket -o: the local work directory (lock, journal, spill)'
 complete -c swath -n '__swath_cmd "list" "diag list" "diag count" "resume" "import s3-inventory"' -l output-gcs-credentials-file -r -F -d 'credentials for a GCS -o (default: Application Default Credentials)'
