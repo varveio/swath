@@ -15,8 +15,8 @@ Notable changes per release. The human summary of the current release is in the
   adjacent. Each range's keys are still checked, but only sorted output checks the whole stream: a key that two
   ranges list is written twice. A dataset, whose parts are sorted, refuses it, as do `--sort-buffer`,
   `--spill-budget`, `--spill-wait-timeout` and `swath diag list`'s spill and counted-plan options (exit 2). The
-  report's `features.order` is false and `diagnostics.text.formatters` names the listing's workers; the sort
-  buffer it reports, as a count's, is the one a sorted run would have and bounds nothing.
+  report's `features.order` is false and `diagnostics.text.formatters` names the listing's workers (1 for the table);
+  the sort buffer it reports, as a count's, is the one a sorted run would have and bounds nothing.
 
 ### Fixed
 
