@@ -70,7 +70,7 @@ func pruneReferenceText(t *testing.T, rows []Row) []byte {
 	if err := sink.Write(context.Background(), [][]Row{rows}); err != nil {
 		t.Fatal(err)
 	}
-	if err := out.Commit(); err != nil {
+	if err := out.Commit(context.Background(), out.Rows()); err != nil {
 		t.Fatal(err)
 	}
 	return dst.Bytes()
@@ -157,7 +157,7 @@ func pruneRun(t *testing.T, root string, opt Options, spec filter.Spec, count bo
 		t.Fatal(err)
 	}
 	if !count {
-		if err := text.Commit(); err != nil {
+		if err := text.Commit(context.Background(), text.Rows()); err != nil {
 			t.Fatal(err)
 		}
 		if expected := pruneReferenceText(t, want); !bytes.Equal(dst.Bytes(), expected) {

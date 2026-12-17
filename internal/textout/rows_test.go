@@ -5,6 +5,7 @@ package textout_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"math"
@@ -228,7 +229,7 @@ func TestProjection(t *testing.T) {
 		if _, err := textout.NewSink(o, &s3.Schema); err == nil || !strings.HasPrefix(err.Error(), c.want) {
 			t.Errorf("%v: %v, want %q", c.cfg.Columns, err, c.want)
 		}
-		if err := o.Commit(); err != nil || buf.Len() != 0 {
+		if err := o.Commit(context.Background(), o.Rows()); err != nil || buf.Len() != 0 {
 			t.Errorf("%v: wrote %q (%v)", c.cfg.Columns, buf.String(), err)
 		}
 	}

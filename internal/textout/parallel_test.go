@@ -64,12 +64,16 @@ func emit(t *testing.T, cfg Config, calls [][][]schema.Row[obj]) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var rows int64
 	for _, c := range calls {
 		if err := k.Write(context.Background(), c); err != nil {
 			t.Fatal(err)
 		}
+		for _, seg := range c {
+			rows += int64(len(seg))
+		}
 	}
-	if err := o.Commit(); err != nil {
+	if err := o.Commit(context.Background(), rows); err != nil {
 		t.Fatal(err)
 	}
 	if cfg.Path != "" {
@@ -159,13 +163,15 @@ func TestParallelAbortAndFailure(t *testing.T) {
 	}
 	k, _ = NewSink(o, testSchema)
 	err = nil
+	var rows int64
 	for _, seg := range segs {
 		if err = k.Write(context.Background(), [][]schema.Row[obj]{seg}); err != nil {
 			break
 		}
+		rows += int64(len(seg))
 	}
 	if err == nil {
-		err = o.Commit()
+		err = o.Commit(context.Background(), rows)
 	} else {
 		o.Abort()
 	}

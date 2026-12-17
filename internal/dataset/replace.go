@@ -5,6 +5,7 @@ package dataset
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -100,6 +101,13 @@ func (p *Pending) Write(b []byte) (int, error) {
 // nonzero, and swath resume then finds the dataset committed; an outcome
 // file is reported unrecorded).
 func (p *Pending) Commit(d Durability) error {
+	return p.CommitContext(context.Background(), d)
+}
+
+// CommitContext is Commit, unless ctx is stopped before the rename (each
+// of renameFile's retries included): the temporary file is then removed,
+// the target left as it was, and the stop's cause returned as it is.
+func (p *Pending) CommitContext(ctx context.Context, d Durability) error {
 	name := filepath.Base(p.path)
 	var err error
 	if d == Durable {
@@ -109,8 +117,12 @@ func (p *Pending) Commit(d Durability) error {
 		os.Remove(p.tmp)
 		return fmt.Errorf("write %s: %w", name, err)
 	}
-	if err := renameFile(p.tmp, p.path); err != nil {
+	stop := func() error { return context.Cause(ctx) }
+	if err := renameFileUnless(p.tmp, p.path, stop); err != nil {
 		os.Remove(p.tmp)
+		if cause := context.Cause(ctx); cause != nil && errors.Is(err, cause) {
+			return cause
+		}
 		return fmt.Errorf("commit %s: %w", name, err)
 	}
 	if d == Durable {

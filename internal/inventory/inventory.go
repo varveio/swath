@@ -1138,8 +1138,18 @@ func pipeline(ctx context.Context, cfg Config, sum Report, src registry.Source, 
 			a.sum.SeedMs = &ms
 		}
 	}
+	// Rows the provider emitted, less those the filters dropped, plus
+	// those replayed (listed by an earlier attempt) are the rows the order
+	// stage must have received (live_emitted - live_filtered +
+	// replayed_above_K = received).
+	want := src.Listed() - dropped.Load() + ost.ReplayedRows
 	if text != nil {
-		err = a.settleText(text, err)
+		// A text file is published by its commit: the counts reconcile
+		// first, and the commit checks the rows the sink wrote.
+		if err == nil {
+			err = reconcile(want, ost.Received, ost.Rows, ost.Rows)
+		}
+		err = a.settleText(text, err, ost.Rows)
 	}
 	if router == nil && cfg.Output.Dir != "" && err != nil {
 		a.closeCache(false)
@@ -1169,10 +1179,6 @@ func pipeline(ctx context.Context, cfg Config, sum Report, src registry.Source, 
 	// Rows the filters dropped were listed but never reached the order
 	// stage.
 	a.sum.Output.RowsFiltered = dropped.Load()
-	// Replayed rows were listed by an earlier attempt: they reach the order
-	// stage without the provider (live_emitted - live_filtered +
-	// replayed_above_K = received).
-	want := src.Listed() - a.sum.Output.RowsFiltered + ost.ReplayedRows
 	if err != nil {
 		return a.fail(err)
 	}
@@ -1453,11 +1459,13 @@ type attempt struct {
 	unread unreadPlaces
 }
 
-// settleText commits the text output after a successful run, or aborts
-// it, and reports what it wrote; the error is the run's, or the commit's.
-func (a *attempt) settleText(text *textout.Out, err error) error {
+// settleText commits the text output after a successful run, rows the
+// rows handed to it, or aborts it, and reports what it wrote; the error is
+// the run's, or the commit's (a stop before the file is published
+// included).
+func (a *attempt) settleText(text *textout.Out, err error, rows int64) error {
 	if err == nil {
-		err = text.Commit()
+		err = text.Commit(a.ctx, rows)
 	} else {
 		text.Abort()
 		// The output's failure is the run's, whatever stop followed it

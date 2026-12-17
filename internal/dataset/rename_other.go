@@ -13,7 +13,18 @@ import (
 )
 
 // renameFile renames old to new, replacing new (an atomic replacement).
-func renameFile(old, new string) error { return os.Rename(old, new) }
+func renameFile(old, new string) error { return renameFileUnless(old, new, nil) }
+
+// renameFileUnless is renameFile, unless stop (nil: none) returns an
+// error just before the rename: that error, with nothing renamed.
+func renameFileUnless(old, new string, stop func() error) error {
+	if stop != nil {
+		if err := stop(); err != nil {
+			return err
+		}
+	}
+	return os.Rename(old, new)
+}
 
 // renameInRoot renames oldname to newname inside r, replacing newname.
 func renameInRoot(r *os.Root, oldname, newname string) error { return r.Rename(oldname, newname) }

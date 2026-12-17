@@ -3,6 +3,15 @@
 Notable changes per release. The human summary of the current release is in the
 [release notes](docs/ops/dev/RELEASE_NOTES.md).
 
+## Unreleased
+
+### Fixed
+
+- A text file (`-o NAME.tsv`, `.jsonl`, compressed or not) is no longer installed when the run's row counts do not
+  reconcile, or when the run is stopped during the file's final write or its sync. The file used to replace the destination
+  first, and the run then failed with an invariant error, or reported `written` with no error after the stop.
+  Either now leaves the destination as it was, and the run fails with the mismatch or the stop's cause.
+
 ## 0.6.0
 
 ### Added
