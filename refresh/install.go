@@ -157,20 +157,20 @@ func (st *staging) create(name string) (staged, string, error) {
 	return staged{File: f, name: name}, tmp, nil
 }
 
-// install gives the staged part p, written to the temporary file tmp, the
-// name patches/<sha256>.parquet (dataset.Sub.Install: created if absent,
-// never replaced; a file already there must hold the same bytes, else the
-// error matches fs.ErrExist) and returns it as a manifest's replacement
-// file.
-func (st *staging) install(tmp string, p dataset.Part) (seekparquet.Replacement, error) {
+// install gives the staged part whose bytes, written to the temporary
+// file tmp, have the SHA-256 sum the name patches/<sum>.parquet
+// (dataset.Sub.Install: created if absent, never replaced; a file already
+// there must hold the same bytes, else the error matches fs.ErrExist) and
+// returns it as a manifest's replacement file.
+func (st *staging) install(tmp, sum string) (seekparquet.Replacement, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
-	name := p.SHA256 + ".parquet"
-	if err := st.dir.Install(tmp, name, p.SHA256); err != nil {
+	name := sum + ".parquet"
+	if err := st.dir.Install(tmp, name, sum); err != nil {
 		return seekparquet.Replacement{}, fmt.Errorf("refresh: %w", err)
 	}
-	return seekparquet.Replacement{Path: path.Join(partDir, name), SHA256: p.SHA256}, nil
+	return seekparquet.Replacement{Path: path.Join(partDir, name), SHA256: sum}, nil
 }
 
 // remove removes the staging's temporary files and its spill directory,

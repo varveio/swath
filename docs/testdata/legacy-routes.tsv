@@ -338,7 +338,7 @@
 /docs/library#read-the-volume-of-an-opened-directory	/swath/docs/go/local-directories#read-the-volume-of-an-opened-directory	Read the volume of an opened directory
 /docs/library#read-the-stored-name-of-an-opened-entry	/swath/docs/go/local-directories#read-the-stored-name-of-an-opened-entry	Read the stored name of an opened entry
 /docs/library#refresh-part-of-a-saved-listing	/swath/docs/go/refresh-a-prefix#refresh-part-of-a-saved-listing	Refresh part of a saved listing
-/docs/library#prune-a-listings-snapshots	/swath/docs/go/refresh-rules#prune-a-listings-snapshots	Prune a listing's snapshots
+/docs/library#prune-a-listings-snapshots	/swath/docs/go/snapshot-rules#prune-a-listings-snapshots	Prune a listing's snapshots
 /docs/library#run-the-command-line	/swath/docs/go/run-the-command#run-the-command-line	Run the command line
 /docs/library#run-a-listing-from-go	/swath/docs/go/write-a-listing#run-a-listing-from-go	Run a listing from Go
 /docs/library#a-directory-the-program-holds-open	/swath/docs/go/write-a-listing#a-directory-the-program-holds-open	A directory the program holds open

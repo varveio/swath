@@ -233,7 +233,7 @@ no refreshed range holds, as a range's do, and the rest is proven. A summary tar
 key's state is known. A partial refreshed range (`RefreshedRange.Unread`, or `UnreadTruncated` for places counted
 alone) proves nothing at or under a place it records, for its own keys: a lookup there is unknown with the place's
 class as its reason, a walk hands the places that bear on its prefix on as `Unread`, and `Inventory.Gaps(key,
-subtree)` lists them, and says whether the question also reads keys whose unread entries are a count alone. The view checks every value it reads (a missing column, a negative size, a local kind swath
+subtree)` lists them, and says whether the question also reads keys whose unread entries are a count alone. A program that takes a refreshed range from elsewhere, as `refresh.ApplyPatch` does, refuses one a manifest may not record with `RefreshedRange.Check`. The view checks every value it reads (a missing column, a negative size, a local kind swath
 does not write), not every part's schema: an application admitting an inventory runs `Dataset.CheckSchema` first.
 A call that fails returns an error of one of the contract's classes with its cause wrapped: data the reader refuses
 is `ErrInvalidPage`, a refused access `ErrAuth`, and any other failure to read the dataset, a missing file of it

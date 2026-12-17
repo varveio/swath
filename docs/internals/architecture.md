@@ -104,7 +104,7 @@ type erased (`bind.Listing`, `bind.Erase`): the provider and the order stage run
 the store's package, so they spill as a listing's do, and the rows reach the sink as references
 (`schema.Erased`). `refresh` runs it through `Prepared.Run` into `parquetout.NewRouter` over that erased schema,
 whose parts it stages in the dataset directory, checks the provider's coverage report and the row counts, and
-writes a later snapshot manifest with SeekParquet's `ReplaceSpans`. Which key ranges a prefix replaces is
+writes a later snapshot manifest with SeekParquet's `ReplaceSpans`. `Prepare` is two halves, which `ReadPatch` and `ApplyPatch` run on two machines: the read writes the parts (`readPatch`), and the second half names them in the manifest (`applyPatch`). `ApplyPatch` first copies a patch's parts into staging files and reads them in full through `stagedSource`, which serves them at their final names. Which key ranges a prefix replaces is
 `refresh`'s own rule, by the saved listing's schema: a local tree's, in which directories have rows, or an
 object store's. A listing of a tree from one of its directories holds no row for that directory, so it is a
 `bind.Keyed`, whose lookup reads that row as the parent's listing writes it: a local directory's, and an Azure

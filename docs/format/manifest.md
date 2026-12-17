@@ -81,7 +81,7 @@ initial snapshot installs its manifest bytes under their digest before selecting
 their referenced files, and removes leftover `.CURRENT.*.tmp` files in the root.
 Replacing a dataset with `--overwrite` removes `CURRENT`, `manifests/` and `patches/`.
 For the Go calls, see the [refresh](../go/refresh-a-prefix.md#refresh-part-of-a-saved-listing) and
-[pruning rules](../go/refresh-rules.md#prune-a-listings-snapshots).
+[pruning rules](../go/snapshot-rules.md#prune-a-listings-snapshots).
 
 ## A dataset in a bucket
 <a id="what-appears-in-the-bucket-and-when"></a>
