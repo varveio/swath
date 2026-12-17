@@ -22,11 +22,13 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
 
+	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/source/gcs/gcstest"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 )
@@ -541,9 +543,10 @@ func TestEmptyPrefixWarns(t *testing.T) {
 // bucket once with its size, in whatever order; the report says the run
 // did not order (features.order false, no spill, no drain), counts the rows
 // written and names the listing's workers as the formatters. A run stopped
-// by --max-duration publishes no file and leaves no temporary. Every
+// while it writes its file publishes none and leaves no temporary. Every
 // combination it does not keep is refused before listing (exit 2): a
-// dataset, local or in a bucket, the sort's options, swath du, swath diag
+// dataset, local or in a bucket, the sort's options (the counted plan's
+// included), swath du, swath diag
 // count, and a resume.
 func TestNoSort(t *testing.T) {
 	src, keys := textBucket(t, 20000)
@@ -606,9 +609,24 @@ func TestNoSort(t *testing.T) {
 		t.Fatalf("%d keys in the file, want the bucket's %d, each once", len(got), len(keys))
 	}
 
+	// Stopped (as SIGINT does) while it writes the pending file: the
+	// stop wins, whether listing is still under way or the commit's final
+	// flush is.
 	stopped := filepath.Join(t.TempDir(), "stopped.tsv")
-	if err := run(context.Background(), append(src, "--no-sort", "--max-duration", "1ms", "-o", stopped), io.Discard, false); exitOf(err) != exitDeadline {
-		t.Fatalf("stopped by --max-duration: %v", err)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	var writes atomic.Int64
+	restore := faults.SetIO(func(op, name string, _ []byte) (int, error) {
+		if op == "write" && strings.HasPrefix(filepath.Base(name), ".stopped.tsv.") {
+			writes.Add(1)
+			cancel(&signalError{syscall.SIGINT})
+		}
+		return 0, nil
+	})
+	err = run(ctx, append(src, "--no-sort", "-o", stopped), io.Discard, false)
+	restore()
+	if exitOf(err) != exitInterrupted || writes.Load() == 0 {
+		t.Fatalf("stopped while writing: %v after %d writes, want exit %d after one", err, writes.Load(), exitInterrupted)
 	}
 	if ents, _ := os.ReadDir(filepath.Dir(stopped)); len(ents) != 0 {
 		t.Fatalf("a stopped run left %v", ents)
@@ -625,6 +643,8 @@ func TestNoSort(t *testing.T) {
 		{nil, []string{"-o", file, "--spill-budget", "1GiB"}, "--spill-budget shapes the sort"},
 		{nil, []string{"--spill-wait-timeout", "1m"}, "--spill-wait-timeout shapes the sort"},
 		{func(ctx context.Context, a []string, w io.Writer) error { return run(ctx, a, w, true) }, []string{"--no-spill"}, "--no-spill shapes the sort"},
+		{func(ctx context.Context, a []string, w io.Writer) error { return run(ctx, a, w, true) }, []string{"--seed-from-tile-pages", "333"}, "--seed-from-tile-pages shapes the sort"},
+		{func(ctx context.Context, a []string, w io.Writer) error { return run(ctx, a, w, true) }, []string{"--seed-from-window-rows", "1000"}, "--seed-from-window-rows shapes the sort"},
 		{runDu, nil, "--no-sort has no meaning for swath du"},
 		{runCount, nil, "--no-sort has no meaning for swath diag count"},
 	} {

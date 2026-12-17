@@ -5,11 +5,13 @@ package inventory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 
 	"github.com/varveio/swath/internal/registry"
@@ -152,5 +154,31 @@ func TestVersionRolesRefusedBeforeOutput(t *testing.T) {
 	}
 	if ents, err := os.ReadDir(dir); err != nil || len(ents) != 0 {
 		t.Fatalf("output created: %v, %v", ents, err)
+	}
+}
+
+// fullStream is stdout on a full disk: every write fails.
+type fullStream struct{}
+
+func (fullStream) Write([]byte) (int, error) { return 0, syscall.ENOSPC }
+
+// TestVersionCountsAgreeOnFailedWrite: --no-sort text rows to a stream
+// whose every write fails. The run fails with the stream's error, and its
+// report keeps the documented equation: versions plus delete markers equal
+// the rows emitted, and the text rows and bytes are those the stream took,
+// none. Before, the count tallied the versions before the sink's write
+// failed, and the sink counted the rows it had buffered.
+func TestVersionCountsAgreeOnFailedWrite(t *testing.T) {
+	rep, err := Run(context.Background(), Config{Source: SourceConfig{URI: "versionroles://latest"},
+		Output: OutputConfig{Text: &textout.Config{Stdout: fullStream{}, Format: textout.TSV, Unordered: true}}, Limits: Limits{Workers: 1}})
+	if !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("err %v, want the stream's ENOSPC", err)
+	}
+	o := rep.Output
+	if o.Versions == nil || o.DeleteMarkers == nil {
+		t.Fatalf("no version counts: %+v", o)
+	}
+	if *o.Versions+*o.DeleteMarkers != o.RowsEmitted || o.Text.Rows != o.RowsEmitted || o.Text.Bytes != 0 {
+		t.Fatalf("versions %d + delete markers %d, %d rows emitted, text %d rows in %d bytes; want the sums equal, no text", *o.Versions, *o.DeleteMarkers, o.RowsEmitted, o.Text.Rows, o.Text.Bytes)
 	}
 }

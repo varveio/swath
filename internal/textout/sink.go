@@ -147,7 +147,7 @@ func NewSink[P any](o *Out, s *schema.Schema[P]) (*Sink[P], error) {
 // (order.CountWithSink: writeUnordered).
 func (k *Sink[P]) Write(ctx context.Context, segs [][]schema.Row[P]) error {
 	if k.o.cfg.Unordered {
-		return k.writeUnordered(segs)
+		return k.writeUnordered(ctx, segs)
 	}
 	t := time.Now()
 	defer func() { k.o.sink += time.Since(t) }()
@@ -171,8 +171,15 @@ func (k *Sink[P]) Write(ctx context.Context, segs [][]schema.Row[P]) error {
 // calling goroutine into a buffer of its own, as they are valid only
 // during the call, and the lines are handed on whole under the output's
 // lock, so no other batch's line comes between them. The table, whose
-// widths grow with its rows, is formatted under the lock.
-func (k *Sink[P]) writeUnordered(segs [][]schema.Row[P]) error {
+// widths grow with its rows, is formatted under the lock. A stop of ctx
+// seen before the rows are formatted, or once the lock is held, writes
+// nothing and returns its cause: batches waiting for the lock when the
+// run stops are dropped, not written. A batch's rows count (Out.Rows) once
+// all of it is handed on: written, and a stream flushed.
+func (k *Sink[P]) writeUnordered(ctx context.Context, segs [][]schema.Row[P]) error {
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
 	t := time.Now()
 	b, _ := k.bufs.Get().(*[]byte)
 	if b == nil {
@@ -183,20 +190,26 @@ func (k *Sink[P]) writeUnordered(segs [][]schema.Row[P]) error {
 	if k.table == nil {
 		buf, n = k.appendRows(buf, segs)
 	}
+	*b = buf
 	o := k.o
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	defer func() { o.sink += time.Since(t) }()
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
 	if k.table != nil {
 		buf, n = k.appendRows(buf, segs)
+		*b = buf
 	}
-	*b = buf
-	_, err := o.bw.Write(buf)
-	if err == nil {
-		o.rows += int64(n)
-		err = o.endBatch()
+	if _, err := o.bw.Write(buf); err != nil {
+		return err
 	}
-	o.sink += time.Since(t)
-	return err
+	if err := o.endBatch(); err != nil {
+		return err
+	}
+	o.rows += int64(n)
+	return nil
 }
 
 // appendRows appends the lines of segs' rows to b and returns it with

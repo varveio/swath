@@ -111,8 +111,10 @@ func (b Bound[P]) Prepare(env Env) (*Prepared[P], error) {
 
 // Count lists without ordering the rows (order.CountWithSink): an
 // unordered listing, whose rows reach sink (nil: none) in validated
-// batches, concurrently from independent ranges. The version counter and
-// the per-prefix totals see the rows before sink does, and sink keeps its
+// batches, concurrently from independent ranges. The per-prefix totals
+// see the rows before sink does; the version counter classifies them
+// before and counts them once sink has taken them (as the count's rows
+// emitted), and sink keeps its
 // place in the count all the same: a sink that takes runs
 // (order.RangeSink) is handed them, told their intervals
 // (order.CoveredRun) and the subtrees that end (order.SubtreeSink) as
@@ -121,10 +123,7 @@ func (l *Prepared[P]) Count(ctx context.Context, sink order.Sink[P]) (order.Stat
 	observe := sink
 	if l.env.Versions != nil && l.b.v != nil {
 		vs := versionSink[P]{counts: l.env.Versions, v: l.b.v}
-		observe = observed(func(_ context.Context, segs [][]schema.Row[P]) error {
-			vs.count(segs)
-			return nil
-		}, observe)
+		observe = observed(nil, vs.tally, observe)
 	}
 	if l.env.Totals != nil {
 		var err error

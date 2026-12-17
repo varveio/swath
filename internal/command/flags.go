@@ -37,9 +37,11 @@ var writing = []string{cmdList, cmdDiagList}
 // partFlags shape a dataset's Parquet parts: text output refuses them.
 var partFlags = []string{"part-size", "part-interval", "part-max-rows"}
 
-// sortFlags shape the sort, its buffer and its spill: --no-sort refuses
-// them (the diagnostic ones are defined for swath diag list only).
-var sortFlags = []string{"sort-buffer", "spill-budget", "spill-wait-timeout", "no-spill", "spill-reserve", "spill-plain", "no-spill-compress"}
+// sortFlags shape the sort: its buffer, its spill and the counted plan a
+// seeded sorted listing follows. --no-sort refuses them (the diagnostic
+// ones are defined for swath diag list only).
+var sortFlags = []string{"sort-buffer", "spill-budget", "spill-wait-timeout", "no-spill", "spill-reserve", "spill-plain", "no-spill-compress",
+	"seed-from-tile-pages", "seed-from-window-rows"}
 
 // appendTo is a repeatable flag's value: each value given is added to *p.
 func appendTo(p *[]string) pflag.Value {
@@ -121,7 +123,8 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 		Value: cli.Func(names(&o.columns))})
 	def(cli.Flag{Name: "no-sort", Familiar: []string{"unsorted"}, Value: cli.Switch(&o.noSort), Group: cli.GroupOutput, Commands: writing,
 		Usage: "text rows: write each as it is listed, in no order",
-		Long: "No row is held to be sorted: memory follows the pages being listed, not the listing's size. The order changes from run to run, and a key's versions need not be adjacent. " +
+		Long: "No row is held to be sorted and nothing spills: memory is the pages in flight (a provider that reads a folder whole holds that folder), each worker's formatted batch and the ranges waiting to be listed, not the listing's size. " +
+			"The order changes from run to run, and a key's versions need not be adjacent. Each range's keys are still checked, but a key that two ranges list is written twice: only a sorted listing checks the whole stream. " +
 			"Not with a dataset, whose parts are sorted, or with the options of the sort (--sort-buffer, --spill-budget, --spill-wait-timeout)."})
 	def(cli.Flag{Name: "overwrite", Familiar: []string{"force", "restart"}, Value: cli.Switch(&o.overwrite), Group: cli.GroupOutput, Commands: writing,
 		Usage: "replace a previous dataset in -o"})

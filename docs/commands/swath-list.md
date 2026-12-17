@@ -50,7 +50,7 @@ and its own credentials. See
 - <a id="option-no-sort"></a>[`--no-sort`](#option-no-sort)\
   text rows: write each as it is listed, in no order
 
-  No row is held to be sorted: memory follows the pages being listed, not the listing's size. The order changes from run to run, and a key's versions need not be adjacent. Not with a dataset, whose parts are sorted, or with the options of the sort (--sort-buffer, --spill-budget, --spill-wait-timeout).
+  No row is held to be sorted and nothing spills: memory is the pages in flight (a provider that reads a folder whole holds that folder), each worker's formatted batch and the ranges waiting to be listed, not the listing's size. The order changes from run to run, and a key's versions need not be adjacent. Each range's keys are still checked, but a key that two ranges list is written twice: only a sorted listing checks the whole stream. Not with a dataset, whose parts are sorted, or with the options of the sort (--sort-buffer, --spill-budget, --spill-wait-timeout).
 
 - <a id="option-overwrite"></a>[`--overwrite`](#option-overwrite)\
   replace a previous dataset in -o

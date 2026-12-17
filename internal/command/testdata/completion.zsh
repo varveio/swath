@@ -253,18 +253,6 @@ _swath_diag_list() {
 
 _swath_diag_count() {
     _arguments \
-        '(-o --output)'{-o+,--output=}'[a dataset DIR, a .tsv or .jsonl file (.gz, .zst), or - (stdout)]:PATH:_files' \
-        '--format=[on stdout: auto is the table on a terminal, TSV otherwise]:value:(auto table tsv jsonl)' \
-        '--no-header[TSV: leave out the header line of column names]' \
-        '--columns=[TSV and JSONL: these columns, in order (repeatable)]:NAME[,NAME...]: ' \
-        '--no-sort[text rows: write each as it is listed, in no order]' \
-        '--overwrite[replace a previous dataset in -o]' \
-        '--work-dir=[with a bucket -o: the local work directory (lock, journal, spill)]:DIR:_files -/' \
-        '--output-gcs-credentials-file=[credentials for a GCS -o (default: Application Default Credentials)]:FILE:_files' \
-        '--output-s3-region=[the region of an S3 -o]:NAME: ' \
-        '--output-s3-profile=[the shared config profile an S3 -o takes credentials (and region) from]:NAME: ' \
-        '--output-azure-sas-token=[a shared access signature for an Azure -o; never recorded]:TOKEN: ' \
-        '--output-endpoint-url=[the endpoint of a bucket -o (default: the provider'\''s)]:URL: ' \
         '--include=[keep keys this glob matches (repeatable: any of them)]:GLOB: ' \
         '--exclude=[drop keys this glob matches (repeatable; beats any include)]:GLOB: ' \
         '--include-regex=[keep keys this RE2 regex matches anywhere in the key (repeatable)]:REGEX: ' \
@@ -275,16 +263,9 @@ _swath_diag_count() {
         '--modified-until=[keep objects or entries modified at or before this time]:TIME: ' \
         '--storage-class=[keep objects in these storage classes (STANDARD,GLACIER; repeatable)]:NAME[,NAME...]: ' \
         '(-j --workers)'{-j+,--workers=}'[listing workers (normally 64; source-specific defaults may differ)]:N: ' \
-        '--encoders=[Parquet encoders, or a .zst file'\''s compression jobs (default: CPUs)]:N: ' \
-        '--sort-buffer=[bytes buffered for sorted output; not a total-memory limit]:SIZE: ' \
-        '--spill-budget=[fixed cap on spill (default: follows the spill disk'\''s free space)]:SIZE: ' \
-        '--part-size=[target size of a Parquet part]:SIZE: ' \
-        '--part-interval=[close a part with rows after this long, full or not]:DURATION: ' \
-        '--part-max-rows=[also close a part at N rows (0: by size and --part-interval only)]:N: ' \
         '--seed-from=[object stores: start from a previous listing'\''s key distribution]:PATH:_files' \
         '--max-duration=[stop the run after this long (exit 124); 0: no limit]:DURATION: ' \
         '--stall-timeout=[stop as stuck after this long without progress (exit 75)]:DURATION: ' \
-        '--spill-wait-timeout=[stop after waiting this long on a full spill cap (exit 74); 0: wait]:DURATION: ' \
         '--report=[write the run report (JSON) to FILE, or - for stdout, at the end]:FILE:_files' \
         '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
         '(-q --quiet)'{-q,--quiet}'[no warnings, no automatic progress or closing lines (-qq: no errors)]' \

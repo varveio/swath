@@ -8,12 +8,15 @@ Notable changes per release. The human summary of the current release is in the
 ### Added
 
 - `swath list --no-sort` (and `swath diag list --no-sort`) writes text rows as the listing hands them on, in no
-  order, to stdout or to a `.tsv` or `.jsonl` file, compressed or not: no row is held to be sorted, so memory
-  follows the pages being listed rather than the listing's size, and nothing spills. Each row is written once and
-  whole; the order is unspecified and changes between runs, and with `--all-versions` a key's versions need not be
-  adjacent. Only sorted output checks the whole stream for a key listed twice. A dataset, whose parts are sorted,
-  refuses it, as do `--sort-buffer`, `--spill-budget`, `--spill-wait-timeout` and `swath diag list`'s spill options
-  (exit 2). The report's `features.order` is false and `diagnostics.text.formatters` names the listing's workers.
+  order, to stdout or to a `.tsv` or `.jsonl` file, compressed or not. No row is held to be sorted and nothing
+  spills: memory is the pages in flight, each worker's formatted batch and the ranges waiting to be listed, not the
+  listing's size (a provider that reads a folder whole holds that folder). Each row is written whole on its own
+  line; the order is unspecified and changes between runs, and with `--all-versions` a key's versions need not be
+  adjacent. Each range's keys are still checked, but only sorted output checks the whole stream: a key that two
+  ranges list is written twice. A dataset, whose parts are sorted, refuses it, as do `--sort-buffer`,
+  `--spill-budget`, `--spill-wait-timeout` and `swath diag list`'s spill and counted-plan options (exit 2). The
+  report's `features.order` is false and `diagnostics.text.formatters` names the listing's workers; the sort
+  buffer it reports, as a count's, is the one a sorted run would have and bounds nothing.
 
 ### Fixed
 

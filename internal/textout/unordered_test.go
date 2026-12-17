@@ -113,7 +113,7 @@ func TestUnorderedWritesWholeLines(t *testing.T) {
 			if err := writeConcurrently(k, segs, workers); err != nil {
 				t.Fatal(err)
 			}
-			if err := o.Commit(); err != nil {
+			if err := o.Commit(context.Background(), int64(len(all))); err != nil {
 				t.Fatal(err)
 			}
 			got := buf.Bytes()
@@ -192,7 +192,7 @@ func TestUnorderedFailure(t *testing.T) {
 	k, _ = NewSink(o, testSchema)
 	err = writeConcurrently(k, segs, 8)
 	if err == nil {
-		err = o.Commit()
+		err = o.Commit(context.Background(), 100_000)
 	}
 	o.Abort()
 	// The disk's error reaches the run three ways: a Write, the commit,
@@ -204,4 +204,76 @@ func TestUnorderedFailure(t *testing.T) {
 	if got, _ := os.ReadFile(path); string(got) != "old" {
 		t.Fatalf("destination replaced: %d bytes", len(got))
 	}
+}
+
+// stallWriter is a stream whose first write signals entered and waits for
+// release; it counts the bytes written after that first write.
+type stallWriter struct {
+	entered, release chan struct{}
+	first            atomic.Bool
+	after            atomic.Int64
+}
+
+func (w *stallWriter) Write(p []byte) (int, error) {
+	if w.first.CompareAndSwap(false, true) {
+		close(w.entered)
+		<-w.release
+		return len(p), nil
+	}
+	w.after.Add(int64(len(p)))
+	return len(p), nil
+}
+
+// TestUnorderedStopDropsWaitingBatches: one batch holds the output's lock,
+// its stream's flush stalled, while 64 others are formatted and wait for
+// it; the run stops, then the stream goes on. The first batch's write
+// completes; the 64 return the stop's cause and write nothing, where
+// before they all wrote once the lock was theirs.
+func TestUnorderedStopDropsWaitingBatches(t *testing.T) {
+	const waiting = 64
+	var formatted atomic.Int64
+	allFormatted := make(chan struct{})
+	s := *testSchema
+	s.Columns = append(slices.Clone(s.Columns), schema.Column[obj]{Spec: schema.Spec{Name: "seen", Type: schema.Int64},
+		Int: func(*obj) (int64, bool) {
+			if formatted.Add(1) == waiting+1 { // each batch is one row: the first's, then the 64 waiting
+				close(allFormatted)
+			}
+			return 0, true
+		}})
+	w := &stallWriter{entered: make(chan struct{}), release: make(chan struct{})}
+	o, err := Open(Config{Format: TSV, Stdout: w, Formatters: waiting, Unordered: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := NewSink(o, &s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := errors.New("stopped")
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	row := func(i int) [][]schema.Row[obj] { return [][]schema.Row[obj]{{{Key: fmt.Sprintf("k%03d", i)}}} }
+	first := make(chan error, 1)
+	go func() { first <- k.Write(ctx, row(0)) }()
+	<-w.entered // the first batch holds the lock, flushing
+	errs := make(chan error, waiting)
+	for i := range waiting {
+		go func() { errs <- k.Write(ctx, row(i+1)) }()
+	}
+	<-allFormatted // every waiting batch is past its first check
+	cancel(stop)
+	close(w.release)
+	if err := <-first; err != nil {
+		t.Fatalf("the batch under way: %v", err)
+	}
+	for range waiting {
+		if err := <-errs; !errors.Is(err, stop) {
+			t.Fatalf("a waiting batch: %v, want the stop's cause", err)
+		}
+	}
+	if n := w.after.Load(); n != 0 || o.Rows() != 1 {
+		t.Fatalf("%d bytes written after the stop, %d rows counted; want 0 and the first batch's 1", n, o.Rows())
+	}
+	o.Abort()
 }
