@@ -7,7 +7,7 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
-- `swath list --no-sort` (and `swath diag list --no-sort`) writes text rows as the listing hands them on, in no
+- `swath list --no-sort` (`command.ListOptions.NoSort`; and `swath diag list --no-sort`) writes text rows as the listing hands them on, in no
   order, to stdout or to a `.tsv` or `.jsonl` file, compressed or not. No row is held to be sorted and nothing
   spills: memory is the pages in flight, each worker's formatted batch and the ranges waiting to be listed, not the
   listing's size (a provider that reads a folder whole holds that folder). Each row is written whole on its own

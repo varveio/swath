@@ -121,13 +121,13 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 		Usage: "TSV and JSONL: these columns, in order (repeatable)",
 		Long:  "By the dataset's column names; a name the source's schema lacks is refused, listing its columns. Not with the table or a dataset; on a terminal the rows are then TSV.",
 		Value: cli.Func(names(&o.columns))})
+	def(cli.Flag{Name: "overwrite", Familiar: []string{"force", "restart"}, Value: cli.Switch(&o.overwrite), Group: cli.GroupOutput, Commands: writing,
+		Usage: "replace a previous dataset in -o"})
 	def(cli.Flag{Name: "no-sort", Familiar: []string{"unsorted"}, Value: cli.Switch(&o.noSort), Group: cli.GroupOutput, Commands: writing,
 		Usage: "text rows: write each as it is listed, in no order",
 		Long: "No row is held to be sorted and nothing spills: memory is the pages in flight (a provider that reads a folder whole holds that folder), each worker's formatted batch and the ranges waiting to be listed, not the listing's size. " +
 			"The order changes from run to run, and a key's versions need not be adjacent. Each range's keys are still checked, but a key that two ranges list is written twice: only a sorted listing checks the whole stream. " +
 			"Not with a dataset, whose parts are sorted, or with the options of the sort (--sort-buffer, --spill-budget, --spill-wait-timeout)."})
-	def(cli.Flag{Name: "overwrite", Familiar: []string{"force", "restart"}, Value: cli.Switch(&o.overwrite), Group: cli.GroupOutput, Commands: writing,
-		Usage: "replace a previous dataset in -o"})
 	def(cli.Flag{Name: "work-dir", Value: cli.Text(&o.workDir), Metavar: "DIR", Group: cli.GroupOutput, Commands: writing,
 		Usage: "with a bucket -o: the local work directory (lock, journal, spill)",
 		Long:  "Required when -o is a bucket prefix (GCS, S3 or Azure Blob), and only then. It holds what a resume needs, never a part: swath resume DIR continues the run. Size it for the spill budget, the journal and receipts, and a reserve."})
@@ -182,7 +182,7 @@ func registerFlags(f *pflag.FlagSet, o *options, diag bool) {
 		Long:  "Lower it to leave cores to other work; the default follows GOMAXPROCS, the descriptor limit and an encoder allowance of 1/16 of memory (as the default sort buffer, whatever --sort-buffer says; at most 1GiB). An explicit count is kept, with a warning when they cannot carry it."})
 	def(cli.Flag{Name: "sort-buffer", Value: &o.rowBudget, Metavar: "SIZE", Group: cli.GroupPerformance, Commands: writing,
 		Usage: "bytes buffered for sorted output; not a total-memory limit",
-		Long:  "Covers rows ahead of output, queues and scheduler metadata. Rows spill above this budget or wait when spill is full. Request pages, directory reads, writers, compression and the Go runtime need additional memory. Draining can take another buffer. Encoders have a separate allowance. Default: 1/16 of the lowest detected physical memory, cgroup limit or GOMEMLIMIT, capped at 1GiB (128MiB if unknown). See diagnostics.sort_buffer in the report. Raise it to reduce spill if memory permits. To reduce memory use, lower it along with --workers and --encoders."})
+		Long:  "Covers rows ahead of output, queues and scheduler metadata. Rows spill above this budget or wait when spill is full. Request pages, directory reads, writers, compression and the Go runtime need additional memory. Draining can take another buffer. Encoders have a separate allowance. Default: 1/16 of the lowest detected physical memory, cgroup limit or GOMEMLIMIT, capped at 1GiB (128MiB if unknown). See diagnostics.sort_buffer in the report. Raise it to reduce spill if memory permits. To reduce memory use, lower it along with --workers and --encoders; a text listing that needs no order holds none of this with --no-sort."})
 	def(cli.Flag{Name: "spill-budget", Value: &o.spillBudget, Metavar: "SIZE", Group: cli.GroupPerformance, Commands: writing,
 		Usage: "fixed cap on spill (default: follows the spill disk's free space)",
 		Long:  "By default spill may use the spill filesystem's free space after a reserve (half of it unless the dataset is in a bucket, as the output shares it), re-read while it holds listing back, so a disk grown under a live run is used. Set it when the filesystem is shared with other work. Past it, or at the reserve, listing waits instead of spilling."})

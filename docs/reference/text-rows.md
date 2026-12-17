@@ -68,8 +68,6 @@ The [summary table](du-rows.md) also puts size first and the name last, with cou
 
 `--columns` and `--no-header` select TSV on a terminal in `auto` mode. Explicit `--format table` refuses either option (exit 2).
 
-<a id="rows-in-no-order"></a>
-
 ## Rows in no order
 
 Text rows come in ascending key order. `--no-sort` writes each batch of rows as the listing hands it on instead:

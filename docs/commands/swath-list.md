@@ -47,13 +47,13 @@ and its own credentials. See
 
   By the dataset's column names; a name the source's schema lacks is refused, listing its columns. Not with the table or a dataset; on a terminal the rows are then TSV.
 
+- <a id="option-overwrite"></a>[`--overwrite`](#option-overwrite)\
+  replace a previous dataset in -o
+
 - <a id="option-no-sort"></a>[`--no-sort`](#option-no-sort)\
   text rows: write each as it is listed, in no order
 
   No row is held to be sorted and nothing spills: memory is the pages in flight (a provider that reads a folder whole holds that folder), each worker's formatted batch and the ranges waiting to be listed, not the listing's size. The order changes from run to run, and a key's versions need not be adjacent. Each range's keys are still checked, but a key that two ranges list is written twice: only a sorted listing checks the whole stream. Not with a dataset, whose parts are sorted, or with the options of the sort (--sort-buffer, --spill-budget, --spill-wait-timeout).
-
-- <a id="option-overwrite"></a>[`--overwrite`](#option-overwrite)\
-  replace a previous dataset in -o
 
 - <a id="option-work-dir"></a>[`--work-dir DIR`](#option-work-dir)\
   with a bucket -o: the local work directory (lock, journal, spill)
@@ -276,7 +276,7 @@ and its own credentials. See
 - <a id="option-sort-buffer"></a>[`--sort-buffer SIZE`](#option-sort-buffer)\
   bytes buffered for sorted output; not a total-memory limit
 
-  Covers rows ahead of output, queues and scheduler metadata. Rows spill above this budget or wait when spill is full. Request pages, directory reads, writers, compression and the Go runtime need additional memory. Draining can take another buffer. Encoders have a separate allowance. Default: 1/16 of the lowest detected physical memory, cgroup limit or GOMEMLIMIT, capped at 1GiB (128MiB if unknown). See diagnostics.sort_buffer in the report. Raise it to reduce spill if memory permits. To reduce memory use, lower it along with --workers and --encoders.
+  Covers rows ahead of output, queues and scheduler metadata. Rows spill above this budget or wait when spill is full. Request pages, directory reads, writers, compression and the Go runtime need additional memory. Draining can take another buffer. Encoders have a separate allowance. Default: 1/16 of the lowest detected physical memory, cgroup limit or GOMEMLIMIT, capped at 1GiB (128MiB if unknown). See diagnostics.sort_buffer in the report. Raise it to reduce spill if memory permits. To reduce memory use, lower it along with --workers and --encoders; a text listing that needs no order holds none of this with --no-sort.
 
 - <a id="option-spill-budget"></a>[`--spill-budget SIZE`](#option-spill-budget)\
   fixed cap on spill (default: follows the spill disk's free space)
