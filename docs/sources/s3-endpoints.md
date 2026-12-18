@@ -82,7 +82,7 @@ ETags there are opaque tokens, not content hashes. [TrueNAS findings](../measure
 ## Apache Ozone
 
 Ozone 2.1.0's S3 gateway needs no compatibility flag: listings and resumes were exact on 116,813 keys. A prefix whose keys mix characters above U+FFFF with U+E000 to U+FFFF stops with
-`listing out of order`. Do not use `--all-versions`. [Ozone findings](../measurements/s3-ozone.md)
+`listing out of order`. Ozone lists no versions. [Ozone findings](../measurements/s3-ozone.md)
 
 ## Other stores
 

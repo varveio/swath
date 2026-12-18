@@ -30,11 +30,11 @@ With that setting, build `80ab45ec` listed a bucket of 116,813 keys. Ozone refus
 | SIGINT and SIGKILL, then `resume`, 1 and 8 workers | every key, in order, byte-identical |
 | dataset written to an Ozone bucket, 1 and 48 parts | read back with 10,000 and 116,813 rows; a second write to the prefix refused |
 | two sets with keys in both character ranges above | exit 1, `listing out of order`, nothing written, at 1 and 64 workers and folder by folder |
-| `--all-versions` | exit 75 `stuck` after 10 minutes, nothing written |
+| `--all-versions` | exit 1 in a second: `the store answered ListObjectVersions with an object listing … it does not list versions` |
 
 The key sets were the ten test shapes, 1,024-byte keys, 3,000 keys with emoji and other characters above U+FFFF, and the sets that lose keys on Tigris and R2. A bucket whose keys hold emoji but nothing from U+E000 to U+FFFF listed exactly; only the mix stops, and Swath names the two keys.
 
-Swath's exclusive create is not enforced by Ozone, so two runs writing one dataset prefix at once are not kept apart there. A later run is still refused, as Swath finds the first run's manifest. Do not use `--all-versions`: Swath retries the object listing Ozone sends in place of a versions listing until its stall timeout.
+Swath's exclusive create is not enforced by Ozone, so two runs writing one dataset prefix at once are not kept apart there. A later run is still refused, as Swath finds the first run's manifest. `--all-versions` cannot list Ozone. The build of that day retried the object listing Ozone sends in place of a versions listing until its stall timeout (exit 75 `stuck` after 10 minutes); Swath now stops at the first one.
 
 ## What Ozone documents
 

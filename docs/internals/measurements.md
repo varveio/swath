@@ -103,7 +103,10 @@ walk (4,345 requests, 7.6 s), and resumed three killed runs to the same 48 parts
 which hold keys with U+FFFF beside keys with U+1F600, stopped with `invalid page: listing out of order` (range)
 and `delimited listing breaks its folder's structure` (tree), exit 1, nothing written: Ozone lists in UTF-16
 code-unit order. `--all-versions` ended `stuck` (exit 75) after 604 s on a 12-key prefix: the object listing
-sent in place of a versions listing is a parse failure, retried and requeued until the stall timeout.
+sent in place of a versions listing was a parse failure, retried and requeued until the stall timeout. Since
+then `client.ListObjectVersions` reads a well-formed `<ListBucketResult>` as an invalid page, not retried
+(`versionsAnswer`): against the same image the run ended in 1 s, exit 1, 2 requests, `invalid page: the store
+answered ListObjectVersions with an object listing (<ListBucketResult>): it does not list versions`.
 
 **TrueNAS 27.0.0, 2026-12-18.** Not in `s3check-local.yml`: TrueNAS's S3 daemon (`s3d` 0.1.0, a non-free package
 with no public source) serves ZFS datasets only and has no container, so the run needs an install. From a Linux
