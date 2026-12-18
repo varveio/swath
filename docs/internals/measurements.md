@@ -33,7 +33,8 @@ with Swath 0.6.0 (`4428c7ce12e173acc46a7c6965e776a58f4f7c70`, the `v0.6.0` tag),
 it (135,063,027,712 bytes), and wrote a sorted Parquet dataset to a 1,500 GB Hyperdisk Balanced disk. The runs set
 anonymous access and the bucket's region explicitly and 2,048 workers; Swath chose the sort buffer, the encoders and
 the spill cap. The command below is the report's normalized `invocation.argv`, with the output paths and the bucket
-replaced; the harness passed the source first, `-o` and separate option values.
+replaced; the harness passed the source first, `-o` and separate option values. The study's
+[record of these runs](https://github.com/varveio/s3-listing-study/blob/main/receipts/swath-live-scale-20261218/RECORD.md) gives its attempt ids and harness configuration.
 
 ```bash
 swath list --output=OUT --s3-region=REGION --anonymous --workers=2048 --report=OUT.json --no-progress \

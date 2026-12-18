@@ -10,7 +10,7 @@ use? Each figure comes from one run: an observation on that machine and that day
 On 2026-12-18 the S3 Listing Study, which Varve maintains, completed five anonymous listings with Swath 0.6.0 at
 2,048 workers. Each ran on one 64-vCPU VM in GCP us-east1, wrote sorted Parquet to a local disk, exited
 successfully and committed a complete dataset. Counts are the objects observed during each listing.
-[Command, machine, run reports and every field](../internals/measurements.md#whole-public-buckets-on-the-060-release-2026-12-18)
+[Command, machine, run reports and every field](../internals/measurements.md#whole-public-buckets-on-the-060-release-2026-12-18) · [The study's record](https://github.com/varveio/s3-listing-study/blob/main/receipts/swath-live-scale-20261218/RECORD.md)
 
 | Bucket (region) | Objects | Elapsed | Peak RSS | Spill peak | Disk peak | Dataset |
 |---|---:|---:|---:|---:|---:|---:|
