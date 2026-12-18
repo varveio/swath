@@ -4,7 +4,7 @@
     "Peak RSS was 5.6 to 7.4 GiB from 0.70 to 1.99 billion objects, not in order of size, and 8.5 GiB at\n  10.29 billion.",
     "All five used 35 to 60 GB per billion objects at peak, spill and output together: 412 GB at 10.29",
     "came to 5.3 to 6.7 million a second",
-    "Swath 0.4.0 took 621 s for zstd TSV and 238 s for Parquet on the same VM, 477 s of it writing one",
+    "Swath 0.4.0 listed sentinel-cogs (1.09 billion objects) in 621 s for zstd TSV and 238 s for sorted\nParquet on the same VM, and the TSV run spent 477 s writing one ordered stream",
     "These runs sent 1.01 to 1.07 HTTP attempts per 1,000 objects."
   ]
 }

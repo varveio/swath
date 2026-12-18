@@ -36,8 +36,9 @@ to be written. Disk peak is the largest drop in free space, spill and parts toge
 ## What these runs do not show
 
 These runs measured local sorted Parquet only, one run per bucket on one machine size. Text output matters: on
-2026-11-17 Swath 0.4.0 took 621 s for zstd TSV and 238 s for Parquet on the same VM, 477 s of it writing one
-ordered text stream after listing ended ([#633](https://github.com/varveio/swath/issues/633), open). The study's
+2026-11-17 Swath 0.4.0 listed sentinel-cogs (1.09 billion objects) in 621 s for zstd TSV and 238 s for sorted
+Parquet on the same VM, and the TSV run spent 477 s writing one ordered stream after listing ended
+([#633](https://github.com/varveio/swath/issues/633), open). The study's
 smaller 0.6.0 TSV runs on replayed buckets are [in the internal record](../internals/measurements.md#the-studys-replay-runs-of-060-december-2026).
 For your own bucket, measure peak RSS and bytes per row on a representative prefix with the intended disk and output.
 

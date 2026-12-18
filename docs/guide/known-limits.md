@@ -134,8 +134,8 @@ peak resident memory on a representative prefix before sizing a larger run.
 ## You need to estimate a multi-billion-object run
 
 On 2026-12-18 Swath 0.6.0 wrote sorted Parquet inventories of five public S3 buckets of 0.70 to 10.29 billion
-objects to a local disk, one run each, on a 64-vCPU VM at 2,048 workers. Text output at this scale was slower in
-the last measurement, of 0.4.0. Other machine sizes and output modes have no runs this large on 0.6.0. For an
+objects to a local disk, one run each, on a 64-vCPU VM at 2,048 workers. On sentinel-cogs (1.09 billion objects),
+Swath 0.4.0 took longer to write zstd TSV than sorted Parquet. Other machine sizes and output modes have no runs this large on 0.6.0. For an
 estimate, measure your own prefix with the intended disk and output mode.
 [Memory, spill and disk from those runs](../measurements/listing-runs.md#sizing-a-large-run) and
 [earlier production listings](../internals/measurements.md#spill-at-billion-scale-and-a-spill-cap-too-small-2026-11-13).

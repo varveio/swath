@@ -2,7 +2,8 @@
 
 Several guides show output from listings of one small public prefix, `s3://noaa-gestofs-pds/stofs_2d_glo.20230113/`
 (5,252 objects). This page records those runs: what ran, under which conditions, and what is not known about them.
-The five-second run listed the whole NOAA bucket. A separate two-second progress sample has no recorded source or
+The five-second run targeted the whole NOAA bucket and stopped at its deadline with 3,603,746 objects listed and
+none saved. A separate two-second progress sample has no recorded source or
 command.
 
 The [manifest, bounds and version rows](../examples/testdata/evidence/listing-runs/noaa-manifest.md) record the anonymous us-east-1 day prefix, its digest and the related local and filtered examples. The [terminal tree](../examples/testdata/evidence/totals/noaa-tree.txt) shows 5,252 objects and 383 GiB at 100 columns by 24 lines. Its run date and build are unknown.

@@ -50,12 +50,13 @@ swath list --output=OUT --s3-region=REGION --anonymous --workers=2048 --report=O
 | elevation-tiles-prod (us-east-1) | 0 | 1,537.36 | 10,293,380,300 | 10,385,639 (1.01) | 6 / 0 | 969.4 | 556.1 | 11.4 | 8,871,092 | 47,438 | 1,264 / 2,037 | 187.4 GB | 412.1 GB | 4,124 | 224.5 GB |
 
 Elapsed seconds, peak RSS and CPU seconds (user + system) are the study harness's, from process start to exit; Swath's
-own `timings.wall_ms` is 0.1 to 0.5 s shorter. Everything else is the run report's: objects are
+own `timings.wall_ms` is 0.13 to 0.45 s shorter. Everything else is the run report's: objects are
 `output.rows_committed`, the last listing page is `timings.provider_finished_at` less `timings.started_at`, the tail
 `diagnostics.resources.drain.tail_ns`, publication `timings.publication_ms`; mean active is `mean_active` (active
 ranges, time-weighted) and the peak `inflight.peak_active`. GB are 10^9 bytes. Disk peak is a calculation: free space
 in the report's first history sample less `diagnostics.resources.free_disk_min_bytes`; it holds spill and parts
-together. The dataset is `output.output_bytes`. Each run exited 0 and committed a complete dataset; the harness
+together. The study's record takes the free space at start as twice the spill cap, which leaves out the 2 GiB
+reserve, so its drop is 2.1 GB smaller in every run (about 410 GB for elevation-tiles-prod, 412.1 GB here). The dataset is `output.output_bytes`. Each run exited 0 and committed a complete dataset; the harness
 counted the same rows from the dataset's Parquet metadata. A count is the objects observed during that listing.
 
 - **Configuration Swath chose.** 32 encoders at start and 64 after listing, 32 segment workers (`workers_by`
@@ -67,7 +68,7 @@ counted the same rows from the dataset's Parquet metadata. A count is the object
   29.9, 19.9, 22.7 and 21.8 bytes per object; disk peaked at 34.7, 59.6, 38.9, 44.8 and 40.0 bytes per object
   (table order). This is
   what the runs used, not what to provision: the [disk-sizing rule](../size-a-run.md#disk-sizing) allows output
-  plus twice peak spill plus the reserve: 100.6 GB for sentinel-cogs and 601.5 GB for elevation-tiles-prod (a
+  plus twice peak spill plus the reserve: 100.6 GB for sentinel-cogs and 601.4 GB for elevation-tiles-prod (a
   calculation). elevation-tiles-prod's spill peaked at 187.4 GB, under a quarter of the 788 GB cap.
 - **Throttling.** On janelia-cosem-datasets all 3,953 throttles were tolerated (`limiter.cuts_suppressed.tolerated`)
   and the limit stayed at 2,048. On its-live-data the limiter cut once (`limiter.decreases` 1), in the last 20 s of
@@ -2426,10 +2427,9 @@ defaults, with smaller hosts emulated) have one smoke run each and no numbers to
   64-wide ideal, cross-cloud from GCP us-east1 (one run); no live GCS run of the campaign's engine yet.
 - **Throttling.** The limiter starts at `--workers` unless `--limiter-slow-start` (off, unmeasured). Under
   sustained throttling it holds the limit at 1–2 for the whole run ([above](#throttling-through-the-fault-proxy)).
-  It has never met real 503s. *Superseded in part 2026-12-18:* two live S3 listings of the 0.6.0 release met
-  throttling, and on one the limiter reduced concurrency once
-  ([0.6.0 runs](#whole-public-buckets-on-the-060-release-2026-12-18)). The reports do not record the response codes.
-  Sustained throttling from a real service remains unmeasured.
+  On 2026-12-18 two live S3 listings of the 0.6.0 release met throttling, and on one the limiter reduced
+  concurrency once ([0.6.0 runs](#whole-public-buckets-on-the-060-release-2026-12-18)). The reports do not record
+  the response codes. Sustained throttling from a real service remains unmeasured.
 - **Not built:** versions mode, Azure. *Superseded 2026-11-13: both are built (`--all-versions` for S3, GCS and
   Azure Blob, [all-versions.md](../all-versions.md); Azure Blob in `internal/source/azblob`).*
   Java CLI features deliberately not ported, each with its reason, are in [cli-inventory.md](cli-inventory.md).
