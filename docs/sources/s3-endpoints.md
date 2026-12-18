@@ -2,7 +2,7 @@
 
 <a id="s3-compatible-stores"></a>
 
-Use `s3://BUCKET[/PREFIX]` with your store's endpoint URL, access keys and signing region. For provider settings, see [Cloudflare R2](#cloudflare-r2), [Backblaze B2](#backblaze-b2), [MinIO](#minio) or [TrueNAS](#truenas).
+Use `s3://BUCKET[/PREFIX]` with your store's endpoint URL, access keys and signing region. For provider settings, see [Cloudflare R2](#cloudflare-r2), [Backblaze B2](#backblaze-b2), [MinIO](#minio), [TrueNAS](#truenas) or [Apache Ozone](#apache-ozone).
 Swath uses the [AWS credential chain](s3.md#authentication-and-permissions). Set `ENDPOINT` to
 the service base (for example, `http://127.0.0.1:9000` for local MinIO) and `REGION` to a region
 it accepts. Replace `bkt` with your bucket. This reads metadata under `logs/`, sends listing
@@ -78,6 +78,11 @@ TrueNAS 27's own S3 service needs no compatibility flag: listings, resumes and a
 destination were exact on 112,427 keys (27.0.0, measured 2026-12-18). Keep `--all-versions` to eight
 workers or fewer. Its versions pages slow with depth, and at 64 workers the run stopped with `stuck`.
 ETags there are opaque tokens, not content hashes. [TrueNAS findings](../measurements/s3-truenas.md)
+
+## Apache Ozone
+
+Ozone 2.1.0's S3 gateway needs no compatibility flag: listings and resumes were exact on 116,813 keys. A prefix whose keys mix characters above U+FFFF with U+E000 to U+FFFF stops with
+`listing out of order`. Do not use `--all-versions`. [Ozone findings](../measurements/s3-ozone.md)
 
 ## Other stores
 

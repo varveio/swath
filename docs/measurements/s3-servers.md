@@ -66,9 +66,13 @@ An exclusive create with `If-None-Match: *` overwrote an existing object, so it 
 
 Differs from AWS: Garage accepted NUL and 1,025-byte keys.
 
+### Apache Ozone
+
+On 2.1.0, 18 of 26 checks conformed. [Ozone findings](s3-ozone.md)
+
 ### TrueNAS
 
-On 27.0.0 Community Edition, 19 of 26 checks conformed; versioning needs a license. Two deviations do not affect Swath, which needs no flag. [TrueNAS findings](s3-truenas.md)
+On 27.0.0 Community Edition, 19 of 26 checks conformed; versioning needs a license. [TrueNAS findings](s3-truenas.md)
 
 ## What the stores document
 

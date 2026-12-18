@@ -89,6 +89,22 @@ skipped 1 (`long-key-bounds`), 1,950 check requests (1,734 PUTs), 7 preflight, 3
 `prefix-invalid-utf8` (`seaweedfs#13348`) moved from `skipped` (500) to `conforms`, and 1,024-byte keys now return
 400 `KeyTooLongError` instead of 503 (`seaweedfs#13347`). The published page cites this run.
 
+**Apache Ozone 2.1.0, 2026-12-18.** The tenth store of `s3check-local.sh`: SCM, OM, one datanode and the S3 gateway
+in one container of the pinned image, replication 1, security off, `LANG=C.utf8` (in the image's POSIX locale the
+OM answers 500 `INVALID_PATH` to a key that is not ASCII; a run so configured skipped `order-unnormalized` and
+`prefix-raw-bytes` for refused fixtures and was stopped). `devel (1bba4c2c80b0)`, started 15:16 UTC, one
+bucket: conforms 18, deviates 4 (`delimiter-start-after`, `token-resume` and `order-random` stop, `conditional-put`
+silent), differs 1 (`key-charset`), skipped 3 (the versions checks), 1,800 check requests (1,689 PUTs), 4
+preflight, 3,374 cleanup, everything deleted; the same verdicts as a run against four containers at 14:02. The
+gateway answers `?versions` 200 with a `<ListBucketResult>`, which the preflight and the cleanup read as a store
+that does not list versions since that commit. The same day `swath` of `80ab45ec` listed 116,813 keys there
+exactly at 1, 8, 64 and 256 workers (3.2, 1.8, 4.8 and 7.8 s; 132 to 852 requests, no retries) and as a folder
+walk (4,345 requests, 7.6 s), and resumed three killed runs to the same 48 parts. The `probe` and `order` sets,
+which hold keys with U+FFFF beside keys with U+1F600, stopped with `invalid page: listing out of order` (range)
+and `delimited listing breaks its folder's structure` (tree), exit 1, nothing written: Ozone lists in UTF-16
+code-unit order. `--all-versions` ended `stuck` (exit 75) after 604 s on a 12-key prefix: the object listing
+sent in place of a versions listing is a parse failure, retried and requeued until the stall timeout.
+
 **TrueNAS 27.0.0, 2026-12-18.** Not in `s3check-local.yml`: TrueNAS's S3 daemon (`s3d` 0.1.0, a non-free package
 with no public source) serves ZFS datasets only and has no container, so the run needs an install. From a Linux
 host without KVM, `devel (8506a81af0be)`, started 11:50 UTC, against 27.0.0 Community Edition

@@ -10,7 +10,7 @@ Each receipt-backed run selected the full catalog with `--costly`, a 30 s timeou
 
 The checker uses no Swath listing code. During the checks it sends one request at a time. The largest fixture has 1,001 keys. A pass covers the completed checks on that endpoint, configuration and date. It does not establish behavior at scale, with concurrent clients, in another region or bucket configuration, or for other S3 operations. A skipped check covers nothing. Receipts are never edited: a changed reading is a new run.
 
-The [per-store runner](../../scripts/ci/s3check-local.sh) starts the nine pinned Docker configurations below. For Ceph, use the listed cluster configuration. TrueNAS has no container: install the listed release. For a hosted service, use its endpoint, region and buckets with the [checker quickstart](s3check.md#run-it-in-five-minutes).
+The [per-store runner](../../scripts/ci/s3check-local.sh) starts the ten pinned Docker configurations below. For Ceph, use the listed cluster configuration. TrueNAS has no container: install the listed release. For a hosted service, use its endpoint, region and buckets with the [checker quickstart](s3check.md#run-it-in-five-minutes).
 
 The raw receipts are outside this repository. See the [dated counts and previous runs](../internals/measurements.md#s3-compatible-store-conformance-swath-s3check-2026-11-30), the [eight Docker reruns](https://github.com/varveio/swath/actions/runs/46504213304), the [SILO run](https://github.com/varveio/swath/actions/runs/47071968198) and the [SeaweedFS 4.56 run](https://github.com/varveio/swath/actions/runs/47085209111).
 
@@ -30,6 +30,7 @@ The raw receipts are outside this repository. See the [dated counts and previous
 | LocalStack 3.8 | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | `localstack/localstack@sha256:b279c01f4cfb…` | scratch and versioned buckets |
 | moto | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | 5.2.6.dev0, `motoserver/moto@sha256:344e076f31ad…` | scratch and versioned buckets |
 | s3proxy | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | `andrewgaul/s3proxy@sha256:5158d3f0ffb7…` | the transient (in-memory) backend; scratch and versioned buckets |
+| Apache Ozone | 2026-12-18 15:16 | `devel (1bba4c2c80b0)` | 2.1.0, `apache/ozone@sha256:431e296dab0c…` | SCM, OM, one datanode and the gateway in one container, replication 1, `LANG=C.utf8`; one bucket (no versioning) |
 | Ceph RGW | 2026-11-30 20:18 | `0.5.0-rc.1.0.20261130201249-5fa9d1c4bc39` | `quay.io/ceph/demo@sha256:522483cf07cf…` (`latest-squid`): RGW 19.2.0 on BlueStore | a single-node cluster in Docker, the bucket index in 11 shards; scratch and versioned buckets |
 | TrueNAS | 2026-12-18 11:50 | `devel (8506a81af0be)` | 27.0.0 Community Edition, `s3d` 0.1.0 | a virtual machine, one ZFS pool, the service's defaults; one bucket (versioning needs a license) |
 | `swath-replay` | – | no receipt | this repository | what the test `TestSwathReplay` asserts of `swath-replay` serving the keys `swath-s3check fixture export` writes, judged by `fixture judge` |
@@ -81,6 +82,7 @@ it, another listing of the check, whose tokens did not repeat, left them out.
 | <a id="seaweedfs"></a>[SeaweedFS](../measurements/s3-servers.md#seaweedfs) 4.57 | `d//x` listed as `d/x`, and 13 random-corpus keys as 11 others (silent) | `long-key-bounds` skipped: 1,024-byte keys refused | ✓ | ✓ | ✓ | ✓ |
 | <a id="versitygw"></a>[versitygw](../measurements/s3-servers.md#versitygw) 1.11.0 | `d//x` listed as `d/x`, and 13 random-corpus keys as 11 others (silent); a key holding NUL answers 500 (not judged) | `long-key-bounds` skipped: 1,024-byte keys refused | at `max-keys` 2, with and without a delimiter, keys missing (silent); a continuation token already followed, and a key sent twice (stop) | ✓ | a key holding a control character listed with U+FFFD in its place: its entries missing, others listed (silent) | ✓ |
 | <a id="garage"></a>[Garage](../measurements/s3-servers.md#garage) 2.1.0 | ✓ | ✓ | ✓ | start-after `g/` and `g/1` return the folder `g/` (stop) | not run: no versioning | `If-None-Match: *` on an existing key, and `If-Match` with a wrong ETag or on a missing key, write (silent) |
+| <a id="ozone"></a>[Apache Ozone](../measurements/s3-ozone.md) 2.1.0 | UTF-16 order, not byte order, and 25 random-corpus keys sent twice (stop) | ✓ | tokens holding control characters, not XML (stop) | start-after `g/1` returns the folder `g/` (stop) | not run: `?versions` answers an object listing | `If-None-Match: *` on an existing key, and `If-Match` with a wrong ETag or on a missing key, write (silent) |
 | <a id="truenas"></a>[TrueNAS](../measurements/s3-truenas.md) 27.0.0 | ✓ | `long-key-bounds` skipped: key segments over 255 bytes refused | ✓ | start-after `g/1` returns the folder `g/` (stop) | not run: versioning needs a license | `If-Match` on a missing key is 412, not 404 (stop) |
 
 Not yet run with `swath-s3check`: Backblaze B2 (what earlier checks found is in the contributor notes on
