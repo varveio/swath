@@ -24,6 +24,60 @@ replay answers instantly otherwise, so it measures coordination and concurrency,
 requests counted by the server (replay, fake or fault proxy). Java is the Java CLI at its defaults
 (concurrency 64, seed `shallow`), version 0.3.3, JDK 25.
 
+## Whole public buckets on the 0.6.0 release (2026-12-18)
+
+The runs behind the [measured listing runs](../measurements/listing-runs.md#whole-public-buckets).
+The S3 Listing Study, which Varve maintains, ran Swath 0.6.0 (`4428c7ce12e173acc46a7c6965e776a58f4f7c70`, the
+`v0.6.0` tag) once on each of five public S3 buckets on 2026-12-18, anonymously, one bucket after another from 11:30
+UTC. Each run had one Spot n4-highcpu-64 in GCP us-east1 (64 vCPU, 125 GiB as Swath detected it)
+with a 1,500 GB Hyperdisk Balanced disk, and wrote a sorted Parquet dataset to that disk. The study's record of
+these runs: link pending. Apart from the worker count, the report and the quiet terminal, every setting was at its
+default; the argv was
+
+```bash
+swath list --output=OUT --s3-region=REGION --anonymous --workers=2048 --report=OUT.json --no-progress \
+  --color=never s3://BUCKET
+```
+
+| Bucket (region) | Exit | Elapsed s | Objects | HTTP attempts (per 1k) | Retries / throttles | Last listing page s | Tail s | Publication s | Peak RSS KiB | CPU s | Mean active / peak in flight | Spill peak | Disk peak | Parts | Dataset |
+|---|---|---:|---:|---:|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|
+| janelia-cosem-datasets (us-east-1) | 0 | 117.98 | 703,936,946 | 724,380 (1.03) | 3,972 / 3,953 | 79.6 | 36.2 | 2.0 | 5,846,200 | 3,154 | 1,250 / 2,044 | 12.3 GB | 24.4 GB | 189 | 12.3 GB |
+| sentinel-cogs (us-west-2) | 0 | 207.10 | 1,099,953,764 | 1,138,223 (1.03) | 0 / 0 | 134.9 | 66.5 | 5.5 | 6,557,060 | 6,757 | 1,265 / 2,026 | 32.8 GB | 65.6 GB | 494 | 32.9 GB |
+| its-live-data (us-west-2) | 0 | 370.23 | 1,952,292,277 | 2,090,210 (1.07) | 3,283 / 3,272 | 255.8 | 103.9 | 10.2 | 7,747,868 | 11,697 | 1,315 / 2,048 | 36.7 GB | 75.9 GB | 995 | 38.9 GB |
+| usgs-lidar-public (us-west-2) | 0 | 329.05 | 1,985,569,312 | 2,019,027 (1.02) | 0 / 0 | 216.5 | 106.0 | 6.4 | 6,309,260 | 10,277 | 1,331 / 2,048 | 43.9 GB | 88.9 GB | 668 | 45.1 GB |
+| elevation-tiles-prod | pending | | | | | | | | | | | | | | |
+
+Elapsed seconds, peak RSS and CPU seconds (user + system) are the study harness's, from process start to exit; Swath's
+own `timings.wall_ms` is 0.1 to 0.3 s shorter. Everything else is the run report's: objects are
+`output.rows_committed`, the last listing page is `timings.provider_finished_at` less `timings.started_at`, the tail
+`diagnostics.resources.drain.tail_ns`, publication `timings.publication_ms`; mean active is `mean_active` (active
+ranges, time-weighted) and the peak `inflight.peak_active`. GB are 10^9 bytes. Disk peak is a calculation: free space
+in the report's first history sample less `diagnostics.resources.free_disk_min_bytes`; it holds spill and parts
+together. The dataset is `output.output_bytes`. The harness counted the same rows from the dataset's Parquet metadata.
+
+- **Configuration Swath chose.** 32 encoders at start and 64 after listing, 32 segment workers (`workers_by`
+  `processors`), a 1 GiB sort buffer (`reason` `cap`), and a spill cap of half the free disk (788 GB,
+  `max_by` `disk_half`) that no run approached. `budget_wait_ns` was 0 in every run.
+- **Rows waiting for the writer.** At the peak (`peak_ahead_rows`) 93.9 %, 99.8 %, 92.0 % and 99.8 % of the rows were
+  ahead of the output. Spill peaked at 17.5, 29.8, 18.8 and 22.1 bytes per object; the datasets took 17.5, 29.9,
+  19.9 and 22.7 bytes per object; disk peaked at 34.7, 59.6, 38.9 and 44.8 bytes per object (table order).
+- **Throttling.** On janelia-cosem-datasets all 3,953 throttles were tolerated (`limiter.cuts_suppressed.tolerated`)
+  and the limit stayed at 2,048. On its-live-data the limiter cut once (`limiter.decreases` 1), in the last 20 s of
+  listing: the 2 s samples show the limit at 1,434 at 11:51:23 UTC, rising to 1,441 by the last page. No run timed out a
+  request or printed a failure warning.
+- **Time and CPU.** The tail after the last page took 28 to 32 % of the elapsed time. CPU averaged 26.7, 32.6, 31.6
+  and 31.2 of 64 cores. Objects per elapsed second (a calculation) were 5.97, 5.31, 5.27 and 6.03 million.
+  `split.max_depth` was 77, 59, 132 and 61.
+- **Request cost.** The reports' `cost.cost_usd` at the reference rate: 3.62, 5.69, 10.45 and 10.10 USD.
+
+One run per bucket, cross-cloud, that VM and that hour: an observation, not a rate. No text output, count or
+other machine size ran. The run reports are committed unchanged; each file's SHA-256 matches the digest
+the study's harness recorded for it:
+[janelia-cosem-datasets](../examples/testdata/evidence/listing-runs/live-2026-12-18/janelia-cosem-datasets.report.json),
+[sentinel-cogs](../examples/testdata/evidence/listing-runs/live-2026-12-18/sentinel-cogs.report.json),
+[its-live-data](../examples/testdata/evidence/listing-runs/live-2026-12-18/its-live-data.report.json),
+[usgs-lidar-public](../examples/testdata/evidence/listing-runs/live-2026-12-18/usgs-lidar-public.report.json).
+
 ## S3-compatible store conformance (`swath-s3check`, 2026-11-30)
 
 The runs of 2026-11-30 behind the published page
@@ -957,6 +1011,8 @@ text arm, 996 in the Parquet arm and 1,532 in the count.
   cores. Text output has no counterpart of the Parquet tail's segment workers
   ([#633](https://github.com/varveio/swath/issues/633)).
 - **The count** ran at 6.45 million keys a second.
+- **Bytes per row.** The sorted run's spill came to about 30 bytes per row. Its dataset and the 2026-11-15 NOAA
+  run's took 23 to 30 bytes per object at the default part size.
 
 One run per arm, cross-cloud, that VM and that hour; the object counts increased from each arm to the next,
 consistent with a bucket that grows. Two arms of the same job on a ten-billion-object bucket had not finished
@@ -3086,6 +3142,7 @@ progress logs; they are individual runs, not a benchmark.
   ahead of the output (usgs-lidar-public: 1.949 of 1.973 billion; 21 of its 677 parts were published before
   listing ended). Spill peaked at 18 to 22 bytes per row, about the size of the Parquet output.
   `diagnostics.resources.spill.refused` and `diagnostics.resources.budget_wait_ns` were 0 in every run.
+  The record gives no common elapsed time, host configuration or worker count for these listings.
 - **A cap too small.** Three buckets of 29.6, 10.3 and 8.4 billion objects on a 100 GiB disk (a 91 GiB spill
   cap) at 2,048 workers fell from about 7,000 requests a second to about 10 once the cap filled. After the cap,
   rows listed per second equalled rows written per second, at about 8,000 to 12,000: one range paged serially.

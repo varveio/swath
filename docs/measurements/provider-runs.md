@@ -24,7 +24,7 @@ The small versioned runs and MinIO include live kill/resume checks. The R2 range
 
 ### Amazon S3 and Google Cloud Storage
 
-Swath 0.4.0 listed 1.09 billion current objects in the public S3 bucket `sentinel-cogs` anonymously on 2026-11-17. A separate production record on 2026-11-13 covers 35 completed public S3 listings totaling 50.6 billion objects, with sorted datasets written to GCS using default destination credentials. The AWS S3 destination has fake-only coverage. Credential renewal during a listing remains unqualified. [Hosts, commands, outputs and clocks](listing-runs.md)
+On 2026-12-18 Swath 0.6.0 listed public S3 buckets of 0.70 to 1.99 billion current objects anonymously, one run each. A production record of 2026-11-13 covers 35 completed public S3 listings by 0.4.0-rc.2 totaling 50.6 billion objects, with sorted datasets written to GCS using default destination credentials. The AWS S3 destination has fake-only coverage. Credential renewal during a listing remains unqualified. [Hosts, commands, outputs and clocks](listing-runs.md) · [Production record](../internals/measurements.md#spill-at-billion-scale-and-a-spill-cap-too-small-2026-11-13)
 
 On 2026-11-06 the pre-campaign Go build listed a private 5.1-million-object GCS bucket in-region. The JSON API runs took 29.5–32.4 s end to end and the XML API runs 34.4–39.8 s. Java on XML took 49–52 s, including 23–28 s for listing. The Go runs averaged about 16 of 64 requests in flight. The live command was not recorded. [GCS route measurements](../internals/measurements.md#gcs-route-parity)
 

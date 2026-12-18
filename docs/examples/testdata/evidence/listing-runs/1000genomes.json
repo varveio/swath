@@ -4,5 +4,5 @@
   "command": "swath du s3://1000genomes --anonymous --s3-region us-east-1",
   "output": "| **bare `du`, 100x30 terminal (2026-11-16 11:21:13)** | 477,714 | 697 TiB | 3.5 s | 108 MiB | 25 lines, four levels deep |\n",
   "transcript": "docs/internals/measurements.md",
-  "sha256": "590ff69add7fef4e78d23003ce6d0a76c8269bbac17f69a653ee92a99287e11a"
+  "sha256": "6a329e21d08cd830568fbf064491e711cee23e338486cc397d515570cb9e93ad"
 }
