@@ -27,12 +27,13 @@ requests counted by the server (replay, fake or fault proxy). Java is the Java C
 ## Whole public buckets on the 0.6.0 release (2026-12-18)
 
 The runs behind the [measured listing runs](../measurements/listing-runs.md#whole-public-buckets).
-The S3 Listing Study, which Varve maintains, ran Swath 0.6.0 (`4428c7ce12e173acc46a7c6965e776a58f4f7c70`, the
-`v0.6.0` tag) once on each of five public S3 buckets on 2026-12-18, anonymously, one bucket after another from 11:30
-UTC. Each run had one Spot n4-highcpu-64 in GCP us-east1 (64 vCPU, 125 GiB as Swath detected it)
-with a 1,500 GB Hyperdisk Balanced disk, and wrote a sorted Parquet dataset to that disk. The study's record of
-these runs: link pending. Apart from the worker count, the report and the quiet terminal, every setting was at its
-default; the argv was
+On 2026-12-18 the S3 Listing Study, which Varve maintains, completed five anonymous listings of public S3 buckets
+with Swath 0.6.0 (`4428c7ce12e173acc46a7c6965e776a58f4f7c70`, the `v0.6.0` tag), one bucket after another from
+11:30 UTC. Each ran on one Spot n4-highcpu-64 in GCP us-east1, 64 vCPUs with 125.8 GiB of memory as Swath detected
+it (135,063,027,712 bytes), and wrote a sorted Parquet dataset to a 1,500 GB Hyperdisk Balanced disk. The runs set
+anonymous access and the bucket's region explicitly and 2,048 workers; Swath chose the sort buffer, the encoders and
+the spill cap. The command below is the report's normalized `invocation.argv`, with the output paths and the bucket
+replaced; the harness passed the source first, `-o` and separate option values.
 
 ```bash
 swath list --output=OUT --s3-region=REGION --anonymous --workers=2048 --report=OUT.json --no-progress \
@@ -45,38 +46,67 @@ swath list --output=OUT --s3-region=REGION --anonymous --workers=2048 --report=O
 | sentinel-cogs (us-west-2) | 0 | 207.10 | 1,099,953,764 | 1,138,223 (1.03) | 0 / 0 | 134.9 | 66.5 | 5.5 | 6,557,060 | 6,757 | 1,265 / 2,026 | 32.8 GB | 65.6 GB | 494 | 32.9 GB |
 | its-live-data (us-west-2) | 0 | 370.23 | 1,952,292,277 | 2,090,210 (1.07) | 3,283 / 3,272 | 255.8 | 103.9 | 10.2 | 7,747,868 | 11,697 | 1,315 / 2,048 | 36.7 GB | 75.9 GB | 995 | 38.9 GB |
 | usgs-lidar-public (us-west-2) | 0 | 329.05 | 1,985,569,312 | 2,019,027 (1.02) | 0 / 0 | 216.5 | 106.0 | 6.4 | 6,309,260 | 10,277 | 1,331 / 2,048 | 43.9 GB | 88.9 GB | 668 | 45.1 GB |
-| elevation-tiles-prod | pending | | | | | | | | | | | | | | |
+| elevation-tiles-prod (us-east-1) | 0 | 1,537.36 | 10,293,380,300 | 10,385,639 (1.01) | 6 / 0 | 969.4 | 556.1 | 11.4 | 8,871,092 | 47,438 | 1,264 / 2,037 | 187.4 GB | 412.1 GB | 4,124 | 224.5 GB |
 
 Elapsed seconds, peak RSS and CPU seconds (user + system) are the study harness's, from process start to exit; Swath's
-own `timings.wall_ms` is 0.1 to 0.3 s shorter. Everything else is the run report's: objects are
+own `timings.wall_ms` is 0.1 to 0.5 s shorter. Everything else is the run report's: objects are
 `output.rows_committed`, the last listing page is `timings.provider_finished_at` less `timings.started_at`, the tail
 `diagnostics.resources.drain.tail_ns`, publication `timings.publication_ms`; mean active is `mean_active` (active
 ranges, time-weighted) and the peak `inflight.peak_active`. GB are 10^9 bytes. Disk peak is a calculation: free space
 in the report's first history sample less `diagnostics.resources.free_disk_min_bytes`; it holds spill and parts
-together. The dataset is `output.output_bytes`. The harness counted the same rows from the dataset's Parquet metadata.
+together. The dataset is `output.output_bytes`. Each run exited 0 and committed a complete dataset; the harness
+counted the same rows from the dataset's Parquet metadata. A count is the objects observed during that listing.
 
 - **Configuration Swath chose.** 32 encoders at start and 64 after listing, 32 segment workers (`workers_by`
-  `processors`), a 1 GiB sort buffer (`reason` `cap`), and a spill cap of half the free disk (788 GB,
-  `max_by` `disk_half`) that no run approached. `budget_wait_ns` was 0 in every run.
-- **Rows waiting for the writer.** At the peak (`peak_ahead_rows`) 93.9 %, 99.8 %, 92.0 % and 99.8 % of the rows were
-  ahead of the output. Spill peaked at 17.5, 29.8, 18.8 and 22.1 bytes per object; the datasets took 17.5, 29.9,
-  19.9 and 22.7 bytes per object; disk peaked at 34.7, 59.6, 38.9 and 44.8 bytes per object (table order).
+  `processors`), a 1 GiB sort buffer (`reason` `cap`), a 2 GiB reserve (`spill.reserve_bytes`, one 64 MiB part per
+  starting encoder) and a spill cap of half the free space after the reserve (788 GB, `max_by` `disk_half`) that no
+  run approached. `budget_wait_ns` was 0 in every run.
+- **Rows waiting for the writer.** At the peak (`peak_ahead_rows`) 93.9 %, 99.8 %, 92.0 %, 99.8 % and 94.7 % of the rows
+  were ahead of the output. Spill peaked at 17.5, 29.8, 18.8, 22.1 and 18.2 bytes per object; the datasets took 17.5,
+  29.9, 19.9, 22.7 and 21.8 bytes per object; disk peaked at 34.7, 59.6, 38.9, 44.8 and 40.0 bytes per object
+  (table order). This is
+  what the runs used, not what to provision: the [disk-sizing rule](../size-a-run.md#disk-sizing) allows output
+  plus twice peak spill plus the reserve: 100.6 GB for sentinel-cogs and 601.5 GB for elevation-tiles-prod (a
+  calculation). elevation-tiles-prod's spill peaked at 187.4 GB, under a quarter of the 788 GB cap.
 - **Throttling.** On janelia-cosem-datasets all 3,953 throttles were tolerated (`limiter.cuts_suppressed.tolerated`)
   and the limit stayed at 2,048. On its-live-data the limiter cut once (`limiter.decreases` 1), in the last 20 s of
-  listing: the 2 s samples show the limit at 1,434 at 11:51:23 UTC, rising to 1,441 by the last page. No run timed out a
-  request or printed a failure warning.
-- **Time and CPU.** The tail after the last page took 28 to 32 % of the elapsed time. CPU averaged 26.7, 32.6, 31.6
-  and 31.2 of 64 cores. Objects per elapsed second (a calculation) were 5.97, 5.31, 5.27 and 6.03 million.
-  `split.max_depth` was 77, 59, 132 and 61.
-- **Request cost.** The reports' `cost.cost_usd` at the reference rate: 3.62, 5.69, 10.45 and 10.10 USD.
+  listing: the 2 s samples show the limit at 1,434 at 11:51:23 UTC, rising to 1,441 by the last page. The reports
+  count throttles without their response codes. elevation-tiles-prod recorded one request timeout and six retries;
+  no run printed a failure warning.
+- **Time and CPU.** The tail after the last page took 28 to 32 % of the elapsed time, and 36 % on
+  elevation-tiles-prod. CPU averaged 26.7, 32.6, 31.6, 31.2 and 30.9 of 64 cores. Objects per elapsed second (a
+  calculation) were 5.97, 5.31, 5.27, 6.03 and 6.70 million. `split.max_depth` was 77, 59, 132, 61 and 84.
+- **Request cost.** The reports' `cost.cost_usd` at the reference rate: 3.62, 5.69, 10.45, 10.10 and 51.93 USD. They hold
+  no billed total and no tariff for us-west-2.
 
 One run per bucket, cross-cloud, that VM and that hour: an observation, not a rate. No text output, count or
-other machine size ran. The run reports are committed unchanged; each file's SHA-256 matches the digest
+other machine size ran at this scale. The run reports are committed unchanged; each file's SHA-256 matches the digest
 the study's harness recorded for it:
 [janelia-cosem-datasets](../examples/testdata/evidence/listing-runs/live-2026-12-18/janelia-cosem-datasets.report.json),
 [sentinel-cogs](../examples/testdata/evidence/listing-runs/live-2026-12-18/sentinel-cogs.report.json),
 [its-live-data](../examples/testdata/evidence/listing-runs/live-2026-12-18/its-live-data.report.json),
-[usgs-lidar-public](../examples/testdata/evidence/listing-runs/live-2026-12-18/usgs-lidar-public.report.json).
+[usgs-lidar-public](../examples/testdata/evidence/listing-runs/live-2026-12-18/usgs-lidar-public.report.json),
+[elevation-tiles-prod](../examples/testdata/evidence/listing-runs/live-2026-12-18/elevation-tiles-prod.report.json).
+
+### The study's replay runs of 0.6.0 (December 2026)
+
+In December 2026 the same study ran Swath 0.6.0 at 64 workers, writing a TSV file (its `list-tsv` mode), against
+copies of five real public buckets served by its replay server. The figures are as the study's
+[summary](https://github.com/varveio/s3-listing-study/blob/main/RESULTS.md#how-fast-was-each-tool) states them;
+the attempts are in its [detail](https://github.com/varveio/s3-listing-study/blob/main/docs/results-2026-12.md).
+
+| Bucket copy | Keys | Subject vCPUs | Elapsed | Peak memory | The study's qualification |
+|---|---:|---:|---:|---:|---|
+| noaa-nws-fourcastnetgfs-pds | 4.08 million | 2 | 10 s | 1.1 GiB | too short to grade; the server recorded late answers |
+| nara-1950-census | 13.5 million | 8 | 27 s | 2.1 to 2.2 GiB | median of four runs (26.5 to 27.0 s), all too short to grade; one used a 48-vCPU server |
+| real-changesets (no `/` in any key) | 13.9 million | 2 | 36 s | 1.2 GiB | too short to grade |
+| noaa-nbm-grib2-pds | 66.4 million | 8 | 100 s | 2.1 GiB | one run; the server missed its timing check (2 of 131 structure probes late) |
+| aws-public-blockchain | 143 million | 8 | 249 s (244 to 264) | 2.1 GiB | the middle of two calibration runs and one measurement run; one of three planned measurement blocks ran, so the study publishes no median; one calibration used a 48-vCPU server |
+
+The replay server answers every request of one kind after the same fixed delay, with no slow tail and no
+throttling: it is not S3. Most figures are single runs, and the study does not rank tools. It discloses that
+Swath 0.6.0 caps a bounded range's structure probe at two folder levels, a constant its source
+attributes to noaa-nws-fourcastnetgfs-pds.
 
 ## S3-compatible store conformance (`swath-s3check`, 2026-11-30)
 
@@ -2395,7 +2425,10 @@ defaults, with smaller hosts emulated) have one smoke run each and no numbers to
   64-wide ideal, cross-cloud from GCP us-east1 (one run); no live GCS run of the campaign's engine yet.
 - **Throttling.** The limiter starts at `--workers` unless `--limiter-slow-start` (off, unmeasured). Under
   sustained throttling it holds the limit at 1–2 for the whole run ([above](#throttling-through-the-fault-proxy)).
-  It has never met real 503s.
+  It has never met real 503s. *Superseded in part 2026-12-18:* two live S3 listings of the 0.6.0 release met
+  throttling, and on one the limiter reduced concurrency once
+  ([0.6.0 runs](#whole-public-buckets-on-the-060-release-2026-12-18)). The reports do not record the response codes.
+  Sustained throttling from a real service remains unmeasured.
 - **Not built:** versions mode, Azure. *Superseded 2026-11-13: both are built (`--all-versions` for S3, GCS and
   Azure Blob, [all-versions.md](../all-versions.md); Azure Blob in `internal/source/azblob`).*
   Java CLI features deliberately not ported, each with its reason, are in [cli-inventory.md](cli-inventory.md).
@@ -2427,6 +2460,8 @@ defaults, with smaller hosts emulated) have one smoke run each and no numbers to
   listings of up to 29.6 billion objects (that one, and two of 10.3 and 8.4 billion, cancelled after four hours on
   a spill cap too small) are individual runs,
   not a benchmark ([2026-11-13](#spill-at-billion-scale-and-a-spill-cap-too-small-2026-11-13)).
+  *Added 2026-12-18:* the 0.6.0 release listed five public buckets of 0.70 to 10.29 billion objects live, one run
+  each at 2,048 workers ([0.6.0 runs](#whole-public-buckets-on-the-060-release-2026-12-18)).
 - **Local benchmarks.** Cold-cache numbers are guest-cold in a VM and single runs; all trees are synthetic.
 
 ## Skipped or not measured
@@ -2434,7 +2469,8 @@ defaults, with smaller hosts emulated) have one smoke run each and no numbers to
 - Live GCS beyond the one private in-region run above, which measured the port before the engine campaign; the
   campaign's in-region GCS gate (that bucket within 12 s) has not run. GCS's own latency profile.
 - The policy switches on the campaign's engine (the four recordings themselves were rerun, `recordings1`).
-- Throttling against real S3 or GCS; Java under the sustained-throttle fault.
+- Sustained throttling from real S3, and any throttling from real GCS (two live S3 runs met throttling on
+  2026-12-18, [above](#whole-public-buckets-on-the-060-release-2026-12-18)); Java under the sustained-throttle fault.
 - The resume ramp-up after a restart, and the defaults and resume-storm campaigns (smoke only, above).
 - EIO beyond ENOSPC (no fault-injecting filesystem); power-loss ordering.
 - Cold-cache medians of the local walker; `readlink` cost (80 symlinks in `realistic`).

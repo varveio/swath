@@ -1,8 +1,0 @@
-{
-  "date": "2026-12-18",
-  "build": "4428c7ce12e173acc46a7c6965e776a58f4f7c70",
-  "command": "swath list --output=OUT --s3-region=REGION --anonymous --workers=2048 --report=OUT.json --no-progress \\\n  --color=never s3://BUCKET",
-  "output": "| Bucket (region) | Exit | Elapsed s | Objects | HTTP attempts (per 1k) | Retries / throttles | Last listing page s | Tail s | Publication s | Peak RSS KiB | CPU s | Mean active / peak in flight | Spill peak | Disk peak | Parts | Dataset |\n|---|---|---:|---:|---:|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|\n| janelia-cosem-datasets (us-east-1) | 0 | 117.98 | 703,936,946 | 724,380 (1.03) | 3,972 / 3,953 | 79.6 | 36.2 | 2.0 | 5,846,200 | 3,154 | 1,250 / 2,044 | 12.3 GB | 24.4 GB | 189 | 12.3 GB |\n| sentinel-cogs (us-west-2) | 0 | 207.10 | 1,099,953,764 | 1,138,223 (1.03) | 0 / 0 | 134.9 | 66.5 | 5.5 | 6,557,060 | 6,757 | 1,265 / 2,026 | 32.8 GB | 65.6 GB | 494 | 32.9 GB |\n| its-live-data (us-west-2) | 0 | 370.23 | 1,952,292,277 | 2,090,210 (1.07) | 3,283 / 3,272 | 255.8 | 103.9 | 10.2 | 7,747,868 | 11,697 | 1,315 / 2,048 | 36.7 GB | 75.9 GB | 995 | 38.9 GB |\n| usgs-lidar-public (us-west-2) | 0 | 329.05 | 1,985,569,312 | 2,019,027 (1.02) | 0 / 0 | 216.5 | 106.0 | 6.4 | 6,309,260 | 10,277 | 1,331 / 2,048 | 43.9 GB | 88.9 GB | 668 | 45.1 GB |\n| elevation-tiles-prod | pending | | | | | | | | | | | | | | |\n",
-  "transcript": "docs/internals/measurements.md",
-  "sha256": "6a329e21d08cd830568fbf064491e711cee23e338486cc397d515570cb9e93ad"
-}
