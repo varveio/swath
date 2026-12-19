@@ -99,14 +99,20 @@ func tracked(p *bool, on bool, set *bool) pflag.Value {
 
 func s3Defaults() any { return &s3Flagged{} }
 
+// What --s3-region and --s3-profile say, here and where swath import
+// s3-inventory reads an s3:// SOURCE with them.
+const (
+	S3RegionLong   = "Default: AWS_REGION, AWS_DEFAULT_REGION, the profile's, else us-east-1."
+	S3ProfileUsage = "the shared config profile to take credentials and region from"
+	S3ProfileLong  = "Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS)."
+)
+
 // s3Flags registers the S3 flag group beside the shared groups' values;
 // the returned value is filled when the flag set is parsed.
 func s3Flags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
 	o := &s3Flagged{store: registry.Shared[source.Store](shared, StoreGroup), common: registry.Shared[keyrange.Common](shared, EngineGroup)}
-	Define(f, Flag{Name: "s3-region", Familiar: []string{"region"}, Value: Text(&o.Region), Metavar: "NAME", Usage: "the bucket's region",
-		Long: "Default: AWS_REGION, AWS_DEFAULT_REGION, the profile's, else us-east-1."})
-	Define(f, Flag{Name: "s3-profile", Familiar: []string{"profile"}, Value: Text(&o.Profile), Metavar: "NAME", Usage: "the shared config profile to take credentials and region from",
-		Long: "Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS)."})
+	Define(f, Flag{Name: "s3-region", Familiar: []string{"region"}, Value: Text(&o.Region), Metavar: "NAME", Usage: "the bucket's region", Long: S3RegionLong})
+	Define(f, Flag{Name: "s3-profile", Familiar: []string{"profile"}, Value: Text(&o.Profile), Metavar: "NAME", Usage: S3ProfileUsage, Long: S3ProfileLong})
 	Define(f, Flag{Name: "s3-requester-pays", Familiar: []string{"requester-pays", "request-payer"}, Value: Switch(&o.RequestPayer), Usage: "accept the request charges of a requester-pays bucket"})
 	Define(f, Flag{Name: "s3-path-style", Familiar: []string{"path-style", "force-path-style"}, Value: tracked(&o.PathStyle, true, &o.pathStyleSet), Usage: "address the bucket in the path (default with --endpoint-url)"})
 	Define(f, Flag{Name: "no-s3-path-style", Familiar: []string{"no-force-path-style"}, Value: tracked(&o.PathStyle, false, &o.pathStyleSet), Usage: "address the bucket in the host name, also with --endpoint-url"})

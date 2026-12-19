@@ -147,12 +147,16 @@ func hasScheme(path string) bool {
 // one that does not is refused, as is --format with a dataset directory.
 // --columns chooses TSV or JSONL columns: refused with the table and with a
 // dataset, and auto on a terminal is then TSV. --no-header is TSV's, so
-// likewise, and refused with JSONL too.
+// likewise, and refused with JSONL too. --no-sort writes text rows as they
+// are listed (textout.Config.Unordered): refused with a dataset, whose
+// parts are sorted.
 func resolveOutput(o *options, stdoutTTY bool) (*textout.Config, error) {
 	c, err := resolveText(o, stdoutTTY && len(o.columns) == 0 && !o.noHeader)
 	switch {
-	case err != nil || o.countOnly || c == nil && len(o.columns) == 0 && !o.noHeader:
+	case err != nil || o.countOnly || c == nil && len(o.columns) == 0 && !o.noHeader && !o.noSort:
 		return c, err
+	case o.noSort && c == nil:
+		return nil, fmt.Errorf("--no-sort: -o %s is a dataset, whose parts are sorted; rows in no order are text (-o NAME.tsv or NAME.jsonl, or stdout)", registry.Redact(o.out))
 	case o.noHeader && c == nil:
 		return nil, fmt.Errorf("--no-header: -o %s is a dataset directory; the header line is TSV's", registry.Redact(o.out))
 	case o.noHeader && c.Format != textout.TSV:
@@ -162,7 +166,7 @@ func resolveOutput(o *options, stdoutTTY bool) (*textout.Config, error) {
 	case len(o.columns) > 0 && c.Format == textout.Table:
 		return nil, errors.New("--columns: the table's columns are fixed; the columns are chosen for --format tsv or jsonl")
 	}
-	c.Columns, c.NoHeader = o.columns, o.noHeader
+	c.Columns, c.NoHeader, c.Unordered = o.columns, o.noHeader, o.noSort
 	return c, nil
 }
 

@@ -117,11 +117,14 @@ func TestPreflightBucketVersioning(t *testing.T) {
 		versioned, refuse   bool
 		versions501, passes bool
 		want                string
+		objects             bool // ?versions answers an object listing
 	}{
-		{"versioned", true, false, false, true, "Enabled"},
-		{"versioned, versions 501", true, false, true, false, "Enabled"},
-		{"unversioned, versions 501", false, false, true, true, ""},
-		{"status refused", false, true, false, true, ""},
+		{"versioned", true, false, false, true, "Enabled", false},
+		{"versioned, versions 501", true, false, true, false, "Enabled", false},
+		{"unversioned, versions 501", false, false, true, true, "", false},
+		{"versioned, versions an object listing", true, false, false, false, "Enabled", true},
+		{"unversioned, versions an object listing", false, false, false, true, "", true},
+		{"status refused", false, true, false, true, "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv(t, quirks{})
@@ -137,6 +140,9 @@ func TestPreflightBucketVersioning(t *testing.T) {
 					return true
 				case c.versions501 && q.Has("versions"):
 					xmlError(w, 501, "NotImplemented")
+					return true
+				case c.objects && q.Has("versions"):
+					fmt.Fprint(w, "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>")
 					return true
 				}
 				return false

@@ -24,6 +24,92 @@ replay answers instantly otherwise, so it measures coordination and concurrency,
 requests counted by the server (replay, fake or fault proxy). Java is the Java CLI at its defaults
 (concurrency 64, seed `shallow`), version 0.3.3, JDK 25.
 
+## Whole public buckets on the 0.6.0 release (2026-12-18)
+
+The runs behind the [measured listing runs](../measurements/listing-runs.md#whole-public-buckets).
+On 2026-12-18 the S3 Listing Study, which Varve maintains, completed five anonymous listings of public S3 buckets
+with Swath 0.6.0 (`4428c7ce12e173acc46a7c6965e776a58f4f7c70`, the `v0.6.0` tag), one bucket after another from
+11:30 UTC. Each ran on one Spot n4-highcpu-64 in GCP us-east1, 64 vCPUs with 125.8 GiB of memory as Swath detected
+it (135,063,027,712 bytes), and wrote a sorted Parquet dataset to a 1,500 GB Hyperdisk Balanced disk. The runs set
+anonymous access and the bucket's region explicitly and 2,048 workers; Swath chose the sort buffer, the encoders and
+the spill cap. The command below is the report's normalized `invocation.argv`, with the output paths and the bucket
+replaced; the harness passed the source first, `-o` and separate option values. The study's
+[record of these runs](https://github.com/varveio/s3-listing-study/blob/main/receipts/swath-live-scale-20261218/RECORD.md) gives its attempt ids and harness configuration.
+
+```bash
+swath list --output=OUT --s3-region=REGION --anonymous --workers=2048 --report=OUT.json --no-progress \
+  --color=never s3://BUCKET
+```
+
+| Bucket (region) | Exit | Elapsed s | Objects | HTTP attempts (per 1k) | Retries / throttles | Last listing page s | Tail s | Publication s | Peak RSS KiB | CPU s | Mean active / peak in flight | Spill peak | Disk peak | Parts | Dataset |
+|---|---|---:|---:|---:|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|
+| janelia-cosem-datasets (us-east-1) | 0 | 117.98 | 703,936,946 | 724,380 (1.03) | 3,972 / 3,953 | 79.6 | 36.2 | 2.0 | 5,846,200 | 3,154 | 1,250 / 2,044 | 12.3 GB | 24.4 GB | 189 | 12.3 GB |
+| sentinel-cogs (us-west-2) | 0 | 207.10 | 1,099,953,764 | 1,138,223 (1.03) | 0 / 0 | 134.9 | 66.5 | 5.5 | 6,557,060 | 6,757 | 1,265 / 2,026 | 32.8 GB | 65.6 GB | 494 | 32.9 GB |
+| its-live-data (us-west-2) | 0 | 370.23 | 1,952,292,277 | 2,090,210 (1.07) | 3,283 / 3,272 | 255.8 | 103.9 | 10.2 | 7,747,868 | 11,697 | 1,315 / 2,048 | 36.7 GB | 75.9 GB | 995 | 38.9 GB |
+| usgs-lidar-public (us-west-2) | 0 | 329.05 | 1,985,569,312 | 2,019,027 (1.02) | 0 / 0 | 216.5 | 106.0 | 6.4 | 6,309,260 | 10,277 | 1,331 / 2,048 | 43.9 GB | 88.9 GB | 668 | 45.1 GB |
+| elevation-tiles-prod (us-east-1) | 0 | 1,537.36 | 10,293,380,300 | 10,385,639 (1.01) | 6 / 0 | 969.4 | 556.1 | 11.4 | 8,871,092 | 47,438 | 1,264 / 2,037 | 187.4 GB | 412.1 GB | 4,124 | 224.5 GB |
+
+Elapsed seconds, peak RSS and CPU seconds (user + system) are the study harness's, from process start to exit; Swath's
+own `timings.wall_ms` is 0.13 to 0.45 s shorter. Everything else is the run report's: objects are
+`output.rows_committed`, the last listing page is `timings.provider_finished_at` less `timings.started_at`, the tail
+`diagnostics.resources.drain.tail_ns`, publication `timings.publication_ms`; mean active is `mean_active` (active
+ranges, time-weighted) and the peak `inflight.peak_active`. GB are 10^9 bytes. Disk peak is a calculation: free space
+in the report's first history sample less `diagnostics.resources.free_disk_min_bytes`; it holds spill and parts
+together. The study's record takes the free space at start as twice the spill cap, which leaves out the 2 GiB
+reserve, so its drop is 2.1 GB smaller in every run (about 410 GB for elevation-tiles-prod, 412.1 GB here). The dataset is `output.output_bytes`. Each run exited 0 and committed a complete dataset; the harness
+counted the same rows from the dataset's Parquet metadata. A count is the objects observed during that listing.
+
+- **Configuration Swath chose.** 32 encoders at start and 64 after listing, 32 segment workers (`workers_by`
+  `processors`), a 1 GiB sort buffer (`reason` `cap`), a 2 GiB reserve (`spill.reserve_bytes`, one 64 MiB part per
+  starting encoder) and a spill cap of half the free space after the reserve (788 GB, `max_by` `disk_half`) that no
+  run approached. `budget_wait_ns` was 0 in every run.
+- **Rows waiting for the writer.** At the peak (`peak_ahead_rows`) 93.9 %, 99.8 %, 92.0 %, 99.8 % and 94.7 % of the rows
+  were ahead of the output. Spill peaked at 17.5, 29.8, 18.8, 22.1 and 18.2 bytes per object; the datasets took 17.5,
+  29.9, 19.9, 22.7 and 21.8 bytes per object; disk peaked at 34.7, 59.6, 38.9, 44.8 and 40.0 bytes per object
+  (table order). This is
+  what the runs used, not what to provision: the [disk-sizing rule](../size-a-run.md#disk-sizing) allows output
+  plus twice peak spill plus the reserve: 100.6 GB for sentinel-cogs and 601.4 GB for elevation-tiles-prod (a
+  calculation). elevation-tiles-prod's spill peaked at 187.4 GB, under a quarter of the 788 GB cap.
+- **Throttling.** On janelia-cosem-datasets all 3,953 throttles were tolerated (`limiter.cuts_suppressed.tolerated`)
+  and the limit stayed at 2,048. On its-live-data the limiter cut once (`limiter.decreases` 1), in the last 20 s of
+  listing: the 2 s samples show the limit at 1,434 at 11:51:23 UTC, rising to 1,441 by the last page. The reports
+  count throttles without their response codes. elevation-tiles-prod recorded one request timeout and six retries;
+  no run printed a failure warning.
+- **Time and CPU.** The tail after the last page took 28 to 32 % of the elapsed time, and 36 % on
+  elevation-tiles-prod. CPU averaged 26.7, 32.6, 31.6, 31.2 and 30.9 of 64 cores. Objects per elapsed second (a
+  calculation) were 5.97, 5.31, 5.27, 6.03 and 6.70 million. `split.max_depth` was 77, 59, 132, 61 and 84.
+- **Request cost.** The reports' `cost.cost_usd` at the reference rate: 3.62, 5.69, 10.45, 10.10 and 51.93 USD. They hold
+  no billed total and no tariff for us-west-2.
+
+One run per bucket, cross-cloud, that VM and that hour: an observation, not a rate. No text output, count or
+other machine size ran at this scale. The run reports are committed unchanged; each file's SHA-256 matches the digest
+the study's harness recorded for it:
+[janelia-cosem-datasets](../examples/testdata/evidence/listing-runs/live-2026-12-18/janelia-cosem-datasets.report.json),
+[sentinel-cogs](../examples/testdata/evidence/listing-runs/live-2026-12-18/sentinel-cogs.report.json),
+[its-live-data](../examples/testdata/evidence/listing-runs/live-2026-12-18/its-live-data.report.json),
+[usgs-lidar-public](../examples/testdata/evidence/listing-runs/live-2026-12-18/usgs-lidar-public.report.json),
+[elevation-tiles-prod](../examples/testdata/evidence/listing-runs/live-2026-12-18/elevation-tiles-prod.report.json).
+
+### The study's replay runs of 0.6.0 (December 2026)
+
+In December 2026 the same study ran Swath 0.6.0 at 64 workers, writing a TSV file (its `list-tsv` mode), against
+copies of five real public buckets served by its replay server. The figures are as the study's
+[summary](https://github.com/varveio/s3-listing-study/blob/main/RESULTS.md#how-fast-was-each-tool) states them;
+the attempts are in its [detail](https://github.com/varveio/s3-listing-study/blob/main/docs/results-2026-12.md).
+
+| Bucket copy | Keys | Subject vCPUs | Elapsed | Peak memory | The study's qualification |
+|---|---:|---:|---:|---:|---|
+| noaa-nws-fourcastnetgfs-pds | 4.08 million | 2 | 10 s | 1.1 GiB | too short to grade; the server recorded late answers |
+| nara-1950-census | 13.5 million | 8 | 27 s | 2.1 to 2.2 GiB | median of four runs (26.5 to 27.0 s), all too short to grade; one used a 48-vCPU server |
+| real-changesets (no `/` in any key) | 13.9 million | 2 | 36 s | 1.2 GiB | too short to grade |
+| noaa-nbm-grib2-pds | 66.4 million | 8 | 100 s | 2.1 GiB | one run; the server missed its timing check (2 of 131 structure probes late) |
+| aws-public-blockchain | 143 million | 8 | 249 s (244 to 264) | 2.1 GiB | the middle of two calibration runs and one measurement run; one of three planned measurement blocks ran, so the study publishes no median; one calibration used a 48-vCPU server |
+
+The replay server answers every request of one kind after the same fixed delay, with no slow tail and no
+throttling: it is not S3. Most figures are single runs, and the study does not rank tools. It discloses that
+Swath 0.6.0 caps a bounded range's structure probe at two folder levels, a constant its source
+attributes to noaa-nws-fourcastnetgfs-pds.
+
 ## S3-compatible store conformance (`swath-s3check`, 2026-11-30)
 
 The runs of 2026-11-30 behind the published page
@@ -88,6 +174,43 @@ moved from `deviates silent` to `conforms`. The published page cites this run.
 skipped 1 (`long-key-bounds`), 1,950 check requests (1,734 PUTs), 7 preflight, 3,451 cleanup, everything deleted.
 `prefix-invalid-utf8` (`seaweedfs#13348`) moved from `skipped` (500) to `conforms`, and 1,024-byte keys now return
 400 `KeyTooLongError` instead of 503 (`seaweedfs#13347`). The published page cites this run.
+
+**Apache Ozone 2.1.0, 2026-12-18.** The tenth store of `s3check-local.sh`: SCM, OM, one datanode and the S3 gateway
+in one container of the pinned image, replication 1, security off, `LANG=C.utf8` (in the image's POSIX locale the
+OM answers 500 `INVALID_PATH` to a key that is not ASCII; a run so configured skipped `order-unnormalized` and
+`prefix-raw-bytes` for refused fixtures and was stopped). `devel (1bba4c2c80b0)`, started 15:16 UTC, one
+bucket: conforms 18, deviates 4 (`delimiter-start-after`, `token-resume` and `order-random` stop, `conditional-put`
+silent), differs 1 (`key-charset`), skipped 3 (the versions checks), 1,800 check requests (1,689 PUTs), 4
+preflight, 3,374 cleanup, everything deleted; the same verdicts as a run against four containers at 14:02. The
+gateway answers `?versions` 200 with a `<ListBucketResult>`, which the preflight and the cleanup read as a store
+that does not list versions since that commit. The same day `swath` of `80ab45ec` listed 116,813 keys there
+exactly at 1, 8, 64 and 256 workers (3.2, 1.8, 4.8 and 7.8 s; 132 to 852 requests, no retries) and as a folder
+walk (4,345 requests, 7.6 s), and resumed three killed runs to the same 48 parts. The `probe` and `order` sets,
+which hold keys with U+FFFF beside keys with U+1F600, stopped with `invalid page: listing out of order` (range)
+and `delimited listing breaks its folder's structure` (tree), exit 1, nothing written: Ozone lists in UTF-16
+code-unit order. `--all-versions` ended `stuck` (exit 75) after 604 s on a 12-key prefix: the object listing
+sent in place of a versions listing was a parse failure, retried and requeued until the stall timeout. Since
+then `client.ListObjectVersions` reads a well-formed `<ListBucketResult>` as an invalid page, not retried
+(`versionsAnswer`): against the same image the run ended in 1 s, exit 1, 2 requests, `invalid page: the store
+answered ListObjectVersions with an object listing (<ListBucketResult>): it does not list versions`.
+
+**TrueNAS 27.0.0, 2026-12-18.** Not in `s3check-local.yml`: TrueNAS's S3 daemon (`s3d` 0.1.0, a non-free package
+with no public source) serves ZFS datasets only and has no container, so the run needs an install. From a Linux
+host without KVM, `devel (8506a81af0be)`, started 11:50 UTC, against 27.0.0 Community Edition
+(`TrueNAS-27.0.0.iso`, SHA-256 `82654bb3…20ff6a06`) installed in QEMU 8.2.2 under software emulation through the
+installer's JSON-RPC API, with one bucket created over S3 and no versioned bucket (`PutBucketVersioning` is 403
+`NotLicensed` without a license): conforms 19, deviates 2 (both stop: `delimiter-start-after`, `conditional-put`),
+differs 1 (`key-charset`), skipped 4 (`long-key-bounds`, whose 960-byte segments are refused, and the three
+versions checks), 1,844 check requests (1,689 PUTs), 4 preflight, 3,327 cleanup, everything deleted. Its
+expectations would be `key-charset differs`, `delimiter-start-after deviates stop`, `long-key-bounds skipped`,
+`conditional-put deviates stop`; no file is committed, as no job runs it. The published page cites this run. The
+same day `swath` of that commit listed 112,427 keys there exactly at 1, 8, 64 and 256 workers (17.9, 10.6, 31.3
+and 31.3 s; 127 to 467 requests; 4 and 10 timeouts retried at 64 and 256, one emulated server thread) and as a
+folder walk (3,294 requests, 10.1 s); the engine's delimited requests from a start key (`seedLevel` on a resume,
+`probeStructure`) get the bound's own folder back from TrueNAS and drop it, as they keep only folders above the
+bound. ListObjectVersions pages of 100 entries from a `key-marker` at 0, 25, 50 and 90% of 110,926 keys took 39,
+1,042, 2,578 and 5,101 ms, ListObjectsV2 from `start-after` 29, 28, 24 and 23 ms; `--all-versions` took 348 s at
+one worker, 168 s at eight, and stopped `stuck` at 64 (1,383 attempts, 1,280 timeouts).
 
 ## S3-compatible store conformance (`swath-s3check`, 2026-11-29)
 
@@ -957,6 +1080,8 @@ text arm, 996 in the Parquet arm and 1,532 in the count.
   cores. Text output has no counterpart of the Parquet tail's segment workers
   ([#633](https://github.com/varveio/swath/issues/633)).
 - **The count** ran at 6.45 million keys a second.
+- **Bytes per row.** The sorted run's spill came to about 30 bytes per row. Its dataset and the 2026-11-15 NOAA
+  run's took 23 to 30 bytes per object at the default part size.
 
 One run per arm, cross-cloud, that VM and that hour; the object counts increased from each arm to the next,
 consistent with a bucket that grows. Two arms of the same job on a ten-billion-object bucket had not finished
@@ -2339,7 +2464,9 @@ defaults, with smaller hosts emulated) have one smoke run each and no numbers to
   64-wide ideal, cross-cloud from GCP us-east1 (one run); no live GCS run of the campaign's engine yet.
 - **Throttling.** The limiter starts at `--workers` unless `--limiter-slow-start` (off, unmeasured). Under
   sustained throttling it holds the limit at 1–2 for the whole run ([above](#throttling-through-the-fault-proxy)).
-  It has never met real 503s.
+  On 2026-12-18 two live S3 listings of the 0.6.0 release met throttling, and on one the limiter reduced
+  concurrency once ([0.6.0 runs](#whole-public-buckets-on-the-060-release-2026-12-18)). The reports do not record
+  the response codes. Sustained throttling from a real service remains unmeasured.
 - **Not built:** versions mode, Azure. *Superseded 2026-11-13: both are built (`--all-versions` for S3, GCS and
   Azure Blob, [all-versions.md](../all-versions.md); Azure Blob in `internal/source/azblob`).*
   Java CLI features deliberately not ported, each with its reason, are in [cli-inventory.md](cli-inventory.md).
@@ -2371,6 +2498,8 @@ defaults, with smaller hosts emulated) have one smoke run each and no numbers to
   listings of up to 29.6 billion objects (that one, and two of 10.3 and 8.4 billion, cancelled after four hours on
   a spill cap too small) are individual runs,
   not a benchmark ([2026-11-13](#spill-at-billion-scale-and-a-spill-cap-too-small-2026-11-13)).
+  *Added 2026-12-18:* the 0.6.0 release listed five public buckets of 0.70 to 10.29 billion objects live, one run
+  each at 2,048 workers ([0.6.0 runs](#whole-public-buckets-on-the-060-release-2026-12-18)).
 - **Local benchmarks.** Cold-cache numbers are guest-cold in a VM and single runs; all trees are synthetic.
 
 ## Skipped or not measured
@@ -2378,7 +2507,8 @@ defaults, with smaller hosts emulated) have one smoke run each and no numbers to
 - Live GCS beyond the one private in-region run above, which measured the port before the engine campaign; the
   campaign's in-region GCS gate (that bucket within 12 s) has not run. GCS's own latency profile.
 - The policy switches on the campaign's engine (the four recordings themselves were rerun, `recordings1`).
-- Throttling against real S3 or GCS; Java under the sustained-throttle fault.
+- Sustained throttling from real S3, and any throttling from real GCS (two live S3 runs met throttling on
+  2026-12-18, [above](#whole-public-buckets-on-the-060-release-2026-12-18)); Java under the sustained-throttle fault.
 - The resume ramp-up after a restart, and the defaults and resume-storm campaigns (smoke only, above).
 - EIO beyond ENOSPC (no fault-injecting filesystem); power-loss ordering.
 - Cold-cache medians of the local walker; `readlink` cost (80 symlinks in `realistic`).
@@ -2763,6 +2893,97 @@ over the run (`/usr/bin/time -v`) was 147 MB with the index and 97 MB without. `
 excludes the build, read 879 ms with the index and 157 ms without in the first pair, and 201, 179 and 194 ms
 (on, off, on) in three later starts: the 879 ms was a one-off.
 
+## Delimiter listing cost on a census fixture, 2026-12-16
+
+What a burst of delimited listings costs `swath-replay serve`, and what reading the fixture as local files and
+raising `--list-index-max-changes-per-page` change ([the listing index](swath-replay.md)). Same dev VM as above
+(4 vCPU Xeon Platinum 8581C, 7.7 GiB, Linux 7.0, shared with other idle processes), servers built with Go 1.27.5,
+the load client with Go 1.27.4, seekparquet `go` v0.5.0. Fixture: the SeekParquet listing of the NARA 1950 census bucket (13,540,310 keys, 4 parts, 40 row groups,
+13,234 key pages; leaf directories of about 28 keys). Server flags as a replay benchmark runs them:
+`--parquet-connections 64 --max-concurrent-requests 4096 --response-buffer-budget 1073741824`, list index on at
+64 MiB. Arms: `main` at `b61cfc9c7` (the v0.6.0 replay code), *local reads* (this change, default flags), and
+*local reads + dense index* (`--list-index-max-changes-per-page 1000000 --list-index-max-bytes 268435456`).
+
+**The load.** The delimited listings a lister's discovery sends: the root, the 9 top-level prefixes and their
+256 subdirectories, 266 first pages with `delimiter=/`, from a client pinned to its own core over loopback (a
+throwaway Go client, not in the repository). The plain-page control is the same 266 prefixes without the
+delimiter. Cost is the server process's CPU time (`/proc/PID/stat`, user plus system, 10 ms ticks) over a burst
+of all 266 at 64 in flight, divided by 266; rows are `delimiter.skipscan.decoded_key_rows`. Three server
+processes per arm, pinned to three cores, each running three delimited bursts and then three plain ones; the
+table gives the median and range of the nine delimited bursts, and of the plain bursts after each process's
+first (the first is cold):
+
+| Arm | CPU-ms per delimited listing | key rows decoded per listing | CPU-ms per plain page |
+|---|---:|---:|---:|
+| `main` | 2.37 (2.14–2.59) | 6,862 | 0.86 (0.79–0.94) |
+| local reads | 1.24 (1.05–1.43) | 6,862 | 0.92 (0.86–0.98) |
+| local reads + dense index | 0.90 (0.71–0.94) | 1,029 | 0.83 (0.75–0.86) |
+
+**One at a time.** The same 266 listings sent one after another (one in flight) to a server on three cores,
+after one unmeasured pass; time is the server's own, from the start to the end of the page read, as the
+slow-request log reports it (`--slow-request-log-ms 0`), on the server's monotonic clock. Three server processes
+per arm, one pass each; per pass, the sum over the 266 listings and the slowest one:
+
+| Arm | sum, ms | slowest, ms | `1950census/43290879-Ohio/` (1,000 common prefixes), ms |
+|---|---|---|---|
+| `main` | 465, 516, 587 | 22.1, 23.6, 39.2 | 15.9, 22.5, 26.5 |
+| local reads | 226, 240, 283 | 7.1, 6.6, 8.7 | 3.5, 4.5, 5.6 |
+| local reads + dense index | 200, 170, 153 | 4.3, 3.7, 3.7 | 2.1, 1.4, 2.1 |
+
+**Where the time went.** One CPU profile per arm (`SWATH_CPUPROFILE`, Go's default sampling), each of one
+server process on three cores, from after the fixture is opened and the index built through shutdown, over 20
+consecutive bursts of the 266 listings at 64 in flight from the client on the fourth core. On `main`, 45 % of
+samples are under the seekparquet module's `windows.release`, the read-ahead window bookkeeping (`release` →
+`dropLocked` → `coverLocked`), and 29 % in allocating and copying the slice `coverLocked` returns
+(`runtime.moveSliceNoCap` at its return). For every page read ahead, `dropLocked` asks
+`coverLocked` whether a window still holds it, a linear search of the window list (stopping at the first window
+that covers each position) that allocates its result. The store opened the dataset through its own
+descriptor-bounded Source, which the module treats as remote storage, so each delimited listing read ahead every
+key page it predicted. With local reads, 57 % of samples are under key-page decoding (`keyPages.decode`): with
+the default limit of eight directory changes per page this fixture's index keeps 15,956 entries for 13,234
+pages, so a listing one level above the leaves declines each skip (`dense_page`) and decodes pages instead. With
+the dense index (481,339 entries), 37 % of samples are in the index's own anchor search (`listGroup.firstOutside`)
+and 14 % in key-page decoding.
+
+**Bursts against an injected deadline.** `--inject-latency worker_page=86ms,pivot_probe=44ms,structure_probe=50ms`;
+a fresh server for each burst (its first after startup), the 266 listings at 64 and at 256 in flight; late is
+`inject.overrun{structure_probe}`; p99 is the 263rd of the 266 listings' own times in ascending order (one-based
+rank floor(266 × 0.99)) in the slow-request log (`--slow-request-log-ms 0`, every request logged). Three bursts per cell, median and range.
+Three and two cores are the server's alone (the client on the others); four cores are shared with the client.
+
+| Server cores | In flight | Late of 266: `main` | local reads | + dense index | p99 ms: `main` | local reads | + dense index |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 2 | 64 | 23 (13–33) | 27 (26–41) | 0 (0–0) | 149 (84–179) | 77 (73–101) | 2 (2–3) |
+| 2 | 256 | 100 (91–112) | 68 (53–72) | 1 (1–2) | 208 (194–258) | 128 (111–128) | 16 (4–31) |
+| 3 | 64 | 27 (18–64) | 9 (7–10) | 0 (0–0) | 136 (70–227) | 69 (59–74) | 7 (4–23) |
+| 3 | 256 | 61 (50–177) | 56 (54–93) | 1 (0–2) | 253 (173–304) | 111 (105–121) | 21 (5–43) |
+| 4, shared | 64 | 25 (21–71) | 2 (0–19) | 0 (0–0) | 168 (117–207) | 47 (42–88) | 18 (9–25) |
+| 4, shared | 256 | 70 (39–115) | 49 (40–50) | 9 (0–11) | 214 (175–250) | 96 (96–132) | 55 (10–83) |
+
+**Open and memory.** The three server processes per arm of the cost table, on three cores: time from start to a
+healthy `/healthz` (polled every 0.25 s) 0.9–1.2 s on `main`, 0.9–1.4 s with local reads, 1.2–1.7 s with the
+dense index; the build (the `list_index` line's `seconds`) took 0.63–0.79 s, 0.69–1.15 s and 0.80–1.40 s. `VmRSS` at
+healthy: 44 MB, 31–46 MB and 132–138 MB; `VmHWM` after the six bursts: 104–134 MB, 83–103 MB and 172–191 MB. On
+the 143-million-key blockchain fixture above, with local reads, one start per configuration on all four cores,
+the `list_index` line gave: the default limit at 64 MiB, 8,288 entries (1,173,440 bytes) in 12.8 s; a limit of
+1,000,000 at 2 GiB and at 64 MiB, 156,666 entries (32,065,472 bytes) in 12.2 s and 11.9 s. `VmRSS` read once at
+healthy: 133, 201 and 149 MB.
+
+**Answers.** 11,007 requests built from the fixture (each of the 266 prefixes at `max-keys` 1, 7 and 1,000 with
+token walks of up to 20 pages, the prefixes without their trailing slash and cut inside a component,
+`start-after` at a key, at a directory, before and after it, `encoding-type=url`, plain pages, empty results):
+byte-identical between `main` and local reads with the index at its default, off, dense within budget and dense
+past a 64 MiB budget (`budget_exhausted=true`, two row groups unindexed). `bench/replaydiff` with `main` as the
+reference on the FourCast fixture (4,556 cases and walks) finds the same seven differences as `main` against
+itself, which come from the driver's Java-reference expectations, in every arm. These requests met no read
+error; a read error is now answered differently ([the listing index](swath-replay.md)).
+
+**What this does not show.** One shared 4-vCPU VM, one fixture shape (a deep tree of small leaf directories),
+first bursts after startup, and a client on the same VM: the overrun counts move by a factor of two to three
+between repetitions. It says nothing about throughput or wall time of a full listing, about hosts with more
+cores (eight could not be run here), or about fixtures whose directories span key pages, where the default
+index already engages.
+
 ## Go and Java replay servers on converted fixtures (#352), 2026-11-11
 
 The functional comparison of the Go and Java replay servers for #352: the Java server on each Java-era fixture,
@@ -2995,6 +3216,7 @@ progress logs; they are individual runs, not a benchmark.
   ahead of the output (usgs-lidar-public: 1.949 of 1.973 billion; 21 of its 677 parts were published before
   listing ended). Spill peaked at 18 to 22 bytes per row, about the size of the Parquet output.
   `diagnostics.resources.spill.refused` and `diagnostics.resources.budget_wait_ns` were 0 in every run.
+  The record gives no common elapsed time, host configuration or worker count for these listings.
 - **A cap too small.** Three buckets of 29.6, 10.3 and 8.4 billion objects on a 100 GiB disk (a 91 GiB spill
   cap) at 2,048 workers fell from about 7,000 requests a second to about 10 once the cap filled. After the cap,
   rows listed per second equalled rows written per second, at about 8,000 to 12,000: one range paged serially.

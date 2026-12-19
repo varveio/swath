@@ -85,6 +85,10 @@ type Metadata struct {
 	// every key of a range that is UnreadTruncated. Nil when the manifest
 	// has none.
 	RefreshedRanges []RefreshedRange
+	// Origin is extensions.swath.origin, as written: what a dataset no
+	// listing made was converted from. Its members depend on its kind
+	// (OriginKind; docs/format/swath-metadata.md). Nil for a listing.
+	Origin json.RawMessage
 	// InitialManifestSHA256 is extensions.swath.initial_manifest_sha256:
 	// the lowercase hex SHA-256 of the bytes of the dataset's manifest.json,
 	// the listing as first written, which every later snapshot carries
@@ -429,6 +433,7 @@ func ParseMetadata(m seekparquet.Metadata) (Metadata, error) {
 		RootDirectory         *RootDirectory   `json:"root_directory"`
 		RefreshedRanges       []RefreshedRange `json:"refreshed_ranges"`
 		InitialManifestSHA256 *string          `json:"initial_manifest_sha256"`
+		Origin                json.RawMessage  `json:"origin"`
 	}
 	if err := json.Unmarshal(raw, &x); err != nil {
 		return Metadata{}, &SemanticError{Kind: KindMetadata, Err: err}
@@ -444,8 +449,28 @@ func ParseMetadata(m seekparquet.Metadata) (Metadata, error) {
 	out.Collected, out.Filesystem, out.WrittenBy = x.Collected, x.Filesystem, x.WrittenBy
 	out.RefreshedRanges, out.InitialManifestSHA256 = x.RefreshedRanges, x.InitialManifestSHA256
 	out.RootDirectory = x.RootDirectory
+	out.Origin = x.Origin
 	return out, nil
 }
+
+// OriginKind is the kind of what the dataset was imported from:
+// OriginS3Inventory or a kind this reader does not know.
+// Empty for a dataset a listing made, and for an origin without a kind.
+func (m Metadata) OriginKind() string {
+	var o struct {
+		Kind string `json:"kind"`
+	}
+	if json.Unmarshal(m.Origin, &o) != nil {
+		return ""
+	}
+	return o.Kind
+}
+
+// Origin kinds swath import writes: each is the command word of the kind
+// (swath import s3-inventory), which the importer takes from here.
+const (
+	OriginS3Inventory = "s3-inventory"
+)
 
 // checkRefreshed refuses refreshed ranges a reader cannot date answers
 // by: a range without both keys and both times, an empty or reversed

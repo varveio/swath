@@ -78,9 +78,10 @@ func seedFrom(cfg Config, src registry.Source) (*Prior, error) {
 	var side cutsFile
 	if fi.IsDir() {
 		// Without its cut file, a run that orders its rows plans its tiles
-		// from the whole page index as it goes; a dry run (order.Count,
-		// which takes no plan) tiles at once from cuts sampled from it.
-		pr, side, err = datasetPrior(path, src.Locator(), !dryRun(cfg), true)
+		// from the whole page index as it goes; an unordered one
+		// (order.Count, which takes no plan) tiles at once from cuts
+		// sampled from it.
+		pr, side, err = datasetPrior(path, src.Locator(), !unordered(cfg), true)
 	} else {
 		pr, err = cutFilePrior(path)
 	}
@@ -92,7 +93,7 @@ func seedFrom(cfg Config, src registry.Source) (*Prior, error) {
 		// The engine refused the cut file's cuts (a key it cannot list, as
 		// the dataset's own keys can): its page index is read instead.
 		side = cutsFile{state: "refused", refused: err.Error()}
-		if pr, _, err = datasetPrior(path, src.Locator(), !dryRun(cfg), false); err != nil {
+		if pr, _, err = datasetPrior(path, src.Locator(), !unordered(cfg), false); err != nil {
 			return nil, bad("%v", err)
 		}
 		err = seeded.SeedFrom(pr)
@@ -238,6 +239,23 @@ func datasetPrior(dir string, loc source.Locator, stream, cuts bool) (*source.Pr
 		cut(string(m.Parts[n-1].MaxKey))
 	}
 	return pr, side, nil
+}
+
+// DatasetCuts reads a committed dataset's key distribution as --seed-from
+// reads it, for a dataset that must have listed loc's source (its kind and
+// container): counted cuts, its own cut file's when it holds one
+// (datasetCuts), else about priorCuts cuts of equal rows from its key page
+// index. cutsFile is how the cut file was taken: "read", "absent" or
+// "refused".
+func DatasetCuts(dir string, loc source.Locator) (cuts []source.Cut, cutsFile string, err error) {
+	pr, side, err := datasetPrior(dir, loc, false, true)
+	if err != nil {
+		return nil, "", err
+	}
+	if side.state == "" {
+		side.state = "absent"
+	}
+	return pr.Cuts, side.state, nil
 }
 
 // datasetCuts reads the cut file a dataset holds (dataset.CutsName) as

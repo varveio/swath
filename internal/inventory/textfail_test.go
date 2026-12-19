@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/textout"
 )
@@ -100,5 +102,33 @@ func TestTextCompressorFailureStopsListing(t *testing.T) {
 	}
 	if d := time.Since(start); d > 10*time.Second {
 		t.Fatalf("the failure stopped the run after %v", d)
+	}
+}
+
+// TestTextUnreconciledKeepsThePreviousFile: a provider that reports three
+// rows and emits two. The run fails with an invariant error and the
+// destination still holds the previous file; before, the commit renamed
+// the new file over it and only then did the counts reconcile.
+func TestTextUnreconciledKeepsThePreviousFile(t *testing.T) {
+	scriptMu.Lock()
+	scriptNext = &scripted{keys: []string{"a", "b"}, chunk: 1, extra: 1}
+	scriptMu.Unlock()
+	out := filepath.Join(t.TempDir(), "keys.tsv")
+	const previous = "previous\n"
+	if err := os.WriteFile(out, []byte(previous), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Run(context.Background(), Config{Source: SourceConfig{URI: "scripted://x"},
+		Output: OutputConfig{Text: &textout.Config{Path: out, Format: textout.TSV}},
+		Limits: Limits{Workers: 4, RowBudget: 64 << 20}})
+	var ie *dataset.InvariantError
+	if !errors.As(err, &ie) {
+		t.Fatalf("err %v, want an invariant error", err)
+	}
+	if b, err := os.ReadFile(out); err != nil || string(b) != previous {
+		t.Fatalf("destination %q (%v), want the previous file's %q", b, err, previous)
+	}
+	if m, _ := filepath.Glob(filepath.Join(filepath.Dir(out), ".keys.tsv.*")); len(m) != 0 {
+		t.Fatalf("pending files left: %q", m)
 	}
 }

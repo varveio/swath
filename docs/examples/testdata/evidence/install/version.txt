@@ -1,2 +1,0 @@
-swath 0.5.0 (21f6da03c83031838a4c3ab2a21a1d5280a226d4)
-https://varve.io/swath

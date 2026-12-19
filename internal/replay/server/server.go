@@ -89,6 +89,10 @@ type Config struct {
 	// hierarchical namespace (x-ms-is-hns-enabled: true) instead of a flat
 	// account.
 	AzureHNS bool
+	// HeadObject serves HEAD on the S3 route (serveHead): HeadObject from
+	// the fixture and HeadBucket. Off, a HEAD is 405 MethodNotAllowed, as
+	// every method but GET.
+	HeadObject bool
 }
 
 // Validate checks the bounds the server relies on (not the store, which is
@@ -178,6 +182,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	for _, sh := range latency.Shapes {
 		s.reg.Get(metrics.RequestLatency, sh.String())
+	}
+	if cfg.HeadObject {
+		s.initHeadMeters()
 	}
 	s.reg.Get(metrics.ServingPath, servingPathTag(cfg.ServingMode))
 	for _, r := range output.Reasons {

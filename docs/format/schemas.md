@@ -26,6 +26,12 @@ Each `key` is required. Other columns are nullable unless marked required. Every
 every declared column as a top-level, non-repeated field. Look up columns by name and ignore unknown
 columns wherever they occur.
 
+A live S3 listing stores each key as the store returned it, URL-decoded when the answer says `EncodingType`
+`url`, without checking that it is UTF-8. AWS S3 keys are UTF-8. A key from another store that is not would be
+written into a part that SeekParquet's profile-level validation refuses. `swath import s3-inventory` refuses
+such a key. A listing that writes a dataset fails when a key longer than its schema's bound reaches the
+writer, and an import refuses one; text output has no such bound.
+
 | Type below | Physical and logical Parquet type |
 |---|---|
 | STRING | `BYTE_ARRAY (STRING)`, UTF-8 |

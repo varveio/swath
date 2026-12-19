@@ -305,7 +305,7 @@ func streamed(path string) bool {
 
 // writeStream writes r to path, opened as it is, in ReplaceJSON's
 // encoding.
-func writeStream(path string, r inventory.Report) error {
+func writeStream(path string, r any) error {
 	b, err := dataset.EncodeJSON(r)
 	if err != nil {
 		return err
@@ -365,9 +365,10 @@ var errText = errors.New("text output (table, tsv, jsonl) is not resumable: it k
 // usageError is a malformed command line.
 type usageError struct{ error }
 
-// dispatch runs one command: list (ls), du, resume, show, diag list or
-// diag count, help or version. The global flags (globalFlags) may come
-// before the command word; they are handed to the command after it.
+// dispatch runs one command: list (ls), du, resume, show, import KIND,
+// diag list or diag count, help or version. The global flags
+// (globalFlags) may come before the command word; they are handed to the
+// command after it.
 func dispatch(ctx context.Context, args []string, stdout io.Writer) error {
 	g := pflag.NewFlagSet("swath", pflag.ContinueOnError)
 	g.SetInterspersed(false)
@@ -434,6 +435,20 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer) error {
 		return resume(ctx, with(rest), stdout)
 	case "show":
 		return show(with(rest), stdout)
+	case "import":
+		word := ""
+		if len(rest) > 0 {
+			word = rest[0]
+		}
+		if word == "-h" || word == "--help" {
+			importUsage(stdout, styleFor(stdout, t.color, word == "--help"))
+			return pflag.ErrHelp
+		}
+		k, err := importKind(word)
+		if err != nil {
+			return err
+		}
+		return runImport(ctx, k, with(rest[1:]), stdout)
 	case "completion":
 		return completion(with(rest), stdout)
 	case "version":
@@ -537,6 +552,7 @@ type options struct {
 	format                 string
 	columns                []string        // --columns
 	noHeader               bool            // --no-header
+	noSort                 bool            // --no-sort: text rows as they are listed (textout.Config.Unordered)
 	text                   *textout.Config // resolved: a text run's destination
 	held                   bool            // a held directory is listed: a local -o is made absolute once
 	localSources           []string        // resolved candidate local sources, including extra operands
@@ -975,6 +991,11 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 		for _, n := range partFlags {
 			if f.Changed(n) {
 				return o, "", usageError{fmt.Errorf("--%s shapes a dataset's Parquet parts; text rows have none (a dataset is -o DIR)", n)}
+			}
+		}
+		for _, n := range sortFlags {
+			if text.Unordered && f.Changed(n) {
+				return o, "", usageError{fmt.Errorf("--%s shapes the sort, and --no-sort holds no row to sort", n)}
 			}
 		}
 		if rows := text.Path == "" && stdoutTerminal(); rows && o.term.progressForced() {

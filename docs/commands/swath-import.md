@@ -1,0 +1,115 @@
+# swath import
+
+`swath import` converts a store's own record of its keys, such as an AWS S3 Inventory report, into a Swath
+dataset, without listing the store. Experimental.
+
+## Synopsis
+
+<!-- synopsis:begin -->
+```text
+swath import KIND SOURCE -o OUT [OPTIONS]
+```
+<!-- synopsis:end -->
+
+## Description
+
+KIND names what SOURCE is: `swath import` never guesses it, and hands SOURCE to the kind, which checks it.
+Each kind writes the dataset a listing would, with a `cuts.txt` that `swath list --seed-from` takes, and takes
+the [options](#options) below and its own; a flag of another kind is an unknown flag. In every kind `--prefix`
+imports only the keys under it, recorded as the dataset's scope.
+
+The manifest records the source as complete for its scope, with no listing time, and under `origin` what it
+was made from, its `kind` the KIND ([The dataset format](../dataset.md#the-swath-extension)). The `--report`
+file names the KIND in its `kind` member too.
+
+## Kinds
+
+| KIND | SOURCE | Reference |
+|---|---|---|
+| `s3-inventory` | an AWS S3 Inventory report's `manifest.json` or its directory, local or `s3://BUCKET/PATH` | [`swath import s3-inventory`](swath-import-s3-inventory.md) |
+
+## Destinations
+
+The output is a local directory, owned as `swath list -o` owns it, or a bucket prefix with no manifest. Only
+`--overwrite` replaces a local dataset (readable until the new one commits) or an interrupted import's remains.
+
+## Options
+
+Every kind takes these; each kind's page lists them with its own.
+
+<!-- flags:begin -->
+### Output
+
+- <a id="option-output"></a>[`-o, --output PATH`](#option-output)\
+  the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)
+
+- <a id="option-overwrite"></a>[`--overwrite`](#option-overwrite)\
+  replace a previous dataset in a local -o
+
+- <a id="option-prefix"></a>[`--prefix PREFIX`](#option-prefix)\
+  only the keys under PREFIX (default: everything the source holds)
+
+### Output store
+
+- <a id="option-output-azure-sas-token"></a>[`--output-azure-sas-token TOKEN`](#option-output-azure-sas-token)\
+  a shared access signature for an Azure -o
+
+- <a id="option-output-endpoint-url"></a>[`--output-endpoint-url URL`](#option-output-endpoint-url)\
+  the endpoint of a bucket -o (default: the provider's)
+
+- <a id="option-output-gcs-credentials-file"></a>[`--output-gcs-credentials-file FILE`](#option-output-gcs-credentials-file)\
+  credentials for a GCS -o (default: Application Default Credentials)
+
+- <a id="option-output-s3-profile"></a>[`--output-s3-profile NAME`](#option-output-s3-profile)\
+  the shared config profile an S3 -o takes credentials (and region) from
+
+- <a id="option-output-s3-region"></a>[`--output-s3-region NAME`](#option-output-s3-region)\
+  the region of an S3 -o
+
+### Performance
+
+- <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
+  the encoded size a part is cut at (default `64MiB`)
+
+- <a id="option-scratch"></a>[`--scratch DIR`](#option-scratch)\
+  where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
+
+- <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
+  goroutines reading, sorting and encoding at once (default: one per CPU)
+
+### Reporting
+
+- <a id="option-report"></a>[`--report FILE`](#option-report)\
+  write the import's JSON report to FILE (- for stdout)
+
+<!-- flags:end -->
+
+`swath import` also takes `-v`, `-q`, `--color` and `--log-format` ([swath(1)](swath.md#options)).
+
+## Examples
+
+An S3 Inventory report on local disk:
+
+<!-- import-kinds:begin -->
+```sh
+swath import s3-inventory ./inventory/manifest.json -o bucket-inventory
+```
+<!-- import-kinds:end -->
+
+## Exit status
+
+0 when the dataset is committed; 1 when the import failed; 2 for a usage error: a missing or unknown KIND, a
+malformed command line, or one the kind refuses (its own flags missing, conflicting or malformed, or a SOURCE of
+a form it does not read). A usage error writes no report.
+
+An import that fails before it commits leaves no dataset at the destination: what it staged, spooled or
+encoded is removed, and a dataset it was to replace is left as it was. One that fails while it moves its parts
+into a new local dataset's `data/` can leave them there: the output is then an interrupted import's, which
+only `--overwrite` replaces. The `--report` file is written last, after the commit, and also when the import
+fails (a usage error aside). So a failed import can still write its report, and a report that cannot be
+written exits 1 though the dataset is committed.
+
+## See also
+
+[`swath import s3-inventory`](swath-import-s3-inventory.md),
+[`swath list`](swath-list.md), [`swath show`](swath-show.md), [The Swath dataset format](../dataset.md)

@@ -84,7 +84,7 @@ func Totals[P any](t *totals.Tally, s *schema.Schema[P], vers *schema.Versions[P
 	if opt.View {
 		return viewSink[P]{k, ordered, next}, nil
 	}
-	return observed(k.Write, next), nil
+	return observed(k.Write, nil, next), nil
 }
 
 // viewSink is a totalsSink whose tally builds the view: it takes rows in

@@ -1,7 +1,7 @@
 # swath-replay (Go)
 
-`swath-replay` serves a recorded listing back through the S3 `ListObjectsV2` API, so a lister can be tested
-and benchmarked against a real bucket's shape without the bucket; with `--protocols` it also serves the Cloud
+`swath-replay` serves a recorded listing back through the S3 `ListObjectsV2` API (and, with `--head-object`,
+`HeadObject`), so a lister can be tested and benchmarked against a real bucket's shape without the bucket; with `--protocols` it also serves the Cloud
 Storage JSON API's `objects.list` and Azure Blob's flat `List Blobs` from the same recording. It is a
 contributor tool, built from the same module as `swath`, a separate binary (`cmd/swath-replay`).
 [replay.md](replay.md) says how it is built and which tests hold its answers;
@@ -11,9 +11,9 @@ ported from.
 It is not an object store: no object data, no writes, no authentication, path-style addressing only, current
 objects only.
 
-From 0.5.0, download the binary from the `swath-tools-VERSION-OS-ARCH.tar.gz` release archive
+Download the binary from the `swath-tools_OS_ARCH.tar.gz` release archive
 (`.zip` on Windows), beside `swath-s3check` and their legal files. The `swath` archive holds only the
-lister. In 0.4.0, `swath-replay` is in the `swath` archive. See [Install](../guide/verify-a-download.md#verify-the-download)
+lister. See [Install](../guide/verify-a-download.md#verify-the-download)
 for checksums, signatures and provenance, or use the existing
 [`ghcr.io/varveio/swath-replay` image](#container-image).
 
@@ -76,7 +76,8 @@ word.
 | `--prefetch-window-rows` | `12500` | the rows a walk's window cache fill ramps to (below); `0` turns the cache off |
 | `--prefetch-max-windows` | `192` | the windows the cache holds, at most this many times `--prefetch-window-rows` rows; `0` turns it off |
 | `--list-index` | `true` | build the `/` listing index of a SeekParquet dataset at startup (below); `false` serves without it. A Java-era fixture or a key list has none |
-| `--list-index-max-bytes` | 64 MiB | the memory the listing index retains at most (the seekparquet module's default); row groups past it are listed without it |
+| `--list-index-max-bytes` | 64 MiB | the listing index's budget (the seekparquet module's default): an accounting limit on the data the index retains, not a ceiling on the server's memory; the build stops at the first row group past it, and later row groups are listed without the index |
+| `--list-index-max-changes-per-page` | `8` | the most directory changes a key page may hold and have them indexed (the seekparquet module's default); a denser page is decoded when a listing crosses it. Raise it, with `--list-index-max-bytes`, for a tree of many small directories (below) |
 | `--inject-latency SPEC` | off | target latency by request shape (below) |
 | `--latency-jitter F` | `0` | jitter fraction in [0, 1), drawn from the request so a repeated request gets the same delay |
 | `--latency-scale N` | `1` | divide every injected delay by N (compressed time); needs `--inject-latency` |
@@ -91,6 +92,7 @@ word.
 | `--azure-account` | `replay` | the Azure route's account path segment (3 to 24 lower-case letters and digits); refused without `azure` |
 | `--azure-hns` | off | Get Account Information reports a hierarchical-namespace account (`x-ms-is-hns-enabled: true`) instead of a flat one; refused without `azure` |
 | `--advertised-host` | `--host` | the host the Azure `ServiceEndpoint` and `native_endpoints` name; required for a wildcard bind with `azure` |
+| `--head-object` | off | answer `HEAD` on the S3 route: HeadObject from the fixture and HeadBucket ([below](#head-requests)); needs `s3` in `--protocols`, and with `--inject-latency` a profile that names `head_object`. Off, a `HEAD` is `405`, as in earlier releases |
 
 The durations take `500ms`, `10s` or ISO-8601 (`PT10S`). A bad value is a usage error (exit 2) naming the
 flag; a fixture that cannot be opened exits 1.
@@ -99,22 +101,54 @@ flag; a fixture that cannot be opened exits 1.
 without an index it decodes the key page it lands on, and often the page before, for every prefix it emits: a
 page of 1,000 common prefixes over directories that each span several key pages decodes 1,000 or more key pages.
 Over a SeekParquet dataset, `serve` first builds the seekparquet module's list boundary index
-(`Dataset.BuildListIndex`): every key page is decoded once, up to `GOMAXPROCS` (at most 8) row groups at a time,
+(`Dataset.BuildListIndex`): a complete build decodes every key page once, up to `GOMAXPROCS` (at most 8) row groups at a time,
 recording where each run of keys under one directory starts, within the `--list-index-max-bytes` budget. A
 delimited listing then skips a directory through the index and decodes a handful of key pages per page of
-prefixes. The entries are the same with or without it. Row groups past the budget, pages with more than eight
-directory changes, and runs whose end the index cannot pin exactly are read as before, each counted by reason in
-`delimiter.index.declines`. A build that fails is reported and the server serves without the index; the build's
-time is not in `index.load.latency`. After the startup line, unchanged and still the first `key=value` line,
+prefixes. The entries are the same with or without it. Row groups the index omits, pages with more directory
+changes than `--list-index-max-changes-per-page` (eight by default), and runs whose end the index cannot pin
+exactly are read as before; a skip the index declines is counted by reason in `delimiter.index.declines` while
+the index holds at least one row group. A build that fails is reported and the server serves without the index;
+the build's time is not in `index.load.latency`. After the startup line, unchanged and still the first
+`key=value` line,
 `serve` prints one line with the build's outcome (`state` is `built`, `off`, `unsupported` for a fixture that is
 not a SeekParquet dataset, or `failed`, followed by `error="..."`; `has_index` is whether any row group was
 indexed), for example:
 
 ```
-swath_replay list_index state=built max_bytes=67108864 workers=4 groups_indexed=371 groups_skipped=0 groups_failed=0 parts_failed=0 pages=139818 entries=8288 bytes=1173440 budget_exhausted=false has_index=true seconds=9.391
+swath_replay list_index state=built max_bytes=67108864 workers=4 max_changes_per_page=8 groups_indexed=371 groups_skipped=0 groups_failed=0 parts_failed=0 pages=139818 entries=8288 bytes=1173440 budget_exhausted=false has_index=true seconds=9.391
 ```
 
 [measurements.md](measurements.md#listing-index-on-a-wide-prefix-2026-11-10) has its effect on a wide prefix.
+
+The page limit decides where the index helps. The build counts, in each key page, how often the directory of a
+key (its bytes up to the last `/`) differs from the key before it; a page with more changes than the limit keeps
+a single marker, and a skip whose interval holds a marker declines (`dense_page`) and decodes pages. Small leaf
+directories tend to make dense pages: on the NARA 1950 census listing (13.5 million keys, about 28 keys a leaf
+directory, 1,024-key pages) the default limit keeps 15,956 entries for 13,234 pages, and a listing one level
+above the leaves (the subdirectories of one state) declines nearly every skip. Raising the limit records every
+directory change, an entry per directory run. On that fixture a limit of 1,000,000 kept 481,339 entries and the
+build reported `bytes=67124672`, over the default 64 MiB budget; the measured runs used a 256 MiB budget. There
+the build took 0.80–1.40 s against 0.69–1.15 s with the default limit, resident memory after open was 132–138 MB
+against 31–46 MB, and those listings were cheaper
+([measurements.md](measurements.md#delimiter-listing-cost-on-a-census-fixture-2026-12-16)). On a 143-million-key
+blockchain listing, whose directories are wide, the same limit kept 156,666 entries (`bytes=32065472`). A flat
+listing, or one whose directories each span several pages, gains nothing from raising the limit.
+
+The budget is checked a row group at a time, in dataset order, and the build stops at the first group that
+does not fit: the `list_index` line then says `budget_exhausted=true`, every later group is unindexed, and on a
+large fixture a raised limit with too small a budget can leave the end of the key space unindexed where the
+default limit would have covered it. `bytes` is then what the admitted groups were charged, not what the whole
+index would need, and `groups_skipped` is a lower bound on the groups left unindexed. When no group fits
+(`has_index=false`), listings are read as without the index and count no declines; when some do, a skip into an
+omitted group counts a `missing_group` decline (`store` `TestListIndexBudgetExhausted`).
+
+A fixture is read as local files: the store opens the dataset without the module's speculative reads (it
+reads every other Source as remote storage and fetches a listing's next key pages ahead of the scan), so a
+key page is read when it is decoded. One consequence differs from releases up to 0.6.0: there, a failed
+read-ahead was discarded and the bytes read again when the listing needed them, so a read error that did not
+recur was absorbed; now a fixture read error fails the request it occurs in, `500 InternalError` (`internal`),
+and the next request reads again (`store` `TestAFixtureReadErrorFailsItsRequest`). A persistent read error
+fails the request either way.
 
 When both ports are bound the server prints one line to stderr, `key=value` pairs in a fixed order:
 
@@ -191,7 +225,8 @@ ignored; an escaped spelling is another bucket). Keys are bytes in unsigned byte
   negative `max-keys` `maxKeys` and a `start-after` `key-marker`. `404 NoSuchBucket` carries `BucketName` (the
   path's first segment, percent-decoded; none for the root). `405 MethodNotAllowed` (anything but GET) carries
   `Method` and `ResourceType` `BUCKET`, with S3's message "The specified method is not allowed against this
-  resource."; live S3 itself answers an anonymous POST, PUT or DELETE with other codes. Error text is escaped
+  resource."; live S3 itself answers an anonymous POST, PUT or DELETE with other codes. Without `--head-object`
+  a `HEAD` is this `405` too, its body omitted. Error text is escaped
   as S3 escapes it: `&`, `<` and `>` as entities, quotation marks and apostrophes as they are, a C0 control
   character other than TAB, LF and CR as a decimal reference (`&#0;`, `&#1;`). The `list-type` refusal is the
   replay's own (S3 serves ListObjects V1) in that form: `ArgumentName` `list-type` and the value when present.
@@ -225,6 +260,46 @@ has no room for that. The response is then rendered into chunks sized from the p
 charged before it is allocated; rendering stops at the first byte past `--max-response-bytes`
 (`response_too_large`) or past the budget. The unused reservation goes back before any injected delay, and the
 chunks are held until the response is written.
+
+### HEAD requests
+
+`--head-object` is for listers that ask about single objects while they list: one sends `HeadObject` on each
+key it splits a range at, another after an empty page under a prefix. It is off by default, so a server
+started as before answers every request as before (`HEAD` included, `405`), and its startup line and metrics
+payload are unchanged; on, the startup line ends with `head_object=on` and the payload's `serving` holds
+`"head_object":true`. On:
+
+- `HEAD /{bucket}/{key}` answers from the fixture's row for the key, exactly: `200` with the fields the S3
+  route lists for the item, as the S3 rows of
+  [Item fields by route and recording schema](#item-fields-by-route-and-recording-schema) give them:
+  `Content-Length` from `Size`, `ETag` from `ETag` in quotation marks (for an S3-shaped recording, none when the
+  fixture's ETag is null), `Last-Modified` from `LastModified` in HTTP form to the second, and
+  `x-amz-storage-class` from `StorageClass` when there is one other than `STANDARD`; and `Accept-Ranges: bytes`.
+  It sends no `Content-Type`. The key is the path after the bucket's slash, percent-decoded. A key the fixture
+  does not hold, a directory prefix of keys included, is `404 NoSuchKey` with no body.
+- Not read: the query (`versionId`, `partNumber` and the rest; the replay holds one version of each object and
+  no parts), `Range`, and the conditional headers (`If-Match`, `If-None-Match`, `If-Modified-Since`,
+  `If-Unmodified-Since`). Where S3 would answer `206`, `304`, `412` or `416`, the replay answers the object's
+  `200` (`server` `TestHeadObjectIgnoresRangesConditionsAndVersions`).
+- Not addressable: a key whose path needs an encoded `/`, `%`, control character or `\`, or holds an empty
+  segment (`a//b`): such a target is refused with `400` before the route, as for every request, though S3
+  serves it.
+- `HEAD /{bucket}` (or `/{bucket}/`, whatever the query) is HeadBucket: `200`, no body, `Content-Type:
+  application/xml`. No `x-amz-bucket-region` is sent: the replay knows no region. Another bucket is
+  `404 NoSuchBucket` with no body, as for a listing.
+- A `HEAD` takes an execution slot as a listing does, but no response permit or budget: its answer has no
+  body. The object is a bounded point lookup in the fixture (a seek to the key and a read of at most one row
+  with its values), made outside the window cache, so a burst of `HEAD`s neither fills windows nor evicts a
+  walk's.
+- An object `HEAD` is a request shape of its own, `head_object`: its own cost is in
+  `request.latency{shape=head_object}`, its overruns in `inject.overrun{shape=head_object}` and the delay it
+  waited in `head.delay`. It is not counted in the listing shapes' `request.latency`, in `protocol.objects`,
+  `.prefixes` or `.encoded.bytes`, or in `request.stage.latency`. Its fixture read is counted in the store's
+  meters, as every read is. `head.requests{target,result}` counts the `HEAD`s answered found or not found;
+  failed and interrupted `HEAD`s are not counted in it. With `--inject-latency` the profile
+  must name `head_object` (below): the captures that give the listing shapes their deadlines hold no `HEAD`
+  timing, so the server does not choose one, neither a listing shape's nor none, and starting without it is a
+  usage error; `head_object=0ms` states that a `HEAD` gets no delay. HeadBucket takes no delay.
 
 ## The window cache
 
@@ -387,7 +462,9 @@ swath-replay serve ... --inject-latency prod-commoncrawl --latency-scale 50
 ```
 
 A request with a delimiter is a `structure_probe`, a delimiter-free request with `max-keys` at most 1 a
-`pivot_probe`, anything else a `worker_page` (aliases `structure`, `pivot`, `page`). A delay is `223ms`, `6.9s`
+`pivot_probe`, anything else a `worker_page` (aliases `structure`, `pivot`, `page`); a `HEAD` of an object
+served with `--head-object` is a `head_object` (alias `head`), which a profile must name when that flag is on
+and may not name without it. A delay is `223ms`, `6.9s`
 or a bare millisecond count; `+55ms/cp` (structure probes only) adds a term per common prefix returned. An
 unlisted shape gets none. The number before `ms` or `s` is a decimal or hexadecimal floating-point number with
 an optional `d` or `f` suffix (`1.5e3ms`, `2dms`, `0x1p0s`), the replay wire contract's grammar (`latency`
@@ -450,7 +527,8 @@ meters: read the process from `/proc` and its limits from `/runtime-attestation`
 | Meter | Published | Meaning |
 |---|---|---|
 | `http.requests`, `http.errors`, `http.request.latency` | from startup | every answer on the serving port; `errors` the 5xx. The latency runs from arrival to the start of the write. The bench scripts sum `http.requests` `count` |
-| `request.latency{shape}` | from startup | the S3 route's own cost per shape (`worker_page`, `pivot_probe`, `structure_probe`), injected delay excluded |
+| `request.latency{shape}` | from startup | the S3 route's own cost per shape (`worker_page`, `pivot_probe`, `structure_probe`, and with `--head-object` `head_object`), injected delay excluded |
+| `head.requests{target,result}`, `head.delay` | from startup with `--head-object`, absent without | the `HEAD`s answered found or not found ([HEAD requests](#head-requests)): `target` `object` or `bucket`, `result` `found` or `not_found` (a `HEAD` of another bucket is a `bucket` `not_found`; failed and interrupted `HEAD`s are not counted); and the injected delay object `HEAD`s waited |
 | `request.stage.latency{protocol,stage}` | on first use | `page`, `render`, `delay`, `write` of a page; an error answer has no write stage |
 | `fixture.list.latency`, `serving.path{mode}` | from startup | one S3 pager operation |
 | `serving.refused{reason}` | on first use | `row_group_disorder` (a Java-era fixture) or `key_order` (a SeekParquet dataset), counted for every read that finds it, a range read or a rollup |
@@ -460,8 +538,8 @@ meters: read the process from `/proc` and its limits from `/runtime-attestation`
 | `parquet.queries.in_flight`, `parquet.queries.peak` | from startup | reads holding one of the `--parquet-connections` slots, now and at most. One pool serves every read, so the peak is at most the flag |
 | `delimiter.path{path}` | on first use | `rollup` or `walk` for an S3 delimiter page |
 | `delimiter.skipscan.row_group_opens`, `.whole_group_shortcuts`, `.decoded_key_rows`, `.page_reseeks` | from startup | the `/` skip-scan's key cursors opened, groups emitted from routing keys alone, and per rollup the key values decoded and the page-index reseeks; over a SeekParquet dataset, the seekparquet module's per-request counts (`ReadStats`: row groups opened, groups skipped, keys decoded, page-index seeks). A key cursor stays open on its group for the whole rollup and decodes whole key pages |
-| `delimiter.index.skips`, `.declines{reason}` | from startup | common prefixes rollups skipped through the listing index (above), and the skips it declined by `missing_group` (a row group it omits: over budget, flat or unreadable), `dense_page` (more than eight directory changes) and `unsafe_run` (a run whose end it cannot pin exactly); a declined skip decodes key pages as without the index. Zero without one |
-| `delimiter.index.build.groups{outcome}`, `.build.pages`, `.build.latency`, `.entries`, `.bytes`, `.max_bytes`, `.budget_exhausted` | from startup | the listing index build: row groups `indexed`, `skipped` and `failed`, key pages decoded, its duration, entries and bytes retained, the budget, and `1` when the budget ran out. Zero when no build was attempted. A failed or empty build still reports its attempted work and budget; retained entries and bytes are zero |
+| `delimiter.index.skips`, `.declines{reason}` | from startup | common prefixes rollups skipped through the listing index (above), and the skips it declined by `missing_group` (a row group it omits: over budget, flat or unreadable), `dense_page` (more directory changes than `--list-index-max-changes-per-page`) and `unsafe_run` (a run whose end it cannot pin exactly); a declined skip decodes key pages as without the index. Zero without one |
+| `delimiter.index.build.groups{outcome}`, `.build.pages`, `.build.latency`, `.entries`, `.bytes`, `.max_bytes`, `.max_changes_per_page`, `.budget_exhausted` | from startup | the listing index build: row groups `indexed`, `skipped` and `failed`, key pages decoded, its duration, entries and bytes retained, the budget, the page limit, and `1` when the budget ran out. Zero when no build was attempted. A failed or empty build still reports its attempted work and budget; retained entries and bytes are zero |
 | `handle_cache.opens`, `.evictions`, `.waits`, `.open`, `.peak`, `.limit` | from startup | every part is read through one descriptor cache: first opens and reopens after eviction, evictions, and reads that waited for a descriptor as counters; descriptors open, at most, and the limit (half the soft descriptor limit, at most 4,096) as gauges |
 | `sortfixture.build.latency`, `sortfixture.output.bytes` | from startup, zero | recorded by `sort-fixture`, never by a server |
 | `prefetch.window.hit`, `.window.miss{reason}`, `.window.fill`, `.fill.rows`, `.anchor{event}`, `.window.ramp_ceiling_rows`, `.window.eviction`, `.window.row_budget_eviction`, `.window.selection{reason}`, `.window.join{reason}`, `.window.uncached{reason}`, `.windows.live`, `.anchors.live`, `.rows.live` | while the window cache is on (the counters without a reason tag, the anchors' three events and the gauges from startup) | the window cache (above): reads answered from windows; misses by `continuation` or `cold`; each fill's time and the rows it asked for; continuation anchors `registered`, `claimed`, `evicted_before_claim` and a claimed one's ramp ceiling; windows evicted, and those the row bound forced; how a read was served (`single_exact_bound`, `single_contained_bound`, `two_window_join`, `insufficient`, `no_cover`); a declined join's reason; `request_exceeds_window`, `rounded_exceeds_row_budget`, `window_exceeds_row_budget`; and the windows, anchors and rows held |

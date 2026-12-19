@@ -295,3 +295,32 @@ func TestProfilePrecheckSwappedFIFO(t *testing.T) {
 		t.Fatalf("FIFO pre-check blocked or failed: %v (%v)\n%s", err, ctx.Err(), out)
 	}
 }
+
+// TestImportReportToPipe: swath import's --report naming a named pipe is
+// written there, as swath list's is, not renamed over.
+func TestImportReportToPipe(t *testing.T) {
+	captureStderr(t)
+	src := csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)
+	fifo := filepath.Join(t.TempDir(), "report.fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan []byte, 1)
+	go func() {
+		b, _ := os.ReadFile(fifo) // blocks until the import opens it for writing
+		got <- b
+	}()
+	if err := dispatch(context.Background(), []string{"import", "s3-inventory", src, "-o", filepath.Join(t.TempDir(), "ds"), "-q", "--report", fifo}, io.Discard); err != nil {
+		t.Fatalf("--report FIFO: %v", err)
+	}
+	if fi, err := os.Lstat(fifo); err != nil || fi.Mode()&os.ModeNamedPipe == 0 {
+		t.Fatalf("the FIFO was replaced: %v %v", fi.Mode(), err)
+	}
+	var rep struct {
+		Kind string `json:"kind"`
+		Rows int64  `json:"rows"`
+	}
+	if err := json.Unmarshal(<-got, &rep); err != nil || rep.Kind != "s3-inventory" || rep.Rows != 1 {
+		t.Fatalf("report through the FIFO: %v %+v", err, rep)
+	}
+}

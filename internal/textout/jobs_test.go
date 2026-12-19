@@ -65,7 +65,7 @@ func writeAll(t *testing.T, cfg Config, w io.Writer, segs [][]schema.Row[obj]) (
 			return o, err
 		}
 	}
-	return o, o.Commit()
+	return o, o.Commit(context.Background(), o.Rows())
 }
 
 // settled waits for the goroutine count to fall back to base: the
@@ -263,7 +263,7 @@ func TestAbortJoinsAndKeepsDestination(t *testing.T) {
 			t.Fatal(err)
 		}
 		armed.Store(true)
-		if err := o.Commit(); !errors.Is(err, errDisk) {
+		if err := o.Commit(context.Background(), o.Rows()); !errors.Is(err, errDisk) {
 			t.Fatalf("jobs %d: commit %v, want the final flush's error", jobs, err)
 		}
 		armed.Store(false)
@@ -290,7 +290,7 @@ func BenchmarkSink(b *testing.B) {
 						b.Fatal(err)
 					}
 				}
-				if err := o.Commit(); err != nil {
+				if err := o.Commit(context.Background(), o.Rows()); err != nil {
 					b.Fatal(err)
 				}
 				b.SetBytes(o.Stats().In)

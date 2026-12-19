@@ -17,7 +17,7 @@ On 2026-11-16, build `a07cba64` totaled 477,714 objects (697 TiB) in 3.5 seconds
 
 ## Install and try
 
-[Install Swath 0.5.0](docs/install.md) with [Homebrew](docs/install.md#homebrew) or a release archive for
+[Install Swath](docs/install.md) with [Homebrew](docs/install.md#homebrew) or a release archive for
 [Linux](docs/install.md#linux), [macOS](docs/install.md#macos) or [Windows](docs/install.md#windows).
 You can also [run the container image](docs/guide/run-the-container.md) or [build a particular revision](docs/guide/build-from-source.md).
 Swath is pre-1.0. Flags and schemas can change between releases.
@@ -42,7 +42,7 @@ With Docker, `-t` gives Swath a terminal to draw the view on.
 
 <!-- docker-hero:begin -->
 ```bash
-docker run --rm -t ghcr.io/varveio/swath:0.5.0 du s3://1000genomes --anonymous --s3-region us-east-1
+docker run --rm -t ghcr.io/varveio/swath:latest du s3://1000genomes --anonymous --s3-region us-east-1
 ```
 <!-- docker-hero:end -->
 
@@ -80,7 +80,7 @@ txt,1,4
 
 [Query a listing](docs/query.md) with DuckDB, pandas or Spark, [total saved rows](docs/guide/total-a-listing.md#totals-from-a-saved-dataset) or [import them into Varve](docs/guide/use-with-varve.md). After a refresh, [read the selected snapshot](docs/format/manifest.md), which can select slices of parts. [5,252-object NOAA prefix example](docs/first-inventory.md#noaa-prefix-example).
 
-The [field guide](https://swath.varve.io/field-guide/) follows the 2026-11-15 NOAA run that wrote 37,064,981 objects in 60.9 seconds on a shared 4-vCPU VM (39,016 requests). Two other sorted runs took 62.1 and 128.3 seconds, the latter on a loaded host. On 2026-11-17, Swath 0.4.0 wrote 1,091,787,122 S3 objects in 238 seconds at 2,048 workers on a 64-vCPU VM. The two 32-vCPU sorted runs took 289 and 338 seconds. [Commands, conditions and results for these runs](docs/measurements/listing-runs.md).
+On 2026-12-18, Swath 0.6.0 listed 1,099,953,764 objects from `sentinel-cogs` and wrote a sorted Parquet inventory in 207 seconds. The anonymous run used 2,048 workers on one 64-vCPU VM in GCP us-east1. [Measured runs and conditions](docs/measurements/listing-runs.md).
 
 ## Go further
 
@@ -88,9 +88,10 @@ The [field guide](https://swath.varve.io/field-guide/) follows the 2026-11-15 NO
 
 - [Choose a job](docs/start-here.md) and see where Swath fits.
 - [Run a large listing](docs/running.md), including stopping and resuming.
+- [Read the field guide](https://swath.varve.io/field-guide/), which follows a [2026-11-15 NOAA run](docs/internals/measurements.md#a-public-bucket-for-the-home-page-noaa-gestofs-pds-2026-11-15).
 - [Choose a source](docs/sources/README.md): Amazon S3 and S3-compatible stores, Google Cloud Storage, Azure Blob Storage, Vercel Blob, and local or mounted filesystems.
 - [Use Swath from Go](docs/library.md). The experimental `github.com/varveio/swath/source` package opens a directory or an address with the providers you import. Page, look up and walk entries within your process.
-- [Check an S3 implementation’s listing](docs/sources/s3check.md) with `swath-s3check` in the `swath-tools` archives.
+- [Check an S3 implementation’s listing](docs/sources/s3check.md) with `swath-s3check` in the `swath-tools` release archives.
 
 To work on Swath, read the [contributor documentation](docs/internals/README.md) and
 [CONTRIBUTING.md](CONTRIBUTING.md). [Apache-2.0](LICENSE); Swath is by [Varve](https://varve.io).

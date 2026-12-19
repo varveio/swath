@@ -133,15 +133,9 @@ peak resident memory on a representative prefix before sizing a larger run.
 
 ## You need to estimate a multi-billion-object run
 
-The live billion-key benchmark used one public S3 bucket, `sentinel-cogs`. The 2026-11-07 build listed
-1.09 billion objects at 256 and 1,024 workers. On 2026-11-17 the 0.4.0 runs used 1,024 and 2,048 workers.
-Counts, sorted writes and text exports have different clocks and disk needs.
-[Compare both machines, commands and runs](../measurements/listing-runs.md#sentinel-cogs-2026-11-17) and
-[read the pre-release runs](../internals/measurements.md#a-billion-live-objects-sentinel-cogs-2026-11-07).
-
-The 2026-11-13 production record covers 35 completed public S3 listings totaling 50.6 billion objects.
-Swath 0.4.0-rc.2 wrote sorted Parquet to GCS with default destination credentials and spill on the work
-disk. They are individual runs, not a benchmark. For an estimate, measure your own prefix with the intended
-disk and output mode.
-[Benchmark scope](../internals/measurements.md#known-gaps) and
-[production runs](../internals/measurements.md#spill-at-billion-scale-and-a-spill-cap-too-small-2026-11-13).
+On 2026-12-18 Swath 0.6.0 wrote sorted Parquet inventories of five public S3 buckets of 0.70 to 10.29 billion
+objects to a local disk, one run each, on a 64-vCPU VM at 2,048 workers. On sentinel-cogs (1.09 billion objects),
+Swath 0.4.0 took longer to write zstd TSV than sorted Parquet. Other machine sizes and output modes have no runs this large on 0.6.0. For an
+estimate, measure your own prefix with the intended disk and output mode.
+[Memory, spill and disk from those runs](../measurements/listing-runs.md#sizing-a-large-run) and
+[earlier production listings](../internals/measurements.md#spill-at-billion-scale-and-a-spill-cap-too-small-2026-11-13).

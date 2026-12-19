@@ -146,11 +146,11 @@ type serveFlags struct {
 	servingMode, injectLatency                                     string
 	stopTimeout, idleTimeout, writeTimeout                         string
 	port, metricsPort, parquetConnections, maxConcurrentRequests   int
-	prefetchWindowRows, prefetchMaxWindows                         int
+	prefetchWindowRows, prefetchMaxWindows, listIndexMaxChanges    int
 	maxResponseBytes                                               int
 	responseBufferBudget, slowRequestLogMs, listIndexMaxBytes      int64
 	latencyJitter, latencyScale                                    float64
-	azureHNS, listIndex                                            bool
+	azureHNS, listIndex, headObject                                bool
 }
 
 // slowLogEnv sets the slow-request log threshold when --slow-request-log-ms
@@ -169,12 +169,15 @@ func parseServe(args []string, stderr io.Writer) (*serveFlags, error) {
 	fs.StringVar(&f.azureAccount, "azure-account", "", "Azure account path segment (default replay; needs azure in --protocols)")
 	fs.BoolVar(&f.azureHNS, "azure-hns", false, "answer Azure Get Account Information as a hierarchical-namespace account (needs azure in --protocols)")
 	fs.StringVar(&f.advertisedHost, "advertised-host", "", "host to advertise in native response URLs (the Azure ServiceEndpoint)")
+	fs.BoolVar(&f.headObject, "head-object", false, "answer HEAD on the S3 route: HeadObject from the fixture and HeadBucket; with --inject-latency the profile must name head_object")
 	fs.StringVar(&f.servingMode, "serving-mode", "sorted", "how to serve the fixture: sorted")
 	fs.IntVar(&f.parquetConnections, "parquet-connections", 0, "concurrent fixture page decodes; 0 is max(8, min(32, GOMAXPROCS))")
 	fs.IntVar(&f.prefetchWindowRows, "prefetch-window-rows", store.DefaultPrefetchWindowRows, "rows a walk's window cache fill ramps to; 0 turns the window cache off")
 	fs.IntVar(&f.prefetchMaxWindows, "prefetch-max-windows", store.DefaultPrefetchMaxWindows, "windows the window cache holds (at most this many times --prefetch-window-rows rows); 0 turns it off")
 	fs.BoolVar(&f.listIndex, "list-index", true, "build the '/' listing index of a SeekParquet dataset at startup, so a delimited listing skips a wide common prefix without decoding its key pages")
-	fs.Int64Var(&f.listIndexMaxBytes, "list-index-max-bytes", store.DefaultListIndexMaxBytes, "memory the listing index retains at most; row groups past it are listed without it")
+	fs.Int64Var(&f.listIndexMaxBytes, "list-index-max-bytes", store.DefaultListIndexMaxBytes, "the listing index's budget, an accounting limit on the data it retains (not a memory ceiling); row groups past it are listed without it")
+	fs.IntVar(&f.listIndexMaxChanges, "list-index-max-changes-per-page", store.DefaultListIndexMaxChangesPerPage,
+		"directory changes a key page may hold and be indexed; a denser page is decoded when a listing crosses it. Raise it for a tree of many small directories, with --list-index-max-bytes")
 	fs.IntVar(&f.maxConcurrentRequests, "max-concurrent-requests", server.DefaultMaxConcurrentRequests,
 		"requests served at once; more queue. Injected delay holds a slot, so set it above the widest client fan-out")
 	fs.Int64Var(&f.responseBufferBudget, "response-buffer-budget", server.DefaultResponseBufferBudget, "bytes of encoded responses held at once")
@@ -230,6 +233,14 @@ func serve(args []string, stderr io.Writer) error {
 		return usageError{err}
 	}
 	cfg.Latency = profile
+	switch {
+	case f.headObject && profile != nil && !profile.Names(latency.HeadObject):
+		// The captures that give the listing shapes their deadlines hold
+		// no HEAD timing: the operator states one, or 0ms for none.
+		return usageError{errors.New("--head-object with --inject-latency needs a head_object deadline in the profile (head_object=0ms for none)")}
+	case !f.headObject && profile.Names(latency.HeadObject):
+		return usageError{errors.New("a head_object latency needs --head-object")}
+	}
 
 	readers := f.parquetConnections
 	if readers <= 0 {
@@ -237,7 +248,7 @@ func serve(args []string, stderr io.Writer) error {
 	}
 	opened := time.Now()
 	st, mode, meta, err := openFixture(f.fixture, store.Options{Readers: readers, Prefetch: f.prefetch(),
-		ListIndex: store.ListIndex{Off: !f.listIndex, MaxBytes: f.listIndexMaxBytes}})
+		ListIndex: store.ListIndex{Off: !f.listIndex, MaxBytes: f.listIndexMaxBytes, MaxChangesPerPage: f.listIndexMaxChanges}})
 	if err != nil {
 		return err
 	}
@@ -382,6 +393,9 @@ func (f *serveFlags) config() (server.Config, error) {
 	if f.listIndexMaxBytes <= 0 {
 		return cfg, fmt.Errorf("--list-index-max-bytes must be positive, got %d", f.listIndexMaxBytes)
 	}
+	if f.listIndexMaxChanges <= 0 {
+		return cfg, fmt.Errorf("--list-index-max-changes-per-page must be positive, got %d", f.listIndexMaxChanges)
+	}
 	switch strings.ToLower(f.servingMode) {
 	case "sorted":
 	case "duckdb":
@@ -397,6 +411,10 @@ func (f *serveFlags) config() (server.Config, error) {
 		return cfg, err
 	}
 	cfg.Protocols, cfg.AzureAccount, cfg.AdvertisedHost, cfg.AzureHNS = protocols, f.azureAccount, f.advertisedHost, f.azureHNS
+	if f.headObject && !slices.Contains(protocols, server.ProtocolS3) {
+		return cfg, errors.New("--head-object answers HEAD on the S3 route: it needs s3 in --protocols")
+	}
+	cfg.HeadObject = f.headObject
 	if f.azureAccount == "" && slices.Contains(protocols, server.ProtocolAzure) {
 		cfg.AzureAccount = server.DefaultAzureAccount
 	}
@@ -522,8 +540,17 @@ func validAdvertisedHost(v string) bool {
 
 // startupLine is the line a launcher waits for: the bound endpoints and the
 // resolved serving configuration, in the replay wire contract's key=value
-// shape.
+// shape. head_object=on ends it when the server answers HEAD; without
+// --head-object the line is the contract's.
 func startupLine(f *serveFlags, srv *server.Server, cfg server.Config, readers int) string {
+	line := startupFields(f, srv, cfg, readers)
+	if cfg.HeadObject {
+		line += " head_object=on"
+	}
+	return line
+}
+
+func startupFields(f *serveFlags, srv *server.Server, cfg server.Config, readers int) string {
 	inject := "off"
 	if cfg.Latency != nil {
 		inject = f.injectLatency
@@ -548,7 +575,7 @@ func startupLine(f *serveFlags, srv *server.Server, cfg server.Config, readers i
 
 // listIndexLine reports the listing index build, after the startup line:
 // its state (built, off, unsupported for a fixture that is not a
-// SeekParquet dataset, failed), the budget and workers, the module's build
+// SeekParquet dataset, failed), the budget, workers and page density, the module's build
 // stats (has_index: any row group indexed), and a failed build's error. A failed build leaves
 // the server serving without the index.
 func listIndexLine(b store.ListIndexBuild) string {
@@ -557,9 +584,9 @@ func listIndexLine(b store.ListIndexBuild) string {
 		state = store.ListIndexUnsupported
 	}
 	st := b.Stats
-	line := fmt.Sprintf("swath_replay list_index state=%s max_bytes=%d workers=%d groups_indexed=%d groups_skipped=%d "+
+	line := fmt.Sprintf("swath_replay list_index state=%s max_bytes=%d workers=%d max_changes_per_page=%d groups_indexed=%d groups_skipped=%d "+
 		"groups_failed=%d parts_failed=%d pages=%d entries=%d bytes=%d budget_exhausted=%t has_index=%t seconds=%s",
-		state, b.MaxBytes, b.Workers, st.GroupsIndexed, st.GroupsSkipped, st.GroupsFailed, st.PartsFailed, st.Pages,
+		state, b.MaxBytes, b.Workers, b.MaxChangesPerPage, st.GroupsIndexed, st.GroupsSkipped, st.GroupsFailed, st.PartsFailed, st.Pages,
 		st.Entries, st.Bytes, st.BudgetExhausted, st.HasIndex, strconv.FormatFloat(st.Duration.Seconds(), 'f', 3, 64))
 	if b.Err != nil {
 		line += " error=" + strconv.Quote(b.Err.Error())

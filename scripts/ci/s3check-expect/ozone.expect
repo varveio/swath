@@ -1,0 +1,7 @@
+# Apache Ozone 2.1.0, without a versioned bucket, the image and configuration scripts/ci/s3check-local.sh pins, as
+# the run of 2026-12-18 found it.
+key-charset            differs
+delimiter-start-after  deviates stop
+token-resume           deviates stop
+conditional-put        deviates silent
+order-random           deviates stop

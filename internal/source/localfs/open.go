@@ -124,14 +124,15 @@ const (
 // f prunes and the keys it leaves out by name alone
 // (filter.Spec.PruneDirectories, KeyExcluded; f may be nil), and
 // unreadable (nil: no one), told the key prefix of each directory that
-// cannot be read. A count's rows are not ordered: neither engine sorts a
-// directory's entries for one (names in a directory are distinct, and
-// nothing consumes the order), so Begin sets opt.Unordered. A count runs
-// with more processors (countProcsFactor per CPU at a stat tier,
-// namesCountProcsFactor at the names tier, at most opt.Workers) until end
-// restores the setting; a count has no encoders, reorder storage or
-// readahead, the other readers of GOMAXPROCS. Every listing that writes
-// output keeps the setting as it is.
+// cannot be read. A count (order.Count: a dry run, or unordered text)
+// orders no row: neither engine sorts a directory's entries for one
+// (names in a directory are distinct, and nothing consumes the order), so
+// Begin sets opt.Unordered. A count runs with more processors
+// (countProcsFactor per CPU at a stat tier, namesCountProcsFactor at the
+// names tier, at most opt.Workers) until end restores the setting; a count
+// has no encoders, reorder storage or readahead, the other readers of
+// GOMAXPROCS (unordered text's compression jobs are sized before). Every
+// listing that orders its rows keeps the setting as it is.
 func (o *Opened) Begin(f *filter.Spec, unreadable func(prefix string), count bool, opt *order.Options) (end func(), err error) {
 	prune, plan, err := f.PruneDirectories()
 	if err != nil {

@@ -154,7 +154,7 @@ func TestVersionRolesFollowDeclaration(t *testing.T) {
 			if _, _, err := roleSource(t, s, c.rows).Run(context.Background(), registry.Env{Order: order.Options{Workers: 2, Budget: 1 << 20}, Text: o, Versions: vc}); err != nil {
 				t.Fatal(err)
 			}
-			if err := o.Commit(); err != nil {
+			if err := o.Commit(context.Background(), o.Rows()); err != nil {
 				t.Fatal(err)
 			}
 			if buf.String() != c.text {

@@ -32,7 +32,7 @@ jq -c '{state,rows_fetched,rows_retained,parts_written,object_bytes}' media-inve
 
 Here the first attempt finished and wrote one part. While a run is active, reopen the file for each sample and compare `attempt_id` and `as_of`. A rising `advance` means rows, retained-part verification, spill reads or writing moved. An early slow range can hold parts at zero while later rows accumulate in memory or spill. A count with `swath du` has no ordered writer to wait for.
 
-[Compare two recorded NOAA progress samples](measurements/listing-runs.md#noaa-prefix-and-interrupted-runs).
+[Compare two recorded progress samples](measurements/noaa-prefix.md).
 
 Repeated failed requests can raise the API-call count without advancing the listing. A rising part age alone is inconclusive. Read the [progress fields and liveness counters](reference/progress.md).
 
