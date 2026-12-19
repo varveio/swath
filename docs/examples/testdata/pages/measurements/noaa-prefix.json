@@ -1,0 +1,28 @@
+{
+  "cases": [
+    {
+      "id": "sizing-pilot",
+      "evidence": "docs/examples/testdata/evidence/large-runs/sizing-pilot.json"
+    },
+    {
+      "id": "five-second-list",
+      "evidence": "docs/examples/testdata/evidence/large-runs/five-second-list.json"
+    },
+    {
+      "id": "two-second-sample",
+      "evidence": "docs/examples/testdata/evidence/large-runs/two-second-sample.json"
+    },
+    {
+      "id": "complete-prefix",
+      "evidence": "docs/examples/testdata/evidence/large-runs/complete-prefix.json"
+    },
+    {
+      "id": "resume-prefix",
+      "evidence": "docs/examples/testdata/evidence/large-runs/resume-prefix.json"
+    },
+    {
+      "id": "seeded-repeat",
+      "evidence": "docs/examples/testdata/evidence/large-runs/seeded-repeat.json"
+    }
+  ]
+}

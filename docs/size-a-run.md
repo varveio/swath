@@ -31,7 +31,7 @@ jq '{peak_rss_bytes: .process.peak_rss_bytes,
 
 Open the resulting three-field report in `sizing.json`. A small prefix can fit entirely in memory. Zero spill on the pilot tells you little about the whole bucket. Use RSS to choose memory for that configuration, and measure again if you change concurrency or the sort buffer. A count with `swath du` needs neither output parts nor spill, but still needs memory for listing and totals.
 
-[Compare your pilot with the recorded NOAA sizing run](measurements/listing-runs.md#noaa-prefix-and-interrupted-runs).
+[Compare your pilot with the recorded NOAA sizing run](measurements/noaa-prefix.md).
 
 <a id="disk-sizing"></a><a id="disk"></a>
 
@@ -53,7 +53,7 @@ Assume 30 output bytes per object, 64 MiB parts, and at most 16 starting encoder
 | 94% | 30 | 5.64 GB | 6.0 + 2 × 5.64 + 1.07 = 18.35 GB |
 | 100% | 53.2 | 10.64 GB | 6.0 + 2 × 10.64 + 1.07 = 28.35 GB |
 
-Allow about 16–29 GB under those assumptions. At 32 starting encoders the reserve is 2 GiB (2.15 GB), bringing the high estimate to 29.43 GB before extra headroom. The percentages and row sizes come from different runs. The high case deliberately combines a whole bucket ahead with random identifiers and synthetic MD5 ETags. [Spill measurements and conditions](measurements/listing-runs.md#spill-across-production-runs)
+Allow about 16–29 GB under those assumptions. At 32 starting encoders the reserve is 2 GiB (2.15 GB), bringing the high estimate to 29.43 GB before extra headroom. The percentages and row sizes come from different runs. The high case deliberately combines a whole bucket ahead with random identifiers and synthetic MD5 ETags. [Production spill measurements](internals/measurements.md#spill-at-billion-scale-and-a-spill-cap-too-small-2026-11-13) and [fixture runs](measurements/local-runs.md#workers-and-spill)
 
 <a id="other-cases"></a>
 
@@ -70,5 +70,5 @@ Compare the actual row count, RSS, output and spill peak with your assumptions. 
 
 ## Next
 
-- <a id="what-a-bucket-needs"></a><a id="cost"></a>[Compare measured runs and request costs](measurements/listing-runs.md), including the two 0.4.0 machines, listing versus publication time and the earlier NOAA runs.
+- <a id="what-a-bucket-needs"></a><a id="cost"></a>[Compare measured runs and request costs](measurements/listing-runs.md), including the memory, spill and disk of billion-object runs.
 - <a id="workers"></a><a id="memory"></a><a id="encoders"></a><a id="part-size"></a>[Tune workers, memory, encoders and part size](guide/tune-a-run.md) after identifying what limited the pilot.

@@ -450,14 +450,16 @@ func TestListObjectVersionsRequest(t *testing.T) {
 	}
 }
 
-// TestListObjectVersionsFailures: a 200 that is not a ListVersionsResult
-// is retried like any parse failure; S3's answers are
-// classified as for ListObjectsV2.
+// TestListObjectVersionsFailures: a 200 whose body is cut short is retried
+// like any parse failure (an object listing in its place is not:
+// TestCrossEnvelopeIsParseFailure); S3's answers are classified as for
+// ListObjectsV2.
 func TestListObjectVersionsFailures(t *testing.T) {
 	var n atomic.Int32
 	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if n.Add(1) == 1 {
-			w.Write(capture(t, "deleted-folder-v2"))
+			b := capture(t, "mixed-max2")
+			w.Write(b[:len(b)/2])
 			return
 		}
 		w.Write(capture(t, "mixed-max2"))

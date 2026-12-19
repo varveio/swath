@@ -82,7 +82,7 @@ The photo is 12 bytes. The two four-byte names refer to one file. SQL counts bot
 
 For TSV and JSONL, [read a text export with DuckDB](reference/text-rows.md#read-a-text-export).
 
-[Compare the version columns with the recorded NOAA rows](measurements/listing-runs.md#noaa-prefix-and-interrupted-runs).
+[Compare the version columns with the recorded NOAA rows](measurements/noaa-prefix.md).
 
 ## Next
 
