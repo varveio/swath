@@ -567,6 +567,8 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 	label(w, "source", escapeControl(src))
 	if from, to := c.ListingStartedAt.Time, c.ListingFinishedAt.Time; !from.IsZero() && !to.IsZero() {
 		label(w, "listed", localSpan(from, to)+" ("+elapsed(to.Sub(from))+")")
+	} else if len(m.Origin) > 0 {
+		label(w, "imported", "from "+originText(m.Origin))
 	}
 	spec, _ := reader.Schema(reader.SchemaID(m.SchemaID))
 	n := rowNouns(m.Source.Kind == "local", spec.Versions.ID != "")
@@ -625,6 +627,24 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 	}
 	parts := int64(len(seen))
 	label(w, "storage", fmt.Sprintf("%s %s, %s of Parquet (%sschema %s%s)", count(parts), plural(parts, "part", "parts"), textout.Size(t.Bytes), format, m.SchemaID, escapeControl(written)))
+}
+
+// originText is what an imported dataset was made from, dated as well as
+// its origin allows: an S3 Inventory report by when S3 began it.
+func originText(raw json.RawMessage) string {
+	var o struct {
+		Kind    string    `json:"kind"`
+		Created time.Time `json:"creation_timestamp"`
+	}
+	_ = json.Unmarshal(raw, &o) // what is unreadable is left out
+	switch o.Kind {
+	case reader.OriginS3Inventory:
+		if o.Created.IsZero() {
+			return "an S3 Inventory report"
+		}
+		return "an S3 Inventory report begun " + localTime(o.Created)
+	}
+	return "a source of kind " + strconv.Quote(o.Kind)
 }
 
 // labelWidth is the room a summary's labels take: the longest, contents,

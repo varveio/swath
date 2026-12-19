@@ -176,3 +176,32 @@ func TestHugeDelaysSaturate(t *testing.T) {
 		}
 	}
 }
+
+// TestHeadObjectShape: head_object (alias head) is a shape of its own,
+// outside Classify and Shapes; a profile names it only when the spec
+// does, a zero delay included, and prod-commoncrawl does not.
+func TestHeadObjectShape(t *testing.T) {
+	p, err := Parse("worker_page=10ms,head=0ms", 0, 1)
+	if err != nil || !p.Names(HeadObject) || p.Delay(HeadObject, 0, 1) != 0 || !p.Names(WorkerPage) || p.Names(StructureProbe) {
+		t.Fatalf("%+v %v", p, err)
+	}
+	p, _ = Parse("head_object=40ms", 0, 2)
+	if p.Delay(HeadObject, 0, 1) != 20*time.Millisecond || HeadObject.String() != "head_object" {
+		t.Errorf("head_object=40ms at scale 2: %v", p.Delay(HeadObject, 0, 1))
+	}
+	if p, _ := Parse("prod-commoncrawl", 0, 1); p.Names(HeadObject) {
+		t.Error("prod-commoncrawl names head_object")
+	}
+	var none *Profile
+	if none.Names(HeadObject) {
+		t.Error("a nil profile names head_object")
+	}
+	for _, s := range Shapes {
+		if s == HeadObject {
+			t.Error("head_object among the listing shapes")
+		}
+	}
+	if _, err := Parse("head_object=1ms+5ms/cp", 0, 1); err == nil {
+		t.Error("a /cp term on head_object was accepted")
+	}
+}

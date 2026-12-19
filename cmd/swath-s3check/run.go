@@ -291,8 +291,8 @@ func versioning(ctx context.Context, s *store) (string, error) {
 }
 
 // unused checks that s holds no version under the run's prefix. A store
-// that does not list versions at all (501) passes, unless strict: its
-// recovery never deletes by version. Any other failure is an error: it
+// that does not list versions at all (501, or an object listing in answer)
+// passes, unless strict: its recovery never deletes by version. Any other failure is an error: it
 // says nothing about what the prefix holds, and a lost write's recovery
 // deletes every version of its key.
 func (r *runner) unused(ctx context.Context, s *store, strict bool) error {
@@ -305,6 +305,9 @@ func (r *runner) unused(ctx context.Context, s *store, strict bool) error {
 			return nil
 		}
 		return fmt.Errorf("listing the run's prefix's versions, to see it holds none: %d %s", resp.Status, code)
+	}
+	if objectsForVersions(resp.Body) && !strict {
+		return nil
 	}
 	vp, err := parseVersions(resp.Body)
 	if err != nil {

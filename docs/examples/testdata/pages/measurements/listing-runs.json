@@ -1,43 +1,10 @@
 {
-  "cases": [
-    {
-      "id": "noaa",
-      "evidence": "docs/examples/testdata/evidence/listing-runs/noaa.json"
-    },
-    {
-      "id": "sentinel-32",
-      "evidence": "docs/examples/testdata/evidence/listing-runs/sentinel-32.json"
-    },
-    {
-      "id": "sentinel-64",
-      "evidence": "docs/examples/testdata/evidence/listing-runs/sentinel-64.json"
-    },
-    {
-      "id": "sizing-pilot",
-      "evidence": "docs/examples/testdata/evidence/large-runs/sizing-pilot.json"
-    },
-    {
-      "id": "five-second-list",
-      "evidence": "docs/examples/testdata/evidence/large-runs/five-second-list.json"
-    },
-    {
-      "id": "two-second-sample",
-      "evidence": "docs/examples/testdata/evidence/large-runs/two-second-sample.json"
-    },
-    {
-      "id": "complete-prefix",
-      "evidence": "docs/examples/testdata/evidence/large-runs/complete-prefix.json"
-    },
-    {
-      "id": "resume-prefix",
-      "evidence": "docs/examples/testdata/evidence/large-runs/resume-prefix.json"
-    },
-    {
-      "id": "seeded-repeat",
-      "evidence": "docs/examples/testdata/evidence/large-runs/seeded-repeat.json"
-    }
-  ],
   "passages": [
-    "about 30 bytes per row of spill; 23–30 bytes per object"
+    "| Bucket (region) | Objects | Elapsed | Peak RSS | Spill peak | Disk peak | Dataset |\n|---|---:|---:|---:|---:|---:|---:|\n| janelia-cosem-datasets (us-east-1) | 703,936,946 | 118.0 s | 5.6 GiB | 12.3 GB | 24.4 GB | 12.3 GB |\n| sentinel-cogs (us-west-2) | 1,099,953,764 | 207.1 s | 6.3 GiB | 32.8 GB | 65.6 GB | 32.9 GB |\n| its-live-data (us-west-2) | 1,952,292,277 | 370.2 s | 7.4 GiB | 36.7 GB | 75.9 GB | 38.9 GB |\n| usgs-lidar-public (us-west-2) | 1,985,569,312 | 329.0 s | 6.0 GiB | 43.9 GB | 88.9 GB | 45.1 GB |\n| elevation-tiles-prod (us-east-1) | 10,293,380,300 | 1,537.4 s | 8.5 GiB | 187.4 GB | 412.1 GB | 224.5 GB |",
+    "Peak RSS was 5.6 to 7.4 GiB from 0.70 to 1.99 billion objects, not in order of size, and 8.5 GiB at\n  10.29 billion.",
+    "All five used 35 to 60 GB per billion objects at peak, spill and output together: 412 GB at 10.29",
+    "came to 5.3 to 6.7 million a second",
+    "Swath 0.4.0 listed sentinel-cogs (1.09 billion objects) in 621 s for zstd TSV and 238 s for sorted\nParquet on the same VM, and the TSV run spent 477 s writing one ordered stream",
+    "These runs sent 1.01 to 1.07 HTTP attempts per 1,000 objects."
   ]
 }

@@ -30,9 +30,13 @@ const (
 	WorkerPage Shape = iota
 	PivotProbe
 	StructureProbe
+	// HeadObject is a HEAD of one key (--head-object), outside Classify:
+	// not a listing, and not among Shapes, so a server that does not
+	// serve it shows no meter for it.
+	HeadObject
 )
 
-// Shapes lists every shape.
+// Shapes lists every listing shape.
 var Shapes = [...]Shape{WorkerPage, PivotProbe, StructureProbe}
 
 // String is the shape's tag value: worker_page, pivot_probe,
@@ -43,6 +47,8 @@ func (s Shape) String() string {
 		return "pivot_probe"
 	case StructureProbe:
 		return "structure_probe"
+	case HeadObject:
+		return "head_object"
 	}
 	return "worker_page"
 }
@@ -86,7 +92,9 @@ var ProdCommonCrawl = [...]Delay{
 // Profile is a parsed --inject-latency profile. A nil *Profile injects
 // nothing.
 type Profile struct {
-	delays [3]Delay
+	delays [4]Delay
+	// named records the shapes the profile names, a zero delay included.
+	named  [4]bool
 	jitter float64
 }
 
@@ -98,10 +106,14 @@ func New(delays map[Shape]Delay, jitter float64) (*Profile, error) {
 	}
 	p := &Profile{jitter: jitter}
 	for s, d := range delays {
-		p.delays[s] = d
+		p.delays[s], p.named[s] = d, true
 	}
 	return p, nil
 }
+
+// Names reports whether the profile names shape s, even with a zero
+// delay. A nil profile names none.
+func (p *Profile) Names(s Shape) bool { return p != nil && p.named[s] }
 
 // Delay is the target time of a request of shape s that returned
 // commonPrefixes prefixes; key identifies the request for the jitter, so
@@ -157,7 +169,7 @@ func mix64(z int64) int64 {
 
 // Parse reads a profile spec: "prod-commoncrawl", or a comma-separated
 // list of shape=delay where shape is worker_page (page), pivot_probe
-// (pivot) or structure_probe (structure), and delay is 6865ms, 6.9s or a
+// (pivot), structure_probe (structure) or head_object (head), and delay is 6865ms, 6.9s or a
 // bare millisecond count, with an optional +55ms/cp term for
 // structure_probe only. scale divides every delay (1 leaves the profile
 // exactly as written). A blank spec returns nil (no injection), and then
@@ -223,8 +235,10 @@ func parseShape(s string) (Shape, error) {
 		return PivotProbe, nil
 	case "structure_probe", "structure":
 		return StructureProbe, nil
+	case "head_object", "head":
+		return HeadObject, nil
 	}
-	return 0, fmt.Errorf("unknown latency shape '%s' (worker_page|pivot_probe|structure_probe)", s)
+	return 0, fmt.Errorf("unknown latency shape '%s' (worker_page|pivot_probe|structure_probe|head_object)", s)
 }
 
 func parseDelay(s Shape, v string) (Delay, error) {

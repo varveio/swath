@@ -90,7 +90,7 @@ An exclamation mark beside a size in the tree means a directory could not be rea
 
 For folded children, directory blocks and narrow terminals, see [the terminal view](commands/swath-du.md#the-view).
 
-[Read a recorded terminal tree for a NOAA prefix](measurements/listing-runs.md#noaa-prefix-and-interrupted-runs).
+[Read a recorded terminal tree for a NOAA prefix](measurements/noaa-prefix.md).
 
 ## Next
 

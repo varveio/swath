@@ -32,6 +32,7 @@ import (
 const (
 	GroupTotals      = "Totals"
 	GroupOutput      = "Output"
+	GroupOutputStore = "Output store" // swath import's options of a bucket -o
 	GroupFilters     = "Filters"
 	GroupStores      = "Object stores"
 	GroupPerformance = "Performance"
