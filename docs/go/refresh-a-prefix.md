@@ -55,6 +55,14 @@ A read that cannot read a place under the prefix fails with `refresh.ErrIncomple
 
 For counts or other work from this read, supply `Emit`. It receives serial borrowed batches, the local prefix directory’s own entry first when present, and unread places in their own batches. Calls never overlap, but a long run of unread places with no entries between can arrive from a listing worker rather than your goroutine. An error you return stops preparation. Local modification times in these entries use the parts’ microsecond precision. Inspect `Result.Summary` for accepted entries, unread places and the whole read window. `Absent` reports proven absence, `Replaced` gives this call’s ranges and read windows, and `PublishedAt` is the timestamp in the new manifest.
 
+### Read on one machine, write on another
+
+When another machine reads the source, split `Prepare` in two. Hand the base snapshot's manifest bytes to `ReadPatch` there, which lists the prefix as `Prepare` does and writes the parts into a directory you choose. Send back the `Patch` it returns, as JSON, with those files, and bound the JSON you accept.
+
+On the listing's machine, give `ApplyPatch` the base digest you handed over, the files' directory, and `NotBefore` and `NotAfter` by that machine's clock. It writes the snapshot `Prepare` would, or refuses an untrusted patch and leaves no file. [When a patch is refused](refresh-rules.md#when-replacement-is-refused)
+
+Only `ReadPatch` returns the read's report (`Summary`, `Absent`, `CompleteButLeftOut`). The [complete program](../../refresh/example_patch_test.go) shows both halves.
+
 ## 3. Verify the candidate
 
 Open the candidate explicitly by the returned digest. Check its schemas and create an inventory view to read the rows selected by the manifest. The view borrows the dataset: keep it open through your last read.
@@ -95,4 +103,4 @@ The example reads `Current` again and checks it equals the candidate digest. New
 
 ## Next
 
-[Check the replacement ranges, roll back or prune unneeded snapshots](refresh-rules.md).
+[Roll back or prune unneeded snapshots](snapshot-rules.md).

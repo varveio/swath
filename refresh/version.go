@@ -128,12 +128,7 @@ func ownOutput(c *reader.Coverage, x string) bool {
 // alone, of 0 when the read's is, else of no number, and so does every
 // piece when a place leaves out a key of none.
 func leaveOut(d datedRange, own []string, local bool) []datedRange {
-	pieces := []keyRange{d.keyRange}
-	for _, x := range own {
-		for _, o := range ownRanges(x) {
-			pieces = subtract(pieces, o)
-		}
-	}
+	pieces := aroundOwn(d.keyRange, own)
 	if len(pieces) == 1 && bytes.Equal(pieces[0].Start, d.Start) && bytes.Equal(pieces[0].End, d.End) {
 		return []datedRange{d}
 	}
@@ -164,24 +159,37 @@ func leaveOut(d datedRange, own []string, local bool) []datedRange {
 	return out
 }
 
+// aroundOwn are the pieces of r outside the key ranges of the listing's
+// own output directories own, in key order: r alone when it holds none.
+func aroundOwn(r keyRange, own []string) []keyRange {
+	pieces := []keyRange{r}
+	for _, x := range own {
+		for _, o := range ownRanges(x) {
+			pieces = subtract(pieces, o)
+		}
+	}
+	return pieces
+}
+
 // newVersion is the manifest of the snapshot of base in which the rows of
-// reps, part files in key order, replace the rows of ranges, as bytes:
-// base's manifest with the ranges' rows replaced and its extensions.swath
-// changed as Prepare states, and ranges as it records them (Result.Replaced).
+// reps, part files in key order, replace the rows of ranges, and its
+// bytes: base's manifest with the ranges' rows replaced and its
+// extensions.swath changed as Prepare states, and ranges as it records
+// them (Result.Replaced).
 // A manifest a reader would refuse at its default limits is
 // ErrIncompatibleDataset; its extensions.swath is read back as a reader
 // reads it (reader.ParseMetadata) before it is returned.
-func newVersion(ctx context.Context, base *reader.Dataset, reps []seekparquet.Replacement, ranges []datedRange, rule keyRule, publishedAt time.Time) ([]byte, []reader.RefreshedRange, error) {
+func newVersion(ctx context.Context, base *reader.Dataset, reps []seekparquet.Replacement, ranges []reader.RefreshedRange, rule keyRule, publishedAt time.Time) (seekparquet.Manifest, []byte, []reader.RefreshedRange, error) {
 	spans := make([]seekparquet.Span, len(ranges))
 	for i, r := range ranges {
-		spans[i] = seekparquet.Span{Start: r.Start, End: r.End}
+		spans[i] = seekparquet.Span{Start: r.StartKey, End: r.EndKey}
 	}
 	m, err := base.SeekParquet().ReplaceSpans(ctx, spans, reps, nil)
 	if errors.Is(err, seekparquet.ErrInvalidRequest) {
-		return nil, nil, fmt.Errorf("%w: %w", listing.ErrInvalidRequest, err)
+		return seekparquet.Manifest{}, nil, nil, fmt.Errorf("%w: %w", listing.ErrInvalidRequest, err)
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("refresh: %w", err)
+		return seekparquet.Manifest{}, nil, nil, fmt.Errorf("refresh: %w", err)
 	}
 
 	// The listing's own places (coverage.unread) take their share of the
@@ -197,7 +205,7 @@ func newVersion(ctx context.Context, base *reader.Dataset, reps []seekparquet.Re
 	var b []byte
 	for {
 		if m.Extensions, err = refreshedExtensions(base.Metadata(), ext, merged, publishedAt); err != nil {
-			return nil, nil, err
+			return seekparquet.Manifest{}, nil, nil, err
 		}
 		if b, err = readBack(m); err == nil {
 			break
@@ -213,7 +221,7 @@ func newVersion(ctx context.Context, base *reader.Dataset, reps []seekparquet.Re
 			}
 		}
 		if !listed {
-			return nil, nil, err
+			return seekparquet.Manifest{}, nil, nil, err
 		}
 	}
 
@@ -225,7 +233,7 @@ func newVersion(ctx context.Context, base *reader.Dataset, reps []seekparquet.Re
 				Unread: r.Unread, UnreadTruncated: r.UnreadTruncated, Unreadable: r.Unreadable})
 		}
 	}
-	return b, replaced, nil
+	return m, b, replaced, nil
 }
 
 // manifestLimits are the limits a reader opens a snapshot with by default
@@ -346,13 +354,13 @@ func refreshedExtensions(m reader.Metadata, ext json.RawMessage, ranges []refres
 // records the places its read could not read. Past budget bytes of
 // places listed (maxUnreadBytes less the listing's own), the walked range
 // records their count alone, and then, if still past it, every range does.
-func mergeRefreshed(old []reader.RefreshedRange, ranges []datedRange, local bool, budget int) []refreshedRange {
+func mergeRefreshed(old []reader.RefreshedRange, ranges []reader.RefreshedRange, local bool, budget int) []refreshedRange {
 	var out []refreshedRange
 	for _, o := range old {
 		whole := keyRange{Start: o.StartKey, End: o.EndKey}
 		pieces := []keyRange{whole}
 		for _, r := range ranges {
-			pieces = subtract(pieces, r.keyRange)
+			pieces = subtract(pieces, keyRange{Start: r.StartKey, End: r.EndKey})
 		}
 		clipped := len(pieces) != 1 || !bytes.Equal(pieces[0].Start, whole.Start) || !bytes.Equal(pieces[0].End, whole.End)
 		for _, p := range pieces {
@@ -372,15 +380,8 @@ func mergeRefreshed(old []reader.RefreshedRange, ranges []datedRange, local bool
 		}
 	}
 	for _, r := range ranges {
-		added := refreshedRange{StartKey: r.Start, EndKey: r.End, ListingStartedAt: jsontime.Of(r.Started), ListingFinishedAt: jsontime.Of(r.Finished),
-			Unread: r.gaps.list, added: true}
-		if r.gaps.truncated {
-			added.Unread, added.UnreadTruncated, added.Unreadable = nil, true, &r.gaps.count
-			if r.gaps.countUnknown {
-				added.Unreadable = nil
-			}
-		}
-		out = append(out, added)
+		out = append(out, refreshedRange{StartKey: r.StartKey, EndKey: r.EndKey, ListingStartedAt: jsontime.Of(r.ListingStartedAt), ListingFinishedAt: jsontime.Of(r.ListingFinishedAt),
+			Unread: r.Unread, UnreadTruncated: r.UnreadTruncated, Unreadable: r.Unreadable, added: true})
 	}
 	slices.SortFunc(out, func(a, b refreshedRange) int { return bytes.Compare(a.StartKey, b.StartKey) })
 
@@ -392,6 +393,22 @@ func mergeRefreshed(old []reader.RefreshedRange, ranges []datedRange, local bool
 			if len(out[i].Unread) > 0 && (all || out[i].added) {
 				out[i].truncate()
 			}
+		}
+	}
+	return out
+}
+
+// recorded is r as a snapshot records a range a refresh replaced
+// (reader.RefreshedRange): its keys, its read's window, and the places
+// its read could not read, or past the bound their count, unknown when it
+// is a piece of a read whose count it cannot tell (gaps.countUnknown).
+func (r datedRange) recorded() reader.RefreshedRange {
+	out := reader.RefreshedRange{StartKey: r.Start, EndKey: r.End, ListingStartedAt: r.Started, ListingFinishedAt: r.Finished, Unread: r.gaps.list}
+	if r.gaps.truncated {
+		count := r.gaps.count
+		out.Unread, out.UnreadTruncated, out.Unreadable = nil, true, &count
+		if r.gaps.countUnknown {
+			out.Unreadable = nil
 		}
 	}
 	return out

@@ -39,6 +39,18 @@ func ruleOf(id reader.SchemaID) (keyRule, error) {
 	return objectKeys, nil
 }
 
+// filters are the filters a listing of a source of the rule applies of
+// itself, among which a saved listing's must be for a read to replace its
+// rows (admitCoverage): a local tree's keeps to its root's filesystem, an
+// object store's applies none. A read where the source is takes them from
+// its listing; a patch carried from it (ApplyPatch) from its rule.
+func (r keyRule) filters() []reader.Filter {
+	if r == entryKeys {
+		return []reader.Filter{{Filter: "one_file_system"}}
+	}
+	return nil
+}
+
 // checkPrefix refuses, with listing.ErrInvalidRequest, a prefix of the
 // wrong form for the rule: an object store's must be UTF-8, as every
 // object key is; a local one a directory's key below the root ("a/b/"),
@@ -146,6 +158,21 @@ func (r keyRange) overlaps(o keyRange) bool {
 // window is when a read ran.
 type window struct {
 	Started, Finished time.Time
+}
+
+// within is w moved within b: each of its times no earlier than b's start
+// and no later than its end.
+func (w window) within(b window) window {
+	clamp := func(t time.Time) time.Time {
+		switch {
+		case t.Before(b.Started):
+			return b.Started
+		case t.After(b.Finished):
+			return b.Finished
+		}
+		return t
+	}
+	return window{Started: clamp(w.Started), Finished: clamp(w.Finished)}
 }
 
 // datedRange is a replaced key range and the window of the read that

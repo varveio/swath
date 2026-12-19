@@ -10,7 +10,7 @@ Use a live source to ask what a directory or object store holds now. Use a saved
 - <a id="walks"></a>[Walk a whole prefix](go/walk-a-source.md#walks) to consume batches as they arrive. <a id="sum-a-walk-as-du-does"></a>[Summarize the entries](go/summarize-a-walk.md#sum-a-walk-as-du-does) or <a id="draw-the-view-as-swath-du-does"></a>[draw the size view](go/summarize-a-walk.md#draw-the-view-as-swath-du-does).
 - <a id="run-the-command-line"></a>[Run the command line](go/run-the-command.md#run-the-command-line) with `command.Main` in a dedicated child process.
 - <a id="a-directory-the-program-holds-open"></a>[List a held directory](go/write-a-listing.md#a-directory-the-program-holds-open) or <a id="run-a-listing-from-go"></a>[write a listing from Go](go/write-a-listing.md#run-a-listing-from-go) with `command.List` when your program owns cancellation and needs typed options.
-- <a id="refresh-part-of-a-saved-listing"></a>[Refresh a saved prefix](go/refresh-a-prefix.md#refresh-part-of-a-saved-listing) and choose when readers see it. <a id="prune-a-listings-snapshots"></a>[Prune snapshots](go/refresh-rules.md#prune-a-listings-snapshots) when you can release their parts.
+- <a id="refresh-part-of-a-saved-listing"></a>[Refresh a saved prefix](go/refresh-a-prefix.md#refresh-part-of-a-saved-listing) and choose when readers see it. <a id="prune-a-listings-snapshots"></a>[Prune snapshots](go/snapshot-rules.md#prune-a-listings-snapshots) when you can release their parts.
 
 <a id="not-in-the-library-yet"></a>
 
@@ -28,7 +28,7 @@ Every package here is experimental or at version 0: its API may change in any re
 | `github.com/varveio/swath/source/azblob` | `Open` an Azure Blob Storage container. |
 | `github.com/varveio/swath/source/vercel` | `Open` a Vercel Blob store. |
 | `github.com/varveio/swath/source/local` | `Open` a directory your program holds. |
-| `github.com/varveio/swath/refresh` | `Prepare` a snapshot, read or change its selection with `Current`, `SetCurrent` and `ClearCurrent`, and `Prune` retired snapshots. |
+| `github.com/varveio/swath/refresh` | `Prepare` a snapshot, or make it in two halves on two machines with `ReadPatch` and `ApplyPatch`, read or change its selection with `Current`, `SetCurrent` and `ClearCurrent`, and `Prune` retired snapshots. |
 | `github.com/varveio/swath/command` | `Main` for the command line or `List` for a typed listing, including a held directory. |
 | `github.com/varveio/swath/reader/listing` | Page, lookup and walk requests, results, entries, evidence and error classes. |
 | `github.com/varveio/swath/reader/du` | `New` to tally a walk by prefix. |
