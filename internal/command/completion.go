@@ -132,7 +132,7 @@ func completionContexts() []compContext {
 	ctxs := []compContext{{flags: append(root, versionFlag)}}
 	for _, cmd := range []command{{}, {count: true, du: true}, {diag: true}, {diag: true, count: true}} {
 		ctxs = append(ctxs, compContext{key: cmd.name(), operand: operandSource, schemes: completionSchemes(),
-			flags: collect(func(fl *pflag.Flag) bool { return shown(fl, cmd) || cmd.diag && shown(fl, command{}) })})
+			flags: collect(func(fl *pflag.Flag) bool { return shown(fl, cmd) || cmd.diag && !cmd.count && shown(fl, command{}) })})
 	}
 	ctxs = append(ctxs,
 		compContext{key: "resume", operand: operandDir, flags: collect(func(fl *pflag.Flag) bool { return mayChange(fl.Name) })},

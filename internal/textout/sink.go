@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -37,8 +38,9 @@ const (
 	linkColumn  = "link_target"
 )
 
-// Sink writes the order stage's ascending segments as text rows of the
-// schema: the key, then the schema's columns in its order under the
+// Sink writes the order stage's ascending segments, or a count's batches
+// as they come (Config.Unordered), as text rows of the schema: the key,
+// then the schema's columns in its order under the
 // dataset's column names (or Config.Columns, in their order), each value as
 // the schema stores it. TSV is one header line of the names and a line of
 // fields per row (appendTSV); JSONL one object per row, its members in
@@ -52,6 +54,7 @@ type Sink[P any] struct {
 	table *table[P]   // the table
 	line  []byte
 	pipe  *pipeline[P] // parallel formatters (Config.Formatters > 1), else nil
+	bufs  sync.Pool    // *[]byte: an unordered sink's batches, formatted (Config.Unordered)
 }
 
 // column is one TSV or JSONL column: its name and its accessor (none for
@@ -133,15 +136,19 @@ func NewSink[P any](o *Out, s *schema.Schema[P]) (*Sink[P], error) {
 			return nil, err
 		}
 	}
-	if o.cfg.Formatters > 1 {
+	if o.cfg.Formatters > 1 && !o.cfg.Unordered {
 		k.pipe = startPipeline(k, s)
 		o.pipe = k.pipe
 	}
 	return k, nil
 }
 
-// Write implements order.Sink.
+// Write implements order.Sink, or with Config.Unordered a count's sink
+// (order.CountWithSink: writeUnordered).
 func (k *Sink[P]) Write(ctx context.Context, segs [][]schema.Row[P]) error {
+	if k.o.cfg.Unordered {
+		return k.writeUnordered(ctx, segs)
+	}
 	t := time.Now()
 	defer func() { k.o.sink += time.Since(t) }()
 	if k.pipe != nil {
@@ -159,9 +166,69 @@ func (k *Sink[P]) Write(ctx context.Context, segs [][]schema.Row[P]) error {
 	return k.o.endBatch()
 }
 
+// writeUnordered writes one batch of a count's (Config.Unordered), called
+// concurrently by the listing's workers: the rows are formatted on the
+// calling goroutine into a buffer of its own, as they are valid only
+// during the call, and the lines are handed on whole under the output's
+// lock, so no other batch's line comes between them. The table, whose
+// widths grow with its rows, is formatted under the lock. A stop of ctx
+// seen before the rows are formatted, or once the lock is held, writes
+// nothing and returns its cause: batches waiting for the lock when the
+// run stops are dropped, not written. A batch's rows count (Out.Rows) once
+// all of it is handed on: written, and a stream flushed.
+func (k *Sink[P]) writeUnordered(ctx context.Context, segs [][]schema.Row[P]) error {
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+	t := time.Now()
+	b, _ := k.bufs.Get().(*[]byte)
+	if b == nil {
+		b = new([]byte)
+	}
+	defer k.bufs.Put(b)
+	buf, n := (*b)[:0], 0
+	if k.table == nil {
+		buf, n = k.appendRows(buf, segs)
+	}
+	*b = buf
+	o := k.o
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	defer func() { o.sink += time.Since(t) }()
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+	if k.table != nil {
+		buf, n = k.appendRows(buf, segs)
+		*b = buf
+	}
+	if _, err := o.bw.Write(buf); err != nil {
+		return err
+	}
+	if err := o.endBatch(); err != nil {
+		return err
+	}
+	o.rows += int64(n)
+	return nil
+}
+
+// appendRows appends the lines of segs' rows to b and returns it with
+// the rows' count.
+func (k *Sink[P]) appendRows(b []byte, segs [][]schema.Row[P]) ([]byte, int) {
+	n := 0
+	for _, seg := range segs {
+		for i := range seg {
+			b = k.appendRow(b, &seg[i])
+		}
+		n += len(seg)
+	}
+	return b, n
+}
+
 // appendRow appends r's line to b. For TSV and JSONL it reads only what
 // NewSink bound, so formatters call it at once; the table, whose widths
-// grow, is formatted by the order stage alone.
+// grow, is formatted by the order stage alone (unordered, under the
+// output's lock).
 func (k *Sink[P]) appendRow(b []byte, r *schema.Row[P]) []byte {
 	switch k.o.cfg.Format {
 	case TSV:

@@ -38,7 +38,12 @@ func (v versionSink[P]) Write(ctx context.Context, segs [][]schema.Row[P]) error
 }
 
 // count classifies rows handed on.
-func (v versionSink[P]) count(segs [][]schema.Row[P]) {
+func (v versionSink[P]) count(segs [][]schema.Row[P]) { v.tally(segs)() }
+
+// tally classifies segs' rows and returns the function that adds them to
+// the counts: a count calls it once its sink has taken the batch, which
+// may then no longer be read.
+func (v versionSink[P]) tally(segs [][]schema.Row[P]) func() {
 	var versions, markers, noncurrent, live int64
 	for _, seg := range segs {
 		for i := range seg {
@@ -55,10 +60,12 @@ func (v versionSink[P]) count(segs [][]schema.Row[P]) {
 			}
 		}
 	}
-	v.counts.Versions.Add(versions)
-	v.counts.DeleteMarkers.Add(markers)
-	v.counts.Noncurrent.Add(noncurrent)
-	v.counts.Live.Add(live)
+	return func() {
+		v.counts.Versions.Add(versions)
+		v.counts.DeleteMarkers.Add(markers)
+		v.counts.Noncurrent.Add(noncurrent)
+		v.counts.Live.Add(live)
+	}
 }
 
 // versionSegmenter is versionSink over a Segmenter (the Parquet router):

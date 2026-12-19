@@ -1032,8 +1032,9 @@ func pipeline(ctx context.Context, cfg Config, sum Report, src registry.Source, 
 		env.Router = ropt
 	}
 	// A dry run counts: nothing consumes its rows in order, so it holds
-	// no reorder storage and never spills (order.Count).
-	env.Count = dryRun(cfg)
+	// no reorder storage and never spills (order.Count); so does unordered
+	// text, which writes its rows as the count hands them on.
+	env.Count = unordered(cfg)
 	_, seeded := src.(source.Seeded)
 	a := &attempt{ctx: ctx, cfg: cfg, jr: jr, sum: sum, seeded: seeded}
 	if env.Router != nil {
@@ -1075,14 +1076,21 @@ func pipeline(ctx context.Context, cfg Config, sum Report, src registry.Source, 
 		if c := sum.Text.Compressor; c != nil {
 			tc.Jobs = c.Jobs
 		}
-		if tc.Path != "" {
+		switch {
+		case tc.Unordered:
+			// The listing's workers format their own batches.
+			tc.Formatters = cfg.Limits.Workers
+		case tc.Path != "":
 			// A file's rows are formatted by as many goroutines as the
 			// encoders admitted, their queued batches charged to the
 			// shared budget; a stream's by the order stage, flushed per
 			// batch to its reader.
 			tc.Formatters, tc.Account = cfg.Limits.Encoders, shared.Add
-			// A formatters' write failure stops the listing at once,
-			// with its cause, as an encoder's does (routerOptions).
+		}
+		if tc.Path != "" {
+			// A write failure the listing does not see (the formatters',
+			// a parallel compressor's) stops it at once, with its cause,
+			// as an encoder's does (routerOptions).
 			tc.Fail = func(err error) { cancel(fmt.Errorf("text output: %w", err)) }
 		}
 		t, err := textout.Open(tc)
@@ -1354,7 +1362,7 @@ func orderOptions(cfg Config, jr *runJournal, budget int64, shared *order.Shared
 				oopt.SpillVerify = jr.lock.Verify
 			}
 		}
-	} else if !cfg.Limits.Spill.Off && !dryRun(cfg) {
+	} else if !cfg.Limits.Spill.Off && !unordered(cfg) {
 		// A text file spills beside itself, on the filesystem it is
 		// written to; a stream has no directory of its own and spills
 		// under the temporary directory ($TMPDIR), which the user points
@@ -1437,6 +1445,13 @@ func textScratch(path string, att *Attempt) (string, error) {
 // dryRun reports whether cfg writes nothing (no dataset, no text): its
 // rows are only counted (swath du, swath diag count).
 func dryRun(cfg Config) bool { return cfg.Output.Dir == "" && cfg.Output.Text == nil }
+
+// unordered reports whether cfg's rows are listed without ordering them
+// (order.Count): a dry run's, or unordered text's (textout.Config.Unordered),
+// written as they come.
+func unordered(cfg Config) bool {
+	return dryRun(cfg) || cfg.Output.Text != nil && cfg.Output.Text.Unordered
+}
 
 // attempt is one pipeline run's report and the state its failure and
 // commit paths share.
@@ -1565,9 +1580,10 @@ func (a *attempt) account(ost order.Stats, oopt order.Options, filtered int64) {
 	res := &a.sum.Resources
 	res.PeakBufferedBytes, a.sum.Output.RowsEmitted = ost.MaxBuffered, ost.Rows
 	a.sum.Output.RowsFiltered = filtered
-	// order: false for a dry run, which counts rows without ordering them
-	// (order.Count: no reorder storage, peak_buffered_bytes 0).
-	res.Features = map[string]bool{"spill": oopt.SpillDir != "", "order": !dryRun(a.cfg)}
+	// order: false for a dry run or unordered text, which list rows
+	// without ordering them (order.Count: no reorder storage,
+	// peak_buffered_bytes 0).
+	res.Features = map[string]bool{"spill": oopt.SpillDir != "", "order": !unordered(a.cfg)}
 	if oopt.SpillDir != "" {
 		res.Spill = &Spill{Rows: ost.SpillRows, Bytes: ost.SpillBytes, LogicalBytes: ost.SpillLogical, Format: ost.SpillFormat, DecodeRefused: ost.SpillDecodeRefused, Ranges: ost.SpillFiles, Frames: ost.SpillFrames, Opens: ost.SpillOpens, PeakBytes: ost.SpillPeak, Refused: ost.SpillRefused,
 			RefusedNs: int64(ost.SpillRefusedTime), RefusedSpells: ost.SpillRefusedSpells,
@@ -1592,7 +1608,7 @@ func (a *attempt) account(ost order.Stats, oopt order.Options, filtered int64) {
 			PeakCreditRows: w.PeakCreditRows, PeakRetainedBytes: w.PeakRetainedBytes,
 			SpillRows: w.SpillRows, PeakBehindBytes: w.PeakBehindBytes, Evicted: w.Evicted, Wakes: w.Wakes}
 	}
-	if !dryRun(a.cfg) {
+	if !unordered(a.cfg) {
 		res.Drain = a.drain(ost, oopt)
 	}
 	if a.router != nil {

@@ -5,7 +5,8 @@
 // key and the schema's columns under one header line of their names),
 // JSONL (one object per row) or a table for people, to stdout or to one
 // file, optionally gzip or zstd compressed; and swath du's per-prefix
-// totals in the same formats. A file is
+// totals in the same formats. The rows come in key order from the order
+// stage, or, unordered (Config.Unordered), as a count lists them. A file is
 // written to a sibling temporary and renamed over the destination once
 // complete, so a visible file is never a partial one. Text output is
 // one-shot: it keeps no journal and cannot be resumed.
@@ -65,6 +66,13 @@ type Config struct {
 	// written (negative: released), as the order stage's shared budget.
 	Formatters int
 	Account    func(int64)
+	// Unordered: the rows come as a count lists them (order.CountWithSink),
+	// in no order, concurrently from the listing's workers, each batch
+	// valid only during its Write. The sink formats a batch on the worker
+	// that hands it on and writes its lines whole, one batch at a time;
+	// Formatters only counts those workers for Stats and starts no
+	// formatter, and Account is not used.
+	Unordered bool
 	// Jobs is the zstd jobs compressed at once (admitted by the caller
 	// against JobBytes each); below 2, one synchronous encoder. Gzip is one
 	// stream whatever it is.
@@ -116,6 +124,9 @@ type Out struct {
 	jobs  int     // zstd jobs at once (1: synchronous; 0 without zstd)
 	pipe  stopper // the sink's formatters, if parallel: drained by Commit, stopped by Abort
 	sink  time.Duration
+	// mu orders an unordered sink's batches (Config.Unordered): bw, rows
+	// and sink are written under it.
+	mu sync.Mutex
 }
 
 // errAborted is what a write after Abort gets: the compressor's workers
@@ -250,7 +261,9 @@ func (o *Out) Rows() int64 { return o.rows }
 type Stats struct {
 	// SinkWait is the time the order stage spent in the sink: rows waiting
 	// on the writer (with one formatter, formatting them and OutputWait;
-	// with more, handing batches to the formatters' queue).
+	// with more, handing batches to the formatters' queue). Unordered, the
+	// listing's workers' time there, summed: formatting their batches,
+	// waiting for the output and handing the bytes on.
 	SinkWait time.Duration
 	// OutputWait is the time spent handing bytes on: to the compressor (a
 	// synchronous encoder compressing, or a parallel one's queue full), or
@@ -261,7 +274,8 @@ type Stats struct {
 	// delivered to the file or stream.
 	In, Out int64
 	// Jobs is the zstd jobs compressed at once (0 without zstd);
-	// Formatters the goroutines formatting rows (1: the order stage).
+	// Formatters the goroutines formatting rows (1: the order stage;
+	// unordered, the listing's workers).
 	Jobs, Formatters int
 }
 

@@ -99,14 +99,14 @@ from the manifest without emitting or retaining any rows in this invocation.
 
 | Field in `output` | Meaning |
 |---|---|
-| `rows_fetched`, `rows_filtered`, `rows_emitted` | Rows this attempt listed, dropped by filters and handed on in order (counted for totals and diagnostic counts). |
+| `rows_fetched`, `rows_filtered`, `rows_emitted` | Rows this attempt listed, dropped by filters and handed on in order (counted, in no order, for totals, diagnostic counts and `--no-sort` text). |
 | `rows_retained`, `rows_durable`, `rows_committed` | Rows kept from earlier attempts, rows in journaled or committed parts, and rows in the committed dataset. |
 | `parts_written`, `parts_retained`, `output_bytes` | Newly written and retained parts, and the dataset's part bytes. |
 | `replaced` | True if `--overwrite` installed a new dataset in place of the old, which remained readable until commit. Absent otherwise. |
 | `object_bytes` | Sizes accepted this attempt after filtering, each name once, excluding directory lengths. Includes unemitted fetched rows on a stop and excludes replayed spill. Absent for unknown sizes. Hard links count per name here. |
 | `committed_object_bytes` | Manifest sum for all committed rows, including retained parts and replayed rows exactly once. Absent before commit, for unknown sizes or older retained parts without size accounting. Zero is a known total. |
 | `versions`, `distinct_keys`, `live_objects` | Versions excluding S3 delete markers, surviving distinct keys and surviving live versions. Present even when zero for versions schemas. Counts cover filtered rows at ordered handoff (validated rows for totals and counts), excluding earlier attempts, pending batches, held tails, relisting and raw overfetch. |
-| `delete_markers`, `noncurrent` | On S3, versions plus delete markers equals emitted rows. Live objects are latest nonmarkers. On GCS and Azure, versions equals live plus noncurrent. A live GCS generation is latest with null deletion time. Noncurrent Azure rows include older versions, snapshots and soft-deleted blobs. |
+| `delete_markers`, `noncurrent` | On S3, versions plus delete markers equals emitted rows when the run completes. Live objects are latest nonmarkers. On GCS and Azure, versions equals live plus noncurrent. A live GCS generation is latest with null deletion time. Noncurrent Azure rows include older versions, snapshots and soft-deleted blobs. |
 
 | Field in `output.text` | Meaning |
 |---|---|

@@ -22,11 +22,13 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
 
+	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/source/gcs/gcstest"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 )
@@ -490,6 +492,10 @@ func TestResolveOutput(t *testing.T) {
 		{o: options{noHeader: true, format: "table"}, failure: "not with the table"},
 		{o: options{noHeader: true, out: "x.jsonl"}, failure: "not with JSONL"},
 		{o: options{noHeader: true, out: "ds"}, failure: "--no-header: -o ds is a dataset directory"},
+		{o: options{noSort: true}, tty: true, format: "table"},
+		{o: options{noSort: true, out: "x.jsonl.zst"}, format: "jsonl", path: "x.jsonl.zst", comp: "zstd"},
+		{o: options{noSort: true, out: "ds"}, failure: "--no-sort: -o ds is a dataset, whose parts are sorted"},
+		{o: options{noSort: true, out: "ds/"}, failure: "--no-sort: -o ds/ is a dataset"},
 	} {
 		c, err := resolveOutput(&tc.o, tc.tty)
 		switch {
@@ -501,7 +507,7 @@ func TestResolveOutput(t *testing.T) {
 			t.Errorf("%d: %v", i, err)
 		case tc.format == "" && c != nil:
 			t.Errorf("%d: text %+v, want the dataset", i, c)
-		case tc.format != "" && (c == nil || c.Format != tc.format || c.Path != tc.path || c.Compression != tc.comp || c.NoHeader != tc.o.noHeader):
+		case tc.format != "" && (c == nil || c.Format != tc.format || c.Path != tc.path || c.Compression != tc.comp || c.NoHeader != tc.o.noHeader || c.Unordered != tc.o.noSort):
 			t.Errorf("%d: %+v", i, c)
 		}
 	}
@@ -529,5 +535,129 @@ func TestEmptyPrefixWarns(t *testing.T) {
 				t.Errorf("%s (du %v): %v, stderr %q", c.root, du, err, errs.String())
 			}
 		}
+	}
+}
+
+// TestNoSort: --no-sort writes the rows as the listing hands them on, to
+// stdout and to a .jsonl.zst file: the header first, then every key of the
+// bucket once with its size, in whatever order; the report says the run
+// did not order (features.order false, no spill, no drain), counts the rows
+// written and names the listing's workers as the formatters. A run stopped
+// while it writes its file publishes none and leaves no temporary. Every
+// combination it does not keep is refused before listing (exit 2): a
+// dataset, local or in a bucket, the sort's options (the counted plan's
+// included), swath du, swath diag
+// count, and a resume.
+func TestNoSort(t *testing.T) {
+	src, keys := textBucket(t, 20000)
+	dir := t.TempDir()
+	report := filepath.Join(dir, "r.json")
+	var out bytes.Buffer
+	if err := run(context.Background(), append(src, "--no-sort", "--workers", "16", "--columns", "key,size", "--report", report), &out, false); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	if lines[0] != "key\tsize" {
+		t.Fatalf("header %q", lines[0])
+	}
+	rows := slices.Sorted(slices.Values(lines[1:]))
+	want := make([]string, len(keys))
+	for i, k := range keys {
+		want[i] = k + "\t" + strconv.Itoa(len(k))
+	}
+	if !slices.Equal(rows, want) {
+		t.Fatalf("%d rows, want the bucket's %d, each once", len(rows), len(want))
+	}
+	var rep struct {
+		Output      struct{ Text struct{ Rows int64 } }
+		Diagnostics struct {
+			Text      struct{ Formatters int }
+			Resources struct {
+				Features map[string]bool
+				Drain    json.RawMessage
+			}
+		}
+	}
+	readJSON(t, report, &rep)
+	res := rep.Diagnostics.Resources
+	if rep.Output.Text.Rows != int64(len(keys)) || rep.Diagnostics.Text.Formatters != 16 || res.Features["order"] || res.Features["spill"] || res.Drain != nil {
+		t.Fatalf("report %+v", rep)
+	}
+
+	file := filepath.Join(dir, "rows.jsonl.zst")
+	if err := run(context.Background(), append(src, "--no-sort", "--columns", "key", "-o", file), io.Discard, false); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zstd.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for sc := bufio.NewScanner(zr); sc.Scan(); {
+		var r struct{ Key string }
+		if err := json.Unmarshal(sc.Bytes(), &r); err != nil {
+			t.Fatalf("line %q: %v", sc.Text(), err)
+		}
+		got = append(got, r.Key)
+	}
+	zr.Close()
+	if slices.Sort(got); !slices.Equal(got, keys) {
+		t.Fatalf("%d keys in the file, want the bucket's %d, each once", len(got), len(keys))
+	}
+
+	// Stopped (as SIGINT does) while it writes the pending file: the
+	// stop wins, whether listing is still under way or the commit's final
+	// flush is.
+	stopped := filepath.Join(t.TempDir(), "stopped.tsv")
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	var writes atomic.Int64
+	restore := faults.SetIO(func(op, name string, _ []byte) (int, error) {
+		if op == "write" && strings.HasPrefix(filepath.Base(name), ".stopped.tsv.") {
+			writes.Add(1)
+			cancel(&signalError{syscall.SIGINT})
+		}
+		return 0, nil
+	})
+	err = run(ctx, append(src, "--no-sort", "-o", stopped), io.Discard, false)
+	restore()
+	if exitOf(err) != exitInterrupted || writes.Load() == 0 {
+		t.Fatalf("stopped while writing: %v after %d writes, want exit %d after one", err, writes.Load(), exitInterrupted)
+	}
+	if ents, _ := os.ReadDir(filepath.Dir(stopped)); len(ents) != 0 {
+		t.Fatalf("a stopped run left %v", ents)
+	}
+
+	for _, c := range []struct {
+		cmd    func(context.Context, []string, io.Writer) error
+		args   []string
+		refuse string
+	}{
+		{nil, []string{"-o", filepath.Join(dir, "ds")}, "--no-sort: -o " + filepath.Join(dir, "ds") + " is a dataset, whose parts are sorted"},
+		{nil, []string{"-o", "s3://out/p/", "--work-dir", filepath.Join(dir, "w")}, "--no-sort: -o s3://out/p/ is a dataset"},
+		{nil, []string{"--sort-buffer", "64MiB"}, "--sort-buffer shapes the sort, and --no-sort holds no row to sort"},
+		{nil, []string{"-o", file, "--spill-budget", "1GiB"}, "--spill-budget shapes the sort"},
+		{nil, []string{"--spill-wait-timeout", "1m"}, "--spill-wait-timeout shapes the sort"},
+		{func(ctx context.Context, a []string, w io.Writer) error { return run(ctx, a, w, true) }, []string{"--no-spill"}, "--no-spill shapes the sort"},
+		{func(ctx context.Context, a []string, w io.Writer) error { return run(ctx, a, w, true) }, []string{"--seed-from-tile-pages", "333"}, "--seed-from-tile-pages shapes the sort"},
+		{func(ctx context.Context, a []string, w io.Writer) error { return run(ctx, a, w, true) }, []string{"--seed-from-window-rows", "1000"}, "--seed-from-window-rows shapes the sort"},
+		{runDu, nil, "--no-sort has no meaning for swath du"},
+		{runCount, nil, "--no-sort has no meaning for swath diag count"},
+	} {
+		cmd := c.cmd
+		if cmd == nil {
+			cmd = func(ctx context.Context, a []string, w io.Writer) error { return run(ctx, a, w, false) }
+		}
+		err := cmd(context.Background(), append(append(slices.Clone(src), "--no-sort"), c.args...), io.Discard)
+		if exitOf(err) != exitUsage || !strings.Contains(err.Error(), c.refuse) {
+			t.Errorf("%q: %v, want %q", c.args, err, c.refuse)
+		}
+	}
+	if err := dispatch(context.Background(), []string{"resume", file, "--no-sort"}, io.Discard); exitOf(err) != exitUsage || !strings.Contains(err.Error(), "--no-sort is fixed for the run") {
+		t.Errorf("resume --no-sort: %v", err)
 	}
 }

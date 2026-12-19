@@ -373,11 +373,13 @@ was and is what the run reports (`inventory` `TestTextUnreconciledKeepsThePrevio
 
 ## Counting without order
 
-A count (`swath du`, `swath diag count`: no dataset, no text) consumes no row in order, so the pipeline runs `order.Count`
-instead of `Run` (`registry.Env.Count`). Workers pop ranges from a LIFO stack and push a range's children when
-its `Expand` returns, as in `Run`; rows are counted as they arrive and dropped. There is no tree, no budget,
-no drainer and no spill: memory is the pages in flight and the ranges queued for a worker, and the run
-creates no file (`TestCountOnlyHoldsNothing`). A stop reaches the providers through the emitter: every
+A count (`swath du`, `swath diag count`: no dataset, no text) consumes no row in order, and neither do text rows in
+no order (`--no-sort`), so the pipeline runs `order.Count` instead of `Run` for both (`registry.Env.Count`). Workers
+pop ranges from a LIFO stack and push a range's children when its `Expand` returns, as in `Run`; rows are counted
+as they arrive and dropped, or handed to the text sink. There is no tree, no budget, no drainer and no spill:
+memory is the pages in flight (a provider's whole folder, where it reads one whole), each worker's formatted text
+batch and the ranges queued for a worker, and the run creates no file but its text
+output (`TestCountOnlyHoldsNothing`, `TestUnorderedTextHoldsNothing`). A stop reaches the providers through the emitter: every
 `Rows` call, empty ones included, and every `Child` returns the cause once the run has stopped, and a child
 handed over then is disposed, never expanded, so a range emitting only children (a wide local directory
 with `--no-dirs`) stops at its next child (`TestCountStopsAChildOnlyRange`, with and without empty `Rows` batches
@@ -386,7 +388,17 @@ between the children). The report says so: `features.order` false, `spill` absen
 
 `order.CountWithSink` hands each range's validated batch to an observer, concurrently from the workers, which
 must neither keep nor change the rows: the versions counts, and `swath du`'s per-prefix totals
-(`bind` `totalsSink` over `internal/totals`). The totals keep no row and no order: a batch sums its rows into
+(`bind` `totalsSink` over `internal/totals`); and the text sink of `--no-sort` (`textout.Config.Unordered`), which
+formats a batch on the worker that hands it on, into a buffer of the worker's own, and writes its lines whole under
+the output's lock, one batch after another in the order they arrive, so no line is cut by another's and no row
+outlives its `Write` (`TestUnorderedWritesWholeLines`). The table, whose widths grow with its rows, is formatted
+under the lock. A stop seen before a batch is formatted, or once the lock is held, writes nothing and is the
+`Write`'s error, so batches queued at the lock when the run stops are dropped (`TestUnorderedStopDropsWaitingBatches`).
+A write that fails is the `Write`'s error, which fails the count; a parallel compressor's failure
+seen apart from a `Write` cancels it (`textout.Config.Fail`, `TestUnorderedFailure`). In a count a batch counts
+(rows emitted, the versions counts, `--no-sort`'s text rows) once its sink has taken it: the versions are
+classified before the hand-off and added after it, as the sink may consume the rows, so a failed write leaves
+`versions` plus `delete_markers` equal to `rows_emitted` (`inventory` `TestVersionCountsAgreeOnFailedWrite`). The totals keep no row and no order: a batch sums its rows into
 one entry per run of equal prefix at each level (rows of a range ascend, so consecutive rows share them), then
 merges into the shared tally under one lock, copying a prefix only when it first enters. Addition and maximum
 commute, so the result is the same whatever the ranges' interleaving (`TestTallyMatchesBruteForce`, shuffled
@@ -439,7 +451,7 @@ skips its sort for a count sets `Options.Unordered`, which drops that check and 
 key; it takes no `After` and no groups (`TestCountUnordered`). The local source does, since names in a
 directory are distinct and nothing consumes a count's order. What it does not
 verify is the stream-wide guard across ranges: two ranges that overlap, each ascending, are counted
-twice where `Run` would fail on the repeated key. Coverage and disjointness are the provider's tiling in
+(with `--no-sort`, written) twice where `Run` would fail on the repeated key. Coverage and disjointness are the provider's tiling in
 either case, and the object-store providers check it per range: the range engine sends each range's first
 request after its `lo`, refuses any key at or below the last one (`lo` first) and trims keys past its `hi`
 (`keyrange` `expandRange`), so a service answering out of bounds cannot make two ranges overlap; only

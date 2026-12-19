@@ -83,9 +83,9 @@ func TestListArgs(t *testing.T) {
 	got := listArgs(&ListOptions{
 		Source: "-dir", Output: "-o.tsv", Include: []string{"a/*", "-b"}, MinSize: &zero, MaxSize: &zero, StallTimeout: &hour,
 		ModifiedSince: since, Verbose: 2, ProgressLine: &off, S3FIPS: &off, S3PathStyle: new(true), RequestRate: 2.5,
-		SortBuffer: 1 << 30, Overwrite: true,
+		SortBuffer: 1 << 30, Overwrite: true, NoSort: true,
 	})
-	want := []string{"--output=-o.tsv", "--overwrite", "--include=a/*", "--include=-b", "--min-size=0", "--max-size=0", "--modified-since=2026-01-02T03:04:05.000000006+01:00",
+	want := []string{"--output=-o.tsv", "--overwrite", "--no-sort", "--include=a/*", "--include=-b", "--min-size=0", "--max-size=0", "--modified-since=2026-01-02T03:04:05.000000006+01:00",
 		"--sort-buffer=1073741824", "--stall-timeout=" + source.FormatDuration(time.Hour), "--request-rate=2.5", "--verbose", "--verbose", "--no-progress",
 		"--s3-path-style", "--s3-fips=false", "--", "-dir"}
 	if !slices.Equal(got, want) {

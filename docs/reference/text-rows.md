@@ -68,6 +68,24 @@ The [summary table](du-rows.md) also puts size first and the name last, with cou
 
 `--columns` and `--no-header` select TSV on a terminal in `auto` mode. Explicit `--format table` refuses either option (exit 2).
 
+## Rows in no order
+
+Text rows come in ascending key order. `--no-sort` writes each batch of rows as the listing hands it on instead:
+no row is held for the sort and nothing spills. Memory is then the pages in flight, each worker's formatted batch
+and the ranges waiting to be listed, not the listing's size; a provider that reads a folder whole holds that
+folder while it is handed on.
+The rows are the sorted listing's, in the same format, columns and compression, to stdout or to the file: the
+header line first, then each row once, whole on its own line. Their order is unspecified and changes from run to
+run; with `--all-versions` a key's versions need not be adjacent. Sort the output if a reader needs key order.
+
+Only a sorted listing checks the whole stream for a key that comes twice, as ranges that overlap would make it:
+with `--no-sort` each object-store range's keys are still checked to ascend and the rows handed on are counted
+against those listed, but a key that two ranges list would be written twice. A file is published only when the run
+completes; on stdout the rows written before a stop or a failure stay written, and a write that fails can leave a
+line cut short. Batches waiting to be written when the run stops are dropped. The run report's `features.order` is false. `--no-sort` is refused (exit 2) with a dataset
+(`-o DIR` or a bucket prefix), whose parts are sorted, and with the sort's `--sort-buffer`, `--spill-budget` and
+`--spill-wait-timeout`.
+
 ## Example
 
 This Unix directory contains files named `ok` and a single non-UTF-8 byte (hex FF). The same names appear in byte order in both exports. Each TSV line is one field; the JSONL companion preserves the raw byte.

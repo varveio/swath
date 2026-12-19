@@ -14,7 +14,7 @@ Choose a readable directory such as the [media directory from Your first invento
 
 ## 1. Choose the rows and their columns
 
-With no destination (or with `-o -`), Swath prints a table on a terminal and TSV in a pipe. A plain listing includes directories and symbolic links. To keep only non-directory names and their lengths, choose the two columns in the order you want. This selects TSV even on a terminal. Swath emits ascending key bytes and keeps each hard link's name.
+With no destination (or with `-o -`), Swath prints a table on a terminal and TSV in a pipe. A plain listing includes directories and symbolic links. To keep only non-directory names and their lengths, choose the two columns in the order you want. This selects TSV even on a terminal. Swath emits ascending key bytes, or with `--no-sort` [rows in no order](reference/text-rows.md#rows-in-no-order), and keeps each hard link's name.
 
 <!-- example: rows -->
 ```bash
