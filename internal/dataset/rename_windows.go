@@ -34,7 +34,12 @@ var replaceRetry = 2 * time.Second
 // attempt), then returned with a hint naming the likely cause (a reader of
 // the dataset during an --overwrite holds a part, and a directory holding
 // an open file cannot be renamed).
-func renameFile(old, new string) error {
+func renameFile(old, new string) error { return renameFileUnless(old, new, nil) }
+
+// renameFileUnless is renameFile, unless stop (nil: none) returns an
+// error before an attempt, the retries' included: that error, with
+// nothing renamed.
+func renameFileUnless(old, new string, stop func() error) error {
 	from, err := movePath(old)
 	if err != nil {
 		return &os.LinkError{Op: "rename", Old: old, New: new, Err: err}
@@ -46,6 +51,11 @@ func renameFile(old, new string) error {
 	deadline := time.Now().Add(replaceRetry)
 	wait := time.Millisecond
 	for {
+		if stop != nil {
+			if err := stop(); err != nil {
+				return err
+			}
+		}
 		err := windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
 		if err == nil {
 			return nil

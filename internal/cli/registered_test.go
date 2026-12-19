@@ -185,7 +185,7 @@ func TestRegisteredRestart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := out.Commit(); err != nil {
+			if err := out.Commit(context.Background(), out.Rows()); err != nil {
 				t.Fatal(err)
 			}
 			type row struct{ Key, VersionId string }

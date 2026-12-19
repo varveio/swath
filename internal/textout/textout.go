@@ -13,6 +13,7 @@ package textout
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -286,8 +287,13 @@ func (o *Out) endBatch() error {
 }
 
 // Commit completes the output: the buffer and the compressor are flushed
-// and closed, and a file is synced and renamed over its destination.
-func (o *Out) Commit() error {
+// and closed, and a file is synced and renamed over its destination. rows
+// is the rows handed to the sink: once the formatters have drained, the
+// rows written must be as many (a *dataset.InvariantError otherwise). A
+// stop of ctx (its cause) seen by then, or by the rename (the file synced
+// and closed), fails the commit, and a file is then left unpublished: what
+// a stop cuts short is never installed.
+func (o *Out) Commit(ctx context.Context, rows int64) error {
 	var err error
 	if o.pipe != nil {
 		err = o.pipe.finish(false)
@@ -300,15 +306,29 @@ func (o *Out) Commit() error {
 			err = cerr
 		}
 	}
+	if err == nil && o.rows != rows {
+		err = &dataset.InvariantError{Reason: fmt.Sprintf("text output: %d rows written of %d handed on", o.rows, rows)}
+	}
+	stop := context.Cause(ctx)
+	if err == nil && stop != nil {
+		err = stop
+	}
 	if o.f == nil {
 		return err
 	}
 	if err != nil {
 		o.f.Abort()
+		if errors.Is(err, stop) {
+			return err // the stop's own cause, as the run reports it
+		}
 		return fmt.Errorf("text output: %w", err)
 	}
-	// Durable, as a dataset's commit: a visible file is complete.
-	if err := o.f.Commit(dataset.Durable); err != nil {
+	// Durable, as a dataset's commit: a visible file is complete. A stop
+	// during the sync is seen just before the rename, and wins.
+	if err := o.f.CommitContext(ctx, dataset.Durable); err != nil {
+		if stop := context.Cause(ctx); stop != nil && errors.Is(err, stop) {
+			return err
+		}
 		return fmt.Errorf("text output: %w", err)
 	}
 	return nil

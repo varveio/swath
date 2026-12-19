@@ -363,7 +363,13 @@ records the original error and reports it the same way, and the abort does not r
 writes itself, and meets a failure in its own write. An abort stops
 the formatters at their next batch, drops the queue (releasing its bytes) and joins them before the
 compressor. The compressor queues bytes, not rows: its sections are bounded by its jobs (`textout.JobBytes`
-each, admitted apart from the budget) and nothing it holds is charged to the budget.
+each, admitted apart from the budget) and nothing it holds is charged to the budget. A file is installed only after
+the run's rows reconcile (emitted, less filtered, plus replayed, against received and handed on) and the sink has
+written every row handed on; a stop that lands before the rename, during the final flush or the file's sync
+included (`dataset.Pending.CommitContext` checks it just before each rename attempt), leaves the destination as it
+was and is what the run reports (`inventory` `TestTextUnreconciledKeepsThePreviousFile`, `textout`
+`TestCommitStoppedKeepsThePreviousFile`, `TestCommitStoppedDuringSyncKeepsThePreviousFile`,
+`TestCommitChecksRowsWritten`).
 
 ## Counting without order
 
