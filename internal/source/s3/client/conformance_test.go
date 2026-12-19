@@ -6,6 +6,7 @@ package client
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -183,9 +184,12 @@ func sortedVersions(vs []Version) []Version {
 }
 
 // TestCrossEnvelopeIsParseFailure: each operation requires its own
-// envelope. A ListVersionsResult answering ListObjectsV2, or a
-// ListBucketResult answering ListObjectVersions, is a parse failure,
-// retried (the scanner checks it), never an empty final page.
+// envelope, and neither wrong one is ever an empty final page. A
+// ListVersionsResult answering ListObjectsV2 is a parse failure, retried
+// (the scanner checks it). A well-formed ListBucketResult answering
+// ListObjectVersions is a store that ignores the versions subresource
+// (Apache Ozone 2.1.0's gateway, 2026-12-18): an invalid page that says
+// so, after one attempt.
 func TestCrossEnvelopeIsParseFailure(t *testing.T) {
 	s3test.NoCredentials(t)
 	versions := versionsBody("VDV")
@@ -201,7 +205,11 @@ func TestCrossEnvelopeIsParseFailure(t *testing.T) {
 	c := newTest(t, cfg)
 	_, lerr := c.ListObjectsV2(context.Background(), &ListInput{Bucket: "b"})
 	_, verr := c.ListObjectVersions(context.Background(), &VersionsInput{Bucket: "b"})
-	if objhttp.Classify(lerr) != objhttp.ClassParse || objhttp.Classify(verr) != objhttp.ClassParse || c.Counters().ParseFailures != 4 {
-		t.Fatalf("list %v, versions %v, %+v", lerr, verr, c.Counters())
+	if objhttp.Classify(lerr) != objhttp.ClassParse || c.Counters().ParseFailures != 2 || c.Counters().Attempts != 3 {
+		t.Fatalf("list %v, %+v", lerr, c.Counters())
+	}
+	if !errors.Is(verr, objhttp.ErrInvalidPage) || errors.Is(verr, objhttp.ErrSyntax) || objhttp.Requeue(verr) ||
+		!strings.Contains(verr.Error(), "does not list versions") {
+		t.Fatalf("versions %v (%q)", verr, objhttp.Classify(verr))
 	}
 }

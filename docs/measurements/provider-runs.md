@@ -15,6 +15,8 @@ What has also run against the service itself, as recorded in [measurements](../i
 | [Backblaze B2](../sources/s3-endpoints.md#backblaze-b2) | 107,516 keys exact, 1,024-byte keys included | 1,115 entries over 8 keys, matching B2's native listing | refused: B2 has no conditional writes | access keys |
 | [MinIO](../sources/s3-endpoints.md#minio) | stops with `omitted_keys` where MinIO leaves keys out of a listing | stops likewise | none recorded | access keys |
 | Tigris | exact, once Swath sent the key itself in place of Tigris's text tokens and markers | the same | none recorded | access keys |
+| [Apache Ozone](../sources/s3-endpoints.md#apache-ozone) 2.1.0 | 116,813 keys exact at 1 to 256 workers and folder by folder; keys in UTF-16 order stop with `protocol` | not listed: the gateway has no versions listing, and Swath says so | two datasets, 10,000 and 116,813 rows; exclusive create not enforced | any key (security off) |
+| [TrueNAS](../sources/s3-endpoints.md#truenas) 27.0.0 | 112,427 keys exact at 1 to 256 workers and folder by folder | exact at 1 and 8 workers, no versioning license; `stuck` at 64 | two datasets, 9,800 and 112,427 rows | access keys |
 | [Other S3-compatible stores](../sources/s3-endpoints.md#other-stores) | Ceph RGW, LocalStack, SeaweedFS, versitygw, Garage, moto and s3proxy: checked with `swath-s3check`, not listed at scale ([what was checked](../sources/s3-compatible.md)) | – | – | – |
 | Google Cloud Storage | a bucket of 5.1 million objects; public buckets | one small public bucket | yes: the datasets of the 35 S3 buckets | default credentials, anonymous |
 | Azure Blob Storage | a public container of 1.84 million blobs; a public hierarchical-namespace container of 1,041 entries, exact | fakes only | fakes only | anonymous only; SAS, Shared Key and Entra ID not run |
@@ -24,7 +26,7 @@ The small versioned runs and MinIO include live kill/resume checks. The R2 range
 
 ### Amazon S3 and Google Cloud Storage
 
-On 2026-12-18 Swath 0.6.0 listed five public S3 buckets of 0.70 to 10.29 billion current objects anonymously, one run each. A production record of 2026-11-13 covers 35 completed public S3 listings by 0.4.0-rc.2 totaling 50.6 billion objects, with sorted datasets written to GCS using default destination credentials. The AWS S3 destination has fake-only coverage. Credential renewal during a listing remains unqualified. [Hosts, commands, outputs and clocks](listing-runs.md) · [Production record](../internals/measurements.md#spill-at-billion-scale-and-a-spill-cap-too-small-2026-11-13)
+On 2026-12-18 Swath 0.6.0 anonymously listed five public S3 buckets of 0.70 to 10.29 billion current objects, one run each. The 2026-11-13 production record covers 35 public S3 listings by 0.4.0-rc.2 (50.6 billion objects), writing sorted datasets to GCS with default credentials. AWS S3 destination coverage is fake-only; credential renewal during a listing remains unqualified. [Hosts, commands, outputs and clocks](listing-runs.md) · [Production record](../internals/measurements.md#spill-at-billion-scale-and-a-spill-cap-too-small-2026-11-13)
 
 On 2026-11-06 the pre-campaign Go build listed a private 5.1-million-object GCS bucket in-region. The JSON API runs took 29.5–32.4 s end to end and the XML API runs 34.4–39.8 s. Java on XML took 49–52 s, including 23–28 s for listing. The Go runs averaged about 16 of 64 requests in flight. The live command was not recorded. [GCS route measurements](../internals/measurements.md#gcs-route-parity)
 
@@ -41,6 +43,8 @@ The earlier 2026-11-27 range experiment (`f579bd64`) used empty objects. Its two
 **MinIO.** With access keys on 2026-11-25 against the pinned Chainguard image `RELEASE.2026-11-23T00-10-37Z`, a current listing of the first 250,000 NARA keys stopped with exit 1, `omitted_keys`, at one, eight and 64 workers. Resume stopped the same way. On 2026-11-29 a versions fixture held 16,000 keys and 16,480 entries. Before the end check, Swath listed 13,600 entries at eight and 64 workers and 10,201 at page size two, all exit 0. The checked build stopped with `omitted_keys`. One worker at page size 1,000 stayed exact. [Current-object run](../internals/measurements.md#the-end-check-of-s3-listings-2026-11-25) · [Versions run](../internals/range-engine.md)
 
 **Tigris.** With access keys on 2026-11-29 Tigris returned 1,200 of 2,000 folder keys when a continuation token changed a control character. Current and versions listings were exact with the key restored in the tested text tokens and markers. The same current-object token repair worked on versitygw 1.11 (POSIX), where the changed token yielded only 1,000 of 6,000 keys. MinIO and Tigris have no recorded destination run here. For Ceph RGW, LocalStack, SeaweedFS, versitygw, Garage, SILO, moto and s3proxy, the checker tests selected properties on small fixtures. [Token measurements](../internals/providers/s3.md) · [Checker configurations](../sources/s3-compatible.md)
+
+**TrueNAS, Apache Ozone.** Runs of 2026-12-18: [TrueNAS](s3-truenas.md#swath-runs), [Ozone](s3-ozone.md#swath-runs)
 
 ### Azure Blob Storage
 

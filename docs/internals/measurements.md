@@ -175,6 +175,43 @@ skipped 1 (`long-key-bounds`), 1,950 check requests (1,734 PUTs), 7 preflight, 3
 `prefix-invalid-utf8` (`seaweedfs#13348`) moved from `skipped` (500) to `conforms`, and 1,024-byte keys now return
 400 `KeyTooLongError` instead of 503 (`seaweedfs#13347`). The published page cites this run.
 
+**Apache Ozone 2.1.0, 2026-12-18.** The tenth store of `s3check-local.sh`: SCM, OM, one datanode and the S3 gateway
+in one container of the pinned image, replication 1, security off, `LANG=C.utf8` (in the image's POSIX locale the
+OM answers 500 `INVALID_PATH` to a key that is not ASCII; a run so configured skipped `order-unnormalized` and
+`prefix-raw-bytes` for refused fixtures and was stopped). `devel (1bba4c2c80b0)`, started 15:16 UTC, one
+bucket: conforms 18, deviates 4 (`delimiter-start-after`, `token-resume` and `order-random` stop, `conditional-put`
+silent), differs 1 (`key-charset`), skipped 3 (the versions checks), 1,800 check requests (1,689 PUTs), 4
+preflight, 3,374 cleanup, everything deleted; the same verdicts as a run against four containers at 14:02. The
+gateway answers `?versions` 200 with a `<ListBucketResult>`, which the preflight and the cleanup read as a store
+that does not list versions since that commit. The same day `swath` of `80ab45ec` listed 116,813 keys there
+exactly at 1, 8, 64 and 256 workers (3.2, 1.8, 4.8 and 7.8 s; 132 to 852 requests, no retries) and as a folder
+walk (4,345 requests, 7.6 s), and resumed three killed runs to the same 48 parts. The `probe` and `order` sets,
+which hold keys with U+FFFF beside keys with U+1F600, stopped with `invalid page: listing out of order` (range)
+and `delimited listing breaks its folder's structure` (tree), exit 1, nothing written: Ozone lists in UTF-16
+code-unit order. `--all-versions` ended `stuck` (exit 75) after 604 s on a 12-key prefix: the object listing
+sent in place of a versions listing was a parse failure, retried and requeued until the stall timeout. Since
+then `client.ListObjectVersions` reads a well-formed `<ListBucketResult>` as an invalid page, not retried
+(`versionsAnswer`): against the same image the run ended in 1 s, exit 1, 2 requests, `invalid page: the store
+answered ListObjectVersions with an object listing (<ListBucketResult>): it does not list versions`.
+
+**TrueNAS 27.0.0, 2026-12-18.** Not in `s3check-local.yml`: TrueNAS's S3 daemon (`s3d` 0.1.0, a non-free package
+with no public source) serves ZFS datasets only and has no container, so the run needs an install. From a Linux
+host without KVM, `devel (8506a81af0be)`, started 11:50 UTC, against 27.0.0 Community Edition
+(`TrueNAS-27.0.0.iso`, SHA-256 `82654bb3…20ff6a06`) installed in QEMU 8.2.2 under software emulation through the
+installer's JSON-RPC API, with one bucket created over S3 and no versioned bucket (`PutBucketVersioning` is 403
+`NotLicensed` without a license): conforms 19, deviates 2 (both stop: `delimiter-start-after`, `conditional-put`),
+differs 1 (`key-charset`), skipped 4 (`long-key-bounds`, whose 960-byte segments are refused, and the three
+versions checks), 1,844 check requests (1,689 PUTs), 4 preflight, 3,327 cleanup, everything deleted. Its
+expectations would be `key-charset differs`, `delimiter-start-after deviates stop`, `long-key-bounds skipped`,
+`conditional-put deviates stop`; no file is committed, as no job runs it. The published page cites this run. The
+same day `swath` of that commit listed 112,427 keys there exactly at 1, 8, 64 and 256 workers (17.9, 10.6, 31.3
+and 31.3 s; 127 to 467 requests; 4 and 10 timeouts retried at 64 and 256, one emulated server thread) and as a
+folder walk (3,294 requests, 10.1 s); the engine's delimited requests from a start key (`seedLevel` on a resume,
+`probeStructure`) get the bound's own folder back from TrueNAS and drop it, as they keep only folders above the
+bound. ListObjectVersions pages of 100 entries from a `key-marker` at 0, 25, 50 and 90% of 110,926 keys took 39,
+1,042, 2,578 and 5,101 ms, ListObjectsV2 from `start-after` 29, 28, 24 and 23 ms; `--all-versions` took 348 s at
+one worker, 168 s at eight, and stopped `stuck` at 64 (1,383 attempts, 1,280 timeouts).
+
 ## S3-compatible store conformance (`swath-s3check`, 2026-11-29)
 
 The runs the published page showed until 2026-11-30; its Ceph RGW row was one of them until the rerun above. This section also keeps

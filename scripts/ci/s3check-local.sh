@@ -29,7 +29,7 @@
 # default), KEEP.
 set -Eeuo pipefail
 
-stores="minio silo seaweedfs versitygw localstack-3.8 localstack-4.14 moto s3proxy garage"
+stores="minio silo seaweedfs versitygw localstack-3.8 localstack-4.14 moto s3proxy garage ozone"
 usage() {
   echo "usage: $0 STORE [OUT], STORE one of: $stores" >&2
   exit 3
@@ -82,6 +82,11 @@ case $store in
     target="Garage 2.1.0" image=dxflrs/garage@sha256:4c9b34c113e61358466e83fd6e7d66e6d18657ede14b776eb78a93ee8da7cf6a
     port=3900 versioned=0
     AK=GK73776174682d73336368656b SK=73776174682d7333636865636b2d736563726574000000000000000000000000 ;;
+  # 2.1.0: SCM, OM, one datanode and the S3 gateway in the one container, replication 1, security
+  # off (any key signs). Its gateway ignores ?versioning and ?versions: no versioned bucket.
+  ozone)
+    target="Apache Ozone 2.1.0" image=apache/ozone@sha256:431e296dab0cd64df9d8306fcb64cbca5b7337b38cd34ab39ea3d90cd7b52e0f
+    port=9878 versioned=0 ;;
   *) usage ;;
 esac
 PORT=${PORT:-$port}
@@ -177,6 +182,21 @@ case $store in
     garage layout apply --version 1 > /dev/null
     garage key import --yes -n swath-s3check "$AK" "$SK" > /dev/null
     garage key allow --create-bucket swath-s3check > /dev/null ;;
+  ozone)
+    # One host for the four services, so each needs a Ratis directory of its own, and one datanode
+    # must be enough to leave safe mode. The image's locale is POSIX, in which the OM answers 500 to
+    # a key that is not ASCII: C.utf8. No tmpfs: a datanode wants 6 GiB free before it takes a block.
+    conf=()
+    for kv in ozone.om.address=localhost ozone.scm.names=localhost ozone.scm.client.address=localhost \
+      ozone.scm.block.client.address=localhost ozone.metadata.dirs=/data/metadata \
+      ozone.scm.datanode.id.dir=/data/dn hdds.datanode.dir=/data/hdds ozone.om.ratis.storage.dir=/data/om-ratis \
+      ozone.scm.ha.ratis.storage.dir=/data/scm-ratis hdds.container.ratis.datanode.storage.dir=/data/dn-ratis \
+      ozone.server.default.replication=1 ozone.replication=1 ozone.scm.container.size=1GB hdds.scm.safemode.min.datanode=1 \
+      hdds.scm.safemode.pipeline-availability.check=false; do
+      conf+=(-e "OZONE-SITE.XML_$kv")
+    done
+    docker run -d "${run[@]}" -e LANG=C.utf8 "${conf[@]}" "$image" sh -c \
+      'ozone scm --init && { ozone scm & } && until ozone om --init; do sleep 2; done && { ozone om & ozone datanode & } && exec ozone s3g' > /dev/null ;;
 esac
 host=127.0.0.1:$PORT
 if [[ $ADDRESS == container ]]; then
@@ -188,6 +208,11 @@ endpoint=http://$host
 ready s3 GET / || { docker logs "$CONTAINER" 2>&1 | tail -n 50 >&2; false; }
 
 s3 PUT "/$BUCKET" > /dev/null
+if [[ $store == ozone ]]; then
+  # The gateway lists buckets before the datanode can take a block: ready when an object is stored.
+  ready s3 PUT "/$BUCKET/s3check-local-ready" --data-binary x
+  s3 DELETE "/$BUCKET/s3check-local-ready" > /dev/null
+fi
 versions=()
 if [[ $versioned == 1 ]]; then
   s3 PUT "/$VBUCKET" > /dev/null
