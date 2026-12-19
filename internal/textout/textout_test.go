@@ -65,7 +65,7 @@ func write(t *testing.T, cfg Config) []byte {
 	if err := k.Write(context.Background(), rows); err != nil {
 		t.Fatal(err)
 	}
-	if err := o.Commit(); err != nil {
+	if err := o.Commit(context.Background(), o.Rows()); err != nil {
 		t.Fatal(err)
 	}
 	if o.Rows() != 3 || o.Bytes() == 0 {

@@ -55,8 +55,8 @@ an off policy are left out (`TestSummaryDistinguishesOffFromZero`):
 - present and zero: the policy was on and never fired.
 
 The report's `diagnostics.resources` follow the same rule: `features.spill` is false and the `spill` object absent with
-`swath diag list --no-spill` or a count, `features.order` is false for `swath du` and `swath diag count` (rows counted, not
-ordered), and `encoder_wait_ns` is absent without output. `spill.durable` (the durable spill's account: captures, seals,
+`swath diag list --no-spill` or a count, `features.order` is false for `swath du`, `swath diag count` and text rows with
+`--no-sort` (rows counted, not ordered), and `encoder_wait_ns` is absent without output. `spill.durable` (the durable spill's account: captures, seals,
 abandons by reason, retirements, retained bytes, its limits with what they derive from (`slots`,
 `history_cap`, `limit_bytes`, `limited_by`), and on a resume `resume` with what it accepted, rejected and
 replayed; [ordering.md](ordering.md#durable-spill)) is absent when durable spill was off, and
@@ -227,14 +227,14 @@ A text run's sink (run summary, `output.text`):
 
 | Key | Unit | Meaning |
 |---|---|---|
-| `sink_wait_ns` | ns | the order stage was in the text sink: rows waiting on the writer (one formatter: formatting them, and `output_wait_ns`; more: handing batches to the formatters' full queue) |
+| `sink_wait_ns` | ns | the order stage was in the text sink: rows waiting on the writer (one formatter: formatting them, and `output_wait_ns`; more: handing batches to the formatters' full queue); with `--no-sort` the listing's workers, summed: formatting their batches and waiting for the output |
 | `output_wait_ns` | ns | handing bytes on: to the compressor (a synchronous encoder compressing, or every parallel job busy), or to the file or stream uncompressed; by the order stage with one formatter, by the sequencer with more |
-| `formatters` | goroutines | rows formatted at once: `--encoders` (as admitted) for a file, 1 (the order stage) for stdout |
+| `formatters` | goroutines | rows formatted at once: `--encoders` (as admitted) for a file, 1 (the order stage) for stdout; with `--no-sort` the listing's workers (1 for the table) |
 | `compressor.bytes_in`, `compressor.bytes_out` | bytes | formatted rows into the compressor, compressed bytes delivered (absent uncompressed) |
 | `compressor.jobs`, `compressor.jobs_reason` | jobs, name | zstd jobs compressed at once and why: `cores` (GOMAXPROCS), `encoder_allowance` (16 MiB each of the encoder allowance carries fewer), `encoders` (asked), `gzip` (one stream) |
 
-A count (`swath du`, `swath diag count`) does not order (`features.order` false): `peak_buffered_bytes`, `peak_ahead_rows`
-and `max_frontier_stuck_ns` are 0 and `spill` is absent.
+A count (`swath du`, `swath diag count`) does not order (`features.order` false), nor do text rows with `--no-sort`:
+`peak_buffered_bytes`, `peak_ahead_rows` and `max_frontier_stuck_ns` are 0, and `spill` and `drain` are absent.
 
 Discarded speculative work is `overfetch_keys` and `child_empty.*` below.
 

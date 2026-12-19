@@ -3,6 +3,33 @@
 Notable changes per release. The human summary of the current release is in the
 [release notes](docs/ops/dev/RELEASE_NOTES.md).
 
+## Unreleased
+
+### Added
+
+- `swath list --no-sort` (`command.ListOptions.NoSort`; and `swath diag list --no-sort`) writes text rows as the listing hands them on, in no
+  order, to stdout or to a `.tsv` or `.jsonl` file, compressed or not. No row is held to be sorted and nothing
+  spills: memory is the pages in flight, each worker's formatted batch and the ranges waiting to be listed, not the
+  listing's size (a provider that reads a folder whole holds that folder). Each row is written whole on its own
+  line; the order is unspecified and changes between runs, and with `--all-versions` a key's versions need not be
+  adjacent. Each range's keys are still checked, but only sorted output checks the whole stream: a key that two
+  ranges list is written twice. A dataset, whose parts are sorted, refuses it, as do `--sort-buffer`,
+  `--spill-budget`, `--spill-wait-timeout` and `swath diag list`'s spill and counted-plan options (exit 2). The
+  report's `features.order` is false and `diagnostics.text.formatters` names the listing's workers (1 for the table);
+  the sort buffer it reports, as a count's, is the one a sorted run would have and bounds nothing.
+- `swath import s3-inventory` (experimental) converts an AWS S3 Inventory report (its `manifest.json`, local or
+  `s3://`, with CSV, Parquet or ORC files) into the Swath dataset a listing of the bucket would write, without
+  listing the bucket: the current objects, or with `--all-versions` every version and delete marker, sorted by key,
+  and, when it can, a `cuts.txt` that `swath list --seed-from` takes. The manifest records the report under `origin` and no
+  listing time (#789).
+
+### Fixed
+
+- A text file (`-o NAME.tsv`, `.jsonl`, compressed or not) is no longer installed when the run's row counts do not
+  reconcile, or when the run is stopped during the file's final write or its sync. The file used to replace the destination
+  first, and the run then failed with an invariant error, or reported `written` with no error after the stop.
+  Either now leaves the destination as it was, and the run fails with the mismatch or the stop's cause.
+
 ## 0.6.0
 
 ### Added

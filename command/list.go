@@ -58,6 +58,7 @@ type ListOptions struct {
 	NoHeader                 bool     `flag:"no-header"`
 	Columns                  []string `flag:"columns"`
 	Overwrite                bool     `flag:"overwrite"`
+	NoSort                   bool     `flag:"no-sort"`
 	WorkDir                  string   `flag:"work-dir"`
 	OutputGCSCredentialsFile string   `flag:"output-gcs-credentials-file"`
 	OutputS3Region           string   `flag:"output-s3-region"`

@@ -32,7 +32,7 @@ directories. On macOS, `firmlinks_counted_twice` is 1 when a walk of `/` opened
 
 | Field in `diagnostics.sort_buffer` | Meaning |
 |---|---|
-| `reason` | How Swath chose `invocation.sort_buffer_bytes`: `explicit`, `capacity_fraction` (1/16 of memory), `cap` (1 GiB), `minimum` or `unknown_fallback` (128 MiB when no limit was found). |
+| `reason` | How Swath chose `invocation.sort_buffer_bytes`: `explicit`, `capacity_fraction` (1/16 of memory), `cap` (1 GiB), `minimum` or `unknown_fallback` (128 MiB when no limit was found). A count or `--no-sort` (`features.order` false) sorts nothing: the buffer is the one a sorted run would choose, and bounds nothing. |
 | `memory_bytes`, `bound_by` | Least detected memory limit and its source (`physical`, `cgroup` or `go_memory_limit`). |
 | `physical_bytes`, `cgroup_bytes`, `go_memory_limit_bytes` | Detected physical memory, cgroup and Go memory limits. |
 

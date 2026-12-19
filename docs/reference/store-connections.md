@@ -72,10 +72,13 @@ S3, GCS, Azure Blob and Vercel Blob share the request options.
 | `--request-rate N` | Uncapped | Limit HTTP attempts per second, including probes and retries. |
 | `--no-adaptive-limit` | Adaptive limit enabled | Keep concurrency from being lowered in response to throttling. |
 
-For throttles, timeouts, transient service errors and broken connections, the client makes up
-to nine attempts in a retry loop. Its randomized exponential backoff starts with a 100 ms ceiling
-and grows to 5 s. A provider-supplied delay can take longer. An exhausted listing page can go back
-on the queue. Bound a run with `--stall-timeout` and `--max-duration`.
+For throttles, timeouts, transient service errors, broken connections and answers that do not parse,
+the client makes up to nine attempts in a retry loop. Its randomized exponential backoff starts with a
+100 ms ceiling and grows to 5 s. A provider-supplied delay can take longer. When every attempt at a
+listing page fails that way, the page normally goes back on the queue and is asked again while the run
+lasts, with no limit on how often, after a randomized pause of 1–2 s that doubles each time up to 30–60 s.
+Vercel Blob is the exception for answers that do not parse: once its attempts are spent, the run fails.
+Bound a run with `--stall-timeout` and `--max-duration`.
 [Watch throttling](../guide/tune-a-run.md#throttling).
 
 For provider implementation details see [S3](../internals/providers/s3.md), [GCS](../internals/providers/gcs.md),

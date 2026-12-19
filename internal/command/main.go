@@ -552,6 +552,7 @@ type options struct {
 	format                 string
 	columns                []string        // --columns
 	noHeader               bool            // --no-header
+	noSort                 bool            // --no-sort: text rows as they are listed (textout.Config.Unordered)
 	text                   *textout.Config // resolved: a text run's destination
 	held                   bool            // a held directory is listed: a local -o is made absolute once
 	localSources           []string        // resolved candidate local sources, including extra operands
@@ -990,6 +991,11 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 		for _, n := range partFlags {
 			if f.Changed(n) {
 				return o, "", usageError{fmt.Errorf("--%s shapes a dataset's Parquet parts; text rows have none (a dataset is -o DIR)", n)}
+			}
+		}
+		for _, n := range sortFlags {
+			if text.Unordered && f.Changed(n) {
+				return o, "", usageError{fmt.Errorf("--%s shapes the sort, and --no-sort holds no row to sort", n)}
 			}
 		}
 		if rows := text.Path == "" && stdoutTerminal(); rows && o.term.progressForced() {

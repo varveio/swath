@@ -13,6 +13,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/metrics"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,21 +37,48 @@ var memShape = scalefake.Shape{Keys: 400_000, Fanout: []int{40}, KeyLen: 120, Se
 // it finishes ahead of the frontier and waits there.
 func slowFirst(h http.Handler, slow string, d, fast time.Duration) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		v := r.URL.Query()
-		start := v.Get("start-after")
-		if tok := v.Get("continuation-token"); tok != "" {
-			if raw, err := base64.RawURLEncoding.DecodeString(tok); err == nil && len(raw) > 0 {
-				start = max(start, string(raw[1:]))
-			}
-		}
 		wait := fast
-		if v.Get("delimiter") == "" && start < slow {
+		if below(r, slow) {
 			wait = d
 		}
 		select {
 		case <-time.After(wait):
 		case <-r.Context().Done():
 			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// below says whether r lists keys from below the slow key: its
+// start-after or continuation key, or the scope's start without either; a
+// delimited request is not.
+func below(r *http.Request, slow string) bool {
+	v := r.URL.Query()
+	start := v.Get("start-after")
+	if tok := v.Get("continuation-token"); tok != "" {
+		if raw, err := base64.RawURLEncoding.DecodeString(tok); err == nil && len(raw) > 0 {
+			start = max(start, string(raw[1:]))
+		}
+	}
+	return v.Get("delimiter") == "" && start < slow
+}
+
+// holdFirst holds every request that starts below the slow key (below)
+// until hold is closed, but the first: the listing's first page, which the
+// ranges after it are split from, is answered. held is closed when a
+// request is first held.
+func holdFirst(h http.Handler, slow string, hold <-chan struct{}, held chan<- struct{}) http.Handler {
+	var first atomic.Bool
+	var once sync.Once
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if below(r, slow) && !first.CompareAndSwap(false, true) {
+			once.Do(func() { close(held) })
+			select {
+			case <-hold:
+			case <-r.Context().Done():
+				return
+			}
 		}
 		h.ServeHTTP(w, r)
 	})
@@ -203,5 +234,116 @@ func TestCountOnlyHoldsNothing(t *testing.T) {
 	// its rows would grow by 136 to 175 MiB.
 	if grew := res.PeakHeapLiveBytes - base; grew > workers*2*512<<10+8<<20+raceHeapBytes {
 		t.Fatalf("peak live heap grew by %d MiB holding only pages in flight", grew>>20)
+	}
+}
+
+// TestUnorderedTextHoldsNothing: unordered text (--no-sort) with the first
+// range's pages held until most of the keyspace has been written. While
+// the range is held, the rows past it are already in the output, the
+// destination's directory holds the pending file alone and TMPDIR nothing
+// (no spill scratch, beside the file or elsewhere). Like a dry run it holds
+// no row: the report's spill is absent, its order-stage peaks zero and
+// features.order false, and the live heap stays at the pages in flight and
+// the batches being formatted, where an ordered text run holds the rows
+// ahead of its frontier (TestRetainedBoundsDoNotPinPages spills them). The
+// file holds each key of the keyspace once.
+func TestUnorderedTextHoldsNothing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("a 400,000-key listing")
+	}
+	s3test.NoCredentials(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	ks, err := scalefake.New(memShape)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold, held := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	defer release()
+	srv := httptest.NewServer(holdFirst(scalefake.NewServer(ks, scalefake.Options{}), ks.Key(3000), hold, held))
+	t.Cleanup(srv.Close)
+	const workers = 32
+	dir := t.TempDir()
+	out := filepath.Join(dir, "keys.tsv")
+	progress := &Progress{}
+	runtime.GC()
+	base := liveHeap()
+	type result struct {
+		sum Report
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		sum, err := Run(context.Background(), Config{
+			Source:   SourceConfig{URI: "s3://bkt", Options: &S3Config{Endpoint: srv.URL, PathStyle: true, Anonymous: true}},
+			Output:   OutputConfig{Text: &textout.Config{Path: out, Format: textout.TSV, Columns: []string{textout.KeyColumn}, NoHeader: true, Unordered: true}},
+			Limits:   Limits{Workers: workers, RowBudget: MinRowBudget},
+			Progress: progress})
+		done <- result{sum, err}
+	}()
+	// Half the keyspace written while the first range is held: a sorted run
+	// would hold all of it ahead of its frontier.
+	deadline := time.Now().Add(60 * time.Second)
+	for progress.Snapshot().Ordered < memShape.Keys/2 {
+		select {
+		case r := <-done:
+			t.Fatalf("the run ended with the first range held: %v", r.err)
+		case <-time.After(10 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d rows written with the first range held, want %d", progress.Snapshot().Ordered, memShape.Keys/2)
+		}
+	}
+	select {
+	case <-held:
+	default:
+		t.Fatal("no request was held: the test proves nothing")
+	}
+	if es := entries(t, dir); len(es) != 1 || !strings.HasPrefix(es[0], ".keys.tsv.") {
+		t.Fatalf("beside the output while the first range is held: %q, want the pending file alone", es)
+	}
+	if es := entries(t, tmp); len(es) != 0 {
+		t.Fatalf("TMPDIR holds %q while the first range is held", es)
+	}
+	release()
+	r := <-done
+	sum, err := r.sum, r.err
+	if err != nil {
+		t.Fatal(err)
+	}
+	if es := entries(t, tmp); len(es) != 0 {
+		t.Fatalf("TMPDIR holds %q", es)
+	}
+	res := sum.Resources
+	t.Logf("synthetic: %d rows; peak live heap +%d MiB; peak nodes %d; %d formatters", sum.Output.RowsEmitted, (res.PeakHeapLiveBytes-base)>>20, res.PeakNodes, sum.Text.Formatters)
+	if sum.Outcome.Status != StatusWritten || sum.Output.RowsEmitted != memShape.Keys || sum.Output.Text.Rows != memShape.Keys || sum.Text.Formatters != workers {
+		t.Fatalf("%s: %d rows of %d, %d written, %d formatters", sum.Outcome.Status, sum.Output.RowsEmitted, memShape.Keys, sum.Output.Text.Rows, sum.Text.Formatters)
+	}
+	if res.Spill != nil || res.Features["spill"] || res.Features["order"] || res.Drain != nil {
+		t.Fatalf("unordered text spilled or ordered: spill %+v, features %v", res.Spill, res.Features)
+	}
+	if res.PeakBufferedBytes != 0 || res.PeakAheadRows != 0 || res.MaxFrontierStuckNs != 0 || res.PeakMarkers != 0 || res.PeakNodes == 0 {
+		t.Fatalf("unordered text reports order-stage use: %+v", res)
+	}
+	// Pages in flight and a formatted batch per worker, and the race
+	// detector's share. Holding the rows ahead of the frontier would grow
+	// it by over 100 MiB.
+	if grew := res.PeakHeapLiveBytes - base; grew > workers*3*512<<10+8<<20+raceHeapBytes {
+		t.Fatalf("peak live heap grew by %d MiB holding only pages in flight", grew>>20)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	slices.Sort(got)
+	for i, k := range got {
+		if int64(i) >= memShape.Keys || k != ks.Key(int64(i)) {
+			t.Fatalf("line %d of the sorted file is %q, want %q", i, k, ks.Key(min(int64(i), memShape.Keys-1)))
+		}
+	}
+	if int64(len(got)) != memShape.Keys {
+		t.Fatalf("%d lines, want %d", len(got), memShape.Keys)
 	}
 }

@@ -37,7 +37,7 @@ func text[P any](t *testing.T, cfg textout.Config, s *schema.Schema[P], rows []s
 	if err := sink.Write(context.Background(), [][]schema.Row[P]{rows}); err != nil {
 		t.Fatal(err)
 	}
-	if err := o.Commit(); err != nil {
+	if err := o.Commit(context.Background(), o.Rows()); err != nil {
 		t.Fatal(err)
 	}
 	return buf.String()

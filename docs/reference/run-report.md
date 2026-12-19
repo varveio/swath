@@ -34,7 +34,11 @@ file is refused. Failure to write the final report exits 1. See [side path check
 Version 1 covers the stable core. A change to its contract requires a new version.
 [Run diagnostics](report-diagnostics.md) follow the implementation and can change in any release.
 Durations use integer units named in the field. Times use UTC RFC 3339 with six fractional
-digits, including in the manifest, journal, progress and log events. The strings sort as the times do.
+digits, including in the manifest, journal, progress and log events, and the strings sort as the times do,
+for UTC years 0000 to 9999. Swath's own clock stays within them; a time from the source,
+`output.totals.max_last_modified`, outside them is written as `-0001-…` or `10000-…`. An S3 Inventory
+import's `origin.creation_timestamp` keeps the report's milliseconds with trailing zeros dropped, so it need
+not sort as a string.
 Distinguish an absent
 measurement from a measured zero. A `peak_` is a high-water mark. A `max_` can be a
 configured cap or the largest observed value, depending on the field.
@@ -62,7 +66,7 @@ configured cap or the largest observed value, depending on the field.
 |---|---|
 | `status`, `error` | Publication status (`committed`, `written`, `listed`, `stopped`, `failed`) and human error message when present. |
 | `class`, `exit_code`, `cause`, `resumable` | How the command ended, process code, underlying reason and whether it can continue. `ok` includes an early pipe close. See [exit codes and supervisor actions](exit-codes.md). |
-| `complete`, `stop_reason`, `unreadable` | Complete means the listing reached the end of its filtered scope with zero unreadable entries. Omitted entries contribute no rows or totals. Stop reasons include `end_of_scope`, diagnostic `max_keys` and `downstream_closed`. An attempt with no output has false completeness and no coverage stop reason. Unreadable count is absent before the source reports. |
+| `complete`, `stop_reason`, `unreadable` | Complete means the listing reached the end of its filtered scope with zero unreadable entries. It records how the run ended, not a recount of the source ([coverage](../results.md#what-it-does-not-do)). Omitted entries contribute no rows or totals. Stop reasons include `end_of_scope`, diagnostic `max_keys` and `downstream_closed`. An attempt with no output has false completeness and no coverage stop reason. Unreadable count is absent before the source reports. |
 | `stop_source`, `unrecorded` | Signal or limit that stopped the invocation (with `+forced_exit` after the shutdown grace), and why the outcome could not be recorded in `error.json`, if applicable. |
 
 Source failures distinguish unusable credentials (`auth`), missing listing permission
@@ -99,19 +103,19 @@ from the manifest without emitting or retaining any rows in this invocation.
 
 | Field in `output` | Meaning |
 |---|---|
-| `rows_fetched`, `rows_filtered`, `rows_emitted` | Rows this attempt listed, dropped by filters and handed on in order (counted for totals and diagnostic counts). |
+| `rows_fetched`, `rows_filtered`, `rows_emitted` | Rows this attempt listed, dropped by filters and handed on in order (counted, in no order, for totals, diagnostic counts and `--no-sort` text). |
 | `rows_retained`, `rows_durable`, `rows_committed` | Rows kept from earlier attempts, rows in journaled or committed parts, and rows in the committed dataset. |
 | `parts_written`, `parts_retained`, `output_bytes` | Newly written and retained parts, and the dataset's part bytes. |
 | `replaced` | True if `--overwrite` installed a new dataset in place of the old, which remained readable until commit. Absent otherwise. |
 | `object_bytes` | Sizes accepted this attempt after filtering, each name once, excluding directory lengths. Includes unemitted fetched rows on a stop and excludes replayed spill. Absent for unknown sizes. Hard links count per name here. |
 | `committed_object_bytes` | Manifest sum for all committed rows, including retained parts and replayed rows exactly once. Absent before commit, for unknown sizes or older retained parts without size accounting. Zero is a known total. |
 | `versions`, `distinct_keys`, `live_objects` | Versions excluding S3 delete markers, surviving distinct keys and surviving live versions. Present even when zero for versions schemas. Counts cover filtered rows at ordered handoff (validated rows for totals and counts), excluding earlier attempts, pending batches, held tails, relisting and raw overfetch. |
-| `delete_markers`, `noncurrent` | On S3, versions plus delete markers equals emitted rows. Live objects are latest nonmarkers. On GCS and Azure, versions equals live plus noncurrent. A live GCS generation is latest with null deletion time. Noncurrent Azure rows include older versions, snapshots and soft-deleted blobs. |
+| `delete_markers`, `noncurrent` | On S3, versions plus delete markers equals emitted rows when the run completes. Live objects are latest nonmarkers. On GCS and Azure, versions equals live plus noncurrent. A live GCS generation is latest with null deletion time. Noncurrent Azure rows include older versions, snapshots and soft-deleted blobs. |
 
 | Field in `output.text` | Meaning |
 |---|---|
 | `format`, `destination`, `compression` | Text format, file path or `-` for stdout, and compression. |
-| `rows`, `bytes` | Rows and delivered bytes after compression. An incomplete file is discarded. A stream can already have delivered rows. |
+| `rows`, `bytes` | Rows counted as each batch is written into the output's buffer, before it is flushed, and bytes delivered after compression. `rows` is not a delivered count: it can include rows a stream's reader never received, and leave out rows a failed batch had already delivered. An incomplete file is discarded. A stream can already have delivered rows: read `complete` and `stop_reason`. |
 
 | Field in `output.totals` | Meaning |
 |---|---|

@@ -154,8 +154,10 @@ type ProgressSnapshot struct {
 	Ordered         int64  `json:"rows_emitted"`         // rows handed to the encoders
 	Encoded         int64  `json:"rows_encoded"`         // rows written into parts
 	Parts           int64  `json:"parts_written"`        // parts published
-	// Verified is the bytes of retained parts a resume has read to check
-	// them against the journal (size and MD5), before it lists.
+	// Verified is the bytes a resume has read to check parts before it
+	// lists: retained parts against the journal (size and SHA-256), and a
+	// suspect part (a local part it claimed whose journal record did not
+	// survive) measured so that the resume can check it reproduces it.
 	Verified int64 `json:"verified_bytes"`
 	// Scanned is the bytes of reused certificates a resume's segments have
 	// read before their cut (order.Gauges.CertScanned): no row moves then.

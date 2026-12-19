@@ -62,9 +62,11 @@ const pageKeyBytes = pageRows * unboundedKeyBytes
 // klauspost/compress v1.19.1 (2026-11-08, live heap after GC after every
 // page of 24 pages a writer, random values at each length). Remeasure on
 // an upgrade of either (TestWriterAdmissionCoversHeap, and the probes in
-// docs/internals/parquet-output.md). v1.20.3, which the seekparquet module
-// requires, passed TestWriterAdmissionCoversHeap and wrote the same pages
-// (TestFooterOnlyChange); it was not remeasured.
+// docs/internals/parquet-output.md). At the later versions go.mod pins
+// the prices below are kept without recalibrating each component's cost:
+// the aggregate heap gate (TestWriterAdmissionCoversHeap with
+// SWATH_HEAP_GATES=1) passes and the pages are the same
+// (TestFooterOnlyChange).
 //   - a codec state that has compressed a page larger than one zstd block
 //     keeps a history of one window and a block (zstd's lower encoder
 //     memory: twice the window without it), plus its match tables. Measured
@@ -114,7 +116,7 @@ func encoderBytes(maxKey, wide, columns int) int64 {
 
 // Recipe identifies everything about the writer that decides a part's
 // bytes apart from the build: the seekparquet module's part writer
-// (write.NewPart, at the version go.mod pins) on parquet-go v0.32.0, with
+// (write.NewPart) on parquet-go, both at the versions go.mod pins, with
 // this schema binding and codec: v2 pages of 1,024 rows or 4 MiB of keys
 // (r5; r4 cut pages at 1,024 rows only),
 // 8 MiB row groups, 8 KiB dictionaries, exact column index bounds, the
