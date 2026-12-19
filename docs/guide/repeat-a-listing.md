@@ -76,7 +76,7 @@ $ jq -c '{source:.invocation.prior.source,cuts_file:.invocation.prior.cuts_file,
 ```
 <!-- seeded-result:end -->
 
-The previous listing contained `logs/a` and `logs/old`. Before the repeat, the source lost `logs/old` and gained `logs/b`. The new generation contains `logs/a` and `logs/b`. The repeat used the previous dataset's counted cuts and committed two rows. Compare the [recorded seeded NOAA listing](../measurements/listing-runs.md#noaa-prefix-and-interrupted-runs).
+The previous listing contained `logs/a` and `logs/old`. Before the repeat, the source lost `logs/old` and gained `logs/b`. The new generation contains `logs/a` and `logs/b`. The repeat used the previous dataset's counted cuts and committed two rows. Compare the [recorded seeded NOAA listing](../measurements/noaa-prefix.md).
 
 ## Next
 

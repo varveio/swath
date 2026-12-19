@@ -91,7 +91,7 @@ $ jq -c '{complete:.outcome.complete,rows:.output.rows_committed,retained:.outpu
 ```
 <!-- resume-result:end -->
 
-Here three rows survived the interruption. The final dataset holds all four. See the [recorded NOAA deadline and resume](measurements/listing-runs.md#noaa-prefix-and-interrupted-runs).
+Here three rows survived the interruption. The final dataset holds all four. See the [recorded NOAA deadline and resume](measurements/noaa-prefix.md).
 
 A subsequent resume on a completed local dataset exits 0.
 
