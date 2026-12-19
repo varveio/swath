@@ -1190,7 +1190,8 @@ func pipeline(ctx context.Context, cfg Config, sum Report, src registry.Source, 
 	if err != nil {
 		return a.fail(err)
 	}
-	// Reconciliation, hop by hop, before anything is published: rows the
+	// Reconciliation, hop by hop, before the text file or manifest is
+	// installed (a journaled run's parts may already be in data/): rows the
 	// provider emitted, the order stage received and handed on (equal by
 	// order.Run's own check), and the router routed; the router's gate
 	// then checks rows written against rows routed. A row lost anywhere

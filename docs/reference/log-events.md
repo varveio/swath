@@ -12,7 +12,7 @@ reports in the format it names; for a line that does not parse, that is best eff
 The envelope has no schema version. Match the `event` name and a warning's `code` in
 scripts. A progress event carries the live sample's own `progress_version`.
 
-Each object has `ts` (RFC 3339, UTC, six fraction digits, as every time Swath writes in JSON), `level` (`debug`,
+Each object has `ts` (RFC 3339 in UTC with six fraction digits, `2026-11-10T12:00:00.000000Z`), `level` (`debug`,
 `info`, `warn`, `error`), `event`, `attempt_id` (the report's `attempt.id`, once a run has one), `run_id` (the
 report's `run.id`, once the run has opened its output: the same for a run and its resumes), `msg` (the text line's
 words), then the event's fields. Wherever an event has a `cause`, it is a label from a fixed vocabulary; the

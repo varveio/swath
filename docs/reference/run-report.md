@@ -34,7 +34,11 @@ file is refused. Failure to write the final report exits 1. See [side path check
 Version 1 covers the stable core. A change to its contract requires a new version.
 [Run diagnostics](report-diagnostics.md) follow the implementation and can change in any release.
 Durations use integer units named in the field. Times use UTC RFC 3339 with six fractional
-digits, including in the manifest, journal, progress and log events. The strings sort as the times do.
+digits, including in the manifest, journal, progress and log events, and the strings sort as the times do,
+for UTC years 0000 to 9999. Swath's own clock stays within them; a time from the source,
+`output.totals.max_last_modified`, outside them is written as `-0001-…` or `10000-…`. An S3 Inventory
+import's `origin.creation_timestamp` keeps the report's milliseconds with trailing zeros dropped, so it need
+not sort as a string.
 Distinguish an absent
 measurement from a measured zero. A `peak_` is a high-water mark. A `max_` can be a
 configured cap or the largest observed value, depending on the field.
@@ -62,7 +66,7 @@ configured cap or the largest observed value, depending on the field.
 |---|---|
 | `status`, `error` | Publication status (`committed`, `written`, `listed`, `stopped`, `failed`) and human error message when present. |
 | `class`, `exit_code`, `cause`, `resumable` | How the command ended, process code, underlying reason and whether it can continue. `ok` includes an early pipe close. See [exit codes and supervisor actions](exit-codes.md). |
-| `complete`, `stop_reason`, `unreadable` | Complete means the listing reached the end of its filtered scope with zero unreadable entries. Omitted entries contribute no rows or totals. Stop reasons include `end_of_scope`, diagnostic `max_keys` and `downstream_closed`. An attempt with no output has false completeness and no coverage stop reason. Unreadable count is absent before the source reports. |
+| `complete`, `stop_reason`, `unreadable` | Complete means the listing reached the end of its filtered scope with zero unreadable entries. It records how the run ended, not a recount of the source ([coverage](../results.md#what-it-does-not-do)). Omitted entries contribute no rows or totals. Stop reasons include `end_of_scope`, diagnostic `max_keys` and `downstream_closed`. An attempt with no output has false completeness and no coverage stop reason. Unreadable count is absent before the source reports. |
 | `stop_source`, `unrecorded` | Signal or limit that stopped the invocation (with `+forced_exit` after the shutdown grace), and why the outcome could not be recorded in `error.json`, if applicable. |
 
 Source failures distinguish unusable credentials (`auth`), missing listing permission
@@ -111,7 +115,7 @@ from the manifest without emitting or retaining any rows in this invocation.
 | Field in `output.text` | Meaning |
 |---|---|
 | `format`, `destination`, `compression` | Text format, file path or `-` for stdout, and compression. |
-| `rows`, `bytes` | Rows and delivered bytes after compression. An incomplete file is discarded. A stream can already have delivered rows. |
+| `rows`, `bytes` | Rows counted as each batch is written into the output's buffer, before it is flushed, and bytes delivered after compression. `rows` is not a delivered count: it can include rows a stream's reader never received, and leave out rows a failed batch had already delivered. An incomplete file is discarded. A stream can already have delivered rows: read `complete` and `stop_reason`. |
 
 | Field in `output.totals` | Meaning |
 |---|---|

@@ -14,7 +14,8 @@ Text output refuses dataset options `--part-size`, `--part-interval` and `--part
 Without `-o`, or with `-o -`, the rows go to stdout as `--format` says: `auto` (the default)
 is the table on a terminal and TSV otherwise, or `table`, `tsv`, `jsonl`. Compress stdout with a pipe
 (`| zstd`). The file's directory must exist; the file is written beside its name and renamed into place when
-complete, replacing a previous file. A file written inside the local tree it lists is left out of the listing,
+complete, replacing a previous file. A failure after the rename (the directory sync or the
+report) exits nonzero with the new file in place. A file written inside the local tree it lists is left out of the listing,
 with everything the run writes beside it: the file itself (a previous run's, on a repeat), its temporary
 `.NAME.*.tmp` and the attempt's scratch directory ([sources](../sources/local.md)).
 
@@ -26,7 +27,9 @@ columns for people, with `key` last.
 
 Values are as the dataset stores them: S3's `etag` without its quotes, integers exact, booleans `true` and
 `false`, every time in UTC with six fraction digits (`2026-01-01T00:00:00.123000Z`). A null is neither an
-empty string nor zero.
+empty string nor zero. In TSV and JSONL, times are RFC 3339 for UTC years 0000 to 9999. A time a store sends
+with an offset that moves it outside them is written as `-0001-…` or `10000-…`, which strict RFC 3339 parsers
+refuse.
 
 ## TSV
 
@@ -49,6 +52,7 @@ sent a control byte. Split at tabs (`awk -F'\t'`, `cut`), never at runs of blank
 ## JSONL
 
 Each line is one JSON object. Strings are escaped as `jq` writes them. Members follow the chosen column order. A missing value is JSON `null`.
+In a string column, each run of bytes that are not UTF-8 is written as one U+FFFD; TSV's `\xHH` keeps them.
 
 A local tree's `key` and `link_target` are bytes, which need not be UTF-8 and then cannot be a JSON string.
 When a byte column is selected, every row has two members for it: `NAME`, the text, `null` when the bytes are not UTF-8, and
