@@ -7,6 +7,16 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- `refresh.ReadPatch` and `refresh.ApplyPatch` (experimental) make the snapshot `refresh.Prepare` makes in two halves, for a
+  source read on another machine than the one that keeps the listing: `ReadPatch` lists the prefix against the base
+  snapshot's manifest, writes the parts of its rows into a directory of its own, and returns a `Patch` that encodes as
+  JSON (the base's digest, the prefix, the parts and the ranges they replace) beside the read's report; `ApplyPatch`
+  checks the patch and its files as untrusted input (`refresh.ErrInvalidPatch`): its ranges and their places, the
+  listing's filters, every part read in full and the new manifest within `ApplyPatchRequest.Limits`, before any part is
+  installed, so that a refused patch leaves no file. It records each range's window within
+  `ApplyPatchRequest.NotBefore` and `NotAfter`, by its own clock. `Prepare` is the two halves run in one process.
+  `refresh.CheckPatchBase` refuses, before anything is read, a base snapshot `ApplyPatch` would refuse every patch of.
+- `reader.RefreshedRange.Check` refuses, on its own, a refreshed range a manifest may not record.
 - `swath list --no-sort` (`command.ListOptions.NoSort`; and `swath diag list --no-sort`) writes text rows as the listing hands them on, in no
   order, to stdout or to a `.tsv` or `.jsonl` file, compressed or not. No row is held to be sorted and nothing
   spills: memory is the pages in flight, each worker's formatted batch and the ranges waiting to be listed, not the
@@ -33,7 +43,6 @@ Notable changes per release. The human summary of the current release is in the
 ## 0.6.0
 
 ### Added
-
 - `listing.WalkRequest.ConcurrentEmit` (experimental) lets an inventory's parallel walk call `emit` from its scanning workers,
   several at a time, so a caller can work on each batch in place instead of copying it out on one goroutine. Each
   batch is still valid only until its call returns, and batches still come in no order. After a call returns an
@@ -73,6 +82,9 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- A walk of an inventory (package `reader/view`) kept one copy of each storage class it met, for the whole walk: a
+  dataset whose every row has another class, as one from an untrusted writer may, grew it by a string a row. It now
+  keeps the first 64 of at most 64 bytes each.
 - A resume no longer refuses a run whose journal ends in zeros. A file system that grows a file before its data
   reaches the disk (ext4 `data=writeback`, XFS) leaves a crashed append as zeros past the last whole frame, which
   the journal read as a frame of length 0 with a bad checksum and data after it: `ErrCorrupt`, and the resume
