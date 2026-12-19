@@ -249,12 +249,12 @@ func TestIdleCompressorFailureReported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// About 5 MB: one 4 MiB section handed to a job (its output stalls
-	// at the disk), the rest held in the compressor's buffer; every Write
-	// returns.
+	// About 2 MiB: one 1 MiB section handed to a job (its output stalls
+	// at the disk), the rest fitting inside the compressor's ring buffer
+	// (n+2 jobs = 4 MiB for Jobs: 2); every Write returns.
 	wrote := make(chan error, 1)
 	go func() {
-		for _, seg := range bigRows(42_000) {
+		for _, seg := range bigRows(18_000) {
 			if err := k.Write(context.Background(), [][]schema.Row[obj]{seg}); err != nil {
 				wrote <- err
 				return
