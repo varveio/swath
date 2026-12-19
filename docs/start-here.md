@@ -12,7 +12,7 @@ Swath reads listing metadata, including names, sizes, times and storage fields. 
 
 ## When Swath fits
 
-For a small directory, the system’s `du` and `find` may already answer your question. Swath walks directories concurrently and can save the result, including on slow network mounts. For a bucket, alternatives include recursive listings with the AWS CLI, Google Cloud CLI and rclone’s fast list. On stores that support key ranges Swath lists ranges concurrently, even for a single large prefix. See [measured runs on buckets with tens of millions of keys](measurements/listing-runs.md).
+For a small directory, the system’s `du` and `find` may already answer your question. Swath walks directories concurrently and can save the result, including on slow network mounts. For a bucket, alternatives include recursive listings with the AWS CLI, Google Cloud CLI and rclone’s fast list. On stores that support key ranges Swath lists ranges concurrently, even for a single large prefix. See [measured runs on buckets of millions to billions of keys](measurements/listing-runs.md).
 
 For a recurring bucket report, compare the cost of repeated LIST requests with S3 Inventory, GCS Storage Insights or Azure Blob inventory if daily or weekly results suffice. On AWS, S3 Metadata also offers a queryable live inventory table after its initial backfill, typically updated within an hour of a change.
 

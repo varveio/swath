@@ -10,7 +10,7 @@ What has also run against the service itself, as recorded in [measurements](../i
 | Source | Listing | Every version | A dataset written to it | Credentials |
 |---|---|---|---|---|
 | Local and mounted filesystems | real filesystems; benchmarks on synthetic trees | – | yes | – |
-| Amazon S3 | one bucket of 1.09 billion objects; 35 public buckets of 50.6 billion in all | seven small public buckets | fakes only | anonymous only |
+| Amazon S3 | 0.6.0 on five public buckets of 0.70 to 10.29 billion objects each; 35 earlier production listings of 50.6 billion in all | seven small public buckets | fakes only | anonymous only |
 | [Cloudflare R2](../sources/s3-endpoints.md#cloudflare-r2) | folder by folder: exact on 21 test shapes and on 83,435 keys at 256 workers | not supported: R2 keeps no versions | one dataset of 83,435 rows | access keys |
 | [Backblaze B2](../sources/s3-endpoints.md#backblaze-b2) | 107,516 keys exact, 1,024-byte keys included | 1,115 entries over 8 keys, matching B2's native listing | refused: B2 has no conditional writes | access keys |
 | [MinIO](../sources/s3-endpoints.md#minio) | stops with `omitted_keys` where MinIO leaves keys out of a listing | stops likewise | none recorded | access keys |
@@ -26,7 +26,7 @@ The small versioned runs and MinIO include live kill/resume checks. The R2 range
 
 ### Amazon S3 and Google Cloud Storage
 
-Swath 0.4.0 listed 1.09 billion current objects in the public S3 bucket `sentinel-cogs` anonymously on 2026-11-17. A separate production record on 2026-11-13 covers 35 completed public S3 listings totaling 50.6 billion objects, with sorted datasets written to GCS using default destination credentials. The AWS S3 destination has fake-only coverage. Credential renewal during a listing remains unqualified. [Hosts, commands, outputs and clocks](listing-runs.md)
+On 2026-12-18 Swath 0.6.0 anonymously listed five public S3 buckets of 0.70 to 10.29 billion current objects, one run each. The 2026-11-13 production record covers 35 public S3 listings by 0.4.0-rc.2 (50.6 billion objects), writing sorted datasets to GCS with default credentials. AWS S3 destination coverage is fake-only; credential renewal during a listing remains unqualified. [Hosts, commands, outputs and clocks](listing-runs.md) · [Production record](../internals/measurements.md#spill-at-billion-scale-and-a-spill-cap-too-small-2026-11-13)
 
 On 2026-11-06 the pre-campaign Go build listed a private 5.1-million-object GCS bucket in-region. The JSON API runs took 29.5–32.4 s end to end and the XML API runs 34.4–39.8 s. Java on XML took 49–52 s, including 23–28 s for listing. The Go runs averaged about 16 of 64 requests in flight. The live command was not recorded. [GCS route measurements](../internals/measurements.md#gcs-route-parity)
 
