@@ -298,6 +298,17 @@ func (s *Sorted) Rows(ctx context.Context, from []byte, fromInclusive bool, toEx
 	return s.objectRows(ctx, from, fromInclusive, toExclusive, limit, proj)
 }
 
+// Lookup implements Lookuper: the object at key, read from the fixture
+// without the window cache.
+func (s *Sorted) Lookup(ctx context.Context, key []byte, proj Projection) (*Object, error) {
+	proj = s.objects.projection(proj)
+	rows, err := s.objectRows(ctx, key, true, append(bytes.Clone(key), 0), 1, proj)
+	if err != nil || len(rows) == 0 || !bytes.Equal(rows[0].Key, key) {
+		return nil, err
+	}
+	return &rows[0], nil
+}
+
 // objectRows reads Rows from the fixture.
 func (s *Sorted) objectRows(ctx context.Context, from []byte, fromInclusive bool, toExclusive []byte, limit int, proj Projection) ([]Object, error) {
 	rows, err := s.ReadRows(ctx, from, fromInclusive, toExclusive, limit, s.objects.columns(proj))

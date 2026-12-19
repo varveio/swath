@@ -16,6 +16,11 @@ import (
 // ListIndex.MaxBytes is zero, the seekparquet module's own default.
 const DefaultListIndexMaxBytes int64 = 64 << 20
 
+// DefaultListIndexMaxChangesPerPage is the most directory changes a key
+// page may hold and still be indexed when ListIndex.MaxChangesPerPage is
+// zero, the seekparquet module's own default.
+const DefaultListIndexMaxChangesPerPage = 8
+
 // DefaultListIndexWorkers is the number of row groups the list index build
 // decodes at once when ListIndex.Workers is zero: GOMAXPROCS, at most 8.
 func DefaultListIndexWorkers() int { return max(1, min(runtime.GOMAXPROCS(0), 8)) }
@@ -35,6 +40,13 @@ type ListIndex struct {
 	// Workers bounds the row groups decoded at once while building. Zero
 	// selects DefaultListIndexWorkers().
 	Workers int
+	// MaxChangesPerPage is the most directory changes a key page may hold
+	// and have them indexed: a denser page keeps one marker, and a skip
+	// across it decodes key pages (a dense_page decline). Raising it
+	// indexes the pages of a tree of many small directories, at the cost
+	// of an entry for each directory, charged to MaxBytes. Zero selects
+	// DefaultListIndexMaxChangesPerPage.
+	MaxChangesPerPage int
 }
 
 // ListIndexState is the outcome of the list index build at open.
@@ -57,11 +69,12 @@ const (
 // line and the meters.
 type ListIndexBuild struct {
 	State ListIndexState
-	// MaxBytes and Workers are the options of a build that ran: the
-	// module's effective ones (ListIndexStats.Options) once it completed,
-	// the resolved request otherwise.
-	MaxBytes int64
-	Workers  int
+	// MaxBytes, Workers and MaxChangesPerPage are the options of a build
+	// that ran: the module's effective ones (ListIndexStats.Options) once
+	// it completed, the resolved request otherwise.
+	MaxBytes          int64
+	Workers           int
+	MaxChangesPerPage int
 	// Stats are the module's build stats: groups indexed, skipped and
 	// failed, parts failed, key pages decoded, entries and bytes retained,
 	// budget exhaustion, duration, the effective options and whether any
@@ -101,18 +114,21 @@ func (r *seekReader) buildListIndex(ctx context.Context, opt ListIndex) (ListInd
 	if opt.Off {
 		return ListIndexBuild{State: ListIndexOff}, nil
 	}
-	b := ListIndexBuild{MaxBytes: opt.MaxBytes, Workers: opt.Workers}
+	b := ListIndexBuild{MaxBytes: opt.MaxBytes, Workers: opt.Workers, MaxChangesPerPage: opt.MaxChangesPerPage}
 	if b.MaxBytes == 0 {
 		b.MaxBytes = DefaultListIndexMaxBytes
 	}
 	if b.Workers == 0 {
 		b.Workers = DefaultListIndexWorkers()
 	}
-	b.Stats, b.Err = r.d.BuildListIndex(ctx, seekparquet.ListIndexOptions{MaxBytes: b.MaxBytes, Workers: b.Workers})
+	if b.MaxChangesPerPage == 0 {
+		b.MaxChangesPerPage = DefaultListIndexMaxChangesPerPage
+	}
+	b.Stats, b.Err = r.d.BuildListIndex(ctx, seekparquet.ListIndexOptions{MaxBytes: b.MaxBytes, Workers: b.Workers, MaxChangesPerPage: b.MaxChangesPerPage})
 	switch {
 	case b.Err == nil:
 		b.State = ListIndexBuilt
-		b.MaxBytes, b.Workers = b.Stats.Options.MaxBytes, b.Stats.Options.Workers
+		b.MaxBytes, b.Workers, b.MaxChangesPerPage = b.Stats.Options.MaxBytes, b.Stats.Options.Workers, b.Stats.Options.MaxChangesPerPage
 	case ctx.Err() != nil:
 		return ListIndexBuild{}, b.Err
 	default:

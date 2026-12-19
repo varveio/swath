@@ -34,6 +34,15 @@ var (
 	// target; InjectOverrunMs records by how much.
 	InjectOverrun   = Def{Name: "swath.replay.inject.overrun", Kind: Counter, Tags: []string{"shape"}}
 	InjectOverrunMs = Def{Name: "swath.replay.inject.overrun.ms", Kind: Distribution, Tags: []string{"shape"}}
+	// HeadRequests counts the HEADs a server that serves them
+	// (--head-object) answered found or not found, by what the HEAD named
+	// (object, bucket) and the result; a HEAD of another bucket is a bucket
+	// not_found. Failed and interrupted HEADs are not counted in it.
+	// HeadDelay is the injected delay an object HEAD waited, which
+	// request.stage.latency{stage=delay}, a listing page's, never counts.
+	// Both absent without --head-object.
+	HeadRequests = Def{Name: "swath.replay.head.requests", Kind: Counter, Tags: []string{"target", "result"}}
+	HeadDelay    = Def{Name: "swath.replay.head.delay", Kind: Timer}
 	// ProtocolHTTPRequests counts answers by protocol and status class.
 	ProtocolHTTPRequests = Def{Name: "swath.replay.protocol.http.requests", Kind: Counter, Tags: []string{"protocol", "status_class"}}
 	// ProtocolObjects, ProtocolPrefixes and ProtocolEncodedBytes count
@@ -108,8 +117,9 @@ var (
 	// rollups skipped through it and the skips it declined by reason
 	// (missing_group, dense_page, unsafe_run); and its build at open, row
 	// groups by outcome (indexed, skipped, failed), key pages decoded,
-	// entries and bytes retained, the byte budget, whether the budget ran
-	// out (1) and the build's duration. Zero when no build was attempted. A
+	// entries and bytes retained, the byte budget, the most directory
+	// changes an indexed key page may hold, whether the budget ran out (1)
+	// and the build's duration. Zero when no build was attempted. A
 	// failed or empty build still reports its attempted work and budget;
 	// retained entries and bytes are zero.
 	DelimiterIndexSkips           = Def{Name: "swath.replay.delimiter.index.skips", Kind: Counter}
@@ -119,6 +129,7 @@ var (
 	DelimiterIndexEntries         = Def{Name: "swath.replay.delimiter.index.entries", Kind: Gauge}
 	DelimiterIndexBytes           = Def{Name: "swath.replay.delimiter.index.bytes", Kind: Gauge}
 	DelimiterIndexMaxBytes        = Def{Name: "swath.replay.delimiter.index.max_bytes", Kind: Gauge}
+	DelimiterIndexMaxChanges      = Def{Name: "swath.replay.delimiter.index.max_changes_per_page", Kind: Gauge}
 	DelimiterIndexBudgetExhausted = Def{Name: "swath.replay.delimiter.index.budget_exhausted", Kind: Gauge}
 	DelimiterIndexBuildLatency    = Def{Name: "swath.replay.delimiter.index.build.latency", Kind: Timer, NoPercentiles: true}
 	// The descriptor cache every part is read through: files opened

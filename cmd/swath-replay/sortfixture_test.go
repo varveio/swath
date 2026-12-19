@@ -130,10 +130,10 @@ func TestListIndexLineFollowsTheStartupLine(t *testing.T) {
 		flag string
 		want *regexp.Regexp
 	}{
-		{"--list-index=true", regexp.MustCompile(`^swath_replay list_index state=built max_bytes=67108864 workers=[1-9][0-9]* ` +
+		{"--list-index=true", regexp.MustCompile(`^swath_replay list_index state=built max_bytes=67108864 workers=[1-9][0-9]* max_changes_per_page=8 ` +
 			`groups_indexed=[0-9]+ groups_skipped=[0-9]+ groups_failed=0 parts_failed=0 pages=[1-9][0-9]* entries=[0-9]+ bytes=[0-9]+ ` +
 			`budget_exhausted=false has_index=(true|false) seconds=[0-9]+\.[0-9]{3}$`)},
-		{"--list-index=false", regexp.MustCompile(`^swath_replay list_index state=off max_bytes=0 workers=0 .* seconds=0\.000$`)},
+		{"--list-index=false", regexp.MustCompile(`^swath_replay list_index state=off max_bytes=0 workers=0 max_changes_per_page=0 .* seconds=0\.000$`)},
 	} {
 		cmd := exec.Command(os.Args[0], "serve", "--fixture", output, "--bucket", "bkt", "--port", "0", tc.flag)
 		cmd.Env = append(os.Environ(), "SWATH_REPLAY_TEST_MAIN=1")

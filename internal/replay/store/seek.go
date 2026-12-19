@@ -61,6 +61,18 @@ type columnSink interface {
 	View(c int, col seekparquet.ColumnView)
 }
 
+// localReads is the read policy of a fixture's dataset. The module treats
+// every Source but its own directory one as remote storage and fetches
+// what it may need ahead of a request: above all, a delimited listing
+// reads the key pages it predicts it will decode next into windows ahead
+// of the scan and drops them as the scan passes them. The fixture is local
+// files, where that is copying and bookkeeping a read does not need; on a
+// wide delimited listing it was about half of the request's CPU
+// (measurements.md, "Delimiter listing cost on a census fixture"). Without
+// speculation a listing reads a page when it decodes it; the answers are
+// the same.
+var localReads = seekparquet.ReadPolicy{DisableSpeculation: true}
+
 // manifestHead is the part of a manifest that tells the formats apart.
 type manifestHead struct {
 	Format string `json:"format"`
@@ -117,22 +129,29 @@ func (s *cachedSource) Open(ctx context.Context, path string) (seekparquet.Sourc
 	s.mu.Lock()
 	s.opened[path] = f
 	s.mu.Unlock()
+	if testPartFile != nil {
+		return testPartFile(path, f), nil
+	}
 	return f, nil
 }
+
+// testPartFile, when a test sets it, wraps each file the dataset reads.
+var testPartFile func(path string, f seekparquet.SourceFile) seekparquet.SourceFile
 
 // openSeek opens the SeekParquet dataset in dir, its parts through files,
 // checking every part, every row group's first key page and each part's
 // last at open (Dataset.Verify, as the legacy core decodes every row
 // group's first key at open: a long-lived local reader fails fast rather
 // than on a part's first touch), and the type of every column of expect a part has
-// (legacy.CheckColumns).
+// (legacy.CheckColumns). The parts are read without speculation
+// (localReads).
 func openSeek(ctx context.Context, dir string, expect []legacy.Column, files *legacy.FileCache) (*seekReader, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
 	src := &cachedSource{root: root, dir: dir, files: files, opened: map[string]*legacy.CachedFile{}}
-	d, err := seekparquet.OpenDataset(ctx, src, seekparquet.OpenOptions{Limits: swathreader.Limits()}) // every manifest swath writes
+	d, err := seekparquet.OpenDataset(ctx, src, seekparquet.OpenOptions{Limits: swathreader.Limits(), Read: localReads}) // every manifest swath writes
 	if err == nil {
 		if err = d.Verify(ctx, nil); err != nil {
 			_ = d.Close()

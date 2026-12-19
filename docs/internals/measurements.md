@@ -89,6 +89,43 @@ skipped 1 (`long-key-bounds`), 1,950 check requests (1,734 PUTs), 7 preflight, 3
 `prefix-invalid-utf8` (`seaweedfs#13348`) moved from `skipped` (500) to `conforms`, and 1,024-byte keys now return
 400 `KeyTooLongError` instead of 503 (`seaweedfs#13347`). The published page cites this run.
 
+**Apache Ozone 2.1.0, 2026-12-18.** The tenth store of `s3check-local.sh`: SCM, OM, one datanode and the S3 gateway
+in one container of the pinned image, replication 1, security off, `LANG=C.utf8` (in the image's POSIX locale the
+OM answers 500 `INVALID_PATH` to a key that is not ASCII; a run so configured skipped `order-unnormalized` and
+`prefix-raw-bytes` for refused fixtures and was stopped). `devel (1bba4c2c80b0)`, started 15:16 UTC, one
+bucket: conforms 18, deviates 4 (`delimiter-start-after`, `token-resume` and `order-random` stop, `conditional-put`
+silent), differs 1 (`key-charset`), skipped 3 (the versions checks), 1,800 check requests (1,689 PUTs), 4
+preflight, 3,374 cleanup, everything deleted; the same verdicts as a run against four containers at 14:02. The
+gateway answers `?versions` 200 with a `<ListBucketResult>`, which the preflight and the cleanup read as a store
+that does not list versions since that commit. The same day `swath` of `80ab45ec` listed 116,813 keys there
+exactly at 1, 8, 64 and 256 workers (3.2, 1.8, 4.8 and 7.8 s; 132 to 852 requests, no retries) and as a folder
+walk (4,345 requests, 7.6 s), and resumed three killed runs to the same 48 parts. The `probe` and `order` sets,
+which hold keys with U+FFFF beside keys with U+1F600, stopped with `invalid page: listing out of order` (range)
+and `delimited listing breaks its folder's structure` (tree), exit 1, nothing written: Ozone lists in UTF-16
+code-unit order. `--all-versions` ended `stuck` (exit 75) after 604 s on a 12-key prefix: the object listing
+sent in place of a versions listing was a parse failure, retried and requeued until the stall timeout. Since
+then `client.ListObjectVersions` reads a well-formed `<ListBucketResult>` as an invalid page, not retried
+(`versionsAnswer`): against the same image the run ended in 1 s, exit 1, 2 requests, `invalid page: the store
+answered ListObjectVersions with an object listing (<ListBucketResult>): it does not list versions`.
+
+**TrueNAS 27.0.0, 2026-12-18.** Not in `s3check-local.yml`: TrueNAS's S3 daemon (`s3d` 0.1.0, a non-free package
+with no public source) serves ZFS datasets only and has no container, so the run needs an install. From a Linux
+host without KVM, `devel (8506a81af0be)`, started 11:50 UTC, against 27.0.0 Community Edition
+(`TrueNAS-27.0.0.iso`, SHA-256 `82654bb3…20ff6a06`) installed in QEMU 8.2.2 under software emulation through the
+installer's JSON-RPC API, with one bucket created over S3 and no versioned bucket (`PutBucketVersioning` is 403
+`NotLicensed` without a license): conforms 19, deviates 2 (both stop: `delimiter-start-after`, `conditional-put`),
+differs 1 (`key-charset`), skipped 4 (`long-key-bounds`, whose 960-byte segments are refused, and the three
+versions checks), 1,844 check requests (1,689 PUTs), 4 preflight, 3,327 cleanup, everything deleted. Its
+expectations would be `key-charset differs`, `delimiter-start-after deviates stop`, `long-key-bounds skipped`,
+`conditional-put deviates stop`; no file is committed, as no job runs it. The published page cites this run. The
+same day `swath` of that commit listed 112,427 keys there exactly at 1, 8, 64 and 256 workers (17.9, 10.6, 31.3
+and 31.3 s; 127 to 467 requests; 4 and 10 timeouts retried at 64 and 256, one emulated server thread) and as a
+folder walk (3,294 requests, 10.1 s); the engine's delimited requests from a start key (`seedLevel` on a resume,
+`probeStructure`) get the bound's own folder back from TrueNAS and drop it, as they keep only folders above the
+bound. ListObjectVersions pages of 100 entries from a `key-marker` at 0, 25, 50 and 90% of 110,926 keys took 39,
+1,042, 2,578 and 5,101 ms, ListObjectsV2 from `start-after` 29, 28, 24 and 23 ms; `--all-versions` took 348 s at
+one worker, 168 s at eight, and stopped `stuck` at 64 (1,383 attempts, 1,280 timeouts).
+
 ## S3-compatible store conformance (`swath-s3check`, 2026-11-29)
 
 The runs the published page showed until 2026-11-30; its Ceph RGW row was one of them until the rerun above. This section also keeps
@@ -2762,6 +2799,97 @@ later, and 8.9, 8.9 and 8.7 s in the review's three starts, with the same stats)
 over the run (`/usr/bin/time -v`) was 147 MB with the index and 97 MB without. `index.load.latency`, which
 excludes the build, read 879 ms with the index and 157 ms without in the first pair, and 201, 179 and 194 ms
 (on, off, on) in three later starts: the 879 ms was a one-off.
+
+## Delimiter listing cost on a census fixture, 2026-12-16
+
+What a burst of delimited listings costs `swath-replay serve`, and what reading the fixture as local files and
+raising `--list-index-max-changes-per-page` change ([the listing index](swath-replay.md)). Same dev VM as above
+(4 vCPU Xeon Platinum 8581C, 7.7 GiB, Linux 7.0, shared with other idle processes), servers built with Go 1.27.5,
+the load client with Go 1.27.4, seekparquet `go` v0.5.0. Fixture: the SeekParquet listing of the NARA 1950 census bucket (13,540,310 keys, 4 parts, 40 row groups,
+13,234 key pages; leaf directories of about 28 keys). Server flags as a replay benchmark runs them:
+`--parquet-connections 64 --max-concurrent-requests 4096 --response-buffer-budget 1073741824`, list index on at
+64 MiB. Arms: `main` at `b61cfc9c7` (the v0.6.0 replay code), *local reads* (this change, default flags), and
+*local reads + dense index* (`--list-index-max-changes-per-page 1000000 --list-index-max-bytes 268435456`).
+
+**The load.** The delimited listings a lister's discovery sends: the root, the 9 top-level prefixes and their
+256 subdirectories, 266 first pages with `delimiter=/`, from a client pinned to its own core over loopback (a
+throwaway Go client, not in the repository). The plain-page control is the same 266 prefixes without the
+delimiter. Cost is the server process's CPU time (`/proc/PID/stat`, user plus system, 10 ms ticks) over a burst
+of all 266 at 64 in flight, divided by 266; rows are `delimiter.skipscan.decoded_key_rows`. Three server
+processes per arm, pinned to three cores, each running three delimited bursts and then three plain ones; the
+table gives the median and range of the nine delimited bursts, and of the plain bursts after each process's
+first (the first is cold):
+
+| Arm | CPU-ms per delimited listing | key rows decoded per listing | CPU-ms per plain page |
+|---|---:|---:|---:|
+| `main` | 2.37 (2.14–2.59) | 6,862 | 0.86 (0.79–0.94) |
+| local reads | 1.24 (1.05–1.43) | 6,862 | 0.92 (0.86–0.98) |
+| local reads + dense index | 0.90 (0.71–0.94) | 1,029 | 0.83 (0.75–0.86) |
+
+**One at a time.** The same 266 listings sent one after another (one in flight) to a server on three cores,
+after one unmeasured pass; time is the server's own, from the start to the end of the page read, as the
+slow-request log reports it (`--slow-request-log-ms 0`), on the server's monotonic clock. Three server processes
+per arm, one pass each; per pass, the sum over the 266 listings and the slowest one:
+
+| Arm | sum, ms | slowest, ms | `1950census/43290879-Ohio/` (1,000 common prefixes), ms |
+|---|---|---|---|
+| `main` | 465, 516, 587 | 22.1, 23.6, 39.2 | 15.9, 22.5, 26.5 |
+| local reads | 226, 240, 283 | 7.1, 6.6, 8.7 | 3.5, 4.5, 5.6 |
+| local reads + dense index | 200, 170, 153 | 4.3, 3.7, 3.7 | 2.1, 1.4, 2.1 |
+
+**Where the time went.** One CPU profile per arm (`SWATH_CPUPROFILE`, Go's default sampling), each of one
+server process on three cores, from after the fixture is opened and the index built through shutdown, over 20
+consecutive bursts of the 266 listings at 64 in flight from the client on the fourth core. On `main`, 45 % of
+samples are under the seekparquet module's `windows.release`, the read-ahead window bookkeeping (`release` →
+`dropLocked` → `coverLocked`), and 29 % in allocating and copying the slice `coverLocked` returns
+(`runtime.moveSliceNoCap` at its return). For every page read ahead, `dropLocked` asks
+`coverLocked` whether a window still holds it, a linear search of the window list (stopping at the first window
+that covers each position) that allocates its result. The store opened the dataset through its own
+descriptor-bounded Source, which the module treats as remote storage, so each delimited listing read ahead every
+key page it predicted. With local reads, 57 % of samples are under key-page decoding (`keyPages.decode`): with
+the default limit of eight directory changes per page this fixture's index keeps 15,956 entries for 13,234
+pages, so a listing one level above the leaves declines each skip (`dense_page`) and decodes pages instead. With
+the dense index (481,339 entries), 37 % of samples are in the index's own anchor search (`listGroup.firstOutside`)
+and 14 % in key-page decoding.
+
+**Bursts against an injected deadline.** `--inject-latency worker_page=86ms,pivot_probe=44ms,structure_probe=50ms`;
+a fresh server for each burst (its first after startup), the 266 listings at 64 and at 256 in flight; late is
+`inject.overrun{structure_probe}`; p99 is the 263rd of the 266 listings' own times in ascending order (one-based
+rank floor(266 × 0.99)) in the slow-request log (`--slow-request-log-ms 0`, every request logged). Three bursts per cell, median and range.
+Three and two cores are the server's alone (the client on the others); four cores are shared with the client.
+
+| Server cores | In flight | Late of 266: `main` | local reads | + dense index | p99 ms: `main` | local reads | + dense index |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 2 | 64 | 23 (13–33) | 27 (26–41) | 0 (0–0) | 149 (84–179) | 77 (73–101) | 2 (2–3) |
+| 2 | 256 | 100 (91–112) | 68 (53–72) | 1 (1–2) | 208 (194–258) | 128 (111–128) | 16 (4–31) |
+| 3 | 64 | 27 (18–64) | 9 (7–10) | 0 (0–0) | 136 (70–227) | 69 (59–74) | 7 (4–23) |
+| 3 | 256 | 61 (50–177) | 56 (54–93) | 1 (0–2) | 253 (173–304) | 111 (105–121) | 21 (5–43) |
+| 4, shared | 64 | 25 (21–71) | 2 (0–19) | 0 (0–0) | 168 (117–207) | 47 (42–88) | 18 (9–25) |
+| 4, shared | 256 | 70 (39–115) | 49 (40–50) | 9 (0–11) | 214 (175–250) | 96 (96–132) | 55 (10–83) |
+
+**Open and memory.** The three server processes per arm of the cost table, on three cores: time from start to a
+healthy `/healthz` (polled every 0.25 s) 0.9–1.2 s on `main`, 0.9–1.4 s with local reads, 1.2–1.7 s with the
+dense index; the build (the `list_index` line's `seconds`) took 0.63–0.79 s, 0.69–1.15 s and 0.80–1.40 s. `VmRSS` at
+healthy: 44 MB, 31–46 MB and 132–138 MB; `VmHWM` after the six bursts: 104–134 MB, 83–103 MB and 172–191 MB. On
+the 143-million-key blockchain fixture above, with local reads, one start per configuration on all four cores,
+the `list_index` line gave: the default limit at 64 MiB, 8,288 entries (1,173,440 bytes) in 12.8 s; a limit of
+1,000,000 at 2 GiB and at 64 MiB, 156,666 entries (32,065,472 bytes) in 12.2 s and 11.9 s. `VmRSS` read once at
+healthy: 133, 201 and 149 MB.
+
+**Answers.** 11,007 requests built from the fixture (each of the 266 prefixes at `max-keys` 1, 7 and 1,000 with
+token walks of up to 20 pages, the prefixes without their trailing slash and cut inside a component,
+`start-after` at a key, at a directory, before and after it, `encoding-type=url`, plain pages, empty results):
+byte-identical between `main` and local reads with the index at its default, off, dense within budget and dense
+past a 64 MiB budget (`budget_exhausted=true`, two row groups unindexed). `bench/replaydiff` with `main` as the
+reference on the FourCast fixture (4,556 cases and walks) finds the same seven differences as `main` against
+itself, which come from the driver's Java-reference expectations, in every arm. These requests met no read
+error; a read error is now answered differently ([the listing index](swath-replay.md)).
+
+**What this does not show.** One shared 4-vCPU VM, one fixture shape (a deep tree of small leaf directories),
+first bursts after startup, and a client on the same VM: the overrun counts move by a factor of two to three
+between repetitions. It says nothing about throughput or wall time of a full listing, about hosts with more
+cores (eight could not be run here), or about fixtures whose directories span key pages, where the default
+index already engages.
 
 ## Go and Java replay servers on converted fixtures (#352), 2026-11-11
 

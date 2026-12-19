@@ -56,7 +56,9 @@ The first line says `complete` or gives the reason for partial coverage, such as
 `partial: 2 unreadable entries` or `partial: --max-keys reached` for a diagnostic sample.
 Coverage names active rules (such as `filtered: include=*.jpg, min_size=200k`) and design
 exclusions (such as an output directory inside the tree). A complete, unfiltered listing covers
-the displayed source minus those exclusions. The contents line omits unknown
+the displayed source minus those exclusions. A dataset [`swath import`](swath-import.md) made has no
+listing interval; an `imported` line says what it came from: an S3 Inventory report and when S3 began it.
+The contents line omits unknown
 object bytes and clips or omits the key range on a narrow terminal. Storage gives part count,
 Parquet bytes and schema. With `-v`, it also gives the SeekParquet format and writer build.
 For machine input, read the [selected manifest](../format/manifest.md) and

@@ -94,6 +94,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.s3Active.Add(1)
 	defer s.s3Active.Add(-1)
 
+	if r.Method == http.MethodHead && s.cfg.HeadObject {
+		s.serveHead(w, r, path, arrived)
+		return
+	}
 	req, err := s3.ParseHTTP(r.Method, path, rawQuery, s.cfg.Bucket)
 	if err != nil {
 		s.fail(w, r, arrived, err)
@@ -160,24 +164,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.reg.Get(metrics.RequestStageLatency, protocolS3, "render").Record(time.Since(renderStart))
 	res = nil // the decoded page is not held through the delay and the write
 
-	// The injected delay is the request's total target time: sleep only
-	// for what the server's own work left of it.
-	if delay > 0 {
-		if remaining := delay - time.Since(started); remaining > 0 {
-			delayStart := time.Now()
-			t := time.NewTimer(remaining)
-			select {
-			case <-t.C:
-			case <-s.stopCtx.Done():
-				t.Stop()
-				s.fail(w, r, arrived, errInterrupted)
-				return
-			}
-			s.reg.Get(metrics.RequestStageLatency, protocolS3, "delay").Record(time.Since(delayStart))
-		} else {
-			s.reg.Get(metrics.InjectOverrun, shape.String()).Inc()
-			s.reg.Get(metrics.InjectOverrunMs, shape.String()).Observe(float64(-remaining) / 1e6)
-		}
+	waited, ok := s.injectDelay(shape, delay, started)
+	if !ok {
+		s.fail(w, r, arrived, errInterrupted)
+		return
+	}
+	if waited > 0 {
+		s.reg.Get(metrics.RequestStageLatency, protocolS3, "delay").Record(waited)
 	}
 
 	neutral := neutralShape(shape)
@@ -193,6 +186,32 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	release()
 	s.write(w, r, 200, body, "", arrived)
+}
+
+// injectDelay waits out what the server's own work, since started, left of
+// a request's injected target time (the delay is the total, not a
+// surcharge), or counts an overrun of shape when nothing is left. It
+// returns how long it waited, for the caller's own delay meter, and false
+// when shutdown ended the wait.
+func (s *Server) injectDelay(shape latency.Shape, delay time.Duration, started time.Time) (time.Duration, bool) {
+	if delay <= 0 {
+		return 0, true
+	}
+	remaining := delay - time.Since(started)
+	if remaining <= 0 {
+		s.reg.Get(metrics.InjectOverrun, shape.String()).Inc()
+		s.reg.Get(metrics.InjectOverrunMs, shape.String()).Observe(float64(-remaining) / 1e6)
+		return 0, true
+	}
+	delayStart := time.Now()
+	t := time.NewTimer(remaining)
+	select {
+	case <-t.C:
+	case <-s.stopCtx.Done():
+		t.Stop()
+		return 0, false
+	}
+	return time.Since(delayStart), true
 }
 
 // neutralShape is the provider-neutral spelling of a shape in the
@@ -270,6 +289,14 @@ func (s *Server) write(w http.ResponseWriter, r *http.Request, status int, body 
 	h := w.Header()
 	h["Content-Type"] = []string{"application/xml"}
 	h["Content-Length"] = []string{strconv.Itoa(viewsLen(body))}
+	s.respond(w, r, status, body, reason, arrived)
+}
+
+// respond sends a response whose Content-Type and Content-Length the
+// caller set (write sets them for a body; a HEAD answer for the object it
+// describes), with the rest of write's headers, meters and deadline.
+func (s *Server) respond(w http.ResponseWriter, r *http.Request, status int, body [][]byte, reason string, arrived time.Time) {
+	h := w.Header()
 	h["x-amz-request-id"] = []string{"S3LISTINGREPLAY"}
 	h["x-amz-id-2"] = []string{"S3LISTINGREPLAY"}
 	if reason != "" {
@@ -290,7 +317,7 @@ func (s *Server) write(w http.ResponseWriter, r *http.Request, status int, body 
 	if err := sendBody(w, r, body); errors.Is(err, os.ErrDeadlineExceeded) {
 		s.reg.Get(metrics.ResponseWriteDeadline, protocolS3, "total_deadline").Inc()
 	}
-	if status/100 == 2 {
+	if status/100 == 2 && body != nil { // a HEAD answer has no write stage
 		s.reg.Get(metrics.RequestStageLatency, protocolS3, "write").Record(time.Since(writeStart))
 	}
 }

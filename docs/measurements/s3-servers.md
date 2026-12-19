@@ -66,6 +66,14 @@ An exclusive create with `If-None-Match: *` overwrote an existing object, so it 
 
 Differs from AWS: Garage accepted NUL and 1,025-byte keys.
 
+### Apache Ozone
+
+On 2.1.0, 18 of 26 checks conformed. [Ozone findings](s3-ozone.md)
+
+### TrueNAS
+
+On 27.0.0 Community Edition, 19 of 26 checks conformed; versioning needs a license. [TrueNAS findings](s3-truenas.md)
+
 ## What the stores document
 
 The vendor pages above were read on 2026-11-30. For the other deviations on R2, Tigris, MinIO, Ceph RGW, SeaweedFS, versitygw and Garage, that review found no statement in the store documentation. SeaweedFS's source describes slash folding; its wiki did not. A documented difference can still break an S3 client. [Send a correction or request a retest](../sources/s3-compatible.md#corrections-and-retests)

@@ -271,11 +271,27 @@ func (c *Client) ListObjectVersions(ctx context.Context, in *VersionsInput) (*Ve
 	}
 	op := &operation{request: objfile.Request{Kind: objfile.ListRequest, Name: in.Prefix}}
 	return objhttp.Do(ctx, c.Retry, &c.Tally, func(ctx context.Context) (*VersionPage, error) {
-		return attempt(c, ctx, op, emptyVersions, parseVersions, func(actx context.Context, opts ...func(*awss3.Options)) error {
+		return attempt(c, ctx, op, emptyVersions, versionsAnswer, func(actx context.Context, opts ...func(*awss3.Options)) error {
 			_, err := c.sdk.ListObjectVersions(actx, req, opts...)
 			return err
 		})
 	})
+}
+
+// versionsAnswer parses a ListObjectVersions answer. A well-formed object
+// listing in its place (a ListBucketResult: the store ignored the versions
+// subresource, as Apache Ozone 2.1.0's gateway does) is an invalid page,
+// not a malformed one: the store answered another question, and asking
+// again gets the same answer. Any other body that is not a
+// ListVersionsResult stays a parse failure, retried.
+func versionsAnswer(body []byte) (*VersionPage, error) {
+	p, err := parseVersions(body)
+	if errors.Is(err, objhttp.ErrSyntax) {
+		if _, lerr := parseList(body); lerr == nil {
+			return nil, fmt.Errorf("%w: the store answered ListObjectVersions with an object listing (<ListBucketResult>): it does not list versions", objhttp.ErrInvalidPage)
+		}
+	}
+	return p, err
 }
 
 // HeadObject sends one HeadObject request on ListObjectsV2's path: the

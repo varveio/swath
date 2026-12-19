@@ -55,6 +55,13 @@ func TestParseMetadata(t *testing.T) {
 	if w := m.WrittenBy; w == nil || *w.Tool != "swath" || *w.Version != "0.4.1" || *w.Revision != "0123abcd" {
 		t.Fatalf("written_by %+v", w)
 	}
+	if m.Origin != nil || m.OriginKind() != "" {
+		t.Fatalf("a listing has origin %s", m.Origin)
+	}
+	imported, err := ParseMetadata(manifestWith(`{"swath": {"version": 1, "origin": {"kind": "s3-inventory", "format": "CSV"}}}`))
+	if err != nil || imported.OriginKind() != OriginS3Inventory || string(imported.Origin) != `{"kind": "s3-inventory", "format": "CSV"}` {
+		t.Fatalf("origin %s (%q), %v", imported.Origin, imported.OriginKind(), err)
+	}
 
 	// filesystem: absent or null is nil; its absent or null members are
 	// nil; zero free space and free above total (a Windows quota) are

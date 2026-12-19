@@ -93,6 +93,7 @@ func (s *Server) initListIndexMeters() {
 	gauge(metrics.DelimiterIndexEntries, b.Stats.Entries)
 	gauge(metrics.DelimiterIndexBytes, b.Stats.Bytes)
 	gauge(metrics.DelimiterIndexMaxBytes, b.MaxBytes)
+	gauge(metrics.DelimiterIndexMaxChanges, int64(b.MaxChangesPerPage))
 	var exhausted int64
 	if b.Stats.BudgetExhausted {
 		exhausted = 1

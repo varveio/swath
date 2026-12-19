@@ -161,12 +161,17 @@ func column(flags []*pflag.Flag) int {
 }
 
 // groupOrder is the help's groups in order: the totals (swath du's), then
-// output and filters, the object stores', each provider's (registry.
-// Factory.Title: the object stores by scheme descending, so S3, GCS and
-// Azure Blob, and the local tree last), then performance, limits,
-// reporting and the diagnostics.
+// output, each swath import kind's own (importer.Help.Group) and the
+// options of its bucket -o, filters, the object stores', each provider's
+// (registry.Factory.Title: the object stores by scheme descending, so S3,
+// GCS and Azure Blob, and the local tree last), then performance, limits,
+// reporting and the diagnostics. A command shows the groups of its flags.
 func groupOrder() []string {
-	order := []string{cli.GroupTotals, cli.GroupOutput, cli.GroupFilters, cli.GroupStores}
+	order := []string{cli.GroupTotals, cli.GroupOutput}
+	for _, k := range importKinds {
+		order = append(order, k.Help.Group)
+	}
+	order = append(order, cli.GroupOutputStore, cli.GroupFilters, cli.GroupStores)
 	fs := registry.Factories()
 	for i := len(fs) - 1; i >= 0; i-- {
 		order = append(order, fs[i].Title)
@@ -376,6 +381,7 @@ var rootCommands = [][2]string{
 	{"du", "total SOURCE's objects and bytes, per prefix down to -d levels"},
 	{"resume", "continue an interrupted run"},
 	{"show", "show a dataset or an interrupted run"},
+	{"import", "convert an S3 Inventory report into a dataset"},
 	{"diag", "list or count with the diagnostic options (experiments, comparisons)"},
 	{"completion", "print a shell completion script (bash, zsh, fish)"},
 	{"help", "show a command's help (swath help COMMAND)"},
@@ -383,7 +389,7 @@ var rootCommands = [][2]string{
 }
 
 // commandWords are the words dispatch takes as a command.
-var commandWords = []string{"list", "ls", "du", "resume", "show", "diag", "completion", "help", "version"}
+var commandWords = []string{"list", "ls", "du", "resume", "show", "import", "diag", "completion", "help", "version"}
 
 // rootHelp prints swath's own help.
 func rootHelp(w io.Writer, s helpStyle) {

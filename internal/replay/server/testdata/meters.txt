@@ -16,6 +16,7 @@ swath.replay.delimiter.index.declines counter {"reason":"missing_group"}
 swath.replay.delimiter.index.declines counter {"reason":"unsafe_run"}
 swath.replay.delimiter.index.entries gauge {}
 swath.replay.delimiter.index.max_bytes gauge {}
+swath.replay.delimiter.index.max_changes_per_page gauge {}
 swath.replay.delimiter.index.skips counter {}
 swath.replay.delimiter.path counter {"path":"rollup"}
 swath.replay.delimiter.path counter {"path":"walk"}
