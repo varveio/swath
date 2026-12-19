@@ -462,7 +462,8 @@ func (c cleaner) headAfterDelete(s *store, key string) (*response, bool, error) 
 	return resp, len(first) > 0 && first[0] == key, nil
 }
 
-// errNoVersions is a store that answers a versions listing 501.
+// errNoVersions is a store that answers a versions listing 501, or with an
+// object listing.
 var errNoVersions = errors.New("the store does not list versions")
 
 // recover deletes every version of key the store lists and requires the
@@ -594,6 +595,9 @@ func (c cleaner) eachVersion(s *store, prefix string, visit func(version) error)
 		}
 		if resp.Status != http.StatusOK || code != "" {
 			return fmt.Errorf("listing its versions: %w", &statusError{resp.Status, code})
+		}
+		if objectsForVersions(resp.Body) {
+			return errNoVersions
 		}
 		p, err := parseVersions(resp.Body)
 		if err != nil {

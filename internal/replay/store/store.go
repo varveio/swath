@@ -52,6 +52,14 @@ type Store interface {
 	Close() error
 }
 
+// Lookuper is a Store that reads one key without the read path a walk
+// uses: Lookup returns the object at key exactly, or nil when the fixture
+// holds none. A point read (a HEAD) through Rows would fill and register
+// window-cache state no walk will claim, and evict a walk's.
+type Lookuper interface {
+	Lookup(ctx context.Context, key []byte, proj Projection) (*Object, error)
+}
+
 // Object is one listed object row. The nullable fields are nil when the
 // fixture stores a null or lacks the column; rendering policy (a null size
 // as 0, a null time as the epoch) belongs to the routes.

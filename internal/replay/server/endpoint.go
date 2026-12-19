@@ -89,6 +89,11 @@ func (s *Server) Snapshot(now time.Time) []byte {
 	}
 	out = append(out, `,"latency_injection":"`+injection+`","pagination_profile":"default","profiles":`...)
 	out = c.appendServingProfiles(out)
+	if c.HeadObject {
+		// Only when on: without --head-object the payload is the replay
+		// wire contract's.
+		out = append(out, `,"head_object":true`...)
+	}
 	out = append(out, '}')
 	out = append(out, `,"uptime_ms":`...)
 	out = strconv.AppendInt(out, now.Sub(s.started).Milliseconds(), 10)

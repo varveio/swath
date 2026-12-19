@@ -39,10 +39,9 @@ features:
 Swath is an open-source command-line tool that lists object stores and filesystems in parallel. It reads
 listing metadata only and never changes what it lists.
 
-In one live run with `--workers 2048`, Swath 0.4.0 wrote a sorted Parquet inventory of 1.09 billion S3
-objects in 238 seconds (under 4 minutes) on one 64-vCPU VM; a separate count-only run of the same bucket on
-the same VM, which wrote nothing, took 169 seconds ([how many workers to use](../docs/guide/tune-a-run.md#workers)).
-[How this was measured](../docs/internals/measurements.md#the-same-bucket-on-64-vcpus-at-2048-workers-sentinel-cogs-2026-11-17)
+On 2026-12-18, Swath 0.6.0 wrote a sorted Parquet inventory of 1,099,953,764 objects from the public S3 bucket
+`sentinel-cogs` in 207 seconds, using 2,048 workers on one 64-vCPU VM in GCP us-east1.
+[How this was measured](../docs/measurements/listing-runs.md#whole-public-buckets)
 
 ## Download
 

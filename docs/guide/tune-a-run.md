@@ -86,7 +86,7 @@ A plain resume keeps the fixed cap. Left alone the run can finish at output spee
 
 ## Check it worked
 
-Here the trial actually used two workers and committed the same five rows. Compare wall time and peak RSS across both reports. Check request count, throttles and peak spill for the resource you changed. If listing ends sooner but draining takes longer, the extra workers have not necessarily shortened the job. Compare the 1,024- and 2,048-worker sorted runs and the separate count on the same 32-vCPU host. [Measured listing runs](../measurements/listing-runs.md#sentinel-cogs-2026-11-17)
+Here the trial actually used two workers and committed the same five rows. Compare wall time and peak RSS across both reports. Check request count, throttles and peak spill for the resource you changed. If listing ends sooner but draining takes longer, the extra workers have not necessarily shortened the job. Compare the 1,024- and 2,048-worker sorted runs and the separate count on the same 32-vCPU host. [Swath 0.4.0 runs, 2026-11-17](../internals/measurements.md#a-billion-live-objects-on-the-040-release-against-032-sentinel-cogs-2026-11-17)
 
 ## Next
 

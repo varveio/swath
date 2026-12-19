@@ -95,7 +95,7 @@ The total is 16 B for two files and two directories. The saved rows identify the
 
 <a id="noaa-prefix-example"></a>
 
-[Compare the saved fields with the recorded NOAA manifest](measurements/listing-runs.md#noaa-prefix-and-interrupted-runs).
+[Compare the saved fields with the recorded NOAA manifest](measurements/noaa-prefix.md).
 
 <a id="5-total-the-saved-inventory"></a><a id="2-list-every-entry"></a>
 

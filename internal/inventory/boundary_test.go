@@ -40,6 +40,7 @@ type scripted struct {
 	hold   <-chan struct{}           // if set, the range at key holdAt waits for it (or the run's end)
 	holdAt int
 	held   chan struct{} // if set, closed when the range at holdAt starts waiting
+	extra  int64         // Listed reports this many rows more than were emitted
 }
 
 type scriptedRange struct{ i int } // -1: the root; else the range starting at key i
@@ -97,7 +98,7 @@ type scriptedSource struct {
 func (o *scriptedSource) Locator() source.Locator {
 	return source.Locator{Kind: "scripted", Root: "scripted://x"}
 }
-func (o *scriptedSource) Listed() int64                     { return o.p.listed.Load() }
+func (o *scriptedSource) Listed() int64                     { return o.p.listed.Load() + o.p.extra }
 func (o *scriptedSource) Restart(after string) error        { o.p.after = &after; return nil }
 func (o *scriptedSource) Capabilities() source.Capabilities { return source.Capabilities{Resume: true} }
 

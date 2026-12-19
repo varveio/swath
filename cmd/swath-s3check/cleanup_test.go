@@ -207,8 +207,8 @@ func TestPlainDeleteHeadContradicts(t *testing.T) {
 // journal records, and recovers it; so too on a store that lists no
 // versions, through ListObjectsV2.
 func TestCleanupRefusedButStored(t *testing.T) {
-	for _, listsVersions := range []bool{true, false} {
-		t.Run(fmt.Sprintf("lists versions=%v", listsVersions), func(t *testing.T) {
+	for _, versions := range []string{"listed", "501", "an object listing"} {
+		t.Run("versions "+versions, func(t *testing.T) {
 			e := newEnv(t, quirks{})
 			tt := e.writer("refused")
 			k := tt.key("k")
@@ -218,9 +218,14 @@ func TestCleanupRefusedButStored(t *testing.T) {
 					e.f.serve(r, key) // stored
 					xmlError(w, 400, "InvalidRequest")
 					return true
-				case !listsVersions && key == "" && r.URL.Query().Has("versions"):
+				case versions == "501" && key == "" && r.URL.Query().Has("versions"):
 					xmlError(w, 501, "NotImplemented")
 					return true
+				case versions == "an object listing" && key == "" && r.URL.Query().Has("versions"):
+					q := r.URL.Query()
+					q.Del("versions")
+					q.Set("list-type", "2")
+					r.URL.RawQuery = q.Encode()
 				}
 				return false
 			})

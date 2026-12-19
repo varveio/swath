@@ -112,6 +112,14 @@ type versionsXML struct {
 	} `xml:",any"`
 }
 
+// objectsForVersions reports whether body, a 200 answer to a versions
+// listing, is an object listing: the store ignored the versions
+// subresource (Apache Ozone 2.1.0's gateway), so it does not list versions.
+func objectsForVersions(body []byte) bool {
+	var x struct{ XMLName xml.Name }
+	return xml.Unmarshal(body, &x) == nil && x.XMLName.Local == "ListBucketResult"
+}
+
 // parseVersions parses a ListObjectVersions body.
 func parseVersions(body []byte) (*versionsPage, error) {
 	var x versionsXML
