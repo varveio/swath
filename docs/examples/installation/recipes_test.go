@@ -154,6 +154,9 @@ func TestDocsReleaseVerification(t *testing.T) {
 		t.Fatalf("image pull: want %q, got %q", want, got)
 	}
 	const readme = "../README.md"
+	if got, want := block(t, readme, "homebrew-install"), "brew install "+formula+"\n"; got != want {
+		t.Fatalf("README Homebrew install: want %q, got %q", want, got)
+	}
 	hero := strings.TrimPrefix(block(t, readme, "hero"), "swath ")
 	if got, want := block(t, readme, "docker-hero"), "docker run --rm -t "+image+" "+hero; got != want {
 		t.Fatalf("Docker hero command: want %q, got %q", want, got)

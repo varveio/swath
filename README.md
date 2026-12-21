@@ -18,9 +18,11 @@ Swath is the listing engine behind [**Varve**](https://varve.io) ([GitHub](https
 
 ## Install and try
 
-```bash
+<!-- homebrew-install:begin -->
+```sh
 brew install varveio/tap/swath
 ```
+<!-- homebrew-install:end -->
 
 Or [install Swath](docs/install.md) from a release archive for
 [Linux](docs/install.md#linux), [macOS](docs/install.md#macos) or [Windows](docs/install.md#windows),

@@ -33,6 +33,7 @@
     }
   ],
   "generated": [
+    "homebrew-install",
     "docker-hero"
   ]
 }
