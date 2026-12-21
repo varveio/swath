@@ -10,9 +10,9 @@
 
 ![swath du s3://1000genomes: the largest prefixes of the bucket at any depth, each under its parent with its size, object count, share of the total as a bar, and newest object](site/readme/hero.png)
 
-*477,714 objects (697 TiB) totaled in 3.5 s in one anonymous listing of `s3://1000genomes` (us-east-1) on a 4-vCPU VM with 7.7 GiB RAM (build `a07cba64`, 2026-11-16; [command, terminal and timing](docs/internals/measurements.md#the-home-pages-lead-view-1000genomes-2026-11-16)).*
+*477,714 objects (697 TiB) totaled in 3.5 s in one anonymous listing of `s3://1000genomes` (us-east-1) on a 4-vCPU cloud VM with 7.7 GiB RAM and no competing listing (build `a07cba64`, 2026-11-16; [command, terminal and timing](docs/internals/measurements.md#the-home-pages-lead-view-1000genomes-2026-11-16)).*
 
-Find what takes up space in a bucket or directory, or save a sorted Parquet inventory to query offline. Swath reads listing metadata only and leaves source contents untouched.
+Find what takes up space in a bucket or directory, or save a sorted Parquet inventory to query offline. Swath reads listing metadata and leaves source contents untouched.
 
 Swath is the listing engine behind [**Varve**](https://varve.io) ([GitHub](https://github.com/varveio/varve)), which adds offline `du`, monthly bucket prefix costs, descriptions and inheritable tag rollups, filename-pattern summaries, and a browser UI over saved inventories.
 
