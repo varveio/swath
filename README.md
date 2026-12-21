@@ -1,25 +1,32 @@
-[![CI](https://github.com/varveio/swath/actions/workflows/ci.yml/badge.svg)](https://github.com/varveio/swath/actions/workflows/ci.yml)
-
 # Swath
 
 **Parallel listing and inventory for object stores and filesystems.**
 
-Find what takes up space in a bucket or directory. Swath reads listing metadata and leaves source contents untouched. Save a sorted Parquet inventory to query it offline.
+[Install](#install-and-try) · [Save & query](#save-an-inventory-query-it-with-sql) · [Field guide](https://varve.io/swath/field-guide/) · [Docs](docs/README.md) · [Varve](https://github.com/varveio/varve)
 
-> **Want cost estimates, tags, and a persistent record?** Swath is the listing engine behind
-> [**Varve**](https://github.com/varveio/varve)—offline `du`, monthly bucket prefix costs, descriptions and
-> inheritable tag rollups, filename-pattern summaries, and a browser UI over saved inventories.
+[![CI](https://github.com/varveio/swath/actions/workflows/ci.yml/badge.svg)](https://github.com/varveio/swath/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/varveio/swath?label=release&color=143c44)](https://github.com/varveio/swath/releases)
+[![Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-143c44)](LICENSE)
 
 ![swath du s3://1000genomes: the largest prefixes of the bucket at any depth, each under its parent with its size, object count, share of the total as a bar, and newest object](site/readme/hero.png)
 
-On 2026-11-16, build `a07cba64` totaled 477,714 objects (697 TiB) in 3.5 seconds in one anonymous listing of `1000genomes` in us-east-1. The 4-vCPU cloud VM had 7.7 GiB RAM and no competing listing.
-[Command, terminal and timing](docs/internals/measurements.md#the-home-pages-lead-view-1000genomes-2026-11-16).
+*477,714 objects (697 TiB) totaled in 3.5 s in one anonymous listing of `s3://1000genomes` (us-east-1) on a 4-vCPU cloud VM with 7.7 GiB RAM and no competing listing (build `a07cba64`, 2026-11-16; [command, terminal and timing](docs/internals/measurements.md#the-home-pages-lead-view-1000genomes-2026-11-16)).*
+
+Find what takes up space in a bucket or directory, or save a sorted Parquet inventory to query offline. Swath reads listing metadata and leaves source contents untouched.
+
+Swath is the listing engine behind [**Varve**](https://varve.io) ([GitHub](https://github.com/varveio/varve)), which adds offline `du`, monthly bucket prefix costs, descriptions and inheritable tag rollups, filename-pattern summaries, and a browser UI over saved inventories.
 
 ## Install and try
 
-[Install Swath](docs/install.md) with [Homebrew](docs/install.md#homebrew) or a release archive for
-[Linux](docs/install.md#linux), [macOS](docs/install.md#macos) or [Windows](docs/install.md#windows).
-You can also [run the container image](docs/guide/run-the-container.md) or [build a particular revision](docs/guide/build-from-source.md).
+<!-- homebrew-install:begin -->
+```sh
+brew install varveio/tap/swath
+```
+<!-- homebrew-install:end -->
+
+Or [install Swath](docs/install.md) from a release archive for
+[Linux](docs/install.md#linux), [macOS](docs/install.md#macos) or [Windows](docs/install.md#windows),
+[run the container image](docs/guide/run-the-container.md), or [build a particular revision](docs/guide/build-from-source.md).
 Swath is pre-1.0. Flags and schemas can change between releases.
 
 In an empty directory, make a file and list its name.
@@ -88,7 +95,7 @@ On 2026-12-18, Swath 0.6.0 listed 1,099,953,764 objects from `sentinel-cogs` and
 
 - [Choose a job](docs/start-here.md) and see where Swath fits.
 - [Run a large listing](docs/running.md), including stopping and resuming.
-- [Read the field guide](https://swath.varve.io/field-guide/), which follows a [2026-11-15 NOAA run](docs/internals/measurements.md#a-public-bucket-for-the-home-page-noaa-gestofs-pds-2026-11-15).
+- [Read the field guide](https://varve.io/swath/field-guide/), which follows a [2026-11-15 NOAA run](docs/internals/measurements.md#a-public-bucket-for-the-home-page-noaa-gestofs-pds-2026-11-15).
 - [Choose a source](docs/sources/README.md): Amazon S3 and S3-compatible stores, Google Cloud Storage, Azure Blob Storage, Vercel Blob, and local or mounted filesystems.
 - [Use Swath from Go](docs/library.md). The experimental `github.com/varveio/swath/source` package opens a directory or an address with the providers you import. Page, look up and walk entries within your process.
 - [Check an S3 implementation’s listing](docs/sources/s3check.md) with `swath-s3check` in the `swath-tools` release archives.
