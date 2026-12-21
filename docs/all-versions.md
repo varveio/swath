@@ -21,7 +21,7 @@ swath list s3://bkt/ai/ --all-versions -o history --no-stats
 
 On S3 this uses ListObjectVersions and includes delete markers. Use the same option on a `gs://` source for live and noncurrent generations (`versions=true`), or on `az://` for current blobs, previous versions, snapshots and soft-deleted blobs. Azure uses the same listing operation and the account's available format, including Arrow where supported. GCS lists generations with the ordinary list permission and request class.
 
-On Amazon S3, `ListObjectVersions` is slower per page than `ListObjectsV2`, even on buckets with no noncurrent versions or delete markers (about 1.85 times the median request time in Swath's small-bucket probes; GCS `versions=true` matched current-object requests). [Provider qualifications](measurements/provider-runs.md#amazon-s3-and-google-cloud-storage). On large S3 buckets, `ListObjectVersions` can also trigger S3 throttling at lower request rates than current-object listings; if you see sustained `503 SlowDown` answers, cap `--request-rate` or lower `--workers`. [Tune a listing](guide/tune-a-run.md#throttling).
+On Amazon S3, `ListObjectVersions` is slower per page than `ListObjectsV2` (about 1.85 times the median request time in Swath's small-bucket probes). [Provider qualifications](measurements/provider-runs.md#amazon-s3-and-google-cloud-storage). If you see sustained `503 SlowDown` answers on a large S3 bucket, cap `--request-rate` or lower `--workers`. [Tune a listing](guide/tune-a-run.md#throttling).
 
 ## 2. Identify the current objects
 
