@@ -21,6 +21,8 @@ swath list s3://bkt/ai/ --all-versions -o history --no-stats
 
 On S3 this uses ListObjectVersions and includes delete markers. Use the same option on a `gs://` source for live and noncurrent generations (`versions=true`), or on `az://` for current blobs, previous versions, snapshots and soft-deleted blobs. Azure uses the same listing operation and the account's available format, including Arrow where supported. GCS lists generations with the ordinary list permission and request class.
 
+On Amazon S3, `ListObjectVersions` is slower per page than `ListObjectsV2` (about 1.85 times the median request time in Swath's small-bucket probes). [Provider qualifications](measurements/provider-runs.md#amazon-s3-and-google-cloud-storage). If you see sustained `503 SlowDown` answers on a large S3 bucket, cap `--request-rate` or lower `--workers`. [Tune a listing](guide/tune-a-run.md#throttling).
+
 ## 2. Identify the current objects
 
 Use `is_latest AND NOT is_delete_marker` on S3 and `is_latest` on GCS or Azure. An S3 delete marker has null size and ETag, and never matches a size filter. The literal version ID `"null"` is a real ID. Filtering can remove the latest entry entirely. Preserve the per-row flags.
