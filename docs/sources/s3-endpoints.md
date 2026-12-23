@@ -2,7 +2,7 @@
 
 <a id="s3-compatible-stores"></a>
 
-Use `s3://BUCKET[/PREFIX]` with your store's endpoint URL, access keys and signing region. Provider settings: [Cloudflare R2](#cloudflare-r2), [Backblaze B2](#backblaze-b2), [Wasabi](#wasabi), [MinIO](#minio), [TrueNAS](#truenas) or [Apache Ozone](#apache-ozone).
+Use `s3://BUCKET[/PREFIX]` with your store's endpoint URL, access keys and signing region. Provider settings: [Cloudflare R2](#cloudflare-r2), [Backblaze B2](#backblaze-b2), [Wasabi](#wasabi), [DigitalOcean Spaces](#digitalocean-spaces), [Tigris](#tigris), [MinIO](#minio), [TrueNAS](#truenas) or [Apache Ozone](#apache-ozone).
 Swath uses the [AWS credential chain](s3.md#authentication-and-permissions). Set `ENDPOINT` to
 the service base (`http://127.0.0.1:9000` for local MinIO) and `REGION` to a region
 it accepts. Replace `bkt` with your bucket. This reads metadata under `logs/`, sends listing
@@ -15,9 +15,9 @@ swath list s3://bkt/logs/ --endpoint-url "$ENDPOINT" --s3-region "$REGION" -o in
 ```
 <!-- endpoint-prefix:end -->
 
-**Routing.** Without the flag, Swath checks `AWS_ENDPOINT_URL_S3` then `AWS_ENDPOINT_URL`,
-unless `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true`. A shared-config `endpoint_url` in a
-profile or its `services` section is ignored. Custom endpoints default to path-style
+**Routing.** Without the flag, Swath checks `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL`, then the
+profile's `endpoint_url`, its `services` section first, unless `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true`.
+With region, keys and `endpoint_url` in a profile, `--s3-profile NAME` is enough. Custom endpoints default to path-style
 (`https://host/BUCKET`). Choose `--no-s3-path-style` for virtual-host addressing or
 `--s3-path-style` to use paths on AWS. Requests use SigV4 for the selected region.
 
@@ -67,9 +67,19 @@ markers (110,931 entries, measured 2026-12-23 on `us-east-005`).
 
 ## Wasabi
 
-Use `https://s3.REGION.wasabisys.com` with the bucket's region and no compatibility flag.
+Use `https://s3.REGION.wasabisys.com`, the bucket's region and no compatibility flag.
 On a 301 error, correct `--endpoint-url`, not `--s3-region`.
 [Wasabi findings](../measurements/s3-wasabi.md)
+
+## DigitalOcean Spaces
+
+Use `https://REGION.digitaloceanspaces.com` and no compatibility flag.
+[Spaces findings](../measurements/s3-digitalocean.md)
+
+## Tigris
+
+`t3://BUCKET[/PREFIX]` is `s3://` at Tigris's endpoint, `https://t3.storage.dev`, region `auto`. Amazon's
+keys are refused there before any request.
 
 ## MinIO
 
@@ -91,7 +101,6 @@ Ozone 2.1.0's S3 gateway needs no compatibility flag: listings and resumes were 
 
 ## Other stores
 
-Swath handles the tested Tigris text tokens and version markers using the key itself.
 Ceph RGW, SeaweedFS and versitygw need no compatibility flag. SeaweedFS and versitygw collapse
 `//` to `/`, merging otherwise distinct names. A SeaweedFS source prefix with `//` can stop
 with `protocol`. LocalStack can skip or repeat versions for any client. Avoid relying on its

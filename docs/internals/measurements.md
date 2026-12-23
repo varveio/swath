@@ -231,6 +231,21 @@ exact. ListObjectVersions pages of 1,000 entries took 1.2 to 1.9 s there and 0.1
 Pages of 100 from a `key-marker` at 0, 25, 50 and 90% of 120,920 keys took 106, 112, 104 and 105 ms, ListObjectsV2
 from `start-after` 82, 87, 78 and 76 ms.
 
+**DigitalOcean Spaces, 2026-12-23.** Not in `s3check-local.yml`: a hosted service. From a Linux host behind an HTTPS proxy,
+`0.6.1-0.20261223133741-d04f47ff57c2`, started 13:41 UTC, against `nyc3.digitaloceanspaces.com` (no `Server` header) with two
+scratch buckets, one with versioning on: conforms 21, deviates 5 (all stops: `prefix-invalid-utf8`, `token-resume`, the three
+`versions-*` checks), 1,917 check requests (1,742 PUTs), 7 preflight, 3,490 cleanup, everything deleted. Its expectations would be those five
+`deviates stop`; no file is committed, as no job runs it. The published page cites this run. The same day `swath` of that commit
+listed 124,460 keys there exactly at 1, 8, 64 and 256 workers (11.2, 2.7, 2.9 and 4.9 s; 140, 188, 513 and 528 requests), as a
+folder walk (3,547 requests, 4.7 s) and with `--all-versions` at 1, 8 and 64 workers (140, 182 and 470 requests; 11.3, 3.0 and
+3.4 s), with no retry, throttle or timeout. On a bucket with versioning on, 4,354 entries over 1,542 keys (953 delete markers,
+one key of 1,200 entries, 40 awkward keys) matched the version ids the writes returned, in order, at 1, 8 and 64 workers (2.4, 1.2 and 1.2 s).
+Two folder walks at once at 128 workers had 689 of 4,236 and 641 of 4,188 requests throttled; both were exact. Of seven sets of 1,500 folders, `--all-versions`
+stopped on three, named with `+`, `%20` and an undecodable `%`, and with `--no-seed` was exact on all seven. boto3's `list_objects` and
+`list_object_versions` each left out 11,716 of the 124,460 keys without an error, and `list_objects_v2` stopped at 87,003. Pages of 100 at 0, 25, 50 and 90% of 122,924 keys took
+64, 73, 63 and 75 ms from a `key-marker`, and 60, 76, 73 and 80 ms with ListObjectsV2 from `start-after`.
+The fixed build listed all seven exactly with `--all-versions` at 1 and 64 workers, against the service.
+
 Later that day `swath` of `d04f47ff` listed a versions history of 100,000 entries on the versioned bucket (25,000 keys
 PUT once, 25,000 PUT twice and deleted) exactly and in order at 1, 8, 64 and 256 workers (170.1, 30.2, 7.5 and 6.2 s;
 111, 151, 231 and 314 requests). One-at-a-time pages of 1,000 entries from a `key-marker` at 0, 25, 50 and 90% took
