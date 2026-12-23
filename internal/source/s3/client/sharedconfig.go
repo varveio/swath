@@ -4,9 +4,11 @@
 package client
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 
@@ -46,14 +48,17 @@ func ConfiguredEndpoint(ctx context.Context, profile string) (endpoint, from str
 // for profile, and whether they say to ignore configured endpoints. The SDK
 // reads the files, as it does for the credentials.
 //
-// Where both files hold the profile, the SDK (config v1.34.1) drops these two
-// settings of the credentials file, so that file is read alone first.
+// Where both files hold the profile, the SDK (config v1.34.1) drops these
+// settings of the credentials file, so that file is also read alone. If it
+// cannot be, as its profile needs a section of the config file, and it may
+// set an endpoint, that is an error: the listing would go to another store.
 func profileEndpoint(ctx context.Context, profile string) (endpoint string, ignored bool, err error) {
 	profile = cmp.Or(profile, os.Getenv("AWS_PROFILE"), os.Getenv("AWS_DEFAULT_PROFILE"), config.DefaultSharedConfigProfile)
-	load := func(configFiles ...string) (service string, c config.SharedConfig, err error) {
+	configFile := cmp.Or(os.Getenv("AWS_CONFIG_FILE"), config.DefaultSharedConfigFilename())
+	credentialsFile := cmp.Or(os.Getenv("AWS_SHARED_CREDENTIALS_FILE"), config.DefaultSharedCredentialsFilename())
+	load := func(configFiles, credentialsFiles []string) (service string, c config.SharedConfig, err error) {
 		c, err = config.LoadSharedConfigProfile(ctx, profile, func(o *config.LoadSharedConfigOptions) {
-			o.ConfigFiles = append([]string{}, configFiles...) // nil would be the default file
-			o.CredentialsFiles = []string{cmp.Or(os.Getenv("AWS_SHARED_CREDENTIALS_FILE"), config.DefaultSharedCredentialsFilename())}
+			o.ConfigFiles, o.CredentialsFiles = configFiles, credentialsFiles
 			o.Logger = logging.Nop{}
 		})
 		if err == nil {
@@ -61,14 +66,27 @@ func profileEndpoint(ctx context.Context, profile string) (endpoint string, igno
 		}
 		return service, c, err
 	}
-	// Alone, the credentials file may lack a section it refers to in the
-	// config file: that is no error, and the two together decide.
-	ownService, own, _ := load()
-	service, merged, err := load(cmp.Or(os.Getenv("AWS_CONFIG_FILE"), config.DefaultSharedConfigFilename()))
-	var missing config.SharedConfigProfileNotExistError
-	if err != nil && !errors.As(err, &missing) { // a missing profile that was named fails with the credentials
+	absent := func(err error) bool { // not of a profile that this one names
+		var e config.SharedConfigProfileNotExistError
+		return errors.As(err, &e) && e.Profile == profile
+	}
+	none := []string{} // nil would be the default file
+	service, both, err := load([]string{configFile}, []string{credentialsFile})
+	if err != nil && !absent(err) { // a missing profile that was named fails with the credentials
 		return "", false, &objhttp.CredentialError{Source: "AWS configuration", Err: err}
 	}
-	return cmp.Or(ownService, service, own.BaseEndpoint, merged.BaseEndpoint),
-		aws.ToBool(cmp.Or(own.IgnoreConfiguredEndpoints, merged.IgnoreConfiguredEndpoints)), nil
+	ownService, own, ownErr := load(none, []string{credentialsFile})
+	unread := own.ServicesSectionName != "" && own.Services.ServiceValues == nil
+	if ownErr != nil && !absent(ownErr) {
+		text, err := os.ReadFile(credentialsFile)
+		unread = err != nil || bytes.Contains(text, []byte("endpoint_url")) || bytes.Contains(text, []byte("services"))
+	}
+	if unread {
+		if _, _, err := load([]string{configFile}, none); !absent(err) {
+			return "", false, &objhttp.CredentialError{Source: "AWS configuration", Err: fmt.Errorf("profile %q is in both files, and the credentials file's needs a section of the config file, "+
+				"so its endpoint cannot be read: move endpoint_url and services to the config file, or give --endpoint-url", profile)}
+		}
+	}
+	return cmp.Or(ownService, service, own.BaseEndpoint, both.BaseEndpoint),
+		aws.ToBool(cmp.Or(own.IgnoreConfiguredEndpoints, both.IgnoreConfiguredEndpoints)), nil
 }

@@ -22,7 +22,8 @@ import (
 
 // TestConfiguredEndpointFiles: the profile's endpoint is found in either file,
 // the credentials file's first, also where the SDK, which merges them, drops
-// it. Files the SDK cannot load are refused.
+// it. Files the SDK cannot load are refused, and so is an endpoint that
+// cannot be read.
 func TestConfiguredEndpointFiles(t *testing.T) {
 	const services = "[services store]\ns3 =\n  endpoint_url = https://service\n"
 	for _, c := range []struct {
@@ -41,6 +42,11 @@ func TestConfiguredEndpointFiles(t *testing.T) {
 		{name: "ignored in the credentials file", config: "[default]\nendpoint_url = https://own\n", credentials: "[default]\nignore_configured_endpoint_urls = true\n"},
 		{name: "a role whose keys the other file has", config: "[profile a]\nrole_arn = arn:aws:iam::1:role/r\nsource_profile = keys\nendpoint_url = https://own\n",
 			credentials: "[keys]\naws_access_key_id = ID\naws_secret_access_key = SECRET\n", profile: "a", want: "https://own"},
+		{name: "a role in the credentials file", config: "[profile keys]\naws_access_key_id = ID\naws_secret_access_key = SECRET\n[profile a]\nendpoint_url = https://own\n", credentials: "[a]\nrole_arn = arn:aws:iam::1:role/r\nsource_profile = keys\n", profile: "a", want: "https://own"},
+		{name: "that role with an endpoint", config: "[profile keys]\naws_access_key_id = ID\naws_secret_access_key = SECRET\n", credentials: "[a]\nrole_arn = arn:aws:iam::1:role/r\nsource_profile = keys\nendpoint_url = https://own\n", profile: "a", want: "https://own"},
+		{name: "that role with an endpoint, in both files", config: "[profile keys]\naws_access_key_id = ID\naws_secret_access_key = SECRET\n[profile a]\nregion = r\n", credentials: "[a]\nrole_arn = arn:aws:iam::1:role/r\nsource_profile = keys\nendpoint_url = https://own\n", profile: "a", refused: true},
+		{name: "services in the other file", config: "[profile a]\nregion = r\n" + services, credentials: "[a]\nservices = store\n", profile: "a", refused: true},
+		{name: "services in the other file, the profile in one", config: services, credentials: "[a]\nservices = store\n", profile: "a", want: "https://service"},
 		{name: "half a key pair", config: "[default]\naws_access_key_id = ID\nendpoint_url = https://SECRET\n", refused: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {

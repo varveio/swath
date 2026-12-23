@@ -20,6 +20,7 @@ import (
 	"github.com/varveio/swath/internal/source/keyrange/keyrangetest"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3/client"
+	"github.com/varveio/swath/internal/source/s3/s3test"
 )
 
 func at(v client.Version, mtime int64) client.Version { v.Mtime = mtime; return v }
@@ -227,10 +228,9 @@ func TestB2LongKeys(t *testing.T) {
 	}
 }
 
-// b2Keys lists the folder prefix by pages of size entries, to its end or a
-// refusal.
-func b2Keys(ctx context.Context, c API, prefix string, size int) (keys []string, err error) {
-	in := client.ListInput{Prefix: prefix, Delimiter: "/", MaxKeys: size}
+// b2Keys lists prefix by pages of size entries, to its end or a refusal.
+func b2Keys(ctx context.Context, c API, prefix, delimiter string, size int) (keys []string, err error) {
+	in := client.ListInput{Bucket: s3test.Name, Prefix: prefix, Delimiter: delimiter, MaxKeys: size}
 	for {
 		out, _, err := b2List(ctx, c, in)
 		if err != nil {
@@ -261,7 +261,7 @@ func TestB2RestartExactOrRefused(t *testing.T) {
 	exact := 0
 	for _, size := range []int{2, 3, 7, 500, 999, 1000} {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-		got, err := b2Keys(ctx, &b2Listing{Sorted: keyrangetest.NewSorted(keys, false, 1)}, p, size)
+		got, err := b2Keys(ctx, &b2Listing{Sorted: keyrangetest.NewSorted(keys, false, 1)}, p, "/", size)
 		cancel()
 		slices.Sort(got)
 		switch {
@@ -302,7 +302,9 @@ func TestB2List(t *testing.T) {
 		{"a long key", "T0", onePage{Contents: []client.Object{{Key: "a"}, {Key: long}}, IsTruncated: true, NextContinuationToken: "T"}, b2Restart + long, 2, false},
 		{"a long folder", "T0", onePage{CommonPrefixes: []string{longCP, "a/"}, IsTruncated: true, NextContinuationToken: "T"}, b2Restart + longCP, 2, false},
 		{"a restart", b2Restart + long, onePage{Contents: []client.Object{{Key: long}, {Key: "l"}}, CommonPrefixes: []string{"k/"}, IsTruncated: true, NextContinuationToken: "T"}, "T", 1, false},
-		{"a restart that ends the listing", b2Restart + long, onePage{Contents: []client.Object{{Key: long}}}, "", 0, false},
+		{"a restart that ends the listing", b2Restart + long, onePage{Contents: []client.Object{{Key: long}, {Key: "l"}}}, "", 1, false},
+		{"a restart that ends at its key", b2Restart + long, onePage{Contents: []client.Object{{Key: long}}}, "", 0, true},
+		{"a restart that is empty", b2Restart + long, onePage{}, "", 0, true},
 		{"a restart with nothing new", b2Restart + long, onePage{Contents: []client.Object{{Key: long}}, IsTruncated: true, NextContinuationToken: "T"}, "", 0, true},
 		{"truncated without a token, for the caller to refuse", "T0", onePage{Contents: []client.Object{{Key: long}}, IsTruncated: true}, "", 1, false},
 	} {
@@ -316,6 +318,10 @@ func TestB2List(t *testing.T) {
 		if err != nil || out.NextContinuationToken != c.next || restarted != strings.HasPrefix(c.next, b2Restart) || len(out.Contents)+len(out.CommonPrefixes) != c.left {
 			t.Errorf("%s: %+v, restarted %v, %v", c.name, out, restarted, err)
 		}
+	}
+	stray := onePage{Contents: []client.Object{{Key: "a/x"}, {Key: "k/y"}}}
+	if _, _, err := b2List(t.Context(), stray, client.ListInput{Prefix: "k/", ContinuationToken: b2Restart + long}); !errors.Is(err, source.ErrProtocol) || errors.Is(err, objhttp.ErrInvalidPage) {
+		t.Errorf("a restart with a key of another prefix: %v", err)
 	}
 	if got := b2Start(strings.Repeat("x", 1022) + "é"); got != strings.Repeat("x", 1022) {
 		t.Errorf("b2Start cut a character: %q", got[1015:])

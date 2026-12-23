@@ -17,6 +17,7 @@ import (
 
 	"github.com/varveio/swath/internal/live"
 	"github.com/varveio/swath/internal/source/objhttp"
+	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/reader/listing"
 )
@@ -106,6 +107,29 @@ func longFolderKeys() []string {
 	return keys
 }
 
+// TestB2FolderNoRoom: in a folder whose name leaves a start-after no room
+// for more, a folder listing cannot go on, since from the name itself B2
+// answers with an empty final page: it is refused. Key ranges can.
+func TestB2FolderNoRoom(t *testing.T) {
+	s3test.NoCredentials(t)
+	folder := folderOf("p/", 1023)
+	want := []string{folder, folder + "a", folder + "b"}
+	c, err := client.New(t.Context(), client.Config{Endpoint: b2Folders(t, want), Region: "us-east-005", PathStyle: true, Anonymous: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct {
+		delimiter string
+		size      int
+		refused   bool
+	}{{"/", 2, true}, {"/", 3, false}, {"", 2, false}} {
+		got, err := b2Keys(t.Context(), c, folder, x.delimiter, x.size)
+		if errors.Is(err, objhttp.ErrInvalidPage) != x.refused || !x.refused && (err != nil || !slices.Equal(got, want)) {
+			t.Errorf("delimiter %q, pages of %d: %d keys, %v", x.delimiter, x.size, len(got), err)
+		}
+	}
+}
+
 // TestB2FolderLongKeys: a walk folder by folder and the library's pages go
 // on past a page that ends on a 1,024-byte key, or at a page size too small
 // to pass the keys that share its start, or in a folder whose name leaves no
@@ -174,8 +198,8 @@ func TestB2FolderLongKeys(t *testing.T) {
 			}
 		}
 		if err := walk(nil); limit < 50 {
-			if err == nil {
-				t.Errorf("limit %d: no error", limit)
+			if !errors.Is(err, objhttp.ErrInvalidPage) {
+				t.Errorf("limit %d: %v", limit, err)
 			}
 			continue
 		} else if err != nil {
