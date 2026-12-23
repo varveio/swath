@@ -145,7 +145,6 @@ func TestStoreSchemes(t *testing.T) {
 		{"b2 endpoint", nil, []string{"b2://bkt", "--endpoint-url", west}, []string{"list", "--endpoint-url=" + west, "--s3-region=us-west-004", "s3://bkt"}, "", 0},
 		{"b2 Amazon's region", nil, []string{"b2://bkt", "--s3-region", "us-east-1"}, nil, "not a Backblaze B2 region", 0},
 		{"b2 another endpoint", nil, []string{"b2://bkt", "--endpoint-url", r2}, nil, "use s3://BUCKET with this", 0},
-		{"b2 taken as S3", nil, []string{"b2://bkt", "--s3-compat", "s3"}, nil, "needs --s3-compat b2", 0},
 		{"b2 no bucket", nil, []string{"b2://"}, nil, "s3://bucket", 0},
 		{"b2 an empty endpoint", map[string]string{"AWS_ENDPOINT_URL_S3": r2}, []string{"b2://bkt", "--endpoint-url="}, []string{"list", "--endpoint-url=", "--endpoint-url=" + east, "--s3-region=us-east-005", "s3://bkt"}, "", 1},
 		{"b2 a flag of another provider", nil, []string{"b2://bkt", "--azure-fetch-tags"}, nil, "--azure-fetch-tags", 0},

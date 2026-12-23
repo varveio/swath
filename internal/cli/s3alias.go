@@ -11,7 +11,6 @@ import (
 
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/source"
-	"github.com/varveio/swath/internal/source/s3"
 	"github.com/varveio/swath/internal/source/s3/client"
 )
 
@@ -46,11 +45,6 @@ func tigrisFlags(_ context.Context, o *s3Flagged) ([]registry.FlagValue, error) 
 // of --s3-region, else the one configured, else the one Backblaze names for
 // the key.
 func b2Flags(ctx context.Context, o *s3Flagged) ([]registry.FlagValue, error) {
-	switch o.Compat {
-	case "", s3.CompatAuto, s3.CompatB2:
-	default:
-		return nil, source.Unsupported(fmt.Errorf("b2:// needs --s3-compat b2, not %s: B2 lists a key's versions out of order", o.Compat))
-	}
 	if o.store.Endpoint == "" && o.Region != "" {
 		endpoint := source.BackblazeEndpoint(o.Region)
 		if endpoint == "" {
