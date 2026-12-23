@@ -464,7 +464,7 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		return dispatch(ctx, append(with(rest), "--help"), stdout)
 	}
-	return seeHelp{usageError{fmt.Errorf("unknown command %q%s", shownWord(word), suggestCommand(word))}, ""}
+	return seeHelp{usageError{fmt.Errorf("unknown command %q%s", registry.Redact(word), suggestCommand(word))}, ""}
 }
 
 // noArguments refuses arg given to what, --version or swath version,
@@ -473,22 +473,12 @@ func noArguments(what, arg string) error {
 	return seeHelp{usageError{fmt.Errorf("unexpected argument %q: %s takes none", registry.Redact(arg), what)}, ""}
 }
 
-// shownWord is a word given where a command goes, redacted as a source
-// (registry.Redact). A shorthand keeps its scheme, as the root it stands for
-// (registry.Canonical) would name another store without its flags.
-func shownWord(word string) string {
-	if _, _, ok := registry.Shorthand(word); ok {
-		return registry.RedactPlace(word)
-	}
-	return registry.Redact(word)
-}
-
 // suggestCommand is the " (did you mean ...?)" of an unknown command
 // word: a source given without a command (a URL, an existing directory)
 // suggests swath list of it; another word the command within two edits.
 func suggestCommand(word string) string {
 	if strings.Contains(word, "://") || isDir(word) {
-		return " (did you mean \"swath list " + shellOperand(shownWord(word)) + "\"?)" // not %q, which would change the shell's quoting
+		return " (did you mean \"swath list " + shellOperand(registry.Redact(word)) + "\"?)" // not %q, which would change the shell's quoting
 	}
 	best, dist := "", 3
 	for _, c := range commandWords {
@@ -537,15 +527,17 @@ type options struct {
 	diag                   bool // swath diag list or count: the diagnostic flags too
 	out                    string
 	overwrite              bool
-	countOnly              bool     // swath du or swath diag count: rows counted, none written
-	du                     bool     // swath du: the per-prefix totals
-	report                 string   // --report: a file, or - for stdout
-	trace                  string   // --trace: the run trace's file, resolved (checkSidePaths)
-	parsed                 bool     // command parsed enough to report an early refusal
-	argv                   []string // the command line as recorded: canonical flags, then SOURCE
-	saveFlags              []string // argv's flags the hint of a live swath du repeats (saveFlags)
-	cpuProfile, memProfile string   // SWATH_CPUPROFILE, SWATH_MEMPROFILE, resolved (checkSidePaths)
-	memProfileRate         int      // SWATH_MEMPROFILERATE, with memProfile
+	countOnly              bool           // swath du or swath diag count: rows counted, none written
+	du                     bool           // swath du: the per-prefix totals
+	report                 string         // --report: a file, or - for stdout
+	trace                  string         // --trace: the run trace's file, resolved (checkSidePaths)
+	parsed                 bool           // command parsed enough to report an early refusal
+	argv                   []string       // the command line as recorded: canonical flags, then SOURCE
+	alias                  string         // SOURCE as given, when it is an alias (resolveAlias)
+	flags                  *pflag.FlagSet // the command line's, with alias
+	saveFlags              []string       // argv's flags the hint of a live swath du repeats (saveFlags)
+	cpuProfile, memProfile string         // SWATH_CPUPROFILE, SWATH_MEMPROFILE, resolved (checkSidePaths)
+	memProfileRate         int            // SWATH_MEMPROFILERATE, with memProfile
 	maxDuration, stall     time.Duration
 	spillWait              time.Duration // --spill-wait-timeout
 	partInterval           time.Duration
@@ -709,36 +701,38 @@ func providerOperational() []string {
 	return flags
 }
 
-// setShorthand sets the flags a shorthand SOURCE stands for
-// (registry.Factory.ShorthandFlags: t3://BUCKET is s3://BUCKET at Tigris's
-// endpoint) and that were not given, and records them, so that a report
-// shows and a resume replays the service in full. sources are the providers'
-// parsed options.
-func setShorthand(ctx context.Context, f *pflag.FlagSet, p *parsed, root string, sources map[string]any) error {
-	pf, lowered, ok := registry.Shorthand(root)
+// resolveAlias completes a command line whose SOURCE is an alias
+// (registry.Factory.Aliases): it sets the flags the scheme stands for that
+// were not given, and records them with the root in place of the alias, so
+// that a report shows and a resume replays the service in full. It runs once
+// the rest of the command line is accepted, as it may send a credential.
+func (o *options) resolveAlias(ctx context.Context, root string) error {
+	pf, scheme, ok := registry.Alias(o.alias)
 	if !ok {
 		return nil
 	}
-	flags, err := pf.ShorthandFlags(ctx, lowered, sources[pf.Scheme])
+	flags, err := pf.AliasFlags(ctx, scheme, o.sources[pf.Scheme])
 	switch {
 	case errors.Is(err, source.ErrUnsupported):
 		return usageError{err}
 	case err != nil:
-		return err
+		return &classified{err, pf.Classify(err)}
 	}
-	for _, fl := range flags {
-		other, negated := strings.CutPrefix(fl.Name, "no-")
-		if f.Changed(fl.Name) || negated && f.Changed(other) {
+	argv := o.argv[:len(o.argv)-1] // without the alias, its last
+	for _, fv := range flags {
+		fl := o.flags.Lookup(fv.Name)
+		other, negated := strings.CutPrefix(fv.Name, "no-")
+		if fl.Changed && fl.Value.String() != "" || negated && o.flags.Changed(other) {
 			continue
 		}
-		if err := f.Set(fl.Name, fl.Value); err != nil {
+		if err := o.flags.Set(fv.Name, fv.Value); err != nil {
 			return usageError{err}
 		}
-		arg := "--" + fl.Name
-		if fl.Value != "true" {
-			arg += "=" + fl.Value
-		}
-		p.recorded = append(p.recorded, arg)
+		argv = append(argv, flagArg(fl, fv.Value))
+	}
+	o.argv = append(argv, registry.Redact(root))
+	if o.du {
+		o.saveFlags = saveFlags(o.flags, o)
 	}
 	return nil
 }
@@ -912,9 +906,8 @@ var errShortHelp = errors.New("-h is help; sizes are already human-readable in t
 
 // parseList resolves a list command line: its options and SOURCE, with
 // the usage refusals (a help request prints the usage to stdout), each
-// followed by the command's See line. A shorthand SOURCE may ask its service
-// for what it stands for (setShorthand), under ctx.
-func parseList(ctx context.Context, args []string, stdout io.Writer, cmd command) (o options, root string, err error) {
+// followed by the command's See line.
+func parseList(args []string, stdout io.Writer, cmd command) (o options, root string, err error) {
 	defer func() {
 		var u usageError
 		if sh := (seeHelp{}); errors.As(err, &u) && !errors.As(err, &sh) {
@@ -969,11 +962,10 @@ func parseList(ctx context.Context, args []string, stdout io.Writer, cmd command
 		return o, "", seeHelp{usageError{fmt.Errorf("unexpected argument %q", registry.Redact(p.operands[1]))}, cmd.name()}
 	}
 	if cmd.held() == nil {
-		if err := setShorthand(ctx, f, &p, p.operands[0], o.sources); err != nil {
-			return o, "", err
-		}
 		root = registry.Canonical(p.operands[0])
-		o.argv = commandLine(cmd.name(), p, root)
+		if _, _, ok := registry.Alias(p.operands[0]); ok {
+			o.alias, o.flags = p.operands[0], f // recorded as given until resolveAlias
+		}
 	}
 	if err := placement(f, cmd); err != nil {
 		return o, "", usageError{err}
@@ -1085,7 +1077,7 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 	if att == nil {
 		att = newAttempt()
 	}
-	o, root, err := parseList(ctx, args, stdout, cmd)
+	o, root, err := parseList(args, stdout, cmd)
 	if o.fromDataset != "" && cmd.du && o.parsed {
 		if err != nil {
 			return err // refused before any report: --from-dataset takes no --report
@@ -1105,6 +1097,10 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 	}
 	if o.text != nil && resumed {
 		return usageError{errText}
+	}
+	if err := o.resolveAlias(ctx, root); err != nil {
+		cmd.embed.settled(embedRun{}, err)
+		return stopEarly(stdout, o.report, o.argv, "", att, err)
 	}
 	toStdout := o.text != nil && o.text.Path == ""
 	setLog(o.term, att.ID)

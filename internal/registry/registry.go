@@ -71,18 +71,14 @@ type Factory struct {
 	// another form (a service URL a console shows), and whether root is
 	// one; Canonical tries it.
 	FromURL func(root string) (string, bool)
-	// Shorthand, if set, returns the provider's root for one that names a
-	// service by its scheme (t3://BUCKET is Tigris's), and whether root is
-	// one. The root alone does not name the service: ShorthandFlags does.
-	Shorthand func(root string) (string, bool)
-	// ShorthandFlags returns the flags that a Shorthand root's scheme stands
-	// for beside options, the parsed value of Flags. The command sets those
-	// not given, as if they were typed, so what a run records names the
-	// service in full. It may ask the service (ctx); a command line that
-	// cannot stand is source.ErrUnsupported.
-	ShorthandFlags func(ctx context.Context, root string, options any) ([]FlagValue, error)
-	// Schemes are the schemes Shorthand takes, for shell completion.
-	Schemes []string
+	// Aliases are other schemes that name the provider's root at one service
+	// (t3://BUCKET is s3://BUCKET at Tigris), and AliasFlags returns the flags
+	// that reach it, given options, the parsed value of Flags. Canonical gives
+	// the root; the command sets the flags as if they were typed, so what a
+	// run records names the service. AliasFlags may ask the service; a command
+	// line it cannot complete is source.ErrUnsupported.
+	Aliases    []string
+	AliasFlags func(ctx context.Context, scheme string, options any) ([]FlagValue, error)
 	// Suggest, if set, returns the provider's root for a source it does not
 	// take but recognizes (another tool's scheme, a service URL a console
 	// shows), for the refusal's "did you mean"; false for any other.
@@ -147,31 +143,20 @@ type Factory struct {
 // FlagValue is a flag (Name, without dashes) and the value given to it.
 type FlagValue struct{ Name, Value string }
 
-// Shorthand returns the provider whose Shorthand root is, as it takes it
-// (its scheme in lower case); false for a root that is none.
-func Shorthand(root string) (f Factory, lowered string, ok bool) {
-	lowered = lowerScheme(root)
-	f, _, ok = shorthand(lowered)
-	return f, lowered, ok
-}
-
-func shorthand(root string) (Factory, string, bool) {
+// Alias returns the provider that root's scheme is an alias for
+// (Factory.Aliases), and the scheme in lower case; false where it is none.
+func Alias(root string) (f Factory, scheme string, ok bool) {
+	scheme, _, ok = strings.Cut(root, "://")
+	if !ok {
+		return Factory{}, "", false
+	}
+	scheme = strings.ToLower(scheme)
 	for _, f := range Factories() {
-		if f.Shorthand != nil {
-			if r, ok := f.Shorthand(root); ok {
-				return f, r, true
-			}
+		if slices.Contains(f.Aliases, scheme) {
+			return f, scheme, true
 		}
 	}
-	return Factory{}, root, false
-}
-
-// lowerScheme is root with its scheme, if any, in lower case.
-func lowerScheme(root string) string {
-	if i := strings.Index(root, "://"); i > 0 {
-		return strings.ToLower(root[:i]) + root[i:]
-	}
-	return root
+	return Factory{}, "", false
 }
 
 // SchemaInfo is the producer's declaration of schema id (Factory.Schemas):
@@ -502,7 +487,14 @@ func Register(f Factory) {
 // user information, ? or # is SCHEME://[redacted] (source.RedactRoot), as is
 // a URL of a scheme no provider takes, which none can tell a literal prefix
 // from a credential in, when it has a query or a fragment or does not parse.
-func Redact(root string) string { return RedactPlace(Canonical(root)) }
+// An alias keeps its scheme: the root it stands for would name another
+// service without its flags.
+func Redact(root string) string {
+	if _, _, ok := Alias(root); ok {
+		return RedactPlace(root)
+	}
+	return RedactPlace(Canonical(root))
+}
 
 // RedactPlace is a URL-valued flag's value (cli.ShownURL) as it may be
 // shown or recorded: redacted as Redact redacts a root, in the form given.
@@ -631,12 +623,15 @@ func Factories() []Factory {
 
 // Canonical is root as its provider takes it: a scheme in lower case
 // (S3://b is s3://b), or a provider's root for a source given in another
-// form (Factory.FromURL) or by a shorthand, whose flags it does not give
-// (Shorthand); any other root as given.
+// form (Factory.FromURL) or by an alias of its scheme, whose flags it does
+// not give (Factory.AliasFlags); any other root as given.
 func Canonical(root string) string {
-	root = lowerScheme(root)
-	if _, r, ok := shorthand(root); ok {
-		return r
+	if i := strings.Index(root, "://"); i > 0 {
+		scheme := strings.ToLower(root[:i])
+		if f, _, ok := Alias(root); ok {
+			scheme = f.Scheme
+		}
+		root = scheme + root[i:]
 	}
 	for _, f := range Factories() {
 		if f.FromURL != nil {

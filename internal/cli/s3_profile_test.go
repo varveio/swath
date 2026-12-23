@@ -131,27 +131,27 @@ func TestS3EndpointFromProfile(t *testing.T) {
 	}
 }
 
-// TestS3Shorthand: a bucket given by its store's own scheme is its s3:// root;
-// any other root is as given.
-func TestS3Shorthand(t *testing.T) {
+// TestS3Aliases: a bucket given by a service's own scheme is its s3:// root,
+// and any other root is as given.
+func TestS3Aliases(t *testing.T) {
 	for _, c := range []struct {
-		root, want string
-		short      bool
+		root, want, scheme string
 	}{
-		{"t3://bkt/logs/", "s3://bkt/logs/", true},
-		{"T3://bkt", "s3://bkt", true},
-		{"tigris://bkt/A", "s3://bkt/A", true},
-		{"b2://bkt/logs/", "s3://bkt/logs/", true},
-		{"R2://bkt", "s3://bkt", true},
-		{"s3://bkt/t3://x", "s3://bkt/t3://x", false},
-		{"t3/bkt", "t3/bkt", false},
-		{"b2:bkt", "b2:bkt", false},
+		{"t3://bkt/logs/", "s3://bkt/logs/", "t3"},
+		{"T3://bkt", "s3://bkt", "t3"},
+		{"tigris://bkt/A", "s3://bkt/A", "tigris"},
+		{"b2://bkt/logs/", "s3://bkt/logs/", "b2"},
+		{"R2://bkt", "s3://bkt", "r2"},
+		{"s3://bkt/t3://x", "s3://bkt/t3://x", ""},
+		{"t3", "t3", ""}, // a local directory
+		{"b2", "b2", ""},
+		{"t3/bkt", "t3/bkt", ""},
 	} {
 		if got := registry.Canonical(c.root); got != c.want {
 			t.Errorf("Canonical(%q) = %q, want %q", c.root, got, c.want)
 		}
-		if _, _, ok := registry.Shorthand(c.root); ok != c.short {
-			t.Errorf("Shorthand(%q) = %v", c.root, ok)
+		if _, scheme, ok := registry.Alias(c.root); scheme != c.scheme || ok != (scheme != "") {
+			t.Errorf("Alias(%q) = %q, %v", c.root, scheme, ok)
 		}
 	}
 }

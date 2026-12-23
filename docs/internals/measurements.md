@@ -248,11 +248,11 @@ conforms 17, deviates 7 (`delimiter-paginated` and `versions-latest` silent; `de
 deleted. No expectations file is committed, as no job runs it. The published page cites this run. The same day `swath` of that
 commit listed 108,517 keys there exactly at 1, 8, 64 and 256 workers (18.4, 4.1, 3.6 and 3.6 s; 121, 161, 462 and 465
 requests), and 110,931 version entries at 1, 8 and 64 (21.7, 3.8 and 4.1 s; 124, 163 and 455 requests), with no retry,
-throttle or timeout. After the restarts past long keys were reworked, `399f00f3` listed 3,046 keys made for them (2,220 of
-1,024 bytes; 1,000 sharing their first 1,020) exactly in 26 runs: by ranges, as one chain and by folders, at pages of 1
-to 1,000 entries, and versions at two page sizes. The library's `Page` over the 1,844 entries of the folder that holds
-those 1,000 was exact at `Limit` 999 and 1,000 and stopped with an invalid page after 1,841 at 50 and 300. B2's token
-after a page that ends on a folder is the folder's name.
+throttle or timeout. After the restarts past long keys were simplified (`b2List`), Swath listed 1,337 keys made for them
+(781 of 1,024 bytes, 700 of those sharing their first 1,020) exactly in 23 runs: by ranges and by folders at pages of 50,
+600, 700, 701, 999 and 1,000 entries and at 1, 16 and 64 workers, versions, and the library's `Page` at `Limit` 50, 701, 999
+and 1,000. At pages of one entry each of the three stopped with an invalid page. B2's token after a page that ends on a
+folder is the folder's name.
 
 **DigitalOcean Spaces, 2026-12-23.** Not in `s3check-local.yml`: a hosted service. From a Linux host behind an HTTPS proxy,
 `0.6.1-0.20261223133741-d04f47ff57c2`, started 13:41 UTC, against `nyc3.digitaloceanspaces.com` (no `Server` header) with two

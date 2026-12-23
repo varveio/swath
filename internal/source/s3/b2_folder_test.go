@@ -6,6 +6,7 @@ package s3
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/varveio/swath/internal/live"
+	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/reader/listing"
 )
@@ -90,6 +92,9 @@ func folderOf(top string, n int) string {
 func longFolderKeys() []string {
 	keys := []string{"a", "b/1", "z"}
 	for i := range 40 {
+		keys = append(keys, fmt.Sprintf("m/a%02d", i))
+	}
+	for i := range 40 {
 		keys = append(keys, fmt.Sprintf("m/%s%02d", strings.Repeat("x", 1020), i))
 	}
 	keys = append(keys, "m/"+strings.Repeat("x", 1000)+"!/in", "m/y/1", "m/z")
@@ -102,17 +107,24 @@ func longFolderKeys() []string {
 }
 
 // TestB2FolderLongKeys: a walk folder by folder and the library's pages go
-// on past a page that ends on a 1,024-byte key, at any page size, and lose
-// nothing in a folder whose name leaves no room for a restart point in it.
+// on past a page that ends on a 1,024-byte key, or at a page size too small
+// to pass the keys that share its start, or in a folder whose name leaves no
+// room for one, stop with an error. Neither loses a key.
 func TestB2FolderLongKeys(t *testing.T) {
 	s3test.NoCredentials(t)
 	keys := longFolderKeys()
 	want := slices.Sorted(slices.Values(keys))
 	opt := Options{Bucket: s3test.Name, Endpoint: b2Folders(t, keys), PathStyle: true, Anonymous: true, Region: "us-east-005", Compat: CompatB2}
-	for _, size := range []int{0, 1, 2, 3, 7} {
+	for _, size := range []int{0, 1, 3, 7, 50, 64} {
 		tr := opt
 		tr.Listing, tr.Policy.PageSize = ListingTree, size
 		rows, o, err := treeList(t, "s3://"+s3test.Name, tr, 4)
+		if size > 0 && size < 50 {
+			if !errors.Is(err, objhttp.ErrInvalidPage) {
+				t.Errorf("page size %d: %v", size, err)
+			}
+			continue
+		}
 		if err != nil {
 			t.Fatalf("page size %d: %v", size, err)
 		}
@@ -133,33 +145,42 @@ func TestB2FolderLongKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := live.NewSource(l, false)
-	for _, limit := range []int{1, 2, 3, 7, 1000} {
+	for _, limit := range []int{1, 7, 50, 64, 1000} {
 		var got []string
-		var walk func(prefix []byte)
-		walk = func(prefix []byte) {
+		var walk func(prefix []byte) error
+		walk = func(prefix []byte) error {
 			req := listing.PageRequest{Prefix: prefix, Limit: limit}
 			for {
 				pg, err := src.Page(context.Background(), req)
 				if err != nil {
-					t.Fatalf("limit %d: %v", limit, err)
+					return err
 				}
 				if pg.Self != nil {
 					got = append(got, string(pg.Self.Key))
 				}
 				for _, e := range pg.Entries {
 					if e.Kind == listing.KindPrefix {
-						walk(e.Key)
+						if err := walk(e.Key); err != nil {
+							return err
+						}
 					} else {
 						got = append(got, string(e.Key))
 					}
 				}
 				if pg.Next == "" {
-					return
+					return nil
 				}
 				req.Token = pg.Next
 			}
 		}
-		walk(nil)
+		if err := walk(nil); limit < 50 {
+			if err == nil {
+				t.Errorf("limit %d: no error", limit)
+			}
+			continue
+		} else if err != nil {
+			t.Fatalf("limit %d: %v", limit, err)
+		}
 		slices.Sort(got)
 		if !slices.Equal(got, want) {
 			t.Errorf("limit %d: %d of %d keys", limit, len(got), len(want))

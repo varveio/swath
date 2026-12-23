@@ -79,9 +79,9 @@ keeps no journal. Unordered-directory spill is not implemented here.
 whose pages need not be in byte order (Cloudflare R2; [S3](../sources/s3-endpoints.md#cloudflare-r2)). A provider
 supplies a `FolderLister`: one delimited list call from a prefix and a token ("" for the folder's first page)
 to the objects directly in the folder, as rows of its own payload, its child prefixes as the service spelled
-them, and the next token. S3's is `ListObjectsV2` with `Delimiter: "/"`, never `StartAfter`
-(but on Backblaze B2, which lists in byte order, after a page that ends on a key of 1,024 bytes, whose token B2
-refuses: `b2List`), its objects mapped by the range listing's `rows`. Vercel uses folded list responses and maps `pathname` to the
+them, and the next token. S3's is `ListObjectsV2` with `Delimiter: "/"`, never `StartAfter` but
+for one case: Backblaze B2 refuses its own token after a key of 1,024 bytes, and lists in byte order, so a start-after
+is safe there (`b2List`). Its objects are mapped by the range listing's `rows`. Vercel uses folded list responses and maps `pathname` to the
 key and `uploadedAt` to `last_modified`, the current blob's reported upload time.
 
 A range is a folder (`FolderRange`). `Read` lists it whole, follows tokens only, and checks every page before

@@ -45,12 +45,12 @@ func TestGNUParsing(t *testing.T) {
 		{[]string{"s3://b", "-vvv", "-qq"}, func(o options) bool { return o.term.verbose == 3 && o.term.quiet == 2 }, "-vvv -qq"},
 		{[]string{"-j8", "s3://b", "--no-stats"}, func(o options) bool { return o.workers == 8 && o.term.stats.set && !o.term.stats.on }, "-j8 after"},
 	} {
-		o, root, err := parseList(context.Background(), c.args, io.Discard, command{count: true, du: true})
+		o, root, err := parseList(c.args, io.Discard, command{count: true, du: true})
 		if err != nil || root != "s3://b" || !c.check(o) {
 			t.Errorf("%s: %v, root %q", c.reason, err, root)
 		}
 	}
-	_, _, err := parseList(context.Background(), []string{"s3://b", "-depth", "1"}, io.Discard, command{count: true, du: true})
+	_, _, err := parseList([]string{"s3://b", "-depth", "1"}, io.Discard, command{count: true, du: true})
 	if exitOf(err) != exitUsage || !strings.Contains(err.Error(), "unknown flag -depth (did you mean --depth?)") {
 		t.Errorf("-depth: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestGNUParsing(t *testing.T) {
 		t.Errorf("list -- . --help: %v, stdout %q", err, out.String())
 	}
 	// SOURCE after -- may look like a flag.
-	o, root, err := parseList(context.Background(), []string{"--workers", "2", "--", "-dir"}, io.Discard, command{diag: true, count: true})
+	o, root, err := parseList([]string{"--workers", "2", "--", "-dir"}, io.Discard, command{diag: true, count: true})
 	if err != nil || root != "-dir" || o.workers != 2 {
 		t.Errorf("-- -dir: %v %q", err, root)
 	}
@@ -72,7 +72,7 @@ func TestGNUParsing(t *testing.T) {
 		{"--include=-verbose", "s3://b"},
 		{"--include", "x", "--", "-verbose"},
 	} {
-		o, _, err := parseList(context.Background(), args, io.Discard, command{})
+		o, _, err := parseList(args, io.Discard, command{})
 		if err != nil || len(o.filter.Include) != 1 {
 			t.Errorf("%q: %v, includes %q", args, err, o.filter.Include)
 		}
@@ -98,13 +98,13 @@ func TestEnumBeforeFlag(t *testing.T) {
 		{command{count: true, du: true}, []string{"src", "--format", "--no-header"}, "--format needs a value (auto|table|tsv|jsonl)"},
 		{command{}, []string{"src", "--color", "-v"}, "--color needs a value (auto|always|never)"},
 	} {
-		_, _, err := parseList(context.Background(), c.args, io.Discard, c.cmd)
+		_, _, err := parseList(c.args, io.Discard, c.cmd)
 		if exitOf(err) != exitUsage || err == nil || err.Error() != c.want {
 			t.Errorf("swath %s %q: %v, want %q", c.cmd.name(), c.args, err, c.want)
 		}
 	}
 	for _, args := range [][]string{{"src", "--sort=size"}, {"src", "--sort", "size"}} {
-		if o, _, err := parseList(context.Background(), args, io.Discard, command{count: true, du: true}); err != nil || o.sortBy != sortSize {
+		if o, _, err := parseList(args, io.Discard, command{count: true, du: true}); err != nil || o.sortBy != sortSize {
 			t.Errorf("swath du %q: %v, sort %q", args, err, o.sortBy)
 		}
 	}
@@ -191,7 +191,7 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"s3://b", "--storage-class", ","}, `--storage-class ",": an empty name`},
 		{[]string{"s3://b", "--storage-class=STANDARD,"}, `--storage-class "STANDARD,": an empty name`},
 	} {
-		_, _, err := parseList(context.Background(), c.args, io.Discard, command{count: true, du: true})
+		_, _, err := parseList(c.args, io.Discard, command{count: true, du: true})
 		var sh seeHelp
 		if exitOf(err) != exitUsage || !strings.Contains(err.Error(), c.want) || !errors.As(err, &sh) || sh.see() != "See 'swath du --help'." {
 			t.Errorf("%q: %v, want %q and the help to read", c.args, err, c.want)
@@ -218,13 +218,13 @@ func TestMalformedSourceIsUsage(t *testing.T) {
 			if cmd.du && len(c.args) > 1 {
 				continue // swath du takes no --sort-buffer
 			}
-			_, _, err := parseList(context.Background(), c.args, io.Discard, cmd)
+			_, _, err := parseList(c.args, io.Discard, cmd)
 			if exitOf(err) != exitUsage || err.Error() != c.want {
 				t.Errorf("swath %s %q: %v, want %q, exit 2", cmd.name(), c.args, err, c.want)
 			}
 		}
 	}
-	if _, _, err := parseList(context.Background(), []string{"s3://b", "--sort-buffer", "128K", "-o", "x"}, io.Discard, command{}); err != nil {
+	if _, _, err := parseList([]string{"s3://b", "--sort-buffer", "128K", "-o", "x"}, io.Discard, command{}); err != nil {
 		t.Errorf("--sort-buffer 128K: %v", err)
 	}
 }
@@ -324,13 +324,13 @@ func TestSourceForms(t *testing.T) {
 		"https://acct.blob.core.windows.net/cont/logs/": "az://acct/cont/logs/",
 		"https://ACCT.blob.core.windows.net/cont":       "az://acct/cont",
 	} {
-		o, root, err := parseList(context.Background(), []string{in, "-o", filepath.Join(t.TempDir(), "ds")}, io.Discard, command{})
+		o, root, err := parseList([]string{in, "-o", filepath.Join(t.TempDir(), "ds")}, io.Discard, command{})
 		if err != nil || root != want || o.argv[len(o.argv)-1] != want {
 			t.Errorf("%s: %q, %v", in, root, err)
 		}
 	}
 	const sas = "sv=2024-01-01&sig=SECRET"
-	o, root, err := parseList(context.Background(), []string{"https://acct.blob.core.windows.net/cont?" + sas, "-o", filepath.Join(t.TempDir(), "ds")}, io.Discard, command{})
+	o, root, err := parseList([]string{"https://acct.blob.core.windows.net/cont?" + sas, "-o", filepath.Join(t.TempDir(), "ds")}, io.Discard, command{})
 	if err != nil || root != "az://acct/cont?"+sas {
 		t.Fatalf("SAS URL: %q, %v", root, err)
 	}
@@ -341,7 +341,7 @@ func TestSourceForms(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "SECRET") {
 		t.Errorf("unknown command shows the SAS: %v", err)
 	}
-	if _, _, err := parseList(context.Background(), []string{"https://example.com/x", "-o", filepath.Join(t.TempDir(), "ds")}, io.Discard, command{}); err != nil {
+	if _, _, err := parseList([]string{"https://example.com/x", "-o", filepath.Join(t.TempDir(), "ds")}, io.Discard, command{}); err != nil {
 		t.Logf("another https URL: %v", err) // left to the lookup's refusal when the run starts
 	}
 }
@@ -386,7 +386,7 @@ func TestOutputDestination(t *testing.T) {
 				args[i] = filepath.Join(dir, a) + map[bool]string{true: "/"}[strings.HasSuffix(a, "/")]
 			}
 		}
-		o, _, err := parseList(context.Background(), args, io.Discard, command{})
+		o, _, err := parseList(args, io.Discard, command{})
 		switch {
 		case c.refuse != "":
 			if exitOf(err) != exitUsage || !strings.Contains(err.Error(), c.refuse) {
@@ -481,12 +481,12 @@ func TestDatasetDirectoryNames(t *testing.T) {
 // long --name=value form (--name for a switch), in the order given, then
 // SOURCE (after -- when it looks like a flag): what swath resume re-parses.
 func TestRecordedCommandCanonical(t *testing.T) {
-	o, _, err := parseList(context.Background(), []string{"-j4", "s3://b", "-vv", "--s3-region", "x", "-o", "ds", "--no-stats", "--anonymous"}, io.Discard, command{})
+	o, _, err := parseList([]string{"-j4", "s3://b", "-vv", "--s3-region", "x", "-o", "ds", "--no-stats", "--anonymous"}, io.Discard, command{})
 	want := []string{"list", "--workers=4", "--verbose", "--verbose", "--s3-region=x", "--output=ds", "--no-stats", "--anonymous", "s3://b"}
 	if err != nil || !slices.Equal(o.argv, want) {
 		t.Fatalf("%v: %q, want %q", err, o.argv, want)
 	}
-	o, _, err = parseList(context.Background(), []string{"-o", "ds", "--", "-dir"}, io.Discard, command{diag: true})
+	o, _, err = parseList([]string{"-o", "ds", "--", "-dir"}, io.Discard, command{diag: true})
 	if want := []string{"diag", "list", "--output=ds", "--", "-dir"}; err != nil || !slices.Equal(o.argv, want) {
 		t.Fatalf("%v: %q, want %q", err, o.argv, want)
 	}
@@ -527,7 +527,7 @@ func TestRecordedCommandRoundTrip(t *testing.T) {
 	if accepted == 0 {
 		t.Fatal("no flag took any of the values")
 	}
-	o, _, err := parseList(context.Background(), []string{"s3://b", "--include-regex", "s3://user@host/path", "-o", "ds"}, io.Discard, command{})
+	o, _, err := parseList([]string{"s3://b", "--include-regex", "s3://user@host/path", "-o", "ds"}, io.Discard, command{})
 	if err != nil || !slices.Contains(registry.RedactArgv(o.argv), "--include-regex=s3://user@host/path") {
 		t.Errorf("a filter that looks like a URL: %q (%v)", registry.RedactArgv(o.argv), err)
 	}
@@ -538,7 +538,7 @@ func TestRecordedCommandRoundTrip(t *testing.T) {
 // the list help; a provider's switch is refused on another provider's
 // source in either spelling.
 func TestNegation(t *testing.T) {
-	if _, _, err := parseList(context.Background(), []string{"s3://b", "-o", "ds", "--no-adaptive-limit", "--adaptive-limit", "--anonymous", "--no-anonymous"}, io.Discard, command{}); err != nil {
+	if _, _, err := parseList([]string{"s3://b", "-o", "ds", "--no-adaptive-limit", "--adaptive-limit", "--anonymous", "--no-anonymous"}, io.Discard, command{}); err != nil {
 		t.Fatal(err)
 	}
 	f := newFlags(&options{}, true)
@@ -559,7 +559,7 @@ func TestNegation(t *testing.T) {
 		t.Error("--no-seed, a frozen switch, has an undo spelling")
 	}
 	for _, args := range [][]string{{"gs://b", "--no-s3-path-style"}, {"gs://b", "--s3-path-style"}, {"az://a/c", "--no-anonymous"}} {
-		if _, _, err := parseList(context.Background(), append(args, "-o", "ds"), io.Discard, command{}); args[0] == "az://a/c" && err != nil {
+		if _, _, err := parseList(append(args, "-o", "ds"), io.Discard, command{}); args[0] == "az://a/c" && err != nil {
 			t.Errorf("%q: %v", args, err)
 		} else if args[0] != "az://a/c" && (exitOf(err) != exitUsage || !strings.Contains(err.Error(), "applies to S3 sources, not to GCS sources")) {
 			t.Errorf("%q: %v", args, err)
@@ -776,21 +776,21 @@ func TestCommandSpellings(t *testing.T) {
 		{[]string{"/d", "-s"}, "unknown flag -s"},
 		{[]string{"/d", "--max-depth", "1"}, "--max-depth has no meaning for swath list: it shapes swath du's totals"},
 	} {
-		_, _, err := parseList(context.Background(), c.args, io.Discard, list)
+		_, _, err := parseList(c.args, io.Discard, list)
 		if exitOf(err) != exitUsage || err.Error() != c.want {
 			t.Errorf("list %q: %v, want %q", c.args, err, c.want)
 		}
 	}
 	for _, args := range [][]string{{"/d", "--max-depth", "2"}, {"/d", "--max-depth=2"}, {"/d", "-d2"}} {
-		if o, _, err := parseList(context.Background(), args, io.Discard, du); err != nil || o.depth != 2 {
+		if o, _, err := parseList(args, io.Discard, du); err != nil || o.depth != 2 {
 			t.Errorf("du %q: %v, depth %d", args, err, o.depth)
 		}
 	}
-	if _, root, err := parseList(context.Background(), []string{"./s3:/x"}, io.Discard, du); err != nil || root != "./s3:/x" {
+	if _, root, err := parseList([]string{"./s3:/x"}, io.Discard, du); err != nil || root != "./s3:/x" {
 		t.Errorf("./s3:/x, the local spelling the refusal names: %v, %q", err, root)
 	}
 	for _, cmd := range []command{list, du} {
-		o, _, err := parseList(context.Background(), []string{t.TempDir(), "-x"}, io.Discard, cmd)
+		o, _, err := parseList([]string{t.TempDir(), "-x"}, io.Discard, cmd)
 		if err != nil || !slices.Contains(o.argv, "--one-file-system") {
 			t.Errorf("%s -x: %v, %q", cmd.name(), err, o.argv)
 		}
@@ -834,7 +834,7 @@ func TestOutputNameRules(t *testing.T) {
 		if c.out == os.DevNull && runtime.GOOS == "windows" {
 			continue
 		}
-		o, _, err := parseList(context.Background(), []string{"s3://bkt", "-o", c.out}, io.Discard, command{})
+		o, _, err := parseList([]string{"s3://bkt", "-o", c.out}, io.Discard, command{})
 		switch {
 		case c.refuse != "":
 			if exitOf(err) != exitUsage || !strings.Contains(err.Error(), c.refuse) {
@@ -851,12 +851,12 @@ func TestOutputNameRules(t *testing.T) {
 		{"--part-interval", "5s"},
 		{"-o", in("rows.jsonl.zst"), "--part-max-rows", "5"},
 	} {
-		_, _, err := parseList(context.Background(), append([]string{"s3://bkt"}, args...), io.Discard, command{})
+		_, _, err := parseList(append([]string{"s3://bkt"}, args...), io.Discard, command{})
 		if exitOf(err) != exitUsage || !strings.Contains(err.Error(), "shapes a dataset's Parquet parts; text rows have none") {
 			t.Errorf("%q: %v", args, err)
 		}
 	}
-	if _, _, err := parseList(context.Background(), []string{"s3://bkt", "-o", in("ds"), "--part-size", "1M", "--part-max-rows", "5"}, io.Discard, command{}); err != nil {
+	if _, _, err := parseList([]string{"s3://bkt", "-o", in("ds"), "--part-size", "1M", "--part-max-rows", "5"}, io.Discard, command{}); err != nil {
 		t.Errorf("part flags with a dataset: %v", err)
 	}
 }
@@ -877,7 +877,7 @@ func TestBareTimeIsLocal(t *testing.T) {
 		"2026-11-15T07:45:00Z":      "2026-11-15T07:45:00Z",
 		"2026-11-15T07:45:00+01:00": "2026-11-15T07:45:00+01:00",
 	} {
-		o, _, err := parseList(context.Background(), []string{t.TempDir(), "--modified-since", in, "--modified-until", in}, io.Discard, command{count: true, du: true})
+		o, _, err := parseList([]string{t.TempDir(), "--modified-since", in, "--modified-until", in}, io.Discard, command{count: true, du: true})
 		if err != nil || !slices.Contains(o.argv, "--modified-since="+want) || !slices.Contains(o.argv, "--modified-until="+want) {
 			t.Errorf("%q: %v, recorded %q, want %q", in, err, o.argv, want)
 		}

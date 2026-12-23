@@ -459,7 +459,7 @@ func TestNoProgressAmongRows(t *testing.T) {
 			t.Errorf("%v with rows on the terminal: %v", extra, err)
 		}
 	}
-	if _, _, err := parseList(context.Background(), []string{"s3://bkt", "--progress", "-o", filepath.Join(t.TempDir(), "rows.tsv")}, io.Discard, command{}); err != nil {
+	if _, _, err := parseList([]string{"s3://bkt", "--progress", "-o", filepath.Join(t.TempDir(), "rows.tsv")}, io.Discard, command{}); err != nil {
 		t.Errorf("--progress with rows to a file: %v", err)
 	}
 }

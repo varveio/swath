@@ -32,130 +32,12 @@ import (
 func init() {
 	registry.Register(registry.Factory{
 		EncoderBytes: parquetout.EncoderBytes(&s3.Schema), Schemas: []schema.Info{s3.Schema.Info, s3.VersionsSchema.Info}, Classify: objhttp.Label,
-		Scheme: "s3", KeyPrefix: s3.KeyPrefix, WithPrefix: s3.WithPrefix, Suggest: s3Suggest, Shorthand: s3Shorthand, ShorthandFlags: s3ShorthandFlags, Schemes: slices.Sorted(maps.Keys(s3Shorthands)),
+		Scheme: "s3", KeyPrefix: s3.KeyPrefix, WithPrefix: s3.WithPrefix, Suggest: s3Suggest,
+		Aliases: slices.Sorted(maps.Keys(s3Aliases)), AliasFlags: s3AliasFlags,
 		Flags: s3Flags, Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Defaults: s3Defaults, Open: openS3,
 		Secrets:     []registry.Secret{{Flag: "s3-bearer-token-command"}},
 		Operational: []string{"s3-profile", "s3-bearer-token-refresh-interval"},
 		Title:       "S3", Example: "s3://bucket/logs/", ExampleRank: 1, Usage: "s3://bucket[/prefix] (or b2://, r2:// or t3://bucket[/prefix], on Backblaze B2, Cloudflare R2 or Tigris)"})
-}
-
-// s3Shorthands are the stores named by a scheme of their own, by scheme.
-var s3Shorthands = map[string]func(context.Context, *s3Flagged) ([]registry.FlagValue, error){
-	"t3": tigrisFlags, "tigris": tigrisFlags, // as Tigris's own command line takes them
-	"b2": b2Flags, // as Backblaze's does
-	"r2": r2Flags, // as DuckDB does; Cloudflare's names no bucket by URL
-}
-
-// s3Shorthand is the s3:// root of a bucket given by its store's scheme
-// (registry.Factory.Shorthand).
-func s3Shorthand(root string) (string, bool) {
-	scheme, rest, _ := strings.Cut(root, "://")
-	if s3Shorthands[scheme] == nil {
-		return "", false
-	}
-	return "s3://" + rest, true
-}
-
-// s3ShorthandFlags are the flags that reach the store root's scheme names,
-// beside those options holds (registry.Factory.ShorthandFlags). The scheme
-// names the store, so an --endpoint-url of another is refused, and so is a
-// root that names no bucket, before anything is asked.
-func s3ShorthandFlags(ctx context.Context, root string, options any) ([]registry.FlagValue, error) {
-	o, ok := options.(*s3Flagged)
-	if !ok {
-		return nil, fmt.Errorf("S3: options are %T, not the command line's", options)
-	}
-	scheme, _, _ := strings.Cut(root, "://")
-	r, _ := s3Shorthand(root)
-	if _, _, err := s3.ParseURL(r); err != nil {
-		return nil, source.Unsupported(err)
-	}
-	flags, err := s3Shorthands[scheme](ctx, o)
-	if errors.Is(err, errOtherStore) {
-		return nil, source.Unsupported(fmt.Errorf("%s:// names its own store, and --endpoint-url another: with it, give %s", scheme, source.RedactRoot(r)))
-	}
-	return flags, err
-}
-
-// errOtherStore: --endpoint-url is not of the store the scheme names.
-var errOtherStore = errors.New("another store's endpoint")
-
-// configured is the endpoint --endpoint-url gives (another store's is
-// errOtherStore), else the one the environment or the profile does
-// (client.ConfiguredEndpoint), where that is of the store is tells; else "".
-func (o *s3Flagged) configured(is func(string) bool) (string, error) {
-	if e := o.store.Endpoint; e != "" {
-		if !is(e) {
-			return "", errOtherStore
-		}
-		return e, nil
-	}
-	e, _, err := client.ConfiguredEndpoint(o.Profile)
-	if err != nil || !is(e) {
-		return "", err
-	}
-	return e, nil
-}
-
-// tigrisFlags: the one endpoint Tigris has, its region, and the virtual-host
-// addressing it asks for.
-func tigrisFlags(_ context.Context, o *s3Flagged) ([]registry.FlagValue, error) {
-	if o.store.Endpoint != "" {
-		return nil, errOtherStore
-	}
-	return []registry.FlagValue{{Name: endpointFlag, Value: source.TigrisEndpoint},
-		{Name: "s3-region", Value: "auto"}, {Name: "no-s3-path-style", Value: "true"}}, nil
-}
-
-// b2Flags: the endpoint of the bucket's region at Backblaze B2, which is
-// --s3-region, else that of a B2 endpoint already configured, else what
-// Backblaze says the key's account is in (client.B2Endpoint).
-func b2Flags(ctx context.Context, o *s3Flagged) ([]registry.FlagValue, error) {
-	endpoint, err := o.configured(source.Backblaze)
-	if err != nil {
-		return nil, err
-	}
-	switch {
-	case o.store.Endpoint != "": // given: kept, whatever --s3-region says
-	case o.Region != "":
-		if endpoint = source.BackblazeEndpoint(o.Region); endpoint == "" {
-			return nil, source.Unsupported(fmt.Errorf("--s3-region %q is not a Backblaze B2 region, such as us-east-005", o.Region))
-		}
-	case endpoint == "":
-		if endpoint, err = client.B2Endpoint(ctx, client.Config{Profile: o.Profile, Anonymous: o.store.Anonymous || o.BearerCommand != "",
-			RequestTimeout: o.store.Timeout, Trust: o.store.Trust}); err != nil {
-			return nil, err
-		}
-	}
-	flags := []registry.FlagValue{{Name: endpointFlag, Value: endpoint}}
-	if r := source.BackblazeRegion(endpoint); r != "" {
-		flags = append(flags, registry.FlagValue{Name: "s3-region", Value: r})
-	}
-	return flags, nil
-}
-
-// r2Account is the variable Cloudflare's own tools read the account from.
-const r2Account = "CLOUDFLARE_ACCOUNT_ID"
-
-// r2Flags: the endpoint of the account's buckets on Cloudflare R2, one
-// already configured (a jurisdiction's has a name of its own), else that of
-// the account CLOUDFLARE_ACCOUNT_ID names. Nothing about a bucket or its keys
-// tells the account.
-func r2Flags(_ context.Context, o *s3Flagged) ([]registry.FlagValue, error) {
-	endpoint, err := o.configured(source.CloudflareR2)
-	if err != nil {
-		return nil, err
-	}
-	if account := os.Getenv(r2Account); endpoint == "" {
-		const form = "https://ACCOUNT_ID.r2.cloudflarestorage.com"
-		if account == "" {
-			return nil, source.Unsupported(fmt.Errorf("r2:// needs the Cloudflare account: set %s, or give --endpoint-url %s", r2Account, form))
-		}
-		if endpoint = source.CloudflareR2Endpoint(account); endpoint == "" {
-			return nil, source.Unsupported(fmt.Errorf("%s is not an account ID, 32 hexadecimal digits", r2Account))
-		}
-	}
-	return []registry.FlagValue{{Name: endpointFlag, Value: endpoint}, {Name: "s3-region", Value: "auto"}}, nil
 }
 
 // s3Suggest is the s3:// root of a source given as another tool's S3
@@ -411,7 +293,7 @@ func (o *s3Flagged) options(ctx context.Context) (s3.Options, error) {
 func (o *s3Flagged) environment(ctx context.Context, opt *s3.Options) error {
 	endpoint, fips, dualStack := "--endpoint-url", "--s3-fips", "--s3-dualstack"
 	if opt.Endpoint == "" {
-		e, from, err := client.ConfiguredEndpoint(opt.Profile)
+		e, from, err := client.ConfiguredEndpoint(ctx, opt.Profile)
 		if err != nil {
 			return err
 		}

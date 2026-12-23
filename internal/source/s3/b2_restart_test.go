@@ -5,12 +5,9 @@ package s3
 
 import (
 	"context"
-	"errors"
-	"slices"
 	"strings"
 	"testing"
 
-	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 )
@@ -56,37 +53,5 @@ func TestB2TreeRestartsOnce(t *testing.T) {
 	}
 	if n := o.t.Stats().Counters.Value("b2.long_key_restarts"); n != 1 {
 		t.Errorf("%d restarts, want 1", n)
-	}
-}
-
-type onePage client.Page
-
-func (p onePage) ListObjectsV2(context.Context, *client.ListInput) (*client.Page, error) {
-	out := client.Page(p)
-	out.Contents = slices.Clone(p.Contents)
-	return &out, nil
-}
-
-// TestB2RestartChecksPrefix: an entry outside the folder is a violation on
-// a restart's page also when it sorts at or below the restart, among the
-// entries dropped as listed before.
-func TestB2RestartChecksPrefix(t *testing.T) {
-	restart := b2Restart + "p/b" + strings.Repeat("0", 1021)
-	for key, bad := range map[string]bool{"other/z": true, "p/a": false} {
-		_, _, err := b2List(context.Background(), onePage{Contents: []client.Object{{Key: key}}}, client.ListInput{Prefix: "p/", ContinuationToken: restart}, true)
-		if errors.Is(err, objhttp.ErrInvalidPage) || (err != nil) != bad {
-			t.Errorf("%q: %v", key, err)
-		}
-	}
-}
-
-// TestB2RestartWithoutToken: a truncated page without a token is handed on
-// as it is, for the caller to refuse, not cut and given a restart.
-func TestB2RestartWithoutToken(t *testing.T) {
-	restart := b2Restart + strings.Repeat("a", 1024)
-	pg := onePage{Contents: []client.Object{{Key: "b"}, {Key: "c"}}, IsTruncated: true}
-	out, _, err := b2List(context.Background(), pg, client.ListInput{ContinuationToken: restart, MaxKeys: 1}, true)
-	if err != nil || !out.IsTruncated || out.NextContinuationToken != "" {
-		t.Fatalf("%+v, %v", out, err)
 	}
 }

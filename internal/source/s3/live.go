@@ -125,7 +125,7 @@ func (l *Live) List(ctx context.Context, prefix []byte, token string, max int) (
 	var out *client.Page
 	var err error
 	if l.b2 {
-		out, _, err = b2List(ctx, l.client, in, true)
+		out, _, err = b2List(ctx, l.client, in)
 	} else if out, err = l.client.ListObjectsV2(ctx, &in); err == nil {
 		textToken(out) // the key a text token stands for (tokencheck.go)
 	}

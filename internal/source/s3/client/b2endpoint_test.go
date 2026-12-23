@@ -4,11 +4,9 @@
 package client
 
 import (
-	"context"
 	"errors"
-	"fmt"
+	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -22,71 +20,75 @@ const (
 	b2TestSecret = "K005the-secret"
 )
 
-// authorizeAt answers b2_authorize_account with each status and body in turn,
-// the last again, and returns the keys the requests carried.
-func authorizeAt(t *testing.T, answers ...string) *[]string {
-	t.Helper()
-	var got []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id, secret, _ := r.BasicAuth()
-		a := answers[min(len(got), len(answers)-1)]
-		got = append(got, id+":"+secret)
-		var status int
-		body := ""
-		fmt.Sscanf(a, "%d", &status)
-		_, body, _ = strings.Cut(a, " ")
-		if status == http.StatusFound {
-			w.Header().Set("Location", body)
-		}
-		w.WriteHeader(status)
-		fmt.Fprint(w, body)
-	}))
-	t.Cleanup(srv.Close)
-	old := B2AuthorizeURL
-	B2AuthorizeURL = srv.URL
-	t.Cleanup(func() { B2AuthorizeURL = old })
-	return &got
+type b2Reply struct {
+	status int
+	body   string
 }
 
-func b2Answer(url string) string { return `200 {"apiInfo":{"storageApi":{"s3ApiUrl":"` + url + `"}}}` }
+func b2Names(endpoint string) b2Reply {
+	return b2Reply{http.StatusOK, `{"apiInfo":{"storageApi":{"s3ApiUrl":"` + endpoint + `"}}}`}
+}
+
+// authorize answers each request with the next of replies, and records the
+// URL and the key each carried.
+type authorize struct {
+	replies []b2Reply
+	sent    []string
+}
+
+func (a *authorize) RoundTrip(r *http.Request) (*http.Response, error) {
+	id, secret, _ := r.BasicAuth()
+	a.sent = append(a.sent, r.URL.String()+" "+id+":"+secret)
+	if len(a.sent) > len(a.replies) {
+		return nil, errors.New("one request too many")
+	}
+	reply := a.replies[len(a.sent)-1]
+	h := http.Header{}
+	if reply.status == http.StatusFound {
+		h.Set("Location", "https://elsewhere.example/")
+	}
+	return &http.Response{StatusCode: reply.status, Header: h, Body: io.NopCloser(strings.NewReader(reply.body)), Request: r}, nil
+}
 
 // TestB2Endpoint: the answer's endpoint is taken only when it is one of
 // Backblaze's; a passing failure is retried and a refused key is class auth.
 func TestB2Endpoint(t *testing.T) {
 	const want = "https://s3.us-east-005.backblazeb2.com"
-	elsewhere := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("a redirect was followed") }))
-	defer elsewhere.Close()
 	for _, c := range []struct {
 		name     string
-		answers  []string
+		replies  []b2Reply
 		endpoint string
-		auth     bool
-		requests int
+		auth     bool // refused as class auth
 	}{
-		{"named", []string{b2Answer(want)}, want, false, 1},
-		{"retried", []string{"503 {}", "200 not JSON", b2Answer(want + "/")}, want, false, 3},
-		{"refused", []string{`401 {"code":"unauthorized"}`}, "", true, 1},
-		{"another host", []string{b2Answer("https://s3.us-east-005.example.com")}, "", false, 1},
-		{"a host that ends like one", []string{b2Answer("https://evil.example/s3.us-east-005.backblazeb2.com")}, "", false, 1},
-		{"not https", []string{b2Answer("http://s3.us-east-005.backblazeb2.com")}, "", false, 1},
-		{"none", []string{"200 {}"}, "", false, 1},
-		{"redirect", []string{"302 " + elsewhere.URL}, "", false, 1},
+		{"named", []b2Reply{b2Names(want)}, want, false},
+		{"retried", []b2Reply{{503, "{}"}, {200, "not JSON"}, b2Names(want + "/")}, want, false},
+		{"refused", []b2Reply{{401, `{"code":"unauthorized"}`}}, "", true},
+		{"another host", []b2Reply{b2Names("https://s3.us-east-005.example.com")}, "", false},
+		{"a path that ends like one", []b2Reply{b2Names("https://evil.example/s3.us-east-005.backblazeb2.com")}, "", false},
+		{"not https", []b2Reply{b2Names("http://s3.us-east-005.backblazeb2.com")}, "", false},
+		{"none", []b2Reply{{200, "{}"}}, "", false},
+		{"redirect", []b2Reply{{302, ""}}, "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s3test.NoCredentials(t)
 			t.Setenv("AWS_ACCESS_KEY_ID", b2TestID)
 			t.Setenv("AWS_SECRET_ACCESS_KEY", b2TestSecret)
-			sent := authorizeAt(t, c.answers...)
-			got, err := B2Endpoint(context.Background(), Config{})
+			rt := &authorize{replies: c.replies}
+			got, err := B2Endpoint(t.Context(), withHTTP(Config{}, rt))
 			var ce *objhttp.CredentialError
 			if got != c.endpoint || (err == nil) != (c.endpoint != "") || errors.As(err, &ce) != c.auth {
 				t.Errorf("%q, %v", got, err)
 			}
-			if len(*sent) != c.requests || (*sent)[0] != b2TestID+":"+b2TestSecret {
-				t.Errorf("%d requests, want %d; the first with the key: %v", len(*sent), c.requests, (*sent)[0] == b2TestID+":"+b2TestSecret)
-			}
-			if err != nil && strings.Contains(err.Error(), "secret") {
+			if err != nil && strings.Contains(err.Error(), b2TestSecret) {
 				t.Errorf("the message quotes the secret: %v", err)
+			}
+			if len(rt.sent) != len(c.replies) {
+				t.Fatalf("%d requests, want %d", len(rt.sent), len(c.replies))
+			}
+			for _, s := range rt.sent {
+				if s != B2AuthorizeURL+" "+b2TestID+":"+b2TestSecret {
+					t.Errorf("sent %q", s)
+				}
 			}
 		})
 	}
@@ -112,11 +114,11 @@ func TestB2EndpointSendsNoOtherKey(t *testing.T) {
 			t.Setenv("AWS_ACCESS_KEY_ID", c.id)
 			t.Setenv("AWS_SECRET_ACCESS_KEY", b2TestSecret)
 			t.Setenv("AWS_SESSION_TOKEN", c.token)
-			sent := authorizeAt(t, b2Answer("https://s3.us-east-005.backblazeb2.com"))
-			_, err := B2Endpoint(context.Background(), c.cfg)
+			rt := &authorize{}
+			_, err := B2Endpoint(t.Context(), withHTTP(c.cfg, rt))
 			var ce *objhttp.CredentialError
-			if len(*sent) != 0 || errors.Is(err, source.ErrUnsupported) != c.unsupported || errors.As(err, &ce) == c.unsupported {
-				t.Errorf("%d requests, %v", len(*sent), err)
+			if len(rt.sent) != 0 || errors.Is(err, source.ErrUnsupported) != c.unsupported || errors.As(err, &ce) == c.unsupported {
+				t.Errorf("%d requests, %v", len(rt.sent), err)
 			}
 			if err != nil && (strings.Contains(err.Error(), c.id) || strings.Contains(err.Error(), "the-secret")) {
 				t.Errorf("the refusal quotes a key: %v", err)

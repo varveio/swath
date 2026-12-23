@@ -36,7 +36,7 @@ tokens. Detectable omissions stop the run (exit 1, cause `protocol` or `omitted_
 
 With `CLOUDFLARE_ACCOUNT_ID` set, use `r2://BUCKET[/PREFIX]`. For a jurisdiction's
 bucket, add `--endpoint-url https://ACCOUNT_ID.eu.r2.cloudflarestorage.com`. By default,
-R2 stores canonically equivalent spellings of a name as one object. R2's listing order differs
+R2 stores equivalent spellings of a name as one object. R2's listing order differs
 from byte order. Swath announces its folder walk on stderr. End the prefix in `/`: a partial
 prefix or a folder with both Unicode spellings can stop with `protocol`, naming the folder.
 [Cloudflare's Unicode behavior](https://developers.cloudflare.com/r2/reference/unicode-interoperability/).
@@ -49,8 +49,7 @@ failure. Other stores using `--s3-listing tree` share these limits.
 
 Folder walks refuse `--all-versions`, `--seed-from` and range-only diagnostic controls such as
 `--sequential` and `--max-keys` (exit 2). `--trace` stops with exit 1. R2 keeps no versions. Ordinary list
-refuses `--s3-listing range` there. Diagnostic list permits it, warning
-that it can silently miss keys.
+refuses `--s3-listing range` there. Diagnostic list permits it, but can silently miss keys.
 
 Resume keeps saved parts, rereads the path to the last saved key and revisits earlier folders
 whose names admit another Unicode spelling (including `Kunden/`, `café/` and Hangul syllables).
@@ -59,13 +58,12 @@ Where most folder names have one, a resume can cost about a fresh listing's requ
 
 ## Backblaze B2
 
-Use `b2://BUCKET[/PREFIX]`. Without `--s3-region`, Swath sends Backblaze your
-application key and secret to find the region. Current objects use key ranges.
-Swath reorders B2's version and delete-marker entries and clears a spurious latest marker on
-continuation. A same-key version and delete marker in one millisecond stop the listing
-with an invalid-page error.
+Use `b2://BUCKET[/PREFIX]`. Without `--s3-region` or a B2 endpoint, Swath sends
+Backblaze your application key and secret to find the region. Current objects use key ranges.
+Swath reorders B2's version and delete-marker entries and clears a spurious latest marker.
+A key's version and delete marker in one millisecond stop the listing.
 B2 refuses its own continuation after a 1,024-byte key; Swath continues from a shorter bound, or
-stops if over a page share it.
+stops if a page from there does not pass the key.
 [B2 findings](../measurements/s3-b2.md) · [How Swath adapts](../internals/providers/s3.md#s3-compatible-stores).
 
 ## Wasabi

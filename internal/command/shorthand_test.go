@@ -9,15 +9,46 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 )
+
+// parseAlias parses args and completes an alias, as runWith does.
+func parseAlias(cmd command, args ...string) (options, string, error) {
+	o, root, err := parseList(args, io.Discard, cmd)
+	if err == nil {
+		err = o.resolveAlias(context.Background(), root)
+	}
+	return o, root, err
+}
+
+// openedAt opens root with o's flags and returns the identity's fields.
+func openedAt(t *testing.T, o options, root string) map[string]string {
+	t.Helper()
+	pf, err := registry.Lookup(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := pf.Open(context.Background(), registry.Request{Root: root, Options: o.sources[pf.Scheme], Workers: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, f := range src.(source.Identified).Identity().Fields {
+		got[f.Name] = f.Value
+	}
+	return got
+}
 
 // TestTigrisSource: t3://BUCKET runs as s3://BUCKET at Tigris's endpoint and
 // is recorded so, each flag it stands for in full, which a resume then
@@ -31,14 +62,14 @@ func TestTigrisSource(t *testing.T) {
 		{[]string{"t3://bkt", "--s3-path-style"}, []string{"list", "--s3-path-style", endpoint, "--s3-region=auto", "s3://bkt"}},
 		{[]string{"s3://bkt"}, []string{"list", "s3://bkt"}},
 	} {
-		o, root, err := parseList(context.Background(), c.args, io.Discard, command{})
+		o, root, err := parseAlias(command{}, c.args...)
 		if err != nil {
 			t.Fatalf("%q: %v", c.args, err)
 		}
 		if !slices.Equal(o.argv, c.want) || root != c.want[len(c.want)-1] {
 			t.Errorf("%q: root %q, recorded %q, want %q", c.args, root, o.argv, c.want)
 		}
-		again, _, err := parseList(context.Background(), o.argv[1:], io.Discard, command{})
+		again, _, err := parseAlias(command{}, o.argv[1:]...)
 		if err != nil || !slices.Equal(again.argv, o.argv) {
 			t.Errorf("%q replayed: %q, %v", o.argv, again.argv, err)
 		}
@@ -46,34 +77,26 @@ func TestTigrisSource(t *testing.T) {
 
 	// The flags are set, not only recorded: the source opens there.
 	s3test.NoCredentials(t)
-	o, root, err := parseList(context.Background(), []string{"t3://bkt/logs/", "--anonymous"}, io.Discard, command{})
+	o, root, err := parseAlias(command{}, "t3://bkt/logs/", "--anonymous")
 	if err != nil {
 		t.Fatal(err)
 	}
-	pf, err := registry.Lookup(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	src, err := pf.Open(context.Background(), registry.Request{Root: root, Options: o.sources[pf.Scheme], Workers: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[string]string{}
-	for _, f := range src.(source.Identified).Identity().Fields {
-		got[f.Name] = f.Value
-	}
+	got := openedAt(t, o, root)
 	if got["endpoint"] != "https://t3.storage.dev" || got["region"] != "auto" || got["path style"] != "false" {
 		t.Errorf("the source opened as %v", got)
 	}
 
-	if _, _, err := parseList(context.Background(), []string{"t3://bkt", "--endpoint-url", "https://store.example"}, io.Discard, command{}); err == nil || !strings.Contains(err.Error(), "with it, give s3://bkt") {
+	if _, _, err := parseAlias(command{}, "t3://bkt", "--endpoint-url", "https://store.example"); err == nil || !strings.Contains(err.Error(), "leave out --endpoint-url") {
 		t.Fatalf("another endpoint: %v", err)
 	}
-	if _, _, err := parseList(context.Background(), []string{"t3://user:SECRET@bkt/p", "--endpoint-url", "https://store.example"}, io.Discard, command{}); err == nil || strings.Contains(err.Error(), "SECRET") {
-		t.Fatalf("another endpoint, a credential in the root: %v", err)
-	}
-	for word, want := range map[string]string{"t3://bkt/logs/": "swath list t3://bkt/logs/", "S3://bkt": "swath list s3://bkt", "s3://bkt/a'b": `swath list 's3://bkt/a'\''b'"`, "t3://u:SECRET@bkt": "swath list 't3://[redacted]'", "t3://bkt/my logs": "swath list 't3://bkt/my logs'"} {
-		if got := suggestCommand(word); !strings.Contains(got, want) || strings.Contains(got, "SECRET") {
+	for word, operand := range map[string]string{
+		"t3://bkt/logs/":    "t3://bkt/logs/",
+		"S3://bkt":          "s3://bkt",
+		"s3://bkt/a'b":      "s3://bkt/a'b",
+		"t3://u:SECRET@bkt": "t3://[redacted]",
+		"t3://bkt/my logs":  "t3://bkt/my logs",
+	} {
+		if got, want := suggestCommand(word), "swath list "+shellword.Quote(operand); !strings.Contains(got, want) || strings.Contains(got, "SECRET") {
 			t.Errorf("%s: %s, want %s", word, got, want)
 		}
 	}
@@ -82,7 +105,8 @@ func TestTigrisSource(t *testing.T) {
 // TestStoreSchemes: b2://BUCKET and r2://BUCKET run as s3://BUCKET at the
 // endpoint of the bucket's region or account, found from what was given
 // before Backblaze is asked, and are recorded so: a parse of the record asks
-// nothing and gives the record again.
+// nothing, gives the record again and opens the same store, whatever the
+// environment says then.
 func TestStoreSchemes(t *testing.T) {
 	const (
 		account = "0123456789abcdef0123456789abcdef"
@@ -117,15 +141,18 @@ func TestStoreSchemes(t *testing.T) {
 		{"b2 another store's environment", map[string]string{"AWS_ENDPOINT_URL_S3": r2}, []string{"b2://bkt"}, []string{"list", "--endpoint-url=" + east, "--s3-region=us-east-005", "s3://bkt"}, "", 1},
 		{"b2 endpoint", nil, []string{"b2://bkt", "--endpoint-url", west}, []string{"list", "--endpoint-url=" + west, "--s3-region=us-west-004", "s3://bkt"}, "", 0},
 		{"b2 Amazon's region", nil, []string{"b2://bkt", "--s3-region", "us-east-1"}, nil, "not a Backblaze B2 region", 0},
-		{"b2 another endpoint", nil, []string{"b2://bkt", "--endpoint-url", r2}, nil, "with it, give s3://bkt", 0},
+		{"b2 another endpoint", nil, []string{"b2://bkt", "--endpoint-url", r2}, nil, "use s3://BUCKET with it", 0},
 		{"b2 no bucket", nil, []string{"b2://"}, nil, "s3://bucket", 0},
+		{"b2 an empty endpoint", map[string]string{"AWS_ENDPOINT_URL_S3": r2}, []string{"b2://bkt", "--endpoint-url="}, []string{"list", "--endpoint-url=", "--endpoint-url=" + east, "--s3-region=us-east-005", "s3://bkt"}, "", 1},
+		{"b2 a flag of another provider", nil, []string{"b2://bkt", "--azure-fetch-tags"}, nil, "--azure-fetch-tags", 0},
+		{"b2 a credential in the root", nil, []string{"b2://u:SECRET@bkt"}, nil, "[redacted]", 0},
 		{"b2 anonymous", nil, []string{"b2://bkt", "--anonymous"}, nil, "give --s3-region", 0},
 		{"r2 account", map[string]string{"CLOUDFLARE_ACCOUNT_ID": account}, []string{"r2://bkt/a"}, []string{"list", "--endpoint-url=" + r2, "--s3-region=auto", "s3://bkt/a"}, "", 0},
 		{"r2 configured before the account", map[string]string{"CLOUDFLARE_ACCOUNT_ID": account, "AWS_ENDPOINT_URL": eu}, []string{"r2://bkt"}, []string{"list", "--endpoint-url=" + eu, "--s3-region=auto", "s3://bkt"}, "", 0},
 		{"r2 endpoint", nil, []string{"r2://bkt", "--endpoint-url", eu}, []string{"list", "--endpoint-url=" + eu, "--s3-region=auto", "s3://bkt"}, "", 0},
 		{"r2 no account", nil, []string{"r2://bkt"}, nil, "set CLOUDFLARE_ACCOUNT_ID", 0},
 		{"r2 not an account", map[string]string{"CLOUDFLARE_ACCOUNT_ID": "evil.example/x"}, []string{"r2://bkt"}, nil, "32 hexadecimal digits", 0},
-		{"r2 another endpoint", nil, []string{"r2://u:SECRET@bkt", "--endpoint-url", east}, nil, "give s3://", 0},
+		{"r2 another endpoint", nil, []string{"r2://bkt", "--endpoint-url", east}, nil, "use s3://BUCKET with it", 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s3test.NoCredentials(t)
@@ -136,7 +163,7 @@ func TestStoreSchemes(t *testing.T) {
 				t.Setenv(k, v)
 			}
 			asked = 0
-			o, _, err := parseList(context.Background(), c.args, io.Discard, command{})
+			o, _, err := parseAlias(command{}, c.args...)
 			if asked != c.requests {
 				t.Errorf("Backblaze was asked %d times, want %d", asked, c.requests)
 			}
@@ -149,10 +176,46 @@ func TestStoreSchemes(t *testing.T) {
 			if err != nil || !slices.Equal(o.argv, c.want) {
 				t.Fatalf("recorded %q, %v, want %q", o.argv, err, c.want)
 			}
-			again, _, err := parseList(context.Background(), o.argv[1:], io.Discard, command{})
+			t.Setenv("AWS_ENDPOINT_URL_S3", "https://elsewhere.example")
+			again, root, err := parseAlias(command{}, o.argv[1:]...)
 			if err != nil || !slices.Equal(again.argv, o.argv) || asked != c.requests {
-				t.Errorf("replayed: %q, %v, asked %d times", again.argv, err, asked)
+				t.Fatalf("replayed: %q, %v, asked %d times", again.argv, err, asked)
+			}
+			if got := openedAt(t, again, root)["endpoint"]; !slices.Contains(c.want, "--endpoint-url="+got) {
+				t.Errorf("opened at %q", got)
 			}
 		})
+	}
+}
+
+// TestAliasLookupRefused: a lookup that Backblaze refuses ends the command as
+// a refused listing does, and its report keeps the alias, since s3://BUCKET
+// without an endpoint would be another store's.
+func TestAliasLookupRefused(t *testing.T) {
+	s3test.NoCredentials(t)
+	t.Setenv("AWS_ACCESS_KEY_ID", "0050123456789abcdef012345")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "SECRET")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusUnauthorized) }))
+	defer srv.Close()
+	old := client.B2AuthorizeURL
+	client.B2AuthorizeURL = srv.URL
+	defer func() { client.B2AuthorizeURL = old }()
+
+	report := filepath.Join(t.TempDir(), "report.json")
+	err := runWith(context.Background(), command{}, []string{"b2://bkt", "--report", report}, io.Discard, nil, false, nil)
+	var ee *exitError
+	if !errors.As(err, &ee) || ee.out.Cause != string(objhttp.ClassAuth) {
+		t.Fatalf("%+v", err)
+	}
+	b, err := os.ReadFile(report)
+	if err != nil || !strings.Contains(string(b), `"b2://bkt"`) || strings.Contains(string(b), "s3://bkt") || strings.Contains(string(b), "SECRET") {
+		t.Fatalf("%v, %s", err, b)
+	}
+
+	stopped := errors.New("stopped")
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(stopped)
+	if err := runWith(ctx, command{}, []string{"b2://bkt"}, io.Discard, nil, false, nil); !errors.Is(err, stopped) {
+		t.Fatalf("canceled: %v", err)
 	}
 }

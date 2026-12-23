@@ -363,7 +363,7 @@ func TestSecretValuesNeverEchoed(t *testing.T) {
 		}
 	})
 	for _, r := range runs {
-		o, _, _ := parseList(context.Background(), append([]string{r.root}, r.args...), io.Discard, command{diag: true})
+		o, _, _ := parseList(append([]string{r.root}, r.args...), io.Discard, command{diag: true})
 		if strings.Contains(strings.Join(o.argv, " "), "TESTSECRET") {
 			t.Errorf("%s %q: recorded %q", r.root, r.args, o.argv)
 		}

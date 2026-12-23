@@ -302,6 +302,7 @@ func TestDuFromDatasetObjectStore(t *testing.T) {
 		{[]string{"--from-dataset", logs, "s3://bkt"}, refused("s3://bkt")},
 		{[]string{"--from-dataset", logs, "s3://bkt2/logs/"}, refused("s3://bkt2/logs/")},
 		{[]string{"--from-dataset", logs, "gs://bkt/logs/"}, refused("gs://bkt/logs/")},
+		{[]string{"--from-dataset", logs, "r2://bkt/logs/"}, refused("r2://bkt/logs/")}, // which service's bkt it was is not known
 		{[]string{"--from-dataset", logs, "logs/2026/"}, refused("logs/2026/")}, // a key prefix is not SOURCE's form
 		{[]string{"--from-dataset", ds, "--allocated"}, "--allocated: the dataset's schema swath/s3-objects/v1 has no allocated_bytes column"},
 		{[]string{"--from-dataset", ds, "--count-links"}, "--count-links: the dataset's schema swath/s3-objects/v1 has no nlink column"},
@@ -742,7 +743,7 @@ func TestDuSaveHintStore(t *testing.T) {
 		{[]string{".", "--allocated", "--allocated=false", "--apparent-size", "--count-links=1"}, "swath list . -o DIR", " --apparent-size --count-links"},
 		{[]string{".", "--allocated", "--count-links"}, "swath list . -o DIR", " --allocated --count-links"},
 	} {
-		o, root, err := parseList(context.Background(), c.args, io.Discard, command{du: true})
+		o, root, err := parseAlias(command{du: true}, c.args...)
 		if err != nil {
 			t.Fatalf("%q: %v", c.args, err)
 		}

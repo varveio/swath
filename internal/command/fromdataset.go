@@ -27,7 +27,6 @@ import (
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
-	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/totals"
 	"github.com/varveio/swath/reader"
 )
@@ -279,7 +278,10 @@ func sourcePrefix(dir, arg string, m reader.Metadata) (string, error) {
 	if m.Source == nil || m.Source.URI == nil {
 		return "", usageError{fmt.Errorf("%s does not record the source it was listed from; give no SOURCE", dir)}
 	}
-	src, arg := registry.Canonical(*m.Source.URI), registry.Canonical(arg)
+	src := registry.Canonical(*m.Source.URI)
+	if _, _, ok := registry.Alias(arg); !ok { // one names a service, which the dataset's source does not
+		arg = registry.Canonical(arg)
+	}
 	below := "a path below it"
 	switch {
 	case hasScheme(src):
@@ -492,8 +494,8 @@ func savedInventory(root string, o options) []string {
 		}
 	}
 	list := "swath list " + shellOperand(registry.Redact(root))
-	for _, a := range redactArgv(o.saveFlags) {
-		list += " " + shellword.Quote(a)
+	if len(o.saveFlags) > 0 {
+		list += " " + shellLine(redactArgv(o.saveFlags))
 	}
 	return []string{list + " -o DIR", du}
 }

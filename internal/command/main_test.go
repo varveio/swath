@@ -727,7 +727,7 @@ func TestSpillFormatFlags(t *testing.T) {
 				continue // diagnostic flags: TestMovedFlagsNameDiag
 			}
 			args := append(append([]string{}, c.args...), "-o", filepath.Join(out, "ds"), "s3://bkt")
-			o, _, err := parseList(context.Background(), args, io.Discard, command{diag: diag})
+			o, _, err := parseList(args, io.Discard, command{diag: diag})
 			if err != nil {
 				t.Fatalf("diag=%v %v: %v", diag, c.args, err)
 			}

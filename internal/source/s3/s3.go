@@ -360,7 +360,7 @@ func (p *provider[P]) fetch(ctx context.Context, q *keyrange.Query) (*keyrange.P
 	var err error
 	if p.b2 {
 		var restarted bool
-		if out, restarted, err = b2List(ctx, p.client, *in, false); restarted {
+		if out, restarted, err = b2List(ctx, p.client, *in); restarted {
 			p.Set().Inc(p.ID(cB2LongKeyRestarts))
 		}
 	} else {

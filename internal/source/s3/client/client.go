@@ -90,18 +90,23 @@ type Client struct {
 	*objhttp.Meter
 }
 
-// New resolves the region and credentials (loadAuth) and builds the SDK
-// client; ctx bounds the configuration load and the first credential
-// lookup, not later refreshes (each request's own context bounds those).
-// FIPS and dual-stack select among AWS endpoints: with a custom endpoint
-// they are not used.
-func New(ctx context.Context, cfg Config) (*Client, error) {
+// defaults sets what cfg leaves to swath or the environment.
+func (cfg *Config) defaults() {
 	if cfg.RequestTimeout <= 0 {
 		cfg.RequestTimeout = source.DefaultRequestTimeout
 	}
 	if cfg.Trust.CABundle == "" {
 		cfg.Trust.CABundle = os.Getenv("AWS_CA_BUNDLE")
 	}
+}
+
+// New resolves the region and credentials (loadAuth) and builds the SDK
+// client; ctx bounds the configuration load and the first credential
+// lookup, not later refreshes (each request's own context bounds those).
+// FIPS and dual-stack select among AWS endpoints: with a custom endpoint
+// they are not used.
+func New(ctx context.Context, cfg Config) (*Client, error) {
+	cfg.defaults()
 	trust, err := cfg.Trust.Config()
 	if err != nil {
 		return nil, err
