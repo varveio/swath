@@ -63,7 +63,7 @@ func TestRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := j.Statistics.Query; s.TotalBytesProcessed != 7 || s.TotalBytesBilled != 10485760 || !s.CacheHit {
+	if s := j.Statistics.Query; s.TotalBytesProcessed != 7 || s.TotalBytesBilled == nil || *s.TotalBytesBilled != 10485760 || !s.CacheHit {
 		t.Fatalf("%+v", j)
 	}
 	want := []request{

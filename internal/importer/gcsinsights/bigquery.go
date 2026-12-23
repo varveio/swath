@@ -189,8 +189,11 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 		return nil, fmt.Errorf("job %s: what it billed: %w", r.job.JobID, err)
 	}
 	s := job.Statistics.Query
-	rep.BytesProcessed, rep.BytesBilled, rep.CacheHit = s.TotalBytesProcessed, s.TotalBytesBilled, s.CacheHit
-	c.billed += s.TotalBytesBilled
+	if s.TotalBytesBilled == nil || *s.TotalBytesBilled < 0 { // the cap on the next query depends on it
+		return nil, fmt.Errorf("job %s: BigQuery does not say what it billed", r.job.JobID)
+	}
+	rep.BytesProcessed, rep.BytesBilled, rep.CacheHit = s.TotalBytesProcessed, *s.TotalBytesBilled, s.CacheHit
+	c.billed += *s.TotalBytesBilled
 	return r, checkColumns(schema, columns)
 }
 

@@ -92,9 +92,9 @@ type jobAnswer struct {
 }
 
 type queryStatistics struct {
-	TotalBytesProcessed int64 `json:"totalBytesProcessed,string"`
-	TotalBytesBilled    int64 `json:"totalBytesBilled,string"`
-	CacheHit            bool  `json:"cacheHit"`
+	TotalBytesProcessed int64  `json:"totalBytesProcessed,string"`
+	TotalBytesBilled    *int64 `json:"totalBytesBilled,string"` // nil: not said, which is not 0
+	CacheHit            bool   `json:"cacheHit"`
 }
 
 // jobsQuery starts the query of req, and waits for it a while.
@@ -139,7 +139,8 @@ func call[T any](ctx context.Context, c *bq, method string, path []string, q url
 	return objhttp.Do(ctx, c.retry, &c.tally, func(ctx context.Context) (*T, error) {
 		actx, cancel := context.WithTimeout(ctx, requestTimeout)
 		defer cancel()
-		req, err := http.NewRequestWithContext(actx, method, target, bytes.NewReader(sent.Bytes()))
+		var got objhttp.Capture
+		req, err := http.NewRequestWithContext(objhttp.WithCapture(actx, &got), method, target, bytes.NewReader(sent.Bytes()))
 		if err != nil {
 			return nil, err
 		}
@@ -159,15 +160,12 @@ func call[T any](ctx context.Context, c *bq, method string, path []string, q url
 			return nil, objhttp.Timeout(actx, ctx, requestTimeout, err)
 		}
 		defer resp.Body.Close()
-		b, err := io.ReadAll(resp.Body) // already bounded and buffered by the Guard
-		if err != nil {
-			return nil, err
-		}
 		if resp.StatusCode/100 != 2 {
+			b, _ := io.ReadAll(resp.Body) // already bounded and buffered by the Guard
 			return nil, refusal(resp.StatusCode, b)
 		}
 		v := new(T)
-		return v, json.Unmarshal(b, v)
+		return v, json.Unmarshal(got.Body, v) // the Guard's buffer, not a copy: a page can be large
 	})
 }
 

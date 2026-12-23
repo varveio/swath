@@ -71,11 +71,13 @@ ORDER BY snapshotTime`, live+and, noncurrent+and, softDeleted+and, d.view(object
 }
 
 // bucketColumns are the bucket query's.
-var bucketColumns = []string{"snapshotTime"}
+var bucketColumns = []string{"snapshotTime", "bucket_rows"}
 
-// bucketSQL is the snapshot of the bucket's own row in the dataset.
+// bucketSQL is the snapshot of the bucket's own row in the dataset, and in
+// the same statement, so of the same moment, how many objects it has.
 func bucketSQL(d DatasetID, bucket string) statement {
-	return statement{sql: "SELECT snapshotTime\nFROM " + d.view(bucketsView) + "\nWHERE name = @bucket",
+	return statement{sql: "SELECT snapshotTime,\n  (SELECT COUNT(*) FROM " + d.view(objectsView) + " WHERE bucket = @bucket) AS bucket_rows\nFROM " +
+		d.view(bucketsView) + "\nWHERE name = @bucket",
 		params: []queryParameter{param("bucket", "STRING", bucket)}}
 }
 
@@ -122,11 +124,14 @@ func (im *job) survey(ctx context.Context) (*survey, error) {
 		return nil, fmt.Errorf("%w: the latest snapshot of bucket %s has %d snapshot times", importer.ErrMalformed, im.opt.Bucket, len(rows))
 	}
 	row := rows[0]
-	s := &survey{snapshot: time.UnixMicro(row[0]).UTC()}
+	s := &survey{snapshot: time.UnixMicro(row[0]).UTC(), bucketRows: row[1]}
 	if empty {
+		if s.bucketRows != 0 {
+			return nil, fmt.Errorf("bucket %s had no object, and has %d a moment later: %w", im.opt.Bucket, s.bucketRows, errChanged)
+		}
 		return s, nil
 	}
-	s.bucketRows, s.live, s.noncurrent, s.softDeleted = row[1], row[2], row[3], row[4]
+	s.live, s.noncurrent, s.softDeleted = row[2], row[3], row[4]
 	return s, nil
 }
 

@@ -106,7 +106,7 @@ func versions(t *testing.T, s *bigquerytest.Server) {
 // absent makes s's bucket one the dataset does not cover.
 func absent(s *bigquerytest.Server) {
 	s.Results["survey"] = bigquerytest.None(s.Results["survey"])
-	s.Results["bucket"] = bigquerytest.None(bigquerytest.Bucket(snapshot))
+	s.Results["bucket"] = bigquerytest.None(bigquerytest.Bucket(snapshot, 0))
 }
 
 // importFrom imports bucket logs of s, with o's options, into a fresh
@@ -358,8 +358,8 @@ func TestQueries(t *testing.T) {
 			survey(prefix), bucket + ", @prefix STRING it's/",
 			"SELECT " + first + "timeDeleted, " + rest + " FROM " + objects + " WHERE bucket = @bucket AND snapshotTime = @snapshot AND softDeleteTime IS NULL" + prefix + " ORDER BY name, generation",
 			bucket + ", " + taken + ", @prefix STRING it's/"}},
-		"no object": {set: func(s *bigquerytest.Server) { absent(s); s.Results["bucket"] = bigquerytest.Bucket(snapshot) }, want: []string{survey(""), bucket,
-			"SELECT snapshotTime FROM " + buckets + " WHERE name = @bucket", bucket}},
+		"no object": {set: func(s *bigquerytest.Server) { absent(s); s.Results["bucket"] = bigquerytest.Bucket(snapshot, 0) }, want: []string{survey(""), bucket,
+			"SELECT snapshotTime, (SELECT COUNT(*) FROM " + objects + " WHERE bucket = @bucket) AS bucket_rows FROM " + buckets + " WHERE name = @bucket", bucket}},
 	} {
 		s := serve(t, c.set)
 		if _, _, err := importFrom(t, s, c.opt); err != nil {
@@ -384,7 +384,7 @@ func TestQueries(t *testing.T) {
 // snapshot; the rows are not asked for.
 func TestImportEmpty(t *testing.T) {
 	for name, set := range map[string]func(*bigquerytest.Server){
-		"survey bucket": func(s *bigquerytest.Server) { absent(s); s.Results["bucket"] = bigquerytest.Bucket(snapshot) },
+		"survey bucket": func(s *bigquerytest.Server) { absent(s); s.Results["bucket"] = bigquerytest.Bucket(snapshot, 0) },
 		"survey":        func(s *bigquerytest.Server) { s.Results["survey"] = bigquerytest.Survey(snapshot, 1, 0, 1, 0) },
 	} {
 		s := serve(t, set)
@@ -434,6 +434,7 @@ func TestRefused(t *testing.T) {
 	result := func(query string, r bigquerytest.Result) func(*bigquerytest.Server) {
 		return func(s *bigquerytest.Server) { s.Results[query] = r }
 	}
+	billed := func(v string) func(*bigquerytest.Server) { return func(s *bigquerytest.Server) { s.Billed = &v } }
 	deleted := bigquerytest.Row{"timeDeleted": snapshot}
 	survey := bigquerytest.Survey(snapshot, 10, 5, 3, 2)
 	all := Options{AllVersions: true}
@@ -447,11 +448,19 @@ func TestRefused(t *testing.T) {
 		"no right to query at all": {set: refuse("query", "survey", 0, bigquerytest.AccessDenied), want: "the survey query: BigQuery 403 accessDenied", early: true},
 		"BigQuery not serving":     {set: refuse("query", "survey", 0, bigquerytest.Unavailable), want: "the survey query: after 3 attempts: BigQuery 503", early: true},
 		"bucket not covered":       {set: absent, want: "bucket logs is not in dataset my-project.my_insights", early: true},
+		// The survey was of a snapshot without the bucket, and the bucket
+		// query is of a newer one with it.
+		"snapshot replaced after the survey": {set: func(s *bigquerytest.Server) {
+			absent(s)
+			s.Results["bucket"] = bigquerytest.Bucket(snapshot.Add(24*time.Hour), 3)
+		}, is: errChanged, want: "bucket logs had no object, and has 3 a moment later", early: true},
 		"snapshot replaced after the count": {set: func(s *bigquerytest.Server) { s.Results["objects"] = bigquerytest.None(s.Results["objects"]) }, is: errChanged,
 			want: "has 0 rows of bucket logs to read, and had 5 a moment before", early: true},
 		"two snapshots":         {set: result("survey", bigquerytest.Result{Columns: survey.Columns, Rows: append(survey.Rows, survey.Rows...)}), is: importer.ErrMalformed, want: "2 snapshot times", early: true},
 		"no snapshot time":      {set: result("survey", bigquerytest.Result{Columns: survey.Columns, Rows: [][]any{{nil, 1, 1, 0, 0}}}), is: importer.ErrMalformed, want: "snapshotTime", early: true},
 		"other columns":         {set: result("survey", bigquerytest.Result{Columns: []string{"snapshotTime", "bucket_rows", "noncurrent_rows", "live_rows", "soft_deleted_rows"}, Rows: survey.Rows}), want: "BigQuery answered with columns", early: true},
+		"bill not said":         {set: billed(""), want: "job job_0: BigQuery does not say what it billed", early: true},
+		"bill below nothing":    {set: billed("-1"), want: "job job_0: BigQuery does not say what it billed", early: true},
 		"no name":               {set: rows(object("", 1, bigquerytest.Row{"name": nil})), is: importer.ErrMalformed, want: "no name"},
 		"no generation":         {set: rows(object("z", 1, bigquerytest.Row{"generation": nil})), is: importer.ErrMalformed, want: `object "z": no generation`},
 		"no size":               {set: rows(object("z", 1, bigquerytest.Row{"size": nil})), is: importer.ErrMalformed, want: `object "z": no size`},

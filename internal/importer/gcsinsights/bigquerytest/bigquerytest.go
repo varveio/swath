@@ -50,8 +50,8 @@ func Survey(at time.Time, rows, live, noncurrent, softDeleted int64) Result {
 }
 
 // Bucket is the bucket query's one row.
-func Bucket(at time.Time) Result {
-	return Result{[]string{"snapshotTime"}, [][]any{{at}}}
+func Bucket(at time.Time, rows int64) Result {
+	return Result{[]string{"snapshotTime", "bucket_rows"}, [][]any{{at, rows}}}
 }
 
 // None is r without its rows.
