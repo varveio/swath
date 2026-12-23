@@ -27,6 +27,7 @@ import (
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/totals"
 	"github.com/varveio/swath/reader"
 )
@@ -491,6 +492,14 @@ func savedInventory(root string, o options) []string {
 	}{{o.allocated, "allocated"}, {o.apparentSize, "apparent-size"}, {o.countLinks, "count-links"}} {
 		if f.on {
 			du += " --" + f.name
+		}
+	}
+	for _, a := range o.saveFlags {
+		// The dataset holds what the filters kept, but these also leave
+		// directories' own blocks out of the totals (dirBlocksFiltered).
+		switch name, _, _ := strings.Cut(a, "="); name {
+		case "--min-size", "--max-size", "--modified-since", "--modified-until":
+			du += " " + shellword.Quote(a)
 		}
 	}
 	list := "swath list " + shellOperand(registry.Redact(root))

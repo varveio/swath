@@ -182,7 +182,7 @@ func SDKConfig(ctx context.Context, cfg Config) (aws.Config, error) {
 		return aws.Config{}, err
 	}
 	ac.Region = cmp.Or(cfg.Region, ac.Region)
-	if chain := ac.Credentials; chain != nil && source.Tigris(cfg.Endpoint) {
+	if chain := ac.Credentials; chain != nil && !cfg.Anonymous && source.Tigris(cfg.Endpoint) {
 		ac.Credentials = aws.CredentialsProviderFunc(func(ctx context.Context) (aws.Credentials, error) {
 			c, err := chain.Retrieve(ctx)
 			if err == nil && awsKey(c.AccessKeyID) {
