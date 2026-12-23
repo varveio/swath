@@ -1099,6 +1099,29 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 	if o.text != nil && resumed {
 		return usageError{errText}
 	}
+	// The deadline bounds an alias's lookup (b2://) as it does the listing.
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	if o.maxDuration > 0 {
+		var stopTimer context.CancelFunc
+		ctx, stopTimer = context.WithTimeoutCause(ctx, o.maxDuration, errDeadline)
+		defer stopTimer()
+	}
+	if exitAfterGrace != nil {
+		// The deadline and the stall timeout stop the run as a signal
+		// does, and as surely: after the grace the process exits.
+		stopGrace := context.AfterFunc(ctx, func() {
+			switch c := context.Cause(ctx); {
+			case errors.Is(c, errDeadline):
+				exitAfterGrace(exitDeadline, "--max-duration")
+			case errors.Is(c, errStuck):
+				exitAfterGrace(exitStuck, "--stall-timeout")
+			case errors.Is(c, errSpillWait):
+				exitAfterGrace(exitDiskFull, "--spill-wait-timeout")
+			}
+		})
+		defer stopGrace()
+	}
 	if err := o.resolveAlias(ctx, root); err != nil {
 		cmd.embed.settled(embedRun{}, err)
 		return stopEarly(ctx, stdout, o.report, o.argv, "", att, err)
@@ -1166,28 +1189,6 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 			return stopEarly(ctx, stdout, o.report, argv, cfgOut(o), att, err)
 		}
 		cfg.Trace = runtrace.New(traceFile)
-	}
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	if o.maxDuration > 0 {
-		var stopTimer context.CancelFunc
-		ctx, stopTimer = context.WithTimeoutCause(ctx, o.maxDuration, errDeadline)
-		defer stopTimer()
-	}
-	if exitAfterGrace != nil {
-		// The deadline and the stall timeout stop the run as a signal
-		// does, and as surely: after the grace the process exits.
-		stopGrace := context.AfterFunc(ctx, func() {
-			switch c := context.Cause(ctx); {
-			case errors.Is(c, errDeadline):
-				exitAfterGrace(exitDeadline, "--max-duration")
-			case errors.Is(c, errStuck):
-				exitAfterGrace(exitStuck, "--stall-timeout")
-			case errors.Is(c, errSpillWait):
-				exitAfterGrace(exitDiskFull, "--spill-wait-timeout")
-			}
-		})
-		defer stopGrace()
 	}
 	cfg.Progress = &inventory.Progress{}
 	logRun(cfg.Progress.RunID)

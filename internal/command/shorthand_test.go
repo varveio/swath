@@ -254,3 +254,23 @@ func TestAliasLookupRequestRate(t *testing.T) {
 		t.Fatalf("Backblaze was asked %d times, %v; want once, then the deadline", asked.Load(), err)
 	}
 }
+
+// TestAliasLookupDeadline: --max-duration bounds the lookup too: one that
+// Backblaze never answers stops at the deadline (exit 124), not at the
+// lookup's own request timeouts.
+func TestAliasLookupDeadline(t *testing.T) {
+	s3test.NoCredentials(t)
+	t.Setenv("AWS_ACCESS_KEY_ID", "0050123456789abcdef012345")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "SECRET")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	defer srv.Close()
+	old := client.B2AuthorizeURL
+	client.B2AuthorizeURL = srv.URL
+	defer func() { client.B2AuthorizeURL = old }()
+
+	err := runWith(context.Background(), command{}, []string{"b2://bkt", "--max-duration", "100ms", "--request-timeout", "1s"}, io.Discard, nil, false, nil)
+	var ee *exitError
+	if !errors.As(err, &ee) || ee.code != exitDeadline || ee.out.StopSource != "timebox" {
+		t.Fatalf("%+v", err)
+	}
+}
