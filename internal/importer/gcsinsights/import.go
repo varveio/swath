@@ -117,7 +117,10 @@ type job struct {
 	schema  *schema.Schema[Object]
 	workers int
 	started time.Time
-	found   *survey // what the snapshot holds, set before the output is made
+	// Set before the output is made: the rows to import, and the finished
+	// query of them, nil when there are none.
+	want int64
+	rows *result
 }
 
 // Run imports opt.Bucket's rows of opt.Source into opt.Out. The report
@@ -155,11 +158,12 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	dest := opt.Destination
 	dest.Uploads = min(8, im.workers)
 	// A destination that cannot be written is refused before anything is
-	// billed, and what the survey refuses is before Publish makes the output.
+	// billed, and what BigQuery refuses is before Publish makes the output:
+	// only the pages of a finished query are read inside.
 	if err := usable(ctx, dest, im.schema.ID); err != nil {
 		return rep, err
 	}
-	if im.found, err = im.survey(ctx); err != nil {
+	if err := im.ask(ctx); err != nil {
 		return rep, err
 	}
 	pub, err := importer.Publish(ctx, dest, im.schema.ID, im.produce)
@@ -261,23 +265,48 @@ func (im *job) log(format string, a ...any) {
 	}
 }
 
-// produce is the import's importer.Produce, of the snapshot found.
-func (im *job) produce(ctx context.Context, work, _ string) ([]dataset.Part, dataset.Meta, error) {
-	s := im.found
+// ask runs the queries: the survey, and unless it found no row to import,
+// the query of the rows, waited for.
+func (im *job) ask(ctx context.Context) error {
+	s, err := im.survey(ctx)
+	if err != nil {
+		return err
+	}
 	n := &im.rep.Counts
 	n.BucketRows, n.SoftDeletedSkipped = s.bucketRows, s.softDeleted
-	want := s.live
+	im.want = s.live
 	if im.opt.AllVersions {
-		want += s.noncurrent
+		im.want += s.noncurrent
 	} else {
 		n.NoncurrentSkipped = s.noncurrent
 	}
 	im.rep.SnapshotTime = s.snapshot.Format(time.RFC3339Nano)
-	im.log("reading %d rows of bucket %s from its snapshot of %s", want, im.opt.Bucket, im.rep.SnapshotTime)
+	im.log("reading %d rows of bucket %s from its snapshot of %s", im.want, im.opt.Bucket, im.rep.SnapshotTime)
+	if im.want == 0 { // an empty dataset, at no more cost
+		return nil
+	}
+	cols := selected(im.opt.AllVersions)
+	res, err := im.query(ctx, "objects", objectsSQL(im.rep.Dataset, im.opt.Bucket, im.opt.Prefix, s.snapshot, im.opt.AllVersions, cols), names(cols))
+	im.rep.Timings.StageMs = time.Since(im.started).Milliseconds()
+	if err != nil {
+		return err
+	}
+	im.rep.JobID = res.rep.JobID
+	if res.total != im.want {
+		// A newer snapshot replaced the one surveyed, most likely.
+		return fmt.Errorf("the snapshot of %s has %d rows of bucket %s to read, and had %d a moment before: the dataset changed under the import; run it again", im.rep.SnapshotTime, res.total, im.opt.Bucket, im.want)
+	}
+	im.log("job %s sorted the rows, %s billed", res.rep.JobID, textout.Size(im.rep.BytesBilled))
+	im.rows = res
+	return nil
+}
+
+// produce is the import's importer.Produce, of the rows asked for.
+func (im *job) produce(ctx context.Context, work, _ string) ([]dataset.Part, dataset.Meta, error) {
 	var parts []dataset.Part
-	if want > 0 { // else an empty dataset, at no more cost
+	if im.rows != nil {
 		var err error
-		if parts, err = im.convert(ctx, work, s.snapshot, want); err != nil {
+		if parts, err = im.convert(ctx, work); err != nil {
 			return nil, dataset.Meta{}, err
 		}
 	}
@@ -285,20 +314,9 @@ func (im *job) produce(ctx context.Context, work, _ string) ([]dataset.Part, dat
 	return parts, meta, err
 }
 
-// convert streams the snapshot's rows, want of them, into parts.
-func (im *job) convert(ctx context.Context, work string, at time.Time, want int64) ([]dataset.Part, error) {
-	cols := selected(im.opt.AllVersions)
-	res, err := im.query(ctx, "objects", objectsSQL(im.rep.Dataset, im.opt.Bucket, im.opt.Prefix, at, im.opt.AllVersions, cols), names(cols))
-	im.rep.Timings.StageMs = time.Since(im.started).Milliseconds()
-	if err != nil {
-		return nil, err
-	}
-	im.rep.JobID = res.rep.JobID
-	if res.total != want {
-		// A newer snapshot replaced the one surveyed, most likely.
-		return nil, fmt.Errorf("the snapshot of %s has %d rows of bucket %s to read, and had %d a moment before: the dataset changed under the import; run it again", im.rep.SnapshotTime, res.total, im.opt.Bucket, want)
-	}
-	im.log("job %s sorted the rows, %s billed", res.rep.JobID, textout.Size(im.rep.BytesBilled))
+// convert streams the query's rows into parts.
+func (im *job) convert(ctx context.Context, work string) ([]dataset.Part, error) {
+	res := im.rows
 	t := time.Now()
 	n := &im.rep.Counts
 	defer func() {
@@ -310,12 +328,12 @@ func (im *job) convert(ctx context.Context, work string, at time.Time, want int6
 			c := &checker{emit: emit, n: &n.RowsEmitted}
 			return sorted.Order[Object]{Add: c.add, Flush: c.flush}
 		}}
-	run, err := enc.Encode(ctx, &pages{ctx: ctx, res: res, cols: cols, bucket: im.opt.Bucket}, im.workers)
+	run, err := enc.Encode(ctx, &pages{ctx: ctx, res: res, cols: selected(im.opt.AllVersions), bucket: im.opt.Bucket}, im.workers)
 	if err != nil {
 		return nil, err
 	}
-	if n.RowsEmitted != want {
-		return nil, &dataset.InvariantError{Reason: fmt.Sprintf("%d rows of the snapshot, %d emitted", want, n.RowsEmitted)}
+	if n.RowsEmitted != im.want {
+		return nil, &dataset.InvariantError{Reason: fmt.Sprintf("%d rows of the snapshot, %d emitted", im.want, n.RowsEmitted)}
 	}
 	return sorted.Place([]*sorted.Run{run})
 }

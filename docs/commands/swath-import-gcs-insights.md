@@ -33,10 +33,10 @@ covers and has no object of gives an empty dataset, by the view `bucket_attribut
 
 ## Cost
 
-BigQuery bills an on-demand query by the bytes of the columns it scans, not by the rows it returns, so do
-not count on `--prefix` to make an import cheaper. The import runs two queries: a small one that finds
-the snapshot and counts the bucket's rows, and one that selects the columns the dataset keeps. It never reads object metadata or contexts,
-which are most of the view's bytes.
+BigQuery bills an on-demand query by the bytes of the columns it scans, not by the rows it returns, so do not
+count on `--prefix` to make an import cheaper. The import runs two queries: a small one that finds the snapshot
+and counts the bucket's rows, and one that selects the columns the dataset keeps. It never reads object metadata
+or contexts, which are most of the view's bytes.
 
 `--max-bytes-billed` caps the two together, 20 GiB unless you set it: each query is given what the one before it
 left. BigQuery compares the cap with its upper estimate, made before the query runs, not with the bytes it bills in
@@ -74,6 +74,9 @@ The jobs run in SOURCE's project unless `--billing-project` names another.
   (`responseTooLarge`). The import then fails, saying that the bucket is too large for the ordered read. There is no
   unsorted fallback yet: import by `--prefix`, or list the bucket.
 - The pages of the result are read one after another, so `--workers` speeds only the encoding.
+- Both queries finish before the output is made, so an import they refuse leaves nothing at a new `-o`. One that
+  fails later, reading or converting the rows, can leave a local directory without a dataset: run it again with
+  `--overwrite`, or remove it.
 - An interrupted import does not cancel its BigQuery job, and starts over when it is run again.
 - If the snapshot is replaced between the two queries, the import fails; run it again.
 

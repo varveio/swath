@@ -344,8 +344,9 @@ func TestImportEmpty(t *testing.T) {
 }
 
 // TestRefused: what fails an import, saying why; nothing is published, and
-// no work is left. What is refused before the rows are asked for (early)
-// leaves no output directory, so the import can be run again as it was.
+// no work is left. What is refused before the first page of the rows is
+// converted (early) leaves no output directory, so the import can be run
+// again as it was.
 func TestRefused(t *testing.T) {
 	rowsOf := func(change func(rows [][]any) [][]any) func(*bigquerytest.Server) {
 		return func(s *bigquerytest.Server) {
@@ -405,17 +406,17 @@ func TestRefused(t *testing.T) {
 		"generations out of order": {set: rowsOf(func(rows [][]any) [][]any { rows[5], rows[6] = rows[6], rows[5]; return rows }), opt: versions,
 			is: importer.ErrMalformed, want: "generation 59 after 60"},
 		"another bucket's row": {set: rowsOf(func(rows [][]any) [][]any { rows[4][0] = "media"; return rows }), is: importer.ErrMalformed, want: `of bucket "media", not "logs"`},
-		"dataset refreshed":    {set: rowsOf(func([][]any) [][]any { return nil }), want: "the dataset changed under the import"},
+		"dataset refreshed":    {set: rowsOf(func([][]any) [][]any { return nil }), want: "the dataset changed under the import", early: true},
 		"resources exceeded": {set: refuse("getQueryResults", 0, bigquerytest.ResourcesExceeded), is: errTooLarge,
-			want: "too large for the ordered read of this experimental version"},
-		"result too large":  {set: refuse("query", 0, &bigquerytest.Refusal{Status: 403, Reason: "responseTooLarge", Message: "Response too large to return."}), is: errTooLarge, want: "too large"},
-		"no right to query": {set: refuse("query", 0, bigquerytest.AccessDenied), want: "--billing-project"},
+			want: "too large for the ordered read of this experimental version", early: true},
+		"result too large":  {set: refuse("query", 0, &bigquerytest.Refusal{Status: 403, Reason: "responseTooLarge", Message: "Response too large to return."}), is: errTooLarge, want: "too large", early: true},
+		"no right to query": {set: refuse("query", 0, bigquerytest.AccessDenied), want: "--billing-project", early: true},
 		"a page refused":    {set: refuse("getQueryResults", 2, bigquerytest.AccessDenied), want: "page 3 of job job_1: BigQuery 403 accessDenied"},
 		"a page not served": {set: refuse("getQueryResults", 1, bigquerytest.Unavailable), want: "page 2 of job job_1: after 3 attempts: BigQuery 503 backendError"},
 		"too few bytes":     {opt: Options{MaxBytesBilled: 5 << 20}, is: errBytesBilled, want: "--max-bytes-billed", early: true},
 		"bytes for one query": {opt: Options{MaxBytesBilled: 15 << 20}, is: errBytesBilled,
-			want: "the objects query: the import would bill more than --max-bytes-billed allows; raise it to import the bucket (15.0 MiB, 10.0 MiB billed so far)"},
-		"no bytes left": {opt: Options{MaxBytesBilled: 10 << 20}, is: errBytesBilled, want: "all of it billed so far"},
+			want: "the objects query: the import would bill more than --max-bytes-billed allows; raise it to import the bucket (15.0 MiB, 10.0 MiB billed so far)", early: true},
+		"no bytes left": {opt: Options{MaxBytesBilled: 10 << 20}, is: errBytesBilled, want: "all of it billed so far", early: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := serve(t, func(s *bigquerytest.Server) {
@@ -542,7 +543,7 @@ func TestDestinationBucketFirst(t *testing.T) {
 	}
 }
 
-// TestRefusedUntouched: a refusal before the rows are asked for changes
+// TestRefusedUntouched: a refusal before the rows are read changes
 // nothing of an output that is there, one to replace included.
 func TestRefusedUntouched(t *testing.T) {
 	entries := func(dir string) (out []string) {
@@ -585,6 +586,32 @@ func TestPendingInstall(t *testing.T) {
 	_, rep, err := importFrom(t, serve(t, nil), Options{Common: importer.Common{Destination: importer.Destination{Out: dir, Overwrite: true}}})
 	if err != nil || !rep.Replaced || len(scan(t, dir, nil)) != 5 {
 		t.Fatalf("%v, report %+v", err, rep)
+	}
+}
+
+// TestCancelledAsking: a cancellation while BigQuery runs the query of the
+// rows leaves nothing either.
+func TestCancelledAsking(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := serve(t, func(s *bigquerytest.Server) {
+		s.Polls = 1
+		s.Refuse = func(c bigquerytest.Call) *bigquerytest.Refusal {
+			if c.Method == "getQueryResults" && strings.Contains(c.SQL, "@snapshot") {
+				cancel()
+				return bigquerytest.Unavailable // not the retry's to pass: the caller is gone
+			}
+			return nil
+		}
+	})
+	out := filepath.Join(t.TempDir(), "out")
+	_, err := Run(ctx, Options{Source: bigquerytest.Source, Bucket: "logs", Endpoint: s.Endpoint(), CredentialsFile: s.CredentialsFile(),
+		Common: importer.Common{Destination: importer.Destination{Out: out}}})
+	if !errors.Is(err, context.Canceled) || len(s.Queries()) != 2 {
+		t.Fatalf("%v after %d queries", err, len(s.Queries()))
+	}
+	if _, err := os.Lstat(out); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the cancelled import left %s (%v)", out, err)
 	}
 }
 
