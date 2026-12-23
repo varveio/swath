@@ -5,6 +5,7 @@ package client
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -49,6 +50,7 @@ type auth struct {
 	anonymous   bool
 	bearer      *tokensource.Shared // --s3-bearer-token-command: sent instead of a signature
 	note        string              // a one-time warning for the user, or ""
+	tigris      bool                // the endpoint is Tigris's (foreign)
 	discovered  bool                // the chain found the credentials on its own (discovers)
 }
 
@@ -144,12 +146,22 @@ func loadAuth(ctx context.Context, cfg Config, opts ...func(*config.LoadOptions)
 	case err != nil:
 		return nil, &objhttp.CredentialError{Source: src, Discovered: a.discovered, Err: err}
 	}
-	if source.Tigris(cfg.Endpoint) && awsKey(c.AccessKeyID) {
-		return nil, &objhttp.CredentialError{Source: src, Err: errors.New("these are Amazon's keys, which Tigris does not take, so nothing was sent: " +
-			"give an access key of Tigris's own (a profile, or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY)")}
+	a.tigris = source.Tigris(cfg.Endpoint)
+	if err := a.foreign(src, c); err != nil {
+		return nil, err
 	}
 	a.credentials, a.source = creds, c.Source
 	return a, nil
+}
+
+// foreign refuses Amazon's keys at Tigris's endpoint, before a request
+// carries their id there: the first ones, and any a refresh returns (ready).
+func (a *auth) foreign(src string, c aws.Credentials) error {
+	if !a.tigris || !awsKey(c.AccessKeyID) {
+		return nil
+	}
+	return &objhttp.CredentialError{Source: src, Err: errors.New("these are Amazon's keys, which Tigris does not take, so they were not sent: " +
+		"give an access key of Tigris's own (a profile, or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY)")}
 }
 
 // awsKey reports whether id is an access key id Amazon issued: AKIA for a
@@ -157,23 +169,55 @@ func loadAuth(ctx context.Context, cfg Config, opts ...func(*config.LoadOptions)
 func awsKey(id string) bool { return strings.HasPrefix(id, "AKIA") || strings.HasPrefix(id, "ASIA") }
 
 // ProfileEndpoint is the S3 endpoint the shared configuration sets for
-// profile ("": AWS_PROFILE's, else default), as the AWS CLI and SDKs read
-// it: endpoint_url under s3 in the profile's services section, else the
-// profile's own. "" when it sets none, says
-// ignore_configured_endpoint_urls, or does not load: New then loads the
-// same configuration, and fails. The endpoint variables, which come first,
-// are the caller's to read. No credential is looked up, no request sent.
-func ProfileEndpoint(ctx context.Context, profile string) string {
-	opts := []func(*config.LoadOptions) error{config.WithLogger(logging.Nop{}), config.WithDefaultRegion("us-east-1"),
-		config.WithCredentialsProvider(aws.AnonymousCredentials{})}
-	if profile != "" {
-		opts = append(opts, config.WithSharedConfigProfile(profile))
-	}
-	ac, err := config.LoadDefaultConfig(ctx, opts...)
+// profile ("": AWS_PROFILE's, else default), as the AWS CLI reads it:
+// endpoint_url under s3 in the profile's services section, else the
+// profile's own; "" when it sets none, or the profile is not there (New
+// then fails, where one was named). ignored is the profile's
+// ignore_configured_endpoint_urls, which drops the endpoint variables too:
+// they, and AWS_IGNORE_CONFIGURED_ENDPOINT_URLS, which comes before it, are
+// the caller's to read. A configuration that does not load is a
+// *objhttp.CredentialError, as New has it, never an absent endpoint: the
+// listing would go to Amazon. It reads the files alone, not a CA bundle or
+// a credential, and sends nothing.
+func ProfileEndpoint(ctx context.Context, profile string) (endpoint string, ignored bool, err error) {
+	env, err := config.NewEnvConfig()
 	if err != nil {
-		return ""
+		return "", false, &objhttp.CredentialError{Source: "AWS configuration", Err: err}
 	}
-	return aws.ToString(awss3.NewFromConfig(ac).Options().BaseEndpoint)
+	profile = cmp.Or(profile, env.SharedConfigProfile, config.DefaultSharedConfigProfile)
+	load := func(opts ...func(*config.LoadSharedConfigOptions)) (config.SharedConfig, error) {
+		c, err := config.LoadSharedConfigProfile(ctx, profile, append(opts, func(o *config.LoadSharedConfigOptions) {
+			o.Logger = logging.Nop{}
+			if env.SharedConfigFile != "" && o.ConfigFiles == nil {
+				o.ConfigFiles = []string{env.SharedConfigFile}
+			}
+			if env.SharedCredentialsFile != "" {
+				o.CredentialsFiles = []string{env.SharedCredentialsFile}
+			}
+		})...)
+		if missing := (config.SharedConfigProfileNotExistError{}); errors.As(err, &missing) {
+			return config.SharedConfig{}, nil
+		}
+		return c, err
+	}
+	c, err := load()
+	if err != nil {
+		return "", false, &objhttp.CredentialError{Source: "AWS configuration", Err: err}
+	}
+	if endpoint, _, _ = c.GetServiceBaseEndpoint(ctx, awss3.ServiceID); endpoint == "" {
+		endpoint = c.BaseEndpoint
+	}
+	if endpoint == "" || c.IgnoreConfiguredEndpoints == nil {
+		// Where both files hold the profile, the SDK (config v1.34.1) drops
+		// the credentials file's endpoint settings as it merges them. Read
+		// alone, that file need not load: a role's source_profile may be in
+		// the other one.
+		if f, err := load(func(o *config.LoadSharedConfigOptions) { o.ConfigFiles = []string{} }); err == nil {
+			endpoint = cmp.Or(endpoint, f.BaseEndpoint)
+			c.IgnoreConfiguredEndpoints = cmp.Or(c.IgnoreConfiguredEndpoints, f.IgnoreConfiguredEndpoints)
+		}
+	}
+	return endpoint, aws.ToBool(c.IgnoreConfiguredEndpoints), nil
 }
 
 // retrieve is the first lookup. A web-identity token file that is not
@@ -300,6 +344,9 @@ func (a *auth) ready(ctx context.Context) (token string, creds aws.Credentials, 
 	creds, gen, err = a.credentials.Get(ctx)
 	if err != nil {
 		return "", creds, 0, a.refreshError(err)
+	}
+	if err := a.foreign(a.source, creds); err != nil {
+		return "", aws.Credentials{}, 0, err
 	}
 	return "", creds, gen, nil
 }

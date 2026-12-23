@@ -464,7 +464,7 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		return dispatch(ctx, append(with(rest), "--help"), stdout)
 	}
-	return seeHelp{usageError{fmt.Errorf("unknown command %q%s", registry.Redact(word), suggestCommand(word))}, ""}
+	return seeHelp{usageError{fmt.Errorf("unknown command %q%s", shownWord(word), suggestCommand(word))}, ""}
 }
 
 // noArguments refuses arg given to what, --version or swath version,
@@ -473,12 +473,22 @@ func noArguments(what, arg string) error {
 	return seeHelp{usageError{fmt.Errorf("unexpected argument %q: %s takes none", registry.Redact(arg), what)}, ""}
 }
 
+// shownWord is a word given where a command goes, redacted as a source
+// (registry.Redact). A shorthand keeps its scheme, as the root it stands for
+// (registry.Canonical) would name another store without its flags.
+func shownWord(word string) string {
+	if len(registry.Shorthand(word)) > 0 {
+		return registry.RedactPlace(word)
+	}
+	return registry.Redact(word)
+}
+
 // suggestCommand is the " (did you mean ...?)" of an unknown command
 // word: a source given without a command (a URL, an existing directory)
 // suggests swath list of it; another word the command within two edits.
 func suggestCommand(word string) string {
 	if strings.Contains(word, "://") || isDir(word) {
-		return fmt.Sprintf(" (did you mean %q?)", "swath list "+registry.Redact(word))
+		return fmt.Sprintf(" (did you mean %q?)", "swath list "+shownWord(word))
 	}
 	best, dist := "", 3
 	for _, c := range commandWords {
@@ -709,7 +719,7 @@ func setShorthand(f *pflag.FlagSet, p *parsed, root string) error {
 		switch {
 		case fl.Name == "endpoint-url" && f.Changed(fl.Name):
 			scheme, _, _ := strings.Cut(root, "://")
-			return fmt.Errorf("%s:// names its own endpoint (%s): with --endpoint-url, give %s", scheme, fl.Value, registry.Canonical(root))
+			return fmt.Errorf("%s:// names its own endpoint (%s): with --endpoint-url, give %s", scheme, fl.Value, registry.Redact(root))
 		case f.Changed(fl.Name) || negated && f.Changed(other):
 			continue
 		}

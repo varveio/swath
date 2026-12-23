@@ -4,8 +4,10 @@
 package cli
 
 import (
+	"encoding/pem"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,22 +27,35 @@ import (
 func TestS3EndpointFromProfile(t *testing.T) {
 	s3test.NoCredentials(t)
 	t.Setenv("AWS_REGION", "")
+	t.Setenv("AWS_CA_BUNDLE", "")
 	t.Setenv("AWS_DEFAULT_REGION", "")
 	var signed atomic.Value
 	srv := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		signed.Store(r.URL.Path + " " + r.Header.Get("Authorization"))
 		w.Write([]byte(`<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>`))
 	}))
-	const elsewhere, keys = "http://127.0.0.1:1", "aws_access_key_id = ID\naws_secret_access_key = secret\nregion = there\n"
+	// Each place has a path of its own at the one server, so that a request
+	// says which of them it went by.
+	const keys = "aws_access_key_id = ID\naws_secret_access_key = secret\nregion = there\n"
+	at := func(place string) string { return srv + "/" + place }
 	dir := t.TempDir()
+	tls := httptest.NewUnstartedServer(nil)
+	tls.StartTLS()
+	t.Cleanup(tls.Close)
+	bundle := filepath.Join(dir, "ca.pem")
+	if err := os.WriteFile(bundle, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tls.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	config, credentials := filepath.Join(dir, "config"), filepath.Join(dir, "credentials")
 	for name, text := range map[string]string{
-		config: "[profile own]\nendpoint_url = " + srv + "\n" + keys +
-			"[profile service]\nservices = store\nendpoint_url = " + elsewhere + "\n" + keys +
-			"[services store]\ns3 =\n  endpoint_url = " + srv + "\n" +
-			"[profile ignored]\nignore_configured_endpoint_urls = true\nendpoint_url = " + elsewhere + "\n" + keys +
+		config: "[profile own]\nendpoint_url = " + at("own") + "\n" + keys +
+			"[profile service]\nservices = store\nendpoint_url = " + at("own") + "\n" + keys +
+			"[services store]\ns3 =\n  endpoint_url = " + at("service") + "\n" +
+			"[profile ignored]\nignore_configured_endpoint_urls = true\nendpoint_url = " + at("own") + "\n" + keys +
+			"[profile bundle]\nca_bundle = " + filepath.Join(dir, "none.pem") + "\nendpoint_url = " + at("own") + "\n" + keys +
+			"[profile split]\nregion = there\n" +
 			"[profile none]\n" + keys,
-		credentials: "[file]\nendpoint_url = " + srv + "\n" + keys,
+		credentials: "[file]\nendpoint_url = " + at("file") + "\n" + keys + "[split]\nendpoint_url = " + at("file") + "\n" + keys,
 	} {
 		if err := os.WriteFile(name, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
@@ -55,27 +70,39 @@ func TestS3EndpointFromProfile(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"the profile's", nil, []string{"--s3-profile", "own"}, srv},
-		{"AWS_PROFILE's", map[string]string{"AWS_PROFILE": "own"}, nil, srv},
-		{"its services section's", nil, []string{"--s3-profile", "service"}, srv},
-		{"the credentials file's", nil, []string{"--s3-profile", "file"}, srv},
-		{"the flag wins", nil, []string{"--s3-profile", "service", "--endpoint-url", srv}, srv},
-		{"the environment wins", map[string]string{"AWS_ENDPOINT_URL": srv}, []string{"--s3-profile", "service"}, srv},
+		{"the profile's", nil, []string{"--s3-profile", "own"}, "own"},
+		{"AWS_PROFILE's", map[string]string{"AWS_PROFILE": "own"}, nil, "own"},
+		{"its services section's", nil, []string{"--s3-profile", "service"}, "service"},
+		{"its services section's, a variable empty", map[string]string{"AWS_ENDPOINT_URL": "", "AWS_ENDPOINT_URL_S3": "unset"}, []string{"--s3-profile", "service"}, "service"},
+		{"the credentials file's", nil, []string{"--s3-profile", "file"}, "file"},
+		{"the credentials file's, the profile in both", nil, []string{"--s3-profile", "split"}, "file"},
+		{"the flag wins", map[string]string{"AWS_ENDPOINT_URL": at("env")}, []string{"--s3-profile", "service", "--endpoint-url", at("flag")}, "flag"},
+		{"the environment wins", map[string]string{"AWS_ENDPOINT_URL": at("env")}, []string{"--s3-profile", "service"}, "env"},
+		{"its CA bundle not there, another given", nil, []string{"--s3-profile", "bundle", "--ca-bundle", bundle}, "own"},
 		{"the profile ignores it", nil, []string{"--s3-profile", "ignored"}, ""},
+		{"the profile ignores a variable too", map[string]string{"AWS_ENDPOINT_URL_S3": at("env")}, []string{"--s3-profile", "ignored"}, ""},
+		{"the environment does not ignore it", map[string]string{"AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "false"}, []string{"--s3-profile", "ignored"}, "own"},
 		{"the environment ignores it", map[string]string{"AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "true"}, []string{"--s3-profile", "own"}, ""},
 		{"none", nil, []string{"--s3-profile", "none"}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			for k, v := range c.env {
 				t.Setenv(k, v)
+				if v == "unset" {
+					os.Unsetenv(k)
+				}
 			}
 			o, err := openS3Args(t, nil, c.args...)
 			if err != nil {
 				t.Fatal(err)
 			}
 			id := o.Identity()
-			if got := identityField(id, "endpoint"); got != c.want {
-				t.Fatalf("identity endpoint %q, want %q", got, c.want)
+			want := ""
+			if c.want != "" {
+				want = at(c.want)
+			}
+			if got := identityField(id, "endpoint"); got != want {
+				t.Fatalf("identity endpoint %q, want %q", got, want)
 			}
 			if got := identityField(id, "path style") == "true"; got != (c.want != "") {
 				t.Fatalf("path style %v at endpoint %q", got, c.want)
@@ -84,7 +111,7 @@ func TestS3EndpointFromProfile(t *testing.T) {
 				return // Amazon's own: no request is sent
 			}
 			countOnce(t, o)
-			if got, _ := signed.Load().(string); !strings.HasPrefix(got, "/bkt ") || !strings.Contains(got, "Credential=ID/") || !strings.Contains(got, "/there/s3/") {
+			if got, _ := signed.Load().(string); !strings.HasPrefix(got, "/"+c.want+"/bkt ") || !strings.Contains(got, "Credential=ID/") || !strings.Contains(got, "/there/s3/") {
 				t.Fatalf("the request: %s", got)
 			}
 		})
@@ -92,6 +119,12 @@ func TestS3EndpointFromProfile(t *testing.T) {
 
 	if _, err := openS3Args(t, nil, "--s3-profile", "own", "--s3-fips"); !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), "the profile's endpoint_url") {
 		t.Fatalf("--s3-fips at the profile's endpoint: %v", err)
+	}
+	if err := os.WriteFile(config, []byte("[profile own\nendpoint_url = "+at("own")+"\n[profile twice]\nrole_arn = r\nsource_profile = gone\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := openS3Args(t, nil, "--s3-profile", "twice"); err == nil {
+		t.Fatalf("a configuration that does not load listed %q", identityField(o.Identity(), "endpoint"))
 	}
 	if _, err := openS3Args(t, nil, "--s3-profile", "missing"); err == nil || !strings.Contains(err.Error(), "missing") {
 		t.Fatalf("a profile that is not there: %v", err)

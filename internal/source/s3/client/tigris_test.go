@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3/s3test"
@@ -39,6 +41,26 @@ func TestTigrisRefusesAmazonKeys(t *testing.T) {
 		}
 		if err != nil && (strings.Contains(err.Error(), c.id) || strings.Contains(err.Error(), "the-secret")) {
 			t.Errorf("the refusal quotes a key: %v", err)
+		}
+	}
+}
+
+type gives struct{ aws.Credentials }
+
+func (g gives) Retrieve(context.Context) (aws.Credentials, error)    { return g.Credentials, nil }
+func (g gives) Get(context.Context) (aws.Credentials, uint64, error) { return g.Credentials, 1, nil }
+func (gives) Renew(context.Context, uint64) error                    { return nil }
+func (gives) Refreshes() (int64, int64)                              { return 1, 0 }
+
+// TestTigrisRefusesRefreshedKeys: a refresh that returns Amazon's keys is
+// refused as the first lookup is, before the request they would sign.
+func TestTigrisRefusesRefreshedKeys(t *testing.T) {
+	for _, tigris := range []bool{true, false} {
+		a := &auth{tigris: tigris, credentials: gives{aws.Credentials{AccessKeyID: "ASIAEXAMPLE", SecretAccessKey: "s"}}}
+		_, c, _, err := a.ready(context.Background())
+		var ce *objhttp.CredentialError
+		if errors.As(err, &ce) != tigris || (c.AccessKeyID == "") != tigris {
+			t.Errorf("at Tigris %v: key %q, %v", tigris, c.AccessKeyID, err)
 		}
 	}
 }

@@ -12,7 +12,7 @@ Notable changes per release. The human summary of the current release is in the
 - The `endpoint_url` of the shared-configuration profile in use (`--s3-profile`, `AWS_PROFILE`, else `default`), or of its
   `services` section, is the S3 source's endpoint when neither `--endpoint-url` nor an endpoint variable gives one, as in
   the AWS CLI. It was ignored, and such a profile listed Amazon S3. `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true`, or the
-  profile's `ignore_configured_endpoint_urls`, keeps that.
+  profile's `ignore_configured_endpoint_urls`, keeps that. The profile's setting now turns the endpoint variables off too.
 - `refresh.ReadPatch` and `refresh.ApplyPatch` (experimental) make the snapshot `refresh.Prepare` makes in two halves, for a
   source read on another machine than the one that keeps the listing: `ReadPatch` lists the prefix against the base
   snapshot's manifest, writes the parts of its rows into a directory of its own, and returns a `Patch` that encodes as

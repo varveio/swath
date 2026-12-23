@@ -302,22 +302,25 @@ func (o *s3Flagged) options(ctx context.Context) (s3.Options, error) {
 // environment applies the AWS CLI's endpoint settings where no flag was
 // given: AWS_ENDPOINT_URL_S3, else AWS_ENDPOINT_URL, else the profile's
 // endpoint_url (client.ProfileEndpoint), as --endpoint-url
-// (unless AWS_IGNORE_CONFIGURED_ENDPOINT_URLS is true), and
+// (unless AWS_IGNORE_CONFIGURED_ENDPOINT_URLS, or without it the profile's
+// ignore_configured_endpoint_urls, is true), and
 // AWS_USE_FIPS_ENDPOINT and AWS_USE_DUALSTACK_ENDPOINT as --s3-fips and
 // --s3-dualstack. FIPS and dual-stack select among AWS's own endpoints, so
 // either with a custom endpoint is refused, whichever named them.
 func (o *s3Flagged) environment(ctx context.Context, opt *s3.Options) error {
 	endpoint, fips, dualStack := "--endpoint-url", "--s3-fips", "--s3-dualstack"
-	if opt.Endpoint == "" && !envTrue("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS") {
-		for _, v := range []string{"AWS_ENDPOINT_URL_S3", "AWS_ENDPOINT_URL"} {
-			if opt.Endpoint = os.Getenv(v); opt.Endpoint != "" {
-				endpoint = v
-				break
-			}
+	if ignore := "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS"; opt.Endpoint == "" && !envTrue(ignore) {
+		profile, ignored, err := client.ProfileEndpoint(ctx, opt.Profile)
+		if err != nil {
+			return err
 		}
-		if opt.Endpoint == "" {
-			if opt.Endpoint = client.ProfileEndpoint(ctx, opt.Profile); opt.Endpoint != "" {
-				endpoint = "the profile's endpoint_url"
+		if !ignored || os.Getenv(ignore) != "" {
+			for _, e := range [][2]string{{"AWS_ENDPOINT_URL_S3", os.Getenv("AWS_ENDPOINT_URL_S3")}, {"AWS_ENDPOINT_URL", os.Getenv("AWS_ENDPOINT_URL")},
+				{"the profile's endpoint_url", profile}} {
+				if e[1] != "" {
+					endpoint, opt.Endpoint = e[0], e[1]
+					break
+				}
 			}
 		}
 	}

@@ -4,10 +4,14 @@
 package command
 
 import (
+	"context"
 	"io"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/source"
 )
 
 // TestTigrisSource: t3://BUCKET runs as s3://BUCKET at Tigris's endpoint and
@@ -34,7 +38,39 @@ func TestTigrisSource(t *testing.T) {
 			t.Errorf("%q replayed: %q, %v", o.argv, again.argv, err)
 		}
 	}
+
+	// The flags are set, not only recorded: the source opens there.
+	t.Setenv("AWS_CONFIG_FILE", "/nonexistent")
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", "/nonexistent")
+	o, root, err := parseList([]string{"t3://bkt/logs/", "--anonymous"}, io.Discard, command{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pf, err := registry.Lookup(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := pf.Open(context.Background(), registry.Request{Root: root, Options: o.sources[pf.Scheme], Workers: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, f := range src.(source.Identified).Identity().Fields {
+		got[f.Name] = f.Value
+	}
+	if got["endpoint"] != "https://t3.storage.dev" || got["region"] != "auto" || got["path style"] != "false" {
+		t.Errorf("the source opened as %v", got)
+	}
+
 	if _, _, err := parseList([]string{"t3://bkt", "--endpoint-url", "https://store.example"}, io.Discard, command{}); err == nil || !strings.Contains(err.Error(), "with --endpoint-url, give s3://bkt") {
 		t.Fatalf("another endpoint: %v", err)
+	}
+	if _, _, err := parseList([]string{"t3://user:SECRET@bkt/p", "--endpoint-url", "https://store.example"}, io.Discard, command{}); err == nil || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("another endpoint, a credential in the root: %v", err)
+	}
+	for word, want := range map[string]string{"t3://bkt/logs/": "swath list t3://bkt/logs/", "S3://bkt": "swath list s3://bkt", "t3://u:SECRET@bkt": "swath list t3://[redacted]"} {
+		if got := suggestCommand(word); !strings.Contains(got, want) || strings.Contains(got, "SECRET") {
+			t.Errorf("%s: %s, want %s", word, got, want)
+		}
 	}
 }
