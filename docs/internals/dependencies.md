@@ -28,6 +28,7 @@ Linked into `cmd/swath` unless marked tests.
 | `github.com/klauspost/compress` (`zstd`, `gzip`) | BSD-3 | zstd for Parquet pages and spill frames, gzip and zstd for text output; the standard library has no zstd, and the same module's gzip is a drop-in for `compress/gzip`. |
 | `github.com/varveio/seekparquet/go` | Apache-2.0 | The SeekParquet format's mechanisms: the part writer (`write`), the manifest's JSON, footer and key-page inspection, and the reader `swath-replay` serves datasets through. Pinned at its release `go/v0.4.0`. |
 | `github.com/parquet-go/parquet-go` | Apache-2.0 | The Parquet writer and reader. It links protobuf, geometry, brotli and lz4 code the port never calls; see the triggers below. |
+| `google.golang.org/api` (`bigquery/v2`, `googleapi`, `option`) | BSD-3 | The BigQuery client of `swath import gcs-insights` (`internal/importer/gcsinsights`) alone, over HTTP with Swath's own transport, credentials and retries. It links gRPC and OpenTelemetry packages the import never calls: 160 packages more in `cmd/swath`, and 38,916,256 to 53,199,008 bytes stripped (`linux/amd64`, `CGO_ENABLED=0`, 2026-12-23). `objfile`, `reader` and `source` do not link it. |
 | `google.golang.org/api` (`storage/v1`, `option`) (tests) | BSD-3 | Test-only differential oracle for the GCS list client (`oracle_test.go`) and replay evidence tests; not linked into `cmd/swath` or `objfile`. |
 | `github.com/johannesboyne/gofakes3` | MIT | Tests and `bench/s3fake`: an in-process S3 server. |
 
