@@ -39,6 +39,10 @@ type Duck struct {
 	// what reading the kind's source needs (LOAD, CREATE SECRET, ATTACH).
 	// What it prints is discarded. Require adds to it.
 	Setup string
+	// Env, if set, is what Setup needs in duckdb's environment (KEY=VALUE:
+	// the source's credentials, which no SQL carries), asked for before
+	// each session that runs it.
+	Env func(context.Context) ([]string, error)
 }
 
 var versionRE = regexp.MustCompile(`v(\d+)\.(\d+)\.(\d+)`)
@@ -99,6 +103,9 @@ const maxStderr = 16 << 10
 // (Refuse) is ErrMalformed.
 func (d *Duck) Run(ctx context.Context, s Session, sql string) ([]byte, error) {
 	var pre strings.Builder
+	// DUCKDB_AGENT_MODE=1 in the user's environment (duckdb 2.0) would put
+	// a banner and JSON on stderr, where Refuse's message is read.
+	env := append(os.Environ(), "DUCKDB_AGENT_MODE=0")
 	fmt.Fprintf(&pre, "SET threads=%d;\nSET memory_limit='%dMB';\nSET preserve_insertion_order=%t;\nSET enable_progress_bar=false;\n", max(1, s.Threads), max(MinMemory, s.Memory)>>20, s.Ordered)
 	initDir := os.TempDir()
 	if d.Temp != "" {
@@ -116,6 +123,13 @@ func (d *Duck) Run(ctx context.Context, s Session, sql string) ([]byte, error) {
 	}
 	if d.Setup != "" && !s.Local {
 		// CREATE SECRET prints a result: only sql's own output is read.
+		if d.Env != nil {
+			e, err := d.Env(ctx)
+			if err != nil {
+				return nil, err
+			}
+			env = append(env, e...)
+		}
 		fmt.Fprintf(&pre, ".output %s\n%s.output\n", os.DevNull, d.Setup)
 	}
 	rc, err := os.CreateTemp(initDir, "duckdb-init-*.sql")
@@ -127,9 +141,7 @@ func (d *Duck) Run(ctx context.Context, s Session, sql string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, d.Path, "-batch", "-init", rc.Name(), "-bail", "-csv")
 	procGroup(cmd)
 	cmd.WaitDelay = 5 * time.Second
-	// DUCKDB_AGENT_MODE=1 in the user's environment (duckdb 2.0) would put
-	// a banner and JSON on stderr, where Refuse's message is read.
-	cmd.Env = append(os.Environ(), "DUCKDB_AGENT_MODE=0")
+	cmd.Env = env
 	cmd.Stdin = strings.NewReader(pre.String() + sql)
 	var stdout bytes.Buffer
 	stderr := &capped{max: maxStderr}

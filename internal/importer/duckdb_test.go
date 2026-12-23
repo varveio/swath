@@ -273,6 +273,15 @@ func TestSetup(t *testing.T) {
 	if _, err := d.Run(ctx, local, "SELECT count(*) FROM src;\n"); !errors.Is(err, ErrDuckDB) || !strings.Contains(err.Error(), "src") {
 		t.Fatalf("a Local session: %v; want no table src", err)
 	}
+	d.Env = func(context.Context) ([]string, error) { return []string{"SWATH_TEST_SETUP=on"}, nil }
+	const env = "SELECT coalesce(getenv('SWATH_TEST_SETUP'), '') AS e;\n"
+	if out, err := d.Run(ctx, s, env); err != nil || strings.TrimSpace(string(out)) != "e\non" {
+		t.Fatalf("Env: %q, %v", out, err)
+	}
+	if out, err := d.Run(ctx, local, env); err != nil || strings.Contains(string(out), "on") {
+		t.Fatalf("a Local session has the source's environment: %q, %v", out, err)
+	}
+	d.Env = nil
 	d.Setup = "SELECT nope;\n"
 	if _, err := d.Run(ctx, s, "SELECT 1;\n"); !errors.Is(err, ErrDuckDB) || !strings.Contains(err.Error(), "nope") {
 		t.Fatalf("a setup that fails: %v; want its error", err)

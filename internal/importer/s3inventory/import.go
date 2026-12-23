@@ -138,7 +138,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	if err := opt.check(); err != nil {
 		return rep, importer.UsageError{Err: err}
 	}
-	if !isS3(opt.Source) {
+	if !importer.IsS3(opt.Source) {
 		if _, err := os.Stat(opt.Source); err != nil {
 			return rep, fmt.Errorf("SOURCE: %w", err)
 		}
@@ -222,8 +222,8 @@ func (opt *Options) check() error {
 		return fmt.Errorf("--seed-from: --mode %s does not route by range", opt.Mode)
 	case opt.Read.Anonymous && opt.Read.Profile != "":
 		return source.AnonymousConflict("--s3-profile")
-	case isS3(opt.Source):
-		_, _, err := splitS3(opt.Source)
+	case importer.IsS3(opt.Source):
+		_, _, err := importer.SplitS3(opt.Source)
 		return err
 	case strings.Contains(opt.Source, "://"):
 		return fmt.Errorf("SOURCE %s: want a local path or s3://BUCKET/PATH", registry.RedactPlace(opt.Source))
