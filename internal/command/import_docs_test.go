@@ -19,12 +19,13 @@ import (
 )
 
 // docImport runs the first command of an import example, as the page
-// shows it, in the current directory.
-func docImport(t *testing.T, example string) {
+// shows it, in the current directory, with more arguments after it, each
+// one argument (a path may hold a space).
+func docImport(t *testing.T, example string, more ...string) {
 	t.Helper()
 	stderr := captureStderr(t)
-	if err := dispatch(context.Background(), strings.Fields(example)[1:], &bytes.Buffer{}); err != nil {
-		t.Fatalf("%s: %v\n%s", example, err, stderr)
+	if err := dispatch(context.Background(), append(strings.Fields(example)[1:], more...), &bytes.Buffer{}); err != nil {
+		t.Fatalf("%s %q: %v\n%s", example, more, err, stderr)
 	}
 }
 
@@ -84,7 +85,7 @@ func TestDocsImportMetadata(t *testing.T) {
 	if err := os.CopyFS("table", os.DirFS(table)); err != nil {
 		t.Fatal(err)
 	}
-	docImport(t, local+" --duckdb "+bin)
+	docImport(t, local, "--duckdb", bin)
 	keys, err := shapes.DatasetKeys("logs-inventory")
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +107,7 @@ func TestDocsImportInsights(t *testing.T) {
 
 	s := insightsServer(t, "a", "b")
 	t.Chdir(t.TempDir())
-	docImport(t, gcsinsights.Kind.Help.Examples[0]+" --endpoint-url "+s.Endpoint()+" --gcs-credentials-file "+s.CredentialsFile())
+	docImport(t, gcsinsights.Kind.Help.Examples[0], "--endpoint-url", s.Endpoint(), "--gcs-credentials-file", s.CredentialsFile())
 	keys, err := shapes.DatasetKeys("logs-inventory")
 	if err != nil {
 		t.Fatal(err)
