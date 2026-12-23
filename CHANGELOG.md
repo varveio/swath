@@ -42,6 +42,17 @@ Notable changes per release. The human summary of the current release is in the
   listing the bucket: the current objects, or with `--all-versions` every version and delete marker, sorted by key,
   and, when it can, a `cuts.txt` that `swath list --seed-from` takes. The manifest records the report under `origin` and no
   listing time (#789).
+- `swath import s3-metadata` (experimental) converts a bucket's AWS S3 Metadata live inventory table into the Swath
+  dataset a listing of the bucket would write, without listing the bucket: the current objects, or with
+  `--all-versions` every version and delete marker. SOURCE is `s3://BUCKET` or a local copy of the table's directory.
+  One snapshot is read (the current one, or `--snapshot ID`), and the manifest records it under `origin`; the table
+  follows the bucket usually within an hour. It needs the `duckdb` command line with its `iceberg` extension, and
+  `httpfs` and `aws` for `s3://BUCKET`.
+- `swath import gcs-insights` (experimental) converts one bucket's rows of a Google Cloud Storage Insights dataset, read
+  from its linked BigQuery dataset (`bq://PROJECT.DATASET`, with `--bucket`), into a dataset of the bucket's live objects,
+  or with `--all-versions` of its live and noncurrent generations, without listing the bucket. BigQuery bills the bytes
+  its queries scan; `--max-bytes-billed` (20 GiB) caps them. The manifest's `origin` records the snapshot
+  (`reader.OriginGCSInsights`).
 
 ### Fixed
 
