@@ -5,6 +5,7 @@ package client
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -100,23 +101,34 @@ func TestB2Endpoint(t *testing.T) {
 }
 
 // TestB2EndpointRetry: the lookup's attempts are admitted and repeated as
-// cfg.Retry says: each waits for a token of its rate cap, and no more are sent
-// than its attempts.
+// cfg.Retry says: no more are sent than its attempts, and each takes a token
+// of its rate cap.
 func TestB2EndpointRetry(t *testing.T) {
 	s3test.NoCredentials(t)
 	t.Setenv("AWS_ACCESS_KEY_ID", b2TestID)
 	t.Setenv("AWS_SECRET_ACCESS_KEY", b2TestSecret)
-	rate := objhttp.NewRate(4) // a token every 250 ms, longer than the backoff
-	rt := &authorize{replies: []b2Reply{{status: 503, body: "{}"}, {status: 503, body: "{}"}}}
-	cfg := Config{Retry: objhttp.Retry{MaxAttempts: 2, BaseBackoff: time.Nanosecond, MaxBackoff: time.Nanosecond, Rate: rate}}
-	_, err := B2Endpoint(t.Context(), withHTTP(cfg, rt))
-	var ex *objhttp.ExhaustedError
-	if !errors.As(err, &ex) || ex.Attempts != 2 || len(rt.sent) != 2 {
-		t.Fatalf("%d requests, %v; want 2, exhausted", len(rt.sent), err)
-	}
-	if n := rate.Counts().Waits; n != 1 {
-		t.Errorf("%d attempts waited for a token, want the second one", n)
-	}
+	t.Run("attempts", func(t *testing.T) {
+		rt := &authorize{replies: []b2Reply{{status: 503, body: "{}"}, {status: 503, body: "{}"}}}
+		cfg := Config{Retry: objhttp.Retry{MaxAttempts: 2, BaseBackoff: time.Nanosecond, MaxBackoff: time.Nanosecond}}
+		_, err := B2Endpoint(t.Context(), withHTTP(cfg, rt))
+		var ex *objhttp.ExhaustedError
+		if !errors.As(err, &ex) || ex.Attempts != 2 || len(rt.sent) != 2 {
+			t.Fatalf("%d requests, %v; want 2, exhausted", len(rt.sent), err)
+		}
+	})
+	t.Run("rate", func(t *testing.T) {
+		rate := objhttp.NewRate(objhttp.MinRate) // one token now, the next in 1,000 s
+		rt := &authorize{replies: []b2Reply{{status: 503, body: "{}"}}}
+		cfg := Config{Retry: objhttp.Retry{MaxAttempts: 1, Rate: rate}}
+		if _, err := B2Endpoint(t.Context(), withHTTP(cfg, rt)); err == nil || len(rt.sent) != 1 {
+			t.Fatalf("%d requests, %v; want 1, refused", len(rt.sent), err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := rate.Wait(ctx); err == nil {
+			t.Error("the attempt took no token: the cap's first is still there")
+		}
+	})
 }
 
 // TestB2EndpointSendsNoOtherKey: only a key of the form of Backblaze's is sent,

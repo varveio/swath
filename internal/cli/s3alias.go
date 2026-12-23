@@ -42,6 +42,9 @@ func tigrisFlags(_ context.Context, o *s3Flagged) ([]registry.FlagValue, error) 
 		{Name: "s3-region", Value: "auto"}, {Name: "no-s3-path-style", Value: "true"}}, nil
 }
 
+// b2Endpoint is client.B2Endpoint; a test replaces it.
+var b2Endpoint = client.B2Endpoint
+
 // b2Flags gives the endpoint of the bucket's region at Backblaze B2: the one
 // of --s3-region, else the one configured, else the one Backblaze names for
 // the key, asked at --request-rate.
@@ -59,7 +62,7 @@ func b2Flags(ctx context.Context, o *s3Flagged) ([]registry.FlagValue, error) {
 		if o.common != nil {
 			retry.Rate = objhttp.NewRate(o.common.Admission.RequestRate)
 		}
-		endpoint, err = client.B2Endpoint(ctx, client.Config{Retry: retry, Profile: o.Profile, Anonymous: o.store.Anonymous || o.BearerCommand != "",
+		endpoint, err = b2Endpoint(ctx, client.Config{Retry: retry, Profile: o.Profile, Anonymous: o.store.Anonymous || o.BearerCommand != "",
 			RequestTimeout: o.store.Timeout, Trust: o.store.Trust})
 	}
 	if err != nil {

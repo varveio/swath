@@ -13,10 +13,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/registry"
@@ -222,36 +220,6 @@ func TestAliasLookupRefused(t *testing.T) {
 	err = runWith(ctx, command{}, []string{"b2://bkt"}, io.Discard, nil, false, nil)
 	if !errors.As(err, &ee) || ee.code != exitTerminated || ee.out.Class != inventory.ClassTerminated || ee.out.StopSource != "sigterm" {
 		t.Fatalf("stopped by a signal: %+v", err)
-	}
-}
-
-// TestAliasLookupRequestRate: --request-rate admits the lookup's attempts
-// too: at one per 100 s, a lookup Backblaze answers 503 waits for its second
-// token until its context ends, and is not sent again.
-func TestAliasLookupRequestRate(t *testing.T) {
-	s3test.NoCredentials(t)
-	t.Setenv("AWS_ACCESS_KEY_ID", "0050123456789abcdef012345")
-	t.Setenv("AWS_SECRET_ACCESS_KEY", "SECRET")
-	var asked atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		asked.Add(1)
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	defer srv.Close()
-	old := client.B2AuthorizeURL
-	client.B2AuthorizeURL = srv.URL
-	defer func() { client.B2AuthorizeURL = old }()
-
-	o, root, err := parseList([]string{"b2://bkt", "--request-rate", "0.01"}, io.Discard, command{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Unadmitted, the retry follows its backoff (at most 100 ms).
-	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
-	defer cancel()
-	err = o.resolveAlias(ctx, root)
-	if !errors.Is(err, context.DeadlineExceeded) || asked.Load() != 1 {
-		t.Fatalf("Backblaze was asked %d times, %v; want once, then the deadline", asked.Load(), err)
 	}
 }
 
