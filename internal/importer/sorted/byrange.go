@@ -239,6 +239,7 @@ func sortRange[P any](ctx context.Context, src *Source[P], s importer.Session, b
 	}
 	out := filepath.Join(src.Scratch, fmt.Sprintf("sorted-%04d.parquet", b.id))
 	s.TempName = fmt.Sprintf("sort-%04d", b.id)
+	s.Local = len(b.spool) > 0
 	n, err := src.Duck.SortTo(ctx, s, b.rows, out, src.Within...)
 	if err != nil {
 		return "", 0, fmt.Errorf("sort range %d: %w", b.id, err)

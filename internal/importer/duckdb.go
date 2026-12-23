@@ -22,7 +22,7 @@ import (
 
 // ErrDuckDB marks a step that needs the duckdb command line (a range
 // sort, an ORC inventory) when it cannot run: missing, too old, or
-// without the ORC extension.
+// without an extension the source needs.
 var ErrDuckDB = errors.New("duckdb")
 
 // minDuckDB is the oldest duckdb this runner's SQL is written for.
@@ -35,7 +35,10 @@ type Duck struct {
 	Path    string // the command found
 	Version string // as --version prints it: v1.5.2
 	Temp    string // DuckDB's spill directory; "" leaves it DuckDB's default
-	orc     bool   // load the ORC extension in every session (CheckORC)
+	// Setup is the SQL a session runs before its own unless it is Local:
+	// what reading the kind's source needs (LOAD, CREATE SECRET, ATTACH).
+	// What it prints is discarded. Require adds to it.
+	Setup string
 }
 
 var versionRE = regexp.MustCompile(`v(\d+)\.(\d+)\.(\d+)`)
@@ -83,6 +86,7 @@ type Session struct {
 	Memory   int64  // bytes (at least MinMemory)
 	Ordered  bool   // preserve_insertion_order: a sorted COPY keeps its order
 	TempName string // the run's spill directory under Duck.Temp ("": Temp itself)
+	Local    bool   // reads only files duckdb wrote: no Duck.Setup
 }
 
 // maxStderr bounds the duckdb error text kept for a failure.
@@ -110,8 +114,9 @@ func (d *Duck) Run(ctx context.Context, s Session, sql string) ([]byte, error) {
 		fmt.Fprintf(&pre, "SET temp_directory=%s;\n", Quote(t))
 		initDir = d.Temp
 	}
-	if d.orc {
-		pre.WriteString("LOAD orc;\n")
+	if d.Setup != "" && !s.Local {
+		// CREATE SECRET prints a result: only sql's own output is read.
+		fmt.Fprintf(&pre, ".output %s\n%s.output\n", os.DevNull, d.Setup)
 	}
 	rc, err := os.CreateTemp(initDir, "duckdb-init-*.sql")
 	if err != nil {
@@ -122,6 +127,9 @@ func (d *Duck) Run(ctx context.Context, s Session, sql string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, d.Path, "-batch", "-init", rc.Name(), "-bail", "-csv")
 	procGroup(cmd)
 	cmd.WaitDelay = 5 * time.Second
+	// DUCKDB_AGENT_MODE=1 in the user's environment (duckdb 2.0) would put
+	// a banner and JSON on stderr, where Refuse's message is read.
+	cmd.Env = append(os.Environ(), "DUCKDB_AGENT_MODE=0")
 	cmd.Stdin = strings.NewReader(pre.String() + sql)
 	var stdout bytes.Buffer
 	stderr := &capped{max: maxStderr}
@@ -170,16 +178,28 @@ func (c *capped) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// CheckORC loads the ORC extension once, refusing with what to do when
-// it is not installed.
+// Extension is a DuckDB extension a source needs, and the SQL that
+// installs it.
+type Extension struct{ Name, Install string }
+
+// CheckORC requires the ORC extension.
 func (d *Duck) CheckORC(ctx context.Context) error {
-	if _, err := d.Run(ctx, Session{Threads: 1, Memory: 256 << 20}, "LOAD orc;\nSELECT 1;\n"); err != nil {
-		if ctx.Err() != nil {
-			return context.Cause(ctx)
+	return d.Require(ctx, "an ORC inventory", Extension{"orc", "INSTALL orc FROM community"})
+}
+
+// Require loads each extension once, refusing with what to do when one is
+// not installed, and adds them to Setup; what is what needs them.
+func (d *Duck) Require(ctx context.Context, what string, exts ...Extension) error {
+	for _, e := range exts {
+		load := "LOAD " + e.Name + ";\n"
+		if _, err := d.Run(ctx, Session{Threads: 1, Memory: 256 << 20}, load+"SELECT 1;\n"); err != nil {
+			if ctx.Err() != nil {
+				return context.Cause(ctx)
+			}
+			return fmt.Errorf("%s needs DuckDB's %s extension (%s -c \"%s\"): %w", what, e.Name, d.Path, e.Install, err)
 		}
-		return fmt.Errorf("an ORC inventory needs DuckDB's orc extension (%s -c \"INSTALL orc FROM community\"): %w", d.Path, err)
+		d.Setup += load
 	}
-	d.orc = true
 	return nil
 }
 
