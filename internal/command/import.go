@@ -17,6 +17,7 @@ import (
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/gcsinsights"
 	"github.com/varveio/swath/internal/importer/s3inventory"
 	"github.com/varveio/swath/internal/importer/s3metadata"
 	"github.com/varveio/swath/internal/registry"
@@ -24,7 +25,7 @@ import (
 
 // importKinds are swath import's kinds, in the order its help lists
 // them: swath import KIND SOURCE runs the kind whose Name is KIND.
-var importKinds = []importer.Kind{s3inventory.Kind, s3metadata.Kind}
+var importKinds = []importer.Kind{s3inventory.Kind, s3metadata.Kind, gcsinsights.Kind}
 
 // importHelp is swath import's own help text before its kinds.
 var importHelp = commandHelp{usage: []string{"import KIND SOURCE -o OUT [OPTIONS]"},

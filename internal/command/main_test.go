@@ -162,7 +162,9 @@ func TestShowImported(t *testing.T) {
 		`{"kind": "s3-inventory"}`: "an S3 Inventory report",
 		`{"kind": "s3-metadata", "snapshot_id": "6033001714555662479", "snapshot_committed_at": "2026-12-01T03:04:05Z"}`: "an S3 Metadata inventory table, snapshot 6033001714555662479 committed " + localTime(at),
 		`{"kind": "s3-metadata"}`: "an S3 Metadata inventory table",
-		`{"kind": "tape"}`:        `a source of kind "tape"`,
+		`{"kind": "gcs-insights", "dataset": "my_insights", "snapshot_time": "2026-12-01T03:04:05Z"}`: "a GCS Storage Insights dataset, snapshot of " + localTime(at),
+		`{"kind": "gcs-insights"}`: "a GCS Storage Insights dataset",
+		`{"kind": "tape"}`:         `a source of kind "tape"`,
 	} {
 		m := dataset.Manifest{Coverage: dataset.Coverage{Complete: true}, Origin: json.RawMessage(origin)}
 		var out bytes.Buffer

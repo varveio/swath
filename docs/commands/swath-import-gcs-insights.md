@@ -1,0 +1,192 @@
+# swath import gcs-insights
+
+`swath import gcs-insights` converts one bucket's rows of a Google Cloud Storage Insights dataset into a Swath
+dataset of the bucket, without listing the bucket. Experimental: its flags and output may change.
+
+## Synopsis
+
+<!-- synopsis:begin -->
+```text
+swath import gcs-insights SOURCE -o OUT [OPTIONS]
+```
+<!-- synopsis:end -->
+
+## Description
+
+With Storage Intelligence, Cloud Storage can keep a Storage Insights dataset: snapshots of the metadata of many
+buckets' objects, read through a linked BigQuery dataset. `swath import gcs-insights` queries the latest snapshot
+of one bucket and writes the dataset a listing of the bucket would: the live objects (schema
+`swath/gcs-objects/v1`), or with `--all-versions` live and noncurrent generations
+(`swath/gcs-generations/v1`), sorted by key, with a `cuts.txt` that `swath list --seed-from` takes. The output and
+the options every kind shares are described with [`swath import`](swath-import.md).
+
+## How current the dataset is
+
+The snapshot is usually one to two days old. The dataset is the bucket as the snapshot has it, and the manifest
+records the snapshot's time under `origin`, not a listing time.
+
+## Source
+
+SOURCE is `bq://PROJECT.DATASET`, the linked BigQuery dataset, and `--bucket NAME` the bucket. The view
+`object_attributes_latest_snapshot_view` is read. A bucket the dataset does not cover fails the import; one it
+covers and has no object of gives an empty dataset, by the view `bucket_attributes_latest_snapshot_view`.
+
+## Cost
+
+BigQuery bills an on-demand query by the bytes of the columns it scans, not by the rows it returns, so do
+not count on `--prefix` to make an import cheaper. The import runs two queries: a small one that finds the snapshot and counts the
+bucket's rows, and one that selects the columns the dataset keeps. It never reads object metadata or contexts,
+which are most of the view's bytes.
+
+`--max-bytes-billed` caps the two together, 20 GiB unless you set it. BigQuery refuses a query whose
+estimate passes the cap before it runs, and the import fails; the estimate can be more than the query would bill. The report gives `bytes_billed`, in all and for each query.
+
+## Credentials
+
+The credentials are those of `--gcs-credentials-file` or Application Default Credentials, as `swath list` takes
+them for `gs://`. They need the right to run BigQuery jobs in the billing project (`bigquery.jobs.create`, as in
+BigQuery Job User) and to read the linked dataset (as BigQuery Data Viewer can). They need no access to the bucket.
+The jobs run in SOURCE's project unless `--billing-project` names another.
+
+## What the dataset holds
+
+- The columns of the listing schema hold what `swath list` writes: `md5` and `crc32c` in base64, times to the
+  microsecond.
+- `content_encoding`, `component_count`, `encryption_type`, `storage_class_changed_at`, `custom_time`,
+  `event_based_hold`, `temporary_hold` and `retention_expiration_time` are extra columns after the schema's;
+  readers that check the schema ignore them.
+- With `--all-versions` a name's generations ascend, as a listing has them, and the live one is last (`is_latest`).
+- Soft-deleted objects are never included. The report counts them, and without `--all-versions` the noncurrent
+  generations too.
+- Object metadata, contexts and the view's other columns are not read. The report names them in
+  `dropped_columns`.
+- `--prefix PREFIX` keeps only the names that start with PREFIX, and the manifest records it as the scope.
+- A row without a name, a generation or a size, a checksum that does not parse, two live generations of a name,
+  two snapshot times, a row of another bucket or rows out of order fail the import.
+
+## Limits
+
+- BigQuery sorts the rows. For a very large bucket it can refuse to (`resourcesExceeded`), or to return the result
+  (`responseTooLarge`). The import then fails, saying that the bucket is too large for the ordered read. There is no
+  unsorted fallback yet: import by `--prefix`, or list the bucket.
+- The pages of the result are read one after another, so `--workers` speeds only the encoding.
+- An interrupted import does not cancel its BigQuery job, and starts over when it is run again.
+- If the snapshot is replaced between the two queries, the import fails; run it again.
+
+## Options
+
+<!-- flags:begin -->
+### Output
+
+- <a id="option-output"></a>[`-o, --output PATH`](#option-output)\
+  the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)
+
+- <a id="option-overwrite"></a>[`--overwrite`](#option-overwrite)\
+  replace a previous dataset in a local -o
+
+- <a id="option-prefix"></a>[`--prefix PREFIX`](#option-prefix)\
+  only the keys under PREFIX (default: everything the source holds)
+
+  A name prefix (logs/): the dataset holds the names that start with it, and the manifest records it as the scope. Do not count on it to lower what BigQuery bills.
+
+### GCS Storage Insights
+
+- <a id="option-all-versions"></a>[`--all-versions`](#option-all-versions)\
+  live and noncurrent generations (gcs-generations/v1), not the live objects
+
+  Soft-deleted generations are left out with it too.
+
+- <a id="option-billing-project"></a>[`--billing-project NAME`](#option-billing-project)\
+  run the BigQuery jobs in this project, which pays (default: SOURCE's)
+
+- <a id="option-bucket"></a>[`--bucket NAME`](#option-bucket)\
+  the bucket to import (required)
+
+  Its name alone, without gs://. A Storage Insights dataset can cover many buckets; a Swath dataset holds one.
+
+- <a id="option-endpoint-url"></a>[`--endpoint-url URL`](#option-endpoint-url)\
+  the BigQuery API's base URL, in place of Google's
+
+  Such as a private endpoint's: https://HOST/bigquery/v2/. It is sent the credentials' token.
+
+- <a id="option-gcs-credentials-file"></a>[`--gcs-credentials-file FILE`](#option-gcs-credentials-file)\
+  a service-account or authorized-user JSON file (default: ADC)
+
+  Without it, Application Default Credentials.
+
+- <a id="option-location"></a>[`--location NAME`](#option-location)\
+  the dataset's BigQuery location (default: BigQuery finds it)
+
+- <a id="option-max-bytes-billed"></a>[`--max-bytes-billed SIZE`](#option-max-bytes-billed)\
+  fail rather than have BigQuery bill more bytes than this (default `20GiB`)
+
+  It caps the import's queries together. BigQuery refuses a query whose estimate passes it before running it.
+
+### Output store
+
+- <a id="option-output-azure-sas-token"></a>[`--output-azure-sas-token TOKEN`](#option-output-azure-sas-token)\
+  a shared access signature for an Azure -o
+
+- <a id="option-output-endpoint-url"></a>[`--output-endpoint-url URL`](#option-output-endpoint-url)\
+  the endpoint of a bucket -o (default: the provider's)
+
+- <a id="option-output-gcs-credentials-file"></a>[`--output-gcs-credentials-file FILE`](#option-output-gcs-credentials-file)\
+  credentials for a GCS -o (default: Application Default Credentials)
+
+- <a id="option-output-s3-profile"></a>[`--output-s3-profile NAME`](#option-output-s3-profile)\
+  the shared config profile an S3 -o takes credentials (and region) from
+
+- <a id="option-output-s3-region"></a>[`--output-s3-region NAME`](#option-output-s3-region)\
+  the region of an S3 -o
+
+### Performance
+
+- <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
+  the encoded size a part is cut at (default `64MiB`)
+
+- <a id="option-scratch"></a>[`--scratch DIR`](#option-scratch)\
+  where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
+
+- <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
+  goroutines reading, sorting and encoding at once (default: one per CPU)
+
+### Reporting
+
+- <a id="option-report"></a>[`--report FILE`](#option-report)\
+  write the import's JSON report to FILE (- for stdout)
+
+<!-- flags:end -->
+
+`swath import gcs-insights` also takes `-v`, `-q`, `--color` and `--log-format` ([swath(1)](swath.md#options)).
+
+## Examples
+
+A bucket's live objects, then a listing of the bucket that starts from the dataset's `cuts.txt`:
+
+<!-- import-bucket:begin -->
+```sh
+swath import gcs-insights bq://my-project.my_insights --bucket logs -o logs-inventory
+swath list gs://logs --seed-from logs-inventory -o logs-listing
+```
+<!-- import-bucket:end -->
+
+Live and noncurrent generations, with a report:
+
+<!-- import-generations:begin -->
+```sh
+swath import gcs-insights bq://my-project.my_insights --bucket logs -o logs-versions --all-versions --report import.json
+```
+<!-- import-generations:end -->
+
+Billed to another project, at most 5 GiB:
+
+<!-- import-billing:begin -->
+```sh
+swath import gcs-insights bq://my-project.my_insights --bucket logs -o logs-inventory --billing-project analytics --max-bytes-billed 5GiB
+```
+<!-- import-billing:end -->
+
+## See also
+
+[`swath import`](swath-import.md#exit-status) (exit status), [`swath list`](swath-list.md),
+[`swath show`](swath-show.md), [The Swath dataset format](../dataset.md)

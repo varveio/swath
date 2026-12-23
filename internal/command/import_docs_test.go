@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/importer/gcsinsights"
 	"github.com/varveio/swath/internal/importer/s3metadata"
 	"github.com/varveio/swath/internal/shapes"
 )
@@ -90,6 +91,28 @@ func TestDocsImportMetadata(t *testing.T) {
 	}
 	if len(keys) != 11 {
 		t.Fatalf("%d keys, want 11", len(keys))
+	}
+}
+
+// The kind page's examples read a dataset in BigQuery; the first runs on a
+// fake one, with the flags that reach it, the others are compared with the
+// commands they describe.
+func TestDocsImportInsights(t *testing.T) {
+	const page = "commands/swath-import-gcs-insights.md"
+	docBlock(t, page, "import-bucket", "sh", gcsinsights.Kind.Help.Examples[0]+"\n"+
+		"swath list gs://logs --seed-from logs-inventory -o logs-listing\n")
+	docBlock(t, page, "import-generations", "sh", gcsinsights.Kind.Help.Examples[1]+"\n")
+	docBlock(t, page, "import-billing", "sh", "swath import gcs-insights bq://my-project.my_insights --bucket logs -o logs-inventory --billing-project analytics --max-bytes-billed 5GiB\n")
+
+	s := insightsServer(t, "a", "b")
+	t.Chdir(t.TempDir())
+	docImport(t, gcsinsights.Kind.Help.Examples[0]+" --endpoint-url "+s.Endpoint()+" --gcs-credentials-file "+s.CredentialsFile())
+	keys, err := shapes.DatasetKeys("logs-inventory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"a", "b"}; !slices.Equal(keys, want) {
+		t.Fatalf("saved keys %q, want %q", keys, want)
 	}
 }
 

@@ -198,11 +198,11 @@ func TestImportKindRequired(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"import"}, "swath import takes a kind: s3-inventory or s3-metadata"},
-		{[]string{"import", "-o", out, "s3-inventory", src}, "swath import takes a kind: s3-inventory or s3-metadata"},
-		{[]string{"import", "s3_inventory", src, "-o", out}, `unknown kind "s3_inventory": swath import takes s3-inventory or s3-metadata`},
-		{[]string{"import", src, "-o", out}, fmt.Sprintf("unknown kind %q: swath import takes s3-inventory or s3-metadata", src)},
-		{[]string{"import", "s3://user:secret@bkt/manifest.json", "-o", out}, "swath import takes s3-inventory or s3-metadata"},
+		{[]string{"import"}, "swath import takes a kind: s3-inventory, s3-metadata or gcs-insights"},
+		{[]string{"import", "-o", out, "s3-inventory", src}, "swath import takes a kind: s3-inventory, s3-metadata or gcs-insights"},
+		{[]string{"import", "s3_inventory", src, "-o", out}, `unknown kind "s3_inventory": swath import takes s3-inventory, s3-metadata or gcs-insights`},
+		{[]string{"import", src, "-o", out}, fmt.Sprintf("unknown kind %q: swath import takes s3-inventory, s3-metadata or gcs-insights", src)},
+		{[]string{"import", "s3://user:secret@bkt/manifest.json", "-o", out}, "swath import takes s3-inventory, s3-metadata or gcs-insights"},
 	} {
 		err := dispatch(context.Background(), c.args, &bytes.Buffer{})
 		var u usageError
@@ -306,7 +306,7 @@ func TestImportHelp(t *testing.T) {
 		if !strings.HasPrefix(h, "Usage: swath import KIND SOURCE -o OUT [OPTIONS]\n") {
 			t.Errorf("%q: usage\n%s", args, h)
 		}
-		if !strings.Contains(h, "\nKinds:\n  s3-inventory  an AWS S3 Inventory report (CSV, Parquet or ORC)\n  s3-metadata   an AWS S3 Metadata live inventory table\n") {
+		if !strings.Contains(h, "\nKinds:\n  s3-inventory  an AWS S3 Inventory report (CSV, Parquet or ORC)\n  s3-metadata   an AWS S3 Metadata live inventory table\n  gcs-insights  a bucket in a GCS Storage Insights dataset (experimental)\n") {
 			t.Errorf("%q: the kinds are not listed\n%s", args, h)
 		}
 		if got := slices.Sorted(slices.Values(helpFlags(h))); !slices.Equal(got, shared) {
@@ -343,20 +343,23 @@ func TestImportKinds(t *testing.T) {
 	for _, k := range importKinds {
 		names = append(names, k.Name)
 	}
-	if want := []string{"s3-inventory", "s3-metadata"}; !slices.Equal(names, want) {
+	if want := []string{"s3-inventory", "s3-metadata", "gcs-insights"}; !slices.Equal(names, want) {
 		t.Fatalf("kinds %q, want %q", names, want)
 	}
-	if reader.OriginS3Inventory != "s3-inventory" || reader.OriginS3Metadata != "s3-metadata" {
-		t.Fatalf("reader's origin kinds %q, %q", reader.OriginS3Inventory, reader.OriginS3Metadata)
+	if reader.OriginS3Inventory != "s3-inventory" || reader.OriginS3Metadata != "s3-metadata" || reader.OriginGCSInsights != "gcs-insights" {
+		t.Fatalf("reader's origin kinds %q, %q, %q", reader.OriginS3Inventory, reader.OriginS3Metadata, reader.OriginGCSInsights)
 	}
 	captureStderr(t)
 	sources := map[string][]string{
 		"s3-inventory": {csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)},
 	}
 	check := func(t *testing.T, k importer.Kind) {
-		if k.Name == "s3-metadata" {
+		switch k.Name {
+		case "s3-metadata":
 			table, bin := metadataTable(t)
 			sources[k.Name] = []string{table, "--duckdb", bin}
+		case "gcs-insights":
+			sources[k.Name] = insightsArgs(insightsServer(t, "a", "b"))
 		}
 		out := filepath.Join(t.TempDir(), "ds")
 		var stdout bytes.Buffer

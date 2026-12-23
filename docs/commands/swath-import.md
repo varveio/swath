@@ -28,6 +28,7 @@ file names the KIND in its `kind` member too.
 |---|---|---|
 | `s3-inventory` | an AWS S3 Inventory report's `manifest.json` or its directory, local or `s3://BUCKET/PATH` | [`swath import s3-inventory`](swath-import-s3-inventory.md) |
 | `s3-metadata` | the bucket an AWS S3 Metadata live inventory table is of (`s3://BUCKET`), or a local copy of the table's directory | [`swath import s3-metadata`](swath-import-s3-metadata.md) |
+| `gcs-insights` | the linked BigQuery dataset of a GCS Storage Insights dataset, `bq://PROJECT.DATASET`, with `--bucket` | [`swath import gcs-insights`](swath-import-gcs-insights.md) |
 
 ## Destinations
 
@@ -89,12 +90,14 @@ Every kind takes these; each kind's page lists them with its own.
 
 ## Examples
 
-An S3 Inventory report on local disk, and a bucket's S3 Metadata inventory table:
+An S3 Inventory report on local disk, a bucket's S3 Metadata inventory table, and a bucket in a GCS Storage Insights
+dataset:
 
 <!-- import-kinds:begin -->
 ```sh
 swath import s3-inventory ./inventory/manifest.json -o bucket-inventory
 swath import s3-metadata s3://logs -o logs-inventory
+swath import gcs-insights bq://my-project.my_insights --bucket logs -o logs-inventory
 ```
 <!-- import-kinds:end -->
 
@@ -115,4 +118,5 @@ written exits 1 though the dataset is committed.
 
 [`swath import s3-inventory`](swath-import-s3-inventory.md),
 [`swath import s3-metadata`](swath-import-s3-metadata.md),
+[`swath import gcs-insights`](swath-import-gcs-insights.md),
 [`swath list`](swath-list.md), [`swath show`](swath-show.md), [The Swath dataset format](../dataset.md)

@@ -449,6 +449,39 @@ _swath_import_s3-metadata() {
         '1:source:_swath_import_s3-metadata_source'
 }
 
+_swath_import_gcs-insights_source() {
+    _alternative 'schemes:scheme:compadd -S "" -- bq://' 'files:file:_files'
+}
+
+_swath_import_gcs-insights() {
+    _arguments \
+        '--all-versions[live and noncurrent generations (gcs-generations/v1), not the live objects]' \
+        '--billing-project=[run the BigQuery jobs in this project, which pays (default: SOURCE'\''s)]:NAME: ' \
+        '--bucket=[the bucket to import (required)]:NAME: ' \
+        '--color=[color progress, closing lines, the help and du'\''s view]:value:(auto always never)' \
+        '--endpoint-url=[the BigQuery API'\''s base URL, in place of Google'\''s]:URL: ' \
+        '--gcs-credentials-file=[a service-account or authorized-user JSON file (default: ADC)]:FILE:_files' \
+        '--location=[the dataset'\''s BigQuery location (default: BigQuery finds it)]:NAME: ' \
+        '--log-format=[stderr as text, or json: one JSON object per line]:value:(text json)' \
+        '--max-bytes-billed=[fail rather than have BigQuery bill more bytes than this]:SIZE: ' \
+        '(-o --output)'{-o+,--output=}'[the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)]:PATH:_files' \
+        '--output-azure-sas-token=[a shared access signature for an Azure -o]:TOKEN: ' \
+        '--output-endpoint-url=[the endpoint of a bucket -o (default: the provider'\''s)]:URL: ' \
+        '--output-gcs-credentials-file=[credentials for a GCS -o (default: Application Default Credentials)]:FILE:_files' \
+        '--output-s3-profile=[the shared config profile an S3 -o takes credentials (and region) from]:NAME: ' \
+        '--output-s3-region=[the region of an S3 -o]:NAME: ' \
+        '--overwrite[replace a previous dataset in a local -o]' \
+        '--part-size=[the encoded size a part is cut at]:SIZE: ' \
+        '--prefix=[only the keys under PREFIX (default: everything the source holds)]:PREFIX: ' \
+        '(-q --quiet)'{-q,--quiet}'[no warnings, no automatic progress or closing lines (-qq: no errors)]' \
+        '--report=[write the import'\''s JSON report to FILE (- for stdout)]:FILE:_files' \
+        '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
+        '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
+        '(-j --workers)'{-j+,--workers=}'[goroutines reading, sorting and encoding at once (default: one per CPU)]:N: ' \
+        '(-h --help)'{-h,--help}'[print help]' \
+        '1:source:_swath_import_gcs-insights_source'
+}
+
 _swath_diag() {
     local context state state_descr line
     typeset -A opt_args
@@ -467,11 +500,12 @@ _swath_import() {
     typeset -A opt_args
     _arguments -C \
         '(-h --help)'{-h,--help}'[print help]' \
-        '1:command:(s3-inventory s3-metadata)' \
+        '1:command:(s3-inventory s3-metadata gcs-insights)' \
         '*::arg:->args'
     case $line[1] in
     s3-inventory) _swath_import_s3-inventory;;
     s3-metadata) _swath_import_s3-metadata;;
+    gcs-insights) _swath_import_gcs-insights;;
     esac
 }
 

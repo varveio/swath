@@ -38,6 +38,11 @@ Notable changes per release. The human summary of the current release is in the
   One snapshot is read (the current one, or `--snapshot ID`), and the manifest records it under `origin`; the table
   follows the bucket usually within an hour. It needs the `duckdb` command line with its `iceberg` extension, and
   `httpfs` and `aws` for `s3://BUCKET`.
+- `swath import gcs-insights` (experimental) converts one bucket's rows of a Google Cloud Storage Insights dataset, read
+  from its linked BigQuery dataset (`bq://PROJECT.DATASET`, with `--bucket`), into a dataset of the bucket's live objects,
+  or with `--all-versions` of its live and noncurrent generations, without listing the bucket. BigQuery bills the bytes
+  its queries scan; `--max-bytes-billed` (20 GiB) caps them. The manifest's `origin` records the snapshot
+  (`reader.OriginGCSInsights`).
 
 ### Fixed
 
