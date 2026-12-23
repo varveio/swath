@@ -79,7 +79,7 @@ func TestForeignProviderFlagsRefused(t *testing.T) {
 		}
 	}
 	for _, root := range []string{"s3://bucket", "gs://bucket", "az://acct/c"} {
-		if _, _, err := parseList([]string{root, "--endpoint-url", "http://127.0.0.1:1", "--request-timeout", "5s", "--anonymous", "--request-rate", "10"}, io.Discard, command{}); err != nil {
+		if _, _, err := parseList(context.Background(), []string{root, "--endpoint-url", "http://127.0.0.1:1", "--request-timeout", "5s", "--anonymous", "--request-rate", "10"}, io.Discard, command{}); err != nil {
 			t.Errorf("%s with the shared flags: %v", root, err)
 		}
 	}

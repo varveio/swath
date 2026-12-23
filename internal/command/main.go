@@ -477,7 +477,7 @@ func noArguments(what, arg string) error {
 // (registry.Redact). A shorthand keeps its scheme, as the root it stands for
 // (registry.Canonical) would name another store without its flags.
 func shownWord(word string) string {
-	if len(registry.Shorthand(word)) > 0 {
+	if _, _, ok := registry.Shorthand(word); ok {
 		return registry.RedactPlace(word)
 	}
 	return registry.Redact(word)
@@ -710,22 +710,29 @@ func providerOperational() []string {
 }
 
 // setShorthand sets the flags a shorthand SOURCE stands for
-// (registry.Shorthand: t3://BUCKET is s3://BUCKET at Tigris's endpoint), and
-// records them, so that a report shows and a resume replays the service in
-// full. A flag given is kept, but for --endpoint-url, which the scheme
-// already names.
-func setShorthand(f *pflag.FlagSet, p *parsed, root string) error {
-	for _, fl := range registry.Shorthand(root) {
+// (registry.Factory.ShorthandFlags: t3://BUCKET is s3://BUCKET at Tigris's
+// endpoint) and that were not given, and records them, so that a report
+// shows and a resume replays the service in full. sources are the providers'
+// parsed options.
+func setShorthand(ctx context.Context, f *pflag.FlagSet, p *parsed, root string, sources map[string]any) error {
+	pf, lowered, ok := registry.Shorthand(root)
+	if !ok {
+		return nil
+	}
+	flags, err := pf.ShorthandFlags(ctx, lowered, sources[pf.Scheme])
+	switch {
+	case errors.Is(err, source.ErrUnsupported):
+		return usageError{err}
+	case err != nil:
+		return err
+	}
+	for _, fl := range flags {
 		other, negated := strings.CutPrefix(fl.Name, "no-")
-		switch {
-		case fl.Name == "endpoint-url" && f.Changed(fl.Name):
-			scheme, _, _ := strings.Cut(root, "://")
-			return fmt.Errorf("%s:// names its own endpoint (%s): with --endpoint-url, give %s", scheme, fl.Value, registry.Redact(root))
-		case f.Changed(fl.Name) || negated && f.Changed(other):
+		if f.Changed(fl.Name) || negated && f.Changed(other) {
 			continue
 		}
 		if err := f.Set(fl.Name, fl.Value); err != nil {
-			return err
+			return usageError{err}
 		}
 		arg := "--" + fl.Name
 		if fl.Value != "true" {
@@ -905,8 +912,9 @@ var errShortHelp = errors.New("-h is help; sizes are already human-readable in t
 
 // parseList resolves a list command line: its options and SOURCE, with
 // the usage refusals (a help request prints the usage to stdout), each
-// followed by the command's See line.
-func parseList(args []string, stdout io.Writer, cmd command) (o options, root string, err error) {
+// followed by the command's See line. A shorthand SOURCE may ask its service
+// for what it stands for (setShorthand), under ctx.
+func parseList(ctx context.Context, args []string, stdout io.Writer, cmd command) (o options, root string, err error) {
 	defer func() {
 		var u usageError
 		if sh := (seeHelp{}); errors.As(err, &u) && !errors.As(err, &sh) {
@@ -961,8 +969,8 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 		return o, "", seeHelp{usageError{fmt.Errorf("unexpected argument %q", registry.Redact(p.operands[1]))}, cmd.name()}
 	}
 	if cmd.held() == nil {
-		if err := setShorthand(f, &p, p.operands[0]); err != nil {
-			return o, "", usageError{err}
+		if err := setShorthand(ctx, f, &p, p.operands[0], o.sources); err != nil {
+			return o, "", err
 		}
 		root = registry.Canonical(p.operands[0])
 		o.argv = commandLine(cmd.name(), p, root)
@@ -1077,7 +1085,7 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 	if att == nil {
 		att = newAttempt()
 	}
-	o, root, err := parseList(args, stdout, cmd)
+	o, root, err := parseList(ctx, args, stdout, cmd)
 	if o.fromDataset != "" && cmd.du && o.parsed {
 		if err != nil {
 			return err // refused before any report: --from-dataset takes no --report

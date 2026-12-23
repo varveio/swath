@@ -72,11 +72,15 @@ type Factory struct {
 	// one; Canonical tries it.
 	FromURL func(root string) (string, bool)
 	// Shorthand, if set, returns the provider's root for one that names a
-	// service by its scheme (t3://BUCKET is Tigris's), the flags that the
-	// scheme stands for, and whether root is one. Canonical gives the root
-	// alone; the command sets the flags (Shorthand), as if they were typed,
-	// so what a run records names the service in full.
-	Shorthand func(root string) (string, []FlagValue, bool)
+	// service by its scheme (t3://BUCKET is Tigris's), and whether root is
+	// one. The root alone does not name the service: ShorthandFlags does.
+	Shorthand func(root string) (string, bool)
+	// ShorthandFlags returns the flags that a Shorthand root's scheme stands
+	// for beside options, the parsed value of Flags. The command sets those
+	// not given, as if they were typed, so what a run records names the
+	// service in full. It may ask the service (ctx); a command line that
+	// cannot stand is source.ErrUnsupported.
+	ShorthandFlags func(ctx context.Context, root string, options any) ([]FlagValue, error)
 	// Schemes are the schemes Shorthand takes, for shell completion.
 	Schemes []string
 	// Suggest, if set, returns the provider's root for a source it does not
@@ -143,22 +147,23 @@ type Factory struct {
 // FlagValue is a flag (Name, without dashes) and the value given to it.
 type FlagValue struct{ Name, Value string }
 
-// Shorthand is the flags root's scheme stands for (Factory.Shorthand);
-// none for a root that is no shorthand.
-func Shorthand(root string) []FlagValue {
-	_, flags, _ := shorthand(lowerScheme(root))
-	return flags
+// Shorthand returns the provider whose Shorthand root is, as it takes it
+// (its scheme in lower case); false for a root that is none.
+func Shorthand(root string) (f Factory, lowered string, ok bool) {
+	lowered = lowerScheme(root)
+	f, _, ok = shorthand(lowered)
+	return f, lowered, ok
 }
 
-func shorthand(root string) (string, []FlagValue, bool) {
+func shorthand(root string) (Factory, string, bool) {
 	for _, f := range Factories() {
 		if f.Shorthand != nil {
-			if r, flags, ok := f.Shorthand(root); ok {
-				return r, flags, true
+			if r, ok := f.Shorthand(root); ok {
+				return f, r, true
 			}
 		}
 	}
-	return root, nil, false
+	return Factory{}, root, false
 }
 
 // lowerScheme is root with its scheme, if any, in lower case.
@@ -630,7 +635,7 @@ func Factories() []Factory {
 // (Shorthand); any other root as given.
 func Canonical(root string) string {
 	root = lowerScheme(root)
-	if r, _, ok := shorthand(root); ok {
+	if _, r, ok := shorthand(root); ok {
 		return r
 	}
 	for _, f := range Factories() {

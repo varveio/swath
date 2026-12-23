@@ -742,7 +742,7 @@ func TestDuSaveHintStore(t *testing.T) {
 		{[]string{".", "--allocated", "--allocated=false", "--apparent-size", "--count-links=1"}, "swath list . -o DIR", " --apparent-size --count-links"},
 		{[]string{".", "--allocated", "--count-links"}, "swath list . -o DIR", " --allocated --count-links"},
 	} {
-		o, root, err := parseList(c.args, io.Discard, command{du: true})
+		o, root, err := parseList(context.Background(), c.args, io.Discard, command{du: true})
 		if err != nil {
 			t.Fatalf("%q: %v", c.args, err)
 		}

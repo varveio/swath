@@ -248,7 +248,7 @@ func TestSidePathsOutsideLocalSource(t *testing.T) {
 	for _, src := range []string{"s3://bucket/prefix", "gs://bucket/prefix", "az://account/container/prefix", "vercel://store_test/prefix"} {
 		t.Run(src, func(t *testing.T) {
 			report := filepath.Join(t.TempDir(), "report.json")
-			o, _, err := parseList([]string{src, "--report", report}, io.Discard, command{})
+			o, _, err := parseList(context.Background(), []string{src, "--report", report}, io.Discard, command{})
 			if err != nil || o.report != resolvePath(report) || len(o.localSources) != 0 {
 				t.Fatalf("remote source with local report: %v, report %q, local sources %q", err, o.report, o.localSources)
 			}

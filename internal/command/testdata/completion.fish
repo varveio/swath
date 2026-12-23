@@ -161,13 +161,13 @@ complete -c swath -n '__swath_cmd "import s3-inventory"' -l mode -x -a 'auto str
 complete -c swath -n '__swath_cmd "import s3-inventory"' -l prefix -x -d 'only the keys under PREFIX (default: everything the source holds)'
 complete -c swath -n '__swath_cmd "import s3-inventory"' -l scratch -r -a '(__fish_complete_directories)' -d 'where temporary files go (default: in the output\'s workspace, or the system\'s for a bucket -o)'
 
-complete -c swath -n '__swath_cmd "list"' -a 'az:// gs:// s3:// t3:// tigris:// vercel://'
+complete -c swath -n '__swath_cmd "list"' -a 'az:// b2:// gs:// r2:// s3:// t3:// tigris:// vercel://'
 complete -c swath -n '__swath_cmd "list"' -F
-complete -c swath -n '__swath_cmd "du"' -a 'az:// gs:// s3:// t3:// tigris:// vercel://'
+complete -c swath -n '__swath_cmd "du"' -a 'az:// b2:// gs:// r2:// s3:// t3:// tigris:// vercel://'
 complete -c swath -n '__swath_cmd "du"' -F
-complete -c swath -n '__swath_cmd "diag list"' -a 'az:// gs:// s3:// t3:// tigris:// vercel://'
+complete -c swath -n '__swath_cmd "diag list"' -a 'az:// b2:// gs:// r2:// s3:// t3:// tigris:// vercel://'
 complete -c swath -n '__swath_cmd "diag list"' -F
-complete -c swath -n '__swath_cmd "diag count"' -a 'az:// gs:// s3:// t3:// tigris:// vercel://'
+complete -c swath -n '__swath_cmd "diag count"' -a 'az:// b2:// gs:// r2:// s3:// t3:// tigris:// vercel://'
 complete -c swath -n '__swath_cmd "diag count"' -F
 complete -c swath -n '__swath_cmd "resume"' -a '(__fish_complete_directories)'
 complete -c swath -n '__swath_cmd "show"' -a '(__fish_complete_directories)'

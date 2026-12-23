@@ -34,7 +34,8 @@ tokens. Detectable omissions stop the run (exit 1, cause `protocol` or `omitted_
 
 ## Cloudflare R2
 
-Use `https://ACCOUNT_ID.r2.cloudflarestorage.com` and region `auto`. By default,
+With `CLOUDFLARE_ACCOUNT_ID` set, use `r2://BUCKET[/PREFIX]`. For a jurisdiction's
+bucket, add `--endpoint-url https://ACCOUNT_ID.eu.r2.cloudflarestorage.com`. By default,
 R2 stores canonically equivalent spellings of a name as one object. R2's listing order differs
 from byte order. Swath announces its folder walk on stderr. End the prefix in `/`: a partial
 prefix or a folder with both Unicode spellings can stop with `protocol`, naming the folder.
@@ -58,14 +59,13 @@ Where most folder names have one, a resume can cost about a fresh listing's requ
 
 ## Backblaze B2
 
-Use `https://s3.REGION.backblazeb2.com` and its region. Current objects use key ranges.
+Use `b2://BUCKET[/PREFIX]`. Without `--s3-region`, Swath sends Backblaze your
+application key and secret to find the region. Current objects use key ranges.
 Swath reorders B2's version and delete-marker entries and clears a spurious latest marker on
 continuation. A same-key version and delete marker in one millisecond stop the listing
 with an invalid-page error.
 B2 refuses its own continuation after a 1,024-byte key; Swath continues from a shorter bound, or
-stops if over a page of keys share it.
-Version listings matched B2's native listing row for row
-(110,931 entries, 2026-12-23, `us-east-005`).
+stops if over a page share it.
 [B2 findings](../measurements/s3-b2.md) · [How Swath adapts](../internals/providers/s3.md#s3-compatible-stores).
 
 ## Wasabi

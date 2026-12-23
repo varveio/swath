@@ -9,6 +9,11 @@ Notable changes per release. The human summary of the current release is in the
 
 - `t3://BUCKET[/PREFIX]` (or `tigris://`) lists a bucket on Tigris: `s3://` with Tigris's endpoint, region and addressing,
   which the report and a resume record in full. Amazon's keys are refused at a Tigris endpoint before any request.
+- `b2://BUCKET[/PREFIX]` lists a bucket on Backblaze B2 without its endpoint: from `--s3-region`, else a B2 endpoint the
+  environment or the profile gives, else the one Backblaze's `b2_authorize_account` names for the key. That request
+  carries the key's secret, so only a key of the form of Backblaze's is sent, and never with `--no-verify-ssl`.
+- `r2://BUCKET[/PREFIX]` lists a bucket on Cloudflare R2: at an R2 endpoint the flag, the environment or the profile
+  gives, else the one of the account `CLOUDFLARE_ACCOUNT_ID` names.
 - The `endpoint_url` of the shared-configuration profile in use (`--s3-profile`, `AWS_PROFILE`, else `default`), or of its
   `services` section, is the S3 source's endpoint when neither `--endpoint-url` nor an endpoint variable gives one, as in
   the AWS CLI. It was ignored, and such a profile listed Amazon S3. `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true`, or where

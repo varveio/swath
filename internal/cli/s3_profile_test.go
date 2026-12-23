@@ -131,10 +131,9 @@ func TestS3EndpointFromProfile(t *testing.T) {
 	}
 }
 
-// TestTigrisShorthand: t3://BUCKET, as Tigris's own command line writes it
-// (or tigris://), is the bucket's s3:// root, and stands for the flags that
-// reach it; any other scheme stands for none.
-func TestTigrisShorthand(t *testing.T) {
+// TestS3Shorthand: a bucket given by its store's own scheme is its s3:// root;
+// any other root is as given.
+func TestS3Shorthand(t *testing.T) {
 	for _, c := range []struct {
 		root, want string
 		short      bool
@@ -142,16 +141,17 @@ func TestTigrisShorthand(t *testing.T) {
 		{"t3://bkt/logs/", "s3://bkt/logs/", true},
 		{"T3://bkt", "s3://bkt", true},
 		{"tigris://bkt/A", "s3://bkt/A", true},
+		{"b2://bkt/logs/", "s3://bkt/logs/", true},
+		{"R2://bkt", "s3://bkt", true},
 		{"s3://bkt/t3://x", "s3://bkt/t3://x", false},
-		{"r2://bkt", "r2://bkt", false},
 		{"t3/bkt", "t3/bkt", false},
+		{"b2:bkt", "b2:bkt", false},
 	} {
 		if got := registry.Canonical(c.root); got != c.want {
 			t.Errorf("Canonical(%q) = %q, want %q", c.root, got, c.want)
 		}
-		flags := registry.Shorthand(c.root)
-		if (len(flags) > 0) != c.short || c.short && flags[0] != (registry.FlagValue{Name: "endpoint-url", Value: "https://t3.storage.dev"}) {
-			t.Errorf("Shorthand(%q) = %v", c.root, flags)
+		if _, _, ok := registry.Shorthand(c.root); ok != c.short {
+			t.Errorf("Shorthand(%q) = %v", c.root, ok)
 		}
 	}
 }
