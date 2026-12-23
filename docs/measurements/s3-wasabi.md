@@ -7,7 +7,7 @@ Does Wasabi list a bucket the way AWS does, and does Swath need anything special
 `swath-s3check run --costly`, built from `d04f47ff57c2`, ran all 26 checks: 23 conformed, two deviated and one differed. Runs of `10b6a03467c8` the same day in `us-east-1` and `eu-central-1` gave the same outcomes. [The matrix row](../sources/s3-compatible.md#wasabi)
 
 - **Folders.** A delimited listing from a start-after inside a folder returned that folder again when keys followed the bound in it. A continuation token did not. A delimited versions listing from a key marker did the same. Swath sends such requests only where it already drops folders at or below the bound, so its listings were unaffected.
-- **Page size.** `max-keys` over 1,000 was honored: 1,500 returned 1,001 keys of a 1,001-key fixture, and 200,000 returned all 124,467 keys of a prefix at once. AWS returns at most 1,000. Swath asks for 1,000. Larger pages took 85 to 105 µs a key, against 113 to 195 µs at 1,000, and one page cannot be split among workers.
+- **Page size.** `max-keys` over 1,000 was honored: 1,500 returned 1,001 keys of a 1,001-key fixture, and 200,000 returned all 124,467 keys of a prefix at once. AWS returns at most 1,000. Swath asks for at most 1,000. Larger pages took 85 to 105 µs a key, against 113 to 195 µs at 1,000, and one page cannot be split among workers.
 
 Differs from AWS: Wasabi stored a key holding NUL.
 

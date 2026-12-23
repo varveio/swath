@@ -11,7 +11,8 @@ Notable changes per release. The human summary of the current release is in the
   which the report and a resume record in full. Amazon's keys are refused at a Tigris endpoint before any request.
 - The `endpoint_url` of the shared-configuration profile in use (`--s3-profile`, `AWS_PROFILE`, else `default`), or of its
   `services` section, is the S3 source's endpoint when neither `--endpoint-url` nor an endpoint variable gives one, as in
-  the AWS CLI. It was ignored, and such a profile listed Amazon S3. `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true` keeps that.
+  the AWS CLI. It was ignored, and such a profile listed Amazon S3. `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true`, or the
+  profile's `ignore_configured_endpoint_urls`, keeps that.
 - `refresh.ReadPatch` and `refresh.ApplyPatch` (experimental) make the snapshot `refresh.Prepare` makes in two halves, for a
   source read on another machine than the one that keeps the listing: `ReadPatch` lists the prefix against the base
   snapshot's manifest, writes the parts of its rows into a directory of its own, and returns a `Patch` that encodes as
@@ -45,7 +46,8 @@ Notable changes per release. The human summary of the current release is in the
 - An aborted multipart upload whose parts a store then reports as `NoSuchKey` (DigitalOcean Spaces), not `NoSuchUpload`,
   counts as gone. The upload's error used to add that the abort was not confirmed.
 - On Backblaze B2, `--s3-listing tree` and a library page (`source.Source.Page`) go on past a page that ends on a key of
-  1,024 bytes. They stopped with B2's 400 `InvalidRequest`. Key-range listings, the default there, already went on.
+  1,024 bytes. They stopped with B2's 400 `InvalidRequest`. Key-range listings, the default there, already went on. All
+  still stop with an invalid page where more than a page of keys share the longest start bound B2 takes.
 - A redirect from a store's regional `--endpoint-url` to another region (301 `PermanentRedirect`, as Wasabi answers) now
   says to give that region's `--endpoint-url`. The message named only `--s3-region`, which cannot help there.
 - `swath-s3check`'s `token-resume` plants keys holding `%`, `+` and a space, so that a store that encodes or decodes a

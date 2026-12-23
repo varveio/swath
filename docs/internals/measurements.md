@@ -231,6 +231,15 @@ exact. ListObjectVersions pages of 1,000 entries took 1.2 to 1.9 s there and 0.1
 Pages of 100 from a `key-marker` at 0, 25, 50 and 90% of 120,920 keys took 106, 112, 104 and 105 ms, ListObjectsV2
 from `start-after` 82, 87, 78 and 76 ms.
 
+Later that day `swath` of `d04f47ff` listed a versions history of 100,000 entries on the versioned bucket (25,000 keys
+PUT once, 25,000 PUT twice and deleted) exactly and in order at 1, 8, 64 and 256 workers (170.1, 30.2, 7.5 and 6.2 s;
+111, 151, 231 and 314 requests). One-at-a-time pages of 1,000 entries from a `key-marker` at 0, 25, 50 and 90% took
+1.5 to 2.1 s over the one-version keys and 1.2 to 1.4 s over the others; ListObjectsV2 over the one-version keys 0.14
+to 0.2 s. So versioning, not old versions, is what costs there. ListObjectsV2 pages of 1,000, 2,000, 5,000, 10,000 and
+50,000 keys took, at best of three, 113 to 195, 105, 83 to 100, 88 to 94 and 98 to 106 µs a key. Three runs that wrote
+104 parts to a bucket, killed with SIGKILL after 11, 27 and 61 objects, resumed to the exact 124,467 keys; each left
+one part it could not prove its own (`orphans_unproven`).
+
 **DigitalOcean Spaces, 2026-12-23.** Not in `s3check-local.yml`: a hosted service. From a Linux host behind an HTTPS proxy,
 `0.6.1-0.20261223133741-d04f47ff57c2`, started 13:41 UTC, against `nyc3.digitaloceanspaces.com` (no `Server` header) with two
 scratch buckets, one with versioning on: conforms 21, deviates 5 (all stops: `prefix-invalid-utf8`, `token-resume`, the three
@@ -245,15 +254,6 @@ stopped on three, named with `+`, `%20` and an undecodable `%`, and with `--no-s
 `list_object_versions` each left out 11,716 of the 124,460 keys without an error, and `list_objects_v2` stopped at 87,003. Pages of 100 at 0, 25, 50 and 90% of 122,924 keys took
 64, 73, 63 and 75 ms from a `key-marker`, and 60, 76, 73 and 80 ms with ListObjectsV2 from `start-after`.
 The fixed build listed all seven exactly with `--all-versions` at 1 and 64 workers, against the service.
-
-Later that day `swath` of `d04f47ff` listed a versions history of 100,000 entries on the versioned bucket (25,000 keys
-PUT once, 25,000 PUT twice and deleted) exactly and in order at 1, 8, 64 and 256 workers (170.1, 30.2, 7.5 and 6.2 s;
-111, 151, 231 and 314 requests). One-at-a-time pages of 1,000 entries from a `key-marker` at 0, 25, 50 and 90% took
-1.5 to 2.1 s over the one-version keys and 1.2 to 1.4 s over the others; ListObjectsV2 over the one-version keys 0.14
-to 0.2 s. So versioning, not old versions, is what costs there. ListObjectsV2 pages of 1,000, 2,000, 5,000, 10,000 and
-50,000 keys took, at best of three, 113 to 195, 105, 83 to 100, 88 to 94 and 98 to 106 µs a key. Three runs that wrote
-104 parts to a bucket, killed with SIGKILL after 11, 27 and 61 objects, resumed to the exact 124,467 keys; each left
-one part it could not prove its own (`orphans_unproven`).
 
 ## S3-compatible store conformance (`swath-s3check`, 2026-11-29)
 

@@ -18,7 +18,7 @@ Swath reads these answers and resumes from the right key. The AWS SDK for Go and
 
 This is not in the checker's catalog. AWS documents that `NextKeyMarker` is encoded under `encoding-type=url`, and boto3 decodes it. Spaces sends it unencoded, and ListObjects' `NextMarker` as well. A key holding `%41` then reads as `A`, and the next page starts too far on.
 
-With keys `k%41`, `k0`, `k5` and `kB` at one key a page, boto3's `list_objects` and `list_object_versions` returned only `k%41` and `kB`. Over 124,460 keys each left out 11,716, with no error. `list_objects_v2` returned all four, and is the call to use. Swath uses ListObjectsV2 for current objects, and with `--all-versions` compares the marker with the page's last key before it decodes anything.
+With keys `k%41`, `k0`, `k5` and `kB` at one key a page, boto3's `list_objects` and `list_object_versions` returned only `k%41` and `kB`. Over 124,460 keys each left out 11,716, with no error. `list_objects_v2` returned all four and skipped nothing, so it is the safer call, but over the larger set it stopped with an error at 87,003 keys, on a token holding a control character. Swath uses ListObjectsV2 for current objects and reads such a token. With `--all-versions` it compares the marker, both decoded and as sent, with the page's last entry and continues from that entry.
 
 ## Outside the catalog
 

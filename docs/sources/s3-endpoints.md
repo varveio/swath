@@ -16,8 +16,9 @@ swath list s3://bkt/logs/ --endpoint-url "$ENDPOINT" --s3-region "$REGION" -o in
 <!-- endpoint-prefix:end -->
 
 **Routing.** Without the flag, Swath checks `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL`, then the
-profile's `endpoint_url`, its `services` section first, unless `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true`.
-With region, keys and `endpoint_url` in a profile, `--s3-profile NAME` is enough. Custom endpoints default to path-style
+profile's `endpoint_url`, its `services` section first, unless `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true`
+(or the profile's `ignore_configured_endpoint_urls`).
+Custom endpoints default to path-style
 (`https://host/BUCKET`). Choose `--no-s3-path-style` for virtual-host addressing or
 `--s3-path-style` to use paths on AWS. Requests use SigV4 for the selected region.
 
@@ -58,11 +59,12 @@ Where most folder names have one, a resume can cost about a fresh listing's requ
 
 Use `https://s3.REGION.backblazeb2.com` and its region. Current objects use key ranges.
 Swath reorders B2's version and delete-marker entries and clears a spurious latest marker on
-continuation. A same-key version and delete marker in the same millisecond cannot be ordered, and
-the listing stops with an invalid-page error.
-B2 refuses its own continuation after a 1,024-byte key; Swath continues from a shorter bound.
-Version listings matched B2's native listing row for row, including latest flags and delete
-markers (110,931 entries, measured 2026-12-23 on `us-east-005`).
+continuation. A same-key version and delete marker in one millisecond stop the listing
+with an invalid-page error.
+B2 refuses its own continuation after a 1,024-byte key; Swath continues from a shorter bound, or
+stops if over a page of keys share it.
+Version listings matched B2's native listing row for row
+(110,931 entries, 2026-12-23, `us-east-005`).
 [B2 findings](../measurements/s3-b2.md) · [How Swath adapts](../internals/providers/s3.md#s3-compatible-stores).
 
 ## Wasabi
@@ -78,8 +80,8 @@ Use `https://REGION.digitaloceanspaces.com` and no compatibility flag.
 
 ## Tigris
 
-`t3://BUCKET[/PREFIX]` is `s3://` at Tigris's endpoint, `https://t3.storage.dev`, region `auto`. Amazon's
-keys are refused there before any request.
+`t3://BUCKET[/PREFIX]` is `s3://` at `https://t3.storage.dev`, by default in region `auto`. Amazon's
+keys are refused there.
 
 ## MinIO
 
