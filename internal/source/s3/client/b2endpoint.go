@@ -29,7 +29,8 @@ var b2KeyID = regexp.MustCompile(`^[0-9a-f]{25}$`)
 // credentials belong to: an account is in one region, which B2's S3 API does
 // not tell. Unlike a signed request, this one carries the secret. So it is
 // sent only for a key that looks like Backblaze's, to a verified server, and
-// follows no redirect.
+// follows no redirect. cfg.Retry admits and repeats its attempts, 4 unless it
+// gives a number.
 func B2Endpoint(ctx context.Context, cfg Config) (string, error) {
 	cfg.defaults()
 	if cfg.Trust.NoVerify {
@@ -56,7 +57,11 @@ func B2Endpoint(ctx context.Context, cfg Config) (string, error) {
 	}
 
 	hc := objhttp.Pool(1, cfg.HTTPClient, trust, nil)[0]
-	m := objhttp.NewMeter(objhttp.Retry{MaxAttempts: 4})
+	r := cfg.Retry
+	if r.MaxAttempts <= 0 {
+		r.MaxAttempts = 4
+	}
+	m := objhttp.NewMeter(r)
 	endpoint, err := objhttp.Do(ctx, m.Retry, &m.Tally, func(ctx context.Context) (string, error) {
 		actx, cancel := context.WithTimeout(ctx, cfg.RequestTimeout)
 		defer cancel()

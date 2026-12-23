@@ -11,6 +11,7 @@ import (
 
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3/client"
 )
 
@@ -43,7 +44,7 @@ func tigrisFlags(_ context.Context, o *s3Flagged) ([]registry.FlagValue, error) 
 
 // b2Flags gives the endpoint of the bucket's region at Backblaze B2: the one
 // of --s3-region, else the one configured, else the one Backblaze names for
-// the key.
+// the key, asked at --request-rate.
 func b2Flags(ctx context.Context, o *s3Flagged) ([]registry.FlagValue, error) {
 	if o.store.Endpoint == "" && o.Region != "" {
 		endpoint := source.BackblazeEndpoint(o.Region)
@@ -54,7 +55,11 @@ func b2Flags(ctx context.Context, o *s3Flagged) ([]registry.FlagValue, error) {
 	}
 	endpoint, err := o.endpointAt(ctx, "b2:// needs a Backblaze B2 endpoint", func(e string) bool { return source.BackblazeRegion(e) != "" })
 	if err == nil && endpoint == "" {
-		endpoint, err = client.B2Endpoint(ctx, client.Config{Profile: o.Profile, Anonymous: o.store.Anonymous || o.BearerCommand != "",
+		var retry objhttp.Retry
+		if o.common != nil {
+			retry.Rate = objhttp.NewRate(o.common.Admission.RequestRate)
+		}
+		endpoint, err = client.B2Endpoint(ctx, client.Config{Retry: retry, Profile: o.Profile, Anonymous: o.store.Anonymous || o.BearerCommand != "",
 			RequestTimeout: o.store.Timeout, Trust: o.store.Trust})
 	}
 	if err != nil {
