@@ -68,6 +68,9 @@ func connectionArgs(opts *ListOptions) ([]string, error) {
 		text("gcs-billing-project", c.UserProject)
 		on("anonymous", c.Anonymous)
 	case "az":
+		if strings.Contains(opts.Source, "?") {
+			return nil, errors.New("Connection: the source address has a query, which may hold a SAS; source.Open takes its credentials from the environment")
+		}
 		text("endpoint-url", c.Endpoint)
 		on("azure-refuse-hns", c.AzureRefuseHNS)
 		on("azure-assume-flat", c.AzureAssumeFlat)
@@ -88,7 +91,8 @@ func connectionArgs(opts *ListOptions) ([]string, error) {
 }
 
 // connectionFields names the fields of opts that are set and say what
-// Connection says.
+// Connection says, or would reach the store in a way source.Open cannot:
+// with a credential of their own, or without checking its certificate.
 func connectionFields(opts *ListOptions) []string {
 	var set []string
 	for _, f := range []struct {
@@ -98,8 +102,11 @@ func connectionFields(opts *ListOptions) []string {
 		{"Anonymous", opts.Anonymous},
 		{"EndpointURL", opts.EndpointURL != ""},
 		{"CABundle", opts.CABundle != ""},
+		{"NoVerifySSL", opts.NoVerifySSL},
 		{"Workers", opts.Workers != 0 && opts.Connection.MaxRequests != 0},
+		{"NoAdaptiveLimit", opts.NoAdaptiveLimit && opts.Connection.MaxRequests != 0},
 		{"RequestRate", opts.RequestRate != 0},
+		{"AzureSASToken", opts.AzureSASToken != ""},
 		{"AzureAssumeFlat", opts.AzureAssumeFlat},
 		{"AzureRefuseHNS", opts.AzureRefuseHNS},
 		{"GCSCredentialsFile", opts.GCSCredentialsFile != ""},
@@ -111,6 +118,8 @@ func connectionFields(opts *ListOptions) []string {
 		{"S3FIPS", opts.S3FIPS != nil},
 		{"S3DualStack", opts.S3DualStack != nil},
 		{"S3Compat", opts.S3Compat != ""},
+		{"S3BearerTokenCommand", opts.S3BearerTokenCommand != ""},
+		{"S3BearerTokenRefreshInterval", opts.S3BearerTokenRefreshInterval != 0},
 	} {
 		if f.set {
 			set = append(set, f.name)

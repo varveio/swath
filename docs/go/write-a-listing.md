@@ -10,7 +10,8 @@ Set exactly one of `ListOptions.Source` and `Root`. For a path or object-store a
 
 To list a bucket the way your program already reads it live, set `ListOptions.Connection` to the same `source.Options` you give `source.Open`, in place of the endpoint, region, credential and request-limit fields. Each option means what it means there, so both reach the same store. `List` returns `command.ErrUsage` where it could not keep to that:
 
-- beside a `ListOptions` field that says the same thing;
+- beside a `ListOptions` field that says the same thing, gives a credential of its own (`S3BearerTokenCommand`, `AzureSASToken`) or sets `NoVerifySSL`;
+- with a query in an `az://` address, which could hold a SAS;
 - with a `CredentialsFile` for S3 (set `AWS_SHARED_CREDENTIALS_FILE`, or give a `Profile`);
 - for S3 without an `Endpoint` while `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` is set. A listing reads those variables and `source.Open` does not. Give the endpoint, or set `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true`.
 

@@ -42,11 +42,13 @@ type ListOptions struct {
 	// option another provider owns is ignored. Unlike the fields below, an
 	// option left at its zero value is not taken from the environment
 	// where source.Open does not take it: S3's path style, FIPS and
-	// dual-stack are off. MaxRequests is the listing's Workers.
+	// dual-stack are off. MaxRequests, when set, is the listing's Workers;
+	// at zero a listing keeps its own workers and adaptive limit.
 	//
 	// The run is refused (ErrUsage) rather than reach the store otherwise
 	// than source.Open would: beside a field below that says the same
-	// thing, with an S3 CredentialsFile, which a listing cannot be given,
+	// thing, gives a credential of its own or sets NoVerifySSL, with a
+	// query in an az:// address, with an S3 CredentialsFile, which a listing cannot be given,
 	// and for S3 without an Endpoint while AWS_ENDPOINT_URL_S3 or
 	// AWS_ENDPOINT_URL is set, which a listing reads and source.Open does
 	// not (AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true turns that off). The

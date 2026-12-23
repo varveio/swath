@@ -152,7 +152,7 @@ func (l *Live) hierarchical(ctx context.Context) (bool, error) {
 		return true, nil
 	}
 
-	hns, _, busy, _, err := l.namespace(ctx)
+	hns, _, busy, rejected, err := l.namespace(ctx)
 	if err == nil {
 		ns := nsFlat
 		if hns {
@@ -164,15 +164,53 @@ func (l *Live) hierarchical(ctx context.Context) (bool, error) {
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
-	if errors.As(err, new(*objhttp.CredentialError)) || errors.Is(err, source.ErrUnreachable) || busy || (!l.unsigned && refused(err)) {
+	if errors.As(err, new(*objhttp.CredentialError)) || errors.Is(err, source.ErrUnreachable) || busy || rejected {
 		return false, objhttp.Classed(err)
 	}
 	if l.assumeFlat {
-		l.ns.Store(nsFlat)
-		return false, nil
+		// As admission does, a listing may show what the account did not
+		// tell, before flatness is assumed.
+		hns, err := l.listsDirectories(ctx)
+		if err != nil {
+			return false, err
+		}
+		ns := nsFlat
+		if hns {
+			ns = nsHierarchical
+		}
+		l.ns.Store(ns)
+		return hns, nil
+	}
+	if !l.unsigned && refused(err) {
+		return false, objhttp.Classed(err)
 	}
 	return false, fmt.Errorf("%w: Azure Blob container %q: a blob's metadata marks it a directory (hdi_isfolder), and the account's namespace cannot be read to tell whether it is one: %w",
 		listing.ErrUnsupported, l.container, err)
+}
+
+// listsDirectories reports whether a listing of the container shows the
+// resource type only a hierarchical namespace's entries carry
+// (provider.probeNamespace). It sends no more once its client's retries
+// are exhausted; that failure keeps its class.
+func (l *Live) listsDirectories(ctx context.Context) (bool, error) {
+	in := &client.ListInput{Container: l.container, Delimiter: "/", MaxResults: 1, Tree: true}
+	seen := keyrange.NewTokenWindow("")
+	for {
+		out, err := l.client.List(ctx, in)
+		if err != nil {
+			return false, failure(ctx, err)
+		}
+		if len(out.Items) > 0 {
+			return out.Items[0].Hierarchical, nil
+		}
+		if out.NextMarker == "" {
+			return false, nil
+		}
+		if !seen.Add(out.NextMarker) {
+			return false, fmt.Errorf("%w: the namespace listing repeats an empty continuation marker", listing.ErrInvalidPage)
+		}
+		in.Marker = out.NextMarker
+	}
 }
 
 // marked reports whether items hold a blob marked as a directory in a

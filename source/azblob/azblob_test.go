@@ -711,3 +711,65 @@ func TestListObserverOmitsProviderText(t *testing.T) {
 		})
 	}
 }
+
+// TestAssumeFlatAsksTheListing: with AzureAssumeFlat, a container whose
+// account calls do not tell its namespace, or are denied to a signed
+// caller, is read as hierarchical where its listing shows directories'
+// resource type, and as flat where it does not.
+func TestAssumeFlatAsksTheListing(t *testing.T) {
+	denied := func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if q := r.URL.Query(); q.Get("restype") == "account" && q.Get("comp") == "properties" {
+				w.Header().Set("x-ms-error-code", "AuthorizationPermissionMismatch")
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			h.ServeHTTP(w, r)
+		})
+	}
+	silent := func(h http.Handler) http.Handler { return namespace("", new(atomic.Int32), h) }
+	marked := directory("report")
+	flat := azblobtest.Handler(azblobtest.NewEntryStore([]client.Item{marked, {Name: "report/x", Size: 1}}), account, container)
+	// A hierarchical namespace lists a directory as the blob that stands for
+	// it and as its prefix, which carries the resource type.
+	tree := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		items := []client.Item{{Name: "report", Dir: true, Hierarchical: true}}
+		if r.URL.Query().Get("maxresults") != "1" {
+			items = append([]client.Item{marked}, items...)
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		fmt.Fprint(w, azblobtest.ListXML(&client.ListOutput{Items: items}))
+	})
+	for _, c := range []struct {
+		name    string
+		handler http.Handler
+		signed  bool
+		want    []string
+	}{
+		{"flat, not told", silent(flat), false, []string{"report", "report/"}},
+		{"flat, denied to a signed caller", denied(flat), true, []string{"report", "report/"}},
+		{"hierarchical, not told", silent(tree), false, []string{"report/"}},
+		{"hierarchical, denied to a signed caller", denied(tree), true, []string{"report/"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			noCredentials(t)
+			if c.signed {
+				t.Setenv("AZURE_STORAGE_KEY", "c2VjcmV0")
+			}
+			src, err := source.Open(context.Background(), "az://"+account+"/"+container,
+				source.Options{Endpoint: serve(t, c.handler), Anonymous: !c.signed, AzureAssumeFlat: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer src.Close()
+			p, err := src.Page(context.Background(), listing.PageRequest{Limit: 10})
+			var got []string
+			for _, e := range p.Entries {
+				got = append(got, string(e.Key))
+			}
+			if err != nil || !slices.Equal(got, c.want) {
+				t.Fatalf("%q, %v; want %q", got, err, c.want)
+			}
+		})
+	}
+}
