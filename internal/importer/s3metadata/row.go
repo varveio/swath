@@ -231,6 +231,9 @@ func selectSQL(from string, cols []column, prefix string) string {
 // sequence_number, compared as bytes, as more recent within a key.
 const within = "encode(sequence_number) DESC"
 
+// versionID is a row's version ID as check puts it.
+const versionID = "coalesce(nullif(version_id, ''), 'null')"
+
 // check refuses a row no import can hold, and puts it as the dataset
 // holds it: a delete marker without a size, ETag, storage class or
 // checksum (the table gives it an empty object's), a null version ID (an

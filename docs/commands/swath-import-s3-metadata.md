@@ -72,9 +72,10 @@ to the table in S3 Tables.
 - Object tags, user metadata and any column Swath does not know are dropped, and named in the report's
   `dropped_columns`.
 - `--prefix PREFIX` keeps only the keys that start with PREFIX, and the manifest records it as the scope.
-- A row without a sequence number, two rows of a key with the same one, a row of another bucket, an empty key or
-  one over 1,024 bytes fails the import. So does a row the snapshot has without its fields, which AWS can write
-  for a version that was gone before it was described: a later snapshot may not have it.
+- A row without a sequence number, two rows of a key with the same one or, with `--all-versions`, with the same
+  version ID, a row of another bucket, an empty key or one over 1,024 bytes fails the import. So does a row the
+  snapshot has without its fields, which AWS can write for a version that was gone before it was described: a
+  later snapshot may not have it.
 - The manifest records the bucket as the source (the whole bucket, or `--prefix`), and the table and snapshot
   under `origin`.
 - A table without a snapshot gives an empty dataset.

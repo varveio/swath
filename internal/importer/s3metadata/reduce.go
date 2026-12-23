@@ -28,14 +28,18 @@ type Counts struct {
 	RowsEmitted         int64 `json:"rows_emitted"`
 }
 
-// check refuses counts that lose or repeat a row.
-func (c Counts) check(versions bool) error {
+// check refuses counts that lose or repeat a row, or that are not of the
+// rows read back from the sorted files and those written to the parts.
+func (c Counts) check(versions bool, read, written int64) error {
 	want := c.RowsEmitted
 	if !versions {
 		want += c.NoncurrentSuppressed + c.LatestDeleteMarkers
 	}
-	if c.RowsRead != want {
+	switch {
+	case c.RowsRead != want:
 		return &dataset.InvariantError{Reason: fmt.Sprintf("%d rows read, %d accounted for: %+v", c.RowsRead, want, c)}
+	case c.RowsRead != read || c.RowsEmitted != written:
+		return &dataset.InvariantError{Reason: fmt.Sprintf("%d rows read back, %d written: %+v", read, written, c)}
 	}
 	return nil
 }

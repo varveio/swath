@@ -74,20 +74,29 @@ func TestReduce(t *testing.T) {
 	for size := 1; size <= len(rows); size++ {
 		batches := slices.Collect(slices.Chunk(slices.Clone(rows), size))
 		got, n, err := reduceAll(false, batches...)
-		if want := []string{"a/3*", "c/1*"}; err != nil || !slices.Equal(got, want) || n != (Counts{RowsRead: 8, NoncurrentSuppressed: 4, LatestDeleteMarkers: 2, RowsEmitted: 2}) || n.check(false) != nil {
+		if want := []string{"a/3*", "c/1*"}; err != nil || !slices.Equal(got, want) || n != (Counts{RowsRead: 8, NoncurrentSuppressed: 4, LatestDeleteMarkers: 2, RowsEmitted: 2}) || n.check(false, 8, 2) != nil {
 			t.Errorf("reads of %d: current %q, %+v, %v; want %q", size, got, n, err, want)
 		}
 		batches = slices.Collect(slices.Chunk(slices.Clone(rows), size))
 		got, n, err = reduceAll(true, batches...)
-		if err != nil || !slices.Equal(got, all) || n != (Counts{RowsRead: 8, LatestDeleteMarkers: 2, RowsEmitted: 8}) || n.check(true) != nil {
+		if err != nil || !slices.Equal(got, all) || n != (Counts{RowsRead: 8, LatestDeleteMarkers: 2, RowsEmitted: 8}) || n.check(true, 8, 8) != nil {
 			t.Errorf("reads of %d: versions %q, %+v, %v; want %q", size, got, n, err, all)
 		}
 	}
 	if got, _, err := reduceAll(false, []Row{marker("a", "1", "1")}); err != nil || len(got) != 0 {
 		t.Errorf("a marker alone: %q, %v", got, err)
 	}
-	if err := (Counts{RowsRead: 3, RowsEmitted: 1, NoncurrentSuppressed: 1}).check(false); !errors.As(err, new(*dataset.InvariantError)) {
-		t.Errorf("a row lost: %v", err)
+	for name, c := range map[string]struct {
+		n             Counts
+		read, written int64
+	}{
+		"a row lost in the reducer": {Counts{RowsRead: 3, RowsEmitted: 1, NoncurrentSuppressed: 1}, 3, 1},
+		"a row lost before it":      {Counts{RowsRead: 2, RowsEmitted: 1, NoncurrentSuppressed: 1}, 3, 1},
+		"a row lost after it":       {Counts{RowsRead: 2, RowsEmitted: 1, NoncurrentSuppressed: 1}, 2, 0},
+	} {
+		if err := c.n.check(false, c.read, c.written); !errors.As(err, new(*dataset.InvariantError)) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 
@@ -214,6 +223,26 @@ func TestRowsRefused(t *testing.T) {
 				t.Errorf("%s, prefix %q: %v; want ErrMalformed: %s", name, prefix, err, c.want)
 			}
 			clean(t, out)
+		}
+	}
+}
+
+// TestRepeatedVersion: with versions, a version ID two of a key's rows have
+// fails the import, wherever they are among its rows, a null one being
+// "null"; for current objects the noncurrent rows are left out.
+func TestRepeatedVersion(t *testing.T) {
+	bin := importertest.DuckDB(t)
+	for rows, want := range map[string]string{
+		`VALUES ('a', '3', 'v1', false), ('a', '2', 'v2', false), ('a', '1', 'v1', false), ('b', '1', 'v2', false)`: "key a: v1 is listed twice",
+		`VALUES ('a', '3', NULL, false), ('a', '2', 'v2', false), ('a', '1', 'null', true)`:                         "key a: null is listed twice",
+	} {
+		out, _, err := importInto(t, Options{Source: "ignored", AllVersions: true, DuckDB: bin}, valuesTable(rows))
+		if !errors.Is(err, importer.ErrMalformed) || !strings.Contains(err.Error(), want) || dataset.Committed(out) {
+			t.Errorf("%v; want ErrMalformed: %s", err, want)
+		}
+		clean(t, out)
+		if _, _, err := importInto(t, Options{Source: "ignored", DuckDB: bin}, valuesTable(rows)); err != nil {
+			t.Errorf("current objects: %v", err)
 		}
 	}
 }

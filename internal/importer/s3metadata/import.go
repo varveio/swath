@@ -270,10 +270,15 @@ func (im *job) convert(ctx context.Context, work, scratch string) ([]*sorted.Run
 			r := &reducer{versions: im.opt.AllVersions, emit: emit, total: &im.total}
 			return sorted.Order[Object]{Add: r.add, Flush: r.flush}
 		}}
+	unique := ""
+	if im.opt.AllVersions { // a noncurrent version repeated is not in the current objects
+		unique = versionID
+	}
 	runs, st, err := enc.ByRange(ctx, sorted.Source[Object]{
 		Duck:   im.duck,
 		Select: selectSQL(im.from(), im.cols, im.opt.Prefix),
 		Within: []string{within},
+		Unique: unique,
 		Bytes:  im.pinned.bytes,
 		Open: func(path string) (sorted.File[Object], error) {
 			r, err := openStaged(path, im.table.bucket)
@@ -291,7 +296,13 @@ func (im *job) convert(ctx context.Context, work, scratch string) ([]*sorted.Run
 	if err != nil {
 		return nil, err
 	}
-	return runs, im.rep.Counts.check(im.opt.AllVersions)
+	var written int64
+	for _, r := range runs {
+		for _, p := range r.Parts {
+			written += p.Rows
+		}
+	}
+	return runs, im.rep.Counts.check(im.opt.AllVersions, st.RowsRead, written)
 }
 
 // meta is the manifest's description of the dataset: the bucket (or the

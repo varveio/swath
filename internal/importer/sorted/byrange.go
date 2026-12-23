@@ -89,6 +89,10 @@ type Source[P any] struct {
 	// Within are the SQL ORDER BY terms a key's rows are sorted by, after
 	// its bytes; none leaves their order to duckdb.
 	Within []string
+	// Unique, if set, is an SQL expression no two of a key's rows may have
+	// one value of: a repeat is importer.ErrMalformed. duckdb checks it as
+	// it sorts a range, spilling, so a key's rows are never held.
+	Unique string
 	// Bytes is the source's size, about: the key ranges are counted from
 	// it. 0 is not known.
 	Bytes int64
@@ -242,7 +246,12 @@ func sortRange[P any](ctx context.Context, src *Source[P], s importer.Session, b
 	out := filepath.Join(src.Scratch, fmt.Sprintf("sorted-%04d.parquet", b.id))
 	s.TempName = fmt.Sprintf("sort-%04d", b.id)
 	s.Local = len(b.spool) > 0
-	n, err := src.Duck.SortTo(ctx, s, b.rows, out, src.Within...)
+	rows := b.rows
+	if src.Unique != "" {
+		rows = fmt.Sprintf("SELECT * FROM (%s) QUALIFY CASE WHEN count(*) OVER (PARTITION BY key, %s) > 1 THEN %s ELSE true END",
+			rows, src.Unique, importer.Refuse("'key ' || left(key, 64) || ': ' || "+src.Unique+" || ' is listed twice'"))
+	}
+	n, err := src.Duck.SortTo(ctx, s, rows, out, src.Within...)
 	if err != nil {
 		return "", 0, fmt.Errorf("sort range %d: %w", b.id, err)
 	}
