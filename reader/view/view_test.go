@@ -294,6 +294,12 @@ func TestReportProvesNoAbsence(t *testing.T) {
 			if r, err := inv.Lookup(ctx, []byte(rows[0].key)); err != nil || r.State != listing.LookupPresent {
 				t.Errorf("a key it holds: %+v, %v", r, err)
 			}
+			if g, err := inv.Gaps(nil, true); err != nil || g.Unlocated || len(g.Unread) != 0 {
+				t.Errorf("gaps %+v, %v; want none: no read failed", g, err)
+			}
+			if known := inv.evidence().Unlocated != nil; known != (c.want == listing.LookupAbsent) {
+				t.Errorf("Evidence.Unlocated known: %t", known)
+			}
 		})
 	}
 }
