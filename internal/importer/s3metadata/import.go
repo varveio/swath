@@ -134,7 +134,7 @@ func run(ctx context.Context, opt Options, open func(context.Context, Options) (
 		return rep, importer.UsageError{Err: err}
 	}
 	dest := opt.Destination
-	if err := dest.Check(); err != nil {
+	if err := dest.Preflight(ctx, baseSchema(opt.AllVersions).ID); err != nil {
 		return rep, err
 	}
 	im := &job{opt: opt, rep: rep, workers: opt.Workers}

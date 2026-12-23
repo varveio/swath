@@ -162,14 +162,18 @@ func payloadHeap(o *Object) int64 {
 	return int64(len(o.Sequence) + len(o.VersionID) + len(o.ETag) + len(o.StorageClass) + len(o.ChecksumAlgorithm) + len(o.Encryption) + len(o.KMSKey))
 }
 
-// newSchema is the dataset's schema: s3-objects/v1, or s3-versions/v1 with
-// versions, then the extra columns the table has the columns of, whose
-// names it also returns.
-func newSchema(versions bool, has []column) (*schema.Schema[Object], []string) {
-	s := objectsSchema
+// baseSchema is s3-objects/v1, or s3-versions/v1 with versions.
+func baseSchema(versions bool) schema.Schema[Object] {
 	if versions {
-		s = versionsSchema
+		return versionsSchema
 	}
+	return objectsSchema
+}
+
+// newSchema is the dataset's schema: baseSchema's columns, then the extra
+// columns the table has the columns of, whose names it also returns.
+func newSchema(versions bool, has []column) (*schema.Schema[Object], []string) {
+	s := baseSchema(versions)
 	s.Columns = slices.Clone(s.Columns)
 	extra := []string{}
 	for _, x := range extraColumns {

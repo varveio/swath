@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,6 +25,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/importertest"
+	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/reader"
 )
 
@@ -469,6 +472,61 @@ func TestEmptyTable(t *testing.T) {
 	}
 	if _, _, err := importInto(t, Options{Source: dir, Snapshot: current, DuckDB: bin}, openSource); err == nil || !strings.Contains(err.Error(), "no snapshot "+current) {
 		t.Fatalf("%v", err)
+	}
+}
+
+// TestDestinationFirst: a destination the import cannot publish to is
+// refused before its source is opened, and left as it was; one with an
+// installation --overwrite finishes is not.
+func TestDestinationFirst(t *testing.T) {
+	opened := errors.New("the source was opened")
+	open := func(context.Context, Options) (*table, error) { return nil, opened }
+	at := func(d importer.Destination) Options {
+		return Options{Source: "ignored", Common: importer.Common{Destination: d}}
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := importInto(t, at(importer.Destination{Out: dir}), open); !errors.Is(err, dataset.ErrNotEmpty) {
+		t.Errorf("a directory that is not empty: %v", err)
+	}
+	over := at(importer.Destination{Out: dir, Overwrite: true})
+	if _, _, err := importInto(t, over, open); !errors.Is(err, dataset.ErrNotDataset) {
+		t.Errorf("--overwrite of what is no dataset: %v", err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 1 {
+		t.Errorf("the directory holds %v", left)
+	}
+	pending := filepath.Join(dataset.NextDir(dir), dataset.ManifestName)
+	if err := os.MkdirAll(filepath.Dir(pending), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pending, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := importInto(t, over, open); !errors.Is(err, opened) {
+		t.Errorf("an installation pending: %v", err)
+	}
+
+	for body, want := range map[string]string{"{}": "already holds a dataset", "": opened.Error()} {
+		var got []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = append(got, r.Method+" "+r.URL.Path)
+			w.Header().Set("ETag", `"m"`)
+			if body == "" {
+				w.WriteHeader(http.StatusNotFound)
+			}
+			fmt.Fprint(w, body)
+		}))
+		t.Cleanup(srv.Close)
+		t.Setenv("AWS_ACCESS_KEY_ID", "test")
+		t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+		_, _, err := importInto(t, at(importer.Destination{Out: "s3://out/ds", Remote: &inventory.RemoteOutput{Location: "s3://out/ds", Endpoint: srv.URL, Region: "us-east-1"}}), open)
+		if err == nil || !strings.Contains(err.Error(), want) || slices.ContainsFunc(got, func(r string) bool { return r != "GET /out/ds/manifest.json" }) {
+			t.Errorf("a bucket whose manifest is %q: %v, requests %q; want %s", body, err, got, want)
+		}
 	}
 }
 
