@@ -81,7 +81,9 @@ func TestResolve(t *testing.T) {
 	if got, want := tb.at(5), `c."b_logs""x"."inventory-2" AT (VERSION => 5)`; got != want {
 		t.Errorf("reads %s, want %s", got, want)
 	}
-	if want := `c."b_logs""x"."inventory-2"`; tb.catalog != want {
+	// A string literal: given the bare identifier, duckdb 2.0 prints a deprecation
+	// warning on stdout, ahead of the rows (seen on a live table).
+	if want := `'c."b_logs""x"."inventory-2"'`; tb.catalog != want {
 		t.Errorf("catalog %s, want %s", tb.catalog, want)
 	}
 }

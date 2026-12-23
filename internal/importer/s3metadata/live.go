@@ -91,7 +91,9 @@ func resolveTable(ctx context.Context, client *awss3.Client, bucket string) (*ta
 		}
 		return fmt.Sprintf("%s AT (VERSION => %d)", name, id)
 	}
-	t.catalog = name
+	// A string, not the identifier: duckdb warns on stdout, into the rows, when a table
+	// function is given an unquoted name.
+	t.catalog = importer.Quote(name)
 	return t, nil
 }
 
