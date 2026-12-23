@@ -36,7 +36,7 @@ covers and has no object of gives an empty dataset, by the view `bucket_attribut
 BigQuery bills an on-demand query by the bytes of the columns it scans, not by the rows it returns, so do not
 count on `--prefix` to make an import cheaper. The import runs two queries: a small one that finds the snapshot
 and counts the bucket's rows, and one that selects the columns the dataset keeps. It never reads object metadata
-or contexts, which are most of the view's bytes.
+or contexts, so they are not billed.
 
 `--max-bytes-billed` caps the two together, 20 GiB unless you set it: each query is given what the one before it
 left. BigQuery compares the cap with its upper estimate, made before the query runs, not with the bytes it bills in
@@ -127,7 +127,7 @@ The jobs run in SOURCE's project unless `--billing-project` names another.
 - <a id="option-max-bytes-billed"></a>[`--max-bytes-billed SIZE`](#option-max-bytes-billed)\
   fail rather than have BigQuery bill more bytes than this (default `20GiB`)
 
-  It caps the import's queries together. BigQuery compares it with its upper estimate of what a query will bill, not with the bill, and refuses a query whose estimate is higher before running it. The estimate can be many times the bill, so set this to at least the estimate; the refusal gives the number (N or higher required).
+  It caps the import's queries together, by BigQuery's estimate of each, which can be many times the bill.
 
 ### Output store
 

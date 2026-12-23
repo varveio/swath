@@ -56,14 +56,13 @@ type parameterValue struct {
 // answer is jobs.query's and jobs.getQueryResults': the first has no page
 // of rows until the query is done.
 type answer struct {
-	Kind         string        `json:"kind"`
-	JobReference *jobReference `json:"jobReference"`
-	Location     string        `json:"location"` // jobs.query's alone
-	JobComplete  bool          `json:"jobComplete"`
-	Schema       *tableSchema  `json:"schema"`
-	TotalRows    uint64        `json:"totalRows,string"`
-	Rows         []*tableRow   `json:"rows"`
-	PageToken    string        `json:"pageToken"`
+	JobReference jobReference `json:"jobReference"`
+	Location     string       `json:"location"` // jobs.query's alone
+	JobComplete  bool         `json:"jobComplete"`
+	Schema       tableSchema  `json:"schema"`
+	TotalRows    int64        `json:"totalRows,string"`
+	Rows         []tableRow   `json:"rows"`
+	PageToken    string       `json:"pageToken"`
 }
 
 type jobReference struct {
@@ -80,17 +79,15 @@ type tableSchema struct {
 
 // tableRow is a row's cells, each a string or nil.
 type tableRow struct {
-	F []*tableCell `json:"f"`
-}
-
-type tableCell struct {
-	V any `json:"v"`
+	F []struct {
+		V any `json:"v"`
+	} `json:"f"`
 }
 
 // jobAnswer is jobs.get's.
 type jobAnswer struct {
-	Statistics *struct {
-		Query *queryStatistics `json:"query"`
+	Statistics struct {
+		Query queryStatistics `json:"query"`
 	} `json:"statistics"`
 }
 
@@ -106,7 +103,7 @@ func (c *bq) jobsQuery(ctx context.Context, req *queryRequest) (*answer, error) 
 }
 
 // getQueryResults is the page of job's rows that token names, "" the first.
-func (c *bq) getQueryResults(ctx context.Context, job *jobReference, token string) (*answer, error) {
+func (c *bq) getQueryResults(ctx context.Context, job jobReference, token string) (*answer, error) {
 	q := url.Values{"location": {job.Location}, "formatOptions.useInt64Timestamp": {"true"}, "timeoutMs": {strconv.FormatInt(pollWait.Milliseconds(), 10)}}
 	if token != "" {
 		q.Set("pageToken", token)
@@ -115,7 +112,7 @@ func (c *bq) getQueryResults(ctx context.Context, job *jobReference, token strin
 }
 
 // jobsGet is job's state.
-func (c *bq) jobsGet(ctx context.Context, job *jobReference) (*jobAnswer, error) {
+func (c *bq) jobsGet(ctx context.Context, job jobReference) (*jobAnswer, error) {
 	return call[jobAnswer](ctx, c, http.MethodGet, []string{"projects", job.ProjectID, "jobs", job.JobID}, url.Values{"location": {job.Location}}, nil)
 }
 

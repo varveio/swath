@@ -138,10 +138,10 @@ func openBQ(ctx context.Context, opt *Options, project string) (*bq, error) {
 // result is a finished query's rows, read a page at a time.
 type result struct {
 	c     *bq
-	job   *jobReference
+	job   jobReference
 	rep   *QueryReport
 	total int64
-	rows  []*tableRow // the page read and not yet handed on
+	rows  []tableRow // the page read and not yet handed on
 	held  bool
 	next  string // the page after it; "" is none
 }
@@ -170,30 +170,23 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 	if err != nil {
 		return nil, c.explain(err)
 	}
-	if q.JobReference == nil || q.JobReference.JobID == "" {
-		return nil, errors.New("BigQuery's answer to a query names no job")
-	}
-	r := &result{c: c, job: q.JobReference, rep: rep, total: int64(q.TotalRows), rows: q.Rows, next: q.PageToken, held: true}
+	r := &result{c: c, job: q.JobReference, rep: rep, total: q.TotalRows, rows: q.Rows, next: q.PageToken, held: true}
 	r.job.Location = cmp.Or(r.job.Location, q.Location, c.location)
-	r.job.ProjectID = cmp.Or(r.job.ProjectID, c.project)
 	rep.JobID, rep.Location = r.job.JobID, r.job.Location
 	schema := q.Schema
 	for done := q.JobComplete; !done; {
 		rep.Polls++
-		p, err := r.fetch(ctx, "")
+		p, err := c.getQueryResults(ctx, r.job, "")
 		if err != nil {
 			return nil, c.explain(err)
 		}
 		done, schema = p.JobComplete, p.Schema
-		r.total, r.rows, r.next = int64(p.TotalRows), p.Rows, p.PageToken
+		r.total, r.rows, r.next = p.TotalRows, p.Rows, p.PageToken
 	}
 	// The job says what was billed, also when jobs.query did not wait for it.
 	job, err := c.jobsGet(ctx, r.job)
 	if err != nil {
 		return nil, fmt.Errorf("job %s: what it billed: %w", r.job.JobID, err)
-	}
-	if job.Statistics == nil || job.Statistics.Query == nil {
-		return nil, fmt.Errorf("job %s: BigQuery does not say what it billed", r.job.JobID)
 	}
 	s := job.Statistics.Query
 	rep.BytesProcessed, rep.BytesBilled, rep.CacheHit = s.TotalBytesProcessed, s.TotalBytesBilled, s.CacheHit
@@ -203,12 +196,10 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 
 // checkColumns refuses a result of other columns than were asked for: the
 // rows' values have no names.
-func checkColumns(s *tableSchema, want []string) error {
+func checkColumns(s tableSchema, want []string) error {
 	var got []string
-	if s != nil {
-		for _, f := range s.Fields {
-			got = append(got, f.Name)
-		}
+	for _, f := range s.Fields {
+		got = append(got, f.Name)
 	}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		return fmt.Errorf("BigQuery answered with columns %q, not %q", got, want)
@@ -216,18 +207,8 @@ func checkColumns(s *tableSchema, want []string) error {
 	return nil
 }
 
-// fetch reads the page token names, "" the first; the query may still be
-// running.
-func (r *result) fetch(ctx context.Context, token string) (*answer, error) {
-	p, err := r.c.getQueryResults(ctx, r.job, token)
-	if err == nil && p.Kind != "bigquery#getQueryResultsResponse" {
-		err = fmt.Errorf("job %s: an answer of kind %q, not a page of rows", r.job.JobID, p.Kind)
-	}
-	return p, err
-}
-
 // page is the next page's rows, which can be none; nil after the last.
-func (r *result) page(ctx context.Context) ([]*tableRow, error) {
+func (r *result) page(ctx context.Context) ([]tableRow, error) {
 	if !r.held {
 		if r.next == "" {
 			if r.rep.RowsRead != r.total {
@@ -235,13 +216,11 @@ func (r *result) page(ctx context.Context) ([]*tableRow, error) {
 			}
 			return nil, nil
 		}
-		p, err := r.fetch(ctx, r.next)
+		p, err := r.c.getQueryResults(ctx, r.job, r.next)
 		switch {
 		case err != nil:
 			return nil, fmt.Errorf("page %d of job %s: %w", r.rep.PagesRead+1, r.job.JobID, r.c.explain(err))
-		case !p.JobComplete:
-			return nil, fmt.Errorf("page %d of job %s: the finished query is running again", r.rep.PagesRead+1, r.job.JobID)
-		case p.PageToken == r.next:
+		case p.PageToken == r.next: // it would be read for ever
 			return nil, fmt.Errorf("page %d of job %s: it is its own next page", r.rep.PagesRead+1, r.job.JobID)
 		}
 		r.rows, r.next = p.Rows, p.PageToken
@@ -251,21 +230,9 @@ func (r *result) page(ctx context.Context) ([]*tableRow, error) {
 	r.rep.PagesRead++
 	r.rep.RowsRead += int64(len(out))
 	if out == nil {
-		out = []*tableRow{}
+		out = []tableRow{}
 	}
 	return out, nil
-}
-
-// all is every row of a small result.
-func (r *result) all(ctx context.Context) ([]*tableRow, error) {
-	var out []*tableRow
-	for {
-		p, err := r.page(ctx)
-		if err != nil || p == nil {
-			return out, err
-		}
-		out = append(out, p...)
-	}
 }
 
 // explain says of a refusal the user can act on what to do about it.

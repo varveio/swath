@@ -70,6 +70,9 @@ ORDER BY snapshotTime`, live+and, noncurrent+and, softDeleted+and, d.view(object
 	return st
 }
 
+// bucketColumns are the bucket query's.
+var bucketColumns = []string{"snapshotTime"}
+
 // bucketSQL is the snapshot of the bucket's own row in the dataset.
 func bucketSQL(d DatasetID, bucket string) statement {
 	return statement{sql: "SELECT snapshotTime\nFROM " + d.view(bucketsView) + "\nWHERE name = @bucket",
@@ -97,14 +100,18 @@ func objectsSQL(d DatasetID, bucket, prefix string, at time.Time, versions bool,
 	return st
 }
 
+// errChanged is a snapshot replaced between two queries, most likely.
+var errChanged = errors.New("the dataset changed under the import; run it again")
+
 // survey finds the bucket's one snapshot in the dataset, and what it holds.
 func (im *job) survey(ctx context.Context) (*survey, error) {
-	rows, err := im.rowsOf(ctx, "survey", surveySQL(im.rep.Dataset, im.opt.Bucket, im.opt.Prefix), surveyColumns)
+	rows, err := im.integers(ctx, "survey", surveySQL(im.rep.Dataset, im.opt.Bucket, im.opt.Prefix), surveyColumns)
 	if err != nil {
 		return nil, err
 	}
-	if len(rows) == 0 { // no object, or not a bucket of the dataset
-		if rows, err = im.rowsOf(ctx, "bucket", bucketSQL(im.rep.Dataset, im.opt.Bucket), surveyColumns[:1]); err != nil {
+	empty := len(rows) == 0 // no object, or not a bucket of the dataset
+	if empty {
+		if rows, err = im.integers(ctx, "bucket", bucketSQL(im.rep.Dataset, im.opt.Bucket), bucketColumns); err != nil {
 			return nil, err
 		}
 		if len(rows) == 0 {
@@ -114,38 +121,45 @@ func (im *job) survey(ctx context.Context) (*survey, error) {
 	if len(rows) > 1 {
 		return nil, fmt.Errorf("%w: the latest snapshot of bucket %s has %d snapshot times", importer.ErrMalformed, im.opt.Bucket, len(rows))
 	}
-	var s survey
-	for i, v := range rows[0] {
-		n, err := strconv.ParseInt(v, 10, 64)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %s %q of bucket %s", importer.ErrMalformed, surveyColumns[i], v, im.opt.Bucket)
-		}
-		if i == 0 {
-			s.snapshot = time.UnixMicro(n).UTC()
-			continue
-		}
-		*[]*int64{&s.bucketRows, &s.live, &s.noncurrent, &s.softDeleted}[i-1] = n
+	row := rows[0]
+	s := &survey{snapshot: time.UnixMicro(row[0]).UTC()}
+	if empty {
+		return s, nil
 	}
-	return &s, nil
+	s.bucketRows, s.live, s.noncurrent, s.softDeleted = row[1], row[2], row[3], row[4]
+	return s, nil
 }
 
-// rowsOf runs a query of few rows; a null is "".
-func (im *job) rowsOf(ctx context.Context, name string, st statement, columns []string) ([][]string, error) {
+// integers runs a query of few rows, whose columns are all integers (a time
+// is its microseconds).
+func (im *job) integers(ctx context.Context, name string, st statement, columns []string) ([][]int64, error) {
 	r, err := im.query(ctx, name, st, columns)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := r.all(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("the %s query: %w", name, err)
-	}
-	out := make([][]string, len(rows))
-	for i, row := range rows {
-		if out[i], err = cells(row, len(columns)); err != nil {
-			return nil, err
+	var out [][]int64
+	for {
+		page, err := r.page(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("the %s query: %w", name, err)
+		}
+		if page == nil {
+			return out, nil
+		}
+		for _, row := range page {
+			vals, err := cells(row, len(columns))
+			if err != nil {
+				return nil, err
+			}
+			ints := make([]int64, len(vals))
+			for i, v := range vals {
+				if ints[i], err = strconv.ParseInt(v, 10, 64); err != nil {
+					return nil, fmt.Errorf("%w: %s %q of bucket %s", importer.ErrMalformed, columns[i], v, im.opt.Bucket)
+				}
+			}
+			out = append(out, ints)
 		}
 	}
-	return out, nil
 }
 
 // query runs st, accounted in the report as name's.
@@ -162,13 +176,13 @@ func (im *job) query(ctx context.Context, name string, st statement, columns []s
 }
 
 // cells are a row's values as text, a null as "".
-func cells(row *tableRow, n int) ([]string, error) {
-	if row == nil || len(row.F) != n {
+func cells(row tableRow, n int) ([]string, error) {
+	if len(row.F) != n {
 		return nil, errors.New("BigQuery answered with a row of another number of columns")
 	}
 	out := make([]string, n)
 	for i, c := range row.F {
-		if c == nil || c.V == nil {
+		if c.V == nil {
 			continue
 		}
 		s, ok := c.V.(string)

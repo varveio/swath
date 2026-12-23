@@ -115,8 +115,7 @@ var columns = []column{
 }
 
 // dropped are the view's columns the dataset has no column for; they are
-// not read. metadata, contexts and securityInsights are most of the view's
-// bytes.
+// not read, nor billed.
 var dropped = []string{"contentDisposition", "contentLanguage", "contexts", "hardDeleteTime", "location", "mediaLink", "metadata",
 	"project", "ref", "retainUntilTime", "retainUntilTimeLockStatus", "retentionExpirationTimeSource", "securityInsights", "selfLink"}
 
@@ -194,7 +193,7 @@ func bind(id reader.SchemaID, info schema.Info, cols []schema.Column[Object]) *s
 
 // parse is a row of cols, of bucket, checked: one no dataset can hold is
 // refused (importer.ErrMalformed).
-func parse(r *tableRow, cols []column, bucket string) (Row, error) {
+func parse(r tableRow, cols []column, bucket string) (Row, error) {
 	vals, err := cells(r, len(cols))
 	if err != nil {
 		return Row{}, err
@@ -232,7 +231,7 @@ type pages struct {
 	res    *result
 	cols   []column
 	bucket string
-	rows   []*tableRow
+	rows   []tableRow
 }
 
 func (p *pages) Read() ([]Row, error) {
@@ -260,7 +259,7 @@ func (p *pages) Read() ([]Row, error) {
 
 func (p *pages) Close() error { return nil }
 
-// checker hands on the rows as they come, having checked they are in the
+// checker hands on the batches as they come, having checked they are in the
 // dataset's order: names ascending, one row each, or with versions a
 // name's rows by generation, the live one last. It repairs nothing: rows
 // that are not in order are not what the query asked for.
@@ -268,7 +267,6 @@ type checker struct {
 	emit func([]Row) error
 	n    *int64 // rows emitted
 
-	out     sorted.Batch[Object]
 	started bool
 	key     string
 	gen     int64
@@ -293,12 +291,10 @@ func (c *checker) add(rows []Row) error {
 			}
 		}
 		c.started, c.key, c.gen, c.live = true, r.Key, r.Data.Generation.Generation, live
-		*c.n++
-		if err := c.out.Push(*r, c.emit); err != nil {
-			return err
-		}
 	}
-	return nil
+	if len(rows) == 0 {
+		return nil
+	}
+	*c.n += int64(len(rows))
+	return c.emit(rows)
 }
-
-func (c *checker) flush() error { return c.out.Flush(c.emit) }

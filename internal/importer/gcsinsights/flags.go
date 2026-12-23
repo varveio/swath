@@ -52,7 +52,7 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 		Usage: "run the BigQuery jobs in this project, which pays (default: SOURCE's)"})
 	cli.Define(f, cli.Flag{Name: "max-bytes-billed", Value: importer.Size(&o.MaxBytesBilled), Metavar: "SIZE", Default: strconv.Itoa(DefaultMaxBytesBilled>>30) + "GiB",
 		Usage: "fail rather than have BigQuery bill more bytes than this",
-		Long:  "It caps the import's queries together. BigQuery compares it with its upper estimate of what a query will bill, not with the bill, and refuses a query whose estimate is higher before running it. The estimate can be many times the bill, so set this to at least the estimate; the refusal gives the number (N or higher required)."})
+		Long:  "It caps the import's queries together, by BigQuery's estimate of each, which can be many times the bill."})
 	cli.Define(f, cli.Flag{Name: "location", Value: cli.Text(&o.Location), Metavar: "NAME",
 		Usage: "the dataset's BigQuery location (default: BigQuery finds it)"})
 	cli.Define(f, cli.Flag{Name: "gcs-credentials-file", Familiar: []string{"gcs-credentials"}, Value: cli.Text(&o.CredentialsFile), Metavar: "FILE",

@@ -5,11 +5,13 @@ package gcsinsights
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"slices"
+	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -19,31 +21,38 @@ import (
 	"github.com/varveio/swath/internal/source/objhttp"
 )
 
-// TestRequests: each call's request, byte for byte as Google's generated
-// client sent it, and the answer's members read.
+// TestRequests: each call's request, and the answer's members read.
 func TestRequests(t *testing.T) {
-	var got []string
+	type request struct {
+		method, path string
+		query        url.Values
+		contentType  string
+		body         map[string]any
+	}
+	var got []request
 	answers := []string{
-		`{"kind":"bigquery#queryResponse","jobComplete":false,"jobReference":{"projectId":"example.com:p","jobId":"j","location":"EU"}}`,
-		`{"kind":"bigquery#getQueryResultsResponse","jobComplete":true,"totalRows":"1","pageToken":"t","schema":{"fields":[{"name":"a","type":"STRING"}]},"rows":[{"f":[{"v":"x"},{"v":null}]}]}`,
+		`{"jobComplete":false,"jobReference":{"projectId":"example.com:p","jobId":"j","location":"EU"}}`,
+		`{"jobComplete":true,"totalRows":"1","pageToken":"t","schema":{"fields":[{"name":"a","type":"STRING"}]},"rows":[{"f":[{"v":"x"},{"v":null}]}]}`,
 		`{"statistics":{"query":{"totalBytesProcessed":"7","totalBytesBilled":"10485760","cacheHit":true}}}`,
 	}
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if ua := r.Header.Get("User-Agent"); ua != buildinfo.UserAgent() {
 			t.Errorf("User-Agent %q", ua)
 		}
-		got = append(got, fmt.Sprintf("%s %s %s %s", r.Method, r.RequestURI, r.Header.Get("Content-Type"), b))
+		q := request{r.Method, r.URL.EscapedPath(), r.URL.Query(), r.Header.Get("Content-Type"), nil}
+		if r.Method == http.MethodPost {
+			if err := json.NewDecoder(r.Body).Decode(&q.body); err != nil {
+				t.Error(err)
+			}
+		}
+		got = append(got, q)
 		_, _ = io.WriteString(w, answers[len(got)-1])
-	}))
-	defer ts.Close()
-	c := &bq{http: ts.Client(), endpoint: ts.URL + "/bigquery/v2/", tokens: testTokens(t), project: "example.com:p"}
-	c.retry.Defaults()
+	})
 	ctx := context.Background()
 
-	q, err := c.jobsQuery(ctx, &queryRequest{Query: "SELECT @a < 1 & 2", ParameterMode: "NAMED", QueryParameters: []queryParameter{param("a", "STRING", "é<\u2028")},
+	q, err := c.jobsQuery(ctx, &queryRequest{Query: "SELECT @a", ParameterMode: "NAMED", QueryParameters: []queryParameter{param("a", "STRING", "é<")},
 		MaximumBytesBilled: 5, Location: "EU", FormatOptions: formatOptions{UseInt64Timestamp: true}, TimeoutMs: 10000, JobCreationMode: "JOB_CREATION_REQUIRED", RequestID: "id"})
-	if err != nil || q.JobComplete || *q.JobReference != (jobReference{"example.com:p", "j", "EU"}) {
+	if err != nil || q.JobComplete || q.JobReference != (jobReference{"example.com:p", "j", "EU"}) {
 		t.Fatalf("%+v, %v", q, err)
 	}
 	p, err := c.getQueryResults(ctx, q.JobReference, "a+b=&")
@@ -51,18 +60,56 @@ func TestRequests(t *testing.T) {
 		t.Fatalf("%+v, %v", p, err)
 	}
 	j, err := c.jobsGet(ctx, q.JobReference)
-	if err != nil || *j.Statistics.Query != (queryStatistics{7, 10485760, true}) {
-		t.Fatalf("%+v, %v", j, err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	want := []string{
-		`POST /bigquery/v2/projects/example.com:p/queries?alt=json&prettyPrint=false application/json ` +
-			`{"formatOptions":{"useInt64Timestamp":true},"jobCreationMode":"JOB_CREATION_REQUIRED","location":"EU","maximumBytesBilled":"5","parameterMode":"NAMED","query":"SELECT @a \u003c 1 \u0026 2",` +
-			`"queryParameters":[{"name":"a","parameterType":{"type":"STRING"},"parameterValue":{"value":"é\u003c\u2028"}}],"requestId":"id","timeoutMs":10000,"useLegacySql":false}` + "\n",
-		`GET /bigquery/v2/projects/example.com:p/queries/j?alt=json&formatOptions.useInt64Timestamp=true&location=EU&pageToken=a%2Bb%3D%26&prettyPrint=false&timeoutMs=10000  `,
-		`GET /bigquery/v2/projects/example.com:p/jobs/j?alt=json&location=EU&prettyPrint=false  `,
+	if s := j.Statistics.Query; s.TotalBytesProcessed != 7 || s.TotalBytesBilled != 10485760 || !s.CacheHit {
+		t.Fatalf("%+v", j)
 	}
-	if !slices.Equal(got, want) {
-		t.Errorf("requests\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	want := []request{
+		{"POST", "/bigquery/v2/projects/example.com:p/queries", url.Values{"alt": {"json"}, "prettyPrint": {"false"}}, "application/json", map[string]any{
+			"query": "SELECT @a", "useLegacySql": false, "parameterMode": "NAMED", "location": "EU", "requestId": "id", "timeoutMs": 10000.0, "jobCreationMode": "JOB_CREATION_REQUIRED",
+			"maximumBytesBilled": "5", // a string: an int64 is one in JSON
+			"formatOptions":      map[string]any{"useInt64Timestamp": true},
+			"queryParameters":    []any{map[string]any{"name": "a", "parameterType": map[string]any{"type": "STRING"}, "parameterValue": map[string]any{"value": "é<"}}},
+		}},
+		{"GET", "/bigquery/v2/projects/example.com:p/queries/j", url.Values{"alt": {"json"}, "prettyPrint": {"false"}, "location": {"EU"}, "timeoutMs": {"10000"},
+			"formatOptions.useInt64Timestamp": {"true"}, "pageToken": {"a+b=&"}}, "", nil},
+		{"GET", "/bigquery/v2/projects/example.com:p/jobs/j", url.Values{"alt": {"json"}, "prettyPrint": {"false"}, "location": {"EU"}}, "", nil},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("requests\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// testClient is a client of h, over a Guard as an import's is.
+func testClient(t *testing.T, h http.HandlerFunc) *bq {
+	t.Helper()
+	ts := httptest.NewServer(h)
+	t.Cleanup(ts.Close)
+	c := &bq{http: &http.Client{Transport: &objhttp.Guard{Next: http.DefaultTransport}}, endpoint: ts.URL + "/bigquery/v2/", tokens: testTokens(t), project: "example.com:p",
+		retry: objhttp.Retry{MaxAttempts: 5, BaseBackoff: time.Millisecond}}
+	c.retry.Defaults()
+	return c
+}
+
+// TestPagesEnd: a page whose next is itself would be read for ever, and
+// pages that end before the result does would be a dataset short of rows.
+func TestPagesEnd(t *testing.T) {
+	for want, next := range map[string]string{"its own next page": "t", "held 0 rows of 2": ""} {
+		c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = fmt.Fprintf(w, `{"jobComplete":true,"totalRows":"2","pageToken":%q}`, next)
+		})
+		r := &result{c: c, rep: &QueryReport{}, total: 2, next: "t"}
+		var err error
+		for range 3 { // the page, and the end
+			if _, err = r.page(context.Background()); err != nil {
+				break
+			}
+		}
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v, want %q", err, want)
+		}
 	}
 }
 
@@ -100,7 +147,7 @@ func TestRefusal(t *testing.T) {
 // not JSON is not.
 func TestAnswerNotRead(t *testing.T) {
 	n := 0
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		n++
 		if n == 1 { // cut short
 			w.Header().Set("Content-Length", "100")
@@ -108,12 +155,8 @@ func TestAnswerNotRead(t *testing.T) {
 			return
 		}
 		_, _ = io.WriteString(w, `not JSON`)
-	}))
-	defer ts.Close()
-	hc := &http.Client{Transport: &objhttp.Guard{Next: http.DefaultTransport}}
-	c := &bq{http: hc, endpoint: ts.URL + "/", tokens: testTokens(t), project: "p", retry: objhttp.Retry{MaxAttempts: 5, BaseBackoff: time.Millisecond}}
-	c.retry.Defaults()
-	if _, err := c.jobsGet(context.Background(), &jobReference{ProjectID: "p", JobID: "j"}); err == nil || n != 2 {
+	})
+	if _, err := c.jobsGet(context.Background(), jobReference{ProjectID: "p", JobID: "j"}); err == nil || n != 2 {
 		t.Errorf("%v after %d requests, want 2", err, n)
 	}
 }

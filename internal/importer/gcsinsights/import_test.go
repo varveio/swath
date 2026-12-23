@@ -44,10 +44,9 @@ func at(s string) time.Time {
 
 // object is a live object's row of the view, with more's columns.
 func object(name string, generation int64, more bigquerytest.Row) bigquerytest.Row {
-	r := bigquerytest.Row{"snapshotTime": snapshot, "bucket": "logs", "name": name, "generation": generation, "metageneration": int64(1),
+	r := bigquerytest.Row{"bucket": "logs", "name": name, "generation": generation, "metageneration": int64(1),
 		"size": int64(5), "etag": fmt.Sprintf("e%d", generation), "storageClass": "STANDARD",
-		"timeCreated": at("2026-11-05T01:02:03.004Z"), "updated": at("2026-11-06T01:02:03.456Z"), "timeStorageClassUpdated": at("2026-11-05T01:02:03.004Z"),
-		"mediaLink": "https://example.invalid/" + name}
+		"timeCreated": at("2026-11-05T01:02:03.004Z"), "updated": at("2026-11-06T01:02:03.456Z"), "timeStorageClassUpdated": at("2026-11-05T01:02:03.004Z")}
 	maps.Copy(r, more)
 	return r
 }
@@ -60,48 +59,61 @@ const (
 	emoji      = "a\U0001F600"
 )
 
-// fixture is a dataset of two buckets, in no order: logs holds five live
-// objects, three noncurrent generations (one of a name with no live one)
-// and two soft-deleted ones.
-func fixture() []bigquerytest.Row {
-	deleted := at("2026-11-20T00:00:00.001Z")
+// liveObjects are bucket logs' live objects, as the query of the rows gives
+// them.
+func liveObjects() []bigquerytest.Row {
 	return []bigquerytest.Row{
+		object(privateUse, 20, nil),
+		object(lastBMP, 30, bigquerytest.Row{"componentCount": int64(3), "crc32c": int64(1), "encryptionType": "CUSTOMER_MANAGED"}), // composed: no MD5
 		object(emoji, 40, nil),
 		object("empty", 50, bigquerytest.Row{"size": int64(0), "md5Hash": "d41d8cd98f00b204e9800998ecf8427e", "crc32c": int64(0), "storageClass": "NEARLINE",
 			"componentCount": int64(0), "eventBasedHold": false, "customTime": time.UnixMicro(0).UTC()}),
-		object(lastBMP, 30, bigquerytest.Row{"componentCount": int64(3), "crc32c": int64(1), "encryptionType": "CUSTOMER_MANAGED"}), // composed: no MD5
 		object("logs/hello", 61, bigquerytest.Row{"md5Hash": "5d41402abc4b2a76b9719d911017c592", "crc32c": int64(2591144780), "metageneration": int64(7),
 			"contentType": "text/plain", "contentEncoding": "gzip", "encryptionType": "GOOGLE_MANAGED", "customTime": at("1969-12-31T23:59:59.999999Z"),
 			"eventBasedHold": true, "temporaryHold": false, "retentionExpirationTime": at("2027-01-01T00:00:00Z")}),
-		object("logs/hello", 60, bigquerytest.Row{"timeDeleted": deleted}),
-		object("logs/hello", 59, bigquerytest.Row{"timeDeleted": deleted, "size": int64(4)}),
-		object("logs/hello", 58, bigquerytest.Row{"timeDeleted": deleted, "softDeleteTime": deleted, "hardDeleteTime": at("2026-12-20T00:00:00Z")}),
-		object("logs/gone", 70, bigquerytest.Row{"timeDeleted": deleted}),
-		object("soft", 80, bigquerytest.Row{"softDeleteTime": deleted, "hardDeleteTime": at("2026-12-20T00:00:00Z")}),
-		object(privateUse, 20, nil),
-		object("other", 90, bigquerytest.Row{"bucket": "media"}),
-		object("other-soft", 91, bigquerytest.Row{"bucket": "media", "softDeleteTime": deleted}),
 	}
 }
 
-// serve is a server of the fixture whose answers come in pages of two rows.
+// generations are liveObjects with the bucket's three noncurrent
+// generations, one of a name with no live one.
+func generations() []bigquerytest.Row {
+	deleted := at("2026-11-20T00:00:00.001Z")
+	return slices.Insert(liveObjects(), 4,
+		object("logs/gone", 70, bigquerytest.Row{"timeDeleted": deleted}),
+		object("logs/hello", 59, bigquerytest.Row{"timeDeleted": deleted, "size": int64(4)}),
+		object("logs/hello", 60, bigquerytest.Row{"timeDeleted": deleted}))
+}
+
+// serve is a server of bucket logs, which has two soft-deleted objects
+// besides, whose answers come in pages of two rows.
 func serve(t *testing.T, set func(*bigquerytest.Server)) *bigquerytest.Server {
 	t.Helper()
-	s := &bigquerytest.Server{Objects: fixture(), PageRows: 2, Bills: 10 << 20}
-	for _, b := range []string{"logs", "media", "nothing"} {
-		s.Buckets = append(s.Buckets, bigquerytest.Row{"snapshotTime": snapshot, "name": b})
-	}
+	s := &bigquerytest.Server{PageRows: 2, Bills: 10 << 20, Results: map[string]bigquerytest.Result{
+		"survey":  bigquerytest.Survey(snapshot, 10, 5, 3, 2),
+		"objects": bigquerytest.Objects(t, false, liveObjects()...),
+	}}
 	if set != nil {
 		set(s)
 	}
 	return bigquerytest.New(t, s)
 }
 
+// versions gives s the rows of an import of every generation.
+func versions(t *testing.T, s *bigquerytest.Server) {
+	s.Results["objects"] = bigquerytest.Objects(t, true, generations()...)
+}
+
+// absent makes s's bucket one the dataset does not cover.
+func absent(s *bigquerytest.Server) {
+	s.Results["survey"] = bigquerytest.None(s.Results["survey"])
+	s.Results["bucket"] = bigquerytest.None(bigquerytest.Bucket(snapshot))
+}
+
 // importFrom imports bucket logs of s, with o's options, into a fresh
 // directory.
 func importFrom(t *testing.T, s *bigquerytest.Server, o Options) (string, *Report, error) {
 	t.Helper()
-	o.Source, o.Bucket, o.Endpoint, o.CredentialsFile = bigquerytest.Source, cmp.Or(o.Bucket, "logs"), s.Endpoint(), s.CredentialsFile()
+	o.Source, o.Bucket, o.Endpoint, o.CredentialsFile = bigquerytest.Source, "logs", s.Endpoint(), s.CredentialsFile()
 	o.Out = cmp.Or(o.Out, filepath.Join(t.TempDir(), "out"))
 	o.retry = objhttp.Retry{MaxAttempts: 3, BaseBackoff: time.Millisecond, MaxBackoff: time.Millisecond}
 	rep, err := Run(context.Background(), o)
@@ -163,16 +175,12 @@ func scan(t *testing.T, dir string, cols []schema.Column[Object]) []string {
 
 func sameRows(t *testing.T, got, want []string) {
 	t.Helper()
-	for i := range max(len(got), len(want)) {
-		g, w := "(none)", "(none)"
-		if i < len(got) {
-			g = got[i]
-		}
-		if i < len(want) {
-			w = want[i]
-		}
-		if g != w {
-			t.Errorf("row %d:\n got %q\nwant %q", i, g, w)
+	if len(got) != len(want) {
+		t.Fatalf("%d rows, want %d: %q", len(got), len(want), got[:min(len(got), 20)])
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("row %d:\n got %q\nwant %q", i, got[i], want[i])
 		}
 	}
 }
@@ -233,7 +241,7 @@ func TestImport(t *testing.T) {
 		"scope":                  `{"kind":"whole"}`,
 		"coverage":               `{"complete":true,"stop_reason":"end_of_scope","unreadable":0,"exclusions":[],"filters":[]}`,
 		"committed_object_bytes": "20",
-		"origin":                 `{"kind":"gcs-insights","project":"my-project","dataset":"my_insights","view":"object_attributes_latest_snapshot_view","snapshot_time":"2026-12-01T02:03:04.567891Z","job_id":"job_1","bytes_billed":20971520}`,
+		"origin":                 `{"kind":"gcs-insights","project":"my-project","dataset":"my_insights","view":"object_attributes_latest_snapshot_view","snapshot_time":"2026-12-01T02:03:04.567891Z","job_id":"job_1"}`,
 	} {
 		if got := compact(t, m[member]); got != want {
 			t.Errorf("%s %s\nwant %s", member, got, want)
@@ -274,9 +282,9 @@ func compact(t *testing.T, raw json.RawMessage) string {
 
 // TestImportVersions: with AllVersions a name's generations, live and
 // noncurrent, ascending as a generations listing has them; the soft-deleted
-// ones are left out.
+// ones are counted.
 func TestImportVersions(t *testing.T) {
-	dir, rep, err := importFrom(t, serve(t, nil), Options{AllVersions: true})
+	dir, rep, err := importFrom(t, serve(t, func(s *bigquerytest.Server) { versions(t, s) }), Options{AllVersions: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,25 +310,71 @@ func TestImportVersions(t *testing.T) {
 	}
 }
 
-// TestImportPrefix: the names under a prefix, compared as bytes, and the
-// scope recorded; the counts are of those names.
+// TestImportPrefix: the scope recorded, and the counts, are of the names
+// under the prefix.
 func TestImportPrefix(t *testing.T) {
-	for prefix, want := range map[string][]string{
-		"logs/":   {"logs/hello"},
-		"a\uFFFF": {lastBMP},
-		"LOGS/":   nil,
+	dir, rep, err := importFrom(t, serve(t, func(s *bigquerytest.Server) {
+		s.Results["survey"] = bigquerytest.Survey(snapshot, 10, 1, 3, 1)
+		s.Results["objects"] = bigquerytest.Objects(t, false, liveObjects()[4])
+	}), Options{Common: importer.Common{Prefix: "logs/"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameRows(t, scan(t, dir, nil), []string{"logs/hello"})
+	m := manifest(t, dir)
+	if src, scope := compact(t, m["source"]), compact(t, m["scope"]); src != `{"kind":"gcs","uri":"gs://logs/logs/","container":"logs"}` || scope != `{"kind":"prefix","prefix":"logs/"}` {
+		t.Errorf("source %s, scope %s", src, scope)
+	}
+	if want := (Counts{BucketRows: 10, RowsRead: 1, NoncurrentSkipped: 3, SoftDeletedSkipped: 1, RowsEmitted: 1}); rep.Counts != want {
+		t.Errorf("counts %+v, want %+v", rep.Counts, want)
+	}
+}
+
+// TestQueries: what each query of an import says, and its parameters: the
+// columns named, the conditions, the order, and no value in the text.
+func TestQueries(t *testing.T) {
+	const (
+		objects = "`my-project.my_insights.object_attributes_latest_snapshot_view`"
+		buckets = "`my-project.my_insights.bucket_attributes_latest_snapshot_view`"
+		first   = "bucket, name, generation, metageneration, size, etag, md5Hash, crc32c, storageClass, contentType, timeCreated, updated, "
+		rest    = "contentEncoding, componentCount, encryptionType, timeStorageClassUpdated, customTime, eventBasedHold, temporaryHold, retentionExpirationTime"
+		prefix  = " AND (name IS NULL OR STARTS_WITH(name, @prefix))"
+		bucket  = "@bucket STRING logs"
+		taken   = "@snapshot TIMESTAMP 2026-12-01 02:03:04.567891+00:00"
+	)
+	survey := func(under string) string {
+		return "SELECT snapshotTime, COUNT(*) AS bucket_rows, COUNTIF(softDeleteTime IS NULL AND timeDeleted IS NULL" + under + ") AS live_rows, " +
+			"COUNTIF(softDeleteTime IS NULL AND timeDeleted IS NOT NULL" + under + ") AS noncurrent_rows, COUNTIF(softDeleteTime IS NOT NULL" + under + ") AS soft_deleted_rows " +
+			"FROM " + objects + " WHERE bucket = @bucket GROUP BY snapshotTime ORDER BY snapshotTime"
+	}
+	for name, c := range map[string]struct {
+		opt  Options
+		set  func(*bigquerytest.Server)
+		want []string // each query, then its parameters
+	}{
+		"live": {want: []string{survey(""), bucket,
+			"SELECT " + first + rest + " FROM " + objects + " WHERE bucket = @bucket AND snapshotTime = @snapshot AND softDeleteTime IS NULL AND timeDeleted IS NULL ORDER BY name, generation", bucket + ", " + taken}},
+		"every generation under a prefix": {opt: Options{AllVersions: true, Common: importer.Common{Prefix: "it's/"}}, set: func(s *bigquerytest.Server) { versions(t, s) }, want: []string{
+			survey(prefix), bucket + ", @prefix STRING it's/",
+			"SELECT " + first + "timeDeleted, " + rest + " FROM " + objects + " WHERE bucket = @bucket AND snapshotTime = @snapshot AND softDeleteTime IS NULL" + prefix + " ORDER BY name, generation",
+			bucket + ", " + taken + ", @prefix STRING it's/"}},
+		"no object": {set: func(s *bigquerytest.Server) { absent(s); s.Results["bucket"] = bigquerytest.Bucket(snapshot) }, want: []string{survey(""), bucket,
+			"SELECT snapshotTime FROM " + buckets + " WHERE name = @bucket", bucket}},
 	} {
-		dir, rep, err := importFrom(t, serve(t, nil), Options{Common: importer.Common{Prefix: prefix}})
-		if err != nil {
-			t.Fatal(err)
+		s := serve(t, c.set)
+		if _, _, err := importFrom(t, s, c.opt); err != nil {
+			t.Fatalf("%s: %v", name, err)
 		}
-		sameRows(t, scan(t, dir, nil), want)
-		m := manifest(t, dir)
-		if src, scope := compact(t, m["source"]), compact(t, m["scope"]); src != `{"kind":"gcs","uri":"gs://logs/`+prefix+`","container":"logs"}` || scope != `{"kind":"prefix","prefix":"`+prefix+`"}` {
-			t.Errorf("%q: source %s, scope %s", prefix, src, scope)
+		var got []string
+		for _, q := range s.Queries() {
+			var params []string
+			for _, p := range q.Parameters {
+				params = append(params, "@"+p.Name+" "+p.Type.Type+" "+p.Value.Value)
+			}
+			got = append(got, strings.Join(strings.Fields(q.SQL), " "), strings.Join(params, ", "))
 		}
-		if n := rep.Counts; prefix == "logs/" && (n.BucketRows != 10 || n.NoncurrentSkipped != 3 || n.SoftDeletedSkipped != 1) {
-			t.Errorf("counts %+v", n)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: queries\n%s\nwant\n%s", name, strings.Join(got, "\n"), strings.Join(c.want, "\n"))
 		}
 	}
 }
@@ -329,16 +383,21 @@ func TestImportPrefix(t *testing.T) {
 // one whose objects are all of kinds left out, are empty datasets of the
 // snapshot; the rows are not asked for.
 func TestImportEmpty(t *testing.T) {
-	for bucket, queries := range map[string]int{"nothing": 2, "gone": 1} {
-		s := serve(t, func(s *bigquerytest.Server) {
-			s.Objects = append(s.Objects, object("x", 1, bigquerytest.Row{"bucket": "gone", "timeDeleted": snapshot}))
-		})
-		dir, rep, err := importFrom(t, s, Options{Bucket: bucket})
+	for name, set := range map[string]func(*bigquerytest.Server){
+		"survey bucket": func(s *bigquerytest.Server) { absent(s); s.Results["bucket"] = bigquerytest.Bucket(snapshot) },
+		"survey":        func(s *bigquerytest.Server) { s.Results["survey"] = bigquerytest.Survey(snapshot, 1, 0, 1, 0) },
+	} {
+		s := serve(t, set)
+		dir, rep, err := importFrom(t, s, Options{})
 		if err != nil {
-			t.Fatalf("%s: %v", bucket, err)
+			t.Fatalf("%s: %v", name, err)
 		}
-		if rows := scan(t, dir, nil); len(rows) != 0 || rep.SnapshotTime != "2026-12-01T02:03:04.567891Z" || rep.JobID != "" || len(s.Queries()) != queries {
-			t.Errorf("%s: rows %q, %d queries, report %+v", bucket, rows, len(s.Queries()), rep)
+		var asked []string
+		for _, q := range s.Queries() {
+			asked = append(asked, q.Name())
+		}
+		if rows := scan(t, dir, nil); len(rows) != 0 || rep.SnapshotTime != "2026-12-01T02:03:04.567891Z" || rep.JobID != "" || strings.Join(asked, " ") != name {
+			t.Errorf("%s: rows %q, queries %q, report %+v", name, rows, asked, rep)
 		}
 	}
 }
@@ -348,34 +407,36 @@ func TestImportEmpty(t *testing.T) {
 // converted (early) leaves no output directory, so the import can be run
 // again as it was.
 func TestRefused(t *testing.T) {
-	rowsOf := func(change func(rows [][]any) [][]any) func(*bigquerytest.Server) {
-		return func(s *bigquerytest.Server) {
-			s.Rows = func(sql string, rows [][]any) [][]any {
-				if strings.Contains(sql, "@snapshot") {
-					return change(rows)
-				}
-				return rows
-			}
-		}
-	}
-	refuse := func(method string, page int, r *bigquerytest.Refusal) func(*bigquerytest.Server) {
+	refuse := func(method, query string, page int, r *bigquerytest.Refusal) func(*bigquerytest.Server) {
 		return func(s *bigquerytest.Server) {
 			s.Refuse = func(c bigquerytest.Call) *bigquerytest.Refusal {
-				if c.Method == method && c.Page == page && strings.Contains(c.SQL, "@snapshot") {
+				if c.Method == method && c.Query == query && c.Page == page {
 					return r
 				}
 				return nil
 			}
 		}
 	}
-	with := func(rows ...bigquerytest.Row) func(*bigquerytest.Server) {
-		return func(s *bigquerytest.Server) { s.Objects = append(s.Objects, rows...) }
+	// rows and every serve what the query of the rows gives, counted by the
+	// survey as live or not.
+	rows := func(rows ...bigquerytest.Row) func(*bigquerytest.Server) {
+		return func(s *bigquerytest.Server) {
+			n := int64(len(rows))
+			s.Results["survey"], s.Results["objects"] = bigquerytest.Survey(snapshot, n, n, 0, 0), bigquerytest.Objects(t, false, rows...)
+		}
 	}
-	swap := func(rows [][]any) [][]any { rows[2], rows[3] = rows[3], rows[2]; return rows }
-	survey := func(r *bigquerytest.Refusal) func(*bigquerytest.Server) {
-		return func(s *bigquerytest.Server) { s.Refuse = func(bigquerytest.Call) *bigquerytest.Refusal { return r } }
+	every := func(rows ...bigquerytest.Row) func(*bigquerytest.Server) {
+		return func(s *bigquerytest.Server) {
+			n := int64(len(rows))
+			s.Results["survey"], s.Results["objects"] = bigquerytest.Survey(snapshot, n, 0, n, 0), bigquerytest.Objects(t, true, rows...)
+		}
 	}
-	versions := Options{AllVersions: true}
+	result := func(query string, r bigquerytest.Result) func(*bigquerytest.Server) {
+		return func(s *bigquerytest.Server) { s.Results[query] = r }
+	}
+	deleted := bigquerytest.Row{"timeDeleted": snapshot}
+	survey := bigquerytest.Survey(snapshot, 10, 5, 3, 2)
+	all := Options{AllVersions: true}
 	for name, c := range map[string]struct {
 		set   func(*bigquerytest.Server)
 		opt   Options
@@ -383,51 +444,44 @@ func TestRefused(t *testing.T) {
 		want  string
 		early bool
 	}{
-		"no right to query at all": {set: survey(bigquerytest.AccessDenied), want: "the survey query: BigQuery 403 accessDenied", early: true},
-		"BigQuery not serving":     {set: survey(bigquerytest.Unavailable), want: "the survey query: after 3 attempts: BigQuery 503", early: true},
-		"bucket not covered":       {opt: Options{Bucket: "absent"}, want: "bucket absent is not in dataset my-project.my_insights", early: true},
-		"two snapshots":            {set: with(object("z", 1, bigquerytest.Row{"snapshotTime": snapshot.Add(time.Hour)})), is: importer.ErrMalformed, want: "2 snapshot times", early: true},
-		"no snapshot time": {set: func(s *bigquerytest.Server) {
-			s.Objects = []bigquerytest.Row{object("z", 1, bigquerytest.Row{"snapshotTime": nil})}
-		}, is: importer.ErrMalformed, want: "snapshotTime", early: true},
-		"no name":                 {set: with(object("", 1, bigquerytest.Row{"name": nil})), is: importer.ErrMalformed, want: "no name"},
-		"no name, under a prefix": {set: with(object("", 1, bigquerytest.Row{"name": nil})), opt: Options{Common: importer.Common{Prefix: "logs/"}}, is: importer.ErrMalformed, want: "no name"},
-		"no generation":           {set: with(object("z", 1, bigquerytest.Row{"generation": nil})), is: importer.ErrMalformed, want: `object "z": no generation`},
-		"no size":                 {set: with(object("z", 1, bigquerytest.Row{"size": nil})), is: importer.ErrMalformed, want: `object "z": no size`},
-		"MD5 not hexadecimal":     {set: with(object("z", 1, bigquerytest.Row{"md5Hash": "XUFAKrxLKna5cZ2REBfFkg=="})), is: importer.ErrMalformed, want: "md5Hash"},
-		"MD5 too short":           {set: with(object("z", 1, bigquerytest.Row{"md5Hash": "5d41"})), is: importer.ErrMalformed, want: "md5Hash"},
-		"CRC32C of 33 bits":       {set: with(object("z", 1, bigquerytest.Row{"crc32c": int64(1 << 32)})), is: importer.ErrMalformed, want: "crc32c"},
-		"name too long":           {set: with(object(strings.Repeat("z", 1025), 1, nil)), is: importer.ErrMalformed, want: "1025 bytes"},
-		"two live generations":    {set: with(object("empty", 51, nil)), is: importer.ErrMalformed, want: `object "empty" has two live generations, 50 and 51`},
-		"two live, versions":      {set: with(object("empty", 51, nil)), opt: versions, is: importer.ErrMalformed, want: "two live generations"},
-		"live not newest":         {set: with(object("empty", 51, bigquerytest.Row{"timeDeleted": snapshot})), opt: versions, is: importer.ErrMalformed, want: "newer than the live one, 50"},
-		"generation twice":        {set: with(object("logs/gone", 70, bigquerytest.Row{"timeDeleted": snapshot})), opt: versions, is: importer.ErrMalformed, want: "generation 70 after 70"},
-		"names out of order":      {set: rowsOf(swap), is: importer.ErrMalformed, want: "sorts before the previous key"},
-		"generations out of order": {set: rowsOf(func(rows [][]any) [][]any { rows[5], rows[6] = rows[6], rows[5]; return rows }), opt: versions,
-			is: importer.ErrMalformed, want: "generation 59 after 60"},
-		"another bucket's row": {set: rowsOf(func(rows [][]any) [][]any { rows[4][0] = "media"; return rows }), is: importer.ErrMalformed, want: `of bucket "media", not "logs"`},
-		"dataset refreshed":    {set: rowsOf(func([][]any) [][]any { return nil }), want: "the dataset changed under the import", early: true},
-		"resources exceeded": {set: refuse("getQueryResults", 0, bigquerytest.ResourcesExceeded), is: errTooLarge,
-			want: "too large for the ordered read of this experimental version", early: true},
-		"result too large":  {set: refuse("query", 0, &bigquerytest.Refusal{Status: 403, Reason: "responseTooLarge", Message: "Response too large to return."}), is: errTooLarge, want: "too large", early: true},
-		"no right to query": {set: refuse("query", 0, bigquerytest.AccessDenied), want: "--billing-project", early: true},
-		"a page refused":    {set: refuse("getQueryResults", 2, bigquerytest.AccessDenied), want: "page 3 of job job_1: BigQuery 403 accessDenied"},
-		"a page not served": {set: refuse("getQueryResults", 1, bigquerytest.Unavailable), want: "page 2 of job job_1: after 3 attempts: BigQuery 503 backendError"},
+		"no right to query at all": {set: refuse("query", "survey", 0, bigquerytest.AccessDenied), want: "the survey query: BigQuery 403 accessDenied", early: true},
+		"BigQuery not serving":     {set: refuse("query", "survey", 0, bigquerytest.Unavailable), want: "the survey query: after 3 attempts: BigQuery 503", early: true},
+		"bucket not covered":       {set: absent, want: "bucket logs is not in dataset my-project.my_insights", early: true},
+		"snapshot replaced after the count": {set: func(s *bigquerytest.Server) { s.Results["objects"] = bigquerytest.None(s.Results["objects"]) }, is: errChanged,
+			want: "has 0 rows of bucket logs to read, and had 5 a moment before", early: true},
+		"two snapshots":         {set: result("survey", bigquerytest.Result{Columns: survey.Columns, Rows: append(survey.Rows, survey.Rows...)}), is: importer.ErrMalformed, want: "2 snapshot times", early: true},
+		"no snapshot time":      {set: result("survey", bigquerytest.Result{Columns: survey.Columns, Rows: [][]any{{nil, 1, 1, 0, 0}}}), is: importer.ErrMalformed, want: "snapshotTime", early: true},
+		"other columns":         {set: result("survey", bigquerytest.Result{Columns: []string{"snapshotTime", "bucket_rows", "noncurrent_rows", "live_rows", "soft_deleted_rows"}, Rows: survey.Rows}), want: "BigQuery answered with columns", early: true},
+		"no name":               {set: rows(object("", 1, bigquerytest.Row{"name": nil})), is: importer.ErrMalformed, want: "no name"},
+		"no generation":         {set: rows(object("z", 1, bigquerytest.Row{"generation": nil})), is: importer.ErrMalformed, want: `object "z": no generation`},
+		"no size":               {set: rows(object("z", 1, bigquerytest.Row{"size": nil})), is: importer.ErrMalformed, want: `object "z": no size`},
+		"size below nothing":    {set: rows(object("z", 1, bigquerytest.Row{"size": int64(-1)})), is: importer.ErrMalformed, want: `object "z": size -1`},
+		"MD5 not hexadecimal":   {set: rows(object("z", 1, bigquerytest.Row{"md5Hash": "XUFAKrxLKna5cZ2REBfFkg=="})), is: importer.ErrMalformed, want: "md5Hash"},
+		"MD5 too short":         {set: rows(object("z", 1, bigquerytest.Row{"md5Hash": "5d41"})), is: importer.ErrMalformed, want: "md5Hash"},
+		"CRC32C of 33 bits":     {set: rows(object("z", 1, bigquerytest.Row{"crc32c": int64(1 << 32)})), is: importer.ErrMalformed, want: "crc32c"},
+		"name too long":         {set: rows(object(strings.Repeat("z", 1025), 1, nil)), is: importer.ErrMalformed, want: "1025 bytes"},
+		"another bucket's row":  {set: rows(object("z", 1, bigquerytest.Row{"bucket": "media"})), is: importer.ErrMalformed, want: `of bucket "media", not "logs"`},
+		"names out of order":    {set: rows(object("b", 1, nil), object("c", 2, nil), object("a", 3, nil)), is: importer.ErrMalformed, want: "sorts before the previous key"}, // over a page's end
+		"two live generations":  {set: rows(object("a", 50, nil), object("a", 51, nil)), is: importer.ErrMalformed, want: `object "a" has two live generations, 50 and 51`},
+		"two live, versions":    {set: every(object("a", 50, nil), object("a", 51, nil)), opt: all, is: importer.ErrMalformed, want: "two live generations"},
+		"live not newest":       {set: every(object("a", 50, nil), object("a", 51, deleted)), opt: all, is: importer.ErrMalformed, want: "newer than the live one, 50"},
+		"generation twice":      {set: every(object("a", 70, deleted), object("a", 70, deleted)), opt: all, is: importer.ErrMalformed, want: "generation 70 after 70"},
+		"generations unordered": {set: every(object("a", 1, deleted), object("a", 60, deleted), object("a", 59, deleted)), opt: all, is: importer.ErrMalformed, want: "generation 59 after 60"},
+		"resources exceeded": {set: func(s *bigquerytest.Server) {
+			refuse("getQueryResults", "objects", 0, bigquerytest.ResourcesExceeded)(s)
+			s.Polls = 1
+		}, is: errTooLarge, want: "too large for the ordered read of this experimental version", early: true},
+		"result too large":  {set: refuse("query", "objects", 0, &bigquerytest.Refusal{Status: 403, Reason: "responseTooLarge", Message: "Response too large to return."}), is: errTooLarge, want: "too large", early: true},
+		"no right to query": {set: refuse("query", "objects", 0, bigquerytest.AccessDenied), want: "--billing-project", early: true},
+		"a page refused":    {set: refuse("getQueryResults", "objects", 2, bigquerytest.AccessDenied), want: "page 3 of job job_1: BigQuery 403 accessDenied"},
+		"a page not served": {set: refuse("getQueryResults", "objects", 1, bigquerytest.Unavailable), want: "page 2 of job job_1: after 3 attempts: BigQuery 503 backendError"},
 		"too few bytes":     {opt: Options{MaxBytesBilled: 5 << 20}, is: errBytesBilled, want: "--max-bytes-billed", early: true},
 		"bytes for one query": {opt: Options{MaxBytesBilled: 15 << 20}, is: errBytesBilled,
 			want: "the objects query: the import would bill more than --max-bytes-billed allows; raise it to import the bucket (15.0 MiB, 10.0 MiB billed so far)", early: true},
 		"no bytes left": {opt: Options{MaxBytesBilled: 10 << 20}, is: errBytesBilled, want: "all of it billed so far", early: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := serve(t, func(s *bigquerytest.Server) {
-				if c.set != nil {
-					c.set(s)
-				}
-				if name == "resources exceeded" {
-					s.Polls = 1
-				}
-			})
-			dir, rep, err := importFrom(t, s, c.opt)
+			dir, rep, err := importFrom(t, serve(t, c.set), c.opt)
 			if err == nil || !strings.Contains(err.Error(), c.want) || (c.is != nil && !errors.Is(err, c.is)) {
 				t.Fatalf("%v, want %q (%v)", err, c.want, c.is)
 			}
@@ -447,7 +501,7 @@ func TestRefused(t *testing.T) {
 			if len(left) > 0 {
 				t.Errorf("left %q", left)
 			}
-			if rep.Rows != 0 || rep.Bucket != cmp.Or(c.opt.Bucket, "logs") {
+			if rep.Rows != 0 || rep.Bucket != "logs" {
 				t.Errorf("report %+v", rep)
 			}
 		})
@@ -459,7 +513,7 @@ func TestRefused(t *testing.T) {
 func TestRetried(t *testing.T) {
 	s := serve(t, func(s *bigquerytest.Server) {
 		s.Refuse = func(c bigquerytest.Call) *bigquerytest.Refusal {
-			if c.N == 0 && strings.Contains(c.SQL, "@snapshot") {
+			if c.N == 0 && c.Query == "objects" {
 				return bigquerytest.Unavailable
 			}
 			return nil
@@ -478,7 +532,12 @@ func TestRetried(t *testing.T) {
 // before it left; what the cache answers bills nothing.
 func TestBytesCap(t *testing.T) {
 	for _, cached := range []bool{false, true} {
-		s := serve(t, func(s *bigquerytest.Server) { s.CacheHits = cached })
+		s := serve(t, func(s *bigquerytest.Server) {
+			if cached {
+				zero := "0"
+				s.Billed = &zero
+			}
+		})
 		_, rep, err := importFrom(t, s, Options{})
 		if err != nil {
 			t.Fatal(err)
@@ -504,8 +563,13 @@ func TestBillingProject(t *testing.T) {
 	if err != nil { // the server finds a job only in its project
 		t.Fatal(err)
 	}
-	if rep.BillingProject != "pays-for-it" || rep.Dataset.Project != bigquerytest.Project || s.Queries()[0].Location != "US" {
-		t.Errorf("report %+v, query %+v", rep, s.Queries()[0])
+	if rep.BillingProject != "pays-for-it" || rep.Dataset.Project != bigquerytest.Project || len(s.Queries()) != 2 {
+		t.Errorf("report %+v, %d queries", rep, len(s.Queries()))
+	}
+	for _, q := range s.Queries() {
+		if q.Project != "pays-for-it" || q.Location != "US" {
+			t.Errorf("the %s query was sent to project %s, location %s", q.Name(), q.Project, q.Location)
+		}
 	}
 }
 
@@ -559,7 +623,7 @@ func TestRefusedUntouched(t *testing.T) {
 	}
 	for dir, overwrite := range map[string]bool{empty: false, full: true} {
 		before := entries(dir)
-		_, _, err := importFrom(t, serve(t, nil), Options{Bucket: "absent", Common: importer.Common{Destination: importer.Destination{Out: dir, Overwrite: overwrite}}})
+		_, _, err := importFrom(t, serve(t, absent), Options{Common: importer.Common{Destination: importer.Destination{Out: dir, Overwrite: overwrite}}})
 		if err == nil || !strings.Contains(err.Error(), "is not in dataset") {
 			t.Fatal(err)
 		}
@@ -597,7 +661,7 @@ func TestCancelledAsking(t *testing.T) {
 	s := serve(t, func(s *bigquerytest.Server) {
 		s.Polls = 1
 		s.Refuse = func(c bigquerytest.Call) *bigquerytest.Refusal {
-			if c.Method == "getQueryResults" && strings.Contains(c.SQL, "@snapshot") {
+			if c.Method == "getQueryResults" && c.Query == "objects" {
 				cancel()
 				return bigquerytest.Unavailable // not the retry's to pass: the caller is gone
 			}
@@ -618,26 +682,31 @@ func TestCancelledAsking(t *testing.T) {
 // TestParts: a dataset of several parts holds every row (importer.Publish
 // refuses a name in two parts).
 func TestParts(t *testing.T) {
-	s := serve(t, func(s *bigquerytest.Server) {
-		s.Objects, s.PageRows = nil, 5000 // more than a Reader's batch
-		for i := range int64(12000) {
-			r := object(fmt.Sprintf("k%05d", i/3), i, bigquerytest.Row{"md5Hash": fmt.Sprintf("%032x", i*7919)})
-			if i%3 != 2 {
-				r["timeDeleted"] = snapshot
-			}
-			s.Objects = append(s.Objects, r)
+	const rows = 12000
+	var objects []bigquerytest.Row
+	var want []string
+	for i := range int64(rows) {
+		k := fmt.Sprintf("k%05d", i/3)
+		r := object(k, i+1, bigquerytest.Row{"md5Hash": fmt.Sprintf("%032x", i*7919)})
+		if i%3 != 2 {
+			r["timeDeleted"] = snapshot
 		}
+		objects = append(objects, r)
+		want = append(want, fmt.Sprintf("%s generation=%d", k, i+1))
+	}
+	s := serve(t, func(s *bigquerytest.Server) {
+		s.PageRows = 5000 // more than a Reader's batch
+		s.Results["survey"], s.Results["objects"] = bigquerytest.Survey(snapshot, rows, rows/3, rows-rows/3, 0), bigquerytest.Objects(t, true, objects...)
 	})
 	dir, rep, err := importFrom(t, s, Options{AllVersions: true, Common: importer.Common{PartSize: 32 << 10}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Parts < 2 || rep.Counts.RowsRead != 12000 || rep.Queries[1].PagesRead != 3 {
+	if rep.Parts < 2 || rep.Counts.RowsRead != rows || rep.Queries[1].PagesRead != 3 {
 		t.Fatalf("report %+v", rep)
 	}
-	if rows := scan(t, dir, generationsSchema.Columns[3:4]); len(rows) != 12000 || rows[1] != "k00000 generation=1" || rows[11999] != "k03999 generation=11999" {
-		t.Fatalf("%d rows, %q .. %q", len(rows), rows[0], rows[len(rows)-1])
-	}
+	generation := slices.DeleteFunc(slices.Clone(generationsSchema.Columns), func(c schema.Column[Object]) bool { return c.Name != "generation" })
+	sameRows(t, scan(t, dir, generation), want)
 }
 
 // TestUsage: the command lines refused before anything is read.

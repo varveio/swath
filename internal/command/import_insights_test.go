@@ -32,7 +32,7 @@ var insightsSnapshot = time.Date(2026, 12, 1, 3, 4, 5, 0, time.UTC)
 // insightsObject is the i-th object of a bucket as Storage Insights has it:
 // the MD5 in hexadecimal, the CRC32C an integer.
 func insightsObject(i int, name string) bigquerytest.Row {
-	r := bigquerytest.Row{"snapshotTime": insightsSnapshot, "bucket": "logs", "name": name, "size": int64(i) * 1000, "etag": fmt.Sprintf("CJ%dEAE=", i),
+	r := bigquerytest.Row{"bucket": "logs", "name": name, "size": int64(i) * 1000, "etag": fmt.Sprintf("CJ%dEAE=", i),
 		"generation": int64(1700000000000000 + i), "metageneration": int64(1 + i%3), "storageClass": []string{"STANDARD", "NEARLINE"}[i%2],
 		"crc32c": int64(uint32(i) * 0x9E3779B1), "timeCreated": time.UnixMilli(1764000000000 + int64(i)*1001).UTC(), "updated": time.UnixMilli(1765000000000 + int64(i)*999).UTC()}
 	if i%4 != 0 { // a composed object has no MD5
@@ -45,14 +45,18 @@ func insightsObject(i int, name string) bigquerytest.Row {
 }
 
 // insightsServer is a BigQuery with a Storage Insights dataset whose bucket
-// logs holds objects of the names given.
+// logs holds objects of the names given, in the order of their bytes.
 func insightsServer(t *testing.T, names ...string) *bigquerytest.Server {
 	t.Helper()
-	s := &bigquerytest.Server{PageRows: 100, Bills: 10 << 20}
+	var rows []bigquerytest.Row
 	for i, n := range names {
-		s.Objects = append(s.Objects, insightsObject(i, n))
+		rows = append(rows, insightsObject(i, n))
 	}
-	return bigquerytest.New(t, s)
+	n := int64(len(rows))
+	return bigquerytest.New(t, &bigquerytest.Server{PageRows: 100, Bills: 10 << 20, Results: map[string]bigquerytest.Result{
+		"survey":  bigquerytest.Survey(insightsSnapshot, n, n, 0, 0),
+		"objects": bigquerytest.Objects(t, false, rows...),
+	}})
 }
 
 // insightsArgs is the command line, after the kind, that reads s's bucket.

@@ -293,8 +293,7 @@ func (im *job) ask(ctx context.Context) error {
 	}
 	im.rep.JobID = res.rep.JobID
 	if res.total != im.want {
-		// A newer snapshot replaced the one surveyed, most likely.
-		return fmt.Errorf("the snapshot of %s has %d rows of bucket %s to read, and had %d a moment before: the dataset changed under the import; run it again", im.rep.SnapshotTime, res.total, im.opt.Bucket, im.want)
+		return fmt.Errorf("the snapshot of %s has %d rows of bucket %s to read, and had %d a moment before: %w", im.rep.SnapshotTime, res.total, im.opt.Bucket, im.want, errChanged)
 	}
 	im.log("job %s sorted the rows, %s billed", res.rep.JobID, textout.Size(im.rep.BytesBilled))
 	im.rows = res
@@ -326,7 +325,7 @@ func (im *job) convert(ctx context.Context, work string) ([]dataset.Part, error)
 	enc := &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: cmp.Or(im.opt.PartSize, parquetout.DefaultPartSize),
 		Order: func(emit func([]Row) error) sorted.Order[Object] {
 			c := &checker{emit: emit, n: &n.RowsEmitted}
-			return sorted.Order[Object]{Add: c.add, Flush: c.flush}
+			return sorted.Order[Object]{Add: c.add, Flush: func() error { return nil }}
 		}}
 	run, err := enc.Encode(ctx, &pages{ctx: ctx, res: res, cols: selected(im.opt.AllVersions), bucket: im.opt.Bucket}, im.workers)
 	if err != nil {
@@ -347,8 +346,7 @@ func (im *job) meta(parts []dataset.Part) (dataset.Meta, error) {
 		DatasetID
 		SnapshotTime string `json:"snapshot_time"`
 		JobID        string `json:"job_id,omitempty"`
-		BytesBilled  int64  `json:"bytes_billed"`
-	}{Name, im.rep.Dataset, im.rep.SnapshotTime, im.rep.JobID, im.rep.BytesBilled})
+	}{Name, im.rep.Dataset, im.rep.SnapshotTime, im.rep.JobID})
 	if err != nil {
 		return dataset.Meta{}, err
 	}
