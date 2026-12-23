@@ -18,6 +18,7 @@ package importer
 import (
 	"errors"
 	"fmt"
+	"unicode/utf8"
 
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/source"
@@ -31,6 +32,24 @@ var ErrMalformed = errors.New("malformed inventory entry")
 // ErrDuplicateVersion is a key listed twice with one version ID (null
 // included): the inventory repeats an entry.
 var ErrDuplicateVersion = errors.New("an entry is listed twice")
+
+// MaxKeyBytes is the longest object key a dataset holds: the schemas' key
+// cap, and S3's.
+const MaxKeyBytes = 1024
+
+// CheckKey refuses a key a dataset cannot hold: empty (KEY-2), not UTF-8
+// (KEY-6), or over MaxKeyBytes.
+func CheckKey(k string) error {
+	switch {
+	case len(k) == 0:
+		return fmt.Errorf("%w: empty key", ErrMalformed)
+	case len(k) > MaxKeyBytes:
+		return fmt.Errorf("%w: key of %d bytes (S3's limit is %d): %.64q", ErrMalformed, len(k), MaxKeyBytes, k)
+	case !utf8.ValidString(k):
+		return fmt.Errorf("%w: key is not UTF-8: %.64q", ErrMalformed, k)
+	}
+	return nil
+}
 
 // OrderError is a row out of order: its key sorts before the previous
 // row's, or (current objects) repeats it.

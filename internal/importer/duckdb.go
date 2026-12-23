@@ -356,10 +356,12 @@ func bucketOf(dir, path string) (int, bool) {
 	return n, err == nil
 }
 
-// SortTo writes src's rows sorted by key bytes to the Parquet file out
+// SortTo writes src's rows sorted by key bytes, a key's by within (SQL
+// ORDER BY terms; none leaves their order to duckdb), to the Parquet file out
 // (LZ4, read straight back by the encoder) and returns the rows written.
-func (d *Duck) SortTo(ctx context.Context, s Session, src, out string) (int64, error) {
-	return d.Transcode(ctx, s, fmt.Sprintf("SELECT * FROM (%s) ORDER BY %s", src, KeyBytes), out)
+func (d *Duck) SortTo(ctx context.Context, s Session, src, out string, within ...string) (int64, error) {
+	order := strings.Join(append([]string{KeyBytes}, within...), ", ")
+	return d.Transcode(ctx, s, fmt.Sprintf("SELECT * FROM (%s) ORDER BY %s", src, order), out)
 }
 
 // Transcode writes src's rows, in their order, to the Parquet file out

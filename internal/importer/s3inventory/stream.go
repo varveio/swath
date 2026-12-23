@@ -19,6 +19,7 @@ import (
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/sorted"
 )
 
 // The stream path takes the inventory's files as they are: S3 Inventory
@@ -51,7 +52,7 @@ type StreamStats struct {
 
 // stream converts every file by the stream path. The runs are removed
 // when it fails: auto mode then sorts by range in the same work directory.
-func (im *job) stream(ctx context.Context) (_ []*run, _ *StreamStats, err error) {
+func (im *job) stream(ctx context.Context) (_ []*sorted.Run, _ *StreamStats, err error) {
 	st := &StreamStats{Files: len(im.inv.Files), FooterOverlaps: -1}
 	if im.inv.Format == FormatParquet {
 		if n, ok := footerOverlaps(im.inv); ok {
@@ -61,12 +62,12 @@ func (im *job) stream(ctx context.Context) (_ []*run, _ *StreamStats, err error)
 			}
 		}
 	}
-	runs := make([]*run, len(im.inv.Files))
+	runs := make([]*sorted.Run, len(im.inv.Files))
 	defer func() {
 		if err != nil {
 			for _, r := range runs {
 				if r != nil {
-					_ = os.RemoveAll(r.dir)
+					_ = os.RemoveAll(r.Dir)
 				}
 			}
 		}
@@ -98,9 +99,9 @@ func (im *job) stream(ctx context.Context) (_ []*run, _ *StreamStats, err error)
 	if err != nil {
 		return nil, st, err
 	}
-	runs = nonEmpty(runs)
-	sortRuns(runs)
-	clusters := importer.Overlapping(runs, span)
+	runs = sorted.NonEmpty(runs)
+	sorted.SortByKey(runs)
+	clusters := importer.Overlapping(runs, sorted.Span)
 	var merged int
 	for _, c := range clusters {
 		merged += len(c)
@@ -123,17 +124,14 @@ func (im *job) stream(ctx context.Context) (_ []*run, _ *StreamStats, err error)
 	return runs, st, nil
 }
 
-// span is a run's key range, for importer.Overlapping.
-func span(r *run) (lo, hi string) { return r.min, r.max }
-
 // streamFile reads file i in order into a run of its own.
-func (im *job) streamFile(ctx context.Context, i, encoders int) (*run, error) {
+func (im *job) streamFile(ctx context.Context, i, encoders int) (*sorted.Run, error) {
 	rd, err := im.openInput(ctx, i)
 	if err != nil {
 		return nil, err
 	}
 	defer rd.Close()
-	return im.encode(ctx, rd, encoders)
+	return im.enc.Encode(ctx, rd, encoders)
 }
 
 // openInput opens input file i: CSV and Parquet natively, ORC through
@@ -213,7 +211,7 @@ func (s *stagedReader) Close() error {
 
 // sortFile reads file i whole, sorts it in memory and encodes it: one
 // such sort at a time, of at most repairRows rows.
-func (im *job) sortFile(ctx context.Context, i, encoders int) (*run, error) {
+func (im *job) sortFile(ctx context.Context, i, encoders int) (*sorted.Run, error) {
 	select {
 	case im.memory <- struct{}{}:
 	case <-ctx.Done():
@@ -248,29 +246,34 @@ func (im *job) sortFile(ctx context.Context, i, encoders int) (*run, error) {
 		return nil, err
 	}
 	slices.SortStableFunc(all, func(a, b Row) int { return compareRows(&a, &b) })
-	k, err := newSink(ctx, im.runDir(), im.schema, im.partSize, encoders)
-	if err != nil {
-		return nil, err
-	}
-	for j := 0; j < len(all); j += batchRows {
-		if err := k.write(all[j:min(j+batchRows, len(all))]); err != nil {
-			k.abort()
-			return nil, err
-		}
-	}
-	return k.close()
+	return im.enc.Encode(ctx, &rowsReader{rows: all}, encoders)
 }
+
+// rowsReader reads rows held in memory.
+type rowsReader struct{ rows []Row }
+
+func (r *rowsReader) Read() ([]Row, error) {
+	if len(r.rows) == 0 {
+		return nil, io.EOF
+	}
+	n := min(batchRows, len(r.rows))
+	out := r.rows[:n]
+	r.rows = r.rows[n:]
+	return out, nil
+}
+
+func (r *rowsReader) Close() error { return nil }
 
 // mergeClusters merges each cluster's runs into one and returns every run
 // in key order.
-func (im *job) mergeClusters(ctx context.Context, runs []*run, clusters [][]int) ([]*run, error) {
-	merged := make([]*run, len(clusters))
+func (im *job) mergeClusters(ctx context.Context, runs []*sorted.Run, clusters [][]int) ([]*sorted.Run, error) {
+	merged := make([]*sorted.Run, len(clusters))
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(im.workers)
 	encoders := max(1, im.workers/len(clusters))
 	for ci, c := range clusters {
 		g.Go(func() error {
-			in := make([]*run, len(c))
+			in := make([]*sorted.Run, len(c))
 			for j, i := range c {
 				in[j] = runs[i]
 			}
@@ -285,7 +288,7 @@ func (im *job) mergeClusters(ctx context.Context, runs []*run, clusters [][]int)
 	if err := g.Wait(); err != nil {
 		for _, r := range merged {
 			if r != nil {
-				_ = os.RemoveAll(r.dir)
+				_ = os.RemoveAll(r.Dir)
 			}
 		}
 		return nil, err
@@ -294,32 +297,32 @@ func (im *job) mergeClusters(ctx context.Context, runs []*run, clusters [][]int)
 	for _, c := range clusters {
 		for _, i := range c {
 			gone[i] = true
-			_ = os.RemoveAll(runs[i].dir)
+			_ = os.RemoveAll(runs[i].Dir)
 		}
 	}
-	var out []*run
+	var out []*sorted.Run
 	for i, r := range runs {
 		if !gone[i] {
 			out = append(out, r)
 		}
 	}
 	out = append(out, merged...)
-	sortRuns(out)
+	sorted.SortByKey(out)
 	return out, nil
 }
 
 // merge merges sorted runs into one, reading their parts back.
-func (im *job) merge(ctx context.Context, in []*run, encoders int) (*run, error) {
+func (im *job) merge(ctx context.Context, in []*sorted.Run, encoders int) (*sorted.Run, error) {
 	m := &mergeReader{}
 	defer m.Close()
 	for _, r := range in {
 		pr := &partsReader{rules: &im.rules}
-		for _, p := range r.parts {
+		for _, p := range r.Parts {
 			pr.paths = append(pr.paths, p.Path)
 		}
 		m.in = append(m.in, &mergeInput{rd: pr, at: len(m.in)})
 	}
-	return im.encode(ctx, m, encoders)
+	return im.enc.Encode(ctx, m, encoders)
 }
 
 // partsReader reads a run's parts in order, verbatim.
@@ -452,17 +455,17 @@ func (m *mergeReader) Close() error {
 // their row groups' statistics, overlaps another file's; false when a
 // file's statistics do not give it. It reads footers only.
 func footerOverlaps(inv *Inventory) (int, bool) {
-	var runs []*run
+	var runs []*sorted.Run
 	for _, f := range inv.Files {
 		lo, hi, ok := footerRange(f.Path)
 		if !ok {
 			return 0, false
 		}
-		runs = append(runs, &run{min: lo, max: hi})
+		runs = append(runs, &sorted.Run{Min: lo, Max: hi})
 	}
-	sortRuns(runs)
+	sorted.SortByKey(runs)
 	n := 0
-	for _, c := range importer.Overlapping(runs, span) {
+	for _, c := range importer.Overlapping(runs, sorted.Span) {
 		n += len(c)
 	}
 	return n, true
