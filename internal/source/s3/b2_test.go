@@ -305,6 +305,7 @@ func TestB2List(t *testing.T) {
 		{"a restart that ends the listing", b2Restart + long, onePage{Contents: []client.Object{{Key: long}, {Key: "l"}}}, "", 1, false},
 		{"a restart that ends at its key", b2Restart + long, onePage{Contents: []client.Object{{Key: long}}}, "", 0, true},
 		{"a restart that is empty", b2Restart + long, onePage{}, "", 0, true},
+		{"a restart out of order", b2Restart + long, onePage{Contents: []client.Object{{Key: long}, {Key: "k/a"}, {Key: "l"}}}, "", 0, true},
 		{"a restart with nothing new", b2Restart + long, onePage{Contents: []client.Object{{Key: long}}, IsTruncated: true, NextContinuationToken: "T"}, "", 0, true},
 		{"truncated without a token, for the caller to refuse", "T0", onePage{Contents: []client.Object{{Key: long}}, IsTruncated: true}, "", 1, false},
 	} {
@@ -335,7 +336,8 @@ func (routedStub) Route(bucket string) string {
 }
 
 // TestCompat: auto decides by the endpoint given, else a supplied client's
-// route; s3 and b2 decide whatever the endpoint.
+// route; a store given decides, but is refused where the endpoint is of
+// another that it would misread.
 func TestCompat(t *testing.T) {
 	const b2Host, other = "https://s3.us-east-005.backblazeb2.com", "https://store.example.com"
 	for _, c := range []struct {
@@ -347,12 +349,16 @@ func TestCompat(t *testing.T) {
 		{Options{Endpoint: other}, false},
 		{Options{}, false},
 		{Options{Bucket: "b", Client: &routedStub{}}, true},
-		{Options{Endpoint: b2Host, Compat: CompatS3}, false},
 		{Options{Endpoint: other, Compat: CompatB2}, true},
 		{Options{Compat: CompatB2}, true},
 	} {
 		if got, err := c.opt.b2(); err != nil || got != c.want {
 			t.Errorf("%+v: %v %v, want %v", c.opt, got, err, c.want)
+		}
+	}
+	for _, o := range []Options{{Endpoint: b2Host, Compat: CompatS3}, {Endpoint: b2Host, Compat: CompatR2}, {Endpoint: source.TigrisEndpoint, Compat: CompatB2}} {
+		if _, err := o.b2(); !errors.Is(err, source.ErrUnsupported) {
+			t.Errorf("%s at %s: %v", o.Compat, o.Endpoint, err)
 		}
 	}
 	if _, err := (&Options{Compat: "minio"}).b2(); err == nil {
@@ -369,7 +375,7 @@ func TestCompat(t *testing.T) {
 }
 
 // TestCompatOverridesEndpoint: --s3-compat b2 repairs B2's pages behind
-// another host name, and s3 refuses them on B2's own.
+// another host name, and s3 is refused on B2's own, before a request.
 func TestCompatOverridesEndpoint(t *testing.T) {
 	f := &pagedVersions{t: t, pages: b2Pages()}
 	p, err := NewVersions(t.Context(), Options{Bucket: "b", Workers: 1, Client: f, Endpoint: "https://b2.example.com", Compat: CompatB2})
@@ -380,12 +386,9 @@ func TestCompatOverridesEndpoint(t *testing.T) {
 		t.Fatalf("b2 behind another host: %v, %d rows", err, len(rows))
 	}
 	f = &pagedVersions{t: t, pages: b2Pages()}
-	p, err = NewVersions(t.Context(), Options{Bucket: "b", Workers: 1, Client: f, Endpoint: "https://s3.us-east-005.backblazeb2.com", Compat: CompatS3})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := runVersions(t, p); !errors.Is(err, objhttp.ErrInvalidPage) {
-		t.Fatalf("s3 on B2: %v", err)
+	_, err = NewVersions(t.Context(), Options{Bucket: "b", Workers: 1, Client: f, Endpoint: "https://s3.us-east-005.backblazeb2.com", Compat: CompatS3})
+	if !errors.Is(err, source.ErrUnsupported) || f.calls != 0 {
+		t.Fatalf("s3 on B2: %v, %d requests", err, f.calls)
 	}
 	if _, err := New(t.Context(), Options{Bucket: "b", Client: f, Compat: "minio"}); err == nil {
 		t.Fatal("an unknown store opened")

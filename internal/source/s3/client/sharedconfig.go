@@ -4,7 +4,6 @@
 package client
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -29,19 +28,23 @@ func ConfiguredEndpoint(ctx context.Context, profile string) (endpoint, from str
 	if strings.EqualFold(os.Getenv(ignore), "true") {
 		return "", "", nil
 	}
-	own, ignored, err := profileEndpoint(ctx, profile)
-	if err != nil || ignored && os.Getenv(ignore) == "" {
-		return "", "", err
-	}
 	for _, v := range []string{"AWS_ENDPOINT_URL_S3", "AWS_ENDPOINT_URL"} {
-		if e := os.Getenv(v); e != "" {
-			return e, v, nil
+		if endpoint = os.Getenv(v); endpoint != "" {
+			from = v
+			break
 		}
 	}
-	if own == "" {
-		return "", "", nil
+	if endpoint != "" && os.Getenv(ignore) != "" {
+		return endpoint, from, nil // nothing the profile says counts
 	}
-	return own, "the profile's endpoint_url", nil
+	own, ignored, err := profileEndpoint(ctx, profile)
+	switch {
+	case err != nil || ignored && os.Getenv(ignore) == "":
+		return "", "", err
+	case endpoint == "" && own != "":
+		return own, "the profile's endpoint_url", nil
+	}
+	return endpoint, from, nil
 }
 
 // profileEndpoint returns the S3 endpoint the shared configuration files set
@@ -78,8 +81,7 @@ func profileEndpoint(ctx context.Context, profile string) (endpoint string, igno
 	ownService, own, ownErr := load(none, []string{credentialsFile})
 	unread := own.ServicesSectionName != "" && own.Services.ServiceValues == nil
 	if ownErr != nil && !absent(ownErr) {
-		text, err := os.ReadFile(credentialsFile)
-		unread = err != nil || bytes.Contains(text, []byte("endpoint_url")) || bytes.Contains(text, []byte("services"))
+		unread = setsEndpoint(credentialsFile, profile)
 	}
 	if unread {
 		if _, _, err := load([]string{configFile}, none); !absent(err) {
@@ -89,4 +91,29 @@ func profileEndpoint(ctx context.Context, profile string) (endpoint string, igno
 	}
 	return cmp.Or(ownService, service, own.BaseEndpoint, both.BaseEndpoint),
 		aws.ToBool(cmp.Or(own.IgnoreConfiguredEndpoints, both.IgnoreConfiguredEndpoints)), nil
+}
+
+// setsEndpoint reports whether profile's section of a credentials file has a
+// setting that profileEndpoint reads, for a file the SDK does not load alone.
+func setsEndpoint(file, profile string) bool {
+	text, err := os.ReadFile(file)
+	if err != nil {
+		return true
+	}
+	in := false
+	for line := range strings.Lines(string(text)) {
+		header, _, _ := strings.Cut(strings.ReplaceAll(line, ";", "#"), "#")
+		if header = strings.TrimSpace(header); strings.HasPrefix(header, "[") && strings.HasSuffix(header, "]") {
+			in = strings.EqualFold(strings.TrimSpace(strings.Trim(header, "[]")), profile)
+			continue
+		}
+		key, _, _ := strings.Cut(strings.ReplaceAll(line, ":", "="), "=")
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "endpoint_url", "services", "ignore_configured_endpoint_urls":
+			if in {
+				return true
+			}
+		}
+	}
+	return false
 }

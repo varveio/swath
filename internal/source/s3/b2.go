@@ -93,10 +93,19 @@ func (o *Options) store() (Compat, error) {
 	return "", fmt.Errorf("s3: unknown store %q (auto, s3, r2 or b2)", o.Compat)
 }
 
-// b2 reports whether the listing allows for B2's differences.
+// b2 reports whether the listing allows for B2's differences. A Compat that
+// takes B2 for another store, or Tigris for B2, is refused: a listing would
+// give B2's versions out of order, or miss keys on Tigris (textToken).
 func (o *Options) b2() (bool, error) {
 	s, err := o.store()
-	return s == CompatB2, err
+	if err != nil {
+		return false, err
+	}
+	b2, e := s == CompatB2, o.endpoint()
+	if !b2 && source.Backblaze(e) || b2 && source.Tigris(e) {
+		return false, source.Unsupported(fmt.Errorf("--s3-compat %s is wrong for this endpoint, whose listing it would misread: leave it out", s))
+	}
+	return b2, nil
 }
 
 // acceptBound is the start bounds the store takes (Description.AcceptBound):
@@ -204,9 +213,12 @@ func b2List(ctx context.Context, c API, in client.ListInput) (out *client.Page, 
 	}
 	last := lastEntry(out)
 	if restart {
-		// Checked here, before an entry of another prefix is dropped.
+		// Checked here, before an entry that shows a broken page is dropped.
 		if err := inPrefix(in.Prefix, out.Contents, func(o *client.Object) string { return o.Key }, out.CommonPrefixes); err != nil {
 			return nil, false, err
+		}
+		if !slices.IsSortedFunc(out.Contents, func(a, b client.Object) int { return strings.Compare(a.Key, b.Key) }) {
+			return nil, false, fmt.Errorf("%w: the page after %q is not in key order", objhttp.ErrInvalidPage, key)
 		}
 		if last <= key {
 			return nil, false, fmt.Errorf("%w: Backblaze B2 cannot continue after %q, a name over %d bytes: a page from just before it shows nothing past it",
