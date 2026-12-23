@@ -36,6 +36,8 @@ import (
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/s3/s3fake"
 	"github.com/varveio/swath/reader"
+	"github.com/varveio/swath/reader/listing"
+	"github.com/varveio/swath/reader/view"
 )
 
 // The CSV inventories' columns: current objects, and every version with
@@ -395,7 +397,8 @@ func TestReportTime(t *testing.T) {
 		{"the last a manifest holds", `, "creationTimestamp": "253402300799999"`, time.Date(9999, 12, 31, 23, 59, 59, 999000000, time.UTC), false},
 		{"past year 9999", `, "creationTimestamp": "253402300800000"`, time.Time{}, true},
 		{"microseconds", `, "creationTimestamp": "1764496800000000"`, time.Time{}, true},
-		{"before year 1", `, "creationTimestamp": "-62135596800001"`, time.Time{}, true},
+		{"negative", `, "creationTimestamp": "-1"`, time.Time{}, true},
+		{"Go's zero time", `, "creationTimestamp": "-62135596800000"`, time.Time{}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := t.TempDir()
@@ -418,6 +421,13 @@ func TestReportTime(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer ds.Close()
+			inv, err := view.Open(ds)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r, err := inv.Lookup(context.Background(), []byte("new")); err != nil || r.State != listing.LookupUnknown {
+				t.Fatalf("a key the report lacks: %+v, %v; want unknown", r, err)
+			}
 			m := ds.Metadata()
 			if c := m.Coverage.Consistency; c == nil || *c != "eventual" {
 				t.Fatalf("consistency %v", c)

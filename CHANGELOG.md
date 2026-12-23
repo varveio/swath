@@ -35,8 +35,8 @@ Notable changes per release. The human summary of the current release is in the
 - An imported dataset says what time it describes and how far to trust it: `extensions.swath.source_time` (`basis`
   `report` and `at`, an S3 Inventory report's creation time) and `coverage.consistency` (`eventual`: the report can lack
   recent writes and deletes). `reader.Metadata.SourceTime` and `reader.Coverage.Consistency` read them. A listing's dataset
-  has neither, and readers that do not know them ignore them. A report whose `creationTimestamp` is past year 9999 is
-  refused (#872).
+  has neither, and readers that do not know them ignore them. A report whose `creationTimestamp` is negative or past
+  year 9999 is refused, and an inventory view (`reader/view`) no longer proves a key absent from an imported dataset (#872).
 
 ### Fixed
 

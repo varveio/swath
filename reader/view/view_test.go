@@ -266,3 +266,34 @@ func TestRequestChecks(t *testing.T) {
 func second[T any](_ T, err error) error { return err }
 
 func third[T, U any](_ T, _ U, err error) error { return err }
+
+// TestReportProvesNoAbsence: a dataset made from a store's report proves
+// no key absent, whatever its coverage says, but for the keys a later
+// refresh listed; what it holds is present.
+func TestReportProvesNoAbsence(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name string
+		set  func(ext map[string]any)
+		want listing.LookupState
+	}{
+		{"a listing", func(map[string]any) {}, listing.LookupAbsent},
+		{"eventual", func(ext map[string]any) { coverage(ext, map[string]any{"consistency": "eventual"}) }, listing.LookupUnknown},
+		{"a promise not known", func(ext map[string]any) { coverage(ext, map[string]any{"consistency": "later"}) }, listing.LookupUnknown},
+		{"an origin alone", func(ext map[string]any) { ext["origin"] = map[string]any{"kind": "s3-inventory"} }, listing.LookupUnknown},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ext := extension(reader.S3ObjectsV1)
+			c.set(ext)
+			rows := objects()[:3]
+			inv := open(t, write(t, fixture{id: reader.S3ObjectsV1, ext: ext, rows: rows}))
+			r, err := inv.Lookup(ctx, []byte(rows[0].key+"-not-there"))
+			if err != nil || r.State != c.want {
+				t.Errorf("a key it lacks: %+v, %v; want %v", r, err, c.want)
+			}
+			if r, err := inv.Lookup(ctx, []byte(rows[0].key)); err != nil || r.State != listing.LookupPresent {
+				t.Errorf("a key it holds: %+v, %v", r, err)
+			}
+		})
+	}
+}
