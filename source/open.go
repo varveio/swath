@@ -68,7 +68,8 @@ type Options struct {
 	// AzureAssumeFlat takes an account's namespace for flat where the
 	// account does not tell. Read by azblob, as its AssumeFlat.
 	AzureAssumeFlat bool
-	// CABundle is a PEM file of certificates trusted besides the system's.
+	// CABundle is a PEM file of certificates trusted besides the system's. A file
+	// that cannot be read, or holds no certificate, fails Open.
 	// Read by s3, gcs, azblob and vercel.
 	CABundle string
 }

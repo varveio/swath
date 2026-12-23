@@ -43,7 +43,9 @@ type ListOptions struct {
 	// option left at its zero value is not taken from the environment
 	// where source.Open does not take it: S3's path style, FIPS and
 	// dual-stack are off. MaxRequests, when set, is the listing's Workers;
-	// at zero a listing keeps its own workers and adaptive limit.
+	// at zero a listing keeps its own workers and adaptive limit, and the
+	// fields Workers and NoAdaptiveLimit may be set. RequestRate is given
+	// here only.
 	//
 	// The run is refused (ErrUsage) rather than reach the store otherwise
 	// than source.Open would: beside a field below that says the same

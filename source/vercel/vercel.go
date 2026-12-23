@@ -50,7 +50,8 @@ type Options struct {
 	// RequestRate caps the requests the source sends per second, retries
 	// included. Zero sets no cap.
 	RequestRate float64
-	// CABundle is a PEM file of certificates trusted besides the system's.
+	// CABundle is a PEM file of certificates trusted besides the system's. A file
+	// that cannot be read, or holds no certificate, fails Open.
 	CABundle string
 }
 

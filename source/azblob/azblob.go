@@ -85,9 +85,11 @@ type Options struct {
 	// AssumeFlat takes the account's namespace for flat where the account
 	// does not tell, for a walk and for a page or lookup that meets a blob
 	// marked a directory. An account that tells of a hierarchical
-	// one is read as hierarchical all the same.
+	// one is read as hierarchical all the same, or refused with RefuseHNS;
+	// where it does not tell, AssumeFlat wins over RefuseHNS.
 	AssumeFlat bool
-	// CABundle is a PEM file of certificates trusted besides the system's.
+	// CABundle is a PEM file of certificates trusted besides the system's. A file
+	// that cannot be read, or holds no certificate, fails Open.
 	CABundle string
 }
 

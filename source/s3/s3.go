@@ -75,7 +75,8 @@ type Options struct {
 	// not read. Either with Endpoint is listing.ErrInvalidRequest: they
 	// select among AWS's own.
 	FIPS, DualStack bool
-	// CABundle is a PEM file of certificates trusted besides the system's.
+	// CABundle is a PEM file of certificates trusted besides the system's. A file
+	// that cannot be read, or holds no certificate, fails Open.
 	// Empty takes AWS_CA_BUNDLE.
 	CABundle string
 }
