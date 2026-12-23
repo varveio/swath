@@ -580,7 +580,9 @@ func TestSeedFailurePublishesCounters(t *testing.T) {
 // other failure of a folder, fails the seed.
 func TestSeedRefusedFolder(t *testing.T) {
 	deny := func(c objhttp.Class) func() error {
-		return func() error { return fmt.Errorf("list: %w", &objhttp.Failure{Class: c, Status: 403, Cause: errors.New("denied")}) }
+		return func() error {
+			return fmt.Errorf("list: %w", &objhttp.Failure{Class: c, Status: 403, Cause: errors.New("denied")})
+		}
 	}
 	var keys []string
 	for _, top := range []string{"in/a/", "in/tiles/", "in/z/"} {
