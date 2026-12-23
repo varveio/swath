@@ -17,6 +17,7 @@ import (
 	"github.com/varveio/swath/internal/command"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/source"
+	live "github.com/varveio/swath/source"
 )
 
 // ListOptions is one run of swath list. Source is the SOURCE the command
@@ -24,7 +25,7 @@ import (
 // address. Root is a local directory the caller holds open, listed
 // instead: exactly one of Source and Root is given, or the run is refused
 // (ErrUsage).
-// Every other field but Root, Stdout, Stderr and Progress is the swath list flag
+// Every other field but Root, Connection, Stdout, Stderr and Progress is the swath list flag
 // its flag tag names, with the meaning and the accepted values swath list
 // --help gives it. A zero field leaves its flag out, so the flag's default
 // applies; a pointer field, for a flag whose zero is not the same as its
@@ -33,6 +34,24 @@ import (
 type ListOptions struct {
 	Source string
 	Root   *HeldRoot
+
+	// Connection, when set, is how to reach the object store Source names,
+	// with the meaning source.Open gives each option, so that one value
+	// serves a live read and a listing. Source is then an s3://, gs://,
+	// az:// or vercel:// address, which may name a key prefix, and an
+	// option another provider owns is ignored. Unlike the fields below, an
+	// option left at its zero value is not taken from the environment
+	// where source.Open does not take it: S3's path style, FIPS and
+	// dual-stack are off. MaxRequests is the listing's Workers.
+	//
+	// The run is refused (ErrUsage) rather than reach the store otherwise
+	// than source.Open would: beside a field below that says the same
+	// thing, with an S3 CredentialsFile, which a listing cannot be given,
+	// and for S3 without an Endpoint while AWS_ENDPOINT_URL_S3 or
+	// AWS_ENDPOINT_URL is set, which a listing reads and source.Open does
+	// not (AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true turns that off). The
+	// command refuses Anonymous beside a Profile or a CredentialsFile.
+	Connection *live.Options
 
 	// Stdout takes what swath list writes to stdout: the rows without
 	// Output, and the report when Report is "-". Stderr takes its log, its
@@ -302,8 +321,13 @@ func List(ctx context.Context, opts ListOptions) (ListResult, error) {
 		held = &source.Held{Dir: r.Dir, URI: r.URI, Prefix: r.Prefix}
 	}
 
+	connection, err := connectionArgs(&opts)
+	if err != nil {
+		return listResult(command.ListEnd{Err: err, Class: inventory.ClassUsage, ExitCode: usageExit}, false)
+	}
+
 	stdout, stderr := listWriters(opts.Stdout, opts.Stderr)
-	end := command.List(ctx, listArgs(&opts), held, stdout, stderr, listProgress(opts.Progress))
+	end := command.List(ctx, append(connection, listArgs(&opts)...), held, stdout, stderr, listProgress(opts.Progress))
 	return listResult(end, held == nil)
 }
 

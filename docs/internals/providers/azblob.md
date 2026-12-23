@@ -113,7 +113,7 @@ through the adapter like any other.
 (`RefuseHNS`, which a live walk takes from `source.Options.AzureRefuseHNS`) a hierarchical one, or one the account
 calls below cannot establish, is refused as unsupported in v0.5.0-rc.1's words, with no directory listing probe (step 3),
 instead of listed (`TestTreeRefuseHNS`, `TestWalkRefuseHNS`); a credential failure stays its own and
-`--azure-assume-flat` still asserts a flat namespace. (1) Get Account Information on
+`--azure-assume-flat` (`source.Options.AzureAssumeFlat`) still asserts a flat namespace. (1) Get Account Information on
 the container path: `x-ms-is-hns-enabled` `false` selects flat listing, `true` selects tree listing for current blobs. (2) When that call is refused (401,
 which Azure answers any anonymous caller, or 403) or answers without the header, Filesystem Get Properties on the
 account's Data Lake host (`client.NamespaceInfo`: `HEAD https://ACCOUNT.dfs.core.windows.net/CONTAINER?resource=filesystem`,

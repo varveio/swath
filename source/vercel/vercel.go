@@ -26,6 +26,7 @@ import (
 	"os"
 
 	"github.com/varveio/swath/internal/live"
+	sourcetrust "github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/objhttp"
 	vercelsource "github.com/varveio/swath/internal/source/vercel"
 	"github.com/varveio/swath/internal/source/vercel/client"
@@ -49,6 +50,8 @@ type Options struct {
 	// RequestRate caps the requests the source sends per second, retries
 	// included. Zero sets no cap.
 	RequestRate float64
+	// CABundle is a PEM file of certificates trusted besides the system's.
+	CABundle string
 }
 
 // Open opens store, store_ID as Vercel shows it, as a live source. It
@@ -76,6 +79,7 @@ func open(ctx context.Context, store string, opts Options, hc *http.Client) (*so
 
 	st, err := vercelsource.OpenLive(ctx, store, vercelsource.Options{
 		Token:      token,
+		Trust:      sourcetrust.Trust{CABundle: opts.CABundle},
 		Workers:    opts.MaxRequests,
 		Admission:  objhttp.Admission{Limiter: opts.MaxRequests > 0, RequestRate: opts.RequestRate},
 		HTTPClient: hc,
@@ -97,6 +101,7 @@ func init() {
 		s, err := Open(ctx, store, Options{
 			MaxRequests: o.MaxRequests,
 			RequestRate: o.RequestRate,
+			CABundle:    o.CABundle,
 		})
 		return (*live.Source)(s), err
 	}, RequestURL: func(context.Context, string, live.Options) (*url.URL, error) {

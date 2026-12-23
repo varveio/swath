@@ -44,6 +44,7 @@ import (
 	"strings"
 
 	"github.com/varveio/swath/internal/live"
+	sourcetrust "github.com/varveio/swath/internal/source"
 	azsource "github.com/varveio/swath/internal/source/azblob"
 	"github.com/varveio/swath/internal/source/azblob/client"
 	"github.com/varveio/swath/internal/source/objhttp"
@@ -81,6 +82,13 @@ type Options struct {
 	// "" or a directory's key, and refuses one that cannot be established
 	// as listing.ErrUnsupported worded otherwise.
 	RefuseHNS bool
+	// AssumeFlat takes the account's namespace for flat where the account
+	// does not tell, for a walk and for a page or lookup that meets a blob
+	// marked a directory. An account that tells of a hierarchical
+	// one is read as hierarchical all the same.
+	AssumeFlat bool
+	// CABundle is a PEM file of certificates trusted besides the system's.
+	CABundle string
 }
 
 // accountName is a storage account's name: 3 to 24 lower-case letters and
@@ -111,6 +119,8 @@ func Open(ctx context.Context, account, container string, opts Options) (*source
 		Endpoint:  opts.Endpoint,
 		Anonymous: opts.Anonymous,
 		RefuseHNS: opts.RefuseHNS,
+		Flat:      opts.AssumeFlat,
+		Trust:     sourcetrust.Trust{CABundle: opts.CABundle},
 		Workers:   opts.MaxRequests,
 		Admission: objhttp.Admission{Limiter: opts.MaxRequests > 0, RequestRate: opts.RequestRate},
 	})
@@ -135,6 +145,8 @@ func init() {
 			MaxRequests: o.MaxRequests,
 			RequestRate: o.RequestRate,
 			RefuseHNS:   o.AzureRefuseHNS,
+			AssumeFlat:  o.AzureAssumeFlat,
+			CABundle:    o.CABundle,
 		})
 		return (*live.Source)(s), err
 	}, RequestURL: func(_ context.Context, location string, o live.Options) (*url.URL, error) {

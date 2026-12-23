@@ -293,7 +293,8 @@ func TestHierarchicalDirectories(t *testing.T) {
 // name, and present as itself. The namespace is asked once, and the
 // request reaches the observer. In an account whose namespace cannot be
 // read, such a blob makes a page ErrUnsupported and a lookup unknown; a
-// level without one is paged without asking.
+// level without one is paged without asking. With AssumeFlat the blob is
+// the object it is in a flat account.
 func TestFlatDirectoryMetadata(t *testing.T) {
 	noCredentials(t)
 	marked := directory("report")
@@ -337,6 +338,21 @@ func TestFlatDirectoryMetadata(t *testing.T) {
 	}
 	if _, children, err := page(t, src, "report/", 10); err != nil || !slices.Equal(children, []string{"report/x"}) {
 		t.Errorf("a level without a marked blob: %q, %v", children, err)
+	}
+
+	assumed, err := source.Open(context.Background(), "az://"+account+"/"+container, source.Options{
+		Endpoint: serve(t, azblobtest.Handler(store(), account, container)), Anonymous: true, AzureAssumeFlat: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer assumed.Close()
+	p, err = assumed.Page(context.Background(), listing.PageRequest{Limit: 10})
+	if err != nil || len(p.Entries) != 3 || string(p.Entries[0].Key) != "report" || p.Entries[0].Kind != listing.KindObject {
+		t.Errorf("an unknown namespace assumed flat: %+v, %v", p, err)
+	}
+	r, err = assumed.Lookup(context.Background(), []byte("report"))
+	if err != nil || r.State != listing.LookupPresent || r.Entry == nil || r.Entry.Kind != listing.KindObject {
+		t.Errorf("an unknown namespace assumed flat, lookup: %+v, %v", r, err)
 	}
 }
 

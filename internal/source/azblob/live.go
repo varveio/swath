@@ -61,6 +61,9 @@ type Live struct {
 	unsigned  bool
 	// refuseHNS is Options.RefuseHNS, for each walk's admission.
 	refuseHNS bool
+	// assumeFlat is Options.Flat: an account that does not tell its
+	// namespace is taken for flat, by walks and pages alike.
+	assumeFlat bool
 	// ns is the namespace once answered: nsUnknown, nsFlat or
 	// nsHierarchical.
 	ns atomic.Int32
@@ -78,7 +81,7 @@ var _ live.Store = (*Live)(nil)
 // OpenLive builds the client of opt.Account as New does, which may load
 // credentials, and sends nothing: no namespace admission. It does not use
 // opt.Prefix, the range engine's policy or a supplied Client; each Walk's
-// admission reads opt.RefuseHNS. Its errors
+// admission reads opt.RefuseHNS and opt.Flat. Its errors
 // match a class of package listing (objhttp.ListingClass), or are ctx's
 // own.
 func OpenLive(ctx context.Context, opt Options) (*Live, error) {
@@ -90,7 +93,7 @@ func OpenLive(ctx context.Context, opt Options) (*Live, error) {
 
 	location := strings.Join([]string{"azure", opt.Account, opt.Container, objhttp.CanonicalRoute(p.route)}, "\x00")
 	return &Live{account: opt.Account, container: opt.Container, client: p.client.(*client.Client), location: location,
-		namespace: p.namespaceOf, unsigned: p.unsigned(), refuseHNS: opt.RefuseHNS}, nil
+		namespace: p.namespaceOf, unsigned: p.unsigned(), refuseHNS: opt.RefuseHNS, assumeFlat: opt.Flat}, nil
 }
 
 // OpenListing opens the lister's listing of the container's current blobs
@@ -109,7 +112,7 @@ func (l *Live) OpenListing(ctx context.Context, prefix string, workers int, as r
 	if workers == 0 {
 		workers = walkWorkers
 	}
-	opt := Options{Workers: workers, Client: l.client, RefuseHNS: l.refuseHNS, Policy: keyrange.Policy{FailExhausted: true}}
+	opt := Options{Workers: workers, Client: l.client, RefuseHNS: l.refuseHNS, Flat: l.assumeFlat, Policy: keyrange.Policy{FailExhausted: true}}
 	if err := source.Collect(columns, opt.columns()...); err != nil {
 		return nil, fmt.Errorf("%w: %w", live.ErrNotAsListed, err)
 	}
@@ -163,6 +166,10 @@ func (l *Live) hierarchical(ctx context.Context) (bool, error) {
 	}
 	if errors.As(err, new(*objhttp.CredentialError)) || errors.Is(err, source.ErrUnreachable) || busy || (!l.unsigned && refused(err)) {
 		return false, objhttp.Classed(err)
+	}
+	if l.assumeFlat {
+		l.ns.Store(nsFlat)
+		return false, nil
 	}
 	return false, fmt.Errorf("%w: Azure Blob container %q: a blob's metadata marks it a directory (hdi_isfolder), and the account's namespace cannot be read to tell whether it is one: %w",
 		listing.ErrUnsupported, l.container, err)

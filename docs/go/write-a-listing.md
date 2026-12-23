@@ -8,6 +8,12 @@ Use experimental `command.List` to run one listing with typed options, observe i
 
 Set exactly one of `ListOptions.Source` and `Root`. For a path or object-store address, put the entire operand in `Source`. Flag-tagged fields take the values and defaults of the corresponding [list options](../commands/swath-list.md). A string beginning with a hyphen stays a value. Nil pointer options retain the CLI default.
 
+To list a bucket the way your program already reads it live, set `ListOptions.Connection` to the same `source.Options` you give `source.Open`, in place of the endpoint, region, credential and request-limit fields. Each option means what it means there, so both reach the same store. `List` returns `command.ErrUsage` where it could not keep to that:
+
+- beside a `ListOptions` field that says the same thing;
+- with a `CredentialsFile` for S3 (set `AWS_SHARED_CREDENTIALS_FILE`, or give a `Profile`);
+- for S3 without an `Endpoint` while `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` is set. A listing reads those variables and `source.Open` does not. Give the endpoint, or set `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true`.
+
 <a id="a-directory-the-program-holds-open"></a>
 
 For a directory your program already holds on Linux, macOS or Windows, use `command.HeldRoot`. Keep its [opened directory](local-directories.md) alive until `List` returns. Swath opens descendants relative to it, one component at a time. A subsequent replacement of the original path or its parent cannot redirect the listing. Swath never follows symbolic links or Windows reparse points and never descends onto another device or volume. The manifest records `one_file_system`. A held root has no command-line equivalent.

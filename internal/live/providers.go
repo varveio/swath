@@ -26,6 +26,11 @@ type Options struct {
 	RequestRate     float64
 	AzureRefuseHNS  bool
 	S3Compat        string
+	S3RequesterPays bool
+	S3FIPS          bool
+	S3DualStack     bool
+	AzureAssumeFlat bool
+	CABundle        string
 }
 
 // Opener opens the location an address names after its scheme's "://":

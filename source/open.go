@@ -59,6 +59,18 @@ type Options struct {
 	// zero value), s3, r2 or b2. Read by s3, as its Compat, which says
 	// what each means: r2 lists Cloudflare R2 behind another host name.
 	S3Compat string
+	// S3RequesterPays accepts the request charges of a requester-pays
+	// bucket. Read by s3, as its RequesterPays.
+	S3RequesterPays bool
+	// S3FIPS and S3DualStack select AWS's FIPS and dual-stack (IPv6)
+	// endpoints. Read by s3, as its FIPS and DualStack.
+	S3FIPS, S3DualStack bool
+	// AzureAssumeFlat takes an account's namespace for flat where the
+	// account does not tell. Read by azblob, as its AssumeFlat.
+	AzureAssumeFlat bool
+	// CABundle is a PEM file of certificates trusted besides the system's.
+	// Read by s3, gcs, azblob and vercel.
+	CABundle string
 }
 
 // addressable are the address schemes swath knows: the package under

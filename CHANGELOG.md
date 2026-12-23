@@ -7,6 +7,12 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- `command.ListOptions.Connection` (experimental) takes the `source.Options` a program gives `source.Open`, so that one
+  value reaches the same store in a live read and in a listing. A listing that could not keep to it is refused
+  (`command.ErrUsage`): beside a field that says the same thing, with an S3 `CredentialsFile`, and for S3 without an
+  `Endpoint` while `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` is set, which a listing reads and `source.Open` does not.
+- `source.Options` gains what only listings had: `S3RequesterPays`, `S3FIPS`, `S3DualStack`, `AzureAssumeFlat` and
+  `CABundle`, each also in its provider's own `Options`.
 - `refresh.ReadPatch` and `refresh.ApplyPatch` (experimental) make the snapshot `refresh.Prepare` makes in two halves, for a
   source read on another machine than the one that keeps the listing: `ReadPatch` lists the prefix against the base
   snapshot's manifest, writes the parts of its rows into a directory of its own, and returns a `Patch` that encodes as

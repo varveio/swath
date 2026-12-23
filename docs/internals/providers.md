@@ -223,6 +223,7 @@ the library registers a scheme `source.Open` does not take, or when an allowlist
 | `source/<provider>/` | The public package: typed `Options` and `Open`, and an `init` that registers the address scheme with `live.Register`. |
 | `source/open.go` | The scheme in `addressable` (its package and the address's path segments), the address forms in `Open`'s documentation and refusal, and any field the provider reads in `source.Options`. |
 | `internal/live/providers.go` | `live.Options`: the same fields as `source.Options`. |
+| `command/connection.go` | The flags each `source.Options` field becomes for the provider's scheme (`ListOptions.Connection`); `TestConnectionArgs` fails until a new field is there. |
 | `source/all/all.go` | The provider package's import. |
 | `source/deps_test.go` | The package's import checks: none of the command, and of the cloud SDKs only its own. |
 | `docs/library.md` | The provider's section, and what of it is not in the library yet. |

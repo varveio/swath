@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/varveio/swath/internal/live"
+	sourcetrust "github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/objhttp"
 	s3source "github.com/varveio/swath/internal/source/s3"
 	"github.com/varveio/swath/internal/source/s3/client"
@@ -66,6 +67,17 @@ type Options struct {
 	// R2 host fails a walk with listing.ErrUnsupported: walked by key
 	// ranges, R2's order can miss keys without an error.
 	Compat Compat
+	// RequesterPays accepts the request charges of a requester-pays
+	// bucket, which refuses every request without it.
+	RequesterPays bool
+	// FIPS and DualStack select AWS's FIPS and dual-stack (IPv6)
+	// endpoints. AWS_USE_FIPS_ENDPOINT and AWS_USE_DUALSTACK_ENDPOINT are
+	// not read. Either with Endpoint is listing.ErrInvalidRequest: they
+	// select among AWS's own.
+	FIPS, DualStack bool
+	// CABundle is a PEM file of certificates trusted besides the system's.
+	// Empty takes AWS_CA_BUNDLE.
+	CABundle string
 }
 
 // Compat is the S3-compatible store a bucket is on, and so which of its
@@ -104,6 +116,9 @@ func Open(ctx context.Context, bucket string, opts Options) (*source.Source, err
 	case opts.MaxRequests < 0 || opts.RequestRate < 0:
 		return nil, fmt.Errorf("%w: a negative MaxRequests or RequestRate", listing.ErrInvalidRequest)
 	}
+	if opts.Endpoint != "" && (opts.FIPS || opts.DualStack) {
+		return nil, fmt.Errorf("%w: FIPS or DualStack with an Endpoint: they select among AWS's own endpoints", listing.ErrInvalidRequest)
+	}
 	if opts.Compat != "" {
 		if _, err := s3source.ParseCompat(string(opts.Compat)); err != nil {
 			return nil, fmt.Errorf("%w: Compat %q: %w", listing.ErrInvalidRequest, opts.Compat, err)
@@ -119,6 +134,10 @@ func Open(ctx context.Context, bucket string, opts Options) (*source.Source, err
 		CredentialsFile: opts.CredentialsFile,
 		Anonymous:       opts.Anonymous,
 		Compat:          s3source.Compat(opts.Compat),
+		RequestPayer:    opts.RequesterPays,
+		FIPS:            opts.FIPS,
+		DualStack:       opts.DualStack,
+		Trust:           sourcetrust.Trust{CABundle: opts.CABundle},
 		Workers:         opts.MaxRequests,
 		Admission:       objhttp.Admission{Limiter: opts.MaxRequests > 0, RequestRate: opts.RequestRate},
 	})
@@ -144,12 +163,17 @@ func init() {
 			MaxRequests:     o.MaxRequests,
 			RequestRate:     o.RequestRate,
 			Compat:          Compat(o.S3Compat),
+			RequesterPays:   o.S3RequesterPays,
+			FIPS:            o.S3FIPS,
+			DualStack:       o.S3DualStack,
+			CABundle:        o.CABundle,
 		})
 		return (*live.Source)(s), err
 	}, RequestURL: func(ctx context.Context, bucket string, o live.Options) (*url.URL, error) {
 		return client.RequestURL(ctx, bucket, client.Config{
 			Region: o.Region, Endpoint: o.Endpoint, PathStyle: o.PathStyle,
 			Profile: o.Profile, CredentialsFile: o.CredentialsFile,
+			FIPS: o.S3FIPS, DualStack: o.S3DualStack, Trust: sourcetrust.Trust{CABundle: o.CABundle},
 		})
 	}})
 }
