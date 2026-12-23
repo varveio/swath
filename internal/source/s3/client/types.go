@@ -113,6 +113,10 @@ type Error struct {
 	Message   string
 	RequestID string
 	Region    string // x-amz-bucket-region, when the server names it
+	// Redirected: a custom endpoint answered with a redirect to the
+	// bucket's region. No signing region reaches the bucket through that
+	// endpoint, so the endpoint has to change.
+	Redirected bool
 	// Renewed: an expired-token answer after which the credentials were
 	// renewed, retried once (auth.expired).
 	Renewed bool
@@ -120,8 +124,14 @@ type Error struct {
 }
 
 // Error is the message for the command's user: a wrong-region answer
-// names the flag that sets the region.
-func (e *Error) Error() string { return e.text("give --s3-region " + e.Region) }
+// names the flag that sets the region, and the endpoint's when that must
+// change too.
+func (e *Error) Error() string {
+	if e.Redirected {
+		return e.text("give that region's --endpoint-url, and --s3-region " + e.Region)
+	}
+	return e.text("give --s3-region " + e.Region)
+}
 
 // Library is the message for a library caller, who sets the region with
 // no flag: a wrong-region answer names the bucket's region only.

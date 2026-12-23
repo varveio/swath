@@ -212,6 +212,63 @@ bound. ListObjectVersions pages of 100 entries from a `key-marker` at 0, 25, 50 
 1,042, 2,578 and 5,101 ms, ListObjectsV2 from `start-after` 29, 28, 24 and 23 ms; `--all-versions` took 348 s at
 one worker, 168 s at eight, and stopped `stuck` at 64 (1,383 attempts, 1,280 timeouts).
 
+**Wasabi, 2026-12-23.** Not in `s3check-local.yml`: a hosted service. From a Linux host behind an HTTPS proxy, `devel
+(10b6a03467c8)`, started 13:00 UTC, against `s3.us-east-1.wasabisys.com` (`Server:
+WasabiS3/8.1.394-2026-10-30-fdbea752db`) with two scratch buckets, one with versioning on: conforms 23, deviates 2
+(`delimiter-start-after` stop, `max-keys-cap` minor), differs 1 (`key-charset`: a key holding NUL is stored), 1,953
+check requests (1,734 PUTs), 7 preflight, 3,476 cleanup, everything deleted. A run against `eu-central-1` started two
+minutes later had the same outcomes and counts. Its expectations would be `key-charset differs`,
+`delimiter-start-after deviates stop`, `max-keys-cap deviates minor`; no file is committed, as no job runs it. The
+published page cites a third run, in `us-east-1` by `d04f47ff` (0.6.1-0.20261223133741), started 13:38 UTC, whose
+`token-resume` also plants keys holding `%`, `+` and a space: the same outcomes, 1,985 check requests (1,742 PUTs), 7
+preflight, 3,492 cleanup. The same day `swath` of `10b6a034` listed 122,455 keys there exactly at 1, 8, 64 and 256
+workers (9.2, 2.5, 2.3 and 2.5 s; 136, 188, 510 and 517 requests), as a folder walk (3,540 requests, 3.8 s) and with
+`--all-versions` at 64 workers (460 requests, 3.0 s), with no retry, throttle or timeout. On a bucket with versioning
+on, 4,554 entries over 1,542 keys (1,153 delete markers, one key of 1,200 entries, 40 keys holding `%`, `+`, controls,
+U+FFFF, NFD or dot segments) matched the version ids the writes returned, in order, at 1, 8 and 64 workers (13.0, 7.4
+and 7.9 s). One resume after SIGKILL at eight workers had 4 of 201 requests throttled and retried; its rows were
+exact. ListObjectVersions pages of 1,000 entries took 1.2 to 1.9 s there and 0.15 to 0.6 s on the unversioned bucket.
+Pages of 100 from a `key-marker` at 0, 25, 50 and 90% of 120,920 keys took 106, 112, 104 and 105 ms, ListObjectsV2
+from `start-after` 82, 87, 78 and 76 ms.
+
+Later that day `swath` of `d04f47ff` listed a versions history of 100,000 entries on the versioned bucket (25,000 keys
+PUT once, 25,000 PUT twice and deleted) exactly and in order at 1, 8, 64 and 256 workers (170.1, 30.2, 7.5 and 6.2 s;
+111, 151, 231 and 314 requests). One-at-a-time pages of 1,000 entries from a `key-marker` at 0, 25, 50 and 90% took
+1.5 to 2.1 s over the one-version keys and 1.2 to 1.4 s over the others; ListObjectsV2 over the one-version keys 0.14
+to 0.2 s. So versioning, not old versions, is what costs there. ListObjectsV2 pages of 1,000, 2,000, 5,000, 10,000 and
+50,000 keys took, at best of three, 113 to 195, 105, 83 to 100, 88 to 94 and 98 to 106 µs a key. Three runs that wrote
+104 parts to a bucket, killed with SIGKILL after 11, 27 and 61 objects, resumed to the exact 124,467 keys; each left
+one part it could not prove its own (`orphans_unproven`).
+
+**Backblaze B2, 2026-12-23.** Not in `s3check-local.yml`: a hosted service. `d04f47ff57c2`, started 13:39 UTC, against
+`s3.us-east-005.backblazeb2.com` with two scratch buckets, both versioned (a new B2 bucket reports versioning on):
+conforms 17, deviates 7 (`delimiter-paginated` and `versions-latest` silent; `delimiter-spellings`,
+`prefixes-encoded-order`, `delimiter-start-after`, `long-key-bounds` and `conditional-put` stop), differs 2
+(`versions-interleave`, `key-charset`), 1,949 check requests (1,738 PUTs), 7 preflight, 3,176 cleanup, everything
+deleted. No expectations file is committed, as no job runs it. The published page cites this run. The same day `swath` of that
+commit listed 108,517 keys there exactly at 1, 8, 64 and 256 workers (18.4, 4.1, 3.6 and 3.6 s; 121, 161, 462 and 465
+requests), and 110,931 version entries at 1, 8 and 64 (21.7, 3.8 and 4.1 s; 124, 163 and 455 requests), with no retry,
+throttle or timeout. After the restarts past long keys were simplified (`b2List`), Swath listed 1,337 keys made for them
+(781 of 1,024 bytes, 700 of those sharing their first 1,020) exactly in 23 runs: by ranges and by folders at pages of 50,
+600, 700, 701, 999 and 1,000 entries and at 1, 16 and 64 workers, versions, and the library's `Page` at `Limit` 50, 701, 999
+and 1,000. At pages of one entry each of the three stopped with an invalid page. B2's token after a page that ends on a
+folder is the folder's name.
+
+**DigitalOcean Spaces, 2026-12-23.** Not in `s3check-local.yml`: a hosted service. From a Linux host behind an HTTPS proxy,
+`0.6.1-0.20261223133741-d04f47ff57c2`, started 13:41 UTC, against `nyc3.digitaloceanspaces.com` (no `Server` header) with two
+scratch buckets, one with versioning on: conforms 21, deviates 5 (all stops: `prefix-invalid-utf8`, `token-resume`, the three
+`versions-*` checks), 1,917 check requests (1,742 PUTs), 7 preflight, 3,490 cleanup, everything deleted. Its expectations would be those five
+`deviates stop`; no file is committed, as no job runs it. The published page cites this run. The same day `swath` of that commit
+listed 124,460 keys there exactly at 1, 8, 64 and 256 workers (11.2, 2.7, 2.9 and 4.9 s; 140, 188, 513 and 528 requests), as a
+folder walk (3,547 requests, 4.7 s) and with `--all-versions` at 1, 8 and 64 workers (140, 182 and 470 requests; 11.3, 3.0 and
+3.4 s), with no retry, throttle or timeout. On a bucket with versioning on, 4,354 entries over 1,542 keys (953 delete markers,
+one key of 1,200 entries, 40 awkward keys) matched the version ids the writes returned, in order, at 1, 8 and 64 workers (2.4, 1.2 and 1.2 s).
+Two folder walks at once at 128 workers had 689 of 4,236 and 641 of 4,188 requests throttled; both were exact. Of seven sets of 1,500 folders, `--all-versions`
+stopped on three, named with `+`, `%20` and an undecodable `%`, and with `--no-seed` was exact on all seven. boto3's `list_objects` and
+`list_object_versions` each left out 11,716 of the 124,460 keys without an error, and `list_objects_v2` stopped at 87,003. Pages of 100 at 0, 25, 50 and 90% of 122,924 keys took
+64, 73, 63 and 75 ms from a `key-marker`, and 60, 76, 73 and 80 ms with ListObjectsV2 from `start-after`.
+The fixed build listed all seven exactly with `--all-versions` at 1 and 64 workers, against the service.
+
 ## S3-compatible store conformance (`swath-s3check`, 2026-11-29)
 
 The runs the published page showed until 2026-11-30; its Ceph RGW row was one of them until the rerun above. This section also keeps

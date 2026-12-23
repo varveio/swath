@@ -110,7 +110,7 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	base, err := baseEndpoint(cfg.Endpoint)
+	base, err := BaseEndpoint(cfg.Endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +130,10 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 	return c, nil
 }
 
-func baseEndpoint(endpoint string) (*string, error) {
+// BaseEndpoint is endpoint as the SDK takes it (nil for none: AWS's own). One
+// that is not a plain http(s) URL, or may carry a credential, is refused, and
+// is not quoted.
+func BaseEndpoint(endpoint string) (*string, error) {
 	if endpoint == "" {
 		return nil, nil
 	}
@@ -485,7 +488,9 @@ func (c *Client) failure(actx, ctx context.Context, err error) error {
 	var re *awshttp.ResponseError
 	if errors.As(err, &re) && re.HTTPStatusCode() != 0 { // 0: no answer (the SDK wraps a send failure too)
 		if s := re.HTTPStatusCode(); s < 200 || s > 299 {
-			return responseError(re, err)
+			e := responseError(re, err)
+			e.Redirected = c.cfg.Endpoint != "" && e.Region != "" && (s == http.StatusMovedPermanently || e.Code == "PermanentRedirect")
+			return e
 		}
 		return err
 	}

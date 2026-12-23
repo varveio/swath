@@ -725,6 +725,38 @@ func TestDuSaveHint(t *testing.T) {
 	try("below the threshold", false, du("--stats", "--no-progress"))
 }
 
+// TestDuSaveHintStore: the hint's swath list names the store and the
+// filters the count had, as it was given them: without them it would list
+// another bucket, or other keys. A t3:// source is s3:// with the flags it
+// stands for, and no secret is shown.
+func TestDuSaveHintStore(t *testing.T) {
+	for _, c := range []struct {
+		args     []string
+		want, du string
+	}{
+		{[]string{"s3://bkt/p/", "--endpoint-url", "https://store.example", "--s3-profile", "my store", "--exclude", "*.tmp", "--apparent-size", "--stats", "-d", "2"},
+			"swath list s3://bkt/p/ --endpoint-url=https://store.example " + shellword.Quote("--s3-profile=my store") + " " + shellword.Quote("--exclude=*.tmp") + " -o DIR", " -d 2 --apparent-size"},
+		{[]string{"s3://bkt", "--request-rate", "0.002", "--stall-timeout", "20m"}, "swath list s3://bkt --request-rate=0.002 --stall-timeout=20m -o DIR", ""},
+		{[]string{"t3://bkt", "--anonymous"}, "swath list s3://bkt --anonymous --endpoint-url=https://t3.storage.dev --s3-region=auto --no-s3-path-style -o DIR", ""},
+		{[]string{"s3://bkt", "--endpoint-url", "https://u:SECRET@store.example"}, "swath list s3://bkt " + shellword.Quote("--endpoint-url=[redacted]") + " -o DIR", ""},
+		{[]string{".", "--allocated", "--allocated=false", "--apparent-size", "--count-links=1"}, "swath list . -o DIR", " --apparent-size --count-links"},
+		{[]string{".", "--allocated", "--count-links"}, "swath list . -o DIR", " --allocated --count-links"},
+		{[]string{".", "--max-size", "4K", "--exclude", "x"}, "swath list . --max-size=4K --exclude=x -o DIR", " --max-size=4K"},
+	} {
+		o, root, err := parseList(c.args, io.Discard, command{du: true})
+		if err != nil {
+			t.Fatalf("%q: %v", c.args, err)
+		}
+		hint := savedInventory(root, o)
+		if want := "swath du --from-dataset DIR" + c.du; hint[1] != want {
+			t.Errorf("%q: %s, want %s", c.args, hint[1], want)
+		}
+		if got := hint[0]; got != c.want {
+			t.Errorf("%q:\n got %s\nwant %s", c.args, got, c.want)
+		}
+	}
+}
+
 // TestDuFromDatasetManyParts: a dataset of many parts, scanned by parallel
 // shards, totals as the live listing does, whole and below the source.
 func TestDuFromDatasetManyParts(t *testing.T) {

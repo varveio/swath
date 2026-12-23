@@ -7,6 +7,12 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- `t3://BUCKET[/PREFIX]` (or `tigris://`) lists a bucket on Tigris: `s3://` with Tigris's endpoint, region and addressing,
+  all of them recorded for a resume. Amazon's keys are refused at a Tigris endpoint before any request.
+- The `endpoint_url` of the shared-configuration profile in use (`--s3-profile`, `AWS_PROFILE`, else `default`), or of its
+  `services` section, is the S3 source's endpoint when no flag or endpoint variable gives one, as in the AWS CLI. **Such a
+  profile listed Amazon S3 before.** `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true` ignores the profile's endpoint and the
+  endpoint variables. So does the profile's `ignore_configured_endpoint_urls` when that variable is not set.
 - `refresh.ReadPatch` and `refresh.ApplyPatch` (experimental) make the snapshot `refresh.Prepare` makes in two halves, for a
   source read on another machine than the one that keeps the listing: `ReadPatch` lists the prefix against the base
   snapshot's manifest, writes the parts of its rows into a directory of its own, and returns a `Patch` that encodes as
@@ -35,6 +41,24 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- The hint after a large live `swath du` repeats the source's flags (its endpoint, profile and the rest) and the filters
+  in the `swath list` it suggests. Without them that command could list another store, or other keys.
+- On DigitalOcean Spaces, `--all-versions` no longer stops with an invalid page where a folder level of more than 1,000
+  entries has names holding `+` or `%`. Spaces sends the version marker `null` for a folder, where S3 sends none.
+- An aborted multipart upload whose parts a store then reports as `NoSuchKey` (DigitalOcean Spaces), not `NoSuchUpload`,
+  counts as gone. The upload's error used to add that the abort was not confirmed.
+- On Backblaze B2, `--s3-listing tree` and a library page (`source.Source.Page`) go on past a page that ends on a key of
+  1,024 bytes, as key-range listings, the default there, already did. They stopped with B2's 400 `InvalidRequest`. Where
+  one page does not reach past the key, as in a small library page, each stops with an invalid page.
+- Another `--s3-compat` on a Backblaze B2 endpoint, and `b2` on a Tigris one, are refused. `--s3-compat s3` on B2 could write
+  a key's versions out of order.
+- An `--all-versions` page that is cut short and whose version marker is `null`, though its last version has another id, is
+  refused as an invalid page. Following the marker could skip versions of that key.
+- A redirect from a store's regional `--endpoint-url` to another region (301 `PermanentRedirect`, as Wasabi answers) now
+  says to give that region's `--endpoint-url`. The message named only `--s3-region`, which cannot help there.
+- `swath-s3check`'s `token-resume` plants keys holding `%`, `+` and a space, so that a store that encodes or decodes a
+  continuation token wrongly is caught even when it carries control characters. A receipt of an earlier build did not
+  cover them.
 - A text file (`-o NAME.tsv`, `.jsonl`, compressed or not) is no longer installed when the run's row counts do not
   reconcile, or when the run is stopped during the file's final write or its sync. The file used to replace the destination
   first, and the run then failed with an invariant error, or reported `written` with no error after the stop.

@@ -464,7 +464,7 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		return dispatch(ctx, append(with(rest), "--help"), stdout)
 	}
-	return seeHelp{usageError{fmt.Errorf("unknown command %q%s", registry.Redact(word), suggestCommand(word))}, ""}
+	return seeHelp{usageError{fmt.Errorf("unknown command %q%s", shownWord(word), suggestCommand(word))}, ""}
 }
 
 // noArguments refuses arg given to what, --version or swath version,
@@ -473,12 +473,22 @@ func noArguments(what, arg string) error {
 	return seeHelp{usageError{fmt.Errorf("unexpected argument %q: %s takes none", registry.Redact(arg), what)}, ""}
 }
 
+// shownWord is a word given where a command goes, redacted as a source
+// (registry.Redact). An alias keeps its scheme, as the root it stands for
+// (registry.Canonical) would name another store without its flags.
+func shownWord(word string) string {
+	if _, _, ok := registry.Alias(word); ok {
+		return registry.RedactPlace(word)
+	}
+	return registry.Redact(word)
+}
+
 // suggestCommand is the " (did you mean ...?)" of an unknown command
 // word: a source given without a command (a URL, an existing directory)
 // suggests swath list of it; another word the command within two edits.
 func suggestCommand(word string) string {
 	if strings.Contains(word, "://") || isDir(word) {
-		return fmt.Sprintf(" (did you mean %q?)", "swath list "+registry.Redact(word))
+		return " (did you mean \"swath list " + shellOperand(shownWord(word)) + "\"?)" // not %q, which would change the shell's quoting
 	}
 	best, dist := "", 3
 	for _, c := range commandWords {
@@ -533,6 +543,7 @@ type options struct {
 	trace                  string   // --trace: the run trace's file, resolved (checkSidePaths)
 	parsed                 bool     // command parsed enough to report an early refusal
 	argv                   []string // the command line as recorded: canonical flags, then SOURCE
+	saveFlags              []string // argv's flags the hint of a live swath du repeats (saveFlags)
 	cpuProfile, memProfile string   // SWATH_CPUPROFILE, SWATH_MEMPROFILE, resolved (checkSidePaths)
 	memProfileRate         int      // SWATH_MEMPROFILERATE, with memProfile
 	maxDuration, stall     time.Duration
@@ -696,6 +707,28 @@ func providerOperational() []string {
 		flags = append(flags, f.Operational...)
 	}
 	return flags
+}
+
+// setAlias sets the flags that the scheme of root stands for
+// (registry.Factory.AliasFlags), and records them, so that a report shows and
+// a resume replays the service in full. A flag given is kept, but for
+// --endpoint-url, which the scheme already names.
+func setAlias(f *pflag.FlagSet, p *parsed, root string) error {
+	pf, scheme, _ := registry.Alias(root)
+	for _, fv := range pf.AliasFlags {
+		other, negated := strings.CutPrefix(fv.Name, "no-")
+		switch {
+		case fv.Name == "endpoint-url" && f.Changed(fv.Name):
+			return fmt.Errorf("--endpoint-url conflicts with %s://, which is %s (for another endpoint, use %s)", scheme, fv.Value, registry.Redact(root))
+		case f.Changed(fv.Name) || negated && f.Changed(other):
+			continue
+		}
+		if err := f.Set(fv.Name, fv.Value); err != nil {
+			return err
+		}
+		p.recorded = append(p.recorded, flagArg(f.Lookup(fv.Name), fv.Value))
+	}
+	return nil
 }
 
 // secretFlags hold a secret, or a command that prints one: their value is
@@ -923,6 +956,9 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 		return o, "", seeHelp{usageError{fmt.Errorf("unexpected argument %q", registry.Redact(p.operands[1]))}, cmd.name()}
 	}
 	if cmd.held() == nil {
+		if err := setAlias(f, &p, p.operands[0]); err != nil {
+			return o, "", usageError{err}
+		}
 		root = registry.Canonical(p.operands[0])
 		o.argv = commandLine(cmd.name(), p, root)
 	}
@@ -951,6 +987,9 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 				o.argv[i] = t.flag + t.v
 			}
 		}
+	}
+	if cmd.du {
+		o.saveFlags = saveFlags(f, &o)
 	}
 	if err := o.filter.Validate(); err != nil {
 		return o, "", usageError{err}

@@ -22,6 +22,7 @@ import (
 	"github.com/varveio/swath/internal/source/keyrange"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3"
+	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/internal/source/tokensource"
 	"github.com/varveio/swath/internal/source/tree"
 )
@@ -30,10 +31,14 @@ func init() {
 	registry.Register(registry.Factory{
 		EncoderBytes: parquetout.EncoderBytes(&s3.Schema), Schemas: []schema.Info{s3.Schema.Info, s3.VersionsSchema.Info}, Classify: objhttp.Label,
 		Scheme: "s3", KeyPrefix: s3.KeyPrefix, WithPrefix: s3.WithPrefix, Suggest: s3Suggest,
+		// As Tigris's own command line names a bucket: the one endpoint it
+		// has, its region, and the virtual-host addressing it asks for.
+		Aliases: []string{"t3", "tigris"}, AliasFlags: []registry.FlagValue{{Name: endpointFlag, Value: source.TigrisEndpoint},
+			{Name: "s3-region", Value: "auto"}, {Name: "no-s3-path-style", Value: "true"}},
 		Flags: s3Flags, Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Defaults: s3Defaults, Open: openS3,
 		Secrets:     []registry.Secret{{Flag: "s3-bearer-token-command"}},
 		Operational: []string{"s3-profile", "s3-bearer-token-refresh-interval"},
-		Title:       "S3", Example: "s3://bucket/logs/", ExampleRank: 1, Usage: "s3://bucket[/prefix]"})
+		Title:       "S3", Example: "s3://bucket/logs/", ExampleRank: 1, Usage: "s3://bucket[/prefix] (or t3://bucket[/prefix], on Tigris)"})
 }
 
 // s3Suggest is the s3:// root of a source given as another tool's S3
@@ -103,7 +108,7 @@ func s3Defaults() any { return &s3Flagged{} }
 // s3-inventory reads an s3:// SOURCE with them.
 const (
 	S3RegionLong   = "Default: AWS_REGION, AWS_DEFAULT_REGION, the profile's, else us-east-1."
-	S3ProfileUsage = "the shared config profile to take credentials and region from"
+	S3ProfileUsage = "the shared config profile: its credentials, region and endpoint"
 	S3ProfileLong  = "Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS)."
 )
 
@@ -165,7 +170,7 @@ func openS3(ctx context.Context, req registry.Request) (registry.Source, error) 
 	switch o := req.Options.(type) {
 	case *s3Flagged: // the command line
 		var err error
-		if opt, err = o.options(); err != nil {
+		if opt, err = o.options(ctx); err != nil {
 			return nil, err
 		}
 	case *s3.Options: // a library caller
@@ -249,11 +254,11 @@ var (
 )
 
 // options are the S3 options the command line gives: the S3 flags, the
-// shared groups' values, the AWS CLI's endpoint variables where no flag
-// was given (environment), and path-style addressing for a custom
+// shared groups' values, the AWS CLI's endpoint variables and the profile's
+// endpoint where no flag was given (environment), and path-style addressing for a custom
 // endpoint unless a flag says otherwise. Credentials that exclude each
 // other are refused.
-func (o *s3Flagged) options() (s3.Options, error) {
+func (o *s3Flagged) options(ctx context.Context) (s3.Options, error) {
 	opt := o.Options
 	if o.store != nil {
 		opt.Endpoint, opt.Timeout, opt.Anonymous, opt.Trust = o.store.Endpoint, o.store.Timeout, o.store.Anonymous, o.store.Trust
@@ -261,7 +266,7 @@ func (o *s3Flagged) options() (s3.Options, error) {
 	if o.common != nil {
 		opt.Policy, opt.Admission, opt.AllVersions = o.common.Policy, o.common.Admission, o.common.AllVersions
 	}
-	if err := o.environment(&opt); err != nil {
+	if err := o.environment(ctx, &opt); err != nil {
 		return s3.Options{}, err
 	}
 	if !o.pathStyleSet && opt.Endpoint != "" {
@@ -281,20 +286,20 @@ func (o *s3Flagged) options() (s3.Options, error) {
 	return opt, nil
 }
 
-// environment applies the AWS CLI's endpoint variables where no flag was
-// given: AWS_ENDPOINT_URL_S3, else AWS_ENDPOINT_URL, as --endpoint-url
-// (unless AWS_IGNORE_CONFIGURED_ENDPOINT_URLS is true), and
+// environment applies the AWS CLI's settings where no flag was given: its
+// endpoint (client.ConfiguredEndpoint) as --endpoint-url, and
 // AWS_USE_FIPS_ENDPOINT and AWS_USE_DUALSTACK_ENDPOINT as --s3-fips and
 // --s3-dualstack. FIPS and dual-stack select among AWS's own endpoints, so
 // either with a custom endpoint is refused, whichever named them.
-func (o *s3Flagged) environment(opt *s3.Options) error {
+func (o *s3Flagged) environment(ctx context.Context, opt *s3.Options) error {
 	endpoint, fips, dualStack := "--endpoint-url", "--s3-fips", "--s3-dualstack"
-	if opt.Endpoint == "" && !envTrue("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS") {
-		for _, v := range []string{"AWS_ENDPOINT_URL_S3", "AWS_ENDPOINT_URL"} {
-			if opt.Endpoint = os.Getenv(v); opt.Endpoint != "" {
-				endpoint = v
-				break
-			}
+	if opt.Endpoint == "" {
+		e, from, err := client.ConfiguredEndpoint(ctx, opt.Profile)
+		if err != nil {
+			return err
+		}
+		if e != "" {
+			opt.Endpoint, endpoint = e, from
 		}
 	}
 	if !o.fipsSet && envTrue("AWS_USE_FIPS_ENDPOINT") {

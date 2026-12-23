@@ -14,13 +14,18 @@ import (
 // tokenNames put keys XML cannot carry (C0 controls, U+FFFF) at every page
 // end, each with siblings that sort between the key and its U+FFFD form,
 // as keys and as common prefixes: a token that is the key written as text
-// resumes past them, or before the key.
+// resumes past them, or before the key. The last two rows do the same for a
+// token that is URL-encoded or decoded once too often: "b%6D" read as "bm"
+// passes "bA", "w x" written as "w+x" passes "w!", and "w+x" read as "w x"
+// goes back.
 var tokenNames = []string{
 	"a0", "a1",
 	"file\x1b[0m", "file\x1b[1m", "file-", "file.", "files/x", "fz",
 	"k\x01", "k\x01a", "k-", "k.",
 	"q\uffff", "q\U0001F600", "q~",
 	"c\x01/x", "c\x01/y", "c-/x", "c./x",
+	"a%", "b%6D", "bA", "bm",
+	"w x", "w!", "w+x", "w-",
 	"z",
 }
 

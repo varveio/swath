@@ -27,6 +27,18 @@ func CloudflareR2(endpoint string) bool {
 	return strings.HasSuffix(endpointHost(endpoint), ".r2.cloudflarestorage.com")
 }
 
+// TigrisEndpoint is Tigris's one global S3 endpoint, whichever regions
+// hold a bucket.
+const TigrisEndpoint = "https://t3.storage.dev"
+
+// Tigris reports whether endpoint is Tigris's S3 API (t3.storage.dev, the
+// older fly.storage.tigris.dev, or a bucket's virtual host under either).
+// It takes keys of its own only (internal/source/s3/client, auth.go).
+func Tigris(endpoint string) bool {
+	h := "." + endpointHost(endpoint)
+	return strings.HasSuffix(h, ".t3.storage.dev") || strings.HasSuffix(h, ".storage.tigris.dev")
+}
+
 // AWS reports whether endpoint is an Amazon S3 endpoint
 // (*.amazonaws.com, or *.amazonaws.com.cn in the China regions). Amazon
 // S3 orders, matches and groups keys and prefixes by their UTF-8 bytes,

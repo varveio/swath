@@ -16,7 +16,7 @@ Differs from AWS: R2 stores NFC and NFD spellings as one object. Cloudflare says
 
 Three checks expecting both names (`order-unnormalized`, `prefixes-encoded-order`, `order-random`) reported a silently missing name.
 
-One `delimiter-spellings` listing answered 500 `InternalError` while the check's prefix listed. The remaining listings were judged.
+One `delimiter-spellings` listing answered 500 `InternalError`. The remaining listings were judged.
 
 Differs from AWS: R2 refused dot or dot-dot segments and names ending in a dot or two dots with 403 `SignatureDoesNotMatch`. `order-random` was judged without the three keys refused this way.
 
@@ -27,6 +27,18 @@ On a missing key, `If-Match` answered 412 where AWS answers 404. Cloudflare list
 The text continuation token replaced a control character in the last key with U+FFFD. Resuming skipped keys or repeated one. The changed versions `NextKeyMarker` missed entries too. At `prefix=FOLDER/&delimiter=/&max-keys=1` the marker alone came back marked final. Six control-character versions may remain: DELETE by version ID returned 500 `InternalError` or timed out.
 
 Differs from AWS: Tigris stored a 1,025-byte key. Version and DeleteMarker elements came in separate order, first differing from AWS at entry 3.
+
+### Wasabi
+
+[23 of 26 conformed](s3-wasabi.md)
+
+### DigitalOcean Spaces
+
+[21 of 26 conformed](s3-digitalocean.md)
+
+### Backblaze B2
+
+[17 of 26 conformed](s3-b2.md)
 
 ### MinIO
 
