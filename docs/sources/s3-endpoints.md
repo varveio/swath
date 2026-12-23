@@ -25,7 +25,8 @@ Custom endpoints default to path-style
 [Proxy and TLS settings](../reference/store-connections.md#endpoints-and-tls) and [GCS XML bearer-token authentication](gcs.md#options-for-this-source).
 
 **Listing mode.** `--s3-compat auto` recognizes R2 and B2 hostnames and otherwise selects
-`s3`. Use `r2` or `b2` behind a custom domain or proxy, or `s3` for ordinary S3 behavior.
+`s3`. Use `r2` or `b2` only for that store, behind a custom domain or proxy: `b2`
+drops a token check Tigris needs.
 `--s3-listing auto` chooses folders for R2 and key ranges elsewhere. The source statistics
 record `listing` and `listing_reason`. Range listing relies on byte order and continuation
 tokens. Detectable omissions stop the run (exit 1, cause `protocol` or `omitted_keys`).

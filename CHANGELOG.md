@@ -50,8 +50,11 @@ Notable changes per release. The human summary of the current release is in the
 - An aborted multipart upload whose parts a store then reports as `NoSuchKey` (DigitalOcean Spaces), not `NoSuchUpload`,
   counts as gone. The upload's error used to add that the abort was not confirmed.
 - On Backblaze B2, `--s3-listing tree` and a library page (`source.Source.Page`) go on past a page that ends on a key of
-  1,024 bytes. They stopped with B2's 400 `InvalidRequest`. Key-range listings, the default there, already went on. All
-  still stop with an invalid page where more than a page of keys share the longest start bound B2 takes.
+  1,024 bytes. They stopped with B2's 400 `InvalidRequest`. Key-range listings, the default there, already went on, but
+  could stop with an invalid page at a small page size; they now ask for 1,000 keys to get past such a key. All can
+  still stop with an invalid page where a page of keys or more share the longest start bound B2 takes.
+- An `--all-versions` page that is cut short and whose version marker is `null`, though its last version has another id, is
+  refused as an invalid page. Following the marker could skip versions of that key.
 - A redirect from a store's regional `--endpoint-url` to another region (301 `PermanentRedirect`, as Wasabi answers) now
   says to give that region's `--endpoint-url`. The message named only `--s3-region`, which cannot help there.
 - `swath-s3check`'s `token-resume` plants keys holding `%`, `+` and a space, so that a store that encodes or decodes a

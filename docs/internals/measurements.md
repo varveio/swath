@@ -240,6 +240,20 @@ to 0.2 s. So versioning, not old versions, is what costs there. ListObjectsV2 pa
 104 parts to a bucket, killed with SIGKILL after 11, 27 and 61 objects, resumed to the exact 124,467 keys; each left
 one part it could not prove its own (`orphans_unproven`).
 
+**Backblaze B2, 2026-12-23.** Not in `s3check-local.yml`: a hosted service. `d04f47ff57c2`, started 13:39 UTC, against
+`s3.us-east-005.backblazeb2.com` with two scratch buckets, both versioned (a new B2 bucket reports versioning on):
+conforms 17, deviates 7 (`delimiter-paginated` and `versions-latest` silent; `delimiter-spellings`,
+`prefixes-encoded-order`, `delimiter-start-after`, `long-key-bounds` and `conditional-put` stop), differs 2
+(`versions-interleave`, `key-charset`), 1,949 check requests (1,738 PUTs), 7 preflight, 3,176 cleanup, everything
+deleted. No expectations file is committed, as no job runs it. The published page cites this run. The same day `swath` of that
+commit listed 108,517 keys there exactly at 1, 8, 64 and 256 workers (18.4, 4.1, 3.6 and 3.6 s; 121, 161, 462 and 465
+requests), and 110,931 version entries at 1, 8 and 64 (21.7, 3.8 and 4.1 s; 124, 163 and 455 requests), with no retry,
+throttle or timeout. After the restarts past long keys were reworked, `399f00f3` listed 3,046 keys made for them (2,220 of
+1,024 bytes; 1,000 sharing their first 1,020) exactly in 26 runs: by ranges, as one chain and by folders, at pages of 1
+to 1,000 entries, and versions at two page sizes. The library's `Page` over the 1,844 entries of the folder that holds
+those 1,000 was exact at `Limit` 999 and 1,000 and stopped with an invalid page after 1,841 at 50 and 300. B2's token
+after a page that ends on a folder is the folder's name.
+
 **DigitalOcean Spaces, 2026-12-23.** Not in `s3check-local.yml`: a hosted service. From a Linux host behind an HTTPS proxy,
 `0.6.1-0.20261223133741-d04f47ff57c2`, started 13:41 UTC, against `nyc3.digitaloceanspaces.com` (no `Server` header) with two
 scratch buckets, one with versioning on: conforms 21, deviates 5 (all stops: `prefix-invalid-utf8`, `token-resume`, the three
