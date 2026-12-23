@@ -797,3 +797,34 @@ func TestAssumeFlatAsksTheListing(t *testing.T) {
 		})
 	}
 }
+
+// TestAssumeFlatEmptyListing: a directory that is empty when it is asked
+// says nothing of the rest of the container.
+func TestAssumeFlatEmptyListing(t *testing.T) {
+	noCredentials(t)
+	h := namespace("", new(atomic.Int32), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		name := q.Get("prefix") + "report"
+		var items []client.Item
+		if q.Get("maxresults") != "1" {
+			items = append(items, directory(name))
+		}
+		if q.Get("prefix") != "" {
+			items = append(items, client.Item{Name: name, Dir: true, Hierarchical: true})
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		fmt.Fprint(w, azblobtest.ListXML(&client.ListOutput{Items: items}))
+	}))
+	src, err := source.Open(t.Context(), "az://"+account+"/"+container,
+		source.Options{Endpoint: serve(t, h), Anonymous: true, Azure: source.AzureOptions{AssumeFlat: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	for _, c := range []struct{ prefix, want string }{{"", "report"}, {"d/", "d/report/"}} {
+		p, err := src.Page(t.Context(), listing.PageRequest{Prefix: []byte(c.prefix), Limit: 10})
+		if err != nil || len(p.Entries) != 1 || string(p.Entries[0].Key) != c.want {
+			t.Fatalf("the level of %q: %+v, %v; want %q alone", c.prefix, p, err, c.want)
+		}
+	}
+}

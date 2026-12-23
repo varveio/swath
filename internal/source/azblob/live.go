@@ -146,7 +146,8 @@ var _ live.Lister = (*Live)(nil)
 // neither an object nor a directory for certain. With assumeFlat such a
 // namespace is flat, as admission has it: unless a listing of the marked
 // blob key's own directory shows otherwise, which refuseHNS does not ask.
-// A listing that was refused shows nothing, of this directory alone.
+// A listing that was refused or is empty shows nothing, of this directory
+// alone.
 func (l *Live) hierarchical(ctx context.Context, key string) (bool, error) {
 	switch l.ns.Load() {
 	case nsFlat:
@@ -197,10 +198,13 @@ func (l *Live) hierarchical(ctx context.Context, key string) (bool, error) {
 		listing.ErrUnsupported, l.container, err)
 }
 
+// errNoEntry is a listing that shows nothing of the namespace.
+var errNoEntry = errors.New("no entry to tell the namespace by")
+
 // listsDirectories reports whether a listing of the directory dir ("" for
 // the container) shows the resource type only a hierarchical namespace's entries carry
 // (provider.probeNamespace). It sends no more once its client's retries
-// are exhausted.
+// are exhausted. A directory with nothing in it is errNoEntry.
 func (l *Live) listsDirectories(ctx context.Context, dir string) (bool, error) {
 	in := &client.ListInput{Container: l.container, Prefix: dir, Delimiter: "/", MaxResults: 1, Tree: true}
 	seen := keyrange.NewTokenWindow("")
@@ -213,7 +217,7 @@ func (l *Live) listsDirectories(ctx context.Context, dir string) (bool, error) {
 			return out.Items[0].Hierarchical, nil
 		}
 		if out.NextMarker == "" {
-			return false, nil
+			return false, errNoEntry
 		}
 		if !seen.Add(out.NextMarker) {
 			return false, fmt.Errorf("%w: the namespace listing repeats an empty continuation marker", listing.ErrInvalidPage)

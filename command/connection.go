@@ -51,8 +51,9 @@ func connectionArgs(opts *ListOptions) ([]string, error) {
 		}
 		text("endpoint-url", c.Endpoint)
 		text("s3-region", c.S3.Region)
-		// source.Open reads an anonymous connection's profile and file for
-		// nothing but the region it was not given.
+		// An anonymous listing takes no profile and no file. source.Open
+		// loads them, so one that cannot be loaded fails it alone, and uses
+		// nothing of them but a region it was not given.
 		switch {
 		case !c.Anonymous:
 			text("s3-credentials-file", c.S3.CredentialsFile)
