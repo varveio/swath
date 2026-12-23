@@ -5,6 +5,7 @@ package s3
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -202,4 +203,51 @@ func b2Start(key string) string {
 		s = s[:len(s)-n]
 	}
 	return s
+}
+
+// b2FolderStart is where a folder's listing restarts after key: b2Start,
+// unless that is the folder's prefix itself. From a start-after at the
+// prefix B2 answers a delimited listing with an empty page marked final,
+// though keys follow (measured 2026-12-23; without the delimiter it lists
+// them), so the listing starts below the prefix, at the folder's first key.
+func b2FolderStart(prefix, key string) string {
+	s := b2Start(key)
+	if len(s) > len(prefix) || prefix == "" {
+		return s
+	}
+	_, n := utf8.DecodeLastRuneInString(prefix)
+	return prefix[:len(prefix)-n]
+}
+
+// b2ListFolder is one page of a folder (in: its prefix, the delimiter "/",
+// and a token of B2's or a restart), its continuation one B2 takes. A
+// restart lists again the entries that share its start, so it asks for a
+// whole page however few in.MaxKeys names, and is cut to that many: the
+// next page restarts after the last one kept.
+func b2ListFolder(ctx context.Context, c interface {
+	ListObjectsV2(context.Context, *client.ListInput) (*client.Page, error)
+}, in client.ListInput) (out *client.Page, restarted bool, err error) {
+	asked, restart := in.MaxKeys, ""
+	if strings.HasPrefix(in.ContinuationToken, b2Restart) {
+		restart = in.ContinuationToken[len(b2Restart):]
+		in.ContinuationToken, in.StartAfter, in.MaxKeys = "", b2FolderStart(in.Prefix, restart), maxListKeys
+	}
+	if out, err = c.ListObjectsV2(ctx, &in); err != nil {
+		return nil, false, err
+	}
+	if out.NextContinuationToken, restarted, err = b2Continue(restart, out); err != nil {
+		return nil, false, err
+	}
+	if n := len(out.Contents) + len(out.CommonPrefixes); restart != "" && asked > 0 && n > asked {
+		names := slices.Clone(out.CommonPrefixes)
+		for i := range out.Contents {
+			names = append(names, out.Contents[i].Key)
+		}
+		slices.Sort(names)
+		last := names[asked-1]
+		out.Contents = slices.DeleteFunc(out.Contents, func(o client.Object) bool { return o.Key > last })
+		out.CommonPrefixes = slices.DeleteFunc(out.CommonPrefixes, func(cp string) bool { return cp > last })
+		out.IsTruncated, out.NextContinuationToken, restarted = true, b2Restart+last, true
+	}
+	return out, restarted, nil
 }

@@ -35,6 +35,8 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- On Backblaze B2, `--s3-listing tree` and a library page (`source.Source.Page`) go on past a page that ends on a key of
+  1,024 bytes. They stopped with B2's 400 `InvalidRequest`. Key-range listings, the default there, already went on.
 - A redirect from a store's regional `--endpoint-url` to another region (301 `PermanentRedirect`, as Wasabi answers) now
   says to give that region's `--endpoint-url`. The message named only `--s3-region`, which cannot help there.
 - `swath-s3check`'s `token-resume` plants keys holding `%`, `+` and a space, so that a store that encodes or decodes a

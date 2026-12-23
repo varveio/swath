@@ -40,6 +40,9 @@ type Live struct {
 	// Cloudflare R2 endpoint, or Compat CompatR2), so List sorts what it
 	// serves (listSorted).
 	r2 bool
+	// b2: the store is Backblaze B2 (Options.b2), so List continues past
+	// keys whose continuation token it refuses (b2ListFolder).
+	b2 bool
 	// opt is what the bucket was opened with: what decides how a listing
 	// of it is opened (OpenListing, Walk).
 	opt Options
@@ -64,7 +67,7 @@ func OpenLive(ctx context.Context, opt Options) (*Live, error) {
 		// a token of one is not taken by the other.
 		loc += "\x00sorted"
 	}
-	return &Live{bucket: opt.Bucket, client: p.client.(*client.Client), location: loc, r2: r2, opt: opt}, nil
+	return &Live{bucket: opt.Bucket, client: p.client.(*client.Client), location: loc, r2: r2, b2: p.b2, opt: opt}, nil
 }
 
 // OpenListing opens the lister's listing of the bucket's current objects
@@ -118,12 +121,17 @@ func (l *Live) List(ctx context.Context, prefix []byte, token string, max int) (
 	if l.r2 {
 		return l.listSorted(ctx, prefix, token, max)
 	}
-	in := &client.ListInput{Bucket: l.bucket, Prefix: string(prefix), Delimiter: "/", ContinuationToken: token, MaxKeys: min(max, maxListKeys)}
-	out, err := l.client.ListObjectsV2(ctx, in)
+	in := client.ListInput{Bucket: l.bucket, Prefix: string(prefix), Delimiter: "/", ContinuationToken: token, MaxKeys: min(max, maxListKeys)}
+	var out *client.Page
+	var err error
+	if l.b2 {
+		out, _, err = b2ListFolder(ctx, l.client, in)
+	} else if out, err = l.client.ListObjectsV2(ctx, &in); err == nil {
+		textToken(out) // the key a text token stands for (tokencheck.go)
+	}
 	if err != nil {
 		return nil, failure(ctx, err)
 	}
-	textToken(out) // the key a text token stands for (tokencheck.go)
 
 	lvl := &live.Level{
 		Objects:   make([]listing.Entry, len(out.Contents)),
