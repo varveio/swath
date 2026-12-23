@@ -67,3 +67,4 @@ site/.vitepress/dist/
 /swath-replay
 /swath-replay-*
 /swath-replay.exe
+.kata.local.toml
