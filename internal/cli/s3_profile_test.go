@@ -131,27 +131,24 @@ func TestS3EndpointFromProfile(t *testing.T) {
 	}
 }
 
-// TestTigrisShorthand: t3://BUCKET, as Tigris's own command line writes it
-// (or tigris://), is the bucket's s3:// root, and stands for the flags that
-// reach it; any other scheme stands for none.
-func TestTigrisShorthand(t *testing.T) {
+// TestS3Aliases: a bucket given by a service's own scheme is its s3:// root,
+// and any other root is as given.
+func TestS3Aliases(t *testing.T) {
 	for _, c := range []struct {
-		root, want string
-		short      bool
+		root, want, scheme string
 	}{
-		{"t3://bkt/logs/", "s3://bkt/logs/", true},
-		{"T3://bkt", "s3://bkt", true},
-		{"tigris://bkt/A", "s3://bkt/A", true},
-		{"s3://bkt/t3://x", "s3://bkt/t3://x", false},
-		{"r2://bkt", "r2://bkt", false},
-		{"t3/bkt", "t3/bkt", false},
+		{"t3://bkt/logs/", "s3://bkt/logs/", "t3"},
+		{"T3://bkt", "s3://bkt", "t3"},
+		{"tigris://bkt/A", "s3://bkt/A", "tigris"},
+		{"s3://bkt/t3://x", "s3://bkt/t3://x", ""},
+		{"t3", "t3", ""}, // a local directory
+		{"t3/bkt", "t3/bkt", ""},
 	} {
 		if got := registry.Canonical(c.root); got != c.want {
 			t.Errorf("Canonical(%q) = %q, want %q", c.root, got, c.want)
 		}
-		flags := registry.Shorthand(c.root)
-		if (len(flags) > 0) != c.short || c.short && flags[0] != (registry.FlagValue{Name: "endpoint-url", Value: "https://t3.storage.dev"}) {
-			t.Errorf("Shorthand(%q) = %v", c.root, flags)
+		if _, scheme, ok := registry.Alias(c.root); scheme != c.scheme || ok != (scheme != "") {
+			t.Errorf("Alias(%q) = %q, %v", c.root, scheme, ok)
 		}
 	}
 }

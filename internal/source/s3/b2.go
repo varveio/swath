@@ -151,67 +151,12 @@ func b2Versions(in *client.VersionsInput, out *client.VersionPage) (reordered bo
 }
 
 // B2 refuses its own continuation token after a page whose last entry is a
-// key over b2MaxBound bytes (the token is that key, and B2 applies the
-// bound's limit to it), so every token-following client stops there (the
-// AWS CLI, rclone's S3 and B2 backends, 2026-11-27). b2Restart is the
-// token swath gives such a page instead: the last entry behind a NUL, which
-// no B2 token (base64) starts with. Its next request is start-after the
-// longest prefix of the entry B2 takes, the entries at or below the entry
-// itself dropped: listed by this chain already.
+// key over b2MaxBound bytes: the token is that key, and B2 applies the
+// bound's limit to it. Clients that follow the token stop there (the AWS CLI,
+// rclone's S3 and B2 backends, 2026-11-27). b2Restart starts the token swath
+// gives such a page instead, before the page's last entry; no token of B2's
+// starts with a NUL.
 const b2Restart = "\x00"
-
-// b2Past marks a token of B2's own that swath hands on with where it stands,
-// because the page it came with, a restart's, ends below what the chain has
-// listed.
-const b2Past = "\x01"
-
-// b2Point is where a chain of restarts stands: at, the key of the last one,
-// and point, the key up to which the chain has listed everything (at, or a
-// greater one an earlier restart was for). A page drops the entries at or
-// below point. Each restart must have a greater point than the one before, or
-// the same and a greater start (b2Start), or it would list the same pages
-// again: so the chain ends.
-type b2Point struct{ at, point string }
-
-// b2Parse is token's position and the token to send: "" for a restart, B2's
-// own otherwise. No name in B2 holds the NUL that separates the parts.
-func b2Parse(token string) (native string, p b2Point) {
-	if s, ok := strings.CutPrefix(token, b2Restart); ok {
-		p.at, p.point, _ = strings.Cut(s, "\x00")
-	} else if s, ok := strings.CutPrefix(token, b2Past); ok {
-		native, s, _ = strings.Cut(s, "\x00")
-		p.at, p.point, _ = strings.Cut(s, "\x00")
-	} else {
-		return token, p
-	}
-	p.point = max(p.at, p.point)
-	return native, p
-}
-
-// b2Continue rewrites a B2 page's continuation: the position of the request
-// it answered and the page as B2 sent it. It drops what a restart listed
-// again and returns the token to hand on.
-func b2Continue(p b2Point, out *client.Page) (token string, restarted bool, err error) {
-	raw := lastEntry(out)
-	if p.point != "" {
-		out.Contents = slices.DeleteFunc(out.Contents, func(o client.Object) bool { return o.Key <= p.point })
-		out.CommonPrefixes = slices.DeleteFunc(out.CommonPrefixes, func(cp string) bool { return cp <= p.point })
-	}
-	switch {
-	case !out.IsTruncated || out.NextContinuationToken == "": // truncated without a token: the caller's to refuse
-		return out.NextContinuationToken, false, nil
-	case len(raw) <= b2MaxBound && raw < p.point:
-		return b2Past + out.NextContinuationToken + "\x00" + p.at + "\x00" + p.point, false, nil
-	case len(raw) <= b2MaxBound:
-		return out.NextContinuationToken, false, nil
-	case p.at != "" && raw <= p.point && b2Start(raw) <= b2Start(p.at):
-		return "", false, fmt.Errorf("%w: Backblaze B2 cannot continue past %q: more than a page of keys share its longest prefix that B2 takes as a start-after",
-			objhttp.ErrInvalidPage, raw)
-	case raw < p.point:
-		return b2Restart + raw + "\x00" + p.point, true, nil
-	}
-	return b2Restart + raw, true, nil
-}
 
 // lastEntry is the greatest key or common prefix of a page ("" for none).
 // Keys come in byte order; B2's common prefixes need not (it sorts them by
@@ -238,64 +183,43 @@ func b2Start(key string) string {
 	return s
 }
 
-// b2FolderStart is where a listing of prefix restarts after key: b2Start,
-// unless that is the prefix itself. From a start-after at the
-// prefix B2 answers a delimited listing with an empty page marked final,
-// though keys follow (measured 2026-12-23; without the delimiter it lists
-// them), so the listing starts below the prefix, at the folder's first key.
-func b2FolderStart(prefix, key string) string {
-	s := b2Start(key)
-	if len(s) > len(prefix) || prefix == "" {
-		return s
-	}
-	_, n := utf8.DecodeLastRuneInString(prefix)
-	return prefix[:len(prefix)-n]
-}
-
 // b2Restarts reports whether a delimited listing goes on as B2 needs
 // (b2List): b2, but not on a Cloudflare R2 endpoint, whatever Compat
 // says. R2 does not list in byte order, so a restart at a key loses others.
 func b2Restarts(b2 bool, endpoint string) bool { return b2 && !source.CloudflareR2(endpoint) }
 
-// b2List is one page of a listing (in: its prefix, with or without the
-// delimiter "/", and a start, a token of B2's or a restart), its
-// continuation one B2 takes. A restart lists again the entries that share
-// its start, so it asks for a whole page however few in.MaxKeys names. With
-// cut the page is cut to that many, and the next restarts after the last one
-// kept; without, the caller takes the whole page, and goes on by B2's own
-// token where the page does not end on a long key again.
-func b2List(ctx context.Context, c interface {
-	ListObjectsV2(context.Context, *client.ListInput) (*client.Page, error)
-}, in client.ListInput, cut bool) (out *client.Page, restarted bool, err error) {
-	asked := in.MaxKeys
-	native, p := b2Parse(in.ContinuationToken)
-	if in.ContinuationToken = native; p.at != "" {
-		in.MaxKeys = maxListKeys
-		if native == "" {
-			in.StartAfter = b2FolderStart(in.Prefix, p.at)
+// b2List is one page of a listing, its continuation one that B2 takes. A
+// restart (b2Restart) lists from the longest start-after below its key and
+// drops the entries up to the key, which the listing already has. A page
+// with nothing past the key would come again, so the listing stops there.
+func b2List(ctx context.Context, c API, in client.ListInput) (out *client.Page, restarted bool, err error) {
+	key, restart := strings.CutPrefix(in.ContinuationToken, b2Restart)
+	if restart {
+		in.ContinuationToken, in.StartAfter = "", b2Start(key)
+		// From a start-after at the prefix B2 answers a delimited listing
+		// with an empty page marked final, though keys follow (measured
+		// 2026-12-23).
+		if len(in.StartAfter) <= len(in.Prefix) {
+			in.StartAfter = ""
 		}
 	}
 	if out, err = c.ListObjectsV2(ctx, &in); err != nil {
 		return nil, false, err
 	}
-	if p.at != "" { // before entries below the restart are dropped unseen
-		if err := inPrefix(in.Prefix, out.Contents, func(o *client.Object) string { return o.Key }, out.CommonPrefixes); err != nil {
-			return nil, false, err
-		}
+	last := lastEntry(out)
+	if restart {
+		out.Contents = slices.DeleteFunc(out.Contents, func(o client.Object) bool { return o.Key <= key })
+		out.CommonPrefixes = slices.DeleteFunc(out.CommonPrefixes, func(cp string) bool { return cp <= key })
 	}
-	if out.NextContinuationToken, restarted, err = b2Continue(p, out); err != nil {
-		return nil, false, err
+	switch {
+	case !out.IsTruncated || out.NextContinuationToken == "": // truncated without a token: the caller's to refuse
+		return out, false, nil
+	case restart && last <= key:
+		return nil, false, fmt.Errorf("%w: Backblaze B2 cannot continue after %q, a name over %d bytes; larger pages may get past it",
+			objhttp.ErrInvalidPage, key, b2MaxBound)
+	case len(last) <= b2MaxBound:
+		return out, false, nil
 	}
-	if n := len(out.Contents) + len(out.CommonPrefixes); cut && p.at != "" && asked > 0 && n > asked && (!out.IsTruncated || out.NextContinuationToken != "") {
-		names := slices.Clone(out.CommonPrefixes)
-		for i := range out.Contents {
-			names = append(names, out.Contents[i].Key)
-		}
-		slices.Sort(names)
-		last := names[asked-1]
-		out.Contents = slices.DeleteFunc(out.Contents, func(o client.Object) bool { return o.Key > last })
-		out.CommonPrefixes = slices.DeleteFunc(out.CommonPrefixes, func(cp string) bool { return cp > last })
-		out.IsTruncated, out.NextContinuationToken, restarted = true, b2Restart+last, true
-	}
-	return out, restarted, nil
+	out.NextContinuationToken = b2Restart + last
+	return out, true, nil
 }

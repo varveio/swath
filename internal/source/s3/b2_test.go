@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -136,16 +135,9 @@ func TestB2VersionsMissingVersionMarker(t *testing.T) {
 type b2Listing struct {
 	*keyrangetest.Sorted
 	refused int
-	mu      sync.Mutex
-	starts  []string // the start-after of each request with one
 }
 
 func (b *b2Listing) ListObjectsV2(ctx context.Context, in *client.ListInput) (*client.Page, error) {
-	if in.StartAfter != "" {
-		b.mu.Lock()
-		b.starts = append(b.starts, in.StartAfter)
-		b.mu.Unlock()
-	}
 	long := len(in.StartAfter) > b2MaxBound
 	if tok := in.ContinuationToken; tok != "" {
 		i, err := strconv.Atoi(tok)
@@ -205,8 +197,6 @@ func TestB2LongKeys(t *testing.T) {
 	}{
 		{name: "sequential", workers: 1, policy: keyrange.Policy{Sequential: true, PageSize: 100}},
 		{name: "parallel", workers: 8, policy: keyrange.Policy{PageSize: 100}},
-		{name: "pages of one", workers: 1, policy: keyrange.Policy{Sequential: true, PageSize: 1}},
-		{name: "pages of two", workers: 4, policy: keyrange.Policy{PageSize: 2}},
 		{name: "resume after a long key", workers: 4, policy: keyrange.Policy{PageSize: 100}, after: keys[650]},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -230,11 +220,6 @@ func TestB2LongKeys(t *testing.T) {
 			if got := keysOf(col.rows); !slices.Equal(got, want) {
 				t.Fatalf("%d keys, want %d", len(got), len(want))
 			}
-			// The page after a long key is taken whole, not cut to the page
-			// size: a cut is a start-after the store need not take rightly.
-			if len(b.starts) > 0 && slices.ContainsFunc(b.starts[1:], func(s string) bool { return len(s) < 1000 }) && c.workers == 1 {
-				t.Fatalf("restarts after short keys: %.20q", b.starts)
-			}
 			if b.refused != 0 || p.Stats().Counters.Value("b2.long_key_restarts") == 0 {
 				t.Fatalf("refused %d, restarts %d", b.refused, p.Stats().Counters.Value("b2.long_key_restarts"))
 			}
@@ -242,117 +227,98 @@ func TestB2LongKeys(t *testing.T) {
 	}
 }
 
-// TestB2RestartBelowPoint: where a page of shorter keys lies between a
-// restart's start and its point, the listing goes on past the point: also
-// after a resume, which drops the point's key again, and whatever the page
-// size. Without the point the store's token would lead back to it.
-func TestB2RestartBelowPoint(t *testing.T) {
-	p := strings.Repeat("m", 1020)
-	var keys []string
-	for i := range 999 {
-		keys = append(keys, fmt.Sprintf("%sa%03d", p, i)) // 1,024 bytes
-	}
-	for i := range 1000 {
-		keys = append(keys, fmt.Sprintf("%sb%c%c", p, 'A'+rune(i/50), 'A'+rune(i%50))) // 1,023
-	}
-	keys = append(keys, p+"b€", p+"😀", "z")
-	keys = slices.Compact(slices.Sorted(slices.Values(keys)))
-	for _, size := range []int{1, 2, 7, 500, 999, 1000} {
-		for _, after := range []string{"", p + "b€", p + "😀"} {
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-			b := &b2Listing{Sorted: keyrangetest.NewSorted(keys, false, 1)}
-			src, err := New(ctx, Options{Bucket: "b", Client: b, Workers: 1, Policy: keyrange.Policy{Sequential: true, PageSize: size}, Compat: CompatB2})
-			if err != nil {
-				t.Fatal(err)
-			}
-			want := keys
-			if after != "" {
-				if err := src.Restart(after); err != nil {
-					t.Fatal(err)
-				}
-				want = keys[slices.Index(keys, after)+1:]
-			}
-			col := &collect{}
-			_, err = order.Run[Range, Object](ctx, src, col, &Schema, order.Options{Workers: 1, Budget: 2000 * 256})
-			cancel()
-			if got := keysOf(col.rows); err != nil || !slices.Equal(got, want) {
-				t.Errorf("page size %d, after a key of %d bytes: %d keys, want %d, %v", size, len(after), len(got), len(want), err)
-			}
+// b2Keys lists the folder prefix by pages of size entries, to its end or a
+// refusal.
+func b2Keys(ctx context.Context, c API, prefix string, size int) (keys []string, err error) {
+	in := client.ListInput{Prefix: prefix, Delimiter: "/", MaxKeys: size}
+	for {
+		out, _, err := b2List(ctx, c, in)
+		if err != nil {
+			return keys, err
 		}
+		for _, o := range out.Contents {
+			keys = append(keys, o.Key)
+		}
+		keys = append(keys, out.CommonPrefixes...)
+		if !out.IsTruncated {
+			return keys, nil
+		}
+		in.ContinuationToken = out.NextContinuationToken
 	}
 }
 
-// TestB2RestartFromLowerStart: a restart whose key ends in a longer character
-// than the one before starts below it (its first 1,020 bytes against 1,023),
-// and is no less a step on: it passes keys not listed before.
-func TestB2RestartFromLowerStart(t *testing.T) {
+// TestB2RestartExactOrRefused: whatever the page size, a listing through
+// 1,024-byte keys is exact, or refused where a restart's page does not reach
+// past its key; it neither repeats a page for ever nor loses a key.
+func TestB2RestartExactOrRefused(t *testing.T) {
 	p := strings.Repeat("m", 1019) + "/"
 	keys := []string{p + "0", p + "a00/"}
-	for i := range 998 {
+	for i := range 998 { // between the two longest starts of the keys below
 		keys = append(keys, fmt.Sprintf("%sb%c%c", p, 'A'+rune(i/50), 'A'+rune(i%50)))
 	}
 	keys = append(keys, p+"😀", p+"😃")
-	for _, cut := range []bool{false, true} {
-		b := &b2Listing{Sorted: keyrangetest.NewSorted(keys, false, 1)}
-		in, n := client.ListInput{Prefix: p, Delimiter: "/", MaxKeys: 2}, 0
-		for {
-			out, _, err := b2List(t.Context(), b, in, cut)
-			if err != nil {
-				t.Fatalf("cut %v, after %d entries: %v", cut, n, err)
-			}
-			n += len(out.Contents) + len(out.CommonPrefixes)
-			if !out.IsTruncated {
-				break
-			}
-			in.ContinuationToken = out.NextContinuationToken
+	slices.Sort(keys)
+	exact := 0
+	for _, size := range []int{2, 3, 7, 500, 999, 1000} {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		got, err := b2Keys(ctx, &b2Listing{Sorted: keyrangetest.NewSorted(keys, false, 1)}, p, size)
+		cancel()
+		slices.Sort(got)
+		switch {
+		case err == nil && slices.Equal(got, keys):
+			exact++
+		case !errors.Is(err, objhttp.ErrInvalidPage) || len(slices.Compact(got)) != len(got):
+			t.Errorf("page size %d: %d keys of %d, %v", size, len(got), len(keys), err)
 		}
-		if n != len(keys) {
-			t.Fatalf("cut %v: %d entries, want %d", cut, n, len(keys))
-		}
+	}
+	if exact == 0 {
+		t.Error("no page size listed the folder")
 	}
 }
 
-// TestB2ContinueDrops: a restart page drops the keys and common prefixes
-// at or below its point, and hands on B2's token, or a restart when the
-// page ends on a long key.
-func TestB2ContinueDrops(t *testing.T) {
+type onePage client.Page
+
+func (p onePage) ListObjectsV2(context.Context, *client.ListInput) (*client.Page, error) {
+	out := client.Page(p)
+	out.Contents, out.CommonPrefixes = slices.Clone(p.Contents), slices.Clone(p.CommonPrefixes)
+	return &out, nil
+}
+
+// TestB2List: a page ending on a long key is continued by a restart, whose
+// page drops what the listing has.
+func TestB2List(t *testing.T) {
 	long := "k/" + strings.Repeat("x", 1022)
-	out := &client.Page{Contents: []client.Object{{Key: long[:1023]}, {Key: long}, {Key: "l"}},
-		CommonPrefixes: []string{"k/"}, IsTruncated: true, NextContinuationToken: "T"}
-	tok, restarted, err := b2Continue(b2Point{long, long}, out)
-	if err != nil || restarted || tok != "T" || len(out.Contents) != 1 || out.Contents[0].Key != "l" || len(out.CommonPrefixes) != 0 {
-		t.Fatalf("tok=%q restarted=%v err=%v page=%+v", tok, restarted, err, out)
-	}
-	out = &client.Page{Contents: []client.Object{{Key: "a"}, {Key: long}}, IsTruncated: true, NextContinuationToken: "T"}
-	if tok, restarted, err := b2Continue(b2Point{}, out); err != nil || !restarted || tok != b2Restart+long {
-		t.Fatalf("tok=%q restarted=%v err=%v", tok, restarted, err)
+	// B2 sends a page's common prefixes sorted by their URL-encoded text, so
+	// the greatest need not be the last.
+	longCP := "é" + strings.Repeat("x", 1021) + "/"
+	for _, c := range []struct {
+		name, token string
+		page        onePage
+		next        string
+		left        int
+		refused     bool
+	}{
+		{"short keys", "T0", onePage{Contents: []client.Object{{Key: "a"}, {Key: "b"}}, IsTruncated: true, NextContinuationToken: "T"}, "T", 2, false},
+		{"a long key", "T0", onePage{Contents: []client.Object{{Key: "a"}, {Key: long}}, IsTruncated: true, NextContinuationToken: "T"}, b2Restart + long, 2, false},
+		{"a long folder", "T0", onePage{CommonPrefixes: []string{longCP, "a/"}, IsTruncated: true, NextContinuationToken: "T"}, b2Restart + longCP, 2, false},
+		{"a restart", b2Restart + long, onePage{Contents: []client.Object{{Key: long}, {Key: "l"}}, CommonPrefixes: []string{"k/"}, IsTruncated: true, NextContinuationToken: "T"}, "T", 1, false},
+		{"a restart that ends the listing", b2Restart + long, onePage{Contents: []client.Object{{Key: long}}}, "", 0, false},
+		{"a restart with nothing new", b2Restart + long, onePage{Contents: []client.Object{{Key: long}}, IsTruncated: true, NextContinuationToken: "T"}, "", 0, true},
+		{"truncated without a token, for the caller to refuse", "T0", onePage{Contents: []client.Object{{Key: long}}, IsTruncated: true}, "", 1, false},
+	} {
+		out, restarted, err := b2List(t.Context(), c.page, client.ListInput{ContinuationToken: c.token})
+		if c.refused {
+			if !errors.Is(err, objhttp.ErrInvalidPage) {
+				t.Errorf("%s: %v", c.name, err)
+			}
+			continue
+		}
+		if err != nil || out.NextContinuationToken != c.next || restarted != strings.HasPrefix(c.next, b2Restart) || len(out.Contents)+len(out.CommonPrefixes) != c.left {
+			t.Errorf("%s: %+v, restarted %v, %v", c.name, out, restarted, err)
+		}
 	}
 	if got := b2Start(strings.Repeat("x", 1022) + "é"); got != strings.Repeat("x", 1022) {
-		t.Fatalf("b2Start cut a character: %q", got[1015:])
-	}
-	// B2 sends a page's common prefixes sorted by their URL-encoded text, so
-	// the greatest need not be the last: here a 1,024-byte one comes first.
-	longCP := "é" + strings.Repeat("x", 1021) + "/"
-	out = &client.Page{CommonPrefixes: []string{longCP, "a/"}, IsTruncated: true, NextContinuationToken: "T"}
-	if tok, restarted, err := b2Continue(b2Point{}, out); err != nil || !restarted || tok != b2Restart+longCP {
-		t.Fatalf("prefixes out of byte order: tok=%.12q restarted=%v err=%v", tok, restarted, err)
-	}
-	// A page without its token is not given one: the engine refuses it.
-	out = &client.Page{Contents: []client.Object{{Key: long}}, IsTruncated: true}
-	if tok, restarted, err := b2Continue(b2Point{}, out); tok != "" || restarted || err != nil {
-		t.Fatalf("no token: tok=%.12q restarted=%v err=%v", tok, restarted, err)
-	}
-	// One of shorter keys, all below its point, goes on by the store's token,
-	// and keeps the point.
-	euro := strings.Repeat("a", 1021) + "€"
-	out = &client.Page{Contents: []client.Object{{Key: euro[:1021] + "ab"}}, IsTruncated: true, NextContinuationToken: "T"}
-	if tok, restarted, err := b2Continue(b2Point{euro, euro}, out); err != nil || restarted || tok != b2Past+"T\x00"+euro+"\x00"+euro || len(out.Contents) != 0 {
-		t.Fatalf("below its point: tok=%.12q, %v, %v", tok, restarted, err)
-	}
-	// A restart that cannot pass its point (a page of keys at or below it) stops.
-	out = &client.Page{Contents: []client.Object{{Key: long}}, IsTruncated: true, NextContinuationToken: "T"}
-	if _, _, err := b2Continue(b2Point{long, long}, out); !errors.Is(err, objhttp.ErrInvalidPage) {
-		t.Fatal(err)
+		t.Errorf("b2Start cut a character: %q", got[1015:])
 	}
 }
 

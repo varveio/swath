@@ -261,7 +261,7 @@ type remoteSource struct {
 func openRemoteSource(ctx context.Context, bucket string, o SourceOptions) (*remoteSource, error) {
 	if o.Endpoint == "" {
 		var err error
-		if o.Endpoint, _, err = client.ConfiguredEndpoint(o.Profile); err != nil {
+		if o.Endpoint, _, err = client.ConfiguredEndpoint(ctx, o.Profile); err != nil {
 			return nil, fmt.Errorf("S3 configuration: %w", err)
 		}
 	}
@@ -269,7 +269,7 @@ func openRemoteSource(ctx context.Context, bucket string, o SourceOptions) (*rem
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := client.SDKConfig(ctx, o.Endpoint, o.Region, o.Profile, o.Anonymous)
+	cfg, err := client.SDKConfig(ctx, client.Config{Endpoint: o.Endpoint, Region: o.Region, Profile: o.Profile, Anonymous: o.Anonymous})
 	if err != nil {
 		return nil, fmt.Errorf("S3 configuration: %w", err)
 	}

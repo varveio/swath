@@ -1024,7 +1024,7 @@ func TestS3Endpoint(t *testing.T) {
 		{name: "the profile's", o: SourceOptions{Profile: "at"}, path: "/profile/inv/m/manifest.json"},
 		{name: "a credential in it", o: SourceOptions{Profile: "secret"}, err: "endpoint"},
 		{name: "a credential in the flag's", o: SourceOptions{Endpoint: "https://user:hunter2@store.example"}, err: "endpoint"},
-		{name: "Amazon's keys at Tigris", o: SourceOptions{Profile: "tigris"}, err: "Amazon's keys, which Tigris does not take"},
+		{name: "Amazon's keys at Tigris", o: SourceOptions{Profile: "tigris"}, err: "Amazon's keys, so they were not sent to Tigris"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv("AWS_ENDPOINT_URL", c.env)
@@ -1039,7 +1039,7 @@ func TestS3Endpoint(t *testing.T) {
 		})
 	}
 	t.Setenv("AWS_ENDPOINT_URL", srv.URL+"/env")
-	if e, from, err := client.ConfiguredEndpoint("off"); e != "" || err != nil {
+	if e, from, err := client.ConfiguredEndpoint(t.Context(), "off"); e != "" || err != nil {
 		t.Fatalf("ignored: %q from %s, %v", e, from, err)
 	}
 }

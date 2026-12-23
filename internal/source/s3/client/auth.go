@@ -61,15 +61,6 @@ type auth struct {
 // sent. Once a lookup has succeeded, each request's signing refreshes them,
 // a transient refresh failure retried (then the range requeued).
 func loadAuth(ctx context.Context, cfg Config, opts ...func(*config.LoadOptions) error) (*auth, error) {
-	// The SDK's own log lines (an IMDS fallback warning on every host
-	// without instance metadata) are not for swath's users.
-	opts = append(opts, config.WithLogger(logging.Nop{}))
-	if cfg.Profile != "" {
-		opts = append(opts, config.WithSharedConfigProfile(cfg.Profile))
-	}
-	if cfg.CredentialsFile != "" {
-		opts = append(opts, config.WithSharedCredentialsFiles([]string{cfg.CredentialsFile}))
-	}
 	// The trust the listing has (--ca-bundle over AWS_CA_BUNDLE,
 	// --no-verify-ssl) is the credential chain's too: STS, SSO, web
 	// identity.
@@ -88,28 +79,12 @@ func loadAuth(ctx context.Context, cfg Config, opts ...func(*config.LoadOptions)
 		}
 		opts = append(opts, config.WithCustomCABundle(bytes.NewReader(pem)))
 	}
-	// The bucket's region (--s3-region) is the signing region only. The
-	// credential chain (STS for web identity and assumed roles) keeps the
-	// environment's or the profile's region, else us-east-1, so a bucket in
-	// another region never moves the STS endpoint.
 	// The SDK's cache keeps no window of its own (it has 5 minutes for
 	// container credentials): objs3.RefreshAhead refreshes ahead.
-	opts = append(opts, config.WithDefaultRegion("us-east-1"),
-		config.WithCredentialsCacheOptions(func(o *aws.CredentialsCacheOptions) { o.ExpiryWindow = 0 }))
-	if cfg.Anonymous || cfg.Bearer != nil {
-		opts = append(opts, config.WithCredentialsProvider(aws.AnonymousCredentials{}))
-	} else if why := partialEnvCredentials(); why != "" {
-		// Credential intent the SDK drops without a word (one key of a
-		// pair, a role without its token) would leave another source of
-		// the chain to sign: it is configured, and broken.
-		return nil, &objhttp.CredentialError{Source: "environment", Err: errors.New(why)}
-	}
-	ac, err := config.LoadDefaultConfig(ctx, opts...)
+	opts = append(opts, config.WithCredentialsCacheOptions(func(o *aws.CredentialsCacheOptions) { o.ExpiryWindow = 0 }))
+	ac, err := loadSDK(ctx, cfg, opts...)
 	if err != nil {
-		// A profile that does not exist, a role without its token, a
-		// setting that does not parse: the configuration names credentials
-		// it cannot give (class auth), which no search found.
-		return nil, &objhttp.CredentialError{Source: "AWS configuration", Err: err}
+		return nil, err
 	}
 	a := &auth{region: cfg.Region, note: anonymousNote(cfg), discovered: discovers(cfg)}
 	if a.region == "" {
@@ -153,6 +128,39 @@ func loadAuth(ctx context.Context, cfg Config, opts ...func(*config.LoadOptions)
 	return a, nil
 }
 
+// loadSDK is the SDK's configuration under swath's rules for the credentials
+// (loadAuth), which are not looked up yet. Its region is the environment's or
+// the profile's, else us-east-1, and never cfg.Region: that is the bucket's,
+// and must not move the token service's endpoint (STS for web identity and
+// assumed roles).
+func loadSDK(ctx context.Context, cfg Config, opts ...func(*config.LoadOptions) error) (aws.Config, error) {
+	// The SDK's own log lines (an IMDS fallback warning on every host
+	// without instance metadata) are not for swath's users.
+	opts = append(opts, config.WithLogger(logging.Nop{}), config.WithDefaultRegion("us-east-1"))
+	if cfg.Profile != "" {
+		opts = append(opts, config.WithSharedConfigProfile(cfg.Profile))
+	}
+	if cfg.CredentialsFile != "" {
+		opts = append(opts, config.WithSharedCredentialsFiles([]string{cfg.CredentialsFile}))
+	}
+	if cfg.Anonymous || cfg.Bearer != nil {
+		opts = append(opts, config.WithCredentialsProvider(aws.AnonymousCredentials{}))
+	} else if why := partialEnvCredentials(); why != "" {
+		// Credential intent the SDK drops without a word (one key of a
+		// pair, a role without its token) would leave another source of
+		// the chain to sign: it is configured, and broken.
+		return aws.Config{}, &objhttp.CredentialError{Source: "environment", Err: errors.New(why)}
+	}
+	ac, err := config.LoadDefaultConfig(ctx, opts...)
+	if err != nil {
+		// A profile that does not exist, a role without its token, a
+		// setting that does not parse: the configuration names credentials
+		// it cannot give (class auth), which no search found.
+		return aws.Config{}, &objhttp.CredentialError{Source: "AWS configuration", Err: err}
+	}
+	return ac, nil
+}
+
 // foreign refuses Amazon's keys at Tigris's endpoint, before a request
 // carries their id there: the first ones, and any a refresh returns (ready).
 func (a *auth) foreign(src string, c aws.Credentials) error {
@@ -162,31 +170,20 @@ func (a *auth) foreign(src string, c aws.Credentials) error {
 	return &objhttp.CredentialError{Source: src, Err: errForeignKeys}
 }
 
-var errForeignKeys = errors.New("these are Amazon's keys, which Tigris does not take, so they were not sent: " +
-	"give an access key of Tigris's own (a profile, or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY)")
+var errForeignKeys = errors.New("these are Amazon's keys, so they were not sent to Tigris: " +
+	"set a Tigris access key and secret in the profile, or in AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY")
 
-// SDKConfig is the SDK's configuration for a client that is not New's and
-// reads S3 objects at endpoint ("": Amazon's), with New's rules for the
-// credentials (loadAuth): a half-set pair in the environment is refused,
-// and Amazon's keys at Tigris, and region ("": the environment's or the
-// profile's, else us-east-1) is the bucket's, not that of the token service.
-func SDKConfig(ctx context.Context, endpoint, region, profile string, anonymous bool) (aws.Config, error) {
-	opts := []func(*config.LoadOptions) error{config.WithLogger(logging.Nop{}), config.WithDefaultRegion("us-east-1")}
-	if profile != "" {
-		opts = append(opts, config.WithSharedConfigProfile(profile))
-	}
-	if anonymous {
-		opts = append(opts, config.WithCredentialsProvider(aws.AnonymousCredentials{}))
-	} else if why := partialEnvCredentials(); why != "" {
-		return aws.Config{}, &objhttp.CredentialError{Source: "environment", Err: errors.New(why)}
-	}
-	cfg, err := config.LoadDefaultConfig(ctx, opts...)
+// SDKConfig is the SDK's configuration for a client of its own that reads S3
+// objects as a Client of cfg would: by the same rules for the credentials
+// (loadSDK, foreign), and in cfg.Region where it is set.
+func SDKConfig(ctx context.Context, cfg Config) (aws.Config, error) {
+	ac, err := loadSDK(ctx, cfg)
 	if err != nil {
-		return aws.Config{}, &objhttp.CredentialError{Source: "AWS configuration", Err: err}
+		return aws.Config{}, err
 	}
-	cfg.Region = cmp.Or(region, cfg.Region)
-	if chain := cfg.Credentials; chain != nil && !anonymous && source.Tigris(endpoint) {
-		cfg.Credentials = aws.CredentialsProviderFunc(func(ctx context.Context) (aws.Credentials, error) {
+	ac.Region = cmp.Or(cfg.Region, ac.Region)
+	if chain := ac.Credentials; chain != nil && source.Tigris(cfg.Endpoint) {
+		ac.Credentials = aws.CredentialsProviderFunc(func(ctx context.Context) (aws.Credentials, error) {
 			c, err := chain.Retrieve(ctx)
 			if err == nil && awsKey(c.AccessKeyID) {
 				return aws.Credentials{}, errForeignKeys
@@ -194,7 +191,7 @@ func SDKConfig(ctx context.Context, endpoint, region, profile string, anonymous 
 			return c, err
 		})
 	}
-	return cfg, nil
+	return ac, nil
 }
 
 // awsKey reports whether id is an access key id Amazon issued: AKIA for a

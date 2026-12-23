@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -31,27 +30,15 @@ import (
 func init() {
 	registry.Register(registry.Factory{
 		EncoderBytes: parquetout.EncoderBytes(&s3.Schema), Schemas: []schema.Info{s3.Schema.Info, s3.VersionsSchema.Info}, Classify: objhttp.Label,
-		Scheme: "s3", KeyPrefix: s3.KeyPrefix, WithPrefix: s3.WithPrefix, Suggest: s3Suggest, Shorthand: s3Shorthand, Schemes: tigrisSchemes,
+		Scheme: "s3", KeyPrefix: s3.KeyPrefix, WithPrefix: s3.WithPrefix, Suggest: s3Suggest,
+		// As Tigris's own command line names a bucket: the one endpoint it
+		// has, its region, and the virtual-host addressing it asks for.
+		Aliases: []string{"t3", "tigris"}, AliasFlags: []registry.FlagValue{{Name: endpointFlag, Value: source.TigrisEndpoint},
+			{Name: "s3-region", Value: "auto"}, {Name: "no-s3-path-style", Value: "true"}},
 		Flags: s3Flags, Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Defaults: s3Defaults, Open: openS3,
 		Secrets:     []registry.Secret{{Flag: "s3-bearer-token-command"}},
 		Operational: []string{"s3-profile", "s3-bearer-token-refresh-interval"},
 		Title:       "S3", Example: "s3://bucket/logs/", ExampleRank: 1, Usage: "s3://bucket[/prefix] (or t3://bucket[/prefix], on Tigris)"})
-}
-
-// tigrisSchemes are the schemes Tigris's own command line takes for a
-// bucket there.
-var tigrisSchemes = []string{"t3", "tigris"}
-
-// s3Shorthand is the s3:// root of a bucket on Tigris, and the flags that
-// reach it: the one endpoint Tigris has, its region, and the virtual-host
-// addressing it asks for (registry.Factory.Shorthand).
-func s3Shorthand(root string) (string, []registry.FlagValue, bool) {
-	scheme, rest, ok := strings.Cut(root, "://")
-	if !ok || !slices.Contains(tigrisSchemes, scheme) {
-		return "", nil, false
-	}
-	return "s3://" + rest, []registry.FlagValue{{Name: endpointFlag, Value: source.TigrisEndpoint},
-		{Name: "s3-region", Value: "auto"}, {Name: "no-s3-path-style", Value: "true"}}, true
 }
 
 // s3Suggest is the s3:// root of a source given as another tool's S3
@@ -307,7 +294,7 @@ func (o *s3Flagged) options(ctx context.Context) (s3.Options, error) {
 func (o *s3Flagged) environment(ctx context.Context, opt *s3.Options) error {
 	endpoint, fips, dualStack := "--endpoint-url", "--s3-fips", "--s3-dualstack"
 	if opt.Endpoint == "" {
-		e, from, err := client.ConfiguredEndpoint(opt.Profile)
+		e, from, err := client.ConfiguredEndpoint(ctx, opt.Profile)
 		if err != nil {
 			return err
 		}

@@ -140,7 +140,7 @@ func (l folderLister) ListFolder(ctx context.Context, prefix, token string) (*tr
 	var err error
 	if b2Restarts(l.p.b2, opt.endpoint()) {
 		var restarted bool
-		if out, restarted, err = b2List(ctx, l.p.client, in, false); restarted {
+		if out, restarted, err = b2List(ctx, l.p.client, in); restarted {
 			l.set.Inc(counters.ID(cB2LongKeyRestarts))
 		}
 	} else if out, err = l.p.client.ListObjectsV2(ctx, &in); err == nil && textToken(out) {

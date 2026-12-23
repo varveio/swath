@@ -8,13 +8,11 @@ Notable changes per release. The human summary of the current release is in the
 ### Added
 
 - `t3://BUCKET[/PREFIX]` (or `tigris://`) lists a bucket on Tigris: `s3://` with Tigris's endpoint, region and addressing,
-  which the report and a resume record in full. Amazon's keys are refused at a Tigris endpoint before any request.
+  all of them recorded for a resume. Amazon's keys are refused at a Tigris endpoint before any request.
 - The `endpoint_url` of the shared-configuration profile in use (`--s3-profile`, `AWS_PROFILE`, else `default`), or of its
-  `services` section, is the S3 source's endpoint when neither `--endpoint-url` nor an endpoint variable gives one, as in
-  the AWS CLI. It was ignored, and such a profile listed Amazon S3. `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true`, or where
-  that is not set the profile's `ignore_configured_endpoint_urls`, keeps that. The profile's setting now turns the endpoint
-  variables off too. A shared-configuration file with an unclosed section header, or one `AWS_CONFIG_FILE` or
-  `AWS_SHARED_CREDENTIALS_FILE` names that cannot be read, is refused where no `--endpoint-url` is given.
+  `services` section, is the S3 source's endpoint when no flag or endpoint variable gives one, as in the AWS CLI. **Such a
+  profile listed Amazon S3 before.** `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true` ignores the profile's endpoint and the
+  endpoint variables. So does the profile's `ignore_configured_endpoint_urls` when that variable is not set.
 - `refresh.ReadPatch` and `refresh.ApplyPatch` (experimental) make the snapshot `refresh.Prepare` makes in two halves, for a
   source read on another machine than the one that keeps the listing: `ReadPatch` lists the prefix against the base
   snapshot's manifest, writes the parts of its rows into a directory of its own, and returns a `Patch` that encodes as
@@ -50,9 +48,8 @@ Notable changes per release. The human summary of the current release is in the
 - An aborted multipart upload whose parts a store then reports as `NoSuchKey` (DigitalOcean Spaces), not `NoSuchUpload`,
   counts as gone. The upload's error used to add that the abort was not confirmed.
 - On Backblaze B2, `--s3-listing tree` and a library page (`source.Source.Page`) go on past a page that ends on a key of
-  1,024 bytes. They stopped with B2's 400 `InvalidRequest`. Key-range listings, the default there, already went on, but
-  could stop with an invalid page at a small page size; they now ask for 1,000 keys to get past such a key. All can
-  still stop with an invalid page where a page of keys or more share the longest start bound B2 takes.
+  1,024 bytes, as key-range listings, the default there, already did. They stopped with B2's 400 `InvalidRequest`. Where
+  one page does not reach past the key, as in a small library page, each stops with an invalid page.
 - An `--all-versions` page that is cut short and whose version marker is `null`, though its last version has another id, is
   refused as an invalid page. Following the marker could skip versions of that key.
 - A redirect from a store's regional `--endpoint-url` to another region (301 `PermanentRedirect`, as Wasabi answers) now

@@ -63,7 +63,7 @@ Swath reorders B2's version and delete-marker entries and clears a spurious late
 continuation. A same-key version and delete marker in one millisecond stop the listing
 with an invalid-page error.
 B2 refuses its own continuation after a 1,024-byte key; Swath continues from a shorter bound, or
-stops if over a page of keys share it.
+stops if a page from there does not pass the key.
 Version listings matched B2's native listing row for row
 (110,931 entries, 2026-12-23, `us-east-005`).
 [B2 findings](../measurements/s3-b2.md) · [How Swath adapts](../internals/providers/s3.md#s3-compatible-stores).

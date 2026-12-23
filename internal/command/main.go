@@ -474,10 +474,10 @@ func noArguments(what, arg string) error {
 }
 
 // shownWord is a word given where a command goes, redacted as a source
-// (registry.Redact). A shorthand keeps its scheme, as the root it stands for
+// (registry.Redact). An alias keeps its scheme, as the root it stands for
 // (registry.Canonical) would name another store without its flags.
 func shownWord(word string) string {
-	if len(registry.Shorthand(word)) > 0 {
+	if _, _, ok := registry.Alias(word); ok {
 		return registry.RedactPlace(word)
 	}
 	return registry.Redact(word)
@@ -709,29 +709,24 @@ func providerOperational() []string {
 	return flags
 }
 
-// setShorthand sets the flags a shorthand SOURCE stands for
-// (registry.Shorthand: t3://BUCKET is s3://BUCKET at Tigris's endpoint), and
-// records them, so that a report shows and a resume replays the service in
-// full. A flag given is kept, but for --endpoint-url, which the scheme
-// already names.
-func setShorthand(f *pflag.FlagSet, p *parsed, root string) error {
-	for _, fl := range registry.Shorthand(root) {
-		other, negated := strings.CutPrefix(fl.Name, "no-")
+// setAlias sets the flags that the scheme of root stands for
+// (registry.Factory.AliasFlags), and records them, so that a report shows and
+// a resume replays the service in full. A flag given is kept, but for
+// --endpoint-url, which the scheme already names.
+func setAlias(f *pflag.FlagSet, p *parsed, root string) error {
+	pf, scheme, _ := registry.Alias(root)
+	for _, fv := range pf.AliasFlags {
+		other, negated := strings.CutPrefix(fv.Name, "no-")
 		switch {
-		case fl.Name == "endpoint-url" && f.Changed(fl.Name):
-			scheme, _, _ := strings.Cut(root, "://")
-			return fmt.Errorf("%s:// names its own endpoint (%s): with --endpoint-url, give %s", scheme, fl.Value, registry.Redact(root))
-		case f.Changed(fl.Name) || negated && f.Changed(other):
+		case fv.Name == "endpoint-url" && f.Changed(fv.Name):
+			return fmt.Errorf("--endpoint-url conflicts with %s://, which is %s (for another endpoint, use %s)", scheme, fv.Value, registry.Redact(root))
+		case f.Changed(fv.Name) || negated && f.Changed(other):
 			continue
 		}
-		if err := f.Set(fl.Name, fl.Value); err != nil {
+		if err := f.Set(fv.Name, fv.Value); err != nil {
 			return err
 		}
-		arg := "--" + fl.Name
-		if fl.Value != "true" {
-			arg += "=" + fl.Value
-		}
-		p.recorded = append(p.recorded, arg)
+		p.recorded = append(p.recorded, flagArg(f.Lookup(fv.Name), fv.Value))
 	}
 	return nil
 }
@@ -961,7 +956,7 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 		return o, "", seeHelp{usageError{fmt.Errorf("unexpected argument %q", registry.Redact(p.operands[1]))}, cmd.name()}
 	}
 	if cmd.held() == nil {
-		if err := setShorthand(f, &p, p.operands[0]); err != nil {
+		if err := setAlias(f, &p, p.operands[0]); err != nil {
 			return o, "", usageError{err}
 		}
 		root = registry.Canonical(p.operands[0])

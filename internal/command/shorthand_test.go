@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 )
@@ -62,14 +63,20 @@ func TestTigrisSource(t *testing.T) {
 		t.Errorf("the source opened as %v", got)
 	}
 
-	if _, _, err := parseList([]string{"t3://bkt", "--endpoint-url", "https://store.example"}, io.Discard, command{}); err == nil || !strings.Contains(err.Error(), "with --endpoint-url, give s3://bkt") {
+	if _, _, err := parseList([]string{"t3://bkt", "--endpoint-url", "https://store.example"}, io.Discard, command{}); err == nil || !strings.Contains(err.Error(), "use s3://bkt") {
 		t.Fatalf("another endpoint: %v", err)
 	}
 	if _, _, err := parseList([]string{"t3://user:SECRET@bkt/p", "--endpoint-url", "https://store.example"}, io.Discard, command{}); err == nil || strings.Contains(err.Error(), "SECRET") {
 		t.Fatalf("another endpoint, a credential in the root: %v", err)
 	}
-	for word, want := range map[string]string{"t3://bkt/logs/": "swath list t3://bkt/logs/", "S3://bkt": "swath list s3://bkt", "s3://bkt/a'b": `swath list 's3://bkt/a'\''b'"`, "t3://u:SECRET@bkt": "swath list 't3://[redacted]'", "t3://bkt/my logs": "swath list 't3://bkt/my logs'"} {
-		if got := suggestCommand(word); !strings.Contains(got, want) || strings.Contains(got, "SECRET") {
+	for word, operand := range map[string]string{
+		"t3://bkt/logs/":    "t3://bkt/logs/",
+		"S3://bkt":          "s3://bkt",
+		"s3://bkt/a'b":      "s3://bkt/a'b",
+		"t3://u:SECRET@bkt": "t3://[redacted]",
+		"t3://bkt/my logs":  "t3://bkt/my logs",
+	} {
+		if got, want := suggestCommand(word), "swath list "+shellword.Quote(operand); !strings.Contains(got, want) || strings.Contains(got, "SECRET") {
 			t.Errorf("%s: %s, want %s", word, got, want)
 		}
 	}

@@ -27,7 +27,6 @@ import (
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
-	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/totals"
 	"github.com/varveio/swath/reader"
 )
@@ -492,8 +491,8 @@ func savedInventory(root string, o options) []string {
 		}
 	}
 	list := "swath list " + shellOperand(registry.Redact(root))
-	for _, a := range redactArgv(o.saveFlags) {
-		list += " " + shellword.Quote(a)
+	if len(o.saveFlags) > 0 {
+		list += " " + shellLine(redactArgv(o.saveFlags))
 	}
 	return []string{list + " -o DIR", du}
 }
