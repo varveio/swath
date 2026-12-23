@@ -106,20 +106,30 @@ type Metadata struct {
 type SourceTime struct {
 	// Basis says who states At: SourceTimeReport, or a basis this reader
 	// does not know. Nil when the manifest does not say.
-	Basis *string `json:"basis"`
-	// At is the time stated; nil when the manifest does not state it.
+	Basis *SourceTimeBasis `json:"basis"`
+	// At is the time stated; nil when the manifest does not state it, as
+	// for a source that gives no single time.
 	At *time.Time `json:"at"`
 }
 
-// SourceTimeReport is the SourceTime.Basis of a time the store's own
-// report states: the creation time of an S3 Inventory report.
-const SourceTimeReport = "report"
+// SourceTimeBasis says who states a SourceTime. A reader takes a basis it
+// does not know for a stated time.
+type SourceTimeBasis string
+
+// SourceTimeReport is the basis of a time the store's own report states,
+// such as the creation time of an S3 Inventory report.
+const SourceTimeReport SourceTimeBasis = "report"
+
+// Consistency is what the source of a dataset no listing made promises of
+// its rows. A reader takes a value it does not know for
+// ConsistencyEventual.
+type Consistency string
 
 // ConsistencyEventual is the Coverage.Consistency of a report that its
 // store does not promise is current: it can lack recent writes and still
 // hold recently deleted objects, so a key's absence from it does not prove
 // that the object was absent at the report's time.
-const ConsistencyEventual = "eventual"
+const ConsistencyEventual Consistency = "eventual"
 
 // RefreshedRange is one key range of a dataset that a program listed
 // again: the keys from StartKey, included, to EndKey, excluded, compared
@@ -314,8 +324,9 @@ type Coverage struct {
 	// Consistency is what the source of a dataset no listing made promises
 	// of its rows: ConsistencyEventual, or a value this reader does not
 	// know. Nil for a listing, and when it is unknown. Complete does not
-	// speak of it: a complete report can still lag.
-	Consistency *string `json:"consistency,omitempty"`
+	// speak of it: a complete report can still lag. Take nil beside a
+	// Metadata.Origin for ConsistencyEventual.
+	Consistency *Consistency `json:"consistency,omitempty"`
 
 	// Unread are the places the listing could not read and went on past
 	// (coverage.unread), as a partial refreshed range records its own

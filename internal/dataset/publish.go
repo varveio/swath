@@ -360,8 +360,8 @@ func (m *Manifest) Current() bool {
 // SourceTime is the time a dataset no listing made describes
 // (reader.SourceTime).
 type SourceTime struct {
-	Basis string        `json:"basis"` // reader.SourceTimeReport
-	At    jsontime.Time `json:"at"`
+	Basis reader.SourceTimeBasis `json:"basis"`
+	At    jsontime.Time          `json:"at"`
 }
 
 // Source is what was listed.
@@ -407,7 +407,7 @@ type Coverage struct {
 
 	// Consistency is what the source of a dataset no listing made promises
 	// of its rows (reader.ConsistencyEventual); "" for a listing.
-	Consistency string `json:"consistency,omitempty"`
+	Consistency reader.Consistency `json:"consistency,omitempty"`
 
 	// Unread are the places the listing could not read and went on past,
 	// in key order, when it located each entry Unreadable counts within

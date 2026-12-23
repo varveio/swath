@@ -39,7 +39,8 @@ type Gaps struct {
 	// (reader.RefreshedRange.UnreadTruncated), unless it counts 0 entries
 	// it could not read (Unreadable): then they were all directories on
 	// another device (UnlocatedOtherDevice). Filters and exclusions are no
-	// unread places; Evidence states them. Nor is what a store's report may
+	// unread places (Excluded lists the exclusions); either leaves
+	// Evidence.Unlocated nil. Nor is what a store's report may
 	// lack in a dataset made from one (reader.Coverage.Consistency): no read
 	// failed there, and Evidence.Unlocated is nil for it.
 	Unlocated bool

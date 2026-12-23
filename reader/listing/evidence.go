@@ -45,8 +45,8 @@ type Evidence struct {
 	// question about a key at or under one is unknown. Anything else
 	// makes it nil, never a lower count: a listing that stopped early, a
 	// filter (an include pattern, a size or time bound, a local option that
-	// leaves entries out), an exclusion, or a coverage member the manifest
-	// does not state. A filtered listing can be complete for its filters,
+	// leaves entries out), an exclusion, a coverage member the manifest
+	// does not state, or a dataset made from a store's report, which can lag. A filtered listing can be complete for its filters,
 	// with nothing unreadable, and still lack entries that exist. A
 	// refreshed snapshot narrows Scope to an answer's key or prefix, with
 	// Unlocated 0, where later complete reads hold every key that begins
