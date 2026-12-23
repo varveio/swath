@@ -20,7 +20,7 @@ or by walking a directory tree. Swath never reads or changes object or file cont
 | [`swath du`](swath-du.md) | total SOURCE's objects and bytes, per prefix down to `-d` levels |
 | [`swath resume`](swath-resume.md) | continue an interrupted dataset run |
 | [`swath show`](swath-show.md) | print a dataset's summary, or an interrupted run's recorded command and progress |
-| [`swath import`](swath-import.md) | convert an S3 Inventory report into a dataset (experimental) |
+| [`swath import`](swath-import.md) | convert an inventory of a store into a dataset (experimental) |
 | [`swath completion`](swath-completion.md) | print a shell completion script |
 | `swath help COMMAND` | the same as `swath COMMAND --help` |
 | `swath version` | the same as `swath --version` |

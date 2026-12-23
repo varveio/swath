@@ -27,6 +27,7 @@ file names the KIND in its `kind` member too.
 | KIND | SOURCE | Reference |
 |---|---|---|
 | `s3-inventory` | an AWS S3 Inventory report's `manifest.json` or its directory, local or `s3://BUCKET/PATH` | [`swath import s3-inventory`](swath-import-s3-inventory.md) |
+| `s3-metadata` | the bucket an AWS S3 Metadata live inventory table is of (`s3://BUCKET`), or a local copy of the table's directory | [`swath import s3-metadata`](swath-import-s3-metadata.md) |
 
 ## Destinations
 
@@ -88,11 +89,12 @@ Every kind takes these; each kind's page lists them with its own.
 
 ## Examples
 
-An S3 Inventory report on local disk:
+An S3 Inventory report on local disk, and a bucket's S3 Metadata inventory table:
 
 <!-- import-kinds:begin -->
 ```sh
 swath import s3-inventory ./inventory/manifest.json -o bucket-inventory
+swath import s3-metadata s3://logs -o logs-inventory
 ```
 <!-- import-kinds:end -->
 
@@ -112,4 +114,5 @@ written exits 1 though the dataset is committed.
 ## See also
 
 [`swath import s3-inventory`](swath-import-s3-inventory.md),
+[`swath import s3-metadata`](swath-import-s3-metadata.md),
 [`swath list`](swath-list.md), [`swath show`](swath-show.md), [The Swath dataset format](../dataset.md)

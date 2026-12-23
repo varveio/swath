@@ -630,11 +630,14 @@ func writeSummary(w io.Writer, name string, m *dataset.Manifest, width int, verb
 }
 
 // originText is what an imported dataset was made from, dated as well as
-// its origin allows: an S3 Inventory report by when S3 began it.
+// its origin allows: an S3 Inventory report by when S3 began it, an S3
+// Metadata table by when AWS committed the snapshot read.
 func originText(raw json.RawMessage) string {
 	var o struct {
-		Kind    string    `json:"kind"`
-		Created time.Time `json:"creation_timestamp"`
+		Kind      string    `json:"kind"`
+		Created   time.Time `json:"creation_timestamp"`
+		Snapshot  string    `json:"snapshot_id"`
+		Committed time.Time `json:"snapshot_committed_at"`
 	}
 	_ = json.Unmarshal(raw, &o) // what is unreadable is left out
 	switch o.Kind {
@@ -643,6 +646,11 @@ func originText(raw json.RawMessage) string {
 			return "an S3 Inventory report"
 		}
 		return "an S3 Inventory report begun " + localTime(o.Created)
+	case reader.OriginS3Metadata:
+		if o.Snapshot == "" || o.Committed.IsZero() {
+			return "an S3 Metadata inventory table"
+		}
+		return "an S3 Metadata inventory table, snapshot " + escapeControl(o.Snapshot) + " committed " + localTime(o.Committed)
 	}
 	return "a source of kind " + strconv.Quote(o.Kind)
 }

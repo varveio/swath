@@ -208,6 +208,7 @@ func (im *job) pin(ctx context.Context, want int64) error {
 	}
 	im.duck = d
 	im.rep.DuckDB = &importer.DuckDBInfo{Path: d.Path, Version: d.Version}
+	d.Setup = importer.NoInstall
 	if err := d.Require(ctx, "an S3 Metadata table", t.extensions...); err != nil {
 		return err
 	}

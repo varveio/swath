@@ -4,19 +4,15 @@
 package s3metadata
 
 import (
-	"archive/tar"
-	"bytes"
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -26,6 +22,7 @@ import (
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/reader"
 )
 
@@ -34,68 +31,7 @@ import (
 // versioned.expected.json is what the bucket's own listings say it holds.
 func unpackFixture(t *testing.T) string {
 	t.Helper()
-	f, err := os.Open("testdata/versioned.tar.gz")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	dir := t.TempDir()
-	if err := untar(f, dir); err != nil {
-		t.Fatal(err)
-	}
-	return filepath.Join(dir, "versioned")
-}
-
-// untar unpacks a gzipped tar of directories and regular files into dir,
-// refusing a name outside it.
-func untar(r io.Reader, dir string) error {
-	gz, err := gzip.NewReader(r)
-	if err != nil {
-		return err
-	}
-	tr := tar.NewReader(gz)
-	for {
-		h, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if !filepath.IsLocal(h.Name) || slices.Contains(strings.Split(h.Name, "/"), "..") {
-			return fmt.Errorf("%q is outside the archive", h.Name)
-		}
-		p := filepath.Join(dir, filepath.FromSlash(h.Name))
-		switch h.Typeflag {
-		case tar.TypeDir:
-			err = os.MkdirAll(p, 0o755)
-		case tar.TypeReg:
-			var b []byte
-			if b, err = io.ReadAll(tr); err == nil {
-				err = os.WriteFile(p, b, 0o644)
-			}
-		default:
-			err = fmt.Errorf("%q is neither a file nor a directory", h.Name)
-		}
-		if err != nil {
-			return err
-		}
-	}
-}
-
-// TestUntar: a name outside the directory is refused, and written nowhere.
-func TestUntar(t *testing.T) {
-	for _, name := range []string{"/abs", "../up", "a/../../up", "a/../b"} {
-		var b bytes.Buffer
-		gz := gzip.NewWriter(&b)
-		tw := tar.NewWriter(gz)
-		if err := errors.Join(tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644}), tw.Close(), gz.Close()); err != nil {
-			t.Fatal(err)
-		}
-		if err := untar(&b, t.TempDir()); err == nil || !strings.Contains(err.Error(), "outside the archive") {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
+	return filepath.Join(importertest.Unpack(t, "testdata/versioned.tar.gz"), "versioned")
 }
 
 // The fixture's snapshots.
@@ -143,40 +79,10 @@ func readExpected(t *testing.T) expected {
 	return e
 }
 
-// needDuckDB is the duckdb to test with: SWATH_TEST_DUCKDB, which must
-// run, else duckdb on PATH; without one the test is skipped.
-func needDuckDB(t *testing.T) string {
-	t.Helper()
-	bin := os.Getenv("SWATH_TEST_DUCKDB")
-	must := bin != ""
-	if bin == "" {
-		bin = "duckdb"
-	}
-	if _, err := exec.LookPath(bin); err != nil {
-		if must {
-			t.Fatal(err)
-		}
-		t.Skipf("no duckdb command line (%v); set SWATH_TEST_DUCKDB", err)
-	}
-	return bin
-}
-
-// needIceberg is needDuckDB's with its iceberg extension: a duckdb that
-// SWATH_TEST_DUCKDB names must have it.
+// needIceberg is the duckdb to test with, which has the iceberg extension.
 func needIceberg(t *testing.T) string {
 	t.Helper()
-	bin := needDuckDB(t)
-	d, err := importer.FindDuckDB(context.Background(), bin)
-	if err == nil {
-		err = d.Require(context.Background(), "the test", iceberg)
-	}
-	if err != nil {
-		if os.Getenv("SWATH_TEST_DUCKDB") != "" {
-			t.Fatal(err)
-		}
-		t.Skip(err)
-	}
-	return bin
+	return importertest.DuckDB(t, iceberg)
 }
 
 // importInto runs an import with o's options into a fresh directory.
@@ -460,6 +366,27 @@ func TestNoCurrentSnapshot(t *testing.T) {
 	out, _, err := importInto(t, Options{Source: dir, DuckDB: bin}, openSource)
 	if err == nil || !strings.Contains(err.Error(), "no current one") || dataset.Committed(out) {
 		t.Fatalf("%v", err)
+	}
+}
+
+// TestMissingExtension: without the iceberg extension the import fails
+// before it writes anything, naming the command that installs it, and does
+// not have duckdb download it.
+func TestMissingExtension(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("duckdb's extension directory is not under HOME")
+	}
+	bin, dir, home := importertest.DuckDB(t), unpackFixture(t), t.TempDir()
+	t.Setenv("HOME", home)
+	out, _, err := importInto(t, Options{Source: dir, DuckDB: bin}, openSource)
+	if err == nil || !strings.Contains(err.Error(), `-c "INSTALL iceberg"`) {
+		t.Errorf("%v; want the command that installs iceberg", err)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Errorf("left %s", out)
+	}
+	if e, _ := filepath.Glob(filepath.Join(home, ".duckdb", "extensions", "*", "*", "*")); len(e) != 0 {
+		t.Errorf("downloaded %q", e)
 	}
 }
 

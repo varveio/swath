@@ -20,6 +20,7 @@ import (
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/reader"
 )
 
@@ -197,11 +198,11 @@ func TestImportKindRequired(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"import"}, "swath import takes a kind: s3-inventory"},
-		{[]string{"import", "-o", out, "s3-inventory", src}, "swath import takes a kind: s3-inventory"},
-		{[]string{"import", "s3_inventory", src, "-o", out}, `unknown kind "s3_inventory": swath import takes s3-inventory`},
-		{[]string{"import", src, "-o", out}, fmt.Sprintf("unknown kind %q: swath import takes s3-inventory", src)},
-		{[]string{"import", "s3://user:secret@bkt/manifest.json", "-o", out}, "swath import takes s3-inventory"},
+		{[]string{"import"}, "swath import takes a kind: s3-inventory or s3-metadata"},
+		{[]string{"import", "-o", out, "s3-inventory", src}, "swath import takes a kind: s3-inventory or s3-metadata"},
+		{[]string{"import", "s3_inventory", src, "-o", out}, `unknown kind "s3_inventory": swath import takes s3-inventory or s3-metadata`},
+		{[]string{"import", src, "-o", out}, fmt.Sprintf("unknown kind %q: swath import takes s3-inventory or s3-metadata", src)},
+		{[]string{"import", "s3://user:secret@bkt/manifest.json", "-o", out}, "swath import takes s3-inventory or s3-metadata"},
 	} {
 		err := dispatch(context.Background(), c.args, &bytes.Buffer{})
 		var u usageError
@@ -305,7 +306,7 @@ func TestImportHelp(t *testing.T) {
 		if !strings.HasPrefix(h, "Usage: swath import KIND SOURCE -o OUT [OPTIONS]\n") {
 			t.Errorf("%q: usage\n%s", args, h)
 		}
-		if !strings.Contains(h, "\nKinds:\n  s3-inventory  an AWS S3 Inventory report (CSV, Parquet or ORC)\n") {
+		if !strings.Contains(h, "\nKinds:\n  s3-inventory  an AWS S3 Inventory report (CSV, Parquet or ORC)\n  s3-metadata   an AWS S3 Metadata live inventory table\n") {
 			t.Errorf("%q: the kinds are not listed\n%s", args, h)
 		}
 		if got := slices.Sorted(slices.Values(helpFlags(h))); !slices.Equal(got, shared) {
@@ -342,17 +343,21 @@ func TestImportKinds(t *testing.T) {
 	for _, k := range importKinds {
 		names = append(names, k.Name)
 	}
-	if want := []string{"s3-inventory"}; !slices.Equal(names, want) {
+	if want := []string{"s3-inventory", "s3-metadata"}; !slices.Equal(names, want) {
 		t.Fatalf("kinds %q, want %q", names, want)
 	}
-	if reader.OriginS3Inventory != "s3-inventory" {
-		t.Fatalf("reader's origin kind %q", reader.OriginS3Inventory)
+	if reader.OriginS3Inventory != "s3-inventory" || reader.OriginS3Metadata != "s3-metadata" {
+		t.Fatalf("reader's origin kinds %q, %q", reader.OriginS3Inventory, reader.OriginS3Metadata)
 	}
 	captureStderr(t)
 	sources := map[string][]string{
 		"s3-inventory": {csvInventory(t, `"bkt","a","1","2026-11-30T10:00:00.000Z"`)},
 	}
-	for _, k := range importKinds {
+	check := func(t *testing.T, k importer.Kind) {
+		if k.Name == "s3-metadata" {
+			table, bin := metadataTable(t)
+			sources[k.Name] = []string{table, "--duckdb", bin}
+		}
 		out := filepath.Join(t.TempDir(), "ds")
 		var stdout bytes.Buffer
 		args := append([]string{"import", k.Name, "-o", out, "-q", "--report", "-"}, sources[k.Name]...)
@@ -382,4 +387,15 @@ func TestImportKinds(t *testing.T) {
 			t.Errorf("%s: the manifest's origin kind %q (%v), want %q", k.Name, m.Extensions.Swath.Origin.Kind, err, k.Name)
 		}
 	}
+	for _, k := range importKinds {
+		t.Run(k.Name, func(t *testing.T) { check(t, k) })
+	}
+}
+
+// metadataTable is a copy of an S3 Metadata table AWS wrote, and a duckdb
+// that reads it; without one the test is skipped (importertest.DuckDB).
+func metadataTable(t *testing.T) (dir, duckdb string) {
+	t.Helper()
+	duckdb = importertest.DuckDB(t, importer.Extension{Name: "iceberg", Install: "INSTALL iceberg"})
+	return filepath.Join(importertest.Unpack(t, "../importer/s3metadata/testdata/versioned.tar.gz"), "versioned"), duckdb
 }

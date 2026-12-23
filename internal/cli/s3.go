@@ -99,8 +99,8 @@ func tracked(p *bool, on bool, set *bool) pflag.Value {
 
 func s3Defaults() any { return &s3Flagged{} }
 
-// What --s3-region and --s3-profile say, here and where swath import
-// s3-inventory reads an s3:// SOURCE with them.
+// What --s3-region and --s3-profile say, here and where a kind of
+// swath import reads an s3:// SOURCE with them.
 const (
 	S3RegionLong   = "Default: AWS_REGION, AWS_DEFAULT_REGION, the profile's, else us-east-1."
 	S3ProfileUsage = "the shared config profile to take credentials and region from"

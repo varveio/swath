@@ -199,6 +199,11 @@ func (d *Duck) CheckORC(ctx context.Context) error {
 	return d.Require(ctx, "an ORC inventory", Extension{"orc", "INSTALL orc FROM community"})
 }
 
+// NoInstall is setup, given before Require, that keeps LOAD from
+// downloading a core extension that is not installed, which duckdb does by
+// default: what an import runs is what the user installed.
+const NoInstall = "SET autoinstall_known_extensions=false;\n"
+
 // Require loads each extension once, refusing with what to do when one is
 // not installed, and adds them to Setup; what is what needs them.
 func (d *Duck) Require(ctx context.Context, what string, exts ...Extension) error {

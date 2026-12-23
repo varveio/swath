@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/importer/s3metadata"
 	"github.com/varveio/swath/internal/shapes"
 )
 
@@ -63,6 +64,33 @@ func TestDocsImportS3(t *testing.T) {
 	docBlock(t, "commands/swath-import-s3-inventory.md", "import-s3", "sh",
 		"swath import s3-inventory s3://logs-inventory/logs/config/2026-12-01T01-00Z/manifest.json -o bucket-inventory --all-versions --report import.json\n"+
 			"swath list s3://logs --seed-from bucket-inventory -o logs-listing\n")
+}
+
+// The kind page's local example imports a copy of an S3 Metadata table's
+// directory; its commands on a bucket need AWS, so they are compared with
+// the kind's own examples and not run.
+func TestDocsImportMetadata(t *testing.T) {
+	const page = "commands/swath-import-s3-metadata.md"
+	docBlock(t, page, "import-table", "sh", s3metadata.Kind.Help.Examples[0]+"\n"+
+		"swath list s3://logs --seed-from logs-inventory -o logs-listing\n")
+	docBlock(t, page, "import-versions", "sh", s3metadata.Kind.Help.Examples[1]+"\n")
+	docBlock(t, page, "import-extensions", "sh", "duckdb -c \"INSTALL iceberg; INSTALL httpfs; INSTALL aws\"\n")
+	const local = "swath import s3-metadata ./table -o logs-inventory"
+	docBlock(t, page, "import-local", "sh", local+"\n")
+
+	table, bin := metadataTable(t)
+	t.Chdir(t.TempDir())
+	if err := os.CopyFS("table", os.DirFS(table)); err != nil {
+		t.Fatal(err)
+	}
+	docImport(t, local+" --duckdb "+bin)
+	keys, err := shapes.DatasetKeys("logs-inventory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 11 {
+		t.Fatalf("%d keys, want 11", len(keys))
+	}
 }
 
 // The overview's examples are each kind's first, as its help shows them,

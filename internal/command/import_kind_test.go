@@ -108,6 +108,11 @@ func TestImportKindUsage(t *testing.T) {
 		{"s3-inventory", []string{"gs://inv/manifest.json"}, "gs://inv/manifest.json"},
 		// An endpoint that refuses: were it read, the import would fail at once, not as a usage error.
 		{"s3-inventory", []string{"s3://bad bucket/manifest.json", "--anonymous", "--endpoint-url", "http://127.0.0.1:1"}, "not a bucket name"},
+		{"s3-metadata", []string{"s3://logs/2026/"}, "want s3://logs alone"},
+		{"s3-metadata", []string{"gs://logs"}, "gs://logs"},
+		{"s3-metadata", []string{src, "--s3-profile", "p"}, "--s3-profile"},
+		{"s3-metadata", []string{src, "--snapshot", "latest"}, `--snapshot "latest"`},
+		{"s3-metadata", []string{src, "--mode", "range"}, "--mode"}, // s3-inventory's
 	} {
 		out := filepath.Join(t.TempDir(), "ds")
 		report := filepath.Join(t.TempDir(), "r.json")
@@ -147,7 +152,7 @@ func helpSections(help string) (titles []string, flags map[string][]string) {
 // options of a bucket -o in Output store after it, then Performance and
 // Reporting.
 func TestImportHelpGroups(t *testing.T) {
-	titles := map[string]string{"s3-inventory": "S3 Inventory"}
+	titles := map[string]string{"s3-inventory": "S3 Inventory", "s3-metadata": "S3 Metadata"}
 	check := func(args []string, own string) {
 		t.Helper()
 		var b bytes.Buffer

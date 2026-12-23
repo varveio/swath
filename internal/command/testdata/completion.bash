@@ -65,6 +65,7 @@ _swath_kind() {
     --mode) echo 'enum auto stream range';;
     --prefix) echo 'value';;
     --scratch) echo 'dir';;
+    --snapshot) echo 'value';;
     esac
 }
 
@@ -78,6 +79,7 @@ _swath_flags() {
     'resume') echo '--output-gcs-credentials-file --output-s3-profile --output-azure-sas-token --workers -j --encoders --sort-buffer --spill-budget --part-interval --seed-from --max-duration --stall-timeout --spill-wait-timeout --report --verbose -v --quiet -q --progress --no-progress --progress-interval --stats --no-stats --color --log-format --no-spill-compress --spill-plain --spill-reserve --anonymous --ca-bundle --no-verify-ssl --request-timeout --request-rate --no-adaptive-limit --adaptive-limit-slow-start --trace --azure-sas-token --gcs-credentials-file --s3-profile --s3-bearer-token-command --s3-bearer-token-refresh-interval --spill-compress --no-spill-plain --no-anonymous --verify-ssl --adaptive-limit --no-adaptive-limit-slow-start --help -h';;
     'show') echo '--verbose -v --quiet -q --color --log-format --help -h --journal';;
     'import s3-inventory') echo '--all-versions --anonymous --color --duckdb --endpoint-url --log-format --mode --output -o --output-azure-sas-token --output-endpoint-url --output-gcs-credentials-file --output-s3-profile --output-s3-region --overwrite --part-size --prefix --quiet -q --report --s3-profile --s3-region --scratch --seed-from --verbose -v --workers -j --help -h';;
+    'import s3-metadata') echo '--all-versions --color --duckdb --log-format --output -o --output-azure-sas-token --output-endpoint-url --output-gcs-credentials-file --output-s3-profile --output-s3-region --overwrite --part-size --prefix --quiet -q --report --s3-profile --s3-region --scratch --seed-from --snapshot --verbose -v --workers -j --help -h';;
     esac
 }
 
@@ -136,13 +138,13 @@ _swath() {
     '') COMPREPLY=($(compgen -W 'list ls du resume show import diag completion help version' -- "$cur"));;
     help) COMPREPLY=($(compgen -W 'list ls du resume show import diag completion help version' -- "$cur"));;
     diag) COMPREPLY=($(compgen -W 'list count' -- "$cur"));;
-    import) COMPREPLY=($(compgen -W 's3-inventory' -- "$cur"));;
+    import) COMPREPLY=($(compgen -W 's3-inventory s3-metadata' -- "$cur"));;
     completion) COMPREPLY=($(compgen -W 'bash zsh fish' -- "$cur"));;
     'list'|'du'|'diag list'|'diag count')
         COMPREPLY=($(compgen -W 'az:// gs:// s3:// vercel://' -- "$cur") $(compgen -f -- "$cur"))
         compopt -o filenames 2>/dev/null
         [[ ${#COMPREPLY[@]} -eq 1 && ${COMPREPLY[0]} == *:// ]] && compopt -o nospace 2>/dev/null;;
-    'import s3-inventory')
+    'import s3-inventory'|'import s3-metadata')
         COMPREPLY=($(compgen -W 's3://' -- "$cur") $(compgen -f -- "$cur"))
         compopt -o filenames 2>/dev/null
         [[ ${#COMPREPLY[@]} -eq 1 && ${COMPREPLY[0]} == *:// ]] && compopt -o nospace 2>/dev/null;;

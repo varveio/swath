@@ -417,6 +417,38 @@ _swath_import_s3-inventory() {
         '1:source:_swath_import_s3-inventory_source'
 }
 
+_swath_import_s3-metadata_source() {
+    _alternative 'schemes:scheme:compadd -S "" -- s3://' 'files:file:_files'
+}
+
+_swath_import_s3-metadata() {
+    _arguments \
+        '--all-versions[every version and delete marker (s3-versions/v1), not the current objects]' \
+        '--color=[color progress, closing lines, the help and du'\''s view]:value:(auto always never)' \
+        '--duckdb=[the duckdb command line that reads and sorts the table]:COMMAND: ' \
+        '--log-format=[stderr as text, or json: one JSON object per line]:value:(text json)' \
+        '(-o --output)'{-o+,--output=}'[the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)]:PATH:_files' \
+        '--output-azure-sas-token=[a shared access signature for an Azure -o]:TOKEN: ' \
+        '--output-endpoint-url=[the endpoint of a bucket -o (default: the provider'\''s)]:URL: ' \
+        '--output-gcs-credentials-file=[credentials for a GCS -o (default: Application Default Credentials)]:FILE:_files' \
+        '--output-s3-profile=[the shared config profile an S3 -o takes credentials (and region) from]:NAME: ' \
+        '--output-s3-region=[the region of an S3 -o]:NAME: ' \
+        '--overwrite[replace a previous dataset in a local -o]' \
+        '--part-size=[the encoded size a part is cut at]:SIZE: ' \
+        '--prefix=[only the keys under PREFIX (default: everything the source holds)]:PREFIX: ' \
+        '(-q --quiet)'{-q,--quiet}'[no warnings, no automatic progress or closing lines (-qq: no errors)]' \
+        '--report=[write the import'\''s JSON report to FILE (- for stdout)]:FILE:_files' \
+        '--s3-profile=[the shared config profile to take credentials and region from]:NAME: ' \
+        '--s3-region=[the region of an s3:// SOURCE'\''s bucket]:NAME: ' \
+        '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
+        '--seed-from=[the key ranges from a dataset of the bucket (its cuts.txt), not a sample]:PATH:_files' \
+        '--snapshot=[the table'\''s snapshot to read (default: the current one)]:ID: ' \
+        '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
+        '(-j --workers)'{-j+,--workers=}'[goroutines reading, sorting and encoding at once (default: one per CPU)]:N: ' \
+        '(-h --help)'{-h,--help}'[print help]' \
+        '1:source:_swath_import_s3-metadata_source'
+}
+
 _swath_diag() {
     local context state state_descr line
     typeset -A opt_args
@@ -435,10 +467,11 @@ _swath_import() {
     typeset -A opt_args
     _arguments -C \
         '(-h --help)'{-h,--help}'[print help]' \
-        '1:command:(s3-inventory)' \
+        '1:command:(s3-inventory s3-metadata)' \
         '*::arg:->args'
     case $line[1] in
     s3-inventory) _swath_import_s3-inventory;;
+    s3-metadata) _swath_import_s3-metadata;;
     esac
 }
 
@@ -463,7 +496,7 @@ _swath() {
             'du:total SOURCE'\''s objects and bytes, per prefix down to -d levels'
             'resume:continue an interrupted run'
             'show:show a dataset or an interrupted run'
-            'import:convert an S3 Inventory report into a dataset'
+            'import:convert an inventory of a store into a dataset'
             'diag:list or count with the diagnostic options (experiments, comparisons)'
             'completion:print a shell completion script (bash, zsh, fish)'
             'help:show a command'\''s help (swath help COMMAND)'

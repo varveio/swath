@@ -14,6 +14,7 @@ import (
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/importertest"
 )
 
 // reduceAll reduces batches, given as the reads of a sorted range give
@@ -162,7 +163,7 @@ func valuesTable(rows string) func(context.Context, Options) (*table, error) {
 // current. Two thirds of the rows are one key's: every sample's quantile
 // in the middle is that key.
 func TestHotKeyRange(t *testing.T) {
-	bin := needDuckDB(t)
+	bin := importertest.DuckDB(t)
 	const versions, others = 6000, 3000
 	rows := fmt.Sprintf(`SELECT 'hot', printf('%%08x', i), 'v' || i, false FROM range(1, %d) t(i)
 		UNION ALL SELECT printf('%%s%%06d', CASE WHEN i %% 2 = 0 THEN 'a' ELSE 'z' END, i), '1', 'v', false FROM range(%d) t(i)`, versions+1, others)
@@ -196,7 +197,7 @@ func TestHotKeyRange(t *testing.T) {
 // TestRowsRefused: a malformed row fails the import, wherever it is among
 // its key's rows, and nothing is published.
 func TestRowsRefused(t *testing.T) {
-	bin := needDuckDB(t)
+	bin := importertest.DuckDB(t)
 	for name, c := range map[string]struct{ rows, want string }{
 		"tied sequence numbers": {`VALUES ('a', '3', 'v3', false), ('a', '2', 'v2', false), ('a', '2', 'v1', true)`, "two rows of sequence_number 2"},
 		"no sequence number":    {`VALUES ('a', '3', 'v3', false), ('a', NULL, 'v2', false)`, "no sequence_number"},
@@ -216,7 +217,7 @@ func TestRowsRefused(t *testing.T) {
 // of whatever length and case, not as numbers or in a collation; times
 // keep their microseconds, read as UTC.
 func TestSequenceBytes(t *testing.T) {
-	bin := needDuckDB(t)
+	bin := importertest.DuckDB(t)
 	out, _, err := importInto(t, Options{Source: "ignored", AllVersions: true, DuckDB: bin},
 		valuesTable(`VALUES ('k', '10', 'v10', false), ('k', '9', 'v9', false), ('k', 'B', 'vB', false), ('k', 'a', NULL, false), ('k', '100', 'v100', true)`))
 	if err != nil {

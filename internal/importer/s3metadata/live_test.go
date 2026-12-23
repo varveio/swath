@@ -176,7 +176,7 @@ esac
 		if env != "PROFILEKEY profilesecret []" {
 			t.Errorf("a session's credentials %q, want the profile's", env)
 		}
-		if !strings.Contains(sql, "LOAD httpfs;\nLOAD aws;\nLOAD iceberg;\nCREATE SECRET") {
+		if !strings.Contains(sql, importer.NoInstall+"LOAD httpfs;\nLOAD aws;\nLOAD iceberg;\nCREATE SECRET") {
 			t.Errorf("setup: %s", sql)
 		}
 		if strings.Contains(sql, "iceberg_snapshots") {

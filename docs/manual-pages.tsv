@@ -44,6 +44,7 @@ Command and output reference	G	published	leaf	commands/swath-resume.md
 Command and output reference	G	published	leaf	commands/swath-show.md
 Command and output reference	G	published	leaf	commands/swath-import.md
 Command and output reference	G	published	leaf	commands/swath-import-s3-inventory.md
+Command and output reference	G	published	leaf	commands/swath-import-s3-metadata.md
 Command and output reference	G	published	leaf	commands/swath-completion.md
 Command and output reference	R	published	leaf	reference/text-rows.md
 Command and output reference	R	published	leaf	reference/du-rows.md
