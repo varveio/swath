@@ -24,3 +24,20 @@ func TestBackblaze(t *testing.T) {
 		}
 	}
 }
+
+func TestTigris(t *testing.T) {
+	for ep, want := range map[string]bool{
+		TigrisEndpoint:                       true,
+		"https://T3.storage.dev./":           true,
+		"https://bucket.t3.storage.dev":      true,
+		"https://fly.storage.tigris.dev":     true,
+		"":                                   false,
+		"https://nott3.storage.dev":          false,
+		"https://t3.storage.dev.example.com": false,
+		"https://s3.amazonaws.com":           false,
+	} {
+		if got := Tigris(ep); got != want {
+			t.Errorf("%q: %v, want %v", ep, got, want)
+		}
+	}
+}

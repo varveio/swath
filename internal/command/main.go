@@ -698,6 +698,33 @@ func providerOperational() []string {
 	return flags
 }
 
+// setShorthand sets the flags a shorthand SOURCE stands for
+// (registry.Shorthand: t3://BUCKET is s3://BUCKET at Tigris's endpoint), and
+// records them, so that a report shows and a resume replays the service in
+// full. A flag given is kept, but for --endpoint-url, which the scheme
+// already names.
+func setShorthand(f *pflag.FlagSet, p *parsed, root string) error {
+	for _, fl := range registry.Shorthand(root) {
+		other, negated := strings.CutPrefix(fl.Name, "no-")
+		switch {
+		case fl.Name == "endpoint-url" && f.Changed(fl.Name):
+			scheme, _, _ := strings.Cut(root, "://")
+			return fmt.Errorf("%s:// names its own endpoint (%s): with --endpoint-url, give %s", scheme, fl.Value, registry.Canonical(root))
+		case f.Changed(fl.Name) || negated && f.Changed(other):
+			continue
+		}
+		if err := f.Set(fl.Name, fl.Value); err != nil {
+			return err
+		}
+		arg := "--" + fl.Name
+		if fl.Value != "true" {
+			arg += "=" + fl.Value
+		}
+		p.recorded = append(p.recorded, arg)
+	}
+	return nil
+}
+
 // secretFlags hold a secret, or a command that prints one: their value is
 // never recorded (journal, reports, the goroutine dump's outcome), and a
 // resume must be given it again.
@@ -923,6 +950,9 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 		return o, "", seeHelp{usageError{fmt.Errorf("unexpected argument %q", registry.Redact(p.operands[1]))}, cmd.name()}
 	}
 	if cmd.held() == nil {
+		if err := setShorthand(f, &p, p.operands[0]); err != nil {
+			return o, "", usageError{err}
+		}
 		root = registry.Canonical(p.operands[0])
 		o.argv = commandLine(cmd.name(), p, root)
 	}

@@ -136,7 +136,7 @@ and its own credentials. See
 - <a id="option-endpoint-url"></a>[`--endpoint-url URL`](#option-endpoint-url)\
   the service URL in place of the provider's own (emulators, MinIO)
 
-  S3: path-style addressing unless --no-s3-path-style; default AWS_ENDPOINT_URL_S3, else AWS_ENDPOINT_URL. GCS: the JSON API base URL (fake-gcs-server). Azure Blob: the blob service URL, the account then its first path segment (Azurite). User information, a query and a fragment are refused. Part of the resume identity.
+  S3: path-style addressing unless --no-s3-path-style; default AWS_ENDPOINT_URL_S3, else AWS_ENDPOINT_URL, else the profile's endpoint_url. GCS: the JSON API base URL (fake-gcs-server). Azure Blob: the blob service URL, the account then its first path segment (Azurite). User information, a query and a fragment are refused. Part of the resume identity.
 
 - <a id="option-ca-bundle"></a>[`--ca-bundle FILE`](#option-ca-bundle)\
   trust the certificates in this PEM file besides the system's
@@ -161,7 +161,7 @@ and its own credentials. See
   Default: AWS_REGION, AWS_DEFAULT_REGION, the profile's, else us-east-1.
 
 - <a id="option-s3-profile"></a>[`--s3-profile NAME`](#option-s3-profile)\
-  the shared config profile to take credentials and region from
+  the shared config profile: its credentials, region and endpoint
 
   Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS).
 

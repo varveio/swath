@@ -325,7 +325,7 @@ func TestS3CompatFlag(t *testing.T) {
 		if err := fs.Parse(args); err != nil {
 			return s3.Options{}, err
 		}
-		return o.options()
+		return o.options(t.Context())
 	}
 	for v, want := range map[string]s3.Compat{"auto": s3.CompatAuto, "s3": s3.CompatS3, "r2": s3.CompatR2, "b2": s3.CompatB2} {
 		if opt, err := parsed("--s3-compat", v); err != nil || opt.Compat != want {

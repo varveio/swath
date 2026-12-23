@@ -11,11 +11,13 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/config"
+	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/logging"
 
@@ -142,8 +144,36 @@ func loadAuth(ctx context.Context, cfg Config, opts ...func(*config.LoadOptions)
 	case err != nil:
 		return nil, &objhttp.CredentialError{Source: src, Discovered: a.discovered, Err: err}
 	}
+	if source.Tigris(cfg.Endpoint) && awsKey(c.AccessKeyID) {
+		return nil, &objhttp.CredentialError{Source: src, Err: errors.New("these are Amazon's keys, which Tigris does not take, so nothing was sent: " +
+			"give an access key of Tigris's own (a profile, or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY)")}
+	}
 	a.credentials, a.source = creds, c.Source
 	return a, nil
+}
+
+// awsKey reports whether id is an access key id Amazon issued: AKIA for a
+// user's, ASIA for a temporary one (IAM identifiers, unique ID prefixes).
+func awsKey(id string) bool { return strings.HasPrefix(id, "AKIA") || strings.HasPrefix(id, "ASIA") }
+
+// ProfileEndpoint is the S3 endpoint the shared configuration sets for
+// profile ("": AWS_PROFILE's, else default), as the AWS CLI and SDKs read
+// it: endpoint_url under s3 in the profile's services section, else the
+// profile's own. "" when it sets none, says
+// ignore_configured_endpoint_urls, or does not load: New then loads the
+// same configuration, and fails. The endpoint variables, which come first,
+// are the caller's to read. No credential is looked up, no request sent.
+func ProfileEndpoint(ctx context.Context, profile string) string {
+	opts := []func(*config.LoadOptions) error{config.WithLogger(logging.Nop{}), config.WithDefaultRegion("us-east-1"),
+		config.WithCredentialsProvider(aws.AnonymousCredentials{})}
+	if profile != "" {
+		opts = append(opts, config.WithSharedConfigProfile(profile))
+	}
+	ac, err := config.LoadDefaultConfig(ctx, opts...)
+	if err != nil {
+		return ""
+	}
+	return aws.ToString(awss3.NewFromConfig(ac).Options().BaseEndpoint)
 }
 
 // retrieve is the first lookup. A web-identity token file that is not

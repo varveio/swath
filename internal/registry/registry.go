@@ -71,6 +71,14 @@ type Factory struct {
 	// another form (a service URL a console shows), and whether root is
 	// one; Canonical tries it.
 	FromURL func(root string) (string, bool)
+	// Shorthand, if set, returns the provider's root for one that names a
+	// service by its scheme (t3://BUCKET is Tigris's), the flags that the
+	// scheme stands for, and whether root is one. Canonical gives the root
+	// alone; the command sets the flags (Shorthand), as if they were typed,
+	// so what a run records names the service in full.
+	Shorthand func(root string) (string, []FlagValue, bool)
+	// Schemes are the schemes Shorthand takes, for shell completion.
+	Schemes []string
 	// Suggest, if set, returns the provider's root for a source it does not
 	// take but recognizes (another tool's scheme, a service URL a console
 	// shows), for the refusal's "did you mean"; false for any other.
@@ -130,6 +138,35 @@ type Factory struct {
 	// current rows', and its versions' with --all-versions), by which a
 	// dataset's rows are read again (SchemaInfo).
 	Schemas []schema.Info
+}
+
+// FlagValue is a flag (Name, without dashes) and the value given to it.
+type FlagValue struct{ Name, Value string }
+
+// Shorthand is the flags root's scheme stands for (Factory.Shorthand);
+// none for a root that is no shorthand.
+func Shorthand(root string) []FlagValue {
+	_, flags, _ := shorthand(lowerScheme(root))
+	return flags
+}
+
+func shorthand(root string) (string, []FlagValue, bool) {
+	for _, f := range Factories() {
+		if f.Shorthand != nil {
+			if r, flags, ok := f.Shorthand(root); ok {
+				return r, flags, true
+			}
+		}
+	}
+	return root, nil, false
+}
+
+// lowerScheme is root with its scheme, if any, in lower case.
+func lowerScheme(root string) string {
+	if i := strings.Index(root, "://"); i > 0 {
+		return strings.ToLower(root[:i]) + root[i:]
+	}
+	return root
 }
 
 // SchemaInfo is the producer's declaration of schema id (Factory.Schemas):
@@ -589,10 +626,12 @@ func Factories() []Factory {
 
 // Canonical is root as its provider takes it: a scheme in lower case
 // (S3://b is s3://b), or a provider's root for a source given in another
-// form (Factory.FromURL); any other root as given.
+// form (Factory.FromURL) or by a shorthand, whose flags it does not give
+// (Shorthand); any other root as given.
 func Canonical(root string) string {
-	if i := strings.Index(root, "://"); i > 0 {
-		root = strings.ToLower(root[:i]) + root[i:]
+	root = lowerScheme(root)
+	if r, _, ok := shorthand(root); ok {
+		return r
 	}
 	for _, f := range Factories() {
 		if f.FromURL != nil {
