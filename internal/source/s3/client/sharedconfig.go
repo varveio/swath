@@ -135,10 +135,8 @@ func parseShared(text string) (sections map[string]section, bad int) {
 		}
 		head, _, _ := strings.Cut(line, "#")
 		head, _, _ = strings.Cut(head, ";")
-		if head = strings.TrimSpace(head); strings.HasPrefix(head, "[") {
-			if len(head) < 2 || !strings.HasSuffix(head, "]") {
-				return nil, i + 1
-			}
+		head = strings.TrimSpace(head)
+		if len(head) > 1 && head[0] == '[' && strings.HasSuffix(head, "]") {
 			name := strings.TrimSpace(head[1 : len(head)-1])
 			if j := strings.IndexAny(name, lineSpace); j > 0 {
 				name = name[:j] + " " + strings.TrimLeft(name[j:], lineSpace)
@@ -152,16 +150,20 @@ func parseShared(text string) (sections map[string]section, bad int) {
 			}
 			continue
 		}
+		indented := len(start) < len(line)
+		// Indented with a ] it is a command's text: [ -r f ] && cmd.
+		if strings.HasPrefix(head, "[") && !(indented && strings.Contains(line, "]")) {
+			return nil, i + 1
+		}
 		if in == nil {
 			continue
 		}
-		indented := len(start) < len(line)
 		if !indented {
 			start = strings.TrimRight(uncommented(start), lineSpace)
 		}
 		at := strings.IndexAny(start, "=:")
 		if at < 0 {
-			if v := in[last]; indented && v.text != "" {
+			if v := in[last]; indented && last != "" && v.text != "" {
 				v.text += "\n" + start
 				in[last] = v
 			}
@@ -169,7 +171,7 @@ func parseShared(text string) (sections map[string]section, bad int) {
 		}
 		name, value := strings.ToLower(strings.TrimSpace(start[:at])), unquoted(strings.TrimSpace(start[at+1:]))
 		if indented {
-			if v, ok := in[last]; ok && v.text == "" {
+			if v := in[last]; last != "" && v.text == "" {
 				if v.under == nil {
 					v.under = map[string]string{}
 				}

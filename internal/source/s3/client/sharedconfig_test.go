@@ -50,6 +50,7 @@ func TestConfiguredEndpointFiles(t *testing.T) {
 			credentials: "[default]\nsso_session = work\nsso_account_id = 1\nsso_role_name = r\nendpoint_url = https://own\n", want: "https://own"},
 		{name: "both files", config: "[default]\nendpoint_url = https://config\n", credentials: "[default]\nendpoint_url = https://own\n", want: "https://own"},
 		{name: "ignored in the credentials file", config: "[default]\nendpoint_url = https://own\n", credentials: "[default]\nignore_configured_endpoint_urls = True\n"},
+		{name: "a command's text in another profile", config: "[default]\nendpoint_url = https://own\n[profile a]\ncredential_process = sh -c '\n  [ -r f ] && exec cmd\n  '\n", want: "https://own"},
 		{name: "services in both files", config: "[default]\nservices = store\nendpoint_url = https://own\n[services store]\ndynamodb =\n  endpoint_url = https://dynamo\n",
 			credentials: "[services store]\ns3 =\n  endpoint_url = https://other\n", want: "https://own"},
 		{name: "an indented header not closed", config: "[default]\nregion = r\n  [profile a\nendpoint_url = https://SECRET\n", refused: "config:3: a section header without its closing ]"},
@@ -94,7 +95,7 @@ func TestParseSharedAsSDK(t *testing.T) {
 		"endpoint_url = https://a", "endpoint_url = \"https://b\" ; c", "endpoint_url=https://c;d", "endpoint_url =", "endpoint_url",
 		"  endpoint_url = https://d", "  endpoint_url = \" https://e \"", "\tendpoint_url = 'https://f' # c", "  Endpoint_URL: https://g",
 		"ignore_configured_endpoint_urls = true", "ignore_configured_endpoint_urls = TRUE # c", "  ignore_configured_endpoint_urls = \" true \"",
-		"  extra", "  # c", "; c", "", "  ", "region = r", "  region = r", "endpoint_url = https://h\r"}
+		"  extra", "=", "= x", "  = x", "  [ -r f ] && cmd", "credential_process = sh -c '", "  # c", "; c", "", "  ", "region = r", "  region = r", "endpoint_url = https://h\r"}
 	name := filepath.Join(t.TempDir(), "config")
 	t.Setenv("AWS_CONFIG_FILE", name)
 	r, found := rand.New(rand.NewPCG(1, 2)), 0

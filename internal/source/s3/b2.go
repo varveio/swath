@@ -168,8 +168,9 @@ const b2Past = "\x01"
 // b2Point is where a chain of restarts stands: at, the key of the last one,
 // and point, the key up to which the chain has listed everything (at, or a
 // greater one an earlier restart was for). A page drops the entries at or
-// below point. Each restart must start (b2Start) after the one before, or it
-// would list the same pages again: so the chain ends.
+// below point. Each restart must have a greater point than the one before, or
+// the same and a greater start (b2Start), or it would list the same pages
+// again: so the chain ends.
 type b2Point struct{ at, point string }
 
 // b2Parse is token's position and the token to send: "" for a restart, B2's
@@ -203,7 +204,7 @@ func b2Continue(p b2Point, out *client.Page) (token string, restarted bool, err 
 		return b2Past + out.NextContinuationToken + "\x00" + p.at + "\x00" + p.point, false, nil
 	case len(raw) <= b2MaxBound:
 		return out.NextContinuationToken, false, nil
-	case p.at != "" && b2Start(raw) <= b2Start(p.at):
+	case p.at != "" && raw <= p.point && b2Start(raw) <= b2Start(p.at):
 		return "", false, fmt.Errorf("%w: Backblaze B2 cannot continue past %q: more than a page of keys share its longest prefix that B2 takes as a start-after",
 			objhttp.ErrInvalidPage, raw)
 	case raw < p.point:

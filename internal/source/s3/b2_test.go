@@ -282,6 +282,36 @@ func TestB2RestartBelowPoint(t *testing.T) {
 	}
 }
 
+// TestB2RestartFromLowerStart: a restart whose key ends in a longer character
+// than the one before starts below it (its first 1,020 bytes against 1,023),
+// and is no less a step on: it passes keys not listed before.
+func TestB2RestartFromLowerStart(t *testing.T) {
+	p := strings.Repeat("m", 1019) + "/"
+	keys := []string{p + "0", p + "a00/"}
+	for i := range 998 {
+		keys = append(keys, fmt.Sprintf("%sb%c%c", p, 'A'+rune(i/50), 'A'+rune(i%50)))
+	}
+	keys = append(keys, p+"😀", p+"😃")
+	for _, cut := range []bool{false, true} {
+		b := &b2Listing{Sorted: keyrangetest.NewSorted(keys, false, 1)}
+		in, n := client.ListInput{Prefix: p, Delimiter: "/", MaxKeys: 2}, 0
+		for {
+			out, _, err := b2List(t.Context(), b, in, cut)
+			if err != nil {
+				t.Fatalf("cut %v, after %d entries: %v", cut, n, err)
+			}
+			n += len(out.Contents) + len(out.CommonPrefixes)
+			if !out.IsTruncated {
+				break
+			}
+			in.ContinuationToken = out.NextContinuationToken
+		}
+		if n != len(keys) {
+			t.Fatalf("cut %v: %d entries, want %d", cut, n, len(keys))
+		}
+	}
+}
+
 // TestB2ContinueDrops: a restart page drops the keys and common prefixes
 // at or below its point, and hands on B2's token, or a restart when the
 // page ends on a long key.
