@@ -239,6 +239,9 @@ off; never with `--sequential`) the root is a seed that emits no rows and tiles 
   request and, on its chain, a round trip: the seed charges each one before it is sent (a wave costs its
   longest chain), and when one would pass a budget the chain stops there, truncated, with that budget's stop
   reason; without that charge, a delimiter chain behind empty pages would run unbudgeted inside one seed page.
+  A folder below the scope that the store denies (`access_denied`: a bucket policy can allow listing the bucket and
+  deny one prefix) gives no cut and is not descended (`seed.refused_folders`); the tiles list its keys under the
+  scope's prefix. The scope itself denied, and any other failure, fails the run (`TestSeedRefusedFolder`).
   A wave sends its requests concurrently, so the cost is the number of waves: 1 for a wide top
   level, 2 for a narrow one, 5 for the date layout.
 - *Cuts.* Every folder found at every level is a cut (a descended folder stays one, and its children lie
