@@ -29,7 +29,6 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/sorted"
-	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/parquetout"
 	"github.com/varveio/swath/internal/registry"
@@ -160,7 +159,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	// A destination that cannot be written is refused before anything is
 	// billed, and what BigQuery refuses is before Publish makes the output:
 	// only the pages of a finished query are read inside.
-	if err := usable(ctx, dest, im.schema.ID); err != nil {
+	if err := dest.Preflight(ctx, im.schema.ID); err != nil {
 		return rep, err
 	}
 	if err := im.ask(ctx); err != nil {
@@ -178,36 +177,6 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	rep.Cuts = pub.Cuts
 	rep.Timings.PublishMs = pub.PublishMs
 	return rep, nil
-}
-
-// usable applies the refusals of a destination that importer.Publish makes
-// on what is already there, which Check does not look at, without changing
-// anything. Publish makes them again.
-func usable(ctx context.Context, d importer.Destination, schemaID string) error {
-	if err := d.Check(); err != nil {
-		return err
-	}
-	if d.Remote == nil {
-		if d.Overwrite && dataset.InstallPending(d.Out) {
-			return nil // Publish finishes that installation first
-		}
-		if _, err := dataset.Usable(d.Out, "", schemaID, d.Overwrite); err != nil {
-			return fmt.Errorf("-o: %w", err)
-		}
-		return nil
-	}
-	rem, _, closeFn, err := inventory.OpenRemote(ctx, d.Remote)
-	if err != nil {
-		return fmt.Errorf("-o %s: %w", registry.RedactPlace(d.Out), err)
-	}
-	defer closeFn()
-	switch state, _, _, err := dataset.ResolveManifest(ctx, rem, nil); {
-	case err != nil:
-		return fmt.Errorf("destination: %w", err)
-	case state != dataset.ManifestAbsent:
-		return fmt.Errorf("-o %s: the destination already holds a dataset (manifest.json); write to another prefix", rem.URI())
-	}
-	return nil
 }
 
 const scheme = "bq://"
