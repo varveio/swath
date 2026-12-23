@@ -35,6 +35,11 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- A redirect from a store's regional `--endpoint-url` to another region (301 `PermanentRedirect`, as Wasabi answers) now
+  says to give that region's `--endpoint-url`. The message named only `--s3-region`, which cannot help there.
+- `swath-s3check`'s `token-resume` plants keys holding `%`, `+` and a space, so that a store that encodes or decodes a
+  continuation token wrongly is caught even when it carries control characters. A receipt of an earlier build did not
+  cover them.
 - A text file (`-o NAME.tsv`, `.jsonl`, compressed or not) is no longer installed when the run's row counts do not
   reconcile, or when the run is stopped during the file's final write or its sync. The file used to replace the destination
   first, and the run then failed with an invariant error, or reported `written` with no error after the stop.

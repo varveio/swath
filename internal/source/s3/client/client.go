@@ -485,7 +485,9 @@ func (c *Client) failure(actx, ctx context.Context, err error) error {
 	var re *awshttp.ResponseError
 	if errors.As(err, &re) && re.HTTPStatusCode() != 0 { // 0: no answer (the SDK wraps a send failure too)
 		if s := re.HTTPStatusCode(); s < 200 || s > 299 {
-			return responseError(re, err)
+			e := responseError(re, err)
+			e.Redirected = c.cfg.Endpoint != "" && e.Region != "" && (s == http.StatusMovedPermanently || e.Code == "PermanentRedirect")
+			return e
 		}
 		return err
 	}

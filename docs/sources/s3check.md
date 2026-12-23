@@ -102,7 +102,7 @@ swath-s3check devel: checking Example Store 4.2
   endpoint  https://s3.example.com, region us-east-1
   buckets   bkt, versioned: vbkt
   prefix    swath-s3check/20261130T094512Z-3f9c0a1b2c3d4e5f/
-  writes    about 233 objects, then deletes them (about 699 requests with the cleanup's, besides the listings)
+  writes    about 241 objects, then deletes them (about 723 requests with the cleanup's, besides the listings)
   journal   swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.journal: keep it until the cleanup succeeds
   receipt   swath-s3check-20261130T094512Z-3f9c0a1b2c3d4e5f.json
 Use a scratch bucket without Object Lock, replication or event notifications: the run writes objects there and deletes them.
@@ -124,7 +124,7 @@ planting fixtures and judging 24 checks
 [24/24] conditional-put          conforms
 cleaning up: deleting what the journal records
 cleaned up: nothing left
-24 checks: conforms 23, deviates 1; the checks sent 450 requests (233 PUTs); the preflight 7, the cleanup 472
+24 checks: conforms 23, deviates 1; the checks sent 482 requests (241 PUTs); the preflight 7, the cleanup 488
 conforms: the store answered as S3 does
 deviates: breaks a rule AWS documents, at a severity:
   silent: a client that follows S3's rules gets wrong output and cannot tell
