@@ -30,7 +30,11 @@ Differs from AWS: Tigris stored a 1,025-byte key. Version and DeleteMarker eleme
 
 ### Wasabi
 
-23 of 26 checks conformed. [Wasabi findings](s3-wasabi.md)
+[23 of 26 conformed](s3-wasabi.md)
+
+### Backblaze B2
+
+[17 of 26 conformed](s3-b2.md)
 
 ### MinIO
 

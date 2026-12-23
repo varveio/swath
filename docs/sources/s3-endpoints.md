@@ -60,11 +60,10 @@ Use `https://s3.REGION.backblazeb2.com` and its region. Current objects use key 
 Swath reorders B2's version and delete-marker entries and clears a spurious latest marker on
 continuation. A same-key version and delete marker in the same millisecond cannot be ordered, and
 the listing stops with an invalid-page error.
-If a versions or folder page ends on a 1,024-byte key, B2 refuses continuation. Current-object
-range listings can continue using a shorter bound. On 1,115 entries over eight keys, page sizes
-1,000, 7 and 1 at one or eight workers matched the native version listing row for row, including
-latest flags and delete markers (measured 2026-11-27 on `us-east-005`).
-[B2 qualification and conditions](../internals/providers/s3.md#s3-compatible-stores).
+B2 refuses its own continuation after a 1,024-byte key; Swath continues from a shorter bound.
+Version listings matched B2's native listing row for row, including latest flags and delete
+markers (110,931 entries, measured 2026-12-23 on `us-east-005`).
+[B2 findings](../measurements/s3-b2.md) · [How Swath adapts](../internals/providers/s3.md#s3-compatible-stores).
 
 ## Wasabi
 

@@ -22,6 +22,7 @@ The raw receipts are outside this repository. See the [dated counts and previous
 | Cloudflare R2 | 2026-11-30 18:18 | `0.5.0-rc.1.0.20261130181024-236af7b952b8` | not disclosed | an account endpoint, region `auto`; one bucket (no versioning) |
 | Tigris | 2026-11-30 17:59 | `0.5.0-rc.1.0.20261130174332-ea8aac278523` | not disclosed | `t3.storage.dev`, region `auto`; a scratch bucket, and one with versioning on |
 | Wasabi | 2026-12-23 13:38 | `0.6.1-0.20261223133741-d04f47ff57c2` | not disclosed; `WasabiS3/8.1.394-2026-10-30-fdbea752db` in its `Server` header | `s3.us-east-1.wasabisys.com`; two scratch buckets, one with versioning on |
+| Backblaze B2 | 2026-12-23 13:39 | `0.6.1-0.20261223133741-d04f47ff57c2` | not disclosed | `s3.us-east-005.backblazeb2.com`; two scratch buckets, both versioned, B2's default |
 | MinIO | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | `cgr.dev/chainguard/minio@sha256:869ca3178831…` | scratch and versioned buckets |
 | SILO | 2026-12-08 07:52 | `devel (62e49f531ba9)` | `RELEASE.2026-12-07T07-00-00Z`, `pgsty/silo@sha256:03a0c8c46c8d…` | scratch and versioned buckets |
 | SeaweedFS | 2026-12-08 07:51 | `devel (62e49f531ba9)` | 4.57, `chrislusf/seaweedfs@sha256:ac75168c58bd…` | the default filer store; scratch and versioned buckets |
@@ -51,7 +52,8 @@ verifying upstream fixes for `pgsty/silo#363`, `pgsty/silo#373`, `seaweedfs#1334
 TrueNAS ran a build of `main`'s commit `8506a81a` from a Linux host, against a 27.0.0 install in a virtual machine
 on that host under QEMU's software emulation; no workflow reruns it. Wasabi ran a build of commit
 `d04f47ff` from a Linux host, whose `token-resume` also plants keys holding `%`, `+` and a space; runs of `10b6a034`
-the same day there and in `eu-central-1` gave the same outcomes. The other stores' receipts predate those keys.
+the same day there and in `eu-central-1` gave the same outcomes. Backblaze B2 ran the same
+build from the same host. The other stores' receipts predate those keys.
 
 <!-- provenance:end -->
 
@@ -80,6 +82,7 @@ it, another listing of the check, whose tokens did not repeat, left them out.
 | <a id="cloudflare-r2"></a>[Cloudflare R2](../measurements/s3-servers.md#cloudflare-r2) | a prefix matches keys by their NFC form (silent); 2 spellings of `Å` and 4 random-corpus keys missing (silent); not byte order: `a.jpg` after `a.jpg.orig`, keys sorted by their NFC form (stop) | keys at or before the bound returned (stop) | ✓ | a prefix matches folders by their NFC form, and a folder of two spellings is listed once (silent); keys, common prefixes and a folder's marker not in byte order (stop); one listing answers 500 (not judged) | not run: no versioning | `If-Match` on a missing key is 412, not 404 (stop) |
 | <a id="tigris"></a>[Tigris](../measurements/s3-servers.md#tigris) | ✓ | ✓ | at `max-keys` 2, with and without a delimiter, keys missing (silent); a continuation token already followed, and a key sent twice (stop); `max-keys` 1500 answers 1,001 keys (minor) | at `max-keys` 1, a folder's marker answered alone and marked final, its keys missing (silent) | at `max-keys` 3 and 1, entries missing (silent) | ✓ |
 | <a id="wasabi"></a>[Wasabi](../measurements/s3-wasabi.md) | ✓ | ✓ | `max-keys` 1500 answers 1,001 keys (minor) | start-after `g/1` returns the folder `g/` (stop) | ✓ | ✓ |
+| <a id="backblaze-b2"></a>[Backblaze B2](../measurements/s3-b2.md) | ✓ | start-after a 1,024-byte key, and the continuation token after one, refused with 400 (stop) | ✓ | at `max-keys` 1, the page after a folder's marker empty and final, 2 keys missing (silent); start-after `g/1` returns the folder `g/`; common prefixes in the order of their URL-encoded names (stop) | at `max-keys` 3 and 1, the first entry of a key on a later page marked latest again (silent) | conditional writes not supported: `If-None-Match: *` is 501 (stop) |
 | <a id="minio"></a>[MinIO](../measurements/s3-servers.md#minio) | 2 random-corpus keys missing (silent) | start-after a folder's name: an empty page marked final, the folder's keys missing (silent); `long-key-bounds` skipped: 1,024-byte keys refused | ✓ | at `max-keys` 1, the page after a common prefix empty and final, 6 entries missing; a folder with its marker, 2 keys missing (silent) | ✓ | ✓ |
 | <a id="silo"></a>[SILO](../measurements/s3-servers.md#silo) | 2 random-corpus keys missing (silent) | `long-key-bounds` skipped: 1,024-byte keys refused | ✓ | ✓ | ✓ | ✓ |
 | <a id="ceph-rgw"></a>[Ceph RGW](../measurements/s3-servers.md#ceph-rgw), RADOS | an invalid-UTF-8 prefix echoed raw, not XML (stop) | ✓ | tokens holding control characters, not XML (stop) | ✓ | the echoed `KeyMarker` unencoded, not XML (stop) | `If-Match` with the quoted ETag, and on a missing key, is 412 (stop) |
@@ -88,9 +91,6 @@ it, another listing of the check, whose tokens did not repeat, left them out.
 | <a id="garage"></a>[Garage](../measurements/s3-servers.md#garage) 2.1.0 | ✓ | ✓ | ✓ | start-after `g/` and `g/1` return the folder `g/` (stop) | not run: no versioning | `If-None-Match: *` on an existing key, and `If-Match` with a wrong ETag or on a missing key, write (silent) |
 | <a id="ozone"></a>[Apache Ozone](../measurements/s3-ozone.md) 2.1.0 | UTF-16 order, not byte order, and 25 random-corpus keys sent twice (stop) | ✓ | tokens holding control characters, not XML (stop) | start-after `g/1` returns the folder `g/` (stop) | not run: `?versions` answers an object listing | `If-None-Match: *` on an existing key, and `If-Match` with a wrong ETag or on a missing key, write (silent) |
 | <a id="truenas"></a>[TrueNAS](../measurements/s3-truenas.md) 27.0.0 | ✓ | `long-key-bounds` skipped: key segments over 255 bytes refused | ✓ | start-after `g/1` returns the folder `g/` (stop) | not run: versioning needs a license | `If-Match` on a missing key is 412, not 404 (stop) |
-
-Not yet run with `swath-s3check`: Backblaze B2 (what earlier checks found is in the contributor notes on
-[the S3 provider](../internals/providers/s3.md#s3-compatible-stores)).
 
 <a id="the-stores"></a>
 <a id="what-the-stores-document"></a>
