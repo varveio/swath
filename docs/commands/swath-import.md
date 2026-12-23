@@ -18,8 +18,9 @@ Each kind writes the dataset a listing would, with a `cuts.txt` that `swath list
 the [options](#options) below and its own; a flag of another kind is an unknown flag. In every kind `--prefix`
 imports only the keys under it, recorded as the dataset's scope.
 
-The manifest records the source as complete for its scope, with no listing time, and under `origin` what it
-was made from, its `kind` the KIND ([The dataset format](../dataset.md#the-swath-extension)). The `--report`
+The manifest records the source as complete for its scope, with no listing time. Under `origin` it says what
+it was made from, its `kind` the KIND, and under `source_time` the time the source states for its rows
+([The dataset format](../dataset.md#the-swath-extension)). The `--report`
 file names the KIND in its `kind` member too.
 
 ## Kinds

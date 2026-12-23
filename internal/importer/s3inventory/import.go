@@ -36,6 +36,7 @@ import (
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/reader"
 )
 
 // The modes (Options.Mode).
@@ -305,7 +306,7 @@ func place(runs []*run) ([]dataset.Part, error) {
 
 // meta is the manifest's description of the dataset: the bucket (or the
 // prefix it holds) as the source, complete for its scope, without listing
-// times (no listing made it), and its origin.
+// times (no listing made it), its origin, and the time the report states.
 func (im *job) meta(parts []dataset.Part) (dataset.Meta, error) {
 	origin, err := json.Marshal(struct {
 		Kind     string `json:"kind"`
@@ -320,10 +321,13 @@ func (im *job) meta(parts []dataset.Part) (dataset.Meta, error) {
 	m := dataset.Meta{SchemaID: im.schema.ID, Groups: im.schema.Groups,
 		Source:               dataset.Source{Kind: "s3", URI: "s3://" + im.inv.Bucket, Container: im.inv.Bucket},
 		Scope:                dataset.Scope{Kind: "whole"},
-		Coverage:             dataset.Coverage{Complete: true, StopReason: source.StopEndOfScope},
+		Coverage:             dataset.Coverage{Complete: true, StopReason: source.StopEndOfScope, Consistency: reader.ConsistencyEventual},
 		Collected:            dataset.Collected{Columns: []string{}},
 		CommittedObjectBytes: dataset.ObjectBytes(parts, true),
 		Origin:               origin,
+	}
+	if !im.inv.Created.IsZero() {
+		m.SourceTime = &dataset.SourceTime{Basis: reader.SourceTimeReport, At: jsontime.Of(im.inv.Created)}
 	}
 	if p := im.opt.Prefix; p != "" {
 		m.Source.URI += "/" + p

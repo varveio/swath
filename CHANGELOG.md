@@ -32,6 +32,11 @@ Notable changes per release. The human summary of the current release is in the
   listing the bucket: the current objects, or with `--all-versions` every version and delete marker, sorted by key,
   and, when it can, a `cuts.txt` that `swath list --seed-from` takes. The manifest records the report under `origin` and no
   listing time (#789).
+- An imported dataset says what time it describes and how far to trust it: `extensions.swath.source_time` (`basis`
+  `report` and `at`, an S3 Inventory report's creation time) and `coverage.consistency` (`eventual`: the report can lack
+  recent writes and deletes). `reader.Metadata.SourceTime` and `reader.Coverage.Consistency` read them. A listing's dataset
+  has neither, and readers that do not know them ignore them. A report whose `creationTimestamp` is past year 9999 is
+  refused (#872).
 
 ### Fixed
 

@@ -192,7 +192,11 @@ type Manifest struct {
 	// made was made from (swath import: the inventory report), a JSON
 	// object; nil for a listing's dataset, and the member is left out.
 	Origin json.RawMessage
-	Parts  []ManifestPart // in key order; part i is data/part-%05d.parquet
+	// SourceTime is extensions.swath.source_time: the time the rows of a
+	// dataset no listing made describe; nil for a listing's dataset and
+	// when unknown, and the member is left out.
+	SourceTime *SourceTime
+	Parts      []ManifestPart // in key order; part i is data/part-%05d.parquet
 }
 
 // Totals is a committed dataset's account, from its manifest: its rows and
@@ -261,12 +265,13 @@ type swathExtension struct {
 	RootDirectory        *RootDirectory   `json:"root_directory,omitempty"`
 	WrittenBy            buildinfo.Build  `json:"written_by,omitzero"`
 	Origin               json.RawMessage  `json:"origin,omitempty"`
+	SourceTime           *SourceTime      `json:"source_time,omitempty"`
 }
 
 // MarshalJSON writes m in the SeekParquet form.
 func (m Manifest) MarshalJSON() ([]byte, error) {
 	x := swathExtension{Version: reader.MetadataVersion, PublishedAt: jsontime.Of(m.PublishedAt), Source: m.Source, Scope: m.Scope, Coverage: m.Coverage,
-		Collected: m.Collected, CommittedObjectBytes: m.CommittedObjectBytes, Filesystem: m.Filesystem, RootDirectory: m.RootDirectory, WrittenBy: m.WrittenBy, Origin: m.Origin}
+		Collected: m.Collected, CommittedObjectBytes: m.CommittedObjectBytes, Filesystem: m.Filesystem, RootDirectory: m.RootDirectory, WrittenBy: m.WrittenBy, Origin: m.Origin, SourceTime: m.SourceTime}
 	if x.Collected.Columns == nil {
 		x.Collected.Columns = []string{}
 	}
@@ -340,7 +345,7 @@ func (m *Manifest) UnmarshalJSON(b []byte) error {
 	*m = Manifest{Format: seekparquet.Format, FormatVersion: int(sm.Version.FormatVersion), DraftRevision: int(sm.Version.DraftRevision), SchemaID: sm.SchemaID,
 		Key: sm.Key, MetadataVersion: x.Version, PublishedAt: x.PublishedAt.Time, Source: x.Source, Scope: x.Scope, Coverage: x.Coverage, Collected: x.Collected,
 		CommittedObjectBytes: x.CommittedObjectBytes,
-		Filesystem:           x.Filesystem, RootDirectory: x.RootDirectory, WrittenBy: x.WrittenBy, Origin: x.Origin, PartialRefresh: partial, Parts: make([]ManifestPart, len(sm.Parts))}
+		Filesystem:           x.Filesystem, RootDirectory: x.RootDirectory, WrittenBy: x.WrittenBy, Origin: x.Origin, SourceTime: x.SourceTime, PartialRefresh: partial, Parts: make([]ManifestPart, len(sm.Parts))}
 	for i, p := range sm.Parts {
 		m.Parts[i] = ManifestPart{Path: p.File.Path, PartInfo: PartInfo{Rows: p.Rows, Bytes: p.File.Bytes, MinKey: Key(p.MinKey), MaxKey: Key(p.MaxKey), SHA256: p.File.SHA256}}
 	}
@@ -350,6 +355,13 @@ func (m *Manifest) UnmarshalJSON(b []byte) error {
 // Current reports whether m is in the format this build writes.
 func (m *Manifest) Current() bool {
 	return m.Format == seekparquet.Format && m.FormatVersion == int(seekparquet.FormatVersion) && m.DraftRevision == int(seekparquet.DraftRevision)
+}
+
+// SourceTime is the time a dataset no listing made describes
+// (reader.SourceTime).
+type SourceTime struct {
+	Basis string        `json:"basis"` // reader.SourceTimeReport
+	At    jsontime.Time `json:"at"`
 }
 
 // Source is what was listed.
@@ -392,6 +404,10 @@ type Coverage struct {
 	// at.
 	ListingStartedAt  jsontime.Time `json:"listing_started_at,omitzero"`
 	ListingFinishedAt jsontime.Time `json:"listing_finished_at,omitzero"`
+
+	// Consistency is what the source of a dataset no listing made promises
+	// of its rows (reader.ConsistencyEventual); "" for a listing.
+	Consistency string `json:"consistency,omitempty"`
 
 	// Unread are the places the listing could not read and went on past,
 	// in key order, when it located each entry Unreadable counts within
@@ -463,6 +479,9 @@ type Meta struct {
 	RootDirectory *RootDirectory
 	// Origin is the manifest's extensions.swath.origin (Manifest.Origin).
 	Origin json.RawMessage
+	// SourceTime is the manifest's extensions.swath.source_time
+	// (Manifest.SourceTime).
+	SourceTime *SourceTime
 }
 
 // ReportError is a run report that could not be written after the dataset

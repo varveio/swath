@@ -126,6 +126,9 @@ func parseManifest(b []byte, name string) (*Inventory, error) {
 			return nil, fmt.Errorf("manifest %s: creationTimestamp %q: %w", name, m.CreationTimestamp, err)
 		}
 		inv.Created = time.UnixMilli(ms).UTC()
+		if y := inv.Created.Year(); y < 1 || y > 9999 { // no RFC 3339 form: the dataset would not reopen
+			return nil, fmt.Errorf("manifest %s: creationTimestamp %q is not a time in milliseconds", name, m.CreationTimestamp)
+		}
 	}
 	cols, err := schemaColumns(inv.Format, m.FileSchema)
 	if err != nil {
