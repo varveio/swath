@@ -205,7 +205,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out = map[string]any{"error": map[string]any{"code": refusal.Status, "message": refusal.Message,
 			"errors": []any{map[string]any{"message": refusal.Message, "domain": "global", "reason": refusal.Reason}}}}
 	}
-	_ = json.NewEncoder(w).Encode(out)
+	// Written here, where the answer's type is set: an Encoder writes through
+	// any io.Writer, which a scanner reads as HTML echoed to a browser.
+	b, _ := json.Marshal(out)
+	_, _ = w.Write(append(b, '\n'))
 }
 
 func (s *Server) answer(r *http.Request) (map[string]any, *Refusal) {
