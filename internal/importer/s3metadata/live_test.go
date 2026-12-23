@@ -17,6 +17,7 @@ import (
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/source/objhttp"
 )
 
 const (
@@ -85,6 +86,23 @@ func TestResolve(t *testing.T) {
 	// warning on stdout, ahead of the rows (seen on a live table).
 	if want := `'c."b_logs""x"."inventory-2"'`; tb.catalog != want {
 		t.Errorf("catalog %s, want %s", tb.catalog, want)
+	}
+}
+
+// TestResolveCredentialRules: the lookup takes its credentials by a
+// listing's rules. An access key in the environment without its secret is
+// refused before any request, not dropped for the profile's keys.
+func TestResolveCredentialRules(t *testing.T) {
+	got := fakeS3(t, http.StatusOK, inventoryConfig("ENABLED", "ACTIVE", ""))
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
+	t.Setenv("AWS_SESSION_TOKEN", "")
+	_, err := openLive(context.Background(), "logs", "", "p")
+	var ce *objhttp.CredentialError
+	if !errors.As(err, &ce) || !strings.Contains(err.Error(), "AWS_ACCESS_KEY_ID is set without AWS_SECRET_ACCESS_KEY") {
+		t.Fatalf("%v, want the lone access key refused", err)
+	}
+	if len(*got) != 0 {
+		t.Fatalf("requests %q, want none", *got)
 	}
 }
 

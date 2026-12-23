@@ -17,18 +17,20 @@ import (
 	"github.com/aws/smithy-go"
 
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/source/s3/client"
 )
 
 // openLive is bucket's inventory table at AWS. duckdb reads it with the
-// credentials the lookup used (AWSConfig's), handed over in its
-// environment before each session: duckdb's own credential chain does not
+// credentials the lookup used, taken by a listing's rules (client.SDKConfig)
+// and handed over in its environment before each session: duckdb's own
+// credential chain does not
 // find every profile the SDK does (one whose keys are in the config file,
 // a credential process or SSO without being told). The table is in the
 // bucket's own region.
 func openLive(ctx context.Context, bucket, region, profile string) (*table, error) {
-	cfg, err := importer.AWSConfig(ctx, region, profile)
+	cfg, err := client.SDKConfig(ctx, client.Config{Region: region, Profile: profile})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("S3 configuration: %w", err)
 	}
 	t, err := resolveTable(ctx, awss3.NewFromConfig(cfg), bucket)
 	if err != nil {
