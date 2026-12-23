@@ -96,6 +96,8 @@ are read through `duckdb` in every mode, with its `orc` extension (`INSTALL orc 
 - <a id="option-endpoint-url"></a>[`--endpoint-url URL`](#option-endpoint-url)\
   an S3-compatible endpoint for an s3:// SOURCE (path-style)
 
+  Default: AWS_ENDPOINT_URL_S3, AWS_ENDPOINT_URL or the profile's endpoint_url, as swath list reads them.
+
 - <a id="option-s3-profile"></a>[`--s3-profile NAME`](#option-s3-profile)\
   the shared config profile: its credentials, region and endpoint
 

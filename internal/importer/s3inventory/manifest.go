@@ -24,6 +24,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/objfile"
 	objs3 "github.com/varveio/swath/objfile/s3"
 )
@@ -254,7 +255,21 @@ type remoteSource struct {
 	opener objfile.Opener
 }
 
+// openRemoteSource opens bucket at the endpoint a listing with the same
+// flags and AWS settings would use, and as it does: path-style at a custom
+// one, one that may carry a credential refused, unquoted, and Amazon's keys
+// kept from Tigris.
 func openRemoteSource(ctx context.Context, bucket string, o SourceOptions) (*remoteSource, error) {
+	if o.Endpoint == "" {
+		var err error
+		if o.Endpoint, _, err = client.ConfiguredEndpoint(ctx, o.Profile); err != nil {
+			return nil, fmt.Errorf("S3 configuration: %w", err)
+		}
+	}
+	base, err := client.BaseEndpoint(o.Endpoint)
+	if err != nil {
+		return nil, err
+	}
 	var opts []func(*config.LoadOptions) error
 	if o.Region != "" {
 		opts = append(opts, config.WithRegion(o.Region))
@@ -272,16 +287,16 @@ func openRemoteSource(ctx context.Context, bucket string, o SourceOptions) (*rem
 	if cfg.Region == "" {
 		cfg.Region = "us-east-1"
 	}
-	client := awss3.NewFromConfig(cfg, func(so *awss3.Options) {
+	if !o.Anonymous {
+		cfg.Credentials = client.KeysFor(o.Endpoint, cfg.Credentials)
+	}
+	c := awss3.NewFromConfig(cfg, func(so *awss3.Options) {
 		// Staging checks each file against the manifest's MD5 itself.
 		so.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
 		so.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
-		if o.Endpoint != "" {
-			so.BaseEndpoint = aws.String(o.Endpoint)
-			so.UsePathStyle = true
-		}
+		so.BaseEndpoint, so.UsePathStyle = base, base != nil
 	})
-	return &remoteSource{bucket: bucket, opener: objs3.New(client, bucket)}, nil
+	return &remoteSource{bucket: bucket, opener: objs3.New(c, bucket)}, nil
 }
 
 // load reads the manifest src names: a local manifest.json, a directory
