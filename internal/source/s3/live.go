@@ -67,7 +67,7 @@ func OpenLive(ctx context.Context, opt Options) (*Live, error) {
 		// a token of one is not taken by the other.
 		loc += "\x00sorted"
 	}
-	return &Live{bucket: opt.Bucket, client: p.client.(*client.Client), location: loc, r2: r2, b2: p.b2, opt: opt}, nil
+	return &Live{bucket: opt.Bucket, client: p.client.(*client.Client), location: loc, r2: r2, b2: b2Restarts(p.b2, opt.endpoint()), opt: opt}, nil
 }
 
 // OpenListing opens the lister's listing of the bucket's current objects
@@ -125,7 +125,7 @@ func (l *Live) List(ctx context.Context, prefix []byte, token string, max int) (
 	var out *client.Page
 	var err error
 	if l.b2 {
-		out, _, err = b2ListFolder(ctx, l.client, in)
+		out, _, err = b2ListFolder(ctx, l.client, in, true)
 	} else if out, err = l.client.ListObjectsV2(ctx, &in); err == nil {
 		textToken(out) // the key a text token stands for (tokencheck.go)
 	}

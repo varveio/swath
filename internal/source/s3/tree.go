@@ -21,7 +21,7 @@ import (
 // Tree lists a bucket folder by folder (--s3-listing tree): the tree core's
 // delimited reader (tree.Delimited) over ListObjectsV2 with delimiter '/',
 // each folder from its first page by continuation tokens only, never a
-// start-after, read whole, checked and sorted by raw bytes, each common
+// start-after (except past a long key on Backblaze B2, b2ListFolder), read whole, checked and sorted by raw bytes, each common
 // prefix a child folder listed by its prefix exactly as returned. It
 // relies on no page or seek order, so it serves a store whose listing is
 // not in byte order (Cloudflare R2). Rows are the range engine's: schema
@@ -137,9 +137,9 @@ func (l folderLister) ListFolder(ctx context.Context, prefix, token string) (*tr
 		ContinuationToken: token, MaxKeys: size, FetchOwner: opt.FetchOwner}
 	var out *client.Page
 	var err error
-	if l.p.b2 {
+	if b2Restarts(l.p.b2, opt.endpoint()) {
 		var restarted bool
-		if out, restarted, err = b2ListFolder(ctx, l.p.client, in); restarted {
+		if out, restarted, err = b2ListFolder(ctx, l.p.client, in, false); restarted {
 			l.set.Inc(counters.ID(cB2LongKeyRestarts))
 		}
 	} else if out, err = l.p.client.ListObjectsV2(ctx, &in); err == nil && textToken(out) {

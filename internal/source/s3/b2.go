@@ -219,14 +219,20 @@ func b2FolderStart(prefix, key string) string {
 	return prefix[:len(prefix)-n]
 }
 
+// b2Restarts reports whether a delimited listing goes on as B2 needs
+// (b2ListFolder): b2, but not on a Cloudflare R2 endpoint, whatever Compat
+// says. R2 does not list in byte order, so a restart at a key loses others.
+func b2Restarts(b2 bool, endpoint string) bool { return b2 && !source.CloudflareR2(endpoint) }
+
 // b2ListFolder is one page of a folder (in: its prefix, the delimiter "/",
 // and a token of B2's or a restart), its continuation one B2 takes. A
 // restart lists again the entries that share its start, so it asks for a
-// whole page however few in.MaxKeys names, and is cut to that many: the
-// next page restarts after the last one kept.
+// whole page however few in.MaxKeys names. With cut the page is cut to that
+// many, and the next restarts after the last one kept; without, the caller
+// takes the whole page, and goes on by B2's own token.
 func b2ListFolder(ctx context.Context, c interface {
 	ListObjectsV2(context.Context, *client.ListInput) (*client.Page, error)
-}, in client.ListInput) (out *client.Page, restarted bool, err error) {
+}, in client.ListInput, cut bool) (out *client.Page, restarted bool, err error) {
 	asked, restart := in.MaxKeys, ""
 	if strings.HasPrefix(in.ContinuationToken, b2Restart) {
 		restart = in.ContinuationToken[len(b2Restart):]
@@ -235,10 +241,15 @@ func b2ListFolder(ctx context.Context, c interface {
 	if out, err = c.ListObjectsV2(ctx, &in); err != nil {
 		return nil, false, err
 	}
+	if restart != "" { // before entries below the restart are dropped unseen
+		if err := inPrefix(in.Prefix, out.Contents, func(o *client.Object) string { return o.Key }, out.CommonPrefixes); err != nil {
+			return nil, false, err
+		}
+	}
 	if out.NextContinuationToken, restarted, err = b2Continue(restart, out); err != nil {
 		return nil, false, err
 	}
-	if n := len(out.Contents) + len(out.CommonPrefixes); restart != "" && asked > 0 && n > asked {
+	if n := len(out.Contents) + len(out.CommonPrefixes); cut && restart != "" && asked > 0 && n > asked {
 		names := slices.Clone(out.CommonPrefixes)
 		for i := range out.Contents {
 			names = append(names, out.Contents[i].Key)

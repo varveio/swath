@@ -79,8 +79,9 @@ keeps no journal. Unordered-directory spill is not implemented here.
 whose pages need not be in byte order (Cloudflare R2; [S3](../sources/s3-endpoints.md#cloudflare-r2)). A provider
 supplies a `FolderLister`: one delimited list call from a prefix and a token ("" for the folder's first page)
 to the objects directly in the folder, as rows of its own payload, its child prefixes as the service spelled
-them, and the next token. S3's is `ListObjectsV2` with `Delimiter: "/"`, never `StartAfter`, its objects
-mapped by the range listing's `rows`. Vercel uses folded list responses and maps `pathname` to the
+them, and the next token. S3's is `ListObjectsV2` with `Delimiter: "/"`, never `StartAfter`
+(but on Backblaze B2, which lists in byte order, after a page that ends on a key of 1,024 bytes, whose token B2
+refuses: `b2ListFolder`), its objects mapped by the range listing's `rows`. Vercel uses folded list responses and maps `pathname` to the
 key and `uploadedAt` to `last_modified`, the current blob's reported upload time.
 
 A range is a folder (`FolderRange`). `Read` lists it whole, follows tokens only, and checks every page before
@@ -200,7 +201,7 @@ the ones on `K`'s path, one for each `/` of `K` below the walk's root, and the r
 `K` read to be checked: none in a bucket whose folder names before `K` are spelled once. Their cost is the
 resume's overhead (`tree.resume_folders_reread`, `tree.resume_checked_folders`); `tree.resume_skipped_folders` counts the subtrees left out
 unlisted and `tree.resume_skipped_objects` the objects listed again and dropped. No listing starts at a key: a
-resumed walk sends continuation tokens only, and relies on the store's order no more than a first run. Every
+resumed walk sends continuation tokens only (B2's exception above aside), and relies on the store's order no more than a first run. Every
 validation applies to a folder read again, an entry at or before `K` included, and so do the staging bounds:
 `K`'s ancestors are held whole, as they were.
 
