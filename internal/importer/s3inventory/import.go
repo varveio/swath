@@ -16,6 +16,7 @@
 package s3inventory
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,6 +32,7 @@ import (
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/parquetout"
 	"github.com/varveio/swath/internal/registry"
@@ -81,7 +83,7 @@ type Report struct {
 	ModeUsed       string               `json:"mode_used"`
 	Fallback       string               `json:"fallback_reason,omitempty"`
 	Stream         *StreamStats         `json:"stream,omitempty"`
-	Range          *RangeStats          `json:"range,omitempty"`
+	Range          *sorted.RangeStats   `json:"range,omitempty"`
 	DuckDB         *importer.DuckDBInfo `json:"duckdb,omitempty"`
 	Output         string               `json:"output"`
 	Replaced       bool                 `json:"replaced,omitempty"`
@@ -95,20 +97,19 @@ type Report struct {
 
 // job is one import's state.
 type job struct {
-	opt      Options
-	inv      *Inventory
-	rules    rules
-	schema   *schema.Schema[Object]
-	work     string // where runs are encoded
-	scratch  string // staged, spooled and temporary files
-	workers  int
-	partSize int64
-	duck     *importer.Duck
-	duckMu   sync.Mutex
-	memory   chan struct{} // one in-memory sort at a time
-	seq      atomic.Int64
-	rep      *Report
-	logMu    sync.Mutex
+	opt     Options
+	inv     *Inventory
+	rules   rules
+	schema  *schema.Schema[Object]
+	enc     *sorted.Encoder[Object]
+	scratch string // staged, spooled and temporary files
+	workers int
+	duck    *importer.Duck
+	duckMu  sync.Mutex
+	memory  chan struct{} // one in-memory sort at a time
+	seq     atomic.Int64
+	rep     *Report
+	logMu   sync.Mutex
 }
 
 func (im *job) logf(format string, a ...any) {
@@ -137,7 +138,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	if err := opt.check(); err != nil {
 		return rep, importer.UsageError{Err: err}
 	}
-	if !isS3(opt.Source) {
+	if !importer.IsS3(opt.Source) {
 		if _, err := os.Stat(opt.Source); err != nil {
 			return rep, fmt.Errorf("SOURCE: %w", err)
 		}
@@ -146,12 +147,9 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	if err := dest.Check(); err != nil {
 		return rep, err
 	}
-	im := &job{opt: opt, rep: rep, workers: opt.Workers, partSize: opt.PartSize, memory: make(chan struct{}, 1)}
+	im := &job{opt: opt, rep: rep, workers: opt.Workers, memory: make(chan struct{}, 1)}
 	if im.workers == 0 {
 		im.workers = runtime.GOMAXPROCS(0)
-	}
-	if im.partSize == 0 {
-		im.partSize = parquetout.DefaultPartSize
 	}
 	inv, rs, err := load(ctx, opt.Source, opt.Read)
 	if err != nil {
@@ -183,7 +181,8 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	}
 	dest.Uploads = min(8, im.workers)
 	pub, err := importer.Publish(ctx, dest, im.schema.ID, func(ctx context.Context, work, scratch string) ([]dataset.Part, dataset.Meta, error) {
-		im.work, im.scratch = work, scratch
+		im.scratch = scratch
+		im.enc = &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: cmp.Or(opt.PartSize, parquetout.DefaultPartSize), Order: im.newOrder}
 		if err := im.stage(ctx, rs); err != nil {
 			return nil, dataset.Meta{}, err
 		}
@@ -191,7 +190,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		if err != nil {
 			return nil, dataset.Meta{}, err
 		}
-		parts, err := place(runs)
+		parts, err := sorted.Place(runs)
 		if err != nil {
 			return nil, dataset.Meta{}, err
 		}
@@ -223,8 +222,8 @@ func (opt *Options) check() error {
 		return fmt.Errorf("--seed-from: --mode %s does not route by range", opt.Mode)
 	case opt.Read.Anonymous && opt.Read.Profile != "":
 		return source.AnonymousConflict("--s3-profile")
-	case isS3(opt.Source):
-		_, _, err := splitS3(opt.Source)
+	case importer.IsS3(opt.Source):
+		_, _, err := importer.SplitS3(opt.Source)
 		return err
 	case strings.Contains(opt.Source, "://"):
 		return fmt.Errorf("SOURCE %s: want a local path or s3://BUCKET/PATH", registry.RedactPlace(opt.Source))
@@ -259,7 +258,7 @@ func (im *job) duckdb(ctx context.Context) (*importer.Duck, error) {
 
 // convert runs the mode asked for: auto streams and, when streaming cannot
 // finish, sorts by range.
-func (im *job) convert(ctx context.Context) ([]*run, error) {
+func (im *job) convert(ctx context.Context) ([]*sorted.Run, error) {
 	t := time.Now()
 	defer func() { im.rep.Timings.ConvertMs = time.Since(t).Milliseconds() }()
 	mode := im.opt.Mode
@@ -287,20 +286,6 @@ func (im *job) convert(ctx context.Context) ([]*run, error) {
 	runs, st, err := im.sortByRange(ctx)
 	im.rep.Range = st
 	return runs, err
-}
-
-// place lays the runs (sorted by first key) end to end as the dataset's
-// parts: each run must end before the next begins (PART-4: no key, and so
-// no key's versions, in two parts; importer.Publish checks the parts).
-func place(runs []*run) ([]dataset.Part, error) {
-	var parts []dataset.Part
-	for i, r := range runs {
-		if i > 0 && !(runs[i-1].max < r.min) {
-			return nil, &dataset.InvariantError{Reason: fmt.Sprintf("runs overlap: %.64q !< %.64q", runs[i-1].max, r.min)}
-		}
-		parts = append(parts, r.parts...)
-	}
-	return parts, nil
 }
 
 // meta is the manifest's description of the dataset: the bucket (or the

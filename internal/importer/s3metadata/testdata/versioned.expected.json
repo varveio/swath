@@ -1,0 +1,240 @@
+{
+ "source": "ListObjectVersions and ListObjectsV2 of the bucket, read 2026-12-23 after the table became ACTIVE; rows of one key are in the table's sequence_number order, checked against is_latest and last_modified",
+ "bucket": "swath-s3meta-probe-635ce301",
+ "metadata_version": "00006-bbbb54fc-bc37-4ca9-827e-ed5834723f95",
+ "versions": [
+  {
+   "key": "a/deleted-latest.txt",
+   "version_id": "E08nOkWQG2SCGQr.2ZAYIyXLaE2OEhAG",
+   "is_latest": true,
+   "is_delete_marker": true,
+   "size": null,
+   "etag": null,
+   "storage_class": null,
+   "last_modified": "2026-12-23T14:13:01Z"
+  },
+  {
+   "key": "a/deleted-latest.txt",
+   "version_id": "V8cgtIhIwKxweCYKrQ_ud6gKyLSlWcgA",
+   "is_latest": false,
+   "is_delete_marker": false,
+   "size": 4,
+   "etag": "50c1f58be7f5e47e0f53d64c094783c2",
+   "storage_class": "STANDARD",
+   "last_modified": "2026-12-23T14:13:01Z"
+  },
+  {
+   "key": "a/deleted-then-restored.txt",
+   "version_id": "TW8hjILnwyOsIZoeDMLaI1kWF_LoX6Xv",
+   "is_latest": true,
+   "is_delete_marker": false,
+   "size": 2,
+   "etag": "b6d767d2f8ed5d21a44b0e5886680cb9",
+   "storage_class": "STANDARD",
+   "last_modified": "2026-12-23T14:13:01Z"
+  },
+  {
+   "key": "a/deleted-then-restored.txt",
+   "version_id": "2wuzZQ6h2PLWONmOWx2DiKOGYp1seste",
+   "is_latest": false,
+   "is_delete_marker": true,
+   "size": null,
+   "etag": null,
+   "storage_class": null,
+   "last_modified": "2026-12-23T14:13:01Z"
+  },
+  {
+   "key": "a/deleted-then-restored.txt",
+   "version_id": "4A7i6K0ZX17UfTI_0kOLnvIv9bPw9C5X",
+   "is_latest": false,
+   "is_delete_marker": false,
+   "size": 1,
+   "etag": "c4ca4238a0b923820dcc509a6f75849b",
+   "storage_class": "STANDARD",
+   "last_modified": "2026-12-23T14:13:01Z"
+  },
+  {
+   "key": "a/old-version-removed.txt",
+   "version_id": "oiRjUDnN3hUEDqOAiR4iMhPfiY49csxb",
+   "is_latest": true,
+   "is_delete_marker": false,
+   "size": 4,
+   "etag": "e79176ee652b9cda9eca2ff82606cf78",
+   "storage_class": "STANDARD",
+   "last_modified": "2026-12-23T14:13:02Z"
+  },
+  {
+   "key": "a/three-versions.txt",
+   "version_id": "hNYi8b1Q.aWwk5W08SmrL.tHJc5b3djr",
+   "is_latest": true,
+   "is_delete_marker": false,
+   "size": 3,
+   "etag": "f561aaf6ef0bf14d4208bb46a4ccb3ad",
+   "storage_class": "STANDARD",
+   "last_modified": "2026-12-23T14:13:01Z"
+  },
+  {
+   "key": "a/three-versions.txt",
+   "version_id": "7rZndDcbqVMF9Tm4x_B1HaMJElnNRaea",
+   "is_latest": false,
+   "is_delete_marker": false,
+   "size": 2,
+   "etag": "9336ebf25087d91c818ee6e9ec29f8c1",
+   "storage_class": "STANDARD",
+   "last_modified": "2026-12-23T14:13:01Z"
+  },
+  {
+   "key": "a/three-versions.txt",
+   "version_id": "ECA5vBRjzTdXPqS_fmufKVf2WPXUy0Gg",
+   "is_latest": false,
+   "is_delete_marker": false,
+   "size": 1,
+   "etag": "9dd4e461268c8034f5c8564e155c67a6",
+   "storage_class": "STANDARD",
+   "last_modified": "2026-12-23T14:13:01Z"
+  },
+  {
+   "key": "a/-private.txt",
+   "version_id": "GTAlqqUetiPl12Y1InhgIGIqf3wO74t8",
+   "is_latest": true,
+   "is_delete_marker": false,
+   "size": 1,
+   "etag": "83878c91171338902e0fe0fb97a8c47a",
+   "storage_class": "STANDARD",
+   "last_modified": "2026-12-23T14:13:02Z"
+  },
+  {
+   "key": "a/😀-emoji.txt",
+   "version_id": "uzaVVqWrAHNcVL7iNImksXcQhx.qaqic",
+   "is_latest": true,
+   "is_delete_marker": false,
+   "size": 1,
+   "etag": "e1671797c52e15f763380b45e841ec32",
+   "storage_class": "STANDARD",
+   "last_modified": "2026-12-23T14:13:02Z"
+  },
+  {
+   "key": "burst/same-second.txt",
+   "version_id": "GwdJ4wpctb87WHxv5poItVzUvewXU9Zo",
+   "is_latest": true,
+   "is_delete_marker": false,
+   "size": 5,
+   "etag": "e085448ed5004f1ba9ea48d9e4301aae",
+   "storage_class": "STANDARD",
+   "last_modified": "2026-12-23T14:13:02Z"
+  },
+  {
+   "key": "burst/same-second.txt",
+   "version_id": "6KuJpWAQgCj86D4lqMU_ljSo61Zkxl9u",
+   "is_latest": false,
+   "is_delete_marker": false,
+   "size": 4,
+   "etag": "5ccdb2d575e9dedb8bc91968c24093b1",
+   "storage_class": "STANDARD",
+   "last_modified": "2026-12-23T14:13:02Z"
+  },
+  {
+   "key": "burst/same-second.txt",
+   "version_id": "kLULIZKD8oF8pwFK3tjp6PzbhQIlb9y4",
+   "is_latest": false,
+   "is_delete_marker": false,
+   "size": 3,
+   "etag": "defb99e69a9f1f6e06f15006b1f166ae",
+   "storage_class": "STANDARD",
+   "last_modified": "2026-12-23T14:13:02Z"
+  },
+  {
+   "key": "burst/same-second.txt",
+   "version_id": "IR3VvjVzxX1z8pq3vtd4rSQ4uxhvEP38",
+   "is_latest": false,
+   "is_delete_marker": false,
+   "size": 2,
+   "etag": "9d3d9048db16a7eee539e93e3618cbe7",
+   "storage_class": "STANDARD",
+   "last_modified": "2026-12-23T14:13:02Z"
+  },
+  {
+   "key": "burst/same-second.txt",
+   "version_id": "n88uwT3N5t8hW3fL4MDG4_NBiXteS.Hx",
+   "is_latest": false,
+   "is_delete_marker": false,
+   "size": 1,
+   "etag": "7fc56270e7a70fa81a5935b72eacbe29",
+   "storage_class": "STANDARD",
+   "last_modified": "2026-12-23T14:13:02Z"
+  },
+  {
+   "key": "pre/null-only.txt",
+   "version_id": "null",
+   "is_latest": true,
+   "is_delete_marker": false,
+   "size": 4,
+   "etag": "6299ba2cbd9661a5e3872b715521cd6a",
+   "storage_class": "STANDARD",
+   "last_modified": "2026-12-23T14:12:57Z"
+  },
+  {
+   "key": "pre/null-then-versioned.txt",
+   "version_id": "tYO.pRmfttKlCJMAOHx9UZuRTCjdAWTi",
+   "is_latest": true,
+   "is_delete_marker": false,
+   "size": 2,
+   "etag": "6654c734ccab8f440ff0825eb443dc7f",
+   "storage_class": "STANDARD",
+   "last_modified": "2026-12-23T14:13:01Z"
+  },
+  {
+   "key": "pre/null-then-versioned.txt",
+   "version_id": "null",
+   "is_latest": false,
+   "is_delete_marker": false,
+   "size": 2,
+   "etag": "9abcde3c584628a02620bf796dee1204",
+   "storage_class": "STANDARD",
+   "last_modified": "2026-12-23T14:12:57Z"
+  },
+  {
+   "key": "tagged.txt",
+   "version_id": "5K_cFeI6dC47yPBy2mWYzxvij4oxE3Zk",
+   "is_latest": true,
+   "is_delete_marker": false,
+   "size": 1,
+   "etag": "e358efa489f58062f10dd7316b65649e",
+   "storage_class": "STANDARD",
+   "last_modified": "2026-12-23T14:13:03Z"
+  },
+  {
+   "key": "z/empty",
+   "version_id": "BstjtcRwT0k7IoKbL7g9V3X3Lqm4CV7j",
+   "is_latest": true,
+   "is_delete_marker": false,
+   "size": 0,
+   "etag": "d41d8cd98f00b204e9800998ecf8427e",
+   "storage_class": "STANDARD",
+   "last_modified": "2026-12-23T14:13:02Z"
+  },
+  {
+   "key": "z/single.txt",
+   "version_id": "B0i2u2HwXX_bUc0GVgWPLn2oA6Llc9uL",
+   "is_latest": true,
+   "is_delete_marker": false,
+   "size": 6,
+   "etag": "dd5c07036f2975ff4bce568b6511d3bc",
+   "storage_class": "STANDARD",
+   "last_modified": "2026-12-23T14:13:02Z"
+  }
+ ],
+ "current_keys": [
+  "a/deleted-then-restored.txt",
+  "a/old-version-removed.txt",
+  "a/three-versions.txt",
+  "a/-private.txt",
+  "a/😀-emoji.txt",
+  "burst/same-second.txt",
+  "pre/null-only.txt",
+  "pre/null-then-versioned.txt",
+  "tagged.txt",
+  "z/empty",
+  "z/single.txt"
+ ]
+}

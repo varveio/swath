@@ -153,7 +153,7 @@ func DefineCommon(f *pflag.FlagSet, c *Common, prefix string) {
 	g = cli.GroupPerformance
 	cli.Define(f, cli.Flag{Name: "workers", Short: "j", Value: cli.Count(&c.Workers, 1), Metavar: "N", Group: g,
 		Usage: "goroutines reading, sorting and encoding at once (default: one per CPU)"})
-	cli.Define(f, cli.Flag{Name: "part-size", Value: (*partSize)(&c.PartSize), Metavar: "SIZE", Default: strconv.Itoa(parquetout.DefaultPartSize>>20) + "MiB", Group: g,
+	cli.Define(f, cli.Flag{Name: "part-size", Value: Size(&c.PartSize), Metavar: "SIZE", Default: strconv.Itoa(parquetout.DefaultPartSize>>20) + "MiB", Group: g,
 		Usage: "the encoded size a part is cut at"})
 	cli.Define(f, cli.Flag{Name: "scratch", Value: cli.Text(&c.Scratch), Metavar: "DIR", Group: g,
 		Usage: "where temporary files go (default: in the output's workspace, or the system's for a bucket -o)"})
@@ -182,6 +182,10 @@ func (c *Common) Resolve() error {
 	}
 	return c.Check() // refused before any work
 }
+
+// Size is a flag's value of a number of bytes above 0, such as 64MiB, kept
+// in p.
+func Size(p *int64) pflag.Value { return (*partSize)(p) }
 
 // partSize is --part-size's value: a size such as 64MiB.
 type partSize int64

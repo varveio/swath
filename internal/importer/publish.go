@@ -73,6 +73,54 @@ func (d Destination) Check() error {
 	return nil
 }
 
+// Preflight makes Publish's refusals of what is already at the destination
+// (Check's too) without changing it, for an import to ask before it opens
+// its source: Publish makes them again. An installation --overwrite finishes
+// first is not judged until it has.
+func (d Destination) Preflight(ctx context.Context, schemaID string) error {
+	if err := d.Check(); err != nil {
+		return err
+	}
+	if d.Remote != nil {
+		_, _, closeFn, err := openEmpty(ctx, d)
+		if err != nil {
+			return err
+		}
+		_ = closeFn()
+		return nil
+	}
+	if d.Overwrite && dataset.InstallPending(d.Out) {
+		return nil
+	}
+	return usable(d, schemaID)
+}
+
+// usable refuses a local Out that holds anything but what d may replace.
+func usable(d Destination, schemaID string) error {
+	if _, err := dataset.Usable(d.Out, "", schemaID, d.Overwrite); err != nil {
+		return fmt.Errorf("-o: %w", err)
+	}
+	return nil
+}
+
+// openEmpty opens d.Remote, refused when it already holds a dataset.
+func openEmpty(ctx context.Context, d Destination) (*dataset.Remote, *dataset.UploadStats, func() error, error) {
+	rem, stats, closeFn, err := inventory.OpenRemote(ctx, d.Remote)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("-o %s: %w", registry.RedactPlace(d.Out), err)
+	}
+	switch state, _, _, rerr := dataset.ResolveManifest(ctx, rem, nil); {
+	case rerr != nil:
+		err = fmt.Errorf("destination: %w", rerr)
+	case state != dataset.ManifestAbsent:
+		err = fmt.Errorf("-o %s: the destination already holds a dataset (manifest.json); write to another prefix", rem.URI())
+	default:
+		return rem, stats, closeFn, nil
+	}
+	_ = closeFn()
+	return nil, nil, nil, err
+}
+
 // checkParts refuses parts that are not a dataset's: in key order, no key
 // in two (PART-4), at most dataset.MaxParts.
 func checkParts(parts []dataset.Part) error {
@@ -108,8 +156,8 @@ func toDir(ctx context.Context, d Destination, schemaID string, produce Produce)
 			return pub, err
 		}
 	}
-	if _, err := dataset.Usable(out, "", schemaID, d.Overwrite); err != nil {
-		return pub, fmt.Errorf("-o: %w", err)
+	if err := usable(d, schemaID); err != nil {
+		return pub, err
 	}
 	lock, err := journal.TakeLock(out)
 	if err != nil {
@@ -193,17 +241,11 @@ func toDir(ctx context.Context, d Destination, schemaID string, produce Produce)
 // after a commit that may stand (dataset.ErrCommitUnresolved), nothing.
 func toBucket(ctx context.Context, d Destination, produce Produce) (Published, error) {
 	var pub Published
-	rem, stats, closeFn, err := inventory.OpenRemote(ctx, d.Remote)
+	rem, stats, closeFn, err := openEmpty(ctx, d)
 	if err != nil {
-		return pub, fmt.Errorf("-o %s: %w", registry.RedactPlace(d.Out), err)
+		return pub, err
 	}
 	defer closeFn()
-	switch state, _, _, err := dataset.ResolveManifest(ctx, rem, nil); {
-	case err != nil:
-		return pub, fmt.Errorf("destination: %w", err)
-	case state != dataset.ManifestAbsent:
-		return pub, fmt.Errorf("-o %s: the destination already holds a dataset (manifest.json); write to another prefix", rem.URI())
-	}
 	scratch, err := scratchDir(d, os.TempDir())
 	if err != nil {
 		return pub, err

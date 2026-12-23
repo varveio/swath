@@ -16,13 +16,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/objfile"
 	objs3 "github.com/varveio/swath/objfile/s3"
@@ -197,26 +196,6 @@ type SourceOptions struct {
 	Anonymous bool
 }
 
-// isS3 reports whether src is an s3:// URI.
-func isS3(src string) bool { return strings.HasPrefix(src, "s3://") }
-
-// splitS3 is an s3:// URI's bucket and key. Credentials or a query in its
-// authority (s3://user:secret@bucket) are refused, never echoed, and so
-// is a bucket with a space in it.
-func splitS3(src string) (bucket, key string, err error) {
-	rest := strings.TrimPrefix(src, "s3://")
-	bucket, key, _ = strings.Cut(rest, "/")
-	switch {
-	case bucket == "":
-		return "", "", fmt.Errorf("%s: no bucket", src)
-	case strings.ContainsAny(bucket, "@?#:"):
-		return "", "", fmt.Errorf("%s: not a bucket name; the s3:// SOURCE takes no credentials or query (they come from the environment)", registry.RedactPlace(src))
-	case strings.ContainsFunc(bucket, unicode.IsSpace):
-		return "", "", fmt.Errorf("%s: not a bucket name", registry.RedactPlace(src))
-	}
-	return bucket, key, nil
-}
-
 // manifestKey is the manifest's key for an s3:// SOURCE's key: the key of
 // a .json, else the manifest.json under the prefix it names, its bytes
 // kept as given (a "//" in it is part of S3's key, not a separator).
@@ -290,8 +269,8 @@ func openRemoteSource(ctx context.Context, bucket string, o SourceOptions) (*rem
 // last element, by the platform's separators (on Windows a \ too), so no
 // key names a file outside those directories.
 func load(ctx context.Context, src string, o SourceOptions) (*Inventory, *remoteSource, error) {
-	if isS3(src) {
-		bucket, key, err := splitS3(src)
+	if importer.IsS3(src) {
+		bucket, key, err := importer.SplitS3(src)
 		if err != nil {
 			return nil, nil, err
 		}

@@ -16,7 +16,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -33,6 +32,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/internal/source/s3/s3test"
@@ -530,7 +530,7 @@ func TestStreamWidespread(t *testing.T) {
 	if dataset.Committed(out) {
 		t.Fatal("the failed stream committed")
 	}
-	bin := needDuckDB(t)
+	bin := importertest.DuckDB(t)
 	out, rep, err := importInto(t, src, Options{DuckDB: bin})
 	if err != nil {
 		t.Fatal(err)
@@ -543,31 +543,10 @@ func TestStreamWidespread(t *testing.T) {
 	}
 }
 
-// needDuckDB is the duckdb command line the range tests run, or skips
-// without one. When SWATH_TEST_DUCKDB names it, as CI does, one that is
-// missing or does not run fails the test instead.
-func needDuckDB(t *testing.T) string {
-	t.Helper()
-	bin := os.Getenv("SWATH_TEST_DUCKDB")
-	skip := t.Skipf
-	if bin != "" {
-		skip = t.Fatalf // named (CI names it): required
-	} else {
-		bin = "duckdb"
-	}
-	if _, err := exec.LookPath(bin); err != nil {
-		skip("no duckdb command line (%v); set SWATH_TEST_DUCKDB", err)
-	}
-	if _, err := importer.FindDuckDB(context.Background(), bin); err != nil {
-		skip("duckdb: %v", err)
-	}
-	return bin
-}
-
 // TestModes: the range mode gives the auto mode's dataset, row for row,
 // for versions too.
 func TestModes(t *testing.T) {
-	bin := needDuckDB(t)
+	bin := importertest.DuckDB(t)
 	var lines []string
 	for i := range 200 {
 		k := fmt.Sprintf("k%03d/%c", (i*37)%100, 'a'+i%3)
@@ -615,7 +594,7 @@ func TestModes(t *testing.T) {
 
 // TestSeedFrom: a dataset's cuts.txt routes a later range import.
 func TestSeedFrom(t *testing.T) {
-	bin := needDuckDB(t)
+	bin := importertest.DuckDB(t)
 	src, keys := interleaved(t, 3, 2000)
 	first, rep, err := importInto(t, src, Options{Mode: ModeStream, Common: importer.Common{PartSize: 4 << 10}})
 	if err != nil {
@@ -645,7 +624,7 @@ func TestSeedFrom(t *testing.T) {
 // scratch (the peak is the one file being sorted) and the sorted range's
 // spool files are gone.
 func TestSortOverlapsEncoding(t *testing.T) {
-	bin := needDuckDB(t)
+	bin := importertest.DuckDB(t)
 	src, keys := interleaved(t, 3, 2000)
 	scratch := t.TempDir()
 	encoded := make(chan struct{}, maxRanges)
@@ -761,23 +740,11 @@ func TestImportParquet(t *testing.T) {
 	}
 }
 
-// needORC is needDuckDB's command line, its orc extension loaded: an ORC
-// inventory is read through it in every mode. Without the extension the
-// test skips, or fails where SWATH_TEST_DUCKDB names the command line.
+// needORC is the duckdb to test with, which has the orc extension: an ORC
+// inventory is read through it in every mode.
 func needORC(t *testing.T) string {
 	t.Helper()
-	bin := needDuckDB(t)
-	d, err := importer.FindDuckDB(context.Background(), bin)
-	if err == nil {
-		err = d.CheckORC(context.Background())
-	}
-	if err != nil {
-		if os.Getenv("SWATH_TEST_DUCKDB") != "" {
-			t.Fatalf("duckdb's orc extension: %v", err) // named (CI names it): required
-		}
-		t.Skipf("duckdb's orc extension: %v", err)
-	}
-	return bin
+	return importertest.DuckDB(t, importer.ORC)
 }
 
 // orcSchema is the ORC inventories' fileSchema, as S3 Inventory writes it.
