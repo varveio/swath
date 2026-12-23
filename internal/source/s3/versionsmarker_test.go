@@ -199,6 +199,9 @@ func TestKeyMarker(t *testing.T) {
 	prefix.CommonPrefixes = []string{"b/", "dir one/"}
 	beforePrefix := page("p/x\x01", "", "p/x\uFFFD", "", false)
 	beforePrefix.CommonPrefixes = []string{"q/"}
+	encodedPrefix := page("a%2F", "", "a%2F", "a/", true)
+	encodedPrefix.Versions = encodedPrefix.Versions[1:]
+	encodedPrefix.CommonPrefixes = []string{"a/"}
 	deleted := page("k", "", "k", "", false)
 	deleted.Versions[1].DeleteMarker = true
 	noID := page("k", "", "k", "", false)
@@ -222,6 +225,7 @@ func TestKeyMarker(t *testing.T) {
 		{"spaces prefix plus", spaces("c+01/", "c 01/"), "c+01/", markerAsSent},
 		{"spaces prefix percent", spaces("c%-01/", ""), "c%-01/", markerAsSent},
 		{"spaces prefix decodable", spaces("e=1%2001/", "e=1 01/"), "e=1%2001/", markerAsSent},
+		{"encoded prefix, a key of its encoded form", encodedPrefix, "a/", markerDecoded},
 		{"tigris", page("p/x\x01", "v1", "p/x\uFFFD", "", false), "p/x\x01", markerText},
 		{"tigris encoded", page("p/x\x01", "v1", "p/x\uFFFD", "p/x\uFFFD", true), "p/x\x01", markerText},
 		{"tigris %41", page("p/a%41\x01", "v1", "p/a%41\uFFFD", "p/aA\uFFFD", true), "p/a%41\x01", markerText},
@@ -242,7 +246,8 @@ func TestKeyMarker(t *testing.T) {
 		out           *client.VersionPage
 	}{
 		{"as sent, another version", "invalid URL escape", page("p/100%", "v0", "p/100%", "", true)},
-		{"a version's id is not null", "invalid URL escape", page("p/100%", "null", "p/100%", "", true)},
+		{"a version's id is not null", "NextVersionIdMarker null", page("p/100%", "null", "p/100%", "", true)},
+		{"a version's id is not null, decoded", "NextVersionIdMarker null", page("p/a b", "null", "p/a+b", "p/a b", true)},
 		{"aws, no version", "without a NextVersionIdMarker", page("p/a b", "", "p/a+b", "p/a b", true)},
 		{"unencoded, no version", "without a NextVersionIdMarker", page("k", "", "k", "", false)},
 		{"as sent, no version", "without a NextVersionIdMarker", page("p/a+b", "", "p/a+b", "p/a b", true)},

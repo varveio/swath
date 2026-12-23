@@ -196,6 +196,8 @@ func TestB2LongKeys(t *testing.T) {
 	}{
 		{name: "sequential", workers: 1, policy: keyrange.Policy{Sequential: true, PageSize: 100}},
 		{name: "parallel", workers: 8, policy: keyrange.Policy{PageSize: 100}},
+		{name: "pages of one", workers: 1, policy: keyrange.Policy{Sequential: true, PageSize: 1}},
+		{name: "pages of two", workers: 4, policy: keyrange.Policy{PageSize: 2}},
 		{name: "resume after a long key", workers: 4, policy: keyrange.Policy{PageSize: 100}, after: keys[650]},
 	} {
 		t.Run(c.name, func(t *testing.T) {

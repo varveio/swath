@@ -205,8 +205,8 @@ func b2Start(key string) string {
 	return s
 }
 
-// b2FolderStart is where a folder's listing restarts after key: b2Start,
-// unless that is the folder's prefix itself. From a start-after at the
+// b2FolderStart is where a listing of prefix restarts after key: b2Start,
+// unless that is the prefix itself. From a start-after at the
 // prefix B2 answers a delimited listing with an empty page marked final,
 // though keys follow (measured 2026-12-23; without the delimiter it lists
 // them), so the listing starts below the prefix, at the folder's first key.
@@ -220,17 +220,17 @@ func b2FolderStart(prefix, key string) string {
 }
 
 // b2Restarts reports whether a delimited listing goes on as B2 needs
-// (b2ListFolder): b2, but not on a Cloudflare R2 endpoint, whatever Compat
+// (b2List): b2, but not on a Cloudflare R2 endpoint, whatever Compat
 // says. R2 does not list in byte order, so a restart at a key loses others.
 func b2Restarts(b2 bool, endpoint string) bool { return b2 && !source.CloudflareR2(endpoint) }
 
-// b2ListFolder is one page of a folder (in: its prefix, the delimiter "/",
-// and a token of B2's or a restart), its continuation one B2 takes. A
-// restart lists again the entries that share its start, so it asks for a
+// b2List is one page of a listing (in: its prefix, with or without the
+// delimiter "/", and a start, a token of B2's or a restart), its
+// continuation one B2 takes. A restart lists again the entries that share its start, so it asks for a
 // whole page however few in.MaxKeys names. With cut the page is cut to that
 // many, and the next restarts after the last one kept; without, the caller
 // takes the whole page, and goes on by B2's own token.
-func b2ListFolder(ctx context.Context, c interface {
+func b2List(ctx context.Context, c interface {
 	ListObjectsV2(context.Context, *client.ListInput) (*client.Page, error)
 }, in client.ListInput, cut bool) (out *client.Page, restarted bool, err error) {
 	asked, restart := in.MaxKeys, ""

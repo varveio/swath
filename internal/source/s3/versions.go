@@ -366,16 +366,30 @@ func keyMarker(out *client.VersionPage) (string, markerForm, error) {
 		}
 		return 0, false
 	}
+	last, id, folder := lastVersionEntry(out)
+	// A common prefix has no version id. S3 sends no NextVersionIdMarker for
+	// one; Ceph RGW (DigitalOcean Spaces, 2026-12-23) sends "null". It is
+	// looked for first: encoded, "a/" can read as a key before it ("a%2F").
+	if folder && (out.NextVersionIDMarker == "" || out.NextVersionIDMarker == "null") {
+		if form, ok := names(last); ok {
+			return last, form, nil
+		}
+	}
 	if n := len(out.Versions); n > 0 && out.NextVersionIDMarker == "" {
 		if _, ok := names(out.Versions[n-1].Key); ok {
 			return "", 0, fmt.Errorf("%w: a truncated ListObjectVersions page whose NextKeyMarker %q names its last version without a NextVersionIdMarker", objhttp.ErrInvalidPage, sent)
 		}
 	}
-	// A common prefix has no version id. S3 sends no NextVersionIdMarker for
-	// one; Ceph RGW (DigitalOcean Spaces, 2026-12-23) sends "null".
-	if last, id := lastVersionEntry(out); last != "" && (out.NextVersionIDMarker == id || id == "" && out.NextVersionIDMarker == "null") {
+	if last != "" && !folder && out.NextVersionIDMarker == id {
 		if form, ok := names(last); ok {
 			return last, form, nil
+		}
+	}
+	// "null" is the unversioned version of the key: after another version it
+	// would skip those between.
+	if n := len(out.Versions); n > 0 && !folder && out.NextVersionIDMarker == "null" && id != "" {
+		if _, ok := names(out.Versions[n-1].Key); ok {
+			return "", 0, fmt.Errorf("%w: a truncated ListObjectVersions page whose NextKeyMarker %q and NextVersionIdMarker null do not name its last version, %q", objhttp.ErrInvalidPage, sent, id)
 		}
 	}
 	if decoded == "" {
@@ -386,17 +400,17 @@ func keyMarker(out *client.VersionPage) (string, markerForm, error) {
 
 // lastVersionEntry is a versions page's last entry in key order: its last
 // version's key and version id, or its greatest common prefix and no
-// version id when that sorts after it.
-func lastVersionEntry(out *client.VersionPage) (key, versionID string) {
+// version id when that sorts after it (folder).
+func lastVersionEntry(out *client.VersionPage) (key, versionID string, folder bool) {
 	if n := len(out.Versions); n > 0 {
 		key, versionID = out.Versions[n-1].Key, out.Versions[n-1].VersionID
 	}
 	if len(out.CommonPrefixes) > 0 {
 		if cp := slices.Max(out.CommonPrefixes); cp > key {
-			key, versionID = cp, ""
+			key, versionID, folder = cp, "", true
 		}
 	}
-	return key, versionID
+	return key, versionID, folder
 }
 
 // xmlTextForm is s as a store that writes it as XML text with Go's

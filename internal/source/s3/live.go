@@ -41,7 +41,7 @@ type Live struct {
 	// serves (listSorted).
 	r2 bool
 	// b2: the store is Backblaze B2 (Options.b2), so List continues past
-	// keys whose continuation token it refuses (b2ListFolder).
+	// keys whose continuation token it refuses (b2List).
 	b2 bool
 	// opt is what the bucket was opened with: what decides how a listing
 	// of it is opened (OpenListing, Walk).
@@ -125,7 +125,7 @@ func (l *Live) List(ctx context.Context, prefix []byte, token string, max int) (
 	var out *client.Page
 	var err error
 	if l.b2 {
-		out, _, err = b2ListFolder(ctx, l.client, in, true)
+		out, _, err = b2List(ctx, l.client, in, true)
 	} else if out, err = l.client.ListObjectsV2(ctx, &in); err == nil {
 		textToken(out) // the key a text token stands for (tokencheck.go)
 	}

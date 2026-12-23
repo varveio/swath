@@ -356,12 +356,16 @@ func (p *provider[P]) fetch(ctx context.Context, q *keyrange.Query) (*keyrange.P
 	if q.Token == "" {
 		in.StartAfter = q.After
 	}
-	var restart string // a B2 restart's point (b2.go)
-	if p.b2 && strings.HasPrefix(q.Token, b2Restart) {
-		restart = q.Token[len(b2Restart):]
-		in.ContinuationToken, in.StartAfter = "", b2Start(restart)
+	var out *client.Page
+	var err error
+	if p.b2 {
+		var restarted bool
+		if out, restarted, err = b2List(ctx, p.client, *in, true); restarted {
+			p.Set().Inc(p.ID(cB2LongKeyRestarts))
+		}
+	} else {
+		out, err = p.client.ListObjectsV2(ctx, in)
 	}
-	out, err := p.client.ListObjectsV2(ctx, in)
 	if err != nil {
 		return nil, err
 	}
@@ -377,21 +381,11 @@ func (p *provider[P]) fetch(ctx context.Context, q *keyrange.Query) (*keyrange.P
 			return nil, err
 		}
 	}
-	token := out.NextContinuationToken
-	if p.b2 {
-		var restarted bool
-		if token, restarted, err = b2Continue(restart, out); err != nil {
-			return nil, err
-		}
-		if restarted {
-			p.Set().Inc(p.ID(cB2LongKeyRestarts))
-		}
-	}
 	if p.opt.NeedSize && slices.ContainsFunc(out.Contents, func(o client.Object) bool { return o.NoSize }) {
 		return nil, source.Violation(errors.New("s3: a listed object has no size"))
 	}
 	return &keyrange.Page[Object]{Rows: p.rows(out), Prefixes: out.CommonPrefixes, Truncated: out.IsTruncated,
-		Token: token}, nil
+		Token: out.NextContinuationToken}, nil
 }
 
 // inPrefix refuses a page holding an entry or a folder that does not start

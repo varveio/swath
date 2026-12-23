@@ -160,26 +160,66 @@ func (a *auth) foreign(src string, c aws.Credentials) error {
 	if !a.tigris || !awsKey(c.AccessKeyID) {
 		return nil
 	}
-	return &objhttp.CredentialError{Source: src, Err: errors.New("these are Amazon's keys, which Tigris does not take, so they were not sent: " +
-		"give an access key of Tigris's own (a profile, or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY)")}
+	return &objhttp.CredentialError{Source: src, Err: errForeignKeys}
+}
+
+var errForeignKeys = errors.New("these are Amazon's keys, which Tigris does not take, so they were not sent: " +
+	"give an access key of Tigris's own (a profile, or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY)")
+
+// KeysFor is p for an SDK client that signs for endpoint itself: at
+// Tigris's it refuses Amazon's keys, as New's client does (auth.foreign).
+func KeysFor(endpoint string, p aws.CredentialsProvider) aws.CredentialsProvider {
+	if p == nil || !source.Tigris(endpoint) {
+		return p
+	}
+	return aws.CredentialsProviderFunc(func(ctx context.Context) (aws.Credentials, error) {
+		c, err := p.Retrieve(ctx)
+		if err == nil && awsKey(c.AccessKeyID) {
+			return aws.Credentials{}, errForeignKeys
+		}
+		return c, err
+	})
 }
 
 // awsKey reports whether id is an access key id Amazon issued: AKIA for a
 // user's, ASIA for a temporary one (IAM identifiers, unique ID prefixes).
 func awsKey(id string) bool { return strings.HasPrefix(id, "AKIA") || strings.HasPrefix(id, "ASIA") }
 
-// ProfileEndpoint is the S3 endpoint the shared configuration sets for
+// ConfiguredEndpoint is the S3 endpoint the AWS settings give a source for
+// which no flag does, and what gives it (for a refusal): AWS_ENDPOINT_URL_S3,
+// else AWS_ENDPOINT_URL, else the profile's endpoint_url (profileEndpoint).
+// It is "" with AWS_IGNORE_CONFIGURED_ENDPOINT_URLS true, or where that is
+// not set the profile's ignore_configured_endpoint_urls.
+func ConfiguredEndpoint(ctx context.Context, profile string) (endpoint, from string, err error) {
+	const ignore = "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS"
+	if strings.EqualFold(os.Getenv(ignore), "true") {
+		return "", "", nil
+	}
+	own, ignored, err := profileEndpoint(ctx, profile)
+	if err != nil || ignored && os.Getenv(ignore) == "" {
+		return "", "", err
+	}
+	for _, v := range []string{"AWS_ENDPOINT_URL_S3", "AWS_ENDPOINT_URL"} {
+		if e := os.Getenv(v); e != "" {
+			return e, v, nil
+		}
+	}
+	if own == "" {
+		return "", "", nil
+	}
+	return own, "the profile's endpoint_url", nil
+}
+
+// profileEndpoint is the S3 endpoint the shared configuration sets for
 // profile ("": AWS_PROFILE's, else default), as the AWS CLI reads it:
 // endpoint_url under s3 in the profile's services section, else the
 // profile's own; "" when it sets none, or the profile is not there (New
 // then fails, where one was named). ignored is the profile's
-// ignore_configured_endpoint_urls, which drops the endpoint variables too:
-// they, and AWS_IGNORE_CONFIGURED_ENDPOINT_URLS, which comes before it, are
-// the caller's to read. A configuration that does not load is a
+// ignore_configured_endpoint_urls. A configuration that does not load is a
 // *objhttp.CredentialError, as New has it, never an absent endpoint: the
 // listing would go to Amazon. It reads the files alone, not a CA bundle or
 // a credential, and sends nothing.
-func ProfileEndpoint(ctx context.Context, profile string) (endpoint string, ignored bool, err error) {
+func profileEndpoint(ctx context.Context, profile string) (endpoint string, ignored bool, err error) {
 	env, err := config.NewEnvConfig()
 	if err != nil {
 		return "", false, &objhttp.CredentialError{Source: "AWS configuration", Err: err}

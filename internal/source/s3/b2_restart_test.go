@@ -73,7 +73,7 @@ func (p onePage) ListObjectsV2(context.Context, *client.ListInput) (*client.Page
 func TestB2RestartChecksPrefix(t *testing.T) {
 	restart := b2Restart + "p/b" + strings.Repeat("0", 1021)
 	for key, bad := range map[string]bool{"other/z": true, "p/a": false} {
-		_, _, err := b2ListFolder(context.Background(), onePage{Contents: []client.Object{{Key: key}}}, client.ListInput{Prefix: "p/", ContinuationToken: restart}, true)
+		_, _, err := b2List(context.Background(), onePage{Contents: []client.Object{{Key: key}}}, client.ListInput{Prefix: "p/", ContinuationToken: restart}, true)
 		if errors.Is(err, objhttp.ErrInvalidPage) || (err != nil) != bad {
 			t.Errorf("%q: %v", key, err)
 		}
