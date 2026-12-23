@@ -160,26 +160,54 @@ func b2Versions(in *client.VersionsInput, out *client.VersionPage) (reordered bo
 // itself dropped: listed by this chain already.
 const b2Restart = "\x00"
 
-// b2Continue rewrites a B2 page's continuation: the request it answered
-// (in, and the restart point when in was a restart) and the page as B2 sent
-// it. It drops what a restart listed again and returns the token to hand
-// on.
-func b2Continue(restart string, out *client.Page) (token string, restarted bool, err error) {
+// b2Past marks a token of B2's own that swath hands on with where it stands,
+// because the page it came with, a restart's, ends below what the chain has
+// listed.
+const b2Past = "\x01"
+
+// b2Point is where a chain of restarts stands: at, the key of the last one,
+// and point, the key up to which the chain has listed everything (at, or a
+// greater one an earlier restart was for). A page drops the entries at or
+// below point. Each restart must start (b2Start) after the one before, or it
+// would list the same pages again: so the chain ends.
+type b2Point struct{ at, point string }
+
+// b2Parse is token's position and the token to send: "" for a restart, B2's
+// own otherwise. No name in B2 holds the NUL that separates the parts.
+func b2Parse(token string) (native string, p b2Point) {
+	if s, ok := strings.CutPrefix(token, b2Restart); ok {
+		p.at, p.point, _ = strings.Cut(s, "\x00")
+	} else if s, ok := strings.CutPrefix(token, b2Past); ok {
+		native, s, _ = strings.Cut(s, "\x00")
+		p.at, p.point, _ = strings.Cut(s, "\x00")
+	} else {
+		return token, p
+	}
+	p.point = max(p.at, p.point)
+	return native, p
+}
+
+// b2Continue rewrites a B2 page's continuation: the position of the request
+// it answered and the page as B2 sent it. It drops what a restart listed
+// again and returns the token to hand on.
+func b2Continue(p b2Point, out *client.Page) (token string, restarted bool, err error) {
 	raw := lastEntry(out)
-	if restart != "" {
-		out.Contents = slices.DeleteFunc(out.Contents, func(o client.Object) bool { return o.Key <= restart })
-		out.CommonPrefixes = slices.DeleteFunc(out.CommonPrefixes, func(cp string) bool { return cp <= restart })
+	if p.point != "" {
+		out.Contents = slices.DeleteFunc(out.Contents, func(o client.Object) bool { return o.Key <= p.point })
+		out.CommonPrefixes = slices.DeleteFunc(out.CommonPrefixes, func(cp string) bool { return cp <= p.point })
 	}
-	if !out.IsTruncated || out.NextContinuationToken == "" { // a truncated page without a token is the caller's to refuse
+	switch {
+	case !out.IsTruncated || out.NextContinuationToken == "": // truncated without a token: the caller's to refuse
 		return out.NextContinuationToken, false, nil
-	}
-	// A restart that got no further would come to its key again.
-	if restart != "" && raw <= restart {
+	case len(raw) <= b2MaxBound && raw < p.point:
+		return b2Past + out.NextContinuationToken + "\x00" + p.at + "\x00" + p.point, false, nil
+	case len(raw) <= b2MaxBound:
+		return out.NextContinuationToken, false, nil
+	case p.at != "" && b2Start(raw) <= b2Start(p.at):
 		return "", false, fmt.Errorf("%w: Backblaze B2 cannot continue past %q: more than a page of keys share its longest prefix that B2 takes as a start-after",
-			objhttp.ErrInvalidPage, restart)
-	}
-	if len(raw) <= b2MaxBound {
-		return out.NextContinuationToken, false, nil
+			objhttp.ErrInvalidPage, raw)
+	case raw < p.point:
+		return b2Restart + raw + "\x00" + p.point, true, nil
 	}
 	return b2Restart + raw, true, nil
 }
@@ -230,31 +258,34 @@ func b2Restarts(b2 bool, endpoint string) bool { return b2 && !source.Cloudflare
 
 // b2List is one page of a listing (in: its prefix, with or without the
 // delimiter "/", and a start, a token of B2's or a restart), its
-// continuation one B2 takes. A restart lists again the entries that share its start, so it asks for a
-// whole page however few in.MaxKeys names. With cut the page is cut to that
-// many, and the next restarts after the last one kept; without, the caller
-// takes the whole page, and goes on by B2's own token where the page does
-// not end on a long key again.
+// continuation one B2 takes. A restart lists again the entries that share
+// its start, so it asks for a whole page however few in.MaxKeys names. With
+// cut the page is cut to that many, and the next restarts after the last one
+// kept; without, the caller takes the whole page, and goes on by B2's own
+// token where the page does not end on a long key again.
 func b2List(ctx context.Context, c interface {
 	ListObjectsV2(context.Context, *client.ListInput) (*client.Page, error)
 }, in client.ListInput, cut bool) (out *client.Page, restarted bool, err error) {
-	asked, restart := in.MaxKeys, ""
-	if strings.HasPrefix(in.ContinuationToken, b2Restart) {
-		restart = in.ContinuationToken[len(b2Restart):]
-		in.ContinuationToken, in.StartAfter, in.MaxKeys = "", b2FolderStart(in.Prefix, restart), maxListKeys
+	asked := in.MaxKeys
+	native, p := b2Parse(in.ContinuationToken)
+	if in.ContinuationToken = native; p.at != "" {
+		in.MaxKeys = maxListKeys
+		if native == "" {
+			in.StartAfter = b2FolderStart(in.Prefix, p.at)
+		}
 	}
 	if out, err = c.ListObjectsV2(ctx, &in); err != nil {
 		return nil, false, err
 	}
-	if restart != "" { // before entries below the restart are dropped unseen
+	if p.at != "" { // before entries below the restart are dropped unseen
 		if err := inPrefix(in.Prefix, out.Contents, func(o *client.Object) string { return o.Key }, out.CommonPrefixes); err != nil {
 			return nil, false, err
 		}
 	}
-	if out.NextContinuationToken, restarted, err = b2Continue(restart, out); err != nil {
+	if out.NextContinuationToken, restarted, err = b2Continue(p, out); err != nil {
 		return nil, false, err
 	}
-	if n := len(out.Contents) + len(out.CommonPrefixes); cut && restart != "" && asked > 0 && n > asked {
+	if n := len(out.Contents) + len(out.CommonPrefixes); cut && p.at != "" && asked > 0 && n > asked && (!out.IsTruncated || out.NextContinuationToken != "") {
 		names := slices.Clone(out.CommonPrefixes)
 		for i := range out.Contents {
 			names = append(names, out.Contents[i].Key)

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/source"
@@ -241,6 +242,46 @@ func TestB2LongKeys(t *testing.T) {
 	}
 }
 
+// TestB2RestartBelowPoint: where a page of shorter keys lies between a
+// restart's start and its point, the listing goes on past the point: also
+// after a resume, which drops the point's key again, and whatever the page
+// size. Without the point the store's token would lead back to it.
+func TestB2RestartBelowPoint(t *testing.T) {
+	p := strings.Repeat("m", 1020)
+	var keys []string
+	for i := range 999 {
+		keys = append(keys, fmt.Sprintf("%sa%03d", p, i)) // 1,024 bytes
+	}
+	for i := range 1000 {
+		keys = append(keys, fmt.Sprintf("%sb%c%c", p, 'A'+rune(i/50), 'A'+rune(i%50))) // 1,023
+	}
+	keys = append(keys, p+"b€", p+"😀", "z")
+	keys = slices.Compact(slices.Sorted(slices.Values(keys)))
+	for _, size := range []int{1, 2, 7, 500, 999, 1000} {
+		for _, after := range []string{"", p + "b€", p + "😀"} {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			b := &b2Listing{Sorted: keyrangetest.NewSorted(keys, false, 1)}
+			src, err := New(ctx, Options{Bucket: "b", Client: b, Workers: 1, Policy: keyrange.Policy{Sequential: true, PageSize: size}, Compat: CompatB2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := keys
+			if after != "" {
+				if err := src.Restart(after); err != nil {
+					t.Fatal(err)
+				}
+				want = keys[slices.Index(keys, after)+1:]
+			}
+			col := &collect{}
+			_, err = order.Run[Range, Object](ctx, src, col, &Schema, order.Options{Workers: 1, Budget: 2000 * 256})
+			cancel()
+			if got := keysOf(col.rows); err != nil || !slices.Equal(got, want) {
+				t.Errorf("page size %d, after a key of %d bytes: %d keys, want %d, %v", size, len(after), len(got), len(want), err)
+			}
+		}
+	}
+}
+
 // TestB2ContinueDrops: a restart page drops the keys and common prefixes
 // at or below its point, and hands on B2's token, or a restart when the
 // page ends on a long key.
@@ -248,12 +289,12 @@ func TestB2ContinueDrops(t *testing.T) {
 	long := "k/" + strings.Repeat("x", 1022)
 	out := &client.Page{Contents: []client.Object{{Key: long[:1023]}, {Key: long}, {Key: "l"}},
 		CommonPrefixes: []string{"k/"}, IsTruncated: true, NextContinuationToken: "T"}
-	tok, restarted, err := b2Continue(long, out)
+	tok, restarted, err := b2Continue(b2Point{long, long}, out)
 	if err != nil || restarted || tok != "T" || len(out.Contents) != 1 || out.Contents[0].Key != "l" || len(out.CommonPrefixes) != 0 {
 		t.Fatalf("tok=%q restarted=%v err=%v page=%+v", tok, restarted, err, out)
 	}
 	out = &client.Page{Contents: []client.Object{{Key: "a"}, {Key: long}}, IsTruncated: true, NextContinuationToken: "T"}
-	if tok, restarted, err := b2Continue("", out); err != nil || !restarted || tok != b2Restart+long {
+	if tok, restarted, err := b2Continue(b2Point{}, out); err != nil || !restarted || tok != b2Restart+long {
 		t.Fatalf("tok=%q restarted=%v err=%v", tok, restarted, err)
 	}
 	if got := b2Start(strings.Repeat("x", 1022) + "é"); got != strings.Repeat("x", 1022) {
@@ -263,24 +304,24 @@ func TestB2ContinueDrops(t *testing.T) {
 	// the greatest need not be the last: here a 1,024-byte one comes first.
 	longCP := "é" + strings.Repeat("x", 1021) + "/"
 	out = &client.Page{CommonPrefixes: []string{longCP, "a/"}, IsTruncated: true, NextContinuationToken: "T"}
-	if tok, restarted, err := b2Continue("", out); err != nil || !restarted || tok != b2Restart+longCP {
+	if tok, restarted, err := b2Continue(b2Point{}, out); err != nil || !restarted || tok != b2Restart+longCP {
 		t.Fatalf("prefixes out of byte order: tok=%.12q restarted=%v err=%v", tok, restarted, err)
 	}
 	// A page without its token is not given one: the engine refuses it.
 	out = &client.Page{Contents: []client.Object{{Key: long}}, IsTruncated: true}
-	if tok, restarted, err := b2Continue("", out); tok != "" || restarted || err != nil {
+	if tok, restarted, err := b2Continue(b2Point{}, out); tok != "" || restarted || err != nil {
 		t.Fatalf("no token: tok=%.12q restarted=%v err=%v", tok, restarted, err)
 	}
-	// Nor does one of shorter keys, all below it, pass it: the store's token
-	// comes to the long key again, for ever.
+	// One of shorter keys, all below its point, goes on by the store's token,
+	// and keeps the point.
 	euro := strings.Repeat("a", 1021) + "€"
 	out = &client.Page{Contents: []client.Object{{Key: euro[:1021] + "ab"}}, IsTruncated: true, NextContinuationToken: "T"}
-	if tok, _, err := b2Continue(euro, out); !errors.Is(err, objhttp.ErrInvalidPage) {
-		t.Fatalf("below its point: tok=%.12q, %v", tok, err)
+	if tok, restarted, err := b2Continue(b2Point{euro, euro}, out); err != nil || restarted || tok != b2Past+"T\x00"+euro+"\x00"+euro || len(out.Contents) != 0 {
+		t.Fatalf("below its point: tok=%.12q, %v, %v", tok, restarted, err)
 	}
 	// A restart that cannot pass its point (a page of keys at or below it) stops.
 	out = &client.Page{Contents: []client.Object{{Key: long}}, IsTruncated: true, NextContinuationToken: "T"}
-	if _, _, err := b2Continue(long, out); !errors.Is(err, objhttp.ErrInvalidPage) {
+	if _, _, err := b2Continue(b2Point{long, long}, out); !errors.Is(err, objhttp.ErrInvalidPage) {
 		t.Fatal(err)
 	}
 }

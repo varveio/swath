@@ -739,6 +739,7 @@ func TestDuSaveHintStore(t *testing.T) {
 		{[]string{"s3://bkt", "--request-rate", "0.002", "--stall-timeout", "20m"}, "swath list s3://bkt --request-rate=0.002 --stall-timeout=20m -o DIR", ""},
 		{[]string{"t3://bkt", "--anonymous"}, "swath list s3://bkt --anonymous --endpoint-url=https://t3.storage.dev --s3-region=auto --no-s3-path-style -o DIR", ""},
 		{[]string{"s3://bkt", "--endpoint-url", "https://u:SECRET@store.example"}, "swath list s3://bkt " + shellword.Quote("--endpoint-url=[redacted]") + " -o DIR", ""},
+		{[]string{".", "--allocated", "--allocated=false", "--apparent-size", "--count-links=1"}, "swath list . -o DIR", " --apparent-size --count-links"},
 		{[]string{".", "--allocated", "--count-links"}, "swath list . -o DIR", " --allocated --count-links"},
 	} {
 		o, root, err := parseList(c.args, io.Discard, command{du: true})

@@ -79,3 +79,14 @@ func TestB2RestartChecksPrefix(t *testing.T) {
 		}
 	}
 }
+
+// TestB2RestartWithoutToken: a truncated page without a token is handed on
+// as it is, for the caller to refuse, not cut and given a restart.
+func TestB2RestartWithoutToken(t *testing.T) {
+	restart := b2Restart + strings.Repeat("a", 1024)
+	pg := onePage{Contents: []client.Object{{Key: "b"}, {Key: "c"}}, IsTruncated: true}
+	out, _, err := b2List(context.Background(), pg, client.ListInput{ContinuationToken: restart, MaxKeys: 1}, true)
+	if err != nil || !out.IsTruncated || out.NextContinuationToken != "" {
+		t.Fatalf("%+v, %v", out, err)
+	}
+}

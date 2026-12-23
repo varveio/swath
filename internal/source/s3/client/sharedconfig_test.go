@@ -4,14 +4,20 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/smithy-go/logging"
 
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3/s3test"
@@ -44,6 +50,9 @@ func TestConfiguredEndpointFiles(t *testing.T) {
 			credentials: "[default]\nsso_session = work\nsso_account_id = 1\nsso_role_name = r\nendpoint_url = https://own\n", want: "https://own"},
 		{name: "both files", config: "[default]\nendpoint_url = https://config\n", credentials: "[default]\nendpoint_url = https://own\n", want: "https://own"},
 		{name: "ignored in the credentials file", config: "[default]\nendpoint_url = https://own\n", credentials: "[default]\nignore_configured_endpoint_urls = True\n"},
+		{name: "services in both files", config: "[default]\nservices = store\nendpoint_url = https://own\n[services store]\ndynamodb =\n  endpoint_url = https://dynamo\n",
+			credentials: "[services store]\ns3 =\n  endpoint_url = https://other\n", want: "https://own"},
+		{name: "an indented header not closed", config: "[default]\nregion = r\n  [profile a\nendpoint_url = https://SECRET\n", refused: "config:3: a section header without its closing ]"},
 		{name: "a header not closed", config: "[default]\nregion = r\n\n[profile a\nendpoint_url = https://SECRET\n", refused: "config:4: a section header without its closing ]"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -73,6 +82,49 @@ func TestConfiguredEndpointFiles(t *testing.T) {
 	t.Setenv("AWS_CONFIG_FILE", t.TempDir()) // a directory
 	if _, _, err := ConfiguredEndpoint(""); err == nil || !strings.Contains(err.Error(), "AWS_CONFIG_FILE") {
 		t.Fatalf("a file that cannot be read: %v", err)
+	}
+}
+
+// TestParseSharedAsSDK: on files of every form of line, in any order, the
+// endpoint found is the one the SDK's own parser gives.
+func TestParseSharedAsSDK(t *testing.T) {
+	s3test.NoCredentials(t)
+	lines := []string{"[default]", "[profile default]", " [ profile\tdefault ] ; c", "\u00a0[profile other]", "[services store]", "[default] # c", "[]", "[Default]",
+		"services = store", "SERVICES: store", "s3 =", "s3=", "s3 = x", "S3:", "s3.endpoint_url = https://dotted", "dynamodb =",
+		"endpoint_url = https://a", "endpoint_url = \"https://b\" ; c", "endpoint_url=https://c;d", "endpoint_url =", "endpoint_url",
+		"  endpoint_url = https://d", "  endpoint_url = \" https://e \"", "\tendpoint_url = 'https://f' # c", "  Endpoint_URL: https://g",
+		"ignore_configured_endpoint_urls = true", "ignore_configured_endpoint_urls = TRUE # c", "  ignore_configured_endpoint_urls = \" true \"",
+		"  extra", "  # c", "; c", "", "  ", "region = r", "  region = r", "endpoint_url = https://h\r"}
+	name := filepath.Join(t.TempDir(), "config")
+	t.Setenv("AWS_CONFIG_FILE", name)
+	r, found := rand.New(rand.NewPCG(1, 2)), 0
+	for range 20000 {
+		var b strings.Builder
+		b.WriteString("[default]\n")
+		for range 2 + r.IntN(9) {
+			b.WriteString(lines[r.IntN(len(lines))] + "\n")
+		}
+		if err := os.WriteFile(name, []byte(b.String()), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sdk, err := config.LoadSharedConfigProfile(t.Context(), "default", func(o *config.LoadSharedConfigOptions) {
+			o.ConfigFiles, o.CredentialsFiles, o.Logger = []string{name}, []string{}, logging.Nop{}
+		})
+		if err != nil {
+			t.Fatalf("%q: %v", b.String(), err)
+		}
+		want, _, _ := sdk.GetServiceBaseEndpoint(t.Context(), "S3")
+		want = cmp.Or(want, sdk.BaseEndpoint)
+		got, ignored, err := profileEndpoint("")
+		if err != nil || got != want || ignored != aws.ToBool(sdk.IgnoreConfiguredEndpoints) {
+			t.Fatalf("%s\n%q, ignored %v, %v; the SDK's %q, %v", b.String(), got, ignored, err, want, aws.ToBool(sdk.IgnoreConfiguredEndpoints))
+		}
+		if want != "" {
+			found++
+		}
+	}
+	if found < 5000 {
+		t.Fatalf("only %d files gave an endpoint", found)
 	}
 }
 

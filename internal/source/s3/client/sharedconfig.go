@@ -66,13 +66,17 @@ func profileEndpoint(profile string) (endpoint string, ignored bool, err error) 
 	if err != nil {
 		return "", false, err
 	}
-	inConf := conf["profile "+profile]
-	if inConf == nil && strings.EqualFold(profile, config.DefaultSharedConfigProfile) {
+	inConf, ok := conf["profile "+profile]
+	if !ok && strings.EqualFold(profile, config.DefaultSharedConfigProfile) {
 		inConf = conf[profile] // the one profile a config file may name bare
 	}
-	get := func(name string) string { return cmp.Or(cred[profile][name], inConf[name]) }
+	get := func(name string) string { return cmp.Or(cred[profile][name].text, inConf[name].text) }
 	if s := get("services"); s != "" {
-		endpoint = cmp.Or(conf["services "+s]["s3.endpoint_url"], cred["services "+s]["s3.endpoint_url"])
+		services, ok := conf["services "+s]
+		if !ok {
+			services = cred["services "+s] // as the SDK, not the CLI, takes it
+		}
+		endpoint = services["s3"].under["endpoint_url"]
 	}
 	return cmp.Or(endpoint, get("endpoint_url")), strings.EqualFold(get("ignore_configured_endpoint_urls"), "true"), nil
 }
@@ -80,7 +84,7 @@ func profileEndpoint(profile string) (endpoint string, ignored bool, err error) 
 // readShared is the sections of the shared configuration file variable
 // names, else of the one at path; none when it is not there. The default
 // one may also be out of reach (another user's home), as for the SDK.
-func readShared(variable, path string) (map[string]map[string]string, error) {
+func readShared(variable, path string) (map[string]section, error) {
 	named := os.Getenv(variable)
 	path = cmp.Or(named, path)
 	b, err := os.ReadFile(path)
@@ -97,68 +101,95 @@ func readShared(variable, path string) (map[string]map[string]string, error) {
 	return sections, nil
 }
 
-// parseShared reads a shared configuration file's text by the SDK's rules
-// (config/internal/ini): sections by header ("profile a", "services b",
-// "default"), a repeated one going on from the first; names in lower case;
-// an indented line under a name without a value is that name's own setting
-// (s3.endpoint_url); comments are whole lines, or follow a space, but not
-// after such a setting. bad is the first line that opens a section header
-// and does not close it, 0 when there is none.
-func parseShared(text string) (sections map[string]map[string]string, bad int) {
-	const space = " \t"
-	sections = map[string]map[string]string{}
-	var section map[string]string // nil: before any, where settings are dropped
-	var parent string             // the last setting not indented, if it has no value
+// section is a shared configuration section's settings, by name in lower
+// case.
+type section map[string]setting
+
+// setting is a value: its text, or where that is empty the settings indented
+// under it.
+type setting struct {
+	text  string
+	under map[string]string
+}
+
+const lineSpace = " \t"
+
+// parseShared reads a shared configuration file's text as the SDK does
+// (config/internal/ini; TestParseSharedAsSDK compares the two): sections by
+// header ("profile a", "services b", "default"), a repeated one going on from
+// the first; a line that is not indented is a setting; an indented one is a
+// setting under the last one when that has no text, else a setting of the
+// section too, or without a = or : the next line of the last one's text.
+//
+// Unlike the SDK it does not pass over a header that is not closed: bad is
+// the first line that has one, 0 when there is none.
+func parseShared(text string) (sections map[string]section, bad int) {
+	sections = map[string]section{}
+	var in section // nil: before any, where settings are dropped
+	var last string
 	for i, line := range strings.Split(text, "\n") {
 		line = strings.TrimSuffix(line, "\r")
-		trimmed := strings.TrimLeft(line, space)
-		if strings.TrimSpace(line) == "" || trimmed[0] == '#' || trimmed[0] == ';' {
+		start := strings.TrimLeft(line, lineSpace)
+		if strings.TrimSpace(line) == "" || start[0] == '#' || start[0] == ';' {
 			continue
 		}
-		indented := len(trimmed) < len(line)
-		if trimmed[0] == '[' {
-			head := trimmed
-			if c := strings.IndexAny(head, "#;"); c >= 0 {
-				head = head[:c]
-			}
-			head = strings.TrimSpace(head)
-			if strings.HasSuffix(head, "]") {
-				name := strings.TrimSpace(head[1 : len(head)-1])
-				if j := strings.IndexAny(name, space); j > 0 {
-					name = name[:j] + " " + strings.TrimLeft(name[j:], space)
-				}
-				if sections[name] == nil {
-					sections[name] = map[string]string{}
-				}
-				section, parent = sections[name], ""
-				continue
-			}
-			if !indented {
+		head, _, _ := strings.Cut(line, "#")
+		head, _, _ = strings.Cut(head, ";")
+		if head = strings.TrimSpace(head); strings.HasPrefix(head, "[") {
+			if len(head) < 2 || !strings.HasSuffix(head, "]") {
 				return nil, i + 1
 			}
-		}
-		if !indented || parent == "" {
-			for _, c := range []string{" #", " ;", "\t#", "\t;"} {
-				trimmed, _, _ = strings.Cut(trimmed, c)
+			name := strings.TrimSpace(head[1 : len(head)-1])
+			if j := strings.IndexAny(name, lineSpace); j > 0 {
+				name = name[:j] + " " + strings.TrimLeft(name[j:], lineSpace)
 			}
-		}
-		at := strings.IndexAny(trimmed, "=:")
-		if at < 0 || section == nil {
+			if sections[name] == nil {
+				sections[name] = section{}
+			}
+			in, last = sections[name], ""
+			if name == "" {
+				in = nil
+			}
 			continue
 		}
-		name, value := strings.ToLower(strings.TrimSpace(trimmed[:at])), unquoted(strings.TrimSpace(trimmed[at+1:]))
-		switch {
-		case indented && parent != "":
-			section[parent+"."+name] = value
+		if in == nil {
 			continue
-		case value == "":
-			parent = name
-		default:
-			parent = ""
 		}
-		section[name] = value
+		indented := len(start) < len(line)
+		if !indented {
+			start = strings.TrimRight(uncommented(start), lineSpace)
+		}
+		at := strings.IndexAny(start, "=:")
+		if at < 0 {
+			if v := in[last]; indented && v.text != "" {
+				v.text += "\n" + start
+				in[last] = v
+			}
+			continue
+		}
+		name, value := strings.ToLower(strings.TrimSpace(start[:at])), unquoted(strings.TrimSpace(start[at+1:]))
+		if indented {
+			if v, ok := in[last]; ok && v.text == "" {
+				if v.under == nil {
+					v.under = map[string]string{}
+				}
+				v.under[name] = value
+				in[last] = v
+				continue
+			}
+			value = strings.TrimSpace(uncommented(value))
+		}
+		in[name], last = setting{text: value}, name
 	}
 	return sections, 0
+}
+
+// uncommented is s up to a comment, which a space comes before.
+func uncommented(s string) string {
+	for _, c := range []string{" #", " ;", "\t#", "\t;"} {
+		s, _, _ = strings.Cut(s, c)
+	}
+	return s
 }
 
 // unquoted is s without the pair of quotes around it.

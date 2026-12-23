@@ -488,7 +488,7 @@ func shownWord(word string) string {
 // suggests swath list of it; another word the command within two edits.
 func suggestCommand(word string) string {
 	if strings.Contains(word, "://") || isDir(word) {
-		return fmt.Sprintf(" (did you mean %q?)", "swath list "+shellOperand(shownWord(word)))
+		return " (did you mean \"swath list " + shellOperand(shownWord(word)) + "\"?)" // not %q, which would change the shell's quoting
 	}
 	best, dist := "", 3
 	for _, c := range commandWords {

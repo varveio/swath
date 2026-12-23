@@ -68,7 +68,7 @@ func TestTigrisSource(t *testing.T) {
 	if _, _, err := parseList([]string{"t3://user:SECRET@bkt/p", "--endpoint-url", "https://store.example"}, io.Discard, command{}); err == nil || strings.Contains(err.Error(), "SECRET") {
 		t.Fatalf("another endpoint, a credential in the root: %v", err)
 	}
-	for word, want := range map[string]string{"t3://bkt/logs/": "swath list t3://bkt/logs/", "S3://bkt": "swath list s3://bkt", "t3://u:SECRET@bkt": "swath list 't3://[redacted]'", "t3://bkt/my logs": "swath list 't3://bkt/my logs'"} {
+	for word, want := range map[string]string{"t3://bkt/logs/": "swath list t3://bkt/logs/", "S3://bkt": "swath list s3://bkt", "s3://bkt/a'b": `swath list 's3://bkt/a'\''b'"`, "t3://u:SECRET@bkt": "swath list 't3://[redacted]'", "t3://bkt/my logs": "swath list 't3://bkt/my logs'"} {
 		if got := suggestCommand(word); !strings.Contains(got, want) || strings.Contains(got, "SECRET") {
 			t.Errorf("%s: %s, want %s", word, got, want)
 		}

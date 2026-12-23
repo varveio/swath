@@ -483,9 +483,12 @@ func savedInventory(root string, o options) []string {
 	if o.sortBy == sortSize {
 		du += " --sort size"
 	}
-	for _, a := range o.argv {
-		if slices.Contains([]string{"--allocated", "--apparent-size", "--count-links"}, a) {
-			du += " " + a
+	for _, f := range []struct {
+		on   bool
+		name string
+	}{{o.allocated, "allocated"}, {o.apparentSize, "apparent-size"}, {o.countLinks, "count-links"}} {
+		if f.on {
+			du += " --" + f.name
 		}
 	}
 	list := "swath list " + shellOperand(registry.Redact(root))

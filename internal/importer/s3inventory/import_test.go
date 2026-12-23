@@ -35,6 +35,7 @@ import (
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/source/s3/client"
+	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/s3/s3fake"
 	"github.com/varveio/swath/reader"
@@ -994,6 +995,7 @@ func TestS3(t *testing.T) {
 // ignore_configured_endpoint_urls. An endpoint holding a credential is
 // refused unquoted, and Amazon's keys are not sent to Tigris.
 func TestS3Endpoint(t *testing.T) {
+	s3test.NoCredentials(t)
 	var asked atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked.Store(r.URL.Path)
@@ -1010,12 +1012,6 @@ func TestS3Endpoint(t *testing.T) {
 	}
 	t.Setenv("AWS_CONFIG_FILE", conf)
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "none"))
-	t.Setenv("AWS_ACCESS_KEY_ID", "")
-	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
-	t.Setenv("AWS_PROFILE", "")
-	t.Setenv("AWS_ENDPOINT_URL_S3", "")
-	t.Setenv("AWS_ENDPOINT_URL", "")
-	t.Setenv("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "")
 	for _, c := range []struct {
 		name string
 		env  string // AWS_ENDPOINT_URL
