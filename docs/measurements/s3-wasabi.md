@@ -4,10 +4,10 @@ Does Wasabi list a bucket the way AWS does, and does Swath need anything special
 
 ## Listing checks
 
-`swath-s3check run --costly`, built from `10b6a03467c8`, ran all 26 checks: 23 conformed, two deviated and one differed. A second run in `eu-central-1` gave the same outcomes. [The matrix row](../sources/s3-compatible.md#wasabi)
+`swath-s3check run --costly`, built from `d04f47ff57c2`, ran all 26 checks: 23 conformed, two deviated and one differed. Runs of `10b6a03467c8` the same day in `us-east-1` and `eu-central-1` gave the same outcomes. [The matrix row](../sources/s3-compatible.md#wasabi)
 
-- **Folders.** A delimited listing from a start-after inside a folder returned that folder again when keys followed the bound in it. A continuation token did not. Swath sends such requests only where it already drops folders at or below the bound, so its listings were unaffected.
-- **Page size.** `max-keys` over 1,000 was honored: 1,500 returned 1,001 keys of a 1,001-key fixture, and 5,000 returned 5,000 elsewhere. AWS returns at most 1,000. Swath asks for 1,000.
+- **Folders.** A delimited listing from a start-after inside a folder returned that folder again when keys followed the bound in it. A continuation token did not. A delimited versions listing from a key marker did the same. Swath sends such requests only where it already drops folders at or below the bound, so its listings were unaffected.
+- **Page size.** `max-keys` over 1,000 was honored: 1,500 returned 1,001 keys of a 1,001-key fixture, and 200,000 returned all 124,467 keys of a prefix at once. AWS returns at most 1,000. Swath asks for 1,000. Larger pages took 85 to 105 µs a key, against 113 to 195 µs at 1,000, and one page cannot be split among workers.
 
 Differs from AWS: Wasabi stored a key holding NUL.
 
@@ -21,14 +21,15 @@ Without `encoding-type=url`, a control character or U+FFFF came back as U+FFFD i
 
 - Dot, dot-dot and empty segments, a leading slash, both NFC and NFD spellings, and an object beside a folder of its name were stored as distinct keys. A 1,024-byte key was stored and a 1,025-byte key refused (400 `KeyTooLongError`).
 - ETags were MD5s, and S3's composite form for multipart uploads.
-- `If-None-Match: *` and `If-Match` answered as AWS does, on multipart completion too for `If-None-Match`.
+- `If-None-Match: *` and `If-Match` answered as AWS does, on multipart completion too for `If-None-Match`. DELETE with a stale `If-Match` answered 412 and kept the object.
+- A key marker sent without a version id was exclusive. An aborted multipart upload was gone at once.
 - 300 keys were listed right after a PUT, an overwrite and a DELETE. No answer was stale.
-- A bucket in another region answered 301 `PermanentRedirect` to every request tried, naming its region. The signing region did not matter at the right endpoint.
-- A versions page of 1,000 entries took 1.2 to 1.9 s in the bucket with versioning on, and 0.2 to 0.6 s in the one where it had never been on. The time did not grow with depth.
+- A bucket in another region answered 301 `PermanentRedirect` to object and version listings, GET, HEAD, PUT and DELETE, naming its region. The signing region did not matter at the right endpoint.
+- With versioning on, a versions page of 1,000 entries took 1.2 to 2.1 s, whether its keys had one version or three entries. Where versioning had never been on it took 0.15 to 0.6 s. In neither bucket did the time grow with depth, measured to 90% of 25,000 keys and of 120,920.
 
 ## Swath runs
 
-The same build listed 122,455 keys. Wasabi refused none of the generated keys.
+Builds `10b6a03467c8` and `d04f47ff57c2` listed 122,455 to 124,467 keys. Wasabi refused none of the generated keys.
 
 | Run | Result |
 |---|---|
@@ -36,11 +37,14 @@ The same build listed 122,455 keys. Wasabi refused none of the generated keys.
 | all keys, 1, 8, 64 and 256 workers | exact, 9.2, 2.5, 2.3 and 2.5 s |
 | all keys, `--s3-listing tree` | exact, 3.8 s, 3,540 requests |
 | SIGINT and SIGKILL, then `resume`, 1 and 8 workers | every key, in order |
-| dataset written to a Wasabi bucket, 1 and 103 parts | read back identical; a second write to the prefix refused |
+| dataset written to a Wasabi bucket, 1 and 103 parts | its keys identical when read back; a second write to the prefix refused |
+| three such runs killed with SIGKILL, then `resume` | every key, in order |
+| pages of 1 to 7 entries, objects and versions, 1 and 8 workers | exact |
 | `--all-versions` of all keys, 64 workers | exact, 3.0 s |
 | `--all-versions` of 4,554 entries over 1,542 keys, 1, 8 and 64 workers | exact, in order, with 1,153 delete markers and one key of 1,200 entries |
+| `--all-versions` of 100,000 entries over 50,000 keys, 1, 8, 64 and 256 workers | exact, in order, 170.1, 30.2, 7.5 and 6.2 s |
 
-One resume at eight workers had four of its 201 requests throttled and retried. No other run was throttled, and none timed out. boto3's three listing calls returned the same 122,455 keys in the same order. The key sets were the ten test shapes, 1,024-byte keys, the sets that lose keys on Tigris and R2, and three that end a page on a key holding `%` or `+`. The dataset parts were small; Swath's bucket writer separately stored a 24 MiB object as a multipart upload and refused to replace it.
+A few requests were throttled and retried, at most six in a run, and none timed out. boto3's three listing calls returned the same 122,455 keys in the same order. The key sets were the ten test shapes, 1,024-byte keys, the sets that lose keys on Tigris and R2, and four that end a page on a key holding `%`, `+` or a space. Keys holding NUL were exact too, as rows and as a dataset. The dataset parts were small; Swath's bucket writer separately stored a 24 MiB object as a multipart upload and refused to replace it.
 
 ## What Wasabi documents
 

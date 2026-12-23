@@ -219,15 +219,26 @@ WasabiS3/8.1.394-2026-10-30-fdbea752db`) with two scratch buckets, one with vers
 check requests (1,734 PUTs), 7 preflight, 3,476 cleanup, everything deleted. A run against `eu-central-1` started two
 minutes later had the same outcomes and counts. Its expectations would be `key-charset differs`,
 `delimiter-start-after deviates stop`, `max-keys-cap deviates minor`; no file is committed, as no job runs it. The
-published page cites the first run. The same day `swath` of that commit listed 122,455 keys there exactly at 1, 8, 64
-and 256 workers (9.2, 2.5, 2.3 and 2.5 s; 136, 188, 510 and 517 requests), as a folder walk (3,540 requests, 3.8 s)
-and with `--all-versions` at 64 workers (460 requests, 3.0 s), with no retry, throttle or timeout. On a bucket with
-versioning on, 4,554 entries over 1,542 keys (1,153 delete markers, one key of 1,200 entries, 40 keys holding `%`,
-`+`, controls, U+FFFF, NFD or dot segments) matched the version ids the writes returned, in order, at 1, 8 and 64
-workers (13.0, 7.4 and 7.9 s). One resume after SIGKILL at eight workers had 4 of 201 requests throttled and retried;
-its rows were exact. ListObjectVersions pages of 1,000 entries took 1.2 to 1.9 s there and 0.3 to 0.6 s on the
-unversioned bucket, where boto3's 123 pages averaged 0.17 s. Pages of 100 from a `key-marker` at 0, 25, 50 and 90% of
-120,920 keys took 106, 112, 104 and 105 ms, ListObjectsV2 from `start-after` 82, 87, 78 and 76 ms.
+published page cites a third run, in `us-east-1` by `d04f47ff` (0.6.1-0.20261223133741), started 13:38 UTC, whose
+`token-resume` also plants keys holding `%`, `+` and a space: the same outcomes, 1,985 check requests (1,742 PUTs), 7
+preflight, 3,492 cleanup. The same day `swath` of `10b6a034` listed 122,455 keys there exactly at 1, 8, 64 and 256
+workers (9.2, 2.5, 2.3 and 2.5 s; 136, 188, 510 and 517 requests), as a folder walk (3,540 requests, 3.8 s) and with
+`--all-versions` at 64 workers (460 requests, 3.0 s), with no retry, throttle or timeout. On a bucket with versioning
+on, 4,554 entries over 1,542 keys (1,153 delete markers, one key of 1,200 entries, 40 keys holding `%`, `+`, controls,
+U+FFFF, NFD or dot segments) matched the version ids the writes returned, in order, at 1, 8 and 64 workers (13.0, 7.4
+and 7.9 s). One resume after SIGKILL at eight workers had 4 of 201 requests throttled and retried; its rows were
+exact. ListObjectVersions pages of 1,000 entries took 1.2 to 1.9 s there and 0.15 to 0.6 s on the unversioned bucket.
+Pages of 100 from a `key-marker` at 0, 25, 50 and 90% of 120,920 keys took 106, 112, 104 and 105 ms, ListObjectsV2
+from `start-after` 82, 87, 78 and 76 ms.
+
+Later that day `swath` of `d04f47ff` listed a versions history of 100,000 entries on the versioned bucket (25,000 keys
+PUT once, 25,000 PUT twice and deleted) exactly and in order at 1, 8, 64 and 256 workers (170.1, 30.2, 7.5 and 6.2 s;
+111, 151, 231 and 314 requests). One-at-a-time pages of 1,000 entries from a `key-marker` at 0, 25, 50 and 90% took
+1.5 to 2.1 s over the one-version keys and 1.2 to 1.4 s over the others; ListObjectsV2 over the one-version keys 0.14
+to 0.2 s. So versioning, not old versions, is what costs there. ListObjectsV2 pages of 1,000, 2,000, 5,000, 10,000 and
+50,000 keys took, at best of three, 113 to 195, 105, 83 to 100, 88 to 94 and 98 to 106 µs a key. Three runs that wrote
+104 parts to a bucket, killed with SIGKILL after 11, 27 and 61 objects, resumed to the exact 124,467 keys; each left
+one part it could not prove its own (`orphans_unproven`).
 
 ## S3-compatible store conformance (`swath-s3check`, 2026-11-29)
 

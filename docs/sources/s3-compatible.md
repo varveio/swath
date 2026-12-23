@@ -21,7 +21,7 @@ The raw receipts are outside this repository. See the [dated counts and previous
 | AWS S3 | 2026-11-30 18:11 | `0.5.0-rc.1.0.20261130181024-236af7b952b8` | the service | `us-east-1`; two scratch buckets, one with versioning on |
 | Cloudflare R2 | 2026-11-30 18:18 | `0.5.0-rc.1.0.20261130181024-236af7b952b8` | not disclosed | an account endpoint, region `auto`; one bucket (no versioning) |
 | Tigris | 2026-11-30 17:59 | `0.5.0-rc.1.0.20261130174332-ea8aac278523` | not disclosed | `t3.storage.dev`, region `auto`; a scratch bucket, and one with versioning on |
-| Wasabi | 2026-12-23 13:00 | `devel (10b6a03467c8)` | not disclosed; `WasabiS3/8.1.394-2026-10-30-fdbea752db` in its `Server` header | `s3.us-east-1.wasabisys.com`; two scratch buckets, one with versioning on |
+| Wasabi | 2026-12-23 13:38 | `0.6.1-0.20261223133741-d04f47ff57c2` | not disclosed; `WasabiS3/8.1.394-2026-10-30-fdbea752db` in its `Server` header | `s3.us-east-1.wasabisys.com`; two scratch buckets, one with versioning on |
 | MinIO | 2026-11-30 20:16 | `devel (5fa9d1c4bc39)` | `cgr.dev/chainguard/minio@sha256:869ca3178831…` | scratch and versioned buckets |
 | SILO | 2026-12-08 07:52 | `devel (62e49f531ba9)` | `RELEASE.2026-12-07T07-00-00Z`, `pgsty/silo@sha256:03a0c8c46c8d…` | scratch and versioned buckets |
 | SeaweedFS | 2026-12-08 07:51 | `devel (62e49f531ba9)` | 4.57, `chrislusf/seaweedfs@sha256:ac75168c58bd…` | the default filer store; scratch and versioned buckets |
@@ -49,8 +49,9 @@ workflow on `main`, on GitHub's `ubuntu-latest` runners, with the build that wor
 `s3check-local.yml` on 2026-12-08 with commit `62e49f53` (changing only those two image pins; no checker changes),
 verifying upstream fixes for `pgsty/silo#363`, `pgsty/silo#373`, `seaweedfs#13347` and `seaweedfs#13348`.
 TrueNAS ran a build of `main`'s commit `8506a81a` from a Linux host, against a 27.0.0 install in a virtual machine
-on that host under QEMU's software emulation; no workflow reruns it. Wasabi ran a build of `main`'s commit
-`10b6a034` from a Linux host; a second run the same day in `eu-central-1` gave the same outcomes.
+on that host under QEMU's software emulation; no workflow reruns it. Wasabi ran a build of commit
+`d04f47ff` from a Linux host, whose `token-resume` also plants keys holding `%`, `+` and a space; runs of `10b6a034`
+the same day there and in `eu-central-1` gave the same outcomes. The other stores' receipts predate those keys.
 
 <!-- provenance:end -->
 
