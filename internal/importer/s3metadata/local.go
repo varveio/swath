@@ -23,6 +23,7 @@ type metadataJSON struct {
 	Current   *int64 `json:"current-snapshot-id"` // null, -1 or absent: none
 	Snapshots []struct {
 		ID          int64 `json:"snapshot-id"`
+		Parent      int64 `json:"parent-snapshot-id"` // null or absent: none
 		TimestampMS int64 `json:"timestamp-ms"`
 		Summary     struct {
 			Bytes string `json:"total-files-size"`
@@ -103,7 +104,7 @@ func openLocal(dir string) (*table, error) {
 	}
 	for _, s := range m.Snapshots {
 		n, _ := strconv.ParseInt(s.Summary.Bytes, 10, 64) // 0 when not given
-		t.snapshots = append(t.snapshots, snapshot{s.ID, time.UnixMilli(s.TimestampMS).UTC(), n})
+		t.snapshots = append(t.snapshots, snapshot{s.ID, s.Parent, time.UnixMilli(s.TimestampMS).UTC(), n})
 	}
 	// The files' paths in the metadata are where AWS wrote them.
 	scan := fmt.Sprintf("iceberg_scan(%s, version=%s, allow_moved_paths=true", importer.Quote(dir), importer.Quote(strings.TrimSuffix(file, metadataSuffix)))

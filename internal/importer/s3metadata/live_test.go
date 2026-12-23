@@ -123,24 +123,23 @@ func TestResolveRefuses(t *testing.T) {
 	}
 }
 
-// TestLiveSessions: an s3:// SOURCE's snapshot is listed once and every
-// read of its rows is pinned to it, in a session that attaches the table's
-// catalog with the profile's credentials, which are in no SQL; sorting
-// spooled files needs none of that. The duckdb is a script that answers
-// for the extension's catalog functions, which need AWS.
-func TestLiveSessions(t *testing.T) {
+// fakeDuckDB is a duckdb that answers for the extension's catalog
+// functions, which need AWS: a script that prints history (a printf format)
+// for the snapshots and fails the routing pass; it writes each session's
+// credentials and SQL to log.
+func fakeDuckDB(t *testing.T, history string) (bin, log string) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake duckdb is a shell script")
 	}
-	fakeS3(t, http.StatusOK, inventoryConfig("ENABLED", "ACTIVE", ""))
 	dir := t.TempDir()
-	bin, log := filepath.Join(dir, "duckdb"), filepath.Join(dir, "log")
+	bin, log = filepath.Join(dir, "duckdb"), filepath.Join(dir, "log")
 	script := `#!/bin/sh
 if [ "$1" = --version ]; then echo v2.0.0; exit 0; fi
 sql=$(cat)
 printf 'SESSION %s %s [%s]\n%s\n' "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" "$AWS_SESSION_TOKEN" "$sql" >> '` + log + `'
 case "$sql" in
-*iceberg_snapshots*) printf 'id,ms,current,summary\n9007199254740993,1794183803097,true,"{total-files-size=66932}"\n4,1794183803098,false,{}\n';;
+*iceberg_snapshots*) printf '` + history + `';;
 *DESCRIBE*) echo column_name,column_type
 	for c in bucket key sequence_number version_id e_tag storage_class; do echo $c,VARCHAR; done
 	echo is_delete_marker,BOOLEAN; echo size,BIGINT; echo last_modified_date,TIMESTAMP;;
@@ -152,6 +151,16 @@ esac
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	return bin, log
+}
+
+// TestLiveSessions: an s3:// SOURCE's snapshot is listed once and every
+// read of its rows is pinned to it, in a session that attaches the table's
+// catalog with the profile's credentials, which are in no SQL; sorting
+// spooled files needs none of that.
+func TestLiveSessions(t *testing.T) {
+	fakeS3(t, http.StatusOK, inventoryConfig("ENABLED", "ACTIVE", ""))
+	bin, log := fakeDuckDB(t, `id,ms,current,parent,bytes\n9007199254740993,1794183803097,true,0,66932\n4,1794183803098,false,0,0\n`)
 	out, rep, err := importInto(t, Options{Source: "s3://logs", Profile: "p", DuckDB: bin}, openSource)
 	if !errors.Is(err, importer.ErrDuckDB) || !strings.Contains(err.Error(), "the pinned read failed") || dataset.Committed(out) {
 		t.Fatalf("%v; want the read's failure, nothing published", err)
@@ -194,6 +203,26 @@ esac
 		t.Errorf("%d listings of the snapshots and %d reads, want 1 and 3", lists, reads)
 	}
 	clean(t, out)
+}
+
+// TestHistoryRefused: an answer that is not the table's snapshots fails the
+// import, never read as another history or an empty table.
+func TestHistoryRefused(t *testing.T) {
+	for name, history := range map[string]string{
+		"a short record":     `id,ms\n5,1794183803097\n`,
+		"a header alone":     `snapshot_id,ms,current,parent,bytes\n`,
+		"no flag":            `id,ms,current,parent,bytes\n5,1794183803097,main,0,0\n`,
+		"a record cut short": `id,ms,current,parent,bytes\n5,1794183803097\n`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fakeS3(t, http.StatusOK, inventoryConfig("ENABLED", "ACTIVE", ""))
+			bin, _ := fakeDuckDB(t, history)
+			out, _, err := importInto(t, Options{Source: "s3://logs", DuckDB: bin}, openSource)
+			if !errors.Is(err, importer.ErrDuckDB) || !strings.Contains(err.Error(), "the table's snapshots") || dataset.Committed(out) {
+				t.Fatalf("%v; want ErrDuckDB of the table's snapshots", err)
+			}
+		})
+	}
 }
 
 // TestUsage: a command line the kind cannot run is refused before

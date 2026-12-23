@@ -46,7 +46,7 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 		Long:  "Without it, a key's most recent version is its row, and a key whose most recent version is a delete marker has none."})
 	cli.Define(f, cli.Flag{Name: "snapshot", Value: cli.Text(&o.Snapshot), Metavar: "ID",
 		Usage: "the table's snapshot to read (default: the current one)",
-		Long:  "AWS expires a table's snapshots, so an ID an earlier import recorded may be gone; the import then fails."})
+		Long:  "The current one or one it was made from: another is refused, as AWS stages unfinished work beside the table's main branch. AWS expires a table's snapshots, so an ID an earlier import recorded may be gone; the import then fails."})
 	cli.Define(f, cli.Flag{Name: "s3-region", Familiar: []string{"region"}, Value: cli.Text(&o.Region), Metavar: "NAME",
 		Usage: "the region of an s3:// SOURCE's bucket", Long: cli.S3RegionLong})
 	cli.Define(f, cli.Flag{Name: "s3-profile", Familiar: []string{"profile"}, Value: cli.Text(&o.Profile), Metavar: "NAME",

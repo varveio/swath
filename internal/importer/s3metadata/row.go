@@ -73,42 +73,37 @@ func number(at func(*entry) (v *int64, has *bool)) setter {
 	}
 }
 
-// column is a column of the table the import reads: its name, the DuckDB
-// types it may have, whether a table without it is refused, how the staged
-// files hold it (an SQL expression; "" as it is), and how it is set.
+// column is a column of the table the import reads: its name, its DuckDB
+// type, whether a table without it is refused, how the staged files hold it
+// (an SQL expression; "" as it is), and how it is set.
 type column struct {
 	name     string
-	types    []string
+	typ      string
 	required bool
 	staged   string
 	set      setter
 }
 
-var (
-	varchar = []string{"VARCHAR"}
-	boolean = []string{"BOOLEAN"}
-)
-
 // columns are the table's columns the import reads (schema version
 // 3.0.0); any other is dropped.
 var columns = []column{
-	{name: "bucket", types: varchar, required: true, set: func(e *entry, v parquet.Value, _ *sorted.Arena) { e.bucket = v.ByteArray() }},
+	{name: "bucket", typ: "VARCHAR", required: true, set: func(e *entry, v parquet.Value, _ *sorted.Arena) { e.bucket = v.ByteArray() }},
 	// A null key is staged as an empty one, which check refuses.
-	{name: "key", types: varchar, required: true, staged: "coalesce(key, '')", set: text(func(e *entry) *string { return &e.row.Key })},
-	{name: "sequence_number", types: varchar, required: true, set: text(func(e *entry) *string { return &e.row.Data.Sequence })},
-	{name: "version_id", types: varchar, required: true, set: text(func(e *entry) *string { return &e.row.Data.VersionID })},
-	{name: "is_delete_marker", types: boolean, required: true, set: flag(func(e *entry) (*bool, *bool) { return &e.row.Data.DeleteMarker, &e.hasMarker })},
-	{name: "size", types: []string{"BIGINT"}, required: true, set: number(func(e *entry) (*int64, *bool) { return &e.row.Data.Size, &e.row.Data.HasSize })},
-	// A TIMESTAMP without a zone, in UTC: epoch_us reads both types so.
-	{name: "last_modified_date", types: []string{"TIMESTAMP", "TIMESTAMP WITH TIME ZONE"}, required: true, staged: "epoch_us(last_modified_date)",
+	{name: "key", typ: "VARCHAR", required: true, staged: "coalesce(key, '')", set: text(func(e *entry) *string { return &e.row.Key })},
+	{name: "sequence_number", typ: "VARCHAR", required: true, set: text(func(e *entry) *string { return &e.row.Data.Sequence })},
+	{name: "version_id", typ: "VARCHAR", required: true, set: text(func(e *entry) *string { return &e.row.Data.VersionID })},
+	{name: "is_delete_marker", typ: "BOOLEAN", required: true, set: flag(func(e *entry) (*bool, *bool) { return &e.row.Data.DeleteMarker, &e.hasMarker })},
+	{name: "size", typ: "BIGINT", required: true, set: number(func(e *entry) (*int64, *bool) { return &e.row.Data.Size, &e.row.Data.HasSize })},
+	// Without a zone, in UTC.
+	{name: "last_modified_date", typ: "TIMESTAMP", required: true, staged: "epoch_us(last_modified_date)",
 		set: number(func(e *entry) (*int64, *bool) { return &e.row.Data.Mtime, &e.row.Data.HasMtime })},
-	{name: "e_tag", types: varchar, required: true, set: text(func(e *entry) *string { return &e.row.Data.ETag })},
-	{name: "storage_class", types: varchar, required: true, set: text(func(e *entry) *string { return &e.row.Data.StorageClass })},
-	{name: "checksum_algorithm", types: varchar, set: text(func(e *entry) *string { return &e.row.Data.ChecksumAlgorithm })},
-	{name: "is_multipart", types: boolean, set: flag(func(e *entry) (*bool, *bool) { return &e.row.Data.Multipart, &e.row.Data.HasMultipart })},
-	{name: "encryption_status", types: varchar, set: text(func(e *entry) *string { return &e.row.Data.Encryption })},
-	{name: "is_bucket_key_enabled", types: boolean, set: flag(func(e *entry) (*bool, *bool) { return &e.row.Data.BucketKey, &e.row.Data.HasBucketKey })},
-	{name: "kms_key_arn", types: varchar, set: text(func(e *entry) *string { return &e.row.Data.KMSKey })},
+	{name: "e_tag", typ: "VARCHAR", required: true, set: text(func(e *entry) *string { return &e.row.Data.ETag })},
+	{name: "storage_class", typ: "VARCHAR", required: true, set: text(func(e *entry) *string { return &e.row.Data.StorageClass })},
+	{name: "checksum_algorithm", typ: "VARCHAR", set: text(func(e *entry) *string { return &e.row.Data.ChecksumAlgorithm })},
+	{name: "is_multipart", typ: "BOOLEAN", set: flag(func(e *entry) (*bool, *bool) { return &e.row.Data.Multipart, &e.row.Data.HasMultipart })},
+	{name: "encryption_status", typ: "VARCHAR", set: text(func(e *entry) *string { return &e.row.Data.Encryption })},
+	{name: "is_bucket_key_enabled", typ: "BOOLEAN", set: flag(func(e *entry) (*bool, *bool) { return &e.row.Data.BucketKey, &e.row.Data.HasBucketKey })},
+	{name: "kms_key_arn", typ: "VARCHAR", set: text(func(e *entry) *string { return &e.row.Data.KMSKey })},
 }
 
 // extraColumns are the extra output columns, in their order after the
@@ -205,8 +200,8 @@ func match(have []tableColumn) (read []column, dropped []string, err error) {
 			return nil, dropped, fmt.Errorf("the table has no %s column: not an S3 Metadata inventory table this version reads", c.name)
 		case i < 0:
 			continue
-		case !slices.Contains(c.types, have[i].typ):
-			return nil, dropped, fmt.Errorf("the table's %s column is %s, not %s", c.name, have[i].typ, c.types[0])
+		case have[i].typ != c.typ:
+			return nil, dropped, fmt.Errorf("the table's %s column is %s, not %s", c.name, have[i].typ, c.typ)
 		}
 		read = append(read, c)
 	}

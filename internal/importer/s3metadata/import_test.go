@@ -37,7 +37,8 @@ func unpackFixture(t *testing.T) string {
 	return filepath.Join(importertest.Unpack(t, "testdata/versioned.tar.gz"), "versioned")
 }
 
-// The fixture's snapshots.
+// The fixture's snapshots: current was made from previous, of the same
+// rows; noRows and then oneRow are on a branch AWS staged.
 const (
 	noRows   = "8103301477220695074"
 	oneRow   = "6928403151098047216" // of a version with every field null
@@ -64,9 +65,9 @@ func (l listed) String() string {
 }
 
 type expected struct {
-	Bucket      string          `json:"bucket"`
-	Versions    []listed        `json:"versions"`
-	CurrentKeys json.RawMessage `json:"current_keys"`
+	Bucket      string   `json:"bucket"`
+	Versions    []listed `json:"versions"`
+	CurrentKeys []string `json:"current_keys"` // ListObjectsV2's
 }
 
 func readExpected(t *testing.T) expected {
@@ -275,10 +276,12 @@ func TestCurrent(t *testing.T) {
 	}
 	got, _ := scan(t, out, false)
 	same(t, got, currentOf(want.Versions))
+	var keys []string
 	for _, r := range got {
-		if !strings.Contains(string(want.CurrentKeys), string(mustJSON(t, r.Key))) {
-			t.Errorf("key %q is not in ListObjectsV2's keys", r.Key)
-		}
+		keys = append(keys, r.Key)
+	}
+	if !slices.Equal(keys, want.CurrentKeys) {
+		t.Errorf("keys %q, want ListObjectsV2's %q", keys, want.CurrentKeys)
 	}
 	clean(t, out)
 	c := rep.Counts
@@ -314,16 +317,20 @@ func mustJSON(t *testing.T, v any) []byte {
 // one of a single row, which AWS committed without its fields (refused:
 // whether it is a delete marker is not known), the one before the current;
 // an ID the table does not have fails, naming those it has, and never
-// falls back to the current one.
+// falls back to the current one. The fixture's main branch holds one state
+// only, so the table is edited to have the others on it.
 func TestSnapshot(t *testing.T) {
-	bin, fixture := needIceberg(t), unpackFixture(t)
-	for id, rows := range map[string]int64{noRows: 0, previous: 22, current: 22} {
+	bin, all := needIceberg(t), readExpected(t).Versions
+	fixture := edited(t, "", replace(`"snapshot-id":`+previous+`,"timestamp-ms"`, `"parent-snapshot-id":`+oneRow+`,$0`))
+	for id, want := range map[string][]listed{noRows: nil, previous: all, current: all} {
 		out, rep, err := importInto(t, Options{Source: fixture, AllVersions: true, Snapshot: id, DuckDB: bin}, openSource)
 		if err != nil {
 			t.Fatalf("snapshot %s: %v", id, err)
 		}
-		if origin, _ := manifest(t, out); rep.Rows != rows || origin["snapshot_id"] != id || !dataset.Committed(out) {
-			t.Errorf("snapshot %s: %d rows, origin %v; want %d rows", id, rep.Rows, origin, rows)
+		got, _ := scan(t, out, true)
+		same(t, got, want)
+		if origin, _ := manifest(t, out); rep.Rows != int64(len(want)) || origin["snapshot_id"] != id {
+			t.Errorf("snapshot %s: %d rows, origin %v; want %d rows", id, rep.Rows, origin, len(want))
 		}
 	}
 	out, rep, err := importInto(t, Options{Source: fixture, AllVersions: true, Snapshot: oneRow, DuckDB: bin}, openSource)
@@ -336,8 +343,27 @@ func TestSnapshot(t *testing.T) {
 	}
 }
 
+// TestSnapshotOffMain: a snapshot that is not the main branch's current one
+// or an ancestor of it is refused, the branch AWS staged and its root alike,
+// before duckdb reads it.
+func TestSnapshotOffMain(t *testing.T) {
+	bin, fixture := needIceberg(t), unpackFixture(t)
+	for _, id := range []string{noRows, oneRow} {
+		out, rep, err := importInto(t, Options{Source: fixture, AllVersions: true, Snapshot: id, DuckDB: bin}, openSource)
+		if want := "snapshot " + id + " is not on the table's main branch"; err == nil || !strings.Contains(err.Error(), want) ||
+			!strings.Contains(err.Error(), "has 2: "+current+", "+previous) || rep.Snapshot != nil || dataset.Committed(out) {
+			t.Errorf("%v; want %s", err, want)
+		}
+	}
+	// Parents that loop end the walk.
+	loop := &table{current: 1, snapshots: []snapshot{{id: 1, parent: 2}, {id: 2, parent: 1}, {id: 3}}}
+	if _, err := loop.pin(context.Background(), nil, 3); err == nil || !strings.Contains(err.Error(), "not on the table's main branch") {
+		t.Errorf("a loop: %v", err)
+	}
+}
+
 // TestHistory: the snapshots duckdb lists, as the live table's are read,
-// are those the table's metadata file has: IDs, times, sizes, and
+// are those the table's metadata file has: IDs, parents, times, sizes, and
 // the main branch's the current one, though the table has another branch.
 func TestHistory(t *testing.T) {
 	bin := needIceberg(t)

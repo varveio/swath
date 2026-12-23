@@ -37,15 +37,16 @@ SOURCE can also be a local copy of the table's directory, with its `metadata/` a
 `metadata/` with the highest number is read. The table must name its bucket, be an inventory table and have its
 backfill complete, as AWS records in its properties.
 
-The table's current snapshot is resolved once and every read is of that snapshot. `--snapshot ID` reads another
-one the table still has. AWS expires snapshots: one that is gone, or that goes while it is read, fails the
-import, which never reads a later one in its place.
+The table's current snapshot is resolved once and every read is of that snapshot. `--snapshot ID` reads an earlier
+one: one the current snapshot was made from, on the table's `main` branch. AWS stages work on other branches, whose
+snapshots may not hold the whole bucket; the import refuses them. AWS expires snapshots: one that is gone, or that
+goes while it is read, fails the import, which never reads a later one in its place.
 
 ## Credentials and DuckDB
 
 The `duckdb` command line (`--duckdb`) reads and sorts the table, with its `iceberg` extension, and for
-`s3://BUCKET` its `httpfs` and `aws` extensions too. Swath does not install them; the import fails naming the
-one that is missing:
+`s3://BUCKET` its `httpfs` and `aws` extensions too; `s3://BUCKET` needs DuckDB 2.0 or later. Swath does not
+install the extensions; the import fails naming the one that is missing:
 
 <!-- import-extensions:begin -->
 ```sh
@@ -82,7 +83,7 @@ to the table in S3 Tables.
 
 The table is in no order. Its rows are routed into key ranges, from a sample or from a previous dataset's
 `cuts.txt` (`--seed-from`), and each range is sorted with `duckdb` by the key's bytes. The number of ranges is
-chosen from the snapshot's size. The rows are copied to the scratch directory first (`--scratch`).
+chosen from the snapshot's size. `--scratch` holds the rows on their way to the parts, and what `duckdb` spills.
 
 ## Options
 
@@ -120,7 +121,7 @@ chosen from the snapshot's size. The rows are copied to the scratch directory fi
 - <a id="option-snapshot"></a>[`--snapshot ID`](#option-snapshot)\
   the table's snapshot to read (default: the current one)
 
-  AWS expires a table's snapshots, so an ID an earlier import recorded may be gone; the import then fails.
+  The current one or one it was made from: another is refused, as AWS stages unfinished work beside the table's main branch. AWS expires a table's snapshots, so an ID an earlier import recorded may be gone; the import then fails.
 
 ### Output store
 

@@ -251,7 +251,7 @@ func TestSequenceBytes(t *testing.T) {
 func TestMatch(t *testing.T) {
 	var have []tableColumn
 	for _, c := range columns {
-		have = append(have, tableColumn{c.name, c.types[0]})
+		have = append(have, tableColumn{c.name, c.typ})
 	}
 	read, dropped, err := match(append([]tableColumn{{"annotation", "VARCHAR"}}, have...))
 	if err != nil || len(read) != len(columns) || !slices.Equal(dropped, []string{"annotation"}) {
