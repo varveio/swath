@@ -563,3 +563,31 @@ func TestRealTable(t *testing.T) {
 	}
 	t.Logf("%d rows of %d read", rep.Rows, rep.Counts.RowsRead)
 }
+
+// TestNewestMetadata: the highest sequence names the table's metadata; two
+// files of one sequence are refused only when it is the highest.
+func TestNewestMetadata(t *testing.T) {
+	for _, c := range []struct {
+		files []string
+		want  string // "" refused
+	}{
+		{[]string{"00001-a.metadata.json", "00002-b.metadata.json"}, "00002-b.metadata.json"},
+		{[]string{"00001-a.metadata.json", "00001-b.metadata.json", "00002-c.metadata.json"}, "00002-c.metadata.json"},
+		{[]string{"00001-a.metadata.json", "00002-b.metadata.json", "00002-c.metadata.json"}, ""},
+		{[]string{"notes.txt"}, ""},
+	} {
+		dir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, "metadata"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range c.files {
+			if err := os.WriteFile(filepath.Join(dir, "metadata", f), []byte("{}"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := newestMetadata(dir)
+		if (err != nil) != (c.want == "") || got != c.want {
+			t.Errorf("%v: %q, %v; want %q", c.files, got, err, c.want)
+		}
+	}
+}

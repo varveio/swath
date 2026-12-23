@@ -23,3 +23,8 @@ func (a *Arena) Str(b []byte) string {
 	a.buf = append(a.buf, b...)
 	return unsafe.String(&a.buf[at], len(b))
 }
+
+// Copy is s copied into the arena: a string that no longer holds what s viewed.
+func (a *Arena) Copy(s string) string {
+	return a.Str(unsafe.Slice(unsafe.StringData(s), len(s)))
+}

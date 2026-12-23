@@ -66,6 +66,7 @@ type reducer struct {
 	total    *tally // the run's counts are added at its end
 
 	out       sorted.Batch[Object]
+	keep      sorted.Arena // the kept rows' strings (current objects)
 	started   bool
 	key, prev string // the last row's key and sequence number
 	n         Counts
@@ -105,11 +106,24 @@ func (r *reducer) add(rows []Row) error {
 		}
 		row.Data.IsLatest = latest
 		r.n.RowsEmitted++
+		if !r.versions {
+			// A read batch's strings view one arena: a kept row would hold the whole of it,
+			// its key's suppressed versions included, until the part is written.
+			r.own(row)
+		}
 		if err := r.out.Push(*row, r.emit); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// own copies row's strings into the reducer's arena, which holds kept rows only.
+func (r *reducer) own(row *Row) {
+	d := &row.Data
+	for _, s := range []*string{&row.Key, &d.Sequence, &d.VersionID, &d.ETag, &d.StorageClass, &d.ChecksumAlgorithm, &d.Encryption, &d.KMSKey} {
+		*s = r.keep.Copy(*s)
+	}
 }
 
 func (r *reducer) flush() error {

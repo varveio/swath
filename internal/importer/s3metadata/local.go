@@ -47,19 +47,22 @@ func newestMetadata(dir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("SOURCE %s is not an Iceberg table's directory: %w", dir, err)
 	}
-	best, newest := "", int64(-1)
+	best, tie, newest := "", "", int64(-1)
 	for _, e := range entries {
 		m := metadataName.FindStringSubmatch(e.Name())
 		if m == nil {
 			continue
 		}
 		n, _ := strconv.ParseInt(m[1], 10, 64) // at most 18 digits
-		if n == newest {
-			return "", fmt.Errorf("SOURCE %s: %s and %s have one sequence: which is the table's newest metadata is not known", dir, best, e.Name())
+		switch {
+		case n > newest:
+			best, tie, newest = e.Name(), "", n
+		case n == newest:
+			tie = e.Name()
 		}
-		if n > newest {
-			best, newest = e.Name(), n
-		}
+	}
+	if tie != "" { // only at the highest sequence: an older tie decides nothing
+		return "", fmt.Errorf("SOURCE %s: %s and %s have one sequence: which is the table's newest metadata is not known", dir, best, tie)
 	}
 	if best == "" {
 		return "", fmt.Errorf("SOURCE %s is not an Iceberg table's directory: no metadata/NNNNN-UUID%s", dir, metadataSuffix)

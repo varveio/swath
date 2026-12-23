@@ -11,11 +11,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
+
+	seekparquet "github.com/varveio/seekparquet/go"
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/internal/importer/sorted"
+	"github.com/varveio/swath/reader"
 )
 
 // reduceAll reduces batches, given as the reads of a sorted range give
@@ -235,6 +239,10 @@ func TestSequenceBytes(t *testing.T) {
 	if rows[0].LastModified != "2026-01-02T03:04:05Z" {
 		t.Fatalf("time %s", rows[0].LastModified)
 	}
+	// scan truncates to the second; the microseconds are read from the part.
+	if got := lastModifiedMicros(t, out); got != 678901 {
+		t.Fatalf("last_modified holds %d microseconds past the second, want 678901", got)
+	}
 }
 
 // TestMatch: a table is read by its columns' names: one it needs missing,
@@ -300,5 +308,56 @@ func TestSeedFrom(t *testing.T) {
 	}
 	if out, _, err := importInto(t, o, other); err == nil || errors.Is(err, importer.ErrMalformed) || dataset.Committed(out) {
 		t.Fatalf("a seed of another bucket: %v", err)
+	}
+}
+
+// lastModifiedMicros is the microseconds past the second of the first row's
+// last_modified in dir's dataset.
+func lastModifiedMicros(t *testing.T, dir string) int64 {
+	t.Helper()
+	ctx := context.Background()
+	d, err := reader.OpenDir(ctx, dir, seekparquet.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	micros := int64(-1)
+	err = d.SeekParquet().Scan(ctx, seekparquet.Query{Columns: []string{"last_modified"}}, nil, func(b *seekparquet.Batch) error {
+		if micros < 0 && b.Len() > 0 {
+			micros = b.Row(0).Values[0].Int64() % 1_000_000
+		}
+		return nil
+	})
+	if err != nil || micros < 0 {
+		t.Fatalf("no rows: %v", err)
+	}
+	return micros
+}
+
+// TestKeptRowsOwnTheirStrings: for current objects a kept row does not view
+// the batch it was read in, which its key's suppressed versions fill.
+func TestKeptRowsOwnTheirStrings(t *testing.T) {
+	in := []Row{
+		{Key: "k", Data: Object{Sequence: "2", VersionID: "v2", ETag: "e", StorageClass: "STANDARD", HasSize: true}},
+		{Key: "k", Data: Object{Sequence: "1", VersionID: "v1", ETag: "e", StorageClass: "STANDARD", HasSize: true}},
+	}
+	for _, versions := range []bool{false, true} {
+		var got []Row
+		var total tally
+		r := &reducer{versions: versions, total: &total, emit: func(rows []Row) error {
+			got = append(got, rows...)
+			return nil
+		}}
+		if err := errors.Join(r.add(slices.Clone(in)), r.flush()); err != nil {
+			t.Fatal(err)
+		}
+		views := unsafe.StringData(got[0].Key) == unsafe.StringData(in[0].Key) ||
+			unsafe.StringData(got[0].Data.VersionID) == unsafe.StringData(in[0].Data.VersionID)
+		if got[0].Key != "k" || got[0].Data.VersionID != "v2" || got[0].Data.ETag != "e" {
+			t.Fatalf("versions=%v: row %+v", versions, got[0])
+		}
+		if views != versions { // with versions every row is kept: the batch is all theirs
+			t.Errorf("versions=%v: the kept row views its read batch: %v", versions, views)
+		}
 	}
 }
