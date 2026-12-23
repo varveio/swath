@@ -146,7 +146,7 @@ _swath() {
     import) COMPREPLY=($(compgen -W 's3-inventory s3-metadata gcs-insights' -- "$cur"));;
     completion) COMPREPLY=($(compgen -W 'bash zsh fish' -- "$cur"));;
     'list'|'du'|'diag list'|'diag count')
-        COMPREPLY=($(compgen -W 'az:// gs:// s3:// vercel://' -- "$cur") $(compgen -f -- "$cur"))
+        COMPREPLY=($(compgen -W 'az:// b2:// gs:// r2:// s3:// t3:// tigris:// vercel://' -- "$cur") $(compgen -f -- "$cur"))
         compopt -o filenames 2>/dev/null
         [[ ${#COMPREPLY[@]} -eq 1 && ${COMPREPLY[0]} == *:// ]] && compopt -o nospace 2>/dev/null;;
     'import s3-inventory'|'import s3-metadata')

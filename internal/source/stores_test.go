@@ -24,3 +24,54 @@ func TestBackblaze(t *testing.T) {
 		}
 	}
 }
+
+func TestTigris(t *testing.T) {
+	for ep, want := range map[string]bool{
+		TigrisEndpoint:                       true,
+		"https://T3.storage.dev./":           true,
+		"https://bucket.t3.storage.dev":      true,
+		"https://fly.storage.tigris.dev":     true,
+		"":                                   false,
+		"https://nott3.storage.dev":          false,
+		"https://t3.storage.dev.example.com": false,
+		"https://s3.amazonaws.com":           false,
+	} {
+		if got := Tigris(ep); got != want {
+			t.Errorf("%q: %v, want %v", ep, got, want)
+		}
+	}
+}
+
+func TestBackblazeRegion(t *testing.T) {
+	for ep, want := range map[string]string{
+		"https://s3.us-east-005.backblazeb2.com":            "us-east-005",
+		"https://bucket.s3.eu-central-003.backblazeb2.com/": "eu-central-003",
+		"https://f005.backblazeb2.com":                      "",
+		"https://s3.us-east-005.example.com":                "",
+		"https://s3.us-east-1.amazonaws.com":                "",
+		"":                                                  "",
+	} {
+		if got := BackblazeRegion(ep); got != want {
+			t.Errorf("%q: %q, want %q", ep, got, want)
+		}
+	}
+	for region, want := range map[string]string{
+		"us-east-005": "https://s3.us-east-005.backblazeb2.com",
+		"us-east-1":   "", "x@evil.example/us-east-005": "", "": "",
+	} {
+		if got := BackblazeEndpoint(region); got != want {
+			t.Errorf("%q: %q, want %q", region, got, want)
+		}
+	}
+}
+
+func TestCloudflareR2Endpoint(t *testing.T) {
+	const id = "0123456789abcdef0123456789abcdef"
+	for account, want := range map[string]string{
+		id: "https://" + id + ".r2.cloudflarestorage.com", id + "/": "", "evil.example/" + id: "", "my-account": "", "": "",
+	} {
+		if got := CloudflareR2Endpoint(account); got != want {
+			t.Errorf("%q: %q, want %q", account, got, want)
+		}
+	}
+}

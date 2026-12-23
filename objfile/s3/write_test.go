@@ -495,6 +495,44 @@ func TestAbortLatePart(t *testing.T) {
 	}
 }
 
+// TestAbortGoneNoSuchKey: a store that answers NoSuchKey, not NoSuchUpload,
+// for the parts of an upload that is gone (Ceph RGW) confirms the abort; an
+// upload that stays listed there is still unconfirmed.
+func TestAbortGoneNoSuchKey(t *testing.T) {
+	x := newFixture(t, false, nil, s3.WriteOptions{})
+	x.f.GonePartsNoKey = true
+	u, _ := x.w.NewWriter(context.Background(), "obj", objfile.CreateOnly)
+	_, _ = u.Write(objfiletest.Data(3*part, 1))
+	if err := u.Abort(); err != nil || len(x.f.Uploads()) != 0 || x.f.Count(s3fake.OpAbort) != 1 {
+		t.Fatalf("abort: %v, uploads %v, %d abort requests", err, x.f.Uploads(), x.f.Count(s3fake.OpAbort))
+	}
+	x.f.LateParts = 100
+	u, _ = x.w.NewWriter(context.Background(), "obj2", objfile.CreateOnly)
+	_, _ = u.Write(objfiletest.Data(3*part, 1))
+	if err := u.Abort(); !errors.Is(err, s3.ErrAbortUnconfirmed) || len(x.f.Uploads()) != 1 {
+		t.Fatalf("an upload still listed: %v, uploads %v", err, x.f.Uploads())
+	}
+	// A code says so only as a 404: a refusal that carries it does not.
+	for _, code := range []string{"NoSuchKey", "NoSuchUpload"} {
+		x = newFixture(t, false, func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && r.URL.Query().Has("uploadId") {
+					w.WriteHeader(http.StatusForbidden)
+					io.WriteString(w, "<Error><Code>"+code+"</Code></Error>")
+					return
+				}
+				next.ServeHTTP(w, r)
+			})
+		}, s3.WriteOptions{})
+		x.f.LateParts = 100
+		u, _ = x.w.NewWriter(context.Background(), "obj3", objfile.CreateOnly)
+		_, _ = u.Write(objfiletest.Data(3*part, 1))
+		if err := u.Abort(); !errors.Is(err, s3.ErrAbortUnconfirmed) || len(x.f.Uploads()) != 1 {
+			t.Fatalf("a ListParts refused with %s: %v, uploads %v", code, err, x.f.Uploads())
+		}
+	}
+}
+
 // TestCompletionUnresolved: a completion whose outcome is unknown is
 // objfile.ErrUnresolved, never a clean failure: its answer lost after it
 // took effect (the retry then meets NoSuchUpload, and the object exists),

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path"
@@ -21,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,6 +34,8 @@ import (
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/source/s3/client"
+	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/s3/s3fake"
 	"github.com/varveio/swath/reader"
@@ -949,6 +953,61 @@ func TestS3(t *testing.T) {
 	o.Remote.Location, o.Out = "s3://out/ds2", "s3://out/ds2"
 	if _, err := Run(context.Background(), o); err == nil {
 		t.Fatal("a corrupt staged file was imported")
+	}
+}
+
+// TestS3Endpoint: an s3:// SOURCE is read where a listing with the same AWS
+// settings would list it: at the endpoint variables' endpoint or the
+// profile's, path-style, --endpoint-url before them, and neither with
+// ignore_configured_endpoint_urls. An endpoint holding a credential is
+// refused unquoted, and Amazon's keys are not sent to Tigris.
+func TestS3Endpoint(t *testing.T) {
+	s3test.NoCredentials(t)
+	var asked atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Store(r.URL.Path)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+	conf := filepath.Join(t.TempDir(), "config")
+	const keys = "aws_access_key_id = AKIAIOSFODNN7EXAMPLE\naws_secret_access_key = test\n"
+	if err := os.WriteFile(conf, []byte("[profile at]\n"+keys+"endpoint_url = "+srv.URL+"/profile\n"+
+		"[profile secret]\nendpoint_url = https://user:hunter2@store.example\n"+
+		"[profile tigris]\n"+keys+"endpoint_url = https://t3.storage.dev\n"+
+		"[profile off]\nignore_configured_endpoint_urls = true\nendpoint_url = "+srv.URL+"/profile\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AWS_CONFIG_FILE", conf)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "none"))
+	for _, c := range []struct {
+		name string
+		env  string // AWS_ENDPOINT_URL
+		o    SourceOptions
+		path string // asked of the server
+		err  string
+	}{
+		{name: "the flag", env: srv.URL + "/env", o: SourceOptions{Endpoint: srv.URL + "/flag", Profile: "at"}, path: "/flag/inv/m/manifest.json"},
+		{name: "the variable", env: srv.URL + "/env", o: SourceOptions{Profile: "at"}, path: "/env/inv/m/manifest.json"},
+		{name: "the profile's", o: SourceOptions{Profile: "at"}, path: "/profile/inv/m/manifest.json"},
+		{name: "a credential in it", o: SourceOptions{Profile: "secret"}, err: "endpoint"},
+		{name: "a credential in the flag's", o: SourceOptions{Endpoint: "https://user:hunter2@store.example"}, err: "endpoint"},
+		{name: "Amazon's keys at Tigris", o: SourceOptions{Profile: "tigris"}, err: "Amazon's keys, so they were not sent to Tigris"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("AWS_ENDPOINT_URL", c.env)
+			asked.Store("")
+			_, _, err := load(t.Context(), "s3://inv/m/", c.o)
+			if err == nil || !strings.Contains(err.Error(), c.err) || strings.Contains(err.Error(), "hunter2") {
+				t.Fatalf("%v, want %q", err, c.err)
+			}
+			if got := asked.Load(); got != c.path {
+				t.Fatalf("asked for %q, want %q", got, c.path)
+			}
+		})
+	}
+	t.Setenv("AWS_ENDPOINT_URL", srv.URL+"/env")
+	if e, from, err := client.ConfiguredEndpoint(t.Context(), "off"); e != "" || err != nil {
+		t.Fatalf("ignored: %q from %s, %v", e, from, err)
 	}
 }
 

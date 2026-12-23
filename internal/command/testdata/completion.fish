@@ -115,7 +115,7 @@ complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l azure
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count" "resume" "import gcs-insights"' -l gcs-credentials-file -r -F -d 'a service-account or authorized-user JSON file (default: ADC)'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l gcs-billing-project -x -d 'bill a requester-pays bucket\'s requests to this project'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count" "import s3-inventory" "import s3-metadata"' -l s3-region -x -d 'the bucket\'s region'
-complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count" "resume" "import s3-inventory" "import s3-metadata"' -l s3-profile -x -d 'the shared config profile to take credentials and region from'
+complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count" "resume" "import s3-inventory" "import s3-metadata"' -l s3-profile -x -d 'the shared config profile: its credentials, region and endpoint'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l s3-requester-pays -d 'accept the request charges of a requester-pays bucket'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l s3-path-style -d 'address the bucket in the path (default with --endpoint-url)'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l no-s3-path-style -d 'address the bucket in the host name, also with --endpoint-url'
@@ -166,13 +166,13 @@ complete -c swath -n '__swath_cmd "import gcs-insights"' -l bucket -x -d 'the bu
 complete -c swath -n '__swath_cmd "import gcs-insights"' -l location -x -d 'the dataset\'s BigQuery location (default: BigQuery finds it)'
 complete -c swath -n '__swath_cmd "import gcs-insights"' -l max-bytes-billed -x -d 'fail rather than have BigQuery bill more bytes than this'
 
-complete -c swath -n '__swath_cmd "list"' -a 'az:// gs:// s3:// vercel://'
+complete -c swath -n '__swath_cmd "list"' -a 'az:// b2:// gs:// r2:// s3:// t3:// tigris:// vercel://'
 complete -c swath -n '__swath_cmd "list"' -F
-complete -c swath -n '__swath_cmd "du"' -a 'az:// gs:// s3:// vercel://'
+complete -c swath -n '__swath_cmd "du"' -a 'az:// b2:// gs:// r2:// s3:// t3:// tigris:// vercel://'
 complete -c swath -n '__swath_cmd "du"' -F
-complete -c swath -n '__swath_cmd "diag list"' -a 'az:// gs:// s3:// vercel://'
+complete -c swath -n '__swath_cmd "diag list"' -a 'az:// b2:// gs:// r2:// s3:// t3:// tigris:// vercel://'
 complete -c swath -n '__swath_cmd "diag list"' -F
-complete -c swath -n '__swath_cmd "diag count"' -a 'az:// gs:// s3:// vercel://'
+complete -c swath -n '__swath_cmd "diag count"' -a 'az:// b2:// gs:// r2:// s3:// t3:// tigris:// vercel://'
 complete -c swath -n '__swath_cmd "diag count"' -F
 complete -c swath -n '__swath_cmd "resume"' -a '(__fish_complete_directories)'
 complete -c swath -n '__swath_cmd "show"' -a '(__fish_complete_directories)'
