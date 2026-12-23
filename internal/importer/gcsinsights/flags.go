@@ -1,0 +1,72 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package gcsinsights
+
+import (
+	"context"
+	"strconv"
+
+	"github.com/spf13/pflag"
+
+	"github.com/varveio/swath/internal/cli"
+	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/textout"
+	"github.com/varveio/swath/reader"
+)
+
+// Name is the kind's command word and the origin kind its datasets record.
+const Name = reader.OriginGCSInsights
+
+// Kind is swath import gcs-insights.
+var Kind = importer.Kind{
+	Name:    Name,
+	Summary: "a bucket in a GCS Storage Insights dataset (experimental)",
+	Schemes: []string{"bq"},
+	Help: importer.Help{
+		Operand: "SOURCE",
+		Group:   "GCS Storage Insights",
+		About:   "Convert one bucket's rows of a Google Cloud Storage Insights dataset into a sorted Parquet dataset of the bucket, as a listing writes it, without listing the bucket. Experimental. SOURCE is bq://PROJECT.DATASET, the linked BigQuery dataset; OUT a dataset directory or a bucket prefix.",
+		Detail: "The dataset's latest snapshot, usually one to two days old, becomes the bucket's live objects (gcs-objects/v1), or live and noncurrent generations with --all-versions (gcs-generations/v1), " +
+			"with the dataset's own fields (encryption, holds, retention) as extra columns. Soft-deleted objects are left out. " +
+			"BigQuery sorts the rows and bills the bytes its queries scan, to --billing-project; --max-bytes-billed caps them. " +
+			"The manifest records the snapshot, not a listing time.",
+		Prefix: "A name prefix (logs/): the dataset holds the names that start with it, and the manifest records it as the scope. Do not count on it to lower what BigQuery bills.",
+		Examples: []string{
+			"swath import gcs-insights bq://my-project.my_insights --bucket logs -o logs-inventory",
+			"swath import gcs-insights bq://my-project.my_insights --bucket logs -o logs-versions --all-versions --report import.json",
+		},
+	},
+	Define: define,
+}
+
+func define(f *pflag.FlagSet) importer.RunFunc {
+	var o Options
+	cli.Define(f, cli.Flag{Name: "bucket", Value: cli.Text(&o.Bucket), Metavar: "NAME",
+		Usage: "the bucket to import (required)",
+		Long:  "Its name alone, without gs://. A Storage Insights dataset can cover many buckets; a Swath dataset holds one."})
+	cli.Define(f, cli.Flag{Name: "all-versions", Value: cli.Switch(&o.AllVersions),
+		Usage: "live and noncurrent generations (gcs-generations/v1), not the live objects",
+		Long:  "Soft-deleted generations are left out with it too."})
+	cli.Define(f, cli.Flag{Name: "billing-project", Value: cli.Text(&o.BillingProject), Metavar: "NAME",
+		Usage: "run the BigQuery jobs in this project, which pays (default: SOURCE's)"})
+	cli.Define(f, cli.Flag{Name: "max-bytes-billed", Value: importer.Size(&o.MaxBytesBilled), Metavar: "SIZE", Default: strconv.Itoa(DefaultMaxBytesBilled>>30) + "GiB",
+		Usage: "fail rather than have BigQuery bill more bytes than this",
+		Long:  "It caps the import's queries together. BigQuery refuses a query whose estimate passes it before running it."})
+	cli.Define(f, cli.Flag{Name: "location", Value: cli.Text(&o.Location), Metavar: "NAME",
+		Usage: "the dataset's BigQuery location (default: BigQuery finds it)"})
+	cli.Define(f, cli.Flag{Name: "gcs-credentials-file", Familiar: []string{"gcs-credentials"}, Value: cli.Text(&o.CredentialsFile), Metavar: "FILE",
+		Usage: "a service-account or authorized-user JSON file (default: ADC)", Long: "Without it, Application Default Credentials."})
+	cli.Define(f, cli.Flag{Name: "endpoint-url", Familiar: []string{"endpoint"}, Shown: cli.ShownURL, Value: cli.Text(&o.Endpoint), Metavar: "URL",
+		Usage: "the BigQuery API's base URL, in place of Google's", Long: "Such as a private endpoint's: https://HOST/bigquery/v2/. It is sent the credentials' token."})
+	return func(ctx context.Context, source string, c importer.Common) (importer.Report, error) {
+		o.Source, o.Common = source, c
+		return Run(ctx, o)
+	}
+}
+
+// Summary is the closing line's account, with the snapshot imported.
+func (r *Report) Summary() importer.Summary {
+	return importer.Summary{Rows: r.Rows, Parts: r.Parts, ParquetBytes: r.ParquetBytes, WallMs: r.Timings.WallMs,
+		Note: "snapshot of " + r.SnapshotTime + ", " + textout.Size(r.BytesBilled) + " billed"}
+}
