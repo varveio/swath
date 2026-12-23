@@ -190,34 +190,32 @@ func b2Restarts(b2 bool, endpoint string) bool { return b2 && !source.Cloudflare
 
 // b2List is one page of a listing, its continuation one that B2 takes. A
 // restart (b2Restart) lists from the longest start-after below its key and
-// drops the entries up to the key, which the listing already has. A page
-// with nothing past the key would come again, so the listing stops there.
+// drops the entries up to the key, which the listing already has. B2 said
+// that more follow the key, so a page with none past it stops the listing,
+// also one marked final: a delimited listing whose start-after is its prefix
+// is answered with an empty one, whatever follows (measured 2026-12-23).
 func b2List(ctx context.Context, c API, in client.ListInput) (out *client.Page, restarted bool, err error) {
 	key, restart := strings.CutPrefix(in.ContinuationToken, b2Restart)
 	if restart {
 		in.ContinuationToken, in.StartAfter = "", b2Start(key)
-		// From a start-after at the prefix B2 answers a delimited listing
-		// with an empty page marked final, though keys follow (measured
-		// 2026-12-23).
-		if len(in.StartAfter) <= len(in.Prefix) {
-			in.StartAfter = ""
-		}
 	}
 	if out, err = c.ListObjectsV2(ctx, &in); err != nil {
 		return nil, false, err
 	}
 	last := lastEntry(out)
 	if restart {
+		// Checked here, before an entry of another prefix is dropped.
+		if err := inPrefix(in.Prefix, out.Contents, func(o *client.Object) string { return o.Key }, out.CommonPrefixes); err != nil {
+			return nil, false, err
+		}
+		if last <= key {
+			return nil, false, fmt.Errorf("%w: Backblaze B2 cannot continue after %q, a name over %d bytes: a page from just before it shows nothing past it",
+				objhttp.ErrInvalidPage, key, b2MaxBound)
+		}
 		out.Contents = slices.DeleteFunc(out.Contents, func(o client.Object) bool { return o.Key <= key })
 		out.CommonPrefixes = slices.DeleteFunc(out.CommonPrefixes, func(cp string) bool { return cp <= key })
 	}
-	switch {
-	case !out.IsTruncated || out.NextContinuationToken == "": // truncated without a token: the caller's to refuse
-		return out, false, nil
-	case restart && last <= key:
-		return nil, false, fmt.Errorf("%w: Backblaze B2 cannot continue after %q, a name over %d bytes; larger pages may get past it",
-			objhttp.ErrInvalidPage, key, b2MaxBound)
-	case len(last) <= b2MaxBound:
+	if !out.IsTruncated || out.NextContinuationToken == "" || len(last) <= b2MaxBound { // truncated without a token: the caller's to refuse
 		return out, false, nil
 	}
 	out.NextContinuationToken = b2Restart + last
