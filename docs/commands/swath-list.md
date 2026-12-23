@@ -165,6 +165,11 @@ and its own credentials. See
 
   Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS).
 
+- <a id="option-s3-credentials-file"></a>[`--s3-credentials-file FILE`](#option-s3-credentials-file)\
+  read this shared credentials file in place of \~/.aws/credentials
+
+  Default: AWS_SHARED_CREDENTIALS_FILE, else \~/.aws/credentials. Credentials in the environment still come first, unless --s3-profile names a profile.
+
 - <a id="option-s3-requester-pays"></a>[`--s3-requester-pays`](#option-s3-requester-pays)\
   accept the request charges of a requester-pays bucket
 

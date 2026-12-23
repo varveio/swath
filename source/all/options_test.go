@@ -23,7 +23,7 @@ func TestCABundle(t *testing.T) {
 	s3test.NoCredentials(t)
 	t.Setenv("BLOB_READ_WRITE_TOKEN", "vercel_blob_rw_parity_secret")
 	for _, address := range []string{"s3://b", "gs://b", "az://account/b", "vercel://store_parity"} {
-		opts := source.Options{Region: "us-east-1", Anonymous: true}
+		opts := source.Options{Anonymous: true, S3: source.S3Options{Region: "us-east-1"}}
 		src, err := source.Open(t.Context(), address, opts)
 		if err != nil {
 			t.Errorf("%s without a bundle: %v", address, err)
@@ -42,7 +42,7 @@ func TestCABundle(t *testing.T) {
 	}
 }
 
-// TestS3AWSEndpoints: S3FIPS and S3DualStack choose among AWS's endpoints,
+// TestS3AWSEndpoints: S3.FIPS and S3.DualStack choose among AWS's endpoints,
 // whatever the environment says, and are refused beside another endpoint.
 func TestS3AWSEndpoints(t *testing.T) {
 	s3test.NoCredentials(t)
@@ -57,7 +57,7 @@ func TestS3AWSEndpoints(t *testing.T) {
 		{false, true, "archive.s3.dualstack.us-west-2.amazonaws.com"},
 		{true, true, "archive.s3-fips.dualstack.us-west-2.amazonaws.com"},
 	} {
-		opts := source.Options{Region: "us-west-2", Anonymous: true, S3FIPS: tc.fips, S3DualStack: tc.dualStack}
+		opts := source.Options{Anonymous: true, S3: source.S3Options{Region: "us-west-2", FIPS: tc.fips, DualStack: tc.dualStack}}
 		u, err := source.RequestURL(t.Context(), "s3://archive", opts)
 		if err != nil || u.Host != tc.want {
 			t.Errorf("fips %t, dual-stack %t: %v, %v; want %s", tc.fips, tc.dualStack, u, err, tc.want)

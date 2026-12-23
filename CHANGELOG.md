@@ -9,10 +9,12 @@ Notable changes per release. The human summary of the current release is in the
 
 - `command.ListOptions.Connection` (experimental) takes the `source.Options` a program gives `source.Open`, so that one
   value reaches the same store in a live read and in a listing. A listing that could not keep to it is refused
-  (`command.ErrUsage`): beside a field that says the same thing, with an S3 `CredentialsFile`, and for S3 without an
-  `Endpoint` while `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` is set, which a listing reads and `source.Open` does not.
-- `source.Options` gains what only listings had: `S3RequesterPays`, `S3FIPS`, `S3DualStack`, `AzureAssumeFlat` and
-  `CABundle`, each also in its provider's own `Options`.
+  (`command.ErrUsage`), as for S3 without an `Endpoint` while `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` is set, which
+  a listing reads and `source.Open` does not.
+- `source.Options` gains what only listings had: a requester-pays, FIPS or dual-stack S3 bucket, an Azure account taken
+  for flat, and `CABundle`, each also in its provider's own `Options`.
+- `--s3-credentials-file FILE` (`swath list`, `du` and `resume`) reads another shared credentials file, as
+  `source.Open` could.
 - `refresh.ReadPatch` and `refresh.ApplyPatch` (experimental) make the snapshot `refresh.Prepare` makes in two halves, for a
   source read on another machine than the one that keeps the listing: `ReadPatch` lists the prefix against the base
   snapshot's manifest, writes the parts of its rows into a directory of its own, and returns a `Patch` that encodes as
@@ -38,6 +40,16 @@ Notable changes per release. The human summary of the current release is in the
   listing the bucket: the current objects, or with `--all-versions` every version and delete marker, sorted by key,
   and, when it can, a `cuts.txt` that `swath list --seed-from` takes. The manifest records the report under `origin` and no
   listing time (#789).
+
+### Changed
+
+- `source.Options` (experimental) groups what one provider alone reads: `Region`, `PathStyle`, `Profile`, S3's
+  `CredentialsFile` and `S3Compat` are now `S3.Region`, `S3.PathStyle`, `S3.Profile`, `S3.CredentialsFile` and
+  `S3.Compat`; GCS's `CredentialsFile` and `UserProject` are in `GCS`; `AzureRefuseHNS` is `Azure.RefuseHNS`.
+- `command.ListOptions` (experimental) no longer has the fields `Connection` replaces: `Anonymous`, `EndpointURL`
+  (`Endpoint`), `CABundle`, `RequestRate`, `AzureAssumeFlat`, `AzureRefuseHNS`, `GCSCredentialsFile`,
+  `GCSBillingProject` (`GCS.UserProject`), `S3Region`, `S3Profile`, `S3RequesterPays`, `S3PathStyle`, `S3FIPS`,
+  `S3DualStack` and `S3Compat`. A `Connection` with an S3 endpoint sets `S3.PathStyle` itself: it is not on by default.
 
 ### Fixed
 

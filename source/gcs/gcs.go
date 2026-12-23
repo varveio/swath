@@ -99,9 +99,9 @@ func init() {
 	live.Register("gs", live.Provider{Open: func(ctx context.Context, bucket string, o live.Options) (*live.Source, error) {
 		s, err := Open(ctx, bucket, Options{
 			Endpoint:        o.Endpoint,
-			CredentialsFile: o.CredentialsFile,
+			CredentialsFile: o.GCS.CredentialsFile,
 			Anonymous:       o.Anonymous,
-			UserProject:     o.UserProject,
+			UserProject:     o.GCS.UserProject,
 			MaxRequests:     o.MaxRequests,
 			RequestRate:     o.RequestRate,
 			CABundle:        o.CABundle,

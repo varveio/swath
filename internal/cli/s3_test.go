@@ -165,7 +165,7 @@ func TestS3NoEffectRefused(t *testing.T) {
 func TestS3AnonymousCredentialConflicts(t *testing.T) {
 	s3test.NoCredentials(t)
 	clearEndpointEnv(t)
-	for _, flag := range []string{"--s3-profile=work", "--s3-bearer-token-command=true"} {
+	for _, flag := range []string{"--s3-profile=work", "--s3-credentials-file=f", "--s3-bearer-token-command=true"} {
 		name, _, _ := strings.Cut(flag, "=")
 		o, err := openS3Args(t, nil, "--anonymous", flag)
 		if o != nil || !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), "--anonymous excludes "+name) {
@@ -266,6 +266,7 @@ func TestS3BearerFlagConflicts(t *testing.T) {
 	}{
 		{[]string{"--s3-bearer-token-refresh-interval=1m"}, "--s3-bearer-token-refresh-interval requires --s3-bearer-token-command"},
 		{[]string{"--s3-bearer-token-command=unused", "--s3-profile=work"}, "--s3-bearer-token-command excludes --s3-profile"},
+		{[]string{"--s3-bearer-token-command=unused", "--s3-credentials-file=f"}, "--s3-bearer-token-command excludes --s3-credentials-file"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			opened, err := openS3Args(t, nil, tc.args...)

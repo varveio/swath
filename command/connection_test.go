@@ -8,11 +8,13 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/varveio/swath/internal/command"
@@ -29,70 +31,111 @@ func noEndpoint(t *testing.T) {
 	}
 }
 
+// eachOption calls do with every option of source.Options set alone, by
+// name ("Endpoint", "S3.Region").
+func eachOption(do func(name string, opts live.Options)) {
+	value := map[reflect.Kind]any{reflect.String: "v", reflect.Bool: true, reflect.Int: 7, reflect.Float64: 2.5}
+	var walk func(path []int, name string, ty reflect.Type)
+	walk = func(path []int, name string, ty reflect.Type) {
+		for i := range ty.NumField() {
+			f, at := ty.Field(i), append(slices.Clone(path), i)
+			if f.Type.Kind() == reflect.Struct {
+				walk(at, name+f.Name+".", f.Type)
+				continue
+			}
+			var opts live.Options
+			reflect.ValueOf(&opts).Elem().FieldByIndex(at).Set(reflect.ValueOf(value[f.Type.Kind()]))
+			do(name+f.Name, opts)
+		}
+	}
+	walk(nil, "", reflect.TypeFor[live.Options]())
+}
+
+// connectionFlags are the swath list flags Connection gives.
+func connectionFlags(t *testing.T) []string {
+	noEndpoint(t)
+	var flags []string
+	eachOption(func(name string, opts live.Options) {
+		for _, scheme := range []string{"s3", "gs", "az", "vercel"} {
+			args, err := connectionArgs(&ListOptions{Source: scheme + "://b/p", Connection: &opts})
+			if err != nil {
+				t.Errorf("%s, %s: %v", scheme, name, err)
+			}
+			for _, a := range args {
+				flag, _, _ := strings.Cut(strings.TrimPrefix(a, "--"), "=")
+				flags = append(flags, flag)
+			}
+		}
+	})
+	return flags
+}
+
 // TestConnectionArgs: each option of source.Options, set alone, reaches a
 // listing of every scheme that reads it as the flag here, and changes
 // nothing for the others. An option source.Options gains fails here until
 // this table says which schemes read it.
 func TestConnectionArgs(t *testing.T) {
 	noEndpoint(t)
-	value := map[string]any{"string": "v", "bool": true, "int": 7, "float64": 2.5}
 	reads := map[string]map[string]string{
-		"Region":          {"s3": "--s3-region=v"},
-		"Endpoint":        {"s3": "--endpoint-url=v", "gs": "--endpoint-url=v", "az": "--endpoint-url=v"},
-		"PathStyle":       {"s3": "--s3-path-style"},
-		"Profile":         {"s3": "--s3-profile=v"},
-		"CredentialsFile": {"s3": "refused", "gs": "--gcs-credentials-file=v"},
-		"Anonymous":       {"s3": "--anonymous", "gs": "--anonymous", "az": "--anonymous"},
-		"UserProject":     {"gs": "--gcs-billing-project=v"},
-		"MaxRequests":     {"s3": "--workers=7", "gs": "--workers=7", "az": "--workers=7", "vercel": "--workers=7"},
-		"RequestRate":     {"s3": "--request-rate=2.5", "gs": "--request-rate=2.5", "az": "--request-rate=2.5", "vercel": "--request-rate=2.5"},
-		"AzureRefuseHNS":  {"az": "--azure-refuse-hns"},
-		"S3Compat":        {"s3": "--s3-compat=v"},
-		"S3RequesterPays": {"s3": "--s3-requester-pays"},
-		"S3FIPS":          {"s3": "--s3-fips=true"},
-		"S3DualStack":     {"s3": "--s3-dualstack=true"},
-		"AzureAssumeFlat": {"az": "--azure-assume-flat"},
-		"CABundle":        {"s3": "--ca-bundle=v", "gs": "--ca-bundle=v", "az": "--ca-bundle=v", "vercel": "--ca-bundle=v"},
+		"Endpoint":            {"s3": "--endpoint-url=v", "gs": "--endpoint-url=v", "az": "--endpoint-url=v"},
+		"Anonymous":           {"s3": "--anonymous", "gs": "--anonymous", "az": "--anonymous"},
+		"CABundle":            {"s3": "--ca-bundle=v", "gs": "--ca-bundle=v", "az": "--ca-bundle=v", "vercel": "--ca-bundle=v"},
+		"MaxRequests":         {"s3": "--workers=7", "gs": "--workers=7", "az": "--workers=7", "vercel": "--workers=7"},
+		"RequestRate":         {"s3": "--request-rate=2.5", "gs": "--request-rate=2.5", "az": "--request-rate=2.5", "vercel": "--request-rate=2.5"},
+		"S3.Region":           {"s3": "--s3-region=v"},
+		"S3.PathStyle":        {"s3": "--s3-path-style"},
+		"S3.Profile":          {"s3": "--s3-profile=v"},
+		"S3.CredentialsFile":  {"s3": "--s3-credentials-file=v"},
+		"S3.Compat":           {"s3": "--s3-compat=v"},
+		"S3.RequesterPays":    {"s3": "--s3-requester-pays"},
+		"S3.FIPS":             {"s3": "--s3-fips=true"},
+		"S3.DualStack":        {"s3": "--s3-dualstack=true"},
+		"GCS.CredentialsFile": {"gs": "--gcs-credentials-file=v"},
+		"GCS.UserProject":     {"gs": "--gcs-billing-project=v"},
+		"Azure.RefuseHNS":     {"az": "--azure-refuse-hns"},
+		"Azure.AssumeFlat":    {"az": "--azure-assume-flat"},
 	}
 	none := map[string][]string{"s3": {"--no-s3-path-style", "--s3-fips=false", "--s3-dualstack=false"}, "gs": nil, "az": nil, "vercel": nil}
 
 	flags := command.ListFlags()
-	ty := reflect.TypeFor[live.Options]()
-	for i := range ty.NumField() {
-		field := ty.Field(i)
-		schemes, ok := reads[field.Name]
+	eachOption(func(name string, opts live.Options) {
+		schemes, ok := reads[name]
 		if !ok {
-			t.Errorf("source.Options.%s: connectionArgs is not known to pass it to a listing", field.Name)
-			continue
+			t.Errorf("source.Options.%s: connectionArgs is not known to pass it to a listing", name)
+			return
 		}
 		for scheme, zero := range none {
-			opts := live.Options{}
-			reflect.ValueOf(&opts).Elem().Field(i).Set(reflect.ValueOf(value[field.Type.Kind().String()]))
 			got, err := connectionArgs(&ListOptions{Source: scheme + "://b/p", Connection: &opts})
-			want := schemes[scheme]
-			if want == "refused" {
-				if err == nil {
-					t.Errorf("%s, %s: %q, want it refused", scheme, field.Name, got)
-				}
-				continue
-			}
 			var added []string
 			for _, a := range got {
 				if !slices.Contains(zero, a) {
 					added = append(added, a)
 				}
-				if name, _, _ := strings.Cut(strings.TrimPrefix(a, "--"), "="); !slices.Contains(flags, name) {
-					t.Errorf("%s, %s: swath list takes no %s", scheme, field.Name, a)
+				if flag, _, _ := strings.Cut(strings.TrimPrefix(a, "--"), "="); !slices.Contains(flags, flag) {
+					t.Errorf("%s, %s: swath list takes no %s", scheme, name, a)
 				}
 			}
-			if err != nil || strings.Join(added, " ") != want {
-				t.Errorf("%s, %s: adds %q (%v), want %q", scheme, field.Name, added, err, want)
+			if want := schemes[scheme]; err != nil || strings.Join(added, " ") != want {
+				t.Errorf("%s, %s: adds %q (%v), want %q", scheme, name, added, err, want)
 			}
 		}
-	}
-	for scheme, want := range none {
-		if got, err := connectionArgs(&ListOptions{Source: scheme + "://b", Connection: &live.Options{}}); err != nil || !slices.Equal(got, want) {
-			t.Errorf("%s, no options: %q, %v; want %q", scheme, got, err, want)
+	})
+	for _, c := range []struct {
+		name, scheme string
+		opts         live.Options
+		want         []string
+	}{
+		{"no options", "s3", live.Options{}, none["s3"]},
+		{"no options", "gs", live.Options{}, nil},
+		{"no options", "az", live.Options{}, nil},
+		{"no options", "vercel", live.Options{}, nil},
+		// source.Open reads no credentials for an anonymous connection.
+		{"anonymous with credentials", "s3", live.Options{Anonymous: true, S3: live.S3Options{Region: "r", Profile: "p", CredentialsFile: "f"}},
+			[]string{"--s3-region=r", "--no-s3-path-style", "--s3-fips=false", "--s3-dualstack=false", "--anonymous"}},
+		{"anonymous with credentials", "gs", live.Options{Anonymous: true, GCS: live.GCSOptions{CredentialsFile: "f"}}, []string{"--anonymous"}},
+	} {
+		if got, err := connectionArgs(&ListOptions{Source: c.scheme + "://b", Connection: &c.opts}); err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("%s, %s: %q, %v; want %q", c.scheme, c.name, got, err, c.want)
 		}
 	}
 }
@@ -107,18 +150,12 @@ func TestConnectionRefused(t *testing.T) {
 		opts ListOptions
 		want string
 	}{
-		{"a field that says the same", nil, ListOptions{Source: "s3://b", S3Region: "r", Connection: &live.Options{Region: "r"}}, "Connection with S3Region"},
-		{"a switch that is off", nil, ListOptions{Source: "s3://b", S3PathStyle: new(false), Connection: &live.Options{}}, "Connection with S3PathStyle"},
-		{"two bounds on requests", nil, ListOptions{Source: "s3://b", Workers: 2, Connection: &live.Options{MaxRequests: 4}}, "Connection with Workers"},
-		{"no limiter under a bound", nil, ListOptions{Source: "s3://b", NoAdaptiveLimit: true, Connection: &live.Options{MaxRequests: 4}}, "Connection with NoAdaptiveLimit"},
-		{"a bearer token", nil, ListOptions{Source: "s3://b", S3BearerTokenCommand: elsewhere, Connection: &live.Options{}}, "Connection with S3BearerTokenCommand"},
-		{"a SAS", nil, ListOptions{Source: "az://a/c", AzureSASToken: elsewhere, Connection: &live.Options{}}, "Connection with AzureSASToken"},
-		{"a SAS in the address", nil, ListOptions{Source: "az://a/c/p?sig=" + elsewhere, Connection: &live.Options{}}, "the source address has a query"},
-		{"no certificate check", nil, ListOptions{Source: "gs://b", NoVerifySSL: true, Connection: &live.Options{}}, "Connection with NoVerifySSL"},
+		{"two bounds on requests", nil, ListOptions{Source: "s3://b", Workers: 2, Connection: &live.Options{MaxRequests: 4}}, "Connection.MaxRequests with Workers"},
+		{"no limiter under a bound", nil, ListOptions{Source: "s3://b", NoAdaptiveLimit: true, Connection: &live.Options{MaxRequests: 4}}, "Connection.MaxRequests with Workers or NoAdaptiveLimit"},
 		{"a local source", nil, ListOptions{Source: "/data", Connection: &live.Options{}}, "is not an s3://"},
 		{"a service URL", nil, ListOptions{Source: "https://a.blob.core.windows.net/c", Connection: &live.Options{}}, "is not an s3://"},
 		{"a held root", nil, ListOptions{Root: &HeldRoot{}, Connection: &live.Options{}}, "Connection with Root"},
-		{"an S3 credentials file", nil, ListOptions{Source: "s3://b", Connection: &live.Options{CredentialsFile: "f"}}, "Connection.CredentialsFile"},
+		{"an anonymous profile without its region", nil, ListOptions{Source: "s3://b", Connection: &live.Options{Anonymous: true, S3: live.S3Options{Profile: "p"}}}, "give the Region"},
 		{"an endpoint in the environment", map[string]string{"AWS_ENDPOINT_URL": elsewhere}, ListOptions{Source: "s3://b", Connection: &live.Options{}}, "AWS_ENDPOINT_URL is set"},
 		{"an S3 endpoint in the environment", map[string]string{"AWS_ENDPOINT_URL_S3": elsewhere}, ListOptions{Source: "s3://b", Connection: &live.Options{}}, "AWS_ENDPOINT_URL_S3 is set"},
 	} {
@@ -184,7 +221,7 @@ func TestConnectionSameStore(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	conn := live.Options{Endpoint: endpoint, Region: "us-east-1", PathStyle: true, Anonymous: true, S3RequesterPays: true, MaxRequests: 2}
+	conn := live.Options{Endpoint: endpoint, Anonymous: true, MaxRequests: 2, S3: live.S3Options{Region: "us-east-1", PathStyle: true, RequesterPays: true}}
 
 	src, err := live.Open(context.Background(), "s3://"+s3test.Name, conn)
 	if err != nil {
@@ -216,5 +253,40 @@ func TestConnectionSameStore(t *testing.T) {
 	listRequests := requests()
 	if len(liveRequests) != 1 || !strings.HasSuffix(liveRequests[0], " payer=requester") || !slices.Equal(liveRequests, listRequests) {
 		t.Errorf("requests: live %q, listing %q; want one form, with the requester-pays header", liveRequests, listRequests)
+	}
+}
+
+// TestConnectionCredentialsFile: a live read and a listing given one
+// connection sign with its S3 credentials file.
+func TestConnectionCredentialsFile(t *testing.T) {
+	s3test.NoCredentials(t)
+	noEndpoint(t)
+	file := filepath.Join(t.TempDir(), "credentials")
+	if err := os.WriteFile(file, []byte("[default]\naws_access_key_id = AKIAFROMFILE\naws_secret_access_key = secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var signed, other atomic.Int64
+	h := s3test.Handler(s3test.Backend(t, []string{"a"}))
+	endpoint := s3test.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.Header.Get("Authorization"), "Credential=AKIAFROMFILE/") {
+			signed.Add(1)
+		} else {
+			other.Add(1)
+		}
+		h.ServeHTTP(w, r)
+	}))
+	conn := live.Options{Endpoint: endpoint, S3: live.S3Options{Region: "us-east-1", PathStyle: true, CredentialsFile: file}}
+
+	src, err := live.Open(t.Context(), "s3://"+s3test.Name, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	if _, err := src.Page(t.Context(), listing.PageRequest{Limit: 10}); err != nil || signed.Swap(0) == 0 {
+		t.Fatalf("a live page: %v, or not signed from the file", err)
+	}
+	out := filepath.Join(t.TempDir(), "ds")
+	if r, err := List(t.Context(), ListOptions{Source: "s3://" + s3test.Name, Connection: &conn, Output: out}); err != nil || !r.Complete || signed.Load() == 0 || other.Load() != 0 {
+		t.Fatalf("a listing: %+v, %v; %d requests signed from the file, %d not", r, err, signed.Load(), other.Load())
 	}
 }

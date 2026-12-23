@@ -70,7 +70,7 @@ registry.Register(registry.Factory{
 	Scheme: "s3", KeyPrefix: s3.KeyPrefix, WithPrefix: s3.WithPrefix, Suggest: s3Suggest,
 	Flags: s3Flags, Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Defaults: s3Defaults, Open: openS3,
 	Secrets:     []registry.Secret{{Flag: "s3-bearer-token-command"}},
-	Operational: []string{"s3-profile", "s3-bearer-token-refresh-interval"},
+	Operational: []string{"s3-profile", "s3-credentials-file", "s3-bearer-token-refresh-interval"},
 	Title:       "S3", Example: "s3://bucket/logs/", Usage: "s3://bucket[/prefix]"})
 ```
 

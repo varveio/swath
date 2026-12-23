@@ -14,6 +14,7 @@ import (
 
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/azblob/azblobtest"
+	store "github.com/varveio/swath/source"
 )
 
 // TestListAzureRefuseHNS: by default an account whose Get Account
@@ -26,7 +27,7 @@ func TestListAzureRefuseHNS(t *testing.T) {
 	ep := strings.TrimSuffix(r.Endpoint, "/"+r.Account)
 
 	var stdout bytes.Buffer
-	res, err := List(context.Background(), ListOptions{Source: src, EndpointURL: ep, Anonymous: true, Workers: 2,
+	res, err := List(context.Background(), ListOptions{Source: src, Connection: &store.Options{Endpoint: ep, Anonymous: true}, Workers: 2,
 		Format: "tsv", Columns: []string{"key"}, NoHeader: true, Stdout: &stdout})
 	if err != nil || res.Status != ListCompleted || stdout.String() != "a\nb\n" {
 		t.Fatalf("default: %+v %v, rows %q; want the account listed", res, err, stdout.String())
@@ -34,7 +35,7 @@ func TestListAzureRefuseHNS(t *testing.T) {
 
 	out := filepath.Join(t.TempDir(), "ds")
 	var stderr bytes.Buffer
-	res, err = List(context.Background(), ListOptions{Source: src, EndpointURL: ep, Anonymous: true, Workers: 2, AzureRefuseHNS: true,
+	res, err = List(context.Background(), ListOptions{Source: src, Connection: &store.Options{Endpoint: ep, Anonymous: true, Azure: store.AzureOptions{RefuseHNS: true}}, Workers: 2,
 		Output: out, Stderr: &stderr})
 	want := ListResult{Status: ListFailed, Class: "refused", Cause: "unsupported", ExitCode: 2}
 	if res != want || !errors.Is(err, source.ErrUnsupported) || !strings.Contains(stderr.String(), "has a hierarchical namespace (account information); only flat accounts are listed") {

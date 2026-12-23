@@ -24,6 +24,7 @@ import (
 	"github.com/varveio/swath/internal/shapes"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/objfile/s3/s3fake"
+	store "github.com/varveio/swath/source"
 )
 
 // TestDocsBucketPages owns the bounded blocks in these pages' generated
@@ -67,8 +68,8 @@ func TestDocsBucketPages(t *testing.T) {
 
 			// The prior and crash fixtures are built by the same listing entry
 			// point as the CLI, with a fault on the third durable part record.
-			list := command.ListOptions{Source: "s3://bkt/logs/", EndpointURL: endpoint, Anonymous: true,
-				S3Region: "us-east-1", Output: filepath.Join(dir, "inventory")}
+			list := command.ListOptions{Source: "s3://bkt/logs/", Connection: &store.Options{
+				Endpoint: endpoint, Anonymous: true, S3: store.S3Options{Region: "us-east-1", PathStyle: true}}, Output: filepath.Join(dir, "inventory")}
 			if interrupted {
 				if page == "guide/tune-a-run" {
 					list.Output = filepath.Join(dir, "DIR")

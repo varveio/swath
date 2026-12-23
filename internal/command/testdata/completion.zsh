@@ -71,6 +71,7 @@ _swath_list() {
         '--gcs-billing-project=[bill a requester-pays bucket'\''s requests to this project]:NAME: ' \
         '--s3-region=[the bucket'\''s region]:NAME: ' \
         '--s3-profile=[the shared config profile to take credentials and region from]:NAME: ' \
+        '--s3-credentials-file=[read this shared credentials file in place of ~/.aws/credentials]:FILE:_files' \
         '--s3-requester-pays[accept the request charges of a requester-pays bucket]' \
         '--s3-path-style[address the bucket in the path (default with --endpoint-url)]' \
         '--no-s3-path-style[address the bucket in the host name, also with --endpoint-url]' \
@@ -142,6 +143,7 @@ _swath_du() {
         '--gcs-billing-project=[bill a requester-pays bucket'\''s requests to this project]:NAME: ' \
         '--s3-region=[the bucket'\''s region]:NAME: ' \
         '--s3-profile=[the shared config profile to take credentials and region from]:NAME: ' \
+        '--s3-credentials-file=[read this shared credentials file in place of ~/.aws/credentials]:FILE:_files' \
         '--s3-requester-pays[accept the request charges of a requester-pays bucket]' \
         '--s3-path-style[address the bucket in the path (default with --endpoint-url)]' \
         '--no-s3-path-style[address the bucket in the host name, also with --endpoint-url]' \
@@ -237,6 +239,7 @@ _swath_diag_list() {
         '--gcs-billing-project=[bill a requester-pays bucket'\''s requests to this project]:NAME: ' \
         '--s3-region=[the bucket'\''s region]:NAME: ' \
         '--s3-profile=[the shared config profile to take credentials and region from]:NAME: ' \
+        '--s3-credentials-file=[read this shared credentials file in place of ~/.aws/credentials]:FILE:_files' \
         '--s3-requester-pays[accept the request charges of a requester-pays bucket]' \
         '--s3-path-style[address the bucket in the path (default with --endpoint-url)]' \
         '--no-s3-path-style[address the bucket in the host name, also with --endpoint-url]' \
@@ -308,6 +311,7 @@ _swath_diag_count() {
         '--gcs-billing-project=[bill a requester-pays bucket'\''s requests to this project]:NAME: ' \
         '--s3-region=[the bucket'\''s region]:NAME: ' \
         '--s3-profile=[the shared config profile to take credentials and region from]:NAME: ' \
+        '--s3-credentials-file=[read this shared credentials file in place of ~/.aws/credentials]:FILE:_files' \
         '--s3-requester-pays[accept the request charges of a requester-pays bucket]' \
         '--s3-path-style[address the bucket in the path (default with --endpoint-url)]' \
         '--no-s3-path-style[address the bucket in the host name, also with --endpoint-url]' \
@@ -360,6 +364,7 @@ _swath_resume() {
         '--azure-sas-token=[a shared access signature (a query string); never recorded]:TOKEN: ' \
         '--gcs-credentials-file=[a service-account or authorized-user JSON file (default: ADC)]:FILE:_files' \
         '--s3-profile=[the shared config profile to take credentials and region from]:NAME: ' \
+        '--s3-credentials-file=[read this shared credentials file in place of ~/.aws/credentials]:FILE:_files' \
         '--s3-bearer-token-command=[a shell command printing a bearer token, sent instead of SigV4]:COMMAND: ' \
         '--s3-bearer-token-refresh-interval=[run --s3-bearer-token-command again after this long]:DURATION: ' \
         '--spill-compress[undo a recorded --no-spill-compress]' \

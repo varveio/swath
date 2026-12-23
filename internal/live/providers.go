@@ -11,26 +11,41 @@ import (
 	"sync"
 )
 
-// Options are source.Options as an Opener receives them. Package source
-// converts its Options to this type, so the two must keep the same fields;
-// source.Options documents them.
+// Options are source.Options as an Opener receives them, with the same
+// fields; package source converts its own to them and documents them.
 type Options struct {
+	Endpoint    string
+	Anonymous   bool
+	CABundle    string
+	MaxRequests int
+	RequestRate float64
+
+	S3    S3Options
+	GCS   GCSOptions
+	Azure AzureOptions
+}
+
+// S3Options are source.S3Options.
+type S3Options struct {
 	Region          string
-	Endpoint        string
 	PathStyle       bool
 	Profile         string
 	CredentialsFile string
-	Anonymous       bool
+	Compat          string
+	RequesterPays   bool
+	FIPS, DualStack bool
+}
+
+// GCSOptions are source.GCSOptions.
+type GCSOptions struct {
+	CredentialsFile string
 	UserProject     string
-	MaxRequests     int
-	RequestRate     float64
-	AzureRefuseHNS  bool
-	S3Compat        string
-	S3RequesterPays bool
-	S3FIPS          bool
-	S3DualStack     bool
-	AzureAssumeFlat bool
-	CABundle        string
+}
+
+// AzureOptions are source.AzureOptions.
+type AzureOptions struct {
+	RefuseHNS  bool
+	AssumeFlat bool
 }
 
 // Opener opens the location an address names after its scheme's "://":

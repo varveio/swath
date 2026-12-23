@@ -35,26 +35,23 @@ type ListOptions struct {
 	Source string
 	Root   *HeldRoot
 
-	// Connection, when set, is how to reach the object store Source names,
-	// with the meaning source.Open gives each option, so that one value
-	// serves a live read and a listing. Source is then an s3://, gs://,
-	// az:// or vercel:// address, which may name a key prefix, and an
-	// option another provider owns is ignored. Unlike the fields below, an
-	// option left at its zero value is not taken from the environment
-	// where source.Open does not take it: S3's path style, FIPS and
-	// dual-stack are off. MaxRequests, when set, is the listing's Workers;
-	// at zero a listing keeps its own workers and adaptive limit, and the
-	// fields Workers and NoAdaptiveLimit may be set. RequestRate is given
-	// here only.
+	// Connection is how to reach the object store Source names, with the
+	// meaning source.Open gives each option, so that one value serves a
+	// live read and a listing. Nil reaches it as swath list with none of
+	// its connection flags does. Set, Source is an s3://, gs://, az:// or
+	// vercel:// address, which may name a key prefix, and what
+	// source.Open does not take from the environment is not taken from it:
+	// S3's path style, FIPS and dual-stack are off unless set.
+	// MaxRequests, when set, is the listing's Workers; at zero a listing
+	// keeps its own workers and adaptive limit.
 	//
-	// The run is refused (ErrUsage) rather than reach the store otherwise
-	// than source.Open would: beside a field below that says the same
-	// thing, gives a credential of its own or sets NoVerifySSL, with a
-	// query in an az:// address, with an S3 CredentialsFile, which a listing cannot be given,
-	// and for S3 without an Endpoint while AWS_ENDPOINT_URL_S3 or
-	// AWS_ENDPOINT_URL is set, which a listing reads and source.Open does
-	// not (AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true turns that off). The
-	// command refuses Anonymous beside a Profile or a CredentialsFile.
+	// AzureSASToken, S3BearerTokenCommand and NoVerifySSL below add to it
+	// what source.Open has no option for. The run is refused (ErrUsage)
+	// with MaxRequests beside Workers or NoAdaptiveLimit; for an Anonymous
+	// S3 connection with a Profile and no Region, which only the profile
+	// would tell; and for S3 without an Endpoint while AWS_ENDPOINT_URL_S3
+	// or AWS_ENDPOINT_URL is set, which a listing reads and source.Open
+	// does not (AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true turns that off).
 	Connection *live.Options
 
 	// Stdout takes what swath list writes to stdout: the rows without
@@ -115,7 +112,6 @@ type ListOptions struct {
 	StallTimeout     *time.Duration `flag:"stall-timeout"`
 	SpillWaitTimeout time.Duration  `flag:"spill-wait-timeout"`
 	RequestTimeout   *time.Duration `flag:"request-timeout"`
-	RequestRate      float64        `flag:"request-rate"`
 	NoAdaptiveLimit  bool           `flag:"no-adaptive-limit"`
 
 	// Reporting. Verbose and Quiet give their flag that many times.
@@ -129,11 +125,8 @@ type ListOptions struct {
 	LogFormat        string        `flag:"log-format"`
 
 	// Object stores.
-	Anonymous   bool   `flag:"anonymous"`
-	EndpointURL string `flag:"endpoint-url"`
-	CABundle    string `flag:"ca-bundle"`
-	NoVerifySSL bool   `flag:"no-verify-ssl"`
-	AllVersions bool   `flag:"all-versions"`
+	NoVerifySSL bool `flag:"no-verify-ssl"`
+	AllVersions bool `flag:"all-versions"`
 
 	// A local directory.
 	Metadata      string `flag:"metadata"`
@@ -146,29 +139,14 @@ type ListOptions struct {
 	AzureFetchMetadata     bool   `flag:"azure-fetch-metadata"`
 	AzureFetchTags         bool   `flag:"azure-fetch-tags"`
 	AzureFetchImmutability bool   `flag:"azure-fetch-immutability"`
-	AzureAssumeFlat        bool   `flag:"azure-assume-flat"`
-	AzureRefuseHNS         bool   `flag:"azure-refuse-hns"`
-
-	// Google Cloud Storage.
-	GCSCredentialsFile string `flag:"gcs-credentials-file"`
-	GCSBillingProject  string `flag:"gcs-billing-project"`
 
 	// S3.
-	S3Region                     string        `flag:"s3-region"`
-	S3Profile                    string        `flag:"s3-profile"`
-	S3RequesterPays              bool          `flag:"s3-requester-pays"`
-	S3PathStyle                  *bool         `flag:"s3-path-style,no-s3-path-style"`
 	S3BearerTokenCommand         string        `flag:"s3-bearer-token-command"`
 	S3BearerTokenRefreshInterval time.Duration `flag:"s3-bearer-token-refresh-interval"`
-	S3FIPS                       *bool         `flag:"s3-fips"`
-	S3DualStack                  *bool         `flag:"s3-dualstack"`
 	S3FetchOwner                 bool          `flag:"s3-fetch-owner"`
-	// S3Compat is the S3-compatible store the bucket is on: auto (""),
-	// s3, r2 or b2. auto reads the endpoint's host name.
-	S3Compat string `flag:"s3-compat"`
 	// S3Listing is auto, range or tree ("" for auto): tree lists a
 	// bucket folder by folder, which auto does on Cloudflare R2
-	// (S3Compat), where range is refused.
+	// (Connection.S3.Compat), where range is refused.
 	S3Listing string `flag:"s3-listing"`
 }
 

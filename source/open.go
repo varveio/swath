@@ -15,63 +15,87 @@ import (
 	"github.com/varveio/swath/reader/listing"
 )
 
-// Options configure Open. Each field names the providers that read it; a
-// provider ignores a field another provider owns. Each provider package's
-// own Options says what its fields mean in full, and the zero value
-// reaches each provider's own service with the credentials the
-// environment holds.
+// Options configure Open: what every provider takes, and what one provider
+// alone does under its name. A provider ignores another's group, and a
+// shared field it does not read. The zero value reaches each provider's own
+// service with the credentials the environment holds. Each provider
+// package's own Options says what its fields mean in full.
 type Options struct {
-	// Region is an S3 bucket's region, which requests are signed for.
-	// Read by s3.
-	Region string
 	// Endpoint replaces the provider's own service URL: an S3-compatible
 	// store's, a GCS JSON API base URL, or an Azure endpoint such as
-	// Azurite's. Read by s3, gcs and azblob.
+	// Azurite's. Not read by vercel.
 	Endpoint string
-	// PathStyle addresses the bucket in the URL's path instead of its
-	// host name. Read by s3.
-	PathStyle bool
-	// Profile is the AWS shared configuration's profile. Read by s3.
-	Profile string
-	// CredentialsFile replaces the AWS shared credentials file (s3), or
-	// is a service-account or authorized-user JSON file (gcs). Read by s3
-	// and gcs.
-	CredentialsFile string
 	// Anonymous sends every request without credentials: a public
-	// bucket's or container's. Read by s3, gcs and azblob.
+	// bucket's or container's. Not read by vercel.
 	Anonymous bool
-	// UserProject is the project billed for the requests, which a
-	// requester-pays bucket needs. Read by gcs.
-	UserProject string
-	// MaxRequests bounds the requests in flight at once, through an
-	// adaptive limiter. Zero sets no bound. Read by s3, gcs, azblob and
-	// vercel.
-	MaxRequests int
-	// RequestRate caps the requests sent per second, retries included.
-	// Zero sets no cap. Read by s3, gcs, azblob and vercel.
-	RequestRate float64
-	// AzureRefuseHNS makes a walk refuse an account whose namespace is
-	// hierarchical, or cannot be established, with v0.5.0-rc.1's
-	// listing.ErrUnsupported ("only flat accounts are listed"). Read by
-	// azblob, as its RefuseHNS.
-	AzureRefuseHNS bool
-	// S3Compat is the S3-compatible store an S3 bucket is on: auto (the
-	// zero value), s3, r2 or b2. Read by s3, as its Compat, which says
-	// what each means: r2 lists Cloudflare R2 behind another host name.
-	S3Compat string
-	// S3RequesterPays accepts the request charges of a requester-pays
-	// bucket. Read by s3, as its RequesterPays.
-	S3RequesterPays bool
-	// S3FIPS and S3DualStack select AWS's FIPS and dual-stack (IPv6)
-	// endpoints. Read by s3, as its FIPS and DualStack.
-	S3FIPS, S3DualStack bool
-	// AzureAssumeFlat takes an account's namespace for flat where the
-	// account does not tell. Read by azblob, as its AssumeFlat.
-	AzureAssumeFlat bool
 	// CABundle is a PEM file of certificates trusted besides the system's. A file
 	// that cannot be read, or holds no certificate, fails Open.
-	// Read by s3, gcs, azblob and vercel.
 	CABundle string
+	// MaxRequests bounds the requests in flight at once, through an
+	// adaptive limiter. Zero sets no bound.
+	MaxRequests int
+	// RequestRate caps the requests sent per second, retries included.
+	// Zero sets no cap.
+	RequestRate float64
+
+	// S3, GCS and Azure are the options of s3://, gs:// and az://
+	// addresses alone.
+	S3    S3Options
+	GCS   GCSOptions
+	Azure AzureOptions
+}
+
+// S3Options are the Options of an S3 bucket, or of one on an S3-compatible
+// store.
+type S3Options struct {
+	// Region is the bucket's region, which requests are signed for.
+	Region string
+	// PathStyle addresses the bucket in the URL's path instead of its
+	// host name.
+	PathStyle bool
+	// Profile is the AWS shared configuration's profile.
+	Profile string
+	// CredentialsFile replaces the AWS shared credentials file.
+	CredentialsFile string
+	// Compat is the S3-compatible store the bucket is on: auto (the zero
+	// value), s3, r2 or b2. The s3 package's Compat says what each means:
+	// r2 lists Cloudflare R2 behind another host name.
+	Compat string
+	// RequesterPays accepts the request charges of a requester-pays
+	// bucket.
+	RequesterPays bool
+	// FIPS and DualStack select AWS's FIPS and dual-stack (IPv6)
+	// endpoints.
+	FIPS, DualStack bool
+}
+
+// GCSOptions are the Options of a Google Cloud Storage bucket.
+type GCSOptions struct {
+	// CredentialsFile is a service-account or authorized-user JSON file.
+	CredentialsFile string
+	// UserProject is the project billed for the requests, which a
+	// requester-pays bucket needs.
+	UserProject string
+}
+
+// AzureOptions are the Options of an Azure Blob Storage container.
+type AzureOptions struct {
+	// RefuseHNS makes a walk refuse an account whose namespace is
+	// hierarchical, or cannot be established, with v0.5.0-rc.1's
+	// listing.ErrUnsupported ("only flat accounts are listed").
+	RefuseHNS bool
+	// AssumeFlat takes an account's namespace for flat where the account
+	// does not tell, also with RefuseHNS.
+	AssumeFlat bool
+}
+
+// live is o as a provider's Opener receives it.
+func (o Options) live() live.Options {
+	return live.Options{
+		Endpoint: o.Endpoint, Anonymous: o.Anonymous, CABundle: o.CABundle,
+		MaxRequests: o.MaxRequests, RequestRate: o.RequestRate,
+		S3: live.S3Options(o.S3), GCS: live.GCSOptions(o.GCS), Azure: live.AzureOptions(o.Azure),
+	}
 }
 
 // addressable are the address schemes swath knows: the package under
@@ -110,7 +134,7 @@ func Open(ctx context.Context, address string, opts Options) (*Source, error) {
 	if err != nil {
 		return nil, err
 	}
-	s, err := provider.Open(ctx, location, live.Options(opts))
+	s, err := provider.Open(ctx, location, opts.live())
 	return (*Source)(s), err
 }
 
@@ -124,7 +148,7 @@ func RequestURL(ctx context.Context, address string, opts Options) (*url.URL, er
 	if err != nil {
 		return nil, err
 	}
-	u, err := provider.RequestURL(ctx, location, live.Options(opts))
+	u, err := provider.RequestURL(ctx, location, opts.live())
 	return u, objfile.RedactError(err)
 }
 

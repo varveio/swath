@@ -187,7 +187,7 @@ func TestWalkRefuseHNS(t *testing.T) {
 			}
 			rec := &queries{}
 			endpoint := serve(t, rec.record(namespace(c.hns, new(atomic.Int32), azblobtest.Handler(azblobtest.NewStore([]string{"a/b"}), account, container))))
-			src, err := source.Open(context.Background(), "az://"+account+"/"+container, source.Options{Endpoint: endpoint, Anonymous: true, AzureRefuseHNS: refuse})
+			src, err := source.Open(context.Background(), "az://"+account+"/"+container, source.Options{Endpoint: endpoint, Anonymous: true, Azure: source.AzureOptions{RefuseHNS: refuse}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -223,7 +223,7 @@ func TestWalkAssumeFlat(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			endpoint := serve(t, namespace(c.hns, new(atomic.Int32), azblobtest.Handler(azblobtest.NewStore([]string{"a/b", "c"}), account, container)))
 			src, err := source.Open(context.Background(), "az://"+account+"/"+container,
-				source.Options{Endpoint: endpoint, Anonymous: true, AzureAssumeFlat: true, AzureRefuseHNS: c.refuse})
+				source.Options{Endpoint: endpoint, Anonymous: true, Azure: source.AzureOptions{AssumeFlat: true, RefuseHNS: c.refuse}})
 			if err != nil {
 				t.Fatal(err)
 			}

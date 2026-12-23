@@ -155,26 +155,26 @@ func Open(ctx context.Context, bucket string, opts Options) (*source.Source, err
 func init() {
 	live.Register("s3", live.Provider{Open: func(ctx context.Context, bucket string, o live.Options) (*live.Source, error) {
 		s, err := Open(ctx, bucket, Options{
-			Region:          o.Region,
+			Region:          o.S3.Region,
 			Endpoint:        o.Endpoint,
-			PathStyle:       o.PathStyle,
-			Profile:         o.Profile,
-			CredentialsFile: o.CredentialsFile,
+			PathStyle:       o.S3.PathStyle,
+			Profile:         o.S3.Profile,
+			CredentialsFile: o.S3.CredentialsFile,
 			Anonymous:       o.Anonymous,
 			MaxRequests:     o.MaxRequests,
 			RequestRate:     o.RequestRate,
-			Compat:          Compat(o.S3Compat),
-			RequesterPays:   o.S3RequesterPays,
-			FIPS:            o.S3FIPS,
-			DualStack:       o.S3DualStack,
+			Compat:          Compat(o.S3.Compat),
+			RequesterPays:   o.S3.RequesterPays,
+			FIPS:            o.S3.FIPS,
+			DualStack:       o.S3.DualStack,
 			CABundle:        o.CABundle,
 		})
 		return (*live.Source)(s), err
 	}, RequestURL: func(ctx context.Context, bucket string, o live.Options) (*url.URL, error) {
 		return client.RequestURL(ctx, bucket, client.Config{
-			Region: o.Region, Endpoint: o.Endpoint, PathStyle: o.PathStyle,
-			Profile: o.Profile, CredentialsFile: o.CredentialsFile,
-			FIPS: o.S3FIPS, DualStack: o.S3DualStack, Trust: sourcetrust.Trust{CABundle: o.CABundle},
+			Region: o.S3.Region, Endpoint: o.Endpoint, PathStyle: o.S3.PathStyle,
+			Profile: o.S3.Profile, CredentialsFile: o.S3.CredentialsFile,
+			FIPS: o.S3.FIPS, DualStack: o.S3.DualStack, Trust: sourcetrust.Trust{CABundle: o.CABundle},
 		})
 	}})
 }

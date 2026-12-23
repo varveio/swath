@@ -340,8 +340,7 @@ func TestFlatDirectoryMetadata(t *testing.T) {
 		t.Errorf("a level without a marked blob: %q, %v", children, err)
 	}
 
-	assumed, err := source.Open(context.Background(), "az://"+account+"/"+container, source.Options{
-		Endpoint: serve(t, azblobtest.Handler(store(), account, container)), Anonymous: true, AzureAssumeFlat: true})
+	assumed, err := source.Open(context.Background(), "az://"+account+"/"+container, source.Options{Endpoint: serve(t, azblobtest.Handler(store(), account, container)), Anonymous: true, Azure: source.AzureOptions{AssumeFlat: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -757,7 +756,7 @@ func TestAssumeFlatAsksTheListing(t *testing.T) {
 				t.Setenv("AZURE_STORAGE_KEY", "c2VjcmV0")
 			}
 			src, err := source.Open(context.Background(), "az://"+account+"/"+container,
-				source.Options{Endpoint: serve(t, c.handler), Anonymous: !c.signed, AzureAssumeFlat: true})
+				source.Options{Endpoint: serve(t, c.handler), Anonymous: !c.signed, Azure: source.AzureOptions{AssumeFlat: true}})
 			if err != nil {
 				t.Fatal(err)
 			}

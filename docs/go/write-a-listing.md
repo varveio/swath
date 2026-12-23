@@ -8,11 +8,10 @@ Use experimental `command.List` to run one listing with typed options, observe i
 
 Set exactly one of `ListOptions.Source` and `Root`. For a path or object-store address, put the entire operand in `Source`. Flag-tagged fields take the values and defaults of the corresponding [list options](../commands/swath-list.md). A string beginning with a hyphen stays a value. Nil pointer options retain the CLI default.
 
-To list a bucket the way your program already reads it live, set `ListOptions.Connection` to the same `source.Options` you give `source.Open`, in place of the endpoint, region, credential and request-limit fields. Each option means what it means there, so both reach the same store. `List` returns `command.ErrUsage` where it could not keep to that:
+To say how to reach an object store, set `ListOptions.Connection` to the `source.Options` you give `source.Open`. Each option means what it means there, so a live read and a listing reach the same store. Nil reaches it as `swath list` without connection flags does. `AzureSASToken`, `S3BearerTokenCommand` and `NoVerifySSL` add what `source.Open` has no option for. `List` returns `command.ErrUsage`:
 
-- beside a `ListOptions` field that says the same thing, gives a credential of its own (`S3BearerTokenCommand`, `AzureSASToken`) or sets `NoVerifySSL`;
-- with a query in an `az://` address, which could hold a SAS;
-- with a `CredentialsFile` for S3 (set `AWS_SHARED_CREDENTIALS_FILE`, or give a `Profile`);
+- with `Connection.MaxRequests` beside `Workers` or `NoAdaptiveLimit`;
+- for an anonymous S3 connection with a `Profile` and no `Region`, which only the profile would tell;
 - for S3 without an `Endpoint` while `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` is set. A listing reads those variables and `source.Open` does not. Give the endpoint, or set `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true`.
 
 <a id="a-directory-the-program-holds-open"></a>

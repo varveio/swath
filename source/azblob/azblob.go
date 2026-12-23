@@ -146,8 +146,8 @@ func init() {
 			Anonymous:   o.Anonymous,
 			MaxRequests: o.MaxRequests,
 			RequestRate: o.RequestRate,
-			RefuseHNS:   o.AzureRefuseHNS,
-			AssumeFlat:  o.AzureAssumeFlat,
+			RefuseHNS:   o.Azure.RefuseHNS,
+			AssumeFlat:  o.Azure.AssumeFlat,
 			CABundle:    o.CABundle,
 		})
 		return (*live.Source)(s), err

@@ -21,9 +21,9 @@ if err != nil {
 defer src.Close()
 ```
 
-Set `s3.Options.Compat` (or `source.Options.S3Compat`) for the listing behavior. This is the Go equivalent of the CLI’s `--s3-compat`. The zero value and `CompatAuto` recognize R2 and B2 by endpoint hostname under `r2.cloudflarestorage.com` and `backblazeb2.com` respectively, otherwise selecting S3. Select `CompatR2` or `CompatB2` explicitly behind a custom hostname or proxy. An unknown value is `listing.ErrInvalidRequest`.
+Set `s3.Options.Compat` (or `Compat` in `source.S3Options`) for the listing behavior. This is the Go equivalent of the CLI’s `--s3-compat`. The zero value and `CompatAuto` recognize R2 and B2 by endpoint hostname under `r2.cloudflarestorage.com` and `backblazeb2.com` respectively, otherwise selecting S3. Select `CompatR2` or `CompatB2` explicitly behind a custom hostname or proxy. An unknown value is `listing.ErrInvalidRequest`.
 
-Set `RequesterPays` (`source.Options.S3RequesterPays`) to accept the charges of a requester-pays bucket. `FIPS` and `DualStack` (`S3FIPS`, `S3DualStack`) select AWS’s own endpoints of those kinds. Unlike the CLI, opening a source does not read `AWS_USE_FIPS_ENDPOINT` or `AWS_USE_DUALSTACK_ENDPOINT`, and either option beside an `Endpoint` is `listing.ErrInvalidRequest`.
+Set `RequesterPays` to accept the charges of a requester-pays bucket. `FIPS` and `DualStack` select AWS’s own endpoints of those kinds. Unlike the CLI, opening a source does not read `AWS_USE_FIPS_ENDPOINT` or `AWS_USE_DUALSTACK_ENDPOINT`, and either option beside an `Endpoint` is `listing.ErrInvalidRequest`.
 
 R2 orders keys by Unicode NFC form and can put a proper prefix after its extensions, such as `a.jpg` after `a.jpg.orig` or `d/` after `d/0`. A level fitting one answer (up to 1,000 entries) can be sorted into byte order and reread when serving subsequent pages. A longer level follows service order until a key violates byte order, then returns `listing.ErrUnsupported`. On R2, Azure and Vercel Blob, sorting each answer separately cannot guarantee byte order across page boundaries. [R2 observations](../measurements/s3-servers.md#cloudflare-r2)
 
