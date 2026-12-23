@@ -454,7 +454,7 @@ func ParseMetadata(m seekparquet.Metadata) (Metadata, error) {
 }
 
 // OriginKind is the kind of what the dataset was imported from:
-// OriginS3Inventory or a kind this reader does not know.
+// OriginS3Inventory, OriginS3Metadata or a kind this reader does not know.
 // Empty for a dataset a listing made, and for an origin without a kind.
 func (m Metadata) OriginKind() string {
 	var o struct {
@@ -470,6 +470,7 @@ func (m Metadata) OriginKind() string {
 // (swath import s3-inventory), which the importer takes from here.
 const (
 	OriginS3Inventory = "s3-inventory"
+	OriginS3Metadata  = "s3-metadata"
 )
 
 // checkRefreshed refuses refreshed ranges a reader cannot date answers

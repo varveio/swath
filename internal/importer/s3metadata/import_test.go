@@ -1,0 +1,638 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package s3metadata
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	seekparquet "github.com/varveio/seekparquet/go"
+
+	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/reader"
+)
+
+// unpackFixture is the directory of a table AWS wrote for a versioned
+// bucket (testdata/versioned.tar.gz), unpacked for the test;
+// versioned.expected.json is what the bucket's own listings say it holds.
+func unpackFixture(t *testing.T) string {
+	t.Helper()
+	f, err := os.Open("testdata/versioned.tar.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	dir := t.TempDir()
+	if err := untar(f, dir); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(dir, "versioned")
+}
+
+// untar unpacks a gzipped tar of directories and regular files into dir,
+// refusing a name outside it.
+func untar(r io.Reader, dir string) error {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return err
+	}
+	tr := tar.NewReader(gz)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !filepath.IsLocal(h.Name) || slices.Contains(strings.Split(h.Name, "/"), "..") {
+			return fmt.Errorf("%q is outside the archive", h.Name)
+		}
+		p := filepath.Join(dir, filepath.FromSlash(h.Name))
+		switch h.Typeflag {
+		case tar.TypeDir:
+			err = os.MkdirAll(p, 0o755)
+		case tar.TypeReg:
+			var b []byte
+			if b, err = io.ReadAll(tr); err == nil {
+				err = os.WriteFile(p, b, 0o644)
+			}
+		default:
+			err = fmt.Errorf("%q is neither a file nor a directory", h.Name)
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// TestUntar: a name outside the directory is refused, and written nowhere.
+func TestUntar(t *testing.T) {
+	for _, name := range []string{"/abs", "../up", "a/../../up", "a/../b"} {
+		var b bytes.Buffer
+		gz := gzip.NewWriter(&b)
+		tw := tar.NewWriter(gz)
+		if err := errors.Join(tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644}), tw.Close(), gz.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if err := untar(&b, t.TempDir()); err == nil || !strings.Contains(err.Error(), "outside the archive") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// The fixture's snapshots.
+const (
+	noRows   = "8103301477220695074"
+	oneRow   = "6928403151098047216" // of a version with every field null
+	previous = "5593406297509005792"
+	current  = "6033001714555662479"
+)
+
+// listed is a row as ListObjectVersions or ListObjectsV2 gives it, times to
+// the second; nil is null.
+type listed struct {
+	Key          string  `json:"key"`
+	VersionID    *string `json:"version_id"`
+	IsLatest     bool    `json:"is_latest"`
+	DeleteMarker bool    `json:"is_delete_marker"`
+	Size         *int64  `json:"size"`
+	ETag         *string `json:"etag"`
+	StorageClass *string `json:"storage_class"`
+	LastModified string  `json:"last_modified"`
+}
+
+func (l listed) String() string {
+	b, _ := json.Marshal(l)
+	return string(b)
+}
+
+type expected struct {
+	Bucket      string          `json:"bucket"`
+	Versions    []listed        `json:"versions"`
+	CurrentKeys json.RawMessage `json:"current_keys"`
+}
+
+func readExpected(t *testing.T) expected {
+	t.Helper()
+	b, err := os.ReadFile("testdata/versioned.expected.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e expected
+	if err := json.Unmarshal(b, &e); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// needDuckDB is the duckdb to test with: SWATH_TEST_DUCKDB, which must
+// run, else duckdb on PATH; without one the test is skipped.
+func needDuckDB(t *testing.T) string {
+	t.Helper()
+	bin := os.Getenv("SWATH_TEST_DUCKDB")
+	must := bin != ""
+	if bin == "" {
+		bin = "duckdb"
+	}
+	if _, err := exec.LookPath(bin); err != nil {
+		if must {
+			t.Fatal(err)
+		}
+		t.Skipf("no duckdb command line (%v); set SWATH_TEST_DUCKDB", err)
+	}
+	return bin
+}
+
+// needIceberg is needDuckDB's with its iceberg extension: a duckdb that
+// SWATH_TEST_DUCKDB names must have it.
+func needIceberg(t *testing.T) string {
+	t.Helper()
+	bin := needDuckDB(t)
+	d, err := importer.FindDuckDB(context.Background(), bin)
+	if err == nil {
+		err = d.Require(context.Background(), "the test", iceberg)
+	}
+	if err != nil {
+		if os.Getenv("SWATH_TEST_DUCKDB") != "" {
+			t.Fatal(err)
+		}
+		t.Skip(err)
+	}
+	return bin
+}
+
+// importInto runs an import with o's options into a fresh directory.
+func importInto(t *testing.T, o Options, open func(context.Context, Options) (*table, error)) (string, *Report, error) {
+	t.Helper()
+	if o.Out == "" {
+		o.Out = filepath.Join(t.TempDir(), "out")
+	}
+	if o.Workers == 0 {
+		o.Workers = 4
+	}
+	rep, err := run(context.Background(), o, open)
+	return o.Out, rep, err
+}
+
+// scan reads the dataset in dir with the public reader, its schema
+// checked, as a listing's rows; the versions' columns with versions. extra
+// is the named extra columns of each row.
+func scan(t *testing.T, dir string, versions bool, extra ...string) (rows []listed, extras []map[string]seekparquet.Value) {
+	t.Helper()
+	ctx := context.Background()
+	d, err := reader.OpenDir(ctx, dir, seekparquet.OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if err := d.CheckSchema(ctx); err != nil {
+		t.Fatalf("CheckSchema: %v", err)
+	}
+	cols := []string{"size", "last_modified", "etag", "storage_class"}
+	if versions {
+		cols = append(cols, "version_id", "is_latest", "is_delete_marker")
+	}
+	err = d.SeekParquet().Scan(ctx, seekparquet.Query{Columns: append(cols, extra...)}, nil, func(b *seekparquet.Batch) error {
+		for i := range b.Len() {
+			r := b.Row(i)
+			l := listed{Key: string(r.Key)}
+			x := map[string]seekparquet.Value{}
+			for j, c := range r.Columns {
+				v := r.Values[j].Clone()
+				str := func() *string {
+					if v.IsNull() {
+						return nil
+					}
+					s := string(v.Bytes())
+					return &s
+				}
+				switch c {
+				case "size":
+					if !v.IsNull() {
+						n := v.Int64()
+						l.Size = &n
+					}
+				case "last_modified":
+					l.LastModified = time.UnixMicro(v.Int64()).UTC().Truncate(time.Second).Format(time.RFC3339)
+				case "etag":
+					l.ETag = str()
+				case "storage_class":
+					l.StorageClass = str()
+				case "version_id":
+					l.VersionID = str()
+				case "is_latest":
+					l.IsLatest = v.Boolean()
+				case "is_delete_marker":
+					l.DeleteMarker = v.Boolean()
+				default:
+					x[c] = v
+				}
+			}
+			rows, extras = append(rows, l), append(extras, x)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows, extras
+}
+
+func same(t *testing.T, got, want []listed) {
+	t.Helper()
+	for i := range max(len(got), len(want)) {
+		switch {
+		case i >= len(got):
+			t.Errorf("row %d: none, want %s", i, want[i])
+		case i >= len(want):
+			t.Errorf("row %d: %s, want none", i, got[i])
+		case got[i].String() != want[i].String():
+			t.Errorf("row %d:\n got %s\nwant %s", i, got[i], want[i])
+		}
+	}
+}
+
+// origin is the manifest's origin, and its scope's kind and source URI.
+func manifest(t *testing.T, dir string) (origin map[string]any, m map[string]any) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, dataset.ManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	ext, _ := m["extensions"].(map[string]any)
+	sw, _ := ext["swath"].(map[string]any)
+	origin, _ = sw["origin"].(map[string]any)
+	return origin, sw
+}
+
+// clean fails when an import that failed left a dataset, or any left a
+// file in its workspace other than the lock.
+func clean(t *testing.T, out string) {
+	t.Helper()
+	_ = filepath.WalkDir(filepath.Join(out, dataset.Workspace), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && d.Name() != "lock" {
+			t.Errorf("left in the workspace: %s", p)
+		}
+		return nil
+	})
+}
+
+// TestVersions: every version and delete marker of the fixture, exactly as
+// ListObjectVersions gave them, in its order: overwrites, delete markers
+// (null size, ETag and storage class), a key restored, "null" versions,
+// five versions of one second. The report accounts for the rows and names
+// what was read and what was dropped.
+func TestVersions(t *testing.T) {
+	bin := needIceberg(t)
+	want := readExpected(t)
+	out, rep, err := importInto(t, Options{Source: unpackFixture(t), AllVersions: true, DuckDB: bin}, openSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, extras := scan(t, out, true, "sequence_number", "encryption_status", "is_multipart_uploaded", "is_bucket_key_enabled", "kms_key_arn")
+	same(t, got, want.Versions)
+	for i, x := range extras {
+		if string(x["encryption_status"].Bytes()) != "SSE-S3" && !got[i].DeleteMarker || x["sequence_number"].IsNull() || !x["kms_key_arn"].IsNull() {
+			t.Errorf("row %d: extra columns %v", i, x)
+		}
+	}
+	clean(t, out)
+	n := int64(len(want.Versions))
+	markers := int64(0)
+	for _, v := range want.Versions {
+		if v.IsLatest && v.DeleteMarker {
+			markers++
+		}
+	}
+	if c := (Counts{RowsRead: n, LatestDeleteMarkers: markers, RowsEmitted: n}); rep.Counts != c || rep.Rows != n || rep.Bucket != want.Bucket {
+		t.Errorf("report %+v, want counts %+v", rep, c)
+	}
+	if x := []string{"is_multipart_uploaded", "encryption_status", "is_bucket_key_enabled", "kms_key_arn", "sequence_number"}; !slices.Equal(rep.ExtraColumns, x) {
+		t.Errorf("extra columns %q, want %q", rep.ExtraColumns, x)
+	}
+	if x := []string{"object_tags", "user_metadata", "object_join_key"}; !slices.Equal(rep.Dropped, x) {
+		t.Errorf("dropped columns %q, want %q", rep.Dropped, x)
+	}
+	if rep.Range == nil || rep.Range.RowsRouted != n || rep.Range.RowsRead != n {
+		t.Errorf("range %+v", rep.Range)
+	}
+}
+
+// currentOf is the current objects of a bucket's versions.
+func currentOf(vs []listed) []listed {
+	var out []listed
+	for _, v := range vs {
+		if v.IsLatest && !v.DeleteMarker {
+			v.VersionID, v.IsLatest = nil, false
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// TestCurrent: the fixture's current objects are the bucket's own listing:
+// a key whose latest is a delete marker is absent (its older version never
+// stands in for it), a key restored after a delete is there. The manifest
+// names the bucket, the table and the snapshot, its ID whole, and no
+// listing time.
+func TestCurrent(t *testing.T) {
+	bin := needIceberg(t)
+	want := readExpected(t)
+	dir := unpackFixture(t)
+	out, rep, err := importInto(t, Options{Source: dir, DuckDB: bin}, openSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := scan(t, out, false)
+	same(t, got, currentOf(want.Versions))
+	for _, r := range got {
+		if !strings.Contains(string(want.CurrentKeys), string(mustJSON(t, r.Key))) {
+			t.Errorf("key %q is not in ListObjectsV2's keys", r.Key)
+		}
+	}
+	clean(t, out)
+	c := rep.Counts
+	if c.RowsEmitted != 11 || c.LatestDeleteMarkers != 1 || c.NoncurrentSuppressed != 10 || c.RowsRead != 22 {
+		t.Errorf("counts %+v", c)
+	}
+	origin, sw := manifest(t, out)
+	if o := map[string]any{"kind": "s3-metadata", "table_arn": rep.Table.ARN, "table_uuid": "ece9f8af-a314-493c-bec7-c732cbfb8faa",
+		"snapshot_id": current, "snapshot_committed_at": rep.Snapshot.CommittedAt, "location": dir}; fmt.Sprint(origin) != fmt.Sprint(o) {
+		t.Errorf("origin %v, want %v", origin, o)
+	}
+	if _, err := time.Parse(time.RFC3339, rep.Snapshot.CommittedAt); err != nil || !strings.HasSuffix(rep.Snapshot.CommittedAt, "Z") || !strings.HasPrefix(rep.Table.ARN, "arn:aws:s3tables:") {
+		t.Errorf("snapshot %+v, table %+v", rep.Snapshot, rep.Table)
+	}
+	if _, ok := sw["listing_started_at"]; ok {
+		t.Error("the manifest has a listing time")
+	}
+	if s := fmt.Sprint(sw["source"], sw["scope"]); !strings.Contains(s, "s3://"+want.Bucket) || !strings.Contains(s, "whole") {
+		t.Errorf("source and scope %s", s)
+	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// TestSnapshot: --snapshot reads that state of the table: one of no rows,
+// one of a single row, which AWS committed without its fields (refused:
+// whether it is a delete marker is not known), the one before the current;
+// an ID the table does not have fails, naming those it has, and never
+// falls back to the current one.
+func TestSnapshot(t *testing.T) {
+	bin, fixture := needIceberg(t), unpackFixture(t)
+	for id, rows := range map[string]int64{noRows: 0, previous: 22, current: 22} {
+		out, rep, err := importInto(t, Options{Source: fixture, AllVersions: true, Snapshot: id, DuckDB: bin}, openSource)
+		if err != nil {
+			t.Fatalf("snapshot %s: %v", id, err)
+		}
+		if origin, _ := manifest(t, out); rep.Rows != rows || origin["snapshot_id"] != id || !dataset.Committed(out) {
+			t.Errorf("snapshot %s: %d rows, origin %v; want %d rows", id, rep.Rows, origin, rows)
+		}
+	}
+	out, rep, err := importInto(t, Options{Source: fixture, AllVersions: true, Snapshot: oneRow, DuckDB: bin}, openSource)
+	if !errors.Is(err, importer.ErrMalformed) || !strings.Contains(err.Error(), `"a/old-version-removed.txt"`) || rep.Range.RowsRouted+rep.Range.RowsSorted > 1 || dataset.Committed(out) {
+		t.Fatalf("the snapshot of one row without its fields: %v, range %+v", err, rep.Range)
+	}
+	out, _, err = importInto(t, Options{Source: fixture, Snapshot: "42", DuckDB: bin}, openSource)
+	if err == nil || !strings.Contains(err.Error(), "no snapshot 42") || !strings.Contains(err.Error(), current) || dataset.Committed(out) {
+		t.Fatalf("an unknown snapshot: %v", err)
+	}
+}
+
+// TestHistory: the snapshots duckdb lists, as the live table's are read,
+// are those the table's metadata file has: IDs, times, sizes, and
+// the main branch's the current one, though the table has another branch.
+func TestHistory(t *testing.T) {
+	bin := needIceberg(t)
+	local, err := openLocal(unpackFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := importer.FindDuckDB(context.Background(), bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Require(context.Background(), "the test", iceberg); err != nil {
+		t.Fatal(err)
+	}
+	listed := &table{catalog: importer.Quote(local.location) + ", version='00006-bbbb54fc-bc37-4ca9-827e-ed5834723f95'"}
+	if err := listed.readHistory(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	if len(local.snapshots) != 4 || !slices.Equal(listed.snapshots, local.snapshots) || listed.current != local.current || local.snapshots[3].bytes == 0 {
+		t.Fatalf("listed %+v, current %d; want %+v, current %d", listed.snapshots, listed.current, local.snapshots, local.current)
+	}
+}
+
+// TestNoCurrentSnapshot: a table with snapshots and no current one is not
+// taken for an empty table.
+func TestNoCurrentSnapshot(t *testing.T) {
+	bin := needIceberg(t)
+	dir := edited(t, "", replace(`"current-snapshot-id"\s*:\s*[0-9]+`, `"current-snapshot-id": -1`))
+	out, _, err := importInto(t, Options{Source: dir, DuckDB: bin}, openSource)
+	if err == nil || !strings.Contains(err.Error(), "no current one") || dataset.Committed(out) {
+		t.Fatalf("%v", err)
+	}
+}
+
+// TestPrefix: --prefix keeps whole keys, their versions ranked as without
+// it, and is the dataset's scope.
+func TestPrefix(t *testing.T) {
+	bin := needIceberg(t)
+	want := slices.DeleteFunc(readExpected(t).Versions, func(l listed) bool { return !strings.HasPrefix(l.Key, "a/") })
+	if len(want) == 0 {
+		t.Fatal("the fixture has no key under a/")
+	}
+	out, _, err := importInto(t, Options{Source: unpackFixture(t), AllVersions: true, DuckDB: bin, Common: importer.Common{Prefix: "a/"}}, openSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := scan(t, out, true)
+	same(t, got, want)
+	_, sw := manifest(t, out)
+	if s := fmt.Sprint(sw["source"], sw["scope"]); !strings.Contains(s, "/a/") || !strings.Contains(s, "prefix") {
+		t.Errorf("source and scope %s", s)
+	}
+}
+
+// edited is a copy of the fixture with its metadata file's text changed by
+// edit, and its file named name when given.
+func edited(t *testing.T, name string, edit func(string) string) string {
+	t.Helper()
+	dir := unpackFixture(t)
+	file, err := newestMetadata(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "metadata", file)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := edit(string(b))
+	if s == string(b) {
+		t.Fatal("the edit changed nothing")
+	}
+	if name != "" {
+		p = filepath.Join(dir, "metadata", name)
+	}
+	if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// replace is an edit of every match of re.
+func replace(re, with string) func(string) string {
+	return func(s string) string { return regexp.MustCompile(re).ReplaceAllString(s, with) }
+}
+
+// TestEmptyTable: a table with no snapshot is an empty dataset, its extra
+// columns the table's, its origin without a snapshot; a snapshot asked for
+// is not there.
+func TestEmptyTable(t *testing.T) {
+	bin := needIceberg(t)
+	dir := edited(t, "", func(s string) string {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(s), &m); err != nil {
+			t.Fatal(err)
+		}
+		m["snapshots"], m["refs"], m["current-snapshot-id"] = []any{}, map[string]any{}, -1
+		m["snapshot-log"] = []any{}
+		return string(mustJSON(t, m))
+	})
+	out, rep, err := importInto(t, Options{Source: dir, DuckDB: bin}, openSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin, _ := manifest(t, out)
+	if _, ok := origin["snapshot_id"]; ok || rep.Rows != 0 || rep.Snapshot != nil || len(rep.ExtraColumns) != 5 || origin["kind"] != Name {
+		t.Fatalf("report %+v, origin %v", rep, origin)
+	}
+	if rows, _ := scan(t, out, false); len(rows) != 0 {
+		t.Fatalf("rows %v", rows)
+	}
+	if _, _, err := importInto(t, Options{Source: dir, Snapshot: current, DuckDB: bin}, openSource); err == nil || !strings.Contains(err.Error(), "no snapshot "+current) {
+		t.Fatalf("%v", err)
+	}
+}
+
+// TestLocalTable: a local copy must say it is a complete inventory table
+// of a bucket; the newest metadata file decides, by its number, not its
+// name's order or a directory's.
+func TestLocalTable(t *testing.T) {
+	for name, c := range map[string]struct {
+		re, with, want string
+	}{
+		"no bucket":        {`"aws\.s3metadata\.source-bucket"`, `"other"`, "does not name the bucket"},
+		"a journal":        {`"INVENTORY"`, `"JOURNAL"`, "type is JOURNAL, not INVENTORY"},
+		"backfill not run": {`"BACKFILL_COMPLETE"`, `"BACKFILL_IN_PROGRESS"`, "backfill is BACKFILL_IN_PROGRESS"},
+		"not JSON":         {`^\{`, `[`, "metadata.json"},
+	} {
+		if _, err := openLocal(edited(t, "", replace(c.re, c.with))); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+	if _, err := openLocal(t.TempDir()); err == nil || !strings.Contains(err.Error(), "not an Iceberg table's directory") {
+		t.Errorf("an empty directory: %v", err)
+	}
+	dir := edited(t, "100000-x.metadata.json", replace(`"current-snapshot-id"\s*:\s*[0-9]+`, `"current-snapshot-id": `+oneRow))
+	tb, err := openLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(tb.current) != oneRow || !strings.Contains(tb.at(5), "version='100000-x'") || !strings.Contains(tb.at(5), "snapshot_from_id=5") {
+		t.Errorf("current %d, reads %s; want 100000-x's", tb.current, tb.at(5))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "metadata", "0100000-y.metadata.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openLocal(dir); err == nil || !strings.Contains(err.Error(), "one sequence") {
+		t.Errorf("two newest files: %v", err)
+	}
+}
+
+// TestPinnedReadFails: a table whose data cannot be read at the pinned
+// snapshot fails the import, with nothing published, though an older
+// snapshot could be.
+func TestPinnedReadFails(t *testing.T) {
+	bin := needIceberg(t)
+	dir := edited(t, "", func(s string) string { return s + "\n" })
+	if err := os.RemoveAll(filepath.Join(dir, "data", "object_join_key_trunc_2=Jd")); err != nil {
+		t.Fatal(err)
+	}
+	out, rep, err := importInto(t, Options{Source: dir, DuckDB: bin}, openSource)
+	if !errors.Is(err, importer.ErrDuckDB) || dataset.Committed(out) {
+		t.Fatalf("%v, committed %v", err, dataset.Committed(out))
+	}
+	if rep.Snapshot == nil || rep.Snapshot.ID != current || rep.Rows != 0 {
+		t.Fatalf("report %+v", rep)
+	}
+	clean(t, out)
+}
+
+// TestRealTable imports a table AWS wrote that is not in the repository
+// (SWATH_TEST_S3_METADATA_TABLE, its directory) and checks it against
+// duckdb's own ranking of its rows.
+func TestRealTable(t *testing.T) {
+	dir := os.Getenv("SWATH_TEST_S3_METADATA_TABLE")
+	if dir == "" {
+		t.Skip("set SWATH_TEST_S3_METADATA_TABLE to an inventory table's directory")
+	}
+	bin := needIceberg(t)
+	out, rep, err := importInto(t, Options{Source: dir, DuckDB: bin}, openSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := scan(t, out, false)
+	tb, err := openLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := importer.FindDuckDB(context.Background(), bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recs, err := query(context.Background(), d, "LOAD iceberg;\nSELECT hex(encode(key)) FROM "+tb.at(tb.current)+
+		" QUALIFY row_number() OVER (PARTITION BY key ORDER BY sequence_number DESC) = 1 AND NOT is_delete_marker ORDER BY encode(key);\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs)-1 != len(rows) || rep.Rows != int64(len(rows)) {
+		t.Fatalf("%d rows, duckdb ranks %d keys current", len(rows), len(recs)-1)
+	}
+	for i, r := range recs[1:] {
+		if r[0] != strings.ToUpper(fmt.Sprintf("%x", rows[i].Key)) {
+			t.Fatalf("row %d: key %q, want %s", i, rows[i].Key, r[0])
+		}
+	}
+	t.Logf("%d rows of %d read", rep.Rows, rep.Counts.RowsRead)
+}
