@@ -4,11 +4,13 @@
 package client
 
 import (
+	"cmp"
 	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/objhttp"
@@ -23,10 +25,11 @@ const (
 type b2Reply struct {
 	status int
 	body   string
+	cut    error // ends the body, if not io.EOF
 }
 
 func b2Names(endpoint string) b2Reply {
-	return b2Reply{http.StatusOK, `{"apiInfo":{"storageApi":{"s3ApiUrl":"` + endpoint + `"}}}`}
+	return b2Reply{status: http.StatusOK, body: `{"apiInfo":{"storageApi":{"s3ApiUrl":"` + endpoint + `"}}}`}
 }
 
 // authorize answers each request with the next of replies, and records the
@@ -47,7 +50,7 @@ func (a *authorize) RoundTrip(r *http.Request) (*http.Response, error) {
 	if reply.status == http.StatusFound {
 		h.Set("Location", "https://elsewhere.example/")
 	}
-	return &http.Response{StatusCode: reply.status, Header: h, Body: io.NopCloser(strings.NewReader(reply.body)), Request: r}, nil
+	return &http.Response{StatusCode: reply.status, Header: h, Body: io.NopCloser(io.MultiReader(strings.NewReader(reply.body), iotest.ErrReader(cmp.Or(reply.cut, io.EOF)))), Request: r}, nil
 }
 
 // TestB2Endpoint: the answer's endpoint is taken only when it is one of
@@ -61,13 +64,14 @@ func TestB2Endpoint(t *testing.T) {
 		auth     bool // refused as class auth
 	}{
 		{"named", []b2Reply{b2Names(want)}, want, false},
-		{"retried", []b2Reply{{503, "{}"}, {200, "not JSON"}, b2Names(want + "/")}, want, false},
-		{"refused", []b2Reply{{401, `{"code":"unauthorized"}`}}, "", true},
+		{"retried", []b2Reply{{status: 503, body: "{}"}, {status: 200, body: "not JSON"}, {status: 200, body: "{", cut: io.ErrUnexpectedEOF}, b2Names(want + "/")}, want, false},
+		{"refused", []b2Reply{{status: 401, body: `{"code":"unauthorized"}`}}, "", true},
+		{"refused, cut short", []b2Reply{{status: 401, body: "{", cut: io.ErrUnexpectedEOF}}, "", true},
 		{"another host", []b2Reply{b2Names("https://s3.us-east-005.example.com")}, "", false},
 		{"a path that ends like one", []b2Reply{b2Names("https://evil.example/s3.us-east-005.backblazeb2.com")}, "", false},
 		{"not https", []b2Reply{b2Names("http://s3.us-east-005.backblazeb2.com")}, "", false},
-		{"none", []b2Reply{{200, "{}"}}, "", false},
-		{"redirect", []b2Reply{{302, ""}}, "", false},
+		{"none", []b2Reply{{status: 200, body: "{}"}}, "", false},
+		{"redirect", []b2Reply{{status: 302}}, "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s3test.NoCredentials(t)

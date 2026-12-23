@@ -11,6 +11,7 @@ import (
 
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/s3"
 	"github.com/varveio/swath/internal/source/s3/client"
 )
 
@@ -45,6 +46,11 @@ func tigrisFlags(_ context.Context, o *s3Flagged) ([]registry.FlagValue, error) 
 // of --s3-region, else the one configured, else the one Backblaze names for
 // the key.
 func b2Flags(ctx context.Context, o *s3Flagged) ([]registry.FlagValue, error) {
+	switch o.Compat {
+	case "", s3.CompatAuto, s3.CompatB2:
+	default:
+		return nil, source.Unsupported(fmt.Errorf("b2:// needs --s3-compat b2, not %s: B2 lists a key's versions out of order", o.Compat))
+	}
 	if o.store.Endpoint == "" && o.Region != "" {
 		endpoint := source.BackblazeEndpoint(o.Region)
 		if endpoint == "" {
@@ -52,7 +58,7 @@ func b2Flags(ctx context.Context, o *s3Flagged) ([]registry.FlagValue, error) {
 		}
 		return []registry.FlagValue{{Name: endpointFlag, Value: endpoint}}, nil
 	}
-	endpoint, err := o.endpointAt(ctx, "b2:// is Backblaze B2", func(e string) bool { return source.BackblazeRegion(e) != "" })
+	endpoint, err := o.endpointAt(ctx, "b2:// needs a Backblaze B2 endpoint", func(e string) bool { return source.BackblazeRegion(e) != "" })
 	if err == nil && endpoint == "" {
 		endpoint, err = client.B2Endpoint(ctx, client.Config{Profile: o.Profile, Anonymous: o.store.Anonymous || o.BearerCommand != "",
 			RequestTimeout: o.store.Timeout, Trust: o.store.Trust})
@@ -68,7 +74,7 @@ func b2Flags(ctx context.Context, o *s3Flagged) ([]registry.FlagValue, error) {
 // CLOUDFLARE_ACCOUNT_ID names, as for Cloudflare's own tools. Neither a
 // bucket nor its keys tell the account.
 func r2Flags(ctx context.Context, o *s3Flagged) ([]registry.FlagValue, error) {
-	endpoint, err := o.endpointAt(ctx, "r2:// is Cloudflare R2", source.CloudflareR2)
+	endpoint, err := o.endpointAt(ctx, "r2:// needs a Cloudflare R2 endpoint", source.CloudflareR2)
 	if err != nil {
 		return nil, err
 	}
@@ -84,13 +90,14 @@ func r2Flags(ctx context.Context, o *s3Flagged) ([]registry.FlagValue, error) {
 	return []registry.FlagValue{{Name: endpointFlag, Value: endpoint}, {Name: "s3-region", Value: "auto"}}, nil
 }
 
-// endpointAt returns --endpoint-url, which must be one that ours takes, else
-// the endpoint the AWS settings give if ours takes it, else "". what says in
-// the refusal which service ours is.
-func (o *s3Flagged) endpointAt(ctx context.Context, what string, ours func(string) bool) (string, error) {
+// endpointAt returns the endpoint given for a service: --endpoint-url, else
+// the AWS settings'. One that is not the service's (ours) is refused with
+// refusal if it is --endpoint-url, and ignored in the settings, which may be
+// for another store.
+func (o *s3Flagged) endpointAt(ctx context.Context, refusal string, ours func(string) bool) (string, error) {
 	if e := o.store.Endpoint; e != "" {
 		if !ours(e) {
-			return "", source.Unsupported(errors.New(what + ", and --endpoint-url is not: use s3://BUCKET with it"))
+			return "", source.Unsupported(errors.New(refusal + ": use s3://BUCKET with this --endpoint-url"))
 		}
 		return e, nil
 	}

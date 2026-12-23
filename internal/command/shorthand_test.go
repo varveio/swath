@@ -13,8 +13,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
+	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/source"
@@ -60,6 +62,7 @@ func TestTigrisSource(t *testing.T) {
 		{[]string{"t3://bkt/logs/"}, []string{"list", endpoint, "--s3-region=auto", "--no-s3-path-style", "s3://bkt/logs/"}},
 		{[]string{"--s3-region", "iad", "tigris://bkt"}, []string{"list", "--s3-region=iad", endpoint, "--no-s3-path-style", "s3://bkt"}},
 		{[]string{"t3://bkt", "--s3-path-style"}, []string{"list", "--s3-path-style", endpoint, "--s3-region=auto", "s3://bkt"}},
+		{[]string{"t3://bkt", "--no-s3-path-style=false"}, []string{"list", "--no-s3-path-style=false", endpoint, "--s3-region=auto", "s3://bkt"}},
 		{[]string{"s3://bkt"}, []string{"list", "s3://bkt"}},
 	} {
 		o, root, err := parseAlias(command{}, c.args...)
@@ -141,7 +144,8 @@ func TestStoreSchemes(t *testing.T) {
 		{"b2 another store's environment", map[string]string{"AWS_ENDPOINT_URL_S3": r2}, []string{"b2://bkt"}, []string{"list", "--endpoint-url=" + east, "--s3-region=us-east-005", "s3://bkt"}, "", 1},
 		{"b2 endpoint", nil, []string{"b2://bkt", "--endpoint-url", west}, []string{"list", "--endpoint-url=" + west, "--s3-region=us-west-004", "s3://bkt"}, "", 0},
 		{"b2 Amazon's region", nil, []string{"b2://bkt", "--s3-region", "us-east-1"}, nil, "not a Backblaze B2 region", 0},
-		{"b2 another endpoint", nil, []string{"b2://bkt", "--endpoint-url", r2}, nil, "use s3://BUCKET with it", 0},
+		{"b2 another endpoint", nil, []string{"b2://bkt", "--endpoint-url", r2}, nil, "use s3://BUCKET with this", 0},
+		{"b2 taken as S3", nil, []string{"b2://bkt", "--s3-compat", "s3"}, nil, "needs --s3-compat b2", 0},
 		{"b2 no bucket", nil, []string{"b2://"}, nil, "s3://bucket", 0},
 		{"b2 an empty endpoint", map[string]string{"AWS_ENDPOINT_URL_S3": r2}, []string{"b2://bkt", "--endpoint-url="}, []string{"list", "--endpoint-url=", "--endpoint-url=" + east, "--s3-region=us-east-005", "s3://bkt"}, "", 1},
 		{"b2 a flag of another provider", nil, []string{"b2://bkt", "--azure-fetch-tags"}, nil, "--azure-fetch-tags", 0},
@@ -152,7 +156,7 @@ func TestStoreSchemes(t *testing.T) {
 		{"r2 endpoint", nil, []string{"r2://bkt", "--endpoint-url", eu}, []string{"list", "--endpoint-url=" + eu, "--s3-region=auto", "s3://bkt"}, "", 0},
 		{"r2 no account", nil, []string{"r2://bkt"}, nil, "set CLOUDFLARE_ACCOUNT_ID", 0},
 		{"r2 not an account", map[string]string{"CLOUDFLARE_ACCOUNT_ID": "evil.example/x"}, []string{"r2://bkt"}, nil, "32 hexadecimal digits", 0},
-		{"r2 another endpoint", nil, []string{"r2://bkt", "--endpoint-url", east}, nil, "use s3://BUCKET with it", 0},
+		{"r2 another endpoint", nil, []string{"r2://bkt", "--endpoint-url", east}, nil, "use s3://BUCKET with this", 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s3test.NoCredentials(t)
@@ -212,10 +216,10 @@ func TestAliasLookupRefused(t *testing.T) {
 		t.Fatalf("%v, %s", err, b)
 	}
 
-	stopped := errors.New("stopped")
 	ctx, cancel := context.WithCancelCause(context.Background())
-	cancel(stopped)
-	if err := runWith(ctx, command{}, []string{"b2://bkt"}, io.Discard, nil, false, nil); !errors.Is(err, stopped) {
-		t.Fatalf("canceled: %v", err)
+	cancel(&signalError{syscall.SIGTERM})
+	err = runWith(ctx, command{}, []string{"b2://bkt"}, io.Discard, nil, false, nil)
+	if !errors.As(err, &ee) || ee.code != exitTerminated || ee.out.Class != inventory.ClassTerminated || ee.out.StopSource != "sigterm" {
+		t.Fatalf("stopped by a signal: %+v", err)
 	}
 }

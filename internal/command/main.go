@@ -347,8 +347,8 @@ func reportFailed(err, rerr error) error {
 // stopEarly ends an attempt that stopped before a run began (an unknown
 // scheme, say): the report (--report, or stdout for --report -) holds its
 // outcome.
-func stopEarly(stdout io.Writer, report string, argv []string, dir string, att *inventory.Attempt, err error) error {
-	o := classify(err, nil, "")
+func stopEarly(ctx context.Context, stdout io.Writer, report string, argv []string, dir string, att *inventory.Attempt, err error) error {
+	o := classify(err, context.Cause(ctx), "")
 	o.Attempt = att
 	r := inventory.Unstarted(argv, dir, att, err)
 	account(&r.Outcome, o)
@@ -704,8 +704,8 @@ func providerOperational() []string {
 // resolveAlias completes a command line whose SOURCE is an alias
 // (registry.Factory.Aliases): it sets the flags the scheme stands for that
 // were not given, and records them with the root in place of the alias, so
-// that a report shows and a resume replays the service in full. It runs once
-// the rest of the command line is accepted, as it may send a credential.
+// that a report shows and a resume replays the service in full. It may send
+// the service a credential, so it runs once the command line has parsed.
 func (o *options) resolveAlias(ctx context.Context, root string) error {
 	pf, scheme, ok := registry.Alias(o.alias)
 	if !ok {
@@ -721,8 +721,9 @@ func (o *options) resolveAlias(ctx context.Context, root string) error {
 	argv := o.argv[:len(o.argv)-1] // without the alias, its last
 	for _, fv := range flags {
 		fl := o.flags.Lookup(fv.Name)
+		given := fl.Changed && (fl.Value.String() != "" || fl.NoOptDefVal != "") // an empty string is none; a switch has no String
 		other, negated := strings.CutPrefix(fv.Name, "no-")
-		if fl.Changed && fl.Value.String() != "" || negated && o.flags.Changed(other) {
+		if given || negated && o.flags.Changed(other) {
 			continue
 		}
 		if err := o.flags.Set(fv.Name, fv.Value); err != nil {
@@ -1089,7 +1090,7 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 		// A refusal of a command line that parsed has a report, unless
 		// its destination is itself refused.
 		if checkSidePaths(&o) == nil {
-			return stopEarly(stdout, o.report, o.argv, "", att, err)
+			return stopEarly(ctx, stdout, o.report, o.argv, "", att, err)
 		}
 	}
 	if err != nil {
@@ -1100,7 +1101,7 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 	}
 	if err := o.resolveAlias(ctx, root); err != nil {
 		cmd.embed.settled(embedRun{}, err)
-		return stopEarly(stdout, o.report, o.argv, "", att, err)
+		return stopEarly(ctx, stdout, o.report, o.argv, "", att, err)
 	}
 	toStdout := o.text != nil && o.text.Path == ""
 	setLog(o.term, att.ID)
@@ -1111,7 +1112,7 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 	argv = redactArgv(argv)
 	pf, err := registry.Lookup(root)
 	if err != nil {
-		return stopEarly(stdout, o.report, argv, cfgOut(o), att, usageError{err})
+		return stopEarly(ctx, stdout, o.report, argv, cfgOut(o), att, usageError{err})
 	}
 	given := root // as typed, before an --include narrows it: the hint's SOURCE
 	if h := cmd.held(); h != nil {
@@ -1154,7 +1155,7 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 	}
 	prof, err := startProfiles(o.cpuProfile, o.memProfile, o.memProfileRate, func(m string) { elog().warn(warnProfile, m) })
 	if err != nil {
-		return stopEarly(stdout, o.report, argv, cfgOut(o), att, err)
+		return stopEarly(ctx, stdout, o.report, argv, cfgOut(o), att, err)
 	}
 	if prof != nil {
 		cfg.ListingDone = prof.listingDone
@@ -1162,7 +1163,7 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 	var traceFile *os.File
 	if o.trace != "" {
 		if traceFile, err = createNoFollow(o.trace); err != nil {
-			return stopEarly(stdout, o.report, argv, cfgOut(o), att, err)
+			return stopEarly(ctx, stdout, o.report, argv, cfgOut(o), att, err)
 		}
 		cfg.Trace = runtrace.New(traceFile)
 	}

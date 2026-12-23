@@ -90,13 +90,13 @@ func b2Authorize(hc *http.Client, req *http.Request) (string, error) {
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return "", err
-	}
 	if resp.StatusCode != http.StatusOK {
 		var e struct{ Code string }
-		_ = json.Unmarshal(body, &e) // the status alone says enough
+		_ = json.Unmarshal(body, &e) // cut short or not, the status says enough
 		return "", &Error{Status: resp.StatusCode, Code: e.Code}
+	}
+	if err != nil {
+		return "", err
 	}
 	var out struct {
 		APIInfo struct {
