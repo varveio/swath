@@ -343,7 +343,7 @@ const (
 //  5. otherwise the page is invalid.
 //
 // The first three name the entry, its key and NextVersionIdMarker its
-// version (none for a common prefix), and resume after it, which is
+// version (none, or "null", for a common prefix), and resume after it, which is
 // right whichever of them matched: their order decides only what is
 // counted. Only the text form is known to resume wrongly. A marker that
 // names the page's last version in one of them without a version marker
@@ -371,7 +371,9 @@ func keyMarker(out *client.VersionPage) (string, markerForm, error) {
 			return "", 0, fmt.Errorf("%w: a truncated ListObjectVersions page whose NextKeyMarker %q names its last version without a NextVersionIdMarker", objhttp.ErrInvalidPage, sent)
 		}
 	}
-	if last, id := lastVersionEntry(out); last != "" && out.NextVersionIDMarker == id {
+	// A common prefix has no version id. S3 sends no NextVersionIdMarker for
+	// one; Ceph RGW (DigitalOcean Spaces, 2026-12-23) sends "null".
+	if last, id := lastVersionEntry(out); last != "" && (out.NextVersionIDMarker == id || id == "" && out.NextVersionIDMarker == "null") {
 		if form, ok := names(last); ok {
 			return last, form, nil
 		}

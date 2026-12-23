@@ -419,7 +419,9 @@ func (u *upload) abortUpload() error {
 			break
 		}
 		_, lerr := u.w.client.ListParts(ctx, &s3.ListPartsInput{Bucket: &u.w.bucket, Key: &u.name, UploadId: &u.id}, u.w.opts("ListParts"))
-		if noSuchUpload(lerr) {
+		// Ceph RGW (DigitalOcean Spaces, 2026-12-23) says NoSuchKey of the
+		// parts of an upload that is gone, and lists an open one's.
+		if noSuchUpload(lerr) || apiCode(lerr) == "NoSuchKey" {
 			u.id, u.abortErr = "", nil
 			return nil
 		}

@@ -495,6 +495,25 @@ func TestAbortLatePart(t *testing.T) {
 	}
 }
 
+// TestAbortGoneNoSuchKey: a store that answers NoSuchKey, not NoSuchUpload,
+// for the parts of an upload that is gone (Ceph RGW) confirms the abort; an
+// upload that stays listed there is still unconfirmed.
+func TestAbortGoneNoSuchKey(t *testing.T) {
+	x := newFixture(t, false, nil, s3.WriteOptions{})
+	x.f.GonePartsNoKey = true
+	u, _ := x.w.NewWriter(context.Background(), "obj", objfile.CreateOnly)
+	_, _ = u.Write(objfiletest.Data(3*part, 1))
+	if err := u.Abort(); err != nil || len(x.f.Uploads()) != 0 || x.f.Count(s3fake.OpAbort) != 1 {
+		t.Fatalf("abort: %v, uploads %v, %d abort requests", err, x.f.Uploads(), x.f.Count(s3fake.OpAbort))
+	}
+	x.f.LateParts = 100
+	u, _ = x.w.NewWriter(context.Background(), "obj2", objfile.CreateOnly)
+	_, _ = u.Write(objfiletest.Data(3*part, 1))
+	if err := u.Abort(); !errors.Is(err, s3.ErrAbortUnconfirmed) || len(x.f.Uploads()) != 1 {
+		t.Fatalf("an upload still listed: %v, uploads %v", err, x.f.Uploads())
+	}
+}
+
 // TestCompletionUnresolved: a completion whose outcome is unknown is
 // objfile.ErrUnresolved, never a clean failure: its answer lost after it
 // took effect (the retry then meets NoSuchUpload, and the object exists),

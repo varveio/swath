@@ -81,6 +81,9 @@ type Server struct {
 	// leave it (AWS: it may be necessary to abort an upload more than
 	// once). Set it before the requests it affects.
 	LateParts int
+	// GonePartsNoKey answers NoSuchKey to ListParts of an upload that is
+	// gone, as Ceph RGW does, in place of S3's NoSuchUpload.
+	GonePartsNoKey bool
 
 	mu       sync.Mutex
 	seq      int64
@@ -563,6 +566,10 @@ func (s *Server) abort(w http.ResponseWriter, r *http.Request, name, id string) 
 
 func (s *Server) listParts(w http.ResponseWriter, r *http.Request, name, id string) {
 	if s.faulted(w, r, OpParts, name, false) {
+		return
+	}
+	if _, ok := s.uploads[id]; !ok && s.GonePartsNoKey {
+		s3Error(w, r, http.StatusNotFound, "NoSuchKey", "")
 		return
 	}
 	u := s.session(w, r, name, id)

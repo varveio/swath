@@ -202,6 +202,11 @@ func TestKeyMarker(t *testing.T) {
 	deleted := page("k", "", "k", "", false)
 	deleted.Versions[1].DeleteMarker = true
 	noID := page("k", "", "k", "", false)
+	spaces := func(cp, decoded string) *client.VersionPage { // DigitalOcean Spaces: "null" for a common prefix
+		p := page("a", "null", cp, decoded, true)
+		p.CommonPrefixes = []string{"b/", cp}
+		return p
+	}
 	noID.Versions[1].VersionID = ""
 	for _, c := range []struct {
 		name string
@@ -214,6 +219,9 @@ func TestKeyMarker(t *testing.T) {
 		{"common prefix", prefix, "dir one/", markerDecoded},
 		{"localstack plus", page("p/a+b", "v1", "p/a+b", "p/a b", true), "p/a+b", markerAsSent},
 		{"localstack percent", page("p/100%", "v1", "p/100%", "", true), "p/100%", markerAsSent},
+		{"spaces prefix plus", spaces("c+01/", "c 01/"), "c+01/", markerAsSent},
+		{"spaces prefix percent", spaces("c%-01/", ""), "c%-01/", markerAsSent},
+		{"spaces prefix decodable", spaces("e=1%2001/", "e=1 01/"), "e=1%2001/", markerAsSent},
 		{"tigris", page("p/x\x01", "v1", "p/x\uFFFD", "", false), "p/x\x01", markerText},
 		{"tigris encoded", page("p/x\x01", "v1", "p/x\uFFFD", "p/x\uFFFD", true), "p/x\x01", markerText},
 		{"tigris %41", page("p/a%41\x01", "v1", "p/a%41\uFFFD", "p/aA\uFFFD", true), "p/a%41\x01", markerText},
@@ -234,6 +242,7 @@ func TestKeyMarker(t *testing.T) {
 		out           *client.VersionPage
 	}{
 		{"as sent, another version", "invalid URL escape", page("p/100%", "v0", "p/100%", "", true)},
+		{"a version's id is not null", "invalid URL escape", page("p/100%", "null", "p/100%", "", true)},
 		{"aws, no version", "without a NextVersionIdMarker", page("p/a b", "", "p/a+b", "p/a b", true)},
 		{"unencoded, no version", "without a NextVersionIdMarker", page("k", "", "k", "", false)},
 		{"as sent, no version", "without a NextVersionIdMarker", page("p/a+b", "", "p/a+b", "p/a b", true)},
