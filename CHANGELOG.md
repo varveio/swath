@@ -9,6 +9,10 @@ Notable changes per release. The human summary of the current release is in the
 
 - `t3://BUCKET[/PREFIX]` (or `tigris://`) lists a bucket on Tigris: `s3://` with Tigris's endpoint, region and addressing,
   all of them recorded for a resume. Amazon's keys are refused at a Tigris endpoint before any request.
+- `b2://BUCKET[/PREFIX]` lists a bucket on Backblaze B2, in the region `--s3-region` or a configured B2 endpoint gives.
+  Without either, Swath finds the region by sending your application key and secret to Backblaze.
+- `r2://BUCKET[/PREFIX]` lists a bucket on Cloudflare R2, at a configured R2 endpoint or for the account
+  `CLOUDFLARE_ACCOUNT_ID` names.
 - The `endpoint_url` of the shared-configuration profile in use (`--s3-profile`, `AWS_PROFILE`, else `default`), or of its
   `services` section, is the S3 source's endpoint when no flag or endpoint variable gives one, as in the AWS CLI. **Such a
   profile listed Amazon S3 before.** `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true` ignores the profile's endpoint and the

@@ -279,7 +279,10 @@ func sourcePrefix(dir, arg string, m reader.Metadata) (string, error) {
 	if m.Source == nil || m.Source.URI == nil {
 		return "", usageError{fmt.Errorf("%s does not record the source it was listed from; give no SOURCE", dir)}
 	}
-	src, arg := registry.Canonical(*m.Source.URI), registry.Canonical(arg)
+	src := registry.Canonical(*m.Source.URI)
+	if _, _, ok := registry.Alias(arg); !ok { // one names a service, which the dataset's source does not
+		arg = registry.Canonical(arg)
+	}
 	below := "a path below it"
 	switch {
 	case hasScheme(src):

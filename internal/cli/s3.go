@@ -7,8 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -31,14 +33,11 @@ func init() {
 	registry.Register(registry.Factory{
 		EncoderBytes: parquetout.EncoderBytes(&s3.Schema), Schemas: []schema.Info{s3.Schema.Info, s3.VersionsSchema.Info}, Classify: objhttp.Label,
 		Scheme: "s3", KeyPrefix: s3.KeyPrefix, WithPrefix: s3.WithPrefix, Suggest: s3Suggest,
-		// As Tigris's own command line names a bucket: the one endpoint it
-		// has, its region, and the virtual-host addressing it asks for.
-		Aliases: []string{"t3", "tigris"}, AliasFlags: []registry.FlagValue{{Name: endpointFlag, Value: source.TigrisEndpoint},
-			{Name: "s3-region", Value: "auto"}, {Name: "no-s3-path-style", Value: "true"}},
+		Aliases: slices.Sorted(maps.Keys(s3Aliases)), AliasFlags: s3AliasFlags,
 		Flags: s3Flags, Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Defaults: s3Defaults, Open: openS3,
 		Secrets:     []registry.Secret{{Flag: "s3-bearer-token-command"}},
 		Operational: []string{"s3-profile", "s3-bearer-token-refresh-interval"},
-		Title:       "S3", Example: "s3://bucket/logs/", ExampleRank: 1, Usage: "s3://bucket[/prefix] (or t3://bucket[/prefix], on Tigris)"})
+		Title:       "S3", Example: "s3://bucket/logs/", ExampleRank: 1, Usage: "s3://bucket[/prefix] (or b2://, r2:// or t3://bucket[/prefix], on Backblaze B2, Cloudflare R2 or Tigris)"})
 }
 
 // s3Suggest is the s3:// root of a source given as another tool's S3

@@ -347,8 +347,8 @@ func reportFailed(err, rerr error) error {
 // stopEarly ends an attempt that stopped before a run began (an unknown
 // scheme, say): the report (--report, or stdout for --report -) holds its
 // outcome.
-func stopEarly(stdout io.Writer, report string, argv []string, dir string, att *inventory.Attempt, err error) error {
-	o := classify(err, nil, "")
+func stopEarly(ctx context.Context, stdout io.Writer, report string, argv []string, dir string, att *inventory.Attempt, err error) error {
+	o := classify(err, context.Cause(ctx), "")
 	o.Attempt = att
 	r := inventory.Unstarted(argv, dir, att, err)
 	account(&r.Outcome, o)
@@ -464,7 +464,7 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		return dispatch(ctx, append(with(rest), "--help"), stdout)
 	}
-	return seeHelp{usageError{fmt.Errorf("unknown command %q%s", shownWord(word), suggestCommand(word))}, ""}
+	return seeHelp{usageError{fmt.Errorf("unknown command %q%s", registry.Redact(word), suggestCommand(word))}, ""}
 }
 
 // noArguments refuses arg given to what, --version or swath version,
@@ -473,22 +473,12 @@ func noArguments(what, arg string) error {
 	return seeHelp{usageError{fmt.Errorf("unexpected argument %q: %s takes none", registry.Redact(arg), what)}, ""}
 }
 
-// shownWord is a word given where a command goes, redacted as a source
-// (registry.Redact). An alias keeps its scheme, as the root it stands for
-// (registry.Canonical) would name another store without its flags.
-func shownWord(word string) string {
-	if _, _, ok := registry.Alias(word); ok {
-		return registry.RedactPlace(word)
-	}
-	return registry.Redact(word)
-}
-
 // suggestCommand is the " (did you mean ...?)" of an unknown command
 // word: a source given without a command (a URL, an existing directory)
 // suggests swath list of it; another word the command within two edits.
 func suggestCommand(word string) string {
 	if strings.Contains(word, "://") || isDir(word) {
-		return " (did you mean \"swath list " + shellOperand(shownWord(word)) + "\"?)" // not %q, which would change the shell's quoting
+		return " (did you mean \"swath list " + shellOperand(registry.Redact(word)) + "\"?)" // not %q, which would change the shell's quoting
 	}
 	best, dist := "", 3
 	for _, c := range commandWords {
@@ -537,15 +527,17 @@ type options struct {
 	diag                   bool // swath diag list or count: the diagnostic flags too
 	out                    string
 	overwrite              bool
-	countOnly              bool     // swath du or swath diag count: rows counted, none written
-	du                     bool     // swath du: the per-prefix totals
-	report                 string   // --report: a file, or - for stdout
-	trace                  string   // --trace: the run trace's file, resolved (checkSidePaths)
-	parsed                 bool     // command parsed enough to report an early refusal
-	argv                   []string // the command line as recorded: canonical flags, then SOURCE
-	saveFlags              []string // argv's flags the hint of a live swath du repeats (saveFlags)
-	cpuProfile, memProfile string   // SWATH_CPUPROFILE, SWATH_MEMPROFILE, resolved (checkSidePaths)
-	memProfileRate         int      // SWATH_MEMPROFILERATE, with memProfile
+	countOnly              bool           // swath du or swath diag count: rows counted, none written
+	du                     bool           // swath du: the per-prefix totals
+	report                 string         // --report: a file, or - for stdout
+	trace                  string         // --trace: the run trace's file, resolved (checkSidePaths)
+	parsed                 bool           // command parsed enough to report an early refusal
+	argv                   []string       // the command line as recorded: canonical flags, then SOURCE
+	alias                  string         // SOURCE as given, when it is an alias (resolveAlias)
+	flags                  *pflag.FlagSet // the command line's, with alias
+	saveFlags              []string       // argv's flags the hint of a live swath du repeats (saveFlags)
+	cpuProfile, memProfile string         // SWATH_CPUPROFILE, SWATH_MEMPROFILE, resolved (checkSidePaths)
+	memProfileRate         int            // SWATH_MEMPROFILERATE, with memProfile
 	maxDuration, stall     time.Duration
 	spillWait              time.Duration // --spill-wait-timeout
 	partInterval           time.Duration
@@ -709,24 +701,39 @@ func providerOperational() []string {
 	return flags
 }
 
-// setAlias sets the flags that the scheme of root stands for
-// (registry.Factory.AliasFlags), and records them, so that a report shows and
-// a resume replays the service in full. A flag given is kept, but for
-// --endpoint-url, which the scheme already names.
-func setAlias(f *pflag.FlagSet, p *parsed, root string) error {
-	pf, scheme, _ := registry.Alias(root)
-	for _, fv := range pf.AliasFlags {
+// resolveAlias completes a command line whose SOURCE is an alias
+// (registry.Factory.Aliases): it sets the flags the scheme stands for that
+// were not given, and records them with the root in place of the alias, so
+// that a report shows and a resume replays the service in full. It may send
+// the service a credential, so it runs once the command line has parsed.
+func (o *options) resolveAlias(ctx context.Context, root string) error {
+	pf, scheme, ok := registry.Alias(o.alias)
+	if !ok {
+		return nil
+	}
+	flags, err := pf.AliasFlags(ctx, scheme, o.sources[pf.Scheme])
+	switch {
+	case errors.Is(err, source.ErrUnsupported):
+		return usageError{err}
+	case err != nil:
+		return &classified{err, pf.Classify(err)}
+	}
+	argv := o.argv[:len(o.argv)-1] // without the alias, its last
+	for _, fv := range flags {
+		fl := o.flags.Lookup(fv.Name)
+		given := fl.Changed && (fl.Value.String() != "" || fl.NoOptDefVal != "") // an empty string is none; a switch has no String
 		other, negated := strings.CutPrefix(fv.Name, "no-")
-		switch {
-		case fv.Name == "endpoint-url" && f.Changed(fv.Name):
-			return fmt.Errorf("--endpoint-url conflicts with %s://, which is %s (for another endpoint, use %s)", scheme, fv.Value, registry.Redact(root))
-		case f.Changed(fv.Name) || negated && f.Changed(other):
+		if given || negated && o.flags.Changed(other) {
 			continue
 		}
-		if err := f.Set(fv.Name, fv.Value); err != nil {
-			return err
+		if err := o.flags.Set(fv.Name, fv.Value); err != nil {
+			return usageError{err}
 		}
-		p.recorded = append(p.recorded, flagArg(f.Lookup(fv.Name), fv.Value))
+		argv = append(argv, flagArg(fl, fv.Value))
+	}
+	o.argv = append(argv, registry.Redact(root))
+	if o.du {
+		o.saveFlags = saveFlags(o.flags, o)
 	}
 	return nil
 }
@@ -956,11 +963,10 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 		return o, "", seeHelp{usageError{fmt.Errorf("unexpected argument %q", registry.Redact(p.operands[1]))}, cmd.name()}
 	}
 	if cmd.held() == nil {
-		if err := setAlias(f, &p, p.operands[0]); err != nil {
-			return o, "", usageError{err}
-		}
 		root = registry.Canonical(p.operands[0])
-		o.argv = commandLine(cmd.name(), p, root)
+		if _, _, ok := registry.Alias(p.operands[0]); ok {
+			o.alias, o.flags = p.operands[0], f // recorded as given until resolveAlias
+		}
 	}
 	if err := placement(f, cmd); err != nil {
 		return o, "", usageError{err}
@@ -1084,7 +1090,7 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 		// A refusal of a command line that parsed has a report, unless
 		// its destination is itself refused.
 		if checkSidePaths(&o) == nil {
-			return stopEarly(stdout, o.report, o.argv, "", att, err)
+			return stopEarly(ctx, stdout, o.report, o.argv, "", att, err)
 		}
 	}
 	if err != nil {
@@ -1092,6 +1098,33 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 	}
 	if o.text != nil && resumed {
 		return usageError{errText}
+	}
+	// The deadline bounds an alias's lookup (b2://) as it does the listing.
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	if o.maxDuration > 0 {
+		var stopTimer context.CancelFunc
+		ctx, stopTimer = context.WithTimeoutCause(ctx, o.maxDuration, errDeadline)
+		defer stopTimer()
+	}
+	if exitAfterGrace != nil {
+		// The deadline and the stall timeout stop the run as a signal
+		// does, and as surely: after the grace the process exits.
+		stopGrace := context.AfterFunc(ctx, func() {
+			switch c := context.Cause(ctx); {
+			case errors.Is(c, errDeadline):
+				exitAfterGrace(exitDeadline, "--max-duration")
+			case errors.Is(c, errStuck):
+				exitAfterGrace(exitStuck, "--stall-timeout")
+			case errors.Is(c, errSpillWait):
+				exitAfterGrace(exitDiskFull, "--spill-wait-timeout")
+			}
+		})
+		defer stopGrace()
+	}
+	if err := o.resolveAlias(ctx, root); err != nil {
+		cmd.embed.settled(embedRun{}, err)
+		return stopEarly(ctx, stdout, o.report, o.argv, "", att, err)
 	}
 	toStdout := o.text != nil && o.text.Path == ""
 	setLog(o.term, att.ID)
@@ -1102,7 +1135,7 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 	argv = redactArgv(argv)
 	pf, err := registry.Lookup(root)
 	if err != nil {
-		return stopEarly(stdout, o.report, argv, cfgOut(o), att, usageError{err})
+		return stopEarly(ctx, stdout, o.report, argv, cfgOut(o), att, usageError{err})
 	}
 	given := root // as typed, before an --include narrows it: the hint's SOURCE
 	if h := cmd.held(); h != nil {
@@ -1145,7 +1178,7 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 	}
 	prof, err := startProfiles(o.cpuProfile, o.memProfile, o.memProfileRate, func(m string) { elog().warn(warnProfile, m) })
 	if err != nil {
-		return stopEarly(stdout, o.report, argv, cfgOut(o), att, err)
+		return stopEarly(ctx, stdout, o.report, argv, cfgOut(o), att, err)
 	}
 	if prof != nil {
 		cfg.ListingDone = prof.listingDone
@@ -1153,31 +1186,9 @@ func runWith(ctx context.Context, cmd command, args []string, stdout io.Writer, 
 	var traceFile *os.File
 	if o.trace != "" {
 		if traceFile, err = createNoFollow(o.trace); err != nil {
-			return stopEarly(stdout, o.report, argv, cfgOut(o), att, err)
+			return stopEarly(ctx, stdout, o.report, argv, cfgOut(o), att, err)
 		}
 		cfg.Trace = runtrace.New(traceFile)
-	}
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	if o.maxDuration > 0 {
-		var stopTimer context.CancelFunc
-		ctx, stopTimer = context.WithTimeoutCause(ctx, o.maxDuration, errDeadline)
-		defer stopTimer()
-	}
-	if exitAfterGrace != nil {
-		// The deadline and the stall timeout stop the run as a signal
-		// does, and as surely: after the grace the process exits.
-		stopGrace := context.AfterFunc(ctx, func() {
-			switch c := context.Cause(ctx); {
-			case errors.Is(c, errDeadline):
-				exitAfterGrace(exitDeadline, "--max-duration")
-			case errors.Is(c, errStuck):
-				exitAfterGrace(exitStuck, "--stall-timeout")
-			case errors.Is(c, errSpillWait):
-				exitAfterGrace(exitDiskFull, "--spill-wait-timeout")
-			}
-		})
-		defer stopGrace()
 	}
 	cfg.Progress = &inventory.Progress{}
 	logRun(cfg.Progress.RunID)

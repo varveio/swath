@@ -72,11 +72,13 @@ type Factory struct {
 	// one; Canonical tries it.
 	FromURL func(root string) (string, bool)
 	// Aliases are other schemes that name the provider's root at one service
-	// (t3://BUCKET is s3://BUCKET at Tigris), and AliasFlags the flags that
-	// reach it. Canonical gives the root; the command sets the flags as if
-	// they were typed, so what a run records names the service.
+	// (t3://BUCKET is s3://BUCKET at Tigris), and AliasFlags returns the flags
+	// that reach it, given options, the parsed value of Flags. Canonical gives
+	// the root; the command sets the flags as if they were typed, so what a
+	// run records names the service. AliasFlags may ask the service; a command
+	// line it cannot complete is source.ErrUnsupported.
 	Aliases    []string
-	AliasFlags []FlagValue
+	AliasFlags func(ctx context.Context, scheme string, options any) ([]FlagValue, error)
 	// Suggest, if set, returns the provider's root for a source it does not
 	// take but recognizes (another tool's scheme, a service URL a console
 	// shows), for the refusal's "did you mean"; false for any other.
@@ -485,7 +487,14 @@ func Register(f Factory) {
 // user information, ? or # is SCHEME://[redacted] (source.RedactRoot), as is
 // a URL of a scheme no provider takes, which none can tell a literal prefix
 // from a credential in, when it has a query or a fragment or does not parse.
-func Redact(root string) string { return RedactPlace(Canonical(root)) }
+// An alias keeps its scheme: the root it stands for would name another
+// service without its flags.
+func Redact(root string) string {
+	if _, _, ok := Alias(root); ok {
+		return RedactPlace(root)
+	}
+	return RedactPlace(Canonical(root))
+}
 
 // RedactPlace is a URL-valued flag's value (cli.ShownURL) as it may be
 // shown or recorded: redacted as Redact redacts a root, in the form given.
