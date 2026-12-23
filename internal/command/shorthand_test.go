@@ -12,6 +12,7 @@ import (
 
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/s3/s3test"
 )
 
 // TestTigrisSource: t3://BUCKET runs as s3://BUCKET at Tigris's endpoint and
@@ -40,8 +41,7 @@ func TestTigrisSource(t *testing.T) {
 	}
 
 	// The flags are set, not only recorded: the source opens there.
-	t.Setenv("AWS_CONFIG_FILE", "/nonexistent")
-	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", "/nonexistent")
+	s3test.NoCredentials(t)
 	o, root, err := parseList([]string{"t3://bkt/logs/", "--anonymous"}, io.Discard, command{})
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestTigrisSource(t *testing.T) {
 	if _, _, err := parseList([]string{"t3://user:SECRET@bkt/p", "--endpoint-url", "https://store.example"}, io.Discard, command{}); err == nil || strings.Contains(err.Error(), "SECRET") {
 		t.Fatalf("another endpoint, a credential in the root: %v", err)
 	}
-	for word, want := range map[string]string{"t3://bkt/logs/": "swath list t3://bkt/logs/", "S3://bkt": "swath list s3://bkt", "t3://u:SECRET@bkt": "swath list t3://[redacted]"} {
+	for word, want := range map[string]string{"t3://bkt/logs/": "swath list t3://bkt/logs/", "S3://bkt": "swath list s3://bkt", "t3://u:SECRET@bkt": "swath list 't3://[redacted]'", "t3://bkt/my logs": "swath list 't3://bkt/my logs'"} {
 		if got := suggestCommand(word); !strings.Contains(got, want) || strings.Contains(got, "SECRET") {
 			t.Errorf("%s: %s, want %s", word, got, want)
 		}

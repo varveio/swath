@@ -170,12 +170,16 @@ func b2Continue(restart string, out *client.Page) (token string, restarted bool,
 		out.Contents = slices.DeleteFunc(out.Contents, func(o client.Object) bool { return o.Key <= restart })
 		out.CommonPrefixes = slices.DeleteFunc(out.CommonPrefixes, func(cp string) bool { return cp <= restart })
 	}
-	if !out.IsTruncated || len(raw) <= b2MaxBound {
+	if !out.IsTruncated || out.NextContinuationToken == "" { // a truncated page without a token is the caller's to refuse
 		return out.NextContinuationToken, false, nil
 	}
-	if raw <= restart {
+	// A restart that got no further would come to its key again.
+	if restart != "" && raw <= restart {
 		return "", false, fmt.Errorf("%w: Backblaze B2 cannot continue past %q: more than a page of keys share its longest prefix that B2 takes as a start-after",
 			objhttp.ErrInvalidPage, restart)
+	}
+	if len(raw) <= b2MaxBound {
+		return out.NextContinuationToken, false, nil
 	}
 	return b2Restart + raw, true, nil
 }
@@ -229,7 +233,8 @@ func b2Restarts(b2 bool, endpoint string) bool { return b2 && !source.Cloudflare
 // continuation one B2 takes. A restart lists again the entries that share its start, so it asks for a
 // whole page however few in.MaxKeys names. With cut the page is cut to that
 // many, and the next restarts after the last one kept; without, the caller
-// takes the whole page, and goes on by B2's own token.
+// takes the whole page, and goes on by B2's own token where the page does
+// not end on a long key again.
 func b2List(ctx context.Context, c interface {
 	ListObjectsV2(context.Context, *client.ListInput) (*client.Page, error)
 }, in client.ListInput, cut bool) (out *client.Page, restarted bool, err error) {

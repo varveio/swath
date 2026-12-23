@@ -16,11 +16,11 @@ swath list s3://bkt/logs/ --endpoint-url "$ENDPOINT" --s3-region "$REGION" -o in
 <!-- endpoint-prefix:end -->
 
 **Routing.** Without the flag, Swath checks `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL`, then the
-profile's `endpoint_url`, its `services` section first, unless `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true`
-(or the profile's `ignore_configured_endpoint_urls`).
+profile's `endpoint_url`, its `services` section first, unless `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS`
+(if unset, the profile's `ignore_configured_endpoint_urls`) is `true`.
 Custom endpoints default to path-style
 (`https://host/BUCKET`). Choose `--no-s3-path-style` for virtual-host addressing or
-`--s3-path-style` to use paths on AWS. Requests use SigV4 for the selected region.
+`--s3-path-style` to use paths on AWS. Access keys sign with SigV4 for the selected region.
 
 [Proxy and TLS settings](../reference/store-connections.md#endpoints-and-tls) and [GCS XML bearer-token authentication](gcs.md#options-for-this-source).
 

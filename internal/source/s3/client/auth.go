@@ -18,7 +18,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/config"
-	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/logging"
 
@@ -166,99 +165,41 @@ func (a *auth) foreign(src string, c aws.Credentials) error {
 var errForeignKeys = errors.New("these are Amazon's keys, which Tigris does not take, so they were not sent: " +
 	"give an access key of Tigris's own (a profile, or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY)")
 
-// KeysFor is p for an SDK client that signs for endpoint itself: at
-// Tigris's it refuses Amazon's keys, as New's client does (auth.foreign).
-func KeysFor(endpoint string, p aws.CredentialsProvider) aws.CredentialsProvider {
-	if p == nil || !source.Tigris(endpoint) {
-		return p
+// SDKConfig is the SDK's configuration for a client that is not New's and
+// reads S3 objects at endpoint ("": Amazon's), with New's rules for the
+// credentials (loadAuth): a half-set pair in the environment is refused,
+// and Amazon's keys at Tigris, and region ("": the environment's or the
+// profile's, else us-east-1) is the bucket's, not that of the token service.
+func SDKConfig(ctx context.Context, endpoint, region, profile string, anonymous bool) (aws.Config, error) {
+	opts := []func(*config.LoadOptions) error{config.WithLogger(logging.Nop{}), config.WithDefaultRegion("us-east-1")}
+	if profile != "" {
+		opts = append(opts, config.WithSharedConfigProfile(profile))
 	}
-	return aws.CredentialsProviderFunc(func(ctx context.Context) (aws.Credentials, error) {
-		c, err := p.Retrieve(ctx)
-		if err == nil && awsKey(c.AccessKeyID) {
-			return aws.Credentials{}, errForeignKeys
-		}
-		return c, err
-	})
+	if anonymous {
+		opts = append(opts, config.WithCredentialsProvider(aws.AnonymousCredentials{}))
+	} else if why := partialEnvCredentials(); why != "" {
+		return aws.Config{}, &objhttp.CredentialError{Source: "environment", Err: errors.New(why)}
+	}
+	cfg, err := config.LoadDefaultConfig(ctx, opts...)
+	if err != nil {
+		return aws.Config{}, &objhttp.CredentialError{Source: "AWS configuration", Err: err}
+	}
+	cfg.Region = cmp.Or(region, cfg.Region)
+	if chain := cfg.Credentials; chain != nil && !anonymous && source.Tigris(endpoint) {
+		cfg.Credentials = aws.CredentialsProviderFunc(func(ctx context.Context) (aws.Credentials, error) {
+			c, err := chain.Retrieve(ctx)
+			if err == nil && awsKey(c.AccessKeyID) {
+				return aws.Credentials{}, errForeignKeys
+			}
+			return c, err
+		})
+	}
+	return cfg, nil
 }
 
 // awsKey reports whether id is an access key id Amazon issued: AKIA for a
 // user's, ASIA for a temporary one (IAM identifiers, unique ID prefixes).
 func awsKey(id string) bool { return strings.HasPrefix(id, "AKIA") || strings.HasPrefix(id, "ASIA") }
-
-// ConfiguredEndpoint is the S3 endpoint the AWS settings give a source for
-// which no flag does, and what gives it (for a refusal): AWS_ENDPOINT_URL_S3,
-// else AWS_ENDPOINT_URL, else the profile's endpoint_url (profileEndpoint).
-// It is "" with AWS_IGNORE_CONFIGURED_ENDPOINT_URLS true, or where that is
-// not set the profile's ignore_configured_endpoint_urls.
-func ConfiguredEndpoint(ctx context.Context, profile string) (endpoint, from string, err error) {
-	const ignore = "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS"
-	if strings.EqualFold(os.Getenv(ignore), "true") {
-		return "", "", nil
-	}
-	own, ignored, err := profileEndpoint(ctx, profile)
-	if err != nil || ignored && os.Getenv(ignore) == "" {
-		return "", "", err
-	}
-	for _, v := range []string{"AWS_ENDPOINT_URL_S3", "AWS_ENDPOINT_URL"} {
-		if e := os.Getenv(v); e != "" {
-			return e, v, nil
-		}
-	}
-	if own == "" {
-		return "", "", nil
-	}
-	return own, "the profile's endpoint_url", nil
-}
-
-// profileEndpoint is the S3 endpoint the shared configuration sets for
-// profile ("": AWS_PROFILE's, else default), as the AWS CLI reads it:
-// endpoint_url under s3 in the profile's services section, else the
-// profile's own; "" when it sets none, or the profile is not there (New
-// then fails, where one was named). ignored is the profile's
-// ignore_configured_endpoint_urls. A configuration that does not load is a
-// *objhttp.CredentialError, as New has it, never an absent endpoint: the
-// listing would go to Amazon. It reads the files alone, not a CA bundle or
-// a credential, and sends nothing.
-func profileEndpoint(ctx context.Context, profile string) (endpoint string, ignored bool, err error) {
-	env, err := config.NewEnvConfig()
-	if err != nil {
-		return "", false, &objhttp.CredentialError{Source: "AWS configuration", Err: err}
-	}
-	profile = cmp.Or(profile, env.SharedConfigProfile, config.DefaultSharedConfigProfile)
-	load := func(opts ...func(*config.LoadSharedConfigOptions)) (config.SharedConfig, error) {
-		c, err := config.LoadSharedConfigProfile(ctx, profile, append(opts, func(o *config.LoadSharedConfigOptions) {
-			o.Logger = logging.Nop{}
-			if env.SharedConfigFile != "" && o.ConfigFiles == nil {
-				o.ConfigFiles = []string{env.SharedConfigFile}
-			}
-			if env.SharedCredentialsFile != "" {
-				o.CredentialsFiles = []string{env.SharedCredentialsFile}
-			}
-		})...)
-		if missing := (config.SharedConfigProfileNotExistError{}); errors.As(err, &missing) {
-			return config.SharedConfig{}, nil
-		}
-		return c, err
-	}
-	c, err := load()
-	if err != nil {
-		return "", false, &objhttp.CredentialError{Source: "AWS configuration", Err: err}
-	}
-	if endpoint, _, _ = c.GetServiceBaseEndpoint(ctx, awss3.ServiceID); endpoint == "" {
-		endpoint = c.BaseEndpoint
-	}
-	if endpoint == "" || c.IgnoreConfiguredEndpoints == nil {
-		// Where both files hold the profile, the SDK (config v1.34.1) drops
-		// the credentials file's endpoint settings as it merges them. Read
-		// alone, that file need not load: a role's source_profile may be in
-		// the other one.
-		if f, err := load(func(o *config.LoadSharedConfigOptions) { o.ConfigFiles = []string{} }); err == nil {
-			endpoint = cmp.Or(endpoint, f.BaseEndpoint)
-			c.IgnoreConfiguredEndpoints = cmp.Or(c.IgnoreConfiguredEndpoints, f.IgnoreConfiguredEndpoints)
-		}
-	}
-	return endpoint, aws.ToBool(c.IgnoreConfiguredEndpoints), nil
-}
 
 // retrieve is the first lookup. A web-identity token file that is not
 // there yet (mounted after the process started) is waited for until ctx

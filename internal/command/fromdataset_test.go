@@ -731,20 +731,25 @@ func TestDuSaveHint(t *testing.T) {
 // stands for, and no secret is shown.
 func TestDuSaveHintStore(t *testing.T) {
 	for _, c := range []struct {
-		args []string
-		want string
+		args     []string
+		want, du string
 	}{
 		{[]string{"s3://bkt/p/", "--endpoint-url", "https://store.example", "--s3-profile", "my store", "--exclude", "*.tmp", "--apparent-size", "--stats", "-d", "2"},
-			"swath list s3://bkt/p/ --endpoint-url=https://store.example " + shellword.Quote("--s3-profile=my store") + " " + shellword.Quote("--exclude=*.tmp") + " -o DIR"},
-		{[]string{"t3://bkt", "--anonymous"}, "swath list s3://bkt --anonymous --endpoint-url=https://t3.storage.dev --s3-region=auto --no-s3-path-style -o DIR"},
-		{[]string{"s3://bkt", "--endpoint-url", "https://u:SECRET@store.example"}, "swath list s3://bkt " + shellword.Quote("--endpoint-url=[redacted]") + " -o DIR"},
-		{[]string{".", "--allocated", "--count-links"}, "swath list . -o DIR"},
+			"swath list s3://bkt/p/ --endpoint-url=https://store.example " + shellword.Quote("--s3-profile=my store") + " " + shellword.Quote("--exclude=*.tmp") + " -o DIR", " -d 2 --apparent-size"},
+		{[]string{"s3://bkt", "--request-rate", "0.002", "--stall-timeout", "20m"}, "swath list s3://bkt --request-rate=0.002 --stall-timeout=20m -o DIR", ""},
+		{[]string{"t3://bkt", "--anonymous"}, "swath list s3://bkt --anonymous --endpoint-url=https://t3.storage.dev --s3-region=auto --no-s3-path-style -o DIR", ""},
+		{[]string{"s3://bkt", "--endpoint-url", "https://u:SECRET@store.example"}, "swath list s3://bkt " + shellword.Quote("--endpoint-url=[redacted]") + " -o DIR", ""},
+		{[]string{".", "--allocated", "--count-links"}, "swath list . -o DIR", " --allocated --count-links"},
 	} {
 		o, root, err := parseList(c.args, io.Discard, command{du: true})
 		if err != nil {
 			t.Fatalf("%q: %v", c.args, err)
 		}
-		if got := savedInventory(root, o)[0]; got != c.want {
+		hint := savedInventory(root, o)
+		if want := "swath du --from-dataset DIR" + c.du; hint[1] != want {
+			t.Errorf("%q: %s, want %s", c.args, hint[1], want)
+		}
+		if got := hint[0]; got != c.want {
 			t.Errorf("%q:\n got %s\nwant %s", c.args, got, c.want)
 		}
 	}

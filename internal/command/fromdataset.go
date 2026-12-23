@@ -483,6 +483,11 @@ func savedInventory(root string, o options) []string {
 	if o.sortBy == sortSize {
 		du += " --sort size"
 	}
+	for _, a := range o.argv {
+		if slices.Contains([]string{"--allocated", "--apparent-size", "--count-links"}, a) {
+			du += " " + a
+		}
+	}
 	list := "swath list " + shellOperand(registry.Redact(root))
 	for _, a := range redactArgv(o.saveFlags) {
 		list += " " + shellword.Quote(a)
@@ -491,8 +496,9 @@ func savedInventory(root string, o options) []string {
 }
 
 // saveFlags is the flags of argv, a recorded swath du command line, that
-// choose what its listing holds: the source's (its store and credentials)
-// and the filters, but for those of the totals alone.
+// choose what its listing holds: the source's (its store and credentials;
+// --stall-timeout, which bounds their --request-rate) and the filters, but
+// for those of the totals alone.
 func saveFlags(f *pflag.FlagSet, o *options) []string {
 	var flags []string
 	for _, a := range o.argv {
@@ -504,7 +510,7 @@ func saveFlags(f *pflag.FlagSet, o *options) []string {
 		if fl == nil || !strings.HasPrefix(a, "--") || slices.Contains(localTotalsFlags, name) {
 			continue
 		}
-		if _, provider := o.owners[name]; provider || cli.Described(fl).Group == cli.GroupFilters {
+		if _, provider := o.owners[name]; provider || name == "stall-timeout" || cli.Described(fl).Group == cli.GroupFilters {
 			flags = append(flags, a)
 		}
 	}

@@ -102,7 +102,7 @@ prefix exactly as returned, never normalized. That is the localfs argument: no s
 folder's key and the keys that extend it, so emitting each folder's sorted entries with its children spliced
 in place is global byte order, whatever order the service sent. It relies on what the service's own
 definition of a complete listing gives (continuation tokens and the delimiter's grouping), not on its order
-or a seek. The checks cannot see what a service never sends: a common prefix whose hidden members belong
+or a seek (but for that restart on Backblaze B2, whose order is by bytes). The checks cannot see what a service never sends: a common prefix whose hidden members belong
 elsewhere is caught only when they arrive, under the folder that does not hold them.
 
 **The scope.** `Select` is a raw-byte prefix. The walk starts at its deepest folder (`Select` up to its last

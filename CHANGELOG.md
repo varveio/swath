@@ -11,8 +11,10 @@ Notable changes per release. The human summary of the current release is in the
   which the report and a resume record in full. Amazon's keys are refused at a Tigris endpoint before any request.
 - The `endpoint_url` of the shared-configuration profile in use (`--s3-profile`, `AWS_PROFILE`, else `default`), or of its
   `services` section, is the S3 source's endpoint when neither `--endpoint-url` nor an endpoint variable gives one, as in
-  the AWS CLI. It was ignored, and such a profile listed Amazon S3. `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true`, or the
-  profile's `ignore_configured_endpoint_urls`, keeps that. The profile's setting now turns the endpoint variables off too.
+  the AWS CLI. It was ignored, and such a profile listed Amazon S3. `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true`, or where
+  that is not set the profile's `ignore_configured_endpoint_urls`, keeps that. The profile's setting now turns the endpoint
+  variables off too. A shared-configuration file with an unclosed section header, or one `AWS_CONFIG_FILE` or
+  `AWS_SHARED_CREDENTIALS_FILE` names that cannot be read, is refused where no `--endpoint-url` is given.
 - `refresh.ReadPatch` and `refresh.ApplyPatch` (experimental) make the snapshot `refresh.Prepare` makes in two halves, for a
   source read on another machine than the one that keeps the listing: `ReadPatch` lists the prefix against the base
   snapshot's manifest, writes the parts of its rows into a directory of its own, and returns a `Patch` that encodes as

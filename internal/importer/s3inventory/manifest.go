@@ -19,7 +19,6 @@ import (
 	"unicode"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/config"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	"golang.org/x/sync/errgroup"
 
@@ -257,12 +256,12 @@ type remoteSource struct {
 
 // openRemoteSource opens bucket at the endpoint a listing with the same
 // flags and AWS settings would use, and as it does: path-style at a custom
-// one, one that may carry a credential refused, unquoted, and Amazon's keys
-// kept from Tigris.
+// one, one that may carry a credential refused, unquoted, and by its rules
+// for the credentials (client.SDKConfig).
 func openRemoteSource(ctx context.Context, bucket string, o SourceOptions) (*remoteSource, error) {
 	if o.Endpoint == "" {
 		var err error
-		if o.Endpoint, _, err = client.ConfiguredEndpoint(ctx, o.Profile); err != nil {
+		if o.Endpoint, _, err = client.ConfiguredEndpoint(o.Profile); err != nil {
 			return nil, fmt.Errorf("S3 configuration: %w", err)
 		}
 	}
@@ -270,25 +269,9 @@ func openRemoteSource(ctx context.Context, bucket string, o SourceOptions) (*rem
 	if err != nil {
 		return nil, err
 	}
-	var opts []func(*config.LoadOptions) error
-	if o.Region != "" {
-		opts = append(opts, config.WithRegion(o.Region))
-	}
-	if o.Profile != "" {
-		opts = append(opts, config.WithSharedConfigProfile(o.Profile))
-	}
-	if o.Anonymous {
-		opts = append(opts, config.WithCredentialsProvider(aws.AnonymousCredentials{}))
-	}
-	cfg, err := config.LoadDefaultConfig(ctx, opts...)
+	cfg, err := client.SDKConfig(ctx, o.Endpoint, o.Region, o.Profile, o.Anonymous)
 	if err != nil {
 		return nil, fmt.Errorf("S3 configuration: %w", err)
-	}
-	if cfg.Region == "" {
-		cfg.Region = "us-east-1"
-	}
-	if !o.Anonymous {
-		cfg.Credentials = client.KeysFor(o.Endpoint, cfg.Credentials)
 	}
 	c := awss3.NewFromConfig(cfg, func(so *awss3.Options) {
 		// Staging checks each file against the manifest's MD5 itself.

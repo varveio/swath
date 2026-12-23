@@ -307,7 +307,7 @@ func (o *s3Flagged) options(ctx context.Context) (s3.Options, error) {
 func (o *s3Flagged) environment(ctx context.Context, opt *s3.Options) error {
 	endpoint, fips, dualStack := "--endpoint-url", "--s3-fips", "--s3-dualstack"
 	if opt.Endpoint == "" {
-		e, from, err := client.ConfiguredEndpoint(ctx, opt.Profile)
+		e, from, err := client.ConfiguredEndpoint(opt.Profile)
 		if err != nil {
 			return err
 		}

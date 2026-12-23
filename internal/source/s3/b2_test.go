@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/varveio/swath/internal/order"
@@ -134,9 +135,16 @@ func TestB2VersionsMissingVersionMarker(t *testing.T) {
 type b2Listing struct {
 	*keyrangetest.Sorted
 	refused int
+	mu      sync.Mutex
+	starts  []string // the start-after of each request with one
 }
 
 func (b *b2Listing) ListObjectsV2(ctx context.Context, in *client.ListInput) (*client.Page, error) {
+	if in.StartAfter != "" {
+		b.mu.Lock()
+		b.starts = append(b.starts, in.StartAfter)
+		b.mu.Unlock()
+	}
 	long := len(in.StartAfter) > b2MaxBound
 	if tok := in.ContinuationToken; tok != "" {
 		i, err := strconv.Atoi(tok)
@@ -221,6 +229,11 @@ func TestB2LongKeys(t *testing.T) {
 			if got := keysOf(col.rows); !slices.Equal(got, want) {
 				t.Fatalf("%d keys, want %d", len(got), len(want))
 			}
+			// The page after a long key is taken whole, not cut to the page
+			// size: a cut is a start-after the store need not take rightly.
+			if len(b.starts) > 0 && slices.ContainsFunc(b.starts[1:], func(s string) bool { return len(s) < 1000 }) && c.workers == 1 {
+				t.Fatalf("restarts after short keys: %.20q", b.starts)
+			}
 			if b.refused != 0 || p.Stats().Counters.Value("b2.long_key_restarts") == 0 {
 				t.Fatalf("refused %d, restarts %d", b.refused, p.Stats().Counters.Value("b2.long_key_restarts"))
 			}
@@ -252,6 +265,18 @@ func TestB2ContinueDrops(t *testing.T) {
 	out = &client.Page{CommonPrefixes: []string{longCP, "a/"}, IsTruncated: true, NextContinuationToken: "T"}
 	if tok, restarted, err := b2Continue("", out); err != nil || !restarted || tok != b2Restart+longCP {
 		t.Fatalf("prefixes out of byte order: tok=%.12q restarted=%v err=%v", tok, restarted, err)
+	}
+	// A page without its token is not given one: the engine refuses it.
+	out = &client.Page{Contents: []client.Object{{Key: long}}, IsTruncated: true}
+	if tok, restarted, err := b2Continue("", out); tok != "" || restarted || err != nil {
+		t.Fatalf("no token: tok=%.12q restarted=%v err=%v", tok, restarted, err)
+	}
+	// Nor does one of shorter keys, all below it, pass it: the store's token
+	// comes to the long key again, for ever.
+	euro := strings.Repeat("a", 1021) + "€"
+	out = &client.Page{Contents: []client.Object{{Key: euro[:1021] + "ab"}}, IsTruncated: true, NextContinuationToken: "T"}
+	if tok, _, err := b2Continue(euro, out); !errors.Is(err, objhttp.ErrInvalidPage) {
+		t.Fatalf("below its point: tok=%.12q, %v", tok, err)
 	}
 	// A restart that cannot pass its point (a page of keys at or below it) stops.
 	out = &client.Page{Contents: []client.Object{{Key: long}}, IsTruncated: true, NextContinuationToken: "T"}

@@ -120,7 +120,7 @@ func TestS3EndpointFromProfile(t *testing.T) {
 	if _, err := openS3Args(t, nil, "--s3-profile", "own", "--s3-fips"); !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), "the profile's endpoint_url") {
 		t.Fatalf("--s3-fips at the profile's endpoint: %v", err)
 	}
-	if err := os.WriteFile(config, []byte("[profile own\nendpoint_url = "+at("own")+"\n[profile twice]\nrole_arn = r\nsource_profile = gone\n"), 0o600); err != nil {
+	if err := os.WriteFile(config, []byte("[profile twice]\nrole_arn = r\nsource_profile = gone\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if o, err := openS3Args(t, nil, "--s3-profile", "twice"); err == nil {

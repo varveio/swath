@@ -512,22 +512,24 @@ func TestAbortGoneNoSuchKey(t *testing.T) {
 	if err := u.Abort(); !errors.Is(err, s3.ErrAbortUnconfirmed) || len(x.f.Uploads()) != 1 {
 		t.Fatalf("an upload still listed: %v, uploads %v", err, x.f.Uploads())
 	}
-	// The code says so only as a 404: a refusal that carries it does not.
-	x = newFixture(t, false, func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodGet && r.URL.Query().Has("uploadId") {
-				w.WriteHeader(http.StatusForbidden)
-				io.WriteString(w, "<Error><Code>NoSuchKey</Code></Error>")
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	}, s3.WriteOptions{})
-	x.f.LateParts = 100
-	u, _ = x.w.NewWriter(context.Background(), "obj3", objfile.CreateOnly)
-	_, _ = u.Write(objfiletest.Data(3*part, 1))
-	if err := u.Abort(); !errors.Is(err, s3.ErrAbortUnconfirmed) || len(x.f.Uploads()) != 1 {
-		t.Fatalf("a refused ListParts: %v, uploads %v", err, x.f.Uploads())
+	// A code says so only as a 404: a refusal that carries it does not.
+	for _, code := range []string{"NoSuchKey", "NoSuchUpload"} {
+		x = newFixture(t, false, func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && r.URL.Query().Has("uploadId") {
+					w.WriteHeader(http.StatusForbidden)
+					io.WriteString(w, "<Error><Code>"+code+"</Code></Error>")
+					return
+				}
+				next.ServeHTTP(w, r)
+			})
+		}, s3.WriteOptions{})
+		x.f.LateParts = 100
+		u, _ = x.w.NewWriter(context.Background(), "obj3", objfile.CreateOnly)
+		_, _ = u.Write(objfiletest.Data(3*part, 1))
+		if err := u.Abort(); !errors.Is(err, s3.ErrAbortUnconfirmed) || len(x.f.Uploads()) != 1 {
+			t.Fatalf("a ListParts refused with %s: %v, uploads %v", code, err, x.f.Uploads())
+		}
 	}
 }
 

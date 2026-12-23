@@ -1043,7 +1043,7 @@ func TestS3Endpoint(t *testing.T) {
 		})
 	}
 	t.Setenv("AWS_ENDPOINT_URL", srv.URL+"/env")
-	if e, from, err := client.ConfiguredEndpoint(t.Context(), "off"); e != "" || err != nil {
+	if e, from, err := client.ConfiguredEndpoint("off"); e != "" || err != nil {
 		t.Fatalf("ignored: %q from %s, %v", e, from, err)
 	}
 }
