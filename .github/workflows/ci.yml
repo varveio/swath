@@ -258,6 +258,12 @@ jobs:
           sudo install "$RUNNER_TEMP/duckdb/duckdb" /usr/local/bin/duckdb
           duckdb --version
 
+      # TestDocsImportMetadata runs the s3-metadata page's local example on a real table, which
+      # DuckDB's iceberg extension reads; without it the test skips, and this tier fails on a skip.
+      - name: Install DuckDB's iceberg extension for the import pages
+        if: needs.changes.outputs.docs == 'true' && steps.runtimes.outputs.duckdb == 'true'
+        run: duckdb -c 'INSTALL avro; INSTALL iceberg; LOAD iceberg;'
+
       - name: Tests that read docs/ (TestDocs*)
         if: needs.changes.outputs.docs == 'true'
         run: ./scripts/ci/go-docs-tests.sh
