@@ -59,3 +59,18 @@ var (
 	// server errors, throttling.
 	ErrUnavailable = errors.New("listing: unavailable")
 )
+
+// Reasons for a refusal: an error that matches one matches ErrUnsupported
+// too. They tell apart refusals a program answers differently, whose
+// messages may change in any release. A refusal of any other kind matches
+// ErrUnsupported alone.
+var (
+	// ErrUnorderedLevel is a page of a level that is longer than one
+	// answer of the store's and that the store does not list in byte
+	// order, which a Page promises. Walk can still list what is under it.
+	ErrUnorderedLevel = errors.New("listing: level not in byte order")
+	// ErrNotFlat is an Azure storage account whose namespace is
+	// hierarchical, or cannot be established, where the call reads only a
+	// flat one.
+	ErrNotFlat = errors.New("listing: namespace not flat")
+)

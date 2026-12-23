@@ -7,6 +7,10 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- `listing.ErrUnorderedLevel` and `listing.ErrNotFlat` (experimental) say why a call was refused: a level longer than one
+  answer that the store does not list in byte order (R2, Azure, Vercel Blob), and an Azure account whose namespace is
+  hierarchical or cannot be established. Each such error still matches `listing.ErrUnsupported`, with the message it had.
+  `command.List`'s error matches `ErrNotFlat` too.
 - `refresh.ReadPatch` and `refresh.ApplyPatch` (experimental) make the snapshot `refresh.Prepare` makes in two halves, for a
   source read on another machine than the one that keeps the listing: `ReadPatch` lists the prefix against the base
   snapshot's manifest, writes the parts of its rows into a directory of its own, and returns a `Patch` that encodes as
