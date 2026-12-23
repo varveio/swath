@@ -212,6 +212,23 @@ bound. ListObjectVersions pages of 100 entries from a `key-marker` at 0, 25, 50 
 1,042, 2,578 and 5,101 ms, ListObjectsV2 from `start-after` 29, 28, 24 and 23 ms; `--all-versions` took 348 s at
 one worker, 168 s at eight, and stopped `stuck` at 64 (1,383 attempts, 1,280 timeouts).
 
+**Wasabi, 2026-12-23.** Not in `s3check-local.yml`: a hosted service. From a Linux host behind an HTTPS proxy, `devel
+(10b6a03467c8)`, started 13:00 UTC, against `s3.us-east-1.wasabisys.com` (`Server:
+WasabiS3/8.1.394-2026-10-30-fdbea752db`) with two scratch buckets, one with versioning on: conforms 23, deviates 2
+(`delimiter-start-after` stop, `max-keys-cap` minor), differs 1 (`key-charset`: a key holding NUL is stored), 1,953
+check requests (1,734 PUTs), 7 preflight, 3,476 cleanup, everything deleted. A run against `eu-central-1` started two
+minutes later had the same outcomes and counts. Its expectations would be `key-charset differs`,
+`delimiter-start-after deviates stop`, `max-keys-cap deviates minor`; no file is committed, as no job runs it. The
+published page cites the first run. The same day `swath` of that commit listed 122,455 keys there exactly at 1, 8, 64
+and 256 workers (9.2, 2.5, 2.3 and 2.5 s; 136, 188, 510 and 517 requests), as a folder walk (3,540 requests, 3.8 s)
+and with `--all-versions` at 64 workers (460 requests, 3.0 s), with no retry, throttle or timeout. On a bucket with
+versioning on, 4,554 entries over 1,542 keys (1,153 delete markers, one key of 1,200 entries, 40 keys holding `%`,
+`+`, controls, U+FFFF, NFD or dot segments) matched the version ids the writes returned, in order, at 1, 8 and 64
+workers (13.0, 7.4 and 7.9 s). One resume after SIGKILL at eight workers had 4 of 201 requests throttled and retried;
+its rows were exact. ListObjectVersions pages of 1,000 entries took 1.2 to 1.9 s there and 0.3 to 0.6 s on the
+unversioned bucket, where boto3's 123 pages averaged 0.17 s. Pages of 100 from a `key-marker` at 0, 25, 50 and 90% of
+120,920 keys took 106, 112, 104 and 105 ms, ListObjectsV2 from `start-after` 82, 87, 78 and 76 ms.
+
 ## S3-compatible store conformance (`swath-s3check`, 2026-11-29)
 
 The runs the published page showed until 2026-11-30; its Ceph RGW row was one of them until the rerun above. This section also keeps

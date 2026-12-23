@@ -28,6 +28,10 @@ The text continuation token replaced a control character in the last key with U+
 
 Differs from AWS: Tigris stored a 1,025-byte key. Version and DeleteMarker elements came in separate order, first differing from AWS at entry 3.
 
+### Wasabi
+
+23 of 26 checks conformed. [Wasabi findings](s3-wasabi.md)
+
 ### MinIO
 
 The community repository was archived on 2026-04-25. The pinned build returned an empty final page after a folder name while its keys remained, and after a common prefix at page size one.

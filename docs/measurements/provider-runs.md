@@ -13,6 +13,7 @@ What has also run against the service itself, as recorded in [measurements](../i
 | Amazon S3 | 0.6.0 on five public buckets of 0.70 to 10.29 billion objects each; 35 earlier production listings of 50.6 billion in all | seven small public buckets | fakes only | anonymous only |
 | [Cloudflare R2](../sources/s3-endpoints.md#cloudflare-r2) | folder by folder: exact on 21 test shapes and on 83,435 keys at 256 workers | not supported: R2 keeps no versions | one dataset of 83,435 rows | access keys |
 | [Backblaze B2](../sources/s3-endpoints.md#backblaze-b2) | 107,516 keys exact, 1,024-byte keys included | 1,115 entries over 8 keys, matching B2's native listing | refused: B2 has no conditional writes | access keys |
+| [Wasabi](../sources/s3-endpoints.md#wasabi) | 122,455 keys exact at 1 to 256 workers and folder by folder | exact: 4,554 entries over 1,542 keys, and all 122,455 keys | two datasets, 11,200 and 122,455 rows | access keys |
 | [MinIO](../sources/s3-endpoints.md#minio) | stops with `omitted_keys` where MinIO leaves keys out of a listing | stops likewise | none recorded | access keys |
 | Tigris | exact, once Swath sent the key itself in place of Tigris's text tokens and markers | the same | none recorded | access keys |
 | [Apache Ozone](../sources/s3-endpoints.md#apache-ozone) 2.1.0 | 116,813 keys exact at 1 to 256 workers and folder by folder; keys in UTF-16 order stop with `protocol` | not listed: the gateway has no versions listing, and Swath says so | two datasets, 10,000 and 116,813 rows; exclusive create not enforced | any key (security off) |
@@ -44,7 +45,7 @@ The earlier 2026-11-27 range experiment (`f579bd64`) used empty objects. Its two
 
 **Tigris.** With access keys on 2026-11-29 Tigris returned 1,200 of 2,000 folder keys when a continuation token changed a control character. Current and versions listings were exact with the key restored in the tested text tokens and markers. The same current-object token repair worked on versitygw 1.11 (POSIX), where the changed token yielded only 1,000 of 6,000 keys. MinIO and Tigris have no recorded destination run here. For Ceph RGW, LocalStack, SeaweedFS, versitygw, Garage, SILO, moto and s3proxy, the checker tests selected properties on small fixtures. [Token measurements](../internals/providers/s3.md) · [Checker configurations](../sources/s3-compatible.md)
 
-**TrueNAS, Apache Ozone.** Runs of 2026-12-18: [TrueNAS](s3-truenas.md#swath-runs), [Ozone](s3-ozone.md#swath-runs)
+**TrueNAS, Apache Ozone, Wasabi.** December 2026: [TrueNAS](s3-truenas.md#swath-runs), [Ozone](s3-ozone.md#swath-runs), [Wasabi](s3-wasabi.md#swath-runs)
 
 ### Azure Blob Storage
 

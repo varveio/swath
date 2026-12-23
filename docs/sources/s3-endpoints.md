@@ -2,9 +2,9 @@
 
 <a id="s3-compatible-stores"></a>
 
-Use `s3://BUCKET[/PREFIX]` with your store's endpoint URL, access keys and signing region. For provider settings, see [Cloudflare R2](#cloudflare-r2), [Backblaze B2](#backblaze-b2), [MinIO](#minio), [TrueNAS](#truenas) or [Apache Ozone](#apache-ozone).
+Use `s3://BUCKET[/PREFIX]` with your store's endpoint URL, access keys and signing region. Provider settings: [Cloudflare R2](#cloudflare-r2), [Backblaze B2](#backblaze-b2), [Wasabi](#wasabi), [MinIO](#minio), [TrueNAS](#truenas) or [Apache Ozone](#apache-ozone).
 Swath uses the [AWS credential chain](s3.md#authentication-and-permissions). Set `ENDPOINT` to
-the service base (for example, `http://127.0.0.1:9000` for local MinIO) and `REGION` to a region
+the service base (`http://127.0.0.1:9000` for local MinIO) and `REGION` to a region
 it accepts. Replace `bkt` with your bucket. This reads metadata under `logs/`, sends listing
 requests the store may bill to the bucket owner and saves the names for anyone with access to
 the new local `inventory` directory.
@@ -21,7 +21,7 @@ profile or its `services` section is ignored. Custom endpoints default to path-s
 (`https://host/BUCKET`). Choose `--no-s3-path-style` for virtual-host addressing or
 `--s3-path-style` to use paths on AWS. Requests use SigV4 for the selected region.
 
-See [proxy and TLS settings](../reference/store-connections.md#endpoints-and-tls) and [GCS XML bearer-token authentication](gcs.md#options-for-this-source).
+[Proxy and TLS settings](../reference/store-connections.md#endpoints-and-tls) and [GCS XML bearer-token authentication](gcs.md#options-for-this-source).
 
 **Listing mode.** `--s3-compat auto` recognizes R2 and B2 hostnames and otherwise selects
 `s3`. Use `r2` or `b2` behind a custom domain or proxy, or `s3` for ordinary S3 behavior.
@@ -46,12 +46,12 @@ failure. Other stores using `--s3-listing tree` share these limits.
 
 Folder walks refuse `--all-versions`, `--seed-from` and range-only diagnostic controls such as
 `--sequential` and `--max-keys` (exit 2). `--trace` stops with exit 1. R2 keeps no versions. Ordinary list
-refuses `--s3-listing range` there. Diagnostic list permits it for experiments and warns
+refuses `--s3-listing range` there. Diagnostic list permits it, warning
 that it can silently miss keys.
 
 Resume keeps saved parts, rereads the path to the last saved key and revisits earlier folders
 whose names admit another Unicode spelling (including `Kunden/`, `café/` and Hangul syllables).
-In a bucket where most folder names have another spelling, a resume can cost about the requests of a fresh listing.
+Where most folder names have one, a resume can cost about a fresh listing's requests.
 [R2 run conditions and resume coverage](../measurements/provider-runs.md#s3-compatible-stores).
 
 ## Backblaze B2
@@ -65,6 +65,12 @@ range listings can continue using a shorter bound. On 1,115 entries over eight k
 1,000, 7 and 1 at one or eight workers matched the native version listing row for row, including
 latest flags and delete markers (measured 2026-11-27 on `us-east-005`).
 [B2 qualification and conditions](../internals/providers/s3.md#s3-compatible-stores).
+
+## Wasabi
+
+Use `https://s3.REGION.wasabisys.com` with the bucket's region and no compatibility flag.
+On a 301 error, correct `--endpoint-url`, not `--s3-region`.
+[Wasabi findings](../measurements/s3-wasabi.md)
 
 ## MinIO
 
@@ -95,7 +101,7 @@ versions listing. [Dated store checks](s3-compatible.md).
 ## Check a store before you rely on it
 
 Compare an unchanged prefix with an independent client that follows continuation tokens from the
-first key. Both clients send potentially billable requests. Compare Swath's total-row `objects`
+first key. Both may be billed. Compare Swath's total-row `objects`
 with the AWS CLI's `Total Objects`.
 
 <!-- compare-count:begin -->
@@ -105,8 +111,8 @@ aws s3 ls s3://bkt/logs/ --recursive --summarize --endpoint-url "$ENDPOINT" --re
 ```
 <!-- compare-count:end -->
 
-With Bash and the AWS CLI available, compare every key, version ID and delete-marker flag. These commands write or
-replace two local text files. Use a directory where those names are free.
+With Bash and the AWS CLI, compare every key, version ID and delete-marker flag. It writes or
+replaces two local text files; check their names are free.
 
 <!-- compare-versions:begin -->
 ```bash
