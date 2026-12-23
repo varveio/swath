@@ -54,6 +54,8 @@ Notable changes per release. The human summary of the current release is in the
 - On Backblaze B2, `--s3-listing tree` and a library page (`source.Source.Page`) go on past a page that ends on a key of
   1,024 bytes, as key-range listings, the default there, already did. They stopped with B2's 400 `InvalidRequest`. Where
   one page does not reach past the key, as in a small library page, each stops with an invalid page.
+- Another `--s3-compat` on a Backblaze B2 endpoint, and `b2` on a Tigris one, are refused. `--s3-compat s3` on B2 could write
+  a key's versions out of order.
 - An `--all-versions` page that is cut short and whose version marker is `null`, though its last version has another id, is
   refused as an invalid page. Following the marker could skip versions of that key.
 - A redirect from a store's regional `--endpoint-url` to another region (301 `PermanentRedirect`, as Wasabi answers) now
