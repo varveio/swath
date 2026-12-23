@@ -33,31 +33,13 @@ type GenerationRow = schema.Row[Generation]
 // generation is the one Cloud Storage lists no timeDeleted for.
 var GenerationSchema = schema.Bind(reader.GCSGenerationsV1, schema.Schema[Generation]{
 	Info: schema.Info{Name: "swath_listing", StorageClass: "storage_class"},
-	Columns: append(lift(Schema.Columns),
+	Columns: append(schema.Lift(Schema.Columns, func(g *Generation) *Object { return &g.Object }),
 		schema.Column[Generation]{Bool: func(g *Generation) (bool, bool) { return g.TimeDeleted == 0, true }},
 		schema.Column[Generation]{Int: func(g *Generation) (int64, bool) { return g.TimeDeleted, g.TimeDeleted != 0 }}),
 	Bytes: func(g *Generation) int64 { return 49 + objectHeap(&g.Object) }, // six integers of 8 bytes and a boolean
 	Heap:  func(g *Generation) int64 { return objectHeap(&g.Object) },
 	Codec: generationCodec{},
 })
-
-// lift binds the current-object columns to a Generation's Object, so the
-// two schemas share their columns' names, types and accessors.
-func lift(cols []schema.Column[Object]) []schema.Column[Generation] {
-	out := make([]schema.Column[Generation], len(cols))
-	for i, c := range cols {
-		out[i] = schema.Column[Generation]{Spec: c.Spec, Delta: c.Delta}
-		switch {
-		case c.Str != nil:
-			out[i].Str = func(g *Generation) (string, bool) { return c.Str(&g.Object) }
-		case c.Int != nil:
-			out[i].Int = func(g *Generation) (int64, bool) { return c.Int(&g.Object) }
-		case c.Bool != nil:
-			out[i].Bool = func(g *Generation) (bool, bool) { return c.Bool(&g.Object) }
-		}
-	}
-	return out
-}
 
 // generationCodec is the spill encoding of a Generation: the Object's,
 // then the time deleted.

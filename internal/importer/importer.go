@@ -44,7 +44,7 @@ func CheckKey(k string) error {
 	case len(k) == 0:
 		return fmt.Errorf("%w: empty key", ErrMalformed)
 	case len(k) > MaxKeyBytes:
-		return fmt.Errorf("%w: key of %d bytes (S3's limit is %d): %.64q", ErrMalformed, len(k), MaxKeyBytes, k)
+		return fmt.Errorf("%w: key of %d bytes (the limit is %d): %.64q", ErrMalformed, len(k), MaxKeyBytes, k)
 	case !utf8.ValidString(k):
 		return fmt.Errorf("%w: key is not UTF-8: %.64q", ErrMalformed, k)
 	}
