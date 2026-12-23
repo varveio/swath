@@ -11,7 +11,7 @@ Set exactly one of `ListOptions.Source` and `Root`. For a path or object-store a
 To say how to reach an object store, set `ListOptions.Connection` to the `source.Options` you give `source.Open`. Each option means what it means there, so a live read and a listing reach the same store. Nil reaches it as `swath list` without connection flags does. `AzureSASToken`, `S3BearerTokenCommand` and `NoVerifySSL` add what `source.Open` has no option for. `List` returns `command.ErrUsage`:
 
 - with `Connection.MaxRequests` beside `Workers` or `NoAdaptiveLimit`;
-- for an anonymous S3 connection with a `Profile` and no `Region`, which only the profile would tell;
+- for an anonymous S3 connection with a `Profile` or `CredentialsFile` and no `Region`, which `source.Open` could take from them;
 - for S3 without an `Endpoint` while `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` is set. A listing reads those variables and `source.Open` does not. Give the endpoint, or set `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true`.
 
 <a id="a-directory-the-program-holds-open"></a>

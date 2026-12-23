@@ -51,14 +51,14 @@ func connectionArgs(opts *ListOptions) ([]string, error) {
 		}
 		text("endpoint-url", c.Endpoint)
 		text("s3-region", c.S3.Region)
-		// Credentials an anonymous connection holds are not read; its
-		// profile is, for the region it was not given.
+		// source.Open reads an anonymous connection's profile and file for
+		// nothing but the region it was not given.
 		switch {
 		case !c.Anonymous:
 			text("s3-credentials-file", c.S3.CredentialsFile)
 			text("s3-profile", c.S3.Profile)
-		case c.S3.Profile != "" && c.S3.Region == "":
-			return nil, errors.New("an Anonymous Connection with an S3 Profile and no Region: a listing sends no credentials and does not read the profile for its region; give the Region")
+		case c.S3.Region == "" && (c.S3.Profile != "" || c.S3.CredentialsFile != ""):
+			return nil, errors.New("an Anonymous Connection with an S3 Profile or CredentialsFile and no Region: source.Open would take a region from it, and a listing that sends no credentials reads neither; give the Region")
 		}
 		text("s3-compat", c.S3.Compat)
 		on("s3-path-style", c.S3.PathStyle)

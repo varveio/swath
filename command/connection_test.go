@@ -155,6 +155,7 @@ func TestConnectionRefused(t *testing.T) {
 		{"a local source", nil, ListOptions{Source: "/data", Connection: &live.Options{}}, "is not an s3://"},
 		{"a service URL", nil, ListOptions{Source: "https://a.blob.core.windows.net/c", Connection: &live.Options{}}, "is not an s3://"},
 		{"a held root", nil, ListOptions{Root: &HeldRoot{}, Connection: &live.Options{}}, "Connection with Root"},
+		{"an anonymous credentials file without a region", nil, ListOptions{Source: "s3://b", Connection: &live.Options{Anonymous: true, S3: live.S3Options{CredentialsFile: "f"}}}, "give the Region"},
 		{"an anonymous profile without its region", nil, ListOptions{Source: "s3://b", Connection: &live.Options{Anonymous: true, S3: live.S3Options{Profile: "p"}}}, "give the Region"},
 		{"an endpoint in the environment", map[string]string{"AWS_ENDPOINT_URL": elsewhere}, ListOptions{Source: "s3://b", Connection: &live.Options{}}, "AWS_ENDPOINT_URL is set"},
 		{"an S3 endpoint in the environment", map[string]string{"AWS_ENDPOINT_URL_S3": elsewhere}, ListOptions{Source: "s3://b", Connection: &live.Options{}}, "AWS_ENDPOINT_URL_S3 is set"},

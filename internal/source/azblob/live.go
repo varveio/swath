@@ -143,8 +143,11 @@ var _ live.Lister = (*Live)(nil)
 // failed or never answered, keep their class; a namespace the calls cannot
 // tell (a refusal an anonymous caller always meets, a missing header, no
 // Data Lake host) is listing.ErrUnsupported, since a marked blob is then
-// neither an object nor a directory for certain.
-func (l *Live) hierarchical(ctx context.Context) (bool, error) {
+// neither an object nor a directory for certain. With assumeFlat such a
+// namespace is flat, as admission has it: unless a listing of the marked
+// blob key's own directory shows otherwise, which refuseHNS does not ask.
+// A listing that was refused shows nothing, of this directory alone.
+func (l *Live) hierarchical(ctx context.Context, key string) (bool, error) {
 	switch l.ns.Load() {
 	case nsFlat:
 		return false, nil
@@ -168,11 +171,17 @@ func (l *Live) hierarchical(ctx context.Context) (bool, error) {
 		return false, objhttp.Classed(err)
 	}
 	if l.assumeFlat {
-		// As admission does, a listing may show what the account did not
-		// tell, before flatness is assumed.
-		hns, err := l.listsDirectories(ctx)
-		if err != nil {
-			return false, err
+		if l.refuseHNS {
+			return false, nil
+		}
+		hns, err := l.listsDirectories(ctx, key[:strings.LastIndexByte(key, '/')+1])
+		switch {
+		case ctx.Err() != nil:
+			return false, ctx.Err()
+		case errors.As(err, new(*objhttp.CredentialError)), objhttp.Requeue(err), !l.unsigned && class(err) == objhttp.ClassAuth:
+			return false, objhttp.Classed(err)
+		case err != nil:
+			return false, nil
 		}
 		ns := nsFlat
 		if hns {
@@ -188,17 +197,17 @@ func (l *Live) hierarchical(ctx context.Context) (bool, error) {
 		listing.ErrUnsupported, l.container, err)
 }
 
-// listsDirectories reports whether a listing of the container shows the
-// resource type only a hierarchical namespace's entries carry
+// listsDirectories reports whether a listing of the directory dir ("" for
+// the container) shows the resource type only a hierarchical namespace's entries carry
 // (provider.probeNamespace). It sends no more once its client's retries
-// are exhausted; that failure keeps its class.
-func (l *Live) listsDirectories(ctx context.Context) (bool, error) {
-	in := &client.ListInput{Container: l.container, Delimiter: "/", MaxResults: 1, Tree: true}
+// are exhausted.
+func (l *Live) listsDirectories(ctx context.Context, dir string) (bool, error) {
+	in := &client.ListInput{Container: l.container, Prefix: dir, Delimiter: "/", MaxResults: 1, Tree: true}
 	seen := keyrange.NewTokenWindow("")
 	for {
 		out, err := l.client.List(ctx, in)
 		if err != nil {
-			return false, failure(ctx, err)
+			return false, err
 		}
 		if len(out.Items) > 0 {
 			return out.Items[0].Hierarchical, nil
@@ -219,7 +228,7 @@ func (l *Live) listsDirectories(ctx context.Context) (bool, error) {
 func (l *Live) marked(ctx context.Context, items []client.Item) (bool, error) {
 	for i := range items {
 		if directory(&items[i]) {
-			return l.hierarchical(ctx)
+			return l.hierarchical(ctx, items[i].Name)
 		}
 	}
 	return false, nil
@@ -527,7 +536,7 @@ func (l *Live) Lookup(ctx context.Context, key []byte) (listing.LookupResult, er
 // cannot be read (hierarchical).
 func (l *Live) present(ctx context.Context, key []byte, h *client.Head) (listing.LookupResult, error) {
 	if h.Directory && !bytes.HasSuffix(key, []byte("/")) {
-		hns, err := l.hierarchical(ctx)
+		hns, err := l.hierarchical(ctx, string(key))
 		switch {
 		case err != nil && ctx.Err() != nil:
 			return listing.LookupResult{}, ctx.Err()

@@ -48,8 +48,8 @@ type ListOptions struct {
 	// AzureSASToken, S3BearerTokenCommand and NoVerifySSL below add to it
 	// what source.Open has no option for. The run is refused (ErrUsage)
 	// with MaxRequests beside Workers or NoAdaptiveLimit; for an Anonymous
-	// S3 connection with a Profile and no Region, which only the profile
-	// would tell; and for S3 without an Endpoint while AWS_ENDPOINT_URL_S3
+	// S3 connection with a Profile or CredentialsFile and no Region, which
+	// source.Open could take from them; and for S3 without an Endpoint while AWS_ENDPOINT_URL_S3
 	// or AWS_ENDPOINT_URL is set, which a listing reads and source.Open
 	// does not (AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true turns that off).
 	Connection *live.Options

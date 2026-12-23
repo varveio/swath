@@ -739,16 +739,41 @@ func TestAssumeFlatAsksTheListing(t *testing.T) {
 		w.Header().Set("Content-Type", "application/xml")
 		fmt.Fprint(w, azblobtest.ListXML(&client.ListOutput{Items: items}))
 	})
+	// refuseProbe refuses the one-entry listing of the directories in dirs.
+	refuseProbe := func(h http.Handler, dirs ...string) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if q := r.URL.Query(); q.Get("maxresults") == "1" && slices.Contains(dirs, q.Get("prefix")) {
+				w.Header().Set("x-ms-error-code", "AuthorizationPermissionMismatch")
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			h.ServeHTTP(w, r)
+		})
+	}
+	below := directory("d/report")
+	treeBelow := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		items := []client.Item{{Name: "d/report", Dir: true, Hierarchical: true}}
+		if r.URL.Query().Get("maxresults") != "1" {
+			items = append([]client.Item{below}, items...)
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		fmt.Fprint(w, azblobtest.ListXML(&client.ListOutput{Items: items}))
+	})
 	for _, c := range []struct {
 		name    string
 		handler http.Handler
 		signed  bool
+		refuse  bool // Azure.RefuseHNS
+		prefix  string
 		want    []string
 	}{
-		{"flat, not told", silent(flat), false, []string{"report", "report/"}},
-		{"flat, denied to a signed caller", denied(flat), true, []string{"report", "report/"}},
-		{"hierarchical, not told", silent(tree), false, []string{"report/"}},
-		{"hierarchical, denied to a signed caller", denied(tree), true, []string{"report/"}},
+		{"flat, not told", silent(flat), false, false, "", []string{"report", "report/"}},
+		{"flat, denied to a signed caller", denied(flat), true, false, "", []string{"report", "report/"}},
+		{"hierarchical, not told", silent(tree), false, false, "", []string{"report/"}},
+		{"hierarchical, denied to a signed caller", denied(tree), true, false, "", []string{"report/"}},
+		{"a listing that is refused shows nothing", refuseProbe(denied(flat), ""), true, false, "", []string{"report", "report/"}},
+		{"the directory's own listing is asked", refuseProbe(denied(treeBelow), ""), true, false, "d/", []string{"d/report/"}},
+		{"not asked with RefuseHNS, as by a walk", silent(tree), false, true, "", []string{"report", "report/"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			noCredentials(t)
@@ -756,12 +781,12 @@ func TestAssumeFlatAsksTheListing(t *testing.T) {
 				t.Setenv("AZURE_STORAGE_KEY", "c2VjcmV0")
 			}
 			src, err := source.Open(context.Background(), "az://"+account+"/"+container,
-				source.Options{Endpoint: serve(t, c.handler), Anonymous: !c.signed, Azure: source.AzureOptions{AssumeFlat: true}})
+				source.Options{Endpoint: serve(t, c.handler), Anonymous: !c.signed, Azure: source.AzureOptions{AssumeFlat: true, RefuseHNS: c.refuse}})
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer src.Close()
-			p, err := src.Page(context.Background(), listing.PageRequest{Limit: 10})
+			p, err := src.Page(context.Background(), listing.PageRequest{Prefix: []byte(c.prefix), Limit: 10})
 			var got []string
 			for _, e := range p.Entries {
 				got = append(got, string(e.Key))
