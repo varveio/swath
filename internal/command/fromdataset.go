@@ -20,12 +20,14 @@ import (
 	"github.com/spf13/pflag"
 	seekparquet "github.com/varveio/seekparquet/go"
 
+	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/filter"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/internal/shellword"
 	"github.com/varveio/swath/internal/totals"
 	"github.com/varveio/swath/reader"
 )
@@ -469,9 +471,10 @@ func (l *eventLog) dataset(p provenance, now time.Time) {
 }
 
 // savedInventory is the commands that list SOURCE (as given, redacted,
-// quoted as an operand: shellOperand) once into a dataset and total it at
-// the live run's depth and order: the hint a large live swath du ends
-// with. DIR is a placeholder.
+// quoted as an operand: shellOperand) once into a dataset, from the same
+// store and with the same filters (o.saveFlags), and total it at the live
+// run's depth and order: the hint a large live swath du ends with. DIR is a
+// placeholder.
 func savedInventory(root string, o options) []string {
 	du := "swath du --from-dataset DIR"
 	if o.depth > 0 {
@@ -480,7 +483,32 @@ func savedInventory(root string, o options) []string {
 	if o.sortBy == sortSize {
 		du += " --sort size"
 	}
-	return []string{"swath list " + shellOperand(registry.Redact(root)) + " -o DIR", du}
+	list := "swath list " + shellOperand(registry.Redact(root))
+	for _, a := range redactArgv(o.saveFlags) {
+		list += " " + shellword.Quote(a)
+	}
+	return []string{list + " -o DIR", du}
+}
+
+// saveFlags is the flags of argv, a recorded swath du command line, that
+// choose what its listing holds: the source's (its store and credentials)
+// and the filters, but for those of the totals alone.
+func saveFlags(f *pflag.FlagSet, o *options) []string {
+	var flags []string
+	for _, a := range o.argv {
+		name, _, _ := strings.Cut(strings.TrimPrefix(a, "--"), "=")
+		fl := f.Lookup(name)
+		if a == "--" {
+			break
+		}
+		if fl == nil || !strings.HasPrefix(a, "--") || slices.Contains(localTotalsFlags, name) {
+			continue
+		}
+		if _, provider := o.owners[name]; provider || cli.Described(fl).Group == cli.GroupFilters {
+			flags = append(flags, a)
+		}
+	}
+	return flags
 }
 
 // ago is an age in whole units: seconds, minutes, hours, then days.

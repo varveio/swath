@@ -41,6 +41,8 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- The hint after a large live `swath du` repeats the source's flags (its endpoint, profile and the rest) and the filters
+  in the `swath list` it suggests. Without them that command could list another store, or other keys.
 - On DigitalOcean Spaces, `--all-versions` no longer stops with an invalid page where a folder level of more than 1,000
   entries has names holding `+` or `%`. Spaces sends the version marker `null` for a folder, where S3 sends none.
 - An aborted multipart upload whose parts a store then reports as `NoSuchKey` (DigitalOcean Spaces), not `NoSuchUpload`,

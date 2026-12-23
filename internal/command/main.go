@@ -543,6 +543,7 @@ type options struct {
 	trace                  string   // --trace: the run trace's file, resolved (checkSidePaths)
 	parsed                 bool     // command parsed enough to report an early refusal
 	argv                   []string // the command line as recorded: canonical flags, then SOURCE
+	saveFlags              []string // argv's flags the hint of a live swath du repeats (saveFlags)
 	cpuProfile, memProfile string   // SWATH_CPUPROFILE, SWATH_MEMPROFILE, resolved (checkSidePaths)
 	memProfileRate         int      // SWATH_MEMPROFILERATE, with memProfile
 	maxDuration, stall     time.Duration
@@ -991,6 +992,9 @@ func parseList(args []string, stdout io.Writer, cmd command) (o options, root st
 				o.argv[i] = t.flag + t.v
 			}
 		}
+	}
+	if cmd.du {
+		o.saveFlags = saveFlags(f, &o)
 	}
 	if err := o.filter.Validate(); err != nil {
 		return o, "", usageError{err}
