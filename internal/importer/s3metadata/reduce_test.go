@@ -15,6 +15,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/importertest"
+	"github.com/varveio/swath/internal/importer/sorted"
 )
 
 // reduceAll reduces batches, given as the reads of a sorted range give
@@ -263,5 +264,41 @@ func TestMatch(t *testing.T) {
 	}
 	if _, _, err := match(append(without("size"), tableColumn{"size", "VARCHAR"})); err == nil || !strings.Contains(err.Error(), "size column is VARCHAR") {
 		t.Errorf("a size of text: %v", err)
+	}
+}
+
+// TestSeedFrom: a previous import's cuts are the splitters, one of them a
+// key of many versions, and the rows are the unseeded import's; a dataset
+// of another bucket seeds nothing and fails the import.
+func TestSeedFrom(t *testing.T) {
+	bin := importertest.DuckDB(t)
+	const rows = `SELECT printf('k%05d', i // 3), printf('%04x', i % 3), 'v' || (i % 3), i % 3 = 2 AND i % 2 = 0 FROM range(30000) t(i)`
+	o := Options{Source: "ignored", AllVersions: true, DuckDB: bin, Common: importer.Common{PartSize: 16 << 10}}
+	seed, _, err := importInto(t, o, valuesTable(rows))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := scan(t, seed, true)
+	o.SeedFrom = seed
+	out, rep, err := importInto(t, o, valuesTable(rows))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Range.SplitterSource != sorted.SplitterSeed || rep.Range.SeedCutsFile != "read" || rep.Range.Splitters == 0 {
+		t.Fatalf("range %+v", rep.Range)
+	}
+	got, _ := scan(t, out, true)
+	if len(got) != 30000 {
+		t.Fatalf("%d rows", len(got))
+	}
+	same(t, got, want)
+
+	other := func(ctx context.Context, o Options) (*table, error) {
+		tb, err := valuesTable(rows)(ctx, o)
+		tb.bucket = "other"
+		return tb, err
+	}
+	if out, _, err := importInto(t, o, other); err == nil || errors.Is(err, importer.ErrMalformed) || dataset.Committed(out) {
+		t.Fatalf("a seed of another bucket: %v", err)
 	}
 }
