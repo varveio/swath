@@ -741,6 +741,7 @@ func TestDuSaveHintStore(t *testing.T) {
 		{[]string{"s3://bkt", "--endpoint-url", "https://u:SECRET@store.example"}, "swath list s3://bkt " + shellword.Quote("--endpoint-url=[redacted]") + " -o DIR", ""},
 		{[]string{".", "--allocated", "--allocated=false", "--apparent-size", "--count-links=1"}, "swath list . -o DIR", " --apparent-size --count-links"},
 		{[]string{".", "--allocated", "--count-links"}, "swath list . -o DIR", " --allocated --count-links"},
+		{[]string{".", "--max-size", "4K", "--exclude", "x"}, "swath list . --max-size=4K --exclude=x -o DIR", " --max-size=4K"},
 	} {
 		o, root, err := parseList(c.args, io.Discard, command{du: true})
 		if err != nil {

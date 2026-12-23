@@ -13,6 +13,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 )
@@ -34,6 +37,7 @@ func TestConfiguredEndpointFiles(t *testing.T) {
 		{name: "services", config: "[default]\nservices = store\nendpoint_url = https://own\n" + services, want: "https://service"},
 		{name: "the credentials file's", config: "[default]\nregion = r\n", credentials: "[default]\nendpoint_url = https://own\n", want: "https://own"},
 		{name: "both files", config: "[default]\nendpoint_url = https://config\n", credentials: "[default]\nendpoint_url = https://own\n", want: "https://own"},
+		{name: "services before the credentials file's own", config: "[default]\nservices = store\n" + services, credentials: "[default]\nendpoint_url = https://own\n", want: "https://service"},
 		{name: "ignored in the credentials file", config: "[default]\nendpoint_url = https://own\n", credentials: "[default]\nignore_configured_endpoint_urls = true\n"},
 		{name: "a role whose keys the other file has", config: "[profile a]\nrole_arn = arn:aws:iam::1:role/r\nsource_profile = keys\nendpoint_url = https://own\n",
 			credentials: "[keys]\naws_access_key_id = ID\naws_secret_access_key = SECRET\n", profile: "a", want: "https://own"},
@@ -94,7 +98,10 @@ func TestSDKConfig(t *testing.T) {
 	if _, err := SDKConfig(t.Context(), Config{}); err == nil || !strings.Contains(err.Error(), "without AWS_SECRET_ACCESS_KEY") {
 		t.Fatalf("half a pair: %v", err)
 	}
-	if _, err := SDKConfig(t.Context(), Config{Anonymous: true}); err != nil {
-		t.Fatalf("anonymous, half a pair: %v", err)
+	for _, endpoint := range []string{"", source.TigrisEndpoint} {
+		cfg, err := SDKConfig(t.Context(), Config{Endpoint: endpoint, Anonymous: true})
+		if err != nil || !aws.IsCredentialsProvider(cfg.Credentials, aws.AnonymousCredentials{}) {
+			t.Fatalf("anonymous at %q, half a pair: %T, %v", endpoint, cfg.Credentials, err)
+		}
 	}
 }

@@ -50,28 +50,25 @@ func ConfiguredEndpoint(ctx context.Context, profile string) (endpoint, from str
 // settings of the credentials file, so that file is read alone first.
 func profileEndpoint(ctx context.Context, profile string) (endpoint string, ignored bool, err error) {
 	profile = cmp.Or(profile, os.Getenv("AWS_PROFILE"), os.Getenv("AWS_DEFAULT_PROFILE"), config.DefaultSharedConfigProfile)
-	load := func(configFiles ...string) (endpoint string, ignore *bool, err error) {
-		c, err := config.LoadSharedConfigProfile(ctx, profile, func(o *config.LoadSharedConfigOptions) {
+	load := func(configFiles ...string) (service string, c config.SharedConfig, err error) {
+		c, err = config.LoadSharedConfigProfile(ctx, profile, func(o *config.LoadSharedConfigOptions) {
 			o.ConfigFiles = append([]string{}, configFiles...) // nil would be the default file
 			o.CredentialsFiles = []string{cmp.Or(os.Getenv("AWS_SHARED_CREDENTIALS_FILE"), config.DefaultSharedCredentialsFilename())}
 			o.Logger = logging.Nop{}
 		})
-		if err != nil {
-			return "", nil, err
+		if err == nil {
+			service, _, err = c.GetServiceBaseEndpoint(ctx, "S3")
 		}
-		service, _, err := c.GetServiceBaseEndpoint(ctx, "S3")
-		return cmp.Or(service, c.BaseEndpoint), c.IgnoreConfiguredEndpoints, err
+		return service, c, err
 	}
 	// Alone, the credentials file may lack a section it refers to in the
 	// config file: that is no error, and the two together decide.
-	own, ownIgnore, err := load()
-	if err != nil {
-		own, ownIgnore = "", nil
-	}
-	merged, ignore, err := load(cmp.Or(os.Getenv("AWS_CONFIG_FILE"), config.DefaultSharedConfigFilename()))
+	ownService, own, _ := load()
+	service, merged, err := load(cmp.Or(os.Getenv("AWS_CONFIG_FILE"), config.DefaultSharedConfigFilename()))
 	var missing config.SharedConfigProfileNotExistError
 	if err != nil && !errors.As(err, &missing) { // a missing profile that was named fails with the credentials
 		return "", false, &objhttp.CredentialError{Source: "AWS configuration", Err: err}
 	}
-	return cmp.Or(own, merged), aws.ToBool(cmp.Or(ownIgnore, ignore)), nil
+	return cmp.Or(ownService, service, own.BaseEndpoint, merged.BaseEndpoint),
+		aws.ToBool(cmp.Or(own.IgnoreConfiguredEndpoints, merged.IgnoreConfiguredEndpoints)), nil
 }
