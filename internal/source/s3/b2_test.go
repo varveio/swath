@@ -357,7 +357,8 @@ func TestCompat(t *testing.T) {
 		}
 	}
 	for _, o := range []Options{{Endpoint: b2Host, Compat: CompatS3}, {Endpoint: b2Host, Compat: CompatR2}, {Endpoint: source.TigrisEndpoint, Compat: CompatB2}} {
-		if _, err := o.b2(); !errors.Is(err, source.ErrUnsupported) {
+		o.Bucket, o.AllVersions = "b", true
+		if _, err := Open(t.Context(), "s3://b", o); !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), "leave it out") {
 			t.Errorf("%s at %s: %v", o.Compat, o.Endpoint, err)
 		}
 	}
