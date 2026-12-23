@@ -29,6 +29,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/sorted"
+	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/parquetout"
 	"github.com/varveio/swath/internal/registry"
@@ -116,6 +117,7 @@ type job struct {
 	schema  *schema.Schema[Object]
 	workers int
 	started time.Time
+	found   *survey // what the snapshot holds, set before the output is made
 }
 
 // Run imports opt.Bucket's rows of opt.Source into opt.Out. The report
@@ -152,8 +154,14 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	}()
 	dest := opt.Destination
 	dest.Uploads = min(8, im.workers)
-	// Every query runs in produce: a destination that cannot be written is
-	// refused before anything is billed.
+	// A destination that cannot be written is refused before anything is
+	// billed, and what the survey refuses is before Publish makes the output.
+	if err := usable(ctx, dest, im.schema.ID); err != nil {
+		return rep, err
+	}
+	if im.found, err = im.survey(ctx); err != nil {
+		return rep, err
+	}
 	pub, err := importer.Publish(ctx, dest, im.schema.ID, im.produce)
 	if err != nil {
 		return rep, err
@@ -166,6 +174,36 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	rep.Cuts = pub.Cuts
 	rep.Timings.PublishMs = pub.PublishMs
 	return rep, nil
+}
+
+// usable applies the refusals of a destination that importer.Publish makes
+// on what is already there, which Check does not look at, without changing
+// anything. Publish makes them again.
+func usable(ctx context.Context, d importer.Destination, schemaID string) error {
+	if err := d.Check(); err != nil {
+		return err
+	}
+	if d.Remote == nil {
+		if d.Overwrite && dataset.InstallPending(d.Out) {
+			return nil // Publish finishes that installation first
+		}
+		if _, err := dataset.Usable(d.Out, "", schemaID, d.Overwrite); err != nil {
+			return fmt.Errorf("-o: %w", err)
+		}
+		return nil
+	}
+	rem, _, closeFn, err := inventory.OpenRemote(ctx, d.Remote)
+	if err != nil {
+		return fmt.Errorf("-o %s: %w", registry.RedactPlace(d.Out), err)
+	}
+	defer closeFn()
+	switch state, _, _, err := dataset.ResolveManifest(ctx, rem, nil); {
+	case err != nil:
+		return fmt.Errorf("destination: %w", err)
+	case state != dataset.ManifestAbsent:
+		return fmt.Errorf("-o %s: the destination already holds a dataset (manifest.json); write to another prefix", rem.URI())
+	}
+	return nil
 }
 
 const scheme = "bq://"
@@ -223,12 +261,9 @@ func (im *job) log(format string, a ...any) {
 	}
 }
 
-// produce is the import's importer.Produce.
+// produce is the import's importer.Produce, of the snapshot found.
 func (im *job) produce(ctx context.Context, work, _ string) ([]dataset.Part, dataset.Meta, error) {
-	s, err := im.survey(ctx)
-	if err != nil {
-		return nil, dataset.Meta{}, err
-	}
+	s := im.found
 	n := &im.rep.Counts
 	n.BucketRows, n.SoftDeletedSkipped = s.bucketRows, s.softDeleted
 	want := s.live
@@ -241,6 +276,7 @@ func (im *job) produce(ctx context.Context, work, _ string) ([]dataset.Part, dat
 	im.log("reading %d rows of bucket %s from its snapshot of %s", want, im.opt.Bucket, im.rep.SnapshotTime)
 	var parts []dataset.Part
 	if want > 0 { // else an empty dataset, at no more cost
+		var err error
 		if parts, err = im.convert(ctx, work, s.snapshot, want); err != nil {
 			return nil, dataset.Meta{}, err
 		}

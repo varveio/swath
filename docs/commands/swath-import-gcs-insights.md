@@ -34,12 +34,16 @@ covers and has no object of gives an empty dataset, by the view `bucket_attribut
 ## Cost
 
 BigQuery bills an on-demand query by the bytes of the columns it scans, not by the rows it returns, so do
-not count on `--prefix` to make an import cheaper. The import runs two queries: a small one that finds the snapshot and counts the
-bucket's rows, and one that selects the columns the dataset keeps. It never reads object metadata or contexts,
+not count on `--prefix` to make an import cheaper. The import runs two queries: a small one that finds
+the snapshot and counts the bucket's rows, and one that selects the columns the dataset keeps. It never reads object metadata or contexts,
 which are most of the view's bytes.
 
-`--max-bytes-billed` caps the two together, 20 GiB unless you set it. BigQuery refuses a query whose
-estimate passes the cap before it runs, and the import fails; the estimate can be more than the query would bill. The report gives `bytes_billed`, in all and for each query.
+`--max-bytes-billed` caps the two together, 20 GiB unless you set it: each query is given what the one before it
+left. BigQuery compares the cap with its upper estimate, made before the query runs, not with the bytes it bills in
+the end. A query whose estimate is above the cap is refused, and the import fails, however little it would have
+billed. The estimate can be many times the bill, such as over 1 GB for an import that bills under 100 MiB. So set
+the cap to at least the estimate, which the refusal gives (`N or higher required`). The report gives `bytes_billed`,
+in all and for each query.
 
 ## Credentials
 
@@ -120,7 +124,7 @@ The jobs run in SOURCE's project unless `--billing-project` names another.
 - <a id="option-max-bytes-billed"></a>[`--max-bytes-billed SIZE`](#option-max-bytes-billed)\
   fail rather than have BigQuery bill more bytes than this (default `20GiB`)
 
-  It caps the import's queries together. BigQuery refuses a query whose estimate passes it before running it.
+  It caps the import's queries together. BigQuery compares it with its upper estimate of what a query will bill, not with the bill, and refuses a query whose estimate is higher before running it. The estimate can be many times the bill, so set this to at least the estimate; the refusal gives the number (N or higher required).
 
 ### Output store
 

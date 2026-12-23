@@ -9,7 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -341,7 +344,8 @@ func TestImportEmpty(t *testing.T) {
 }
 
 // TestRefused: what fails an import, saying why; nothing is published, and
-// no work is left.
+// no work is left. What is refused before the rows are asked for (early)
+// leaves no output directory, so the import can be run again as it was.
 func TestRefused(t *testing.T) {
 	rowsOf := func(change func(rows [][]any) [][]any) func(*bigquerytest.Server) {
 		return func(s *bigquerytest.Server) {
@@ -367,18 +371,24 @@ func TestRefused(t *testing.T) {
 		return func(s *bigquerytest.Server) { s.Objects = append(s.Objects, rows...) }
 	}
 	swap := func(rows [][]any) [][]any { rows[2], rows[3] = rows[3], rows[2]; return rows }
+	survey := func(r *bigquerytest.Refusal) func(*bigquerytest.Server) {
+		return func(s *bigquerytest.Server) { s.Refuse = func(bigquerytest.Call) *bigquerytest.Refusal { return r } }
+	}
 	versions := Options{AllVersions: true}
 	for name, c := range map[string]struct {
-		set  func(*bigquerytest.Server)
-		opt  Options
-		is   error
-		want string
+		set   func(*bigquerytest.Server)
+		opt   Options
+		is    error
+		want  string
+		early bool
 	}{
-		"bucket not covered": {opt: Options{Bucket: "absent"}, want: "bucket absent is not in dataset my-project.my_insights"},
-		"two snapshots":      {set: with(object("z", 1, bigquerytest.Row{"snapshotTime": snapshot.Add(time.Hour)})), is: importer.ErrMalformed, want: "2 snapshot times"},
+		"no right to query at all": {set: survey(bigquerytest.AccessDenied), want: "the survey query: BigQuery 403 accessDenied", early: true},
+		"BigQuery not serving":     {set: survey(bigquerytest.Unavailable), want: "the survey query: after 3 attempts: BigQuery 503", early: true},
+		"bucket not covered":       {opt: Options{Bucket: "absent"}, want: "bucket absent is not in dataset my-project.my_insights", early: true},
+		"two snapshots":            {set: with(object("z", 1, bigquerytest.Row{"snapshotTime": snapshot.Add(time.Hour)})), is: importer.ErrMalformed, want: "2 snapshot times", early: true},
 		"no snapshot time": {set: func(s *bigquerytest.Server) {
 			s.Objects = []bigquerytest.Row{object("z", 1, bigquerytest.Row{"snapshotTime": nil})}
-		}, is: importer.ErrMalformed, want: "snapshotTime"},
+		}, is: importer.ErrMalformed, want: "snapshotTime", early: true},
 		"no name":                 {set: with(object("", 1, bigquerytest.Row{"name": nil})), is: importer.ErrMalformed, want: "no name"},
 		"no name, under a prefix": {set: with(object("", 1, bigquerytest.Row{"name": nil})), opt: Options{Common: importer.Common{Prefix: "logs/"}}, is: importer.ErrMalformed, want: "no name"},
 		"no generation":           {set: with(object("z", 1, bigquerytest.Row{"generation": nil})), is: importer.ErrMalformed, want: `object "z": no generation`},
@@ -402,7 +412,7 @@ func TestRefused(t *testing.T) {
 		"no right to query": {set: refuse("query", 0, bigquerytest.AccessDenied), want: "--billing-project"},
 		"a page refused":    {set: refuse("getQueryResults", 2, bigquerytest.AccessDenied), want: "page 3 of job job_1: BigQuery 403 accessDenied"},
 		"a page not served": {set: refuse("getQueryResults", 1, bigquerytest.Unavailable), want: "page 2 of job job_1: after 3 attempts: BigQuery 503 backendError"},
-		"too few bytes":     {opt: Options{MaxBytesBilled: 5 << 20}, is: errBytesBilled, want: "--max-bytes-billed"},
+		"too few bytes":     {opt: Options{MaxBytesBilled: 5 << 20}, is: errBytesBilled, want: "--max-bytes-billed", early: true},
 		"bytes for one query": {opt: Options{MaxBytesBilled: 15 << 20}, is: errBytesBilled,
 			want: "the objects query: the import would bill more than --max-bytes-billed allows; raise it to import the bucket (15.0 MiB, 10.0 MiB billed so far)"},
 		"no bytes left": {opt: Options{MaxBytesBilled: 10 << 20}, is: errBytesBilled, want: "all of it billed so far"},
@@ -419,6 +429,9 @@ func TestRefused(t *testing.T) {
 			dir, rep, err := importFrom(t, s, c.opt)
 			if err == nil || !strings.Contains(err.Error(), c.want) || (c.is != nil && !errors.Is(err, c.is)) {
 				t.Fatalf("%v, want %q (%v)", err, c.want, c.is)
+			}
+			if _, err := os.Lstat(dir); c.early && !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the refusal left %s (%v)", dir, err)
 			}
 			if dataset.Committed(dir) {
 				t.Error("a dataset was committed")
@@ -506,6 +519,72 @@ func TestDestinationFirst(t *testing.T) {
 	n := len(s.Queries())
 	if _, _, err := importFrom(t, s, Options{Common: importer.Common{Destination: importer.Destination{Out: dir}}}); err == nil || len(s.Queries()) != n {
 		t.Fatalf("%v, after %d queries more", err, len(s.Queries())-n)
+	}
+}
+
+// TestDestinationBucketFirst: so is a bucket prefix that holds a dataset.
+func TestDestinationBucketFirst(t *testing.T) {
+	bucket := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/out/ds/"+dataset.ManifestName {
+			t.Errorf("the destination was asked %s %s", r.Method, r.URL)
+		}
+		w.Header().Set("ETag", `"e"`)
+		_, _ = io.WriteString(w, "{}")
+	}))
+	defer bucket.Close()
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+	s := serve(t, nil)
+	const out = "s3://out/ds"
+	_, _, err := importFrom(t, s, Options{Common: importer.Common{Destination: importer.Destination{Out: out, Remote: &inventory.RemoteOutput{Location: out, Endpoint: bucket.URL, Region: "us-east-1"}}}})
+	if err == nil || !strings.Contains(err.Error(), "already holds a dataset") || len(s.Queries()) != 0 {
+		t.Fatalf("%v, after %d queries", err, len(s.Queries()))
+	}
+}
+
+// TestRefusedUntouched: a refusal before the rows are asked for changes
+// nothing of an output that is there, one to replace included.
+func TestRefusedUntouched(t *testing.T) {
+	entries := func(dir string) (out []string) {
+		if err := filepath.WalkDir(dir, func(p string, _ os.DirEntry, err error) error { out = append(out, p); return err }); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	empty := t.TempDir()
+	full, _, err := importFrom(t, serve(t, nil), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for dir, overwrite := range map[string]bool{empty: false, full: true} {
+		before := entries(dir)
+		_, _, err := importFrom(t, serve(t, nil), Options{Bucket: "absent", Common: importer.Common{Destination: importer.Destination{Out: dir, Overwrite: overwrite}}})
+		if err == nil || !strings.Contains(err.Error(), "is not in dataset") {
+			t.Fatal(err)
+		}
+		if after := entries(dir); !slices.Equal(after, before) {
+			t.Errorf("overwrite %v: %q, was %q", overwrite, after, before)
+		}
+	}
+}
+
+// TestPendingInstall: an output whose replacement a crash left uninstalled,
+// so that it holds no dataset of its own, can be replaced.
+func TestPendingInstall(t *testing.T) {
+	next, _, err := importFrom(t, serve(t, nil), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "out")
+	if err := os.MkdirAll(filepath.Dir(dataset.NextDir(dir)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, dataset.NextDir(dir)); err != nil {
+		t.Fatal(err)
+	}
+	_, rep, err := importFrom(t, serve(t, nil), Options{Common: importer.Common{Destination: importer.Destination{Out: dir, Overwrite: true}}})
+	if err != nil || !rep.Replaced || len(scan(t, dir, nil)) != 5 {
+		t.Fatalf("%v, report %+v", err, rep)
 	}
 }
 
