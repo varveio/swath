@@ -309,6 +309,12 @@ jobs:
         if: needs.changes.outputs.go == 'true' && matrix.shard == 'rest'
         run: duckdb -c 'INSTALL orc FROM community; LOAD orc;'
 
+      # S3 Metadata tables are Iceberg, read by DuckDB's iceberg extension (a core extension, which
+      # loads avro); with it installed those tests fail instead of skipping too.
+      - name: Install DuckDB's iceberg extension for the importer tests
+        if: needs.changes.outputs.go == 'true' && matrix.shard == 'rest'
+        run: duckdb -c 'INSTALL avro; INSTALL iceberg; LOAD iceberg;'
+
       - name: go test -race (shard ${{ matrix.shard }})
         if: needs.changes.outputs.go == 'true'
         env:
