@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -22,6 +21,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/objfile/s3/s3fake"
 )
 
@@ -190,16 +190,7 @@ func TestImportHelpGroups(t *testing.T) {
 // range.ranges, one more than its splitters; no member says buckets for
 // them.
 func TestImportRanges(t *testing.T) {
-	bin := os.Getenv("SWATH_TEST_DUCKDB")
-	if bin == "" {
-		bin = "duckdb"
-	}
-	if _, err := exec.LookPath(bin); err != nil {
-		if os.Getenv("SWATH_TEST_DUCKDB") != "" {
-			t.Fatal(err)
-		}
-		t.Skipf("no duckdb command line (%v); set SWATH_TEST_DUCKDB", err)
-	}
+	bin := importertest.DuckDB(t)
 	captureStderr(t)
 	var lines []string
 	for _, k := range []string{"d", "a", "c", "b", "f", "e"} {

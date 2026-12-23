@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -74,6 +75,7 @@ type RangeStats struct {
 // read, those it did not keep included.
 type File[P any] interface {
 	Reader[P]
+	io.Closer
 	Rows() int64
 }
 

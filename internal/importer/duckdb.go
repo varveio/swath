@@ -194,9 +194,12 @@ func (c *capped) Write(p []byte) (int, error) {
 // installs it.
 type Extension struct{ Name, Install string }
 
+// ORC reads ORC files.
+var ORC = Extension{"orc", "INSTALL orc FROM community"}
+
 // CheckORC requires the ORC extension.
 func (d *Duck) CheckORC(ctx context.Context) error {
-	return d.Require(ctx, "an ORC inventory", Extension{"orc", "INSTALL orc FROM community"})
+	return d.Require(ctx, "an ORC inventory", ORC)
 }
 
 // NoInstall is setup, given before Require, that keeps LOAD from

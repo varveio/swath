@@ -262,8 +262,6 @@ func (r *rowsReader) Read() ([]Row, error) {
 	return out, nil
 }
 
-func (r *rowsReader) Close() error { return nil }
-
 // mergeClusters merges each cluster's runs into one and returns every run
 // in key order.
 func (im *job) mergeClusters(ctx context.Context, runs []*sorted.Run, clusters [][]int) ([]*sorted.Run, error) {

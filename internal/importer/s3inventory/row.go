@@ -5,6 +5,7 @@ package s3inventory
 
 import (
 	"cmp"
+	"io"
 	"slices"
 	"strings"
 
@@ -46,7 +47,10 @@ type Row = schema.Row[Object]
 const batchRows = sorted.BatchRows
 
 // rowReader reads one input's kept rows in input order.
-type rowReader = sorted.Reader[Object]
+type rowReader interface {
+	sorted.Reader[Object]
+	io.Closer
+}
 
 // The inventory's fields, by the canonical (snake_case) names S3 Inventory
 // gives them in Parquet and ORC; CSV spells them in CamelCase (fieldOf).

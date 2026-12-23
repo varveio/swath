@@ -37,7 +37,6 @@ const BatchRows = 4096
 // strings view memory the reader never reuses.
 type Reader[P any] interface {
 	Read() ([]schema.Row[P], error) // io.EOF after the last
-	Close() error
 }
 
 // Order is a kind's rule for a run's rows: Add takes them as read, checks

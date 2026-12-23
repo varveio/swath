@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -33,18 +32,13 @@ func DuckDB(t *testing.T, exts ...importer.Extension) string {
 		bin = "duckdb"
 		give = t.Skip
 	}
-	if _, err := exec.LookPath(bin); err != nil {
-		give(fmt.Sprintf("no duckdb command line (%v); set SWATH_TEST_DUCKDB", err))
+	d, err := importer.FindDuckDB(context.Background(), bin)
+	if err == nil {
+		d.Setup = importer.NoInstall // a test downloads nothing
+		err = d.Require(context.Background(), "the test", exts...)
 	}
-	if len(exts) > 0 {
-		d, err := importer.FindDuckDB(context.Background(), bin)
-		if err == nil {
-			d.Setup = importer.NoInstall // a test downloads nothing
-			err = d.Require(context.Background(), "the test", exts...)
-		}
-		if err != nil {
-			give(err)
-		}
+	if err != nil {
+		give(fmt.Sprintf("%v; set SWATH_TEST_DUCKDB", err))
 	}
 	return bin
 }
