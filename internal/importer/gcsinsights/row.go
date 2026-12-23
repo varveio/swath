@@ -13,8 +13,6 @@ import (
 	"slices"
 	"strconv"
 
-	bigquery "google.golang.org/api/bigquery/v2"
-
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/schema"
@@ -196,7 +194,7 @@ func bind(id reader.SchemaID, info schema.Info, cols []schema.Column[Object]) *s
 
 // parse is a row of cols, of bucket, checked: one no dataset can hold is
 // refused (importer.ErrMalformed).
-func parse(r *bigquery.TableRow, cols []column, bucket string) (Row, error) {
+func parse(r *tableRow, cols []column, bucket string) (Row, error) {
 	vals, err := cells(r, len(cols))
 	if err != nil {
 		return Row{}, err
@@ -234,7 +232,7 @@ type pages struct {
 	res    *result
 	cols   []column
 	bucket string
-	rows   []*bigquery.TableRow
+	rows   []*tableRow
 }
 
 func (p *pages) Read() ([]Row, error) {

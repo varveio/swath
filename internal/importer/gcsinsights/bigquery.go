@@ -10,16 +10,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
-	bigquery "google.golang.org/api/bigquery/v2"
-	"google.golang.org/api/googleapi"
-	"google.golang.org/api/option"
-
-	"github.com/varveio/swath/internal/buildinfo"
 	"github.com/varveio/swath/internal/source/gcs/client"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/textout"
@@ -108,17 +102,18 @@ type QueryReport struct {
 // part of its text.
 type statement struct {
 	sql    string
-	params []*bigquery.QueryParameter
+	params []queryParameter
 }
 
-func param(name, typ, value string) *bigquery.QueryParameter {
-	return &bigquery.QueryParameter{Name: name, ParameterType: &bigquery.QueryParameterType{Type: typ}, ParameterValue: &bigquery.QueryParameterValue{Value: value}}
+func param(name, typ, value string) queryParameter {
+	return queryParameter{Name: name, Type: parameterType{typ}, Value: parameterValue{value}}
 }
 
 // bq runs queries, one at a time, billed to one project, and all together
 // at most limit bytes.
 type bq struct {
-	svc               *bigquery.Service
+	http              *http.Client
+	endpoint          string // ends in a slash
 	tokens            *client.Tokens
 	retry             objhttp.Retry
 	tally             objhttp.Counters
@@ -135,54 +130,18 @@ func openBQ(ctx context.Context, opt *Options, project string) (*bq, error) {
 	}
 	hc := *pool // keeps the pool's no-redirect policy
 	hc.Transport = &objhttp.Guard{Next: pool.Transport, MaxBody: maxPage}
-	// The SDK's own log, which the environment can turn on, would show the
-	// token.
-	svc, err := bigquery.NewService(ctx, option.WithHTTPClient(&hc), option.WithEndpoint(opt.endpoint()), option.WithLogger(slog.New(slog.DiscardHandler)))
-	if err != nil {
-		return nil, fmt.Errorf("BigQuery client: %w", err)
-	}
-	svc.UserAgent = buildinfo.UserAgent()
-	c := &bq{svc: svc, tokens: tokens, retry: opt.retry, project: project, location: opt.Location, limit: opt.MaxBytesBilled}
+	c := &bq{http: &hc, endpoint: opt.endpoint(), tokens: tokens, retry: opt.retry, project: project, location: opt.Location, limit: opt.MaxBytesBilled}
 	c.retry.Defaults()
 	return c, nil
-}
-
-// send is one request with its retries; do sends an attempt, with the
-// headers given.
-func send[T any](ctx context.Context, c *bq, do func(ctx context.Context, set func(http.Header)) (T, error)) (T, error) {
-	return objhttp.Do(ctx, c.retry, &c.tally, func(ctx context.Context) (T, error) {
-		var zero T
-		actx, cancel := context.WithTimeout(ctx, requestTimeout)
-		defer cancel()
-		tok, err := c.tokens.Wait(actx, requestTimeout)
-		if err != nil {
-			return zero, err
-		}
-		done := c.tally.Attempt()
-		v, err := do(actx, func(h http.Header) { h.Set("Authorization", tok.Type()+" "+tok.AccessToken) })
-		done()
-		if err == nil {
-			return v, nil
-		}
-		var ge *googleapi.Error
-		if errors.As(err, &ge) {
-			e := &apiError{Status: ge.Code, Message: ge.Message}
-			if len(ge.Errors) > 0 {
-				e.Reason, e.Message = ge.Errors[0].Reason, cmp.Or(e.Message, ge.Errors[0].Message)
-			}
-			return zero, e
-		}
-		return zero, objhttp.Timeout(actx, ctx, requestTimeout, err)
-	})
 }
 
 // result is a finished query's rows, read a page at a time.
 type result struct {
 	c     *bq
-	job   *bigquery.JobReference
+	job   *jobReference
 	rep   *QueryReport
 	total int64
-	rows  []*bigquery.TableRow // the page read and not yet handed on
+	rows  []*tableRow // the page read and not yet handed on
 	held  bool
 	next  string // the page after it; "" is none
 }
@@ -196,33 +155,28 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 	if left <= 0 { // 0 would be no limit to BigQuery
 		return nil, fmt.Errorf("%w (%s, all of it billed so far)", errBytesBilled, textout.Size(c.limit))
 	}
-	no := false
-	req := &bigquery.QueryRequest{
-		Query: st.sql, UseLegacySql: &no, ParameterMode: "NAMED", QueryParameters: st.params,
+	req := &queryRequest{
+		Query: st.sql, ParameterMode: "NAMED", QueryParameters: st.params,
 		MaximumBytesBilled: left,
 		Location:           c.location,
-		FormatOptions:      &bigquery.DataFormatOptions{UseInt64Timestamp: true},
+		FormatOptions:      formatOptions{UseInt64Timestamp: true},
 		TimeoutMs:          pollWait.Milliseconds(),
 		JobCreationMode:    "JOB_CREATION_REQUIRED",
 		// A retry of a request that arrived finds the first one's job, and
 		// is not billed again.
-		RequestId: requestID(),
+		RequestID: requestID(),
 	}
-	q, err := send(ctx, c, func(ctx context.Context, set func(http.Header)) (*bigquery.QueryResponse, error) {
-		call := c.svc.Jobs.Query(c.project, req).Context(ctx)
-		set(call.Header())
-		return call.Do()
-	})
+	q, err := c.jobsQuery(ctx, req)
 	if err != nil {
 		return nil, c.explain(err)
 	}
-	if q.JobReference == nil || q.JobReference.JobId == "" {
+	if q.JobReference == nil || q.JobReference.JobID == "" {
 		return nil, errors.New("BigQuery's answer to a query names no job")
 	}
 	r := &result{c: c, job: q.JobReference, rep: rep, total: int64(q.TotalRows), rows: q.Rows, next: q.PageToken, held: true}
 	r.job.Location = cmp.Or(r.job.Location, q.Location, c.location)
-	r.job.ProjectId = cmp.Or(r.job.ProjectId, c.project)
-	rep.JobID, rep.Location = r.job.JobId, r.job.Location
+	r.job.ProjectID = cmp.Or(r.job.ProjectID, c.project)
+	rep.JobID, rep.Location = r.job.JobID, r.job.Location
 	schema := q.Schema
 	for done := q.JobComplete; !done; {
 		rep.Polls++
@@ -234,16 +188,12 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 		r.total, r.rows, r.next = int64(p.TotalRows), p.Rows, p.PageToken
 	}
 	// The job says what was billed, also when jobs.query did not wait for it.
-	job, err := send(ctx, c, func(ctx context.Context, set func(http.Header)) (*bigquery.Job, error) {
-		call := c.svc.Jobs.Get(r.job.ProjectId, r.job.JobId).Location(r.job.Location).Context(ctx)
-		set(call.Header())
-		return call.Do()
-	})
+	job, err := c.jobsGet(ctx, r.job)
 	if err != nil {
-		return nil, fmt.Errorf("job %s: what it billed: %w", r.job.JobId, err)
+		return nil, fmt.Errorf("job %s: what it billed: %w", r.job.JobID, err)
 	}
 	if job.Statistics == nil || job.Statistics.Query == nil {
-		return nil, fmt.Errorf("job %s: BigQuery does not say what it billed", r.job.JobId)
+		return nil, fmt.Errorf("job %s: BigQuery does not say what it billed", r.job.JobID)
 	}
 	s := job.Statistics.Query
 	rep.BytesProcessed, rep.BytesBilled, rep.CacheHit = s.TotalBytesProcessed, s.TotalBytesBilled, s.CacheHit
@@ -253,7 +203,7 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 
 // checkColumns refuses a result of other columns than were asked for: the
 // rows' values have no names.
-func checkColumns(s *bigquery.TableSchema, want []string) error {
+func checkColumns(s *tableSchema, want []string) error {
 	var got []string
 	if s != nil {
 		for _, f := range s.Fields {
@@ -268,39 +218,31 @@ func checkColumns(s *bigquery.TableSchema, want []string) error {
 
 // fetch reads the page token names, "" the first; the query may still be
 // running.
-func (r *result) fetch(ctx context.Context, token string) (*bigquery.GetQueryResultsResponse, error) {
-	p, err := send(ctx, r.c, func(ctx context.Context, set func(http.Header)) (*bigquery.GetQueryResultsResponse, error) {
-		call := r.c.svc.Jobs.GetQueryResults(r.job.ProjectId, r.job.JobId).Location(r.job.Location).
-			FormatOptionsUseInt64Timestamp(true).TimeoutMs(pollWait.Milliseconds()).Context(ctx)
-		if token != "" {
-			call.PageToken(token)
-		}
-		set(call.Header())
-		return call.Do()
-	})
+func (r *result) fetch(ctx context.Context, token string) (*answer, error) {
+	p, err := r.c.getQueryResults(ctx, r.job, token)
 	if err == nil && p.Kind != "bigquery#getQueryResultsResponse" {
-		err = fmt.Errorf("job %s: an answer of kind %q, not a page of rows", r.job.JobId, p.Kind)
+		err = fmt.Errorf("job %s: an answer of kind %q, not a page of rows", r.job.JobID, p.Kind)
 	}
 	return p, err
 }
 
 // page is the next page's rows, which can be none; nil after the last.
-func (r *result) page(ctx context.Context) ([]*bigquery.TableRow, error) {
+func (r *result) page(ctx context.Context) ([]*tableRow, error) {
 	if !r.held {
 		if r.next == "" {
 			if r.rep.RowsRead != r.total {
-				return nil, fmt.Errorf("job %s: BigQuery's pages held %d rows of %d", r.job.JobId, r.rep.RowsRead, r.total)
+				return nil, fmt.Errorf("job %s: BigQuery's pages held %d rows of %d", r.job.JobID, r.rep.RowsRead, r.total)
 			}
 			return nil, nil
 		}
 		p, err := r.fetch(ctx, r.next)
 		switch {
 		case err != nil:
-			return nil, fmt.Errorf("page %d of job %s: %w", r.rep.PagesRead+1, r.job.JobId, r.c.explain(err))
+			return nil, fmt.Errorf("page %d of job %s: %w", r.rep.PagesRead+1, r.job.JobID, r.c.explain(err))
 		case !p.JobComplete:
-			return nil, fmt.Errorf("page %d of job %s: the finished query is running again", r.rep.PagesRead+1, r.job.JobId)
+			return nil, fmt.Errorf("page %d of job %s: the finished query is running again", r.rep.PagesRead+1, r.job.JobID)
 		case p.PageToken == r.next:
-			return nil, fmt.Errorf("page %d of job %s: it is its own next page", r.rep.PagesRead+1, r.job.JobId)
+			return nil, fmt.Errorf("page %d of job %s: it is its own next page", r.rep.PagesRead+1, r.job.JobID)
 		}
 		r.rows, r.next = p.Rows, p.PageToken
 	}
@@ -309,14 +251,14 @@ func (r *result) page(ctx context.Context) ([]*bigquery.TableRow, error) {
 	r.rep.PagesRead++
 	r.rep.RowsRead += int64(len(out))
 	if out == nil {
-		out = []*bigquery.TableRow{}
+		out = []*tableRow{}
 	}
 	return out, nil
 }
 
 // all is every row of a small result.
-func (r *result) all(ctx context.Context) ([]*bigquery.TableRow, error) {
-	var out []*bigquery.TableRow
+func (r *result) all(ctx context.Context) ([]*tableRow, error) {
+	var out []*tableRow
 	for {
 		p, err := r.page(ctx)
 		if err != nil || p == nil {

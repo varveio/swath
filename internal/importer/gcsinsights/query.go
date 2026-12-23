@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	bigquery "google.golang.org/api/bigquery/v2"
-
 	"github.com/varveio/swath/internal/importer"
 )
 
@@ -54,7 +52,7 @@ type survey struct {
 // surveySQL counts the bucket's rows. The columns it scans are small, and
 // what it finds bounds the query of the rows: which snapshot, and how many.
 func surveySQL(d DatasetID, bucket, prefix string) statement {
-	st := statement{params: []*bigquery.QueryParameter{param("bucket", "STRING", bucket)}}
+	st := statement{params: []queryParameter{param("bucket", "STRING", bucket)}}
 	and := ""
 	if prefix != "" {
 		and = " AND " + underPrefix
@@ -75,14 +73,14 @@ ORDER BY snapshotTime`, live+and, noncurrent+and, softDeleted+and, d.view(object
 // bucketSQL is the snapshot of the bucket's own row in the dataset.
 func bucketSQL(d DatasetID, bucket string) statement {
 	return statement{sql: "SELECT snapshotTime\nFROM " + d.view(bucketsView) + "\nWHERE name = @bucket",
-		params: []*bigquery.QueryParameter{param("bucket", "STRING", bucket)}}
+		params: []queryParameter{param("bucket", "STRING", bucket)}}
 }
 
 // objectsSQL selects cols of the snapshot's rows in the dataset's order: by
 // name, which BigQuery orders by its UTF-8 bytes, and within one by
 // generation, ascending, as gcs-generations/v1 has them.
 func objectsSQL(d DatasetID, bucket, prefix string, at time.Time, versions bool, cols []column) statement {
-	st := statement{params: []*bigquery.QueryParameter{
+	st := statement{params: []queryParameter{
 		param("bucket", "STRING", bucket),
 		param("snapshot", "TIMESTAMP", at.UTC().Format("2006-01-02 15:04:05.000000-07:00")),
 	}}
@@ -164,7 +162,7 @@ func (im *job) query(ctx context.Context, name string, st statement, columns []s
 }
 
 // cells are a row's values as text, a null as "".
-func cells(row *bigquery.TableRow, n int) ([]string, error) {
+func cells(row *tableRow, n int) ([]string, error) {
 	if row == nil || len(row.F) != n {
 		return nil, errors.New("BigQuery answered with a row of another number of columns")
 	}
