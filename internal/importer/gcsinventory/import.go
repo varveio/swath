@@ -200,13 +200,15 @@ func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Par
 // as its manifest says.
 func (im *job) footers(ctx context.Context, from *importer.Fetcher) ([]sorted.Footer, error) {
 	out, err := sorted.ReadFooters(ctx, from, im.inv.shards, "name")
+	for _, f := range im.inv.shards { // one in a bucket has its size once opened
+		im.rep.InputBytes += f.Size
+	}
 	if err != nil {
 		return nil, err
 	}
 	n := &im.rep.Counts.RowsRead
 	for i := range out {
 		*n += out[i].Rows
-		im.rep.InputBytes += im.inv.shards[i].Size
 	}
 	if *n != im.inv.rows {
 		return nil, fmt.Errorf("manifest %s: recordsProcessed is %d, the report's files have %d rows", im.inv.manifest, im.inv.rows, *n)

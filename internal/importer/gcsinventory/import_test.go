@@ -216,6 +216,24 @@ func TestImportRemote(t *testing.T) {
 	}
 }
 
+// TestCorruptFooter: a local report with a shard that is no Parquet file is
+// refused, its report still saying the bytes of all the shards.
+func TestCorruptFooter(t *testing.T) {
+	files, want := inventorytest.Report(t, nil, shards()...), int64(0)
+	for name, b := range files {
+		if !strings.HasSuffix(name, ".parquet") {
+			continue
+		}
+		want += int64(len(b))
+		if strings.HasSuffix(name, "_1.parquet") {
+			copy(b[len(b)-4:], "none")
+		}
+	}
+	if _, rep, err := run(t, inventorytest.Local(t, files), Options{}); err == nil || !strings.Contains(err.Error(), "_1.parquet") || rep.InputBytes != want {
+		t.Errorf("%v, %d input bytes, want %d", err, rep.InputBytes, want)
+	}
+}
+
 // TestImportRefused: rows no dataset of the bucket can hold, and a report
 // without the rows its manifest says, publish nothing.
 func TestImportRefused(t *testing.T) { eachMode(t, testImportRefused) }
