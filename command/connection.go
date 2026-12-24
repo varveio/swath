@@ -4,11 +4,14 @@
 package command
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
+
+	"github.com/varveio/swath/internal/source/s3/client"
+	live "github.com/varveio/swath/source"
 )
 
 // usageExit is the exit code of a run refused for its options.
@@ -19,7 +22,7 @@ const usageExit = 2
 // and each default the command takes from elsewhere given explicitly, so
 // that the run's record holds how the store was reached. An error is a
 // connection a listing cannot be given as source.Open takes it.
-func connectionArgs(opts *ListOptions) ([]string, error) {
+func connectionArgs(ctx context.Context, opts *ListOptions) ([]string, error) {
 	c := opts.Connection
 	if c == nil {
 		return nil, nil
@@ -46,7 +49,7 @@ func connectionArgs(opts *ListOptions) ([]string, error) {
 	scheme, _, _ := strings.Cut(opts.Source, "://")
 	switch scheme {
 	case "s3":
-		if v := endpointVariable(); c.Endpoint == "" && v != "" {
+		if v := configuredEndpoint(ctx, c); c.Endpoint == "" && v != "" {
 			return nil, fmt.Errorf("Connection without an Endpoint while %s is set: a listing would use it and source.Open does not; give the Endpoint, unset %s or set AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true", v, v)
 		}
 		text("endpoint-url", c.Endpoint)
@@ -95,16 +98,19 @@ func connectionArgs(opts *ListOptions) ([]string, error) {
 	return args, nil
 }
 
-// endpointVariable is the variable a listing of an S3 bucket takes its
-// endpoint from when it is given none, "" for none.
-func endpointVariable() string {
-	if strings.EqualFold(os.Getenv("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS"), "true") {
+// configuredEndpoint is the setting a listing of an S3 bucket takes its
+// endpoint from when c gives none (client.ConfiguredEndpoint): a variable, or
+// the endpoint_url of the profile the listing reads, which is none of c's
+// when it is anonymous. "" for none, and for settings that do not load,
+// which fail the listing itself.
+func configuredEndpoint(ctx context.Context, c *live.Options) string {
+	profile, file := c.S3.Profile, c.S3.CredentialsFile
+	if c.Anonymous {
+		profile, file = "", ""
+	}
+	e, from, err := client.ConfiguredEndpoint(ctx, profile, file)
+	if err != nil || e == "" {
 		return ""
 	}
-	for _, v := range []string{"AWS_ENDPOINT_URL_S3", "AWS_ENDPOINT_URL"} {
-		if os.Getenv(v) != "" {
-			return v
-		}
-	}
-	return ""
+	return from
 }

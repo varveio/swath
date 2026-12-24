@@ -57,7 +57,7 @@ func connectionFlags(t *testing.T) []string {
 	var flags []string
 	eachOption(func(name string, opts live.Options) {
 		for _, scheme := range []string{"s3", "gs", "az", "vercel"} {
-			args, err := connectionArgs(&ListOptions{Source: scheme + "://b/p", Connection: &opts})
+			args, err := connectionArgs(t.Context(), &ListOptions{Source: scheme + "://b/p", Connection: &opts})
 			if err != nil {
 				t.Errorf("%s, %s: %v", scheme, name, err)
 			}
@@ -105,7 +105,7 @@ func TestConnectionArgs(t *testing.T) {
 			return
 		}
 		for scheme, zero := range none {
-			got, err := connectionArgs(&ListOptions{Source: scheme + "://b/p", Connection: &opts})
+			got, err := connectionArgs(t.Context(), &ListOptions{Source: scheme + "://b/p", Connection: &opts})
 			var added []string
 			for _, a := range got {
 				if !slices.Contains(zero, a) {
@@ -134,7 +134,7 @@ func TestConnectionArgs(t *testing.T) {
 			[]string{"--s3-region=r", "--no-s3-path-style", "--s3-fips=false", "--s3-dualstack=false", "--anonymous"}},
 		{"anonymous with credentials", "gs", live.Options{Anonymous: true, GCS: live.GCSOptions{CredentialsFile: "f"}}, []string{"--anonymous"}},
 	} {
-		if got, err := connectionArgs(&ListOptions{Source: c.scheme + "://b", Connection: &c.opts}); err != nil || !slices.Equal(got, c.want) {
+		if got, err := connectionArgs(t.Context(), &ListOptions{Source: c.scheme + "://b", Connection: &c.opts}); err != nil || !slices.Equal(got, c.want) {
 			t.Errorf("%s, %s: %q, %v; want %q", c.scheme, c.name, got, err, c.want)
 		}
 	}
@@ -144,6 +144,17 @@ func TestConnectionArgs(t *testing.T) {
 // source.Open takes it is ErrUsage, before anything is sent or written.
 func TestConnectionRefused(t *testing.T) {
 	const elsewhere = "http://127.0.0.1:1"
+	dir := t.TempDir()
+	config, credentials := filepath.Join(dir, "config"), filepath.Join(dir, "credentials")
+	for name, text := range map[string]string{
+		config:      "[profile store]\nendpoint_url = " + elsewhere + "\n[profile plain]\nregion = r\n",
+		credentials: "[file]\nendpoint_url = " + elsewhere + "\n",
+	} {
+		if err := os.WriteFile(name, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	profiles := map[string]string{"AWS_CONFIG_FILE": config}
 	for _, tc := range []struct {
 		name string
 		env  map[string]string
@@ -159,6 +170,10 @@ func TestConnectionRefused(t *testing.T) {
 		{"an anonymous profile without its region", nil, ListOptions{Source: "s3://b", Connection: &live.Options{Anonymous: true, S3: live.S3Options{Profile: "p"}}}, "give the Region"},
 		{"an endpoint in the environment", map[string]string{"AWS_ENDPOINT_URL": elsewhere}, ListOptions{Source: "s3://b", Connection: &live.Options{}}, "AWS_ENDPOINT_URL is set"},
 		{"an S3 endpoint in the environment", map[string]string{"AWS_ENDPOINT_URL_S3": elsewhere}, ListOptions{Source: "s3://b", Connection: &live.Options{}}, "AWS_ENDPOINT_URL_S3 is set"},
+		{"a profile's endpoint", profiles, ListOptions{Source: "s3://b", Connection: &live.Options{S3: live.S3Options{Profile: "store"}}}, "the profile's endpoint_url is set"},
+		{"a credentials file's endpoint", profiles, ListOptions{Source: "s3://b", Connection: &live.Options{S3: live.S3Options{Profile: "file", CredentialsFile: credentials}}}, "the profile's endpoint_url is set"},
+		{"the environment's profile's endpoint, anonymous", map[string]string{"AWS_CONFIG_FILE": config, "AWS_PROFILE": "store"},
+			ListOptions{Source: "s3://b", Connection: &live.Options{Anonymous: true, S3: live.S3Options{Region: "r", Profile: "plain"}}}, "the profile's endpoint_url is set"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s3test.NoCredentials(t)
@@ -181,15 +196,24 @@ func TestConnectionRefused(t *testing.T) {
 	// Refused only where the listing would read them.
 	noEndpoint(t)
 	t.Setenv("AWS_ENDPOINT_URL", elsewhere)
-	if _, err := connectionArgs(&ListOptions{Source: "gs://b", Connection: &live.Options{}}); err != nil {
+	if _, err := connectionArgs(t.Context(), &ListOptions{Source: "gs://b", Connection: &live.Options{}}); err != nil {
 		t.Errorf("gs with AWS_ENDPOINT_URL: %v", err)
 	}
-	if _, err := connectionArgs(&ListOptions{Source: "s3://b", Connection: &live.Options{Endpoint: "http://h"}}); err != nil {
+	if _, err := connectionArgs(t.Context(), &ListOptions{Source: "s3://b", Connection: &live.Options{Endpoint: "http://h"}}); err != nil {
 		t.Errorf("s3 with an Endpoint and AWS_ENDPOINT_URL: %v", err)
 	}
 	t.Setenv("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "TRUE")
-	if _, err := connectionArgs(&ListOptions{Source: "s3://b", Connection: &live.Options{}}); err != nil {
+	if _, err := connectionArgs(t.Context(), &ListOptions{Source: "s3://b", Connection: &live.Options{}}); err != nil {
 		t.Errorf("s3 with AWS_ENDPOINT_URL ignored: %v", err)
+	}
+	t.Setenv("AWS_CONFIG_FILE", config)
+	if _, err := connectionArgs(t.Context(), &ListOptions{Source: "s3://b", Connection: &live.Options{S3: live.S3Options{Profile: "store"}}}); err != nil {
+		t.Errorf("s3 with the profile's endpoint ignored: %v", err)
+	}
+	noEndpoint(t)
+	t.Setenv("AWS_PROFILE", "store")
+	if _, err := connectionArgs(t.Context(), &ListOptions{Source: "s3://b", Connection: &live.Options{S3: live.S3Options{Profile: "plain"}}}); err != nil {
+		t.Errorf("s3 with another profile than the environment's: %v", err)
 	}
 }
 

@@ -12,7 +12,7 @@ To say how to reach an object store, set `ListOptions.Connection` to the `source
 
 - with `Connection.MaxRequests` beside `Workers` or `NoAdaptiveLimit`;
 - for an anonymous S3 connection with a `Profile` or `CredentialsFile` and no `Region`, which `source.Open` could take from them;
-- for S3 without an `Endpoint` while `AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` is set. A listing reads those variables and `source.Open` does not. Give the endpoint, or set `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true`.
+- for S3 without an `Endpoint` while `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL` or the profile's `endpoint_url` is set (the environment's profile when anonymous). A listing reads those settings and `source.Open` does not. Give the endpoint, or set `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true`.
 
 <a id="a-directory-the-program-holds-open"></a>
 

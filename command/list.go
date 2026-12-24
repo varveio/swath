@@ -49,9 +49,10 @@ type ListOptions struct {
 	// what source.Open has no option for. The run is refused (ErrUsage)
 	// with MaxRequests beside Workers or NoAdaptiveLimit; for an Anonymous
 	// S3 connection with a Profile or CredentialsFile and no Region, which
-	// source.Open could take from them; and for S3 without an Endpoint while AWS_ENDPOINT_URL_S3
-	// or AWS_ENDPOINT_URL is set, which a listing reads and source.Open
-	// does not (AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true turns that off).
+	// source.Open could take from them; and for S3 without an Endpoint while AWS_ENDPOINT_URL_S3,
+	// AWS_ENDPOINT_URL or the endpoint_url of the profile the listing reads
+	// is set, which a listing reads and source.Open does not
+	// (AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true turns that off).
 	Connection *live.Options
 
 	// Stdout takes what swath list writes to stdout: the rows without
@@ -303,7 +304,7 @@ func List(ctx context.Context, opts ListOptions) (ListResult, error) {
 		held = &source.Held{Dir: r.Dir, URI: r.URI, Prefix: r.Prefix}
 	}
 
-	connection, err := connectionArgs(&opts)
+	connection, err := connectionArgs(ctx, &opts)
 	if err != nil {
 		return listResult(command.ListEnd{Err: err, Class: inventory.ClassUsage, ExitCode: usageExit}, false)
 	}
