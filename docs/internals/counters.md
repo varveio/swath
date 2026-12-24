@@ -276,7 +276,7 @@ Discarded speculative work is `overfetch_keys` and `child_empty.*` below.
 | `seed.first_page_discarded` | flag |  | seed | the seed's first data page was truncated: discarded, the tiles list the scope from its start (one request more) |
 | `seed.first_page_skipped_reuse` | flag |  | seed | a resume with reused certificates sent no first data page from K: it could list (and, fitting one page, emit) keys a certificate replays |
 | `seed.flat_chains` | count | chains | seed | delimiter chains not followed past a page that held no folder (objects only) |
-| `seed.refused_folders` | count | folders | seed | folders below the scope whose delimiter listing the store denied: no cut from them, their keys are listed under the scope |
+| `seed.refused_folders` | count | folders | seed | folders below the scope whose delimiter listing the store denied (`access_denied`): each one's listing stops at the refusal, the folders its earlier pages returned stay cuts, and the tiles list its keys under the scope |
 | `seed.resumed` | flag |  | seed | the seed tiled a resumed scope (K, ⊤] |
 | `seed.from.parts` | count | parts | seed_from | parts of the --seed-from dataset (0 for a cut file) |
 | `seed.from.indexed_parts` | count | parts | seed_from | parts whose key page index was read for finer cuts |
