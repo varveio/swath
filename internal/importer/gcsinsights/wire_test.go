@@ -120,6 +120,22 @@ func TestWindow(t *testing.T) {
 	}
 }
 
+// TestReadAheadCounted: pages read and never handed on, as when the import
+// fails before their turn, are counted as read.
+func TestReadAheadCounted(t *testing.T) {
+	p := testPages(t, 3, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, oneRow("k")) })
+	if _, err := p.Read(); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range p.ahead {
+		c <- <-c // read
+	}
+	p.close()
+	if r := p.res.rep; r.PagesRead != 2 || r.RowsRead != 3 { // the first page came with the query
+		t.Errorf("%d pages and %d rows read, want 2 and 3", r.PagesRead, r.RowsRead)
+	}
+}
+
 // TestLaterPageFirst: a page answered before the one its rows follow waits
 // for it, and so does its failure.
 func TestLaterPageFirst(t *testing.T) {

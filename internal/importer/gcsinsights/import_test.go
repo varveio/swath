@@ -389,6 +389,7 @@ func TestRefused(t *testing.T) {
 		want    string
 		early   bool
 		emitted int64 // counted, of the pages before the failure
+		read    []int // pages and rows, the refused row's page included
 	}{
 		"no right to query at all": {set: refuse("query", "survey", 0, bigquerytest.AccessDenied), want: "the survey query: BigQuery 403 accessDenied", early: true},
 		"BigQuery not serving":     {set: refuse("query", "survey", 0, bigquerytest.Unavailable), want: "the survey query: after 3 attempts: BigQuery 503", early: true},
@@ -412,7 +413,7 @@ func TestRefused(t *testing.T) {
 		"no generation":         {set: rows(object("z", 1, bigquerytest.Row{"generation": nil})), is: importer.ErrMalformed, want: `object "z": no generation`},
 		"no size":               {set: rows(object("z", 1, bigquerytest.Row{"size": nil})), is: importer.ErrMalformed, want: `object "z": no size`},
 		"size below nothing":    {set: rows(object("z", 1, bigquerytest.Row{"size": int64(-1)})), is: importer.ErrMalformed, want: `object "z": size -1`},
-		"later in a page":       {set: rows(object("a", 1, nil), object("b", 2, nil), object("c", 3, nil), object("z", 4, bigquerytest.Row{"size": nil})), is: importer.ErrMalformed, want: `object "z": no size`, emitted: 2},
+		"later in a page":       {set: rows(object("a", 1, nil), object("b", 2, nil), object("c", 3, nil), object("z", 4, bigquerytest.Row{"size": nil})), is: importer.ErrMalformed, want: `object "z": no size`, emitted: 2, read: []int{2, 4}},
 		"MD5 not hexadecimal":   {set: rows(object("z", 1, bigquerytest.Row{"md5Hash": "XUFAKrxLKna5cZ2REBfFkg=="})), is: importer.ErrMalformed, want: "md5Hash"},
 		"MD5 too short":         {set: rows(object("z", 1, bigquerytest.Row{"md5Hash": "5d41"})), is: importer.ErrMalformed, want: "md5Hash"},
 		"CRC32C of 33 bits":     {set: rows(object("z", 1, bigquerytest.Row{"crc32c": int64(1 << 32)})), is: importer.ErrMalformed, want: "crc32c"},
@@ -460,6 +461,9 @@ func TestRefused(t *testing.T) {
 			}
 			if rep.Rows != 0 || rep.Bucket != "logs" {
 				t.Errorf("report %+v", rep)
+			}
+			if q := rep.Queries[len(rep.Queries)-1]; c.read != nil && (q.PagesRead != c.read[0] || q.RowsRead != int64(c.read[1]) || rep.Counts.RowsRead != q.RowsRead) {
+				t.Errorf("%d pages and %d rows read (%d in all), want %d", q.PagesRead, q.RowsRead, rep.Counts.RowsRead, c.read)
 			}
 			if c.emitted > 0 && rep.Counts.RowsEmitted != c.emitted {
 				t.Errorf("%d rows emitted, want %d", rep.Counts.RowsEmitted, c.emitted)
