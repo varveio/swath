@@ -12,13 +12,13 @@ Use a Linux container engine on AMD64 or ARM64 and a POSIX shell. Have a readabl
 
 The release image `ghcr.io/varveio/swath:latest` contains the latest release’s archived Linux binary for each architecture. Pull it with Docker.
 
-Images after 0.6.0 include DuckDB and the extensions [`swath import`](../commands/swath-import.md) loads, so an import needs nothing else installed.
-
 <!-- container-pull:begin -->
 ```bash
 docker pull ghcr.io/varveio/swath:latest
 ```
 <!-- container-pull:end -->
+
+To import a store's own report, use `ghcr.io/varveio/swath-import` instead, published with each release after 0.6.0. It is the same Swath with DuckDB and the extensions the imports load, about 300 MB larger. Its tags and the commands on this page work the same way. `ghcr.io/varveio/swath` has no DuckDB. [What each kind of import needs](../commands/swath-import.md#ordering)
 
 In the shell where you will run the listing, capture its immutable local image ID.
 

@@ -34,12 +34,21 @@ Linked into `cmd/swath` unless marked tests.
 ## Run, not linked
 
 `swath import` runs the `duckdb` command line (MIT) where rows must be sorted by range, and to read ORC reports and S3
-Metadata tables ([import.md](import.md)). The archives do not hold it; the user installs 1.5 or later. The `swath` image
-holds DuckDB 2.0.0 for its architecture with the extensions the kinds load: `iceberg`, the `avro` it loads, `httpfs` and
-`aws` from DuckDB's repository, and `orc` from the community repository. `scripts/ci/fetch-duckdb.sh` pins each file by
-SHA-256; the versions raised with it are listed in [CI.md](../ops/dev/CI.md#the-workflows). The files are in `/opt/duckdb`:
-`FindDuckDB` has `duckdb` load extensions from an `extensions` directory beside it that has a directory for its version, because an image run with `--user` has
-no home directory to find them in.
+Metadata tables ([import.md](import.md)). The archives and the `swath` image do not hold it; the user installs 1.5 or
+later, or runs the `swath-import` image. That image holds DuckDB 2.0.0 for its architecture with the extensions the kinds
+load: `iceberg`, the `avro` it loads, `httpfs` and `aws` from DuckDB's repository, and `orc` from the community
+repository. `scripts/ci/fetch-duckdb.sh` pins each file by SHA-256
+([raising DuckDB](../../RELEASING.md#raising-duckdb)). The files are in `/opt/duckdb`: `FindDuckDB` has `duckdb` load
+extensions from an `extensions` directory beside it that has a directory for its version, because an image run with
+`--user` has no home directory to find them in.
+
+### The import image is not scanned
+
+The nightly OSV scan covers the `swath` and `swath-replay` images, not `swath-import`. The import image's base,
+distroless cc, carries Debian's glibc, GCC runtime and OpenSSL, for which the scan's policy rejected 21 advisories on
+2026-12-24, none with a fixed version; the policy makes no exception for an OS package, so scanning the image would fail
+every night. Its `swath` binary is built from the same source as the scanned image's. What goes unwatched is the base's
+packages and DuckDB with its extensions; Dependabot still raises the base's digest.
 
 ## Built here, and the package considered
 

@@ -69,8 +69,8 @@ Each kind takes those of these flags it has a use for:
   from the dataset's `cuts.txt`, or from its key page index when that file is missing or refused. Without `--seed-from`,
   Swath samples the input. An import that does not sort by range ignores it, and `--mode stream` refuses it.
 - `--duckdb` names the command, version 1.5 or later. If there is a directory named
-  `extensions` beside it with a directory for its version (`v2.0.0`), DuckDB's extensions are loaded from there and not from your home directory. The
-  [container image](../guide/run-the-container.md) includes DuckDB 2.0.0 with every extension the kinds need.
+  `extensions` beside it with a directory for its version (`v2.0.0`), DuckDB's extensions are loaded from there and not from your home directory. Releases
+  after 0.6.0 have an [image for imports](../guide/run-the-container.md#1-choose-the-image) with DuckDB and every extension the kinds need.
 
 For a kind that has both ways, the `--report` file says which was taken (`mode_used`, `stream` or `range`) and, when
 `auto` had to sort, why (`fallback_reason`).
