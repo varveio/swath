@@ -59,15 +59,15 @@ func (e *Encoder[P]) Convert(ctx context.Context, mode string, files Files[P], s
 			files.Log("stream: " + fb.Reason + "; sorting by range")
 		}
 	}
-	// The SQL names the files, so all are there before it is made.
-	if err := files.From.Stage(ctx); err != nil {
-		return nil, err
-	}
-	duck, err := files.Duck(ctx)
+	duck, err := files.Duck(ctx) // before the files are copied for it
 	if err != nil {
 		return nil, err
 	}
 	c.DuckDB = &duck.DuckDBInfo
+	// The SQL names the files, so all are there before it is made.
+	if err := files.From.Stage(ctx); err != nil {
+		return nil, err
+	}
 	paths := make([]string, len(files.Files))
 	for i := range paths {
 		paths[i] = files.Files[i].Path

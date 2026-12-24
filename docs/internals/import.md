@@ -10,7 +10,7 @@ Every kind takes the same five steps. A kind writes the first and describes its 
 | Step | What happens | Owner |
 |---|---|---|
 | Discover | The kind checks its SOURCE and flags, asks whether the destination can be written, and finds its input: a report's manifest and files, a table's snapshot, a finished query. What it can refuse here leaves nothing at a new output. | `importer.Kind`, `Destination.Preflight` |
-| Read in order | Rows are read, checked one by one and encoded into parts as they come. Files in a bucket are copied to the scratch directory while they are read. | `sorted.Files`, `sorted.Reader`, `Encoder.Encode`, `importer.Fetcher` |
+| Read in order | Rows are read, checked one by one and encoded into parts as they come. A report in a bucket is copied to the scratch directory piece by piece, each while it is read. | `sorted.Files`, `sorted.Reader`, `Encoder.Encode`, `importer.Fetcher` |
 | Sort when needed | Rows the ordered pass cannot put in order, or that arrive in none, are sorted by key range with the `duckdb` command line. | `Encoder.Convert`, `Encoder.ByRange`, `importer.Duck` |
 | Publish | The parts are encoded into the output's workspace, or uploaded as they are encoded; then the manifest is committed, `cuts.txt` written and what is not the dataset's removed. | `importer.Publish` |
 | Account | Rows are reconciled before the commit, and the report says what was read, made and how long it took. | `importer.Result`, `sorted.Conversion` |

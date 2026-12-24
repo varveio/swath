@@ -80,7 +80,8 @@ Notable changes per release. The human summary of the current release is in the
 - `swath import gcs-insights` (experimental) converts one bucket's rows of a Google Cloud Storage Insights dataset, read
   from its linked BigQuery dataset (`bq://PROJECT.DATASET`, with `--bucket`), into a dataset of the bucket's live objects,
   or with `--all-versions` of its live and noncurrent generations, without listing the bucket. BigQuery bills the bytes
-  its queries scan; `--max-bytes-billed` (20 GiB) caps them. For a bucket too large for BigQuery to return sorted,
+  its queries scan; `--max-bytes-billed` (20 GiB) caps them. It reads up to 64 pages of the result at once, whatever
+  `--workers` is, and waits out the project's quota on reading results. For a bucket too large for BigQuery to return sorted,
   `--staging gs://BUCKET/PREFIX` has BigQuery export the rows as files there, which are imported and then deleted;
   `--duckdb` names the command that sorts those that cannot be merged. The manifest's `origin` records the snapshot
   (`reader.OriginGCSInsights`).
