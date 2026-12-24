@@ -30,7 +30,7 @@ var Kind = importer.Kind{
 		About:   "Convert a bucket's AWS S3 Metadata live inventory table into a sorted Parquet dataset of the bucket, as a listing writes it, without listing the bucket. SOURCE is s3://BUCKET, or a local copy of the table's directory; OUT a dataset directory or a bucket prefix.",
 		Detail: "One snapshot of the table becomes the bucket's current objects (s3-objects/v1), or every version with --all-versions (s3-versions/v1), " +
 			"with the table's own fields (encryption, multipart, sequence number) as extra columns. " +
-			"The duckdb command line reads the table, with its iceberg extension (and httpfs and aws for s3://BUCKET), and sorts it in key ranges. " +
+			"The table is in no order: the duckdb command line reads and sorts it. " +
 			"The table follows the bucket, usually within an hour; the manifest records the snapshot, not a listing time.",
 		Prefix: "A key prefix (logs/): the dataset holds the table's keys that start with it, and the manifest records it as the scope. The rows of other keys are not checked.",
 		Examples: []string{

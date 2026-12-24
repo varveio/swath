@@ -13,14 +13,15 @@ How Swath works, what it promises and how that is tested and measured. The user'
    retries; [range-engine.md](range-engine.md) for the range engine.
 5. [parquet-output.md](parquet-output.md): schemas, parts and the writer.
 6. [durability.md](durability.md): the journal, publication and resume.
-7. [run-lifecycle.md](run-lifecycle.md): outcome classification and recording, liveness, the forced exit,
+7. [import.md](import.md): `swath import`: how an inventory's rows are put in order, and how to add a kind.
+8. [run-lifecycle.md](run-lifecycle.md): outcome classification and recording, liveness, the forced exit,
    side-path checks, encoder sizing.
-8. [counters.md](counters.md): every counter in the run report.
-9. [diagnostics.md](diagnostics.md): `swath diag` and its options, tracing and profiling;
+9. [counters.md](counters.md): every counter in the run report.
+10. [diagnostics.md](diagnostics.md): `swath diag` and its options, tracing and profiling;
    [trace.md](trace.md) for the run trace's schema.
-10. [dependencies.md](dependencies.md): the modules Swath depends on and why.
-11. [testing.md](testing.md): test tiers, CI jobs, stress repeats, fixtures.
-12. [measurements.md](measurements.md): the evidence, by run and date.
+11. [dependencies.md](dependencies.md): the modules Swath depends on and why.
+12. [testing.md](testing.md): test tiers, CI jobs, stress repeats, fixtures.
+13. [measurements.md](measurements.md): the evidence, by run and date.
 
 The replay server (`cmd/swath-replay`: a recorded listing served through the S3, GCS and Azure APIs for tests
 and benchmarks): [swath-replay.md](swath-replay.md) (using it) and [replay.md](replay.md) (how it is built).

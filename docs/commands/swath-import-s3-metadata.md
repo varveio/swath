@@ -16,9 +16,8 @@ swath import s3-metadata SOURCE -o OUT [OPTIONS]
 S3 Metadata can keep a live inventory table of a bucket: an Apache Iceberg table, managed by AWS, with a row for
 every object version and delete marker, updated as the bucket changes. `swath import s3-metadata` reads one
 snapshot of that table and writes the dataset a listing of the bucket would: the current objects (schema
-`swath/s3-objects/v1`), or with `--all-versions` every version and delete marker (`swath/s3-versions/v1`),
-sorted by key, in parts, with a `cuts.txt` that `swath list --seed-from` takes. The output and the options every
-kind shares are described with [`swath import`](swath-import.md).
+`swath/s3-objects/v1`), or with `--all-versions` every version and delete marker (`swath/s3-versions/v1`).
+The output and the options every kind shares are described with [`swath import`](swath-import.md).
 
 ## How current the dataset is
 
@@ -44,7 +43,7 @@ goes while it is read, fails the import, which never reads a later one in its pl
 
 ## Credentials and DuckDB
 
-The `duckdb` command line (`--duckdb`) reads and sorts the table. A local copy needs DuckDB 1.5 or later with its
+The `duckdb` command line (`--duckdb`) reads the table. A local copy needs DuckDB 1.5 or later with its
 `iceberg` extension; `s3://BUCKET` needs 2.0 or later, and the `httpfs` and `aws` extensions too. Swath does not
 install the extensions; the import fails naming the one that is missing:
 
@@ -71,7 +70,6 @@ to the table in S3 Tables.
   them. The owner and checksum-type columns are null: the table has no such fields.
 - Object tags, user metadata and any column Swath does not know are dropped, and named in the report's
   `dropped_columns`.
-- `--prefix PREFIX` keeps only the keys that start with PREFIX, and the manifest records it as the scope.
 - A row without a sequence number, two rows of a key with the same one or, with `--all-versions`, with the same
   version ID, a row of another bucket, an empty key or one over 1,024 bytes fails the import. So does a row the
   snapshot has without its fields, which AWS can write for a version that was gone before it was described: a
@@ -82,9 +80,8 @@ to the table in S3 Tables.
 
 ## Ordering
 
-The table is in no order. Its rows are routed into key ranges, from a sample or from a previous dataset's
-`cuts.txt` (`--seed-from`), and each range is sorted with `duckdb` by the key's bytes. The number of ranges is
-chosen from the snapshot's size. `--scratch` holds the rows on their way to the parts, and what `duckdb` spills.
+The table is in no order, so its rows are always [sorted by key range with `duckdb`](swath-import.md#ordering), and there
+is no `--mode`.
 
 ## Options
 

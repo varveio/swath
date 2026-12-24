@@ -16,8 +16,7 @@ swath import gcs-inventory MANIFEST -o OUT [OPTIONS]
 A Storage Insights inventory report configuration has Cloud Storage write a bucket's object metadata, daily or
 weekly, as Parquet files (the report's shards) and a manifest that names them. `swath import gcs-inventory` reads
 one such report and writes the dataset a listing of the bucket would: the live objects (schema
-`swath/gcs-objects/v1`), sorted by key, with a `cuts.txt` that `swath list --seed-from` takes. It does not use
-BigQuery. The output and the options every kind shares are described with [`swath import`](swath-import.md).
+`swath/gcs-objects/v1`). It does not use BigQuery. The output and the options every kind shares are described with [`swath import`](swath-import.md).
 
 ## How current the dataset is
 
@@ -49,16 +48,9 @@ the bucket the report is of.
 
 ## Ordering
 
-Each shard is in key order and holds up to about a million rows, with names from the whole bucket. The import merges
-the shards as it reads them and checks the order of every row. Two kinds of report need the `duckdb` command line
-(`--duckdb`, 1.5 or later), which sorts them in key ranges and spills to `--scratch`:
-
-- one with more than 102 shards that overlap, which is about 100 million objects;
-- one with a shard out of order, unless the shards it is merged with hold 5 million rows or fewer. Those are sorted in
-  memory.
-
-`--mode` and `--seed-from` choose the way as they do for [`s3-inventory`](swath-import-s3-inventory.md#ordering).
-The `--report` file says which way was taken (`mode_used`, `stream` or `range`) and why (`fallback_reason`).
+Each shard is in key order and holds up to about a million rows, with names from the whole bucket. So the shards of a
+report overlap and are all [merged](swath-import.md#ordering), and a report of more than about 100 million objects has
+too many to merge and needs `duckdb`.
 
 ## What the dataset holds
 
@@ -71,7 +63,6 @@ The `--report` file says which way was taken (`mode_used`, `stream` or `range`) 
 - A row with a `timeDeleted` is a noncurrent generation. It is left out, and counted in the `--report` file. There
   is no `--all-versions`: it has not been verified that a report on a bucket with object versioning lists every
   noncurrent generation.
-- `--prefix PREFIX` keeps only the names that start with PREFIX, and the manifest records it as the scope.
 - A row without a name, or a number of rows or shards other than the manifest's, fails the import. So does a row of
   another bucket, a live one without a size, generation or update time, or a second live one of a name; with
   `--prefix`, only the rows under it are checked for these.

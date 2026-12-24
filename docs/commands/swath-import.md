@@ -42,12 +42,44 @@ The output is a local directory, owned as `swath list -o` owns it, or a bucket p
 `--overwrite` replaces a local dataset (readable until the new one commits) or an interrupted import's remains. The
 dataset it replaces must have the same schema: write to a new directory to go from current objects to `--all-versions`.
 
+## Ordering
+
+A dataset is in key order, and what a store writes usually is too. So an import reads the files as they are, several
+at once and each into parts of its own, and checks the order of every row. Files whose key ranges overlap are merged,
+and files out of order are read again and sorted in memory. The rows are sorted with the `duckdb` command line only
+when that is not enough:
+
+- more than 102 files overlap one another; or
+- a file is out of order, and it and the files merged with it hold more than 5 million rows to import.
+
+`duckdb` sorts the rows a key range at a time. Anything else wrong with the source fails the import.
+
+| KIND | Arrives in key order | Needs `duckdb` |
+|---|---|---|
+| `s3-inventory` | usually, though S3 does not promise it | past the limits above; always for an ORC report |
+| `s3-metadata` | no | always |
+| `gcs-insights` | yes, sorted by BigQuery | only with `--staging`, past the limits above |
+| `gcs-inventory` | each file does, and the files overlap | past the limits above |
+
+Each kind takes those of these flags it has a use for:
+
+- `--mode` is `auto` unless you set it, and does the above. `stream` never sorts with `duckdb`: past the limits it fails.
+  `range` sorts with `duckdb` at once.
+- `--seed-from` names a previous dataset of the bucket, whose `cuts.txt` gives the key ranges to sort by. Without it
+  they come from a sample of the keys. An import that does not sort by range ignores it, and `--mode stream` refuses it.
+- `--duckdb` names the command, version 1.5 or later. The [container image](../guide/run-the-container.md) does not
+  include it.
+
+For a kind that has both ways, the `--report` file says which was taken (`mode_used`, `stream` or `range`) and, when
+`auto` had to sort, why (`fallback_reason`).
+
 ## Disk space
 
 No kind needs a bucket for temporary files, though `gcs-insights` can
-[take one](swath-import-gcs-insights.md#large-buckets) for a large bucket. `--scratch` holds the files of a report in a bucket that are
-being read, each removed once it is: as many as `--workers`, or up to 102 that overlap in the object names they hold and
-are merged. A report `duckdb` has to sort is there whole, with the rows it sorts.
+[take one](swath-import-gcs-insights.md#large-buckets) for a large bucket. `--scratch` holds a copy of each file of a
+report in a bucket while it is read: about as many as `--workers`, and all of those merged together. When `duckdb`
+[sorts the rows](#ordering), `--scratch` holds the whole of such a report, the rows on their way to the parts and what
+`duckdb` spills. An S3 Metadata table is read where it is: only its rows are copied.
 
 The parts of an output in a bucket are uploaded as they are encoded, and take no disk. Some are uploaded again when files
 turn out to overlap; the first ones are deleted. In the `--report` file, `orphans_left` counts any that could not be, and
