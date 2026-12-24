@@ -154,11 +154,8 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		meta, err := im.meta(parts)
 		return parts, meta, err
 	})
-	if err != nil {
-		return rep, err
-	}
 	rep.Published, rep.Timings.PublishMs = pub, pub.PublishMs
-	return rep, nil
+	return rep, err
 }
 
 // check refuses options no import can run with, and a SOURCE of a form

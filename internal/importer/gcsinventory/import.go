@@ -114,11 +114,8 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	rep.Bucket, rep.SnapshotTime = im.inv.bucket, im.inv.taken.Format(time.RFC3339Nano)
 	rep.Files, rep.Dropped = len(im.inv.shards), im.inv.dropped
 	pub, err := importer.Publish(ctx, opt.Destination, rep.SchemaID, im.produce)
-	if err != nil {
-		return rep, err
-	}
 	rep.Published, rep.Timings.PublishMs = pub, pub.PublishMs
-	return rep, nil
+	return rep, err
 }
 
 // check refuses options no import can run with, before anything is read; it

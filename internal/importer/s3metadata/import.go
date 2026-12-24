@@ -136,11 +136,8 @@ func run(ctx context.Context, opt Options, open func(context.Context, Options) (
 		return rep, err
 	}
 	pub, err := importer.Publish(ctx, opt.Destination, im.schema.ID, im.produce)
-	if err != nil {
-		return rep, err
-	}
 	rep.Published, rep.Timings.PublishMs = pub, pub.PublishMs
-	return rep, nil
+	return rep, err
 }
 
 // check refuses options no import can run with, and a SOURCE of a form

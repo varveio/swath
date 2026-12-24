@@ -146,11 +146,8 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		return rep, err
 	}
 	pub, err := importer.Publish(ctx, opt.Destination, sch.ID, im.produce)
-	if err != nil {
-		return rep, err
-	}
 	rep.Published, rep.Timings.PublishMs = pub, pub.PublishMs
-	return rep, nil
+	return rep, err
 }
 
 const scheme = "bq://"
