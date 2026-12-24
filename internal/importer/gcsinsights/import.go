@@ -17,7 +17,6 @@ package gcsinsights
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -33,7 +32,6 @@ import (
 	"github.com/varveio/swath/internal/parquetout"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
-	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/textout"
 )
@@ -71,30 +69,25 @@ type DatasetID struct {
 // Report is an import's account, the --report file. Places are redacted
 // (registry.RedactPlace).
 type Report struct {
-	Source         string           `json:"source"`
-	Bucket         string           `json:"bucket"`
-	Dataset        DatasetID        `json:"dataset"`
-	SnapshotTime   string           `json:"snapshot_time,omitempty"` // RFC 3339, UTC
-	SchemaID       string           `json:"schema_id"`
-	ExtraColumns   []string         `json:"extra_columns"`
-	Dropped        []string         `json:"dropped_columns"` // never read
-	BillingProject string           `json:"billing_project"`
-	JobID          string           `json:"job_id,omitempty"` // of the query of the rows; absent when no row was asked for
-	MaxBytesBilled int64            `json:"max_bytes_billed"`
-	BytesProcessed int64            `json:"bytes_processed"` // of all the queries, as bytes_billed
-	BytesBilled    int64            `json:"bytes_billed"`
-	Queries        []*QueryReport   `json:"queries"`
-	Attempts       int64            `json:"attempts"` // requests sent to BigQuery
-	Retries        int64            `json:"retries"`
-	Counts         Counts           `json:"counts"`
-	Output         string           `json:"output"`
-	Replaced       bool             `json:"replaced,omitempty"`
-	Rows           int64            `json:"rows"`
-	Parts          int              `json:"parts"`
-	ParquetBytes   int64            `json:"parquet_bytes"`
-	ObjectBytes    *int64           `json:"committed_object_bytes,omitempty"`
-	Cuts           string           `json:"cuts_file"` // written, or why not
-	Timings        importer.Timings `json:"timings"`   // stage_ms: until the first page of the rows
+	Source         string         `json:"source"`
+	Bucket         string         `json:"bucket"`
+	Dataset        DatasetID      `json:"dataset"`
+	SnapshotTime   string         `json:"snapshot_time,omitempty"` // RFC 3339, UTC
+	SchemaID       string         `json:"schema_id"`
+	ExtraColumns   []string       `json:"extra_columns"`
+	Dropped        []string       `json:"dropped_columns"` // never read
+	BillingProject string         `json:"billing_project"`
+	JobID          string         `json:"job_id,omitempty"` // of the query of the rows; absent when no row was asked for
+	MaxBytesBilled int64          `json:"max_bytes_billed"`
+	BytesProcessed int64          `json:"bytes_processed"` // of all the queries, as bytes_billed
+	BytesBilled    int64          `json:"bytes_billed"`
+	Queries        []*QueryReport `json:"queries"`
+	Attempts       int64          `json:"attempts"` // requests sent to BigQuery
+	Retries        int64          `json:"retries"`
+	Counts         Counts         `json:"counts"`
+	Output         string         `json:"output"`
+	importer.Published
+	Timings importer.Timings `json:"timings"` // stage_ms: until the first page of the rows
 }
 
 // Counts account for the bucket's rows in the snapshot. The skipped rows
@@ -169,13 +162,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	if err != nil {
 		return rep, err
 	}
-	rep.Replaced = pub.Replaced
-	rep.Rows = pub.Rows
-	rep.Parts = pub.Parts
-	rep.ParquetBytes = pub.ParquetBytes
-	rep.ObjectBytes = pub.ObjectBytes
-	rep.Cuts = pub.Cuts
-	rep.Timings.PublishMs = pub.PublishMs
+	rep.Published, rep.Timings.PublishMs = pub, pub.PublishMs
 	return rep, nil
 }
 
@@ -310,26 +297,10 @@ func (im *job) convert(ctx context.Context, work string) ([]dataset.Part, error)
 // prefix it holds) as the source, as a GCS listing records it, complete for
 // its scope, without listing times (no listing made it), and its origin.
 func (im *job) meta(parts []dataset.Part) (dataset.Meta, error) {
-	origin, err := json.Marshal(struct {
+	return importer.Meta(dataset.Source{Kind: "gcs", URI: "gs://" + im.opt.Bucket, Container: im.opt.Bucket}, im.opt.Prefix, im.schema.Info, parts, struct {
 		Kind string `json:"kind"`
 		DatasetID
 		SnapshotTime string `json:"snapshot_time"`
 		JobID        string `json:"job_id,omitempty"`
 	}{Name, im.rep.Dataset, im.rep.SnapshotTime, im.rep.JobID})
-	if err != nil {
-		return dataset.Meta{}, err
-	}
-	m := dataset.Meta{SchemaID: im.schema.ID, Groups: im.schema.Groups,
-		Source:               dataset.Source{Kind: "gcs", URI: "gs://" + im.opt.Bucket, Container: im.opt.Bucket},
-		Scope:                dataset.Scope{Kind: "whole"},
-		Coverage:             dataset.Coverage{Complete: true, StopReason: source.StopEndOfScope},
-		Collected:            dataset.Collected{Columns: []string{}},
-		CommittedObjectBytes: dataset.ObjectBytes(parts, true),
-		Origin:               origin,
-	}
-	if p := im.opt.Prefix; p != "" {
-		m.Source.URI += "/" + p
-		m.Scope = dataset.Scope{Kind: "prefix", Prefix: p}
-	}
-	return m, nil
 }

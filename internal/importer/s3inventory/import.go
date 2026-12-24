@@ -18,7 +18,6 @@ package s3inventory
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -87,13 +86,8 @@ type Report struct {
 	Range          *sorted.RangeStats   `json:"range,omitempty"`
 	DuckDB         *importer.DuckDBInfo `json:"duckdb,omitempty"`
 	Output         string               `json:"output"`
-	Replaced       bool                 `json:"replaced,omitempty"`
-	Rows           int64                `json:"rows"`
-	Parts          int                  `json:"parts"`
-	ParquetBytes   int64                `json:"parquet_bytes"`
-	ObjectBytes    *int64               `json:"committed_object_bytes,omitempty"`
-	Cuts           string               `json:"cuts_file"` // written, or why not
-	Timings        importer.Timings     `json:"timings"`
+	importer.Published
+	Timings importer.Timings `json:"timings"`
 }
 
 // job is one import's state.
@@ -201,13 +195,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	if err != nil {
 		return rep, err
 	}
-	rep.Replaced = pub.Replaced
-	rep.Rows = pub.Rows
-	rep.Parts = pub.Parts
-	rep.ParquetBytes = pub.ParquetBytes
-	rep.ObjectBytes = pub.ObjectBytes
-	rep.Cuts = pub.Cuts
-	rep.Timings.PublishMs = pub.PublishMs
+	rep.Published, rep.Timings.PublishMs = pub, pub.PublishMs
 	return rep, nil
 }
 
@@ -224,7 +212,7 @@ func (opt *Options) check() error {
 	case opt.Read.Anonymous && opt.Read.Profile != "":
 		return source.AnonymousConflict("--s3-profile")
 	case importer.IsS3(opt.Source):
-		_, _, err := importer.SplitS3(opt.Source)
+		_, _, err := importer.SplitURI(opt.Source)
 		return err
 	case strings.Contains(opt.Source, "://"):
 		return fmt.Errorf("SOURCE %s: want a local path or s3://BUCKET/PATH", registry.RedactPlace(opt.Source))
@@ -293,32 +281,18 @@ func (im *job) convert(ctx context.Context) ([]*sorted.Run, error) {
 // prefix it holds) as the source, complete for its scope, without listing
 // times (no listing made it), its origin, and the time the report states.
 func (im *job) meta(parts []dataset.Part) (dataset.Meta, error) {
-	origin, err := json.Marshal(struct {
+	m, err := importer.Meta(dataset.Source{Kind: "s3", URI: "s3://" + im.inv.Bucket, Container: im.inv.Bucket}, im.opt.Prefix, im.schema.Info, parts, struct {
 		Kind     string `json:"kind"`
 		Format   string `json:"format"`
 		Manifest string `json:"manifest"`
 		Created  string `json:"creation_timestamp,omitempty"`
 		Files    int    `json:"source_files"`
 	}{Name, im.inv.Format, im.inv.Manifest, im.rep.InventoryTaken, len(im.inv.Files)})
-	if err != nil {
-		return dataset.Meta{}, err
-	}
-	m := dataset.Meta{SchemaID: im.schema.ID, Groups: im.schema.Groups,
-		Source:               dataset.Source{Kind: "s3", URI: "s3://" + im.inv.Bucket, Container: im.inv.Bucket},
-		Scope:                dataset.Scope{Kind: "whole"},
-		Coverage:             dataset.Coverage{Complete: true, StopReason: source.StopEndOfScope, Consistency: reader.ConsistencyEventual},
-		Collected:            dataset.Collected{Columns: []string{}},
-		CommittedObjectBytes: dataset.ObjectBytes(parts, true),
-		Origin:               origin,
-	}
+	m.Coverage.Consistency = reader.ConsistencyEventual
 	if !im.inv.Created.IsZero() {
 		m.SourceTime = &dataset.SourceTime{Basis: reader.SourceTimeReport, At: jsontime.Of(im.inv.Created)}
 	}
-	if p := im.opt.Prefix; p != "" {
-		m.Source.URI += "/" + p
-		m.Scope = dataset.Scope{Kind: "prefix", Prefix: p}
-	}
-	return m, nil
+	return m, err
 }
 
 // stage copies a remote inventory's files into the scratch directory.
@@ -328,10 +302,6 @@ func (im *job) stage(ctx context.Context, rs *remoteSource) error {
 	}
 	t := time.Now()
 	defer func() { im.rep.Timings.StageMs = time.Since(t).Milliseconds() }()
-	dir := filepath.Join(im.scratch, "staged")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
 	im.logf("staging %d files (%d bytes) from s3://%s", len(im.inv.Files), im.inv.Bytes(), rs.bucket)
-	return rs.stage(ctx, im.inv, dir, min(16, max(4, im.workers)))
+	return rs.stage(ctx, im.inv, filepath.Join(im.scratch, "staged"), min(16, max(4, im.workers)))
 }

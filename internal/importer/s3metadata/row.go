@@ -49,7 +49,7 @@ type entry struct {
 }
 
 // setter sets a staged value that is not null.
-type setter func(e *entry, v parquet.Value, ar *sorted.Arena)
+type setter = sorted.Setter[entry]
 
 // text sets the string field at finds.
 func text(at func(*entry) *string) setter {
@@ -233,6 +233,20 @@ const within = "encode(sequence_number) DESC"
 
 // versionID is a row's version ID as check puts it.
 const versionID = "coalesce(nullif(version_id, ''), 'null')"
+
+// openStaged reads a file duckdb sorted (selectSQL's columns), each row
+// checked (entry.check).
+func openStaged(path, bucket string) (sorted.File[Object], error) {
+	return sorted.OpenStaged(path, func(name string) setter {
+		if i := slices.IndexFunc(columns, func(c column) bool { return c.name == name }); i >= 0 {
+			return columns[i].set
+		}
+		return nil
+	}, func(e *entry) (Row, error) {
+		err := e.check(bucket)
+		return e.row, err
+	})
+}
 
 // check refuses a row no import can hold, and puts it as the dataset
 // holds it: a delete marker without a size, ETag, storage class or

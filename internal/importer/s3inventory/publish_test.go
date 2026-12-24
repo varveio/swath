@@ -43,14 +43,14 @@ func TestManifestKey(t *testing.T) {
 	}
 }
 
-// TestLocalManifestLimit: a local manifest over maxManifestBytes is
+// TestLocalManifestLimit: a local manifest over importer.MaxManifestBytes is
 // refused as a remote one is, before it is parsed.
 func TestLocalManifestLimit(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "manifest.json")
 	if err := os.WriteFile(p, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Truncate(p, maxManifestBytes+1); err != nil { // sparse
+	if err := os.Truncate(p, importer.MaxManifestBytes+1); err != nil { // sparse
 		t.Fatal(err)
 	}
 	if _, _, err := load(context.Background(), p, SourceOptions{}); !errors.Is(err, objfile.ErrTooLarge) {
