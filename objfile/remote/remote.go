@@ -213,8 +213,8 @@ func (s *Store) at(endpoint string) error {
 }
 
 // gcsClient returns a GCS client over pool for o, whose transport checks
-// every ranged response (ranged.Transport): with o.Emulator, the emulator's
-// client, without credentials, as with o.Anonymous; else one authenticating
+// every ranged response (ranged.Transport): without credentials with
+// o.Anonymous or o.Emulator (the emulator's client), else authenticating
 // requests with o's credentials and scope (gcsCredentials).
 func gcsClient(ctx context.Context, pool http.RoundTripper, o Options, scope string, maxAttempts int) (*gcs.Client, error) {
 	tr := ranged.Transport(pool)

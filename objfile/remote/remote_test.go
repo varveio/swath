@@ -316,20 +316,22 @@ func TestOpenWithAzure(t *testing.T) {
 
 // TestOpenWithAnonymous: no request of an anonymous Store carries a
 // credential, given in the Options or in the environment, or waits for one
-// to be found, and its scope is a signed Store's, under which its
-// snapshots are recorded.
+// to be found, and its scope is a signed Store's: a snapshot recorded
+// under that scope restores.
 func TestOpenWithAnonymous(t *testing.T) {
 	missing := t.TempDir() + "/none.json"
 	for _, tc := range []struct {
-		location, path string
-		env            map[string]string
-		o              Options
+		name, location, path string
+		env                  map[string]string
+		o                    Options
 	}{
-		{"s3://bkt/ds", "", map[string]string{"AWS_ACCESS_KEY_ID": "AKIDTEST", "AWS_SECRET_ACCESS_KEY": secret, "AWS_SESSION_TOKEN": secret}, Options{Region: "eu-west-3"}},
-		{"gs://bkt/ds", "/storage/v1/", map[string]string{"GOOGLE_APPLICATION_CREDENTIALS": missing}, Options{CredentialsFile: missing}},
-		{"az://acct/bkt/ds", "", map[string]string{"AZURE_TENANT_ID": "t", "AZURE_CLIENT_ID": "c", "AZURE_CLIENT_SECRET": secret}, Options{SAS: "%zz&sig=" + secret}},
+		{"s3 environment", "s3://bkt/ds", "", map[string]string{"AWS_ACCESS_KEY_ID": "AKIDTEST", "AWS_SECRET_ACCESS_KEY": secret, "AWS_SESSION_TOKEN": secret}, Options{Region: "eu-west-3"}},
+		{"gs file", "gs://bkt/ds", "/storage/v1/", nil, Options{CredentialsFile: missing}},
+		{"gs environment", "gs://bkt/ds", "/storage/v1/", map[string]string{"GOOGLE_APPLICATION_CREDENTIALS": missing}, Options{}},
+		{"az SAS", "az://acct/bkt/ds", "", nil, Options{SAS: "%zz&sig=" + secret}},
+		{"az environment", "az://acct/bkt/ds", "", map[string]string{"AZURE_TENANT_ID": "t", "AZURE_CLIENT_ID": "c", "AZURE_CLIENT_SECRET": secret}, Options{}},
 	} {
-		t.Run(tc.location, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			isolate(t)
 			for k, v := range tc.env {
 				t.Setenv(k, v)
@@ -345,8 +347,18 @@ func TestOpenWithAnonymous(t *testing.T) {
 			})
 			tc.o.Anonymous, tc.o.Endpoint = true, srv.URL+tc.path
 			scope, _ := check(t, srv, tc.location, &tc.o)
-			if want := tc.location + "/ at " + tc.o.Endpoint; scope != want {
+			want := tc.location + "/ at " + tc.o.Endpoint
+			if scope != want {
 				t.Errorf("Scope = %q, want %q", scope, want)
+			}
+			s, err := OpenWith(t.Context(), tc.location, tc.o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			signed := `{"version":1,"scope":"` + want + `","objects":{}}`
+			if _, err := objfile.Restore(s, s.Scope(), []byte(signed)); err != nil {
+				t.Errorf("restoring a signed Store's snapshot: %v", err)
 			}
 		})
 	}

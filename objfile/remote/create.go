@@ -37,8 +37,8 @@ import (
 type Options struct {
 	// Anonymous reads a public bucket or container: the store is sent no
 	// credentials, whatever the other options and the environment hold.
-	// CredentialsFile and SAS are not used, and Profile gives its region and
-	// endpoint alone; an s3:// location needs a region as with credentials.
+	// CredentialsFile and SAS are not used, and Profile gives its settings
+	// without its credentials; an s3:// location still needs a region.
 	// OpenDestination refuses it.
 	Anonymous bool
 	// CredentialsFile (gs://) is a Google credentials JSON file (a service
