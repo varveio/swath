@@ -4,15 +4,45 @@
 package sorted
 
 import (
+	"context"
 	"errors"
+	"io/fs"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/parquet-go/parquet-go"
 
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/importertest"
+	"github.com/varveio/swath/objfile"
 )
+
+// opens is a bucket that counts the files opened, and has none.
+type opens struct {
+	objfile.Opener
+	n atomic.Int64
+}
+
+func (o *opens) Open(context.Context, string) (objfile.Object, error) {
+	o.n.Add(1)
+	return nil, fs.ErrNotExist
+}
+
+// TestConvertNoDuckDB: without duckdb nothing of a report in a bucket is
+// copied for it.
+func TestConvertNoDuckDB(t *testing.T) {
+	var b opens
+	files, err := NewFiles[from]("s3://b", &b, []importer.File{{Key: "f0", Size: 1}}, importer.Common{Workers: 2}, t.TempDir(), filepath.Join(t.TempDir(), "no-duckdb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c Conversion
+	_, err = newEncoder(t).Convert(t.Context(), ModeRange, files, nil, &c)
+	if n := b.n.Load(); !errors.Is(err, importer.ErrDuckDB) || n != 0 {
+		t.Errorf("%v, %d files opened", err, n)
+	}
+}
 
 // TestConvertRange: duckdb is found, and is in the report, before the files
 // are looked at, and the ranges are of the bytes the report has.
