@@ -26,7 +26,10 @@
 // namespace (Get Account Information, then the account's Data Lake host),
 // once. A flat namespace's marked blob is an object like any other. Where
 // the namespace cannot be read, a page holding a marked blob is
-// listing.ErrUnsupported and a lookup of one is unknown.
+// listing.ErrUnsupported and a lookup of one is unknown, unless
+// Options.AssumeFlat is set: the source then reads the namespace from a
+// listing of the blob's parent directory (not with RefuseHNS), and takes it
+// for flat where that does not tell.
 //
 // A walk asks the account's namespace first and lists a flat one by key
 // ranges, a hierarchical one directory by directory: its prefix is then
