@@ -200,38 +200,44 @@ func readRuns(t *testing.T, runs []*Run) string {
 	return strings.Join(out, " | ")
 }
 
-// counted is an input that says how many are being read at once.
-type counted struct {
-	input
-	reading, most *atomic.Int64
-}
+// busy counts what is done at once.
+type busy struct{ now, most atomic.Int64 }
 
-func (c *counted) Read() ([]row, error) {
-	n := c.reading.Add(1)
-	defer c.reading.Add(-1)
-	for m := c.most.Load(); n > m && !c.most.CompareAndSwap(m, n); m = c.most.Load() {
+func (b *busy) work() {
+	n := b.now.Add(1)
+	defer b.now.Add(-1)
+	for m := b.most.Load(); n > m && !b.most.CompareAndSwap(m, n); m = b.most.Load() {
 	}
 	time.Sleep(time.Second) // which ends once no goroutine can go on
-	return c.input.Read()
 }
 
-// TestReadsBounded: Workers files are read at once, whether merged, alone or
-// again to be sorted.
+// counted is an input whose reads are counted.
+type counted struct {
+	input
+	busy *busy
+}
+
+func (c *counted) Read() ([]row, error) { c.busy.work(); return c.input.Read() }
+
+// TestReadsBounded: Workers files are opened or read at once, whether merged,
+// alone or again to be sorted.
 func TestReadsBounded(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var open, reading, most atomic.Int64
+		var open atomic.Int64
+		var b busy
 		// The merge starts when d ends, while the last file is read, and then
 		// read again.
 		keys := []string{"a a a b b b c c c", "a a a b b b c c c", "a a a b b b c c c", "d", "f g h i e"}
 		files := Files[from]{Names: make([]string, len(keys)), Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
+			b.work()
 			open.Add(1)
-			return &counted{input{file: i, keys: strings.Fields(keys[i]), open: &open}, &reading, &most}, nil
+			return &counted{input{file: i, keys: strings.Fields(keys[i]), open: &open}, &b}, nil
 		}, Span: func(i int) (lo, hi string, ok bool) {
 			return []string{"a", "a", "a", "d", "e"}[i], []string{"c", "c", "c", "d", "i"}[i], true
 		}}
 		_, st, err := newEncoder(t).byStream(t.Context(), files)
-		if err != nil || st.Runs != 3 || st.SortedInMemory != 1 || most.Load() != 2 {
-			t.Errorf("%+v, %d files read at once, %v; want 3 runs and 2 files", st, most.Load(), err)
+		if err != nil || st.Runs != 3 || st.SortedInMemory != 1 || b.most.Load() != 2 {
+			t.Errorf("%+v, %d files read at once, %v; want 3 runs and 2 files", st, b.most.Load(), err)
 		}
 	})
 }
