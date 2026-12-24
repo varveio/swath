@@ -38,7 +38,8 @@ It refuses the older form with names such as `records_processed`. It also refuse
 report for Parquet.
 
 The report must have the metadata fields `bucket`, `name`, `size`, `updated`, `generation` and `timeDeleted`; the
-import fails naming the one that is missing. A column of any other field the report lacks is null.
+import fails naming the one that is missing. For any other field the report lacks, a column of the listing schema is
+null and an extra column, such as `custom_time`, is [absent](#what-the-dataset-holds).
 
 ## Credentials
 
@@ -151,7 +152,8 @@ swath list gs://logs --seed-from logs-inventory -o logs-listing
 ```
 <!-- import-bucket:end -->
 
-A copy of the report's directory, with a JSON account of the import:
+A copy of the report's directory, with a JSON account of the import. A real manifest keeps its own name,
+`<id>_<time>_manifest.json`; `report_manifest.json` stands in for it here:
 
 <!-- import-local:begin -->
 ```sh
