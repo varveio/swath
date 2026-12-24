@@ -220,26 +220,36 @@ type counted struct {
 func (c *counted) Read() ([]row, error) { c.busy.work(); return c.input.Read() }
 
 // TestReadsBounded: Workers files are opened or read at once, whether merged,
-// alone or again to be sorted.
+// alone or again to be sorted; and as many of one merge.
 func TestReadsBounded(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var open atomic.Int64
-		var b busy
+	const abc = "a a a b b b c c c"
+	for name, tc := range map[string]struct {
+		keys         []string
+		runs, sorted int
+	}{
 		// The merge starts when d ends, while the last file is read, and then
 		// read again.
-		keys := []string{"a a a b b b c c c", "a a a b b b c c c", "a a a b b b c c c", "d", "f g h i e"}
-		files := Files[from]{Names: make([]string, len(keys)), Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
-			b.work()
-			open.Add(1)
-			return &counted{input{file: i, keys: strings.Fields(keys[i]), open: &open}, &b}, nil
-		}, Span: func(i int) (lo, hi string, ok bool) {
-			return []string{"a", "a", "a", "d", "e"}[i], []string{"c", "c", "c", "d", "i"}[i], true
-		}}
-		_, st, err := newEncoder(t).byStream(t.Context(), files)
-		if err != nil || st.Runs != 3 || st.SortedInMemory != 1 || b.most.Load() != 2 {
-			t.Errorf("%+v, %d files read at once, %v; want 3 runs and 2 files", st, b.most.Load(), err)
-		}
-	})
+		"every way": {[]string{abc, abc, abc, "d", "f g h i e"}, 3, 1},
+		"one merge": {[]string{abc, abc, abc}, 1, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var open atomic.Int64
+				var b busy
+				files := Files[from]{Names: make([]string, len(tc.keys)), Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
+					b.work()
+					open.Add(1)
+					return &counted{input{file: i, keys: strings.Fields(tc.keys[i]), open: &open}, &b}, nil
+				}, Span: func(i int) (lo, hi string, ok bool) {
+					return []string{"a", "a", "a", "d", "e"}[i], []string{"c", "c", "c", "d", "i"}[i], true
+				}}
+				_, st, err := newEncoder(t).byStream(t.Context(), files)
+				if err != nil || st.Runs != tc.runs || st.SortedInMemory != tc.sorted || b.most.Load() != 2 {
+					t.Errorf("%+v, %d files read at once, %v; want %d runs and 2 files", st, b.most.Load(), err, tc.runs)
+				}
+			})
+		})
+	}
 }
 
 // TestStreamCanceled: a conversion stops with its cause before it reads on,
