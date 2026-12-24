@@ -202,9 +202,10 @@ func TestCleanupBounded(t *testing.T) {
 		}
 		dst.ServeHTTP(w, r)
 	})
+	var rep *Report
 	var err error
 	within(t, func() {
-		_, err = remoteRun(ctx, t, h, func(o *Options) { o.Workers, o.Remote.FinalizeTimeout = 1, 100*time.Millisecond })
+		rep, err = remoteRun(ctx, t, h, func(o *Options) { o.Workers, o.Remote.FinalizeTimeout = 1, 100*time.Millisecond })
 	})
 	if !errors.Is(err, context.Canceled) || held.Load() < 2 {
 		t.Fatalf("%v, %d requests held; want context.Canceled, the upload and the cleanup held", err, held.Load())
@@ -217,6 +218,9 @@ func TestCleanupBounded(t *testing.T) {
 	}
 	if left != 1 {
 		t.Fatalf("%d parts left (%q); want the first, its delete held", left, dst.Names())
+	}
+	if rep.OrphansLeft != 1 || rep.OrphansUnproven != 1 {
+		t.Errorf("%d uploads left, %d unproven; want the first and the second", rep.OrphansLeft, rep.OrphansUnproven)
 	}
 }
 

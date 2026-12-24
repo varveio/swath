@@ -6,14 +6,13 @@ package gcsinsights
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/source/gcs/client"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/textout"
@@ -185,7 +184,7 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 			JobCreationMode: "JOB_CREATION_REQUIRED",
 			// A retry of a request that arrived finds the first one's job, and
 			// is not billed again.
-			RequestID: randomID(),
+			RequestID: importer.RandomID(),
 		})
 	}
 	if err != nil {
@@ -226,7 +225,7 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 // export starts q, an export, by a job ID of its own: it can be stopped also
 // when the answer to its start is lost.
 func (c *bq) export(ctx context.Context, q querySettings) (*answer, error) {
-	job := jobReference{ProjectID: c.project, JobID: "swath-import-" + randomID(), Location: c.location}
+	job := jobReference{ProjectID: c.project, JobID: "swath-import-" + importer.RandomID(), Location: c.location}
 	err := c.jobsInsert(ctx, job, q)
 	if e := (*apiError)(nil); errors.As(err, &e) && e.Status == http.StatusConflict { // a retry, of a request that arrived
 		err = nil
@@ -304,10 +303,4 @@ func (c *bq) explain(err error) error {
 		return fmt.Errorf("%w (--location names the dataset's location, if BigQuery did not find it)", err)
 	}
 	return err
-}
-
-func randomID() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:])
-	return hex.EncodeToString(b[:])
 }

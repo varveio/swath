@@ -53,17 +53,15 @@ func (f *Files) ReadFooters(ctx context.Context) (rows int64, err error) {
 func (f *Files) Convert(ctx context.Context, enc *sorted.Encoder[Object], mode string, source func(context.Context) (sorted.Source[Object], error), c *sorted.Conversion) (parts []dataset.Part, kept, noncurrent int64, err error) {
 	counts := make([]tally, len(f.Files)) // of each file's last reading
 	files := sorted.Files[Object]{
-		From: f.From,
+		Files: f.Files,
+		From:  f.From,
 		Open: func(_ context.Context, i int) (sorted.Input[Object], error) {
 			counts[i] = tally{}
 			return f.open(f.Files[i].Path, "name", &counts[i])
 		},
-		Span:    func(i int) (lo, hi string, ok bool) { return f.footers[i].Min, f.footers[i].Max, f.footers[i].Known },
+		Footers: f.footers,
 		Workers: f.Workers,
 		Log:     f.Log,
-	}
-	for _, file := range f.Files {
-		files.Names = append(files.Names, file.Key)
 	}
 	parts, err = enc.Convert(ctx, mode, files, func(ctx context.Context) (sorted.Source[Object], error) {
 		counts = make([]tally, 1) // of the rows sorted, in place of the files'

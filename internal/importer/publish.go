@@ -53,7 +53,9 @@ type Published struct {
 	Cuts         string `json:"cuts_file"` // written, or why not
 	// OrphansLeft is the uploads not in the dataset that could not be deleted.
 	OrphansLeft int64 `json:"orphans_left,omitempty"`
-	PublishMs   int64 `json:"-"` // the kind's Timings have it
+	// OrphansUnproven is the uploads started with no creation recorded, left alone.
+	OrphansUnproven int64 `json:"orphans_unproven,omitempty"`
+	PublishMs       int64 `json:"-"` // the kind's Timings have it
 }
 
 // Meta is the manifest's description of a dataset made from a store's own
@@ -234,9 +236,6 @@ func toDir(ctx context.Context, d Destination, schemaID string, produce Produce)
 	if err != nil {
 		return pub, err
 	}
-	if err := context.Cause(ctx); err != nil { // cancelled: nothing commits
-		return pub, err
-	}
 	if err := checkParts(parts); err != nil {
 		return pub, err
 	}
@@ -253,6 +252,9 @@ func toDir(ctx context.Context, d Destination, schemaID string, produce Produce)
 			return dataset.InstallNext(out)
 		}
 		return nil
+	}
+	if err := context.Cause(ctx); err != nil { // cancelled: nothing commits
+		return pub, err
 	}
 	if err := dataset.Publish(target, meta, parts, commit); err != nil {
 		return pub, fmt.Errorf("publish: %w", err)
@@ -311,10 +313,11 @@ func toBucket(ctx context.Context, d Destination, produce Produce) (pub Publishe
 		if l, err := dataset.ReadAllocations(root); err == nil {
 			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalize)
 			defer cancel()
-			pub.OrphansLeft = dataset.DeleteOwned(cctx, rem, l, keep).Failed
+			st := dataset.DeleteOwned(cctx, rem, l, keep)
+			pub.OrphansLeft, pub.OrphansUnproven = st.Failed, st.Unproven
 		}
 	}()
-	id := randomID()
+	id := RandomID()
 	parts, meta, err := produce(ctx, Output{Create: func(ctx context.Context, run string, ordinal int) (dataset.Artifact, error) {
 		rp := dataset.RemoteParts{Ctx: ctx, Remote: rem, Run: id, Attempt: run, Alloc: alloc, Stats: stats}
 		return rp.Create(ordinal)
@@ -369,6 +372,11 @@ func (p *Published) account(parts []dataset.Part, objects *int64) {
 	p.ObjectBytes = objects
 }
 
+// Summary is the closing line's account of p.
+func (p Published) Summary(wallMs int64, note string) Summary {
+	return Summary{Rows: p.Rows, Parts: p.Parts, ParquetBytes: p.ParquetBytes, WallMs: wallMs, Note: note}
+}
+
 // writeCuts writes the cut file with put: advisory, its failure is the
 // report's, not the import's.
 func writeCuts(b []byte, err error, put func([]byte) error) string {
@@ -384,7 +392,8 @@ func writeCuts(b []byte, err error, put func([]byte) error) string {
 	return "written"
 }
 
-func randomID() string {
+// RandomID is 16 random bytes in hex.
+func RandomID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])

@@ -57,7 +57,7 @@ func openStaging(ctx context.Context, opt *Options) (*staging, error) {
 	if err != nil {
 		return nil, err
 	}
-	at.Prefix += "swath-import-" + randomID() + "/"
+	at.Prefix += "swath-import-" + importer.RandomID() + "/"
 	// Where BigQuery writes, which is no emulator the environment names.
 	store := remote.Options{CredentialsFile: opt.CredentialsFile, Endpoint: client.DefaultEndpoint}
 	list := client.Config{CredentialsFile: opt.CredentialsFile}

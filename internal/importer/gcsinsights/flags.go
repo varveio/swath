@@ -74,5 +74,5 @@ func (r *Report) Summary() importer.Summary {
 	if r.StagingLeft {
 		note += "; delete what is under " + r.Staging + ", which swath could not"
 	}
-	return importer.Summary{Rows: r.Rows, Parts: r.Parts, ParquetBytes: r.ParquetBytes, WallMs: r.Timings.WallMs, Note: note}
+	return r.Published.Summary(r.Timings.WallMs, note)
 }

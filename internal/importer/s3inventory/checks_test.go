@@ -55,14 +55,14 @@ func verFields(key string) []string {
 
 // sortModes are the modes the entry checks must agree in: the Go reader's
 // and the duckdb SELECTs (range: a sample, routing and the sorts).
-var sortModes = []string{ModeStream, ModeRange}
+var sortModes = []string{sorted.ModeStream, sorted.ModeRange}
 
 // duckdbFor is the duckdb command line a mode's subtest runs: none for
 // the stream mode, which reads CSV and Parquet natively; any other skips
 // without one (importertest.DuckDB).
 func duckdbFor(t *testing.T, mode string) string {
 	t.Helper()
-	if mode == ModeStream {
+	if mode == sorted.ModeStream {
 		return ""
 	}
 	return importertest.DuckDB(t)
@@ -311,7 +311,7 @@ func TestParquetColumnsChecked(t *testing.T) {
 		}
 		write("f000.parquet", parquet.Int(32), map[string]any{"bucket": testBucket, "key": "a", "size": int32(1), "replication_status": int32(5)})
 		want := "column size: type DECIMAL(10,2) is not an integer"
-		if out, _, err = importInto(t, src, o); mode == ModeRange {
+		if out, _, err = importInto(t, src, o); mode == sorted.ModeRange {
 			if want = "f001.parquet: column size is "; err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("%v, want %q", err, want)
 			}
@@ -377,7 +377,7 @@ func TestParquetEntriesChecked(t *testing.T) {
 // a row.
 func TestNoEntryKept(t *testing.T) {
 	seedSrc, _ := interleaved(t, 1, 3000)
-	seed, rep, err := importInto(t, seedSrc, Options{Mode: ModeStream, Common: importer.Common{PartSize: 4 << 10}})
+	seed, rep, err := importInto(t, seedSrc, Options{Mode: sorted.ModeStream, Common: importer.Common{PartSize: 4 << 10}})
 	if err != nil || rep.Cuts != "written" {
 		t.Fatalf("seed: %v, cuts %s", err, rep.Cuts)
 	}
@@ -392,9 +392,9 @@ func TestNoEntryKept(t *testing.T) {
 		name string
 		opt  Options
 	}{
-		{"stream", Options{Mode: ModeStream}},
-		{"range", Options{Mode: ModeRange}},
-		{"range seeded", Options{Mode: ModeRange, SeedFrom: seed}},
+		{"stream", Options{Mode: sorted.ModeStream}},
+		{"range", Options{Mode: sorted.ModeRange}},
+		{"range seeded", Options{Mode: sorted.ModeRange, SeedFrom: seed}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.opt.DuckDB = duckdbFor(t, c.opt.Mode)
@@ -408,7 +408,7 @@ func TestNoEntryKept(t *testing.T) {
 			if c.opt.SeedFrom != "" && (rep.Range.Splitters == 0 || rep.Range.RowsRouted != 0) {
 				t.Fatalf("range %+v: the seed did not route", rep.Range)
 			}
-			if c.opt.Mode == ModeRange && c.opt.SeedFrom == "" && (rep.Range.Splitters != 0 || rep.Range.Ranges != 1) {
+			if c.opt.Mode == sorted.ModeRange && c.opt.SeedFrom == "" && (rep.Range.Splitters != 0 || rep.Range.Ranges != 1) {
 				t.Fatalf("range %+v: want the inventory sorted whole", rep.Range)
 			}
 			vr, err := seekparquet.ValidateDir(context.Background(), out, seekparquet.ValidateOptions{Level: seekparquet.LevelFull})
@@ -440,7 +440,7 @@ func TestTieringReferenceDate(t *testing.T) {
 	pb.IsLatest = ptr(true)
 	pqSrc := writeParquetVersions(t, pa, pb)
 	for name, src := range map[string]string{"CSV": csvSrc, "Parquet": pqSrc} {
-		for _, mode := range []string{ModeStream, ModeRange} {
+		for _, mode := range []string{sorted.ModeStream, sorted.ModeRange} {
 			t.Run(name+"/"+mode, func(t *testing.T) {
 				out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode)})
 				if err != nil {
@@ -521,7 +521,7 @@ func TestLongRecord(t *testing.T) {
 		for _, mode := range sortModes {
 			t.Run(name+"/"+mode, func(t *testing.T) {
 				out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode)})
-				if err == nil || dataset.Committed(out) || mode == ModeStream && !errors.Is(err, importer.ErrMalformed) {
+				if err == nil || dataset.Committed(out) || mode == sorted.ModeStream && !errors.Is(err, importer.ErrMalformed) {
 					t.Errorf("%v (committed %v); want the record refused (importer.ErrMalformed, when read natively)", err, dataset.Committed(out))
 				}
 			})
@@ -562,7 +562,7 @@ func TestDuplicateVersionApart(t *testing.T) {
 		lines = append(lines, ver(r.Key, r.Data.VersionID, false, false, 1, int(r.Data.Mtime)))
 	}
 	src := writeInventory(t, t.TempDir(), versionsCols, lines)
-	if _, _, err := importInto(t, src, Options{Mode: ModeStream, AllVersions: true}); !errors.Is(err, importer.ErrDuplicateVersion) {
+	if _, _, err := importInto(t, src, Options{Mode: sorted.ModeStream, AllVersions: true}); !errors.Is(err, importer.ErrDuplicateVersion) {
 		t.Fatalf("import: %v; want importer.ErrDuplicateVersion", err)
 	}
 }
@@ -573,13 +573,13 @@ func TestParquetTimeRange(t *testing.T) {
 	for _, ms := range []int64{9223372036854776, -9223372036854776} {
 		e := pqVer("a")
 		e.IsLatest, e.LastModified = ptr(true), ptr(ms)
-		if _, _, err := importInto(t, writeParquetVersions(t, e), Options{Mode: ModeStream}); !errors.Is(err, importer.ErrMalformed) {
+		if _, _, err := importInto(t, writeParquetVersions(t, e), Options{Mode: sorted.ModeStream}); !errors.Is(err, importer.ErrMalformed) {
 			t.Errorf("%d ms: %v; want importer.ErrMalformed", ms, err)
 		}
 	}
 	e := pqVer("a")
 	e.IsLatest, e.LastModified = ptr(true), ptr(int64(-1500))
-	out, _, err := importInto(t, writeParquetVersions(t, e), Options{Mode: ModeStream})
+	out, _, err := importInto(t, writeParquetVersions(t, e), Options{Mode: sorted.ModeStream})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -589,17 +589,17 @@ func TestParquetTimeRange(t *testing.T) {
 }
 
 // TestORCSession: an ORC file's transcode takes its share of the workers
-// and of duckBudget, by the files read at once, and never less than
+// and of sorted.DuckBudget, by the files read at once, and never less than
 // importer.MinMemory.
 func TestORCSession(t *testing.T) {
 	for _, c := range []struct {
 		workers, files, threads int
 		memory                  int64
 	}{
-		{18, 1, 18, duckBudget},
-		{18, 100, 1, duckBudget / 18},
-		{4, 2, 2, duckBudget / 2},
-		{8, 3, 2, duckBudget / 3},
+		{18, 1, 18, sorted.DuckBudget},
+		{18, 100, 1, sorted.DuckBudget / 18},
+		{4, 2, 2, sorted.DuckBudget / 2},
+		{8, 3, 2, sorted.DuckBudget / 3},
 		{128, 1000, 1, importer.MinMemory},
 	} {
 		im := &job{opt: Options{Common: importer.Common{Workers: c.workers}}, inv: &Inventory{Files: make([]File, c.files)}}
@@ -608,7 +608,7 @@ func TestORCSession(t *testing.T) {
 			t.Errorf("%d workers, %d files: %d threads, %d bytes; want %d, %d", c.workers, c.files, s.Threads, s.Memory, c.threads, c.memory)
 		}
 		par := int64(min(c.workers, c.files))
-		if s.Memory > importer.MinMemory && s.Memory*par > duckBudget || int64(s.Threads)*par > int64(c.workers) {
+		if s.Memory > importer.MinMemory && s.Memory*par > sorted.DuckBudget || int64(s.Threads)*par > int64(c.workers) {
 			t.Errorf("%d workers, %d files: %d at once over the budget: %+v", c.workers, c.files, par, s)
 		}
 	}
@@ -908,7 +908,7 @@ func TestParquetShortFile(t *testing.T) {
 	for _, mode := range sortModes {
 		t.Run(mode, func(t *testing.T) {
 			out, rep, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode)})
-			if err == nil || dataset.Committed(out) || mode == ModeStream && !strings.Contains(err.Error(), "f000.parquet") {
+			if err == nil || dataset.Committed(out) || mode == sorted.ModeStream && !strings.Contains(err.Error(), "f000.parquet") {
 				t.Errorf("%v (committed %v, %d rows); want the short file refused (named, when read natively)", err, dataset.Committed(out), rep.Rows)
 			}
 		})
