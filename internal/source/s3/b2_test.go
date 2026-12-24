@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/source"
@@ -19,6 +20,7 @@ import (
 	"github.com/varveio/swath/internal/source/keyrange/keyrangetest"
 	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3/client"
+	"github.com/varveio/swath/internal/source/s3/s3test"
 )
 
 func at(v client.Version, mtime int64) client.Version { v.Mtime = mtime; return v }
@@ -226,35 +228,104 @@ func TestB2LongKeys(t *testing.T) {
 	}
 }
 
-// TestB2ContinueDrops: a restart page drops the keys and common prefixes
-// at or below its point, and hands on B2's token, or a restart when the
-// page ends on a long key.
-func TestB2ContinueDrops(t *testing.T) {
-	long := "k/" + strings.Repeat("x", 1022)
-	out := &client.Page{Contents: []client.Object{{Key: long[:1023]}, {Key: long}, {Key: "l"}},
-		CommonPrefixes: []string{"k/"}, IsTruncated: true, NextContinuationToken: "T"}
-	tok, restarted, err := b2Continue(long, out)
-	if err != nil || restarted || tok != "T" || len(out.Contents) != 1 || out.Contents[0].Key != "l" || len(out.CommonPrefixes) != 0 {
-		t.Fatalf("tok=%q restarted=%v err=%v page=%+v", tok, restarted, err, out)
+// b2Keys lists prefix by pages of size entries, to its end or a refusal.
+func b2Keys(ctx context.Context, c API, prefix, delimiter string, size int) (keys []string, err error) {
+	in := client.ListInput{Bucket: s3test.Name, Prefix: prefix, Delimiter: delimiter, MaxKeys: size}
+	for {
+		out, _, err := b2List(ctx, c, in)
+		if err != nil {
+			return keys, err
+		}
+		for _, o := range out.Contents {
+			keys = append(keys, o.Key)
+		}
+		keys = append(keys, out.CommonPrefixes...)
+		if !out.IsTruncated {
+			return keys, nil
+		}
+		in.ContinuationToken = out.NextContinuationToken
 	}
-	out = &client.Page{Contents: []client.Object{{Key: "a"}, {Key: long}}, IsTruncated: true, NextContinuationToken: "T"}
-	if tok, restarted, err := b2Continue("", out); err != nil || !restarted || tok != b2Restart+long {
-		t.Fatalf("tok=%q restarted=%v err=%v", tok, restarted, err)
+}
+
+// TestB2RestartExactOrRefused: whatever the page size, a listing through
+// 1,024-byte keys is exact, or refused where a restart's page does not reach
+// past its key; it neither repeats a page for ever nor loses a key.
+func TestB2RestartExactOrRefused(t *testing.T) {
+	p := strings.Repeat("m", 1019) + "/"
+	keys := []string{p + "0", p + "a00/"}
+	for i := range 998 { // between the two longest starts of the keys below
+		keys = append(keys, fmt.Sprintf("%sb%c%c", p, 'A'+rune(i/50), 'A'+rune(i%50)))
+	}
+	keys = append(keys, p+"😀", p+"😃")
+	slices.Sort(keys)
+	exact := 0
+	for _, size := range []int{2, 3, 7, 500, 999, 1000} {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		got, err := b2Keys(ctx, &b2Listing{Sorted: keyrangetest.NewSorted(keys, false, 1)}, p, "/", size)
+		cancel()
+		slices.Sort(got)
+		switch {
+		case err == nil && slices.Equal(got, keys):
+			exact++
+		case !errors.Is(err, objhttp.ErrInvalidPage) || len(slices.Compact(got)) != len(got):
+			t.Errorf("page size %d: %d keys of %d, %v", size, len(got), len(keys), err)
+		}
+	}
+	if exact == 0 {
+		t.Error("no page size listed the folder")
+	}
+}
+
+type onePage client.Page
+
+func (p onePage) ListObjectsV2(context.Context, *client.ListInput) (*client.Page, error) {
+	out := client.Page(p)
+	out.Contents, out.CommonPrefixes = slices.Clone(p.Contents), slices.Clone(p.CommonPrefixes)
+	return &out, nil
+}
+
+// TestB2List: a page ending on a long key is continued by a restart, whose
+// page drops what the listing has.
+func TestB2List(t *testing.T) {
+	long := "k/" + strings.Repeat("x", 1022)
+	// B2 sends a page's common prefixes sorted by their URL-encoded text, so
+	// the greatest need not be the last.
+	longCP := "é" + strings.Repeat("x", 1021) + "/"
+	for _, c := range []struct {
+		name, token string
+		page        onePage
+		next        string
+		left        int
+		refused     bool
+	}{
+		{"short keys", "T0", onePage{Contents: []client.Object{{Key: "a"}, {Key: "b"}}, IsTruncated: true, NextContinuationToken: "T"}, "T", 2, false},
+		{"a long key", "T0", onePage{Contents: []client.Object{{Key: "a"}, {Key: long}}, IsTruncated: true, NextContinuationToken: "T"}, b2Restart + long, 2, false},
+		{"a long folder", "T0", onePage{CommonPrefixes: []string{longCP, "a/"}, IsTruncated: true, NextContinuationToken: "T"}, b2Restart + longCP, 2, false},
+		{"a restart", b2Restart + long, onePage{Contents: []client.Object{{Key: long}, {Key: "l"}}, CommonPrefixes: []string{"k/"}, IsTruncated: true, NextContinuationToken: "T"}, "T", 1, false},
+		{"a restart that ends the listing", b2Restart + long, onePage{Contents: []client.Object{{Key: long}, {Key: "l"}}}, "", 1, false},
+		{"a restart that ends at its key", b2Restart + long, onePage{Contents: []client.Object{{Key: long}}}, "", 0, true},
+		{"a restart that is empty", b2Restart + long, onePage{}, "", 0, true},
+		{"a restart out of order", b2Restart + long, onePage{Contents: []client.Object{{Key: long}, {Key: "k/a"}, {Key: "l"}}}, "", 0, true},
+		{"a restart with nothing new", b2Restart + long, onePage{Contents: []client.Object{{Key: long}}, IsTruncated: true, NextContinuationToken: "T"}, "", 0, true},
+		{"truncated without a token, for the caller to refuse", "T0", onePage{Contents: []client.Object{{Key: long}}, IsTruncated: true}, "", 1, false},
+	} {
+		out, restarted, err := b2List(t.Context(), c.page, client.ListInput{ContinuationToken: c.token})
+		if c.refused {
+			if !errors.Is(err, objhttp.ErrInvalidPage) {
+				t.Errorf("%s: %v", c.name, err)
+			}
+			continue
+		}
+		if err != nil || out.NextContinuationToken != c.next || restarted != strings.HasPrefix(c.next, b2Restart) || len(out.Contents)+len(out.CommonPrefixes) != c.left {
+			t.Errorf("%s: %+v, restarted %v, %v", c.name, out, restarted, err)
+		}
+	}
+	stray := onePage{Contents: []client.Object{{Key: "a/x"}, {Key: "k/y"}}}
+	if _, _, err := b2List(t.Context(), stray, client.ListInput{Prefix: "k/", ContinuationToken: b2Restart + long}); !errors.Is(err, source.ErrProtocol) || errors.Is(err, objhttp.ErrInvalidPage) {
+		t.Errorf("a restart with a key of another prefix: %v", err)
 	}
 	if got := b2Start(strings.Repeat("x", 1022) + "é"); got != strings.Repeat("x", 1022) {
-		t.Fatalf("b2Start cut a character: %q", got[1015:])
-	}
-	// B2 sends a page's common prefixes sorted by their URL-encoded text, so
-	// the greatest need not be the last: here a 1,024-byte one comes first.
-	longCP := "é" + strings.Repeat("x", 1021) + "/"
-	out = &client.Page{CommonPrefixes: []string{longCP, "a/"}, IsTruncated: true, NextContinuationToken: "T"}
-	if tok, restarted, err := b2Continue("", out); err != nil || !restarted || tok != b2Restart+longCP {
-		t.Fatalf("prefixes out of byte order: tok=%.12q restarted=%v err=%v", tok, restarted, err)
-	}
-	// A restart that cannot pass its point (a page of keys at or below it) stops.
-	out = &client.Page{Contents: []client.Object{{Key: long}}, IsTruncated: true, NextContinuationToken: "T"}
-	if _, _, err := b2Continue(long, out); !errors.Is(err, objhttp.ErrInvalidPage) {
-		t.Fatal(err)
+		t.Errorf("b2Start cut a character: %q", got[1015:])
 	}
 }
 
@@ -265,7 +336,8 @@ func (routedStub) Route(bucket string) string {
 }
 
 // TestCompat: auto decides by the endpoint given, else a supplied client's
-// route; s3 and b2 decide whatever the endpoint.
+// route; a store given decides, but is refused where the endpoint is of
+// another that it would misread.
 func TestCompat(t *testing.T) {
 	const b2Host, other = "https://s3.us-east-005.backblazeb2.com", "https://store.example.com"
 	for _, c := range []struct {
@@ -277,12 +349,17 @@ func TestCompat(t *testing.T) {
 		{Options{Endpoint: other}, false},
 		{Options{}, false},
 		{Options{Bucket: "b", Client: &routedStub{}}, true},
-		{Options{Endpoint: b2Host, Compat: CompatS3}, false},
 		{Options{Endpoint: other, Compat: CompatB2}, true},
 		{Options{Compat: CompatB2}, true},
 	} {
 		if got, err := c.opt.b2(); err != nil || got != c.want {
 			t.Errorf("%+v: %v %v, want %v", c.opt, got, err, c.want)
+		}
+	}
+	for _, o := range []Options{{Endpoint: b2Host, Compat: CompatS3}, {Endpoint: b2Host, Compat: CompatR2}, {Endpoint: source.TigrisEndpoint, Compat: CompatB2}} {
+		o.Bucket, o.AllVersions = "b", true
+		if _, err := Open(t.Context(), "s3://b", o); !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), "leave it out") {
+			t.Errorf("%s at %s: %v", o.Compat, o.Endpoint, err)
 		}
 	}
 	if _, err := (&Options{Compat: "minio"}).b2(); err == nil {
@@ -299,7 +376,7 @@ func TestCompat(t *testing.T) {
 }
 
 // TestCompatOverridesEndpoint: --s3-compat b2 repairs B2's pages behind
-// another host name, and s3 refuses them on B2's own.
+// another host name, and s3 is refused on B2's own, before a request.
 func TestCompatOverridesEndpoint(t *testing.T) {
 	f := &pagedVersions{t: t, pages: b2Pages()}
 	p, err := NewVersions(t.Context(), Options{Bucket: "b", Workers: 1, Client: f, Endpoint: "https://b2.example.com", Compat: CompatB2})
@@ -310,12 +387,9 @@ func TestCompatOverridesEndpoint(t *testing.T) {
 		t.Fatalf("b2 behind another host: %v, %d rows", err, len(rows))
 	}
 	f = &pagedVersions{t: t, pages: b2Pages()}
-	p, err = NewVersions(t.Context(), Options{Bucket: "b", Workers: 1, Client: f, Endpoint: "https://s3.us-east-005.backblazeb2.com", Compat: CompatS3})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := runVersions(t, p); !errors.Is(err, objhttp.ErrInvalidPage) {
-		t.Fatalf("s3 on B2: %v", err)
+	_, err = NewVersions(t.Context(), Options{Bucket: "b", Workers: 1, Client: f, Endpoint: "https://s3.us-east-005.backblazeb2.com", Compat: CompatS3})
+	if !errors.Is(err, source.ErrUnsupported) || f.calls != 0 {
+		t.Fatalf("s3 on B2: %v, %d requests", err, f.calls)
 	}
 	if _, err := New(t.Context(), Options{Bucket: "b", Client: f, Compat: "minio"}); err == nil {
 		t.Fatal("an unknown store opened")

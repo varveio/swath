@@ -26,22 +26,18 @@ package client
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync/atomic"
 	"time"
 
-	"cloud.google.com/go/compute/metadata"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/objhttp"
-	"github.com/varveio/swath/internal/source/tokensource"
 )
 
 // DefaultEndpoint is the JSON API base.
@@ -147,11 +143,8 @@ type Client struct {
 	base     *url.URL       // normalized base URL for request resolution
 	http     []*http.Client // one per pooled transport, over its Guard; requests round-robin (pick)
 	next     atomic.Uint64
-	ts       *tokensource.Shared // nil: anonymous
+	ts       *Tokens // nil: anonymous
 	source   string
-	// discovered: the credentials are Application Default Credentials'
-	// (objhttp.CredentialError.Discovered), not a configured file.
-	discovered bool
 
 	*objhttp.Meter
 }
@@ -168,13 +161,6 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 	}
 	return newClient(ctx, cfg, google.FindDefaultCredentials, objhttp.Pool(cfg.Workers, cfg.HTTPClient, trust, nil))
 }
-
-// credentialFinder finds the credentials of a client given none: the
-// client library's Application Default Credentials search, or in
-// tests a fixed answer, so what the client does with each outcome does not
-// depend on the host (on Google Cloud the real search finds the metadata
-// server).
-type credentialFinder func(ctx context.Context, scopes ...string) (*google.Credentials, error)
 
 // newClient is New with its credential search and its transport pool
 // given.
@@ -201,26 +187,11 @@ func newClient(ctx context.Context, cfg Config, finder credentialFinder, pool []
 	// and retry policy.
 	life := context.WithValue(context.WithoutCancel(ctx), oauth2.HTTPClient,
 		&http.Client{Transport: pool[0].Transport, Timeout: cfg.RequestTimeout})
-	switch {
-	case cfg.Anonymous:
-	case cfg.CredentialsFile != "":
-		c.source = "file " + cfg.CredentialsFile
-		b, err := os.ReadFile(cfg.CredentialsFile)
-		if err != nil {
-			return nil, &objhttp.CredentialError{Source: c.source, Err: err}
+	if !cfg.Anonymous {
+		if c.ts, err = findTokens(life, cfg.CredentialsFile, readScope, finder); err != nil {
+			return nil, err
 		}
-		creds, err := google.CredentialsFromJSON(life, b, readScope)
-		if err != nil {
-			return nil, &objhttp.CredentialError{Source: c.source, Err: err}
-		}
-		c.ts = tokensource.NewShared(creds.TokenSource)
-	default:
-		c.source, c.discovered = "application default credentials", true
-		creds, err := finder(life, readScope)
-		if err != nil {
-			return nil, &objhttp.CredentialError{Source: c.source, Discovered: true, Err: err}
-		}
-		c.ts = tokensource.NewShared(creds.TokenSource)
+		c.source = c.ts.source
 	}
 	for _, hc := range pool {
 		g := *hc // keeps the pool's no-redirect policy
@@ -298,21 +269,6 @@ func (c *Client) Transports() int { return len(c.http) }
 // pick is the index of the pooled client the next request takes, round-robin.
 func (c *Client) pick() int {
 	return int((c.next.Add(1) - 1) % uint64(len(c.http)))
-}
-
-// transientToken: the token endpoint's or the metadata server's 5xx, 408
-// and 429, transport failures and a token exchange's own timeout may pass;
-// a refused grant (400, 401) and unusable credentials will not.
-func transientToken(err error) bool {
-	var re *oauth2.RetrieveError
-	var me *metadata.Error
-	switch {
-	case errors.As(err, &re):
-		return re.Response != nil && objhttp.TransientStatus(re.Response.StatusCode)
-	case errors.As(err, &me):
-		return objhttp.TransientStatus(me.Code)
-	}
-	return objhttp.Transport(err) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // Credentials names where the credentials came from (never the secret).

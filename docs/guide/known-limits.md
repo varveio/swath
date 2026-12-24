@@ -104,10 +104,9 @@ unavailable. [Azure Blob](../sources/azure.md).
 
 <a id="backblaze-b2-long-keys-and-destinations"></a>
 
-## You list long keys on Backblaze B2 or use it as a destination
+## You use Backblaze B2 as a destination
 
-If a versions or folder-walk page ends on a 1,024-byte key, B2 refuses the next request. For current
-objects, use key ranges. Swath refuses B2 dataset destinations because B2 lacks the conditional write
+Swath refuses B2 dataset destinations because B2 lacks the conditional write
 required to commit. Save locally or to another supported destination.
 [Backblaze B2](../sources/s3-endpoints.md#backblaze-b2).
 

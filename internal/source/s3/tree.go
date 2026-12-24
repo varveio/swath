@@ -21,7 +21,8 @@ import (
 // Tree lists a bucket folder by folder (--s3-listing tree): the tree core's
 // delimited reader (tree.Delimited) over ListObjectsV2 with delimiter '/',
 // each folder from its first page by continuation tokens only, never a
-// start-after, read whole, checked and sorted by raw bytes, each common
+// start-after (except past a long key on Backblaze B2, b2List), read
+// whole, checked and sorted by raw bytes, each common
 // prefix a child folder listed by its prefix exactly as returned. It
 // relies on no page or seek order, so it serves a store whose listing is
 // not in byte order (Cloudflare R2). Rows are the range engine's: schema
@@ -67,7 +68,7 @@ func newTree(p *Provider, own bool, reason string) (*Tree, error) {
 	if p.opt.Policy.FailExhausted {
 		requeue = nil
 	}
-	t.d = tree.NewDelimited[Object](folderLister{p}, tree.DelimitedOptions[Object]{
+	t.d = tree.NewDelimited[Object](folderLister{p, t.set}, tree.DelimitedOptions[Object]{
 		Select:        p.opt.Prefix,
 		FolderBytes:   p.opt.TreeFolderBytes,
 		StagingBytes:  p.opt.TreeStagingBytes,
@@ -112,14 +113,19 @@ func objectBytes(o *Object) int64 {
 
 // folderLister is S3's delimited list call: ListObjectsV2 with delimiter
 // '/' and the folder's prefix, continuing from the service's token, never
-// from a start-after; objects mapped to rows as the range engine maps them.
-type folderLister struct{ p *Provider }
+// from a start-after except past a long key on Backblaze B2
+// (b2List); objects mapped to rows as the range engine maps them.
+type folderLister struct {
+	p   *Provider
+	set *counters.Set // the walk's
+}
 
 // treeMinPage is the fewest entries a folder's page asks for
 // (tree.page_size_floor). At max-keys 1 Tigris answers a folder with its
 // marker alone, and MinIO a top level with one folder and then an empty
 // page, each marked final, while entries follow (measured 2026-11-29).
-// Both answer max-keys 2 whole.
+// Both answer max-keys 2 whole. So does Backblaze B2, whose page after a
+// folder's marker is empty and final (2026-12-23).
 const treeMinPage = 2
 
 func (l folderLister) ListFolder(ctx context.Context, prefix, token string) (*tree.FolderPage[Object], error) {
@@ -128,13 +134,20 @@ func (l folderLister) ListFolder(ctx context.Context, prefix, token string) (*tr
 	if size != 0 {
 		size = max(size, treeMinPage)
 	}
-	out, err := l.p.client.ListObjectsV2(ctx, &client.ListInput{Bucket: opt.Bucket, Prefix: prefix, Delimiter: "/",
-		ContinuationToken: token, MaxKeys: size, FetchOwner: opt.FetchOwner})
+	in := client.ListInput{Bucket: opt.Bucket, Prefix: prefix, Delimiter: "/",
+		ContinuationToken: token, MaxKeys: size, FetchOwner: opt.FetchOwner}
+	var out *client.Page
+	var err error
+	if b2Restarts(l.p.b2, opt.endpoint()) {
+		var restarted bool
+		if out, restarted, err = b2List(ctx, l.p.client, in); restarted {
+			l.set.Inc(counters.ID(cB2LongKeyRestarts))
+		}
+	} else if out, err = l.p.client.ListObjectsV2(ctx, &in); err == nil && textToken(out) {
+		l.p.tokens.repaired.Add(1)
+	}
 	if err != nil {
 		return nil, err
-	}
-	if !l.p.b2 && textToken(out) {
-		l.p.tokens.repaired.Add(1)
 	}
 	if opt.NeedSize && slices.ContainsFunc(out.Contents, func(o client.Object) bool { return o.NoSize }) {
 		return nil, source.Violation(errors.New("s3: a listed object has no size"))

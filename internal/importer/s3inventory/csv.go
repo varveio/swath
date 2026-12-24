@@ -15,6 +15,7 @@ import (
 	"github.com/klauspost/compress/gzip"
 
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/sorted"
 )
 
 // maxRecordBytes bounds a CSV record (its quoted line endings counted, its
@@ -193,7 +194,7 @@ func (c *csvReader) record() error {
 
 func (c *csvReader) Read() ([]Row, error) {
 	rows := make([]Row, 0, batchRows)
-	var ar arena
+	var ar sorted.Arena
 	for range batchRows {
 		if err := c.record(); err == io.EOF {
 			if len(rows) == 0 {
@@ -222,7 +223,7 @@ func (c *csvReader) Read() ([]Row, error) {
 }
 
 // fill sets e from the record's fields.
-func (c *csvReader) fill(e *entry, ar *arena) error {
+func (c *csvReader) fill(e *entry, ar *sorted.Arena) error {
 	o := &e.row.Data
 	for i, v := range c.fields {
 		f := c.inv.fieldAt[i]
@@ -238,13 +239,13 @@ func (c *csvReader) fill(e *entry, ar *arena) error {
 				}
 				v = c.dec
 			}
-			e.row.Key = ar.str(v)
+			e.row.Key = ar.Str(v)
 			continue
 		case fBucket:
 			e.bucket = v // compared at once, never kept
 			continue
 		case fETag:
-			o.ETag = ar.str(stripQuotes(v))
+			o.ETag = ar.Str(stripQuotes(v))
 			continue
 		}
 		if len(v) == 0 {
@@ -253,7 +254,7 @@ func (c *csvReader) fill(e *entry, ar *arena) error {
 		var err error
 		switch f {
 		case fVersionID:
-			o.VersionID = ar.str(v)
+			o.VersionID = ar.Str(v)
 		case fIsLatest:
 			o.IsLatest, err = parseBool(v)
 			e.hasLatest = err == nil
@@ -279,21 +280,21 @@ func (c *csvReader) fill(e *entry, ar *arena) error {
 			o.TieringRefDate, err = parseTime(v)
 			o.HasTieringRefDate = err == nil
 		case fStorageClass:
-			o.StorageClass = ar.str(v)
+			o.StorageClass = ar.Str(v)
 		case fChecksumAlgorithm:
-			o.ChecksumAlgorithm = ar.str(v)
+			o.ChecksumAlgorithm = ar.Str(v)
 		case fReplication:
-			o.Replication = ar.str(v)
+			o.Replication = ar.Str(v)
 		case fEncryption:
-			o.Encryption = ar.str(v)
+			o.Encryption = ar.Str(v)
 		case fLockMode:
-			o.LockMode = ar.str(v)
+			o.LockMode = ar.Str(v)
 		case fLegalHold:
-			o.LegalHold = ar.str(v)
+			o.LegalHold = ar.Str(v)
 		case fTiering:
-			o.TieringTier = ar.str(v)
+			o.TieringTier = ar.Str(v)
 		case fBucketKey:
-			o.BucketKeyState = ar.str(v)
+			o.BucketKeyState = ar.Str(v)
 		}
 		if err != nil {
 			return err

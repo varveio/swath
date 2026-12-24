@@ -54,7 +54,8 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 	cli.Define(f, cli.Flag{Name: "s3-profile", Familiar: []string{"profile"}, Value: cli.Text(&o.Read.Profile), Metavar: "NAME",
 		Usage: cli.S3ProfileUsage, Long: cli.S3ProfileLong})
 	cli.Define(f, cli.Flag{Name: "endpoint-url", Shown: cli.ShownURL, Value: cli.Text(&o.Read.Endpoint), Metavar: "URL",
-		Usage: "an S3-compatible endpoint for an s3:// SOURCE (path-style)"})
+		Usage: "an S3-compatible endpoint for an s3:// SOURCE (path-style)",
+		Long:  "Default: AWS_ENDPOINT_URL_S3, AWS_ENDPOINT_URL or the profile's endpoint_url, as swath list reads them."})
 
 	g := cli.GroupPerformance
 	cli.Define(f, cli.Flag{Name: "mode", Value: cli.Text(&o.Mode), Metavar: strings.Join(modes, "|"), Default: ModeAuto, Group: g,
