@@ -284,6 +284,34 @@ func TestUploadedAsEncoded(t *testing.T) {
 	}
 }
 
+// TestUploadsRecordUnreadable: an import that cannot read its record of the
+// uploads says that it does not know what it left. The record is damaged as
+// the manifest is created.
+func TestUploadsRecordUnreadable(t *testing.T) {
+	dst, scratch := s3fake.New("out"), t.TempDir()
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && r.URL.Path == "/out/ds/"+dataset.ManifestName {
+			records, _ := filepath.Glob(filepath.Join(scratch, "*", "remote", dataset.AllocatedRel))
+			if len(records) != 1 {
+				t.Errorf("records of the uploads: %q; want one", records)
+			}
+			for _, p := range records {
+				if err := os.WriteFile(p, []byte("damaged\n"), 0o644); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		dst.ServeHTTP(w, r)
+	})
+	rep, err := remoteRun(t.Context(), t, h, func(o *Options) { o.Scratch = scratch })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.OrphansLeft != -1 || rep.OrphansUnproven != -1 {
+		t.Errorf("%d uploads left, %d unproven; want -1, not known", rep.OrphansLeft, rep.OrphansUnproven)
+	}
+}
+
 // TestLostRace: when another run's manifest lands first, this run's parts
 // are deleted, but for any the winner's manifest names; the winner's parts
 // stay. The winner, another import's dataset made to name one of this

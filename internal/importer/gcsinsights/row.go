@@ -141,11 +141,13 @@ const (
 	readAhead = 64
 )
 
-// page is a page of rows, read in as many requests as asked.
+// page is a page of rows. What was read for it is counted also when one of
+// them is refused.
 type page struct {
-	rows  []Row
-	asked int
-	err   error
+	rows     []Row
+	answers  int   // to its requests
+	rowsRead int64 // of those, and of the query's own answer
+	err      error
 }
 
 // pages reads a result's rows as an importer/sorted Reader: a page at a time
@@ -169,10 +171,20 @@ func newPages(ctx context.Context, res *result, cols []gcsobject.Field, bucket s
 	return p
 }
 
-// close stops what is still being read, and waits for it.
+// close stops what is still being read, waits for it, and counts what was
+// read ahead and not handed on.
 func (p *pages) close() {
 	p.cancel()
 	p.wg.Wait()
+	for _, c := range p.ahead {
+		p.count(<-c)
+	}
+	p.ahead = nil
+}
+
+func (p *pages) count(pg page) {
+	p.res.rep.PagesRead += pg.answers
+	p.res.rep.RowsRead += pg.rowsRead
 }
 
 func (p *pages) Read() ([]Row, error) {
@@ -185,12 +197,11 @@ func (p *pages) Read() ([]Row, error) {
 		}
 		pg := <-p.ahead[0]
 		p.ahead = p.ahead[1:]
+		p.count(pg)
 		if pg.err != nil {
 			return nil, pg.err
 		}
 		p.rows = pg.rows
-		p.res.rep.PagesRead += pg.asked
-		p.res.rep.RowsRead += int64(len(pg.rows))
 	}
 	n := min(len(p.rows), sorted.BatchRows)
 	out := p.rows[:n:n]
@@ -215,6 +226,7 @@ func (p *pages) ask() {
 func (p *pages) page(read []tableRow, start, n int64) (pg page) {
 	pg.rows = make([]Row, 0, n)
 	for {
+		pg.rowsRead += int64(len(read))
 		for _, r := range read {
 			row, err := parse(r, p.cols, p.bucket)
 			if err != nil {
@@ -227,9 +239,9 @@ func (p *pages) page(read []tableRow, start, n int64) (pg page) {
 		if got >= n { // more would not be the rows counted, nor in order
 			return pg
 		}
-		pg.asked++
 		if read, pg.err = p.res.from(p.ctx, start+got, n-got); pg.err != nil {
 			return pg
 		}
+		pg.answers++
 	}
 }

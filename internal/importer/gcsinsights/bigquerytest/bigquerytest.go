@@ -136,6 +136,7 @@ var (
 	ResourcesExceeded = &Refusal{400, "resourcesExceeded", "Resources exceeded during query execution: The query could not be executed in the allotted memory. Peak usage: 129% of limit. Top memory consumer(s): ORDER BY operations: 99%"}
 	AccessDenied      = &Refusal{403, "accessDenied", "Access Denied: Project my-project: User does not have bigquery.jobs.create permission in project my-project."}
 	RateLimited       = &Refusal{403, "apiLimitExceeded", "Quota exceeded: Your user_method exceeded quota for concurrent api requests per user per method."}
+	ReadQuota         = &Refusal{403, "quotaExceeded", "Quota exceeded: Your project:1 exceeded quota for tabledata.list bytes per second per project."}
 	Unavailable       = &Refusal{503, "backendError", "Error encountered during execution. Retrying may solve the problem."}
 )
 

@@ -141,7 +141,7 @@ func (f *Fetcher) Open(ctx context.Context, i int) (objfile.Object, error) {
 	switch {
 	case file.version != "" && obj.Identity() != file.version:
 		err = objfile.ErrObjectChanged
-	case file.Size > 0 && obj.Size() != file.Size:
+	case file.Size != 0 && obj.Size() != file.Size:
 		err = fmt.Errorf("%d bytes, the manifest says %d", obj.Size(), file.Size)
 	}
 	if err != nil {
@@ -167,9 +167,9 @@ func (f *Fetcher) copy(ctx context.Context, i int) (err error) {
 	}
 	err = f.ranges(ctx, obj, out)
 	if err == nil && file.MD5 != "" {
-		h := md5.New()
-		if _, err = io.Copy(h, io.NewSectionReader(out, 0, file.Size)); err == nil && hex.EncodeToString(h.Sum(nil)) != file.MD5 {
-			err = fmt.Errorf("MD5 %x, the manifest says %s", h.Sum(nil), file.MD5)
+		var sum string
+		if sum, err = md5Of(ctx, io.NewSectionReader(out, 0, file.Size)); err == nil && sum != file.MD5 {
+			err = fmt.Errorf("MD5 %s, the manifest says %s", sum, file.MD5)
 		}
 	}
 	if err = errors.Join(err, out.Close()); err != nil {
@@ -177,6 +177,27 @@ func (f *Fetcher) copy(ctx context.Context, i int) (err error) {
 	}
 	file.Path = path
 	return nil
+}
+
+// md5Of is the MD5 of what r reads, in lowercase hex, unless ctx is done
+// before it is read.
+func md5Of(ctx context.Context, r io.Reader) (string, error) {
+	h := md5.New()
+	_, err := io.Copy(h, contextReader{ctx, r})
+	return hex.EncodeToString(h.Sum(nil)), err
+}
+
+// contextReader is a reader that fails once ctx is done.
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c contextReader) Read(p []byte) (int, error) {
+	if c.ctx.Err() != nil {
+		return 0, context.Cause(c.ctx)
+	}
+	return c.r.Read(p)
 }
 
 func (f *Fetcher) ranges(ctx context.Context, obj objfile.Object, out *os.File) error {

@@ -72,3 +72,22 @@ func TestCleanupOwned(t *testing.T) {
 		t.Fatalf("the replacement's part was removed: %v", err)
 	}
 }
+
+// TestCancelledBeforePublish: an import cancelled once its parts are encoded
+// moves none of them into the dataset.
+func TestCancelledBeforePublish(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	_, err := Publish(ctx, Destination{Out: out}, "swath/s3-objects/v1", func(_ context.Context, o Output, _ string) ([]dataset.Part, dataset.Meta, error) {
+		cancel()
+		p := dataset.Part{Path: filepath.Join(o.Dir, "part-00000.parquet"), PartInfo: dataset.PartInfo{Rows: 1, MinKey: "a", MaxKey: "a"}}
+		return []dataset.Part{p}, dataset.Meta{}, errors.Join(os.MkdirAll(o.Dir, 0o755), os.WriteFile(p.Path, []byte("x"), 0o644))
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("%v; want context.Canceled", err)
+	}
+	if moved, _ := filepath.Glob(filepath.Join(out, dataset.DataDir, "*")); len(moved) != 0 {
+		t.Errorf("the cancelled import left %q", moved)
+	}
+}

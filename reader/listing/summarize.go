@@ -42,6 +42,12 @@ type SummaryOptions struct {
 	// widest column, so the option is off by default. A local inventory, which has no folder
 	// marker, reads nothing more.
 	CountFolderMarkers bool
+	// Workers is the most workers that count the entries under the subtree
+	// targets at once, each decoding its own pages, so that it also bounds
+	// the memory of the count; zero selects one for each processor
+	// (GOMAXPROCS). A negative count is ErrInvalidRequest. The answer does
+	// not depend on it.
+	Workers int
 }
 
 // Split names the properties that divide a target's counted entries into

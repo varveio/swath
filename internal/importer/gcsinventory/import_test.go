@@ -216,6 +216,24 @@ func TestImportRemote(t *testing.T) {
 	}
 }
 
+// TestCorruptFooter: a local report with a shard that is no Parquet file is
+// refused, its report still saying the bytes of all the shards.
+func TestCorruptFooter(t *testing.T) {
+	files, want := inventorytest.Report(t, nil, shards()...), int64(0)
+	for name, b := range files {
+		if !strings.HasSuffix(name, ".parquet") {
+			continue
+		}
+		want += int64(len(b))
+		if strings.HasSuffix(name, "_1.parquet") {
+			copy(b[len(b)-4:], "none")
+		}
+	}
+	if _, rep, err := run(t, inventorytest.Local(t, files), Options{}); err == nil || !strings.Contains(err.Error(), "_1.parquet") || rep.InputBytes != want {
+		t.Errorf("%v, %d input bytes, want %d", err, rep.InputBytes, want)
+	}
+}
+
 // TestImportRefused: rows no dataset of the bucket can hold, and a report
 // without the rows its manifest says, publish nothing.
 func TestImportRefused(t *testing.T) { eachMode(t, testImportRefused) }
@@ -312,6 +330,66 @@ func TestManifestRefused(t *testing.T) {
 			t.Errorf("%v", err)
 		}
 	})
+}
+
+// TestShardNotRegular: a local shard that is a link, or no file at all, is
+// refused before it is opened.
+func TestShardNotRegular(t *testing.T) {
+	manifest := inventorytest.Local(t, inventorytest.Report(t, nil, shards()...))
+	found, err := filepath.Glob(filepath.Join(filepath.Dir(manifest), "*_1.parquet"))
+	if err != nil || len(found) != 1 {
+		t.Fatal(found, err)
+	}
+	if err := errors.Join(os.Remove(found[0]), os.Mkdir(found[0], 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(context.Background(), manifest, "", nil); err == nil || !strings.Contains(err.Error(), "_1.parquet is not a regular file") {
+		t.Errorf("%v", err)
+	}
+}
+
+// TestLocalNames: errors and progress name a local report's shards by their
+// files, not by the manifest's URIs, which may hold user information.
+func TestLocalNames(t *testing.T) {
+	secret := func(m, _ map[string]any) {
+		names := m["reportNames"].([]string)
+		for i := range names {
+			names[i] = strings.Replace(names[i], "gs://", "gs://user:secret@", 1)
+		}
+	}
+	unsorted := shards()
+	slices.Reverse(unsorted[1])
+	var log strings.Builder
+	if _, _, err := run(t, inventorytest.Local(t, inventorytest.Report(t, secret, unsorted...)),
+		Options{Common: importer.Common{Log: func(s string) { log.WriteString(s + "\n") }}}); err != nil {
+		t.Fatal(err)
+	}
+	bad := shards()
+	bad[1][0].Bucket = new("other")
+	_, _, err := run(t, inventorytest.Local(t, inventorytest.Report(t, secret, bad...)), Options{})
+	if err == nil {
+		t.Fatal("a row of another bucket was imported")
+	}
+	for what, got := range map[string]string{"progress": log.String(), "error": err.Error()} {
+		if !strings.Contains(got, ".parquet") || strings.Contains(got, "secret") {
+			t.Errorf("%s: %s", what, got)
+		}
+	}
+}
+
+// TestUpdatedAtEpoch: an updated of the epoch itself is a time, not a
+// missing one.
+func TestUpdatedAtEpoch(t *testing.T) { eachMode(t, testUpdatedAtEpoch) }
+
+func testUpdatedAtEpoch(t *testing.T, mode string) {
+	o := inventorytest.Object("a", 1)
+	o.Updated = new(time.Unix(0, 0).UTC())
+	dir, _, err := run(t, inventorytest.Local(t, inventorytest.Report(t, nil, []inventorytest.Row{o})), Options{mode: mode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := gcsobject.NewSchema(false, nil)
+	importertest.SameRows(t, importertest.Scan(t, dir, s.Specs()[1:3]), []string{"a size=5 last_modified=1970-01-01T00:00:00Z"})
 }
 
 // TestUnsortedShard: shards that are not sorted are read again and put in

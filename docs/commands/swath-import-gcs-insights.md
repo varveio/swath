@@ -106,7 +106,8 @@ swath import gcs-insights bq://my-project.my_insights --bucket logs --staging gs
   them in the queries, and 717 MB of memory at its peak.
 - BigQuery limits the bytes of query results a project reads, and the requests a user makes. A request
   refused for either is tried up to nine times, which for the project's limit takes at least two minutes, before the
-  import fails. So run one import of a very large bucket at a time in a project.
+  import fails. The report's `quota_throttles` counts the requests refused for the project's limit, retried or not,
+  and `retries` all the requests repeated. So run one import of a very large bucket at a time in a project.
 - Both queries finish before the output is made, so an import they refuse leaves nothing at a new `-o`. One that
   fails later, reading or converting the rows, can leave a local directory without a dataset: run it again with
   `--overwrite`, or remove it.
@@ -193,7 +194,7 @@ swath import gcs-insights bq://my-project.my_insights --bucket logs --staging gs
   where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
-  goroutines reading, sorting and encoding at once (default: one per CPU)
+  goroutines reading files, sorting and encoding at once (default: one per CPU)
 
 ### Reporting
 

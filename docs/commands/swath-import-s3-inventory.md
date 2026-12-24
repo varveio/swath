@@ -151,7 +151,7 @@ extension (`INSTALL orc FROM community`).
   the range mode's key ranges from a dataset of the bucket (its cuts.txt), not a sample
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
-  goroutines reading, sorting and encoding at once (default: one per CPU)
+  goroutines reading files, sorting and encoding at once (default: one per CPU)
 
 ### Reporting
 

@@ -19,6 +19,8 @@ Notable changes per release. The human summary of the current release is in the
   how sensitive a value is, and whether it can move requests to another host), the second turns option values given as
   text into `source.Options`. An option's name is the command's flag without a provider's prefix, with underscores:
   `region` for `--s3-region`.
+- `listing.SummaryOptions.Workers` (experimental) bounds the workers of an inventory's `Summarize`, each of which decodes
+  its own pages, as `listing.WalkRequest.Workers` bounds a walk's. Zero is one for each processor, as before.
 - `source.Options` gains what only listings had: a requester-pays, FIPS or dual-stack S3 bucket, an Azure account taken
   for flat, and `CABundle`, each also in its provider's own `Options`.
 - `--s3-credentials-file FILE` (`swath list`, `du` and `resume`) reads another shared credentials file, as
@@ -45,7 +47,9 @@ Notable changes per release. The human summary of the current release is in the
   checks the patch and its files as untrusted input (`refresh.ErrInvalidPatch`): its ranges and their places, the
   listing's filters, every part read in full and the new manifest within `ApplyPatchRequest.Limits`, before any part is
   installed, so that a refused patch leaves no file. It records each range's window within
-  `ApplyPatchRequest.NotBefore` and `NotAfter`, by its own clock. `Prepare` is the two halves run in one process.
+  `ApplyPatchRequest.NotBefore` and `NotAfter`, by its own clock. The patch's files are read from a directory
+  (`ApplyPatchRequest.PatchDir`) or through a `seekparquet.Source` (`PatchFiles`), for a caller that holds them open and
+  must not have them opened again by path. `Prepare` is the two halves run in one process.
   `refresh.CheckPatchBase` refuses, before anything is read, a base snapshot `ApplyPatch` would refuse every patch of.
 - `reader.RefreshedRange.Check` refuses, on its own, a refreshed range a manifest may not record.
 - `swath list --no-sort` (`command.ListOptions.NoSort`; and `swath diag list --no-sort`) writes text rows as the listing hands them on, in no

@@ -104,7 +104,7 @@ func OpenWith(ctx context.Context, location string, o Options) (*Store, error) {
 	switch l.Scheme {
 	case "s3":
 		// As the SDK's own client: a redirect is the answer.
-		hc := &http.Client{Transport: observed, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		hc := &http.Client{Transport: observed, CheckRedirect: noRedirect}
 		opts := []func(*config.LoadOptions) error{config.WithHTTPClient(hc)}
 		if o.Profile != "" {
 			opts = append(opts, config.WithSharedConfigProfile(o.Profile))
@@ -177,6 +177,9 @@ func sizeTransport(t *http.Transport, requests int) {
 		t.MaxIdleConns = max(t.MaxIdleConns, requests)
 	}
 }
+
+// noRedirect is the CheckRedirect of a client whose answer a redirect is.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // observing records client, whose transport is the Store's observing one,
 // for the store package that wraps it (ReportsIO), until Close.
@@ -256,7 +259,8 @@ func gcsClient(ctx context.Context, pool http.RoundTripper, o Options, scope str
 // Application Default Credentials keep the library's own clients
 // (gcsDetectOptions); the file's token exchanges, which use the client
 // given as it is, go through one of their own bounded by the request
-// timeout (headers and body).
+// timeout (headers and body), which follows no redirect: a 307 or 308 would
+// send the refresh token or signed assertion on to another host.
 func gcsCredentials(o Options, scope string) (*auth.Credentials, error) {
 	dopts := gcsDetectOptions(scope)
 	if o.CredentialsFile == "" {
@@ -266,7 +270,7 @@ func gcsCredentials(o Options, scope string) (*auth.Credentials, error) {
 		}
 		return creds, nil
 	}
-	dopts.Client = &http.Client{Timeout: o.timeout(), Transport: http.DefaultTransport.(*http.Transport).Clone()}
+	dopts.Client = &http.Client{Timeout: o.timeout(), Transport: http.DefaultTransport.(*http.Transport).Clone(), CheckRedirect: noRedirect}
 	b, err := os.ReadFile(o.CredentialsFile)
 	if err != nil {
 		return nil, fmt.Errorf("remote: credentials: %w", err)

@@ -152,11 +152,12 @@ func (im *job) produce(ctx context.Context, out importer.Output, scratch string)
 	}
 	defer func() { rep.Timings.Convert(t, files.From) }()
 	var err error
-	if n.RowsRead, err = files.ReadFooters(ctx); err != nil {
-		return nil, dataset.Meta{}, err
-	}
-	for i := range inv.shards {
+	n.RowsRead, err = files.ReadFooters(ctx)
+	for i := range inv.shards { // one in a bucket has its size once opened
 		rep.InputBytes += inv.shards[i].Size
+	}
+	if err != nil {
+		return nil, dataset.Meta{}, err
 	}
 	if n.RowsRead != inv.rows {
 		return nil, dataset.Meta{}, fmt.Errorf("manifest %s: recordsProcessed is %d, the report's files have %d rows", inv.manifest, inv.rows, n.RowsRead)

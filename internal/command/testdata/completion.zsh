@@ -422,7 +422,7 @@ _swath_import_s3-inventory() {
         '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
         '--seed-from=[the range mode'\''s key ranges from a dataset of the bucket (its cuts.txt), not a sample]:PATH:_files' \
         '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
-        '(-j --workers)'{-j+,--workers=}'[goroutines reading, sorting and encoding at once (default: one per CPU)]:N: ' \
+        '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_import_s3-inventory_source'
 }
@@ -454,7 +454,7 @@ _swath_import_s3-metadata() {
         '--seed-from=[the key ranges from a dataset of the bucket (its cuts.txt), not a sample]:PATH:_files' \
         '--snapshot=[the table'\''s snapshot to read (default: the current one)]:ID: ' \
         '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
-        '(-j --workers)'{-j+,--workers=}'[goroutines reading, sorting and encoding at once (default: one per CPU)]:N: ' \
+        '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_import_s3-metadata_source'
 }
@@ -488,7 +488,7 @@ _swath_import_gcs-insights() {
         '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
         '--staging=[have BigQuery export the rows as Parquet files under this prefix, and import those: for large buckets]:gs://BUCKET/PREFIX: ' \
         '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
-        '(-j --workers)'{-j+,--workers=}'[goroutines reading, sorting and encoding at once (default: one per CPU)]:N: ' \
+        '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_import_gcs-insights_source'
 }
@@ -516,7 +516,7 @@ _swath_import_gcs-inventory() {
         '--report=[write the import'\''s JSON report to FILE (- for stdout)]:FILE:_files' \
         '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
         '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
-        '(-j --workers)'{-j+,--workers=}'[goroutines reading, sorting and encoding at once (default: one per CPU)]:N: ' \
+        '(-j --workers)'{-j+,--workers=}'[goroutines reading files, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_import_gcs-inventory_source'
 }

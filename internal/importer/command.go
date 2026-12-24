@@ -155,7 +155,7 @@ func DefineCommon(f *pflag.FlagSet, c *Common, prefix string) {
 
 	g = cli.GroupPerformance
 	cli.Define(f, cli.Flag{Name: "workers", Short: "j", Value: cli.Count(&c.Workers, 1), Metavar: "N", Group: g,
-		Usage: "goroutines reading, sorting and encoding at once (default: one per CPU)"})
+		Usage: "goroutines reading files, sorting and encoding at once (default: one per CPU)"})
 	cli.Define(f, cli.Flag{Name: "part-size", Value: Size(&c.PartSize), Metavar: "SIZE", Default: strconv.Itoa(parquetout.DefaultPartSize>>20) + "MiB", Group: g,
 		Usage: "the encoded size a part is cut at"})
 	cli.Define(f, cli.Flag{Name: "scratch", Value: cli.Text(&c.Scratch), Metavar: "DIR", Group: g,
