@@ -65,9 +65,7 @@ type Report struct {
 	Counts       Counts   `json:"counts"`
 	sorted.Conversion
 	DuckDB *importer.DuckDBInfo `json:"duckdb,omitempty"`
-	Output string               `json:"output"`
-	importer.Published
-	Timings importer.Timings `json:"timings"`
+	importer.Result
 }
 
 // Counts account for the report's rows.
@@ -89,10 +87,9 @@ type job struct {
 // Run imports opt.Source into opt.Out. The report accounts as far as the
 // import got, also when it fails.
 func Run(ctx context.Context, opt Options) (*Report, error) {
-	start := time.Now()
-	rep := &Report{Source: registry.RedactPlace(opt.Source), Output: registry.RedactPlace(opt.Out), SchemaID: string(reader.GCSObjectsV1),
-		ExtraColumns: []string{}, Dropped: []string{}, Timings: importer.Timings{StartedAt: jsontime.Of(start)}}
-	defer func() { rep.Timings.WallMs = time.Since(start).Milliseconds() }()
+	rep := &Report{Source: registry.RedactPlace(opt.Source), SchemaID: string(reader.GCSObjectsV1),
+		ExtraColumns: []string{}, Dropped: []string{}}
+	defer rep.Start(opt.Destination)()
 	bucket, err := opt.check()
 	if err != nil {
 		return rep, importer.UsageError{Err: err}
@@ -113,9 +110,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	}
 	rep.Bucket, rep.SnapshotTime = im.inv.bucket, im.inv.taken.Format(time.RFC3339Nano)
 	rep.Files, rep.Dropped = len(im.inv.shards), im.inv.dropped
-	pub, err := importer.Publish(ctx, opt.Destination, rep.SchemaID, im.produce)
-	rep.Published, rep.Timings.PublishMs = pub, pub.PublishMs
-	return rep, err
+	return rep, rep.Publish(ctx, opt.Destination, rep.SchemaID, im.produce)
 }
 
 // check refuses options no import can run with, before anything is read; it

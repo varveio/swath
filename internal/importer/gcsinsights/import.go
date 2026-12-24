@@ -29,7 +29,6 @@ import (
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/gcsobject"
 	"github.com/varveio/swath/internal/importer/sorted"
-	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source/objhttp"
@@ -93,9 +92,7 @@ type Report struct {
 	Staging            string `json:"staging,omitempty"`
 	StagingLeft        bool   `json:"staging_left,omitempty"`
 	*sorted.Conversion        // of the export's files
-	Output             string `json:"output"`
-	importer.Published
-	Timings importer.Timings `json:"timings"` // stage_ms: until the rows were sorted
+	importer.Result           // its stage_ms: until the rows were sorted
 }
 
 // Counts account for the bucket's rows in the snapshot. The skipped rows
@@ -126,19 +123,17 @@ type job struct {
 // Run imports opt.Bucket's rows of opt.Source into opt.Out. The report
 // accounts as far as the import got, also when it fails.
 func Run(ctx context.Context, opt Options) (_ *Report, err error) {
-	start := time.Now()
 	opt.MaxBytesBilled = cmp.Or(opt.MaxBytesBilled, DefaultMaxBytesBilled)
 	sch, extra := gcsobject.NewSchema(opt.AllVersions, columns)
-	rep := &Report{Source: registry.RedactPlace(opt.Source), Bucket: opt.Bucket, Output: registry.RedactPlace(opt.Out),
-		SchemaID: sch.ID, ExtraColumns: extra, Dropped: dropped, MaxBytesBilled: opt.MaxBytesBilled, Queries: []*QueryReport{},
-		Timings: importer.Timings{StartedAt: jsontime.Of(start)}}
-	defer func() { rep.Timings.WallMs = time.Since(start).Milliseconds() }()
+	rep := &Report{Source: registry.RedactPlace(opt.Source), Bucket: opt.Bucket,
+		SchemaID: sch.ID, ExtraColumns: extra, Dropped: dropped, MaxBytesBilled: opt.MaxBytesBilled, Queries: []*QueryReport{}}
+	defer rep.Start(opt.Destination)()
 	id, err := opt.check()
 	if err != nil {
 		return rep, importer.UsageError{Err: err}
 	}
 	rep.Dataset, rep.BillingProject = id, cmp.Or(opt.BillingProject, id.Project)
-	im := &job{opt: opt, rep: rep, schema: sch, started: start}
+	im := &job{opt: opt, rep: rep, schema: sch, started: time.Now()}
 	if im.bq, err = openBQ(ctx, &opt, rep.BillingProject, im.log); err != nil {
 		return rep, err
 	}
@@ -171,9 +166,7 @@ func Run(ctx context.Context, opt Options) (_ *Report, err error) {
 	if err := im.ask(ctx); err != nil {
 		return rep, err
 	}
-	pub, err := importer.Publish(ctx, opt.Destination, sch.ID, im.produce)
-	rep.Published, rep.Timings.PublishMs = pub, pub.PublishMs
-	return rep, err
+	return rep, rep.Publish(ctx, opt.Destination, sch.ID, im.produce)
 }
 
 const scheme = "bq://"

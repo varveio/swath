@@ -65,9 +65,7 @@ type Report struct {
 	ModeRequested  string   `json:"mode_requested"`
 	sorted.Conversion
 	DuckDB *importer.DuckDBInfo `json:"duckdb,omitempty"`
-	Output string               `json:"output"`
-	importer.Published
-	Timings importer.Timings `json:"timings"`
+	importer.Result
 }
 
 // job is one import's state.
@@ -90,13 +88,11 @@ var errNoVersions = errors.New("--all-versions needs an inventory of all version
 // Run imports opt.Source into opt.Out. The report accounts as far as the
 // import got, also when it fails.
 func Run(ctx context.Context, opt Options) (*Report, error) {
-	start := time.Now()
 	if opt.Mode == "" {
 		opt.Mode = sorted.ModeAuto
 	}
-	rep := &Report{Source: registry.RedactPlace(opt.Source), ModeRequested: opt.Mode, Output: registry.RedactPlace(opt.Out),
-		Timings: importer.Timings{StartedAt: jsontime.Of(start)}}
-	defer func() { rep.Timings.WallMs = time.Since(start).Milliseconds() }()
+	rep := &Report{Source: registry.RedactPlace(opt.Source), ModeRequested: opt.Mode}
+	defer rep.Start(opt.Destination)()
 	if err := opt.check(); err != nil {
 		return rep, importer.UsageError{Err: err}
 	}
@@ -137,7 +133,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	for _, c := range im.schema.Columns[len(base.Columns):] {
 		rep.ExtraColumns = append(rep.ExtraColumns, c.Name)
 	}
-	pub, err := importer.Publish(ctx, opt.Destination, im.schema.ID, func(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
+	return rep, rep.Publish(ctx, opt.Destination, im.schema.ID, func(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
 		im.scratch = scratch
 		im.enc = &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: opt.PartSize, Order: im.newOrder}
 		parts, err := im.convert(ctx, rs)
@@ -147,8 +143,6 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		meta, err := im.meta(parts)
 		return parts, meta, err
 	})
-	rep.Published, rep.Timings.PublishMs = pub, pub.PublishMs
-	return rep, err
 }
 
 // check refuses options no import can run with, and a SOURCE of a form
