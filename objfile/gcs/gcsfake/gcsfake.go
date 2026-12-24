@@ -17,16 +17,19 @@ package gcsfake
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"hash/crc32"
 	"io"
+	"maps"
 	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,6 +39,7 @@ import (
 // Steps a Fault sees, in the order an upload meets them.
 const (
 	OpMetadata = "metadata" // GET of an object's JSON metadata
+	OpList     = "list"     // objects.list, its name the prefix
 	OpRead     = "read"     // media read (JSON alt=media or XML)
 	OpDelete   = "delete"   // JSON delete
 	OpSession  = "session"  // a resumable upload's initiation
@@ -52,6 +56,7 @@ type Fault func(op, name string, after bool) (status int)
 // Server is the fake. Its zero value is not usable; New makes one.
 type Server struct {
 	Bucket string
+	Page   int // the most objects of a list answer; 0: 1,000
 
 	mu       sync.Mutex
 	gen      int64
@@ -197,6 +202,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			jsonError(w, http.StatusMethodNotAllowed, r.Method)
 		}
+	case r.Method == http.MethodGet && r.URL.Path+"/" == jsonPrefix:
+		s.list(w, r)
 	case r.URL.Path == uploadPath && r.URL.Query().Get("upload_id") != "":
 		s.chunk(w, r)
 	case r.URL.Path == uploadPath:
@@ -219,6 +226,29 @@ func (s *Server) resource(name string, o Object) map[string]string {
 	binary.BigEndian.PutUint32(b[:], sum)
 	return map[string]string{"bucket": s.Bucket, "name": name, "size": strconv.Itoa(len(o.Data)),
 		"generation": strconv.FormatInt(o.Gen, 10), "metageneration": "1", "crc32c": base64.StdEncoding.EncodeToString(b[:])}
+}
+
+// list answers objects.list of a prefix; a page's token is its last name.
+func (s *Server) list(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	prefix, after := q.Get("prefix"), q.Get("pageToken")
+	if s.faulted(w, OpList, prefix, false) {
+		return
+	}
+	names := slices.Sorted(maps.Keys(s.objects))
+	names = slices.DeleteFunc(names, func(n string) bool { return !strings.HasPrefix(n, prefix) || n <= after })
+	out := map[string]any{"kind": "storage#objects"}
+	if n := cmp.Or(s.Page, 1000); len(names) > n {
+		names = names[:n]
+		out["nextPageToken"] = names[n-1]
+	}
+	items := make([]map[string]string, len(names))
+	for i, n := range names {
+		items[i] = s.resource(n, s.objects[n])
+	}
+	out["items"] = items
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 func (s *Server) metadata(w http.ResponseWriter, r *http.Request, name string) {

@@ -141,46 +141,37 @@ func (opt *Options) check() (bucket string, err error) {
 
 // produce is the import's importer.Produce.
 func (im *job) produce(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
-	inv, rep := im.inv, im.rep
+	inv, rep, n := im.inv, im.rep, &im.rep.Counts
 	t := time.Now()
-	var from *importer.Fetcher
+	files := gcsobject.Files{Files: inv.shards, Bucket: inv.bucket, Fields: inv.fields, Prefix: im.opt.Prefix, Workers: im.opt.Workers, Log: im.opt.Log}
 	if im.bucket != nil {
 		var err error
-		if from, err = importer.NewFetcher(im.root, im.bucket, inv.shards, filepath.Join(scratch, "copies")); err != nil {
+		if files.From, err = importer.NewFetcher(im.root, im.bucket, inv.shards, filepath.Join(scratch, "copies")); err != nil {
 			return nil, dataset.Meta{}, err
 		}
 	}
-	defer func() { rep.Timings.Convert(t, from) }()
-	footers, err := im.footers(ctx, from)
-	if err != nil {
+	defer func() { rep.Timings.Convert(t, files.From) }()
+	var err error
+	if n.RowsRead, err = files.ReadFooters(ctx); err != nil {
 		return nil, dataset.Meta{}, err
+	}
+	for i := range inv.shards {
+		rep.InputBytes += inv.shards[i].Size
+	}
+	if n.RowsRead != inv.rows {
+		return nil, dataset.Meta{}, fmt.Errorf("manifest %s: recordsProcessed is %d, the report's files have %d rows", inv.manifest, inv.rows, n.RowsRead)
 	}
 	sch, extra := gcsobject.NewSchema(false, inv.fields)
 	rep.ExtraColumns = extra
 	enc := &sorted.Encoder[Object]{Out: out, Schema: sch, PartSize: im.opt.PartSize, Order: gcsobject.Checked}
-	counts := make([]tally, len(inv.shards)) // of each shard's last reading
-	files := sorted.Files[Object]{
-		From: from,
-		Open: func(_ context.Context, i int) (sorted.Input[Object], error) {
-			counts[i] = tally{}
-			return im.open(inv.shards[i].Path, "name", &counts[i])
-		},
-		Span:    func(i int) (lo, hi string, ok bool) { return footers[i].Min, footers[i].Max, footers[i].Known },
-		Workers: im.opt.Workers,
-		Log:     im.opt.Log,
-	}
-	for _, f := range inv.shards {
-		files.Names = append(files.Names, f.Key)
-	}
-	parts, err := enc.Convert(ctx, cmp.Or(im.opt.mode, sorted.ModeAuto), files, func(ctx context.Context) (sorted.Source[Object], error) {
-		counts = make([]tally, 1) // of the rows sorted, in place of the shards'
-		return im.source(ctx, scratch, &counts[0])
-	}, &rep.Conversion)
+	var parts []dataset.Part
+	parts, n.RowsEmitted, n.NoncurrentSkipped, err = files.Convert(ctx, enc, cmp.Or(im.opt.mode, sorted.ModeAuto),
+		func(ctx context.Context) (sorted.Source[Object], error) { return im.source(ctx, scratch) }, &rep.Conversion)
 	if err != nil {
 		return nil, dataset.Meta{}, err
 	}
-	if err := im.account(counts, parts); err != nil {
-		return nil, dataset.Meta{}, err
+	if im.opt.Prefix == "" && n.RowsEmitted+n.NoncurrentSkipped != n.RowsRead {
+		return nil, dataset.Meta{}, &dataset.InvariantError{Reason: fmt.Sprintf("%d rows in the report, %d noncurrent, %d to import", n.RowsRead, n.NoncurrentSkipped, n.RowsEmitted)}
 	}
 	m, err := importer.Meta(dataset.Source{Kind: "gcs", URI: scheme + inv.bucket, Container: inv.bucket}, im.opt.Prefix, sch.Info, parts, struct {
 		Kind         string `json:"kind"`
@@ -193,46 +184,10 @@ func (im *job) produce(ctx context.Context, out importer.Output, scratch string)
 	return parts, m, err
 }
 
-// footers reads the shards' footers, refusing a report without as many rows
-// as its manifest says.
-func (im *job) footers(ctx context.Context, from *importer.Fetcher) ([]sorted.Footer, error) {
-	out, err := sorted.ReadFooters(ctx, from, im.inv.shards, "name")
-	if err != nil {
-		return nil, err
-	}
-	n := &im.rep.Counts.RowsRead
-	for i := range out {
-		*n += out[i].Rows
-		im.rep.InputBytes += im.inv.shards[i].Size
-	}
-	if *n != im.inv.rows {
-		return nil, fmt.Errorf("manifest %s: recordsProcessed is %d, the report's files have %d rows", im.inv.manifest, im.inv.rows, *n)
-	}
-	return out, nil
-}
-
-// account reports the rows counted as they were read, which must be the
-// dataset's and, without a prefix, all the report's.
-func (im *job) account(counts []tally, parts []dataset.Part) error {
-	c := &im.rep.Counts
-	for i := range counts {
-		c.RowsEmitted += counts[i].kept.Load()
-		c.NoncurrentSkipped += counts[i].noncurrent.Load()
-	}
-	var written int64
-	for _, p := range parts {
-		written += p.Rows
-	}
-	if written != c.RowsEmitted || im.opt.Prefix == "" && c.RowsEmitted+c.NoncurrentSkipped != c.RowsRead {
-		return &dataset.InvariantError{Reason: fmt.Sprintf("%d rows in the report, %d noncurrent, %d to import, %d written", c.RowsRead, c.NoncurrentSkipped, c.RowsEmitted, written)}
-	}
-	return nil
-}
-
 // source is the report as the range path sorts it: --prefix's rows, as the
 // shards have them, with the name, which a null must not take from the sort,
-// as key. open checks them.
-func (im *job) source(ctx context.Context, scratch string, n *tally) (src sorted.Source[Object], err error) {
+// as key. They are checked as the shards' are (gcsobject.Files).
+func (im *job) source(ctx context.Context, scratch string) (src sorted.Source[Object], err error) {
 	d, err := importer.FindDuckDB(ctx, im.opt.DuckDB)
 	if err != nil {
 		return src, err
@@ -263,7 +218,6 @@ func (im *job) source(ctx context.Context, scratch string, n *tally) (src sorted
 		Duck:    d,
 		Select:  sel,
 		Bytes:   im.rep.InputBytes,
-		Open:    func(path string) (sorted.File[Object], error) { return im.open(path, "key", n) },
 		Workers: im.opt.Workers,
 		Scratch: scratch,
 	}, nil

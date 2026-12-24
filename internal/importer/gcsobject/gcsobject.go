@@ -74,7 +74,7 @@ var Fields = []Field{
 	{Name: "storageClass", Text: func(r *Row, v string) { r.Data.StorageClass = v }},
 	{Name: "contentType", Text: func(r *Row, v string) { r.Data.ContentType = v }},
 	{Name: "timeCreated", Time: true, Int: func(r *Row, v int64) { r.Data.TimeCreated = v }},
-	{Name: "updated", Time: true, Int: func(r *Row, v int64) { r.Data.Mtime = v }},
+	{Name: "updated", Need: true, Time: true, Int: func(r *Row, v int64) { r.Data.Mtime = v }},
 	{Name: TimeDeleted, Time: true, Int: func(r *Row, v int64) { r.Data.TimeDeleted = v }},
 	{Name: "contentEncoding", Text: func(r *Row, v string) { r.Data.contentEncoding = v },
 		extra: text("content_encoding", func(o *Object) string { return o.contentEncoding })},

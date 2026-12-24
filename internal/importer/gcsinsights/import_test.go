@@ -65,11 +65,11 @@ const (
 func liveObjects() []bigquerytest.Row {
 	return []bigquerytest.Row{
 		object(privateUse, 20, nil),
-		object(lastBMP, 30, bigquerytest.Row{"componentCount": int64(3), "crc32c": int64(1), "encryptionType": "CUSTOMER_MANAGED"}), // composed: no MD5
+		object(lastBMP, 30, bigquerytest.Row{"componentCount": int64(3), "crc32c": "AAAAAQ==", "encryptionType": "CUSTOMER_MANAGED"}), // composed: no MD5
 		object(emoji, 40, nil),
-		object("empty", 50, bigquerytest.Row{"size": int64(0), "md5Hash": "d41d8cd98f00b204e9800998ecf8427e", "crc32c": int64(0), "storageClass": "NEARLINE",
+		object("empty", 50, bigquerytest.Row{"size": int64(0), "md5Hash": "1B2M2Y8AsgTpgAmY7PhCfg==", "crc32c": "AAAAAA==", "storageClass": "NEARLINE",
 			"componentCount": int64(0), "eventBasedHold": false, "customTime": time.UnixMicro(0).UTC()}),
-		object("logs/hello", 61, bigquerytest.Row{"md5Hash": "5d41402abc4b2a76b9719d911017c592", "crc32c": int64(2591144780), "metageneration": int64(7),
+		object("logs/hello", 61, bigquerytest.Row{"md5Hash": "XUFAKrxLKna5cZ2REBfFkg==", "crc32c": "mnG7TA==", "metageneration": int64(7),
 			"contentType": "text/plain", "contentEncoding": "gzip", "encryptionType": "GOOGLE_MANAGED", "customTime": at("1969-12-31T23:59:59.999999Z"),
 			"eventBasedHold": true, "temporaryHold": false, "retentionExpirationTime": at("2027-01-01T00:00:00Z")}),
 	}
@@ -280,7 +280,7 @@ func TestQueries(t *testing.T) {
 	const (
 		objects = "`my-project.my_insights.object_attributes_latest_snapshot_view`"
 		buckets = "`my-project.my_insights.bucket_attributes_latest_snapshot_view`"
-		first   = "bucket, name, generation, metageneration, size, etag, md5Hash, crc32c, storageClass, contentType, timeCreated, updated, "
+		first   = "bucket, name, generation, metageneration, size, etag, TO_BASE64(FROM_HEX(md5Hash)) AS md5Hash, TO_BASE64(FROM_HEX(FORMAT('%08x', crc32c))) AS crc32c, storageClass, contentType, timeCreated, updated, "
 		rest    = "contentEncoding, componentCount, encryptionType, timeStorageClassUpdated, customTime, eventBasedHold, temporaryHold, retentionExpirationTime"
 		prefix  = " AND (name IS NULL OR STARTS_WITH(name, @prefix))"
 		bucket  = "@bucket STRING logs"
@@ -413,9 +413,6 @@ func TestRefused(t *testing.T) {
 		"no size":               {set: rows(object("z", 1, bigquerytest.Row{"size": nil})), is: importer.ErrMalformed, want: `object "z": no size`},
 		"size below nothing":    {set: rows(object("z", 1, bigquerytest.Row{"size": int64(-1)})), is: importer.ErrMalformed, want: `object "z": size -1`},
 		"later in a page":       {set: rows(object("a", 1, nil), object("b", 2, nil), object("c", 3, nil), object("z", 4, bigquerytest.Row{"size": nil})), is: importer.ErrMalformed, want: `object "z": no size`, emitted: 2},
-		"MD5 not hexadecimal":   {set: rows(object("z", 1, bigquerytest.Row{"md5Hash": "XUFAKrxLKna5cZ2REBfFkg=="})), is: importer.ErrMalformed, want: "md5Hash"},
-		"MD5 too short":         {set: rows(object("z", 1, bigquerytest.Row{"md5Hash": "5d41"})), is: importer.ErrMalformed, want: "md5Hash"},
-		"CRC32C of 33 bits":     {set: rows(object("z", 1, bigquerytest.Row{"crc32c": int64(1 << 32)})), is: importer.ErrMalformed, want: "crc32c"},
 		"name too long":         {set: rows(object(strings.Repeat("z", 1025), 1, nil)), is: importer.ErrMalformed, want: "1025 bytes"},
 		"another bucket's row":  {set: rows(object("z", 1, bigquerytest.Row{"bucket": "media"})), is: importer.ErrMalformed, want: `of bucket "media", not "logs"`},
 		"names out of order":    {set: rows(object("b", 1, nil), object("c", 2, nil), object("a", 3, nil)), is: importer.ErrMalformed, want: "sorts before the previous key"}, // over a page's end
@@ -427,8 +424,8 @@ func TestRefused(t *testing.T) {
 		"resources exceeded": {set: func(s *bigquerytest.Server) {
 			refuse("getQueryResults", "objects", 0, bigquerytest.ResourcesExceeded)(s)
 			s.Polls = 1
-		}, is: errTooLarge, want: "too large for the ordered read of this experimental version", early: true},
-		"result too large":  {set: refuse("query", "objects", 0, &bigquerytest.Refusal{Status: 403, Reason: "responseTooLarge", Message: "Response too large to return."}), is: errTooLarge, want: "too large", early: true},
+		}, is: errResources, want: "BigQuery could not sort", early: true},
+		"result too large":  {set: refuse("query", "objects", 0, &bigquerytest.Refusal{Status: 403, Reason: "responseTooLarge", Message: "Response too large to return."}), is: errTooLarge, want: "with --staging gs://BUCKET/PREFIX", early: true},
 		"no right to query": {set: refuse("query", "objects", 0, bigquerytest.AccessDenied), want: "--billing-project", early: true},
 		"a page refused":    {set: refuse("getQueryResults", "objects", 4, bigquerytest.AccessDenied), want: "the rows from 4 on of job job_1: BigQuery 403 accessDenied", emitted: 4},
 		"a page not served": {set: refuse("getQueryResults", "objects", 2, bigquerytest.Unavailable), want: "the rows from 2 on of job job_1: after 3 attempts: BigQuery 503 backendError"},
@@ -735,7 +732,7 @@ func TestParts(t *testing.T) {
 	var want []string
 	for i := range int64(rows) {
 		k := fmt.Sprintf("k%05d", i/3)
-		r := object(k, i+1, bigquerytest.Row{"md5Hash": fmt.Sprintf("%032x", i*7919)})
+		r := object(k, i+1, bigquerytest.Row{"md5Hash": fmt.Sprintf("%022d==", i*7919)})
 		if i%3 != 2 {
 			r["timeDeleted"] = snapshot
 		}

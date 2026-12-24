@@ -3,7 +3,7 @@
 
 // Package bigquerytest serves results a test gives through the parts of the
 // BigQuery API swath import gcs-insights calls: jobs.query,
-// jobs.getQueryResults and jobs.get, and the token endpoint of the
+// jobs.getQueryResults, and jobs.insert, get and cancel, and the token endpoint of the
 // credentials it gives (test support; nothing in the tool imports it).
 //
 // It does not run SQL: a query is told by what it reads (Name) and answered
@@ -12,6 +12,7 @@
 package bigquerytest
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -25,6 +26,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/parquet-go/parquet-go"
 )
 
 // The dataset served, which is no real one.
@@ -82,6 +85,46 @@ func Objects(t testing.TB, versions bool, rows ...Row) Result {
 	return out
 }
 
+// Parquet is r as a file BigQuery exports.
+func (r Result) Parquet(t testing.TB) []byte {
+	t.Helper()
+	types := map[string]parquet.Node{"generation": parquet.Int(64), "metageneration": parquet.Int(64), "size": parquet.Int(64), "componentCount": parquet.Int(64),
+		"eventBasedHold": parquet.Leaf(parquet.BooleanType), "temporaryHold": parquet.Leaf(parquet.BooleanType)}
+	for _, c := range []string{"timeCreated", "updated", "timeDeleted", "timeStorageClassUpdated", "customTime", "retentionExpirationTime"} {
+		types[c] = parquet.Timestamp(parquet.Microsecond)
+	}
+	g := parquet.Group{}
+	for _, c := range r.Columns {
+		if g[c] = parquet.Optional(parquet.String()); types[c] != nil {
+			g[c] = parquet.Optional(types[c])
+		}
+	}
+	var b bytes.Buffer
+	schema := parquet.NewSchema("root", g)
+	w := parquet.NewWriter(&b, schema, parquet.Compression(&parquet.Zstd))
+	for _, vals := range r.Rows {
+		row := make(parquet.Row, len(vals))
+		for i, c := range r.Columns {
+			leaf, _ := schema.Lookup(c)
+			v, defined := vals[i], 1
+			switch t := v.(type) {
+			case nil:
+				defined = 0
+			case time.Time:
+				v = t.UnixMicro()
+			}
+			row[leaf.ColumnIndex] = parquet.ValueOf(v).Level(0, defined, leaf.ColumnIndex)
+		}
+		if _, err := w.WriteRows([]parquet.Row{row}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
 // Refusal is an error BigQuery answers with.
 type Refusal struct {
 	Status          int
@@ -96,9 +139,10 @@ var (
 	Unavailable       = &Refusal{503, "backendError", "Error encountered during execution. Retrying may solve the problem."}
 )
 
-// Query is a jobs.query request.
+// Query is a jobs.query request, or the query of a jobs.insert one.
 type Query struct {
 	Project    string `json:"-"` // of its URL
+	JobID      string `json:"-"` // job_INDEX, unless jobs.insert gave one
 	SQL        string `json:"query"`
 	Parameters []struct {
 		Name string `json:"name"`
@@ -132,9 +176,20 @@ func (q *Query) Name() string {
 	return "objects"
 }
 
+// staging is the files' name an export writes its rows to; "" for another
+// query.
+func (q *Query) staging() string {
+	for _, p := range q.Parameters {
+		if p.Name == "staging" {
+			return p.Value.Value
+		}
+	}
+	return ""
+}
+
 // Call is one request, for Server.Refuse.
 type Call struct {
-	Method string // query, getQueryResults or get, of jobs
+	Method string // query, insert, getQueryResults, get or cancel, of jobs
 	Query  string // the job's (Query.Name)
 	Row    int    // getQueryResults: the first row asked for, from 0
 	N      int    // how often this very call was made before
@@ -150,24 +205,28 @@ type Server struct {
 	// Billed, when set, is what jobs.get says each query billed: nothing is
 	// said for "", and "0" is the cache's answer.
 	Billed *string
+	// Export writes an export's result to the files uri names, when it is
+	// done or stopped.
+	Export func(uri string, r Result)
 	// Refuse, when it returns one, is the answer to a call.
 	Refuse func(Call) *Refusal
 	// Hold, when set, is called with each getQueryResults before it is
 	// answered, and can block it; others are answered meanwhile.
 	Hold func(r *http.Request, row int)
 
-	t       testing.TB
-	url     string
-	mu      sync.Mutex
-	queries []Query // a query's job is job_INDEX
-	polled  map[int]int
-	calls   map[Call]int
+	t                 testing.TB
+	url               string
+	mu                sync.Mutex
+	queries           []Query
+	polled            map[int]int
+	stopped, exported map[int]bool
+	calls             map[Call]int
 }
 
 // New serves s until the test's end.
 func New(t testing.TB, s *Server) *Server {
 	t.Helper()
-	s.t, s.calls, s.polled = t, map[Call]int{}, map[int]int{}
+	s.t, s.calls, s.polled, s.stopped, s.exported = t, map[Call]int{}, map[int]int{}, map[int]bool{}, map[int]bool{}
 	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
 	s.url = srv.URL
@@ -229,12 +288,24 @@ func (s *Server) answer(r *http.Request) (map[string]any, *Refusal) {
 	if r.Method == http.MethodPost && len(p) == 2 && p[1] == "queries" {
 		return s.query(r, p[0])
 	}
-	if r.Method != http.MethodGet || len(p) != 3 {
+	if r.Method == http.MethodPost && len(p) == 2 && p[1] == "jobs" {
+		return s.insert(r, p[0])
+	}
+	stop := r.Method == http.MethodPost && len(p) == 4 && p[1] == "jobs" && p[3] == "cancel"
+	if !stop && (r.Method != http.MethodGet || len(p) != 3) {
 		return nil, notFound
 	}
-	i, err := strconv.Atoi(strings.TrimPrefix(p[2], "job_"))
-	if err != nil || i >= len(s.queries) || s.queries[i].Project != p[0] || r.URL.Query().Get("location") != "US" {
+	i := slices.IndexFunc(s.queries, func(q Query) bool { return q.Project == p[0] && q.JobID == p[2] })
+	if i < 0 || r.URL.Query().Get("location") != "US" {
 		return nil, notFound
+	}
+	if stop {
+		if f := s.refused(Call{Method: "cancel", Query: s.queries[i].Name()}); f != nil {
+			return nil, f
+		}
+		s.export(i)
+		s.stopped[i] = true
+		return map[string]any{}, nil
 	}
 	switch p[1] {
 	case "jobs":
@@ -268,6 +339,7 @@ func (s *Server) query(r *http.Request, project string) (map[string]any, *Refusa
 	i := slices.IndexFunc(s.queries, func(had Query) bool { return had.RequestID == q.RequestID })
 	if i < 0 {
 		i = len(s.queries)
+		q.JobID = fmt.Sprintf("job_%d", i)
 		s.queries = append(s.queries, q)
 	}
 	if limit, _ := strconv.ParseInt(q.MaximumBytesBilled, 10, 64); s.Bills > limit {
@@ -277,6 +349,33 @@ func (s *Server) query(r *http.Request, project string) (map[string]any, *Refusa
 		return nil, f
 	}
 	return s.page(i, 0, q.MaxResults), nil
+}
+
+// insert starts a job, by the ID it gives, once. A refusal is one of an
+// answer lost: the job was started.
+func (s *Server) insert(r *http.Request, project string) (map[string]any, *Refusal) {
+	var in struct {
+		JobReference struct {
+			ProjectID, JobID, Location string
+		}
+		Configuration struct{ Query Query }
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		s.t.Errorf("jobs.insert: %v", err)
+	}
+	q, ref := in.Configuration.Query, in.JobReference
+	if q.UseLegacySQL == nil || *q.UseLegacySQL || q.ParameterMode != "NAMED" || ref.ProjectID != project || ref.JobID == "" || ref.Location != "US" {
+		s.t.Errorf("jobs.insert: %+v", in)
+	}
+	q.Project, q.JobID = project, ref.JobID
+	if slices.ContainsFunc(s.queries, func(had Query) bool { return had.JobID == q.JobID }) {
+		return nil, &Refusal{409, "duplicate", "Already Exists: Job " + q.JobID}
+	}
+	s.queries = append(s.queries, q)
+	if f := s.refused(Call{Method: "insert", Query: q.Name()}); f != nil {
+		return nil, f
+	}
+	return map[string]any{}, nil
 }
 
 func (s *Server) get(i int) (map[string]any, *Refusal) {
@@ -291,7 +390,11 @@ func (s *Server) get(i int) (map[string]any, *Refusal) {
 			delete(st, "totalBytesBilled")
 		}
 	}
-	return map[string]any{"statistics": map[string]any{"query": st}}, nil
+	state := "RUNNING"
+	if s.done(i) {
+		state = "DONE"
+	}
+	return map[string]any{"status": map[string]any{"state": state}, "statistics": map[string]any{"query": st}}, nil
 }
 
 func (s *Server) results(i int, q url.Values) (map[string]any, *Refusal) {
@@ -306,15 +409,46 @@ func (s *Server) results(i int, q url.Values) (map[string]any, *Refusal) {
 	if f := s.refused(Call{Method: "getQueryResults", Query: s.queries[i].Name(), Row: row}); f != nil {
 		return nil, f
 	}
+	if s.stopped[i] {
+		return nil, &Refusal{499, "stopped", "Job execution was cancelled: User requested cancellation"}
+	}
 	return s.page(i, row, n), nil
+}
+
+// Stopped is how many jobs were cancelled.
+func (s *Server) Stopped() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.stopped)
+}
+
+// done tells whether job i has ended; one that has not runs on.
+func (s *Server) done(i int) bool {
+	if !s.stopped[i] && s.polled[i] < s.Polls {
+		s.polled[i]++
+		return false
+	}
+	s.export(i)
+	return true
+}
+
+// export writes job i's files, if it is an export, once.
+func (s *Server) export(i int) {
+	if uri := s.queries[i].staging(); uri != "" && !s.exported[i] {
+		s.exported[i] = true
+		s.Export(uri, s.Results["objects"])
+	}
 }
 
 // page is n rows of job i, or MaxRows, from row from on, or that it still
 // runs.
 func (s *Server) page(i, from, n int) map[string]any {
-	out := map[string]any{"jobReference": map[string]any{"projectId": s.queries[i].Project, "jobId": fmt.Sprintf("job_%d", i), "location": "US"}, "jobComplete": false}
-	if s.polled[i] < s.Polls {
-		s.polled[i]++
+	out := map[string]any{"jobReference": map[string]any{"projectId": s.queries[i].Project, "jobId": s.queries[i].JobID, "location": "US"}, "jobComplete": false}
+	if !s.done(i) {
+		return out
+	}
+	if s.queries[i].staging() != "" { // it answers with no rows
+		out["jobComplete"] = true
 		return out
 	}
 	res := s.Results[s.queries[i].Name()]

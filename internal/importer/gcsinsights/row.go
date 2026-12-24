@@ -5,9 +5,6 @@ package gcsinsights
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/binary"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"slices"
@@ -53,12 +50,6 @@ func names(cols []gcsobject.Field) []string {
 func set(r *Row, f gcsobject.Field, v string) (err error) {
 	switch {
 	case f.Text != nil:
-		switch f.Name {
-		case "md5Hash":
-			v, err = md5Listed(v)
-		case "crc32c":
-			v, err = crc32cListed(v)
-		}
 		f.Text(r, v)
 	case f.Int != nil:
 		var n int64
@@ -70,26 +61,6 @@ func set(r *Row, f gcsobject.Field, v string) (err error) {
 		f.Flag(r, b)
 	}
 	return err
-}
-
-// md5Listed is an MD5 as the JSON API lists it, base64, of the view's
-// hexadecimal.
-func md5Listed(v string) (string, error) {
-	b, err := hex.DecodeString(v)
-	if err == nil && len(b) != 16 {
-		err = fmt.Errorf("%d bytes, not 16", len(b))
-	}
-	return base64.StdEncoding.EncodeToString(b), err
-}
-
-// crc32cListed is a CRC32C as the JSON API lists it, the base64 of its four
-// bytes, most significant first, of the view's integer.
-func crc32cListed(v string) (string, error) {
-	n, err := strconv.ParseUint(v, 10, 32)
-	if err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString(binary.BigEndian.AppendUint32(nil, uint32(n))), nil
 }
 
 // parse is a row of cols, the first the bucket, checked: one no dataset can

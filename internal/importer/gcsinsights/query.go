@@ -82,6 +82,14 @@ func bucketSQL(d DatasetID, bucket string) statement {
 		params: []queryParameter{param("bucket", "STRING", bucket)}}
 }
 
+// asListed are the checksums as the JSON API lists them, and an inventory
+// report has them: base64, of the view's hexadecimal MD5, and of its integer
+// CRC32C's four bytes, most significant first. A null stays one.
+var asListed = map[string]string{
+	"md5Hash": "TO_BASE64(FROM_HEX(md5Hash))",
+	"crc32c":  "TO_BASE64(FROM_HEX(FORMAT('%08x', crc32c)))",
+}
+
 // objectsSQL selects cols of the snapshot's rows in the dataset's order: by
 // name, which BigQuery orders by its UTF-8 bytes, and within one by
 // generation, ascending, as gcs-generations/v1 has them.
@@ -98,7 +106,13 @@ func objectsSQL(d DatasetID, bucket, prefix string, at time.Time, versions bool,
 		keep += " AND " + underPrefix
 		st.params = append(st.params, param("prefix", "STRING", prefix))
 	}
-	st.sql = "SELECT " + strings.Join(names(cols), ", ") + "\nFROM " + d.view(objectsView) +
+	exprs := names(cols)
+	for i, name := range exprs {
+		if e, ok := asListed[name]; ok {
+			exprs[i] = e + " AS " + name
+		}
+	}
+	st.sql = "SELECT " + strings.Join(exprs, ", ") + "\nFROM " + d.view(objectsView) +
 		"\nWHERE bucket = @bucket AND snapshotTime = @snapshot AND " + keep + "\nORDER BY name, generation"
 	return st
 }

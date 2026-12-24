@@ -49,8 +49,10 @@ const (
 var (
 	// errBytesBilled is a query refused by the cap on the bytes billed.
 	errBytesBilled = errors.New("the import would bill more than --max-bytes-billed allows; raise it to import the bucket")
-	// errTooLarge is a result BigQuery cannot sort, or cannot return.
-	errTooLarge = errors.New("the bucket is too large for the ordered read of this experimental version")
+	// errTooLarge is a sorted result BigQuery does not return.
+	errTooLarge = errors.New("the bucket has too many objects for BigQuery to return them sorted")
+	// errResources is a result BigQuery cannot sort.
+	errResources = errors.New("BigQuery could not sort the bucket's objects")
 )
 
 // apiError is a refusal of BigQuery's.
@@ -111,6 +113,7 @@ type QueryReport struct {
 type statement struct {
 	sql    string
 	params []queryParameter
+	export bool // it writes its rows to files, and answers with none
 }
 
 func param(name, typ, value string) queryParameter {
@@ -128,10 +131,11 @@ type bq struct {
 	project, location string
 	limit, billed     int64
 	pageRows          int64
+	log               func(format string, a ...any)
 }
 
 // openBQ loads the credentials and builds the client; it sends no query.
-func openBQ(ctx context.Context, opt *Options, project string) (*bq, error) {
+func openBQ(ctx context.Context, opt *Options, project string, log func(string, ...any)) (*bq, error) {
 	pool := objhttp.Pool(1, nil, nil, nil)[0]
 	tokens, err := client.FindTokens(ctx, opt.CredentialsFile, scope, &http.Client{Transport: pool.Transport, Timeout: requestTimeout})
 	if err != nil {
@@ -140,7 +144,7 @@ func openBQ(ctx context.Context, opt *Options, project string) (*bq, error) {
 	hc := *pool // keeps the pool's no-redirect policy
 	hc.Transport = &objhttp.Guard{Next: pool.Transport, MaxBody: maxPage}
 	c := &bq{http: &hc, endpoint: opt.endpoint(), tokens: tokens, retry: opt.retry, project: project, location: opt.Location, limit: opt.MaxBytesBilled,
-		pageRows: cmp.Or(opt.pageRows, pageRows)}
+		pageRows: cmp.Or(opt.pageRows, pageRows), log: log}
 	c.retry.Defaults()
 	return c, nil
 }
@@ -155,7 +159,8 @@ type result struct {
 }
 
 // query runs st and waits for it; rep accounts it as far as it got. columns
-// are the names of the columns st selects, in order.
+// are the names of the columns st answers with, in order. An export that
+// fails has ended: it writes no more.
 func (c *bq) query(ctx context.Context, st statement, columns []string, rep *QueryReport) (*result, error) {
 	start := time.Now()
 	defer func() { rep.QueryMs = time.Since(start).Milliseconds() }()
@@ -163,29 +168,38 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 	if left <= 0 { // 0 would be no limit to BigQuery
 		return nil, fmt.Errorf("%w (%s, all of it billed so far)", errBytesBilled, textout.Size(c.limit))
 	}
-	req := &queryRequest{
-		Query: st.sql, ParameterMode: "NAMED", QueryParameters: st.params,
-		MaximumBytesBilled: left,
-		Location:           c.location,
-		FormatOptions:      formatOptions{UseInt64Timestamp: true},
-		MaxResults:         c.pageRows,
-		TimeoutMs:          pollWait.Milliseconds(),
-		JobCreationMode:    "JOB_CREATION_REQUIRED",
-		// A retry of a request that arrived finds the first one's job, and
-		// is not billed again.
-		RequestID: requestID(),
+	settings := querySettings{Query: st.sql, ParameterMode: "NAMED", QueryParameters: st.params, MaximumBytesBilled: left}
+	var q *answer
+	var err error
+	if st.export {
+		q, err = c.export(ctx, settings)
+	} else {
+		q, err = c.jobsQuery(ctx, &queryRequest{
+			querySettings:   settings,
+			Location:        c.location,
+			FormatOptions:   formatOptions{UseInt64Timestamp: true},
+			MaxResults:      c.pageRows,
+			TimeoutMs:       pollWait.Milliseconds(),
+			JobCreationMode: "JOB_CREATION_REQUIRED",
+			// A retry of a request that arrived finds the first one's job, and
+			// is not billed again.
+			RequestID: randomID(),
+		})
 	}
-	q, err := c.jobsQuery(ctx, req)
 	if err != nil {
 		return nil, c.explain(err)
 	}
 	r := &result{c: c, job: q.JobReference, rep: rep, total: q.TotalRows, first: q.Rows}
 	r.job.Location = cmp.Or(r.job.Location, q.Location, c.location)
 	rep.JobID, rep.Location = r.job.JobID, r.job.Location
+	c.location = r.job.Location // a later query's too: they read one dataset
 	schema := q.Schema
 	for done := q.JobComplete; !done; {
 		rep.Polls++
 		p, err := c.getQueryResults(ctx, r.job, 0, c.pageRows)
+		if err != nil && st.export {
+			err = errors.Join(err, c.stop(ctx, r.job))
+		}
 		if err != nil {
 			return nil, c.explain(err)
 		}
@@ -205,6 +219,42 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 	c.billed += *s.TotalBytesBilled
 	rep.PagesRead = 1
 	return r, checkColumns(schema, columns)
+}
+
+// export starts q, an export, by a job ID of its own: it can be stopped also
+// when the answer to its start is lost.
+func (c *bq) export(ctx context.Context, q querySettings) (*answer, error) {
+	job := jobReference{ProjectID: c.project, JobID: "swath-import-" + randomID(), Location: c.location}
+	err := c.jobsInsert(ctx, job, q)
+	if e := (*apiError)(nil); errors.As(err, &e) && e.Status == http.StatusConflict { // a retry, of a request that arrived
+		err = nil
+	}
+	if err != nil {
+		return nil, errors.Join(err, c.stop(ctx, job))
+	}
+	return &answer{JobReference: job}, nil
+}
+
+// stop cancels job, if it was started, and waits until it has ended, also
+// when ctx has.
+func (c *bq) stop(ctx context.Context, job jobReference) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+	c.log("stopping job %s", job.JobID)
+	cerr := c.jobsCancel(ctx, job) // the job's state says whether it was needed
+	for {
+		j, err := c.jobsGet(ctx, job)
+		if e := (*apiError)(nil); err == nil && j.Status.State == "DONE" || errors.As(err, &e) && e.Status == http.StatusNotFound {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("job %s may still run, and write files: %w", job.JobID, errors.Join(cerr, err))
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 // checkColumns refuses a result of other columns than were asked for: the
@@ -242,8 +292,10 @@ func (c *bq) explain(err error) error {
 	switch {
 	case e.Reason == reasonBytesBilled:
 		return fmt.Errorf("%w (%s, %s billed so far): %w", errBytesBilled, textout.Size(c.limit), textout.Size(c.billed), e)
-	case e.Reason == reasonResources, e.Reason == reasonTooLarge:
-		return fmt.Errorf("%w; list the bucket instead, or import it by --prefix: %w", errTooLarge, e)
+	case e.Reason == reasonTooLarge:
+		return fmt.Errorf("%w; import it through files, with --staging gs://BUCKET/PREFIX: %w", errTooLarge, e)
+	case e.Reason == reasonResources:
+		return fmt.Errorf("%w; list the bucket instead, or import it by --prefix: %w", errResources, e)
 	case e.Status == http.StatusForbidden && strings.Contains(e.Message, "bigquery.jobs.create"):
 		return fmt.Errorf("%w (--billing-project names another project to run the queries in)", err)
 	case e.Status == http.StatusNotFound && c.location == "":
@@ -252,7 +304,7 @@ func (c *bq) explain(err error) error {
 	return err
 }
 
-func requestID() string {
+func randomID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])

@@ -49,8 +49,8 @@ func TestRequests(t *testing.T) {
 	})
 	ctx := context.Background()
 
-	q, err := c.jobsQuery(ctx, &queryRequest{Query: "SELECT @a", ParameterMode: "NAMED", QueryParameters: []queryParameter{param("a", "STRING", "é<")},
-		MaximumBytesBilled: 5, Location: "EU", FormatOptions: formatOptions{UseInt64Timestamp: true}, MaxResults: 7, TimeoutMs: 10000, JobCreationMode: "JOB_CREATION_REQUIRED", RequestID: "id"})
+	q, err := c.jobsQuery(ctx, &queryRequest{querySettings: querySettings{Query: "SELECT @a", ParameterMode: "NAMED", QueryParameters: []queryParameter{param("a", "STRING", "é<")}, MaximumBytesBilled: 5},
+		Location: "EU", FormatOptions: formatOptions{UseInt64Timestamp: true}, MaxResults: 7, TimeoutMs: 10000, JobCreationMode: "JOB_CREATION_REQUIRED", RequestID: "id"})
 	if err != nil || q.JobComplete || q.JobReference != (jobReference{"example.com:p", "j", "EU"}) {
 		t.Fatalf("%+v, %v", q, err)
 	}

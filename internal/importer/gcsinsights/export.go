@@ -1,0 +1,165 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package gcsinsights
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/varveio/swath/internal/dataset"
+	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/gcsobject"
+	"github.com/varveio/swath/internal/importer/sorted"
+	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/source/gcs/client"
+	"github.com/varveio/swath/objfile"
+	"github.com/varveio/swath/objfile/remote"
+)
+
+const (
+	// cleanupTimeout bounds what is done after the import, or its
+	// interruption: to stop the export, and then to delete its files.
+	cleanupTimeout = 5 * time.Minute
+	deletes        = 32 // files deleted at once
+)
+
+// staging is a directory of the user's bucket, this import's alone, that
+// BigQuery exports the sorted rows to, as Parquet files whose names are in
+// the rows' order.
+type staging struct {
+	at    objfile.Location
+	store *remote.Destination // at it
+	list  *client.Client
+}
+
+// parseStaging is the location --staging names.
+func parseStaging(raw string) (objfile.Location, error) {
+	l, err := objfile.ParseLocation(raw)
+	if err == nil && (l.Scheme != "gs" || strings.Contains(l.Prefix, "*")) { // a * is BigQuery's wildcard
+		err = fmt.Errorf("%s: want gs://BUCKET[/PREFIX], without a *", registry.RedactPlace(raw))
+	}
+	return l, err
+}
+
+// openStaging makes up a directory's name under opt.Staging, and lists it:
+// a bucket that is not there, or not to be listed, fails before any query.
+func openStaging(ctx context.Context, opt *Options) (*staging, error) {
+	at, err := parseStaging(opt.Staging)
+	if err != nil {
+		return nil, err
+	}
+	at.Prefix += "swath-import-" + randomID() + "/"
+	// Where BigQuery writes, which is no emulator the environment names.
+	store := remote.Options{CredentialsFile: opt.CredentialsFile, Endpoint: client.DefaultEndpoint}
+	list := client.Config{CredentialsFile: opt.CredentialsFile}
+	if opt.storage != "" {
+		store = remote.Options{Endpoint: opt.storage, Emulator: true}
+		list = client.Config{Endpoint: opt.storage + "/storage/v1/", Anonymous: true}
+	}
+	s := &staging{at: at}
+	if s.store, err = remote.OpenDestination(ctx, at.String(), store); err != nil {
+		return nil, err
+	}
+	if s.list, err = client.New(ctx, list); err == nil {
+		_, err = s.objects(ctx)
+	}
+	if err != nil {
+		_ = s.store.Close()
+		return nil, fmt.Errorf("--staging: %w", err)
+	}
+	return s, nil
+}
+
+// objects are the directory's, by name.
+func (s *staging) objects(ctx context.Context) ([]client.Object, error) {
+	var out []client.Object
+	for in := (&client.ListInput{Bucket: s.at.Container, Prefix: s.at.Prefix}); ; {
+		p, err := s.list.List(ctx, in)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p.Items...)
+		if in.PageToken = p.NextPageToken; in.PageToken == "" {
+			return out, nil
+		}
+	}
+}
+
+// remove deletes the directory's objects.
+func (s *staging) remove(ctx context.Context) error {
+	objects, err := s.objects(ctx)
+	if err != nil {
+		return err
+	}
+	var g errgroup.Group // one that fails does not stop the others
+	g.SetLimit(deletes)
+	for _, o := range objects {
+		g.Go(func() error {
+			err := s.store.Writer().DeleteIf(ctx, strings.TrimPrefix(o.Name, s.at.Prefix), strconv.FormatInt(o.Generation, 10))
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		})
+	}
+	return g.Wait()
+}
+
+// unstage deletes the export's files, also when ctx has ended.
+func (im *job) unstage(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+	defer im.staging.store.Close()
+	err := im.staging.remove(ctx)
+	if err != nil {
+		im.rep.StagingLeft = true
+		err = fmt.Errorf("delete what is under %s, which swath could not: %w", im.rep.Staging, err)
+	}
+	return err
+}
+
+// exported is st with its rows written to files under dir.
+func exported(st statement, dir string) statement {
+	st.sql = "EXPORT DATA OPTIONS (uri = @staging, format = 'PARQUET', compression = 'ZSTD') AS\n" + st.sql
+	st.params = append(st.params, param("staging", "STRING", dir+"part-*.parquet"))
+	st.export = true
+	return st
+}
+
+// convertExport converts the files BigQuery exported into parts, as those of
+// an inventory report are.
+func (im *job) convertExport(ctx context.Context, enc *sorted.Encoder[Object], scratch string) ([]dataset.Part, error) {
+	s, n := im.staging, &im.rep.Counts
+	objects, err := s.objects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	files := gcsobject.Files{Bucket: im.opt.Bucket, Fields: selected(im.opt.AllVersions)[1:], Prefix: im.opt.Prefix, Versions: im.opt.AllVersions, Workers: im.opt.Workers, Log: im.opt.Log}
+	for _, o := range objects {
+		files.Files = append(files.Files, importer.File{Key: strings.TrimPrefix(o.Name, s.at.Prefix), Size: o.Size})
+	}
+	if files.From, err = importer.NewFetcher(strings.TrimSuffix(s.at.String(), "/"), s.store, files.Files, filepath.Join(scratch, "copies")); err != nil {
+		return nil, err
+	}
+	if n.RowsRead, err = files.ReadFooters(ctx); err != nil {
+		return nil, err
+	}
+	if err := im.unchanged(n.RowsRead); err != nil {
+		return nil, err
+	}
+	im.rep.Conversion = &sorted.Conversion{}
+	// The rows are in order from one file to the next: there is nothing to
+	// sort by range.
+	parts, kept, _, err := files.Convert(ctx, enc, sorted.ModeStream, nil, im.rep.Conversion)
+	n.RowsEmitted = kept
+	return parts, err
+}

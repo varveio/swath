@@ -361,9 +361,9 @@ func testColumnsRefused(t *testing.T, mode string) {
 		node parquet.Node // nil: no such column
 		want string
 	}{
-		gcsobject.TimeDeleted: {want: "no timeDeleted column, which the manifest declares"},
-		"bucket":              {want: "no bucket column, which the manifest declares"},
-		"etag":                {want: "no etag column, which the manifest declares"},
+		gcsobject.TimeDeleted: {want: "no timeDeleted column"},
+		"bucket":              {want: "no bucket column"},
+		"etag":                {want: "no etag column"},
 		"size":                {parquet.Optional(parquet.Decimal(2, 10, parquet.Int64Type)), "column size: type DECIMAL(10,2) is not an integer"},
 	} {
 		g := parquet.Group{}
