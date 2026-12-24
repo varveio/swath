@@ -92,6 +92,8 @@ type Report struct {
 	// there could not be deleted, or may yet be written.
 	Staging            string `json:"staging,omitempty"`
 	StagingLeft        bool   `json:"staging_left,omitempty"`
+	Files              int    `json:"files,omitempty"` // exported, as input_bytes
+	InputBytes         int64  `json:"input_bytes,omitempty"`
 	*sorted.Conversion        // of the export's files
 	importer.Result           // its stage_ms: until the rows were sorted
 }

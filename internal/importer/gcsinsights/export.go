@@ -152,6 +152,7 @@ func (im *job) convertExport(ctx context.Context, enc *sorted.Encoder[Object], s
 	if err != nil {
 		return nil, err
 	}
+	im.rep.Files, im.rep.InputBytes = len(list), files.Bytes
 	if n.RowsRead, err = files.ReadFooters(ctx, "name"); err != nil {
 		return nil, err
 	}

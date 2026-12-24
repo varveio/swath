@@ -114,6 +114,9 @@ func TestExport(t *testing.T) {
 			if c.ranged != (rep.ModeUsed == sorted.ModeRange) || c.ranged != strings.Contains(rep.Fallback, "at most 102 are merged") {
 				t.Errorf("conversion %+v", rep.Conversion)
 			}
+			if q := rep.Queries[1]; q.PagesRead != 0 || rep.Files != rep.Stream.Files || rep.InputBytes == 0 || want.Files != 0 {
+				t.Errorf("%d pages read, %d files of %d bytes", q.PagesRead, rep.Files, rep.InputBytes)
+			}
 			if s.Stopped() != 0 {
 				t.Errorf("%d jobs stopped", s.Stopped())
 			}

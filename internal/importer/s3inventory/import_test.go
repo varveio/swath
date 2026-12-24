@@ -1115,6 +1115,26 @@ func TestLocalNames(t *testing.T) {
 	}
 }
 
+// TestFileNamedTwice: files are found beside a local manifest by their keys'
+// last element: two of one are refused, also where the keys differ.
+func TestFileNamedTwice(t *testing.T) {
+	src := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1)}, []string{cur("b", 2)})
+	p := filepath.Join(src, "manifest.json")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"cfg/data/", "cfg/2/data/"} {
+		m := strings.Replace(string(b), "cfg/data/f001", dir+"f000", 1)
+		if err := os.WriteFile(p, []byte(m), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := load(context.Background(), src, "", nil); err == nil || !strings.Contains(err.Error(), "it names the data file f000.csv.gz twice") {
+			t.Errorf("%s: %v", dir, err)
+		}
+	}
+}
+
 // TestEmptyInventory: an empty bucket's report ("files": []) publishes an
 // empty dataset, valid in full and open to the public reader, in every
 // mode and without running duckdb; a manifest without a files list is

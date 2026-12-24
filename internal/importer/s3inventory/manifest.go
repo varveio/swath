@@ -249,19 +249,24 @@ func load(ctx context.Context, src, root string, bucket objfile.Opener) (*Invent
 	if err != nil {
 		return nil, err
 	}
-	dir := filepath.Dir(p)
+	dir, seen := filepath.Dir(p), map[string]bool{}
 	for i := range inv.Files {
-		base := filepath.Base(inv.Files[i].Key)
+		f := &inv.Files[i]
+		base := filepath.Base(f.Key)
 		tried := []string{filepath.Join(dir, "data", base), filepath.Join(dir, base), filepath.Join(dir, "..", "data", base)}
 		for _, c := range tried {
 			if fi, err := os.Stat(c); err == nil && fi.Mode().IsRegular() {
-				inv.Files[i].Path = c
+				f.Path = c
 				break
 			}
 		}
-		if inv.Files[i].Path == "" {
+		switch {
+		case f.Path == "":
 			return nil, fmt.Errorf("manifest %s: data file %s not found (looked at %s)", p, base, strings.Join(tried, ", "))
+		case seen[f.Path]: // in place of another, whose rows would be missed
+			return nil, fmt.Errorf("manifest %s: it names the data file %s twice", p, base)
 		}
+		seen[f.Path] = true
 	}
 	return inv, nil
 }
