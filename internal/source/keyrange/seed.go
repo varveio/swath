@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/objhttp"
 )
 
 const (
@@ -76,6 +77,11 @@ type seedChain struct {
 	// lists objects the tiles list anyway, and finds no cut (the red team's
 	// flat leaves spent 4 to 6 waves for none).
 	flat bool
+	// refused: the store denied a folder below the scope (a bucket policy may
+	// allow listing the bucket and deny one prefix). A cut is advice, as a
+	// structure probe is: the chain ends with what it found, and the tiles,
+	// which list under the scope's prefix, list the folder's keys or fail.
+	refused bool
 }
 
 // seedBudget is what the seed has spent: every logical request, the
@@ -145,7 +151,7 @@ func (p *Engine[P]) expandSeed(ctx context.Context, e source.Emitter[Range, P]) 
 	var cuts []string
 	var top seedChain
 	var stop seedStop
-	unsafe, levels, flat := 0, 0, 0
+	unsafe, levels, flat, refused := 0, 0, 0, 0
 	firstKeys, discarded := 0, false
 	var perLevel [seedLevels + 1]int64
 	// publish reports what the seed spent and why it stopped, on every
@@ -163,6 +169,7 @@ func (p *Engine[P]) expandSeed(ctx context.Context, e source.Emitter[Range, P]) 
 		p.c.Inc(seedStopBy[stop])
 		p.c.Add(cSeedUnsafe, int64(unsafe))
 		p.c.Add(cSeedFlatChains, int64(flat))
+		p.c.Add(cSeedRefused, int64(refused))
 		p.c.Set(cSeedFirstPageKeys, int64(firstKeys))
 		if discarded {
 			p.c.Set(cSeedFirstPageDiscarded, 1)
@@ -220,6 +227,9 @@ func (p *Engine[P]) expandSeed(ctx context.Context, e source.Emitter[Range, P]) 
 			if c.flat && c.truncated {
 				flat++
 				flatCut = true
+			}
+			if c.refused {
+				refused++ // here, not in seedLevel: a level listed again is counted once
 			}
 			for _, k := range c.prefixes {
 				switch {
@@ -476,7 +486,7 @@ func (p *Engine[P]) seedLevel(ctx context.Context, nodes []seedNode, b *seedBudg
 	for range seedPages {
 		var active []*seedChain
 		for _, c := range chains {
-			if c.truncated && !c.flat {
+			if c.truncated && !c.flat && !c.refused {
 				active = append(active, c)
 			}
 		}
@@ -508,10 +518,16 @@ func (p *Engine[P]) seedLevel(ctx context.Context, nodes []seedNode, b *seedBudg
 }
 
 // seedPage lists the next page of c's chain; follow charges each empty
-// continuing page list follows.
+// continuing page list follows. A folder below the scope the store denies
+// ends its chain (seedChain.refused); the scope itself denied is the run's
+// failure, as is any other error.
 func (p *Engine[P]) seedPage(ctx context.Context, c *seedChain, follow func() bool) error {
 	out, err := p.listFollowing(ctx, c.q, follow)
 	if err != nil {
+		if c.q.Prefix != p.opt.Prefix && objhttp.Normalize(err).Class == objhttp.ClassAccessDenied {
+			c.refused = true
+			return nil
+		}
 		return err
 	}
 	if out.Truncated && out.Token == "" {
