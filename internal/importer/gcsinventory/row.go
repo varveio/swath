@@ -71,13 +71,13 @@ func (im *job) open(path, key string, n *tally) (sorted.File[Object], error) {
 		}
 		lacks := must &^ e.has
 		switch {
-		case e.err != nil:
-			return nil, e.err
 		case string(e.bucket) != im.inv.bucket:
 			return nil, refuse("of bucket %q, not the report's, %q", e.bucket, im.inv.bucket)
 		case e.has&deleted != 0:
 			n.noncurrent.Add(1)
 			return nil, nil
+		case e.err != nil:
+			return nil, e.err
 		case lacks != 0:
 			return nil, refuse("no %s", fields[bits.TrailingZeros64(lacks)].Name)
 		case o.Data.Size < 0:

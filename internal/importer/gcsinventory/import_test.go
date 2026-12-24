@@ -47,6 +47,7 @@ func shards() [][]inventorytest.Row {
 	full.RetentionExpirationTime = new(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
 	old := inventorytest.Object("logs/hello", 60)
 	old.TimeDeleted = new(time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC))
+	old.Size = new(uint64(1 << 63)) // left out, whatever it holds
 	bare := inventorytest.Row{Bucket: new("logs"), Name: new("b"), Size: new(uint64(0)), Generation: new(int64(30)), Updated: new(time.UnixMicro(1))}
 	return [][]inventorytest.Row{
 		{inventorytest.Object("a", 10), inventorytest.Object(emoji, 40), full},
@@ -335,17 +336,27 @@ func testKeyColumn(t *testing.T, mode string) {
 	importertest.SameRows(t, importertest.Scan(t, dir, nil), []string{"a"})
 }
 
-// TestMissingColumn: a shard without a column the manifest declares is
-// refused, also one of no rows: without timeDeleted a noncurrent generation
-// would pass as live.
-func TestMissingColumn(t *testing.T) {
-	for _, field := range []string{gcsobject.TimeDeleted, "bucket", "etag"} {
-		full := parquet.SchemaOf(inventorytest.Row{})
+// TestColumnsRefused: a shard without a column the manifest declares, or with
+// one of another type than the first shard's, is refused, also one of no
+// rows: without timeDeleted a noncurrent generation would pass as live.
+func TestColumnsRefused(t *testing.T) { eachMode(t, testColumnsRefused) }
+
+func testColumnsRefused(t *testing.T, mode string) {
+	for field, c := range map[string]struct {
+		node parquet.Node // nil: no such column
+		want string
+	}{
+		gcsobject.TimeDeleted: {want: "no timeDeleted column, which the manifest declares"},
+		"bucket":              {want: "no bucket column, which the manifest declares"},
+		"etag":                {want: "no etag column, which the manifest declares"},
+		"size":                {parquet.Optional(parquet.Decimal(2, 10, parquet.Int64Type)), "column size: type DECIMAL(10,2) is not an integer"},
+	} {
 		g := parquet.Group{}
-		for _, f := range full.Fields() {
-			if f.Name() != field {
-				g[f.Name()] = f
-			}
+		for _, f := range parquet.SchemaOf(inventorytest.Row{}).Fields() {
+			g[f.Name()] = f
+		}
+		if delete(g, field); c.node != nil {
+			g[field] = c.node
 		}
 		var b bytes.Buffer
 		if err := parquet.NewWriter(&b, parquet.NewSchema("report", g)).Close(); err != nil {
@@ -353,9 +364,9 @@ func TestMissingColumn(t *testing.T) {
 		}
 		files := inventorytest.Report(t, nil, shards()[1], nil)
 		files[inventorytest.Dir+"6b1f_2026-12-01T01:51_1.parquet"] = b.Bytes()
-		dir, _, err := run(t, inventorytest.Local(t, files), Options{})
-		if err == nil || !strings.Contains(err.Error(), "no "+field+" column, which the manifest declares") || dataset.Committed(dir) {
-			t.Errorf("without %s: %v", field, err)
+		dir, _, err := run(t, inventorytest.Local(t, files), Options{mode: mode})
+		if err == nil || !strings.Contains(err.Error(), c.want) || dataset.Committed(dir) {
+			t.Errorf("%s: %v, want %q", field, err, c.want)
 		}
 	}
 }

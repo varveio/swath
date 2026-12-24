@@ -264,6 +264,13 @@ func (im *job) source(ctx context.Context, scratch string, n *tally) (src sorted
 	}
 	for i, f := range im.inv.shards {
 		paths[i] = f.Path
+		// duckdb casts a shard's columns to the first's types: each is
+		// checked as it is.
+		rd, err := im.open(f.Path, "name", &tally{})
+		if err != nil {
+			return src, err
+		}
+		_ = rd.Close()
 	}
 	// DuckDB would read a column, bucket among them, from a NAME=VALUE
 	// directory on a file's path.
