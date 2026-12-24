@@ -53,7 +53,9 @@ type Published struct {
 	Cuts         string `json:"cuts_file"` // written, or why not
 	// OrphansLeft is the uploads not in the dataset that could not be deleted.
 	OrphansLeft int64 `json:"orphans_left,omitempty"`
-	PublishMs   int64 `json:"-"` // the kind's Timings have it
+	// OrphansUnproven is the uploads started with no creation recorded, left alone.
+	OrphansUnproven int64 `json:"orphans_unproven,omitempty"`
+	PublishMs       int64 `json:"-"` // the kind's Timings have it
 }
 
 // Meta is the manifest's description of a dataset made from a store's own
@@ -311,7 +313,8 @@ func toBucket(ctx context.Context, d Destination, produce Produce) (pub Publishe
 		if l, err := dataset.ReadAllocations(root); err == nil {
 			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalize)
 			defer cancel()
-			pub.OrphansLeft = dataset.DeleteOwned(cctx, rem, l, keep).Failed
+			st := dataset.DeleteOwned(cctx, rem, l, keep)
+			pub.OrphansLeft, pub.OrphansUnproven = st.Failed, st.Unproven
 		}
 	}()
 	id := randomID()
