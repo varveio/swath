@@ -217,6 +217,28 @@ func TestConnectionRefused(t *testing.T) {
 	}
 }
 
+// TestConnectionRefusedCanceled: a call whose context has ended returns
+// canceled and runs nothing, also with a Connection a listing refuses, as
+// with a refused flag: cancellation comes before the options.
+func TestConnectionRefusedCanceled(t *testing.T) {
+	s3test.NoCredentials(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for name, opts := range map[string]ListOptions{
+		"a refused Connection": {Source: "s3://b", Workers: 2, Connection: &live.Options{MaxRequests: 4}},
+		"a refused flag":       {Source: "s3://b", Workers: -1},
+	} {
+		opts.Output = filepath.Join(t.TempDir(), "ds")
+		r, err := List(ctx, opts)
+		if r.Status != ListCanceled || !errors.Is(err, context.Canceled) || errors.Is(err, ErrUsage) {
+			t.Errorf("%s: %+v, %v", name, r, err)
+		}
+		if _, err := List(context.Background(), opts); !errors.Is(err, ErrUsage) {
+			t.Errorf("%s, not canceled: %v", name, err)
+		}
+	}
+}
+
 // TestConnectionSameStore: one connection value given to source.Open and
 // to a listing reaches the same store with the same requests' addressing
 // and requester-pays header, whatever the environment says of FIPS, and

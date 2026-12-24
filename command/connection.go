@@ -14,9 +14,6 @@ import (
 	live "github.com/varveio/swath/source"
 )
 
-// usageExit is the exit code of a run refused for its options.
-const usageExit = 2
-
 // connectionArgs is opts.Connection as swath list's arguments, for the
 // scheme of opts.Source: every option source.Open reads for that scheme,
 // and each default the command takes from elsewhere given explicitly, so

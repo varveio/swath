@@ -306,7 +306,7 @@ func List(ctx context.Context, opts ListOptions) (ListResult, error) {
 
 	connection, err := connectionArgs(ctx, &opts)
 	if err != nil {
-		return listResult(command.ListEnd{Err: err, Class: inventory.ClassUsage, ExitCode: usageExit}, false)
+		return listResult(command.Refused(ctx, err), false)
 	}
 
 	stdout, stderr := listWriters(opts.Stdout, opts.Stderr)
