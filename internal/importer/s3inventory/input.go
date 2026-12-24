@@ -54,7 +54,7 @@ func (im *job) openORC(ctx context.Context, i int) (sorted.Input[Object], error)
 	if err != nil {
 		return nil, err
 	}
-	name := fmt.Sprintf("orc-%06d-%d", i, im.seq.Add(1))
+	name := fmt.Sprintf("orc-%06d", i)
 	out := filepath.Join(im.scratch, name+".parquet")
 	// Its own spill directory: the workers transcode at once, and duckdb
 	// before 2.0 corrupts the spill files of another process in its

@@ -51,7 +51,10 @@ func (im *job) open(path, key string, n *tally) (sorted.File[Object], error) {
 			return func(e *entry, v parquet.Value, _ *sorted.Arena) error { e.bucket = v.ByteArray(); return nil }, err
 		}
 		i := slices.IndexFunc(fields, func(f gcsobject.Field) bool {
-			return leaf.Path[0] == f.Name && f.Name != "name" || leaf.Path[0] == key && f.Name == "name"
+			if f.Name == "name" {
+				return leaf.Path[0] == key
+			}
+			return leaf.Path[0] == f.Name
 		})
 		if i < 0 {
 			return nil, nil

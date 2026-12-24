@@ -299,8 +299,8 @@ func TestManifestRefused(t *testing.T) {
 	})
 }
 
-// TestUnsortedShard: a shard that is not sorted is read again and put in
-// order, its rows counted once.
+// TestUnsortedShard: shards that are not sorted are read again and put in
+// order, their rows counted once.
 func TestUnsortedShard(t *testing.T) {
 	s := shards()
 	slices.Reverse(s[1])
@@ -309,7 +309,7 @@ func TestUnsortedShard(t *testing.T) {
 		t.Fatal(err)
 	}
 	importertest.SameRows(t, importertest.Scan(t, dir, nil), []string{"a", privateUse, emoji, "b", "logs/hello"})
-	if want := (Counts{RowsRead: 6, NoncurrentSkipped: 1, RowsEmitted: 5}); rep.Counts != want || rep.Stream.SortedInMemory != 1 {
+	if want := (Counts{RowsRead: 6, NoncurrentSkipped: 1, RowsEmitted: 5}); rep.Counts != want || rep.Stream.SortedInMemory != 2 {
 		t.Errorf("%+v, stream %+v", rep.Counts, rep.Stream)
 	}
 }
@@ -368,6 +368,29 @@ func testColumnsRefused(t *testing.T, mode string) {
 		if err == nil || !strings.Contains(err.Error(), c.want) || dataset.Committed(dir) {
 			t.Errorf("%s: %v, want %q", field, err, c.want)
 		}
+	}
+}
+
+// TestNegativeSize: no report's own type has one; a signed column can.
+func TestNegativeSize(t *testing.T) { eachMode(t, testNegativeSize) }
+
+func testNegativeSize(t *testing.T, mode string) {
+	g := parquet.Group{}
+	for _, f := range parquet.SchemaOf(inventorytest.Row{}).Fields() {
+		g[f.Name()] = f
+	}
+	g["size"] = parquet.Optional(parquet.Int(64))
+	var b bytes.Buffer
+	w := parquet.NewWriter(&b, parquet.NewSchema("report", g))
+	at := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+	if err := errors.Join(w.Write(map[string]any{"bucket": "logs", "name": "bad", "size": int64(-1), "generation": int64(1), "updated": at}), w.Close()); err != nil {
+		t.Fatal(err)
+	}
+	files := inventorytest.Report(t, nil, shards()[1][:1])
+	files[inventorytest.Dir+"6b1f_2026-12-01T01:51_0.parquet"] = b.Bytes()
+	dir, _, err := run(t, inventorytest.Local(t, files), Options{mode: mode})
+	if err == nil || !strings.Contains(err.Error(), `object "bad": size -1`) || dataset.Committed(dir) {
+		t.Error(err)
 	}
 }
 

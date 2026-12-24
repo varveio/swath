@@ -30,8 +30,8 @@ func (im *job) source(ctx context.Context) (src sorted.Source[Object], err error
 		if im.inv.Format != FormatParquet {
 			continue
 		}
-		// duckdb casts a file's columns to the first's types: each is
-		// checked as it is.
+		// duckdb would find one type for them all: each file's columns are
+		// checked as they are.
 		rd, err := openParquet(f.Path, &im.rules, &im.inv.present)
 		if err != nil {
 			return src, err

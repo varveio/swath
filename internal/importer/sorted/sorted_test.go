@@ -14,9 +14,7 @@ import (
 // TestRunRows: a run whose parts do not hold every row handed on is refused,
 // and removed.
 func TestRunRows(t *testing.T) {
-	e := &Encoder[from]{Work: t.TempDir(), Schema: &fromSchema, PartSize: 1 << 20, Order: func(emit func([]row) error) Order[from] {
-		return Order[from]{Add: emit, Flush: func() error { return nil }}
-	}}
+	e := newEncoder(t)
 	for lost := range int64(2) {
 		k, err := e.newSink(t.Context(), 1)
 		if err != nil {

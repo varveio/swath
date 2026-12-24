@@ -82,7 +82,8 @@ type Run struct {
 	Dir      string
 	Min, Max string
 
-	files []int // the files the stream path read it from
+	files    []int // the files the stream path read it from
+	inMemory bool  // their rows sorted in memory
 }
 
 // SortByKey orders runs by their first keys.

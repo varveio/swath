@@ -24,7 +24,7 @@ func openParquet(path string, r *rules, declared *[nFields]bool) (sorted.File[Ob
 	var seen [nFields]bool
 	rd, err := sorted.OpenParquet(path, func(leaf parquet.LeafColumn) (sorted.Setter[entry], error) {
 		f := fieldOf(leaf.Path[0])
-		if f < 0 {
+		if f < 0 || declared != nil && !declared[f] {
 			return nil, nil
 		}
 		if seen[f] {
@@ -32,13 +32,12 @@ func openParquet(path string, r *rules, declared *[nFields]bool) (sorted.File[Ob
 		}
 		seen[f] = true
 		num, err := sorted.Int64s(leaf.Node.Type(), fields[f].kind, declared == nil)
-		if err != nil || declared != nil && !declared[f] {
+		if err != nil {
 			return nil, err
 		}
 		return func(e *entry, v parquet.Value, ar *sorted.Arena) error { return e.set(f, num, v, ar) }, nil
 	}, func(e *entry) (*Row, error) {
-		has := func(f int) bool { return seen[f] && (declared == nil || declared[f]) }
-		e.hasLatestCol, e.hasMarkerCol = has(fIsLatest), has(fIsDeleteMarker)
+		e.hasLatestCol, e.hasMarkerCol = seen[fIsLatest], seen[fIsDeleteMarker]
 		if keep, err := r.apply(e); err != nil || !keep {
 			return nil, err
 		}

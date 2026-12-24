@@ -31,6 +31,22 @@ var fromSchema = schema.Schema[from]{
 	Heap:    func(*from) int64 { return 0 },
 }
 
+// newEncoder is an encoder of rows in key order, a key's as they come.
+func newEncoder(t *testing.T) *Encoder[from] {
+	return &Encoder[from]{Work: t.TempDir(), Schema: &fromSchema, PartSize: 1 << 20, Order: func(emit func([]row) error) Order[from] {
+		last := ""
+		return Order[from]{Flush: func() error { return nil }, Add: func(rows []row) error {
+			for _, r := range rows {
+				if r.Key < last {
+					return &importer.OrderError{Prev: last, Key: r.Key}
+				}
+				last = r.Key
+			}
+			return emit(rows)
+		}}
+	}}
+}
+
 // input is a file of the keys given, a batch each; "" is a batch of which
 // no row is kept, "!" a failure to read, and "@" to close.
 type input struct {
@@ -84,8 +100,8 @@ func TestStream(t *testing.T) {
 		"spans that are wrong":      {files: []string{"a c", "b d", "e g", "f h"}, spans: []string{"ac", "bd", "ee", "ff"}, want: "a:0 b:1 c:0 d:1 | e:2 f:3 g:2 h:3", stats: StreamStats{Files: 4, Runs: 2, Clusters: 2, MergedRuns: 4, FooterOverlaps: 2}},
 		"spans wider than kept":     {files: []string{" a ", "  b", " "}, spans: []string{"az", "az", "az"}, want: "a:0 b:1", stats: StreamStats{Files: 3, Runs: 1, Clusters: 1, MergedRuns: 3, FooterOverlaps: 3}},
 		"one not sorted":            {files: []string{"b a", "c"}, want: "a:0 b:0 | c:1", stats: StreamStats{Files: 2, Runs: 2, SortedInMemory: 1, FooterOverlaps: unread}},
-		"one of several, unsorted":  {files: []string{"a e", "d b", "c f"}, spans: []string{"ae", "bd", "cf"}, want: "a:0 b:1 c:2 d:1 e:0 f:2", stats: StreamStats{Files: 3, Runs: 1, SortedInMemory: 1, Clusters: 1, MergedRuns: 3, FooterOverlaps: 3}},
-		"two not sorted, not known": {files: []string{"e a", "d b", "c f"}, want: "a:0 b:1 c:2 d:1 e:0 f:2", stats: StreamStats{Files: 3, Runs: 1, SortedInMemory: 2, Clusters: 1, MergedRuns: 3, FooterOverlaps: unread}},
+		"one of several, unsorted":  {files: []string{"a e", "d b", "c f"}, spans: []string{"ae", "bd", "cf"}, want: "a:0 b:1 c:2 d:1 e:0 f:2", stats: StreamStats{Files: 3, Runs: 1, SortedInMemory: 3, Clusters: 1, MergedRuns: 3, FooterOverlaps: 3}},
+		"two not sorted, not known": {files: []string{"e a", "d b", "c f"}, want: "a:0 b:1 c:2 d:1 e:0 f:2", stats: StreamStats{Files: 3, Runs: 1, SortedInMemory: 3, Clusters: 1, MergedRuns: 3, FooterOverlaps: unread}},
 		"too many":                  {files: many, err: "103 files overlap one another (at most 102 are merged)"},
 		"too many, known":           {files: many, spans: wide, err: "statistics show 103 files overlapping", stats: StreamStats{Files: 103, FooterOverlaps: 103}},
 		"all not sorted":            {files: []string{"b a", "d c", "f e", "h g"}, spans: []string{"ah", "ah", "ah", "ah"}, want: "a:0 b:0 c:1 d:1 e:2 f:2 g:3 h:3", stats: StreamStats{Files: 4, Runs: 1, SortedInMemory: 4, Clusters: 1, MergedRuns: 4, FooterOverlaps: 4}},
@@ -99,7 +115,7 @@ func TestStream(t *testing.T) {
 				if open.Add(1) > maxMerge {
 					t.Error("too many files open")
 				}
-				if times[i].Add(1) > 3 { // once, for the others' order, and in order
+				if times[i].Add(1) > 4 { // merged, then sorted; alone, then with those it overlaps
 					t.Errorf("file %d read %d times", i, times[i].Load())
 				}
 				return &input{file: i, keys: strings.Split(c.files[i], " "), open: &open}, nil
@@ -110,9 +126,7 @@ func TestStream(t *testing.T) {
 			if c.spans != nil {
 				files.Span = func(i int) (lo, hi string, ok bool) { return c.spans[i][:1], c.spans[i][1:], true }
 			}
-			e := &Encoder[from]{Work: t.TempDir(), Schema: &fromSchema, PartSize: 1 << 20, Order: func(emit func([]row) error) Order[from] {
-				return Order[from]{Add: emit, Flush: func() error { return nil }}
-			}}
+			e := newEncoder(t)
 			runs, st, err := e.byStream(context.Background(), files)
 			if n := open.Load(); n != 0 {
 				t.Errorf("%d files left open", n)
@@ -195,9 +209,7 @@ func TestStreamCanceled(t *testing.T) {
 			open.Add(1)
 			return &canceling{input{open: &open}, cancel, cause, &reads}, nil
 		}, Span: func(int) (lo, hi string, ok bool) { return "a", "b", true }}
-		e := &Encoder[from]{Work: t.TempDir(), Schema: &fromSchema, PartSize: 1 << 20, Order: func(emit func([]row) error) Order[from] {
-			return Order[from]{Add: emit, Flush: func() error { return nil }}
-		}}
+		e := newEncoder(t)
 		if _, _, err := e.byStream(ctx, files); !errors.Is(err, cause) || open.Load() != 0 || reads.Load() > int64(n) {
 			t.Errorf("%d files: %v, %d open, read %d times; want %v", n, err, open.Load(), reads.Load(), cause)
 		}
@@ -220,6 +232,37 @@ func (c *canceling) Read() ([]row, error) {
 	}
 	return nil, nil
 }
+
+// TestSortBounded: rows out of order past what is sorted in memory end the
+// stream path.
+func TestSortBounded(t *testing.T) {
+	files := Files[from]{Names: []string{"f0"}, Workers: 1, Open: func(context.Context, int) (Input[from], error) {
+		return &descending{rows: make([]row, 1<<20)}, nil
+	}}
+	_, _, err := newEncoder(t).byStream(t.Context(), files)
+	var fb *importer.FallbackError
+	if !errors.As(err, &fb) || !strings.Contains(fb.Reason, "f0: rows out of order") {
+		t.Error(err)
+	}
+}
+
+// descending is an endless file of the batches b, a, a...
+type descending struct {
+	rows []row
+	read bool
+}
+
+func (d *descending) Read() ([]row, error) {
+	for i := range d.rows {
+		d.rows[i].Key = "a"
+	}
+	if !d.read {
+		d.rows[0].Key, d.read = "b", true
+	}
+	return d.rows, nil
+}
+
+func (d *descending) Close() error { return nil }
 
 // TestOverlapping: runs sorted by first key group where one starts at or
 // before the furthest last key before it (touching included, a long run

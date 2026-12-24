@@ -161,18 +161,18 @@ func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Par
 	}
 	t := time.Now()
 	defer func() { rep.Timings.ConvertMs = time.Since(t).Milliseconds() }()
-	footers, err := im.footers()
+	footers, err := im.footers(ctx)
 	if err != nil {
 		return nil, dataset.Meta{}, err
 	}
 	sch, extra := gcsobject.NewSchema(false, inv.fields)
 	rep.ExtraColumns = extra
 	enc := &sorted.Encoder[Object]{Work: work, Schema: sch, PartSize: im.opt.PartSize, Order: gcsobject.Checked}
-	counts := make([]*tally, len(inv.shards)) // of each shard's last reading
+	counts := make([]tally, len(inv.shards)) // of each shard's last reading
 	files := sorted.Files[Object]{
 		Open: func(_ context.Context, i int) (sorted.Input[Object], error) {
-			counts[i] = &tally{}
-			return im.open(inv.shards[i].Path, "name", counts[i])
+			counts[i] = tally{}
+			return im.open(inv.shards[i].Path, "name", &counts[i])
 		},
 		Span:    func(i int) (lo, hi string, ok bool) { return footers[i].Min, footers[i].Max, footers[i].Known },
 		Workers: im.opt.Workers,
@@ -182,8 +182,8 @@ func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Par
 		files.Names = append(files.Names, f.Key)
 	}
 	parts, err := enc.Convert(ctx, cmp.Or(im.opt.mode, sorted.ModeAuto), files, func(ctx context.Context) (sorted.Source[Object], error) {
-		counts = []*tally{{}} // of the rows sorted, in place of the shards'
-		return im.source(ctx, scratch, counts[0])
+		counts = make([]tally, 1) // of the rows sorted, in place of the shards'
+		return im.source(ctx, scratch, &counts[0])
 	}, &rep.Conversion)
 	if err != nil {
 		return nil, dataset.Meta{}, err
@@ -204,10 +204,13 @@ func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Par
 
 // footers reads the shards' footers, refusing a report without as many rows
 // as its manifest says.
-func (im *job) footers() ([]sorted.Footer, error) {
+func (im *job) footers(ctx context.Context) ([]sorted.Footer, error) {
 	out := make([]sorted.Footer, len(im.inv.shards))
 	n := &im.rep.Counts.RowsRead
 	for i, f := range im.inv.shards {
+		if ctx.Err() != nil {
+			return nil, context.Cause(ctx)
+		}
 		var err error
 		if out[i], err = sorted.ReadFooter(f.Path, "name"); err != nil {
 			return nil, err
@@ -222,11 +225,11 @@ func (im *job) footers() ([]sorted.Footer, error) {
 
 // account reports the rows counted as they were read, which must be the
 // dataset's and, without a prefix, all the report's.
-func (im *job) account(counts []*tally, parts []dataset.Part) error {
+func (im *job) account(counts []tally, parts []dataset.Part) error {
 	c := &im.rep.Counts
-	for _, t := range counts {
-		c.RowsEmitted += t.kept.Load()
-		c.NoncurrentSkipped += t.noncurrent.Load()
+	for i := range counts {
+		c.RowsEmitted += counts[i].kept.Load()
+		c.NoncurrentSkipped += counts[i].noncurrent.Load()
 	}
 	var written int64
 	for _, p := range parts {
@@ -256,17 +259,17 @@ func (im *job) source(ctx context.Context, scratch string, n *tally) (src sorted
 	}
 	for i, f := range im.inv.shards {
 		paths[i] = f.Path
-		// duckdb casts a shard's columns to the first's types: each is
-		// checked as it is.
+		// duckdb would find one type for them all: each shard's columns are
+		// checked as they are.
 		rd, err := im.open(f.Path, "name", &tally{})
 		if err != nil {
 			return src, err
 		}
 		_ = rd.Close()
 	}
-	// DuckDB would read a column, bucket among them, from a NAME=VALUE
-	// directory on a file's path.
-	sel := "SELECT " + strings.Join(exprs, ", ") + " FROM read_parquet(" + importer.List(paths) + ", hive_partitioning=false)"
+	// DuckDB would cast every shard's columns to the first one's types, and
+	// read a column, bucket among them, from a NAME=VALUE directory on a path.
+	sel := "SELECT " + strings.Join(exprs, ", ") + " FROM read_parquet(" + importer.List(paths) + ", hive_partitioning=false, union_by_name=true)"
 	if p := im.opt.Prefix; p != "" {
 		sel += " WHERE coalesce(name, '') = '' OR " + importer.UnderPrefix("name", p)
 	}

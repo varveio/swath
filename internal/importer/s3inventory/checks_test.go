@@ -270,8 +270,9 @@ func writeParquetVersions[T any](t *testing.T, rows ...T) string {
 }
 
 // TestParquetColumnsChecked: every file's own columns are read, in every
-// mode: one of another type than the first file's is refused, not cast to
-// it, and a NAME=VALUE directory on their path is no column.
+// mode: one of a wider type than the first file's is read as it is, one that
+// is no integer refused, not cast to one; a column the manifest does not
+// have, or a NAME=VALUE directory on the path, is not read.
 func TestParquetColumnsChecked(t *testing.T) {
 	for _, mode := range sorted.Modes {
 		dir := filepath.Join(t.TempDir(), "bucket=other")
@@ -284,18 +285,31 @@ func TestParquetColumnsChecked(t *testing.T) {
 		if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"a", "b"}) {
 			t.Errorf("%s: keys %q", mode, got)
 		}
-		g := parquet.Group{}
-		for _, f := range parquet.SchemaOf(pqEntry{}).Fields() {
-			g[f.Name()] = f
+		write := func(name string, size parquet.Node, row map[string]any) {
+			t.Helper()
+			g := parquet.Group{"replication_status": parquet.Optional(parquet.Int(32))}
+			for _, f := range parquet.SchemaOf(pqEntry{}).Fields() {
+				g[f.Name()] = f
+			}
+			g["size"] = parquet.Optional(size)
+			var b bytes.Buffer
+			w := parquet.NewWriter(&b, parquet.NewSchema("inventory", g))
+			if err := errors.Join(w.Write(row), w.Close()); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "data", name), b.Bytes(), 0o644); err != nil {
+				t.Fatal(err)
+			}
 		}
-		g["size"] = parquet.Optional(parquet.Decimal(2, 10, parquet.Int64Type))
-		var b bytes.Buffer
-		if err := parquet.NewWriter(&b, parquet.NewSchema("inventory", g)).Close(); err != nil {
-			t.Fatal(err)
+		write("f000.parquet", parquet.Int(32), map[string]any{"bucket": testBucket, "key": "a", "size": int32(1), "replication_status": int32(5)})
+		write("f001.parquet", parquet.Int(64), map[string]any{"bucket": testBucket, "key": "b", "size": int64(3_000_000_000), "replication_status": int32(5)})
+		if out, _, err = importInto(t, src, o); err != nil {
+			t.Fatalf("%s: %v", mode, err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "data", "f001.parquet"), b.Bytes(), 0o644); err != nil {
-			t.Fatal(err)
+		if rows := scan(t, out, "size"); len(rows) != 2 || rows[0].values["size"].Int64() != 1 || rows[1].values["size"].Int64() != 3_000_000_000 {
+			t.Errorf("%s: %v", mode, rows)
 		}
+		write("f001.parquet", parquet.Decimal(2, 10, parquet.Int64Type), map[string]any{"bucket": testBucket, "key": "b", "size": int64(150)})
 		if out, _, err = importInto(t, src, o); err == nil || !strings.Contains(err.Error(), "column size: type DECIMAL(10,2) is not an integer") || dataset.Committed(out) {
 			t.Errorf("%s: %v, want the second file's size refused", mode, err)
 		}

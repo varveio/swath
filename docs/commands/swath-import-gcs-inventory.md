@@ -49,11 +49,14 @@ the bucket the report is of.
 ## Ordering
 
 Each shard is in key order and holds up to about a million rows, with names from the whole bucket. The import merges
-the shards as it reads them, checking the order of every row; a shard out of order is sorted in memory. It merges up
-to 102 shards whose names overlap, about 100 million objects, and sorts up to 5 million rows of them in memory. A
-report past either is sorted in key ranges by the `duckdb` command line (`--duckdb`, 1.5 or later), which spills to
-`--scratch`. No other import of a report needs `duckdb`. The `--report` file says which way was taken (`mode_used`,
-`stream` or `range`) and why (`fallback_reason`).
+the shards as it reads them and checks the order of every row. Two kinds of report need the `duckdb` command line
+(`--duckdb`, 1.5 or later), which sorts them in key ranges and spills to `--scratch`:
+
+- one with more than 102 shards that overlap, which is about 100 million objects;
+- one with a shard out of order, unless the shards it is merged with hold 5 million rows or fewer. Those are sorted in
+  memory.
+
+The `--report` file says which way was taken (`mode_used`, `stream` or `range`) and why (`fallback_reason`).
 
 ## What the dataset holds
 

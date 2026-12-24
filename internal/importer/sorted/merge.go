@@ -9,12 +9,12 @@ import (
 	"errors"
 	"io"
 
-	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/schema"
 )
 
 // merge reads inputs that are each sorted by key as one that is; a key's
-// rows come input by input, for the kind's Order to arrange.
+// rows come input by input, for the kind's Order to arrange. An input that is
+// not sorted makes one that is not.
 type merge[P any] struct {
 	in   []Input[P]
 	h    mergeHeap[P]
@@ -104,34 +104,9 @@ func (h *mergeHeap[P]) Push(x any)   { *h = append(*h, x.(*cursor[P])) }
 func (h *mergeHeap[P]) Pop() any {
 	old := *h
 	x := old[len(old)-1]
+	old[len(old)-1] = nil
 	*h = old[:len(old)-1]
 	return x
-}
-
-// checked is a file whose keys must not descend.
-type checked[P any] struct {
-	Input[P]
-	file int
-	last string
-}
-
-// descent is file's rows not sorted by key.
-type descent struct {
-	file int
-	err  *importer.OrderError
-}
-
-func (d *descent) Error() string { return d.err.Error() }
-
-func (c *checked[P]) Read() ([]schema.Row[P], error) {
-	rows, err := c.Input.Read()
-	for i := range rows {
-		if rows[i].Key < c.last {
-			return nil, &descent{c.file, &importer.OrderError{Prev: c.last, Key: rows[i].Key}}
-		}
-		c.last = rows[i].Key
-	}
-	return rows, err
 }
 
 // ahead reads an input on a goroutine of its own, so that files merged are
@@ -201,5 +176,3 @@ func (r *rowsReader[P]) Read() ([]schema.Row[P], error) {
 	r.rows = r.rows[n:]
 	return out, nil
 }
-
-func (r *rowsReader[P]) Close() error { return nil }

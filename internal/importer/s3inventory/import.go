@@ -21,7 +21,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/varveio/swath/internal/dataset"
@@ -88,7 +87,6 @@ type job struct {
 	scratch string // staged, spooled and temporary files
 	duck    *importer.Duck
 	duckMu  sync.Mutex
-	seq     atomic.Int64
 	rep     *Report
 }
 
