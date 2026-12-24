@@ -16,7 +16,7 @@ import (
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/gcsobject"
 	"github.com/varveio/swath/internal/registry"
-	"github.com/varveio/swath/objfile/remote"
+	"github.com/varveio/swath/objfile"
 )
 
 const scheme = "gs://"
@@ -95,12 +95,12 @@ func parseManifest(b []byte, name string) (*inventory, error) {
 // load reads the manifest src names: a local one, whose shards are beside
 // it, found by their names' last element, or an object of bucket, at root,
 // which has its shards too.
-func load(ctx context.Context, src, root string, bucket *remote.Store) (*inventory, error) {
+func load(ctx context.Context, src, root string, bucket objfile.Opener) (*inventory, error) {
 	var b []byte
 	var err error
 	if bucket != nil {
 		key := strings.TrimPrefix(src, root+"/")
-		b, _, err = bucket.ReadObject(ctx, key, importer.MaxManifestBytes)
+		b, _, err = objfile.ReadObject(ctx, bucket, key, importer.MaxManifestBytes)
 	} else if src, err = filepath.Abs(src); err == nil {
 		b, err = importer.ReadManifest(src)
 	}

@@ -43,7 +43,7 @@ type Input[P any] interface {
 	io.Closer
 }
 
-// Files are the files of a kind's stream path.
+// Files are a report's files, and how the stream path reads them.
 type Files[P any] struct {
 	Files []importer.File
 	From  *importer.Fetcher // copies them from a bucket; nil: they are local
@@ -53,6 +53,18 @@ type Files[P any] struct {
 	Footers []Footer // of each, for its keys; nil: not read
 	Workers int
 	Log     func(string) // nil: none
+	DuckDB  string       // the duckdb command, for the range path
+	Scratch string       // the range path's files
+}
+
+// ReadFooters reads the footers of Parquet files, for their column key, into
+// f, and returns how many rows they have.
+func (f *Files[P]) ReadFooters(ctx context.Context, key string) (rows int64, err error) {
+	f.Footers, err = ReadFooters(ctx, f.From, f.Files, key)
+	for i := range f.Footers {
+		rows += f.Footers[i].Rows
+	}
+	return rows, err
 }
 
 // StreamStats account the stream path.

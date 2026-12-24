@@ -55,6 +55,15 @@ type File struct {
 	version string // the objfile.Object's Identity when first opened
 }
 
+// TotalBytes are the files' bytes, as far as their sizes are known.
+func TotalBytes(files []File) int64 {
+	var n int64
+	for i := range files {
+		n += files[i].Size
+	}
+	return n
+}
+
 const (
 	fetchChunk    = 4 << 20 // the bytes of one ranged read
 	fetchRequests = 32      // ranged reads at once, of all the files
@@ -76,8 +85,11 @@ type Fetcher struct {
 }
 
 // NewFetcher returns the Fetcher of files, in the bucket at root
-// (s3://BUCKET), which o opens. Its copies go to dir.
+// (s3://BUCKET), which o opens; nil when o is. Its copies go to dir.
 func NewFetcher(root string, o objfile.Opener, files []File, dir string) (*Fetcher, error) {
+	if o == nil {
+		return nil, nil
+	}
 	f := &Fetcher{root: root, bucket: o, files: files, dir: dir, bufs: make(chan []byte, fetchRequests)}
 	for range fetchRequests {
 		f.bufs <- nil

@@ -66,15 +66,6 @@ func (inv *Inventory) HasVersions() bool {
 	return inv.present[fVersionID] && inv.present[fIsLatest] && inv.present[fIsDeleteMarker]
 }
 
-// Bytes are the data files' bytes, as the manifest gives them.
-func (inv *Inventory) Bytes() int64 {
-	var n int64
-	for _, f := range inv.Files {
-		n += f.Size
-	}
-	return n
-}
-
 // manifestJSON is manifest.json as S3 Inventory writes it.
 type manifestJSON struct {
 	SourceBucket      string `json:"sourceBucket"`
@@ -200,7 +191,7 @@ func manifestKey(key string) string {
 // remoteSource reads an inventory's objects in its destination bucket.
 type remoteSource struct {
 	bucket string
-	opener objfile.Opener
+	opener objfile.Opener // nil: the inventory is local
 }
 
 // openRemoteSource opens bucket at the endpoint a listing with the same
@@ -235,7 +226,7 @@ func openRemoteSource(ctx context.Context, bucket string, o SourceOptions) (*rem
 // holding one, or an s3:// URI of a manifest.json or of the prefix holding
 // it. A local manifest's data files are found beside it (data/NAME, NAME,
 // or ../data/NAME, as S3 Inventory lays out a report's date folder and its
-// data folder); a remote one's are copied (job.convert). NAME is the file key's
+// data folder); a remote one's are copied (job.produce). NAME is the file key's
 // last element, by the platform's separators (on Windows a \ too), so no
 // key names a file outside those directories.
 func load(ctx context.Context, src string, o SourceOptions) (*Inventory, *remoteSource, error) {
@@ -285,5 +276,5 @@ func load(ctx context.Context, src string, o SourceOptions) (*Inventory, *remote
 			return nil, nil, fmt.Errorf("manifest %s: data file %s not found (looked at %s)", p, base, strings.Join(tried, ", "))
 		}
 	}
-	return inv, nil, nil
+	return inv, &remoteSource{}, nil
 }

@@ -64,7 +64,6 @@ type Report struct {
 	Dropped        []string `json:"dropped_columns"`
 	ModeRequested  string   `json:"mode_requested"`
 	sorted.Conversion
-	DuckDB *importer.DuckDBInfo `json:"duckdb,omitempty"`
 	importer.Result
 }
 
@@ -74,7 +73,7 @@ type job struct {
 	inv     *Inventory
 	rules   rules
 	schema  *schema.Schema[Object]
-	enc     *sorted.Encoder[Object]
+	remote  *remoteSource
 	scratch string // copied, spooled and temporary files
 	duck    *importer.Duck
 	duckMu  sync.Mutex
@@ -113,12 +112,12 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	if err != nil {
 		return rep, err
 	}
-	im.inv = inv
+	im.inv, im.remote = inv, rs
 	rep.Manifest = inv.Manifest
 	rep.Format = inv.Format
 	rep.Bucket = inv.Bucket
 	rep.Files = len(inv.Files)
-	rep.InputBytes = inv.Bytes()
+	rep.InputBytes = importer.TotalBytes(inv.Files)
 	if !inv.Created.IsZero() {
 		rep.InventoryTaken = inv.Created.Format(time.RFC3339Nano)
 	}
@@ -133,16 +132,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	for _, c := range im.schema.Columns[len(base.Columns):] {
 		rep.ExtraColumns = append(rep.ExtraColumns, c.Name)
 	}
-	return rep, rep.Publish(ctx, opt.Destination, im.schema.ID, func(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
-		im.scratch = scratch
-		im.enc = &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: opt.PartSize, Order: im.newOrder}
-		parts, err := im.convert(ctx, rs)
-		if err != nil {
-			return nil, dataset.Meta{}, err
-		}
-		meta, err := im.meta(parts)
-		return parts, meta, err
-	})
+	return rep, rep.Publish(ctx, opt.Destination, im.schema.ID, im.produce)
 }
 
 // check refuses options no import can run with, and a SOURCE of a form
@@ -169,8 +159,8 @@ func (opt *Options) check() error {
 	return nil
 }
 
-// duckdb finds the duckdb command line once, safe for concurrent callers
-// (e.g. parallel ORC workers in stream mode).
+// duckdb finds the duckdb command line that reads ORC once, safe for
+// concurrent callers (the parallel workers of the stream mode).
 func (im *job) duckdb(ctx context.Context) (*importer.Duck, error) {
 	im.duckMu.Lock()
 	defer im.duckMu.Unlock()
@@ -182,13 +172,11 @@ func (im *job) duckdb(ctx context.Context) (*importer.Duck, error) {
 		return nil, err
 	}
 	d.Temp = filepath.Join(im.scratch, "duckdb")
-	if im.inv.Format == FormatORC {
-		if err := d.CheckORC(ctx); err != nil {
-			return nil, err
-		}
+	if err := d.CheckORC(ctx); err != nil {
+		return nil, err
 	}
 	im.duck = d
-	im.rep.DuckDB = &importer.DuckDBInfo{Path: d.Path, Version: d.Version}
+	im.rep.DuckDB = &d.DuckDBInfo
 	return d, nil
 }
 
@@ -210,21 +198,25 @@ func (im *job) meta(parts []dataset.Part) (dataset.Meta, error) {
 	return m, err
 }
 
-// convert puts the inventory's rows, its files copied from rs unless it is
-// nil, in order as the dataset's parts.
-func (im *job) convert(ctx context.Context, rs *remoteSource) ([]dataset.Part, error) {
-	t := time.Now()
-	var from *importer.Fetcher
-	if rs != nil {
-		var err error
-		if from, err = importer.NewFetcher("s3://"+rs.bucket, rs.opener, im.inv.Files, filepath.Join(im.scratch, "copies")); err != nil {
-			return nil, err
+// produce is the import's importer.Produce.
+func (im *job) produce(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
+	im.scratch = scratch
+	from, err := importer.NewFetcher("s3://"+im.remote.bucket, im.remote.opener, im.inv.Files, filepath.Join(scratch, "copies"))
+	if err != nil {
+		return nil, dataset.Meta{}, err
+	}
+	defer im.rep.Timings.Convert(time.Now(), from)
+	files := sorted.Files[Object]{Files: im.inv.Files, From: from, Open: im.openInput, Workers: im.opt.Workers, Log: im.opt.Log, DuckDB: im.opt.DuckDB, Scratch: scratch}
+	if im.inv.Format == FormatParquet && im.opt.Mode != sorted.ModeRange {
+		if _, err := files.ReadFooters(ctx, "key"); err != nil {
+			return nil, dataset.Meta{}, err
 		}
 	}
-	defer func() { im.rep.Timings.Convert(t, from) }()
-	files, err := im.files(ctx, from)
+	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize, Order: im.newOrder}
+	parts, err := enc.Convert(ctx, im.opt.Mode, files, im.source, &im.rep.Conversion)
 	if err != nil {
-		return nil, err
+		return nil, dataset.Meta{}, err
 	}
-	return im.enc.Convert(ctx, im.opt.Mode, files, im.source, &im.rep.Conversion)
+	meta, err := im.meta(parts)
+	return parts, meta, err
 }

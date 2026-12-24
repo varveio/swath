@@ -81,11 +81,14 @@ type File[P any] interface {
 
 // Source is what a kind's range path sorts.
 type Source[P any] struct {
-	Duck *importer.Duck
+	Duck *importer.Duck // nil: Encoder.Convert finds it
 	// Select is the SELECT of the source's rows, their key in a column
 	// named key; every phase that reads the source runs it again, so it
 	// must read the same rows each time.
 	Select string
+	// Columns are those Select reads of Parquet files, which Encoder.Convert
+	// checks are of one type in all of them (SameColumns); nil: none are.
+	Columns []string
 	// Within are the SQL ORDER BY terms a key's rows are sorted by, after
 	// its bytes; none leaves their order to duckdb.
 	Within []string
