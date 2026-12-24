@@ -214,7 +214,7 @@ func TestImportRefused(t *testing.T) {
 			want: "recordsProcessed is 2, the report's files have 1 rows"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir, _, err := run(t, inventorytest.Local(t, inventorytest.Report(t, c.edit, c.rows)), Options{})
+			dir, _, err := run(t, inventorytest.Local(t, inventorytest.Report(t, c.edit, c.rows[:1], c.rows[1:])), Options{})
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("%v, want %q", err, c.want)
 			}
