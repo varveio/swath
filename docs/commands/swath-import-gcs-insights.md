@@ -77,7 +77,8 @@ swath import gcs-insights bq://my-project.my_insights --bucket logs --staging gs
 BigQuery sorts the rows. Read from the query's result they are one stream: its order is checked, a row out of order
 fails the import, and `duckdb` is not used. The files of `--staging` are
 [put in order as a report's are](swath-import.md#ordering), as with `--mode auto`. They come in key order, so only
-`--all-versions` can need `duckdb`: when more files in a row than can be merged share a name's generations.
+`--all-versions` can need `duckdb`: when more files than can be merged form a chain, each sharing some name's
+generations with the next.
 
 ## What the dataset holds
 
