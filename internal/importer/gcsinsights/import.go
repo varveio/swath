@@ -27,6 +27,7 @@ import (
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/gcsobject"
 	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/parquetout"
@@ -120,20 +121,16 @@ type job struct {
 func Run(ctx context.Context, opt Options) (*Report, error) {
 	start := time.Now()
 	opt.MaxBytesBilled = cmp.Or(opt.MaxBytesBilled, DefaultMaxBytesBilled)
-	im := &job{opt: opt, started: start, workers: opt.Workers, schema: objectsSchema}
-	if opt.AllVersions {
-		im.schema = generationsSchema
-	}
+	im := &job{opt: opt, started: start, workers: opt.Workers}
+	var extra []string
+	im.schema, extra = gcsobject.NewSchema(opt.AllVersions, columns)
 	if im.workers == 0 {
 		im.workers = runtime.GOMAXPROCS(0)
 	}
 	rep := &Report{Source: registry.RedactPlace(opt.Source), Bucket: opt.Bucket, Output: registry.RedactPlace(opt.Out),
-		SchemaID: im.schema.ID, ExtraColumns: []string{}, Dropped: dropped, MaxBytesBilled: opt.MaxBytesBilled, Queries: []*QueryReport{},
+		SchemaID: im.schema.ID, ExtraColumns: extra, Dropped: dropped, MaxBytesBilled: opt.MaxBytesBilled, Queries: []*QueryReport{},
 		Timings: importer.Timings{StartedAt: jsontime.Of(start)}}
 	im.rep = rep
-	for _, c := range extraColumns {
-		rep.ExtraColumns = append(rep.ExtraColumns, c.Name)
-	}
 	defer func() { rep.Timings.WallMs = time.Since(start).Milliseconds() }()
 	id, err := opt.check()
 	if err != nil {
@@ -279,13 +276,13 @@ func (im *job) convert(ctx context.Context, work string) ([]dataset.Part, error)
 		n.RowsRead = res.rep.RowsRead
 	}()
 	enc := &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: cmp.Or(im.opt.PartSize, parquetout.DefaultPartSize),
-		Order: func(emit func([]Row) error) sorted.Order[Object] {
-			c := &checker{emit: emit, n: &n.RowsEmitted}
-			return sorted.Order[Object]{Add: c.add, Flush: func() error { return nil }}
-		}}
+		Order: gcsobject.Checked}
 	run, err := enc.Encode(ctx, &pages{ctx: ctx, res: res, cols: selected(im.opt.AllVersions), bucket: im.opt.Bucket}, im.workers)
 	if err != nil {
 		return nil, err
+	}
+	for _, p := range run.Parts {
+		n.RowsEmitted += p.Rows
 	}
 	if n.RowsEmitted != im.want {
 		return nil, &dataset.InvariantError{Reason: fmt.Sprintf("%d rows of the snapshot, %d emitted", im.want, n.RowsEmitted)}

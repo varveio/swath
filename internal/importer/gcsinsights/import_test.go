@@ -25,6 +25,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/gcsinsights/bigquerytest"
+	"github.com/varveio/swath/internal/importer/gcsobject"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
@@ -173,6 +174,13 @@ func scan(t *testing.T, dir string, cols []schema.Column[Object]) []string {
 	return out
 }
 
+// columnsOf are the columns of a dataset of live objects, or of every
+// generation.
+func columnsOf(versions bool) []schema.Column[Object] {
+	s, _ := gcsobject.NewSchema(versions, columns)
+	return s.Columns
+}
+
 func sameRows(t *testing.T, got, want []string) {
 	t.Helper()
 	if len(got) != len(want) {
@@ -199,7 +207,7 @@ func TestImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	const updated, changed = " last_modified=2026-11-06T01:02:03.456Z", " storage_class_changed_at=2026-11-05T01:02:03.004Z"
-	sameRows(t, scan(t, dir, objectsSchema.Columns), []string{
+	sameRows(t, scan(t, dir, columnsOf(false)), []string{
 		privateUse + " size=5" + updated + " etag=e20 generation=20 metageneration=1 storage_class=STANDARD" + plainTimes + changed,
 		lastBMP + " size=5" + updated + " etag=e30 generation=30 metageneration=1 storage_class=STANDARD crc32c=AAAAAQ==" + plainTimes +
 			" component_count=3 encryption_type=CUSTOMER_MANAGED" + changed,
@@ -289,7 +297,7 @@ func TestImportVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cols []schema.Column[Object]
-	for _, c := range generationsSchema.Columns {
+	for _, c := range columnsOf(true) {
 		if slices.Contains([]string{"size", "generation", "is_latest", "deleted_at"}, c.Name) {
 			cols = append(cols, c)
 		}
@@ -714,7 +722,7 @@ func TestParts(t *testing.T) {
 	if rep.Parts < 2 || rep.Counts.RowsRead != rows || rep.Queries[1].PagesRead != 3 {
 		t.Fatalf("report %+v", rep)
 	}
-	generation := slices.DeleteFunc(slices.Clone(generationsSchema.Columns), func(c schema.Column[Object]) bool { return c.Name != "generation" })
+	generation := slices.DeleteFunc(columnsOf(true), func(c schema.Column[Object]) bool { return c.Name != "generation" })
 	sameRows(t, scan(t, dir, generation), want)
 }
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/gcsobject"
 )
 
 // The views of a Storage Insights dataset read, each the latest snapshot's
@@ -84,7 +85,7 @@ func bucketSQL(d DatasetID, bucket string) statement {
 // objectsSQL selects cols of the snapshot's rows in the dataset's order: by
 // name, which BigQuery orders by its UTF-8 bytes, and within one by
 // generation, ascending, as gcs-generations/v1 has them.
-func objectsSQL(d DatasetID, bucket, prefix string, at time.Time, versions bool, cols []column) statement {
+func objectsSQL(d DatasetID, bucket, prefix string, at time.Time, versions bool, cols []gcsobject.Field) statement {
 	st := statement{params: []queryParameter{
 		param("bucket", "STRING", bucket),
 		param("snapshot", "TIMESTAMP", at.UTC().Format("2006-01-02 15:04:05.000000-07:00")),
