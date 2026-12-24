@@ -12,7 +12,7 @@ Use a Linux container engine on AMD64 or ARM64 and a POSIX shell. Have a readabl
 
 The release image `ghcr.io/varveio/swath:latest` contains the latest release’s archived Linux binary for each architecture. Pull it with Docker.
 
-The image includes DuckDB 2.0.0 and its `avro`, `aws`, `httpfs`, `iceberg` and `orc` extensions. You need to install nothing to run any kind of [`swath import`](../commands/swath-import.md).
+Images after 0.6.0 include DuckDB and the extensions [`swath import`](../commands/swath-import.md) loads, so an import needs nothing else installed.
 
 <!-- container-pull:begin -->
 ```bash

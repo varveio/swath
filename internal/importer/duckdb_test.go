@@ -156,6 +156,12 @@ func TestExtensionsBeside(t *testing.T) {
 	if err := os.Mkdir(beside, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if got := setting(); strings.Contains(got, beside) {
+		t.Fatalf("a directory with nothing for this version: %q", got)
+	}
+	if err := os.Mkdir(filepath.Join(beside, real.Version), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if got, want := setting(), "dir\n"+beside+"\n"; got != want {
 		t.Fatalf("extension_directories %q, want %q", got, want)
 	}

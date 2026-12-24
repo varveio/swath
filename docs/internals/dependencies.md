@@ -38,7 +38,7 @@ Metadata tables ([import.md](import.md)). The archives do not hold it; the user 
 holds DuckDB 2.0.0 for its architecture with the extensions the kinds load: `iceberg`, the `avro` it loads, `httpfs` and
 `aws` from DuckDB's repository, and `orc` from the community repository. `scripts/ci/fetch-duckdb.sh` pins each file by
 SHA-256; the versions raised with it are listed in [CI.md](../ops/dev/CI.md#the-workflows). The files are in `/opt/duckdb`:
-`FindDuckDB` has `duckdb` load extensions from an `extensions` directory beside it, because an image run with `--user` has
+`FindDuckDB` has `duckdb` load extensions from an `extensions` directory beside it that has a directory for its version, because an image run with `--user` has
 no home directory to find them in.
 
 ## Built here, and the package considered

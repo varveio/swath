@@ -80,9 +80,9 @@ func FindDuckDB(ctx context.Context, bin string) (*Duck, error) {
 		return nil, fmt.Errorf("%w: %s is DuckDB %s; %d.%d or later is needed", ErrDuckDB, path, m[0], minDuckDB[0], minDuckDB[1])
 	}
 	d := &Duck{DuckDBInfo: DuckDBInfo{Path: path, Version: m[0]}}
-	// Extensions shipped beside the command, as in the container image,
-	// whose user may have no home.
-	if dir := filepath.Join(filepath.Dir(path), "extensions"); isDir(dir) {
+	// Extensions shipped beside the command for this version, as in the
+	// container image, whose user may have no home.
+	if dir := filepath.Join(filepath.Dir(path), "extensions"); isDir(filepath.Join(dir, d.Version)) {
 		d.Extensions = dir
 	}
 	return d, nil
