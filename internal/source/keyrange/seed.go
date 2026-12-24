@@ -151,7 +151,7 @@ func (p *Engine[P]) expandSeed(ctx context.Context, e source.Emitter[Range, P]) 
 	var cuts []string
 	var top seedChain
 	var stop seedStop
-	unsafe, levels, flat := 0, 0, 0
+	unsafe, levels, flat, refused := 0, 0, 0, 0
 	firstKeys, discarded := 0, false
 	var perLevel [seedLevels + 1]int64
 	// publish reports what the seed spent and why it stopped, on every
@@ -169,6 +169,7 @@ func (p *Engine[P]) expandSeed(ctx context.Context, e source.Emitter[Range, P]) 
 		p.c.Inc(seedStopBy[stop])
 		p.c.Add(cSeedUnsafe, int64(unsafe))
 		p.c.Add(cSeedFlatChains, int64(flat))
+		p.c.Add(cSeedRefused, int64(refused))
 		p.c.Set(cSeedFirstPageKeys, int64(firstKeys))
 		if discarded {
 			p.c.Set(cSeedFirstPageDiscarded, 1)
@@ -226,6 +227,9 @@ func (p *Engine[P]) expandSeed(ctx context.Context, e source.Emitter[Range, P]) 
 			if c.flat && c.truncated {
 				flat++
 				flatCut = true
+			}
+			if c.refused {
+				refused++ // here, not in seedLevel: a level listed again is counted once
 			}
 			for _, k := range c.prefixes {
 				switch {
@@ -505,15 +509,11 @@ func (p *Engine[P]) seedLevel(ctx context.Context, nodes []seedNode, b *seedBudg
 			break
 		}
 	}
-	pages, refused := 0, 0
+	pages := 0
 	for _, c := range chains {
 		pages += c.pages
-		if c.refused {
-			refused++
-		}
 	}
 	p.c.Add(cPages, int64(pages))
-	p.c.Add(cSeedRefused, int64(refused))
 	return chains, err
 }
 

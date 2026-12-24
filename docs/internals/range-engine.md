@@ -246,7 +246,9 @@ off; never with `--sequential`) the root is a seed that emits no rows and tiles 
   code included, so it can be a bad credential; the data pages send the same credential, and a refused one fails
   the run, so a tolerated refusal can cost cuts but never keys. Any other failure fails the run, as does the
   scope denied, unless the scope's first data page held it whole: the seed then emits that page and ignores its
-  delimiter requests' errors (`TestSeedRefusedFolder`).
+  delimiter requests' errors (`TestSeedRefusedFolder`). On S3 the end check confirms the scope's end with
+  requests under the folders of its last key, so a denied folder that holds that key still fails the run with
+  `access_denied` rather than take the end on the store's word (`TestSeedRefusedFolderEndCheck`).
   A wave sends its requests concurrently, so the cost is the number of waves: 1 for a wide top
   level, 2 for a narrow one, 5 for the date layout.
 - *Cuts.* Every folder found at every level is a cut (a descended folder stays one, and its children lie
