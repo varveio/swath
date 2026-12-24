@@ -28,7 +28,8 @@ import (
 // as JSON from the directory it was read into, writes a version that
 // answers every view read as the version Prepare writes of the same change
 // does, and as a fresh listing of the changed tree does, and replaces the
-// same ranges.
+// same ranges; whether the patch's files are opened from a directory or
+// from a source, when no directory holds them.
 func TestPatchMatchesPrepare(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -42,41 +43,43 @@ func TestPatchMatchesPrepare(t *testing.T) {
 		{"new directory under an existing parent", func(t *testing.T, root string) { mk(t, root, "a/n/", "a/n/q") }, []string{"a/n/"}},
 		{"a/b/ then a/", func(t *testing.T, root string) { rm(t, root, "a/b/c"); mk(t, root, "a/b/c2", "a/e2") }, []string{"a/b/", "a/"}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := filepath.Join(t.TempDir(), "tree")
-			mk(t, root, baseTree...)
-			ds := listTree(t, root)
-			twin := filepath.Join(t.TempDir(), "twin")
-			if err := os.CopyFS(twin, os.DirFS(ds)); err != nil {
-				t.Fatal(err)
-			}
-			first := initialDigest(t, ds)
+		for _, way := range filesWays {
+			t.Run(tc.name+", "+way.name, func(t *testing.T) {
+				root := filepath.Join(t.TempDir(), "tree")
+				mk(t, root, baseTree...)
+				ds := listTree(t, root)
+				twin := filepath.Join(t.TempDir(), "twin")
+				if err := os.CopyFS(twin, os.DirFS(ds)); err != nil {
+					t.Fatal(err)
+				}
+				first := initialDigest(t, ds)
 
-			tc.change(t, root)
-			settle(t, root)
-			src := openSource(t, root)
-			version, twinVersion := first, first
-			var read, res, twinRes refresh.Result
-			for _, prefix := range tc.refreshes {
-				read, res = patched(t, src, ds, version, prefix)
-				twinRes = prepare(t, src, twin, twinVersion, prefix)
-				version, twinVersion = res.ManifestSHA256, twinRes.ManifestSHA256
-			}
+				tc.change(t, root)
+				settle(t, root)
+				src := openSource(t, root)
+				version, twinVersion := first, first
+				var read, res, twinRes refresh.Result
+				for _, prefix := range tc.refreshes {
+					read, res = patchedFrom(t, way.from, src, ds, version, prefix)
+					twinRes = prepare(t, src, twin, twinVersion, prefix)
+					version, twinVersion = res.ManifestSHA256, twinRes.ManifestSHA256
+				}
 
-			fresh := listTree(t, root)
-			want := reads(t, openVersion(t, fresh, initialDigest(t, fresh)), root)
-			compareReads(t, "the patched version", reads(t, openVersion(t, ds, version), root), want)
-			compareReads(t, "Prepare's version", reads(t, openVersion(t, twin, twinVersion), root), want)
-			if got, want := rangeKeys(res.Replaced), rangeKeys(twinRes.Replaced); strings.Join(got, " ") != strings.Join(want, " ") {
-				t.Fatalf("the patch replaced %q, Prepare %q", got, want)
-			}
-			if got, want := rangeKeys(openDataset(t, ds, version).Metadata().RefreshedRanges), rangeKeys(openDataset(t, twin, twinVersion).Metadata().RefreshedRanges); strings.Join(got, " ") != strings.Join(want, " ") {
-				t.Fatalf("the patched version records %q, Prepare's %q", got, want)
-			}
-			if read.Summary.Entries != twinRes.Summary.Entries || read.Absent != twinRes.Absent || !read.Summary.Complete {
-				t.Fatalf("the read's summary %+v absent %v, Prepare's %+v absent %v", read.Summary, read.Absent, twinRes.Summary, twinRes.Absent)
-			}
-		})
+				fresh := listTree(t, root)
+				want := reads(t, openVersion(t, fresh, initialDigest(t, fresh)), root)
+				compareReads(t, "the patched version", reads(t, openVersion(t, ds, version), root), want)
+				compareReads(t, "Prepare's version", reads(t, openVersion(t, twin, twinVersion), root), want)
+				if got, want := rangeKeys(res.Replaced), rangeKeys(twinRes.Replaced); strings.Join(got, " ") != strings.Join(want, " ") {
+					t.Fatalf("the patch replaced %q, Prepare %q", got, want)
+				}
+				if got, want := rangeKeys(openDataset(t, ds, version).Metadata().RefreshedRanges), rangeKeys(openDataset(t, twin, twinVersion).Metadata().RefreshedRanges); strings.Join(got, " ") != strings.Join(want, " ") {
+					t.Fatalf("the patched version records %q, Prepare's %q", got, want)
+				}
+				if read.Summary.Entries != twinRes.Summary.Entries || read.Absent != twinRes.Absent || !read.Summary.Complete {
+					t.Fatalf("the read's summary %+v absent %v, Prepare's %+v absent %v", read.Summary, read.Absent, twinRes.Summary, twinRes.Absent)
+				}
+			})
+		}
 	}
 }
 
@@ -86,7 +89,8 @@ func TestPatchMatchesPrepare(t *testing.T) {
 // above the prefix or outside its range (reader.RefreshedRange.Check, whose
 // every refusal TestRefreshedRangeCheck covers), or with rows of another
 // prefix, is ErrInvalidPatch, and leaves no file in the listing's
-// directory: no version, no part and no temporary file.
+// directory: no version, no part and no temporary file. So it is with its
+// files from a directory and from a source.
 func TestApplyPatchRefuses(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "tree")
 	mk(t, root, baseTree...)
@@ -113,6 +117,13 @@ func TestApplyPatchRefuses(t *testing.T) {
 			if err := os.WriteFile(name, b, 0o644); err != nil {
 				t.Fatal(err)
 			}
+		}},
+		{"a sound part under another digest", func(t *testing.T, p *refresh.Patch, dir string) {
+			part := &p.Parts[len(p.Parts)-1]
+			from := filepath.Join(dir, filepath.FromSlash(part.Path))
+			part.SHA256 = strings.Repeat("0", 64)
+			part.Path = "patches/" + part.SHA256 + ".parquet"
+			copyFile(t, from, filepath.Join(dir, filepath.FromSlash(part.Path)))
 		}},
 		{"a part named twice", func(t *testing.T, p *refresh.Patch, _ string) {
 			p.Parts = append(p.Parts, p.Parts[0])
@@ -151,15 +162,17 @@ func TestApplyPatchRefuses(t *testing.T) {
 			p.Parts = other.Parts
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			p, _, dir := readPatch(t, src, ds, first, "f/")
-			tc.tamper(t, &p, dir)
-			_, err := refresh.ApplyPatch(context.Background(), applyRequest(ds, first, p, dir))
-			if !errors.Is(err, refresh.ErrInvalidPatch) {
-				t.Fatalf("ApplyPatch: %v, want ErrInvalidPatch", err)
-			}
-			assertNothingStaged(t, ds)
-		})
+		for _, way := range filesWays {
+			t.Run(tc.name+", "+way.name, func(t *testing.T) {
+				p, _, dir := readPatch(t, src, ds, first, "f/")
+				tc.tamper(t, &p, dir)
+				_, err := refresh.ApplyPatch(context.Background(), way.from(t, applyRequest(ds, first, p, dir)))
+				if !errors.Is(err, refresh.ErrInvalidPatch) {
+					t.Fatalf("ApplyPatch: %v, want ErrInvalidPatch", err)
+				}
+				assertNothingStaged(t, ds)
+			})
+		}
 	}
 }
 
