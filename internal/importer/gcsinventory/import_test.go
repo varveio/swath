@@ -362,9 +362,12 @@ func testColumnsRefused(t *testing.T, mode string) {
 		if err := parquet.NewWriter(&b, parquet.NewSchema("report", g)).Close(); err != nil {
 			t.Fatal(err)
 		}
-		files := inventorytest.Report(t, nil, shards()[1], nil)
-		files[inventorytest.Dir+"6b1f_2026-12-01T01:51_1.parquet"] = b.Bytes()
+		files := inventorytest.Report(t, nil, nil, shards()[1]) // which lists the last first
+		files[inventorytest.Dir+"6b1f_2026-12-01T01:51_0.parquet"] = b.Bytes()
 		dir, _, err := run(t, inventorytest.Local(t, files), Options{mode: mode})
+		if mode == sorted.ModeRange { // which reads the shards together
+			c.want = "_0.parquet: column " + field + " is "
+		}
 		if err == nil || !strings.Contains(err.Error(), c.want) || dataset.Committed(dir) {
 			t.Errorf("%s: %v, want %q", field, err, c.want)
 		}

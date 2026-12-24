@@ -27,22 +27,16 @@ func (im *job) source(ctx context.Context) (src sorted.Source[Object], err error
 	paths := make([]string, len(im.inv.Files))
 	for i, f := range im.inv.Files {
 		paths[i] = f.Path
-		if im.inv.Format != FormatParquet {
-			continue
-		}
-		// duckdb would find one type for them all: each file's columns are
-		// checked as they are.
-		rd, err := openParquet(f.Path, &im.rules, &im.inv.present)
-		if err != nil {
-			return src, err
-		}
-		_ = rd.Close()
 	}
 	gz := false
-	if im.inv.Format == FormatCSV {
-		if gz, err = gzipped(paths[0]); err != nil {
-			return src, err
-		}
+	switch im.inv.Format {
+	case FormatCSV:
+		gz, err = gzipped(paths[0])
+	case FormatParquet:
+		err = sorted.SameColumns(paths)
+	}
+	if err != nil {
+		return src, err
 	}
 	return sorted.Source[Object]{
 		Duck:     d,

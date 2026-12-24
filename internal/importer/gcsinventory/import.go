@@ -259,17 +259,13 @@ func (im *job) source(ctx context.Context, scratch string, n *tally) (src sorted
 	}
 	for i, f := range im.inv.shards {
 		paths[i] = f.Path
-		// duckdb would find one type for them all: each shard's columns are
-		// checked as they are.
-		rd, err := im.open(f.Path, "name", &tally{})
-		if err != nil {
-			return src, err
-		}
-		_ = rd.Close()
 	}
-	// DuckDB would cast every shard's columns to the first one's types, and
-	// read a column, bucket among them, from a NAME=VALUE directory on a path.
-	sel := "SELECT " + strings.Join(exprs, ", ") + " FROM read_parquet(" + importer.List(paths) + ", hive_partitioning=false, union_by_name=true)"
+	if err := sorted.SameColumns(paths); err != nil {
+		return src, err
+	}
+	// DuckDB would read a column, bucket among them, from a NAME=VALUE
+	// directory on a path.
+	sel := "SELECT " + strings.Join(exprs, ", ") + " FROM read_parquet(" + importer.List(paths) + ", hive_partitioning=false)"
 	if p := im.opt.Prefix; p != "" {
 		sel += " WHERE coalesce(name, '') = '' OR " + importer.UnderPrefix("name", p)
 	}

@@ -269,10 +269,11 @@ func writeParquetVersions[T any](t *testing.T, rows ...T) string {
 	return dir
 }
 
-// TestParquetColumnsChecked: every file's own columns are read, in every
-// mode: one of a wider type than the first file's is read as it is, one that
-// is no integer refused, not cast to one; a column the manifest does not
-// have, or a NAME=VALUE directory on the path, is not read.
+// TestParquetColumnsChecked: a file's own columns are read: one of another
+// type than the first file's as it is, or, in the range mode, which reads the
+// files together, refused, never cast; one that is no integer refused. A
+// column the manifest does not have, or a NAME=VALUE directory on the path,
+// is not read.
 func TestParquetColumnsChecked(t *testing.T) {
 	for _, mode := range sorted.Modes {
 		dir := filepath.Join(t.TempDir(), "bucket=other")
@@ -303,14 +304,18 @@ func TestParquetColumnsChecked(t *testing.T) {
 		}
 		write("f000.parquet", parquet.Int(32), map[string]any{"bucket": testBucket, "key": "a", "size": int32(1), "replication_status": int32(5)})
 		write("f001.parquet", parquet.Int(64), map[string]any{"bucket": testBucket, "key": "b", "size": int64(3_000_000_000), "replication_status": int32(5)})
-		if out, _, err = importInto(t, src, o); err != nil {
+		want := "column size: type DECIMAL(10,2) is not an integer"
+		if out, _, err = importInto(t, src, o); mode == ModeRange {
+			if want = "f001.parquet: column size is "; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%v, want %q", err, want)
+			}
+		} else if err != nil {
 			t.Fatalf("%s: %v", mode, err)
-		}
-		if rows := scan(t, out, "size"); len(rows) != 2 || rows[0].values["size"].Int64() != 1 || rows[1].values["size"].Int64() != 3_000_000_000 {
+		} else if rows := scan(t, out, "size"); len(rows) != 2 || rows[0].values["size"].Int64() != 1 || rows[1].values["size"].Int64() != 3_000_000_000 {
 			t.Errorf("%s: %v", mode, rows)
 		}
 		write("f001.parquet", parquet.Decimal(2, 10, parquet.Int64Type), map[string]any{"bucket": testBucket, "key": "b", "size": int64(150)})
-		if out, _, err = importInto(t, src, o); err == nil || !strings.Contains(err.Error(), "column size: type DECIMAL(10,2) is not an integer") || dataset.Committed(out) {
+		if out, _, err = importInto(t, src, o); err == nil || !strings.Contains(err.Error(), want) || dataset.Committed(out) {
 			t.Errorf("%s: %v, want the second file's size refused", mode, err)
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/parquet-go/parquet-go"
@@ -64,6 +65,34 @@ func TestReadFooter(t *testing.T) {
 	}
 	if f, err := ReadFooter(path, "name"); err != nil || f != (Footer{Rows: 5}) {
 		t.Errorf("no such column: %+v, %v", f, err)
+	}
+}
+
+// TestSameColumns: a file whose columns are not the first one's, by name and
+// type, is refused.
+func TestSameColumns(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, g parquet.Group) string {
+		path := filepath.Join(dir, name)
+		if err := parquet.WriteFile(path, []any{}, parquet.NewSchema(name, g)); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	first := write("first", parquet.Group{"key": parquet.String(), "size": parquet.Int(64)})
+	for name, c := range map[string]struct {
+		g    parquet.Group
+		want string
+	}{
+		"same": {parquet.Group{"key": parquet.String(), "size": parquet.Optional(parquet.Int(64))}, ""},
+		"type": {parquet.Group{"key": parquet.String(), "size": parquet.Int(32)}, "column size is INT(32,true), and INT(64,true) in "},
+		"name": {parquet.Group{"key": parquet.String(), "bytes": parquet.Int(64)}, "column size is missing, and INT(64,true) in "},
+		"more": {parquet.Group{"key": parquet.String(), "size": parquet.Int(64), "bytes": parquet.Int(64)}, "3 columns, and 2 in "},
+	} {
+		err := SameColumns([]string{first, first, write(name, c.g)})
+		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
 	}
 }
 

@@ -97,6 +97,7 @@ func TestStream(t *testing.T) {
 		"apart, not known":          {files: []string{"c d", "a b"}, want: "a:1 b:1 | c:0 d:0", stats: StreamStats{Files: 2, Runs: 2, FooterOverlaps: unread}},
 		"overlapping":               {files: []string{"a c e", "b c d", "x"}, spans: []string{"ae", "bd", "xx"}, want: "a:0 b:1 c:0 c:1 d:1 e:0 | x:2", stats: StreamStats{Files: 3, Runs: 2, Clusters: 1, MergedRuns: 2, FooterOverlaps: 2}},
 		"overlapping, not known":    {files: []string{"a c e", "b c d", "x"}, want: "a:0 b:1 c:0 c:1 d:1 e:0 | x:2", stats: StreamStats{Files: 3, Runs: 2, Clusters: 1, MergedRuns: 2, FooterOverlaps: unread}},
+		"overlapping in pairs":      {files: []string{"a c", "x", "b", "y"}, spans: []string{"ac", "xy", "bb", "yy"}, want: "a:0 b:2 c:0 | x:1 y:3", stats: StreamStats{Files: 4, Runs: 2, Clusters: 2, MergedRuns: 4, FooterOverlaps: 4}},
 		"spans that are wrong":      {files: []string{"a c", "b d", "e g", "f h"}, spans: []string{"ac", "bd", "ee", "ff"}, want: "a:0 b:1 c:0 d:1 | e:2 f:3 g:2 h:3", stats: StreamStats{Files: 4, Runs: 2, Clusters: 2, MergedRuns: 4, FooterOverlaps: 2}},
 		"spans wider than kept":     {files: []string{" a ", "  b", " "}, spans: []string{"az", "az", "az"}, want: "a:0 b:1", stats: StreamStats{Files: 3, Runs: 1, Clusters: 1, MergedRuns: 3, FooterOverlaps: 3}},
 		"one not sorted":            {files: []string{"b a", "c"}, want: "a:0 b:0 | c:1", stats: StreamStats{Files: 2, Runs: 2, SortedInMemory: 1, FooterOverlaps: unread}},
@@ -246,18 +247,22 @@ func TestSortBounded(t *testing.T) {
 	}
 }
 
-// descending is an endless file of the batches b, a, a...
+// descending is a file of the keys b, a, a..., past repairRows, that then
+// cannot be read.
 type descending struct {
 	rows []row
-	read bool
+	read int
 }
 
 func (d *descending) Read() ([]row, error) {
 	for i := range d.rows {
 		d.rows[i].Key = "a"
 	}
-	if !d.read {
-		d.rows[0].Key, d.read = "b", true
+	if d.read == 0 {
+		d.rows[0].Key = "b"
+	}
+	if d.read++; d.read > 8 {
+		return nil, errRead
 	}
 	return d.rows, nil
 }
