@@ -351,8 +351,8 @@ func (s *Server) query(r *http.Request, project string) (map[string]any, *Refusa
 	return s.page(i, 0, q.MaxResults), nil
 }
 
-// insert starts a job, by the ID it gives, once. A refusal is one of an
-// answer lost: the job was started.
+// insert starts a job, by the ID it gives, once. A refusal with a 5xx is of
+// an answer lost: the job was started.
 func (s *Server) insert(r *http.Request, project string) (map[string]any, *Refusal) {
 	var in struct {
 		JobReference struct {
@@ -368,12 +368,16 @@ func (s *Server) insert(r *http.Request, project string) (map[string]any, *Refus
 		s.t.Errorf("jobs.insert: %+v", in)
 	}
 	q.Project, q.JobID = project, ref.JobID
-	if slices.ContainsFunc(s.queries, func(had Query) bool { return had.JobID == q.JobID }) {
-		return nil, &Refusal{409, "duplicate", "Already Exists: Job " + q.JobID}
+	had := slices.ContainsFunc(s.queries, func(had Query) bool { return had.JobID == q.JobID })
+	f := s.refused(Call{Method: "insert", Query: q.Name()})
+	if !had && (f == nil || f.Status >= 500) {
+		s.queries = append(s.queries, q)
 	}
-	s.queries = append(s.queries, q)
-	if f := s.refused(Call{Method: "insert", Query: q.Name()}); f != nil {
+	if f != nil {
 		return nil, f
+	}
+	if had {
+		return nil, &Refusal{409, "duplicate", "Already Exists: Job " + q.JobID}
 	}
 	return map[string]any{}, nil
 }

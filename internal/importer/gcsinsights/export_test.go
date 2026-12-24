@@ -145,6 +145,17 @@ func TestExportFails(t *testing.T) {
 			}
 		}
 	}
+	insert := func(r *bigquerytest.Refusal) func(*bigquerytest.Server, *gcsfake.Server) {
+		return func(s *bigquerytest.Server, _ *gcsfake.Server) {
+			s.Polls = 1
+			s.Refuse = func(c bigquerytest.Call) *bigquerytest.Refusal {
+				if c.Method == "insert" {
+					return r
+				}
+				return nil
+			}
+		}
+	}
 	for name, c := range map[string]struct {
 		set     func(*bigquerytest.Server, *gcsfake.Server)
 		is      error
@@ -161,18 +172,11 @@ func TestExportFails(t *testing.T) {
 				return 0
 			})
 		}, want: "--staging: "},
-		"export fails":     {set: refuse(bigquerytest.ResourcesExceeded), is: errResources, want: "BigQuery could not sort", queries: 2, stopped: 1},
-		"BigQuery is gone": {set: refuse(bigquerytest.Unavailable), want: "503", queries: 2, stopped: 1},
-		"other rows":       {set: rows(object("a", 1, nil)), is: errChanged, want: "has 1 rows of bucket logs to read, and had 4", queries: 2},
-		"its start's answer lost": {set: func(s *bigquerytest.Server, _ *gcsfake.Server) {
-			s.Polls = 1
-			s.Refuse = func(c bigquerytest.Call) *bigquerytest.Refusal {
-				if c.Method == "insert" {
-					return bigquerytest.AccessDenied
-				}
-				return nil
-			}
-		}, want: "403", queries: 2, stopped: 1},
+		"export fails":            {set: refuse(bigquerytest.ResourcesExceeded), is: errResources, want: "BigQuery could not sort", queries: 2, stopped: 1},
+		"BigQuery is gone":        {set: refuse(bigquerytest.Unavailable), want: "503", queries: 2, stopped: 1},
+		"other rows":              {set: rows(object("a", 1, nil)), is: errChanged, want: "has 1 rows of bucket logs to read, and had 4", queries: 2},
+		"its start refused":       {set: insert(bigquerytest.AccessDenied), want: "403", queries: 1},
+		"its start's answer lost": {set: insert(bigquerytest.Unavailable), want: "503", queries: 2, stopped: 1},
 		"another name's row": {set: func(s *bigquerytest.Server, _ *gcsfake.Server) {
 			s.Results["survey"], s.Results["objects"] = bigquerytest.Survey(snapshot, 10, 1, 3, 2), bigquerytest.Objects(t, false, object("a", 1, nil))
 		}, prefix: "logs/", want: "1 rows of the snapshot, 0 emitted", queries: 2},
@@ -243,6 +247,24 @@ func TestExportNotStopped(t *testing.T) {
 		if got := b.Names(); !slices.Equal(got, []string{neighbor}) || b.Count(gcsfake.OpDelete) > 0 == unknown {
 			t.Errorf("unknown %t: the bucket holds %q after %d deletes", unknown, got, b.Count(gcsfake.OpDelete))
 		}
+	}
+}
+
+// TestExportStartUnknown: a start's answer lost, and the job not there yet,
+// is no proof that it will not run: where it may write is said.
+func TestExportStartUnknown(t *testing.T) {
+	s := serve(t, func(s *bigquerytest.Server) {
+		s.Refuse = func(c bigquerytest.Call) *bigquerytest.Refusal {
+			if c.Method == "insert" {
+				panic(http.ErrAbortHandler) // cuts the connection, before there is a job
+			}
+			return nil
+		}
+	})
+	_, opt := stage(t, s, Options{})
+	_, rep, err := importFrom(t, s, opt)
+	if !errors.Is(err, errStillRunning) || !rep.StagingLeft || !strings.Contains(err.Error(), "delete what it wrote under "+rep.Staging) || len(s.Queries()) != 1 {
+		t.Errorf("%v, left %t, %d queries", err, rep.StagingLeft, len(s.Queries()))
 	}
 }
 

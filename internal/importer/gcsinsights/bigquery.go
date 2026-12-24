@@ -227,17 +227,18 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 func (c *bq) export(ctx context.Context, q querySettings) (*answer, error) {
 	job := jobReference{ProjectID: c.project, JobID: "swath-import-" + importer.RandomID(), Location: c.location}
 	err := c.jobsInsert(ctx, job, q)
-	if e := (*apiError)(nil); errors.As(err, &e) && e.Status == http.StatusConflict { // a retry, of a request that arrived
-		err = nil
+	var e *apiError
+	switch {
+	case err == nil, errors.As(err, &e) && e.Status == http.StatusConflict: // a conflict is a retry's, of a request that arrived
+		return &answer{JobReference: job}, nil
+	case e != nil && !e.Failure().Transient: // refused: there is no job
+		return nil, err
 	}
-	if err != nil {
-		return nil, errors.Join(err, c.stop(ctx, job))
-	}
-	return &answer{JobReference: job}, nil
+	return nil, errors.Join(err, c.stop(ctx, job))
 }
 
-// stop cancels job, if it was started, and waits until it has ended, also
-// when ctx has.
+// stop cancels job and waits until it has ended, also when ctx has. A job
+// not found is not known to have ended: its start may yet arrive.
 func (c *bq) stop(ctx context.Context, job jobReference) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
@@ -245,11 +246,11 @@ func (c *bq) stop(ctx context.Context, job jobReference) error {
 	cerr := c.jobsCancel(ctx, job) // the job's state says whether it was needed
 	for {
 		j, err := c.jobsGet(ctx, job)
-		if e := (*apiError)(nil); err == nil && j.Status.State == "DONE" || errors.As(err, &e) && e.Status == http.StatusNotFound {
-			return nil
-		}
 		if err != nil {
 			return fmt.Errorf("job %s: %w: %w", job.JobID, errStillRunning, errors.Join(cerr, err))
+		}
+		if j.Status.State == "DONE" {
+			return nil
 		}
 		select {
 		case <-ctx.Done():
