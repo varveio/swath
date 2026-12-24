@@ -87,7 +87,7 @@ type Metadata struct {
 	RefreshedRanges []RefreshedRange
 	// Origin is extensions.swath.origin, as written: what a dataset no
 	// listing made was converted from. Its members depend on its kind
-	// (OriginKind; docs/format/swath-metadata.md). Nil for a listing.
+	// (OriginKind; docs/format/swath-metadata.md). Nil for a listing, and when the member is null.
 	Origin json.RawMessage
 	// SourceTime is extensions.swath.source_time: the time the rows of a
 	// dataset no listing made describe, as its source states it. Nil for a
@@ -492,6 +492,9 @@ func ParseMetadata(m seekparquet.Metadata) (Metadata, error) {
 	out.RefreshedRanges, out.InitialManifestSHA256 = x.RefreshedRanges, x.InitialManifestSHA256
 	out.RootDirectory = x.RootDirectory
 	out.Origin, out.SourceTime = x.Origin, x.SourceTime
+	if string(out.Origin) == "null" { // a null member is a missing one: a listing's
+		out.Origin = nil
+	}
 	return out, nil
 }
 

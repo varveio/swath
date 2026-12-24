@@ -303,3 +303,20 @@ func TestReportProvesNoAbsence(t *testing.T) {
 		})
 	}
 }
+
+// TestNullOriginIsAListing: an origin of JSON null is a listing's missing
+// origin, as for any descriptive member, so a complete listing still
+// proves absence: a lookup of a key it lacks, and a page of a directory it
+// lacks (ErrNotFound).
+func TestNullOriginIsAListing(t *testing.T) {
+	ctx := context.Background()
+	ext := extension(reader.LocalV1)
+	ext["origin"] = nil
+	inv := open(t, write(t, fixture{id: reader.LocalV1, ext: ext, rows: tree()}))
+	if r, err := inv.Lookup(ctx, []byte("missing")); err != nil || r.State != listing.LookupAbsent {
+		t.Errorf("a key it lacks: %+v, %v; want absent", r, err)
+	}
+	if _, err := inv.Page(ctx, listing.PageRequest{Prefix: []byte("missing/"), Limit: 10}); !errors.Is(err, listing.ErrNotFound) {
+		t.Errorf("a directory it lacks: %v, want ErrNotFound", err)
+	}
+}
