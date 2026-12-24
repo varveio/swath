@@ -145,23 +145,16 @@ func (opt *Options) check() (bucket string, err error) {
 // produce is the import's importer.Produce.
 func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Part, dataset.Meta, error) {
 	inv, rep := im.inv, im.rep
+	t := time.Now()
+	var from *importer.Fetcher
 	if im.bucket != nil {
-		t := time.Now()
-		if im.opt.Log != nil {
-			im.opt.Log(fmt.Sprintf("staging %d files from %s", len(inv.shards), im.root))
-		}
-		err := importer.Stage(ctx, im.root, im.bucket, inv.shards, filepath.Join(scratch, "staged"), im.opt.Workers)
-		rep.Timings.StageMs = time.Since(t).Milliseconds()
-		if err != nil {
+		var err error
+		if from, err = importer.NewFetcher(im.root, im.bucket, inv.shards, filepath.Join(scratch, "copies")); err != nil {
 			return nil, dataset.Meta{}, err
 		}
 	}
-	for _, f := range inv.shards {
-		rep.InputBytes += f.Size
-	}
-	t := time.Now()
-	defer func() { rep.Timings.ConvertMs = time.Since(t).Milliseconds() }()
-	footers, err := im.footers(ctx)
+	defer func() { rep.Timings.Convert(t, from) }()
+	footers, err := im.footers(ctx, from)
 	if err != nil {
 		return nil, dataset.Meta{}, err
 	}
@@ -170,6 +163,7 @@ func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Par
 	enc := &sorted.Encoder[Object]{Work: work, Schema: sch, PartSize: im.opt.PartSize, Order: gcsobject.Checked}
 	counts := make([]tally, len(inv.shards)) // of each shard's last reading
 	files := sorted.Files[Object]{
+		From: from,
 		Open: func(_ context.Context, i int) (sorted.Input[Object], error) {
 			counts[i] = tally{}
 			return im.open(inv.shards[i].Path, "name", &counts[i])
@@ -204,18 +198,15 @@ func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Par
 
 // footers reads the shards' footers, refusing a report without as many rows
 // as its manifest says.
-func (im *job) footers(ctx context.Context) ([]sorted.Footer, error) {
-	out := make([]sorted.Footer, len(im.inv.shards))
+func (im *job) footers(ctx context.Context, from *importer.Fetcher) ([]sorted.Footer, error) {
+	out, err := sorted.ReadFooters(ctx, from, im.inv.shards, "name")
+	if err != nil {
+		return nil, err
+	}
 	n := &im.rep.Counts.RowsRead
-	for i, f := range im.inv.shards {
-		if ctx.Err() != nil {
-			return nil, context.Cause(ctx)
-		}
-		var err error
-		if out[i], err = sorted.ReadFooter(f.Path, "name"); err != nil {
-			return nil, err
-		}
+	for i := range out {
 		*n += out[i].Rows
+		im.rep.InputBytes += im.inv.shards[i].Size
 	}
 	if *n != im.inv.rows {
 		return nil, fmt.Errorf("manifest %s: recordsProcessed is %d, the report's files have %d rows", im.inv.manifest, im.inv.rows, *n)

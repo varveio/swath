@@ -4,6 +4,7 @@
 package sorted
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"github.com/parquet-go/parquet-go"
 	"github.com/parquet-go/parquet-go/deprecated"
 	"github.com/parquet-go/parquet-go/format"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/schema"
@@ -304,13 +306,55 @@ type Footer struct {
 	Known    bool
 }
 
-// ReadFooter reads the footer of the file at path, for column key.
-func ReadFooter(path, key string) (f Footer, err error) {
-	file, pf, err := openParquet(path)
-	if err != nil {
-		return f, err
+// footers is how many footers are read at once: each is a request or two.
+const footers = 32
+
+// ReadFooters reads the footers of a report's files, for column key: of
+// those from copies, in the bucket.
+func ReadFooters(ctx context.Context, from *importer.Fetcher, files []importer.File, key string) ([]Footer, error) {
+	out := make([]Footer, len(files))
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(footers)
+	for i := range files {
+		g.Go(func() (err error) {
+			if ctx.Err() != nil {
+				return context.Cause(ctx)
+			}
+			name := files[i].Path
+			if name == "" {
+				obj, err := from.Open(ctx, i)
+				if err != nil {
+					return err
+				}
+				defer obj.Close()
+				out[i], err = readFooter(obj.WithContext(ctx), obj.Size(), files[i].Key, key)
+				return err
+			}
+			f, err := os.Open(name)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			st, err := f.Stat()
+			if err != nil {
+				return err
+			}
+			out[i], err = readFooter(f, st.Size(), name, key)
+			return err
+		})
 	}
-	defer file.Close()
+	return out, g.Wait()
+}
+
+// readFooter reads the footer of the file name, size bytes at r, by one read
+// unless it is a long one: the start of the file is checked when it is opened
+// for its rows.
+func readFooter(r io.ReaderAt, size int64, name, key string) (f Footer, err error) {
+	pf, err := parquet.OpenFile(r, size, parquet.SkipMagicBytes(true), parquet.SkipPageIndex(true), parquet.SkipBloomFilters(true),
+		parquet.OptimisticRead(true), parquet.ReadBufferSize(64<<10))
+	if err != nil {
+		return f, fmt.Errorf("%s: %w", name, err)
+	}
 	f.Rows = pf.NumRows()
 	leaf, ok := pf.Schema().Lookup(key)
 	if !ok {

@@ -44,8 +44,11 @@ dataset it replaces must have the same schema: write to a new directory to go fr
 
 ## Disk space
 
-No kind needs a bucket for temporary files. `--scratch` holds the report's files when they are read from a bucket, the
-rows `duckdb` sorts, and, for an output in a bucket, all its parts before they are uploaded.
+No kind needs a bucket for temporary files. `--scratch` holds:
+
+- of a report in a bucket, the files being read: one for each of `--workers`, or up to 102 whose names overlap, which are
+  merged. Each is removed once it is read. A report that `duckdb` has to sort is there whole, with the rows it sorts;
+- of an output in a bucket, all its parts before they are uploaded.
 
 ## Options
 
@@ -120,7 +123,7 @@ swath import gcs-inventory gs://logs-reports/daily/report_manifest.json -o logs-
 malformed command line, or one the kind refuses (its own flags missing, conflicting or malformed, or a SOURCE of
 a form it does not read). A usage error writes no report.
 
-An import that fails before it commits leaves no dataset at the destination: what it staged, spooled or
+An import that fails before it commits leaves no dataset at the destination: what it copied, spooled or
 encoded is removed, and a dataset it was to replace is left as it was. One that fails while it moves its parts
 into a new local dataset's `data/` can leave them there: the output is then an interrupted import's, which
 only `--overwrite` replaces. The `--report` file is written last, after the commit, and also when the import

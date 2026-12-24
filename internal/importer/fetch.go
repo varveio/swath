@@ -1,0 +1,202 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package importer
+
+import (
+	"context"
+	"crypto/md5"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/varveio/swath/objfile"
+)
+
+// MaxManifestBytes bounds a report's manifest: an S3 Inventory of 100,000
+// files has one of about 20 MB.
+const MaxManifestBytes = 64 << 20
+
+// ReadManifest reads a local manifest, refusing one over MaxManifestBytes
+// as a remote read does.
+func ReadManifest(p string) ([]byte, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, MaxManifestBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > MaxManifestBytes {
+		return nil, fmt.Errorf("manifest %s: %w: over %d bytes", p, objfile.ErrTooLarge, MaxManifestBytes)
+	}
+	return b, nil
+}
+
+// File is a data file of a store's report.
+type File struct {
+	Key  string // its name in the bucket the report was delivered to
+	Size int64  // 0 when the manifest does not give it, until it is opened
+	MD5  string // lowercase hex ("" when the manifest does not give it)
+	// Path is the local file read: found beside a local manifest, or a copy
+	// (Fetcher), and "" while there is none.
+	Path string
+
+	version string // the objfile.Object's Identity when first opened
+}
+
+const (
+	fetchChunk    = 4 << 20 // the bytes of one ranged read
+	fetchRequests = 32      // ranged reads at once, of all the files
+	stageFiles    = 8       // files Stage copies at once
+)
+
+// Fetcher copies a report's files from its bucket to a local directory: each
+// while it is read, so that the report need not fit there, or all of them.
+// Every copy of a file is of the version first opened, and checked against
+// the size and MD5 the manifest gives. A nil Fetcher is a local report's.
+type Fetcher struct {
+	root   string
+	bucket objfile.Opener
+	files  []File
+	dir    string
+	bufs   chan []byte // one for each request, made when first used
+
+	StageMs int64 // the time Stage took
+}
+
+// NewFetcher returns the Fetcher of files, in the bucket at root
+// (s3://BUCKET), which o opens. Its copies go to dir as N-NAME, NAME the
+// key's last element by the platform's separators, without the colon Windows
+// does not allow.
+func NewFetcher(root string, o objfile.Opener, files []File, dir string) (*Fetcher, error) {
+	f := &Fetcher{root: root, bucket: o, files: files, dir: dir, bufs: make(chan []byte, fetchRequests)}
+	for range fetchRequests {
+		f.bufs <- nil
+	}
+	return f, os.MkdirAll(dir, 0o755)
+}
+
+// Fetch makes file i's local copy, its Path until done removes it. A file
+// that is local, or was staged, stays.
+func (f *Fetcher) Fetch(ctx context.Context, i int) (done func() error, err error) {
+	if f == nil || f.files[i].Path != "" {
+		return func() error { return nil }, nil
+	}
+	if err := f.copy(ctx, i); err != nil {
+		return nil, err
+	}
+	return func() error {
+		p := f.files[i].Path
+		f.files[i].Path = ""
+		return os.Remove(p)
+	}, nil
+}
+
+// Stage copies every file, for a reader that needs all of them at once. The
+// first failure stops the rest.
+func (f *Fetcher) Stage(ctx context.Context) error {
+	if f == nil {
+		return nil
+	}
+	t := time.Now()
+	defer func() { f.StageMs = time.Since(t).Milliseconds() }()
+	g, ctx := errgroup.WithContext(ctx)
+	g.SetLimit(stageFiles)
+	for i := range f.files {
+		g.Go(func() error {
+			_, err := f.Fetch(ctx, i)
+			return err
+		})
+	}
+	return g.Wait()
+}
+
+// Open opens file i where it is, to read a part of it.
+func (f *Fetcher) Open(ctx context.Context, i int) (objfile.Object, error) {
+	if ctx.Err() != nil {
+		return nil, context.Cause(ctx)
+	}
+	file := &f.files[i]
+	obj, err := f.bucket.Open(ctx, file.Key)
+	if err != nil {
+		return nil, fmt.Errorf("%s/%s: %w", f.root, file.Key, err)
+	}
+	switch {
+	case file.version != "" && obj.Identity() != file.version:
+		err = objfile.ErrObjectChanged
+	case file.Size > 0 && obj.Size() != file.Size:
+		err = fmt.Errorf("%d bytes, the manifest says %d", obj.Size(), file.Size)
+	}
+	if err != nil {
+		_ = obj.Close()
+		return nil, fmt.Errorf("%s/%s: %w", f.root, file.Key, err)
+	}
+	file.Size, file.version = obj.Size(), obj.Identity()
+	return obj, nil
+}
+
+// copy copies file i, a few ranges at once.
+func (f *Fetcher) copy(ctx context.Context, i int) (err error) {
+	obj, err := f.Open(ctx, i)
+	if err != nil {
+		return err
+	}
+	defer obj.Close()
+	file := &f.files[i]
+	path := filepath.Join(f.dir, fmt.Sprintf("%06d-%s", i, strings.ReplaceAll(filepath.Base(file.Key), ":", "_")))
+	out, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	err = f.ranges(ctx, obj, out)
+	if err == nil && file.MD5 != "" {
+		h := md5.New()
+		if _, err = io.Copy(h, io.NewSectionReader(out, 0, file.Size)); err == nil && hex.EncodeToString(h.Sum(nil)) != file.MD5 {
+			err = fmt.Errorf("MD5 %x, the manifest says %s", h.Sum(nil), file.MD5)
+		}
+	}
+	if err = errors.Join(err, out.Close()); err != nil {
+		return fmt.Errorf("copy %s/%s: %w", f.root, file.Key, err)
+	}
+	file.Path = path
+	return nil
+}
+
+func (f *Fetcher) ranges(ctx context.Context, obj objfile.Object, out *os.File) error {
+	g, gctx := errgroup.WithContext(ctx)
+	r := obj.WithContext(gctx)
+	for off := int64(0); off < obj.Size() && gctx.Err() == nil; off += fetchChunk {
+		var buf []byte
+		select {
+		case buf = <-f.bufs:
+		case <-gctx.Done():
+			continue
+		}
+		g.Go(func() error {
+			defer func() { f.bufs <- buf }()
+			if buf == nil {
+				buf = make([]byte, fetchChunk)
+			}
+			b := buf[:min(fetchChunk, obj.Size()-off)]
+			if _, err := io.ReadFull(io.NewSectionReader(r, off, int64(len(b))), b); err != nil {
+				return err
+			}
+			_, err := out.WriteAt(b, off)
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	return context.Cause(ctx)
+}

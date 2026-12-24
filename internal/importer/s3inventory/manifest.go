@@ -223,7 +223,7 @@ func openRemoteSource(ctx context.Context, bucket string, o SourceOptions) (*rem
 		return nil, fmt.Errorf("S3 configuration: %w", err)
 	}
 	c := awss3.NewFromConfig(cfg, func(so *awss3.Options) {
-		// Staging checks each file against the manifest's MD5 itself.
+		// Each file copied is checked against the manifest's MD5 itself.
 		so.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
 		so.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
 		so.BaseEndpoint, so.UsePathStyle = base, base != nil
@@ -235,7 +235,7 @@ func openRemoteSource(ctx context.Context, bucket string, o SourceOptions) (*rem
 // holding one, or an s3:// URI of a manifest.json or of the prefix holding
 // it. A local manifest's data files are found beside it (data/NAME, NAME,
 // or ../data/NAME, as S3 Inventory lays out a report's date folder and its
-// data folder); a remote one's are staged (job.stage). NAME is the file key's
+// data folder); a remote one's are copied (job.convert). NAME is the file key's
 // last element, by the platform's separators (on Windows a \ too), so no
 // key names a file outside those directories.
 func load(ctx context.Context, src string, o SourceOptions) (*Inventory, *remoteSource, error) {

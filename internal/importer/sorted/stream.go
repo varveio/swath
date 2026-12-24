@@ -46,6 +46,8 @@ type Input[P any] interface {
 // Files are the files of a kind's stream path.
 type Files[P any] struct {
 	Names []string // what an error calls each
+	// From has each file copied while it is open; nil: they are local.
+	From *importer.Fetcher
 	// Open opens file i; a file is read again when its rows must be put in
 	// order, never twice at once.
 	Open func(ctx context.Context, i int) (Input[P], error)
@@ -257,25 +259,32 @@ func (s *stream[P]) encodeGroup(ctx context.Context, files []int, encoders int) 
 	return r, err
 }
 
-// openFile opens file i, which counts as one of s.reads, as each of its
-// reads does.
+// openFile opens file i, its copy made first, which counts as one of s.reads,
+// as each of its reads does.
 func (s *stream[P]) openFile(ctx context.Context, i int) (Input[P], error) {
 	if err := s.reads.Acquire(ctx, 1); err != nil {
 		return nil, context.Cause(ctx)
 	}
 	defer s.reads.Release(1)
+	done, err := s.files.From.Fetch(ctx, i)
+	if err != nil {
+		return nil, err
+	}
 	rd, err := s.files.Open(ctx, i)
 	if err != nil {
 		return nil, err
 	}
-	return &limited[P]{rd, ctx, s.reads}, nil
+	return &limited[P]{rd, ctx, s.reads, done}, nil
 }
 
 type limited[P any] struct {
 	Input[P]
 	ctx   context.Context
 	reads *semaphore.Weighted
+	done  func() error // with the file's copy
 }
+
+func (l *limited[P]) Close() error { return errors.Join(l.Input.Close(), l.done()) }
 
 func (l *limited[P]) Read() ([]schema.Row[P], error) {
 	if err := l.reads.Acquire(l.ctx, 1); err != nil {

@@ -84,7 +84,7 @@ type job struct {
 	rules   rules
 	schema  *schema.Schema[Object]
 	enc     *sorted.Encoder[Object]
-	scratch string // staged, spooled and temporary files
+	scratch string // copied, spooled and temporary files
 	duck    *importer.Duck
 	duckMu  sync.Mutex
 	rep     *Report
@@ -147,12 +147,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	pub, err := importer.Publish(ctx, opt.Destination, im.schema.ID, func(ctx context.Context, work, scratch string) ([]dataset.Part, dataset.Meta, error) {
 		im.scratch = scratch
 		im.enc = &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: opt.PartSize, Order: im.newOrder}
-		if err := im.stage(ctx, rs); err != nil {
-			return nil, dataset.Meta{}, err
-		}
-		t := time.Now()
-		parts, err := im.enc.Convert(ctx, opt.Mode, im.files(), im.source, &rep.Conversion)
-		rep.Timings.ConvertMs = time.Since(t).Milliseconds()
+		parts, err := im.convert(ctx, rs)
 		if err != nil {
 			return nil, dataset.Meta{}, err
 		}
@@ -231,15 +226,21 @@ func (im *job) meta(parts []dataset.Part) (dataset.Meta, error) {
 	return m, err
 }
 
-// stage copies a remote inventory's files into the scratch directory.
-func (im *job) stage(ctx context.Context, rs *remoteSource) error {
-	if rs == nil {
-		return nil
-	}
+// convert puts the inventory's rows, its files copied from rs unless it is
+// nil, in order as the dataset's parts.
+func (im *job) convert(ctx context.Context, rs *remoteSource) ([]dataset.Part, error) {
 	t := time.Now()
-	defer func() { im.rep.Timings.StageMs = time.Since(t).Milliseconds() }()
-	if im.opt.Log != nil {
-		im.opt.Log(fmt.Sprintf("staging %d files (%d bytes) from s3://%s", len(im.inv.Files), im.inv.Bytes(), rs.bucket))
+	var from *importer.Fetcher
+	if rs != nil {
+		var err error
+		if from, err = importer.NewFetcher("s3://"+rs.bucket, rs.opener, im.inv.Files, filepath.Join(im.scratch, "copies")); err != nil {
+			return nil, err
+		}
 	}
-	return importer.Stage(ctx, "s3://"+rs.bucket, rs.opener, im.inv.Files, filepath.Join(im.scratch, "staged"), im.opt.Workers)
+	defer func() { im.rep.Timings.Convert(t, from) }()
+	files, err := im.files(ctx, from)
+	if err != nil {
+		return nil, err
+	}
+	return im.enc.Convert(ctx, im.opt.Mode, files, im.source, &im.rep.Conversion)
 }

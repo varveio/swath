@@ -29,7 +29,8 @@ have been written since.
 
 MANIFEST is a report's `_manifest.json`:
 
-- `gs://BUCKET/PATH`: its shards, which must be in the same bucket, are copied to `--scratch` first.
+- `gs://BUCKET/PATH`: its shards must be in the same bucket. Each is copied to `--scratch`
+  [while it is read](swath-import.md#disk-space).
 - A local path: its shards must be beside it, under their own names. They have colons in them, which Windows does
   not allow in a file name; import from `gs://` there.
 
