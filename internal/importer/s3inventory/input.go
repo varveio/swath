@@ -22,7 +22,7 @@ func (im *job) files(ctx context.Context, from *importer.Fetcher) (sorted.Files[
 	for _, f := range im.inv.Files {
 		fs.Names = append(fs.Names, f.Key)
 	}
-	if im.inv.Format == FormatParquet && im.opt.Mode != ModeRange {
+	if im.inv.Format == FormatParquet && im.opt.Mode != sorted.ModeRange {
 		footers, err := sorted.ReadFooters(ctx, from, im.inv.Files, "key")
 		if err != nil {
 			return fs, err
@@ -79,10 +79,10 @@ func (im *job) openORC(ctx context.Context, i int) (sorted.Input[Object], error)
 
 // orcSession is an ORC file's transcode: the stream path's workers read
 // up to one file each at once, so each takes its share of the workers'
-// threads and of duckBudget.
+// threads and of sorted.DuckBudget.
 func (im *job) orcSession() importer.Session {
 	par := max(1, min(im.opt.Workers, len(im.inv.Files)))
-	return importer.Session{Threads: max(1, im.opt.Workers/par), Memory: max(importer.MinMemory, duckBudget/int64(par))}
+	return importer.Session{Threads: max(1, im.opt.Workers/par), Memory: max(importer.MinMemory, sorted.DuckBudget/int64(par))}
 }
 
 // stagedReader is a staged file's reader: it checks the rows read are

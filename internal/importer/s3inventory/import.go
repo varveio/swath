@@ -33,13 +33,6 @@ import (
 	"github.com/varveio/swath/reader"
 )
 
-// The modes (Options.Mode).
-const (
-	ModeAuto   = sorted.ModeAuto
-	ModeStream = sorted.ModeStream
-	ModeRange  = sorted.ModeRange
-)
-
 // Options configure an import: the shared ones (importer.Common: the
 // output, the dataset's scope, workers, part size, progress) and the
 // kind's own.
@@ -50,7 +43,7 @@ type Options struct {
 	importer.Common
 	Source      string // a manifest.json, its directory, or s3://BUCKET/PATH[/manifest.json]
 	AllVersions bool
-	Mode        string // ModeAuto when ""
+	Mode        string // sorted.ModeAuto when ""
 	SeedFrom    string // a prior dataset of the bucket: the range path's splitters
 	DuckDB      string // the duckdb command (default "duckdb" on PATH)
 	Read        SourceOptions
@@ -99,7 +92,7 @@ var errNoVersions = errors.New("--all-versions needs an inventory of all version
 func Run(ctx context.Context, opt Options) (*Report, error) {
 	start := time.Now()
 	if opt.Mode == "" {
-		opt.Mode = ModeAuto
+		opt.Mode = sorted.ModeAuto
 	}
 	rep := &Report{Source: registry.RedactPlace(opt.Source), ModeRequested: opt.Mode, Output: registry.RedactPlace(opt.Out),
 		Timings: importer.Timings{StartedAt: jsontime.Of(start)}}
@@ -167,7 +160,7 @@ func (opt *Options) check() error {
 	switch {
 	case !slices.Contains(sorted.Modes, opt.Mode):
 		return fmt.Errorf("--mode %q: want one of %s", opt.Mode, strings.Join(sorted.Modes, ", "))
-	case opt.SeedFrom != "" && opt.Mode == ModeStream:
+	case opt.SeedFrom != "" && opt.Mode == sorted.ModeStream:
 		return fmt.Errorf("--seed-from: --mode %s does not route by range", opt.Mode)
 	case opt.Read.Anonymous && opt.Read.Profile != "":
 		return source.AnonymousConflict("--s3-profile")
