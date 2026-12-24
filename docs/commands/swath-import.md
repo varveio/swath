@@ -131,6 +131,8 @@ only `--overwrite` replaces. The `--report` file is written last, after the comm
 fails (a usage error aside). So a failed import can still write its report, and a report that cannot be
 written exits 1 though the dataset is committed.
 
+An import cannot be resumed (`swath resume` continues listings only): run it again, and it starts over.
+
 ## See also
 
 [`swath import s3-inventory`](swath-import-s3-inventory.md),
