@@ -427,6 +427,40 @@ func TestCancelledNotCommitted(t *testing.T) {
 	}
 }
 
+// TestCancelledInPublish: an import cancelled once its parts are in place
+// commits nothing either: a dataset it was to replace stays, without what
+// was to replace it, and a fresh output gets no manifest.
+func TestCancelledInPublish(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out")
+	if _, _, err := importInto(t, writeInventory(t, t.TempDir(), currentCols, []string{cur("old", 1)}), Options{Common: importer.Common{Destination: importer.Destination{Out: out}}}); err != nil {
+		t.Fatal(err)
+	}
+	next := writeInventory(t, t.TempDir(), currentCols, []string{cur("new", 1)})
+	fresh := filepath.Join(t.TempDir(), "fresh")
+	for _, d := range []importer.Destination{{Out: out, Overwrite: true}, {Out: fresh}} {
+		ctx, cancel := context.WithCancel(context.Background())
+		reached := false
+		restore := faults.Set(func(p string) error {
+			if p == "published" {
+				reached = true
+				cancel()
+			}
+			return nil
+		})
+		_, err := Run(ctx, Options{Source: next, Common: importer.Common{Destination: d}})
+		restore()
+		if !errors.Is(err, context.Canceled) || !reached {
+			t.Errorf("-o %s: %v (parts in place: %t); want context.Canceled", d.Out, err, reached)
+		}
+	}
+	if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"old"}) || dataset.NextFound(out) {
+		t.Errorf("the cancelled import left %q, a replacement %t", got, dataset.NextFound(out))
+	}
+	if dataset.Committed(fresh) {
+		t.Error("the cancelled import committed a dataset")
+	}
+}
+
 // TestOverwritePendingInstallation: an --overwrite whose installation was
 // cut short after the replaced dataset was retired (out holds no dataset,
 // the replacement is pending) is finished by the next --overwrite, which
