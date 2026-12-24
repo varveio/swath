@@ -36,7 +36,7 @@ type tally struct{ kept, noncurrent atomic.Int64 }
 
 // Convert puts the files' rows in key order, by mode, as the dataset's
 // parts (sorted.Encoder.Convert), and returns how many it kept, and passed
-// over as noncurrent. files are Encoder.Convert's, but for their Open.
+// over as noncurrent, as far as it read them when it fails. files are Encoder.Convert's, but for their Open.
 func (r *Reader) Convert(ctx context.Context, enc *sorted.Encoder[Object], mode string, files sorted.Files[Object], c *sorted.Conversion) (parts []dataset.Part, kept, noncurrent int64, err error) {
 	counts := make([]tally, len(files.Files)) // of each file's last reading
 	files.Open = func(_ context.Context, i int) (sorted.Input[Object], error) {
@@ -49,12 +49,12 @@ func (r *Reader) Convert(ctx context.Context, enc *sorted.Encoder[Object], mode 
 		src.Open = func(path string) (sorted.File[Object], error) { return r.open(path, "key", &counts[0]) }
 		return src, nil
 	}, c)
-	if err != nil {
-		return nil, 0, 0, err
-	}
 	for i := range counts {
 		kept += counts[i].kept.Load()
 		noncurrent += counts[i].noncurrent.Load()
+	}
+	if err != nil {
+		return nil, kept, noncurrent, err
 	}
 	if written := sorted.Rows(parts); written != kept {
 		err = &dataset.InvariantError{Reason: fmt.Sprintf("%d rows to import, %d written", kept, written)}
@@ -191,7 +191,13 @@ func setter(f Field, bit uint64, t parquet.Type) (sorted.Setter[entry], error) {
 		e.has |= bit
 		switch kind {
 		case sorted.Text:
-			f.Text(&e.row, ar.Str(v.ByteArray()))
+			s := ar.Str(v.ByteArray())
+			if f.Check != nil && s != "" && e.err == nil {
+				if err := f.Check(s); err != nil {
+					e.err = fmt.Errorf("%w: %s %.64q: %w", importer.ErrMalformed, f.Name, s, err)
+				}
+			}
+			f.Text(&e.row, s)
 		case sorted.Flag:
 			f.Flag(&e.row, v.Boolean())
 		default:

@@ -161,22 +161,23 @@ func (im *job) convert(ctx context.Context, out importer.Output, scratch string)
 		return nil, err
 	}
 	defer rep.Timings.Convert(start, files.From)
-	if n.RowsRead, err = files.ReadFooters(ctx, "name"); err != nil {
+	n.RowsRead, err = files.ReadFooters(ctx, "name")
+	files.Bytes = importer.TotalBytes(inv.shards) // the manifest gives no sizes: one in a bucket has its own once opened
+	rep.InputBytes = files.Bytes
+	if err != nil {
 		return nil, err
 	}
-	files.Bytes = importer.TotalBytes(inv.shards) // the manifest gives no sizes
-	rep.InputBytes = files.Bytes
 	if n.RowsRead != inv.rows {
 		return nil, fmt.Errorf("manifest %s: recordsProcessed is %d, the report's files have %d rows", inv.manifest, inv.rows, n.RowsRead)
 	}
 	im.schema, rep.ExtraColumns = gcsobject.NewSchema(false, inv.fields)
 	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize, Order: gcsobject.Checked}
 	rows := gcsobject.Reader{Bucket: inv.bucket, Fields: inv.fields, Prefix: im.opt.Prefix, SeedFrom: im.opt.SeedFrom}
-	var parts []dataset.Part
-	parts, n.RowsEmitted, n.NoncurrentSkipped, err = rows.Convert(ctx, enc, im.opt.Mode, files, &rep.Conversion)
+	parts, kept, noncurrent, err := rows.Convert(ctx, enc, im.opt.Mode, files, &rep.Conversion)
 	if err != nil {
 		return nil, err
 	}
+	n.RowsEmitted, n.NoncurrentSkipped = kept, noncurrent
 	if im.opt.Prefix == "" && n.RowsEmitted+n.NoncurrentSkipped != n.RowsRead {
 		return nil, &dataset.InvariantError{Reason: fmt.Sprintf("%d rows in the report, %d noncurrent, %d to import", n.RowsRead, n.NoncurrentSkipped, n.RowsEmitted)}
 	}

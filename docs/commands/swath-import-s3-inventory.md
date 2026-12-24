@@ -145,7 +145,7 @@ S3 promises no order for a report's files, but each is usually sorted, and
   It is read from the dataset's cuts.txt, or from its key page index when that file is missing or refused. Without --seed-from, swath samples the input.
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
-  goroutines reading, sorting and encoding at once (default: one per CPU)
+  goroutines reading files, sorting and encoding at once (default: one per CPU)
 
 ### Reporting
 

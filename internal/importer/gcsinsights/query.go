@@ -82,14 +82,6 @@ func bucketSQL(d DatasetID, bucket string) statement {
 		params: []queryParameter{param("bucket", "STRING", bucket)}}
 }
 
-// asListed are the checksums as the JSON API lists them, and an inventory
-// report has them: base64, of the view's hexadecimal MD5, and of its integer
-// CRC32C's four bytes, most significant first. A null stays one.
-var asListed = map[string]string{
-	"md5Hash": "TO_BASE64(FROM_HEX(md5Hash))",
-	"crc32c":  "TO_BASE64(FROM_HEX(FORMAT('%08x', crc32c)))",
-}
-
 // objectsSQL selects cols of the snapshot's rows in the dataset's order: by
 // name, which BigQuery orders by its UTF-8 bytes, and within one by
 // generation, ascending, as gcs-generations/v1 has them.
@@ -108,8 +100,8 @@ func objectsSQL(d DatasetID, bucket, prefix string, at time.Time, versions bool,
 	}
 	exprs := names(cols)
 	for i, name := range exprs {
-		if e, ok := asListed[name]; ok {
-			exprs[i] = e + " AS " + name
+		if c, ok := checksums[name]; ok {
+			exprs[i] = c.sql + " AS " + name
 		}
 	}
 	st.sql = "SELECT " + strings.Join(exprs, ", ") + "\nFROM " + d.view(objectsView) +
@@ -159,6 +151,8 @@ func (im *job) integers(ctx context.Context, name string, st statement, columns 
 		return nil, fmt.Errorf("%w: the latest snapshot of bucket %s has %d snapshot times", importer.ErrMalformed, im.opt.Bucket, r.total)
 	case int64(len(r.first)) != r.total:
 		return nil, fmt.Errorf("the %s query: BigQuery answered %d rows of %d", name, len(r.first), r.total)
+	case r.more: // the count is wrong: there can be a second snapshot
+		return nil, fmt.Errorf("the %s query: BigQuery answered %d rows, all it counted, and says there are more", name, len(r.first))
 	case r.total == 0:
 		return nil, nil
 	}

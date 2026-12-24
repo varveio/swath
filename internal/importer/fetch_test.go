@@ -33,7 +33,7 @@ func TestFetch(t *testing.T) {
 	bucket := importertest.Bucket{"d/big": big, `d/x\..\..\a:b`: []byte("ab"), "d/none": {}}
 	files := []importer.File{
 		{Key: "d/big", MD5: sum(big)}, {Key: `d/x\..\..\a:b`, Size: 2}, {Key: "d/none"},
-		{Key: "d/big", MD5: sum(nil)}, {Key: "d/big", Size: 3}, {Key: "d/gone"},
+		{Key: "d/big", MD5: sum(nil)}, {Key: "d/big", Size: 3}, {Key: "d/gone"}, {Key: "d/none", Size: -1},
 	}
 	dir := filepath.Join(t.TempDir(), "copies")
 	f, err := importer.NewFetcher("s3://inv", bucket, files, dir)
@@ -56,7 +56,7 @@ func TestFetch(t *testing.T) {
 			}
 		}
 	}
-	for i, want := range map[int]string{3: "MD5 " + sum(big), 4: "the manifest says 3", 5: "s3://inv/d/gone: "} {
+	for i, want := range map[int]string{3: "MD5 " + sum(big), 4: "the manifest says 3", 5: "s3://inv/d/gone: ", 6: "the manifest says -1"} {
 		if _, err := f.Fetch(t.Context(), []int{i}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", files[i].Key, err, want)
 		}
@@ -123,7 +123,9 @@ func (o heldObject) ReadAt([]byte, int64) (int, error) {
 
 // TestFetchCanceled: a fetch canceled with every request made, and more to
 // make, ends with the cause and no copy, and the requests can be made again.
-func TestFetchCanceled(t *testing.T) {
+func TestFetchCanceled(t *testing.T) { synctest.Test(t, testFetchCanceled) }
+
+func testFetchCanceled(t *testing.T) {
 	const requests = 32
 	h := held{importertest.Bucket{"a": make([]byte, (requests+1)*4<<20)}, make(chan struct{}, 2), make(chan struct{}, 2*requests+2), make(chan struct{})}
 	close(h.open)
@@ -139,7 +141,12 @@ func TestFetchCanceled(t *testing.T) {
 			_, err := f.Fetch(ctx, []int{0})
 			done <- err
 		}()
-		for range requests {
+		synctest.Wait()
+		n := len(h.read)
+		if n != requests {
+			t.Errorf("%d requests at once, want %d", n, requests)
+		}
+		for range n {
 			<-h.read
 		}
 		cancel(errors.New("enough"))

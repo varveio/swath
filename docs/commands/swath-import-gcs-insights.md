@@ -69,6 +69,9 @@ swath import gcs-insights bq://my-project.my_insights --bucket logs --staging gs
   a failure or an interruption, once the BigQuery job is stopped. If it cannot, or is killed, they stay: a lifecycle rule
   that deletes objects under PREFIX after a day covers that. In a bucket with hierarchical namespace the empty folder
   remains.
+- BigQuery can finish writing a file after its job has ended. `swath` lists the directory again after deleting, and
+  deletes what appeared, up to three times. If files remain, the closing line says so and the report has `staging_left`.
+  It does not see a file written later still: the lifecycle rule covers that too.
 - The bucket must be in the BigQuery dataset's location. The credentials need to create, get, list and delete its objects,
   as Storage Object Admin can.
 
@@ -92,8 +95,8 @@ generations with the next.
   generations too.
 - Object metadata, contexts and the view's other columns are not read. The report names them in
   `dropped_columns`.
-- A row without a name, a generation, a size or an update time, two live generations of a name, two snapshot times or
-  a row of another bucket fail the import.
+- A row without a name, a generation, a size or an update time, a malformed checksum, two live generations of a
+  name, two snapshot times or a row of another bucket fail the import.
 
 ## Limits
 
@@ -105,7 +108,8 @@ generations with the next.
   them in the queries, and 717 MB of memory at its peak.
 - BigQuery limits the bytes of query results a project reads, and the requests a user makes. A request
   refused for either is tried up to nine times, which for the project's limit takes at least two minutes, before the
-  import fails. So run one import of a very large bucket at a time in a project.
+  import fails. The report's `quota_throttles` counts the requests refused for the project's limit, retried or not,
+  and `retries` all the requests repeated. So run one import of a very large bucket at a time in a project.
 - Both queries finish before the output is made, so an import they refuse leaves nothing at a new `-o`. One that
   fails later, reading or converting the rows, can leave a local directory without a dataset: run it again with
   `--overwrite`, or remove it.
@@ -164,7 +168,7 @@ generations with the next.
 - <a id="option-staging"></a>[`--staging gs://BUCKET/PREFIX`](#option-staging)\
   have BigQuery export the rows as Parquet files under this prefix, and import those: for large buckets
 
-  The files go to a directory of their own, and swath deletes them afterward. The bucket must be in the dataset's location.
+  The files go to a directory of their own, and swath deletes what it finds there afterward. The bucket must be in the dataset's location.
 
 ### Output store
 
@@ -197,7 +201,7 @@ generations with the next.
   where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
-  goroutines reading, sorting and encoding at once (default: one per CPU)
+  goroutines reading files, sorting and encoding at once (default: one per CPU)
 
 ### Reporting
 

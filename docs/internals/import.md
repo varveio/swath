@@ -69,6 +69,9 @@ sorted range found out of order is an invariant error, never repaired.
 | `gcs-insights --staging` | the Parquet files BigQuery exports | `Convert`, through `gcsobject.Reader` | the pass falls back | the export and its removal |
 | `s3-metadata` | a snapshot of an Iceberg table | `ByRange` | always | the table's lookup and snapshot, SQL, which row of a key is current |
 
+The directory of an export is listed again after its files are deleted, for one BigQuery finishes late, at most
+`removals` deletions.
+
 `s3-metadata` has no ordered pass. The table is in no key order, so its files overlap, and its rows are only right once
 the snapshot's deletes are applied, which `duckdb`'s `iceberg` extension does. To give it one, the kind would need a
 reader of the table as sorted inputs (`Files.Open`), deletes applied, and an `Order` that arranges a key's rows itself,
