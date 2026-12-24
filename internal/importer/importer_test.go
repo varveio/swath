@@ -5,34 +5,11 @@ package importer
 
 import (
 	"encoding/json"
-	"fmt"
 	"slices"
 	"testing"
 
 	"github.com/varveio/swath/internal/source"
 )
-
-// TestOverlapping: runs sorted by first key group where one starts at or
-// before the furthest last key before it (touching included, a long run
-// holding later ones in its group); a run alone is no group.
-func TestOverlapping(t *testing.T) {
-	type span struct{ lo, hi string }
-	for _, c := range []struct {
-		runs []span
-		want [][]int
-	}{
-		{nil, nil},
-		{[]span{{"a", "b"}, {"c", "d"}}, nil},
-		{[]span{{"a", "c"}, {"c", "d"}}, [][]int{{0, 1}}},                              // touching: they share c
-		{[]span{{"a", "z"}, {"b", "c"}, {"d", "e"}, {"zz", "zz"}}, [][]int{{0, 1, 2}}}, // a's z holds the group open
-		{[]span{{"a", "b"}, {"a", "c"}, {"d", "e"}, {"e", "f"}}, [][]int{{0, 1}, {2, 3}}},
-	} {
-		got := Overlapping(c.runs, func(s span) (string, string) { return s.lo, s.hi })
-		if fmt.Sprint(got) != fmt.Sprint(c.want) {
-			t.Errorf("%v: %v, want %v", c.runs, got, c.want)
-		}
-	}
-}
 
 // TestSeedSplitters: n-1 splitters at about equal rows of the cuts, none
 // repeated and none at the prior dataset's last key.

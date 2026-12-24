@@ -40,14 +40,20 @@ report for Parquet.
 The report must have the metadata fields `bucket`, `name`, `size`, `updated`, `generation` and `timeDeleted`; the
 import fails naming the one that is missing. A column of any other field the report lacks is null.
 
-## Credentials and DuckDB
+## Credentials
 
 For `gs://` the credentials are those of `--gcs-credentials-file` or Application Default Credentials, as
 `swath list` takes them. They need to read the report's objects (as Storage Object Viewer can), and need no access to
 the bucket the report is of.
 
-Every shard has names from the whole bucket. The `duckdb` command line (`--duckdb`) sorts their rows in key ranges
-by the key's bytes. `--scratch` holds the rows on their way to the parts, and what `duckdb` spills.
+## Ordering
+
+Each shard is in key order and holds up to about a million rows, with names from the whole bucket. The import merges
+the shards as it reads them, checking the order of every row; a shard out of order is sorted in memory. It merges up
+to 102 shards, about 100 million objects. The rows of a larger report, or of one with more than 5 million rows in
+shards out of order, are sorted in key ranges by the `duckdb` command line (`--duckdb`, 1.5 or later), which spills to
+`--scratch`. No other import of a report needs `duckdb`. The `--report` file says which way was taken (`mode_used`,
+`stream` or `range`) and why (`fallback_reason`).
 
 ## What the dataset holds
 
@@ -106,7 +112,7 @@ by the key's bytes. `--scratch` holds the rows on their way to the parts, and wh
 ### Performance
 
 - <a id="option-duckdb"></a>[`--duckdb COMMAND`](#option-duckdb)\
-  the duckdb command line that reads and sorts the report (default `duckdb`)
+  the duckdb command line that sorts a report too large to merge (default `duckdb`)
 
 - <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
   the encoded size a part is cut at (default `64MiB`)

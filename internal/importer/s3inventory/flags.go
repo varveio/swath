@@ -11,6 +11,7 @@ import (
 
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/reader"
 )
 
@@ -58,9 +59,9 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 		Long:  "Default: AWS_ENDPOINT_URL_S3, AWS_ENDPOINT_URL or the profile's endpoint_url, as swath list reads them."})
 
 	g := cli.GroupPerformance
-	cli.Define(f, cli.Flag{Name: "mode", Value: cli.Text(&o.Mode), Metavar: strings.Join(modes, "|"), Default: ModeAuto, Group: g,
+	cli.Define(f, cli.Flag{Name: "mode", Value: cli.Text(&o.Mode), Metavar: strings.Join(sorted.Modes, "|"), Default: ModeAuto, Group: g,
 		Usage: "how rows are put in order: auto streams, and sorts by range when it must",
-		Long: "stream reads every file at once and repairs local disorder (a file out of order, files overlapping at a seam); it fails where disorder is widespread, which auto then sorts by range. " +
+		Long: "stream reads every file at once and repairs disorder (a file out of order is sorted in memory, files that overlap are merged); it fails where there is too much of either, which auto then sorts by range. " +
 			"range sorts with duckdb in key ranges. ORC is read through duckdb in every mode."})
 	cli.Define(f, cli.Flag{Name: "seed-from", Value: cli.Text(&o.SeedFrom), Metavar: "PATH", Group: g,
 		Usage: "the range mode's key ranges from a dataset of the bucket (its cuts.txt), not a sample"})

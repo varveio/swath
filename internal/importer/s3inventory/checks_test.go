@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -22,7 +21,6 @@ import (
 	"time"
 
 	"github.com/parquet-go/parquet-go"
-	"github.com/parquet-go/parquet-go/deprecated"
 	"github.com/parquet-go/parquet-go/encoding/thrift"
 	"github.com/parquet-go/parquet-go/format"
 	seekparquet "github.com/varveio/seekparquet/go"
@@ -30,6 +28,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/importertest"
+	"github.com/varveio/swath/internal/importer/sorted"
 )
 
 // The fields of a versionsCols line, by index.
@@ -205,7 +204,7 @@ func TestRepeatedKey(t *testing.T) {
 	csvSrc := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("b", 1), cur("b", 2), cur("c", 1)})
 	pqSrc := writeParquetInventory(t, t.TempDir(), []string{"a", "b", "b", "c"})
 	for name, src := range map[string]string{"CSV": csvSrc, "Parquet": pqSrc} {
-		for _, mode := range modes {
+		for _, mode := range sorted.Modes {
 			t.Run(name+"/"+mode, func(t *testing.T) {
 				out, _, err := importInto(t, src, Options{Mode: mode, DuckDB: duckdbFor(t, mode)})
 				var oe *importer.OrderError
@@ -497,54 +496,9 @@ func TestDuplicateVersionApart(t *testing.T) {
 	}
 }
 
-// TestParquetTimeRange: a millisecond time, or an INT96 one, past int64
-// microseconds is refused, not wrapped; a time before or after 1970 is
-// read exactly, a nanosecond one to the microsecond at or before it.
+// TestParquetTimeRange: a Parquet inventory's time past int64 microseconds
+// fails the import (sorted.Int64s), and one before 1970 is read as it is.
 func TestParquetTimeRange(t *testing.T) {
-	conv, err := timeUnitOf(parquet.Timestamp(parquet.Millisecond).Type(), false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for ms, want := range map[int64]int64{-1500: -1_500_000, 1764496800123: 1764496800123000, math.MaxInt64 / 1000: math.MaxInt64 / 1000 * 1000} {
-		if got, err := conv.micros(parquet.Int64Value(ms)); err != nil || got != want {
-			t.Errorf("%d ms: %d, %v; want %d", ms, got, err, want)
-		}
-	}
-	for _, ms := range []int64{math.MaxInt64/1000 + 1, math.MinInt64/1000 - 1, math.MaxInt64, math.MinInt64} {
-		if got, err := conv.micros(parquet.Int64Value(ms)); !errors.Is(err, importer.ErrMalformed) {
-			t.Errorf("%d ms: %d, %v; want importer.ErrMalformed", ms, got, err)
-		}
-	}
-	ns, err := timeUnitOf(parquet.Timestamp(parquet.Nanosecond).Type(), false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for n, want := range map[int64]int64{-1500: -2, -1: -1, -1000: -1, 1999: 1, math.MaxInt64: math.MaxInt64 / 1000, math.MinInt64: math.MinInt64/1000 - 1} {
-		if got, err := ns.micros(parquet.Int64Value(n)); err != nil || got != want {
-			t.Errorf("%d ns: %d, %v; want %d", n, got, err, want)
-		}
-	}
-	int96 := func(julianDay uint32, nanos uint64) deprecated.Int96 {
-		return deprecated.Int96{uint32(nanos), uint32(nanos >> 32), julianDay}
-	}
-	if got, err := int96Micros(int96(2440588+1, 1500)); err != nil || got != 86_400_000_000+1 {
-		t.Errorf("INT96 a day and 1.5us after 1970: %d, %v", got, err)
-	}
-	if got, err := int96Micros(int96(2440588-1, 0)); err != nil || got != -86_400_000_000 {
-		t.Errorf("INT96 a day before 1970: %d, %v", got, err)
-	}
-	if got, err := int96Micros(int96(0, 0)); err != nil || got != -2440588*86_400_000_000 {
-		t.Errorf("INT96 Julian day 0: %d, %v", got, err)
-	}
-	for name, v := range map[string]deprecated.Int96{
-		"day past int64":         int96(math.MaxUint32, 0),
-		"nanoseconds past a day": int96(2440588, 86_400_000_000_000),
-	} {
-		if got, err := int96Micros(v); !errors.Is(err, importer.ErrMalformed) {
-			t.Errorf("INT96 %s: %d, %v; want importer.ErrMalformed", name, got, err)
-		}
-	}
-	// End to end: a Parquet inventory's time past the range fails it.
 	for _, ms := range []int64{9223372036854776, -9223372036854776} {
 		e := pqVer("a")
 		e.IsLatest, e.LastModified = ptr(true), ptr(ms)
@@ -706,11 +660,11 @@ func TestPrefixFilters(t *testing.T) {
 	}
 }
 
-// TestReadBounded: a Read takes at most batchRows entries, kept or not,
+// TestReadBounded: a Read takes at most sorted.BatchRows entries, kept or not,
 // so the cancellation check between Reads (drain) runs also while
 // --prefix leaves every entry out: CSV and Parquet alike.
 func TestReadBounded(t *testing.T) {
-	keys := make([]string, 2*batchRows+1)
+	keys := make([]string, 2*sorted.BatchRows+1)
 	lines := make([]string, len(keys))
 	for i := range keys {
 		keys[i] = fmt.Sprintf("z/%06d", i)
@@ -739,8 +693,8 @@ func TestReadBounded(t *testing.T) {
 			reads++
 		}
 		_ = rd.Close()
-		if reads != 2 { // two of batchRows entries; the third finds the last and the end
-			t.Errorf("%s: %d entries in %d Reads before the end, want 2 (at most %d entries each)", inv.Format, len(keys), reads, batchRows)
+		if reads != 2 { // two of sorted.BatchRows entries; the third finds the last and the end
+			t.Errorf("%s: %d entries in %d Reads before the end, want 2 (at most %d entries each)", inv.Format, len(keys), reads, sorted.BatchRows)
 		}
 	}
 }

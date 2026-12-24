@@ -8,11 +8,8 @@
 // its dataset (the same part writer, manifest, publication and cut file),
 // locally or to a bucket.
 //
-// An inventory promises no order. The stream path (Mode "stream") reads
-// each file in parallel and encodes it as it comes, checking every row's
-// order, and repairs locally what is out of order; the range path sorts
-// with the duckdb command line. Mode "auto" streams, and sorts by range
-// when streaming cannot finish (importer.FallbackError).
+// An inventory promises no order: its files are put in key order by
+// sorted.Encoder.Convert, in the way Mode says.
 package s3inventory
 
 import (
@@ -42,13 +39,10 @@ import (
 
 // The modes (Options.Mode).
 const (
-	ModeAuto   = "auto"
-	ModeStream = "stream"
-	ModeRange  = "range"
+	ModeAuto   = sorted.ModeAuto
+	ModeStream = sorted.ModeStream
+	ModeRange  = sorted.ModeRange
 )
-
-// modes are the modes Options.Mode takes.
-var modes = []string{ModeAuto, ModeStream, ModeRange}
 
 // Options configure an import: the shared ones (importer.Common: the
 // output, the dataset's scope, workers, part size, progress) and the
@@ -69,23 +63,20 @@ type Options struct {
 // Report is an import's account, the --report file. Source and Output
 // are as given, any credentials in them redacted (registry.RedactPlace).
 type Report struct {
-	Source         string               `json:"source"`
-	Manifest       string               `json:"manifest"`
-	Format         string               `json:"format"`
-	Bucket         string               `json:"bucket"`
-	InventoryTaken string               `json:"inventory_created,omitempty"`
-	Files          int                  `json:"files"`
-	InputBytes     int64                `json:"input_bytes"`
-	SchemaID       string               `json:"schema_id"`
-	ExtraColumns   []string             `json:"extra_columns"`
-	Dropped        []string             `json:"dropped_columns"`
-	ModeRequested  string               `json:"mode_requested"`
-	ModeUsed       string               `json:"mode_used"`
-	Fallback       string               `json:"fallback_reason,omitempty"`
-	Stream         *StreamStats         `json:"stream,omitempty"`
-	Range          *sorted.RangeStats   `json:"range,omitempty"`
-	DuckDB         *importer.DuckDBInfo `json:"duckdb,omitempty"`
-	Output         string               `json:"output"`
+	Source         string   `json:"source"`
+	Manifest       string   `json:"manifest"`
+	Format         string   `json:"format"`
+	Bucket         string   `json:"bucket"`
+	InventoryTaken string   `json:"inventory_created,omitempty"`
+	Files          int      `json:"files"`
+	InputBytes     int64    `json:"input_bytes"`
+	SchemaID       string   `json:"schema_id"`
+	ExtraColumns   []string `json:"extra_columns"`
+	Dropped        []string `json:"dropped_columns"`
+	ModeRequested  string   `json:"mode_requested"`
+	sorted.Conversion
+	DuckDB *importer.DuckDBInfo `json:"duckdb,omitempty"`
+	Output string               `json:"output"`
 	importer.Published
 	Timings importer.Timings `json:"timings"`
 }
@@ -101,19 +92,8 @@ type job struct {
 	workers int
 	duck    *importer.Duck
 	duckMu  sync.Mutex
-	memory  chan struct{} // one in-memory sort at a time
 	seq     atomic.Int64
 	rep     *Report
-	logMu   sync.Mutex
-}
-
-func (im *job) logf(format string, a ...any) {
-	if im.opt.Log == nil {
-		return
-	}
-	im.logMu.Lock()
-	defer im.logMu.Unlock()
-	im.opt.Log(fmt.Sprintf(format, a...))
 }
 
 // errNoVersions refuses --all-versions of an inventory of current
@@ -142,7 +122,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	if err := dest.Check(); err != nil {
 		return rep, err
 	}
-	im := &job{opt: opt, rep: rep, workers: opt.Workers, memory: make(chan struct{}, 1)}
+	im := &job{opt: opt, rep: rep, workers: opt.Workers}
 	if im.workers == 0 {
 		im.workers = runtime.GOMAXPROCS(0)
 	}
@@ -181,7 +161,9 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		if err := im.stage(ctx, rs); err != nil {
 			return nil, dataset.Meta{}, err
 		}
-		runs, err := im.convert(ctx)
+		t := time.Now()
+		runs, err := im.enc.Convert(ctx, opt.Mode, im.files(), im.source, &rep.Conversion)
+		rep.Timings.ConvertMs = time.Since(t).Milliseconds()
 		if err != nil {
 			return nil, dataset.Meta{}, err
 		}
@@ -203,8 +185,8 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 // the kind does not read, before anything is read.
 func (opt *Options) check() error {
 	switch {
-	case !slices.Contains(modes, opt.Mode):
-		return fmt.Errorf("--mode %q: want one of %s", opt.Mode, strings.Join(modes, ", "))
+	case !slices.Contains(sorted.Modes, opt.Mode):
+		return fmt.Errorf("--mode %q: want one of %s", opt.Mode, strings.Join(sorted.Modes, ", "))
 	case opt.Workers < 0, opt.PartSize < 0:
 		return errors.New("--workers and --part-size cannot be negative")
 	case opt.SeedFrom != "" && opt.Mode == ModeStream:
@@ -245,38 +227,6 @@ func (im *job) duckdb(ctx context.Context) (*importer.Duck, error) {
 	return d, nil
 }
 
-// convert runs the mode asked for: auto streams and, when streaming cannot
-// finish, sorts by range.
-func (im *job) convert(ctx context.Context) ([]*sorted.Run, error) {
-	t := time.Now()
-	defer func() { im.rep.Timings.ConvertMs = time.Since(t).Milliseconds() }()
-	mode := im.opt.Mode
-	if len(im.inv.Files) == 0 { // an empty bucket's report: no runs, an empty dataset
-		if mode == ModeAuto {
-			im.rep.ModeUsed = ModeStream
-		} else {
-			im.rep.ModeUsed = mode
-		}
-		return nil, nil
-	}
-	if mode == ModeAuto || mode == ModeStream {
-		im.rep.ModeUsed = ModeStream
-		runs, st, err := im.stream(ctx)
-		im.rep.Stream = st
-		var fb *importer.FallbackError
-		if err == nil || !errors.As(err, &fb) || mode == ModeStream {
-			return runs, err
-		}
-		im.rep.Fallback = fb.Reason
-		im.logf("stream: %s; sorting by range", fb.Reason)
-		mode = ModeRange
-	}
-	im.rep.ModeUsed = mode
-	runs, st, err := im.sortByRange(ctx)
-	im.rep.Range = st
-	return runs, err
-}
-
 // meta is the manifest's description of the dataset: the bucket (or the
 // prefix it holds) as the source, complete for its scope, without listing
 // times (no listing made it), its origin, and the time the report states.
@@ -302,6 +252,8 @@ func (im *job) stage(ctx context.Context, rs *remoteSource) error {
 	}
 	t := time.Now()
 	defer func() { im.rep.Timings.StageMs = time.Since(t).Milliseconds() }()
-	im.logf("staging %d files (%d bytes) from s3://%s", len(im.inv.Files), im.inv.Bytes(), rs.bucket)
+	if im.opt.Log != nil {
+		im.opt.Log(fmt.Sprintf("staging %d files (%d bytes) from s3://%s", len(im.inv.Files), im.inv.Bytes(), rs.bucket))
+	}
 	return rs.stage(ctx, im.inv, filepath.Join(im.scratch, "staged"), min(16, max(4, im.workers)))
 }

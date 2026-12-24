@@ -65,49 +65,12 @@ func (e *OrderError) Error() string {
 	return fmt.Sprintf("key %.64q sorts before the previous key %.64q", e.Key, e.Prev)
 }
 
-// FallbackError ends the stream path: the files are not sorted and
-// disjoint enough to repair locally. With --mode auto the import sorts by
+// FallbackError ends the stream path: more of the files overlap, or are not
+// sorted, than it repairs. With --mode auto the import sorts by
 // range instead; --mode stream fails with it.
 type FallbackError struct{ Reason string }
 
 func (e *FallbackError) Error() string { return "stream mode: " + e.Reason }
-
-// MaxClusterRuns is the most runs the stream path merges into one.
-const MaxClusterRuns = 8
-
-// Widespread reports whether n of total files or runs overlapping is past
-// local repair: more than MaxClusterRuns, and more than a tenth.
-func Widespread(n, total int) bool { return n > MaxClusterRuns && n*10 > total }
-
-// Overlapping are the groups of runs (sorted by first key; span gives a
-// run's first and last keys) whose key ranges overlap or touch, by their
-// indexes: a run that starts at or before the furthest last key of the
-// runs before it joins their group. A group of one is not returned.
-// Touching runs share a key, which no two parts may.
-func Overlapping[R any](runs []R, span func(R) (lo, hi string)) [][]int {
-	var out [][]int
-	var cur []int
-	var hi string
-	for i, r := range runs {
-		lo, rhi := span(r)
-		if i > 0 && lo <= hi {
-			if len(cur) == 0 {
-				cur = []int{i - 1}
-			}
-			cur = append(cur, i)
-			hi = max(hi, rhi)
-			continue
-		}
-		if len(cur) > 1 {
-			out = append(out, cur)
-		}
-		cur, hi = nil, rhi
-	}
-	if len(cur) > 1 {
-		out = append(out, cur)
-	}
-	return out
-}
 
 // SeedSplitters are n-1 splitters of about equal rows from a prior
 // dataset's counted cuts: the first cut at or past each n-th of its rows.

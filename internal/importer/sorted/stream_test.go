@@ -1,0 +1,213 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package sorted
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/parquet-go/parquet-go"
+
+	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/schema"
+)
+
+// from is a test's payload: the file its row was read from.
+type from int64
+
+type row = schema.Row[from]
+
+var fromSchema = schema.Schema[from]{
+	Info:    schema.Info{ID: "test/from/v1", Name: "test", Groups: true},
+	Columns: []schema.Column[from]{{Spec: schema.Spec{Name: "file", Type: schema.Int64}, Int: func(f *from) (int64, bool) { return int64(*f), true }}},
+	Bytes:   func(*from) int64 { return 8 },
+	Heap:    func(*from) int64 { return 0 },
+}
+
+// input is a file of the keys given, a batch each; "" is a batch of which
+// no row is kept, "!" a failure to read.
+type input struct {
+	file int
+	keys []string
+	open *atomic.Int64
+}
+
+var errRead = errors.New("the disk is on fire")
+
+func (in *input) Read() ([]row, error) {
+	if len(in.keys) == 0 {
+		return nil, io.EOF
+	}
+	k := in.keys[0]
+	switch in.keys = in.keys[1:]; k {
+	case "":
+		return nil, nil
+	case "!":
+		return nil, errRead
+	}
+	return []row{{Key: k, Data: from(in.file)}}, nil
+}
+
+func (in *input) Close() error { in.open.Add(-1); return nil }
+
+// TestStream: files are put in order whatever their spans say of them, each
+// repair counted; what cannot be leaves no run, and no file open.
+func TestStream(t *testing.T) {
+	many := make([]string, maxMerge+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("a%03d z%03d", i, i)
+	}
+	const unread = -1
+	for name, c := range map[string]struct {
+		files []string // the keys of each
+		spans []string // a first and a last key each; nil: not known
+		want  string   // key:file, in order; one for a run
+		stats StreamStats
+		err   string
+	}{
+		"apart":                     {files: []string{"c d", "a b"}, spans: []string{"cd", "ab"}, want: "a:1 b:1 | c:0 d:0", stats: StreamStats{Files: 2, Runs: 2}},
+		"apart, not known":          {files: []string{"c d", "a b"}, want: "a:1 b:1 | c:0 d:0", stats: StreamStats{Files: 2, Runs: 2, FooterOverlaps: unread}},
+		"overlapping":               {files: []string{"a c e", "b c d", "x"}, spans: []string{"ae", "bd", "xx"}, want: "a:0 b:1 c:0 c:1 d:1 e:0 | x:2", stats: StreamStats{Files: 3, Runs: 2, Clusters: 1, MergedRuns: 2, FooterOverlaps: 2}},
+		"overlapping, not known":    {files: []string{"a c e", "b c d", "x"}, want: "a:0 b:1 c:0 c:1 d:1 e:0 | x:2", stats: StreamStats{Files: 3, Runs: 2, Clusters: 1, MergedRuns: 2, FooterOverlaps: unread}},
+		"spans that are wrong":      {files: []string{"a c", "b d", "e g", "f h"}, spans: []string{"ac", "bd", "ee", "ff"}, want: "a:0 b:1 c:0 d:1 | e:2 f:3 g:2 h:3", stats: StreamStats{Files: 4, Runs: 2, Clusters: 2, MergedRuns: 4, FooterOverlaps: 2}},
+		"spans wider than kept":     {files: []string{" a ", "  b", " "}, spans: []string{"az", "az", "az"}, want: "a:0 b:1", stats: StreamStats{Files: 3, Runs: 1, Clusters: 1, MergedRuns: 3, FooterOverlaps: 3}},
+		"one not sorted":            {files: []string{"b a", "c"}, want: "a:0 b:0 | c:1", stats: StreamStats{Files: 2, Runs: 2, SortedInMemory: 1, FooterOverlaps: unread}},
+		"one of several, unsorted":  {files: []string{"a e", "d b", "c f"}, spans: []string{"ae", "bd", "cf"}, want: "a:0 b:1 c:2 d:1 e:0 f:2", stats: StreamStats{Files: 3, Runs: 1, SortedInMemory: 1, Clusters: 1, MergedRuns: 3, FooterOverlaps: 3}},
+		"two not sorted, not known": {files: []string{"e a", "d b", "c f"}, want: "a:0 b:1 c:2 d:1 e:0 f:2", stats: StreamStats{Files: 3, Runs: 1, SortedInMemory: 2, Clusters: 1, MergedRuns: 3, FooterOverlaps: unread}},
+		"too many":                  {files: many, err: "103 files overlap one another (at most 102 are merged)"},
+		"a failure":                 {files: []string{"a c", "b !", "d"}, spans: []string{"ac", "bb", "dd"}, err: "f0 and 1 files merged with it: the disk is on fire"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var open atomic.Int64
+			files := Files[from]{Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
+				if open.Add(1) > maxMerge {
+					t.Error("too many files open")
+				}
+				return &input{i, strings.Split(c.files[i], " "), &open}, nil
+			}}
+			for i := range c.files {
+				files.Names = append(files.Names, fmt.Sprintf("f%d", i))
+			}
+			if c.spans != nil {
+				files.Span = func(i int) (lo, hi string, ok bool) { return c.spans[i][:1], c.spans[i][1:], true }
+			}
+			e := &Encoder[from]{Work: t.TempDir(), Schema: &fromSchema, PartSize: 1 << 20, Order: func(emit func([]row) error) Order[from] {
+				return Order[from]{Add: emit, Flush: func() error { return nil }}
+			}}
+			runs, st, err := e.byStream(context.Background(), files)
+			if n := open.Load(); n != 0 {
+				t.Errorf("%d files left open", n)
+			}
+			if c.err != "" {
+				var fb *importer.FallbackError
+				if err == nil || !strings.Contains(err.Error(), c.err) || errors.As(err, &fb) != (name == "too many") {
+					t.Errorf("%v, want %q", err, c.err)
+				}
+				if left, err := os.ReadDir(e.Work); err != nil || len(left) != 0 {
+					t.Errorf("left behind: %v, %v", left, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if *st != c.stats {
+				t.Errorf("%+v, want %+v", *st, c.stats)
+			}
+			if left, err := os.ReadDir(e.Work); err != nil || len(left) != len(runs) {
+				t.Errorf("%d runs, in %v (%v)", len(runs), left, err)
+			}
+			if got := readRuns(t, runs); got != c.want {
+				t.Errorf("%s, want %s", got, c.want)
+			}
+		})
+	}
+}
+
+// readRuns are the runs' rows as they were written.
+func readRuns(t *testing.T, runs []*Run) string {
+	t.Helper()
+	var out []string
+	for _, r := range runs {
+		var rows []string
+		for _, p := range r.Parts {
+			rd, err := OpenParquet(p.Path, func(leaf parquet.LeafColumn) (Setter[row], error) {
+				if leaf.ColumnIndex == 0 {
+					return func(r *row, v parquet.Value, ar *Arena) error { r.Key = ar.Str(v.ByteArray()); return nil }, nil
+				}
+				return func(r *row, v parquet.Value, _ *Arena) error { r.Data = from(v.Int64()); return nil }, nil
+			}, func(r *row) (*row, error) { return r, nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			for {
+				b, err := rd.Read()
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, r := range b {
+					rows = append(rows, fmt.Sprintf("%s:%d", r.Key, r.Data))
+				}
+			}
+			if err := rd.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out = append(out, strings.Join(rows, " "))
+	}
+	return strings.Join(out, " | ")
+}
+
+// TestStreamCanceled: a conversion stops with its cause, however its files
+// are read, and closes them.
+func TestStreamCanceled(t *testing.T) {
+	cause := errors.New("stop")
+	ctx, cancel := context.WithCancelCause(context.Background())
+	var open atomic.Int64
+	files := Files[from]{Names: []string{"f0", "f1"}, Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
+		open.Add(1)
+		cancel(cause)
+		return &input{i, slices.Repeat([]string{""}, 1<<20), &open}, nil
+	}, Span: func(int) (lo, hi string, ok bool) { return "a", "b", true }}
+	e := &Encoder[from]{Work: t.TempDir(), Schema: &fromSchema, PartSize: 1 << 20, Order: func(emit func([]row) error) Order[from] {
+		return Order[from]{Add: emit, Flush: func() error { return nil }}
+	}}
+	if _, _, err := e.byStream(ctx, files); !errors.Is(err, cause) || open.Load() != 0 {
+		t.Errorf("%v, %d files open; want %v", err, open.Load(), cause)
+	}
+}
+
+// TestOverlapping: runs sorted by first key group where one starts at or
+// before the furthest last key before it (touching included, a long run
+// holding later ones in its group); a run alone is no group.
+func TestOverlapping(t *testing.T) {
+	for _, c := range []struct {
+		runs []string // a first and a last key each
+		want [][]int
+	}{
+		{nil, nil},
+		{[]string{"ab", "cd"}, nil},
+		{[]string{"ac", "cd"}, [][]int{{0, 1}}},                // touching: they share c
+		{[]string{"ay", "bc", "de", "zz"}, [][]int{{0, 1, 2}}}, // a's y holds the group open
+		{[]string{"ab", "ac", "de", "ef"}, [][]int{{0, 1}, {2, 3}}},
+	} {
+		var runs []*Run
+		for _, r := range c.runs {
+			runs = append(runs, &Run{Min: r[:1], Max: r[1:]})
+		}
+		if got := overlapping(runs); fmt.Sprint(got) != fmt.Sprint(c.want) {
+			t.Errorf("%v: %v, want %v", c.runs, got, c.want)
+		}
+	}
+}

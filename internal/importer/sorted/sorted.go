@@ -79,10 +79,9 @@ type Run struct {
 	Parts    []dataset.Part
 	Dir      string
 	Min, Max string
-}
 
-// Span is a run's key range, for importer.Overlapping.
-func Span(r *Run) (lo, hi string) { return r.Min, r.Max }
+	files []int // the files the stream path read it from
+}
 
 // SortByKey orders runs by their first keys.
 func SortByKey(runs []*Run) {

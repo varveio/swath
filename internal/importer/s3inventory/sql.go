@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/sorted"
 )
 
 // sourceSQL is a SELECT of the inventory's files as the dataset's
@@ -77,7 +78,7 @@ func sourceSQL(inv *Inventory, files []string, gzipped bool, r *rules) string {
 					"ELSE coalesce(TRY(url_decode(%[1]s)), CASE WHEN %[1]s IS NOT NULL THEN %[3]s END) END",
 					c, importer.Refuse("'percent-encoding in key ' || "+c), importer.Refuse("'key is not UTF-8: ' || "+c))
 			}
-		case csv && k != kindString:
+		case csv && k != sorted.Text:
 			// Its shape, and a value of its type: 2023-02-30 has a time's
 			// shape, a number past int64 an integer's.
 			t := csvTypes[k]
@@ -85,7 +86,7 @@ func sourceSQL(inv *Inventory, files []string, gzipped bool, r *rules) string {
 			e = fmt.Sprintf("CASE WHEN NULLIF(%[1]s, '') IS NULL THEN NULL WHEN %[2]s THEN CAST(%[1]s AS %[3]s) ELSE %[4]s END",
 				c, ok, t.typ, refuseValue(name, c))
 			malformed = append(malformed, fmt.Sprintf("WHEN NULLIF(%s, '') IS NOT NULL AND NOT (%s) THEN %s", c, ok, refuseValue(name, c)))
-		case k != kindString:
+		case k != sorted.Text:
 			// Read as it is, as the Go reader reads it: a cast would read
 			// 1.5 as 2, or a TIMESTAMP in the session's time zone.
 			e = c
@@ -99,7 +100,7 @@ func sourceSQL(inv *Inventory, files []string, gzipped bool, r *rules) string {
 		case fETag:
 			name = "etag"
 		}
-		if fields[f].kind == kindTime {
+		if fields[f].kind == sorted.Time {
 			e = "epoch_us(" + e + ")"
 		}
 		exprs = append(exprs, e+" AS "+importer.Ident(name))
@@ -161,10 +162,10 @@ func dropped(at [nFields]string, malformed []string, keep string, r *rules) stri
 // its text must have (a format of the column), then its cast. "" is null;
 // any other text is refused, where a cast alone would read 1.5 as 2, t as
 // true, or a time without its offset in the session's time zone.
-var csvTypes = map[fieldKind]struct{ shape, typ string }{
-	kindInt:  {`regexp_full_match(%s, '[+-]?[0-9]+')`, "BIGINT"},
-	kindTime: {`regexp_full_match(%s, '[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])')`, "TIMESTAMPTZ"},
-	kindBool: {`lower(%s) IN ('true', 'false')`, "BOOLEAN"},
+var csvTypes = map[sorted.ValueKind]struct{ shape, typ string }{
+	sorted.Int:  {`regexp_full_match(%s, '[+-]?[0-9]+')`, "BIGINT"},
+	sorted.Time: {`regexp_full_match(%s, '[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])')`, "TIMESTAMPTZ"},
+	sorted.Flag: {`lower(%s) IN ('true', 'false')`, "BOOLEAN"},
 }
 
 // refuseValue refuses column c's value for field name.

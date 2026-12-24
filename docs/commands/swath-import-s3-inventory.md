@@ -62,8 +62,8 @@ that check the schema ignore them. Its other columns are dropped and named in th
 
 The rows are put in key order in one of two ways (`--mode`). The stream mode reads every file at once and
 encodes it as it reads, checking the order of every row; a file out of order is sorted in memory, and files
-whose key ranges overlap are merged. Where the disorder is too widespread to repair locally, the stream mode
-fails and the default mode, `auto`, sorts by range instead: the range mode routes the rows into key ranges,
+whose key ranges overlap are merged. Where more than 102 files overlap one another, or more than 5 million rows
+are in files out of order, the stream mode fails and the default mode, `auto`, sorts by range instead: the range mode routes the rows into key ranges,
 from a sample or from a previous dataset's `cuts.txt` (`--seed-from`), and sorts each with the `duckdb`
 command line (1.5 or later). The import chooses the number of key ranges from the report's size. ORC reports
 are read through `duckdb` in every mode, with its `orc` extension (`INSTALL orc FROM community`).
@@ -134,7 +134,7 @@ are read through `duckdb` in every mode, with its `orc` extension (`INSTALL orc 
 - <a id="option-mode"></a>[`--mode auto|stream|range`](#option-mode)\
   how rows are put in order: auto streams, and sorts by range when it must (default `auto`)
 
-  stream reads every file at once and repairs local disorder (a file out of order, files overlapping at a seam); it fails where disorder is widespread, which auto then sorts by range. range sorts with duckdb in key ranges. ORC is read through duckdb in every mode.
+  stream reads every file at once and repairs disorder (a file out of order is sorted in memory, files that overlap are merged); it fails where there is too much of either, which auto then sorts by range. range sorts with duckdb in key ranges. ORC is read through duckdb in every mode.
 
 - <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
   the encoded size a part is cut at (default `64MiB`)
