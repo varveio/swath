@@ -38,11 +38,12 @@ type Options struct {
 	// Zero sets no cap.
 	RequestRate float64
 
-	// S3, GCS and Azure are the options of s3://, gs:// and az://
-	// addresses alone.
-	S3    S3Options
-	GCS   GCSOptions
-	Azure AzureOptions
+	// S3, GCS, Azure and Vercel are the options of s3://, gs://, az:// and
+	// vercel:// addresses alone.
+	S3     S3Options
+	GCS    GCSOptions
+	Azure  AzureOptions
+	Vercel VercelOptions
 }
 
 // S3Options are the Options of an S3 bucket, or of one on an S3-compatible
@@ -89,19 +90,27 @@ type AzureOptions struct {
 	AssumeFlat bool
 }
 
+// VercelOptions are the Options of a Vercel Blob store.
+type VercelOptions struct {
+	// TokenEnv names the environment variable that holds the store's token,
+	// PREFIX_READ_WRITE_TOKEN; BLOB_READ_WRITE_TOKEN when empty.
+	TokenEnv string
+}
+
 // live is o as a provider's Opener receives it.
 func (o Options) live() live.Options {
 	return live.Options{
 		Endpoint: o.Endpoint, Anonymous: o.Anonymous, CABundle: o.CABundle,
 		MaxRequests: o.MaxRequests, RequestRate: o.RequestRate,
-		S3: live.S3Options(o.S3), GCS: live.GCSOptions(o.GCS), Azure: live.AzureOptions(o.Azure),
+		S3: live.S3Options(o.S3), GCS: live.GCSOptions(o.GCS), Azure: live.AzureOptions(o.Azure), Vercel: live.VercelOptions(o.Vercel),
 	}
 }
 
 // Open opens the location address names as a live source: s3://BUCKET,
 // gs://BUCKET, az://ACCOUNT/CONTAINER or vercel://store_ID, with at most
 // one trailing slash. A Vercel Blob store's token comes from
-// BLOB_READ_WRITE_TOKEN; the vercel package's Open also takes one.
+// BLOB_READ_WRITE_TOKEN or the variable Options.Vercel.TokenEnv names; the
+// vercel package's Open also takes the token itself.
 // An address names a bucket or container only: a key prefix goes in each
 // request, and an address with one is listing.ErrInvalidRequest, as is an
 // address of a scheme swath does not know, with an empty name, or with a

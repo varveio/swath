@@ -110,7 +110,7 @@ func (e *Encoder[P]) byStream(ctx context.Context, files Files[P]) (runs []*Run,
 				return runs, st, &importer.FallbackError{Reason: fmt.Sprintf("%d files overlap one another (at most %d are merged)", len(files), maxMerge)}
 			}
 			groups = append(groups, files)
-			st.MergedRuns += len(c)
+			st.MergedRuns += len(files)
 		}
 		st.Clusters += len(clusters)
 		for _, c := range clusters {

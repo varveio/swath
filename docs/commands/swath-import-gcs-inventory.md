@@ -61,8 +61,9 @@ The `--report` file says which way was taken (`mode_used`, `stream` or `range`) 
 ## What the dataset holds
 
 - The columns of the listing schema hold what `swath list` writes.
-- `content_encoding`, `storage_class_changed_at` and `retention_expiration_time` are extra columns after the schema's,
-  each when the report has its field; readers that check the schema ignore them.
+- `content_encoding`, `component_count`, `encryption_type`, `storage_class_changed_at`, `custom_time`,
+  `event_based_hold`, `temporary_hold` and `retention_expiration_time` are extra columns after the schema's, each when
+  the report has its field; readers that check the schema ignore them.
 - The report's other fields, such as `project` and `location`, are left out. The `--report` file names them in
   `dropped_columns`.
 - A row with a `timeDeleted` is a noncurrent generation. It is left out, and counted in the `--report` file. There
