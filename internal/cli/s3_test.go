@@ -17,7 +17,9 @@ import (
 	"github.com/varveio/swath/internal/order"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/source"
+	"github.com/varveio/swath/internal/source/objhttp"
 	"github.com/varveio/swath/internal/source/s3"
+	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/internal/source/s3/s3test"
 )
 
@@ -326,7 +328,7 @@ func TestS3CompatFlag(t *testing.T) {
 		if err := fs.Parse(args); err != nil {
 			return s3.Options{}, err
 		}
-		return o.options()
+		return o.options(t.Context())
 	}
 	for v, want := range map[string]s3.Compat{"auto": s3.CompatAuto, "s3": s3.CompatS3, "r2": s3.CompatR2, "b2": s3.CompatB2} {
 		if opt, err := parsed("--s3-compat", v); err != nil || opt.Compat != want {
@@ -338,5 +340,46 @@ func TestS3CompatFlag(t *testing.T) {
 	}
 	if _, err := parsed("--s3-compat", "minio"); err == nil || !strings.Contains(err.Error(), "want auto, s3, r2 or b2") {
 		t.Errorf("--s3-compat minio: %v", err)
+	}
+}
+
+// TestB2FlagsRequestRate: b2:// asks Backblaze for the region under a cap of
+// --request-rate (one token now, the next in 100 s at 0.01), and under none
+// without it.
+func TestB2FlagsRequestRate(t *testing.T) {
+	s3test.NoCredentials(t)
+	old := b2Endpoint
+	defer func() { b2Endpoint = old }()
+	for _, c := range []struct {
+		args   []string
+		capped bool
+	}{{nil, false}, {[]string{"--request-rate", "0.01"}, true}} {
+		var rate *objhttp.Rate
+		asked := 0
+		b2Endpoint = func(_ context.Context, cfg client.Config) (string, error) {
+			asked++
+			rate = cfg.Retry.Rate
+			return "https://s3.us-east-005.backblazeb2.com", nil
+		}
+		f := factory(t, "s3://bkt")
+		fs := pflag.NewFlagSet("t", pflag.ContinueOnError)
+		o := f.RegisterFlags(fs, false)
+		if err := fs.Parse(c.args); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.AliasFlags(t.Context(), "b2", o); err != nil || asked != 1 {
+			t.Fatalf("%q: asked %d times, %v", c.args, asked, err)
+		}
+		if (rate != nil) != c.capped {
+			t.Fatalf("%q: a cap is %v, want %v", c.args, rate != nil, c.capped)
+		}
+		if rate == nil {
+			continue
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if rate.Wait(ctx) != nil || rate.Wait(ctx) == nil {
+			t.Errorf("%q: not one token now and the next later", c.args)
+		}
 	}
 }

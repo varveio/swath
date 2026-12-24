@@ -70,7 +70,7 @@ See [Resume an interrupted run](../resume-and-refresh.md#resume-an-interrupted-r
 ### S3
 
 - <a id="option-s3-profile"></a>[`--s3-profile NAME`](#option-s3-profile)\
-  the shared config profile to take credentials and region from
+  the shared config profile: its credentials, region and endpoint
 
   Default: the AWS SDK chain (environment, AWS_PROFILE or default, SSO, web identity, IMDS).
 

@@ -16,6 +16,7 @@ import (
 	"github.com/parquet-go/parquet-go/format"
 
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/sorted"
 )
 
 // parquetMode is what a Parquet file holds, which decides how its values
@@ -232,9 +233,12 @@ func int96Micros(i deprecated.Int96) (int64, error) {
 
 func (p *parquetReader) Close() error { return errors.Join(p.r.Close(), p.f.Close()) }
 
+// Rows is the rows read, those the rules dropped included.
+func (p *parquetReader) Rows() int64 { return p.row }
+
 func (p *parquetReader) Read() ([]Row, error) {
 	rows := make([]Row, 0, batchRows)
-	var ar arena
+	var ar sorted.Arena
 	for read := 0; read < batchRows; {
 		if p.at == p.n {
 			n, err := p.r.ReadRows(p.buf)
@@ -272,7 +276,7 @@ func (p *parquetReader) Read() ([]Row, error) {
 }
 
 // fill sets e from a row's values.
-func (p *parquetReader) fill(e *entry, row parquet.Row, ar *arena) error {
+func (p *parquetReader) fill(e *entry, row parquet.Row, ar *sorted.Arena) error {
 	var err error
 	o := &e.row.Data
 	for _, v := range row {
@@ -286,33 +290,33 @@ func (p *parquetReader) fill(e *entry, row parquet.Row, ar *arena) error {
 		}
 		switch f {
 		case fKey:
-			e.row.Key = ar.str(v.ByteArray())
+			e.row.Key = ar.Str(v.ByteArray())
 		case fBucket:
 			e.bucket = v.ByteArray()
 		case fETag:
 			if p.mode == parquetPart {
-				o.ETag = ar.str(v.ByteArray())
+				o.ETag = ar.Str(v.ByteArray())
 			} else {
-				o.ETag = ar.str(stripQuotes(v.ByteArray()))
+				o.ETag = ar.Str(stripQuotes(v.ByteArray()))
 			}
 		case fVersionID:
-			o.VersionID = ar.str(v.ByteArray())
+			o.VersionID = ar.Str(v.ByteArray())
 		case fStorageClass:
-			o.StorageClass = ar.str(v.ByteArray())
+			o.StorageClass = ar.Str(v.ByteArray())
 		case fChecksumAlgorithm:
-			o.ChecksumAlgorithm = ar.str(v.ByteArray())
+			o.ChecksumAlgorithm = ar.Str(v.ByteArray())
 		case fReplication:
-			o.Replication = ar.str(v.ByteArray())
+			o.Replication = ar.Str(v.ByteArray())
 		case fEncryption:
-			o.Encryption = ar.str(v.ByteArray())
+			o.Encryption = ar.Str(v.ByteArray())
 		case fLockMode:
-			o.LockMode = ar.str(v.ByteArray())
+			o.LockMode = ar.Str(v.ByteArray())
 		case fLegalHold:
-			o.LegalHold = ar.str(v.ByteArray())
+			o.LegalHold = ar.Str(v.ByteArray())
 		case fTiering:
-			o.TieringTier = ar.str(v.ByteArray())
+			o.TieringTier = ar.Str(v.ByteArray())
 		case fBucketKey:
-			o.BucketKeyState = ar.str(v.ByteArray())
+			o.BucketKeyState = ar.Str(v.ByteArray())
 		case fIsLatest:
 			o.IsLatest, e.hasLatest = v.Boolean(), true
 		case fIsDeleteMarker:

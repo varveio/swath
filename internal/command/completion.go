@@ -208,6 +208,9 @@ func completionSchemes() []string {
 		if f.Scheme != "" {
 			s = append(s, f.Scheme+"://")
 		}
+		for _, alias := range f.Aliases {
+			s = append(s, alias+"://")
+		}
 	}
 	sort.Strings(s)
 	return s
