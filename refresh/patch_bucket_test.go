@@ -4,9 +4,11 @@
 package refresh_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -67,8 +69,14 @@ func readPatch(t *testing.T, src *source.Source, ds, base, prefix string, opts .
 // each returned; it fails the test on error.
 func patched(t *testing.T, src *source.Source, ds, base, prefix string, opts ...func(*refresh.ReadPatchRequest)) (read, applied refresh.Result) {
 	t.Helper()
+	return patchedFrom(t, fromDirectory, src, ds, base, prefix, opts...)
+}
+
+// patchedFrom is patched, the patch's files opened as from has them.
+func patchedFrom(t *testing.T, from filesFrom, src *source.Source, ds, base, prefix string, opts ...func(*refresh.ReadPatchRequest)) (read, applied refresh.Result) {
+	t.Helper()
 	p, read, dir := readPatch(t, src, ds, base, prefix, opts...)
-	applied, err := refresh.ApplyPatch(context.Background(), applyRequest(ds, base, p, dir))
+	applied, err := refresh.ApplyPatch(context.Background(), from(t, applyRequest(ds, base, p, dir)))
 	if err != nil {
 		t.Fatalf("ApplyPatch %s: %v", prefix, err)
 	}
@@ -81,6 +89,88 @@ func applyRequest(ds, base string, p refresh.Patch, dir string) refresh.ApplyPat
 	now := time.Now()
 	return refresh.ApplyPatchRequest{DatasetDir: ds, BaseManifestSHA256: base, Patch: p, PatchDir: dir, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Minute)}
 }
+
+// filesFrom is a request to apply a patch whose files are in its
+// PatchDir, changed in how it has them opened.
+type filesFrom func(t *testing.T, req refresh.ApplyPatchRequest) refresh.ApplyPatchRequest
+
+// filesWays are the ways ApplyPatch is given a patch's files, which it
+// holds to the same rules.
+var filesWays = []struct {
+	name string
+	from filesFrom
+}{
+	{"from a directory", fromDirectory},
+	{"from a source", fromSource},
+}
+
+// fromDirectory has the files opened from PatchDir.
+func fromDirectory(_ *testing.T, req refresh.ApplyPatchRequest) refresh.ApplyPatchRequest { return req }
+
+// fromSource has the files opened from a source that alone holds them: it
+// takes those there are into memory and removes PatchDir, so that no
+// directory has them.
+func fromSource(t *testing.T, req refresh.ApplyPatchRequest) refresh.ApplyPatchRequest {
+	t.Helper()
+	files := &partFiles{files: map[string][]byte{}}
+	for _, part := range req.Patch.Parts {
+		b, err := os.ReadFile(filepath.Join(req.PatchDir, filepath.FromSlash(part.Path)))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		files.files[part.Path] = b
+	}
+	if err := os.RemoveAll(req.PatchDir); err != nil {
+		t.Fatal(err)
+	}
+	req.PatchDir, req.PatchFiles = "", files
+	return req
+}
+
+// partFiles is a patch's files in memory as a seekparquet.Source, by their
+// paths. It records the paths asked of it, in order. fail, when it is not
+// nil, is asked before each open and gives an error to return from it, or
+// one for the reads of the file it opens.
+type partFiles struct {
+	files  map[string][]byte
+	fail   func() (open, read error)
+	opened []string
+}
+
+func (p *partFiles) Open(_ context.Context, name string) (seekparquet.SourceFile, error) {
+	p.opened = append(p.opened, name)
+	var open, read error
+	if p.fail != nil {
+		open, read = p.fail()
+	}
+	b, ok := p.files[name]
+	switch {
+	case open != nil:
+		return nil, open
+	case !ok:
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	}
+	return partFile{bytes.NewReader(b), read}, nil
+}
+
+// partFile is a file of partFiles, whose reads fail with err when it is
+// not nil.
+type partFile struct {
+	*bytes.Reader
+	err error
+}
+
+func (f partFile) ReadAt(b []byte, off int64) (int, error) {
+	if f.err != nil {
+		return 0, f.err
+	}
+	return f.Reader.ReadAt(b, off)
+}
+
+func (partFile) Close() error { return nil }
 
 // TestPatchBucketMatchesFreshListing: a refresh of a bucket's prefix made
 // in two halves writes a version that answers every view read as a fresh
