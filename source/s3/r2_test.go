@@ -195,7 +195,7 @@ func TestPageR2LongLevelOutOfOrder(t *testing.T) {
 		_, src := openR2(t, c.keys)
 		for _, limit := range []int{333, 1000} {
 			_, children, err := pageAll(src, c.prefix, limit)
-			if !errors.Is(err, listing.ErrUnsupported) || errors.Is(err, listing.ErrInvalidPage) || !strings.Contains(err.Error(), "not byte order") {
+			if !errors.Is(err, listing.ErrUnorderedLevel) || !errors.Is(err, listing.ErrUnsupported) || errors.Is(err, listing.ErrInvalidPage) || !strings.Contains(err.Error(), "not byte order") {
 				t.Fatalf("%s, limit %d: %v after %d children, want ErrUnsupported", c.name, limit, err, len(children))
 			}
 			if !slices.IsSorted(children) {
@@ -223,8 +223,8 @@ func TestPageR2LevelOutgrowsAnswer(t *testing.T) {
 		t.Fatalf("%+v, %v", page, err)
 	}
 	grown.Store(true)
-	if _, err := src.Page(context.Background(), listing.PageRequest{Prefix: []byte("a/"), Limit: 2, Token: page.Next}); !errors.Is(err, listing.ErrUnsupported) {
-		t.Fatalf("%v, want ErrUnsupported", err)
+	if _, err := src.Page(context.Background(), listing.PageRequest{Prefix: []byte("a/"), Limit: 2, Token: page.Next}); !errors.Is(err, listing.ErrUnorderedLevel) || !errors.Is(err, listing.ErrUnsupported) {
+		t.Fatalf("%v, want ErrUnorderedLevel, ErrUnsupported", err)
 	}
 }
 

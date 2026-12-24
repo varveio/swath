@@ -26,6 +26,7 @@ import (
 	"os"
 
 	"github.com/varveio/swath/internal/live"
+	sourcetrust "github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/objhttp"
 	vercelsource "github.com/varveio/swath/internal/source/vercel"
 	"github.com/varveio/swath/internal/source/vercel/client"
@@ -49,6 +50,9 @@ type Options struct {
 	// RequestRate caps the requests the source sends per second, retries
 	// included. Zero sets no cap.
 	RequestRate float64
+	// CABundle is a PEM file of certificates trusted besides the system's. A file
+	// that cannot be read, or holds no certificate, fails Open.
+	CABundle string
 }
 
 // Open opens store, store_ID as Vercel shows it, as a live source. It
@@ -76,6 +80,7 @@ func open(ctx context.Context, store string, opts Options, hc *http.Client) (*so
 
 	st, err := vercelsource.OpenLive(ctx, store, vercelsource.Options{
 		Token:      token,
+		Trust:      sourcetrust.Trust{CABundle: opts.CABundle},
 		Workers:    opts.MaxRequests,
 		Admission:  objhttp.Admission{Limiter: opts.MaxRequests > 0, RequestRate: opts.RequestRate},
 		HTTPClient: hc,
@@ -94,14 +99,21 @@ func open(ctx context.Context, store string, opts Options, hc *http.Client) (*so
 // init links addresses vercel://store_ID to Open for source.Open.
 func init() {
 	live.Register("vercel", live.Provider{Open: func(ctx context.Context, store string, o live.Options) (*live.Source, error) {
-		s, err := Open(ctx, store, Options{
-			MaxRequests: o.MaxRequests,
-			RequestRate: o.RequestRate,
-		})
+		s, err := Open(ctx, store, optionsOf(o))
 		return (*live.Source)(s), err
 	}, RequestURL: func(context.Context, string, live.Options) (*url.URL, error) {
 		return requestURL()
 	}})
+}
+
+// optionsOf is o as Open takes it: the shared options Vercel reads. The
+// token comes from the environment.
+func optionsOf(o live.Options) Options {
+	return Options{
+		MaxRequests: o.MaxRequests,
+		RequestRate: o.RequestRate,
+		CABundle:    o.CABundle,
+	}
 }
 
 // requestURL is the fixed endpoint every request goes to.

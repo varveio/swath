@@ -5,6 +5,7 @@ package s3
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -75,7 +76,9 @@ func ParseCompat(s string) (Compat, error) {
 
 // store is the store the bucket is on: Options.Compat, or with CompatAuto
 // what the endpoint's host says (CompatS3, CompatR2 or CompatB2, never
-// CompatAuto). No request is made.
+// CompatAuto). No request is made. A Compat that takes B2 for another store,
+// or Tigris for B2, is refused: a listing would give B2's versions out of
+// order, or miss keys on Tigris (textToken).
 func (o *Options) store() (Compat, error) {
 	switch o.Compat {
 	case CompatAuto, "":
@@ -87,6 +90,10 @@ func (o *Options) store() (Compat, error) {
 		}
 		return CompatS3, nil
 	case CompatS3, CompatR2, CompatB2:
+		b2, e := o.Compat == CompatB2, o.endpoint()
+		if !b2 && source.Backblaze(e) || b2 && source.Tigris(e) {
+			return "", source.Unsupported(fmt.Errorf("--s3-compat %s is wrong for this endpoint, whose listing it would misread: leave it out", o.Compat))
+		}
 		return o.Compat, nil
 	}
 	return "", fmt.Errorf("s3: unknown store %q (auto, s3, r2 or b2)", o.Compat)
@@ -150,34 +157,12 @@ func b2Versions(in *client.VersionsInput, out *client.VersionPage) (reordered bo
 }
 
 // B2 refuses its own continuation token after a page whose last entry is a
-// key over b2MaxBound bytes (the token is that key, and B2 applies the
-// bound's limit to it), so every token-following client stops there (the
-// AWS CLI, rclone's S3 and B2 backends, 2026-11-27). b2Restart is the
-// token swath gives such a page instead: the last entry behind a NUL, which
-// no B2 token (base64) starts with. Its next request is start-after the
-// longest prefix of the entry B2 takes, the entries at or below the entry
-// itself dropped: listed by this chain already.
+// key over b2MaxBound bytes: the token is that key, and B2 applies the
+// bound's limit to it. Clients that follow the token stop there (the AWS CLI,
+// rclone's S3 and B2 backends, 2026-11-27). b2Restart starts the token swath
+// gives such a page instead, before the page's last entry; no token of B2's
+// starts with a NUL.
 const b2Restart = "\x00"
-
-// b2Continue rewrites a B2 page's continuation: the request it answered
-// (in, and the restart point when in was a restart) and the page as B2 sent
-// it. It drops what a restart listed again and returns the token to hand
-// on.
-func b2Continue(restart string, out *client.Page) (token string, restarted bool, err error) {
-	raw := lastEntry(out)
-	if restart != "" {
-		out.Contents = slices.DeleteFunc(out.Contents, func(o client.Object) bool { return o.Key <= restart })
-		out.CommonPrefixes = slices.DeleteFunc(out.CommonPrefixes, func(cp string) bool { return cp <= restart })
-	}
-	if !out.IsTruncated || len(raw) <= b2MaxBound {
-		return out.NextContinuationToken, false, nil
-	}
-	if raw <= restart {
-		return "", false, fmt.Errorf("%w: Backblaze B2 cannot continue past %q: more than a page of keys share its longest prefix that B2 takes as a start-after",
-			objhttp.ErrInvalidPage, restart)
-	}
-	return b2Restart + raw, true, nil
-}
 
 // lastEntry is the greatest key or common prefix of a page ("" for none).
 // Keys come in byte order; B2's common prefixes need not (it sorts them by
@@ -202,4 +187,46 @@ func b2Start(key string) string {
 		s = s[:len(s)-n]
 	}
 	return s
+}
+
+// b2Restarts reports whether a delimited listing goes on as B2 needs
+// (b2List): b2, but not on a Cloudflare R2 endpoint, whatever Compat
+// says. R2 does not list in byte order, so a restart at a key loses others.
+func b2Restarts(b2 bool, endpoint string) bool { return b2 && !source.CloudflareR2(endpoint) }
+
+// b2List is one page of a listing, its continuation one that B2 takes. A
+// restart (b2Restart) lists from the longest start-after below its key and
+// drops the entries up to the key, which the listing already has. B2 said
+// that more follow the key, so a page with none past it stops the listing,
+// also one marked final: a delimited listing whose start-after is its prefix
+// is answered with an empty one, whatever follows (measured 2026-12-23).
+func b2List(ctx context.Context, c API, in client.ListInput) (out *client.Page, restarted bool, err error) {
+	key, restart := strings.CutPrefix(in.ContinuationToken, b2Restart)
+	if restart {
+		in.ContinuationToken, in.StartAfter = "", b2Start(key)
+	}
+	if out, err = c.ListObjectsV2(ctx, &in); err != nil {
+		return nil, false, err
+	}
+	last := lastEntry(out)
+	if restart {
+		// Checked here, before an entry that shows a broken page is dropped.
+		if err := inPrefix(in.Prefix, out.Contents, func(o *client.Object) string { return o.Key }, out.CommonPrefixes); err != nil {
+			return nil, false, err
+		}
+		if !slices.IsSortedFunc(out.Contents, func(a, b client.Object) int { return strings.Compare(a.Key, b.Key) }) {
+			return nil, false, fmt.Errorf("%w: the page after %q is not in key order", objhttp.ErrInvalidPage, key)
+		}
+		if last <= key {
+			return nil, false, fmt.Errorf("%w: Backblaze B2 cannot continue after %q, a name over %d bytes: a page from just before it shows nothing past it",
+				objhttp.ErrInvalidPage, key, b2MaxBound)
+		}
+		out.Contents = slices.DeleteFunc(out.Contents, func(o client.Object) bool { return o.Key <= key })
+		out.CommonPrefixes = slices.DeleteFunc(out.CommonPrefixes, func(cp string) bool { return cp <= key })
+	}
+	if !out.IsTruncated || out.NextContinuationToken == "" || len(last) <= b2MaxBound { // truncated without a token: the caller's to refuse
+		return out, false, nil
+	}
+	out.NextContinuationToken = b2Restart + last
+	return out, true, nil
 }

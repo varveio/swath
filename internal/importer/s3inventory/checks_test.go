@@ -29,6 +29,7 @@ import (
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/importertest"
 )
 
 // The fields of a versionsCols line, by index.
@@ -59,13 +60,13 @@ var sortModes = []string{ModeStream, ModeRange}
 
 // duckdbFor is the duckdb command line a mode's subtest runs: none for
 // the stream mode, which reads CSV and Parquet natively; any other skips
-// without one (needDuckDB).
+// without one (importertest.DuckDB).
 func duckdbFor(t *testing.T, mode string) string {
 	t.Helper()
 	if mode == ModeStream {
 		return ""
 	}
-	return needDuckDB(t)
+	return importertest.DuckDB(t)
 }
 
 // TestEntriesChecked: a current-objects import refuses a malformed entry

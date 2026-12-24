@@ -17,6 +17,7 @@ import (
 	"github.com/varveio/swath/internal/command"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/source"
+	live "github.com/varveio/swath/source"
 )
 
 // ListOptions is one run of swath list. Source is the SOURCE the command
@@ -24,7 +25,7 @@ import (
 // address. Root is a local directory the caller holds open, listed
 // instead: exactly one of Source and Root is given, or the run is refused
 // (ErrUsage).
-// Every other field but Root, Stdout, Stderr and Progress is the swath list flag
+// Every other field but Root, Connection, Stdout, Stderr and Progress is the swath list flag
 // its flag tag names, with the meaning and the accepted values swath list
 // --help gives it. A zero field leaves its flag out, so the flag's default
 // applies; a pointer field, for a flag whose zero is not the same as its
@@ -33,6 +34,26 @@ import (
 type ListOptions struct {
 	Source string
 	Root   *HeldRoot
+
+	// Connection is how to reach the object store Source names, with the
+	// meaning source.Open gives each option, so that one value serves a
+	// live read and a listing. Nil reaches it as swath list with none of
+	// its connection flags does. Set, Source is an s3://, gs://, az:// or
+	// vercel:// address, which may name a key prefix, and what
+	// source.Open does not take from the environment is not taken from it:
+	// S3's path style, FIPS and dual-stack are off unless set.
+	// MaxRequests, when set, is the listing's Workers; at zero a listing
+	// keeps its own workers and adaptive limit.
+	//
+	// AzureSASToken, S3BearerTokenCommand and NoVerifySSL below add to it
+	// what source.Open has no option for. The run is refused (ErrUsage)
+	// with MaxRequests beside Workers or NoAdaptiveLimit; for an Anonymous
+	// S3 connection with a Profile or CredentialsFile and no Region, which
+	// source.Open could take from them; and for S3 without an Endpoint while AWS_ENDPOINT_URL_S3,
+	// AWS_ENDPOINT_URL or the endpoint_url of the profile the listing reads
+	// is set, which a listing reads and source.Open does not
+	// (AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true turns that off).
+	Connection *live.Options
 
 	// Stdout takes what swath list writes to stdout: the rows without
 	// Output, and the report when Report is "-". Stderr takes its log, its
@@ -92,7 +113,6 @@ type ListOptions struct {
 	StallTimeout     *time.Duration `flag:"stall-timeout"`
 	SpillWaitTimeout time.Duration  `flag:"spill-wait-timeout"`
 	RequestTimeout   *time.Duration `flag:"request-timeout"`
-	RequestRate      float64        `flag:"request-rate"`
 	NoAdaptiveLimit  bool           `flag:"no-adaptive-limit"`
 
 	// Reporting. Verbose and Quiet give their flag that many times.
@@ -106,11 +126,8 @@ type ListOptions struct {
 	LogFormat        string        `flag:"log-format"`
 
 	// Object stores.
-	Anonymous   bool   `flag:"anonymous"`
-	EndpointURL string `flag:"endpoint-url"`
-	CABundle    string `flag:"ca-bundle"`
-	NoVerifySSL bool   `flag:"no-verify-ssl"`
-	AllVersions bool   `flag:"all-versions"`
+	NoVerifySSL bool `flag:"no-verify-ssl"`
+	AllVersions bool `flag:"all-versions"`
 
 	// A local directory.
 	Metadata      string `flag:"metadata"`
@@ -123,29 +140,14 @@ type ListOptions struct {
 	AzureFetchMetadata     bool   `flag:"azure-fetch-metadata"`
 	AzureFetchTags         bool   `flag:"azure-fetch-tags"`
 	AzureFetchImmutability bool   `flag:"azure-fetch-immutability"`
-	AzureAssumeFlat        bool   `flag:"azure-assume-flat"`
-	AzureRefuseHNS         bool   `flag:"azure-refuse-hns"`
-
-	// Google Cloud Storage.
-	GCSCredentialsFile string `flag:"gcs-credentials-file"`
-	GCSBillingProject  string `flag:"gcs-billing-project"`
 
 	// S3.
-	S3Region                     string        `flag:"s3-region"`
-	S3Profile                    string        `flag:"s3-profile"`
-	S3RequesterPays              bool          `flag:"s3-requester-pays"`
-	S3PathStyle                  *bool         `flag:"s3-path-style,no-s3-path-style"`
 	S3BearerTokenCommand         string        `flag:"s3-bearer-token-command"`
 	S3BearerTokenRefreshInterval time.Duration `flag:"s3-bearer-token-refresh-interval"`
-	S3FIPS                       *bool         `flag:"s3-fips"`
-	S3DualStack                  *bool         `flag:"s3-dualstack"`
 	S3FetchOwner                 bool          `flag:"s3-fetch-owner"`
-	// S3Compat is the S3-compatible store the bucket is on: auto (""),
-	// s3, r2 or b2. auto reads the endpoint's host name.
-	S3Compat string `flag:"s3-compat"`
 	// S3Listing is auto, range or tree ("" for auto): tree lists a
 	// bucket folder by folder, which auto does on Cloudflare R2
-	// (S3Compat), where range is refused.
+	// (Connection.S3.Compat), where range is refused.
 	S3Listing string `flag:"s3-listing"`
 }
 
@@ -302,8 +304,13 @@ func List(ctx context.Context, opts ListOptions) (ListResult, error) {
 		held = &source.Held{Dir: r.Dir, URI: r.URI, Prefix: r.Prefix}
 	}
 
+	connection, err := connectionArgs(ctx, &opts)
+	if err != nil {
+		return listResult(command.Refused(ctx, err), false)
+	}
+
 	stdout, stderr := listWriters(opts.Stdout, opts.Stderr)
-	end := command.List(ctx, listArgs(&opts), held, stdout, stderr, listProgress(opts.Progress))
+	end := command.List(ctx, append(connection, listArgs(&opts)...), held, stdout, stderr, listProgress(opts.Progress))
 	return listResult(end, held == nil)
 }
 

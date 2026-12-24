@@ -40,6 +40,8 @@ func TestResumeOperationalOverrides(t *testing.T) {
 	os.WriteFile(filepath.Join(dir0, "credentials"), []byte("[a]\naws_access_key_id = AKA\naws_secret_access_key = s\n"+
 		"[b]\naws_access_key_id = AKB\naws_secret_access_key = s\n[c]\naws_access_key_id = AKC\naws_secret_access_key = s\n"), 0o600)
 	os.WriteFile(filepath.Join(dir0, "config"), []byte("[profile c]\nregion = eu-west-2\n"), 0o600)
+	other := filepath.Join(dir0, "other")
+	os.WriteFile(other, []byte("[b]\naws_access_key_id = AKOTHER\naws_secret_access_key = s\n"), 0o600)
 	h := s3test.Handler(s3test.Backend(t, s3test.Keys(20000, 7)))
 	var mu sync.Mutex
 	keys := map[string]int{}
@@ -73,16 +75,16 @@ func TestResumeOperationalOverrides(t *testing.T) {
 	mu.Lock()
 	clear(keys)
 	mu.Unlock()
-	if err := resume(ctx, []string{dir, "--s3-profile", "b", "--request-timeout", "10s", "--no-adaptive-limit", "--request-rate", "1000",
+	if err := resume(ctx, []string{dir, "--s3-profile", "b", "--s3-credentials-file", other, "--request-timeout", "10s", "--no-adaptive-limit", "--request-rate", "1000",
 		"--max-duration", "0"}, io.Discard); err != nil {
-		t.Fatalf("resume with another profile: %v", err)
+		t.Fatalf("resume with another profile and credentials file: %v", err)
 	}
 	if !dataset.Committed(dir) {
 		t.Fatal("not committed")
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if keys["AKB"] == 0 || keys["AKA"] != 0 {
-		t.Fatalf("the resume signed with %v, want profile b's key only", keys)
+	if len(keys) != 1 || keys["AKOTHER"] == 0 {
+		t.Fatalf("the resume signed with %v, want the other file's profile b only", keys)
 	}
 }

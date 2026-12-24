@@ -193,7 +193,7 @@ func TestLivePageLongLevel(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f.Arrange(tc.arrange)
 			_, got, err := pageAll(t, src, "w/", 500)
-			if !errors.Is(err, listing.ErrUnsupported) || errors.Is(err, listing.ErrInvalidPage) || len(got) != tc.served {
+			if !errors.Is(err, listing.ErrUnorderedLevel) || !errors.Is(err, listing.ErrUnsupported) || errors.Is(err, listing.ErrInvalidPage) || len(got) != tc.served {
 				t.Fatalf("served %d children, then %v; want %d, then ErrUnsupported", len(got), err, tc.served)
 			}
 			if !slices.Equal(got, want[1:1+tc.served]) {
@@ -234,7 +234,7 @@ func TestLivePageLevelGrows(t *testing.T) {
 		t.Fatalf("first page %+v, %v", page, err)
 	}
 	f.Set(corpus(wide(client.MaxPageSize + 1)...))
-	if _, err := src.Page(t.Context(), listing.PageRequest{Prefix: []byte("w/"), Token: page.Next, Limit: 1}); !errors.Is(err, listing.ErrUnsupported) {
+	if _, err := src.Page(t.Context(), listing.PageRequest{Prefix: []byte("w/"), Token: page.Next, Limit: 1}); !errors.Is(err, listing.ErrUnorderedLevel) || !errors.Is(err, listing.ErrUnsupported) {
 		t.Fatalf("second page: %v, want ErrUnsupported", err)
 	}
 }

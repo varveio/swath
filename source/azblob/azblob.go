@@ -26,7 +26,10 @@
 // namespace (Get Account Information, then the account's Data Lake host),
 // once. A flat namespace's marked blob is an object like any other. Where
 // the namespace cannot be read, a page holding a marked blob is
-// listing.ErrUnsupported and a lookup of one is unknown.
+// listing.ErrUnsupported and a lookup of one is unknown, unless
+// Options.AssumeFlat is set: the source then reads the namespace from a
+// listing of the blob's parent directory (not with RefuseHNS), and takes it
+// for flat where that does not tell.
 //
 // A walk asks the account's namespace first and lists a flat one by key
 // ranges, a hierarchical one directory by directory: its prefix is then
@@ -44,6 +47,7 @@ import (
 	"strings"
 
 	"github.com/varveio/swath/internal/live"
+	sourcetrust "github.com/varveio/swath/internal/source"
 	azsource "github.com/varveio/swath/internal/source/azblob"
 	"github.com/varveio/swath/internal/source/azblob/client"
 	"github.com/varveio/swath/internal/source/objhttp"
@@ -81,6 +85,15 @@ type Options struct {
 	// "" or a directory's key, and refuses one that cannot be established
 	// as listing.ErrUnsupported worded otherwise.
 	RefuseHNS bool
+	// AssumeFlat takes the account's namespace for flat where the account
+	// does not tell, for a walk and for a page or lookup that meets a blob
+	// marked a directory. An account that tells of a hierarchical
+	// one is read as hierarchical all the same, or refused with RefuseHNS;
+	// where it does not tell, AssumeFlat wins over RefuseHNS.
+	AssumeFlat bool
+	// CABundle is a PEM file of certificates trusted besides the system's. A file
+	// that cannot be read, or holds no certificate, fails Open.
+	CABundle string
 }
 
 // accountName is a storage account's name: 3 to 24 lower-case letters and
@@ -111,6 +124,8 @@ func Open(ctx context.Context, account, container string, opts Options) (*source
 		Endpoint:  opts.Endpoint,
 		Anonymous: opts.Anonymous,
 		RefuseHNS: opts.RefuseHNS,
+		Flat:      opts.AssumeFlat,
+		Trust:     sourcetrust.Trust{CABundle: opts.CABundle},
 		Workers:   opts.MaxRequests,
 		Admission: objhttp.Admission{Limiter: opts.MaxRequests > 0, RequestRate: opts.RequestRate},
 	})
@@ -129,18 +144,25 @@ func Open(ctx context.Context, account, container string, opts Options) (*source
 func init() {
 	live.Register("az", live.Provider{Open: func(ctx context.Context, location string, o live.Options) (*live.Source, error) {
 		account, container, _ := strings.Cut(location, "/")
-		s, err := Open(ctx, account, container, Options{
-			Endpoint:    o.Endpoint,
-			Anonymous:   o.Anonymous,
-			MaxRequests: o.MaxRequests,
-			RequestRate: o.RequestRate,
-			RefuseHNS:   o.AzureRefuseHNS,
-		})
+		s, err := Open(ctx, account, container, optionsOf(o))
 		return (*live.Source)(s), err
 	}, RequestURL: func(_ context.Context, location string, o live.Options) (*url.URL, error) {
 		account, _, _ := strings.Cut(location, "/")
 		return requestURL(o.Endpoint, account)
 	}})
+}
+
+// optionsOf is o as Open takes it: the shared options and the Azure group.
+func optionsOf(o live.Options) Options {
+	return Options{
+		Endpoint:    o.Endpoint,
+		Anonymous:   o.Anonymous,
+		MaxRequests: o.MaxRequests,
+		RequestRate: o.RequestRate,
+		RefuseHNS:   o.Azure.RefuseHNS,
+		AssumeFlat:  o.Azure.AssumeFlat,
+		CABundle:    o.CABundle,
+	}
 }
 
 func requestURL(endpoint, account string) (*url.URL, error) {

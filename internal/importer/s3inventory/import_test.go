@@ -13,15 +13,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,10 +33,15 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/internal/inventory"
+	"github.com/varveio/swath/internal/source/s3/client"
+	"github.com/varveio/swath/internal/source/s3/s3test"
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/s3/s3fake"
 	"github.com/varveio/swath/reader"
+	"github.com/varveio/swath/reader/listing"
+	"github.com/varveio/swath/reader/view"
 )
 
 // The CSV inventories' columns: current objects, and every version with
@@ -363,11 +370,14 @@ func TestImportCurrent(t *testing.T) {
 	x := m["extensions"].(map[string]any)["swath"].(map[string]any)
 	cov := x["coverage"].(map[string]any)
 	origin := x["origin"].(map[string]any)
+	stated, _ := x["source_time"].(map[string]any)
 	switch {
 	case cov["complete"] != true, cov["stop_reason"] != "end_of_scope", cov["listing_started_at"] != nil, cov["listing_finished_at"] != nil:
 		t.Fatalf("coverage %v", cov)
 	case origin["kind"] != "s3-inventory", origin["format"] != "CSV", origin["source_files"] != float64(1), origin["creation_timestamp"] != "2025-11-30T10:00:00Z":
 		t.Fatalf("origin %v", origin)
+	case !maps.Equal(stated, map[string]any{"basis": "report", "at": "2025-11-30T10:00:00.000000Z"}), cov["consistency"] != "eventual":
+		t.Fatalf("source_time %v, consistency %v", x["source_time"], cov["consistency"])
 	case x["source"].(map[string]any)["uri"] != "s3://"+testBucket, x["committed_object_bytes"] != float64(10):
 		t.Fatalf("manifest %v", x)
 	}
@@ -375,6 +385,69 @@ func TestImportCurrent(t *testing.T) {
 		t.Fatalf("cuts.txt: %v", err)
 	}
 	noScratch(t, out)
+}
+
+// TestReportTime: the time a report states is the dataset's source_time,
+// read back through the reader; a report that states none leaves it
+// unknown, and a value no manifest can hold as a time fails the import.
+func TestReportTime(t *testing.T) {
+	for _, tc := range []struct {
+		name, stated string // the creationTimestamp member, "" for none
+		want         time.Time
+		refused      bool
+	}{
+		{"stated", `, "creationTimestamp": "1764496800123"`, time.Date(2025, 11, 30, 10, 0, 0, 123000000, time.UTC), false},
+		{"absent", ``, time.Time{}, false},
+		{"the last a manifest holds", `, "creationTimestamp": "253402300799999"`, time.Date(9999, 12, 31, 23, 59, 59, 999000000, time.UTC), false},
+		{"past year 9999", `, "creationTimestamp": "253402300800000"`, time.Time{}, true},
+		{"microseconds", `, "creationTimestamp": "1764496800000000"`, time.Time{}, true},
+		{"negative", `, "creationTimestamp": "-1"`, time.Time{}, true},
+		{"Go's zero time", `, "creationTimestamp": "-62135596800000"`, time.Time{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := t.TempDir()
+			b := `{"sourceBucket": "` + testBucket + `", "fileFormat": "CSV", "fileSchema": "` + currentCols + `", "files": []` + tc.stated + `}`
+			if err := os.WriteFile(filepath.Join(src, "manifest.json"), []byte(b), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			out, _, err := importInto(t, src, Options{})
+			if tc.refused {
+				if err == nil || !strings.Contains(err.Error(), "is not a time in milliseconds") {
+					t.Fatalf("%v, want a refused creationTimestamp", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			ds, err := reader.OpenDir(context.Background(), out, seekparquet.OpenOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ds.Close()
+			inv, err := view.Open(ds)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r, err := inv.Lookup(context.Background(), []byte("new")); err != nil || r.State != listing.LookupUnknown {
+				t.Fatalf("a key the report lacks: %+v, %v; want unknown", r, err)
+			}
+			m := ds.Metadata()
+			if c := m.Coverage.Consistency; c == nil || *c != "eventual" {
+				t.Fatalf("consistency %v", c)
+			}
+			st := m.SourceTime
+			if tc.want.IsZero() {
+				if st != nil {
+					t.Fatalf("source_time %+v, want none", st)
+				}
+				return
+			}
+			if st == nil || st.Basis == nil || *st.Basis != "report" || st.At == nil || !st.At.Equal(tc.want) {
+				t.Fatalf("source_time %+v, want report at %s", st, tc.want)
+			}
+		})
+	}
 }
 
 // TestImportVersions: every version and delete marker, in S3's order
@@ -526,7 +599,7 @@ func TestStreamWidespread(t *testing.T) {
 	if dataset.Committed(out) {
 		t.Fatal("the failed stream committed")
 	}
-	bin := needDuckDB(t)
+	bin := importertest.DuckDB(t)
 	out, rep, err := importInto(t, src, Options{DuckDB: bin})
 	if err != nil {
 		t.Fatal(err)
@@ -539,31 +612,10 @@ func TestStreamWidespread(t *testing.T) {
 	}
 }
 
-// needDuckDB is the duckdb command line the range tests run, or skips
-// without one. When SWATH_TEST_DUCKDB names it, as CI does, one that is
-// missing or does not run fails the test instead.
-func needDuckDB(t *testing.T) string {
-	t.Helper()
-	bin := os.Getenv("SWATH_TEST_DUCKDB")
-	skip := t.Skipf
-	if bin != "" {
-		skip = t.Fatalf // named (CI names it): required
-	} else {
-		bin = "duckdb"
-	}
-	if _, err := exec.LookPath(bin); err != nil {
-		skip("no duckdb command line (%v); set SWATH_TEST_DUCKDB", err)
-	}
-	if _, err := importer.FindDuckDB(context.Background(), bin); err != nil {
-		skip("duckdb: %v", err)
-	}
-	return bin
-}
-
 // TestModes: the range mode gives the auto mode's dataset, row for row,
 // for versions too.
 func TestModes(t *testing.T) {
-	bin := needDuckDB(t)
+	bin := importertest.DuckDB(t)
 	var lines []string
 	for i := range 200 {
 		k := fmt.Sprintf("k%03d/%c", (i*37)%100, 'a'+i%3)
@@ -611,7 +663,7 @@ func TestModes(t *testing.T) {
 
 // TestSeedFrom: a dataset's cuts.txt routes a later range import.
 func TestSeedFrom(t *testing.T) {
-	bin := needDuckDB(t)
+	bin := importertest.DuckDB(t)
 	src, keys := interleaved(t, 3, 2000)
 	first, rep, err := importInto(t, src, Options{Mode: ModeStream, Common: importer.Common{PartSize: 4 << 10}})
 	if err != nil {
@@ -641,7 +693,7 @@ func TestSeedFrom(t *testing.T) {
 // scratch (the peak is the one file being sorted) and the sorted range's
 // spool files are gone.
 func TestSortOverlapsEncoding(t *testing.T) {
-	bin := needDuckDB(t)
+	bin := importertest.DuckDB(t)
 	src, keys := interleaved(t, 3, 2000)
 	scratch := t.TempDir()
 	encoded := make(chan struct{}, maxRanges)
@@ -757,23 +809,11 @@ func TestImportParquet(t *testing.T) {
 	}
 }
 
-// needORC is needDuckDB's command line, its orc extension loaded: an ORC
-// inventory is read through it in every mode. Without the extension the
-// test skips, or fails where SWATH_TEST_DUCKDB names the command line.
+// needORC is the duckdb to test with, which has the orc extension: an ORC
+// inventory is read through it in every mode.
 func needORC(t *testing.T) string {
 	t.Helper()
-	bin := needDuckDB(t)
-	d, err := importer.FindDuckDB(context.Background(), bin)
-	if err == nil {
-		err = d.CheckORC(context.Background())
-	}
-	if err != nil {
-		if os.Getenv("SWATH_TEST_DUCKDB") != "" {
-			t.Fatalf("duckdb's orc extension: %v", err) // named (CI names it): required
-		}
-		t.Skipf("duckdb's orc extension: %v", err)
-	}
-	return bin
+	return importertest.DuckDB(t, importer.ORC)
 }
 
 // orcSchema is the ORC inventories' fileSchema, as S3 Inventory writes it.
@@ -982,6 +1022,61 @@ func TestS3(t *testing.T) {
 	o.Remote.Location, o.Out = "s3://out/ds2", "s3://out/ds2"
 	if _, err := Run(context.Background(), o); err == nil {
 		t.Fatal("a corrupt staged file was imported")
+	}
+}
+
+// TestS3Endpoint: an s3:// SOURCE is read where a listing with the same AWS
+// settings would list it: at the endpoint variables' endpoint or the
+// profile's, path-style, --endpoint-url before them, and neither with
+// ignore_configured_endpoint_urls. An endpoint holding a credential is
+// refused unquoted, and Amazon's keys are not sent to Tigris.
+func TestS3Endpoint(t *testing.T) {
+	s3test.NoCredentials(t)
+	var asked atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Store(r.URL.Path)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+	conf := filepath.Join(t.TempDir(), "config")
+	const keys = "aws_access_key_id = AKIAIOSFODNN7EXAMPLE\naws_secret_access_key = test\n"
+	if err := os.WriteFile(conf, []byte("[profile at]\n"+keys+"endpoint_url = "+srv.URL+"/profile\n"+
+		"[profile secret]\nendpoint_url = https://user:hunter2@store.example\n"+
+		"[profile tigris]\n"+keys+"endpoint_url = https://t3.storage.dev\n"+
+		"[profile off]\nignore_configured_endpoint_urls = true\nendpoint_url = "+srv.URL+"/profile\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AWS_CONFIG_FILE", conf)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "none"))
+	for _, c := range []struct {
+		name string
+		env  string // AWS_ENDPOINT_URL
+		o    SourceOptions
+		path string // asked of the server
+		err  string
+	}{
+		{name: "the flag", env: srv.URL + "/env", o: SourceOptions{Endpoint: srv.URL + "/flag", Profile: "at"}, path: "/flag/inv/m/manifest.json"},
+		{name: "the variable", env: srv.URL + "/env", o: SourceOptions{Profile: "at"}, path: "/env/inv/m/manifest.json"},
+		{name: "the profile's", o: SourceOptions{Profile: "at"}, path: "/profile/inv/m/manifest.json"},
+		{name: "a credential in it", o: SourceOptions{Profile: "secret"}, err: "endpoint"},
+		{name: "a credential in the flag's", o: SourceOptions{Endpoint: "https://user:hunter2@store.example"}, err: "endpoint"},
+		{name: "Amazon's keys at Tigris", o: SourceOptions{Profile: "tigris"}, err: "Amazon's keys, so they were not sent to Tigris"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("AWS_ENDPOINT_URL", c.env)
+			asked.Store("")
+			_, _, err := load(t.Context(), "s3://inv/m/", c.o)
+			if err == nil || !strings.Contains(err.Error(), c.err) || strings.Contains(err.Error(), "hunter2") {
+				t.Fatalf("%v, want %q", err, c.err)
+			}
+			if got := asked.Load(); got != c.path {
+				t.Fatalf("asked for %q, want %q", got, c.path)
+			}
+		})
+	}
+	t.Setenv("AWS_ENDPOINT_URL", srv.URL+"/env")
+	if e, from, err := client.ConfiguredEndpoint(t.Context(), "off", ""); e != "" || err != nil {
+		t.Fatalf("ignored: %q from %s, %v", e, from, err)
 	}
 }
 

@@ -41,7 +41,7 @@ func (l *Live) Walk(ctx context.Context, w live.Walk, sink live.Sink) error {
 	}
 
 	p, own, hns, err := admitted(ctx, Options{Account: l.account, Container: l.container, Prefix: string(w.Prefix), Workers: workers, Client: l.client,
-		RefuseHNS: l.refuseHNS, Policy: keyrange.Policy{FailExhausted: !w.RequeueExhausted}})
+		RefuseHNS: l.refuseHNS, Flat: l.assumeFlat, Policy: keyrange.Policy{FailExhausted: !w.RequeueExhausted}})
 	if err != nil {
 		return failure(ctx, err)
 	}

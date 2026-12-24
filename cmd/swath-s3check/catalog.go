@@ -223,7 +223,7 @@ func catalog(seed uint64) []check {
 			}},
 		{id: "token-resume", group: pagesGroup, basis: documented, doc: docListV2, owns: listing, run: checkTokenResume,
 			rule: "a continuation token resumes right after the page's last entry, whatever that entry holds",
-			asks: "Lists the prefix at max-keys 1 and 2, with and without delimiter /, following every continuation token, so that keys XML cannot carry (C0 controls, U+FFFF) end pages beside siblings that sort between them and their U+FFFD forms.",
+			asks: "Lists the prefix at max-keys 1 and 2, with and without delimiter /, following every continuation token, so that keys XML cannot carry (C0 controls, U+FFFF) end pages beside siblings that sort between them and their U+FFFD forms, and keys holding %, + and a space end pages beside siblings that sort between them and their URL-encoded or decoded forms.",
 			impact: map[severity]string{
 				silent: "A client paging by continuation tokens skips keys, or gets entries that are not there, and finishes as if its listing were right.",
 				stop:   "A client paging by continuation tokens gets a token it already followed, or entries twice or out of order, and stops.",

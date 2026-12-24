@@ -61,8 +61,9 @@ func (s *Source) checkPage(req listing.PageRequest) error {
 // minAsk is the fewest children a page asks the store for. At max-keys 1
 // S3-compatible stores end a delimited listing early, marked final, while
 // entries follow: Tigris answers a folder with its marker alone, MinIO a
-// top level with one folder and then an empty page (measured 2026-11-29).
-// Both answer two whole. A page of Limit 1 so gets up to two children, and
+// top level with one folder and then an empty page (measured 2026-11-29),
+// Backblaze B2 a folder's marker and then an empty page (2026-12-23). Each
+// answers two whole. A page of Limit 1 so gets up to two children, and
 // returns the first (level, cursor.repeats).
 const minAsk = 2
 

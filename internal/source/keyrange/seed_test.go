@@ -20,6 +20,7 @@ import (
 	"github.com/varveio/swath/internal/counters"
 	"github.com/varveio/swath/internal/faults"
 	"github.com/varveio/swath/internal/order"
+	"github.com/varveio/swath/internal/source/objhttp"
 )
 
 // seedShapes are keyspaces of the shapes a seed meets: flat, dense, narrow
@@ -570,6 +571,166 @@ func TestSeedFailurePublishesCounters(t *testing.T) {
 					st.Get(cSeedRoundTrips), st.Get(cSeedPages), st.Get(cSeedPrefixes), st.Get(cSeedLevel0Cuts), st.Get(cSeedStopFailed), st.Get(cPages))
 			}
 		})
+	}
+}
+
+// TestSeedRefusedFolder: a store that denies one folder's delimiter listing
+// and allows the scope's lists every key: the folder stays a cut, gives none
+// below it and is counted (seed.refused_folders). The scope denied, and any
+// other failure of a folder, fails the seed.
+func TestSeedRefusedFolder(t *testing.T) {
+	deny := func(c objhttp.Class) func() error {
+		return func() error {
+			return fmt.Errorf("list: %w", &objhttp.Failure{Class: c, Status: 403, Cause: errors.New("denied")})
+		}
+	}
+	var keys []string
+	for _, top := range []string{"in/a/", "in/tiles/", "in/z/"} {
+		for i := range 600 {
+			keys = append(keys, fmt.Sprintf("%ss%d/%04d", top, i%3, i))
+		}
+	}
+	slices.Sort(keys)
+	for _, c := range []struct {
+		name, scope, deny string
+		class             objhttp.Class
+		resume            int // the key resumed after, 0 for none
+		refused           int64
+		fails             bool
+	}{
+		{name: "folder", deny: "in/tiles/", class: objhttp.ClassAccessDenied, refused: 1},
+		{name: "folder under a prefix", scope: "in/", deny: "in/tiles/", class: objhttp.ClassAccessDenied, refused: 1},
+		{name: "folder holding a resume's key", deny: "in/tiles/", class: objhttp.ClassAccessDenied, resume: 900, refused: 1},
+		{name: "scope", deny: "", class: objhttp.ClassAccessDenied, fails: true},
+		{name: "scope with a prefix", scope: "in/", deny: "in/", class: objhttp.ClassAccessDenied, fails: true},
+		{name: "folder, bad credential", deny: "in/tiles/", class: objhttp.ClassAuth, fails: true},
+		{name: "folder, other failure", deny: "in/tiles/", class: objhttp.ClassOther, fails: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := &emptyFirst{api: newSorted(keys, false, 1), fail: map[string]func() error{c.deny: deny(c.class)}}
+			f.api.PageCap = 50
+			opt := Options{Seed: true, Workers: 16, Prefix: c.scope}
+			want := keys
+			if c.resume > 0 {
+				opt.Resume = &Resume{After: keys[c.resume]}
+				want = keys[c.resume+1:]
+			}
+			p, err := New(opt, Description[Object]{Target: "test", Listing: Listing}, f.fetch())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := &collect{}
+			_, err = order.Run[Range, Object](context.Background(), p, got, &Schema, order.Options{Workers: 16, Budget: 1 << 28})
+			st := p.Stats()
+			if c.fails {
+				if err == nil || st.Get(cSeedStopFailed) != 1 || st.Get(cSeedRefused) != 0 {
+					t.Fatalf("err %v, seed.stop.failed %d, seed.refused_folders %d: want the seed's failure", err, st.Get(cSeedStopFailed), st.Get(cSeedRefused))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rows := keysOf(got.rows); !slices.Equal(rows, want) {
+				t.Fatalf("%d keys, want %d", len(rows), len(want))
+			}
+			if n := st.Get(cSeedRefused); n != c.refused {
+				t.Fatalf("seed.refused_folders %d, want %d", n, c.refused)
+			}
+		})
+	}
+}
+
+// TestSeedRefusedFolderCountedOnce: on a resume, the seed's first data page
+// says the scope ends while a folder past it was seen; keys follow, so the
+// seed discards that wave's delimiter chains and lists the level again. The
+// folder denied in both waves is one folder (seed.refused_folders 1).
+func TestSeedRefusedFolderCountedOnce(t *testing.T) {
+	defer SetRequeueBackoff(time.Microsecond, time.Microsecond)()
+	var keys []string
+	for _, top := range []string{"in/a/", "in/tiles/", "in/z/"} {
+		for i := range 600 {
+			keys = append(keys, fmt.Sprintf("%ss%d/%04d", top, i%3, i))
+		}
+	}
+	slices.Sort(keys)
+	k := keys[100]
+	denied := make(chan struct{}) // the first wave's refusal is in before its data page
+	var once sync.Once
+	f := &emptyFirst{api: newSorted(keys, false, 1), fail: map[string]func() error{
+		"in/a/": func() error {
+			once.Do(func() { close(denied) })
+			return fmt.Errorf("list: %w", &objhttp.Failure{Class: objhttp.ClassAccessDenied, Status: 403, Cause: errors.New("denied")})
+		},
+	}}
+	f.api.PageCap = 50
+	inner := f.fetch()
+	var lied sync.Once
+	fetch := func(ctx context.Context, q *Query) (*Page[Object], error) {
+		out, err := inner(ctx, q)
+		if err == nil && q.Delimiter == "" && q.Prefix == "" && q.After == k && q.Token == "" {
+			lied.Do(func() {
+				<-denied
+				out.Truncated, out.Token = false, ""
+			})
+		}
+		return out, err
+	}
+	p, err := New(Options{Seed: true, SeedFirstPage: true, Workers: 16, Resume: &Resume{After: k}},
+		Description[Object]{Target: "test", Listing: Listing, Unbounded: true}, fetch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := &collect{}
+	if _, err := order.Run[Range, Object](context.Background(), p, got, &Schema, order.Options{Workers: 16, Budget: 1 << 28}); err != nil {
+		t.Fatal(err)
+	}
+	st := p.Stats()
+	if rows := keysOf(got.rows); !slices.Equal(rows, keys[101:]) {
+		t.Fatalf("%d keys, want %d", len(rows), len(keys)-101)
+	}
+	if st.Get(cEndContradicted) == 0 {
+		t.Fatal("the first data page's claim was not contradicted: the level was not listed again")
+	}
+	if n := st.Get(cSeedRefused); n != 1 {
+		t.Fatalf("seed.refused_folders %d, want 1", n)
+	}
+}
+
+// TestSeedRefusedFolderEndCheck: a store that denies every request under
+// in/z/, the folder that holds the scope's last keys, and allows the
+// scope's, with the end check on (S3): the seed goes on past the folder, but
+// the end check's ladder lists under it, and only those requests confirm
+// the end on a store that omits keys after a start-after. The run fails
+// with access_denied rather than take the claim on its word.
+func TestSeedRefusedFolderEndCheck(t *testing.T) {
+	var keys []string
+	for _, top := range []string{"in/a/", "in/tiles/", "in/z/"} {
+		for i := range 600 {
+			keys = append(keys, fmt.Sprintf("%ss%d/%04d", top, i%3, i))
+		}
+	}
+	slices.Sort(keys)
+	api := newSorted(keys, false, 1)
+	api.PageCap = 50
+	inner := fetchFrom(api)
+	fetch := func(ctx context.Context, q *Query) (*Page[Object], error) {
+		if strings.HasPrefix(q.Prefix, "in/z/") {
+			return nil, fmt.Errorf("list: %w", &objhttp.Failure{Class: objhttp.ClassAccessDenied, Status: 403, Cause: errors.New("denied")})
+		}
+		return inner(ctx, q)
+	}
+	p, err := New(Options{Seed: true, SeedFirstPage: true, Workers: 16},
+		Description[Object]{Target: "test", Listing: Listing, Unbounded: true}, fetch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := &collect{}
+	_, err = order.Run[Range, Object](context.Background(), p, got, &Schema, order.Options{Workers: 16, Budget: 1 << 28})
+	st := p.Stats()
+	if err == nil || objhttp.Normalize(err).Class != objhttp.ClassAccessDenied || st.Get(cSeedRefused) == 0 || st.Get(cEndLadders) == 0 {
+		t.Fatalf("err %v, %d of %d keys, seed.refused_folders %d, end_check.ladders %d: want the ladder's access_denied",
+			err, len(got.rows), len(keys), st.Get(cSeedRefused), st.Get(cEndLadders))
 	}
 }
 

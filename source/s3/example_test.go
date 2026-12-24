@@ -40,7 +40,8 @@ func Example() {
 	bucket := exampleBucket()
 	defer bucket.Close()
 	src, err := source.Open(ctx, "s3://media", source.Options{
-		Endpoint: bucket.URL, Region: "us-east-1", PathStyle: true, Anonymous: true,
+		Endpoint: bucket.URL, Anonymous: true,
+		S3: source.S3Options{Region: "us-east-1", PathStyle: true},
 	})
 	if err != nil {
 		panic(err)

@@ -453,13 +453,8 @@ func parseFlags(f *pflag.FlagSet, cmd string, args []string, accept func(*pflag.
 		if err := f.Set(fl.Name, value); err != nil {
 			return err
 		}
-		if fl.NoOptDefVal != "" && value == fl.NoOptDefVal {
-			p.given = append(p.given, "--"+fl.Name)
-			p.recorded = append(p.recorded, "--"+fl.Name)
-		} else {
-			p.given = append(p.given, "--"+fl.Name+"="+value)
-			p.recorded = append(p.recorded, "--"+fl.Name+"="+shownValue(fl, value))
-		}
+		p.given = append(p.given, flagArg(fl, value))
+		p.recorded = append(p.recorded, flagArg(fl, shownValue(fl, value)))
 		return nil
 	})
 	p.operands = f.Args()
@@ -595,6 +590,15 @@ func askedFormat(flags []argFlag) string {
 		return ""
 	}
 	return v
+}
+
+// flagArg is the argument that gives fl value: a switch's name alone turns it
+// on.
+func flagArg(fl *pflag.Flag, value string) string {
+	if fl.NoOptDefVal != "" && value == fl.NoOptDefVal {
+		return "--" + fl.Name
+	}
+	return "--" + fl.Name + "=" + value
 }
 
 // shownValue is fl's value as a recorded or reported command line, or an

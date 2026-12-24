@@ -403,7 +403,7 @@ func TestAdmission(t *testing.T) {
 	// refuses it before any listing request.
 	c = &pages{hns: true}
 	src, err := openView("az://acct/c", Options{Client: c, AllVersions: true}, 1)
-	if src != nil || !errors.Is(err, source.ErrUnsupported) || objhttp.Label(err) != "unsupported" || c.lists.Load() != 0 {
+	if src != nil || !errors.Is(err, listing.ErrNotFlat) || !errors.Is(err, source.ErrUnsupported) || objhttp.Label(err) != "unsupported" || c.lists.Load() != 0 {
 		t.Fatalf("all versions on a hierarchical namespace: %v", err)
 	}
 	if _, err := New(context.Background(), Options{Account: "acct", Container: "c", Client: &pages{}, AllVersions: true}); err == nil {

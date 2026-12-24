@@ -232,8 +232,8 @@ func TestUnorderedLevel(t *testing.T) {
 	s.Short = func(int) int { return 1 }
 	endpoint, _ := fake(t, s)
 	_, children, err := page(t, open(t, endpoint), "e/", 10)
-	if !errors.Is(err, listing.ErrUnsupported) {
-		t.Fatalf("%q, %v; want ErrUnsupported", children, err)
+	if !errors.Is(err, listing.ErrUnorderedLevel) || !errors.Is(err, listing.ErrUnsupported) || errors.Is(err, listing.ErrNotFlat) {
+		t.Fatalf("%q, %v; want ErrUnorderedLevel, ErrUnsupported", children, err)
 	}
 }
 
@@ -282,8 +282,8 @@ func TestHierarchicalDirectories(t *testing.T) {
 	s := azblobtest.NewEntryStore([]client.Item{{Name: "a", Size: 1}, directory("d"), {Name: "d/f", Size: 1}, {Name: "z", Size: 1}})
 	s.Short = func(int) int { return 2 }
 	endpoint, _ = fakeIn(t, "true", s)
-	if _, children, err := page(t, open(t, endpoint), "", 10); !errors.Is(err, listing.ErrUnsupported) {
-		t.Errorf("short answers: %q, %v; want ErrUnsupported", children, err)
+	if _, children, err := page(t, open(t, endpoint), "", 10); !errors.Is(err, listing.ErrUnorderedLevel) || !errors.Is(err, listing.ErrUnsupported) {
+		t.Errorf("short answers: %q, %v; want ErrUnorderedLevel, ErrUnsupported", children, err)
 	}
 }
 
@@ -293,7 +293,8 @@ func TestHierarchicalDirectories(t *testing.T) {
 // name, and present as itself. The namespace is asked once, and the
 // request reaches the observer. In an account whose namespace cannot be
 // read, such a blob makes a page ErrUnsupported and a lookup unknown; a
-// level without one is paged without asking.
+// level without one is paged without asking. With AssumeFlat the blob is
+// the object it is in a flat account.
 func TestFlatDirectoryMetadata(t *testing.T) {
 	noCredentials(t)
 	marked := directory("report")
@@ -328,15 +329,29 @@ func TestFlatDirectoryMetadata(t *testing.T) {
 	}
 
 	src = open(t, serve(t, azblobtest.Handler(store(), account, container)))
-	if _, err := src.Page(context.Background(), listing.PageRequest{Limit: 10}); !errors.Is(err, listing.ErrUnsupported) {
-		t.Errorf("an unknown namespace's page: %v, want ErrUnsupported", err)
+	if _, err := src.Page(context.Background(), listing.PageRequest{Limit: 10}); !errors.Is(err, listing.ErrNotFlat) || !errors.Is(err, listing.ErrUnsupported) || errors.Is(err, listing.ErrUnorderedLevel) {
+		t.Errorf("an unknown namespace's page: %v, want ErrNotFlat, ErrUnsupported", err)
 	}
 	r, err = src.Lookup(context.Background(), []byte("report"))
-	if err != nil || r.State != listing.LookupUnknown || !errors.Is(r.Reason, listing.ErrUnsupported) {
+	if err != nil || r.State != listing.LookupUnknown || !errors.Is(r.Reason, listing.ErrNotFlat) || !errors.Is(r.Reason, listing.ErrUnsupported) {
 		t.Errorf("an unknown namespace's lookup: %+v, %v", r, err)
 	}
 	if _, children, err := page(t, src, "report/", 10); err != nil || !slices.Equal(children, []string{"report/x"}) {
 		t.Errorf("a level without a marked blob: %q, %v", children, err)
+	}
+
+	assumed, err := source.Open(context.Background(), "az://"+account+"/"+container, source.Options{Endpoint: serve(t, azblobtest.Handler(store(), account, container)), Anonymous: true, Azure: source.AzureOptions{AssumeFlat: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer assumed.Close()
+	p, err = assumed.Page(context.Background(), listing.PageRequest{Limit: 10})
+	if err != nil || len(p.Entries) != 3 || string(p.Entries[0].Key) != "report" || p.Entries[0].Kind != listing.KindObject {
+		t.Errorf("an unknown namespace assumed flat: %+v, %v", p, err)
+	}
+	r, err = assumed.Lookup(context.Background(), []byte("report"))
+	if err != nil || r.State != listing.LookupPresent || r.Entry == nil || r.Entry.Kind != listing.KindObject {
+		t.Errorf("an unknown namespace assumed flat, lookup: %+v, %v", r, err)
 	}
 }
 
@@ -601,7 +616,7 @@ func TestRedaction(t *testing.T) {
 		t.Errorf("open: %v, want ErrInvalidRequest without the credentials", err)
 	}
 	_, err = azblob.Open(context.Background(), account, "c", azblob.Options{Anonymous: true, Endpoint: secret})
-	if !errors.Is(err, listing.ErrUnsupported) || strings.Contains(err.Error(), "hunter2") {
+	if !errors.Is(err, listing.ErrUnsupported) || errors.Is(err, listing.ErrNotFlat) || strings.Contains(err.Error(), "hunter2") {
 		t.Errorf("open an endpoint: %v, want ErrUnsupported without the credentials", err)
 	}
 }
@@ -693,5 +708,123 @@ func TestListObserverOmitsProviderText(t *testing.T) {
 				t.Errorf("observed error = %v, want %q wrapping ErrAuth", got, want)
 			}
 		})
+	}
+}
+
+// TestAssumeFlatAsksTheListing: with AzureAssumeFlat, a container whose
+// account calls do not tell its namespace, or are denied to a signed
+// caller, is read as hierarchical where its listing shows directories'
+// resource type, and as flat where it does not.
+func TestAssumeFlatAsksTheListing(t *testing.T) {
+	denied := func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if q := r.URL.Query(); q.Get("restype") == "account" && q.Get("comp") == "properties" {
+				w.Header().Set("x-ms-error-code", "AuthorizationPermissionMismatch")
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			h.ServeHTTP(w, r)
+		})
+	}
+	silent := func(h http.Handler) http.Handler { return namespace("", new(atomic.Int32), h) }
+	marked := directory("report")
+	flat := azblobtest.Handler(azblobtest.NewEntryStore([]client.Item{marked, {Name: "report/x", Size: 1}}), account, container)
+	// A hierarchical namespace lists a directory as the blob that stands for
+	// it and as its prefix, which carries the resource type.
+	tree := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		items := []client.Item{{Name: "report", Dir: true, Hierarchical: true}}
+		if r.URL.Query().Get("maxresults") != "1" {
+			items = append([]client.Item{marked}, items...)
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		fmt.Fprint(w, azblobtest.ListXML(&client.ListOutput{Items: items}))
+	})
+	// refuseProbe refuses the one-entry listing of the directories in dirs.
+	refuseProbe := func(h http.Handler, dirs ...string) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if q := r.URL.Query(); q.Get("maxresults") == "1" && slices.Contains(dirs, q.Get("prefix")) {
+				w.Header().Set("x-ms-error-code", "AuthorizationPermissionMismatch")
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			h.ServeHTTP(w, r)
+		})
+	}
+	below := directory("d/report")
+	treeBelow := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		items := []client.Item{{Name: "d/report", Dir: true, Hierarchical: true}}
+		if r.URL.Query().Get("maxresults") != "1" {
+			items = append([]client.Item{below}, items...)
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		fmt.Fprint(w, azblobtest.ListXML(&client.ListOutput{Items: items}))
+	})
+	for _, c := range []struct {
+		name    string
+		handler http.Handler
+		signed  bool
+		refuse  bool // Azure.RefuseHNS
+		prefix  string
+		want    []string
+	}{
+		{"flat, not told", silent(flat), false, false, "", []string{"report", "report/"}},
+		{"flat, denied to a signed caller", denied(flat), true, false, "", []string{"report", "report/"}},
+		{"hierarchical, not told", silent(tree), false, false, "", []string{"report/"}},
+		{"hierarchical, denied to a signed caller", denied(tree), true, false, "", []string{"report/"}},
+		{"a listing that is refused shows nothing", refuseProbe(denied(flat), ""), true, false, "", []string{"report", "report/"}},
+		{"the directory's own listing is asked", refuseProbe(denied(treeBelow), ""), true, false, "d/", []string{"d/report/"}},
+		{"not asked with RefuseHNS, as by a walk", silent(tree), false, true, "", []string{"report", "report/"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			noCredentials(t)
+			if c.signed {
+				t.Setenv("AZURE_STORAGE_KEY", "c2VjcmV0")
+			}
+			src, err := source.Open(context.Background(), "az://"+account+"/"+container,
+				source.Options{Endpoint: serve(t, c.handler), Anonymous: !c.signed, Azure: source.AzureOptions{AssumeFlat: true, RefuseHNS: c.refuse}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer src.Close()
+			p, err := src.Page(context.Background(), listing.PageRequest{Prefix: []byte(c.prefix), Limit: 10})
+			var got []string
+			for _, e := range p.Entries {
+				got = append(got, string(e.Key))
+			}
+			if err != nil || !slices.Equal(got, c.want) {
+				t.Fatalf("%q, %v; want %q", got, err, c.want)
+			}
+		})
+	}
+}
+
+// TestAssumeFlatEmptyListing: a directory that is empty when it is asked
+// says nothing of the rest of the container.
+func TestAssumeFlatEmptyListing(t *testing.T) {
+	noCredentials(t)
+	h := namespace("", new(atomic.Int32), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		name := q.Get("prefix") + "report"
+		var items []client.Item
+		if q.Get("maxresults") != "1" {
+			items = append(items, directory(name))
+		}
+		if q.Get("prefix") != "" {
+			items = append(items, client.Item{Name: name, Dir: true, Hierarchical: true})
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		fmt.Fprint(w, azblobtest.ListXML(&client.ListOutput{Items: items}))
+	}))
+	src, err := source.Open(t.Context(), "az://"+account+"/"+container,
+		source.Options{Endpoint: serve(t, h), Anonymous: true, Azure: source.AzureOptions{AssumeFlat: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	for _, c := range []struct{ prefix, want string }{{"", "report"}, {"d/", "d/report/"}} {
+		p, err := src.Page(t.Context(), listing.PageRequest{Prefix: []byte(c.prefix), Limit: 10})
+		if err != nil || len(p.Entries) != 1 || string(p.Entries[0].Key) != c.want {
+			t.Fatalf("the level of %q: %+v, %v; want %q alone", c.prefix, p, err, c.want)
+		}
 	}
 }
