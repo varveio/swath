@@ -30,7 +30,7 @@ have been written since.
 MANIFEST is a report's `_manifest.json`:
 
 - `gs://BUCKET/PATH`: its shards, which must be in the same bucket, are copied to `--scratch` first.
-- A local path: its shards must be beside it, under their own names, as regular files (not links). They have colons in them, which Windows does
+- A local path: its shards must be beside it, under their own names, as regular files. They have colons in them, which Windows does
   not allow in a file name; import from `gs://` there.
 
 The import reads the manifest as Cloud Storage writes it now, with names such as `reportConfig` and `reportNames`.

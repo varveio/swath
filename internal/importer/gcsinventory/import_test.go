@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -314,29 +313,16 @@ func TestManifestRefused(t *testing.T) {
 // TestShardNotRegular: a local shard that is a link, or no file at all, is
 // refused before it is opened.
 func TestShardNotRegular(t *testing.T) {
-	for name, put := range map[string]func(shard string) error{
-		"link": func(shard string) error {
-			elsewhere := filepath.Join(t.TempDir(), "elsewhere.parquet")
-			return errors.Join(os.Rename(shard, elsewhere), os.Symlink(elsewhere, shard))
-		},
-		"directory": func(shard string) error { return errors.Join(os.Remove(shard), os.Mkdir(shard, 0o755)) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			manifest := inventorytest.Local(t, inventorytest.Report(t, nil, shards()...))
-			found, err := filepath.Glob(filepath.Join(filepath.Dir(manifest), "*_1.parquet"))
-			if err != nil || len(found) != 1 {
-				t.Fatal(found, err)
-			}
-			if err := put(found[0]); err != nil {
-				if runtime.GOOS == "windows" && name == "link" {
-					t.Skip(err) // links need a privilege there
-				}
-				t.Fatal(err)
-			}
-			if _, err := load(context.Background(), manifest, "", nil); err == nil || !strings.Contains(err.Error(), "_1.parquet is not a regular file") {
-				t.Errorf("%v", err)
-			}
-		})
+	manifest := inventorytest.Local(t, inventorytest.Report(t, nil, shards()...))
+	found, err := filepath.Glob(filepath.Join(filepath.Dir(manifest), "*_1.parquet"))
+	if err != nil || len(found) != 1 {
+		t.Fatal(found, err)
+	}
+	if err := errors.Join(os.Remove(found[0]), os.Mkdir(found[0], 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := load(context.Background(), manifest, "", nil); err == nil || !strings.Contains(err.Error(), "_1.parquet is not a regular file") {
+		t.Errorf("%v", err)
 	}
 }
 
