@@ -152,10 +152,12 @@ func (im *job) convertExport(ctx context.Context, enc *sorted.Encoder[Object], s
 	if err != nil {
 		return nil, err
 	}
-	im.rep.Files, im.rep.InputBytes = len(list), files.Bytes
+	im.rep.Files = len(list)
 	if n.RowsRead, err = files.ReadFooters(ctx, "name"); err != nil {
 		return nil, err
 	}
+	files.Bytes = importer.TotalBytes(list) // a listing may leave a size out
+	im.rep.InputBytes = files.Bytes
 	if err := im.unchanged(n.RowsRead); err != nil {
 		return nil, err
 	}

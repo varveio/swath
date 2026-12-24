@@ -5,12 +5,14 @@ package gcsinsights
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -124,6 +126,51 @@ func TestExport(t *testing.T) {
 				t.Errorf("origin %s, want %s", m, w)
 			}
 		})
+	}
+}
+
+// TestExportSizes: a size that the bucket's listing leaves out is in the
+// report's bytes.
+func TestExportSizes(t *testing.T) {
+	s := serve(t, nil)
+	b, opt := stage(t, s, Options{})
+	sizes, unsized := map[string]int64{}, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || !r.URL.Query().Has("prefix") {
+			b.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		b.ServeHTTP(rec, r)
+		var page map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+			t.Errorf("a listing of %d: %v", rec.Code, err)
+		}
+		items, _ := page["items"].([]any)
+		for _, it := range items {
+			o := it.(map[string]any)
+			name := o["name"].(string)
+			sizes[name], _ = strconv.ParseInt(o["size"].(string), 10, 64)
+			if strings.HasSuffix(name, "/part-000000000001.parquet") {
+				delete(o, "size")
+				unsized++
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(page)
+	}))
+	t.Cleanup(srv.Close)
+	opt.storage = srv.URL
+	_, rep, err := importFrom(t, s, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want int64
+	for _, n := range sizes {
+		want += n
+	}
+	if unsized == 0 || rep.Files != len(sizes) || rep.InputBytes != want {
+		t.Errorf("%d files of %d bytes, want %d of %d; %d listed without a size", rep.Files, rep.InputBytes, len(sizes), want, unsized)
 	}
 }
 
