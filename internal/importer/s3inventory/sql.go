@@ -117,7 +117,7 @@ func sourceSQL(inv *Inventory, files []string, gzipped bool, r *rules) string {
 		keep = append(keep, k)
 	}
 	if p := r.prefix; p != "" {
-		keep = append(keep, fmt.Sprintf("encode(%s)[1:%d] = %s", at[fKey], len(p), importer.Blob(p)))
+		keep = append(keep, importer.UnderPrefix(at[fKey], p))
 	}
 	if len(keep) == 0 {
 		return sql

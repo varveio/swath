@@ -20,12 +20,11 @@ import (
 	"testing"
 	"time"
 
-	seekparquet "github.com/varveio/seekparquet/go"
-
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/gcsinsights/bigquerytest"
 	"github.com/varveio/swath/internal/importer/gcsobject"
+	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
@@ -121,76 +120,11 @@ func importFrom(t *testing.T, s *bigquerytest.Server, o Options) (string, *Repor
 	return o.Out, rep, err
 }
 
-// scan is the dataset in dir read with the public reader, its schema
-// checked: each row as KEY then COLUMN=VALUE for every column of cols that
-// is not null, a time in RFC 3339.
-func scan(t *testing.T, dir string, cols []schema.Column[Object]) []string {
-	t.Helper()
-	ctx := context.Background()
-	d, err := reader.OpenDir(ctx, dir, seekparquet.OpenOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.Close()
-	if err := d.CheckSchema(ctx); err != nil {
-		t.Fatalf("CheckSchema: %v", err)
-	}
-	var names []string
-	types := map[string]schema.Type{}
-	for _, c := range cols {
-		names = append(names, c.Name)
-		types[c.Name] = c.Type
-	}
-	var out []string
-	err = d.SeekParquet().Scan(ctx, seekparquet.Query{Columns: names}, nil, func(b *seekparquet.Batch) error {
-		for i := range b.Len() {
-			r := b.Row(i)
-			f := []string{string(r.Key)}
-			for j, c := range r.Columns {
-				v := r.Values[j]
-				if v.IsNull() {
-					continue
-				}
-				s := ""
-				switch types[c] {
-				case schema.String:
-					s = string(v.Bytes())
-				case schema.Bool:
-					s = fmt.Sprint(v.Boolean())
-				case schema.TimestampMicros:
-					s = time.UnixMicro(v.Int64()).UTC().Format(time.RFC3339Nano)
-				default:
-					s = fmt.Sprint(v.Int64())
-				}
-				f = append(f, c+"="+s)
-			}
-			out = append(out, strings.Join(f, " "))
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
-
 // columnsOf are the columns of a dataset of live objects, or of every
 // generation.
-func columnsOf(versions bool) []schema.Column[Object] {
+func columnsOf(versions bool) []schema.Spec {
 	s, _ := gcsobject.NewSchema(versions, columns)
-	return s.Columns
-}
-
-func sameRows(t *testing.T, got, want []string) {
-	t.Helper()
-	if len(got) != len(want) {
-		t.Fatalf("%d rows, want %d: %q", len(got), len(want), got[:min(len(got), 20)])
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("row %d:\n got %q\nwant %q", i, got[i], want[i])
-		}
-	}
+	return s.Specs()[1:] // without the key
 }
 
 // plain is the columns of an object that only object's defaults set, after
@@ -207,7 +141,7 @@ func TestImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	const updated, changed = " last_modified=2026-11-06T01:02:03.456Z", " storage_class_changed_at=2026-11-05T01:02:03.004Z"
-	sameRows(t, scan(t, dir, columnsOf(false)), []string{
+	importertest.SameRows(t, importertest.Scan(t, dir, columnsOf(false)), []string{
 		privateUse + " size=5" + updated + " etag=e20 generation=20 metageneration=1 storage_class=STANDARD" + plainTimes + changed,
 		lastBMP + " size=5" + updated + " etag=e30 generation=30 metageneration=1 storage_class=STANDARD crc32c=AAAAAQ==" + plainTimes +
 			" component_count=3 encryption_type=CUSTOMER_MANAGED" + changed,
@@ -296,14 +230,14 @@ func TestImportVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var cols []schema.Column[Object]
+	var cols []schema.Spec
 	for _, c := range columnsOf(true) {
 		if slices.Contains([]string{"size", "generation", "is_latest", "deleted_at"}, c.Name) {
 			cols = append(cols, c)
 		}
 	}
 	const deleted = " is_latest=false deleted_at=2026-11-20T00:00:00.001Z"
-	sameRows(t, scan(t, dir, cols), []string{
+	importertest.SameRows(t, importertest.Scan(t, dir, cols), []string{
 		privateUse + " size=5 generation=20 is_latest=true",
 		lastBMP + " size=5 generation=30 is_latest=true",
 		emoji + " size=5 generation=40 is_latest=true",
@@ -328,7 +262,7 @@ func TestImportPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sameRows(t, scan(t, dir, nil), []string{"logs/hello"})
+	importertest.SameRows(t, importertest.Scan(t, dir, nil), []string{"logs/hello"})
 	m := manifest(t, dir)
 	if src, scope := compact(t, m["source"]), compact(t, m["scope"]); src != `{"kind":"gcs","uri":"gs://logs/logs/","container":"logs"}` || scope != `{"kind":"prefix","prefix":"logs/"}` {
 		t.Errorf("source %s, scope %s", src, scope)
@@ -404,7 +338,7 @@ func TestImportEmpty(t *testing.T) {
 		for _, q := range s.Queries() {
 			asked = append(asked, q.Name())
 		}
-		if rows := scan(t, dir, nil); len(rows) != 0 || rep.SnapshotTime != "2026-12-01T02:03:04.567891Z" || rep.JobID != "" || strings.Join(asked, " ") != name {
+		if rows := importertest.Scan(t, dir, nil); len(rows) != 0 || rep.SnapshotTime != "2026-12-01T02:03:04.567891Z" || rep.JobID != "" || strings.Join(asked, " ") != name {
 			t.Errorf("%s: rows %q, queries %q, report %+v", name, rows, asked, rep)
 		}
 	}
@@ -540,7 +474,7 @@ func TestRetried(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := len(scan(t, dir, nil)); n != 5 || len(s.Queries()) != 2 || rep.Retries != 4 || rep.BytesBilled != 20<<20 {
+	if n := len(importertest.Scan(t, dir, nil)); n != 5 || len(s.Queries()) != 2 || rep.Retries != 4 || rep.BytesBilled != 20<<20 {
 		t.Errorf("%d rows, %d queries run, %d retries, %d billed", n, len(s.Queries()), rep.Retries, rep.BytesBilled)
 	}
 }
@@ -665,7 +599,7 @@ func TestPendingInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, rep, err := importFrom(t, serve(t, nil), Options{Common: importer.Common{Destination: importer.Destination{Out: dir, Overwrite: true}}})
-	if err != nil || !rep.Replaced || len(scan(t, dir, nil)) != 5 {
+	if err != nil || !rep.Replaced || len(importertest.Scan(t, dir, nil)) != 5 {
 		t.Fatalf("%v, report %+v", err, rep)
 	}
 }
@@ -722,8 +656,8 @@ func TestParts(t *testing.T) {
 	if rep.Parts < 2 || rep.Counts.RowsRead != rows || rep.Queries[1].PagesRead != 3 {
 		t.Fatalf("report %+v", rep)
 	}
-	generation := slices.DeleteFunc(columnsOf(true), func(c schema.Column[Object]) bool { return c.Name != "generation" })
-	sameRows(t, scan(t, dir, generation), want)
+	generation := slices.DeleteFunc(columnsOf(true), func(c schema.Spec) bool { return c.Name != "generation" })
+	importertest.SameRows(t, importertest.Scan(t, dir, generation), want)
 }
 
 // TestUsage: the command lines refused before anything is read.

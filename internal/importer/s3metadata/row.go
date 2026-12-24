@@ -222,7 +222,7 @@ func selectSQL(from string, cols []column, prefix string) string {
 	}
 	sql := "SELECT " + strings.Join(exprs, ", ") + " FROM " + from
 	if prefix != "" {
-		sql += fmt.Sprintf(" WHERE key IS NULL OR %s[1:%d] = %s", importer.KeyBytes, len(prefix), importer.Blob(prefix))
+		sql += " WHERE key IS NULL OR " + importer.UnderPrefix("key", prefix)
 	}
 	return sql
 }

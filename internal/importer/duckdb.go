@@ -248,6 +248,12 @@ func Blob(b string) string {
 // escapes in the key's text, and COLLATE BINARY does not parse.
 const KeyBytes = "encode(key)"
 
+// UnderPrefix is a condition on key, an expression, that the key starts
+// with prefix, by their bytes.
+func UnderPrefix(key, prefix string) string {
+	return fmt.Sprintf("encode(%s)[1:%d] = %s", key, len(prefix), Blob(prefix))
+}
+
 // routeExpr is a bucket number for each row: bucket i holds the keys in
 // (splitters[i-1], splitters[i]], the last those after the last splitter.
 // It is a binary search of CASE WHENs, evaluated row by row as the rows
