@@ -71,8 +71,8 @@ func TestFetch(t *testing.T) {
 		t.Error("staged, a file gone")
 	}
 
-	files = files[1:3]
-	if f, err = importer.NewFetcher("s3://inv", bucket, files, dir); err != nil {
+	files = []importer.File{{Key: files[1].Key, Size: 2}, {Key: files[2].Key}}
+	if f, err = importer.NewFetcher("s3://inv", bucket, files, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.Stage(t.Context()); err != nil {

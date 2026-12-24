@@ -183,6 +183,9 @@ func (f *Fetcher) ranges(ctx context.Context, obj objfile.Object, out *os.File) 
 		}
 		g.Go(func() error {
 			defer func() { f.bufs <- buf }()
+			if gctx.Err() != nil {
+				return context.Cause(gctx)
+			}
 			n := int(min(fetchChunk, obj.Size()-off))
 			buf = slices.Grow(buf[:0], n)
 			b := buf[:n]
