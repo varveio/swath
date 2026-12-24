@@ -260,7 +260,7 @@ func (im *job) ask(ctx context.Context) error {
 	cols := selected(im.opt.AllVersions)
 	st, answer := objectsSQL(im.rep.Dataset, im.opt.Bucket, im.opt.Prefix, s.snapshot, im.opt.AllVersions, cols), names(cols)
 	if im.staging != nil {
-		im.log("BigQuery exports them to %s, which swath deletes afterward", im.rep.Staging)
+		im.log("BigQuery exports them to files under %s, which swath deletes afterward", im.rep.Staging)
 		st, answer = exported(st, im.rep.Staging), nil
 	}
 	res, err := im.query(ctx, "objects", st, answer)
