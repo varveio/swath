@@ -449,8 +449,9 @@ func (w *writer) DeleteIf(ctx context.Context, name, identity string) error {
 // completionError marks a failed creating request (Put Blob, or Put Block
 // List) whose blob may exist, or may yet, as objfile.ErrUnresolved: a
 // transport failure, a timeout, a cancellation, a server error, 408 or
-// 429. A refusal (another 4xx) leaves none, unless an earlier attempt of
-// the request failed ambiguously (uncertain: it was retried), which the
+// 429. A refusal (another 4xx, or a 3xx: a redirect, which the client
+// does not follow, applied nothing) leaves none, unless an earlier attempt
+// of the request failed ambiguously (uncertain: it was retried), which the
 // refusal does not undo; a blob found at the name stays classify's (a
 // retry that finds the blob, the request's own or another's, is how a lost
 // answer looks too).
@@ -460,6 +461,8 @@ func completionError(err error, uncertain bool) error {
 	case errors.Is(err, objfile.ErrUnresolved), exists(err):
 		return err
 	case uncertain:
+	case code >= 300 && code < 400:
+		return err
 	case code >= 400 && code < 500 && code != http.StatusRequestTimeout && code != http.StatusTooManyRequests:
 		return err
 	}
