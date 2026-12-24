@@ -43,9 +43,9 @@ echo "smoking $image"
 tar -xzf "$testdata/versioned.tar.gz" -C "$workdir"
 "${run[@]}" -v "$workdir:/out" "$image" import s3-metadata /out/versioned -o /out/imported
 
-parts=$(jq -r --arg dir "$workdir/imported/" --arg q "'" \
-  '[.parts[] | $q + $dir + .path + $q] | join(", ")' "$workdir/imported/manifest.json")
-got=$(duckdb -noheader -list -c "SELECT count(*) FROM read_parquet([$parts])")
+# Read from inside the dataset, so the SQL holds only the manifest's own relative paths.
+parts=$(jq -r --arg q "'" '[.parts[] | $q + .path + $q] | join(", ")' "$workdir/imported/manifest.json")
+got=$(cd "$workdir/imported" && duckdb -noheader -list -c "SELECT count(*) FROM read_parquet([$parts])")
 want=$(jq '.current_keys | length' "$testdata/versioned.expected.json")
 if [[ $got != "$want" ]]; then
   echo "smoke failed: the import holds $got objects, the table $want" >&2

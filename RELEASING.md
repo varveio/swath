@@ -224,7 +224,8 @@ The steps for `v0.6.0-rc.1`; for another candidate, substitute its version.
 7. Set a package this candidate published for the first time public and connect it to this
    repository ([Container tags](#container-tags)), then confirm the three images pull
    anonymously and name the tag:
-   `docker run --rm ghcr.io/varveio/swath:0.6.0-rc.1 --version` and the same for
+   `docker --config "$(mktemp -d)" run --pull=always --rm ghcr.io/varveio/swath:0.6.0-rc.1 --version` (no saved
+   login, no local copy) and the same for
    `ghcr.io/varveio/swath-replay:0.6.0-rc.1` and `ghcr.io/varveio/swath-import:0.6.0-rc.1`.
 
 If a step fails, fix it through a pull request and cut `v0.6.0-rc.2`, retitling the notes;
@@ -397,6 +398,7 @@ cosign verify --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISS
   ghcr.io/varveio/swath@sha256:<digest>
 cosign verify --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" \
   ghcr.io/varveio/swath-replay@sha256:<replay-digest>
+# The import image, in releases after 0.6.0.
 cosign verify --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" \
   ghcr.io/varveio/swath-import@sha256:<import-digest>
 
