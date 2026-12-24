@@ -145,6 +145,8 @@ func (im *job) integers(ctx context.Context, name string, st statement, columns 
 		return nil, fmt.Errorf("%w: the latest snapshot of bucket %s has %d snapshot times", importer.ErrMalformed, im.opt.Bucket, r.total)
 	case int64(len(r.first)) != r.total:
 		return nil, fmt.Errorf("the %s query: BigQuery answered %d rows of %d", name, len(r.first), r.total)
+	case r.more: // the count is wrong: there can be a second snapshot
+		return nil, fmt.Errorf("the %s query: BigQuery answered %d rows, all it counted, and says there are more", name, len(r.first))
 	case r.total == 0:
 		return nil, nil
 	}

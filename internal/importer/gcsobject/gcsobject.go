@@ -9,6 +9,7 @@ package gcsobject
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/sorted"
@@ -32,6 +33,7 @@ func some[T any](v T) opt[T] { return opt[T]{v, true} }
 type Object struct {
 	gcs.Generation
 
+	hasUpdated          bool // Mtime is known: 0 is a time, which a listing takes for none
 	contentEncoding     string
 	componentCount      opt[int64]
 	encryptionType      string
@@ -74,7 +76,7 @@ var Fields = []Field{
 	{Name: "storageClass", Text: func(r *Row, v string) { r.Data.StorageClass = v }},
 	{Name: "contentType", Text: func(r *Row, v string) { r.Data.ContentType = v }},
 	{Name: "timeCreated", Time: true, Int: func(r *Row, v int64) { r.Data.TimeCreated = v }},
-	{Name: "updated", Time: true, Int: func(r *Row, v int64) { r.Data.Mtime = v }},
+	{Name: "updated", Time: true, Int: func(r *Row, v int64) { r.Data.Mtime, r.Data.hasUpdated = v, true }},
 	{Name: TimeDeleted, Time: true, Int: func(r *Row, v int64) { r.Data.TimeDeleted = v }},
 	{Name: "contentEncoding", Text: func(r *Row, v string) { r.Data.contentEncoding = v },
 		extra: text("content_encoding", func(o *Object) string { return o.contentEncoding })},
@@ -117,6 +119,8 @@ func NewSchema(versions bool, fields []Field) (s *schema.Schema[Object], extra [
 		s = bind(reader.GCSObjectsV1, gcs.Schema.Info,
 			schema.Lift(gcs.Schema.Columns, func(o *Object) *gcs.Object { return &o.Generation.Object }))
 	}
+	i := slices.IndexFunc(s.Columns, func(c schema.Column[Object]) bool { return c.Name == "last_modified" })
+	s.Columns[i].Int = func(o *Object) (int64, bool) { return o.Mtime, o.hasUpdated }
 	extra = []string{}
 	for _, f := range fields {
 		if f.extra.Name != "" {

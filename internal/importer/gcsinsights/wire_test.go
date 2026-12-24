@@ -6,12 +6,16 @@ package gcsinsights
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -120,6 +124,22 @@ func TestWindow(t *testing.T) {
 	}
 }
 
+// TestReadAheadCounted: pages read and never handed on, as when the import
+// fails before their turn, are counted as read.
+func TestReadAheadCounted(t *testing.T) {
+	p := testPages(t, 3, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, oneRow("k")) })
+	if _, err := p.Read(); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range p.ahead {
+		c <- <-c // read
+	}
+	p.close()
+	if r := p.res.rep; r.PagesRead != 2 || r.RowsRead != 3 { // the first page came with the query
+		t.Errorf("%d pages and %d rows read, want 2 and 3", r.PagesRead, r.RowsRead)
+	}
+}
+
 // TestLaterPageFirst: a page answered before the one its rows follow waits
 // for it, and so does its failure.
 func TestLaterPageFirst(t *testing.T) {
@@ -170,20 +190,27 @@ func TestNoRows(t *testing.T) {
 }
 
 // TestCount: a count without its rows, or rows without their count, is not a
-// bucket without objects.
+// bucket without objects, and a count with rows after it not one snapshot;
+// whether the query's own answer says so or a later one does.
 func TestCount(t *testing.T) {
-	for _, body := range []string{`"totalRows":"0","rows":[{"f":[{"v":"1"}]}]`, `"totalRows":"1"`} {
-		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodGet { // the job
-				_, _ = io.WriteString(w, `{"statistics":{"query":{"totalBytesProcessed":"1","totalBytesBilled":"1"}}}`)
-				return
+	for _, body := range []string{`"totalRows":"0","rows":[{"f":[{"v":"1"}]}]`, `"totalRows":"1"`,
+		`"totalRows":"1","rows":[{"f":[{"v":"1"}]}],"pageToken":"next"`, `"totalRows":"0","pageToken":"next"`} {
+		for _, polled := range []bool{false, true} {
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.Contains(r.URL.Path, "/jobs/"):
+					_, _ = io.WriteString(w, `{"statistics":{"query":{"totalBytesProcessed":"1","totalBytesBilled":"1"}}}`)
+				case polled && r.Method == http.MethodPost:
+					_, _ = io.WriteString(w, `{"jobComplete":false,"jobReference":{"projectId":"p","jobId":"j"}}`)
+				default:
+					_, _ = io.WriteString(w, `{"jobComplete":true,"schema":{"fields":[{"name":"n"}]},"jobReference":{"projectId":"p","jobId":"j"},`+body+`}`)
+				}
+			})
+			c.limit = 1
+			im := &job{bq: c, rep: &Report{}}
+			if n, err := im.integers(context.Background(), "survey", statement{}, []string{"n"}); err == nil || !strings.Contains(err.Error(), "the survey query: BigQuery answered") {
+				t.Errorf("%s, polled %v: %v, %v", body, polled, n, err)
 			}
-			_, _ = io.WriteString(w, `{"jobComplete":true,"schema":{"fields":[{"name":"n"}]},`+body+`}`)
-		})
-		c.limit = 1
-		im := &job{bq: c, rep: &Report{}}
-		if n, err := im.integers(context.Background(), "survey", statement{}, []string{"n"}); err == nil || !strings.Contains(err.Error(), "the survey query: BigQuery answered") {
-			t.Errorf("%s: %v, %v", body, n, err)
 		}
 	}
 }
@@ -196,6 +223,33 @@ func testTokens(t *testing.T) *client.Tokens {
 		t.Fatal(err)
 	}
 	return tokens
+}
+
+// TestTokenRedirectRefused: a redirect from the token endpoint is not
+// followed, so the refresh token goes nowhere else.
+func TestTokenRedirectRefused(t *testing.T) {
+	var followed atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect) // which has the body sent again
+			return
+		}
+		followed.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"access_token":"tok","token_type":"Bearer","expires_in":3600}`)
+	}))
+	t.Cleanup(srv.Close)
+	file := filepath.Join(t.TempDir(), "credentials.json")
+	if err := os.WriteFile(file, fmt.Appendf(nil, `{"type":"authorized_user","client_id":"id","client_secret":"s","refresh_token":"r","token_uri":%q}`, srv.URL+"/token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := openBQ(t.Context(), &Options{CredentialsFile: file}, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.tokens.Wait(t.Context(), time.Minute); err == nil || followed.Load() != 0 {
+		t.Fatalf("%v, the redirect followed %d times", err, followed.Load())
+	}
 }
 
 // TestRefusal: what is read of an answer that is not a 2xx, its error

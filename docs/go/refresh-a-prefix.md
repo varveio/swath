@@ -59,7 +59,7 @@ For counts or other work from this read, supply `Emit`. It receives serial borro
 
 When another machine reads the source, split `Prepare` in two. Hand the base snapshot's manifest bytes to `ReadPatch` there, which lists the prefix as `Prepare` does and writes the parts into a directory you choose. Send back the `Patch` it returns, as JSON, with those files, and bound the JSON you accept.
 
-On the listing's machine, give `ApplyPatch` the base digest you handed over, the files' directory, and `NotBefore` and `NotAfter` by that machine's clock. It writes the snapshot `Prepare` would, or refuses an untrusted patch and leaves no file. [When a patch is refused](refresh-rules.md#when-replacement-is-refused)
+On the listing's machine, give `ApplyPatch` the base digest you handed over, the files' directory, and `NotBefore` and `NotAfter` by that machine's clock. If you hold the files yourself, set `PatchFiles` in place of `PatchDir` to open them through your own `seekparquet.Source`. It must open regular files only. `ApplyPatch` writes the snapshot `Prepare` would, or refuses an untrusted patch and leaves no file. [When a patch is refused](refresh-rules.md#when-replacement-is-refused)
 
 Only `ReadPatch` returns the read's report (`Summary`, `Absent`, `CompleteButLeftOut`). The [complete program](../../refresh/example_patch_test.go) shows both halves.
 

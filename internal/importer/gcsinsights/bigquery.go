@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/varveio/swath/internal/importer"
@@ -62,6 +63,12 @@ func (e *apiError) Error() string {
 	return strings.TrimSpace(fmt.Sprintf("BigQuery %d %s", e.Status, e.Reason)) + ": " + cmp.Or(e.Message, http.StatusText(e.Status))
 }
 
+// readQuota reports a refusal for the project's quota on reading results
+// (quotaWait); others of the reason are for the day.
+func (e *apiError) readQuota() bool {
+	return e.Reason == "quotaExceeded" && strings.Contains(e.Message, "tabledata.list bytes per second per project")
+}
+
 // Failure implements objhttp.Answer.
 func (e *apiError) Failure() objhttp.Failure {
 	f := objhttp.Failure{Status: e.Status, Code: e.Reason}
@@ -70,10 +77,9 @@ func (e *apiError) Failure() objhttp.Failure {
 		f.Throttle = true
 	case "backendError", "internalError", "jobBackendError", "jobInternalError":
 		f.Transient = true
-	case "quotaExceeded": // others of the reason are for the day
-		if strings.Contains(e.Message, "tabledata.list bytes per second per project") {
-			f.Throttle, f.Wait = true, quotaWait
-		}
+	}
+	if e.readQuota() {
+		f.Throttle, f.Wait = true, quotaWait
 	}
 	f.Throttle = f.Throttle || e.Status == http.StatusTooManyRequests
 	f.Timeout = !f.Throttle && e.Status == http.StatusRequestTimeout
@@ -124,6 +130,7 @@ type bq struct {
 	tokens            *client.Tokens
 	retry             objhttp.Retry
 	tally             objhttp.Counters
+	quotaThrottles    atomic.Int64 // attempts refused by apiError.readQuota
 	project, location string
 	limit, billed     int64
 	pageRows          int64
@@ -132,7 +139,7 @@ type bq struct {
 // openBQ loads the credentials and builds the client; it sends no query.
 func openBQ(ctx context.Context, opt *Options, project string) (*bq, error) {
 	pool := objhttp.Pool(1, nil, nil, nil)[0]
-	tokens, err := client.FindTokens(ctx, opt.CredentialsFile, scope, &http.Client{Transport: pool.Transport, Timeout: requestTimeout})
+	tokens, err := client.FindTokens(ctx, opt.CredentialsFile, scope, &http.Client{Transport: pool.Transport, CheckRedirect: pool.CheckRedirect, Timeout: requestTimeout})
 	if err != nil {
 		return nil, err
 	}
@@ -151,6 +158,7 @@ type result struct {
 	rep   *QueryReport
 	total int64
 	first []tableRow // the first page of them, or its start
+	more  bool       // BigQuery says there are rows after first
 }
 
 // query runs st and waits for it; rep accounts it as far as it got. columns
@@ -178,7 +186,7 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 	if err != nil {
 		return nil, c.explain(err)
 	}
-	r := &result{c: c, job: q.JobReference, rep: rep, total: q.TotalRows, first: q.Rows}
+	r := &result{c: c, job: q.JobReference, rep: rep, total: q.TotalRows, first: q.Rows, more: q.PageToken != ""}
 	r.job.Location = cmp.Or(r.job.Location, q.Location, c.location)
 	rep.JobID, rep.Location = r.job.JobID, r.job.Location
 	schema := q.Schema
@@ -189,7 +197,7 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 			return nil, c.explain(err)
 		}
 		done, schema = p.JobComplete, p.Schema
-		r.total, r.first = p.TotalRows, p.Rows
+		r.total, r.first, r.more = p.TotalRows, p.Rows, p.PageToken != ""
 	}
 	// The job says what was billed, also when jobs.query did not wait for it.
 	job, err := c.jobsGet(ctx, r.job)
