@@ -17,6 +17,10 @@
 //
 //	import _ "github.com/varveio/swath/source/s3"
 //
+// Protocols describes those providers' addresses and options, and
+// DecodeOptions reads options given as text, for a program that lets a
+// person choose the store.
+//
 // Each provider package also has its own typed Open and Options, for a
 // caller that names the provider in code: s3.Open
 // (github.com/varveio/swath/source/s3) an S3 bucket, gcs.Open
