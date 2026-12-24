@@ -101,6 +101,7 @@ func TestStream(t *testing.T) {
 		"overlapping, not known":    {files: []string{"a c e", "b c d", "x"}, want: "a:0 b:1 c:0 c:1 d:1 e:0 | x:2", stats: StreamStats{Files: 3, Runs: 2, Clusters: 1, MergedRuns: 2, FooterOverlaps: unread}},
 		"overlapping in pairs":      {files: []string{"a c", "x", "b", "y"}, spans: []string{"ac", "xy", "bb", "yy"}, want: "a:0 b:2 c:0 | x:1 y:3", stats: StreamStats{Files: 4, Runs: 2, Clusters: 2, MergedRuns: 4, FooterOverlaps: 4}},
 		"spans that are wrong":      {files: []string{"a c", "b d", "e g", "f h"}, spans: []string{"ac", "bd", "ee", "ff"}, want: "a:0 b:1 c:0 d:1 | e:2 f:3 g:2 h:3", stats: StreamStats{Files: 4, Runs: 2, Clusters: 2, MergedRuns: 4, FooterOverlaps: 2}},
+		"wrong after a merge":       {files: []string{"a c", "b d", "d e"}, spans: []string{"ac", "bd", "ee"}, want: "a:0 b:1 c:0 d:1 d:2 e:2", stats: StreamStats{Files: 3, Runs: 1, Clusters: 2, MergedRuns: 5, FooterOverlaps: 2}},
 		"spans wider than kept":     {files: []string{" a ", "  b", " "}, spans: []string{"az", "az", "az"}, want: "a:0 b:1", stats: StreamStats{Files: 3, Runs: 1, Clusters: 1, MergedRuns: 3, FooterOverlaps: 3}},
 		"one not sorted":            {files: []string{"b a", "c"}, want: "a:0 b:0 | c:1", stats: StreamStats{Files: 2, Runs: 2, SortedInMemory: 1, FooterOverlaps: unread}},
 		"one of several, unsorted":  {files: []string{"a e", "d b", "c f"}, spans: []string{"ae", "bd", "cf"}, want: "a:0 b:1 c:2 d:1 e:0 f:2", stats: StreamStats{Files: 3, Runs: 1, SortedInMemory: 3, Clusters: 1, MergedRuns: 3, FooterOverlaps: 3}},
