@@ -226,7 +226,7 @@ func TestCleanupBounded(t *testing.T) {
 // local import's.
 func TestUploadedAsEncoded(t *testing.T) {
 	src := writeInventory(t, t.TempDir(), currentCols, []string{cur("a", 1), cur("c", 2)}, []string{cur("b", 3)}, []string{cur("z", 4)})
-	dst, scratch := s3fake.New("out"), t.TempDir()
+	dst, s3, scratch := s3fake.New("out"), s3fake.New("out"), t.TempDir()
 	var uploads atomic.Int32
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isPart(r) {
@@ -260,6 +260,15 @@ func TestUploadedAsEncoded(t *testing.T) {
 	}
 	if got != rep.Parts || int(uploads.Load()) <= got {
 		t.Errorf("%d parts of %d in the bucket, %d uploaded; want more uploaded", got, rep.Parts, uploads.Load())
+	}
+	if rep, err = remoteRun(t.Context(), t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		s3.ServeHTTP(w, r)
+	}), func(o *Options) { o.Source = src }); err != nil || rep.OrphansLeft != 3 {
+		t.Errorf("%v, %d uploads left, their deletion refused; want 3", err, rep.OrphansLeft)
 	}
 	local := filepath.Join(t.TempDir(), "out")
 	if _, err := Run(t.Context(), Options{Source: src, Common: importer.Common{Workers: 2, PartSize: 1, Destination: importer.Destination{Out: local}}}); err != nil {

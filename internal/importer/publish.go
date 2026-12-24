@@ -51,7 +51,9 @@ type Published struct {
 	ParquetBytes int64  `json:"parquet_bytes"`
 	ObjectBytes  *int64 `json:"committed_object_bytes,omitempty"`
 	Cuts         string `json:"cuts_file"` // written, or why not
-	PublishMs    int64  `json:"-"`         // the kind's Timings have it
+	// OrphansLeft is the uploads not in the dataset that could not be deleted.
+	OrphansLeft int64 `json:"orphans_left,omitempty"`
+	PublishMs   int64 `json:"-"` // the kind's Timings have it
 }
 
 // Meta is the manifest's description of a dataset made from a store's own
@@ -269,8 +271,7 @@ func toDir(ctx context.Context, d Destination, schemaID string, produce Produce)
 // this run uploaded is deleted but for what the manifest names, this run's or
 // a lost race's winner's; after a commit that may stand
 // (dataset.ErrCommitUnresolved), nothing is.
-func toBucket(ctx context.Context, d Destination, produce Produce) (Published, error) {
-	var pub Published
+func toBucket(ctx context.Context, d Destination, produce Produce) (pub Published, err error) {
 	rem, stats, closeFn, err := openEmpty(ctx, d)
 	if err != nil {
 		return pub, err
@@ -302,15 +303,15 @@ func toBucket(ctx context.Context, d Destination, produce Produce) (Published, e
 	defer alloc.Close()
 	unresolved := false
 	var keep map[string]bool // what the manifest names
+	finalize := cmp.Or(d.Remote.FinalizeTimeout, inventory.DefaultFinalizeTimeout)
 	defer func() {
 		if unresolved {
 			return // nothing of a commit that may stand is touched
 		}
-		// Within the destination's FinalizeTimeout, as a listing's go.
 		if l, err := dataset.ReadAllocations(root); err == nil {
-			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cmp.Or(d.Remote.FinalizeTimeout, inventory.DefaultFinalizeTimeout))
+			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalize)
 			defer cancel()
-			dataset.DeleteOwned(cctx, rem, l, keep)
+			pub.OrphansLeft = dataset.DeleteOwned(cctx, rem, l, keep).Failed
 		}
 	}()
 	id := randomID()
@@ -347,9 +348,11 @@ func toBucket(ctx context.Context, d Destination, produce Produce) (Published, e
 		keep[p.Path] = true
 	}
 	pub.account(parts, meta.CommittedObjectBytes)
-	cuts, err := inventory.CutsFile(ctx, rem, parts)
+	cctx, cancel = context.WithTimeout(ctx, finalize)
+	defer cancel()
+	cuts, err := inventory.CutsFile(cctx, rem, parts)
 	pub.Cuts = writeCuts(cuts, err, func(b []byte) error {
-		_, err := rem.Writer.PutIfAbsent(ctx, dataset.CutsName, b)
+		_, err := rem.Writer.PutIfAbsent(cctx, dataset.CutsName, b)
 		return err
 	})
 	pub.PublishMs = time.Since(t).Milliseconds()

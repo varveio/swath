@@ -48,7 +48,8 @@ No kind needs a bucket for temporary files. `--scratch` holds the files of a rep
 being read, each removed once it is: as many as `--workers`, or up to 102 that overlap in the object names they hold and
 are merged. A report `duckdb` has to sort is there whole, with the rows it sorts.
 
-The parts of an output in a bucket are uploaded as they are encoded, and take no disk.
+The parts of an output in a bucket are uploaded as they are encoded, and take no disk. Some are uploaded again when files
+turn out to overlap; the first ones are deleted, and `orphans_left` in the `--report` file counts any that could not be.
 
 ## Options
 
