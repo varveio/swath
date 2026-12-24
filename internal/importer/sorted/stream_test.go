@@ -255,40 +255,38 @@ func TestReadsBounded(t *testing.T) {
 	}
 }
 
-// TestStreamCanceled: a conversion stops with its cause before it reads on,
-// also while no row is kept, and closes its files.
+// TestStreamCanceled: a conversion canceled while every file is being read
+// stops with its cause before it reads on, though the reads have kept no
+// row, and closes its files; one file read alone, and two merged.
 func TestStreamCanceled(t *testing.T) {
-	for i := range 40 { // a read past the cancellation is a race's
-		n := i%2 + 1
-		cause := errors.New("stop")
-		ctx, cancel := context.WithCancelCause(context.Background())
-		var open, reads atomic.Int64
-		files := Files[from]{Names: []string{"f0", "f1"}[:n], Workers: 2, Open: func(context.Context, int) (Input[from], error) {
-			open.Add(1)
-			return &canceling{input{open: &open}, cancel, cause, &reads}, nil
-		}, Span: func(int) (lo, hi string, ok bool) { return "a", "b", true }}
-		e := newEncoder(t)
-		if _, _, err := e.byStream(ctx, files); !errors.Is(err, cause) || open.Load() != 0 || reads.Load() > int64(n) {
-			t.Errorf("%d files: %v, %d open, read %d times; want %v", n, err, open.Load(), reads.Load(), cause)
-		}
+	for n := 1; n <= 2; n++ {
+		t.Run(fmt.Sprintf("%d files", n), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cause := errors.New("stop")
+				ctx, cancel := context.WithCancelCause(t.Context())
+				var open, reads atomic.Int64
+				letGo := make(chan struct{})
+				files := Files[from]{Names: []string{"f0", "f1"}[:n], Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
+					open.Add(1)
+					return &held{input{file: i, keys: []string{"", "!"}, open: &open}, func() { reads.Add(1); <-letGo }}, nil
+				}, Span: func(int) (lo, hi string, ok bool) { return "a", "b", true }}
+				var err error
+				e := newEncoder(t)
+				go func() { _, _, err = e.byStream(ctx, files) }()
+				synctest.Wait()
+				if got := reads.Load(); got != int64(n) {
+					t.Errorf("%d reads held, want %d", got, n)
+				}
+				cancel(cause)
+				synctest.Wait()
+				close(letGo)
+				synctest.Wait()
+				if !errors.Is(err, cause) || open.Load() != 0 || reads.Load() != int64(n) {
+					t.Errorf("%v, %d open, read %d times; want %v, 0 and %d", err, open.Load(), reads.Load(), cause, n)
+				}
+			})
+		})
 	}
-}
-
-// canceling is an endless file without a row to keep, whose first Read
-// cancels the conversion.
-type canceling struct {
-	input
-	cancel context.CancelCauseFunc
-	cause  error
-	reads  *atomic.Int64
-}
-
-func (c *canceling) Read() ([]row, error) {
-	c.cancel(c.cause)
-	if c.reads.Add(1) > 1000 {
-		return nil, errRead
-	}
-	return nil, nil
 }
 
 // TestSortBounded: rows out of order past what is sorted in memory end the

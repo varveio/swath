@@ -30,7 +30,7 @@ have been written since.
 MANIFEST is a report's `_manifest.json`:
 
 - `gs://BUCKET/PATH`: its shards, which must be in the same bucket, are copied to `--scratch` first.
-- A local path: its shards must be beside it, under their own names. They have colons in them, which Windows does
+- A local path: its shards must be beside it, under their own names, as regular files. They have colons in them, which Windows does
   not allow in a file name; import from `gs://` there.
 
 The import reads the manifest as Cloud Storage writes it now, with names such as `reportConfig` and `reportNames`.
@@ -48,8 +48,8 @@ the bucket the report is of.
 
 ## Ordering
 
-Each shard is in key order and holds up to about a million rows, with names from the whole bucket. The import merges
-the shards as it reads them and checks the order of every row. Two kinds of report need the `duckdb` command line
+A shard is normally in key order and holds up to about a million rows, with names from the whole bucket. The import
+merges the shards as it reads them and checks the order of every row. Two kinds of report need the `duckdb` command line
 (`--duckdb`, 1.5 or later), which sorts them in key ranges and spills to `--scratch`:
 
 - one with more than 102 shards that overlap, which is about 100 million objects;

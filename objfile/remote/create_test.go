@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -200,6 +201,29 @@ func TestOpenDestinationTokenBounded(t *testing.T) {
 				t.Fatalf("the open waited %v on the token endpoint", took)
 			}
 		})
+	}
+}
+
+// TestGCSTokenRedirectRefused: a redirect from a credentials file's token
+// endpoint is not followed, so the signed assertion goes nowhere else.
+func TestGCSTokenRedirectRefused(t *testing.T) {
+	var followed atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect) // which has the body sent again
+			return
+		}
+		followed.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"access_token":"tok","token_type":"Bearer","expires_in":3600}`)
+	}))
+	t.Cleanup(srv.Close)
+	creds, err := gcsCredentials(Options{CredentialsFile: serviceAccountFile(t, srv.URL+"/token")}, gcs.ScopeReadOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creds.Token(t.Context()); err == nil || followed.Load() != 0 {
+		t.Fatalf("%v, the redirect followed %d times", err, followed.Load())
 	}
 }
 

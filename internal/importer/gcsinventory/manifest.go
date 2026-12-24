@@ -129,10 +129,15 @@ func load(ctx context.Context, src, root string, bucket *remote.Store) (*invento
 			}
 			continue
 		}
-		f.Path = filepath.Join(filepath.Dir(src), at)
+		// Errors and progress name the local file, not its URI, which may
+		// hold user information.
+		f.Key, f.Path = at, filepath.Join(filepath.Dir(src), at)
 		fi, err := os.Stat(f.Path)
 		if err != nil {
 			return nil, fmt.Errorf("manifest %s: a shard is not beside it: %w", src, err)
+		}
+		if !fi.Mode().IsRegular() { // a directory, or a pipe that never opens
+			return nil, fmt.Errorf("manifest %s: its shard %s is not a regular file", src, f.Path)
 		}
 		f.Size = fi.Size()
 	}
