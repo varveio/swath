@@ -20,6 +20,7 @@ import (
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/objfile"
 )
 
 // from is a test's payload: the file its row was read from.
@@ -185,6 +186,51 @@ func remote(t *testing.T, contents []string) (*importer.Fetcher, []importer.File
 		t.Fatal(err)
 	}
 	return f, files
+}
+
+// gate is a bucket whose opens are counted, and held until it is opened.
+type gate struct {
+	importertest.Bucket
+	opens atomic.Int64
+	open  chan struct{}
+}
+
+func (g *gate) Open(ctx context.Context, name string) (objfile.Object, error) {
+	g.opens.Add(1)
+	<-g.open
+	return g.Bucket.Open(ctx, name)
+}
+
+// TestCopiesMerged: files to merge are copied at once.
+func TestCopiesMerged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := &gate{Bucket: importertest.Bucket{"f0": []byte("a c"), "f1": []byte("b d")}, open: make(chan struct{})}
+		copies := []importer.File{{Key: "f0"}, {Key: "f1"}}
+		fetch, err := importer.NewFetcher("gs://reports", g, copies, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var open atomic.Int64
+		files := Files[from]{Names: []string{"f0", "f1"}, Workers: 1, From: fetch, Open: func(_ context.Context, i int) (Input[from], error) {
+			b, err := os.ReadFile(copies[i].Path)
+			open.Add(1)
+			return &input{file: i, keys: strings.Split(string(b), " "), open: &open}, err
+		}, Span: func(i int) (lo, hi string, ok bool) { return "a", "d", true }}
+		go func() {
+			synctest.Wait()
+			if n := g.opens.Load(); n != 2 {
+				t.Errorf("%d files copied at once, want 2", n)
+			}
+			close(g.open)
+		}()
+		runs, _, err := newEncoder(t).byStream(t.Context(), files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := readRuns(t, runs); got != "a:0 b:1 c:0 d:1" {
+			t.Error(got)
+		}
+	})
 }
 
 // TestCopies: of files that do not overlap, only those read are on disk.

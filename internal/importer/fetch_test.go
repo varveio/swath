@@ -152,6 +152,33 @@ func TestFetchCanceled(t *testing.T) {
 	}
 }
 
+// late is a bucket whose missing objects are found missing last.
+type late struct{ importertest.Bucket }
+
+func (l late) Open(ctx context.Context, name string) (objfile.Object, error) {
+	if l.Bucket[name] == nil {
+		synctest.Wait()
+	}
+	return l.Bucket.Open(ctx, name)
+}
+
+// TestFetchFails: of files fetched together, one that fails leaves none.
+func TestFetchFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		files, dir := []importer.File{{Key: "a"}, {Key: "gone"}}, t.TempDir()
+		f, err := importer.NewFetcher("s3://inv", late{importertest.Bucket{"a": []byte("a")}}, files, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Fetch(t.Context(), []int{0, 1}); !errors.Is(err, os.ErrNotExist) || files[0].Path != "" {
+			t.Errorf("%v, a copy at %q", err, files[0].Path)
+		}
+		if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+			t.Errorf("left %v, %v", left, err)
+		}
+	})
+}
+
 // TestStageBounded: at most 8 files are staged at once.
 func TestStageBounded(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

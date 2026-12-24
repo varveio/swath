@@ -57,7 +57,7 @@ func (e *Encoder[P]) Convert(ctx context.Context, mode string, files Files[P], s
 			files.Log("stream: " + fb.Reason + "; sorting by range")
 		}
 	}
-	// duckdb reads every file at once, and again for each range.
+	// The SQL names the files, so all are there before it is made.
 	if err := files.From.Stage(ctx); err != nil {
 		return nil, err
 	}
