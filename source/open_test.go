@@ -30,7 +30,7 @@ func TestOpenRegistered(t *testing.T) {
 	endpoint := s3test.Bucket(t, []string{"a.txt"})
 	ctx := context.Background()
 
-	src, err := source.Open(ctx, "s3://"+s3test.Name+"/", source.Options{Endpoint: endpoint, PathStyle: true, Anonymous: true, Region: "us-east-1"})
+	src, err := source.Open(ctx, "s3://"+s3test.Name+"/", source.Options{Endpoint: endpoint, Anonymous: true, S3: source.S3Options{PathStyle: true, Region: "us-east-1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestOpenS3Compat(t *testing.T) {
 	keys := []string{"a.jpg", "a.jpg.orig", "d/", "d/0", "e\u0301", "f"}
 	endpoint := s3test.Serve(t, s3test.NewR2(keys))
 	ctx := context.Background()
-	opts := source.Options{Endpoint: endpoint, PathStyle: true, Anonymous: true, Region: "auto"}
+	opts := source.Options{Endpoint: endpoint, Anonymous: true, S3: source.S3Options{PathStyle: true, Region: "auto"}}
 
 	plain, err := source.Open(ctx, "s3://"+s3test.Name, opts)
 	if err != nil {
@@ -63,10 +63,10 @@ func TestOpenS3Compat(t *testing.T) {
 	}
 	defer plain.Close()
 	if _, err := plain.Page(ctx, listing.PageRequest{Limit: 10}); !errors.Is(err, listing.ErrInvalidPage) {
-		t.Fatalf("a page of R2 opened without S3Compat: %v, want ErrInvalidPage (the fixture is not in byte order)", err)
+		t.Fatalf("a page of R2 opened without S3.Compat: %v, want ErrInvalidPage (the fixture is not in byte order)", err)
 	}
 
-	opts.S3Compat = "r2"
+	opts.S3.Compat = "r2"
 	src, err := source.Open(ctx, "s3://"+s3test.Name, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +96,7 @@ func TestOpenS3Compat(t *testing.T) {
 		t.Fatalf("walk %q, want %q", got, keys)
 	}
 
-	opts.S3Compat = "r3"
+	opts.S3.Compat = "r3"
 	if _, err := source.Open(ctx, "s3://"+s3test.Name, opts); !errors.Is(err, listing.ErrInvalidRequest) {
 		t.Fatalf("S3Compat r3: %v, want ErrInvalidRequest", err)
 	}
@@ -185,9 +185,7 @@ func TestDescribeS3(t *testing.T) {
 				}
 				fake.ServeHTTP(w, r)
 			}))
-			src, err := source.Open(t.Context(), "s3://"+s3test.Name, source.Options{
-				Endpoint: endpoint, PathStyle: true, Anonymous: true, Region: "us-east-1",
-			})
+			src, err := source.Open(t.Context(), "s3://"+s3test.Name, source.Options{Endpoint: endpoint, Anonymous: true, S3: source.S3Options{PathStyle: true, Region: "us-east-1"}})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -22,8 +22,9 @@ import (
 // TestS3EndpointFromProfile: without a flag or an endpoint variable, the
 // endpoint_url of the profile in use is --endpoint-url, as the AWS CLI has
 // it: its services section's before its own, from the credentials file as
-// well, and not when the profile or the environment says to ignore it. The
-// requests go there with the profile's key.
+// well (--s3-credentials-file's in place of the shared one), and not when the
+// profile or the environment says to ignore it. The requests go there with
+// the profile's key.
 func TestS3EndpointFromProfile(t *testing.T) {
 	s3test.NoCredentials(t)
 	t.Setenv("AWS_REGION", "")
@@ -46,8 +47,9 @@ func TestS3EndpointFromProfile(t *testing.T) {
 	if err := os.WriteFile(bundle, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tls.Certificate().Raw}), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	config, credentials := filepath.Join(dir, "config"), filepath.Join(dir, "credentials")
+	config, credentials, other := filepath.Join(dir, "config"), filepath.Join(dir, "credentials"), filepath.Join(dir, "other")
 	for name, text := range map[string]string{
+		other: "[file]\nendpoint_url = " + at("other") + "\n" + keys + "[default]\nendpoint_url = " + at("other") + "\n" + keys,
 		config: "[profile own]\nendpoint_url = " + at("own") + "\n" + keys +
 			"[profile service]\nservices = store\nendpoint_url = " + at("own") + "\n" + keys +
 			"[services store]\ns3 =\n  endpoint_url = " + at("service") + "\n" +
@@ -76,6 +78,8 @@ func TestS3EndpointFromProfile(t *testing.T) {
 		{"its services section's, a variable empty", map[string]string{"AWS_ENDPOINT_URL": "", "AWS_ENDPOINT_URL_S3": "unset"}, []string{"--s3-profile", "service"}, "service"},
 		{"the credentials file's", nil, []string{"--s3-profile", "file"}, "file"},
 		{"the credentials file's, the profile in both", nil, []string{"--s3-profile", "split"}, "file"},
+		{"--s3-credentials-file's", nil, []string{"--s3-profile", "file", "--s3-credentials-file", other}, "other"},
+		{"--s3-credentials-file's default profile", nil, []string{"--s3-credentials-file", other}, "other"},
 		{"the flag wins", map[string]string{"AWS_ENDPOINT_URL": at("env")}, []string{"--s3-profile", "service", "--endpoint-url", at("flag")}, "flag"},
 		{"the environment wins", map[string]string{"AWS_ENDPOINT_URL": at("env")}, []string{"--s3-profile", "service"}, "env"},
 		{"its CA bundle not there, another given", nil, []string{"--s3-profile", "bundle", "--ca-bundle", bundle}, "own"},

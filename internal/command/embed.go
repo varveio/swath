@@ -169,6 +169,14 @@ func List(ctx context.Context, args []string, held *source.Held, stdout, stderr 
 	})
 }
 
+// Refused ends a List refused (err) before its command line could be
+// made, as a refused command line ends: in its turn, so that a call whose
+// ctx ends while it waits, or has ended when it gets it, returns ctx's
+// error, canceled, and not the refusal.
+func Refused(ctx context.Context, err error) ListEnd {
+	return embedded(ctx, nil, io.Discard, io.Discard, nil, func(*embedding) error { return usageError{err} })
+}
+
 // Resume runs swath resume args with the same embedding as List.
 func Resume(ctx context.Context, args []string, stdout, stderr io.Writer, progress func(inventory.ProgressSnapshot)) ListEnd {
 	return embedded(ctx, nil, stdout, stderr, progress, func(e *embedding) error {

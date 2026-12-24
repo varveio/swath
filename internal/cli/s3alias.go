@@ -62,7 +62,7 @@ func b2Flags(ctx context.Context, o *s3Flagged) ([]registry.FlagValue, error) {
 		if o.common != nil {
 			retry.Rate = objhttp.NewRate(o.common.Admission.RequestRate)
 		}
-		endpoint, err = b2Endpoint(ctx, client.Config{Retry: retry, Profile: o.Profile, Anonymous: o.store.Anonymous || o.BearerCommand != "",
+		endpoint, err = b2Endpoint(ctx, client.Config{Retry: retry, Profile: o.Profile, CredentialsFile: o.CredentialsFile, Anonymous: o.store.Anonymous || o.BearerCommand != "",
 			RequestTimeout: o.store.Timeout, Trust: o.store.Trust})
 	}
 	if err != nil {
@@ -103,7 +103,7 @@ func (o *s3Flagged) endpointAt(ctx context.Context, refusal string, ours func(st
 		}
 		return e, nil
 	}
-	e, _, err := client.ConfiguredEndpoint(ctx, o.Profile)
+	e, _, err := client.ConfiguredEndpoint(ctx, o.Profile, o.CredentialsFile)
 	if err != nil || !ours(e) {
 		return "", err
 	}

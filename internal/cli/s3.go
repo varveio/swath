@@ -36,7 +36,7 @@ func init() {
 		Aliases: slices.Sorted(maps.Keys(s3Aliases)), AliasFlags: s3AliasFlags,
 		Flags: s3Flags, Shared: []*registry.FlagGroup{StoreGroup, EngineGroup}, Defaults: s3Defaults, Open: openS3,
 		Secrets:     []registry.Secret{{Flag: "s3-bearer-token-command"}},
-		Operational: []string{"s3-profile", "s3-bearer-token-refresh-interval"},
+		Operational: []string{"s3-profile", "s3-credentials-file", "s3-bearer-token-refresh-interval"},
 		Title:       "S3", Example: "s3://bucket/logs/", ExampleRank: 1, Usage: "s3://bucket[/prefix] (or b2://, r2:// or t3://bucket[/prefix], on Backblaze B2, Cloudflare R2 or Tigris)"})
 }
 
@@ -117,6 +117,8 @@ func s3Flags(f *pflag.FlagSet, diag bool, shared registry.SharedValues) any {
 	o := &s3Flagged{store: registry.Shared[source.Store](shared, StoreGroup), common: registry.Shared[keyrange.Common](shared, EngineGroup)}
 	Define(f, Flag{Name: "s3-region", Familiar: []string{"region"}, Value: Text(&o.Region), Metavar: "NAME", Usage: "the bucket's region", Long: S3RegionLong})
 	Define(f, Flag{Name: "s3-profile", Familiar: []string{"profile"}, Value: Text(&o.Profile), Metavar: "NAME", Usage: S3ProfileUsage, Long: S3ProfileLong})
+	Define(f, Flag{Name: "s3-credentials-file", Value: Text(&o.CredentialsFile), Metavar: "FILE", Usage: "read this shared credentials file in place of ~/.aws/credentials",
+		Long: "Default: AWS_SHARED_CREDENTIALS_FILE, else ~/.aws/credentials. Credentials in the environment still come first, unless --s3-profile names a profile."})
 	Define(f, Flag{Name: "s3-requester-pays", Familiar: []string{"requester-pays", "request-payer"}, Value: Switch(&o.RequestPayer), Usage: "accept the request charges of a requester-pays bucket"})
 	Define(f, Flag{Name: "s3-path-style", Familiar: []string{"path-style", "force-path-style"}, Value: tracked(&o.PathStyle, true, &o.pathStyleSet), Usage: "address the bucket in the path (default with --endpoint-url)"})
 	Define(f, Flag{Name: "no-s3-path-style", Familiar: []string{"no-force-path-style"}, Value: tracked(&o.PathStyle, false, &o.pathStyleSet), Usage: "address the bucket in the host name, also with --endpoint-url"})
@@ -277,10 +279,14 @@ func (o *s3Flagged) options(ctx context.Context) (s3.Options, error) {
 		return s3.Options{}, source.Unsupported(errors.New("--s3-bearer-token-refresh-interval requires --s3-bearer-token-command"))
 	case opt.Anonymous && opt.Profile != "":
 		return s3.Options{}, source.AnonymousConflict("--s3-profile")
+	case opt.Anonymous && opt.CredentialsFile != "":
+		return s3.Options{}, source.AnonymousConflict("--s3-credentials-file")
 	case opt.Anonymous && opt.BearerCommand != "":
 		return s3.Options{}, source.AnonymousConflict("--s3-bearer-token-command")
 	case opt.BearerCommand != "" && opt.Profile != "":
 		return s3.Options{}, source.Unsupported(errors.New("--s3-bearer-token-command excludes --s3-profile: the token is the credential"))
+	case opt.BearerCommand != "" && opt.CredentialsFile != "":
+		return s3.Options{}, source.Unsupported(errors.New("--s3-bearer-token-command excludes --s3-credentials-file: the token is the credential"))
 	}
 	return opt, nil
 }
@@ -293,7 +299,7 @@ func (o *s3Flagged) options(ctx context.Context) (s3.Options, error) {
 func (o *s3Flagged) environment(ctx context.Context, opt *s3.Options) error {
 	endpoint, fips, dualStack := "--endpoint-url", "--s3-fips", "--s3-dualstack"
 	if opt.Endpoint == "" {
-		e, from, err := client.ConfiguredEndpoint(ctx, opt.Profile)
+		e, from, err := client.ConfiguredEndpoint(ctx, opt.Profile, opt.CredentialsFile)
 		if err != nil {
 			return err
 		}

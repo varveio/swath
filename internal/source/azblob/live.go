@@ -61,6 +61,9 @@ type Live struct {
 	unsigned  bool
 	// refuseHNS is Options.RefuseHNS, for each walk's admission.
 	refuseHNS bool
+	// assumeFlat is Options.Flat: an account that does not tell its
+	// namespace is taken for flat, by walks and pages alike.
+	assumeFlat bool
 	// ns is the namespace once answered: nsUnknown, nsFlat or
 	// nsHierarchical.
 	ns atomic.Int32
@@ -78,7 +81,7 @@ var _ live.Store = (*Live)(nil)
 // OpenLive builds the client of opt.Account as New does, which may load
 // credentials, and sends nothing: no namespace admission. It does not use
 // opt.Prefix, the range engine's policy or a supplied Client; each Walk's
-// admission reads opt.RefuseHNS. Its errors
+// admission reads opt.RefuseHNS and opt.Flat. Its errors
 // match a class of package listing (objhttp.ListingClass), or are ctx's
 // own.
 func OpenLive(ctx context.Context, opt Options) (*Live, error) {
@@ -90,7 +93,7 @@ func OpenLive(ctx context.Context, opt Options) (*Live, error) {
 
 	location := strings.Join([]string{"azure", opt.Account, opt.Container, objhttp.CanonicalRoute(p.route)}, "\x00")
 	return &Live{account: opt.Account, container: opt.Container, client: p.client.(*client.Client), location: location,
-		namespace: p.namespaceOf, unsigned: p.unsigned(), refuseHNS: opt.RefuseHNS}, nil
+		namespace: p.namespaceOf, unsigned: p.unsigned(), refuseHNS: opt.RefuseHNS, assumeFlat: opt.Flat}, nil
 }
 
 // OpenListing opens the lister's listing of the container's current blobs
@@ -109,7 +112,7 @@ func (l *Live) OpenListing(ctx context.Context, prefix string, workers int, as r
 	if workers == 0 {
 		workers = walkWorkers
 	}
-	opt := Options{Workers: workers, Client: l.client, RefuseHNS: l.refuseHNS, Policy: keyrange.Policy{FailExhausted: true}}
+	opt := Options{Workers: workers, Client: l.client, RefuseHNS: l.refuseHNS, Flat: l.assumeFlat, Policy: keyrange.Policy{FailExhausted: true}}
 	if err := source.Collect(columns, opt.columns()...); err != nil {
 		return nil, fmt.Errorf("%w: %w", live.ErrNotAsListed, err)
 	}
@@ -140,8 +143,12 @@ var _ live.Lister = (*Live)(nil)
 // failed or never answered, keep their class; a namespace the calls cannot
 // tell (a refusal an anonymous caller always meets, a missing header, no
 // Data Lake host) is listing.ErrUnsupported, since a marked blob is then
-// neither an object nor a directory for certain.
-func (l *Live) hierarchical(ctx context.Context) (bool, error) {
+// neither an object nor a directory for certain. With assumeFlat such a
+// namespace is flat, as admission has it: unless a listing of the marked
+// blob key's own directory shows otherwise, which refuseHNS does not ask.
+// A listing that was refused or is empty shows nothing, of this directory
+// alone.
+func (l *Live) hierarchical(ctx context.Context, key string) (bool, error) {
 	switch l.ns.Load() {
 	case nsFlat:
 		return false, nil
@@ -149,7 +156,7 @@ func (l *Live) hierarchical(ctx context.Context) (bool, error) {
 		return true, nil
 	}
 
-	hns, _, busy, _, err := l.namespace(ctx)
+	hns, _, busy, rejected, err := l.namespace(ctx)
 	if err == nil {
 		ns := nsFlat
 		if hns {
@@ -161,11 +168,62 @@ func (l *Live) hierarchical(ctx context.Context) (bool, error) {
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
-	if errors.As(err, new(*objhttp.CredentialError)) || errors.Is(err, source.ErrUnreachable) || busy || (!l.unsigned && refused(err)) {
+	if errors.As(err, new(*objhttp.CredentialError)) || errors.Is(err, source.ErrUnreachable) || busy || rejected {
+		return false, objhttp.Classed(err)
+	}
+	if l.assumeFlat {
+		if l.refuseHNS {
+			return false, nil
+		}
+		hns, err := l.listsDirectories(ctx, key[:strings.LastIndexByte(key, '/')+1])
+		switch {
+		case ctx.Err() != nil:
+			return false, ctx.Err()
+		case errors.As(err, new(*objhttp.CredentialError)), objhttp.Requeue(err), !l.unsigned && class(err) == objhttp.ClassAuth:
+			return false, objhttp.Classed(err)
+		case err != nil:
+			return false, nil
+		}
+		ns := nsFlat
+		if hns {
+			ns = nsHierarchical
+		}
+		l.ns.Store(ns)
+		return hns, nil
+	}
+	if !l.unsigned && refused(err) {
 		return false, objhttp.Classed(err)
 	}
 	return false, source.Because(listing.ErrNotFlat, fmt.Errorf("%w: Azure Blob container %q: a blob's metadata marks it a directory (hdi_isfolder), and the account's namespace cannot be read to tell whether it is one: %w",
 		listing.ErrUnsupported, l.container, err))
+}
+
+// errNoEntry is a listing that shows nothing of the namespace.
+var errNoEntry = errors.New("no entry to tell the namespace by")
+
+// listsDirectories reports whether a listing of the directory dir ("" for
+// the container) shows the resource type only a hierarchical namespace's entries carry
+// (provider.probeNamespace). It sends no more once its client's retries
+// are exhausted. A directory with nothing in it is errNoEntry.
+func (l *Live) listsDirectories(ctx context.Context, dir string) (bool, error) {
+	in := &client.ListInput{Container: l.container, Prefix: dir, Delimiter: "/", MaxResults: 1, Tree: true}
+	seen := keyrange.NewTokenWindow("")
+	for {
+		out, err := l.client.List(ctx, in)
+		if err != nil {
+			return false, err
+		}
+		if len(out.Items) > 0 {
+			return out.Items[0].Hierarchical, nil
+		}
+		if out.NextMarker == "" {
+			return false, errNoEntry
+		}
+		if !seen.Add(out.NextMarker) {
+			return false, fmt.Errorf("%w: the namespace listing repeats an empty continuation marker", listing.ErrInvalidPage)
+		}
+		in.Marker = out.NextMarker
+	}
 }
 
 // marked reports whether items hold a blob marked as a directory in a
@@ -174,7 +232,7 @@ func (l *Live) hierarchical(ctx context.Context) (bool, error) {
 func (l *Live) marked(ctx context.Context, items []client.Item) (bool, error) {
 	for i := range items {
 		if directory(&items[i]) {
-			return l.hierarchical(ctx)
+			return l.hierarchical(ctx, items[i].Name)
 		}
 	}
 	return false, nil
@@ -482,7 +540,7 @@ func (l *Live) Lookup(ctx context.Context, key []byte) (listing.LookupResult, er
 // cannot be read (hierarchical).
 func (l *Live) present(ctx context.Context, key []byte, h *client.Head) (listing.LookupResult, error) {
 	if h.Directory && !bytes.HasSuffix(key, []byte("/")) {
-		hns, err := l.hierarchical(ctx)
+		hns, err := l.hierarchical(ctx, string(key))
 		switch {
 		case err != nil && ctx.Err() != nil:
 			return listing.LookupResult{}, ctx.Err()
