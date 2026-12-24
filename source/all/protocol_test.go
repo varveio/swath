@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"regexp"
 	"slices"
@@ -177,6 +178,9 @@ func TestProtocolsMatchCommand(t *testing.T) {
 			if isSwitch := flag.Metavar == ""; isSwitch != (o.Type == source.OptionBool) {
 				t.Errorf("%s %s: type %s, --%s is a switch: %t", p.Name, o.Name, o.Type, fl.Name, isSwitch)
 			}
+			if o.Type == source.OptionBool && fl.DefValue == "true" {
+				t.Errorf("%s %s: --%s is on by default, and the option is off", p.Name, o.Name, fl.Name)
+			}
 		}
 	}
 }
@@ -220,6 +224,9 @@ func TestDecodeOptionsReachesOptions(t *testing.T) {
 				t.Errorf("%s %s: %v", p.Name, o.Name, err)
 			}
 			for _, field := range set("", reflect.ValueOf(opts)) {
+				if got := fmt.Sprint(at(opts, field)); got != sample(o) && field+" "+o.Name != "S3.PathStyle endpoint_url" {
+					t.Errorf("%s %s: %q gives %s %q", p.Name, o.Name, sample(o), field, got)
+				}
 				given[field] = append(given[field], p.Name+" "+o.Name)
 			}
 		}
@@ -251,6 +258,15 @@ func TestDecodeOptionsReachesOptions(t *testing.T) {
 			t.Errorf("no option gives source.Options.%s", field)
 		}
 	}
+}
+
+// at is the field of opts named name ("S3.Region").
+func at(opts source.Options, name string) any {
+	v := reflect.ValueOf(opts)
+	for part := range strings.SplitSeq(name, ".") {
+		v = v.FieldByName(part)
+	}
+	return v.Interface()
 }
 
 // set are the names of v's fields that are not zero ("S3.Region").
@@ -316,6 +332,9 @@ func TestDecodeOptionsRefuses(t *testing.T) {
 		{"s3", map[string]string{"compat": "R2"}, "compat"},
 		{"s3", map[string]string{"region": "x.evil.example/"}, "region"},
 		{"s3", map[string]string{"region": "r\n"}, "region"},
+		{"s3", map[string]string{"region": "us-east-1-"}, "region"},
+		{"s3", map[string]string{"endpoint_url": "https://:9000"}, "endpoint_url"},
+		{"s3", map[string]string{"endpoint_url": "https://store.example", "fips": "true", "region": ""}, "region"}, // each value before what they say together
 		{"s3", map[string]string{"endpoint_url": "store.example"}, "endpoint_url"},
 		{"s3", map[string]string{"endpoint_url": "https://key:" + secret + "@store.example"}, "endpoint_url"},
 		{"az", map[string]string{"endpoint_url": "https://store.example/?sig=" + secret}, "endpoint_url"},

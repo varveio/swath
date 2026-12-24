@@ -44,15 +44,19 @@ Use `s3://BUCKET`, `gs://BUCKET`, `az://ACCOUNT/CONTAINER` or `vercel://store_ID
 
 ### Take the options from a person or a file
 
-A program whose users choose the store need not know each provider. `source.Protocols` describes those it links: the parts of an address, and each option’s name, type, help and class. `source.DecodeOptions` turns option values given as text into `source.Options`:
+A program whose users choose the store need not know each provider. `source.Protocols` describes those it links: the parts of an address, and each option’s name, type, help and class. `source.DecodeOptions` turns option values given as text into `source.Options`, for the protocol whose address has the `Scheme` you give (`s3`, `gs`, `az` or `vercel`):
 
+<!-- example: options -->
 ```go
 opts, err := source.DecodeOptions("s3", map[string]string{"region": "eu-west-1", "profile": "archive"})
+if err != nil {
+	panic(err)
+}
 ```
 
 A refused option is a `*source.OptionError` that names it. Decoding reads no file, environment variable or network, so `Open` can still refuse the result. An `Anonymous` read and the request limits are your program’s to set.
 
-Check each option’s `Class` before you take its value from someone else. `ClassPlain` is a fact about the store. `ClassEndpoint` chooses a host that your machine sends signed requests to, and `ClassCredentialRef` names credentials it holds. Take a `ClassLocal` option, or one whose class you do not know, only from whoever runs the machine. An option with `Costs` has your account pay for requests.
+Check each option’s `Class` before you take its value from someone else. `ClassPlain` is a fact about the store. `ClassEndpoint` chooses a host that your machine sends signed requests to, and `ClassCredentialRef` names credentials it holds. Take a `ClassLocal` option, or one whose class you do not know, only from whoever runs the machine. An option with `Costs` can move the charges for requests to your account, or to the project it names.
 
 ## 3. Check the destination
 

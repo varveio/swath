@@ -29,9 +29,9 @@ type Protocol struct {
 	// Scheme is the address's scheme, which DecodeOptions takes: az, gs, s3
 	// or vercel.
 	Scheme string
-	// Address are the parts of an address after "://", which slashes join.
+	// Address lists the parts of an address after "://", joined by "/".
 	Address []AddressPart
-	// Options are the options DecodeOptions takes.
+	// Options are the options DecodeOptions takes, sorted by name.
 	Options []Option
 	// Anonymous reports whether Open reads Options.Anonymous for it.
 	Anonymous bool
@@ -49,8 +49,8 @@ type Protocol struct {
 type AddressPart struct {
 	Name  string // account, bucket, container or store
 	Label string // for people: "Storage account"
-	// Pattern is a regular expression the whole part matches; empty where
-	// Open checks no form.
+	// Pattern is an anchored regular expression that Open holds the part
+	// to; empty for a part whose form it leaves to the store.
 	Pattern string
 }
 
@@ -58,23 +58,28 @@ type AddressPart struct {
 // text.
 type Option struct {
 	// Name identifies the option within its protocol. It is the swath
-	// command's flag without a provider's prefix: region for --s3-region,
-	// endpoint_url for --endpoint-url. A released name does not change.
+	// command's flag without any provider's prefix, with underscores:
+	// region for --s3-region, endpoint_url for --endpoint-url. A released
+	// name does not change.
 	Name string
 	Type OptionType
 	// Values are an enum's values, the default first.
 	Values []string
-	// Pattern is a regular expression the whole of a string matches; empty
-	// for any text.
+	// Pattern is an anchored regular expression a string must match, or
+	// empty. DecodeOptions also checks what no pattern says, such as an
+	// endpoint_url's form.
 	Pattern string
 	Label   string // for people: "Region"
 	Help    string // one sentence, without its period
 	Class   OptionClass
-	// Identity reports that the option is part of which store an address
-	// names: a bucket at another endpoint is another bucket.
+	// Identity reports that an address with another value of the option
+	// names another store: a bucket at another endpoint is another bucket.
+	// An S3 region does so only across AWS's partitions (cn-, us-gov-), and
+	// is not reported.
 	Identity bool
-	// Costs reports that the option has the reader's account pay for
-	// requests that are the bucket owner's to pay without it.
+	// Costs reports that giving the option can move the charges for
+	// requests from the bucket's owner to the reader (requester_pays) or to
+	// the project it names (billing_project).
 	Costs bool
 }
 
@@ -97,9 +102,9 @@ const (
 	// ClassPlain is a fact about the store.
 	ClassPlain OptionClass = "plain"
 	// ClassEndpoint is a URL the reading machine sends signed requests to.
-	// Whoever gives it chooses a host for that machine to reach, and
-	// receives no credential to use elsewhere but a session token and the
-	// key's ID.
+	// Whoever gives it chooses a host for that machine to reach. The
+	// requests carry the key's ID, a signature and any session token, never
+	// the secret key.
 	ClassEndpoint OptionClass = "endpoint"
 	// ClassCredentialRef names credentials the reading machine holds.
 	ClassCredentialRef OptionClass = "credential_ref"
@@ -144,7 +149,8 @@ func Protocols() []Protocol {
 // does. Anonymous, MaxRequests and RequestRate are left for the caller.
 //
 // It reads no file, no environment variable and no network, so Open can
-// still refuse what it returns. The first refused option by name is an
+// still refuse what it returns. It checks each value, in the order of the
+// names, then what they say together, and returns the first refusal as an
 // *OptionError. An unknown scheme is listing.ErrInvalidRequest, and one
 // whose provider is not compiled in listing.ErrUnsupported.
 func DecodeOptions(scheme string, values map[string]string) (Options, error) {
@@ -262,8 +268,11 @@ func endpointURL(class OptionClass, form, help string) option {
 }
 
 var caBundle = option{
-	Option: Option{Name: "ca_bundle", Type: OptionString, Label: "CA bundle", Class: ClassLocal,
-		Help: "A PEM file of certificates to trust besides the system's"},
+	Option: Option{
+		Name: "ca_bundle", Type: OptionString, Class: ClassLocal,
+		Label: "CA bundle",
+		Help:  "A PEM file of certificates to trust besides the system's",
+	},
 	text: func(o *Options) *string { return &o.CABundle },
 }
 
@@ -276,20 +285,26 @@ var protocols = []protocol{{
 			{Name: "account", Label: "Storage account", Pattern: `^[a-z0-9]{3,24}$`},
 			{Name: "container", Label: "Container"},
 		},
-		Credentials: "AZURE_STORAGE_SAS_TOKEN, else AZURE_STORAGE_KEY, else Microsoft Entra ID as the Azure SDK finds it",
+		Credentials: "The AZURE_STORAGE_SAS_TOKEN or AZURE_STORAGE_KEY environment variable, else Microsoft Entra ID as the Azure SDK finds it",
 		SourceKind:  "azure", Schema: reader.AzureObjectsV1,
 	},
 	options: []option{
 		{
-			Option: Option{Name: "assume_flat", Type: OptionBool, Label: "Assume a flat namespace", Class: ClassPlain,
-				Help: "Take the account's namespace for flat when the account does not say whether it is hierarchical"},
+			Option: Option{
+				Name: "assume_flat", Type: OptionBool, Class: ClassPlain,
+				Label: "Assume a flat namespace",
+				Help:  "Take the namespace for flat when the account does not say, also with refuse_hns",
+			},
 			on: func(o *Options) *bool { return &o.Azure.AssumeFlat },
 		},
 		caBundle,
-		endpointURL(ClassLocal, "http(s)://host[:port][/path]", "The blob service's URL in place of Azure's own, such as Azurite's"),
+		endpointURL(ClassLocal, "http(s)://host[:port][/path]", "The blob service's URL in place of Azure's own, such as Azurite's, without the account"),
 		{
-			Option: Option{Name: "refuse_hns", Type: OptionBool, Label: "Refuse a hierarchical namespace", Class: ClassPlain,
-				Help: "Refuse to list an account whose namespace is hierarchical or cannot be established"},
+			Option: Option{
+				Name: "refuse_hns", Type: OptionBool, Class: ClassPlain,
+				Label: "Refuse a hierarchical namespace",
+				Help:  "Refuse to list an account whose namespace is hierarchical, or unknown without assume_flat",
+			},
 			on: func(o *Options) *bool { return &o.Azure.RefuseHNS },
 		},
 	},
@@ -303,14 +318,20 @@ var protocols = []protocol{{
 	},
 	options: []option{
 		{
-			Option: Option{Name: "billing_project", Type: OptionString, Label: "Billing project", Class: ClassPlain, Costs: true,
-				Help: "The project billed for the requests, which a requester-pays bucket needs"},
+			Option: Option{
+				Name: "billing_project", Type: OptionString, Class: ClassPlain, Costs: true,
+				Label: "Billing project",
+				Help:  "The project billed for the requests, which a requester-pays bucket needs",
+			},
 			text: func(o *Options) *string { return &o.GCS.UserProject },
 		},
 		caBundle,
 		{
-			Option: Option{Name: "credentials_file", Type: OptionString, Label: "Credentials file", Class: ClassLocal,
-				Help: "A service-account or authorized-user JSON file"},
+			Option: Option{
+				Name: "credentials_file", Type: OptionString, Class: ClassLocal,
+				Label: "Credentials file",
+				Help:  "A service-account or authorized-user JSON file",
+			},
 			text: func(o *Options) *string { return &o.GCS.CredentialsFile },
 		},
 		endpointURL(ClassLocal, "http(s)://host[:port]/storage/v1/", "The JSON API's base URL in place of Google's own, such as an emulator's"),
@@ -326,44 +347,70 @@ var protocols = []protocol{{
 	options: []option{
 		caBundle,
 		{
-			Option: Option{Name: "compat", Type: OptionEnum, Values: []string{"auto", "s3", "r2", "b2"}, Label: "Compatible store", Class: ClassPlain,
-				Help: "The store behind the endpoint, where its host name does not tell: Cloudflare R2 (r2), Backblaze B2 (b2) or any other (s3)"},
+			Option: Option{
+				Name: "compat", Type: OptionEnum, Class: ClassPlain,
+				Values: []string{"auto", "s3", "r2", "b2"},
+				Label:  "Compatible store",
+				Help:   "The store behind the endpoint: told by its host name (auto), Cloudflare R2 (r2), Backblaze B2 (b2) or any other (s3)",
+			},
 			text: func(o *Options) *string { return &o.S3.Compat },
 		},
 		{
-			Option: Option{Name: "credentials_file", Type: OptionString, Label: "Credentials file", Class: ClassLocal,
-				Help: "A shared credentials file in place of ~/.aws/credentials"},
+			Option: Option{
+				Name: "credentials_file", Type: OptionString, Class: ClassLocal,
+				Label: "Credentials file",
+				Help:  "A shared credentials file in place of ~/.aws/credentials",
+			},
 			text: func(o *Options) *string { return &o.S3.CredentialsFile },
 		},
 		{
-			Option: Option{Name: "dualstack", Type: OptionBool, Label: "Dual-stack endpoint", Class: ClassPlain,
-				Help: "Use AWS's dual-stack (IPv6) endpoint"},
+			Option: Option{
+				Name: "dualstack", Type: OptionBool, Class: ClassPlain,
+				Label: "Dual-stack endpoint",
+				Help:  "Use AWS's dual-stack (IPv6) endpoint",
+			},
 			on: func(o *Options) *bool { return &o.S3.DualStack },
 		},
 		endpointURL(ClassEndpoint, "http(s)://host[:port][/path]", "The URL of an S3-compatible store"),
 		{
-			Option: Option{Name: "fips", Type: OptionBool, Label: "FIPS endpoint", Class: ClassPlain,
-				Help: "Use AWS's FIPS endpoint"},
+			Option: Option{
+				Name: "fips", Type: OptionBool, Class: ClassPlain,
+				Label: "FIPS endpoint",
+				Help:  "Use AWS's FIPS endpoint",
+			},
 			on: func(o *Options) *bool { return &o.S3.FIPS },
 		},
 		{
-			Option: Option{Name: "path_style", Type: OptionBool, Label: "Path-style addressing", Class: ClassPlain,
-				Help: "Address the bucket in the URL's path, not its host name; the default with an endpoint URL"},
+			Option: Option{
+				Name: "path_style", Type: OptionBool, Class: ClassPlain,
+				Label: "Path-style addressing",
+				Help:  "Address the bucket in the URL's path, not its host name; the default with an endpoint URL",
+			},
 			on: func(o *Options) *bool { return &o.S3.PathStyle },
 		},
 		{
-			Option: Option{Name: "profile", Type: OptionString, Label: "AWS profile", Class: ClassCredentialRef,
-				Help: "The shared configuration's profile, for its credentials and region"},
+			Option: Option{
+				Name: "profile", Type: OptionString, Class: ClassCredentialRef,
+				Label: "AWS profile",
+				Help:  "A profile in the AWS shared configuration, for its credentials and region",
+			},
 			text: func(o *Options) *string { return &o.S3.Profile },
 		},
 		{
-			Option: Option{Name: "region", Type: OptionString, Pattern: `^[A-Za-z0-9][A-Za-z0-9-]{0,62}$`, Label: "Region", Class: ClassPlain,
-				Help: "The bucket's region"},
+			Option: Option{
+				Name: "region", Type: OptionString, Class: ClassPlain,
+				Pattern: `^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`,
+				Label:   "Region",
+				Help:    "The bucket's region",
+			},
 			text: func(o *Options) *string { return &o.S3.Region },
 		},
 		{
-			Option: Option{Name: "requester_pays", Type: OptionBool, Label: "Requester pays", Class: ClassPlain, Costs: true,
-				Help: "Accept the request charges of a requester-pays bucket"},
+			Option: Option{
+				Name: "requester_pays", Type: OptionBool, Class: ClassPlain, Costs: true,
+				Label: "Requester pays",
+				Help:  "Accept the request charges of a requester-pays bucket",
+			},
 			on: func(o *Options) *bool { return &o.S3.RequesterPays },
 		},
 	},
@@ -372,7 +419,7 @@ var protocols = []protocol{{
 	Protocol: Protocol{
 		Name: "vercel_blob", Label: "Vercel Blob", Scheme: "vercel",
 		Address:     []AddressPart{{Name: "store", Label: "Store ID", Pattern: `^store_[0-9A-Za-z]+$`}},
-		Credentials: "BLOB_READ_WRITE_TOKEN",
+		Credentials: "The BLOB_READ_WRITE_TOKEN environment variable",
 		SourceKind:  "vercel", Schema: reader.VercelObjectsV1,
 	},
 	options: []option{caBundle},

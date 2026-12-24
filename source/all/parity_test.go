@@ -35,7 +35,7 @@ var cliOnly = map[string]string{}
 
 // TestLiveParity: every provider the command lists is one the live
 // library opens, or is in cliOnly. A scheme's provider opens by address
-// through source.Open once source/all is linked (source/open.go knows the
+// through source.Open once source/all is linked (source/protocol.go knows the
 // address, source/all imports the package that registers it), and its
 // store is a live.Lister, which refresh needs. The local provider (the
 // registry's empty scheme, local paths) has no address: source/local
@@ -77,7 +77,7 @@ func TestLiveParity(t *testing.T) {
 			continue
 		}
 		if err != nil {
-			t.Errorf("the command lists %s://, but source.Open does not open it with source/all linked: %v; wire source/open.go, source/all and internal/live, or add it to cliOnly with the reason", scheme, err)
+			t.Errorf("the command lists %s://, but source.Open does not open it with source/all linked: %v; wire source/protocol.go, source/all and internal/live, or add it to cliOnly with the reason", scheme, err)
 			continue
 		}
 		lister(t, scheme+"://", src)
