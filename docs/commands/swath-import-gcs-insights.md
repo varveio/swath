@@ -164,7 +164,7 @@ The jobs run in SOURCE's project unless `--billing-project` names another.
   where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
-  goroutines reading, sorting and encoding at once (default: one per CPU)
+  goroutines reading files, sorting and encoding at once (default: one per CPU)
 
 ### Reporting
 
