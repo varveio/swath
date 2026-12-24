@@ -235,7 +235,7 @@ func openRemoteSource(ctx context.Context, bucket string, o SourceOptions) (*rem
 // holding one, or an s3:// URI of a manifest.json or of the prefix holding
 // it. A local manifest's data files are found beside it (data/NAME, NAME,
 // or ../data/NAME, as S3 Inventory lays out a report's date folder and its
-// data folder); a remote one's are staged by remoteSource.stage. NAME is the file key's
+// data folder); a remote one's are staged (job.stage). NAME is the file key's
 // last element, by the platform's separators (on Windows a \ too), so no
 // key names a file outside those directories.
 func load(ctx context.Context, src string, o SourceOptions) (*Inventory, *remoteSource, error) {
@@ -286,10 +286,4 @@ func load(ctx context.Context, src string, o SourceOptions) (*Inventory, *remote
 		}
 	}
 	return inv, nil, nil
-}
-
-// stage copies the inventory's data files from S3 into dir
-// (importer.Stage).
-func (rs *remoteSource) stage(ctx context.Context, inv *Inventory, dir string, parallel int) error {
-	return importer.Stage(ctx, "s3://"+rs.bucket, rs.opener, inv.Files, dir, parallel)
 }

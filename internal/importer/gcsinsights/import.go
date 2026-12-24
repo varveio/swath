@@ -20,17 +20,14 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"runtime"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/gcsobject"
 	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/jsontime"
-	"github.com/varveio/swath/internal/parquetout"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source/objhttp"
@@ -109,7 +106,6 @@ type job struct {
 	rep     *Report
 	bq      *bq
 	schema  *schema.Schema[Object]
-	workers int
 	started time.Time
 	// Set before the output is made: the rows to import, and the finished
 	// query of them, nil when there are none.
@@ -122,22 +118,17 @@ type job struct {
 func Run(ctx context.Context, opt Options) (*Report, error) {
 	start := time.Now()
 	opt.MaxBytesBilled = cmp.Or(opt.MaxBytesBilled, DefaultMaxBytesBilled)
-	im := &job{opt: opt, started: start, workers: opt.Workers}
-	var extra []string
-	im.schema, extra = gcsobject.NewSchema(opt.AllVersions, columns)
-	if im.workers == 0 {
-		im.workers = runtime.GOMAXPROCS(0)
-	}
+	sch, extra := gcsobject.NewSchema(opt.AllVersions, columns)
 	rep := &Report{Source: registry.RedactPlace(opt.Source), Bucket: opt.Bucket, Output: registry.RedactPlace(opt.Out),
-		SchemaID: im.schema.ID, ExtraColumns: extra, Dropped: dropped, MaxBytesBilled: opt.MaxBytesBilled, Queries: []*QueryReport{},
+		SchemaID: sch.ID, ExtraColumns: extra, Dropped: dropped, MaxBytesBilled: opt.MaxBytesBilled, Queries: []*QueryReport{},
 		Timings: importer.Timings{StartedAt: jsontime.Of(start)}}
-	im.rep = rep
 	defer func() { rep.Timings.WallMs = time.Since(start).Milliseconds() }()
 	id, err := opt.check()
 	if err != nil {
 		return rep, importer.UsageError{Err: err}
 	}
 	rep.Dataset, rep.BillingProject = id, cmp.Or(opt.BillingProject, id.Project)
+	im := &job{opt: opt, rep: rep, schema: sch, started: start}
 	if im.bq, err = openBQ(ctx, &opt, rep.BillingProject); err != nil {
 		return rep, err
 	}
@@ -145,18 +136,16 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		n := im.bq.tally.Load()
 		rep.Attempts, rep.Retries = n.Attempts, n.Retries
 	}()
-	dest := opt.Destination
-	dest.Uploads = min(8, im.workers)
 	// A destination that cannot be written is refused before anything is
 	// billed, and what BigQuery refuses is before Publish makes the output:
 	// only the pages of a finished query are read inside.
-	if err := dest.Preflight(ctx, im.schema.ID); err != nil {
+	if err := opt.Preflight(ctx, sch.ID); err != nil {
 		return rep, err
 	}
 	if err := im.ask(ctx); err != nil {
 		return rep, err
 	}
-	pub, err := importer.Publish(ctx, dest, im.schema.ID, im.produce)
+	pub, err := importer.Publish(ctx, opt.Destination, sch.ID, im.produce)
 	if err != nil {
 		return rep, err
 	}
@@ -200,10 +189,11 @@ func (opt *Options) check() (DatasetID, error) {
 		return id, fmt.Errorf("--billing-project %q: want a project ID", opt.BillingProject)
 	case opt.Location != "" && !location.MatchString(opt.Location):
 		return id, fmt.Errorf("--location %q: want a BigQuery location, such as US or europe-west1", opt.Location)
-	case !utf8.ValidString(opt.Prefix):
-		return id, errors.New("--prefix: not UTF-8, as every object name is")
-	case opt.Workers < 0, opt.PartSize < 0, opt.MaxBytesBilled < 0:
-		return id, errors.New("--workers, --part-size and --max-bytes-billed cannot be negative")
+	case opt.MaxBytesBilled < 0:
+		return id, errors.New("--max-bytes-billed cannot be negative")
+	}
+	if err := opt.Complete(); err != nil {
+		return id, err
 	}
 	if opt.Endpoint != "" {
 		if _, err := objhttp.ParseEndpoint(opt.Endpoint, "http(s)://host[:port]/bigquery/v2/"); err != nil {
@@ -276,7 +266,7 @@ func (im *job) convert(ctx context.Context, work string) ([]dataset.Part, error)
 		im.rep.Timings.ConvertMs = time.Since(t).Milliseconds()
 		n.RowsRead = res.rep.RowsRead
 	}()
-	enc := &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: cmp.Or(im.opt.PartSize, parquetout.DefaultPartSize),
+	enc := &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: im.opt.PartSize,
 		Order: func(emit func([]Row) error) sorted.Order[Object] {
 			return gcsobject.Checked(func(rows []Row) error {
 				n.RowsEmitted += int64(len(rows))
@@ -285,7 +275,7 @@ func (im *job) convert(ctx context.Context, work string) ([]dataset.Part, error)
 		}}
 	rows := newPages(ctx, res, selected(im.opt.AllVersions), im.opt.Bucket)
 	defer rows.close()
-	run, err := enc.Encode(ctx, rows, im.workers)
+	run, err := enc.Encode(ctx, rows, im.opt.Workers)
 	if err != nil {
 		return nil, err
 	}

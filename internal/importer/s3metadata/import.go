@@ -15,13 +15,11 @@
 package s3metadata
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -30,7 +28,6 @@ import (
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/jsontime"
-	"github.com/varveio/swath/internal/parquetout"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
@@ -85,15 +82,14 @@ type SnapshotID struct {
 
 // job is one import's state.
 type job struct {
-	opt     Options
-	rep     *Report
-	table   *table
-	duck    *importer.Duck
-	pinned  *snapshot // nil: an empty table
-	cols    []column
-	schema  *schema.Schema[Object]
-	workers int
-	total   tally
+	opt    Options
+	rep    *Report
+	table  *table
+	duck   *importer.Duck
+	pinned *snapshot // nil: an empty table
+	cols   []column
+	schema *schema.Schema[Object]
+	total  tally
 }
 
 // Run imports opt.Source into opt.Out. The report accounts as far as the
@@ -127,14 +123,10 @@ func run(ctx context.Context, opt Options, open func(context.Context, Options) (
 	if err != nil {
 		return rep, importer.UsageError{Err: err}
 	}
-	dest := opt.Destination
-	if err := dest.Preflight(ctx, baseSchema(opt.AllVersions).ID); err != nil {
+	if err := opt.Preflight(ctx, baseSchema(opt.AllVersions).ID); err != nil {
 		return rep, err
 	}
-	im := &job{opt: opt, rep: rep, workers: opt.Workers}
-	if im.workers == 0 {
-		im.workers = runtime.GOMAXPROCS(0)
-	}
+	im := &job{opt: opt, rep: rep}
 	if im.table, err = open(ctx, opt); err != nil {
 		return rep, err
 	}
@@ -143,8 +135,7 @@ func run(ctx context.Context, opt Options, open func(context.Context, Options) (
 	if err := im.pin(ctx, want); err != nil {
 		return rep, err
 	}
-	dest.Uploads = min(8, im.workers)
-	pub, err := importer.Publish(ctx, dest, im.schema.ID, im.produce)
+	pub, err := importer.Publish(ctx, opt.Destination, im.schema.ID, im.produce)
 	if err != nil {
 		return rep, err
 	}
@@ -163,9 +154,10 @@ func (opt *Options) check() (int64, error) {
 			return 0, fmt.Errorf("--snapshot %q: want a snapshot's ID, a decimal number", opt.Snapshot)
 		}
 	}
+	if err := opt.Complete(); err != nil {
+		return 0, err
+	}
 	switch {
-	case opt.Workers < 0, opt.PartSize < 0:
-		return 0, errors.New("--workers and --part-size cannot be negative")
 	case importer.IsS3(opt.Source):
 		bucket, key, err := importer.SplitURI(opt.Source)
 		if err != nil {
@@ -253,7 +245,7 @@ func (im *job) convert(ctx context.Context, work, scratch string) ([]*sorted.Run
 	t := time.Now()
 	defer func() { im.rep.Timings.ConvertMs = time.Since(t).Milliseconds() }()
 	im.duck.Temp = filepath.Join(scratch, "duckdb")
-	enc := &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: cmp.Or(im.opt.PartSize, parquetout.DefaultPartSize),
+	enc := &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: im.opt.PartSize,
 		Order: func(emit func([]Row) error) sorted.Order[Object] {
 			r := &reducer{versions: im.opt.AllVersions, emit: emit, total: &im.total}
 			return sorted.Order[Object]{Add: r.add, Flush: r.flush}
@@ -271,7 +263,7 @@ func (im *job) convert(ctx context.Context, work, scratch string) ([]*sorted.Run
 		Open:     func(path string) (sorted.File[Object], error) { return openStaged(path, im.table.bucket) },
 		SeedFrom: im.opt.SeedFrom,
 		Seed:     source.Locator{Kind: "s3", Root: "s3://" + im.table.bucket, Container: im.table.bucket},
-		Workers:  im.workers,
+		Workers:  im.opt.Workers,
 		Scratch:  scratch,
 	})
 	im.rep.Range, im.rep.Counts = st, im.total.n

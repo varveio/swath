@@ -54,16 +54,16 @@ type File struct {
 const stageChunk = 8 << 20
 
 // Stage copies files from the bucket at root (s3://BUCKET), which o opens,
-// into dir, at most parallel at once, each checked against the size and MD5
+// into dir, a few at once even with few workers, each checked against the size and MD5
 // its manifest gives, and sets their Path: dir/N-NAME, NAME the key's last
 // element by the platform's separators, without the colon Windows does not
 // allow. The first failure stops the rest.
-func Stage(ctx context.Context, root string, o objfile.Opener, files []File, dir string, parallel int) error {
+func Stage(ctx context.Context, root string, o objfile.Opener, files []File, dir string, workers int) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	g, ctx := errgroup.WithContext(ctx)
-	g.SetLimit(max(1, parallel))
+	g.SetLimit(min(16, max(4, workers)))
 	for i := range files {
 		f := &files[i]
 		f.Path = filepath.Join(dir, fmt.Sprintf("%06d-%s", i, strings.ReplaceAll(filepath.Base(f.Key), ":", "_")))

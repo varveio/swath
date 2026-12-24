@@ -5,34 +5,13 @@ package importer
 
 import (
 	"encoding/json"
-	"fmt"
+	"runtime"
 	"slices"
 	"testing"
 
+	"github.com/varveio/swath/internal/parquetout"
 	"github.com/varveio/swath/internal/source"
 )
-
-// TestOverlapping: runs sorted by first key group where one starts at or
-// before the furthest last key before it (touching included, a long run
-// holding later ones in its group); a run alone is no group.
-func TestOverlapping(t *testing.T) {
-	type span struct{ lo, hi string }
-	for _, c := range []struct {
-		runs []span
-		want [][]int
-	}{
-		{nil, nil},
-		{[]span{{"a", "b"}, {"c", "d"}}, nil},
-		{[]span{{"a", "c"}, {"c", "d"}}, [][]int{{0, 1}}},                              // touching: they share c
-		{[]span{{"a", "z"}, {"b", "c"}, {"d", "e"}, {"zz", "zz"}}, [][]int{{0, 1, 2}}}, // a's z holds the group open
-		{[]span{{"a", "b"}, {"a", "c"}, {"d", "e"}, {"e", "f"}}, [][]int{{0, 1}, {2, 3}}},
-	} {
-		got := Overlapping(c.runs, func(s span) (string, string) { return s.lo, s.hi })
-		if fmt.Sprint(got) != fmt.Sprint(c.want) {
-			t.Errorf("%v: %v, want %v", c.runs, got, c.want)
-		}
-	}
-}
 
 // TestSeedSplitters: n-1 splitters at about equal rows of the cuts, none
 // repeated and none at the prior dataset's last key.
@@ -66,6 +45,24 @@ func (*memberReport) Summary() Summary { return Summary{} }
 type emptyReport struct{}
 
 func (*emptyReport) Summary() Summary { return Summary{} }
+
+// TestComplete: what c leaves to the import is set, what it says is kept, and
+// what no kind can run with is refused.
+func TestComplete(t *testing.T) {
+	var c Common
+	if err := c.Complete(); err != nil || c.Workers != runtime.GOMAXPROCS(0) || c.PartSize != parquetout.DefaultPartSize || c.Uploads != min(8, c.Workers) {
+		t.Errorf("%+v, %v", c, err)
+	}
+	c = Common{Workers: 20, PartSize: 5}
+	if err := c.Complete(); err != nil || c.Workers != 20 || c.PartSize != 5 || c.Uploads != 8 {
+		t.Errorf("%+v, %v", c, err)
+	}
+	for _, c := range []Common{{Workers: -1}, {PartSize: -1}, {Prefix: "logs/\xc3"}} {
+		if err := c.Complete(); err == nil {
+			t.Errorf("%+v accepted", c)
+		}
+	}
+}
 
 // TestEnvelope: the kind first, then the report's members; a report of
 // none, and a run's missing report (nil, or a nil pointer), are the kind

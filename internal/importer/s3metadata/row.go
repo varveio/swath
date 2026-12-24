@@ -53,23 +53,25 @@ type setter = sorted.Setter[entry]
 
 // text sets the string field at finds.
 func text(at func(*entry) *string) setter {
-	return func(e *entry, v parquet.Value, ar *sorted.Arena) { *at(e) = ar.Str(v.ByteArray()) }
+	return func(e *entry, v parquet.Value, ar *sorted.Arena) error { *at(e) = ar.Str(v.ByteArray()); return nil }
 }
 
 // flag sets the boolean fields at finds: the value, and that it is not
 // null.
 func flag(at func(*entry) (v, has *bool)) setter {
-	return func(e *entry, v parquet.Value, _ *sorted.Arena) {
+	return func(e *entry, v parquet.Value, _ *sorted.Arena) error {
 		b, has := at(e)
 		*b, *has = v.Boolean(), true
+		return nil
 	}
 }
 
 // number sets the integer field at finds, and that it is not null.
 func number(at func(*entry) (v *int64, has *bool)) setter {
-	return func(e *entry, v parquet.Value, _ *sorted.Arena) {
+	return func(e *entry, v parquet.Value, _ *sorted.Arena) error {
 		n, has := at(e)
 		*n, *has = v.Int64(), true
+		return nil
 	}
 }
 
@@ -87,7 +89,7 @@ type column struct {
 // columns are the table's columns the import reads (schema version
 // 3.0.0); any other is dropped.
 var columns = []column{
-	{name: "bucket", typ: "VARCHAR", required: true, set: func(e *entry, v parquet.Value, _ *sorted.Arena) { e.bucket = v.ByteArray() }},
+	{name: "bucket", typ: "VARCHAR", required: true, set: func(e *entry, v parquet.Value, _ *sorted.Arena) error { e.bucket = v.ByteArray(); return nil }},
 	// A null key is staged as an empty one, which check refuses.
 	{name: "key", typ: "VARCHAR", required: true, staged: "coalesce(key, '')", set: text(func(e *entry) *string { return &e.row.Key })},
 	{name: "sequence_number", typ: "VARCHAR", required: true, set: text(func(e *entry) *string { return &e.row.Data.Sequence })},
@@ -237,15 +239,12 @@ const versionID = "coalesce(nullif(version_id, ''), 'null')"
 // openStaged reads a file duckdb sorted (selectSQL's columns), each row
 // checked (entry.check).
 func openStaged(path, bucket string) (sorted.File[Object], error) {
-	return sorted.OpenStaged(path, func(name string) setter {
-		if i := slices.IndexFunc(columns, func(c column) bool { return c.name == name }); i >= 0 {
-			return columns[i].set
+	return sorted.OpenParquet(path, func(leaf parquet.LeafColumn) (setter, error) {
+		if i := slices.IndexFunc(columns, func(c column) bool { return c.name == leaf.Path[0] }); i >= 0 {
+			return columns[i].set, nil
 		}
-		return nil
-	}, func(e *entry) (Row, error) {
-		err := e.check(bucket)
-		return e.row, err
-	})
+		return nil, nil
+	}, func(e *entry) (*Row, error) { return &e.row, e.check(bucket) })
 }
 
 // check refuses a row no import can hold, and puts it as the dataset

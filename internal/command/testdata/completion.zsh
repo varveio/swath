@@ -494,7 +494,7 @@ _swath_import_gcs-inventory_source() {
 _swath_import_gcs-inventory() {
     _arguments \
         '--color=[color progress, closing lines, the help and du'\''s view]:value:(auto always never)' \
-        '--duckdb=[the duckdb command line that reads and sorts the report]:COMMAND: ' \
+        '--duckdb=[the duckdb command line that sorts a report too large to merge]:COMMAND: ' \
         '--gcs-credentials-file=[a service-account or authorized-user JSON file (default: ADC)]:FILE:_files' \
         '--log-format=[stderr as text, or json: one JSON object per line]:value:(text json)' \
         '(-o --output)'{-o+,--output=}'[the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)]:PATH:_files' \
