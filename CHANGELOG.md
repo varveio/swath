@@ -15,9 +15,10 @@ Notable changes per release. The human summary of the current release is in the
   (`command.ErrUsage`), as for S3 without an `Endpoint` while `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL` or the profile's
   `endpoint_url` is set, which a listing reads and `source.Open` does not.
 - `source.Protocols` and `source.DecodeOptions` (experimental) let a program offer every object store Swath reads without
-  code for each: the first describes the linked providers' addresses and options (name, type, help and how sensitive a value is), the
-  second turns option values given as text into `source.Options`. An option's name is the command's flag without a
-  provider's prefix, with underscores: `region` for `--s3-region`.
+  code for each: the first describes the linked providers' addresses and options (name, type, help,
+  how sensitive a value is, and whether it can move requests to another host), the second turns option values given as
+  text into `source.Options`. An option's name is the command's flag without a provider's prefix, with underscores:
+  `region` for `--s3-region`.
 - `source.Options` gains what only listings had: a requester-pays, FIPS or dual-stack S3 bucket, an Azure account taken
   for flat, and `CABundle`, each also in its provider's own `Options`.
 - `--s3-credentials-file FILE` (`swath list`, `du` and `resume`) reads another shared credentials file, as
@@ -122,6 +123,9 @@ Notable changes per release. The human summary of the current release is in the
   reconcile, or when the run is stopped during the file's final write or its sync. The file used to replace the destination
   first, and the run then failed with an invariant error, or reported `written` with no error after the stop.
   Either now leaves the destination as it was, and the run fails with the mismatch or the stop's cause.
+- An Azure Blob read or write through `objfile/remote`, an `az://` dataset destination's included, that is redirected
+  now fails with the redirect's status, as on S3 and GCS. It used to follow the redirect and read from, or write to,
+  whatever host it named.
 
 ## 0.6.0
 

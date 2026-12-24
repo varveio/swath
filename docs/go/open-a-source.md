@@ -56,7 +56,7 @@ if err != nil {
 
 A refused option is a `*source.OptionError` that names it. Decoding reads no file, environment variable or network, so `Open` can still refuse the result. An `Anonymous` read and the request limits are your program’s to set.
 
-Check each option’s `Class` before you take its value from someone else. `ClassPlain` is a fact about the store. `ClassEndpoint` chooses a host that your machine sends signed requests to, and `ClassCredentialRef` names credentials it holds. Take a `ClassLocal` option, or one whose class you do not know, only from whoever runs the machine. An option with `Costs` can move the charges for requests to your account, or to the project it names.
+Check each option’s `Class` before you take its value from someone else. `ClassPlain` is a fact about the store. `ClassEndpoint` chooses a host that your machine sends signed requests to, and `ClassCredentialRef` names credentials it holds. Take a `ClassLocal` option, or one whose class you do not know, only from whoever runs the machine. An option with `Destination` can change the host that requests go to, also when it is plain: an S3 `region` selects another of AWS’s. An option with `Costs` can move the charges for requests to your account, or to the project it names.
 
 ## 3. Check the destination
 

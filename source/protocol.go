@@ -31,7 +31,11 @@ type Protocol struct {
 	Scheme string
 	// Address lists the parts of an address after "://", joined by "/".
 	Address []AddressPart
-	// Options are the options DecodeOptions takes, sorted by name.
+	// Options are the options DecodeOptions takes, sorted by name. They are
+	// the swath command's connection flags but for those that hold a secret
+	// or run a command (--azure-sas-token, --s3-bearer-token-command), turn
+	// off certificate checks (--no-verify-ssl) or have no field in Options
+	// (--request-timeout). --anonymous is Anonymous below.
 	Options []Option
 	// Anonymous reports whether Open reads Options.Anonymous for it.
 	Anonymous bool
@@ -72,6 +76,14 @@ type Option struct {
 	Label   string // for people: "Region"
 	Help    string // one sentence, without its period
 	Class   OptionClass
+	// Destination reports that giving the option can change the host that
+	// requests to the store are sent to. An endpoint_url names any host. The
+	// others select among AWS's own, by a region (also one of another
+	// partition, or one that a profile or credentials file sets) or a kind of
+	// endpoint, or put the bucket's name in the host or not (path_style).
+	// Requests for credentials go where the credentials say, which this does
+	// not report.
+	Destination bool
 	// Identity reports that an address with another value of the option
 	// names another store: a bucket at another endpoint is another bucket.
 	// An S3 region does so only across AWS's partitions (cn-, us-gov-), and
@@ -88,7 +100,7 @@ type Option struct {
 type OptionType string
 
 const (
-	OptionString OptionType = "string" // any text but the empty one
+	OptionString OptionType = "string" // text that is not empty and matches Option.Pattern
 	OptionBool   OptionType = "bool"   // true or false
 	OptionEnum   OptionType = "enum"   // one of Option.Values
 )
@@ -99,14 +111,16 @@ const (
 type OptionClass string
 
 const (
-	// ClassPlain is a fact about the store.
+	// ClassPlain is a fact about the store. It can still move requests
+	// (Option.Destination) or charges (Option.Costs).
 	ClassPlain OptionClass = "plain"
 	// ClassEndpoint is a URL the reading machine sends signed requests to.
 	// Whoever gives it chooses a host for that machine to reach. The
 	// requests carry the key's ID, a signature and any session token, never
 	// the secret key.
 	ClassEndpoint OptionClass = "endpoint"
-	// ClassCredentialRef names credentials the reading machine holds.
+	// ClassCredentialRef names credentials the reading machine holds. An
+	// AWS profile can also have it run the credential process it configures.
 	ClassCredentialRef OptionClass = "credential_ref"
 	// ClassLocal is for whoever runs the reading machine alone: a path
 	// there, or a URL that a usable token is sent to.
@@ -152,7 +166,13 @@ func Protocols() []Protocol {
 // still refuse what it returns. It checks each value, in the order of the
 // names, then what they say together, and returns the first refusal as an
 // *OptionError. An unknown scheme is listing.ErrInvalidRequest, and one
-// whose provider is not compiled in listing.ErrUnsupported.
+// whose provider is not compiled in listing.ErrUnsupported. It bounds
+// neither the number of values nor their length: bound a request before you
+// decode it.
+//
+// An option left out has Open's default, not always the command's, which
+// also takes AWS_USE_FIPS_ENDPOINT, AWS_USE_DUALSTACK_ENDPOINT and the
+// endpoint that the AWS environment or profile configures.
 func DecodeOptions(scheme string, values map[string]string) (Options, error) {
 	p, ok := protocolOf(scheme)
 	if !ok {
@@ -256,7 +276,7 @@ func (p protocol) provider() (live.Provider, error) {
 // another address of the given form.
 func endpointURL(class OptionClass, form, help string) option {
 	return option{
-		Option: Option{Name: "endpoint_url", Type: OptionString, Label: "Endpoint URL", Help: help, Class: class, Identity: true},
+		Option: Option{Name: "endpoint_url", Type: OptionString, Label: "Endpoint URL", Help: help, Class: class, Destination: true, Identity: true},
 		text:   func(o *Options) *string { return &o.Endpoint },
 		check: func(value string) error {
 			if _, ok := storesource.HTTPURL(value); !ok {
@@ -357,7 +377,7 @@ var protocols = []protocol{{
 		},
 		{
 			Option: Option{
-				Name: "credentials_file", Type: OptionString, Class: ClassLocal,
+				Name: "credentials_file", Type: OptionString, Class: ClassLocal, Destination: true,
 				Label: "Credentials file",
 				Help:  "A shared credentials file in place of ~/.aws/credentials",
 			},
@@ -365,7 +385,7 @@ var protocols = []protocol{{
 		},
 		{
 			Option: Option{
-				Name: "dualstack", Type: OptionBool, Class: ClassPlain,
+				Name: "dualstack", Type: OptionBool, Class: ClassPlain, Destination: true,
 				Label: "Dual-stack endpoint",
 				Help:  "Use AWS's dual-stack (IPv6) endpoint",
 			},
@@ -374,7 +394,7 @@ var protocols = []protocol{{
 		endpointURL(ClassEndpoint, "http(s)://host[:port][/path]", "The URL of an S3-compatible store"),
 		{
 			Option: Option{
-				Name: "fips", Type: OptionBool, Class: ClassPlain,
+				Name: "fips", Type: OptionBool, Class: ClassPlain, Destination: true,
 				Label: "FIPS endpoint",
 				Help:  "Use AWS's FIPS endpoint",
 			},
@@ -382,7 +402,7 @@ var protocols = []protocol{{
 		},
 		{
 			Option: Option{
-				Name: "path_style", Type: OptionBool, Class: ClassPlain,
+				Name: "path_style", Type: OptionBool, Class: ClassPlain, Destination: true,
 				Label: "Path-style addressing",
 				Help:  "Address the bucket in the URL's path, not its host name; the default with an endpoint URL",
 			},
@@ -390,7 +410,7 @@ var protocols = []protocol{{
 		},
 		{
 			Option: Option{
-				Name: "profile", Type: OptionString, Class: ClassCredentialRef,
+				Name: "profile", Type: OptionString, Class: ClassCredentialRef, Destination: true,
 				Label: "AWS profile",
 				Help:  "A profile in the AWS shared configuration, for its credentials and region",
 			},
@@ -398,7 +418,7 @@ var protocols = []protocol{{
 		},
 		{
 			Option: Option{
-				Name: "region", Type: OptionString, Class: ClassPlain,
+				Name: "region", Type: OptionString, Class: ClassPlain, Destination: true,
 				Pattern: `^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`,
 				Label:   "Region",
 				Help:    "The bucket's region",

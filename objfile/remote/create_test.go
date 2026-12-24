@@ -542,6 +542,42 @@ func TestOpenDestinationAzureRefusals(t *testing.T) {
 	}
 }
 
+// TestOpenDestinationAzureRefusesRedirect: a redirect from the account's
+// endpoint is the answer, not followed: a write in one request, a block of a
+// write in blocks and a read back fail with its status, and the host it
+// names receives no request, so no SAS and no bytes.
+func TestOpenDestinationAzureRefusesRedirect(t *testing.T) {
+	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusFound} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			endpoint, reached := azureRedirect(t, status)
+			ctx := context.Background()
+			d, err := OpenDestination(ctx, "az://acct/ctr/ds", Options{Endpoint: endpoint, SAS: "sv=2026-06-06&sp=rcwd&sig=" + secret, AzureWrite: azblob.WriteOptions{BlockSize: 64 << 10}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			_, err = d.Writer().PutIfAbsent(ctx, "manifest.json", []byte(`{}`))
+			refusedRedirect(t, "PutIfAbsent", err, status)
+			u, err := d.Writer().NewWriter(ctx, "data/p", objfile.CreateOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = u.Write(make([]byte, 3<<16+1))
+			if err == nil {
+				err = u.Close()
+			} else {
+				_ = u.Close()
+			}
+			refusedRedirect(t, "a write in blocks", err, status)
+			_, err = d.Open(ctx, "obj")
+			refusedRedirect(t, "Open", err, status)
+			if n := reached.Load(); n != 0 {
+				t.Errorf("the redirect's target received %d requests", n)
+			}
+		})
+	}
+}
+
 // TestAzureService: the account's own host by default; on an endpoint, the
 // account is the first path segment after the endpoint's path.
 func TestAzureService(t *testing.T) {
