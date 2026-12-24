@@ -80,8 +80,9 @@ Notable changes per release. The human summary of the current release is in the
 - `swath import gcs-insights` (experimental) converts one bucket's rows of a Google Cloud Storage Insights dataset, read
   from its linked BigQuery dataset (`bq://PROJECT.DATASET`, with `--bucket`), into a dataset of the bucket's live objects,
   or with `--all-versions` of its live and noncurrent generations, without listing the bucket. BigQuery bills the bytes
-  its queries scan; `--max-bytes-billed` (20 GiB) caps them. The manifest's `origin` records the snapshot
-  (`reader.OriginGCSInsights`).
+  its queries scan; `--max-bytes-billed` (20 GiB) caps them. For a bucket too large for BigQuery to return sorted,
+  `--staging gs://BUCKET/PREFIX` has BigQuery export the rows as files there, which are imported and then deleted.
+  The manifest's `origin` records the snapshot (`reader.OriginGCSInsights`).
 - `swath import gcs-inventory` (experimental) converts a Google Cloud Storage inventory report, its manifest local or at
   `gs://BUCKET/PATH`, into a dataset of the bucket's live objects, without listing the bucket and without BigQuery. The
   report must be in Parquet. Its shards are merged as they are read; more than 102 that overlap, or more than 5 million
