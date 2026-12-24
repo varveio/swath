@@ -164,12 +164,12 @@ func (im *job) produce(ctx context.Context, out importer.Output, scratch string)
 	sch, extra := gcsobject.NewSchema(false, inv.fields)
 	rep.ExtraColumns = extra
 	enc := &sorted.Encoder[Object]{Out: out, Schema: sch, PartSize: im.opt.PartSize, Order: gcsobject.Checked}
-	var parts []dataset.Part
-	parts, n.RowsEmitted, n.NoncurrentSkipped, err = files.Convert(ctx, enc, cmp.Or(im.opt.mode, sorted.ModeAuto),
+	parts, kept, noncurrent, err := files.Convert(ctx, enc, cmp.Or(im.opt.mode, sorted.ModeAuto),
 		func(ctx context.Context) (sorted.Source[Object], error) { return im.source(ctx, scratch) }, &rep.Conversion)
 	if err != nil {
 		return nil, dataset.Meta{}, err
 	}
+	n.RowsEmitted, n.NoncurrentSkipped = kept, noncurrent
 	if im.opt.Prefix == "" && n.RowsEmitted+n.NoncurrentSkipped != n.RowsRead {
 		return nil, dataset.Meta{}, &dataset.InvariantError{Reason: fmt.Sprintf("%d rows in the report, %d noncurrent, %d to import", n.RowsRead, n.NoncurrentSkipped, n.RowsEmitted)}
 	}

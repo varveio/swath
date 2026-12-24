@@ -226,12 +226,17 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 // when the answer to its start is lost.
 func (c *bq) export(ctx context.Context, q querySettings) (*answer, error) {
 	job := jobReference{ProjectID: c.project, JobID: "swath-import-" + importer.RandomID(), Location: c.location}
+	before := c.tally.Load()
 	err := c.jobsInsert(ctx, job, q)
+	now := c.tally.Load()
+	// The requests that were not throttled: any but the last can have
+	// started the job, its answer lost.
+	sent := now.Attempts - before.Attempts - (now.Throttles - before.Throttles)
 	var e *apiError
 	switch {
 	case err == nil, errors.As(err, &e) && e.Status == http.StatusConflict: // a conflict is a retry's, of a request that arrived
 		return &answer{JobReference: job}, nil
-	case e != nil && !e.Failure().Transient: // refused: there is no job
+	case e != nil && !e.Failure().Transient && sent == 1: // refused: there is no job
 		return nil, err
 	}
 	return nil, errors.Join(err, c.stop(ctx, job))

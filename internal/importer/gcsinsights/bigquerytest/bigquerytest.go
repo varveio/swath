@@ -218,6 +218,7 @@ type Server struct {
 	url               string
 	mu                sync.Mutex
 	queries           []Query
+	inserts           []string
 	polled            map[int]int
 	stopped, exported map[int]bool
 	calls             map[Call]int
@@ -253,6 +254,14 @@ func (s *Server) Queries() []Query {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.queries)
+}
+
+// Inserts are the job IDs of the jobs.insert requests received, a repeated
+// or refused one's too.
+func (s *Server) Inserts() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.inserts)
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -368,6 +377,7 @@ func (s *Server) insert(r *http.Request, project string) (map[string]any, *Refus
 		s.t.Errorf("jobs.insert: %+v", in)
 	}
 	q.Project, q.JobID = project, ref.JobID
+	s.inserts = append(s.inserts, q.JobID)
 	had := slices.ContainsFunc(s.queries, func(had Query) bool { return had.JobID == q.JobID })
 	f := s.refused(Call{Method: "insert", Query: q.Name()})
 	if !had && (f == nil || f.Status >= 500) {

@@ -49,7 +49,7 @@ func (f *Files) ReadFooters(ctx context.Context) (rows int64, err error) {
 
 // Convert puts the files' rows in key order, by mode, as the dataset's
 // parts (sorted.Encoder.Convert), and returns how many it kept, and passed
-// over as noncurrent. source is the same rows as SQL, but for its Open.
+// over as noncurrent, as far as it read them when it fails. source is the same rows as SQL, but for its Open.
 func (f *Files) Convert(ctx context.Context, enc *sorted.Encoder[Object], mode string, source func(context.Context) (sorted.Source[Object], error), c *sorted.Conversion) (parts []dataset.Part, kept, noncurrent int64, err error) {
 	counts := make([]tally, len(f.Files)) // of each file's last reading
 	files := sorted.Files[Object]{
@@ -69,12 +69,12 @@ func (f *Files) Convert(ctx context.Context, enc *sorted.Encoder[Object], mode s
 		src.Open = func(path string) (sorted.File[Object], error) { return f.open(path, "key", &counts[0]) }
 		return src, err
 	}, c)
-	if err != nil {
-		return nil, 0, 0, err
-	}
 	for i := range counts {
 		kept += counts[i].kept.Load()
 		noncurrent += counts[i].noncurrent.Load()
+	}
+	if err != nil {
+		return nil, kept, noncurrent, err
 	}
 	var written int64
 	for _, p := range parts {

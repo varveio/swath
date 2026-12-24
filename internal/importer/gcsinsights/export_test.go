@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/varveio/swath/internal/dataset"
@@ -145,12 +146,12 @@ func TestExportFails(t *testing.T) {
 			}
 		}
 	}
-	insert := func(r *bigquerytest.Refusal) func(*bigquerytest.Server, *gcsfake.Server) {
+	insert := func(r ...*bigquerytest.Refusal) func(*bigquerytest.Server, *gcsfake.Server) {
 		return func(s *bigquerytest.Server, _ *gcsfake.Server) {
 			s.Polls = 1
 			s.Refuse = func(c bigquerytest.Call) *bigquerytest.Refusal {
 				if c.Method == "insert" {
-					return r
+					return r[min(c.N, len(r)-1)]
 				}
 				return nil
 			}
@@ -163,6 +164,7 @@ func TestExportFails(t *testing.T) {
 		prefix  string
 		queries int
 		stopped int
+		read    int64 // rows counted as read
 	}{
 		"no bucket": {set: func(_ *bigquerytest.Server, b *gcsfake.Server) {
 			b.SetFault(func(op, _ string, after bool) int {
@@ -172,11 +174,22 @@ func TestExportFails(t *testing.T) {
 				return 0
 			})
 		}, want: "--staging: "},
-		"export fails":            {set: refuse(bigquerytest.ResourcesExceeded), is: errResources, want: "BigQuery could not sort", queries: 2, stopped: 1},
-		"BigQuery is gone":        {set: refuse(bigquerytest.Unavailable), want: "503", queries: 2, stopped: 1},
-		"other rows":              {set: rows(object("a", 1, nil)), is: errChanged, want: "has 1 rows of bucket logs to read, and had 4", queries: 2},
-		"its start refused":       {set: insert(bigquerytest.AccessDenied), want: "403", queries: 1},
-		"its start's answer lost": {set: insert(bigquerytest.Unavailable), want: "503", queries: 2, stopped: 1},
+		"export fails":                 {set: refuse(bigquerytest.ResourcesExceeded), is: errResources, want: "BigQuery could not sort", queries: 2, stopped: 1},
+		"BigQuery is gone":             {set: refuse(bigquerytest.Unavailable), want: "503", queries: 2, stopped: 1},
+		"other rows":                   {set: rows(object("a", 1, nil)), is: errChanged, want: "has 1 rows of bucket logs to read, and had 4", queries: 2},
+		"its start refused":            {set: insert(bigquerytest.AccessDenied), want: "403", queries: 1},
+		"its start's answer lost":      {set: insert(bigquerytest.Unavailable), want: "503", queries: 2, stopped: 1},
+		"refused after an answer lost": {set: insert(bigquerytest.Unavailable, bigquerytest.AccessDenied), want: "403", queries: 2, stopped: 1},
+		"refused after a throttle":     {set: insert(bigquerytest.RateLimited, bigquerytest.AccessDenied), want: "403", queries: 1},
+		"MD5 too short": {set: func(s *bigquerytest.Server, _ *gcsfake.Server) {
+			s.Results["survey"], s.Results["objects"] = bigquerytest.Survey(snapshot, 10, 1, 3, 2), bigquerytest.Objects(t, false, object("z", 1, bigquerytest.Row{"md5Hash": "XUE="}))
+		}, is: importer.ErrMalformed, want: `md5Hash "XUE=": 2 bytes, not 16`, queries: 2},
+		"CRC32C of 33 bits": {set: func(s *bigquerytest.Server, _ *gcsfake.Server) {
+			s.Results["survey"], s.Results["objects"] = bigquerytest.Survey(snapshot, 10, 1, 3, 2), bigquerytest.Objects(t, false, object("z", 1, bigquerytest.Row{"crc32c": "AQAAAAA="}))
+		}, is: importer.ErrMalformed, want: `crc32c "AQAAAAA=": 5 bytes, not 4`, queries: 2},
+		"a file's second row": {set: func(s *bigquerytest.Server, _ *gcsfake.Server) {
+			s.Results["survey"], s.Results["objects"] = bigquerytest.Survey(snapshot, 10, 2, 3, 2), bigquerytest.Objects(t, false, object("a", 1, nil), object("b", 2, bigquerytest.Row{"size": nil}))
+		}, is: importer.ErrMalformed, want: `object "b": no size`, queries: 2, read: 1},
 		"another name's row": {set: func(s *bigquerytest.Server, _ *gcsfake.Server) {
 			s.Results["survey"], s.Results["objects"] = bigquerytest.Survey(snapshot, 10, 1, 3, 2), bigquerytest.Objects(t, false, object("a", 1, nil))
 		}, prefix: "logs/", want: "1 rows of the snapshot, 0 emitted", queries: 2},
@@ -188,15 +201,18 @@ func TestExportFails(t *testing.T) {
 			s := serve(t, nil)
 			b, opt := stage(t, s, Options{Common: importer.Common{Prefix: c.prefix}})
 			c.set(s, b)
-			dir, _, err := importFrom(t, s, opt)
+			dir, rep, err := importFrom(t, s, opt)
 			if err == nil || !strings.Contains(err.Error(), c.want) || c.is != nil && !errors.Is(err, c.is) {
 				t.Fatalf("%v, want %q (%v)", err, c.want, c.is)
 			}
 			if got := b.Names(); dataset.Committed(dir) || !slices.Equal(got, []string{neighbor}) {
 				t.Errorf("committed %t, the bucket holds %q", dataset.Committed(dir), got)
 			}
-			if q := len(s.Queries()); q != c.queries || s.Stopped() != c.stopped {
-				t.Errorf("%d queries, %d stopped", q, s.Stopped())
+			if q := len(s.Queries()); q != c.queries || s.Stopped() != c.stopped || rep.StagingLeft {
+				t.Errorf("%d queries, %d stopped, left %t: %v", q, s.Stopped(), rep.StagingLeft, err)
+			}
+			if c.read > 0 && rep.Counts.RowsRead != c.read {
+				t.Errorf("%d rows read, want %d", rep.Counts.RowsRead, c.read)
 			}
 		})
 	}
@@ -215,6 +231,9 @@ func TestExportRetried(t *testing.T) {
 	_, opt := stage(t, s, Options{})
 	if _, rep, err := importFrom(t, s, opt); err != nil || rep.Rows != 5 || len(s.Queries()) != 2 || s.Stopped() != 0 {
 		t.Errorf("%v, %d rows, %d queries, %d stopped", err, rep.Rows, len(s.Queries()), s.Stopped())
+	}
+	if ids := s.Inserts(); len(ids) != 2 || ids[0] != ids[1] {
+		t.Errorf("jobs started: %q, want one twice", ids)
 	}
 }
 
@@ -318,6 +337,38 @@ func TestExportLeft(t *testing.T) {
 		}
 		if fails != errors.Is(err, errChanged) || !rep.StagingLeft || !strings.Contains(said, "delete what is under "+rep.Staging) || len(b.Names()) != 2 {
 			t.Errorf("%v, left %t, said %q, the bucket holds %q", err, rep.StagingLeft, said, b.Names())
+		}
+	}
+}
+
+// TestExportLate: a file that is written while the files are deleted is
+// deleted too; when there is always another, that is said, and the import
+// stands.
+func TestExportLate(t *testing.T) {
+	for _, late := range []int64{1, 1000} {
+		s := serve(t, nil)
+		b, opt := stage(t, s, Options{})
+		var written atomic.Int64
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodDelete && written.Add(1) <= late {
+				_, name, _ := strings.Cut(r.URL.Path, "/o/")
+				defer b.Put(name+"-late", nil) // the listing it is deleted by had it not
+			}
+			b.ServeHTTP(w, r)
+		}))
+		t.Cleanup(srv.Close)
+		opt.storage = srv.URL
+		dir, rep, err := importFrom(t, s, opt)
+		if err != nil || !dataset.Committed(dir) {
+			t.Fatal(err)
+		}
+		left, deleted := late > 1, int64(3+1)
+		if left {
+			deleted = 3 * removals
+		}
+		said := strings.Contains(rep.Summary().Note, "delete what is under "+rep.Staging)
+		if written.Load() != deleted || len(b.Names()) > 1 != left || rep.StagingLeft != left || said != left {
+			t.Errorf("%d late: %d deleted, left %t, said %t, the bucket holds %q", late, written.Load(), rep.StagingLeft, said, b.Names())
 		}
 	}
 }

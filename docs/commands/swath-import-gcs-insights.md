@@ -70,6 +70,9 @@ swath import gcs-insights bq://my-project.my_insights --bucket logs --staging gs
   a failure or an interruption, once the BigQuery job is stopped. If it cannot, or is killed, they stay: a lifecycle rule
   that deletes objects under PREFIX after a day covers that. In a bucket with hierarchical namespace the empty folder
   remains.
+- BigQuery can finish writing a file after its job has ended. `swath` lists the directory again after deleting, and
+  deletes what appeared, up to three times. If files remain, the closing line says so and the report has `staging_left`.
+  It does not see a file written later still: the lifecycle rule covers that too.
 - The bucket must be in the BigQuery dataset's location. The credentials need to create, get, list and delete its objects,
   as Storage Object Admin can.
 - With `--all-versions`, more than 102 files in a row that split a name's generations between them fail the import: use
@@ -162,7 +165,7 @@ swath import gcs-insights bq://my-project.my_insights --bucket logs --staging gs
 - <a id="option-staging"></a>[`--staging gs://BUCKET/PREFIX`](#option-staging)\
   have BigQuery export the rows as Parquet files under this prefix, and import those: for large buckets
 
-  The files go to a directory of their own, and swath deletes them afterward. The bucket must be in the dataset's location.
+  The files go to a directory of their own, and swath deletes what it finds there afterward. The bucket must be in the dataset's location.
 
 ### Output store
 
