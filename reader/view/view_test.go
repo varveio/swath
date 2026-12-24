@@ -5,6 +5,8 @@ package view
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"strconv"
@@ -268,8 +270,8 @@ func second[T any](_ T, err error) error { return err }
 func third[T, U any](_ T, _ U, err error) error { return err }
 
 // TestReportProvesNoAbsence: a dataset made from a store's report proves
-// no key absent, whatever its coverage says, but for the keys a later
-// refresh listed; what it holds is present.
+// no key absent, whatever its coverage says; what it holds is present.
+// TestReportRefreshedProvesAbsence covers the keys a later refresh listed.
 func TestReportProvesNoAbsence(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range []struct {
@@ -318,5 +320,38 @@ func TestNullOriginIsAListing(t *testing.T) {
 	}
 	if _, err := inv.Page(ctx, listing.PageRequest{Prefix: []byte("missing/"), Limit: 10}); !errors.Is(err, listing.ErrNotFound) {
 		t.Errorf("a directory it lacks: %v, want ErrNotFound", err)
+	}
+}
+
+// TestReportRefreshedProvesAbsence: a dataset made from a store's report
+// and later refreshed over "a/" proves a key it lacks absent there, as of
+// the refresh, and nowhere else.
+func TestReportRefreshedProvesAbsence(t *testing.T) {
+	ctx := context.Background()
+	ext := coverage(extension(reader.S3ObjectsV1), map[string]any{"consistency": "eventual"})
+	ext["origin"] = map[string]any{"kind": "s3-inventory"}
+	sum := sha256.Sum256([]byte("the import as first written"))
+	ext["initial_manifest_sha256"] = hex.EncodeToString(sum[:])
+	ext["refreshed_ranges"] = []map[string]any{
+		{"start_key_base64": []byte("a/"), "end_key_base64": []byte("a0"), "listing_started_at": refreshedAt[0], "listing_finished_at": refreshedAt[1]},
+	}
+	inv := open(t, write(t, fixture{id: reader.S3ObjectsV1, ext: ext, rows: objects()[:5]}))
+	for _, c := range []struct {
+		key  string
+		want listing.LookupState
+	}{
+		{"a/b", listing.LookupPresent},
+		{"a/not-there", listing.LookupAbsent},
+		{"a", listing.LookupPresent},
+		{"a-not-there", listing.LookupUnknown},
+		{"b-not-there", listing.LookupUnknown},
+	} {
+		r, err := inv.Lookup(ctx, []byte(c.key))
+		if err != nil || r.State != c.want {
+			t.Errorf("%q: %+v, %v; want %v", c.key, r, err, c.want)
+		}
+		if c.want == listing.LookupAbsent {
+			proven(t, c.key, r.Evidence, c.key)
+		}
 	}
 }
