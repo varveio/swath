@@ -54,6 +54,8 @@ type Field struct {
 	Text func(r *Row, v string)
 	Int  func(r *Row, v int64)
 	Flag func(r *Row, v bool)
+	// Check, when set, refuses a Text, not empty, the dataset cannot hold.
+	Check func(v string) error
 	// extra is the dataset's column of it, after the listing schema's; none
 	// for a field a listing gives.
 	extra schema.Column[Object]

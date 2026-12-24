@@ -413,6 +413,9 @@ func TestRefused(t *testing.T) {
 		"no size":               {set: rows(object("z", 1, bigquerytest.Row{"size": nil})), is: importer.ErrMalformed, want: `object "z": no size`},
 		"size below nothing":    {set: rows(object("z", 1, bigquerytest.Row{"size": int64(-1)})), is: importer.ErrMalformed, want: `object "z": size -1`},
 		"later in a page":       {set: rows(object("a", 1, nil), object("b", 2, nil), object("c", 3, nil), object("z", 4, bigquerytest.Row{"size": nil})), is: importer.ErrMalformed, want: `object "z": no size`, emitted: 2},
+		"MD5 not base64":        {set: rows(object("z", 1, bigquerytest.Row{"md5Hash": "!"})), is: importer.ErrMalformed, want: `object "z": md5Hash "!"`},
+		"MD5 too short":         {set: rows(object("z", 1, bigquerytest.Row{"md5Hash": "XUE="})), is: importer.ErrMalformed, want: `object "z": md5Hash "XUE=": 2 bytes, not 16`},      // 5d41
+		"CRC32C of 33 bits":     {set: rows(object("z", 1, bigquerytest.Row{"crc32c": "AQAAAAA="})), is: importer.ErrMalformed, want: `object "z": crc32c "AQAAAAA=": 5 bytes, not 4`}, // 1 << 32
 		"name too long":         {set: rows(object(strings.Repeat("z", 1025), 1, nil)), is: importer.ErrMalformed, want: "1025 bytes"},
 		"another bucket's row":  {set: rows(object("z", 1, bigquerytest.Row{"bucket": "media"})), is: importer.ErrMalformed, want: `of bucket "media", not "logs"`},
 		"names out of order":    {set: rows(object("b", 1, nil), object("c", 2, nil), object("a", 3, nil)), is: importer.ErrMalformed, want: "sorts before the previous key"}, // over a page's end

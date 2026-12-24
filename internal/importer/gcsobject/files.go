@@ -189,7 +189,13 @@ func setter(f Field, bit uint64, t parquet.Type) (sorted.Setter[entry], error) {
 		e.has |= bit
 		switch kind {
 		case sorted.Text:
-			f.Text(&e.row, ar.Str(v.ByteArray()))
+			s := ar.Str(v.ByteArray())
+			if f.Check != nil && s != "" && e.err == nil {
+				if err := f.Check(s); err != nil {
+					e.err = fmt.Errorf("%w: %s %.64q: %w", importer.ErrMalformed, f.Name, s, err)
+				}
+			}
+			f.Text(&e.row, s)
 		case sorted.Flag:
 			f.Flag(&e.row, v.Boolean())
 		default:

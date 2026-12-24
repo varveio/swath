@@ -88,9 +88,10 @@ swath import gcs-insights bq://my-project.my_insights --bucket logs --staging gs
 - Object metadata, contexts and the view's other columns are not read. The report names them in
   `dropped_columns`.
 - `--prefix PREFIX` keeps only the names that start with PREFIX, and the manifest records it as the scope.
-- A row without a name, a generation, a size or an update time, two live generations of a name, two snapshot times or
-  a row of another bucket fail the import. So do rows out of order in the query's result; those of exported files are
-  converted as an [inventory report's](swath-import-gcs-inventory.md#ordering) are, without `duckdb`.
+- A row without a name, a generation, a size or an update time, a malformed checksum, two live generations of a
+  name, two snapshot times or a row of another bucket fail the import. So do rows out of order in the query's result;
+  those of exported files are converted as an [inventory report's](swath-import-gcs-inventory.md#ordering) are, without
+  `duckdb`.
 
 ## Limits
 

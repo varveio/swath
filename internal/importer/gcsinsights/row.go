@@ -5,6 +5,7 @@ package gcsinsights
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"slices"
@@ -26,7 +27,38 @@ type (
 // is checked and not kept, and the dataset's fields. A query is billed by
 // the columns it reads, so each costs money: none is here that the dataset
 // does not keep or the import does not check.
-var columns = append([]gcsobject.Field{{Name: "bucket", Need: true}}, gcsobject.Fields...)
+var columns = func() []gcsobject.Field {
+	out := append([]gcsobject.Field{{Name: "bucket", Need: true}}, gcsobject.Fields...)
+	for i := range out {
+		if c, ok := checksums[out[i].Name]; ok {
+			out[i].Check = c.check
+		}
+	}
+	return out
+}()
+
+// checksum is how one is asked for as the JSON API lists it, and an
+// inventory report has it: the base64 of its bytes. A null stays one.
+type checksum struct {
+	sql   string
+	bytes int
+}
+
+// checksums are the view's: a hexadecimal MD5, and the integer of a CRC32C's
+// four bytes, most significant first. BigQuery converts one of any width.
+var checksums = map[string]checksum{
+	"md5Hash": {"TO_BASE64(FROM_HEX(md5Hash))", 16},
+	"crc32c":  {"TO_BASE64(FROM_HEX(FORMAT('%08x', crc32c)))", 4},
+}
+
+// check refuses a checksum of another width.
+func (c checksum) check(v string) error {
+	b, err := base64.StdEncoding.DecodeString(v)
+	if err == nil && len(b) != c.bytes {
+		err = fmt.Errorf("%d bytes, not %d", len(b), c.bytes)
+	}
+	return err
+}
 
 // dropped are the view's columns the dataset has no column for; they are
 // not read, nor billed.
@@ -50,6 +82,9 @@ func names(cols []gcsobject.Field) []string {
 func set(r *Row, f gcsobject.Field, v string) (err error) {
 	switch {
 	case f.Text != nil:
+		if f.Check != nil {
+			err = f.Check(v)
+		}
 		f.Text(r, v)
 	case f.Int != nil:
 		var n int64
