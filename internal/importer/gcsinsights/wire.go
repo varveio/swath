@@ -63,6 +63,7 @@ type answer struct {
 	Schema       tableSchema  `json:"schema"`
 	TotalRows    int64        `json:"totalRows,string"`
 	Rows         []tableRow   `json:"rows"`
+	PageToken    string       `json:"pageToken"` // not "": there are rows after these
 }
 
 type jobReference struct {

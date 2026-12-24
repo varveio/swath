@@ -170,20 +170,27 @@ func TestNoRows(t *testing.T) {
 }
 
 // TestCount: a count without its rows, or rows without their count, is not a
-// bucket without objects.
+// bucket without objects, and a count with rows after it not one snapshot;
+// whether the query's own answer says so or a later one does.
 func TestCount(t *testing.T) {
-	for _, body := range []string{`"totalRows":"0","rows":[{"f":[{"v":"1"}]}]`, `"totalRows":"1"`} {
-		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodGet { // the job
-				_, _ = io.WriteString(w, `{"statistics":{"query":{"totalBytesProcessed":"1","totalBytesBilled":"1"}}}`)
-				return
+	for _, body := range []string{`"totalRows":"0","rows":[{"f":[{"v":"1"}]}]`, `"totalRows":"1"`,
+		`"totalRows":"1","rows":[{"f":[{"v":"1"}]}],"pageToken":"next"`, `"totalRows":"0","pageToken":"next"`} {
+		for _, polled := range []bool{false, true} {
+			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.Contains(r.URL.Path, "/jobs/"):
+					_, _ = io.WriteString(w, `{"statistics":{"query":{"totalBytesProcessed":"1","totalBytesBilled":"1"}}}`)
+				case polled && r.Method == http.MethodPost:
+					_, _ = io.WriteString(w, `{"jobComplete":false,"jobReference":{"projectId":"p","jobId":"j"}}`)
+				default:
+					_, _ = io.WriteString(w, `{"jobComplete":true,"schema":{"fields":[{"name":"n"}]},"jobReference":{"projectId":"p","jobId":"j"},`+body+`}`)
+				}
+			})
+			c.limit = 1
+			im := &job{bq: c, rep: &Report{}}
+			if n, err := im.integers(context.Background(), "survey", statement{}, []string{"n"}); err == nil || !strings.Contains(err.Error(), "the survey query: BigQuery answered") {
+				t.Errorf("%s, polled %v: %v, %v", body, polled, n, err)
 			}
-			_, _ = io.WriteString(w, `{"jobComplete":true,"schema":{"fields":[{"name":"n"}]},`+body+`}`)
-		})
-		c.limit = 1
-		im := &job{bq: c, rep: &Report{}}
-		if n, err := im.integers(context.Background(), "survey", statement{}, []string{"n"}); err == nil || !strings.Contains(err.Error(), "the survey query: BigQuery answered") {
-			t.Errorf("%s: %v, %v", body, n, err)
 		}
 	}
 }

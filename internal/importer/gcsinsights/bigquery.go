@@ -152,6 +152,7 @@ type result struct {
 	rep   *QueryReport
 	total int64
 	first []tableRow // the first page of them, or its start
+	more  bool       // BigQuery says there are rows after first
 }
 
 // query runs st and waits for it; rep accounts it as far as it got. columns
@@ -179,7 +180,7 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 	if err != nil {
 		return nil, c.explain(err)
 	}
-	r := &result{c: c, job: q.JobReference, rep: rep, total: q.TotalRows, first: q.Rows}
+	r := &result{c: c, job: q.JobReference, rep: rep, total: q.TotalRows, first: q.Rows, more: q.PageToken != ""}
 	r.job.Location = cmp.Or(r.job.Location, q.Location, c.location)
 	rep.JobID, rep.Location = r.job.JobID, r.job.Location
 	schema := q.Schema
@@ -190,7 +191,7 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 			return nil, c.explain(err)
 		}
 		done, schema = p.JobComplete, p.Schema
-		r.total, r.first = p.TotalRows, p.Rows
+		r.total, r.first, r.more = p.TotalRows, p.Rows, p.PageToken != ""
 	}
 	// The job says what was billed, also when jobs.query did not wait for it.
 	job, err := c.jobsGet(ctx, r.job)
