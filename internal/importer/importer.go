@@ -108,8 +108,8 @@ func SeedSplitters(cuts []source.Cut, n int) []string {
 
 // DuckDBInfo is the duckdb command line an import ran.
 type DuckDBInfo struct {
-	Path    string `json:"path"`
-	Version string `json:"version"`
+	Path    string `json:"path"`    // the command found
+	Version string `json:"version"` // as --version prints it: v1.5.2
 }
 
 // Convert sets the time since start as converting, but for what from took to

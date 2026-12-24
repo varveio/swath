@@ -154,7 +154,7 @@ func (e *Encoder[P]) ByRange(ctx context.Context, src Source[P]) ([]*Run, *Range
 				ps = append(ps, c.Path)
 			}
 			// PARTITION_BY leaves bucket_id out of the files.
-			ranges = append(ranges, keyRange{id, fmt.Sprintf("SELECT * FROM read_parquet(%s, hive_partitioning=false)", importer.List(ps)), ps})
+			ranges = append(ranges, keyRange{id, "SELECT * FROM " + importer.ReadParquet(ps), ps})
 		}
 	}
 	defer os.RemoveAll(spool)
