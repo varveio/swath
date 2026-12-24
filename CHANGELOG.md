@@ -77,8 +77,9 @@ Notable changes per release. The human summary of the current release is in the
 - `swath import gcs-inventory` (experimental) converts a Google Cloud Storage inventory report, its manifest local or at
   `gs://BUCKET/PATH`, into a dataset of the bucket's live objects, without listing the bucket and without BigQuery. The
   report must be in Parquet. Its shards are merged as they are read; more than 102 that overlap, or more than 5 million
-  rows in a group with one out of order, need the `duckdb` command line (1.5 or later). The manifest records the report's snapshot as `source_time` and under `origin`
-  (`reader.OriginGCSInventory`), and `consistency` `eventual`. Noncurrent generations are counted and left out.
+  rows in a group with one out of order, need the `duckdb` command line (1.5 or later). The manifest records the
+  report's snapshot as `source_time` and under `origin` (`reader.OriginGCSInventory`), and `consistency` `eventual`.
+  Noncurrent generations are counted and left out.
 
 ### Changed
 

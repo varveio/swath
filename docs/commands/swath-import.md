@@ -19,6 +19,8 @@ row or the file cannot be written: `cuts_file` in the `--report` file says which
 below and its own; a flag of another kind is an unknown flag. In every kind `--prefix` imports only the keys under it,
 recorded as the dataset's scope.
 
+## Origin and time
+
 The manifest records the source as complete for its scope, with no listing time. Under `origin` it says what
 it was made from, its `kind` the KIND ([The dataset format](../dataset.md#the-swath-extension)). Only
 `s3-inventory` and `gcs-inventory` write `source_time` and `consistency` `eventual` so far. The `--report` file
