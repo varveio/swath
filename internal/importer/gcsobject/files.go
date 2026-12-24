@@ -36,15 +36,15 @@ type tally struct{ kept, noncurrent atomic.Int64 }
 // parts (sorted.Encoder.Convert), and returns how many it kept, and passed
 // over as noncurrent. files and source are Encoder.Convert's, but for their
 // Open.
-func (r *Reader) Convert(ctx context.Context, enc *sorted.Encoder[Object], mode string, files sorted.Files[Object], source func(context.Context, []string) (sorted.Source[Object], error), c *sorted.Conversion) (parts []dataset.Part, kept, noncurrent int64, err error) {
+func (r *Reader) Convert(ctx context.Context, enc *sorted.Encoder[Object], mode string, files sorted.Files[Object], source func([]string) (sorted.Source[Object], error), c *sorted.Conversion) (parts []dataset.Part, kept, noncurrent int64, err error) {
 	counts := make([]tally, len(files.Files)) // of each file's last reading
 	files.Open = func(_ context.Context, i int) (sorted.Input[Object], error) {
 		counts[i] = tally{}
 		return r.open(files.Files[i].Path, "name", &counts[i])
 	}
-	parts, err = enc.Convert(ctx, mode, files, func(ctx context.Context, paths []string) (sorted.Source[Object], error) {
+	parts, err = enc.Convert(ctx, mode, files, func(paths []string) (sorted.Source[Object], error) {
 		counts = make([]tally, 1) // of the rows sorted, in place of the files'
-		src, err := source(ctx, paths)
+		src, err := source(paths)
 		src.Open = func(path string) (sorted.File[Object], error) { return r.open(path, "key", &counts[0]) }
 		return src, err
 	}, c)

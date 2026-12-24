@@ -33,11 +33,11 @@ type Conversion struct {
 
 // Convert puts the rows of a kind's files in key order, by mode, as the
 // dataset's parts.
-// source, called when they are sorted by range, all of them local then, is
-// the same files, at paths, as SQL; its Bytes, Workers and Scratch, and its
-// Duck when it gives none, are set from files.
+// source, called when they are sorted by range, all of them local then and
+// duckdb found, is the same files, at paths, as SQL; its Duck, Bytes, Workers
+// and Scratch are set from files.
 // c is filled in as far as the conversion got, also when it fails.
-func (e *Encoder[P]) Convert(ctx context.Context, mode string, files Files[P], source func(ctx context.Context, paths []string) (Source[P], error), c *Conversion) ([]dataset.Part, error) {
+func (e *Encoder[P]) Convert(ctx context.Context, mode string, files Files[P], source func(paths []string) (Source[P], error), c *Conversion) ([]dataset.Part, error) {
 	if c.ModeUsed = mode; mode == ModeAuto {
 		c.ModeUsed = ModeStream
 	}
@@ -64,31 +64,42 @@ func (e *Encoder[P]) Convert(ctx context.Context, mode string, files Files[P], s
 	if err := files.From.Stage(ctx); err != nil {
 		return nil, err
 	}
+	duck, err := files.duck(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c.DuckDB = &duck.DuckDBInfo
 	paths := make([]string, len(files.Files))
 	for i := range paths {
 		paths[i] = files.Files[i].Path
 	}
-	src, err := source(ctx, paths)
+	src, err := source(paths)
 	if err != nil {
 		return nil, err
 	}
-	if src.Duck == nil {
-		if src.Duck, err = importer.FindDuckDB(ctx, files.DuckDB); err != nil {
-			return nil, err
-		}
-		src.Duck.Temp = filepath.Join(files.Scratch, "duckdb")
-	}
-	c.DuckDB = &src.Duck.DuckDBInfo
 	if src.Columns != nil {
 		if err := SameColumns(paths, src.Columns); err != nil {
 			return nil, err
 		}
 	}
-	src.Bytes, src.Workers, src.Scratch = importer.TotalBytes(files.Files), files.Workers, files.Scratch
+	src.Duck, src.Bytes, src.Workers, src.Scratch = duck, files.Bytes, files.Workers, files.Scratch
 	runs, st, err := e.ByRange(ctx, src)
 	c.Range = st
 	if err != nil {
 		return nil, err
 	}
 	return Place(runs)
+}
+
+// duck finds the duckdb of the range path.
+func (f *Files[P]) duck(ctx context.Context) (*importer.Duck, error) {
+	if f.Duck != nil {
+		return f.Duck(ctx)
+	}
+	d, err := importer.FindDuckDB(ctx, f.DuckDB)
+	if err != nil {
+		return nil, err
+	}
+	d.Temp = filepath.Join(f.Scratch, "duckdb")
+	return d, nil
 }

@@ -46,6 +46,7 @@ type Input[P any] interface {
 // Files are a report's files, and how the stream path reads them.
 type Files[P any] struct {
 	Files []importer.File
+	Bytes int64             // theirs, as the kind's report has it
 	From  *importer.Fetcher // copies them from a bucket; nil: they are local
 	// Open opens file i; a file is read again when its rows must be put in
 	// order, never twice at once.
@@ -53,8 +54,10 @@ type Files[P any] struct {
 	Footers []Footer // of each, for its keys; nil: not read
 	Workers int
 	Log     func(string) // nil: none
-	DuckDB  string       // the duckdb command, for the range path
 	Scratch string       // the range path's files
+	DuckDB  string       // the duckdb command, for the range path
+	// Duck, if set, finds it in place of importer.FindDuckDB.
+	Duck func(ctx context.Context) (*importer.Duck, error)
 }
 
 // ReadFooters reads the footers of Parquet files, for their column key, into

@@ -127,14 +127,19 @@ type Result struct {
 	Output string `json:"output"` // redacted (registry.RedactPlace)
 	Published
 	Timings Timings `json:"timings"`
+
+	start time.Time
 }
 
 // Start begins the account of an import into d; end is for its return.
 func (r *Result) Start(d Destination) (end func()) {
-	start := time.Now()
-	r.Output, r.Timings.StartedAt = registry.RedactPlace(d.Out), jsontime.Of(start)
-	return func() { r.Timings.WallMs = time.Since(start).Milliseconds() }
+	r.start = time.Now()
+	r.Output, r.Timings.StartedAt = registry.RedactPlace(d.Out), jsontime.Of(r.start)
+	return func() { r.Timings.WallMs = time.Since(r.start).Milliseconds() }
 }
+
+// Staged ends staging, which began with the import.
+func (r *Result) Staged() { r.Timings.StageMs = time.Since(r.start).Milliseconds() }
 
 // Publish is the package's, accounted for also when it fails.
 func (r *Result) Publish(ctx context.Context, d Destination, schemaID string, produce Produce) (err error) {

@@ -81,7 +81,7 @@ type File[P any] interface {
 
 // Source is what a kind's range path sorts.
 type Source[P any] struct {
-	Duck *importer.Duck // nil: Encoder.Convert finds it
+	Duck *importer.Duck
 	// Select is the SELECT of the source's rows, their key in a column
 	// named key; every phase that reads the source runs it again, so it
 	// must read the same rows each time.

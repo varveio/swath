@@ -112,7 +112,6 @@ type job struct {
 	rep     *Report
 	bq      *bq
 	schema  *schema.Schema[Object]
-	started time.Time
 	staging *staging // nil: the rows are read from the query's result
 	// Set before the output is made: how many rows to import, and the
 	// finished query of them, nil when there are none.
@@ -133,7 +132,7 @@ func Run(ctx context.Context, opt Options) (_ *Report, err error) {
 		return rep, importer.UsageError{Err: err}
 	}
 	rep.Dataset, rep.BillingProject = id, cmp.Or(opt.BillingProject, id.Project)
-	im := &job{opt: opt, rep: rep, schema: sch, started: time.Now()}
+	im := &job{opt: opt, rep: rep, schema: sch}
 	if im.bq, err = openBQ(ctx, &opt, rep.BillingProject, im.log); err != nil {
 		return rep, err
 	}
@@ -257,7 +256,7 @@ func (im *job) ask(ctx context.Context) error {
 		st, answer = exported(st, im.rep.Staging), nil
 	}
 	res, err := im.query(ctx, "objects", st, answer)
-	im.rep.Timings.StageMs = time.Since(im.started).Milliseconds()
+	im.rep.Staged()
 	if err != nil {
 		return err
 	}

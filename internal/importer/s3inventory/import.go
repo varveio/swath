@@ -201,22 +201,31 @@ func (im *job) meta(parts []dataset.Part) (dataset.Meta, error) {
 // produce is the import's importer.Produce.
 func (im *job) produce(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
 	im.scratch = scratch
-	from, err := importer.NewFetcher("s3://"+im.remote.bucket, im.remote.opener, im.inv.Files, filepath.Join(scratch, "copies"))
-	if err != nil {
-		return nil, dataset.Meta{}, err
-	}
-	defer im.rep.Timings.Convert(time.Now(), from)
-	files := sorted.Files[Object]{Files: im.inv.Files, From: from, Open: im.openInput, Workers: im.opt.Workers, Log: im.opt.Log, DuckDB: im.opt.DuckDB, Scratch: scratch}
-	if im.inv.Format == FormatParquet && im.opt.Mode != sorted.ModeRange {
-		if _, err := files.ReadFooters(ctx, "key"); err != nil {
-			return nil, dataset.Meta{}, err
-		}
-	}
-	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize, Order: im.newOrder}
-	parts, err := enc.Convert(ctx, im.opt.Mode, files, im.source, &im.rep.Conversion)
+	parts, err := im.convert(ctx, out)
 	if err != nil {
 		return nil, dataset.Meta{}, err
 	}
 	meta, err := im.meta(parts)
 	return parts, meta, err
+}
+
+// convert puts the inventory's rows in order as the dataset's parts.
+func (im *job) convert(ctx context.Context, out importer.Output) ([]dataset.Part, error) {
+	start := time.Now()
+	from, err := importer.NewFetcher("s3://"+im.remote.bucket, im.remote.opener, im.inv.Files, filepath.Join(im.scratch, "copies"))
+	if err != nil {
+		return nil, err
+	}
+	defer im.rep.Timings.Convert(start, from)
+	files := sorted.Files[Object]{Files: im.inv.Files, Bytes: im.rep.InputBytes, From: from, Open: im.openInput, Workers: im.opt.Workers, Log: im.opt.Log, DuckDB: im.opt.DuckDB, Scratch: im.scratch}
+	if im.inv.Format == FormatORC {
+		files.Duck = im.duckdb
+	}
+	if im.inv.Format == FormatParquet && im.opt.Mode != sorted.ModeRange {
+		if _, err := files.ReadFooters(ctx, "key"); err != nil {
+			return nil, err
+		}
+	}
+	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize, Order: im.newOrder}
+	return enc.Convert(ctx, im.opt.Mode, files, im.source, &im.rep.Conversion)
 }

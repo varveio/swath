@@ -30,6 +30,7 @@ import (
 	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/jsontime"
 	"github.com/varveio/swath/internal/registry"
+	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/remote"
 	"github.com/varveio/swath/reader"
@@ -80,6 +81,7 @@ type job struct {
 	opt    Options
 	rep    *Report
 	inv    *inventory
+	schema *schema.Schema[Object]
 	root   string         // gs://BUCKET, a gs:// Source's
 	bucket objfile.Opener // at root; nil: a local Source
 }
@@ -138,33 +140,51 @@ func (opt *Options) check() (bucket string, err error) {
 
 // produce is the import's importer.Produce.
 func (im *job) produce(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
-	inv, rep, n := im.inv, im.rep, &im.rep.Counts
-	from, err := importer.NewFetcher(im.root, im.bucket, inv.shards, filepath.Join(scratch, "copies"))
+	parts, err := im.convert(ctx, out, scratch)
 	if err != nil {
 		return nil, dataset.Meta{}, err
 	}
-	defer rep.Timings.Convert(time.Now(), from)
+	meta, err := im.meta(parts)
+	return parts, meta, err
+}
+
+// convert puts the report's rows in order as the dataset's parts.
+func (im *job) convert(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, error) {
+	start := time.Now()
+	inv, rep, n := im.inv, im.rep, &im.rep.Counts
+	from, err := importer.NewFetcher(im.root, im.bucket, inv.shards, filepath.Join(scratch, "copies"))
+	if err != nil {
+		return nil, err
+	}
+	defer rep.Timings.Convert(start, from)
 	files := sorted.Files[Object]{Files: inv.shards, From: from, Workers: im.opt.Workers, Log: im.opt.Log, DuckDB: im.opt.DuckDB, Scratch: scratch}
 	if n.RowsRead, err = files.ReadFooters(ctx, "name"); err != nil {
-		return nil, dataset.Meta{}, err
+		return nil, err
 	}
-	rep.InputBytes = importer.TotalBytes(inv.shards)
+	files.Bytes = importer.TotalBytes(inv.shards)
+	rep.InputBytes = files.Bytes
 	if n.RowsRead != inv.rows {
-		return nil, dataset.Meta{}, fmt.Errorf("manifest %s: recordsProcessed is %d, the report's files have %d rows", inv.manifest, inv.rows, n.RowsRead)
+		return nil, fmt.Errorf("manifest %s: recordsProcessed is %d, the report's files have %d rows", inv.manifest, inv.rows, n.RowsRead)
 	}
-	sch, extra := gcsobject.NewSchema(false, inv.fields)
-	rep.ExtraColumns = extra
-	enc := &sorted.Encoder[Object]{Out: out, Schema: sch, PartSize: im.opt.PartSize, Order: gcsobject.Checked}
+	im.schema, rep.ExtraColumns = gcsobject.NewSchema(false, inv.fields)
+	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize, Order: gcsobject.Checked}
 	rows := gcsobject.Reader{Bucket: inv.bucket, Fields: inv.fields, Prefix: im.opt.Prefix}
 	var parts []dataset.Part
 	parts, n.RowsEmitted, n.NoncurrentSkipped, err = rows.Convert(ctx, enc, cmp.Or(im.opt.mode, sorted.ModeAuto), files, im.source, &rep.Conversion)
 	if err != nil {
-		return nil, dataset.Meta{}, err
+		return nil, err
 	}
 	if im.opt.Prefix == "" && n.RowsEmitted+n.NoncurrentSkipped != n.RowsRead {
-		return nil, dataset.Meta{}, &dataset.InvariantError{Reason: fmt.Sprintf("%d rows in the report, %d noncurrent, %d to import", n.RowsRead, n.NoncurrentSkipped, n.RowsEmitted)}
+		return nil, &dataset.InvariantError{Reason: fmt.Sprintf("%d rows in the report, %d noncurrent, %d to import", n.RowsRead, n.NoncurrentSkipped, n.RowsEmitted)}
 	}
-	m, err := importer.Meta(dataset.Source{Kind: "gcs", URI: scheme + inv.bucket, Container: inv.bucket}, im.opt.Prefix, sch.Info, parts, struct {
+	return parts, nil
+}
+
+// meta is the manifest's description of the dataset: the bucket (or the
+// prefix it holds) as the source, its origin, and the report's snapshot.
+func (im *job) meta(parts []dataset.Part) (dataset.Meta, error) {
+	inv, rep := im.inv, im.rep
+	m, err := importer.Meta(dataset.Source{Kind: "gcs", URI: scheme + inv.bucket, Container: inv.bucket}, im.opt.Prefix, im.schema.Info, parts, struct {
 		Kind         string `json:"kind"`
 		Manifest     string `json:"manifest"`
 		SnapshotTime string `json:"snapshot_time"`
@@ -172,13 +192,13 @@ func (im *job) produce(ctx context.Context, out importer.Output, scratch string)
 	}{Name, inv.manifest, rep.SnapshotTime, rep.Files})
 	m.Coverage.Consistency = reader.ConsistencyEventual
 	m.SourceTime = &dataset.SourceTime{Basis: reader.SourceTimeReport, At: jsontime.Of(inv.taken)}
-	return parts, m, err
+	return m, err
 }
 
 // source is the report as the range path sorts it: --prefix's rows, as the
 // shards have them, with the name, which a null must not take from the sort,
 // as key. They are checked as the shards' are (gcsobject.Reader).
-func (im *job) source(_ context.Context, paths []string) (sorted.Source[Object], error) {
+func (im *job) source(paths []string) (sorted.Source[Object], error) {
 	exprs, columns := []string{"coalesce(name, '') AS key", "bucket"}, []string{"bucket"}
 	for _, f := range im.inv.fields {
 		columns = append(columns, f.Name)

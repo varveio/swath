@@ -84,8 +84,10 @@ type Fetcher struct {
 	StageMs int64 // the time Stage took
 }
 
-// NewFetcher returns the Fetcher of files, in the bucket at root
-// (s3://BUCKET), which o opens; nil when o is. Its copies go to dir.
+// NewFetcher returns the Fetcher of files in the bucket at root (s3://BUCKET,
+// gs://BUCKET), which o opens; its copies go to dir. A nil o means that every
+// file already has a local Path: there is no Fetcher then, as only files in a
+// bucket are opened by one.
 func NewFetcher(root string, o objfile.Opener, files []File, dir string) (*Fetcher, error) {
 	if o == nil {
 		return nil, nil
