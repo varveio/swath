@@ -309,7 +309,14 @@ func (im *job) produce(ctx context.Context, out importer.Output, scratch string)
 
 // convert streams the query's rows into parts.
 func (im *job) convert(ctx context.Context, enc *sorted.Encoder[Object]) ([]dataset.Part, error) {
-	defer func() { im.rep.Counts.RowsRead = im.rows.rep.RowsRead }()
+	n := &im.rep.Counts
+	defer func() { n.RowsRead = im.rows.rep.RowsRead }()
+	enc.Order = func(emit func([]Row) error) sorted.Order[Object] {
+		return gcsobject.Checked(func(rows []Row) error {
+			n.RowsEmitted += int64(len(rows))
+			return emit(rows)
+		})
+	}
 	rows := newPages(ctx, im.rows, selected(im.opt.AllVersions), im.opt.Bucket)
 	defer rows.close()
 	run, err := enc.Encode(ctx, rows, im.opt.Workers)
