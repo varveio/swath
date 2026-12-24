@@ -45,7 +45,9 @@ Notable changes per release. The human summary of the current release is in the
   checks the patch and its files as untrusted input (`refresh.ErrInvalidPatch`): its ranges and their places, the
   listing's filters, every part read in full and the new manifest within `ApplyPatchRequest.Limits`, before any part is
   installed, so that a refused patch leaves no file. It records each range's window within
-  `ApplyPatchRequest.NotBefore` and `NotAfter`, by its own clock. `Prepare` is the two halves run in one process.
+  `ApplyPatchRequest.NotBefore` and `NotAfter`, by its own clock. The patch's files are read from a directory
+  (`ApplyPatchRequest.PatchDir`) or through a `seekparquet.Source` (`PatchFiles`), for a caller that holds them open and
+  must not have them opened again by path. `Prepare` is the two halves run in one process.
   `refresh.CheckPatchBase` refuses, before anything is read, a base snapshot `ApplyPatch` would refuse every patch of.
 - `reader.RefreshedRange.Check` refuses, on its own, a refreshed range a manifest may not record.
 - `swath list --no-sort` (`command.ListOptions.NoSort`; and `swath diag list --no-sort`) writes text rows as the listing hands them on, in no

@@ -15,12 +15,15 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/parquet-go/parquet-go"
 	seekparquet "github.com/varveio/seekparquet/go"
 	"github.com/varveio/seekparquet/go/write"
 
+	"github.com/varveio/swath/reader/listing"
 	"github.com/varveio/swath/refresh"
 )
 
@@ -32,7 +35,7 @@ import (
 // them (a negative size, a kind swath does not write) is ErrInvalidPatch,
 // though what a replacement of the ranges reads of it (its footer and the
 // keys at its ends) is sound; and the listing's directory holds nothing of
-// it after.
+// it after. So it is with the parts from a directory and from a source.
 func TestApplyPatchRefusesUntrustedParts(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "tree")
 	mk(t, root, baseTree...)
@@ -85,32 +88,207 @@ func TestApplyPatchRefusesUntrustedParts(t *testing.T) {
 			return rewritePart(t, dir, part, rewrite{set: map[string]parquet.Value{"kind": parquet.ByteArrayValue([]byte("socket?"))}})
 		}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			p, _, dir := readPatch(t, src, ds, first, "f/")
-			tampered = false
-			for i := range p.Parts {
-				p.Parts[i] = tc.tamper(t, dir, p.Parts[i])
-			}
-			if !tampered {
-				t.Fatal("no part was changed")
-			}
-			_, err := refresh.ApplyPatch(context.Background(), applyRequest(ds, first, p, dir))
-			if !errors.Is(err, refresh.ErrInvalidPatch) {
-				t.Fatalf("ApplyPatch: %v, want ErrInvalidPatch", err)
-			}
-			assertNothingStaged(t, ds)
-		})
+		for _, way := range filesWays {
+			t.Run(tc.name+", "+way.name, func(t *testing.T) {
+				p, _, dir := readPatch(t, src, ds, first, "f/")
+				tampered = false
+				for i := range p.Parts {
+					p.Parts[i] = tc.tamper(t, dir, p.Parts[i])
+				}
+				if !tampered {
+					t.Fatal("no part was changed")
+				}
+				_, err := refresh.ApplyPatch(context.Background(), way.from(t, applyRequest(ds, first, p, dir)))
+				if !errors.Is(err, refresh.ErrInvalidPatch) {
+					t.Fatalf("ApplyPatch: %v, want ErrInvalidPatch", err)
+				}
+				assertNothingStaged(t, ds)
+			})
+		}
 	}
 
 	// The same part, written again plainly, is applied: what refuses each
 	// case above is its tamper alone.
-	p, _, dir := readPatch(t, src, ds, first, "f/")
-	for i := range p.Parts {
-		p.Parts[i] = rewritePart(t, dir, p.Parts[i], rewrite{})
+	for _, way := range filesWays {
+		p, _, dir := readPatch(t, src, ds, first, "f/")
+		for i := range p.Parts {
+			p.Parts[i] = rewritePart(t, dir, p.Parts[i], rewrite{})
+		}
+		if _, err := refresh.ApplyPatch(context.Background(), way.from(t, applyRequest(ds, first, p, dir))); err != nil {
+			t.Fatalf("ApplyPatch of the part written again, %s: %v", way.name, err)
+		}
 	}
-	if _, err := refresh.ApplyPatch(context.Background(), applyRequest(ds, first, p, dir)); err != nil {
-		t.Fatalf("ApplyPatch of the part written again: %v", err)
+}
+
+// TestApplyPatchOpensFilesOnce: ApplyPatch opens the patch's parts from
+// PatchFiles once each, in their order, and nothing else, and never one
+// that is not named as a part is.
+func TestApplyPatchOpensFilesOnce(t *testing.T) {
+	ds, first, p, dir := addedPatch(t)
+	want := []string{p.Parts[0].Path, p.Parts[1].Path}
+
+	req := fromSource(t, applyRequest(ds, first, p, dir))
+	files := req.PatchFiles.(*partFiles)
+	misnamed := req
+	misnamed.Patch.Parts = slices.Clone(p.Parts)
+	misnamed.Patch.Parts[1].Path = "../" + p.Parts[1].Path
+	if _, err := refresh.ApplyPatch(context.Background(), misnamed); !errors.Is(err, refresh.ErrInvalidPatch) {
+		t.Fatalf("ApplyPatch with a part named otherwise: %v, want ErrInvalidPatch", err)
 	}
+	if !slices.Equal(files.opened, want[:1]) {
+		t.Fatalf("with its second part named otherwise, ApplyPatch opened %q, want %q", files.opened, want[:1])
+	}
+
+	files.opened = nil
+	if _, err := refresh.ApplyPatch(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(files.opened, want) {
+		t.Fatalf("ApplyPatch opened %q, want %q", files.opened, want)
+	}
+}
+
+// TestApplyPatchFilesRequest: a request with both PatchDir and PatchFiles,
+// or neither, is listing.ErrInvalidRequest, and opens no file.
+func TestApplyPatchFilesRequest(t *testing.T) {
+	ds, first, p, dir := addedPatch(t)
+	files := &partFiles{files: map[string][]byte{}}
+	for _, tc := range []struct {
+		name  string
+		dir   string
+		files seekparquet.Source
+	}{
+		{"both", dir, files},
+		{"neither", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := applyRequest(ds, first, p, tc.dir)
+			req.PatchFiles = tc.files
+			if _, err := refresh.ApplyPatch(context.Background(), req); !errors.Is(err, listing.ErrInvalidRequest) {
+				t.Fatalf("ApplyPatch: %v, want listing.ErrInvalidRequest", err)
+			}
+			if len(files.opened) > 0 {
+				t.Fatalf("ApplyPatch opened %q, want nothing", files.opened)
+			}
+			assertNothingStaged(t, ds)
+		})
+	}
+}
+
+// TestApplyPatchSourceError: an error PatchFiles returns stays in the
+// chain of ApplyPatch's: as ErrInvalidPatch from an open, whatever it is,
+// and not from a read. An open that fails once the context has ended
+// returns the context's error. Nothing is left in the listing's directory.
+func TestApplyPatchSourceError(t *testing.T) {
+	ds, first, p, dir := addedPatch(t)
+	req := fromSource(t, applyRequest(ds, first, p, dir))
+	errSource := errors.New("the source failed")
+	for _, tc := range []struct {
+		name       string
+		open, read error
+		end        bool // the context ends before the open returns
+		want       error
+		invalid    bool
+	}{
+		{"an open", errSource, nil, false, errSource, true},
+		{"a read", nil, errSource, false, errSource, false},
+		{"an open once the context has ended", errSource, nil, true, context.Canceled, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			req.PatchFiles.(*partFiles).fail = func() (open, read error) {
+				if tc.end {
+					cancel()
+				}
+				return tc.open, tc.read
+			}
+			_, err := refresh.ApplyPatch(ctx, req)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("ApplyPatch: %v, want %v in its chain", err, tc.want)
+			}
+			if errors.Is(err, refresh.ErrInvalidPatch) != tc.invalid {
+				t.Fatalf("ApplyPatch: %v, is ErrInvalidPatch %v, want %v", err, !tc.invalid, tc.invalid)
+			}
+			assertNothingStaged(t, ds)
+		})
+	}
+}
+
+// TestApplyPatchCancelsRead: a read of a part that is blocked when the
+// context is canceled ends with it, when the file PatchFiles opens can bind
+// its reads to a context, and ApplyPatch returns the context's error.
+// Nothing is left in the listing's directory.
+func TestApplyPatchCancelsRead(t *testing.T) {
+	ds, first, p, dir := addedPatch(t)
+	req := fromSource(t, applyRequest(ds, first, p, dir))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req.PatchFiles = blockedFiles{req.PatchFiles, cancel}
+	_, err := refresh.ApplyPatch(ctx, req)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("ApplyPatch: %v, want context.Canceled in its chain", err)
+	}
+	if errors.Is(err, refresh.ErrInvalidPatch) {
+		t.Fatalf("ApplyPatch: %v, want no ErrInvalidPatch", err)
+	}
+	assertNothingStaged(t, ds)
+}
+
+// blockedFiles is a source whose files' reads, once begun, call reading
+// and then block until the context they are bound to ends.
+type blockedFiles struct {
+	seekparquet.Source
+	reading func()
+}
+
+func (s blockedFiles) Open(ctx context.Context, name string) (seekparquet.SourceFile, error) {
+	f, err := s.Source.Open(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return blockedFile{f, context.Background(), s.reading}, nil
+}
+
+// blockedFile is a file of blockedFiles, its reads bound to ctx. A read
+// whose context does not end fails after a time, so that a test of one
+// fails and does not hang.
+type blockedFile struct {
+	seekparquet.SourceFile
+	ctx     context.Context
+	reading func()
+}
+
+func (f blockedFile) WithContext(ctx context.Context) io.ReaderAt {
+	f.ctx = ctx
+	return f
+}
+
+func (f blockedFile) ReadAt([]byte, int64) (int, error) {
+	f.reading()
+	select {
+	case <-f.ctx.Done():
+		return 0, f.ctx.Err()
+	case <-time.After(10 * time.Second):
+		return 0, errors.New("the read was still blocked after 10s")
+	}
+}
+
+// addedPatch lists baseTree, adds f/new to it and reads f/ again: it
+// returns the listing's directory and version, and the patch, which has
+// two parts (f/'s own row and the rows under it), with its directory.
+func addedPatch(t *testing.T) (ds, first string, p refresh.Patch, dir string) {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "tree")
+	mk(t, root, baseTree...)
+	ds = listTree(t, root)
+	first = initialDigest(t, ds)
+	mk(t, root, "f/new")
+	p, _, dir = readPatch(t, openSource(t, root), ds, first, "f/")
+	if len(p.Parts) != 2 {
+		t.Fatalf("the patch has %d parts, want 2", len(p.Parts))
+	}
+	return ds, first, p, dir
 }
 
 // rewrite is how rewritePart changes a part: drop names a column to
