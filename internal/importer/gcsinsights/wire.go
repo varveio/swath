@@ -161,7 +161,11 @@ func call[T any](ctx context.Context, c *bq, method string, path []string, q url
 		defer resp.Body.Close()
 		if resp.StatusCode/100 != 2 {
 			b, _ := io.ReadAll(resp.Body) // already bounded and buffered by the Guard
-			return nil, refusal(resp.StatusCode, b)
+			e := refusal(resp.StatusCode, b)
+			if e.readQuota() {
+				c.quotaThrottles.Add(1)
+			}
+			return nil, e
 		}
 		v := new(T)
 		return v, json.Unmarshal(got.Body, v) // the Guard's buffer, not a copy: a page can be large

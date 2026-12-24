@@ -83,6 +83,7 @@ type Report struct {
 	Queries        []*QueryReport `json:"queries"`
 	Attempts       int64          `json:"attempts"` // requests sent to BigQuery
 	Retries        int64          `json:"retries"`
+	QuotaThrottles int64          `json:"quota_throttles"` // attempts refused for the project's quota on reading results, retried (after quotaWait) or not
 	Counts         Counts         `json:"counts"`
 	Output         string         `json:"output"`
 	importer.Published
@@ -134,7 +135,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	}
 	defer func() {
 		n := im.bq.tally.Load()
-		rep.Attempts, rep.Retries = n.Attempts, n.Retries
+		rep.Attempts, rep.Retries, rep.QuotaThrottles = n.Attempts, n.Retries, im.bq.quotaThrottles.Load()
 	}()
 	// A destination that cannot be written is refused before anything is
 	// billed, and what BigQuery refuses is before Publish makes the output:

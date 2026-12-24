@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/varveio/swath/internal/source/gcs/client"
@@ -63,6 +64,12 @@ func (e *apiError) Error() string {
 	return strings.TrimSpace(fmt.Sprintf("BigQuery %d %s", e.Status, e.Reason)) + ": " + cmp.Or(e.Message, http.StatusText(e.Status))
 }
 
+// readQuota reports a refusal for the project's quota on reading results
+// (quotaWait); others of the reason are for the day.
+func (e *apiError) readQuota() bool {
+	return e.Reason == "quotaExceeded" && strings.Contains(e.Message, "tabledata.list bytes per second per project")
+}
+
 // Failure implements objhttp.Answer.
 func (e *apiError) Failure() objhttp.Failure {
 	f := objhttp.Failure{Status: e.Status, Code: e.Reason}
@@ -71,10 +78,9 @@ func (e *apiError) Failure() objhttp.Failure {
 		f.Throttle = true
 	case "backendError", "internalError", "jobBackendError", "jobInternalError":
 		f.Transient = true
-	case "quotaExceeded": // others of the reason are for the day
-		if strings.Contains(e.Message, "tabledata.list bytes per second per project") {
-			f.Throttle, f.Wait = true, quotaWait
-		}
+	}
+	if e.readQuota() {
+		f.Throttle, f.Wait = true, quotaWait
 	}
 	f.Throttle = f.Throttle || e.Status == http.StatusTooManyRequests
 	f.Timeout = !f.Throttle && e.Status == http.StatusRequestTimeout
@@ -125,6 +131,7 @@ type bq struct {
 	tokens            *client.Tokens
 	retry             objhttp.Retry
 	tally             objhttp.Counters
+	quotaThrottles    atomic.Int64 // attempts refused by apiError.readQuota
 	project, location string
 	limit, billed     int64
 	pageRows          int64

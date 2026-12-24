@@ -111,13 +111,13 @@ func absent(s *bigquerytest.Server) {
 }
 
 // importFrom imports bucket logs of s, with o's options, into a fresh
-// directory, two rows a page unless o says otherwise.
+// directory, two rows a page and three attempts unless o says otherwise.
 func importFrom(t *testing.T, s *bigquerytest.Server, o Options) (string, *Report, error) {
 	t.Helper()
 	o.Source, o.Bucket, o.Endpoint, o.CredentialsFile = bigquerytest.Source, "logs", s.Endpoint(), s.CredentialsFile()
 	o.Out = cmp.Or(o.Out, filepath.Join(t.TempDir(), "out"))
 	o.pageRows = cmp.Or(o.pageRows, 2)
-	o.retry = objhttp.Retry{MaxAttempts: 3, BaseBackoff: time.Millisecond, MaxBackoff: time.Millisecond}
+	o.retry = objhttp.Retry{MaxAttempts: cmp.Or(o.retry.MaxAttempts, 3), BaseBackoff: time.Millisecond, MaxBackoff: time.Millisecond}
 	rep, err := Run(context.Background(), o)
 	return o.Out, rep, err
 }
@@ -492,6 +492,26 @@ func TestRetried(t *testing.T) {
 	}
 	if n := len(importertest.Scan(t, dir, nil)); n != 5 || len(s.Queries()) != 2 || rep.Retries != 4 || rep.BytesBilled != 20<<20 {
 		t.Errorf("%d rows, %d queries run, %d retries, %d billed", n, len(s.Queries()), rep.Retries, rep.BytesBilled)
+	}
+}
+
+// TestQuotaThrottles: the report tells a refusal for the project's quota on
+// reading results from the others. It is not retried here, which would wait
+// for quotaWait.
+func TestQuotaThrottles(t *testing.T) {
+	for want, refusal := range []*bigquerytest.Refusal{bigquerytest.RateLimited, bigquerytest.ReadQuota} {
+		s := serve(t, func(s *bigquerytest.Server) {
+			s.Refuse = func(c bigquerytest.Call) *bigquerytest.Refusal {
+				if c.Method == "getQueryResults" && c.Row == 4 {
+					return refusal
+				}
+				return nil
+			}
+		})
+		_, rep, err := importFrom(t, s, Options{retry: objhttp.Retry{MaxAttempts: 1}})
+		if err == nil || !strings.Contains(err.Error(), refusal.Reason) || rep.QuotaThrottles != int64(want) {
+			t.Errorf("%s: %d quota throttles, want %d (%v)", refusal.Reason, rep.QuotaThrottles, want, err)
+		}
 	}
 }
 
