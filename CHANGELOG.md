@@ -19,6 +19,8 @@ Notable changes per release. The human summary of the current release is in the
   how sensitive a value is, and whether it can move requests to another host), the second turns option values given as
   text into `source.Options`. An option's name is the command's flag without a provider's prefix, with underscores:
   `region` for `--s3-region`.
+- `listing.SummaryOptions.Workers` (experimental) bounds the workers of an inventory's `Summarize`, each of which decodes
+  its own pages, as `listing.WalkRequest.Workers` bounds a walk's. Zero is one for each processor, as before.
 - `source.Options` gains what only listings had: a requester-pays, FIPS or dual-stack S3 bucket, an Azure account taken
   for flat, and `CABundle`, each also in its provider's own `Options`.
 - `--s3-credentials-file FILE` (`swath list`, `du` and `resume`) reads another shared credentials file, as
