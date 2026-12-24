@@ -146,7 +146,7 @@ func TestBashCompletes(t *testing.T) {
 		{[]string{"swath", "resume", "tree", "--no-an"}, []string{"--no-anonymous"}, nil},
 		{[]string{"swath", "completion", ""}, []string{"bash", "zsh", "fish"}, nil},
 		{[]string{"swath", "help", "d"}, []string{"du", "diag"}, nil},
-		{[]string{"swath", "import", ""}, []string{"s3-inventory", "s3-metadata", "gcs-insights", "gcs-inventory"}, []string{"tree", "s3://"}},
+		{[]string{"swath", "import", ""}, kindNames(), []string{"tree", "s3://"}},
 		{[]string{"swath", "import", "s3-inventory", "s"}, []string{"s3://"}, []string{"s3-inventory"}},
 		{[]string{"swath", "import", "s3-inventory", ""}, []string{"s3://", "tree", "top"}, []string{"gs://", "az://"}},
 		{[]string{"swath", "import", "s3-inventory", "--mo"}, []string{"--mode"}, nil},

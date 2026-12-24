@@ -162,7 +162,6 @@ func helpSections(help string) (titles []string, flags map[string][]string) {
 // options of a bucket -o in Output store after it, then Performance and
 // Reporting.
 func TestImportHelpGroups(t *testing.T) {
-	titles := map[string]string{"s3-inventory": "S3 Inventory", "s3-metadata": "S3 Metadata", "gcs-insights": "GCS Storage Insights", "gcs-inventory": "GCS inventory report"}
 	check := func(args []string, own string) {
 		t.Helper()
 		var b bytes.Buffer
@@ -192,7 +191,7 @@ func TestImportHelpGroups(t *testing.T) {
 	}
 	check([]string{"import", "--help"}, "")
 	for _, k := range importKinds {
-		check([]string{"import", k.Name, "--help"}, titles[k.Name])
+		check([]string{"import", k.Name, "--help"}, k.Help.Group)
 	}
 }
 

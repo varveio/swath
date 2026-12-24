@@ -5,6 +5,8 @@ package s3metadata
 
 import (
 	"context"
+	"encoding/json"
+	"time"
 
 	"github.com/spf13/pflag"
 
@@ -38,6 +40,20 @@ var Kind = importer.Kind{
 		},
 	},
 	Define: define,
+	Origin: origin,
+}
+
+// origin dates a table by when AWS committed the snapshot read.
+func origin(raw json.RawMessage) (string, time.Time) {
+	var o struct {
+		ID string    `json:"snapshot_id"`
+		At time.Time `json:"snapshot_committed_at"`
+	}
+	_ = json.Unmarshal(raw, &o)
+	if o.ID == "" || o.At.IsZero() {
+		return "an S3 Metadata inventory table", time.Time{}
+	}
+	return "an S3 Metadata inventory table, snapshot " + o.ID + " committed", o.At
 }
 
 func define(f *pflag.FlagSet) importer.RunFunc {

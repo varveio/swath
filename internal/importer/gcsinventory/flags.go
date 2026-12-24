@@ -5,6 +5,8 @@ package gcsinventory
 
 import (
 	"context"
+	"encoding/json"
+	"time"
 
 	"github.com/spf13/pflag"
 
@@ -37,6 +39,19 @@ var Kind = importer.Kind{
 		},
 	},
 	Define: define,
+	Origin: origin,
+}
+
+// origin dates a report by its snapshot's time.
+func origin(raw json.RawMessage) (string, time.Time) {
+	var o struct {
+		At time.Time `json:"snapshot_time"`
+	}
+	_ = json.Unmarshal(raw, &o)
+	if o.At.IsZero() {
+		return "a GCS inventory report", o.At
+	}
+	return "a GCS inventory report, snapshot of", o.At
 }
 
 func define(f *pflag.FlagSet) importer.RunFunc {

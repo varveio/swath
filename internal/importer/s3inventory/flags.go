@@ -5,6 +5,8 @@ package s3inventory
 
 import (
 	"context"
+	"encoding/json"
+	"time"
 
 	"github.com/spf13/pflag"
 
@@ -38,6 +40,19 @@ var Kind = importer.Kind{
 		},
 	},
 	Define: define,
+	Origin: origin,
+}
+
+// origin dates a report by when S3 began it.
+func origin(raw json.RawMessage) (string, time.Time) {
+	var o struct {
+		At time.Time `json:"creation_timestamp"`
+	}
+	_ = json.Unmarshal(raw, &o)
+	if o.At.IsZero() {
+		return "an S3 Inventory report", o.At
+	}
+	return "an S3 Inventory report begun", o.At
 }
 
 // define adds the S3 Inventory flags to f; its run completes the Options
