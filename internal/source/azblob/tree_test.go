@@ -400,8 +400,29 @@ func TestTreeIdentityAndReport(t *testing.T) {
 // HNS account; only the registered source routes it to the tree mode.
 func TestTreeNotNewFlat(t *testing.T) {
 	_, err := New(context.Background(), Options{Account: "acct", Container: "c", Client: azblobtest.NewTreeStore(nil), Workers: 1})
-	if !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), "hierarchical namespace") {
+	if !errors.Is(err, listing.ErrNotFlat) || !errors.Is(err, source.ErrUnsupported) || !strings.Contains(err.Error(), "hierarchical namespace") {
 		t.Fatalf("New on HNS: %v", err)
+	}
+}
+
+// TestTreeFlatOnly: a listing only a flat namespace can give is refused on
+// a hierarchical one for that reason (listing.ErrNotFlat); a prefix that
+// names no directory is refused for its form alone.
+func TestTreeFlatOnly(t *testing.T) {
+	for _, c := range []struct {
+		root   string
+		policy keyrange.Policy
+		want   string
+		flat   bool
+	}{
+		{"az://acct/c", keyrange.Policy{Sequential: true}, "--sequential lists a flat namespace only", true},
+		{"az://acct/c", keyrange.Policy{MaxKeys: 5}, "--max-keys requires a sequential flat listing", true},
+		{"az://acct/c/a", keyrange.Policy{}, "must name a directory", false},
+	} {
+		_, err := Open(t.Context(), c.root, Options{Client: azblobtest.NewTreeStore(hnsCorpus(10)), Workers: 1, Policy: c.policy})
+		if !errors.Is(err, source.ErrUnsupported) || errors.Is(err, listing.ErrNotFlat) != c.flat || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s, %+v: %v; want %q, ErrNotFlat %t", c.root, c.policy, err, c.want, c.flat)
+		}
 	}
 }
 

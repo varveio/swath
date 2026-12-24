@@ -196,7 +196,7 @@ func TestWalkRefuseHNS(t *testing.T) {
 
 			want := map[bool]string{true: c.want, false: c.without}[refuse]
 			probed := len(rec.all) == 1 && rec.all[0].Get("delimiter") == "/" && rec.all[0].Get("maxresults") == "1"
-			if !errors.Is(err, listing.ErrUnsupported) || !strings.Contains(err.Error(), want) ||
+			if !errors.Is(err, listing.ErrNotFlat) || !errors.Is(err, listing.ErrUnsupported) || !strings.Contains(err.Error(), want) ||
 				strings.Contains(err.Error(), "only flat accounts are listed") != refuse || (refuse && len(rec.all) != 0) || (!refuse && !probed) {
 				t.Errorf("hns %q, AzureRefuseHNS %v: %v after List Blobs requests %v, want ErrUnsupported %q after the probe only without AzureRefuseHNS, before any with it",
 					c.hns, refuse, err, rec.all, want)

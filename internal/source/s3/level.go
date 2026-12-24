@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/varveio/swath/internal/live"
+	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/reader/listing"
 )
@@ -57,8 +58,8 @@ func (l *Live) listSorted(ctx context.Context, prefix []byte, token string, max 
 	case whole:
 		return serveSorted(entries, cur.last, max)
 	case cur.sorted:
-		return nil, fmt.Errorf("%w: S3 bucket %q: the level of %q, which the store does not list in byte order, no longer fits one answer of %d entries",
-			listing.ErrUnsupported, l.bucket, prefix, maxListKeys)
+		return nil, source.Because(listing.ErrUnorderedLevel, fmt.Errorf("%w: S3 bucket %q: the level of %q, which the store does not list in byte order, no longer fits one answer of %d entries",
+			listing.ErrUnsupported, l.bucket, prefix, maxListKeys))
 	case descent != nil:
 		return nil, l.unordered(prefix, descent[1], descent[0])
 	}
@@ -115,8 +116,8 @@ func (l *Live) serveChain(prefix []byte, in *client.ListInput, out *client.Page,
 // unordered refuses a level longer than one answer whose order is not
 // byte order: key came after prev.
 func (l *Live) unordered(prefix, key, prev []byte) error {
-	return fmt.Errorf("%w: S3 bucket %q lists the level of %q in an order that is not byte order (%q after %q), "+
-		"and it is longer than one answer of %d entries, which could be sorted", listing.ErrUnsupported, l.bucket, prefix, key, prev, maxListKeys)
+	return source.Because(listing.ErrUnorderedLevel, fmt.Errorf("%w: S3 bucket %q lists the level of %q in an order that is not byte order (%q after %q), "+
+		"and it is longer than one answer of %d entries, which could be sorted", listing.ErrUnsupported, l.bucket, prefix, key, prev, maxListKeys))
 }
 
 // serveSorted serves a whole level, entries sorted: at most max entries

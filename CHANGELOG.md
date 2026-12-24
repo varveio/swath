@@ -17,6 +17,10 @@ Notable changes per release. The human summary of the current release is in the
   `services` section, is the S3 source's endpoint when no flag or endpoint variable gives one, as in the AWS CLI. **Such a
   profile listed Amazon S3 before.** `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true` ignores the profile's endpoint and the
   endpoint variables. So does the profile's `ignore_configured_endpoint_urls` when that variable is not set.
+- `listing.ErrUnorderedLevel` and `listing.ErrNotFlat` (experimental) say why a call was refused: a level longer than one
+  answer that the store does not promise in byte order (R2, Azure, Vercel Blob), and an Azure account whose namespace is
+  hierarchical or cannot be established. Each such error of a live source still matches `listing.ErrUnsupported`, with
+  the message it had. `command.List`'s error matches `ErrNotFlat` too.
 - `refresh.ReadPatch` and `refresh.ApplyPatch` (experimental) make the snapshot `refresh.Prepare` makes in two halves, for a
   source read on another machine than the one that keeps the listing: `ReadPatch` lists the prefix against the base
   snapshot's manifest, writes the parts of its rows into a directory of its own, and returns a `Patch` that encodes as
@@ -64,6 +68,11 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Fixed
 
+- A listing no longer fails when the store lets it list the bucket and denies one folder in it, as an S3 bucket policy
+  can. At its start a run asks for a few folders ahead of time, to share out the work; a denied one ended the run
+  with `access_denied`. It is now skipped there (`seed.refused_folders`), and its keys are listed with the rest of
+  the bucket's. On S3, a denied folder that holds the listing's last keys still ends the run with `access_denied`:
+  confirming that the listing ended there takes a request inside it.
 - The hint after a large live `swath du` repeats the source's flags (its endpoint, profile and the rest) and the filters
   in the `swath list` it suggests. Without them that command could list another store, or other keys.
 - On DigitalOcean Spaces, `--all-versions` no longer stops with an invalid page where a folder level of more than 1,000
