@@ -149,6 +149,7 @@ func testImportPrefix(t *testing.T, mode string) {
 	report := shards()
 	other := inventorytest.Object("zz", 70) // no prefix's, so not looked at
 	other.Bucket = new("other")
+	other.Size = new(uint64(1 << 63))
 	report[1] = append(report[1], other)
 	manifest := inventorytest.Local(t, inventorytest.Report(t, nil, report...))
 	for prefix, want := range map[string][]string{"logs/": {"logs/hello"}, "a": {"a", privateUse, emoji}, "none": nil} {
@@ -335,20 +336,27 @@ func testKeyColumn(t *testing.T, mode string) {
 }
 
 // TestMissingColumn: a shard without a column the manifest declares is
-// refused: without timeDeleted a noncurrent generation would pass as live.
+// refused, also one of no rows: without timeDeleted a noncurrent generation
+// would pass as live.
 func TestMissingColumn(t *testing.T) {
-	type bare struct {
-		Bucket string `parquet:"bucket"`
-		Name   string `parquet:"name"`
-	}
-	files := inventorytest.Report(t, func(m, _ map[string]any) { m["recordsProcessed"] = "4" }, shards()...)
-	var b bytes.Buffer
-	if err := parquet.Write(&b, []bare{{"logs", "a"}}); err != nil {
-		t.Fatal(err)
-	}
-	files[inventorytest.Dir+"6b1f_2026-12-01T01:51_0.parquet"] = b.Bytes()
-	if dir, _, err := run(t, inventorytest.Local(t, files), Options{}); err == nil || !strings.Contains(err.Error(), "column, which the manifest declares") || dataset.Committed(dir) {
-		t.Error(err)
+	for _, field := range []string{gcsobject.TimeDeleted, "bucket", "etag"} {
+		full := parquet.SchemaOf(inventorytest.Row{})
+		g := parquet.Group{}
+		for _, f := range full.Fields() {
+			if f.Name() != field {
+				g[f.Name()] = f
+			}
+		}
+		var b bytes.Buffer
+		if err := parquet.NewWriter(&b, parquet.NewSchema("report", g)).Close(); err != nil {
+			t.Fatal(err)
+		}
+		files := inventorytest.Report(t, nil, shards()[1], nil)
+		files[inventorytest.Dir+"6b1f_2026-12-01T01:51_1.parquet"] = b.Bytes()
+		dir, _, err := run(t, inventorytest.Local(t, files), Options{})
+		if err == nil || !strings.Contains(err.Error(), "no "+field+" column, which the manifest declares") || dataset.Committed(dir) {
+			t.Errorf("without %s: %v", field, err)
+		}
 	}
 }
 

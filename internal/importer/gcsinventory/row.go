@@ -17,12 +17,13 @@ import (
 	"github.com/varveio/swath/internal/importer/sorted"
 )
 
-// entry is a report's row as read: the object, its bucket, and which of
-// inventory.fields it has a value of.
+// entry is a report's row as read: the object, its bucket, which of
+// inventory.fields it has a value of, and the first of them out of range.
 type entry struct {
 	row    Row
 	bucket []byte
 	has    uint64 // by the field's bit
+	err    error
 }
 
 // tally counts the rows read of --prefix's names.
@@ -34,6 +35,7 @@ type tally struct{ kept, noncurrent atomic.Int64 }
 func (im *job) open(path, key string, n *tally) (sorted.File[Object], error) {
 	fields := im.inv.fields
 	var deleted, must, columns uint64
+	var bucket bool
 	for i, f := range fields {
 		switch {
 		case f.Name == gcsobject.TimeDeleted:
@@ -44,6 +46,7 @@ func (im *job) open(path, key string, n *tally) (sorted.File[Object], error) {
 	}
 	rd, err := sorted.OpenParquet(path, func(leaf parquet.LeafColumn) (sorted.Setter[entry], error) {
 		if leaf.Path[0] == "bucket" {
+			bucket = true
 			_, err := sorted.Int64s(leaf.Node.Type(), sorted.Text, false)
 			return func(e *entry, v parquet.Value, _ *sorted.Arena) error { e.bucket = v.ByteArray(); return nil }, err
 		}
@@ -68,6 +71,8 @@ func (im *job) open(path, key string, n *tally) (sorted.File[Object], error) {
 		}
 		lacks := must &^ e.has
 		switch {
+		case e.err != nil:
+			return nil, e.err
 		case string(e.bucket) != im.inv.bucket:
 			return nil, refuse("of bucket %q, not the report's, %q", e.bucket, im.inv.bucket)
 		case e.has&deleted != 0:
@@ -84,9 +89,15 @@ func (im *job) open(path, key string, n *tally) (sorted.File[Object], error) {
 	if err != nil {
 		return nil, err
 	}
+	lacks := ""
 	if i := bits.TrailingZeros64(^columns); i < len(fields) {
+		lacks = fields[i].Name
+	} else if !bucket {
+		lacks = "bucket"
+	}
+	if lacks != "" {
 		_ = rd.Close()
-		return nil, fmt.Errorf("%s: no %s column, which the manifest declares", path, fields[i].Name)
+		return nil, fmt.Errorf("%s: no %s column, which the manifest declares", path, lacks)
 	}
 	return rd, nil
 }
@@ -114,8 +125,8 @@ func setter(f gcsobject.Field, bit uint64, t parquet.Type) (sorted.Setter[entry]
 			f.Flag(&e.row, v.Boolean())
 		default:
 			n, err := num(v)
-			if err != nil {
-				return err
+			if err != nil && e.err == nil {
+				e.err = fmt.Errorf("%s: %w", f.Name, err)
 			}
 			f.Int(&e.row, n)
 		}

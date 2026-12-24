@@ -219,3 +219,27 @@ func (c *canceling) Read() ([]row, error) {
 	}
 	return nil, nil
 }
+
+// TestOverlapping: runs sorted by first key group where one starts at or
+// before the furthest last key before it (touching included, a long run
+// holding later ones in its group); a run alone is no group.
+func TestOverlapping(t *testing.T) {
+	for _, c := range []struct {
+		runs []string // a first and a last key each
+		want [][]int
+	}{
+		{nil, nil},
+		{[]string{"ab", "cd"}, nil},
+		{[]string{"ac", "cd"}, [][]int{{0, 1}}},                // touching: they share c
+		{[]string{"ay", "bc", "de", "zz"}, [][]int{{0, 1, 2}}}, // a's y holds the group open
+		{[]string{"ab", "ac", "de", "ef"}, [][]int{{0, 1}, {2, 3}}},
+	} {
+		var runs []*Run
+		for _, r := range c.runs {
+			runs = append(runs, &Run{Min: r[:1], Max: r[1:]})
+		}
+		if got := overlapping(runs); fmt.Sprint(got) != fmt.Sprint(c.want) {
+			t.Errorf("%v: %v, want %v", c.runs, got, c.want)
+		}
+	}
+}

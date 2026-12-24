@@ -158,7 +158,9 @@ func Int64s(t parquet.Type, kind ValueKind, epoch bool) (func(parquet.Value) (in
 		}
 		what = "a string"
 	case Int:
-		switch u := unsigned(t); {
+		plain, u := integer(t)
+		switch {
+		case !plain:
 		case k == parquet.Int64 && u:
 			return func(v parquet.Value) (int64, error) {
 				if v.Int64() < 0 {
@@ -188,14 +190,19 @@ func Int64s(t parquet.Type, kind ValueKind, epoch bool) (func(parquet.Value) (in
 	return nil, fmt.Errorf("type %s is not %s", t, what)
 }
 
-func unsigned(t parquet.Type) bool {
-	if lt := t.LogicalType(); lt != nil {
-		if i, ok := lt.Value.(*format.IntType); ok {
-			return !i.IsSigned
-		}
+// integer reports whether a type's integers are just that, not a decimal's
+// or a time's, and whether they are unsigned.
+func integer(t parquet.Type) (plain, unsigned bool) {
+	if lt := t.LogicalType(); lt != nil && lt.Value != nil {
+		i, ok := lt.Value.(*format.IntType)
+		return ok, ok && !i.IsSigned
 	}
 	ct := t.ConvertedType()
-	return ct != nil && *ct >= deprecated.Uint8 && *ct <= deprecated.Uint64
+	if ct == nil {
+		return true, false
+	}
+	unsigned = *ct >= deprecated.Uint8 && *ct <= deprecated.Uint64
+	return unsigned || *ct >= deprecated.Int8 && *ct <= deprecated.Int64, unsigned
 }
 
 func plainInt64(v parquet.Value) (int64, error) { return v.Int64(), nil }

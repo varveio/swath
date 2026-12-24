@@ -154,7 +154,7 @@ func readAhead[P any](ctx context.Context, rd Input[P]) *ahead[P] {
 	go func() {
 		defer close(a.batches)
 		defer func() { a.closed = rd.Close() }()
-		for {
+		for a.ctx.Err() == nil {
 			rows, err := rd.Read()
 			select {
 			case a.batches <- batch[P]{rows, err}:
@@ -171,7 +171,10 @@ func readAhead[P any](ctx context.Context, rd Input[P]) *ahead[P] {
 
 func (a *ahead[P]) Read() ([]schema.Row[P], error) {
 	select {
-	case b := <-a.batches:
+	case b, ok := <-a.batches:
+		if !ok { // canceled, as no Read follows the last batch's error
+			return nil, context.Cause(a.ctx)
+		}
 		return b.rows, b.err
 	case <-a.ctx.Done():
 		return nil, context.Cause(a.ctx)

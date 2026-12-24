@@ -63,7 +63,7 @@ that check the schema ignore them. Its other columns are dropped and named in th
 The rows are put in key order in one of two ways (`--mode`). The stream mode reads every file at once and
 encodes it as it reads, checking the order of every row; a file out of order is sorted in memory, and files
 whose key ranges overlap are merged. Where more than 102 files overlap one another, or more than 5 million rows
-are in files out of order, the stream mode fails and the default mode, `auto`, sorts by range instead: the range mode routes the rows into key ranges,
+to be merged together are in files out of order, the stream mode fails and the default mode, `auto`, sorts by range instead: the range mode routes the rows into key ranges,
 from a sample or from a previous dataset's `cuts.txt` (`--seed-from`), and sorts each with the `duckdb`
 command line (1.5 or later). The import chooses the number of key ranges from the report's size. ORC reports
 are read through `duckdb` in every mode, with its `orc` extension (`INSTALL orc FROM community`).

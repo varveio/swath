@@ -37,8 +37,15 @@ func TestIntegers(t *testing.T) {
 			t.Errorf("%s %v: %d, %v; want %d", c.node.Type(), c.v, got, err, c.want)
 		}
 	}
-	if _, err := Int64s(parquet.String().Type(), Int, false); err == nil {
-		t.Error("a string read as an integer")
+	for _, n := range []parquet.Node{parquet.String(), parquet.Decimal(2, 10, parquet.Int64Type), parquet.Timestamp(parquet.Microsecond)} {
+		if _, err := Int64s(n.Type(), Int, false); err == nil {
+			t.Errorf("%s read as an integer", n.Type())
+		}
+	}
+	if num, err := Int64s(parquet.Int64Type, Int, false); err != nil {
+		t.Error(err)
+	} else if got, err := num(parquet.ValueOf(int64(7))); got != 7 || err != nil {
+		t.Error(got, err)
 	}
 }
 
