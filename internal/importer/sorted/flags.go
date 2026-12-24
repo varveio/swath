@@ -1,0 +1,48 @@
+// Copyright 2026 Varve Systems Ltd
+// SPDX-License-Identifier: Apache-2.0
+
+package sorted
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/spf13/pflag"
+
+	"github.com/varveio/swath/internal/cli"
+)
+
+// The flags of how rows are put in key order. A kind defines those it takes,
+// with what is its own to say of one as also.
+
+// DefineMode adds --mode, Encoder.Convert's.
+func DefineMode(f *pflag.FlagSet, mode *string, also string) {
+	cli.Define(f, cli.Flag{Name: "mode", Value: cli.Text(mode), Metavar: strings.Join(Modes, "|"), Default: ModeAuto, Group: cli.GroupPerformance,
+		Usage: "how rows are put in order: auto streams, and sorts by range when it must",
+		Long: strings.TrimSpace("stream reads the files in parallel and repairs disorder (files that overlap are merged, files out of order sorted in memory); it fails where there is too much of either, which auto then sorts by range. " +
+			"range sorts with duckdb in key ranges. " + also)})
+}
+
+// DefineSeedFrom adds --seed-from, Source.SeedFrom.
+func DefineSeedFrom(f *pflag.FlagSet, path *string) {
+	cli.Define(f, cli.Flag{Name: "seed-from", Value: cli.Text(path), Metavar: "PATH", Group: cli.GroupPerformance,
+		Usage: "the range sort's key ranges from a dataset of the bucket (its cuts.txt), not a sample"})
+}
+
+// DefineDuckDB adds --duckdb, the command importer.FindDuckDB takes.
+func DefineDuckDB(f *pflag.FlagSet, command *string, also string) {
+	cli.Define(f, cli.Flag{Name: "duckdb", Value: cli.Text(command), Metavar: "COMMAND", Default: "duckdb", Group: cli.GroupPerformance,
+		Usage: "the duckdb command line (1.5 or later) that sorts by range", Long: also})
+}
+
+// CheckMode refuses a --mode there is not, and a --seed-from it does not use.
+func CheckMode(mode, seedFrom string) error {
+	switch {
+	case !slices.Contains(Modes, mode):
+		return fmt.Errorf("--mode %q: want one of %s", mode, strings.Join(Modes, ", "))
+	case seedFrom != "" && mode == ModeStream:
+		return fmt.Errorf("--seed-from: --mode %s does not route by range", mode)
+	}
+	return nil
+}

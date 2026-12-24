@@ -73,7 +73,7 @@ swath import gcs-insights bq://my-project.my_insights --bucket logs --staging gs
 - The bucket must be in the BigQuery dataset's location. The credentials need to create, get, list and delete its objects,
   as Storage Object Admin can.
 - The files are merged as an inventory report's shards [are](swath-import-gcs-inventory.md#ordering), and sorted with the
-  `duckdb` command line (1.5 or later) past the same limits. They come in key order, so only `--all-versions` can need
+  `duckdb` command line (`--duckdb`, 1.5 or later) past the same limits. They come in key order, so only `--all-versions` can need
   it: when more than 102 files in a row split a name's generations between them.
 
 ## What the dataset holds
@@ -182,6 +182,11 @@ swath import gcs-insights bq://my-project.my_insights --bucket logs --staging gs
   the region of an S3 -o
 
 ### Performance
+
+- <a id="option-duckdb"></a>[`--duckdb COMMAND`](#option-duckdb)\
+  the duckdb command line (1.5 or later) that sorts by range (default `duckdb`)
+
+  With --staging, for exported files that cannot be merged.
 
 - <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
   the encoded size a part is cut at (default `64MiB`)

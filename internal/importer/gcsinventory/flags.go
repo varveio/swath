@@ -10,6 +10,7 @@ import (
 
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/reader"
 )
 
@@ -42,8 +43,9 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 	var o Options
 	cli.Define(f, cli.Flag{Name: "gcs-credentials-file", Familiar: []string{"gcs-credentials"}, Value: cli.Text(&o.CredentialsFile), Metavar: "FILE",
 		Usage: "a service-account or authorized-user JSON file (default: ADC)", Long: "For a gs:// MANIFEST. Without it, Application Default Credentials."})
-	cli.Define(f, cli.Flag{Name: "duckdb", Value: cli.Text(&o.DuckDB), Metavar: "COMMAND", Default: "duckdb", Group: cli.GroupPerformance,
-		Usage: "the duckdb command line that sorts a report too large to merge"})
+	sorted.DefineMode(f, &o.Mode, "")
+	sorted.DefineSeedFrom(f, &o.SeedFrom)
+	sorted.DefineDuckDB(f, &o.DuckDB, "")
 	return func(ctx context.Context, source string, c importer.Common) (importer.Report, error) {
 		o.Source, o.Common = source, c
 		return Run(ctx, o)

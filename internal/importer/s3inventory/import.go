@@ -13,12 +13,12 @@
 package s3inventory
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -89,9 +89,7 @@ var errNoVersions = errors.New("--all-versions needs an inventory of all version
 // Run imports opt.Source into opt.Out. The report accounts as far as the
 // import got, also when it fails.
 func Run(ctx context.Context, opt Options) (*Report, error) {
-	if opt.Mode == "" {
-		opt.Mode = sorted.ModeAuto
-	}
+	opt.Mode = cmp.Or(opt.Mode, sorted.ModeAuto)
 	rep := &Report{Source: registry.RedactPlace(opt.Source), ModeRequested: opt.Mode}
 	defer rep.Start(opt.Destination)()
 	bucket, err := opt.check()
@@ -148,11 +146,10 @@ func (opt *Options) check() (bucket string, err error) {
 	if err := opt.Complete(); err != nil {
 		return "", err
 	}
+	if err := sorted.CheckMode(opt.Mode, opt.SeedFrom); err != nil {
+		return "", err
+	}
 	switch {
-	case !slices.Contains(sorted.Modes, opt.Mode):
-		return "", fmt.Errorf("--mode %q: want one of %s", opt.Mode, strings.Join(sorted.Modes, ", "))
-	case opt.SeedFrom != "" && opt.Mode == sorted.ModeStream:
-		return "", fmt.Errorf("--seed-from: --mode %s does not route by range", opt.Mode)
 	case opt.Read.Anonymous && opt.Read.Profile != "":
 		return "", source.AnonymousConflict("--s3-profile")
 	case importer.IsS3(opt.Source):

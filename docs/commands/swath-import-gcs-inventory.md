@@ -57,6 +57,7 @@ the shards as it reads them and checks the order of every row. Two kinds of repo
 - one with a shard out of order, unless the shards it is merged with hold 5 million rows or fewer. Those are sorted in
   memory.
 
+`--mode` and `--seed-from` choose the way as they do for [`s3-inventory`](swath-import-s3-inventory.md#ordering).
 The `--report` file says which way was taken (`mode_used`, `stream` or `range`) and why (`fallback_reason`).
 
 ## What the dataset holds
@@ -118,13 +119,21 @@ The `--report` file says which way was taken (`mode_used`, `stream` or `range`) 
 ### Performance
 
 - <a id="option-duckdb"></a>[`--duckdb COMMAND`](#option-duckdb)\
-  the duckdb command line that sorts a report too large to merge (default `duckdb`)
+  the duckdb command line (1.5 or later) that sorts by range (default `duckdb`)
+
+- <a id="option-mode"></a>[`--mode auto|stream|range`](#option-mode)\
+  how rows are put in order: auto streams, and sorts by range when it must (default `auto`)
+
+  stream reads the files in parallel and repairs disorder (files that overlap are merged, files out of order sorted in memory); it fails where there is too much of either, which auto then sorts by range. range sorts with duckdb in key ranges.
 
 - <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
   the encoded size a part is cut at (default `64MiB`)
 
 - <a id="option-scratch"></a>[`--scratch DIR`](#option-scratch)\
   where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
+
+- <a id="option-seed-from"></a>[`--seed-from PATH`](#option-seed-from)\
+  the range sort's key ranges from a dataset of the bucket (its cuts.txt), not a sample
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
   goroutines reading, sorting and encoding at once (default: one per CPU)

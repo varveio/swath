@@ -10,6 +10,7 @@ import (
 
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/reader"
 )
 
@@ -51,12 +52,8 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 		Usage: "the region of an s3:// SOURCE's bucket", Long: cli.S3RegionLong})
 	cli.Define(f, cli.Flag{Name: "s3-profile", Familiar: []string{"profile"}, Value: cli.Text(&o.Profile), Metavar: "NAME",
 		Usage: cli.S3ProfileUsage, Long: cli.S3ProfileLong})
-
-	g := cli.GroupPerformance
-	cli.Define(f, cli.Flag{Name: "seed-from", Value: cli.Text(&o.SeedFrom), Metavar: "PATH", Group: g,
-		Usage: "the key ranges from a dataset of the bucket (its cuts.txt), not a sample"})
-	cli.Define(f, cli.Flag{Name: "duckdb", Value: cli.Text(&o.DuckDB), Metavar: "COMMAND", Default: "duckdb", Group: g,
-		Usage: "the duckdb command line that reads and sorts the table"})
+	sorted.DefineSeedFrom(f, &o.SeedFrom)
+	sorted.DefineDuckDB(f, &o.DuckDB, "It also reads the table, with its iceberg extension; s3://BUCKET needs 2.0 or later, with httpfs and aws too.")
 	return func(ctx context.Context, source string, c importer.Common) (importer.Report, error) {
 		o.Source, o.Common = source, c
 		return Run(ctx, o)

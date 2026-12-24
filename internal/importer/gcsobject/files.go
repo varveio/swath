@@ -16,6 +16,7 @@ import (
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/sorted"
+	"github.com/varveio/swath/internal/source"
 )
 
 // Reader reads Parquet files of one bucket's objects, with a column for the
@@ -27,6 +28,7 @@ type Reader struct {
 	// Versions keeps the noncurrent generations too. A name's rows are then
 	// in order in a file, and from one to the next.
 	Versions bool
+	SeedFrom string // a prior dataset of Bucket, for the range path; "": none
 }
 
 // tally counts the rows read of Prefix's names.
@@ -71,7 +73,12 @@ func (r *Reader) source(paths []string) sorted.Source[Object] {
 			exprs = append(exprs, importer.Ident(f.Name))
 		}
 	}
-	src := sorted.Source[Object]{Select: "SELECT " + strings.Join(exprs, ", ") + " FROM " + importer.ReadParquet(paths), Columns: columns}
+	src := sorted.Source[Object]{
+		Select:   "SELECT " + strings.Join(exprs, ", ") + " FROM " + importer.ReadParquet(paths),
+		Columns:  columns,
+		SeedFrom: r.SeedFrom,
+		Seed:     source.Locator{Kind: "gcs", Root: "gs://" + r.Bucket, Container: r.Bucket},
+	}
 	if r.Prefix != "" {
 		src.Select += " WHERE coalesce(name, '') = '' OR " + importer.UnderPrefix("name", r.Prefix)
 	}

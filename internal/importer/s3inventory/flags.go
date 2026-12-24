@@ -5,7 +5,6 @@ package s3inventory
 
 import (
 	"context"
-	"strings"
 
 	"github.com/spf13/pflag"
 
@@ -57,16 +56,9 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 	cli.Define(f, cli.Flag{Name: "endpoint-url", Shown: cli.ShownURL, Value: cli.Text(&o.Read.Endpoint), Metavar: "URL",
 		Usage: "an S3-compatible endpoint for an s3:// SOURCE (path-style)",
 		Long:  "Default: AWS_ENDPOINT_URL_S3, AWS_ENDPOINT_URL or the profile's endpoint_url, as swath list reads them."})
-
-	g := cli.GroupPerformance
-	cli.Define(f, cli.Flag{Name: "mode", Value: cli.Text(&o.Mode), Metavar: strings.Join(sorted.Modes, "|"), Default: sorted.ModeAuto, Group: g,
-		Usage: "how rows are put in order: auto streams, and sorts by range when it must",
-		Long: "stream reads the files in parallel and repairs disorder (files that overlap are merged, files out of order sorted in memory); it fails where there is too much of either, which auto then sorts by range. " +
-			"range sorts with duckdb in key ranges. ORC is read through duckdb in every mode."})
-	cli.Define(f, cli.Flag{Name: "seed-from", Value: cli.Text(&o.SeedFrom), Metavar: "PATH", Group: g,
-		Usage: "the range mode's key ranges from a dataset of the bucket (its cuts.txt), not a sample"})
-	cli.Define(f, cli.Flag{Name: "duckdb", Value: cli.Text(&o.DuckDB), Metavar: "COMMAND", Default: "duckdb", Group: g,
-		Usage: "the duckdb command line (1.5 or later) the range and ORC paths run"})
+	sorted.DefineMode(f, &o.Mode, "ORC is read through duckdb in every mode.")
+	sorted.DefineSeedFrom(f, &o.SeedFrom)
+	sorted.DefineDuckDB(f, &o.DuckDB, "It also reads ORC, with its orc extension.")
 	return func(ctx context.Context, source string, c importer.Common) (importer.Report, error) {
 		o.Source, o.Common = source, c
 		return Run(ctx, o)

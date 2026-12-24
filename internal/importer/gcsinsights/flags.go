@@ -11,6 +11,7 @@ import (
 
 	"github.com/varveio/swath/internal/cli"
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/textout"
 	"github.com/varveio/swath/reader"
 )
@@ -62,6 +63,7 @@ func define(f *pflag.FlagSet) importer.RunFunc {
 		Usage: "a service-account or authorized-user JSON file (default: ADC)", Long: "Without it, Application Default Credentials."})
 	cli.Define(f, cli.Flag{Name: "endpoint-url", Familiar: []string{"endpoint"}, Shown: cli.ShownURL, Value: cli.Text(&o.Endpoint), Metavar: "URL",
 		Usage: "the BigQuery API's base URL, in place of Google's", Long: "Such as a private endpoint's: https://HOST/bigquery/v2/. It is sent the credentials' token."})
+	sorted.DefineDuckDB(f, &o.DuckDB, "With --staging, for exported files that cannot be merged.")
 	return func(ctx context.Context, source string, c importer.Common) (importer.Report, error) {
 		o.Source, o.Common = source, c
 		return Run(ctx, o)

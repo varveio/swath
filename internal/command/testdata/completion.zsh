@@ -402,7 +402,7 @@ _swath_import_s3-inventory() {
         '--all-versions[every version and delete marker (s3-versions/v1), not the current objects]' \
         '--anonymous[read an s3:// SOURCE unsigned (a public bucket)]' \
         '--color=[color progress, closing lines, the help and du'\''s view]:value:(auto always never)' \
-        '--duckdb=[the duckdb command line (1.5 or later) the range and ORC paths run]:COMMAND: ' \
+        '--duckdb=[the duckdb command line (1.5 or later) that sorts by range]:COMMAND: ' \
         '--endpoint-url=[an S3-compatible endpoint for an s3:// SOURCE (path-style)]:URL: ' \
         '--log-format=[stderr as text, or json: one JSON object per line]:value:(text json)' \
         '--mode=[how rows are put in order: auto streams, and sorts by range when it must]:value:(auto stream range)' \
@@ -420,7 +420,7 @@ _swath_import_s3-inventory() {
         '--s3-profile=[the shared config profile: its credentials, region and endpoint]:NAME: ' \
         '--s3-region=[the region of an s3:// SOURCE'\''s bucket]:NAME: ' \
         '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
-        '--seed-from=[the range mode'\''s key ranges from a dataset of the bucket (its cuts.txt), not a sample]:PATH:_files' \
+        '--seed-from=[the range sort'\''s key ranges from a dataset of the bucket (its cuts.txt), not a sample]:PATH:_files' \
         '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
         '(-j --workers)'{-j+,--workers=}'[goroutines reading, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \
@@ -435,7 +435,7 @@ _swath_import_s3-metadata() {
     _arguments \
         '--all-versions[every version and delete marker (s3-versions/v1), not the current objects]' \
         '--color=[color progress, closing lines, the help and du'\''s view]:value:(auto always never)' \
-        '--duckdb=[the duckdb command line that reads and sorts the table]:COMMAND: ' \
+        '--duckdb=[the duckdb command line (1.5 or later) that sorts by range]:COMMAND: ' \
         '--log-format=[stderr as text, or json: one JSON object per line]:value:(text json)' \
         '(-o --output)'{-o+,--output=}'[the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)]:PATH:_files' \
         '--output-azure-sas-token=[a shared access signature for an Azure -o]:TOKEN: ' \
@@ -451,7 +451,7 @@ _swath_import_s3-metadata() {
         '--s3-profile=[the shared config profile: its credentials, region and endpoint]:NAME: ' \
         '--s3-region=[the region of an s3:// SOURCE'\''s bucket]:NAME: ' \
         '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
-        '--seed-from=[the key ranges from a dataset of the bucket (its cuts.txt), not a sample]:PATH:_files' \
+        '--seed-from=[the range sort'\''s key ranges from a dataset of the bucket (its cuts.txt), not a sample]:PATH:_files' \
         '--snapshot=[the table'\''s snapshot to read (default: the current one)]:ID: ' \
         '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
         '(-j --workers)'{-j+,--workers=}'[goroutines reading, sorting and encoding at once (default: one per CPU)]:N: ' \
@@ -469,6 +469,7 @@ _swath_import_gcs-insights() {
         '--billing-project=[run the BigQuery jobs in this project, which pays (default: SOURCE'\''s)]:NAME: ' \
         '--bucket=[the bucket to import (required)]:NAME: ' \
         '--color=[color progress, closing lines, the help and du'\''s view]:value:(auto always never)' \
+        '--duckdb=[the duckdb command line (1.5 or later) that sorts by range]:COMMAND: ' \
         '--endpoint-url=[the BigQuery API'\''s base URL, in place of Google'\''s]:URL: ' \
         '--gcs-credentials-file=[a service-account or authorized-user JSON file (default: ADC)]:FILE:_files' \
         '--location=[the dataset'\''s BigQuery location (default: BigQuery finds it)]:NAME: ' \
@@ -500,9 +501,10 @@ _swath_import_gcs-inventory_source() {
 _swath_import_gcs-inventory() {
     _arguments \
         '--color=[color progress, closing lines, the help and du'\''s view]:value:(auto always never)' \
-        '--duckdb=[the duckdb command line that sorts a report too large to merge]:COMMAND: ' \
+        '--duckdb=[the duckdb command line (1.5 or later) that sorts by range]:COMMAND: ' \
         '--gcs-credentials-file=[a service-account or authorized-user JSON file (default: ADC)]:FILE:_files' \
         '--log-format=[stderr as text, or json: one JSON object per line]:value:(text json)' \
+        '--mode=[how rows are put in order: auto streams, and sorts by range when it must]:value:(auto stream range)' \
         '(-o --output)'{-o+,--output=}'[the dataset: a local DIR, or a bucket prefix (s3://, gs://, az://)]:PATH:_files' \
         '--output-azure-sas-token=[a shared access signature for an Azure -o]:TOKEN: ' \
         '--output-endpoint-url=[the endpoint of a bucket -o (default: the provider'\''s)]:URL: ' \
@@ -515,6 +517,7 @@ _swath_import_gcs-inventory() {
         '(-q --quiet)'{-q,--quiet}'[no warnings, no automatic progress or closing lines (-qq: no errors)]' \
         '--report=[write the import'\''s JSON report to FILE (- for stdout)]:FILE:_files' \
         '--scratch=[where temporary files go (default: in the output'\''s workspace, or the system'\''s for a bucket -o)]:DIR:_files -/' \
+        '--seed-from=[the range sort'\''s key ranges from a dataset of the bucket (its cuts.txt), not a sample]:PATH:_files' \
         '(-v --verbose)'{-v,--verbose}'[a start line, progress records; -vv, -vvv: the request log]' \
         '(-j --workers)'{-j+,--workers=}'[goroutines reading, sorting and encoding at once (default: one per CPU)]:N: ' \
         '(-h --help)'{-h,--help}'[print help]' \

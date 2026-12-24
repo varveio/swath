@@ -134,7 +134,9 @@ extension (`INSTALL orc FROM community`).
 ### Performance
 
 - <a id="option-duckdb"></a>[`--duckdb COMMAND`](#option-duckdb)\
-  the duckdb command line (1.5 or later) the range and ORC paths run (default `duckdb`)
+  the duckdb command line (1.5 or later) that sorts by range (default `duckdb`)
+
+  It also reads ORC, with its orc extension.
 
 - <a id="option-mode"></a>[`--mode auto|stream|range`](#option-mode)\
   how rows are put in order: auto streams, and sorts by range when it must (default `auto`)
@@ -148,7 +150,7 @@ extension (`INSTALL orc FROM community`).
   where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
 
 - <a id="option-seed-from"></a>[`--seed-from PATH`](#option-seed-from)\
-  the range mode's key ranges from a dataset of the bucket (its cuts.txt), not a sample
+  the range sort's key ranges from a dataset of the bucket (its cuts.txt), not a sample
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
   goroutines reading, sorting and encoding at once (default: one per CPU)

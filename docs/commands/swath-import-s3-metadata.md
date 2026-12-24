@@ -144,7 +144,9 @@ chosen from the snapshot's size. `--scratch` holds the rows on their way to the 
 ### Performance
 
 - <a id="option-duckdb"></a>[`--duckdb COMMAND`](#option-duckdb)\
-  the duckdb command line that reads and sorts the table (default `duckdb`)
+  the duckdb command line (1.5 or later) that sorts by range (default `duckdb`)
+
+  It also reads the table, with its iceberg extension; s3://BUCKET needs 2.0 or later, with httpfs and aws too.
 
 - <a id="option-part-size"></a>[`--part-size SIZE`](#option-part-size)\
   the encoded size a part is cut at (default `64MiB`)
@@ -153,7 +155,7 @@ chosen from the snapshot's size. `--scratch` holds the rows on their way to the 
   where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
 
 - <a id="option-seed-from"></a>[`--seed-from PATH`](#option-seed-from)\
-  the key ranges from a dataset of the bucket (its cuts.txt), not a sample
+  the range sort's key ranges from a dataset of the bucket (its cuts.txt), not a sample
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
   goroutines reading, sorting and encoding at once (default: one per CPU)

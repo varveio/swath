@@ -47,23 +47,24 @@ type Options struct {
 	importer.Common
 	Source          string // the manifest: a local path or gs://BUCKET/KEY
 	CredentialsFile string // of a gs:// Source; "": Application Default Credentials
-	DuckDB          string // the duckdb command (default "duckdb" on PATH), of a report sorted by range
-
-	mode string // sorted.ModeAuto when "": tests choose
+	Mode            string // sorted.ModeAuto when ""
+	SeedFrom        string // a prior dataset of the bucket: the range path's splitters
+	DuckDB          string // the duckdb command (default "duckdb" on PATH)
 }
 
 // Report is an import's account, the --report file. Places are redacted
 // (registry.RedactPlace).
 type Report struct {
-	Source       string   `json:"source"`
-	Bucket       string   `json:"bucket"`
-	SnapshotTime string   `json:"snapshot_time,omitempty"` // RFC 3339, UTC
-	Files        int      `json:"files"`
-	InputBytes   int64    `json:"input_bytes"`
-	SchemaID     string   `json:"schema_id"`
-	ExtraColumns []string `json:"extra_columns"`
-	Dropped      []string `json:"dropped_columns"`
-	Counts       Counts   `json:"counts"`
+	Source        string   `json:"source"`
+	Bucket        string   `json:"bucket"`
+	SnapshotTime  string   `json:"snapshot_time,omitempty"` // RFC 3339, UTC
+	Files         int      `json:"files"`
+	InputBytes    int64    `json:"input_bytes"`
+	SchemaID      string   `json:"schema_id"`
+	ExtraColumns  []string `json:"extra_columns"`
+	Dropped       []string `json:"dropped_columns"`
+	Counts        Counts   `json:"counts"`
+	ModeRequested string   `json:"mode_requested"`
 	sorted.Conversion
 	importer.Result
 }
@@ -88,7 +89,8 @@ type job struct {
 // Run imports opt.Source into opt.Out. The report accounts as far as the
 // import got, also when it fails.
 func Run(ctx context.Context, opt Options) (*Report, error) {
-	rep := &Report{Source: registry.RedactPlace(opt.Source), SchemaID: string(reader.GCSObjectsV1),
+	opt.Mode = cmp.Or(opt.Mode, sorted.ModeAuto)
+	rep := &Report{Source: registry.RedactPlace(opt.Source), ModeRequested: opt.Mode, SchemaID: string(reader.GCSObjectsV1),
 		ExtraColumns: []string{}, Dropped: []string{}}
 	defer rep.Start(opt.Destination)()
 	bucket, err := opt.check()
@@ -120,6 +122,9 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 // returns a gs:// Source's bucket, "" for a local one.
 func (opt *Options) check() (bucket string, err error) {
 	if err := opt.Complete(); err != nil {
+		return "", err
+	}
+	if err := sorted.CheckMode(opt.Mode, opt.SeedFrom); err != nil {
 		return "", err
 	}
 	switch {
@@ -166,9 +171,9 @@ func (im *job) convert(ctx context.Context, out importer.Output, scratch string)
 	}
 	im.schema, rep.ExtraColumns = gcsobject.NewSchema(false, inv.fields)
 	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize, Order: gcsobject.Checked}
-	rows := gcsobject.Reader{Bucket: inv.bucket, Fields: inv.fields, Prefix: im.opt.Prefix}
+	rows := gcsobject.Reader{Bucket: inv.bucket, Fields: inv.fields, Prefix: im.opt.Prefix, SeedFrom: im.opt.SeedFrom}
 	var parts []dataset.Part
-	parts, n.RowsEmitted, n.NoncurrentSkipped, err = rows.Convert(ctx, enc, cmp.Or(im.opt.mode, sorted.ModeAuto), files, &rep.Conversion)
+	parts, n.RowsEmitted, n.NoncurrentSkipped, err = rows.Convert(ctx, enc, im.opt.Mode, files, &rep.Conversion)
 	if err != nil {
 		return nil, err
 	}

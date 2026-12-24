@@ -112,14 +112,16 @@ func TestImportKindUsage(t *testing.T) {
 		{"s3-metadata", []string{"gs://logs"}, "gs://logs"},
 		{"s3-metadata", []string{src, "--s3-profile", "p"}, "--s3-profile"},
 		{"s3-metadata", []string{src, "--snapshot", "latest"}, `--snapshot "latest"`},
-		{"s3-metadata", []string{src, "--mode", "range"}, "--mode"}, // s3-inventory's
+		{"s3-metadata", []string{src, "--mode", "range"}, "--mode"}, // the inventories'
 		{"gcs-insights", []string{"bq://my-project.my_insights"}, "--bucket NAME is required"},
 		{"gcs-insights", []string{"my-project.my_insights", "--bucket", "logs"}, "want bq://PROJECT.DATASET"},
 		{"gcs-insights", []string{"bq://my-project.my_insights", "--bucket", "logs", "--max-bytes-billed", "0"}, "--max-bytes-billed"},
-		{"gcs-insights", []string{"bq://my-project.my_insights", "--bucket", "logs", "--duckdb", "d"}, "--duckdb"}, // s3-inventory's
+		{"gcs-insights", []string{"bq://my-project.my_insights", "--bucket", "logs", "--mode", "range"}, "--mode"}, // the inventories'
 		{"gcs-inventory", []string{"s3://reports/x_manifest.json"}, "want a local path or gs://BUCKET/PATH"},
 		{"gcs-inventory", []string{"gs://reports"}, "want gs://BUCKET/PATH"},
 		{"gcs-inventory", []string{"x_manifest.json", "--gcs-credentials-file", "f"}, "--gcs-credentials-file is for a gs:// MANIFEST"},
+		{"gcs-inventory", []string{"x_manifest.json", "--mode", "bogus"}, `--mode "bogus"`},
+		{"gcs-inventory", []string{"x_manifest.json", "--mode", "stream", "--seed-from", src}, "--seed-from"},
 		{"gcs-inventory", []string{"gs://reports/x_manifest.json", "--all-versions"}, "--all-versions"}, // gcs-insights'
 	} {
 		out := filepath.Join(t.TempDir(), "ds")
