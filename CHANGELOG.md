@@ -7,6 +7,9 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- `--vercel-token-env NAME` (`swath list`, `du` and `resume`), `source.Options.Vercel.TokenEnv` and `source/vercel.Options.TokenEnv`
+  name the variable that holds a Vercel Blob store's token, so that one environment can hold several stores' tokens. The name
+  is `PREFIX_READ_WRITE_TOKEN`, as Vercel gives it; no other variable is read.
 - `command.ListOptions.Connection` (experimental) takes the `source.Options` a program gives `source.Open`, so that one
   value reaches the same store in a live read and in a listing. A listing that could not keep to it is refused
   (`command.ErrUsage`), as for S3 without an `Endpoint` while `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL` or the profile's

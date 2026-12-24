@@ -11,7 +11,7 @@ The other stores can grant listing permission alone.
 | [S3-compatible endpoints](s3-endpoints.md) · `s3://BUCKET[/PREFIX]` with `--endpoint-url` (`--s3-compat` for R2 or B2 behavior) | Objects, folder by folder on R2 | Versioned stores using key ranges only | Yes | Conditional writes required. R2 qualifies, B2 is refused. |
 | [Google Cloud Storage](gcs.md) · `gs://BUCKET[/PREFIX]` | Objects | Live and noncurrent generations | Yes | Bucket prefix |
 | [Azure Blob Storage](azure.md) · `az://ACCOUNT/CONTAINER[/PREFIX]` | Blobs, plus directory rows on hierarchical accounts | Versions, snapshots and soft-deleted blobs on flat accounts | Flat accounts only | Container prefix |
-| [Vercel Blob](vercel.md) · `vercel://store_ID[/prefix]`; token in `BLOB_READ_WRITE_TOKEN` | Current blobs | — | Yes | Source only |
+| [Vercel Blob](vercel.md) · `vercel://store_ID[/prefix]`; token in `BLOB_READ_WRITE_TOKEN` or the variable `--vercel-token-env` names | Current blobs | — | Yes | Source only |
 
 Scheme names ignore case. Azure also accepts `https://ACCOUNT.blob.core.windows.net/CONTAINER[/PREFIX]`.
 

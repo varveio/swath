@@ -82,6 +82,7 @@ _swath_list() {
         '--s3-compat=[the S3-compatible store the bucket is on]:value:(auto s3 r2 b2)' \
         '--s3-listing=[list by key ranges (range) or folder by folder (tree)]:value:(auto range tree)' \
         '--s3-fetch-owner[fill owner_id and owner_display_name]' \
+        '--vercel-token-env=[variable that holds the store'\''s token]:NAME: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_source'
 }
@@ -154,6 +155,7 @@ _swath_du() {
         '--s3-compat=[the S3-compatible store the bucket is on]:value:(auto s3 r2 b2)' \
         '--s3-listing=[list by key ranges (range) or folder by folder (tree)]:value:(auto range tree)' \
         '--s3-fetch-owner[fill owner_id and owner_display_name]' \
+        '--vercel-token-env=[variable that holds the store'\''s token]:NAME: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_source'
 }
@@ -250,6 +252,7 @@ _swath_diag_list() {
         '--s3-compat=[the S3-compatible store the bucket is on]:value:(auto s3 r2 b2)' \
         '--s3-listing=[list by key ranges (range) or folder by folder (tree)]:value:(auto range tree)' \
         '--s3-fetch-owner[fill owner_id and owner_display_name]' \
+        '--vercel-token-env=[variable that holds the store'\''s token]:NAME: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_source'
 }
@@ -322,6 +325,7 @@ _swath_diag_count() {
         '--s3-compat=[the S3-compatible store the bucket is on]:value:(auto s3 r2 b2)' \
         '--s3-listing=[list by key ranges (range) or folder by folder (tree)]:value:(auto range tree)' \
         '--s3-fetch-owner[fill owner_id and owner_display_name]' \
+        '--vercel-token-env=[variable that holds the store'\''s token]:NAME: ' \
         '(-h --help)'{-h,--help}'[print help]' \
         '1:source:_swath_source'
 }
@@ -367,6 +371,7 @@ _swath_resume() {
         '--s3-credentials-file=[read this shared credentials file in place of ~/.aws/credentials]:FILE:_files' \
         '--s3-bearer-token-command=[a shell command printing a bearer token, sent instead of SigV4]:COMMAND: ' \
         '--s3-bearer-token-refresh-interval=[run --s3-bearer-token-command again after this long]:DURATION: ' \
+        '--vercel-token-env=[variable that holds the store'\''s token]:NAME: ' \
         '--spill-compress[undo a recorded --no-spill-compress]' \
         '--no-spill-plain[undo a recorded --spill-plain]' \
         '--no-anonymous[undo a recorded --anonymous]' \

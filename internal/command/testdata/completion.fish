@@ -127,6 +127,7 @@ complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l s3-du
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l s3-compat -x -a 'auto s3 r2 b2' -d 'the S3-compatible store the bucket is on'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l s3-listing -x -a 'auto range tree' -d 'list by key ranges (range) or folder by folder (tree)'
 complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count"' -l s3-fetch-owner -d 'fill owner_id and owner_display_name'
+complete -c swath -n '__swath_cmd "list" "du" "diag list" "diag count" "resume"' -l vercel-token-env -x -d 'variable that holds the store\'s token'
 complete -c swath -n '__swath_cmd "du"' -l depth -s d -x -d 'also total each prefix down to N levels below SOURCE (0: the total)'
 complete -c swath -n '__swath_cmd "du"' -l allocated -d 'local: show and --sort size by the space on disk, and require it'
 complete -c swath -n '__swath_cmd "du"' -l apparent-size -s A -d 'show and --sort size by the files\' lengths, as du -A'
