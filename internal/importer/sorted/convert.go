@@ -31,7 +31,8 @@ type Conversion struct {
 
 // Convert puts the rows of a kind's files in key order, by mode, as the
 // dataset's parts.
-// source, called when they are sorted by range, is the same files as SQL.
+// source, called when they are sorted by range, all of them local then, is
+// the same files as SQL.
 // c is filled in as far as the conversion got, also when it fails.
 func (e *Encoder[P]) Convert(ctx context.Context, mode string, files Files[P], source func(context.Context) (Source[P], error), c *Conversion) ([]dataset.Part, error) {
 	if c.ModeUsed = mode; mode == ModeAuto {
@@ -55,6 +56,10 @@ func (e *Encoder[P]) Convert(ctx context.Context, mode string, files Files[P], s
 		if files.Log != nil {
 			files.Log("stream: " + fb.Reason + "; sorting by range")
 		}
+	}
+	// The SQL names the files, so all are there before it is made.
+	if err := files.From.Stage(ctx); err != nil {
+		return nil, err
 	}
 	src, err := source(ctx)
 	if err != nil {

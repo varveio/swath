@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,7 +18,9 @@ import (
 	"github.com/parquet-go/parquet-go"
 
 	"github.com/varveio/swath/internal/importer"
+	"github.com/varveio/swath/internal/importer/importertest"
 	"github.com/varveio/swath/internal/schema"
+	"github.com/varveio/swath/objfile"
 )
 
 // from is a test's payload: the file its row was read from.
@@ -114,14 +117,16 @@ func TestStream(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var open atomic.Int64
 			times := make([]atomic.Int64, len(c.files))
-			files := Files[from]{Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
+			fetch, copies := remote(t, c.files)
+			files := Files[from]{Workers: 2, From: fetch, Open: func(_ context.Context, i int) (Input[from], error) {
 				if open.Add(1) > maxMerge {
 					t.Error("too many files open")
 				}
 				if times[i].Add(1) > 4 { // merged, then sorted; alone, then with those it overlaps
 					t.Errorf("file %d read %d times", i, times[i].Load())
 				}
-				return &input{file: i, keys: strings.Split(c.files[i], " "), open: &open}, nil
+				b, err := os.ReadFile(copies[i].Path)
+				return &input{file: i, keys: strings.Split(string(b), " "), open: &open}, err
 			}}
 			for i := range c.files {
 				files.Names = append(files.Names, fmt.Sprintf("f%d", i))
@@ -133,6 +138,11 @@ func TestStream(t *testing.T) {
 			runs, st, err := e.byStream(context.Background(), files)
 			if n := open.Load(); n != 0 {
 				t.Errorf("%d files left open", n)
+			}
+			for _, f := range copies {
+				if f.Path != "" {
+					t.Errorf("%s: its copy is left at %s", f.Key, f.Path)
+				}
 			}
 			if c.err != "" {
 				if c.stats != (StreamStats{}) && *st != c.stats {
@@ -160,6 +170,97 @@ func TestStream(t *testing.T) {
 				t.Errorf("%s, want %s", got, c.want)
 			}
 		})
+	}
+}
+
+// remote is a Fetcher of files of the contents given, and the files.
+func remote(t *testing.T, contents []string) (*importer.Fetcher, []importer.File) {
+	t.Helper()
+	bucket, files := importertest.Bucket{}, make([]importer.File, len(contents))
+	for i, c := range contents {
+		files[i].Key = fmt.Sprintf("f%d", i)
+		bucket[files[i].Key] = []byte(c)
+	}
+	f, err := importer.NewFetcher("gs://reports", bucket, files, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f, files
+}
+
+// gate is a bucket whose opens are counted, and held until it is opened.
+type gate struct {
+	importertest.Bucket
+	opens atomic.Int64
+	open  chan struct{}
+}
+
+func (g *gate) Open(ctx context.Context, name string) (objfile.Object, error) {
+	g.opens.Add(1)
+	<-g.open
+	return g.Bucket.Open(ctx, name)
+}
+
+// TestCopiesMerged: files to merge are copied at once.
+func TestCopiesMerged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := &gate{Bucket: importertest.Bucket{"f0": []byte("a c"), "f1": []byte("b d")}, open: make(chan struct{})}
+		copies := []importer.File{{Key: "f0"}, {Key: "f1"}}
+		fetch, err := importer.NewFetcher("gs://reports", g, copies, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var open atomic.Int64
+		files := Files[from]{Names: []string{"f0", "f1"}, Workers: 1, From: fetch, Open: func(_ context.Context, i int) (Input[from], error) {
+			b, err := os.ReadFile(copies[i].Path)
+			open.Add(1)
+			return &input{file: i, keys: strings.Split(string(b), " "), open: &open}, err
+		}, Span: func(i int) (lo, hi string, ok bool) { return "a", "d", true }}
+		go func() {
+			synctest.Wait()
+			if n := g.opens.Load(); n != 2 {
+				t.Errorf("%d files copied at once, want 2", n)
+			}
+			close(g.open)
+		}()
+		runs, _, err := newEncoder(t).byStream(t.Context(), files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := readRuns(t, runs); got != "a:0 b:1 c:0 d:1" {
+			t.Error(got)
+		}
+	})
+}
+
+// TestCopies: of files that do not overlap, only those read are on disk.
+func TestCopies(t *testing.T) {
+	contents := make([]string, 20)
+	for i := range contents {
+		contents[i] = string(rune('a' + i))
+	}
+	fetch, copies := remote(t, contents)
+	var open atomic.Int64
+	files := Files[from]{Names: contents, Workers: 2, From: fetch, Open: func(_ context.Context, i int) (Input[from], error) {
+		left, err := os.ReadDir(filepath.Dir(copies[i].Path))
+		if len(left) > 2 {
+			t.Errorf("%d copies, two files read at once", len(left))
+		}
+		open.Add(1)
+		return &input{file: i, keys: contents[i : i+1], open: &open}, err
+	}}
+	runs, _, err := newEncoder(t).byStream(t.Context(), files)
+	if err != nil || len(runs) != len(contents) {
+		t.Errorf("%d runs, %v; want 20", len(runs), err)
+	}
+	files.Open = func(context.Context, int) (Input[from], error) { return nil, errRead }
+	if _, _, err := newEncoder(t).byStream(t.Context(), files); !errors.Is(err, errRead) {
+		t.Error(err)
+	}
+	for _, f := range copies {
+		if f.Path != "" {
+			t.Errorf("%s could not be read: its copy is left", f.Key)
+		}
 	}
 }
 

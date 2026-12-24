@@ -91,7 +91,8 @@ Notable changes per release. The human summary of the current release is in the
   report must be in Parquet. Its shards are merged as they are read; more than 102 that overlap, or more than 5 million
   rows in a group with one out of order, need the `duckdb` command line (1.5 or later). The manifest records the
   report's snapshot as `source_time` and under `origin` (`reader.OriginGCSInventory`), and `consistency` `eventual`.
-  Noncurrent generations are counted and left out.
+  Noncurrent generations are counted and left out. Unless `duckdb` sorts the report, a shard in a bucket is
+  copied to disk only while it is read, as is a file of an `s3://` report.
 
 ### Changed
 

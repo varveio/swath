@@ -172,8 +172,8 @@ func testImportPrefix(t *testing.T, mode string) {
 	}
 }
 
-// TestImportRemote: a manifest in a bucket, its shards staged from there
-// and removed after; one whose shards are in another bucket is refused, as
+// TestImportRemote: a manifest in a bucket, its shards copied from there
+// and removed after, all of them before duckdb sorts them; one whose shards are in another bucket is refused, as
 // is one whose shard is gone.
 func TestImportRemote(t *testing.T) {
 	serve := func(t *testing.T, files map[string][]byte) {
@@ -187,14 +187,18 @@ func TestImportRemote(t *testing.T) {
 	}
 	const source = "gs://" + inventorytest.Dest + "/" + inventorytest.Manifest
 	serve(t, inventorytest.Report(t, nil, shards()...))
-	scratch := t.TempDir()
-	dir, rep, err := run(t, source, Options{Common: importer.Common{Destination: importer.Destination{Scratch: scratch}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	importertest.SameRows(t, importertest.Scan(t, dir, nil), []string{"a", privateUse, emoji, "b", "logs/hello"})
-	if left, err := os.ReadDir(scratch); err != nil || len(left) != 0 || rep.InputBytes == 0 {
-		t.Errorf("left in scratch %v (%v), %d input bytes", left, err, rep.InputBytes)
+	for _, mode := range []string{sorted.ModeStream, sorted.ModeRange} {
+		t.Run(mode, func(t *testing.T) {
+			scratch := t.TempDir()
+			dir, rep, err := run(t, source, Options{Common: importer.Common{Destination: importer.Destination{Scratch: scratch}}, mode: mode})
+			if err != nil {
+				t.Fatal(err)
+			}
+			importertest.SameRows(t, importertest.Scan(t, dir, nil), []string{"a", privateUse, emoji, "b", "logs/hello"})
+			if left, err := os.ReadDir(scratch); err != nil || len(left) != 0 || rep.InputBytes == 0 {
+				t.Errorf("left in scratch %v (%v), %d input bytes", left, err, rep.InputBytes)
+			}
+		})
 	}
 
 	files := inventorytest.Report(t, nil, shards()...)
@@ -209,6 +213,24 @@ func TestImportRemote(t *testing.T) {
 	serve(t, files)
 	if _, _, err := run(t, source, Options{}); err == nil || !strings.Contains(err.Error(), "_1.parquet") {
 		t.Errorf("a missing shard: %v", err)
+	}
+}
+
+// TestCorruptFooter: a local report with a shard that is no Parquet file is
+// refused, its report still saying the bytes of all the shards.
+func TestCorruptFooter(t *testing.T) {
+	files, want := inventorytest.Report(t, nil, shards()...), int64(0)
+	for name, b := range files {
+		if !strings.HasSuffix(name, ".parquet") {
+			continue
+		}
+		want += int64(len(b))
+		if strings.HasSuffix(name, "_1.parquet") {
+			copy(b[len(b)-4:], "none")
+		}
+	}
+	if _, rep, err := run(t, inventorytest.Local(t, files), Options{}); err == nil || !strings.Contains(err.Error(), "_1.parquet") || rep.InputBytes != want {
+		t.Errorf("%v, %d input bytes, want %d", err, rep.InputBytes, want)
 	}
 }
 

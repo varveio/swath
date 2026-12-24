@@ -23,10 +23,10 @@ output and the options every kind shares are described with [`swath import`](swa
 
 SOURCE is the report's `manifest.json`, or the directory that holds it, local or `s3://BUCKET/PATH`; a local
 path must exist, and any other URL is a usage error. A local manifest's data files are found beside it, in
-`data/`, or in the `data/` beside its date folder, as S3 lays a report out; a remote report's files are copied
-to the scratch directory first, each checked against the manifest's size and MD5. An `s3://` SOURCE is read with
-the credentials and region of `--s3-profile` (as `swath list` takes them), `--s3-region`, `--anonymous` and
-`--endpoint-url`; the output's own are the `--output-*` options.
+`data/`, or in the `data/` beside its date folder, as S3 lays a report out; a remote report's are each copied
+to the scratch directory [while they are read](swath-import.md#disk-space), and checked against the manifest's size
+and MD5. An `s3://` SOURCE is read with the credentials and region of `--s3-profile` (as `swath list` takes them),
+`--s3-region`, `--anonymous` and `--endpoint-url`; the output's own are the `--output-*` options.
 
 ## What the dataset holds
 

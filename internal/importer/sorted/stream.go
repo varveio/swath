@@ -45,7 +45,8 @@ type Input[P any] interface {
 
 // Files are the files of a kind's stream path.
 type Files[P any] struct {
-	Names []string // what an error calls each
+	Names []string          // what an error calls each
+	From  *importer.Fetcher // copies them from a bucket; nil: they are local
 	// Open opens file i; a file is read again when its rows must be put in
 	// order, never twice at once.
 	Open func(ctx context.Context, i int) (Input[P], error)
@@ -230,13 +231,18 @@ func (s *stream[P]) names(files []int) string {
 }
 
 // encodeGroup merges files into a run, or, when their rows are found out of
-// order, sorts them in memory.
+// order, sorts them in memory. The files' copies are there until it returns.
 func (s *stream[P]) encodeGroup(ctx context.Context, files []int, encoders int) (*Run, error) {
 	n := int64(len(files))
 	if err := s.open.Acquire(ctx, n); err != nil {
 		return nil, context.Cause(ctx)
 	}
 	defer s.open.Release(n)
+	done, err := s.files.From.Fetch(ctx, files)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	r, err := s.encodeMerged(ctx, files, encoders)
 	var oe *importer.OrderError
 	if !errors.As(err, &oe) || oe.Repeat {

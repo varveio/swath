@@ -50,20 +50,21 @@ func TestIntegers(t *testing.T) {
 	}
 }
 
-// TestReadFooter: a column's range is that of all the row groups; it is not
+// TestReadFooters: a column's range is that of all the row groups; it is not
 // known of a column the file lacks.
-func TestReadFooter(t *testing.T) {
+func TestReadFooters(t *testing.T) {
 	type r struct {
 		Key string `parquet:"key"`
 	}
 	path := filepath.Join(t.TempDir(), "f.parquet")
-	if err := parquet.WriteFile(path, []r{{"m"}, {"n"}, {"a"}, {"c"}, {"x"}}, parquet.MaxRowsPerRowGroup(2)); err != nil {
+	if err := parquet.WriteFile(path, []r{{"m"}, {"x"}, {"a"}, {"c"}, {"n"}}, parquet.MaxRowsPerRowGroup(2)); err != nil {
 		t.Fatal(err)
 	}
-	if f, err := ReadFooter(path, "key"); err != nil || f != (Footer{Rows: 5, Min: "a", Max: "x", Known: true}) {
+	files := []importer.File{{Path: path}}
+	if f, err := ReadFooters(t.Context(), nil, files, "key"); err != nil || f[0] != (Footer{Rows: 5, Min: "a", Max: "x", Known: true}) {
 		t.Errorf("%+v, %v", f, err)
 	}
-	if f, err := ReadFooter(path, "name"); err != nil || f != (Footer{Rows: 5}) {
+	if f, err := ReadFooters(t.Context(), nil, files, "name"); err != nil || f[0] != (Footer{Rows: 5}) {
 		t.Errorf("no such column: %+v, %v", f, err)
 	}
 }

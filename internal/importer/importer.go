@@ -18,6 +18,7 @@ package importer
 import (
 	"errors"
 	"fmt"
+	"time"
 	"unicode/utf8"
 
 	"github.com/varveio/swath/internal/jsontime"
@@ -107,6 +108,15 @@ func SeedSplitters(cuts []source.Cut, n int) []string {
 type DuckDBInfo struct {
 	Path    string `json:"path"`
 	Version string `json:"version"`
+}
+
+// Convert sets the time since start as converting, but for what from took to
+// copy files before.
+func (t *Timings) Convert(start time.Time, from *Fetcher) {
+	if from != nil {
+		t.StageMs = from.StageMs
+	}
+	t.ConvertMs = time.Since(start).Milliseconds() - t.StageMs
 }
 
 // Timings are an import's phases, in milliseconds.

@@ -38,7 +38,6 @@ import (
 	"github.com/varveio/swath/internal/inventory"
 	"github.com/varveio/swath/internal/source/s3/client"
 	"github.com/varveio/swath/internal/source/s3/s3test"
-	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/s3/s3fake"
 	"github.com/varveio/swath/reader"
 	"github.com/varveio/swath/reader/listing"
@@ -1090,48 +1089,10 @@ func TestS3Endpoint(t *testing.T) {
 	}
 }
 
-// heldOpener holds each Open until release is closed, then fails it.
-type heldOpener struct {
-	objfile.Opener
-	opened  chan struct{}
-	release chan struct{}
-}
-
-func (h heldOpener) Open(context.Context, string) (objfile.Object, error) {
-	h.opened <- struct{}{}
-	<-h.release
-	return nil, errors.New("gone")
-}
-
-// TestStageBounded: staging runs at most its parallel files at once, and
-// as many goroutines, however many files the report lists.
-func TestStageBounded(t *testing.T) {
-	const files, parallel = 1000, 4
-	inv := &Inventory{Files: make([]File, files)}
-	for i := range inv.Files {
-		inv.Files[i].Key = fmt.Sprintf("inv/data/f%04d.csv.gz", i)
-	}
-	h := heldOpener{opened: make(chan struct{}, files), release: make(chan struct{})}
-	before := runtime.NumGoroutine()
-	done := make(chan error, 1)
-	go func() { done <- importer.Stage(context.Background(), "s3://inv", h, inv.Files, t.TempDir(), parallel) }()
-	for range parallel {
-		<-h.opened
-	}
-	n := runtime.NumGoroutine() - before
-	close(h.release)
-	if err := <-done; err == nil {
-		t.Fatal("staging succeeded; every Open failed")
-	}
-	if n > parallel+8 {
-		t.Fatalf("%d goroutines while %d files stage; want about %d", n, parallel, parallel)
-	}
-}
-
 // TestLocalNames: a data file's local name is its key's last element on
 // every platform: a key whose last element holds a Windows separator and
-// .. (S3 allows both) neither finds a file outside the manifest's
-// directory nor stages one outside the staging directory.
+// .. (S3 allows both) finds no file outside the manifest's directory
+// (TestFetch: nor is one copied outside the copies').
 func TestLocalNames(t *testing.T) {
 	base := t.TempDir()
 	dir := filepath.Join(base, "report")
@@ -1148,14 +1109,6 @@ func TestLocalNames(t *testing.T) {
 	}
 	if inv, _, err := load(context.Background(), dir, SourceOptions{}); err == nil {
 		t.Fatalf("load read %s for %s", inv.Files[0].Path, key)
-	}
-	staged := t.TempDir()
-	inv := &Inventory{Files: []File{{Key: key}}}
-	h := heldOpener{opened: make(chan struct{}, 1), release: make(chan struct{})}
-	close(h.release)
-	_ = importer.Stage(context.Background(), "s3://inv", h, inv.Files, staged, 1)
-	if filepath.Dir(inv.Files[0].Path) != staged {
-		t.Fatalf("%s stages to %s, outside %s", key, inv.Files[0].Path, staged)
 	}
 }
 
