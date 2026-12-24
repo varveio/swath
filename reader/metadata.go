@@ -87,8 +87,12 @@ type Metadata struct {
 	RefreshedRanges []RefreshedRange
 	// Origin is extensions.swath.origin, as written: what a dataset no
 	// listing made was converted from. Its members depend on its kind
-	// (OriginKind; docs/format/swath-metadata.md). Nil for a listing.
+	// (OriginKind; docs/format/swath-metadata.md). Nil for a listing, and when the member is null.
 	Origin json.RawMessage
+	// SourceTime is extensions.swath.source_time: the time the rows of a
+	// dataset no listing made describe, as its source states it. Nil for a
+	// listing, whose Coverage has its times, and when the time is unknown.
+	SourceTime *SourceTime
 	// InitialManifestSHA256 is extensions.swath.initial_manifest_sha256:
 	// the lowercase hex SHA-256 of the bytes of the dataset's manifest.json,
 	// the listing as first written, which every later snapshot carries
@@ -96,6 +100,36 @@ type Metadata struct {
 	// OpenSnapshot refuses when it has this or RefreshedRanges.
 	InitialManifestSHA256 *string
 }
+
+// SourceTime is the time a dataset no listing made describes. It is not
+// when Swath read anything, so it is never a listing's time.
+type SourceTime struct {
+	// Basis says who states At: SourceTimeReport, or a basis this reader
+	// does not know. Nil when the manifest does not say.
+	Basis *SourceTimeBasis `json:"basis"`
+	// At is the time stated; nil when the manifest does not state it, as
+	// for a source that gives no single time.
+	At *time.Time `json:"at"`
+}
+
+// SourceTimeBasis says who states a SourceTime. A reader takes a basis it
+// does not know for a stated time.
+type SourceTimeBasis string
+
+// SourceTimeReport is the basis of a time the store's own report states,
+// such as the creation time of an S3 Inventory report.
+const SourceTimeReport SourceTimeBasis = "report"
+
+// Consistency is what the source of a dataset no listing made promises of
+// its rows. A reader takes a value it does not know for
+// ConsistencyEventual.
+type Consistency string
+
+// ConsistencyEventual is the Coverage.Consistency of a report that its
+// store does not promise is current: it can lack recent writes and still
+// hold recently deleted objects, so a key's absence from it does not prove
+// that the object was absent at the report's time.
+const ConsistencyEventual Consistency = "eventual"
 
 // RefreshedRange is one key range of a dataset that a program listed
 // again: the keys from StartKey, included, to EndKey, excluded, compared
@@ -287,6 +321,13 @@ type Coverage struct {
 	ListingStartedAt  *time.Time `json:"listing_started_at"`
 	ListingFinishedAt *time.Time `json:"listing_finished_at"`
 
+	// Consistency is what the source of a dataset no listing made promises
+	// of its rows: ConsistencyEventual, or a value this reader does not
+	// know. Nil for a listing, and when it is unknown. Complete does not
+	// speak of it: a complete report can still lag. Take nil beside a
+	// Metadata.Origin for ConsistencyEventual.
+	Consistency *Consistency `json:"consistency,omitempty"`
+
 	// Unread are the places the listing could not read and went on past
 	// (coverage.unread), as a partial refreshed range records its own
 	// (RefreshedRange.Unread), directories on another device it did not
@@ -434,6 +475,7 @@ func ParseMetadata(m seekparquet.Metadata) (Metadata, error) {
 		RefreshedRanges       []RefreshedRange `json:"refreshed_ranges"`
 		InitialManifestSHA256 *string          `json:"initial_manifest_sha256"`
 		Origin                json.RawMessage  `json:"origin"`
+		SourceTime            *SourceTime      `json:"source_time"`
 	}
 	if err := json.Unmarshal(raw, &x); err != nil {
 		return Metadata{}, &SemanticError{Kind: KindMetadata, Err: err}
@@ -449,7 +491,10 @@ func ParseMetadata(m seekparquet.Metadata) (Metadata, error) {
 	out.Collected, out.Filesystem, out.WrittenBy = x.Collected, x.Filesystem, x.WrittenBy
 	out.RefreshedRanges, out.InitialManifestSHA256 = x.RefreshedRanges, x.InitialManifestSHA256
 	out.RootDirectory = x.RootDirectory
-	out.Origin = x.Origin
+	out.Origin, out.SourceTime = x.Origin, x.SourceTime
+	if string(out.Origin) == "null" { // a null member is a missing one: a listing's
+		out.Origin = nil
+	}
 	return out, nil
 }
 

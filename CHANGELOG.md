@@ -46,6 +46,14 @@ Notable changes per release. The human summary of the current release is in the
   listing the bucket: the current objects, or with `--all-versions` every version and delete marker, sorted by key,
   and, when it can, a `cuts.txt` that `swath list --seed-from` takes. The manifest records the report under `origin` and no
   listing time (#789).
+- A dataset `swath import s3-inventory` makes says what time it describes and how far to trust it:
+  `extensions.swath.source_time` (`basis` `report` and `at`, the report's creation time) and `coverage.consistency`
+  (`eventual`: the report can lack recent writes and deletes). `reader.Metadata.SourceTime` and `reader.Coverage.Consistency` read them. A listing's dataset
+  has neither, and readers that do not know them ignore them. A report whose `creationTimestamp` is negative or past
+  year 9999 is refused, and an inventory view (`reader/view`) no longer proves a key absent from an imported dataset (#872).
+  Outside the ranges a later refresh listed, such a dataset's `WalkSummary.Complete` and `TargetSummary.Complete` are now
+  false, even for a target that holds only present objects. The `s3-metadata` and `gcs-insights` kinds record neither
+  member yet; the view proves no key absent from their datasets either.
 - `swath import s3-metadata` (experimental) converts a bucket's AWS S3 Metadata live inventory table into the Swath
   dataset a listing of the bucket would write, without listing the bucket: the current objects, or with
   `--all-versions` every version and delete marker. SOURCE is `s3://BUCKET` or a local copy of the table's directory.
