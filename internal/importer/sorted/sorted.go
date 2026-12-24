@@ -121,6 +121,15 @@ func Place(runs []*Run) ([]dataset.Part, error) {
 	return parts, nil
 }
 
+// Rows is how many rows parts hold.
+func Rows(parts []dataset.Part) int64 {
+	var n int64
+	for _, p := range parts {
+		n += p.Rows
+	}
+	return n
+}
+
 // Encoder encodes sorted inputs into runs. Its methods may be called at
 // once.
 type Encoder[P any] struct {
@@ -214,11 +223,7 @@ func (k *sink[P]) close() (*Run, error) {
 		return nil, err
 	}
 	k.cancel(nil)
-	var written int64
-	for _, p := range parts {
-		written += p.Rows
-	}
-	if written != k.rows {
+	if written := Rows(parts); written != k.rows {
 		_ = os.RemoveAll(k.dir)
 		return nil, &dataset.InvariantError{Reason: fmt.Sprintf("a run of %d rows has %d in its parts", k.rows, written)}
 	}

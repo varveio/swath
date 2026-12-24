@@ -383,12 +383,12 @@ func TestRefused(t *testing.T) {
 	survey := bigquerytest.Survey(snapshot, 10, 5, 3, 2)
 	all := Options{AllVersions: true}
 	for name, c := range map[string]struct {
-		set     func(*bigquerytest.Server)
-		opt     Options
-		is      error
-		want    string
-		early   bool
-		emitted int64 // counted, of the pages before the failure
+		set   func(*bigquerytest.Server)
+		opt   Options
+		is    error
+		want  string
+		early bool
+		read  int64 // of the pages before the failure
 	}{
 		"no right to query at all": {set: refuse("query", "survey", 0, bigquerytest.AccessDenied), want: "the survey query: BigQuery 403 accessDenied", early: true},
 		"BigQuery not serving":     {set: refuse("query", "survey", 0, bigquerytest.Unavailable), want: "the survey query: after 3 attempts: BigQuery 503", early: true},
@@ -412,7 +412,7 @@ func TestRefused(t *testing.T) {
 		"no generation":         {set: rows(object("z", 1, bigquerytest.Row{"generation": nil})), is: importer.ErrMalformed, want: `object "z": no generation`},
 		"no size":               {set: rows(object("z", 1, bigquerytest.Row{"size": nil})), is: importer.ErrMalformed, want: `object "z": no size`},
 		"size below nothing":    {set: rows(object("z", 1, bigquerytest.Row{"size": int64(-1)})), is: importer.ErrMalformed, want: `object "z": size -1`},
-		"later in a page":       {set: rows(object("a", 1, nil), object("b", 2, nil), object("c", 3, nil), object("z", 4, bigquerytest.Row{"size": nil})), is: importer.ErrMalformed, want: `object "z": no size`, emitted: 2},
+		"later in a page":       {set: rows(object("a", 1, nil), object("b", 2, nil), object("c", 3, nil), object("z", 4, bigquerytest.Row{"size": nil})), is: importer.ErrMalformed, want: `object "z": no size`, read: 2},
 		"name too long":         {set: rows(object(strings.Repeat("z", 1025), 1, nil)), is: importer.ErrMalformed, want: "1025 bytes"},
 		"another bucket's row":  {set: rows(object("z", 1, bigquerytest.Row{"bucket": "media"})), is: importer.ErrMalformed, want: `of bucket "media", not "logs"`},
 		"names out of order":    {set: rows(object("b", 1, nil), object("c", 2, nil), object("a", 3, nil)), is: importer.ErrMalformed, want: "sorts before the previous key"}, // over a page's end
@@ -427,7 +427,7 @@ func TestRefused(t *testing.T) {
 		}, is: errResources, want: "BigQuery could not sort", early: true},
 		"result too large":  {set: refuse("query", "objects", 0, &bigquerytest.Refusal{Status: 403, Reason: "responseTooLarge", Message: "Response too large to return."}), is: errTooLarge, want: "with --staging gs://BUCKET/PREFIX", early: true},
 		"no right to query": {set: refuse("query", "objects", 0, bigquerytest.AccessDenied), want: "--billing-project", early: true},
-		"a page refused":    {set: refuse("getQueryResults", "objects", 4, bigquerytest.AccessDenied), want: "the rows from 4 on of job job_1: BigQuery 403 accessDenied", emitted: 4},
+		"a page refused":    {set: refuse("getQueryResults", "objects", 4, bigquerytest.AccessDenied), want: "the rows from 4 on of job job_1: BigQuery 403 accessDenied", read: 4},
 		"a page not served": {set: refuse("getQueryResults", "objects", 2, bigquerytest.Unavailable), want: "the rows from 2 on of job job_1: after 3 attempts: BigQuery 503 backendError"},
 		"too few bytes":     {opt: Options{MaxBytesBilled: 5 << 20}, is: errBytesBilled, want: "--max-bytes-billed", early: true},
 		"bytes for one query": {opt: Options{MaxBytesBilled: 15 << 20}, is: errBytesBilled,
@@ -458,8 +458,8 @@ func TestRefused(t *testing.T) {
 			if rep.Rows != 0 || rep.Bucket != "logs" {
 				t.Errorf("report %+v", rep)
 			}
-			if c.emitted > 0 && rep.Counts.RowsEmitted != c.emitted {
-				t.Errorf("%d rows emitted, want %d", rep.Counts.RowsEmitted, c.emitted)
+			if n := rep.Counts; c.read > 0 && n.RowsRead != c.read || n.RowsEmitted != 0 {
+				t.Errorf("%d rows read, want %d; %d emitted", n.RowsRead, c.read, n.RowsEmitted)
 			}
 		})
 	}

@@ -296,7 +296,8 @@ func (im *job) produce(ctx context.Context, out importer.Output, scratch string)
 		if err != nil {
 			return nil, dataset.Meta{}, err
 		}
-		if n := im.rep.Counts.RowsEmitted; n != im.want {
+		n := sorted.Rows(parts)
+		if im.rep.Counts.RowsEmitted = n; n != im.want {
 			return nil, dataset.Meta{}, &dataset.InvariantError{Reason: fmt.Sprintf("%d rows of the snapshot, %d emitted", im.want, n)}
 		}
 	}
@@ -306,14 +307,7 @@ func (im *job) produce(ctx context.Context, out importer.Output, scratch string)
 
 // convert streams the query's rows into parts.
 func (im *job) convert(ctx context.Context, enc *sorted.Encoder[Object]) ([]dataset.Part, error) {
-	n := &im.rep.Counts
-	defer func() { n.RowsRead = im.rows.rep.RowsRead }()
-	enc.Order = func(emit func([]Row) error) sorted.Order[Object] {
-		return gcsobject.Checked(func(rows []Row) error {
-			n.RowsEmitted += int64(len(rows))
-			return emit(rows)
-		})
-	}
+	defer func() { im.rep.Counts.RowsRead = im.rows.rep.RowsRead }()
 	rows := newPages(ctx, im.rows, selected(im.opt.AllVersions), im.opt.Bucket)
 	defer rows.close()
 	run, err := enc.Encode(ctx, rows, im.opt.Workers)

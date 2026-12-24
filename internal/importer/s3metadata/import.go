@@ -217,11 +217,8 @@ func (im *job) from() string {
 func (im *job) produce(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, dataset.Meta, error) {
 	var parts []dataset.Part
 	if im.pinned != nil { // else an empty table, an empty dataset
-		runs, err := im.convert(ctx, out, scratch)
-		if err != nil {
-			return nil, dataset.Meta{}, err
-		}
-		if parts, err = sorted.Place(runs); err != nil {
+		var err error
+		if parts, err = im.convert(ctx, out, scratch); err != nil {
 			return nil, dataset.Meta{}, err
 		}
 	}
@@ -230,8 +227,8 @@ func (im *job) produce(ctx context.Context, out importer.Output, scratch string)
 }
 
 // convert sorts the snapshot's rows by range and reduces them to the
-// dataset's.
-func (im *job) convert(ctx context.Context, out importer.Output, scratch string) ([]*sorted.Run, error) {
+// dataset's, as its parts.
+func (im *job) convert(ctx context.Context, out importer.Output, scratch string) ([]dataset.Part, error) {
 	t := time.Now()
 	defer func() { im.rep.Timings.ConvertMs = time.Since(t).Milliseconds() }()
 	im.duck.Temp = filepath.Join(scratch, "duckdb")
@@ -260,13 +257,11 @@ func (im *job) convert(ctx context.Context, out importer.Output, scratch string)
 	if err != nil {
 		return nil, err
 	}
-	var written int64
-	for _, r := range runs {
-		for _, p := range r.Parts {
-			written += p.Rows
-		}
+	parts, err := sorted.Place(runs)
+	if err != nil {
+		return nil, err
 	}
-	return runs, im.rep.Counts.check(im.opt.AllVersions, st.RowsRead, written)
+	return parts, im.rep.Counts.check(im.opt.AllVersions, st.RowsRead, sorted.Rows(parts))
 }
 
 // meta is the manifest's description of the dataset: the bucket (or the

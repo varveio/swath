@@ -160,7 +160,6 @@ func (im *job) convertExport(ctx context.Context, enc *sorted.Encoder[Object], s
 	}
 	im.rep.Conversion = &sorted.Conversion{}
 	rows := gcsobject.Reader{Bucket: im.opt.Bucket, Fields: selected(im.opt.AllVersions)[1:], Prefix: im.opt.Prefix, Versions: im.opt.AllVersions}
-	parts, kept, _, err := rows.Convert(ctx, enc, sorted.ModeAuto, files, im.rep.Conversion)
-	n.RowsEmitted = kept
+	parts, _, _, err := rows.Convert(ctx, enc, sorted.ModeAuto, files, im.rep.Conversion)
 	return parts, err
 }

@@ -54,11 +54,7 @@ func (r *Reader) Convert(ctx context.Context, enc *sorted.Encoder[Object], mode 
 		kept += counts[i].kept.Load()
 		noncurrent += counts[i].noncurrent.Load()
 	}
-	var written int64
-	for _, p := range parts {
-		written += p.Rows
-	}
-	if written != kept {
+	if written := sorted.Rows(parts); written != kept {
 		err = &dataset.InvariantError{Reason: fmt.Sprintf("%d rows to import, %d written", kept, written)}
 	}
 	return parts, kept, noncurrent, err
