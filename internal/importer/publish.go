@@ -243,6 +243,9 @@ func toDir(ctx context.Context, d Destination, schemaID string, produce Produce)
 	}
 	t := time.Now()
 	cuts, cutsErr := inventory.CutsFile(ctx, nil, parts) // while the parts are where they say
+	if err := context.Cause(ctx); err != nil {           // cancelled: no part is moved
+		return pub, err
+	}
 	commit := func(install func() error) error {
 		if err := lock.Verify(); err != nil {
 			return err
