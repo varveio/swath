@@ -45,14 +45,12 @@ type Input[P any] interface {
 
 // Files are the files of a kind's stream path.
 type Files[P any] struct {
-	Names []string          // what an error calls each
+	Files []importer.File
 	From  *importer.Fetcher // copies them from a bucket; nil: they are local
 	// Open opens file i; a file is read again when its rows must be put in
 	// order, never twice at once.
-	Open func(ctx context.Context, i int) (Input[P], error)
-	// Span is a range that holds file i's keys, false when it is not known;
-	// nil: no file's is.
-	Span    func(i int) (lo, hi string, ok bool)
+	Open    func(ctx context.Context, i int) (Input[P], error)
+	Footers []Footer // of each, for its keys; nil: not read
 	Workers int
 	Log     func(string) // nil: none
 }
@@ -67,7 +65,7 @@ type StreamStats struct {
 	SortedInMemory int `json:"sorted_in_memory"`
 	Clusters       int `json:"clusters_merged"`
 	MergedRuns     int `json:"runs_merged"`
-	// FooterOverlaps is the files whose key statistics (Files.Span) overlap
+	// FooterOverlaps is the files whose key statistics (Files.Footers) overlap
 	// another's, read before any row; -1 when they are not known.
 	FooterOverlaps int `json:"footer_overlaps"`
 }
@@ -85,14 +83,14 @@ type stream[P any] struct {
 // when it fails: the range path then sorts in the same work directory.
 func (e *Encoder[P]) byStream(ctx context.Context, files Files[P]) (runs []*Run, st *StreamStats, err error) {
 	s := &stream[P]{Encoder: e, files: files, open: semaphore.NewWeighted(maxMerge), reads: semaphore.NewWeighted(int64(files.Workers))}
-	st = &StreamStats{Files: len(files.Names), FooterOverlaps: -1}
+	st = &StreamStats{Files: len(files.Files), FooterOverlaps: -1}
 	defer func() {
 		if err != nil {
 			remove(runs)
 			runs = nil
 		}
 	}()
-	groups, err := s.plan(ctx, st)
+	groups, err := s.plan(st)
 	if err != nil {
 		return nil, st, err
 	}
@@ -139,24 +137,20 @@ func (e *Encoder[P]) byStream(ctx context.Context, files Files[P]) (runs []*Run,
 
 // plan is the files in the groups they are first read in: those whose spans
 // overlap together, and any other alone.
-func (s *stream[P]) plan(ctx context.Context, st *StreamStats) ([][]int, error) {
-	groups := make([][]int, len(s.files.Names))
+func (s *stream[P]) plan(st *StreamStats) ([][]int, error) {
+	groups := make([][]int, len(s.files.Files))
 	for i := range groups {
 		groups[i] = []int{i}
 	}
-	if s.files.Span == nil {
+	if s.files.Footers == nil {
 		return groups, nil
 	}
 	spans := make([]*Run, len(groups))
-	for i := range spans {
-		if ctx.Err() != nil {
-			return nil, context.Cause(ctx)
-		}
-		lo, hi, ok := s.files.Span(i)
-		if !ok {
+	for i, f := range s.files.Footers {
+		if !f.Known {
 			return groups, nil
 		}
-		spans[i] = &Run{Min: lo, Max: hi, files: groups[i]}
+		spans[i] = &Run{Min: f.Min, Max: f.Max, files: groups[i]}
 	}
 	SortByKey(spans)
 	clusters := overlapping(spans)
@@ -223,7 +217,7 @@ func (s *stream[P]) encode(ctx context.Context, groups [][]int) ([]*Run, error) 
 
 // names is what an error calls files.
 func (s *stream[P]) names(files []int) string {
-	name := s.files.Names[files[0]]
+	name := s.files.Files[files[0]].Key
 	if len(files) > 1 {
 		name += fmt.Sprintf(" and %d files merged with it", len(files)-1)
 	}

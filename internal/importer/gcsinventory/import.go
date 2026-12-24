@@ -160,17 +160,15 @@ func (im *job) produce(ctx context.Context, out importer.Output, scratch string)
 	enc := &sorted.Encoder[Object]{Out: out, Schema: sch, PartSize: im.opt.PartSize, Order: gcsobject.Checked}
 	counts := make([]tally, len(inv.shards)) // of each shard's last reading
 	files := sorted.Files[Object]{
-		From: from,
+		Files: inv.shards,
+		From:  from,
 		Open: func(_ context.Context, i int) (sorted.Input[Object], error) {
 			counts[i] = tally{}
 			return im.open(inv.shards[i].Path, "name", &counts[i])
 		},
-		Span:    func(i int) (lo, hi string, ok bool) { return footers[i].Min, footers[i].Max, footers[i].Known },
+		Footers: footers,
 		Workers: im.opt.Workers,
 		Log:     im.opt.Log,
-	}
-	for _, f := range inv.shards {
-		files.Names = append(files.Names, f.Key)
 	}
 	parts, err := enc.Convert(ctx, cmp.Or(im.opt.mode, sorted.ModeAuto), files, func(ctx context.Context) (sorted.Source[Object], error) {
 		counts = make([]tally, 1) // of the rows sorted, in place of the shards'

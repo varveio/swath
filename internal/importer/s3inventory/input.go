@@ -17,19 +17,12 @@ import (
 )
 
 // files are the inventory's files, as the stream path reads them.
-func (im *job) files(ctx context.Context, from *importer.Fetcher) (sorted.Files[Object], error) {
-	fs := sorted.Files[Object]{From: from, Open: im.openInput, Workers: im.opt.Workers, Log: im.opt.Log}
-	for _, f := range im.inv.Files {
-		fs.Names = append(fs.Names, f.Key)
-	}
+func (im *job) files(ctx context.Context, from *importer.Fetcher) (fs sorted.Files[Object], err error) {
+	fs = sorted.Files[Object]{Files: im.inv.Files, From: from, Open: im.openInput, Workers: im.opt.Workers, Log: im.opt.Log}
 	if im.inv.Format == FormatParquet && im.opt.Mode != sorted.ModeRange {
-		footers, err := sorted.ReadFooters(ctx, from, im.inv.Files, "key")
-		if err != nil {
-			return fs, err
-		}
-		fs.Span = func(i int) (lo, hi string, ok bool) { return footers[i].Min, footers[i].Max, footers[i].Known }
+		fs.Footers, err = sorted.ReadFooters(ctx, from, im.inv.Files, "key")
 	}
-	return fs, nil
+	return fs, err
 }
 
 // openInput opens input file i: CSV and Parquet natively, ORC through
