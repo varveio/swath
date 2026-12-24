@@ -2,7 +2,7 @@
 # Copyright 2026 Varve Systems Ltd
 # SPDX-License-Identifier: Apache-2.0
 #
-# The DuckDB of the swath image: the command line and every extension `swath import` loads.
+# The DuckDB of the swath-import image: the command line and every extension `swath import` loads.
 #
 #   fetch-duckdb.sh amd64|arm64 <new-directory>
 #
@@ -10,8 +10,7 @@
 # where DuckDB looks extensions up. Each download must match its SHA-256 below before it is
 # unpacked, and nothing downloaded is run: it may be for the other architecture.
 #
-# The Dockerfile's `duckdb` stage runs it. To raise DuckDB, change the version and every pin here with
-# the version ci.yml, release.yml and acceptance.yml install. DuckDB serves an extension at an
+# The Dockerfile's `duckdb` stage runs it. To raise DuckDB, see RELEASING.md. DuckDB serves an extension at an
 # address without the extension's own version, so a rebuilt one fails its check until its pin is raised.
 set -euo pipefail
 

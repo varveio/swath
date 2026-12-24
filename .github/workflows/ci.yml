@@ -468,9 +468,10 @@ jobs:
       # The Go images, built as release.yml builds them but compiled here rather than promoted
       # from release archives: both architectures of each target (no push), then the
       # builder-native ones loaded for the smokes. No QEMU: the build stage cross-compiles and
-      # neither runtime stage has a RUN, so the arm64 builds here also guard against a runtime
-      # stage that would need emulation. The two targets share the build stage, so the second
-      # build reuses the first's layers from the builder and only the first writes the cache.
+      # no runtime stage has a RUN, so the arm64 builds here also guard against a runtime
+      # stage that would need emulation. The targets share the build stage, so the later
+      # builds reuse the first's layers from the builder and only the first writes the cache. The
+      # import image's DuckDB is in no cache: every run downloads it and checks its pins.
       - name: Set up Docker Buildx
         if: needs.changes.outputs.images == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
@@ -503,6 +504,18 @@ jobs:
           build-args: SWATH_REVISION=${{ github.sha }}
           cache-from: type=gha,scope=swath-go
 
+      - name: Build Go import image (both architectures, no push)
+        if: needs.changes.outputs.images == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          target: swath-import
+          platforms: linux/amd64,linux/arm64
+          push: false
+          build-args: SWATH_REVISION=${{ github.sha }}
+          cache-from: type=gha,scope=swath-go
+
       - name: Build Go lister image (builder-native arch) + load for smoke
         if: needs.changes.outputs.images == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
@@ -527,15 +540,26 @@ jobs:
           build-args: SWATH_REVISION=${{ github.sha }}
           cache-from: type=gha,scope=swath-go
 
-      # The lister smoke reads the dataset back with DuckDB, checksum-verified before it runs.
+      - name: Build Go import image (builder-native arch) + load for smoke
+        if: needs.changes.outputs.images == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          target: swath-import
+          load: true
+          tags: swath-import-go:ci
+          build-args: SWATH_REVISION=${{ github.sha }}
+          cache-from: type=gha,scope=swath-go
+
+      # The lister and import smokes read datasets back with DuckDB, checksum-verified before it runs.
       - name: Install DuckDB CLI
         if: needs.changes.outputs.images == 'true'
         run: *install-duckdb
 
       # Three smokes on data written here, so they need no network and no recording.
       # The lister image runs the release's smoke script against a fake bucket (bench/s3fake):
-      # list into a dataset, read it back with DuckDB, resume it as a no-op, then import the
-      # repository's S3 Metadata table with the image's own DuckDB. The listed dataset is
+      # list into a dataset, read it back with DuckDB, resume it as a no-op. Its dataset is
       # sorted, so the replay server opens it as it is. The unsorted capture from
       # bench/replay/capture is refused as not servable sorted, so the replay smoke's fallback
       # sorts it with the image's own sort-fixture first; the step requires that the fallback ran.
@@ -543,7 +567,7 @@ jobs:
         if: needs.changes.outputs.images == 'true'
         run: |
           set -euo pipefail
-          for image in swath-go:ci swath-replay-go:ci; do
+          for image in swath-go:ci swath-replay-go:ci swath-import-go:ci; do
             docker run --rm "$image" --version | tee /dev/stderr | grep -q "$GITHUB_SHA"
           done
           smoke="$RUNNER_TEMP/image-smoke"
@@ -561,6 +585,10 @@ jobs:
           ./scripts/ci/smoke-replay-container.sh swath-replay-go:ci "$smoke/capture" sorted 2>&1 |
             tee "$smoke/capture-smoke.log"
           grep -q "sorting it with the image's sort-fixture" "$smoke/capture-smoke.log"
+
+      - name: Smoke — Go import image loads its DuckDB extensions and imports an S3 Metadata table
+        if: needs.changes.outputs.images == 'true'
+        run: ./scripts/ci/smoke-import-image.sh swath-import-go:ci "$RUNNER_TEMP/import-smoke"
 
       - name: Trim the Go build cache and save it on main
         uses: ./.github/actions/save-go-cache
