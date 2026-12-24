@@ -22,6 +22,9 @@ type merge[P any] struct {
 }
 
 func (m *merge[P]) Read() ([]schema.Row[P], error) {
+	if len(m.in) == 1 {
+		return m.in[0].Read()
+	}
 	if !m.open {
 		m.open = true
 		for i, rd := range m.in {

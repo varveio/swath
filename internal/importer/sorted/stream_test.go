@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -33,11 +32,12 @@ var fromSchema = schema.Schema[from]{
 }
 
 // input is a file of the keys given, a batch each; "" is a batch of which
-// no row is kept, "!" a failure to read.
+// no row is kept, "!" a failure to read, and "@" to close.
 type input struct {
 	file int
 	keys []string
 	open *atomic.Int64
+	fail error // of Close
 }
 
 var errRead = errors.New("the disk is on fire")
@@ -52,18 +52,22 @@ func (in *input) Read() ([]row, error) {
 		return nil, nil
 	case "!":
 		return nil, errRead
+	case "@":
+		in.fail = errRead
+		return nil, nil
 	}
 	return []row{{Key: k, Data: from(in.file)}}, nil
 }
 
-func (in *input) Close() error { in.open.Add(-1); return nil }
+func (in *input) Close() error { in.open.Add(-1); return in.fail }
 
 // TestStream: files are put in order whatever their spans say of them, each
 // repair counted; what cannot be leaves no run, and no file open.
 func TestStream(t *testing.T) {
 	many := make([]string, maxMerge+1)
+	wide := make([]string, len(many))
 	for i := range many {
-		many[i] = fmt.Sprintf("a%03d z%03d", i, i)
+		many[i], wide[i] = fmt.Sprintf("a%03d z%03d", i, i), "az"
 	}
 	const unread = -1
 	for name, c := range map[string]struct {
@@ -83,15 +87,22 @@ func TestStream(t *testing.T) {
 		"one of several, unsorted":  {files: []string{"a e", "d b", "c f"}, spans: []string{"ae", "bd", "cf"}, want: "a:0 b:1 c:2 d:1 e:0 f:2", stats: StreamStats{Files: 3, Runs: 1, SortedInMemory: 1, Clusters: 1, MergedRuns: 3, FooterOverlaps: 3}},
 		"two not sorted, not known": {files: []string{"e a", "d b", "c f"}, want: "a:0 b:1 c:2 d:1 e:0 f:2", stats: StreamStats{Files: 3, Runs: 1, SortedInMemory: 2, Clusters: 1, MergedRuns: 3, FooterOverlaps: unread}},
 		"too many":                  {files: many, err: "103 files overlap one another (at most 102 are merged)"},
+		"too many, known":           {files: many, spans: wide, err: "statistics show 103 files overlapping", stats: StreamStats{Files: 103, FooterOverlaps: 103}},
+		"all not sorted":            {files: []string{"b a", "d c", "f e", "h g"}, spans: []string{"ah", "ah", "ah", "ah"}, want: "a:0 b:0 c:1 d:1 e:2 f:2 g:3 h:3", stats: StreamStats{Files: 4, Runs: 1, SortedInMemory: 4, Clusters: 1, MergedRuns: 4, FooterOverlaps: 4}},
+		"a failure to close":        {files: []string{"a @"}, err: "f0: the disk is on fire"},
 		"a failure":                 {files: []string{"a c", "b !", "d"}, spans: []string{"ac", "bb", "dd"}, err: "f0 and 1 files merged with it: the disk is on fire"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var open atomic.Int64
+			times := make([]atomic.Int64, len(c.files))
 			files := Files[from]{Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
 				if open.Add(1) > maxMerge {
 					t.Error("too many files open")
 				}
-				return &input{i, strings.Split(c.files[i], " "), &open}, nil
+				if times[i].Add(1) > 3 { // once, for the others' order, and in order
+					t.Errorf("file %d read %d times", i, times[i].Load())
+				}
+				return &input{file: i, keys: strings.Split(c.files[i], " "), open: &open}, nil
 			}}
 			for i := range c.files {
 				files.Names = append(files.Names, fmt.Sprintf("f%d", i))
@@ -107,8 +118,11 @@ func TestStream(t *testing.T) {
 				t.Errorf("%d files left open", n)
 			}
 			if c.err != "" {
+				if c.stats != (StreamStats{}) && *st != c.stats {
+					t.Errorf("%+v, want %+v", *st, c.stats)
+				}
 				var fb *importer.FallbackError
-				if err == nil || !strings.Contains(err.Error(), c.err) || errors.As(err, &fb) != (name == "too many") {
+				if err == nil || !strings.Contains(err.Error(), c.err) || errors.As(err, &fb) != strings.HasPrefix(name, "too many") {
 					t.Errorf("%v, want %q", err, c.err)
 				}
 				if left, err := os.ReadDir(e.Work); err != nil || len(left) != 0 {
@@ -169,45 +183,39 @@ func readRuns(t *testing.T, runs []*Run) string {
 	return strings.Join(out, " | ")
 }
 
-// TestStreamCanceled: a conversion stops with its cause, however its files
-// are read, and closes them.
+// TestStreamCanceled: a conversion stops with its cause before it reads on,
+// also while no row is kept, and closes its files.
 func TestStreamCanceled(t *testing.T) {
-	cause := errors.New("stop")
-	ctx, cancel := context.WithCancelCause(context.Background())
-	var open atomic.Int64
-	files := Files[from]{Names: []string{"f0", "f1"}, Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
-		open.Add(1)
-		cancel(cause)
-		return &input{i, slices.Repeat([]string{""}, 1<<20), &open}, nil
-	}, Span: func(int) (lo, hi string, ok bool) { return "a", "b", true }}
-	e := &Encoder[from]{Work: t.TempDir(), Schema: &fromSchema, PartSize: 1 << 20, Order: func(emit func([]row) error) Order[from] {
-		return Order[from]{Add: emit, Flush: func() error { return nil }}
-	}}
-	if _, _, err := e.byStream(ctx, files); !errors.Is(err, cause) || open.Load() != 0 {
-		t.Errorf("%v, %d files open; want %v", err, open.Load(), cause)
+	for n := 1; n <= 2; n++ {
+		cause := errors.New("stop")
+		ctx, cancel := context.WithCancelCause(context.Background())
+		var open, reads atomic.Int64
+		files := Files[from]{Names: []string{"f0", "f1"}[:n], Workers: 2, Open: func(context.Context, int) (Input[from], error) {
+			open.Add(1)
+			return &canceling{input{open: &open}, cancel, cause, &reads}, nil
+		}, Span: func(int) (lo, hi string, ok bool) { return "a", "b", true }}
+		e := &Encoder[from]{Work: t.TempDir(), Schema: &fromSchema, PartSize: 1 << 20, Order: func(emit func([]row) error) Order[from] {
+			return Order[from]{Add: emit, Flush: func() error { return nil }}
+		}}
+		if _, _, err := e.byStream(ctx, files); !errors.Is(err, cause) || open.Load() != 0 || reads.Load() > int64(4*n) {
+			t.Errorf("%d files: %v, %d open, read %d times; want %v", n, err, open.Load(), reads.Load(), cause)
+		}
 	}
 }
 
-// TestOverlapping: runs sorted by first key group where one starts at or
-// before the furthest last key before it (touching included, a long run
-// holding later ones in its group); a run alone is no group.
-func TestOverlapping(t *testing.T) {
-	for _, c := range []struct {
-		runs []string // a first and a last key each
-		want [][]int
-	}{
-		{nil, nil},
-		{[]string{"ab", "cd"}, nil},
-		{[]string{"ac", "cd"}, [][]int{{0, 1}}},                // touching: they share c
-		{[]string{"ay", "bc", "de", "zz"}, [][]int{{0, 1, 2}}}, // a's y holds the group open
-		{[]string{"ab", "ac", "de", "ef"}, [][]int{{0, 1}, {2, 3}}},
-	} {
-		var runs []*Run
-		for _, r := range c.runs {
-			runs = append(runs, &Run{Min: r[:1], Max: r[1:]})
-		}
-		if got := overlapping(runs); fmt.Sprint(got) != fmt.Sprint(c.want) {
-			t.Errorf("%v: %v, want %v", c.runs, got, c.want)
-		}
+// canceling is an endless file without a row to keep, whose first Read
+// cancels the conversion.
+type canceling struct {
+	input
+	cancel context.CancelCauseFunc
+	cause  error
+	reads  *atomic.Int64
+}
+
+func (c *canceling) Read() ([]row, error) {
+	c.cancel(c.cause)
+	if c.reads.Add(1) > 1000 {
+		return nil, errRead
 	}
+	return nil, nil
 }

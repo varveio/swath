@@ -28,11 +28,12 @@ type entry struct {
 // tally counts the rows read of --prefix's names.
 type tally struct{ kept, noncurrent atomic.Int64 }
 
-// open opens a file of the report's rows, counted in n: a shard, or one
-// duckdb sorted, which has the names in a column named key.
-func (im *job) open(path string, n *tally) (sorted.File[Object], error) {
+// open opens a file of the report's rows, counted in n, with the names in
+// column key: a shard, or one duckdb sorted. A file without a column of a
+// field the manifest declares is refused, not read as nulls.
+func (im *job) open(path, key string, n *tally) (sorted.File[Object], error) {
 	fields := im.inv.fields
-	var deleted, must uint64
+	var deleted, must, columns uint64
 	for i, f := range fields {
 		switch {
 		case f.Name == gcsobject.TimeDeleted:
@@ -41,24 +42,26 @@ func (im *job) open(path string, n *tally) (sorted.File[Object], error) {
 			must |= 1 << i
 		}
 	}
-	return sorted.OpenParquet(path, func(leaf parquet.LeafColumn) (sorted.Setter[entry], error) {
-		name := leaf.Path[0]
-		switch name {
-		case "bucket":
+	rd, err := sorted.OpenParquet(path, func(leaf parquet.LeafColumn) (sorted.Setter[entry], error) {
+		if leaf.Path[0] == "bucket" {
 			_, err := sorted.Int64s(leaf.Node.Type(), sorted.Text, false)
 			return func(e *entry, v parquet.Value, _ *sorted.Arena) error { e.bucket = v.ByteArray(); return nil }, err
-		case "key":
-			name = "name"
 		}
-		i := slices.IndexFunc(fields, func(f gcsobject.Field) bool { return f.Name == name })
+		i := slices.IndexFunc(fields, func(f gcsobject.Field) bool {
+			return leaf.Path[0] == f.Name && f.Name != "name" || leaf.Path[0] == key && f.Name == "name"
+		})
 		if i < 0 {
 			return nil, nil
 		}
+		columns |= 1 << i
 		return setter(fields[i], 1<<i, leaf.Node.Type())
 	}, func(e *entry) (*Row, error) {
 		o := &e.row
 		refuse := func(format string, a ...any) error {
 			return fmt.Errorf("%w: object %.64q: "+format, append([]any{importer.ErrMalformed, o.Key}, a...)...)
+		}
+		if o.Key != "" && !strings.HasPrefix(o.Key, im.opt.Prefix) { // as source selects
+			return nil, nil
 		}
 		if err := importer.CheckKey(o.Key); err != nil {
 			return nil, err
@@ -67,19 +70,25 @@ func (im *job) open(path string, n *tally) (sorted.File[Object], error) {
 		switch {
 		case string(e.bucket) != im.inv.bucket:
 			return nil, refuse("of bucket %q, not the report's, %q", e.bucket, im.inv.bucket)
-		case !strings.HasPrefix(o.Key, im.opt.Prefix):
-			return nil, nil
 		case e.has&deleted != 0:
 			n.noncurrent.Add(1)
 			return nil, nil
 		case lacks != 0:
 			return nil, refuse("no %s", fields[bits.TrailingZeros64(lacks)].Name)
-		case o.Data.Size < 0: // or past int64
+		case o.Data.Size < 0:
 			return nil, refuse("size %d", o.Data.Size)
 		}
 		n.kept.Add(1)
 		return o, nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	if i := bits.TrailingZeros64(^columns); i < len(fields) {
+		_ = rd.Close()
+		return nil, fmt.Errorf("%s: no %s column, which the manifest declares", path, fields[i].Name)
+	}
+	return rd, nil
 }
 
 // setter sets f, and bit in entry.has, from a column of type t.

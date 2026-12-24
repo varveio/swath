@@ -6,6 +6,7 @@ package sorted
 import (
 	"errors"
 	"math"
+	"path/filepath"
 	"testing"
 
 	"github.com/parquet-go/parquet-go"
@@ -13,6 +14,51 @@ import (
 
 	"github.com/varveio/swath/internal/importer"
 )
+
+// TestIntegers: an unsigned integer is read as one, and refused past int64.
+func TestIntegers(t *testing.T) {
+	for _, c := range []struct {
+		node parquet.Node
+		v    parquet.Value
+		want int64
+		ok   bool
+	}{
+		{parquet.Uint(32), parquet.ValueOf(uint32(3_000_000_000)), 3_000_000_000, true},
+		{parquet.Int(32), parquet.ValueOf(int32(-3)), -3, true},
+		{parquet.Uint(64), parquet.ValueOf(uint64(math.MaxInt64)), math.MaxInt64, true},
+		{parquet.Uint(64), parquet.ValueOf(uint64(1 << 63)), 0, false},
+		{parquet.Int(64), parquet.ValueOf(int64(-3)), -3, true},
+	} {
+		num, err := Int64s(c.node.Type(), Int, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := num(c.v); got != c.want || (err == nil) != c.ok {
+			t.Errorf("%s %v: %d, %v; want %d", c.node.Type(), c.v, got, err, c.want)
+		}
+	}
+	if _, err := Int64s(parquet.String().Type(), Int, false); err == nil {
+		t.Error("a string read as an integer")
+	}
+}
+
+// TestReadFooter: a column's range is that of all the row groups; it is not
+// known of a column the file lacks.
+func TestReadFooter(t *testing.T) {
+	type r struct {
+		Key string `parquet:"key"`
+	}
+	path := filepath.Join(t.TempDir(), "f.parquet")
+	if err := parquet.WriteFile(path, []r{{"m"}, {"n"}, {"a"}, {"c"}, {"x"}}, parquet.MaxRowsPerRowGroup(2)); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := ReadFooter(path, "key"); err != nil || f != (Footer{Rows: 5, Min: "a", Max: "x", Known: true}) {
+		t.Errorf("%+v, %v", f, err)
+	}
+	if f, err := ReadFooter(path, "name"); err != nil || f != (Footer{Rows: 5}) {
+		t.Errorf("no such column: %+v, %v", f, err)
+	}
+}
 
 // TestTimeRange: a millisecond time, or an INT96 one, past int64
 // microseconds is refused, not wrapped; a time before or after 1970 is

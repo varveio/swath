@@ -158,10 +158,19 @@ func Int64s(t parquet.Type, kind ValueKind, epoch bool) (func(parquet.Value) (in
 		}
 		what = "a string"
 	case Int:
-		switch k {
-		case parquet.Int64:
+		switch u := unsigned(t); {
+		case k == parquet.Int64 && u:
+			return func(v parquet.Value) (int64, error) {
+				if v.Int64() < 0 {
+					return 0, fmt.Errorf("%w: %d is past int64", importer.ErrMalformed, v.Uint64())
+				}
+				return v.Int64(), nil
+			}, nil
+		case k == parquet.Int64:
 			return plainInt64, nil
-		case parquet.Int32:
+		case k == parquet.Int32 && u:
+			return func(v parquet.Value) (int64, error) { return int64(v.Uint32()), nil }, nil
+		case k == parquet.Int32:
 			return func(v parquet.Value) (int64, error) { return int64(v.Int32()), nil }, nil
 		}
 		what = "an integer"
@@ -177,6 +186,16 @@ func Int64s(t parquet.Type, kind ValueKind, epoch bool) (func(parquet.Value) (in
 		what = "a boolean"
 	}
 	return nil, fmt.Errorf("type %s is not %s", t, what)
+}
+
+func unsigned(t parquet.Type) bool {
+	if lt := t.LogicalType(); lt != nil {
+		if i, ok := lt.Value.(*format.IntType); ok {
+			return !i.IsSigned
+		}
+	}
+	ct := t.ConvertedType()
+	return ct != nil && *ct >= deprecated.Uint8 && *ct <= deprecated.Uint64
 }
 
 func plainInt64(v parquet.Value) (int64, error) { return v.Int64(), nil }

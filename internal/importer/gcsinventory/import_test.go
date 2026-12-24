@@ -4,6 +4,7 @@
 package gcsinventory
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/parquet-go/parquet-go"
 
 	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
@@ -143,7 +146,11 @@ func readManifest(t *testing.T, dir string) (m dataset.Manifest) {
 func TestImportPrefix(t *testing.T) { eachMode(t, testImportPrefix) }
 
 func testImportPrefix(t *testing.T, mode string) {
-	manifest := inventorytest.Local(t, inventorytest.Report(t, nil, shards()...))
+	report := shards()
+	other := inventorytest.Object("zz", 70) // no prefix's, so not looked at
+	other.Bucket = new("other")
+	report[1] = append(report[1], other)
+	manifest := inventorytest.Local(t, inventorytest.Report(t, nil, report...))
 	for prefix, want := range map[string][]string{"logs/": {"logs/hello"}, "a": {"a", privateUse, emoji}, "none": nil} {
 		dir, rep, err := run(t, manifest, Options{Common: importer.Common{Prefix: prefix}, mode: mode})
 		if err != nil {
@@ -157,7 +164,7 @@ func testImportPrefix(t *testing.T, mode string) {
 		if prefix == "logs/" {
 			noncurrent = 1
 		}
-		if c := (Counts{RowsRead: 6, NoncurrentSkipped: noncurrent, RowsEmitted: int64(len(want))}); rep.Counts != c {
+		if c := (Counts{RowsRead: 7, NoncurrentSkipped: noncurrent, RowsEmitted: int64(len(want))}); rep.Counts != c {
 			t.Errorf("%s: %+v, want %+v", prefix, rep.Counts, c)
 		}
 	}
@@ -227,7 +234,7 @@ func testImportRefused(t *testing.T, mode string) {
 		"no size":           {rows: with(func(r *inventorytest.Row) { r.Size = nil }), want: `object "bad": no size`},
 		"no generation":     {rows: with(func(r *inventorytest.Row) { r.Generation = nil }), want: `object "bad": no generation`},
 		"no updated":        {rows: with(func(r *inventorytest.Row) { r.Updated = nil }), want: `object "bad": no updated`},
-		"a size over int64": {rows: with(func(r *inventorytest.Row) { r.Size = new(uint64(1 << 63)) }), want: `object "bad": size -9223372036854775808`},
+		"a size over int64": {rows: with(func(r *inventorytest.Row) { r.Size = new(uint64(1 << 63)) }), want: "9223372036854775808 is past int64"},
 		"fewer rows": {rows: []inventorytest.Row{object("a", 1)}, edit: func(m, _ map[string]any) { m["recordsProcessed"] = "2" },
 			want: "recordsProcessed is 2, the report's files have 1 rows"},
 	} {
@@ -302,6 +309,46 @@ func TestUnsortedShard(t *testing.T) {
 	importertest.SameRows(t, importertest.Scan(t, dir, nil), []string{"a", privateUse, emoji, "b", "logs/hello"})
 	if want := (Counts{RowsRead: 6, NoncurrentSkipped: 1, RowsEmitted: 5}); rep.Counts != want || rep.Stream.SortedInMemory != 1 {
 		t.Errorf("%+v, stream %+v", rep.Counts, rep.Stream)
+	}
+}
+
+// TestKeyColumn: a shard's own column named key, as the files duckdb sorts
+// have the names in, is not the name.
+func TestKeyColumn(t *testing.T) { eachMode(t, testKeyColumn) }
+
+func testKeyColumn(t *testing.T, mode string) {
+	type keyed struct {
+		inventorytest.Row
+		Key string `parquet:"key"`
+	}
+	files := inventorytest.Report(t, nil, []inventorytest.Row{inventorytest.Object("a", 1)})
+	var b bytes.Buffer
+	if err := parquet.Write(&b, []keyed{{inventorytest.Object("a", 1), "z"}}); err != nil {
+		t.Fatal(err)
+	}
+	files[inventorytest.Dir+"6b1f_2026-12-01T01:51_0.parquet"] = b.Bytes()
+	dir, _, err := run(t, inventorytest.Local(t, files), Options{mode: mode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	importertest.SameRows(t, importertest.Scan(t, dir, nil), []string{"a"})
+}
+
+// TestMissingColumn: a shard without a column the manifest declares is
+// refused: without timeDeleted a noncurrent generation would pass as live.
+func TestMissingColumn(t *testing.T) {
+	type bare struct {
+		Bucket string `parquet:"bucket"`
+		Name   string `parquet:"name"`
+	}
+	files := inventorytest.Report(t, func(m, _ map[string]any) { m["recordsProcessed"] = "4" }, shards()...)
+	var b bytes.Buffer
+	if err := parquet.Write(&b, []bare{{"logs", "a"}}); err != nil {
+		t.Fatal(err)
+	}
+	files[inventorytest.Dir+"6b1f_2026-12-01T01:51_0.parquet"] = b.Bytes()
+	if dir, _, err := run(t, inventorytest.Local(t, files), Options{}); err == nil || !strings.Contains(err.Error(), "column, which the manifest declares") || dataset.Committed(dir) {
+		t.Error(err)
 	}
 }
 

@@ -160,8 +160,12 @@ func (s *stream[P]) plan(st *StreamStats) ([][]int, error) {
 		return groups, nil
 	}
 	SortByKey(spans)
+	clusters := overlapping(spans)
 	st.FooterOverlaps = 0
-	for _, c := range overlapping(spans) {
+	for _, c := range clusters {
+		st.FooterOverlaps += len(c)
+	}
+	for _, c := range clusters {
 		if len(c) > maxMerge {
 			return nil, &importer.FallbackError{Reason: fmt.Sprintf("the footers' key statistics show %d files overlapping one another (at most %d are merged)", len(c), maxMerge)}
 		}
@@ -171,9 +175,8 @@ func (s *stream[P]) plan(st *StreamStats) ([][]int, error) {
 			groups[spans[i].files[0]] = nil
 		}
 		groups = append(groups, files)
-		st.FooterOverlaps += len(c)
 	}
-	st.Clusters, st.MergedRuns = len(groups)-len(spans), st.FooterOverlaps
+	st.Clusters, st.MergedRuns = len(clusters), st.FooterOverlaps
 	return slices.DeleteFunc(groups, func(g []int) bool { return g == nil }), nil
 }
 
@@ -221,33 +224,68 @@ func (s *stream[P]) encode(ctx context.Context, groups [][]int) ([]*Run, error) 
 	return runs, nil
 }
 
-// encodeGroup merges files into a run. One found to descend is sorted in
-// memory, and the group read again.
+// encodeGroup merges files into a run. When one is found to descend, every
+// file that does is, and the group read again, those sorted in memory.
 func (s *stream[P]) encodeGroup(ctx context.Context, files []int, encoders int) (*Run, error) {
 	n := int64(len(files))
 	if err := s.open.Acquire(ctx, n); err != nil {
 		return nil, context.Cause(ctx)
 	}
 	defer s.open.Release(n)
-	for {
-		r, err := s.tryGroup(ctx, files, encoders)
-		var d *descent
-		if !errors.As(err, &d) {
-			return r, err
-		}
-		if s.unsorted[d.file].Store(true); s.files.Log != nil {
-			s.log.Lock()
-			s.files.Log(fmt.Sprintf("stream: %s: %v; sorting it in memory", s.files.Names[d.file], err))
-			s.log.Unlock()
-		}
+	r, err := s.tryGroup(ctx, files, encoders)
+	if !s.descends(err) {
+		return r, err
 	}
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(s.files.Workers)
+	for _, i := range files {
+		if s.unsorted[i].Load() {
+			continue
+		}
+		g.Go(func() error {
+			rd, err := s.files.Open(gctx, i)
+			if err != nil {
+				return err
+			}
+			defer rd.Close()
+			for c := (&checked[P]{Input: rd, file: i}); err == nil; {
+				if _, err = c.Read(); err == nil {
+					err = context.Cause(gctx)
+				}
+			}
+			if errors.Is(err, io.EOF) || s.descends(err) {
+				return nil
+			}
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
+	}
+	return s.tryGroup(ctx, files, encoders)
 }
 
-func (s *stream[P]) tryGroup(ctx context.Context, files []int, encoders int) (_ *Run, err error) {
+// descends reports whether err is a file's descent, and marks the file.
+func (s *stream[P]) descends(err error) bool {
+	var d *descent
+	if !errors.As(err, &d) {
+		return false
+	}
+	s.unsorted[d.file].Store(true)
+	if s.files.Log != nil {
+		s.log.Lock()
+		defer s.log.Unlock()
+		s.files.Log(fmt.Sprintf("stream: %s: %v; sorting it in memory", s.files.Names[d.file], d))
+	}
+	return true
+}
+
+func (s *stream[P]) tryGroup(ctx context.Context, files []int, encoders int) (r *Run, err error) {
 	m := &merge[P]{}
 	defer func() {
-		if cerr := m.Close(); err == nil {
-			err = cerr
+		if cerr := m.Close(); err == nil && cerr != nil {
+			remove([]*Run{r})
+			r, err = nil, cerr
 		}
 	}()
 	var unsorted []int

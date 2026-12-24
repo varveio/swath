@@ -176,7 +176,7 @@ func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Par
 	files := sorted.Files[Object]{
 		Open: func(_ context.Context, i int) (sorted.Input[Object], error) {
 			counts[i] = &tally{}
-			return im.open(inv.shards[i].Path, counts[i])
+			return im.open(inv.shards[i].Path, "name", counts[i])
 		},
 		Span:    func(i int) (lo, hi string, ok bool) { return footers[i].Min, footers[i].Max, footers[i].Known },
 		Workers: im.workers,
@@ -269,13 +269,13 @@ func (im *job) source(ctx context.Context, scratch string, n *tally) (src sorted
 	// directory on a file's path.
 	sel := "SELECT " + strings.Join(exprs, ", ") + " FROM read_parquet(" + importer.List(paths) + ", hive_partitioning=false)"
 	if p := im.opt.Prefix; p != "" {
-		sel += " WHERE name IS NULL OR " + importer.UnderPrefix("name", p)
+		sel += " WHERE coalesce(name, '') = '' OR " + importer.UnderPrefix("name", p)
 	}
 	return sorted.Source[Object]{
 		Duck:    d,
 		Select:  sel,
 		Bytes:   im.rep.InputBytes,
-		Open:    func(path string) (sorted.File[Object], error) { return im.open(path, n) },
+		Open:    func(path string) (sorted.File[Object], error) { return im.open(path, "key", n) },
 		Workers: im.workers,
 		Scratch: scratch,
 	}, nil
