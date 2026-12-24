@@ -314,6 +314,44 @@ func TestOpenWithAzure(t *testing.T) {
 	}
 }
 
+// TestOpenWithAnonymous: no request of an anonymous Store carries a
+// credential, given in the Options or in the environment, or waits for one
+// to be found, and its scope is a signed Store's, so that a snapshot
+// restores under either.
+func TestOpenWithAnonymous(t *testing.T) {
+	missing := t.TempDir() + "/none.json"
+	for _, tc := range []struct {
+		location, path string
+		env            map[string]string
+		o              Options
+	}{
+		{"s3://bkt/ds", "", map[string]string{"AWS_ACCESS_KEY_ID": "AKIDTEST", "AWS_SECRET_ACCESS_KEY": secret, "AWS_SESSION_TOKEN": secret}, Options{Region: "eu-west-3"}},
+		{"gs://bkt/ds", "/storage/v1/", map[string]string{"GOOGLE_APPLICATION_CREDENTIALS": missing}, Options{CredentialsFile: missing}},
+		{"az://acct/bkt/ds", "", map[string]string{"AZURE_TENANT_ID": "t", "AZURE_CLIENT_ID": "c", "AZURE_CLIENT_SECRET": secret}, Options{SAS: "sv=2026-06-06&sp=rl&sig=" + secret}},
+	} {
+		t.Run(tc.location, func(t *testing.T) {
+			isolate(t)
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			st := &store{}
+			srv := serve(t, st)
+			srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "" || r.Header.Get("X-Amz-Security-Token") != "" || strings.Contains(r.URL.RawQuery, "sig=") {
+					t.Errorf("%s %s carries a credential", r.Method, r.URL.Path)
+				}
+				r.URL.Path = strings.TrimPrefix(r.URL.Path, "/acct")
+				st.ServeHTTP(w, r)
+			})
+			tc.o.Anonymous, tc.o.Endpoint = true, srv.URL+tc.path
+			scope, _ := check(t, srv, tc.location, &tc.o)
+			if want := tc.location + "/ at " + tc.o.Endpoint; scope != want {
+				t.Errorf("Scope = %q, want %q", scope, want)
+			}
+		})
+	}
+}
+
 // TestOpenWithAzureFake: a dataset in the Azure fake (a manifest and a
 // part) reads through OpenWith on the fake's endpoint, under the dataset's
 // prefix.

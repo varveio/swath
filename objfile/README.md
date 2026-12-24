@@ -37,6 +37,8 @@ the environment's endpoint (`AWS_ENDPOINT_URL_S3` or `AWS_ENDPOINT_URL` for S3,
 `STORAGE_EMULATOR_HOST` for GCS). `remote.OpenWith` takes a `remote.Options` instead:
 a credentials file (GCS), an endpoint, a region and profile (S3), a shared access
 signature (Azure) and a request timeout; fields left unset keep `Open`'s defaults.
+`Options.Anonymous` reads a public bucket or container: no request carries credentials,
+whatever the environment holds. A `Pinned` snapshot taken either way restores the other way.
 Locations are `s3://BUCKET[/PREFIX]`, `gs://BUCKET[/PREFIX]`, or
 `az://ACCOUNT/CONTAINER[/PREFIX]`. The prefix is a dataset root; object names below
 it are literal relative paths, without empty, `.` or `..` segments. Location URIs

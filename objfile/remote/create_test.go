@@ -74,6 +74,11 @@ func TestOpenDestinationRefusals(t *testing.T) {
 	if _, err := OpenDestination(context.Background(), "gs://b", Options{Endpoint: "https://user:" + secret + "@host/storage/v1/"}); err == nil || strings.Contains(err.Error(), secret) {
 		t.Errorf("endpoint with user information: %v", err)
 	}
+	for _, location := range []string{"gs://b", "s3://b", "az://acct/c"} {
+		if _, err := OpenDestination(context.Background(), location, Options{Anonymous: true}); err == nil || !strings.Contains(err.Error(), "anonymous") {
+			t.Errorf("%s, anonymous: %v", location, err)
+		}
+	}
 	_, err := OpenDestination(context.Background(), "gs://b", Options{CredentialsFile: filepath.Join(t.TempDir(), "missing.json")})
 	if err == nil || !strings.Contains(err.Error(), "remote: credentials") {
 		t.Errorf("missing credentials file: %v", err)

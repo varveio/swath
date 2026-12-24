@@ -7,6 +7,8 @@ Notable changes per release. The human summary of the current release is in the
 
 ### Added
 
+- `objfile/remote.Options.Anonymous` reads a dataset in a public bucket or container: `OpenWith` then sends no credentials,
+  whatever the environment holds. `OpenDestination` refuses it.
 - `command.ListOptions.Connection` (experimental) takes the `source.Options` a program gives `source.Open`, so that one
   value reaches the same store in a live read and in a listing. A listing that could not keep to it is refused
   (`command.ErrUsage`), as for S3 without an `Endpoint` while `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL` or the profile's

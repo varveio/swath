@@ -11,9 +11,9 @@
 // transport that reports every HTTP attempt, the SDKs' retries included, to
 // the objfile.Observer of the request's context (ReportsIO).
 //
-// For anonymous access or a custom transport, construct the provider's SDK
-// client and use objfile/s3, objfile/gcs or objfile/azblob directly. See the
-// gcs package's range-validation requirements for caller-built clients.
+// For a custom transport, construct the provider's SDK client and use
+// objfile/s3, objfile/gcs or objfile/azblob directly. See the gcs package's
+// range-validation requirements for caller-built clients.
 package remote
 
 import (
@@ -111,6 +111,9 @@ func OpenWith(ctx context.Context, location string, o Options) (*Store, error) {
 		}
 		if o.Region != "" {
 			opts = append(opts, config.WithRegion(o.Region))
+		}
+		if o.Anonymous {
+			opts = append(opts, config.WithCredentialsProvider(aws.AnonymousCredentials{}))
 		}
 		cfg, err := config.LoadDefaultConfig(ctx, opts...)
 		if err != nil {
@@ -211,11 +214,11 @@ func (s *Store) at(endpoint string) error {
 
 // gcsClient returns a GCS client over pool for o, whose transport checks
 // every ranged response (ranged.Transport): with o.Emulator, the emulator's
-// client, without credentials; else one authenticating requests with o's
-// credentials and scope (gcsCredentials).
+// client, without credentials, as with o.Anonymous; else one authenticating
+// requests with o's credentials and scope (gcsCredentials).
 func gcsClient(ctx context.Context, pool http.RoundTripper, o Options, scope string, maxAttempts int) (*gcs.Client, error) {
 	tr := ranged.Transport(pool)
-	if !o.Emulator {
+	if !o.Emulator && !o.Anonymous {
 		creds, err := gcsCredentials(o, scope)
 		if err != nil {
 			return nil, err
