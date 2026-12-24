@@ -70,7 +70,7 @@ func openStaging(ctx context.Context, opt *Options) (*staging, error) {
 		return nil, err
 	}
 	if s.list, err = client.New(ctx, list); err == nil {
-		_, err = s.objects(ctx)
+		_, err = s.objects(ctx, false)
 	}
 	if err != nil {
 		_ = s.store.Close()
@@ -79,10 +79,11 @@ func openStaging(ctx context.Context, opt *Options) (*staging, error) {
 	return s, nil
 }
 
-// objects are the directory's, by name.
-func (s *staging) objects(ctx context.Context) ([]client.Object, error) {
+// objects are the directory's, by name; versions: the noncurrent
+// generations too.
+func (s *staging) objects(ctx context.Context, versions bool) ([]client.Object, error) {
 	var out []client.Object
-	for in := (&client.ListInput{Bucket: s.at.Container, Prefix: s.at.Prefix}); ; {
+	for in := (&client.ListInput{Bucket: s.at.Container, Prefix: s.at.Prefix, Versions: versions}); ; {
 		p, err := s.list.List(ctx, in)
 		if err != nil {
 			return nil, err
@@ -94,9 +95,10 @@ func (s *staging) objects(ctx context.Context) ([]client.Object, error) {
 	}
 }
 
-// remove deletes the directory's objects.
+// remove deletes the directory's objects, and in a bucket with object
+// versioning what BigQuery overwrote of them.
 func (s *staging) remove(ctx context.Context) error {
-	objects, err := s.objects(ctx)
+	objects, err := s.objects(ctx, true)
 	if err != nil {
 		return err
 	}
@@ -139,7 +141,7 @@ func exported(st statement, dir string) statement {
 // an inventory report are.
 func (im *job) convertExport(ctx context.Context, enc *sorted.Encoder[Object], scratch string) ([]dataset.Part, error) {
 	s, n := im.staging, &im.rep.Counts
-	objects, err := s.objects(ctx)
+	objects, err := s.objects(ctx, false)
 	if err != nil {
 		return nil, err
 	}

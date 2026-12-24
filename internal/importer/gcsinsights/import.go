@@ -9,10 +9,11 @@
 //
 // BigQuery sorts: its order of a STRING is that of its UTF-8 bytes, a
 // dataset's key order. The rows are streamed from the query's result into
-// the dataset's parts, or, with Options.Staging, from the files BigQuery
-// exports it to; their order is checked and never repaired. A query is
-// billed by the bytes of the columns it reads, so the import names each
-// column it needs, and caps what it may be billed.
+// the dataset's parts, their order checked and never repaired, or, with
+// Options.Staging, converted from the files BigQuery exports it to, as an
+// inventory report's are. A query is billed by the bytes of the columns it
+// reads, so the import names each column it needs, and caps what it may be
+// billed.
 package gcsinsights
 
 import (
@@ -88,7 +89,7 @@ type Report struct {
 	Retries        int64          `json:"retries"`
 	Counts         Counts         `json:"counts"`
 	// Staging is where the rows were exported to, and StagingLeft that files
-	// there could not be deleted.
+	// there could not be deleted, or may yet be written.
 	Staging            string `json:"staging,omitempty"`
 	StagingLeft        bool   `json:"staging_left,omitempty"`
 	*sorted.Conversion        // of the export's files
@@ -157,7 +158,12 @@ func Run(ctx context.Context, opt Options) (_ *Report, err error) {
 		}
 		rep.Staging = im.staging.at.String()
 		defer func() {
-			if uerr := im.unstage(ctx); err != nil { // a dataset made stands: Summary says what is left
+			uerr := im.unstage(ctx)
+			if errors.Is(err, errStillRunning) {
+				rep.StagingLeft = true
+				uerr = errors.Join(uerr, fmt.Errorf("once the job has ended, delete what it wrote under %s", rep.Staging))
+			}
+			if err != nil { // a dataset made stands: Summary says what is left
 				err = errors.Join(err, uerr)
 			}
 		}()

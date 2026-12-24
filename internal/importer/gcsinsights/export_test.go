@@ -214,8 +214,9 @@ func TestExportRetried(t *testing.T) {
 	}
 }
 
-// TestExportNotStopped: a job that cannot be stopped is waited for, and one
-// whose end is not known is said to be running.
+// TestExportNotStopped: a job that cannot be stopped is waited for, and its
+// files deleted; one whose end is not known is said to be running, and where
+// it may write.
 func TestExportNotStopped(t *testing.T) {
 	for _, unknown := range []bool{false, true} {
 		s := serve(t, func(s *bigquerytest.Server) {
@@ -223,7 +224,9 @@ func TestExportNotStopped(t *testing.T) {
 			s.Refuse = func(c bigquerytest.Call) *bigquerytest.Refusal {
 				switch {
 				case c.Query != "objects":
-				case c.Method == "getQueryResults" && c.N < 3, c.Method == "get" && unknown:
+				case c.Method == "getQueryResults":
+					return bigquerytest.ResourcesExceeded // what is said of it keeps what is said of the job
+				case c.Method == "get" && unknown:
 					return bigquerytest.Unavailable
 				case c.Method == "cancel":
 					return bigquerytest.AccessDenied
@@ -231,10 +234,14 @@ func TestExportNotStopped(t *testing.T) {
 				return nil
 			}
 		})
-		_, opt := stage(t, s, Options{})
-		_, _, err := importFrom(t, s, opt)
-		if said := strings.Contains(fmt.Sprint(err), "may still run, and write files"); err == nil || said != unknown {
-			t.Errorf("unknown %t: %v", unknown, err)
+		b, opt := stage(t, s, Options{})
+		_, rep, err := importFrom(t, s, opt)
+		if said := strings.Contains(fmt.Sprint(err), "delete what it wrote under "+rep.Staging); err == nil || errors.Is(err, errStillRunning) != unknown || said != unknown || rep.StagingLeft != unknown {
+			t.Errorf("unknown %t: %v, left %t", unknown, err, rep.StagingLeft)
+		}
+		// The files are there once the job has ended, not before.
+		if got := b.Names(); !slices.Equal(got, []string{neighbor}) || b.Count(gcsfake.OpDelete) > 0 == unknown {
+			t.Errorf("unknown %t: the bucket holds %q after %d deletes", unknown, got, b.Count(gcsfake.OpDelete))
 		}
 	}
 }
