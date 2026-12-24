@@ -75,10 +75,10 @@ The jobs run in SOURCE's project unless `--billing-project` names another.
 - BigQuery sorts the rows. For a very large bucket it can refuse to (`resourcesExceeded`), or to return the result
   (`responseTooLarge`). The import then fails, saying that the bucket is too large for the ordered read. There is no
   unsorted fallback yet: import by `--prefix`, or list the bucket.
-- The sorted rows are read 5,000 to a request, up to 64 requests at once, whatever `--workers` is. A bucket of 5.8
+- The sorted rows are read up to 5,000 to a request, 64 requests at once, whatever `--workers` is. A bucket of 5.8
   million objects took
   [39 seconds with 4 CPUs](../internals/measurements.md#gcs-insights-result-pages-read-in-parallel-2026-12-24), 11 of
-  them in the queries, and at most 0.7 GB of memory.
+  them in the queries, and 717 MB of memory at its peak.
 - Both queries finish before the output is made, so an import they refuse leaves nothing at a new `-o`. One that
   fails later, reading or converting the rows, can leave a local directory without a dataset: run it again with
   `--overwrite`, or remove it.
