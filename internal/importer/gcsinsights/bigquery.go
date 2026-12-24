@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/varveio/swath/internal/source/gcs/client"
@@ -33,6 +34,10 @@ const (
 	requestTimeout = 2 * time.Minute
 	// maxPage bounds an answer's body: BigQuery cuts its pages far below.
 	maxPage = 256 << 20
+	// quotaWait is the least wait after a refusal for the project's quota on
+	// reading results, which all its readers share and BigQuery counts by the
+	// minute: the attempts of a request then span two.
+	quotaWait = 15 * time.Second
 )
 
 // The reasons BigQuery gives for a query it does not run, or not to the end.
@@ -59,14 +64,23 @@ func (e *apiError) Error() string {
 	return strings.TrimSpace(fmt.Sprintf("BigQuery %d %s", e.Status, e.Reason)) + ": " + cmp.Or(e.Message, http.StatusText(e.Status))
 }
 
+// readQuota reports a refusal for the project's quota on reading results
+// (quotaWait); others of the reason are for the day.
+func (e *apiError) readQuota() bool {
+	return e.Reason == "quotaExceeded" && strings.Contains(e.Message, "tabledata.list bytes per second per project")
+}
+
 // Failure implements objhttp.Answer.
 func (e *apiError) Failure() objhttp.Failure {
 	f := objhttp.Failure{Status: e.Status, Code: e.Reason}
 	switch e.Reason {
-	case "rateLimitExceeded", "jobRateLimitExceeded":
+	case "rateLimitExceeded", "jobRateLimitExceeded", "apiLimitExceeded":
 		f.Throttle = true
 	case "backendError", "internalError", "jobBackendError", "jobInternalError":
 		f.Transient = true
+	}
+	if e.readQuota() {
+		f.Throttle, f.Wait = true, quotaWait
 	}
 	f.Throttle = f.Throttle || e.Status == http.StatusTooManyRequests
 	f.Timeout = !f.Throttle && e.Status == http.StatusRequestTimeout
@@ -117,8 +131,10 @@ type bq struct {
 	tokens            *client.Tokens
 	retry             objhttp.Retry
 	tally             objhttp.Counters
+	quotaThrottles    atomic.Int64 // attempts refused by apiError.readQuota
 	project, location string
 	limit, billed     int64
+	pageRows          int64
 }
 
 // openBQ loads the credentials and builds the client; it sends no query.
@@ -130,20 +146,20 @@ func openBQ(ctx context.Context, opt *Options, project string) (*bq, error) {
 	}
 	hc := *pool // keeps the pool's no-redirect policy
 	hc.Transport = &objhttp.Guard{Next: pool.Transport, MaxBody: maxPage}
-	c := &bq{http: &hc, endpoint: opt.endpoint(), tokens: tokens, retry: opt.retry, project: project, location: opt.Location, limit: opt.MaxBytesBilled}
+	c := &bq{http: &hc, endpoint: opt.endpoint(), tokens: tokens, retry: opt.retry, project: project, location: opt.Location, limit: opt.MaxBytesBilled,
+		pageRows: cmp.Or(opt.pageRows, pageRows)}
 	c.retry.Defaults()
 	return c, nil
 }
 
-// result is a finished query's rows, read a page at a time.
+// result is a finished query's rows.
 type result struct {
 	c     *bq
 	job   jobReference
 	rep   *QueryReport
 	total int64
-	rows  []tableRow // the page read and not yet handed on
-	held  bool
-	next  string // the page after it; "" is none
+	first []tableRow // the first page of them, or its start
+	more  bool       // BigQuery says there are rows after first
 }
 
 // query runs st and waits for it; rep accounts it as far as it got. columns
@@ -160,6 +176,7 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 		MaximumBytesBilled: left,
 		Location:           c.location,
 		FormatOptions:      formatOptions{UseInt64Timestamp: true},
+		MaxResults:         c.pageRows,
 		TimeoutMs:          pollWait.Milliseconds(),
 		JobCreationMode:    "JOB_CREATION_REQUIRED",
 		// A retry of a request that arrived finds the first one's job, and
@@ -170,18 +187,18 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 	if err != nil {
 		return nil, c.explain(err)
 	}
-	r := &result{c: c, job: q.JobReference, rep: rep, total: q.TotalRows, rows: q.Rows, next: q.PageToken, held: true}
+	r := &result{c: c, job: q.JobReference, rep: rep, total: q.TotalRows, first: q.Rows, more: q.PageToken != ""}
 	r.job.Location = cmp.Or(r.job.Location, q.Location, c.location)
 	rep.JobID, rep.Location = r.job.JobID, r.job.Location
 	schema := q.Schema
 	for done := q.JobComplete; !done; {
 		rep.Polls++
-		p, err := c.getQueryResults(ctx, r.job, "")
+		p, err := c.getQueryResults(ctx, r.job, 0, c.pageRows)
 		if err != nil {
 			return nil, c.explain(err)
 		}
 		done, schema = p.JobComplete, p.Schema
-		r.total, r.rows, r.next = p.TotalRows, p.Rows, p.PageToken
+		r.total, r.first, r.more = p.TotalRows, p.Rows, p.PageToken != ""
 	}
 	// The job says what was billed, also when jobs.query did not wait for it.
 	job, err := c.jobsGet(ctx, r.job)
@@ -194,6 +211,7 @@ func (c *bq) query(ctx context.Context, st statement, columns []string, rep *Que
 	}
 	rep.BytesProcessed, rep.BytesBilled, rep.CacheHit = s.TotalBytesProcessed, *s.TotalBytesBilled, s.CacheHit
 	c.billed += *s.TotalBytesBilled
+	rep.PagesRead = 1
 	return r, checkColumns(schema, columns)
 }
 
@@ -210,32 +228,17 @@ func checkColumns(s tableSchema, want []string) error {
 	return nil
 }
 
-// page is the next page's rows, which can be none; nil after the last.
-func (r *result) page(ctx context.Context) ([]tableRow, error) {
-	if !r.held {
-		if r.next == "" {
-			if r.rep.RowsRead != r.total {
-				return nil, fmt.Errorf("job %s: BigQuery's pages held %d rows of %d", r.job.JobID, r.rep.RowsRead, r.total)
-			}
-			return nil, nil
-		}
-		p, err := r.c.getQueryResults(ctx, r.job, r.next)
-		switch {
-		case err != nil:
-			return nil, fmt.Errorf("page %d of job %s: %w", r.rep.PagesRead+1, r.job.JobID, r.c.explain(err))
-		case p.PageToken == r.next: // it would be read for ever
-			return nil, fmt.Errorf("page %d of job %s: it is its own next page", r.rep.PagesRead+1, r.job.JobID)
-		}
-		r.rows, r.next = p.Rows, p.PageToken
+// from asks for the n rows from start on; BigQuery can answer fewer, but not
+// none.
+func (r *result) from(ctx context.Context, start, n int64) ([]tableRow, error) {
+	a, err := r.c.getQueryResults(ctx, r.job, start, n)
+	if err != nil {
+		return nil, fmt.Errorf("the rows from %d on of job %s: %w", start, r.job.JobID, r.c.explain(err))
 	}
-	out := r.rows
-	r.rows, r.held = nil, false
-	r.rep.PagesRead++
-	r.rep.RowsRead += int64(len(out))
-	if out == nil {
-		out = []tableRow{}
+	if len(a.Rows) == 0 {
+		return nil, fmt.Errorf("the rows from %d on of job %s: BigQuery answered none of %d", start, r.job.JobID, r.total)
 	}
-	return out, nil
+	return a.Rows, nil
 }
 
 // explain says of a refusal the user can act on what to do about it.

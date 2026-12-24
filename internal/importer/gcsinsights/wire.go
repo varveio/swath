@@ -27,6 +27,7 @@ type queryRequest struct {
 	JobCreationMode    string           `json:"jobCreationMode"`
 	Location           string           `json:"location,omitempty"`
 	MaximumBytesBilled int64            `json:"maximumBytesBilled,string"`
+	MaxResults         int64            `json:"maxResults"` // rows in the answer
 	ParameterMode      string           `json:"parameterMode"`
 	Query              string           `json:"query"`
 	QueryParameters    []queryParameter `json:"queryParameters"`
@@ -62,7 +63,7 @@ type answer struct {
 	Schema       tableSchema  `json:"schema"`
 	TotalRows    int64        `json:"totalRows,string"`
 	Rows         []tableRow   `json:"rows"`
-	PageToken    string       `json:"pageToken"`
+	PageToken    string       `json:"pageToken"` // not "": there are rows after these
 }
 
 type jobReference struct {
@@ -77,10 +78,10 @@ type tableSchema struct {
 	} `json:"fields"`
 }
 
-// tableRow is a row's cells, each a string or nil.
+// tableRow is a row's cells, nil a null.
 type tableRow struct {
 	F []struct {
-		V any `json:"v"`
+		V *string `json:"v"`
 	} `json:"f"`
 }
 
@@ -102,12 +103,10 @@ func (c *bq) jobsQuery(ctx context.Context, req *queryRequest) (*answer, error) 
 	return call[answer](ctx, c, http.MethodPost, []string{"projects", c.project, "queries"}, url.Values{}, req)
 }
 
-// getQueryResults is the page of job's rows that token names, "" the first.
-func (c *bq) getQueryResults(ctx context.Context, job jobReference, token string) (*answer, error) {
-	q := url.Values{"location": {job.Location}, "formatOptions.useInt64Timestamp": {"true"}, "timeoutMs": {strconv.FormatInt(pollWait.Milliseconds(), 10)}}
-	if token != "" {
-		q.Set("pageToken", token)
-	}
+// getQueryResults is job's rows from start on, at most n of them.
+func (c *bq) getQueryResults(ctx context.Context, job jobReference, start, n int64) (*answer, error) {
+	q := url.Values{"location": {job.Location}, "formatOptions.useInt64Timestamp": {"true"}, "timeoutMs": {strconv.FormatInt(pollWait.Milliseconds(), 10)},
+		"startIndex": {strconv.FormatInt(start, 10)}, "maxResults": {strconv.FormatInt(n, 10)}}
 	return call[answer](ctx, c, http.MethodGet, []string{"projects", job.ProjectID, "queries", job.JobID}, q, nil)
 }
 
@@ -162,7 +161,11 @@ func call[T any](ctx context.Context, c *bq, method string, path []string, q url
 		defer resp.Body.Close()
 		if resp.StatusCode/100 != 2 {
 			b, _ := io.ReadAll(resp.Body) // already bounded and buffered by the Guard
-			return nil, refusal(resp.StatusCode, b)
+			e := refusal(resp.StatusCode, b)
+			if e.readQuota() {
+				c.quotaThrottles.Add(1)
+			}
+			return nil, e
 		}
 		v := new(T)
 		return v, json.Unmarshal(got.Body, v) // the Guard's buffer, not a copy: a page can be large

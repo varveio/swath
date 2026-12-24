@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,10 +86,10 @@ func generations() []bigquerytest.Row {
 }
 
 // serve is a server of bucket logs, which has two soft-deleted objects
-// besides, whose answers come in pages of two rows.
+// besides.
 func serve(t *testing.T, set func(*bigquerytest.Server)) *bigquerytest.Server {
 	t.Helper()
-	s := &bigquerytest.Server{PageRows: 2, Bills: 10 << 20, Results: map[string]bigquerytest.Result{
+	s := &bigquerytest.Server{Bills: 10 << 20, Results: map[string]bigquerytest.Result{
 		"survey":  bigquerytest.Survey(snapshot, 10, 5, 3, 2),
 		"objects": bigquerytest.Objects(t, false, liveObjects()...),
 	}}
@@ -110,12 +111,13 @@ func absent(s *bigquerytest.Server) {
 }
 
 // importFrom imports bucket logs of s, with o's options, into a fresh
-// directory.
+// directory, two rows a page and three attempts unless o says otherwise.
 func importFrom(t *testing.T, s *bigquerytest.Server, o Options) (string, *Report, error) {
 	t.Helper()
 	o.Source, o.Bucket, o.Endpoint, o.CredentialsFile = bigquerytest.Source, "logs", s.Endpoint(), s.CredentialsFile()
 	o.Out = cmp.Or(o.Out, filepath.Join(t.TempDir(), "out"))
-	o.retry = objhttp.Retry{MaxAttempts: 3, BaseBackoff: time.Millisecond, MaxBackoff: time.Millisecond}
+	o.pageRows = cmp.Or(o.pageRows, 2)
+	o.retry = objhttp.Retry{MaxAttempts: cmp.Or(o.retry.MaxAttempts, 3), BaseBackoff: time.Millisecond, MaxBackoff: time.Millisecond}
 	rep, err := Run(context.Background(), o)
 	return o.Out, rep, err
 }
@@ -349,10 +351,10 @@ func TestImportEmpty(t *testing.T) {
 // converted (early) leaves no output directory, so the import can be run
 // again as it was.
 func TestRefused(t *testing.T) {
-	refuse := func(method, query string, page int, r *bigquerytest.Refusal) func(*bigquerytest.Server) {
+	refuse := func(method, query string, row int, r *bigquerytest.Refusal) func(*bigquerytest.Server) {
 		return func(s *bigquerytest.Server) {
 			s.Refuse = func(c bigquerytest.Call) *bigquerytest.Refusal {
-				if c.Method == method && c.Query == query && c.Page == page {
+				if c.Method == method && c.Query == query && c.Row == row {
 					return r
 				}
 				return nil
@@ -387,6 +389,7 @@ func TestRefused(t *testing.T) {
 		want    string
 		early   bool
 		emitted int64 // counted, of the pages before the failure
+		read    []int // pages and rows, the refused row's page included
 	}{
 		"no right to query at all": {set: refuse("query", "survey", 0, bigquerytest.AccessDenied), want: "the survey query: BigQuery 403 accessDenied", early: true},
 		"BigQuery not serving":     {set: refuse("query", "survey", 0, bigquerytest.Unavailable), want: "the survey query: after 3 attempts: BigQuery 503", early: true},
@@ -399,7 +402,9 @@ func TestRefused(t *testing.T) {
 		}, is: errChanged, want: "bucket logs had no object, and has 3 a moment later", early: true},
 		"snapshot replaced after the count": {set: func(s *bigquerytest.Server) { s.Results["objects"] = bigquerytest.None(s.Results["objects"]) }, is: errChanged,
 			want: "has 0 rows of bucket logs to read, and had 5 a moment before", early: true},
-		"two snapshots":         {set: result("survey", bigquerytest.Result{Columns: survey.Columns, Rows: append(survey.Rows, survey.Rows...)}), is: importer.ErrMalformed, want: "2 snapshot times", early: true},
+		"two snapshots": {set: func(s *bigquerytest.Server) {
+			s.Results["survey"], s.MaxRows = bigquerytest.Result{Columns: survey.Columns, Rows: append(survey.Rows, survey.Rows...)}, 1
+		}, is: importer.ErrMalformed, want: "2 snapshot times", early: true},
 		"no snapshot time":      {set: result("survey", bigquerytest.Result{Columns: survey.Columns, Rows: [][]any{{nil, 1, 1, 0, 0}}}), is: importer.ErrMalformed, want: "snapshotTime", early: true},
 		"other columns":         {set: result("survey", bigquerytest.Result{Columns: []string{"snapshotTime", "bucket_rows", "noncurrent_rows", "live_rows", "soft_deleted_rows"}, Rows: survey.Rows}), want: "BigQuery answered with columns", early: true},
 		"bill not said":         {set: billed(""), want: "job job_0: BigQuery does not say what it billed", early: true},
@@ -408,6 +413,7 @@ func TestRefused(t *testing.T) {
 		"no generation":         {set: rows(object("z", 1, bigquerytest.Row{"generation": nil})), is: importer.ErrMalformed, want: `object "z": no generation`},
 		"no size":               {set: rows(object("z", 1, bigquerytest.Row{"size": nil})), is: importer.ErrMalformed, want: `object "z": no size`},
 		"size below nothing":    {set: rows(object("z", 1, bigquerytest.Row{"size": int64(-1)})), is: importer.ErrMalformed, want: `object "z": size -1`},
+		"later in a page":       {set: rows(object("a", 1, nil), object("b", 2, nil), object("c", 3, nil), object("z", 4, bigquerytest.Row{"size": nil})), is: importer.ErrMalformed, want: `object "z": no size`, emitted: 2, read: []int{2, 4}},
 		"MD5 not hexadecimal":   {set: rows(object("z", 1, bigquerytest.Row{"md5Hash": "XUFAKrxLKna5cZ2REBfFkg=="})), is: importer.ErrMalformed, want: "md5Hash"},
 		"MD5 too short":         {set: rows(object("z", 1, bigquerytest.Row{"md5Hash": "5d41"})), is: importer.ErrMalformed, want: "md5Hash"},
 		"CRC32C of 33 bits":     {set: rows(object("z", 1, bigquerytest.Row{"crc32c": int64(1 << 32)})), is: importer.ErrMalformed, want: "crc32c"},
@@ -425,8 +431,8 @@ func TestRefused(t *testing.T) {
 		}, is: errTooLarge, want: "too large for the ordered read of this experimental version", early: true},
 		"result too large":  {set: refuse("query", "objects", 0, &bigquerytest.Refusal{Status: 403, Reason: "responseTooLarge", Message: "Response too large to return."}), is: errTooLarge, want: "too large", early: true},
 		"no right to query": {set: refuse("query", "objects", 0, bigquerytest.AccessDenied), want: "--billing-project", early: true},
-		"a page refused":    {set: refuse("getQueryResults", "objects", 2, bigquerytest.AccessDenied), want: "page 3 of job job_1: BigQuery 403 accessDenied", emitted: 4},
-		"a page not served": {set: refuse("getQueryResults", "objects", 1, bigquerytest.Unavailable), want: "page 2 of job job_1: after 3 attempts: BigQuery 503 backendError"},
+		"a page refused":    {set: refuse("getQueryResults", "objects", 4, bigquerytest.AccessDenied), want: "the rows from 4 on of job job_1: BigQuery 403 accessDenied", emitted: 4},
+		"a page not served": {set: refuse("getQueryResults", "objects", 2, bigquerytest.Unavailable), want: "the rows from 2 on of job job_1: after 3 attempts: BigQuery 503 backendError"},
 		"too few bytes":     {opt: Options{MaxBytesBilled: 5 << 20}, is: errBytesBilled, want: "--max-bytes-billed", early: true},
 		"bytes for one query": {opt: Options{MaxBytesBilled: 15 << 20}, is: errBytesBilled,
 			want: "the objects query: the import would bill more than --max-bytes-billed allows; raise it to import the bucket (15.0 MiB, 10.0 MiB billed so far)", early: true},
@@ -456,6 +462,9 @@ func TestRefused(t *testing.T) {
 			if rep.Rows != 0 || rep.Bucket != "logs" {
 				t.Errorf("report %+v", rep)
 			}
+			if q := rep.Queries[len(rep.Queries)-1]; c.read != nil && (q.PagesRead != c.read[0] || q.RowsRead != int64(c.read[1]) || rep.Counts.RowsRead != q.RowsRead) {
+				t.Errorf("%d pages and %d rows read (%d in all), want %d", q.PagesRead, q.RowsRead, rep.Counts.RowsRead, c.read)
+			}
 			if c.emitted > 0 && rep.Counts.RowsEmitted != c.emitted {
 				t.Errorf("%d rows emitted, want %d", rep.Counts.RowsEmitted, c.emitted)
 			}
@@ -468,10 +477,13 @@ func TestRefused(t *testing.T) {
 func TestRetried(t *testing.T) {
 	s := serve(t, func(s *bigquerytest.Server) {
 		s.Refuse = func(c bigquerytest.Call) *bigquerytest.Refusal {
-			if c.N == 0 && c.Query == "objects" {
-				return bigquerytest.Unavailable
+			switch {
+			case c.N > 0 || c.Query != "objects":
+				return nil
+			case c.Method == "getQueryResults":
+				return bigquerytest.RateLimited
 			}
-			return nil
+			return bigquerytest.Unavailable
 		}
 	})
 	dir, rep, err := importFrom(t, s, Options{})
@@ -480,6 +492,113 @@ func TestRetried(t *testing.T) {
 	}
 	if n := len(importertest.Scan(t, dir, nil)); n != 5 || len(s.Queries()) != 2 || rep.Retries != 4 || rep.BytesBilled != 20<<20 {
 		t.Errorf("%d rows, %d queries run, %d retries, %d billed", n, len(s.Queries()), rep.Retries, rep.BytesBilled)
+	}
+}
+
+// TestQuotaThrottles: the report tells a refusal for the project's quota on
+// reading results from the others. It is not retried here, which would wait
+// for quotaWait.
+func TestQuotaThrottles(t *testing.T) {
+	for want, refusal := range []*bigquerytest.Refusal{bigquerytest.RateLimited, bigquerytest.ReadQuota} {
+		s := serve(t, func(s *bigquerytest.Server) {
+			s.Refuse = func(c bigquerytest.Call) *bigquerytest.Refusal {
+				if c.Method == "getQueryResults" && c.Row == 4 {
+					return refusal
+				}
+				return nil
+			}
+		})
+		_, rep, err := importFrom(t, s, Options{retry: objhttp.Retry{MaxAttempts: 1}})
+		if err == nil || !strings.Contains(err.Error(), refusal.Reason) || rep.QuotaThrottles != int64(want) {
+			t.Errorf("%s: %d quota throttles, want %d (%v)", refusal.Reason, rep.QuotaThrottles, want, err)
+		}
+	}
+}
+
+// TestShortAnswers: BigQuery can answer fewer rows than it is asked for, and
+// the rest is asked for again.
+func TestShortAnswers(t *testing.T) {
+	dir, rep, err := importFrom(t, serve(t, func(s *bigquerytest.Server) { s.MaxRows = 2 }), Options{pageRows: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q := rep.Queries[1]; q.PagesRead != 3 || q.RowsRead != 5 { // 2 and 1, 2
+		t.Errorf("%+v", q)
+	}
+	importertest.SameRows(t, importertest.Scan(t, dir, nil), []string{privateUse, lastBMP, emoji, "empty", "logs/hello"})
+}
+
+// many gives s a bucket of n objects, and returns their names.
+func many(t *testing.T, s *bigquerytest.Server, n int) []string {
+	var rows []bigquerytest.Row
+	var names []string
+	for i := range n {
+		names = append(names, fmt.Sprintf("k%05d", i))
+		rows = append(rows, object(names[i], int64(i+1), nil))
+	}
+	s.Results["survey"], s.Results["objects"] = bigquerytest.Survey(snapshot, int64(n), int64(n), 0, 0), bigquerytest.Objects(t, false, rows...)
+	return names
+}
+
+// TestReadAhead: the pages are asked for at once.
+func TestReadAhead(t *testing.T) {
+	var names []string
+	var asked atomic.Int64
+	all := make(chan struct{})
+	s := serve(t, func(s *bigquerytest.Server) {
+		names = many(t, s, 3*readAhead)
+		s.Hold = func(*http.Request, int) {
+			if asked.Add(1) == readAhead-1 { // the first page came with the query
+				close(all)
+			}
+			if !within(all) {
+				t.Errorf("%d pages asked for at once, want %d", asked.Load(), readAhead-1)
+			}
+		}
+	})
+	dir, _, err := importFrom(t, s, Options{pageRows: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	importertest.SameRows(t, importertest.Scan(t, dir, nil), names)
+}
+
+// within reports whether c is closed soon.
+func within(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	case <-time.After(10 * time.Second):
+		return false
+	}
+}
+
+// TestFailureStopsReading: an import that fails ends the requests BigQuery
+// has not answered.
+func TestFailureStopsReading(t *testing.T) {
+	asked, ended := make(chan struct{}), make(chan struct{})
+	s := serve(t, func(s *bigquerytest.Server) {
+		many(t, s, 3)
+		rows := s.Results["objects"].Rows
+		rows[0], rows[1] = rows[1], rows[0]
+		s.Hold = func(r *http.Request, row int) {
+			if row == 1 {
+				if !within(asked) {
+					t.Error("the last row was not asked for while the one before it was unanswered")
+				}
+				return
+			}
+			close(asked)
+			if within(r.Context().Done()) {
+				close(ended)
+			}
+		}
+	})
+	if _, _, err := importFrom(t, s, Options{pageRows: 1}); !errors.Is(err, importer.ErrMalformed) {
+		t.Errorf("%v", err)
+	}
+	if !within(ended) {
+		t.Error("the last row was still asked for")
 	}
 }
 
@@ -650,10 +769,9 @@ func TestParts(t *testing.T) {
 		want = append(want, fmt.Sprintf("%s generation=%d", k, i+1))
 	}
 	s := serve(t, func(s *bigquerytest.Server) {
-		s.PageRows = 5000 // more than a Reader's batch
 		s.Results["survey"], s.Results["objects"] = bigquerytest.Survey(snapshot, rows, rows/3, rows-rows/3, 0), bigquerytest.Objects(t, true, objects...)
 	})
-	dir, rep, err := importFrom(t, s, Options{AllVersions: true, Common: importer.Common{PartSize: 32 << 10}})
+	dir, rep, err := importFrom(t, s, Options{AllVersions: true, Common: importer.Common{PartSize: 32 << 10}, pageRows: 5000}) // more than a Reader's batch
 	if err != nil {
 		t.Fatal(err)
 	}

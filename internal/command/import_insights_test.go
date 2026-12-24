@@ -53,7 +53,7 @@ func insightsServer(t *testing.T, names ...string) *bigquerytest.Server {
 		rows = append(rows, insightsObject(i, n))
 	}
 	n := int64(len(rows))
-	return bigquerytest.New(t, &bigquerytest.Server{PageRows: 100, Bills: 10 << 20, Results: map[string]bigquerytest.Result{
+	return bigquerytest.New(t, &bigquerytest.Server{MaxRows: 100, Bills: 10 << 20, Results: map[string]bigquerytest.Result{
 		"survey":  bigquerytest.Survey(insightsSnapshot, n, n, 0, 0),
 		"objects": bigquerytest.Objects(t, false, rows...),
 	}})

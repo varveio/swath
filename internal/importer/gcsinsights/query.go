@@ -108,23 +108,19 @@ var errChanged = errors.New("the dataset changed under the import; run it again"
 
 // survey finds the bucket's one snapshot in the dataset, and what it holds.
 func (im *job) survey(ctx context.Context) (*survey, error) {
-	rows, err := im.integers(ctx, "survey", surveySQL(im.rep.Dataset, im.opt.Bucket, im.opt.Prefix), surveyColumns)
+	row, err := im.integers(ctx, "survey", surveySQL(im.rep.Dataset, im.opt.Bucket, im.opt.Prefix), surveyColumns)
 	if err != nil {
 		return nil, err
 	}
-	empty := len(rows) == 0 // no object, or not a bucket of the dataset
+	empty := row == nil // no object, or not a bucket of the dataset
 	if empty {
-		if rows, err = im.integers(ctx, "bucket", bucketSQL(im.rep.Dataset, im.opt.Bucket), bucketColumns); err != nil {
+		if row, err = im.integers(ctx, "bucket", bucketSQL(im.rep.Dataset, im.opt.Bucket), bucketColumns); err != nil {
 			return nil, err
 		}
-		if len(rows) == 0 {
+		if row == nil {
 			return nil, fmt.Errorf("bucket %s is not in dataset %s.%s: its latest snapshot has neither the bucket nor an object of it", im.opt.Bucket, im.rep.Dataset.Project, im.rep.Dataset.Dataset)
 		}
 	}
-	if len(rows) > 1 {
-		return nil, fmt.Errorf("%w: the latest snapshot of bucket %s has %d snapshot times", importer.ErrMalformed, im.opt.Bucket, len(rows))
-	}
-	row := rows[0]
 	s := &survey{snapshot: time.UnixMicro(row[0]).UTC(), bucketRows: row[1]}
 	if empty {
 		if s.bucketRows != 0 {
@@ -136,36 +132,35 @@ func (im *job) survey(ctx context.Context) (*survey, error) {
 	return s, nil
 }
 
-// integers runs a query of few rows, whose columns are all integers (a time
-// is its microseconds).
-func (im *job) integers(ctx context.Context, name string, st statement, columns []string) ([][]int64, error) {
+// integers is the one row of a query that has a row for each snapshot, nil
+// of none. Its columns are all integers (a time is its microseconds).
+func (im *job) integers(ctx context.Context, name string, st statement, columns []string) ([]int64, error) {
 	r, err := im.query(ctx, name, st, columns)
 	if err != nil {
 		return nil, err
 	}
-	var out [][]int64
-	for {
-		page, err := r.page(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("the %s query: %w", name, err)
-		}
-		if page == nil {
-			return out, nil
-		}
-		for _, row := range page {
-			vals, err := cells(row, len(columns))
-			if err != nil {
-				return nil, err
-			}
-			ints := make([]int64, len(vals))
-			for i, v := range vals {
-				if ints[i], err = strconv.ParseInt(v, 10, 64); err != nil {
-					return nil, fmt.Errorf("%w: %s %q of bucket %s", importer.ErrMalformed, columns[i], v, im.opt.Bucket)
-				}
-			}
-			out = append(out, ints)
+	r.rep.RowsRead = int64(len(r.first))
+	switch {
+	case r.total > 1:
+		return nil, fmt.Errorf("%w: the latest snapshot of bucket %s has %d snapshot times", importer.ErrMalformed, im.opt.Bucket, r.total)
+	case int64(len(r.first)) != r.total:
+		return nil, fmt.Errorf("the %s query: BigQuery answered %d rows of %d", name, len(r.first), r.total)
+	case r.more: // the count is wrong: there can be a second snapshot
+		return nil, fmt.Errorf("the %s query: BigQuery answered %d rows, all it counted, and says there are more", name, len(r.first))
+	case r.total == 0:
+		return nil, nil
+	}
+	vals, err := cells(r.first[0], len(columns))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]int64, len(vals))
+	for i, v := range vals {
+		if out[i], err = strconv.ParseInt(v, 10, 64); err != nil {
+			return nil, fmt.Errorf("%w: %s %q of bucket %s", importer.ErrMalformed, columns[i], v, im.opt.Bucket)
 		}
 	}
+	return out, nil
 }
 
 // query runs st, accounted in the report as name's.
@@ -188,14 +183,9 @@ func cells(row tableRow, n int) ([]string, error) {
 	}
 	out := make([]string, n)
 	for i, c := range row.F {
-		if c.V == nil {
-			continue
+		if c.V != nil {
+			out[i] = *c.V
 		}
-		s, ok := c.V.(string)
-		if !ok {
-			return nil, fmt.Errorf("BigQuery answered with a %T value", c.V)
-		}
-		out[i] = s
 	}
 	return out, nil
 }

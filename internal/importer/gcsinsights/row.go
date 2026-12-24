@@ -12,6 +12,7 @@ import (
 	"io"
 	"slices"
 	"strconv"
+	"sync"
 
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/gcsobject"
@@ -125,36 +126,116 @@ func parse(tr tableRow, cols []gcsobject.Field, bucket string) (Row, error) {
 	return r, nil
 }
 
-// pages reads a result's rows as an importer/sorted Reader.
+// pageRows is how many rows are asked for in a request, and readAhead how
+// many such pages are asked for at once, or wait for those before them.
+// Larger pages, or more of them, take more memory and use more of the
+// project's quota on reading results (quotaWait).
+const (
+	pageRows  = 5000
+	readAhead = 64
+)
+
+// page is a page of rows. What was read for it is counted also when one of
+// them is refused.
+type page struct {
+	rows     []Row
+	answers  int   // to its requests
+	rowsRead int64 // of those, and of the query's own answer
+	err      error
+}
+
+// pages reads a result's rows as an importer/sorted Reader: a page at a time
+// in their order, the next readAhead of them at once.
 type pages struct {
 	ctx    context.Context
+	cancel context.CancelFunc
 	res    *result
 	cols   []gcsobject.Field
 	bucket string
-	rows   []tableRow
+
+	rows  []Row       // read, and not yet handed on
+	ahead []chan page // asked for, in the rows' order
+	next  int64       // the first row not asked for
+	wg    sync.WaitGroup
+}
+
+func newPages(ctx context.Context, res *result, cols []gcsobject.Field, bucket string) *pages {
+	p := &pages{res: res, cols: cols, bucket: bucket}
+	p.ctx, p.cancel = context.WithCancel(ctx)
+	return p
+}
+
+// close stops what is still being read, waits for it, and counts what was
+// read ahead and not handed on.
+func (p *pages) close() {
+	p.cancel()
+	p.wg.Wait()
+	for _, c := range p.ahead {
+		p.count(<-c)
+	}
+	p.ahead = nil
+}
+
+func (p *pages) count(pg page) {
+	p.res.rep.PagesRead += pg.answers
+	p.res.rep.RowsRead += pg.rowsRead
 }
 
 func (p *pages) Read() ([]Row, error) {
 	if len(p.rows) == 0 {
-		rows, err := p.res.page(p.ctx)
-		if err != nil {
-			return nil, err
+		for len(p.ahead) < readAhead && p.next < p.res.total {
+			p.ask()
 		}
-		if rows == nil {
+		if len(p.ahead) == 0 {
 			return nil, io.EOF
 		}
-		p.rows = rows
+		pg := <-p.ahead[0]
+		p.ahead = p.ahead[1:]
+		p.count(pg)
+		if pg.err != nil {
+			return nil, pg.err
+		}
+		p.rows = pg.rows
 	}
 	n := min(len(p.rows), sorted.BatchRows)
-	out := make([]Row, n)
-	for i, r := range p.rows[:n] {
-		var err error
-		if out[i], err = parse(r, p.cols, p.bucket); err != nil {
-			return nil, err
-		}
-	}
+	out := p.rows[:n:n]
 	p.rows = p.rows[n:]
 	return out, nil
 }
 
-func (p *pages) Close() error { return nil }
+// ask starts reading the next page.
+func (p *pages) ask() {
+	var read []tableRow
+	if p.next == 0 {
+		read, p.res.first = p.res.first, nil
+	}
+	start, n, c := p.next, min(p.res.c.pageRows, p.res.total-p.next), make(chan page, 1)
+	p.next += n
+	p.ahead = append(p.ahead, c)
+	p.wg.Go(func() { c <- p.page(read, start, n) })
+}
+
+// page is the n rows from start on, of which read is what is already read;
+// BigQuery can take several requests to give the rest.
+func (p *pages) page(read []tableRow, start, n int64) (pg page) {
+	pg.rows = make([]Row, 0, n)
+	for {
+		pg.rowsRead += int64(len(read))
+		for _, r := range read {
+			row, err := parse(r, p.cols, p.bucket)
+			if err != nil {
+				pg.err = err
+				return pg
+			}
+			pg.rows = append(pg.rows, row)
+		}
+		got := int64(len(pg.rows))
+		if got >= n { // more would not be the rows counted, nor in order
+			return pg
+		}
+		if read, pg.err = p.res.from(p.ctx, start+got, n-got); pg.err != nil {
+			return pg
+		}
+		pg.answers++
+	}
+}

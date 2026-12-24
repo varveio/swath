@@ -27,18 +27,20 @@ records the snapshot's time under `origin`, not a listing time.
 
 ## Source
 
-SOURCE is `bq://PROJECT.DATASET`, the linked BigQuery dataset, and `--bucket NAME` the bucket. The view
+SOURCE is `bq://PROJECT.DATASET`, the linked BigQuery dataset, and `--bucket NAME` the bucket. DATASET is the name
+BigQuery shows: Google adds a suffix to the name of the Storage Insights configuration. The view
 `object_attributes_latest_snapshot_view` is read. A bucket the dataset does not cover fails the import; one it
 covers and has no object of gives an empty dataset, by the view `bucket_attributes_latest_snapshot_view`.
 
 ## Cost
 
 BigQuery bills an on-demand query by the bytes of the columns it scans, not by the rows it returns, so do not
-count on `--prefix` to make an import cheaper. The import runs two queries: a small one that finds the snapshot
-and counts the bucket's rows, and one that selects the columns the dataset keeps. It never reads object metadata
-or contexts, so they are not billed.
+count on `--prefix` to make an import cheaper. The import runs a small query that finds the snapshot
+and counts the bucket's rows, then, if there is a row to import, one that selects the columns the dataset keeps. For a
+bucket without a row the second asks whether the dataset covers it. Object metadata and contexts are never read, so
+they are not billed.
 
-`--max-bytes-billed` caps the two together, 20 GiB unless you set it: each query is given what the one before it
+`--max-bytes-billed` caps them together, 20 GiB unless you set it: each query is given what the one before it
 left. BigQuery compares the cap with its upper estimate, made before the query runs, not with the bytes it bills in
 the end. A query whose estimate is above the cap is refused, and the import fails, however little it would have
 billed. The estimate can be many times the bill, such as over 1 GB for an import that bills under 100 MiB. So set
@@ -73,7 +75,14 @@ The jobs run in SOURCE's project unless `--billing-project` names another.
 - BigQuery sorts the rows. For a very large bucket it can refuse to (`resourcesExceeded`), or to return the result
   (`responseTooLarge`). The import then fails, saying that the bucket is too large for the ordered read. There is no
   unsorted fallback yet: import by `--prefix`, or list the bucket.
-- The pages of the result are read one after another, so `--workers` speeds only the encoding.
+- The sorted rows are read up to 5,000 to a request, 64 requests at once, whatever `--workers` is. A bucket of 5.8
+  million objects took
+  [39 seconds with 4 CPUs](../internals/measurements.md#gcs-insights-result-pages-read-in-parallel-2026-12-24), 11 of
+  them in the queries, and 717 MB of memory at its peak.
+- BigQuery limits the bytes of query results a project reads, and the requests a user makes. A request
+  refused for either is tried up to nine times, which for the project's limit takes at least two minutes, before the
+  import fails. The report's `quota_throttles` counts the requests refused for the project's limit, retried or not,
+  and `retries` all the requests repeated. So run one import of a very large bucket at a time in a project.
 - Both queries finish before the output is made, so an import they refuse leaves nothing at a new `-o`. One that
   fails later, reading or converting the rows, can leave a local directory without a dataset: run it again with
   `--overwrite`, or remove it.
@@ -155,7 +164,7 @@ The jobs run in SOURCE's project unless `--billing-project` names another.
   where temporary files go (default: in the output's workspace, or the system's for a bucket -o)
 
 - <a id="option-workers"></a>[`-j, --workers N`](#option-workers)\
-  goroutines reading, sorting and encoding at once (default: one per CPU)
+  goroutines reading files, sorting and encoding at once (default: one per CPU)
 
 ### Reporting
 

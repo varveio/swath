@@ -92,6 +92,8 @@ type Refusal struct {
 var (
 	ResourcesExceeded = &Refusal{400, "resourcesExceeded", "Resources exceeded during query execution: The query could not be executed in the allotted memory. Peak usage: 129% of limit. Top memory consumer(s): ORDER BY operations: 99%"}
 	AccessDenied      = &Refusal{403, "accessDenied", "Access Denied: Project my-project: User does not have bigquery.jobs.create permission in project my-project."}
+	RateLimited       = &Refusal{403, "apiLimitExceeded", "Quota exceeded: Your user_method exceeded quota for concurrent api requests per user per method."}
+	ReadQuota         = &Refusal{403, "quotaExceeded", "Quota exceeded: Your project:1 exceeded quota for tabledata.list bytes per second per project."}
 	Unavailable       = &Refusal{503, "backendError", "Error encountered during execution. Retrying may solve the problem."}
 )
 
@@ -114,6 +116,7 @@ type Query struct {
 	UseLegacySQL       *bool  `json:"useLegacySql"`
 	ParameterMode      string `json:"parameterMode"`
 	JobCreationMode    string `json:"jobCreationMode"`
+	MaxResults         int    `json:"maxResults"`
 	FormatOptions      struct {
 		UseInt64Timestamp bool `json:"useInt64Timestamp"`
 	} `json:"formatOptions"`
@@ -134,22 +137,25 @@ func (q *Query) Name() string {
 type Call struct {
 	Method string // query, getQueryResults or get, of jobs
 	Query  string // the job's (Query.Name)
-	Page   int    // getQueryResults: the page asked for, from 0
+	Row    int    // getQueryResults: the first row asked for, from 0
 	N      int    // how often this very call was made before
 }
 
 // Server is a BigQuery with a result for each query. Its fields are set
 // before a request.
 type Server struct {
-	Results  map[string]Result // by Query.Name
-	PageRows int               // rows in a page
-	Polls    int               // answers that say a query still runs before its rows
-	Bills    int64             // what each query is estimated at, and bills
+	Results map[string]Result // by Query.Name
+	MaxRows int               // of an answer, however many were asked for; 0 is no limit
+	Polls   int               // answers that say a query still runs before its rows
+	Bills   int64             // what each query is estimated at, and bills
 	// Billed, when set, is what jobs.get says each query billed: nothing is
 	// said for "", and "0" is the cache's answer.
 	Billed *string
 	// Refuse, when it returns one, is the answer to a call.
 	Refuse func(Call) *Refusal
+	// Hold, when set, is called with each getQueryResults before it is
+	// answered, and can block it; others are answered meanwhile.
+	Hold func(r *http.Request, row int)
 
 	t       testing.TB
 	url     string
@@ -192,6 +198,9 @@ func (s *Server) Queries() []Query {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if row, err := strconv.Atoi(r.URL.Query().Get("startIndex")); err == nil && s.Hold != nil {
+		s.Hold(r, row)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
@@ -268,7 +277,7 @@ func (s *Server) query(r *http.Request, project string) (map[string]any, *Refusa
 	if f := s.refused(Call{Method: "query", Query: q.Name()}); f != nil {
 		return nil, f
 	}
-	return s.page(i, 0), nil
+	return s.page(i, 0, q.MaxResults), nil
 }
 
 func (s *Server) get(i int) (map[string]any, *Refusal) {
@@ -287,31 +296,34 @@ func (s *Server) get(i int) (map[string]any, *Refusal) {
 }
 
 func (s *Server) results(i int, q url.Values) (map[string]any, *Refusal) {
-	page := 0
-	if t := q.Get("pageToken"); t != "" {
-		if _, err := fmt.Sscanf(t, fmt.Sprintf("job%d-page%%d", i), &page); err != nil {
-			return nil, &Refusal{400, "invalid", "Invalid page token"}
-		}
+	row, err := strconv.Atoi(q.Get("startIndex"))
+	n, err2 := strconv.Atoi(q.Get("maxResults"))
+	if err != nil || err2 != nil {
+		return nil, &Refusal{400, "invalid", "Invalid startIndex or maxResults"}
 	}
 	if q.Get("formatOptions.useInt64Timestamp") != "true" {
 		s.t.Error("getQueryResults without useInt64Timestamp")
 	}
-	if f := s.refused(Call{Method: "getQueryResults", Query: s.queries[i].Name(), Page: page}); f != nil {
+	if f := s.refused(Call{Method: "getQueryResults", Query: s.queries[i].Name(), Row: row}); f != nil {
 		return nil, f
 	}
-	return s.page(i, page), nil
+	return s.page(i, row, n), nil
 }
 
-// page is a page of job i, or that it still runs.
-func (s *Server) page(i, page int) map[string]any {
+// page is n rows of job i, or MaxRows, from row from on, or that it still
+// runs.
+func (s *Server) page(i, from, n int) map[string]any {
 	out := map[string]any{"jobReference": map[string]any{"projectId": s.queries[i].Project, "jobId": fmt.Sprintf("job_%d", i), "location": "US"}, "jobComplete": false}
 	if s.polled[i] < s.Polls {
 		s.polled[i]++
 		return out
 	}
 	res := s.Results[s.queries[i].Name()]
-	from := min(page*s.PageRows, len(res.Rows))
-	to := min(from+s.PageRows, len(res.Rows))
+	if s.MaxRows > 0 {
+		n = min(n, s.MaxRows)
+	}
+	from = min(from, len(res.Rows))
+	to := min(from+n, len(res.Rows))
 	fields, rows := []any{}, []any{}
 	for _, c := range res.Columns {
 		fields = append(fields, map[string]any{"name": c})
@@ -331,8 +343,5 @@ func (s *Server) page(i, page int) map[string]any {
 		rows = append(rows, map[string]any{"f": f})
 	}
 	out["jobComplete"], out["schema"], out["totalRows"], out["rows"] = true, map[string]any{"fields": fields}, strconv.Itoa(len(res.Rows)), rows
-	if to < len(res.Rows) {
-		out["pageToken"] = fmt.Sprintf("job%d-page%d", i, page+1)
-	}
 	return out
 }
