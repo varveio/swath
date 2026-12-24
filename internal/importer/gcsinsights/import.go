@@ -53,7 +53,8 @@ type Options struct {
 	CredentialsFile string // "": Application Default Credentials
 	Endpoint        string // "": DefaultEndpoint
 
-	retry objhttp.Retry // zero values take the defaults; tests shorten the waits
+	retry    objhttp.Retry // zero values take the defaults; tests shorten the waits
+	pageRows int64         // 0 takes the default; tests shorten the pages
 }
 
 func (opt *Options) endpoint() string {
@@ -282,7 +283,9 @@ func (im *job) convert(ctx context.Context, work string) ([]dataset.Part, error)
 				return emit(rows)
 			})
 		}}
-	run, err := enc.Encode(ctx, &pages{ctx: ctx, res: res, cols: selected(im.opt.AllVersions), bucket: im.opt.Bucket}, im.workers)
+	rows := newPages(ctx, res, selected(im.opt.AllVersions), im.opt.Bucket)
+	defer rows.close()
+	run, err := enc.Encode(ctx, rows, im.workers)
 	if err != nil {
 		return nil, err
 	}

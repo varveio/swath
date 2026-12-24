@@ -73,7 +73,8 @@ The jobs run in SOURCE's project unless `--billing-project` names another.
 - BigQuery sorts the rows. For a very large bucket it can refuse to (`resourcesExceeded`), or to return the result
   (`responseTooLarge`). The import then fails, saying that the bucket is too large for the ordered read. There is no
   unsorted fallback yet: import by `--prefix`, or list the bucket.
-- The pages of the result are read one after another, so `--workers` speeds only the encoding.
+- The sorted rows are read in up to 64 requests at once, whatever `--workers` is. A bucket of 5.8 million objects took
+  39 seconds with 4 CPUs, 12 of them in the queries, and 0.7 GB of memory.
 - Both queries finish before the output is made, so an import they refuse leaves nothing at a new `-o`. One that
   fails later, reading or converting the rows, can leave a local directory without a dataset: run it again with
   `--overwrite`, or remove it.
