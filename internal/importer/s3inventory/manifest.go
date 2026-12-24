@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -249,24 +250,30 @@ func load(ctx context.Context, src, root string, bucket objfile.Opener) (*Invent
 	if err != nil {
 		return nil, err
 	}
-	dir, seen := filepath.Dir(p), map[string]bool{}
+	// The files found, compared as files: two names may be of one. Only those
+	// of one size and time can be.
+	type stat struct{ size, modified int64 }
+	dir, seen := filepath.Dir(p), map[stat][]os.FileInfo{}
 	for i := range inv.Files {
 		f := &inv.Files[i]
 		base := filepath.Base(f.Key)
 		tried := []string{filepath.Join(dir, "data", base), filepath.Join(dir, base), filepath.Join(dir, "..", "data", base)}
+		var found os.FileInfo
 		for _, c := range tried {
 			if fi, err := os.Stat(c); err == nil && fi.Mode().IsRegular() {
-				f.Path = c
+				f.Path, found = c, fi
 				break
 			}
 		}
-		switch {
-		case f.Path == "":
+		if found == nil {
 			return nil, fmt.Errorf("manifest %s: data file %s not found (looked at %s)", p, base, strings.Join(tried, ", "))
-		case seen[f.Path]: // in place of another, whose rows would be missed
+		}
+		at := stat{found.Size(), found.ModTime().UnixNano()}
+		if slices.ContainsFunc(seen[at], func(fi os.FileInfo) bool { return os.SameFile(fi, found) }) {
+			// In place of another, whose rows would be missed.
 			return nil, fmt.Errorf("manifest %s: it names the data file %s twice", p, base)
 		}
-		seen[f.Path] = true
+		seen[at] = append(seen[at], found)
 	}
 	return inv, nil
 }
