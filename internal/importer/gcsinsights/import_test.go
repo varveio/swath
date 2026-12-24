@@ -583,7 +583,9 @@ func TestFailureStopsReading(t *testing.T) {
 		rows[0], rows[1] = rows[1], rows[0]
 		s.Hold = func(r *http.Request, row int) {
 			if row == 1 {
-				within(asked)
+				if !within(asked) {
+					t.Error("the last row was not asked for while the one before it was unanswered")
+				}
 				return
 			}
 			close(asked)
