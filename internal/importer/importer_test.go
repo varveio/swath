@@ -5,9 +5,11 @@ package importer
 
 import (
 	"encoding/json"
+	"runtime"
 	"slices"
 	"testing"
 
+	"github.com/varveio/swath/internal/parquetout"
 	"github.com/varveio/swath/internal/source"
 )
 
@@ -43,6 +45,24 @@ func (*memberReport) Summary() Summary { return Summary{} }
 type emptyReport struct{}
 
 func (*emptyReport) Summary() Summary { return Summary{} }
+
+// TestComplete: what c leaves to the import is set, what it says is kept, and
+// what no kind can run with is refused.
+func TestComplete(t *testing.T) {
+	var c Common
+	if err := c.Complete(); err != nil || c.Workers != runtime.GOMAXPROCS(0) || c.PartSize != parquetout.DefaultPartSize || c.Uploads != min(8, c.Workers) {
+		t.Errorf("%+v, %v", c, err)
+	}
+	c = Common{Workers: 20, PartSize: 5}
+	if err := c.Complete(); err != nil || c.Workers != 20 || c.PartSize != 5 || c.Uploads != 8 {
+		t.Errorf("%+v, %v", c, err)
+	}
+	for _, c := range []Common{{Workers: -1}, {PartSize: -1}} {
+		if err := c.Complete(); err == nil {
+			t.Errorf("%+v accepted", c)
+		}
+	}
+}
 
 // TestEnvelope: the kind first, then the report's members; a report of
 // none, and a run's missing report (nil, or a nil pointer), are the kind

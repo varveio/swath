@@ -9,10 +9,10 @@
 //
 // Each shard is sorted by name, but each has names of the whole bucket: a
 // few are merged as they are read, more are sorted by range
-// (sorted.Encoder.Convert). A row
-// with a timeDeleted is a noncurrent generation and is left out; no report
-// with one has been seen, so whether a report has them all is not known,
-// and a dataset of every generation is not offered.
+// (sorted.Encoder.Convert). A row with a timeDeleted is a noncurrent
+// generation and is left out; no report with one has been seen, so whether
+// a report has them all is not known, and a dataset of every generation is
+// not offered.
 package gcsinventory
 
 import (
@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -30,7 +29,6 @@ import (
 	"github.com/varveio/swath/internal/importer/gcsobject"
 	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/jsontime"
-	"github.com/varveio/swath/internal/parquetout"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/objfile/remote"
 	"github.com/varveio/swath/reader"
@@ -81,12 +79,11 @@ type Counts struct {
 
 // job is one import's state.
 type job struct {
-	opt     Options
-	rep     *Report
-	inv     *inventory
-	root    string        // gs://BUCKET, a gs:// Source's
-	bucket  *remote.Store // at root; nil: a local Source
-	workers int
+	opt    Options
+	rep    *Report
+	inv    *inventory
+	root   string        // gs://BUCKET, a gs:// Source's
+	bucket *remote.Store // at root; nil: a local Source
 }
 
 // Run imports opt.Source into opt.Out. The report accounts as far as the
@@ -100,11 +97,10 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	if err != nil {
 		return rep, importer.UsageError{Err: err}
 	}
-	dest := opt.Destination
-	if err := dest.Preflight(ctx, rep.SchemaID); err != nil {
+	if err := opt.Preflight(ctx, rep.SchemaID); err != nil {
 		return rep, err
 	}
-	im := &job{opt: opt, rep: rep, workers: cmp.Or(opt.Workers, runtime.GOMAXPROCS(0))}
+	im := &job{opt: opt, rep: rep}
 	if bucket != "" {
 		im.root = scheme + bucket
 		if im.bucket, err = remote.OpenWith(ctx, im.root, remote.Options{CredentialsFile: opt.CredentialsFile}); err != nil {
@@ -117,8 +113,7 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	}
 	rep.Bucket, rep.SnapshotTime = im.inv.bucket, im.inv.taken.Format(time.RFC3339Nano)
 	rep.Files, rep.Dropped = len(im.inv.shards), im.inv.dropped
-	dest.Uploads = min(8, im.workers)
-	pub, err := importer.Publish(ctx, dest, rep.SchemaID, im.produce)
+	pub, err := importer.Publish(ctx, opt.Destination, rep.SchemaID, im.produce)
 	if err != nil {
 		return rep, err
 	}
@@ -129,9 +124,10 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 // check refuses options no import can run with, before anything is read; it
 // returns a gs:// Source's bucket, "" for a local one.
 func (opt *Options) check() (bucket string, err error) {
+	if err := opt.Complete(); err != nil {
+		return "", err
+	}
 	switch {
-	case opt.Workers < 0, opt.PartSize < 0:
-		return "", errors.New("--workers and --part-size cannot be negative")
 	case strings.HasPrefix(opt.Source, scheme):
 		bucket, key, err := importer.SplitURI(opt.Source)
 		if err == nil && key == "" {
@@ -154,7 +150,7 @@ func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Par
 		if im.opt.Log != nil {
 			im.opt.Log(fmt.Sprintf("staging %d files from %s", len(inv.shards), im.root))
 		}
-		err := importer.Stage(ctx, im.root, im.bucket, inv.shards, filepath.Join(scratch, "staged"), min(16, max(4, im.workers)))
+		err := importer.Stage(ctx, im.root, im.bucket, inv.shards, filepath.Join(scratch, "staged"), im.opt.Workers)
 		rep.Timings.StageMs = time.Since(t).Milliseconds()
 		if err != nil {
 			return nil, dataset.Meta{}, err
@@ -171,7 +167,7 @@ func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Par
 	}
 	sch, extra := gcsobject.NewSchema(false, inv.fields)
 	rep.ExtraColumns = extra
-	enc := &sorted.Encoder[Object]{Work: work, Schema: sch, PartSize: cmp.Or(im.opt.PartSize, parquetout.DefaultPartSize), Order: gcsobject.Checked}
+	enc := &sorted.Encoder[Object]{Work: work, Schema: sch, PartSize: im.opt.PartSize, Order: gcsobject.Checked}
 	counts := make([]*tally, len(inv.shards)) // of each shard's last reading
 	files := sorted.Files[Object]{
 		Open: func(_ context.Context, i int) (sorted.Input[Object], error) {
@@ -179,20 +175,16 @@ func (im *job) produce(ctx context.Context, work, scratch string) ([]dataset.Par
 			return im.open(inv.shards[i].Path, "name", counts[i])
 		},
 		Span:    func(i int) (lo, hi string, ok bool) { return footers[i].Min, footers[i].Max, footers[i].Known },
-		Workers: im.workers,
+		Workers: im.opt.Workers,
 		Log:     im.opt.Log,
 	}
 	for _, f := range inv.shards {
 		files.Names = append(files.Names, f.Key)
 	}
-	runs, err := enc.Convert(ctx, cmp.Or(im.opt.mode, sorted.ModeAuto), files, func(ctx context.Context) (sorted.Source[Object], error) {
+	parts, err := enc.Convert(ctx, cmp.Or(im.opt.mode, sorted.ModeAuto), files, func(ctx context.Context) (sorted.Source[Object], error) {
 		counts = []*tally{{}} // of the rows sorted, in place of the shards'
 		return im.source(ctx, scratch, counts[0])
 	}, &rep.Conversion)
-	if err != nil {
-		return nil, dataset.Meta{}, err
-	}
-	parts, err := sorted.Place(runs)
 	if err != nil {
 		return nil, dataset.Meta{}, err
 	}
@@ -283,7 +275,7 @@ func (im *job) source(ctx context.Context, scratch string, n *tally) (src sorted
 		Select:  sel,
 		Bytes:   im.rep.InputBytes,
 		Open:    func(path string) (sorted.File[Object], error) { return im.open(path, "key", n) },
-		Workers: im.workers,
+		Workers: im.opt.Workers,
 		Scratch: scratch,
 	}, nil
 }

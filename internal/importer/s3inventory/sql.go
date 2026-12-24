@@ -41,7 +41,9 @@ func sourceSQL(inv *Inventory, files []string, gzipped bool, r *rules) string {
 		from = fmt.Sprintf("read_csv(%s, header=false, delim=',', quote='\"', escape='\"', auto_detect=false, columns={%s}, compression='%s', max_line_size=%d)",
 			importer.List(files), strings.Join(types, ", "), comp, maxRecordBytes)
 	case FormatParquet:
-		from = fmt.Sprintf("read_parquet(%s)", importer.List(files))
+		// DuckDB would read a column, the bucket among them, from a
+		// NAME=VALUE directory on a file's path.
+		from = fmt.Sprintf("read_parquet(%s, hive_partitioning=false)", importer.List(files))
 	case FormatORC:
 		// read_orc takes one path: a glob reads one file only. Each file
 		// is read for the manifest's columns, a file without one refused.

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/varveio/swath/internal/dataset"
 	"github.com/varveio/swath/internal/importer"
 )
 
@@ -28,10 +29,11 @@ type Conversion struct {
 	Range    *RangeStats  `json:"range,omitempty"`
 }
 
-// Convert puts the rows of a kind's files in key order, in runs, by mode.
+// Convert puts the rows of a kind's files in key order, by mode, as the
+// dataset's parts.
 // source, called when they are sorted by range, is the same files as SQL.
 // c is filled in as far as the conversion got, also when it fails.
-func (e *Encoder[P]) Convert(ctx context.Context, mode string, files Files[P], source func(context.Context) (Source[P], error), c *Conversion) ([]*Run, error) {
+func (e *Encoder[P]) Convert(ctx context.Context, mode string, files Files[P], source func(context.Context) (Source[P], error), c *Conversion) ([]dataset.Part, error) {
 	if c.ModeUsed = mode; mode == ModeAuto {
 		c.ModeUsed = ModeStream
 	}
@@ -42,8 +44,11 @@ func (e *Encoder[P]) Convert(ctx context.Context, mode string, files Files[P], s
 		runs, st, err := e.byStream(ctx, files)
 		c.Stream = st
 		var fb *importer.FallbackError
-		if err == nil || !errors.As(err, &fb) || mode == ModeStream {
-			return runs, err
+		if err == nil {
+			return Place(runs)
+		}
+		if !errors.As(err, &fb) || mode == ModeStream {
+			return nil, err
 		}
 		c.Fallback = fb.Reason
 		c.ModeUsed = ModeRange
@@ -57,5 +62,8 @@ func (e *Encoder[P]) Convert(ctx context.Context, mode string, files Files[P], s
 	}
 	runs, st, err := e.ByRange(ctx, src)
 	c.Range = st
-	return runs, err
+	if err != nil {
+		return nil, err
+	}
+	return Place(runs)
 }

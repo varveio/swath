@@ -186,7 +186,8 @@ func readRuns(t *testing.T, runs []*Run) string {
 // TestStreamCanceled: a conversion stops with its cause before it reads on,
 // also while no row is kept, and closes its files.
 func TestStreamCanceled(t *testing.T) {
-	for n := 1; n <= 2; n++ {
+	for i := range 40 { // a read past the cancellation is a race's
+		n := i%2 + 1
 		cause := errors.New("stop")
 		ctx, cancel := context.WithCancelCause(context.Background())
 		var open, reads atomic.Int64
@@ -197,7 +198,7 @@ func TestStreamCanceled(t *testing.T) {
 		e := &Encoder[from]{Work: t.TempDir(), Schema: &fromSchema, PartSize: 1 << 20, Order: func(emit func([]row) error) Order[from] {
 			return Order[from]{Add: emit, Flush: func() error { return nil }}
 		}}
-		if _, _, err := e.byStream(ctx, files); !errors.Is(err, cause) || open.Load() != 0 || reads.Load() > int64(4*n) {
+		if _, _, err := e.byStream(ctx, files); !errors.Is(err, cause) || open.Load() != 0 || reads.Load() > int64(n) {
 			t.Errorf("%d files: %v, %d open, read %d times; want %v", n, err, open.Load(), reads.Load(), cause)
 		}
 	}

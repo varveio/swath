@@ -1112,10 +1112,9 @@ func TestStageBounded(t *testing.T) {
 		inv.Files[i].Key = fmt.Sprintf("inv/data/f%04d.csv.gz", i)
 	}
 	h := heldOpener{opened: make(chan struct{}, files), release: make(chan struct{})}
-	rs := &remoteSource{bucket: "inv", opener: h}
 	before := runtime.NumGoroutine()
 	done := make(chan error, 1)
-	go func() { done <- rs.stage(context.Background(), inv, t.TempDir(), parallel) }()
+	go func() { done <- importer.Stage(context.Background(), "s3://inv", h, inv.Files, t.TempDir(), parallel) }()
 	for range parallel {
 		<-h.opened
 	}
@@ -1154,7 +1153,7 @@ func TestLocalNames(t *testing.T) {
 	inv := &Inventory{Files: []File{{Key: key}}}
 	h := heldOpener{opened: make(chan struct{}, 1), release: make(chan struct{})}
 	close(h.release)
-	_ = (&remoteSource{bucket: "inv", opener: h}).stage(context.Background(), inv, staged, 1)
+	_ = importer.Stage(context.Background(), "s3://inv", h, inv.Files, staged, 1)
 	if filepath.Dir(inv.Files[0].Path) != staged {
 		t.Fatalf("%s stages to %s, outside %s", key, inv.Files[0].Path, staged)
 	}

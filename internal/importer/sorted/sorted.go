@@ -3,9 +3,11 @@
 
 // Package sorted turns an import's rows, of whatever payload P the kind
 // reads, into a dataset's parts: sorted runs, each encoded through a
-// router of its own (Encoder), laid end to end in key order (Place); and
-// the range path (Encoder.ByRange), which sorts a kind's rows with the
-// duckdb command line, a run for each key range. What a key's rows are and
+// router of its own (Encoder.Encode), laid end to end in key order (Place).
+// A kind's files go through Encoder.Convert: the stream path reads files
+// already in order, merging those that overlap, and the range path
+// (Encoder.ByRange) sorts any others with the duckdb command line, a run
+// for each key range. What a key's rows are and
 // how they are reduced is the kind's (Order); key order is always the
 // unsigned order of the key's UTF-8 bytes.
 package sorted
@@ -162,6 +164,7 @@ type sink[P any] struct {
 	router *parquetout.Router[P]
 	dir    string
 	order  Order[P]
+	rows   int64 // handed to router
 }
 
 func (e *Encoder[P]) newSink(ctx context.Context, encoders int) (*sink[P], error) {
@@ -178,12 +181,16 @@ func (e *Encoder[P]) newSink(ctx context.Context, encoders int) (*sink[P], error
 	if err != nil {
 		return nil, err
 	}
-	return &sink[P]{router: r, dir: dir, order: e.Order(func(rows []schema.Row[P]) error {
+	k := &sink[P]{router: r, dir: dir}
+	k.order = e.Order(func(rows []schema.Row[P]) error {
+		k.rows += int64(len(rows))
 		return r.Write(ctx, [][]schema.Row[P]{rows})
-	})}, nil
+	})
+	return k, nil
 }
 
-// close ends the run and returns it.
+// close ends the run and returns it, its parts holding every row the order
+// handed on.
 func (k *sink[P]) close() (*Run, error) {
 	if err := k.order.Flush(); err != nil {
 		k.abort()
@@ -193,6 +200,14 @@ func (k *sink[P]) close() (*Run, error) {
 	if err != nil {
 		k.abort()
 		return nil, err
+	}
+	var written int64
+	for _, p := range parts {
+		written += p.Rows
+	}
+	if written != k.rows {
+		_ = os.RemoveAll(k.dir)
+		return nil, &dataset.InvariantError{Reason: fmt.Sprintf("a run of %d rows has %d in its parts", k.rows, written)}
 	}
 	r := &Run{Parts: parts, Dir: k.dir}
 	if len(parts) > 0 {

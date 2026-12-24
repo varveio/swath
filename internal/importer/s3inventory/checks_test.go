@@ -269,6 +269,52 @@ func writeParquetVersions[T any](t *testing.T, rows ...T) string {
 	return dir
 }
 
+// TestParquetColumnsChecked: every file's own columns are read, in every
+// mode: one of another type than the first file's is refused, not cast to
+// it, and a NAME=VALUE directory on their path is no column.
+func TestParquetColumnsChecked(t *testing.T) {
+	for _, mode := range sorted.Modes {
+		dir := filepath.Join(t.TempDir(), "bucket=other")
+		src := writeParquetInventory(t, dir, []string{"a"}, []string{"b"})
+		o := Options{Mode: mode, DuckDB: duckdbFor(t, mode)}
+		out, _, err := importInto(t, src, o)
+		if err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		if got := keysOf(scan(t, out)); !slices.Equal(got, []string{"a", "b"}) {
+			t.Errorf("%s: keys %q", mode, got)
+		}
+		g := parquet.Group{}
+		for _, f := range parquet.SchemaOf(pqEntry{}).Fields() {
+			g[f.Name()] = f
+		}
+		g["size"] = parquet.Optional(parquet.Decimal(2, 10, parquet.Int64Type))
+		var b bytes.Buffer
+		if err := parquet.NewWriter(&b, parquet.NewSchema("inventory", g)).Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "data", "f001.parquet"), b.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if out, _, err = importInto(t, src, o); err == nil || !strings.Contains(err.Error(), "column size: type DECIMAL(10,2) is not an integer") || dataset.Committed(out) {
+			t.Errorf("%s: %v, want the second file's size refused", mode, err)
+		}
+	}
+}
+
+// TestPreflightFirst: an OUT that cannot be written is refused before the
+// source is read.
+func TestPreflightFirst(t *testing.T) {
+	out := t.TempDir()
+	if err := os.WriteFile(filepath.Join(out, "mine"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Run(t.Context(), Options{Source: filepath.Join(out, "no-report"), Common: importer.Common{Destination: importer.Destination{Out: out}}})
+	if err == nil || errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "-o: ") {
+		t.Fatalf("%v, want OUT refused", err)
+	}
+}
+
 // TestParquetEntriesChecked: a Parquet inventory's null flags, and an
 // entry left out that is another bucket's or has an empty key, fail a
 // current-objects import in every mode.
@@ -531,7 +577,7 @@ func TestORCSession(t *testing.T) {
 		{8, 3, 2, duckBudget / 3},
 		{128, 1000, 1, importer.MinMemory},
 	} {
-		im := &job{workers: c.workers, inv: &Inventory{Files: make([]File, c.files)}}
+		im := &job{opt: Options{Common: importer.Common{Workers: c.workers}}, inv: &Inventory{Files: make([]File, c.files)}}
 		s := im.orcSession()
 		if s.Threads != c.threads || s.Memory != c.memory {
 			t.Errorf("%d workers, %d files: %d threads, %d bytes; want %d, %d", c.workers, c.files, s.Threads, s.Memory, c.threads, c.memory)
@@ -566,7 +612,7 @@ func TestORCTranscodeKeepsEveryEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	inv.Files[0].Path, inv.Files[1].Path = filepath.Join(dir, "a.orc"), filepath.Join(dir, "b.orc")
-	im := &job{opt: Options{DuckDB: bin}, inv: inv, rules: rules{bucket: testBucket}, scratch: scratch, rep: &Report{}, workers: 6}
+	im := &job{opt: Options{DuckDB: bin, Common: importer.Common{Workers: 6}}, inv: inv, rules: rules{bucket: testBucket}, scratch: scratch, rep: &Report{}}
 	for i := range inv.Files {
 		if _, err := im.openInput(context.Background(), i); err == nil {
 			t.Fatal("the fake duckdb wrote no file, yet it was opened")

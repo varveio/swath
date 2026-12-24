@@ -27,6 +27,16 @@ func (im *job) source(ctx context.Context) (src sorted.Source[Object], err error
 	paths := make([]string, len(im.inv.Files))
 	for i, f := range im.inv.Files {
 		paths[i] = f.Path
+		if im.inv.Format != FormatParquet {
+			continue
+		}
+		// duckdb casts a file's columns to the first's types: each is
+		// checked as it is.
+		rd, err := openParquet(f.Path, &im.rules, &im.inv.present)
+		if err != nil {
+			return src, err
+		}
+		_ = rd.Close()
 	}
 	gz := false
 	if im.inv.Format == FormatCSV {
@@ -41,7 +51,7 @@ func (im *job) source(ctx context.Context) (src sorted.Source[Object], err error
 		Open:     func(path string) (sorted.File[Object], error) { return openParquet(path, &im.rules, nil) },
 		SeedFrom: im.opt.SeedFrom,
 		Seed:     source.Locator{Kind: "s3", Root: "s3://" + im.inv.Bucket, Container: im.inv.Bucket},
-		Workers:  im.workers,
+		Workers:  im.opt.Workers,
 		Scratch:  im.scratch,
 	}, nil
 }

@@ -13,13 +13,11 @@
 package s3inventory
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -30,7 +28,6 @@ import (
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/internal/jsontime"
-	"github.com/varveio/swath/internal/parquetout"
 	"github.com/varveio/swath/internal/registry"
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
@@ -89,7 +86,6 @@ type job struct {
 	schema  *schema.Schema[Object]
 	enc     *sorted.Encoder[Object]
 	scratch string // staged, spooled and temporary files
-	workers int
 	duck    *importer.Duck
 	duckMu  sync.Mutex
 	seq     atomic.Int64
@@ -113,19 +109,19 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 	if err := opt.check(); err != nil {
 		return rep, importer.UsageError{Err: err}
 	}
+	base := objectsSchema
+	if opt.AllVersions {
+		base = versionsSchema
+	}
+	if err := opt.Preflight(ctx, base.ID); err != nil {
+		return rep, err
+	}
 	if !importer.IsS3(opt.Source) {
 		if _, err := os.Stat(opt.Source); err != nil {
 			return rep, fmt.Errorf("SOURCE: %w", err)
 		}
 	}
-	dest := opt.Destination
-	if err := dest.Check(); err != nil {
-		return rep, err
-	}
-	im := &job{opt: opt, rep: rep, workers: opt.Workers}
-	if im.workers == 0 {
-		im.workers = runtime.GOMAXPROCS(0)
-	}
+	im := &job{opt: opt, rep: rep}
 	inv, rs, err := load(ctx, opt.Source, opt.Read)
 	if err != nil {
 		return rep, err
@@ -144,30 +140,21 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 		return rep, errNoVersions
 	}
 	im.rules = rules{bucket: inv.Bucket, prefix: opt.Prefix, versions: opt.AllVersions}
-	im.schema = newSchema(opt.AllVersions, inv.present)
+	im.schema = newSchema(base, inv.present)
 	rep.SchemaID = im.schema.ID
 	rep.ExtraColumns = []string{}
-	base := objectsSchema
-	if opt.AllVersions {
-		base = versionsSchema
-	}
 	for _, c := range im.schema.Columns[len(base.Columns):] {
 		rep.ExtraColumns = append(rep.ExtraColumns, c.Name)
 	}
-	dest.Uploads = min(8, im.workers)
-	pub, err := importer.Publish(ctx, dest, im.schema.ID, func(ctx context.Context, work, scratch string) ([]dataset.Part, dataset.Meta, error) {
+	pub, err := importer.Publish(ctx, opt.Destination, im.schema.ID, func(ctx context.Context, work, scratch string) ([]dataset.Part, dataset.Meta, error) {
 		im.scratch = scratch
-		im.enc = &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: cmp.Or(opt.PartSize, parquetout.DefaultPartSize), Order: im.newOrder}
+		im.enc = &sorted.Encoder[Object]{Work: work, Schema: im.schema, PartSize: opt.PartSize, Order: im.newOrder}
 		if err := im.stage(ctx, rs); err != nil {
 			return nil, dataset.Meta{}, err
 		}
 		t := time.Now()
-		runs, err := im.enc.Convert(ctx, opt.Mode, im.files(), im.source, &rep.Conversion)
+		parts, err := im.enc.Convert(ctx, opt.Mode, im.files(), im.source, &rep.Conversion)
 		rep.Timings.ConvertMs = time.Since(t).Milliseconds()
-		if err != nil {
-			return nil, dataset.Meta{}, err
-		}
-		parts, err := sorted.Place(runs)
 		if err != nil {
 			return nil, dataset.Meta{}, err
 		}
@@ -184,11 +171,12 @@ func Run(ctx context.Context, opt Options) (*Report, error) {
 // check refuses options no import can run with, and a SOURCE of a form
 // the kind does not read, before anything is read.
 func (opt *Options) check() error {
+	if err := opt.Complete(); err != nil {
+		return err
+	}
 	switch {
 	case !slices.Contains(sorted.Modes, opt.Mode):
 		return fmt.Errorf("--mode %q: want one of %s", opt.Mode, strings.Join(sorted.Modes, ", "))
-	case opt.Workers < 0, opt.PartSize < 0:
-		return errors.New("--workers and --part-size cannot be negative")
 	case opt.SeedFrom != "" && opt.Mode == ModeStream:
 		return fmt.Errorf("--seed-from: --mode %s does not route by range", opt.Mode)
 	case opt.Read.Anonymous && opt.Read.Profile != "":
@@ -255,5 +243,5 @@ func (im *job) stage(ctx context.Context, rs *remoteSource) error {
 	if im.opt.Log != nil {
 		im.opt.Log(fmt.Sprintf("staging %d files (%d bytes) from s3://%s", len(im.inv.Files), im.inv.Bytes(), rs.bucket))
 	}
-	return rs.stage(ctx, im.inv, filepath.Join(im.scratch, "staged"), min(16, max(4, im.workers)))
+	return importer.Stage(ctx, "s3://"+rs.bucket, rs.opener, im.inv.Files, filepath.Join(im.scratch, "staged"), im.opt.Workers)
 }

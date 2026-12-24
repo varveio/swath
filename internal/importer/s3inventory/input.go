@@ -18,7 +18,7 @@ import (
 
 // files are the inventory's files, as the stream path reads them.
 func (im *job) files() sorted.Files[Object] {
-	fs := sorted.Files[Object]{Open: im.openInput, Workers: im.workers, Log: im.opt.Log}
+	fs := sorted.Files[Object]{Open: im.openInput, Workers: im.opt.Workers, Log: im.opt.Log}
 	for _, f := range im.inv.Files {
 		fs.Names = append(fs.Names, f.Key)
 	}
@@ -80,8 +80,8 @@ func (im *job) openORC(ctx context.Context, i int) (sorted.Input[Object], error)
 // up to one file each at once, so each takes its share of the workers'
 // threads and of duckBudget.
 func (im *job) orcSession() importer.Session {
-	par := max(1, min(im.workers, len(im.inv.Files)))
-	return importer.Session{Threads: max(1, im.workers/par), Memory: max(importer.MinMemory, duckBudget/int64(par))}
+	par := max(1, min(im.opt.Workers, len(im.inv.Files)))
+	return importer.Session{Threads: max(1, im.opt.Workers/par), Memory: max(importer.MinMemory, duckBudget/int64(par))}
 }
 
 // stagedReader is a staged file's reader: it checks the rows read are

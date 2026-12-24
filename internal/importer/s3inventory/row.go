@@ -179,15 +179,11 @@ func payloadHeap(o *Object) int64 {
 		len(o.Encryption) + len(o.LockMode) + len(o.LegalHold) + len(o.TieringTier) + len(o.BucketKeyState))
 }
 
-// newSchema is the dataset's schema: s3-objects/v1, or s3-versions/v1 with
-// versions, then the extra columns whose fields the inventory holds
+// newSchema is the dataset's schema: s, s3-objects/v1 or s3-versions/v1,
+// then the extra columns whose fields the inventory holds
 // (present, by field), in extraColumns' order. The registered columns are
 // the spec's (schema.Bind); readers ignore the extras (reader.CheckSchema).
-func newSchema(versions bool, present [nFields]bool) *schema.Schema[Object] {
-	s := objectsSchema
-	if versions {
-		s = versionsSchema
-	}
+func newSchema(s schema.Schema[Object], present [nFields]bool) *schema.Schema[Object] {
 	s.Columns = slices.Clone(s.Columns)
 	for _, c := range extraColumns {
 		if present[fieldOf(c.Name)] {
