@@ -72,8 +72,9 @@ swath import gcs-insights bq://my-project.my_insights --bucket logs --staging gs
   remains.
 - The bucket must be in the BigQuery dataset's location. The credentials need to create, get, list and delete its objects,
   as Storage Object Admin can.
-- With `--all-versions`, more than 102 files in a row that split a name's generations between them fail the import: use
-  `--prefix`, or leave `--staging` out.
+- The files are merged as an inventory report's shards [are](swath-import-gcs-inventory.md#ordering), and sorted with the
+  `duckdb` command line (1.5 or later) past the same limits. They come in key order, so only `--all-versions` can need
+  it: when more than 102 files in a row split a name's generations between them.
 
 ## What the dataset holds
 
@@ -90,7 +91,7 @@ swath import gcs-insights bq://my-project.my_insights --bucket logs --staging gs
 - `--prefix PREFIX` keeps only the names that start with PREFIX, and the manifest records it as the scope.
 - A row without a name, a generation, a size or an update time, two live generations of a name, two snapshot times or
   a row of another bucket fail the import. So do rows out of order in the query's result; those of exported files are
-  converted as an [inventory report's](swath-import-gcs-inventory.md#ordering) are, without `duckdb`.
+  converted as an [inventory report's](swath-import-gcs-inventory.md#ordering) are.
 
 ## Limits
 

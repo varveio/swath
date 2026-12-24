@@ -34,9 +34,8 @@ type tally struct{ kept, noncurrent atomic.Int64 }
 
 // Convert puts the files' rows in key order, by mode, as the dataset's
 // parts (sorted.Encoder.Convert), and returns how many it kept, and passed
-// over as noncurrent. files and source are Encoder.Convert's, but for their
-// Open.
-func (r *Reader) Convert(ctx context.Context, enc *sorted.Encoder[Object], mode string, files sorted.Files[Object], source func([]string) (sorted.Source[Object], error), c *sorted.Conversion) (parts []dataset.Part, kept, noncurrent int64, err error) {
+// over as noncurrent. files are Encoder.Convert's, but for their Open.
+func (r *Reader) Convert(ctx context.Context, enc *sorted.Encoder[Object], mode string, files sorted.Files[Object], c *sorted.Conversion) (parts []dataset.Part, kept, noncurrent int64, err error) {
 	counts := make([]tally, len(files.Files)) // of each file's last reading
 	files.Open = func(_ context.Context, i int) (sorted.Input[Object], error) {
 		counts[i] = tally{}
@@ -44,9 +43,9 @@ func (r *Reader) Convert(ctx context.Context, enc *sorted.Encoder[Object], mode 
 	}
 	parts, err = enc.Convert(ctx, mode, files, func(paths []string) (sorted.Source[Object], error) {
 		counts = make([]tally, 1) // of the rows sorted, in place of the files'
-		src, err := source(paths)
+		src := r.source(paths)
 		src.Open = func(path string) (sorted.File[Object], error) { return r.open(path, "key", &counts[0]) }
-		return src, err
+		return src, nil
 	}, c)
 	if err != nil {
 		return nil, 0, 0, err
@@ -63,6 +62,27 @@ func (r *Reader) Convert(ctx context.Context, enc *sorted.Encoder[Object], mode 
 		err = &dataset.InvariantError{Reason: fmt.Sprintf("%d rows to import, %d written", kept, written)}
 	}
 	return parts, kept, noncurrent, err
+}
+
+// source is the files at paths as the range path sorts them: Prefix's rows, as
+// the files have them, with the name, which a null must not take from the
+// sort, as key.
+func (r *Reader) source(paths []string) sorted.Source[Object] {
+	exprs, columns := []string{"coalesce(name, '') AS key", "bucket"}, []string{"bucket"}
+	for _, f := range r.Fields {
+		columns = append(columns, f.Name)
+		if f.Name != "name" {
+			exprs = append(exprs, importer.Ident(f.Name))
+		}
+	}
+	src := sorted.Source[Object]{Select: "SELECT " + strings.Join(exprs, ", ") + " FROM " + importer.ReadParquet(paths), Columns: columns}
+	if r.Prefix != "" {
+		src.Select += " WHERE coalesce(name, '') = '' OR " + importer.UnderPrefix("name", r.Prefix)
+	}
+	if r.Versions {
+		src.Within = []string{"generation"}
+	}
+	return src
 }
 
 // entry is a file's row as read: the object, its bucket, which of the

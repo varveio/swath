@@ -170,7 +170,7 @@ func (im *job) convert(ctx context.Context, out importer.Output, scratch string)
 	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize, Order: gcsobject.Checked}
 	rows := gcsobject.Reader{Bucket: inv.bucket, Fields: inv.fields, Prefix: im.opt.Prefix}
 	var parts []dataset.Part
-	parts, n.RowsEmitted, n.NoncurrentSkipped, err = rows.Convert(ctx, enc, cmp.Or(im.opt.mode, sorted.ModeAuto), files, im.source, &rep.Conversion)
+	parts, n.RowsEmitted, n.NoncurrentSkipped, err = rows.Convert(ctx, enc, cmp.Or(im.opt.mode, sorted.ModeAuto), files, &rep.Conversion)
 	if err != nil {
 		return nil, err
 	}
@@ -193,22 +193,4 @@ func (im *job) meta(parts []dataset.Part) (dataset.Meta, error) {
 	m.Coverage.Consistency = reader.ConsistencyEventual
 	m.SourceTime = &dataset.SourceTime{Basis: reader.SourceTimeReport, At: jsontime.Of(inv.taken)}
 	return m, err
-}
-
-// source is the report as the range path sorts it: --prefix's rows, as the
-// shards have them, with the name, which a null must not take from the sort,
-// as key. They are checked as the shards' are (gcsobject.Reader).
-func (im *job) source(paths []string) (sorted.Source[Object], error) {
-	exprs, columns := []string{"coalesce(name, '') AS key", "bucket"}, []string{"bucket"}
-	for _, f := range im.inv.fields {
-		columns = append(columns, f.Name)
-		if f.Name != "name" {
-			exprs = append(exprs, importer.Ident(f.Name))
-		}
-	}
-	sel := "SELECT " + strings.Join(exprs, ", ") + " FROM " + importer.ReadParquet(paths)
-	if p := im.opt.Prefix; p != "" {
-		sel += " WHERE coalesce(name, '') = '' OR " + importer.UnderPrefix("name", p)
-	}
-	return sorted.Source[Object]{Select: sel, Columns: columns}, nil
 }

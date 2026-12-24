@@ -18,6 +18,7 @@ import (
 	"github.com/varveio/swath/internal/importer"
 	"github.com/varveio/swath/internal/importer/gcsinsights/bigquerytest"
 	"github.com/varveio/swath/internal/importer/importertest"
+	"github.com/varveio/swath/internal/importer/sorted"
 	"github.com/varveio/swath/objfile/gcs/gcsfake"
 )
 
@@ -58,6 +59,7 @@ func TestExport(t *testing.T) {
 		opt     Options
 		set     func(*bigquerytest.Server)
 		overlap int // files that have a name of the next
+		ranged  bool
 	}{
 		"live": {},
 		"versions, a name's alone in many files": {opt: Options{AllVersions: true}, set: func(s *bigquerytest.Server) {
@@ -68,6 +70,14 @@ func TestExport(t *testing.T) {
 			rows = append(rows, object("c", 100, nil))
 			s.Results["survey"], s.Results["objects"] = bigquerytest.Survey(snapshot, 62, 2, 60, 0), bigquerytest.Objects(t, true, rows...)
 		}, overlap: 31},
+		"versions, a name's alone in too many files": {opt: Options{AllVersions: true}, set: func(s *bigquerytest.Server) {
+			rows := []bigquerytest.Row{object("a", 1, nil)}
+			for i := range int64(300) { // of 9 to 308, whose text has another order
+				rows = append(rows, object("b", 9+i, bigquerytest.Row{"timeDeleted": at("2026-11-20T00:00:00.001Z")}))
+			}
+			rows = append(rows, object("c", 400, nil))
+			s.Results["survey"], s.Results["objects"] = bigquerytest.Survey(snapshot, 302, 2, 300, 0), bigquerytest.Objects(t, true, rows...)
+		}, ranged: true},
 		"versions, a name's in two files": {opt: Options{AllVersions: true}, set: func(s *bigquerytest.Server) { versions(t, s) }, overlap: 2},
 		"under a prefix": {opt: Options{Common: importer.Common{Prefix: "logs/"}}, set: func(s *bigquerytest.Server) {
 			s.Results["survey"] = bigquerytest.Survey(snapshot, 10, 1, 3, 1)
@@ -82,6 +92,10 @@ func TestExport(t *testing.T) {
 			s := serve(t, c.set)
 			s.Polls = 2
 			b, opt := stage(t, s, c.opt)
+			opt.DuckDB = "no-duckdb"
+			if c.ranged {
+				opt.DuckDB = importertest.DuckDB(t)
+			}
 			dir, rep, err := importFrom(t, s, opt)
 			if err != nil {
 				t.Fatal(err)
@@ -95,6 +109,9 @@ func TestExport(t *testing.T) {
 				t.Errorf("report %+v", rep)
 			}
 			if rep.Conversion == nil || rep.Stream == nil || rep.Stream.MergedRuns != c.overlap || int64(rep.Stream.Files) != (rep.Rows+1)/2 {
+				t.Errorf("conversion %+v", rep.Conversion)
+			}
+			if c.ranged != (rep.ModeUsed == sorted.ModeRange) || c.ranged != strings.Contains(rep.Fallback, "at most 102 are merged") {
 				t.Errorf("conversion %+v", rep.Conversion)
 			}
 			if s.Stopped() != 0 {

@@ -145,10 +145,11 @@ func (im *job) convertExport(ctx context.Context, enc *sorted.Encoder[Object], s
 	if err != nil {
 		return nil, err
 	}
-	files := sorted.Files[Object]{Workers: im.opt.Workers, Log: im.opt.Log}
+	files := sorted.Files[Object]{Workers: im.opt.Workers, Log: im.opt.Log, DuckDB: im.opt.DuckDB, Scratch: scratch}
 	for _, o := range objects {
 		files.Files = append(files.Files, importer.File{Key: strings.TrimPrefix(o.Name, s.at.Prefix), Size: o.Size})
 	}
+	files.Bytes = importer.TotalBytes(files.Files)
 	if files.From, err = importer.NewFetcher(strings.TrimSuffix(s.at.String(), "/"), s.store, files.Files, filepath.Join(scratch, "copies")); err != nil {
 		return nil, err
 	}
@@ -160,9 +161,7 @@ func (im *job) convertExport(ctx context.Context, enc *sorted.Encoder[Object], s
 	}
 	im.rep.Conversion = &sorted.Conversion{}
 	rows := gcsobject.Reader{Bucket: im.opt.Bucket, Fields: selected(im.opt.AllVersions)[1:], Prefix: im.opt.Prefix, Versions: im.opt.AllVersions}
-	// The rows are in order from one file to the next: there is nothing to
-	// sort by range.
-	parts, kept, _, err := rows.Convert(ctx, enc, sorted.ModeStream, files, nil, im.rep.Conversion)
+	parts, kept, _, err := rows.Convert(ctx, enc, sorted.ModeAuto, files, im.rep.Conversion)
 	n.RowsEmitted = kept
 	return parts, err
 }

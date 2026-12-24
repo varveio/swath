@@ -51,6 +51,7 @@ type Options struct {
 	CredentialsFile string // "": Application Default Credentials
 	Endpoint        string // "": DefaultEndpoint
 	Staging         string // gs://BUCKET[/PREFIX] to export the rows under; "": they are read from the query's result
+	DuckDB          string // the duckdb command (default "duckdb" on PATH), of an export sorted by range
 
 	storage  string        // an emulator's URL, for Staging, "": Google; tests give one
 	retry    objhttp.Retry // zero values take the defaults; tests shorten the waits
