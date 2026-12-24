@@ -263,7 +263,10 @@ func (im *job) convert(ctx context.Context, out importer.Output) ([]dataset.Part
 		im.rep.Timings.ConvertMs = time.Since(t).Milliseconds()
 		n.RowsRead = res.rep.RowsRead
 	}()
-	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize,
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	// A part that fails ends the requests for the rows after it.
+	enc := &sorted.Encoder[Object]{Out: out, Schema: im.schema, PartSize: im.opt.PartSize, Fail: cancel,
 		Order: func(emit func([]Row) error) sorted.Order[Object] {
 			return gcsobject.Checked(func(rows []Row) error {
 				n.RowsEmitted += int64(len(rows))

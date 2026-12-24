@@ -30,6 +30,7 @@ import (
 	"github.com/varveio/swath/internal/schema"
 	"github.com/varveio/swath/internal/source"
 	"github.com/varveio/swath/internal/source/objhttp"
+	"github.com/varveio/swath/objfile/s3/s3fake"
 	"github.com/varveio/swath/reader"
 )
 
@@ -570,6 +571,54 @@ func TestFailureStopsReading(t *testing.T) {
 	})
 	if _, _, err := importFrom(t, s, Options{pageRows: 1}); !errors.Is(err, importer.ErrMalformed) {
 		t.Errorf("%v", err)
+	}
+	if !within(ended) {
+		t.Error("the last row was still asked for")
+	}
+}
+
+// TestUploadFailureStopsReading: an upload that fails while BigQuery has yet
+// to answer with the next rows ends that request, and is why the import
+// failed.
+func TestUploadFailureStopsReading(t *testing.T) {
+	asked, ended := make(chan struct{}), make(chan struct{})
+	s := serve(t, func(s *bigquerytest.Server) {
+		many(t, s, 4) // the second part is sent once the third row is written
+		s.Hold = func(r *http.Request, row int) {
+			if row == 3 {
+				close(asked)
+				if within(r.Context().Done()) {
+					close(ended)
+				}
+			}
+		}
+		s.Refuse = func(c bigquerytest.Call) *bigquerytest.Refusal {
+			if c.Row == 3 {
+				return bigquerytest.AccessDenied
+			}
+			return nil
+		}
+	})
+	dst := s3fake.New("out")
+	var parts atomic.Int32
+	bucket := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/out/ds/"+dataset.DataDir+"/") && parts.Add(1) == 2 {
+			if !within(asked) {
+				t.Error("the last row was not asked for")
+			}
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		dst.ServeHTTP(w, r)
+	}))
+	defer bucket.Close()
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+	const out = "s3://out/ds"
+	_, _, err := importFrom(t, s, Options{pageRows: 1, Common: importer.Common{PartSize: 1,
+		Destination: importer.Destination{Out: out, Remote: &inventory.RemoteOutput{Location: out, Endpoint: bucket.URL, Region: "us-east-1"}}}})
+	if err == nil || !strings.Contains(err.Error(), "StatusCode: 403") {
+		t.Errorf("%v; want the upload's 403", err)
 	}
 	if !within(ended) {
 		t.Error("the last row was still asked for")

@@ -129,6 +129,9 @@ type Encoder[P any] struct {
 	PartSize int64
 	// Order makes a run's Order, which hands its rows to emit.
 	Order func(emit func([]schema.Row[P]) error) Order[P]
+	// Fail, if set, is told of a part's failure, an upload's say, when it
+	// happens: it can stop a Reader that is waiting for rows.
+	Fail func(error)
 
 	seq atomic.Int64
 }
@@ -154,6 +157,9 @@ func (e *Encoder[P]) Encode(ctx context.Context, rd Reader[P], encoders int) (*R
 			err = k.order.Add(rows)
 		}
 		if err != nil {
+			if cause := context.Cause(k.ctx); cause != nil {
+				err = cause // a part failed first, or the import was cancelled
+			}
 			k.abort()
 			return nil, err
 		}
@@ -165,6 +171,7 @@ func (e *Encoder[P]) Encode(ctx context.Context, rd Reader[P], encoders int) (*R
 // every run is placed, or, dir "", are uploaded as they are encoded.
 type sink[P any] struct {
 	router *parquetout.Router[P]
+	ctx    context.Context         // the uploads'; its cause is a part's failure
 	cancel context.CancelCauseFunc // ends the uploads
 	dir    string
 	order  Order[P]
@@ -175,7 +182,13 @@ func (e *Encoder[P]) newSink(ctx context.Context, encoders int) (*sink[P], error
 	name := fmt.Sprintf("r%06d", e.seq.Add(1))
 	k := &sink[P]{}
 	ctx, k.cancel = context.WithCancelCause(ctx)
-	opt := parquetout.Options{PartSize: e.PartSize, Encoders: max(1, encoders), Fail: k.cancel}
+	k.ctx = ctx
+	opt := parquetout.Options{PartSize: e.PartSize, Encoders: max(1, encoders), Fail: func(err error) {
+		k.cancel(err)
+		if e.Fail != nil {
+			e.Fail(err)
+		}
+	}}
 	if e.Out.Create != nil {
 		opt.Create = func(ordinal int) (dataset.Artifact, error) { return e.Out.Create(ctx, name, ordinal) }
 	} else {
