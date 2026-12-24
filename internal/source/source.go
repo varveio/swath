@@ -271,6 +271,16 @@ func UnsafeURL(raw string) bool {
 		strings.ContainsFunc(u.Host, func(r rune) bool { return r <= 0x20 || r == 0x7f })
 }
 
+// HTTPURL is raw as an http or https URL with a host; false for any other,
+// and for one that UnsafeURL refuses.
+func HTTPURL(raw string) (*url.URL, bool) {
+	if UnsafeURL(raw) {
+		return nil, false
+	}
+	u, err := url.Parse(raw)
+	return u, err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
 // RedactRoot keeps literal prefixes intact and hides credential-bearing authorities.
 func RedactRoot(root string) string {
 	scheme, rest, ok := strings.Cut(root, "://")

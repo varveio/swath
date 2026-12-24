@@ -94,7 +94,7 @@ func TestLiveParity(t *testing.T) {
 		}
 		src, err := openAddress(t, scheme, opts)
 		if err != nil {
-			t.Errorf("the library registers %s://, but source.Open does not open it: %v; add it to source/open.go's addressable", scheme, err)
+			t.Errorf("the library registers %s://, but source.Open does not open it: %v; add it to source/protocol.go's protocols", scheme, err)
 			continue
 		}
 		src.Close()

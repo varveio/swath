@@ -11,6 +11,10 @@ Notable changes per release. The human summary of the current release is in the
   value reaches the same store in a live read and in a listing. A listing that could not keep to it is refused
   (`command.ErrUsage`), as for S3 without an `Endpoint` while `AWS_ENDPOINT_URL_S3`, `AWS_ENDPOINT_URL` or the profile's
   `endpoint_url` is set, which a listing reads and `source.Open` does not.
+- `source.Protocols` and `source.DecodeOptions` (experimental) let a program offer every store Swath reads without code for
+  each: the first describes the linked providers' addresses and options (name, type, help and how sensitive a value is), the
+  second turns option values given as text into `source.Options`. An option's name is the command's flag without a
+  provider's prefix, with underscores: `region` for `--s3-region`.
 - `source.Options` gains what only listings had: a requester-pays, FIPS or dual-stack S3 bucket, an Azure account taken
   for flat, and `CABundle`, each also in its provider's own `Options`.
 - `--s3-credentials-file FILE` (`swath list`, `du` and `resume`) reads another shared credentials file, as
