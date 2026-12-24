@@ -114,6 +114,9 @@ Notable changes per release. The human summary of the current release is in the
   reconcile, or when the run is stopped during the file's final write or its sync. The file used to replace the destination
   first, and the run then failed with an invariant error, or reported `written` with no error after the stop.
   Either now leaves the destination as it was, and the run fails with the mismatch or the stop's cause.
+- An Azure Blob read or write through `objfile/remote`, an `az://` dataset destination's included, that is redirected
+  now fails with the redirect's status, as on S3 and GCS. It used to follow the redirect and read from, or write to,
+  whatever host it named.
 
 ## 0.6.0
 

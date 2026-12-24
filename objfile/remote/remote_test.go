@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/varveio/swath/objfile"
 	"github.com/varveio/swath/objfile/azblob/azfake"
 	"github.com/varveio/swath/objfile/internal/objfiletest"
@@ -345,6 +346,73 @@ func TestOpenWithAzureFake(t *testing.T) {
 	}
 	if obj.Identity() != part.ETag {
 		t.Errorf("identity %q, the fake's ETag %q", obj.Identity(), part.ETag)
+	}
+}
+
+// azureRedirect serves an account "acct" that answers every request with
+// status, its Location the same request, SAS included, on a second server:
+// an azfake container "ctr" holding ds/obj, which would serve it. It
+// returns the account's endpoint and the requests the second server
+// received.
+func azureRedirect(t *testing.T, status int) (string, *atomic.Int32) {
+	t.Helper()
+	var reached atomic.Int32
+	f := azfake.New("acct", "ctr")
+	f.Put("ds/obj", data)
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached.Add(1)
+		f.ServeHTTP(w, r)
+	}))
+	t.Cleanup(target.Close)
+	account := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+r.URL.RequestURI(), status)
+	}))
+	t.Cleanup(account.Close)
+	return account.URL + "/", &reached
+}
+
+// refusedRedirect fails t unless err is the redirect's answer, carrying its
+// status, and quotes no signature, which the answer's body echoes.
+func refusedRedirect(t *testing.T, what string, err error, status int) {
+	t.Helper()
+	var re *azcore.ResponseError
+	if !errors.As(err, &re) || re.StatusCode != status {
+		t.Errorf("%s: error %v; want the answer, status %d", what, err, status)
+	}
+	if err != nil && strings.Contains(fmt.Sprintf("%+v", err), secret) {
+		t.Errorf("%s: the error quotes the signature: %v", what, err)
+	}
+}
+
+// TestOpenWithAzureRefusesRedirect: a redirect from the account's endpoint
+// is the answer, not followed: a metadata request, a whole read and a
+// ranged read fail with its status, and the host it names receives no
+// request, so no SAS.
+func TestOpenWithAzureRefusesRedirect(t *testing.T) {
+	isolate(t)
+	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusFound} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			endpoint, reached := azureRedirect(t, status)
+			ctx := context.Background()
+			s, err := OpenWith(ctx, "az://acct/ctr/ds", Options{Endpoint: endpoint, SAS: "sv=2026-06-06&sp=rl&sig=" + secret})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			_, err = s.Open(ctx, "obj")
+			refusedRedirect(t, "Open", err, status)
+			_, _, err = s.ReadObject(ctx, "obj", 1<<20)
+			refusedRedirect(t, "ReadObject", err, status)
+			obj, err := s.OpenSized(ctx, "obj", int64(len(data)))
+			if err == nil {
+				_, err = obj.ReadAt(make([]byte, 1000), 100)
+				obj.Close()
+			}
+			refusedRedirect(t, "ReadAt", err, status)
+			if n := reached.Load(); n != 0 {
+				t.Errorf("the redirect's target received %d requests", n)
+			}
+		})
 	}
 }
 
