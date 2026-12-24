@@ -234,9 +234,6 @@ func toDir(ctx context.Context, d Destination, schemaID string, produce Produce)
 	if err != nil {
 		return pub, err
 	}
-	if err := context.Cause(ctx); err != nil { // cancelled: nothing commits
-		return pub, err
-	}
 	if err := checkParts(parts); err != nil {
 		return pub, err
 	}
@@ -253,6 +250,9 @@ func toDir(ctx context.Context, d Destination, schemaID string, produce Produce)
 			return dataset.InstallNext(out)
 		}
 		return nil
+	}
+	if err := context.Cause(ctx); err != nil { // cancelled: nothing commits
+		return pub, err
 	}
 	if err := dataset.Publish(target, meta, parts, commit); err != nil {
 		return pub, fmt.Errorf("publish: %w", err)
