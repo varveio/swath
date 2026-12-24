@@ -223,13 +223,13 @@ func TestReadsBounded(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				var open, waiting atomic.Int64
+				var open, opens, reads atomic.Int64
 				letGo := make(chan struct{})
-				hold := func() { waiting.Add(1); <-letGo }
+				hold := func(n *atomic.Int64) { n.Add(1); <-letGo }
 				files := Files[from]{Names: make([]string, len(tc.keys)), Workers: 2, Open: func(_ context.Context, i int) (Input[from], error) {
-					hold()
+					hold(&opens)
 					open.Add(1)
-					return &held{input{file: i, keys: strings.Fields(tc.keys[i]), open: &open}, hold}, nil
+					return &held{input{file: i, keys: strings.Fields(tc.keys[i]), open: &open}, func() { hold(&reads) }}, nil
 				}, Span: func(i int) (lo, hi string, ok bool) {
 					return []string{"a", "a", "a", "d", "e"}[i], []string{"c", "c", "c", "d", "i"}[i], true
 				}}
@@ -238,16 +238,17 @@ func TestReadsBounded(t *testing.T) {
 				e := newEncoder(t)
 				go func() { _, st, err = e.byStream(t.Context(), files) }()
 				// Until nothing waits, let all go that wait once no more can come.
-				most := int64(0)
-				for synctest.Wait(); waiting.Load() > 0; synctest.Wait() {
-					n := waiting.Swap(0)
-					most = max(most, n)
+				var most, mostReads int64
+				for synctest.Wait(); opens.Load()+reads.Load() > 0; synctest.Wait() {
+					r := reads.Swap(0)
+					n := opens.Swap(0) + r
+					most, mostReads = max(most, n), max(mostReads, r)
 					for range n {
 						letGo <- struct{}{}
 					}
 				}
-				if err != nil || st == nil || st.Runs != tc.runs || st.SortedInMemory != tc.sorted || most != 2 {
-					t.Errorf("%+v, %d files read at once, %v; want %d runs and 2 files", st, most, err, tc.runs)
+				if err != nil || st == nil || st.Runs != tc.runs || st.SortedInMemory != tc.sorted || most != 2 || mostReads != 2 {
+					t.Errorf("%+v, %d files opened or read at once, %d read, %v; want %d runs, 2 and 2", st, most, mostReads, err, tc.runs)
 				}
 			})
 		})
