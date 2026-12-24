@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -99,15 +101,19 @@ func anchored(t *testing.T, pattern string) {
 // decided here, by name: every option not named is ClassPlain and free.
 func TestProtocolSensitiveOptions(t *testing.T) {
 	want := map[string]string{
-		"azure_blob ca_bundle": "local", "azure_blob endpoint_url": "local identity",
-		"gcs billing_project": "plain costs", "gcs ca_bundle": "local", "gcs credentials_file": "local", "gcs endpoint_url": "local identity",
-		"s3 ca_bundle": "local", "s3 credentials_file": "local", "s3 endpoint_url": "endpoint identity", "s3 profile": "credential_ref", "s3 requester_pays": "plain costs",
+		"azure_blob ca_bundle": "local", "azure_blob endpoint_url": "local destination identity",
+		"gcs billing_project": "plain costs", "gcs ca_bundle": "local", "gcs credentials_file": "local", "gcs endpoint_url": "local destination identity",
+		"s3 ca_bundle": "local", "s3 credentials_file": "local destination", "s3 endpoint_url": "endpoint destination identity", "s3 profile": "credential_ref destination", "s3 requester_pays": "plain costs",
+		"s3 dualstack": "plain destination", "s3 fips": "plain destination", "s3 path_style": "plain destination", "s3 region": "plain destination",
 		"vercel_blob ca_bundle": "local",
 	}
 	got := map[string]string{}
 	for _, p := range source.Protocols() {
 		for _, o := range p.Options {
 			s := string(o.Class)
+			if o.Destination {
+				s += " destination"
+			}
 			if o.Identity {
 				s += " identity"
 			}
@@ -124,9 +130,86 @@ func TestProtocolSensitiveOptions(t *testing.T) {
 	}
 }
 
+// TestProtocolDestinations: Option.Destination is whether the option changes
+// the host of the URL a request goes to, for each option that changes no
+// more than that.
+func TestProtocolDestinations(t *testing.T) {
+	s3test.NoCredentials(t)
+	dir := t.TempDir()
+	write := func(name, text string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	t.Setenv("AWS_REGION", "")
+	t.Setenv("AWS_DEFAULT_REGION", "")
+	t.Setenv("AWS_CONFIG_FILE", write("config", "[profile sample]\nregion = eu-west-1\n"))
+	t.Setenv("BLOB_READ_WRITE_TOKEN", "vercel_blob_rw_parity_secret")
+	files := map[string]string{
+		"s3 credentials_file":  write("credentials", "[default]\nregion = eu-west-1\naws_access_key_id = AK\naws_secret_access_key = s\n"),
+		"gcs credentials_file": write("gcs.json", `{"type":"authorized_user","client_id":"c","client_secret":"s","refresh_token":"r"}`),
+	}
+	roots := map[string]string{"az": "az://acct/c", "gs": "gs://bkt", "s3": "s3://bkt", "vercel": "vercel://store_parity"}
+	host := func(p source.Protocol, values map[string]string) string {
+		t.Helper()
+		opts, err := source.DecodeOptions(p.Scheme, values)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := source.RequestURL(t.Context(), roots[p.Scheme], opts)
+		if err != nil {
+			t.Fatalf("%s %v: %v", p.Name, values, err)
+		}
+		return u.Host
+	}
+	for _, p := range source.Protocols() {
+		own := host(p, nil)
+		for _, o := range p.Options {
+			if o.Name == "ca_bundle" {
+				continue // a file of certificates, which says nothing of a host
+			}
+			value := cmp.Or(files[p.Name+" "+o.Name], sample(o))
+			if got := host(p, map[string]string{o.Name: value}); (got != own) != o.Destination {
+				t.Errorf("%s %s: requests go to %s, without it to %s, and Destination is %t", p.Name, o.Name, got, own, o.Destination)
+			}
+		}
+	}
+}
+
+// notOptions are the command's flags that no option stands for, by the
+// scheme or "" for every one, each with its reason. A flag the command
+// gains fails TestProtocolsMatchCommand until it is an option or here.
+var notOptions = map[string]map[string]string{
+	"": {
+		"all-versions":      "which entries to list, not how to connect",
+		"anonymous":         "Options.Anonymous, which the caller sets",
+		"no-adaptive-limit": "a limit, which the caller sets",
+		"request-rate":      "a limit, which the caller sets",
+		"no-verify-ssl":     "turns off certificate checks; Options has no such field",
+		"request-timeout":   "Options has no such field; a context bounds each call",
+	},
+	"az": {
+		"azure-sas-token":          "a secret",
+		"azure-fetch-immutability": "a column",
+		"azure-fetch-metadata":     "a column",
+		"azure-fetch-tags":         "a column",
+	},
+	"s3": {
+		"s3-bearer-token-command":          "a command to run, which prints a secret",
+		"s3-bearer-token-refresh-interval": "only for the bearer token command",
+		"s3-fetch-owner":                   "a column",
+		"s3-listing":                       "which list API a listing uses",
+		"no-s3-path-style":                 "path_style=false",
+	},
+	"vercel": {"endpoint-url": "refused: the endpoint is fixed"},
+}
+
 // TestProtocolsMatchCommand: the published data is what the command has:
 // the schema and the source kind of the datasets it writes, and for each
-// option a flag of the same name, type and choices.
+// option a flag of the same name, type and choices. Every other flag is one
+// of notOptions.
 func TestProtocolsMatchCommand(t *testing.T) {
 	prefix := map[string]string{"az": "azure-", "gs": "gcs-", "s3": "s3-", "vercel": "vercel-"}
 	s3test.NoCredentials(t)
@@ -161,6 +244,16 @@ func TestProtocolsMatchCommand(t *testing.T) {
 			t.Errorf("%s: source kind %s, the command writes %s", p.Name, p.SourceKind, got)
 		}
 
+		unplaced := map[string]bool{}
+		flags.VisitAll(func(fl *pflag.Flag) { unplaced[fl.Name] = true })
+		for _, group := range []string{"", p.Scheme} {
+			for name := range notOptions[group] {
+				if !unplaced[name] {
+					t.Errorf("%s: notOptions names --%s, which the command does not have", p.Name, name)
+				}
+				delete(unplaced, name)
+			}
+		}
 		for _, o := range p.Options {
 			name := strings.ReplaceAll(o.Name, "_", "-")
 			fl := flags.Lookup(prefix[p.Scheme] + name)
@@ -171,6 +264,10 @@ func TestProtocolsMatchCommand(t *testing.T) {
 				t.Errorf("%s: the command has no flag for %s", p.Name, o.Name)
 				continue
 			}
+			if !unplaced[fl.Name] {
+				t.Errorf("%s %s: --%s is one of notOptions too", p.Name, o.Name, fl.Name)
+			}
+			delete(unplaced, fl.Name)
 			flag := cli.Described(fl)
 			if choices := flag.Choices(); !slices.Equal(choices, o.Values) || len(choices) > 0 && flag.Default != o.Values[0] {
 				t.Errorf("%s %s: values %q, --%s takes %q by default %q", p.Name, o.Name, o.Values, fl.Name, choices, flag.Default)
@@ -181,6 +278,9 @@ func TestProtocolsMatchCommand(t *testing.T) {
 			if o.Type == source.OptionBool && fl.DefValue == "true" {
 				t.Errorf("%s %s: --%s is on by default, and the option is off", p.Name, o.Name, fl.Name)
 			}
+		}
+		for name := range unplaced {
+			t.Errorf("%s: --%s is neither an option nor one of notOptions", p.Name, name)
 		}
 	}
 }
